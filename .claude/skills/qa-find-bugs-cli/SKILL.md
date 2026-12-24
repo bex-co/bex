@@ -37,7 +37,7 @@ For a requested loop, repeat hunt → reproduce/research → dedupe/file → cle
 
 ## 0 — Preflight and isolation
 
-At the start of the hunt and between loop sweeps, automatically pull the latest code with `git pull --rebase origin main` when on `main`. Preserve pending edits with a scoped stash (including owned untracked files when needed), restore them afterward, and resolve routine conflicts while retaining both intents. Never discard edits, force-push, or commit just to sync. On another branch, fetch `origin/main` for current diagnosis without silently switching branches or rebasing unrelated work. Record the pre-sync and post-sync HEADs and inspect changes relevant to the next journey.
+At the start of the hunt and between loop sweeps, automatically pull the latest code with `git pull --rebase origin main` when on `main`. Stash only this session's own edits (owned untracked files included when needed), restore them afterward, and resolve routine conflicts while retaining both intents. Other sessions share the checkout: when someone else's uncommitted files block the pull, leave them alone and read current code with `git show origin/main:<path>`. Never discard edits, force-push, or commit just to sync. On another branch, fetch `origin/main` for current diagnosis without silently switching branches or rebasing unrelated work. Record the pre-sync and post-sync HEADs and inspect changes relevant to the next journey.
 
 Record branch, HEAD, initial `git status --porcelain`, executable path, Bex release/build identity, upstream pin, API origin, and date. Record deployed revision only if observable; do not assume it equals HEAD. A hunt need not switch branches. If shipping is authorized later, follow the land skill's branch rules then.
 

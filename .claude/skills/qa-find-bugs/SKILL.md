@@ -53,7 +53,7 @@ Parse `$ARGUMENTS`:
 
 3. Alternative when the MCP server was started with `--caps=storage` (adds `browser_storage_state` / `browser_set_storage_state`): run `bash scripts/qa-login.sh` with no flag to write a 0600 state file under `.playwright-mcp/`, then `browser_set_storage_state` with its absolute path. Check whether those tools exist before planning around them; they are opt-in and a `.mcp.json` change only takes effect in a new session.
 
-4. Verify the session: the URL is no longer `/auth/login` and the workspace switcher renders. Script exit 2 (`QA_EMAIL/QA_PASSWORD` missing or empty) is the one case to hand back to the user — tell them to fill `.env` or `muse.env`; never ask them for the password in chat.
+4. Verify the session: the URL is no longer `/auth/login` and the workspace switcher renders. The script's exit 2 that says `QA_EMAIL/QA_PASSWORD are unset or empty` (a wrong flag exits 2 too) is the one case to hand back to the user — tell them to fill `.env` or `muse.env`; never ask them for the password in chat.
 
 5. Note which workspace and plan you landed in, and its pre-existing resources. Everything you create in Phase 2 lives in **this** workspace only.
 
@@ -64,7 +64,7 @@ Both login modes also install this run's own 0600 Netscape cookie jar at `.playw
 A hunt that needs a human OAuth token for `bex login` (the CLI skill) approves its device request headlessly instead of clicking through the dashboard. After the login above, with a private copy of this run's jar (`JAR`; the walk adds Hydra's cookies to it):
 
 1. `bex login` prints `https://oauth.bex.co/oauth2/device/verify?user_code=…`. Follow it one redirect at a time with `curl -b JAR -c JAR` and no `-L`: it leads to `https://dashboard.bex.co/auth/device?device_challenge=…&user_code=…`. Confirm the pairing the way the page's button does: `POST https://dashboard.bex.co/auth/device` with `Origin: https://dashboard.bex.co` and a form body of those two values. Follow its redirects (Hydra's `/oauth2/device/verify?…device_verifier=…`) until `Location` is `https://dashboard.bex.co/auth/login?login_challenge=<raw>`.
-2. `bash scripts/qa-login.sh --login-challenge '<raw>' --cookie-jar JAR` finishes the consent and prints the same two `ok` / `logout` lines. Pass `<raw>` exactly as the redirect carries it. The challenge is base64url, so its `=` padding arrives as `%3D`; the script decodes it before encoding it into the Kratos request (and leaves an already decoded value alone), so there is no decode step for you. Do not decode it with anything that maps `+` to a space. Before this was fixed, the raw value went out double-encoded (`%253D`) and Kratos answered 400.
+2. `bash scripts/qa-login.sh --login-challenge '<raw>' --cookie-jar JAR` finishes the consent and prints the same two `ok` / `logout` lines. Pass `<raw>` exactly as the redirect carries it. The challenge is base64url, so its `=` padding arrives as `%3D`; the script decodes it before encoding it into the Kratos request (and leaves an already decoded value alone), so there is no decode step for you. Do not decode it with anything that maps `+` to a space.
 3. `bex login` then completes by polling. Log this run's sessions out as in Phase 8, and revoke the token if you do not need it.
 
 ## Phase 2 — Sweep the hosting features like a real user

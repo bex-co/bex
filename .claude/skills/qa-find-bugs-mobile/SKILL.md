@@ -68,7 +68,7 @@ The app's own OAuth flow is the first journey. Never copy a keychain, inject a s
 3. Note the time (`date -u +%Y-%m-%dT%H:%M:%SZ`) for § 5. Then `bash scripts/qa-login.sh --type-field password` and `python3 scripts/qa-mobile.py key return`, with no screenshot between them. Each command replaces the focused field's content, so a password typed into Email would be on screen: if step 2's focus was wrong, run `--type-field email` there again before any screenshot.
 4. Take a screenshot. If iOS asks **Save Password?**, tap **Not Now**, never **Save**: a saved password stays in the simulator and fills itself in next time. On **Authorize access**, drag up until **Approve** is clear of the browser's toolbar and tap it. Control then returns to the app on its own. Relaunch it (`xcrun simctl terminate` and `launch`) and check that it is still signed in.
 
-The script reads `QA_EMAIL`/`QA_PASSWORD` itself (environment, `.env`, then `muse.env`); never read those files or pass the password to `type`. Exit 2 means they are missing: ask the user to fill `.env`, never for the password in chat.
+The script reads `QA_EMAIL`/`QA_PASSWORD` itself (environment, `.env`, then `muse.env`); never read those files or pass the password to `type`. Exit 2 with `QA_EMAIL/QA_PASSWORD are unset or empty` (a wrong flag exits 2 too): ask the user to fill `.env`, never for the password in chat.
 
 If the alert's **Continue** signs in with no login form, the simulator's browser still holds an earlier session. Report it, and cover the form on another device.
 

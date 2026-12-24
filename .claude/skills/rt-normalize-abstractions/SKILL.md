@@ -29,7 +29,7 @@ Parse `$ARGUMENTS` as an optional module/boundary. Empty = all boundaries.
 
 A reimplemented rule is a drift bug waiting or already here. For each client-side copy of a server rule, compare the two on the edge cases (limits, cooldowns, plan gates, which error wins): where the client allows what the server refuses, or refuses what the server allows, that is a user-visible bug. Prove it and fix it first; it outranks a move that only tidies the import graph.
 
-Parallel agents compare dashboard logic against `lego/backend/internal/apps`: blueprint validation and pricing are the likely offenders. Logic that must stay server-authoritative (pricing, plan diffs, authz decisions) may not live client-side; the dashboard renders API answers.
+Compare dashboard logic with `lego/backend/internal/apps`, where blueprint validation and pricing are the likely offenders. For a run over all boundaries, one agent per dashboard feature area can do this in parallel; for one boundary, do it yourself. Logic that must stay server-authoritative (pricing, plan diffs, authz decisions) may not live client-side; the dashboard renders API answers.
 
 ## Phase 4 — Fix
 

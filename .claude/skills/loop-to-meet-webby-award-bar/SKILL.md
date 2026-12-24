@@ -93,7 +93,7 @@ The last two end in a **bar not met** report. Never lower the threshold, drop a 
 
 ## Phase 6 — Final gates and report
 
-1. From `dashboard/`: full `yarn lint` and `yarn test`. These block a push; report failures with their output.
+1. From `dashboard/`: `yarn lint`, and `yarn vitest related --run <every src file this run touched>`. `/land`'s gate runs both, and a build, before a push, and CI runs the full suite after it; report failures with their output.
 2. `bash scripts/prettier-md.sh` on any touched markdown.
 3. Stop the dev server. Revoke this run's session and remove its jar: `bash scripts/qa-login.sh --logout <jar>` then `rm -f <jar>`.
 4. Report:

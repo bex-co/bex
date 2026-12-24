@@ -68,7 +68,7 @@ Run the focused tests first, then the targeted checks for what changed:
 - Go: `gofmt -l` on the touched files, `go vet` of each touched package, and `go test -count=1` of each changed test package and of any package whose helpers you removed. Then lint those packages from each touched module with the pinned binary, `GOWORK=off "$(git rev-parse --show-toplevel)/lego/operator/bin/golangci-lint" run ./<pkg>/...` (`make golangci-lint` in `lego/operator` installs it): a removed helper often leaves an `unused` or `unparam` finding behind.
 - Types: also `go build ./...` and `go vet ./...` in the operator and backend modules, which compiles their tests without running them.
 - Dashboard: `yarn vitest run <each changed test file>`, `yarn eslint <changed files>`, and `yarn typecheck`.
-- Never the module-wide suites (`make lint`, `make test`, `go test ./...`, the whole `yarn test`): CI runs them on the pull request.
+- Never the module-wide suites (`make lint`, `make test`, `go test ./...`, the whole `yarn test`): CI runs them.
 
 Integration-test prerequisites: `bash scripts/backend-test-deps.sh` (its header) for the backend; `/land`'s gate runs them for real. Report skipped environment-dependent tests explicitly; they do not verify changes to those scenarios. Finish with Markdown formatting and `git diff --check`, and confirm no mutation probes remain.
 

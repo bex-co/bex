@@ -1,13 +1,13 @@
 # w36 · m1151 — Audit and improve bex's prompts and agent files with `/claude-api prompt-audit` and `harness-audit`
 
-**Worker:** worker36 **Goal:** Every prompt and agent harness bex owns, both the agent files and loop its own workers run on and the text and session machinery it puts around customers' cloud agents, is audited against the current Claude models with the `claude-api` skill's `prompt-audit` and `harness-audit` guides. Each finding is either applied or recorded with a reason, and every check still passes. **Status:** todo (t001 done)
+**Worker:** worker36 **Goal:** Every prompt and agent harness bex owns, both the agent files and loop its own workers run on and the text and session machinery it puts around customers' cloud agents, is audited against the current Claude models with the `claude-api` skill's `prompt-audit` and `harness-audit` guides. Each finding is either applied or recorded with a reason, and every check still passes. **Status:** todo (t001, t002 done)
 
 ## Tasks (in order)
 
 | id   | title                                                                                          | est | depends_on            |
 | ---- | ---------------------------------------------------------------------------------------------- | --- | --------------------- |
 | t001 | Prompt-audit and improve the always-loaded and board-workflow agent files — **DONE** | 60m | — |
-| t002 | Prompt-audit and improve the QA, routine and ops skills                                        | 60m | t001                  |
+| t002 | Prompt-audit and improve the QA, routine and ops skills — **DONE** | 60m | t001 |
 | t003 | Prompt-audit and improve the cloud coding agent overlay and the driver's tool descriptions     | 60m | —                     |
 | t004 | Harness-audit the cloud agent driver's Claude route                                            | 50m | t003                  |
 | t005 | Prompt-audit bex-authored MCP tool descriptions and skill-pack overrides; report upstream text | 40m | —                     |

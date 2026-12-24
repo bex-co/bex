@@ -30,7 +30,7 @@ Repeated sweeps follow `../qa-find-bugs-cli/SKILL.md` § "Autonomous execution a
 
 ## 0 — Preflight
 
-Sync and record exactly as `../qa-find-bugs-cli/SKILL.md` § 0 does (pull `main` with a scoped stash, record branch, HEAD and `git status`). Also record:
+Sync and record exactly as `../qa-find-bugs-cli/SKILL.md` § 0 does (pull `main`, stashing only this session's own edits, and record branch, HEAD and `git status`). Also record:
 
 - the deployed pin: the newest `chore(deploy): pin platform images to <sha>` commit on `origin/main` (`git log origin/main --grep 'pin platform images' -n1`). A fix on `main` that the pin does not contain (`git merge-base --is-ancestor <fix> <pin>`) is deploy lag, not a new bug;
 - `initialize`'s `serverInfo` and negotiated `protocolVersion`;

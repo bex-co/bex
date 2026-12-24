@@ -1,4 +1,4 @@
 interface:
   display_name: "Release"
-  short_description: "Cut a versioned release (CLI today)"
+  short_description: "Release the bex CLI or mobile app"
   default_prompt: "Use $release to cut a versioned release."
