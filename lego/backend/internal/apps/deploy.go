@@ -1906,12 +1906,28 @@ func (s *Service) seedStackService(ctx context.Context, svc parsedService, app *
 	})
 }
 
+// pendingSeeds are the seeds of the stack's existing services whose own write is
+// still to come, by name, each minted once: a service written before one of them
+// that copies a seed takes the value the other is about to be seeded with.
+type pendingSeeds map[string]core.EnvSeeds
+
+// of is svc's pending seeds, minted at the first call.
+func (p pendingSeeds) of(svc parsedService) (core.EnvSeeds, error) {
+	if seeds, minted := p[svc.req.Name]; minted {
+		return seeds, nil
+	}
+	seeds, err := svc.mintSeeds()
+	if err == nil {
+		p[svc.req.Name] = seeds
+	}
+	return seeds, err
+}
+
 // generatedCopyValues reads copies, one service's copies of its siblings'
 // generated and sync:false values, from the siblings' stores (refs), keyed by
-// the service's key. held are the services whose own write is still to come: of
-// two that copy each other, the one written first takes the value the other is
-// about to be seeded with.
-func (s *Service) generatedCopyValues(ctx context.Context, copies []generatedCopy, refs map[string]string, held map[string]*envServiceUpdate) (map[string]string, error) {
+// the service's key. A value its sibling's store does not hold yet is the
+// sibling's pending seed.
+func (s *Service) generatedCopyValues(ctx context.Context, copies []generatedCopy, refs map[string]string, pending pendingSeeds) (map[string]string, error) {
 	values := map[string]string{}
 	if len(copies) == 0 {
 		return values, nil
@@ -1919,10 +1935,8 @@ func (s *Service) generatedCopyValues(ctx context.Context, copies []generatedCop
 	reads := make([]core.EnvVarCopy, 0, len(copies))
 	for _, c := range copies {
 		read := core.EnvVarCopy{From: refs[c.source], FromKey: c.sourceKey, ToKey: c.key, Optional: c.optional}
-		if source := held[c.source]; source != nil {
-			if value, seeded := source.seeds.Values()[c.sourceKey]; seeded {
-				values[c.key], read.Optional = value, true
-			}
+		if value, seeded := pending[c.source].Values()[c.sourceKey]; seeded {
+			values[c.key], read.Optional = value, true
 		}
 		reads = append(reads, read)
 	}
@@ -1931,8 +1945,47 @@ func (s *Service) generatedCopyValues(ctx context.Context, copies []generatedCop
 	return values, err
 }
 
+// takeAddedCopies gives svc, a service the apply is about to create, its copies
+// of the keys the apply adds to existing siblings (apps), which firstEnv lacks.
+// A sibling that had its turn (written) holds the value in its store. One svc is
+// written before is given the same pending seed at its own write: it waits for
+// copies of its own or for a group to move (groupLinkersLast), or a service
+// written earlier references svc.
+func (s *Service) takeAddedCopies(ctx context.Context, st parsedStack, svc parsedService, firstEnv map[string]map[string]string, apps, written map[string]*appv1alpha1.App, pending pendingSeeds) error {
+	if s.CreateSecrets == nil {
+		return nil // the copy pass writes them
+	}
+	first := firstEnv[svc.req.Name]
+	var copies []generatedCopy
+	refs := map[string]string{}
+	for _, c := range svc.generatedCopies {
+		source := apps[c.source]
+		if _, taken := first[c.key]; taken || c.live || source == nil {
+			continue
+		}
+		if written[c.source] == nil {
+			declared, _ := parsedBlueprintService(st, c.source)
+			if _, err := pending.of(declared); err != nil {
+				return err
+			}
+		}
+		copies = append(copies, c)
+		ctx, refs[c.source] = stackServiceTarget(ctx, source)
+	}
+	if len(copies) == 0 {
+		return nil
+	}
+	values, err := s.generatedCopyValues(ctx, copies, refs, pending)
+	if err != nil {
+		return fmt.Errorf("copying generated values into %q: %w", svc.req.Name, err)
+	}
+	maps.Copy(values, first)
+	firstEnv[svc.req.Name] = values
+	return nil
+}
+
 // writeStackCopies writes values, svc's copies, into app's store, in one
-// release with u, the update an existing service held for them.
+// release with u, the update an existing service held for them, and its seeds.
 func (s *Service) writeStackCopies(ctx context.Context, svc parsedService, app *appv1alpha1.App, values map[string]string, u *envServiceUpdate, appsByName map[string]*appv1alpha1.App, carriers []*appv1alpha1.App) error {
 	var seeds core.EnvSeeds
 	var update core.EnvCopyApply
@@ -1941,7 +1994,11 @@ func (s *Service) writeStackCopies(ctx context.Context, svc parsedService, app *
 	} else if len(values) == 0 {
 		return nil
 	}
-	return writeStoreEnv(ctx, app, fmt.Sprintf("copying values into %q", svc.req.Name), update, func(ctx context.Context, ref string, companion ...core.EnvCopyApply) error {
+	doing := fmt.Sprintf("copying values into %q", svc.req.Name)
+	if len(values) == 0 {
+		doing = fmt.Sprintf("seeding env for %q", svc.req.Name)
+	}
+	return writeStoreEnv(ctx, app, doing, update, func(ctx context.Context, ref string, companion ...core.EnvCopyApply) error {
 		return s.EnvCopier.WriteEnvCopies(ctx, ref, values, seeds, companion...)
 	})
 }
@@ -1954,6 +2011,7 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 	var deferred []deferredService
 	refs := make(map[string]string, len(st.services)) // each applied service's stackServiceRef
 	held := make(map[string]*envServiceUpdate)
+	pending := pendingSeeds{}
 	// Live copies read after every group the apply writes exists.
 	var groupIDs map[string]string
 	if st.copiesLive() {
@@ -2000,7 +2058,11 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 		links := splitGroupLinks(svc.groupLinks, leaving)
 		created := appsByName[svc.req.Name] == nil
 		if created { // its first deploy starts as it is written
-			if err := s.moveGroupsForRelease(ctx, nil, links); err != nil {
+			err := s.takeAddedCopies(ctx, st, svc, firstEnv, appsByName, serviceApps, pending)
+			if err == nil {
+				err = s.moveGroupsForRelease(ctx, nil, links)
+			}
+			if err != nil {
 				tracker.fail(ctx, BlueprintResourceService, svc.req.Name, err)
 				return nil, err
 			}
@@ -2017,11 +2079,17 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 			// settings and its own seeds until the copied values can join the
 			// same App patch.
 			u := &envServiceUpdate{deferredService: deferredService{req: svc.req, fields: svc.fields, refs: laterRefs, app: app, provisional: provisional}}
-			u.seeds, err = svc.mintSeeds()
+			u.seeds, err = pending.of(svc)
 			held[svc.req.Name], v = u, s.view(app)
 		case app != nil && svc.seeded():
 			u := &envServiceUpdate{deferredService: deferredService{req: svc.req, fields: svc.fields, app: app}}
-			err = s.seedStackService(ctx, svc, app, seeding, s.envCompanion(ctx, u, appsByName, carriers))
+			if seeds, taken := pending[svc.req.Name]; taken {
+				u.seeds = seeds
+				err = s.writeStackCopies(ctx, svc, app, nil, u, appsByName, carriers)
+				delete(pending, svc.req.Name)
+			} else {
+				err = s.seedStackService(ctx, svc, app, seeding, s.envCompanion(ctx, u, appsByName, carriers))
+			}
 			v, app = u.view, u.app
 		default:
 			v, app, err = s.applyStackService(ctx, svc.req, svc.fields, appsByName, carriers)
@@ -2107,7 +2175,7 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 		}
 		app, u := serviceApps[svc.req.Name], held[svc.req.Name]
 		verbCtx, _ := stackServiceTarget(ctx, app)
-		values, err := s.generatedCopyValues(verbCtx, copies, refs, held)
+		values, err := s.generatedCopyValues(verbCtx, copies, refs, pending)
 		if err != nil {
 			err = fmt.Errorf("copying generated values into %q: %w", svc.req.Name, err)
 			tracker.fail(ctx, BlueprintResourceService, svc.req.Name, err)
@@ -2127,6 +2195,7 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 		if u != nil {
 			views[svc.req.Name], serviceApps[svc.req.Name] = u.view, u.app
 			delete(held, svc.req.Name)
+			delete(pending, svc.req.Name)
 			tracker.succeed(ctx, BlueprintResourceService, svc.req.Name)
 		}
 	}
@@ -2148,6 +2217,13 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 // so a re-sync keeps file order, which a domain handed between services relies
 // on (the apply's host-claim index). A reference cycle's back edges resolve
 // from the sibling's predicted slug (resolveProvisionalRefs, w8/316).
+//
+// A service the apply creates that copies an existing sibling's generated value
+// comes after the services that keep their place, so the sibling's store holds a
+// value this apply adds to it, and a refused one creates no service that runs
+// with it (w34-routine/580). Moving a create later is safe where moving an update
+// is not: a new service has no domain to give up. One that something earlier
+// references still comes before that.
 func referencedFirst(services []parsedService, existing map[string]*appv1alpha1.App) []parsedService {
 	index := make(map[string]int, len(services))
 	for i, svc := range services {
@@ -2172,6 +2248,13 @@ func referencedFirst(services []parsedService, existing map[string]*appv1alpha1.
 			}
 		}
 		ordered = append(ordered, services[i])
+	}
+	for i, svc := range services {
+		if existing[svc.req.Name] != nil || !slices.ContainsFunc(svc.generatedCopies, func(c generatedCopy) bool {
+			return !c.live && existing[c.source] != nil
+		}) {
+			visit(i)
+		}
 	}
 	for i := range services {
 		visit(i)
@@ -5761,11 +5844,12 @@ func (s *Service) createFromStack(ctx context.Context, req CreateRequest, desire
 // createdServicesSeedEnv is the env-store content each service the apply
 // creates gets with its first write, as a direct create's env does (w8/296):
 // its sync:false literals, its freshly minted generateValue keys, and its
-// copies of a sibling's such values or of what a source runs with (live). A seed or a copy written after the first
-// write would open a second deploy that supersedes the first. A service that
-// exists is left to the seed-once pass, and a copy whose source value does not
-// exist yet (a key this apply adds to an existing sibling) to the copy pass.
-// Without the create seeder nothing is written at create.
+// copies of a sibling's such values or of what a source runs with (live). A
+// seed or a copy written after the first write would open a second deploy that
+// supersedes the first. A service that exists is left to the seed-once pass. A
+// copy of a key this apply adds to an existing sibling has no value yet: the
+// create takes it when its turn comes (takeAddedCopies). Without the create
+// seeder nothing is written at create.
 func (s *Service) createdServicesSeedEnv(ctx context.Context, st parsedStack, appsByName map[string]*appv1alpha1.App, groupIDs map[string]string) (map[string]map[string]string, error) {
 	if s.CreateSecrets == nil {
 		return nil, nil
@@ -5808,9 +5892,8 @@ func (s *Service) createdServicesSeedEnv(ctx context.Context, st parsedStack, ap
 				if err := requireDeployAuthority(ctx, s); err != nil {
 					return nil, err
 				}
-				// A value the existing sibling does not hold yet (a key this
-				// apply adds to it) is left to the copy pass, so every read
-				// here is optional.
+				// The existing sibling may not hold the value yet (a key this
+				// apply adds to it), so every read here is optional.
 				sourceCtx, ref := stackServiceTarget(ctx, source)
 				values, err := s.EnvCopier.CopiedEnvValues(sourceCtx, []core.EnvVarCopy{{From: ref, FromKey: c.sourceKey, ToKey: c.key, Optional: true}})
 				if err != nil {

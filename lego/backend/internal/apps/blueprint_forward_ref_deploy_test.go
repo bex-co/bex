@@ -286,4 +286,11 @@ func TestReferencedFirstReordersOnlyForATargetThisApplyCreates(t *testing.T) {
 	if got := names(referencedFirst([]parsedService{web, api}, existing)); !slices.Equal(got, []string{"web", "api"}) {
 		t.Errorf("existing target: order = %v, want file order [web api]", got)
 	}
+	// A new service that copies an existing one's value waits for it; the
+	// existing ones keep their order (w34-routine/580).
+	worker := parsedService{req: CreateRequest{Name: "worker"}, generatedCopies: []generatedCopy{{key: "TOKEN", source: "api", sourceKey: "TOKEN"}}}
+	existing["web"] = &appv1alpha1.App{}
+	if got := names(referencedFirst([]parsedService{worker, web, api}, existing)); !slices.Equal(got, []string{"web", "api", "worker"}) {
+		t.Errorf("a new copy of an existing target: order = %v, want [web api worker]", got)
+	}
 }

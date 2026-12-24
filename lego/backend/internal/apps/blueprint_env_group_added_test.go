@@ -726,6 +726,35 @@ func TestABlueprintSyncThatCopiesAValueDeploysOnceWithTheGroupItAdds(t *testing.
 	}
 }
 
+// A service that joins a moving group is written last (groupLinkersLast), so one
+// the sync creates to copy its new value comes first. Each deploys once, with the
+// same value (w34-routine/580).
+func TestANewServiceTakesTheValueOfOneThatWaitsForAMovingGroup(t *testing.T) {
+	const worker = `  - name: worker
+    type: worker
+    runtime: image
+    image: {url: nginx:1}
+    plan: starter
+    envVars:
+      - {key: PEER, fromService: {type: web, name: web, envVarKey: TOKEN}}
+`
+	s := newAddedGroupStack(t)
+	s.sync(t, groupedResources(addedGroupImage, "shop", "production"))
+	sharedInStaging(t, s)
+	joins := addedGroupImage + "    envVars:\n      - {fromGroup: shared}\n" + envEntries(generatesToken)
+	triggers, releases := s.observed(t, groupedResources(declareShared+joins+worker, "shop", "production"))
+	if !slices.Equal(triggers, []string{store.TriggerBlueprintSync}) || len(s.st.deployCalls) != 1 {
+		t.Errorf("deploys = %+v, want web's one", s.st.deployCalls)
+	}
+	if len(releases) != 1 || !slices.Equal(releases[0], []string{s.shared + "-env"}) {
+		t.Errorf("web's releases ran groups %v, want one release with %s", releases, s.shared)
+	}
+	token := effectiveEnv(s.ctx, t, s.base, s.web(t))["TOKEN"]
+	if got := effectiveEnv(s.ctx, t, s.base, getTenantApp(t, s.base, "tea-a", "worker"))["PEER"]; got == "" || got != token {
+		t.Errorf("worker's PEER = %q, want web's TOKEN %q", got, token)
+	}
+}
+
 // refusingLinks refuses every link a sync makes, as the link's own checks do.
 type refusingLinks struct{ EnvGroupApplier }
 

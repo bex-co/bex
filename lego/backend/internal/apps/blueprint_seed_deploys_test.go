@@ -21,6 +21,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -44,6 +45,7 @@ type seedStack struct {
 	st       *recordingStore
 	kv       *memKV
 	env      *secrets.Service
+	created  []seedRelease // each service an App create wrote, with its first environment
 	releases []seedRelease
 }
 
@@ -58,15 +60,27 @@ func newSeedStack(t *testing.T, svc *Service, st *recordingStore, deploys rollou
 	t.Helper()
 	s := &seedStack{svc: svc, base: svc.Client, st: st, kv: newMemKV()}
 	restarts := map[string]string{}
+	released := func(ctx context.Context, cl client.Client, a *appv1alpha1.App) seedRelease {
+		return seedRelease{name: cmp.Or(a.Spec.DisplayName, core.AppPublicName(a)), env: effectiveEnv(ctx, t, cl, a)}
+	}
 	svc.Client = interceptor.NewClient(s.base.(client.WithWatch), interceptor.Funcs{
+		Create: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			if err := cl.Create(ctx, obj, opts...); err != nil {
+				return err
+			}
+			dryRun := len((&client.CreateOptions{}).ApplyOptions(opts).DryRun) != 0
+			if a, ok := obj.(*appv1alpha1.App); ok && !dryRun {
+				s.created = append(s.created, released(ctx, cl, a))
+			}
+			return nil
+		},
 		Patch: func(ctx context.Context, cl client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
 			if err := cl.Patch(ctx, obj, patch, opts...); err != nil {
 				return err
 			}
 			if a, ok := obj.(*appv1alpha1.App); ok && a.Spec.RestartedAt != restarts[a.Name] {
 				restarts[a.Name] = a.Spec.RestartedAt
-				name := cmp.Or(a.Spec.DisplayName, core.AppPublicName(a))
-				s.releases = append(s.releases, seedRelease{name: name, env: effectiveEnv(ctx, t, cl, a)})
+				s.releases = append(s.releases, released(ctx, cl, a))
 			}
 			return nil
 		},
@@ -98,7 +112,7 @@ func effectiveEnv(ctx context.Context, t *testing.T, cl client.Client, a *appv1a
 }
 
 // reset forgets what the last sync did.
-func (s *seedStack) reset() { s.st.deployCalls, s.releases = nil, nil }
+func (s *seedStack) reset() { s.st.deployCalls, s.created, s.releases = nil, nil, nil }
 
 // triggers are the triggers of the deploys opened since reset.
 func (s *seedStack) triggers() []string {
@@ -166,6 +180,16 @@ const (
 	promptsSeeded  = "{key: SEEDED, sync: false, value: once}"
 )
 
+// copyOf is an envVars entry that copies fromKey of the web service from.
+func copyOf(key, from, fromKey string) string {
+	return fmt.Sprintf("{key: %s, fromService: {type: web, name: %s, envVarKey: %s}}", key, from, fromKey)
+}
+
+// namedWeb is markedWeb's service under another name, to follow it in a file.
+func namedWeb(name, mark string, entries ...string) string {
+	return strings.TrimPrefix(strings.Replace(markedWeb(mark, entries...), "name: web", "name: "+name, 1), "services:\n")
+}
+
 // w34-routine/571: a sync that changes a service and gives it a new
 // generateValue variable deployed the change first, without the variable, and
 // then deployed again to add it, as if someone had edited the environment. It
@@ -225,16 +249,8 @@ func TestARefusedHalfOfASeedingSyncWritesNeither(t *testing.T) {
 		wrong string
 	}{
 		"the variable limit": {
-			setup: func(t *testing.T, s *seedStack) {
-				full := make([]secrets.EnvVarView, 500)
-				for i := range full {
-					full[i] = secrets.EnvVarView{Key: fmt.Sprintf("KEY_%d", i), Value: "v", ValueSet: true}
-				}
-				if _, err := s.env.SetEnvVars(ownershipCtx(), stackServiceRef(s.app(t, "web")), full); err != nil {
-					t.Fatal(err)
-				}
-			},
-			want: `seeding env for "web": environment variable limit of 500 exceeded`,
+			setup: func(t *testing.T, s *seedStack) { fillEnv(t, s, "web") },
+			want:  `seeding env for "web": environment variable limit of 500 exceeded`,
 		},
 		"the change itself": {
 			setup: func(_ *testing.T, s *seedStack) { s.svc.Client = refusingAppPatches(s.base) },
@@ -317,12 +333,6 @@ func TestABlueprintSyncsReleaseTakesWhatWasSavedWithoutADeploy(t *testing.T) {
 // settings, in one store write and one deploy. Two that copy each other's new
 // generated values each hold the value the other runs with.
 func TestABlueprintSyncDeploysOnceAServiceThatIsSeededAndCopies(t *testing.T) {
-	copies := func(key, from, fromKey string) string {
-		return fmt.Sprintf("{key: %s, fromService: {type: web, name: %s, envVarKey: %s}}", key, from, fromKey)
-	}
-	service := func(name, mark string, entries ...string) string {
-		return strings.TrimPrefix(strings.Replace(markedWeb(mark, entries...), "name: web", "name: "+name, 1), "services:\n")
-	}
 	const before = "1"
 	for name, tc := range map[string]struct {
 		mark           string
@@ -331,23 +341,23 @@ func TestABlueprintSyncDeploysOnceAServiceThatIsSeededAndCopies(t *testing.T) {
 		seedsA, seedsB []string
 	}{
 		"a changed service that copies a new value": {
-			mark: "2", a: []string{promptsSeeded, generatesToken, copies("B_TOKEN", "b", "TOKEN")}, b: []string{generatesToken},
+			mark: "2", a: []string{promptsSeeded, generatesToken, copyOf("B_TOKEN", "b", "TOKEN")}, b: []string{generatesToken},
 			wantA: map[string]string{"B_TOKEN": "b.TOKEN"}, seedsA: []string{"SEEDED", "TOKEN"}, seedsB: []string{"TOKEN"},
 		},
 		"services that copy each other": {
-			mark: "2", a: []string{generatesToken, copies("B_TOKEN", "b", "TOKEN")}, b: []string{generatesToken, copies("A_TOKEN", "a", "TOKEN")},
+			mark: "2", a: []string{generatesToken, copyOf("B_TOKEN", "b", "TOKEN")}, b: []string{generatesToken, copyOf("A_TOKEN", "a", "TOKEN")},
 			wantA: map[string]string{"B_TOKEN": "b.TOKEN"}, wantB: map[string]string{"A_TOKEN": "a.TOKEN"}, seedsA: []string{"TOKEN"}, seedsB: []string{"TOKEN"},
 		},
 		"services that copy each other, their settings unchanged": {
-			mark: before, a: []string{generatesToken, copies("B_TOKEN", "b", "TOKEN")}, b: []string{generatesToken, copies("A_TOKEN", "a", "TOKEN")},
+			mark: before, a: []string{generatesToken, copyOf("B_TOKEN", "b", "TOKEN")}, b: []string{generatesToken, copyOf("A_TOKEN", "a", "TOKEN")},
 			wantA: map[string]string{"B_TOKEN": "b.TOKEN"}, wantB: map[string]string{"A_TOKEN": "a.TOKEN"}, seedsA: []string{"TOKEN"}, seedsB: []string{"TOKEN"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newServiceSeedStack(t)
-			s.sync(t, "services:\n"+service("a", before)+service("b", before))
+			s.sync(t, "services:\n"+namedWeb("a", before)+namedWeb("b", before))
 			writes := map[string]uint64{"a": s.storeWrites("a"), "b": s.storeWrites("b")}
-			manifest := "services:\n" + service("a", tc.mark, tc.a...) + service("b", tc.mark, tc.b...)
+			manifest := "services:\n" + namedWeb("a", tc.mark, tc.a...) + namedWeb("b", tc.mark, tc.b...)
 			s.sync(t, manifest)
 
 			if got := s.triggers(); !slices.Equal(got, []string{store.TriggerBlueprintSync, store.TriggerBlueprintSync}) {
@@ -505,5 +515,168 @@ func TestABlueprintSyncBuildsABuildSourceOnceWithTheVariableItGenerates(t *testi
 	}
 	if env := effectiveEnv(context.Background(), t, s.base, carrier("fresh")); env["MARK"] != "1" || env["TOKEN"] == "" || env["TOKEN"] == token || env["SEEDED"] != "once" {
 		t.Errorf("the new build source's first build has %v, want its own variables", env)
+	}
+}
+
+// w34-routine/580: a service the sync creates that copies a value the same sync
+// generates on an existing service was created without it, and a second deploy
+// added it. Its first release has it, wherever the file declares it, beside
+// copies of a value held before and of one a service created with it holds.
+func TestABlueprintSyncCreatesAServiceWithTheValueItGeneratesOnAnExistingOne(t *testing.T) {
+	const other = "{key: OTHER, generateValue: true}"
+	for _, surface := range []string{"REST", "GraphQL", "MCP"} {
+		t.Run(surface, func(t *testing.T) {
+			s := newServiceSeedStack(t)
+			s.svc.GitFetcher = multiPathFetcher{byPath: map[string]string{pathSite: markedWeb("1", generatesToken)}}
+			bp := connectA(t, s.svc)
+			s.reset()
+			syncBlueprintOnSurface(t, s.svc, surface, bp.ID, markedWeb("1", generatesToken))
+			token := effectiveEnv(context.Background(), t, s.base, s.app(t, "web"))["TOKEN"]
+
+			copies := []string{copyOf("HELD", "web", "TOKEN"), copyOf("PEER", "web", "OTHER"), copyOf("FRESH", "fresh", "TOKEN")}
+			manifest := "services:\n" + namedWeb("above", "1", copies...) +
+				namedWeb("web", "1", generatesToken, other) +
+				namedWeb("fresh", "1", generatesToken) + namedWeb("below", "1", copies...)
+			s.reset()
+			syncBlueprintOnSurface(t, s.svc, surface, bp.ID, manifest)
+
+			if len(s.releases) != 1 || s.releases[0].name != "web" {
+				t.Fatalf("redeployed %+v, want web once", s.releases)
+			}
+			if got := s.triggers(); !slices.Equal(got, []string{store.TriggerBlueprintSync}) {
+				t.Errorf("deploys = %v, want the sync's one of web", got)
+			}
+			first := map[string]map[string]string{}
+			for _, c := range s.created {
+				first[c.name] = c.env
+			}
+			if len(s.created) != 3 || len(first) != 3 {
+				t.Fatalf("created %+v, want above, fresh and below", s.created)
+			}
+			web := s.releases[0].env
+			if web["OTHER"] == "" || web["TOKEN"] != token {
+				t.Errorf("web runs with %v, want a new OTHER and the TOKEN it held", web)
+			}
+			want := map[string]string{"MARK": "1", "HELD": token, "PEER": web["OTHER"], "FRESH": first["fresh"]["TOKEN"]}
+			for _, name := range []string{"above", "below"} {
+				if !maps.Equal(first[name], want) {
+					t.Errorf("%s's first release has %v, want %v", name, first[name], want)
+				}
+			}
+
+			s.reset()
+			syncBlueprintOnSurface(t, s.svc, surface, bp.ID, manifest)
+			if len(s.st.deployCalls)+len(s.releases)+len(s.created) != 0 {
+				t.Errorf("the same file again opened %v", s.triggers())
+			}
+		})
+	}
+}
+
+// The new service and the existing one each deploy once whichever is written
+// first: one the existing service references, or gives a value of its own to, is
+// created before it, with the value it is about to be given.
+func TestABlueprintSyncDeploysOnceEachSideOfACopyIntoANewService(t *testing.T) {
+	existing := namedWeb("first", "1") + namedWeb("web", "1")
+	newcomer := namedWeb("new", "1", generatesToken, copyOf("PEER", "web", "TOKEN"))
+	for name, tc := range map[string]struct {
+		first, web []string
+		releases   []string // the existing services the sync deploys
+		copies     map[string]string
+	}{
+		"nothing references it": {web: []string{generatesToken}, releases: []string{"web"}},
+		"its source references it": {
+			web:      []string{generatesToken, "{key: NEW_HOST, fromService: {type: web, name: new, property: host}}"},
+			releases: []string{"web"},
+		},
+		"its source needs its id": {
+			web:      []string{generatesToken, "{key: NEW_ID, fromService: {type: web, name: new, envVarKey: RENDER_SERVICE_ID}}"},
+			releases: []string{"web"},
+		},
+		"its source copies its value": {
+			web: []string{generatesToken, copyOf("NEW_TOKEN", "new", "TOKEN")}, releases: []string{"web"},
+			copies: map[string]string{"NEW_TOKEN": "new"},
+		},
+		"its source copies another new value": {
+			first: []string{generatesToken}, web: []string{generatesToken, copyOf("FIRST_TOKEN", "first", "TOKEN")}, releases: []string{"first", "web"},
+			copies: map[string]string{"FIRST_TOKEN": "first"},
+		},
+		"another service references it": {
+			first: []string{"{key: NEW_HOST, fromService: {type: web, name: new, property: host}}"}, web: []string{generatesToken},
+			releases: []string{"first", "web"},
+		},
+	} {
+		for order, file := range map[string]func(existing string) string{
+			"above": func(existing string) string { return "services:\n" + newcomer + existing },
+			"below": func(existing string) string { return "services:\n" + existing + newcomer },
+		} {
+			t.Run(name+", declared "+order, func(t *testing.T) {
+				s := newServiceSeedStack(t)
+				s.sync(t, "services:\n"+existing)
+				manifest := file(namedWeb("first", "1", tc.first...) + namedWeb("web", "1", tc.web...))
+				s.sync(t, manifest)
+
+				envs := map[string]map[string]string{}
+				var released []string
+				for _, r := range s.releases {
+					envs[r.name] = r.env
+					released = append(released, r.name)
+				}
+				slices.Sort(released)
+				if !slices.Equal(released, tc.releases) || len(s.st.deployCalls) != len(tc.releases) {
+					t.Errorf("redeployed %v (%v), want %v once each", released, s.triggers(), tc.releases)
+				}
+				if len(s.created) != 1 {
+					t.Fatalf("created %+v, want new once", s.created)
+				}
+				envs["new"] = s.created[0].env
+				if got := envs["new"]["PEER"]; got == "" || got != envs["web"]["TOKEN"] {
+					t.Errorf("new's first release has PEER %q, want web's TOKEN %q", got, envs["web"]["TOKEN"])
+				}
+				for key, source := range tc.copies {
+					if got := envs["web"][key]; got == "" || got != envs[source]["TOKEN"] {
+						t.Errorf("web's %s = %q, want %s's TOKEN %q", key, got, source, envs[source]["TOKEN"])
+					}
+				}
+
+				s.sync(t, manifest)
+				if len(s.st.deployCalls)+len(s.releases)+len(s.created) != 0 {
+					t.Errorf("the same file again opened %v", s.triggers())
+				}
+			})
+		}
+	}
+}
+
+// A value its existing source refuses creates no service that holds it.
+func TestARefusedSeedCreatesNoServiceThatCopiesIt(t *testing.T) {
+	newcomer := namedWeb("new", "1", copyOf("PEER", "web", "TOKEN"))
+	web := namedWeb("web", "1", generatesToken)
+	for order, manifest := range map[string]string{"above": newcomer + web, "below": web + newcomer} {
+		t.Run(order, func(t *testing.T) {
+			s := newServiceSeedStack(t)
+			s.sync(t, markedWeb("1"))
+			fillEnv(t, s, "web")
+			s.reset()
+			const want = `seeding env for "web": environment variable limit of 500 exceeded`
+			if err := s.deploy("services:\n" + manifest); err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("sync = %v, want %q", err, want)
+			}
+			if len(s.created)+len(s.st.deployCalls) != 0 {
+				t.Errorf("the refused sync created %+v and opened %v", s.created, s.triggers())
+			}
+		})
+	}
+}
+
+// fillEnv gives the named service as many variables as it may hold.
+func fillEnv(t *testing.T, s *seedStack, name string) {
+	t.Helper()
+	full := make([]secrets.EnvVarView, 500)
+	for i := range full {
+		full[i] = secrets.EnvVarView{Key: fmt.Sprintf("KEY_%d", i), Value: "v", ValueSet: true}
+	}
+	if _, err := s.env.SetEnvVars(ownershipCtx(), stackServiceRef(s.app(t, name)), full); err != nil {
+		t.Fatal(err)
 	}
 }
