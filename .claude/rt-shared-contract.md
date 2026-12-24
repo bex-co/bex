@@ -55,6 +55,7 @@ Each of these has already cost one or more PRs in triage. A candidate that reope
 - **Sandbox shared-filesystem mounts:** `/opt`, `/tmp` and `/var` are accepted, as Render accepts them. Only `/` and paths inside a system directory such as `/proc`, `/etc` or `/usr` are refused (#413, #523, #525).
 - **Hobby billing email:** every write is refused on Hobby, whatever the address (ADR030 §9, #544).
 - **Mobile resource actions:** mobile hides every non-allowed action, so a reason-only `KNOWN_REASONS` entry changes nothing (#565). Freshness work on the resource-action hook must keep the last fresh answer through a same-binding re-ask, and stamp an answer by the binding it was fetched for, never cached data under a new binding (#568, #574).
+- **Postgres read-replica ids (`<primary>-ro-<key>`):** authorize on the primary (`resolveLiveTarget`). Then a read of the primary's shared spec or status answers the primary's state: allow list, users, credentials, parameters, exports, recovery (#557, #567, #614). A per-node read dials the replica itself, never the primary under the replica's name: insights, SQL queries, extensions, logs (#585, #590, #595, #605). Every primary-only write refuses a replica id with `POSTGRES_REPLICA_PRIMARY_ONLY` after authorization.
 - **GitOps promotion:** the production branch was dropped (ADR132 revert). Promotion-guard fixes stay closed unless a promotion design returns to `main` (#550).
 
 ## Default Scope (Whole-Repo Production Code, Not a Fixed Module List)
