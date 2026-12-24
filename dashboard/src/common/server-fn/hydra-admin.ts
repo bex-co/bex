@@ -1,4 +1,8 @@
-import { Configuration, OAuth2Api } from "@ory/client-fetch";
+import {
+  Configuration,
+  OAuth2Api,
+  type OAuth2ConsentSession,
+} from "@ory/client-fetch";
 
 /**
  * Hydra's admin API (`HYDRA_ADMIN_URL`, e.g. in-cluster
@@ -11,4 +15,41 @@ export function hydraAdmin(): OAuth2Api | null {
   const admin = process.env.HYDRA_ADMIN_URL?.replace(/\/$/, "");
   if (!admin) return null;
   return new OAuth2Api(new Configuration({ basePath: admin }));
+}
+
+/** Hydra's largest page. */
+const CONSENT_PAGE_SIZE = 500;
+
+/** The `page_token` of a Link header's rel="next" entry, if it has one. */
+function nextPageToken(link: string | null): string | undefined {
+  const next = link?.match(/<([^>]*)>\s*;\s*rel="next"/)?.[1];
+  if (!next) return undefined;
+  // Hydra sends a relative URL, and only its token is read.
+  const token = new URL(next, "http://hydra").searchParams.get("page_token");
+  if (!token) throw new Error("Hydra sent a next page without its token");
+  return token;
+}
+
+/**
+ * Every consent a person gave and has not revoked, across all of Hydra's pages.
+ * Hydra leaves out one it accepted on the strength of an earlier one (`skip`).
+ * Throws when any page cannot be read: a short list is never passed off as the
+ * whole one.
+ */
+export async function listConsentSessions(
+  hydra: OAuth2Api,
+  subject: string,
+): Promise<OAuth2ConsentSession[]> {
+  const sessions: OAuth2ConsentSession[] = [];
+  let pageToken: string | undefined;
+  do {
+    const page = await hydra.listOAuth2ConsentSessionsRaw({
+      subject,
+      pageSize: CONSENT_PAGE_SIZE,
+      pageToken,
+    });
+    sessions.push(...(await page.value()));
+    pageToken = nextPageToken(page.raw.headers.get("link"));
+  } while (pageToken);
+  return sessions;
 }

@@ -40,7 +40,7 @@ Every case was reproduced on bex's Hydra v26.2.0 build and Kratos v26.2.0 in thr
 | I7 | A consent decision needs a same-origin POST, the session that owns the challenge and the CSRF token | Holds | a cross-site POST, a wrong token, and another person's session presenting the member's token are each refused with 403 |
 | I8 | A login challenge answered by a browser that did not start it goes nowhere | Holds | Hydra refuses the login verifier (`request_forbidden`, no CSRF value), so no code is issued, and the starting browser is back on the login page |
 | I9 | `auth-bootstrap-client.sh` said the mobile client keeps explicit consent | Was stale; corrected | it registered `bex-mobile` with `skip_consent: true` and the private-use scheme since the https callback was reverted (ADR012 §8b) |
-| I10 | A remembered consent is safe to accept headless | **Fixed** (F2) for public clients without an https callback | Hydra v26.2.0 marks a public loopback client's consent skippable for an hour after an approval, with and without `prompt=none` |
+| I10 | A remembered consent is safe to accept headless | **Fixed** (F2) for public clients without an https callback | Hydra v26.2.0 marks a public loopback client's consent skippable for an hour after an approval, with and without `prompt=none`. Since 2026-12-23 the dashboard also checks the approval itself ([ADR012 §7](ADR012-auth.md#7-oauth-21-provider-for-agents-one-dashboard-login-first-party-sessions--third-party-clients-w4m9)) |
 
 ## Findings
 

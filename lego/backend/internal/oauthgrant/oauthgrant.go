@@ -39,6 +39,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -299,34 +300,74 @@ type consentSession struct {
 	} `json:"consent_request"`
 }
 
-// errMoreThanOnePage refuses a consent-session listing Hydra pages.
-var errMoreThanOnePage = errors.New("hydra lists more consent sessions for this subject than one page")
+// consentMaxPages bounds the walk over a subject's consent sessions, 500 a
+// page: Hydra encrypts each cursor afresh, so a loop on its side need not
+// repeat one.
+const consentMaxPages = 1000
 
-// consentSessions lists every consent session Hydra holds for subject. It
-// refuses a listing Hydra pages, so a caller never silently reads only the
-// first page.
+// consentSessions lists every consent session Hydra holds for subject,
+// following its cursor to the last page. A walk that stops earlier is an error,
+// never a short list.
 func (h hydraAdmin) consentSessions(ctx context.Context, subject string) ([]consentSession, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
-		h.consentSessionsURL(url.Values{"subject": {subject}, "page_size": {"500"}}), nil)
+	query := url.Values{"subject": {subject}, "page_size": {"500"}}
+	var all []consentSession
+	for range consentMaxPages {
+		page, next, err := h.consentPage(ctx, query)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, page...)
+		if next == "" {
+			return all, nil
+		}
+		query.Set("page_token", next)
+	}
+	return nil, fmt.Errorf("hydra list consent sessions: more than %d pages", consentMaxPages)
+}
+
+// consentPage reads one page of the listing, and the token of the page after
+// it ("" on the last one).
+func (h hydraAdmin) consentPage(ctx context.Context, query url.Values) ([]consentSession, string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, h.consentSessionsURL(query), nil)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	resp, err := h.client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	defer core.DrainClose(resp)
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("hydra list consent sessions returned %s", resp.Status)
-	}
-	if strings.Contains(resp.Header.Get("Link"), `rel="next"`) {
-		return nil, errMoreThanOnePage
+		return nil, "", fmt.Errorf("hydra list consent sessions returned %s", resp.Status)
 	}
 	var sessions []consentSession
 	if err := json.NewDecoder(resp.Body).Decode(&sessions); err != nil {
-		return nil, fmt.Errorf("hydra list consent sessions: %w", err)
+		return nil, "", fmt.Errorf("hydra list consent sessions: %w", err)
 	}
-	return sessions, nil
+	next, err := nextPageToken(resp.Header.Get("Link"))
+	return sessions, next, err
+}
+
+// nextLink matches the rel="next" entry of Hydra's Link header.
+var nextLink = regexp.MustCompile(`<([^>]*)>\s*;\s*rel="next"`)
+
+// nextPageToken is the page_token of a Link header's rel="next" entry, "" when
+// it has none. A next page without a token cannot be followed: an error, not
+// the end of the list.
+func nextPageToken(link string) (string, error) {
+	m := nextLink.FindStringSubmatch(link)
+	if m == nil {
+		return "", nil
+	}
+	u, err := url.Parse(m[1])
+	if err != nil {
+		return "", fmt.Errorf("hydra list consent sessions: next page: %w", err)
+	}
+	token := u.Query().Get("page_token")
+	if token == "" {
+		return "", errors.New("hydra list consent sessions: next page without its token")
+	}
+	return token, nil
 }
 
 // clientName is a client's registered client_name; known is false when Hydra
@@ -355,14 +396,9 @@ func (h hydraAdmin) clientName(ctx context.Context, clientID string) (name strin
 }
 
 // Grants lists the clients a subject has consented to, one entry per client
-// with the union of the scopes granted and the latest grant time. It refuses a
-// listing Hydra pages, so a revocation of "every client" never silently stops
-// at the first page.
+// with the union of the scopes granted and the latest grant time.
 func (r *Revoker) Grants(ctx context.Context, subject string) ([]Grant, error) {
 	sessions, err := r.hydra().consentSessions(ctx, subject)
-	if errors.Is(err, errMoreThanOnePage) {
-		return nil, fmt.Errorf("%w; name the client instead of --all-clients", err)
-	}
 	if err != nil {
 		return nil, err
 	}

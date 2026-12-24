@@ -93,6 +93,8 @@ OBS_SECRET="e2e-grafana-$(python3 -c 'import secrets;print(secrets.token_hex(8))
 OPS_TOKEN="$(python3 -c 'import secrets;print(secrets.token_hex(16))')"
 
 TMP="$(mktemp -d)"
+# Kratos reads its config from here as its own non-root user (rootful Docker).
+chmod 755 "$TMP"
 DASH_PGID=""
 API_PGID=""
 

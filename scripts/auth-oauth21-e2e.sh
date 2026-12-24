@@ -60,6 +60,13 @@
 # bex-desktop and bex-mobile and a remembered claude approval included, and
 # prompt=none is answered consent_required (docs/ADR012-auth.md §7).
 #
+# Leg extra/wider: a remembered approval skips the page only for what it covers;
+# anything wider is asked again, is listed under Connected Agents, and stays
+# listed for as long as its tokens refresh (docs/ADR012-auth.md §7).
+#
+# Leg extra/aal2: a client with no consent page waits for the second factor the
+# browser's session owes.
+#
 # Hydra runs with production's two client settings (hydra.values.yaml): the
 # public registration endpoint is off and outgoing calls reach public addresses
 # only. Leg 6 checks both, and the script's own test clients are created through
@@ -241,9 +248,12 @@ selfservice:
   allowed_return_urls: [$DASH, $ISSUER]
   methods:
     password: { enabled: true }
+    totp: { enabled: true }
   flows:
     login:
       ui_url: $DASH/auth/login
+    settings:
+      ui_url: $DASH/settings
     registration:
       enabled: true
       ui_url: $DASH/auth/sign-up
@@ -255,6 +265,10 @@ selfservice:
 identity:
   default_schema_id: default
   schemas: [{ id: default, url: file:///etc/config/kratos/identity.schema.json }]
+# As in production: a session owes the second factor its account has.
+session:
+  whoami:
+    required_aal: highest_available
 secrets:
   cookie: [e2e-only-cookie-secret-32-chars-xx]
   cipher: [e2e-only-cipher-secret-32-chars!]
@@ -759,8 +773,8 @@ echo "-> extra/native a public client's loopback or private-use callback asks th
 # A loopback port or a private-use scheme does not identify the client that
 # receives the code (RFC 8252 §8.6), so the consent route accepts no such
 # consent headless: not the platform's own bex-desktop and bex-mobile
-# (skip_consent), and not claude's approval above, which Hydra remembers for an
-# hour. prompt=none, which allows no page, is answered consent_required.
+# (skip_consent), and not claude's approval above, which Hydra remembers.
+# prompt=none, which allows no page, is answered consent_required.
 JAR_NATIVE="$TMP/native.jar"
 dashboard_sign_in "$JAR_NATIVE"
 DESKTOP_REDIRECT="http://127.0.0.1:$(loopback_port)/callback"
@@ -788,6 +802,55 @@ expect_at "$REMEMBERED_REDIRECT" "$final" "prompt=none did not come back to the 
 [ "$(qparam "$final" error)" = "consent_required" ] && [ -z "$(qparam "$final" code)" ] ||
   { echo "error: prompt=none was not answered consent_required: $final" >&2; exit 1; }
 echo "  ✓ bex-desktop (127.0.0.1, localhost), bex-mobile and a remembered claude show the consent page; approve -> token -> refresh; prompt=none -> consent_required"
+
+echo "-> extra/wider a remembered approval answers only for what it covers..."
+JAR_WIDER="$TMP/wider.jar"
+CLAUDE_WEB=https://claude.ai/api/mcp/auth_callback # never fetched: follow stops at the callback
+connected_scopes() { # client_id -> its scopes under Connected Agents, sorted ("" when not listed)
+  curl -sf -b "$JAR_WIDER" "$DASH/api/connected-agents" |
+    python3 -c "import sys,json; print(' '.join(sorted(s for a in json.load(sys.stdin) if a['clientId'] == '$1' for s in a['scopes'])))"
+}
+dashboard_sign_in "$JAR_WIDER"
+status="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Origin: $DASH" -H 'Content-Type: application/json' \
+  -b "$JAR_WIDER" -d '{"clientId":"claude"}' "$DASH/api/connected-agents")"
+[ "$status" = "204" ] || { echo "error: dropping claude's earlier approvals returned $status" >&2; exit 1; }
+final="$(agent_authorize claude "$CLAUDE_REDIRECT" "bex.read" state-narrow "$JAR_WIDER" "&resource=$RESOURCE")"
+expect_at "$DASH/auth/consent" "$final" "claude's first authorization did not reach the consent page"
+final="$(consent_decide approve "$JAR_WIDER" "$CLAUDE_REDIRECT")"
+expect_at "$CLAUDE_REDIRECT" "$final" "approve did not reach claude's callback"
+[ "$(connected_scopes claude)" = "bex.read" ] || { echo "error: claude is listed with '$(connected_scopes claude)', want bex.read" >&2; exit 1; }
+final="$(agent_authorize claude "$CLAUDE_WEB" "bex.read" state-same "$JAR_WIDER" "&resource=$RESOURCE")"
+expect_at "$CLAUDE_WEB" "$final" "the scope just approved was asked about again"
+# No scope at all is granted every capability: more than the approval.
+: >"$TMP/follow.chain"
+final="$(agent_authorize claude "$CLAUDE_WEB" "" state-wider "$JAR_WIDER" "&resource=$RESOURCE")"
+# The restarted authorization passes the login page too, as every one does.
+final="$(login_if_asked "$final" "$JAR_WIDER" "$CLAUDE_WEB")"
+expect_at "$DASH/auth/consent" "$final" "a wider grant was accepted without the member"
+[ "$(grep -c "^$ISSUER/oauth2/auth?response_type=" "$TMP/follow.chain")" = "2" ] ||
+  { echo "error: the wider grant was not restarted exactly once: $(cat "$TMP/follow.chain")" >&2; exit 1; }
+grep -q 'bex.sensitive' "$TMP/page.html" || { echo "error: the consent page does not list the wider grant" >&2; exit 1; }
+final="$(consent_decide approve "$JAR_WIDER" "$CLAUDE_WEB")"
+expect_at "$CLAUDE_WEB" "$final" "approve did not reach claude's web callback"
+[ "$(qparam "$final" state)" = "state-wider" ] || { echo "error: state mismatch: $final" >&2; exit 1; }
+agent_token "$final" claude "$CLAUDE_WEB"
+assert_agent_token "$(token_field access_token)" "claude's wider approval"
+case " $(connected_scopes claude) " in *" bex.sensitive "*) ;; *) echo "error: the wider approval is not listed: $(connected_scopes claude)" >&2; exit 1 ;; esac
+final="$(agent_authorize claude "$CLAUDE_WEB" "" state-covered "$JAR_WIDER" "&resource=$RESOURCE")"
+expect_at "$CLAUDE_WEB" "$final" "a grant approved a moment ago was asked about again"
+# Hydra stops listing a consent once a positive remember_for passes.
+subject="$(curl -sf -b "$JAR_WIDER" "$KRATOS_PUB/sessions/whoami" | python3 -c "import sys,json; print(json.load(sys.stdin)['identity']['id'])")"
+curl -sf "$HYDRA_ADM/admin/oauth2/auth/sessions/consent?subject=$subject&page_size=500" | python3 -c "
+import sys, json
+s = json.load(sys.stdin)
+assert s and all(c.get('remember') and not c.get('remember_for') for c in s), s
+" || { echo "error: a consent would drop off Connected Agents while its tokens still refresh" >&2; exit 1; }
+status="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Origin: $DASH" -H 'Content-Type: application/json' \
+  -b "$JAR_WIDER" -d '{"clientId":"claude"}' "$DASH/api/connected-agents")"
+[ "$status" = "204" ] || { echo "error: revoking claude returned $status" >&2; exit 1; }
+agent_refresh claude 2>/dev/null && { echo "error: a revoked claude still refreshes" >&2; exit 1; }
+[ -z "$(connected_scopes claude)" ] || { echo "error: a revoked claude is still listed" >&2; exit 1; }
+echo "  ✓ the same scope skips the page; a wider grant is asked once, listed and then remembered; revoking it stops its refresh token"
 
 echo "-> extra/w7-m426 an API key is a bearer token: mint -> REST, GraphQL, MCP -> wrong key -> exchange -> revoke..."
 API="http://localhost:$API_PORT"
@@ -1099,6 +1162,51 @@ assert_bearer_works "$(token_field access_token)"
 agent_refresh "$CLI_CLIENT"
 assert_bearer_works "$(token_field access_token)"
 echo "  ✓ device page -> Authorize -> no password -> success page -> the CLI's token works, before and after a refresh"
+
+echo "-> extra/aal2 a client with no consent page still waits for the second factor the session owes..."
+# Last: from here on the test user has a second factor. JAR_DASH signed in
+# before it existed, and Hydra still remembers that browser.
+totp_code() { # base32 secret -> the current code
+  python3 -c "
+import base64, hashlib, hmac, struct, sys, time
+s = sys.argv[1]
+key = base64.b32decode(s + '=' * (-len(s) % 8))
+d = hmac.new(key, struct.pack('>Q', int(time.time()) // 30), hashlib.sha1).digest()
+o = d[-1] & 15
+print('%06d' % ((struct.unpack('>I', d[o:o + 4])[0] & 0x7FFFFFFF) % 10**6))" "$1"
+}
+kratos_field() { # flow_json python-expression over the flow f and its nodes n(id or name)
+  echo "$1" | python3 -c "
+import sys, json
+f = json.load(sys.stdin)
+n = lambda k: next(x['attributes'] for x in f['ui']['nodes'] if k in (x['attributes'].get('id'), x['attributes'].get('name')))
+print($2)"
+}
+totp_submit() { # flow_json jar secret
+  curl -s -c "$2" -b "$2" -H 'Accept: application/json' -H 'Content-Type: application/json' \
+    -d "{\"method\":\"totp\",\"totp_code\":\"$(totp_code "$3")\",\"csrf_token\":\"$(kratos_field "$1" "n('csrf_token')['value']")\"}" \
+    "$(kratos_field "$1" "f['ui']['action']")"
+}
+flow="$(curl -s -c "$JAR_CLI" -b "$JAR_CLI" -H 'Accept: application/json' "$KRATOS_PUB/self-service/settings/browser")"
+TOTP_SECRET="$(kratos_field "$flow" "n('totp_secret_key')['text']['text']")"
+totp_submit "$flow" "$JAR_CLI" "$TOTP_SECRET" | python3 -c "import sys,json; assert json.load(sys.stdin)['state'] == 'success'" ||
+  { echo "error: enrolling the second factor failed" >&2; exit 1; }
+[ "$(curl -s -o /dev/null -w '%{http_code}' -b "$JAR_DASH" "$KRATOS_PUB/sessions/whoami")" = "403" ] ||
+  { echo "error: the older session owes no second factor, so the leg proves nothing" >&2; exit 1; }
+# First, since a browser finishes only the last authorization it started.
+final="$(authorize "$TRUSTED_CLIENT" "state-aal2-none" "$JAR_DASH" "" "&prompt=none")"
+expect_at "$CALLBACK" "$final" "prompt=none did not come back to the callback"
+[ "$(qparam "$final" error)" = "login_required" ] || { echo "error: prompt=none was not answered login_required: $final" >&2; exit 1; }
+final="$(authorize "$TRUSTED_CLIENT" "state-aal2" "$JAR_DASH")"
+expect_at "$DASH/auth/login?" "$final" "a session owing a second factor was accepted"
+[ "$(qparam "$final" aal)" = "aal2" ] || { echo "error: the login page was not asked for the second factor: $final" >&2; exit 1; }
+next="$(qparam "$final" next)"
+flow="$(curl -s -c "$JAR_DASH" -b "$JAR_DASH" -H 'Accept: application/json' "$KRATOS_PUB/self-service/login/browser?aal=aal2")"
+totp_submit "$flow" "$JAR_DASH" "$TOTP_SECRET" >/dev/null
+final="$(follow "$DASH$next" "$JAR_DASH")"
+expect_at "$CALLBACK" "$final" "the second factor did not finish the sign-in"
+assert_bearer_works "$(exchange "$final" "$TRUSTED_CLIENT")"
+echo "  ✓ step-up first, then the sign-in finishes with no page; prompt=none -> login_required"
 
 if [ -n "${HOLD:-}" ]; then
   echo

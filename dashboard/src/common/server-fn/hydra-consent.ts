@@ -4,7 +4,10 @@ import type {
   OAuth2ConsentRequest,
   Session,
 } from "@ory/client-fetch";
-import { hydraAdmin } from "@/common/server-fn/hydra-admin";
+import {
+  hydraAdmin,
+  listConsentSessions,
+} from "@/common/server-fn/hydra-admin";
 import { fetchSession } from "@/common/server-fn/session";
 import type { SessionState } from "@/common/server-fn/session";
 import { isSameOrigin } from "@/common/server-fn/same-origin";
@@ -32,11 +35,14 @@ import { ssrForwardedHeaders } from "@/common/apollo/factory.server";
 //
 //   * trusted/remembered clients (Hydra `skip`, `skip_consent: true`, or the
 //     operator's OAUTH_TRUSTED_CLIENTS allowlist) auto-accept headlessly, no UI,
-//     when the client's identity is assured (clientIdentityAssured);
+//     when the client's identity is assured (clientIdentityAssured) and the
+//     browser holds the challenge's own full session. A remembered consent
+//     counts only while a recent approval covers the whole grant
+//     (recentlyApproved);
 //   * every other client — a coding agent, say — renders a
 //     consent page and the signed-in human approves or denies it themselves
-//     (w4/m16). Approval grants exactly the requested scopes/audience and is
-//     remembered for REMEMBER_FOR_SECONDS; denial rejects the flow.
+//     (w4/m16). Approval grants exactly the requested scopes/audience and
+//     answers for REMEMBER_FOR_SECONDS; denial rejects the flow.
 //
 // Every failure path denies: no lookup, no session, a session that doesn't own
 // the challenge's subject, a cross-site POST ⇒ no accept call. A missing or
@@ -58,8 +64,10 @@ import { ssrForwardedHeaders } from "@/common/apollo/factory.server";
 // revision 2026-10-06, w2/m168), which shares `BEX_OPS_ROLE_TOKEN`, plus the
 // profile-claims client registry `OAUTH_PROFILE_CLAIMS_CLIENTS`.
 
-/** How long Hydra remembers an accepted consent, so a returning user's client
- * isn't re-challenged within the window. */
+/** How long an approval answers for the client's next authorizations. This
+ * module enforces it (recentlyApproved), not Hydra's own `remember_for`: Hydra
+ * also stops listing a consent once that passes, while the client's tokens keep
+ * refreshing, so Connected agents would lose a client that still has access. */
 const REMEMBER_FOR_SECONDS = 3600;
 
 /** Marks a consent URL we bounced back to after a failed decision. */
@@ -479,6 +487,49 @@ function clientIdentityAssured(consent: OAuth2ConsentRequest): boolean {
   );
 }
 
+/**
+ * Whether an approval the member gave this client inside the remember window
+ * covers everything this authorization would grant. Hydra's `skip` alone does
+ * not say so: it compares only the scopes the request names, and a grant can
+ * hold more (agentScopes). False when Hydra cannot say.
+ */
+async function recentlyApproved(
+  hydra: OAuth2Api,
+  consent: OAuth2ConsentRequest,
+  grant: ConsentGrant,
+): Promise<boolean> {
+  const clientId = consent.client?.client_id;
+  if (!consent.subject || !clientId) return false;
+  const oldest = Date.now() - REMEMBER_FOR_SECONDS * 1000;
+  try {
+    const sessions = await listConsentSessions(hydra, consent.subject);
+    return sessions.some(
+      (s) =>
+        s.consent_request?.client?.client_id === clientId &&
+        (s.handled_at?.getTime() ?? 0) > oldest &&
+        grant.scope.every((scope) => s.grant_scope?.includes(scope)) &&
+        grant.audience.every((aud) =>
+          s.grant_access_token_audience?.includes(aud),
+        ),
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The same authorization, restarted so that Hydra asks for the consent instead
+ * of skipping it (`prompt=consent`). Only a consent that was not skipped is
+ * listed at Hydra, which Connected agents and the audit log read. A
+ * `prompt=login` is not repeated: this browser has just met it.
+ */
+function askAgain(consent: OAuth2ConsentRequest): Response {
+  // It parses: pkceSatisfied has read it.
+  const authorize = new URL(consent.request_url ?? "");
+  authorize.searchParams.set("prompt", "consent");
+  return Response.redirect(authorize.toString(), 302);
+}
+
 /** A consent accepted with no page: trusted, and to a client whose identity is
  * assured. */
 function isTrusted(consent: OAuth2ConsentRequest): boolean {
@@ -742,7 +793,7 @@ function consentSignIn(
 }
 
 /** Grant the recognized vocabulary (dropping unknown strings and, for a
- *  third-party client, the bex.api umbrella alias), remembered for the window.
+ *  third-party client, the bex.api umbrella alias).
  *  The one accept call in the codebase — the headless (trusted) and
  *  human-approved paths grant identically, so a consented client's token is
  *  indistinguishable from a blessed one's downstream. */
@@ -767,8 +818,9 @@ async function acceptConsent(
     acceptOAuth2ConsentRequest: {
       grant_scope: grant.scope,
       grant_access_token_audience: grant.audience,
+      // For good: see REMEMBER_FOR_SECONDS.
       remember: true,
-      remember_for: REMEMBER_FOR_SECONDS,
+      remember_for: 0,
       ...(Object.keys(session).length > 0 ? { session } : {}),
     },
   });
@@ -840,6 +892,10 @@ async function rejectConsent(
 /** The error_description of a `prompt=none` request that needs the page. */
 const CONSENT_REQUIRED_DESCRIPTION =
   "The request needs the user's consent, and prompt=none allows no page";
+
+/** The error_description of a `prompt=none` request that needs a sign-in. */
+const LOGIN_REQUIRED_DESCRIPTION =
+  "The request needs the user to sign in, and prompt=none allows no page";
 
 /** The RFC 8707 refusal of a `resource` that is not bex's MCP server. */
 const INVALID_TARGET_DESCRIPTION =
@@ -921,18 +977,24 @@ export async function handleConsent(
     return { errorCode: "pkce_required" };
   }
 
+  // A refusal is answered at the client's own redirect. When the reject itself
+  // fails upstream the challenge is still live: the same recoverable shape as a
+  // failed accept.
+  const refuse = async (
+    rejected: Promise<string>,
+  ): Promise<Response | ConsentErrorResult> => {
+    try {
+      return Response.redirect(await rejected, 302);
+    } catch {
+      return { errorCode: "headless_accept_failed" };
+    }
+  };
+
   // RFC 8707 (w4/m743 t003): an agent client asking for another server's
   // resource is answered at its own redirect, as Render's server does.
   const granted = consentGrant(consent);
   if ("invalidTarget" in granted) {
-    try {
-      return Response.redirect(
-        await rejectInvalidTarget(hydra, consentChallenge),
-        302,
-      );
-    } catch {
-      return { errorCode: "headless_accept_failed" };
-    }
+    return refuse(rejectInvalidTarget(hydra, consentChallenge));
   }
   const { grant } = granted;
 
@@ -977,29 +1039,60 @@ export async function handleConsent(
       ? await resolveOpsGate(consent)
       : { verdict: "deny" };
   if (opsGate.verdict === "deny") {
-    try {
-      return Response.redirect(
-        await rejectConsent(
-          hydra,
-          consentChallenge,
-          unverified ? UNVERIFIED_EMAIL_DESCRIPTION : undefined,
-        ),
-        302,
-      );
-    } catch {
-      // The reject itself failed upstream — the same recoverable headless
-      // failure shape as a failed accept; the challenge is still live.
-      return { errorCode: "headless_accept_failed" };
-    }
+    return refuse(
+      rejectConsent(
+        hydra,
+        consentChallenge,
+        unverified ? UNVERIFIED_EMAIL_DESCRIPTION : undefined,
+      ),
+    );
+  }
+
+  // With a page or without, a consent needs the full session of the human whose
+  // login minted this challenge: Hydra's word that they signed in does not say
+  // the session still stands, or that it met its second factor. When Kratos
+  // cannot say, the challenge stays live for a retry.
+  const state = await sessionFor(request);
+  if (state === "unknown") return { errorCode: "session_unavailable" };
+  const { session, aal2Required } = state;
+  const wrongUser =
+    !!consent.subject && consent.subject !== session?.identity?.id;
+  if ((!session || wrongUser) && promptNone(consent)) {
+    return refuse(
+      rejectConsent(
+        hydra,
+        consentChallenge,
+        LOGIN_REQUIRED_DESCRIPTION,
+        "login_required",
+      ),
+    );
+  }
+  if (!session) return loginFirst(url, consentChallenge, aal2Required);
+  if (wrongUser) return { errorCode: "wrong_user" };
+
+  // `prompt=none` allows no page (OIDC Core §3.1.2.6).
+  const consentRequired = () =>
+    refuse(
+      rejectConsent(
+        hydra,
+        consentChallenge,
+        CONSENT_REQUIRED_DESCRIPTION,
+        "consent_required",
+      ),
+    );
+
+  // Before the page too: a grant approved there on a skipped consent would be
+  // missing from Connected agents and the audit log. A platform client's
+  // consent never rests on `skip`.
+  if (
+    consent.skip === true &&
+    consent.client?.skip_consent !== true &&
+    !(await recentlyApproved(hydra, consent, grant))
+  ) {
+    return promptNone(consent) ? consentRequired() : askAgain(consent);
   }
 
   if (isTrusted(consent)) {
-    // No consent page, so no session was needed until now: the sign-in
-    // stamp asks Kratos for the request's own. When Kratos cannot say, the
-    // challenge stays live for a retry rather than granting on a guess.
-    const state = await sessionFor(request);
-    if (state === "unknown") return { errorCode: "session_unavailable" };
-    const signIn = consentSignIn(consent, state.session);
     let redirectTo: string;
     try {
       redirectTo = await acceptConsent(
@@ -1007,7 +1100,7 @@ export async function handleConsent(
         consentChallenge,
         grant,
         acceptedIdToken(opsGate, subjectGate),
-        signIn,
+        consentSignIn(consent, session),
       );
     } catch {
       return { errorCode: "headless_accept_failed" };
@@ -1018,32 +1111,8 @@ export async function handleConsent(
     return Response.redirect(redirectTo, 302);
   }
 
-  // Every other consent needs the page, which `prompt=none` rules out: OIDC
-  // Core §3.1.2.6's consent_required, at the client's own redirect.
-  if (promptNone(consent)) {
-    try {
-      return Response.redirect(
-        await rejectConsent(
-          hydra,
-          consentChallenge,
-          CONSENT_REQUIRED_DESCRIPTION,
-          "consent_required",
-        ),
-        302,
-      );
-    } catch {
-      return { errorCode: "headless_accept_failed" };
-    }
-  }
-
-  // Only the human whose login minted this challenge may answer it.
-  const state = await sessionFor(request);
-  if (state === "unknown") return { errorCode: "session_unavailable" };
-  const { session, aal2Required } = state;
-  if (!session) return loginFirst(url, consentChallenge, aal2Required);
-  if (consent.subject && consent.subject !== session.identity?.id) {
-    return { errorCode: "wrong_user" };
-  }
+  // Every other consent needs the page.
+  if (promptNone(consent)) return consentRequired();
 
   const clientID = consent.client?.client_id ?? "";
   return {

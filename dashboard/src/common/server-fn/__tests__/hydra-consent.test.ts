@@ -72,14 +72,39 @@ function session(
  * (w7/m465): bex-api reads it back as `ext.bex_sign_in`. */
 const PASSWORD_SIGN_IN = { access_token: { bex_sign_in: "password" } };
 
+/** An approval as Hydra lists it: by default a minute old and as wide as any
+ * grant here. */
+function approval(clientId: string, overrides: Record<string, unknown> = {}) {
+  return {
+    consent_request: { client: { client_id: clientId } },
+    grant_scope: [
+      "openid",
+      "offline_access",
+      "profile",
+      "email",
+      "bex.read",
+      "bex.write",
+      "bex.sensitive",
+      "bex.cloud_agents",
+    ],
+    grant_access_token_audience: ["https://api.bex.co/mcp"],
+    handled_at: new Date(Date.now() - 60_000).toISOString(),
+    ...overrides,
+  };
+}
+
 /**
  * Mock the two upstreams this module talks to: Hydra's admin API (consent
- * lookup + accept/reject, all PUTs) and Kratos's whoami (the session behind the
+ * lookup + accept/reject, all PUTs, and the subject's approvals) and Kratos's whoami (the session behind the
  * request's cookies).
  */
 function mockUpstreams(opts: {
   lookupOk?: boolean;
   lookupBody?: unknown;
+  /** The approvals Hydra lists (default: one covering the lookup's client). */
+  approvals?: unknown[];
+  /** Overrides the listing's status — e.g. 500, Hydra erroring. */
+  approvalsStatus?: number;
   acceptOk?: boolean;
   rejectOk?: boolean;
   sessionBody?: unknown;
@@ -136,6 +161,15 @@ function mockUpstreams(opts: {
       if (url.includes("/v1/oauth/grants")) {
         if (opts.grantUnreachable) throw new TypeError("fetch failed");
         return new Response(null, { status: opts.grantStatus ?? 204 });
+      }
+      if (url.includes("/auth/sessions/consent")) {
+        const { client } = (opts.lookupBody ?? {}) as {
+          client?: { client_id: string };
+        };
+        return new Response(
+          JSON.stringify(opts.approvals ?? [approval(client?.client_id ?? "")]),
+          { status: opts.approvalsStatus ?? 200 },
+        );
       }
       if (url.includes("/consent/accept")) {
         return new Response(
@@ -245,6 +279,7 @@ describe("handleConsent (GET)", () => {
       "https://api.bex.co/mcp",
     ]);
     expect(body.remember).toBe(true);
+    expect(body.remember_for).toBe(0);
   });
 
   it("auto-accepts a client Hydra marks skip_consent", async () => {
@@ -760,7 +795,7 @@ describe("handleConsentDecision (POST)", () => {
       "https://api.bex.co/mcp",
     ]);
     expect(body.remember).toBe(true);
-    expect(body.remember_for).toBeGreaterThan(0);
+    expect(body.remember_for).toBe(0);
   });
 
   // Round-14 #1: the POST decision enforces the audience⇒scope rule too — a
@@ -1104,14 +1139,6 @@ describe("grant report (GrantOAuthAccessEvent, w4/m454)", () => {
       "https://oauth.bex.co/continue",
     );
     expect(grantReports(calls)).toHaveLength(1);
-  });
-
-  it("reports nothing without the member's cookie: bex-api records only a session", async () => {
-    process.env.OAUTH_TRUSTED_CLIENTS = "some-client";
-    const calls = mockUpstreams({ lookupBody: consentRequest() });
-    await handleConsent(req(`?consent_challenge=${CHALLENGE}`, null));
-    expect(accepts(calls)).toHaveLength(1);
-    expect(grantReports(calls)).toHaveLength(0);
   });
 });
 
@@ -1492,7 +1519,7 @@ describe("ops-workspace gate (ADR088 §4)", () => {
       grant_scope: ["openid", "offline_access", "bex.read"],
       grant_access_token_audience: ["https://api.bex.co/mcp"],
       remember: true,
-      remember_for: 3600,
+      remember_for: 0,
       session: PASSWORD_SIGN_IN,
     });
     expect(opsCalls(calls)).toHaveLength(0);
@@ -1914,15 +1941,16 @@ describe("profile-claims clients", () => {
 
   it("stamps email, email_verified and name headlessly, from one lookup", async () => {
     const calls = mockUpstreams({ lookupBody: rpConsent() });
-    const res = await handleConsent(
-      req(`?consent_challenge=${CHALLENGE}`, null),
-    );
+    const res = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
     expect((res as Response).status).toBe(302);
     expect((res as Response).headers.get("Location")).toBe(
       "https://oauth.bex.co/continue",
     );
     const body = JSON.parse(accepts(calls)[0].init?.body as string);
-    expect(body.session).toEqual({ id_token: VERIFIED_CLAIMS });
+    expect(body.session).toEqual({
+      id_token: VERIFIED_CLAIMS,
+      ...PASSWORD_SIGN_IN,
+    });
     expect(claimsCalls(calls)).toHaveLength(1);
     expect(new URL(claimsCalls(calls)[0].url).searchParams.get("subject")).toBe(
       SUBJECT,
@@ -2015,11 +2043,75 @@ describe("profile-claims clients", () => {
   });
 });
 
+// A consent accepted with no page needs the same session the page does.
+describe("a consent with no page needs the subject's full session", () => {
+  const OWES_2FA = {
+    sessionStatus: 403,
+    sessionBody: { error: { id: "session_aal2_required" } },
+  };
+  const PORTAL = { client_id: "bex-obs", skip_consent: true };
+  const silent = `${consentRequest().request_url}&prompt=none`;
+  const kinds: Array<[string, Record<string, unknown>]> = [
+    ["a platform client", { client: PORTAL }],
+    ["a remembered consent", { skip: true }],
+  ];
+
+  describe.each(kinds)("%s", (_, consent) => {
+    it.each([
+      ["no session", { sessionOk: false }, null],
+      ["a session owing a second factor", OWES_2FA, "aal2"],
+    ])("signs in first with %s, then comes back", async (_, opts, aal) => {
+      const calls = mockUpstreams({
+        lookupBody: consentRequest(consent),
+        ...opts,
+      });
+      const res = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
+      const login = new URL((res as Response).headers.get("Location")!);
+      expect(login.pathname).toBe("/auth/login");
+      expect(login.searchParams.get("aal")).toBe(aal);
+      expect(login.searchParams.get("next")).toBe(
+        `/auth/consent?consent_challenge=${CHALLENGE}`,
+      );
+      expect([...accepts(calls), ...rejects(calls)]).toHaveLength(0);
+    });
+
+    it("refuses another person's session", async () => {
+      const calls = mockUpstreams({
+        lookupBody: consentRequest(consent),
+        sessionBody: session("another-identity"),
+      });
+      expect(
+        await handleConsent(req(`?consent_challenge=${CHALLENGE}`)),
+      ).toEqual({ errorCode: "wrong_user" });
+      expect([...accepts(calls), ...rejects(calls)]).toHaveLength(0);
+    });
+
+    it.each([
+      ["no session", { sessionOk: false }],
+      ["a session owing a second factor", OWES_2FA],
+      [
+        "another person's session",
+        { sessionBody: session("another-identity") },
+      ],
+    ])("answers prompt=none with login_required for %s", async (_, opts) => {
+      const calls = mockUpstreams({
+        lookupBody: consentRequest({ ...consent, request_url: silent }),
+        ...opts,
+      });
+      const res = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
+      expect((res as Response).headers.get("Location")).toBe(
+        "https://oauth.bex.co/denied",
+      );
+      expect(rejectBody(calls).error).toBe("login_required");
+      expect(accepts(calls)).toHaveLength(0);
+    });
+  });
+});
+
 // w7/m465 t003: every accept stamps how the consenting browser session signed
 // in, `session.access_token.bex_sign_in`, which bex-api reads from Hydra's
-// introspection (`ext.bex_sign_in`) for the Google-login requirement. Only the
-// request's own session counts, and only when it is the challenge's subject;
-// otherwise the claim is left out, and the consent goes on either way.
+// introspection (`ext.bex_sign_in`) for the Google-login requirement. It is
+// always the request's own session: no consent goes on without it.
 describe("sign-in stamp (w7/m465)", () => {
   const whoamiCalls = (calls: { url: string; init?: RequestInit }[]) =>
     calls.filter((c) => c.url.includes("/sessions/whoami"));
@@ -2105,55 +2197,6 @@ describe("sign-in stamp (w7/m465)", () => {
       expect(acceptBody(calls).session).toEqual({
         access_token: { bex_sign_in: want },
       });
-    },
-  );
-
-  it("leaves the claim out, and the session key with it, when the request has no cookie", async () => {
-    const calls = mockUpstreams({ lookupBody: consentRequest({ skip: true }) });
-    const res = await handleConsent(
-      req(`?consent_challenge=${CHALLENGE}`, null),
-    );
-    expect((res as Response).headers.get("Location")).toBe(
-      "https://oauth.bex.co/continue",
-    );
-    expect("session" in acceptBody(calls)).toBe(false);
-    expect(whoamiCalls(calls)).toHaveLength(0);
-  });
-
-  it("leaves the claim out when the browser's session belongs to someone else", async () => {
-    const calls = mockUpstreams({
-      lookupBody: consentRequest({ skip: true }),
-      sessionBody: session("another-identity", GOOGLE),
-    });
-    const res = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
-    expect((res as Response).headers.get("Location")).toBe(
-      "https://oauth.bex.co/continue",
-    );
-    expect("session" in acceptBody(calls)).toBe(false);
-  });
-
-  it.each([
-    ["answers 401", { sessionOk: false }],
-    [
-      "owes a second factor",
-      {
-        sessionStatus: 403,
-        sessionBody: { error: { id: "session_aal2_required" } },
-      },
-    ],
-  ])(
-    "never fails a headless consent when whoami %s: it only leaves the claim out",
-    async (_, opts) => {
-      const calls = mockUpstreams({
-        lookupBody: consentRequest({ skip: true }),
-        ...opts,
-      });
-      const res = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
-      expect((res as Response).status).toBe(302);
-      expect((res as Response).headers.get("Location")).toBe(
-        "https://oauth.bex.co/continue",
-      );
-      expect("session" in acceptBody(calls)).toBe(false);
     },
   );
 
@@ -2381,6 +2424,148 @@ describe("the coding agents' client ids (w4/m743, w4/m629)", () => {
     const res = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
     expect((res as Response).status).toBe(302);
     expect(acceptBody(calls).grant_access_token_audience).toEqual([RESOURCE]);
+  });
+
+  describe("a remembered consent answers only for what was approved within the hour", () => {
+    const HTTPS = "https://claude.ai/api/mcp/auth_callback";
+    const LOOPBACK = "http://localhost:54321/callback";
+    const get = () => handleConsent(req(`?consent_challenge=${CHALLENGE}`));
+    const withPrompt = (
+      consent: ReturnType<typeof agentConsent>,
+      prompt: string,
+    ) => ({
+      ...consent,
+      request_url: `${consent.request_url}&state=s1&prompt=${prompt}`,
+    });
+    const minutesAgo = (m: number) =>
+      new Date(Date.now() - m * 60_000).toISOString();
+
+    // An empty scope request is granted every capability.
+    const remembered = (redirect = HTTPS) =>
+      agentConsent({ skip: true, scope: [], redirect });
+
+    it("accepts with no page when the earlier approval covers the grant", async () => {
+      const calls = mockUpstreams({
+        lookupBody: remembered(),
+        approvals: [approval("claude", { handled_at: minutesAgo(59) })],
+      });
+      expect(((await get()) as Response).headers.get("Location")).toBe(
+        "https://oauth.bex.co/continue",
+      );
+      expect(acceptBody(calls).grant_scope).toEqual([
+        "offline_access",
+        ...ALL_CAPABILITIES,
+      ]);
+    });
+
+    const uncovered: Array<
+      [
+        string,
+        Pick<
+          Parameters<typeof mockUpstreams>[0],
+          "approvals" | "approvalsStatus"
+        >,
+      ]
+    > = [
+      [
+        "a narrower approval",
+        {
+          approvals: [
+            approval("claude", { grant_scope: ["offline_access", "bex.read"] }),
+          ],
+        },
+      ],
+      [
+        "two approvals that cover it only together",
+        {
+          approvals: [
+            approval("claude", {
+              grant_scope: ["offline_access", "bex.read", "bex.write"],
+            }),
+            approval("claude", {
+              grant_scope: ["bex.sensitive", "bex.cloud_agents"],
+            }),
+          ],
+        },
+      ],
+      [
+        "an approval for no audience",
+        {
+          approvals: [approval("claude", { grant_access_token_audience: [] })],
+        },
+      ],
+      [
+        "an approval over an hour old",
+        { approvals: [approval("claude", { handled_at: minutesAgo(61) })] },
+      ],
+      ["another client's approval", { approvals: [approval("cursor")] }],
+      ["no approval", { approvals: [] }],
+      ["a listing that fails", { approvalsStatus: 500 }],
+    ];
+
+    it.each(uncovered)(
+      "restarts the authorization with prompt=consent for %s",
+      async (_, opts) => {
+        // The loopback page included: its approval must be listed at Hydra.
+        for (const redirect of [HTTPS, LOOPBACK]) {
+          const consent = withPrompt(remembered(redirect), "login");
+          const calls = mockUpstreams({ lookupBody: consent, ...opts });
+
+          const res = (await get()) as Response;
+
+          expect(res.status).toBe(302);
+          const want = new URL(consent.request_url);
+          want.searchParams.set("prompt", "consent");
+          expect(res.headers.get("Location")).toBe(want.toString());
+          expect([...accepts(calls), ...rejects(calls)]).toHaveLength(0);
+        }
+      },
+    );
+
+    it.each(uncovered)(
+      "answers prompt=none with consent_required for %s",
+      async (_, opts) => {
+        const calls = mockUpstreams({
+          lookupBody: withPrompt(remembered(), "none"),
+          ...opts,
+        });
+        expect(((await get()) as Response).headers.get("Location")).toBe(
+          "https://oauth.bex.co/denied",
+        );
+        expect(rejectBody(calls).error).toBe("consent_required");
+        expect(accepts(calls)).toHaveLength(0);
+      },
+    );
+
+    it("shows the page on the second pass, and reports what it grants", async () => {
+      const calls = mockUpstreams({
+        lookupBody: withPrompt(
+          agentConsent({ scope: [], redirect: HTTPS }),
+          "consent",
+        ),
+        approvals: [],
+      });
+      expect(await get()).toMatchObject({
+        scopes: ["offline_access", ...ALL_CAPABILITIES],
+      });
+      await handleConsentDecision(decisionReq(approve));
+      expect(grantReports(calls)).toHaveLength(1);
+    });
+
+    it("never looks up approvals for a platform client", async () => {
+      const calls = mockUpstreams({
+        lookupBody: consentRequest({
+          skip: true,
+          client: { client_id: "bex-obs", skip_consent: true },
+        }),
+        approvals: [],
+      });
+      await get();
+      expect(accepts(calls)).toHaveLength(1);
+      expect(
+        calls.filter((c) => c.url.includes("/auth/sessions/consent")),
+      ).toHaveLength(0);
+    });
   });
 
   it("keeps the PKCE S256 rule for these clients", async () => {

@@ -19,9 +19,11 @@ package oauthgrant
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -278,17 +280,74 @@ func TestRefusedRequestsNeverReachHydra(t *testing.T) {
 	}
 }
 
-// --all-clients on a listing Hydra pages would stop at the first page and
-// report success, leaving grants live: refuse it.
-func TestAPagedListingRefusesAllClients(t *testing.T) {
-	j := &journal{}
-	_, err := newRevoker(hydraStub(t, j, http.StatusNoContent, `<http://hydra/?page_token=abc>; rel="next"`), j).Run(
+// pagedHydra lists one consent per page, as Hydra links them: relative URLs and
+// always a rel="first". A page past the last one listed answers failure.
+func pagedHydra(t *testing.T, failure int, clients ...string) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		page := 0
+		if token := r.URL.Query().Get("page_token"); token != "" {
+			page, _ = strconv.Atoi(token)
+		}
+		if page >= len(clients) {
+			w.WriteHeader(failure)
+			return
+		}
+		link := `</admin/oauth2/auth/sessions/consent?page_token=0>; rel="first"`
+		if page < len(clients)-1 || failure != 0 {
+			link += fmt.Sprintf(`,</admin/oauth2/auth/sessions/consent?page_size=500&page_token=%d>; rel="next"`, page+1)
+		}
+		w.Header().Set("Link", link)
+		_ = jsonEncode(w, []map[string]any{consentFixture(clients[page], clients[page], false, accessNow.Add(-time.Minute), "openid")})
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestAllClientsRevokesTheGrantsOfEveryPage(t *testing.T) {
+	res, err := newRevoker(pagedHydra(t, 0, "cli", "mobile", "claude"), &journal{}).Run(
 		context.Background(), Request{Subject: "human-1", AllClients: true, Apply: true})
-	if err == nil || !strings.Contains(err.Error(), "more consent sessions") {
-		t.Fatalf("error = %v", err)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := j.log(); len(got) != 1 {
-		t.Fatalf("writes = %v, want only the list", got)
+	if len(res.Revoked) != 3 {
+		t.Fatalf("revoked = %+v, want one per page", res.Revoked)
+	}
+}
+
+// --all-clients on a listing that stops early would report success and leave
+// grants live: refuse it.
+func TestAnUnfinishedListingRefusesAllClients(t *testing.T) {
+	j := &journal{}
+	_, err := newRevoker(pagedHydra(t, http.StatusBadGateway, "cli"), j).Run(
+		context.Background(), Request{Subject: "human-1", AllClients: true, Apply: true})
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	if got := j.log(); len(got) != 0 {
+		t.Fatalf("writes = %v, want none", got)
+	}
+}
+
+func TestANextPageWithoutItsTokenIsAnError(t *testing.T) {
+	_, err := newRevoker(hydraStub(t, &journal{}, http.StatusNoContent, `<http://hydra/>; rel="next"`), &journal{}).
+		Grants(context.Background(), "human-1")
+	if err == nil {
+		t.Fatal("want an error")
+	}
+}
+
+// Hydra orders the listing by an opaque key, so the newest consent can be on
+// any page.
+func TestRecordGrantFindsTheConsentOnALaterPage(t *testing.T) {
+	rows := &trail{}
+	recorded, err := newAccess(pagedHydra(t, 0, "cursor", "claude"), rows).RecordGrant(context.Background(), "human-1", "claude")
+	if err != nil || !recorded || len(rows.rows) != 2 {
+		t.Fatalf("RecordGrant = %v, %v, rows %+v; want one row per workspace", recorded, err, rows.rows)
 	}
 }
 

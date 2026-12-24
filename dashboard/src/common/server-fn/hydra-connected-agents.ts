@@ -1,5 +1,8 @@
 import type { OAuth2ConsentSession } from "@ory/client-fetch";
-import { hydraAdmin } from "@/common/server-fn/hydra-admin";
+import {
+  hydraAdmin,
+  listConsentSessions,
+} from "@/common/server-fn/hydra-admin";
 import {
   emailUnverified,
   fetchSession,
@@ -115,7 +118,7 @@ export async function listConnectedAgents(request: Request): Promise<Response> {
   }
 
   try {
-    const sessions = await hydra.listOAuth2ConsentSessions({ subject });
+    const sessions = await listConsentSessions(hydra, subject);
     return Response.json(mergeByClient(sessions));
   } catch {
     return new Response("failed to list connected agents", { status: 502 });

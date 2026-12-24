@@ -37,6 +37,10 @@ function mockUpstreams(opts: {
   sessionOk?: boolean;
   sessionStatus?: number;
   consentSessions?: unknown[];
+  /** Later pages of the listing, each linked from the one before it. */
+  nextPages?: unknown[][];
+  /** Overrides the last page's status. */
+  lastPageStatus?: number;
   listOk?: boolean;
   revokeOk?: boolean;
 }) {
@@ -56,10 +60,30 @@ function mockUpstreams(opts: {
             status: opts.revokeOk === false ? 500 : 204,
           });
         }
-        return new Response(
-          JSON.stringify(opts.consentSessions ?? [consentSession()]),
-          { status: opts.listOk === false ? 500 : 200 },
-        );
+        const pages = [
+          opts.consentSessions ?? [consentSession()],
+          ...(opts.nextPages ?? []),
+        ];
+        const token = new URL(url).searchParams.get("page_token");
+        const page = token ? Number(token.slice(1)) : 0;
+        const last = page === pages.length - 1;
+        // Hydra's own header: relative URLs, and always a rel="first".
+        const link = (rel: string, to: number) =>
+          `</admin/oauth2/auth/sessions/consent?page_size=500&page_token=p${to}&subject=${SUBJECT}>; rel="${rel}"`;
+        return new Response(JSON.stringify(pages[page]), {
+          status:
+            opts.listOk === false
+              ? 500
+              : last
+                ? (opts.lastPageStatus ?? 200)
+                : 200,
+          headers: {
+            link: [
+              link("first", 0),
+              ...(last ? [] : [link("next", page + 1)]),
+            ].join(","),
+          },
+        });
       }
       if (url.includes("/v1/oauth/revocations")) {
         return new Response(null, { status: 204 });
@@ -220,6 +244,33 @@ describe("listConnectedAgents", () => {
     expect(body).toHaveLength(1);
     expect(body[0].scopes.sort()).toEqual(["offline_access", "openid"]);
     expect(body[0].grantedAt).toBe("2026-02-01T00:00:00.000Z");
+  });
+});
+
+describe("a listing Hydra pages", () => {
+  const client = (id: string) =>
+    consentSession({
+      consent_request: { client: { client_id: id, client_name: id } },
+    });
+
+  it("lists the clients of every page", async () => {
+    mockUpstreams({
+      consentSessions: [client("a")],
+      nextPages: [[client("b")], [client("c")]],
+    });
+    const body: { clientId: string }[] = await (
+      await listConnectedAgents(req())
+    ).json();
+    expect(body.map((a) => a.clientId).sort()).toEqual(["a", "b", "c"]);
+  });
+
+  it("answers 502 when a later page fails, never a short list", async () => {
+    mockUpstreams({
+      consentSessions: [client("a")],
+      nextPages: [[client("b")]],
+      lastPageStatus: 500,
+    });
+    expect((await listConnectedAgents(req())).status).toBe(502);
   });
 });
 
