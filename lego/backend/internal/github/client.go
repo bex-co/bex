@@ -785,6 +785,16 @@ func (c *Client) ListCheckRuns(ctx context.Context, token, owner, repo, sha stri
 	return nil, fmt.Errorf("github: commit %s has more than %d check runs", sha, maxCheckRunPages*100)
 }
 
+// storableCommitMessage is a host commit message as its deploy and
+// blueprint-sync rows can store it (core.BoundText): the hosts answer
+// JSON, and a NUL in the message survives decoding as a NUL rune, which
+// Postgres refuses in the commit_message text columns (SQLSTATE 22021) —
+// failing the deploy's row insert on every attempt. Only the unstorable
+// bytes drop; a valid message is unchanged.
+func storableCommitMessage(message string) string {
+	return core.BoundText(message, len(message))
+}
+
 // Commit is the resolved tip of a ref — the SHA plus its message and author
 // timestamp (w9/001 + w2/m42). The subset of GitHub's commit object the
 // deploy path stamps onto a deploy row as provenance.
@@ -827,7 +837,7 @@ func (c *Client) GetCommit(ctx context.Context, token, owner, repo, ref string) 
 	if err := json.Unmarshal(body, &out); err != nil {
 		return Commit{}, fmt.Errorf("github: decode commit response: %w", err)
 	}
-	return Commit{SHA: out.SHA, Message: out.Commit.Message, AuthorAt: out.Commit.Author.Date}, nil
+	return Commit{SHA: out.SHA, Message: storableCommitMessage(out.Commit.Message), AuthorAt: out.Commit.Author.Date}, nil
 }
 
 // ErrNoBranchCommits is ListCommits' answer when GitHub has no history for
@@ -870,7 +880,7 @@ func (c *Client) ListCommits(ctx context.Context, token, owner, repo, branch str
 	}
 	commits := make([]Commit, 0, len(out))
 	for _, entry := range out {
-		commits = append(commits, Commit{SHA: entry.SHA, Message: entry.Commit.Message, AuthorAt: entry.Commit.Author.Date})
+		commits = append(commits, Commit{SHA: entry.SHA, Message: storableCommitMessage(entry.Commit.Message), AuthorAt: entry.Commit.Author.Date})
 	}
 	return commits, nil
 }

@@ -121,7 +121,7 @@ func decodePublicHostCommit(host string, body []byte, ref string) (store.CommitI
 	if !core.ValidCommitSHA(hash) || !strings.HasPrefix(hash, strings.ToLower(ref)) {
 		return store.CommitInfo{}, false
 	}
-	info := store.CommitInfo{Hash: hash, Message: strings.TrimRight(c.Message, "\n")}
+	info := store.CommitInfo{Hash: hash, Message: storableCommitMessage(strings.TrimRight(c.Message, "\n"))}
 	if t, err := time.Parse(time.RFC3339, at); err == nil {
 		utc := t.UTC()
 		info.AuthorAt = &utc
