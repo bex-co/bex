@@ -174,8 +174,8 @@ Pre-built debugging sequences for common scenarios:
 |----------|----------|
 | Deploy failed | `list_deploys` → `list_logs(type: build)` → fix → redeploy |
 | App crashing | `list_logs(level: error)` → `get_metrics(memory)` → fix |
-| App slow | `get_metrics(http_latency)` → `get_metrics(cpu)` → `query_postgres` |
-| DB connection | `list_postgres` → `get_metrics(connections)` → `query_postgres` |
+| App slow | `get_metrics(http_latency)` → `get_metrics(cpu)` → `query_render_postgres` |
+| DB connection | `list_postgres_instances` → `get_metrics(connections)` → `query_render_postgres` |
 | Post-deploy check | `list_deploys` → `list_logs(error)` → `get_metrics` |
 
 Detailed workflows: [references/quick-workflows.md](references/quick-workflows.md)

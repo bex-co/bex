@@ -12,7 +12,7 @@ Read [environment-variables.md](environment-variables.md) before inspecting or c
 
 ### The Port Binding Requirement
 
-**CRITICAL:** Web services must bind to `0.0.0.0:$PORT`
+Web services must bind to `0.0.0.0:$PORT`.
 
 **Why this matters:**
 - bex sets `PORT` environment variable (default: 10000)

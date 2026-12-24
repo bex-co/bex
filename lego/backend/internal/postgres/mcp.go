@@ -307,7 +307,7 @@ func (s *Service) registerLogsMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_postgres_logs",
 		Title:       "Get Postgres logs",
-		Description: "Return recent log lines from a managed Postgres database, oldest-first and capped at limit (default 20, max 100). With BEX_LOKI_URL configured, lines survive pod restarts (standard Loki history). Without Loki, falls back to a live CNPG pod-log read: only currently running pods contribute and restarted-pod history is gone. bex extension — Render has no equivalent REST endpoint.",
+		Description: "Return recent log lines from a managed Postgres database, oldest-first and capped at limit (default 20, max 100). With BEX_LOKI_URL configured, lines survive pod restarts (standard Loki history). Without Loki, falls back to a live CNPG pod-log read: only currently running pods contribute and restarted-pod history is gone.",
 		InputSchema: mcputil.InputSchema[postgresLogsArgs](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in postgresLogsArgs) (*mcp.CallToolResult, postgresLogsResult, error) {
 		entries, err := s.QueryDatabaseLogs(ctx, in.PostgresID, DatabaseLogQuery{
@@ -344,7 +344,7 @@ func (s *Service) registerLifecycleMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "suspend_postgres",
 		Title:       "Suspend Postgres instance",
-		Description: "Suspend a managed Postgres database (hibernate: stop compute, keep the data volume). bex extension over Render's MCP.",
+		Description: "Suspend a managed Postgres database (hibernate: stop compute, keep the data volume). Returns the database, as get_postgres does.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in suspendPostgresArgs) (*mcp.CallToolResult, renderPostgres, error) {
 		v, err := s.Suspend(core.WithConfirm(ctx, in.Confirm), in.PostgresID)
 		if err != nil {
@@ -355,7 +355,7 @@ func (s *Service) registerLifecycleMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "resume_postgres",
 		Title:       "Resume Postgres instance",
-		Description: "Resume a suspended managed Postgres database (un-hibernate). bex extension over Render's MCP.",
+		Description: "Resume a suspended managed Postgres database (un-hibernate). Returns the database, as get_postgres does.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in postgresArgs) (*mcp.CallToolResult, renderPostgres, error) {
 		v, err := s.Resume(ctx, in.PostgresID)
 		if err != nil {
@@ -366,7 +366,7 @@ func (s *Service) registerLifecycleMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "restart_postgres",
 		Title:       "Restart Postgres instance",
-		Description: "Restart a managed Postgres database (rolling restart of the primary, or of a single read replica when given its replica id). bex extension over Render's MCP.",
+		Description: "Restart a managed Postgres database (rolling restart of the primary, or of a single read replica when given its replica id). Returns the database or replica, as get_postgres does.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in postgresArgs) (*mcp.CallToolResult, renderPostgres, error) {
 		v, err := s.Restart(ctx, in.PostgresID)
 		if err != nil {

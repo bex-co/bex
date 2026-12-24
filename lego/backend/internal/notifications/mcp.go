@@ -39,7 +39,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_notification_settings",
 		Title:       "Get notification settings",
-		Description: "Get the caller's own deploy-notification email preferences in one workspace. Preferences are stored and applied per workspace, so this answers for the named workspace only. bex extension over Render's MCP.",
+		Description: "Get the caller's own deploy-notification email preferences in one workspace. Preferences are stored and applied per workspace, so this answers for the named workspace only. Returns deployStarted, deploySucceeded and deployFailed: whether email is on for each.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, SettingsView, error) {
 		// The workspace rides the context: these tools are workspace-scoped
 		// like every other resource tool since w4/m128, so mcpWorkspaceMiddleware
@@ -51,7 +51,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "update_notification_settings",
 		Title:       "Update notification settings",
-		Description: "Update the caller's own deploy-notification email preferences in one workspace. Preferences are stored and applied per workspace, so turning deploy email off here does not turn it off in the caller's other workspaces. bex extension over Render's MCP.",
+		Description: "Update the caller's own deploy-notification email preferences in one workspace. Preferences are stored and applied per workspace, so turning deploy email off here does not turn it off in the caller's other workspaces. Returns the saved preferences.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updateSettingsArgs) (*mcp.CallToolResult, SettingsView, error) {
 		v, err := s.patchSettings(ctx, "", in.DeployStarted, in.DeploySucceeded, in.DeployFailed)
 		return nil, v, err
@@ -82,7 +82,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "disconnect_slack_notifications",
 		Title:       "Disconnect Slack notifications",
-		Description: "Disconnect the workspace's Slack notification destination and delete the stored webhook (workspace admins only). Connecting Slack needs the dashboard's Connect Slack button. bex extension over Render's MCP.",
+		Description: "Disconnect the workspace's Slack notification destination and delete the stored webhook (workspace admins only). Connecting Slack needs the dashboard's Connect Slack button. Returns {disconnected: true}.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, map[string]bool, error) {
 		err := s.DisconnectSlack(ctx, "")
 		return nil, map[string]bool{"disconnected": err == nil}, err

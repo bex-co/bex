@@ -73,7 +73,7 @@
 - [ ] **039** — [A follow-up turn keeps the agent's own conversation when its sandbox's disk was kept, measured against the 24 KiB excerpt it gets today](039.md) (~1h, then paid runs) ← found by the w36/m1151 harness audit, 2026-12-23
 - [ ] **040** — [A cloud agent turn's limits are measured on the current Claude models, and a turn that hits one says so](040.md) (~1h, then paid runs) ← found by the w36/m1151 harness audit, 2026-12-23
 - [ ] **041** — [An agent that waits for its child sessions makes one call, not one every 25 seconds](041.md) (~1h) ← found by the w36/m1151 harness audit, 2026-12-23
-- [ ] **042** — [bex's own MCP tools say what they return, and the skill pack names tools that exist](042.md) (~1h) ← found by the w36/m1151 prompt audit, 2026-12-23
+- [x] **042** — **DONE 2026-12-24** — [bex's own MCP tools say what they return, and the skill pack names tools that exist](done/042.md) (~1h) ← found by the w36/m1151 prompt audit, 2026-12-23
 - [ ] **043** — [The model proxy's limits are measured on the current Claude models](043.md) (~1h, then a week of data) ← found by the w36/m1151 harness audit, 2026-12-23
 - [ ] **044** — [The `/loopx` loop's costs and limits are measured on the model that runs it](044.md) (~1h, then tests on real notes) ← found by the w36/m1151 harness audit, 2026-12-23
 - [x] **045** — **DONE 2026-12-24** — [Removing a card, renaming an organization and changing its sign-in rules answer a token without `bex.read` what they saved](done/045.md) (~1h) ← found during w36/037, 2026-12-23

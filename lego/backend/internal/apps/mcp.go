@@ -1112,7 +1112,7 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_service_outbound_ips",
 		Title:       "Get service outbound IPs",
-		Description: "Get the IP addresses a service's outbound traffic originates from ({type, ips}), tracking Render's REST retrieve-service-outbound-ips read. bex answers with the shared tenant node pool's current external IPs: there is no NAT gateway, so pod egress sources from whatever pool node it runs on, and the set changes as the autoscaler adds or removes nodes — re-read before relying on it. type is always \"shared\"; bex offers no dedicated outbound IP sets. bex extension over Render's MCP, named after the REST verb.",
+		Description: "Get the IP addresses a service's outbound traffic originates from ({type, ips}), tracking Render's REST retrieve-service-outbound-ips read. bex answers with the shared tenant node pool's current external IPs: there is no NAT gateway, so pod egress sources from whatever pool node it runs on, and the set changes as the autoscaler adds or removes nodes — re-read before relying on it. type is always \"shared\"; bex offers no dedicated outbound IP sets.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in serviceArgs) (*mcp.CallToolResult, core.OutboundIPs, error) {
 		out, err := s.OutboundIPs(ctx, in.ServiceID)
 		if err != nil {
@@ -1216,7 +1216,7 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_cron_job_runs",
 		Title:       "List cron job runs",
-		Description: "bex extension: list a cron job's runs newest first. Returns up to limit runs (default 10) plus a cursor to pass to the next call.",
+		Description: "List a cron job's runs, newest first, each as get_cron_job_run returns it. Returns up to limit runs (default 10) plus a cursor to pass to the next call.",
 		InputSchema: mcputil.InputSchema[listCronJobRunsArgs](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listCronJobRunsArgs) (*mcp.CallToolResult, listCronJobRunsResult, error) {
 		// Authorize before judging the limit, like ListDomains: an
@@ -1249,7 +1249,7 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_cron_job_run",
 		Title:       "Get cron job run",
-		Description: "bex extension: get one cron job run by its crr- id.",
+		Description: "Get one run of a cron job by its crr- id (from list_cron_job_runs or run_cron_job): its status (pending until it ends, then successful, unsuccessful or canceled), startedAt and finishedAt, and the email of whoever triggered or canceled it by hand.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in cronJobRunArgs) (*mcp.CallToolResult, renderCronJobRun, error) {
 		run, err := s.GetCronRun(ctx, in.ServiceID, in.RunID)
 		return nil, toRenderCronJobRun(run), err
@@ -1279,7 +1279,7 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "deploy",
 		Title:       "Deploy Blueprint stack",
-		Description: "Deploy a project from a git repo and render.yaml content in one call. A Blueprint may declare a whole stack — several services (web/worker/cron) plus managed databases, wired by fromDatabase env references — and one call converges all of it, databases first. Validation is all-or-nothing: one invalid entry rejects the whole deploy. Re-applying unchanged content is an idempotent no-op (changed services redeploy, unchanged ones don't). Returns the services (poll each to a live url via get_service) and databases (poll via get_postgres). In a protectedStatus=protected Environment only a workspace Admin may create or move a resource, or change environment variables, maintenance mode or inbound IP rules (PROTECTED_ENVIRONMENT_ADMIN_REQUIRED); other changes to an existing service need no Admin, and no confirm phrase is needed. bex extension (pillar 4, deploy-from-chat at stack scale).",
+		Description: "Deploy a project from a git repo and render.yaml content in one call. A Blueprint may declare a whole stack — several services (web/worker/cron) plus managed databases, wired by fromDatabase env references — and one call converges all of it, databases first. Validation is all-or-nothing: one invalid entry rejects the whole deploy. Re-applying unchanged content is an idempotent no-op (changed services redeploy, unchanged ones don't). Returns the services (poll each to a live url via get_service) and databases (poll via get_postgres). In a protectedStatus=protected Environment only a workspace Admin may create or move a resource, or change environment variables, maintenance mode or inbound IP rules (PROTECTED_ENVIRONMENT_ADMIN_REQUIRED); other changes to an existing service need no Admin, and no confirm phrase is needed.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in deployArgs) (*mcp.CallToolResult, renderStack, error) {
 		res, err := s.DeployStack(ctx, DeployRequest{Repo: in.Repo, Branch: in.Branch, Manifest: in.BexYAML, Confirm: in.Confirm})
 		if err != nil {
@@ -1291,7 +1291,7 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "delete_service",
 		Title:       "Delete service",
-		Description: "Delete a service permanently, cascading everything the operator derived from it (Deployment, Service, Ingress). This is irreversible. In a protectedStatus=protected Environment only a workspace Admin may delete (w8/187); no confirm phrase is needed. bex extension over Render's MCP (Render's official server ships no delete tool), named after the REST delete verb.",
+		Description: "Delete a service permanently, cascading everything the operator derived from it (Deployment, Service, Ingress). This is irreversible. In a protectedStatus=protected Environment only a workspace Admin may delete (w8/187); no confirm phrase is needed. Returns {deleted: true}. Render's own MCP server has no delete tool.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in serviceConfirmArgs) (*mcp.CallToolResult, deletedResult, error) {
 		err := s.Delete(core.WithConfirm(ctx, in.Confirm), in.ServiceID)
 		return nil, deletedResult{Deleted: err == nil}, err
@@ -1300,7 +1300,7 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "restart_service",
 		Title:       "Restart service",
-		Description: "Restart a service on the commit or image it is running now; commits pushed since are not deployed. Opens a deploy, like Render's restart. bex extension over Render's MCP.",
+		Description: "Restart a service on the commit or image it is running now; commits pushed since are not deployed. Opens a deploy, like Render's restart. Returns the service, not the deploy: list_deploys reads that.",
 	}, s.serviceTool(s.Restart))
 
 	// Render's descriptions (pkg/service/tools.go, #291) with bex's names. Its
@@ -1356,7 +1356,7 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "scale_service",
 		Title:       "Scale service",
-		Description: "Scale a service to a specific number of running instances (numInstances, 1-100). bex extension over Render's MCP.",
+		Description: "Scale a service to a specific number of running instances (numInstances, 1-100). Returns the updated service.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in scaleArgs) (*mcp.CallToolResult, renderService, error) {
 		return s.renderServiceResult(ctx)(s.Scale(ctx, in.ServiceID, in.NumInstances))
 	})
@@ -1371,7 +1371,7 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 			mcputil.PropEnum("renderSubdomainPolicy", "enabled", "disabled"),
 			mcputil.PropEnum("cacheProfile", appv1alpha1.CacheProfileNone, appv1alpha1.CacheProfileStatic, appv1alpha1.CacheProfileAll),
 		),
-		Description: "Update a service's settings in one call. Pass only the settings you want to change: an omitted argument is left exactly as it is, and a present argument is written to exactly the value given — including the empty value, which is how you clear a command, a path, or a list. Covers source (repo, image, branch, registryCredentialId), build (runtime, rootDir, buildCommand, startCommand, dockerfilePath, dockerContext, buildFilter), runtime (startCommand, healthCheckPath, preDeployCommand, maxShutdownDelaySeconds, maintenanceMode, autoscaling), delivery (autoDeploy), naming (displayName), networking (renderSubdomainPolicy, ipAllowList), edge caching (cacheProfile), and notifications (notifyOnFail, notificationsToSend, previewNotificationsEnabled). Changes are saved without deploying, as Render's Update Service, a plan change included: the service reports undeployedChanges until you call trigger_deploy, which applies every saved change together (repo or image switches the source kind; runtime, rootDir and dockerfilePath take effect as a fresh build). Until that deploy the service keeps running, and being billed on, the plan it runs. Static sites also take publishPath here; cron jobs take schedule and command, and a repo-backed native-runtime cron job's command (or startCommand) and any schedule apply from its next run, with no deploy. A plan change is billable — pass dryRun:true to check any update and preview its result without writes. Verbs REST keeps behind their own routes keep their own tools: scale_service (instance count), update_static_routes / update_static_headers (edge rules), disable_autoscaling. This tool replaces the retired set_* setters (w1/m71) plus update_service_plan / update_idle_timeout / update_publish_path / update_cron_job (w1/m74). bex extension over Render's MCP.",
+		Description: "Update a service's settings in one call. Pass only the settings you want to change: an omitted argument is left exactly as it is, and a present argument is written to exactly the value given — including the empty value, which is how you clear a command, a path, or a list. Covers source (repo, image, branch, registryCredentialId), build (runtime, rootDir, buildCommand, startCommand, dockerfilePath, dockerContext, buildFilter), runtime (startCommand, healthCheckPath, preDeployCommand, maxShutdownDelaySeconds, maintenanceMode, autoscaling), delivery (autoDeploy), naming (displayName), networking (renderSubdomainPolicy, ipAllowList), edge caching (cacheProfile), and notifications (notifyOnFail, notificationsToSend, previewNotificationsEnabled). Changes are saved without deploying, as Render's Update Service, a plan change included: the service reports undeployedChanges until you call trigger_deploy, which applies every saved change together (repo or image switches the source kind; runtime, rootDir and dockerfilePath take effect as a fresh build). Until that deploy the service keeps running, and being billed on, the plan it runs. Static sites also take publishPath here; cron jobs take schedule and command, and a repo-backed native-runtime cron job's command (or startCommand) and any schedule apply from its next run, with no deploy. A plan change is billable — pass dryRun:true to check any update and preview its result without writes. Verbs REST keeps behind their own routes keep their own tools: scale_service (instance count), update_static_routes / update_static_headers (edge rules), disable_autoscaling. This tool replaces the retired set_* setters (w1/m71) plus update_service_plan / update_idle_timeout / update_publish_path / update_cron_job (w1/m74). Returns the updated service, or its preview under dryRun.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updateServiceArgs) (*mcp.CallToolResult, renderService, error) {
 		return s.renderServiceResult(ctx)(s.applyServicePatch(core.WithConfirm(ctx, in.Confirm), in))
 	})
@@ -1460,7 +1460,7 @@ func (s *Service) registerAutoscalingTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_autoscaling",
 		Title:       "Get autoscaling settings",
-		Description: "Get the autoscaling configuration for a service (minInstances, maxInstances, targetCPUPercent, targetMemoryPercent, and disabledCPUPercent/disabledMemoryPercent: the percentage kept for a criterion turned off, as Render's REST reads it back; it never scales). Returns enabled:false when autoscaling is off, with the settings a disable kept, or zeros when it was never configured. bex extension over Render's MCP.",
+		Description: "Get the autoscaling configuration for a service (minInstances, maxInstances, targetCPUPercent, targetMemoryPercent, and disabledCPUPercent/disabledMemoryPercent: the percentage kept for a criterion turned off, as Render's REST reads it back; it never scales). Returns enabled:false when autoscaling is off, with the settings a disable kept, or zeros when it was never configured.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in serviceArgs) (*mcp.CallToolResult, AutoscalingView, error) {
 		av, err := s.GetAutoscaling(ctx, in.ServiceID)
 		if err != nil {
@@ -1529,7 +1529,7 @@ func (s *Service) registerCustomDomainTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_custom_domain",
 		Title:       "Get custom domain",
-		Description: "Get details about a specific custom domain on a service.",
+		Description: "Get one custom domain of a service by its hostname (from list_custom_domains): its verificationStatus, certificateStatus and serverStatus, and the traffic DNS record to create (dnsRecord). While a check has not passed, verificationReason or certificateReason says what is wrong, when bex knows.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in domainArgs) (*mcp.CallToolResult, renderCustomDomain, error) {
 		return customDomainResult(s.GetDomain(ctx, in.ServiceID, in.Name))
 	})
@@ -1622,7 +1622,7 @@ func (s *Service) registerBlueprintTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "validate_bex_yml",
 		Title:       "Validate Blueprint file",
-		Description: "Dry-run parse a render.yaml Blueprint and return structured per-entry errors plus a resource plan without applying anything — the safe pre-flight check before a deploy call. bex.yml remains a filename-only alias. Returns {valid, errors: [{code?, error, line?, column?, path?}], plan?, estimatedPricing?: {totalUsd, lines, variable}} — the pricing object is the always-on monthly cost projection on bex's price sheet (free tiers filtered; cron/autoscaling/multi-instance listed as variable, excluded from the total). Unscoped validation needs no Blueprint store; optional blueprintId requires it and includes detach actions for currently owned resources. bex extension (pillar 4 agent safety).",
+		Description: "Dry-run parse a render.yaml Blueprint and return structured per-entry errors plus a resource plan without applying anything — the safe pre-flight check before a deploy call. bex.yml remains a filename-only alias. Returns {valid, errors: [{code?, error, line?, column?, path?}], plan?, estimatedPricing?: {totalUsd, lines, variable}} — the pricing object is the always-on monthly cost projection on bex's price sheet (free tiers filtered; cron/autoscaling/multi-instance listed as variable, excluded from the total). Unscoped validation needs no Blueprint store; optional blueprintId requires it and includes detach actions for currently owned resources.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in validateBlueprintArgs) (*mcp.CallToolResult, BlueprintValidation, error) {
 		v, err := s.ValidateBlueprint(ctx, core.NamedWorkspace(ctx), in.BexYAML, in.BlueprintID)
 		return nil, v, err
@@ -1631,7 +1631,7 @@ func (s *Service) registerBlueprintTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "preview_blueprint",
 		Title:       "Preview Blueprint file",
-		Description: "Fetch a repo's render.yaml and dry-run validate it WITHOUT creating anything — the pre-flight for create_blueprint. Empty path discovers render.yaml first, then the legacy bex.yml alias (with a warning); both files require an explicit path. Returns {found, manifest?, commitId?, warning?, error?, existingResources?, resourceSuffix?, matchedResources?: [{kind, name}], validation?: {valid, errors, plan, estimatedPricing?}}; matchedResources are the declared resources whose names already exist in the workspace: adopt (the default) would manage those, and existingResources create_new reviews a separate set under an example resourceSuffix instead (create_blueprint assigns the real one); estimatedPricing is the always-on monthly cost projection on bex's price sheet. A missing file reports found=false with the fetch error instead of failing. bex extension.",
+		Description: "Fetch a repo's render.yaml and dry-run validate it WITHOUT creating anything — the pre-flight for create_blueprint. Empty path discovers render.yaml first, then the legacy bex.yml alias (with a warning); both files require an explicit path. Returns {found, manifest?, commitId?, warning?, error?, existingResources?, resourceSuffix?, matchedResources?: [{kind, name}], validation?: {valid, errors, plan, estimatedPricing?}}; matchedResources are the declared resources whose names already exist in the workspace: adopt (the default) would manage those, and existingResources create_new reviews a separate set under an example resourceSuffix instead (create_blueprint assigns the real one); estimatedPricing is the always-on monthly cost projection on bex's price sheet. A missing file reports found=false with the fetch error instead of failing.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in previewBlueprintArgs) (*mcp.CallToolResult, BlueprintPreview, error) {
 		p, err := s.previewBlueprintWith(ctx, core.NamedWorkspace(ctx), in.Repo, in.Branch, in.Path,
 			blueprintPreviewOptions{ForBlueprintID: in.BlueprintID, ExistingResources: in.ExistingResources, CommitID: in.CommitID})
@@ -1641,7 +1641,7 @@ func (s *Service) registerBlueprintTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "generate_blueprint",
 		Title:       "Generate Blueprint file",
-		Description: "Export selected existing resources (services, Postgres, Key Value, environment groups) as a render.yaml Blueprint manifest — Render's dashboard-only Generate Blueprint as an API. Every service env var is named with sync:false and no value, as Render's generated Blueprints are (no variable value is ever included); selected env groups emit root envVarGroups (keys as generateValue) and per-service fromGroup links (unselected linked groups degrade to sync:false keys). The manifest is self-validated against bex's own Blueprint contract before it is returned, and creating it as a blueprint against a repo adopts the same resources by name. bex extension (Render has no generate API).",
+		Description: "Export selected existing resources (services, Postgres, Key Value, environment groups) as a render.yaml Blueprint manifest — Render's dashboard-only Generate Blueprint as an API. Every service env var is named with sync:false and no value, as Render's generated Blueprints are (no variable value is ever included); selected env groups emit root envVarGroups (keys as generateValue) and per-service fromGroup links (unselected linked groups degrade to sync:false keys). The manifest is self-validated against bex's own Blueprint contract before it is returned, and creating it as a blueprint against a repo adopts the same resources by name. Returns {filename, manifest}.",
 		Annotations: mcputil.ReadOnlyAnnotations(),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in generateBlueprintArgs) (*mcp.CallToolResult, GenerateBlueprintResult, error) {
 		out, err := s.GenerateBlueprint(ctx, GenerateBlueprintRequest{
@@ -1680,7 +1680,7 @@ func (s *Service) registerBlueprintTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_blueprint_syncs",
 		Title:       "List Blueprint syncs",
-		Description: "List sync run history for a blueprint, newest first. Each run records state (running/success/error), commitId, startedAt, and completedAt. A sync planned but not yet approved (the `created` state) is not listed, as on Render; approve_blueprint applies it, and from then on it is listed under the same id. bex extension (w2/m62).",
+		Description: "List sync run history for a blueprint, newest first. Each run records state (running/success/error), commitId, startedAt, and completedAt. A sync planned but not yet approved (the `created` state) is not listed, as on Render; approve_blueprint applies it, and from then on it is listed under the same id.",
 		InputSchema: mcputil.InputSchema[listBlueprintSyncsArgs](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listBlueprintSyncsArgs) (*mcp.CallToolResult, listBlueprintSyncsResult, error) {
 		// Authorize before judging the limit, like the sibling lists: an
@@ -1709,7 +1709,7 @@ func (s *Service) registerBlueprintTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "sync_blueprint",
 		Title:       "Sync Blueprint",
-		Description: "Re-apply a Blueprint by pulling render.yaml from its Git repo (or from the stored manifest if no repo). Pass commitId+path from a prior preview_blueprint to pin the reviewed revision (branch moves cannot silently apply unreviewed bytes); omit commitId to resolve the current branch HEAD. Records a sync run. Returns {blueprint, stack: {services, databases?, keyValues?, envGroups?, buildSources?}, detachedResources: [{id, name, type}]}: services are the objects get_service returns, a kind the file does not declare is left out, and detachedResources are the resources this sync stopped managing, which keep running. bex extension (pillar 4, validate-then-deploy flow).",
+		Description: "Re-apply a Blueprint by pulling render.yaml from its Git repo (or from the stored manifest if no repo). Pass commitId+path from a prior preview_blueprint to pin the reviewed revision (branch moves cannot silently apply unreviewed bytes); omit commitId to resolve the current branch HEAD. Records a sync run. Returns {blueprint, stack: {services, databases?, keyValues?, envGroups?, buildSources?}, detachedResources: [{id, name, type}]}: services are the objects get_service returns, a kind the file does not declare is left out, and detachedResources are the resources this sync stopped managing, which keep running.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in syncBlueprintArgs) (*mcp.CallToolResult, renderBlueprintSync, error) {
 		res, err := s.syncBlueprintAsSent(ctx, in.ID, core.NamedWorkspace(ctx), sentBlueprintSync{
 			BexYAML: in.BexYAML, CommitID: in.CommitID, Path: in.Path, Repo: in.Repo, Confirm: in.Confirm})
@@ -1722,7 +1722,7 @@ func (s *Service) registerBlueprintTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "disconnect_blueprint",
 		Title:       "Disconnect Blueprint",
-		Description: "Disconnect a Blueprint from its Git repo: stops auto-sync on push and hides it from list_blueprints. Resources created by the blueprint remain untouched; empty project/environment groupings the blueprint minted (no member services or datastores) are reclaimed (w8/m20). bex extension (w2/m62).",
+		Description: "Disconnect a Blueprint from its Git repo: stops auto-sync on push and hides it from list_blueprints. Resources created by the blueprint remain untouched; empty project/environment groupings the blueprint minted (no member services or datastores) are reclaimed (w8/m20). Returns {disconnected: true}.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in disconnectBlueprintArgs) (*mcp.CallToolResult, disconnectedBlueprintResult, error) {
 		err := s.DisconnectBlueprint(ctx, in.ID, core.NamedWorkspace(ctx))
 		return nil, disconnectedBlueprintResult{Disconnected: err == nil}, err

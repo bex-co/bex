@@ -153,7 +153,7 @@ This path has three stages. Always complete authoring; perform local validation 
 
 Generate a complete `render.yaml`. Write it to the repository root when operating in the user's repository; otherwise present the complete file in the response. Before authoring it, read the current specification-fetch, validation, repository-sync, and safety workflow in [references/blueprints.md](references/blueprints.md). Then use the [Blueprint example](references/blueprint-example.md) for the migration-specific structure.
 
-**IMPORTANT: Always use the `projects`/`environments` pattern.** The YAML must start with a `projects:` key — never use flat top-level `services:` or `databases:` keys. This groups all migrated resources into a single bex project.
+Use the `projects`/`environments` pattern: start the YAML with a `projects:` key, not flat top-level `services:` or `databases:` keys. This groups all migrated resources into a single bex project.
 
 **Set the `plan:` field for each service and database using the mapped bex plan from the [service mapping](references/service-mapping.md).** Look up the Heroku dyno size (from `ps_list`) and add-on plan slug (from `list_addons`) to find the correct bex plan. If the Heroku plan is unknown, use the fallback defaults: `starter` for compute, `basic-1gb` for Postgres, `starter` for Key Value.
 

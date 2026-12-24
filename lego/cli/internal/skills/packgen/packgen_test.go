@@ -18,9 +18,11 @@ package packgen
 
 import (
 	"encoding/json"
+	"io/fs"
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -457,5 +459,87 @@ func TestBlueprintReferenceNamesTheSyncIDGuard(t *testing.T) {
 	}
 	if _, _, _, err := Rewrite("render-deploy/references/blueprints.md", []byte("Approval applies the newest sync.\n")); err == nil {
 		t.Error("the syncId patch passed on text without upstream's approval sentence")
+	}
+}
+
+// notTools are the words a skill writes that begin as a tool name does and
+// name something else.
+var notTools = map[string][]string{
+	"": {
+		"build_failed", "update_failed", // deploy statuses
+		"create_engine", // SQLAlchemy
+		"create_new",    // a Blueprint's existingResources value
+		"query_start",   // a pg_stat_activity column
+		"sandbox_id",    // a shell variable
+	},
+	// Heroku's MCP server, which the migration reads from.
+	"bex-migrate-from-heroku": {"get_app_info", "list_addons", "list_apps"},
+}
+
+// w36/042: upstream's render-debug names `query_postgres` and `list_postgres`,
+// which no server has. Every word in the pack that begins with the verb of a
+// tool bex serves is such a tool, or is in notTools.
+func TestPackNamesOnlyServedTools(t *testing.T) {
+	// classifiedOps holds every tool bex-api registers: its own guard,
+	// TestScopeMatrixCoversLiveOperations, fails on a missing or a stale row.
+	table, err := os.ReadFile("../../../../backend/internal/api/scope_matrix_ops.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	served, verbs := map[string]bool{}, map[string]bool{}
+	for _, m := range regexp.MustCompile(`"MCP (([a-z]+)[a-z0-9_]*)"`).FindAllStringSubmatch(string(table), -1) {
+		served[m[1]] = true
+		if m[1] != m[2] {
+			verbs[m[2]] = true
+		}
+	}
+	if !served["list_postgres_instances"] || !served["query_render_postgres"] {
+		t.Fatalf("scope_matrix_ops.go lists %d MCP tools without the two Postgres reads: has the table moved?", len(served))
+	}
+
+	named, met := 0, map[string]bool{}
+	word := regexp.MustCompile(`\b([a-z]+)_[a-z0-9_]*[a-z0-9]\b`)
+	pack := os.DirFS("../pack/skills")
+	err = fs.WalkDir(pack, ".", func(path string, d fs.DirEntry, err error) error {
+		// The sandboxes skill teaches Render's SDKs, whose methods read like
+		// tools (`get_group`), and names none of bex's.
+		if path == "bex-sandboxes" {
+			return fs.SkipDir
+		}
+		if err != nil || d.IsDir() {
+			return err
+		}
+		text, err := fs.ReadFile(pack, path)
+		if err != nil {
+			return err
+		}
+		skill, _, _ := strings.Cut(path, "/")
+		for i, line := range strings.Split(string(text), "\n") {
+			for _, m := range word.FindAllStringSubmatch(line, -1) {
+				switch name := m[0]; {
+				case served[name]:
+					named++
+				case !verbs[m[1]]:
+				case slices.Contains(notTools[""], name) || slices.Contains(notTools[skill], name):
+					met[name] = true
+				default:
+					t.Errorf("%s:%d names %s, which /mcp does not serve: patch it in filePatches, or add it to notTools if it is no tool", path, i+1, name)
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if named == 0 {
+		t.Error("the pack names no bex tool: the check reads nothing")
+	}
+	for _, names := range notTools {
+		for _, name := range names {
+			if !met[name] {
+				t.Errorf("no skill writes %s any more: drop it from notTools", name)
+			}
+		}
 	}
 }

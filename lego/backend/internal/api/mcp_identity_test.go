@@ -29,7 +29,7 @@ import (
 // told 180 of 188 tools that the caller's workspace was a "Render workspace".
 //
 // The line this pins: bex may REFER to Render when explaining compatibility —
-// "bex extension over Render's MCP" tells an agent something true and useful —
+// "Tracks Render's MCP tool" tells an agent something true and useful —
 // and must never CALL ITSELF Render. A possessive ("Render's MCP", "Render's
 // schema") is a reference; a bare noun phrase naming the caller's own resource
 // is a mislabel.
@@ -74,6 +74,29 @@ func TestMCPMayStillReferToRender(t *testing.T) {
 	if referring == 0 {
 		t.Fatal("no tool explains its relationship to Render any more — the compatibility context is deliberate (w4/113)")
 	}
+}
+
+// TestMCPOwnToolsSayWhatTheyDo is w36/042: "bex extension over Render's MCP"
+// told the calling agent nothing it could act on, and took the place of what a
+// tool returns. Which tools only bex has is mcp_parity_ledger_test.go's to
+// record. The tools Render also has are left out: some of bex's optional
+// arguments on them carry the phrase, and rewording one is a divergence.
+func TestMCPOwnToolsSayWhatTheyDo(t *testing.T) {
+	contract, err := loadRenderMCPContract()
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(tool, where, text string) {
+		if _, shared := contract.Tool(tool); !shared && strings.Contains(strings.ToLower(text), "bex extension") {
+			t.Errorf("%s: %s says %q: say what the tool does or returns instead", tool, where, "bex extension")
+		}
+	}
+	for _, tool := range listBexTools(t, fullyWiredServer()).Tools {
+		check(tool.Name, "description", tool.Description)
+	}
+	walkBexToolSchemas(t, func(tool, side string, tree any) {
+		walkDescriptions(tree, side, func(path, desc string) { check(tool, path, desc) })
+	})
 }
 
 // TestMCPImageCreateIsReachable is w4/114: create_web_service and

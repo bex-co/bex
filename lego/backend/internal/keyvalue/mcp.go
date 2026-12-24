@@ -186,7 +186,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "suspend_keyvalue",
 		Title:       "Suspend Key Value instance",
-		Description: "Suspend a managed key-value store (stop compute while preserving its data volume). bex extension over Render's MCP.",
+		Description: "Suspend a managed key-value store (stop compute while preserving its data volume). Returns the instance, as get_key_value does.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in suspendKeyValueArgs) (*mcp.CallToolResult, renderKeyValue, error) {
 		v, err := s.Suspend(core.WithConfirm(ctx, in.Confirm), in.KeyValueID)
 		return s.mcpKeyValue(ctx, v, err)
@@ -195,7 +195,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "enable_keyvalue_internal_auth",
 		Title:       "Require Key Value internal auth",
-		Description: "Require the password on a managed key-value store's internal (private-network) connections — Render's Enable Internal Authentication. Enable-only: open unauthenticated internal connections drop, the internal connection string then carries the password, and linked services pick it up on their next deploy. bex extension over Render's MCP.",
+		Description: "Require the password on a managed key-value store's internal (private-network) connections — Render's Enable Internal Authentication. Enable-only: open unauthenticated internal connections drop, the internal connection string then carries the password, and linked services pick it up on their next deploy. Returns the instance, as get_key_value does.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in keyValueArgs) (*mcp.CallToolResult, renderKeyValue, error) {
 		v, err := s.EnableInternalAuth(ctx, in.KeyValueID)
 		return s.mcpKeyValue(ctx, v, err)
@@ -204,7 +204,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "resume_keyvalue",
 		Title:       "Resume Key Value instance",
-		Description: "Resume a suspended managed key-value store (restart compute; the data volume, password and endpoint are unchanged). bex extension over Render's MCP.",
+		Description: "Resume a suspended managed key-value store (restart compute; the data volume, password and endpoint are unchanged). Returns the instance, as get_key_value does.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in keyValueArgs) (*mcp.CallToolResult, renderKeyValue, error) {
 		v, err := s.Resume(ctx, in.KeyValueID)
 		return s.mcpKeyValue(ctx, v, err)
@@ -245,7 +245,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_key_value_logs",
 		Title:       "Get Key Value logs",
-		Description: "Return recent log lines from a managed Valkey/Redis key-value store, oldest-first and capped at limit (default 20, max 100). With BEX_LOKI_URL configured, lines survive pod restarts (standard Loki history). Without Loki, falls back to a live Valkey pod-log read: only currently running pods contribute and restarted-pod history is gone. bex extension — Render has no equivalent endpoint.",
+		Description: "Return recent log lines from a managed Valkey/Redis key-value store, oldest-first and capped at limit (default 20, max 100). With BEX_LOKI_URL configured, lines survive pod restarts (standard Loki history). Without Loki, falls back to a live Valkey pod-log read: only currently running pods contribute and restarted-pod history is gone.",
 		InputSchema: mcputil.InputSchema[kvLogsArgs](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in kvLogsArgs) (*mcp.CallToolResult, kvLogsResult, error) {
 		// Raw filter inputs ride through unresolved so authorization runs

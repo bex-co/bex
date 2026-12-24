@@ -103,8 +103,8 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:  "get_service_event",
 		Title: "Get service event",
-		Description: "Retrieve one authorized service, Postgres, or Key Value event by its evt-… id. " +
-			"Use the data.id from a Bex outbound webhook to hydrate its thin payload. This is a Bex extension; " +
+		Description: "Retrieve one authorized service, Postgres, or Key Value event by its evt-… id: its type, timestamp, serviceId and details. " +
+			"Use the data.id from a Bex outbound webhook to hydrate its thin payload. " +
 			"Render's official MCP server does not currently expose an event retrieval tool.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in getServiceEventArgs) (*mcp.CallToolResult, getServiceEventResult, error) {
 		event, err := s.Get(ctx, in.ID)

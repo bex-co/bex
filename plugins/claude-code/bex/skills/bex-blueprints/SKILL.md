@@ -198,7 +198,7 @@ For single-service apps, flat top-level `services`/`databases` is fine. Reach fo
 
 ## Immutable Fields
 
-**CRITICAL:** Some fields cannot change after the resource is created. Edits may be rejected or require replacement resources.
+Some fields cannot change after the resource is created. Edits may be rejected or require replacement resources.
 
 ### Services
 

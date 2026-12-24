@@ -366,7 +366,7 @@ func (s *Service) registerBuildSourceTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_build_sources",
 		Title:       "List build sources",
-		Description: "List the workspace's build sources: one build feeding the services linked to it, as on Render. bex extension over Render's MCP.",
+		Description: "List the workspace's build sources: one build feeding the services linked to it, as on Render. Each comes with its git or image settings, its linked services and a cursor for paging.",
 		InputSchema: mcputil.InputSchema[listBuildSourcesArgs](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listBuildSourcesArgs) (*mcp.CallToolResult, listBuildSourcesResult, error) {
 		page, err := s.listBuildSourcesPageRaw(ctx, in.OwnerID, in.Name,
@@ -381,7 +381,7 @@ func (s *Service) registerBuildSourceTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_build_source",
 		Title:       "Get build source",
-		Description: "Get one build source with its git or image settings and linked services. bex extension over Render's MCP.",
+		Description: "Get one build source with its git or image settings and linked services.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in buildSourceIDArgs) (*mcp.CallToolResult, BuildSourceView, error) {
 		v, err := s.GetBuildSource(ctx, in.BuildSourceID)
 		return nil, v, err
@@ -389,7 +389,7 @@ func (s *Service) registerBuildSourceTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "create_build_source",
 		Title:       "Create build source",
-		Description: "Create a git- or image-backed build source (exactly one of git or image), optionally seeding its build-time envVars, secretFiles and envGroupIds (git sources only) and linking serviceIds, as Render's create does. Change the environment later with the env-var tools, passing the build source id as serviceId; link more services by creating or updating them with buildSourceId. bex extension over Render's MCP.",
+		Description: "Create a git- or image-backed build source (exactly one of git or image), optionally seeding its build-time envVars, secretFiles and envGroupIds (git sources only) and linking serviceIds, as Render's create does. Change the environment later with the env-var tools, passing the build source id as serviceId; link more services by creating or updating them with buildSourceId. Returns the build source with its id.",
 		InputSchema: mcputil.InputSchema[createBuildSourceArgs](mcputil.NullableEnvVarValue("envVars")),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createBuildSourceArgs) (*mcp.CallToolResult, BuildSourceView, error) {
 		v, err := s.CreateBuildSource(ctx, CreateBuildSourceRequest{
@@ -402,7 +402,7 @@ func (s *Service) registerBuildSourceTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "update_build_source",
 		Title:       "Update build source",
-		Description: "Change a build source's name or settings. Saved without building, as on Render; trigger a build to apply it. bex extension over Render's MCP.",
+		Description: "Change a build source's name or settings. Saved without building, as on Render; trigger a build to apply it. Returns the updated build source.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updateBuildSourceArgs) (*mcp.CallToolResult, BuildSourceView, error) {
 		v, err := s.UpdateBuildSource(ctx, in.BuildSourceID, UpdateBuildSourceRequest{Name: in.Name, Git: in.Git, Image: in.Image})
 		return nil, v, err
@@ -410,14 +410,14 @@ func (s *Service) registerBuildSourceTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "link_service_to_build_source",
 		Title:       "Link service to build source",
-		Description: "Make a service build from a build source, as Render's update-service buildSourceId does: its own repo or image is cleared, and the link is saved without deploying (trigger a deploy to use it). bex extension over Render's MCP.",
+		Description: "Make a service build from a build source, as Render's update-service buildSourceId does: its own repo or image is cleared, and the link is saved without deploying (trigger a deploy to use it). Returns the updated service.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in linkBuildSourceArgs) (*mcp.CallToolResult, renderService, error) {
 		return s.renderServiceResult(ctx)(s.LinkBuildSource(ctx, in.ServiceID, in.BuildSourceID, in.StartCommand, in.DryRun))
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "delete_build_source",
 		Title:       "Delete build source",
-		Description: "Delete a build source. Refused while services are linked to it. bex extension over Render's MCP.",
+		Description: "Delete a build source. Refused while services are linked to it. Returns {deleted: true}.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in buildSourceIDArgs) (*mcp.CallToolResult, deleteBuildSourceResult, error) {
 		err := s.DeleteBuildSource(ctx, in.BuildSourceID)
 		return nil, deleteBuildSourceResult{Deleted: err == nil}, err

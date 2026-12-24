@@ -43,8 +43,8 @@ import (
 // driving. It said "Render workspace" on 180 of 188 tools (w4/113).
 //
 // The line bex draws, and the one a new tool description should land on: bex
-// may REFER to Render when explaining compatibility — "bex extension over
-// Render's MCP", "Tracks Render's …" tell an agent something true and useful —
+// may REFER to Render when explaining compatibility — "Tracks Render's MCP
+// tool", "as Render's dashboard does" tell an agent something true and useful —
 // and must never CALL ITSELF Render. A workspace id belongs to bex.
 //
 // Nothing held the old wording in place: the pinned upstream contract

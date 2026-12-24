@@ -86,7 +86,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_webhook_endpoints",
 		Title:       "List webhook endpoints",
-		Description: "List the workspace's outbound webhook endpoints (URL, subscribed event types, enabled state, and the signing secret when the caller may manage webhooks) plus the subscribable event-type vocabulary. bex extension — Render's own MCP server has no webhook tools.",
+		Description: "List the workspace's outbound webhook endpoints (URL, subscribed event types, enabled state, and the signing secret when the caller may manage webhooks) plus the subscribable event-type vocabulary. Render's own MCP server has no webhook tools.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, listEndpointsResult, error) {
 		views, err := s.List(ctx, core.NamedWorkspace(ctx))
 		if err != nil {
@@ -113,7 +113,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_webhook_deliveries",
 		Title:       "List webhook deliveries",
-		Description: "List every immutable send attempt for an endpoint with its request body, bounded response/transport evidence, exact send time, parent retry state, and opaque cursor. bex extension — Render's own MCP server has no webhook tools.",
+		Description: "List every immutable send attempt for an endpoint with its request body, bounded response/transport evidence, exact send time, parent retry state, and opaque cursor. Render's own MCP server has no webhook tools.",
 		InputSchema: mcputil.InputSchema[listDeliveriesArgs](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listDeliveriesArgs) (*mcp.CallToolResult, listDeliveriesResult, error) {
 		// The endpoint scopes (and authorizes) before the limit and
@@ -148,7 +148,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "resend_webhook_delivery",
 		Title:       "Resend webhook delivery",
-		Description: "Queue one immediate manual attempt using the source event's byte-identical request body. The endpoint must be enabled. Reusing the idempotency key returns the same reservation and never fans out another send. bex extension — Render exposes Resend only in its dashboard.",
+		Description: "Queue one immediate manual attempt using the source event's byte-identical request body. The endpoint must be enabled. Reusing the idempotency key returns the same reservation and never fans out another send. Returns the queued attempt. Render offers Resend only in its dashboard.",
 		Annotations: mcputil.NonDestructiveAnnotations(false, true),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in resendDeliveryArgs) (*mcp.CallToolResult, DeliveryView, error) {
 		view, err := s.Resend(ctx, core.NamedWorkspace(ctx), in.EndpointID, in.AttemptID, in.IdempotencyKey)

@@ -84,7 +84,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_environments",
 		Title:       "List environments",
-		Description: "List all environments under a project. bex extension.",
+		Description: "List a project's environments (projectId from list_projects), each with its name, protection, network isolation, inbound IP allow list, and the ids of its services, databases, key-value instances, and env groups. Returns all of them unless you pass limit or cursor.",
 		InputSchema: mcputil.InputSchema[listEnvironmentsArgs](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listEnvironmentsArgs) (*mcp.CallToolResult, environmentsResult, error) {
 		// Authorize-first head, like the deploy, jobs, audit and env-group
@@ -122,7 +122,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_environment",
 		Title:       "Get environment",
-		Description: "Get a single environment by id. bex extension.",
+		Description: "Get one environment by id (evm-…, from list_environments or a project's environmentIds): its name, projectId, protection, network isolation, inbound IP allow list, and the ids of its services, databases, key-value instances, and env groups.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in environmentIDArgs) (*mcp.CallToolResult, EnvironmentView, error) {
 		return environmentResult(s.Get(ctx, in.ID))
 	})
@@ -130,7 +130,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "create_environment",
 		Title:       "Create environment",
-		Description: "Create a named environment under a project (e.g. staging/production) to group a subset of its services. bex extension.",
+		Description: "Create a named environment under a project (e.g. staging/production) to group a subset of its services. Returns the environment with its id.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createEnvironmentArgs) (*mcp.CallToolResult, EnvironmentView, error) {
 		e, err := s.CreateWithACL(ctx, CreateEnvironmentRequest{
 			Name: in.Name, ProjectID: in.ProjectID, ProtectedStatus: in.ProtectedStatus,
@@ -142,7 +142,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "update_environment",
 		Title:       "Update environment",
-		Description: "Update an environment in one call: its name, the protected-environment ACL (protectedStatus, networkIsolationEnabled, ipAllowList), and/or which services, databases, key-value instances, and env groups belong to it. Only the fields you pass change — an omitted field is left alone, and a present membership list REPLACES that whole membership (pass [] to empty it). ipAllowList and ipAllowListCidrs cover the environment's web services and static sites as well as its Postgres and Key Value instances: a list narrowed to protect a database also shuts other visitors out of the websites, and [] blocks every visitor to them and every external datastore connection. To restrict one datastore, use update_postgres or update_key_value. Assigning a service, database, or key-value instance also joins it to the environment's project, and one a list leaves out leaves the project too, as on Render, where a resource is in a project only through one of its environments. As on Render, a service does not leave an environment while an env group scoped to it links the service (SERVICE_MOVE_LINKED_ENV_GROUPS), and an env group does not leave its environment while a service there links it (ENV_GROUP_MOVE_LINKED_SERVICES): unlink them first. This tool replaces the retired set_environment_acl / set_environment_services / set_environment_databases / set_environment_keyvalues / set_environment_env_groups (w1/m71) and rename_environment (w1/m74 — pass name here instead). bex extension (Render parity: PATCH /environments/{id}).",
+		Description: "Update an environment in one call: its name, the protected-environment ACL (protectedStatus, networkIsolationEnabled, ipAllowList), and/or which services, databases, key-value instances, and env groups belong to it. Only the fields you pass change — an omitted field is left alone, and a present membership list REPLACES that whole membership (pass [] to empty it). ipAllowList and ipAllowListCidrs cover the environment's web services and static sites as well as its Postgres and Key Value instances: a list narrowed to protect a database also shuts other visitors out of the websites, and [] blocks every visitor to them and every external datastore connection. To restrict one datastore, use update_postgres or update_key_value. Assigning a service, database, or key-value instance also joins it to the environment's project, and one a list leaves out leaves the project too, as on Render, where a resource is in a project only through one of its environments. As on Render, a service does not leave an environment while an env group scoped to it links the service (SERVICE_MOVE_LINKED_ENV_GROUPS), and an env group does not leave its environment while a service there links it (ENV_GROUP_MOVE_LINKED_SERVICES): unlink them first. This tool replaces the retired set_environment_acl / set_environment_services / set_environment_databases / set_environment_keyvalues / set_environment_env_groups (w1/m71) and rename_environment (w1/m74 — pass name here instead). Returns the updated environment.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updateEnvironmentArgs) (*mcp.CallToolResult, EnvironmentView, error) {
 		return environmentResult(s.applyEnvironmentPatch(ctx, in))
 	})
@@ -150,7 +150,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "delete_environment",
 		Title:       "Delete environment",
-		Description: "Delete an environment and all of its services, databases, key-value stores, and non-default sandbox groups (terminating their sandboxes and deleting their imported images, snapshots, and credentials), as Render's dashboard does (env groups are detached, not deleted). A project's only environment cannot be deleted (LAST_ENVIRONMENT): delete the project instead. Neither can one that contains the workspace's default sandbox group (default_sandbox_group_not_deletable): make another group the default first with set_default_sandbox_group. bex extension.",
+		Description: "Delete an environment and all of its services, databases, key-value stores, and non-default sandbox groups (terminating their sandboxes and deleting their imported images, snapshots, and credentials), as Render's dashboard does (env groups are detached, not deleted). A project's only environment cannot be deleted (LAST_ENVIRONMENT): delete the project instead. Neither can one that contains the workspace's default sandbox group (default_sandbox_group_not_deletable): make another group the default first with set_default_sandbox_group. Returns the deleted environment's id.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in environmentIDArgs) (*mcp.CallToolResult, struct {
 		ID string `json:"id"`
 	}, error) {

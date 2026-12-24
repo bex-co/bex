@@ -97,7 +97,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_deploy_hook",
 		Title:       "Get deploy hook URL",
-		Description: "Get (or lazily create) a service's secret deploy-hook URL. Anyone holding the URL can trigger a deploy without an API key; treat it as a credential and do not log it. API keys cannot call this tool. bex extension: Render exposes this only in its dashboard.",
+		Description: "Get (or lazily create) a service's secret deploy-hook URL. Anyone holding the URL can trigger a deploy without an API key; treat it as a credential and do not log it. API keys cannot call this tool. Returns {url}. Render shows this URL only in its dashboard.",
 		// Its first call mints the hook and every call reveals a credential,
 		// so it is not read-only, whatever its get_ prefix says: a host that
 		// auto-approves reads still asks (w34-routine/136).
@@ -110,7 +110,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "regenerate_deploy_hook",
 		Title:       "Regenerate deploy hook URL",
-		Description: "Rotate a service's secret deploy-hook URL. The old URL stops working immediately, so update every CI system that used it. API keys cannot call this tool. bex extension: Render exposes this only in its dashboard.",
+		Description: "Rotate a service's secret deploy-hook URL. The old URL stops working immediately, so update every CI system that used it. API keys cannot call this tool. Returns {url}, the new one. Render rotates it only in its dashboard.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in serviceArgs) (*mcp.CallToolResult, DeployHookView, error) {
 		hook, err := s.RegenerateDeployHook(ctx, in.ServiceID)
 		return nil, hook, err
@@ -185,7 +185,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "cancel_deploy",
 		Title:       "Cancel deploy",
-		Description: "bex extension: cancel a still-in-progress deploy — kills its in-flight build (if any) and marks it canceled. 409s once the deploy has already reached a final status (live/*_failed/canceled).",
+		Description: "Cancel a still-in-progress deploy — kills its in-flight build (if any), marks it canceled and returns it. 409s once the deploy has already reached a final status (live/*_failed/canceled).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in getDeployArgs) (*mcp.CallToolResult, renderDeploy, error) {
 		d, err := s.Cancel(ctx, in.ServiceID, in.DeployID)
 		if err != nil {
@@ -197,7 +197,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "rollback_deploy",
 		Title:       "Roll back deploy",
-		Description: "bex extension: roll back to a previously-live deploy's artifact and retained configuration without overwriting saved settings. Creates a new deploy; missing historical configuration falls back to image only. Turns auto-deploy off for the service, as every Render rollback does, even if the rollback deploy fails.",
+		Description: "Roll back to a previously-live deploy's artifact and retained configuration without overwriting saved settings. Creates a new deploy and returns it; missing historical configuration falls back to image only. Turns auto-deploy off for the service, as every Render rollback does, even if the rollback deploy fails.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in rollbackDeployArgs) (*mcp.CallToolResult, renderDeploy, error) {
 		d, err := s.Rollback(core.WithConfirm(ctx, in.Confirm), in.ServiceID, in.DeployID)
 		if err != nil {

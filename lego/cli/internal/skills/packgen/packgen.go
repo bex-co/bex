@@ -106,6 +106,13 @@ var filePatches = map[string][]rule{
 	"render-postgres/SKILL.md": {
 		r(`\n## Useful MCP Commands\n`, "\n"+postgresLogicalReplication+"## Useful MCP Commands\n"),
 	},
+	// Upstream's Quick Workflows table names two tools that neither Render's
+	// MCP server nor bex's has; the rest of the skill names them right
+	// (w36/042, TestPackNamesOnlyServedTools).
+	"render-debug/SKILL.md": {
+		r("`list_postgres`", "`list_postgres_instances`"),
+		r("`query_postgres`", "`query_render_postgres`"),
+	},
 	// Upstream's transfer line, "SCP with SSH or Magic-Wormhole", holds on
 	// bex as written: scp and sftp reach a paid service (w6/m996), and every
 	// native runtime has wormhole (w6/m549).
@@ -194,6 +201,10 @@ var filePatches = map[string][]rule{
 		r("\\| Branch \\+ previews, `buildFilter`, replicas, duplicates, preview plans, wiring mistakes \\|",
 			"| Render settings bex refuses, `buildFilter`, replicas, duplicates, wiring mistakes |"),
 		r("\\| `references/preview-environments\\.md` \\|[^\n]*\n", ""),
+		// Current models over-apply a rule in capitals, so the pack says these
+		// plainly, with the reason (w36/042): here, in render-deploy's two port
+		// references and in render-migrate-from-heroku.
+		r(`\*\*CRITICAL:\*\* (Some fields cannot change)`, "$1"),
 	},
 	"render-blueprints/references/field-reference.md": {
 		r("Pair with `wiring-patterns\\.md`, `common-mistakes\\.md`, and `preview-environments\\.md`\\.", "Pair with `wiring-patterns.md` and `common-mistakes.md`."),
@@ -239,12 +250,19 @@ var filePatches = map[string][]rule{
 	"render-deploy/references/configuration-guide.md": {
 		r(`(?m)^- Need preview environments\n`, ""),
 		r(`Pushed to git remote \(GitHub/GitLab/Bitbucket\)`, "Pushed to git remote ("+gitRepoHosts+")"),
+		r("(?m)^\\*\\*CRITICAL:\\*\\* (Web services must bind to `0\\.0\\.0\\.0:\\$PORT`)$", "$1."),
+	},
+	"render-deploy/references/deployment-details.md": {
+		r("\\*\\*CRITICAL:\\*\\* (Web services must bind to `0\\.0\\.0\\.0:\\$PORT`) \\(NOT `localhost`\\)\\.",
+			"$1, not `localhost`: health checks and requests cannot reach a server that listens only on `localhost`."),
 	},
 	"render-env-vars/references/wiring-reference.md": {
 		r(`service structure, previews, and validation`, "service structure and validation"),
 	},
 	"render-migrate-from-heroku/SKILL.md": {
 		r("`repo`: user-provided GitHub/GitLab URL", "`repo`: the user's repository URL ("+gitRepoHosts+")"),
+		r("\\*\\*IMPORTANT: Always use the `projects`/`environments` pattern\\.\\*\\* The YAML must start with a `projects:` key — never use flat top-level `services:` or `databases:` keys\\.",
+			"Use the `projects`/`environments` pattern: start the YAML with a `projects:` key, not flat top-level `services:` or `databases:` keys."),
 	},
 	"render-migrate-from-heroku/references/preflight-checklist.md": {
 		r(`guide the user to create a GitHub/GitLab/Bitbucket repo,`, "guide the user to create a repository ("+gitRepoHosts+"),"),

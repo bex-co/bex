@@ -134,7 +134,7 @@ func (s *Service) RegisterMCP(server *mcp.Server) {
 			out, err := s.listFiltered(ctx, in.Status, in.Name, in.SandboxGroupID)
 			return nil, listSandboxesResult{Sandboxes: out}, err
 		})
-	addTool(s, server, &mcp.Tool{Name: "stop_sandbox", Title: "Stop sandbox", Description: "Terminate a sandbox by id."},
+	addTool(s, server, &mcp.Tool{Name: "stop_sandbox", Title: "Stop sandbox", Description: "Terminate a sandbox by id (from list_sandboxes) and permanently delete its files. It cannot be resumed; suspend_sandbox stops it and keeps the files. Snapshots already taken of it and the shared filesystems it mounts are kept. Returns {stopped: true}, also for a sandbox that had already ended."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in sandboxIDArgs) (*mcp.CallToolResult, stopSandboxResult, error) {
 			err := s.Terminate(core.WithWorkspace(ctx, in.OwnerID), in.ID)
 			return nil, stopSandboxResult{Stopped: err == nil}, err

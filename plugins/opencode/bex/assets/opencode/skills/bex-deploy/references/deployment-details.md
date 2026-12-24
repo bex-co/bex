@@ -34,7 +34,7 @@ Follow [environment-variables.md](environment-variables.md) for the current conf
 
 ### Port Binding
 
-**CRITICAL:** Web services must bind to `0.0.0.0:$PORT` (NOT `localhost`). bex sets the `PORT` environment variable.
+Web services must bind to `0.0.0.0:$PORT`, not `localhost`: health checks and requests cannot reach a server that listens only on `localhost`. bex sets the `PORT` environment variable.
 
 **Node.js Example:**
 ```javascript

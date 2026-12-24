@@ -65,7 +65,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_jobs",
 		Title:       "List one-off jobs",
-		Description: "bex extension: list one-off jobs for a service, newest first, optionally filtered by status and created/started/finished timestamps. Returns up to 100 jobs. Pass the returned `cursor` to fetch the next page.",
+		Description: "List one-off jobs for a service, newest first, each as get_job returns it, optionally filtered by status and created/started/finished timestamps. Returns up to 100 jobs. Pass the returned `cursor` to fetch the next page.",
 		InputSchema: mcputil.InputSchema[listJobsArgs](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listJobsArgs) (*mcp.CallToolResult, listJobsResult, error) {
 		// Authorize before judging the limit, like the REST list: an
@@ -108,7 +108,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "create_job",
 		Title:       "Create one-off job",
-		Description: "bex extension: Render's `jobs create`. Run a one-off command on a service's most recent successful deploy, with its environment variables, on its plan or the planId given; billed per second while it runs. The job is pending until its instance starts; poll get_job until its status is succeeded, failed or canceled, and read its output with list_logs on the job's id.",
+		Description: "Run a one-off command on a service's most recent successful deploy, with its environment variables, on its plan or the planId given; billed per second while it runs. Returns the job with its id, as Render's `jobs create` does. The job is pending until its instance starts; poll get_job until its status is succeeded, failed or canceled, and read its output with list_logs on the job's id.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createJobArgs) (*mcp.CallToolResult, renderJob, error) {
 		v, err := s.Create(ctx, in.ServiceID, in.StartCommand, in.PlanID)
 		if err != nil {
@@ -120,7 +120,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_job",
 		Title:       "Get one-off job",
-		Description: "bex extension: get a one-off job's current status (pending, running, succeeded, failed or canceled) and when it started and finished.",
+		Description: "Get a one-off job's current status (pending, running, succeeded, failed or canceled), when it started and finished, and, for a failed job, the reason.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in jobIDArgs) (*mcp.CallToolResult, renderJob, error) {
 		v, err := s.Get(ctx, in.ServiceID, in.JobID)
 		if err != nil {
@@ -132,7 +132,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "cancel_job",
 		Title:       "Cancel one-off job",
-		Description: "bex extension: cancel a pending or running one-off job. Returns 409 if the job is already in a terminal state (succeeded/failed/canceled).",
+		Description: "Cancel a pending or running one-off job and return it. Returns 409 if the job is already in a terminal state (succeeded/failed/canceled).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in jobIDArgs) (*mcp.CallToolResult, renderJob, error) {
 		v, err := s.Cancel(ctx, in.ServiceID, in.JobID)
 		if err != nil {

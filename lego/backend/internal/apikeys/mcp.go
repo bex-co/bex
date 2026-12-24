@@ -75,7 +75,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "create_api_key",
 		Title:       "Create API key",
-		Description: "Create an API key for the platform API; every member role may, and the key never does more than your role allows. `key` is returned once — store it and send it as `Authorization: Bearer`. `id` and `secret` are the same credential as an OAuth2 client, for a client_credentials exchange. API keys cannot call this tool. bex extension over Render's MCP.",
+		Description: "Create an API key for the platform API; every member role may, and the key never does more than your role allows. `key` is returned once — store it and send it as `Authorization: Bearer`. `id` and `secret` are the same credential as an OAuth2 client, for a client_credentials exchange. API keys cannot call this tool.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createAPIKeyArgs) (*mcp.CallToolResult, APIKey, error) {
 		var grant *core.KeyGrant
 		if in.Permissions != nil {
@@ -89,7 +89,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "update_api_key_permissions",
 		Title:       "Update API key permissions",
-		Description: "Change an API key's permissions, replacing its grant, as Render's gear icon does. Only the key's creator may, within their role; the change applies on the key's next request. API keys cannot call this tool. bex extension over Render's MCP.",
+		Description: "Change an API key's permissions, replacing its grant, as Render's gear icon does. Only the key's creator may, within their role; the change applies on the key's next request. API keys cannot call this tool. Returns the key with its new permissions, without its secret.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updateAPIKeyPermissionsArgs) (*mcp.CallToolResult, APIKey, error) {
 		key, err := s.UpdateAPIKeyPermissions(ctx, core.NamedWorkspace(ctx), in.KeyID, in.Permissions.grant())
 		return nil, key, err
@@ -98,7 +98,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_api_key_permissions",
 		Title:       "List API key permissions",
-		Description: "List the permissions an API key can be granted (Render's areas, permissions and levels), each level marked with whether your role lets you grant it. bex extension over Render's MCP.",
+		Description: "List the permissions an API key can be granted (Render's areas, permissions and levels), each level marked with whether your role lets you grant it.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, listAPIKeyPermissionsResult, error) {
 		areas, err := s.PermissionCatalog(ctx, core.NamedWorkspace(ctx))
 		return nil, listAPIKeyPermissionsResult{Areas: areas}, err
@@ -107,7 +107,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_api_keys",
 		Title:       "List API keys",
-		Description: "List the API keys you created in the workspace (secrets never included). A workspace Admin may set allMembers to list every member's keys. bex extension over Render's MCP.",
+		Description: "List the API keys you created in the workspace, each with its id, name, permissions, createdBy and lastUsedAt; secrets are never included. A workspace Admin may set allMembers to list every member's keys.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listAPIKeysArgs) (*mcp.CallToolResult, listAPIKeysResult, error) {
 		keys, err := s.ListAPIKeys(ctx, core.NamedWorkspace(ctx), in.AllMembers)
 		return nil, listAPIKeysResult{APIKeys: keys}, err
@@ -116,7 +116,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "revoke_api_key",
 		Title:       "Revoke API key",
-		Description: "Revoke an API key by keyId; its tokens stop working. Any member revokes the keys they created; a workspace Admin revokes any key in the workspace. An API key with All permissions revokes only itself; a key with chosen permissions and a connected app revoke none. bex extension over Render's MCP.",
+		Description: "Revoke an API key by keyId; its tokens stop working. Any member revokes the keys they created; a workspace Admin revokes any key in the workspace. An API key with All permissions revokes only itself; a key with chosen permissions and a connected app revoke none. Returns {revoked: true}.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in revokeAPIKeyArgs) (*mcp.CallToolResult, revokeAPIKeyResult, error) {
 		err := s.RevokeAPIKey(ctx, core.NamedWorkspace(ctx), in.KeyID)
 		return nil, revokeAPIKeyResult{Revoked: err == nil}, err

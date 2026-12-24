@@ -1361,7 +1361,7 @@ func (s *Service) registerBuildTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "trigger_build_source_build",
 		Title:       "Trigger build source build",
-		Description: "Build a git build source's branch head, or the commit commitId names, even when an up-to-date build exists. clearCache: true (or the REST string clear) builds without prior cached layers, as Render's trigger-build-source-build. Optional deploy.serviceScope (autodeploy_only, none, or custom with serviceIds) chooses which linked services deploy; commitId requires none or custom, and a commit that is not the branch head turns auto-deploy off on each service the build deploys. Returns deploys, skippedServices and queuedServices (services whose deploy waits behind one in progress). bex extension over Render's MCP.",
+		Description: "Build a git build source's branch head, or the commit commitId names, even when an up-to-date build exists. clearCache: true (or the REST string clear) builds without prior cached layers, as Render's trigger-build-source-build. Optional deploy.serviceScope (autodeploy_only, none, or custom with serviceIds) chooses which linked services deploy; commitId requires none or custom, and a commit that is not the branch head turns auto-deploy off on each service the build deploys. Returns the build with deploys, skippedServices and queuedServices (services whose deploy waits behind one in progress).",
 		InputSchema: mcputil.InputSchema[triggerBuildArgs](
 			mcputil.PropTypes("clearCache", "boolean", "string"),
 		),
@@ -1373,7 +1373,7 @@ func (s *Service) registerBuildTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_build_source_builds",
 		Title:       "List build source builds",
-		Description: "List a build source's builds, newest first, with a cursor per build for paging. bex extension over Render's MCP.",
+		Description: "List a build source's builds, newest first, with a cursor per build for paging. Each build is as get_build_source_build returns it.",
 		InputSchema: mcputil.InputSchema[listBuildsArgs](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listBuildsArgs) (*mcp.CallToolResult, listBuildsResult, error) {
 		// The build source authorizes before the limit is judged, like
@@ -1395,7 +1395,7 @@ func (s *Service) registerBuildTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_build_source_build",
 		Title:       "Get build source build",
-		Description: "Get one build of a build source: its run status, commit and timing, or the image for an image-backed source. bex extension over Render's MCP.",
+		Description: "Get one build of a build source: its run status, commit and timing, or the image for an image-backed source.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in getBuildArgs) (*mcp.CallToolResult, BuildView, error) {
 		b, err := s.GetBuild(ctx, in.BuildSourceID, in.BuildID)
 		return nil, b, err

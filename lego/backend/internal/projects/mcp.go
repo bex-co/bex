@@ -101,7 +101,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_project",
 		Title:       "Get project",
-		Description: "Get a single project by id. bex extension.",
+		Description: "Get one project by id (prj-…, from list_projects): its name and the ids of its environments, services, databases, and key-value instances. list_environments reads those environments' names and members.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in projectIDArgs) (*mcp.CallToolResult, ProjectView, error) {
 		p, err := s.Get(ctx, in.ID)
 		return nil, p, err
@@ -110,7 +110,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "create_project",
 		Title:       "Create project",
-		Description: "Create a named project in a workspace to group services. The required environmentName (e.g. Production) creates its first environment in the same transaction. bex extension.",
+		Description: "Create a named project in a workspace to group services. The required environmentName (e.g. Production) creates its first environment in the same transaction. Returns the project with its id and environmentIds.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createProjectArgs) (*mcp.CallToolResult, ProjectView, error) {
 		p, err := s.CreateWithEnvironments(ctx, core.NamedWorkspace(ctx), in.Name, []EnvironmentInput{{Name: in.EnvironmentName}})
 		return nil, p, err
@@ -119,7 +119,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "update_project",
 		Title:       "Update project",
-		Description: "Update a project in one call: its name and/or which services, databases, and key-value instances it keeps. Only the fields you pass change — an omitted field is left alone, and a present membership list REPLACES that whole membership (pass [] to empty it). A resource joins a project only through one of its environments, as on Render: a list can keep or drop members, and naming one that is in none of the project's environments is refused (PROJECT_MEMBER_NEEDS_ENVIRONMENT) with nothing changed; add it with update_environment instead. A service an env group in its environment links cannot be dropped (SERVICE_MOVE_LINKED_ENV_GROUPS), as on Render: unlink it first. This tool replaces the retired set_project_services / set_project_databases / set_project_keyvalues (w1/m71) and rename_project (w1/m74 — pass name here instead). bex extension.",
+		Description: "Update a project in one call: its name and/or which services, databases, and key-value instances it keeps. Only the fields you pass change — an omitted field is left alone, and a present membership list REPLACES that whole membership (pass [] to empty it). A resource joins a project only through one of its environments, as on Render: a list can keep or drop members, and naming one that is in none of the project's environments is refused (PROJECT_MEMBER_NEEDS_ENVIRONMENT) with nothing changed; add it with update_environment instead. A service an env group in its environment links cannot be dropped (SERVICE_MOVE_LINKED_ENV_GROUPS), as on Render: unlink it first. This tool replaces the retired set_project_services / set_project_databases / set_project_keyvalues (w1/m71) and rename_project (w1/m74 — pass name here instead). Returns the updated project.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updateProjectArgs) (*mcp.CallToolResult, ProjectView, error) {
 		p, err := s.applyProjectPatch(ctx, in)
 		return nil, p, err
@@ -128,7 +128,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "delete_project",
 		Title:       "Delete project",
-		Description: "Delete a project and all of its environments, services, databases, key-value stores, and non-default sandbox groups (terminating their sandboxes and deleting their imported images, snapshots, and credentials), as Render's dashboard does (env groups are detached, not deleted). A project whose environments contain the workspace's default sandbox group cannot be deleted (default_sandbox_group_not_deletable): make another group the default first with set_default_sandbox_group. bex extension.",
+		Description: "Delete a project and all of its environments, services, databases, key-value stores, and non-default sandbox groups (terminating their sandboxes and deleting their imported images, snapshots, and credentials), as Render's dashboard does (env groups are detached, not deleted). A project whose environments contain the workspace's default sandbox group cannot be deleted (default_sandbox_group_not_deletable): make another group the default first with set_default_sandbox_group. Returns the deleted project's id.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in projectIDArgs) (*mcp.CallToolResult, struct {
 		ID string `json:"id"`
 	}, error) {

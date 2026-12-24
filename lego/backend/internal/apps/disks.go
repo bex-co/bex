@@ -838,7 +838,7 @@ func (s *Service) registerDiskTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_disks",
 		Title:       "List disks",
-		Description: "List persistent disks in the workspace, optionally filtered to one service. bex extension over Render's MCP.",
+		Description: "List persistent disks in the workspace, optionally filtered to one service. Returns each disk's id, name, serviceId, mountPath and sizeGB.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listDisksArgs) (*mcp.CallToolResult, listDisksResult, error) {
 		disks, err := s.ListDisks(ctx, in.ServiceID)
 		if err != nil {
