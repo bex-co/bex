@@ -613,11 +613,13 @@ Observed on containerd (kind v1.36.1, arm64, 2026-10-20): a pod running `docker.
 **Limits.**
 
 - A Git-backed deploy's built image has a digest too, but Render reports no `image` object for a Git-backed deploy. No surface reports it.
-- A cron job has no long-running pod at convergence, so it records a digest only for a digest-pinned image. A cron job on a tag reports none.
+- A cron job has no long-running pod to read, so its digest is the one its release pinned before dispatch (w4/754). A release that already served a tag before that check reports none until its next deploy.
 - A static site has no runtime container and records nothing.
 - The pod read goes through the informer cache. If the cache has not yet seen the Ready pod's image id when the release is first named active, that release records no digest and its row stays without one. Nothing is backfilled after the live close.
 
-**Remaining tag-based runs.** Image-port web services now resolve and pin each release before rollout (w4/m243, corrected to the top-level digest by w8-routine/208). Source-built private image-port services likewise pin their build reference. Other configured-port/tag paths still run the tag with `imagePullPolicy: Always`. A restart, scale-out or reschedule of the same release can therefore pull a moved tag and run bytes other than its recorded `image.sha`. Pinning each release to `ref@digest` would close that gap, but at a cost: digest resolution against tenant registries, with their credentials, before the rollout, instead of reading the kubelet afterwards. Render's docs are ambiguous about restarts; its rollback pulls the digest its target pulled (render.com/docs/rollbacks, read 2026-12-21), as bex's does since w41/006. This is a separate product decision; it is not implemented.
+**Every prebuilt release runs the digest it resolved.** Image-port web and private services resolve and pin each release before rollout (w4/m243, corrected to the top-level digest by w8-routine/208), and source-built private image-port services pin their build reference. Background workers, cron jobs and configured-port web and private services are pinned by the size check before dispatch (`resolveExternalImage`, w4/754). A restart, scale-out, reschedule or cron run therefore runs the bytes its release's `image.sha` names, and only a new deploy follows a moved tag. A release that already served a tag before w4/754 keeps running it, with `imagePullPolicy: Always`, until its next deploy.
+
+Render's docs are ambiguous about restarts; its rollback pulls the digest its target pulled (render.com/docs/rollbacks, read 2026-12-21), as bex's does since w41/006. For a cron job they say Render "pulls that image before _each run_" (render.com/docs/cronjobs, read 2026-12-23). Whether that resolves the tag again, so that a run picks up an image pushed since the deploy, has not been observed.
 
 ### The registry credential it pulled with (w27/007, 2026-12-23)
 
