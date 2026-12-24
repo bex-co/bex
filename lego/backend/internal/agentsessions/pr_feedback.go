@@ -708,7 +708,7 @@ func feedbackPrompt(session store.AgentSession, items []store.AgentSessionFeedba
 		b.WriteString(item.Body)
 		b.WriteString("\n")
 	}
-	b.WriteString(feedbackItemSeparator + "Address what you agree with on this same branch, push your commits, and reply on the pull request with reply_on_pull_request saying what you changed, or why you left something as it is.")
+	b.WriteString(feedbackItemSeparator + "Address what you agree with on this same branch, push your commits, and call open_or_update_draft_pr so the pull request has them. Then reply on the pull request with reply_on_pull_request saying what you changed, or why you left something as it is.")
 	return b.String()
 }
 

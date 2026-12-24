@@ -41,7 +41,7 @@ import { submitResultToolName } from "./submit-result.js";
 import type { PythonOutcome } from "./python-select.js";
 import type { GitHubCliLevel, PullRequestState } from "./config.js";
 
-export const overlayVersion = 1;
+export const overlayVersion = 2;
 
 export interface OverlayContext {
   cwd: string;
@@ -73,6 +73,8 @@ export interface OverlayContext {
   setupBaked?: boolean;
   // The session's Python and what chose it (w4/m544).
   python?: PythonOutcome;
+  // The session's secrets (ADR098): the overlay says only that there are some.
+  secretValues?: ReadonlyMap<string, string>;
   // profile is the engine's release-profile id; engines with a native skill
   // loader get a shorter skills index.
   profile?: string;
@@ -95,6 +97,16 @@ You are working autonomously in an ephemeral cloud sandbox. The person who start
 
 function oauthLine(): string {
   return "- If an MCP server reports that it needs OAuth, give the user its `authUrl` in your reply so they can authorize it, rather than silently going without that server.";
+}
+
+// credentialsLine says what the sandbox holds no credential for, and, in a
+// session given secrets, that their values are in its environment. It names
+// none (ADR098 D5): the agent learns the names from its task.
+function credentialsLine(context: OverlayContext, kinds: string): string {
+  const outside = `- ${kinds} credentials are injected outside the sandbox.`;
+  return context.secretValues?.size
+    ? `${outside} The secrets this session was given are in environment variables. Use them where the task needs them, and keep their values out of commits, pull requests, shared files and your replies.`
+    : `${outside} There is no secret here for you to protect, rotate or print.`;
 }
 
 // networkLine tells a full-tier agent how its internet access works, Java
@@ -145,7 +157,7 @@ function existingPrLine(context: OverlayContext): string {
   if (ended)
     return `- Earlier turns of this session opened ${pr}, which is ${ended}. Calling \`${toolName}\` after you push new commits opens a new pull request for them.
 `;
-  return `- Earlier turns of this session already opened ${pr}. Calling \`${toolName}\` updates it; there is never a second one.
+  return `- Earlier turns of this session already opened ${pr}. Calling \`${toolName}\` updates it while it is open.
 `;
 }
 
@@ -261,7 +273,7 @@ function repoOverlay(context: OverlayContext): string {
 
 - ${repository} is checked out at \`${context.cwd}\` on branch \`${branch}\`. Your work is compared against ${baseRef}.
 - \`origin\` is a bex Git proxy that holds no credentials. It accepts pushes to \`${branch}\` only. Pushes to other branches, tags and branch deletions are rejected by design, so treat that kind of rejection as final rather than looking for a way around it.
-${githubCliLine(context)}${prBranch ? "" : existingPrLine(context)}${pythonLine(context)}${networkLine(context)}- Model and Git credentials are injected outside the sandbox. There is no secret here for you to protect, rotate or print.
+${githubCliLine(context)}${prBranch ? "" : existingPrLine(context)}${pythonLine(context)}${networkLine(context)}${credentialsLine(context, "Model and Git")}
 ${oauthLine()}`;
   if (prBranch)
     return `${environment}
@@ -297,7 +309,7 @@ function scratchOverlay(context: OverlayContext): string {
 ## Environment
 
 - No repository is attached to this session. \`${context.cwd}\` is scratch space that is discarded when the session ends.
-${pythonLine(context)}${networkLine(context)}- Model credentials are injected outside the sandbox. There is no secret here for you to protect, rotate or print.
+${pythonLine(context)}${networkLine(context)}${credentialsLine(context, "Model")}
 ${oauthLine()}
 
 ## Delivering your work

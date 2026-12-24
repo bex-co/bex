@@ -57,7 +57,7 @@ async function logged(config: TestConfig) {
 
 test("the repo overlay names the branch, base, tool and authorization", () => {
   const text = platformOverlay(repoContext);
-  assert.match(text, /bex platform context \(overlay v1\)/);
+  assert.match(text, /bex platform context \(overlay v2\)/);
   assert.match(text, /`bex-agent\/ags-abc`/);
   assert.match(text, /into `main`/);
   assert.match(text, /`acme\/widgets`/);
@@ -150,7 +150,7 @@ test("a steering turn's overlay names the existing PR and asks for a whole-branc
   });
   assert.match(
     later,
-    /already opened pull request #7 \(https:\/\/github\.com\/acme\/widgets\/pull\/7\)\. Calling `open_or_update_draft_pr` updates it; there is never a second one\./,
+    /already opened pull request #7 \(https:\/\/github\.com\/acme\/widgets\/pull\/7\)\. Calling `open_or_update_draft_pr` updates it while it is open\./,
   );
   // An open state reads as an unread one.
   assert.equal(
@@ -165,7 +165,7 @@ test("a steering turn's overlay names the existing PR and asks for a whole-branc
 });
 
 // w10/052: once the pull request is merged or closed, the PR tool opens a new
-// one, so the overlay no longer says there is never a second one.
+// one.
 test("a steering turn's overlay says a merged or closed PR gets a new one after new pushes", () => {
   for (const state of ["merged", "closed"] as const) {
     const text = platformOverlay({
@@ -181,7 +181,7 @@ test("a steering turn's overlay says a merged or closed PR gets a new one after 
       ),
       state,
     );
-    assert.doesNotMatch(text, /never a second one|already opened/, state);
+    assert.doesNotMatch(text, /while it is open\.\n|already opened/, state);
     // gh commands wait for the new pull request's number.
     assert.match(
       text,
@@ -272,6 +272,28 @@ test("a repo-less session gets the scratch overlay without Git delivery", () => 
     text,
     /open_or_update_draft_pr|reply_on_pull_request|git push/,
   );
+});
+
+// ADR098: a session given secrets has their values in its environment, so the
+// overlay says so without a name or a value; one given none is told there are none.
+test("the overlay says a session's secrets are in its environment, naming none", () => {
+  const scratch = { ...repoContext, deliver: false, repoUrl: "", branch: "" };
+  for (const context of [repoContext, scratch]) {
+    for (const secretValues of [undefined, new Map<string, string>()]) {
+      const none = platformOverlay({ ...context, secretValues });
+      assert.match(none, /There is no secret here for you to protect/);
+      assert.doesNotMatch(none, /environment variables\. Use them/);
+    }
+    const given = platformOverlay({
+      ...context,
+      secretValues: new Map([["STRIPE_KEY", "sk-value"]]),
+    });
+    assert.match(
+      given,
+      /secrets this session was given are in environment variables\. Use them where the task needs them, and keep their values out of commits, pull requests, shared files and your replies\./,
+    );
+    assert.doesNotMatch(given, /There is no secret here|STRIPE_KEY|sk-value/);
+  }
 });
 
 test("only the full network tier explains the egress proxy, in both overlays", () => {

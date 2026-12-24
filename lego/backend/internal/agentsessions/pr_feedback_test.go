@@ -591,6 +591,11 @@ func TestPRFeedbackDeliveryStepsAsTheCommenterOnce(t *testing.T) {
 		!strings.Contains(call.req.Prompt, st.session.PRURL) {
 		t.Fatalf("steer = %+v", call)
 	}
+	// Only the PR tool brings a taken-over pull request up to date, so the
+	// prompt asks for it before the reply that describes the new commits.
+	if _, after, ok := strings.Cut(call.req.Prompt, "call open_or_update_draft_pr"); !ok || !strings.Contains(after, "reply_on_pull_request") {
+		t.Fatalf("the prompt does not update the pull request before replying: %s", call.req.Prompt)
+	}
 	if st.delivered["suite:1"] != 2 || st.delivered["comment:2"] != 2 {
 		t.Fatalf("delivered = %v", st.delivered)
 	}

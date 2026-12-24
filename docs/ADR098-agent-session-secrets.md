@@ -77,7 +77,7 @@ Every dispatch rebuilds the session's secret env (ADR059): create, steer and rec
 
 If a workspace secret was deleted after it was attached, the dispatch fails with `AGENT_SESSION_SECRET_UNAVAILABLE` rather than running the agent without it. Create and steer check that each referenced name exists before they accept the request; a missing one is refused with `AGENT_SECRET_NOT_FOUND`.
 
-The driver spawns the agent with its own env (`acp.ts`), so the agent and every tool it runs see the variables. The prompt overlay is unchanged. Secret names are not stated to the agent beyond what the user wrote in the task.
+The driver spawns the agent with its own env (`acp.ts`), so the agent and every tool it runs see the variables. Secret names are not stated to the agent beyond what the user wrote in the task. _Amended 2026-12-23 (w36/m1151):_ the prompt overlay ([ADR090 D2](ADR090-agent-owned-delivery.md#d2--platform-system-prompt-overlay)) told every session that its sandbox held no secret. In a session that was given secrets it now says that their values are in environment variables, still without a name, and that they stay out of commits, pull requests, shared files and replies.
 
 **Accepted tradeoff:** the values sit in the sandbox pod's env for the pod's life, which is one turn. They take the same path `BEX_AGENT_PROMPT` already takes. Anyone with Kubernetes read access to the tenant namespace can read them, which is the operator trust boundary already established in ADR043. They are never stamped into sandbox metadata, labels or audit.
 
