@@ -1,6 +1,6 @@
 # w9-routine · m344 — PR feedback loop: comments, reviews and CI failures on the agent's draft PR steer its session
 
-**Worker:** worker9 **Goal:** feedback on an agent's draft PR reaches the agent, as with Devin. A review or comment from someone with write access whose GitHub account is linked to a workspace member starts a new turn on the same branch; a failed CI run on the head starts one automatic fix attempt; the agent replies on the PR; bots, unauthorized commenters and loops are ignored. **Status:** blocked — t001–t006 and t008–t010 done (shipped); t007's live check waits on the user enabling the Issue comment and Pull request review events on the production GitHub App (ADR026), then t011 closes
+**Worker:** worker9 **Goal:** feedback on an agent's draft PR reaches the agent, as with Devin. A review or comment from someone with write access whose GitHub account is linked to a workspace member starts a new turn on the same branch; a failed CI run on the head starts one automatic fix attempt; the agent replies on the PR; bots, unauthorized commenters and loops are ignored. **Status:** todo (t001–t006 and t008–t010 done; t007 is the live check, then t011 closes)
 
 ## Tasks (in order)
 
@@ -40,3 +40,11 @@ On production, with the GitHub App's new events enabled:
 - **Recommendations recorded (not user decisions):** the authorization rule (write access + linked member with `can_create`, run as the session creator) and the bot/loop rules follow Devin and are labeled as such in t001's ADR text.
 - **Follow-up (not in this milestone):** the `/bex` PR command that starts a new session from any PR, and GitHub-event automation triggers (ADR101:199, :230), which reuse this plumbing.
 - **Parity:** included (t008), against Devin, because the change touches the session views on REST/GraphQL/MCP and the dashboard.
+
+## Unblocked 2026-12-23 (`/unblock w9-routine`)
+
+- **Affected:** t007 and t011.
+- **The gate cleared.** On 2026-12-23 the user signed in to GitHub and had the three events ticked on the `bex-co` App: Issue comment, Pull request review and Pull request review comment. Permissions were not changed.
+- **Checked the same day** through GitHub's API: the App and its `bex-co` installation both list `check_suite`, `issue_comment`, `pull_request_review`, `pull_request_review_comment` and `push`, with `issues` and `pull_requests` at write.
+- **Reference:** Devin acts on PR comments and reviews from write-access, linked members ([GitHub integration](https://docs.devin.ai/integrations/gh)).
+- **Next:** t007 on production with the QA user and a QA repository, then t011. If a delivery does not arrive, read the App's recent deliveries before the code.

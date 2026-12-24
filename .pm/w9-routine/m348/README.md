@@ -1,6 +1,6 @@
 # w9-routine · m348 — A `/bex` comment on a pull request starts a session that takes it over, as Devin's `/devin` does
 
-**Worker:** worker9 **Goal:** a write-access collaborator who comments `/bex <task>` on an open pull request no session owns gets a new agent session working on that PR's branch, and a reply on the PR with the session link. A `/bex` comment on a PR a session already owns is feedback for that session. **Status:** blocked (t001–t004, t007 and t008 done and shipped; t005's live check and t006's parity check need the GitHub App's Issue comment, Pull request review and Pull request review comment events, the w9-routine/m344 gate)
+**Worker:** worker9 **Goal:** a write-access collaborator who comments `/bex <task>` on an open pull request no session owns gets a new agent session working on that PR's branch, and a reply on the PR with the session link. A `/bex` comment on a PR a session already owns is feedback for that session. **Status:** todo (t001–t004, t007 and t008 done; t005 is the live check, then t006 and t009)
 
 ## Tasks (in order)
 
@@ -44,3 +44,11 @@ On production:
 - **Why now:** w9-routine/m344 already receives, authorizes and routes PR comments; this adds the one Devin entry point that session-less PRs lack.
 - **Gate:** the live check needs the same GitHub App event subscriptions w9-routine/m344 is blocked on (Issue comment, Pull request review, and Pull request review comment for t003).
 - **Parity:** included (t006), against Devin, because the change adds a GitHub-facing entry point and a session field read on REST, GraphQL, MCP and the dashboard.
+
+## Unblocked 2026-12-23 (`/unblock w9-routine`)
+
+- **Affected:** t005, t006 and t009.
+- **The gate cleared.** On 2026-12-23 the user signed in to GitHub and had the three events ticked on the `bex-co` App: Issue comment, Pull request review and Pull request review comment. Permissions were not changed.
+- **Checked the same day** through GitHub's API: the App and its `bex-co` installation both list `check_suite`, `issue_comment`, `pull_request_review`, `pull_request_review_comment` and `push`, with `issues` and `pull_requests` at write.
+- **Reference:** Devin acts on PR comments and reviews from write-access, linked members ([GitHub integration](https://docs.devin.ai/integrations/gh)).
+- **Next:** t005 on production, best together with w9-routine/m344 t007 since both need the same QA repository, then t006 and t009.

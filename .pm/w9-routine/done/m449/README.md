@@ -40,7 +40,7 @@
 
 ## Progress
 
-- 2026-11-16: t001–t009 shipped (code, migration 0285, docs, dashboard). Every row the DoD names now carries Render's event in unit and real-Postgres tests; t010 checks it live once the production pin carries the commit. Unconfirmed matches (a branch change, a build source unlink, env group variable writes) are filed as [w9-routine/100](../../blocked/100.md).
+- 2026-11-16: t001–t009 shipped (code, migration 0285, docs, dashboard). Every row the DoD names now carries Render's event in unit and real-Postgres tests; t010 checks it live once the production pin carries the commit. Unconfirmed matches (a branch change, a build source unlink, env group variable writes) are filed as [w9-routine/100](../../100.md).
 - 2026-11-18 (`/loopx w9-routine`, `/pm unblock w9-routine/m449`): **the release gate cleared.** The production pin `359aee37d` (`chore(deploy): pin platform images to 14eaa71b98e5`, deploy.yml run 44213541822, success) carries `093b0696c` (`git merge-base --is-ancestor 093b0696c 14eaa71b98e5`). t010's replay ran and every bullet but the member rows holds (below). It found one defect, now fixed as t011. The milestone stays parked on two remaining gates.
 
 ## Production replay (2026-11-18, t010)

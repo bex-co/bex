@@ -1,6 +1,6 @@
 # w9-routine · m177 — Cloud Agents from the terminal and the editor: `bex agent` and bex desktop MCP preconfig
 
-**Worker:** worker9 **Goal:** `bex agent run/wait/get/list/send/logs/files/cancel` drives cloud agents from CI and scripts, and bex desktop ships with `/mcp/cloud-agents` preconfigured for its signed-in user. **Status:** blocked — implementation done; waiting on the desktop live check and the CLI release authorization (user)
+**Worker:** worker9 **Goal:** `bex agent run/wait/get/list/send/logs/files/cancel` drives cloud agents from CI and scripts, and bex desktop ships with `/mcp/cloud-agents` preconfigured for its signed-in user. **Status:** todo (t001 and t003–t006 done; t002 needs one signed-in desktop check, then t007 closes)
 
 ## Tasks (in order)
 
@@ -8,7 +8,7 @@
 | --- | --- | --- | --- |
 | t001 | `bex agent` commands in the CLI launcher — **DONE** | 120m | — |
 | t002 | bex desktop preconfigures /mcp/cloud-agents | 60m | — |
-| t003 | Docs and release | 30m | t001, t002 |
+| t003 | Docs and release — **DONE** | 30m | t001, t002 |
 | t004 | Render parity (Devin reference for agent surfaces) — **DONE** | 25m | t003 |
 | t005 | Simplify — **DONE** | 15m | t004 |
 | t006 | Test coverage — **DONE** | 45m | t004, t005 |
@@ -40,3 +40,16 @@ Two gates remain, both the user's:
 2. **CLI release (t003):** authorize `/release cli`. Every backend the new commands call is live on production (pins 24a9203ee→669e6115c). The previous release authorization covered v0.4.0 only.
 
 After both, the worker runs the release and closes t007.
+
+## Unblocked 2026-12-23 (`/unblock w9-routine`)
+
+- **CLI gate: cleared** ([t003](done/t003.md)).
+- **Desktop gate: handed to the worker.** Asked to look at the tool list in a signed-in build, the user answered "你帮我看" (check it for me). So the worker builds bex-desktop, signs in and checks.
+- **Why a build is needed:** the newest published desktop release, `bex-v1.20.0-bex.7` (2026-10-05), and both copies installed on the user's Mac predate `8058754ec2` (2026-11-05). No customer has the preconfigured server yet.
+- **Next:**
+  1. Build bex-desktop's current `main` on this Mac as a separate app, with its own data directory. Leave the installed Bex.app, Bex Dev.app and their settings alone.
+  2. Sign in as the QA user (`scripts/qa-login.sh`), not as the user. The sign-in opens a browser page, which Playwright can complete.
+  3. Confirm that `bex-cloud-agents` is running and lists the `/mcp/cloud-agents` tools, and that signing out removes it. Record text evidence with no token.
+  4. If macOS will not let the worker drive the app, park with that exact blocker and leave the built app ready for a two-minute look by the user.
+- **Not authorized:** publishing a desktop release. Ask for that once the check passes.
+- **Reference:** Devin offers its agent from the editor as well as from the API and CLI.
