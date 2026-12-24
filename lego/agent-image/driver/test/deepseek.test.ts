@@ -36,13 +36,14 @@ import { childEnv, tempConfig } from "./helpers.js";
 const model = "~deepseek/deepseek-flash-latest";
 
 test("writeDeepSeekPatch routes the acp app to OpenRouter at the proxy", async () => {
-  const { root } = await tempConfig();
-  const dshHome = path.join(root, "dsh");
-  const config = {
+  const config = await tempConfig({
+    profile: "deepseek",
     model,
     modelBaseUrl: "http://gateway/model/ns/ags/v1",
     credentialEnvName: "OPENROUTER_API_KEY",
-  };
+    toolCallTimeoutMs: 7_200_000,
+  });
+  const dshHome = path.join(config.root, "dsh");
   // A .env the agent left in the launch directory on an earlier turn is gone.
   await mkdir(path.join(dshHome, "bex-launch"), { recursive: true });
   await writeFile(path.join(dshHome, "bex-launch", ".env"), "HTTPS_PROXY=x\n");
@@ -71,6 +72,27 @@ test("writeDeepSeekPatch routes the acp app to OpenRouter at the proxy", async (
     { id: "tool-web", disabled: true },
     { id: "session-log-deepseek", config: { enabled: false } },
   ]);
+  // The bex server is dsh's to start, with a tool timeout ACP cannot carry.
+  await writeDeepSeekPatch(
+    { DSH_HOME: dshHome },
+    { ...config, spawnUrl: "http://gw/agent-children/a/b" },
+  );
+  const [{ insert }] = JSON.parse(await readFile(patch, "utf8")).filter(
+    (entry: any) => entry.insert,
+  );
+  assert.equal(insert.length, 1);
+  assert.equal(insert[0].name, "@deepseek-ai/dsh-mcp-client");
+  const {
+    serverName,
+    cwd: serverCwd,
+    env,
+    toolCallTimeoutMs,
+  } = insert[0].config;
+  assert.deepEqual(
+    [serverName, serverCwd, toolCallTimeoutMs],
+    ["bex", config.cwd, 7_200_000],
+  );
+  assert.equal(env.BEX_SPAWN_ENDPOINT, "http://gw/agent-children/a/b");
 });
 
 test("a deepseek session starts on its Node runtime with the launch patch", async () => {

@@ -23,7 +23,7 @@
 import type { RepoEnvironment, RepoStep } from "./repo-setup.js";
 import type { AttachmentManifest } from "./attachments.js";
 import { skillsSection, type SkillManifest } from "./skills.js";
-import { toolName } from "./mcp-bex.js";
+import { bexServerName, toolName } from "./mcp-bex.js";
 import { replyOnPullRequestToolName } from "./reply-on-pr.js";
 import {
   markPullRequestReadyToolName,
@@ -234,7 +234,7 @@ const githubCliOffBy: Record<GitHubCliLevel, string> = {
 // it has one (w10/042): origin is the bex Git proxy, so gh finds no pull
 // request for the current branch.
 function githubCliLine(context: OverlayContext): string {
-  const tools = `\`${toolName}\`, \`${replyOnPullRequestToolName}\`, \`${markPullRequestReadyToolName}\` and \`${mergePullRequestToolName}\` tools of the \`bex\` MCP server`;
+  const tools = `\`${toolName}\`, \`${replyOnPullRequestToolName}\`, \`${markPullRequestReadyToolName}\` and \`${mergePullRequestToolName}\` tools of the \`${bexServerName(context.profile)}\` MCP server`;
   if (!context.repository)
     return `- There is no GitHub token in the sandbox and the \`gh\` CLI is not authenticated. Pull requests go through the ${tools}.
 `;

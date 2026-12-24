@@ -37,6 +37,15 @@ export function asToolError(value: unknown): ToolError | undefined {
   return { code, message, ...(typeof hint === "string" ? { hint } : {}) };
 }
 
+// ToolCall is what one tools/call gives its handler besides the arguments:
+// the signal that ends it, and how to report progress on it.
+export interface ToolCall {
+  // Aborted when the agent cancels the call or its transport closes.
+  signal?: AbortSignal;
+  // Reports the seconds the call has run; absent when the agent did not ask.
+  progress?: (seconds: number) => void;
+}
+
 export type GatewayReply =
   | { ok: true; payload: unknown }
   | { ok: false; error: ToolError };
@@ -53,16 +62,21 @@ export async function postToGateway(
     timeoutMs: number;
     // POST unless a read-only or cancel verb says otherwise.
     method?: "GET" | "POST" | "DELETE";
+    // Ends the request early, besides timeoutMs.
+    signal?: AbortSignal;
   },
 ): Promise<GatewayReply> {
   let response: Response;
   let text: string;
+  const timeout = AbortSignal.timeout(options.timeoutMs);
   try {
     response = await fetch(endpoint, {
       method: options.method ?? "POST",
       headers: init.headers,
       ...(init.body === undefined ? {} : { body: init.body }),
-      signal: AbortSignal.timeout(options.timeoutMs),
+      signal: options.signal
+        ? AbortSignal.any([timeout, options.signal])
+        : timeout,
     });
     text = await response.text();
   } catch (error) {

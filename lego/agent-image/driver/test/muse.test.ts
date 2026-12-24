@@ -36,8 +36,12 @@ const museConfig = {
 };
 
 test("writeMuseSettings pins the model, turns workflows off and keeps the rest", async () => {
-  const { root } = await tempConfig();
-  const configHome = path.join(root, "config");
+  const config = await tempConfig({
+    profile: "muse",
+    model: "muse-ember-1.1",
+    toolCallTimeoutMs: 7_200_000,
+  });
+  const configHome = path.join(config.root, "config");
   const file = path.join(configHome, "muse", "settings.json");
   await mkdir(path.dirname(file), { recursive: true });
   // A user or an earlier turn may have left Muse's default workflow mode and
@@ -49,29 +53,54 @@ test("writeMuseSettings pins the model, turns workflows off and keeps the rest",
       model: "muse-spark-1.2",
       theme: "x",
       run: { workflow_trigger_mode: "auto", parallel_tool_calls: true },
+      mcpServers: { theirs: { type: "stdio", command: "x" } },
     }),
   );
-  await writeMuseSettings({ XDG_CONFIG_HOME: configHome }, "muse-ember-1.1");
+  await writeMuseSettings({ XDG_CONFIG_HOME: configHome }, config);
   assert.deepEqual(JSON.parse(await readFile(file, "utf8")), {
     schema_version: 1,
     model: "muse-ember-1.1",
     theme: "x",
     run: { workflow_trigger_mode: "off", parallel_tool_calls: true },
+    mcpServers: { theirs: { type: "stdio", command: "x" } },
   });
+  // The bex server is Muse's to start, with a tool timeout ACP cannot carry; a
+  // later turn without its tools drops it.
+  await writeMuseSettings(
+    { XDG_CONFIG_HOME: configHome },
+    { ...config, spawnUrl: "http://gw/agent-children/a/b" },
+  );
+  const { bex, theirs } = JSON.parse(await readFile(file, "utf8")).mcpServers;
+  assert.deepEqual(theirs, { type: "stdio", command: "x" });
+  assert.equal(bex.type, "stdio");
+  assert.equal(bex.command, process.execPath);
+  assert.match(bex.args[0], /mcp-bex\.(js|ts)$/);
+  assert.equal(bex.env.BEX_SPAWN_ENDPOINT, "http://gw/agent-children/a/b");
+  assert.deepEqual([bex.mode, bex.tool_timeout_sec], ["required", 7200]);
+  await writeMuseSettings({ XDG_CONFIG_HOME: configHome }, config);
+  assert.deepEqual(
+    Object.keys(JSON.parse(await readFile(file, "utf8")).mcpServers),
+    ["theirs"],
+  );
   await writeFile(file, "{not json");
-  await writeMuseSettings({ XDG_CONFIG_HOME: configHome }, "muse-ember-1.1");
+  await writeMuseSettings({ XDG_CONFIG_HOME: configHome }, config);
   assert.deepEqual(JSON.parse(await readFile(file, "utf8")), {
     schema_version: 1,
     model: "muse-ember-1.1",
     run: { workflow_trigger_mode: "off" },
+    mcpServers: {},
   });
   // A profile without a model keeps Muse's own model and still runs without
   // workflows; a malformed run section is replaced.
   await writeFile(file, JSON.stringify({ schema_version: 1, run: "auto" }));
-  await writeMuseSettings({ XDG_CONFIG_HOME: configHome }, "");
+  await writeMuseSettings(
+    { XDG_CONFIG_HOME: configHome },
+    { ...config, model: "" },
+  );
   assert.deepEqual(JSON.parse(await readFile(file, "utf8")), {
     schema_version: 1,
     run: { workflow_trigger_mode: "off" },
+    mcpServers: {},
   });
 });
 
@@ -127,6 +156,7 @@ test("a muse session without a pinned model still runs without workflows", async
   assert.deepEqual(JSON.parse(await readFile(settingsLog, "utf8")), {
     schema_version: 1,
     run: { workflow_trigger_mode: "off" },
+    mcpServers: {},
   });
 });
 

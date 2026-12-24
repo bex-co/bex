@@ -52,7 +52,7 @@ import path from "node:path";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
 import { describeError } from "./errors.js";
-import { postToGateway, type ToolError } from "./gateway.js";
+import { postToGateway, type ToolCall, type ToolError } from "./gateway.js";
 import { writeJsonAtomic } from "./fs-util.js";
 import {
   submitResult,
@@ -75,6 +75,7 @@ import {
   waitChildSessions,
   waitChildSessionsToolDefinition,
   waitChildSessionsToolName,
+  waitLimitSeconds,
 } from "./spawn-session.js";
 import {
   shareFile,
@@ -96,6 +97,15 @@ import {
 } from "./merge-pr.js";
 
 export const toolName = "open_or_update_draft_pr";
+
+// bexServerName is what an agent knows this server by. Codex merges a server
+// in the repository's .codex/config.toml into one of the same name, field by
+// field, and refuses the mix, so there it has a name of its own: `bex` is what
+// bex's hosted MCP server is documented as (ADR025).
+export function bexServerName(profile = ""): string {
+  return profile === "codex" ? "bex-session" : "bex";
+}
+
 export const maxTitleRunes = 256;
 export const maxBodyBytes = 60_000;
 const requestTimeoutMs = 60_000;
@@ -314,7 +324,7 @@ export function availableTools(
     tools.push(
       spawnSessionToolDefinition,
       getChildSessionToolDefinition,
-      waitChildSessionsToolDefinition,
+      waitChildSessionsToolDefinition(waitLimitSeconds(env)),
       messageChildSessionToolDefinition,
       cancelChildSessionToolDefinition,
     );
@@ -360,12 +370,13 @@ function serverInstructions(env: NodeJS.ProcessEnv): string {
 type ToolHandler = (
   args: unknown,
   env: NodeJS.ProcessEnv,
+  call: ToolCall,
 ) => Promise<{ ok: true; result: unknown } | { ok: false; error: ToolError }>;
 
 // toolHandlers maps every tool availableTools can list to its implementation.
 const toolHandlers: Record<string, ToolHandler> = {
   [toolName]: openOrUpdateDraftPr,
-  [shareFileToolName]: shareFile,
+  [shareFileToolName]: (args, env) => shareFile(args, env),
   [submitResultToolName]: submitResult,
   [spawnSessionToolName]: spawnSession,
   [getChildSessionToolName]: getChildSession,
@@ -401,6 +412,7 @@ function rpcError(
 export async function handleMessage(
   message: JsonRpcMessage,
   env: NodeJS.ProcessEnv = process.env,
+  call: ToolCall = {},
 ): Promise<Reply> {
   const isRequest = message.id !== undefined && message.id !== null;
   switch (message.method) {
@@ -430,6 +442,7 @@ export async function handleMessage(
       const outcome = await toolHandlers[name as string](
         message.params?.arguments,
         env,
+        call,
       );
       const structured = outcome.ok ? outcome.result : { error: outcome.error };
       return rpcResult(message.id, {
@@ -454,29 +467,63 @@ export function serve(
   output: NodeJS.WritableStream = process.stdout,
   env: NodeJS.ProcessEnv = process.env,
 ): void {
+  const send = (message: unknown) =>
+    output.write(`${JSON.stringify(message)}\n`);
+  // The requests being answered, by id. Canceling one (its turn was canceled)
+  // or closing stdin (the agent is gone) aborts it: a child wait can have an
+  // hour left, and must outlive neither.
+  const running = new Map<unknown, AbortController>();
   const lines = readline.createInterface({ input });
+  lines.on("close", () => {
+    for (const request of running.values()) request.abort();
+  });
   lines.on("line", (line) => {
     if (!line.trim()) return;
     let message: JsonRpcMessage;
     try {
       message = JSON.parse(line) as JsonRpcMessage;
     } catch {
-      output.write(
-        `${JSON.stringify(rpcError(null, -32700, "parse error"))}\n`,
-      );
+      send(rpcError(null, -32700, "parse error"));
       return;
     }
-    void handleMessage(message, env).then(
-      (reply) => {
-        if (reply) output.write(`${JSON.stringify(reply)}\n`);
-      },
-      (error) => {
-        output.write(
-          `${JSON.stringify(rpcError(message.id, -32603, describeError(error)))}\n`,
-        );
-      },
-    );
+    if (message.method === "notifications/cancelled") {
+      const id = message.params?.requestId;
+      running.get(id)?.abort();
+      running.delete(id);
+      return;
+    }
+    const request = new AbortController();
+    if (message.id !== undefined) running.set(message.id, request);
+    void handleMessage(message, env, {
+      signal: request.signal,
+      progress: progressReporter(message, send),
+    })
+      .catch((error) => rpcError(message.id, -32603, describeError(error)))
+      .then((reply) => {
+        // A canceled request gets no answer (MCP, cancellation).
+        if (message.id !== undefined && !running.delete(message.id)) return;
+        if (reply) send(reply);
+      });
   });
+}
+
+// progressReporter sends a call's progress to a client that asked for it with
+// a progressToken.
+function progressReporter(
+  message: JsonRpcMessage,
+  send: (message: unknown) => void,
+): ToolCall["progress"] {
+  const meta = message.params?._meta as { progressToken?: unknown } | undefined;
+  const progressToken = meta?.progressToken;
+  if (typeof progressToken !== "string" && typeof progressToken !== "number") {
+    return undefined;
+  }
+  return (seconds) =>
+    send({
+      jsonrpc: "2.0",
+      method: "notifications/progress",
+      params: { progressToken, progress: seconds },
+    });
 }
 
 // Serve only when executed as the MCP entrypoint, so tests can import the

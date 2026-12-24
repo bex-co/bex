@@ -371,7 +371,11 @@ test("an advertised systemPrompt capability carries the overlay on session/new a
 });
 
 test("Codex receives the overlay as developer_instructions through CODEX_CONFIG", async () => {
-  const config = await tempConfig({ profile: "codex" });
+  const config = await tempConfig({
+    profile: "codex",
+    spawnUrl: "http://gw/agent-children/a/b",
+    toolCallTimeoutMs: 7_200_000,
+  });
   const { sessionLog, promptsLog } = await logged(config);
   const envLog = path.join(config.root, "env.json");
   config.agentEnv = {
@@ -388,6 +392,25 @@ test("Codex receives the overlay as developer_instructions through CODEX_CONFIG"
   const [call] = await sessionCalls(sessionLog);
   assert.equal(call.params.systemPrompt, undefined);
   assert.equal((await promptsSent(promptsLog))[0], config.prompt);
+  // The bex server goes the same way, not over ACP, which cannot carry its
+  // tool timeout; and under a name the repository's own config cannot hold.
+  assert.deepEqual(call.params.mcpServers, []);
+  const servers = JSON.parse(env.CODEX_CONFIG).mcp_servers;
+  assert.deepEqual(Object.keys(servers), ["bex-session"]);
+  assert.equal(servers["bex-session"].command, process.execPath);
+  assert.equal(servers["bex-session"].env.BEX_SPAWN_WAIT_SECONDS, "7170");
+  assert.equal(servers["bex-session"].tool_timeout_sec, 7200);
+  const repoSession = {
+    ...config,
+    deliver: true,
+    branch: "bex-agent/ags-test",
+    repository: "bex-co/app",
+    repoUrl: "http://gw/git",
+  };
+  assert.match(
+    platformOverlay(repoSession),
+    /tools of the `bex-session` MCP server/,
+  );
 });
 
 test("other adapters get the overlay prepended once to the first prompt, never streamed", async () => {

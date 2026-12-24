@@ -25,10 +25,12 @@
 // network tier and (optionally narrowed) secrets; its spend counts against
 // this session's ceiling.
 
+import { setTimeout as delay } from "node:timers/promises";
 import {
   asToolError,
   postToGateway,
   type GatewayReply,
+  type ToolCall,
   type ToolError,
 } from "./gateway.js";
 
@@ -42,11 +44,16 @@ export const cancelChildSessionToolName = "cancel_child_session";
 export const maxTaskBytes = 100_000;
 export const maxIdempotencyKeyBytes = 64;
 export const maxTags = 20;
-// The gateway's MaxSpawnWaitChildren and MaxSpawnWaitSeconds; a wait without
-// a timeout lasts the longest, 25 seconds. That stays under bex-api's 30-second
-// write timeout, so the agent calls again to keep waiting.
+// The gateway's MaxSpawnWaitChildren and MaxSpawnWaitSeconds. One gateway wait
+// stays under bex-api's 30-second write timeout; one tool call repeats it for
+// as long as waitLimitSeconds allows, since every call the agent makes instead
+// is a model request that reads its whole context again (w36/041).
 export const maxWaitChildren = 20;
-export const maxWaitSeconds = 25;
+export const gatewayWaitSeconds = 25;
+// A wait under way rides out a gateway restart: it reports a failure once this
+// many requests in a row have failed, waitRetryPauseMs apart.
+const maxWaitFailures = 6;
+const waitRetryPauseMs = 5_000;
 const requestTimeoutMs = 60_000;
 // The ids bex mints for agent sessions: "ags-" and an xid (base32hex).
 const sessionIdPattern = /^ags-[0-9a-v]{20}$/;
@@ -150,14 +157,25 @@ const childIdProperty = {
   description: "The child's id, as spawn_session returned it.",
 };
 
-export const waitChildSessionsToolDefinition = {
+// waitLimitSeconds is the longest one wait_child_sessions call may last: what
+// the driver worked out for this session's agent (acp.ts childWaitSeconds), or
+// one gateway wait when it set nothing.
+export function waitLimitSeconds(env: NodeJS.ProcessEnv): number {
+  const seconds = Number(env.BEX_SPAWN_WAIT_SECONDS);
+  return Number.isInteger(seconds) && seconds > 0
+    ? seconds
+    : gatewayWaitSeconds;
+}
+
+export const waitChildSessionsToolDefinition = (limitSeconds: number) => ({
   name: waitChildSessionsToolName,
   title: "Wait for child sessions",
   description:
-    "Block until the named child sessions finish or the timeout passes; call again to keep waiting. " +
-    "Use instead of polling get_child_session. " +
+    "Block until the named child sessions finish or the timeout passes. " +
+    "Use instead of polling get_child_session, and leave `timeoutSeconds` out unless you have other work to return to: one long wait costs less than many short ones. " +
     "It returns as soon as every named child has stopped working (succeeded, failed or canceled), " +
-    `or after \`timeoutSeconds\` (at most and by default ${maxWaitSeconds}) with \`timedOut: true\`. ` +
+    `or after \`timeoutSeconds\` (at most and by default ${limitSeconds}) with \`timedOut: true\`; call again to keep waiting. ` +
+    "If you call it from a script that yields while it runs, set that yield time as long as the wait. " +
     "`children` holds each child's current `state` and `settled` lists the ids that are no longer working; " +
     "read a settled child's outcome and result with get_child_session. " +
     "You can wait only on sessions you started, directly or through one of your children; any other id is reported as not found.",
@@ -174,8 +192,8 @@ export const waitChildSessionsToolDefinition = {
       timeoutSeconds: {
         type: "integer",
         minimum: 1,
-        maximum: maxWaitSeconds,
-        description: `Optional. How long to wait at most, in seconds, 1 to ${maxWaitSeconds} (default ${maxWaitSeconds}).`,
+        maximum: limitSeconds,
+        description: `Optional. How long to wait at most, in seconds, 1 to ${limitSeconds} (default ${limitSeconds}).`,
       },
     },
     required: ["childIds"],
@@ -186,7 +204,7 @@ export const waitChildSessionsToolDefinition = {
     idempotentHint: true,
     openWorldHint: true,
   },
-};
+});
 
 export const messageChildSessionToolDefinition = {
   name: messageChildSessionToolName,
@@ -383,6 +401,7 @@ function callSpawnRoute(
   segment: string,
   method: "GET" | "POST" | "DELETE",
   body?: Record<string, unknown>,
+  signal?: AbortSignal,
 ): Promise<GatewayReply> {
   return postToGateway(
     `${endpoint.replace(/\/+$/, "")}/${segment}`,
@@ -397,6 +416,7 @@ function callSpawnRoute(
       fallbackCode: "unavailable",
       timeoutMs: requestTimeoutMs,
       method,
+      signal,
     },
   );
 }
@@ -450,16 +470,19 @@ export async function getChildSession(
   return childOutcome(await callSpawnRoute(endpoint, sessionId, "GET"));
 }
 
-// validateWaitInput mirrors the gateway's SpawnWait.Validate. It returns the
-// body to send; an omitted timeout is left to the gateway's default.
+// validateWaitInput mirrors the gateway's SpawnWait.Validate, but for the
+// timeout, which is this tool's own: the gateway sees it one wait at a time.
 function validateWaitInput(
   args: unknown,
-):
-  | { ok: true; body: { childIds: string[]; timeoutSeconds?: number } }
-  | Refusal {
-  const checked = toolArgs(args, waitChildSessionsToolDefinition, "childIds");
+  limitSeconds: number,
+): { ok: true; childIds: string[]; timeoutSeconds: number } | Refusal {
+  const checked = toolArgs(
+    args,
+    waitChildSessionsToolDefinition(limitSeconds),
+    "childIds",
+  );
   if (!checked.ok) return checked;
-  const { childIds, timeoutSeconds } = checked.input;
+  const { childIds, timeoutSeconds = limitSeconds } = checked.input;
   if (
     !Array.isArray(childIds) ||
     childIds.length < 1 ||
@@ -470,31 +493,27 @@ function validateWaitInput(
       `childIds must list 1 to ${maxWaitChildren} ids returned by spawn_session`,
     );
   }
-  if (timeoutSeconds === undefined) return { ok: true, body: { childIds } };
   if (
     typeof timeoutSeconds !== "number" ||
     !Number.isInteger(timeoutSeconds) ||
     timeoutSeconds < 1 ||
-    timeoutSeconds > maxWaitSeconds
+    timeoutSeconds > limitSeconds
   ) {
     return bad(
-      `timeoutSeconds must be a whole number from 1 to ${maxWaitSeconds}; call again to keep waiting`,
+      `timeoutSeconds must be a whole number from 1 to ${limitSeconds}; call again to keep waiting`,
     );
   }
-  return { ok: true, body: { childIds, timeoutSeconds } };
+  return { ok: true, childIds, timeoutSeconds };
 }
 
-export async function waitChildSessions(
-  args: unknown,
-  env: NodeJS.ProcessEnv = process.env,
-): Promise<SpawnOutcome> {
-  const endpoint = env.BEX_SPAWN_ENDPOINT || "";
-  if (!endpoint) return noChildren();
-  const checked = validateWaitInput(args);
-  if (!checked.ok) return checked;
-  // The longest wait (maxWaitSeconds) ends before the hop's request timeout,
-  // so the gateway's own deadline always answers first.
-  const reply = await callSpawnRoute(endpoint, "wait", "POST", checked.body);
+type WaitOutcome =
+  | {
+      ok: true;
+      result: { children: unknown[]; settled: unknown[]; timedOut: boolean };
+    }
+  | Refusal;
+
+function waitOutcome(reply: GatewayReply): WaitOutcome {
   if (!reply.ok) return reply;
   const payload = (reply.payload ?? {}) as Record<string, unknown>;
   // Go encodes an empty list as null.
@@ -518,6 +537,60 @@ export async function waitChildSessions(
     ok: true,
     result: { children, settled, timedOut: payload.timedOut },
   };
+}
+
+// waitChildSessions repeats the gateway's bounded wait until every child has
+// settled or timeoutSeconds have passed, so the agent makes one call. It
+// reports progress after each gateway wait: an engine may end a call that is
+// silent for too long. An aborted call (a canceled turn, a closed transport)
+// drops the gateway wait it is in and starts no other.
+export async function waitChildSessions(
+  args: unknown,
+  env: NodeJS.ProcessEnv = process.env,
+  call: ToolCall & { retryPauseMs?: number } = {},
+): Promise<SpawnOutcome> {
+  const endpoint = env.BEX_SPAWN_ENDPOINT || "";
+  if (!endpoint) return noChildren();
+  const checked = validateWaitInput(args, waitLimitSeconds(env));
+  if (!checked.ok) return checked;
+  const { childIds, timeoutSeconds } = checked;
+  const startedAt = Date.now();
+  const deadline = startedAt + timeoutSeconds * 1000;
+  let begun = false;
+  let failures = 0;
+  for (;;) {
+    const leftSeconds = Math.ceil((deadline - Date.now()) / 1000);
+    const stepSeconds = Math.min(Math.max(leftSeconds, 1), gatewayWaitSeconds);
+    // A gateway that hangs must not carry the call past its limit.
+    const hung = AbortSignal.timeout((stepSeconds + 10) * 1000);
+    const outcome = waitOutcome(
+      await callSpawnRoute(
+        endpoint,
+        "wait",
+        "POST",
+        { childIds, timeoutSeconds: stepSeconds },
+        call.signal ? AbortSignal.any([call.signal, hung]) : hung,
+      ),
+    );
+    if (call.signal?.aborted)
+      return refuse("canceled", "the wait was canceled");
+    if (Date.now() >= deadline) return outcome;
+    if (outcome.ok) {
+      if (!outcome.result.timedOut) return outcome;
+      begun = true;
+      failures = 0;
+    } else {
+      failures += 1;
+      const passing = ["unavailable", "rate_limited"].includes(
+        outcome.error.code,
+      );
+      if (!begun || !passing || failures >= maxWaitFailures) return outcome;
+      await delay(call.retryPauseMs ?? waitRetryPauseMs, undefined, {
+        signal: call.signal,
+      }).catch(() => undefined);
+    }
+    call.progress?.((Date.now() - startedAt) / 1000);
+  }
 }
 
 // validateMessageInput mirrors the gateway's SpawnMessage.Validate.

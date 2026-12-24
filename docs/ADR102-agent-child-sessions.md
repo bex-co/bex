@@ -133,6 +133,25 @@ An agent reaches D1–D8 through the sandbox's `bex` MCP server, the same one th
 - **Read.** The tool is `get_child_session`. A read of any session that is not a strict descendant of the caller (a sibling, an ancestor, itself, another tree) is `not_found`. It returns `state` and `outcome` (summary, structured result, pull request, cost).
 - **Tools.** `spawn_session` and `get_child_session` are listed by the driver's `bex` MCP server only when `BEX_AGENT_SPAWN_URL` is set; bex-api sets it for every session below the depth limit. The URL is an opaque path naming the session: no credential of any kind is added to the sandbox environment (tested).
 
+#### One wait is one call (w36/041)
+
+A child takes minutes to hours, and bex-api's 30-second write timeout ends one gateway wait after 25 seconds. When that was also the bound of one tool call, a parent that waited an hour made about 144 model requests, each reading its whole context again: at a cached read's 0.1 of the input price, 14 times the context, against 1.25 times for the one request that follows a long wait and writes the cache anew. The `bex` server's `wait_child_sessions` therefore repeats the gateway wait itself until every child has settled or `timeoutSeconds` passes, and an omitted `timeoutSeconds` is the longest wait the session's agent allows. The gateway's own bound is unchanged, and so is `wait_agent_sessions` on `/mcp/cloud-agents`, whose callers have timeouts of their own.
+
+An agent ends an MCP tool call after a time of its own, and an ACP `mcpServers` entry has no field for it. So an agent that reads the time only from its own configuration gets the `bex` server there, with `BEX_AGENT_TOOL_CALL_TIMEOUT` as its timeout. The limits were read from the pinned adapters and measured against them on 2026-12-24:
+
+| Agent | Its limit on one tool call | Where it gets the `bex` server | One wait, at most |
+| --- | --- | --- | --- |
+| Claude Code | 28 hours, and 30 minutes without progress | ACP; the wait reports progress every 25 s | 7170 s |
+| Codex | 300 s unless `tool_timeout_sec` says otherwise | `CODEX_CONFIG`, as `bex-session`: a `bex` in the repository's `.codex/config.toml` would be merged into ours and refused | 7170 s |
+| Muse Code | 300 s unless `tool_timeout_sec` says otherwise | its settings file | 7170 s |
+| DeepSeek Harness | 60 s unless `toolCallTimeoutMs` says otherwise | its launch patch | 7170 s |
+| Gemini CLI | 600 s | ACP | 570 s |
+
+- 7170 s is 30 seconds under the default two hours of `BEX_AGENT_TOOL_CALL_TIMEOUT`, past which the driver fails the turn.
+- A Codex model in code mode calls the tool from a script, which yields to the model after 10 s unless the script asks for longer; the tool's description tells it to.
+- Stopping the turn ends the wait at once: a canceled call or a closed connection drops the gateway request and starts no other. A wait under way fails only at the sixth failed gateway request in a row, about 25 seconds, so a restart does not end it.
+- On 2026-12-24 production held 4 parent sessions, all in one workspace, whose 5 stored turns made 26 waits, at most 17 in one turn: too few to measure the cost by, so the choice rests on the arithmetic above.
+
 ## Consequences
 
 - **New durable state:** three columns and two partial indexes on `agent_sessions`; no new table.
@@ -154,7 +173,7 @@ An agent reaches D1–D8 through the sandbox's `bex` MCP server, the same one th
 | `parent_session_id` and `child_session_ids` on the session response; `parent_session_id` as a list filter; the create body documents no parent argument (a child is made by a running Devin) | `parentSessionId`, `rootSessionId`, `depth` on the view and `parentSessionId` filter. **Differences:** bex also accepts `parentSessionId` on create (so an orchestrator outside the sandbox can attach a child, with `can_operate` on the parent); bex has no `childSessionIds` list on the parent, the parent filter and the tree read give it |
 | Child with its own prompt, skill, tags, ACU limit | Same fields on create; the child's limit is capped by the parent's remaining ceiling (D3) |
 | Coordinator messages running children, tracks their ACU, sleeps or terminates them | Outside the sandbox: `send_agent_session_message`, the tree read and cost on the child's id, Cancel. Inside it (w9-routine/m346): `message_child_session`, which starts a follow-up turn once the child's turn ends (`AGENT_SESSION_TURN_IN_FLIGHT` before that), and `cancel_child_session`. Both act as the parent's creator, through the same checks a steer or cancel makes, and reach only the parent's own descendants |
-| The coordinator is woken when a child finishes or needs input, without polling | **Built (w9-routine/m346, 2026-11-12):** an in-sandbox parent calls `wait_child_sessions`, which blocks until the named children finish, up to 25 s per call (the agent calls again to keep waiting) and answers each child's state; the outcome is one `get_child_session` away. It uses the same LISTEN-driven loop as `wait_agent_sessions`. "Needs input" is not a state bex has ([`DO_NOT_DO.md` #APPROVAL-MODE](../.pm/DO_NOT_DO.md)) |
+| The coordinator is woken when a child finishes or needs input, without polling | **Built (w9-routine/m346, 2026-11-12):** an in-sandbox parent calls `wait_child_sessions`, which blocks until the named children finish and answers each child's state; the outcome is one `get_child_session` away. It uses the same LISTEN-driven loop as `wait_agent_sessions`. **Amended 2026-12-24 (w36/041):** one call lasts until the children settle, up to two hours, not 25 s ([One wait is one call](#one-wait-is-one-call-w36041)). "Needs input" is not a state bex has ([`DO_NOT_DO.md` #APPROVAL-MODE](../.pm/DO_NOT_DO.md)) |
 | "Created a Devin session" card, Agents panel grouped by status, nested sidebar | Dashboard child cards, status-grouped Agents panel, nested sidebar (D8) |
 | Setting "Auto-approve child sessions" (default on) | None: children always start unattended ([`DO_NOT_DO.md` #APPROVAL-MODE](../.pm/DO_NOT_DO.md)); not a divergence to sign off |
 | Child repository, depth, fan-out, spend roll-up, secret inheritance, behavior when the parent ends | **Not documented by Devin**, so unverified. bex records its own: child repo equals the parent's (`AGENT_SESSION_CHILD_REPO_MISMATCH`), depth 3, five live children, a shared ceiling, secrets inherit and may narrow, and a parent that ends on its own does not cancel its children while an explicit Cancel does (D6) |

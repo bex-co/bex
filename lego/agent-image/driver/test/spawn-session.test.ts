@@ -19,9 +19,10 @@ import assert from "node:assert/strict";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
-import { bexMcpServers } from "../src/acp.js";
+import { PassThrough } from "node:stream";
+import { bexMcpServers, childWaitSeconds } from "../src/acp.js";
 import { loadConfig } from "../src/config.js";
-import { handleMessage } from "../src/mcp-bex.js";
+import { handleMessage, serve } from "../src/mcp-bex.js";
 import { platformOverlay } from "../src/overlay.js";
 import {
   cancelChildSession,
@@ -200,7 +201,10 @@ test("the MCP registration carries only the spawn URL, never a credential", () =
   const base = { deliver: false, repoUrl: "", prRecordPath: "/x", shareUrl: "" };
   assert.deepEqual(bexMcpServers({ ...base, spawnUrl: "" }), []);
   const [server] = bexMcpServers({ ...base, spawnUrl: "http://gw/agent-children/a/b" });
-  assert.deepEqual(server.env, [{ name: "BEX_SPAWN_ENDPOINT", value: "http://gw/agent-children/a/b" }]);
+  assert.deepEqual(server.env, [
+    { name: "BEX_SPAWN_ENDPOINT", value: "http://gw/agent-children/a/b" },
+    { name: "BEX_SPAWN_WAIT_SECONDS", value: "25" },
+  ]);
 
   const hosted = {
     BEX_AGENT_PROFILE: "claude",
@@ -323,7 +327,8 @@ const childView = {
 const waitChild = { sessionId: childId, state: "succeeded" };
 
 test("the coordinator schemas are tight: ids, timeout and prompt, nothing else", () => {
-  const wait = waitChildSessionsToolDefinition.inputSchema;
+  const waitTool = waitChildSessionsToolDefinition(7170);
+  const wait = waitTool.inputSchema;
   assert.deepEqual(wait.required, ["childIds"]);
   assert.equal(wait.additionalProperties, false);
   assert.deepEqual(Object.keys(wait.properties).sort(), ["childIds", "timeoutSeconds"]);
@@ -331,9 +336,10 @@ test("the coordinator schemas are tight: ids, timeout and prompt, nothing else",
   assert.equal(wait.properties.childIds.maxItems, 20);
   assert.deepEqual(
     [wait.properties.timeoutSeconds.type, wait.properties.timeoutSeconds.minimum, wait.properties.timeoutSeconds.maximum],
-    ["integer", 1, 25],
+    ["integer", 1, 7170],
   );
-  assert.match(waitChildSessionsToolDefinition.description, /Use instead of polling get_child_session/);
+  assert.match(waitTool.description, /Use instead of polling get_child_session/);
+  assert.match(waitTool.description, /at most and by default 7170/);
 
   const message = messageChildSessionToolDefinition.inputSchema;
   assert.deepEqual(message.required, ["childId", "prompt"]);
@@ -381,7 +387,8 @@ test("wait_child_sessions is validated before any request and posts the ids and 
     ok: true,
     result: answer,
   });
-  // An omitted timeout is left to the gateway's default.
+  // An omitted timeout is the longest: one gateway wait when the driver set
+  // no other limit.
   await waitChildSessions({ childIds: Array.from({ length: 20 }, () => childId) }, env);
   assert.deepEqual(gateway.requests, [
     {
@@ -392,7 +399,7 @@ test("wait_child_sessions is validated before any request and posts the ids and 
     {
       method: "POST",
       url: "/agent-children/bnM/c2lk/wait",
-      body: { childIds: Array.from({ length: 20 }, () => childId) },
+      body: { childIds: Array.from({ length: 20 }, () => childId), timeoutSeconds: 25 },
     },
   ]);
 });
@@ -401,10 +408,10 @@ test("a timed-out wait with nothing settled reports empty lists, and a malformed
   // Go encodes a nil slice as null.
   const timedOut = await stubGateway({ status: 200, body: { children: [childView], settled: null, timedOut: true } });
   t.after(timedOut.close);
-  assert.deepEqual(await waitChildSessions({ childIds: [childId] }, { BEX_SPAWN_ENDPOINT: timedOut.endpoint }), {
-    ok: true,
-    result: { children: [childView], settled: [], timedOut: true },
-  });
+  assert.deepEqual(
+    await waitChildSessions({ childIds: [childId], timeoutSeconds: 1 }, { BEX_SPAWN_ENDPOINT: timedOut.endpoint }),
+    { ok: true, result: { children: [childView], settled: [], timedOut: true } },
+  );
 
   for (const body of [
     { hello: "world" },
@@ -418,6 +425,176 @@ test("a timed-out wait with nothing settled reports empty lists, and a malformed
     await odd.close();
     assert.equal(outcome.ok === false && outcome.error.code, "unavailable", JSON.stringify(body));
   }
+});
+
+// waitGateway answers the nth wait with answer(n, body), after the seconds the
+// request asked for when it returns none.
+async function waitGateway(answer: (n: number) => { status?: number; body: unknown } | undefined) {
+  const waits: Array<{ timeoutSeconds: number; dropped: Promise<void> }> = [];
+  let arrived = () => {};
+  const http = createServer(async (request, response) => {
+    let text = "";
+    for await (const chunk of request) text += chunk;
+    const { timeoutSeconds } = JSON.parse(text);
+    waits.push({
+      timeoutSeconds,
+      dropped: new Promise((resolve) => response.once("close", () => response.writableEnded || resolve())),
+    });
+    arrived();
+    const reply = answer(waits.length);
+    const send = () => {
+      response.writeHead(reply?.status ?? 200, { "content-type": "application/json" });
+      response.end(JSON.stringify(reply?.body ?? stillWorking));
+    };
+    if (reply) send();
+    else {
+      const timer = setTimeout(send, timeoutSeconds * 1000);
+      response.once("close", () => clearTimeout(timer));
+    }
+  });
+  await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
+  return {
+    waits,
+    env: {
+      BEX_SPAWN_ENDPOINT: `http://127.0.0.1:${(http.address() as AddressInfo).port}/agent-children/bnM/c2lk`,
+      BEX_SPAWN_WAIT_SECONDS: "7170",
+    } as NodeJS.ProcessEnv,
+    nextWait: () => new Promise<void>((resolve) => (arrived = resolve)),
+    close: () => new Promise<void>((resolve) => http.close(() => resolve())),
+  };
+}
+const stillWorking = { children: [{ ...waitChild, state: "working" }], settled: [], timedOut: true };
+const settled = { children: [waitChild], settled: [childId], timedOut: false };
+
+test("one wait_child_sessions call repeats the gateway's wait until the child settles", async (t) => {
+  // A ten-minute child: 23 gateway waits run out, then it finishes.
+  const gateway = await waitGateway((n) => ({ body: n < 24 ? stillWorking : settled }));
+  t.after(gateway.close);
+  const progress: number[] = [];
+  const outcome = await waitChildSessions({ childIds: [childId] }, gateway.env, {
+    progress: (seconds) => progress.push(seconds),
+  });
+  assert.deepEqual(outcome, { ok: true, result: settled });
+  assert.deepEqual(gateway.waits.map((wait) => wait.timeoutSeconds), Array(24).fill(25));
+  assert.equal(progress.length, 23);
+});
+
+test("a wait ends at its own timeout, asking the gateway only for what is left", { timeout: 60_000 }, async (t) => {
+  const gateway = await waitGateway(() => undefined);
+  t.after(gateway.close);
+  const startedAt = Date.now();
+  const outcome = await waitChildSessions({ childIds: [childId], timeoutSeconds: 2 }, gateway.env);
+  assert.deepEqual(outcome, { ok: true, result: stillWorking });
+  const seconds = (Date.now() - startedAt) / 1000;
+  assert.ok(seconds >= 2 && seconds < 10, `${seconds}s`);
+  assert.equal(gateway.waits[0].timeoutSeconds, 2);
+  assert.ok(gateway.waits.length <= 2);
+  // The limit is the session's, not the gateway's 25 seconds.
+  const over = await waitChildSessions({ childIds: [childId], timeoutSeconds: 7171 }, gateway.env);
+  assert.match(over.ok ? "" : over.error.message, /from 1 to 7170/);
+});
+
+test("a wait under way rides out a gateway restart, and reports a refusal or a lasting failure", async (t) => {
+  const restarting = { status: 503, body: { error: { code: "unavailable", message: "later" } } };
+  const run = async (answer: Parameters<typeof waitGateway>[0]) => {
+    const gateway = await waitGateway(answer);
+    t.after(gateway.close);
+    const outcome = await waitChildSessions({ childIds: [childId] }, gateway.env, { retryPauseMs: 1 });
+    return { waits: gateway.waits.length, outcome };
+  };
+  assert.deepEqual(await run((n) => (n === 1 ? { body: stillWorking } : n < 7 ? restarting : { body: settled })), {
+    waits: 7,
+    outcome: { ok: true, result: settled },
+  });
+  const lasting = { ok: false, error: restarting.body.error };
+  assert.deepEqual(await run((n) => (n === 1 ? { body: stillWorking } : restarting)), { waits: 7, outcome: lasting });
+  // A wait that never began reports the failure at once, as every other tool.
+  assert.deepEqual(await run(() => restarting), { waits: 1, outcome: lasting });
+  const gone = { status: 404, body: { error: { code: "not_found", message: "no such session" } } };
+  assert.deepEqual(await run((n) => (n === 1 ? { body: stillWorking } : gone)), {
+    waits: 2,
+    outcome: { ok: false, error: gone.body.error },
+  });
+});
+
+test("a canceled call or a closed agent ends the wait at once, and other calls still answer", { timeout: 60_000 }, async (t) => {
+  for (const end of ["cancel", "close"]) {
+    const gateway = await waitGateway(() => undefined);
+    t.after(gateway.close);
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const replies: any[] = [];
+    output.on("data", (line) => replies.push(JSON.parse(String(line))));
+    serve(input, output, gateway.env);
+    const send = (message: unknown) => input.write(`${JSON.stringify(message)}\n`);
+    const began = gateway.nextWait();
+    send({
+      jsonrpc: "2.0",
+      id: 7,
+      method: "tools/call",
+      params: { name: waitChildSessionsToolName, arguments: { childIds: [childId] } },
+    });
+    await began;
+    const canceledAt = Date.now();
+    if (end === "cancel") {
+      send({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 7 } });
+      send({ jsonrpc: "2.0", id: 8, method: "ping" });
+    } else {
+      input.end();
+    }
+    await gateway.waits[0].dropped;
+    assert.ok(Date.now() - canceledAt < 5_000, end);
+    // No other gateway wait follows, and a canceled request gets no reply.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(gateway.waits.length, 1, end);
+    if (end === "cancel") assert.deepEqual(replies, [{ jsonrpc: "2.0", id: 8, result: {} }]);
+  }
+});
+
+test("a wait reports progress to a client that asked for it", async (t) => {
+  const gateway = await waitGateway((n) => ({ body: n < 3 ? stillWorking : settled }));
+  t.after(gateway.close);
+  for (const progressToken of [undefined, "p1"]) {
+    gateway.waits.length = 0;
+    const output = new PassThrough();
+    const input = new PassThrough();
+    serve(input, output, gateway.env);
+    const params = {
+      name: waitChildSessionsToolName,
+      arguments: { childIds: [childId] },
+      ...(progressToken && { _meta: { progressToken } }),
+    };
+    const sent: any[] = [];
+    const answered = new Promise<void>((resolve) =>
+      output.on("data", (line) => {
+        sent.push(JSON.parse(String(line)));
+        if (sent.at(-1).id === 7) resolve();
+      }),
+    );
+    input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/call", params })}\n`);
+    await answered;
+    const notes = sent.filter((message) => message.method === "notifications/progress");
+    assert.deepEqual(
+      notes.map((note) => note.params.progressToken),
+      progressToken ? ["p1", "p1"] : [],
+    );
+    assert.deepEqual(sent.at(-1).result.structuredContent, settled);
+  }
+});
+
+test("a child wait stays under each engine's own tool-call limit and the driver's", () => {
+  const hours = (profile: string, toolCallTimeoutMs = 2 * 60 * 60_000) =>
+    childWaitSeconds({ profile, toolCallTimeoutMs });
+  // The driver's two hours, where the engine allows as much or is told to.
+  for (const profile of ["claude", "codex", "muse", "deepseek"]) {
+    assert.equal(hours(profile), 7170, profile);
+  }
+  // Gemini ends any MCP tool call after ten minutes.
+  assert.equal(hours("gemini"), 570);
+  assert.equal(hours("claude", 90 * 60_000), 5370);
+  // An engine nobody measured gets one gateway wait, as does a tiny bound.
+  assert.equal(hours("unmeasured"), 25);
+  assert.equal(hours("claude", 1_000), 25);
 });
 
 test("message_child_session is validated before any request and posts the prompt to the child's route", async (t) => {

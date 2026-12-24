@@ -34,7 +34,7 @@ import {
   methods,
   ndJsonStream,
   PROTOCOL_VERSION,
-  type McpServer,
+  type McpServerStdio,
   type NewSessionRequest,
   type ContentBlock,
   type PromptResponse,
@@ -45,6 +45,8 @@ import {
 import type { AgentDriverConfig } from "./config.js";
 import { describeError, SessionFailureError } from "./errors.js";
 import { writeJsonAtomic } from "./fs-util.js";
+import { bexServerName } from "./mcp-bex.js";
+import { gatewayWaitSeconds } from "./spawn-session.js";
 
 const maximumConnectTimeoutMs = 60_000;
 // How long a request rejected by connection close waits for the child's exit
@@ -107,6 +109,40 @@ export function bexMcpServerScript(): string {
   return path.join(path.dirname(here), `mcp-bex${path.extname(here)}`);
 }
 
+// Every engine ends an MCP tool call after a time of its own, and an ACP
+// mcpServers entry has no field for it (w36/041, read from the pinned
+// adapters and measured against them):
+//   - codex (300 s), muse (300 s) and deepseek (60 s) read it from their own
+//     configuration only, so they get the `bex` server there, with the
+//     driver's own bound on a tool call as its timeout (codexConfigEnv,
+//     writeMuseSettings, writeDeepSeekPatch), and none over ACP.
+//   - claude allows 28 hours, and 30 minutes without progress, which the
+//     child wait reports (mcp-bex.ts).
+//   - gemini allows 600 s, and nothing the driver passes changes that.
+const selfConfiguredProfiles = new Set(["codex", "muse", "deepseek"]);
+const acpToolCallSeconds: Record<string, number> = {
+  claude: Infinity,
+  gemini: 600,
+};
+// A wait ends this long before whatever would end its tool call.
+const waitMarginSeconds = 30;
+
+// childWaitSeconds is the longest one wait_child_sessions call may last: under
+// the engine's limit and under the driver's (turn-bound.ts), which fails the
+// turn. An engine whose limit is unknown gets one gateway wait.
+export function childWaitSeconds(
+  config: Partial<Pick<AgentDriverConfig, "profile" | "toolCallTimeoutMs">>,
+): number {
+  const { profile = "", toolCallTimeoutMs = 0 } = config;
+  const engine = selfConfiguredProfiles.has(profile)
+    ? Infinity
+    : (acpToolCallSeconds[profile] ?? 0);
+  return Math.max(
+    gatewayWaitSeconds,
+    Math.floor(Math.min(engine, toolCallTimeoutMs / 1000)) - waitMarginSeconds,
+  );
+}
+
 // bexMcpServers registers the `bex` stdio MCP server when the session has at
 // least one of its endpoints: open_or_update_draft_pr, reply_on_pull_request,
 // mark_pull_request_ready and merge_pull_request for repo sessions (the
@@ -118,18 +154,7 @@ export function bexMcpServerScript(): string {
 // tools when the session can still start children (the Pod-bound spawn URL,
 // ADR102 D9). The gateway authenticates the source Pod, so no secret is
 // passed.
-export function bexMcpServers(
-  config: Pick<
-    AgentDriverConfig,
-    "deliver" | "repoUrl" | "prRecordPath" | "shareUrl"
-  > &
-    Partial<
-      Pick<
-        AgentDriverConfig,
-        "resultUrl" | "outputSchema" | "resultRecordPath" | "spawnUrl"
-      >
-    >,
-): McpServer[] {
+export function bexMcpServers(config: BexServerConfig): McpServerStdio[] {
   const env: Array<{ name: string; value: string }> = [];
   if (config.deliver && config.repoUrl) {
     const pullRequest = `${config.repoUrl.replace(/\/+$/, "")}/pull-request`;
@@ -152,7 +177,13 @@ export function bexMcpServers(
     );
   }
   if (config.spawnUrl) {
-    env.push({ name: "BEX_SPAWN_ENDPOINT", value: config.spawnUrl });
+    env.push(
+      { name: "BEX_SPAWN_ENDPOINT", value: config.spawnUrl },
+      {
+        name: "BEX_SPAWN_WAIT_SECONDS",
+        value: String(childWaitSeconds(config)),
+      },
+    );
   }
   if (env.length === 0) return [];
   return [
@@ -163,6 +194,35 @@ export function bexMcpServers(
       env,
     },
   ];
+}
+
+type BexServerConfig = Pick<
+  AgentDriverConfig,
+  "deliver" | "repoUrl" | "prRecordPath" | "shareUrl"
+> &
+  Partial<
+    Pick<
+      AgentDriverConfig,
+      | "resultUrl"
+      | "outputSchema"
+      | "resultRecordPath"
+      | "spawnUrl"
+      | "profile"
+      | "toolCallTimeoutMs"
+    >
+  >;
+
+// engineMcpServer is the same `bex` registration in the shape an engine's own
+// configuration takes, or undefined when the session has no tool for it.
+function engineMcpServer(config: BexServerConfig) {
+  const [server] = bexMcpServers(config);
+  if (!server) return undefined;
+  const { command, args, env } = server;
+  return {
+    command,
+    args,
+    env: Object.fromEntries(env.map(({ name, value }) => [name, value])),
+  };
 }
 
 // claudeSessionMeta disables Claude Code's built-in commit/PR workflow
@@ -185,27 +245,37 @@ function claudeSessionMeta(): Record<string, unknown> {
   };
 }
 
-// codexOverlayEnv carries the overlay as Codex `developer_instructions`.
-// codex-acp 1.4.0 merges the CODEX_CONFIG JSON object into the thread config
-// of every thread/start and thread/resume; developer_instructions is a Codex
-// ConfigToml key. A pre-existing CODEX_CONFIG object is preserved.
-function codexOverlayEnv(
+// codexConfigEnv carries the overlay as Codex `developer_instructions`, and the
+// `bex` MCP server with its tool timeout. codex-acp 1.4.0 merges the
+// CODEX_CONFIG JSON object into the thread config of every thread/start and
+// thread/resume; both are Codex ConfigToml keys. A pre-existing CODEX_CONFIG
+// object is preserved.
+function codexConfigEnv(
+  config: AgentDriverConfig,
   overlay: string,
   inherited: string | undefined,
 ): Record<string, string> {
   let base: Record<string, unknown> = {};
-  if (inherited) {
-    try {
-      const parsed = JSON.parse(inherited) as unknown;
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        base = parsed as Record<string, unknown>;
-      }
-    } catch {
-      // An unparsable inherited value would break the adapter anyway.
-    }
+  try {
+    base = asRecord(JSON.parse(inherited || "{}"));
+  } catch {
+    // An unparsable inherited value would break the adapter anyway.
   }
+  const bex = engineMcpServer(config);
   return {
-    CODEX_CONFIG: JSON.stringify({ ...base, developer_instructions: overlay }),
+    CODEX_CONFIG: JSON.stringify({
+      ...base,
+      ...(overlay ? { developer_instructions: overlay } : {}),
+      mcp_servers: {
+        ...asRecord(base.mcp_servers),
+        ...(bex && {
+          [bexServerName(config.profile)]: {
+            ...bex,
+            tool_timeout_sec: Math.ceil(config.toolCallTimeoutMs / 1000),
+          },
+        }),
+      },
+    }),
   };
 }
 
@@ -353,12 +423,16 @@ function asRecord(value: unknown): Record<string, unknown> {
 // and Muse's Workflow tool turned off (ADR108 D8). A Muse workflow only runs
 // in the background and reports by waking the agent after its turn has ended,
 // which the pinned adapter never carries to an ACP client, so the turn the
-// driver waits on would end with the work undone. Other keys a previous turn
-// left there are kept; an unreadable file is replaced.
+// driver waits on would end with the work undone. The `bex` MCP server is
+// written there too, required to start as the adapter makes a server it gets
+// over ACP, with its tool timeout. Other keys a previous turn left there are
+// kept; an unreadable file is replaced.
 export async function writeMuseSettings(
   env: Record<string, string | undefined>,
-  model: string,
+  config: Pick<AgentDriverConfig, "model" | "toolCallTimeoutMs"> &
+    BexServerConfig,
 ): Promise<void> {
+  const { model } = config;
   const configHome =
     env.XDG_CONFIG_HOME || path.join(env.HOME || homedir(), ".config");
   const file = path.join(configHome, "muse", "settings.json");
@@ -368,11 +442,22 @@ export async function writeMuseSettings(
   } catch {
     // Absent or unreadable: start from an empty document.
   }
+  const bex = engineMcpServer(config);
   await writeJsonAtomic(file, {
     ...settings,
     schema_version: 1,
     ...(model ? { model } : {}),
     run: { ...asRecord(settings.run), workflow_trigger_mode: "off" },
+    mcpServers: {
+      ...asRecord(settings.mcpServers),
+      // Without a tool this turn, an earlier turn's entry goes.
+      bex: bex && {
+        type: "stdio",
+        ...bex,
+        mode: "required",
+        tool_timeout_sec: Math.ceil(config.toolCallTimeoutMs / 1000),
+      },
+    },
   });
 }
 
@@ -390,8 +475,9 @@ export async function writeDeepSeekPatch(
   env: Record<string, string | undefined>,
   config: Pick<
     AgentDriverConfig,
-    "model" | "modelBaseUrl" | "credentialEnvName"
-  >,
+    "model" | "modelBaseUrl" | "credentialEnvName" | "cwd" | "toolCallTimeoutMs"
+  > &
+    BexServerConfig,
 ): Promise<{ patch: string; cwd: string }> {
   const { model, modelBaseUrl: baseUrl, credentialEnvName } = config;
   const home = env.DSH_HOME || path.join(env.HOME || homedir(), ".dsh");
@@ -399,6 +485,7 @@ export async function writeDeepSeekPatch(
   const cwd = path.join(home, "bex-launch");
   await rm(cwd, { recursive: true, force: true });
   await mkdir(cwd, { recursive: true });
+  const bex = engineMcpServer(config);
   // JSON is YAML: dsh reads the overlay with its YAML loader.
   await writeJsonAtomic(patch, [
     {
@@ -416,6 +503,26 @@ export async function writeDeepSeekPatch(
       },
     },
     { id: "acp", config: { provider: "openrouter", model } },
+    ...(bex
+      ? [
+          {
+            insert: [
+              {
+                id: "mcp-bex",
+                name: "@deepseek-ai/dsh-mcp-client",
+                config: {
+                  transport: "stdio",
+                  serverName: "bex",
+                  ...bex,
+                  cwd: config.cwd,
+                  failOnStartupError: true,
+                  toolCallTimeoutMs: config.toolCallTimeoutMs,
+                },
+              },
+            ],
+          },
+        ]
+      : []),
     { id: "tool-web", disabled: true },
     { id: "session-log-deepseek", config: { enabled: false } },
   ]);
@@ -436,7 +543,7 @@ async function adapterLaunch(
     args.push("--patch", launch.patch);
     cwd = launch.cwd;
   } else if (config.profile === "muse") {
-    await writeMuseSettings(env, config.model);
+    await writeMuseSettings(env, config);
   }
   return config.nodeRuntime
     ? { command: config.nodeRuntime, args: [config.command, ...args], cwd }
@@ -456,9 +563,13 @@ async function createSessionAttempt(
   const childEnv = { ...process.env, ...agentEnv };
   if (config.profile === "codex") await removeStaleCodexRules(childEnv);
   const launch = await adapterLaunch(config, childEnv);
-  const spawnEnv = codexOverlay
-    ? { ...childEnv, ...codexOverlayEnv(overlay, childEnv.CODEX_CONFIG) }
-    : childEnv;
+  const spawnEnv =
+    config.profile === "codex"
+      ? {
+          ...childEnv,
+          ...codexConfigEnv(config, overlay, childEnv.CODEX_CONFIG),
+        }
+      : childEnv;
   const child: ACPChildProcess = spawn(launch.command, launch.args, {
     cwd: launch.cwd,
     env: spawnEnv,
@@ -679,7 +790,9 @@ async function createSessionAttempt(
     const sentOverlay = overlayChannel === "system-prompt";
     const lifecycleParams: NewSessionRequest = {
       cwd: config.cwd,
-      mcpServers: bexMcpServers(config),
+      mcpServers: selfConfiguredProfiles.has(config.profile)
+        ? []
+        : bexMcpServers(config),
       ...(sentOverlay
         ? {
             systemPrompt: {

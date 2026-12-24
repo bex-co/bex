@@ -72,7 +72,8 @@ const (
 	SpawnWaitSegment = "wait"
 	// MaxSpawnWaitChildren and MaxSpawnWaitSeconds bound one wait, here and in
 	// agentsessions.Service.Wait: 20 ids, and a deadline inside bex-api's 30 s
-	// write timeout. The agent calls again to keep waiting.
+	// write timeout. The sandbox driver's wait_child_sessions repeats it, so
+	// the agent waits in one tool call (agent-image/driver spawn-session.ts).
 	MaxSpawnWaitChildren = 20
 	MaxSpawnWaitSeconds  = 25
 
