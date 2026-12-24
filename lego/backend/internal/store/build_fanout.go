@@ -23,6 +23,7 @@ import (
 	"log"
 	"time"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 	"github.com/jackc/pgx/v5"
@@ -390,8 +391,12 @@ func (s *PGStore) ListBuildDeploys(ctx context.Context, tenantID string, buildID
 
 // CancelAwaitingBuildDeploy closes a single awaiting-build deploy row as
 // canceled, recording who asked for the cancel. Returns false if it was
-// already promoted or closed.
+// already promoted or closed. The reason is a text column Postgres refuses
+// NUL or invalid UTF-8 in, and a fan-out cancel passes an error's own text
+// (which can quote build output), so the write makes it storable first
+// (core.BoundText) or the row stays awaiting on every pass.
 func (s *PGStore) CancelAwaitingBuildDeploy(ctx context.Context, id, reason string, by DeployCanceler) (bool, error) {
+	reason = core.BoundText(reason, len(reason))
 	tag, err := s.Pool.Exec(ctx,
 		`UPDATE deploys
 		 SET status = $2, awaiting_build = false, cancel_reason = $3,
@@ -435,6 +440,11 @@ func closeBuildAwaitingDeploysTx(ctx context.Context, tx pgx.Tx, buildID, carrie
 }
 
 func closeBuildAwaitingDeploysCountTx(ctx context.Context, tx pgx.Tx, buildID, carrierStatus, failureReason, cancelReason string) (int64, error) {
+	// failure_reason and cancel_reason are text columns Postgres refuses
+	// NUL or invalid UTF-8 in; bound before the empty defaults below so a
+	// reason quoting build output still closes every awaiting row.
+	failureReason = core.BoundText(failureReason, len(failureReason))
+	cancelReason = core.BoundText(cancelReason, len(cancelReason))
 	targetStatus := DeployBuildFailed
 	targetFailure, targetCancel := failureReason, ""
 	if carrierStatus == DeployCanceled {
