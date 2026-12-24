@@ -1,6 +1,6 @@
 # w36 · m1151 — Audit and improve bex's prompts and agent files with `/claude-api prompt-audit` and `harness-audit`
 
-**Worker:** worker36 **Goal:** Every prompt and agent harness bex owns, both the agent files and loop its own workers run on and the text and session machinery it puts around customers' cloud agents, is audited against the current Claude models with the `claude-api` skill's `prompt-audit` and `harness-audit` guides. Each finding is either applied or recorded with a reason, and every check still passes. **Status:** todo (all but t006's live check and t009 done)
+**Worker:** worker36 **Goal:** Every prompt and agent harness bex owns, both the agent files and loop its own workers run on and the text and session machinery it puts around customers' cloud agents, is audited against the current Claude models with the `claude-api` skill's `prompt-audit` and `harness-audit` guides. Each finding is either applied or recorded with a reason, and every check still passes. **Status:** blocked (all but t006's live check and t009 done 2026-12-23; the gate is the production pin)
 
 ## Tasks (in order)
 
@@ -37,9 +37,9 @@
 ## Source + Goal linkage
 
 - **Source:** the user's `/pm use /claude-api to audit and improve prompts and agent files for w36`, 2026-12-22. The same day, the user's `/pm use /claude-api harness-audit to audit and improve prompts and agent files for w36` widened the harness audit beyond the driver: t010 and t011 were added and the model proxy moved from t004 to t010. The `harness-audit` guide leaves prompt text to `prompt-audit`, so the prompt tasks stay. The inventory was taken at `origin/main` `7e2321fdd9`. The `claude-api` skill's `prompt-audit` (`shared/prompt-audit.md`) and `harness-audit` (`shared/harness-audit.md`) subcommands are the method.
-- **Goal linkage:** bex is the AI-native Render alternative ([ADR008](../../../docs/ADR008-vision.md)). Two prompt surfaces carry that:
+- **Goal linkage:** bex is the AI-native Render alternative ([ADR008](../../../../docs/ADR008-vision.md)). Two prompt surfaces carry that:
   - The agent files every `/loopx` worker loads: `AGENTS.md` and about 330 KB of bex's own skills, such as `loopx` at 66 KB, `qa-find-bugs` at 28 KB and `pm` at 24 KB.
-  - The platform overlay ([ADR090](../../../docs/ADR090-agent-owned-delivery.md)) that `lego/agent-image/driver/src/overlay.ts` appends to the system prompt of every customer cloud agent session, together with the driver's tool descriptions ([ADR047](../../../docs/ADR047-cloud-coding-agent-sessions.md)).
+  - The platform overlay ([ADR090](../../../../docs/ADR090-agent-owned-delivery.md)) that `lego/agent-image/driver/src/overlay.ts` appends to the system prompt of every customer cloud agent session, together with the driver's tool descriptions ([ADR047](../../../../docs/ADR047-cloud-coding-agent-sessions.md)).
   - The harnesses around those prompts. bex-api's session machinery (`lego/backend/internal/agentsessions/`) times turns out, waits on child sessions, caps spend and injects PR feedback, queued messages and carried history into running sessions. The `/loopx` harness dispatches a fresh worker per board item, retries lost ones and runs routines on budgets (`scripts/loopx-guard.py`).
 - **Expected outcome:** stale facts, contradictions between files, and instructions written for older models are fixed or deliberately kept with a reason. Harness mechanisms written for older models are fixed where the guide allows, or filed with a measurement plan where a value must be measured. Workers and customer agent sessions then stop acting on stale text or settings. The always-loaded budget does not grow.
 - **Why now:**
