@@ -1,6 +1,6 @@
 # w9-routine · m344 — PR feedback loop: comments, reviews and CI failures on the agent's draft PR steer its session
 
-**Worker:** worker9 **Goal:** feedback on an agent's draft PR reaches the agent, as with Devin. A review or comment from someone with write access whose GitHub account is linked to a workspace member starts a new turn on the same branch; a failed CI run on the head starts one automatic fix attempt; the agent replies on the PR; bots, unauthorized commenters and loops are ignored. **Status:** todo (t001–t006 and t008–t010 done; t007 is the live check, then t011 closes)
+**Worker:** worker9 **Goal:** feedback on an agent's draft PR reaches the agent, as with Devin. A review or comment from someone with write access whose GitHub account is linked to a workspace member starts a new turn on the same branch; a failed CI run on the head starts one automatic fix attempt; the agent replies on the PR; bots, unauthorized commenters and loops are ignored. **Status:** blocked (t007's live check passed on production on 2026-12-24 UTC for every rule except one: no GitHub account that is not linked to a bex member exists to comment with. t001–t006 and t008–t010 done; t011 closes after t007)
 
 ## Tasks (in order)
 
@@ -48,3 +48,23 @@ On production, with the GitHub App's new events enabled:
 - **Checked the same day** through GitHub's API: the App and its `bex-co` installation both list `check_suite`, `issue_comment`, `pull_request_review`, `pull_request_review_comment` and `push`, with `issues` and `pull_requests` at write.
 - **Reference:** Devin acts on PR comments and reviews from write-access, linked members ([GitHub integration](https://docs.devin.ai/integrations/gh)).
 - **Next:** t007 on production with the QA user and a QA repository, then t011. If a delivery does not arrive, read the App's recent deliveries before the code.
+
+## Live check (t007, production, 2026-12-24 UTC)
+
+06:35–06:45Z in the QA user's `tian-personal`, on pin `21240698efad`. The QA user's GitHub link is the `puncsky` account, which administers the fixture repository, so it is the linked commenter with write access. The `puncsky` installation of the App subscribes to the same five events as the `bex-co` one. Every delivery named below was answered 200 or 202.
+
+- **Fixture.** `puncsky/qa-20261223-pr-feedback`, a public repository made for this check. CI runs `check.sh` after a 60-second sleep, and fails when a line of `notes.txt` is longer than 40 characters.
+- **Session.** `ags-dcmbqcchscdc73blgmog` (`claude` on `deepseek/deepseek-v4.1-flash-1017`), asked for a one-line change, opened draft PR #1. Its five turns cost $0.05.
+- **A review steers one turn.** A review with two inline comments (06:36:17Z), one of them asking for a 53-character line, started turn 2 at 06:36:29Z. The agent made both changes in one commit on the same `bex-agent/*` branch (`2eff19a86801`) and replied on the PR as `bex-co[bot]` at 06:36:51Z.
+- **A failed CI run steers one turn.** `check.sh` failed on that head at 06:38:03Z. Turn 3 started at 06:38:09Z, and its prompt named the failed check `notes` with its link. The agent shortened the line, pushed `26431d8deb6c`, whose CI passed, and replied.
+- **A comment steers one turn, and one sent meanwhile waits.** A comment at 06:41:01Z started turn 4. A second one at 06:41:14Z, while turn 4 ran, was delivered as turn 5. Each turn pushed one commit and replied.
+- **Nothing happened, for at least 60 s each, after:**
+  - a redelivery of the review and of the failed check suite. The head had moved by the time the suite was redelivered, so the review is the one that shows a redelivery does not steer twice;
+  - a comment by `github-actions[bot]`;
+  - a comment on the closed PR;
+  - a comment on the open PR of a canceled session (`ags-dcmbtu4ru6gs73e6gr9g`, deleted since);
+  - a comment on PR #1 while its session was archived.
+- **The queue.** `agent_session_feedback` holds exactly four rows for the two sessions: the review, the check suite and the two comments, each delivered by one turn.
+- **Visible origin.** REST and GraphQL `turnOrigins` list the four turns with kind, author and link. The session page shows "Steered by a review from @puncsky", "Steered by a failed CI run" and "Steered by a PR comment from @puncsky".
+- **Not checked: an account that is not linked, or that can only read.** Both need a second GitHub account, and none is available: the only one at hand is the linked one. Production's platform logs of the last six days hold no such comment either. `TestPRFeedbackAcceptsOnlyLinkedWriters` (`lego/backend/internal/agentsessions/pr_feedback_test.go`) covers both rules, but it is a test, not a live result.
+- **Left in place for the rest of t007 and for w9-routine/m348/t005:** the repository, with PR #1 open, and its archived session. PR #2, its branch and its session are gone.
