@@ -1705,7 +1705,7 @@ func (s *Service) queryStorageCapacityGBSeconds(ctx context.Context, ds datastor
 // instanceSampleStepSeconds is the resolution instance-seconds are measured
 // at: the kubernetes-cadvisor scrape interval (deploy/gitops/base/prometheus.yaml).
 // Each pod is credited one step per evaluation point it reported near, so a
-// pod's metered time is its lifetime in the window to within three steps.
+// pod's metered time is its lifetime in the window to within four steps.
 const instanceSampleStepSeconds = 15
 
 // instanceLivenessSeconds is how recently a pod must have reported for a step
@@ -1718,11 +1718,14 @@ const instanceSampleStepSeconds = 15
 // 44.3 s maximum over 53,039 live gaps (w5/m111, 2026-10-27), which broke the
 // earlier 44 s bound. Four scrape intervals cover it with margin, and one
 // second short keeps the bound off the 15 s grid, so Prometheus 2.x's closed
-// range and 3.x's left-open range agree. Any bound from 45 to 59 s credits a
-// terminated pod the same three steps, so this one costs nothing over 50 s.
+// range and 3.x's left-open range agree. A terminated pod is credited the three
+// or four steps that fall within the bound of its last sample: three when that
+// sample sits on the step grid, nearly always four when it does not, as in
+// production, where pods that started and ended inside one hour metered 52 to
+// 60 s past the span of their samples (w4/m173, ADR023 § Instance running time).
 // It is deliberately tighter than the Metrics page's 90 s instanceLivenessSeconds
 // (metrics/source.go): a chart wants continuity across scrape gaps, a meter
-// wants a terminated pod billed at most 45 s past its last sample.
+// wants a terminated pod counted for at most 59 s past its last sample.
 const instanceLivenessSeconds = 4*instanceSampleStepSeconds - 1
 
 // instanceSecondsQuery is the running-time measure (w4/m173): per POD — the
@@ -1841,8 +1844,8 @@ func isCronApp(app store.App, cr *appv1alpha1.App) bool {
 // time (w4/691, w35/m934). Runs still waiting for a node or image pull, or
 // whose container never started (e.g. ImagePullFailed), bill 0. cAdvisor
 // presence cannot measure that: its samples sit up to 45 s apart, so the pod
-// meter credits a terminated pod three 15 s steps past its last sample, which
-// metered every ~50 s run about 95 s. The run facts are the durable record
+// meter credits a terminated pod three or four 15 s steps past its last sample,
+// which metered every ~50 s run about 95 s. The run facts are the durable record
 // (they outlive status.runs' ten entries); status.runs adds a run still in
 // flight, counted to the window's end, and a finish the facts have not
 // caught up with. These are the same times GET /v1/cron-jobs/{id}/runs shows.
