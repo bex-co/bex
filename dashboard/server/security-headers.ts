@@ -4,6 +4,7 @@
 // response-header plugin (`withScriptNonce`).
 
 import { ASSETS_DIR } from "./assets-paths";
+import { ASSOCIATION_PATHS } from "./association-paths";
 
 // The production attachments bucket endpoint (ADR095); override with
 // VITE_AGENT_ATTACHMENTS_ORIGIN for another store.
@@ -222,7 +223,8 @@ export function buildRouteRules(
     // Apple rejects an extensionless association document served as the
     // dashboard's HTML fallback. Exact rules keep both verification resources
     // JSON while preserving the global hardening headers.
-    "/.well-known/apple-app-site-association": { headers: association },
-    "/.well-known/assetlinks.json": { headers: association },
+    ...Object.fromEntries(
+      ASSOCIATION_PATHS.map((path) => [path, { headers: association }]),
+    ),
   };
 }

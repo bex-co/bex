@@ -609,16 +609,14 @@ export default defineConfig(({ mode }) => {
         ],
         // Global, not a `/assets/**` route: nitro-nightly 3.0.1-20260310
         // passes a routed middleware's `{ route, handler }` record to h3 as the
-        // function, so every matching request answers 500. The handler returns
-        // undefined for any path outside the asset directories
-        // (`isAssetsPath`: `/_assets` and the retired `/assets`).
+        // function, so every matching request answers 500. Each handler passes
+        // on the paths it does not own; `own-response` comes first because it
+        // wraps the answers of all that follow.
         handlers: [
-          {
-            route: "/**",
-            middleware: true,
-            handler: "./server/middleware/assets-miss.ts",
-          },
-        ],
+          "./server/middleware/own-response.ts",
+          "./server/middleware/assets-miss.ts",
+          "./server/middleware/association-miss.ts",
+        ].map((handler) => ({ route: "/**", middleware: true, handler })),
         routeRules: buildRouteRules(securityHeaders),
       }),
       // `ANALYZE=1 yarn build` emits gitignored treemaps of the client and SSR

@@ -10,6 +10,8 @@ import {
 } from "@/common/server-fn/hydra-admin";
 import { fetchSession } from "@/common/server-fn/session";
 import type { SessionState } from "@/common/server-fn/session";
+import { buildLoginRedirectHref } from "@/common/apollo/auth-redirect";
+import { localRedirect } from "@/common/server-fn/local-redirect";
 import { isSameOrigin } from "@/common/server-fn/same-origin";
 import {
   BodyTooLargeError,
@@ -140,14 +142,14 @@ function isConsentErrorCode(value: string): value is ConsentErrorCode {
  * AuthPageShell — the same shape the existing accept/reject retry redirect
  * below already uses. */
 function redirectToConsentError(
-  origin: string,
   challenge: string,
   code: ConsentErrorCode,
 ): Response {
-  const target = new URL("/auth/consent", origin);
-  target.searchParams.set("consent_challenge", challenge);
-  target.searchParams.set("consent_error", code);
-  return Response.redirect(target.toString(), 303);
+  const query = new URLSearchParams({
+    consent_challenge: challenge,
+    consent_error: code,
+  });
+  return localRedirect(`/auth/consent?${query}`, 303);
 }
 
 /** One comma-separated client-id env registry, parsed per call (the env is
@@ -921,16 +923,9 @@ function rejectInvalidTarget(
  * first-factor flow (`session_already_available`), send the user back here, and
  * this would bounce them straight to login again.
  */
-function loginFirst(
-  url: URL,
-  challenge: string,
-  aal2Required: boolean,
-): Response {
+function loginFirst(challenge: string, aal2Required: boolean): Response {
   const back = `/auth/consent?consent_challenge=${encodeURIComponent(challenge)}`;
-  const login = new URL("/auth/login", url.origin);
-  login.searchParams.set("next", back);
-  if (aal2Required) login.searchParams.set("aal", "aal2");
-  return Response.redirect(login.toString(), 302);
+  return localRedirect(buildLoginRedirectHref(back, aal2Required), 302);
 }
 
 /**
@@ -942,8 +937,7 @@ export async function handleConsent(
   request: Request,
 ): Promise<Response | ConsentView | ConsentErrorResult> {
   const url = new URL(request.url);
-  const home = () =>
-    Response.redirect(new URL("/", url.origin).toString(), 302);
+  const home = () => localRedirect("/", 302);
 
   const consentChallenge = url.searchParams.get("consent_challenge");
   if (!consentChallenge) return home();
@@ -1031,7 +1025,7 @@ export async function handleConsent(
       emailVerificationRequired(state.session)
     ) {
       const wall = emailVerificationPath(`${url.pathname}${url.search}`);
-      return Response.redirect(new URL(wall, url.origin).toString(), 302);
+      return localRedirect(wall, 302);
     }
   }
   const opsGate: OpsGateResult =
@@ -1067,7 +1061,7 @@ export async function handleConsent(
       ),
     );
   }
-  if (!session) return loginFirst(url, consentChallenge, aal2Required);
+  if (!session) return loginFirst(consentChallenge, aal2Required);
   if (wrongUser) return { errorCode: "wrong_user" };
 
   // `prompt=none` allows no page (OIDC Core §3.1.2.6).
@@ -1198,11 +1192,7 @@ export async function handleConsentDecision(
 
   const hydra = hydraAdmin();
   if (!hydra) {
-    return redirectToConsentError(
-      url.origin,
-      consentChallenge,
-      "not_configured",
-    );
+    return redirectToConsentError(consentChallenge, "not_configured");
   }
 
   if (!csrfTokenMatches(csrfToken, consentChallenge, session.id)) {
@@ -1216,11 +1206,7 @@ export async function handleConsentDecision(
     return refuse("consent refused: stale or unknown challenge");
   }
   if (!pkceSatisfied(consent)) {
-    return redirectToConsentError(
-      url.origin,
-      consentChallenge,
-      "pkce_required",
-    );
+    return redirectToConsentError(consentChallenge, "pkce_required");
   }
   const granted = consentGrant(consent);
   if ("invalidTarget" in granted) {
@@ -1235,24 +1221,21 @@ export async function handleConsentDecision(
   }
   const { grant } = granted;
   if (!audienceScopeSatisfied(grant)) {
-    return redirectToConsentError(
-      url.origin,
-      consentChallenge,
-      "scope_required",
-    );
+    return redirectToConsentError(consentChallenge, "scope_required");
   }
   if (consent.subject && consent.subject !== session.identity?.id) {
-    return redirectToConsentError(url.origin, consentChallenge, "wrong_user");
+    return redirectToConsentError(consentChallenge, "wrong_user");
   }
 
   // A failed accept/reject bounces back to the consent page with an error the
   // human can see, rather than stranding them on a bare 502 (the challenge is
   // still live — retrying is the right move).
   const retry = () => {
-    const back = new URL("/auth/consent", url.origin);
-    back.searchParams.set("consent_challenge", consentChallenge);
-    back.searchParams.set(RETRY_PARAM, "1");
-    return Response.redirect(back.toString(), 303);
+    const query = new URLSearchParams({
+      consent_challenge: consentChallenge,
+      [RETRY_PARAM]: "1",
+    });
+    return localRedirect(`/auth/consent?${query}`, 303);
   };
 
   // docs/ADR088 §4: the ops-workspace gate guards the human path too — the

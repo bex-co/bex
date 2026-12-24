@@ -1,5 +1,7 @@
 import { fetchSession } from "@/common/server-fn/session";
 import { emailVerificationRequired } from "@/features/onboarding/lib/email-verification";
+import { buildLoginRedirectHref } from "@/common/apollo/auth-redirect";
+import { localRedirect } from "@/common/server-fn/local-redirect";
 import { isSameOrigin } from "@/common/server-fn/same-origin";
 import {
   BodyTooLargeError,
@@ -77,10 +79,8 @@ function isDeviceErrorCode(value: string): value is DeviceErrorCode {
 /** Redirects a POST failure back to the GET endpoint so it renders inside
  * AuthPageShell — the same self-redirect shape hydra-consent.ts's retry
  * mechanism already uses for its own failure path. */
-function redirectToDeviceError(origin: string, code: DeviceErrorCode): Response {
-  const target = new URL("/auth/device", origin);
-  target.searchParams.set("device_error", code);
-  return Response.redirect(target.toString(), 303);
+function redirectToDeviceError(code: DeviceErrorCode): Response {
+  return localRedirect(`/auth/device?device_error=${code}`, 303);
 }
 
 /**
@@ -137,7 +137,7 @@ export async function handleDeviceVerification(
   if (state.session) {
     return { userCode, challenge };
   }
-  return loginFirst(requestURL, userCode, challenge, state.aal2Required);
+  return loginFirst(userCode, challenge, state.aal2Required);
 }
 
 /**
@@ -156,16 +156,12 @@ export async function handleDeviceVerification(
  * otherwise the login page would bounce straight back here and loop.
  */
 function loginFirst(
-  url: URL,
   userCode: string,
   challenge: string,
   aal2Required: boolean,
 ): Response {
   const back = `/auth/device?user_code=${encodeURIComponent(userCode)}&device_challenge=${encodeURIComponent(challenge)}`;
-  const login = new URL("/auth/login", url.origin);
-  login.searchParams.set("next", back);
-  if (aal2Required) login.searchParams.set("aal", "aal2");
-  return Response.redirect(login.toString(), 302);
+  return localRedirect(buildLoginRedirectHref(back, aal2Required), 302);
 }
 
 /**
@@ -204,8 +200,8 @@ export async function handleDeviceConfirm(request: Request): Promise<Response> {
   if (!userCode || !challenge) return error("missing device code", 400);
 
   const hydra = hydraURLs();
-  if (!hydra) return redirectToDeviceError(url.origin, "unconfigured");
-  return acceptDevicePairing(hydra, url.origin, userCode, challenge);
+  if (!hydra) return redirectToDeviceError("unconfigured");
+  return acceptDevicePairing(hydra, userCode, challenge);
 }
 
 /** acceptDevicePairing PUTs the user_code/challenge to Hydra's admin API and
@@ -214,7 +210,6 @@ export async function handleDeviceConfirm(request: Request): Promise<Response> {
  * (handleDeviceConfirm) — never from a GET. */
 async function acceptDevicePairing(
   hydra: { admin: string; public: string },
-  origin: string,
   userCode: string,
   challenge: string,
 ): Promise<Response> {
@@ -235,7 +230,7 @@ async function acceptDevicePairing(
   }
 
   if (!response.ok) {
-    return redirectToDeviceError(origin, "invalid_code");
+    return redirectToDeviceError("invalid_code");
   }
 
   let redirectTo: string;
@@ -258,7 +253,7 @@ async function acceptDevicePairing(
     redirect.origin !== publicOrigin ||
     !allowedDeviceClients().has(redirect.searchParams.get("client_id") ?? "")
   ) {
-    return redirectToDeviceError(origin, "unexpected_client");
+    return redirectToDeviceError("unexpected_client");
   }
 
   return Response.redirect(redirect.toString(), 302);

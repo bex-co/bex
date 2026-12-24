@@ -25,6 +25,7 @@ const AUTH_ZH = new URL("../src/features/auth/locales/zh.ts", import.meta.url);
 // `ASSETS_DIR` in server/assets-paths.ts; a drift fails `builtFile`.
 const ASSETS = "_assets";
 const IMMUTABLE = "public, max-age=31536000, immutable";
+const PUBLIC_ORIGIN = "https://dashboard.example.test";
 const SECURITY_HEADERS = [
   "content-security-policy",
   "strict-transport-security",
@@ -49,7 +50,15 @@ before(async () => {
   const port = await freePort();
   origin = `http://127.0.0.1:${port}`;
   server = spawn("node", [`${OUTPUT}server/index.mjs`], {
-    env: { ...process.env, NODE_ENV: "production", PORT: String(port) },
+    env: {
+      ...process.env,
+      NODE_ENV: "production",
+      PORT: String(port),
+      BEX_DASHBOARD_URL: PUBLIC_ORIGIN,
+      // Set, so that /auth/device redirects; nothing here calls either.
+      HYDRA_ADMIN_URL: "http://127.0.0.1:9",
+      HYDRA_PUBLIC_URL: "https://oauth.example.test",
+    },
     stdio: ["ignore", "ignore", "inherit"],
   });
   for (let i = 0; i < 100; i++) {
@@ -192,6 +201,55 @@ test("the association documents keep their public lifetime", async () => {
     assert.equal(res.status, 200, path);
     assert.equal(res.headers.get("cache-control"), "public, max-age=300");
     assert.match(res.headers.get("content-type"), /^application\/json/);
+  }
+});
+
+test("every redirect and refusal carries the security headers and no http: address", async () => {
+  for (const [path, status, location] of [
+    ["/auth/consent", 302, /^\/$/],
+    [
+      "/auth/device?user_code=ABCD",
+      302,
+      /^https:\/\/oauth\.example\.test\/oauth2\/device\/verify\?/,
+    ],
+    ["//auth/login", 308, /^\/auth\/login$/],
+    ["/%ZZ", 400, null],
+  ]) {
+    const res = await head(path);
+    assert.equal(res.status, status, path);
+    if (location) assert.match(res.headers.get("location"), location, path);
+  }
+});
+
+test("a page's preview tags name the configured public origin", async () => {
+  const html = await (await fetch(`${origin}/auth/error`)).text();
+  for (const [tag, content] of [
+    ['property="og:url"', PUBLIC_ORIGIN],
+    ['property="og:image"', `${PUBLIC_ORIGIN}/logo.webp`],
+    ['name="twitter:image"', `${PUBLIC_ORIGIN}/logo.webp`],
+  ]) {
+    assert.ok(html.includes(`<meta ${tag} content="${content}"`), tag);
+  }
+});
+
+test("the association documents answer no other method, and never with a page", async () => {
+  for (const path of [
+    "/.well-known/apple-app-site-association",
+    "/.well-known/assetlinks.json",
+    "/.well-known/assetlinks.json/",
+    "/.well-known/%61ssetlinks.json",
+  ]) {
+    const read = await fetch(origin + path);
+    assert.equal(read.status, 200, path);
+    JSON.parse(await read.text());
+    for (const method of ["POST", "PUT", "DELETE", "OPTIONS"]) {
+      const res = await fetch(origin + path, { method });
+      assert.equal(res.status, 405, `${method} ${path}`);
+      assert.equal(res.headers.get("allow"), "GET, HEAD");
+      assert.equal(res.headers.get("cache-control"), "no-store");
+      assert.match(res.headers.get("content-type"), /^text\/plain/);
+      assert.equal(await res.text(), "Method not allowed");
+    }
   }
 });
 

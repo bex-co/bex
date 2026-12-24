@@ -413,7 +413,8 @@ follow() { # url jar [callback] -> final url on stdout
     curl -s -o "$TMP/page.html" -D "$TMP/page.head" -c "$jar" -b "$jar" "$url"
     loc="$(grep -i '^location:' "$TMP/page.head" | tr -d '\r' | cut -d' ' -f2 | tail -1)"
     [ -z "$loc" ] && break
-    url="$loc"
+    # The dashboard's own redirects name a path; a browser resolves it.
+    url="$(python3 -c 'import sys, urllib.parse as u; print(u.urljoin(*sys.argv[1:]))' "$url" "$loc")"
   done
   echo "$url"
 }

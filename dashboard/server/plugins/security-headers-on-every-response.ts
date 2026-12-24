@@ -1,4 +1,5 @@
 import { definePlugin } from "nitro";
+import { getRouteRules } from "nitro/app";
 
 import {
   CSP_NONCE_HEADER,
@@ -12,6 +13,9 @@ import {
 // answered by a server function left without them (w21/m410 t003). Only the
 // SECURITY_HEADER_NAMES are copied: the rule's cache policy is for rendered
 // pages and is set where it belongs (`html-never-public.ts`, `assets-miss.ts`).
+// h3 refuses a malformed URL before it matches a rule; that answer takes the
+// rules of `/`, whose security headers are every path's. A response with
+// immutable headers arrives here as a copy (`middleware/own-response.ts`).
 //
 // A rendered document names the nonce its scripts carry in CSP_NONCE_HEADER
 // (`src/start.ts`). The route rules' policy is the same for every response, so
@@ -34,7 +38,8 @@ const NONCE = /^[A-Za-z0-9+/]{22}==$/;
 
 export default definePlugin((nitroApp) => {
   nitroApp.hooks?.hook("response", (response, event) => {
-    const rules = (event as EventWithRouteRules).context?.routeRules?.headers
+    const matched = (event as EventWithRouteRules).context?.routeRules;
+    const rules = (matched ?? getRouteRules("GET", "/").routeRules)?.headers
       ?.options;
     for (const [name, value] of Object.entries(rules ?? {})) {
       const lower = name.toLowerCase();

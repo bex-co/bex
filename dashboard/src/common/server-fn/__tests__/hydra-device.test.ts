@@ -18,6 +18,7 @@ import {
   handleDeviceVerification,
   RENDER_CLI_CLIENT_ID,
 } from "@/common/server-fn/hydra-device";
+import { localLocation } from "@/test/local-redirect";
 
 const DASHBOARD = "https://dashboard.bex.co";
 const ADMIN = "http://hydra-admin.test:4445";
@@ -92,11 +93,7 @@ describe("handleDeviceVerification", () => {
     expect(result).toBeInstanceOf(Response);
     const response = result as Response;
     expect(response.status).toBe(302);
-    const location = new URL(
-      String(response.headers.get("location")),
-      DASHBOARD,
-    );
-    expect(location.origin).toBe(DASHBOARD);
+    const location = localLocation(response);
     expect(location.pathname).toBe("/auth/login");
     // The login page returns the browser to this very verification URL after
     // authenticating — where the now-signed-in visitor gets the confirmation
@@ -122,10 +119,7 @@ describe("handleDeviceVerification", () => {
     expect(result).toBeInstanceOf(Response);
     const response = result as Response;
     expect(response.status).toBe(302);
-    const location = new URL(
-      String(response.headers.get("location")),
-      DASHBOARD,
-    );
+    const location = localLocation(response);
     expect(location.pathname).toBe("/auth/login");
     expect(location.searchParams.get("aal")).toBe("aal2");
     expect(location.searchParams.get("next")).toBe(
@@ -244,11 +238,9 @@ describe("handleDeviceConfirm", () => {
     );
     const expired = await confirm();
     expect(expired.status).toBe(303);
-    expect(
-      new URL(expired.headers.get("location")!).searchParams.get(
-        "device_error",
-      ),
-    ).toBe("invalid_code");
+    expect(localLocation(expired).searchParams.get("device_error")).toBe(
+      "invalid_code",
+    );
 
     vi.stubGlobal(
       "fetch",
@@ -260,11 +252,9 @@ describe("handleDeviceConfirm", () => {
     );
     const foreign = await confirm();
     expect(foreign.status).toBe(303);
-    expect(
-      new URL(foreign.headers.get("location")!).searchParams.get(
-        "device_error",
-      ),
-    ).toBe("unexpected_client");
+    expect(localLocation(foreign).searchParams.get("device_error")).toBe(
+      "unexpected_client",
+    );
   });
 
   it("still answers 502 for a genuinely down Hydra (not a recoverable/user-facing state)", async () => {

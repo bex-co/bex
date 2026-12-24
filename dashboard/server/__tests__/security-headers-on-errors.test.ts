@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
+import ownResponse from "../middleware/own-response";
 import securityHeadersOnEveryResponse from "../plugins/security-headers-on-every-response";
 import {
   buildRouteRules,
@@ -14,6 +15,13 @@ import {
 const rules = buildRouteRules(
   buildSecurityHeaders("https://auth.bex.co", "https://auth.bex.co"),
 )["/**"].headers;
+
+// Nitro's own lookup reads the rules compiled into the build.
+vi.mock("nitro/app", () => ({
+  getRouteRules: (_method: string, path: string) => ({
+    routeRules: path === "/" ? matched : undefined,
+  }),
+}));
 
 const SECURITY = [
   "x-content-type-options",
@@ -35,6 +43,10 @@ function respond(
   init: ResponseInit & { headers?: Record<string, string> },
   routeRules: RouteRules = matched,
 ): Response {
+  return finish(new Response(null, init), routeRules);
+}
+
+function finish(res: Response, routeRules: RouteRules = matched): Response {
   let hook:
     | ((res: Response, event: { req: Request; context: unknown }) => void)
     | undefined;
@@ -46,7 +58,6 @@ function respond(
     },
   } as never);
   if (!hook) throw new Error("the plugin registered no response hook");
-  const res = new Response(null, init);
   hook(res, {
     req: new Request("https://dashboard.bex.co/anything"),
     context: { routeRules: routeRules ?? undefined },
@@ -92,9 +103,53 @@ describe("the security headers on every response", () => {
     expect(respond({ status: 404 }).headers.get("cache-control")).toBeNull();
   });
 
-  it("does nothing when no rule matched", () => {
-    const res = respond({ status: 404 }, null);
-    for (const name of SECURITY) expect(res.headers.get(name)).toBeNull();
+  it("gives a request refused before any rule matched the rules of /", () => {
+    const res = respond({ status: 400 }, null);
+    for (const name of SECURITY) {
+      const [, value] =
+        Object.entries(rules).find(([key]) => key.toLowerCase() === name) ?? [];
+      expect(res.headers.get(name), name).toBe(value ?? null);
+    }
+    expect(res.headers.get("cache-control")).toBeNull();
+  });
+});
+
+describe("the own-response middleware", () => {
+  const REQUEST = { req: { url: "http://dashboard.bex.co/auth/device" } };
+  const run = (answer: unknown) => ownResponse(REQUEST, async () => answer);
+
+  it("lets the hook finish a Response.redirect(), whose headers are immutable", async () => {
+    const redirect = Response.redirect("https://oauth.bex.co/next?a=b", 302);
+    expect(() => finish(redirect)).toThrow(TypeError);
+
+    const res = finish((await run(redirect)) as Response);
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe("https://oauth.bex.co/next?a=b");
+    expect(res.headers.get("x-frame-options")).toBe("DENY");
+    expect(res.headers.get("content-security-policy")).toContain(
+      "frame-ancestors 'none'",
+    );
+  });
+
+  it.each([
+    ["http://dashboard.bex.co/auth/login?a=b#c", "/auth/login?a=b#c"],
+    ["http://dashboard.bex.co//other.example/x", "/other.example/x"],
+    ["/services", "/services"],
+    // Another scheme or port is another origin.
+    ["https://dashboard.bex.co/x", "https://dashboard.bex.co/x"],
+    ["http://dashboard.bex.co:4444/x", "http://dashboard.bex.co:4444/x"],
+  ])("sends a redirect to %s to %s", async (location, sent) => {
+    const res = (await run(
+      new Response(null, { status: 308, headers: { location } }),
+    )) as Response;
+    expect(res.status).toBe(308);
+    expect(res.headers.get("location")).toBe(sent);
+  });
+
+  it("passes on, uncopied, a writable response and an answer that is none", async () => {
+    const page = new Response("page");
+    expect(await run(page)).toBe(page);
+    expect(await run(undefined)).toBeUndefined();
   });
 });
 

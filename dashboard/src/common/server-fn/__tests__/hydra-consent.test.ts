@@ -7,6 +7,7 @@ import {
   handleConsent,
   handleConsentDecision,
 } from "@/common/server-fn/hydra-consent";
+import { localLocation } from "@/test/local-redirect";
 
 const ADMIN = "http://hydra-admin.test:4445";
 const DASHBOARD = "https://dashboard.bex.co";
@@ -539,9 +540,9 @@ describe("handleConsent (GET)", () => {
     const res = await handleConsent(
       req(`?consent_challenge=${CHALLENGE}`, null),
     );
-    const location = (res as Response).headers.get("Location")!;
-    expect(location).toContain("/auth/login");
-    expect(new URL(location).searchParams.get("next")).toBe(
+    const location = localLocation(res as Response);
+    expect(location.pathname).toBe("/auth/login");
+    expect(location.searchParams.get("next")).toBe(
       `/auth/consent?consent_challenge=${CHALLENGE}`,
     );
     expect(accepts(calls)).toHaveLength(0);
@@ -558,8 +559,7 @@ describe("handleConsent (GET)", () => {
       sessionBody: { error: { id: "session_aal2_required" } },
     });
     const res = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
-    const search = new URL((res as Response).headers.get("Location")!)
-      .searchParams;
+    const search = localLocation(res as Response).searchParams;
     expect(search.get("aal")).toBe("aal2");
     expect(search.get("next")).toBe(
       `/auth/consent?consent_challenge=${CHALLENGE}`,
@@ -737,14 +737,14 @@ describe("handleConsent (GET)", () => {
     mockUpstreams({});
     const res = await handleConsent(req(""));
     expect((res as Response).status).toBe(302);
-    expect((res as Response).headers.get("Location")).toBe(`${DASHBOARD}/`);
+    expect(localLocation(res as Response).pathname).toBe("/");
   });
 
   it("degrades to home on a stale/unknown challenge", async () => {
     mockUpstreams({ lookupOk: false });
     const res = await handleConsent(req("?consent_challenge=stale"));
     expect((res as Response).status).toBe(302);
-    expect((res as Response).headers.get("Location")).toBe(`${DASHBOARD}/`);
+    expect(localLocation(res as Response).pathname).toBe("/");
   });
 
   it("answers honestly when the admin URL is not configured", async () => {
@@ -813,7 +813,7 @@ describe("handleConsentDecision (POST)", () => {
     // Redirects back to GET with the error code (w10/m8 t002) instead of a
     // bare 400 body.
     expect(res.status).toBe(303);
-    const location = new URL(res.headers.get("location")!);
+    const location = localLocation(res);
     expect(location.searchParams.get("consent_error")).toBe("scope_required");
     expect(accepts(calls)).toHaveLength(0);
   });
@@ -966,7 +966,7 @@ describe("handleConsentDecision (POST)", () => {
     // Redirects back to GET with the error code (w10/m8 t002) instead of a
     // bare 403 body.
     expect(res.status).toBe(303);
-    const location = new URL(res.headers.get("location")!);
+    const location = localLocation(res);
     expect(location.searchParams.get("consent_error")).toBe("wrong_user");
     expect(accepts(calls)).toHaveLength(0);
   });
@@ -997,7 +997,7 @@ describe("handleConsentDecision (POST)", () => {
     // Redirects back to GET with the error code (w10/m8 t002) instead of a
     // bare 400 body.
     expect(res.status).toBe(303);
-    const location = new URL(res.headers.get("location")!);
+    const location = localLocation(res);
     expect(location.searchParams.get("consent_error")).toBe("pkce_required");
     expect(accepts(calls)).toHaveLength(0);
   });
@@ -1017,7 +1017,7 @@ describe("handleConsentDecision (POST)", () => {
     mockUpstreams({ lookupBody: consentRequest(), acceptOk: false });
     const res = await handleConsentDecision(decisionReq(approve));
     expect(res.status).toBe(303);
-    const location = new URL(res.headers.get("Location")!);
+    const location = localLocation(res);
     expect(location.pathname).toBe("/auth/consent");
     expect(location.searchParams.has("retry")).toBe(true);
     expect(location.searchParams.get("consent_challenge")).toBe(CHALLENGE);
@@ -1090,9 +1090,7 @@ describe("grant report (GrantOAuthAccessEvent, w4/m454)", () => {
     });
     const res = await handleConsentDecision(decisionReq(approve));
     expect(res.status).toBe(303);
-    expect(
-      new URL(res.headers.get("location")!).searchParams.get("retry"),
-    ).toBe("1");
+    expect(localLocation(res).searchParams.get("retry")).toBe("1");
     expect(grantReports(failed)).toHaveLength(0);
   });
 
@@ -1205,7 +1203,7 @@ describe("PKCE S256 enforcement (w1/m66 F8)", () => {
       // A POST failure redirects back to the GET endpoint with the error code
       // (w10/m8 t002) so it renders inside AuthPageShell there.
       expect(res.status).toBe(303);
-      const location = new URL(res.headers.get("location")!);
+      const location = localLocation(res);
       expect(location.pathname).toBe("/auth/consent");
       expect(location.searchParams.get("consent_error")).toBe("pkce_required");
       expect(location.searchParams.get("consent_challenge")).toBe(CHALLENGE);
@@ -1689,10 +1687,8 @@ describe("verified-email gate (ADR075 D8 revision, w2/m168)", () => {
         req(`?consent_challenge=${CHALLENGE}`),
       )) as Response;
       expect(res.status).toBe(302);
-      const wall = new URL(res.headers.get("Location")!);
-      expect(wall.origin + wall.pathname).toBe(
-        `${DASHBOARD}/auth/verification`,
-      );
+      const wall = localLocation(res);
+      expect(wall.pathname).toBe("/auth/verification");
       expect(wall.searchParams.get("next")).toBe(
         `/auth/consent?consent_challenge=${CHALLENGE}`,
       );
@@ -1851,9 +1847,7 @@ describe("verified-email gate (ADR075 D8 revision, w2/m168)", () => {
     });
     const res = await handleConsentDecision(decisionReq(approve));
     expect(res.status).toBe(303);
-    expect(
-      new URL(res.headers.get("Location")!).searchParams.has("retry"),
-    ).toBe(true);
+    expect(localLocation(res).searchParams.has("retry")).toBe(true);
     expect(accepts(calls)).toHaveLength(0);
   });
 
@@ -2066,7 +2060,7 @@ describe("a consent with no page needs the subject's full session", () => {
         ...opts,
       });
       const res = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
-      const login = new URL((res as Response).headers.get("Location")!);
+      const login = localLocation(res as Response);
       expect(login.pathname).toBe("/auth/login");
       expect(login.searchParams.get("aal")).toBe(aal);
       expect(login.searchParams.get("next")).toBe(
