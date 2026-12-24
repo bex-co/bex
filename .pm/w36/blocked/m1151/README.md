@@ -1,6 +1,6 @@
 # w36 · m1151 — Audit and improve bex's prompts and agent files with `/claude-api prompt-audit` and `harness-audit`
 
-**Worker:** worker36 **Goal:** Every prompt and agent harness bex owns, both the agent files and loop its own workers run on and the text and session machinery it puts around customers' cloud agents, is audited against the current Claude models with the `claude-api` skill's `prompt-audit` and `harness-audit` guides. Each finding is either applied or recorded with a reason, and every check still passes. **Status:** blocked (all but t006's live check and t009 done 2026-12-23; the gate is the production pin)
+**Worker:** worker36 **Goal:** Every prompt and agent harness bex owns, both the agent files and loop its own workers run on and the text and session machinery it puts around customers' cloud agents, is audited against the current Claude models with the `claude-api` skill's `prompt-audit` and `harness-audit` guides. Each finding is either applied or recorded with a reason, and every check still passes. **Status:** blocked (t006 has only its review comment left, which needs the user's GitHub account; then t009)
 
 ## Tasks (in order)
 
@@ -48,3 +48,10 @@
   - The current Claude generation (Opus 5.6, Sonnet 5.6, Fable 5.2) follows instructions more literally and changes request rules, for example a medium default effort and thinking that cannot be turned off. A stale line or setting therefore costs more on every worker run and every customer session.
 - **Render parity task included (as Devin parity):** t003 and t004 change the customer-facing cloud coding agent surface, whose reference product is Devin. t005 audits MCP tool descriptions, some of which mirror Render's MCP server. t006 checks both.
 - **Gap analysis:** no open or done board item audits skill bodies, the overlay or the driver harness against model generation. `/prune-agent-docs` targets a different question: whether text earns its context window, measured by ablation. This milestone keeps that skill's budget guard as a hard constraint.
+
+## Unblock record, 2026-12-24
+
+- **Affected:** w36/m1151/t006, w36/m1151/t009. **Source:** verified evidence. The production pin `9041f9a5e17a` carries `fa3b931302`, `15aa8b175a`, `52017cd930` and `890818a7cb`, and production answers with wording only that build has.
+- **Passed on production:** definition of done item 5 except its last clause. A session on overlay v2 opened its pull request, used a throwaway secret without showing it, and continued in a new sandbox after an archive ([t006](t006.md), step 4).
+- **Gate left, owner the user:** one review comment on that pull request from a GitHub account that is linked to a workspace member and can write to the repository. The only such account at hand is the user's own. The steps are in [t006](t006.md).
+- **Next:** when the session has answered the comment, mark t006 done and run t009.
