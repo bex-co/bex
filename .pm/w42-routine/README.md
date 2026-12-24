@@ -23,6 +23,6 @@
 - [x] [011](done/011.md) — Mobile QA tooling: the "Save Password?" sheet, two very slow taps, and taps in landscape
 - [x] [012](done/012.md) — Mobile: a failed deploy gives no reason, and the rollback dialog leaves out what the reader needs
 - [x] [013](done/013.md) — Mobile: names, labels and dialogs that do not fit the screen
-- [ ] [014](014.md) — Mobile: a link opened while Settings is open lands underneath it
+- [x] [014](done/014.md) — Mobile: a link opened while Settings is open lands underneath it
 - [ ] [015](015.md) — Mobile: metric numbers ignore the chosen language, and two small wordings
 - [ ] [016](016.md) — Mobile: the Pre-deploy log filter always says "Logs are unavailable"
