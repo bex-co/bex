@@ -27,6 +27,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 
 	"golang.org/x/sync/semaphore"
 )
@@ -56,6 +57,12 @@ func (f *fakeOrigin) Get(ctx context.Context, key string) (Object, error) {
 	// KeyTooLongError client error, not a clean not-found (w6/047).
 	if len(key) > maxObjectKeyBytes {
 		return Object{}, errors.New("api error KeyTooLongError: your key is too long")
+	}
+	// The store refuses a key that is not UTF-8 or holds a line feed with an
+	// error that is no miss either (w8-routine/483; the production error was
+	// not captured).
+	if !utf8.ValidString(key) || strings.Contains(key, "\n") {
+		return Object{}, errors.New("api error InvalidURI: Couldn't parse the specified URI.")
 	}
 	obj, ok := f.objs[key]
 	if !ok {

@@ -27,7 +27,8 @@ import (
 // Every answer the static server sends reports how Render's CDN would have
 // answered it, in CF-Cache-Status (w4/m703, captured on Render's static sites
 // 2026-11-27): a published file reads MISS when this request fetched it from
-// the origin and HIT when it came from the pod's cache; any other answer to a
+// the origin and HIT when it came from the pod's cache; the empty 200 for a
+// path that is not UTF-8 reads MISS (serveNotUTF8Path); any other answer to a
 // GET or HEAD, a missing file's 404 (its 404.html page too), a route
 // redirect, an error and the suspended site's 503, reads BYPASS; and an answer
 // to any other method, or one an external rewrite fetched elsewhere, DYNAMIC.

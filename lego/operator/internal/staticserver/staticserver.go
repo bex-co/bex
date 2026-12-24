@@ -50,6 +50,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/sync/semaphore"
 	"golang.org/x/sync/singleflight"
@@ -443,6 +445,12 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, site Site, ok bo
 		h.serveNotFound(w, r, site, requestPath)
 		return
 	}
+	// No object key names a path that is not UTF-8 once decoded, and Render
+	// answers one before any rule (w8-routine/483).
+	if !utf8.ValidString(requestPath) {
+		serveNotUTF8Path(w, r)
+		return
+	}
 
 	// w2/m93: evidence line when this host still dual-reads the legacy
 	// "<app>/<rev>/" prefix. Path/prefix stay line fields (never Loki labels).
@@ -461,12 +469,12 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, site Site, ok bo
 	// denials, timeouts, capacity and size failures keep their own classes
 	// below rather than degrading into a rule.
 	//
-	// The store cannot hold a key past maxObjectKeyBytes, so a path whose
-	// derived key (after index.html defaulting) is longer can never match an
-	// object — nor plausibly be an SPA route. fetchPage treats it as a miss
-	// without an origin round trip instead of misreporting the store's
-	// key-length client error as an origin failure (w6/047).
-	overlong := overlongKey(site, requestPath)
+	// The store cannot name a key past maxObjectKeyBytes (w6/047) or one
+	// holding a line feed (w8-routine/483), so a path whose derived key (after
+	// index.html defaulting) is one can never match an object, nor be an SPA
+	// route. fetchPage treats it as a miss without an origin round trip
+	// instead of misreporting the store's refusal as an origin failure.
+	unstorable := unstorableKey(site, requestPath)
 	obj, servedPath, err := h.fetchPage(r.Context(), site, requestPath)
 	if err == nil {
 		h.serveObject(w, r, site, obj, servedPath, requestPath)
@@ -490,9 +498,9 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, site Site, ok bo
 		return
 	}
 
-	if act == actNone && overlong {
-		// No rule claimed the over-long path; it can never be an object and is
-		// not plausibly an SPA route either.
+	if act == actNone && unstorable {
+		// No rule claimed the path; it can never be an object and is not
+		// plausibly an SPA route either.
 		h.serveNotFound(w, r, site, requestPath)
 		return
 	}
@@ -507,7 +515,7 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, site Site, ok bo
 	}
 	if act == actRewrite {
 		fallbackPath = normalizePath(target.Path)
-		if overlongKey(site, fallbackPath) {
+		if unstorableKey(site, fallbackPath) {
 			h.serveNotFound(w, r, site, requestPath)
 			return
 		}
@@ -563,6 +571,27 @@ func (h *Handler) serveOtherMethod(w http.ResponseWriter, r *http.Request, site 
 	}
 	noteOutcome(r, outcomeOtherMethod)
 	w.Header().Set("Content-Length", "0")
+	w.WriteHeader(http.StatusOK)
+}
+
+// serveNotUTF8Path answers a GET or HEAD for a path that is not UTF-8 once
+// decoded (`/%ff`, a Latin-1 `/caf%e9.txt`), which no object key can name, as
+// Render's static sites do before any rule (w8-routine/483, captured
+// 2026-12-22 on four Render static sites and 2026-12-23 on vue.onrender.com,
+// beeblog.onrender.com and wc3v.onrender.com): 200 with an empty body,
+// Content-Length: 0, a Last-Modified of the moment it answers, Accept-Ranges
+// and Vary, and no Content-Type, cache policy, nosniff, HSTS or header rule
+// (wc3v's "/*" rules are absent). Render's CDN reads MISS and then caches it;
+// nothing here is cached, so every answer reads MISS. The store is never
+// asked, and the request counts as not_found: the site has no such file.
+func serveNotUTF8Path(w http.ResponseWriter, r *http.Request) {
+	noteOutcome(r, outcomeNotFound)
+	hdr := w.Header()
+	hdr.Set(cachepolicy.StatusHeader, "MISS")
+	hdr.Set("Content-Length", "0")
+	hdr.Set("Last-Modified", time.Now().UTC().Format(http.TimeFormat))
+	hdr.Set("Accept-Ranges", "bytes")
+	hdr.Set("Vary", "accept-encoding")
 	w.WriteHeader(http.StatusOK)
 }
 
@@ -987,10 +1016,14 @@ func (h *Handler) fetch(ctx context.Context, site Site, reqPath string) (Object,
 	return obj, lookup, err
 }
 
-// overlongKey reports whether p's derived object key (after index.html
-// defaulting) exceeds the store's key cap and so can never match an object.
-func overlongKey(site Site, p string) bool {
-	return len(site.keyFor(lookupPath(p))) > maxObjectKeyBytes
+// unstorableKey reports whether p's derived object key (after index.html
+// defaulting) is one the store cannot name, and so can never match an object:
+// past the store's key cap (w6/047), not UTF-8, or holding a line feed, which
+// the store refuses as it does an over-long key (w8-routine/483). A publish
+// uploads no such file (w8-routine/484).
+func unstorableKey(site Site, p string) bool {
+	key := site.keyFor(lookupPath(p))
+	return len(key) > maxObjectKeyBytes || !utf8.ValidString(key) || holdsLineFeed(key)
 }
 
 // lookupPath applies index.html defaulting: "/" and directory-style paths
@@ -1008,14 +1041,26 @@ func lookupPath(reqPath string) string {
 // and `/about/` serve a published about.html, and `/blog` serves
 // blog/index.html. Only a miss is ErrNotFound; any other origin error is
 // returned, so the caller answers its class rather than a wrong page.
+//
+// The object at the path is looked up without its trailing white space, as
+// Render does: `/llms.txt%0a`, `/llms.txt%20` and `/llms.txt%c2%a0` serve
+// llms.txt and `/%0a` the site's `/`, while the page an extensionless path
+// names is not (`/api%0a` and `/api%20` miss where `/api` serves
+// api/index.html; captured 2026-12-23 on wc3v.onrender.com, w8-routine/483).
 func (h *Handler) fetchPage(ctx context.Context, site Site, reqPath string) (Object, string, error) {
-	if !overlongKey(site, reqPath) {
-		obj, servedPath, err := h.fetch(ctx, site, reqPath)
+	if direct := directPath(reqPath); !unstorableKey(site, direct) {
+		obj, servedPath, err := h.fetch(ctx, site, direct)
 		if !errors.Is(err, ErrNotFound) {
 			return obj, servedPath, err
 		}
 	}
 	return h.resolvePage(ctx, site, reqPath)
+}
+
+// directPath is the path whose object fetchPage looks up first: reqPath
+// without its trailing white space.
+func directPath(reqPath string) string {
+	return strings.TrimRightFunc(reqPath, unicode.IsSpace)
 }
 
 // resolvePage is fetchPage's miss step. Only .html is tried, so a path with an
@@ -1033,7 +1078,7 @@ func (h *Handler) resolvePage(ctx context.Context, site Site, reqPath string) (O
 		candidates = append(candidates, lookupPath(page+"/"))
 	}
 	for _, candidate := range candidates {
-		if overlongKey(site, candidate) {
+		if unstorableKey(site, candidate) {
 			continue
 		}
 		obj, err := h.get(ctx, site, candidate)
@@ -1286,8 +1331,12 @@ const (
 // returning the action and the expanded destination. matchRouteSource is the
 // source grammar; expandDestCaptures puts what it captured into the
 // destination. skipLocalRewrites passes over every same-site rewrite, so a
-// later rule may still match (renderUnrewrittenExtensions).
+// later rule may still match (renderUnrewrittenExtensions). No rule matches a
+// path holding a line feed (holdsLineFeed).
 func matchRoutes(routes []StaticRoute, reqPath string, skipLocalRewrites bool) (routeAction, *url.URL, error) {
+	if holdsLineFeed(reqPath) {
+		return actNone, nil, nil
+	}
 	for _, rt := range routes {
 		stars, names, ok := matchRouteSource(rt.Source, reqPath)
 		if !ok {
@@ -1599,8 +1648,12 @@ func expandDestCaptures(dest string, stars []string, captures map[string]string,
 // source's "*" (matchRouteSource). A globstar requires at least one directory:
 // Render distinguishes /*.css from /**/*.css, and /**/* also matches a
 // trailing directory slash. Unsupported metacharacters retain their literal
-// meaning; matching is bounded by path size.
+// meaning; matching is bounded by path size. No pattern matches a path holding
+// a line feed (holdsLineFeed).
 func matchHeaderPattern(pattern, reqPath string) bool {
+	if holdsLineFeed(reqPath) {
+		return false
+	}
 	if suffix, ok := strings.CutPrefix(pattern, "/**/*"); ok && !strings.ContainsAny(suffix, "/*") {
 		slash := strings.LastIndexByte(reqPath, '/')
 		return slash > 0 && strings.HasSuffix(reqPath[slash+1:], suffix)
@@ -1706,6 +1759,18 @@ func normalizePath(p string) string {
 		c += "/"
 	}
 	return c
+}
+
+// holdsLineFeed reports whether a request path holds a line feed, which no
+// redirect, rewrite or header rule of Render's matches, "/*" included: Render
+// answers `/nope%0a` with the site's 404.html and `/llms.txt%0a` with llms.txt,
+// each without the `/*` header rules the same site's `/nope` and `/llms.txt`
+// carry, and a site whose misses rewrite to its index.html answers
+// `/about%0a` 404 (captured 2026-12-22/23 on wc3v.onrender.com and three other
+// Render static sites, w8-routine/483). A carriage return, a tab or a space
+// matches as any other byte does.
+func holdsLineFeed(p string) bool {
+	return strings.IndexByte(p, '\n') >= 0
 }
 
 // hasGitSegment reports whether a site-relative path names git metadata: a

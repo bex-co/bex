@@ -443,6 +443,7 @@ func TestWhatIsNotForwarded(t *testing.T) {
 		{"suspended", http.MethodGet, testHost, "/x", func() Site { s := peerSite; s.Unavailable = true; return s }(), http.StatusServiceUnavailable},
 		{"POST", http.MethodPost, testHost, "/x", peerSite, http.StatusOK},
 		{"git metadata", http.MethodGet, testHost, "/.git/config", peerSite, http.StatusNotFound},
+		{"not UTF-8", http.MethodGet, testHost, "/%ff", peerSite, http.StatusOK},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, p := newRoutedHandler(tc.site, newFakeOrigin(nil), trap.Listener.Addr().String())

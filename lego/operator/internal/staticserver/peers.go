@@ -30,6 +30,7 @@ import (
 	"slices"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/bex-co/bex/lego/operator/internal/cachepolicy"
 )
@@ -269,20 +270,20 @@ type peerRequest struct {
 type peerRequestKey struct{}
 
 // forward hands r, a request for site's path, to the replica that owns the
-// path, unless this one does or r is not for the site's own content (a GET
-// or HEAD of a live site, no git metadata). It reports whether it answered
-// r: with the owner's answer or, when the owner could not be reached, its
-// own.
+// object it names (directPath), unless this one does or r is not for the
+// site's own content (a GET or HEAD of a live site, no git metadata, a UTF-8
+// path). It reports whether it answered r: with the owner's answer or, when
+// the owner could not be reached, its own.
 func (h *Handler) forward(w http.ResponseWriter, r *http.Request, site Site) bool {
 	p := h.peers
 	if p == nil || site.Unavailable || r.Method != http.MethodGet && r.Method != http.MethodHead {
 		return false
 	}
 	requestPath := normalizePath(r.URL.Path)
-	if hasGitSegment(requestPath) {
+	if hasGitSegment(requestPath) || !utf8.ValidString(requestPath) {
 		return false
 	}
-	owner := p.owner(site.cacheKey(requestPath))
+	owner := p.owner(site.cacheKey(directPath(requestPath)))
 	if owner == p.self {
 		return false
 	}
