@@ -33,11 +33,14 @@ import (
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/objectstorage"
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // The authorize-first sweep (w22/m1212, reads since w22/125) calls every
@@ -153,13 +156,16 @@ func restAnswer(code int, body string) answerKind {
 
 // sweptAuthzCall is one call the sweep made: the operation, what was sent
 // and the names of the arguments or query parameters it set, whether a
-// denied audit row was written, and what it answered.
+// denied audit row was written, the relations it asked OpenFGA for, and what
+// it answered. again makes the same call as the fixture is now.
 type sweptAuthzCall struct {
 	op, sent string
 	args     []string
 	denied   bool
+	asked    []string
 	answer   answerKind
 	text     string
+	again    func() sweptAuthzCall
 }
 
 // refusedFirst reports whether the call was refused before its arguments
@@ -181,7 +187,7 @@ func (c sweptAuthzCall) namesWhatARefusalNamed(refused []sweptAuthzCall) bool {
 	})
 }
 
-// authzFirstFixture is the API over a workspace with one service, the object
+// authzFirstFixture is the API over a workspace with sweptApps, the object
 // store, projects and sandboxes, as a caller authz decides for.
 type authzFirstFixture struct {
 	caller   core.Identity
@@ -193,17 +199,46 @@ type authzFirstFixture struct {
 	contract *renderOpenAPIContract
 	schema   graphql.Schema
 	mcp      *mcp.ClientSession
+	tools    []sweptTool
 
 	mu      sync.Mutex
 	toolErr error // the error the last tool call's handler returned
+}
+
+// sweptBuildSource is the build source sweptApps holds.
+const sweptBuildSource = "bds-d0000000000000000000"
+
+// sweptApps are what the sweep's placeholders name, so that a verb which looks
+// its target up first gets to the gate behind that: a service by x (GraphQL
+// and MCP) and by ws (REST), and a build source.
+func sweptApps(ws string) client.Client {
+	source := sampleApp(sweptBuildSource)
+	source.Spec = appv1alpha1.AppSpec{Type: appv1alpha1.TypeBuildSource, Repo: "https://github.com/acme/app"}
+	return interceptor.NewClient(fakeClient(sampleApp("web"), sampleApp("x"), sampleApp(ws), source).(client.WithWatch), interceptor.Funcs{
+		// A write answers and changes nothing, so no call decides what a later
+		// one finds.
+		Create: func(context.Context, client.WithWatch, client.Object, ...client.CreateOption) error { return nil },
+		Update: func(context.Context, client.WithWatch, client.Object, ...client.UpdateOption) error { return nil },
+		Patch: func(context.Context, client.WithWatch, client.Object, client.Patch, ...client.PatchOption) error {
+			return nil
+		},
+		Delete: func(context.Context, client.WithWatch, client.Object, ...client.DeleteOption) error { return nil },
+	})
+}
+
+// noRegistry is the way to an image registry for a fixture that has none.
+type noRegistry struct{}
+
+func (noRegistry) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errors.New("this fixture reaches no registry")
 }
 
 func newAuthzFirstFixture(t *testing.T, caller core.Identity) *authzFirstFixture {
 	t.Helper()
 	svc, ws := newObjectService(t)
 	f := &authzFirstFixture{caller: caller, ws: ws, sink: &lockedAuditSink{}, authz: &switchChecker{Checker: &fakeChecker{allow: false}}}
-	base := &core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default", Authz: f.authz, Audit: f.sink,
-		PlatformClients: coretest.PlatformClients{}}
+	base := &core.Base{Client: sweptApps(ws), Namespace: "default", Authz: f.authz, Audit: f.sink,
+		PlatformClients: coretest.PlatformClients{bexClientID: true}}
 	projects := newConformProjectEnvStore()
 	sandboxes := newConformSandboxStore(ws)
 	blueprints, _ := newConformBlueprintStore(ws)
@@ -219,6 +254,7 @@ func newAuthzFirstFixture(t *testing.T, caller core.Identity) *authzFirstFixture
 		SandboxSnapshots: &sandbox.Snapshots{Store: sandboxes}, SandboxExecutions: sandboxes, SandboxRecords: sandboxes,
 		SandboxTemplates:       map[string]sandbox.Template{"base": {Image: "alpine:3", CPU: "500m", Memory: "512Mi"}},
 		SandboxDefaultTemplate: "base", SandboxDefaultPlan: sandbox.PlanStarter,
+		ImageRegistryTransport: noRegistry{},
 	})
 	f.srv.HydraAdminURL = fakeHydraURL(t)
 	f.rest = f.srv.restHandler()
@@ -246,17 +282,25 @@ func newAuthzFirstFixture(t *testing.T, caller core.Identity) *authzFirstFixture
 			return res, err
 		}
 	})
-	f.mcp = mcpSessionIdentity(t, f.srv, caller)
+	f.as(t, caller)
 	return f
 }
 
-func (f *authzFirstFixture) denied() bool {
+// as makes caller the one the fixture's calls come from.
+func (f *authzFirstFixture) as(t *testing.T, caller core.Identity) {
+	t.Helper()
+	f.caller = caller
+	f.mcp = mcpSessionIdentity(t, f.srv, caller)
+}
+
+// settle completes call with what it left behind: a denied audit row, and the
+// relations it asked for.
+func (f *authzFirstFixture) settle(call sweptAuthzCall) sweptAuthzCall {
 	for _, ev := range f.sink.take() {
-		if ev.Outcome == core.AuditDenied {
-			return true
-		}
+		call.denied = call.denied || ev.Outcome == core.AuditDenied
 	}
-	return false
+	call.asked = f.authz.takeAsked()
+	return call
 }
 
 // callREST sends one request as the sweep's caller.
@@ -272,14 +316,15 @@ func (f *authzFirstFixture) callREST(op, method, target, body string) sweptAuthz
 		req.Header.Set("Content-Type", "application/json")
 		f.rest.ServeHTTP(rec, req)
 	}()
-	return sweptAuthzCall{op: op, sent: method + " " + target + " " + body, denied: f.denied(),
-		answer: restAnswer(rec.Code, rec.Body.String()), text: fmt.Sprintf("%d %s", rec.Code, strings.TrimSpace(rec.Body.String()))}
+	return f.settle(sweptAuthzCall{op: op, sent: method + " " + target + " " + body,
+		answer: restAnswer(rec.Code, rec.Body.String()), text: fmt.Sprintf("%d %s", rec.Code, strings.TrimSpace(rec.Body.String())),
+		again: func() sweptAuthzCall { return f.callREST(op, method, target, body) }})
 }
 
 // callGraphQL runs one document as the sweep's caller. An error no resolver
 // returned is graphql-go's own argument check.
 func (f *authzFirstFixture) callGraphQL(op, document string) sweptAuthzCall {
-	call := sweptAuthzCall{op: op, sent: document}
+	call := sweptAuthzCall{op: op, sent: document, again: func() sweptAuthzCall { return f.callGraphQL(op, document) }}
 	func() {
 		defer func() { _ = recover() }()
 		res := graphql.Do(graphql.Params{Schema: f.schema, RequestString: document, Context: core.WithIdentity(context.Background(), f.caller)})
@@ -288,15 +333,14 @@ func (f *authzFirstFixture) callGraphQL(op, document string) sweptAuthzCall {
 			call.answer = errorAnswer(resolverError(res.Errors[0].OriginalError()))
 		}
 	}()
-	call.denied = f.denied()
-	return call
+	return f.settle(call)
 }
 
 // callMCP calls one tool as the sweep's caller. The input schema's refusal
 // and an argument the SDK cannot decode wrap no core sentinel.
 func (f *authzFirstFixture) callMCP(op, tool string, args map[string]any) sweptAuthzCall {
 	sent, _ := json.Marshal(args)
-	call := sweptAuthzCall{op: op, sent: tool + " " + string(sent)}
+	call := sweptAuthzCall{op: op, sent: tool + " " + string(sent), again: func() sweptAuthzCall { return f.callMCP(op, tool, args) }}
 	f.mu.Lock()
 	f.toolErr = nil
 	f.mu.Unlock()
@@ -315,8 +359,7 @@ func (f *authzFirstFixture) callMCP(op, tool string, args map[string]any) sweptA
 		call.answer = errorAnswer(f.toolErr)
 		f.mu.Unlock()
 	}()
-	call.denied = f.denied()
-	return call
+	return f.settle(call)
 }
 
 // sweep makes every call to the operations of classifiedOps want names: each
@@ -336,7 +379,7 @@ func (f *authzFirstFixture) sweep(want func(op string) bool) []sweptAuthzCall {
 			continue
 		}
 		method, path := splitPattern(pattern)
-		target := fillWildcards(path, f.ws)
+		target := fillWildcards(strings.Replace(path, "{buildSourceId}", sweptBuildSource, 1), f.ws)
 		if strings.Contains(path, "{region}") {
 			target = strings.Replace(path, "{region}", string(objectstorage.Oregon), 1)
 			target = fillWildcards(strings.Replace(target, "{ownerId}", f.ws, 1), "k")
@@ -369,24 +412,42 @@ func (f *authzFirstFixture) sweep(want func(op string) bool) []sweptAuthzCall {
 			}
 		}
 	}
-	listed, err := f.mcp.ListTools(context.Background(), nil)
-	if err == nil {
-		for _, tool := range listed.Tools {
-			op := "MCP " + tool.Name
-			if !swept(op) {
-				continue
-			}
-			encoded, _ := json.Marshal(tool.InputSchema)
-			var schema map[string]any
-			_ = json.Unmarshal(encoded, &schema)
-			for _, args := range schemaArgVariants(schema) {
-				call := f.callMCP(op, tool.Name, args)
-				call.args = slices.Sorted(maps.Keys(args))
-				out = append(out, call)
-			}
+	for _, tool := range f.toolVariants() {
+		if !swept(tool.op) {
+			continue
+		}
+		for _, args := range tool.args {
+			call := f.callMCP(tool.op, tool.name, args)
+			call.args = slices.Sorted(maps.Keys(args))
+			out = append(out, call)
 		}
 	}
 	return out
+}
+
+// sweptTool is an MCP tool and each set of arguments the sweep calls it with.
+type sweptTool struct {
+	op, name string
+	args     []map[string]any
+}
+
+// toolVariants is every tool the server lists, which are the same for every
+// caller, read once a fixture.
+func (f *authzFirstFixture) toolVariants() []sweptTool {
+	if f.tools != nil {
+		return f.tools
+	}
+	listed, err := f.mcp.ListTools(context.Background(), nil)
+	if err != nil {
+		return nil
+	}
+	for _, tool := range listed.Tools {
+		encoded, _ := json.Marshal(tool.InputSchema)
+		var schema map[string]any
+		_ = json.Unmarshal(encoded, &schema)
+		f.tools = append(f.tools, sweptTool{"MCP " + tool.Name, tool.Name, schemaArgVariants(schema)})
+	}
+	return f.tools
 }
 
 // queryParam is a query parameter a GET is called with: a value it accepts

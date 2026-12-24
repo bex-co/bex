@@ -28,7 +28,9 @@ import (
 // all of them, or one of the two markers. It is maintained by hand, one
 // deliberate entry per operation, and TestKeyPermissionsCoverLiveOperations
 // fails on a live operation with no entry or an entry with no operation, the
-// way TestScopeMatrixCoversLiveOperations does for classifiedOps.
+// way TestScopeMatrixCoversLiveOperations does for classifiedOps. An entry
+// changed to actions that more issued keys hold fails TestTokenReach: that is
+// the user's decision.
 //
 // How an entry is chosen:
 //

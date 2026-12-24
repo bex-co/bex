@@ -401,10 +401,12 @@ func TestNoRefusedCallRecordsASuccessRow(t *testing.T) {
 	t.Logf("%d calls held; the control leaked %d verbs, %d of them beyond the inventory: %v", len(held), len(leaked), len(unlisted), unlisted)
 }
 
-// switchChecker is an OpenFGA whose answers a test changes between calls.
+// switchChecker is an OpenFGA whose answers a test changes between calls, and
+// which keeps the relations it was asked for.
 type switchChecker struct {
 	mu sync.Mutex
 	core.Checker
+	asked []string
 }
 
 func (s *switchChecker) set(c core.Checker) {
@@ -416,8 +418,18 @@ func (s *switchChecker) set(c core.Checker) {
 func (s *switchChecker) Check(ctx context.Context, subject, relation, object string) (bool, error) {
 	s.mu.Lock()
 	c := s.Checker
+	s.asked = append(s.asked, relation)
 	s.mu.Unlock()
 	return c.Check(ctx, subject, relation, object)
+}
+
+// takeAsked is the relations asked for since it was last called.
+func (s *switchChecker) takeAsked() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	asked := distinct(s.asked)
+	s.asked = nil
+	return asked
 }
 
 // heldRowsFixture is the full API (Handler) over workspace tea-a, holding a
