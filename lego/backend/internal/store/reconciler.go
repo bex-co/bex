@@ -2366,12 +2366,17 @@ func observedImagePullFailure(open Deploy, app *appv1alpha1.App) (ServiceEventFa
 // outcome it is, as the deploy's failure reason is. "" when the condition
 // named none; the events surfaces answer their generic sentence for it.
 func imagePullFailedCause(msg string) string {
-	return strings.TrimSpace(appv1alpha1.TerminalStallText(msg))
+	// The fact's message is a text column: bound the copied condition (or
+	// cron run) message as deployCloseFailureReason does, or a NUL or
+	// invalid byte in it fails the fact's insert every pass (SQLSTATE 22021).
+	trimmed := strings.TrimSpace(appv1alpha1.TerminalStallText(msg))
+	return core.BoundText(trimmed, len(trimmed))
 }
 
 func artifactFetchFailedMessage(msg string) string {
 	if trimmed := strings.TrimSpace(msg); trimmed != "" {
-		return trimmed
+		// Storable in the fact's message text column, as imagePullFailedCause.
+		return core.BoundText(trimmed, len(trimmed))
 	}
 	return DefaultArtifactFetchFailedMessage
 }
@@ -2618,13 +2623,16 @@ func imageUnavailableFact(appID string, app *appv1alpha1.App) (ServiceEventFact,
 		return ServiceEventFact{}, false
 	}
 	at := c.LastTransitionTime.UTC()
+	// The composed message carries the condition's cause into a text column:
+	// bound it as imagePullFailedCause bounds its copy.
+	message := appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImageUnavailableServing, appv1alpha1.DeployReasonParam{Name: "cause", Value: cause})
 	return ServiceEventFact{
 		SourceKey:  ImageAvailabilitySourceKey(appID, at),
 		AppID:      appID,
 		Type:       EventFactImagePullFailed,
 		At:         at,
 		Image:      check.Image,
-		Message:    appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImageUnavailableServing, appv1alpha1.DeployReasonParam{Name: "cause", Value: cause}),
+		Message:    core.BoundText(message, len(message)),
 		ReasonCode: EventReasonImagePullBackoff,
 	}, true
 }
