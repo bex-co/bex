@@ -455,6 +455,44 @@ func TestMCPGetAndDeleteRefusalsAreMCPGos(t *testing.T) {
 	}
 }
 
+// An MCP answer can carry environment values, keys and query results, so it
+// keeps the API's Cache-Control: no-store on both endpoints, as one JSON body
+// and as an event stream (w4/522, w37/m1144). The JSON body carries no
+// no-transform, which would keep the edge from decoding gzip for a client that
+// never offered it (w4/779); the stream keeps it, so no proxy holds it back.
+func TestMCPAnswersAreNoStore(t *testing.T) {
+	srv := NewServer(&core.Base{Client: fakeClient(), Namespace: "default"}, Deps{})
+	srv.HydraAdminURL = fakeHydraURL(t)
+	h := buildHandler(t, srv)
+	for _, path := range mcpEndpointPaths {
+		for _, tc := range []struct{ name, meta, contentType, cacheControl string }{
+			{"json", ``, "application/json", "no-store"},
+			{"event stream", `,"_meta":{"progressToken":"p1"}`, "text/event-stream", "no-store, no-transform"},
+		} {
+			for _, method := range []string{"tools/list", "tools/call"} {
+				params := `{"name":"list_workspaces","arguments":{}` + tc.meta + `}`
+				if method == "tools/list" {
+					params = `{` + strings.TrimPrefix(tc.meta, ",") + `}`
+				}
+				req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"`+method+`","params":`+params+`}`))
+				req.Header.Set("Authorization", "Bearer "+testToken)
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Accept", "application/json, text/event-stream")
+				req.Header.Set("Mcp-Protocol-Version", "2025-06-18")
+				req.Header.Set(mcpSessionHeader, newMCPSessionID())
+				rec := httptest.NewRecorder()
+				h.ServeHTTP(rec, req)
+				if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != tc.contentType || !strings.Contains(rec.Body.String(), `"id":1`) {
+					t.Fatalf("%s %s as %s = %d %q %s", path, method, tc.name, rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
+				}
+				if got := rec.Header().Values("Cache-Control"); len(got) != 1 || got[0] != tc.cacheControl {
+					t.Errorf("%s %s as %s: Cache-Control = %q, want %q", path, method, tc.name, got, tc.cacheControl)
+				}
+			}
+		}
+	}
+}
+
 // The standalone GET opens Render's listening stream through every layer in
 // front of it: 200 text/event-stream, flushed at once, and held past the
 // request budget and the server's write timeout with nothing sent, until the
@@ -498,8 +536,8 @@ func TestMCPGetHoldsTheListeningStream(t *testing.T) {
 					t.Fatalf("GET %s: %v", path, err)
 				}
 				if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "text/event-stream" ||
-					resp.Header.Get("Cache-Control") != "no-cache" || resp.Header.Get("Content-Encoding") != "" {
-					t.Fatalf("GET %s = %d %v, want 200 text/event-stream, no-cache, not compressed", path, resp.StatusCode, resp.Header)
+					resp.Header.Get("Cache-Control") != "no-store" || resp.Header.Get("Content-Encoding") != "" {
+					t.Fatalf("GET %s = %d %v, want 200 text/event-stream, no-store, not compressed", path, resp.StatusCode, resp.Header)
 				}
 				ended := make(chan error, 1)
 				go func() {

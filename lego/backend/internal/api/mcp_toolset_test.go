@@ -205,7 +205,7 @@ func TestCloudAgentsMountIsAuthGatedAndDiscoverable(t *testing.T) {
 		t.Fatalf("unauthenticated /mcp/cloud-agents = %d, want 401", w.Code)
 	}
 	w := do(t, h, http.MethodGet, "/.well-known/oauth-protected-resource/mcp/cloud-agents", "", "")
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"resource":"https://api.example/mcp"`) {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"resource":"https://api.example/mcp/cloud-agents"`) {
 		t.Fatalf("metadata = %d %s", w.Code, w.Body.String())
 	}
 }

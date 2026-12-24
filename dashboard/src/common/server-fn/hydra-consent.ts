@@ -374,8 +374,9 @@ function requestedResources(consent: OAuth2ConsentRequest): string[] | null {
  * (BEX_OAUTH_RESOURCE). Hydra re-checks a granted audience against that list
  * at refresh, so it is also the only one that refreshes. Render requires
  * `resource`; these clients exist only for bex's MCP server, so a request
- * without one is granted it too, and so is the `/cloud-agents` path the
- * protected-resource metadata maps to the same resource. Any other
+ * without one is granted it too, and so is its `/cloud-agents` path, the
+ * resource `/mcp/cloud-agents`' protected-resource metadata names
+ * (w37/m1144): one audience serves both MCP endpoints. Any other
  * `resource`, or more than one, is `invalid_target`. A client whose list is
  * not exactly one resource was not seeded by bex and is refused the same way.
  */

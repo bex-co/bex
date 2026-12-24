@@ -19,8 +19,12 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/oauthex"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
@@ -103,6 +107,11 @@ func TestWWWAuthenticateResourceMetadata(t *testing.T) {
 	})
 }
 
+// bex-api serves the root document and one per MCP endpoint at its
+// path-inserted URL (RFC 9728 §3.1), each naming the endpoint as its resource:
+// §3.3 has a client refuse a document whose resource is not the URL it was
+// inserted into. Render's server serves /.well-known/oauth-protected-resource/mcp
+// as its root, naming https://mcp.render.com/mcp (w37/m1144).
 func TestProtectedResourceMetadataEndpoint(t *testing.T) {
 	newHandler := func(issuer, resource string) http.Handler {
 		t.Helper()
@@ -116,44 +125,134 @@ func TestProtectedResourceMetadataEndpoint(t *testing.T) {
 		}
 		return h
 	}
+	documents := []struct{ path, resource string }{
+		{"/.well-known/oauth-protected-resource", "https://api.bex.co/mcp"},
+		{"/.well-known/oauth-protected-resource/mcp", "https://api.bex.co/mcp"},
+		{"/.well-known/oauth-protected-resource/mcp/cloud-agents", "https://api.bex.co/mcp/cloud-agents"},
+	}
 
 	t.Run("serves-metadata-when-configured", func(t *testing.T) {
 		h := newHandler("https://oauth.bex.co", "https://api.bex.co/mcp")
-		w := do(t, h, http.MethodGet, "/.well-known/oauth-protected-resource", "", "")
-		if w.Code != 200 {
-			t.Fatalf("status = %d, want 200 (open, no auth)", w.Code)
-		}
-		var body struct {
-			Resource             string   `json:"resource"`
-			AuthorizationServers []string `json:"authorization_servers"`
-			ScopesSupported      []string `json:"scopes_supported"`
-		}
-		if err := json.NewDecoder(w.Body).Decode(&body); err != nil {
-			t.Fatalf("decode: %v", err)
-		}
-		if body.Resource != "https://api.bex.co/mcp" {
-			t.Fatalf("resource = %q", body.Resource)
-		}
-		if len(body.AuthorizationServers) != 1 || body.AuthorizationServers[0] != "https://oauth.bex.co" {
-			t.Fatalf("authorization_servers = %v", body.AuthorizationServers)
-		}
-		// Round-14 #1 / w8/m27 / w2/m78: discovery advertises the closed
-		// least-privilege vocabulary so MCP clients request exactly those
-		// scopes. bex.api is a platform-client compatibility alias and is
-		// not advertised; there is no bex.api.read rename. OAUTH_API_SCOPE
-		// is not a derivation base for this list.
-		if got := body.ScopesSupported; len(got) != 4 || got[0] != core.ScopeRead || got[1] != core.ScopeWrite || got[2] != core.ScopeSensitive || got[3] != core.ScopeCloudAgents {
-			t.Fatalf("scopes_supported = %v, want %v", body.ScopesSupported, core.AdvertisedScopes())
+		for _, doc := range documents {
+			w := do(t, h, http.MethodGet, doc.path, "", "")
+			if w.Code != 200 {
+				t.Fatalf("%s: status = %d, want 200 (open, no auth)", doc.path, w.Code)
+			}
+			var body struct {
+				Resource             string   `json:"resource"`
+				AuthorizationServers []string `json:"authorization_servers"`
+				BearerMethods        []string `json:"bearer_methods_supported"`
+				ScopesSupported      []string `json:"scopes_supported"`
+			}
+			if err := json.NewDecoder(w.Body).Decode(&body); err != nil {
+				t.Fatalf("%s: decode: %v", doc.path, err)
+			}
+			if body.Resource != doc.resource {
+				t.Fatalf("%s: resource = %q, want %q", doc.path, body.Resource, doc.resource)
+			}
+			if len(body.AuthorizationServers) != 1 || body.AuthorizationServers[0] != "https://oauth.bex.co" {
+				t.Fatalf("%s: authorization_servers = %v", doc.path, body.AuthorizationServers)
+			}
+			if len(body.BearerMethods) != 1 || body.BearerMethods[0] != "header" {
+				t.Fatalf("%s: bearer_methods_supported = %v, want [header] as Render's", doc.path, body.BearerMethods)
+			}
+			// Round-14 #1 / w8/m27 / w2/m78: discovery advertises the closed
+			// least-privilege vocabulary so MCP clients request exactly those
+			// scopes. bex.api is a platform-client compatibility alias and is
+			// not advertised; there is no bex.api.read rename. OAUTH_API_SCOPE
+			// is not a derivation base for this list.
+			if got := body.ScopesSupported; len(got) != 4 || got[0] != core.ScopeRead || got[1] != core.ScopeWrite || got[2] != core.ScopeSensitive || got[3] != core.ScopeCloudAgents {
+				t.Fatalf("%s: scopes_supported = %v, want %v", doc.path, body.ScopesSupported, core.AdvertisedScopes())
+			}
 		}
 	})
 
 	t.Run("absent-when-unconfigured", func(t *testing.T) {
 		h := newHandler("", "")
-		w := do(t, h, http.MethodGet, "/.well-known/oauth-protected-resource", "", "")
-		if w.Code != 404 {
-			t.Fatalf("status = %d, want 404 (byte-identical prior behavior)", w.Code)
+		for _, doc := range documents {
+			if w := do(t, h, http.MethodGet, doc.path, "", ""); w.Code != 404 {
+				t.Fatalf("%s: status = %d, want 404 (byte-identical prior behavior)", doc.path, w.Code)
+			}
 		}
 	})
+}
+
+// An MCP endpoint's 401 reads as Render's server words its own,
+// `Bearer realm="https://mcp.render.com/mcp", resource_metadata="https://mcp.render.com/.well-known/oauth-protected-resource/mcp"`:
+// the endpoint as the realm and its own path-inserted metadata URL, for a
+// request with no credential and one with a token Hydra does not know alike.
+// The rest of the API keeps the root document's (w37/m1144).
+func TestMCPChallengesNameTheirOwnMetadata(t *testing.T) {
+	srv := NewServer(&core.Base{Client: fakeClient(), Namespace: "default"}, Deps{})
+	srv.HydraAdminURL = fakeHydraURL(t)
+	srv.OAuthIssuer, srv.OAuthResource = "https://oauth.bex.co", "https://api.bex.co/mcp"
+	h := buildHandler(t, srv)
+	const (
+		mcp         = `Bearer realm="https://api.bex.co/mcp", resource_metadata="https://api.bex.co/.well-known/oauth-protected-resource/mcp"`
+		cloudAgents = `Bearer realm="https://api.bex.co/mcp/cloud-agents", resource_metadata="https://api.bex.co/.well-known/oauth-protected-resource/mcp/cloud-agents"`
+		api         = `Bearer resource_metadata="https://api.bex.co/.well-known/oauth-protected-resource"`
+	)
+	for _, tc := range []struct{ method, path, token, want string }{
+		{http.MethodPost, "/mcp", "", mcp},
+		{http.MethodPost, "/mcp", "unknown-token", mcp},
+		{http.MethodGet, "/mcp", "", mcp},
+		{http.MethodPost, "/mcp/cloud-agents", "", cloudAgents},
+		{http.MethodPost, "/mcp/cloud-agents", "unknown-token", cloudAgents},
+		{http.MethodGet, "/v1/services", "", api},
+		{http.MethodGet, "/v1/services", "unknown-token", api},
+	} {
+		w := do(t, h, tc.method, tc.path, tc.token, "")
+		if w.Code != http.StatusUnauthorized {
+			t.Fatalf("%s %s: status = %d, want 401", tc.method, tc.path, w.Code)
+		}
+		if got := w.Header().Get("WWW-Authenticate"); got != tc.want {
+			t.Errorf("%s %s (token %q): WWW-Authenticate = %q, want %q", tc.method, tc.path, tc.token, got, tc.want)
+		}
+	}
+}
+
+// A client that checks what RFC 9728 §3.3 has it check, as the MCP Go SDK's
+// does, finds each endpoint's authorization server from its 401 alone.
+// Before w37/m1144 /mcp/cloud-agents' 401 named the root document, whose
+// resource is /mcp, and its own document named /mcp too, so such a client
+// refused both and took bex-api's origin for the authorization server.
+func TestStrictMCPClientDiscoversEachEndpointsAuthorizationServer(t *testing.T) {
+	ts := httptest.NewUnstartedServer(nil)
+	origin := "http://" + ts.Listener.Addr().String()
+	srv := NewServer(&core.Base{Client: fakeClient(), Namespace: "default"}, Deps{})
+	srv.HydraAdminURL = fakeHydraURL(t)
+	srv.OAuthIssuer, srv.OAuthResource = "https://oauth.bex.co", origin+"/mcp"
+	ts.Config.Handler = buildHandler(t, srv)
+	ts.Start()
+	t.Cleanup(ts.Close)
+	for _, path := range []string{"/mcp", cloudAgentsMountPath} {
+		endpoint := origin + path
+		resp, err := ts.Client().Post(endpoint, "application/json", strings.NewReader(`{}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("POST %s = %d, want 401", path, resp.StatusCode)
+		}
+		challenges, err := oauthex.ParseWWWAuthenticate(resp.Header.Values("WWW-Authenticate"))
+		if err != nil {
+			t.Fatalf("%s: the challenge does not parse: %v", path, err)
+		}
+		var metadataURL string
+		for _, c := range challenges {
+			if c.Scheme == "bearer" {
+				metadataURL = c.Params["resource_metadata"]
+			}
+		}
+		prm, err := oauthex.GetProtectedResourceMetadata(t.Context(), metadataURL, endpoint, ts.Client())
+		if err != nil {
+			t.Fatalf("%s: a strict client refuses the metadata its 401 names: %v", path, err)
+		}
+		if len(prm.AuthorizationServers) != 1 || prm.AuthorizationServers[0] != "https://oauth.bex.co" {
+			t.Fatalf("%s: authorization_servers = %v", path, prm.AuthorizationServers)
+		}
+	}
 }
 
 func TestResourceMetadataURLDerivation(t *testing.T) {

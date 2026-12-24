@@ -85,12 +85,11 @@ func mcpStreamableHandler(srv *mcp.Server, at mcpEndpoint) http.Handler {
 		if !ok {
 			return
 		}
-		answer := &mcpAnswerWriter{ResponseWriter: w}
+		answer, handler := &mcpAnswerWriter{ResponseWriter: w}, single
 		if mcpAsksForProgress(body) {
-			stream.ServeHTTP(answer, r)
-		} else {
-			single.ServeHTTP(mcpJSONResponseWriter{answer}, r)
+			handler = stream
 		}
+		handler.ServeHTTP(mcpCacheControlWriter{answer}, r)
 		answer.rethrow()
 	})
 }
@@ -144,7 +143,7 @@ func (at mcpEndpoint) serveGetOrDelete(w http.ResponseWriter, r *http.Request) {
 	_ = rc.SetWriteDeadline(time.Time{})
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream")
-	h.Set("Cache-Control", "no-cache")
+	h.Set("Cache-Control", "no-store")
 	h.Set("Connection", "keep-alive")
 	w.WriteHeader(http.StatusOK)
 	_ = rc.Flush()
@@ -341,30 +340,35 @@ func (w *mcpAnswerWriter) rethrow() {
 	}
 }
 
-// mcpJSONResponseWriter drops the SDK's no-transform from a JSON answer. The
-// SDK sets "no-cache, no-transform" on every POST answer, which keeps a stream
-// intact through proxies but also tells Cloudflare never to change a body's
-// encoding: a gzip answer from withGzip would then reach a client that never
-// offered gzip. mcp-go sets no Cache-Control on a JSON answer at all; this
-// keeps no-cache.
-type mcpJSONResponseWriter struct{ http.ResponseWriter }
+// mcpCacheControlWriter keeps the API's Cache-Control: no-store on an MCP
+// answer, which can carry environment values, keys and query results (w4/522,
+// w37/m1144). The SDK sets "no-cache, no-transform" on every POST answer. An
+// event stream keeps no-transform, so no proxy holds or re-encodes it. A JSON
+// answer drops it: it would also tell Cloudflare never to change a body's
+// encoding, and a gzip answer from withGzip would then reach a client that
+// never offered gzip. Render's server, mcp-go, sets no Cache-Control on a JSON
+// answer and no-cache on a stream; no MCP client caches either.
+type mcpCacheControlWriter struct{ http.ResponseWriter }
 
-func (w mcpJSONResponseWriter) fixHeader() {
+func (w mcpCacheControlWriter) fixHeader() {
 	h := w.Header()
-	if mediaType, _, _ := mime.ParseMediaType(h.Get("Content-Type")); mediaType == "application/json" {
-		h.Set("Cache-Control", "no-cache")
+	switch mediaType, _, _ := mime.ParseMediaType(h.Get("Content-Type")); mediaType {
+	case "application/json":
+		h.Set("Cache-Control", "no-store")
+	case "text/event-stream":
+		h.Set("Cache-Control", "no-store, no-transform")
 	}
 }
 
-func (w mcpJSONResponseWriter) WriteHeader(code int) {
+func (w mcpCacheControlWriter) WriteHeader(code int) {
 	w.fixHeader()
 	w.ResponseWriter.WriteHeader(code)
 }
 
-func (w mcpJSONResponseWriter) Write(b []byte) (int, error) {
+func (w mcpCacheControlWriter) Write(b []byte) (int, error) {
 	w.fixHeader()
 	return w.ResponseWriter.Write(b)
 }
 
 // Unwrap lets http.ResponseController reach the writer underneath.
-func (w mcpJSONResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+func (w mcpCacheControlWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }

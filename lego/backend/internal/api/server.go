@@ -2250,32 +2250,21 @@ func (s *Server) composedMuxes() (serverMuxes, error) {
 
 	// RFC 9728 protected-resource metadata (w4/m9): open by design — it's how an
 	// unauthenticated MCP client discovers the authorization server (the MCP
-	// authorization spec requires it). One predicate decides both this mount and
-	// the 401 WWW-Authenticate enrichment (resourceMetadataURL), so the hint and
-	// the endpoint can't drift. scopes_supported advertises the closed
+	// authorization spec requires it). One list (protectedResources) decides
+	// both these mounts and the 401 challenges that point at them, so a hint
+	// and its document can't drift. scopes_supported advertises the closed
 	// least-privilege vocabulary (w8/m27): discovery-driven clients request
 	// exactly these; bex.api is a platform-client compatibility alias and is
 	// not advertised.
-	if s.resourceMetadataURL() != "" {
-		mux.HandleFunc("GET /.well-known/oauth-protected-resource", func(w http.ResponseWriter, _ *http.Request) {
-			core.WriteJSON(w, http.StatusOK, map[string]any{
-				"resource":                 s.OAuthResource,
-				"authorization_servers":    []string{s.OAuthIssuer},
-				"bearer_methods_supported": []string{"header"},
-				"scopes_supported":         core.AdvertisedScopes(),
-			})
-		})
-		// RFC 9728 path-inserted metadata for the cloud-agents mount. Tokens are
-		// audience-bound to the parent resource (BEX_OAUTH_RESOURCE), which the
-		// MCP authorization spec lets a client accept for a deeper path, so the
-		// document names that same resource rather than minting a second audience.
-		mux.HandleFunc("GET /.well-known/oauth-protected-resource"+cloudAgentsMountPath, func(w http.ResponseWriter, _ *http.Request) {
-			core.WriteJSON(w, http.StatusOK, map[string]any{
-				"resource":                 s.OAuthResource,
-				"authorization_servers":    []string{s.OAuthIssuer},
-				"bearer_methods_supported": []string{"header"},
-				"scopes_supported":         core.AdvertisedScopes(),
-			})
+	for _, pr := range s.protectedResources() {
+		doc := map[string]any{
+			"resource":                 pr.resource,
+			"authorization_servers":    []string{s.OAuthIssuer},
+			"bearer_methods_supported": []string{"header"},
+			"scopes_supported":         core.AdvertisedScopes(),
+		}
+		mux.HandleFunc("GET "+protectedResourceMetadataPath+pr.path, func(w http.ResponseWriter, _ *http.Request) {
+			core.WriteJSON(w, http.StatusOK, doc)
 		})
 	}
 
@@ -2366,6 +2355,7 @@ func (s *Server) newAuthGate() (*oryAuth, error) {
 	}
 	gate := newOryAuth(s.HydraAdminURL, s.KratosURL, s.OAuthResource, s.OAuthIssuer, s.resourceMetadataURL(), s.OAuthRequireAudience, s.AuthAdmission, s.Onboard, touch, s.apiScope())
 	gate.setPlatformClientIDs(s.OAuthPlatformClients)
+	gate.mcpChallenges = s.mcpChallenges()
 	gate.revocations = s.OAuthRevocations
 	gate.metrics = s.OriginMetrics
 	gate.requireVerifiedEmail = s.RequireVerifiedEmail
@@ -2389,11 +2379,14 @@ func (s *Server) apiScope() string {
 	return cmp.Or(s.OAuthAPIScope, DefaultAPIScope)
 }
 
-// resourceMetadataURL derives the public URL of this API's RFC 9728 metadata
-// endpoint from the resource URI (same scheme+host, well-known path) — what the
-// 401 WWW-Authenticate header advertises. Empty when discovery isn't configured
-// or the resource URI doesn't parse.
-func (s *Server) resourceMetadataURL() string {
+// protectedResourceMetadataPath is RFC 9728's well-known path, which a
+// resource's own path follows (§3.1).
+const protectedResourceMetadataPath = "/.well-known/oauth-protected-resource"
+
+// resourceOrigin is the resource URI's scheme and host, where bex-api serves
+// its RFC 9728 metadata. Empty when discovery isn't configured or the resource
+// URI doesn't parse.
+func (s *Server) resourceOrigin() string {
 	if s.OAuthIssuer == "" || s.OAuthResource == "" {
 		return ""
 	}
@@ -2401,7 +2394,56 @@ func (s *Server) resourceMetadataURL() string {
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return ""
 	}
-	return u.Scheme + "://" + u.Host + "/.well-known/oauth-protected-resource"
+	return u.Scheme + "://" + u.Host
+}
+
+// resourceMetadataURL is the public URL of this API's root RFC 9728 metadata
+// document — what a 401 outside the MCP endpoints advertises. Empty when
+// discovery isn't configured.
+func (s *Server) resourceMetadataURL() string {
+	if origin := s.resourceOrigin(); origin != "" {
+		return origin + protectedResourceMetadataPath
+	}
+	return ""
+}
+
+// protectedResource is one RFC 9728 metadata document bex-api serves: at the
+// well-known path followed by path, naming resource.
+type protectedResource struct {
+	path, resource string
+}
+
+// protectedResources are the documents bex-api serves, none when discovery
+// isn't configured. The root one names BEX_OAUTH_RESOURCE, as Render's root
+// names its /mcp. Each MCP endpoint has its own at its path-inserted URL,
+// naming the endpoint's URL, which is what RFC 9728 §3.3 has a client check
+// (w37/m1144). Every token is bound to BEX_OAUTH_RESOURCE, the /mcp URL
+// (agentsetup), and the consent page grants it for the /cloud-agents
+// resource too, so the cloud-agents document mints no second audience.
+func (s *Server) protectedResources() []protectedResource {
+	origin := s.resourceOrigin()
+	if origin == "" {
+		return nil
+	}
+	out := []protectedResource{{resource: s.OAuthResource}}
+	for _, path := range mcpEndpointPaths {
+		out = append(out, protectedResource{path: path, resource: origin + path})
+	}
+	return out
+}
+
+// mcpChallenges is the WWW-Authenticate challenge of each MCP endpoint's 401,
+// by path, as Render's server words its own: the endpoint's URL as the realm
+// and its path-inserted metadata URL (w37/m1144).
+func (s *Server) mcpChallenges() map[string]string {
+	metadata := s.resourceMetadataURL()
+	out := map[string]string{}
+	for _, pr := range s.protectedResources() {
+		if pr.path != "" {
+			out[pr.path] = `Bearer realm="` + pr.resource + `", resource_metadata="` + metadata + pr.path + `"`
+		}
+	}
+	return out
 }
 
 // restHandler mounts every feature's REST fragment on one mux — the single REST

@@ -130,10 +130,13 @@ type oryAuth struct {
 	// pointing at the wrong/shared Hydra. Empty iss stays accepted (the same
 	// defensive shape as the aud check: client_credentials tokens need not carry it).
 	issuer string
-	// challenge is the constant WWW-Authenticate value for 401s: bare "Bearer",
-	// or — when discovery is configured — enriched with RFC 9728's
-	// `resource_metadata="…"` so an MCP client can find the authorization server.
-	challenge string
+	// challenge is the WWW-Authenticate value for 401s: bare "Bearer", or —
+	// when discovery is configured — enriched with RFC 9728's
+	// `resource_metadata="…"` so an MCP client can find the authorization
+	// server. mcpChallenges replaces it on the MCP endpoints, by request path,
+	// with each endpoint's own (Server.mcpChallenges).
+	challenge     string
+	mcpChallenges map[string]string
 
 	// onboard, when set (the control-plane store is wired), mints a personal
 	// tenant for a human identity on first login. nil => store off: no mint, the
@@ -396,20 +399,20 @@ func (a *oryAuth) middleware(next http.Handler) http.Handler {
 		// request or forwarded as a header (w1/m67 F1). No real Hydra token or
 		// Kratos session token comes close to this bound.
 		if oversizedCredential(credential.value) {
-			a.unauthorized(w)
+			a.unauthorized(w, r)
 			return
 		}
 		switch {
 		case hasBearerHeader:
 			if !hasBearer {
-				a.unauthorized(w)
+				a.unauthorized(w, r)
 				return
 			}
 			id, bearer, err = a.authenticateBearer(r, bearer)
 		case hasSession:
 			id, session, err = a.whoami(r)
 		default:
-			a.unauthorized(w)
+			a.unauthorized(w, r)
 			return
 		}
 		switch {
@@ -421,7 +424,7 @@ func (a *oryAuth) middleware(next http.Handler) http.Handler {
 			logGateFailure(r, "auth upstream unavailable", credential.kind, err)
 			core.WriteErrStatus(w, http.StatusServiceUnavailable, "auth upstream unavailable")
 		case id == core.Identity{}:
-			a.unauthorized(w)
+			a.unauthorized(w, r)
 		default:
 			// Tenant onboarding (w1/m9): a human's first authenticated call mints
 			// it a personal tenant. This includes Kratos sessions and OAuth tokens
@@ -906,9 +909,14 @@ func signInSession(ctx context.Context, session signins.Session) signins.Session
 
 // unauthorized answers 401 with the precomputed WWW-Authenticate challenge
 // (RFC 9728 resource_metadata when discovery is configured — how an MCP client
-// that hit the API unauthenticated finds the authorization server).
-func (a *oryAuth) unauthorized(w http.ResponseWriter) {
-	w.Header().Set("WWW-Authenticate", a.challenge)
+// that hit the API unauthenticated finds the authorization server): the MCP
+// endpoint's own for a request to one, the API's otherwise.
+func (a *oryAuth) unauthorized(w http.ResponseWriter, r *http.Request) {
+	challenge, ok := a.mcpChallenges[r.URL.Path]
+	if !ok {
+		challenge = a.challenge
+	}
+	w.Header().Set("WWW-Authenticate", challenge)
 	core.WriteErrStatus(w, http.StatusUnauthorized, "unauthorized")
 }
 
