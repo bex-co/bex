@@ -865,7 +865,7 @@ func buildProgressLines(d DeployProgress, pc progressContext, includeClosing, ho
 			// A Git-backed service's restart, rollback or config-change
 			// deploy reruns bex's own build, a registry path the user never
 			// configured: Render's `==> Deploying...` opens its rollout
-			// instead (rolloutLinesWith).
+			// instead (rolloutLines).
 		case d.Image != "":
 			// An image-backed service's deploy or rollback: the row carries
 			// the image the user configured, so name it.
@@ -891,7 +891,7 @@ func buildProgressLines(d DeployProgress, pc progressContext, includeClosing, ho
 		return out
 	}
 	deploying := (repo != "" && d.Built) || d.PlatformImage
-	out = append(out, rolloutLinesWith(d, deploying, includeClosing)...)
+	out = append(out, rolloutLines(d, deploying, includeClosing)...)
 	out = append(out, portScanLines(d)...)
 	if includeClosing && !d.FinishedAt.IsZero() {
 		out = append(out, closingEntries(buildID, d, pc.serviceType)...)
@@ -1095,9 +1095,9 @@ func hasFirstExitVerdict(d DeployProgress) bool {
 // start command whose instance does not write that line itself, `==> Instance
 // <id> restarted` when the platform noticed each recorded restart of an
 // instance, on every runtime (w6/m772, w6/227), and — for a failed rollout
-// with a recorded first non-OOM exit (w32/m591) — its single `==> Exited with
-// status N` (`==> Application exited early` for status 0) and troubleshooting
-// pair right after run 1's exit. An image built
+// with a recorded first non-OOM exit (w32/m591), when includeClosing — its
+// single `==> Exited with status N` (`==> Application exited early` for status
+// 0) and troubleshooting pair right after run 1's exit. An image built
 // since w32/m575 writes `==> Running` itself from native-init, in the
 // instance's own stream with its labels, where Render's line is
 // (ivanseibel/tretta's log capture), so the deploy views that interleave the
@@ -1107,11 +1107,7 @@ func hasFirstExitVerdict(d DeployProgress) bool {
 // the row's start is the dispatch, in whole seconds for a deploy that ran no
 // build, and the kubelet stamps a container's start in whole seconds too, so a
 // start in the rollout's first second would read before it.
-func rolloutLines(d DeployProgress, deploying bool) []LogEntry {
-	return rolloutLinesWith(d, deploying, true)
-}
-
-func rolloutLinesWith(d DeployProgress, deploying, includeClosing bool) []LogEntry {
+func rolloutLines(d DeployProgress, deploying, includeClosing bool) []LogEntry {
 	verdict := includeClosing && hasFirstExitVerdict(d)
 	closed := func(t time.Time) bool { return !d.FinishedAt.IsZero() && t.After(d.FinishedAt) }
 	hasRollout := !d.RolloutStartedAt.IsZero() && !closed(d.RolloutStartedAt)

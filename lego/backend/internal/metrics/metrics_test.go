@@ -1665,7 +1665,7 @@ func TestLokiRequestMetricsSourceRoundTrip(t *testing.T) {
 		_, _ = w.Write([]byte(`{"status":"success","data":{"resultType":"matrix","result":[{"metric":{"status":"200"},"values":[[1000000,"1.5"]]}]}}`))
 	}))
 	defer ts.Close()
-	series, err := NewLokiRequestMetricsSource(ts.URL, ts.Client())(context.Background(), RequestMetricsRequest{
+	series, err := NewRecordedRequestMetricsSource(ts.URL, "", ts.Client())(context.Background(), RequestMetricsRequest{
 		Namespace: "default", App: "web", Metric: MetricHTTPRequests, GroupBy: "status",
 		Hosts: []string{"web.example.com"}, Resolution: time.Minute, Start: time.Unix(1000, 0), End: time.Unix(2000, 0),
 	})
@@ -1736,7 +1736,7 @@ func TestLokiRequestCountsIncludeTheBucketContainingEnd(t *testing.T) {
 			}
 			_, _ = fmt.Fprintf(w, `{"status":"success","data":{"resultType":"matrix","result":[{"metric":{},"values":[%s]}]}}`, strings.Join(values, ","))
 		}))
-		series, err := NewLokiRequestMetricsSource(ts.URL, ts.Client())(context.Background(), RequestMetricsRequest{
+		series, err := NewRecordedRequestMetricsSource(ts.URL, "", ts.Client())(context.Background(), RequestMetricsRequest{
 			Namespace: "default", App: "web", Metric: MetricHTTPRequests,
 			Resolution: time.Duration(p.step) * time.Second,
 			Start:      readAt.Add(-time.Duration(p.span) * time.Second), End: readAt,

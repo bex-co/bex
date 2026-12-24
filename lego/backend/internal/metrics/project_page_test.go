@@ -344,7 +344,7 @@ func TestMetricsResourceTypeAndFilterDocumentScope(t *testing.T) {
 		}
 		var raw any
 		_ = json.Unmarshal([]byte(doc), &raw)
-		view, err := svc.projectMetrics(context.Background(), ProjectMetricQuery{Project: "prj-x", Metric: MetricCPU, FilterDocument: raw})
+		view, err := svc.projectMetrics(context.Background(), ProjectMetricQuery{Project: "prj-x", Metric: MetricCPU, FilterDocument: raw}, nil)
 		if err != nil {
 			t.Fatalf("projectMetrics with %s: %v", doc, err)
 		}

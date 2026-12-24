@@ -447,7 +447,7 @@ func (s *Service) logsSubscribe(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		rq := q.forResource(resource)
-		workspace, skipsRequest, release, err := s.acquireSubscriptionWorkspaceWithAdmission(baseCtx, admissionCtx, rq)
+		workspace, skipsRequest, release, err := s.acquireSubscriptionWorkspace(baseCtx, admissionCtx, rq)
 		if err != nil {
 			writeSubscriptionRefusal(w, err)
 			return
@@ -742,16 +742,11 @@ func (s *Service) checkRequestLogsPlan(ctx context.Context, workspaceID string, 
 	return nil
 }
 
-func (s *Service) acquireSubscription(ctx context.Context, q LogQuery) (func(), error) {
-	_, _, release, err := s.acquireSubscriptionWorkspace(ctx, q)
-	return release, err
-}
-
-func (s *Service) acquireSubscriptionWorkspace(ctx context.Context, q LogQuery) (string, bool, func(), error) {
-	return s.acquireSubscriptionWorkspaceWithAdmission(ctx, ctx, q)
-}
-
-func (s *Service) acquireSubscriptionWorkspaceWithAdmission(streamCtx, admissionCtx context.Context, q LogQuery) (string, bool, func(), error) {
+// acquireSubscriptionWorkspace takes one subscription slot for a live tail of
+// q's one resource (acquireSlot), held under streamCtx while the resource is
+// authorized under admissionCtx. It answers the resource's workspace, whether
+// the request-log plan gate skips it, and the slot's release.
+func (s *Service) acquireSubscriptionWorkspace(streamCtx, admissionCtx context.Context, q LogQuery) (string, bool, func(), error) {
 	streamCtx = core.WithAuditVerb(streamCtx, AuditVerbFollowLogs)
 	admissionCtx = core.WithAuditVerb(admissionCtx, AuditVerbFollowLogs)
 	var skipsRequest bool

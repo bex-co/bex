@@ -131,7 +131,7 @@ func TestRecordedRequestReadsMatchLokiOnPinnedStores(t *testing.T) {
 	// Pushed lines are queryable once the ingester has them: wait until a
 	// read of the whole half hour counts every one.
 	ctx := context.Background()
-	lokiOnly := NewLokiRequestMetricsSource(lokiBase, hc)
+	lokiOnly := NewRecordedRequestMetricsSource(lokiBase, "", hc)
 	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(500 * time.Millisecond) {
 		series, err := lokiOnly(ctx, RequestMetricsRequest{Namespace: ns, App: "web", Metric: MetricHTTPRequests, Start: first, End: last, Resolution: 5 * time.Minute})
 		n := 0.0

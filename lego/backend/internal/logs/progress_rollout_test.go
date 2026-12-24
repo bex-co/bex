@@ -191,7 +191,7 @@ func TestRolloutLinesQuoteTheCommandAtItsRecordedStarts(t *testing.T) {
 	second := firstAppStart.Add(3 * time.Second)
 	d.AppStartedAt = []time.Time{firstAppStart, second}
 	var got []string
-	for _, e := range rolloutLines(d, true) {
+	for _, e := range rolloutLines(d, true, true) {
 		got = append(got, e.Timestamp+" "+e.Message)
 	}
 	stamp := func(t time.Time) string { return t.Format(time.RFC3339Nano) + " " }
@@ -214,7 +214,7 @@ func TestRolloutLinesKeepTheirOrderWithinASecond(t *testing.T) {
 	d := nativeRollout("live")
 	d.RolloutStartedAt = d.StartedAt
 	d.AppStartedAt = []time.Time{d.StartedAt.Truncate(time.Second)}
-	lines := rolloutLines(d, true)
+	lines := rolloutLines(d, true, true)
 	if len(lines) != 3 {
 		t.Fatalf("lines = %v, want three", lines)
 	}

@@ -31,14 +31,3 @@ types/v1alpha1.DeployReasonTemplates backend tests check the dashboard's words a
 # Callers the analysis cannot see.
 backend/internal/core.EnvVarPatch.UnmarshalJSON encoding/json calls it decoding MCP patch_service_environment's envVars, by reflection
 backend/internal/core.SecretFilePatch.UnmarshalJSON encoding/json calls it decoding MCP patch_service_environment's secretFiles, by reflection
-
-# Waiting on w22/m1218, which reshapes these packages first: w22/m1219/t003
-# then moves or converts each and removes its line.
-backend/internal/logs.lokiQueryFor w22/m1219/t003, after w22/m1218
-backend/internal/logs.rolloutLines w22/m1219/t003, after w22/m1218
-backend/internal/logs.Service.acquireSubscription w22/m1219/t003, after w22/m1218
-backend/internal/logs.Service.acquireSubscriptionWorkspace w22/m1219/t003, after w22/m1218
-backend/internal/logs.Service.queryProjectLabelValues w22/m1219/t003, after w22/m1218
-backend/internal/logs.Service.queryProjectLogPage w22/m1219/t003, after w22/m1218
-backend/internal/metrics.NewLokiRequestMetricsSource w22/m1219/t003, after w22/m1218
-backend/internal/metrics.Service.projectMetrics w22/m1219/t003, after w22/m1218

@@ -488,25 +488,11 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if !ok {
 					return nil, fmt.Errorf("%w: query is required", core.ErrBadRequest)
 				}
-				project, _ := input["project"].(string)
-				ctx := core.WithRequestMemo(core.WithAuditVerb(p.Context, AuditVerbMetrics))
-				q, parseErr := projectMetricsQueryFromArgs(p.Args["query"])
-				resolved, err := s.openMetricRead(ctx, metricRead{
-					scope:      savedsearch.ScopeRequest{Project: project},
-					view:       true,
-					parseErr:   parseErr,
-					scopeFirst: true,
-				})
-				if err != nil {
-					return nil, err
-				}
-				result, err := s.runProjectMetrics(ctx, resolved.WorkspaceID, resolved.Resources, q)
-				if err == nil && q.Metric == MetricBandwidth {
-					for i := range result.Series {
-						bandwidthInMB(&result.Series[i].MetricSeries)
-					}
-				}
-				return result, err
+				q, parseErr := projectMetricsQueryFromArgs(input)
+				// A query that did not parse still names its project, which
+				// refuses first.
+				q.Project, _ = input["project"].(string)
+				return s.projectMetrics(p.Context, q, parseErr)
 			},
 		},
 		"datastoreMetrics": &graphql.Field{

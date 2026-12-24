@@ -40,8 +40,9 @@ import (
 
 // On the pinned Loki (BEX_TEST_LOKI_URL), a project view of 100 web services
 // (w4/m886, Render's cap) reads its newest page, a text search and its
-// instance values across all of them, each well inside the 18 s
-// scan budget a single resource's read has (lokiScanBudget). Each service
+// instance values across all of them through GraphQL logs and logLabelValues,
+// as the dashboard reads them, each well inside the 18 s scan budget a single
+// resource's read has (lokiScanBudget). Each service
 // logged 30 app lines and 10 request lines in the last hour. Its level
 // values are Render's list, read from no store (w6/344).
 func TestProjectViewOfAHundredResourcesOnThePinnedLoki(t *testing.T) {
@@ -109,7 +110,32 @@ func TestProjectViewOfAHundredResourcesOnThePinnedLoki(t *testing.T) {
 	svc.LabelValues = NewLokiLabelValuesSource(base, hc)
 	svc.Projects = &fakeProject{workspace: "tea-home", resources: resources}
 	ctx := context.Background()
-	window := LogQuery{Since: since, End: now}
+	schema, err := gqlSchema(svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view := fmt.Sprintf(`project:"prj-observed", startTime:%q, endTime:%q`, since.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano))
+	// readField decodes one GraphQL field's answer over the view into out.
+	readField := func(field, args, selection string, out any) {
+		t.Helper()
+		raw, _ := json.Marshal(runQuery(t, schema, "{ "+field+"("+view+args+") "+selection+" }")[field])
+		if err := json.Unmarshal(raw, out); err != nil {
+			t.Fatalf("%s: %v", field, err)
+		}
+	}
+	type logList struct {
+		HasMore   bool
+		Logs      []struct{ Resource string }
+		Resources []struct{ ID string }
+	}
+	readPage := func(args string) (page logList) {
+		readField("logs", args, "{ hasMore logs { resource } resources { id } }", &page)
+		return page
+	}
+	readValues := func(label string) (values []string) {
+		readField("logLabelValues", fmt.Sprintf(`, label:%q`, label), "", &values)
+		return values
+	}
 
 	// The store indexes a push within a moment; ask until it answers.
 	for range 50 {
@@ -132,38 +158,27 @@ func TestProjectViewOfAHundredResourcesOnThePinnedLoki(t *testing.T) {
 		}
 	}
 	timed("newest page", func() error {
-		page, read, err := svc.queryProjectLogPage(ctx, "prj-observed", "", nil, window)
-		if err != nil {
-			return err
-		}
-		if len(read) != maxLogResources || len(page.Entries) != projectLogPageSize || !page.HasMore {
-			return fmt.Errorf("read %d resources, %d lines, hasMore %v; want %d, %d, true", len(read), len(page.Entries), page.HasMore, maxLogResources, projectLogPageSize)
+		page := readPage("")
+		if len(page.Resources) != maxLogResources || len(page.Logs) != projectLogPageSize || !page.HasMore {
+			return fmt.Errorf("read %d resources, %d lines, hasMore %v; want %d, %d, true", len(page.Resources), len(page.Logs), page.HasMore, maxLogResources, projectLogPageSize)
 		}
 		// The newest lines are the last services' (each service's lines are
 		// a second later than the one before it).
-		if got := page.Entries[0].Labels["service"]; got != resources[len(resources)-1].ID {
+		if got := page.Logs[0].Resource; got != resources[len(resources)-1].ID {
 			return fmt.Errorf("newest line is %s's, want %s's", got, resources[len(resources)-1].ID)
 		}
 		return nil
 	})
 	timed("text search", func() error {
-		q := window
-		q.Search = []string{"needle"}
-		page, _, err := svc.queryProjectLogPage(ctx, "prj-observed", "", nil, q)
-		if err != nil {
-			return err
-		}
+		page := readPage(`, text:"needle"`)
 		// Every tenth service logged the needle once at info and once at error.
-		if want := 2 * maxLogResources / 10; len(page.Entries) != want || page.HasMore {
-			return fmt.Errorf("search found %d lines, hasMore %v; want %d, false", len(page.Entries), page.HasMore, want)
+		if want := 2 * maxLogResources / 10; len(page.Logs) != want || page.HasMore {
+			return fmt.Errorf("search found %d lines, hasMore %v; want %d, false", len(page.Logs), page.HasMore, want)
 		}
 		return nil
 	})
 	timed("instance values", func() error {
-		values, err := svc.queryProjectLabelValues(ctx, "prj-observed", "", nil, LabelInstance, window)
-		if err != nil {
-			return err
-		}
+		values := readValues(LabelInstance)
 		if len(values) != maxLogResources {
 			return fmt.Errorf("%d instances, want %d", len(values), maxLogResources)
 		}
@@ -172,10 +187,7 @@ func TestProjectViewOfAHundredResourcesOnThePinnedLoki(t *testing.T) {
 	// Level answers Render's list without reading the store (w6/344).
 	timed("level values", func() error {
 		sent := requests.n.Load()
-		values, err := svc.queryProjectLabelValues(ctx, "prj-observed", "", nil, LabelLevel, window)
-		if err != nil {
-			return err
-		}
+		values := readValues(LabelLevel)
 		if !slices.Equal(values, renderLevels) || requests.n.Load() != sent {
 			return fmt.Errorf("levels %v after %d Loki requests, want Render's %v after none", values, requests.n.Load()-sent, renderLevels)
 		}

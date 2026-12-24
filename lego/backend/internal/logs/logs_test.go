@@ -1561,6 +1561,13 @@ func TestLogsSubscribeCapSpeaksRenderErrorDialect(t *testing.T) {
 	}
 }
 
+// acquireSubscription takes the slot a live tail of q's resource takes, its
+// stream and its admission on one context, and answers its release.
+func (s *Service) acquireSubscription(ctx context.Context, q LogQuery) (func(), error) {
+	_, _, release, err := s.acquireSubscriptionWorkspace(ctx, ctx, q)
+	return release, err
+}
+
 func TestSubscriptionWorkspaceCapPreservesAnotherTenantsCapacity(t *testing.T) {
 	appA := sampleApp("a")
 	appA.Labels = map[string]string{core.LabelTenant: "tea-a"}

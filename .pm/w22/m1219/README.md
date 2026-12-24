@@ -1,6 +1,6 @@
 # w22 · m1219 — Tests exercise the functions production runs, and lint refuses a production function only tests call
 
-**Worker:** worker22 **Goal:** a passing test says something about the code that runs, because no production file holds a function only tests reach. **Status:** blocked (t001, t002, t004, t005, t006, t007 and t008 done 2026-12-23; t003 waits for w22/m1218, and t006 shipped ahead of it with t003's eight functions listed as exceptions until t003 removes them)
+**Worker:** worker22 **Goal:** a passing test says something about the code that runs, because no production file holds a function only tests reach. **Status:** todo (t001 to t008 done 2026-12-23; t009 closes)
 
 ## Tasks (in order)
 
@@ -8,7 +8,7 @@
 | --- | --- | --- | --- |
 | [t001](done/t001.md) | Decide what happens to each test-only function — **DONE** | 45m | — |
 | [t002](done/t002.md) | `apps`, `usage` and `store` — **DONE** | 75m | t001 |
-| [t003](t003.md) | `logs` and `metrics` | 45m | t001, w22/m1218 |
+| [t003](done/t003.md) | `logs` and `metrics` — **DONE** | 45m | t001, w22/m1218 |
 | [t004](done/t004.md) | The remaining backend packages and `types` — **DONE** | 60m | t001 |
 | [t005](done/t005.md) | The operator — **DONE** | 40m | t001 |
 | [t006](done/t006.md) | `make lint` refuses a new one — **DONE** | 45m | t002, t003, t004, t005 |
@@ -37,3 +37,7 @@ Total: **9 tasks, ~6h05m**.
 - **Expected outcome:** a green suite covers the code production runs.
 - **Why now:** w22/m1207 and w22/m1209 made the test gate fast and isolated; what the tests call is the remaining gap.
 - **Render parity:** omitted: tests and lint only, with no surface change.
+
+## Decisions
+
+- **2026-12-23, unblocked (verified finding):** w22/m1218 is closed on `origin/main` (`.pm/w22/done/m1218/`; `67c062ebfc`, `d074ddb2d1`, `c08b4ac648`, `c52f49721a`), and every logs and metrics read now opens its scope through `openLogRead` or `openMetricRead`. t003's only gate is cleared; no other gate remains. Its eight entries in `lego/operator/hack/deadcode-test-only.txt` are not stale yet: m1218 left them reachable only from tests (`projectMetrics` keeps its test callers, w22/m1218/t006). Next: t003 re-measures, moves or converts each of the eight and removes its line, then t009 closes the milestone once `make lint`'s dead-code check passes with no t003 entry left.

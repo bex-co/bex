@@ -104,7 +104,7 @@ func TestInvalidLatencyReadMeetsNoPlanGate(t *testing.T) {
 		}
 		_, err := svc.projectMetrics(context.Background(), ProjectMetricQuery{
 			Project: "prj-x", Metric: MetricHTTPLatency, Quantiles: quantiles,
-		})
+		}, nil)
 		if !errors.Is(err, core.ErrBadRequest) || planRefusal(err) ||
 			!strings.Contains(err.Error(), "latency percentiles") {
 			t.Fatalf("invalid project latency read = %v, want the percentile-count 400, never the plan refusal", err)

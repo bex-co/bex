@@ -193,7 +193,7 @@ const lockWaitLine = `(,|\] )LOG:  process [0-9]+ acquired .+ after [0-9]+\.[0-9
 
 // NewLokiLockWaitsSource returns the production LockWaitsSource over the
 // Postgres log streams in Loki. base is BEX_LOKI_URL; hc as
-// NewLokiRequestMetricsSource.
+// NewRecordedRequestMetricsSource.
 func NewLokiLockWaitsSource(base string, hc *http.Client) LockWaitsSource {
 	if hc == nil {
 		hc = core.UpstreamClient

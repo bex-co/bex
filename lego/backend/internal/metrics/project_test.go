@@ -178,7 +178,7 @@ func resourceStatuses(rs []ProjectMetricResource) string {
 // cannot read, says so or is absent.
 func TestProjectMetricsChartEveryResource(t *testing.T) {
 	svc, _ := projectFixture(t)
-	got, err := svc.projectMetrics(context.Background(), ProjectMetricQuery{Project: "prj-x", Metric: MetricCPU})
+	got, err := svc.projectMetrics(context.Background(), ProjectMetricQuery{Project: "prj-x", Metric: MetricCPU}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +195,7 @@ func TestProjectMetricsChartEveryResource(t *testing.T) {
 		t.Errorf("a resource keeps its name and environment: %+v", got.Resources[0])
 	}
 
-	requests, err := svc.projectMetrics(context.Background(), ProjectMetricQuery{Project: "prj-x", Metric: MetricHTTPRequests})
+	requests, err := svc.projectMetrics(context.Background(), ProjectMetricQuery{Project: "prj-x", Metric: MetricHTTPRequests}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +214,7 @@ func TestProjectMetricsFollowTheViewDocument(t *testing.T) {
 		map[string]any{"field": "ENVIRONMENT", "operator": "IS", "values": []any{projectEnv}},
 		map[string]any{"field": "RESOURCE", "operator": "IS_NOT", "values": []any{projectIDs["api"]}},
 	}}
-	got, err := svc.projectMetrics(context.Background(), ProjectMetricQuery{Project: "prj-x", Metric: MetricMemory, FilterDocument: doc})
+	got, err := svc.projectMetrics(context.Background(), ProjectMetricQuery{Project: "prj-x", Metric: MetricMemory, FilterDocument: doc}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +229,7 @@ func TestProjectMetricsFollowTheViewDocument(t *testing.T) {
 	} {
 		shaped := maps.Clone(doc)
 		maps.Copy(shaped, extra)
-		got, err := svc.projectMetrics(context.Background(), ProjectMetricQuery{Project: "prj-x", Metric: MetricMemory, FilterDocument: shaped})
+		got, err := svc.projectMetrics(context.Background(), ProjectMetricQuery{Project: "prj-x", Metric: MetricMemory, FilterDocument: shaped}, nil)
 		if err != nil {
 			t.Fatalf("%v: %v", shaped, err)
 		}
@@ -238,7 +238,7 @@ func TestProjectMetricsFollowTheViewDocument(t *testing.T) {
 		}
 	}
 	bad := map[string]any{"version": 1, "filters": []any{map[string]any{"field": "LEVEL", "operator": "IS", "values": []any{"error"}}}}
-	if _, err := svc.projectMetrics(context.Background(), ProjectMetricQuery{Project: "prj-x", Metric: MetricCPU, FilterDocument: bad}); !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "LEVEL") {
+	if _, err := svc.projectMetrics(context.Background(), ProjectMetricQuery{Project: "prj-x", Metric: MetricCPU, FilterDocument: bad}, nil); !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "LEVEL") {
 		t.Errorf("a log field in a metrics view's document is refused by name, got %v", err)
 	}
 }
@@ -248,14 +248,14 @@ func TestProjectMetricsFollowTheViewDocument(t *testing.T) {
 func TestProjectMetricsGroupBy(t *testing.T) {
 	svc, _ := projectFixture(t)
 	ctx := context.Background()
-	none, err := svc.projectMetrics(ctx, ProjectMetricQuery{Project: "prj-x", Metric: MetricHTTPRequests, GroupBy: ProjectGroupByNone})
+	none, err := svc.projectMetrics(ctx, ProjectMetricQuery{Project: "prj-x", Metric: MetricHTTPRequests, GroupBy: ProjectGroupByNone}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(none.Series) != 1 || none.Series[0].Points[0].Value != 16 || len(none.Series[0].Labels) != 0 {
 		t.Errorf("NONE should be one unlabeled series of 4 requests from each of four resources: %+v", none.Series)
 	}
-	byCode, err := svc.projectMetrics(ctx, ProjectMetricQuery{Project: "prj-x", Metric: MetricHTTPRequests, GroupBy: ProjectGroupByStatusCode})
+	byCode, err := svc.projectMetrics(ctx, ProjectMetricQuery{Project: "prj-x", Metric: MetricHTTPRequests, GroupBy: ProjectGroupByStatusCode}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +267,7 @@ func TestProjectMetricsGroupBy(t *testing.T) {
 		{MetricCPU, ProjectGroupByStatusCode, "applies only to http_requests"},
 		{MetricCPU, "SERVICE", "groupBy must be one of NONE|RESOURCE|STATUS_CODE"},
 	} {
-		_, err := svc.projectMetrics(ctx, ProjectMetricQuery{Project: "prj-x", Metric: tc.metric, GroupBy: tc.groupBy})
+		_, err := svc.projectMetrics(ctx, ProjectMetricQuery{Project: "prj-x", Metric: tc.metric, GroupBy: tc.groupBy}, nil)
 		if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s by %s: got %v, want a bad request naming %q", tc.metric, tc.groupBy, err, tc.want)
 		}
@@ -279,7 +279,7 @@ func TestProjectMetricsGroupBy(t *testing.T) {
 func TestProjectMetricsLatencyFollowsThePlan(t *testing.T) {
 	svc, reads := projectFixture(t)
 	svc.Plans = core.WorkspacePlanFunc(func(context.Context, string) (string, error) { return "hobby", nil })
-	_, err := svc.projectMetrics(context.Background(), ProjectMetricQuery{Project: "prj-x", Metric: MetricHTTPLatency})
+	_, err := svc.projectMetrics(context.Background(), ProjectMetricQuery{Project: "prj-x", Metric: MetricHTTPLatency}, nil)
 	var coded *core.CodedError
 	if !errors.As(err, &coded) || coded.Code != core.PlanFeatureRequiredCode || coded.Params["feature"] != "latencyMetrics" {
 		t.Fatalf("hobby latency: got %v, want PLAN_FEATURE_REQUIRED for latencyMetrics", err)
@@ -287,7 +287,7 @@ func TestProjectMetricsLatencyFollowsThePlan(t *testing.T) {
 	if _, read := reads.Load("web/" + MetricHTTPLatency); read {
 		t.Error("a refused chart reached the source")
 	}
-	if _, err := svc.projectMetrics(context.Background(), ProjectMetricQuery{Project: "prj-x", Metric: MetricHTTPRequests}); err != nil {
+	if _, err := svc.projectMetrics(context.Background(), ProjectMetricQuery{Project: "prj-x", Metric: MetricHTTPRequests}, nil); err != nil {
 		t.Errorf("request counts stay open on Hobby: %v", err)
 	}
 }
@@ -303,7 +303,7 @@ func TestProjectMetricsPartialAndFailedReads(t *testing.T) {
 		}
 		return ranged(ctx, req)
 	}
-	got, err := svc.projectMetrics(context.Background(), ProjectMetricQuery{Project: "prj-x", Metric: MetricCPU, GroupBy: ProjectGroupByNone})
+	got, err := svc.projectMetrics(context.Background(), ProjectMetricQuery{Project: "prj-x", Metric: MetricCPU, GroupBy: ProjectGroupByNone}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -316,7 +316,7 @@ func TestProjectMetricsPartialAndFailedReads(t *testing.T) {
 
 	svc.ResourceMetricsRange = nil
 	svc.ResourceMetrics = nil
-	if _, err := svc.projectMetrics(context.Background(), ProjectMetricQuery{Project: "prj-x", Metric: MetricCPU}); !errors.Is(err, core.ErrMetricsUnavailable) {
+	if _, err := svc.projectMetrics(context.Background(), ProjectMetricQuery{Project: "prj-x", Metric: MetricCPU}, nil); !errors.Is(err, core.ErrMetricsUnavailable) {
 		t.Errorf("no metrics backend at all should answer METRICS_UNAVAILABLE, got %v", err)
 	}
 }
@@ -331,24 +331,24 @@ func TestProjectMetricsRefusals(t *testing.T) {
 		many[i] = savedsearch.Resource{ID: fmt.Sprintf("svc-%d", i), Type: appv1alpha1.TypeWebService}
 	}
 	svc.Projects = fakeProjects{workspace: "tea-a", resources: many}
-	_, err := svc.projectMetrics(ctx, ProjectMetricQuery{Project: "prj-x", Metric: MetricCPU})
+	_, err := svc.projectMetrics(ctx, ProjectMetricQuery{Project: "prj-x", Metric: MetricCPU}, nil)
 	var coded *core.CodedError
 	if !errors.Is(err, core.ErrBadRequest) || !errors.As(err, &coded) || coded.Code != ProjectViewTooLargeCode ||
 		coded.Params["resources"] != 21 || coded.Params["limit"] != 20 || !strings.Contains(err.Error(), "charts 21 resources") {
 		t.Errorf("a view past the bound is refused by name, with both counts: got %v", err)
 	}
 	svc.Projects = fakeProjects{err: core.ErrNotFound}
-	if _, err := svc.projectMetrics(ctx, ProjectMetricQuery{Project: "prj-x", Metric: MetricCPU}); !errors.Is(err, core.ErrNotFound) {
+	if _, err := svc.projectMetrics(ctx, ProjectMetricQuery{Project: "prj-x", Metric: MetricCPU}, nil); !errors.Is(err, core.ErrNotFound) {
 		t.Errorf("an unreadable project: got %v", err)
 	}
 	// The metric refusal is judged only past authorization, so this cell
 	// needs a readable project to reach it.
 	svc.Projects = fakeProjects{workspace: "tea-a"}
-	if _, err := svc.projectMetrics(ctx, ProjectMetricQuery{Project: "prj-x", Metric: MetricCPULimit}); !errors.Is(err, core.ErrBadRequest) {
+	if _, err := svc.projectMetrics(ctx, ProjectMetricQuery{Project: "prj-x", Metric: MetricCPULimit}, nil); !errors.Is(err, core.ErrBadRequest) {
 		t.Errorf("a limit is not a view chart: got %v", err)
 	}
 	svc.Projects = nil
-	if _, err := svc.projectMetrics(ctx, ProjectMetricQuery{Project: "prj-x", Metric: MetricCPU}); !errors.Is(err, ErrProjectMetricsUnavailable) {
+	if _, err := svc.projectMetrics(ctx, ProjectMetricQuery{Project: "prj-x", Metric: MetricCPU}, nil); !errors.Is(err, ErrProjectMetricsUnavailable) {
 		t.Errorf("no projects store: got %v", err)
 	}
 }

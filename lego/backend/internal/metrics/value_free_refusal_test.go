@@ -71,11 +71,11 @@ func TestMetricsRefusalsNeverEchoTheValue(t *testing.T) {
 			return err
 		}},
 		{"project metric", func() error {
-			_, err := project.projectMetrics(ctx, ProjectMetricQuery{Project: "prj-x", Metric: m})
+			_, err := project.projectMetrics(ctx, ProjectMetricQuery{Project: "prj-x", Metric: m}, nil)
 			return err
 		}},
 		{"project groupBy", func() error {
-			_, err := project.projectMetrics(ctx, ProjectMetricQuery{Project: "prj-x", Metric: MetricCPU, GroupBy: m})
+			_, err := project.projectMetrics(ctx, ProjectMetricQuery{Project: "prj-x", Metric: MetricCPU, GroupBy: m}, nil)
 			return err
 		}},
 		{"GraphQL metrics name", func() error { _, err := metricsQueryInputFromArgs(map[string]any{"name": m}); return err }},

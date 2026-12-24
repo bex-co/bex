@@ -432,7 +432,7 @@ func TestLokiHostBreakdownOnLoki(t *testing.T) {
 		t.Fatalf("push: HTTP %d", resp.StatusCode)
 	}
 
-	source := NewLokiRequestMetricsSource(base, hc)
+	source := NewRecordedRequestMetricsSource(base, "", hc)
 	totals := map[string]float64{}
 	// Loki ingests asynchronously; poll briefly until both hosts are visible.
 	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(time.Second) {

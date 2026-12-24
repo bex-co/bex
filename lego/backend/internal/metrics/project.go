@@ -351,19 +351,30 @@ func (s *Service) loadProjectMetricsResources(ctx context.Context, project strin
 	return workspace, all, nil
 }
 
-// projectMetrics reads one chart of a project's Service Metrics view. It is
-// reached from the GraphQL resolver's closure, so its reads name their verb.
-func (s *Service) projectMetrics(ctx context.Context, q ProjectMetricQuery) (ProjectMetrics, error) {
+// projectMetrics answers GraphQL projectMetrics: one chart of q.Project's
+// Service Metrics view, bandwidth in MB. parseErr is the refusal of a query
+// that did not parse. The project resolves (and authorizes) before parseErr,
+// the metric, groupBy, window, region or filter document is judged, like the
+// REST project-scope reads: an unauthorized caller reads the scope's refusal,
+// never an argument's 400 naming which argument was wrong.
+func (s *Service) projectMetrics(ctx context.Context, q ProjectMetricQuery, parseErr error) (ProjectMetrics, error) {
 	ctx = core.WithRequestMemo(core.WithAuditVerb(ctx, AuditVerbMetrics))
-	// The project scope resolves (and authorizes) before the metric, groupBy,
-	// window, region or filter document is judged, like the REST
-	// project-scope reads: an unauthorized caller reads the scope's refusal,
-	// never an argument's 400 naming which argument was wrong.
-	workspace, all, err := s.loadProjectMetricsResources(ctx, q.Project)
+	resolved, err := s.openMetricRead(ctx, metricRead{
+		scope:      savedsearch.ScopeRequest{Project: q.Project},
+		view:       true,
+		parseErr:   parseErr,
+		scopeFirst: true,
+	})
 	if err != nil {
 		return ProjectMetrics{}, err
 	}
-	return s.runProjectMetrics(ctx, workspace, all, q)
+	result, err := s.runProjectMetrics(ctx, resolved.WorkspaceID, resolved.Resources, q)
+	if err == nil && q.Metric == MetricBandwidth {
+		for i := range result.Series {
+			bandwidthInMB(&result.Series[i].MetricSeries)
+		}
+	}
+	return result, err
 }
 
 func (s *Service) runProjectMetrics(ctx context.Context, workspace string, all []savedsearch.Resource, q ProjectMetricQuery) (ProjectMetrics, error) {

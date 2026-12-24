@@ -54,10 +54,8 @@ const lokiSplitBucket = 15 * time.Minute
 type lokiReader struct {
 	hc   *http.Client
 	base string
-	// selector is the query's stream selector, `{matcher, ...}`; pipeline is
-	// whatever lokiQueryFor appends to it (json and label-filter stages).
-	selector string
-	pipeline string
+	// query is the query's full LogQL (lokiQueryFor).
+	query string
 	// pageQ is the query with Limit set to one request's line cap (lokiFetchLimit).
 	pageQ LogQuery
 }
@@ -120,11 +118,11 @@ func (r lokiReader) outward(ctx context.Context, from, end time.Time) ([]LogEntr
 	return r.pageQ.capToLimit(sortedEntries(lines)), nil
 }
 
-// read is one query_range over [from, end) for the query's selector and
-// pipeline, as raw candidates; end is exclusive and sent as it is.
+// read is one query_range over [from, end) for the query's LogQL, as raw
+// candidates; end is exclusive and sent as it is.
 func (r lokiReader) read(ctx context.Context, from, end time.Time) ([]LogEntry, error) {
 	u := fmt.Sprintf("%s/loki/api/v1/query_range?%s", r.base, url.Values{
-		"query": {r.selector + r.pipeline},
+		"query": {r.query},
 		"start": {strconv.FormatInt(from.UnixNano(), 10)},
 		"end":   {strconv.FormatInt(end.UnixNano(), 10)},
 		"limit": {strconv.FormatInt(r.pageQ.Limit, 10)},

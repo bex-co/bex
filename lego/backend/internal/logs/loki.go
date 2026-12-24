@@ -85,8 +85,7 @@ func NewLokiSource(base string, hc *http.Client) LogHistorySource {
 		}
 		reader := lokiReader{
 			hc: hc, base: base, pageQ: pageQ,
-			selector: lokiSelectorFor(namespace, q),
-			pipeline: lokiPipelineFor(q),
+			query: lokiQueryFor(namespace, q),
 		}
 		return scanLokiWindow(ctx, q, start, end, lokiScansLines(q), lokiScanBudget, reader.fetch)
 	}

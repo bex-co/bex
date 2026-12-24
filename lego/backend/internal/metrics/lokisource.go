@@ -49,23 +49,16 @@ import (
 // (histogram_quantile over *_seconds_bucket).
 const lokiLatencyNanoDivisor = "1000000000"
 
-// NewLokiRequestMetricsSource returns a RequestLogMetrics source backed by a
-// LogQL metric query_range over the App's request-log streams. base is
-// BEX_LOKI_URL; hc nil => http.DefaultClient (mirrors NewLokiSource). The
+// NewRecordedRequestMetricsSource returns the production RequestLogMetrics
+// source, backed by a LogQL metric query_range over the App's request-log
+// streams in Loki at loki (BEX_LOKI_URL); hc nil => core.UpstreamClient. The
 // service sends it every http_requests and http_latency read it can serve: a
 // host/path filter or a per-host breakdown, and the unfiltered count and
 // latency too (w4/m119, w4/605). Any other metric yields no series rather than
-// an error.
-func NewLokiRequestMetricsSource(base string, hc *http.Client) RequestMetricsSource {
-	return NewRecordedRequestMetricsSource(base, "", hc)
-}
-
-// NewRecordedRequestMetricsSource returns the production RequestLogMetrics
-// source: NewLokiRequestMetricsSource's, except that a read the recorded
-// series can answer (recordedQualifies) reads the whole buckets they cover
-// from Prometheus at prom (BEX_PROM_URL), and only the rest from Loki
-// (w22/m1206). A failed recorded read is read from Loki alone. An empty prom
-// reads Loki alone.
+// an error. A read the recorded series can answer (recordedQualifies) reads
+// the whole buckets they cover from Prometheus at prom (BEX_PROM_URL), and only
+// the rest from Loki (w22/m1206). A failed recorded read is read from Loki
+// alone. An empty prom reads Loki alone.
 func NewRecordedRequestMetricsSource(loki, prom string, hc *http.Client) RequestMetricsSource {
 	return newRecordedRequestMetricsSource(loki, prom, hc, nil)
 }

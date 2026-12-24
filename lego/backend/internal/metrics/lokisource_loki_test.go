@@ -100,7 +100,7 @@ func TestLokiRequestMetricsClipToWindowOnLoki(t *testing.T) {
 		t.Fatalf("push: HTTP %d", resp.StatusCode)
 	}
 
-	source := NewLokiRequestMetricsSource(base, hc)
+	source := NewRecordedRequestMetricsSource(base, "", hc)
 	query := func(req RequestMetricsRequest) ([]MetricSeries, error) {
 		req.Namespace, req.App, req.Paths = ns, "web", []string{"/a"}
 		if req.Resolution == 0 {
@@ -499,7 +499,7 @@ func TestLokiRequestReadsMatchOneClippedReadOnLoki(t *testing.T) {
 		t.Fatalf("push: HTTP %d", resp.StatusCode)
 	}
 
-	source := NewLokiRequestMetricsSource(base, hc)
+	source := NewRecordedRequestMetricsSource(base, "", hc)
 	window := func(req RequestMetricsRequest) RequestMetricsRequest {
 		req.Namespace, req.App, req.Resolution, req.Start, req.End = ns, "web", time.Minute, start, end
 		return req

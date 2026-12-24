@@ -237,7 +237,7 @@ func TestQuantileListRangeRefusedOnEverySurface(t *testing.T) {
 	}
 	if _, err := svc.projectMetrics(context.Background(), ProjectMetricQuery{
 		Project: "prj-x", Metric: MetricHTTPLatency, Quantiles: []float64{2},
-	}); !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "quantile") {
+	}, nil); !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "quantile") {
 		t.Errorf("projectMetrics quantiles=[2]: err=%v, want a bad request naming quantile", err)
 	}
 	result, err := mcpSession(t, svc).CallTool(context.Background(), &mcp.CallToolParams{Name: "get_metrics", Arguments: map[string]any{

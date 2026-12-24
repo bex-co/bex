@@ -140,7 +140,7 @@ func TestLokiRequestReadsPlan(t *testing.T) {
 // window crosses a step the query is still the same, its bounds one step on.
 func TestLokiRequestReadPollsRepeatTheWholeBucketQuery(t *testing.T) {
 	ts, calls := recordingLoki(t, func(lokiCall) string { return emptyMatrix })
-	source := NewLokiRequestMetricsSource(ts.URL, ts.Client())
+	source := NewRecordedRequestMetricsSource(ts.URL, "", ts.Client())
 	wholeBucketCall := func(end time.Time) lokiCall {
 		t.Helper()
 		before := len(calls())
@@ -200,7 +200,7 @@ func TestLokiRequestReadJoinsItsCallsSeries(t *testing.T) {
 		}
 		return emptyMatrix
 	})
-	series, err := NewLokiRequestMetricsSource(ts.URL, ts.Client())(context.Background(), RequestMetricsRequest{
+	series, err := NewRecordedRequestMetricsSource(ts.URL, "", ts.Client())(context.Background(), RequestMetricsRequest{
 		Namespace: "tea-x", App: "web", Metric: MetricHTTPRequests, GroupBy: "status",
 		Resolution: time.Minute, Start: start, End: end,
 	})
@@ -237,7 +237,7 @@ func TestLokiRequestReadFailsWithAnyCall(t *testing.T) {
 		}
 		return emptyMatrix
 	})
-	if _, err := NewLokiRequestMetricsSource(ts.URL, ts.Client())(context.Background(), RequestMetricsRequest{
+	if _, err := NewRecordedRequestMetricsSource(ts.URL, "", ts.Client())(context.Background(), RequestMetricsRequest{
 		Namespace: "tea-x", App: "web", Metric: MetricHTTPRequests, Resolution: time.Minute, Start: start, End: end,
 	}); err == nil {
 		t.Fatal("a read whose last-bucket call failed answered, want the error")

@@ -469,19 +469,10 @@ func (s *Service) queryLogLabelValues(ctx context.Context, resolved savedsearch.
 	return mergedLabelValues(label, all), nil
 }
 
-// queryProjectLogPage reads one page of a project view, and the resources it
-// read: what LogList.resources names.
-func (s *Service) queryProjectLogPage(ctx context.Context, project, region string, rawDoc any, q LogQuery) (logPage, []savedsearch.Resource, error) {
-	// Reached from the GraphQL resolver's closure: the reads record as the
-	// resource read they are.
-	ctx = core.WithRequestMemo(core.WithAuditVerb(ctx, AuditVerbQueryLogs))
-	workspace, all, err := s.loadProjectLogResources(ctx, project)
-	if err != nil {
-		return logPage{}, nil, err
-	}
-	return s.queryLoadedProjectLogPage(ctx, workspace, all, project, region, rawDoc, q)
-}
-
+// queryLoadedProjectLogPage reads one page of a project view, and the
+// resources it read: what LogList.resources names. all is every resource the
+// project lists for one, loaded and authorized in workspace
+// (loadProjectLogResources).
 func (s *Service) queryLoadedProjectLogPage(ctx context.Context, workspace string, all []savedsearch.Resource, project, region string, rawDoc any, q LogQuery) (logPage, []savedsearch.Resource, error) {
 	v, err := newProjectView(project, region, rawDoc, &q)
 	if err != nil {
@@ -511,8 +502,8 @@ func (s *Service) queryLoadedProjectLogPage(ctx context.Context, workspace strin
 // records: each read is a LogLabelValues of one resource.
 const AuditVerbLogLabelValues = "logs.LogLabelValues"
 
-// queryProjectLabelValues lists the values one label takes across a project
-// view's resources (w3/079): Render's logValues(input: {label, logQuery:
+// queryLoadedProjectLabelValues lists the values one label takes across a
+// project view's resources (w3/079): Render's logValues(input: {label, logQuery:
 // {project, region, …}}), which feeds its Edit view's value pickers with the
 // region the view's picker names (w8/427). The scope is the
 // view's, resolved and authorized as a page read resolves it, so it reads at
@@ -523,15 +514,6 @@ const AuditVerbLogLabelValues = "logs.LogLabelValues"
 // A datastore, whose lines carry only an instance, a level and a Postgres's
 // type, adds nothing to another label, and a resource that refuses or is gone
 // by its read adds nothing either.
-func (s *Service) queryProjectLabelValues(ctx context.Context, project, region string, rawDoc any, label string, q LogQuery) ([]string, error) {
-	ctx = core.WithRequestMemo(core.WithAuditVerb(ctx, AuditVerbLogLabelValues))
-	workspace, all, err := s.loadProjectLogResources(ctx, project)
-	if err != nil {
-		return nil, err
-	}
-	return s.queryLoadedProjectLabelValues(ctx, workspace, all, project, region, rawDoc, label, q)
-}
-
 func (s *Service) queryLoadedProjectLabelValues(ctx context.Context, workspace string, all []savedsearch.Resource, project, region string, rawDoc any, label string, q LogQuery) ([]string, error) {
 	ctx = core.WithAuditVerb(ctx, AuditVerbLogLabelValues)
 	if err := checkLabel(label, projectDiscoverableLabels); err != nil {

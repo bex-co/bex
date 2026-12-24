@@ -373,7 +373,7 @@ type RequestMetricsRequest struct {
 	StatusCodes   []string
 	GroupBy       string
 	// Host/Path are the per-request filters served by the request-log backend
-	// (NewLokiRequestMetricsSource, w5/m58). The Prometheus source ignores them
+	// (NewRecordedRequestMetricsSource, w5/m58). The Prometheus source ignores them
 	// (a host/path read is never routed to it); the Loki source turns them into
 	// LogQL line filters over the Traefik access log's RequestHost/RequestPath.
 	Hosts []string
