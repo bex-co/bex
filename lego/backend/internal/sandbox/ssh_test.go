@@ -188,6 +188,7 @@ func TestHoldSSHKeepsAnOpenShellsSandboxActivePG(t *testing.T) {
 	f, _ := newSSHFixture(t, "Running", "60")
 	f.svc.Base.Workspace = fakeWorkspace{"id-a": tenant.ID}
 	f.meter.keys = []store.SandboxTenantKey{{WorkspaceID: tenant.ID, APIKey: "key-a"}}
+	f.os.set("os-1", func(b *fakeBox) { b.metadata[metadataWorkspace] = tenant.ID })
 	f.svc.Activity = st
 	f.now = f.now.Add(-time.Hour + 30*time.Second) // created 30 s ago
 	for range 6 {
