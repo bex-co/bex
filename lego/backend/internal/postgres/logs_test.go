@@ -367,3 +367,64 @@ func TestQueryDatabaseLogsRejectsNonPostgresIDsAcrossSurfaces(t *testing.T) {
 		t.Fatalf("QueryDatabaseLogs(%s) = %+v, err=%v, delegated=%d; want 1 delegated entry", pgID, entries, err, delegated)
 	}
 }
+
+// A read addressed to a read replica's derived id resolves the replica
+// itself, as the generic logs read does (authorizeLogDatabase in the logs
+// package): the replica-addressed postgres logs read returned only the
+// replica cluster's pods, never 404 and never the primary's or a sibling
+// replica's lines. The primary id keeps reading every cluster's pods.
+func TestQueryDatabaseLogsOnReplicaIDReadsReplicaPodsOnly(t *testing.T) {
+	svc, primaryID, eastID := newReplicaTestService(t)
+	ctx := ctxAs("user-a")
+	seedPods(t, svc, primaryID, "primary-1")
+	seedPods(t, svc, appv1alpha1.ReadReplicaClusterName(primaryID, "east"), "east-1")
+	seedPods(t, svc, appv1alpha1.ReadReplicaClusterName(primaryID, "west"), "west-1")
+	podLines := map[string]string{
+		"primary-1": "2026-07-15T10:00:00.000000000Z LOG: primary line\n",
+		"east-1":    "2026-07-15T10:00:01.000000000Z LOG: east line\n",
+		"west-1":    "2026-07-15T10:00:02.000000000Z LOG: west line\n",
+	}
+	svc.PodLogs = staticPodLogs(podLines)
+
+	entries, err := svc.QueryDatabaseLogs(ctx, eastID, DatabaseLogQuery{Limit: 10})
+	if err != nil {
+		t.Fatalf("QueryDatabaseLogs(replica) = %v, want the replica's own lines", err)
+	}
+	if len(entries) != 1 || entries[0].Labels["instance"] != "east-1" || !strings.Contains(entries[0].Message, "east line") {
+		t.Fatalf("replica logs = %+v, want only east-1's line", entries)
+	}
+
+	// The primary id reads every cluster, as the generic logs read does.
+	entries, err = svc.QueryDatabaseLogs(ctx, primaryID, DatabaseLogQuery{Limit: 10})
+	if err != nil {
+		t.Fatalf("QueryDatabaseLogs(primary) = %v", err)
+	}
+	if len(entries) != 3 {
+		t.Fatalf("primary logs = %d entries, want all 3 pods' lines", len(entries))
+	}
+
+	// An unknown replica key 404s.
+	if _, err := svc.QueryDatabaseLogs(ctx, core.ReadReplicaID(primaryID, "nope"), DatabaseLogQuery{Limit: 10}); !errors.Is(err, core.ErrNotFound) {
+		t.Fatalf("QueryDatabaseLogs(unknown replica) = %v, want ErrNotFound", err)
+	}
+}
+
+// With the durable source wired, a replica id delegates to it unchanged —
+// the generic logs core resolves and filters the replica itself — instead
+// of falling through to the direct pod path, which answered 404.
+func TestQueryDatabaseLogsDelegatesReplicaIDWhenDurableSourceIsWired(t *testing.T) {
+	replicaID := core.ReadReplicaID(ids.New(ids.Postgres), "east")
+	want := DatabaseLogEntry{Message: "durable", Labels: map[string]string{"service": replicaID}}
+	var gotName string
+	svc := &Service{DatabaseLogs: func(_ context.Context, name string, _ DatabaseLogQuery) ([]DatabaseLogEntry, error) {
+		gotName = name
+		return []DatabaseLogEntry{want}, nil
+	}}
+	entries, err := svc.QueryDatabaseLogs(context.Background(), replicaID, DatabaseLogQuery{Limit: 7})
+	if err != nil {
+		t.Fatalf("QueryDatabaseLogs(replica) = %v, want delegation", err)
+	}
+	if gotName != replicaID || len(entries) != 1 || entries[0].Message != want.Message {
+		t.Fatalf("delegate got name=%q entries=%+v, want name=%q and %+v", gotName, entries, replicaID, want)
+	}
+}
