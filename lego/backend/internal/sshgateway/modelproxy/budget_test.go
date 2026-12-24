@@ -58,7 +58,7 @@ func (c cannedUpstream) RoundTrip(*http.Request) (*http.Response, error) {
 // budgetHarness is harness() plus the cumulative budget knobs the default
 // harness leaves unset (round-13 #8). The returned counter is the number of
 // bex-api credential mints actually performed.
-func budgetHarness(t *testing.T, perSession, perWorkspace int, limits *sshgateway.SessionLimiter) (*httptest.Server, *atomic.Int64) {
+func budgetHarness(t *testing.T, perSession, perWorkspace int) (*httptest.Server, *atomic.Int64) {
 	t.Helper()
 	st := &fakeStore{session: liveSession("https://api.anthropic.com/v1")}
 	minter := &agentsession.ModelMinter{
@@ -79,8 +79,12 @@ func budgetHarness(t *testing.T, perSession, perWorkspace int, limits *sshgatewa
 			URL: api.URL + agentsession.InternalModelMintPath, Secret: secret,
 			HTTP: &http.Client{Transport: countingTransport{inner: apiTransport, count: mints}},
 		},
-		HTTP:                    &http.Client{Transport: cannedUpstream{count: &atomic.Int64{}}},
-		Limits:                  limits,
+		HTTP: &http.Client{Transport: cannedUpstream{count: &atomic.Int64{}}},
+		// Isolate the budget. The default cap of 2 requests at once per source
+		// answers 429 too, and a finished exchange gives its slot back only after
+		// its caller has read the response, so on a loaded machine it refused the
+		// next of a sequence.
+		Limits:                  sshgateway.NewSessionLimiter(1000, 1000),
 		MaxRequestsPerSession:   perSession,
 		MaxRequestsPerWorkspace: perWorkspace,
 	}
@@ -95,7 +99,7 @@ func budgetHarness(t *testing.T, perSession, perWorkspace int, limits *sshgatewa
 // cumulative per-session budget refuses the Nth exchange with 429 BEFORE any
 // credential is minted.
 func TestProxySessionRequestBudget(t *testing.T) {
-	proxy, mints := budgetHarness(t, 2, 0, nil)
+	proxy, mints := budgetHarness(t, 2, 0)
 	for i := 1; i <= 2; i++ {
 		resp := request(t, proxy, "ags-one", "/v1/messages", "X-Api-Key", "placeholder")
 		if resp.StatusCode != http.StatusOK {
@@ -117,7 +121,7 @@ func TestProxySessionRequestBudget(t *testing.T) {
 // (keyed by the `<ws>` every `<ws>-sandbox` session derives from), so even
 // with the per-session dimension disabled the aggregate still refuses.
 func TestProxyWorkspaceRequestBudget(t *testing.T) {
-	proxy, mints := budgetHarness(t, 0, 2, nil)
+	proxy, mints := budgetHarness(t, 0, 2)
 	for i := 1; i <= 2; i++ {
 		resp := request(t, proxy, "ags-one", "/v1/messages", "X-Api-Key", "placeholder")
 		if resp.StatusCode != http.StatusOK {
@@ -137,7 +141,7 @@ func TestProxyWorkspaceRequestBudget(t *testing.T) {
 
 // 0 disables a dimension: the pre-round-13 behavior, byte-identical.
 func TestProxyBudgetDisabled(t *testing.T) {
-	proxy, mints := budgetHarness(t, 0, 0, nil)
+	proxy, mints := budgetHarness(t, 0, 0)
 	for i := 0; i < 5; i++ {
 		resp := request(t, proxy, "ags-one", "/v1/messages", "X-Api-Key", "placeholder")
 		if resp.StatusCode != http.StatusOK {
@@ -153,10 +157,7 @@ func TestProxyBudgetDisabled(t *testing.T) {
 // The budget is shared across concurrent connections atomically: with a
 // budget of N, exactly N exchanges succeed no matter how they race.
 func TestProxyBudgetAtomicAcrossConnections(t *testing.T) {
-	// Isolate the budget: the default per-source concurrency cap (5) would
-	// shed most of the burst before the budget is ever consulted. Generous
-	// caps let all 32 exchanges reach the budget simultaneously.
-	proxy, mints := budgetHarness(t, 8, 0, sshgateway.NewSessionLimiter(1000, 1000))
+	proxy, mints := budgetHarness(t, 8, 0)
 	var ok, rejected atomic.Int64
 	var wg sync.WaitGroup
 	for i := 0; i < 32; i++ {
