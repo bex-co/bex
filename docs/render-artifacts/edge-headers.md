@@ -145,7 +145,7 @@ The `TRACE` page, 155 bytes, each line ending in CRLF:
 </html>
 ```
 
-bex's entrypoint plugin answers each row in the same order (`edgeRefusal` in `clientipheaders.go`), and a static site's redirect and marker instances answer its 256th field (`staticSiteFieldsRefused`). Four differences stay, left with [w8-routine/498](../../.pm/w8-routine/498.md) for the user:
+bex's entrypoint plugin answers each row in the same order (`edgeRefusal` in `clientipheaders.go`), and a static site's redirect and marker instances answer its 256th field (`staticSiteFieldsRefused`). Four differences stay, parked with [w8-routine/498](../../.pm/w8-routine/blocked/498.md) for the user:
 
 - Traefik's entrypoint decodes `%2e` and cleans `.` and `..` segments out of the path before any middleware (`sanitizePath`, on by default in v3.7.17), so the plugin sees `/../` and `/%2e%2e/` as `/` and they are served as the root. Only a climb behind an escaped slash, `/..%2f`, is still refused. The platform's own rules on the same entrypoints rely on that cleaning (`deploy/gitops/charts/obs-sign-in-edge/edge.yaml`).
 - Traefik's entrypoint answers `CONNECT` with an empty `501` and no `server` before any middleware (`denyConnect`).
