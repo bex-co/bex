@@ -42,6 +42,9 @@ type Metrics struct {
 	twoFactor                  *prometheus.CounterVec
 	gitUpstream                *prometheus.CounterVec
 	modelUsage                 *prometheus.CounterVec
+	modelBodyBytes             prometheus.Histogram
+	modelSandboxCalls          prometheus.Histogram
+	modelCalls                 prometheus.Gauge
 	egressConns                *prometheus.CounterVec
 	egressBytes                *prometheus.CounterVec
 	sandboxBrokerRequests      *prometheus.CounterVec
@@ -131,7 +134,7 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 		}, []string{"result"}),
 		limitRejections: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "bex", Subsystem: "ssh_gateway", Name: "limit_rejections_total",
-			Help: "Connections and streams refused by a concurrency limit, by scope: global and identity (BEX_SSH_MAX_SESSIONS[_PER_IDENTITY]), sandbox_global and sandbox_identity (BEX_SANDBOX_MAX_STREAMS[_PER_IDENTITY]), sandbox_platform_global and sandbox_platform_identity (BEX_SANDBOX_MAX_PLATFORM_STREAMS[_PER_KEY]), sandbox_detached (BEX_SANDBOX_MAX_DETACHED_STREAMS: an exec whose client left was ended, not read on), channel_*, listener_*, archive_index_*, and model_* (a model call over the request-body cap or a session's or workspace's request budget).",
+			Help: "Connections and streams refused by a concurrency limit, by scope: global and identity (BEX_SSH_MAX_SESSIONS[_PER_IDENTITY]), sandbox_global and sandbox_identity (BEX_SANDBOX_MAX_STREAMS[_PER_IDENTITY]), sandbox_platform_global and sandbox_platform_identity (BEX_SANDBOX_MAX_PLATFORM_STREAMS[_PER_KEY]), sandbox_detached (BEX_SANDBOX_MAX_DETACHED_STREAMS: an exec whose client left was ended, not read on), channel_*, listener_*, archive_index_*, and model_* (a model call over the request-body cap, the gateway's or its sandbox's calls at once, or its session's or workspace's request budget).",
 		}, []string{"scope"}),
 		channels: prometheus.NewCounter(prometheus.CounterOpts{
 			Namespace: "bex", Subsystem: "ssh_gateway", Name: "channels_total",
@@ -165,6 +168,23 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 			Namespace: "bex", Subsystem: "ssh_gateway", Name: "model_proxy_usage_reports_total",
 			Help: "Platform model route token-usage reports (w10/m14) by bounded result: reported, retried, looked_up, estimated, unparsed, dropped_queue_full, dropped_failed.",
 		}, []string{"result"}),
+		// w36/043: how near model calls come to the model proxy's limits. No
+		// model label: on a workspace's own key the sandbox names the model.
+		modelBodyBytes: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Namespace: "bex", Subsystem: "ssh_gateway", Name: "model_proxy_request_body_bytes",
+			Help: "Size of the model calls' request bodies, those refused for their size included (at the length they declare, or just past the cap when they declare none).",
+			// 64 KiB to 32 MiB, Anthropic's own limit, with the 4 MiB cap between.
+			Buckets: prometheus.ExponentialBuckets(64<<10, 2, 10),
+		}),
+		modelSandboxCalls: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Namespace: "bex", Subsystem: "ssh_gateway", Name: "model_proxy_sandbox_calls_in_flight",
+			Help:    "Model calls the calling sandbox had in flight on this replica as each call was admitted, that call included. Its cap is BEX_AGENT_MODEL_MAX_CONNS_PER_POD.",
+			Buckets: []float64{1, 2, 3, 4, 6, 8, 16},
+		}),
+		modelCalls: prometheus.NewGauge(prometheus.GaugeOpts{
+			Namespace: "bex", Subsystem: "ssh_gateway", Name: "model_proxy_calls_in_flight",
+			Help: "Model calls this replica currently holds: how close it is to BEX_AGENT_MODEL_MAX_CONNS.",
+		}),
 		egressConns: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "bex", Subsystem: "ssh_gateway", Name: "egress_proxy_connections_total",
 			Help: "Agent-session egress proxy requests (w10/m19) by bounded result: allowed, or the refusal reason (provider, private, port, tier, sni, dns, dial, budget, ...). No host, URL or session label.",
@@ -246,7 +266,7 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 	for _, transport := range []string{ExecTransportWebSocket, ExecTransportSPDY} {
 		m.execStreams.WithLabelValues(transport)
 	}
-	registerer.MustRegister(m.handshakes, m.authentications, m.activeSessions, m.activeSandboxStreams, m.detachedStreams, m.sessions, m.durations, m.limitRejections, m.channels, m.activeChannels, m.reauths, m.sessionWakes, m.webShellWakes, m.twoFactor, m.gitUpstream, m.modelUsage, m.egressConns, m.egressBytes, m.sandboxBrokerRequests, m.sandboxBrokerOverlaps, m.sandboxBrokerLookupSeconds, m.sandboxBrokerCache, m.drainBuffered, m.drainFallbacks, m.execStreams, m.channelRequests, m.sftpBytes, m.forwardedChannels, m.forwardedBytes)
+	registerer.MustRegister(m.handshakes, m.authentications, m.activeSessions, m.activeSandboxStreams, m.detachedStreams, m.sessions, m.durations, m.limitRejections, m.channels, m.activeChannels, m.reauths, m.sessionWakes, m.webShellWakes, m.twoFactor, m.gitUpstream, m.modelUsage, m.modelBodyBytes, m.modelSandboxCalls, m.modelCalls, m.egressConns, m.egressBytes, m.sandboxBrokerRequests, m.sandboxBrokerOverlaps, m.sandboxBrokerLookupSeconds, m.sandboxBrokerCache, m.drainBuffered, m.drainFallbacks, m.execStreams, m.channelRequests, m.sftpBytes, m.forwardedChannels, m.forwardedBytes)
 	return m
 }
 
@@ -399,6 +419,24 @@ func (m *Metrics) ModelUsageReport(result string) {
 	if m != nil {
 		m.modelUsage.WithLabelValues(result).Inc()
 	}
+}
+
+// ModelRequestBody records the size of one model call's request body (w36/043).
+func (m *Metrics) ModelRequestBody(bytes int64) {
+	if m != nil {
+		m.modelBodyBytes.Observe(float64(bytes))
+	}
+}
+
+// ModelCallStarted records one admitted model call and how many its sandbox
+// then has in flight, that one included (w36/043). The result records its end.
+func (m *Metrics) ModelCallStarted(sandboxCalls int) (end func()) {
+	if m == nil {
+		return func() {}
+	}
+	m.modelSandboxCalls.Observe(float64(sandboxCalls))
+	m.modelCalls.Inc()
+	return m.modelCalls.Dec
 }
 
 // EgressProxyConnection records one egress proxy request outcome (w10/m19):

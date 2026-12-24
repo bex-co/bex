@@ -92,7 +92,7 @@ const WaitingForSandboxCapacity = "sandbox_capacity"
 const (
 	waitingForDescription   = "What a working session waits for before its turn can start: sandbox_capacity while no sandbox machine has room for it; null otherwise."
 	waitingSinceDescription = "When the session began waiting for what waitingFor names; null when it does not wait."
-	failureCauseDescription = "What caused the failure failureReasonCode names. Beside SANDBOX_START_FAILED: pool_full, image_pull, runtime, quota or unknown. Beside AGENT_SESSION_MODEL_PROVIDER_UNAVAILABLE: the provider's status, such as http_503. Beside AGENT_SESSION_MODEL_RATE_LIMITED: rate_limited. Beside AGENT_SESSION_TURN_LIMIT_REACHED, the limit the turn ended on: turn_timeout, no_progress, tool_call_timeout, max_tokens or max_turn_requests. Null beside any other code."
+	failureCauseDescription = "What caused the failure failureReasonCode names. Beside SANDBOX_START_FAILED: pool_full, image_pull, runtime, quota or unknown. Beside AGENT_SESSION_MODEL_PROVIDER_UNAVAILABLE: the provider's status, such as http_503. Beside AGENT_SESSION_MODEL_RATE_LIMITED: rate_limited. Beside AGENT_SESSION_TURN_LIMIT_REACHED, the limit the turn ended on: turn_timeout, no_progress, tool_call_timeout, max_tokens, max_turn_requests, model_request_size, model_concurrency, session_model_requests or workspace_model_requests. Null beside any other code."
 )
 
 // startState is what a view shows of a session's start: what it waits for and

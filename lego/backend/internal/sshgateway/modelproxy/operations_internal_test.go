@@ -17,9 +17,11 @@ limitations under the License.
 package modelproxy
 
 import (
+	"fmt"
 	"net/http"
 	"os"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/agentsession"
@@ -66,24 +68,60 @@ func TestAllowedProviderOperationOpenRouterChatCompletions(t *testing.T) {
 	}
 }
 
-// The driver reports the proxy's own refusals as they are; one it did not
-// recognize would reach the user as the provider's rate limit or outage.
+// The driver names the limit behind a refusal of the proxy's, and reports its
+// other refusals as they are. One it did not recognize would reach the user as
+// the provider's rate limit or outage.
 func TestDriverRecognizesProxyRefusals(t *testing.T) {
-	source, err := os.ReadFile("../../../../agent-image/driver/src/errors.ts")
-	if err != nil {
-		t.Fatal(err)
+	read := func(name string) string {
+		t.Helper()
+		source, err := os.ReadFile("../../../../agent-image/driver/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(source)
 	}
-	pattern := regexp.MustCompile(`const proxyRefusal =\s+/(.+)/;`).FindSubmatch(source)
+	errorsTS, limitsTest := read("src/errors.ts"), read("test/model-limits.test.ts")
+	limits := map[string]*regexp.Regexp{}
+	for _, m := range regexp.MustCompile(`(\w+): \{\s+said: /(.+)/,`).FindAllStringSubmatch(errorsTS, -1) {
+		limits[m[1]] = regexp.MustCompile(m[2])
+	}
+	limitOf := func(text string) string {
+		var named []string
+		for limit, said := range limits {
+			if said.MatchString(text) {
+				named = append(named, limit)
+			}
+		}
+		return strings.Join(named, " and ")
+	}
+	for _, tc := range []struct {
+		status      int
+		text, limit string
+	}{
+		{http.StatusRequestEntityTooLarge, requestBodyTooLarge, "model_request_size"},
+		{statusTooManyConcurrent, tooManyConcurrent, "model_concurrency"},
+		{statusBudgetExhausted, sessionBudgetExhausted, "session_model_requests"},
+		{statusBudgetExhausted, workspaceBudgetExhausted, "workspace_model_requests"},
+	} {
+		if got := limitOf(tc.text); got != tc.limit {
+			t.Errorf("the driver reads %q as %q, want %q", tc.text, got, tc.limit)
+		}
+		// What the pinned adapters are run against.
+		answer := fmt.Sprintf(`%s: \{\s+status: %d,\s+text: "%s",?\s+\}`, tc.limit, tc.status, tc.text)
+		if !regexp.MustCompile(answer).MatchString(limitsTest) {
+			t.Errorf("model-limits.test.ts does not answer %s with %d %q", tc.limit, tc.status, tc.text)
+		}
+	}
+	pattern := regexp.MustCompile(`const proxyRefusal =\s+/(.+)/;`).FindStringSubmatch(errorsTS)
 	if pattern == nil {
 		t.Fatal("errors.ts has no proxyRefusal pattern")
 	}
-	refusal := regexp.MustCompile(string(pattern[1]))
+	refusal := regexp.MustCompile(pattern[1])
 	for _, text := range []string{
-		proxyUnavailable, tooManyConcurrent, sessionBudgetExhausted, workspaceBudgetExhausted,
-		agentsession.ModelSpendCapReachedCode, agentsession.BillingBalanceDueCode,
+		proxyUnavailable, proxyBusy, agentsession.ModelSpendCapReachedCode, agentsession.BillingBalanceDueCode,
 	} {
-		if !refusal.MatchString(text) {
-			t.Errorf("the driver does not recognize %q", text)
+		if !refusal.MatchString(text) || limitOf(text) != "" {
+			t.Errorf("the driver does not report %q as it is", text)
 		}
 	}
 }

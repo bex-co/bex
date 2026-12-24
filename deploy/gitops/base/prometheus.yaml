@@ -738,10 +738,27 @@ spec:
                     action: keep
               # SSH gateway operational metrics carry bounded result/scope
               # labels only—never subjects, targets, commands, or stream data.
+              #
+              # One target per pod, like objectgw below and for its reason
+              # (w36/043): the two replicas count apart, and a scrape of the
+              # Service read one of them, so a refusal or a held stream on the
+              # other was never stored. A replaced pod is read until its last
+              # session ends.
               - job_name: bex-ssh-gateway
                 scrape_interval: 15s
-                static_configs:
-                  - targets: [bex-ssh-gateway.bex-system.svc:9090]
+                kubernetes_sd_configs:
+                  - role: pod
+                    namespaces:
+                      names: [bex-system]
+                relabel_configs:
+                  - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_component]
+                    action: keep
+                    regex: ssh-gateway
+                  - source_labels: [__meta_kubernetes_pod_ip]
+                    target_label: __address__
+                    replacement: ${1}:9090
+                  - source_labels: [__meta_kubernetes_pod_name]
+                    target_label: pod
               # The public object-storage gateway (w21/m417, ADR112 D4): bytes
               # out by origin (wasabi|cache) and requests by a closed result
               # set. The keep-list drops Go and process families; the

@@ -46,9 +46,14 @@ const (
 const FailureCodeTurnLimitReached = "AGENT_SESSION_TURN_LIMIT_REACHED"
 
 // turnLimitCauses are the failureCause values of FailureCodeTurnLimitReached:
-// bex's own bounds (TurnTimeout, TurnIdleTimeout, ToolCallTimeout), then the
-// ACP stop reasons of a prompt that was cut short.
-var turnLimitCauses = []string{"turn_timeout", "no_progress", "tool_call_timeout", "max_tokens", "max_turn_requests"}
+// bex's own bounds (TurnTimeout, TurnIdleTimeout, ToolCallTimeout), the ACP stop
+// reasons of a prompt that was cut short, then the model proxy's limits
+// (w36/043, sshgateway/modelproxy).
+var turnLimitCauses = []string{
+	"turn_timeout", "no_progress", "tool_call_timeout",
+	"max_tokens", "max_turn_requests",
+	"model_request_size", "model_concurrency", "session_model_requests", "workspace_model_requests",
+}
 
 // believedFailure is the code and cause to record for a failed turn. The
 // status file is the sandbox's own word, so it alone sets only the codes that

@@ -38,6 +38,7 @@ import {
   describeError,
   describeRawError,
   modelProviderFailure,
+  modelProxyLimit,
   stopReasonLimit,
   TurnLimitError,
 } from "./errors.js";
@@ -423,6 +424,15 @@ export async function runHeadlessTurn(
               }
               cutShort ??= stopReasonLimit(response.stopReason);
               return response;
+            } catch (error) {
+              const limit = modelProxyLimit(error);
+              if (!limit) throw error;
+              // The adapter's words can blame the provider or name a limit
+              // that is not bex's; only the sandbox's log keeps them.
+              console.error(
+                `model call refused: ${redactor.redactString(describeRawError(error))}`,
+              );
+              throw limit;
             } finally {
               bound.promptSettled();
             }

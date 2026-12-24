@@ -136,8 +136,9 @@ export type SandboxStartFailureCause =
 /**
  * The limit a turn ended on, beside `AGENT_SESSION_TURN_LIMIT_REACHED` (ADR047
  * § w36/040): bex's bound on the turn, on a stretch without progress or on one
- * tool call, or the model's output limit or the agent's limit of model
- * requests.
+ * tool call, the model's output limit or the agent's limit of model requests,
+ * or (w36/043) a limit of bex's model proxy: the size of one request, the
+ * sandbox's requests at once, or the session's or the workspace's requests.
  */
 export const TURN_LIMIT_CAUSES = [
   "turn_timeout",
@@ -145,6 +146,10 @@ export const TURN_LIMIT_CAUSES = [
   "tool_call_timeout",
   "max_tokens",
   "max_turn_requests",
+  "model_request_size",
+  "model_concurrency",
+  "session_model_requests",
+  "workspace_model_requests",
 ] as const;
 
 export type TurnLimitCause = (typeof TURN_LIMIT_CAUSES)[number];

@@ -38,6 +38,7 @@ func modelProxyFuzzSeeds(f *testing.F) {
 		`{"model":"vendor/pinned-1","model":"vendor/pinned-1"}`,
 		`{"model":"vendor/pinned-1","provider":{"allow_fallbacks":true}}`,
 		`{"model":"vendor/pinned-1","models":["other"]}`,
+		`{"model":"vendor/pinned-1","fallbacks":"default"}`,
 		`{"model":"vendor/pinned-1","plugins":[]}`,
 		`{"model":"vendor/pinned-1"} trailing`,
 		`{"model":"other"}`,

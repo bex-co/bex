@@ -550,6 +550,26 @@ const enAgentSessions: Record<string, TranslationEntry> = {
     description:
       "Turn-limit cause line (session callout, automation runs) — the agent stopped at its own limit of model requests in one turn (w36/040)",
   },
+  "agentSessions.failureCause.model_request_size": {
+    message: "The conversation grew too large for one model request",
+    description:
+      "Turn-limit cause line (session callout, automation runs) — the conversation no longer fits in one request to the model (w36/043)",
+  },
+  "agentSessions.failureCause.model_concurrency": {
+    message: "Too many model requests at once",
+    description:
+      "Turn-limit cause line (session callout, automation runs) — the agent and its sub-agents made more requests to the model at once than one sandbox may (w36/043)",
+  },
+  "agentSessions.failureCause.session_model_requests": {
+    message: "The session reached its limit of model requests",
+    description:
+      "Turn-limit cause line (session callout, automation runs) — the session has made as many requests to the model as one session may (w36/043)",
+  },
+  "agentSessions.failureCause.workspace_model_requests": {
+    message: "The workspace reached its limit of model requests",
+    description:
+      "Turn-limit cause line (session callout, automation runs) — the workspace's sessions together have made as many requests to the model as one workspace may (w36/043)",
+  },
   "agentSessions.provisioning": {
     message: "Starting the sandbox…",
     description:

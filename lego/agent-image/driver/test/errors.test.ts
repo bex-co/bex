@@ -22,6 +22,7 @@ import {
   describeError,
   describeRawError,
   modelProviderFailure,
+  modelProxyLimit,
   SessionFailureError,
 } from "../src/errors.js";
 import { museFailure } from "./helpers.js";
@@ -168,12 +169,91 @@ test("any other error is reported as it is", () => {
     museFailure("the model refused", { retryable: false }),
     new SessionFailureError("ACP session failed (connection): it closed"),
     // bex's own refusals, which arrive in the same shape.
-    museFailure(
-      "API error 429: model request budget exhausted for this session",
-    ),
     new SessionFailureError("API Error: 429 AGENT_MODEL_SPEND_CAP_REACHED: x"),
+    new SessionFailureError(
+      "API Error: 503 model proxy unavailable: too many model requests at once",
+    ),
   ]) {
+    assert.equal(modelProxyLimit(error), undefined);
     assert.equal(modelProviderFailure(error), undefined);
     assert.equal(describeError(error), describeRawError(error));
+  }
+});
+
+// The words are the pinned adapters' own, each run against a server that
+// refuses as the model proxy does (2026-12-24); model-limits.test.ts reruns all
+// but Muse Code, whose binary CI does not download.
+test("a refusal by the model proxy is the limit it names, in every adapter's words", () => {
+  const typed = (words: string) =>
+    new SessionFailureError(`ACP session failed (service): ${words}`);
+  const codex = (status: string, words: string) =>
+    typed(
+      `unexpected status ${status}: ${words}, url: http://gateway/v1/responses`,
+    );
+  const gemini = (code: number, status: string, words: string) => ({
+    code,
+    message: JSON.stringify({
+      error: { message: `${words}\n`, code, status },
+    }),
+  });
+  const muse = (code: number, words: string) =>
+    museFailure(`API error ${code}: ${words} (after 10 provider attempts)`);
+  const size = "model request body too large";
+  const atOnce = "too many concurrent model requests from this sandbox";
+  const session = "model request budget exhausted for this session";
+  const workspace = "model request budget exhausted for this workspace";
+  for (const [limit, sentence, errors] of [
+    [
+      "model_request_size",
+      "The conversation grew past the size limit of one model request; send a message to continue, or wait for the next run if an automation started it.",
+      [
+        typed(
+          "Request too large (max 32MB). Accumulated images and attachments in the conversation pushed the request over the limit. Remove older images or compact the conversation.",
+        ),
+        codex("413 Payload Too Large", size),
+        gemini(413, "Payload Too Large", size),
+        muse(413, size),
+      ],
+    ],
+    [
+      "model_concurrency",
+      "The agent made more model requests at once than one sandbox may; send a message to continue, or wait for the next run if an automation started it.",
+      [
+        typed(
+          `API Error: 503 ${atOnce}. This is a server-side issue, usually temporary — try again in a moment.`,
+        ),
+        codex("503 Service Unavailable", atOnce),
+        gemini(503, "Service Unavailable", atOnce),
+        muse(503, atOnce),
+      ],
+    ],
+    [
+      "session_model_requests",
+      "The session reached its limit of model requests; start a new session to continue, or wait for the next run if an automation started it.",
+      [
+        typed(`API Error: 400 ${session}`),
+        typed(session),
+        gemini(400, "Bad Request", session),
+        muse(400, session),
+      ],
+    ],
+    [
+      "workspace_model_requests",
+      "The workspace's sessions reached their shared limit of model requests; try again later, or wait for the next run if an automation started it.",
+      [
+        typed(`API Error: 400 ${workspace}`),
+        typed(workspace),
+        gemini(400, "Bad Request", workspace),
+        muse(400, workspace),
+      ],
+    ],
+  ] as const) {
+    for (const error of errors) {
+      const reached = modelProxyLimit(error);
+      assert.equal(reached?.limit, limit, describeRawError(error));
+      assert.equal(reached?.message, sentence);
+      // Never the provider's rate limit or outage.
+      assert.equal(modelProviderFailure(error), undefined);
+    }
   }
 });

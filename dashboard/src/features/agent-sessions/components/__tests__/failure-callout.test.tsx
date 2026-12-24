@@ -504,6 +504,19 @@ describe("FailureCallout", () => {
       ["tool_call_timeout", "One tool call ran too long"],
       ["max_tokens", "The model's reply reached its output limit"],
       ["max_turn_requests", "The agent reached its limit of model requests"],
+      [
+        "model_request_size",
+        "The conversation grew too large for one model request",
+      ],
+      ["model_concurrency", "Too many model requests at once"],
+      [
+        "session_model_requests",
+        "The session reached its limit of model requests",
+      ],
+      [
+        "workspace_model_requests",
+        "The workspace reached its limit of model requests",
+      ],
     ] as const)(
       "says the turn stopped at a limit, and which (%s), over its sentence",
       (cause, line) => {

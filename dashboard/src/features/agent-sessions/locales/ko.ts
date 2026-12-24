@@ -544,6 +544,26 @@ const koAgentSessions: Record<string, TranslationEntry> = {
     description:
       "Turn-limit cause line (session callout, automation runs) — the agent stopped at its own limit of model requests in one turn (w36/040)",
   },
+  "agentSessions.failureCause.model_request_size": {
+    message: "대화가 모델 요청 한 번의 크기 한도를 넘었습니다",
+    description:
+      "Turn-limit cause line (session callout, automation runs) — the conversation no longer fits in one request to the model (w36/043)",
+  },
+  "agentSessions.failureCause.model_concurrency": {
+    message: "동시에 보낸 모델 요청이 너무 많습니다",
+    description:
+      "Turn-limit cause line (session callout, automation runs) — the agent and its sub-agents made more requests to the model at once than one sandbox may (w36/043)",
+  },
+  "agentSessions.failureCause.session_model_requests": {
+    message: "세션이 모델 요청 한도에 도달했습니다",
+    description:
+      "Turn-limit cause line (session callout, automation runs) — the session has made as many requests to the model as one session may (w36/043)",
+  },
+  "agentSessions.failureCause.workspace_model_requests": {
+    message: "워크스페이스가 모델 요청 한도에 도달했습니다",
+    description:
+      "Turn-limit cause line (session callout, automation runs) — the workspace's sessions together have made as many requests to the model as one workspace may (w36/043)",
+  },
   "agentSessions.provisioning": {
     message: "샌드박스를 시작하는 중…",
     description:

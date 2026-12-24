@@ -41,6 +41,8 @@ func TestMetricsUseOnlyBoundedPrivacySafeLabels(t *testing.T) {
 	metrics.SandboxBrokerOverlap()
 	metrics.SandboxBrokerLookupDuration(10 * time.Millisecond)
 	metrics.SandboxBrokerCache(true)
+	metrics.ModelRequestBody(1)
+	metrics.ModelCallStarted(1)()
 
 	families, err := registry.Gather()
 	if err != nil {
@@ -62,6 +64,9 @@ func TestMetricsUseOnlyBoundedPrivacySafeLabels(t *testing.T) {
 		"bex_ssh_gateway_git_proxy_upstream_failures_total",
 		"bex_ssh_gateway_handshakes_total",
 		"bex_ssh_gateway_limit_rejections_total",
+		"bex_ssh_gateway_model_proxy_calls_in_flight",
+		"bex_ssh_gateway_model_proxy_request_body_bytes",
+		"bex_ssh_gateway_model_proxy_sandbox_calls_in_flight",
 		"bex_ssh_gateway_sandbox_broker_cache_total",
 		"bex_ssh_gateway_sandbox_broker_lookup_duration_seconds",
 		"bex_ssh_gateway_sandbox_broker_overlaps_total",

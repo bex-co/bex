@@ -199,6 +199,10 @@ spec:
               value: http://bex-api.bex-system.svc:8091/v1/agent-session-model-credentials
             - name: BEX_AGENT_MODEL_MAX_CONNS
               value: "32"
+            # On each replica. Muse Spark 1.3 and DeepSeek V4.1 Flash sessions
+            # held three or four calls over the two (ADR047 § w36/043, measured
+            # 2026-12-24); model_proxy_sandbox_calls_in_flight and the
+            # model_identity refusals say how often they wait.
             - name: BEX_AGENT_MODEL_MAX_CONNS_PER_POD
               value: "2"
             - name: BEX_AGENT_MODEL_READ_TIMEOUT

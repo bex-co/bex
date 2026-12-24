@@ -140,6 +140,7 @@ func TestProxyPlatformRoutePinsTheModel(t *testing.T) {
 		"no model":        `{"messages":[]}`,
 		"duplicate model": `{"model":"` + agentsession.DefaultDevModel + `","model":"anthropic/claude-opus-4.5"}`,
 		"fallback models": `{"model":"` + agentsession.DefaultDevModel + `","models":["anthropic/claude-opus-4.5"]}`,
+		"declined rerun":  `{"model":"` + agentsession.DefaultDevModel + `","fallbacks":"default"}`,
 		"paid plugins":    `{"model":"` + agentsession.DefaultDevModel + `","plugins":[{"id":"web"}]}`,
 		"non-string":      `{"model":["` + agentsession.DefaultDevModel + `"]}`,
 		"array body":      `[{"model":"` + agentsession.DefaultDevModel + `"}]`,

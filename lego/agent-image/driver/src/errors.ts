@@ -43,8 +43,9 @@ export const MODEL_RATE_LIMITED_CODE = "AGENT_SESSION_MODEL_RATE_LIMITED";
 const orNextRun = "or wait for the next run if an automation started it";
 
 // The failure code of a turn that ended on one of its limits. The cause says
-// which (w36/040): bex's own bounds (turn-bound.ts), or the limit the agent
-// ended its prompt on (ACP's stop reasons, in ACP's words).
+// which (w36/040): bex's own bounds (turn-bound.ts), the limit the agent ended
+// its prompt on (ACP's stop reasons, in ACP's words), or a limit of the model
+// proxy that the agent's calls ran into (modelProxyLimits).
 export const TURN_LIMIT_REACHED_CODE = "AGENT_SESSION_TURN_LIMIT_REACHED";
 
 export type TurnLimit =
@@ -52,15 +53,23 @@ export type TurnLimit =
   | "no_progress"
   | "tool_call_timeout"
   | "max_tokens"
-  | "max_turn_requests";
+  | "max_turn_requests"
+  | "model_request_size"
+  | "model_concurrency"
+  | "session_model_requests"
+  | "workspace_model_requests";
 
 export class TurnLimitError extends Error {
   readonly code = TURN_LIMIT_REACHED_CODE;
   readonly limit: TurnLimit;
 
   // what: which limit ended the turn, as a clause; the way on is appended.
-  constructor(limit: TurnLimit, what: string) {
-    super(`${what}; send a message to continue, ${orNextRun}.`);
+  constructor(
+    limit: TurnLimit,
+    what: string,
+    wayOn = "send a message to continue",
+  ) {
+    super(`${what}; ${wayOn}, ${orNextRun}.`);
     this.limit = limit;
   }
 }
@@ -85,6 +94,47 @@ export function stopReasonLimit(
     default:
       return undefined;
   }
+}
+
+// The model proxy's limits, by the words an adapter gives up with once the proxy
+// refused its calls: the proxy's own (modelproxy.go), or Claude Code's for any
+// 413, which name Anthropic's 32 MB and not bex's cap. A failed turn's next
+// message starts a new conversation, so it gets past every limit but the two
+// that count calls.
+const modelProxyLimits: Partial<
+  Record<TurnLimit, { said: RegExp; what: string; wayOn?: string }>
+> = {
+  model_request_size: {
+    said: /model request body too large|Request too large \(max \d+ ?MB\)/,
+    what: "The conversation grew past the size limit of one model request",
+  },
+  model_concurrency: {
+    said: /too many concurrent model requests from this sandbox/,
+    what: "The agent made more model requests at once than one sandbox may",
+  },
+  session_model_requests: {
+    said: /model request budget exhausted for this session/,
+    what: "The session reached its limit of model requests",
+    wayOn: "start a new session to continue",
+  },
+  workspace_model_requests: {
+    said: /model request budget exhausted for this workspace/,
+    what: "The workspace's sessions reached their shared limit of model requests",
+    wayOn: "try again later",
+  },
+};
+
+// modelProxyLimit is the proxy limit a failed prompt ran into, undefined for any
+// other failure (w36/043).
+export function modelProxyLimit(error: unknown): TurnLimitError | undefined {
+  const text = describe(error);
+  for (const [limit, { said, what, wayOn }] of Object.entries(
+    modelProxyLimits,
+  )) {
+    if (said.test(text))
+      return new TurnLimitError(limit as TurnLimit, what, wayOn);
+  }
+  return undefined;
 }
 
 export interface ModelProviderFailure {
@@ -130,11 +180,11 @@ const providerStatus =
   /\b(?:api error:?|status:?)\s+(?:repeated\s+|request rejected\s+\()?([1-5]\d{2})\b/i;
 const providerAttempts = /\bafter (\d+) provider attempts\b/i;
 
-// What bex's own model proxy answers with a 429 or 5xx before any provider is
-// asked. The text says what to do, so it is reported as it is. A modelproxy test
-// checks this pattern against the proxy's text.
+// What bex's own model proxy answers before any provider is asked, its limits
+// (modelProxyLimits) aside. The text says what to do, so it is reported as it is.
+// A modelproxy test checks both patterns against the proxy's text.
 const proxyRefusal =
-  /model request budget exhausted|too many concurrent model requests|model proxy unavailable|AGENT_MODEL_SPEND_CAP_REACHED|BILLING_BALANCE_DUE/;
+  /model proxy unavailable|AGENT_MODEL_SPEND_CAP_REACHED|BILLING_BALANCE_DUE/;
 
 // modelProviderFailure classifies an error the model provider caused: a 5xx, a
 // 429, or a failure the adapter calls retryable without naming a status. Every
@@ -145,7 +195,7 @@ export function modelProviderFailure(
   const reported = providerReport(error);
   if (!reported) return undefined;
   const text = describe(error);
-  if (proxyRefusal.test(text)) return undefined;
+  if (modelProxyLimit(error) || proxyRefusal.test(text)) return undefined;
   const status = Number(providerStatus.exec(text)?.[1] ?? 0);
   const attempts = Number(providerAttempts.exec(text)?.[1] ?? 0);
   const tried = attempts > 1 ? ` after ${attempts} attempts` : "";

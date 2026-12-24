@@ -37,6 +37,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/agentsession"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway"
+	"github.com/bex-co/bex/lego/backend/internal/sshgateway/gatewaytest"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway/modelproxy"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
@@ -533,42 +534,126 @@ func TestProxyRejectsOversizedRequestBeforePodOrCredentialLookup(t *testing.T) {
 	}
 }
 
-// A long conversation that grows past the request cap fails every call after
-// it, so each refusal is counted, whether or not the client declares a length.
-func TestProxyCountsOversizedRequests(t *testing.T) {
+// Every request's size is measured, and one over the cap is counted and measured
+// too, at the length it declares, or just past the cap when it declares none.
+func TestProxyMeasuresRequestBodies(t *testing.T) {
 	registry := prometheus.NewRegistry()
 	broker := inMemoryBroker(liveSession("https://api.anthropic.com/v1"), "sk-ant-api03-REAL", &captureTransport{})
 	broker.Metrics = sshgateway.NewMetrics(registry)
+	const limit = 4 << 20
+	var sizes float64
+	for _, tc := range []struct {
+		body             string
+		declared, status int
+		measured         float64
+	}{
+		{`{"model":"m"}`, 13, http.StatusOK, 13},
+		{strings.Repeat("x", limit+1), limit + 1, http.StatusRequestEntityTooLarge, limit + 1},
+		{"", 3 * limit, http.StatusRequestEntityTooLarge, 3 * limit},
+		{strings.Repeat("x", 2*limit), -1, http.StatusRequestEntityTooLarge, limit + 1},
+	} {
+		recorder := serve(t, broker, tc.body, int64(tc.declared))
+		if recorder.Code != tc.status {
+			t.Fatalf("declared %d: status = %d, want %d", tc.declared, recorder.Code, tc.status)
+		}
+		before := sizes
+		if _, sizes = histogram(t, registry, "bex_ssh_gateway_model_proxy_request_body_bytes"); sizes-before != tc.measured {
+			t.Errorf("declared %d: measured %v bytes, want %v", tc.declared, sizes-before, tc.measured)
+		}
+	}
+	if got := gatewaytest.MetricValue(t, registry, "bex_ssh_gateway_limit_rejections_total", map[string]string{"scope": "model_request_body"}); got != 3 {
+		t.Fatalf("counted %v oversized requests, want 3", got)
+	}
+}
+
+// serve hands the broker one model call of session ags-one, without a socket.
+func serve(t *testing.T, broker *modelproxy.Broker, body string, declared int64) *httptest.ResponseRecorder {
+	t.Helper()
 	base, err := agentsession.ModelProxyURL("http://gateway", "tea-a-sandbox", "ags-one")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, length := range []int64{(4 << 20) + 1, -1} {
-		req := httptest.NewRequest(http.MethodPost, base+"/v1/messages", strings.NewReader(strings.Repeat("x", (4<<20)+1)))
-		req.ContentLength = length
-		recorder := httptest.NewRecorder()
-		broker.Handler().ServeHTTP(recorder, req)
-		if recorder.Code != http.StatusRequestEntityTooLarge {
-			t.Fatalf("length %d: status = %d, want 413", length, recorder.Code)
-		}
-	}
+	req := httptest.NewRequest(http.MethodPost, base+"/v1/messages", strings.NewReader(body))
+	req.ContentLength = declared
+	req.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	broker.Handler().ServeHTTP(recorder, req)
+	return recorder
+}
+
+// histogram reads a label-less histogram's count and sum.
+func histogram(t *testing.T, registry *prometheus.Registry, name string) (count uint64, sum float64) {
+	t.Helper()
 	families, err := registry.Gather()
 	if err != nil {
 		t.Fatal(err)
 	}
-	counted := 0.0
 	for _, family := range families {
-		if family.GetName() != "bex_ssh_gateway_limit_rejections_total" {
-			continue
-		}
-		for _, metric := range family.GetMetric() {
-			if metric.GetLabel()[0].GetValue() == "model_request_body" {
-				counted = metric.GetCounter().GetValue()
-			}
+		if family.GetName() == name {
+			h := family.GetMetric()[0].GetHistogram()
+			return h.GetSampleCount(), h.GetSampleSum()
 		}
 	}
-	if counted != 2 {
-		t.Fatalf("counted %v oversized requests, want 2", counted)
+	t.Fatalf("no metric %s", name)
+	return 0, 0
+}
+
+// heldUpstream holds each call until release is closed.
+type heldUpstream struct {
+	arrived chan struct{}
+	release chan struct{}
+}
+
+func (h heldUpstream) RoundTrip(*http.Request) (*http.Response, error) {
+	h.arrived <- struct{}{}
+	<-h.release
+	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+}
+
+// A sandbox's calls at once are measured, and one past its cap, or the
+// gateway's, is refused under the proxy's own scope with an answer the agent
+// waits and retries on.
+func TestProxyMeasuresCallsAtOnce(t *testing.T) {
+	for _, tc := range []struct {
+		scope, text string
+		limits      *sshgateway.SessionLimiter
+	}{
+		{"model_identity", "too many concurrent model requests from this sandbox", sshgateway.NewSessionLimiter(32, 2)},
+		{"model_global", "model proxy unavailable: too many model requests at once", sshgateway.NewSessionLimiter(2, 32)},
+	} {
+		t.Run(tc.scope, func(t *testing.T) {
+			registry := prometheus.NewRegistry()
+			upstream := heldUpstream{arrived: make(chan struct{}), release: make(chan struct{})}
+			broker := inMemoryBroker(liveSession("https://api.anthropic.com/v1"), "sk-ant-api03-REAL", upstream)
+			broker.Metrics, broker.Limits = sshgateway.NewMetrics(registry), tc.limits
+			inFlight := func() float64 {
+				return gatewaytest.MetricValue(t, registry, "bex_ssh_gateway_model_proxy_calls_in_flight", nil)
+			}
+			var wg sync.WaitGroup
+			for range 2 {
+				wg.Go(func() { serve(t, broker, "{}", 2) })
+				<-upstream.arrived
+			}
+			if got := inFlight(); got != 2 {
+				t.Errorf("calls in flight = %v, want 2", got)
+			}
+			refused := serve(t, broker, "{}", 2)
+			if refused.Code != http.StatusServiceUnavailable || strings.TrimSpace(refused.Body.String()) != tc.text {
+				t.Errorf("third call = %d %q, want 503 %q", refused.Code, refused.Body, tc.text)
+			}
+			if got := gatewaytest.MetricValue(t, registry, "bex_ssh_gateway_limit_rejections_total", map[string]string{"scope": tc.scope}); got != 1 {
+				t.Errorf("limit_rejections_total{%s} = %v, want 1", tc.scope, got)
+			}
+			close(upstream.release)
+			wg.Wait()
+			if got := inFlight(); got != 0 {
+				t.Errorf("calls in flight after they ended = %v, want 0", got)
+			}
+			// The first call was one of one, the second one of two.
+			if count, sum := histogram(t, registry, "bex_ssh_gateway_model_proxy_sandbox_calls_in_flight"); count != 2 || sum != 3 {
+				t.Errorf("measured %d admitted calls summing to %v, want 2 and 3", count, sum)
+			}
+		})
 	}
 }
 
@@ -593,8 +678,8 @@ func TestProxyConcurrencyLimitPrecedesPodAndCredentialLookup(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	broker.Handler().ServeHTTP(w, req)
-	if w.Code != http.StatusTooManyRequests {
-		t.Fatalf("status = %d, want 429", w.Code)
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503", w.Code)
 	}
 	if pods.calls != 0 {
 		t.Fatalf("over-limit request performed %d Pod lookups", pods.calls)

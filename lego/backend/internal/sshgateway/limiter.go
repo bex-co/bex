@@ -73,6 +73,13 @@ func (l *SessionLimiter) AcquireUpTo(subject string, maxPerIdentity int) (bool, 
 	return true, ""
 }
 
+// Held is how many slots subject holds now.
+func (l *SessionLimiter) Held(subject string) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.perIdentity[subject]
+}
+
 // Release returns subject's slot acquired by a successful Acquire.
 func (l *SessionLimiter) Release(subject string) {
 	l.mu.Lock()

@@ -81,7 +81,7 @@ func budgetHarness(t *testing.T, perSession, perWorkspace int) (*httptest.Server
 		},
 		HTTP: &http.Client{Transport: cannedUpstream{count: &atomic.Int64{}}},
 		// Isolate the budget. The default cap of 2 requests at once per source
-		// answers 429 too, and a finished exchange gives its slot back only after
+		// refuses too, and a finished exchange gives its slot back only after
 		// its caller has read the response, so on a loaded machine it refused the
 		// next of a sequence.
 		Limits:                  sshgateway.NewSessionLimiter(1000, 1000),
@@ -96,7 +96,7 @@ func budgetHarness(t *testing.T, perSession, perWorkspace int) (*httptest.Server
 // TestProxySessionRequestBudget (round-13 #8): the per-exchange bounds
 // (concurrency, bytes, duration) all reset on completion, so a runaway loop in
 // tenant code could bill the provider for the session's whole lifetime. The
-// cumulative per-session budget refuses the Nth exchange with 429 BEFORE any
+// cumulative per-session budget refuses the Nth exchange with 400 BEFORE any
 // credential is minted.
 func TestProxySessionRequestBudget(t *testing.T) {
 	proxy, mints := budgetHarness(t, 2, 0)
@@ -109,8 +109,8 @@ func TestProxySessionRequestBudget(t *testing.T) {
 	}
 	resp := request(t, proxy, "ags-one", "/v1/messages", "X-Api-Key", "placeholder")
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusTooManyRequests {
-		t.Fatalf("exchange #3 = %d, want 429 (session budget exhausted)", resp.StatusCode)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("exchange #3 = %d, want 400 (session budget exhausted)", resp.StatusCode)
 	}
 	if got := mints.Load(); got != 2 {
 		t.Fatalf("credential mints = %d, want 2 — the refused exchange must not mint", got)
@@ -131,8 +131,8 @@ func TestProxyWorkspaceRequestBudget(t *testing.T) {
 	}
 	resp := request(t, proxy, "ags-one", "/v1/messages", "X-Api-Key", "placeholder")
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusTooManyRequests {
-		t.Fatalf("exchange #3 = %d, want 429 (workspace budget exhausted)", resp.StatusCode)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("exchange #3 = %d, want 400 (workspace budget exhausted)", resp.StatusCode)
 	}
 	if got := mints.Load(); got != 2 {
 		t.Fatalf("credential mints = %d, want 2", got)
@@ -168,7 +168,7 @@ func TestProxyBudgetAtomicAcrossConnections(t *testing.T) {
 			defer resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {
 				ok.Add(1)
-			} else if resp.StatusCode == http.StatusTooManyRequests {
+			} else if resp.StatusCode == http.StatusBadRequest {
 				rejected.Add(1)
 			}
 		}()

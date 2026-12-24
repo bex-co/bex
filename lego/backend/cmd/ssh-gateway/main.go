@@ -458,7 +458,8 @@ func main() {
 		// Cumulative exchange budgets (round-13 #8): every per-exchange bound
 		// resets on completion, so without these a live sandbox's tenant code
 		// could loop billable inference for the session's lifetime. 0 disables a
-		// dimension.
+		// dimension. How far real sessions stay from these limits, and that two
+		// calls at once is one they do meet: ADR047 § w36/043, measured 2026-12-24.
 		model.MaxRequestsPerSession = intEnv("BEX_AGENT_MODEL_MAX_REQUESTS_PER_SESSION", 1000)
 		model.MaxRequestsPerWorkspace = intEnv("BEX_AGENT_MODEL_MAX_REQUESTS_PER_WORKSPACE", 5000)
 

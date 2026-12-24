@@ -546,6 +546,26 @@ const zhAgentSessions: Record<string, TranslationEntry> = {
     description:
       "Turn-limit cause line (session callout, automation runs) — the agent stopped at its own limit of model requests in one turn (w36/040)",
   },
+  "agentSessions.failureCause.model_request_size": {
+    message: "对话内容超过了单次模型请求的大小上限",
+    description:
+      "Turn-limit cause line (session callout, automation runs) — the conversation no longer fits in one request to the model (w36/043)",
+  },
+  "agentSessions.failureCause.model_concurrency": {
+    message: "同时发出的模型请求过多",
+    description:
+      "Turn-limit cause line (session callout, automation runs) — the agent and its sub-agents made more requests to the model at once than one sandbox may (w36/043)",
+  },
+  "agentSessions.failureCause.session_model_requests": {
+    message: "会话达到模型请求次数上限",
+    description:
+      "Turn-limit cause line (session callout, automation runs) — the session has made as many requests to the model as one session may (w36/043)",
+  },
+  "agentSessions.failureCause.workspace_model_requests": {
+    message: "工作区达到模型请求次数上限",
+    description:
+      "Turn-limit cause line (session callout, automation runs) — the workspace's sessions together have made as many requests to the model as one workspace may (w36/043)",
+  },
   "agentSessions.provisioning": {
     message: "正在启动沙箱…",
     description:

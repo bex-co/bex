@@ -26,8 +26,18 @@ if yq -N '. | select(.kind == "Role" or .kind == "ClusterRole") | .rules[]? | .r
   fail=1
 fi
 ssh_metrics_port="$(yq -N '.spec.ports[] | select(.name == "metrics") | .port' lego/operator/config/ssh/service.yaml)"
-if [ "$ssh_metrics_port" != "9090" ] || ! grep -q 'bex-ssh-gateway.bex-system.svc:9090' deploy/gitops/base/prometheus.yaml; then
-  echo "FAIL: SSH gateway metrics must remain internal on :9090 and Prometheus-scraped" >&2
+# One target per pod, never the Service: the two replicas count apart, and a
+# scrape of the ClusterIP stores one replica's series only (w36/043).
+ssh_scrape="$(yq -N -o=json -I=0 '
+  .spec.source.helm.values | from_yaml |
+  .serverFiles."prometheus.yml".scrape_configs[] |
+  select(.job_name == "bex-ssh-gateway")' deploy/gitops/base/prometheus.yaml | jq -r '
+    [.static_configs[]?.targets[], (.kubernetes_sd_configs[]? | .role, .namespaces.names[]),
+     (.relabel_configs[]? | "\(.source_labels | join(";"))=\(.regex // .replacement // "")>\(.target_label // .action)")]
+    | join(" ")')"
+want_ssh_scrape='pod bex-system __meta_kubernetes_pod_label_app_kubernetes_io_component=ssh-gateway>keep __meta_kubernetes_pod_ip=${1}:9090>__address__ __meta_kubernetes_pod_name=>pod'
+if [ "$ssh_metrics_port" != "9090" ] || [ "$ssh_scrape" != "$want_ssh_scrape" ]; then
+  echo "FAIL: SSH gateway metrics must remain internal on :9090 and be scraped from each pod, got port '$ssh_metrics_port' and job '$ssh_scrape'" >&2
   fail=1
 fi
 if yq -N '. | select(.kind == "Role" or .kind == "ClusterRole") | .rules[]? | .resources[]?' \

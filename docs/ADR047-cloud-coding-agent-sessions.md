@@ -739,6 +739,39 @@ A turn that ran into one of bex's limits read as any other failure ("ACP turn ex
 - **Not stored before this:** which limit ended a turn, once a later turn of the same session replaced the sentence; ACP's stop reasons; and the time of each ACP update (a transcript row carries the time bex-api read it), so the longest gap between two updates cannot be read. Two exchanges, both DeepSeek's, ended at exactly 32,000 output tokens, and in both the turn went on for over an hour.
 - **The current Claude models have too few turns to set a value by.** Their longest stretch of empty thinking, and which effort level costs least per finished task, need paid runs, which wait for a budget (w36/040).
 
+### w36/043 — a session that reaches a limit of the model proxy says so, and the limits measured (2026-12-24)
+
+The model proxy bounds every call an agent makes to its model (ADR064, [ADR068 finding 8](ADR068-security-review-round13.md#finding-8-low--cumulative-model-proxy-exchange-budgets)). A session that ran into one of its limits read as the provider's fault, or named a limit that is not bex's: Codex gave up on the first `429` with "exceeded retry limit, last status: 429", which the driver reported as the provider's rate limit, and Claude Code answered bex's 4 MiB with "Request too large (max 32MB)". Such a turn now fails with `AGENT_SESSION_TURN_LIMIT_REACHED`, as w36/040's do, on every surface that section lists, and a `failureCause` of its own:
+
+| `failureCause` | The turn ended because | Value | Its sentence says to |
+| --- | --- | --- | --- |
+| `model_request_size` | the conversation no longer fits in one model request | 4 MiB, `maxModelRequestBodyBytes` | send a message, which starts a new conversation with the excerpt (D3) |
+| `model_concurrency` | the agent and its sub-agents made more model requests at once than one sandbox may, for as long as the agent asked again | 2 on each gateway replica, `BEX_AGENT_MODEL_MAX_CONNS_PER_POD` | send a message |
+| `session_model_requests` | the session made as many model requests as one may | 1000 on each replica, `BEX_AGENT_MODEL_MAX_REQUESTS_PER_SESSION` | start a new session |
+| `workspace_model_requests` | the workspace's sessions together did | 5000 on each replica, `BEX_AGENT_MODEL_MAX_REQUESTS_PER_WORKSPACE` | try again later |
+
+- **The driver names the limit** from the words the agent gives up with (`driver/src/errors.ts`), and keeps those words in the sandbox's log. `driver/test/model-limits.test.ts` runs the pinned Claude Code, Codex and Gemini CLI against the proxy's answers, so an upgrade that changes the words, or what an agent does on a status, fails CI. Muse Code was run by hand: its binary is not in CI.
+- **The proxy's statuses changed to ones the agents pass on.** One call too many at once answers `503`, not `429`: every agent waits and asks again, where Codex used to end the turn at once. A spent budget answers `400`, not `429`, since no retry gets past it: Claude Code used to ask again for three minutes and Gemini CLI for over one. Muse Code asks ten times over four minutes on any status. An oversized body stays `413`.
+- **The gateway's cap over all sandboxes** (32 calls, `BEX_AGENT_MODEL_MAX_CONNS`) is not a limit of the session. It also answers `503`, in words of its own ("model proxy unavailable: too many model requests at once"), and sets no code.
+
+**What the limits meet in practice.** Read on 2026-12-24 from `agent_model_usage_events` for bex's own workspaces, since 2026-10-28. The table holds the calls on bex's own model key only. A call's size is not stored, but its input tokens are; at 4 bytes a token, 1M tokens is about the 4 MiB cap.
+
+| Model | Calls | Input tokens a call, p99 | Largest | Sessions | Calls a session, p99 | Most |
+| --- | --- | --- | --- | --- | --- | --- |
+| Muse Spark 1.3 | 115,841 | 237k | 335k | 798 | 376 | 567 |
+| Muse Ember 1.1 | 31,414 | 210k | 254k | 226 | 284 | 305 |
+| DeepSeek V4.1 Flash, on Claude Code | 13,282 | 165k | 177k | 164 | 767 | 803 |
+| Claude Sonnet 5.5 | 142 | 218k | 219k | 14 | 40 | 40 |
+| Claude Haiku 5.5 | 64 | 49k | 49k | 11 | 16 | 16 |
+| Claude Opus 5.5 | 1 | 32k | 32k | 1 | 1 | 1 |
+
+- **Calls per session and per workspace stay.** No session made 1000 calls. A workspace is counted until the gateway restarts, which every deploy does: between two deploys the busiest workspace made 2,772 calls (p99 2,075) over both replicas. Its busiest day had 5,826, so a few days without a deploy could reach the limit.
+- **Request size stays.** The largest conversation was a third of the cap as text. Images are not in that estimate, and only the new size metric can show them. Raising the cap costs memory, because the gateway holds each body whole: 32 calls at 4 MiB are 128 MiB, and at Anthropic's 32 MB they are 1 GiB of the 1.5 GiB each replica has. Its peak in the last six days was 138 MiB.
+- **Calls at once stay, and are the one limit real sessions work against.** A call's stored end includes the usage report's delay, so 5 seconds are taken off each. Then 252 of 797 Muse Spark sessions and 15 of 71 DeepSeek sessions still held three or four calls at once, which only two replicas with two places each allow. How many were refused was not known: the refusals were counted together with those of SSH sessions and Git calls. The current Claude models have too few calls to say.
+- **Prometheus read one gateway replica of two,** through the Service, so about half of every gateway counter was never stored. It now reads each pod, as it does for the object gateway (w21/m417). The proxy's refusals have scopes of their own, `model_identity` (a sandbox's calls at once) and `model_global`, beside `model_request_body`, `model_session_budget` and `model_workspace_budget`. New: `bex_ssh_gateway_model_proxy_request_body_bytes` (every call's size, refused ones too), `…_model_proxy_sandbox_calls_in_flight` (the calls a sandbox held as each was admitted) and `…_model_proxy_calls_in_flight`. None has a label.
+- **A week of those, then the values** (w36/043). A limit moves only when that week shows sessions reaching it, and the size cap only together with the gateway's memory.
+- **A declined request still runs on no other model.** The proxy also refuses Anthropic's `fallbacks` field on bex's own key, which would have the provider rerun one elsewhere. Whether to allow that is the user's decision, and w36/043 has the choices with their prices.
+
 ## Alternatives considered
 
 - **Per-request ("premium requests") billing** — rejected; retired by its inventor effective 2026-06-01 (four stale premium-request claims were refuted 0-3/1-2 in verification; any source describing multipliers as current is outdated).

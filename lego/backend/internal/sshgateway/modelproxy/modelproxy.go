@@ -48,6 +48,11 @@ const (
 	// Model requests are JSON prompts, not file uploads. Reading the bounded body
 	// before opening the credential-bearing upstream request ensures an oversized
 	// client cannot stream a prefix to the provider and fail only after the cap.
+	// The gateway holds each body whole, so 32 calls at once (BEX_AGENT_MODEL_MAX_CONNS)
+	// take up to 128 MiB of its memory; Anthropic's own 32 MB would take 1 GiB.
+	// Measured on 2026-12-24 (ADR047 § w36/043): the longest conversations were
+	// 335k tokens (Muse Spark 1.3) and 219k (Claude Sonnet 5.5), about 1.3 MiB as
+	// text. Their size with images is in model_proxy_request_body_bytes.
 	maxModelRequestBodyBytes = 4 << 20
 	// Provider streams are copied, not accumulated; this byte ceiling still
 	// prevents one exchange from consuming unbounded gateway bandwidth.
@@ -56,13 +61,28 @@ const (
 	defaultModelRequestDuration = 2 * time.Hour
 )
 
-// What the proxy answers with a 429 or 5xx of its own. The agent driver matches
-// this text to tell it from a provider's failure (driver src/errors.ts).
+// What the proxy answers for itself. The agent driver matches this text to tell
+// it from a provider's failure, and to name the limit a turn ended on (driver
+// src/errors.ts).
 const (
 	proxyUnavailable         = "model proxy unavailable"
+	proxyBusy                = proxyUnavailable + ": too many model requests at once"
+	requestBodyTooLarge      = "model request body too large"
 	tooManyConcurrent        = "too many concurrent model requests from this sandbox"
 	sessionBudgetExhausted   = "model request budget exhausted for this session"
 	workspaceBudgetExhausted = "model request budget exhausted for this workspace"
+)
+
+// The status of a refused call is one on which the pinned agents pass the text
+// on and wait only where that helps (w36/043, driver test/model-limits.test.ts).
+// 429 is neither: Codex ends the turn on the first one without the text, and
+// Claude Code asks a spent budget again for three minutes. Muse Code asks for
+// four minutes on any status.
+const (
+	// A place frees when another call ends, so the agent waits and retries.
+	statusTooManyConcurrent = http.StatusServiceUnavailable
+	// No retry gets past a spent budget. 403 would read as a failed sign-in.
+	statusBudgetExhausted = http.StatusBadRequest
 )
 
 // Broker is the model proxy. It is disabled (Enabled()==false) unless both the
@@ -133,17 +153,23 @@ func (b *Broker) serveModel(w http.ResponseWriter, r *http.Request) {
 	}
 	limiter := b.limiter()
 	if ok, scope := limiter.Acquire(sourceIP); !ok {
-		b.Metrics.LimitRejected(scope)
-		http.Error(w, tooManyConcurrent, http.StatusTooManyRequests)
+		b.Metrics.LimitRejected("model_" + scope)
+		refusal := tooManyConcurrent
+		if scope == "global" {
+			refusal = proxyBusy
+		}
+		http.Error(w, refusal, statusTooManyConcurrent)
 		return
 	}
 	defer limiter.Release(sourceIP)
+	defer b.Metrics.ModelCallStarted(limiter.Held(sourceIP))()
 	ctx, cancel := context.WithTimeout(r.Context(), b.maxDuration())
 	defer cancel()
 	r = r.WithContext(ctx)
 	tooLarge := func() {
 		b.Metrics.LimitRejected("model_request_body")
-		http.Error(w, "model request body too large", http.StatusRequestEntityTooLarge)
+		b.Metrics.ModelRequestBody(max(r.ContentLength, maxModelRequestBodyBytes+1))
+		http.Error(w, requestBodyTooLarge, http.StatusRequestEntityTooLarge)
 	}
 	if r.ContentLength > maxModelRequestBodyBytes {
 		tooLarge()
@@ -158,6 +184,7 @@ func (b *Broker) serveModel(w http.ResponseWriter, r *http.Request) {
 		tooLarge()
 		return
 	}
+	b.Metrics.ModelRequestBody(int64(len(body)))
 	pod, err := b.Pods.ResolveSessionPod(r.Context(), namespace, sourceIP)
 	if err != nil {
 		b.Metrics.Authentication("rejected_key")
@@ -177,12 +204,12 @@ func (b *Broker) serveModel(w http.ResponseWriter, r *http.Request) {
 	// by design — refunds would let a loop probe forever).
 	if !b.budgets().ChargeSession(namespace, sessionID) {
 		b.Metrics.LimitRejected("model_session_budget")
-		http.Error(w, sessionBudgetExhausted, http.StatusTooManyRequests)
+		http.Error(w, sessionBudgetExhausted, statusBudgetExhausted)
 		return
 	}
 	if !b.budgets().ChargeWorkspace(verified.Workspace) {
 		b.Metrics.LimitRejected("model_workspace_budget")
-		http.Error(w, workspaceBudgetExhausted, http.StatusTooManyRequests)
+		http.Error(w, workspaceBudgetExhausted, statusBudgetExhausted)
 		return
 	}
 	credential, err := b.mintWithRetry(r.Context(), namespace, verified)
@@ -589,7 +616,9 @@ func mergeBeta(existing, flag string) string {
 // keys are refused (parsers disagree on which one wins), as are OpenRouter's
 // body-level routing/billing extensions that could reach a different model or
 // a paid add-on with the platform key ("models" fallback lists, "plugins"),
-// or override the platform data policy ("provider").
+// or override the platform data policy ("provider"), and Anthropic's
+// "fallbacks", which reruns a declined request on another model: whether bex
+// does that is the user's decision (w36/043).
 func pinnedModelRequest(body []byte, pinned string) bool {
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
@@ -612,7 +641,7 @@ func pinnedModelRequest(body []byte, pinned string) bool {
 				return false
 			}
 			matched++
-		case "models", "plugins", "provider":
+		case "models", "fallbacks", "plugins", "provider":
 			// "provider" is OpenRouter's routing object: the gateway sets the
 			// platform data policy itself, so a client one is refused rather
 			// than merged (it could only weaken or re-price the route).

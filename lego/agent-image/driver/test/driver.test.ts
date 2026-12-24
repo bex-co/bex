@@ -363,6 +363,37 @@ test("a model provider failure reaches the status and the stream as its sentence
   );
 });
 
+// Codex and Claude Code blame the provider, or name Anthropic's limit and not
+// bex's, when the model proxy refuses a call (w36/043).
+test("a call past a limit of the model proxy fails the turn by that limit's name", async (t) => {
+  const logged = t.mock.method(console, "error", () => {});
+  const config = await tempConfig();
+  config.agentEnv = {
+    ACP_FIXTURE_PROMPT_ERROR: JSON.stringify(
+      museFailure(
+        "API error 400: model request budget exhausted for this session (after 10 provider attempts)",
+      ),
+    ),
+  };
+  const hub = new UIMessageStreamHub();
+  await assert.rejects(runHeadlessTurn(config, childEnv(config), hub));
+  const sentence =
+    "The session reached its limit of model requests; start a new session to continue, or wait for the next run if an automation started it.";
+  const status = JSON.parse(await readFile(config.statusPath, "utf8"));
+  assert.equal(status.state, "failed");
+  assert.equal(status.error, sentence);
+  assert.equal(status.code, "AGENT_SESSION_TURN_LIMIT_REACHED");
+  assert.equal(status.cause, "session_model_requests");
+  assert.equal(
+    hub.history.find((part) => part.type === "error")?.errorText,
+    sentence,
+  );
+  assert.match(
+    String(logged.mock.calls[0]?.arguments[0]),
+    /^model call refused: .*API error 400/,
+  );
+});
+
 test("stream hub bounds oversized parts and retained history", () => {
   const hub = new UIMessageStreamHub({
     maxHistoryBytes: 256,

@@ -127,15 +127,30 @@ function answer(url: string): string {
     .join("");
 }
 
-export async function fakeModel(t: {
-  after(cleanup: () => void): void;
-}): Promise<{ url: string; requests: string[] }> {
+// Refusal is an answer of the model proxy's own, as http.Error writes it.
+export interface Refusal {
+  status: number;
+  text: string;
+}
+
+// fakeModel answers "done", or refuses the first `times` requests.
+export async function fakeModel(
+  t: { after(cleanup: () => void): void },
+  refusal?: Refusal,
+  times = Infinity,
+): Promise<{ url: string; requests: string[] }> {
   const requests: string[] = [];
   const server = createServer((request, response) => {
     let body = "";
     request.on("data", (chunk) => (body += chunk));
     request.on("end", () => {
       requests.push(body);
+      if (refusal && requests.length <= times) {
+        response.statusCode = refusal.status;
+        response.setHeader("content-type", "text/plain; charset=utf-8");
+        response.end(`${refusal.text}\n`);
+        return;
+      }
       const text = answer(request.url ?? "");
       response.setHeader(
         "content-type",
