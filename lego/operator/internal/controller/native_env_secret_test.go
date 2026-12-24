@@ -652,7 +652,7 @@ func TestProjectNativeBuildFilesIsolationAndReclaim(t *testing.T) {
 	}
 
 	owned := execution.ArtifactIdentity{Name: "web", UID: "uid-web", Namespace: "default"}
-	if _, _, err := build.ReclaimAppArtifacts(context.Background(), owned, "bex-build", cl); err != nil {
+	if _, _, _, err := build.ReclaimAppArtifacts(context.Background(), owned, "bex-build", cl); err != nil {
 		t.Fatal(err)
 	}
 	var gone corev1.Secret

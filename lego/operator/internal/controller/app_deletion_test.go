@@ -41,6 +41,7 @@ import (
 	"github.com/bex-co/bex/lego/operator/internal/build"
 	"github.com/bex-co/bex/lego/operator/internal/execution"
 	"github.com/bex-co/bex/lego/operator/internal/publish"
+	"github.com/bex-co/bex/lego/operator/internal/registry"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -357,5 +358,116 @@ func TestStaticAppDeletionWaitsForPurgeCompletionAndJobAbsence(t *testing.T) {
 	}
 	if err := cl.Get(context.Background(), client.ObjectKeyFromObject(desired), &batchv1.Job{}); !apierrors.IsNotFound(err) {
 		t.Fatalf("static purge Job survived finalization: %v", err)
+	}
+}
+
+// TestAppDeletionReadsNoGoneBuildArtifactOnPendingPasses pins w22/131. A
+// finalization that a running cleanup holds pending requeues every two
+// seconds, and each pass used to ask the API server, through the uncached
+// build-plane client, for every build Secret the App's builds may have copied
+// and for the retired execution-egress policy, gone or not: about nine GETs
+// answered 404 a pass on production. A name the reclaim's listing of the build
+// namespace lacks is no longer read, so across the whole finalization, a
+// manager restart included, each costs at most one such GET. The owner-gated
+// deletes still remove what the App owns and keep a same-named foreign Secret.
+func TestAppDeletionReadsNoGoneBuildArtifactOnPendingPasses(t *testing.T) {
+	ctx := context.Background()
+	const buildNS = "bex-build"
+	app := staticDeletionApp("held")
+	// Built from a repository, so revoking its registry credentials takes a
+	// pass of its own after the purge.
+	app.Spec.Repo = "https://example.test/held.git"
+	app.Spec.EnvFromSecrets = []string{"shared-env"}
+	// The managed OIDC copy's component is outside the reclaim's set, so only
+	// the by-name sweep deletes it.
+	oidc := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+		Name: buildManagedOIDCSecretName(app.Name), Namespace: buildNS,
+		Labels: artifactLabels(app, "managed-oidc-secret"),
+	}}
+	foreign := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+		Name: "shared-env", Namespace: buildNS,
+		Labels: execution.ArtifactIdentity{Name: "other", UID: "uid-other"}.Labels("copied-secret"),
+	}}
+	execPolicy := &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{
+		Name: build.JobName(app.Name, "execution-egress"), Namespace: buildNS,
+		Labels: artifactLabels(app, "execution-network-policy"),
+	}}
+	pullSecret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+		Name: appIdentity(app).PullSecretName(), Namespace: app.Namespace,
+		Labels: artifactLabels(app, buildRegistryComponent),
+	}}
+	recording := false
+	gone := map[string]int{} // "<kind>/<name>" in the build namespace -> the finalizer's GETs answered 404
+	cl := fake.NewClientBuilder().WithScheme(deletionScheme(t)).
+		WithObjects(app, oidc, foreign, execPolicy, pullSecret, staticPurgeCreds(buildNS)).
+		WithStatusSubresource(&appv1alpha1.App{}, &batchv1.Job{}).
+		WithInterceptorFuncs(interceptor.Funcs{Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			err := c.Get(ctx, key, obj, opts...)
+			if recording && key.Namespace == buildNS && apierrors.IsNotFound(err) {
+				switch obj.(type) {
+				case *corev1.Secret:
+					gone["Secret/"+key.Name]++
+				case *networkingv1.NetworkPolicy:
+					gone["NetworkPolicy/"+key.Name]++
+				}
+			}
+			return err
+		}}).Build()
+	newReconciler := func() *AppReconciler {
+		return &AppReconciler{
+			Client: cl, BuildClient: cl, BuildNamespace: buildNS, Scheme: cl.Scheme(), Mode: ModeKubernetes,
+			StaticStore: publish.Store{Bucket: "static", Endpoint: "https://s3.example", Secret: "static-creds"},
+			PerAppRegistry: &registry.Creds{
+				Client: cl, ZotNamespace: "zot", HTPasswdName: "zot-htpasswd", ConfigName: "zot-config",
+			},
+		}
+	}
+	req := reconcile.Request{NamespacedName: types.NamespacedName{Name: app.Name, Namespace: app.Namespace}}
+	reconcilePass := func(r *AppReconciler) reconcile.Result {
+		t.Helper()
+		recording = true
+		defer func() { recording = false }()
+		result, err := r.Reconcile(ctx, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+
+	r := newReconciler()
+	for pass := range 5 {
+		if result := reconcilePass(r); result.RequeueAfter != settleRequeue {
+			t.Fatalf("pass %d requeue = %v, want settleRequeue while the purge runs", pass, result.RequeueAfter)
+		}
+	}
+	for _, obj := range []client.Object{oidc, execPolicy} {
+		if err := cl.Get(ctx, client.ObjectKeyFromObject(obj), obj); !apierrors.IsNotFound(err) {
+			t.Fatalf("owned %T %s survived the pending passes: %v", obj, obj.GetName(), err)
+		}
+	}
+
+	// The purge completes, and a restarted manager finishes the finalization.
+	var jobs batchv1.JobList
+	if err := cl.List(ctx, &jobs, client.InNamespace(buildNS)); err != nil || len(jobs.Items) != 1 {
+		t.Fatalf("purge Jobs = %+v err %v, want the one running purge", jobs.Items, err)
+	}
+	jobs.Items[0].Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue}}
+	if err := cl.Status().Update(ctx, &jobs.Items[0]); err != nil {
+		t.Fatal(err)
+	}
+	r = newReconciler()
+	for range 4 {
+		reconcilePass(r)
+	}
+	if err := cl.Get(ctx, req.NamespacedName, &appv1alpha1.App{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("App survived its completed finalization: %v", err)
+	}
+	if err := cl.Get(ctx, client.ObjectKeyFromObject(foreign), &corev1.Secret{}); err != nil {
+		t.Fatalf("a same-named foreign build Secret was deleted: %v", err)
+	}
+	for key, n := range gone {
+		if n > 1 {
+			t.Errorf("%s: %d GETs answered 404, want at most one", key, n)
+		}
 	}
 }

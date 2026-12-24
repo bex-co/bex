@@ -18,6 +18,7 @@ package build
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	batchv1 "k8s.io/api/batch/v1"
@@ -50,14 +51,14 @@ func TestReclaimAppArtifactsInventoriesEveryKindAndIsolatesRecreation(t *testing
 	newJob := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "build-new", Namespace: "build", Labels: newIdentity.Labels("build")}}
 	cl := fakeClient(job, pod, secret, account, policy, image, build, newJob)
 
-	done, inventory, err := ReclaimAppArtifacts(context.Background(), old, "build", cl)
+	done, inventory, _, err := ReclaimAppArtifacts(context.Background(), old, "build", cl)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if done || inventory != (ArtifactInventory{Jobs: 1, Pods: 1, Secrets: 1, ServiceAccounts: 1, NetworkPolicies: 1, KpackImages: 1, KpackBuilds: 1}) {
 		t.Fatalf("first inventory = %+v done=%v", inventory, done)
 	}
-	done, inventory, err = ReclaimAppArtifacts(context.Background(), old, "build", cl)
+	done, inventory, _, err = ReclaimAppArtifacts(context.Background(), old, "build", cl)
 	if err != nil || !done || !inventory.Empty() {
 		t.Fatalf("verified absence = %+v done=%v err=%v", inventory, done, err)
 	}
@@ -70,8 +71,55 @@ func TestReclaimAppArtifactsInventoriesEveryKindAndIsolatesRecreation(t *testing
 	}
 }
 
+// The listing names what the namespace held before the reclaim's deletes,
+// every owner's objects included, and a kind whose list failed proves nothing
+// absent: the App finalizer skips a by-name delete only on that proof
+// (w22/131).
+func TestReclaimAppArtifactsListingProvesOnlyWhatItListed(t *testing.T) {
+	ctx := context.Background()
+	identity := execution.ArtifactIdentity{Name: "hello", UID: "uid-current"}
+	owned := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "copy", Namespace: "build", Labels: identity.Labels("copied-secret")}}
+	platform := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "platform", Namespace: "build"}}
+	policy := &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: "default-deny", Namespace: "build"}}
+	cl := fakeClient(owned, platform, policy)
+
+	_, _, listing, err := ReclaimAppArtifacts(ctx, identity, "build", cl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if listing.LacksSecret("copy") || listing.LacksSecret("platform") || listing.LacksNetworkPolicy("default-deny") {
+		t.Fatalf("listing %+v lacks an object the namespace held", listing)
+	}
+	if !listing.LacksSecret("never-there") || !listing.LacksNetworkPolicy("never-there") {
+		t.Fatalf("listing %+v does not prove an absent name absent", listing)
+	}
+
+	_, _, listing, err = ReclaimAppArtifacts(ctx, identity, "build", secretListFails{cl})
+	if err == nil {
+		t.Fatal("a failed Secret list was swallowed")
+	}
+	if listing.LacksSecret("never-there") {
+		t.Fatal("a failed Secret list proved a Secret absent")
+	}
+	if !listing.LacksNetworkPolicy("never-there") {
+		t.Fatal("the NetworkPolicy list that succeeded beside it proved nothing")
+	}
+	if (Listing{}).LacksSecret("never-there") || (Listing{}).LacksNetworkPolicy("never-there") {
+		t.Fatal("the zero Listing proved an absence")
+	}
+}
+
+type secretListFails struct{ client.Client }
+
+func (c secretListFails) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	if _, ok := list.(*corev1.SecretList); ok {
+		return errors.New("secrets list refused")
+	}
+	return c.Client.List(ctx, list, opts...)
+}
+
 func TestReclaimAppArtifactsRequiresAppUID(t *testing.T) {
-	done, inventory, err := ReclaimAppArtifacts(context.Background(), execution.ArtifactIdentity{Name: "hello"}, "build", fakeClient())
+	done, inventory, _, err := ReclaimAppArtifacts(context.Background(), execution.ArtifactIdentity{Name: "hello"}, "build", fakeClient())
 	if err == nil || done || !inventory.Empty() {
 		t.Fatalf("empty UID reclaim = inventory %+v done=%v err=%v", inventory, done, err)
 	}
@@ -95,11 +143,11 @@ func TestReclaimAppArtifactsRequiresCanonicalLifetimeLabels(t *testing.T) {
 	}}
 	cl := fakeClient(canonical, mechanismOnly, missingUID, otherLifetime)
 
-	done, inventory, err := ReclaimAppArtifacts(context.Background(), identity, "build", cl)
+	done, inventory, _, err := ReclaimAppArtifacts(context.Background(), identity, "build", cl)
 	if err != nil || done || inventory.Jobs != 1 {
 		t.Fatalf("canonical inventory = %+v done=%v err=%v", inventory, done, err)
 	}
-	done, inventory, err = ReclaimAppArtifacts(context.Background(), identity, "build", cl)
+	done, inventory, _, err = ReclaimAppArtifacts(context.Background(), identity, "build", cl)
 	if err != nil || !done || !inventory.Empty() {
 		t.Fatalf("verified canonical absence = %+v done=%v err=%v", inventory, done, err)
 	}

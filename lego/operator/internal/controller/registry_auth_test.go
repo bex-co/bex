@@ -588,7 +588,7 @@ func TestRevokeCleansLegacyPullSecretForLabeledApp(t *testing.T) {
 	}
 	r := &AppReconciler{Client: cl, PerAppRegistry: creds}
 	for range 4 {
-		pending, err := r.revokeAppRegistryCredentials(context.Background(), app, "bex-build", cl)
+		pending, err := r.revokeAppRegistryCredentials(context.Background(), app, "bex-build", cl, build.Listing{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -630,7 +630,7 @@ func TestRevokeSkipsCredentialsForExternalPrebuiltApp(t *testing.T) {
 		}}).Build()
 	r := &AppReconciler{Client: cl, Registry: "zot.example.test", PerAppRegistry: &registry.Creds{}}
 
-	pending, err := r.revokeAppRegistryCredentials(context.Background(), app, "bex-build", cl)
+	pending, err := r.revokeAppRegistryCredentials(context.Background(), app, "bex-build", cl, build.Listing{})
 	if err != nil || pending {
 		t.Fatalf("external prebuilt credential cleanup = pending %v err %v, want converged", pending, err)
 	}
@@ -656,7 +656,7 @@ func TestRevokeDeletesOwnedLegacyBuildMirror(t *testing.T) {
 		Client: cl, ZotNamespace: "zot", HTPasswdName: "zot-htpasswd", ConfigName: "zot-config",
 	}}
 	for range 4 {
-		pending, err := r.revokeAppRegistryCredentials(context.Background(), app, "bex-build", cl)
+		pending, err := r.revokeAppRegistryCredentials(context.Background(), app, "bex-build", cl, build.Listing{})
 		if err != nil {
 			t.Fatal(err)
 		}

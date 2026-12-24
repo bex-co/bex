@@ -50,8 +50,28 @@ func (i ArtifactInventory) Empty() bool {
 	return i == (ArtifactInventory{})
 }
 
+// Listing names the Secrets and NetworkPolicies, every owner's, that a
+// namespace held when ReclaimAppArtifacts listed it, so a caller deleting one
+// of them by name can skip the read of a name the listing lacks (w22/131).
+type Listing struct {
+	secrets, policies map[string]bool // nil: that kind's list failed
+}
+
+// LacksSecret reports whether the listing proves the namespace held no Secret
+// named name. A failed list, like the zero Listing, proves nothing.
+func (l Listing) LacksSecret(name string) bool {
+	return l.secrets != nil && !l.secrets[name]
+}
+
+// LacksNetworkPolicy reports whether the listing proves the namespace held no
+// NetworkPolicy named name. A failed list, like the zero Listing, proves nothing.
+func (l Listing) LacksNetworkPolicy(name string) bool {
+	return l.policies != nil && !l.policies[name]
+}
+
 type artifactObjects struct {
 	inventory ArtifactInventory
+	listing   Listing
 	jobs      []*batchv1.Job
 	pods      []*corev1.Pod
 	secrets   []*corev1.Secret
@@ -62,16 +82,18 @@ type artifactObjects struct {
 // ReclaimAppArtifacts deletes and then verifies all cross-namespace artifacts
 // for identity. done is true only when a fresh inventory observes none. API
 // errors are joined so one broken kind cannot hide cleanup progress in others.
-func ReclaimAppArtifacts(ctx context.Context, identity execution.ArtifactIdentity, namespace string, cl client.Client) (done bool, inventory ArtifactInventory, err error) {
+// listing is what the namespace held before this call's deletes.
+func ReclaimAppArtifacts(ctx context.Context, identity execution.ArtifactIdentity, namespace string, cl client.Client) (done bool, inventory ArtifactInventory, listing Listing, err error) {
 	if identity.UID == "" {
-		return false, inventory, fmt.Errorf("reclaim build artifacts: empty App UID")
+		return false, inventory, listing, fmt.Errorf("reclaim build artifacts: empty App UID")
 	}
 	objects, kpackImages, kpackBuilds, inspectErr := inspectAppArtifacts(ctx, identity, namespace, cl)
 	inventory = objects.inventory
 	inventory.KpackImages = len(kpackImages)
 	inventory.KpackBuilds = len(kpackBuilds)
+	listing = objects.listing
 	if inventory.Empty() && inspectErr == nil {
-		return true, inventory, nil
+		return true, inventory, listing, nil
 	}
 
 	var errs []error
@@ -104,7 +126,7 @@ func ReclaimAppArtifacts(ctx context.Context, identity execution.ArtifactIdentit
 	for _, obj := range kpackImages {
 		deleteObject("kpack Image", obj)
 	}
-	return false, inventory, errors.Join(errs...)
+	return false, inventory, listing, errors.Join(errs...)
 }
 
 // deleteArtifact deletes obj unless its deletion is already under way; an
@@ -258,7 +280,9 @@ func inspectNamespacedArtifacts(ctx context.Context, namespace string, cl client
 	if listErr := cl.List(ctx, &secrets, listOpts...); listErr != nil {
 		errs = append(errs, fmt.Errorf("list Secrets: %w", listErr))
 	} else {
+		out.listing.secrets = make(map[string]bool, len(secrets.Items))
 		for idx := range secrets.Items {
+			out.listing.secrets[secrets.Items[idx].Name] = true
 			if owned(&secrets.Items[idx]) {
 				out.secrets = append(out.secrets, &secrets.Items[idx])
 			}
@@ -278,7 +302,9 @@ func inspectNamespacedArtifacts(ctx context.Context, namespace string, cl client
 	if listErr := cl.List(ctx, &policies, listOpts...); listErr != nil {
 		errs = append(errs, fmt.Errorf("list NetworkPolicies: %w", listErr))
 	} else {
+		out.listing.policies = make(map[string]bool, len(policies.Items))
 		for idx := range policies.Items {
+			out.listing.policies[policies.Items[idx].Name] = true
 			if owned(&policies.Items[idx]) {
 				out.policies = append(out.policies, &policies.Items[idx])
 			}

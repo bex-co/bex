@@ -9811,7 +9811,7 @@ func (r *AppReconciler) handleAppDeletion(ctx context.Context, app *appv1alpha1.
 		// Latch static publish evidence before execution cleanup reaps the
 		// publish Jobs that may be its only trace (w2/076).
 		staticEvidenceErr := r.latchStaticPublishEvidence(ctx, app, ns, cl)
-		executionPending, err := r.reclaimAppExecution(ctx, app, ns, cl)
+		executionPending, listed, err := r.reclaimAppExecution(ctx, app, ns, cl)
 		errs = append(errs, err)
 		externalPending, err := r.reclaimAppExternalArtifacts(ctx, app, ns, cl, staticEvidenceErr)
 		errs = append(errs, err)
@@ -9843,7 +9843,7 @@ func (r *AppReconciler) handleAppDeletion(ctx context.Context, app *appv1alpha1.
 		// delete and then prove the repository absent. Revoke them only after all
 		// execution and external artifacts have converged; otherwise a transient
 		// registry/RBAC failure destroys the only credential that can retry safely.
-		credentialsPending, err := r.revokeAppRegistryCredentials(ctx, app, ns, cl)
+		credentialsPending, err := r.revokeAppRegistryCredentials(ctx, app, ns, cl, listed)
 		if err != nil {
 			if overran {
 				r.recordDeletionStalled(ctx, app, "registry credential revocation returned an error")
@@ -9868,18 +9868,26 @@ func (r *AppReconciler) handleAppDeletion(ctx context.Context, app *appv1alpha1.
 	return ctrl.Result{}, nil
 }
 
-func (r *AppReconciler) reclaimAppExecution(ctx context.Context, app *appv1alpha1.App, namespace string, cl client.Client) (bool, error) {
+// reclaimAppExecution also returns the reclaim's listing of namespace, so the
+// rest of this pass deletes no build-namespace object by name that it lacks.
+func (r *AppReconciler) reclaimAppExecution(ctx context.Context, app *appv1alpha1.App, namespace string, cl client.Client) (bool, build.Listing, error) {
 	var errs []error
 	pending := false
 	owned := execution.ArtifactIdentity{Name: app.Name, UID: string(app.UID),
 		Workspace: app.Labels[labelWorkspace], Namespace: app.Namespace}
-	done, _, err := build.ReclaimAppArtifacts(ctx, owned, namespace, cl)
+	done, _, listed, err := build.ReclaimAppArtifacts(ctx, owned, namespace, cl)
 	pending = pending || !done
 	if err != nil {
 		errs = append(errs, fmt.Errorf("reclaim build artifacts: %w", err))
 	}
+	// The reclaim has just listed the namespace, so a name its listing lacks is
+	// gone and is not read: a pending cleanup requeues every two seconds, and
+	// each read of a gone name is a GET answered 404 (w22/131).
 	if namespace != app.Namespace {
 		for _, name := range r.knownBuildSecretNames(app) {
+			if listed.LacksSecret(name) {
+				continue
+			}
 			// Delete only a Secret this App owns; a same-named foreign/platform
 			// Secret in the shared build namespace must survive the finalizer
 			// (codex-security #5 — the loop used to delete by name, no owner check).
@@ -9894,11 +9902,12 @@ func (r *AppReconciler) reclaimAppExecution(ctx context.Context, app *appv1alpha
 	// workspace-local App name and lives in the shared build namespace, so the
 	// bare deleteAndWait below would also remove a SAME-NAMED App's policy in
 	// another workspace. Gate on the artifact ownership labels like the Secrets.
-	execPolicyName := build.JobName(app.Name, "execution-egress")
-	if done, deleteErr := deleteOwnedObject(ctx, cl, namespace, execPolicyName, &networkingv1.NetworkPolicy{}, owned); deleteErr != nil {
-		errs = append(errs, fmt.Errorf("delete execution NetworkPolicy: %w", deleteErr))
-	} else {
-		pending = pending || !done
+	if execPolicyName := build.JobName(app.Name, "execution-egress"); !listed.LacksNetworkPolicy(execPolicyName) {
+		if done, deleteErr := deleteOwnedObject(ctx, cl, namespace, execPolicyName, &networkingv1.NetworkPolicy{}, owned); deleteErr != nil {
+			errs = append(errs, fmt.Errorf("delete execution NetworkPolicy: %w", deleteErr))
+		} else {
+			pending = pending || !done
+		}
 	}
 	// ReclaimAppArtifacts removes the build reach's build-namespace half. Its
 	// workspace halves are the App's own, but garbage collection takes them
@@ -9911,7 +9920,7 @@ func (r *AppReconciler) reclaimAppExecution(ctx context.Context, app *appv1alpha
 			errs = append(errs, fmt.Errorf("delete build reach NetworkPolicy %s: %w", name, deleteErr))
 		}
 	}
-	return pending, errors.Join(errs...)
+	return pending, listed, errors.Join(errs...)
 }
 
 // deleteOwnedObject deletes the named object in namespace only if it belongs to
@@ -10072,7 +10081,9 @@ func validateAWSCredentialSecret(ctx context.Context, cl client.Client, namespac
 	return nil
 }
 
-func (r *AppReconciler) revokeAppRegistryCredentials(ctx context.Context, app *appv1alpha1.App, namespace string, cl client.Client) (bool, error) {
+// revokeAppRegistryCredentials reads no build-namespace Secret that listed,
+// this pass's listing of namespace, lacks (w22/131).
+func (r *AppReconciler) revokeAppRegistryCredentials(ctx context.Context, app *appv1alpha1.App, namespace string, cl client.Client, listed build.Listing) (bool, error) {
 	if r.PerAppRegistry == nil {
 		return false, nil
 	}
@@ -10106,7 +10117,7 @@ func (r *AppReconciler) revokeAppRegistryCredentials(ctx context.Context, app *a
 			pending = pending || !done
 		}
 	}
-	if namespace != app.Namespace {
+	if namespace != app.Namespace && !listed.LacksSecret(pullSec.Name) {
 		// round 12, finding 1: the build-namespace reg-pull mirror carries the
 		// same workspace-local App name and a same-named App in another
 		// workspace builds and pulls with the object mirrored here — the bare
@@ -10130,7 +10141,7 @@ func (r *AppReconciler) revokeAppRegistryCredentials(ctx context.Context, app *a
 				pending = pending || !done
 			}
 		}
-		if namespace != app.Namespace {
+		if namespace != app.Namespace && !listed.LacksSecret(legacy) {
 			done, deleteErr := deleteOwnedObject(ctx, cl, namespace, legacy, &corev1.Secret{}, owned)
 			if deleteErr != nil {
 				errs = append(errs, fmt.Errorf("delete legacy build-namespace registry Secret: %w", deleteErr))
