@@ -51,8 +51,9 @@ func (p probeSite) Get(_ context.Context, key string) (staticserver.Object, erro
 // script still reaches a header-less client through the forwarder's decode,
 // under the weak tag Render sends it. Every answer reaches the client with the
 // static server's CF-Cache-Status and the edge's rndr-id (w4/m703): a file
-// MISS on its first read and HIT after, a missing file BYPASS. Opt-in: needs
-// Docker.
+// MISS on its first read and HIT after, a missing file BYPASS. A request with
+// 256 header fields gets Render's static-site 400 (w8-routine/498). Opt-in:
+// needs Docker.
 func TestStaticSiteOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to run the static site chain on the deployed Traefik release")
@@ -131,5 +132,39 @@ func TestStaticSiteOnTheDeployedTraefik(t *testing.T) {
 	resp, body = get("/stored.txt", "br")
 	if resp.Header.Get("Content-Encoding") != "br" || resp.ContentLength != int64(len(body)) {
 		t.Errorf("text offered br: CE %q length %d for %d bytes, want br framed with its length", resp.Header.Get("Content-Encoding"), resp.ContentLength, len(body))
+	}
+	wantStaticSiteFieldLimit(t, client, base)
+}
+
+// wantStaticSiteFieldLimit is w8-routine/498's check: a static site takes 255
+// header fields, Host counted, and answers 256 with Render's empty 400, which
+// varies by encoding.
+func wantStaticSiteFieldLimit(t *testing.T, client *http.Client, base string) {
+	t.Helper()
+	for _, n := range []int{255, 256} {
+		req, err := http.NewRequest(http.MethodGet, base+"/stored.txt", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header = headerFields(n, "gzip")
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if n == 255 {
+			if resp.StatusCode != http.StatusOK {
+				t.Errorf("255 header fields answered %d, want the file", resp.StatusCode)
+			}
+			continue
+		}
+		if resp.StatusCode != http.StatusBadRequest || len(body) != 0 || resp.Header.Get("Rndr-Id") != "" || !cfRayShape.MatchString(resp.Header.Get("Cf-Ray")) {
+			t.Errorf("256 header fields answered %d %q, rndr-id %q, cf-ray %q: want an empty 400 with the ray and no Rndr-Id",
+				resp.StatusCode, body, resp.Header.Get("Rndr-Id"), resp.Header.Get("Cf-Ray"))
+		}
+		wantHeaders(t, resp.Header, map[string]string{
+			"Content-Length": "0", "Cache-Control": "private, no-store", "Vary": "accept-encoding", "Server": "cloudflare",
+		})
 	}
 }

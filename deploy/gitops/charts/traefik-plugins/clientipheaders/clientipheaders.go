@@ -30,7 +30,9 @@
 // 1000"; this edge replaces it, because tenants' reverse proxies on bex pass
 // Cloudflare's header on to other bex services (w4/m687 t004). A path that
 // decodes to a NUL never reaches a route: Cloudflare answers it with its own
-// 400 page on every Render host (w8-routine/488).
+// 400 page on every Render host (w8-routine/488). Nor does a path that climbs
+// above the root, TRACE, a method Cloudflare does not pass, or a request with
+// more header fields than it takes (w8-routine/498, edgeRefusal).
 //
 // It also gives every request Render's Rndr-Id (w8/m125): a fresh id on the
 // request to the app and on the response, which the access log keeps, so a
@@ -70,7 +72,9 @@
 // A fourth, configured with staticSite, sits in each static site's route
 // (w8/363): it tells the static server which requests came with no
 // Accept-Encoding, which Traefik's forwarder otherwise hides by asking for
-// gzip itself.
+// gzip itself. With the static site's redirect, it also refuses a request
+// carrying as many header fields as Render's static sites refuse, one fewer
+// than its web services take (staticSiteFieldsRefused).
 package bex_client_ip_headers
 
 import (
@@ -131,6 +135,35 @@ var forwardedHeaders = map[string]bool{
 	"x-forwarded-port": true, "x-forwarded-server": true, "x-real-ip": true,
 	"x-forwarded-uri": false, "x-forwarded-method": false, "x-forwarded-prefix": false,
 	"x-forwarded-tls-client-cert": false, "x-forwarded-tls-client-cert-info": false,
+}
+
+// traefikAdded are the fields Traefik's entrypoint adds before any middleware
+// where the caller sent none (and X-Forwarded-Server over the caller's): one
+// of each is left out of the caller's count of header fields.
+var traefikAdded = []string{"X-Real-Ip", "X-Forwarded-Proto", "X-Forwarded-Port", "X-Forwarded-Host", "X-Forwarded-Server"}
+
+// maxHeaderFields is the most header fields, Host counted and each line of a
+// repeated name too, that Render's edge passes to a web service: 256 reached
+// httpbin.onrender.com and 257 were refused, over HTTP/2 and HTTP/1.1 alike
+// (captured 2026-12-24, w8-routine/498). Its static sites take one fewer.
+const (
+	maxHeaderFields           = 256
+	maxStaticSiteHeaderFields = 255
+)
+
+// passedMethods are the methods Cloudflare passes to a Render service: the
+// IANA HTTP method registry, less CONNECT, TRACE and PRI, which it answers
+// itself (captured 2026-12-24, w8-routine/498: every one of them sent).
+// Traefik's entrypoint answers CONNECT before any middleware.
+var passedMethods = map[string]bool{
+	"ACL": true, "BASELINE-CONTROL": true, "BIND": true, "CHECKIN": true, "CHECKOUT": true,
+	"COPY": true, "DELETE": true, "GET": true, "HEAD": true, "LABEL": true, "LINK": true,
+	"LOCK": true, "MERGE": true, "MKACTIVITY": true, "MKCALENDAR": true, "MKCOL": true,
+	"MKREDIRECTREF": true, "MKWORKSPACE": true, "MOVE": true, "OPTIONS": true,
+	"ORDERPATCH": true, "PATCH": true, "POST": true, "PROPFIND": true, "PROPPATCH": true,
+	"PUT": true, "QUERY": true, "REBIND": true, "REPORT": true, "SEARCH": true,
+	"UNBIND": true, "UNCHECKOUT": true, "UNLINK": true, "UNLOCK": true, "UPDATE": true,
+	"UPDATEREDIRECTREF": true, "VERSION-CONTROL": true,
 }
 
 type Config struct {
@@ -230,7 +263,15 @@ func (s *sanitizer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// forwards Cloudflare's header, and refusing it took those sites down on
 	// 2026-11-27 (w4/m687 t004, parked for the user's decision).
 	refused := false
-	for name := range h {
+	// The header fields the caller sent, as Cloudflare counts them: Host, and
+	// each line of every other, Transfer-Encoding too, which Go takes out of
+	// the map.
+	fields := len(r.TransferEncoding)
+	if r.Host != "" {
+		fields++
+	}
+	for name, values := range h {
+		fields += len(values)
 		key := strings.ToLower(strings.ReplaceAll(name, "_", "-"))
 		// A trusted edge's CF-* stay only in Cloudflare's own hyphenated form.
 		if alwaysStripped[key] || (cloudflareHeaders[key] && (client == nil || strings.Contains(name, "_"))) {
@@ -238,6 +279,13 @@ func (s *sanitizer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if keep, ok := forwardedHeaders[key]; ok && (!keep || strings.Contains(name, "_")) {
 			delete(h, name)
+		}
+	}
+	if fields > maxStaticSiteHeaderFields { // only near a limit is the exact count needed
+		for _, name := range traefikAdded {
+			if len(h[name]) > 0 {
+				fields--
+			}
 		}
 	}
 	setForwarded(r)
@@ -272,24 +320,148 @@ func (s *sanitizer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// at the edge, before any activator wake, so queue time includes the
 	// spin-up, as on Render.
 	h.Set("X-Request-Start", strconv.FormatInt(time.Now().UnixMicro(), 10))
-	// Cloudflare refuses a path that decodes to a NUL ahead of a loop. Checked
-	// once the ids are set, so the access log still names the request.
-	if strings.IndexByte(r.URL.Path, 0) >= 0 {
-		badRequest(w, r)
+	// Checked once the ids are set, so the access log still names a refused
+	// request. None of these answers carries a Rndr-Id: Cloudflare answers
+	// before Render's edge sees the request.
+	if edgeRefusal(w, r, ray, refused, fields) {
 		return
 	}
-	if ray != "" {
-		w.Header().Set("Cf-Ray", ray)
-	}
-	// Cloudflare refuses a loop before Render's edge sees the request, so its
-	// answer has no Rndr-Id. The access log still records the request's, and
-	// the answer's cf-ray carries the same hex.
-	if refused {
-		refuse(w)
-		return
+	if fields > maxStaticSiteHeaderFields {
+		// Only a static site's redirect or marker reads it (staticSiteFieldsRefused).
+		r = r.WithContext(context.WithValue(r.Context(), staticSiteFieldsKey{}, true))
 	}
 	w.Header().Set("Rndr-Id", id)
 	s.next.ServeHTTP(w, r)
+}
+
+// edgeRefusal answers r as Cloudflare answers it on every Render host, and
+// reports whether it did, in the order Render's hosts answered a request
+// that met more than one (captured 2026-12-24, w8-routine/498). First its
+// front, with a cf-ray of "-" (frontRefusal): a method holding anything but
+// A-Z, "_" and "-", a path that decodes to a NUL (w8-routine/488) or climbs
+// above the root, then TRACE. Then, with the request's ray: PURGE, a
+// CDN-Loop past maxCDNLoops (error 1000), more than maxHeaderFields header
+// fields, and last any other method Cloudflare does not pass. CONNECT never
+// gets here: Traefik's entrypoint answers it with an empty 501 first.
+func edgeRefusal(w http.ResponseWriter, r *http.Request, ray string, looped bool, fields int) bool {
+	// Nearly every request: one lookup, so the interpreter scans no method.
+	passed := passedMethods[r.Method]
+	// One expression, not a case list, which Yaegi v0.16.1 misreads.
+	unreadable := !passed && !cloudflareMethod(r.Method) || strings.IndexByte(r.URL.Path, 0) >= 0 || climbsAboveRoot(r.RequestURI)
+	switch {
+	case unreadable:
+		frontRefusal(w, r, http.StatusBadRequest, badRequestBody)
+		return true
+	case r.Method == http.MethodTrace:
+		frontRefusal(w, r, http.StatusMethodNotAllowed, notAllowedBody)
+		return true
+	}
+	h := w.Header()
+	if ray != "" {
+		h.Set("Cf-Ray", ray)
+	}
+	switch {
+	case r.Method == "PURGE":
+		refuse(w, http.StatusBadRequest, "text/html; charset=UTF-8", badRequestBody)
+	case looped:
+		refuse(w, http.StatusForbidden, "text/plain; charset=UTF-8", refusalBody)
+	case fields > maxHeaderFields:
+		tooManyFields(w, false)
+	case !passed:
+		// Cloudflare's cache answers it, so it reads DYNAMIC.
+		h.Set("Content-Length", "0")
+		h.Set("Cf-Cache-Status", "DYNAMIC")
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	default:
+		return false
+	}
+	return true
+}
+
+// cloudflareMethod reports whether Cloudflare's front reads method as a
+// method at all: A-Z, "_" and "-" only, so "get", "Get" and "GET2" are refused
+// as a bad request (captured 2026-12-24).
+func cloudflareMethod(method string) bool {
+	for i := 0; i < len(method); i++ {
+		if c := method[i]; (c < 'A' || c > 'Z') && c != '_' && c != '-' {
+			return false
+		}
+	}
+	return method != ""
+}
+
+// climbsAboveRoot reports whether a raw request target's path climbs above
+// the root through a ".." segment a "/" follows, read as Cloudflare's front
+// reads it: escapes decoded, %2e and %2f among them, repeated slashes merged,
+// the query left out. Render's hosts refused /../, /a/../../b, /%2e%2e/,
+// /..%2f and //../, and served /.., /a/.. and /a/../.. as the root (captured
+// 2026-12-24). Traefik's entrypoint has already decoded %2e and cleaned the
+// dot segments out of the path and RequestURI (sanitizePath), so on the edge
+// only a climb behind an escaped slash, /..%2f, still shows here.
+func climbsAboveRoot(target string) bool {
+	if !strings.HasPrefix(target, "/") { // absolute form: its path, if any
+		_, rest, ok := strings.Cut(target, "://")
+		i := strings.IndexByte(rest, '/')
+		if !ok || i < 0 {
+			return false
+		}
+		target = rest[i:]
+	}
+	target, _, _ = strings.Cut(target, "?")
+	// Nearly every request: no dot segment and no escaped dot or slash.
+	if !strings.Contains(target, "..") && !strings.Contains(target, "%2") {
+		return false
+	}
+	if decoded, err := url.PathUnescape(target); err == nil {
+		target = decoded
+	}
+	segments := strings.Split(target, "/")
+	depth := 0
+	for i, segment := range segments {
+		switch segment {
+		case "", ".":
+		case "..":
+			if i == len(segments)-1 {
+				return false
+			}
+			if depth == 0 {
+				return true
+			}
+			depth--
+		default:
+			depth++
+		}
+	}
+	return false
+}
+
+// staticSiteFieldsKey marks, in a request's context, a request with more
+// header fields than Render's static sites take.
+type staticSiteFieldsKey struct{}
+
+// staticSiteFieldsRefused answers a request the entrypoint's sanitizer marked
+// with staticSiteFieldsKey as Render's static sites answer it, ahead of the
+// plain-HTTP redirect (captured 2026-12-24), and reports whether it did.
+func staticSiteFieldsRefused(w http.ResponseWriter, r *http.Request) bool {
+	if r.Context().Value(staticSiteFieldsKey{}) == nil {
+		return false
+	}
+	delete(w.Header(), "Rndr-Id")
+	tooManyFields(w, true)
+	return true
+}
+
+// tooManyFields answers as Render's edge answered too many header fields: 400,
+// empty, never stored, and on a static site varying by encoding, in lower
+// case. The answer's cf-ray is already the request's.
+func tooManyFields(w http.ResponseWriter, staticSite bool) {
+	h := w.Header()
+	h.Set("Content-Length", "0")
+	h.Set("Cache-Control", "private, no-store")
+	if staticSite {
+		h["Vary"] = []string{"accept-encoding"}
+	}
+	w.WriteHeader(http.StatusBadRequest)
 }
 
 // refusalBody is Cloudflare's answer to a request it refuses as a loop,
@@ -297,40 +469,45 @@ func (s *sanitizer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 const refusalBody = "error code: 1000\n"
 
 // refuse answers as Render's edge answered a CDN-Loop past maxCDNLoops (and a
-// forged CF-Connecting-IP): 403, plain text, never cached. Traefik's entrypoint pre-sets a nil Content-Type
-// to stop net/http's sniffing, which Set replaces.
-func refuse(w http.ResponseWriter) {
+// forged CF-Connecting-IP) with a 403, and PURGE with a 400: contentType and
+// body, never cached. Traefik's entrypoint pre-sets a nil Content-Type to stop
+// net/http's sniffing, which Set replaces.
+func refuse(w http.ResponseWriter, code int, contentType, body string) {
 	h := w.Header()
-	h.Set("Content-Type", "text/plain; charset=UTF-8")
-	h.Set("Content-Length", strconv.Itoa(len(refusalBody)))
+	h.Set("Content-Type", contentType)
+	h.Set("Content-Length", strconv.Itoa(len(body)))
 	h.Set("Cache-Control", "private, max-age=0, no-store, no-cache, must-revalidate, post-check=0, pre-check=0")
 	h.Set("Expires", "Thu, 01 Jan 1970 00:00:01 GMT")
 	h.Set("Referrer-Policy", "same-origin")
 	h.Set("X-Frame-Options", "SAMEORIGIN")
-	w.WriteHeader(http.StatusForbidden)
-	_, _ = io.WriteString(w, refusalBody)
+	w.WriteHeader(code)
+	_, _ = io.WriteString(w, body)
 }
 
-// badRequestBody is the page Cloudflare's front answers a request it cannot
-// take with, a path holding a NUL among them: 155 bytes, each line ending in
-// CRLF, byte for byte as Render's hosts sent it (captured 2026-12-24).
-const badRequestBody = "<html>\r\n<head><title>400 Bad Request</title></head>\r\n<body>\r\n" +
-	"<center><h1>400 Bad Request</h1></center>\r\n<hr><center>cloudflare</center>\r\n</body>\r\n</html>\r\n"
+// badRequestBody and notAllowedBody are the pages Cloudflare's front answers
+// a request it cannot take with, a path holding a NUL among them, and TRACE:
+// 155 bytes each, each line ending in CRLF, byte for byte as Render's hosts
+// sent them (captured 2026-12-24).
+const (
+	badRequestBody = "<html>\r\n<head><title>400 Bad Request</title></head>\r\n<body>\r\n" +
+		"<center><h1>400 Bad Request</h1></center>\r\n<hr><center>cloudflare</center>\r\n</body>\r\n</html>\r\n"
+	notAllowedBody = "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n" +
+		"<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>cloudflare</center>\r\n</body>\r\n</html>\r\n"
+)
 
-// badRequest answers as Render's hosts answered /a%00b: 400, text/html, a
-// cf-ray of "-" and no Rndr-Id, as no ray was minted and Render's proxy never
-// saw the request, and over HTTP/1 the connection closed. HEAD gets the same
-// head; net/http drops the body.
-func badRequest(w http.ResponseWriter, r *http.Request) {
+// frontRefusal answers as Render's hosts answered /a%00b and TRACE: code,
+// text/html, body, a cf-ray of "-", as no ray was minted, and over HTTP/1
+// the connection closed. HEAD gets the same head; net/http drops the body.
+func frontRefusal(w http.ResponseWriter, r *http.Request, code int, body string) {
 	h := w.Header()
 	h.Set("Content-Type", "text/html")
-	h.Set("Content-Length", strconv.Itoa(len(badRequestBody)))
+	h.Set("Content-Length", strconv.Itoa(len(body)))
 	h.Set("Cf-Ray", "-")
 	if r.ProtoMajor == 1 {
 		h.Set("Connection", "close")
 	}
-	w.WriteHeader(http.StatusBadRequest)
-	_, _ = io.WriteString(w, badRequestBody)
+	w.WriteHeader(code)
+	_, _ = io.WriteString(w, body)
 }
 
 // maxCDNLoops is the most Cloudflare hops Render's edge let a request claim:
@@ -516,6 +693,9 @@ func lowerHosts(hosts map[string]string) map[string]string {
 }
 
 func (h *httpsRedirect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if h.staticSite && staticSiteFieldsRefused(w, r) {
+		return
+	}
 	host, port := r.Host, ""
 	if i := strings.LastIndexByte(host, ':'); i > strings.LastIndexByte(host, ']') {
 		host, port = host[:i], host[i+1:]
@@ -680,9 +860,15 @@ const noAcceptEncodingHeader = "X-Bex-No-Accept-Encoding"
 // client gets an icon identity with its strong tag, Content-Length and
 // Accept-Ranges (captured 2026-11-21, w8/363), and the static server needs
 // the marker to answer it that way.
+//
+// It refuses a request with too many header fields for a static site too,
+// where its route has no redirect ahead of it.
 type staticSite struct{ next http.Handler }
 
 func (s *staticSite) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if staticSiteFieldsRefused(w, r) {
+		return
+	}
 	r.Header.Del(noAcceptEncodingHeader)
 	if r.Header.Get("Accept-Encoding") == "" {
 		r.Header.Set(noAcceptEncodingHeader, "1")

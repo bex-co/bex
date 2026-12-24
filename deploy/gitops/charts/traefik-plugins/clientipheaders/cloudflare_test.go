@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -37,17 +38,32 @@ type edgeResult struct {
 
 func throughEdge(t *testing.T, config *Config, url, peer string, header http.Header) edgeResult {
 	t.Helper()
-	var res edgeResult
-	h, err := New(context.Background(), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		res.app = r.Header.Clone()
-		_, _ = io.WriteString(w, "app")
-	}), config, "client-ip-headers")
-	if err != nil {
-		t.Fatal(err)
-	}
 	r := httptest.NewRequest(http.MethodGet, url, nil)
 	r.RemoteAddr = peer
 	r.Header = header
+	return serveEdge(t, config, r)
+}
+
+// serveEdge sends r through the entrypoint's sanitizer and then the route's
+// instances, in order, to the app.
+func serveEdge(t *testing.T, config *Config, r *http.Request, route ...*Config) edgeResult {
+	t.Helper()
+	var res edgeResult
+	var next http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		res.app = r.Header.Clone()
+		_, _ = io.WriteString(w, "app")
+	})
+	for i := len(route) - 1; i >= 0; i-- {
+		h, err := New(context.Background(), next, route[i], "route")
+		if err != nil {
+			t.Fatal(err)
+		}
+		next = h
+	}
+	h, err := New(context.Background(), next, config, "client-ip-headers")
+	if err != nil {
+		t.Fatal(err)
+	}
 	res.resp = httptest.NewRecorder()
 	// Traefik's entrypoint pre-sets a nil Content-Type to stop net/http's
 	// sniffing (contenttype.DisableAutoDetection).
@@ -347,5 +363,234 @@ func TestNULPathOverHTTP2(t *testing.T) {
 	only(t, w.Header(), "Content-Length", "155")
 	if v, ok := w.Header()["Connection"]; ok {
 		t.Errorf("an HTTP/2 answer carries Connection %q", v)
+	}
+}
+
+// edgeRequest is a request from an ordinary peer for target on host.
+func edgeRequest(method, target, host string, proto int, header http.Header) *http.Request {
+	r := httptest.NewRequest(method, target, nil)
+	r.Host = host
+	r.RemoteAddr = "198.51.100.20:1"
+	if proto == 2 {
+		r.Proto, r.ProtoMajor, r.ProtoMinor = "HTTP/2.0", 2, 0
+	}
+	r.Header = header
+	return r
+}
+
+// frontPage is the 155-byte page Cloudflare's front answers with, for code.
+func frontPage(code int) string {
+	title := "400 Bad Request"
+	if code == http.StatusMethodNotAllowed {
+		title = "405 Not Allowed"
+	}
+	return "<html>\r\n<head><title>" + title + "</title></head>\r\n<body>\r\n" +
+		"<center><h1>" + title + "</h1></center>\r\n<hr><center>cloudflare</center>\r\n</body>\r\n</html>\r\n"
+}
+
+// wantEdgeAnswer fails t unless res is code with body and exactly the
+// headers in want, never reached the app and carries no Rndr-Id. A cf-ray of
+// "ray" must be the request's, and a header in want with an empty value must
+// be absent.
+func wantEdgeAnswer(t *testing.T, label string, res edgeResult, code int, body string, want map[string]string) {
+	t.Helper()
+	if res.app != nil {
+		t.Errorf("%s reached the app", label)
+		return
+	}
+	if res.resp.Code != code || res.resp.Body.String() != body {
+		t.Errorf("%s: answer %d %q, want %d %q", label, res.resp.Code, res.resp.Body.String(), code, body)
+	}
+	for name, value := range want {
+		got := res.resp.Header().Values(name)
+		switch {
+		case value == "" && len(got) != 0:
+			t.Errorf("%s: the answer carries %s %q", label, name, got)
+		case value == "ray":
+			m := rayShape.FindStringSubmatch(res.resp.Header().Get(name))
+			if len(got) != 1 || m == nil || strings.ReplaceAll(res.logged.Get("Rndr-Id"), "-", "") != m[1] {
+				t.Errorf("%s: %s = %q, want the request's ray", label, name, got)
+			}
+		case value != "" && (len(got) != 1 || got[0] != value):
+			t.Errorf("%s: %s = %q, want exactly %q", label, name, got, value)
+		}
+	}
+	if v, ok := res.resp.Header()["Rndr-Id"]; ok {
+		t.Errorf("%s: the answer carries Rndr-Id %q", label, v)
+	}
+	if id := res.logged.Get("Rndr-Id"); id == "" {
+		t.Errorf("%s: the access log has no Rndr-Id", label)
+	}
+}
+
+// w8-routine/498: Cloudflare's front answers TRACE with its own 405 page,
+// and a method it cannot read with its 400 page, on every Render host
+// (captured 2026-12-24 from wc3v.onrender.com, create-react-app.onrender.com
+// and httpbin.onrender.com), ahead of a loop's refusal. A NUL or a climb
+// above the root in TRACE's path is the 400 first.
+func TestCloudflaresFrontRefusesTRACEAndUnreadableMethods(t *testing.T) {
+	for _, tc := range []struct {
+		method, target string
+		proto, code    int
+	}{
+		{"TRACE", "/", 1, http.StatusMethodNotAllowed},
+		{"TRACE", "/", 2, http.StatusMethodNotAllowed},
+		{"TRACE", "/a%00b", 1, http.StatusBadRequest},
+		{"TRACE", "/../", 2, http.StatusBadRequest},
+		{"get", "/", 1, http.StatusBadRequest},
+		{"Get", "/", 2, http.StatusBadRequest},
+		{"GET2", "/", 1, http.StatusBadRequest},
+		{"*", "/", 1, http.StatusBadRequest},
+		{"foo", "/..%2f", 1, http.StatusBadRequest},
+	} {
+		label := tc.method + " " + tc.target + " over HTTP/" + strconv.Itoa(tc.proto)
+		res := serveEdge(t, CreateConfig(), edgeRequest(tc.method, tc.target, "site.onbex.co", tc.proto, http.Header{"Cdn-Loop": {"cloudflare; loops=16"}}))
+		closed := "close"
+		if tc.proto == 2 {
+			closed = ""
+		}
+		wantEdgeAnswer(t, label, res, tc.code, frontPage(tc.code), map[string]string{
+			"Content-Type": "text/html", "Content-Length": "155", "Cf-Ray": "-", "Connection": closed, "Cache-Control": "",
+		})
+	}
+}
+
+// w8-routine/498: past its front, Cloudflare answers PURGE with its 400 page
+// and its refusals' cache headers, and any other method outside the IANA
+// registry with an empty 405 its cache reads DYNAMIC, each with the request's
+// ray; every registered method but CONNECT, TRACE and PRI reaches the app.
+// Where more than one applies, the order is Render's: PURGE, then a loop's
+// 403, then too many header fields, then the 405 (captured 2026-12-24).
+func TestCloudflareRefusesMethodsItDoesNotPass(t *testing.T) {
+	const noStore = "private, max-age=0, no-store, no-cache, must-revalidate, post-check=0, pre-check=0"
+	refusal := func(contentType string, length int) map[string]string {
+		return map[string]string{
+			"Content-Type": contentType, "Content-Length": strconv.Itoa(length), "Cf-Ray": "ray",
+			"Cache-Control": noStore, "Expires": "Thu, 01 Jan 1970 00:00:01 GMT", "Referrer-Policy": "same-origin",
+			"X-Frame-Options": "SAMEORIGIN", "Connection": "",
+		}
+	}
+	empty405 := map[string]string{"Content-Length": "0", "Cf-Cache-Status": "DYNAMIC", "Cf-Ray": "ray", "Content-Type": "", "Connection": ""}
+	loop := http.Header{"Cdn-Loop": {"cloudflare; loops=16"}}
+	for _, tc := range []struct {
+		method string
+		header http.Header
+		code   int
+		body   string
+		want   map[string]string
+	}{
+		{"PURGE", http.Header{}, http.StatusBadRequest, frontPage(http.StatusBadRequest), refusal("text/html; charset=UTF-8", 155)},
+		{"PURGE", loop, http.StatusBadRequest, frontPage(http.StatusBadRequest), refusal("text/html; charset=UTF-8", 155)},
+		{"PURGE", headerFields(300), http.StatusBadRequest, frontPage(http.StatusBadRequest), refusal("text/html; charset=UTF-8", 155)},
+		{"FOO", http.Header{}, http.StatusMethodNotAllowed, "", empty405},
+		{"TRACK", http.Header{}, http.StatusMethodNotAllowed, "", empty405},
+		{"PRI", http.Header{}, http.StatusMethodNotAllowed, "", empty405},
+		{"X_Y", http.Header{}, http.StatusMethodNotAllowed, "", empty405},
+		{"M-SEARCH", http.Header{}, http.StatusMethodNotAllowed, "", empty405},
+		{"FOO", loop, http.StatusForbidden, "error code: 1000\n", refusal("text/plain; charset=UTF-8", 17)},
+		{"FOO", headerFields(300), http.StatusBadRequest, "", map[string]string{"Content-Length": "0", "Cache-Control": "private, no-store", "Cf-Ray": "ray"}},
+	} {
+		res := serveEdge(t, CreateConfig(), edgeRequest(tc.method, "/", "web.onbex.co", 1, tc.header))
+		wantEdgeAnswer(t, tc.method, res, tc.code, tc.body, tc.want)
+	}
+	for method := range passedMethods {
+		res := serveEdge(t, CreateConfig(), edgeRequest(method, "/", "web.onbex.co", 2, http.Header{}))
+		if res.app == nil || res.resp.Code != http.StatusOK || res.resp.Header().Get("Rndr-Id") == "" {
+			t.Errorf("%s: answer %d, want the app reached with a Rndr-Id", method, res.resp.Code)
+		}
+	}
+}
+
+// w8-routine/498: Cloudflare's front reads a path as decoded with its
+// repeated slashes merged, and answers one whose ".." climbs above the root
+// with its 400 page; a ".." at the end, or one that stays under the root,
+// passes (captured 2026-12-24 from wc3v.onrender.com). On the edge Traefik
+// has cleaned every target here but those behind an escaped slash
+// (TestCloudflareHeadersOnTheDeployedTraefik); the sanitizer reads any.
+func TestPathAboveTheRootIsCloudflaresBadRequest(t *testing.T) {
+	for _, target := range []string{
+		"/../", "/a/../../b", "/%2e%2e/", "/%2E%2E/", "/.%2e/", "/../a?x=1", "//../", "/a//../../",
+		"/..%2f", "/..%2F", "/a/..%2F..%2Fb", "/a/%2e%2e/%2e%2e/", "/a/b/../../../c", "/a/./../../", "http://site.onbex.co/../",
+	} {
+		res := serveEdge(t, CreateConfig(), edgeRequest(http.MethodGet, target, "site.onbex.co", 1, http.Header{}))
+		wantEdgeAnswer(t, target, res, http.StatusBadRequest, frontPage(http.StatusBadRequest), map[string]string{
+			"Content-Type": "text/html", "Content-Length": "155", "Cf-Ray": "-", "Connection": "close",
+		})
+	}
+	for _, target := range []string{
+		"/a/../..", "/..", "/a/..", "/a/../b", "/a/./b", "/./", "/.../", "/?x=/../", "/..;/", "/a%2fb", "/a/..%2Fb", "http://site.onbex.co", "/",
+	} {
+		if res := serveEdge(t, CreateConfig(), edgeRequest(http.MethodGet, target, "site.onbex.co", 2, http.Header{})); res.app == nil {
+			t.Errorf("%s: answer %d, want the app reached", target, res.resp.Code)
+		}
+	}
+}
+
+// headerFields is n distinct header fields; with Host, a request carries n+1.
+func headerFields(n int) http.Header {
+	h := http.Header{}
+	for i := 0; i < n; i++ {
+		h["X-H"+strconv.Itoa(i)] = []string{"v"}
+	}
+	return h
+}
+
+// w8-routine/498: Render's edge passes a web service 256 header fields, Host
+// and each line of a repeated name counted, and answers 257 with an empty
+// 400; a static site takes 255, and its 400 varies by encoding, ahead of the
+// plain-HTTP redirect (captured 2026-12-24 from httpbin.onrender.com,
+// wc3v.onrender.com and create-react-app.onrender.com). The fields Traefik's
+// entrypoint adds are not the caller's.
+func TestTooManyHeaderFieldsAreRefused(t *testing.T) {
+	repeated := http.Header{"X-H": make([]string, 256)}
+	withTraefiks := headerFields(255)
+	for _, name := range traefikAdded {
+		withTraefiks[name] = []string{"traefik"}
+	}
+	web := map[string]string{"Content-Length": "0", "Cache-Control": "private, no-store", "Cf-Ray": "ray", "Vary": "", "Content-Type": ""}
+	static := map[string]string{"Content-Length": "0", "Cache-Control": "private, no-store", "Cf-Ray": "ray", "Vary": "accept-encoding", "Content-Type": ""}
+	staticRedirect := &Config{HTTPSRedirect: true, StaticSite: true}
+	webRedirect := &Config{HTTPSRedirect: true}
+	marker := &Config{StaticSite: true}
+	for _, tc := range []struct {
+		name   string
+		target string
+		header http.Header
+		route  []*Config
+		chunk  bool
+		want   map[string]string // nil: passed on
+	}{
+		{"256 to a web service", "https://web.onbex.co/", headerFields(255), nil, false, nil},
+		{"256 and Traefik's own", "https://web.onbex.co/", withTraefiks, nil, false, nil},
+		{"257 to a web service", "https://web.onbex.co/", headerFields(256), nil, false, web},
+		{"a repeated name's 257 lines", "https://web.onbex.co/", repeated, nil, false, web},
+		{"256 and Transfer-Encoding", "https://web.onbex.co/", headerFields(255), nil, true, web},
+		{"256 to a web service over plain HTTP", "http://web.onbex.co/", headerFields(255), []*Config{webRedirect}, false, nil},
+		{"255 to a static site", "https://site.onbex.co/", headerFields(254), []*Config{staticRedirect, marker}, false, nil},
+		{"256 to a static site", "https://site.onbex.co/", headerFields(255), []*Config{staticRedirect, marker}, false, static},
+		{"256 to a static site over plain HTTP", "http://site.onbex.co/", headerFields(255), []*Config{staticRedirect, marker}, false, static},
+		{"256 to a static site with no redirect", "https://site.onbex.co/", headerFields(255), []*Config{marker}, false, static},
+		{"257 to a static site", "https://site.onbex.co/", headerFields(256), []*Config{staticRedirect, marker}, false, web},
+	} {
+		r := httptest.NewRequest(http.MethodGet, tc.target, nil)
+		r.RemoteAddr = "198.51.100.20:1"
+		r.Header = tc.header
+		if tc.chunk {
+			r.TransferEncoding = []string{"chunked"}
+		}
+		res := serveEdge(t, CreateConfig(), r, tc.route...)
+		if tc.want != nil {
+			wantEdgeAnswer(t, tc.name, res, http.StatusBadRequest, "", tc.want)
+			continue
+		}
+		if code := res.resp.Code; code != http.StatusOK && code != http.StatusMovedPermanently {
+			t.Errorf("%s: answer %d, want it passed on", tc.name, code)
+		}
+	}
+	// A loop's refusal comes first.
+	header := headerFields(300)
+	header["Cdn-Loop"] = []string{"cloudflare; loops=16"}
+	if res := throughEdge(t, CreateConfig(), "https://web.onbex.co/", "198.51.100.20:1", header); res.resp.Code != http.StatusForbidden {
+		t.Errorf("a loop with 301 fields: answer %d, want the loop's 403", res.resp.Code)
 	}
 }

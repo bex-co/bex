@@ -113,7 +113,44 @@ Every host answers a path holding `%00` (`/a%00b`, `/x%00`, `/%00`, `/a/%00/b`, 
   </html>
   ```
 
-A NUL in the query passes (`/llms.txt?q=%00` serves the file), and so do `/a%01b`, `/a%2500b` and an overlong `/%c0%80`, which do not decode to a NUL. bex's entrypoint plugin answers the same way (`badRequest` in `clientipheaders.go`). Its access log keeps the request's `Rndr-Id`, as for a loop refusal.
+A NUL in the query passes (`/llms.txt?q=%00` serves the file), and so do `/a%01b`, `/a%2500b` and an overlong `/%c0%80`, which do not decode to a NUL. bex's entrypoint plugin answers the same way (`frontRefusal` in `clientipheaders.go`). Its access log keeps the request's `Rndr-Id`, as for a loop refusal.
+
+## Methods, dot segments and header fields Cloudflare answers itself (w8-routine/498)
+
+**Captured:** 2026-12-24 21:38–22:09 UTC, with `curl` 8.5.0 over HTTP/2 and HTTP/1.1, on `wc3v.onrender.com` and `create-react-app.onrender.com` (static sites) and `httpbin.onrender.com` (a web service). No answer below carries an `rndr-id`, so none reached Render's proxy. Every one comes ahead of the plain-HTTP `301`, and every one carries `server: cloudflare`.
+
+| Request | Render's answer |
+| --- | --- |
+| `TRACE` | `405`, `content-type: text/html`, `content-length: 155`, `cf-ray: -`, the `405 Not Allowed` page below. Over HTTP/1.1 the status line reads `HTTP/1.1 405 Not Allowed` and the connection closes. |
+| a method holding anything but `A`–`Z`, `_` and `-` (`get`, `Get`, `GET2`, `*`) | the `400` page of [§ A path that decodes to a NUL](#a-path-that-decodes-to-a-nul-w8-routine488), `cf-ray: -`, `Connection: close` over HTTP/1.1 |
+| a path whose `..` segment, followed by a `/`, climbs above the root, read decoded and with repeated slashes merged: `/../`, `/a/../../b`, `/%2e%2e/`, `/.%2e/`, `/..%2f`, `//../`, `/a//../../`, `/a/./../../` | the same `400` page, also ahead of `TRACE`'s `405` |
+| `PURGE` | `400`, `content-type: text/html; charset=UTF-8`, the same 155-byte page, the `cache-control`, `expires`, `referrer-policy` and `x-frame-options` of the `1000` refusal, and a real `cf-ray` |
+| `CONNECT` | over HTTP/2 the `400` page with `cf-ray: -`; over HTTP/1.1 a `400`, `text/plain; charset=UTF-8`, `error code: 1045` and a newline, with the `1000` refusal's cache headers and a real `cf-ray` |
+| `CDN-Loop: cloudflare; loops=16` | the `403` `error code: 1000` of [§ A caller's values](#a-callers-values), after `PURGE` and `CONNECT` |
+| a web service, 257 header fields (`Host` counted, and each line of a repeated name) | `400`, `content-length: 0`, `cache-control: private, no-store` and a real `cf-ray`; 256 reach the service |
+| a static site, 256 header fields | the same, with `vary: accept-encoding` (at 257 and more too); 255 reach the site |
+| any other uppercase method (`FOO`, `TRACK`, `DEBUG`, `NOTIFY`, `SUBSCRIBE`, `M-SEARCH`, `BPROPFIND`, `X_Y`, `A-`, `PRI`) | `405`, `content-length: 0`, `cf-cache-status: DYNAMIC` and a real `cf-ray`, after the header-field count |
+
+Every method in the IANA HTTP method registry but `CONNECT`, `TRACE` and `PRI` reaches the service: `ACL`, `BASELINE-CONTROL`, `BIND`, `CHECKIN`, `CHECKOUT`, `COPY`, `DELETE`, `GET`, `HEAD`, `LABEL`, `LINK`, `LOCK`, `MERGE`, `MKACTIVITY`, `MKCALENDAR`, `MKCOL`, `MKREDIRECTREF`, `MKWORKSPACE`, `MOVE`, `OPTIONS`, `ORDERPATCH`, `PATCH`, `POST`, `PROPFIND`, `PROPPATCH`, `PUT`, `QUERY`, `REBIND`, `REPORT`, `SEARCH`, `UNBIND`, `UNCHECKOUT`, `UNLINK`, `UNLOCK`, `UPDATE`, `UPDATEREDIRECTREF` and `VERSION-CONTROL`. A trailing `..` passes and is served as the cleaned path (`/..`, `/a/..`, `/a/../..`), and so do `/a/../b`, `/.../` and `/?x=/../`. `/..;/` gets a 221 KB Cloudflare block page with a `403` instead, which bex does not reproduce.
+
+The `TRACE` page, 155 bytes, each line ending in CRLF:
+
+```text
+<html>
+<head><title>405 Not Allowed</title></head>
+<body>
+<center><h1>405 Not Allowed</h1></center>
+<hr><center>cloudflare</center>
+</body>
+</html>
+```
+
+bex's entrypoint plugin answers each row in the same order (`edgeRefusal` in `clientipheaders.go`), and a static site's redirect and marker instances answer its 256th field (`staticSiteFieldsRefused`). Four differences stay, left with [w8-routine/498](../../.pm/w8-routine/498.md) for the user:
+
+- Traefik's entrypoint decodes `%2e` and cleans `.` and `..` segments out of the path before any middleware (`sanitizePath`, on by default in v3.7.17), so the plugin sees `/../` and `/%2e%2e/` as `/` and they are served as the root. Only a climb behind an escaped slash, `/..%2f`, is still refused. The platform's own rules on the same entrypoints rely on that cleaning (`deploy/gitops/charts/obs-sign-in-edge/edge.yaml`).
+- Traefik's entrypoint answers `CONNECT` with an empty `501` and no `server` before any middleware (`denyConnect`).
+- Go's server writes `TRACE`'s HTTP/1.1 status line as `405 Method Not Allowed`.
+- A static site's answer to 257 or more header fields is the web service's, with no `vary`: the entrypoint refuses it before the static site's route runs.
 
 ## Left for later decisions
 

@@ -35,7 +35,8 @@ import (
 // does not refuse it as Render's does, w4/m687 t004), and a CDN-Loop past 16
 // gets Cloudflare's 403 "error code: 1000" without reaching the app, on HTTPS
 // and plain HTTP alike, as a path holding a NUL gets its 400 page
-// (w8-routine/488). Opt-in: needs Docker.
+// (w8-routine/488). TestCloudflareRefusalsOnTheDeployedTraefik covers the
+// rest of Cloudflare's refusals. Opt-in: needs Docker.
 func TestCloudflareHeadersOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to run the Cloudflare headers on the deployed Traefik release")
