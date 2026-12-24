@@ -92,7 +92,7 @@ type OAuthRevocationStore interface {
 // implementation; RecordGrant reports false when Hydra holds no fresh grant
 // for the pair to record.
 type OAuthAccessRecorder interface {
-	RecordGrant(ctx context.Context, subject, clientID string) (bool, error)
+	RecordGrant(ctx context.Context, subject, clientID, consentRequestID string) (bool, error)
 	RecordRevoke(ctx context.Context, subject, clientID string) error
 }
 
@@ -191,46 +191,57 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/oauth/revocations", s.recordRevocation)
 }
 
-// memberClientID admits only a member's own browser session (the dashboard
+// memberReport admits only a member's own browser session (the dashboard
 // forwards the member's cookie) and reads the {clientId} body both reports
-// send. It has answered the request when ok is false.
-func memberClientID(w http.ResponseWriter, r *http.Request) (subject, clientID string, ok bool) {
+// send, with the grant's {consentRequestId}. It has answered the request when
+// ok is false.
+func memberReport(w http.ResponseWriter, r *http.Request) (subject string, in accessReport, ok bool) {
 	id, ok := core.IdentityFrom(r.Context())
 	if !ok || !id.Human || id.Method != core.MethodSession {
 		core.WriteErr(w, fmt.Errorf("%w: session authentication required", core.ErrForbidden))
-		return "", "", false
-	}
-	var in struct {
-		ClientID string `json:"clientId"`
+		return "", in, false
 	}
 	if !decodeRenderJSON(w, r, &in) {
-		return "", "", false
+		return "", in, false
 	}
 	in.ClientID = strings.TrimSpace(in.ClientID)
 	if in.ClientID == "" || len(in.ClientID) > 255 {
 		core.WriteErr(w, fmt.Errorf("%w: invalid clientId", core.ErrBadRequest))
-		return "", "", false
+		return "", in, false
 	}
-	return id.Subject, in.ClientID, true
+	return id.Subject, in, true
+}
+
+// accessReport is the body of the dashboard's two reports.
+type accessReport struct {
+	ClientID string `json:"clientId"`
+	// ConsentRequestID is Hydra's id of the consent just approved; a
+	// revocation has none.
+	ConsentRequestID string `json:"consentRequestId"`
 }
 
 // recordGrant is the dashboard's report that the member just approved an
 // OAuth client on the consent page: Render's GrantOAuthAccessEvent in each of
 // the member's workspaces (w4/m454). Hydra, not the report, decides whether
-// there is a grant to record; 404 when it holds no fresh one for the pair.
+// there is a grant to record; 404 when it does not list that consent, or not
+// yet.
 func (s *Service) recordGrant(w http.ResponseWriter, r *http.Request) {
-	subject, clientID, ok := memberClientID(w, r)
+	subject, in, ok := memberReport(w, r)
 	if !ok {
+		return
+	}
+	if in.ConsentRequestID == "" || len(in.ConsentRequestID) > 255 {
+		core.WriteErr(w, fmt.Errorf("%w: invalid consentRequestId", core.ErrBadRequest))
 		return
 	}
 	if s.Access == nil {
 		core.WriteErr(w, errOAuthAccessUnavailable)
 		return
 	}
-	recorded, err := s.Access.RecordGrant(r.Context(), subject, clientID)
+	recorded, err := s.Access.RecordGrant(r.Context(), subject, in.ClientID, in.ConsentRequestID)
 	switch {
 	case err != nil:
-		log.Printf("cliauth: record the OAuth grant to %s: %v", clientID, err)
+		log.Printf("cliauth: record the OAuth grant to %s: %v", in.ClientID, err)
 		core.WriteErr(w, errOAuthAccessUnavailable)
 	case !recorded:
 		core.WriteErr(w, core.NotFound("recent OAuth grant"))
@@ -240,7 +251,7 @@ func (s *Service) recordGrant(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) recordRevocation(w http.ResponseWriter, r *http.Request) {
-	subject, clientID, ok := memberClientID(w, r)
+	subject, in, ok := memberReport(w, r)
 	if !ok {
 		return
 	}
@@ -248,15 +259,15 @@ func (s *Service) recordRevocation(w http.ResponseWriter, r *http.Request) {
 		core.WriteErr(w, core.ErrLogoutUnavailable)
 		return
 	}
-	if err := s.Revocations.RevokeOAuthClient(r.Context(), subject, clientID); err != nil {
+	if err := s.Revocations.RevokeOAuthClient(r.Context(), subject, in.ClientID); err != nil {
 		core.WriteErr(w, core.ErrLogoutUnavailable)
 		return
 	}
 	// Render's RevokeOAuthAccessEvent (w4/m454). The revocation already took
 	// effect at Hydra and on the marker, so a failed audit never fails it.
 	if s.Access != nil {
-		if err := s.Access.RecordRevoke(r.Context(), subject, clientID); err != nil {
-			log.Printf("cliauth: audit the OAuth revocation of %s: %v", clientID, err)
+		if err := s.Access.RecordRevoke(r.Context(), subject, in.ClientID); err != nil {
+			log.Printf("cliauth: audit the OAuth revocation of %s: %v", in.ClientID, err)
 		}
 	}
 	w.WriteHeader(http.StatusNoContent)

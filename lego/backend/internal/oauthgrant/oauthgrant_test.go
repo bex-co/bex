@@ -341,11 +341,11 @@ func TestANextPageWithoutItsTokenIsAnError(t *testing.T) {
 	}
 }
 
-// Hydra orders the listing by an opaque key, so the newest consent can be on
+// Hydra orders the listing by an opaque key, so the reported consent can be on
 // any page.
 func TestRecordGrantFindsTheConsentOnALaterPage(t *testing.T) {
 	rows := &trail{}
-	recorded, err := newAccess(pagedHydra(t, 0, "cursor", "claude"), rows).RecordGrant(context.Background(), "human-1", "claude")
+	recorded, err := newAccess(pagedHydra(t, 0, "cursor", "claude"), rows).RecordGrant(context.Background(), "human-1", "claude", "consent-claude")
 	if err != nil || !recorded || len(rows.rows) != 2 {
 		t.Fatalf("RecordGrant = %v, %v, rows %+v; want one row per workspace", recorded, err, rows.rows)
 	}

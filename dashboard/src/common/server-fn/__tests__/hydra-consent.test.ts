@@ -1039,8 +1039,10 @@ describe("grant report (GrantOAuthAccessEvent, w4/m454)", () => {
     csrf_token: csrf(),
   };
 
-  it("reports an approval with the member's cookie and the client id", async () => {
-    const calls = mockUpstreams({ lookupBody: consentRequest() });
+  it("reports an approval with the member's cookie, the client id and the consent's id", async () => {
+    const calls = mockUpstreams({
+      lookupBody: consentRequest({ consent_request_id: "consent-1" }),
+    });
 
     const res = await handleConsentDecision(
       decisionReq(approve, {
@@ -1064,6 +1066,7 @@ describe("grant report (GrantOAuthAccessEvent, w4/m454)", () => {
     expect(headers.get("true-client-ip")).toBe("198.51.100.23");
     expect(JSON.parse(reports[0].init?.body as string)).toEqual({
       clientId: "some-client",
+      consentRequestId: "consent-1",
     });
     // Reported only once Hydra accepted: the report follows the accept.
     expect(calls.indexOf(reports[0])).toBeGreaterThan(
@@ -1092,6 +1095,43 @@ describe("grant report (GrantOAuthAccessEvent, w4/m454)", () => {
     expect(res.status).toBe(303);
     expect(localLocation(res).searchParams.get("retry")).toBe("1");
     expect(grantReports(failed)).toHaveLength(0);
+  });
+
+  it("repeats the report until Hydra lists the consent", async () => {
+    vi.useFakeTimers();
+    try {
+      const opts = { lookupBody: consentRequest(), grantStatus: 404 };
+      const calls = mockUpstreams(opts);
+      const res = await handleConsentDecision(decisionReq(approve));
+      // The redirect, which is what makes Hydra list it, is already on its way.
+      expect(res.status).toBe(303);
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(grantReports(calls)).toHaveLength(3);
+
+      opts.grantStatus = 204;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(grantReports(calls)).toHaveLength(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("gives up on a consent Hydra never lists", async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const calls = mockUpstreams({
+        lookupBody: consentRequest(),
+        grantStatus: 404,
+      });
+      await handleConsentDecision(decisionReq(approve));
+      await vi.advanceTimersByTimeAsync(300_000);
+      expect(grantReports(calls)).toHaveLength(6);
+      expect(warn).toHaveBeenCalledOnce();
+    } finally {
+      warn.mockRestore();
+      vi.useRealTimers();
+    }
   });
 
   it("never changes the redirect when the report fails", async () => {

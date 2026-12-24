@@ -35,8 +35,8 @@ type fakeAccess struct {
 	revokeErr error
 }
 
-func (f *fakeAccess) RecordGrant(_ context.Context, subject, clientID string) (bool, error) {
-	f.calls = append(f.calls, "grant "+subject+" "+clientID)
+func (f *fakeAccess) RecordGrant(_ context.Context, subject, clientID, consentRequestID string) (bool, error) {
+	f.calls = append(f.calls, "grant "+subject+" "+clientID+" "+consentRequestID)
 	return f.recorded, f.grantErr
 }
 
@@ -77,22 +77,22 @@ func TestGrantReportRecordsWhatHydraVouchesFor(t *testing.T) {
 	access := &fakeAccess{recorded: true}
 	svc := New("", nil, nil)
 	svc.Access = access
-	rec := postAccess(t, svc, "/v1/oauth/grants", `{"clientId":" dcr-claude "}`, &memberSession)
+	rec := postAccess(t, svc, "/v1/oauth/grants", `{"clientId":" dcr-claude ","consentRequestId":"consent-1"}`, &memberSession)
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("grant report => %d %s", rec.Code, rec.Body.String())
 	}
-	if len(access.calls) != 1 || access.calls[0] != "grant human-1 dcr-claude" {
+	if len(access.calls) != 1 || access.calls[0] != "grant human-1 dcr-claude consent-1" {
 		t.Fatalf("calls = %v, want one grant for the session's subject", access.calls)
 	}
 
 	// Hydra holds no fresh grant for the pair (a forged or late report).
 	access.recorded = false
-	if rec := postAccess(t, svc, "/v1/oauth/grants", `{"clientId":"dcr-claude"}`, &memberSession); rec.Code != http.StatusNotFound {
+	if rec := postAccess(t, svc, "/v1/oauth/grants", `{"clientId":"dcr-claude","consentRequestId":"consent-1"}`, &memberSession); rec.Code != http.StatusNotFound {
 		t.Fatalf("unvouched report => %d %s, want 404", rec.Code, rec.Body.String())
 	}
 
 	access.grantErr = errors.New("hydra down")
-	if rec := postAccess(t, svc, "/v1/oauth/grants", `{"clientId":"dcr-claude"}`, &memberSession); rec.Code != http.StatusServiceUnavailable {
+	if rec := postAccess(t, svc, "/v1/oauth/grants", `{"clientId":"dcr-claude","consentRequestId":"consent-1"}`, &memberSession); rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("Hydra down => %d %s, want 503", rec.Code, rec.Body.String())
 	}
 }
@@ -109,7 +109,7 @@ func TestGrantReportAdmitsOnlyAMembersSession(t *testing.T) {
 			access := &fakeAccess{recorded: true}
 			svc := New("", nil, nil)
 			svc.Access = access
-			if rec := postAccess(t, svc, "/v1/oauth/grants", `{"clientId":"dcr-claude"}`, id); rec.Code != http.StatusForbidden {
+			if rec := postAccess(t, svc, "/v1/oauth/grants", `{"clientId":"dcr-claude","consentRequestId":"consent-1"}`, id); rec.Code != http.StatusForbidden {
 				t.Fatalf("=> %d %s, want 403", rec.Code, rec.Body.String())
 			}
 			if len(access.calls) != 0 {
@@ -123,7 +123,10 @@ func TestGrantReportRefusesABadBodyAndAnUnwiredRecorder(t *testing.T) {
 	access := &fakeAccess{recorded: true}
 	svc := New("", nil, nil)
 	svc.Access = access
-	for _, body := range []string{`{}`, `{"clientId":"  "}`, `{"clientId":"` + strings.Repeat("c", 256) + `"}`, `not json`} {
+	for _, body := range []string{
+		`{}`, `{"clientId":"  "}`, `{"clientId":"` + strings.Repeat("c", 256) + `"}`, `not json`,
+		`{"clientId":"dcr-claude"}`, `{"clientId":"dcr-claude","consentRequestId":"` + strings.Repeat("c", 256) + `"}`,
+	} {
 		if rec := postAccess(t, svc, "/v1/oauth/grants", body, &memberSession); rec.Code != http.StatusBadRequest {
 			t.Errorf("body %.40q => %d, want 400", body, rec.Code)
 		}
@@ -131,7 +134,7 @@ func TestGrantReportRefusesABadBodyAndAnUnwiredRecorder(t *testing.T) {
 	if len(access.calls) != 0 {
 		t.Fatalf("calls = %v, want none", access.calls)
 	}
-	if rec := postAccess(t, New("", nil, nil), "/v1/oauth/grants", `{"clientId":"dcr-claude"}`, &memberSession); rec.Code != http.StatusServiceUnavailable {
+	if rec := postAccess(t, New("", nil, nil), "/v1/oauth/grants", `{"clientId":"dcr-claude","consentRequestId":"consent-1"}`, &memberSession); rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("no recorder => %d, want 503", rec.Code)
 	}
 }

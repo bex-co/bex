@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -73,45 +74,44 @@ func (a *Access) now() time.Time {
 	return time.Now()
 }
 
-// RecordGrant records subject's approval of clientID, once in each of the
-// subject's workspaces. The dashboard reports it, but Hydra is the evidence:
-// the newest consent session Hydra holds for the pair must have been handled
-// within GrantWindow, so a caller cannot record a grant they never gave. It
-// reports false, and records nothing, when there is no such session or the
+// RecordGrant records subject's approval of clientID in the consent
+// consentRequestID, once in each of the subject's workspaces. The dashboard
+// reports it, but Hydra is the evidence: it must list that consent for the
+// pair, handled within GrantWindow, so a caller cannot record a grant they
+// never gave. Hydra lists a consent only once the browser has followed the
+// accepted request back to it, so an early report finds none and is repeated.
+// It reports false, and records nothing, when there is no such session or the
 // client is one of the platform's own (skip_consent: the bex CLI, the desktop
 // and mobile apps, the ops portals), whose sign-in is not an agent being given
 // access; true means Hydra vouched for the grant and its rows went to the
 // fail-open audit sink. The row ids derive from the consent's handled_at, so a
 // repeated report of the same consent records nothing more.
-func (a *Access) RecordGrant(ctx context.Context, subject, clientID string) (bool, error) {
+func (a *Access) RecordGrant(ctx context.Context, subject, clientID, consentRequestID string) (bool, error) {
 	sessions, err := a.hydra().consentSessions(ctx, subject)
 	if err != nil {
 		return false, err
 	}
-	var newest *consentSession
-	for i, s := range sessions {
-		if s.ConsentRequest.Client.ClientID != clientID || s.HandledAt == nil {
-			continue
-		}
-		if newest == nil || s.HandledAt.After(*newest.HandledAt) {
-			newest = &sessions[i]
-		}
+	i := slices.IndexFunc(sessions, func(s consentSession) bool {
+		return s.ConsentRequestID == consentRequestID && s.ConsentRequest.Client.ClientID == clientID
+	})
+	if i < 0 {
+		return false, nil
 	}
-	now := a.now()
-	if newest == nil || newest.ConsentRequest.Client.SkipConsent ||
-		now.Sub(*newest.HandledAt) > GrantWindow || newest.HandledAt.Sub(now) > grantClockSkew {
+	consent, now := sessions[i], a.now()
+	if consent.HandledAt == nil || consent.ConsentRequest.Client.SkipConsent ||
+		now.Sub(*consent.HandledAt) > GrantWindow || consent.HandledAt.Sub(now) > grantClockSkew {
 		return false, nil
 	}
 	workspaces, err := a.Workspaces.SubjectWorkspaceIDs(ctx, subject)
 	if err != nil {
 		return false, err
 	}
-	handledAt := newest.HandledAt.UTC()
+	handledAt := consent.HandledAt.UTC()
 	evs := make([]core.AuditEvent, 0, len(workspaces))
 	for _, workspace := range workspaces {
-		ev := accessEvent(core.AuditVerbGrantOAuthAccess, subject, clientID, newest.ConsentRequest.Client.ClientName, workspace, handledAt)
+		ev := accessEvent(core.AuditVerbGrantOAuthAccess, subject, clientID, consent.ConsentRequest.Client.ClientName, workspace, handledAt)
 		ev.ID = id.Derive(id.Audit, core.AuditVerbGrantOAuthAccess, subject, clientID, handledAt.Format(time.RFC3339Nano), workspace)
-		ev.OAuthGrantScopes = newest.GrantScope
+		ev.OAuthGrantScopes = consent.GrantScope
 		evs = append(evs, ev)
 	}
 	// The dashboard gives up on the report after 3 s; the rows still land.

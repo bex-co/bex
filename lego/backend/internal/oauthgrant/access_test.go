@@ -34,11 +34,13 @@ import (
 // handled a minute before it, except the stale one.
 var accessNow = time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)
 
-// consentFixture is one consent session as Hydra lists it.
+// consentFixture is one consent session as Hydra lists it, with the id
+// "consent-<client>".
 func consentFixture(client, name string, skipConsent bool, handledAt time.Time, scopes ...string) map[string]any {
 	return map[string]any{
-		"grant_scope": scopes,
-		"handled_at":  handledAt.Format(time.RFC3339Nano),
+		"consent_request_id": "consent-" + client,
+		"grant_scope":        scopes,
+		"handled_at":         handledAt.Format(time.RFC3339Nano),
 		"consent_request": map[string]any{"client": map[string]any{
 			"client_id": client, "client_name": name, "skip_consent": skipConsent,
 		}},
@@ -122,14 +124,16 @@ func newAccess(srv *httptest.Server, audit core.AuditSink) *Access {
 	}
 }
 
-func TestRecordGrantWritesOneRowPerWorkspaceFromHydrasNewestConsent(t *testing.T) {
+func TestRecordGrantWritesOneRowPerWorkspaceFromTheReportedConsent(t *testing.T) {
+	newer := consentFixture("dcr-claude", "Claude Code", false, accessNow.Add(-time.Second), "openid")
+	newer["consent_request_id"] = "consent-newer"
 	hydra := &accessHydra{sessions: []map[string]any{
-		consentFixture("dcr-claude", "Claude Code", false, accessNow.Add(-3*time.Hour), "openid"),
+		newer,
 		consentFixture("dcr-claude", "Claude Code", false, accessNow.Add(-time.Minute), "openid", "offline_access", "bex.read"),
 		consentFixture("dcr-other", "Other", false, accessNow.Add(-time.Minute), "bex.write"),
 	}}
 	rows := &trail{}
-	recorded, err := newAccess(hydra.server(t), rows).RecordGrant(context.Background(), "human-1", "dcr-claude")
+	recorded, err := newAccess(hydra.server(t), rows).RecordGrant(context.Background(), "human-1", "dcr-claude", "consent-dcr-claude")
 	if err != nil || !recorded {
 		t.Fatalf("RecordGrant = %v, %v; want recorded", recorded, err)
 	}
@@ -144,7 +148,7 @@ func TestRecordGrantWritesOneRowPerWorkspaceFromHydrasNewestConsent(t *testing.T
 			ev.TargetName != "Claude Code" || ev.Outcome != core.AuditAllowed || !ev.At.Equal(handled) {
 			t.Errorf("row %d = %+v", i, ev)
 		}
-		// The newest consent's scopes, not the union of every consent's.
+		// The reported consent's scopes, not another's or the union.
 		if !reflect.DeepEqual(ev.OAuthGrantScopes, []string{"openid", "offline_access", "bex.read"}) {
 			t.Errorf("row %d scopes = %v", i, ev.OAuthGrantScopes)
 		}
@@ -159,7 +163,7 @@ func TestRecordGrantWritesOneRowPerWorkspaceFromHydrasNewestConsent(t *testing.T
 	// A repeated report of the same consent derives the same ids, which the
 	// store's ON CONFLICT DO NOTHING turns into no new rows.
 	again := &trail{}
-	if _, err := newAccess(hydra.server(t), again).RecordGrant(context.Background(), "human-1", "dcr-claude"); err != nil {
+	if _, err := newAccess(hydra.server(t), again).RecordGrant(context.Background(), "human-1", "dcr-claude", "consent-dcr-claude"); err != nil {
 		t.Fatal(err)
 	}
 	if again.rows[0].ID != rows.rows[0].ID || again.rows[1].ID != rows.rows[1].ID {
@@ -168,7 +172,12 @@ func TestRecordGrantWritesOneRowPerWorkspaceFromHydrasNewestConsent(t *testing.T
 }
 
 func TestRecordGrantRecordsNothingHydraDoesNotVouchFor(t *testing.T) {
+	earlier := consentFixture("dcr-claude", "Claude Code", false, accessNow.Add(-time.Minute), "openid")
+	earlier["consent_request_id"] = "consent-earlier"
 	cases := map[string][]map[string]any{
+		// The browser has not taken the approval back to Hydra yet: the client's
+		// earlier approval is not the one being reported.
+		"another consent of the client": {earlier},
 		// A forged report: the caller never consented to this client.
 		"no consent for the client": {consentFixture("dcr-other", "Other", false, accessNow.Add(-time.Minute), "openid")},
 		// An old consent re-reported, or a remembered one Hydra skipped.
@@ -182,7 +191,7 @@ func TestRecordGrantRecordsNothingHydraDoesNotVouchFor(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			rows := &trail{}
 			recorded, err := newAccess((&accessHydra{sessions: sessions}).server(t), rows).
-				RecordGrant(context.Background(), "human-1", "dcr-claude")
+				RecordGrant(context.Background(), "human-1", "dcr-claude", "consent-dcr-claude")
 			if err != nil || recorded || len(rows.rows) != 0 {
 				t.Fatalf("RecordGrant = %v, %v, rows %+v; want nothing recorded", recorded, err, rows.rows)
 			}
@@ -193,7 +202,7 @@ func TestRecordGrantRecordsNothingHydraDoesNotVouchFor(t *testing.T) {
 func TestRecordGrantFailsClosedWhenHydraOrTheMembershipsCannotAnswer(t *testing.T) {
 	rows := &trail{}
 	_, err := newAccess((&accessHydra{listStatus: http.StatusBadGateway}).server(t), rows).
-		RecordGrant(context.Background(), "human-1", "dcr-claude")
+		RecordGrant(context.Background(), "human-1", "dcr-claude", "consent-dcr-claude")
 	if err == nil || len(rows.rows) != 0 {
 		t.Fatalf("Hydra down: err %v, rows %+v; want an error and nothing recorded", err, rows.rows)
 	}
@@ -202,7 +211,7 @@ func TestRecordGrantFailsClosedWhenHydraOrTheMembershipsCannotAnswer(t *testing.
 		consentFixture("dcr-claude", "Claude Code", false, accessNow.Add(-time.Minute), "openid"),
 	}}).server(t), rows)
 	access.Workspaces = memberships{err: errors.New("store down")}
-	if _, err := access.RecordGrant(context.Background(), "human-1", "dcr-claude"); err == nil || len(rows.rows) != 0 {
+	if _, err := access.RecordGrant(context.Background(), "human-1", "dcr-claude", "consent-dcr-claude"); err == nil || len(rows.rows) != 0 {
 		t.Fatalf("store down: err %v, rows %+v", err, rows.rows)
 	}
 }

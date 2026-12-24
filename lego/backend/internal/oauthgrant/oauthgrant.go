@@ -286,9 +286,10 @@ func (h hydraAdmin) deleteConsentSessions(ctx context.Context, subject, client s
 // Hydra lists only the consents a human decided (or a trusted client was
 // auto-granted), never one it skipped because it remembered an earlier one.
 type consentSession struct {
-	GrantScope     []string   `json:"grant_scope"`
-	HandledAt      *time.Time `json:"handled_at"`
-	ConsentRequest struct {
+	ConsentRequestID string     `json:"consent_request_id"`
+	GrantScope       []string   `json:"grant_scope"`
+	HandledAt        *time.Time `json:"handled_at"`
+	ConsentRequest   struct {
 		Client struct {
 			ClientID   string `json:"client_id"`
 			ClientName string `json:"client_name"`

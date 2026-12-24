@@ -125,8 +125,9 @@ func consentHydra(t *testing.T, subject string, handledAt time.Time) *httptest.S
 		switch {
 		case r.URL.Path == "/admin/oauth2/auth/sessions/consent" && r.URL.Query().Get("subject") == subject:
 			_ = json.NewEncoder(w).Encode([]map[string]any{{
-				"grant_scope": []string{"openid", "offline_access", "bex.read"},
-				"handled_at":  handledAt.Format(time.RFC3339Nano),
+				"consent_request_id": "consent-1",
+				"grant_scope":        []string{"openid", "offline_access", "bex.read"},
+				"handled_at":         handledAt.Format(time.RFC3339Nano),
 				"consent_request": map[string]any{"client": map[string]any{
 					"client_id": "dcr-claude", "client_name": "Claude Code",
 				}},
@@ -177,7 +178,7 @@ func TestOAuthAccessIsAuditedInEachOfTheMembersWorkspaces(t *testing.T) {
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
 	report := func(path, clientID string) int {
-		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"clientId":"`+clientID+`"}`))
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"clientId":"`+clientID+`","consentRequestId":"consent-1"}`))
 		req = req.WithContext(core.WithIdentity(ctx, core.Identity{Subject: member, Method: "session", Human: true}))
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, req)

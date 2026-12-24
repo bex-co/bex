@@ -837,6 +837,18 @@ expect_at "$CLAUDE_WEB" "$final" "approve did not reach claude's web callback"
 agent_token "$final" claude "$CLAUDE_WEB"
 assert_agent_token "$(token_field access_token)" "claude's wider approval"
 case " $(connected_scopes claude) " in *" bex.sensitive "*) ;; *) echo "error: the wider approval is not listed: $(connected_scopes claude)" >&2; exit 1 ;; esac
+# Hydra lists a consent only once the browser is back there, after the approval
+# was reported, so the audit row can follow it by a few seconds. A bex-api this
+# run did not start keeps its rows elsewhere.
+if [ -n "$API_PGID" ]; then
+  audited=""
+  for _ in $(seq 1 20); do
+    audited="$(docker exec "$DB" psql -U postgres -At -c "SELECT EXISTS (SELECT 1 FROM audit_events WHERE verb = 'oauth.GrantAccess' AND target = 'oauth-client:claude' AND 'bex.sensitive' = ANY (oauth_grant_scopes))")"
+    [ "$audited" = "t" ] && break
+    sleep 1
+  done
+  [ "$audited" = "t" ] || { echo "error: the wider approval is not in the audit log" >&2; exit 1; }
+fi
 final="$(agent_authorize claude "$CLAUDE_WEB" "" state-covered "$JAR_WIDER" "&resource=$RESOURCE")"
 expect_at "$CLAUDE_WEB" "$final" "a grant approved a moment ago was asked about again"
 # Hydra stops listing a consent once a positive remember_for passes.
@@ -851,7 +863,7 @@ status="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Origin: $DASH" -H '
 [ "$status" = "204" ] || { echo "error: revoking claude returned $status" >&2; exit 1; }
 agent_refresh claude 2>/dev/null && { echo "error: a revoked claude still refreshes" >&2; exit 1; }
 [ -z "$(connected_scopes claude)" ] || { echo "error: a revoked claude is still listed" >&2; exit 1; }
-echo "  ✓ the same scope skips the page; a wider grant is asked once, listed and then remembered; revoking it stops its refresh token"
+echo "  ✓ the same scope skips the page; a wider grant is asked once, listed, audited and then remembered; revoking it stops its refresh token"
 
 echo "-> extra/w7-m426 an API key is a bearer token: mint -> REST, GraphQL, MCP -> wrong key -> exchange -> revoke..."
 API="http://localhost:$API_PORT"

@@ -830,8 +830,13 @@ async function acceptConsent(
   return redirect_to;
 }
 
-/** Bound the grant report, which runs on after the redirect is sent. */
+/** Bound one attempt of the grant report, which runs on after the redirect is
+ * sent. */
 const GRANT_REPORT_TIMEOUT_MS = 3_000;
+
+/** The waits between attempts: Hydra lists a consent only once the browser has
+ * followed the redirect back to it, which this report does not wait for. */
+const GRANT_REPORT_RETRY_MS = [1_000, 2_000, 4_000, 8_000, 15_000];
 
 /**
  * Report an accepted consent to bex-api (`POST /v1/oauth/grants`, w4/m454),
@@ -839,20 +844,22 @@ const GRANT_REPORT_TIMEOUT_MS = 3_000;
  * workspaces. Only a new grant to a client that is not the platform's own is
  * reported: a remembered consent grants nothing new, and a platform client's
  * consent is a sign-in, not an agent being given access. bex-api checks both
- * against Hydra again, so the report is a hint, never the evidence. It forwards
- * the member's cookie (bex-api accepts only a session) and where they are (the
- * rows' source_ip and user_agent, w9/m450), as an SSR query does. Callers do
- * not await it: the redirect never waits on the audit, and a failed report is
- * logged.
+ * against Hydra again, so the report is a hint, never the evidence: it names the
+ * consent, and is repeated while bex-api answers that Hydra does not list it
+ * yet (404). It forwards the member's cookie (bex-api accepts only a session)
+ * and where they are (the rows' source_ip and user_agent, w9/m450), as an SSR
+ * query does. Callers do not await it: the redirect never waits on the audit,
+ * and a failed report is logged.
  */
 async function reportGrant(
   request: Request,
   consent: OAuth2ConsentRequest,
 ): Promise<void> {
   const clientId = consent.client?.client_id;
+  const consentRequestId = consent.consent_request_id;
   const cookie = request.headers.get("cookie");
   if (!clientId || !cookie || rememberedOrPlatform(consent)) return;
-  try {
+  const attempt = async (): Promise<Response> => {
     const res = await fetch(`${config.ssrApiBaseUrl}/v1/oauth/grants`, {
       method: "POST",
       headers: {
@@ -861,11 +868,20 @@ async function reportGrant(
           (name) => request.headers.get(name) ?? undefined,
         ),
       },
-      body: JSON.stringify({ clientId }),
+      body: JSON.stringify({ clientId, consentRequestId }),
       signal: AbortSignal.timeout(GRANT_REPORT_TIMEOUT_MS),
     });
     // Release the connection: an unread undici body pins the socket until GC.
     await res.body?.cancel();
+    return res;
+  };
+  try {
+    let res = await attempt();
+    for (const wait of GRANT_REPORT_RETRY_MS) {
+      if (res.status !== 404) break;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      res = await attempt();
+    }
     if (!res.ok) {
       console.warn(
         `consent: grant report for ${clientId} answered ${res.status}`,
