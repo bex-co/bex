@@ -44,11 +44,14 @@ func (k *KratosIdentities) EmailVerification(ctx context.Context, subject string
 	return true, id.traitEmailVerified(), nil
 }
 
-// verifiedOwnerTTL is how long CredentialOwners remembers a verified owner. An
-// account's email does not change once it is verified (docs/ADR012-auth.md §9b),
-// so the answer lasts, and a credential in use keeps working while Kratos is
-// down.
-const verifiedOwnerTTL = 24 * time.Hour
+const (
+	// ownerFreshTTL is how long CredentialOwners reuses a verified answer, so a
+	// busy credential costs Kratos a lookup every few seconds, not one a request.
+	ownerFreshTTL = 5 * time.Second
+	// ownerOutageTTL is how long a verified answer stands in for one that Kratos
+	// or the key registry cannot give, so credentials in use outlive an outage.
+	ownerOutageTTL = 24 * time.Hour
+)
 
 // CredentialOwners answers EmailVerification for whoever is behind a stored
 // credential (ADR075 D8): the person it names or, when it names an API key, the
@@ -60,34 +63,47 @@ type CredentialOwners struct {
 	// Keys names an API key's creator. nil where no credential names a key.
 	Keys core.KeyCreatorResolver
 
-	verified core.TTLCache[struct{}]
+	// fresh and seen hold the subjects last found verified, for each TTL above.
+	fresh, seen core.TTLCache[struct{}]
 }
 
 // EmailVerification is the verification of the person behind subject.
 // human=false is a credential with no person behind it: a platform client, or a
-// key whose creator is not a Kratos identity. An error means Kratos or the key
-// registry could not answer, which the caller fails closed on.
+// key whose creator is not a Kratos identity. An error means nothing could
+// answer and subject was not found verified within ownerOutageTTL; the caller
+// fails closed on it.
 func (o *CredentialOwners) EmailVerification(ctx context.Context, subject string) (human, verified bool, err error) {
-	if _, ok := o.verified.Get(subject); ok {
+	if _, ok := o.fresh.Get(subject); ok {
 		return true, true, nil
 	}
-	human, verified, err = o.Identities.EmailVerification(ctx, subject)
-	if err == nil && !human && o.Keys != nil {
-		creator, isKey, kerr := o.Keys.APIKeyCreator(ctx, subject)
-		if kerr != nil {
-			return false, false, kerr
+	human, verified, err = o.lookup(ctx, subject)
+	switch {
+	case err != nil:
+		if _, ok := o.seen.Get(subject); !ok {
+			return false, false, err
 		}
-		if isKey && creator != "" {
-			human, verified, err = o.Identities.EmailVerification(ctx, creator)
-		}
-	}
-	if err != nil {
-		return false, false, err
+		human, verified = true, true
+	case verified:
+		o.seen.Put(subject, struct{}{}, time.Now().Add(ownerOutageTTL))
+	default:
+		o.seen.Delete(subject)
 	}
 	if verified {
-		o.verified.Put(subject, struct{}{}, time.Now().Add(verifiedOwnerTTL))
+		o.fresh.Put(subject, struct{}{}, time.Now().Add(ownerFreshTTL))
 	}
 	return human, verified, nil
+}
+
+func (o *CredentialOwners) lookup(ctx context.Context, subject string) (human, verified bool, err error) {
+	human, verified, err = o.Identities.EmailVerification(ctx, subject)
+	if err != nil || human || o.Keys == nil {
+		return human, verified, err
+	}
+	creator, isKey, err := o.Keys.APIKeyCreator(ctx, subject)
+	if err != nil || !isKey || creator == "" {
+		return false, false, err
+	}
+	return o.Identities.EmailVerification(ctx, creator)
 }
 
 // AddressVerified reports whether an active account has address as its email and

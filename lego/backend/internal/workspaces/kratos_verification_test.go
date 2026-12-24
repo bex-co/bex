@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
@@ -114,34 +115,51 @@ func TestCredentialOwnersAnswerForThePersonBehindACredential(t *testing.T) {
 	}
 }
 
-// A verified owner is remembered, so its credentials outlive a Kratos outage;
-// an unverified one is asked about every time, so verifying takes effect at once.
-func TestCredentialOwnersRememberOnlyAVerifiedOwner(t *testing.T) {
+// A verified answer is reused for seconds and stands in for a day while nothing
+// can answer; an answer from Kratos always wins, whichever way it changed.
+func TestCredentialOwnersFollowKratosAndOutliveItsOutage(t *testing.T) {
 	d := &credentialDirectory{people: map[string]bool{"bob": false}, creators: map[string]string{"key": "bob"}, down: map[string]bool{}}
 	owners := &CredentialOwners{Identities: d, Keys: d}
-	ask := func(subject string) (verified bool, err error) {
-		_, verified, err = owners.EmailVerification(context.Background(), subject)
-		return verified, err
-	}
-	for range 2 {
-		if verified, err := ask("key"); verified || err != nil {
-			t.Fatalf("unverified creator: verified=%v err=%v", verified, err)
+	var ahead time.Duration
+	clock := func() time.Time { return time.Now().Add(ahead) }
+	owners.fresh.Now, owners.seen.Now = clock, clock
+	expect := func(when string, verified, fails bool) {
+		t.Helper()
+		_, got, err := owners.EmailVerification(context.Background(), "key")
+		if got != verified || (err != nil) != fails {
+			t.Fatalf("%s: verified=%v err=%v, want verified=%v fails=%v", when, got, err, verified, fails)
 		}
 	}
+	outage := func(on bool) { d.down["key"], d.down["bob"] = on, on }
+
+	expect("unverified", false, false)
+	outage(true)
+	expect("never seen verified, during an outage", false, true)
+	outage(false)
 	d.people["bob"] = true
-	if verified, err := ask("key"); !verified || err != nil {
-		t.Fatalf("right after verifying: verified=%v err=%v", verified, err)
-	}
-	d.down["key"], d.down["bob"], d.asked = true, true, nil
-	if verified, err := ask("key"); !verified || err != nil {
-		t.Fatalf("while Kratos is down: verified=%v err=%v, want the remembered answer", verified, err)
-	}
+	expect("right after verifying", true, false)
+	d.asked = nil
+	expect("within the reuse window", true, false)
 	if len(d.asked) != 0 {
-		t.Fatalf("a remembered owner was looked up again: %v", d.asked)
+		t.Fatalf("a fresh answer was looked up again: %v", d.asked)
 	}
-	if _, err := ask("bob"); err == nil {
-		t.Fatal("an owner never seen verified passed while Kratos is down")
-	}
+
+	ahead += ownerFreshTTL
+	outage(true)
+	expect("an outage after it was seen verified", true, false)
+	outage(false)
+	d.people["bob"] = false
+	ahead += ownerFreshTTL
+	expect("once Kratos says unverified", false, false)
+	outage(true)
+	expect("an outage after that", false, true)
+
+	outage(false)
+	d.people["bob"] = true
+	expect("verified again", true, false)
+	outage(true)
+	ahead += ownerOutageTTL
+	expect("an outage a day after it was last seen verified", false, true)
 }
 
 // TestKratosMFAEnrolled pins the enrollment fact the workspace 2FA gate reads
