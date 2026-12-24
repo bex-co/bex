@@ -1,6 +1,6 @@
 # w41 · m9 — Each instance reads a Managed OIDC token of its own, so bex's tokens carry Render's `jti`
 
-**Worker:** worker41 **Goal:** every container bex runs for a service reads its own tokens, signed with a `jti` of its own, at the same path as today (`/var/lib/render/oidc/<file>`). This covers every instance, the instance a rolling deploy starts, each cron run, the pre-deploy step and the initial deploy hook. A node driver writes them into the pod's memory before the container starts and keeps them fresh, as Render's OIDC Daemon does. Anthropic's single-use check (`check_jti`, on by default) and OpenAI's opt-in "Prevent assertion replay" then apply to a bex token as to Render's. A build's token carries a `jti` too. **Status:** todo (t001–t012 and t015 done; t013's production walk needs a pin carrying t015's commit)
+**Worker:** worker41 **Goal:** every container bex runs for a service reads its own tokens, signed with a `jti` of its own, at the same path as today (`/var/lib/render/oidc/<file>`). This covers every instance, the instance a rolling deploy starts, each cron run, the pre-deploy step and the initial deploy hook. A node driver writes them into the pod's memory before the container starts and keeps them fresh, as Render's OIDC Daemon does. Anthropic's single-use check (`check_jti`, on by default) and OpenAI's opt-in "Prevent assertion replay" then apply to a bex token as to Render's. A build's token carries a `jti` too. **Status:** blocked (t001–t012 and t015 done; pin must carry `8c0ff451af`, then t013, then t014)
 
 ## Tasks (in order)
 
@@ -31,7 +31,7 @@ Total: **15 tasks, about 12h10m**.
 - **`jti` on every new token.** Every token the driver writes, every build token and `/api oidc-test-token`'s token carries `jti`, a UUID v4 that is new for each signing. Each provider's file holds its own token and `jti`, and the `.jwt` and legacy names of one provider hold the same token. The shared `<app>-oidc` Secret carries no `jti`. It still serves a release decided before this milestone until that release's next deploy.
 - **Before start, then fresh.** A container does not start before its token files exist. The driver replaces them at t001's cadence, and a reader never sees a partial file. A downgraded workspace's running pods stop getting new tokens and keep the ones they hold, as ADR116 D9 says today.
 - **Not in etcd.** A release deployed after the change keeps no runtime token in any Secret.
-- **Docs.** ADR116 D3 and D9, the ADR018 § Identity, workspaces & account: Managed OIDC row and the `oidc` row of [docs-pages.md](../../../docs/render-artifacts/docs-pages.md) say each instance reads its own token with a `jti`, and drop the gap. The `.pm/FUTURE-MAYBE.md` memory-only entry is updated to cover only what is left: builds.
+- **Docs.** ADR116 D3 and D9, the ADR018 § Identity, workspaces & account: Managed OIDC row and the `oidc` row of [docs-pages.md](../../../../docs/render-artifacts/docs-pages.md) say each instance reads its own token with a `jti`, and drop the gap. The `.pm/FUTURE-MAYBE.md` memory-only entry is updated to cover only what is left: builds.
 - **Live.** On production, in `bex-canary`, two instances of one service and a redeploy's new instance each read a token with its own `jti` (t013).
 - **Suites.** These pass:
   - `go test ./...` in `lego/backend`;
@@ -41,7 +41,7 @@ Total: **15 tasks, about 12h10m**.
 
 ## Source + Goal linkage
 
-- **Source:** [w41/017](../done/017.md), filed by [w41/m7/t001](../done/m7/done/t001.md) on 2026-12-22 and promoted by `/loopx w41` on 2026-12-23 at `origin/main` `b3e26cad75`.
+- **Source:** [w41/017](../../done/017.md), filed by [w41/m7/t001](../../done/m7/done/t001.md) on 2026-12-22 and promoted by `/loopx w41` on 2026-12-23 at `origin/main` `b3e26cad75`.
   - **Render.** render.com/docs/oidc § Standard JWT claims (hash `cbcf7e0e3504`): `"jti": "8b7696d4-40d4-4bb6-a26a-36ad32f47a21"`, "A unique token ID, represented as a UUID string". Render's [build write-up](https://render.com/blog/how-we-built-render-oidc) (re-read 2026-12-23) says a few things:
     - "We've started running a service outside of each runtime container called the OIDC Daemon", which "has the ability to generate and sign OIDC tokens".
     - It "writes all of those tokens to the shared directory before the service ever starts". That directory is in the host's `/dev/shm`, behind "a read-only bind mount".
@@ -53,15 +53,15 @@ Total: **15 tasks, about 12h10m**.
     - § Environment variables: the SDK "rereads this file on every exchange".
   - **OpenAI.** [Workload identity federation](https://developers.openai.com/api/docs/guides/workload-identity-federation): "Prevent assertion replay" accepts a `jti` once until the assertion expires, and it is off by default. AWS STS, Google STS and MongoDB Atlas document no replay check.
   - **bex at `b3e26cad75`:**
-    - `Issuer.Mint` (`lego/backend/internal/oidcissuer/issuer.go:129`) signs ten claims and no `jti`, as [ADR116 D3](../../../docs/ADR116-managed-oidc.md#d3--claims) records.
+    - `Issuer.Mint` (`lego/backend/internal/oidcissuer/issuer.go:129`) signs ten claims and no `jti`, as [ADR116 D3](../../../../docs/ADR116-managed-oidc.md#d3--claims) records.
     - The minter writes one `<app>-oidc` Secret for each service (`lego/backend/internal/managedoidc/minter.go:174`) and refreshes it every 20 minutes. The operator mounts that Secret read-only at `/var/lib/render/oidc` in every container of the release (`managedOIDCVolume`, `lego/operator/internal/controller/managed_oidc.go:231`; ADR116 D9). So every instance, cron run, pre-deploy step and SSH session reads one token.
     - A build reads `<app>-oidc-build`, copied as `bld-<app>-oidc`, which is generation-scoped to the build (ADR116 D12). Its Job allows 2 retries (`build_failure_policy_envtest_test.go:63`).
     - Node agents already ship in the operator image and kustomize tree (`lego/operator/cmd/egress-meter`, `lego/operator/config/egress-meter`). A CSI node plugin with `csi-node-driver-registrar` already runs in production (`deploy/gitops/base/sfs-csi-nfs.yaml`).
     - Tenant namespaces enforce Pod Security `baseline` (`lego/backend/internal/store/namespaces.go:723`), which admits `csi` volumes. `bex-operator-workloads` (`deploy/gitops/base/operator-workload-admission.yaml`) admits the operator's workloads volume by volume, so it needs the new one. The build Jobs' policy admits only emptyDir and Secret volumes.
     - Production runs Kubernetes 1.35, which has ephemeral inline CSI volumes, `tokenRequests` and `requiresRepublish`.
-- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first). Render's token carries `jti` and bex's does not. A provider's replay protection, which Render's users get, never applies to a bex token. The ADR018 Managed OIDC row names this gap.
+- **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first). Render's token carries `jti` and bex's does not. A provider's replay protection, which Render's users get, never applies to a bex token. The ADR018 Managed OIDC row names this gap.
 - **Expected outcome:** each bex token carries Render's eleven claims, and each container holds its own token. An Anthropic issuer with `check_jti` on accepts each instance's first exchange of each token, and refuses a stolen token's replay.
-- **Why now:** [w41/m7](../done/m7/README.md) shipped every other claim Render signs, and the production walk passed on 2026-12-23. `jti` is the last claim missing, and it needs the delivery change first.
+- **Why now:** [w41/m7](../../done/m7/README.md) shipped every other claim Render signs, and the production walk passed on 2026-12-23. `jti` is the last claim missing, and it needs the delivery change first.
 - **Design (the note's open choices, decided for parity at promotion; t001 records them in ADR116):**
   - **A CSI node driver, Render's OIDC Daemon in Kubernetes' shape.** `managed-oidc.csi.bex.co` is an ephemeral inline CSI volume. A DaemonSet on each node writes a pod's tokens into a host tmpfs directory of its own and bind-mounts it read-only at `/var/lib/render/oidc`. Kubelet calls NodePublishVolume before the container starts, and `requiresRepublish` calls it again periodically for the refresh. That is the write-up's daemon outside the container, its in-memory host directory, its read-only bind mount and its "before the service ever starts". The other options were rejected:
     - **A Secret for each pod:** a Deployment's template names one Secret, a new pod's name is unknown until it exists, and the kubelet's Secret sync takes about a minute, so a new instance would start before its token.
@@ -83,3 +83,4 @@ Total: **15 tasks, about 12h10m**.
 - **Chosen behavior and scope:** none changes. t015 wires the driver in as its steps say, and the milestone parks again on a pin carrying that commit.
 - **Remaining gate:** a production pin that carries t015's commit, for t013's walk in `bex-canary`. t014 closes the milestone after.
 - **Next:** ship t015 ([its record](done/t015.md)), park the milestone on ``pin must carry `<t015's commit>` ``, then walk t013.
+- **Outcome (2026-12-23):** t015 shipped in `8c0ff451af` ([its record](done/t015.md)), which runs the driver in `config/default` and sets `BEX_MANAGED_OIDC_INSTANCE_TOKENS=true`. Argo applies it at the push, on the pinned image that already carries `/oidc-csi`. The milestone parks again on ``pin must carry `8c0ff451af` `` for t013's walk.
