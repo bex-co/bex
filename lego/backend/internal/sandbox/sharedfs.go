@@ -122,17 +122,27 @@ func validateSharedFilesystemName(name string) error {
 		map[string]any{"field": "name", "maxLength": maxSharedFilesystemName})
 }
 
-// requireOwnerID refuses a REST request that names no workspace, or names one
-// twice: Render's `invalid_owner_id` ("the workspace ID is missing or
-// repeated"). The routes run it before authorization because there is no
-// workspace to authorize on yet, as the request gate does for Render's own
-// operations.
-func requireOwnerID(owners []string) (string, error) {
-	if len(owners) != 1 || strings.TrimSpace(owners[0]) == "" {
-		return "", core.NewBadRequestError(CodeInvalidOwnerID, "ownerId is required exactly once",
-			map[string]any{"field": "ownerId"})
+// RequireOwnerID is the workspace a REST request's ownerId values name, read
+// as Render's sandbox routes read them (live read 2026-12-24, w6/366): a
+// blank value is dropped and the one left is trimmed. None left is Render's
+// 400 `ownerId is required`, more than one `ownerId accepts at most one
+// value`, both `invalid_owner_id` ("the workspace ID is missing or
+// repeated"). The routes and the request gate run it before authorization,
+// because there is no workspace to authorize on yet.
+func RequireOwnerID(owners []string) (string, error) {
+	var named []string
+	for _, owner := range owners {
+		if owner = strings.TrimSpace(owner); owner != "" {
+			named = append(named, owner)
+		}
 	}
-	return owners[0], nil
+	switch len(named) {
+	case 1:
+		return named[0], nil
+	case 0:
+		return "", core.NewBadRequestError(CodeInvalidOwnerID, "ownerId is required", map[string]any{"field": "ownerId"})
+	}
+	return "", core.NewBadRequestError(CodeInvalidOwnerID, "ownerId accepts at most one value", map[string]any{"field": "ownerId"})
 }
 
 // ensureSharedFilesystem returns workspaceID's shared filesystem called name
@@ -281,7 +291,7 @@ func (s *Service) purgeDeleted(ctx context.Context, ws, id string) {
 
 func (s *Service) registerSharedFilesystemREST(mux *http.ServeMux) {
 	s.handle(mux, "GET /v1/shared-filesystems", func(w http.ResponseWriter, r *http.Request) {
-		owner, err := requireOwnerID(r.URL.Query()["ownerId"])
+		owner, err := RequireOwnerID(r.URL.Query()["ownerId"])
 		if err != nil {
 			core.WriteErr(w, err)
 			return
@@ -307,7 +317,7 @@ func (s *Service) registerSharedFilesystemREST(mux *http.ServeMux) {
 		if len(owners) == 0 {
 			owners = []string{body.OwnerID}
 		}
-		owner, err := requireOwnerID(owners)
+		owner, err := RequireOwnerID(owners)
 		if err != nil {
 			core.WriteErr(w, err)
 			return
@@ -328,7 +338,7 @@ func (s *Service) registerSharedFilesystemREST(mux *http.ServeMux) {
 		var owner string
 		if owners, sent := r.URL.Query()["ownerId"]; sent {
 			var err error
-			if owner, err = requireOwnerID(owners); err != nil {
+			if owner, err = RequireOwnerID(owners); err != nil {
 				core.WriteErr(w, err)
 				return
 			}

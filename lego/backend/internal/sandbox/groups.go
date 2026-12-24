@@ -257,15 +257,12 @@ func validateGroupID(id string) error {
 }
 
 // ValidateGroupListQuery is the part of Render's list-sandbox-groups request
-// check the generic OpenAPI gate cannot make: the workspace is named exactly
-// once, and a cursor is a well-formed `sbg-` id (the list's cursor is the last
-// group's id). A well-formed cursor naming no group is an empty page, Render's
-// end of list. The `limit` bounds are the gate's own schema check, which
-// answers invalid_limit.
+// check the generic OpenAPI gate cannot make: a cursor is a well-formed `sbg-`
+// id (the list's cursor is the last group's id). A well-formed cursor naming
+// no group is an empty page, Render's end of list. The gate reads the
+// workspace first (RequireOwnerID), and the `limit` bounds are its own schema
+// check, which answers invalid_limit.
 func ValidateGroupListQuery(q url.Values) error {
-	if _, err := requireOwnerID(q["ownerId"]); err != nil {
-		return err
-	}
 	return validateListCursor(q, ids.SandboxGroup)
 }
 

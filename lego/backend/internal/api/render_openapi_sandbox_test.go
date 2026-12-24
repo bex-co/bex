@@ -26,10 +26,11 @@ import (
 
 // TestSandboxCallsPassTheRenderGate pins what the round-5 pin refresh (w2/m251)
 // nearly broke: Render's sandbox operations entered the pinned contract after
-// bex already served them, and their sbx- id pattern (25 characters) and
-// required list ownerId would have 400'd every call bex's own 20-character ids
-// and default-workspace resolution make. Each request is the pinned CLI's
-// shape; the stub handler answers 299 only if the gate let it through.
+// bex already served them, and their sbx- id pattern (25 characters) would
+// have 400'd every call bex's own 20-character ids make. Each request is the
+// pinned CLI's shape; the stub handler answers 299 only if the gate let it
+// through. The list names its workspace, as the CLI's does and as Render
+// requires (w6/366).
 func TestSandboxCallsPassTheRenderGate(t *testing.T) {
 	mux := http.NewServeMux()
 	for _, pattern := range []string{
@@ -52,7 +53,6 @@ func TestSandboxCallsPassTheRenderGate(t *testing.T) {
 	sbx := ids.New(ids.Sandbox)
 	for _, c := range []struct{ method, path, body string }{
 		{http.MethodPost, "/v1/sandboxes", `{"ownerId":"tea-a","plan":"starter"}`},
-		{http.MethodGet, "/v1/sandboxes", ""},
 		{http.MethodGet, "/v1/sandboxes?ownerId=tea-a", ""},
 		{http.MethodGet, "/v1/sandboxes/" + sbx + "?ownerId=tea-a", ""},
 		{http.MethodPost, "/v1/sandboxes/" + sbx + "/terminate", ""},

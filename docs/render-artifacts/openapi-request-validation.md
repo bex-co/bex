@@ -78,6 +78,8 @@ All fields remain type- and constraint-checked when supplied. Only these officia
 
 No other create relaxes `ownerId` (w8-routine/355). Every body that requires it also refuses a blank one (`minLength: 1`), because a generated Render client serializes the field even when the caller never set it. Either way the gate answers 400 `OWNER_REQUIRED` (`ownerId is required`, `params.field: ownerId`) before the handler runs. Until 2026-11-20 these creates landed in the caller's default workspace.
 
+The sandbox lists keep the query `ownerId` Render requires. `list-sandboxes`, `list-sandbox-groups` and `list-sandbox-snapshots` read it before the document, in Render's words and order: no value, or only blank ones, answers 400 `ownerId is required` and two answer `ownerId accepts at most one value`, both `invalid_owner_id`, before every other parameter; a blank value beside the workspace is dropped and the one left is trimmed, and that one is what the document and the handler read (`renderSandboxListOwners`, `sandbox.RequireOwnerID`, [w6/366](../../.pm/w6/done/366.md)). Until 2026-12-24 `list-sandboxes` made it optional and listed the caller's selected or default workspace's sandboxes.
+
 Render's overlapping `serviceDetails` request `oneOf` branches are evaluated as `anyOf` for service create/update; every branch constraint remains active. Bex's hyphenated Postgres plan IDs are added to only the create/update plan enums. A missing `Content-Type` on a request with a body is treated as JSON for compatibility with existing clients; an explicitly wrong media type is rejected.
 
 ### Bex request extensions on enforced operations

@@ -98,7 +98,7 @@ var listTwins = map[string]listTwin{
 	"list-webhooks": {graphql: "webhookEndpoints", mcp: []string{"list_webhook_endpoints"}, rest: "webhooks"},
 	"list-webhook-events": {graphql: "webhookDeliveries", mcp: []string{"list_webhook_deliveries"}, rest: "webhooks/whk-1/events",
 		gqlFixed: map[string]any{"endpointId": "whk-1"}, mcpFixed: map[string]any{"id": "whk-1"}},
-	"list-sandboxes": {graphql: "sandboxes", mcp: []string{"list_sandboxes"}, rest: "sandboxes"},
+	"list-sandboxes": {graphql: "sandboxes", mcp: []string{"list_sandboxes"}, rest: "sandboxes", restFixed: map[string]string{"ownerId": "tea-a"}},
 	"list-sandbox-executions": {graphql: "sandboxExecutions", mcp: []string{"list_sandbox_executions"}, rest: "sandboxes/sbx-1/execs",
 		gqlFixed: map[string]any{"id": "sbx-1"}, mcpFixed: map[string]any{"id": "sbx-1"}},
 	"list-sandbox-groups": {graphql: "sandboxGroups", mcp: []string{"list_sandbox_groups"}, rest: "sandbox-groups", restFixed: map[string]string{"ownerId": "tea-a"}},

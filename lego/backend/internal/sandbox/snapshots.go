@@ -308,13 +308,10 @@ func InvalidSnapshotNameError(field string) error {
 }
 
 // ValidateSnapshotListQuery is the part of Render's list-sandbox-snapshots
-// request check the generic OpenAPI gate cannot make: Render requires ownerId
-// exactly once (`invalid_owner_id`), as the group list does, and a cursor is a
-// well-formed `snp-` id.
+// request check the generic OpenAPI gate cannot make: a cursor is a
+// well-formed `snp-` id. The gate reads the workspace first (RequireOwnerID),
+// as on the group list.
 func ValidateSnapshotListQuery(q url.Values) error {
-	if _, err := requireOwnerID(q["ownerId"]); err != nil {
-		return err
-	}
 	return validateListCursor(q, ids.SandboxSnapshot)
 }
 

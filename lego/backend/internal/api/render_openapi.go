@@ -292,9 +292,6 @@ var renderOptionalParameterCompatibility = map[string][]string{
 	// list-logs-values' label is judged before the gate (judgeLogLabel).
 	"list-logs-values": {"ownerId", "label"},
 	"subscribe-logs":   {"ownerId"},
-	// The sandbox list resolves an omitted ownerId from the caller's selected
-	// or default workspace, as it did before the operation entered the pin.
-	"list-sandboxes": {"ownerId"},
 }
 
 // renderPathParameterPatternCompatibility widens a path parameter's id-shape
@@ -1436,6 +1433,17 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 	if values := r.URL.Query()["limit"]; len(values) > 0 && values[0] == "" {
 		r = withoutQuery(r, validationRequest, []string{"limit"})
 	}
+	if renderSandboxListOwners[operationID] {
+		owners := r.URL.Query()["ownerId"]
+		owner, err := sandbox.RequireOwnerID(owners)
+		if err != nil {
+			core.WriteErr(w, err)
+			return
+		}
+		if len(owners) != 1 || owners[0] != owner {
+			r = withOwnerID(r, validationRequest, owner)
+		}
+	}
 	v.contract.joinExplodeFalseQuery(route, validationRequest)
 	admitBexEventTypes(operationID, validationRequest)
 	if err := judgeLogLabel(operationID, validationRequest); err != nil {
@@ -1927,8 +1935,31 @@ func renderLimitMaximum(operationID string) int64 {
 	return core.MaxPageLimit
 }
 
+// renderSandboxListOwners are Render's sandbox lists that require a
+// workspace. Render judges it before every other parameter, a limit, a status,
+// a cursor and a sandbox group included, and reads one value left once the
+// blank ones are dropped, trimmed (live read 2026-12-24, w6/366): the gate
+// refuses as Render does (sandbox.RequireOwnerID) and leaves that one value
+// for the document and the handler (withOwnerID).
+var renderSandboxListOwners = map[string]bool{
+	"list-sandboxes": true, "list-sandbox-groups": true, "list-sandbox-snapshots": true,
+}
+
+// withOwnerID leaves owner as the request's only ownerId, on the request the
+// handler reads and on the validation clone.
+func withOwnerID(r, validationRequest *http.Request, owner string) *http.Request {
+	r = withoutQuery(r, validationRequest, []string{"ownerId"})
+	query := "ownerId=" + url.QueryEscape(owner)
+	if r.URL.RawQuery != "" {
+		query = r.URL.RawQuery + "&" + query
+	}
+	r.URL.RawQuery = query
+	validationRequest.URL.RawQuery = query
+	return r
+}
+
 // sandboxListQueryChecks are the list requests' own checks the schema gate
-// cannot make (a repeated workspace, a malformed cursor), run before it.
+// cannot make (a malformed cursor), run before it.
 var sandboxListQueryChecks = map[string]func(url.Values) error{
 	"list-sandbox-groups":    sandbox.ValidateGroupListQuery,
 	"list-sandbox-builds":    sandbox.ValidateBuildListQuery,

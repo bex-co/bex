@@ -513,7 +513,7 @@ func TestRepeatedExplodeFalseEnumQueriesRejectedComposed(t *testing.T) {
 		},
 		{
 			name:     "list-sandboxes status",
-			path:     "/v1/sandboxes?status=running&status=BOGUS",
+			path:     "/v1/sandboxes?ownerId=tea-aaaaaaaaaaaaaaaaaaaa&status=running&status=BOGUS",
 			wantText: "status must be one of",
 		},
 		{
