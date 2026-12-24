@@ -22,7 +22,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"slices"
@@ -252,29 +254,38 @@ func TestAnEmptyInstanceReadsTheLinesThatNameNone(t *testing.T) {
 // The tail streams what the read answers: a service's request lines, and
 // none of its instances' own, on the Render CLI's WebSocket and on SSE alike.
 func TestAnEmptyInstanceTailStreamsTheLinesThatNameNone(t *testing.T) {
-	opened := time.Now().UTC().Truncate(time.Second)
-	app := logTenantNSApp("web", logTestWS, emptyInstanceRes)
-	pod := podFor(app.Name, "web-pod-1")
-	pod.Namespace = app.Namespace
-	loki := newFrontendLoki(t, fakeStream{
-		labels: map[string]string{"namespace": app.Namespace, "app": app.Name, "type": LogTypeRequest, "level": "info", "method": "GET", "status": "200"},
-		stamps: []int64{opened.Add(2 * time.Second).UnixNano()},
-		text:   func(int64) string { return emptyInstanceRequestLine },
-	})
-	// The app line comes first, so a tail that follows the pod sends it
-	// before the request line.
-	svc := newService(map[string][]string{pod.Name: {opened.Add(time.Second).Format(time.RFC3339Nano) + " " + emptyInstanceAppLine}}, app, pod)
-	svc.History = NewLokiSource(loki.srv.URL, loki.srv.Client())
-	svc.RequestPollInterval = 10 * time.Millisecond
-	svc.TailRelistInterval = 20 * time.Millisecond
-	srv := revalidationTestServer(svc)
-	defer srv.Close()
-	startTime := opened.Add(-time.Second).Format(time.RFC3339)
+	// serve starts a service of its own for each read. Its request line is
+	// stamped a second ahead, so the store answers it only after the tail has
+	// had that second to follow the pod: the app line, stamped half a second
+	// earlier, comes first. One service for every read raced, because a read
+	// opened after the request line's stamp gets it at once.
+	serve := func(t *testing.T) (*httptest.Server, string) {
+		t.Helper()
+		opened := time.Now().UTC()
+		app := logTenantNSApp("web", logTestWS, emptyInstanceRes)
+		pod := podFor(app.Name, "web-pod-1")
+		pod.Namespace = app.Namespace
+		loki := newFrontendLoki(t, fakeStream{
+			labels: map[string]string{"namespace": app.Namespace, "app": app.Name, "type": LogTypeRequest, "level": "info", "method": "GET", "status": "200"},
+			stamps: []int64{opened.Add(time.Second).UnixNano()},
+			text:   func(int64) string { return emptyInstanceRequestLine },
+		})
+		svc := newService(map[string][]string{pod.Name: {opened.Add(500*time.Millisecond).Format(time.RFC3339Nano) + " " + emptyInstanceAppLine}}, app, pod)
+		svc.History = NewLokiSource(loki.srv.URL, loki.srv.Client())
+		svc.RequestPollInterval = 10 * time.Millisecond
+		svc.TailRelistInterval = 20 * time.Millisecond
+		srv := revalidationTestServer(svc)
+		t.Cleanup(srv.Close)
+		return srv, opened.Add(-time.Second).Format(time.RFC3339)
+	}
 
-	// read follows the tail until the request line, and reports every
-	// message it sent up to and including it.
+	// read follows a new service's tail until the request line, and reports
+	// every message it sent up to and including it.
 	read := func(t *testing.T, transport string, q url.Values) []string {
 		t.Helper()
+		srv, startTime := serve(t)
+		q = maps.Clone(q)
+		q.Set("startTime", startTime)
 		var got []string
 		deadline := time.Now().Add(5 * time.Second)
 		if transport == "WebSocket" {
@@ -326,7 +337,7 @@ func TestAnEmptyInstanceTailStreamsTheLinesThatNameNone(t *testing.T) {
 	}
 
 	for _, transport := range []string{"WebSocket", "SSE"} {
-		q := url.Values{"resource": {emptyInstanceRes}, "startTime": {startTime}}
+		q := url.Values{"resource": {emptyInstanceRes}}
 		// The control: with no instance filter the app line comes first.
 		if got := read(t, transport, q); !slices.Contains(got, emptyInstanceAppLine) {
 			t.Errorf("%s with no instance = %q, want the app line before the request line", transport, got)
