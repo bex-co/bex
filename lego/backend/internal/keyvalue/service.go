@@ -992,8 +992,9 @@ func (s *Service) EnableInternalAuth(ctx context.Context, name string) (KeyValue
 	return s.patchKeyValueObj(ctx, kv, func(kv *appv1alpha1.KeyValue) { kv.Spec.InternalAuth = true }, false)
 }
 
-// Suspend scales a store to zero (data preserved on the PVC) — Render's KV
-// suspend. Resume brings it back with the same password and endpoint.
+// Suspend scales a store to zero — Render's KV suspend. What is kept follows the
+// persistence mode: a store with it off, every in-memory Free store included,
+// loses all its data. Resume brings it back with the same password and endpoint.
 func (s *Service) Suspend(ctx context.Context, name string) (KeyValueView, error) {
 	return s.setSuspended(ctx, name, true)
 }

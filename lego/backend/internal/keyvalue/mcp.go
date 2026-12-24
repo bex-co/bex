@@ -187,7 +187,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "suspend_keyvalue",
 		Title:       "Suspend Key Value instance",
-		Description: "Suspend a managed key-value store (stop compute while preserving its data volume). Returns the instance, as get_key_value does.",
+		Description: "Suspend a managed key-value store (stop compute; resume_keyvalue starts it again). What is kept follows the store's persistenceMode: journal_snapshot keeps writes up to about the last second, snapshot keeps data up to the last snapshot, and off, which a free store in memory (inMemory on the answer) always is, DELETES EVERY KEY. Returns the instance, as get_key_value does.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in suspendKeyValueArgs) (*mcp.CallToolResult, renderKeyValue, error) {
 		v, err := s.Suspend(core.WithConfirm(ctx, in.Confirm), in.KeyValueID)
 		return s.mcpKeyValue(ctx, v, err)
@@ -205,7 +205,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "resume_keyvalue",
 		Title:       "Resume Key Value instance",
-		Description: "Resume a suspended managed key-value store (restart compute; the data volume, password and endpoint are unchanged). Returns the instance, as get_key_value does.",
+		Description: "Resume a suspended managed key-value store (restart compute; the password and endpoint are unchanged). The data that comes back follows the store's persistenceMode: with journal_snapshot, writes up to about the last second before the suspend; with snapshot, data up to the last snapshot; with off, which a free store in memory (inMemory on the answer) always is, no keys at all. Returns the instance, as get_key_value does.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in keyValueArgs) (*mcp.CallToolResult, renderKeyValue, error) {
 		v, err := s.Resume(ctx, in.KeyValueID)
 		return s.mcpKeyValue(ctx, v, err)

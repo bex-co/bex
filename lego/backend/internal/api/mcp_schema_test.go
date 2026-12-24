@@ -614,6 +614,36 @@ func TestMCPArgumentsStateWhatTheyReach(t *testing.T) {
 	})
 }
 
+// TestMCPKeyValueSuspensionStatesWhatItKeeps: suspend_keyvalue said it preserved
+// the store's data volume, and an agent that trusted it lost every key of a Free
+// store, which has none (w34-routine/597). Both tools say what each persistence
+// mode keeps, as the dashboard's suspend dialog does.
+func TestMCPKeyValueSuspensionStatesWhatItKeeps(t *testing.T) {
+	want := map[string][]string{
+		"suspend_keyvalue": {
+			"journal_snapshot keeps writes up to about the last second",
+			"snapshot keeps data up to the last snapshot",
+			"off, which a free store in memory (inMemory on the answer) always is, DELETES EVERY KEY",
+		},
+		"resume_keyvalue": {
+			"with journal_snapshot, writes up to about the last second",
+			"with snapshot, data up to the last snapshot",
+			"with off, which a free store in memory (inMemory on the answer) always is, no keys at all",
+		},
+	}
+	for _, tool := range listBexTools(t, fullyWiredServer()).Tools {
+		for _, stated := range want[tool.Name] {
+			if !strings.Contains(tool.Description, stated) {
+				t.Errorf("%s = %q, want it to state %q", tool.Name, tool.Description, stated)
+			}
+		}
+		delete(want, tool.Name)
+	}
+	if len(want) > 0 {
+		t.Errorf("not listed: %v", want)
+	}
+}
+
 // requireArgumentsState fails unless every argument path of every /mcp tool in
 // want is listed with a description containing each of its strings. It empties
 // want as it goes.
