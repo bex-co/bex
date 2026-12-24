@@ -229,6 +229,9 @@ type projectResource struct {
 type resourceIndex interface {
 	// kind names the resource in a refusal: Postgres or Key Value.
 	kind() string
+	// argument is the list a membership write takes this kind's ids as, on
+	// every surface.
+	argument() string
 	list(ctx context.Context, workspaceID string) ([]projectResource, error)
 	SetProjectID(ctx context.Context, name, expectedEnvironmentID, projectID string) error
 	RepairProjectID(ctx context.Context, name, expectedEnvironmentID, projectID string) error
@@ -237,7 +240,8 @@ type resourceIndex interface {
 
 type databaseResources struct{ DatabaseIndex }
 
-func (databaseResources) kind() string { return "Postgres" }
+func (databaseResources) kind() string     { return "Postgres" }
+func (databaseResources) argument() string { return "databaseIds" }
 
 func (d databaseResources) list(ctx context.Context, workspaceID string) ([]projectResource, error) {
 	dbs, err := d.ListPostgres(ctx, workspaceID)
@@ -253,7 +257,8 @@ func (d databaseResources) list(ctx context.Context, workspaceID string) ([]proj
 
 type keyValueResources struct{ KeyValueIndex }
 
-func (keyValueResources) kind() string { return "Key Value" }
+func (keyValueResources) kind() string     { return "Key Value" }
+func (keyValueResources) argument() string { return "keyValueIds" }
 
 func (k keyValueResources) list(ctx context.Context, workspaceID string) ([]projectResource, error) {
 	kvs, err := k.ListKeyValues(ctx, workspaceID)
@@ -1256,7 +1261,7 @@ func (s *Service) preflightResourceMembers(ctx context.Context, idx resourceInde
 	want := make(map[string]bool, len(wantIDs))
 	for i, wid := range wantIDs {
 		if !known[wid] {
-			return nil, nil, core.WorkspaceMemberForbidden(i, p.TenantID)
+			return nil, nil, &core.WorkspaceMemberError{List: idx.argument(), Index: i, ID: wid, WorkspaceID: p.TenantID}
 		}
 		want[wid] = true
 	}

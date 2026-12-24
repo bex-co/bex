@@ -85,6 +85,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			Mine:            mine,
 			CreatedBy:       core.QueryList(q, "createdBy"),
 			PRStates:        core.QueryList(q, "prState"),
+			QueryParams:     true,
 			CreatedBefore:   window.Before,
 			CreatedAfter:    window.After,
 			Cursor:          q.Get("cursor"),

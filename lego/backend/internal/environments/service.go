@@ -370,6 +370,9 @@ type environmentResource struct {
 // feature-typed index, so only the listing and the two membership verbs need
 // writing.
 type resourceIndex interface {
+	// argument is the list a write replacing this kind's members takes them
+	// as, on every surface; ChangeResources takes every kind as resourceIds.
+	argument() string
 	list(ctx context.Context, workspaceID string) ([]environmentResource, error)
 	// join adds id to e — and applies whatever else membership implies for
 	// this kind. observedEnvironmentID is where the caller saw it, and
@@ -400,6 +403,8 @@ type layeredIndex interface {
 }
 
 type databaseResources struct{ DatabaseIndex }
+
+func (databaseResources) argument() string { return "databaseIds" }
 
 func (d databaseResources) list(ctx context.Context, workspaceID string) ([]environmentResource, error) {
 	dbs, err := d.ListPostgres(ctx, workspaceID)
@@ -463,6 +468,8 @@ func (d databaseResources) setIsolation(ctx context.Context, id, expectedEnviron
 // keyValueResources is databaseResources' KeyValue-CR counterpart.
 type keyValueResources struct{ KeyValueIndex }
 
+func (keyValueResources) argument() string { return "keyValueIds" }
+
 func (k keyValueResources) list(ctx context.Context, workspaceID string) ([]environmentResource, error) {
 	kvs, err := k.ListKeyValues(ctx, workspaceID)
 	if err != nil {
@@ -515,6 +522,8 @@ func (k keyValueResources) setIsolation(ctx context.Context, id, expectedEnviron
 // it — no project join, and no inbound-IP layer (hence resourceIndex, not
 // layeredIndex).
 type envGroupResources struct{ EnvGroupIndex }
+
+func (envGroupResources) argument() string { return "envGroupIds" }
 
 func (g envGroupResources) list(ctx context.Context, workspaceID string) ([]environmentResource, error) {
 	groups, err := g.ListEnvironmentMemberships(ctx, workspaceID)
@@ -581,6 +590,8 @@ func (g envGroupTeardown) leave(ctx context.Context, id, expectedEnvironmentID s
 // layer. A group's writes act in the workspace the membership write bound to
 // the context (membershipTarget), which is the environment's own.
 type sandboxGroupResources struct{ SandboxGroupIndex }
+
+func (sandboxGroupResources) argument() string { return resourceIDsArg }
 
 func (g sandboxGroupResources) list(ctx context.Context, workspaceID string) ([]environmentResource, error) {
 	groups, err := g.SandboxGroups(ctx, workspaceID)
@@ -2038,7 +2049,7 @@ func (s *Service) preflightMembers(ctx context.Context, idx resourceIndex, e sto
 	for i, mid := range memberIDs {
 		// Removing what is not a member changes nothing, so it refuses nothing.
 		if !known[mid] && mode != removeMembers {
-			return nil, nil, core.WorkspaceMemberForbidden(i, e.TenantID)
+			return nil, nil, &core.WorkspaceMemberError{List: idx.argument(), Index: i, ID: mid, WorkspaceID: e.TenantID}
 		}
 		named[mid] = true
 	}

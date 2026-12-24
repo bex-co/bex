@@ -28,6 +28,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -1004,11 +1005,35 @@ func BadEntry(field string, index int, rule string) error {
 	return fmt.Errorf("%w: %s[%d] %s", ErrBadRequest, field, index, rule)
 }
 
-// WorkspaceMemberForbidden refuses a project or environment membership write
-// that names a resource ID not belonging to workspaceID. It identifies the
-// offending slice index without reflecting arbitrary untrusted caller input
-// verbatim (w31/482) and returns the same refusal for nonexistent, carrier,
-// and foreign-workspace IDs.
-func WorkspaceMemberForbidden(index int, workspaceID string) error {
-	return fmt.Errorf("%w: requested resource at index %d does not belong to workspace %q", ErrForbidden, index, workspaceID)
+// WorkspaceMemberError refuses a project or environment membership write that
+// names a resource id not belonging to WorkspaceID, as `databaseIds[0] does
+// not belong to workspace "tea-…"`: the list and the entry's index
+// (w34-routine/587), never the id, which is untrusted caller input (w31/482).
+// The refusal is the same for a nonexistent, a carrier and a foreign-workspace
+// id.
+type WorkspaceMemberError struct {
+	List        string // the argument the call sent the ids as
+	Index       int
+	ID          string // for MemberWithin; never part of the text
+	WorkspaceID string
+}
+
+func (e *WorkspaceMemberError) Error() string {
+	return fmt.Sprintf("%v: %s[%d] does not belong to workspace %q", ErrForbidden, e.List, e.Index, e.WorkspaceID)
+}
+
+func (e *WorkspaceMemberError) Unwrap() error { return ErrForbidden }
+
+// MemberWithin renames a WorkspaceMemberError in err to its entry of list,
+// which sent memberIDs: a write that takes every kind in one list checks each
+// kind on its own, under that kind's name and index. Any other err is returned
+// as is.
+func MemberWithin(err error, list string, memberIDs []string) error {
+	var refused *WorkspaceMemberError
+	if !errors.As(err, &refused) {
+		return err
+	}
+	named := *refused
+	named.List, named.Index = list, slices.Index(memberIDs, refused.ID)
+	return &named
 }

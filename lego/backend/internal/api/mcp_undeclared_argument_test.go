@@ -408,6 +408,14 @@ func TestMCPBexToolsNameNestedFieldsAndEnumValues(t *testing.T) {
 		// A value written like the SDK's own refusal is still only a value.
 		{"enum value shaped like a path", "link_env_group", map[string]any{"id": "evg-x", "serviceId": "web", "deployMode": "validating /properties/" + sent + ": enum: x"},
 			"deployMode must be one of BUILD_AND_DEPLOY, DEPLOY_ONLY, NO_DEPLOY"},
+		// An argument bex adds to a tool that shares Render's name
+		// (w34-routine/587); its own arguments keep Render's words.
+		{"shared tool enum", "list_logs", map[string]any{"resource": []string{"web"}, "textMode": sent},
+			"textMode must be one of raw, display"},
+		{"shared tool enum beside a stand-in", "create_web_service", map[string]any{"name": "w", "image": "docker.io/traefik/whoami", "type": sent, "dryRun": true},
+			"type must be one of web_service, private_service, background_worker"},
+		{"shared tool object", "create_web_service", map[string]any{"name": "w", "image": "docker.io/traefik/whoami", "maintenanceMode": map[string]any{sent: true}},
+			"maintenanceMode contains an unsupported field; use enabled (required), uri"},
 		{"missing argument", "get_agent_skill", map[string]any{},
 			`validating "arguments": validating root: required: missing properties: ["skill"]`},
 	} {
@@ -423,10 +431,62 @@ func TestMCPBexToolsNameNestedFieldsAndEnumValues(t *testing.T) {
 	}
 }
 
+// TestMCPSharedToolsNameOnlyBexArguments is w34-routine/587 over every tool that
+// shares Render's name: bexArgumentRefusal answers for an enum argument exactly
+// when Render's tool does not take it, so a value Render forwards to its REST
+// API (region, runtime, maxmemoryPolicy) keeps the text w5/210 left it.
+func TestMCPSharedToolsNameOnlyBexArguments(t *testing.T) {
+	pin, err := loadRenderMCPContract()
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := listBexTools(t, fullyWiredServer())
+	registry := &mcpToolRegistry{list: func(context.Context, string, mcp.Request) (mcp.Result, error) { return listed, nil }}
+	bexArgs, renderArgs := 0, 0
+	for _, tool := range listed.Tools {
+		up, shared := pin.Tool(tool.Name)
+		if !shared {
+			continue
+		}
+		raw, err := json.Marshal(tool.InputSchema)
+		if err != nil {
+			t.Fatalf("%s: %v", tool.Name, err)
+		}
+		var schema struct {
+			Properties map[string]struct {
+				Enum []string `json:"enum"`
+			} `json:"properties"`
+		}
+		if err := json.Unmarshal(raw, &schema); err != nil {
+			t.Fatalf("%s: %v", tool.Name, err)
+		}
+		for arg, property := range schema.Properties {
+			if len(property.Enum) == 0 {
+				continue
+			}
+			want := arg + " must be one of " + strings.Join(property.Enum, ", ")
+			if _, renders := up.ArgTypes[arg]; renders {
+				renderArgs++
+				want = ""
+			} else {
+				bexArgs++
+			}
+			call := &mcp.CallToolRequest{Session: &mcp.ServerSession{}, Params: &mcp.CallToolParamsRaw{Name: tool.Name}}
+			text := `validating "arguments": validating root: validating /properties/` + arg + `: enum: x does not equal any of: []`
+			if got, ok := bexArgumentRefusal(context.Background(), registry, call, text); got != want || ok != (want != "") {
+				t.Errorf("%s.%s => %q %v, want %q", tool.Name, arg, got, ok, want)
+			}
+		}
+	}
+	if bexArgs < 3 || renderArgs < 15 {
+		t.Errorf("checked %d bex and %d Render enum arguments, want at least 3 and 15", bexArgs, renderArgs)
+	}
+}
+
 // TestBexArgumentRefusalKeepsTheRedactedText: a refusal bexArgumentRefusal has
-// no names for is left to redactArgumentValue: another keyword, a tool sharing
-// Render's name, a tool the server does not register, and a schema path the
-// tool does not have.
+// no names for is left to redactArgumentValue: another keyword, a whole tool
+// sharing Render's name, a tool the server does not register, and a schema path
+// the tool does not have.
 func TestBexArgumentRefusalKeepsTheRedactedText(t *testing.T) {
 	const root = `validating "arguments": validating root: `
 	tool := func(name string) *mcp.Tool {

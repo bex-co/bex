@@ -350,10 +350,9 @@ func TestPGServiceMembershipRejectsUnknownOrForeignBeforeClearing(t *testing.T) 
 		"empty string item": {""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := f.s.SetProjectServices(ctx, f.proj.ID, f.ten.ID, list, nil); !errors.Is(err, core.ErrForbidden) {
-				t.Fatalf("SetProjectServices(%v) = %v, want ErrForbidden", list, err)
-			} else if strings.Contains(err.Error(), canary) || strings.Contains(err.Error(), foreignApp.ID) {
-				t.Fatalf("SetProjectServices echoed untrusted ID: %v", err)
+			want := fmt.Sprintf("forbidden: serviceIds[%d] does not belong to workspace %q", len(list)-1, f.ten.ID)
+			if _, err := f.s.SetProjectServices(ctx, f.proj.ID, f.ten.ID, list, nil); !errors.Is(err, core.ErrForbidden) || err.Error() != want {
+				t.Fatalf("SetProjectServices(%v) = %v, want %q", list, err, want)
 			}
 			assertUntouched("SetProjectServices/" + name)
 

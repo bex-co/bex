@@ -71,6 +71,10 @@ func lastEnvironmentError(id string) error {
 		map[string]any{"id": id})
 }
 
+// resourceIDsArg is the one list ChangeResources takes every kind's ids as, on
+// REST and GraphQL.
+const resourceIDsArg = "resourceIds"
+
 // resourceKinds groups requested ids by the member kind their prefix names.
 type resourceKinds struct{ services, databases, keyValues, envGroups, sandboxGroups []string }
 
@@ -101,7 +105,7 @@ func classifyResources(resourceIDs []string) (resourceKinds, error) {
 // notAResource names the entry's index, not its value, which could be
 // anything pasted there (w34-routine/443).
 func notAResource(index int) error {
-	return core.BadEntry("resourceIds", index, "is not a service, Postgres, Key Value, environment group or sandbox group id")
+	return core.BadEntry(resourceIDsArg, index, "is not a service, Postgres, Key Value, environment group or sandbox group id")
 }
 
 // requireSandboxGroups refuses, before any member changes, a sandbox group id
@@ -163,11 +167,11 @@ func (s *Service) ChangeResources(ctx context.Context, id string, resourceIDs []
 
 func (s *Service) changeResources(ctx context.Context, id string, resourceIDs []string, add, includeMembership bool) (EnvironmentView, error) {
 	w, err := s.planMembership(ctx, id, resourceIDs, add)
-	if err != nil {
-		return EnvironmentView{}, err
+	if err == nil {
+		err = s.applyMembership(ctx, w)
 	}
-	if err := s.applyMembership(ctx, w); err != nil {
-		return EnvironmentView{}, err
+	if err != nil {
+		return EnvironmentView{}, core.MemberWithin(err, resourceIDsArg, resourceIDs)
 	}
 	if !includeMembership {
 		return newView(w.e), nil
@@ -332,7 +336,7 @@ func (s *Service) planMembership(ctx context.Context, id string, resourceIDs []s
 	}
 
 	if len(resourceIDs) == 0 {
-		return membershipWrite{}, fmt.Errorf("%w: resourceIds is required", core.ErrBadRequest)
+		return membershipWrite{}, fmt.Errorf("%w: %s is required", core.ErrBadRequest, resourceIDsArg)
 	}
 	want, err := classifyResources(resourceIDs)
 	if err != nil {

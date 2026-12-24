@@ -219,7 +219,8 @@ func TestGroupingMembershipAdmissionAcrossSurfaces(t *testing.T) {
 						if resource == "keyvalue" {
 							missing = id.New(id.KeyValue)
 						}
-						ids, wantError := []string{missing}, "does not belong to workspace"
+						list := map[string]string{"postgres": "databaseIds", "keyvalue": "keyValueIds"}[resource]
+						ids, wantError := []string{missing}, "refused"
 						switch scenario {
 						case "malformed":
 							ids = []string{"not-a-resource-id"}
@@ -233,7 +234,7 @@ func TestGroupingMembershipAdmissionAcrossSurfaces(t *testing.T) {
 							ids, wantError = []string{}, ""
 						}
 						if wantError != "" {
-							wantError = core.WorkspaceMemberForbidden(len(ids)-1, f.groupings.projects[f.project].TenantID).Error()
+							wantError = fmt.Sprintf("forbidden: %s[%d] does not belong to workspace %q", list, len(ids)-1, f.groupings.projects[f.project].TenantID)
 						}
 						f.mutate(t, groupingAdmissionMutation{surface: surface, grouping: grouping, resource: resource, ids: ids}, wantError)
 						after, groupingAfter := f.snapshot(t)

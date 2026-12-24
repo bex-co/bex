@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -111,7 +112,8 @@ func TestMembershipPreflightAcrossSurfacesPG(t *testing.T) {
 
 	// 1. w31/039 + w31/482: unknown serviceId across REST, GraphQL, MCP returns
 	//    403/FORBIDDEN, never echoes the canary ID, and never wipes existing web.
-	canary := "SECRET_CANARY_SVC_ID"
+	//    Every refusal names the list the call sent (w34-routine/587).
+	canary, refusedService := "SECRET_CANARY_SVC_ID", "forbidden: serviceIds[0] does not belong to workspace"
 	for _, tc := range []struct {
 		name string
 		path string
@@ -123,8 +125,8 @@ func TestMembershipPreflightAcrossSurfacesPG(t *testing.T) {
 		if rec.Code != http.StatusForbidden {
 			t.Fatalf("%s = %d %s, want 403", tc.name, rec.Code, rec.Body.String())
 		}
-		if strings.Contains(rec.Body.String(), canary) {
-			t.Fatalf("%s echoed untrusted id: %s", tc.name, rec.Body.String())
+		if strings.Contains(rec.Body.String(), canary) || !strings.Contains(rec.Body.String(), refusedService) {
+			t.Fatalf("%s = %s, want %q without the id", tc.name, rec.Body.String(), refusedService)
 		}
 		assertWebKept(tc.name)
 	}
@@ -138,8 +140,8 @@ func TestMembershipPreflightAcrossSurfacesPG(t *testing.T) {
 	} {
 		body, _ := json.Marshal(map[string]string{"query": tc.query})
 		rec := do(t, handler, http.MethodPost, "/graphql", testToken, string(body))
-		if !strings.Contains(rec.Body.String(), "FORBIDDEN") || strings.Contains(rec.Body.String(), canary) {
-			t.Fatalf("%s = %s, want FORBIDDEN without echoing canary", tc.name, rec.Body.String())
+		if !strings.Contains(rec.Body.String(), "FORBIDDEN") || !strings.Contains(rec.Body.String(), refusedService) || strings.Contains(rec.Body.String(), canary) {
+			t.Fatalf("%s = %s, want FORBIDDEN and %q without echoing canary", tc.name, rec.Body.String(), refusedService)
 		}
 		assertWebKept(tc.name)
 	}
@@ -157,8 +159,8 @@ func TestMembershipPreflightAcrossSurfacesPG(t *testing.T) {
 		if err != nil || !res.IsError {
 			t.Fatalf("MCP %s = %+v, %v; want error", tc.tool, res, err)
 		}
-		if txt, _ := res.Content[0].(*mcp.TextContent); txt == nil || !strings.Contains(txt.Text, "FORBIDDEN") || strings.Contains(txt.Text, canary) {
-			t.Fatalf("MCP %s = %+v, want FORBIDDEN without canary", tc.tool, res.Content[0])
+		if txt, _ := res.Content[0].(*mcp.TextContent); txt == nil || !strings.Contains(txt.Text, "FORBIDDEN") || !strings.Contains(txt.Text, refusedService) || strings.Contains(txt.Text, canary) {
+			t.Fatalf("MCP %s = %+v, want FORBIDDEN and %q without canary", tc.tool, res.Content[0], refusedService)
 		}
 		assertWebKept("MCP " + tc.tool)
 	}
@@ -167,22 +169,22 @@ func TestMembershipPreflightAcrossSurfacesPG(t *testing.T) {
 	//    loose service + unknown dpg- returns 403, leaves loose untouched, emits zero
 	//    service_moved events, and records zero AuditAllowed rows.
 	auditSink.events = nil
-	unknownDB := ids.New(ids.Postgres)
+	unknownDB, refusedMember := ids.New(ids.Postgres), "resourceIds[1] does not belong to workspace"
 	rec := do(t, handler, http.MethodPost, "/v1/environments/"+productionID+"/resources", testToken,
 		fmt.Sprintf(`{"resourceIds":[%q,%q]}`, looseRow.ID, unknownDB))
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("mixed-kind POST /resources = %d %s, want 403", rec.Code, rec.Body.String())
 	}
-	if strings.Contains(rec.Body.String(), unknownDB) {
-		t.Fatalf("mixed-kind POST /resources echoed untrusted id %q: %s", unknownDB, rec.Body.String())
+	if strings.Contains(rec.Body.String(), unknownDB) || !strings.Contains(rec.Body.String(), refusedMember) {
+		t.Fatalf("mixed-kind POST /resources = %s, want %q without the id", rec.Body.String(), refusedMember)
 	}
 	batchQuery, _ := json.Marshal(map[string]string{"query": fmt.Sprintf(
 		`mutation { moveEnvironmentResources(environmentId: %q, resourceIds: [%q, %q]) { id } }`,
 		productionID, looseRow.ID, unknownDB,
 	)})
 	batch := do(t, handler, http.MethodPost, "/graphql", testToken, string(batchQuery))
-	if !strings.Contains(batch.Body.String(), "FORBIDDEN") || strings.Contains(batch.Body.String(), unknownDB) {
-		t.Fatalf("mixed GraphQL move = %s, want FORBIDDEN without the unknown id", batch.Body.String())
+	if !strings.Contains(batch.Body.String(), "FORBIDDEN") || !strings.Contains(batch.Body.String(), refusedMember) || strings.Contains(batch.Body.String(), unknownDB) {
+		t.Fatalf("mixed GraphQL move = %s, want FORBIDDEN and %q without the unknown id", batch.Body.String(), refusedMember)
 	}
 	if got, err := st.GetApp(ctx, looseRow.ID); err != nil || got.EnvironmentID != "" {
 		t.Fatalf("loose service mutated after a refused mixed move: err=%v env=%q", err, got.EnvironmentID)
@@ -226,13 +228,24 @@ func TestMembershipPreflightAcrossSurfacesPG(t *testing.T) {
 			"serviceIds":      []string{looseRow.ID},
 			"databaseIds":     []string{unknownDB},
 		},
-	}); err != nil || !res.IsError {
-		t.Fatalf("MCP multi-field update_environment = %+v, %v; want error", res, err)
+	}); err != nil || !res.IsError || !strings.Contains(mcpText(res), "databaseIds[0] does not belong to workspace") {
+		t.Fatalf("MCP multi-field update_environment = %+v, %v; want databaseIds[0] refused", res, err)
 	}
 	if cur, err := st.GetEnvironment(ctx, staging.ID); err != nil || cur.Name != "original-env" || cur.ProtectedStatus != "unprotected" {
 		t.Fatalf("environment mutated despite failed update_environment: err=%v name=%q status=%q", err, cur.Name, cur.ProtectedStatus)
 	}
 	assertWebKept("failed multi-field update_environment")
+	for list, args := range map[string]map[string]any{
+		"databaseIds": {"serviceIds": []string{row.ID}, "databaseIds": []string{unknownDB}, "envGroupIds": []string{ids.New(ids.EnvGroup)}},
+		"keyValueIds": {"serviceIds": []string{row.ID}, "keyValueIds": []string{ids.New(ids.KeyValue)}},
+		"envGroupIds": {"serviceIds": []string{row.ID}, "databaseIds": []string{}, "envGroupIds": []string{ids.New(ids.EnvGroup)}},
+	} {
+		args["id"] = stagingID
+		want := "FORBIDDEN: forbidden: " + list + "[0] does not belong to workspace " + strconv.Quote(owner.ID)
+		if isErr, text := callResult(t, session, "update_environment", args); !isErr || text != want {
+			t.Errorf("update_environment with several lists = error=%t %q, want %q", isErr, text, want)
+		}
+	}
 	for _, ev := range auditSink.events {
 		if ev.Outcome == core.AuditAllowed {
 			t.Fatalf("failed update_environment emitted AuditAllowed row: %+v", ev)

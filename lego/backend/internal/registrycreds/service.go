@@ -226,7 +226,8 @@ func (s *Service) Get(ctx context.Context, id string) (CredentialView, error) {
 // CreateRequest is Create's input. Render's Registry enum or bex's Host
 // (createScope), Username, and Secret are required; Name is a human display
 // label (Render's registryCredential.name) and defaults to the host, or to the
-// registry's label without one, when blank.
+// registry's label without one, when blank. Every surface takes Secret as
+// authToken, the name a refusal gives it.
 // OwnerID is the workspace to create in — Render's `ownerId` (mirrors
 // keyvalue.CreateKeyValueRequest.OwnerID); empty means the caller's own
 // resolved default workspace. ExpiresAtRaw carries an unparsed wire RFC3339
@@ -326,7 +327,7 @@ func normalizeCreateCredential(req CreateRequest) (CreateRequest, error) {
 	req.Username = strings.TrimSpace(req.Username)
 	req.Name = strings.TrimSpace(req.Name)
 	if scope == (registryScope{}) || req.Username == "" || req.Secret == "" {
-		return CreateRequest{}, fmt.Errorf("%w: registry or host, username, and secret are required", core.ErrBadRequest)
+		return CreateRequest{}, fmt.Errorf("%w: registry or host, username, and authToken are required", core.ErrBadRequest)
 	}
 	if req.Name == "" {
 		req.Name = scope.name()
@@ -425,10 +426,10 @@ func (s *Service) Update(ctx context.Context, id string, req UpdateRequest) (Cre
 	// here, ahead of the metadata write; a nil secret still means "keep".
 	if req.Secret != nil {
 		if *req.Secret == "" {
-			return CredentialView{}, fmt.Errorf("%w: secret cannot be set to empty", core.ErrBadRequest)
+			return CredentialView{}, fmt.Errorf("%w: authToken cannot be set to empty", core.ErrBadRequest)
 		}
 		if len(*req.Secret) > maxCredentialSecretBytes {
-			return CredentialView{}, fmt.Errorf("%w: secret must be at most %d bytes", core.ErrBadRequest, maxCredentialSecretBytes)
+			return CredentialView{}, fmt.Errorf("%w: authToken must be at most %d bytes", core.ErrBadRequest, maxCredentialSecretBytes)
 		}
 	}
 	if req.Secret == nil && name == existing.Name && username == existing.Username && timePtrEqual(expiresAt, existing.ExpiresAt) {
@@ -527,7 +528,7 @@ func validateCredentialFields(host, username, secret string) error {
 	case len(username) > maxCredentialFieldBytes:
 		return fmt.Errorf("%w: username must be at most %d bytes", core.ErrBadRequest, maxCredentialFieldBytes)
 	case len(secret) > maxCredentialSecretBytes:
-		return fmt.Errorf("%w: secret must be at most %d bytes", core.ErrBadRequest, maxCredentialSecretBytes)
+		return fmt.Errorf("%w: authToken must be at most %d bytes", core.ErrBadRequest, maxCredentialSecretBytes)
 	default:
 		return nil
 	}

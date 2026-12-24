@@ -283,7 +283,7 @@ func TestGraphQLCreateTakesRendersRegistryAsRESTDoes(t *testing.T) {
 	for args, want := range map[string]string{
 		`name: "x", registry: "GITHUB", host: "docker.io"`: "registry GITHUB does not match host",
 		`name: "x", registry: "QUAY"`:                      "registry must be one of",
-		`name: "x"`:                                        "registry or host, username, and secret are required",
+		`name: "x"`:                                        "registry or host, username, and authToken are required",
 	} {
 		res := create(args)
 		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, want) {

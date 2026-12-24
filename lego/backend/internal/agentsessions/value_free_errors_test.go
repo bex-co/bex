@@ -27,6 +27,7 @@ import (
 	"testing"
 
 	"github.com/graphql-go/graphql"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -245,9 +246,12 @@ func TestListFilterRefusalsDoNotRepeatTheValue(t *testing.T) {
 		req   ListRequest
 	}{
 		{"archived", ListRequest{Archived: marker}},
-		{"phase", ListRequest{Phases: []string{marker}}},
-		{"state", ListRequest{States: []string{marker}}},
-		{"prState", ListRequest{PRStates: []string{marker}}},
+		{"phases", ListRequest{Phases: []string{marker}}},
+		{"states", ListRequest{States: []string{marker}}},
+		{"prStates", ListRequest{PRStates: []string{marker}}},
+		{"phase", ListRequest{Phases: []string{marker}, QueryParams: true}},
+		{"state", ListRequest{States: []string{marker}, QueryParams: true}},
+		{"prState", ListRequest{PRStates: []string{marker}, QueryParams: true}},
 		{"parentSessionId", ListRequest{ParentSessionID: marker}},
 		{"automationId", ListRequest{AutomationID: marker}},
 	} {
@@ -278,6 +282,47 @@ func TestListFilterRefusalsDoNotRepeatTheValue(t *testing.T) {
 			t.Errorf("GraphQL %s = %s", arg, errs)
 		}
 		withoutTheValue(t, "GraphQL "+arg, errs)
+	}
+}
+
+// w34-routine/587: a filter refusal lists the values the filter takes, under
+// the name the call sent it as: REST's repeatable query parameter, or the entry
+// of GraphQL's and MCP's list. A valid entry before it is not blamed.
+func TestListFilterRefusalsNameTheArgumentAndItsValues(t *testing.T) {
+	svc, _, _, _ := fixture()
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	a := &automationAdapters{t: t, svc: svc, mux: mux}
+	for _, tc := range []struct {
+		param, list, valid, values string
+		taken                      func(values []string) ListRequest
+	}{
+		{"phase", "phases", "running", "creating|running|resuming|redispatching|completed|failed|canceling|canceled",
+			func(v []string) ListRequest { return ListRequest{Phases: v} }},
+		{"state", "states", "working", "working|succeeded|failed|canceled",
+			func(v []string) ListRequest { return ListRequest{States: v} }},
+		{"prState", "prStates", "open", "open|merged|closed",
+			func(v []string) ListRequest { return ListRequest{PRStates: v} }},
+	} {
+		all := tc.taken(strings.Split(tc.values, "|"))
+		if _, err := all.storeQuery(); err != nil {
+			t.Errorf("%s refuses a value its refusal lists: %v", tc.list, err)
+		}
+		want := tc.param + " must be one of " + tc.values
+		if _, out := a.rest(http.MethodGet, "/v1/agent-sessions?ownerId=tea-a&"+tc.param+"="+tc.valid+"&"+tc.param+"="+marker, nil, "alice"); out["message"] != want {
+			t.Errorf("REST %s = %v, want %q", tc.param, out, want)
+		}
+		want = tc.list + "[1] must be one of " + tc.values
+		if _, errs := gqlRefusal(t, svc, "alice", `query($v: [String!]) { agentSessions(ownerId: "tea-a", `+tc.list+`: $v) { id } }`, map[string]any{"v": []any{tc.valid, marker}}); !strings.Contains(errs, `"message":"`+want+`"`) {
+			t.Errorf("GraphQL %s = %s, want %q", tc.list, errs, want)
+		}
+		res, err := newMCPClient(t, caller("alice"), svc).CallTool(caller("alice"), &mcp.CallToolParams{Name: "list_agent_sessions", Arguments: map[string]any{tc.list: []string{tc.valid, marker}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if text, _ := res.Content[0].(*mcp.TextContent); !res.IsError || text == nil || !strings.Contains(text.Text, want) {
+			t.Errorf("MCP %s = %+v, want %q", tc.list, res.Content[0], want)
+		}
 	}
 }
 

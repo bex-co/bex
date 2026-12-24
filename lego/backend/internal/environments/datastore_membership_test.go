@@ -68,7 +68,8 @@ func TestDatastoreMembershipRejectsInvalidReplacementBeforeWrites(t *testing.T) 
 						if mixed {
 							wantIdx = 1
 						}
-						if want := core.WorkspaceMemberForbidden(wantIdx, "tea-a").Error(); err.Error() != want {
+						list := map[string]string{"postgres": "databaseIds", "keyvalue": "keyValueIds"}[kind]
+						if want := fmt.Sprintf("forbidden: %s[%d] does not belong to workspace %q", list, wantIdx, "tea-a"); err.Error() != want {
 							t.Errorf("error=%q, want non-disclosing refusal %q", err, want)
 						}
 						if invalid != "" && strings.Contains(err.Error(), invalid) {

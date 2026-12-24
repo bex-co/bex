@@ -336,6 +336,18 @@ func TestMCPTwoIDCallSaysWhichIsAbsent(t *testing.T) {
 			t.Errorf("%s(%s, %s) = error=%t %q, want %q", tc.tool, tc.group, tc.service, isErr, text, tc.want)
 		}
 	}
+	// The environment a call places a resource in is named like any other, with
+	// nothing of the code path that looked it up (w34-routine/587).
+	for tool, args := range map[string]map[string]any{
+		"move_env_group":   {"id": group.ID},
+		"create_env_group": {"name": "placed"},
+		"create_key_value": {"name": "placed", "plan": "free"},
+	} {
+		args["environmentId"] = ids.New(ids.Environment)
+		if isErr, text := callResult(t, cs, tool, args); !isErr || text != "NOT_FOUND: environment not found" {
+			t.Errorf("%s into an absent environment = error=%t %q", tool, isErr, text)
+		}
+	}
 	for tool, want := range map[string]string{
 		"get_env_group_var": "NOT_FOUND: env var not found", "delete_env_group_var": "NOT_FOUND: env var not found",
 		"get_env_group_secret_file": "NOT_FOUND: secret file not found", "delete_env_group_secret_file": "NOT_FOUND: secret file not found",

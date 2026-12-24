@@ -18,7 +18,6 @@ package core
 
 import (
 	"context"
-	"fmt"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -159,11 +158,7 @@ func ResolveEnvironmentMembership(ctx context.Context, resolver EnvironmentResol
 	if resolver == nil || workspaceID == "" {
 		return EnvironmentAssignment{}, ErrWorkspacesUnavailable
 	}
-	assignment, err := resolver.ResolveForCreate(ctx, environmentID, workspaceID)
-	if err != nil {
-		return EnvironmentAssignment{}, fmt.Errorf("resolving environment: %w", err)
-	}
-	return assignment, nil
+	return resolver.ResolveForCreate(ctx, environmentID, workspaceID)
 }
 
 // ApplyGrouping stamps (or clears) the project/environment labels on a

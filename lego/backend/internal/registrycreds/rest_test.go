@@ -409,7 +409,7 @@ func TestRESTAcceptsRendersRegistryEnum(t *testing.T) {
 		}
 	}
 	for body, field := range map[string]string{
-		`{"name":"x","username":"u","authToken":"t"}`:                                        "registry or host, username, and secret are required",
+		`{"name":"x","username":"u","authToken":"t"}`:                                        "registry or host, username, and authToken are required",
 		`{"name":"x","registry":"GITHUB","host":"docker.io","username":"u","authToken":"t"}`: "does not match host",
 		`{"name":"x","registry":"QUAY","username":"u","authToken":"t"}`:                      "registry must be one of",
 	} {

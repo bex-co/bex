@@ -41,8 +41,9 @@ import (
 // checks the advertised schema first and answers `validating "arguments": …`,
 // so a tool that shares Render's name would refuse a missing, mistyped or
 // off-enum argument in words no agent written against Render expects (w5/208).
-// renderArgumentRefusal turns that refusal back into Render's sentence; a
-// refusal it has no sentence for keeps the SDK's text, value redacted.
+// renderArgumentRefusal turns that refusal back into Render's sentence, and
+// bexArgumentRefusal words the ones about what only bex takes; any other keeps
+// the SDK's text, value redacted.
 
 // renderMCPPin is the embedded upstream pin, parsed once: it says which tools
 // share Render's name and how upstream's handler reads each argument.
@@ -454,23 +455,32 @@ func renderAcceptsType(value json.RawMessage, want string) bool {
 }
 
 // bexArgumentRefusal is what a bex-only tool answers for an argument its input
-// schema does not declare or a value outside an enum (w34-routine/561): the
+// schema does not declare or a value outside an enum (w34-routine/561), and a
+// tool that shares Render's name for the same fault in an argument bex added
+// to it (list_logs' textMode, create_web_service's type; w34-routine/587): the
 // names or values the refused part of the schema takes, in the words Render's
 // approve_blueprint uses for a nested field. They are public in tools/list;
 // the name or value the caller sent may be a secret and is never repeated
-// (redactArgumentValue). False for any other refusal, a tool that shares
-// Render's name, or a schema that cannot be read.
+// (redactArgumentValue). False for any other refusal, an argument Render's
+// tool takes too, or a schema that cannot be read.
 func bexArgumentRefusal(ctx context.Context, registry *mcpToolRegistry, call *mcp.CallToolRequest, sdkText string) (string, bool) {
 	m := sdkDeclaredRefusal.FindStringSubmatch(sdkText)
 	if m == nil {
 		return "", false
 	}
+	path := ""
+	if nested := sdkNestedPath.FindAllStringSubmatch(m[1], -1); len(nested) > 0 {
+		path = nested[len(nested)-1][1]
+	}
 	pin, err := renderMCPPin()
 	if err != nil {
 		return "", false
 	}
-	if _, shared := pin.Tool(call.Params.Name); shared {
-		return "", false
+	if up, shared := pin.Tool(call.Params.Name); shared {
+		arg, _, _ := strings.Cut(strings.TrimPrefix(path, "/properties/"), "/")
+		if _, renders := up.ArgTypes[arg]; renders || arg == "" {
+			return "", false
+		}
 	}
 	info, ok := registry.lookup(ctx, call)
 	if !ok {
@@ -479,10 +489,6 @@ func bexArgumentRefusal(ctx context.Context, registry *mcpToolRegistry, call *mc
 	var root jsonschema.Schema
 	if raw, err := json.Marshal(listedInputSchema(info.tool)); err != nil || json.Unmarshal(raw, &root) != nil {
 		return "", false
-	}
-	path := ""
-	if nested := sdkNestedPath.FindAllStringSubmatch(m[1], -1); len(nested) > 0 {
-		path = nested[len(nested)-1][1]
 	}
 	schema, field := schemaAt(&root, path)
 	switch {

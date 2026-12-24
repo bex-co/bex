@@ -41,6 +41,39 @@ func echoesMarker(s string) bool {
 	return strings.Contains(strings.ToLower(s), strings.ToLower(noEchoMarker))
 }
 
+// A refused secret is named authToken, the argument it is sent as on REST,
+// GraphQL and MCP (w34-routine/587).
+func TestSecretRefusalsNameAuthToken(t *testing.T) {
+	s, _, _ := newTestService()
+	ctx := context.Background()
+	created, err := s.Create(ctx, CreateRequest{Registry: "GITHUB", Username: "u", Secret: "t"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	empty, long := "", strings.Repeat("s", maxCredentialSecretBytes+1)
+	create := func(secret string) error {
+		_, err := s.Create(ctx, CreateRequest{Registry: "DOCKER", Username: "u", Secret: secret})
+		return err
+	}
+	update := func(secret string) error {
+		_, err := s.Update(ctx, created.ID, UpdateRequest{Secret: &secret})
+		return err
+	}
+	for name, tc := range map[string]struct {
+		err  error
+		want string
+	}{
+		"create without one":       {create(empty), "bad request: registry or host, username, and authToken are required"},
+		"create with a long one":   {create(long), "bad request: authToken must be at most 65536 bytes"},
+		"update to an empty one":   {update(empty), "bad request: authToken cannot be set to empty"},
+		"update to too long a one": {update(long), "bad request: authToken must be at most 65536 bytes"},
+	} {
+		if tc.err == nil || tc.err.Error() != tc.want {
+			t.Errorf("%s = %v, want %q", name, tc.err, tc.want)
+		}
+	}
+}
+
 // A registry or host refusal names the field and what it accepts, never the
 // value the caller sent, on the verb, REST, GraphQL and MCP (w34-routine/430).
 func TestRegistryAndHostRefusalsNeverEchoTheValue(t *testing.T) {

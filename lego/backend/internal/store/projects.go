@@ -171,7 +171,7 @@ func checkAllServicesMatched(before []servicePlacement, serviceIDs []string, ten
 	}
 	for i, sid := range serviceIDs {
 		if !matched[sid] {
-			return core.WorkspaceMemberForbidden(i, tenantID)
+			return &core.WorkspaceMemberError{List: "serviceIds", Index: i, ID: sid, WorkspaceID: tenantID}
 		}
 	}
 	return nil

@@ -20,7 +20,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -552,8 +551,10 @@ func TestChangeResourcesCrossKindPreflightPreventsTransientMutationsAndEvents(t 
 	if !errors.Is(err, core.ErrForbidden) {
 		t.Fatalf("mixed-kind ChangeResources = %v, want ErrForbidden", err)
 	}
-	if strings.Contains(err.Error(), unknownDB) {
-		t.Fatalf("error echoed untrusted id %q: %v", unknownDB, err)
+	// Named by its place in the one list the call sent, not among the
+	// databases (w34-routine/587).
+	if want := `forbidden: resourceIds[1] does not belong to workspace "tea-a"`; err.Error() != want {
+		t.Fatalf("mixed-kind ChangeResources = %q, want %q", err, want)
 	}
 	if got, _ := svc.Get(ctxAs("user-a"), e.ID); len(got.ServiceIDs) != 0 {
 		t.Fatalf("staging services = %v, want empty", got.ServiceIDs)

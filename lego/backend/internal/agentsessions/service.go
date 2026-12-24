@@ -1243,14 +1243,28 @@ func (s *Service) Capabilities(ctx context.Context, ownerID string) (Capabilitie
 	return caps, nil
 }
 
-// validPhases is the closed phase vocabulary a list filter may name.
-// validPRStates are the list's prState filter values (Devin's pr_state).
-var validPRStates = map[string]bool{store.PRStateOpen: true, store.PRStateMerged: true, store.PRStateClosed: true}
+// filterPhases, filterStates and filterPRStates (Devin's pr_state) are the
+// values the list's filters take, as a refusal lists them. The state filter
+// also takes StateNeedsInput, which is reserved and matches no session, so no
+// surface offers it.
+var (
+	filterPhases = []string{
+		PhaseCreating, PhaseRunning, PhaseResuming, PhaseRedispatching,
+		PhaseCompleted, PhaseFailed, PhaseCanceling, PhaseCanceled,
+	}
+	filterStates   = []string{StateWorking, StateSucceeded, StateFailed, StateCanceled}
+	filterPRStates = []string{store.PRStateOpen, store.PRStateMerged, store.PRStateClosed}
+)
 
-var validPhases = map[string]bool{
-	PhaseCreating: true, PhaseRunning: true, PhaseResuming: true,
-	PhaseRedispatching: true, PhaseCompleted: true, PhaseFailed: true,
-	PhaseCanceling: true, PhaseCanceled: true,
+// refuseFilter refuses entry index of a filter outside its values, under the
+// name the call sent it as: GraphQL and MCP take a list (`phases[0] must be
+// one of …`), REST a repeatable query parameter (`phase must be one of …`).
+func (req *ListRequest) refuseFilter(list, param string, index int, values []string) error {
+	name, params := fmt.Sprintf("%s[%d]", list, index), map[string]any{"field": list, "index": index}
+	if req.QueryParams {
+		name, params = param, map[string]any{"field": param}
+	}
+	return core.NewBadRequestError("AGENT_SESSION_FILTER_INVALID", name+" must be one of "+strings.Join(values, "|"), params)
 }
 
 // normalizeLimit applies the shared page-bound policy of the ADR065 reads:
@@ -1312,20 +1326,18 @@ func (req *ListRequest) storeQuery() (store.AgentSessionListQuery, error) {
 		return store.AgentSessionListQuery{}, core.NewBadRequestError("AGENT_SESSION_FILTER_INVALID",
 			"archived must be one of false|true|all", map[string]any{"field": "archived"})
 	}
-	for _, phase := range req.Phases {
-		if !validPhases[phase] {
-			return store.AgentSessionListQuery{}, core.NewBadRequestError("AGENT_SESSION_FILTER_INVALID",
-				"unknown phase filter", map[string]any{"field": "phase"})
+	for i, phase := range req.Phases {
+		if !slices.Contains(filterPhases, phase) {
+			return store.AgentSessionListQuery{}, req.refuseFilter("phases", "phase", i, filterPhases)
 		}
 	}
 	q.Phases = req.Phases
 	if len(req.States) > 0 {
 		fromStates := []string{}
-		for _, state := range req.States {
+		for i, state := range req.States {
 			phases, ok := phasesOfState(state)
 			if !ok {
-				return store.AgentSessionListQuery{}, core.NewBadRequestError("AGENT_SESSION_FILTER_INVALID",
-					"unknown state filter", map[string]any{"field": "state"})
+				return store.AgentSessionListQuery{}, req.refuseFilter("states", "state", i, filterStates)
 			}
 			fromStates = append(fromStates, phases...)
 		}
@@ -1338,10 +1350,9 @@ func (req *ListRequest) storeQuery() (store.AgentSessionListQuery, error) {
 		q.Phases = fromStates
 	}
 	q.Tag = strings.TrimSpace(req.Tag)
-	for _, state := range req.PRStates {
-		if state = strings.TrimSpace(state); !validPRStates[state] {
-			return store.AgentSessionListQuery{}, core.NewBadRequestError("AGENT_SESSION_FILTER_INVALID",
-				"prState must be open, merged or closed", map[string]any{"field": "prState"})
+	for i, state := range req.PRStates {
+		if state = strings.TrimSpace(state); !slices.Contains(filterPRStates, state) {
+			return store.AgentSessionListQuery{}, req.refuseFilter("prStates", "prState", i, filterPRStates)
 		}
 		q.PRStates = core.AppendListValue(q.PRStates, state)
 	}

@@ -3030,8 +3030,9 @@ func mcpNormalizeRenderArguments(next mcp.MethodHandler) mcp.MethodHandler {
 // \"arguments\": …") and post-schema JSON unmarshal errors ("json: …"). A tool
 // that shares Render's name answers Render's own sentence where Render has one
 // (renderArgumentRefusal, w5/208). A bex-only tool names what its schema takes
-// for an undeclared argument or an off-enum value (bexArgumentRefusal,
-// w34-routine/561). Any other refusal drops the argument value, adjacent
+// for an undeclared argument or an off-enum value, as a shared tool does for an
+// argument only bex takes (bexArgumentRefusal, w34-routine/561,
+// w34-routine/587). Any other refusal drops the argument value, adjacent
 // payload bytes, unknown property names, and Go struct/type names the SDK
 // echoes, the MCP side of redactInvalidValue: the value may be a write-only
 // secret (an agent environment's modelApiKey) put in the wrong field.

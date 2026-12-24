@@ -182,6 +182,19 @@ func TestMCP_RegistryCredentialsCRUDNeverLeaksSecret(t *testing.T) {
 	}
 	assertNoSecretLeak(t, cs, "update response", "hunter3")
 
+	// A refused secret is named as the argument it is sent as (w34-routine/587).
+	for tool, tc := range map[string]struct {
+		args map[string]any
+		want string
+	}{
+		"create_registry_credential": {map[string]any{"registry": "DOCKER", "username": "qa", "authToken": ""}, "registry or host, username, and authToken are required"},
+		"update_registry_credential": {map[string]any{"id": created.ID, "authToken": ""}, "authToken cannot be set to empty"},
+	} {
+		if isErr, text := callResult(t, cs, tool, tc.args); !isErr || !strings.HasSuffix(text, tc.want) {
+			t.Errorf("%s with an empty authToken = error=%t %q, want %q", tool, isErr, text, tc.want)
+		}
+	}
+
 	deleted := callTool[struct{ Deleted bool }](t, cs, "delete_registry_credential", map[string]any{"id": created.ID})
 	if !deleted.Deleted {
 		t.Fatalf("delete_registry_credential = %+v", deleted)

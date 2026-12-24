@@ -571,7 +571,11 @@ type ListRequest struct {
 	CreatedBy []string
 	// PRStates keeps the sessions whose pull request is open, merged or
 	// closed (Devin's pr_state).
-	PRStates      []string
+	PRStates []string
+	// QueryParams is set by REST, whose phase, state and prState are
+	// repeatable query parameters where GraphQL and MCP take the lists phases,
+	// states and prStates: a refusal names the one the call sent.
+	QueryParams   bool
 	CreatedBefore time.Time
 	CreatedAfter  time.Time
 	Cursor        string
