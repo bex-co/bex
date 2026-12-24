@@ -65,7 +65,7 @@ func TestTextUnionPagesAcrossResourcesWithoutLosingBoundarySiblings(t *testing.T
 func TestTextUnionSurvivesPartialHistoryContinuation(t *testing.T) {
 	edge := scanEnd.Add(-time.Hour)
 	svc := newService(nil, sampleApp("web"))
-	svc.History = func(_ context.Context, _ string, q LogQuery) ([]LogEntry, error) {
+	svc.History = buildless(func(_ context.Context, _ string, q LogQuery) ([]LogEntry, error) {
 		if !slices.Equal(q.Search, []string{"a", "b"}) {
 			t.Fatalf("history terms = %q; continuation must retain the complete normalized set", q.Search)
 		}
@@ -73,7 +73,7 @@ func TestTextUnionSurvivesPartialHistoryContinuation(t *testing.T) {
 			return nil, &ScanIncompleteError{Entries: []LogEntry{lineAt(scanEnd.Add(-time.Minute), "A newest")}, ScannedTo: edge}
 		}
 		return []LogEntry{lineAt(edge.Add(-time.Minute), "B older")}, nil
-	}
+	})
 	params := url.Values{"resource": {"web"}, "text": {"B", "", "A", "b"}, "startTime": {scanStart.Format(time.RFC3339Nano)}, "endTime": {scanEnd.Format(time.RFC3339Nano)}}
 	var messages []string
 	for i := 0; i < 2; i++ {

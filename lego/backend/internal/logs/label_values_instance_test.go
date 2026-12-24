@@ -124,7 +124,6 @@ func TestLogLabelValuesTranslatesPublicInstanceFilterAcrossSurfaces(t *testing.T
 	pubHist := ids.ServiceInstanceID(svcRes, histPodName)
 	pubBuildPod := ids.ServiceInstanceID(svcRes, buildPodName)
 	pubDep1 := ids.ServiceInstanceID(svcRes, dep1)
-	pubDep2 := ids.ServiceInstanceID(svcRes, dep2)
 	pubPG2 := ids.ServiceInstanceID(pgRes, pgPod2.Name)
 	pubKV1 := ids.ServiceInstanceID(kvRes, kvPod1.Name)
 	pubKV2 := ids.ServiceInstanceID(kvRes, kvPod2.Name)
@@ -234,9 +233,11 @@ func TestLogLabelValuesTranslatesPublicInstanceFilterAcrossSurfaces(t *testing.T
 		want     []string
 	}{
 		{
+			// A read naming no type reads build lines too, as Render's does
+			// (w6/m1163).
 			name:     "service unfiltered type control",
 			resource: svcRes, label: LabelType,
-			want: []string{LogTypeApp, LogTypeRequest},
+			want: []string{LogTypeApp, LogTypeBuild, LogTypeRequest},
 		},
 		{
 			name:     "service unfiltered instance control",
@@ -298,25 +299,28 @@ func TestLogLabelValuesTranslatesPublicInstanceFilterAcrossSurfaces(t *testing.T
 			resource: svcRes, label: LabelInstance, inst: []string{svcRes + "-nonexistent"},
 			want: []string{},
 		},
+		// A build line names no instance (w6/m1163): an instance filter on a
+		// build read selects none, whichever id or pattern it names, as
+		// Render's `label=instance&type=build` answers [].
 		{
-			name:     "service build exact deploy progress instance filters instance",
+			name:     "service build deploy instance lists no instance",
 			resource: svcRes, label: LabelInstance, logType: LogTypeBuild, inst: []string{pubDep1},
-			want: []string{pubDep1},
+			want: []string{},
 		},
 		{
-			name:     "service build exact deploy progress instance filters type",
+			name:     "service build deploy instance lists no type",
 			resource: svcRes, label: LabelType, logType: LogTypeBuild, inst: []string{pubDep1},
-			want: []string{LogTypeBuild},
+			want: []string{},
 		},
 		{
-			name:     "service build exact buildkit pod filters instance",
+			name:     "service build buildkit pod instance lists no instance",
 			resource: svcRes, label: LabelInstance, logType: LogTypeBuild, inst: []string{pubBuildPod},
-			want: []string{pubBuildPod},
+			want: []string{},
 		},
 		{
-			name:     "service build star wildcard returns buildkit pod and deploys",
+			name:     "service build star wildcard lists no instance",
 			resource: svcRes, label: LabelInstance, logType: LogTypeBuild, inst: []string{"*"},
-			want: sorted(pubBuildPod, pubDep1, pubDep2),
+			want: []string{},
 		},
 		{
 			name:     "service build unknown instance returns empty instance and does not leak deploys",

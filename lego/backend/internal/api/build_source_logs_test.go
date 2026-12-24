@@ -180,8 +180,9 @@ func TestBuildSourceLogsEndToEndThroughComposedServer(t *testing.T) {
 				gotType = lb.Value
 			}
 		}
-		if gotRes != bdsID || gotBuild != bld2 || gotType != logs.LogTypeBuild {
-			t.Errorf("REST line %q labels = %+v, want resource=%s build=%s type=build", l.Message, l.Labels, bdsID, bld2)
+		// Render's build line reads type app (w6/m1163).
+		if gotRes != bdsID || gotBuild != bld2 || gotType != logs.LogTypeApp {
+			t.Errorf("REST line %q labels = %+v, want resource=%s build=%s type=app", l.Message, l.Labels, bdsID, bld2)
 		}
 		if strings.Contains(l.Message, "Your service is live") || strings.Contains(l.Message, "Detected service") || strings.Contains(l.Message, "must-not-appear") {
 			t.Errorf("Build Source narration leaked runtime line: %q", l.Message)

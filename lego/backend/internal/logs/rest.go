@@ -1113,7 +1113,7 @@ func (s *Service) subscribeStream(w http.ResponseWriter, r *http.Request, follow
 	defer cancel()
 	s.endOnGoingAway(ctx, cancel)
 	err := follow(ctx, func(e LogEntry) error {
-		payload, mErr := json.Marshal(toRenderLog(e))
+		payload, mErr := json.Marshal(toStreamLog(e))
 		if mErr != nil {
 			return mErr
 		}

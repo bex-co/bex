@@ -423,10 +423,11 @@ func TestMixedResourceLabelValuesRESTAndMCP(t *testing.T) {
 				want:    instancesOf("web", "web-1"),
 			},
 			{
-				name:    "label=instance&type=build skips datastore",
+				// A build line names no instance (w6/m1163).
+				name:    "label=instance&type=build skips datastore and lists no build line",
 				query:   "label=instance&type=build",
 				mcpArgs: map[string]any{"label": "instance", "type": []string{"build"}},
-				want:    instancesOf("web", "web-1"),
+				want:    []string{},
 			},
 		}
 		for _, tc := range cases {

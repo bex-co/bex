@@ -565,16 +565,16 @@ func digitsOnly(s string) bool {
 }
 
 // progressEntry is one platform line of the deploy deployID, stamped at t. The
-// deploy is also its build (LabelBuild).
+// deploy is also its build (LabelBuild), and it names no instance, as a
+// build line names none (w6/m1163).
 func progressEntry(deployID string, t time.Time, msg string) LogEntry {
 	return LogEntry{
 		Timestamp: t.UTC().Format(time.RFC3339Nano),
 		Message:   msg,
 		Labels: map[string]string{
-			LabelType:     LogTypeBuild,
-			LabelInstance: deployID,
-			LabelBuild:    deployID,
-			"container":   progressContainer,
+			LabelType:   LogTypeBuild,
+			LabelBuild:  deployID,
+			"container": progressContainer,
 		},
 	}
 }
@@ -587,13 +587,13 @@ type lineWriter func(deployID string, t time.Time, msg string) LogEntry
 // the deploy log narrates from the row: the clone lines and lost-access notice,
 // the empty build command line, the publish step's output and `==> Running
 // '<command>'`. bex's build pod and native-init write the same lines where
-// their output reaches the log. Render's log API gives each buildLineLevel,
-// where the platform's own lines carry no level (ivanseibel/tretta's
-// 04b-render-logs.json, w4/837), so a level read judges each narrated line as
-// it judges the written one.
+// their output reaches the log. Render's log API gives each the level its
+// words name (buildLevel), where the platform's own lines carry no level
+// (ivanseibel/tretta's 04b-render-logs.json, w4/837), so a level read judges
+// each narrated line as it judges the written one.
 func buildWrittenEntry(deployID string, t time.Time, msg string) LogEntry {
 	e := progressEntry(deployID, t, msg)
-	e.Labels[LabelLevel] = buildLineLevel
+	e.Labels[LabelLevel] = buildLevel(msg)
 	return e
 }
 
@@ -1810,7 +1810,7 @@ func terminalLine(status, serviceType string) string {
 // (`statusCode`, `method`, `host`, `path`). Negated filters keep unlabeled
 // build lines, matching Loki's `!=`/`!~` semantics. A `level` filter is
 // judged line by line (narrating): a line Render's build or instance writes
-// carries buildLineLevel, the platform's none (w4/837).
+// carries its buildLevel, the platform's none (w4/837).
 func (q LogQuery) excludesProgressLines() bool {
 	for _, f := range []struct {
 		label  string
@@ -1998,7 +1998,7 @@ func matchesDeployFilter(q LogQuery, deployID, buildID string) bool {
 // masquerade as a successful empty build history.
 func (s *Service) synthesizeProgress(ctx context.Context, q LogQuery, resource string, pc progressContext, entries []LogEntry) []LogEntry {
 	q, narrates := q.narrating()
-	if s.DeployProgress == nil || !slices.Contains(q.Types, LogTypeBuild) || !narrates {
+	if s.DeployProgress == nil || !q.includesBuild() || !narrates {
 		return entries
 	}
 	rows, err := s.DeployProgress(ctx, resource, q.End)
@@ -2045,7 +2045,7 @@ func (s *Service) synthesizeProgress(ctx context.Context, q LogQuery, resource s
 // discovery still works.
 func (s *Service) progressLabelValues(ctx context.Context, q LogQuery, resource string, pc progressContext, label string) []labelValue {
 	q, narrates := q.narrating()
-	if s.DeployProgress == nil || !slices.Contains(q.Types, LogTypeBuild) || !narrates {
+	if s.DeployProgress == nil || !q.includesBuild() || !narrates {
 		return nil
 	}
 	start, end := lokiRange(q, time.Now())

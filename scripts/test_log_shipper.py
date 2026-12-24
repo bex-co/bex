@@ -185,6 +185,7 @@ loki.echo "test" {}
 # drift. An entry with a message is kept with it (and its level); one without
 # is dropped.
 TENANT_LOG_LINES = json.loads((ROOT / "lego/backend/internal/logs/testdata/tenant-log-lines.json").read_text())
+BUILD_LINE_LEVELS = json.loads((ROOT / "lego/backend/internal/logs/testdata/build-line-levels.json").read_text())
 
 # w4/m174: one fast cron run's CRI file, replayed from kind (2026-10-06 UTC). The
 # stderr line was written LAST but stamped before the two stdout lines ahead of
@@ -406,21 +407,19 @@ class AppLogLevelsTest(unittest.TestCase):
                        and re.search(r'"level":"(error|warn)"', line)]
         self.assertEqual(diagnostics, [], "app_logs emitted parse diagnostics")
 
-    def test_every_build_line_ships_level_info(self):
-        # w4/833: Render gives every line its build writes `level: info`, its
-        # `==>` lines and a structured line's own severity alike (ADR018 logs,
-        # Build logs), so the shipper never parses a build line's words.
-        lines = [
-            "\x1b[34m\x1b[1m==>\x1b(B\x1b[m \x1b[1mRunning build command 'npm ci'...\x1b(B\x1b[m",
-            "npm warn deprecated inflight@1.0.6",
-            '{"level":"error","msg":"a JSON build line"}',
-            "level=error msg=logfmt-build-line",
-        ]
+    def test_a_build_line_ships_the_level_its_word_names(self):
+        # w6/m1163: Render reads a build line's level from the first of its
+        # level words that stands alone in it, else info (ADR018 logs, Build
+        # logs). The table is the one bex-api's buildLevel is tested against,
+        # so the tail and history agree.
+        want = {case["line"]: case["level"] for case in BUILD_LINE_LEVELS}
+        want["\x1b[34m\x1b[1m==>\x1b(B\x1b[m \x1b[1mRunning build command 'npm ci'...\x1b(B\x1b[m"] = "info"
+        lines = list(want)
         actual, output = run_pipeline(self, "build_logs", lines, "build", BUILD_TARGET, cri=True)
         self.assertEqual(set(actual), set(lines), f"missing or changed build lines:\n{output}")
-        for line in lines:
+        for line, level in want.items():
             with self.subTest(line=line):
-                self.assertEqual(actual[line].get("level"), "info")
+                self.assertEqual(actual[line].get("level"), level)
 
 
 class TenantDatastoreLogsTest(unittest.TestCase):

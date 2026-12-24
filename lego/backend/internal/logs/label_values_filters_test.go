@@ -32,7 +32,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
-	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/rendertest"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -439,18 +438,18 @@ func TestLabelValuesOfferExactlyWhatLogsReturns(t *testing.T) {
 }
 
 // A build read's platform lines are matched by the text as /logs matches
-// them: a deploy is offered as an instance only when one of its own lines
+// them: a deploy is offered as a build only when one of its own lines
 // carries the term.
-func TestBuildProgressInstancesNarrowByText(t *testing.T) {
+func TestBuildProgressBuildsNarrowByText(t *testing.T) {
 	fx := newProgressInstanceFixture(t)
-	dep1, dep2 := ids.ServiceInstanceID(progressRes, fx.dep1), ids.ServiceInstanceID(progressRes, fx.dep2)
+	dep1, dep2 := fx.dep1, fx.dep2
 	for text, want := range map[string][]string{
 		"abc1234":                    {dep1},
 		"NGINX:1.27":                 {dep2},
 		"your service is live":       {dep1, dep2},
 		"no platform line says this": {},
 	} {
-		got, err := fx.svc.LogLabelValues(context.Background(), LabelInstance, LogQuery{
+		got, err := fx.svc.LogLabelValues(context.Background(), LabelBuild, LogQuery{
 			App: progressRes, Types: []string{LogTypeBuild}, Search: []string{text}, Since: fx.start, End: fx.end,
 		})
 		if err != nil {

@@ -78,7 +78,7 @@ func pageMessages(pages []renderLogList) [][]string {
 // storeHistory serves entries as the durable store does: the query's lines,
 // oldest-first, capped from the requested end.
 func storeHistory(entries []LogEntry) func(context.Context, string, LogQuery) ([]LogEntry, error) {
-	return func(_ context.Context, _ string, q LogQuery) ([]LogEntry, error) {
+	return buildless(func(_ context.Context, _ string, q LogQuery) ([]LogEntry, error) {
 		var in []LogEntry
 		for _, e := range entries {
 			if q.keep(e) {
@@ -86,7 +86,7 @@ func storeHistory(entries []LogEntry) func(context.Context, string, LogQuery) ([
 			}
 		}
 		return q.capToLimit(in), nil
-	}
+	})
 }
 
 // storedService serves entries from storeHistory for the App "web".
@@ -244,12 +244,12 @@ func TestRESTServesRendersThousandLinePage(t *testing.T) {
 	var mu sync.Mutex
 	var largest int64
 	stored := svc.History
-	svc.History = func(ctx context.Context, namespace string, q LogQuery) ([]LogEntry, error) {
+	svc.History = buildless(func(ctx context.Context, namespace string, q LogQuery) ([]LogEntry, error) {
 		mu.Lock()
 		largest = max(largest, q.Limit)
 		mu.Unlock()
 		return stored(ctx, namespace, q)
-	}
+	})
 
 	for direction, ends := range map[string][2]string{
 		DirectionBackward: {"l1049", "l0000"},
@@ -328,9 +328,9 @@ func TestRESTThousandLinePageSpansResources(t *testing.T) {
 		byApp[app] = append(byApp[app], lineAt(base.Add(time.Duration(i+1)*time.Second), fmt.Sprintf("%s-%04d", app, i)))
 	}
 	svc := newService(nil, sampleApp("web"), sampleApp("api"), sampleApp("worker"))
-	svc.History = func(ctx context.Context, namespace string, q LogQuery) ([]LogEntry, error) {
+	svc.History = buildless(func(ctx context.Context, namespace string, q LogQuery) ([]LogEntry, error) {
 		return storeHistory(byApp[q.App])(ctx, namespace, q)
-	}
+	})
 	svc.Projects = &fakeProject{workspace: "tea-home", resources: []savedsearch.Resource{
 		{ID: "web", Name: "storefront", Type: appv1alpha1.TypeWebService},
 		{ID: "api", Name: "api", Type: appv1alpha1.TypeWebService},
@@ -410,12 +410,12 @@ func TestGraphQLServesOneResourceRendersDashboardPage(t *testing.T) {
 func TestLogPageEmptiedByTheScanEdgeResumesAtTheEdge(t *testing.T) {
 	edge := scanEnd.Add(-time.Hour)
 	svc := newService(nil, sampleApp("web"), sampleApp("api"))
-	svc.History = func(_ context.Context, _ string, q LogQuery) ([]LogEntry, error) {
+	svc.History = buildless(func(_ context.Context, _ string, q LogQuery) ([]LogEntry, error) {
 		if q.App == "web" {
 			return nil, &ScanIncompleteError{ScannedTo: edge}
 		}
 		return []LogEntry{lineAt(edge.Add(-2*time.Hour), "older"), lineAt(edge.Add(-90*time.Minute), "old")}, nil
-	}
+	})
 	page, err := svc.queryLogPage(context.Background(), []string{"web", "api"},
 		LogQuery{Search: []string{"x"}, Since: scanStart, End: scanEnd, Limit: 1})
 	if err != nil {

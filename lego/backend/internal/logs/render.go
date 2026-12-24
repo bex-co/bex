@@ -39,7 +39,8 @@ import (
 // renderLabels is the order labels appear on a REST log line (Render's `name`) and
 // the LogEntry key each reads from — they differ only for `resource`, which Core
 // carries as `service`. A line carries only the labels its stream actually had: an
-// app line has no method/statusCode, a request line no instance. Core's
+// app line has no method/statusCode, a request line no instance, a build line
+// no instance either (tagLogEntry). Core's
 // `container` label stays off the REST line: Render's label-name enum is closed
 // and has no container (w3/m272), so GraphQL and MCP list_logs leave it off too.
 // requestID stays off for the same reason: a request line carries it in its
@@ -47,9 +48,10 @@ import (
 // (resource, instance, level, type) and a request line (resource, method,
 // statusCode, host, path, level, type) (w4/m325,
 // docs/render-artifacts/request-logs.md). A build line's build (w8/m442) goes
-// before its type, where Render's label enum puts it; Render's order on a
-// live build line is not captured yet. A sandbox line's sandbox (w1/m757)
-// goes between its level and its type, also where the enum puts it.
+// before its level, as on Render's build line (resource, build, level, type;
+// read live 2026-12-24, w6/m1163), and no line carries a build beside an
+// instance, a request label or a sandbox. A sandbox line's sandbox (w1/m757)
+// goes between its level and its type, where Render's label enum puts it.
 var renderLabels = []struct{ name, key string }{
 	{"resource", "service"},
 	{LabelInstance, LabelInstance},
@@ -57,9 +59,9 @@ var renderLabels = []struct{ name, key string }{
 	{LabelStatusCode, LabelStatusCode},
 	{LabelHost, LabelHost},
 	{LabelPath, LabelPath},
+	{LabelBuild, LabelBuild},
 	{LabelLevel, LabelLevel},
 	{LabelSandbox, LabelSandbox},
-	{LabelBuild, LabelBuild},
 	{LabelType, LabelType},
 }
 
@@ -97,14 +99,15 @@ type renderLogList struct {
 // logID synthesizes a stable, unique id (Render ids are opaque; bex derives one
 // from instance + timestamp + a message hash so the same line is always the same
 // id). Request logs carry no instance label (they come from the edge, not a
-// replica), and a sandbox line names its sandbox instead, so fall back to the
-// sandbox, then the service name, to avoid a leading "-". A line
-// whose moment was moved after it was made keeps the id it was made with
-// (LogEntry.idStamp).
+// replica), a sandbox line names its sandbox instead and a build line its
+// build, so fall back to the sandbox, then the build, then the service name,
+// to avoid a leading "-": two builds' identical lines at one instant stay
+// apart. A line whose moment was moved after it was made keeps the id it was
+// made with (LogEntry.idStamp).
 func logID(e LogEntry) string {
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(e.Message))
-	instance := cmp.Or(e.Labels[LabelInstance], e.Labels[LabelSandbox], e.Labels["service"])
+	instance := cmp.Or(e.Labels[LabelInstance], e.Labels[LabelSandbox], e.Labels[LabelBuild], e.Labels["service"])
 	stamp := e.Timestamp
 	if e.idStamp != "" {
 		stamp = e.idStamp
@@ -112,10 +115,29 @@ func logID(e LogEntry) string {
 	return fmt.Sprintf("%s-%s-%08x", instance, stamp, h.Sum32())
 }
 
+// toRenderLog is e as Render's log object, on REST, MCP and the WebSocket
+// tail. A build line's type reads `app`, as Render's does, though
+// `type=build` selects it and `label=type` lists `build`, Render's stored
+// type (read live 2026-12-24, w6/m1163).
 func toRenderLog(e LogEntry) renderLog {
+	return renderLogOf(e, LogTypeApp)
+}
+
+// toStreamLog is e on the dashboard's SSE tail, which keeps a build line's
+// stored type, as GraphQL's row does: the deploy viewer buckets a line by it.
+func toStreamLog(e LogEntry) renderLog {
+	return renderLogOf(e, LogTypeBuild)
+}
+
+// renderLogOf is e as Render's log object with a build line typed buildType.
+func renderLogOf(e LogEntry, buildType string) renderLog {
 	labels := make([]renderLabel, 0, len(e.Labels))
 	for _, l := range renderLabels {
-		if v := e.Labels[l.key]; v != "" {
+		v := e.Labels[l.key]
+		if l.key == LabelType && v == LogTypeBuild {
+			v = buildType
+		}
+		if v != "" {
 			labels = append(labels, renderLabel{Name: l.name, Value: v})
 		}
 	}

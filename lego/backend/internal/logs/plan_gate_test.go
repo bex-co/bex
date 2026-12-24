@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -89,9 +90,16 @@ func TestHobbyAllTypesReadExcludesRequestStreams(t *testing.T) {
 		t.Run(plan, func(t *testing.T) {
 			svc := newService(nil, app, podFor("web", webInst))
 			svc.Plans = core.WorkspacePlanFunc(func(context.Context, string) (string, error) { return plan, nil })
+			// A read naming no type reads the build streams on their own
+			// (w6/m1163); selector is the read of the rest.
+			var mu sync.Mutex
 			var selector string
 			svc.History = func(_ context.Context, ns string, q LogQuery) ([]LogEntry, error) {
-				selector = lokiSelectorFor(ns, q)
+				mu.Lock()
+				defer mu.Unlock()
+				if !slices.Equal(q.Types, []string{LogTypeBuild}) {
+					selector = lokiSelectorFor(ns, q)
+				}
 				return nil, nil
 			}
 			svc.LabelValues = func(_ context.Context, _ string, label string, _ LogQuery) ([]string, error) {

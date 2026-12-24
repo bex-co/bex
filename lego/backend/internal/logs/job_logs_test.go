@@ -79,10 +79,10 @@ func jobLogsService(reads *[]LogQuery) *Service {
 		jobLogID:    {ID: jobLogID, ServiceName: jobLogSrvID, TenantID: "tea-home"},
 		jobLogOther: {ID: jobLogOther, ServiceName: "srv-d4b2c0j5lhkc73a1b2c1", TenantID: "tea-other"},
 	}
-	svc.History = func(_ context.Context, ns string, q LogQuery) ([]LogEntry, error) {
+	svc.History = buildless(func(_ context.Context, ns string, q LogQuery) ([]LogEntry, error) {
 		*reads = append(*reads, q)
 		return []LogEntry{{Timestamp: "2026-12-11T10:00:01Z", Message: "hi", Labels: map[string]string{"service": "web", "instance": "job-x-abcde"}}}, nil
-	}
+	})
 	return svc
 }
 

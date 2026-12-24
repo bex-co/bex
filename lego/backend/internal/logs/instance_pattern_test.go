@@ -429,14 +429,16 @@ func TestInstancePatternFiltersAcrossSurfaces(t *testing.T) {
 			wantZero: true,
 		},
 		{
-			name:     "service build star matches buildkit pod and both deploys",
+			// A build line names no instance (w6/m1163), so no pattern
+			// selects one.
+			name:     "service build star reads no line",
 			resource: svcRes, logType: LogTypeBuild, inst: []string{"*"},
-			wantAll: []string{"==> Build queued", "buildkit output", rendersLive},
+			wantZero: true,
 		},
 		{
-			name:     "service build regex matches both deploy progress instances",
+			name:     "service build regex reads no line",
 			resource: svcRes, logType: LogTypeBuild, inst: []string{"/(" + prefix(svcRes, pubDep1) + "|" + prefix(svcRes, pubDep2) + ")/"},
-			wantAll: []string{"==> Build queued", rendersLive},
+			wantZero: true,
 		},
 		{
 			name:     "predeploy star matches both pods",
@@ -671,7 +673,9 @@ func TestLiveTailInstancePatternsFollowNewPodsAndDeploys(t *testing.T) {
 		}
 	})
 
-	t.Run("typeless WebSocket tail with star follows newly created deploy after subscribe", func(t *testing.T) {
+	// A build line names no instance (w6/m1163): a star follows the App's
+	// pods, and a deploy created after subscribe narrates nothing onto it.
+	t.Run("typeless WebSocket tail with star follows the pods, not a newly created deploy", func(t *testing.T) {
 		app := sampleApp("web")
 		app.Spec.Repo = rolloutRepo
 		opened := time.Now().UTC().Truncate(time.Second)
@@ -719,11 +723,11 @@ func TestLiveTailInstancePatternsFollowNewPodsAndDeploys(t *testing.T) {
 		}()
 
 		var sawApp, sawLive bool
-		_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
-		for !(sawApp && sawLive) {
+		_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+		for {
 			_, payload, err := conn.ReadMessage()
 			if err != nil {
-				t.Fatalf("WS read (sawApp=%v sawLive=%v): %v", sawApp, sawLive, err)
+				break
 			}
 			var line renderLog
 			if err := json.Unmarshal(payload, &line); err != nil {
@@ -735,6 +739,9 @@ func TestLiveTailInstancePatternsFollowNewPodsAndDeploys(t *testing.T) {
 			if line.Message == rendersLive {
 				sawLive = true
 			}
+		}
+		if !sawApp || sawLive {
+			t.Errorf("instance=* tail read the app line %v and the deploy's live line %v, want only the app line", sawApp, sawLive)
 		}
 	})
 }

@@ -19,11 +19,9 @@ package logs
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"slices"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -37,11 +35,12 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// w32/105: synthetic deploy progress and initial-deploy-hook lines emit a
-// projected instance ID derived from the deploy ID (`dep-...`), so
-// translateInstanceFilter must include deploy IDs as reverse-lookup candidates
-// on build reads, LogLabelValues(instance) includes in-window deploy IDs on
-// build reads for consistency, and live tails honor them.
+// A build line names its build and no instance, as Render's does (read live
+// 2026-12-24, w6/m1163): a build pod's line, the deploy's narration and its
+// initial deploy hook's lines alike. So an instance filter selects none of
+// them, a negated one excludes none, and instance discovery lists none. Before
+// w6/m1163 they carried a projected instance (the build pod's, or the deploy
+// id's, w32/105), which no instance filter on Render can name.
 
 // progressRes is the service the fixtures read: its instance ids are
 // Render-shaped, as the reads take no other (w6/353).
@@ -159,7 +158,7 @@ func newProgressInstanceFixture(t *testing.T) progressInstanceFixture {
 	}
 }
 
-func TestTranslateInstanceFilterResolvesDeployProgressIDs(t *testing.T) {
+func TestABuildLineNamesNoInstance(t *testing.T) {
 	fx := newProgressInstanceFixture(t)
 	read := func(t *testing.T, q LogQuery) []LogEntry {
 		t.Helper()
@@ -177,225 +176,121 @@ func TestTranslateInstanceFilterResolvesDeployProgressIDs(t *testing.T) {
 		}
 		return out
 	}
+	appInst := projectLogInstance(progressRes, "web-1")
+	buildPodInst := projectLogInstance(progressRes, fx.buildPodName)
+	depInst := projectLogInstance(progressRes, fx.dep1)
 
-	// Step 1: read type=build and extract the emitted instance IDs for both
-	// deploys' synthetic progress lines (exact CLI round-trip repro).
-	allBuild := read(t, LogQuery{Types: []string{LogTypeBuild}})
-	var emittedDep1, emittedDep2 string
-	for _, e := range allBuild {
-		if e.Labels[LabelBuild] == fx.dep1 && e.Message == rendersLive {
-			emittedDep1 = e.Labels[LabelInstance]
-		}
-		if e.Labels[LabelBuild] == fx.dep2 && e.Message == rendersLive {
-			emittedDep2 = e.Labels[LabelInstance]
+	all := read(t, LogQuery{Types: []string{LogTypeBuild}})
+	gotMsgs := msgs(all)
+	for _, want := range []string{"==> Build queued", "real buildkit output", rendersLive, hookLineRunning, hookLineSucceeded} {
+		if !slices.Contains(gotMsgs, want) {
+			t.Errorf("type=build missing %q in %q", want, gotMsgs)
 		}
 	}
-	wantDep1 := projectLogInstance(progressRes, fx.dep1)
-	wantDep2 := projectLogInstance(progressRes, fx.dep2)
-	if emittedDep1 != wantDep1 || emittedDep2 != wantDep2 {
-		t.Fatalf("emitted deploy instances = (%q, %q), want (%q, %q)", emittedDep1, emittedDep2, wantDep1, wantDep2)
+	for _, e := range all {
+		if e.Labels[LabelInstance] != "" || e.Labels[LabelBuild] == "" {
+			t.Errorf("build line %q labels = %v, want a build and no instance", e.Message, e.Labels)
+		}
 	}
 
-	// Step 2: filtering type=build by dep1's emitted instance ID returns only
-	// dep1's progress and hook lines — excluding dep2 and the BuildKit pod.
-	t.Run("positive deploy instance filter", func(t *testing.T) {
-		got := read(t, LogQuery{Types: []string{LogTypeBuild}, Instance: []string{emittedDep1}})
-		if len(got) == 0 {
-			t.Fatalf("expected dep1 progress lines for instance=%q, got 0", emittedDep1)
+	// No instance selects a build line, whichever id it names; the read of
+	// build lines alone is an empty page.
+	for _, inst := range []string{buildPodInst, depInst, appInst, projectLogInstance(progressRes, "nonexistent")} {
+		if got := read(t, LogQuery{Types: []string{LogTypeBuild}, Instance: []string{inst}}); len(got) != 0 {
+			t.Errorf("type=build&instance=%s = %q, want none", inst, msgs(got))
 		}
-		for _, e := range got {
-			if e.Labels[LabelInstance] != emittedDep1 || e.Labels[LabelBuild] != fx.dep1 {
-				t.Errorf("unexpected entry %q labels=%v; want only dep1 (%s)", e.Message, e.Labels, emittedDep1)
-			}
+		if got := read(t, LogQuery{Build: []string{fx.dep1}, Instance: []string{inst}}); len(got) != 0 {
+			t.Errorf("build=dep1&instance=%s = %q, want none", inst, msgs(got))
 		}
-		gotMsgs := msgs(got)
-		for _, want := range []string{"==> Build queued", rendersLive, hookLineRunning, hookLineSucceeded} {
-			if !slices.Contains(gotMsgs, want) {
-				t.Errorf("missing %q in %q", want, gotMsgs)
-			}
-		}
-	})
+	}
+	// A negated one excludes none of them.
+	negated := read(t, LogQuery{Types: []string{LogTypeBuild}, Instance: []string{buildPodInst}, negated: []string{LabelInstance}})
+	if !slices.Equal(msgs(negated), gotMsgs) {
+		t.Errorf("type=build&instance!=%s = %q, want every build line %q", buildPodInst, msgs(negated), gotMsgs)
+	}
 
-	// Combined build + instance filters intersect accurately.
-	t.Run("build filter with deploy instance", func(t *testing.T) {
-		same := read(t, LogQuery{Build: []string{fx.dep1}, Instance: []string{emittedDep1}})
-		if len(same) == 0 || !slices.Contains(msgs(same), rendersLive) {
-			t.Fatalf("build=dep1 instance=dep1 = %q, want dep1 progress lines", msgs(same))
+	// Beside app lines, an instance filter reads the instance's app lines
+	// alone, with no type or with build named, and DeployProgress is not
+	// read for them.
+	before := fx.progressCalls.Load()
+	for _, types := range [][]string{nil, {LogTypeBuild, LogTypeApp}} {
+		got := read(t, LogQuery{Types: types, Instance: []string{appInst}})
+		if !slices.Equal(msgs(got), []string{"app listening on 10000"}) {
+			t.Errorf("type=%v&instance=%s = %q, want the app line alone", types, appInst, msgs(got))
 		}
-		mismatch := read(t, LogQuery{Build: []string{fx.dep2}, Instance: []string{emittedDep1}})
-		if len(mismatch) != 0 {
-			t.Fatalf("build=dep2 instance=dep1 = %q, want 0 lines", msgs(mismatch))
-		}
-	})
+	}
+	if after := fx.progressCalls.Load(); after != before {
+		t.Errorf("instance reads called DeployProgress %d times, want 0", after-before)
+	}
 
-	// Mixed types: build+app with deploy instance returns only dep1 progress
-	// lines; with App pod instance returns only App lines.
-	t.Run("mixed build and app types", func(t *testing.T) {
-		depOnly := read(t, LogQuery{Types: []string{LogTypeBuild, LogTypeApp}, Instance: []string{emittedDep1}})
-		if len(depOnly) == 0 || !slices.Contains(msgs(depOnly), rendersLive) {
-			t.Fatalf("mixed build+app instance=dep1 = %q, want dep1 progress lines", msgs(depOnly))
+	// With no type and no instance, the build lines read beside the app line.
+	typeless := msgs(read(t, LogQuery{}))
+	for _, want := range []string{"==> Build queued", "real buildkit output", rendersLive, "app listening on 10000"} {
+		if !slices.Contains(typeless, want) {
+			t.Errorf("a read naming no type missing %q in %q", want, typeless)
 		}
-		for _, e := range depOnly {
-			if e.Labels[LabelType] != LogTypeBuild || e.Labels[LabelInstance] != emittedDep1 {
-				t.Errorf("mixed deploy query leaked %q labels=%v", e.Message, e.Labels)
-			}
-		}
-		appInst := projectLogInstance(progressRes, "web-1")
-		appOnly := read(t, LogQuery{Types: []string{LogTypeBuild, LogTypeApp}, Instance: []string{appInst}})
-		if len(appOnly) != 1 || appOnly[0].Message != "app listening on 10000" {
-			t.Fatalf("mixed build+app instance=web-1 = %+v, want only app line", appOnly)
-		}
-	})
-
-	// Negated instance filter excludes dep1's progress & hook lines while
-	// preserving dep2's progress lines and real BuildKit pod lines.
-	t.Run("negated deploy instance filter", func(t *testing.T) {
-		got := read(t, LogQuery{
-			Types:    []string{LogTypeBuild},
-			Instance: []string{emittedDep1},
-			negated:  []string{LabelInstance},
-		})
-		if len(got) == 0 {
-			t.Fatal("negated deploy instance returned 0 lines")
-		}
-		var sawDep2, sawBuildPod bool
-		for _, e := range got {
-			if e.Labels[LabelInstance] == emittedDep1 || e.Labels[LabelBuild] == fx.dep1 && e.Message == hookLineSucceeded {
-				t.Errorf("negated instance=%s leaked dep1 entry %q labels=%v", emittedDep1, e.Message, e.Labels)
-			}
-			if e.Labels[LabelInstance] == emittedDep2 && e.Message == rendersLive {
-				sawDep2 = true
-			}
-			if e.Labels[LabelInstance] == projectLogInstance(progressRes, fx.buildPodName) && e.Message == "real buildkit output" {
-				sawBuildPod = true
-			}
-		}
-		if !sawDep2 || !sawBuildPod {
-			t.Errorf("negated instance=%s missing dep2 (%v) or buildkit pod (%v); got %q", emittedDep1, sawDep2, sawBuildPod, msgs(got))
-		}
-	})
-
-	// Controls: unknown instance, real BuildKit pod, App pod (no DeployProgress
-	// call), and best-effort degradation when DeployProgress errors.
-	t.Run("controls", func(t *testing.T) {
-		unknown := projectLogInstance(progressRes, "nonexistent")
-		if got := read(t, LogQuery{Types: []string{LogTypeBuild}, Instance: []string{unknown}}); len(got) != 0 {
-			t.Errorf("unknown instance = %q, want 0 lines", msgs(got))
-		}
-
-		buildPodInst := projectLogInstance(progressRes, fx.buildPodName)
-		buildPodOnly := read(t, LogQuery{Types: []string{LogTypeBuild}, Instance: []string{buildPodInst}})
-		if len(buildPodOnly) != 1 || buildPodOnly[0].Message != "real buildkit output" {
-			t.Errorf("buildkit pod instance = %+v, want only real buildkit output", buildPodOnly)
-		}
-
-		appInst := projectLogInstance(progressRes, "web-1")
-		before := fx.progressCalls.Load()
-		appOnly := read(t, LogQuery{Types: []string{LogTypeApp}, Instance: []string{appInst}})
-		untypedApp := read(t, LogQuery{Instance: []string{appInst}})
-		if len(appOnly) != 1 || len(untypedApp) != 1 {
-			t.Fatalf("app instance reads = (%d, %d), want (1, 1)", len(appOnly), len(untypedApp))
-		}
-		if after := fx.progressCalls.Load(); after != before {
-			t.Errorf("app/untyped instance reads called DeployProgress %d times, want 0", after-before)
-		}
-
-		// Best-effort: a DeployProgress error must not break real build-pod filtering.
-		orig := fx.svc.DeployProgress
-		fx.svc.DeployProgress = func(context.Context, string, time.Time) ([]DeployProgress, error) {
-			return nil, errors.New("db temporarily unavailable")
-		}
-		t.Cleanup(func() { fx.svc.DeployProgress = orig })
-		degraded := read(t, LogQuery{Types: []string{LogTypeBuild}, Instance: []string{buildPodInst}})
-		if len(degraded) != 1 || degraded[0].Message != "real buildkit output" {
-			t.Errorf("degraded DeployProgress build-pod read = %+v, want real buildkit output", degraded)
-		}
-	})
+	}
 }
 
-func TestDeployProgressInstanceFilterAcrossRESTGraphQLAndMCP(t *testing.T) {
+func TestBuildLinesNameNoInstanceOnRESTGraphQLAndMCP(t *testing.T) {
 	fx := newProgressInstanceFixture(t)
 	startStr, endStr := fx.start.Format(time.RFC3339), fx.end.Format(time.RFC3339)
+	buildPodInst := projectLogInstance(progressRes, fx.buildPodName)
+	window := "&startTime=" + startStr + "&endTime=" + endStr + "&limit=50"
 
-	// Extract dep-first's emitted instance ID via REST first (mirrors CLI).
-	unfiltered := decodeLogList(t, serveREST(fx.svc, http.MethodGet,
-		"/v1/logs?resource="+progressRes+"&type=build&startTime="+startStr+"&endTime="+endStr+"&limit=50"))
-	var emittedDep1 string
-	for _, l := range unfiltered.Logs {
-		if l.Message != rendersLive {
-			continue
+	// REST and MCP: Render's labels, in its order, with type app.
+	wantLabels := func(t *testing.T, surface string, logs []renderLog) {
+		t.Helper()
+		if len(logs) == 0 {
+			t.Fatalf("%s type=build read no line", surface)
 		}
-		var buildVal, instVal string
-		for _, lb := range l.Labels {
-			if lb.Name == LabelBuild {
-				buildVal = lb.Value
+		for _, l := range logs {
+			var names []string
+			for _, lb := range l.Labels {
+				names = append(names, lb.Name)
+				if lb.Name == LabelType && lb.Value != LogTypeApp {
+					t.Errorf("%s line %q type = %q, want app", surface, l.Message, lb.Value)
+				}
 			}
-			if lb.Name == LabelInstance {
-				instVal = lb.Value
+			names = slices.DeleteFunc(names, func(n string) bool { return n == LabelLevel })
+			if !slices.Equal(names, []string{"resource", LabelBuild, LabelType}) {
+				t.Errorf("%s line %q labels = %+v, want resource, build, level, type", surface, l.Message, l.Labels)
 			}
-		}
-		if buildVal == fx.dep1 {
-			emittedDep1 = instVal
-			break
 		}
 	}
-	if emittedDep1 == "" {
-		t.Fatalf("REST unfiltered type=build did not emit live line for %s: %+v", fx.dep1, unfiltered.Logs)
-	}
-	unknown := projectLogInstance(progressRes, "nonexistent")
-
-	// REST GET /v1/logs
 	t.Run("REST", func(t *testing.T) {
-		got := decodeLogList(t, serveREST(fx.svc, http.MethodGet,
-			"/v1/logs?resource="+progressRes+"&type=build&instance="+emittedDep1+"&startTime="+startStr+"&endTime="+endStr+"&limit=50"))
-		if len(got.Logs) == 0 || !slices.ContainsFunc(got.Logs, func(l renderLog) bool { return l.Message == rendersLive }) {
-			t.Fatalf("REST instance=%s = %+v, want dep1 progress lines", emittedDep1, got.Logs)
-		}
-		for _, l := range got.Logs {
-			if !slices.ContainsFunc(l.Labels, func(lb renderLabel) bool { return lb.Name == LabelInstance && lb.Value == emittedDep1 }) {
-				t.Errorf("REST entry %q labels=%+v missing instance=%s", l.Message, l.Labels, emittedDep1)
-			}
-		}
-		empty := decodeLogList(t, serveREST(fx.svc, http.MethodGet,
-			"/v1/logs?resource="+progressRes+"&type=build&instance="+unknown+"&startTime="+startStr+"&endTime="+endStr+"&limit=50"))
-		if len(empty.Logs) != 0 || empty.HasMore {
-			t.Errorf("REST unknown instance = %d logs (hasMore=%v), want 0", len(empty.Logs), empty.HasMore)
+		all := decodeLogList(t, serveREST(fx.svc, http.MethodGet, "/v1/logs?resource="+progressRes+"&type=build"+window))
+		wantLabels(t, "REST", all.Logs)
+		none := decodeLogList(t, serveREST(fx.svc, http.MethodGet, "/v1/logs?resource="+progressRes+"&type=build&instance="+buildPodInst+window))
+		if len(none.Logs) != 0 || none.HasMore {
+			t.Errorf("REST type=build&instance=%s = %d logs (hasMore=%v), want none", buildPodInst, len(none.Logs), none.HasMore)
 		}
 	})
 
-	// GraphQL logs
+	// GraphQL: the row names no instance and keeps the stored type build,
+	// which the deploy viewer buckets a line by.
 	t.Run("GraphQL", func(t *testing.T) {
 		schema, err := gqlSchema(fx.svc)
 		if err != nil {
 			t.Fatalf("schema: %v", err)
 		}
-		data := runQuery(t, schema, `{ logs(resource:"`+progressRes+`", type:"build", instance:["`+emittedDep1+`"], startTime:"`+startStr+`", endTime:"`+endStr+`", limit:50) { hasMore logs { message instance build } } }`)
-		page := data["logs"].(map[string]any)
-		rows := page["logs"].([]any)
+		data := runQuery(t, schema, `{ logs(resource:"`+progressRes+`", type:"build", startTime:"`+startStr+`", endTime:"`+endStr+`", limit:50) { logs { message instance build type } } }`)
+		rows := data["logs"].(map[string]any)["logs"].([]any)
 		if len(rows) == 0 {
-			t.Fatalf("GraphQL instance=%s returned 0 logs", emittedDep1)
+			t.Fatal("GraphQL type=build read no line")
 		}
-		sawLive := false
 		for _, raw := range rows {
 			row := raw.(map[string]any)
-			if row["instance"] != emittedDep1 || row["build"] != fx.dep1 {
-				t.Errorf("GraphQL row %+v want instance=%s build=%s", row, emittedDep1, fx.dep1)
-			}
-			if row["message"] == rendersLive {
-				sawLive = true
+			if row["instance"] != "" || row["build"] == "" || row["type"] != LogTypeBuild {
+				t.Errorf("GraphQL row %+v, want a build, type build and no instance", row)
 			}
 		}
-		if !sawLive {
-			t.Errorf("GraphQL instance=%s missing live line: %+v", emittedDep1, rows)
-		}
-		emptyData := runQuery(t, schema, `{ logs(resource:"`+progressRes+`", type:"build", instance:["`+unknown+`"], startTime:"`+startStr+`", endTime:"`+endStr+`", limit:50) { hasMore logs { message } } }`)
-		emptyPage := emptyData["logs"].(map[string]any)
-		if len(emptyPage["logs"].([]any)) != 0 || emptyPage["hasMore"].(bool) {
-			t.Errorf("GraphQL unknown instance = %+v, want empty", emptyPage)
+		none := runQuery(t, schema, `{ logs(resource:"`+progressRes+`", type:"build", instance:["`+buildPodInst+`"], startTime:"`+startStr+`", endTime:"`+endStr+`", limit:50) { hasMore logs { message } } }`)
+		if page := none["logs"].(map[string]any); len(page["logs"].([]any)) != 0 || page["hasMore"].(bool) {
+			t.Errorf("GraphQL type=build&instance=%s = %+v, want none", buildPodInst, page)
 		}
 	})
 
-	// MCP list_logs
 	t.Run("MCP", func(t *testing.T) {
 		mcpSrv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
 		fx.svc.RegisterMCP(mcpSrv)
@@ -409,42 +304,28 @@ func TestDeployProgressInstanceFilterAcrossRESTGraphQLAndMCP(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = cs.Close() })
-		call := func(inst string) renderLogList {
+		call := func(instance []string) renderLogList {
 			t.Helper()
-			res, err := cs.CallTool(ctx, &mcp.CallToolParams{
-				Name: "list_logs",
-				Arguments: map[string]any{
-					"resource":  []string{progressRes},
-					"type":      []string{LogTypeBuild},
-					"instance":  []string{inst},
-					"startTime": startStr,
-					"endTime":   endStr,
-					"limit":     50,
-				},
-			})
+			args := map[string]any{"resource": []string{progressRes}, "type": []string{LogTypeBuild}, "startTime": startStr, "endTime": endStr, "limit": 50}
+			if instance != nil {
+				args["instance"] = instance
+			}
+			res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_logs", Arguments: args})
 			if err != nil || res.IsError {
-				t.Fatalf("list_logs(%s): %v %+v", inst, err, res)
+				t.Fatalf("list_logs(%v): %v %+v", instance, err, res)
 			}
 			var out renderLogList
 			rendertest.DecodeMCPText(t, res, &out)
 			return out
 		}
-		got := call(emittedDep1)
-		if len(got.Logs) == 0 || !slices.ContainsFunc(got.Logs, func(l renderLog) bool { return l.Message == rendersLive }) {
-			t.Fatalf("MCP instance=%s = %+v, want dep1 progress lines", emittedDep1, got.Logs)
-		}
-		for _, l := range got.Logs {
-			if !slices.ContainsFunc(l.Labels, func(lb renderLabel) bool { return lb.Name == LabelInstance && lb.Value == emittedDep1 }) {
-				t.Errorf("MCP entry %q labels=%+v missing instance=%s", l.Message, l.Labels, emittedDep1)
-			}
-		}
-		if empty := call(unknown); len(empty.Logs) != 0 || empty.HasMore {
-			t.Errorf("MCP unknown instance = %d logs (hasMore=%v), want 0", len(empty.Logs), empty.HasMore)
+		wantLabels(t, "MCP", call(nil).Logs)
+		if none := call([]string{buildPodInst}); len(none.Logs) != 0 || none.HasMore {
+			t.Errorf("MCP type=build&instance=%s = %d logs (hasMore=%v), want none", buildPodInst, len(none.Logs), none.HasMore)
 		}
 	})
 }
 
-func TestLiveTailFollowsDeployProgressInstance(t *testing.T) {
+func TestLiveTailOfBuildLinesTakesNoInstance(t *testing.T) {
 	app := sampleApp("web")
 	app.Labels = map[string]string{core.LabelAppID: progressRes}
 	app.Spec.Repo = rolloutRepo
@@ -461,7 +342,6 @@ func TestLiveTailFollowsDeployProgressInstance(t *testing.T) {
 	svc.BuildNamespace = "builds"
 	svc.BuildPodWaitInterval = 10 * time.Millisecond
 	svc.TailRelistInterval = 20 * time.Millisecond
-	var mu sync.Mutex
 	row := DeployProgress{
 		ID:         "dep-live",
 		Generation: 2,
@@ -474,14 +354,14 @@ func TestLiveTailFollowsDeployProgressInstance(t *testing.T) {
 		LiveURLs:   []string{"https://web.onbex.co"},
 	}
 	svc.DeployProgress = func(context.Context, string, time.Time) ([]DeployProgress, error) {
-		mu.Lock()
-		defer mu.Unlock()
 		return []DeployProgress{row}, nil
 	}
 	srv := revalidationTestServer(svc)
 	defer srv.Close()
 
-	dialRead := func(t *testing.T, query, wantMsg string) []renderLog {
+	// dialRead reads the tail until wantMsg, or for the whole wait when
+	// wantMsg is empty, which must then send nothing.
+	dialRead := func(t *testing.T, query, wantMsg string, wait time.Duration) []renderLog {
 		t.Helper()
 		conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/v1/logs/subscribe?"+query, nil)
 		if err != nil {
@@ -489,10 +369,13 @@ func TestLiveTailFollowsDeployProgressInstance(t *testing.T) {
 		}
 		defer conn.Close()
 		var got []renderLog
-		_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+		_ = conn.SetReadDeadline(time.Now().Add(wait))
 		for {
 			_, payload, err := conn.ReadMessage()
 			if err != nil {
+				if wantMsg == "" {
+					return got
+				}
 				t.Fatalf("waiting for %q on %s after %d lines: %v", wantMsg, query, len(got), err)
 			}
 			var line renderLog
@@ -505,34 +388,32 @@ func TestLiveTailFollowsDeployProgressInstance(t *testing.T) {
 			}
 		}
 	}
-
 	startParam := opened.Format(time.RFC3339)
 
-	// 1. type=build&instance=<projected-dep-id> streams the deploy's progress lines.
-	t.Run("type=build deploy instance", func(t *testing.T) {
-		got := dialRead(t, "resource="+progressRes+"&type=build&instance="+depInst+"&startTime="+startParam, rendersLive)
+	// A build tail by an instance follows no line, and stays open.
+	t.Run("type=build with an instance", func(t *testing.T) {
+		if got := dialRead(t, "resource="+progressRes+"&type=build&instance="+depInst+"&startTime="+startParam, "", time.Second); len(got) != 0 {
+			t.Errorf("type=build&instance=%s sent %+v, want nothing", depInst, got)
+		}
+	})
+
+	// A tail naming no type follows the build beside the app, each build
+	// line as history labels it: no instance, type app.
+	t.Run("typeless tail", func(t *testing.T) {
+		got := dialRead(t, "resource="+progressRes+"&startTime="+startParam, rendersLive, 3*time.Second)
 		for _, l := range got {
-			if !slices.ContainsFunc(l.Labels, func(lb renderLabel) bool { return lb.Name == LabelInstance && lb.Value == depInst }) {
-				t.Errorf("build tail leaked entry %q labels=%+v; want instance=%s", l.Message, l.Labels, depInst)
+			if strings.HasPrefix(l.Message, "app stdout") {
+				continue
+			}
+			if slices.ContainsFunc(l.Labels, func(lb renderLabel) bool { return lb.Name == LabelInstance }) || !slices.Contains(l.Labels, renderLabel{LabelType, LogTypeApp}) {
+				t.Errorf("build line %q labels = %+v, want type app and no instance", l.Message, l.Labels)
 			}
 		}
 	})
 
-	// 2. Type-less WebSocket tail (followPodsAndBuilds) with deploy instance
-	// streams the deploy's progress lines and excludes App pod output.
-	t.Run("typeless tail with deploy instance", func(t *testing.T) {
-		got := dialRead(t, "resource="+progressRes+"&instance="+depInst+"&startTime="+startParam, rendersLive)
-		for _, l := range got {
-			if strings.Contains(l.Message, "app stdout line") {
-				t.Errorf("typeless deploy-instance tail leaked app line: %+v", l)
-			}
-		}
-	})
-
-	// 3. Control: type-less WebSocket tail with App pod instance streams App
-	// pod output and skips deploy progress lines.
+	// A tail naming no type by an App pod's instance follows that pod alone.
 	t.Run("typeless tail with app pod instance", func(t *testing.T) {
-		got := dialRead(t, "resource="+progressRes+"&instance="+appInst+"&startTime="+startParam, "app stdout line")
+		got := dialRead(t, "resource="+progressRes+"&instance="+appInst+"&startTime="+startParam, "app stdout line", 3*time.Second)
 		for _, l := range got {
 			if strings.HasPrefix(l.Message, "==>") || !slices.ContainsFunc(l.Labels, func(lb renderLabel) bool { return lb.Name == LabelInstance && lb.Value == appInst }) {
 				t.Errorf("app-pod tail leaked non-app entry %q labels=%+v", l.Message, l.Labels)
@@ -541,87 +422,33 @@ func TestLiveTailFollowsDeployProgressInstance(t *testing.T) {
 	})
 }
 
-// LogLabelValues(instance) for type=build (and build-filtered) reads includes
-// projected in-window deploy IDs alongside Loki pod instances, so every
-// instance value emitted by QueryLogs(type=build) is both discoverable and
-// round-trip filterable — while untyped / type=app discovery stays Loki-only.
-func TestLogLabelValuesIncludesInWindowDeployInstancesForBuild(t *testing.T) {
+// Instance discovery lists no build line's, and a build read's builds are
+// the deploys its window narrates.
+func TestInstanceDiscoveryListsNoBuildLine(t *testing.T) {
 	fx := newProgressInstanceFixture(t)
 	ctx := context.Background()
-
-	wantBuildPod := ids.ServiceInstanceID(progressRes, fx.buildPodName)
-	wantDep1 := ids.ServiceInstanceID(progressRes, fx.dep1)
-	wantDep2 := ids.ServiceInstanceID(progressRes, fx.dep2)
-	wantAncient := ids.ServiceInstanceID(progressRes, fx.depOutOfRange)
-	wantAppPod := ids.ServiceInstanceID(progressRes, "web-1")
-
-	buildVals, err := fx.svc.LogLabelValues(ctx, LabelInstance, LogQuery{
-		App: progressRes, Types: []string{LogTypeBuild}, Since: fx.start, End: fx.end,
-	})
-	if err != nil {
-		t.Fatalf("LogLabelValues(build): %v", err)
-	}
-	for _, want := range []string{wantBuildPod, wantDep1, wantDep2} {
-		if !slices.Contains(buildVals, want) {
-			t.Errorf("build instance values %v missing %q", buildVals, want)
-		}
-	}
-	if slices.Contains(buildVals, wantAncient) {
-		t.Errorf("build instance values %v included out-of-window deploy %q", buildVals, wantAncient)
-	}
-
-	// Every discovered type=build instance round-trips through QueryLogs.
-	for _, inst := range buildVals {
-		entries, err := fx.svc.QueryLogs(ctx, LogQuery{
-			App: progressRes, Types: []string{LogTypeBuild}, Instance: []string{inst},
-			Since: fx.start, End: fx.end, Limit: 50,
-		})
-		if err != nil || len(entries) == 0 {
-			t.Fatalf("round-trip QueryLogs(instance=%s) = %d entries, err=%v; want >0", inst, len(entries), err)
-		}
-		for _, e := range entries {
-			if e.Labels[LabelInstance] != inst {
-				t.Errorf("round-trip entry %q has instance=%q, want %q", e.Message, e.Labels[LabelInstance], inst)
-			}
-		}
-	}
-
-	// Build-filtered discovery includes only that build's deploy ID.
-	scopedVals, err := fx.svc.LogLabelValues(ctx, LabelInstance, LogQuery{
-		App: progressRes, Build: []string{fx.dep1}, Since: fx.start, End: fx.end,
-	})
-	if err != nil {
-		t.Fatalf("LogLabelValues(build=dep1): %v", err)
-	}
-	if !slices.Contains(scopedVals, wantDep1) || slices.Contains(scopedVals, wantDep2) {
-		t.Errorf("build-scoped instance values = %v, want %q and not %q", scopedVals, wantDep1, wantDep2)
-	}
-
-	// Positive request/level filters exclude synthetic deploy IDs (w32/104).
-	filteredVals, err := fx.svc.LogLabelValues(ctx, LabelInstance, LogQuery{
-		App: progressRes, Types: []string{LogTypeBuild}, StatusCode: []string{"404"}, Since: fx.start, End: fx.end,
-	})
-	if err != nil {
-		t.Fatalf("LogLabelValues(build+statusCode): %v", err)
-	}
-	if slices.Contains(filteredVals, wantDep1) || slices.Contains(filteredVals, wantDep2) {
-		t.Errorf("positive-filtered build instance values = %v, want no deploy IDs", filteredVals)
-	}
-
-	// Untyped and type=app discovery stay Loki-only (no deploy IDs, no DeployProgress call).
-	before := fx.progressCalls.Load()
-	for _, types := range [][]string{nil, {LogTypeApp}} {
-		vals, err := fx.svc.LogLabelValues(ctx, LabelInstance, LogQuery{
-			App: progressRes, Types: types, Since: fx.start, End: fx.end,
-		})
+	values := func(t *testing.T, label string, q LogQuery) []string {
+		t.Helper()
+		q.App, q.Since, q.End = progressRes, fx.start, fx.end
+		got, err := fx.svc.LogLabelValues(ctx, label, q)
 		if err != nil {
-			t.Fatalf("LogLabelValues(%v): %v", types, err)
+			t.Fatalf("LogLabelValues(%s, %+v): %v", label, q, err)
 		}
-		if !slices.Equal(vals, []string{wantAppPod}) {
-			t.Errorf("LogLabelValues(%v) = %v, want [%s]", types, vals, wantAppPod)
+		return got
+	}
+	wantAppPod := ids.ServiceInstanceID(progressRes, "web-1")
+	for _, q := range []LogQuery{{Types: []string{LogTypeBuild}}, {Build: []string{fx.dep1}}} {
+		if got := values(t, LabelInstance, q); len(got) != 0 {
+			t.Errorf("instance values of %+v = %v, want []", q, got)
 		}
 	}
-	if after := fx.progressCalls.Load(); after != before {
-		t.Errorf("non-build LogLabelValues called DeployProgress %d times, want 0", after-before)
+	for _, types := range [][]string{nil, {LogTypeApp}, {LogTypeApp, LogTypeBuild}} {
+		if got := values(t, LabelInstance, LogQuery{Types: types}); !slices.Equal(got, []string{wantAppPod}) {
+			t.Errorf("instance values of type=%v = %v, want [%s]", types, got, wantAppPod)
+		}
+	}
+	builds := values(t, LabelBuild, LogQuery{Types: []string{LogTypeBuild}})
+	if !slices.Contains(builds, fx.dep1) || !slices.Contains(builds, fx.dep2) || slices.Contains(builds, fx.depOutOfRange) {
+		t.Errorf("build values = %v, want %s and %s, not %s", builds, fx.dep1, fx.dep2, fx.depOutOfRange)
 	}
 }

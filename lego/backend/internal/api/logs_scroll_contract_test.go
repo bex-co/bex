@@ -24,6 +24,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -100,8 +101,13 @@ func TestPinnedCLIScrollRequestPages(t *testing.T) {
 	var largest int64
 	h, _ := serverWith(t, &core.Base{Client: fakeClient(sampleApp(resource)), Namespace: "default"}, Deps{
 		// The durable store: the window's lines oldest-first, the newest
-		// q.Limit of them for a backward read.
+		// q.Limit of them for a backward read. It holds no build line, so
+		// its read of build streams (a read naming no type reads them too,
+		// w6/m1163) answers none.
 		LogHistory: func(_ context.Context, _ string, q logs.LogQuery) ([]logs.LogEntry, error) {
+			if slices.Equal(q.Types, []string{logs.LogTypeBuild}) {
+				return nil, nil
+			}
 			largest = max(largest, q.Limit)
 			var in []logs.LogEntry
 			for _, line := range lines {

@@ -160,11 +160,6 @@ func isInstancePattern(selector string) bool {
 	return strings.Contains(selector, "*")
 }
 
-// hasInstancePattern reports whether any selector uses wildcard or regex syntax.
-func hasInstancePattern(selectors []string) bool {
-	return slices.ContainsFunc(selectors, isInstancePattern)
-}
-
 // compileInstancePattern compiles one wildcard (`*`) or `/RE2/` regex instance
 // selector. A `/…/` regex matches unanchored (matching Render's log filter
 // syntax); a `*` wildcard is anchored across the whole candidate string.

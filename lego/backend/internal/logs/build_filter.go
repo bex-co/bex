@@ -147,6 +147,39 @@ func (q *LogQuery) narrowToBuilds() bool {
 	return true
 }
 
+// scopeToBuildLines reads an App's build lines as Render's read does
+// (w6/m1163): a read that names no type reads them beside the app and
+// request lines, as `type=app&type=build&type=request` would, when the store
+// holds them (fromStore: the pod-log fallback reads an app container alone).
+// A build line names no instance and no request label, so a positive
+// instance or request filter reads none of them, and a negated one excludes
+// none: a read of build lines alone that a positive instance filter leaves
+// nothing of reads as types that name no line (an empty page, no value, an
+// idle tail), and one beside other types reads the others. Run after the
+// workspace plan, whose request-log rule judges the types the caller sent.
+func (q *LogQuery) scopeToBuildLines(fromStore bool) (empty bool) {
+	positiveInstance := len(q.Instance) > 0 && !q.negates(LabelInstance)
+	if len(q.Types) == 0 {
+		positiveRequest := slices.ContainsFunc(q.requestFilters(), func(label string) bool { return !q.negates(label) })
+		if fromStore && !positiveInstance && !positiveRequest {
+			q.Types = []string{LogTypeApp, LogTypeBuild, LogTypeRequest}
+		}
+		return false
+	}
+	if !q.includesBuild() {
+		return false
+	}
+	if positiveInstance {
+		q.Types = withoutBuild(q.Types)
+		q.noType = len(q.Types) == 0
+		return q.noType
+	}
+	if len(q.Types) == 1 {
+		q.Instance = nil // excludes none of them
+	}
+	return false
+}
+
 // inBuilds reports whether a build pod, or a deploy's platform lines named by
 // its id, belongs to a build the query's build filter names. Without a build
 // filter everything does.
@@ -178,7 +211,7 @@ func includeJobsMatcher(q LogQuery) string {
 // cannot resolve without them, and answers the error rather than another
 // build's lines or an empty page that would read as "no such build".
 func (s *Service) scopeToBuilds(ctx context.Context, resource string, isBuildSource bool, q *LogQuery) (buildIndex, error) {
-	if !slices.Contains(q.Types, LogTypeBuild) {
+	if !q.includesBuild() {
 		return nil, nil
 	}
 	index, err := s.buildIndexOf(ctx, resource, q.App, isBuildSource)

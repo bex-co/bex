@@ -363,7 +363,7 @@ func TestLabelValuesTakeTheBuildFilter(t *testing.T) {
 		got = q
 		return []string{"x"}, nil
 	}
-	values, err := svc.LogLabelValues(context.Background(), LabelInstance, LogQuery{App: "web", Build: []string{"dep-second"}})
+	values, err := svc.LogLabelValues(context.Background(), LabelType, LogQuery{App: "web", Build: []string{"dep-second"}})
 	if err != nil || len(values) == 0 {
 		t.Fatalf("values = %v %v", values, err)
 	}

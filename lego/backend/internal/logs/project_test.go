@@ -493,7 +493,7 @@ func TestPageReadsItsResourcesConcurrently(t *testing.T) {
 	var mu sync.Mutex
 	inFlight := 0
 	both := make(chan struct{})
-	svc.History = func(ctx context.Context, _ string, q LogQuery) ([]LogEntry, error) {
+	svc.History = buildless(func(ctx context.Context, _ string, q LogQuery) ([]LogEntry, error) {
 		mu.Lock()
 		inFlight++
 		if inFlight == 2 {
@@ -506,7 +506,7 @@ func TestPageReadsItsResourcesConcurrently(t *testing.T) {
 		case <-time.After(2 * time.Second):
 			return nil, errors.New("the reads ran one at a time")
 		}
-	}
+	})
 	page, err := svc.queryLogPage(context.Background(), []string{projectWeb, projectCron}, LogQuery{})
 	if err != nil || len(page.Entries) != 2 {
 		t.Fatalf("page = %+v, %v", page.Entries, err)

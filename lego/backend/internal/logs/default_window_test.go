@@ -78,7 +78,7 @@ func ageLabel(minutes int) string { return fmt.Sprintf("m%05d", minutes) }
 // shows exactly which days the window reached.
 func ageLabelLoki(t *testing.T, now time.Time) *httptest.Server {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(buildlessLoki(func(w http.ResponseWriter, r *http.Request) {
 		start, _ := strconv.ParseInt(r.URL.Query().Get("start"), 10, 64)
 		end, _ := strconv.ParseInt(r.URL.Query().Get("end"), 10, 64)
 		values := []string{}
@@ -228,7 +228,7 @@ func TestEveryRenderSurfaceReadsTheLastWeekWithoutAStart(t *testing.T) {
 	t.Cleanup(store.Close)
 	labels := ageLabelLoki(t, now)
 	svc := newService(nil, sampleApp("web"))
-	svc.History = NewLokiSource(store.URL, store.Client())
+	svc.History = buildless(NewLokiSource(store.URL, store.Client()))
 	svc.LabelValues = NewLokiLabelValuesSource(labels.URL, labels.Client())
 
 	// With no endTime, and with one a day back: Render's nextStartTime is seven

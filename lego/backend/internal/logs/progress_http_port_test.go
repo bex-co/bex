@@ -84,7 +84,7 @@ func TestHTTPPortNarrationUsesTheClosedDeployRecord(t *testing.T) {
 				t.Fatalf("confirmation must follow the primary URL block: %+v", entries)
 			}
 			for _, e := range entries[found:] {
-				if e.Timestamp != due.Format(time.RFC3339Nano) || e.Labels[LabelInstance] != row.ID ||
+				if e.Timestamp != due.Format(time.RFC3339Nano) || e.Labels[LabelBuild] != row.ID ||
 					e.Labels[LabelType] != LogTypeBuild || e.Labels["container"] != progressContainer {
 					t.Fatalf("wrong confirmation identity: %+v", e)
 				}

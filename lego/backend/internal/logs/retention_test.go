@@ -128,7 +128,7 @@ func (p *tenantPlans) readCount() int {
 // Render's fixed lists without a read (w6/344).
 func retentionLabelLoki(t *testing.T, now time.Time) *httptest.Server {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(buildlessLoki(func(w http.ResponseWriter, r *http.Request) {
 		start, _ := strconv.ParseInt(r.URL.Query().Get("start"), 10, 64)
 		end, _ := strconv.ParseInt(r.URL.Query().Get("end"), 10, 64)
 		values := []string{}
@@ -276,6 +276,7 @@ func TestEveryReadSurfaceStopsAtThePlansWindow(t *testing.T) {
 // window, which on Hobby is all it keeps (w6/350).
 func TestAWindowBeforeTheFloorIsAnEmptyPage(t *testing.T) {
 	svc, now := retentionService(t, "hobby", time.Time{})
+	svc.History = buildless(svc.History)
 	from := now.Add(-20 * day).UTC().Format(time.RFC3339)
 	to := now.Add(-10 * day).UTC().Format(time.RFC3339)
 	rec := serveREST(svc, http.MethodGet, "/v1/logs?resource=web&startTime="+from+"&endTime="+to)
@@ -559,10 +560,10 @@ func TestARecentReadNeedsNoRetentionFloor(t *testing.T) {
 	svc, now := retentionService(t, "hobby", time.Time{})
 	plans := svc.Plans.(*tenantPlans)
 	var floors []time.Time
-	svc.History = func(_ context.Context, _ string, q LogQuery) ([]LogEntry, error) {
+	svc.History = buildless(func(_ context.Context, _ string, q LogQuery) ([]LogEntry, error) {
 		floors = append(floors, q.retentionFloor)
 		return nil, nil
-	}
+	})
 	ctx := context.Background()
 	hourAgo := now.Add(-time.Hour)
 

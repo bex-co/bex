@@ -114,12 +114,13 @@ func TestTextSourcesBuildTailAndProgressFollowerKeepUnion(t *testing.T) {
 			"==> Build failed: qa_text_B unavailable",
 			"qa_text_A container", "qa_text_B container",
 		})
+		// A build line names no instance (w6/m1163).
 		for i, entry := range entries {
-			container, instance := "buildkit", pod.Name
+			container := "buildkit"
 			if i < 2 {
-				container, instance = progressContainer, deploy.ID
+				container = progressContainer
 			}
-			if entry.Labels[LabelType] != LogTypeBuild || entry.Labels["container"] != container || entry.Labels[LabelInstance] != ids.ServiceInstanceID("web", instance) {
+			if entry.Labels[LabelType] != LogTypeBuild || entry.Labels["container"] != container || entry.Labels[LabelInstance] != "" {
 				t.Errorf("build source attribution = %+v", entry.Labels)
 			}
 		}

@@ -40,7 +40,7 @@ import (
 func TestMCPListLogsIsRESTsBody(t *testing.T) {
 	svc := newService(nil, sampleApp("web"))
 	svc.PodLogs, svc.PodLogsFollow = nil, nil
-	svc.History = func(context.Context, string, LogQuery) ([]LogEntry, error) {
+	svc.History = buildless(func(context.Context, string, LogQuery) ([]LogEntry, error) {
 		return []LogEntry{
 			{Timestamp: "2026-07-05T00:00:02Z", Message: "second", Labels: map[string]string{
 				"service": "web", LabelInstance: "web-abc", LabelType: LogTypeApp, LabelLevel: "info", "container": "app",
@@ -49,7 +49,7 @@ func TestMCPListLogsIsRESTsBody(t *testing.T) {
 				"service": "web", LabelInstance: "web-abc", LabelType: LogTypeApp, LabelLevel: "error",
 			}},
 		}, nil
-	}
+	})
 	const window = "startTime=2026-07-05T00:00:00Z&endTime=2026-07-05T01:00:00Z"
 	rec := serveREST(svc, http.MethodGet, "/v1/logs?resource=web&"+window)
 	if rec.Code != http.StatusOK {
@@ -159,9 +159,9 @@ func TestMCPListLogsAndLabelValuesRejectMalformedTimestamps(t *testing.T) {
 func TestLogsLimitBoundsAcrossSurfaces(t *testing.T) {
 	svc := newService(nil, sampleApp("web"))
 	svc.PodLogs, svc.PodLogsFollow = nil, nil
-	svc.History = func(context.Context, string, LogQuery) ([]LogEntry, error) {
+	svc.History = buildless(func(context.Context, string, LogQuery) ([]LogEntry, error) {
 		return []LogEntry{{Timestamp: "2026-07-05T00:00:01Z", Message: "ok"}}, nil
-	}
+	})
 	cs := mcpLogsClient(t, svc)
 	ctx := context.Background()
 	const start, end = "2026-07-05T00:00:00Z", "2026-07-05T01:00:00Z"

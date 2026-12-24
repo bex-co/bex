@@ -64,7 +64,7 @@ func TestHTTPPortProgressHistoryKeepsEachDeploysListener(t *testing.T) {
 		}
 	}
 	oldLine, newLine := found[wantOld], found[wantNew]
-	if oldLine.Timestamp != oldEnd.Add(5*time.Minute).Format(time.RFC3339Nano) || newLine.Timestamp != newEnd.Add(5*time.Minute).Format(time.RFC3339Nano) || oldLine.Labels[logs.LabelInstance] == newLine.Labels[logs.LabelInstance] {
+	if oldLine.Timestamp != oldEnd.Add(5*time.Minute).Format(time.RFC3339Nano) || newLine.Timestamp != newEnd.Add(5*time.Minute).Format(time.RFC3339Nano) || oldLine.Labels[logs.LabelBuild] == newLine.Labels[logs.LabelBuild] {
 		t.Fatalf("historical narration=%v entries=%+v", found, entries)
 	}
 	if docsByDeploy[old.ID].Timestamp != oldEnd.Add(5*time.Minute).Format(time.RFC3339Nano) || docsByDeploy[latest.ID].Timestamp != newEnd.Add(5*time.Minute).Format(time.RFC3339Nano) {

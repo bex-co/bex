@@ -162,7 +162,7 @@ func TestBackwardPagesWithoutAStartFollowTheirCursorsToTheEnd(t *testing.T) {
 	srv := exclusiveEndLoki(t, stamps)
 	defer srv.Close()
 	svc := newService(nil, sampleApp("web"))
-	svc.History = NewLokiSource(srv.URL, srv.Client())
+	svc.History = buildless(NewLokiSource(srv.URL, srv.Client()))
 
 	seen := map[string]bool{}
 	path := "/v1/logs?resource=web&limit=2"

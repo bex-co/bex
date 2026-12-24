@@ -74,7 +74,7 @@ func TestPrimaryURLBlockFollowsTheLiveLineInRendersBytes(t *testing.T) {
 		if want := d.FinishedAt.Add(time.Duration(i) * time.Millisecond).Format(time.RFC3339Nano); e.Timestamp != want {
 			t.Errorf("%q at %s, want %s", e.Message, e.Timestamp, want)
 		}
-		if e.Labels[LabelInstance] != d.ID || e.Labels["container"] != progressContainer || e.Labels[LabelType] != LogTypeBuild {
+		if e.Labels[LabelBuild] != d.ID || e.Labels["container"] != progressContainer || e.Labels[LabelType] != LogTypeBuild {
 			t.Errorf("%q labels = %v, want the live line's", e.Message, e.Labels)
 		}
 		if id := logID(e); ids[id] {

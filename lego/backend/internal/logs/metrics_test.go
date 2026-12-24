@@ -35,7 +35,7 @@ func TestEachPageReadIsTimedByItsShapeAndResult(t *testing.T) {
 	svc := newService(nil, sampleApp("web"))
 	svc.Metrics = NewMetrics(reg)
 	var answer func() ([]LogEntry, error)
-	svc.History = func(context.Context, string, LogQuery) ([]LogEntry, error) { return answer() }
+	svc.History = buildless(func(context.Context, string, LogQuery) ([]LogEntry, error) { return answer() })
 	read := func(q LogQuery) {
 		t.Helper()
 		_, _ = svc.queryLogPage(context.Background(), []string{"web"}, q)
@@ -118,9 +118,9 @@ func TestPageShapeLabelsAreClosedSets(t *testing.T) {
 // A service with no Metrics wired records nothing and does not fail.
 func TestAPageReadWithoutMetricsStillAnswers(t *testing.T) {
 	svc := newService(nil, sampleApp("web"))
-	svc.History = func(context.Context, string, LogQuery) ([]LogEntry, error) {
+	svc.History = buildless(func(context.Context, string, LogQuery) ([]LogEntry, error) {
 		return []LogEntry{lineAt(scanEnd.Add(-time.Minute), "one")}, nil
-	}
+	})
 	page, err := svc.queryLogPage(context.Background(), []string{"web"}, LogQuery{Since: scanStart, End: scanEnd})
 	if err != nil || len(page.Entries) != 1 {
 		t.Fatalf("page = %+v, err %v; want the one line", page, err)

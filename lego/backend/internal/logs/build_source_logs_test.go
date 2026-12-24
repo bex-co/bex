@@ -232,8 +232,9 @@ func TestBuildSourceProgressNarrationIsBuildOnly(t *testing.T) {
 		if e.Labels[LabelBuild] != bldOK {
 			t.Errorf("line %q build label = %q, want %q (never internal %q)", e.Message, e.Labels[LabelBuild], bldOK, depOK)
 		}
-		if e.Labels[LabelInstance] != bldOK {
-			t.Errorf("line %q instance label = %q, want %q", e.Message, e.Labels[LabelInstance], bldOK)
+		// A build line names its build alone (w6/m1163).
+		if e.Labels[LabelInstance] != "" {
+			t.Errorf("line %q instance label = %q, want none", e.Message, e.Labels[LabelInstance])
 		}
 	}
 	if !slices.Equal(gotMsgs, wantMsgs) {
@@ -432,8 +433,9 @@ func TestBuildSourceLogsHistoryLabelValuesAndCrossSurface(t *testing.T) {
 				gotType = lb.Value
 			}
 		}
-		if gotRes != bdsID || gotType != LogTypeBuild || (gotBuild != bld1 && gotBuild != bld2) {
-			t.Errorf("unfiltered bds line %q labels = %+v, want resource=%s type=build build in {%s,%s}", l.Message, l.Labels, bdsID, bld1, bld2)
+		// Render's build line reads type app (w6/m1163).
+		if gotRes != bdsID || gotType != LogTypeApp || (gotBuild != bld1 && gotBuild != bld2) {
+			t.Errorf("unfiltered bds line %q labels = %+v, want resource=%s type=app build in {%s,%s}", l.Message, l.Labels, bdsID, bld1, bld2)
 		}
 		if strings.Contains(gotBuild, "dep-") {
 			t.Errorf("leaked internal deploy id in build label: %+v", l.Labels)

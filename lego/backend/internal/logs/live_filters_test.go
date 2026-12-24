@@ -40,7 +40,7 @@ import (
 
 // w8/m147: a live tail takes every filter Render's /logs/subscribe takes. The
 // request filters select request lines, and `level` selects app lines, request
-// lines by their status class (w4/584) and build lines by buildLineLevel
+// lines by their status class (w4/584) and build lines by buildDefaultLevel
 // (w4/833), as the same labels narrow a history query's streams.
 
 func TestLiveSubscribableRoutesFiltersToTheirProducers(t *testing.T) {

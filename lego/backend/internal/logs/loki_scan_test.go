@@ -198,7 +198,7 @@ func TestQueryLogPageTurnsAnIncompleteScanIntoAnHonestPage(t *testing.T) {
 	webEdge := scanEnd.Add(-3 * time.Hour)
 	apiEdge := scanEnd.Add(-time.Hour)
 	svc := newService(nil, sampleApp("web"), sampleApp("api"))
-	svc.History = func(_ context.Context, _ string, q LogQuery) ([]LogEntry, error) {
+	svc.History = buildless(func(_ context.Context, _ string, q LogQuery) ([]LogEntry, error) {
 		switch q.App {
 		case "web":
 			return nil, &ScanIncompleteError{
@@ -208,7 +208,7 @@ func TestQueryLogPageTurnsAnIncompleteScanIntoAnHonestPage(t *testing.T) {
 		default:
 			return nil, &ScanIncompleteError{Entries: []LogEntry{lineAt(scanEnd.Add(-10*time.Minute), "api")}, ScannedTo: apiEdge}
 		}
-	}
+	})
 	q := LogQuery{Search: []string{"x"}, Since: scanStart, End: scanEnd}
 
 	page, err := svc.queryLogPage(context.Background(), []string{"web"}, q)

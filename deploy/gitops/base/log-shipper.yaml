@@ -1199,17 +1199,39 @@ spec:
                   expression          = "^$"
                   drop_counter_reason = "not_a_build_pod"
                 }
-                // Render gives every line its build writes `level: info`, the
-                // build's own `==>` lines included; only the platform's deploy
-                // narration, which bex-api writes at read time, carries none
-                // (w4/833; docs/ADR018/logs.md, Build logs). bex-api's build
-                // tail stamps the same value (buildLineLevel), and
-                // TestBuildLineLevelMatchesShipper holds the two together.
+                // Render reads a build line's level from its words: the first
+                // of its eight level words, or `trace` read as debug, that
+                // stands alone in the line (after a space or the line's start
+                // and any opening quote or bracket, before a space or the
+                // line's end and any closing punctuation), else `info`. So
+                // yarn's `warning ...` and a Docker step's `#10 0.829 warning
+                // ...` read warning, and `...-triangle-warning.svg-....js`,
+                // `error-reporting-....js` or `warnings` read info (read live
+                // 2026-12-24, w6/m1163; w4/833; docs/ADR018/logs.md, Build
+                // logs). The platform's deploy narration, which bex-api writes
+                // at read time, carries none. bex-api's build tail judges the
+                // same rule (buildLevel), and TestBuildLevelMatchesShipper
+                // holds the two together over
+                // lego/backend/internal/logs/testdata/build-line-levels.json.
+                // Lines stored before this rule keep `info`.
+                stage.regex {
+                  expression = `(?i)(?:^|\s)[("'\[{]*(?P<level>debug|trace|info|notice|warning|error|critical|alert|emergency)[)"'\]},.:;!?]*(?:\s|$)`
+                }
+                // Escaped for Helm's tpl pass, as app_logs' template is. The
+                // template always writes a level, so no line is left without
+                // one, and it can only emit Render's eight.
+                stage.template {
+                  source   = "level"
+                  template = "{{ "{{" }} $l := ToLower (or .Value \"\") {{ "}}" }}{{ "{{" }} if eq $l \"trace\" {{ "}}" }}debug{{ "{{" }} else if $l {{ "}}" }}{{ "{{" }} $l {{ "}}" }}{{ "{{" }} else {{ "}}" }}info{{ "{{" }} end {{ "}}" }}"
+                }
                 stage.static_labels {
                   values = {
                     type  = "build",
                     level = "info",
                   }
+                }
+                stage.labels {
+                  values = { level = "level" }
                 }
                 forward_to = [loki.write.default.receiver]
               }

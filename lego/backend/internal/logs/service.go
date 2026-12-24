@@ -690,12 +690,11 @@ func (q LogQuery) wants(t string) bool {
 	return slices.Contains(q.Types, t)
 }
 
-// includesBuild reports whether q can read build lines: an explicit `build`
-// type (including `build=` filters after narrowToBuilds) or a type-less Render
-// WebSocket tail (followPodsAndBuilds). Untyped historical and SSE reads carry
-// app and request lines only, and managed datastores carry no build lines.
+// includesBuild reports whether q reads build lines: a `build` type, which
+// a `build=` filter (narrowToBuilds) and an App read that names no type
+// (scopeToBuildLines) carry too. Managed datastores carry no build lines.
 func (q LogQuery) includesBuild() bool {
-	return q.App != "" && (slices.Contains(q.Types, LogTypeBuild) || (q.renderStream && len(q.Types) == 0))
+	return q.App != "" && slices.Contains(q.Types, LogTypeBuild)
 }
 
 // needsStore reports whether the query asks for something only the durable log
@@ -704,7 +703,7 @@ func (q LogQuery) includesBuild() bool {
 // container's stdout — so these must be refused there rather than quietly ignored.
 func (q LogQuery) needsStore() bool {
 	return slices.Contains(q.Types, LogTypeRequest) || // asked for request logs explicitly
-		slices.Contains(q.Types, LogTypeBuild) || // build logs live only in the store
+		q.includesBuild() || // build logs live only in the store
 		q.hasStoreOnlyFilters()
 }
 
@@ -745,12 +744,12 @@ func (q LogQuery) requestFilters() []string {
 // structured filters select producers the way the same labels narrow a
 // history query's streams (w8/m147): request filters select request lines
 // alone, and `level` selects app lines, request lines, whose level is their
-// status class (w4/584), and build lines, which carry buildLineLevel (w4/833),
-// as on Render. Every filter applies to every line it follows. Refused: a
-// filter the requested type cannot carry, named, and a producerless type (e.g.
-// type=predeploy). Refusing up front
-// keeps such a subscription from being accepted into an idle stream that
-// holds a process-global SSE slot until the client disconnects (codex #3).
+// status class (w4/584), and build lines, which carry their buildLevel
+// (w4/833, w6/m1163), as on Render. Every filter applies to every line it
+// follows. Refused: a filter the requested type cannot carry, named, and a
+// producerless type (e.g. type=predeploy). Refusing up front keeps such a
+// subscription from being accepted into an idle stream that holds a
+// process-global SSE slot until the client disconnects (codex #3).
 // Note: build logs CAN be tailed live (the build Job's pod stdout, w3/m14).
 func (q LogQuery) liveSubscribable() (LogQuery, error) {
 	// A sandbox group's tail polls the store under its own contract.
@@ -807,7 +806,7 @@ func dropStaticSiteRequests(app *appv1alpha1.App, q *LogQuery) bool {
 // w2/m611): carriers run build Jobs only — no app pods, no HTTP edge routes,
 // and no pre-deploy Jobs (ADR097 §Decision 1). Untyped reads without request
 // filters default to type=build, a level filter selecting build lines by
-// buildLineLevel (w4/833); reads asking solely for non-build types or request
+// their buildLevel (w4/833); reads asking solely for non-build types or request
 // filters answer empty. Its lines carry no instance (namesNoInstances), so an
 // instance filter selects none of them, reading as types that name no line
 // (an empty page, no value and an idle tail), and a negated one excludes none.
@@ -1360,6 +1359,9 @@ func (s *Service) QueryLogs(ctx context.Context, q LogQuery) ([]LogEntry, error)
 	if err := s.applyWorkspacePlan(ctx, app, &q, fromStore); err != nil {
 		return nil, err
 	}
+	if q.scopeToBuildLines(fromStore) {
+		return []LogEntry{}, nil
+	}
 	// The App CR's namespace is where its pods and Loki streams live (ADR043).
 	appNS := app.Namespace
 	if s.History == nil && s.PodLogs == nil {
@@ -1385,7 +1387,7 @@ func (s *Service) QueryLogs(ctx context.Context, q LogQuery) ([]LogEntry, error)
 	if err != nil {
 		return nil, err
 	}
-	s.translateInstanceFilter(ctx, resource, appNS, isBuildSource, &q, candidatesFromPods(pods))
+	s.translateInstanceFilter(ctx, resource, appNS, &q, candidatesFromPods(pods))
 	if s.History != nil {
 		// The store applies every filter (labels + line) server-side and returns
 		// oldest-first, capped at q.Limit.
@@ -1418,7 +1420,7 @@ func (s *Service) QueryLogs(ctx context.Context, q LogQuery) ([]LogEntry, error)
 // lines (w8/m159). The store keeps build streams under their own label
 // (lokiTypeMatcher), so such a read is two reads (storeReads).
 func (q LogQuery) mixesBuild() bool {
-	return len(q.Types) > 1 && slices.Contains(q.Types, LogTypeBuild)
+	return len(q.Types) > 1 && q.includesBuild()
 }
 
 // storeReads is q as the store can select it: one read, or for a build type
@@ -1432,6 +1434,7 @@ func (q LogQuery) storeReads() []LogQuery {
 	}
 	build, rest := q, q
 	build.Types = []string{LogTypeBuild}
+	build.Instance = nil // a build line names none: a negated filter excludes none (scopeToBuildLines)
 	rest.Types = slices.DeleteFunc(withoutBuild(q.Types), func(t string) bool { return !q.wants(t) })
 	if len(rest.Types) == 0 {
 		return []LogQuery{build}
@@ -1536,7 +1539,7 @@ func (s *Service) queryDatastoreLogs(ctx context.Context, q LogQuery) ([]LogEntr
 	if err != nil {
 		return nil, err
 	}
-	s.translateInstanceFilter(ctx, target.resource, target.namespace, false, &q, candidatesFromPods(pods))
+	s.translateInstanceFilter(ctx, target.resource, target.namespace, &q, candidatesFromPods(pods))
 	if s.History != nil {
 		entries, err := s.History(ctx, target.namespace, q)
 		return labelHistory(entries, err, target.resource)
@@ -1814,6 +1817,9 @@ func (s *Service) labelValues(ctx context.Context, label string, q LogQuery, fro
 	if err := s.applyWorkspacePlan(ctx, app, &q, true); err != nil {
 		return nil, err
 	}
+	if q.scopeToBuildLines(true) {
+		return nil, nil
+	}
 	if _, ok := listedValues(label); ok {
 		return nil, nil
 	}
@@ -1823,8 +1829,13 @@ func (s *Service) labelValues(ctx context.Context, label string, q LogQuery, fro
 		// request lines too (w6/355).
 		return nil, nil
 	}
-	if isBuildSource && label == LabelInstance {
-		return nil, nil // its lines carry none (namesNoInstances)
+	if label == LabelInstance && q.includesBuild() {
+		// A build line names no instance (tagLogEntry), and a Build Source
+		// reads build lines alone (scopeToBuildSource).
+		q.Types = withoutBuild(q.Types)
+		if len(q.Types) == 0 {
+			return nil, nil
+		}
 	}
 	if s.LabelValues == nil {
 		return nil, core.ErrLogStoreUnavailable
@@ -1863,7 +1874,7 @@ func (s *Service) labelValues(ctx context.Context, label string, q LogQuery, fro
 	nq := q.valuesQuery()
 	if len(nq.Instance) > 0 {
 		pods, _ := s.ownPods(ctx, app.Namespace, nq)
-		s.translateInstanceFilter(ctx, resource, app.Namespace, isBuildSource, &nq, candidatesFromPods(pods))
+		s.translateInstanceFilter(ctx, resource, app.Namespace, &nq, candidatesFromPods(pods))
 	}
 	if label == LabelBuild {
 		return s.buildLabelValues(ctx, app, resource, isBuildSource, nq)
@@ -2100,6 +2111,9 @@ func (s *Service) followLogs(ctx context.Context, q LogQuery, emit func(LogEntry
 	if err := s.applyWorkspacePlan(ctx, app, &q, false); err != nil {
 		return err
 	}
+	// A tail follows the build pods themselves, whether or not a store is
+	// wired.
+	q.scopeToBuildLines(true)
 	if len(q.Build) > 0 {
 		if _, err := s.scopeToBuilds(ctx, resource, isBuildSource, &q); err != nil {
 			return err
@@ -2129,7 +2143,7 @@ func (s *Service) followLogs(ctx context.Context, q LogQuery, emit func(LogEntry
 	// after subscribe is matched against these, not against the names that
 	// resolved from the pods present now.
 	selectors := slices.Clone(q.Instance)
-	s.translateInstanceFilter(ctx, resource, app.Namespace, isBuildSource, &q, candidatesFromPods(podsLive))
+	s.translateInstanceFilter(ctx, resource, app.Namespace, &q, candidatesFromPods(podsLive))
 	// Authorization lifetime (w4/034): admission authorized once above, but an
 	// established tail must not outlive the grant. The watchdog re-checks FRESH
 	// (uncached) on the interval; a deny, a checker failure, or the App's
@@ -2160,7 +2174,7 @@ func (s *Service) followLogs(ctx context.Context, q LogQuery, emit func(LogEntry
 		}
 		return s.followBuildLogs(ctx, q, selectors, resource, newProgressContext(app), emit)
 	}
-	if q.mixesBuild() || (q.renderStream && len(q.Types) == 0) {
+	if q.mixesBuild() {
 		return s.followPodsAndBuilds(ctx, q, selectors, target, podsLive, resource, newProgressContext(app), emit, heartbeat)
 	}
 	if !q.wants(LogTypeApp) && !q.wants(LogTypeRequest) && !((staticSite || isBuildSource) && q.onlyRequest()) {
@@ -2500,20 +2514,14 @@ func withoutBuild(types []string) []string {
 }
 
 // followPodsAndBuilds is a tail of build lines beside app or request lines
-// (w8/m159): the App's pods and request log as followPods streams them, and
-// every build as followBuilds does, onto one transport. Writes and keepalives
-// are serialized; the first producer to fail ends both. A positive level filter
-// that does not select buildLineLevel (a build line's only level, which a
-// narrated line carries or lacks, w4/837), and a positive instance filter that
-// resolved only to App pods, noSuchInstance or noInstance, cannot match a
-// build pod or deploy narration, so those skip the build producer.
+// (w8/m159), a tail that names no type among them (w6/m1163): the App's pods
+// and request log as followPods streams them, and every build as followBuilds
+// does, onto one transport. Writes and keepalives are serialized; the first
+// producer to fail ends both. A build line names no instance, so a negated
+// instance filter excludes none of them (scopeToBuildLines).
 func (s *Service) followPodsAndBuilds(ctx context.Context, q LogQuery, selectors []string, target tailTarget, pods []corev1.Pod, resource string, pc progressContext, emit func(LogEntry) error, heartbeat func() error) error {
 	rest := q
 	rest.Types = withoutBuild(q.Types)
-	if (q.levelFilter != nil && !q.negates(LabelLevel) && !q.levelFilter.MatchString(buildLineLevel)) ||
-		(len(q.Instance) > 0 && !q.negates(LabelInstance) && !hasInstancePattern(selectors) && !instanceMayMatchBuild(q.Instance, pods)) {
-		return s.followPods(ctx, rest, selectors, target, pods, emit, heartbeat)
-	}
 	var mu sync.Mutex
 	serial := func(e LogEntry) error {
 		mu.Lock()
@@ -2529,12 +2537,12 @@ func (s *Service) followPodsAndBuilds(ctx context.Context, q LogQuery, selectors
 		}
 	}
 	builds := q
-	builds.Types = []string{LogTypeBuild}
+	builds.Types, builds.Instance = []string{LogTypeBuild}, nil
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	buildErr := make(chan error, 1)
 	go func() {
-		err := s.followBuilds(ctx, builds, selectors, resource, pc, serial, nil)
+		err := s.followBuilds(ctx, builds, nil, resource, pc, serial, nil)
 		cancel()
 		buildErr <- err
 	}()
@@ -2571,7 +2579,7 @@ func (s *Service) followDatastore(ctx context.Context, q LogQuery, emit func(Log
 		return err
 	}
 	selectors := slices.Clone(q.Instance)
-	s.translateInstanceFilter(ctx, target.resource, target.namespace, false, &q, candidatesFromPods(pods))
+	s.translateInstanceFilter(ctx, target.resource, target.namespace, &q, candidatesFromPods(pods))
 	ctx, stopWatchdog := core.WithRevalidation(ctx, s.revalidateInterval(), s.withKeyGrant(target.revalidate))
 	defer stopWatchdog()
 	return s.followPods(ctx, q, selectors, target, pods, emit, heartbeat)
@@ -3350,28 +3358,13 @@ func candidatesFromPods(pods []corev1.Pod) []ids.InstanceCandidate {
 	return out
 }
 
-// instanceMayMatchBuild reports whether any resolved instance selector could
-// match a build pod, pre-deploy pod, or synthetic deploy progress line rather
-// than only live App pods, noSuchInstance or noInstance (w32/105).
-func instanceMayMatchBuild(instances []string, appPods []corev1.Pod) bool {
-	for _, name := range instances {
-		if name == noInstance || name == noSuchInstance {
-			continue
-		}
-		if !slices.ContainsFunc(appPods, func(p corev1.Pod) bool { return p.Name == name }) {
-			return true
-		}
-	}
-	return false
-}
-
 // translateInstanceFilter rewrites public instance ids (and legacy raw-name /
-// UID-derived selectors) into the internal pod names (and deploy IDs for
-// synthetic build progress/hook narration, w32/105) Loki and the live tail
+// UID-derived selectors) into the internal pod names Loki and the live tail
 // match on. Candidates are the authorized live pods plus, when the store is
-// wired, historical pod names from label discovery and, for build reads, the
-// service's own deploy IDs — never a cross-resource enumeration.
-func (s *Service) translateInstanceFilter(ctx context.Context, resourceID, namespace string, isBuildSource bool, q *LogQuery, live []ids.InstanceCandidate) {
+// wired, historical pod names from label discovery — never a cross-resource
+// enumeration. A build line names no instance (scopeToBuildLines), so no
+// build pod or deploy is a candidate (which w32/105 made a deploy's id).
+func (s *Service) translateInstanceFilter(ctx context.Context, resourceID, namespace string, q *LogQuery, live []ids.InstanceCandidate) {
 	if len(q.Instance) == 0 {
 		return
 	}
@@ -3397,22 +3390,19 @@ func (s *Service) translateInstanceFilter(ctx context.Context, resourceID, names
 	if s.LabelValues != nil {
 		disc := *q
 		disc.Instance = nil
-		// One discovery per store read: a build type beside others is two
-		// (storeReads), and their instances are the union.
+		// One discovery per store read beside build lines, which name no
+		// instance (scopeToBuildLines): a build type beside others is two
+		// (storeReads).
 		for _, part := range disc.normalized().storeReads() {
+			if part.includesBuild() {
+				continue
+			}
 			vals, err := s.LabelValues(ctx, namespace, LabelInstance, part)
 			if err != nil {
 				continue
 			}
 			for _, name := range vals {
 				addCand(name)
-			}
-		}
-	}
-	if s.DeployProgress != nil && q.includesBuild() {
-		if rows, err := s.DeployProgress(ctx, resourceID, q.End); err == nil {
-			for _, d := range rows {
-				addCand(publicBuildID(isBuildSource, d.ID))
 			}
 		}
 	}
@@ -3452,14 +3442,16 @@ func setLogEntryResource(entry *LogEntry, resource string) {
 }
 
 // tagLogEntry stamps entry with resource and its instance's public id, which
-// name gives for the line's pod. A line of a resource whose lines name no
-// instance (namesNoInstances) carries none.
+// name gives for the line's pod. A build line, and a line of a resource whose
+// lines name no instance (namesNoInstances), carries none: Render's build
+// line names its build alone (w6/m1163). A build pod's name has named its
+// build by then (buildIndex.label).
 func tagLogEntry(entry *LogEntry, resource string, name func(pod string) string) {
 	if entry.Labels == nil {
 		entry.Labels = map[string]string{}
 	}
 	entry.Labels["service"] = resource
-	if namesNoInstances(resource) {
+	if namesNoInstances(resource) || entry.Labels[LabelType] == LogTypeBuild {
 		delete(entry.Labels, LabelInstance)
 		return
 	}
@@ -3619,11 +3611,6 @@ func (s *Service) collectPreDeployLogs(ctx context.Context, appNS, resource stri
 	if err := q.compileLevelFilter(); err != nil {
 		return nil, err
 	}
-	// The pod writes only buildLineLevel. Platform narration comes from
-	// durable build history, so no other level can match this source.
-	if q.levelFilter != nil && q.levelFilter.MatchString(buildLineLevel) == q.negates(LabelLevel) {
-		return nil, nil
-	}
 	pods, err := s.PreDeployPods(ctx, q.App, appNS)
 	if err != nil {
 		return nil, err
@@ -3747,7 +3734,7 @@ func parseContainerLogLine(service, pod, container, logType, line string) LogEnt
 
 // tenantLogEntry is a line a container wrote. An App line carries the level
 // the shipper would store for it (appLineLevel), and a build or pre-deploy
-// line buildLineLevel, so a tail's line has the labels the same line has in
+// line its buildLevel, so a tail's line has the labels the same line has in
 // history, and a tail's level filter selects what history's does (w8/m147).
 func tenantLogEntry(service, pod, container, logType, ts, msg string) LogEntry {
 	entry := newLogEntry(service, pod, container, logType, ts, msg)
@@ -3755,18 +3742,10 @@ func tenantLogEntry(service, pod, container, logType, ts, msg string) LogEntry {
 	case LogTypeApp:
 		entry.Labels[LabelLevel] = appLineLevel(msg)
 	case LogTypeBuild, LogTypePreDeploy:
-		entry.Labels[LabelLevel] = buildLineLevel
+		entry.Labels[LabelLevel] = buildLevel(entry.Message)
 	}
 	return entry
 }
-
-// buildLineLevel is the level Render gives every line its build writes, the
-// build command's own output and the build's `==>` lines alike, where the
-// platform's deploy narration carries none (w4/833; docs/ADR018/logs.md, Build
-// logs). The shipper's build_logs pipeline stores it on each build and
-// pre-deploy pod line (deploy/gitops/base/log-shipper.yaml), and
-// TestBuildLineLevelMatchesShipper keeps the two equal.
-const buildLineLevel = "info"
 
 // capLogMessage applies maxLogMessageBytes. Every reader — live pod stream,
 // fallback, and durable history — returns messages through it, so one emitted

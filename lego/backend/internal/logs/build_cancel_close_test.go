@@ -262,8 +262,9 @@ func TestOnlyABuildStoppedByItsCancelIsLookedFor(t *testing.T) {
 }
 
 // A window that opens between the close and the held verdict lists the
-// deploy's instance, as its read returns the verdict.
-func TestInstanceDiscoveryFindsAHeldVerdict(t *testing.T) {
+// deploy's build, as its read returns the verdict. A build line names no
+// instance (w6/m1163), so none is listed.
+func TestBuildDiscoveryFindsAHeldVerdict(t *testing.T) {
 	svc, _ := canceledBuildService(t, canceledMidBuild(), buildOutput(downloadingCache, cancelLateLine))
 	svc.LabelValues = func(context.Context, string, string, LogQuery) ([]string, error) { return nil, nil }
 	q := LogQuery{App: "web", Types: []string{LogTypeBuild}, Since: cancelLateLine, End: cancelLateLine.Add(time.Minute)}
@@ -279,12 +280,15 @@ func TestInstanceDiscoveryFindsAHeldVerdict(t *testing.T) {
 	if !slices.Equal(read, []string{downloadingCache, deployCanceled}) {
 		t.Fatalf("read = %v, want the late line and the verdict", read)
 	}
-	got, err := svc.LogLabelValues(context.Background(), LabelInstance, q)
+	got, err := svc.LogLabelValues(context.Background(), LabelBuild, q)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := projectLogInstance("web", "dep-cancel"); !slices.Contains(got, want) {
-		t.Errorf("instances = %v, want %s among them", got, want)
+	if !slices.Contains(got, "dep-cancel") {
+		t.Errorf("builds = %v, want dep-cancel among them", got)
+	}
+	if got, err := svc.LogLabelValues(context.Background(), LabelInstance, q); err != nil || len(got) != 0 {
+		t.Errorf("instances = %v (%v), want none", got, err)
 	}
 }
 

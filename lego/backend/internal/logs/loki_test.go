@@ -506,7 +506,9 @@ func TestHistoryAndLiveConvergeAcrossTheMessageCap(t *testing.T) {
 // fakeLoki captures the first and last request (path + query), and every
 // request's query since reads was last cleared, and replies with body. A
 // day-ordered discovery reads several days at once (readByDay), so the
-// handler holds mu.
+// handler holds mu. A body with no build stream holds no build line, so a
+// read of build streams (a type-less App read's build part, w6/m1163) is
+// answered empty and not captured, as a store with no build would answer it.
 type fakeLoki struct {
 	srv         *httptest.Server
 	mu          sync.Mutex
@@ -518,11 +520,43 @@ type fakeLoki struct {
 	body        string
 }
 
+// buildless is a fake store h that holds no build line: it answers every
+// read with the same lines, so its read of build streams (a type-less App
+// read's build part, w6/m1163) answers none, as a store with no build would.
+func buildless(h LogHistorySource) LogHistorySource {
+	return func(ctx context.Context, namespace string, q LogQuery) ([]LogEntry, error) {
+		if slices.Equal(q.Types, []string{LogTypeBuild}) {
+			return nil, nil
+		}
+		return h(ctx, namespace, q)
+	}
+}
+
+// buildlessLoki is a fake Loki handler h that holds no build stream: a read
+// of build streams answers none.
+func buildlessLoki(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !strings.Contains(r.URL.Query().Get("query"), `type="build"`) {
+			h(w, r)
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/query_range") {
+			_, _ = w.Write([]byte(lokiResp()))
+			return
+		}
+		_, _ = w.Write([]byte(`{"status":"success","data":[]}`))
+	}
+}
+
 func newFakeLoki(body string) *fakeLoki {
 	f := &fakeLoki{status: http.StatusOK, body: body}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		if strings.Contains(r.URL.Query().Get("query"), `type="build"`) && !strings.Contains(f.body, `"type":"build"`) {
+			buildlessLoki(nil)(w, r)
+			return
+		}
 		if f.firstValues == nil {
 			f.firstValues = r.URL.Query()
 		}
@@ -1267,7 +1301,7 @@ func TestRawUnicodeHistoryAgreesAcrossAdapters(t *testing.T) {
 	for i := 0; i < 1005; i++ {
 		lines = append(lines, line{base.Add(time.Second + time.Duration(i)*time.Millisecond).UnixNano(), fmt.Sprintf("padding-%04d", i)})
 	}
-	loki := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	loki := httptest.NewServer(buildlessLoki(func(w http.ResponseWriter, r *http.Request) {
 		v := r.URL.Query()
 		start, _ := strconv.ParseInt(v.Get("start"), 10, 64)
 		end, _ := strconv.ParseInt(v.Get("end"), 10, 64)

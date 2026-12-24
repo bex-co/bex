@@ -17,11 +17,15 @@ limitations under the License.
 package logs
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -30,6 +34,9 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/testenv"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // w8/m159 t001: Render's `type` is a list that includes build, and the pinned
@@ -163,7 +170,7 @@ func TestBuildLogsCombinedWithAPartialScanStopAtItsEdge(t *testing.T) {
 // type-less WebSocket tail opened at the trigger (pkg/tui/flows/log.go:
 // TailLogsFlow). Render's subscription carries build lines there too, so the
 // build shows while it runs, then the new instance's own lines (w8/m159).
-// The dashboard's SSE tail with no type keeps app and request lines only.
+// A build line reads as Render's: `type: app`, and no instance (w6/m1163).
 func TestTypelessWebSocketTailCarriesBuildAndAppLines(t *testing.T) {
 	soon := func(d time.Duration) string { return time.Now().Add(d).UTC().Format(time.RFC3339Nano) }
 	// Every pod's lines are known up front: the fake stream reads the map
@@ -188,7 +195,7 @@ func TestTypelessWebSocketTailCarriesBuildAndAppLines(t *testing.T) {
 	if err := svc.Client.Create(context.Background(), build); err != nil {
 		t.Fatalf("start the build: %v", err)
 	}
-	got := map[string]string{}
+	got := map[string][]renderLabel{}
 	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	for len(got) < 2 {
 		_, payload, err := conn.ReadMessage()
@@ -199,14 +206,174 @@ func TestTypelessWebSocketTailCarriesBuildAndAppLines(t *testing.T) {
 		if err := json.Unmarshal(payload, &line); err != nil {
 			t.Fatalf("frame %s is not a Log: %v", payload, err)
 		}
-		for _, l := range line.Labels {
-			if l.Name == "type" {
-				got[l.Value] = line.Message
+		got[line.Message] = line.Labels
+	}
+	wantBuild := []renderLabel{{"resource", "web"}, {LabelLevel, "info"}, {LabelType, LogTypeApp}}
+	if labels, ok := got["==> Running build command 'true'..."]; !ok || !slices.Equal(labels, wantBuild) {
+		t.Errorf("build line labels = %v (read %v), want %v", labels, ok, wantBuild)
+	}
+	if labels := got["app listening"]; !slices.Contains(labels, renderLabel{LabelType, LogTypeApp}) || !slices.ContainsFunc(labels, func(l renderLabel) bool { return l.Name == LabelInstance }) {
+		t.Errorf("app line labels = %v, want its instance and type app", labels)
+	}
+}
+
+// A cron job's read that names no type reads its build lines beside its
+// runs' app lines, as Render's does (w6/m1163); one naming app reads the runs
+// alone.
+func TestACronJobsTypelessReadCarriesItsBuild(t *testing.T) {
+	base := time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)
+	cron := sampleApp("nightly")
+	cron.Spec.Type = appv1alpha1.TypeCronJob
+	f := newFrontendLoki(t,
+		fakeStream{
+			labels: map[string]string{"namespace": "default", "app": "nightly", "type": LogTypeBuild, "pod": buildPod(3, "aaaaa"), "container": "build", "level": "info"},
+			stamps: []int64{base.Add(time.Second).UnixNano()},
+			text:   func(int64) string { return "yarn install v1.22.22" },
+		},
+		fakeStream{
+			labels: map[string]string{"namespace": "default", "app": "nightly", "type": LogTypeApp, "pod": "nightly-29433540-abcde", "container": "app", "level": "info"},
+			stamps: []int64{base.Add(time.Minute).UnixNano()},
+			text:   func(int64) string { return "run done" },
+		},
+	)
+	svc := newService(nil, cron)
+	svc.History = NewLokiSource(f.srv.URL, f.srv.Client())
+	for _, c := range []struct {
+		types []string
+		want  []string
+	}{{nil, []string{"yarn install v1.22.22", "run done"}}, {[]string{LogTypeApp}, []string{"run done"}}, {[]string{LogTypeBuild}, []string{"yarn install v1.22.22"}}} {
+		entries, err := svc.QueryLogs(context.Background(), LogQuery{App: "nightly", Types: c.types, Since: base, End: base.Add(time.Hour), Direction: DirectionForward})
+		if err != nil {
+			t.Fatalf("QueryLogs(type=%v): %v", c.types, err)
+		}
+		if got := messagesOf(entries); !slices.Equal(got, c.want) {
+			t.Errorf("type=%v = %q, want %q", c.types, got, c.want)
+		}
+		for _, e := range entries {
+			if e.Labels[LabelType] == LogTypeBuild && e.Labels[LabelInstance] != "" {
+				t.Errorf("build line %q names instance %q, want none", e.Message, e.Labels[LabelInstance])
 			}
 		}
 	}
-	if got[LogTypeBuild] != "==> Running build command 'true'..." || got[LogTypeApp] != "app listening" {
-		t.Errorf("lines by type = %v, want the build line and the app line", got)
+}
+
+// On the pinned Loki (BEX_TEST_LOKI_URL), a service's read naming no type
+// reads its build streams beside its app and request streams, as Render's
+// does (w6/m1163): the two selectors the read is split into are Loki's, and
+// `label=type` lists all three types.
+func TestATypelessReadCarriesBuildStreamsOnThePinnedLoki(t *testing.T) {
+	base := os.Getenv("BEX_TEST_LOKI_URL")
+	if base == "" {
+		testenv.Skip(t, "BEX_TEST_LOKI_URL not set")
+	}
+	base = strings.TrimRight(base, "/")
+	ws, resource := ids.New(ids.Workspace), ids.New(ids.Service)
+	app := logTenantNSApp("web", ws, resource)
+	now := time.Now()
+	since := now.Add(-time.Minute)
+	n := 0
+	push := func(labels map[string]string, line string) {
+		t.Helper()
+		n++
+		labels["namespace"], labels["app"], labels["app_id"] = app.Namespace, app.Name, resource
+		values := [][2]string{{strconv.FormatInt(since.Add(time.Duration(n)*time.Second).UnixNano(), 10), line}}
+		body, _ := json.Marshal(map[string]any{"streams": []any{map[string]any{"stream": labels, "values": values}}})
+		resp, err := http.Post(base+"/loki/api/v1/push", "application/json", bytes.NewReader(body))
+		if err != nil {
+			t.Fatalf("push: %v", err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode/100 != 2 {
+			t.Fatalf("push: HTTP %d", resp.StatusCode)
+		}
+	}
+	const (
+		buildLine   = "yarn install v1.22.22"
+		warningLine = "warning eslint@9.39.5: This version is no longer supported."
+		appLine     = "Server listening on 10000"
+	)
+	buildPodName := appv1alpha1.BuildJobName(app.Name, appv1alpha1.BuildRevision(4)) + "-x7k2p"
+	push(map[string]string{"container": "build", "type": LogTypeBuild, "pod": buildPodName, "level": "info"}, buildLine)
+	push(map[string]string{"container": "build", "type": LogTypeBuild, "pod": buildPodName, "level": "warning"}, warningLine)
+	push(map[string]string{"container": "app", "type": LogTypeApp, "pod": app.Name + "-5d8f7c9b4-q2w9z", "level": "info"}, appLine)
+	push(map[string]string{"type": LogTypeRequest, "method": "GET", "status": "404", "level": "warning"}, emptyInstanceRequestLine)
+
+	svc := newService(nil, app)
+	svc.History = NewLokiSource(base, nil)
+	svc.LabelValues = NewLokiLabelValuesSource(base, nil)
+	read := func(t *testing.T, q LogQuery) []string {
+		t.Helper()
+		q.App, q.Since, q.End, q.Limit, q.Direction = resource, since, now, 100, DirectionForward
+		var got []string
+		// Loki may answer a push's line a moment later.
+		for range 20 {
+			entries, err := svc.QueryLogs(context.Background(), q)
+			if err != nil {
+				t.Fatalf("QueryLogs(%+v): %v", q, err)
+			}
+			if got = messagesOf(entries); len(got) > 0 {
+				break
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		return got
+	}
+	for _, c := range []struct {
+		name string
+		q    LogQuery
+		want []string
+	}{
+		{"no type", LogQuery{}, []string{buildLine, warningLine, appLine, emptyInstanceRequestLine}},
+		{"type=app&type=request", LogQuery{Types: []string{LogTypeApp, LogTypeRequest}}, []string{appLine, emptyInstanceRequestLine}},
+		{"type=build", LogQuery{Types: []string{LogTypeBuild}}, []string{buildLine, warningLine}},
+		{"level=warning", LogQuery{Level: []string{"warning"}}, []string{warningLine, emptyInstanceRequestLine}},
+		{"statusCode=404", LogQuery{StatusCode: []string{"404"}}, []string{emptyInstanceRequestLine}},
+	} {
+		if got := read(t, c.q); !slices.Equal(got, c.want) {
+			t.Errorf("%s = %q, want %q", c.name, got, c.want)
+		}
+	}
+	got, err := svc.LogLabelValues(context.Background(), LabelType, LogQuery{App: resource, Since: since, End: now})
+	if err != nil || !slices.Equal(got, []string{LogTypeApp, LogTypeBuild, LogTypeRequest}) {
+		t.Errorf("label=type = %v (%v), want [app build request]", got, err)
+	}
+}
+
+// The dashboard's SSE tail that names no type follows the build beside the
+// pods too, as Render's subscription does (w6/m1163), and keeps a build
+// line's stored type, which the deploy viewer buckets by.
+func TestTypelessSSETailCarriesBuildLines(t *testing.T) {
+	soon := func(d time.Duration) string { return time.Now().Add(d).UTC().Format(time.RFC3339Nano) }
+	lines := map[string][]string{
+		"web-1":              {soon(time.Hour+time.Second) + " app listening"},
+		"bld-web-gen-2-next": {soon(time.Hour) + " warning eslint@9.39.5: This version is no longer supported."},
+	}
+	svc := newService(lines, sampleApp("web"), podFor("web", "web-1"))
+	svc.BuildNamespace = "builds"
+	svc.BuildPodWaitInterval = 10 * time.Millisecond
+	srv := revalidationTestServer(svc)
+	defer srv.Close()
+
+	done := make(chan []renderLog, 1)
+	go func() {
+		got, _ := subscribeCollect(t, srv.URL, "sse", "/v1/logs/subscribe?resource=web", "", 2, 100*time.Millisecond)
+		done <- got
+	}()
+	time.Sleep(100 * time.Millisecond)
+	build := buildPodFor("web", "bld-web-gen-2-next", "builds", "buildkit", time.Now())
+	if err := svc.Client.Create(context.Background(), build); err != nil {
+		t.Fatalf("start the build: %v", err)
+	}
+	byMessage := map[string][]renderLabel{}
+	for _, l := range <-done {
+		byMessage[l.Message] = l.Labels
+	}
+	wantBuild := []renderLabel{{"resource", "web"}, {LabelLevel, "warning"}, {LabelType, LogTypeBuild}}
+	if got, ok := byMessage["warning eslint@9.39.5: This version is no longer supported."]; !ok || !slices.Equal(got, wantBuild) {
+		t.Errorf("SSE build line labels = %v (read %v), want %v; read %v", got, ok, wantBuild, byMessage)
+	}
+	if _, ok := byMessage["app listening"]; !ok {
+		t.Errorf("SSE tail missed the app line: %v", byMessage)
 	}
 }
 

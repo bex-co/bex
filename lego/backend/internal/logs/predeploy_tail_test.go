@@ -173,15 +173,16 @@ func TestWebSocketBuildTailCarriesPreDeployOutputInOrderWithHistoryIDs(t *testin
 		return slices.Clone(rows), nil
 	}
 
-	// History read mirrors what Alloy's build_pods pipeline stores in Loki.
+	// History read mirrors what Alloy's build_pods pipeline stores in Loki,
+	// each line's level its words' (buildLevel).
 	svc.History = func(context.Context, string, LogQuery) ([]LogEntry, error) {
 		return []LogEntry{
 			{Timestamp: buildAt.Format(time.RFC3339Nano), Message: "==> Build successful 🎉",
-				Labels: map[string]string{LabelType: LogTypeBuild, LabelInstance: buildPodName, LabelLevel: buildLineLevel, "container": "buildkit"}},
+				Labels: map[string]string{LabelType: LogTypeBuild, LabelInstance: buildPodName, LabelLevel: buildLevel("==> Build successful 🎉"), "container": "buildkit"}},
 			{Timestamp: out1At.Format(time.RFC3339Nano), Message: out1,
-				Labels: map[string]string{LabelType: LogTypeBuild, LabelInstance: stepPodName, LabelLevel: buildLineLevel, "container": core.PreDeployContainer}},
+				Labels: map[string]string{LabelType: LogTypeBuild, LabelInstance: stepPodName, LabelLevel: buildLevel(out1), "container": core.PreDeployContainer}},
 			{Timestamp: out2At.Format(time.RFC3339Nano), Message: out2,
-				Labels: map[string]string{LabelType: LogTypeBuild, LabelInstance: stepPodName, LabelLevel: buildLineLevel, "container": core.PreDeployContainer}},
+				Labels: map[string]string{LabelType: LogTypeBuild, LabelInstance: stepPodName, LabelLevel: buildLevel(out2), "container": core.PreDeployContainer}},
 		}, nil
 	}
 

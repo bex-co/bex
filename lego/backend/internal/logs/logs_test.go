@@ -882,7 +882,8 @@ func TestFollowBuildLogsStreamsNewestActiveBuildPod(t *testing.T) {
 		t.Fatalf("build entries = %+v, want newest build's two lines", entries)
 	}
 	for _, entry := range entries {
-		if entry.Labels[LabelType] != LogTypeBuild || entry.Labels["instance"] != ids.ServiceInstanceID("web", newest.Name) || entry.Labels["container"] != "buildkit" {
+		// A build line names no instance, as Render's names none (w6/m1163).
+		if entry.Labels[LabelType] != LogTypeBuild || entry.Labels["instance"] != "" || entry.Labels["container"] != "buildkit" {
 			t.Errorf("build labels = %+v", entry.Labels)
 		}
 	}
@@ -1011,7 +1012,9 @@ func TestQueryLogsSynthesizesProgressLinesForExplicitBuildType(t *testing.T) {
 		if e.Message == "#1 real build line" {
 			continue
 		}
-		if e.Labels[LabelType] != LogTypeBuild || e.Labels[LabelInstance] != ids.ServiceInstanceID("web", "dep-progress-1") || e.Labels["container"] != progressContainer {
+		// A platform line names its deploy as its build, and no instance
+		// (w6/m1163).
+		if e.Labels[LabelType] != LogTypeBuild || e.Labels[LabelBuild] != "dep-progress-1" || e.Labels[LabelInstance] != "" || e.Labels["container"] != progressContainer {
 			t.Errorf("synthesized labels = %+v", e.Labels)
 		}
 	}
@@ -1099,25 +1102,31 @@ func TestQueryLogsProgressTerminalLineIsTypeAware(t *testing.T) {
 	}
 }
 
-// A query that does not explicitly ask for build logs gets no narration — the
-// same condition under which the store selector excludes build streams.
-func TestQueryLogsNoProgressLinesWithoutExplicitBuildType(t *testing.T) {
+// A query that names no type reads a service's build lines beside its app
+// lines, its narration included, as Render's read does (w6/m1163); one that
+// names app alone narrates nothing, as the store selector reads no build
+// stream for it.
+func TestQueryLogsNarrateOnlyAReadOfBuildLines(t *testing.T) {
 	app := sampleApp("web")
 	app.Spec.Repo = "https://github.com/x/y.git"
 	svc := newService(nil, app)
-	svc.History = func(context.Context, string, LogQuery) ([]LogEntry, error) {
+	svc.History = buildless(func(context.Context, string, LogQuery) ([]LogEntry, error) {
 		return []LogEntry{{Timestamp: "2026-07-17T20:17:00Z", Message: "app noise", Labels: map[string]string{LabelType: LogTypeApp}}}, nil
-	}
+	})
 	svc.DeployProgress = func(context.Context, string, time.Time) ([]DeployProgress, error) {
 		return []DeployProgress{inFlightDeploy()}, nil
 	}
-	entries, err := svc.QueryLogs(context.Background(), LogQuery{App: "web"})
-	if err != nil {
-		t.Fatalf("QueryLogs: %v", err)
-	}
-	for _, e := range entries {
-		if strings.HasPrefix(e.Message, "==>") {
-			t.Errorf("untyped query synthesized %q — narration must be explicit-build only", e.Message)
+	for _, c := range []struct {
+		types    []string
+		narrated bool
+	}{{nil, true}, {[]string{LogTypeApp}, false}, {[]string{LogTypeApp, LogTypeRequest}, false}} {
+		entries, err := svc.QueryLogs(context.Background(), LogQuery{App: "web", Types: c.types})
+		if err != nil {
+			t.Fatalf("QueryLogs(type=%v): %v", c.types, err)
+		}
+		narrated := slices.ContainsFunc(entries, func(e LogEntry) bool { return e.Message == "==> Build queued" })
+		if narrated != c.narrated || !slices.ContainsFunc(entries, func(e LogEntry) bool { return e.Message == "app noise" }) {
+			t.Errorf("type=%v read %+v, want the app line and narration %v", c.types, entries, c.narrated)
 		}
 	}
 }
