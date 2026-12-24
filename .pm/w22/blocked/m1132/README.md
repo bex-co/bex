@@ -1,6 +1,6 @@
 # w22 · m1132 — The operator stops reading Traefik middlewares, and a build-namespace NetworkPolicy that no longer exists, from the API server on every App pass
 
-**Worker:** worker22 **Goal:** the operator serves its unstructured reads from the informer cache wherever its ClusterRole may list the kind, and stops sweeping for a legacy object production no longer has, so most of its 404s and middleware reads leave the API server. **Status:** blocked (t001, t002, t004, t005 done in `434f98c80f`; every operator pod since pin `dbce7dcd7a03` (2026-12-20T00:37Z) runs it. t003's end sample of 2026-12-22T23:10Z to 23:30Z found that the middleware reads, the NetworkPolicy 404s and memory meet point 3, and the operator's GETs answered 404 do not: tenant Secrets that Database passes read, filed as [w22/119](../../done/119.md). w22/119's fix shipped in `7c467b8416`, and t003 re-reads them once production has run it for 24 hours; see the 2026-12-23 and 2026-12-24 records below)
+**Worker:** worker22 **Goal:** the operator serves its unstructured reads from the informer cache wherever its ClusterRole may list the kind, and stops sweeping for a legacy object production no longer has, so most of its 404s and middleware reads leave the API server. **Status:** blocked (t001, t002, t004, t005 done in `434f98c80f`; every operator pod since pin `dbce7dcd7a03` (2026-12-20T00:37Z) runs it. t003's end sample of 2026-12-22T23:10Z to 23:30Z found that the middleware reads, the NetworkPolicy 404s and memory meet point 3, and the operator's GETs answered 404 do not: tenant Secrets that Database passes read, filed as [w22/119](../../done/119.md). w22/119's fix shipped in `7c467b8416` and has run on production since 2026-12-23T14:13:44Z. Each pin restarts the operator, so its own counter covers only the running process: 0.521 GETs answered 404 a second over 3.72 hours on 2026-12-24, lifted over the bar by the passes of Apps being deleted, filed as [w22/131](../../131.md). t003 took a start sample of all three API servers at 14:44Z and reads the 24 hours across processes from them; see the 2026-12-24T14:45Z record below)
 
 ## Tasks (in order)
 
@@ -198,3 +198,49 @@ Total: **6 tasks, ~3h20m**.
 - **Not read:** at 12:15Z the window is 22 hours, so t003 took no reading.
 - **Gate:** `date gate: 2026-12-24T14:30Z`, 24 hours after the 14:13:44Z start, with a quarter of an hour's margin.
 - **Next (t003, then t006):** the 2026-12-23 record's steps 2 to 4, with the window starting at 2026-12-23T14:13:44Z on `sha256:ba6e5399…`.
+
+## The fix's 24 hours: the latest process reads 0.52 a second, so a start sample for a read across processes (2026-12-24T14:45Z)
+
+- **Unblock (verified finding, affects t003):** the date gate 2026-12-24T14:30Z has passed, and production's newest pin, `9041f9a5e17a` (`6e416172ed`, 10:56Z), carries `7c467b8416` (`git merge-base --is-ancestor`). `bash scripts/ops/fetch-app-kubeconfig.sh` fetched the app cluster's kubeconfig at 14:30Z.
+- **The window's operator pods.** Six pods ran from 2026-12-23T14:13:44Z, one after another, each on a pin that carries `7c467b8416`. None restarted (Prometheus `kube_pod_created`, `kube_pod_container_info`, `kube_pod_container_status_restarts_total`):
+
+  | image | pin | pod created | last seen | working set max |
+  | --- | --- | --- | --- | --- |
+  | `sha256:ba6e5399…` | `a55a8a10e691` | 2026-12-23T14:13:07Z | 14:47Z | 90.7 MiB |
+  | `sha256:ea751f1a…` | `e3d8daead8cf` | 2026-12-23T14:46:50Z | 21:48Z | 136.0 MiB |
+  | `sha256:29f7b302…` | `c021b2d71208` | 2026-12-23T21:48:26Z | 2026-12-24T00:34Z | 111.2 MiB |
+  | `sha256:29f7b302…` | `c021b2d71208`, rolled again with the same image | 2026-12-24T00:34:21Z | 04:23Z | 155.1 MiB |
+  | `sha256:a8c9c979…` | `21240698efad` | 2026-12-24T04:22:59Z | 11:01Z | 159.8 MiB |
+  | `sha256:b06187ce…` | `9041f9a5e17a` | 2026-12-24T11:00:35Z | running | 115.9 MiB |
+
+- **Point 3, the operator's 404s: the only direct read is over the bar.** Each pin restarts the pod, and Prometheus keeps no `rest_client_requests_total`, so the operator's own counter covers only the running process: `sha256:b06187ce…`, started 11:01:13Z.
+  - By 14:44:18Z, 3.72 hours, it sent 6,973 GETs answered 404: 0.521 a second against the bar's 0.5. At 14:33:06Z it stood at 0.502. Before: 0.81 from 2026-12-22T22:38Z, 4.46 at filing and 7.96 on 2026-12-15.
+  - It also sent 13.63 GETs answered 200 and 1.02 PUTs a second. 267 PUTs were answered 409, and its logs name App objects for 103 of the conflicts and no CloudNativePG Cluster.
+  - Its API server is the one started 2026-12-18T07:20:26Z: from 14:33:20Z to 14:42:39Z, that server answered 560 GETs with 404 and the operator counted 556. Of the 560, 442 were tenant Secrets, 64 Certificates, 40 NetworkPolicies and 12 Jobs.
+  - Quiet, from 14:39:57Z to 14:47:07Z, the operator sent 0.333 a second. On its server from 14:42:44Z to 14:47:13Z: tenant Secrets 0.224 and Certificates 0.101.
+  - What lifts it over the bar is the passes of Apps being deleted. From 14:34:03Z to 14:40:00Z the server answered 486 GETs with 404, 1.36 a second. In those minutes the operator logged 36 `App finalization … pending` passes for four Apps QA deleted in `bex-canary` (14:36:12Z to 14:36:28Z) and only its steady App and Key Value passes besides. That is about 9 GETs answered 404 per finalization pass: 7.6 build-namespace Secrets, 1 execution-egress NetworkPolicy and 0.3 Jobs. The finalizer GETs each of them through the uncached build-plane client on every pass, two seconds apart, gone or not. Filed as [w22/131](../../131.md).
+  - Database passes no longer cost a 404: the operator ran 72 to 352 of them an hour in the window (Prometheus `controller_runtime_reconcile_time_seconds_count`), and ran 0.06 a second or fewer through the burst above.
+- **Across the 24 hours, an estimate, not a reading.** Loki holds 378 `App finalization` lines from the operator in the 24 hours to 14:13:44Z, for 75 Apps, 146 of them in the running process's 3.7 hours. With a last unlogged pass per App and 9 404s each, that is about 0.05 a second over the day. Added to the quiet 0.33 and each process's startup pass, the window most likely came to about 0.4 a second. The running process saw about 39 finalization passes an hour, against 16 over the day.
+- **Point 3, middlewares and NetworkPolicies: hold again.** From the 2026-12-22T23:10Z end sample to the start sample below, the three servers took 644 middleware GETs and 282 LISTs, and answered 1,050 NetworkPolicy GETs with 404. That longer window contains the fix's 88,236 seconds, so in those seconds there were at most 0.0105 middleware reads and 0.0119 NetworkPolicy 404s a second, every client included. Before: 5.1 middleware GETs and 0.73 LISTs, and 1.46 NetworkPolicy 404s a second.
+- **Point 3, memory: holds again.** The working set's maximum over the window, across the six pods, is 159.8 MiB, under the bar of 200 MiB; no pod restarted. The running operator reported 119.7 to 122.9 MiB resident in its reads from 14:33Z to 14:47Z.
+- **The reads left, on the operator's server, quiet (14:42:44Z to 14:47:13Z):**
+  - tenant Secrets: 11.09 GETs a second answered 200 and 0.224 answered 404. They were about 9.5 and 0.27 at filing, and 9.48 and 0.250 on 2026-12-22. Nothing in this milestone or w22/119 adds a Secret read; the 200s follow App passes, which ran 1.12 a second in the running process against 0.86 to 1.10 on 2026-12-22. They stay uncached by design.
+  - Certificates: 0.101 GETs a second answered 404, the Key Value controller's reads through `APIReader`, about one per Key Value pass.
+  - barman ObjectStores: 0.149 GETs a second, read directly by design (`uncachedUnstructuredKinds`).
+  - Traefik middlewares and NetworkPolicies: none.
+  - CloudNativePG Clusters: 1.12 GETs a second on this server and 1.32 on the server started 07:15:29Z, which the operator is not connected to: other clients' reads, as on 2026-12-22.
+  - The operator's other GETs go to kinds other clients read too: pods, deployments, nodes and endpoints, each under 0.6 a second.
+- **Start sample, API servers.** The same columns and method as the earlier tables, with Jobs answered 404 added. No server restarted since 2026-12-22: the start times are those of the 2026-12-22 end sample.
+
+  | server started | read at | total | GET 200 | GET 404 | secrets GET 200 | secrets GET 404 | middlewares GET | middlewares LIST | networkpolicies GET 404 | certificates GET 200 | certificates GET 404 | objectstores GET | clusters GET | jobs GET 404 |
+  | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+  | 2026-12-18T07:15:29Z | 14:44:20Z | 16297676 | 8192855 | 678230 | 3839611 | 146488 | 621238 | 88869 | 179323 | 17594 | 37758 | 182766 | 608913 | 1132 |
+  | 2026-12-18T07:20:26Z | 14:44:19Z | 9034896 | 3899660 | 51875 | 875560 | 31828 | 650 | 248 | 546 | 3164 | 8487 | 57478 | 405625 | 264 |
+  | 2026-12-22T05:09:24Z | 14:44:22Z | 1917681 | 1013293 | 19682 | 390091 | 13008 | 29 | 135 | 281 | 1248 | 3662 | 3691 | 13692 | 167 |
+
+- **Start sample, operator side** (14:44:18Z, process started 11:01:13Z on `sha256:b06187ce…`): GET answered 200 `182415`, GET answered 404 `6973`, PUT answered 200 `13681`, PUT answered 409 `267`; resident memory 122.0 MiB.
+- **Gate:** `date gate: 2026-12-25T15:00Z`, 24 hours after the start sample with a quarter of an hour's margin.
+- **Next (t003, then t006), at or after 2026-12-25T15:00Z:**
+  1. Read all three API servers again, retrying until all three start times are seen, and diff each row against the table above. A server whose start time changed restarted: name it, use its counters since its new start, and say how many hours went unread.
+  2. Sum the three servers' tenant Secret, Certificate, NetworkPolicy and Job GETs answered 404 over the window. That sum counts every client's reads of those kinds, and the operator's 404s are those kinds: 558 of the 560 above. It is therefore at least the operator's 404s across every process in the window. Write it here with the three servers' GETs answered 404 of every kind beside it, and the operator's own counter since its process start, naming its image and the hours it covers.
+  3. If the sum is at most 0.5 a second, point 3 holds: write that here, mark t003 done and run t006. If it is over, find the operator's server by matching its 404s over ten minutes, name each read over the bar with its rate, and park again until [w22/131](../../131.md)'s fix has run on production for 24 hours.
