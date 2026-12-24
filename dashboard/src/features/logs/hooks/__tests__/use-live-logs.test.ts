@@ -385,6 +385,12 @@ describe("useLiveLogs", () => {
     expect(params(last!.url).get("startTime")).toBe("2026-08-27T01:00:00.000Z");
   });
 
+  // The view beside the tail reads the window's history itself (w4/868).
+  it("asks for no replay of the window's request lines", () => {
+    renderHook(() => useLiveLogs(baseOpts({ type: "request" })));
+    expect(params(last!.url).get("replayRequests")).toBe("false");
+  });
+
   it("sends an opted-in display textMode only alongside text (w4/m189)", () => {
     renderHook(() =>
       useLiveLogs(

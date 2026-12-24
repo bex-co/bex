@@ -393,6 +393,36 @@ func TestProjectTailFollowsTheScopeAsItChanges(t *testing.T) {
 	}
 }
 
+// A tail replays the request lines since its start once: a service that leaves
+// the project and comes back does not send them again (w4/868).
+func TestProjectTailDoesNotReplayAReturningServicesRequestLines(t *testing.T) {
+	svc, project := projectFixture()
+	svc.ProjectRescopeInterval = 50 * time.Millisecond
+	svc.RequestPollInterval = 5 * time.Millisecond
+	store := &outageStore{}
+	now := time.Now()
+	store.add("web-1", now.Add(-5*time.Minute), "GET /earlier")
+	svc.History = store.history
+	web := project.resources[0]
+	project.set(web)
+	go func() {
+		time.Sleep(120 * time.Millisecond)
+		project.set()
+		time.Sleep(120 * time.Millisecond)
+		store.add("web-1", time.Now(), "GET /back")
+		project.set(web)
+	}()
+	rec := subscribeProject(t, svc, url.Values{
+		"project": {"prj-observed"}, "type": {"request"},
+		"startTime": {now.Add(-10 * time.Minute).Format(time.RFC3339Nano)},
+	}, 600*time.Millisecond)
+	for _, line := range []string{"GET /earlier", "GET /back"} {
+		if n := strings.Count(rec.Body.String(), line); n != 1 {
+			t.Errorf("%q was sent %d times, want once; tail => %d %s", line, n, rec.Code, rec.Body.String())
+		}
+	}
+}
+
 // A tail refuses before any streaming header what a read refuses: a scope
 // over the cap (named), an invalid document, both a resource and a project.
 func TestProjectTailRefusesBeforeStreaming(t *testing.T) {

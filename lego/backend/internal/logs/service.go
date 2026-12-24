@@ -533,6 +533,11 @@ type LogQuery struct {
 	// dashboard's SSE tails keep their own contract: the deploy page's build
 	// tail ends with its build.
 	renderStream bool
+	// noReplay is a request lines' tail opened beside a history read: it begins
+	// storeTailOverlap back and leaves what came before Since to that read. The
+	// dashboard's stream asks for it (replayRequests=false), and a Last-Event-ID
+	// overrides it.
+	noReplay bool
 	// pace is a scoped tail follower's share of the tail's polling
 	// (tailPace). Set by followDynamicScope, never by a caller; the zero
 	// value polls on every tick.
@@ -2798,9 +2803,10 @@ func (c *requestCursor) admitAt(ts time.Time, e LogEntry) bool {
 
 const (
 	// requestTailMaxLines and requestTailMaxAge bound what a tail of request
-	// lines catches up on: a longer backlog, after a store outage or behind a
-	// service that writes faster than the tail reads, is skipped, and the tail
-	// says so (missedRequestsEntry). The dashboard keeps as many live lines.
+	// lines catches up on: a longer backlog, after a store outage, from a start
+	// further back or behind a service that writes faster than the tail reads, is
+	// skipped, and the tail says so (missedRequestsEntry). The dashboard keeps as
+	// many live lines.
 	requestTailMaxLines = 5000
 	requestTailMaxAge   = time.Hour
 )
@@ -2811,7 +2817,7 @@ const (
 func missedRequestsEntry(from, to time.Time) LogEntry {
 	return LogEntry{
 		Timestamp: to.UTC().Format(time.RFC3339Nano),
-		Message: fmt.Sprintf("==> Some request logs between %s and %s are missing from this live tail. Search that time range to see them.",
+		Message: fmt.Sprintf("==> This live tail leaves out request logs between %s and %s. Search that time range to see them.",
 			from.UTC().Format(time.RFC3339), to.UTC().Format(time.RFC3339)),
 		Labels: map[string]string{LabelType: LogTypeRequest, "container": progressContainer},
 	}
@@ -2833,9 +2839,9 @@ func isMissedRequests(e LogEntry) bool {
 //
 // It keeps its position as a sandbox group's tail does (storeTailState), with
 // a cursor per instance, so the first read after an outage starts where the
-// last good one ended (w4/867). Its first read starts at most storeTailOverlap
-// back, whatever the subscription's start: the history read beside the tail
-// has the rest.
+// last good one ended (w4/867). Its first read starts at the subscription's
+// start, or its Last-Event-ID, within the same bounds (w4/868); see noReplay for
+// the tail that has a history read beside it.
 func (s *Service) pollRequestLogs(ctx context.Context, q LogQuery, namespace string, ch chan<- LogEntry) {
 	q.Types = []string{LogTypeRequest}
 	st := newRequestTailState(q, time.Now())
@@ -2846,6 +2852,12 @@ func (s *Service) pollRequestLogs(ctx context.Context, q LogQuery, namespace str
 		case <-ctx.Done():
 			return context.Cause(ctx)
 		}
+	}
+	leftOut := func(from, to time.Time) error {
+		if !q.End.IsZero() {
+			to = earlier(to, q.End)
+		}
+		return send(missedRequestsEntry(from, to))
 	}
 	// skippedFrom is where a span the tail gave up on begins, until a read
 	// succeeds and the reader is told. backlog counts the lines read since
@@ -2869,7 +2881,7 @@ func (s *Service) pollRequestLogs(ctx context.Context, q LogQuery, namespace str
 			}
 			from := skippedFrom
 			skippedFrom = time.Time{}
-			return send(missedRequestsEntry(from, resumed))
+			return leftOut(from, resumed)
 		}
 		// The lines keep their pods' names, which the cursors go by; followPods
 		// names their resource and instance.
@@ -2895,7 +2907,7 @@ func (s *Service) pollRequestLogs(ctx context.Context, q LogQuery, namespace str
 		from, now := st.covered, time.Now()
 		backlog = 0
 		st.skipTo(now)
-		return send(missedRequestsEntry(from, now))
+		return leftOut(from, now)
 	}
 	if tick() != nil {
 		return

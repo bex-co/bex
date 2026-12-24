@@ -239,7 +239,7 @@ describe("useLiveLogs with a project scope", () => {
       },
     });
     expect(url).toMatch(
-      /\/v1\/logs\/subscribe\?resource=srv-web&ownerId=tea-a$/,
+      /\/v1\/logs\/subscribe\?resource=srv-web&ownerId=tea-a&replayRequests=false$/,
     );
   });
 });

@@ -644,6 +644,9 @@ func (s *Service) followDynamicScope(ctx context.Context, q LogQuery, initial []
 	for _, id := range first {
 		start(id, len(first))
 	}
+	// A resource a rescope adds may be back after its earlier follower here
+	// ended, so it does not replay that one's request lines.
+	q.noReplay = true
 	rescope := time.NewTicker(s.projectRescopeInterval())
 	defer rescope.Stop()
 	// A scope with no resource has no follower to keep the stream alive.

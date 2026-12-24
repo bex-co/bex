@@ -115,6 +115,10 @@ export function subscribeUrl(opts: {
   // server takes the later of the two bounds, so the window is a floor, not a
   // re-read. Empty for a caller with no window.
   if (startTime) params.set("startTime", startTime);
+  // Every view with a tail reads the window's history itself, so the first
+  // connect does not ask for its request lines again. The browser's own
+  // reconnects still get the ones they missed, by Last-Event-ID (w4/868).
+  params.set("replayRequests", "false");
   return `${config.apiBaseUrl}/v1/logs/subscribe?${params.toString()}`;
 }
 

@@ -521,9 +521,13 @@ func serializedWriters(emit func(LogEntry) error, heartbeat func() error) (func(
 type tailFollow func(ctx context.Context, emit func(LogEntry) error, heartbeat func() error) error
 
 // resumeTail lowers q's bound to where this client's previous connection
-// stopped (the SSE Last-Event-ID), never below the caller's own window.
+// stopped (the SSE Last-Event-ID), never below the caller's own window. A
+// reconnect replays request lines from there even for a client that asked for
+// none (replayRequests=false): its history read is from before the drop.
 func resumeTail(r *http.Request, q *LogQuery) {
-	if resume, ok := resumeFrom(r.Header.Get("Last-Event-ID")); ok && resume.After(q.Since) {
+	resume, ok := resumeFrom(r.Header.Get("Last-Event-ID"))
+	q.noReplay = !ok && r.URL.Query().Get("replayRequests") == "false"
+	if ok && resume.After(q.Since) {
 		q.Since = resume
 	}
 }

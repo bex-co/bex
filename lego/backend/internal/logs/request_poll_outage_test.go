@@ -19,6 +19,9 @@ package logs
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -165,7 +168,7 @@ func TestRequestTailSendsOutageLinesShippedAfterTheStoreIsBack(t *testing.T) {
 func TestQuietRequestTailReadsStayShort(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		store := &outageStore{}
-		sent := outageTail(t, store, LogQuery{Since: time.Now().Add(-6 * time.Hour)})
+		sent := outageTail(t, store, LogQuery{Since: time.Now().Add(-30 * time.Minute)})
 		short := func(when string) {
 			t.Helper()
 			sent()
@@ -183,9 +186,6 @@ func TestQuietRequestTailReadsStayShort(t *testing.T) {
 			}
 		}
 		sent()
-		if first := store.takeReads()[0]; time.Since(first) > time.Minute {
-			t.Errorf("the first read started %v back, want a minute", time.Since(first))
-		}
 		short("just opened")
 		store.add("web-1", time.Now(), "one")
 		time.Sleep(time.Hour)
@@ -295,4 +295,100 @@ func TestRequestTailPastItsEndStaysSilent(t *testing.T) {
 		time.Sleep(3 * time.Hour)
 		wantMessages(t, "three hours later", sent(), "inside")
 	})
+}
+
+// A tail given a start sends the request lines stored since then, as it does
+// app lines: the Render CLI and the mobile app reconnect with their last line's
+// timestamp there, and the browser with its Last-Event-ID (w4/868).
+func TestRequestTailStartsWhereItWasAsked(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := &outageStore{}
+		opened := time.Now()
+		store.add("web-1", opened.Add(-40*time.Minute), "before the start")
+		store.add("web-1", opened.Add(-10*time.Minute), "ten minutes back")
+		store.add("web-2", opened.Add(-9*time.Minute), "nine minutes back")
+		store.add("web-1", opened.Add(-10*time.Second), "ten seconds back")
+		sent := outageTail(t, store, LogQuery{Since: opened.Add(-30 * time.Minute)})
+		wantMessages(t, "when it opened", sent(), "ten minutes back", "nine minutes back", "ten seconds back")
+		time.Sleep(10 * time.Minute)
+		wantMessages(t, "later", sent())
+	})
+}
+
+// A start further back than a tail catches up is named, not passed over.
+func TestRequestTailNamesWhatItsStartAskedForAndDidNotGet(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := &outageStore{}
+		opened := time.Now()
+		store.add("web-1", opened.Add(-2*time.Hour), "two hours back")
+		store.add("web-1", opened.Add(-30*time.Minute), "half an hour back")
+		start := opened.Add(-3 * time.Hour)
+		sent := outageTail(t, store, LogQuery{Since: start})
+		got := sent()
+		if len(got) != 2 || !isMissedRequests(got[0]) || got[1].Message != "half an hour back" {
+			t.Fatalf("the tail sent %q, want the notice and the line inside its bound", messagesOf(got))
+		}
+		for _, at := range []time.Time{start, opened.Add(-requestTailMaxAge)} {
+			if !strings.Contains(got[0].Message, at.UTC().Format(time.RFC3339)) {
+				t.Errorf("the notice %q does not name %v", got[0].Message, at.UTC())
+			}
+		}
+		time.Sleep(10 * time.Minute)
+		wantMessages(t, "later", sent())
+	})
+}
+
+// A tail given no start, or opened beside a history read, begins about a minute
+// back, and says nothing about what came before.
+func TestRequestTailWithoutAReplayBeginsAMinuteBack(t *testing.T) {
+	for name, q := range map[string]func(now time.Time) LogQuery{
+		"no start":       func(time.Time) LogQuery { return LogQuery{} },
+		"beside history": func(now time.Time) LogQuery { return LogQuery{Since: now.Add(-3 * time.Hour), noReplay: true} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				store := &outageStore{}
+				opened := time.Now()
+				store.add("web-1", opened.Add(-10*time.Minute), "ten minutes back")
+				store.add("web-1", opened.Add(-10*time.Second), "ten seconds back")
+				sent := outageTail(t, store, q(opened))
+				wantMessages(t, "when it opened", sent(), "ten seconds back")
+				if first := store.takeReads()[0]; time.Since(first) > storeTailOverlap {
+					t.Errorf("the first read started %v back, want a minute", time.Since(first))
+				}
+			})
+		})
+	}
+}
+
+// The dashboard's URL, which asks for no replay, still resumes from the
+// Last-Event-ID the browser adds when its stream drops.
+func TestRequestTailResumesFromTheLastEventID(t *testing.T) {
+	now := time.Now().UTC()
+	store := &outageStore{}
+	store.add("web-1", now.Add(-20*time.Minute), "sent before the drop")
+	store.add("web-1", now.Add(-10*time.Minute), "ten minutes back")
+	store.add("web-1", now.Add(-10*time.Second), "ten seconds back")
+	svc := newService(nil, sampleApp("web"), podFor("web", "web-1"))
+	svc.RequestPollInterval = 5 * time.Millisecond
+	svc.History = store.history
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	path := "/v1/logs/subscribe?ownerId=tea-a&resource=web&type=request&replayRequests=false&startTime=" +
+		url.QueryEscape(now.Add(-30*time.Minute).Format(time.RFC3339Nano))
+
+	for _, tc := range []struct {
+		name, lastEventID string
+		want              []string
+	}{
+		{"first connect", "", []string{"ten seconds back"}},
+		{"reconnect", now.Add(-15 * time.Minute).Format(time.RFC3339Nano), []string{"ten minutes back", "ten seconds back"}},
+	} {
+		got, _ := subscribeCollect(t, srv.URL, "sse", path, tc.lastEventID, len(tc.want), 80*time.Millisecond)
+		if _, msgs := renderLogIDsAndMessages(got); !slices.Equal(msgs, tc.want) {
+			t.Errorf("%s sent %v, want %v", tc.name, msgs, tc.want)
+		}
+	}
 }

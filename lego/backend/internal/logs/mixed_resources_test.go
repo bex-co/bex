@@ -630,7 +630,7 @@ func TestMixedResourceSubscribeWSAndSSE(t *testing.T) {
 		// WS with type=request succeeds and delivers web's request log.
 		srv := httptest.NewServer(mux)
 		defer srv.Close()
-		conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/v1/logs/subscribe?resource=web&resource="+postgresID+"&type=request&startTime=2026-07-05T00:00:00Z", nil)
+		conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/v1/logs/subscribe?resource=web&resource="+postgresID+"&type=request", nil)
 		if err != nil {
 			t.Fatalf("WS mixed type=request dial: %v", err)
 		}

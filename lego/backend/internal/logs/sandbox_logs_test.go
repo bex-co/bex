@@ -3589,9 +3589,10 @@ func TestSandboxTailDrainsMultiPageBacklogAdvancesEmptySpansAndBoundsIdlePolls(t
 		mu.Lock()
 		defer mu.Unlock()
 		// Reads 2 to 4 fail, so read 5 still starts where read 2 did, however
-		// long the store was down, and read 6 moves on.
-		if !starts[1].After(starts[0]) || !starts[4].Equal(starts[1]) || !starts[5].After(starts[4]) {
-			t.Fatalf("reads started at %v, want reads 2 to 5 at one instant and read 6 later", starts[:6])
+		// long the store was down, and read 6 still waits there for the lines
+		// the shipper is retrying (store_tail_outage_test.go sees it move on).
+		if !starts[1].After(starts[0]) || !starts[4].Equal(starts[1]) || !starts[5].Equal(starts[4]) {
+			t.Fatalf("reads started at %v, want reads 2 to 6 at one instant", starts[:6])
 		}
 	})
 

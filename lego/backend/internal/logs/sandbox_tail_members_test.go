@@ -76,6 +76,10 @@ func (r *sandboxTailRun) add(sandbox string, at time.Time, msg string) {
 func (r *sandboxTailRun) poll(t *testing.T) (behind bool) {
 	t.Helper()
 	r.reads = nil
+	most := storeTailMaxPages
+	if time.Now().Before(r.tail.lateUntil) {
+		most *= 2 // lateSandboxes' read, then the others'
+	}
 	behind, err := r.svc.drainSandboxTail(context.Background(), tailTarget{resource: sbxGroup, namespace: r.ns}, r.tail, func(e LogEntry) error {
 		r.got = append(r.got, e)
 		return nil
@@ -83,8 +87,8 @@ func (r *sandboxTailRun) poll(t *testing.T) (behind bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(r.reads) > storeTailMaxPages {
-		t.Fatalf("one poll read %d pages, want at most %d", len(r.reads), storeTailMaxPages)
+	if len(r.reads) > most {
+		t.Fatalf("one poll read %d pages, want at most %d", len(r.reads), most)
 	}
 	return behind
 }

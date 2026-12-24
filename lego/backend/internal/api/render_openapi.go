@@ -431,7 +431,9 @@ var renderQueryExtensions = map[string]map[string]struct{}{
 	// filterDocument tails a project's saved log view (w3/m505): Render's
 	// public API pins project/environment/region (round 9, w4/m596) while its
 	// dashboard's saved-search filter document stays private GraphQL.
-	"subscribe-logs": {"textMode": {}, "filterDocument": {}},
+	// replayRequests=false is the dashboard's: it reads history beside its tail
+	// (w4/868).
+	"subscribe-logs": {"textMode": {}, "filterDocument": {}, "replayRequests": {}},
 
 	// Render's disk-capacity series covers only its own service disks, so its
 	// schema has no `kind`. Bex reads capacity for three resource kinds through
