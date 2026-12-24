@@ -68,7 +68,7 @@ var kpackImageGVK = appv1alpha1.KpackGroupVersion.WithKind("Image")
 // the one survivor's row records — the commit its build checks out if it has
 // not started (w5/138).
 func CancelRelease(ctx context.Context, c client.Client, a *appv1alpha1.App, generation int64, survivor *Deploy, buildNamespace string) error {
-	return cancelRelease(ctx, c, a, generation, survivor, buildNamespace, false)
+	return cancelRelease(ctx, c, a, generation, buildNamespace, cancelStamp{survivor: survivor})
 }
 
 // ErrReleaseServes is a user's cancel of a release the App already serves
@@ -83,11 +83,31 @@ var ErrReleaseServes = errors.New("the release already serves")
 // optimistic lock, as the stamp, so an operator status write racing it makes
 // the patch retry and decide again.
 func CancelUnservedRelease(ctx context.Context, c client.Client, a *appv1alpha1.App, generation int64, survivor *Deploy, buildNamespace string) error {
-	return cancelRelease(ctx, c, a, generation, survivor, buildNamespace, true)
+	return cancelRelease(ctx, c, a, generation, buildNamespace, cancelStamp{survivor: survivor, unservedOnly: true})
 }
 
-func cancelRelease(ctx context.Context, c client.Client, a *appv1alpha1.App, generation int64, survivor *Deploy, buildNamespace string, unservedOnly bool) error {
-	if err := markReleaseCanceled(ctx, c, a, generation, survivor, unservedOnly); err != nil {
+// StampSuspendedRelease is the suspend verb's cancel of generation, a's newest
+// deploy in progress, and with it of any older one: the stamp alone, marked as
+// the suspend's (AnnotationSuspendCanceledReleaseGeneration). The operator
+// stops the build and the reconciler closes the rows, as they do for a cancel
+// the reconciler stamps itself; stamped by the verb, a resume that lands before
+// the reconciler's next pass cannot bring the deploy back (w34-routine/591).
+func StampSuspendedRelease(ctx context.Context, c client.Client, a *appv1alpha1.App, generation int64) error {
+	return markReleaseCanceled(ctx, c, a, generation, cancelStamp{unservedOnly: true, bySuspend: true})
+}
+
+// cancelStamp is what a cancel says besides the generation it ends.
+type cancelStamp struct {
+	// survivor is the older deploy the cancel leaves running, or nil.
+	survivor *Deploy
+	// unservedOnly refuses a release that already serves (ErrReleaseServes).
+	unservedOnly bool
+	// bySuspend marks the stamp as a suspend's.
+	bySuspend bool
+}
+
+func cancelRelease(ctx context.Context, c client.Client, a *appv1alpha1.App, generation int64, buildNamespace string, stamp cancelStamp) error {
+	if err := markReleaseCanceled(ctx, c, a, generation, stamp); err != nil {
 		return err
 	}
 	if err := deleteReleaseBuild(ctx, c, a, generation, buildNamespace); err != nil {
@@ -112,7 +132,7 @@ func cancelRelease(ctx context.Context, c client.Client, a *appv1alpha1.App, gen
 // when a cancel arrives, so losing the optimistic lock is ordinary. Each lost
 // attempt re-reads and decides again; one that still loses after the bounded
 // retries is a conflict the caller can retry, not an internal error (w4/287).
-func markReleaseCanceled(ctx context.Context, c client.Client, a *appv1alpha1.App, generation int64, survivor *Deploy, unservedOnly bool) error {
+func markReleaseCanceled(ctx context.Context, c client.Client, a *appv1alpha1.App, generation int64, stamp cancelStamp) error {
 	err := retry.RetryOnConflict(retry.DefaultBackoff, func() error {
 		if err := core.RereadApp(ctx, c, a); err != nil {
 			return err
@@ -121,7 +141,7 @@ func markReleaseCanceled(ctx context.Context, c client.Client, a *appv1alpha1.Ap
 		// A stamp already naming this release is this cancel's own, retried
 		// after its row write failed: the operator settles it canceled, so the
 		// answer must stay canceled too.
-		if unservedOnly && marked != generation && servesGeneration(a, generation) {
+		if stamp.unservedOnly && marked != generation && servesGeneration(a, generation) {
 			return ErrReleaseServes
 		}
 		kept, keeps := appv1alpha1.GenerationAnnotation(a, appv1alpha1.AnnotationSurvivingReleaseGeneration)
@@ -133,14 +153,17 @@ func markReleaseCanceled(ctx context.Context, c client.Client, a *appv1alpha1.Ap
 		delete(a.Annotations, appv1alpha1.AnnotationSurvivingReleaseGeneration)
 		if moves {
 			metav1.SetMetaDataAnnotation(&a.ObjectMeta, appv1alpha1.AnnotationCanceledReleaseGeneration, strconv.FormatInt(generation, 10))
-			if requested, _ := appv1alpha1.GenerationAnnotation(a, appv1alpha1.AnnotationReleaseGeneration); survivor != nil && requested == generation {
-				metav1.SetMetaDataAnnotation(&a.ObjectMeta, appv1alpha1.AnnotationSurvivingReleaseGeneration, strconv.FormatInt(survivor.Generation, 10))
+			if requested, _ := appv1alpha1.GenerationAnnotation(a, appv1alpha1.AnnotationReleaseGeneration); stamp.survivor != nil && requested == generation {
+				metav1.SetMetaDataAnnotation(&a.ObjectMeta, appv1alpha1.AnnotationSurvivingReleaseGeneration, strconv.FormatInt(stamp.survivor.Generation, 10))
 				// A saved-image release builds nothing, and a selected one runs
 				// its selection: the saved commit is neither's (w4/666).
-				if a.Spec.Repo != "" && !SelectionAdopted(a, survivor.Generation) {
-					a.Spec.BuildCommit = survivor.Commit
+				if a.Spec.Repo != "" && !SelectionAdopted(a, stamp.survivor.Generation) {
+					a.Spec.BuildCommit = stamp.survivor.Commit
 				}
 			}
+		}
+		if stamp.bySuspend {
+			a.Annotations[appv1alpha1.AnnotationSuspendCanceledReleaseGeneration] = a.Annotations[appv1alpha1.AnnotationCanceledReleaseGeneration]
 		}
 		return c.Patch(ctx, a, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
 	})
@@ -173,6 +196,15 @@ func canceledReleaseGeneration(a *appv1alpha1.App) (int64, bool) {
 func releaseCanceledFor(open Deploy, a *appv1alpha1.App) bool {
 	generation, ok := canceledReleaseGeneration(a)
 	return ok && open.Generation == generation && IsOpenDeployStatus(open.Status)
+}
+
+// endedBySuspend reports that the App's cancel stamp is a suspend's and covers
+// this open row: every deploy in progress ended with that suspend, whether or
+// not the service has been resumed since.
+func endedBySuspend(open Deploy, a *appv1alpha1.App) bool {
+	suspended, ok := appv1alpha1.GenerationAnnotation(a, appv1alpha1.AnnotationSuspendCanceledReleaseGeneration)
+	canceled, _ := canceledReleaseGeneration(a)
+	return ok && suspended == canceled && open.Generation <= suspended
 }
 
 // deleteReleaseBuild deletes a canceled repo-backed release's build Job and

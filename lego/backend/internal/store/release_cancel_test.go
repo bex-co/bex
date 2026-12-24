@@ -49,7 +49,7 @@ func TestSuspendCloseSurvivesAFailedBuildDelete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	row, err := st.CreateApp(ctx, App{TenantID: tenant.ID, Name: "web", Repo: "https://example.invalid/acme/web.git", Tier: "free"})
+	row, err := st.CreateApp(ctx, App{TenantID: tenant.ID, Name: "web", Repo: "https://example.invalid/acme/web.git", Tier: "free", Suspended: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestSuspendCloseSurvivesAFailedBuildDelete(t *testing.T) {
 	if stored.Annotations[appv1alpha1.AnnotationCanceledReleaseGeneration] != "7" || patches != 1 {
 		t.Fatalf("stamp = %q after %d patches, want 7 after one", stored.Annotations[appv1alpha1.AnnotationCanceledReleaseGeneration], patches)
 	}
-	if err := markReleaseCanceled(ctx, cl, &stored, 7, nil, false); err != nil || patches != 1 {
+	if err := markReleaseCanceled(ctx, cl, &stored, 7, cancelStamp{}); err != nil || patches != 1 {
 		t.Fatalf("restamp = %v after %d patches, want a no-op", err, patches)
 	}
 }

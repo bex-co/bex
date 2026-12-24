@@ -7711,6 +7711,7 @@ func (s *Service) suspend(ctx context.Context, name string, anySuspendedNoOp boo
 	if err != nil {
 		return AppView{}, false, err
 	}
+	s.endDeploysInProgress(ctx, a)
 	// Record the canceler only once the suspend has landed (w37/027):
 	// cron_job_run_ended joins cron_run_actors at read time, so a write here
 	// still names the caller even if the operator settles the run first, while
@@ -7732,6 +7733,29 @@ func (s *Service) suspend(ctx context.Context, name string, anySuspendedNoOp boo
 		s.Kick()
 	}
 	return view, true, nil
+}
+
+// endDeploysInProgress ends a's deploys in progress with the suspend that just
+// landed, as Render's suspend does. The control plane's next pass ends them too
+// while the service still reads suspended, so a failure is left to it.
+func (s *Service) endDeploysInProgress(ctx context.Context, a *appv1alpha1.App) {
+	deploys, ok := s.Store.(rollout.DeployLister)
+	id := managedAppID(a)
+	if !ok || id == "" {
+		return
+	}
+	open, err := deploys.ListDeploys(ctx, id, store.DeployFilter{Statuses: store.OpenDeployStatuses()})
+	var newest int64
+	for _, d := range open {
+		newest = max(newest, d.Generation)
+	}
+	if newest > 0 {
+		err = store.StampSuspendedRelease(ctx, s.Client, a.DeepCopy(), newest)
+	}
+	// A release that already serves is live, not canceled.
+	if err != nil && !errors.Is(err, store.ErrReleaseServes) {
+		log.Printf("apps: %s: end the deploy in progress at its suspend: %v", a.Name, err)
+	}
 }
 
 type resumeMode int

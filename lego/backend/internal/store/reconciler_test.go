@@ -4277,7 +4277,11 @@ func TestRecordDeployNonSupersededCancelMidBuildOmitsSupersededReasonCode(t *tes
 		})
 	}
 
-	runCase(t, "suspended while gen 1 observed", func(_ *testing.T, _ *memStore, _ App, app *appv1alpha1.App, open *Deploy) {
+	runCase(t, "suspended while gen 1 observed", func(t *testing.T, st *memStore, row App, app *appv1alpha1.App, open *Deploy) {
+		t.Helper()
+		if err := st.SetAppSuspended(ctx, row.ID, true); err != nil {
+			t.Fatal(err)
+		}
 		app.Spec.Suspended = true
 		app.Status.ReleaseGeneration = 1
 		past := time.Now().UTC().Add(-4 * time.Hour)

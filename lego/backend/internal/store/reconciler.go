@@ -1401,6 +1401,15 @@ func (r *Reconciler) recordDeploy(ctx context.Context, d DesiredApp, open Deploy
 	// pass while the suspension lasts.
 	suspendEnded := status == DeployCanceled && cur.Status.ReleaseGeneration <= open.Generation && suspendEndsRollout(open, cur)
 	if suspendEnded {
+		// The row is the suspension's truth, read again: a pass that read it
+		// before a resume puts the suspension back on the App, and would end the
+		// deploy that followed the resume.
+		if row, err := r.Store.GetApp(ctx, open.AppID); err != nil || !row.Suspended {
+			if err != nil {
+				log.Printf("controlplane: confirm the suspension that ends %s: %v", open.ID, err)
+			}
+			return
+		}
 		if err := CancelRelease(ctx, r.Client, cur, open.Generation, nil, r.BuildNamespace); err != nil {
 			log.Printf("controlplane: cancel suspended release %s: %v", open.ID, err)
 			return
@@ -1496,7 +1505,7 @@ func (r *Reconciler) deployCancelReason(ctx context.Context, open Deploy, cur *a
 	cancelReason := ""
 	if status == DeployCanceled {
 		switch {
-		case suspendEnded:
+		case suspendEnded, endedBySuspend(open, cur):
 			cancelReason = suspendCancelReason
 		case releaseCanceledFor(open, cur):
 			// A cancel whose stamp landed but whose row did not close (deploys.Cancel
@@ -2724,6 +2733,13 @@ func observedDeployStatus(open Deploy, app *appv1alpha1.App, timedOut bool) stri
 	if releaseCanceledFor(open, app) {
 		return DeployCanceled
 	}
+	// A suspend ends a release the operator has not adopted too. It adopts
+	// nothing while a saved source holds the App or a cancel is settling, and
+	// both waits below would keep the row, and every deploy behind it, until
+	// the gate timeout (w34-routine/591).
+	if requestedUnadopted(open, app) && suspendEndsRollout(open, app) {
+		return DeployCanceled
+	}
 	// The release a cancel left running is this row's until the operator rolls
 	// it again: a saved-image survivor was replaced by the canceled request, so
 	// the reported release is briefly the canceled one (w8/m117). Its evidence
@@ -2909,6 +2925,16 @@ func isSupersededCancelReason(cancelReason string) bool {
 // still reads suspended, and its going live lifts the suspension (w5/m773).
 func suspendEndsRollout(open Deploy, app *appv1alpha1.App) bool {
 	return app.Spec.Suspended && IsOpenDeployStatus(open.Status) && !releaseIsActive(open, app) && !IsResumeDeploy(open, app)
+}
+
+// requestedUnadopted reports that app carries the request for this open row's
+// release, or a newer one, and the operator has not adopted the row's. The
+// write that requests a release stamps it (AnnotationReleaseGeneration), lifts
+// or marks a suspension with it, and lands before the row: a row newer than the
+// stamp is newer than the App this pass read, whose suspension may be over.
+func requestedUnadopted(open Deploy, app *appv1alpha1.App) bool {
+	requested, _ := appv1alpha1.GenerationAnnotation(app, appv1alpha1.AnnotationReleaseGeneration)
+	return open.Generation > app.Status.ReleaseGeneration && open.Generation <= requested
 }
 
 // IsResumeDeploy reports that open is the deploy app's Resume opened and is
@@ -4128,7 +4154,13 @@ func applyOwnedSpec(dst *appv1alpha1.AppSpec, want appv1alpha1.AppSpec) bool {
 		dst.ExternalRegistryPullSecret = want.ExternalRegistryPullSecret
 		changed = true
 	}
-	set(&dst.Branch, want.Branch)
+	// A service with no repository has no branch: its row holds "", and its App
+	// the CRD's default or its last repository's. Copying the row's would read
+	// as a change on every pass, and as a source saved ahead of its App
+	// (holdCopiedSource, w34-routine/591).
+	if want.Repo != "" {
+		set(&dst.Branch, want.Branch)
+	}
 	if !equalPtr(dst.BuildSource, want.BuildSource) {
 		dst.BuildSource, changed = want.BuildSource.DeepCopy(), true
 	}

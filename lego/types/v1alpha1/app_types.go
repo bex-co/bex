@@ -158,6 +158,12 @@ const AnnotationPendingGroupLinks = "app.bex.co/pending-env-group-links"
 // AnnotationReleaseGeneration and supersedes this marker.
 const AnnotationCanceledReleaseGeneration = "app.bex.co/canceled-release-generation"
 
+// AnnotationSuspendCanceledReleaseGeneration repeats the release
+// AnnotationCanceledReleaseGeneration names when the suspend verb stamped that
+// cancel, so the deploys it ended still say so once the service is resumed. A
+// later cancel moves the stamp past it, and it then names nothing.
+const AnnotationSuspendCanceledReleaseGeneration = "app.bex.co/suspend-canceled-release-generation"
+
 // AnnotationSurvivingReleaseGeneration names the older release a cancel left
 // running (w8/m117). The release AnnotationCanceledReleaseGeneration names was
 // only waiting in the latest-pending slot behind it (ADR060 §D1a), so the

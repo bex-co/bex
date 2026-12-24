@@ -230,7 +230,7 @@ func TestUserSuspendCancelsTheInterruptedRollout(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			row, err := st.CreateApp(ctx, App{TenantID: tenant.ID, Name: "web", Image: "docker.io/traefik/whoami:latest", Tier: "free"})
+			row, err := st.CreateApp(ctx, App{TenantID: tenant.ID, Name: "web", Image: "docker.io/traefik/whoami:latest", Tier: "free", Suspended: tc.userSuspended})
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -18,10 +18,7 @@ package apps
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -30,20 +27,14 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	openapierrors "k8s.io/kube-openapi/pkg/validation/errors"
-	"k8s.io/kube-openapi/pkg/validation/spec"
 	"k8s.io/kube-openapi/pkg/validation/strfmt"
 	"k8s.io/kube-openapi/pkg/validation/validate"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
-	sigsyaml "sigs.k8s.io/yaml"
 
 	"github.com/bex-co/bex/lego/backend/internal/rendertest"
 )
-
-// crdBasesDir holds the CRDs the operator module generates from lego/types.
-// The backend never imports the operator, so its tests read them as files.
-var crdBasesDir = filepath.Join("..", "..", "..", "operator", "config", "crd", "bases")
 
 // crdValidatingClient is fakeClient with the API server's schema check: an
 // App, Database or KeyValue created, updated or merge-patched through it, a
@@ -102,48 +93,12 @@ func crdValidatingClient(t testing.TB) client.Client {
 	}).Build()
 }
 
-// crdSchemaValidators reads the storage version's openAPIV3Schema of every
-// CRD in crdBasesDir, keyed by the kind it serves.
+// crdSchemaValidators validates against each CRD's schema (rendertest.CRDSchemas).
 func crdSchemaValidators(t testing.TB) map[schema.GroupKind]*validate.SchemaValidator {
 	t.Helper()
-	files, err := filepath.Glob(filepath.Join(crdBasesDir, "*.yaml"))
-	if err != nil || len(files) == 0 {
-		t.Fatalf("no CRDs in %s: %v", crdBasesDir, err)
-	}
 	validators := map[schema.GroupKind]*validate.SchemaValidator{}
-	for _, f := range files {
-		raw, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var crd struct {
-			Spec struct {
-				Group string `json:"group"`
-				Names struct {
-					Kind string `json:"kind"`
-				} `json:"names"`
-				Versions []struct {
-					Storage bool `json:"storage"`
-					Schema  struct {
-						OpenAPIV3Schema json.RawMessage `json:"openAPIV3Schema"`
-					} `json:"schema"`
-				} `json:"versions"`
-			} `json:"spec"`
-		}
-		if err := sigsyaml.Unmarshal(raw, &crd); err != nil {
-			t.Fatalf("%s: %v", f, err)
-		}
-		for _, v := range crd.Spec.Versions {
-			if !v.Storage {
-				continue
-			}
-			var s spec.Schema
-			if err := json.Unmarshal(v.Schema.OpenAPIV3Schema, &s); err != nil {
-				t.Fatalf("%s: openAPIV3Schema: %v", f, err)
-			}
-			validators[schema.GroupKind{Group: crd.Spec.Group, Kind: crd.Spec.Names.Kind}] =
-				validate.NewSchemaValidator(&s, nil, "", strfmt.Default)
-		}
+	for kind, s := range rendertest.CRDSchemas(t) {
+		validators[kind] = validate.NewSchemaValidator(s, nil, "", strfmt.Default)
 	}
 	return validators
 }
