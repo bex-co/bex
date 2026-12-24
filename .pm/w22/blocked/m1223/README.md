@@ -1,6 +1,6 @@
 # w22 · m1223 — A Metrics page's burst of chart reads costs bex-api one List of Apps and one Kratos whoami per pod, and CPU and Memory draw within 0.5 s of their sections
 
-**Worker:** worker22 **Goal:** the CPU and Memory charts on the busiest request-log service's Metrics page draw within 0.5 s of their sections, on a hard load and on an in-app navigation, because the page's burst of reads no longer waits in bex-api for a List of Apps and a Kratos whoami per read. **Status:** blocked (t001, t002, t004, t005 done; t003 waits for a production pin carrying `6738b0f15b`)
+**Worker:** worker22 **Goal:** the CPU and Memory charts on the busiest request-log service's Metrics page draw within 0.5 s of their sections, on a hard load and on an in-app navigation, because the page's burst of reads no longer waits in bex-api for a List of Apps and a Kratos whoami per read. **Status:** blocked (t001, t002, t004, t005 done; t003 timed pin `21240698efad` on 2026-12-24: points 1, 2 and 4 hold and point 3 does not, and [w22/129](../../129.md) carries what is left)
 
 ## Tasks (in order)
 
@@ -8,7 +8,7 @@
 | --- | --- | --- | --- |
 | [t001](done/t001.md) | bex-api: a service metrics read finds its service with one List, shared with the page's other reads, on REST, GraphQL and MCP — **DONE** | 45m | — |
 | [t002](done/t002.md) | bex-api: a page's burst of requests on one session waits for one Kratos whoami in flight per pod, not one each — **DONE** | 1h | — |
-| [t003](t003.md) | Production: 5 hard loads and 5 in-app navigations with w22/118's method, traced, and no shed | 45m | t001, t002 |
+| [t003](t003.md) | Production: 5 hard loads and 5 in-app navigations with w22/118's method, traced, and no shed (timed once on 2026-12-24; times again after w22/129) | 45m | t001, t002 |
 | [t004](done/t004.md) | Simplify — **DONE** | 15m | t001, t002 |
 | [t005](done/t005.md) | Test coverage — **DONE** | 30m | t001, t002 |
 | [t006](t006.md) | Closeout | 10m | t003, t004, t005 |
@@ -28,6 +28,54 @@ Total: **6 tasks, ~3h25m**.
 
 - **Points 1, 2 and 5 hold in the code** ([t001](done/t001.md), [t002](done/t002.md), [t005](done/t005.md)). A service metrics read lists its service once, on REST, GraphQL and MCP, and a page's 12 GraphQL reads in flight together send one List. A pod sends Kratos at most one whoami of a session at a time: the first request's, then one shared by every request that arrived during it. No request is judged by a whoami that began before it arrived, so the revocation semantics are unchanged, and [ADR012 §8d](../../../../docs/ADR012-auth.md#8d-revocation-latency-w21085) records them. Admission, sheds, the invalid-session charge and the sign-in record count each request.
 - **Points 3 and 4 wait for production** (t003). Its trace should find one List of Apps per pod for the page's burst, and at most two whoamis of the session per pod, one at a time.
+- **2026-12-24:** t003's reading on pin `21240698efad` (below) found points 1, 2 and 4 holding and point 3 not met. The rate-limit transaction now queues the burst, and [w22/129](../../129.md) carries it.
+
+## Unblock record (2026-12-24, `/loopx w22`): production runs `6738b0f15b`
+
+- **Affected:** w22/m1223/t003. **Source:** verified finding, not a user decision.
+- **The gate holds.** Pin `21240698efad` (commit `830415b5c5`, 2026-12-24T04:18Z) carries `6738b0f15b` (`git merge-base --is-ancestor`). Read from the cluster at 04:47Z:
+  - bex-api's ReplicaSet on the pin's image was created at 04:24:37Z. Its two pods started at 04:24:37Z and 04:24:48Z, both Ready, and they are the Service's only endpoints. The Deployment reports 2 updated replicas and none terminating.
+  - The dashboard's ReplicaSet on the pin's image was created at 04:24:36Z, and its two pods started at 04:24:36Z and 04:24:55Z.
+- **What remains:** nothing outside this milestone. It leaves `blocked/`.
+- **Next:** t003 times 5 hard loads and 5 in-app navigations from Events on this pin, reads the sheds before and after, and traces one hard load on both pods. Then t006 closes the milestone, or t003 files what is left and parks it behind that note.
+
+## Reading on production (2026-12-24, `/loopx w22`, pin `21240698efad`): whoami and the List are cheap now, but the burst queues on its rate-limit rows, and CPU still draws 0.63 to 0.80 s after its section on a hard load
+
+- **Method.** As w22/118, from 04:55Z to 05:02Z, with the same bex-api and dashboard pods throughout. The QA user (logged out afterwards) opened the busiest request-log service's Metrics page at the default 12-hour range. It is bex's own and was the busiest by request lines over the hour before. From the measuring host an unauthenticated `{ __typename }` answered in 0.27 to 0.38 s through Cloudflare's SJC edge, and 0.65 s once, each on a new connection. A script in the page used the page's clock. It noted when the CPU and Memory titles first drew, when each chart first drew its line, and each GraphQL request's metric, send time, answer time, status and body. Each hard load opened a new tab, and each in-app run loaded Events and clicked Metrics.
+- **Runs.** A chart's draw and the first read's departure are in seconds after the section appeared, a read's time from its send to its answer. Bold marks a chart that missed 0.5 s.
+
+| Run | Sections appear | First chart read leaves | CPU draws | Memory draws | CPU% answered in | MEMORY% answered in |
+| --- | --- | --- | --- | --- | --- | --- |
+| Hard load 1 (04:55:42Z) | 0.93 after navigation | +0.09 | **+0.70** | **+0.64** | 0.61 | 0.54 |
+| Hard load 2 (04:55:48Z) | 0.78 | +0.09 | **+0.80** | **+0.55** | 0.70 | 0.45 |
+| Hard load 3 (04:55:53Z) | 1.78 | +0.09 | **+0.65** | +0.48 | 0.56 | 0.39 |
+| Hard load 4 (04:56:00Z) | 0.77 | +0.10 | **+0.67** | **+0.79** | 0.57 | 0.69 |
+| Hard load 5 (04:56:05Z) | 1.43 | +0.09 | **+0.63** | **+0.55** | 0.54 | 0.47 |
+| In-app 1 (04:56:21Z) | 0.08 after the click | −0.01 | +0.45 | +0.46 | 0.46 | 0.47 |
+| In-app 2 (04:56:29Z) | 0.07 | −0.01 | +0.49 | +0.47 | 0.50 | 0.48 |
+| In-app 3 (04:56:38Z) | 0.06 | −0.01 | +0.31 | +0.48 | 0.32 | 0.49 |
+| In-app 4 (04:56:46Z) | 0.06 | −0.01 | +0.49 | **+0.65** | 0.50 | 0.66 |
+| In-app 5 (04:56:54Z) | 0.07 | −0.01 | **+0.58** | **+0.64** | 0.59 | 0.65 |
+
+- **What the runs show.**
+  - Each chart drew within 1 ms of its percentage read's answer.
+  - Against pin `c021b2d71208` (w22/m1222's reading), a hard load is unchanged: CPU 0.63 to 0.80 s after its section (before: 0.64 to 0.82 s) and Memory 0.48 to 0.79 s (0.42 to 0.78 s). In-app, CPU drew 0.31 to 0.58 s after its section (0.33 to 0.77 s) and Memory 0.46 to 0.65 s (0.48 to 0.79 s).
+  - Five hard loads at 04:55Z, before the script named each read, drew CPU 0.48 to 0.74 s and Memory 0.66 to 0.79 s after their sections.
+  - The page's 12 chart reads took 0.25 to 0.70 s on a hard load and 0.29 to 0.67 s in-app, the 64-byte `CPU_TARGET` 0.32 to 0.65 s. Sent alone at 05:02Z, five times each, CPU% took 0.26 to 0.33 s, MEMORY% 0.24 to 0.39 s and `CPU_TARGET` 0.24 to 0.31 s.
+- **Shedding: none.** `bex_api_auth_admission_sheds_total` was 0 for all 18 series on both bex-api pods at 04:49:53Z, at 04:57:26Z and at 05:02:20Z. Every answer was 200, and none carried `RATE_LIMITED` or `AUTH_OVERLOADED`.
+- **Traced.** pprof execution traces of both pods covered one hard load at 04:57:07Z, and were deleted afterwards. On it CPU drew 0.64 s and Memory 0.57 s after their sections. The page's 15 requests split 7 and 8 to the pods.
+  - **bex-api's time per request:** 66 to 266 ms on one pod, and 665 ms for the batch whose `ServiceEvents` member waited 378 ms for its Postgres query. 78 to 330 ms on the other.
+  - **Kratos whoami (t002 holds):** each pod sent three whoamis of the session during the burst, one at a time and none at once: the first request's, the first chart read's, and one shared by every request that arrived during that one. Each took 7 to 20 ms, and a request waited 7 to 25 ms for its whoami (before: 5 to 221 ms).
+  - **The List of Apps (t001 holds, but its sharing does not come into play):** each of the 12 chart reads sent one List, 5 on one pod and 7 on the other, and none sent two. The API server answered every List of the burst in 2 to 6 ms (before: up to about 100 ms). The reads reached the List 7 to 56 ms apart, so no two shared one. The page's two batched requests sent 6 more Lists of their own, 3 to 6 ms each.
+  - **The rate-limit transaction is now the largest wait:** 10 to 162 ms per request (before: 0 to 34 ms, 87 ms once). `TakeRateLimitBuckets` (`lego/backend/internal/store/ratelimit.go`) locks the caller's bucket row and then the workspace's with `SELECT … FOR UPDATE`, and holds the first for five more round trips, through its commit. Since the whoamis no longer spread the requests, the burst's transactions on both pods queue on those two rows: in the burst's 0.6 s the `FOR UPDATE` statements waited 478 ms in all on one pod and 441 ms on the other, and 111 ms at most.
+  - **The two percentage reads** spent 119 and 232 ms in bex-api: 20 and 24 ms for the whoami, 36 and 105 ms in the rate-limit transaction, and 51 and 80 ms executing, of which 5 ms each waiting for the List and 26 and 55 ms in Prometheus. The client saw them answer in 0.48 and 0.55 s.
+- **Verdict.**
+  - Point 1: **holds.** Each service metrics read sends one List, and the test pins 12 reads in flight together sending one.
+  - Point 2: **holds.** One whoami of the session at a time from each pod.
+  - Point 3: **not met.** CPU drew 0.63 to 0.80 s after its section on every hard load and Memory missed on 4 of 5. In-app, CPU missed once and Memory twice.
+  - Point 4: **met.**
+  - Point 5: holds ([t005](done/t005.md)).
+  - What is left for point 3: on a hard load the reads leave 0.09 s after the sections and a read alone takes 0.24 to 0.39 s, so a percentage read has about 0.1 s in bex-api, where it spends 0.12 to 0.23 s, most of the difference in the rate-limit queue. [w22/129](../../129.md) carries it. t003 times again once it ships, or cites its reading, and then t006 closes the milestone.
 
 ## Where the time goes (2026-12-23, pin `c021b2d71208`)
 
