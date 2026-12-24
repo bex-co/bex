@@ -1,6 +1,6 @@
 # w9-routine · m448 — Every cron job is charged at least $1 a month, as on Render
 
-**Worker:** worker9 **Goal:** a cron job whose runs cost less than $1 in a billing month is charged up to $1 on that month's invoice, and one whose runs cost $1 or more is charged nothing extra, as Render's "minimum monthly charge of $1 per cron job service" **Status:** todo (t001–t009 done; t011 creates one billable cron job before 2026-12-31, then t010 closes)
+**Worker:** worker9 **Goal:** a cron job whose runs cost less than $1 in a billing month is charged up to $1 on that month's invoice, and one whose runs cost $1 or more is charged nothing extra, as Render's "minimum monthly charge of $1 per cron job service" **Status:** blocked (date gate: 2027-01-03T01:00Z; t001–t009 done; t011's cron job was created, run and deleted in `bex` on 2026-12-24, and its December minimum is charged from that time)
 
 ## Tasks (in order)
 
@@ -30,8 +30,8 @@
 - **Source:** `/pm-brainstorm for one aspect of render-parity` (2026-11-16), filed by `/pmx … for w9-routine`. Evidence:
   - [render.com/docs/cronjobs](https://render.com/docs/cronjobs) (read 2026-11-16): "Billing is prorated by the second, based on active running time during a given month." and "There is a minimum monthly charge of $1 per cron job service."
   - `docs/ADR030-pricing.md` (w8-routine/048 paragraph, "Extended to Cron Jobs 2026-10-15") cites that sentence and then says "bex's per-second compute billing applies as for any paid service; it adds no $1 monthly floor." `docs/ADR018-render-parity.md` records no such divergence and no user sign-off for it.
-  - [w4/546](../../w4/done/546.md) shipped per-minute cron pricing and left the floor as "ADR030's separate decision".
-- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first): every customer-facing behavior matches render.com, and a divergence stands only when ADR018 records it with the user's sign-off. Closes the last cron-billing difference on ADR018's Cron job row.
+  - [w4/546](../../../w4/done/546.md) shipped per-minute cron pricing and left the floor as "ADR030's separate decision".
+- **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first): every customer-facing behavior matches render.com, and a divergence stands only when ADR018 records it with the user's sign-off. Closes the last cron-billing difference on ADR018's Cron job row.
 - **Expected outcome:** cron jobs bill as on Render: per second of run time, never less than $1 per cron job per month. Price surfaces state the minimum before someone creates one.
 - **Why now:** cron jobs are paid-only (w8-routine/048) and priced per minute of run time (w4/546); the floor is the one remaining cron-billing difference, and ADR030 currently carries an unsigned divergence that the AGENTS.md parity rule requires amending. Each month it stays open is another invoice period billed differently from Render.
 - **Decision state:** this milestone implements the `/pm-brainstorm` **recommendation**, matching Render, because the repository's parity rule makes that the default (ADR008; parity work is never parked on an optional decision). It is not a user decision. The alternative, keeping no floor, is a divergence that would need the user's sign-off recorded in ADR018; until then the tasks implement the floor.
@@ -72,3 +72,19 @@
 - **Why:** the invoice item has never been written to a real Stripe account, and the first paying customer with a cron job should not be the one to find a fault in it. Render charges a minimum of $1 per cron job a month ([cronjobs](https://render.com/docs/cronjobs)); $0.70 is that price under ADR030 §2.
 - **Read on production 2026-12-23:** `cron_minimum_months` has 11 rows for November and 9 for December, all in `billing_excluded` workspaces, so nothing else will test this by itself.
 - **Next:** t011 now; after the cron job is created and deleted, park the milestone on `date gate: 2027-01-03T01:00Z`.
+
+## The test cron job (2026-12-24, t011 step 1)
+
+- **Created, run once, deleted** in `bex` (`tea-d98210cbbpdc73dcrkvg`) under the user's decision of 2026-12-23, signed in as the QA user, an admin there (`scripts/qa-login.sh`; no API key was made): `crn-dcma154ru6gs73e6gf40` (disposable), named `cron-minimum-check`, Starter, image `busybox:1.37`, schedule `0 0 1 7 *` so that it never fired by itself.
+  - Created 04:33:24Z. Its one run, `crr-24ld2rrrrbj62i8ntk4d`, was triggered by hand and succeeded (04:33:43Z to 04:34:45Z).
+  - Deleted 05:02:12Z, after 29 minutes. `GET /v1/services/{id}` answers 404, and the workspace's namespace holds nothing of it.
+- **Why it lived past 05:02Z:** only the hourly sweep, at two minutes past the hour, writes `cron_minimum_months`, and only for cron jobs that exist at that moment. One created and deleted between two sweeps leaves no row and owes no minimum.
+- **Recorded on production (read-only, `bex-db-1`):**
+  - The 05:02Z sweep wrote one `cron_minimum_months` row for it, month `2026-12-01`, still there after the delete. It is the only December row in a workspace that is billed.
+  - Its run is metered as 62 `cron_instance_seconds` (tier `starter`, window 04:00Z).
+  - Its name is retained in `resource_display_names`.
+- **What December must charge:** 62 s × $0.0000018667 = 116 micro-USD of runs, so a top-up of **699,884 micro-USD** and an invoice item of **$0.70** named "Cron job minimum: cron-minimum-check, December 2026".
+- **When it can be read without a Stripe key:**
+  - `bex`'s Stripe period runs 2026-12-16 to 2027-01-16, so on 2027-01-03 the item is pending on the upcoming invoice. bex shows only that invoice's total.
+  - From 2027-01-16 the closed invoice's `invoicePdfUrl` (`GET /v1/usage?ownerId=…`, `billing.invoices[0]`) lists every line by name. Checked 2026-12-24 on the invoice that closed on 2026-12-16.
+- **Next, from 2027-01-03T01:00Z:** t011 step 3. The first sweep that charges December is at 01:02Z, the export follows it, and the "no second item" check needs the 02:02Z sweep.
