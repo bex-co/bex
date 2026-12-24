@@ -24,9 +24,11 @@ package webhooks
 // unauthenticated failure-notice email.
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -192,6 +194,25 @@ func TestFailureNoticeEmailNeverCarriesTheExactDestination(t *testing.T) {
 	}
 	if !strings.Contains(mailer.lastText, "https://hooks.example.test") {
 		t.Errorf("failure email should name the redacted origin so the admin can act:\n%s", mailer.lastText)
+	}
+}
+
+// Without an SMTP relay a failure notice is logged, never dropped in silence.
+func TestFailureNoticeWithoutAMailerIsLogged(t *testing.T) {
+	w, _, clock := failingEndpointWorker(t, newFakeWorkerStore())
+	w.Mailer = nil
+	var logged bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&logged)
+	defer log.SetOutput(previous)
+	for range emailAfterFailures {
+		if err := w.send(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		*clock = clock.Add(2 * time.Second)
+	}
+	if got := strings.Count(logged.String(), "notice not emailed"); got != 1 {
+		t.Errorf("logged %d notices, want the 3rd failure's:\n%s", got, logged.String())
 	}
 }
 

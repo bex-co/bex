@@ -16,9 +16,9 @@ set -euo pipefail
 #     stream publishes under the primary API origin and rejects a ticketless call.
 # Every assertion is loud; a trap cancels the sessions it created.
 #
-# This is an operator-run verifier (like scripts/ops/verify-sandbox-isolation-live.sh
-# and scripts/webhooks-verify.sh) — it is NOT wired into CI. It talks only to the
-# public REST + stream surface with a caller token; it needs no cluster access.
+# This is an operator-run verifier (like scripts/ops/verify-sandbox-isolation-live.sh)
+# — it is NOT wired into CI. It talks only to the public REST + stream surface with
+# a caller token; it needs no cluster access.
 #
 # Required:
 #   BEX_LIVE_VERIFY=1

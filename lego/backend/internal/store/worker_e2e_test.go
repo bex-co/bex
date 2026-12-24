@@ -18,10 +18,13 @@ package store_test
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -30,7 +33,15 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
+	"github.com/bex-co/bex/lego/backend/internal/events"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/bex-co/bex/lego/backend/internal/testenv"
@@ -186,5 +197,157 @@ func TestTwoWorkersDeliverEachEventExactlyOnce(t *testing.T) {
 		if received.count != 1 {
 			t.Errorf("history event %s has no matching receiver record", delivery.EventID)
 		}
+	}
+}
+
+// A service's create and restart reach a subscribed receiver from the rows they
+// write, signed, and each delivery's id reads back the event the service's own
+// feed lists. The deploys, the audit row, the feed, the queue and the HTTP
+// exchange are real.
+func TestServiceEventsReachTheirReceiverAndHydrate(t *testing.T) {
+	uri := os.Getenv("BEX_TEST_DB_URI")
+	if uri == "" {
+		testenv.Skip(t, "BEX_TEST_DB_URI not set")
+	}
+	ctx := core.WithIdentity(t.Context(), core.Identity{Subject: "user-1", Method: "session"})
+	if err := store.Migrate(uri); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	pool, err := pgxpool.New(ctx, uri)
+	if err != nil {
+		t.Fatalf("pool: %v", err)
+	}
+	defer pool.Close()
+	s := store.NewPGStore(pool)
+	// Serial inside the store binary: no other endpoint, delivery or watermark
+	// may steer this worker.
+	for _, tbl := range []string{"webhook_deliveries", "webhook_endpoints", "webhook_watermark"} {
+		if _, err := pool.Exec(ctx, "DELETE FROM "+tbl); err != nil {
+			t.Fatalf("clean %s: %v", tbl, err)
+		}
+	}
+	ten, err := s.CreateTenant(ctx, fmt.Sprintf("wh-events-%d", time.Now().UnixNano()%1e12), store.PlanHobby)
+	if err != nil {
+		t.Fatalf("tenant: %v", err)
+	}
+	t.Cleanup(func() { _ = s.DeleteTenant(context.Background(), ten.ID) })
+
+	type request struct {
+		id, timestamp, signature string
+		body                     []byte
+	}
+	var mu sync.Mutex
+	var requests []request
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		defer mu.Unlock()
+		requests = append(requests, request{r.Header.Get("webhook-id"), r.Header.Get("webhook-timestamp"), r.Header.Get("webhook-signature"), body})
+	}))
+	defer srv.Close()
+	secret, err := webhooks.NewSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	subscribe := []string{webhooks.TypeDeployStarted, webhooks.TypeDeployEnded, webhooks.TypeServerRestarted}
+	if _, err := s.CreateWebhookEndpoint(ctx, ten.ID, "events", srv.URL, secret, subscribe, true, "user-1", store.MaxWebhookEndpointsPerWorkspace); err != nil {
+		t.Fatalf("endpoint: %v", err)
+	}
+	var offset time.Duration
+	worker := &webhooks.Worker{Store: s, Client: srv.Client(), Clock: func() time.Time { return time.Now().UTC().Add(offset) }}
+	if err := worker.RunOnce(ctx); err != nil { // seeds the watermark before any event
+		t.Fatalf("seed pass: %v", err)
+	}
+
+	app, err := s.CreateApp(ctx, store.App{TenantID: ten.ID, Name: "web", Image: "img", Port: 80, Replicas: 1, Tier: "free"})
+	if err != nil {
+		t.Fatalf("app: %v", err)
+	}
+	deploys, err := s.ListDeploys(ctx, app.ID, store.DeployFilter{})
+	if err != nil || len(deploys) != 1 {
+		t.Fatalf("deploys = %+v, %v", deploys, err)
+	}
+	if _, err := s.TransitionDeploy(ctx, deploys[0].ID, store.DeployLive, store.RanImage{}, "", "", "", nil); err != nil {
+		t.Fatalf("close the deploy: %v", err)
+	}
+	// What deploys.Restart records for a restart it accepted.
+	if err := s.Record(ctx, core.AuditEvent{
+		Caller: "user-1", Verb: core.AuditVerbDeploysRestart, Resource: core.WorkspaceObject(ten.ID),
+		Target: core.ServiceTarget(app.ID), Outcome: core.AuditAllowed, At: time.Now().UTC(),
+	}); err != nil {
+		t.Fatalf("record the restart: %v", err)
+	}
+	offset = 2 * store.FeedCommitLag
+	for range 2 { // the second pass has nothing left to send
+		if err := worker.RunOnce(ctx); err != nil {
+			t.Fatalf("pass: %v", err)
+		}
+	}
+
+	scheme := runtime.NewScheme()
+	if err := appv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	cr := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{
+		Name: core.CRName(ten.ID, app.Name), Namespace: "default",
+		Labels: map[string]string{store.LabelAppID: app.ID, core.LabelTenant: ten.ID, core.LabelServiceName: app.Name},
+	}}
+	mux := http.NewServeMux()
+	(&events.Service{Base: &core.Base{
+		Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(cr).Build(), Namespace: "default", Workspace: coretest.Workspaces{ten.ID},
+	}, Store: s}).RegisterREST(mux)
+	read := func(path string, into any) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, path, nil))
+		if err := json.Unmarshal(rec.Body.Bytes(), into); rec.Code != http.StatusOK || err != nil {
+			t.Fatalf("GET %s = %d %s (%v)", path, rec.Code, rec.Body, err)
+		}
+	}
+	var feed []struct {
+		Event map[string]any `json:"event"`
+	}
+	read("/v1/services/"+app.ID+"/events", &feed)
+	listed := map[any]map[string]any{}
+	for _, row := range feed {
+		listed[row.Event["id"]] = row.Event
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	status := map[string]string{} // delivered type -> data.status
+	for _, r := range requests {
+		var body struct {
+			Type      string `json:"type"`
+			Timestamp string `json:"timestamp"`
+			Data      struct {
+				ID        string `json:"id"`
+				ServiceID string `json:"serviceId"`
+				Status    string `json:"status"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(r.body, &body); err != nil {
+			t.Fatalf("body %s: %v", r.body, err)
+		}
+		status[body.Type] = body.Data.Status
+		ts, err := strconv.ParseInt(r.timestamp, 10, 64)
+		if err != nil || !slices.Contains(strings.Fields(r.signature), webhooks.Sign(secret, r.id, time.Unix(ts, 0), r.body)) {
+			t.Errorf("%s: signature %q does not verify", body.Type, r.signature)
+		}
+		if r.id != body.Data.ID || body.Data.ServiceID != app.ID {
+			t.Errorf("%s: webhook-id %q carries %+v, want the same id and service %s", body.Type, r.id, body.Data, app.ID)
+		}
+		var event map[string]any
+		read("/v1/events/"+r.id+"?ownerId="+ten.ID, &event)
+		if event["type"] != body.Type || event["timestamp"] != body.Timestamp || event["serviceId"] != app.ID {
+			t.Errorf("%s hydrates to %v, delivered %s", body.Type, event, r.body)
+		}
+		if !reflect.DeepEqual(event, listed[r.id]) {
+			t.Errorf("%s hydrates to %v, the service lists %v", body.Type, event, listed[r.id])
+		}
+	}
+	want := map[string]string{webhooks.TypeDeployStarted: "", webhooks.TypeDeployEnded: "succeeded", webhooks.TypeServerRestarted: ""}
+	if len(requests) != len(want) || !reflect.DeepEqual(status, want) {
+		t.Errorf("receiver got %d requests, types and statuses %v, want one each of %v", len(requests), status, want)
 	}
 }

@@ -28,7 +28,6 @@
 2027-03-31 scripts/logs-verify.sh After a Loki or log shipper change
 2027-03-31 scripts/postgres-rename-cli-smoke.sh After a Postgres rename change or a Render CLI bump
 2027-03-31 scripts/secrets-verify.sh After a change to env vars, OpenBao or their materialized Secret
-2027-03-31 scripts/webhooks-verify.sh After an outbound webhook change
 2027-04-30 scripts/delete-audit.sh After a change to what deleting a service or datastore cleans up
 2027-04-30 scripts/oidc-audience-verify.sh After a Managed OIDC audience change
 2027-04-30 scripts/oidc-aws-verify.sh After a Managed OIDC token or refresh change

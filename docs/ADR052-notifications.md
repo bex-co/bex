@@ -79,7 +79,7 @@ A browser has one push subscription, so one endpoint, and it can be registered i
 
 ### D5 — Honest disabled states, everywhere
 
-Every dependency is optional and degrades loudly-or-quietly but never wrongly: store nil ⇒ settings/webhook verbs 503 (`ErrEventsUnavailable`/`ErrWebhooksUnavailable`); mailer nil (either `BEX_SMTP_*` unset) ⇒ email paths no-op with a log line; Expo Secret absent ⇒ no Expo transport is constructed and `pushNotificationsAvailable=false`; VAPID Secret absent ⇒ no web-push transport and `webPushAvailable=false` (distinct from Expo so native stays byte-identical). The dashboard renders explicit “not configured” copy rather than a silently dead toggle. `BEX_WEBHOOK_BACKOFF` compresses the retry schedule for verification only (`scripts/webhooks-verify.sh`).
+Every dependency is optional and degrades loudly-or-quietly but never wrongly: store nil ⇒ settings/webhook verbs 503 (`ErrEventsUnavailable`/`ErrWebhooksUnavailable`); mailer nil (either `BEX_SMTP_*` unset) ⇒ email paths no-op with a log line; Expo Secret absent ⇒ no Expo transport is constructed and `pushNotificationsAvailable=false`; VAPID Secret absent ⇒ no web-push transport and `webPushAvailable=false` (distinct from Expo so native stays byte-identical). The dashboard renders explicit “not configured” copy rather than a silently dead toggle. `BEX_WEBHOOK_BACKOFF` compresses the retry schedule for verification only.
 
 ### D6 — Non-goals (recorded, with rationale)
 

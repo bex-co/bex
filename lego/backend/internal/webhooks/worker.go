@@ -290,8 +290,8 @@ func (w *Worker) Run(ctx context.Context) {
 	core.Poll(ctx, "webhooks", interval, w.RunOnce)
 }
 
-// RunOnce drives one dispatch pass then one send pass — exported so tests and
-// the verification harness can step the worker deterministically.
+// RunOnce drives one dispatch pass then one send pass — exported so tests
+// can step the worker deterministically.
 //
 // The dispatch-endpoint set is read once and shared: with none (every
 // deployment that never touches webhooks) a tick costs exactly this one
@@ -917,10 +917,9 @@ func (w *Worker) resolveFailureRecipient(ctx context.Context, endpointID, tenant
 }
 
 // ParseBackoff parses BEX_WEBHOOK_BACKOFF — a comma-separated list of Go
-// durations ("5s,10s,1m") overriding DefaultBackoff, which is how the live
-// verification harness (w3/m11/t008) walks the retry/auto-disable path in
-// seconds instead of 33 hours. Empty => nil (use the default); malformed =>
-// an error, never a silently shortened schedule.
+// durations ("5s,10s,1m") overriding DefaultBackoff, so a live check can walk
+// the retry/auto-disable path in seconds instead of 33 hours. Empty => nil (use
+// the default); malformed => an error, never a silently shortened schedule.
 func ParseBackoff(s string) ([]time.Duration, error) {
 	if strings.TrimSpace(s) == "" {
 		return nil, nil
