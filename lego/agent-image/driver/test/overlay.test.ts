@@ -19,7 +19,8 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { bexMcpServers, createSessionProvider } from "../src/acp.js";
-import { platformOverlay } from "../src/overlay.js";
+import { availableTools, handleMessage } from "../src/mcp-bex.js";
+import { platformOverlay, type OverlayContext } from "../src/overlay.js";
 import { RepoSetupError } from "../src/repo-setup.js";
 import { runHeadlessTurn } from "../src/session.js";
 import { UIMessageStreamHub } from "../src/stream-hub.js";
@@ -545,4 +546,100 @@ test("the overlay explains share_file only when the session can share", () => {
     platformOverlay({ ...base, shareUrl: "http://gw/agent-attachments/a/b" }),
     /## Sharing files[\s\S]*`share_file`/,
   );
+});
+
+// Every place that names a tool to the agent (the overlay, the `bex` server's
+// instructions and the tools' own descriptions) names only tools this session
+// has, and the overlay names each of them. A session is one of these shapes.
+const pr = {
+  existingPrUrl: "https://github.com/acme/widgets/pull/7",
+  existingPrNumber: 7,
+};
+const takeover = {
+  ...pr,
+  prTakeover: true,
+  deliveryBaseline: { baseBranch: "feature/fix-login" },
+};
+const sessionShapes: Record<string, Partial<OverlayContext>> = {
+  scratch: { deliver: false, repoUrl: "", branch: "", repository: "" },
+  "no pull request": {},
+  "open pull request": pr,
+  "merged pull request": { ...pr, existingPrState: "merged" },
+  "closed pull request": { ...pr, existingPrState: "closed" },
+  takeover,
+  "merged takeover": { ...takeover, existingPrState: "merged" },
+  "closed takeover": { ...takeover, existingPrState: "closed" },
+};
+const ghShapes: Record<string, Partial<OverlayContext>> = {
+  "gh on": {},
+  "gh off": { githubCli: false, githubCliLevel: "automation" },
+  "gh unconfigured": { repository: "" },
+};
+
+test("no branch of the overlay names a tool its session lacks, or leaves one out", async () => {
+  const all = availableTools({
+    BEX_PR_ENDPOINT: "x",
+    BEX_PR_COMMENT_ENDPOINT: "x",
+    BEX_PR_READY_ENDPOINT: "x",
+    BEX_PR_MERGE_ENDPOINT: "x",
+    BEX_SHARE_ENDPOINT: "x",
+    BEX_RESULT_ENDPOINT: "x",
+    BEX_RESULT_SCHEMA: "{}",
+    BEX_SPAWN_ENDPOINT: "x",
+  }).map((tool) => tool.name);
+  assert.equal(all.length, 11, "a new tool needs its endpoint above");
+  const named = (text: string) =>
+    all.filter((name) => new RegExp(`\\b${name}\\b`).test(text));
+  for (const [shape, session] of Object.entries(sessionShapes))
+    for (const [ghShape, gh] of Object.entries(ghShapes))
+      for (const shareUrl of ["", "http://gw/share"])
+        for (const spawnUrl of ["", "http://gw/spawn"])
+          for (const outputSchema of ["", '{"type":"object"}']) {
+            const context = {
+              ...repoContext,
+              ...session,
+              ...(session.repository === "" ? {} : gh),
+              shareUrl,
+              spawnUrl,
+              outputSchema,
+              resultUrl: outputSchema && "http://gw/result",
+            };
+            const [server] = bexMcpServers({
+              ...context,
+              prRecordPath: "/run/pr.json",
+            });
+            const env = Object.fromEntries(
+              (server && "env" in server ? server.env : []).map((e) => [
+                e.name,
+                e.value,
+              ]),
+            );
+            const tools = availableTools(env) as {
+              name: string;
+              description: string;
+            }[];
+            const have = tools.map((tool) => tool.name);
+            const where = `${shape}, ${ghShape}, share=${shareUrl !== ""} spawn=${spawnUrl !== ""} result=${outputSchema !== ""}`;
+            const text = platformOverlay(context);
+            assert.deepEqual(named(text), have, `overlay: ${where}`);
+            assert.equal(
+              /git push origin HEAD:/.test(text),
+              context.deliver,
+              `delivery steps: ${where}`,
+            );
+            const reply = await handleMessage(
+              { id: 1, method: "initialize", params: {} },
+              env,
+            );
+            const { instructions } = reply!.result as { instructions: string };
+            for (const prose of [
+              instructions,
+              ...tools.map((tool) => tool.description),
+            ])
+              assert.deepEqual(
+                named(prose).filter((name) => !have.includes(name)),
+                [],
+                `${where}: ${prose.slice(0, 60)}`,
+              );
+          }
 });
