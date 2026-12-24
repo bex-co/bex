@@ -98,12 +98,8 @@ func TestCloudflareHeadersOnTheDeployedTraefik(t *testing.T) {
 					t.Errorf("app saw %s = %q, want the edge's", name, seen.Values(name))
 				}
 			}
-			if got := resp.Header.Values("Server"); len(got) != 1 || got[0] != "cloudflare" {
-				t.Errorf("Server %q, want exactly cloudflare over the app's", got)
-			}
-			if got := resp.Header.Values("Cf-Ray"); len(got) != 1 || got[0] != ray {
-				t.Errorf("answer cf-ray %q, want the request's %q", got, ray)
-			}
+			// The answer's server is the edge's over the app's, its cf-ray the request's.
+			wantHeaders(t, resp.Header, map[string]string{"Server": "cloudflare", "Cf-Ray": ray})
 		})
 	}
 
@@ -114,15 +110,11 @@ func TestCloudflareHeadersOnTheDeployedTraefik(t *testing.T) {
 			if resp.StatusCode != http.StatusForbidden || string(body) != "error code: 1000\n" {
 				t.Fatalf("answer %d %q, want 403 %q", resp.StatusCode, body, "error code: 1000\n")
 			}
-			for name, want := range map[string]string{
+			wantHeaders(t, resp.Header, map[string]string{
 				"Content-Type": "text/plain; charset=UTF-8", "Content-Length": "17", "Server": "cloudflare",
 				"Cache-Control": "private, max-age=0, no-store, no-cache, must-revalidate, post-check=0, pre-check=0",
 				"Expires":       "Thu, 01 Jan 1970 00:00:01 GMT", "Referrer-Policy": "same-origin", "X-Frame-Options": "SAMEORIGIN",
-			} {
-				if got := resp.Header.Values(name); len(got) != 1 || got[0] != want {
-					t.Errorf("%s = %q, want %q", name, got, want)
-				}
-			}
+			})
 			if !cfRayShape.MatchString(resp.Header.Get("Cf-Ray")) || resp.Header.Get("Rndr-Id") != "" {
 				t.Errorf("cf-ray %q rndr-id %q, want a ray and no Rndr-Id", resp.Header.Get("Cf-Ray"), resp.Header.Get("Rndr-Id"))
 			}
@@ -138,13 +130,9 @@ func TestCloudflareHeadersOnTheDeployedTraefik(t *testing.T) {
 			if resp.StatusCode != http.StatusBadRequest || string(body) != badRequestPage {
 				t.Fatalf("answer %d %q, want 400 with Cloudflare's page", resp.StatusCode, body)
 			}
-			for name, want := range map[string]string{
+			wantHeaders(t, resp.Header, map[string]string{
 				"Content-Type": "text/html", "Content-Length": "155", "Server": "cloudflare", "Cf-Ray": "-",
-			} {
-				if got := resp.Header.Values(name); len(got) != 1 || got[0] != want {
-					t.Errorf("%s = %q, want %q", name, got, want)
-				}
-			}
+			})
 			if !resp.Close || resp.Header.Get("Rndr-Id") != "" || resp.Header.Get("Cache-Control") != "" {
 				t.Errorf("close %v, rndr-id %q, cache-control %q: want a closed connection and neither header",
 					resp.Close, resp.Header.Get("Rndr-Id"), resp.Header.Get("Cache-Control"))
@@ -158,6 +146,17 @@ func TestCloudflareHeadersOnTheDeployedTraefik(t *testing.T) {
 	for _, path := range []string{"/llms.txt?q=%00", "/a%01b"} {
 		if resp, _ := send(t, tlsBase+path, http.Header{}); resp.StatusCode != http.StatusOK {
 			t.Errorf("%s answered %d, want the app's 200", path, resp.StatusCode)
+		}
+	}
+}
+
+// wantHeaders fails t unless h carries each header in want exactly once, with
+// the value want gives it.
+func wantHeaders(t *testing.T, h http.Header, want map[string]string) {
+	t.Helper()
+	for name, value := range want {
+		if got := h.Values(name); len(got) != 1 || got[0] != value {
+			t.Errorf("%s = %q, want exactly %q", name, got, value)
 		}
 	}
 }
