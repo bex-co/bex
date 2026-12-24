@@ -20,6 +20,18 @@ import { SafeAreaView } from "react-native-safe-area-context";
 // Deep links to a detail still get a tab screen to return to.
 export const unstable_settings = { initialRouteName: "(tabs)" };
 
+// Every item has one page. A link to an item that is open goes back to its
+// page, and any other link opens on top: the page behind it keeps the action it
+// is sending, and links in a row leave no pile to go back through. Only a link
+// may do that: see `openPage`.
+const ITEM_PAGES = [
+  "databases/[databaseId]",
+  "key-values/[keyValueId]",
+  "services/[serviceId]",
+  "services/[serviceId]/logs",
+  "sessions/[sessionId]",
+];
+
 function WorkspaceStack() {
   const theme = useTheme().colorTheme;
   const { status, selected, offline, switching, retry } = useWorkspace();
@@ -94,6 +106,9 @@ function WorkspaceStack() {
       }}
     >
       <Stack.Screen name="(tabs)" />
+      {ITEM_PAGES.map((name) => (
+        <Stack.Screen key={name} name={name} dangerouslySingular />
+      ))}
     </Stack>
   );
 }

@@ -1,7 +1,6 @@
 import { ScreenToolbar } from "@/components/screen-toolbar";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useMutation, useQuery } from "@apollo/client/react";
-import { router } from "expo-router";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -40,6 +39,7 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { useShortWindow } from "@/common/hooks/window-fit";
 import { useAccessReturn } from "@/features/capabilities/use-access-return";
 import { useHeldAccess } from "@/features/capabilities/use-held-access";
+import { openPage } from "@/features/navigation/open-page";
 import {
   fontSizes,
   fontWeights,
@@ -460,7 +460,7 @@ export function SessionComposer({ onClose }: { onClose: () => void }) {
                 <Button
                   onPress={() => {
                     onClose();
-                    router.push(`/sessions/${createdId}`);
+                    openPage(`/sessions/${createdId}`);
                   }}
                   accessibilityLabel={t("agentSessions.composer.openSession")}
                 >

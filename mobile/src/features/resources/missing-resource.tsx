@@ -1,9 +1,9 @@
 import { useLayoutEffect, useState, type ReactNode } from "react";
 import { gql } from "@apollo/client";
 import { useApolloClient } from "@apollo/client/react";
-import { router } from "expo-router";
 import { isUnavailableItemError } from "@/common/apollo/error-code";
 import { AuthStateScreen } from "@/features/auth/auth-screen";
+import { backToStatus } from "@/features/navigation/open-page";
 import { useWorkspace } from "@/features/workspaces/workspace-provider";
 
 export type OnMissing = (id: string) => void;
@@ -31,7 +31,7 @@ export function MissingResourceBoundary({
         titleKey={titleKey}
         bodyKey={bodyKey}
         actionKey="common.backToStatus"
-        onAction={() => router.replace("/")}
+        onAction={backToStatus}
       />
     );
   }

@@ -1,6 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Notifications from "expo-notifications";
-import { useRouter } from "expo-router";
 import { Linking, Platform } from "react-native";
 import {
   createContext,
@@ -22,6 +21,7 @@ import { apolloClient } from "@/common/apollo/apollo-client";
 import { useNetworkState } from "@/common/apollo/network-state";
 import { authManager, useAuth } from "@/features/auth/auth-provider";
 import { mobileConfig } from "@/features/auth/config";
+import { openPage } from "@/features/navigation/open-page";
 import {
   isDashboardRoute,
   notificationMatchesBinding,
@@ -44,15 +44,12 @@ import {
 } from "./registration-controller";
 import { useWorkspace } from "@/features/workspaces/workspace-provider";
 
-function openRoute(
-  router: ReturnType<typeof useRouter>,
-  route: NotificationRoute,
-): void {
+function openRoute(route: NotificationRoute): void {
   if (isDashboardRoute(route)) {
     void Linking.openURL(mobileConfig.dashboardOrigin + route).catch(
       () => undefined,
     );
-  } else router.push(route);
+  } else openPage(route);
 }
 
 type NotificationsContextValue = {
@@ -168,7 +165,6 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
   const workspace = useWorkspace();
   const access = useCapabilities();
   const network = useNetworkState();
-  const router = useRouter();
   const sessionId =
     auth.status === "signedIn" ? auth.session.sessionId : "signed-out";
   const subject =
@@ -254,11 +250,11 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
         void scope.subscriptions
           .markNotificationRead(envelope.notificationId)
           .catch(() => undefined);
-        openRoute(router, envelope.route);
+        openRoute(envelope.route);
       }
       return true;
     },
-    [scope, router],
+    [scope],
   );
 
   const drain = useCallback(
@@ -462,7 +458,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     void scope.subscriptions
       .markNotificationRead(item.id)
       .catch(() => undefined);
-    openRoute(router, item.route);
+    openRoute(item.route);
   };
   return (
     <NotificationsContext.Provider

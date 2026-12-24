@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { NetworkStatus } from "@apollo/client";
 import { useQuery } from "@apollo/client/react";
-import { router } from "expo-router";
 import {
   ActivityIndicator,
   Pressable,
@@ -19,6 +18,7 @@ import { DashboardScrollView } from "@/components/dashboard-scroll-view";
 import { TopBar } from "@/components/top-bar";
 import { useWorkspace } from "@/features/workspaces/workspace-provider";
 import { useHeldAccess } from "@/features/capabilities/use-held-access";
+import { openPage } from "@/features/navigation/open-page";
 import { useLargeText } from "@/common/hooks/window-fit";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useFreshness } from "@/common/hooks/freshness";
@@ -552,7 +552,7 @@ function ResourceRow({ resource }: { resource: ResourceStatusItem }) {
         type,
         status: tokenLabel(t, "status", resource.status),
       })}
-      onPress={() => router.push(href)}
+      onPress={() => openPage(href)}
       style={({ pressed }) => [
         styles.resourceRow,
         { borderTopColor: theme.border, opacity: pressed ? 0.65 : 1 },

@@ -105,13 +105,27 @@ This is a real native API client, not a WebView wrapper. It uses the system brow
 
 ### D7 — Global side drawer: workspace switcher, personal status, logout
 
-w11/m9 makes workspace and account context reachable from every authenticated tab and nested detail route through one branded side drawer, replacing the Status-page-only `WorkspaceSwitcher` and the single logout icon. This is a **native navigation treatment, not a Render-API-parity requirement**: Render ships no official mobile app (D1), so drawer placement and gestures cannot be a parity obligation. The data the drawer consumes stays on the existing, already-reviewed platform contracts:
+w11/m9 makes workspace and account context reachable from every authenticated tab, and from a nested detail route by going back to one, through one branded side drawer, replacing the Status-page-only `WorkspaceSwitcher` and the single logout icon. This is a **native navigation treatment, not a Render-API-parity requirement**: Render ships no official mobile app (D1), so drawer placement and gestures cannot be a parity obligation. The data the drawer consumes stays on the existing, already-reviewed platform contracts:
 
 - **Workspaces** come from the existing GraphQL `workspaces` projection (`MobileWorkspaces`: `id/name/plan/role`), unchanged; `MobileWorkspaceAccess` reads the same list with the open workspace's capabilities ([ADR087](ADR087-mobile-role-views.md)). Selection remains **client context** routed through m2's fail-closed `switchWorkspace` → `resetWorkspaceBoundary` boundary — it is not a new mutation, and a switch never exposes the target workspace before the boundary reset resolves.
 - **Personal status** comes from Render's intentionally REST-only `GET /v1/users` (`{name,email}`), read with a bounded, `authManager`-authenticated client that refreshes once on 401 and keeps name/email in memory only (never AsyncStorage/logs/analytics). No GraphQL/MCP current-user twin is added — the endpoint's documented REST-only decision (docs/ADR006-bex-api.md) remains correct, and the mobile OAuth scopes stay `openid offline_access` (no `profile`/`email` scope change).
 - **Logout** reuses m2's local-first `SessionManager.signOut()` (best-effort revoke/cleanup after local teardown), now gated behind a native confirmation and a double-submit guard.
 
-**A page that opens is in front.** A link or a tapped alert closes the drawer, Settings, a confirmation that has not been sent and a session composer without a task (`usePageOpened`, w42-routine/014). What would lose something stays, and the page waits behind it: a confirmation that is sending, and a composer with a typed task or an open list. One case differs: a link from one service page to another replaces the page, and even a confirmation that is sending goes with it.
+**A page that opens is in front.** A link or a tapped alert closes the drawer, Settings, a confirmation that has not been sent and a session composer without a task (`usePageOpened`, w42-routine/014). What would lose something stays, and the page waits behind it: a confirmation that is sending, and a composer with a typed task or an open list.
+
+**Every item has one page** (w42-routine/017). A link to an item whose page is open goes back to that page. Any other link opens on top, so the page behind it keeps the action it is sending and shows the result later. Links in a row therefore leave each item once to go back through. An alert, a row or a button opens on top too, unless its page is the one in front; it never moves a page that is open further back, because the native stack shows a still picture of a page it moved (`openPage`, which a lint rule requires). One case is left: a link that goes back, to a page further back or to a tab, closes the pages above it, and a confirmation that is sending on one of them goes with it. The action still runs.
+
+**Back to Status**, and the return to Status after a role change, close every page over the tabs (`backToStatus`), so nothing is left behind Status to go back to.
+
+**A swipe from the left edge** opens the drawer or goes back, as the platform expects:
+
+|  | Tab screens | A service, database, Key Value, session or log page |
+| --- | --- | --- |
+| iPhone | opens the drawer | goes back, as on every iPhone page with a Back button |
+| Android, three-button navigation | opens the drawer | opens the drawer |
+| Android, gesture navigation | goes back: the system owns the edge | goes back: the system owns the edge |
+
+The menu button on every tab screen opens the drawer without a swipe. The Android rows are read from the code (`app-drawer.tsx`; the app reserves no edge from the system), not seen on a device.
 
 **Provenance.** The reveal-drawer architecture is adapted from the Beancount Expo client's `ledger-drawer` (provider-hosted single instance, stationary menu layer, content slides to reveal, `PanResponder` edge-open/leftward-close, `BackHandler`, `horizontal-swipe-owner` deference). bex re-themes it, drops the ledger/analytics domain, adds reduced-motion + safe-area + screen-reader handling, and swaps the ledger list for the workspace list plus a personal footer. It deliberately does **not** adopt Expo Router SDK 57's Drawer navigator (which would add Reanimated/Worklets and a route-tree migration): the drawer carries context and account actions, not peer destination routes.
 
@@ -123,7 +137,7 @@ w11/m9 makes workspace and account context reachable from every authenticated ta
 2. **Supervise (w11/m3–m5):** status/deploys/events/logs/metrics, safe one-tap operations, and urgency/working-hours-aware native push.
 3. **Delegate (w11/m6):** ADR047 phase-1 Sessions tab (create task → push → PR link + evidence); it remains gated on the backend phase.
 4. **Steer + Tier 2 (w11/m7–m8):** ADR047 phase-2 live attach and needs-decision steering, then the explicitly bounded env-var/cron/datastore/usage/invite fast follows.
-   - **Global side drawer (w11/m9):** one branded drawer for workspace switching, personal status (`GET /v1/users`), and confirmed logout, reachable from every authenticated route (D7).
+   - **Global side drawer (w11/m9):** one branded drawer for workspace switching, personal status (`GET /v1/users`), and confirmed logout, reachable from every tab screen, and from a nested page by going back (D7).
 5. **Native-only distribution triggers:** Live Activities, widgets, and store/release automation are held until engagement and paid-plan volume justify them.
 
 ---

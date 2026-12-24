@@ -48,9 +48,10 @@ const notificationIdentity = {
   status: "signedIn",
   session: { subject: "test-subject", sessionId: "test-session" },
 };
-const notificationRouter = {
-  push: (route) => routes.push(route),
+const appRouter = {
+  navigate: (route) => routes.push(route),
   replace: (route) => routes.push(route),
+  canDismiss: () => false,
 };
 const noContainer = { getRootState: () => undefined, addListener: () => {} };
 let container = noContainer;
@@ -101,15 +102,13 @@ const adapters = {
       React.useContext(navigation.NavigationContext)
         ? navigation.useIsFocused()
         : true,
-    router: { replace: (route) => routes.push(route) },
-    useRouter: () => notificationRouter,
+    router: appRouter,
+    useRouter: () => appRouter,
     useNavigationContainerRef: () => container,
     useNavigation: () => ({ setParams: () => undefined }),
     useLocalSearchParams: () =>
       React.useContext(navigation.NavigationRouteContext)?.params ?? {},
     Redirect: () => null,
-    // The layout under test gets the app's own routes: see openLayout.
-    Stack: Object.assign((props) => h(AppStack, props), { Screen: () => null }),
   },
   "expo-router/build/react-navigation/bottom-tabs": {
     BottomTabBarHeightContext: React.createContext(undefined),
@@ -4404,10 +4403,26 @@ const {
   getReactNavigationConfig,
 } = require("expo-router/build/getReactNavigationConfig");
 const { getStateFromPath } = require("expo-router/build/fork/getStateFromPath");
+// The app's own Stack and router. Only what draws them is replaced.
+Object.assign(adapters, {
+  expo: { requireOptionalNativeModule: () => null },
+  "expo-constants": { __esModule: true, default: {} },
+  "./Toast": {},
+  "./views/Try": {},
+  "./withLayoutContext": { withLayoutContext: () => AppStack },
+  "../link/preview/LinkPreviewContext": { useLinkPreviewContext: () => ({}) },
+  "../fork/native-stack/createNativeStackNavigator": {
+    createNativeStackNavigator: () => ({}),
+  },
+});
+const { getSingularId } = require("expo-router/build/useScreens");
 const {
-  findDivergentState,
-  getPayloadFromStateRoute,
-} = require("expo-router/build/global-state/stateUtils");
+  getNavigateAction,
+} = require("expo-router/build/global-state/getNavigationAction");
+const { storeRef } = require("expo-router/build/global-state/store");
+adapters["expo-router"].Stack =
+  require("expo-router/build/layouts/StackClient").default;
+const { openPage } = require("../src/features/navigation/open-page");
 
 /** Expo Router's own reading of app/, which decides what a link does. */
 function linking() {
@@ -4448,14 +4463,24 @@ const DETAIL_ROUTES = [
   "sessions/[sessionId]",
 ];
 /** The Stack of app/(app)/_layout.tsx over the app's detail routes. */
-function AppStack({ initialRouteName }) {
+function AppStack({ children, initialRouteName, UNSTABLE_router }) {
+  const screens = React.Children.toArray(children);
+  // As Expo Router reads the prop in useScreens.js.
+  const getId = (name) =>
+    screens.find(({ props }) => props.name === name)?.props.dangerouslySingular
+      ? (options) => getSingularId(name, options)
+      : undefined;
   return h(
     AppNavigator.Navigator,
-    { initialRouteName },
+    { initialRouteName, UNSTABLE_router },
     h(AppNavigator.Screen, { name: "(tabs)" }, () => tabs()),
     ...DETAIL_ROUTES.map((name) => {
       const { default: Route } = require(`../app/(app)/${name}`);
-      return h(AppNavigator.Screen, { key: name, name }, () => h(Route));
+      return h(
+        AppNavigator.Screen,
+        { key: name, name, getId: getId(name) },
+        () => h(Route),
+      );
     }),
   );
 }
@@ -4480,6 +4505,30 @@ async function openLayout(answers, coldLink, Drawer = React.Fragment) {
     return h(Drawer, null, children);
   };
   container = ref;
+  storeRef.current = {
+    navigationRef: ref,
+    linking: { config, getStateFromPath },
+  };
+  const noRouter = { ...appRouter };
+  const go =
+    (type) =>
+    (href, { dangerouslySingular } = {}) =>
+      ref.dispatch(
+        getNavigateAction(href, {}, type, false, dangerouslySingular),
+      );
+  Object.assign(appRouter, {
+    navigate: go("NAVIGATE"),
+    replace: go("REPLACE"),
+    canDismiss: () => true,
+    dismissAll: () => ref.dispatch({ type: "POP_TO_TOP" }),
+  });
+  /** The keys of the pages over the tabs, from the back to the front. */
+  const pages = () => {
+    let state = ref.getRootState();
+    while (state.routes.at(-1).state && state.routes[0].name !== "(tabs)")
+      state = state.routes.at(-1).state;
+    return state.routes.slice(1).map(({ key }) => key);
+  };
   const root = createRoot();
   await React.act(async () =>
     root.render(
@@ -4520,24 +4569,16 @@ async function openLayout(answers, coldLink, Drawer = React.Fragment) {
           ),
         ),
       ),
-    /** router.push(url) */
-    tap: (url) =>
-      React.act(async () => {
-        const { actionStateRoute, navigationState } = findDivergentState(
-          getStateFromPath(url, config, []),
-          ref.getRootState(),
-        );
-        const { screen, params } = getPayloadFromStateRoute(actionStateRoute);
-        ref.dispatch({
-          type: "PUSH",
-          target: navigationState.key,
-          payload: { name: screen, params },
-        });
-      }),
+    /** A row, a button or an alert that opens a page. */
+    tap: (url) => React.act(async () => openPage(url)),
+    back: () => React.act(async () => ref.dispatch({ type: "GO_BACK" })),
+    pages,
     switchTo: (id) => React.act(async () => workspace.switchWorkspace(id)),
     close: async () => {
       await React.act(async () => root.unmount());
       container = noContainer;
+      Object.assign(appRouter, noRouter);
+      storeRef.current = {};
       client.stop();
     },
   };
@@ -5283,7 +5324,6 @@ async function openDrawerLayout(changes = {}) {
   });
   native.AccessibilityInfo.addEventListener = listen;
   adapters["@/assets/images/logo.png"] = 1;
-  adapters["expo-constants"] = { __esModule: true, default: {} };
   adapters["@/features/profile/current-user-provider"] = {
     CurrentUserProvider: ({ children }) => children,
     useCurrentUserState: () => ({ status: "ready", user: { name: "Ada" } }),
@@ -5437,6 +5477,184 @@ test("the drawer stays open while a workspace is switched, and while its screens
     assert.ok(app.drawer());
   } finally {
     stop();
+    await app.close();
+  }
+});
+
+// --- A link keeps the page behind it (w42-routine/017) ---
+test("an action's result is on its page after a link or an alert opened another item before the answer", async () => {
+  for (const [path, one, other, name, result] of [
+    ["services", "srv-a", "srv-b", "restartService", "success"],
+    ["databases", "dpg-a", "dpg-b", "suspendDatabase", "success"],
+    ["key-values", "red-a", "red-b", "suspendKeyValue", "success"],
+    ["sessions", "ags-a", "ags-b", null, "acceptedUnverified"],
+  ]) {
+    for (const how of ["link", "tap"]) {
+      const sent = [];
+      const send = (field) => (variables) => {
+        const id = variables.id ?? variables.serviceId;
+        sent.push(id);
+        return { [field]: item(id) };
+      };
+      const item = (id) => ({
+        ...itemRow("Item", id, "tea-a"),
+        displayName: `Page of ${id}`,
+        name: `Page of ${id}`,
+        repo: `Page of ${id}`,
+        serviceId: id,
+        ...(sent.includes(id) && {
+          revision: "rev-2",
+          suspended: "suspended",
+          updatedAt: "2026-12-21T00:01:00Z",
+        }),
+      });
+      const app = await openDrawerLayout({
+        ...datastoreAnswers(),
+        MobileServiceSupervision: ({ id }) => ({
+          service: { ...item(id), suspended: "not_suspended" },
+        }),
+        MobilePostgresLifecycle: ({ id }) => ({ database: item(id) }),
+        MobileKeyValueLifecycle: ({ id }) => ({ keyValue: item(id) }),
+        MobileAgentSession: ({ id }) => ({ agentSession: item(id) }),
+        MobileRestartService: send("restartServer"),
+        MobileSuspendPostgres: send("suspendDatabase"),
+        MobileSuspendKeyValue: send("suspendKeyValue"),
+        MobileCancelAgentSession: send("cancelAgentSession"),
+      });
+      const about = `${path} ${how}`;
+      try {
+        await app[how](`/${path}/${one}`);
+        await app.answer();
+        await press(
+          app,
+          name ? label(name) : translate("agentSessions.detail.cancel"),
+        );
+        await press(app, translate("safeActions.confirm"));
+        await app[how](`/${path}/${other}`);
+        assert.ok(app.text().includes(translate("safeActions.pending")), about);
+        assert.equal(modals(app), 1, about);
+
+        await app.answer();
+        assert.deepEqual(sent, [one], about);
+        assert.equal(modals(app), 0, about);
+        assert.ok(app.text().includes(`Page of ${other}`), about);
+
+        await app.back();
+        assert.ok(!app.text().includes(`Page of ${other}`), about);
+        assert.ok(app.text().includes(`Page of ${one}`), about);
+        assert.ok(
+          app.text().includes(translate(`safeActions.feedback.${result}`)),
+          about,
+        );
+      } finally {
+        await app.close();
+      }
+    }
+  }
+});
+
+test("links in a row leave each item once to go back through", async () => {
+  const app = await openDrawerLayout();
+  try {
+    for (const id of ["srv-a", "srv-b", "srv-a", "srv-b", "srv-b", "srv-b"])
+      await app.link(`/services/${id}`);
+    await app.answer();
+    assert.equal(app.pages().length, 2);
+    await app.back();
+    assert.ok(app.text().includes("Page of srv-a"));
+    assert.ok(!app.text().includes("Page of srv-b"));
+
+    // Neither does tapping the alert for the page in front.
+    for (let i = 0; i < 3; i += 1) await app.tap("/services/srv-a");
+    assert.equal(app.pages().length, 1);
+    await app.back();
+    assert.match(app.text(), /Tabs/);
+  } finally {
+    await app.close();
+  }
+});
+
+test("an alert or a button never moves a page that is open further back", async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () =>
+    new Response(JSON.stringify({ logs: [], hasMore: false }));
+  const app = await openDrawerLayout();
+  try {
+    await app.link("/services/srv-a/logs");
+    await app.link("/services/srv-a");
+    await app.answer();
+    for (const open of [
+      () => press(app, translate("logs.open")),
+      () => app.tap("/services/srv-a"),
+    ]) {
+      const before = app.pages();
+      await open();
+      await app.answer();
+      const after = app.pages();
+      assert.equal(after.length, before.length + 1);
+      assert.deepEqual(after.slice(0, -1), before);
+      assert.ok(!before.includes(after.at(-1)));
+    }
+  } finally {
+    await app.close();
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("Back to Status closes the pages behind a link that led nowhere", async () => {
+  for (const url of [
+    "/services/srv-gone",
+    "/services/no-such-kind",
+    "/services/srv-a/logs",
+  ]) {
+    const app = await openDrawerLayout({
+      MobileServiceSupervision: ({ id }) =>
+        id === "srv-gone" ? { service: null } : serviceRow({ id }),
+      MobileViewerCapabilities: () => grantsWith({ can_view_logs: "denied" }),
+    });
+    try {
+      await app.link("/services/srv-b");
+      await app.link(url);
+      await app.answer();
+      assert.equal(app.pages().length, 2, url);
+      const button = app.root.container
+        .queryAll(
+          (node) =>
+            node.props.onPress &&
+            treeText({ container: node }).trim() ===
+              translate("common.backToStatus"),
+        )
+        .at(-1);
+      await React.act(async () => button.props.onPress());
+      assert.deepEqual(app.pages(), [], url);
+      assert.ok(app.text().trim().endsWith("Tabs"), url);
+    } finally {
+      await app.close();
+    }
+  }
+});
+
+test("a role change shows Status with no page left over the tabs", async () => {
+  let outcomes = {};
+  const app = await openDrawerLayout({
+    MobileWorkspaceAccess: () => ({
+      ...workspaceData(["tea-a", "tea-b"]),
+      ...grantsWith(outcomes),
+    }),
+  });
+  try {
+    await app.link("/services/srv-a");
+    await app.link("/services/srv-b");
+    await app.answer();
+    assert.equal(app.pages().length, 2);
+
+    outcomes = { can_operate: "denied" };
+    await appState("background");
+    await appState("active");
+    await app.answer();
+    assert.deepEqual(app.pages(), []);
+    assert.ok(app.text().trim().endsWith("Tabs"));
+  } finally {
     await app.close();
   }
 });

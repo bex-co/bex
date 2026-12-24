@@ -12,7 +12,6 @@ import {
 import { AccessibilityInfo, AppState } from "react-native";
 import { installAccessCheck } from "@/common/apollo/access-link";
 import { recoveryAvailable } from "@/common/hooks/recovery-coordinator";
-import { router } from "expo-router";
 import { useApolloClient } from "@apollo/client/react";
 import { MobileViewerCapabilitiesDocument } from "@/generated-graphql";
 import { useTranslations } from "@/common/hooks/use-translations";
@@ -24,6 +23,7 @@ import {
   useRecovery,
   useRecoveryEnvironment,
 } from "@/common/hooks/use-recovery";
+import { backToStatus } from "@/features/navigation/open-page";
 import { useWorkspace } from "@/features/workspaces/workspace-provider";
 import type { WorkspaceAccess } from "@/features/workspaces/workspace-selection";
 import {
@@ -189,7 +189,7 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
             dataBoundary.getGeneration() !== resetGeneration
           )
             return;
-          router.replace("/");
+          backToStatus();
         }
         const navigationGrants =
           previous.status === "ready" &&

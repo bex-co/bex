@@ -1,6 +1,5 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@apollo/client/react";
-import { router } from "expo-router";
 import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
 import { Text } from "@/components/text";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -14,6 +13,7 @@ import {
   AccessRequiredCard,
 } from "@/features/capabilities/access-required-screen";
 import { useHeldAccess } from "@/features/capabilities/use-held-access";
+import { openPage } from "@/features/navigation/open-page";
 import { useWorkspace } from "@/features/workspaces/workspace-provider";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
@@ -226,7 +226,7 @@ function SessionsList() {
                 <Pressable
                   key={session.id}
                   accessibilityRole="button"
-                  onPress={() => router.push(`/sessions/${session.id}`)}
+                  onPress={() => openPage(`/sessions/${session.id}`)}
                   style={({ pressed }) => [
                     styles.row,
                     { opacity: pressed ? 0.65 : 1 },

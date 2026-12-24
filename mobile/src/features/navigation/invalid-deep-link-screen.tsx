@@ -1,5 +1,5 @@
-import { router } from "expo-router";
 import { AuthStateScreen } from "@/features/auth/auth-screen";
+import { backToStatus } from "./open-page";
 
 export function InvalidDeepLinkScreen() {
   return (
@@ -7,7 +7,7 @@ export function InvalidDeepLinkScreen() {
       titleKey="deepLink.invalidTitle"
       bodyKey="deepLink.invalidBody"
       actionKey="common.backToStatus"
-      onAction={() => router.replace("/")}
+      onAction={backToStatus}
     />
   );
 }

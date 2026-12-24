@@ -28,6 +28,16 @@ module.exports = defineConfig([
       "react-hooks/refs": "off",
       "react-hooks/immutability": "off",
       "react-hooks/set-state-in-effect": "off",
+      // Moving a page that is open further back leaves a still picture of one.
+      "no-restricted-properties": [
+        "error",
+        ...["navigate", "push"].map((property) => ({
+          object: "router",
+          property,
+          message:
+            'Open a page with `openPage` from "@/features/navigation/open-page": the router would move one that is already open, which the native stack cannot show.',
+        })),
+      ],
       // The package root pulls in every icon set, and each one ships its font.
       "no-restricted-imports": [
         "error",

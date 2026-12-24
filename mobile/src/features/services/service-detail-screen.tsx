@@ -1,7 +1,6 @@
 import { useRef } from "react";
 import { NetworkStatus } from "@apollo/client";
 import { useQuery } from "@apollo/client/react";
-import { router } from "expo-router";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { CARD_INSET, Label } from "@/components/label";
 import { Text } from "@/components/text";
@@ -14,6 +13,7 @@ import { Button } from "@/components/button";
 import { useLargeText } from "@/common/hooks/window-fit";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useHeldAccess } from "@/features/capabilities/use-held-access";
+import { openPage } from "@/features/navigation/open-page";
 import {
   useForegroundPollInterval,
   useScreenRecovery,
@@ -205,9 +205,7 @@ function ServiceDetail({
                   !serviceQuery.error
                 }
                 onOpenLogs={() =>
-                  router.push(
-                    `/services/${encodeURIComponent(service.id!)}/logs`,
-                  )
+                  openPage(`/services/${encodeURIComponent(service.id!)}/logs`)
                 }
               />
             ) : null}
@@ -223,7 +221,7 @@ function ServiceDetail({
             </Text>
             <Button
               onPress={() =>
-                router.push(`/services/${encodeURIComponent(serviceId)}/logs`)
+                openPage(`/services/${encodeURIComponent(serviceId)}/logs`)
               }
               accessibilityLabel={t("logs.open")}
             >

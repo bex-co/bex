@@ -10,9 +10,12 @@ Run this release gate against a disposable, non-production workspace on one phys
 
 ## Open, reach, and dismiss
 
-- From Status, Activity, Sessions, and Alerts, open the drawer with the header menu button; from a nested service/database/key-value/session detail route, open it with a left-edge swipe. Confirm the same single drawer instance appears everywhere and tabs/deep links keep their route and scroll state.
+- From Status, Activity, Sessions, and Alerts, open the drawer with the header menu button, and again with a swipe from the left edge. Confirm the same single drawer instance appears everywhere and tabs/deep links keep their route and scroll state.
+- Swipe from the left edge of a service, database, key-value, session and log page. On the iPhone it goes back and the drawer stays closed. On Android with three-button navigation it opens the drawer. On Android with gesture navigation the system goes back, on tab screens too. Wherever it goes back, confirm that going back leads to a tab screen whose menu button opens the drawer.
 - Close via: tapping the visible content sliver (backdrop), a leftward swipe, the header button target again after reopening, and Android hardware back. Confirm back closes the drawer before it would navigate away, and no invisible catcher keeps eating taps after an interrupted close.
 - With the drawer open, and again with Settings, an unsent confirmation and an empty session composer, open a link (`bex:///services/<id>`) and tap an alert: the page is in front and the rest is closed, also when that page was already behind it. A composer with a typed task stays, and so does a confirmation that is sending.
+- Restart a service and open a link to another service while it is sending: the other page opens on top, "Sending…" stays in front until the server answers, and the result is on the first page after going back. Then open links to the two services in turn, several times: going back shows each of them once, then the tab screen.
+- With a service page open, open a link to a service that does not exist and tap **Back to Status**: a swipe from the left edge opens the drawer and does not go back to the service.
 - Rapidly repeat open/close and interrupt the animation mid-slide; confirm it always settles fully open or fully closed with the backdrop state matching.
 
 ## Workspace switching

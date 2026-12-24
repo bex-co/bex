@@ -2,7 +2,6 @@ import { StyleSheet, View } from "react-native";
 import { Text } from "@/components/text";
 import { Fragment, useRef, type ReactNode } from "react";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { router } from "expo-router";
 import { Button } from "@/components/button";
 import { DashboardCard } from "@/components/dashboard-card";
 import { DashboardScrollView } from "@/components/dashboard-scroll-view";
@@ -11,6 +10,7 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { fontSizes, space, useTheme } from "@/common/theme";
 import { RecoveryHoldContext } from "@/common/hooks/use-recovery";
 import { OpeningScreen } from "@/features/auth/auth-screen";
+import { backToStatus } from "@/features/navigation/open-page";
 import { useCapabilities } from "./capabilities-provider";
 import { useHeldAccess } from "./use-held-access";
 import { accessMessage, type CapabilityAction } from "./capability-policy";
@@ -84,7 +84,7 @@ export function AccessRequiredCard({ action }: { action: CapabilityAction }) {
       <Button
         type="outline"
         style={{ marginTop: space.lg }}
-        onPress={() => router.replace("/")}
+        onPress={backToStatus}
       >
         {t("access.backToStatus")}
       </Button>
