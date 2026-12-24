@@ -34,10 +34,26 @@
 #   neither backend nor operator reaches it, so types selects both.
 # deadcode is whole-program, so a whole module is the narrowest correct scope:
 # a push can leave a function dead in a file it did not change.
+#
+#     python3 -B scripts/go_lint_gate.py --lint GOLANGCI_LINT BASE MODULE PATTERN ...
+#
+# runs one lint line at HEAD, the checked-out tree, and exits 1 on an issue the
+# push adds. It reads every issue in the packages, not golangci-lint's own
+# --new-from-merge-base, which keeps only those on changed lines: gocyclo
+# reports a function on its `func` line, so one that outgrew the limit in its
+# body passed here and turned main red (3c2df6e48d, w4/871). Reading them all
+# costs nothing, as golangci-lint finds them all either way. Only when there
+# are some are the packages they are in linted at the merge base too, with the
+# linters that reported them, and an issue already there is a warning.
 
+import collections
+import json
 import os
+import re
+import signal
 import subprocess
 import sys
+import tempfile
 
 MODULES = ("operator", "backend", "types", "cli")
 DEADCODE = {"operator": {"operator"}, "backend": {"backend"}, "types": {"backend", "operator"}, "cli": {"cli"}}
@@ -97,7 +113,98 @@ def main(base, head):
         print("deadcode", *modules)
 
 
+# Reported beside the linters, but --enable-only refuses their names.
+NOT_LINTERS = {"typecheck", "gci", "gofmt", "gofumpt", "goimports", "golines", "swaggo"}
+LISTED = "{{if or .GoFiles .CgoFiles .TestGoFiles .XTestGoFiles}}{{.Dir}}{{end}}"
+
+
+def run(*args, **kwargs):
+    """Run a command to its end, and stop it when this process is told to stop."""
+    with subprocess.Popen(args, **kwargs) as child:
+        try:
+            return child.communicate()[0], child.returncode
+        except BaseException:
+            child.terminate()
+            raise
+
+
+def issues(tool, module_dir, patterns, *flags, show):
+    """golangci-lint's issues in the packages, uncapped. show: print its report too."""
+    # A package whose every file a build tag excludes (test/e2e) has nothing to
+    # lint, and golangci-lint refuses one named outright. It takes directories,
+    # not import paths.
+    listed, code = run("go", "list", "-e", "-f", LISTED, *patterns, cwd=module_dir, stdout=subprocess.PIPE, text=True)
+    if code:
+        sys.exit(f"ship-gates: go list failed in {module_dir} (exit {code})")
+    dirs = [d for d in listed.splitlines() if d]
+    if not dirs:
+        return []
+    with tempfile.TemporaryDirectory() as tmp:
+        report = os.path.join(tmp, "issues.json")
+        text = ["--output.text.path=stdout"] if show else []
+        out = sys.stderr if show else subprocess.DEVNULL
+        _, code = run(tool, "run", "--max-issues-per-linter=0", "--max-same-issues=0", f"--output.json.path={report}",
+                      *text, *flags, *dirs, cwd=module_dir, stdout=out)
+        if code not in (0, 1):
+            sys.exit(f"ship-gates: golangci-lint could not run in {module_dir} (exit {code})")
+        try:
+            with open(report) as f:
+                found = json.load(f)["Issues"] or []
+        except (OSError, ValueError):
+            found = None
+    if found is None or (code and not found):
+        sys.exit(f"ship-gates: golangci-lint exited {code} in {module_dir} without a report of its issues")
+    return found
+
+
+def package(issue):
+    return "./" + os.path.dirname(issue["Pos"]["Filename"])
+
+
+def added(head, base):
+    """The issues in head that base does not have. An issue is known by its
+    package, linter and message without the numbers (a line, a count, a
+    complexity), so one that only moved, or a function already over the limit,
+    is not new; of two alike, the second is."""
+    def key(issue):
+        return package(issue), issue["FromLinter"], re.sub(r"\d+", "#", issue["Text"])
+
+    more = collections.Counter(map(key, head)) - collections.Counter(map(key, base))
+    return [issue for issue in head if key(issue) in more]
+
+
+def lint(tool, base, module, *patterns):
+    head = issues(tool, f"lego/{module}", patterns, show=True)
+    if not head:
+        return 0
+    merge_base = subprocess.run(["git", "merge-base", base, "HEAD"], check=True, capture_output=True,
+                                text=True).stdout.strip()
+    print(f"ship-gates: checking which of these lego/{module} has at the merge base {merge_base[:10]}", file=sys.stderr)
+    with tempfile.TemporaryDirectory() as tmp:
+        archive = os.path.join(tmp, "lego.tar")
+        subprocess.run(["git", "archive", "-o", archive, merge_base, "lego"], check=True)
+        subprocess.run(["tar", "-xf", archive, "-C", tmp], check=True)
+        module_dir = os.path.join(tmp, "lego", module)
+        packages = [p for p in sorted(set(map(package, head))) if os.path.isdir(os.path.join(module_dir, p))]
+        linters = {issue["FromLinter"] for issue in head}
+        only = [] if linters & NOT_LINTERS else ["--enable-only=" + ",".join(sorted(linters))]
+        new = added(head, issues(tool, module_dir, packages, *only, show=False) if packages else [])
+    if not new:
+        print(f"ship-gates: warning: lego/{module} already has the issues above at the merge base; "
+              "this push adds none", file=sys.stderr)
+        return 0
+    print(f"ship-gates: golangci-lint found issues this push adds to lego/{module}: fix them and amend",
+          file=sys.stderr)
+    for issue in new:
+        print(f"  lego/{module}/{issue['Pos']['Filename']}:{issue['Pos']['Line']}: {issue['Text']} "
+              f"({issue['FromLinter']})", file=sys.stderr)
+    return 1
+
+
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
-        sys.exit("usage: go_lint_gate.py BASE HEAD")
+    if len(sys.argv) > 5 and sys.argv[1] == "--lint":
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+        sys.exit(lint(*sys.argv[2:]))
+    if len(sys.argv) != 3 or sys.argv[1].startswith("-"):
+        sys.exit("usage: go_lint_gate.py BASE HEAD | --lint GOLANGCI_LINT BASE MODULE PATTERN ...")
     main(*sys.argv[1:])

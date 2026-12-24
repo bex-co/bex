@@ -139,13 +139,13 @@
 #      Blocks: a one-off is not committed, and a script nobody runs rots unseen
 #      (user decision 2026-12-23). scripts.yml checks the whole list.
 #  26. The push changes Go code, a go.mod, go.sum or go.work, or a golangci
-#      config, and golangci-lint finds an issue new since the merge base in a
-#      package it changes, or deadcode finds unreachable code in a module it
-#      touches (scripts/go_lint_gate.py selects both), one heavy analysis at a
-#      time on the machine (scripts/heavy_lock.py). Blocks: workers ran the
-#      full `make lint` by hand instead, and four deadcode runs at once ran the
-#      machine out of memory (w22/m1221). go-lint.yml runs all of it after the
-#      push.
+#      config, and golangci-lint finds an issue the merge base does not have in
+#      a package it changes, on a changed line or not (w4/871), or deadcode
+#      finds unreachable code in a module it touches (scripts/go_lint_gate.py),
+#      one heavy analysis at a time on the machine (scripts/heavy_lock.py).
+#      Blocks: workers ran the full `make lint` by hand instead, and four
+#      deadcode runs at once ran the machine out of memory (w22/m1221).
+#      go-lint.yml runs all of it after the push.
 #  27. The push changes a path mobile-test.yml runs on (read from the workflow;
 #      markdown excluded) and the app's checks fail: the generated GraphQL
 #      types match the backend's checked-in schema, then `yarn test` (format,
@@ -1117,8 +1117,8 @@ run_dashboard_checks() (
   suite_cache_write dashboard "$1"
 )
 
-# Gate 26: golangci-lint on the packages this push changes, for issues new
-# since the merge base, then deadcode on the modules it touches. The pinned
+# Gate 26: golangci-lint on the packages this push changes, for issues the
+# merge base does not have, then deadcode on the modules it touches. The pinned
 # tools are built as `make golangci-lint deadcode` builds them, once per
 # version, into a directory every checkout's gate shares.
 run_go_lint_checks() (
@@ -1142,19 +1142,9 @@ run_go_lint_checks() (
   failed=0
   while read -r kind module args; do
     if [ "$kind" = lint ]; then
-      # A package whose every file a build tag excludes (test/e2e) has nothing
-      # to lint, and golangci-lint refuses one named outright. It takes
-      # directories, not import paths.
       # shellcheck disable=SC2086 # one package pattern per word
-      listed=$(cd "lego/$module" && go list -e -f '{{if or .GoFiles .CgoFiles .TestGoFiles .XTestGoFiles}}{{.Dir}}{{end}}' $args)
-      dirs=()
-      while IFS= read -r dir; do [ -z "$dir" ] || dirs+=("$dir"); done <<<"$listed"
-      [ "${#dirs[@]}" -gt 0 ] || continue
-      run_in_dir "lego/$module" python3 -B ../../scripts/heavy_lock.py "$tools/golangci-lint" run \
-        --new-from-merge-base="$base" "${dirs[@]}" >&2 || {
-        echo "ship-gates: golangci-lint found issues this push adds to lego/$module (above): fix them and amend" >&2
-        failed=1
-      }
+      run_in_dir . python3 -B scripts/heavy_lock.py python3 -B scripts/go_lint_gate.py \
+        --lint "$tools/golangci-lint" "$base" "$module" $args >&2 || failed=1
     elif [ "$kind" = deadcode ]; then
       # shellcheck disable=SC2086 # one module per word
       run_in_dir . bash lego/operator/hack/deadcode.sh "$tools/deadcode" $module $args >&2 || {

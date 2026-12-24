@@ -315,8 +315,17 @@ STUB
 # file no push here changes.
 cat >"$tmp/stub-golangci-lint" <<STUB
 #!/bin/sh
-echo "lint \${PWD#*/tree/} \$*" >>"$tmp/golint.log"
-[ ! -e "$tmp/lint-finds" ] || { echo "s3.go:1:1: an issue on purpose (stub)"; exit 1; }
+for arg; do
+  case "\$arg" in --output.json.path=*) report=\${arg#*=} ;; esac
+done
+case "\$PWD" in
+  */tree/*) echo "lint \${PWD#*/tree/} \$(printf '%s\n' "\$@" | grep -v '^--' | xargs)" >>"$tmp/golint.log" ;;
+  *) echo "base-lint" >>"$tmp/golint.log"; [ -e "$tmp/base-lint-finds" ] || { echo '{"Issues":[]}' >"\$report"; exit 0; } ;;
+esac
+[ -e "$tmp/lint-finds" ] || { echo '{"Issues":[]}' >"\$report"; exit 0; }
+echo "internal/s3/s3.go:1:1: an issue on purpose (stub)"
+echo '{"Issues":[{"FromLinter":"stub","Text":"an issue on purpose","Pos":{"Filename":"internal/s3/s3.go","Line":1}}]}' >"\$report"
+exit 1
 STUB
 cat >"$tmp/stub-deadcode" <<STUB
 #!/bin/sh
@@ -974,8 +983,8 @@ rm "$tmp/operator-blocks"
 [ ! -e "$tmp/tree.lock" ] || fail "an interrupted operator gate left the worktree locked"
 
 # The Go lint gate (gate 26, w22/m1221): a push that changes Go code runs the
-# pinned golangci-lint on the packages it changes, for issues new since the
-# merge base, from that module's directory, and deadcode on the modules it
+# pinned golangci-lint on the packages it changes, for issues the merge base
+# does not have, from that module's directory, and deadcode on the modules it
 # touches; a finding of either blocks, a dead function in a file the push did
 # not change included. The tools are built once and reused, a push with no Go
 # change runs neither, and a clean rebase of a passing push reruns neither.
@@ -994,7 +1003,7 @@ golint_ran() { grep -c "^$1" "$tmp/golint.log" 2>/dev/null || true; }
 golint_push "// a cli change"
 cli_gate HEAD~1 || fail "a clean cli push failed the Go lint gate: $(cat "$tmp/err")"
 [ "$(golint_ran tools)" = 1 ] || fail "the pinned tools were not built once: $(cat "$tmp/golint.log")"
-grep -qxF "lint lego/cli run --new-from-merge-base=HEAD~1 ./internal/s3" "$tmp/golint.log" \
+grep -qxF "lint lego/cli run ./internal/s3" "$tmp/golint.log" \
   || fail "golangci-lint did not run on the changed cli package alone, from lego/cli: $(cat "$tmp/golint.log")"
 grep -qxF "deadcode lego test ./cli/..." "$tmp/golint.log" || fail "deadcode did not analyse cli: $(cat "$tmp/golint.log")"
 grep -qxF "deadcode lego production ./cli/..." "$tmp/golint.log" \
@@ -1013,7 +1022,10 @@ touch "$tmp/lint-finds"
 if cli_gate HEAD~1; then fail "a new golangci-lint finding passed the gate"; fi
 grep -q "golangci-lint found issues this push adds to lego/cli" "$tmp/err" || fail "the lint refusal was not explained: $(cat "$tmp/err")"
 grep -q "an issue on purpose" "$tmp/err" || fail "the lint finding was not shown: $(cat "$tmp/err")"
-rm "$tmp/lint-finds"
+touch "$tmp/base-lint-finds"
+cli_gate HEAD~1 || fail "an issue the merge base already has stopped a push: $(cat "$tmp/err")"
+grep -q "already has the issues above" "$tmp/err" || fail "the merge base's issue was not reported: $(cat "$tmp/err")"
+rm "$tmp/lint-finds" "$tmp/base-lint-finds"
 cli_gate HEAD~1 || fail "the cli push failed after its findings were gone: $(cat "$tmp/err")"
 git -C "$repo" branch -f golint-base HEAD~1
 git -C "$repo" checkout -q golint-base

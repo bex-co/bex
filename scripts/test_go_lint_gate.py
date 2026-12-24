@@ -12,14 +12,16 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Tests for the Go lint selector ship-gates.sh runs (gate 26, w22/m1221), and
-for lego/operator/hack/deadcode.sh's module arguments it passes on."""
+"""Tests for the Go lint selector and lint run of ship-gates.sh's gate 26
+(w22/m1221, w4/871), and for lego/operator/hack/deadcode.sh's module arguments it passes on."""
 
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -114,6 +116,153 @@ class MainTests(unittest.TestCase):
         self.assertEqual(self.run_gate(("lego/cli/internal/s3/s3_test.go", None)),
                          "lint cli ./internal/s3\ndeadcode cli\n")
         self.assertEqual(self.run_gate(("docs/a.md", "more\n")), "")
+
+
+# Stands in for golangci-lint: a function with more than three `if`s is an issue
+# on its `func` line, as gocyclo reports one. --new-from-merge-base would hide
+# it, so the stub refuses the flag.
+LINTER = """#!{python}
+import json, os, re, sys, time
+args = sys.argv[1:]
+with open({log!r}, "a") as f:
+    f.write(" ".join(a for a in args if not a.startswith("--output")) + "\\n")
+if os.path.exists({log!r} + ".blocks"):
+    open({log!r} + ".pid", "w").write(str(os.getpid()))
+    time.sleep(60)
+if os.path.exists({log!r} + ".crash"):
+    sys.exit(3)
+assert not any(a.startswith("--new") for a in args), args
+found = []
+for d in [a for a in args[1:] if not a.startswith("--")]:
+    for name in sorted(os.listdir(d)):
+        if name.endswith(".go"):
+            path = os.path.relpath(os.path.join(d, name))
+            for n, line in enumerate(open(path), 1):
+                if line.startswith("func "):
+                    found.append([path, n, line.split()[1], 1])
+                elif found:
+                    found[-1][3] += line.count("if ")
+found = [dict(FromLinter="gocyclo", Text=f"cyclomatic complexity {{c}} of func `{{fn}}` is high (> 4)",
+              Pos=dict(Filename=path, Line=n)) for path, n, fn, c in found if c > 4]
+for i in found:
+    print("{{Filename}}:{{Line}}: ".format(**i["Pos"]) + i["Text"])
+report = [a.split("=", 1)[1] for a in args if a.startswith("--output.json.path=")][0]
+json.dump(dict(Issues=found), open(report, "w"))
+sys.exit(1 if found else 0)
+"""
+
+
+def func(name, ifs):
+    return f"func {name} {{\n" + "\tif x {}\n" * ifs + "}\n"
+
+
+class LintTests(unittest.TestCase):
+    S3 = "lego/cli/internal/s3/s3.go"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.repo = self.tmp / "repo"
+        self.repo.mkdir()
+        self.log = self.tmp / "lint.log"
+        self.tool = self.tmp / "golangci-lint"
+        self.tool.write_text(LINTER.format(python=sys.executable, log=str(self.log)))
+        # `go list` of directories that all hold Go files.
+        (self.tmp / "go").write_text('#!/bin/sh\nshift 4\nfor p; do echo "$PWD/$p"; done\n')
+        for path in (self.tool, self.tmp / "go"):
+            path.chmod(0o755)
+        git(self.repo, "init", "-q", "-b", "main")
+
+    def commit(self, text, path=S3):
+        (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (self.repo / path).write_text("package s3\n" + text)
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "x")
+
+    def command(self, *patterns):
+        return ([sys.executable, "-B", str(ROOT / "scripts/go_lint_gate.py"), "--lint", str(self.tool), "HEAD~1", "cli",
+                 *(patterns or ["./internal/s3"])],
+                {"cwd": self.repo, "env": {**os.environ, "PATH": f"{self.tmp}:{os.environ['PATH']}"}, "text": True})
+
+    def lint(self, *patterns):
+        args, kwargs = self.command(*patterns)
+        return subprocess.run(args, capture_output=True, **kwargs)
+
+    def runs(self):
+        return len(self.log.read_text().splitlines())
+
+    def test_a_function_that_outgrows_the_limit_on_an_unchanged_func_line_fails_and_is_named(self):
+        self.commit(func("Grown", 3))
+        self.commit(func("Grown", 5))
+        done = self.lint()
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertIn("issues this push adds to lego/cli: fix them", done.stderr)
+        self.assertIn("  lego/cli/internal/s3/s3.go:2: cyclomatic complexity 6 of func `Grown`", done.stderr)
+
+    def test_a_function_main_already_has_over_the_limit_passes_wherever_it_moved(self):
+        self.commit(func("Old", 5))
+        self.commit("// a note\n" + func("Fine", 1) + func("Old", 5))
+        done = self.lint()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("lego/cli already has the issues above at the merge base", done.stderr)
+
+    def test_only_the_new_issue_is_named_beside_an_old_one(self):
+        self.commit(func("Old", 5))
+        self.commit(func("Old", 5) + func("New", 5))
+        done = self.lint()
+        self.assertEqual(done.returncode, 1)
+        named = done.stderr.split("issues this push adds")[1]
+        self.assertIn("`New`", named)
+        self.assertNotIn("`Old`", named)
+
+    def test_a_clean_push_lints_once_and_an_issue_lints_only_its_linter_and_package_at_the_base(self):
+        self.commit(func("A", 1))
+        self.commit(func("A", 2))
+        self.assertEqual(self.lint().returncode, 0)
+        self.assertEqual(self.runs(), 1)
+        self.commit(func("A", 5))
+        self.lint()
+        self.assertEqual(self.runs(), 3)
+        last = self.log.read_text().splitlines()[-1]
+        self.assertIn("--enable-only=gocyclo", last)
+        self.assertTrue(last.endswith("/lego/cli/./internal/s3"), last)
+
+    def test_a_package_the_push_adds_has_nothing_at_the_base(self):
+        self.commit(func("A", 1))
+        self.commit(func("B", 5), "lego/cli/internal/fresh/f.go")
+        done = self.lint("./internal/fresh")
+        self.assertEqual((done.returncode, self.runs()), (1, 1), done.stderr)
+
+    def test_a_linter_that_cannot_run_fails(self):
+        self.commit(func("A", 1))
+        self.commit(func("A", 2))
+        (self.tmp / "lint.log.crash").touch()
+        done = self.lint()
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("golangci-lint could not run in lego/cli (exit 3)", done.stderr)
+
+    def test_a_stopped_run_stops_its_linter(self):
+        self.commit(func("A", 1))
+        self.commit(func("A", 2))
+        (self.tmp / "lint.log.blocks").touch()
+        args, kwargs = self.command()
+        pid_file = self.tmp / "lint.log.pid"
+        with subprocess.Popen(args, stderr=subprocess.DEVNULL, **kwargs) as gate_run:
+            for _ in range(200):
+                if pid_file.exists() and pid_file.read_text():
+                    break
+                time.sleep(0.05)
+            gate_run.send_signal(signal.SIGTERM)
+            self.assertEqual(gate_run.wait(20), 143)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int(pid_file.read_text()), 0)
+
+    def test_two_alike_are_two(self):
+        def issue(line, text="string `a` has 5 occurrences"):
+            return {"FromLinter": "goconst", "Text": text, "Pos": {"Filename": "a/b.go", "Line": line}}
+        self.assertEqual(gate.added([issue(9, "string `a` has 6 occurrences")], [issue(1)]), [])
+        self.assertEqual(len(gate.added([issue(1), issue(9)], [issue(1)])), 2)
 
 
 # What the stub analyzer reports for each module's roots, counting tests as
