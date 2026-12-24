@@ -15,11 +15,9 @@
 2027-01-31 scripts/verify-elastic.sh After an autoscaler or scheduler change; looks in the wrong namespace for production
 
 # Acceptance checks on real components.
-2027-02-28 scripts/auth-e2e.sh After a bex-api bearer or Hydra client change
 2027-02-28 scripts/auth-oauth21-e2e.sh After a Hydra or Kratos bump, or a consent change
 2027-02-28 scripts/auth-obs-e2e.sh After a change to the obs.bex.co consent gate or its OAuth client
 2027-02-28 scripts/auth-oidc-verify.sh After a social-login provider's credentials change in production
-2027-02-28 scripts/auth-tenant-e2e.sh After an OpenFGA model or tenancy change
 2027-02-28 scripts/render-cli-auth-e2e.sh After a Render CLI bump or a device-login change
 2027-03-31 scripts/alerts-verify.sh After an Alertmanager or receiver change
 2027-03-31 scripts/bao-verify.sh After an OpenBao bump or an init/unseal change

@@ -4,9 +4,9 @@
 #
 # base_url/return_url point at localhost:4433 (reached via
 # `kubectl -n auth port-forward service/kratos-public 4433:80`), matching how
-# scripts/auth-verify.sh and scripts/auth-e2e.sh already reach these services
-# locally — auth.bex.local has no DNS/hosts entry and Traefik isn't exposed to
-# the host, so a hostname-based URL here would never actually be reachable.
+# scripts/auth-verify.sh already reaches these services locally —
+# auth.bex.local has no DNS/hosts entry and Traefik isn't exposed to the host,
+# so a hostname-based URL here would never actually be reachable.
 kratos:
   config:
     serve:

@@ -377,6 +377,41 @@ func TestAPIKeyActsWithItsCreatorsRoleE2E(t *testing.T) {
 	if rec := rest(keyOf(keyA), http.MethodGet, "/v1/services?ownerId="+other.ID, ""); rec.Code != http.StatusForbidden {
 		t.Errorf("the key listed its creator's other workspace: %d %s", rec.Code, rec.Body)
 	}
+	// Nor may it read a service there, which its creator reads: by id it is
+	// refused, by name the service is as absent as one that does not exist
+	// (round-7 F8), and its own list leaves the service out.
+	create := func(name, owner string) (id string) {
+		t.Helper()
+		rec := rest(session(admin), http.MethodPost, "/v1/services",
+			fmt.Sprintf(`{"name":%q,"image":{"imagePath":"nginx"},"ownerId":%q}`, name, owner))
+		var created struct{ Service struct{ ID string } }
+		if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &created) != nil {
+			t.Fatalf("create %s: %d %s", name, rec.Code, rec.Body)
+		}
+		return created.Service.ID
+	}
+	own, foreign := "own-"+run, "foreign-"+run
+	ownID, foreignID := create(own, ws.ID), create(foreign, other.ID)
+	for _, c := range []struct {
+		caller  core.Identity
+		service string
+		want    int
+	}{
+		{session(admin), foreignID, http.StatusOK},
+		{session(admin), foreign, http.StatusOK},
+		{keyOf(keyA), ownID, http.StatusOK},
+		{keyOf(keyA), own, http.StatusOK},
+		{keyOf(keyA), foreignID, http.StatusForbidden},
+		{keyOf(keyA), foreign, http.StatusNotFound},
+	} {
+		if rec := rest(c.caller, http.MethodGet, "/v1/services/"+c.service, ""); rec.Code != c.want {
+			t.Errorf("%s reads service %s: %d %s, want %d", c.caller.Subject, c.service, rec.Code, rec.Body, c.want)
+		}
+	}
+	if rec := rest(keyOf(keyA), http.MethodGet, "/v1/services", ""); rec.Code != http.StatusOK ||
+		!strings.Contains(rec.Body.String(), ownID) || strings.Contains(rec.Body.String(), foreignID) {
+		t.Errorf("the key lists services: %d %s, want %s and not %s", rec.Code, rec.Body, ownID, foreignID)
+	}
 	requireOneWorkspaceKey(t, srv, rest, session(admin), keyOf(keyA), ws.ID, other.ID)
 
 	// I1 under a failed revoke: the key's own tuple cannot move, the Admin is

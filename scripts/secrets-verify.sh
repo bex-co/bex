@@ -13,8 +13,8 @@
 #   3. UNAVAILABLE: with BEX_OPENBAO_URL unset, the env-vars verbs 503 while the
 #      rest of the API (GET /v1/services) is byte-for-byte unchanged.
 #
-# Like auth-e2e.sh, bex-api AND the operator run on the host (go build) talking to
-# the cluster apiserver via $KUBECONFIG; OpenBao/Hydra/OpenFGA are reached through
+# bex-api AND the operator run on the host (go build) talking to the cluster
+# apiserver via $KUBECONFIG; OpenBao/Hydra/OpenFGA are reached through
 # kubectl port-forwards — so this runs on the CAPD mock cluster with no operator
 # image. OpenBao login uses a token minted for the bex-api ServiceAccount
 # (BEX_OPENBAO_JWT_PATH), the same identity the in-cluster pod would present.
