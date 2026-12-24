@@ -72,6 +72,14 @@ test(
       `GEMINI_SYSTEM_MD=${systemPrompt}\n`,
     );
 
+    // The CLI runs in a GitHub Actions job when GITHUB_SHA is set, and then
+    // gives an MCP server none of its environment but PATH, HOME and a few
+    // more, which drops the loader below. A sandbox sets no GITHUB_SHA.
+    const githubSha = process.env.GITHUB_SHA;
+    delete process.env.GITHUB_SHA;
+    t.after(() => {
+      if (githubSha !== undefined) process.env.GITHUB_SHA = githubSha;
+    });
     const config = {
       ...profileConfig("gemini", url),
       cwd,
