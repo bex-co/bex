@@ -170,12 +170,13 @@ func TestLogsTrimScopeValues(t *testing.T) {
 		}
 	}
 
-	// Nothing but blanks still names nothing: Render's own refusal.
+	// Nothing but blanks still names nothing: the read's refusal, relayed
+	// as Render's handler relays it (w6/381).
 	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_logs", Arguments: map[string]any{
 		"resource": []string{"  "}, "project": " ",
 	}})
-	if err != nil || !res.IsError || !strings.Contains(fmt.Sprint(res.Content[0]), "required parameter not present: resource") {
-		t.Errorf("list_logs of blanks = %v, %+v; want the missing-resource refusal", err, res)
+	if err != nil || !res.IsError || rendertest.MCPText(t, res) != relayLead+"must specify at least one resource in filters" {
+		t.Errorf("list_logs of blanks = %v, %+v; want the relayed missing-resource refusal", err, res)
 	}
 
 	// So does GraphQL, which names one resource.

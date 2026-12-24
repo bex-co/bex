@@ -36,7 +36,8 @@ import (
 // characters, and answer any other value `400 {"message":"invalid instance ID
 // <value>"}` on /logs, /logs/values and the tail, on a web service and a
 // database alike (read live, read-only, 2026-12-23). The first malformed value
-// is named, and one beside a well-formed value refuses the whole read.
+// is named, and one beside a well-formed value refuses the whole read. The
+// MCP tools relay it as Render's handler relays its read's refusals (w6/381).
 func TestALogReadRefusesAMalformedInstance(t *testing.T) {
 	const start, end = "2026-07-05T00:00:00Z", "2026-07-05T01:00:00Z"
 	svc, _ := newMixedResourceService()
@@ -93,7 +94,8 @@ func TestALogReadRefusesAMalformedInstance(t *testing.T) {
 			if err == nil && len(res.Content) > 0 {
 				text = res.Content[0].(*mcp.TextContent).Text
 			}
-			if err != nil || !res.IsError || !strings.Contains(text, want) {
+			// Relayed, as Render's handler relays its read's refusal (w6/381).
+			if err != nil || !res.IsError || text != relayLead+want {
 				wrong = append(wrong, fmt.Sprintf("MCP %s = %v %q", tool, err, text))
 			}
 		}

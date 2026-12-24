@@ -40,8 +40,9 @@ import (
 // or after endTime is "start time must be before end time", and a startTime
 // after now with no endTime "start time must not be in the future". A future
 // startTime with a later endTime is a window that has not begun, an empty
-// page, and an endTime alone hours back is read. bex's GraphQL and MCP reads
-// answer alike. The store is asked only for the windows that are read.
+// page, and an endTime alone hours back is read. bex's GraphQL reads answer
+// alike, and its MCP tools relay them as Render's do (w6/381). The store is
+// asked only for the windows that are read.
 func TestLogWindowsAnswerRendersRefusalsOnEverySurface(t *testing.T) {
 	f := newFakeLoki("")
 	defer f.srv.Close()
@@ -77,10 +78,10 @@ func TestLogWindowsAnswerRendersRefusalsOnEverySurface(t *testing.T) {
 			return gqlRefusal(schema, `{ logLabelValues(resource:"web", label:"type", `+windowArgs(start, end)+`) }`)
 		}},
 		{"MCP list_logs", lokiResp(), func(start, end string) string {
-			return mcpRefusal(t, cs, "list_logs", windowMap(map[string]any{"resource": []string{"web"}}, start, end))
+			return mcpRelayedRefusal(t, cs, "list_logs", windowMap(map[string]any{"resource": []string{"web"}}, start, end))
 		}},
 		{"MCP list_log_label_values", values, func(start, end string) string {
-			return mcpRefusal(t, cs, "list_log_label_values", windowMap(map[string]any{"resource": []string{"web"}, "label": "type"}, start, end))
+			return mcpRelayedRefusal(t, cs, "list_log_label_values", windowMap(map[string]any{"resource": []string{"web"}, "label": "type"}, start, end))
 		}},
 	}
 
@@ -198,7 +199,8 @@ func TestLogTailAnswersRendersWindowRefusalsOnEveryTransport(t *testing.T) {
 // "start time must not be before 30 days ago", at the same age on a workspace
 // that keeps 7 days of logs and one that keeps 14, yet read one up to an hour
 // past the 30 days (read live 2026-12-23). The window's order is judged
-// first. bex's REST and MCP reads answer alike and never ask the store.
+// first. bex's REST reads answer alike, and its MCP tools relay the sentence
+// as Render's do (w6/381), and neither asks the store.
 // GraphQL, the dashboard's reads, clamps such a start as it clamps any start
 // past the cap: an old deploy's log panel and an older page of a 30-day view
 // opened an hour ago still read.
@@ -233,10 +235,10 @@ func TestRenderLogReadsRefuseAStartBeforeTheirFloor(t *testing.T) {
 			return restRefusal(t, serveREST(svc, "GET", "/v1/logs/values?resource=web&label=type&"+windowParams(start, end).Encode()))
 		}},
 		{"MCP list_logs", lokiResp(), func(start, end string) string {
-			return mcpRefusal(t, cs, "list_logs", windowMap(map[string]any{"resource": []string{"web"}}, start, end))
+			return mcpRelayedRefusal(t, cs, "list_logs", windowMap(map[string]any{"resource": []string{"web"}}, start, end))
 		}},
 		{"MCP list_log_label_values", values, func(start, end string) string {
-			return mcpRefusal(t, cs, "list_log_label_values", windowMap(map[string]any{"resource": []string{"web"}, "label": "type"}, start, end))
+			return mcpRelayedRefusal(t, cs, "list_log_label_values", windowMap(map[string]any{"resource": []string{"web"}, "label": "type"}, start, end))
 		}},
 	}
 	graphQL := []read{
@@ -392,6 +394,25 @@ func mcpRefusal(t *testing.T, cs *mcp.ClientSession, tool string, args map[strin
 		return ""
 	}
 	return res.Content[0].(*mcp.TextContent).Text
+}
+
+// relayLead is how Render's MCP handler leads a refusal of the REST read it
+// forwards a call to (renderRelayedRefusal).
+const relayLead = "received response code 400: "
+
+// mcpRelayedRefusal is a logs tool's refusal of a call the read refused,
+// without the lead it is relayed with, so it reads as REST's sentence; "" for
+// a call that is read. One that is not relayed reads "not relayed: <text>".
+func mcpRelayedRefusal(t *testing.T, cs *mcp.ClientSession, tool string, args map[string]any) string {
+	t.Helper()
+	text := mcpRefusal(t, cs, tool, args)
+	if text == "" {
+		return ""
+	}
+	if sentence, ok := strings.CutPrefix(text, relayLead); ok {
+		return sentence
+	}
+	return "not relayed: " + text
 }
 
 // An endTime in the future alone still reads the lines up to now: the default

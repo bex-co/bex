@@ -273,6 +273,13 @@ func Unavailable(msg string) error { return &sentenceErr{sentinel: ErrUnavailabl
 // agent reads that sentence word for word (w5/204).
 func BadRequestSentence(msg string) error { return &sentenceErr{sentinel: ErrBadRequest, msg: msg} }
 
+// IsBadRequestSentence reports whether err is a BadRequestSentence: a 400 in
+// a sentence of Render's, where bex's own words lead with "bad request: ".
+func IsBadRequestSentence(err error) bool {
+	var sentence *sentenceErr
+	return errors.As(err, &sentence) && errors.Is(sentence.sentinel, ErrBadRequest)
+}
+
 // ConflictSentence is BadRequestSentence's 409, with no "conflict: ".
 func ConflictSentence(msg string) error { return &sentenceErr{sentinel: ErrConflict, msg: msg} }
 

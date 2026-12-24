@@ -233,32 +233,42 @@ func TestLogsLimitBoundsAcrossSurfaces(t *testing.T) {
 	}
 }
 
-// TestMCPBlankResourceEntriesRefusedAsMissing pins w9/m801 (w31/510): blank or
-// whitespace-only entries in list_logs / list_log_label_values resource arrays
-// (or whitespace-only project/environment/region) return Render's exact
-// required-resource sentence rather than falling through to NOT_FOUND.
-func TestMCPBlankResourceEntriesRefusedAsMissing(t *testing.T) {
+// TestMCPBlankResourceEntriesReachTheRead: w9/m801 (w31/510) answered a
+// resource array of blanks with Render's required-resource sentence. Render's
+// handler refuses only a call that sends no resource: an array that is sent,
+// empty or of blanks, reaches its read, which refuses it as naming nothing,
+// and the handler relays that refusal (read live 2026-12-24, w6/381). A call
+// that sends none, with a blank project, environment or region, still reads
+// the handler's own sentence rather than falling through to NOT_FOUND.
+func TestMCPBlankResourceEntriesReachTheRead(t *testing.T) {
 	svc := newService(nil, sampleApp("web"))
 	cs := mcpLogsClient(t, svc)
-	const want = "required parameter not present: resource"
-
+	const (
+		relayed = relayLead + "must specify at least one resource in filters"
+		own     = "required parameter not present: resource"
+	)
 	for _, tc := range []struct {
 		tool string
 		args map[string]any
+		want string
 	}{
-		{"list_logs", map[string]any{"resource": []string{"   "}}},
-		{"list_logs", map[string]any{"resource": []string{"", "\t"}}},
-		{"list_logs", map[string]any{"resource": []string{"   "}, "project": "   ", "environment": " ", "region": "  "}},
-		{"list_log_label_values", map[string]any{"label": "level", "resource": []string{"   "}}},
-		{"list_log_label_values", map[string]any{"label": "level", "resource": []string{""}, "project": "  "}},
+		{"list_logs", map[string]any{"resource": []string{}}, relayed},
+		{"list_logs", map[string]any{"resource": []string{"   "}}, relayed},
+		{"list_logs", map[string]any{"resource": []string{"", "\t"}}, relayed},
+		{"list_logs", map[string]any{"resource": []string{"   "}, "project": "   ", "environment": " ", "region": "  "}, relayed},
+		{"list_log_label_values", map[string]any{"label": "level", "resource": []string{}}, relayed},
+		{"list_log_label_values", map[string]any{"label": "level", "resource": []string{"   "}}, relayed},
+		{"list_log_label_values", map[string]any{"label": "level", "resource": []string{""}, "project": "  "}, relayed},
+		{"list_logs", map[string]any{"project": "   ", "environment": " ", "region": "  "}, own},
+		{"list_log_label_values", map[string]any{"label": "level", "project": "  "}, own},
 	} {
 		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tc.tool, Arguments: tc.args})
 		if err != nil {
 			t.Fatalf("%s(%v): %v", tc.tool, tc.args, err)
 		}
 		got := res.Content[0].(*mcp.TextContent).Text
-		if !res.IsError || got != want {
-			t.Errorf("%s(%v) = isError=%v %q, want %q", tc.tool, tc.args, res.IsError, got, want)
+		if !res.IsError || got != tc.want {
+			t.Errorf("%s(%v) = isError=%v %q, want %q", tc.tool, tc.args, res.IsError, got, tc.want)
 		}
 	}
 }

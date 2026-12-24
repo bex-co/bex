@@ -161,12 +161,14 @@ func TestMCPArgumentRefusalsAnswerRendersSentence(t *testing.T) {
 		{"label values nothing", "list_log_label_values", map[string]any{}, "required parameter not present: label"},
 		{"label values mistyped label", "list_log_label_values", map[string]any{"label": 1}, "parameter label is not of expected type: string"},
 		// bex's project, environment and region stand-ins answer what Render's
-		// REST read answers for them, with no "bad request: " lead (w6/337).
+		// REST read answers for them, with no "bad request: " lead (w6/337),
+		// and the logs tools relay it as they relay the read's other
+		// refusals (w6/381).
 		{"metrics region alone", "get_metrics", map[string]any{"region": "oregon", "metricTypes": []string{"cpu_usage"}}, "filtering metrics by region requires a project or environment filter"},
 		{"metrics region beside a resource", "get_metrics", map[string]any{"resourceId": "web", "region": "oregon", "metricTypes": []string{"cpu_usage"}}, "filtering metrics by region requires a project or environment filter"},
-		{"logs region alone", "list_logs", map[string]any{"region": "oregon"}, "region requires project"},
-		{"logs environment alone", "list_logs", map[string]any{"environment": "evm-x", "region": "oregon"}, "environment requires project"},
-		{"label values region beside a resource", "list_log_label_values", map[string]any{"label": "level", "resource": []string{"web"}, "region": "oregon"}, "region requires project"},
+		{"logs region alone", "list_logs", map[string]any{"region": "oregon"}, "received response code 400: region requires project"},
+		{"logs environment alone", "list_logs", map[string]any{"environment": "evm-x", "region": "oregon"}, "received response code 400: environment requires project"},
+		{"label values region beside a resource", "list_log_label_values", map[string]any{"label": "level", "resource": []string{"web"}, "region": "oregon"}, "received response code 400: region requires project"},
 		// Render reads runtime first on create_web_service and create_cron_job
 		// (pkg/service/tools.go:276-280,667-671); bex relaxes runtime in the
 		// schema only for its buildSourceId/image/builder stand-ins (w9/m798 / w31/525).

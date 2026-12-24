@@ -284,8 +284,9 @@ func TestRenderLogReadsAnswerAScopeTheyCannotFindInRendersWords(t *testing.T) {
 		t.Errorf("GraphQL logs of an oregon resource with region=frankfurt = %s, want an empty page", body)
 	}
 	caller := core.Identity{Subject: "client-1", Method: "api_key"}
-	if res := mcpCall(t, srv, caller, "list_logs", map[string]any{"project": prjA, "region": "singapore"}); !res.IsError || !strings.Contains(mcpText(res), none) {
-		t.Errorf("MCP list_logs region=singapore = %s, want %q", mcpText(res), none)
+	// MCP relays it, as Render's handler relays its read's refusals (w6/381).
+	if res := mcpCall(t, srv, caller, "list_logs", map[string]any{"project": prjA, "region": "singapore"}); !res.IsError || mcpText(res) != "received response code 400: "+none {
+		t.Errorf("MCP list_logs region=singapore = %s, want the relayed %q", mcpText(res), none)
 	}
 	if res := mcpCall(t, srv, caller, "list_logs", map[string]any{"project": prjA, "resource": []string{webA}, "region": "frankfurt", "startTime": start, "endTime": end}); res.IsError || strings.Contains(mcpText(res), "hello from") {
 		t.Errorf("MCP list_logs of an oregon resource with region=frankfurt = %s, want an empty page", mcpText(res))

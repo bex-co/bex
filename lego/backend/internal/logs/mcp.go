@@ -18,6 +18,7 @@ package logs
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -69,6 +70,21 @@ type listLogsArgs struct {
 	Limit *int64 `json:"limit,omitempty" jsonschema:"max log lines to return (default 20, max 100)"`
 }
 
+// query is the shared filters' query (logFilters.query) with the line cap,
+// which Render's list_logs handler judges itself, after the time bounds
+// (parseLogsLimit, pkg/logs/tools.go).
+func (in listLogsArgs) query() (LogQuery, error) {
+	q, err := in.logFilters.query()
+	if err != nil || in.Limit == nil {
+		return q, err
+	}
+	if *in.Limit < 1 || *in.Limit > maxLogLimit {
+		return q, core.BadRequestSentence(fmt.Sprintf("invalid limit %d: must be between 1 and %d", *in.Limit, maxLogLimit))
+	}
+	q.Limit = *in.Limit
+	return q, nil
+}
+
 // listLogLabelValuesArgs mirrors Render's list_log_label_values: the shared
 // filters plus the label to enumerate. Every filter narrows the values as it
 // narrows list_logs' lines, the line filters (text/path/host) included
@@ -107,9 +123,10 @@ func (f logFilters) scopeQuery() LogQuery {
 }
 
 // query resolves the shared filters into a LogQuery (App unset — the caller loops
-// over Resource). Time bounds and the type vocabulary are validated here, so a
-// malformed filter is an error naming it rather than a silently ignored argument.
-// The tools call it after the scope resolves (and authorizes).
+// over Resource), judging what Render's handlers judge themselves before they
+// forward the call to the REST read: the time bounds must parse. The tools
+// answer its refusal after the scope resolves (and authorizes), and before
+// any refusal of the read (relayedRefusal).
 func (f logFilters) query() (LogQuery, error) {
 	q := f.scopeQuery()
 	q.setTypes(f.Type, f.Resource)
@@ -140,16 +157,58 @@ var errNoLogResource = core.BadRequestSentence("required parameter not present: 
 // renderRelayedRefusal is a refusal of the REST read Render's MCP handler
 // forwards a call to, as the handler relays it: client.ErrorFromResponse's
 // `received response code 400: <message>` (render-mcp-server
-// pkg/client/client.go at the pin; read live 2026-12-24, w6/368).
+// pkg/client/client.go at the pin; read live 2026-12-24, w6/368, w6/381).
 func renderRelayedRefusal(err error) error {
 	return core.BadRequestSentence("received response code 400: " + err.Error())
 }
 
-// namesNoResource reports a call that names neither a non-blank resource nor
-// the project scope bex reads in its place.
+// relayedRefusal is a logs tool's answer to a call its read refused, as
+// Render's MCP server answers it (read live 2026-12-24, w6/381). own is the
+// handler's own refusal of the call (logFilters.query, listLogsArgs.query),
+// which Render's handler makes before it forwards the call, so it answers
+// before any 400 of the read; only a scope the caller may not read or cannot
+// find answers first, as bex authorizes before it judges an argument
+// (w34-routine/188). A refusal the read answers in Render's REST sentence
+// (core.IsBadRequestSentence) is relayed: the window's, a scope that names
+// nothing or a region without a project (savedsearch.IsScopeMissing), a region
+// none of the scope's resources are in, an instance id. bex's own words, and
+// the CLI's for a region outside Render's, keep their text.
+func relayedRefusal(err, own error) error {
+	switch {
+	case own != nil && errors.Is(err, core.ErrBadRequest):
+		return own
+	case core.IsBadRequestSentence(err):
+		return renderRelayedRefusal(err)
+	}
+	return err
+}
+
+// mcpArguments judges a logs tool's arguments once its scope holds: the
+// handler's own refusal, then the window. BEX_MAX_QUERY_HOURS bounds this
+// surface too (w9/004), and an absent startTime reads the last seven days
+// (w6/350) — the same renderWindow REST's logsQuery/logsValues call, and
+// GraphQL's resolvers through graphQLWindow, so no adapter lets a caller scan
+// the store unbounded.
+func (s *Service) mcpArguments(own LogQuery, ownErr error) func() (LogQuery, error) {
+	return func() (LogQuery, error) {
+		if ownErr != nil {
+			return own, ownErr
+		}
+		if err := s.renderWindow(&own); err != nil {
+			return own, err
+		}
+		return own, nil
+	}
+}
+
+// namesNoResource reports a call that sends no resource and names none of
+// the project scope bex reads in its place, which Render's handler refuses
+// itself (errNoLogResource). A resource array that is sent reaches the read,
+// an empty or blank one too, as Render's does (w6/381): the read refuses it,
+// and the tool relays that refusal.
 func (f logFilters) namesNoResource() bool {
 	sc := f.scope()
-	return sc.Project == "" && sc.Environment == "" && sc.Region == "" && len(sc.Resources) == 0
+	return f.Resource == nil && sc.Project == "" && sc.Environment == "" && sc.Region == ""
 }
 
 // scope is the resources the call names, each value trimmed, so a padded id
@@ -187,37 +246,18 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		// so an unauthorized caller reads the scope's refusal instead of an
 		// argument's 400.
 		ctx = core.WithRequestMemo(core.WithAuditVerb(ctx, AuditVerbQueryLogs))
+		own, ownErr := in.query()
 		resolved, q, err := s.openLogRead(ctx, logRead{
-			scope:   in.scope(),
-			filters: in.scopeQuery(),
-			arguments: func() (LogQuery, error) {
-				q, err := in.query()
-				if err != nil {
-					return q, err
-				}
-				// BEX_MAX_QUERY_HOURS bounds this surface too (w9/004), and an
-				// absent startTime reads the last seven days (w6/350) — the
-				// same renderWindow REST's logsQuery/logsValues call, and
-				// GraphQL's resolvers through graphQLWindow, so no adapter
-				// lets a caller scan the store unbounded.
-				if err := s.renderWindow(&q); err != nil {
-					return q, err
-				}
-				if in.Limit != nil {
-					if *in.Limit < 1 || *in.Limit > maxLogLimit {
-						return q, core.BadRequestSentence(fmt.Sprintf("invalid limit %d: must be between 1 and %d", *in.Limit, maxLogLimit))
-					}
-					q.Limit = *in.Limit
-				}
-				return q, nil
-			},
+			scope:     in.scope(),
+			filters:   in.scopeQuery(),
+			arguments: s.mcpArguments(own, ownErr),
 		})
 		if err != nil {
-			return nil, renderLogList{}, err
+			return nil, renderLogList{}, relayedRefusal(err, ownErr)
 		}
 		page, err := s.readLogPage(ctx, resolved.IDs, q)
 		if err != nil {
-			return nil, renderLogList{}, err
+			return nil, renderLogList{}, relayedRefusal(err, nil)
 		}
 		// Render's server marshals the REST response (pkg/logs/tools.go), so
 		// the lines are REST's: an id, and labels as the ordered [{name, value}]
@@ -244,32 +284,24 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		// to /logs/values, which refuses one it does not take before the
 		// scope and the window, and relays that refusal (read live
 		// 2026-12-24, w6/368).
+		own, ownErr := in.query()
 		if err := checkLabel(in.Label); err != nil {
-			if _, parseErr := in.query(); parseErr != nil {
-				return nil, nil, parseErr
-			}
-			return nil, nil, renderRelayedRefusal(err)
+			return nil, nil, relayedRefusal(err, ownErr)
 		}
 		// The scope resolves (and authorizes) before the filters are judged,
 		// as in list_logs.
 		ctx = core.WithRequestMemo(core.WithAuditVerb(ctx, AuditVerbLogLabelValues))
 		resolved, q, err := s.openLogRead(ctx, logRead{
-			scope:   in.scope(),
-			filters: in.scopeQuery(),
-			arguments: func() (LogQuery, error) {
-				q, err := in.query()
-				if err != nil {
-					return q, err
-				}
-				return q, s.renderWindow(&q)
-			},
+			scope:     in.scope(),
+			filters:   in.scopeQuery(),
+			arguments: s.mcpArguments(own, ownErr),
 		})
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, relayedRefusal(err, ownErr)
 		}
 		all, err := s.queryLogLabelValues(ctx, resolved, in.Label, q)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, relayedRefusal(err, nil)
 		}
 		// Render's text: the bare string array (pkg/logs/tools.go).
 		return mcputil.RenderText(all)
