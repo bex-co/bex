@@ -186,7 +186,7 @@ func TestBuildSourceLifecycle(t *testing.T) {
 	before := crs.Items[0]
 	renamed, branch := "Monorepo", "release"
 	updated, err := svc.UpdateBuildSource(ctx, created.ID, UpdateBuildSourceRequest{Name: &renamed,
-		Git: &BuildSourceGitPatch{Branch: &branch, BuildCommand: strPtr("make"), DockerfilePath: strPtr("./web/Dockerfile")}})
+		Git: &BuildSourceGitPatch{Branch: &branch, BuildCommand: strPtr("make")}})
 	if err != nil || updated.Name != renamed || updated.Git.Branch != branch || updated.Git.BuildCommand != "make" {
 		t.Fatalf("update = %+v (git %+v) err=%v", updated, updated.Git, err)
 	}
@@ -2340,8 +2340,9 @@ func TestBuildSourceLinkedServicesLimitCanonicalSpelling(t *testing.T) {
 // w33/m973 t002: a Docker build source with a build context switches to a
 // native runtime on every surface without resending dockerContext: "", and
 // keeps no Docker settings. Render: dockerContext is "Only valid for the
-// docker runtime", so one the caller sends beside a native runtime is still
-// refused.
+// docker runtime" and dockerfilePath "Only applicable when runtime is
+// 'docker'", so one the caller sends beside a native runtime is refused
+// (w34-routine/568).
 func TestABuildSourceSwitchedOffDockerDropsItsDockerSettings(t *testing.T) {
 	svc, _, ctx := newBuildSourceService(t)
 	mux := http.NewServeMux()
@@ -2412,22 +2413,46 @@ func TestABuildSourceSwitchedOffDockerDropsItsDockerSettings(t *testing.T) {
 				t.Fatalf("carrier kept dockerfilePath %q, dockerContext %q", carrier.Spec.DockerfilePath, carrier.Spec.DockerContext)
 			}
 
-			// A context sent beside a native runtime is still refused, on a
-			// switch and on a native source alike, and writes nothing.
+			// A context or Dockerfile path sent beside a native runtime is
+			// refused, on a switch and on a native source alike, and writes
+			// nothing.
 			refused := seed(fmt.Sprintf("Refused%d", i))
 			for _, tc := range []struct {
-				id  string
-				git map[string]any
+				id    string
+				git   map[string]any
+				field string
 			}{
-				{refused.ID, map[string]any{"runtime": "go", "buildCommand": "go build .", "dockerContext": "examples"}},
-				{src.ID, map[string]any{"dockerContext": "examples"}},
+				{refused.ID, map[string]any{"runtime": "go", "buildCommand": "go build .", "dockerContext": "examples"}, "dockerContext"},
+				{src.ID, map[string]any{"dockerContext": "examples"}, "dockerContext"},
+				{refused.ID, map[string]any{"runtime": "go", "buildCommand": "go build .", "dockerfilePath": "web/Dockerfile"}, "dockerfilePath"},
+				{src.ID, map[string]any{"branch": "release", "dockerfilePath": "web/Dockerfile"}, "dockerfilePath"},
 			} {
-				if msg := surface.update(tc.id, tc.git); !strings.Contains(msg, "git.dockerContext is only valid for the docker runtime") {
-					t.Fatalf("%v => %q, want the dockerContext refusal", tc.git, msg)
+				before := getTenantApp(t, svc.Client, "tea-a", tc.id)
+				if msg := surface.update(tc.id, tc.git); !strings.Contains(msg, "git."+tc.field+" is only valid for the docker runtime") {
+					t.Fatalf("%v => %q, want the %s refusal", tc.git, msg, tc.field)
+				}
+				if after := getTenantApp(t, svc.Client, "tea-a", tc.id); !reflect.DeepEqual(before, after) {
+					t.Fatalf("%v was refused and wrote %+v, had %+v", tc.git, after.Spec, before.Spec)
 				}
 			}
-			if carrier := getTenantApp(t, svc.Client, "tea-a", refused.ID); carrier.Spec.Runtime != "docker" || carrier.Spec.DockerContext != "examples/hello" {
-				t.Fatalf("a refused switch wrote runtime %q, dockerContext %q", carrier.Spec.Runtime, carrier.Spec.DockerContext)
+
+			// An empty path is the default's spelling on every runtime, and a
+			// docker source takes one of its own.
+			for _, tc := range []struct {
+				id   string
+				git  map[string]any
+				want string
+			}{
+				{src.ID, map[string]any{"dockerfilePath": ""}, ""},
+				{refused.ID, map[string]any{"dockerfilePath": "web/Dockerfile"}, "web/Dockerfile"},
+				{refused.ID, map[string]any{"runtime": "go", "buildCommand": "go build .", "dockerfilePath": ""}, ""},
+			} {
+				if msg := surface.update(tc.id, tc.git); msg != "" {
+					t.Fatalf("%v => %s", tc.git, msg)
+				}
+				if carrier := getTenantApp(t, svc.Client, "tea-a", tc.id); carrier.Spec.DockerfilePath != tc.want {
+					t.Fatalf("%v stored dockerfilePath %q, want %q", tc.git, carrier.Spec.DockerfilePath, tc.want)
+				}
 			}
 
 			// Back to docker, the build reads Render's defaults.
@@ -2438,6 +2463,76 @@ func TestABuildSourceSwitchedOffDockerDropsItsDockerSettings(t *testing.T) {
 				t.Fatalf("switch back = %+v (%v), want the default Dockerfile and context", back.Git, err)
 			}
 		})
+	}
+}
+
+// Create refuses a Docker setting on a native runtime in the update's words
+// (w34-routine/568).
+func TestBuildSourceCreateRefusesDockerSettingsOnANativeRuntime(t *testing.T) {
+	svc, st, ctx := newBuildSourceService(t)
+	for field, git := range map[string]BuildSourceGit{
+		"dockerContext":  {DockerContext: "web"},
+		"dockerfilePath": {DockerfilePath: "web/Dockerfile"},
+	} {
+		git.RepoURL, git.Runtime = "https://github.com/acme/mono", "node"
+		_, err := svc.CreateBuildSource(ctx, CreateBuildSourceRequest{OwnerID: "tea-a", Name: "Native", Git: &git})
+		if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "git."+field+" is only valid for the docker runtime") {
+			t.Errorf("create with %s: err = %v, want its docker-only refusal", field, err)
+		}
+	}
+	if len(st.rows) != 0 {
+		t.Fatalf("a refused create wrote %d carriers", len(st.rows))
+	}
+}
+
+// The update judges the Dockerfile path a call sends, not the one stored: a
+// native source that saved one before the refusal still takes its other
+// settings, and drops the path when asked (w34-routine/568).
+func TestANativeBuildSourceHoldingADockerfilePathStaysEditable(t *testing.T) {
+	svc, _, ctx := newBuildSourceService(t)
+	src, err := svc.CreateBuildSource(ctx, monorepoSource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	carrier := getTenantApp(t, svc.Client, "tea-a", src.ID)
+	carrier.Spec.DockerfilePath = "web/Dockerfile"
+	if err := svc.Client.Update(ctx, carrier); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		git  BuildSourceGitPatch
+		want string
+	}{
+		{BuildSourceGitPatch{Branch: strPtr("release")}, "web/Dockerfile"},
+		{BuildSourceGitPatch{BuildCommand: strPtr("make")}, "web/Dockerfile"},
+		{BuildSourceGitPatch{DockerfilePath: strPtr("")}, ""},
+	} {
+		got, err := svc.UpdateBuildSource(ctx, src.ID, UpdateBuildSourceRequest{Git: &step.git})
+		if err != nil {
+			t.Fatalf("%+v: %v", step.git, err)
+		}
+		if got.Git.DockerfilePath != step.want {
+			t.Fatalf("after %+v: dockerfilePath %q, want %q", step.git, got.Git.DockerfilePath, step.want)
+		}
+	}
+}
+
+// An image source moved to git without a runtime builds its Dockerfile and
+// reads as docker, so it takes both Docker settings (w34-routine/568).
+func TestAnImageBuildSourceMovedToGitTakesDockerSettings(t *testing.T) {
+	svc, _, ctx := newBuildSourceService(t)
+	src, err := svc.CreateBuildSource(ctx, CreateBuildSourceRequest{OwnerID: "tea-a", Name: "Img", Image: &BuildSourceImage{ImageURL: "nginx:1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := svc.UpdateBuildSource(ctx, src.ID, UpdateBuildSourceRequest{Git: &BuildSourceGitPatch{
+		RepoURL: strPtr("https://github.com/acme/mono"), DockerfilePath: strPtr("web/Dockerfile"), DockerContext: strPtr("web"),
+	}})
+	if err != nil {
+		t.Fatalf("switch to git: %v", err)
+	}
+	if got.Git == nil || got.Git.Runtime != "docker" || got.Git.DockerfilePath != "web/Dockerfile" || got.Git.DockerContext != "web" {
+		t.Fatalf("on git = %+v, want docker with the settings sent", got.Git)
 	}
 }
 

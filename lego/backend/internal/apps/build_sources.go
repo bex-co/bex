@@ -303,8 +303,13 @@ func (s *Service) CreateBuildSource(ctx context.Context, req CreateBuildSourceRe
 		if strings.TrimSpace(g.RepoURL) == "" {
 			return BuildSourceView{}, fmt.Errorf("%w: git.repoUrl is required", core.ErrBadRequest)
 		}
-		if g.DockerContext != "" && g.Runtime != "docker" {
-			return BuildSourceView{}, fmt.Errorf("%w: git.dockerContext is only valid for the docker runtime", core.ErrBadRequest)
+		if g.Runtime != "docker" {
+			switch {
+			case strings.TrimSpace(g.DockerfilePath) != "":
+				return BuildSourceView{}, errDockerRuntimeOnly("git.dockerfilePath")
+			case g.DockerContext != "":
+				return BuildSourceView{}, errDockerRuntimeOnly("git.dockerContext")
+			}
 		}
 		create.Repo, create.Branch, create.Runtime, create.BuildCommand = g.RepoURL, g.Branch, g.Runtime, g.BuildCommand
 		create.DockerfilePath, create.DockerContext, create.RootDir = g.DockerfilePath, g.DockerContext, g.RootDir
@@ -1079,11 +1084,9 @@ func (b buildSettings) apply(a *appv1alpha1.App) error {
 		// A switch off Docker drops the Dockerfile path and context the
 		// caller did not resend, as a service's runtime change does, so it is
 		// never refused over a context it left behind; one sent with the
-		// switch is judged below (w33/m973).
+		// switch is refused below (w33/m973).
 		if runtime != "docker" {
-			if b.dockerfilePath == nil || strings.TrimSpace(*b.dockerfilePath) == "" {
-				a.Spec.DockerfilePath = ""
-			}
+			a.Spec.DockerfilePath = ""
 			if b.dockerContext == nil {
 				a.Spec.DockerContext = ""
 			}
@@ -1094,10 +1097,26 @@ func (b buildSettings) apply(a *appv1alpha1.App) error {
 			return err
 		}
 	}
-	if a.Spec.DockerContext != "" && a.Spec.Runtime != "docker" {
-		return fmt.Errorf("%w: git.dockerContext is only valid for the docker runtime", core.ErrBadRequest)
+	// What the call sends is judged, not what is stored: a native source that
+	// saved a Dockerfile path before this check still takes its other settings
+	// (w34-routine/568).
+	if buildStrategy(a.Spec) != buildDockerfile {
+		switch {
+		case b.dockerfilePath != nil && strings.TrimSpace(*b.dockerfilePath) != "":
+			return errDockerRuntimeOnly("git.dockerfilePath")
+		case b.dockerContext != nil && a.Spec.DockerContext != "":
+			return errDockerRuntimeOnly("git.dockerContext")
+		}
 	}
 	return nil
+}
+
+// errDockerRuntimeOnly refuses a Docker build setting sent for a build source
+// that builds with a native runtime. Render's OpenAPI says it of dockerContext
+// and its Blueprint schema (buildSourceGit) of both fields; create and update
+// answer alike.
+func errDockerRuntimeOnly(field string) error {
+	return fmt.Errorf("%w: %s is only valid for the docker runtime", core.ErrBadRequest, field)
 }
 
 func equalBuildSettings(a, b appv1alpha1.AppSpec) bool {
