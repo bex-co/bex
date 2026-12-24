@@ -51,6 +51,7 @@ import {
   type PublishedPushEvent,
   type PushEventUrgencies,
 } from "@/features/notifications/lib/push-policy";
+import { useWorkspace } from "@/features/workspaces/context/hooks";
 
 const urgencyKeys: Record<PushNotificationUrgency, string> = {
   [PushNotificationUrgency.Routine]: "notifications.pushUrgencyRoutine",
@@ -87,6 +88,7 @@ function NativeSelect({ className, ...props }: React.ComponentProps<"select">) {
 
 export function PushNotificationSettingsPanel() {
   const { t } = useTranslations();
+  const { currentWorkspaceId } = useWorkspace();
   const { settings, eventUrgencies, available, loading, error } =
     usePushNotificationSettings();
 
@@ -121,7 +123,8 @@ export function PushNotificationSettingsPanel() {
 
   return (
     <PushSettingsForm
-      key={JSON.stringify(settings)}
+      // One workspace's edits never carry over to another with equal settings.
+      key={`${currentWorkspaceId} ${JSON.stringify(settings)}`}
       initialSettings={settings}
       eventUrgencies={eventUrgencies}
       available={available}

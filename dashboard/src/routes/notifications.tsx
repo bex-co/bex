@@ -42,18 +42,19 @@ export const Route = createFileRoute("/notifications")({
               errorPolicy: "all",
             }),
         ),
-      () =>
-        import("@/graphql/documents/PushNotificationSettingsDocument").then(
-          ({ PushNotificationSettingsDocument }) =>
-            context.client.query({
-              query: PushNotificationSettingsDocument,
-              fetchPolicy,
-              errorPolicy: "all",
-            }),
-        ),
       ...(ownerId == null
         ? []
         : [
+            () =>
+              import("@/graphql/documents/PushNotificationSettingsDocument").then(
+                ({ PushNotificationSettingsDocument }) =>
+                  context.client.query({
+                    query: PushNotificationSettingsDocument,
+                    variables: { ownerId },
+                    fetchPolicy,
+                    errorPolicy: "all",
+                  }),
+              ),
             () =>
               context.client.query({
                 query: ServicesDocument,

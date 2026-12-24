@@ -28,8 +28,9 @@ mutation UpdateNotificationSettings($deployFailed: Boolean!, $ownerId: String) {
 # picker; availability is a distinct field so native Expo stays byte-identical.
 # pushEventUrgencies is the urgency each event is delivered at (w4/m231), so the
 # panel can mark a selection the minimum urgency drops, and whether anything
-# sends it yet (w4/349).
-query PushNotificationSettings {
+# sends it yet (w4/349). The policy is kept per workspace, as the email
+# settings are; what this server can send and the urgencies are the same in all.
+query PushNotificationSettings($ownerId: String) {
   pushNotificationsAvailable
   webPushAvailable
   webPushVapidPublicKey
@@ -38,7 +39,7 @@ query PushNotificationSettings {
     urgency
     sent
   }
-  pushNotificationSettings {
+  pushNotificationSettings(ownerId: $ownerId) {
     enabled
     events
     minimumUrgency
@@ -65,8 +66,9 @@ query PushNotificationSettings {
 
 mutation UpdatePushNotificationSettings(
   $settings: PushNotificationSettingsInput!
+  $ownerId: String
 ) {
-  updatePushNotificationSettings(settings: $settings) {
+  updatePushNotificationSettings(settings: $settings, ownerId: $ownerId) {
     enabled
     events
     minimumUrgency

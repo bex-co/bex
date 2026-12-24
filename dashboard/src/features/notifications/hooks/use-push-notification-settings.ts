@@ -6,8 +6,9 @@ import {
   PushNotificationUrgency,
   type PushNotificationSettingsInput,
 } from "@/graphql/definitions";
-import { PRIMED_FETCH_POLICY } from "@/common/lib/fetch-policy";
+import { PRIMED_WORKSPACE_READ } from "@/common/lib/fetch-policy";
 import { publishedPushEvents } from "@/features/notifications/lib/push-policy";
+import { useWorkspace } from "@/features/workspaces/context/hooks";
 
 export const defaultPushNotificationSettings: PushNotificationSettingsInput = {
   enabled: true,
@@ -79,10 +80,22 @@ function canonicalPushSettings(
   });
 }
 
+/**
+ * The caller's push policy in the selected workspace, which also filters that
+ * workspace's browser alerts. Loading until a workspace is selected, so the
+ * form never shows, or saves, another one's policy.
+ */
 export function usePushNotificationSettings() {
+  const { currentWorkspaceId } = useWorkspace();
+  const resolved = currentWorkspaceId != null;
   const { data, loading, error, refetch } = useQuery(
     PushNotificationSettingsDocument,
-    { fetchPolicy: PRIMED_FETCH_POLICY, errorPolicy: "all" },
+    {
+      variables: { ownerId: currentWorkspaceId },
+      skip: !resolved,
+      ...PRIMED_WORKSPACE_READ,
+      errorPolicy: "all",
+    },
   );
 
   const settings = useMemo<PushNotificationSettingsInput>(() => {
@@ -124,7 +137,7 @@ export function usePushNotificationSettings() {
     available: data?.pushNotificationsAvailable ?? false,
     webPushAvailable: data?.webPushAvailable ?? false,
     vapidPublicKey: data?.webPushVapidPublicKey ?? "",
-    loading: loading && !data?.pushNotificationSettings,
+    loading: !resolved || (loading && !data?.pushNotificationSettings),
     error,
     refetch,
   };
