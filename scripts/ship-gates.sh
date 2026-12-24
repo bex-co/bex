@@ -297,7 +297,8 @@ if [ "$detach" = 1 ]; then
   st_log="${status_file%.status}.log"
   (
     trap '' HUP
-    st_pid=$BASHPID
+    # Not $BASHPID: macOS's bash 3.2 has none, and set -u would end this subshell.
+    st_pid=$(exec sh -c 'echo $PPID')
     status_write running ""
     rc=0
     # Keep the status writer alive on hangup. Give the gate its own session

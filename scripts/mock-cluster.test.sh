@@ -67,7 +67,7 @@ check "release removes the lock this process holds" \
 # INT TERM` released it and then let the run continue without it.
 set +e
 out="$( (BEX_MOCK_CLUSTER_LIB=1; . scripts/mock-cluster.sh; LOCK_DIR="$tmp/term-lock"; LOCK_HELD=
-  acquire_lock >/dev/null; kill -TERM "$BASHPID"; echo "continued after TERM") 2>&1)"; rc=$?
+  acquire_lock >/dev/null; kill -TERM "$(exec sh -c 'echo $PPID')"; echo "continued after TERM") 2>&1)"; rc=$?
 set -e
 check "a TERM ends the run" "$(grep -c 'continued after TERM' <<<"$out" || true)" "0"
 check "a TERM exits 143" "$rc" "143"
@@ -320,7 +320,7 @@ read -r cnpg_repository cnpg_tag <<<"$(cnpg_operator_image)"
 check "it runs production's operator image, not the chart's default" \
   "$(grep -c -- "--set image.repository=$cnpg_repository --set image.tag=$cnpg_tag\$" "$ccalls")" "1"
 check "production's operator image is bex's CloudNativePG build (w21/m606)" \
-  "$(case "$cnpg_repository:$cnpg_tag" in ghcr.io/bex-co/bex-operator:cnpg-*@sha256:*) echo bex ;; *) echo "$cnpg_repository:$cnpg_tag" ;; esac)" "bex"
+  "$(case "$cnpg_repository:$cnpg_tag" in (ghcr.io/bex-co/bex-operator:cnpg-*@sha256:*) echo bex ;; (*) echo "$cnpg_repository:$cnpg_tag" ;; esac)" "bex"
 # An Application without an image pin is refused, never installed with the
 # chart's default release.
 (cd "$tmp" && mkdir -p deploy/gitops/base && printf '        image:\n          tag: 1.30.1\n' >deploy/gitops/base/cnpg-operator.yaml)

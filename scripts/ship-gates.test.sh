@@ -1584,7 +1584,10 @@ sleep 4
 cat "$tmp/runs.json"
 STUB
 chmod +x "$tmp/gh"
-sg --detach HEAD || fail "--detach failed: $(cat "$tmp/out" "$tmp/err")"
+# As on macOS, whose bash 3.2 has no BASHPID: the detached run died on it before
+# it recorded anything.
+echo 'unset BASHPID' >"$tmp/no-bashpid"
+BASH_ENV="$tmp/no-bashpid" sg --detach HEAD || fail "--detach failed: $(cat "$tmp/out" "$tmp/err")"
 grep -qx "state=running" "$tmp/out" || fail "--detach must print state=running: $(cat "$tmp/out")"
 head_sha=$(git -C "$root" rev-parse HEAD)
 tree_sha=$(git -C "$root" rev-parse 'HEAD^{tree}')
