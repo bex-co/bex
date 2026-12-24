@@ -9,6 +9,7 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { SLOT } from "@/common/lib/translation-slot";
 import { cn } from "@/common/lib/utils/utils";
 import { ConfirmGateStatus } from "@/features/capabilities/components/confirm-gate-status";
+import { RepoCommitLink } from "@/features/services/components/repo-commit-link";
 import {
   useCommitPicker,
   type CommitPicker,
@@ -274,14 +275,7 @@ function CommitList({
                 onChange={() => onSelect(commit.id)}
                 className="sr-only"
               />
-              <a
-                href={commit.url}
-                target="_blank"
-                rel="noreferrer"
-                className="w-fit font-mono text-xs underline-offset-2 hover:underline"
-              >
-                {commit.shortId}
-              </a>
+              <RepoCommitLink commit={commit} className="w-fit" />
               <span className="truncate" title={commit.message}>
                 {commit.message.split("\n", 1)[0]}
               </span>

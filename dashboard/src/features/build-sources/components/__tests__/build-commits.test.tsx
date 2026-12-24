@@ -74,6 +74,15 @@ describe("BuildCommits", () => {
     );
   });
 
+  it.each(["", "ftp://example.com/c", "//example.com/c"])(
+    "shows a commit's SHA as plain text when it has no web URL: %s",
+    (url) => {
+      query.state.data = holding([{ ...commit(3, "Fix the header"), url }]);
+      render(<BuildCommits buildSourceId="bds-1" branch="main" />);
+      expect(screen.getByText("0000003").closest("a")).toBeNull();
+    },
+  );
+
   it("searches the commits by SHA and message, and resets a search that matches none", async () => {
     const user = userEvent.setup();
     query.state.data = holding([

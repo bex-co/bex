@@ -13,6 +13,7 @@ import { Skeleton } from "@/common/components/ui/skeleton";
 import { useNow } from "@/common/hooks/use-now";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { formatTimeAgo } from "@/common/lib/format";
+import { RepoCommitLink } from "@/features/services/components/repo-commit-link";
 import {
   useLatestCommits,
   type RepoCommit,
@@ -123,14 +124,7 @@ function CommitList({ commits }: { commits: RepoCommit[] }) {
             return (
               <li key={commit.id} className={ROW}>
                 <span className="flex min-w-0 items-center gap-2">
-                  <a
-                    href={commit.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="shrink-0 font-mono text-xs underline-offset-2 hover:underline"
-                  >
-                    {commit.shortId}
-                  </a>
+                  <RepoCommitLink commit={commit} className="shrink-0" />
                   <span className="truncate text-sm" title={commit.message}>
                     {firstLine}
                   </span>

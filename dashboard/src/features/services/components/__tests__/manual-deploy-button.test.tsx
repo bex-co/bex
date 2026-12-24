@@ -697,6 +697,18 @@ describe("ManualDeployButton — Deploy a specific commit (w1/m148, Render parit
     expect(lookedUp).toEqual([]);
   });
 
+  it.each(["", "ftp://example.com/c", "//example.com/c"])(
+    "shows a commit's SHA as plain text, still selectable, when it has no web URL: %s",
+    async (url) => {
+      latestCommits.commits = [{ ...LISTED, url }];
+      const user = await openCommitDialog(svc(repo));
+      const sha = screen.getByText("abcdef1");
+      expect(sha.closest("a")).toBeNull();
+      await user.click(sha);
+      expect(screen.getByRole("radio", { name: /abcdef1/ })).toBeChecked();
+    },
+  );
+
   it("shows no auto-deploy warning when auto-deploy is already off", async () => {
     await openCommitDialog(svc({ ...repo, autoDeploy: false }));
     expect(screen.getByRole("alertdialog")).not.toHaveTextContent(
