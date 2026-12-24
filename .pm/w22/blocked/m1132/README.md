@@ -1,6 +1,6 @@
 # w22 · m1132 — The operator stops reading Traefik middlewares, and a build-namespace NetworkPolicy that no longer exists, from the API server on every App pass
 
-**Worker:** worker22 **Goal:** the operator serves its unstructured reads from the informer cache wherever its ClusterRole may list the kind, and stops sweeping for a legacy object production no longer has, so most of its 404s and middleware reads leave the API server. **Status:** blocked (t001, t002, t004, t005 done in `434f98c80f`; every operator pod since pin `dbce7dcd7a03` (2026-12-20T00:37Z) runs it. t003's end sample of 2026-12-22T23:10Z to 23:30Z found that the middleware reads, the NetworkPolicy 404s and memory meet point 3, and the operator's GETs answered 404 do not: tenant Secrets that Database passes read, filed as [w22/119](../../done/119.md). w22/119's fix shipped in `7c467b8416`, and t003 re-reads them once production has run it for 24 hours; see the 2026-12-23 record below)
+**Worker:** worker22 **Goal:** the operator serves its unstructured reads from the informer cache wherever its ClusterRole may list the kind, and stops sweeping for a legacy object production no longer has, so most of its 404s and middleware reads leave the API server. **Status:** blocked (t001, t002, t004, t005 done in `434f98c80f`; every operator pod since pin `dbce7dcd7a03` (2026-12-20T00:37Z) runs it. t003's end sample of 2026-12-22T23:10Z to 23:30Z found that the middleware reads, the NetworkPolicy 404s and memory meet point 3, and the operator's GETs answered 404 do not: tenant Secrets that Database passes read, filed as [w22/119](../../done/119.md). w22/119's fix shipped in `7c467b8416`, and t003 re-reads them once production has run it for 24 hours; see the 2026-12-23 and 2026-12-24 records below)
 
 ## Tasks (in order)
 
@@ -188,3 +188,13 @@ Total: **6 tasks, ~3h20m**.
   2. Read the operator's `rest_client_requests_total` GETs answered 404 since that start, or since a later process's start if a pin restarted the pod, naming its image and the hours it covers. The bar is 0.5 a second.
   3. Split what is left by resource on the operator's API server, found by matching its 404s as before, and name each tenant Secret read left with its rate. Point 3's middleware and memory parts need no new read.
   4. If the 404s are at most 0.5 a second, write that here and run t006. If not, name each read over the bar and park again.
+
+## The fix's first 24 hours end at 14:14Z, not 12:00Z: re-dated (2026-12-24T12:15Z)
+
+- **Finding (verified evidence, affects t003):** the 2026-12-23 record's date gate, 2026-12-24T12:00Z, assumed the first operator process carrying `7c467b8416` started by 2026-12-23T12:00Z. It started later, so the gate cleared about two hours before the 24 hours it stands for.
+  - Production already carries `7c467b8416`. The newest pin is `9041f9a5e17a` (`6e416172ed`, 2026-12-24T10:56Z), and the operator's current ReplicaSet was created on it at 11:00:35Z.
+  - The first pin whose images carry it is `a55a8a10e691` (`7e820ba141`, committed 2026-12-23T14:09:38Z). The pin before it, `93e023a28f2b` (`593bfa5cea`, 05:33Z), names a commit that does not carry `7c467b8416` (`git merge-base --is-ancestor`), so its operator image, `sha256:b59cd739…`, has no fix.
+  - The operator's ReplicaSet on `a55a8a10e691`'s image, `sha256:ba6e5399…`, was created 2026-12-23T14:13:07Z, and its `manager` container started at 14:13:44Z (Prometheus `container_start_time_seconds`). Every operator pod since runs a pin that carries the fix: `e3d8daead8cf` from 14:47:22Z, then `c021b2d71208`, `21240698efad` and `9041f9a5e17a`.
+- **Not read:** at 12:15Z the window is 22 hours, so t003 took no reading.
+- **Gate:** `date gate: 2026-12-24T14:30Z`, 24 hours after the 14:13:44Z start, with a quarter of an hour's margin.
+- **Next (t003, then t006):** the 2026-12-23 record's steps 2 to 4, with the window starting at 2026-12-23T14:13:44Z on `sha256:ba6e5399…`.
