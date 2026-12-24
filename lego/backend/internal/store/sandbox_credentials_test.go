@@ -334,10 +334,11 @@ func TestSandboxGroupCredentialsLifecyclePG(t *testing.T) {
 	}
 }
 
-// A group's allow-all sandboxes reach the credential broker while it has any
-// credential, a disabled one included (w8-routine/m989): the answer is the
-// group's own, in its own workspace, and ends with its last credential.
-func TestSandboxGroupHasCredentialsPG(t *testing.T) {
+// A group's allow-all sandboxes reach the credential broker from its first
+// credential on, a disabled one included (w8-routine/m989): the answer is the
+// group's own, in its own workspace, and outlives its last credential, as
+// Render's "very first" credential reads (w8-routine/492).
+func TestSandboxGroupBrokeredPG(t *testing.T) {
 	ctx := context.Background()
 	st := openLifecyclePG(t)
 	ws := lifecycleTenant(t, st, "sb-has-creds").ID
@@ -352,14 +353,14 @@ func TestSandboxGroupHasCredentialsPG(t *testing.T) {
 	}
 	has := func(ws, group string) bool {
 		t.Helper()
-		got, err := st.SandboxGroupHasCredentials(ctx, ws, group)
+		got, err := st.SandboxGroupBrokered(ctx, ws, group)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return got
 	}
 	if has(ws, g.ID) {
-		t.Fatal("a group with no credential has credentials")
+		t.Fatal("a group that never had a credential is brokered")
 	}
 	disabled := SandboxCredentialConfig{
 		Domain:    "api.example.com",
@@ -370,16 +371,105 @@ func TestSandboxGroupHasCredentialsPG(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !has(ws, g.ID) {
-		t.Fatal("a group whose only credential is disabled has none")
+		t.Fatal("a group whose only credential is disabled is not brokered")
 	}
 	if has(ws, gEmpty.ID) || has(other, g.ID) {
-		t.Fatal("another group, or the group read from another workspace, has the group's credential")
+		t.Fatal("another group, or the group read from another workspace, is brokered by the group's credential")
 	}
 	if _, deleted, err := st.DeleteSandboxGroupCredential(ctx, ws, g.ID, "off", nil); err != nil || !deleted {
 		t.Fatalf("delete = %v, %v", deleted, err)
 	}
-	if has(ws, g.ID) {
-		t.Fatal("a group whose last credential was deleted still has credentials")
+	if !has(ws, g.ID) {
+		t.Fatal("a group whose last credential was deleted is no longer brokered")
+	}
+	if has(other, g.ID) {
+		t.Fatal("the group read from another workspace is brokered")
+	}
+
+	// The mark commits with the credential: a create whose value cannot be
+	// written to OpenBao, the last step before its commit, leaves none.
+	gRefused, err := st.CreateSandboxGroup(ctx, ws, "has-creds-refused", SandboxGroupRegion, "", 10, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := func(ctx context.Context, salt []byte) (SandboxCredentialPreparedWrite, error) {
+		w, err := makeCredPrepare(disabled, "sec-never", "usr-a")(ctx, salt)
+		w.OnBeforeCommit = func(context.Context, string, bool) error { return errors.New("openbao is down") }
+		return w, err
+	}
+	if _, _, err := st.CreateSandboxGroupCredential(ctx, ws, gRefused.ID, "never", refused); err == nil {
+		t.Fatal("a create whose value could not be written succeeded")
+	}
+	if has(ws, gRefused.ID) {
+		t.Fatal("a group whose only create failed is brokered")
+	}
+}
+
+// w8-routine/492: migration 0453 marks a group that has a credential as
+// brokered from its earliest one, and leaves a group without one unmarked.
+func TestSandboxGroupBrokeredBackfill(t *testing.T) {
+	uri := os.Getenv("BEX_TEST_DB_URI")
+	if uri == "" {
+		testenv.Skip(t, "BEX_TEST_DB_URI not set")
+	}
+	ctx := t.Context()
+	pool, err := pgxpool.New(ctx, uri)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	exec := func(sql string) {
+		t.Helper()
+		if _, err := tx.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`CREATE SCHEMA migration_0453_brokered;
+ SET LOCAL search_path TO migration_0453_brokered;
+ CREATE TABLE sandbox_groups (id text PRIMARY KEY, workspace_id text);
+ CREATE TABLE sandbox_group_credentials (workspace_id text, sandbox_group_id text, credential_id text, created_at timestamptz);
+ INSERT INTO sandbox_groups VALUES ('sbg-two', 'tea-a'), ('sbg-none', 'tea-a'), ('sbg-other', 'tea-b');
+ INSERT INTO sandbox_group_credentials VALUES
+   ('tea-a', 'sbg-two', 'Later', '2026-12-02T00:00:00Z'),
+   ('tea-a', 'sbg-two', 'First', '2026-12-01T00:00:00Z'),
+   ('tea-a', 'sbg-other', 'Elsewhere', '2026-12-01T00:00:00Z');`)
+	up, err := migrationsFS.ReadFile("migrations/0453_sandbox_group_brokered.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(string(up))
+	want := map[string]string{"sbg-two": "2026-12-01T00:00:00Z", "sbg-none": "", "sbg-other": ""}
+	for id, w := range want {
+		var got *time.Time
+		if err := tx.QueryRow(ctx, `SELECT brokered_at FROM sandbox_groups WHERE id = $1`, id).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		switch {
+		case w == "" && got != nil:
+			t.Errorf("%s: brokered_at = %s, want none", id, got)
+		case w != "" && got == nil:
+			t.Errorf("%s: brokered_at = none, want %s", id, w)
+		case w != "" && got.UTC().Format(time.RFC3339) != w:
+			t.Errorf("%s: brokered_at = %s, want %s", id, got.UTC().Format(time.RFC3339), w)
+		}
+	}
+	down, err := migrationsFS.ReadFile("migrations/0453_sandbox_group_brokered.down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(string(down))
+	var n int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns
+		WHERE table_schema = 'migration_0453_brokered' AND table_name = 'sandbox_groups' AND column_name = 'brokered_at'`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatal("the down migration left brokered_at")
 	}
 }
 

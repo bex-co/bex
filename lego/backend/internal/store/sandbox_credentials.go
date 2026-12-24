@@ -522,18 +522,25 @@ func (s *PGStore) ListSandboxGroupCredentials(ctx context.Context, workspaceID, 
 	return out, rows.Err()
 }
 
-// SandboxGroupHasCredentials reports whether a sandbox group has any
-// credential, enabled or disabled, which is whether its allow-all sandboxes'
-// TCP 443 reaches the credential broker when they start (w8-routine/m989). It
-// reads no secret reference.
-func (s *PGStore) SandboxGroupHasCredentials(ctx context.Context, workspaceID, groupID string) (bool, error) {
-	var exists bool
+// SandboxGroupBrokered reports whether a sandbox group uses brokered
+// credentials, which is whether its allow-all sandboxes' TCP 443 reaches the
+// credential broker when they start (w8-routine/m989). A group does from its
+// first credential's create on, enabled or disabled, and stays so when its
+// credentials are deleted (w8-routine/492): Render asks only a sandbox started
+// before the group's "very first" credential to suspend and resume. A present
+// credential counts too, for one an older bex-api created during the roll
+// that brought brokered_at. It reads no secret reference.
+func (s *PGStore) SandboxGroupBrokered(ctx context.Context, workspaceID, groupID string) (bool, error) {
+	var brokered bool
 	err := s.Pool.QueryRow(ctx, `
 		SELECT EXISTS (
+			SELECT 1 FROM sandbox_groups
+			WHERE workspace_id = $1 AND id = $2 AND brokered_at IS NOT NULL
+		) OR EXISTS (
 			SELECT 1 FROM sandbox_group_credentials
 			WHERE workspace_id = $1 AND sandbox_group_id = $2
-		)`, workspaceID, groupID).Scan(&exists)
-	return exists, err
+		)`, workspaceID, groupID).Scan(&brokered)
+	return brokered, err
 }
 
 // GetSandboxGroupCredential returns one credential in a sandbox group or
@@ -684,6 +691,12 @@ func (s *PGStore) CreateSandboxGroupCredential(
 			return err
 		}
 		if err := checkSandboxGroupCredentialStorageCaps(ctx, tx, workspaceID, groupID); err != nil {
+			return err
+		}
+		// The group uses brokered credentials from now on (SandboxGroupBrokered).
+		if _, err := tx.Exec(ctx, `
+			UPDATE sandbox_groups SET brokered_at = $3
+			WHERE workspace_id = $1 AND id = $2 AND brokered_at IS NULL`, workspaceID, groupID, now); err != nil {
 			return err
 		}
 		if prepared.OnBeforeCommit != nil {

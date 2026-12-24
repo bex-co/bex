@@ -33,12 +33,13 @@ import (
 )
 
 // w8-routine/m989: an allow-all group sandbox's Pod is stamped direct when
-// its group has no brokered credential as the Pod starts, so the credential
-// broker's redirect leaves its TCP 443 alone, and brokered once the group has
-// one. A sandbox started before its group's first credential gets it after a
+// its group has had no brokered credential as the Pod starts, so the
+// credential broker's redirect leaves its TCP 443 alone, and brokered from the
+// group's first one on, its later deletion included (w8-routine/492). A
+// sandbox started before its group's very first credential gets it after a
 // suspend and resume, as on Render.
 
-// stampCredentials answers SandboxGroupHasCredentials from has; every other
+// stampCredentials answers SandboxGroupBrokered from has; every other
 // CredentialStore method is out of this test's reach.
 type stampCredentials struct {
 	CredentialStore
@@ -48,7 +49,7 @@ type stampCredentials struct {
 	asked []string
 }
 
-func (c *stampCredentials) SandboxGroupHasCredentials(_ context.Context, ws, groupID string) (bool, error) {
+func (c *stampCredentials) SandboxGroupBrokered(_ context.Context, ws, groupID string) (bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.asked = append(c.asked, ws+"/"+groupID)
@@ -134,7 +135,7 @@ func TestCreateStampsWhetherAnAllowAllGroupSandboxReachesTheBroker(t *testing.T)
 	if _, box := f.create(t, CreateRequest{}); box.metadata[metadataHTTPS] != appv1alpha1.SandboxHTTPSDirect {
 		t.Errorf("default group with no credential: %s = %q, want direct", metadataHTTPS, box.metadata[metadataHTTPS])
 	}
-	// The store counts a disabled credential too (SandboxGroupHasCredentials).
+	// The store counts a disabled or deleted credential too (SandboxGroupBrokered).
 	if _, box := f.create(t, CreateRequest{SandboxGroupID: f.custom}); box.metadata[metadataHTTPS] != appv1alpha1.SandboxHTTPSBrokered {
 		t.Errorf("group with a credential: %s = %q, want brokered", metadataHTTPS, box.metadata[metadataHTTPS])
 	}
@@ -205,15 +206,6 @@ func TestResumeRestampsFromTheGroupsCredentials(t *testing.T) {
 	if patch, resume := slices.Index(writes, "patch "+osID), slices.Index(writes, "resume "+osID); patch < 0 || resume < patch {
 		t.Fatalf("writes %v: the stamp must precede the resume, which starts the Pod from it", writes)
 	}
-
-	// Once the last credential is gone the next start is direct again.
-	f.creds.set(f.custom, false, nil)
-	if err := f.resume(t, id); err != nil {
-		t.Fatalf("second resume: %v", err)
-	}
-	if got := f.os.box(osID).metadata[metadataHTTPS]; got != appv1alpha1.SandboxHTTPSDirect {
-		t.Fatalf("after the last credential, resume stamped %s = %q, want direct", metadataHTTPS, got)
-	}
 }
 
 func TestResumeLeavesOtherPoliciesUnstampedAndRefusesAnUnreadableGroup(t *testing.T) {
@@ -239,7 +231,10 @@ func TestResumeLeavesOtherPoliciesUnstampedAndRefusesAnUnreadableGroup(t *testin
 
 // Against the control-plane Postgres, through REST: a create, a snapshot
 // restore and a resume each read the group's credentials as their Pod starts,
-// a disabled credential counting as one.
+// a disabled credential counting as one. A group stays brokered once its only
+// credential is deleted, so a credential created later reaches the sandboxes
+// started in between without a suspend, as Render's FAQ asks a suspend only
+// of a sandbox older than the group's "very first" credential (w8-routine/492).
 func TestHTTPSStampFollowsTheGroupsCredentialsAcrossRestoreAndResumePG(t *testing.T) {
 	f := newSnapshotFixture(t)
 	f.svc.Credentials = f.st
@@ -276,7 +271,10 @@ func TestHTTPSStampFollowsTheGroupsCredentialsAcrossRestoreAndResumePG(t *testin
 	if _, deleted, err := f.st.DeleteSandboxGroupCredential(ctx, f.ws, f.group.ID, "off", nil); err != nil || !deleted {
 		t.Fatalf("delete = %v, %v", deleted, err)
 	}
-	if got := stamp(f.sandbox(t, fmt.Sprintf(`"snapshotId":%q`, snap.ID))); got != appv1alpha1.SandboxHTTPSDirect {
-		t.Fatalf("restore after the group's last credential: %s = %q, want direct", metadataHTTPS, got)
+	if got := stamp(f.sandbox(t, `"networkPolicy":{"type":"allow-all"}`)); got != appv1alpha1.SandboxHTTPSBrokered {
+		t.Fatalf("create after the group's only credential was deleted: %s = %q, want brokered", metadataHTTPS, got)
+	}
+	if got := stamp(f.sandbox(t, fmt.Sprintf(`"snapshotId":%q`, snap.ID))); got != appv1alpha1.SandboxHTTPSBrokered {
+		t.Fatalf("restore after the group's only credential was deleted: %s = %q, want brokered", metadataHTTPS, got)
 	}
 }

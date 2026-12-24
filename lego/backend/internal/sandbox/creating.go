@@ -136,26 +136,28 @@ func (s *Service) prepareCreate(ctx context.Context, req CreateRequest, ws, publ
 
 // sandboxHTTPS is the metadataHTTPS stamp of a sandbox in groupID whose Pod is
 // starting (w8-routine/m989, ADR122 D6 item 8). An allow-all sandbox is direct
-// while its group has no brokered credential, enabled or disabled, so its TCP
-// 443 leaves directly as every other port does, and brokered once it has one,
-// so the broker injects it. Render's gateway likewise reads a group's
-// credentials as the sandbox starts: one started before its group's first
-// credential gets it after a suspend and resume
-// (render.com/docs/sandboxes-brokered-credentials, FAQ). No other sandbox is
-// stamped: deny-all reaches nothing, an allow-list sandbox's own policy hands
-// its 443 to the broker whatever its group holds, and a sandbox outside a
-// group is never redirected. Without a credential store bex stamps nothing,
-// so the redirect keeps today's selection. A failed lookup refuses the start:
-// a guessed direct would cost a credentialed group's sandbox its injection.
+// until its group's first brokered credential, enabled or disabled, is
+// created, so its TCP 443 leaves directly as every other port does, and
+// brokered from then on, even once the group's credentials are deleted
+// (w8-routine/492), so the broker injects every credential the group gets.
+// Render's gateway likewise reads a group's credentials as the sandbox starts:
+// one started before its group's very first credential gets it after a
+// suspend and resume (render.com/docs/sandboxes-brokered-credentials, FAQ).
+// No other sandbox is stamped: deny-all reaches nothing, an allow-list
+// sandbox's own policy hands its 443 to the broker whatever its group holds,
+// and a sandbox outside a group is never redirected. Without a credential
+// store bex stamps nothing, so the redirect keeps today's selection. A failed
+// lookup refuses the start: a guessed direct would cost a credentialed group's
+// sandbox its injection.
 func (s *Service) sandboxHTTPS(ctx context.Context, ws, groupID string, policy NetworkPolicyDefault) (string, error) {
 	if groupID == "" || policy != NetworkPolicyAllowAll || s.Credentials == nil {
 		return "", nil
 	}
-	has, err := s.Credentials.SandboxGroupHasCredentials(ctx, ws, groupID)
+	brokered, err := s.Credentials.SandboxGroupBrokered(ctx, ws, groupID)
 	if err != nil {
 		return "", fmt.Errorf("read the sandbox group's credentials: %w", err)
 	}
-	if has {
+	if brokered {
 		return appv1alpha1.SandboxHTTPSBrokered, nil
 	}
 	return appv1alpha1.SandboxHTTPSDirect, nil

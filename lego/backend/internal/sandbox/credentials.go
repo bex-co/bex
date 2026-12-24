@@ -33,7 +33,7 @@ import (
 type CredentialStore interface {
 	CredentialSecretRefStore
 	ListSandboxGroupCredentials(ctx context.Context, workspaceID, groupID string) ([]store.SandboxCredential, error)
-	SandboxGroupHasCredentials(ctx context.Context, workspaceID, groupID string) (bool, error)
+	SandboxGroupBrokered(ctx context.Context, workspaceID, groupID string) (bool, error)
 	GetSandboxGroupCredential(ctx context.Context, workspaceID, groupID, credID string) (store.SandboxCredential, error)
 	ListSandboxGroupCredentialVersions(ctx context.Context, workspaceID, groupID, credID string) ([]store.SandboxCredentialVersion, error)
 	CreateSandboxGroupCredential(ctx context.Context, workspaceID, groupID, credID string, prepare store.SandboxCredentialPrepareCreateFn) (store.SandboxCredential, string, error)

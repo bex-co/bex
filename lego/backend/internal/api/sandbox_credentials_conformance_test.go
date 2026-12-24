@@ -115,7 +115,7 @@ func (m *conformSandboxCredStore) ListSandboxGroupCredentialSecretRefs(context.C
 	return nil, nil
 }
 
-func (m *conformSandboxCredStore) SandboxGroupHasCredentials(ctx context.Context, ws, gid string) (bool, error) {
+func (m *conformSandboxCredStore) SandboxGroupBrokered(ctx context.Context, ws, gid string) (bool, error) {
 	creds, err := m.ListSandboxGroupCredentials(ctx, ws, gid)
 	return len(creds) > 0, err
 }
