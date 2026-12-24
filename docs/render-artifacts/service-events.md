@@ -164,7 +164,8 @@ No durable bex source exists for these, so they are omitted rather than invented
 - Transition discrimination: store reconciler and operator tests cover baseline/no-op, failure/recovery, suspend/resume, and autoscaling start/end without manual-scale confusion.
 - Git decisions: signed-push tests cover skip/build-filter facts, unrelated/auto-deploy-off negatives, and delivery retry idempotency without copying commit messages.
 - Dashboard: explicit-window, cursor accumulation/deduplication, preceding-window, grouped filter, and Metrics range tests.
-- Live harness: `scripts/events-verify.sh` passed against the non-production CAPD cluster on 2026-07-18. Its 24-event feed covered real intent/observed events, image-pull failure and recovery, source decisions, autoscaling start/end, exact cursor reconstruction, REST/GraphQL agreement, retry no-ops, a readable env-value sentinel absent from every event, store-less 503 behavior, and product-path cleanup.
+- One service's whole history: `TestAServicesHistoryIsListedOnce` runs create, suspend, resume, scale, an env-var write, a failed and a recovered deploy, an outage, autoscaling, a source and branch change and a repeated ignored push through bex-api's own wiring, on a real Postgres and OpenBao. It checks that each is listed once, in order, over exact cursor reconstruction, with REST/GraphQL agreement and a readable env value absent from every event.
+- Live run: a script, since deleted (w36/046), passed the same sequence against the non-production CAPD cluster on 2026-07-18, with a 24-event feed.
 
 ## Disk events, and the dashboard catalog (2026-08-27, w6/m122)
 

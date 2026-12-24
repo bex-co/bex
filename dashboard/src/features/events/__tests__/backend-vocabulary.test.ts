@@ -8,7 +8,7 @@ import enServices from "@/features/services/locales/en";
 import zhServices from "@/features/services/locales/zh";
 
 // The cross-boundary drift guard (w6/m122 t003). Three guards already cover the
-// service event feed — scripts/events-verify.sh, TestEventSurfaceParity, and
+// service event feed — TestAServicesHistoryIsListedOnce, TestEventSurfaceParity, and
 // service-event-filter.test.tsx — and none crosses the Go/TypeScript boundary,
 // which is how five emitted types (custom_domain_verified, disk_created,
 // disk_updated, disk_deleted, disk_restored) drifted out of the dashboard

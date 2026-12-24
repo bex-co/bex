@@ -22,7 +22,6 @@
 2027-03-31 scripts/alerts-verify.sh After an Alertmanager or receiver change
 2027-03-31 scripts/bao-verify.sh After an OpenBao bump or an init/unseal change
 2027-03-31 scripts/cli-logs-verify.sh After a log shipper, Loki or edge change, or a Render CLI bump
-2027-03-31 scripts/events-verify.sh After a change to the service events feed
 2027-03-31 scripts/keyvalue-rename-cli-smoke.sh After a Key Value rename change or a Render CLI bump
 2027-03-31 scripts/log-shipper-kind-replay.py After a log shipper change that could lose a fast-exit job's lines
 2027-03-31 scripts/logs-verify.sh After a Loki or log shipper change

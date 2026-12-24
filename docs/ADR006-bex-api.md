@@ -327,7 +327,7 @@ curl -H "Authorization: Bearer $TOKEN" \
   "https://api.bex.co/v1/services/eden-cms-v2/events?startTime=2026-07-11T00:00:00Z&limit=50"
 ```
 
-The list contract is proven by `scripts/events-verify.sh`, the real-Postgres `TestPGStore`, cross-adapter `TestEventSurfaceParity`, operator transition tests, and dashboard range/paging/filter tests. The CAPD harness passed on 2026-07-18 with a 24-event feed covering intent plus observed suspend/resume, deploy failure/recovery, source-control decisions, autoscaling start/end, stable cursors, retry idempotency, a planted env-value sentinel, adapter parity, store-less 503 behavior, and cleanup. The by-ID contract adds source/backfill/authorization fixtures plus `TestServiceEventsReachTheirReceiverAndHydrate`, which reads each delivered id back on a real Postgres.
+The list contract is proven by `TestAServicesHistoryIsListedOnce`, the real-Postgres `TestPGStore`, cross-adapter `TestEventSurfaceParity`, operator transition tests, and dashboard range/paging/filter tests. The first drives one service through bex-api's own wiring on a real Postgres and OpenBao: intent plus observed suspend/resume, deploy failure/recovery, source-control decisions, autoscaling start/end, a repeated push, stable cursors, REST/GraphQL agreement and a planted env value. It replaced a script that ran that sequence once on the CAPD cluster, on 2026-07-18 (w36/046). The by-ID contract adds source/backfill/authorization fixtures plus `TestServiceEventsReachTheirReceiverAndHydrate`, which reads each delivered id back on a real Postgres.
 
 ### Push-to-deploy webhook
 
