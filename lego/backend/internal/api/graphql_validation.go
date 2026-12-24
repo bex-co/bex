@@ -33,11 +33,12 @@ import (
 	"github.com/graphql-go/graphql/language/visitor"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/gqlutil"
 )
 
 // runGraphQL is graphql.Do over the document the gates already parsed:
-// graphql-go's validation, then execution. graphql.Do adds only schema
-// extensions, which bex's schema has none of. The validation runs
+// graphql-go's validation, then execution (gqlutil.Execute). graphql.Do adds
+// only schema extensions, which bex's schema has none of. The validation runs
 // graphqlValidationRules, and the errors are located afterwards (see
 // parseGraphQL).
 func (s *Server) runGraphQL(ctx context.Context, body graphqlRequestBody, doc *ast.Document, parseErr error) *graphql.Result {
@@ -59,7 +60,9 @@ func (s *Server) runGraphQLOn(ctx context.Context, schema graphql.Schema, body g
 	} else if errs := graphqlArgumentErrors(schema, doc, body); len(errs) > 0 {
 		result = &graphql.Result{Errors: errs}
 	} else {
-		result = graphql.Execute(graphql.ExecuteParams{
+		// gqlutil.Execute puts in place the fields resolvers completed as
+		// JSON themselves: a metric series' values (w22/130).
+		result = gqlutil.Execute(graphql.ExecuteParams{
 			Schema:        schema,
 			AST:           doc,
 			OperationName: body.OperationName,

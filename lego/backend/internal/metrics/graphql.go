@@ -18,6 +18,7 @@ package metrics
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -228,8 +229,14 @@ var metricSeriesGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"labels": &graphql.Field{Type: graphql.NewList(metricLabelGQLType), Resolve: func(p graphql.ResolveParams) (any, error) {
 			return toGraphQLLabels(p.Source.(QuantileSeries).MetricSeries), nil
 		}},
+		// The values are written as JSON in one pass where they can be
+		// (values_json.go, w22/130), and walked by graphql-go otherwise.
 		"values": &graphql.Field{Type: graphql.NewList(metricValueGQLType), Resolve: func(p graphql.ResolveParams) (any, error) {
-			return p.Source.(QuantileSeries).Points, nil
+			points := p.Source.(QuantileSeries).Points
+			if gqlutil.Complete(p, func() (json.RawMessage, bool) { return metricValuesJSON(p.Info.FieldASTs, points) }) {
+				return nil, nil
+			}
+			return points, nil
 		}},
 		"parameters": &graphql.Field{Type: metricResultParametersGQLType, Resolve: func(p graphql.ResolveParams) (any, error) {
 			return p.Source, nil
