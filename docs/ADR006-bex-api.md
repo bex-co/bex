@@ -568,7 +568,7 @@ Every workspace-scoped row below also accepts optional `workspaceId`; it is omit
 | `update_static_headers` (bex extension) | `{serviceId, headers}` | `SetHeaders` | `{headers: [header, ...]}` |
 | `validate_bex_yml` (w2/m15, bex extension) | `{bexYaml, workspaceId?}` | `ValidateBlueprint` | `{valid, errors: [...], plan?}`; the wire arg is retained for compatibility while the filename contract is `render.yaml` |
 | `list_blueprints` (w2/m15; Render's tool since render-mcp-server #245, w5/m774) | `{workspaceId?, limit?, cursor?}` | `ListBlueprints`, approved Blueprints only | Render's text: the blueprint array, then `\n\n cursor: <id>` |
-| `sync_blueprint` (w2/m15, bex extension) | `{id, bexYaml?, workspaceId?}` | `SyncBlueprint` | `{blueprint, stack: {services, databases}}` |
+| `sync_blueprint` (w2/m15, bex extension) | `{id, bexYaml?, workspaceId?}` | `SyncBlueprint` | `{blueprint, stack: {services, databases?, keyValues?, envGroups?, buildSources?}, detachedResources}`; `services` holds the object `get_service` returns, and REST `POST /v1/blueprints/{id}/sync` answers the same shape with the object `GET /v1/services/{id}` returns (w34-routine/563) |
 | `list_deploys` | `{serviceId, status?, createdBefore?, createdAfter?, updatedBefore?, updatedAfter?, finishedBefore?, finishedAfter?, cursor?, limit?}` | `List` | `{deploys: [deploy, ...], cursor}` |
 | `get_deploy` | `{serviceId, deployId}` | `Get` | `deploy` |
 | `list_events` (w1/m165) | `{serviceId, eventTypes?: [type, ...], startTime?, endTime?, cursor?, limit?}` | `events.List` (7-day default window) | `{events: [{event, cursor}, ...]}` |

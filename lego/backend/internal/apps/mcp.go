@@ -749,12 +749,13 @@ type deployArgs struct {
 	Confirm string `json:"confirm,omitempty" jsonschema:"accepted for compatibility and ignored: no phrase is needed in a protected environment"`
 }
 
-// renderStack is the deploy tool's result for a multi-resource render.yaml: the
-// services + databases + key values + env groups one deploy call created
-// (env groups and databases applied first, then services — dependents reference
-// them via fromGroup/fromDatabase). A single-service render.yaml returns a
-// one-element services list and nothing else. Poll each service to a live URL
-// via get_service; poll databases via get_postgres.
+// renderStack is the deploy tool's result, and a sync's stack, for a
+// multi-resource render.yaml: the services + databases + key values + env
+// groups one call converged (env groups and databases applied first, then
+// services — dependents reference them via fromGroup/fromDatabase). A
+// single-service render.yaml returns a one-element services list and nothing
+// else. Poll each service to a live URL via get_service; poll databases via
+// get_postgres.
 type renderStack struct {
 	Services  []renderService     `json:"services"`
 	Databases []StackDatabaseView `json:"databases,omitempty"`
@@ -765,9 +766,22 @@ type renderStack struct {
 	BuildSources []StackBuildSourceView `json:"buildSources,omitempty"`
 }
 
-// toRenderStack maps a StackResult onto the MCP deploy result shape.
-func (s *Service) toRenderStack(ctx context.Context, res StackResult) renderStack {
-	return renderStack{Services: s.mcpServices(ctx, res.Services), Databases: res.Databases, KeyValues: res.KeyValues, EnvGroups: res.EnvGroups, BuildSources: res.BuildSources}
+// toRenderStack maps a StackResult onto the deploy result shape. services are
+// res.Services as the calling surface projects them (mcpServices, restServices).
+func toRenderStack(res StackResult, services []renderService) renderStack {
+	return renderStack{Services: services, Databases: res.Databases, KeyValues: res.KeyValues, EnvGroups: res.EnvGroups, BuildSources: res.BuildSources}
+}
+
+// renderBlueprintSync is a sync's result on MCP and REST: its services are the
+// service object that surface's other operations answer (w34-routine/563).
+type renderBlueprintSync struct {
+	Blueprint         BlueprintView       `json:"blueprint"`
+	Stack             renderStack         `json:"stack"`
+	DetachedResources []BlueprintResource `json:"detachedResources"`
+}
+
+func toRenderBlueprintSync(res SyncBlueprintResult, services []renderService) renderBlueprintSync {
+	return renderBlueprintSync{Blueprint: res.Blueprint, Stack: toRenderStack(res.Stack, services), DetachedResources: res.DetachedResources}
 }
 
 // validateBlueprintArgs is validate_bex_yml's input; the wire name remains
@@ -1269,7 +1283,7 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 		if err != nil {
 			return nil, renderStack{}, err
 		}
-		return nil, s.toRenderStack(ctx, res), nil
+		return nil, toRenderStack(res, s.mcpServices(ctx, res.Services)), nil
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{
@@ -1693,11 +1707,14 @@ func (s *Service) registerBlueprintTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "sync_blueprint",
 		Title:       "Sync Blueprint",
-		Description: "Re-apply a Blueprint by pulling render.yaml from its Git repo (or from the stored manifest if no repo). Pass commitId+path from a prior preview_blueprint to pin the reviewed revision (branch moves cannot silently apply unreviewed bytes); omit commitId to resolve the current branch HEAD. Records a sync run. Returns {blueprint, stack: {services, databases}}. bex extension (pillar 4, validate-then-deploy flow).",
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in syncBlueprintArgs) (*mcp.CallToolResult, SyncBlueprintResult, error) {
+		Description: "Re-apply a Blueprint by pulling render.yaml from its Git repo (or from the stored manifest if no repo). Pass commitId+path from a prior preview_blueprint to pin the reviewed revision (branch moves cannot silently apply unreviewed bytes); omit commitId to resolve the current branch HEAD. Records a sync run. Returns {blueprint, stack: {services, databases?, keyValues?, envGroups?, buildSources?}, detachedResources: [{id, name, type}]}: services are the objects get_service returns, a kind the file does not declare is left out, and detachedResources are the resources this sync stopped managing, which keep running. bex extension (pillar 4, validate-then-deploy flow).",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in syncBlueprintArgs) (*mcp.CallToolResult, renderBlueprintSync, error) {
 		reviewed := optionalReviewedBlueprintSource(in.Repo, in.Path, in.CommitID)
 		res, err := s.SyncBlueprint(ctx, in.ID, core.NamedWorkspace(ctx), in.BexYAML, in.Confirm, reviewed)
-		return nil, res, err
+		if err != nil {
+			return nil, renderBlueprintSync{}, err
+		}
+		return nil, toRenderBlueprintSync(res, s.mcpServices(ctx, res.Stack.Services)), nil
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{

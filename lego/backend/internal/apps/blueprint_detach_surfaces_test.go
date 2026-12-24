@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -222,6 +223,74 @@ func TestBlueprintDetachSyncResultAcrossSurfaces(t *testing.T) {
 			}
 			if !strings.Contains(fs.syncs[fs.lastSyncUpdate.ID].Note, "static-site") {
 				t.Fatalf("sync history omitted detach:%q", fs.syncs[fs.lastSyncUpdate.ID].Note)
+			}
+		})
+	}
+}
+
+// w34-routine/563: a sync's services are the service object the surface's own
+// read answers, field for field, not bex-api's internal view.
+func TestBlueprintSyncAnswersTheServiceObjectReadsAnswer(t *testing.T) {
+	const manifest = `services:
+  - name: site
+    type: web
+    runtime: static
+    staticPublishPath: dist
+  - name: api
+    type: web
+    runtime: image
+    image: {url: nginx:1}
+    plan: starter
+    healthCheckPath: /healthz
+`
+	reads := map[string]func(t *testing.T, svc *Service, id string) map[string]any{
+		"MCP": func(t *testing.T, svc *Service, id string) map[string]any {
+			got, refused := detachSurfaceMCP(t, svc)("get_service", map[string]any{"serviceId": id})
+			if refused {
+				t.Fatalf("get_service %s refused: %v", id, got)
+			}
+			return got
+		},
+		"REST": func(t *testing.T, svc *Service, id string) map[string]any {
+			mux := http.NewServeMux()
+			svc.RegisterREST(mux)
+			rec := httptest.NewRecorder()
+			validated(t, mux).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/services/"+id, nil).WithContext(ownershipCtx()))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("GET service %s: %d %s", id, rec.Code, rec.Body)
+			}
+			var got map[string]any
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			return got
+		},
+	}
+	for surface, read := range reads {
+		t.Run(surface, func(t *testing.T) {
+			svc, _, bp := detachSurfaceFixture(t)
+			stack := syncBlueprintOnSurface(t, svc, surface, bp.ID, manifest)["stack"].(map[string]any)
+			services, _ := stack["services"].([]any)
+			if len(services) != 2 {
+				t.Fatalf("services = %v, want site and api", stack["services"])
+			}
+			for _, row := range services {
+				synced := row.(map[string]any)
+				got := read(t, svc, synced["id"].(string))
+				for field, value := range synced {
+					if want, ok := got[field]; !ok || !reflect.DeepEqual(value, want) {
+						t.Errorf("%s: sync answers %s = %v, the read %v (present %t)", synced["name"], field, value, want, ok)
+					}
+				}
+				if synced["suspended"] != "not_suspended" || synced["serviceDetails"] == nil {
+					t.Errorf("%s = %v, want Render's service object", synced["name"], synced)
+				}
+			}
+			// A kind the file does not declare is left out, never null.
+			for _, kind := range []string{"databases", "keyValues", "envGroups", "buildSources"} {
+				if value, ok := stack[kind]; ok {
+					t.Errorf("stack.%s = %v, want it left out", kind, value)
+				}
 			}
 		})
 	}

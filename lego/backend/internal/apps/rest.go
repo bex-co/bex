@@ -2153,7 +2153,11 @@ func (s *Service) registerBlueprintRoutes(mux *http.ServeMux) {
 			return nil, fmt.Errorf("%w: %s", core.ErrBadRequest, err)
 		}
 		reviewed := optionalReviewedBlueprintSource(body.Repo, body.Path, body.CommitID)
-		return s.SyncBlueprint(r.Context(), r.PathValue("id"), body.OwnerID, body.BexYAML, body.Confirm, reviewed)
+		res, err := s.SyncBlueprint(r.Context(), r.PathValue("id"), body.OwnerID, body.BexYAML, body.Confirm, reviewed)
+		if err != nil {
+			return nil, err
+		}
+		return toRenderBlueprintSync(res, s.restServices(r.Context(), res.Stack.Services)), nil
 	}))
 }
 

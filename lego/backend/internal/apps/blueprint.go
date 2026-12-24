@@ -636,11 +636,12 @@ type BlueprintValidation struct {
 	warnings []BlueprintValidationError
 }
 
-// SyncBlueprintResult is returned by sync and create.
+// SyncBlueprintResult is what a sync applied. REST and MCP answer it as
+// renderBlueprintSync, whose services are Render's service object.
 type SyncBlueprintResult struct {
-	Blueprint         BlueprintView       `json:"blueprint"`
-	Stack             StackResult         `json:"stack"`
-	DetachedResources []BlueprintResource `json:"detachedResources"`
+	Blueprint         BlueprintView
+	Stack             StackResult
+	DetachedResources []BlueprintResource
 }
 
 // BlueprintPreview is the pre-create dry-run result: the manifest fetched from
