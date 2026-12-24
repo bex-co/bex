@@ -72,6 +72,35 @@ func TestSummariseAgentModelGroupsByModelAndTokenKind(t *testing.T) {
 	}
 }
 
+// EstimatedCostUSD is the estimated requests' part of the model's CostUSD:
+// CostUSD sums each session line's rounded cents, so two sessions at 4,999
+// micro-USD each read 0.00 together, and their estimated part — the same
+// 9,998 micro-USD rounded once — must not read 0.01 over a 0.00 cost.
+func TestAgentModelEstimatedCostNeverExceedsModelCost(t *testing.T) {
+	rows := []store.UsageSummaryRow{
+		{ServiceID: "ags-1", ResourceKind: store.ResourceKindAgentSession, Kind: store.UsageKindAgentModelCostMicroUSD, Tier: "m/small", Total: 4_999},
+		{ServiceID: "ags-2", ResourceKind: store.ResourceKindAgentSession, Kind: store.UsageKindAgentModelCostMicroUSD, Tier: "m/small", Total: 4_999},
+		{ServiceID: "ags-3", ResourceKind: store.ResourceKindAgentSession, Kind: store.UsageKindAgentModelCostMicroUSD, Tier: "m/big", Total: 12_340_000},
+	}
+	got := summariseAgentModel(rows, pricing.Default.Estimate(rows))
+	got.markEstimates(map[string]store.AgentModelEstimate{
+		"m/small": {Requests: 2, PriceMicroUSD: 9_998},
+		"m/big":   {Requests: 2, PriceMicroUSD: 1_235_000},
+	})
+	for _, m := range got.Models {
+		if usdCents(m.EstimatedCostUSD) > usdCents(m.CostUSD) {
+			t.Fatalf("%s: estimatedCostUsd %s exceeds costUsd %s", m.Model, m.EstimatedCostUSD, m.CostUSD)
+		}
+	}
+	small, big := got.Models[1], got.Models[0]
+	if small.CostUSD != "0.00" || small.EstimatedCostUSD != "0.00" || small.EstimatedRequests != 2 {
+		t.Fatalf("m/small = %+v, want cost and estimated part both 0.00 with 2 estimated requests", small)
+	}
+	if big.EstimatedCostUSD != "1.24" {
+		t.Fatalf("m/big estimatedCostUsd = %s, want 1.24 (unchanged when the part fits the whole)", big.EstimatedCostUSD)
+	}
+}
+
 // ADR091 D6 acceptance: the usage read's Agent model line equals the sum of
 // the recorded requests' customer prices.
 func TestAgentModelLineMatchesTheUsageEvents(t *testing.T) {

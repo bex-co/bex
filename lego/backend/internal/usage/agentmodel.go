@@ -55,12 +55,19 @@ type AgentModelBreakdown struct {
 	EstimatedCostUSD  string `json:"estimatedCostUsd"`
 }
 
-// markEstimates sets each model's estimated part.
+// markEstimates sets each model's estimated part. The part is capped at the
+// model's CostUSD: that figure sums each session line's rounded cents, while
+// the estimated aggregate rounds once, so an uncapped part can read a cent
+// over a cost whose lines each rounded down to nothing.
 func (a AgentModelSummary) markEstimates(estimates map[string]store.AgentModelEstimate) {
 	for i := range a.Models {
 		e := estimates[a.Models[i].Model]
 		a.Models[i].EstimatedRequests = e.Requests
-		a.Models[i].EstimatedCostUSD = pricing.FormatUSD(float64(pricing.MicroUSDLineCents(e.PriceMicroUSD)) / 100)
+		cents := pricing.MicroUSDLineCents(e.PriceMicroUSD)
+		if cost := usdCents(a.Models[i].CostUSD); cents > cost {
+			cents = cost
+		}
+		a.Models[i].EstimatedCostUSD = pricing.FormatUSD(float64(cents) / 100)
 	}
 }
 
