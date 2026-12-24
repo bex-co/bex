@@ -133,7 +133,8 @@ func TestSubscribeServiceNamedByIDAndNameTakesOneSlot(t *testing.T) {
 // scope value trimmed, as their own check for a call that names nothing reads
 // it (w9/m801): a padded id reads its service, a blank entry beside one is
 // absent, and a blank project, environment or region beside a resource is no
-// scope. REST /v1/logs and GraphQL logs read the same values the same way.
+// scope. REST /v1/logs and GraphQL logs read the same ids the same way, and
+// REST its region as Render's log reads do (w6/384).
 func TestLogsTrimScopeValues(t *testing.T) {
 	svc, id := namedServiceFixture()
 	cs := connectTestMCP(t, svc)
@@ -189,10 +190,12 @@ func TestLogsTrimScopeValues(t *testing.T) {
 		t.Errorf("GraphQL logs of a padded id = %v, want the service's three lines", got)
 	}
 
+	// REST reads a blank region as none, and a padded one as sent, as
+	// Render's log reads do (w6/384).
 	for _, query := range []string{
 		"resource=" + url.QueryEscape(" "+id+" "),
 		"resource=%20&resource=" + id,
-		"resource=" + id + "&project=%20&region=%20",
+		"resource=" + id + "&project=%20&region=",
 	} {
 		rec := serveREST(svc, http.MethodGet, "/v1/logs?"+query+"&startTime="+fixtureDay)
 		var got renderLogList

@@ -129,22 +129,46 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 }
 
 // metricScopeFromQuery is Render's resource/project/environment/region scope,
-// with `service` an alias of `resource`, each value trimmed
-// (ScopeRequest.Trimmed, w37/m923). A blank resource stays, as "": Render
-// reads a present-but-empty `resource=` as a resource that exists nowhere
-// and answers 404 `not found: ` (read live 2026-12-23, w6/348), which
-// openMetricRead answers before any lookup could take the empty id to a
-// 500 (w4/370).
+// with `service` an alias of `resource`, each id trimmed
+// (ScopeRequest.Trimmed, w37/m923) and the region as restMetricRegion reads
+// it. A blank resource stays, as "": Render reads a present-but-empty
+// `resource=` as a resource that exists nowhere and answers 404 `not found: `
+// (read live 2026-12-23, w6/348), which openMetricRead answers before any
+// lookup could take the empty id to a 500 (w4/370).
 func metricScopeFromQuery(v url.Values) savedsearch.ScopeRequest {
 	scope := savedsearch.ScopeRequest{
 		Project:     v.Get("project"),
 		Environment: v.Get("environment"),
-		Region:      v.Get("region"),
 	}.Trimmed()
+	scope.Region, scope.RegionErr = restMetricRegion(v["region"])
 	for _, resource := range slices.Concat(v["resource"], v["service"]) {
 		scope.Resources = append(scope.Resources, strings.TrimSpace(resource))
 	}
 	return scope
+}
+
+// Render's REST /metrics refusals of a region filter that names no one
+// region (read live 2026-12-24, w6/384).
+var (
+	errRegionBlank    = core.BadRequestSentence("the region filter must name a region")
+	errRegionMultiple = core.BadRequestSentence("querying metrics for multiple regions is not supported")
+)
+
+// restMetricRegion is the region a REST /metrics read names, as sent: Render
+// refuses a blank one (errRegionBlank) and more than one, the same one twice
+// or two blank ones included (errRegionMultiple), and reads a padded one as a
+// region it does not know, `unknown region " oregon"` (read live 2026-12-24,
+// w6/384), so it is not trimmed as an id is.
+func restMetricRegion(regions []string) (string, error) {
+	switch {
+	case len(regions) > 1:
+		return "", errRegionMultiple
+	case len(regions) == 0:
+		return "", nil
+	case regions[0] == "":
+		return "", errRegionBlank
+	}
+	return regions[0], nil
 }
 
 // datastoreKindFor infers a datastore metric's kind from the resource id's
@@ -287,7 +311,13 @@ func (s *Service) pathFilters(r *http.Request) (any, error) {
 	// The scope resolves (and authorizes) before the filters are judged: an
 	// unauthorized caller reads 403/404, as Render's filters/path answers a
 	// missing resource before a bad filter (read live 2026-12-22, w6/329).
+	// A region that names no one region answers before the scope is judged
+	// at all, here alone among the /metrics reads (read live 2026-12-24,
+	// w6/384).
 	scopeReq := metricScopeFromQuery(v)
+	if scopeReq.RegionErr != nil {
+		return nil, scopeReq.RegionErr
+	}
 	if len(scopeReq.Resources) == 0 && scopeReq.Project == "" && scopeReq.Environment == "" {
 		return nil, errPathFiltersScopeMissing
 	}

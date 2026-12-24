@@ -107,6 +107,16 @@ func TestResolveScopeRules(t *testing.T) {
 		t.Fatalf("denied lister + bad region = %v, want ErrForbidden", err)
 	}
 
+	// A region filter that names no one region (w6/384) is a region alone
+	// without a project, and beside one is refused before the lister.
+	unnamed := core.BadRequestSentence("the region filter must name a region")
+	if _, err := ResolveScope(context.Background(), lister, ScopeRequest{RegionErr: unnamed, Resources: []string{"srv-web"}}, metricsPolicy); !errors.Is(err, ErrMetricsRegionAlone) {
+		t.Fatalf("unnamed region beside a resource = %v, want ErrMetricsRegionAlone", err)
+	}
+	if _, err := ResolveScope(context.Background(), deniedLister, ScopeRequest{Project: "prj-1", RegionErr: unnamed}, metricsPolicy); !errors.Is(err, unnamed) {
+		t.Fatalf("denied lister + unnamed region = %v, want the region's refusal", err)
+	}
+
 	// Logs: project + environment narrows to evm-prod.
 	got, err = ResolveScope(context.Background(), lister, ScopeRequest{Project: "prj-1", Environment: "evm-prod"}, logsPolicy)
 	if err != nil || !slices.Equal(got.IDs, []string{"srv-web"}) {

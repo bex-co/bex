@@ -205,9 +205,9 @@ func restLabel(v url.Values) string {
 }
 
 // lastValue is the last of a REST log read's values for a parameter that
-// takes one, as Render reads `label` (w6/348) and `direction`
+// takes one, as Render reads `label` (w6/348), `direction`
 // (`direction=backward&direction=forward` reads forward, read 2026-12-24,
-// w6/364).
+// w6/364) and `region` (w6/384).
 func lastValue(values []string) string {
 	if len(values) == 0 {
 		return ""
@@ -642,7 +642,7 @@ func (s *Service) projectSubscribe(w http.ResponseWriter, r *http.Request) {
 					return q, fmt.Errorf("%w: filterDocument is not JSON", core.ErrBadRequest)
 				}
 			}
-			if view, err = newProjectView(v.Get("project"), v.Get("region"), rawDoc, &q); err != nil {
+			if view, err = newProjectView(v.Get("project"), restLogRegion(v), rawDoc, &q); err != nil {
 				return q, err
 			}
 			if err := checkRenderWindow(q.Since, q.End, time.Now()); err != nil {
@@ -1241,14 +1241,26 @@ func parseLogParams(r *http.Request) (savedsearch.ScopeRequest, LogQuery, error)
 // environment, region and resources carry no vocabulary to judge, so the
 // historical reads resolve (and authorize) the scope before judging any
 // filter — an unauthorized caller reads the scope's refusal instead of an
-// argument's 400.
+// argument's 400. Each id is trimmed (ScopeRequest.Trimmed, w37/m923), and
+// the region is restLogRegion's.
 func scopeRequestFromValues(v url.Values) savedsearch.ScopeRequest {
-	return savedsearch.ScopeRequest{
+	scope := savedsearch.ScopeRequest{
 		Project:     v.Get("project"),
 		Environment: v.Get("environment"),
-		Region:      v.Get("region"),
 		Resources:   v["resource"],
 	}.Trimmed()
+	scope.Region = restLogRegion(v)
+	return scope
+}
+
+// restLogRegion is the region a REST log read names: the last `region` it
+// sends, as sent, and none when that one is blank. Render's three log reads
+// read `region=mars&region=oregon` as oregon and `region=oregon&region=` as
+// no region, and answer a padded one as a region they do not know, `unknown
+// region " oregon"` (read live 2026-12-24, w6/384), so it is not trimmed as
+// an id is.
+func restLogRegion(v url.Values) string {
+	return lastValue(v["region"])
 }
 
 // scopeQueryFromValues is parseLogQuery's filters without its judgments, for

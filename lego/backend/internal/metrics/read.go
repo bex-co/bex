@@ -139,6 +139,10 @@ func (s *Service) loadMetricScope(ctx context.Context, read metricRead) (savedse
 	case read.view:
 		resolved.Scoped = true
 		resolved.WorkspaceID, resolved.Resources, err = s.loadProjectMetricsResources(ctx, req.Project)
+	case req.RegionErr != nil && (req.Project != "" || req.Environment != ""):
+		// Before the project or environment is looked up, as Render refuses
+		// a region that names no one region (read live 2026-12-24, w6/384).
+		err = req.RegionErr
 	case req.Project != "" || req.Environment != "":
 		resolved.Scoped = true
 		resolved.WorkspaceID, resolved.Resources, err = s.loadMetricScopeResources(ctx, req.Project, req.Environment)
@@ -202,7 +206,8 @@ func (read metricRead) argumentsErr(scopeErr error) error {
 //
 // parseErr, a parameter that did not parse, answers first on any scope, as
 // Render's does, a scope that names nothing or a region alone included
-// (savedsearch.IsScopeMissing, read live 2026-12-22, w6/337). judge refuses
+// (savedsearch.IsScopeMissing, read live 2026-12-22, w6/337), and a region
+// that names no one region (ScopeRequest.RegionErr, w6/384). judge refuses
 // what a read of no resource refuses (the window, the step, the percentiles,
 // the filters), on a read that names its resources alone. Any other refusal
 // that is not a 404 or 403 (a scope too large, a store that is down) stands.
@@ -214,7 +219,7 @@ func argumentsBeforeResource(scopeErr error, scope savedsearch.ScopeRequest, par
 	// environment outside the project included (savedsearch.ScopeNotFound).
 	var lost *savedsearch.ScopeNotFound
 	unread := unreadable(scopeErr) || errors.As(scopeErr, &lost)
-	if parseErr != nil && (unread || savedsearch.IsScopeMissing(scopeErr)) {
+	if parseErr != nil && (unread || savedsearch.IsScopeMissing(scopeErr) || errors.Is(scopeErr, scope.RegionErr)) {
 		return parseErr
 	}
 	if !unread || scope.Project != "" || scope.Environment != "" || judge == nil {

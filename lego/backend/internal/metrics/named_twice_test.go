@@ -201,15 +201,19 @@ func TestGetMetricsTrimsScopeValues(t *testing.T) {
 		t.Errorf("get_metrics of blanks = %v, %+v; want the missing-resourceId refusal", err, res)
 	}
 
-	// REST reads the same values the same way.
+	// REST reads the same ids the same way. Its region is read as sent, as
+	// Render's is (w6/384): a lone space beside a resource is a region alone.
 	for _, path := range []string{
 		"/v1/metrics/cpu?resource=" + url.QueryEscape(padded),
-		"/v1/metrics/cpu?resource=" + managedAppID + "&project=%20&region=%20",
+		"/v1/metrics/cpu?resource=" + managedAppID + "&project=%20&environment=%20",
 	} {
 		rec := serveREST(svc, path)
 		if got := restSeriesResources(t, rec.Body.Bytes()); rec.Code != http.StatusOK || !slices.Equal(got, []string{managedAppID}) {
 			t.Errorf("GET %s => %d %v, want one series of %s", path, rec.Code, got, managedAppID)
 		}
+	}
+	if rec := serveREST(svc, "/v1/metrics/cpu?resource="+managedAppID+"&region=%20"); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "filtering metrics by region requires a project or environment filter") {
+		t.Errorf("GET /v1/metrics/cpu with region=%%20 => %d %s, want the region-alone 400", rec.Code, rec.Body)
 	}
 }
 

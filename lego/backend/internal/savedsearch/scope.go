@@ -115,6 +115,12 @@ type ScopeRequest struct {
 	// RESOURCE_TYPE filter and filterDocument, as Render's project Service
 	// Metrics page sends them (w2/m852). It needs a project or environment.
 	Narrow func(Resource) bool
+	// RegionErr refuses a region filter that names no one region, a blank
+	// one or several, as Render's REST /metrics reads do (w6/384); Region is
+	// "" beside it. Such a read still names a region: alone it is refused as
+	// a region alone, and beside a project or environment RegionErr answers
+	// before the scope is looked up.
+	RegionErr error
 }
 
 // Trimmed is r as a read takes it (w37/m923): each value without the spaces
@@ -186,7 +192,9 @@ type ResolvedScope struct {
 //     Without `region`, the scope is read whole, whatever regions its
 //     resources name: every resource runs in bex's one data center, so a
 //     region partitions nothing (ADR128, w10/m1020), where Render answers 400
-//     `multiple_regions`.
+//     `multiple_regions`. A region filter that names no one region
+//     (RegionErr) is refused as a region alone, then before the scope is
+//     looked up.
 //   - When neither `project` nor `environment` is set, at least one `resource`
 //     is required; raw length is checked against MaxResources before deduping.
 //     The named resources are returned unread: the read authorizes the caller
@@ -201,11 +209,14 @@ func ResolveScope(ctx context.Context, lister ScopeLister, req ScopeRequest, pol
 	if req.Environment != "" && policy.RequireProjectForEnvironment && req.Project == "" {
 		return ResolvedScope{}, ErrLogsEnvironmentAlone
 	}
-	if req.Region != "" && req.Project == "" && (policy.RequireProjectForEnvironment || req.Environment == "") {
+	if (req.Region != "" || req.RegionErr != nil) && req.Project == "" && (policy.RequireProjectForEnvironment || req.Environment == "") {
 		if policy.RequireProjectForEnvironment {
 			return ResolvedScope{}, ErrLogsRegionAlone
 		}
 		return ResolvedScope{}, ErrMetricsRegionAlone
+	}
+	if req.RegionErr != nil {
+		return ResolvedScope{}, req.RegionErr
 	}
 
 	if req.Project == "" && req.Environment == "" {
