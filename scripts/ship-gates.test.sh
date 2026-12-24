@@ -62,6 +62,22 @@ run_warned HEAD --fixes-red-main
 grep -q "marked as the fix" "$tmp/err" || fail "--fixes-red-main not acknowledged: $(cat "$tmp/err")"
 run_warned --fixes-red-main HEAD
 
+# One workflow gh cannot read is named with gh's own error, and the others are
+# still judged. A gh that fails without a word is reported too.
+stub "[$(r failure completed 10)]"
+cat >"$tmp/gh" <<STUB
+#!/bin/sh
+case "\$*" in *"--workflow deploy.yml "*) echo "HTTP 502: Bad Gateway" >&2; exit 1 ;; esac
+cat "$tmp/runs.json"
+STUB
+run_warned HEAD
+grep -q "could not read main's CI status for deploy.yml: HTTP 502: Bad Gateway" "$tmp/err" \
+  || fail "the unreadable workflow or gh's error is not named: $(cat "$tmp/err")"
+printf '#!/bin/sh\nexit 1\n' >"$tmp/gh"
+run_quiet HEAD
+grep -q "could not read main's CI status for deploy.yml .*: gh printed nothing" "$tmp/err" \
+  || fail "a gh that fails without a word is not reported: $(cat "$tmp/err")"
+
 # A run still in progress or a cancelled one is not evidence of health: look
 # past it to the newest real verdict.
 stub "[$(r "" in_progress 12),$(r failure completed 11),$(r success completed 10)]"

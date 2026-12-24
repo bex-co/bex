@@ -1134,20 +1134,25 @@ def ci_slug(workflow: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", workflow.lower()).strip("-")[:60] or "workflow"
 
 
-def gh_json(*args: str):
-    """What `gh ARGS` prints, parsed; None when `gh` is missing or fails."""
+def gh_json(*args: str, why: list[str] | None = None):
+    """What `gh ARGS` prints, parsed; None when `gh` is missing or fails, its reason then added to WHY."""
+    why = [] if why is None else why
     if not shutil.which("gh"):
+        why.append("gh is not installed")
         return None
     try:
         done = subprocess.run(
             ["gh", *args], cwd=project_dir(), capture_output=True, text=True, timeout=45, check=False
         )
-        return json.loads(done.stdout) if done.returncode == 0 else None
-    except Exception:
-        return None
+        if done.returncode == 0:
+            return json.loads(done.stdout)
+        why.extend(done.stderr.strip().splitlines()[:1] or [f"gh exited {done.returncode}"])
+    except Exception as err:
+        why.append(str(err))
+    return None
 
 
-def gh_runs(workflow: str | None = None, limit: int = CI_RUNS) -> list | None:
+def gh_runs(workflow: str | None = None, limit: int = CI_RUNS, why: list[str] | None = None) -> list | None:
     """Recent push-triggered workflow runs on main, oldest first; None when `gh` cannot say.
 
     With WORKFLOW, only that workflow's runs, read from its own history. The
@@ -1157,7 +1162,7 @@ def gh_runs(workflow: str | None = None, limit: int = CI_RUNS) -> list | None:
     """
     scope = ["--workflow", workflow, "--limit", str(CI_WORKFLOW_RUNS)] if workflow else ["--limit", str(limit)]
     fields = "databaseId,workflowName,headSha,headBranch,event,status,conclusion,createdAt,url"
-    runs = gh_json("run", "list", *scope, "--json", fields)
+    runs = gh_json("run", "list", *scope, "--json", fields, why=why)
     if not isinstance(runs, list):
         return None
     pushed = (r for r in runs if isinstance(r, dict) and r.get("headBranch") == "main" and r.get("event") == "push")
@@ -1266,9 +1271,10 @@ def own_ci(workstream: str, mark: bool = False) -> dict:
     quiet = {"own_failures": [], "still_red": sorted(owned), "pending": 0, "watch": False}
     if not pushes and not owned:
         return {"checked": False, "reason": "no pushes to watch", **quiet}
-    runs = gh_runs()
+    why: list[str] = []
+    runs = gh_runs(why=why)
     if runs is None:
-        return {"checked": False, "reason": "gh is missing or not signed in: CI was not checked", **quiet}
+        return {"checked": False, "reason": f"CI was not checked: {(why or ['gh listed no runs'])[0]}", **quiet}
     short = False
     if mark and pushes and not reaches(runs, since_push := oldest_push(pushes)):
         deeper = gh_runs(limit=CI_RUNS_DEEP)

@@ -372,16 +372,18 @@ ci_pids=""
 workflows="deploy.yml $(python3 -B scripts/ci_test_inputs.py --suites)"
 for workflow in $workflows; do
   (gh run list --workflow "$workflow" --limit 20 \
-    --json conclusion,status,headSha,headBranch,event,url,createdAt >"$ci_runs/$workflow" 2>/dev/null \
+    --json conclusion,status,headSha,headBranch,event,url,createdAt >"$ci_runs/$workflow" 2>"$ci_runs/$workflow.err" \
     || rm -f "$ci_runs/$workflow") &
   ci_pids="$ci_pids $!"
 done
 # shellcheck disable=SC2086 # one pid per word
 wait $ci_pids
+unread="" unread_why=""
 for workflow in $workflows; do
   if [ ! -s "$ci_runs/$workflow" ]; then
-    echo "ship-gates: warning: could not read main's CI status (no gh, or it is not signed in: see \`gh auth status\`; an invalid GH_TOKEN hides a keyring login)" >&2
-    break
+    unread="$unread $workflow"
+    [ -n "$unread_why" ] || unread_why=$(head -n 1 "$ci_runs/$workflow.err")
+    continue
   fi
   latest=$(jq -r 'map(select(.headBranch == "main" and .event != "pull_request" and .status == "completed"
         and .conclusion != "cancelled" and .conclusion != "skipped" and .conclusion != "neutral"))
@@ -400,6 +402,7 @@ for workflow in $workflows; do
   esac
 done
 rm -rf "$ci_runs"
+[ -z "$unread" ] || echo "ship-gates: warning: could not read main's CI status for$unread: ${unread_why:-gh printed nothing} (if gh asks for a login: an invalid GH_TOKEN hides a keyring one, see \`gh auth status\`)" >&2
 if [ "$red_main" = 1 ]; then
   if [ "$fixes_red_main" = 1 ]; then
     echo "ship-gates: this push is marked as the fix; shipping" >&2

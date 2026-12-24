@@ -128,7 +128,7 @@ CI takes ten minutes to an hour, and the loop never waits for it. A failure ther
 2. Verify with `outcome <wN> <label> <sha>...`. The fix's commits are remembered like any other push, so the next `board` reports the workflow again, with `attempt: 2`, if the fix did not turn it green.
 3. After a second failed attempt, stop dispatching fixes for that workflow. File one inbox note with `/pm add <wN> …` that names the workflow, the run URL, and both attempts, ship it, and carry on. `ci.still_red` keeps listing the workflow until a push run passes.
 
-Without `gh`, or when it is not signed in, `ci.checked` is `false` and the loop runs without this check. Say so in the drained report instead of implying CI is green.
+When `gh` cannot list the runs, `ci.checked` is `false`, `ci.reason` gives its error, and the loop runs without this check. Say so in the drained report instead of implying CI is green.
 
 ## Routines
 

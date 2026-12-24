@@ -1597,7 +1597,7 @@ args = sys.argv[1:]
 pathlib.Path(os.environ["FAKE_GH_DIR"], "calls").open("a").write(" ".join(args) + "\\n")
 runs = pathlib.Path(os.environ["FAKE_GH_DIR"], "runs.json")
 if not runs.exists():
-    sys.stderr.write("gh: not signed in\\n")
+    sys.stderr.write("HTTP 502: Bad Gateway\\n")
     sys.exit(1)
 if args[0] == "api":  # one run's jobs: a batched run skips every job but its gate
     batched = pathlib.Path(os.environ["FAKE_GH_DIR"], "batched.json")
@@ -1991,10 +1991,10 @@ class CITest(RemoteFixture):
         self.assertEqual([f["workflow"] for f in self.ci()["own_failures"]], ["test (backend)"])
 
     def test_without_a_working_gh_the_check_is_skipped_and_says_so(self) -> None:
-        self.pushed(self.ours)  # no runs.json: the fake gh exits 1, as when not signed in
+        self.pushed(self.ours)  # no runs.json: the fake gh fails
         ci = self.ci()
         self.assertFalse(ci["checked"])
-        self.assertIn("CI was not checked", ci["reason"])
+        self.assertEqual(ci["reason"], "CI was not checked: HTTP 502: Bad Gateway")
         self.assertEqual(self.gh_calls(), 1)
 
     def test_the_listener_wakes_for_an_own_failure_until_board_has_reported_it(self) -> None:
