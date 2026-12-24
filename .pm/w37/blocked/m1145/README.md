@@ -1,6 +1,6 @@
 # w37 · m1145 — Platform logs say only what failed
 
-**Worker:** worker37 **Goal:** bex-api's and the operator's error lines are real failures: an endless recovery retry, a library's errors for answers bex handles, a dropped logger and a replica write conflict no longer fill them. **Status:** todo (t001–t004, t006 and t007 done; t004 already met by w22/124's `54424d59a3`)
+**Worker:** worker37 **Goal:** bex-api's and the operator's error lines are real failures: an endless recovery retry, a library's errors for answers bex handles, a dropped logger and a replica write conflict no longer fill them. **Status:** blocked (t001–t003, t006 and t007 done in `7eb3c0e1b4`, t004 already met by w22/124's `54424d59a3`; t005 waits for 24 hours of production on a pin that carries `7eb3c0e1b4`)
 
 ## Tasks (in order)
 
