@@ -420,10 +420,11 @@ SKILLS = SCRIPT.resolve().parent.parent / ".claude" / "skills"
 
 
 class SkillRulesTest(unittest.TestCase):
-    """The QA skills' rules for the workspace notification setting (w10/m1182).
+    """The QA skills' rules for what a run shares with real users.
 
-    A rule that drifts is a run that emails the QA workspace's member for its
-    deliberate failures, or a journey that sees no email and calls it a bug.
+    The workspace notification setting (w10/m1182): a rule that drifts is a run
+    that emails the QA workspace's member for its deliberate failures, or a
+    journey that sees no email and calls it a bug.
     """
 
     def test_the_email_journey_opts_its_own_service_in(self):
@@ -442,6 +443,16 @@ class SkillRulesTest(unittest.TestCase):
             self.assertIn(command, helper)
         cleanup = next(line for line in text.splitlines() if line.startswith("| Cleanup |"))
         self.assertIn("restore the workspace notification setting", cleanup)
+
+    def test_every_hunt_creates_datastores_with_external_access_off(self):
+        """A public fixture orders one of the certificates all of bex shares, so
+        a skill that loses the rule spends a customer's (w34-routine/570)."""
+        for skill in ("qa-find-bugs", "qa-find-bugs-cli", "qa-find-bugs-mcp", "qa-find-bugs-mobile"):
+            with self.subTest(skill=skill):
+                self.assertIn("with external access off", (SKILLS / skill / "SKILL.md").read_text())
+        writes = next(line for line in (SKILLS / "qa-find-bugs-mcp" / "SKILL.md").read_text().splitlines()
+                      if line.startswith("| Writes |"))
+        self.assertIn("`create_postgres` (`public: false`)", writes, "create_postgres is public by default")
 
 
 if __name__ == "__main__":

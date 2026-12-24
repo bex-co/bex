@@ -76,7 +76,7 @@ If the alert's **Continue** signs in with no login form, the simulator's browser
 
 The app opens in the account's first workspace, which **holds real production services**. Open the drawer (`tap --id app-drawer-button`), select `bex-canary` (or the workspace the CLI skill's § 1 step 4 chooses), and check the selection in the drawer again after every relaunch and sign-in. Other workspaces are for reading only, and only to check that a switch clears the previous one's data.
 
-The app cannot create fixtures. Create them in that workspace with the CLI (`bex`) or the MCP helper, under the CLI skill's § 2 fixture rules: `qa-<yyyymmdd>-<nonce>-…` names, free plans, recorded ids, pre-existing resources immutable. In the app, check the name on the screen and in the confirmation before confirming any action.
+The app cannot create fixtures. Create them in that workspace with the CLI (`bex`) or the MCP helper, under the CLI skill's § 2 fixture rules: `qa-<yyyymmdd>-<nonce>-…` names, free plans, Postgres and Key Value with external access off, recorded ids, pre-existing resources immutable. In the app, check the name on the screen and in the confirmation before confirming any action.
 
 ## 3 — Exercise whole journeys
 
