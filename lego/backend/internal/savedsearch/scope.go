@@ -47,6 +47,14 @@ var (
 	ErrLogsEnvironmentAlone = core.BadRequestSentence("environment requires project")
 )
 
+// LogsRegionHoldsNone is Render's /logs refusal of a region none of the
+// scope's resources are in, a resource of the scope named beside it or not,
+// worded "project's" beside an environment too (read live 2026-12-24,
+// w6/369). region is one of Render's (resourcemeta.CheckRequestedRegion).
+func LogsRegionHoldsNone(region string) error {
+	return core.BadRequestSentence("none of the project's resources are in region " + region)
+}
+
 var scopeMissing = []error{ErrMetricsScopeMissing, ErrMetricsRegionAlone, ErrLogsScopeMissing, ErrLogsRegionAlone, ErrLogsEnvironmentAlone}
 
 // IsScopeMissing reports whether err is one of those refusals. Render judges
@@ -133,12 +141,6 @@ type ScopePolicy struct {
 	// Unavailable is the error returned when project/environment scoping is
 	// requested but no ScopeLister is wired.
 	Unavailable error
-	// RegionBoundsNamed makes the region narrow the scope a named resource
-	// must belong to, so one of the scope in another region is outside it
-	// (logs, w8/426). Otherwise the region narrows only what the read reads,
-	// and such a resource reads nothing, as Render's REST /metrics reads
-	// answer it (read live 2026-12-23, w6/356).
-	RegionBoundsNamed bool
 }
 
 // ResolvedScope is the outcome of ResolveScope.
@@ -147,6 +149,10 @@ type ResolvedScope struct {
 	Resources   []Resource // populated only when Scoped is true
 	IDs         []string   // deduplicated resource ids to read
 	Scoped      bool       // true when project or environment scoping was used
+	// RegionHoldsNone reports a region none of the scope's resources are in
+	// (InRegion's regionless static sites aside), which the logs reads refuse
+	// (LogsRegionHoldsNone) and the metrics reads read as nothing.
+	RegionHoldsNone bool
 }
 
 // ResolveScope validates project/environment/region/resource combinations and
@@ -158,8 +164,8 @@ type ResolvedScope struct {
 //     is allowed alone) and must be one of Render's five regions (w8/415). It
 //     narrows the scope to the resources in that region, the region each reads
 //     back (w8/426), so a named `resource` of the scope in another region
-//     reads nothing, as Render's metrics read it (w6/356), or is outside the
-//     scope when policy.RegionBoundsNamed.
+//     reads nothing, as Render's metrics read it (w6/356). A region none of
+//     the scope's resources are in is RegionHoldsNone.
 //     Without `region`, the scope is read whole, whatever regions its
 //     resources name: every resource runs in bex's one data center, so a
 //     region partitions nothing (ADR128, w10/m1020), where Render answers 400
@@ -220,15 +226,9 @@ func ResolveScope(ctx context.Context, lister ScopeLister, req ScopeRequest, pol
 // already authorized project or environment resource listing. A named
 // resource the scope does not hold answers before the region is judged, and
 // one it holds in another region reads nothing, as Render's REST /metrics
-// reads answer them (read live 2026-12-23, w6/356), unless
-// policy.RegionBoundsNamed.
+// reads answer them (read live 2026-12-23, w6/356) and its /logs reads a
+// static site of the scope beside a region (read live 2026-12-24, w6/369).
 func FilterScope(workspace string, all []Resource, req ScopeRequest, policy ScopePolicy) (ResolvedScope, error) {
-	if policy.RegionBoundsNamed {
-		if err := resourcemeta.CheckRequestedRegion(req.Region); err != nil {
-			return ResolvedScope{}, err
-		}
-		all = InRegion(all, req.Region)
-	}
 	if req.Narrow != nil {
 		all = slices.DeleteFunc(slices.Clone(all), func(r Resource) bool { return !req.Narrow(r) })
 	}
@@ -264,12 +264,10 @@ func FilterScope(workspace string, all []Resource, req ScopeRequest, policy Scop
 			selected = append(selected, r)
 		}
 	}
-	if !policy.RegionBoundsNamed {
-		if err := resourcemeta.CheckRequestedRegion(req.Region); err != nil {
-			return ResolvedScope{}, err
-		}
-		selected = InRegion(selected, req.Region)
+	if err := resourcemeta.CheckRequestedRegion(req.Region); err != nil {
+		return ResolvedScope{}, err
 	}
+	selected = InRegion(selected, req.Region)
 
 	if policy.MaxResources > 0 && len(selected) > policy.MaxResources {
 		return ResolvedScope{}, tooManyResourcesError(len(selected), policy.MaxResources)
@@ -283,6 +281,9 @@ func FilterScope(workspace string, all []Resource, req ScopeRequest, policy Scop
 		Resources:   selected,
 		IDs:         ids,
 		Scoped:      true,
+		RegionHoldsNone: req.Region != "" && !slices.ContainsFunc(all, func(r Resource) bool {
+			return !isRegionlessResource(r) && resourcemeta.EffectiveRegion(r.Region) == req.Region
+		}),
 	}, nil
 }
 

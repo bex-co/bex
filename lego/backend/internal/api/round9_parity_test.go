@@ -302,12 +302,12 @@ func TestRound9ProjectScopedLogsAndMetricsConformance(t *testing.T) {
 	if !strings.Contains(w.Body.String(), webID) || strings.Contains(w.Body.String(), wrkID) {
 		t.Fatalf("project+env logs = %s", w.Body.String())
 	}
-	// Resource narrows further; outside resource is 400.
+	// Resource narrows further; an outside resource is Render's 404 (w6/369).
 	w = conformDo(t, h, http.MethodGet, "/v1/logs?ownerId="+ws+"&project="+prjID+"&resource="+wrkID+"&startTime="+start+"&endTime="+end, "", http.StatusOK)
 	if !strings.Contains(w.Body.String(), wrkID) || strings.Contains(w.Body.String(), webID) {
 		t.Fatalf("project+resource logs = %s", w.Body.String())
 	}
-	conformDo(t, h, http.MethodGet, "/v1/logs?ownerId="+ws+"&project="+prjID+"&resource="+outID, "", http.StatusBadRequest)
+	conformDo(t, h, http.MethodGet, "/v1/logs?ownerId="+ws+"&project="+prjID+"&resource="+outID, "", http.StatusNotFound)
 	// Environment or region without project -> 400.
 	conformDo(t, h, http.MethodGet, "/v1/logs?ownerId="+ws+"&environment="+envProd, "", http.StatusBadRequest)
 	conformDo(t, h, http.MethodGet, "/v1/logs?ownerId="+ws+"&region=oregon", "", http.StatusBadRequest)

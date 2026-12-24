@@ -464,7 +464,9 @@ func TestBuildSourceLogsPGAndOpenFGAE2E(t *testing.T) {
 	projAndBDSRec := httptest.NewRecorder()
 	restMux.ServeHTTP(projAndBDSRec, httptest.NewRequest(http.MethodGet,
 		"/v1/logs?ownerId="+ws.ID+"&project="+prj.ID+"&resource="+bdsID, nil).WithContext(core.WithIdentity(ctx, contribID)))
-	if projAndBDSRec.Code != http.StatusBadRequest {
-		t.Fatalf("project + bds status = %d, want 400: %s", projAndBDSRec.Code, projAndBDSRec.Body.String())
+	// A Build Source is never a project member, so it is a resource outside
+	// the project: Render's 404 (w6/369).
+	if projAndBDSRec.Code != http.StatusNotFound || !strings.Contains(projAndBDSRec.Body.String(), `"message":"not found: `+bdsID+`"`) {
+		t.Fatalf("project + bds status = %d, want 404 not found: %s: %s", projAndBDSRec.Code, bdsID, projAndBDSRec.Body.String())
 	}
 }

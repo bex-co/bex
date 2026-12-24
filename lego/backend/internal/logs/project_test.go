@@ -445,8 +445,8 @@ func TestProjectTailRefusesBeforeStreaming(t *testing.T) {
 		t.Fatalf("resource and project with filterDocument => %d %s", rec.Code, rec.Body.String())
 	}
 	rec = subscribeProject(t, svc, url.Values{"project": {"prj-observed"}, "resource": {"elsewhere"}}, time.Second)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("resource outside project => %d %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"message":"not found: elsewhere"`) {
+		t.Fatalf("resource outside project => %d %s, want Render's 404", rec.Code, rec.Body.String())
 	}
 	project.err = core.ErrForbidden
 	rec = subscribeProject(t, svc, url.Values{"project": {"prj-observed"}}, time.Second)

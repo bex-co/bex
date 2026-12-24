@@ -770,9 +770,10 @@ func TestRenderRequestValidatorNamesParameterConstraints(t *testing.T) {
 		path string
 		want []string // every substring must appear; none of the "bare" message
 	}{
-		// Render's sentences for a limit (w6/361).
+		// Render's sentences for a limit (w6/361). A log read's zero is its
+		// handler's to refuse, after the scope (w6/369).
 		{
-			path: "/v1/logs?ownerId=tea-a&resource=srv-x&limit=0",
+			path: "/v1/services?limit=0",
 			want: []string{"limit must be greater than 0"},
 		},
 		{

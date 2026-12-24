@@ -49,9 +49,13 @@ type logRead struct {
 // openLogRead is the one place a logs read, on REST, GraphQL and MCP alike,
 // resolves its scope, authorizes it and judges its arguments: the scope
 // refuses first, so a caller who may not read it never reads an argument's
-// 400 (w34-routine/188). It answers the scope to read and the query, with
-// what a scope that is not a view makes of it (LogQuery.projectScope,
-// mixedResources); a view's query is its own (newProjectView).
+// 400 (w34-routine/188). A region none of the scope's resources are in is
+// refused once the arguments hold, as Render's /logs reads refuse it after
+// the window and a zero limit and before an instance (read live 2026-12-24,
+// w6/369); a tail's re-resolution, which judges no arguments, reads it as
+// empty. It answers the scope to read and the query, with what a scope that
+// is not a view makes of it (LogQuery.projectScope, mixedResources); a view's
+// query is its own (newProjectView).
 func (s *Service) openLogRead(ctx context.Context, read logRead) (savedsearch.ResolvedScope, LogQuery, error) {
 	var (
 		resolved savedsearch.ResolvedScope
@@ -73,6 +77,9 @@ func (s *Service) openLogRead(ctx context.Context, read logRead) (savedsearch.Re
 	q, err := read.arguments()
 	if err != nil {
 		return savedsearch.ResolvedScope{}, LogQuery{}, err
+	}
+	if resolved.RegionHoldsNone {
+		return savedsearch.ResolvedScope{}, LogQuery{}, savedsearch.LogsRegionHoldsNone(read.scope.Region)
 	}
 	if !read.view {
 		q.mixedResources, q.projectScope = scoped.mixedResources, scoped.projectScope

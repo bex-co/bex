@@ -49,7 +49,10 @@ func TestRenderListLogsAdmitsTheCLIPageLimit(t *testing.T) {
 		{"/v1/logs?ownerId=tea-a&resource=srv-x&limit=101", ""},
 		{"/v1/logs?ownerId=tea-a&resource=srv-x&limit=1000", ""},
 		{"/v1/logs?ownerId=tea-a&resource=srv-x&limit=1001", "invalid limit: too large"},
-		{"/v1/logs?ownerId=tea-a&resource=srv-x&limit=0", "limit must be greater than 0"},
+		// A zero is the handler's to refuse, after the scope (w6/369).
+		{"/v1/logs?ownerId=tea-a&resource=srv-x&limit=0", ""},
+		{"/v1/logs/values?ownerId=tea-a&resource=srv-x&label=level&limit=0", ""},
+		{"/v1/logs/subscribe?ownerId=tea-a&resource=srv-x&limit=0", ""},
 		{"/v1/logs?ownerId=tea-a&resource=srv-x&limit=-5", "invalid limit: negative"},
 		{"/v1/logs?ownerId=tea-a&resource=srv-x&limit=abc", `invalid limit: \"abc\"`},
 		{"/v1/logs/subscribe?ownerId=tea-a&resource=srv-x&limit=1000", "invalid limit: too large"},
@@ -117,11 +120,9 @@ func TestRESTListsRefuseALimitInRendersWords(t *testing.T) {
 		{logs + "limit=abc", `invalid limit: "abc"`, ""},
 		{values + "limit=101", "invalid limit: too large", ""},
 		{tail + "limit=101", "invalid limit: too large", ""},
-		// A zero: the log reads' sentence. Render's other lists take it,
-		// which bex's do not yet (w6/375).
-		{logs + "limit=0", "limit must be greater than 0", ""},
-		{logs + "limit=-0", "limit must be greater than 0", ""},
-		{values + "limit=0", "limit must be greater than 0", ""},
+		// A zero: the log reads' sentence, which they answer once the scope
+		// holds (TestRenderLogReadsAnswerAScopeTheyCannotFindInRendersWords).
+		// Render's other lists take it, which bex's do not yet (w6/375).
 		{"/v1/services?limit=0", "limit must be greater than 0", ""},
 		// The sandbox lists: a zero in their own words, and the group list
 		// with the pinned vocabulary's code.
@@ -145,6 +146,13 @@ func TestRESTListsRefuseALimitInRendersWords(t *testing.T) {
 		_ = json.Unmarshal(rec.Body.Bytes(), &body)
 		if rec.Code != http.StatusBadRequest || body.Message != tc.message || body.Code != tc.code {
 			t.Errorf("GET %s = %d %s, want 400 %q (code %q)", tc.path, rec.Code, rec.Body, tc.message, tc.code)
+		}
+	}
+	// A log read's zero limit answers after a resource it cannot find, as
+	// Render's does (read live 2026-12-24, w6/369).
+	for _, path := range []string{logs + "limit=0", logs + "limit=-0", values + "limit=0", tail + "limit=0"} {
+		if rec := do(t, h, http.MethodGet, path, testToken, ""); rec.Code != http.StatusNotFound {
+			t.Errorf("GET %s = %d %s, want the resource's 404", path, rec.Code, rec.Body)
 		}
 	}
 	// A blank first limit is absent, and a sign, leading zeros and a second

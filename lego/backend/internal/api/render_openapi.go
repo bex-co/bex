@@ -610,6 +610,36 @@ func judgeLogLabel(operationID string, validationRequest *http.Request) error {
 	return refusal
 }
 
+// admitLogReadValues leaves to a log read's handler two values the document
+// refuses and Render's three log reads judge after the scope (read live
+// 2026-12-24, w6/369). A zero limit: /logs and /logs/values refuse it once
+// the project, environment and resources they cannot find have answered, and
+// before a region none of the scope's resources are in, and the tail takes
+// one. A blank resource, which the scope drops (savedsearch.ScopeRequest.
+// Trimmed): one beside a project reads the project's lines, and one alone
+// names nothing. The gate still refuses a negative or too large limit, which
+// does not convert (w6/361).
+func admitLogReadValues(operationID string, r, validationRequest *http.Request) *http.Request {
+	if !renderLogReads[operationID] {
+		return r
+	}
+	if limits := r.URL.Query()["limit"]; len(limits) > 0 {
+		if n, err := strconv.ParseInt(limits[0], 10, 64); err == nil && n == 0 {
+			if operationID == "subscribe-logs" {
+				r = withoutQuery(r, validationRequest, []string{"limit"})
+			} else {
+				validationRequest.URL.RawQuery = withoutQueryNames(validationRequest.URL.RawQuery, []string{"limit"})
+			}
+		}
+	}
+	query := validationRequest.URL.Query()
+	if resources := query["resource"]; slices.Contains(resources, "") {
+		query["resource"] = slices.DeleteFunc(resources, func(v string) bool { return v == "" })
+		validationRequest.URL.RawQuery = query.Encode()
+	}
+	return r
+}
+
 // judgeLogOwner refuses a log read that names no workspace, or a blank one,
 // as Render's live reads do: `ownerId is required` (read 2026-12-23,
 // w6/354). Render judges it after an undeclared parameter, a startTime,
@@ -618,14 +648,14 @@ func judgeLogLabel(operationID string, validationRequest *http.Request) error {
 // gate writes it before the document is validated when the query converts,
 // and once the document passes otherwise.
 func judgeLogOwner(operationID string, validationRequest *http.Request) error {
-	switch operationID {
-	case "list-logs", "list-logs-values", "subscribe-logs":
-		if validationRequest.URL.Query().Get("ownerId") == "" {
-			return ownerRequiredError()
-		}
+	if renderLogReads[operationID] && validationRequest.URL.Query().Get("ownerId") == "" {
+		return ownerRequiredError()
 	}
 	return nil
 }
+
+// renderLogReads are Render's three log reads.
+var renderLogReads = map[string]bool{"list-logs": true, "list-logs-values": true, "subscribe-logs": true}
 
 // ownerRequiredError is Render's refusal of a request that names no
 // workspace, on a create's body (w8/355) and a log read's query (w6/354).
@@ -1433,6 +1463,7 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 	if values := r.URL.Query()["limit"]; len(values) > 0 && values[0] == "" {
 		r = withoutQuery(r, validationRequest, []string{"limit"})
 	}
+	r = admitLogReadValues(operationID, r, validationRequest)
 	if renderSandboxListOwners[operationID] {
 		owners := r.URL.Query()["ownerId"]
 		owner, err := sandbox.RequireOwnerID(owners)

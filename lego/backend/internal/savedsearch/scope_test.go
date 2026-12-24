@@ -210,17 +210,38 @@ func TestResolveScopeRegion(t *testing.T) {
 	}
 
 	// A resource of the scope named outside the region reads nothing, as
-	// Render's metrics read it (w6/356), and is outside the scope where the
-	// region bounds what a read may name (logs).
+	// Render's metrics and logs read it (w6/356, w6/369), and one the scope
+	// does not hold is outside it before the region is judged.
 	outside := ScopeRequest{Project: "prj-1", Region: "frankfurt", Resources: []string{"srv-unstamped", "dpg-fra"}}
-	if got, err := resolve(outside); err != nil || !slices.Equal(got.IDs, []string{"dpg-fra"}) {
-		t.Errorf("oregon and frankfurt resources with region=frankfurt = %v, %v; want [dpg-fra]", got.IDs, err)
+	if got, err := resolve(outside); err != nil || !slices.Equal(got.IDs, []string{"dpg-fra"}) || got.RegionHoldsNone {
+		t.Errorf("oregon and frankfurt resources with region=frankfurt = %+v, %v; want [dpg-fra]", got, err)
 	}
-	bounded := policy
-	bounded.RegionBoundsNamed = true
+	if got, err := resolve(ScopeRequest{Project: "prj-1", Region: "frankfurt", Resources: []string{"srv-unstamped"}}); err != nil || len(got.IDs) != 0 || got.RegionHoldsNone {
+		t.Errorf("an oregon resource with region=frankfurt = %+v, %v; want nothing to read", got, err)
+	}
 	var lost *ScopeNotFound
-	if _, err := ResolveScope(context.Background(), lister, outside, bounded); !errors.Is(err, core.ErrBadRequest) || !errors.As(err, &lost) || lost.ID != "srv-unstamped" {
-		t.Errorf("oregon resource with region=frankfurt bounding named = %v, want 400 naming srv-unstamped", err)
+	for _, region := range []string{"frankfurt", "ohio", "mars"} {
+		if _, err := resolve(ScopeRequest{Project: "prj-1", Region: region, Resources: []string{"srv-elsewhere"}}); !errors.As(err, &lost) || lost.ID != "srv-elsewhere" {
+			t.Errorf("a resource outside the scope with region=%s = %v, want it outside the scope", region, err)
+		}
+	}
+	// A region none of the scope's resources are in holds none, a resource
+	// of the scope named beside it or not, a regionless static site aside.
+	withSite := stubScopeLister{workspace: "tea-1", resources: append(slices.Clone(lister.resources), Resource{ID: "srv-site", Type: "static_site"})}
+	for _, req := range []ScopeRequest{
+		{Project: "prj-1", Region: "ohio"},
+		{Project: "prj-1", Region: "ohio", Resources: []string{"srv-fra"}},
+		{Project: "prj-1", Region: "ohio", Resources: []string{"srv-site"}},
+		{Environment: "evm-staging", Region: "frankfurt"},
+	} {
+		if got, err := ResolveScope(context.Background(), withSite, req, policy); err != nil || !got.RegionHoldsNone {
+			t.Errorf("%+v = %+v, %v; want a region that holds none", req, got, err)
+		}
+	}
+	for _, req := range []ScopeRequest{{Project: "prj-1"}, {Project: "prj-1", Region: "oregon"}, {Project: "prj-1", Region: "oregon", Resources: []string{"srv-site"}}} {
+		if got, err := ResolveScope(context.Background(), withSite, req, ScopePolicy{MaxResources: 50}); err != nil || got.RegionHoldsNone {
+			t.Errorf("%+v = %+v, %v; want a region that holds some", req, got, err)
+		}
 	}
 	// No region over two regions reads every resource, in order.
 	for _, tc := range []struct {

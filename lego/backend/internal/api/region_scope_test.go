@@ -159,13 +159,16 @@ func TestProjectScopeReadsEveryRegionAndRegionStillFilters(t *testing.T) {
 	}
 
 	// REST: the region keeps its own resources; the unstamped service is in
-	// oregon; a resource named outside the region is outside the scope.
+	// oregon; a resource of the scope named outside the region reads nothing,
+	// as Render's logs and metrics read it (w6/356, w6/369).
 	onlyFrankfurt("REST logs", conformDo(t, h, http.MethodGet, "/v1/logs?ownerId="+ws+"&project="+prjID+"&region=frankfurt"+window, "", http.StatusOK).Body.String())
 	w := conformDo(t, h, http.MethodGet, "/v1/logs?ownerId="+ws+"&project="+prjID+"&region=oregon"+window, "", http.StatusOK)
 	if !strings.Contains(w.Body.String(), oregonID) || strings.Contains(w.Body.String(), frankfurtID) {
 		t.Fatalf("REST logs region=oregon = %s, want only the unstamped %s", w.Body.String(), oregonID)
 	}
-	conformDo(t, h, http.MethodGet, "/v1/logs?ownerId="+ws+"&project="+prjID+"&region=frankfurt&resource="+oregonID+window, "", http.StatusBadRequest)
+	if body := conformDo(t, h, http.MethodGet, "/v1/logs?ownerId="+ws+"&project="+prjID+"&region=frankfurt&resource="+oregonID+window, "", http.StatusOK).Body.String(); strings.Contains(body, oregonID) {
+		t.Fatalf("REST logs of the oregon resource with region=frankfurt = %s, want an empty page", body)
+	}
 	conformDo(t, h, http.MethodGet, "/v1/metrics/cpu?project="+prjID+"&region=frankfurt", "", http.StatusOK)
 	onlyFrankfurtMetrics("REST metrics")
 
@@ -192,8 +195,8 @@ func TestProjectScopeReadsEveryRegionAndRegionStillFilters(t *testing.T) {
 		t.Fatalf("GraphQL logs region=frankfurt = %s", body)
 	}
 	onlyFrankfurt("GraphQL logs", body)
-	if body := gql(`{"query":"{ logs(project:\"` + prjID + `\", resource:\"` + oregonID + `\", region:\"frankfurt\"){ logs { resource } } }"}`); !strings.Contains(body, `"errors"`) {
-		t.Fatalf("GraphQL logs of an oregon resource with region=frankfurt = %s, want a refusal", body)
+	if body := gql(`{"query":"{ logs(project:\"` + prjID + `\", resource:\"` + oregonID + `\", region:\"frankfurt\"){ logs { resource } } }"}`); strings.Contains(body, `"errors"`) || strings.Contains(body, oregonID) {
+		t.Fatalf("GraphQL logs of an oregon resource with region=frankfurt = %s, want an empty page", body)
 	}
 	metricsQuery := func(filters string) string {
 		return `{"query":"{ metrics(query:{name:\"CPU\", filters:[{field:\"PROJECT\", values:[\"` + prjID + `\"]}` + filters + `]}){ series { unit } } }"}`

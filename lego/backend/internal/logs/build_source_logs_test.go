@@ -990,8 +990,8 @@ func TestBuildSourceLogsRBACDeletingAndProjectNonLeakage(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/v1/logs?project=prj-1&resource="+bdsA, nil).WithContext(viewerCtx)
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
-	if rec.Code != http.StatusBadRequest {
-		t.Errorf("GET /v1/logs?project=prj-1&resource=%s = %d %s, want 400", bdsA, rec.Code, rec.Body)
+	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"message":"not found: `+bdsA+`"`) {
+		t.Errorf("GET /v1/logs?project=prj-1&resource=%s = %d %s, want Render's 404 for a resource outside the project", bdsA, rec.Code, rec.Body)
 	}
 	// Unscoped project query returns only service resources, never carrier narration.
 	projReq := httptest.NewRequest(http.MethodGet, "/v1/logs?project=prj-1&type=build&startTime="+url.QueryEscape(scopeBase.Add(-time.Minute).Format(time.RFC3339))+"&endTime="+url.QueryEscape(scopeBase.Add(time.Minute).Format(time.RFC3339)), nil).WithContext(viewerCtx)

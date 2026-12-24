@@ -243,7 +243,7 @@ func (s *Service) logsValues(r *http.Request) (any, error) {
 		},
 	})
 	if err != nil {
-		return nil, err
+		return nil, restScopeNotFound(err)
 	}
 	label := restLabel(v)
 	all, err := s.queryLogLabelValues(ctx, resolved, label, q)
@@ -267,6 +267,38 @@ func (s *Service) restLogQuery(r *http.Request) (LogQuery, error) {
 	return q, s.renderWindow(&q)
 }
 
+// restScopeNotFound is Render's REST answer on its three log reads to a
+// scope they cannot find (read live 2026-12-24, w6/369): a resource beside a
+// project or environment that does not hold it is 404 `not found: <id>`,
+// whether it is of another project, of none or of nothing; a project that
+// exists nowhere `not found: project <id> not found`; and an environment of
+// another project or of none `not found: environment: <id>`. Every such
+// refusal reads alike, so the sentence tells a caller nothing the status did
+// not, and a scope the caller may not view still answers 403. Each repeats
+// the id only when it is made of an id's characters (core.IDCharacters,
+// ADR006), where Render repeats any value. GraphQL and MCP answer
+// savedsearch's refusal as it is.
+func restScopeNotFound(err error) error {
+	var scope *savedsearch.ScopeNotFound
+	if !errors.As(err, &scope) {
+		return err
+	}
+	id := func(sep string) string {
+		if core.IDCharacters.MatchString(scope.ID) {
+			return sep + scope.ID
+		}
+		return ""
+	}
+	switch scope.Kind {
+	case "project":
+		return core.NotFoundSentence("not found: project" + id(" ") + " not found")
+	case "environment":
+		return core.NotFoundSentence("not found: environment" + id(": "))
+	default:
+		return core.NotFoundSentence("not found" + id(": "))
+	}
+}
+
 // logsQuery serves GET /v1/logs — a historical query across App, managed
 // Postgres, Key Value, or a whole project/environment, matching Render's
 // resource/project/environment/region contract.
@@ -286,7 +318,7 @@ func (s *Service) logsQuery(r *http.Request) (any, error) {
 		},
 	})
 	if err != nil {
-		return nil, err
+		return nil, restScopeNotFound(err)
 	}
 	page, err := s.readLogPage(ctx, resolved.IDs, q)
 	if err != nil {
@@ -358,13 +390,18 @@ func (s *Service) logsSubscribe(w http.ResponseWriter, r *http.Request) {
 				return q, err
 			}
 			resumeTail(r, &q)
-			// Refuse invalid bounds before writing streaming headers or
-			// upgrading to WebSocket; FollowLogs' validation would otherwise
-			// run after HTTP 200/101.
-			return q, q.validate()
+			return q, nil
 		},
 	})
 	if err != nil {
+		core.WriteErr(w, restScopeNotFound(err))
+		return
+	}
+	// Refuse invalid bounds and filters before writing streaming headers or
+	// upgrading to WebSocket; FollowLogs' validation would otherwise run
+	// after HTTP 200/101. They answer after a region none of the scope's
+	// resources are in, as Render's tail answers an instance (w6/369).
+	if err := q.validate(); err != nil {
 		core.WriteErr(w, err)
 		return
 	}
@@ -1223,8 +1260,16 @@ func parseLogQuery(v url.Values) (LogQuery, error) {
 	if err != nil {
 		return LogQuery{}, err
 	}
-	if q.Limit, err = core.QueryLimitRange64(v, "limit", maxRESTLogLimit); err != nil {
+	if q.Limit, err = core.QueryLimit64(v, "limit"); err != nil {
 		return LogQuery{}, err
+	}
+	// In Render's sentences: the REST gate refuses every limit out of range
+	// but zero, which /logs and /logs/values refuse once the scope holds
+	// (read live 2026-12-24, w6/369).
+	if v.Get("limit") != "" {
+		if sentence := core.LimitRangeSentence(q.Limit, maxRESTLogLimit, core.ZeroLimitSentence); sentence != "" {
+			return LogQuery{}, core.BadRequestSentence(sentence)
+		}
 	}
 	return q, nil
 }
