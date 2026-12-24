@@ -209,6 +209,43 @@ func TestCronJobUnavailableImageAndPullFailedRunRecordDistinctFacts(t *testing.T
 	}
 }
 
+// A fact message copied from a condition message (or a cron run's failure
+// message built from a kubelet Waiting message) is written to the
+// service_event_facts.message text column, which Postgres refuses to hold
+// NUL or invalid UTF-8 (SQLSTATE 22021) — failing the whole fact batch every
+// pass, as an unstorable deploy failure_reason kept its row open. The
+// helpers bound the copy the way deployCloseFailureReason does.
+func TestImagePullFactMessagesAreStorable(t *testing.T) {
+	msg := "image pull is failing: registry said \x00\xffnot found"
+	want := "image pull failed: registry said not found"
+	if got := imagePullFailedCause(msg); got != want {
+		t.Fatalf("imagePullFailedCause = %q, want %q", got, want)
+	}
+	if got := artifactFetchFailedMessage(msg); got != "image pull is failing: registry said not found" {
+		t.Fatalf("artifactFetchFailedMessage = %q, want the message without the unstorable bytes", got)
+	}
+
+	at := metav1.NewTime(time.Date(2026, 11, 26, 14, 15, 0, 0, time.UTC))
+	app := &appv1alpha1.App{Status: appv1alpha1.AppStatus{
+		Image:      "nginx:1",
+		ImageCheck: &appv1alpha1.ImageCheckStatus{Image: "nginx:1", Refusals: 2},
+		Conditions: []metav1.Condition{{
+			Type: appv1alpha1.ConditionImageAvailable, Status: metav1.ConditionFalse,
+			Message: "gone \x00\xffnow", LastTransitionTime: at,
+		}},
+	}}
+	fact, ok := imageUnavailableFact("srv-1", app)
+	if !ok {
+		t.Fatal("no availability fact recorded")
+	}
+	if strings.ContainsRune(fact.Message, 0) || fact.Message != strings.ToValidUTF8(fact.Message, "") {
+		t.Fatalf("availability fact message = %q, want NUL and invalid bytes dropped", fact.Message)
+	}
+	if !strings.HasPrefix(fact.Message, "gone now. ") {
+		t.Fatalf("availability fact message = %q, want the cause without the unstorable bytes", fact.Message)
+	}
+}
+
 // The image check's True is written on every newly served image and records
 // nothing, so it wakes no projector pass; its False does (w4/m671).
 func TestStatusFingerprintCountsAnUnavailableImageOnly(t *testing.T) {
