@@ -412,7 +412,7 @@ func (s *Service) applyStackBuildSource(ctx context.Context, b parsedBuildSource
 	// has them; an existing one links them before the update rebuilds it.
 	// Either holds the links to a group the sync moves until after the
 	// move, like a service's do.
-	req.initialEnvGroups = withoutMovingGroups(b.svc.groupLinks, moving)
+	req.fromGroups, req.initialEnvGroups = b.svc.groupLinks, withoutMovingGroups(b.svc.groupLinks, moving)
 	if current == nil {
 		id, created, err := s.createBuildSourceCarrier(ctx, req, b.name, projectID)
 		if err != nil {

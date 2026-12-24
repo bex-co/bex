@@ -103,6 +103,37 @@ func TestDropStagedGroupLinkForgetsOnlyThatGroup(t *testing.T) {
 	}
 }
 
+// A release whose writer links a group again right after it keeps that group:
+// its staged unlink waits for that link, and every other staged change ships.
+func TestAReleaseHoldsTheUnlinkOfAGroupLinkedAgainAfterIt(t *testing.T) {
+	const added = "evg-vvvvvvvvvvvvvvvvvvvv"
+	refs := func(suffix string, groups ...string) []string {
+		out := make([]string, len(groups))
+		for i, g := range groups {
+			out[i] = g + suffix
+		}
+		return out
+	}
+	a := &appv1alpha1.App{Spec: appv1alpha1.AppSpec{
+		EnvFromSecrets: refs("-env", olderGroup, newerGroup), FilesFromSecrets: refs("-files", olderGroup, newerGroup),
+	}}
+	StageGroupLink(a, olderGroup+"-env", olderGroup+"-files", false)
+	StageGroupLink(a, newerGroup+"-env", newerGroup+"-files", false)
+	StageGroupLink(a, added+"-env", added+"-files", true)
+
+	PrepareGroupRefsForRelease(a, olderGroup, added)
+	if !slices.Equal(a.Spec.EnvFromSecrets, refs("-env", olderGroup, added)) || !slices.Equal(a.Spec.FilesFromSecrets, refs("-files", olderGroup, added)) {
+		t.Fatalf("released refs = %v %v, want the group linked again and the new one", a.Spec.EnvFromSecrets, a.Spec.FilesFromSecrets)
+	}
+	if env, files := EffectiveGroupSecrets(a); !slices.Equal(env, refs("-env", added)) || !slices.Equal(files, refs("-files", added)) {
+		t.Fatalf("effective refs = %v %v, want the held unlink still staged", env, files)
+	}
+	StageGroupLink(a, olderGroup+"-env", olderGroup+"-files", true)
+	if raw, ok := a.Annotations[appv1alpha1.AnnotationPendingGroupLinks]; ok {
+		t.Fatalf("the link left %q staged, want the held unlink settled", raw)
+	}
+}
+
 // A staged link on an Auto-Deploy-off service folds into creation order at the
 // next release, and the effective refs already report that order.
 func TestStagedLinkFoldsIntoCreationOrder(t *testing.T) {

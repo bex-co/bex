@@ -10,6 +10,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/rollout"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
@@ -166,6 +167,7 @@ func TestBlueprintReleaseIsNotHeldByAResyncThatCopiedItsRow(t *testing.T) {
 // service suspended meanwhile the change waits for the next deploy, as any
 // change to a suspended service does.
 func TestABlueprintSyncThatDeploysKeepsWhatLandsBesideIt(t *testing.T) {
+	const groupUnlinked, groupLinked = "evg-dbr60a95t55c738j9nmg", "evg-dbr61inoj40s73fktaig"
 	dropEnv := func(spec *appv1alpha1.AppSpec, name string) {
 		spec.Env = slices.DeleteFunc(spec.Env, func(v appv1alpha1.EnvVar) bool { return v.Name == name })
 	}
@@ -193,6 +195,8 @@ func TestABlueprintSyncThatDeploysKeepsWhatLandsBesideIt(t *testing.T) {
 		// deploys, and recorded the release a record is then kept for.
 		held     string
 		recorded int64
+		// ships is what the race left for the sync's release to put in the spec.
+		ships func(spec *appv1alpha1.AppSpec)
 	}{
 		"nothing": {race: func(*appv1alpha1.App, map[string]string) {}},
 		"settings saved": {race: func(a *appv1alpha1.App, _ map[string]string) {
@@ -215,6 +219,13 @@ func TestABlueprintSyncThatDeploysKeepsWhatLandsBesideIt(t *testing.T) {
 				spec.EnvFromSecret = "own-source-env"
 				dropEnv(spec, "SAVED")
 			})
+		}},
+		// A group link or unlink that waits for a deploy waits for this one.
+		"group links staged": {race: func(a *appv1alpha1.App, _ map[string]string) {
+			rollout.StageGroupLink(a, groupUnlinked+"-env", groupUnlinked+"-files", false)
+			rollout.StageGroupLink(a, groupLinked+"-env", groupLinked+"-files", true)
+		}, ships: func(spec *appv1alpha1.AppSpec) {
+			spec.EnvFromSecrets, spec.FilesFromSecrets = []string{groupLinked + "-env"}, []string{groupLinked + "-files"}
 		}},
 		"suspended": {race: func(a *appv1alpha1.App, _ map[string]string) { suspend(a) }, held: "9"},
 		"suspended, and a Resume's deploy requested": {race: func(a *appv1alpha1.App, _ map[string]string) {
@@ -254,6 +265,7 @@ func TestABlueprintSyncThatDeploysKeepsWhatLandsBesideIt(t *testing.T) {
 					app := blueprintIntentApp(true)
 					app.Spec.BuildCommit, app.Spec.CloneSecret = "main-old", "own-source-clone"
 					app.Spec.Env = []appv1alpha1.EnvVar{{Name: "SAVED", Value: "old"}, {Name: "DROPPED", Value: "old"}, {Name: "DECLARED", Value: "old"}}
+					app.Spec.EnvFromSecrets, app.Spec.FilesFromSecrets = []string{groupUnlinked + "-env"}, []string{groupUnlinked + "-files"}
 					core.StampReleaseGeneration(app, 7)
 					app.Status.ReleaseGeneration = 7
 					st := &recordingStore{}
@@ -305,6 +317,12 @@ func TestABlueprintSyncThatDeploysKeepsWhatLandsBesideIt(t *testing.T) {
 							t.Errorf("restartedAt = %q, the one it found: the sync's release needs its own", stored.Spec.RestartedAt)
 						}
 						want.RestartedAt = stored.Spec.RestartedAt
+						if tc.ships != nil {
+							tc.ships(&want)
+						}
+						if left := stored.Annotations[appv1alpha1.AnnotationPendingGroupLinks]; left != "" {
+							t.Errorf("the release left group links staged: %s", left)
+						}
 						if clones.lastRepo != want.Repo {
 							t.Errorf("clone token minted for %q, want the repository the release builds, %q", clones.lastRepo, want.Repo)
 						}

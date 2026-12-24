@@ -2748,6 +2748,9 @@ type CreateRequest struct {
 	adminApp *postgresAdminAppLink
 	// Blueprint-only group names; never decoded from public create input.
 	initialEnvGroups []string
+	// fromGroups are the names of every group the Blueprint entry declares,
+	// those the sync moves included, which initialEnvGroups leaves out.
+	fromGroups []string
 	// initialSeedEnv is a new Blueprint service's env-store content, written
 	// with its first write (createdServicesSeedEnv).
 	initialSeedEnv map[string]string

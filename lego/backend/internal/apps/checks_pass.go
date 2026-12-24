@@ -431,6 +431,8 @@ func (s *Service) dispatchCheckedCommit(ctx context.Context, a *appv1alpha1.App,
 		// The first push to a repository that had no commits ends the wait
 		// (w4/m995).
 		delete(live.Annotations, appv1alpha1.AnnotationRepoEmpty)
+		// What waited for a deploy ships in this one, as in redeployFetched.
+		rollout.PrepareGroupRefsForRelease(live)
 		rollout.ActivatePendingProjectionReferences(live)
 		if cloneSecret != "" {
 			live.Spec.CloneSecret = cloneSecret

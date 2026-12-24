@@ -1635,7 +1635,7 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 		} else if svc.ungrouped {
 			svc.req.EnvironmentSpecified = true
 		}
-		svc.req.initialEnvGroups = withoutMovingGroups(svc.groupLinks, moving)
+		svc.req.fromGroups, svc.req.initialEnvGroups = svc.groupLinks, withoutMovingGroups(svc.groupLinks, moving)
 		created := appsByName[svc.req.Name] == nil
 		svc.req.initialSeedEnv = firstEnv[svc.req.Name]
 		svc.req.waitForServices = waitForServiceCRNames(acyclicDeps[svc.req.Name], lookupTarget)
@@ -5727,7 +5727,7 @@ func (s *Service) patchChangedStackService(ctx context.Context, req CreateReques
 	deployed := false
 	if deploySpecChanged {
 		var err error
-		if deployed, err = s.patchStackSpec(ctx, live, read, existing, hold, awaitAhead); err != nil {
+		if deployed, err = s.patchStackSpec(ctx, live, read, existing, req.fromGroups, hold, awaitAhead); err != nil {
 			return AppView{}, err
 		}
 		*existing = *live
@@ -5771,7 +5771,7 @@ func (s *Service) patchChangedStackService(ctx context.Context, req CreateReques
 // A change the caller holds waits for the next deploy, and so does one that
 // finds the service suspended since: a deploy that landed ahead of it, the
 // first push's or a Resume's, runs the spec it was requested with (w36/030).
-func (s *Service) patchStackSpec(ctx context.Context, live, read, changed *appv1alpha1.App, hold bool, awaitAhead func(*appv1alpha1.App) error) (bool, error) {
+func (s *Service) patchStackSpec(ctx context.Context, live, read, changed *appv1alpha1.App, fromGroups []string, hold bool, awaitAhead func(*appv1alpha1.App) error) (bool, error) {
 	var release int64
 	var inputs stackReleaseInputs
 	sourceChanged := blueprintSourceChangeOf(&read.Spec, &changed.Spec) != blueprintSourceKept
@@ -5795,6 +5795,9 @@ func (s *Service) patchStackSpec(ctx context.Context, live, read, changed *appv1
 			return err
 		}
 		if err := inputs.resolve(ctx, s, next); err != nil {
+			return err
+		}
+		if err := s.prepareStackGroupRefs(ctx, next, fromGroups); err != nil {
 			return err
 		}
 		release = next.Generation + 1
@@ -5826,6 +5829,27 @@ func (s *Service) patchStackSpec(ctx context.Context, live, read, changed *appv1
 	}
 	s.recordBlueprintRedeploy(ctx, live, release, inputs.commit)
 	return true, nil
+}
+
+// prepareStackGroupRefs gives the release a sync stamps on a the env-group
+// links and unlinks that waited for one (w36/034). The sync links each group
+// in fromGroups, the file's own, after this write, so the unlink of one does
+// not ship: the service would run without a group the file declares until its
+// next deploy.
+func (s *Service) prepareStackGroupRefs(ctx context.Context, a *appv1alpha1.App, fromGroups []string) error {
+	var relinked []string
+	if len(fromGroups) > 0 && a.Annotations[appv1alpha1.AnnotationPendingGroupLinks] != "" {
+		verbCtx, _ := stackServiceTarget(ctx, a)
+		ids, err := s.EnvGroups.GroupIDsByName(verbCtx)
+		if err != nil {
+			return err
+		}
+		for _, name := range fromGroups {
+			relinked = append(relinked, ids[name])
+		}
+	}
+	rollout.PrepareGroupRefsForRelease(a, relinked...)
+	return nil
 }
 
 // stackReleaseInputs is what a sync's release takes from outside its App: the

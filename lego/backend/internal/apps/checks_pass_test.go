@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -33,6 +34,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/github"
+	"github.com/bex-co/bex/lego/backend/internal/rollout"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -210,6 +212,29 @@ func TestAlreadyPassingCommitDeploysOnPushAndSuitesIgnoreTheirBranch(t *testing.
 	postPush(t, h2, "gh-key", "check_suite", checkSuiteBody(t, checksRepo, "feature/x", shaA, "completed"))
 	if getApp(t, cl2, "api").Spec.BuildCommit != shaA {
 		t.Error("a suite reporting the branch CI ran on must still deploy the awaited commit")
+	}
+}
+
+// A push deployed once its checks pass releases the env-group links and
+// unlinks that waited for a deploy, as a push that waits for no checks does
+// (w36/034).
+func TestCheckedDispatchShipsTheGroupLinksThatWaited(t *testing.T) {
+	const unlinked, linked = "evg-dbr60a95t55c738j9nmg", "evg-dbr61inoj40s73fktaig"
+	app := checksApp("api", checksRepo, shaA)
+	app.Spec.EnvFromSecrets, app.Spec.FilesFromSecrets = []string{unlinked + "-env"}, []string{unlinked + "-files"}
+	rollout.StageGroupLink(app, unlinked+"-env", unlinked+"-files", false)
+	rollout.StageGroupLink(app, linked+"-env", linked+"-files", true)
+	svc, cl := newService(nil, app)
+	svc.Checks = &fakeChecks{permitted: true, runs: []github.CheckRun{run("completed", "success")}}
+	if deployed := (&GitWebhook{Svc: svc}).deployIfChecksPass(context.Background(), getApp(t, cl, "api"), store.CommitInfo{Hash: shaA}); !deployed {
+		t.Fatal("the checked push did not deploy")
+	}
+	got := getApp(t, cl, "api")
+	if !slices.Equal(got.Spec.EnvFromSecrets, []string{linked + "-env"}) || !slices.Equal(got.Spec.FilesFromSecrets, []string{linked + "-files"}) {
+		t.Errorf("groups = %v %v, want only %s", got.Spec.EnvFromSecrets, got.Spec.FilesFromSecrets, linked)
+	}
+	if staged := got.Annotations[appv1alpha1.AnnotationPendingGroupLinks]; staged != "" {
+		t.Errorf("still staged: %s", staged)
 	}
 }
 

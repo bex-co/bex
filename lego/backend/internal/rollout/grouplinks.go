@@ -98,6 +98,20 @@ func (d refDelta) stage(name string, link bool) refDelta {
 	return d
 }
 
+// holdUnlinks splits d into the change a release ships and the unlinks of the
+// groups gids, which wait.
+func (d refDelta) holdUnlinks(gids []string) (ships, waits refDelta) {
+	ships.Add = d.Add
+	for _, ref := range d.Remove {
+		if gid, _ := GroupID(ref); slices.Contains(gids, gid) {
+			waits.Remove = append(waits.Remove, ref)
+		} else {
+			ships.Remove = append(ships.Remove, ref)
+		}
+	}
+	return ships, waits
+}
+
 func writeGroupLinks(a *appv1alpha1.App, g groupLinks) {
 	g.Env, g.Files = g.Env.settle(a.Spec.EnvFromSecrets), g.Files.settle(a.Spec.FilesFromSecrets)
 	if g.empty() {
@@ -151,14 +165,21 @@ func EffectiveGroupSecrets(a *appv1alpha1.App) (env, files []string) {
 // which restores the old release as it was. This is how a service linked
 // before w4/m355, in link order, adopts creation order: only at a release its
 // owner started, never by a reconcile or a write that ships nothing.
-func PrepareGroupRefsForRelease(a *appv1alpha1.App) {
+//
+// relinked are the ids of groups the writer links again after this release, as
+// a Blueprint sync does with each group its file declares. A staged unlink of
+// one stays staged, so the release keeps the group and that link settles it.
+func PrepareGroupRefsForRelease(a *appv1alpha1.App, relinked ...string) {
 	if a == nil {
 		return
 	}
 	g := readGroupLinks(a)
+	var waits groupLinks
+	g.Env, waits.Env = g.Env.holdUnlinks(relinked)
+	g.Files, waits.Files = g.Files.holdUnlinks(relinked)
 	a.Spec.EnvFromSecrets = SortGroupRefs(g.Env.apply(a.Spec.EnvFromSecrets))
 	a.Spec.FilesFromSecrets = SortGroupRefs(g.Files.apply(a.Spec.FilesFromSecrets))
-	delete(a.Annotations, appv1alpha1.AnnotationPendingGroupLinks)
+	writeGroupLinks(a, waits)
 }
 
 // Between two linked environment groups that define the same env var or secret
