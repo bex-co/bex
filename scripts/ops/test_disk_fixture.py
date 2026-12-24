@@ -937,7 +937,7 @@ class ObserverChannelTests(unittest.TestCase):
     def test_start_cancellation_before_popen_returns_stops_unassigned_owned_child(self):
         (self.directory / "session.json").unlink()
         self.directory.rmdir()
-        entered, blocked = threading.Event(), threading.Event()
+        entered = threading.Event()
         children = []
         program = "\n".join([
             "import json,pathlib,time,sys",
@@ -954,7 +954,11 @@ class ObserverChannelTests(unittest.TestCase):
             child = self.real_popen([sys.executable, "-c", program], **kwargs)
             children.append(child)
             entered.set()
-            blocked.wait(5)
+            # Short sleeps, not one long wait: SIGTERM may reach the thread that sent it, or
+            # this one just before it blocks, and only a return to Python then runs the handler.
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                time.sleep(0.01)
             raise AssertionError("the blocked Popen call should be cancelled before returning its handle")
         def cancel():
             if entered.wait(2):
@@ -972,7 +976,6 @@ class ObserverChannelTests(unittest.TestCase):
             self.assertFalse((self.directory / "ready.json").exists())
             self.assertEqual(fixture.channel_read(self.directory, "stop.json"), {"scope": fixture.observer_scope(self.target)})
         finally:
-            blocked.set()
             controller.join(timeout=3)
             signal.signal(signal.SIGTERM, previous)
             for child in children:
