@@ -356,6 +356,20 @@ func (x *redeliveryFixture) run() {
 	}
 }
 
+// later moves the clock on by d.
+func (x *redeliveryFixture) later(d time.Duration) {
+	x.gh.mu.Lock()
+	defer x.gh.mu.Unlock()
+	x.gh.clock = x.gh.clock.Add(d)
+}
+
+// runNext is the same replica's next pass, an interval on.
+func (x *redeliveryFixture) runNext() {
+	x.t.Helper()
+	x.later(redeliveryInterval)
+	x.run()
+}
+
 func (x *redeliveryFixture) drain() {
 	x.t.Helper()
 	if err := x.h.drainInbox(context.Background()); err != nil {
@@ -448,7 +462,7 @@ func TestRedeliveryGivesUpAfterThreeRedeliveries(t *testing.T) {
 	x.gh.deliver("g-1", "push", appPushBody(t, sha('b')))
 
 	for range 5 {
-		x.run()
+		x.runNext()
 	}
 	if got := x.gh.redeliveries(); len(got) != maxRedeliveryRequests {
 		t.Fatalf("redelivered %d times, want %d", len(got), maxRedeliveryRequests)
@@ -495,7 +509,7 @@ func TestRedeliveryWaitsForTheLastRequestsOutcome(t *testing.T) {
 		t.Fatalf("redelivered %v before the first redelivery was made, want g-1 once", got)
 	}
 	x.gh.flush() // GitHub makes it, and bex still refuses it
-	x.run()
+	x.runNext()
 	if got := x.gh.redeliveries(); len(got) != 2 {
 		t.Fatalf("redelivered %v once the first failed, want g-1 twice", got)
 	}
@@ -680,6 +694,54 @@ func TestRedeliveryTwoReplicasRequestOnce(t *testing.T) {
 	}
 	if got := x.gh.redeliveries(); len(got) != 1 {
 		t.Fatalf("redelivered %v, want g-1 once", got)
+	}
+}
+
+// The lock holds a pass, not a turn: each replica passes on its own tick, and
+// in production the second's comes 10 s after the first's (w37/m1141/t005).
+// A redelivery that failed again is asked for once an interval has passed, by
+// whichever replica passes then, not 10 s later by the other: a delivery's
+// three redeliveries span two intervals, not one.
+func TestRedeliveryAnotherReplicasPassSecondsLaterWaits(t *testing.T) {
+	x := newRedeliveryFixture(t)
+	x.inbox.enqueueErr = errors.New("connection refused") // the inbox stays down
+	x.gh.heads["acme/app@main"] = sha('b')
+	x.gh.deliver("g-1", "push", appPushBody(t, sha('b')))
+	replica2 := &Redeliverer{GitHub: x.gh, Store: x.st, Now: x.gh.now, wait: noWait}
+	pass2 := func() {
+		t.Helper()
+		x.later(10 * time.Second)
+		if err := replica2.exclusivePass(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	x.run()
+	if got := x.gh.redeliveries(); len(got) != 1 {
+		t.Fatalf("redelivered %v, want g-1 once", got)
+	}
+	pass2()
+	if got := x.gh.redeliveries(); len(got) != 1 {
+		t.Fatalf("the other replica's pass 10 s on redelivered %v, want g-1 still once", got)
+	}
+	x.later(redeliveryInterval - 10*time.Second)
+	x.run()
+	pass2()
+	if got := x.gh.redeliveries(); len(got) != 2 {
+		t.Fatalf("an interval on redelivered %v, want g-1 twice", got)
+	}
+	x.later(redeliveryInterval - 10*time.Second)
+	x.run()
+	pass2()
+	if got := x.gh.redeliveries(); len(got) != maxRedeliveryRequests {
+		t.Fatalf("two intervals on redelivered %v, want g-1 %d times", got, maxRedeliveryRequests)
+	}
+	if row := x.st.row("g-1"); row.State != store.GitWebhookRedeliveryFailed {
+		t.Fatalf("row = %+v, want still failed until a pass an interval after the third", row)
+	}
+	x.runNext()
+	if row := x.st.row("g-1"); row.State != store.GitWebhookRedeliveryExhausted {
+		t.Fatalf("row = %+v, want exhausted", row)
 	}
 }
 

@@ -40,9 +40,10 @@ import (
 // inbox (webhook_inbox.go) retries what bex stored; a delivery refused before
 // it was stored, by a bex-api that was down, not ready or could not write,
 // GitHub records as failed and never sends again by itself. Every five
-// minutes one replica reads the App's delivery list back to where the last
-// pass stopped, keeps the failed guids in git_webhook_redeliveries, and asks
-// GitHub to redeliver each until bex answers it, three times at most.
+// minutes each replica, one at a time under a lock, reads the App's delivery
+// list back to where the last pass stopped, keeps the failed guids in
+// git_webhook_redeliveries, and asks GitHub to redeliver each until bex
+// answers it, three times at most and an interval apart.
 
 const (
 	redeliveryInterval = 5 * time.Minute
@@ -63,6 +64,13 @@ const (
 	// redeliveryRequestGap spaces the redelivery requests: GitHub asks for a
 	// second between writes, or answers with a secondary rate limit.
 	redeliveryRequestGap = time.Second
+	// redeliveryRetryGap is how long after a redelivery failed the next one is
+	// asked for. The lock holds a pass, not a turn: each replica passes on its
+	// own tick, in production seconds after another, so without the gap a
+	// delivery's three redeliveries could all go within one interval. A minute
+	// short of the interval leaves room for a pass's 50 requests a second apart
+	// and GitHub's 10 s, so the same replica's next pass still finds it due.
+	redeliveryRetryGap = redeliveryInterval - time.Minute
 	// redeliveryRetention outlives GitHub's window, so an attempt re-read at
 	// its edge still finds its row.
 	redeliveryRetention = github.HookRedeliveryWindow + 24*time.Hour
@@ -158,7 +166,7 @@ func (r *Redeliverer) pass(ctx context.Context) error {
 	for _, a := range attempts {
 		listedTo = latest(listedTo, a.DeliveredAt)
 	}
-	reqErr := r.redeliverDue(ctx, tracked, changed)
+	reqErr := r.redeliverDue(ctx, tracked, changed, now)
 	// A pass cut off at its deadline still keeps the requests it made.
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
@@ -224,21 +232,26 @@ func rowsOf(tracked map[string]*store.GitWebhookRedelivery, guids map[string]boo
 	return out
 }
 
-// due reports whether a failed delivery waits for a redelivery: none was asked
-// for yet, or GitHub lists a failed attempt newer than the last one asked for,
-// which is that request's outcome.
-func due(row *store.GitWebhookRedelivery) bool {
-	return row.State == store.GitWebhookRedeliveryFailed &&
-		(row.RequestedAttemptAt.IsZero() || row.AttemptAt.After(row.RequestedAttemptAt))
+// due reports whether a failed delivery waits for a redelivery at now: none was
+// asked for yet, or GitHub lists a failed attempt newer than the last one asked
+// for, which is that request's outcome, made redeliveryRetryGap or more ago.
+func due(row *store.GitWebhookRedelivery, now time.Time) bool {
+	if row.State != store.GitWebhookRedeliveryFailed {
+		return false
+	}
+	if row.RequestedAttemptAt.IsZero() {
+		return true
+	}
+	return row.AttemptAt.After(row.RequestedAttemptAt) && !now.Before(row.AttemptAt.Add(redeliveryRetryGap))
 }
 
-// redeliverDue asks GitHub to redeliver the due deliveries, newest first, at
-// most maxRedeliveriesPerPass, marking the rows it changes. A refusal of the
-// App itself, a rate limit or an outage ends the requests for this pass.
-func (r *Redeliverer) redeliverDue(ctx context.Context, tracked map[string]*store.GitWebhookRedelivery, changed map[string]bool) error {
+// redeliverDue asks GitHub to redeliver the deliveries due at now, newest
+// first, at most maxRedeliveriesPerPass, marking the rows it changes. A refusal
+// of the App itself, a rate limit or an outage ends the requests for this pass.
+func (r *Redeliverer) redeliverDue(ctx context.Context, tracked map[string]*store.GitWebhookRedelivery, changed map[string]bool, now time.Time) error {
 	var queue []*store.GitWebhookRedelivery
 	for _, row := range tracked {
-		if due(row) {
+		if due(row, now) {
 			queue = append(queue, row)
 		}
 	}
