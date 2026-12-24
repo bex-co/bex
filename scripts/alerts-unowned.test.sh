@@ -120,12 +120,15 @@ fail() {
   printf 'FAIL: %s\n  exit %s\n  stdout:\n%s\n  stderr:\n%s\n' "$1" "$rc" "$out" "$err" >&2
   fails=$((fails + 1))
 }
-has_line() { printf '%s\n' "$out" | grep -qxF -- "$1"; }
+# Here-strings, not pipes: grep -q exits at its first match, and under pipefail
+# the printf it leaves behind can die of SIGPIPE, so a match read as a miss
+# (scripts (test) on 243b61c901).
+has_line() { grep -qxF -- "$1" <<<"$out"; }
 has_name() { printf '%s\n' "$out" | awk -v n="$1" '$1 == n { f = 1 } END { exit !f }'; }
 check() { if "${@:2}"; then ok "$1"; else fail "$1"; fi; }
 printed() { [ "$rc" -eq 0 ] && has_name "$1"; }
 not_printed() { [ "$rc" -eq 0 ] && ! has_name "$1"; }
-unreadable() { [ "$rc" -eq 2 ] && [ -z "$out" ] && printf '%s' "$err" | grep -qF "UNREADABLE: $1"; }
+unreadable() { [ "$rc" -eq 2 ] && [ -z "$out" ] && grep -qF "UNREADABLE: $1" <<<"$err"; }
 
 run "$base"
 base_out="$out"
@@ -148,8 +151,8 @@ check "inhibited alert is left to the alert inhibiting it" not_printed FakeInhib
 check "two instances are one line with the earlier start (and its labels)" \
   has_line "FakeTwoInstances severity=warning instances=2 since=2026-12-11T06:30:00Z labels=namespace=ns-a runbook=-"
 tenant_ok() {
-  [ "$rc" -eq 0 ] && ! printf '%s' "$out" | grep -qF "0000000000000000fake" \
-    && printf '%s\n' "$out" | grep -q '^FakeTenantLabel severity=warning instances=1 since=2026-12-12T00:00:00Z labels=namespace=ws#[0-9a-f]\{6\},pod=ws#[0-9a-f]\{6\}~[0-9a-f]\{6\} runbook=-$'
+  [ "$rc" -eq 0 ] && ! grep -qF "0000000000000000fake" <<<"$out" \
+    && grep -q '^FakeTenantLabel severity=warning instances=1 since=2026-12-12T00:00:00Z labels=namespace=ws#[0-9a-f]\{6\},pod=ws#[0-9a-f]\{6\}~[0-9a-f]\{6\} runbook=-$' <<<"$out"
 }
 check "a tenant id in a label is hashed, never printed" tenant_ok
 names_exact() {
@@ -181,7 +184,7 @@ jq '[.[] | select(.labels.alertname | IN("Watchdog", "FakeSilencedWithItem", "Fa
   "$base/alerts.json" >"$owned/alerts.json"
 cp "$base/silences.json" "$owned/silences.json"
 run "$owned"
-nothing_unowned() { [ "$rc" -eq 0 ] && [ -z "$out" ] && printf '%s' "$err" | grep -qF ", 0 unowned (0 line(s))"; }
+nothing_unowned() { [ "$rc" -eq 0 ] && [ -z "$out" ] && grep -qF ", 0 unowned (0 line(s))" <<<"$err"; }
 check "nothing unowned: exit 0 and empty stdout" nothing_unowned
 
 # Live path (no fixture dir): the reads go through port-forward, never the

@@ -67,7 +67,10 @@ assert_stdout() {
   shift 2
   local out
   out="$("$@")"
-  if ! printf '%s' "$out" | grep -qF "$needle"; then
+  # A here-string, not a pipe: grep -q exits at its first match, and under
+  # pipefail the printf it leaves behind can die of SIGPIPE, so a match read
+  # as a miss (scripts (test) on 243b61c901).
+  if ! grep -qF -- "$needle" <<<"$out"; then
     echo "FAIL: $label — stdout did not contain '$needle'" >&2
     echo "$out" >&2
     fails=$((fails + 1))
@@ -274,13 +277,13 @@ else
 fi
 
 body="$(env "$SCRIPT" issue-body "$tmp/drift.json")"
-if ! printf '%s' "$body" | grep -qF "$DIGEST_A" || ! printf '%s' "$body" | grep -qF "$DIGEST_B"; then
+if ! grep -qF "$DIGEST_A" <<<"$body" || ! grep -qF "$DIGEST_B" <<<"$body"; then
   echo "FAIL: issue body omitted exact digests" >&2
   fails=$((fails + 1))
 else
   echo "ok: issue body carries exact replacements"
 fi
-if ! printf '%s' "$body" | grep -qF 'never edits, commits, or merges'; then
+if ! grep -qF 'never edits, commits, or merges' <<<"$body"; then
   echo "FAIL: issue body must say the workflow never applies a pin" >&2
   fails=$((fails + 1))
 else
