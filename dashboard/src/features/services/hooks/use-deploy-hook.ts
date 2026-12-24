@@ -29,26 +29,18 @@ interface KeptURL {
  * Reads and rotates a service's deploy-hook credential through bex-api's one
  * GraphQL service layer. The mutation result replaces local state immediately,
  * so the masked field and copy button can never keep the invalidated old URL.
+ * Both use `no-cache`: the URL is a credential, so it stays out of Apollo's
+ * cache and every visit reads the current one.
  */
 export function useDeployHook(serviceId: string): UseDeployHookResult {
   const { t } = useTranslations();
   const { data, loading, error } = useQuery(DeployHookDocument, {
     variables: { serviceId },
-    fetchPolicy: "cache-and-network",
+    fetchPolicy: "no-cache",
     errorPolicy: "all",
   });
   const [mutate] = useMutation(RegenerateDeployHookDocument, {
-    // Write the rotated URL through to the cached DeployHook query — without
-    // this a remount's cache-and-network read briefly serves the revoked URL.
-    update(cache, result) {
-      const next = result.data?.regenerateDeployHook;
-      if (!next?.url) return;
-      cache.writeQuery({
-        query: DeployHookDocument,
-        variables: { serviceId },
-        data: { deployHook: next },
-      });
-    },
+    fetchPolicy: "no-cache",
   });
   const [kept, setKept] = useState<KeptURL>({
     serviceId,

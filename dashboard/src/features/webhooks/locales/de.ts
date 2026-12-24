@@ -1048,6 +1048,10 @@ const deWebhooks: Record<string, TranslationEntry> = {
     message: "Secret ausblenden",
     description: "Settings button that masks the revealed signing secret",
   },
+  "webhooks.secretLoadError": {
+    message: "Das Signing Secret konnte nicht geladen werden.",
+    description: "Settings signing-secret row read error",
+  },
   "webhooks.deleteSection": {
     message: "Webhook löschen",
     description: "Settings danger-zone heading",

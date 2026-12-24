@@ -486,6 +486,7 @@ export { WebhookDeliveryFieldsFragmentDoc, type WebhookDeliveryFieldsFragment } 
 export { WebhookEndpointDocument, type WebhookEndpointQueryVariables, type WebhookEndpointQuery } from "./documents/WebhookEndpointDocument";
 export { WebhookEndpointsDocument, type WebhookEndpointsQueryVariables, type WebhookEndpointsQuery } from "./documents/WebhookEndpointsDocument";
 export { WebhookEventTypesDocument, type WebhookEventTypesQueryVariables, type WebhookEventTypesQuery } from "./documents/WebhookEventTypesDocument";
+export { WebhookSigningSecretDocument, type WebhookSigningSecretQueryVariables, type WebhookSigningSecretQuery } from "./documents/WebhookSigningSecretDocument";
 export { WorkspaceBillingEmailDocument, type WorkspaceBillingEmailQueryVariables, type WorkspaceBillingEmailQuery } from "./documents/WorkspaceBillingEmailDocument";
 export { WorkspaceBillingInfoDocument, type WorkspaceBillingInfoQueryVariables, type WorkspaceBillingInfoQuery } from "./documents/WorkspaceBillingInfoDocument";
 export { WorkspaceBillingInfoFieldsFragmentDoc, type WorkspaceBillingInfoFieldsFragment } from "./documents/WorkspaceBillingInfoFieldsFragmentDoc";

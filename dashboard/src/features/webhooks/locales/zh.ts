@@ -1029,6 +1029,10 @@ const zhWebhooks: Record<string, TranslationEntry> = {
     message: "隐藏密钥",
     description: "Settings button that masks the revealed signing secret",
   },
+  "webhooks.secretLoadError": {
+    message: "无法加载签名密钥。",
+    description: "Settings signing-secret row read error",
+  },
   "webhooks.deleteSection": {
     message: "删除 Webhook",
     description: "Settings danger-zone heading",

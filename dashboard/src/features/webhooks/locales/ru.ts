@@ -1050,6 +1050,10 @@ const ruWebhooks: Record<string, TranslationEntry> = {
     message: "Скрыть секрет",
     description: "Settings button that masks the revealed signing secret",
   },
+  "webhooks.secretLoadError": {
+    message: "Не удалось загрузить секрет подписи.",
+    description: "Settings signing-secret row read error",
+  },
   "webhooks.deleteSection": {
     message: "Удалить вебхук",
     description: "Settings danger-zone heading",

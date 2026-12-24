@@ -1052,6 +1052,10 @@ const esWebhooks: Record<string, TranslationEntry> = {
     message: "Ocultar secreto",
     description: "Settings button that masks the revealed signing secret",
   },
+  "webhooks.secretLoadError": {
+    message: "No se pudo cargar el secreto de firma.",
+    description: "Settings signing-secret row read error",
+  },
   "webhooks.deleteSection": {
     message: "Eliminar webhook",
     description: "Settings danger-zone heading",

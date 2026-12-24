@@ -1040,6 +1040,10 @@ const jaWebhooks: Record<string, TranslationEntry> = {
     message: "シークレットを非表示",
     description: "Settings button that masks the revealed signing secret",
   },
+  "webhooks.secretLoadError": {
+    message: "署名シークレットを読み込めませんでした。",
+    description: "Settings signing-secret row read error",
+  },
   "webhooks.deleteSection": {
     message: "Webhook を削除",
     description: "Settings danger-zone heading",

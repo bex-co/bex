@@ -48,7 +48,7 @@ describe("useConnectionInfo", () => {
     expect(mockQuery).not.toHaveBeenCalled();
   });
 
-  it("fetches network-only on reveal and maps the connection info", async () => {
+  it("fetches no-cache on reveal and maps the connection info", async () => {
     mockQuery.mockResolvedValue({
       data: {
         databaseConnectionInfo: {
@@ -69,7 +69,7 @@ describe("useConnectionInfo", () => {
 
     expect(mockQuery).toHaveBeenCalledTimes(1);
     const arg = mockQuery.mock.calls[0][0];
-    expect(arg.fetchPolicy).toBe("network-only");
+    expect(arg.fetchPolicy).toBe("no-cache");
     expect(arg.variables).toEqual({ id: "db" });
     expect(result.current.info?.password).toBe("s3cret");
     expect(result.current.info?.readReplicaConnectionStrings).toEqual([]);

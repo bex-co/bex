@@ -28,8 +28,8 @@ export interface UseCreateWebhookResult {
  * Wires the create dialog to bex-api's `createWebhookEndpoint`.
  * `fetchPolicy: "no-cache"` keeps the create response's signing secret out of
  * Apollo's normalized cache: it lives only in this hook's return value and the
- * page's own state, cleared on dismiss. The detail query fetches it again for
- * admins when Settings shows it (w3/m282).
+ * page's own state, cleared on dismiss. useWebhookSigningSecret fetches it again
+ * for admins when Settings shows it (w3/m282).
  */
 export function useCreateWebhook(): UseCreateWebhookResult {
   const { t } = useTranslations();

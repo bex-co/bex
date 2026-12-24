@@ -56,7 +56,6 @@ function endpoint(
     ],
     enabled: true,
     disabledReason: "",
-    secret: "",
     createdAt: "2026-08-17T00:00:00Z",
     createdBy: "",
     latestStatus: "",

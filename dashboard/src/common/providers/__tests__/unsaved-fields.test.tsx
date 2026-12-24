@@ -64,6 +64,13 @@ vi.mock("@/features/webhooks/hooks/use-webhook-event-types", () => ({
     retry: vi.fn(),
   }),
 }));
+vi.mock("@/features/webhooks/hooks/use-webhook-signing-secret", () => ({
+  useWebhookSigningSecret: () => ({
+    secret: "",
+    error: undefined,
+    retry: vi.fn(),
+  }),
+}));
 vi.mock("@/features/webhooks/hooks/use-webhooks", () => ({
   useWebhooks: () => ({ endpoints: [], loading: false }),
 }));
@@ -255,7 +262,6 @@ const WEBHOOK: WebhookEndpointView = {
   eventTypes: ["deploy_started"],
   enabled: true,
   disabledReason: "",
-  secret: "whsec_test",
   createdAt: "2026-07-17T00:00:00Z",
   createdBy: "user@example.com",
 };

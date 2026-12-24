@@ -8,10 +8,10 @@ import {
 
 export type UseConnectionInfoResult = ConnectionReveal<ConnectionInfoView>;
 
-// `network-only` so a reveal is always fresh; `errorPolicy: none` so an
-// authz/not-provisioned error surfaces to the panel (docs/ADR006-bex-api.md:
-// connection-info requires the sensitive-read scope and 404s until CNPG has
-// generated the Secret).
+// `no-cache` so a reveal is always fresh and its password never enters Apollo's
+// cache; `errorPolicy: none` so an authz/not-provisioned error surfaces to the
+// panel (docs/ADR006-bex-api.md: connection-info requires the sensitive-read
+// scope and 404s until CNPG has generated the Secret).
 export async function fetchConnectionInfo(
   client: ApolloClient,
   id: string,
@@ -19,7 +19,7 @@ export async function fetchConnectionInfo(
   const res = await client.query({
     query: DatabaseConnectionInfoDocument,
     variables: { id },
-    fetchPolicy: "network-only",
+    fetchPolicy: "no-cache",
     errorPolicy: "none",
   });
   const ci = res.data?.databaseConnectionInfo;

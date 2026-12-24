@@ -1,6 +1,9 @@
 import { useState } from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { ApolloLink } from "@apollo/client";
+import { ApolloProvider } from "@apollo/client/react";
+import { NEVER } from "rxjs";
 import userEvent from "@testing-library/user-event";
 import {
   RouterProvider,
@@ -12,6 +15,7 @@ import {
 import { WebhookSettingsCard } from "@/features/webhooks/components/webhook-settings-card";
 import { WebhookSettingsSkeleton } from "@/common/components/route-skeletons";
 import i18n from "@/i18n/init";
+import { fakeBexApi, settle, type Answers } from "@/test/fake-bex-api";
 import type { WebhookEndpointView } from "@/features/webhooks/types";
 import type {
   AcceptedWebhookFields,
@@ -63,10 +67,15 @@ const ENDPOINT: WebhookEndpointView = {
   eventTypes: ["deploy_started"],
   enabled: true,
   disabledReason: "",
-  secret: "whsec_test-signing-secret",
   createdAt: "2026-07-17T00:00:00Z",
   createdBy: "user@example.com",
 };
+
+const SECRET = "whsec_test-signing-secret";
+const MASK = "••••••••••••••••••••••••••••••••";
+const secretAnswer = (secret: string | null): Answers => ({
+  webhookEndpoint: { __typename: "WebhookEndpoint", id: "whk-1", secret },
+});
 
 // Stands in for the Apollo cache: an accepted update re-renders the card with
 // the stored row, as the mutation's selection set does in the app.
@@ -91,8 +100,15 @@ function storeAccepted(patch: WebhookUpdate) {
   return { name: server.name, url: server.url };
 }
 
-function renderCard(endpoint: WebhookEndpointView = ENDPOINT) {
+function renderCard(
+  endpoint: WebhookEndpointView = ENDPOINT,
+  answers: Parameters<typeof fakeBexApi>[0] | "pending" = {
+    WebhookSigningSecret: secretAnswer(SECRET),
+  },
+) {
   server = endpoint;
+  const api = fakeBexApi(answers === "pending" ? {} : answers);
+  if (answers === "pending") api.client.setLink(new ApolloLink(() => NEVER));
   const rootRoute = createRootRoute();
   const route = createRoute({
     getParentRoute: () => rootRoute,
@@ -109,7 +125,12 @@ function renderCard(endpoint: WebhookEndpointView = ENDPOINT) {
     history: createMemoryHistory({ initialEntries: ["/"] }),
     context: { client: {} as never, session: null },
   });
-  return render(<RouterProvider router={router} />);
+  const view = render(
+    <ApolloProvider client={api.client}>
+      <RouterProvider router={router} />
+    </ApolloProvider>,
+  );
+  return { ...view, api };
 }
 
 beforeEach(() => {
@@ -256,33 +277,77 @@ describe("WebhookSettingsCard (w1/m49/t005)", () => {
   });
 
   // w3/m282: as on Render, an admin reveals and copies the signing secret.
-  it("masks the signing secret until an admin reveals it", async () => {
+  it("masks the signing secret until an admin reveals it, and never caches it", async () => {
     const user = userEvent.setup();
-    renderCard();
+    const { api } = renderCard();
     const field = await screen.findByLabelText("Signing secret");
-    expect(field).not.toHaveValue(ENDPOINT.secret);
-    await user.click(screen.getByRole("button", { name: "Show secret" }));
-    expect(field).toHaveValue(ENDPOINT.secret);
-    expect(
-      screen.getByRole("button", { name: "Copy signing secret" }),
-    ).toBeEnabled();
+    const show = screen.getByRole("button", { name: "Show secret" });
+    await waitFor(() => expect(show).toBeEnabled());
+    expect(field).toHaveValue(MASK);
+    await user.click(show);
+    expect(field).toHaveValue(SECRET);
     await user.click(
       screen.getByRole("button", { name: "Copy signing secret" }),
     );
-    expect(await navigator.clipboard.readText()).toBe(ENDPOINT.secret);
+    expect(await navigator.clipboard.readText()).toBe(SECRET);
     expect(await screen.findByRole("tooltip")).toHaveTextContent("Copied!");
     await user.click(screen.getByRole("button", { name: "Hide secret" }));
-    expect(field).not.toHaveValue(ENDPOINT.secret);
+    expect(field).toHaveValue(MASK);
+
+    expect(api.names()).toEqual(["WebhookSigningSecret"]);
+    expect(JSON.stringify(api.client.cache.extract())).not.toContain(SECRET);
   });
 
   it("keeps the secret row's shape but no controls when the API withholds it", async () => {
-    renderCard({ ...ENDPOINT, secret: "" });
+    renderCard(ENDPOINT, { WebhookSigningSecret: secretAnswer(null) });
     const field = await screen.findByLabelText("Signing secret");
-    expect(field).toHaveValue("••••••••••••••••••••••••••••••••");
+    await settle();
+    expect(field).toHaveValue(MASK);
     expect(screen.getByRole("button", { name: "Show secret" })).toBeDisabled();
     expect(
       screen.getByRole("button", { name: "Copy signing secret" }),
     ).toBeDisabled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("keeps the secret row's shape while the secret loads", async () => {
+    renderCard(ENDPOINT, "pending");
+    expect(await screen.findByLabelText("Signing secret")).toHaveValue(MASK);
+    expect(screen.getByRole("button", { name: "Show secret" })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Copy signing secret" }),
+    ).toBeDisabled();
+  });
+
+  it("does not ask for the secret for a caller who cannot manage webhooks", async () => {
+    canManage = false;
+    const { api } = renderCard();
+    expect(await screen.findByLabelText("Signing secret")).toHaveValue(MASK);
+    await settle();
+    expect(screen.getByRole("button", { name: "Show secret" })).toBeDisabled();
+    expect(api.names()).toEqual([]);
+  });
+
+  it("says when the secret could not be read, and Try again reads it", async () => {
+    const user = userEvent.setup();
+    const answers: Parameters<typeof fakeBexApi>[0] = {
+      WebhookSigningSecret: "fail",
+    };
+    renderCard(ENDPOINT, answers);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Couldn't load the signing secret.");
+    const retry = within(alert).getByRole("button", { name: "Try again" });
+
+    await user.click(retry);
+    await settle();
+    expect(alert).toBeInTheDocument();
+
+    answers.WebhookSigningSecret = secretAnswer(SECRET);
+    await user.click(retry);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Show secret" })).toBeEnabled(),
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("renders a read-only inspection surface without mutation controls", async () => {

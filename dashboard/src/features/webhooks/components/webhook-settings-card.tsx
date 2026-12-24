@@ -13,6 +13,7 @@ import { Input } from "@/common/components/ui/input";
 import { Label } from "@/common/components/ui/label";
 import { Switch } from "@/common/components/ui/switch";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
+import { RefreshErrorNotice } from "@/common/components/refresh-error-notice";
 import { CopyTooltipButton } from "@/common/components/copy-tooltip-button";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useUnsavedFieldWarning } from "@/common/providers/unsaved-changes-context";
@@ -23,6 +24,7 @@ import { useDeleteWebhook } from "@/features/webhooks/hooks/use-delete-webhook";
 import { useSetWebhookEnabled } from "@/features/webhooks/hooks/use-set-webhook-enabled";
 import { useUpdateWebhook } from "@/features/webhooks/hooks/use-update-webhook";
 import { useWebhookEventTypes } from "@/features/webhooks/hooks/use-webhook-event-types";
+import { useWebhookSigningSecret } from "@/features/webhooks/hooks/use-webhook-signing-secret";
 import { useWebhookFormFeedback } from "@/features/webhooks/hooks/use-webhook-form-feedback";
 import { hasFieldErrors } from "@/features/webhooks/lib/validation";
 import { useWebhooks } from "@/features/webhooks/hooks/use-webhooks";
@@ -35,12 +37,13 @@ const MASKED_SECRET = "•••••••••••••••••••
 
 /**
  * The signing secret, masked with Show/Copy as on Render's webhook settings
- * (w3/m282). bex-api returns it only to workspace admins; anyone else sees the
- * mask with both controls disabled, so the row's geometry never depends on
- * the caller's role.
+ * (w3/m282). bex-api returns it only to workspace admins; anyone else, and an
+ * admin while it loads, sees the mask with both controls disabled, so the row's
+ * geometry depends on neither.
  */
-function WebhookSecretField({ secret }: { secret: string }) {
+function WebhookSecretField({ webhookId }: { webhookId: string }) {
   const { t } = useTranslations();
+  const { secret, error, retry } = useWebhookSigningSecret(webhookId);
   const [revealed, setRevealed] = useState(false);
   const shown = revealed && secret !== "";
   return (
@@ -87,6 +90,12 @@ function WebhookSecretField({ secret }: { secret: string }) {
           />
         )}
       </div>
+      {error ? (
+        <RefreshErrorNotice
+          message={t("webhooks.secretLoadError")}
+          onRetry={retry}
+        />
+      ) : null}
     </div>
   );
 }
@@ -317,7 +326,7 @@ export function WebhookSettingsCard({
               <WebhookUrlNotice id="webhook-settings-url-notice" />
             ) : null}
           </div>
-          <WebhookSecretField secret={endpoint.secret} />
+          <WebhookSecretField webhookId={endpoint.id} />
         </CardContent>
       </Card>
 

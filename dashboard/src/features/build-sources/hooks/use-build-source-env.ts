@@ -8,7 +8,7 @@ import { revealedValue } from "@/features/services/lib/secret-store";
 
 /**
  * Fetches a single build-time env var's value on demand ("Show secret") via
- * `buildSource(id) { envVar(key) { value } }`. Network-only so revealed values
+ * `buildSource(id) { envVar(key) { value } }`. `no-cache` so revealed values
  * are always fresh and never cached across views.
  */
 export function useRevealBuildSourceEnvVar(buildSourceId: string) {
@@ -18,7 +18,7 @@ export function useRevealBuildSourceEnvVar(buildSourceId: string) {
       const res = await client.query({
         query: BuildSourceEnvVarValueDocument,
         variables: { id: buildSourceId, key },
-        fetchPolicy: "network-only",
+        fetchPolicy: "no-cache",
         errorPolicy: "none",
       });
       return revealedValue(res.data?.buildSource?.envVar?.value);
@@ -38,7 +38,7 @@ export function useRevealBuildSourceSecretFile(buildSourceId: string) {
       const res = await client.query({
         query: BuildSourceSecretFileContentDocument,
         variables: { id: buildSourceId, name },
-        fetchPolicy: "network-only",
+        fetchPolicy: "no-cache",
         errorPolicy: "none",
       });
       return revealedValue(res.data?.buildSource?.secretFile?.content);

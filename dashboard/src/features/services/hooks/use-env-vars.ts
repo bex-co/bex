@@ -138,9 +138,9 @@ export function useEnvVarKeys(serviceId: string): UseEnvVarKeysResult {
 
 /**
  * Returns a function that fetches a single variable's value on demand (the
- * dashboard's "Show secret"): `service(id){ envVar(key){ value } }`. Network-only
- * so a revealed value is always fresh; throws on an authz/store error so the row
- * can surface it.
+ * dashboard's "Show secret"): `service(id){ envVar(key){ value } }`. `no-cache`
+ * so a revealed value is always fresh and never cached; throws on an
+ * authz/store error so the row can surface it.
  */
 export function useRevealEnvVar(serviceId: string) {
   const client = useApolloClient();
@@ -149,7 +149,7 @@ export function useRevealEnvVar(serviceId: string) {
       const res = await client.query({
         query: EnvVarValueDocument,
         variables: { id: serviceId, key },
-        fetchPolicy: "network-only",
+        fetchPolicy: "no-cache",
         errorPolicy: "none",
       });
       return revealedValue(res.data?.service?.envVar?.value);

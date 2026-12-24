@@ -16,7 +16,7 @@ export async function fetchConnectionInfo(
   const res = await client.query({
     query: KeyValueConnectionInfoDocument,
     variables: { id },
-    fetchPolicy: "network-only",
+    fetchPolicy: "no-cache",
     errorPolicy: "none",
   });
   const ci = res.data?.keyValueConnectionInfo;

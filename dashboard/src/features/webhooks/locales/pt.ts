@@ -1051,6 +1051,10 @@ const ptWebhooks: Record<string, TranslationEntry> = {
     message: "Ocultar segredo",
     description: "Settings button that masks the revealed signing secret",
   },
+  "webhooks.secretLoadError": {
+    message: "Não foi possível carregar o segredo de assinatura.",
+    description: "Settings signing-secret row read error",
+  },
   "webhooks.deleteSection": {
     message: "Excluir webhook",
     description: "Settings danger-zone heading",

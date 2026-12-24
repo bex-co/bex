@@ -1037,6 +1037,10 @@ const koWebhooks: Record<string, TranslationEntry> = {
     message: "시크릿 숨기기",
     description: "Settings button that masks the revealed signing secret",
   },
+  "webhooks.secretLoadError": {
+    message: "서명 시크릿을 불러오지 못했습니다.",
+    description: "Settings signing-secret row read error",
+  },
   "webhooks.deleteSection": {
     message: "웹훅 삭제",
     description: "Settings danger-zone heading",

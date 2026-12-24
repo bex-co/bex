@@ -23,7 +23,6 @@ function toView(
     eventTypes: (raw.eventTypes ?? []).filter((t): t is string => !!t),
     enabled: raw.enabled ?? false,
     disabledReason: raw.disabledReason ?? "",
-    secret: raw.secret ?? "",
     createdAt: raw.createdAt,
     createdBy: raw.createdBy ?? "",
     latestStatus: "",
@@ -52,10 +51,9 @@ export interface UseWebhookOptions {
 
 /**
  * One endpoint by id for the `/webhook/$webhookId` detail page (w1/m49).
- * Resolved by id in its own workspace, with the signing secret bex-api
- * returns to workspace admins (w3/m282). An unknown or foreign id settles
- * empty, and the page draws its state for the read (`resourceReadState`,
- * w3/m706) — never a crash.
+ * Resolved by id in its own workspace. An unknown or foreign id settles empty,
+ * and the page draws its state for the read (`resourceReadState`, w3/m706) —
+ * never a crash.
  */
 export function useWebhook(
   id: string,

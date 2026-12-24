@@ -1,7 +1,7 @@
 // bex-native projections of bex-api's outbound-webhook surface
-// (backend/internal/webhooks, w3/m11). The detail query requests an endpoint's
-// signing secret, which bex-api returns to workspace admins only, as Render
-// does on create, list, get and patch (w3/m282); the list query never asks.
+// (backend/internal/webhooks, w3/m11). An endpoint's signing secret, which
+// bex-api returns to workspace admins only (w3/m282), is not part of the view:
+// useWebhookSigningSecret reads it apart.
 
 export interface WebhookEndpointView {
   id: string;
@@ -14,9 +14,6 @@ export interface WebhookEndpointView {
   /** Why the endpoint is disabled — "" while enabled; the delivery worker's
    * auto-disable writes its own reason here. */
   disabledReason: string;
-  /** Signing secret — "" unless the caller is a workspace admin, and on list
-   * rows, which never request it. */
-  secret: string;
   createdAt: string | null;
   /** Stored creator subject — resolved through the workspace member API for
    * display; "" when none was recorded. List rows leave it empty. */

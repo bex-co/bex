@@ -141,9 +141,9 @@ export function useSecretFileNames(
 
 /**
  * Returns a function that fetches a single file's content on demand (the
- * dashboard's "Show"): `service(id){ secretFile(name){ content } }`. Network-only
- * so a revealed body is always fresh; throws on an authz/store error so the row
- * can surface it.
+ * dashboard's "Show"): `service(id){ secretFile(name){ content } }`. `no-cache`
+ * so a revealed body is always fresh and never cached; throws on an
+ * authz/store error so the row can surface it.
  */
 export function useRevealSecretFile(serviceId: string) {
   const client = useApolloClient();
@@ -152,7 +152,7 @@ export function useRevealSecretFile(serviceId: string) {
       const res = await client.query({
         query: SecretFileContentDocument,
         variables: { id: serviceId, name },
-        fetchPolicy: "network-only",
+        fetchPolicy: "no-cache",
         errorPolicy: "none",
       });
       return revealedValue(res.data?.service?.secretFile?.content);
