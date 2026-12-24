@@ -17,6 +17,7 @@ limitations under the License.
 package store
 
 import (
+	"strings"
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -95,6 +96,26 @@ func TestDeployCloseFailureReasonPrefersBuildCondition(t *testing.T) {
 		if got != msg || code != "" {
 			t.Errorf("matches=%v: reason = (%q, %q), want the Build condition's message", matches, got, code)
 		}
+	}
+}
+
+// The close reason is written to the deploy row's failure_reason text
+// column, which Postgres refuses to hold NUL or invalid UTF-8 (SQLSTATE
+// 22021): a Build condition quoting build output with either would fail the
+// transition every pass and the row would never close. Whatever its source
+// condition, the reason the close returns must be storable (core.BoundText).
+func TestDeployCloseFailureReasonIsStorable(t *testing.T) {
+	gen := int64(3)
+	msg := "COPY failed\x00: \xffnot found"
+	app := servingAppWithFailedBuild(gen, msg)
+	open := Deploy{Generation: gen, Status: DeployBuildInProgress}
+
+	got, _ := deployCloseFailureReason(app, open, DeployBuildFailed, true)
+	if strings.ContainsRune(got, 0) || got != strings.ToValidUTF8(got, "") {
+		t.Fatalf("reason = %q, want NUL and invalid bytes dropped", got)
+	}
+	if got != "COPY failed: not found" {
+		t.Fatalf("reason = %q, want the message without the unstorable bytes", got)
 	}
 }
 

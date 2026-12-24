@@ -1364,3 +1364,36 @@ func TestAStoredPublishReportsTheFilesItsUploadLeftOut(t *testing.T) {
 		}
 	})
 }
+
+// The detail lands in the deploys.failure_reason text column (via the App
+// status bex-api stamps): Postgres refuses NUL and invalid UTF-8 there, so
+// a publish step whose output carried either would never close its row. The
+// detail must drop them under the cap and over it alike, and the 512-byte
+// cut must not leave half a character (core.BoundText's rule in bex-api).
+func TestFailedContainerDetailIsStorable(t *testing.T) {
+	pod := func(message string, exit int32) []corev1.Pod {
+		return []corev1.Pod{{Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{
+			{Name: "extract", State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
+				ExitCode: exit, Message: message,
+			}}},
+		}}}}
+	}
+	for name, tc := range map[string]struct {
+		message string
+		exit    int32
+		want    string
+	}{
+		"under the cap": {message: "can't stat 'x\x00\xff': missing", exit: 1, want: "extract: can't stat 'x': missing (exit 1)"},
+		"user source":   {message: "nope\x00here", exit: userSourceExit, want: "nopehere"},
+		"over the cap": {message: strings.Repeat("x", maxFailureDetail+10) + "\x00tail", exit: userSourceExit,
+			want: strings.Repeat("x", maxFailureDetail) + "…"},
+	} {
+		got, _ := failedContainerDetail(pod(tc.message, tc.exit))
+		if got != tc.want {
+			t.Errorf("%s: detail = %q, want %q", name, got, tc.want)
+		}
+		if strings.ContainsRune(got, 0) || got != strings.ToValidUTF8(got, "") {
+			t.Errorf("%s: detail is not storable: %q", name, got)
+		}
+	}
+}

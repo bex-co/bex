@@ -4128,6 +4128,10 @@ func clampPageLimit(n int) int {
 // One clock reading stamps all three, so a scan that starts with a finding
 // finds it at its first line.
 func (s *PGStore) SetDeployStallReason(ctx context.Context, id, reason string) error {
+	// The diagnosis quotes the Ready condition's message; stall_reason is a
+	// text column Postgres refuses to hold NUL or invalid UTF-8 in, so the
+	// write makes it storable first (as deployCloseFailureReason does).
+	reason = core.BoundText(reason, len(reason))
 	scan, found := appv1alpha1.ReadPortScan(reason)
 	_, err := s.Pool.Exec(ctx,
 		`UPDATE deploys SET stall_reason = $2,
@@ -4359,6 +4363,10 @@ type DeployQueuedWait struct {
 // the deploy starts (w22/073). Like SetDeployRollout it leaves updated_at
 // alone.
 func (s *PGStore) AddDeployQueuedWait(ctx context.Context, id string, wait DeployQueuedWait) error {
+	// queued_waits is a jsonb column, which cannot store NUL or invalid
+	// UTF-8: the wait's message quotes a condition message, so make it
+	// storable before marshaling (as SetDeployStallReason does).
+	wait.Message = core.BoundText(wait.Message, len(wait.Message))
 	add, err := json.Marshal([]DeployQueuedWait{wait})
 	if err != nil {
 		return err

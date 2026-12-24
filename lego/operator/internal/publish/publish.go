@@ -36,6 +36,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -660,8 +661,17 @@ func failedContainerDetail(pods []corev1.Pod) (detail string, userErr bool) {
 			if said == "" {
 				said = stepFailureFallback(cs.Name)
 			}
+			// The detail is copied onto the deploy row's failure_reason
+			// text column, which Postgres refuses to hold NUL or invalid
+			// UTF-8: make it storable before the cut (core.BoundText's
+			// rule in bex-api), and cut on a rune boundary.
+			said = strings.ToValidUTF8(strings.ReplaceAll(said, "\x00", ""), "")
 			if len(said) > maxFailureDetail {
-				said = said[:maxFailureDetail] + "…"
+				cut := maxFailureDetail
+				for cut > 0 && !utf8.RuneStart(said[cut]) {
+					cut--
+				}
+				said = said[:cut] + "…"
 			}
 			switch term.ExitCode {
 			case missingDirectoryExit:

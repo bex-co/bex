@@ -1022,6 +1022,7 @@ func (m *memStore) DeployIDByGeneration(_ context.Context, appID string, generat
 // SetDeployStallReason mirrors PGStore: open rows only, updated_at untouched
 // (it is an observation about the row, not a transition of it — w4/m112).
 func (m *memStore) SetDeployStallReason(_ context.Context, id, reason string) error {
+	reason = core.BoundText(reason, len(reason))
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	d, ok := m.deploys[id]
@@ -1154,6 +1155,7 @@ func (m *memStore) SetDeployUnpublished(_ context.Context, id string, rec Deploy
 // AddDeployQueuedWait mirrors PGStore: a created or queued row only, each
 // wait once, in the order first seen.
 func (m *memStore) AddDeployQueuedWait(_ context.Context, id string, wait DeployQueuedWait) error {
+	wait.Message = core.BoundText(wait.Message, len(wait.Message))
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	d, ok := m.deploys[id]

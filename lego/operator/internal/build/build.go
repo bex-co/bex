@@ -1760,6 +1760,10 @@ func buildkitFailureSummary(msg string) string {
 const failureTailBytes = 800
 
 func failureTail(msg string) string {
+	// The tail is copied onto the deploy row's failure_reason text column,
+	// which Postgres refuses to hold NUL or invalid UTF-8: make it storable
+	// before any cut (core.BoundText's rule in bex-api), under the cap too.
+	msg = strings.ToValidUTF8(strings.ReplaceAll(msg, "\x00", ""), "")
 	msg = strings.TrimSpace(msg)
 	if len(msg) <= failureTailBytes {
 		return msg
