@@ -647,7 +647,7 @@ func desiredPodResources(pods []corev1.Pod) (podAttribution, error) {
 		if limit != 0 && len(pod.Status.PodIPs) > 0 {
 			capPods[limit]++
 		}
-		grouped := limit != 0 && inSandboxGroup(pod, appID)
+		grouped := limit != 0 && brokeredGroupSandbox(pod, appID)
 		var groupAddrs []netip.Addr
 		for _, podIP := range pod.Status.PodIPs {
 			ip, err := netip.ParseAddr(podIP.IP)
@@ -683,7 +683,7 @@ func desiredPodResources(pods []corev1.Pod) (podAttribution, error) {
 	return podAttribution{v4: v4, v6: v6, expected: expected, caps: caps, capPods: capPods, groups: groups}, nil
 }
 
-// inSandboxGroup reports whether a sandbox Pod is in a sandbox group and
+// brokeredGroupSandbox reports whether a sandbox Pod is in a sandbox group and
 // its 443 reaches the broker, the Pods sandbox-credential-broker-redirect and
 // a group allow-list policy send there: their brokered and tracked
 // connections share one budget. A Pod stamped direct (w8-routine/m989) is
@@ -691,7 +691,7 @@ func desiredPodResources(pods []corev1.Pod) (podAttribution, error) {
 // its own cap already counts them all. Outside a group, an allow-list
 // sandbox's HTTPS through Cilium's Envoy is already tracked from its own
 // address, so summing its Envoy sockets would count it twice.
-func inSandboxGroup(pod *corev1.Pod, appID string) bool {
+func brokeredGroupSandbox(pod *corev1.Pod, appID string) bool {
 	return appID == SandboxEgressAppID && pod.Labels[appv1alpha1.LabelSandboxGroup] != "" &&
 		pod.Labels[appv1alpha1.LabelSandboxHTTPS] != appv1alpha1.SandboxHTTPSDirect
 }
