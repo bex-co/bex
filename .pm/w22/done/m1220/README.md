@@ -1,6 +1,6 @@
 # w22 · m1220 — The backend refuses a new function above cyclomatic complexity 60
 
-**Worker:** worker22 **Goal:** `make lint` stops the backend's largest functions from growing, as it already does in the operator. **Status:** todo (t001–t007 done)
+**Worker:** worker22 **Goal:** `make lint` stops the backend's largest functions from growing, as it already does in the operator. **Status:** done (2026-12-23)
 
 ## Tasks (in order)
 
@@ -13,7 +13,7 @@
 | [t005](done/t005.md) | Turn on `gocyclo` at 60 — **DONE** | 20m | t001, t002, t003, t004 |
 | [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
 | [t007](done/t007.md) | Test coverage — **DONE** | 30m | t005 |
-| [t008](t008.md) | Closeout | 10m | t006, t007 |
+| [t008](done/t008.md) | Closeout — **DONE** | 10m | t006, t007 |
 
 Total: **8 tasks, ~5h45m**.
 
