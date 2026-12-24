@@ -4456,12 +4456,14 @@ func (s *Service) Delete(ctx context.Context, name string) error {
 	if s.Store != nil {
 		if id := managedAppID(a); id != "" {
 			s.recordEgressIdentity(ctx, a, id)
+			runs := s.cronRunsBeforeDelete(ctx, a)
 			// An already-gone row is the intended end state, not an error (a
 			// prior attempt may have completed the cleanup and row delete) —
 			// fall through to delete the orphaned CR.
 			if err := s.Store.DeleteApp(ctx, id); err != nil && !errors.Is(err, store.ErrNotFound) {
 				return fmt.Errorf("delete source of truth: %w", err)
 			}
+			s.recordRetiredCronRuns(ctx, id, runs)
 		}
 	}
 	// IgnoreNotFound: the CR may already be gone (a racing projector pass, or a
@@ -4540,6 +4542,42 @@ func (s *Service) recordEgressIdentity(ctx context.Context, a *appv1alpha1.App, 
 	identity := store.EgressIdentity{Routers: routers, Direct: a.Spec.Type != appv1alpha1.TypeStaticSite}
 	if err := recorder.RecordAppEgressIdentity(ctx, appID, identity); err != nil {
 		log.Printf("apps: %s: record egress identity: %v", appID, err)
+	}
+}
+
+// retiredCronRunRecorder is an optional IntentStore extension, implemented by
+// *store.PGStore: the runs a deleted cron job's last hours are billed from.
+type retiredCronRunRecorder interface {
+	RecordRetiredCronRuns(ctx context.Context, appID string, runs []appv1alpha1.CronRun) error
+}
+
+var _ retiredCronRunRecorder = (*store.PGStore)(nil)
+
+// cronRunsBeforeDelete reads the runs a cron job's status shows right before
+// its row goes (w4/870). It reads them again because the steps since a was read
+// take seconds, in which a run can end. Best-effort: without them the runs with
+// an ended fact are still billed.
+func (s *Service) cronRunsBeforeDelete(ctx context.Context, a *appv1alpha1.App) []appv1alpha1.CronRun {
+	if a.Spec.Type != appv1alpha1.TypeCronJob {
+		return nil
+	}
+	var fresh appv1alpha1.App
+	if err := s.Client.Get(ctx, client.ObjectKeyFromObject(a), &fresh); err != nil {
+		log.Printf("apps: %s: read cron runs before delete: %v", core.AppPublicID(a), err)
+		return nil
+	}
+	return fresh.Status.Runs
+}
+
+// recordRetiredCronRuns keeps runs for the usage meter once the cron job's row
+// is gone. Best-effort: a failure is logged and never fails the delete.
+func (s *Service) recordRetiredCronRuns(ctx context.Context, appID string, runs []appv1alpha1.CronRun) {
+	recorder, ok := s.Store.(retiredCronRunRecorder)
+	if !ok || len(runs) == 0 {
+		return
+	}
+	if err := recorder.RecordRetiredCronRuns(ctx, appID, runs); err != nil {
+		log.Printf("apps: %s: record cron runs at delete: %v", appID, err)
 	}
 }
 

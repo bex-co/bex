@@ -173,6 +173,47 @@ func (s *PGStore) AppRouterNamesSince(ctx context.Context, serviceID string, sin
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
+// RecordRetiredCronRuns keeps the runs a cron job's status showed when it was
+// deleted, for the hours its usage meter still owes (w4/870). The deletion
+// itself kept every run with an ended fact (migration 0450) and those stand;
+// this adds the ones without, a run in flight above all. Call it after the
+// App's row is deleted: a run ends no later than the recorded deletion, and an
+// App never retired keeps nothing, so a repeated delete changes nothing.
+func (s *PGStore) RecordRetiredCronRuns(ctx context.Context, appID string, runs []appv1alpha1.CronRun) error {
+	var keys []string
+	var started []time.Time
+	var finished []*time.Time
+	for _, run := range runs {
+		began, ok := parseObservedTime(run.EffectiveStartedAt())
+		if !ok || run.Name == "" {
+			continue // its container never started: it ran no time
+		}
+		var ended *time.Time
+		if run.FinishedAt != "" {
+			at, ok := parseObservedTime(run.FinishedAt)
+			if !ok {
+				continue
+			}
+			ended = &at
+		}
+		keys = append(keys, cronRunSourceKey(appID, run.Name, cronRunEnded))
+		started = append(started, began)
+		finished = append(finished, ended)
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	_, err := s.Pool.Exec(ctx,
+		`INSERT INTO usage_retired_cron_runs (app_id, source_key, started_at, finished_at)
+		 SELECT r.resource_id, run.source_key, run.started_at, LEAST(run.finished_at, r.retired_at)
+		 FROM usage_retired_resources AS r,
+		      unnest($2::text[], $3::timestamptz[], $4::timestamptz[]) AS run (source_key, started_at, finished_at)
+		 WHERE r.resource_kind = 'service' AND r.resource_id = $1
+		   AND run.started_at < LEAST(run.finished_at, r.retired_at)
+		 ON CONFLICT DO NOTHING`, appID, keys, started, finished)
+	return err
+}
+
 // UsageRetirementRecorder records a datastore's retirement before its CR is
 // deleted.
 type UsageRetirementRecorder interface {
@@ -248,7 +289,8 @@ func (s *PGStore) ListRetiredUsageResources(ctx context.Context, since time.Time
 // longer exists, which has no usage left to write.
 //
 // An egress identity goes with the last record that needs it: once its App is
-// neither live nor retired, nothing will meter it again.
+// neither live nor retired, nothing will meter it again. A cron job's kept runs
+// go with its record.
 func (s *PGStore) PruneRetiredUsageResources(ctx context.Context, before time.Time) (int64, error) {
 	tag, err := s.Pool.Exec(ctx,
 		`DELETE FROM usage_retired_resources AS r
@@ -261,6 +303,11 @@ func (s *PGStore) PruneRetiredUsageResources(ctx context.Context, before time.Ti
 		`DELETE FROM usage_egress_identities AS i
 		 WHERE NOT EXISTS (SELECT 1 FROM apps AS a WHERE a.id = i.service_id)
 		   AND NOT EXISTS (SELECT 1 FROM usage_retired_resources AS r WHERE r.resource_kind = 'service' AND r.resource_id = i.service_id)`); err != nil {
+		return 0, err
+	}
+	if _, err := s.Pool.Exec(ctx,
+		`DELETE FROM usage_retired_cron_runs AS c
+		 WHERE NOT EXISTS (SELECT 1 FROM usage_retired_resources AS r WHERE r.resource_kind = 'service' AND r.resource_id = c.app_id)`); err != nil {
 		return 0, err
 	}
 	return tag.RowsAffected(), nil

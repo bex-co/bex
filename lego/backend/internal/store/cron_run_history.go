@@ -93,10 +93,19 @@ LIMIT $5`
 // after the window opened and its container (or historical Job start) began
 // before it closed. A run whose container never started evaluates to NULL and
 // is excluded so it bills 0 (w35/m934).
+//
+// A deleted cron job has no facts, only the runs its deletion kept (w4/870).
+// One statement reads both, so a deletion landing beside the read hides none.
+// Only a restored App can have a run in both; its fact, which never ends
+// earlier, sorts last.
 const cronRunsOverlappingSQL = cronRunRecordSQL + `
   AND e.at > $2
   AND (` + cronRunEffectiveStartSQL + `) < $3
-ORDER BY e.at, e.source_key`
+UNION ALL
+SELECT '', r.source_key, r.started_at, r.finished_at, ''
+FROM usage_retired_cron_runs r
+WHERE r.app_id = $1 AND r.finished_at > $2 AND r.started_at < $3
+ORDER BY 4, 2`
 
 const cronRunRecordByIDSQL = cronRunRecordSQL + `
   AND e.run_id = $2
@@ -157,6 +166,8 @@ func (s *PGStore) ListCronRunRecords(ctx context.Context, appID, after string, e
 // CronRunsOverlapping returns appID's finished runs that started before to and
 // ended after from: the run facts the usage meter bills a cron job's run time
 // from (w4/691). A run canceled before it started ran no time, so it is absent.
+// A deleted cron job's runs carry only their Name and times, and none ends
+// after the deletion (w4/870).
 func (s *PGStore) CronRunsOverlapping(ctx context.Context, appID string, from, to time.Time) ([]CronRunRecord, error) {
 	rows, err := s.Pool.Query(ctx, cronRunsOverlappingSQL, appID, from, to)
 	if err != nil {

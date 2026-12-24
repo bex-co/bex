@@ -111,6 +111,9 @@ func (s *PGStore) RollbackAppCreation(ctx context.Context, appID string) error {
 		if _, err := tx.Exec(ctx, `DELETE FROM usage_retired_resources WHERE resource_kind='service' AND resource_id=$1`, appID); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(ctx, `DELETE FROM usage_retired_cron_runs WHERE app_id=$1`, appID); err != nil {
+			return err
+		}
 		_, err := tx.Exec(ctx, `DELETE FROM product_activity_events WHERE resource_id=$1 OR parent_id=$1`, appID)
 		if err != nil {
 			return err

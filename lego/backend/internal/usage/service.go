@@ -1268,7 +1268,7 @@ func (s *Service) meterRetiredThrough(ctx context.Context, live []store.App, las
 			takenOver = append(takenOver, ref)
 			continue
 		default:
-			app := store.App{ID: r.ResourceID, TenantID: r.WorkspaceID, Name: r.Name, Type: r.ServiceType, Tier: r.Tier, CreatedAt: r.CreatedAt, Egress: r.Egress}
+			app := store.App{ID: r.ResourceID, TenantID: r.WorkspaceID, Name: r.Name, Type: r.ServiceType, Tier: r.Tier, CreatedAt: r.CreatedAt, Egress: r.Egress, Retired: true}
 			for _, kind := range store.RetiredAppKinds(r) {
 				s.catchUpAppMeter(ctx, app, kind, floor, through)
 			}
@@ -1442,6 +1442,12 @@ func (s *Service) processAppMeterWindowResult(ctx context.Context, app store.App
 				if cutover := pricing.Default.CronBilledFrom(); expectedFrom.Before(cutover) {
 					expectedFrom = cutover
 				}
+			}
+			if app.Retired {
+				// Its CR can outlive its row and still show a run in flight,
+				// which would count to the hour's end, past the deletion. The
+				// runs its deletion kept end with it (w4/870).
+				cr = nil
 			}
 			quantity, ok = s.queryCronRunSeconds(ctx, app.ID, cr, window, end)
 			health = oneSourceHealth(store.UsageSourceInstance, ok, expectedFrom)
@@ -1848,7 +1854,8 @@ func isCronApp(app store.App, cr *appv1alpha1.App) bool {
 // which metered every ~50 s run about 95 s. The run facts are the durable record
 // (they outlive status.runs' ten entries); status.runs adds a run still in
 // flight, counted to the window's end, and a finish the facts have not
-// caught up with. These are the same times GET /v1/cron-jobs/{id}/runs shows.
+// caught up with. A deleted cron job (cr nil) has the runs its deletion kept
+// (w4/870). These are the same times GET /v1/cron-jobs/{id}/runs shows.
 func (s *Service) queryCronRunSeconds(ctx context.Context, appID string, cr *appv1alpha1.App, start, end time.Time) (int64, bool) {
 	recorded, err := s.Store.CronRunsOverlapping(ctx, appID, start, end)
 	if err != nil {

@@ -1703,6 +1703,66 @@ func TestDeleteRecordsTheEgressIdentityWhileItsIngressExists(t *testing.T) {
 	gone(t, cl, "web")
 }
 
+// cronRunRecordingStore is a recordingStore that also keeps a deleted cron
+// job's runs, as store.PGStore does.
+type cronRunRecordingStore struct {
+	recordingStore
+	recordErr error
+	runs      map[string][]appv1alpha1.CronRun
+}
+
+func (s *cronRunRecordingStore) RecordRetiredCronRuns(_ context.Context, appID string, runs []appv1alpha1.CronRun) error {
+	if len(s.deleteCalls) == 0 && !s.notFoundOnDelete {
+		return errors.New("recorded before the row was deleted")
+	}
+	if s.runs == nil {
+		s.runs = map[string][]appv1alpha1.CronRun{}
+	}
+	s.runs[appID] = runs
+	return s.recordErr
+}
+
+// w4/870: deleting a cron job hands its usage meter the runs its status shows
+// at that moment, not those it showed when the delete began. A retry that finds
+// the row gone hands them over too, and a failure never fails the delete.
+func TestDeleteRecordsACronJobsRuns(t *testing.T) {
+	for name, rec := range map[string]*cronRunRecordingStore{
+		"first delete":     {},
+		"row already gone": {recordingStore: recordingStore{notFoundOnDelete: true}},
+		"record fails":     {recordErr: errors.New("injected store failure")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			app := managedApp("nightly", "crn-1")
+			app.Spec.Type = appv1alpha1.TypeCronJob
+			app.Status.Runs = []appv1alpha1.CronRun{{Name: "nightly-1", StartedAt: "2026-12-24T04:33:00Z", Status: appv1alpha1.CronRunRunning}}
+			svc, cl := newService(rec, app)
+			svc.SecretsEraser = purgeFunc(func() {
+				ended := getApp(t, cl, "nightly")
+				ended.Status.Runs[0].FinishedAt = "2026-12-24T04:34:00Z"
+				if err := cl.Update(ctx, ended); err != nil {
+					t.Fatal(err)
+				}
+			})
+			if err := svc.Delete(ctx, "nightly"); err != nil {
+				t.Fatalf("Delete: %v", err)
+			}
+			if got := rec.runs["crn-1"]; len(got) != 1 || got[0].FinishedAt != "2026-12-24T04:34:00Z" {
+				t.Fatalf("recorded runs = %+v, want the one that ended during the delete", got)
+			}
+			gone(t, cl, "nightly")
+		})
+	}
+}
+
+// purgeFunc is a secrets eraser that runs a step of the test instead.
+type purgeFunc func()
+
+func (f purgeFunc) PurgeApp(context.Context, *appv1alpha1.App) error {
+	f()
+	return nil
+}
+
 type appDeletePurger struct {
 	err   error
 	calls int
