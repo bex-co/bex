@@ -21,19 +21,22 @@ export const SUSPENDED = "suspended";
 /**
  * A single service item as it comes off the `services` query (fields
  * nullable). The database admin apps' service read leaves out auto-deploy
- * settings, build source attribution, and the count of ready instances.
+ * settings, build source attribution, the last deploy time, and the count of
+ * ready instances.
  */
 type ServiceNode = Omit<
   NonNullable<NonNullable<ServicesQuery["services"]>[number]>,
   | "autoDeploy"
   | "buildSourceId"
   | "imagePath"
+  | "lastDeployedAt"
   | "runningInstances"
   | "runningPlan"
 > & {
   autoDeploy?: boolean | null;
   buildSourceId?: string | null;
   imagePath?: string | null;
+  lastDeployedAt?: string | null;
   runningInstances?: number | null;
   runningPlan?: string | null;
 };
@@ -209,6 +212,7 @@ export function toServiceView(s: ServiceNode | ServerNode): ServiceView {
     projectId: "projectId" in s ? (s.projectId ?? null) : undefined,
     createdAt: s.createdAt ?? null,
     updatedAt: "updatedAt" in s ? (s.updatedAt ?? null) : null,
+    lastDeployedAt: "lastDeployedAt" in s ? (s.lastDeployedAt ?? null) : null,
     region: "region" in s ? s.region || null : null,
     dataCenter: toDataCenterRef(s.dataCenter),
     sshAddress: "sshAddress" in s ? (s.sshAddress ?? null) : null,

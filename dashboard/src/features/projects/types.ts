@@ -29,7 +29,10 @@ export interface ResourceRow {
   id: string;
   name: string;
   createdAt: string | null;
-  /** Authoritative resource mutation time. Never substituted with createdAt. */
+  /**
+   * The Updated column: when a service last deployed, else the resource's last
+   * mutation time. Never substituted with createdAt.
+   */
   updatedAt: string | null;
   /** Server-backed runtime/product label; null means the fact is unavailable. */
   runtime: string | null;

@@ -4625,6 +4625,38 @@ func (s *PGStore) LatestDeploysByApp(ctx context.Context, appIDs []string) (map[
 	return out, rows.Err()
 }
 
+// LastDeployedAt returns when a deploy of each app in appIDs last went live, in
+// one query. finished_at is that instant for a live deploy, and a deactivated
+// one, which a newer live deploy replaced, keeps it. An app with neither is
+// absent.
+func (s *PGStore) LastDeployedAt(ctx context.Context, appIDs []string) (map[string]time.Time, error) {
+	out := make(map[string]time.Time, len(appIDs))
+	if len(appIDs) == 0 {
+		return out, nil
+	}
+	rows, err := s.Pool.Query(ctx,
+		`SELECT a.id, d.finished_at
+		 FROM unnest($1::text[]) AS a(id)
+		 CROSS JOIN LATERAL (
+		     SELECT finished_at FROM deploys
+		     WHERE app_id = a.id AND status = ANY($2) AND finished_at IS NOT NULL
+		     ORDER BY finished_at DESC LIMIT 1) d`,
+		appIDs, []string{DeployLive, DeployDeactivated})
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var at time.Time
+		if err := rows.Scan(&id, &at); err != nil {
+			return nil, err
+		}
+		out[id] = at
+	}
+	return out, rows.Err()
+}
+
 func (s *PGStore) GetDeploy(ctx context.Context, appID, deployID string) (Deploy, error) {
 	d, err := scanDeploy(s.Pool.QueryRow(ctx,
 		`SELECT `+deployColumns+` FROM deploys WHERE id = $1 AND app_id = $2`, deployID, appID))

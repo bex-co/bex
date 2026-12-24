@@ -45,6 +45,7 @@ function service(
     url: null,
     createdAt: null,
     updatedAt: null,
+    lastDeployedAt: null,
     runtime: null,
     dataCenter: {
       __typename: "DataCenter",

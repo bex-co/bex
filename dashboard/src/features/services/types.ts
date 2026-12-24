@@ -104,6 +104,11 @@ export interface ServiceView {
   /** Authoritative last resource mutation time; absent on legacy list fixtures. */
   updatedAt?: string | null;
   /**
+   * When a deploy last went live (Render's field); null when none has, or when
+   * not selected (only the list query fetches it).
+   */
+  lastDeployedAt?: string | null;
+  /**
    * The Render region the service reads back (ADR128): compatibility
    * metadata, which the External URL warning still compares (w1/m699).
    */

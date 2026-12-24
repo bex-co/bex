@@ -30,6 +30,9 @@ query Services($ownerId: String) {
     url
     createdAt
     updatedAt
+    # The resource table's Updated column shows it before updatedAt, as Render's
+    # does (w34-routine/595).
+    lastDeployedAt
     runtime
     # Where it runs (ADR128); the dashboard shows it in place of the region (w10/m1021).
     dataCenter {

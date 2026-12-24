@@ -4,11 +4,13 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ResourceTable } from "../resource-table";
 import type { ResourceRow } from "../../types";
+import { toServiceRow } from "../../hooks/use-grouped-resources";
 import {
   RESOURCE_SORT_STORAGE_KEY,
   resetUnsavedSortStateForTests,
 } from "../../lib/resource-sort";
 import { formatRelativeAge } from "@/features/services/lib/format";
+import { toServiceView } from "@/features/services/lib/status";
 import { translator } from "@/test/translator";
 import { memoryStorage } from "@/test/mocks/storage";
 import i18n, { ensureLanguage } from "@/i18n/init";
@@ -228,6 +230,48 @@ describe("ResourceTable", () => {
 
     await user.hover(webIcon);
     expect(await screen.findByRole("tooltip")).toHaveTextContent("Web Service");
+  });
+
+  // w34-routine/595: as on Render, a service's Updated cell and its place are
+  // its last deploy's. A rename moves updatedAt and neither of them; a service
+  // that never deployed shows updatedAt.
+  it("shows and sorts a service by its last deploy, and by updatedAt when it never deployed", () => {
+    const service = (
+      name: string,
+      updatedAt: string,
+      lastDeployedAt: string | null,
+    ) =>
+      toServiceRow(
+        toServiceView({
+          id: `srv-${name}`,
+          name,
+          type: "web_service",
+          updatedAt,
+          lastDeployedAt,
+        } as never),
+      );
+    render(
+      <ResourceTable
+        rows={[
+          service("renamed", "2026-07-20T00:00:00Z", "2026-05-01T00:00:00Z"),
+          service("never", "2026-06-01T00:00:00Z", null),
+          service("deployed", "2026-07-01T00:00:00Z", "2026-07-01T00:00:09Z"),
+        ]}
+        {...commonProps}
+      />,
+    );
+
+    const age = (at: string) => formatRelativeAge(at, translator("en"))!;
+    const [, ...body] = screen.getAllByRole("row");
+    expect(
+      body.map((row) => within(row).getByRole("link").textContent),
+    ).toEqual(["deployed", "never", "renamed"]);
+    expect(
+      within(body[1]).getByText(age("2026-06-01T00:00:00Z")),
+    ).toBeInTheDocument();
+    expect(
+      within(body[2]).getByText(age("2026-05-01T00:00:00Z")),
+    ).toBeInTheDocument();
   });
 
   it("sorts every column with aria-sort, remembers the choice in localStorage, and keeps selection stable", async () => {

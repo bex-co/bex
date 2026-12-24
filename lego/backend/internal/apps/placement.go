@@ -19,6 +19,7 @@ package apps
 import (
 	"cmp"
 	"context"
+	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
@@ -53,22 +54,9 @@ func (s *Service) readViews(ctx context.Context, objects []appv1alpha1.App) ([]A
 		}
 	}
 	views := make([]AppView, 0, len(objects))
-	// Cron run history (Runs, LastSuccessfulRunAt) is service activity
-	// (RelCanViewActivity), which Billing lacks (w9/m621, w33/m1049). Memoize
-	// per workspace and probe only when a view actually carries run history.
-	var activityAllowed map[string]bool
-	canViewActivity := func(a *appv1alpha1.App) bool {
-		ws := cmp.Or(a.Labels[core.LabelTenant], s.WorkspaceOrDefault(ctx))
-		if allowed, ok := activityAllowed[ws]; ok {
-			return allowed
-		}
-		allowed := s.CanDecisionOn(ctx, core.RelCanViewActivity, core.WorkspaceObject(ws)).Allowed()
-		if activityAllowed == nil {
-			activityAllowed = make(map[string]bool, 1)
-		}
-		activityAllowed[ws] = allowed
-		return allowed
-	}
+	// Cron run history (Runs, LastSuccessfulRunAt) is service activity: probe
+	// only when a view actually carries it.
+	canViewActivity := s.activityViewer(ctx)
 	for i := range objects {
 		a := &objects[i]
 		// Deleting CRs and deleted source rows must not reappear while their
@@ -90,7 +78,7 @@ func (s *Service) readViews(ctx context.Context, objects []appv1alpha1.App) ([]A
 			}
 		}
 		v := s.view(a)
-		if (len(v.Runs) > 0 || v.LastSuccessfulRunAt != "") && !canViewActivity(a) {
+		if (len(v.Runs) > 0 || v.LastSuccessfulRunAt != "") && !canViewActivity(v.OwnerID) {
 			v.Runs = nil
 			v.LastSuccessfulRunAt = ""
 		}
@@ -101,4 +89,40 @@ func (s *Service) readViews(ctx context.Context, objects []appv1alpha1.App) ([]A
 		views = append(views, v)
 	}
 	return views, nil
+}
+
+// activityViewer reports whether the caller may read a workspace's service
+// activity (RelCanViewActivity), which Billing lacks (w9/m621, w33/m1049). It
+// asks once per workspace; "" is the caller's own.
+func (s *Service) activityViewer(ctx context.Context) func(workspace string) bool {
+	asked := map[string]bool{}
+	return func(workspace string) bool {
+		workspace = cmp.Or(workspace, s.WorkspaceOrDefault(ctx))
+		allowed, ok := asked[workspace]
+		if !ok {
+			allowed = s.CanDecisionOn(ctx, core.RelCanViewActivity, core.WorkspaceObject(workspace)).Allowed()
+			asked[workspace] = allowed
+		}
+		return allowed
+	}
+}
+
+// lastDeployedAt reads when a deploy of each service last went live, in one
+// query. A service none of whose deploys did is absent, and so is one whose
+// activity, its deploy history included, the caller may not read.
+func (s *Service) lastDeployedAt(ctx context.Context, apps []AppView) (map[string]time.Time, error) {
+	reader, ok := s.Store.(interface {
+		LastDeployedAt(context.Context, []string) (map[string]time.Time, error)
+	})
+	if !ok {
+		return nil, nil
+	}
+	canViewActivity := s.activityViewer(ctx)
+	var appIDs []string
+	for _, a := range apps {
+		if canViewActivity(a.OwnerID) {
+			appIDs = append(appIDs, a.ID)
+		}
+	}
+	return reader.LastDeployedAt(ctx, appIDs)
 }

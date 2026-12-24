@@ -3903,6 +3903,7 @@ type Service {
   ipAllowListEntries: [IPAllowListEntry]
   ipAllowListProxiedDomains: [String!]
   isGithubRepoEmpty: Boolean!
+  lastDeployedAt: String
   lastSuccessfulRunAt: String
   latestDeployId: String
   linkedEnvGroupIds: [String]

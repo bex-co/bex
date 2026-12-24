@@ -823,6 +823,10 @@ type AppView struct {
 	PortDetected bool   `json:"-"`
 	CreatedAt    string `json:"createdAt"`
 	UpdatedAt    string `json:"updatedAt,omitempty"`
+	// lastDeployed reads the last deploy times of the services one GraphQL
+	// answer holds, by service id, once and only when lastDeployedAt is
+	// selected (gqlServices).
+	lastDeployed func() (map[string]time.Time, error)
 	// DashboardURL is the control-plane detail route, in Render's
 	// `/{web|worker|pserv|static|cron}/{id}` shape (docs/render-artifacts/
 	// dashboard-routes.md). URL above remains the hosted data-plane endpoint;

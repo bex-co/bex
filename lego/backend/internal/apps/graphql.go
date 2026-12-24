@@ -22,6 +22,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/graphql-go/graphql"
 
@@ -391,9 +393,14 @@ var serviceGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"imagePorts": gqlutil.BoolField(func(a AppView) any { return a.ImagePorts }),
 		"createdAt":  gqlutil.StrField(func(a AppView) any { return a.CreatedAt }),
 		"updatedAt":  gqlutil.StrField(func(a AppView) any { return a.UpdatedAt }),
-		"region":     gqlutil.StrField(func(a AppView) any { return a.Region }),
-		"dataCenter": gqlutil.DataCenterField(func(a AppView) datacenters.DataCenter { return a.DataCenter }),
-		"sshAddress": gqlutil.StrField(func(a AppView) any { return a.SSHAddress }),
+		// lastDeployedAt is Render's field of that name, on GraphQL alone as on
+		// Render: when a deploy of the service last went live, null when none
+		// has. The dashboard's Updated column shows it before updatedAt
+		// (w34-routine/595).
+		"lastDeployedAt": &graphql.Field{Type: graphql.String, Resolve: lastDeployedAtResolve},
+		"region":         gqlutil.StrField(func(a AppView) any { return a.Region }),
+		"dataCenter":     gqlutil.DataCenterField(func(a AppView) datacenters.DataCenter { return a.DataCenter }),
+		"sshAddress":     gqlutil.StrField(func(a AppView) any { return a.SSHAddress }),
 		// bex-native extras.
 		"phase": gqlutil.StrField(func(a AppView) any { return a.Phase }),
 		// A canceled deploy left saved changes undeployed; they ship with the next
@@ -2791,26 +2798,44 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 	return fields
 }
 
+// lastDeployedAtResolve resolves Service.lastDeployedAt through the read
+// gqlServices gave every service of the answer.
+func lastDeployedAtResolve(p graphql.ResolveParams) (any, error) {
+	a, ok := p.Source.(AppView)
+	if !ok || a.lastDeployed == nil {
+		return nil, nil
+	}
+	times, err := a.lastDeployed()
+	if err != nil {
+		return nil, err
+	}
+	at, ok := times[a.ID]
+	if !ok {
+		return nil, nil
+	}
+	return at.UTC().Format(time.RFC3339Nano), nil
+}
+
 // gqlServices projects a GraphQL page of services through linkedBuildView,
 // reading each linked build source at most once per page — matching REST's
-// restServices (w3/070) and MCP's mcpServices (w3/071).
+// restServices (w3/070) and MCP's mcpServices (w3/071) — and gives them one
+// shared read of their last deploy times.
 func (s *Service) gqlServices(ctx context.Context, apps []AppView) []AppView {
 	if len(apps) == 0 {
 		return apps
 	}
 	carriers := map[string]*appv1alpha1.App{}
+	lastDeployed := sync.OnceValues(func() (map[string]time.Time, error) { return s.lastDeployedAt(ctx, apps) })
 	out := make([]AppView, len(apps))
 	for i, app := range apps {
 		out[i] = s.linkedBuildView(ctx, app, carriers)
+		out[i].lastDeployed = lastDeployed
 	}
 	return out
 }
 
 func (s *Service) gqlService(ctx context.Context, app AppView) AppView {
-	if app.BuildSourceID == "" {
-		return app
-	}
-	return s.linkedBuildView(ctx, app, map[string]*appv1alpha1.App{})
+	return s.gqlServices(ctx, []AppView{app})[0]
 }
 
 // enrichServiceGQLFields wraps every GraphQL field returning serviceGQLType so

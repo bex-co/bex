@@ -32,6 +32,7 @@ function node(overrides: Partial<ServiceNode> = {}): ServiceNode {
     url: "https://app.onbex.co",
     createdAt: "2026-01-01T00:00:00Z",
     updatedAt: null,
+    lastDeployedAt: null,
     runtime: null,
     dataCenter: {
       __typename: "DataCenter" as const,
@@ -332,6 +333,7 @@ describe("toServiceView", () => {
       internalAddress: null,
       createdAt: "2026-01-01T00:00:00Z",
       updatedAt: null,
+      lastDeployedAt: null,
       region: null,
       dataCenter: { id: "fsn1", name: "Falkenstein, Germany" },
       sshAddress: null,

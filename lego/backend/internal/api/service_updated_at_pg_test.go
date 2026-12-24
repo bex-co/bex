@@ -318,3 +318,101 @@ func TestPGADeployMovesTheServicesUpdatedAt(t *testing.T) {
 		})
 	}
 }
+
+// w34-routine/595: lastDeployedAt is when a deploy last went live, which the
+// dashboard's Updated column shows as Render's does. A deploy that is still
+// running or that failed, and a rename, leave it; a service none of whose
+// deploys went live has none.
+func TestPGLastDeployedAtIsWhenADeployLastWentLive(t *testing.T) {
+	ctx, pool, st := ownerGuardPG(t)
+	owner, err := st.CreateWorkspace(ctx, "last-deployed-"+ids.New(ids.Workspace), store.PlanHobby, "client-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM audit_events WHERE workspace_id = $1`, owner.ID)
+		_ = st.DeleteTenant(context.Background(), owner.ID)
+	})
+	rows := map[string]store.App{}
+	var objects []client.Object
+	for _, name := range []string{"web", "fresh"} {
+		row, err := st.CreateApp(ctx, store.App{TenantID: owner.ID, Name: name, Type: appv1alpha1.TypeWebService,
+			Image: "nginx:1", Port: 80, Replicas: 1, Tier: "starter"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows[name] = row
+		a, _, _ := metadataResources(owner.ID)
+		a.Name = store.CRName(owner.ID, name)
+		a.Labels[store.LabelManagedBy], a.Labels[store.LabelAppID], a.Labels[core.LabelServiceName] = store.ManagedByValue, row.ID, name
+		a.Spec = appv1alpha1.AppSpec{Type: appv1alpha1.TypeWebService, Image: "nginx:1", Tier: "starter", Replicas: 1, Port: 80}
+		objects = append(objects, a)
+	}
+	base := serverBase(t, st)
+	base.Client = fakeClient(objects...)
+	base.Authz = &fakeMembershipChecker{memberOf: map[string]string{owner.ID: "user:client-1"}}
+	srv := NewServer(base, Deps{WorkspaceStore: st, Store: st, DeployStore: st, EnvGroupsStore: st, Secrets: newMemSecretStore()})
+	srv.HydraAdminURL = fakeHydraURL(t)
+	h := buildHandler(t, srv)
+
+	// read is what the dashboard's list reads of a service.
+	read := func(t *testing.T, name string) (lastDeployedAt, updatedAt any) {
+		t.Helper()
+		for _, row := range gql(t, h, fmt.Sprintf(`{services(ownerId:%q){id updatedAt lastDeployedAt}}`, owner.ID))["services"].([]any) {
+			if service := row.(map[string]any); service["id"] == rows[name].ID {
+				return service["lastDeployedAt"], service["updatedAt"]
+			}
+		}
+		t.Fatalf("services does not list %s", name)
+		return nil, nil
+	}
+	end := func(t *testing.T, id, status string) {
+		t.Helper()
+		if ok, err := st.TransitionDeploy(ctx, id, status, store.RanImage{}, "", "", "", nil); err != nil || !ok {
+			t.Fatalf("end %s %s = %v, %v", id, status, ok, err)
+		}
+	}
+	wentLive := func(t *testing.T, id string) string {
+		t.Helper()
+		d, err := st.GetDeploy(ctx, rows["web"].ID, id)
+		if err != nil || d.FinishedAt == nil {
+			t.Fatalf("deploy %s = %+v, %v; want it ended", id, d, err)
+		}
+		return d.FinishedAt.UTC().Format(time.RFC3339Nano)
+	}
+	expect := func(t *testing.T, when, name string, want any) {
+		t.Helper()
+		if got, _ := read(t, name); got != want {
+			t.Errorf("%s: %s lastDeployedAt = %v, want %v", when, name, got, want)
+		}
+	}
+	deploy := func(t *testing.T, generation int64) string {
+		t.Helper()
+		d, err := st.CreateDeploy(ctx, rows["web"].ID, store.TriggerAPI, "", generation, store.CommitInfo{}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d.ID
+	}
+
+	expect(t, "first deploy running", "web", nil)
+	first := rows["web"].FirstDeployID
+	end(t, first, store.DeployLive)
+	end(t, rows["fresh"].FirstDeployID, store.DeployUpdateFailed)
+	expect(t, "first deploy live", "web", wentLive(t, first))
+	expect(t, "first deploy failed", "fresh", nil)
+
+	second := deploy(t, 2)
+	expect(t, "second deploy running", "web", wentLive(t, first))
+	end(t, second, store.DeployLive) // deactivates the first
+	expect(t, "second deploy live", "web", wentLive(t, second))
+	end(t, deploy(t, 3), store.DeployUpdateFailed)
+	expect(t, "third deploy failed", "web", wentLive(t, second))
+
+	_, before := read(t, "web")
+	gql(t, h, fmt.Sprintf(`mutation{setDisplayName(id:%q,displayName:"storefront"){id}}`, rows["web"].ID))
+	if _, after := read(t, "web"); after == before {
+		t.Errorf("a rename left updatedAt at %v", before)
+	}
+	expect(t, "renamed", "web", wentLive(t, second))
+}

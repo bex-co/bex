@@ -7641,6 +7641,7 @@ export type Service = {
   ipAllowListEntries: Maybe<Array<Maybe<IpAllowListEntry>>>;
   ipAllowListProxiedDomains: Maybe<Array<Scalars['String']['output']>>;
   isGithubRepoEmpty: Scalars['Boolean']['output'];
+  lastDeployedAt: Maybe<Scalars['String']['output']>;
   lastSuccessfulRunAt: Maybe<Scalars['String']['output']>;
   latestDeployId: Maybe<Scalars['String']['output']>;
   linkedEnvGroupIds: Maybe<Array<Maybe<Scalars['String']['output']>>>;

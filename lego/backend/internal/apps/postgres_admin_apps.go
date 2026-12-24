@@ -512,10 +512,9 @@ func (s *Service) postgresAdminAppGQLQueryFields() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				carriers := map[string]*appv1alpha1.App{}
 				for i := range out {
 					if out[i].Service != nil {
-						v := s.linkedBuildView(p.Context, *out[i].Service, carriers)
+						v := s.gqlService(p.Context, *out[i].Service)
 						out[i].Service = &v
 					}
 				}

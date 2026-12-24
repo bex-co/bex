@@ -29,7 +29,9 @@ export function toServiceRow(s: ServiceView): ResourceRow {
     id: s.id,
     name: s.name,
     createdAt: s.createdAt,
-    updatedAt: s.updatedAt ?? null,
+    // As Render's table: a rename or a saved setting ships nothing, so it moves
+    // neither the row's time nor its place (w34-routine/595).
+    updatedAt: s.lastDeployedAt ?? s.updatedAt ?? null,
     // A static site has no runtime on the wire (Render's object has none), but
     // its kind is the one fact the row certainly knows (w4/481).
     runtime:
