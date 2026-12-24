@@ -531,3 +531,4 @@
 - [ ] **574** — [An invalid CIDR in `cidrs`, `entries` or `ipAllowListEntries` is refused as `ipAllowList[0]`, an argument the caller did not send](574.md) (~45m; minor) ← from `/qa-find-bugs-mcp w34-routine` 2026-12-24
 - [ ] **575** — [Two Blueprint answers mislead: a sync pinned to a commit says the file is missing "on the branch", and a create that leaves `autoSync` out turns it off without saying so](575.md) (~35m; minor) ← from `/qa-find-bugs-mcp w34-routine` 2026-12-24
 - [ ] **576** — [The ship gate's Go lint misses a function a push makes too complex, because gocyclo reports on the `func` line the push did not change](576.md) (~40m; minor) ← from the `ci:go-lint` fix run of `/loopx w34-routine`, 2026-12-24
+- [ ] **577** — [A sync that only links a service to an environment group opens a deploy that reads `service_updated`, not `blueprint_sync`](577.md) (~20m; minor) ← follow-up from w34-routine/571, 2026-12-24
