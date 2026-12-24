@@ -91,8 +91,8 @@ type AppDrawerProps = {
  * stationary layer at the bottom of the tree and the app content slides right
  * to uncover it. Opens by a rightward swipe from the content's left edge (or
  * the header button), closes by tapping the visible content sliver, a leftward
- * swipe, or Android back. On an iPhone, that first swipe goes back on a page
- * over the tabs (ADR048 D7). Adapted from the Beancount ledger drawer, re-themed,
+ * swipe anywhere, or Android back. On an iPhone, that first swipe goes back on a
+ * page over the tabs (ADR048 D7). Adapted from the Beancount ledger drawer, re-themed,
  * and hardened for reduced motion, safe areas, rotation, and screen readers.
  */
 export function AppDrawer({ open, onOpen, onClose, children }: AppDrawerProps) {
@@ -175,8 +175,9 @@ export function AppDrawer({ open, onOpen, onClose, children }: AppDrawerProps) {
     return () => subscription.remove();
   }, [open, requestClose]);
 
-  // Bidirectional content drag. Closed: rightward drags from the left-edge
-  // strip pull the drawer open. Open: leftward drags anywhere push it shut.
+  // Bidirectional drag, on the content and on the menu. Closed: rightward drags
+  // from the left-edge strip pull the drawer open. Open: leftward drags anywhere
+  // push it shut. A row it started on loses the touch, so it is not pressed.
   // Taps, vertical scrolls, and horizontal-swipe owners never become a drag.
   const dragStartRef = useRef(1);
   const panResponder = useMemo(
@@ -265,6 +266,7 @@ export function AppDrawer({ open, onOpen, onClose, children }: AppDrawerProps) {
               paddingBottom: insets.bottom,
             },
           ]}
+          {...panResponder.panHandlers}
         >
           <View style={styles.brandRow}>
             <Image

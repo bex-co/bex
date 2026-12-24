@@ -9,7 +9,7 @@ const { ApolloClient, ApolloLink, InMemoryCache } = require("@apollo/client");
 const { ApolloProvider } = require("@apollo/client/react");
 const { print } = require("graphql");
 const { Observable } = require("rxjs");
-const { loadAppWith } = require("./load-app");
+const { compileReactNative, loadAppWith } = require("./load-app");
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const listeners = new Set();
 const announcements = [];
@@ -76,8 +76,14 @@ const adapters = {
     KeyboardAvoidingView: "KeyboardAvoidingView",
     Linking: { openURL: async () => undefined },
     useWindowDimensions: () => ({ width: 390, height: 844, fontScale }),
+    // React Native's own takes each touch that nothing in it wants.
     Modal: ({ visible = true, ...props }) =>
-      visible ? React.createElement("Modal", props) : null,
+      visible
+        ? React.createElement("Modal", {
+            onStartShouldSetResponder: () => true,
+            ...props,
+          })
+        : null,
     // Without its ref: the plain element has none of the list's methods.
     FlatList: ({ data, renderItem, ref: _ref, ...props }) =>
       React.createElement(
@@ -5318,6 +5324,7 @@ test("a dialog turns with the phone, and its safe area is its own", async () => 
 });
 
 // --- A page opens in front of the drawer and Settings (w42-routine/014) ---
+compileReactNative(/react-native\/Libraries\/Interaction/);
 /**
  * The real layout inside the real drawer. Its animations never end, so the menu
  * stays mounted and Settings has to close by itself.
@@ -5328,10 +5335,13 @@ async function openDrawerLayout(changes = {}) {
   Object.assign(native, {
     Image: "Image",
     BackHandler: { addEventListener: listen },
-    PanResponder: { create: () => ({ panHandlers: {} }) },
+    PanResponder: require("react-native/Libraries/Interaction/PanResponder")
+      .default,
     Animated: {
       Value: class {
         interpolate = () => 0;
+        setValue = () => undefined;
+        stopAnimation = (done) => done(1);
       },
       View: "View",
       timing: () => ({ start: () => undefined }),
@@ -5370,6 +5380,7 @@ async function openDrawerLayout(changes = {}) {
   const pressRow = (name) => React.act(async () => row(name).props.onPress());
   const f = {
     ...app,
+    row,
     drawer: () =>
       app.root.container.queryAll((node) => node.props.accessibilityViewIsModal)
         .length === 1,
@@ -5493,6 +5504,170 @@ test("the drawer stays open while a workspace is switched, and while its screens
     assert.ok(app.drawer());
   } finally {
     stop();
+    await app.close();
+  }
+});
+
+// --- A swipe that starts on the menu (w42-routine/019) ---
+/**
+ * A finger put on `node`, moved to each of `places` from there and lifted. It
+ * offers the touch as React Native's renderer does: the innermost taker gets
+ * it, its parents are asked about every move, and one of them that takes it
+ * ends the press.
+ */
+async function swipe(node, ...places) {
+  const chain = [];
+  for (let at = node; at; at = at.parent) chain.push(at);
+  const track = { touchActive: true, currentPageX: 0, currentPageY: 0 };
+  const touchHistory = {
+    touchBank: [track],
+    numberActiveTouches: 1,
+    indexOfSingleActiveTouch: 0,
+    mostRecentTimeStamp: 0,
+  };
+  const newEvent = () => ({
+    nativeEvent: { touches: [track] },
+    touchHistory,
+    stopPropagation() {
+      this.stopped = true;
+    },
+  });
+  const tell = (at, name) => at?.props[name]?.(newEvent());
+  /** The first of the asked that takes the touch. A row always takes a new one. */
+  const taker = (name, asked) => {
+    const event = newEvent();
+    return [
+      ...asked.map((at) => [at, `${name}Capture`]).reverse(),
+      ...asked.map((at) => [at, name]),
+    ].find(
+      ([at, prop]) =>
+        !event.stopped &&
+        (at.props[prop]?.(event) ||
+          (prop === "onStartShouldSetResponder" && at.props.onPress)),
+    )?.[0];
+  };
+  await React.act(async () => {
+    let owner = taker("onStartShouldSetResponder", chain);
+    tell(owner, "onResponderGrant");
+    for (const [x, y] of places) {
+      track.previousPageX = track.currentPageX;
+      track.previousPageY = track.currentPageY;
+      track.currentPageX = x;
+      track.currentPageY = y;
+      track.currentTimeStamp = touchHistory.mostRecentTimeStamp += 100;
+      const asked = chain.slice(chain.indexOf(owner) + 1);
+      const next = taker("onMoveShouldSetResponder", asked);
+      if (next) {
+        tell(owner, "onResponderTerminate");
+        owner = next;
+        tell(owner, "onResponderGrant");
+      }
+      tell(owner, "onResponderMove");
+    }
+    tell(owner, "onResponderRelease");
+    owner?.props.onPress?.();
+  });
+}
+const LEFT = [
+  [-20, 2],
+  [-60, 4],
+  [-150, 6],
+];
+
+test("a swipe left that starts on the menu closes it, and presses nothing", async () => {
+  const app = await openDrawerLayout();
+  const shown = () =>
+    app.row("tea-a, ")?.props.accessibilityState.selected &&
+    !app.row("tea-b, ").props.accessibilityState.selected;
+  try {
+    for (const start of [
+      () => app.row("tea-b, "),
+      () => app.row("Signed in as Ada"),
+      // The empty part under the list.
+      () => app.row(translate("drawer.menuLabel")),
+    ]) {
+      await app.openDrawer();
+      assert.ok(shown());
+      await swipe(start(), ...LEFT);
+      assert.equal(app.drawer(), false);
+      assert.equal(app.settings(), false);
+      assert.ok(shown());
+    }
+    // The strip of page beside the menu.
+    await app.openDrawer();
+    await swipe(app.row(translate("drawer.closeBackdrop")), ...LEFT);
+    assert.equal(app.drawer(), false);
+  } finally {
+    await app.close();
+  }
+});
+
+test("a swipe on the menu that is given up leaves it open, and presses nothing", async () => {
+  const app = await openDrawerLayout();
+  try {
+    await app.openDrawer();
+    for (const places of [
+      [[-20, 0]],
+      [
+        [-60, 0],
+        [-20, 0],
+        [0, 0],
+      ],
+      [
+        [40, 0],
+        [80, 0],
+      ],
+    ])
+      for (const name of ["tea-b, ", "Signed in as Ada"]) {
+        await swipe(app.row(name), ...places);
+        assert.ok(app.drawer(), `${name}${places}`);
+        assert.equal(app.settings(), false, `${name}${places}`);
+        assert.ok(app.row("tea-a, ").props.accessibilityState.selected);
+      }
+
+    // A finger that trembles still taps.
+    await swipe(app.row("tea-a, "), [-3, 2]);
+    assert.equal(app.drawer(), false);
+    await app.openDrawer();
+    await swipe(app.row("tea-b, "), [-3, 2]);
+    await app.answer();
+    assert.equal(app.drawer(), false);
+    await app.openDrawer();
+    assert.ok(app.row("tea-b, ").props.accessibilityState.selected);
+  } finally {
+    await app.close();
+  }
+});
+
+test("a swipe in a modal stays in it: Settings stays open, and no menu opens behind a dialog", async () => {
+  const app = await openDrawerLayout();
+  try {
+    await app.openSettings();
+    for (const start of [
+      () => app.row(translate("settings.themeDark")),
+      () =>
+        app.root.container
+          .queryAll((node) => node.type === "ScrollView")
+          .find((node) => treeText({ container: node }).includes("Deutsch")),
+    ]) {
+      await swipe(start(), ...LEFT);
+      assert.ok(app.settings() && app.drawer());
+    }
+
+    await app.link("/services/srv-a");
+    await app.answer();
+    await press(app, label("restartService"));
+    assert.equal(app.drawer(), false);
+    const [dialog] = app.root.container.queryAll(
+      (node) => node.type === "SafeAreaProvider",
+    );
+    const message = dialog.queryAll((node) => node.type === "Text")[0];
+    for (const start of [dialog.children[0], message]) {
+      await swipe(start, [20, 0], [60, 0], [150, 0]);
+      assert.equal(app.drawer(), false);
+      assert.equal(modals(app), 1);
+    }
+  } finally {
     await app.close();
   }
 });

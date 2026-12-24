@@ -127,6 +127,8 @@ w11/m9 makes workspace and account context reachable from every authenticated ta
 
 The menu button on every tab screen opens the drawer without a swipe. The Android rows are read from the code (`app-drawer.tsx`; the app reserves no edge from the system), not seen on a device.
 
+**A sideways swipe on the open menu** belongs to the drawer wherever it starts, a row included: to the left it closes the menu, and to the right, or given up, it leaves it open. It never selects the row (w42-routine/019). A swipe in Settings, a confirmation or any other modal stays there and does not move the drawer behind it.
+
 **Provenance.** The reveal-drawer architecture is adapted from the Beancount Expo client's `ledger-drawer` (provider-hosted single instance, stationary menu layer, content slides to reveal, `PanResponder` edge-open/leftward-close, `BackHandler`, `horizontal-swipe-owner` deference). bex re-themes it, drops the ledger/analytics domain, adds reduced-motion + safe-area + screen-reader handling, and swaps the ledger list for the workspace list plus a personal footer. It deliberately does **not** adopt Expo Router SDK 57's Drawer navigator (which would add Reanimated/Worklets and a route-tree migration): the drawer carries context and account actions, not peer destination routes.
 
 **No forbidden surface.** The drawer adds no desktop configuration, service creation, or destructive verb (D4) — only workspace switching (existing), an identity read, and logout (existing). `src/__tests__/mobile-scope-policy.test.ts` still holds the route/action/GraphQL vocabulary. Interaction evidence: `mobile/e2e/m9-side-drawer.md`.

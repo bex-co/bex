@@ -28,7 +28,7 @@
 - [x] [016](done/016.md) — Mobile: the Pre-deploy log filter always says "Logs are unavailable"
 - [x] [017](done/017.md) — Mobile: a link between two service pages hides an action's result, and the drawer's edge swipe goes back instead
 - [x] [018](done/018.md) — Mobile: the Build log filter says "Logs are unavailable" when no build is running
-- [ ] [019](019.md) — Mobile: a swipe that should close the drawer switches the workspace
+- [x] [019](done/019.md) — Mobile: a swipe that should close the drawer switches the workspace
 - [ ] [020](020.md) — Mobile: at the largest text size, Status breaks its labels into pieces and the menu hides names
 - [ ] [021](021.md) — Mobile: four small texts that say the wrong thing
 - [ ] [022](022.md) — Mobile QA tooling: `type` is too fast for the app's own fields

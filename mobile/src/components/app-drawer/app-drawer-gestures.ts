@@ -47,9 +47,10 @@ export type DrawerGesture = {
 
 /**
  * Decide whether the drawer should claim a move gesture as the pan responder.
- * Vertical scrolls and taps never qualify; when open, only a decisive leftward
- * drag closes; when closed, only a rightward drag that starts in the edge strip
- * and does not belong to a horizontal-swipe owner opens.
+ * Vertical scrolls and taps never qualify. When open, every sideways drag does,
+ * also one to the right that leaves the drawer open: a row left with the touch
+ * would count it as a press. When closed, only a rightward drag that starts in
+ * the edge strip and does not belong to a horizontal-swipe owner opens.
  */
 export function shouldCaptureGesture(
   open: boolean,
@@ -58,7 +59,7 @@ export function shouldCaptureGesture(
 ): boolean {
   const isHorizontal = Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.5;
   if (!isHorizontal) return false;
-  if (open) return gesture.dx < -8;
+  if (open) return Math.abs(gesture.dx) > 8;
   if (hasOwnerTouch) return false;
   return gesture.x0 <= EDGE_HIT_WIDTH && gesture.dx > 8;
 }

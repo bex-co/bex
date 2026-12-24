@@ -49,11 +49,14 @@ describe("drawer gesture capture", () => {
     );
   });
 
-  it("closes only on a decisive leftward drag when open", () => {
+  it("takes a decisive sideways drag either way when open", () => {
     expect(shouldCaptureGesture(true, gesture({ dx: -20, dy: 2 }), false)).toBe(
       true,
     );
     expect(shouldCaptureGesture(true, gesture({ dx: 20, dy: 2 }), false)).toBe(
+      true,
+    );
+    expect(shouldCaptureGesture(true, gesture({ dx: -6, dy: 0 }), false)).toBe(
       false,
     );
   });
@@ -82,8 +85,11 @@ describe("drawer release resolution", () => {
       "close",
     );
   });
-  it("snaps back open on a weak close drag", () => {
+  it("snaps back open on a weak close drag, and on one to the right", () => {
     expect(resolveRelease(true, gesture({ dx: -20, vx: -0.1 }), width)).toBe(
+      "snap-open",
+    );
+    expect(resolveRelease(true, gesture({ dx: width, vx: 2 }), width)).toBe(
       "snap-open",
     );
   });

@@ -5,11 +5,9 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const Module = require("node:module");
-const path = require("node:path");
-const babel = require("@babel/core");
 const React = require("react");
 const { createRoot } = require("test-renderer");
-const { loadAppWith } = require("./load-app");
+const { compileReactNative, loadAppWith } = require("./load-app");
 const h = React.createElement;
 globalThis.__DEV__ = false;
 
@@ -179,23 +177,9 @@ Module._load = function (request, parent, isMain) {
     ? internals[internal]
     : load.call(this, request, parent, isMain);
 };
-const loadJs = require.extensions[".js"];
-require.extensions[".js"] = (module, filename) => {
-  if (
-    !/@react-native\/virtualized-lists|react-native\/Libraries\/Lists/.test(
-      filename,
-    )
-  )
-    return loadJs(module, filename);
-  const { code } = babel.transformFileSync(filename, {
-    babelrc: false,
-    configFile: false,
-    caller: { name: "metro", platform: "ios" },
-    presets: ["babel-preset-expo"],
-    cwd: path.resolve(__dirname, ".."),
-  });
-  module._compile(code, filename);
-};
+compileReactNative(
+  /@react-native\/virtualized-lists|react-native\/Libraries\/Lists/,
+);
 reactNative.FlatList =
   require("react-native/Libraries/Lists/FlatList.js").default;
 
