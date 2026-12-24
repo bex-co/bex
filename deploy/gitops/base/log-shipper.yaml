@@ -889,6 +889,17 @@ spec:
                   value               = "[local]"
                   drop_counter_reason = "bex_local_session"
                 }
+                // At a configuration reload PostgreSQL logs each parameter it
+                // changed, CNPG's own placeholders among them: cnpg.config_sha256
+                // holds the hash of the configuration CNPG generates. That is
+                // the operator's bookkeeping, which no Render database carries;
+                // the reload's other `parameter "…" changed` lines stay
+                // (w8-routine/485). datastorelogs.CNPGLine drops it too.
+                stage.drop {
+                  source              = "pg_message"
+                  expression          = "^parameter \"cnpg\\."
+                  drop_counter_reason = "cnpg_parameter"
+                }
                 // Post-upgrade extension updates run in the primary's postgres
                 // container once the upgraded server starts (deploy/cnpg-operator
                 // patch 0002, w3/m724). Keep their dedicated logger in the same

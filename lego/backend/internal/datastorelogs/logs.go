@@ -300,7 +300,8 @@ func (in Instance) parseLine(pod, line string) (Entry, bool) {
 // with a non-empty string msg is formatted as "extension-upgrade: <msg>" with
 // CNPG's level; a line that is not a JSON object passes unchanged; any other
 // JSON is the manager's and is dropped (keep=false), as is a record of a
-// session over the Pod's own socket (localSession). It reads the line as the
+// session over the Pod's own socket (localSession) and a reload's line about
+// one of CNPG's own parameters (cnpgParameter). It reads the line as the
 // shipper's JSON stage does: exact keys, any value types.
 func CNPGLine(line string) (message, level string, keep bool) {
 	var entry map[string]any
@@ -318,7 +319,7 @@ func CNPGLine(line string) (message, level string, keep bool) {
 	if entry["logger"] != "postgres" || entry["msg"] != "record" || !isRecord {
 		return "", "", false
 	}
-	if field(record["connection_from"]) == localSession {
+	if field(record["connection_from"]) == localSession || strings.HasPrefix(field(record["message"]), cnpgParameter) {
 		return "", "", false
 	}
 	severity := field(record["error_severity"])
@@ -367,6 +368,14 @@ const unknown = "[unknown]"
 // the Pod, and the metrics exporter's first scrapes on a new database logged
 // a burst of FATAL "role cnpg_metrics_exporter does not exist" (w10/067).
 const localSession = "[local]"
+
+// cnpgParameter starts the line PostgreSQL writes at a configuration reload
+// for a parameter of CNPG's own, such as cnpg.config_sha256, the hash of the
+// configuration it generates: `parameter "cnpg.config_sha256" changed to
+// "<hash>"`. It is the operator's bookkeeping, which no Render database
+// carries, so it is dropped while the reload's other `parameter "…" changed`
+// lines stay (w8-routine/485).
+const cnpgParameter = `parameter "cnpg.`
 
 // cnpgManagerLevel maps a CNPG instance-manager JSON level onto the shipper's
 // level vocabulary, matching the database_logs pipeline's template.

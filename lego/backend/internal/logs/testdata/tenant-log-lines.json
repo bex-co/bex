@@ -120,6 +120,22 @@
       "line": "{\"level\":\"info\",\"ts\":\"2026-12-22T12:15:26.045670887Z\",\"logger\":\"postgres\",\"msg\":\"record\",\"logging_pod\":\"dpg-w6312-walk-1\",\"record\":{\"log_time\":\"2026-12-22 12:15:26.045 UTC\",\"user_name\":\"postgres\",\"database_name\":\"postgres\",\"process_id\":\"46\",\"connection_from\":\"[local]\",\"session_id\":\"6b2a69dd.2e\",\"session_line_num\":\"3\",\"command_tag\":\"authentication\",\"session_start_time\":\"2026-12-22 12:15:25 UTC\",\"virtual_transaction_id\":\"2/1\",\"transaction_id\":\"0\",\"error_severity\":\"LOG\",\"sql_state_code\":\"00000\",\"message\":\"connection authorized: user=postgres database=postgres application_name=pg_isready\",\"backend_type\":\"client backend\",\"query_id\":\"0\"}}"
     },
     {
+      "name": "a configuration reload's SIGHUP is kept (w8-routine/485)",
+      "line": "{\"level\":\"info\",\"ts\":\"2026-12-22T15:39:47.195512044Z\",\"logger\":\"postgres\",\"msg\":\"record\",\"logging_pod\":\"dpg-w8r485-reload-1\",\"record\":{\"log_time\":\"2026-12-22 15:39:47.195 UTC\",\"process_id\":\"21\",\"session_id\":\"6b2a83ab.15\",\"session_line_num\":\"24\",\"session_start_time\":\"2026-12-22 14:05:31 UTC\",\"transaction_id\":\"0\",\"error_severity\":\"LOG\",\"sql_state_code\":\"00000\",\"message\":\"received SIGHUP, reloading configuration files\",\"backend_type\":\"postmaster\",\"query_id\":\"0\"}}",
+      "message": "[6b2a83ab.15-24] user=,db=,app=,client=,LOG:  received SIGHUP, reloading configuration files",
+      "level": "info"
+    },
+    {
+      "name": "a setting a reload changed is kept (w8-routine/485)",
+      "line": "{\"level\":\"info\",\"ts\":\"2026-12-22T15:39:47.195870211Z\",\"logger\":\"postgres\",\"msg\":\"record\",\"logging_pod\":\"dpg-w8r485-reload-1\",\"record\":{\"log_time\":\"2026-12-22 15:39:47.195 UTC\",\"process_id\":\"21\",\"session_id\":\"6b2a83ab.15\",\"session_line_num\":\"25\",\"session_start_time\":\"2026-12-22 14:05:31 UTC\",\"transaction_id\":\"0\",\"error_severity\":\"LOG\",\"sql_state_code\":\"00000\",\"message\":\"parameter \\\"work_mem\\\" changed to \\\"1654kB\\\"\",\"backend_type\":\"postmaster\",\"query_id\":\"0\"}}",
+      "message": "[6b2a83ab.15-25] user=,db=,app=,client=,LOG:  parameter \"work_mem\" changed to \"1654kB\"",
+      "level": "info"
+    },
+    {
+      "name": "CNPG's own configuration hash at a reload is dropped (w8-routine/485)",
+      "line": "{\"level\":\"info\",\"ts\":\"2026-12-22T15:39:47.196101586Z\",\"logger\":\"postgres\",\"msg\":\"record\",\"logging_pod\":\"dpg-w8r485-reload-1\",\"record\":{\"log_time\":\"2026-12-22 15:39:47.196 UTC\",\"process_id\":\"21\",\"session_id\":\"6b2a83ab.15\",\"session_line_num\":\"26\",\"session_start_time\":\"2026-12-22 14:05:31 UTC\",\"transaction_id\":\"0\",\"error_severity\":\"LOG\",\"sql_state_code\":\"00000\",\"message\":\"parameter \\\"cnpg.config_sha256\\\" changed to \\\"4dad3eda55b9bc5aafdd6983c0f8f16bb1d9d5bdba0fbb1a44855e6439d62d43\\\"\",\"backend_type\":\"postmaster\",\"query_id\":\"0\"}}"
+    },
+    {
       "name": "fatal with detail",
       "line": "{\"logger\":\"postgres\",\"msg\":\"record\",\"record\":{\"log_time\":\"t\",\"process_id\":77,\"error_severity\":\"FATAL\",\"message\":\"password authentication failed for user \\\"app\\\"\",\"detail\":\"Connection matched pg_hba.conf line 5\",\"connection_from\":\"10.244.1.7:51310\",\"session_id\":\"6b2a6b00.4d\",\"session_line_num\":2,\"user_name\":\"app\",\"database_name\":\"app\",\"backend_type\":\"client backend\"}}",
       "message": "[6b2a6b00.4d-2] user=app,db=app,app=[unknown],client=10.244.1.7,FATAL:  password authentication failed for user \"app\" DETAIL:  Connection matched pg_hba.conf line 5",
