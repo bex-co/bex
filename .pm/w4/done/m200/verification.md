@@ -1,6 +1,6 @@
 # m200 verification: mixed stdout/stderr pod-log records
 
-All times are UTC. The first sections are from 2026-10-11, on Kubernetes v1.34.9; § Production replay and local proof is from 2026-12-22, on v1.35.12. **Status: production serves mixed records whole. The snapshot's kubelet sha256 is still unread (README § Gate).**
+All times are UTC. The first sections are from 2026-10-11, on Kubernetes v1.34.9; § Production replay and local proof is from 2026-12-22, on v1.35.12. § Production producer identity is from 2026-12-24. **Status: production serves mixed records whole, on the pinned kubelet.**
 
 ## Producer remedy (t001)
 
@@ -162,8 +162,21 @@ These steps need a `snapshot.yml` bake, which waits on the `production-snapshot`
 
 **Rollback.** The 2026-12-18 rebuild left one snapshot, so there is no earlier one to re-label. Rolling back means a bake at the earlier pin.
 
-## Remaining (gated)
+## Production producer identity (2026-12-24)
 
-Read the production snapshot's kubelet identity ([README.md](README.md) § Gate), then close t002, t004 and t008.
+The pin is `kubelet_amd64_sha256` in `infra/packer/bex-worker.pkr.hcl`: `e7d1e31adc36a9eff7fa51519e4fd5e2d354349ba94ca758ee5b733912762101`.
 
-m199's first-chunk history stamps are deployed and verified (w4/done/m199), which satisfies the combined-identity dependency.
+- **Snapshot.** `bex-worker-k8s-1-35-r20261218` (Hetzner image 470645022) carries `bex.co/kubelet=e7d1e31adc36`. All 19 production servers boot from that image.
+- **Nodes.** The kubelet's full sha256 equals the pin on all 17 nodes read, which cover every pool:
+
+| pool | nodes read | what was hashed |
+| --- | --- | --- |
+| control plane | 3 of 3 | `/usr/bin/kubelet` and the running process's `/proc/<pid>/exe` |
+| tenant (`tenant-0`, `burst`, `lg`, `xl`) | 12 of 12 | `/usr/bin/kubelet` |
+| platform | 1 of 3 | `/usr/bin/kubelet` |
+| sandbox | 1 of 1 | `/usr/bin/kubelet` |
+
+- **How.** Control planes over SSH with the pinned host key; tenant nodes through node-exporter's read-only host mount; platform and sandbox through one unprivileged pod each that mounted only that file. Both pods and the kubeconfig were deleted.
+- **Not read:** two platform nodes, which boot the same image, and the running process outside the control plane.
+
+m199's first-chunk history stamps are deployed and verified (w4/done/m199), which satisfies the combined-identity dependency. The 500 from history with Loki unreachable is filed as w4/864.

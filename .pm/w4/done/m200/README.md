@@ -1,19 +1,19 @@
 # w4 · m200 — Preserve logical records in mixed stdout/stderr pod logs
 
-**Worker:** worker4 **Goal:** complete stdout and stderr records survive live/fallback pod-log reads without joining or splitting their message bytes. **Status:** todo (t001, t003, t005, t006 and t007 done)
+**Worker:** worker4 **Goal:** complete stdout and stderr records survive live/fallback pod-log reads without joining or splitting their message bytes. **Status:** done
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
 | t001 | Prove complete-record framing at the Kubernetes log producer — **DONE** | 50m | — |
-| t002 | Build and pin the proved producer artifact through the worker-image workflow | 55m | w4/m200/t001 |
+| t002 | Build and pin the proved producer artifact through the worker-image workflow — **DONE** | 55m | w4/m200/t001 |
 | t003 | Audit and verify the global producer consumers and temporal options — **DONE** | 50m | w4/m200/t001 |
-| t004 | Verify the producer artifact through the real pod API and live dashboard | 45m | w4/m200/t002, w4/m200/t003 |
+| t004 | Verify the producer artifact through the real pod API and live dashboard — **DONE** | 45m | w4/m200/t002, w4/m200/t003 |
 | t005 | Render parity — **DONE** | 20m | w4/m200/t004 |
 | t006 | Simplify — **DONE** | 15m | w4/m200/t005 |
 | t007 | Test coverage — **DONE** | 50m | w4/m200/t005 |
-| t008 | Closeout | 20m | w4/m200/t006, w4/m200/t007, w4/m199/t006 |
+| t008 | Closeout — **DONE** | 20m | w4/m200/t006, w4/m200/t007, w4/m199/t006 |
 
 ## Definition of done
 
@@ -60,3 +60,7 @@ The live replay, the dashboard walk, the w4/m96 cron walk and the Loki-down chec
 - **结论：** 用户已在本 checkout 的 `.env` 放入 `HCLOUD_TOKEN`；2026-12-23 用它请求 Hetzner API 返回 200。上文 Gate 的条件已满足，快照标签尚未读取。
 - **worker 下一步：** 按上文 Gate 的步骤核对 kubelet。一致则关闭 t002、t004、t008；不一致则写明结果，重新烘焙和滚动节点前先停放。
 - **验收不变。**
+
+## Closed 2026-12-24
+
+The snapshot's `bex.co/kubelet` label is `e7d1e31adc36`, and the kubelet's sha256 equals the pin on 17 of 19 nodes, every pool included ([verification.md](verification.md) § Production producer identity). No bake or node roll was needed. t002, t004 and t008 close.
