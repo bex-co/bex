@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sync"
 
 	jsonpatch "github.com/evanphx/json-patch/v5"
@@ -262,7 +263,8 @@ func (s *Stage) Publish(ctx context.Context) (*appv1alpha1.App, error) {
 // kept, a release stamped since gets live's spec, which this change has not
 // touched, and a release adopted since gets none. Every staged write is
 // save-only (ApplyServicePatch, rollout.WithSaveOnly, PatchHeld), so none
-// stamps a release or selects a release image for rebase to carry.
+// stamps a release or selects a release image for rebase to carry; a change
+// that deploys (PatchChange) stamps its release on the App rebase answers.
 //
 // A deploy requested since the change was read may have pinned a commit and
 // minted a clone token on live. A change that leaves that deploy's source
@@ -294,6 +296,9 @@ func (s *Stage) rebase(live *appv1alpha1.App) (*appv1alpha1.App, error) {
 		return nil, err
 	}
 	from, to := &s.original.Spec, &s.staged.Spec
+	if !apiequality.Semantic.DeepEqual(from.Env, live.Spec.Env) {
+		next.Spec.Env = rebaseEnv(from.Env, to.Env, live.Spec.Env)
+	}
 	if to.Repo != from.Repo && to.CloneSecret == "" {
 		next.Spec.CloneSecret = ""
 	}
@@ -312,6 +317,55 @@ func (s *Stage) rebase(live *appv1alpha1.App) (*appv1alpha1.App, error) {
 		return nil, err
 	}
 	return next, nil
+}
+
+// rebaseEnv applies the change from one spec.env to another to live's, one
+// variable at a time. A merge patch replaces the whole list, which would put
+// back a variable another write moved to the env store since, and spec.env
+// wins over that store (w36/033).
+func rebaseEnv(from, to, live []appv1alpha1.EnvVar) []appv1alpha1.EnvVar {
+	named := func(name string) func(appv1alpha1.EnvVar) bool {
+		return func(v appv1alpha1.EnvVar) bool { return v.Name == name }
+	}
+	next := slices.Clone(live)
+	for _, v := range from {
+		if !slices.ContainsFunc(to, named(v.Name)) {
+			next = slices.DeleteFunc(next, named(v.Name))
+		}
+	}
+	for _, v := range to {
+		if i := slices.IndexFunc(from, named(v.Name)); i >= 0 && apiequality.Semantic.DeepEqual(from[i], v) {
+			continue
+		}
+		if i := slices.IndexFunc(next, named(v.Name)); i >= 0 {
+			next[i] = v
+		} else {
+			next = append(next, v)
+		}
+	}
+	return next
+}
+
+// PatchChange writes the change from read to changed onto the live App, under
+// its lock: only what the change touches, so whatever landed since read stays
+// (w36/033). settle completes each attempt on the App about to be stored, given
+// the live spec from before the change: it stamps the release that runs the
+// change, or holds the change for the next deploy. It runs again when the write
+// loses a race, as PatchAppLocked's mutate does. a is the App as last read, and
+// ends as the App stored.
+func PatchChange(ctx context.Context, cl client.Client, a, read, changed *appv1alpha1.App, settle func(next *appv1alpha1.App, before appv1alpha1.AppSpec) error) error {
+	change := &Stage{original: read, staged: changed}
+	return PatchAppLocked(ctx, cl, a, func(a *appv1alpha1.App) error {
+		next, err := change.rebase(a)
+		if err != nil {
+			return err
+		}
+		if err := settle(next, a.Spec); err != nil {
+			return err
+		}
+		*a = *next
+		return nil
+	})
 }
 
 // PatchHeld applies mutate to a and writes it as one change held for the next

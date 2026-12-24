@@ -64,7 +64,7 @@
 - [x] **030** — **DONE 2026-12-23** — [A Blueprint sync that only saves holds its source when a deploy lands beside it](done/030.md) (~40m) ← found during w36/018, 2026-12-23
 - [ ] **031** — [A verb that asks for a weaker role, or a key permission that covers more, also fails a test that says to ask first](031.md) (~1h) ← found during w36/019, 2026-12-23
 - [ ] **032** — [The loop guard tells a loop that broke a deploy which was already red for another reason](032.md) (~1h) ← found during w36/020, 2026-12-23
-- [ ] **033** — [A Blueprint sync that deploys keeps a setting saved while it runs](033.md) (~1h) ← found during w36/030, 2026-12-23
+- [x] **033** — **DONE 2026-12-23** — [A Blueprint sync that deploys keeps a setting saved while it runs](done/033.md) (~1h) ← found during w36/030, 2026-12-23
 - [x] **008** — [Refresh sandbox log access and membership on every live check](done/008.md) (~45m) ← transferred from w34-routine/460, sandbox logs brainstorm item 1, checked at `d535540db8` on 2026-12-12
 - [x] **009** — [Check the selected sandbox and time range before opening the stream](done/009.md) (~55m) ← transferred from w34-routine/451, item 2, checked at `d535540db8` on 2026-12-12
 - [x] **010** — [Withhold `Sandbox.source` email, cron-run `triggeredBy`/`canceledBy` emails, and `serviceInstances.deployId` from scoped keys and Billing callers lacking their Render permissions](done/010.md) (~55m) ← from `/pm-brainstorm one aspect of render parity for w36` 2026-12-10 (scoped API keys, items 1–2 remainders), re-verified at `origin/main` `5f66615a4b` on 2026-12-12; transferred from w34-routine/453 (remainder), 454, 247

@@ -5646,14 +5646,18 @@ func (s *Service) patchChangedStackService(ctx context.Context, req CreateReques
 	// Behind a deploy the operator has not adopted yet, the sync's release
 	// waits for that adoption and then pends behind it, rather than replacing
 	// it (Render's Wait, w8/390).
+	lister, _ := s.Store.(rollout.DeployLister)
+	waitUntil := time.Now().Add(rollout.DefaultAdoptionWait)
+	awaitAhead := func(a *appv1alpha1.App) error {
+		return rollout.AwaitAdoption(ctx, s.Client, lister, a, time.Until(waitUntil))
+	}
 	if deploySpecChanged && !hold {
-		lister, _ := s.Store.(rollout.DeployLister)
-		if err := rollout.AwaitAdoption(ctx, s.Client, lister, existing, 0); err != nil {
+		if err := awaitAhead(existing); err != nil {
 			return AppView{}, err
 		}
 	}
 	repoLeft := deploySpecChanged && s.leaveFormerRepo(ctx, existing, final)
-	if hold && (final.Spec.Repo != existing.Spec.Repo || final.Spec.Branch != existing.Spec.Branch) {
+	if deploySpecChanged && (final.Spec.Repo != existing.Spec.Repo || final.Spec.Branch != existing.Spec.Branch) {
 		// As any source save (applySourceChange): a pinned commit belongs to the
 		// source it was resolved from (w5/138).
 		final.Spec.BuildCommit = ""
@@ -5669,30 +5673,16 @@ func (s *Service) patchChangedStackService(ctx context.Context, req CreateReques
 			return AppView{}, fmt.Errorf("update source of truth: %w", err)
 		}
 	}
-	if hold {
-		// final is the change on the App as the sync read it. The marker above
-		// answered with the live App, and PatchHeld applies the change to that.
-		read.DeepCopyInto(existing)
-	}
-	base := client.MergeFrom(existing.DeepCopy())
-	if req.applyCopiedEnv != nil && deploySpecChanged {
-		base = client.MergeFromWithOptions(existing.DeepCopy(), client.MergeFromWithOptimisticLock{})
-	}
-	oldCloneSecret := existing.Spec.CloneSecret
+	// final is the change on the App as the sync read it. The marker above
+	// answered with the live App, which the write below applies the change to.
+	live := existing.DeepCopy()
+	read.DeepCopyInto(existing)
 	if deploySpecChanged {
-		if !hold {
-			metav1.SetMetaDataAnnotation(&existing.ObjectMeta, appv1alpha1.AnnotationReleaseGeneration, strconv.FormatInt(existing.Generation+1, 10))
-			// This release runs every saved change, so nothing is pending behind
-			// it: not persistBlueprintIntent's marker, nor a later one a resync
-			// wrote over a deploy that landed since (store's holdCopiedSource).
-			delete(existing.Annotations, appv1alpha1.AnnotationPendingSourceGeneration)
-			delete(existing.Annotations, appv1alpha1.AnnotationRepoEmpty)
-		}
 		// final already holds desired applied over existing (the change probe
 		// above), so adopt it instead of running a second apply pass.
 		existing.Spec = final.Spec
-		// Before ensureCloneSecret below, which reads the id as a grant the
-		// service has held to the repository it now builds.
+		// Before the write below mints a clone credential, which reads the id
+		// as a grant the service has held to the repository it now builds.
 		if repoLeft {
 			core.SetGitHubRepoID(existing, core.GitHubRepoID(final))
 		}
@@ -5728,58 +5718,30 @@ func (s *Service) patchChangedStackService(ctx context.Context, req CreateReques
 			return AppView{}, err
 		}
 	}
-	if deploySpecChanged && !hold {
-		// The redeploy builds the branch tip its deploy row records, as a
-		// deploy trigger does, never a commit an earlier deploy pinned; an
-		// unresolved tip builds the branch (w5/138).
-		commit := s.resolveDeployCommit(ctx, s.AppWorkspace(ctx, existing), existing.Spec.Repo, existing.Spec.Branch)
-		existing.Spec.BuildCommit = commit.Hash
-		if err := s.recordBlueprintRedeploy(ctx, existing, commit); err != nil {
-			return AppView{}, err
-		}
-		secretName, err := s.ensureCloneSecret(ctx, existing)
-		if err != nil {
-			return AppView{}, err
-		}
-		if secretName != "" {
-			existing.Spec.CloneSecret = secretName
-		}
-		// An explicit registry binding is projector-owned and names a
-		// deterministic Secret; materialize it as a redeploy does.
-		if existing.Spec.RegistryCredentialID != nil {
-			pullSecretName, err := s.ensureExternalRegistryPullSecret(ctx, existing)
-			if err != nil {
-				return AppView{}, err
-			}
-			existing.Spec.ExternalRegistryPullSecret = pullSecretName
-		}
-		existing.Spec.RestartedAt = s.Now().UTC().Format(time.RFC3339)
-	}
 	// Mark the initialDeployHook as ran so subsequent syncs skip it (w2/m45).
 	if changes.markHookRan {
 		metav1.SetMetaDataAnnotation(&existing.ObjectMeta, initialDeployHookRanAnnotation, "true")
 	}
 	resourcemeta.Touch(existing, s.Now())
-	if hold {
-		// Decided on the live App: a deploy that landed since the read, the
-		// first push's or a Resume's, runs the spec it was requested with, and
-		// the change waits for the next one (w36/030).
-		if err := rollout.PatchHeld(ctx, s.Client, read, func(a *appv1alpha1.App) { *a = *existing }); err != nil {
+	deployed := false
+	if deploySpecChanged {
+		var err error
+		if deployed, err = s.patchStackSpec(ctx, live, read, existing, hold, awaitAhead); err != nil {
 			return AppView{}, err
 		}
-		*existing = *read
-	} else if err := s.Client.Patch(ctx, existing, base); err != nil {
+		*existing = *live
+	} else if err := s.Client.Patch(ctx, existing, client.MergeFrom(read)); err != nil {
 		return AppView{}, err
 	}
 	if req.copiedEnvCommitted != nil && deploySpecChanged {
 		*req.copiedEnvCommitted = true
 	}
-	if repoLeft && oldCloneSecret != "" && existing.Spec.CloneSecret == "" {
+	if repoLeft && read.Spec.CloneSecret != "" && existing.Spec.CloneSecret == "" {
 		if err := s.deleteCloneSecret(ctx, existing.Namespace, existing.Name); err != nil {
 			log.Printf("apps: clear clone secret for %s after a Blueprint source change: %v", existing.Name, err)
 		}
 	}
-	if deploySpecChanged && !hold {
+	if deployed {
 		noteBlueprintDeploy(ctx, existing)
 	}
 	recordHostClaims(ctx, existing)
@@ -5797,6 +5759,107 @@ func (s *Service) patchChangedStackService(ctx context.Context, req CreateReques
 		return s.ConfigureMaintenanceMode(verbCtx, ref, maintenanceModeView(final.Spec.MaintenanceMode))
 	}
 	return s.view(existing), nil
+}
+
+// patchStackSpec writes a sync's spec change, from the App the sync read to
+// changed, onto live, the App as last read, and reports whether it deployed. A
+// setting, a suspend or a deploy that landed since the read stays (w36/033):
+// the write is decided against the live App under its lock, its release is that
+// App's next generation, and the deploy row opened after it names that release.
+//
+// A change the caller holds waits for the next deploy, and so does one that
+// finds the service suspended since: a deploy that landed ahead of it, the
+// first push's or a Resume's, runs the spec it was requested with (w36/030).
+func (s *Service) patchStackSpec(ctx context.Context, live, read, changed *appv1alpha1.App, hold bool, awaitAhead func(*appv1alpha1.App) error) (bool, error) {
+	var release int64
+	var inputs stackReleaseInputs
+	sourceChanged := blueprintSourceChangeOf(&read.Spec, &changed.Spec) != blueprintSourceKept
+	if err := rollout.PatchChange(ctx, s.Client, live, read, changed, func(next *appv1alpha1.App, before appv1alpha1.AppSpec) error {
+		release = 0
+		if sourceChanged {
+			// The source is one setting, as on the row persistBlueprintIntent
+			// wrote: a branch saved beside it was the former repository's.
+			next.Spec.Repo, next.Spec.Image, next.Spec.Branch = changed.Spec.Repo, changed.Spec.Image, changed.Spec.Branch
+			next.Spec.RegistryCredentialID = changed.Spec.RegistryCredentialID
+			if changed.Spec.Repo != "" || changed.Spec.Image != "" {
+				next.Spec.BuildSource = nil
+			}
+		}
+		if hold || next.Spec.Suspended {
+			return core.HoldForNextDeploy(next, before)
+		}
+		// Behind a deploy that landed since the sync's first wait too. The
+		// adoption then loses this attempt's lock, so the next one reads it.
+		if err := awaitAhead(next); err != nil {
+			return err
+		}
+		if err := inputs.resolve(ctx, s, next); err != nil {
+			return err
+		}
+		release = next.Generation + 1
+		core.StampReleaseGeneration(next, release)
+		// This release runs every saved change, so nothing is pending behind
+		// it: not persistBlueprintIntent's marker, nor a later one a resync
+		// wrote over a deploy that landed since (store's holdCopiedSource).
+		delete(next.Annotations, appv1alpha1.AnnotationPendingSourceGeneration)
+		delete(next.Annotations, appv1alpha1.AnnotationRepoEmpty)
+		// The redeploy builds the branch tip its deploy row records, as a
+		// deploy trigger does, never a commit an earlier deploy pinned; an
+		// unresolved tip builds the branch (w5/138).
+		next.Spec.BuildCommit = inputs.commit.Hash
+		if inputs.cloneSecret != "" {
+			next.Spec.CloneSecret = inputs.cloneSecret
+		}
+		if next.Spec.RegistryCredentialID != nil {
+			next.Spec.ExternalRegistryPullSecret = inputs.pullSecret
+		}
+		// Nanoseconds, as a deploy trigger's: a push's deploy that landed in
+		// the same second must not leave this release looking like its own.
+		next.Spec.RestartedAt = s.Now().UTC().Format(time.RFC3339Nano)
+		return nil
+	}); err != nil {
+		return false, err
+	}
+	if release == 0 {
+		return false, nil
+	}
+	s.recordBlueprintRedeploy(ctx, live, release, inputs.commit)
+	return true, nil
+}
+
+// stackReleaseInputs is what a sync's release takes from outside its App: the
+// branch tip it builds, and the credentials it clones and pulls with.
+type stackReleaseInputs struct {
+	resolvedFor             *appv1alpha1.App
+	commit                  store.CommitInfo
+	cloneSecret, pullSecret string
+}
+
+// resolve reads the inputs for a, unless an earlier attempt of the same write
+// read them for the same source and no deploy has been requested since: a push
+// that deployed meanwhile moved the branch tip. An attempt that only lost its
+// lock to the operator's status writes is then quick enough to win the next.
+func (in *stackReleaseInputs) resolve(ctx context.Context, s *Service, a *appv1alpha1.App) error {
+	if was := in.resolvedFor; was != nil && was.Spec.Repo == a.Spec.Repo && was.Spec.Branch == a.Spec.Branch && was.Spec.Image == a.Spec.Image &&
+		sameStringPtr(was.Spec.RegistryCredentialID, a.Spec.RegistryCredentialID) &&
+		was.Annotations[appv1alpha1.AnnotationReleaseGeneration] == a.Annotations[appv1alpha1.AnnotationReleaseGeneration] {
+		return nil
+	}
+	in.commit = s.resolveDeployCommit(ctx, s.AppWorkspace(ctx, a), a.Spec.Repo, a.Spec.Branch)
+	var err error
+	if in.cloneSecret, err = s.ensureCloneSecret(ctx, a); err != nil {
+		return err
+	}
+	// An explicit registry binding is projector-owned and names a
+	// deterministic Secret; materialize it as a redeploy does.
+	in.pullSecret = ""
+	if a.Spec.RegistryCredentialID != nil {
+		if in.pullSecret, err = s.ensureExternalRegistryPullSecret(ctx, a); err != nil {
+			return err
+		}
+	}
+	in.resolvedFor = a.DeepCopy()
+	return nil
 }
 
 // leaveFormerRepo drops from final what belongs to the repository existing
@@ -5965,21 +6028,21 @@ func equalDiskFields(a, b *appv1alpha1.DiskSpec) bool {
 	return a.Name == b.Name && a.MountPath == b.MountPath && a.SizeGB == b.SizeGB
 }
 
-// recordBlueprintRedeploy records the blueprint redeploy row, building commit,
-// for a changed existing service; a nil Store or an unmanaged App records
-// nothing.
-func (s *Service) recordBlueprintRedeploy(ctx context.Context, existing *appv1alpha1.App, commit store.CommitInfo) error {
-	if s.Store == nil {
-		return nil
+// recordBlueprintRedeploy records the deploy row of the release a sync stamped
+// on a, building commit; a nil Store or an unmanaged App records nothing. A
+// failed insert is logged, not returned, as after any App write that rolls a
+// release (rollout.Tracker.Open): the change is live by then, and a sync that
+// reported it failed would find nothing left to retry.
+func (s *Service) recordBlueprintRedeploy(ctx context.Context, a *appv1alpha1.App, release int64, commit store.CommitInfo) {
+	id := s.blueprintIntentRow(a)
+	if id == "" {
+		return
 	}
-	if id := managedAppID(existing); id != "" {
-		// existing carries the synced spec, and the status its instances run.
-		rowCtx := store.WithReleasePlan(store.WithAdoptedRelease(ctx, existing), existing)
-		if _, err := s.Store.CreateDeploy(store.WithDeployRuntime(rowCtx, core.EffectiveRuntime(existing.Spec, existing.Spec.Type)), id, store.TriggerBlueprintSync, existing.Spec.Image, existing.Generation+1, commit, core.SubjectFrom(ctx), false); err != nil {
-			return fmt.Errorf("recording redeploy: %w", err)
-		}
+	// a carries the synced spec, and the status its instances run.
+	rowCtx := store.WithReleasePlan(store.WithAdoptedRelease(ctx, a), a)
+	if _, err := s.Store.CreateDeploy(store.WithDeployRuntime(rowCtx, core.EffectiveRuntime(a.Spec, a.Spec.Type)), id, store.TriggerBlueprintSync, a.Spec.Image, release, commit, core.SubjectFrom(ctx), false); err != nil {
+		log.Printf("apps: record the Blueprint deploy of %s: %v", a.Name, err)
 	}
-	return nil
 }
 
 // initialDeployHookState reconciles a re-applied initialDeployHook with an

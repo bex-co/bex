@@ -3,12 +3,16 @@ package apps
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -151,6 +155,195 @@ func TestBlueprintReleaseIsNotHeldByAResyncThatCopiedItsRow(t *testing.T) {
 	pending, held := appv1alpha1.GenerationAnnotation(stored, appv1alpha1.AnnotationPendingSourceGeneration)
 	if released, _ := appv1alpha1.GenerationAnnotation(stored, appv1alpha1.AnnotationReleaseGeneration); held && released < pending {
 		t.Fatalf("the sync's release %d is held behind generation %d", released, pending)
+	}
+}
+
+// TestABlueprintSyncThatDeploysKeepsWhatLandsBesideIt is w36/033: a sync that
+// deploys marks a source change, writes its rows and may wait for a deploy
+// ahead before it writes the App. A setting, a suspend or a deploy that lands
+// before either App write keeps its effect. The sync's release is a new one,
+// built from what the live App then says, and its deploy row names it. On a
+// service suspended meanwhile the change waits for the next deploy, as any
+// change to a suspended service does.
+func TestABlueprintSyncThatDeploysKeepsWhatLandsBesideIt(t *testing.T) {
+	dropEnv := func(spec *appv1alpha1.AppSpec, name string) {
+		spec.Env = slices.DeleteFunc(spec.Env, func(v appv1alpha1.EnvVar) bool { return v.Name == name })
+	}
+	save := func(a *appv1alpha1.App, change func(spec *appv1alpha1.AppSpec)) {
+		before := *a.Spec.DeepCopy()
+		change(&a.Spec)
+		if err := core.HoldForNextDeploy(a, before); err != nil {
+			t.Fatal(err)
+		}
+		a.Generation++
+	}
+	suspend := func(a *appv1alpha1.App) {
+		a.Generation++
+		a.Spec.Suspended = true
+	}
+	deploy := func(a *appv1alpha1.App) {
+		a.Generation++
+		core.StampReleaseGeneration(a, a.Generation)
+		a.Spec.RestartedAt = "2026-12-23T18:30:00Z"
+		a.Spec.BuildCommit = "main-pushed"
+	}
+	races := map[string]struct {
+		race func(a *appv1alpha1.App, tips map[string]string)
+		// held is the generation the change is held at, "" when the sync
+		// deploys, and recorded the release a record is then kept for.
+		held     string
+		recorded int64
+	}{
+		"nothing": {race: func(*appv1alpha1.App, map[string]string) {}},
+		"settings saved": {race: func(a *appv1alpha1.App, _ map[string]string) {
+			save(a, func(spec *appv1alpha1.AppSpec) {
+				spec.HealthCheckPath = "/livez"
+				spec.IPAllowList = []string{"203.0.113.0/24"}
+			})
+		}},
+		// A sync that leaves the source alone builds the saved one. One that
+		// changes it declares the whole source, as its row does.
+		"a source saved": {race: func(a *appv1alpha1.App, _ map[string]string) {
+			save(a, func(spec *appv1alpha1.AppSpec) {
+				spec.Repo, spec.Branch, spec.BuildCommit, spec.CloneSecret = "https://github.com/bex-co/other", "next", "", ""
+			})
+		}},
+		// The dashboard's environment save moves a variable the file gave to
+		// the env store: left on the spec, the old value would win over it.
+		"a variable saved": {race: func(a *appv1alpha1.App, _ map[string]string) {
+			save(a, func(spec *appv1alpha1.AppSpec) {
+				spec.EnvFromSecret = "own-source-env"
+				dropEnv(spec, "SAVED")
+			})
+		}},
+		"suspended": {race: func(a *appv1alpha1.App, _ map[string]string) { suspend(a) }, held: "9"},
+		"suspended, and a Resume's deploy requested": {race: func(a *appv1alpha1.App, _ map[string]string) {
+			suspend(a)
+			deploy(a)
+			a.Annotations[appv1alpha1.AnnotationResumeReleaseGeneration] = strconv.FormatInt(a.Generation, 10)
+		}, held: "10", recorded: 9},
+		"a push deployed": {race: func(a *appv1alpha1.App, tips map[string]string) {
+			tips["main"] = "main-pushed"
+			deploy(a)
+		}},
+		"a push deployed and adopted": {race: func(a *appv1alpha1.App, tips map[string]string) {
+			tips["main"] = "main-pushed"
+			deploy(a)
+			a.Status.ReleaseGeneration = a.Generation
+		}},
+	}
+	syncs := map[string]struct {
+		writes int // a source change marks the App before its row
+		change func(spec *appv1alpha1.AppSpec)
+	}{
+		"a setting": {writes: 1, change: func(spec *appv1alpha1.AppSpec) { spec.StartCommand = "node new.js" }},
+		"a plan":    {writes: 1, change: func(spec *appv1alpha1.AppSpec) { spec.Tier = "starter" }},
+		"variables": {writes: 1, change: func(spec *appv1alpha1.AppSpec) {
+			dropEnv(spec, "DROPPED")
+			spec.Env = mergeBlueprintEnv(spec.Env, []appv1alpha1.EnvVar{{Name: "DECLARED", Value: "new"}, {Name: "ADDED", Value: "1"}})
+		}},
+		"a branch": {writes: 2, change: func(spec *appv1alpha1.AppSpec) { spec.Repo, spec.Branch = "https://github.com/bex-co/bex", "release" }},
+		"a repository": {writes: 2, change: func(spec *appv1alpha1.AppSpec) {
+			spec.Repo, spec.Branch = "https://github.com/expressjs/express", "main"
+		}},
+	}
+	for syncName, sync := range syncs {
+		for raceName, tc := range races {
+			for write := 1; write <= sync.writes; write++ {
+				t.Run(fmt.Sprintf("%s/%s/before write %d", syncName, raceName, write), func(t *testing.T) {
+					app := blueprintIntentApp(true)
+					app.Spec.BuildCommit, app.Spec.CloneSecret = "main-old", "own-source-clone"
+					app.Spec.Env = []appv1alpha1.EnvVar{{Name: "SAVED", Value: "old"}, {Name: "DROPPED", Value: "old"}, {Name: "DECLARED", Value: "old"}}
+					core.StampReleaseGeneration(app, 7)
+					app.Status.ReleaseGeneration = 7
+					st := &recordingStore{}
+					svc, cl := newService(st, app)
+					commits := &commitsByRef{tips: map[string]string{"main": "main-tip", "next": "next-tip", "release": "release-tip"}}
+					clones := &fakeCloneTokens{token: "fresh", ok: true}
+					svc.Commits, svc.GitHub = commits, clones
+					key := client.ObjectKeyFromObject(app)
+					var landed, stored appv1alpha1.App
+					writes := observeAppWrites(svc, cl)
+					n := 0
+					writes.beforePatch = func(ctx context.Context, inner client.WithWatch) error {
+						if n++; n != write {
+							return nil
+						}
+						if err := inner.Get(ctx, key, &landed); err != nil {
+							return err
+						}
+						tc.race(&landed, commits.tips)
+						return inner.Update(ctx, landed.DeepCopy())
+					}
+					existing := getApp(t, cl, app.Name)
+					final := existing.DeepCopy()
+					sync.change(&final.Spec)
+					if _, err := svc.patchChangedStackService(context.Background(), CreateRequest{Name: app.Name}, existing, final, stackChanges{specChanged: true}); err != nil {
+						t.Fatal(err)
+					}
+					if n < sync.writes {
+						t.Fatalf("App writes %d, want at least %d", n, sync.writes)
+					}
+					if err := cl.Get(context.Background(), key, &stored); err != nil {
+						t.Fatal(err)
+					}
+					want := *landed.Spec.DeepCopy()
+					sync.change(&want)
+					movedRepo := want.Repo != landed.Spec.Repo
+					release, _ := appv1alpha1.GenerationAnnotation(&landed, appv1alpha1.AnnotationReleaseGeneration)
+					if tc.held != "" {
+						if movedRepo {
+							want.CloneSecret = ""
+						}
+						if movedRepo || want.Branch != landed.Spec.Branch {
+							want.BuildCommit = ""
+						}
+					} else {
+						release = landed.Generation + 1
+						want.BuildCommit, want.CloneSecret = commits.tips[want.Branch], appv1alpha1.CloneSecretName(app.Name)
+						if stored.Spec.RestartedAt == landed.Spec.RestartedAt {
+							t.Errorf("restartedAt = %q, the one it found: the sync's release needs its own", stored.Spec.RestartedAt)
+						}
+						want.RestartedAt = stored.Spec.RestartedAt
+						if clones.lastRepo != want.Repo {
+							t.Errorf("clone token minted for %q, want the repository the release builds, %q", clones.lastRepo, want.Repo)
+						}
+					}
+					if !apiequality.Semantic.DeepEqual(stored.Spec, want) {
+						t.Errorf("spec = %+v\nwant the sync's own change on the live one: %+v", stored.Spec, want)
+					}
+					if !apiequality.Semantic.DeepEqual(existing.Spec, stored.Spec) {
+						t.Errorf("the apply goes on with %+v, want the App it wrote %+v", existing.Spec, stored.Spec)
+					}
+					if got, _ := appv1alpha1.GenerationAnnotation(&stored, appv1alpha1.AnnotationReleaseGeneration); got != release {
+						t.Errorf("release = %d, want %d", got, release)
+					}
+					if got := stored.Annotations[appv1alpha1.AnnotationPendingSourceGeneration]; got != tc.held {
+						t.Errorf("pending generation = %q, want %q", got, tc.held)
+					}
+					if tc.held != "" {
+						if len(st.deployCalls) != 0 {
+							t.Errorf("deploy rows = %+v, want none: a suspended service deploys nothing", st.deployCalls)
+						}
+						rec, err := appv1alpha1.RequestedReleaseOf(&stored)
+						if err != nil {
+							t.Fatal(err)
+						}
+						if tc.recorded == 0 {
+							if rec != nil {
+								t.Errorf("record %+v, want none", rec)
+							}
+						} else if rec == nil || rec.Generation != tc.recorded || !apiequality.Semantic.DeepEqual(rec.Spec, landed.Spec) {
+							t.Errorf("record %+v; want release %d with the spec it was requested with %+v", rec, tc.recorded, landed.Spec)
+						}
+						return
+					}
+					if len(st.deployCalls) != 1 || st.deployCalls[0].Generation != release || st.deployCalls[0].Commit != want.BuildCommit {
+						t.Errorf("deploy rows = %+v, want one for release %d building %q", st.deployCalls, release, want.BuildCommit)
+					}
+				})
+			}
+		}
 	}
 }
 

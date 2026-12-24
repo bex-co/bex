@@ -20,7 +20,6 @@ import (
 	"context"
 	"reflect"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -112,47 +111,74 @@ func TestACheckedPushBehindAnUnadoptedDeployStaysPending(t *testing.T) {
 
 // w8/390: a Blueprint sync that changes a service behind a deploy the
 // operator has not adopted yet waits for that adoption, then writes its
-// release, which pends behind the deploy in flight instead of replacing it.
+// release, which pends behind the deploy in flight instead of replacing it. It
+// waits as well for a deploy that lands once the sync has begun to write
+// (w36/033).
 func TestABlueprintSyncWaitsForTheDeployAheadToBeAdopted(t *testing.T) {
-	ls := &listingStore{recordingStore: &recordingStore{}, open: []store.Deploy{{ID: "dep-ahead", Status: store.DeployCreated, Generation: 2}}}
-	existing := managedApp("web", "srv-1")
-	existing.Spec.Image = "old:1"
-	existing.Generation = 2
-	existing.Status.ReleaseGeneration = 1
-	svc, cl := newService(ls, existing)
-	var patchedAt atomic.Int64
-	svc.Client = interceptor.NewClient(cl.(client.WithWatch), interceptor.Funcs{
-		Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
-			stored := &appv1alpha1.App{}
-			if err := c.Get(ctx, client.ObjectKeyFromObject(obj), stored); err != nil {
+	for name, landsLate := range map[string]bool{"requested before the sync": false, "requested beside its marker": true} {
+		t.Run(name, func(t *testing.T) {
+			ls := &listingStore{recordingStore: &recordingStore{}}
+			existing := managedApp("web", "srv-1")
+			existing.Spec.Image = "old:1"
+			existing.Generation = 1
+			existing.Status.ReleaseGeneration = 1
+			svc, cl := newService(ls, existing)
+			ctx := context.Background()
+			update := func(change func(a *appv1alpha1.App)) error {
+				live := &appv1alpha1.App{}
+				if err := cl.Get(ctx, client.ObjectKeyFromObject(existing), live); err != nil {
+					return err
+				}
+				change(live)
+				return cl.Update(ctx, live)
+			}
+			adopted := make(chan error, 1)
+			requestDeploy := func() error {
+				ls.open = []store.Deploy{{ID: "dep-ahead", Status: store.DeployCreated, Generation: 2}}
+				err := update(func(a *appv1alpha1.App) {
+					a.Generation = 2
+					core.StampReleaseGeneration(a, 2)
+				})
+				go func() {
+					time.Sleep(300 * time.Millisecond)
+					adopted <- update(func(a *appv1alpha1.App) { a.Status.ReleaseGeneration = 2 })
+				}()
 				return err
 			}
-			patchedAt.Store(stored.Status.ReleaseGeneration)
-			return c.Patch(ctx, obj, patch, opts...)
-		},
-	})
-	go func() {
-		time.Sleep(300 * time.Millisecond)
-		adopted := &appv1alpha1.App{}
-		if err := cl.Get(context.Background(), client.ObjectKeyFromObject(existing), adopted); err != nil {
-			t.Error(err)
-			return
-		}
-		adopted.Status.ReleaseGeneration = 2
-		if err := cl.Update(context.Background(), adopted); err != nil {
-			t.Error(err)
-		}
-	}()
-	start := time.Now()
-	changed := "services:\n  - {name: web, type: web, runtime: image, image: {url: new:1}}\n"
-	if _, err := svc.DeployStack(context.Background(), DeployRequest{Manifest: changed}); err != nil {
-		t.Fatalf("DeployStack: %v", err)
-	}
-	if got := getApp(t, cl, "web"); got.Spec.Image != "new:1" || len(ls.deployCalls) != 1 || ls.deployCalls[0].Trigger != store.TriggerBlueprintSync {
-		t.Fatalf("sync: image %q, rows %+v; want the changed service redeployed once", got.Spec.Image, ls.deployCalls)
-	}
-	if took := time.Since(start); patchedAt.Load() != 2 || took < 250*time.Millisecond {
-		t.Fatalf("the sync reached the App after %s with release %d adopted; want it after the operator adopted release 2", took, patchedAt.Load())
+			var patches, patchedAt int64
+			svc.Client = interceptor.NewClient(cl.(client.WithWatch), interceptor.Funcs{
+				Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+					if patches++; patches == 1 && landsLate {
+						if err := requestDeploy(); err != nil {
+							return err
+						}
+					}
+					if err := c.Patch(ctx, obj, patch, opts...); err != nil {
+						return err
+					}
+					patchedAt = obj.(*appv1alpha1.App).Status.ReleaseGeneration
+					return nil
+				},
+			})
+			if !landsLate {
+				if err := requestDeploy(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			changed := "services:\n  - {name: web, type: web, runtime: image, image: {url: new:1}}\n"
+			if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: changed}); err != nil {
+				t.Fatalf("DeployStack: %v", err)
+			}
+			if err := <-adopted; err != nil {
+				t.Fatal(err)
+			}
+			if got := getApp(t, cl, "web"); got.Spec.Image != "new:1" || len(ls.deployCalls) != 1 || ls.deployCalls[0].Trigger != store.TriggerBlueprintSync || ls.deployCalls[0].Generation != 3 {
+				t.Fatalf("sync: image %q, rows %+v; want the changed service redeployed once, as release 3", got.Spec.Image, ls.deployCalls)
+			}
+			if patchedAt != 2 {
+				t.Fatalf("the sync's release reached the App with release %d adopted; want it after the operator adopted release 2", patchedAt)
+			}
+		})
 	}
 }
 
