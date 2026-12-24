@@ -334,8 +334,8 @@ var renderPathParameterPatternCompatibility = map[string]map[string]string{
 // logs.PaginationLogLimit (1000) lines on every scroll-to-load request
 // (render-oss/cli pkg/tui/views/logview.go), against Render's own API, while
 // the pinned spec declares `limit` at most 100. The gate admits the CLI's
-// 1000; the logs service still serves at most 100 lines a page, with hasMore
-// and cursors to page on (logs.maxLogLimit, w3/m475).
+// 1000 (w3/m475), and the logs service serves a page that size, as Render's
+// live /v1/logs does (w6/359).
 var renderQueryMaximumCompatibility = map[string]map[string]float64{
 	"list-logs": {"limit": 1000},
 }

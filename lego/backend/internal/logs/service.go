@@ -191,21 +191,15 @@ func mergedLabelValues(label string, values []string) []string {
 	return slices.Compact(out)
 }
 
-// Render defaults the logs `limit` to 20 and caps it at 100; bex matches so a
-// Render client sees identical paging. defaultLogTail caps the MCP list_logs
-// read when the caller gives no limit.
+// Render defaults the logs `limit` to 20 and its pinned spec caps it at 100.
+// defaultLogTail caps the MCP list_logs read when the caller gives no limit.
 //
-// REST's list-logs admits up to 1000, the page the pinned Render CLI's viewer
-// asks for on every scroll (internal/api renderQueryMaximumCompatibility), and
-// still serves at most maxLogLimit lines with hasMore and cursors, so the
-// viewer keeps paging. Whether Render's server fills such a page past 100 is
-// unverified; serving 100 is w3/m475's recorded recommendation, not a user
-// sign-off (docs/ADR018/logs.md, Application logs).
-//
-// GraphQL's read of one resource serves up to maxRESTLogLimit: Render's
-// dashboard Download logs pages its own GraphQL logs 1,000 lines at a time
-// (useDownloadLogs-*.js, read 2026-12-09; w4/820). REST, MCP and a project's
-// read keep Render's public 100.
+// REST's list-logs admits and serves up to maxRESTLogLimit (1,000), as
+// Render's live /v1/logs does whatever its scope (read 2026-12-23, w6/359).
+// GraphQL's read of one resource serves the same: Render's dashboard Download
+// logs pages its own GraphQL logs 1,000 lines at a time (useDownloadLogs-*.js,
+// read 2026-12-09; w4/820). MCP list_logs keeps the 100 Render's MCP server
+// refuses past, and a GraphQL project read serves 100.
 const (
 	defaultLogLimit = 20
 	maxLogLimit     = 100
@@ -514,8 +508,8 @@ type LogQuery struct {
 	// page can tell whether any line lies beyond it (queryLogPage).
 	probe bool
 	// maxLimit is the most lines a page of this read serves; zero is
-	// maxLogLimit. Only GraphQL's read of one resource raises it, to
-	// maxRESTLogLimit (w4/820).
+	// maxLogLimit. REST's list-logs (w6/359) and GraphQL's read of one
+	// resource (w4/820) raise it to maxRESTLogLimit.
 	maxLimit int64
 	// projectScope marks a project view's or project-wide scope's read
 	// (w3/m505, w4/m596): its type filter names the scope, not a datastore's

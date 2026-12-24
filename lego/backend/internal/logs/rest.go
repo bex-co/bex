@@ -268,9 +268,13 @@ func (s *Service) logsQuery(r *http.Request) (any, error) {
 	// `direction` to the default before the verb could refuse it.
 	ctx := core.WithRequestMemo(core.WithWorkspace(core.WithAuditVerb(r.Context(), AuditVerbQueryLogs), v.Get("ownerId")))
 	resolved, q, err := s.openLogRead(ctx, logRead{
-		scope:     scopeRequestFromValues(v),
-		filters:   scopeQueryFromValues(v),
-		arguments: func() (LogQuery, error) { return s.restLogQuery(r) },
+		scope:   scopeRequestFromValues(v),
+		filters: scopeQueryFromValues(v),
+		arguments: func() (LogQuery, error) {
+			q, err := s.restLogQuery(r)
+			q.maxLimit = maxRESTLogLimit
+			return q, err
+		},
 	})
 	if err != nil {
 		return nil, err
@@ -1213,8 +1217,11 @@ func parseLogQuery(v url.Values) (LogQuery, error) {
 	return q, nil
 }
 
-// maxRESTLogLimit is the ceiling REST GET /v1/logs admits for the pinned Render
-// CLI's log viewer (w3/m475); pages still clamp to maxLogLimit (100).
+// maxRESTLogLimit is the most lines a REST GET /v1/logs page admits and
+// serves, as Render's does: its live /v1/logs answered limit=1000 with 1,000
+// lines on one resource, three and a whole project, and limit=1001 with 400
+// (read 2026-12-23, w6/359). The pinned Render CLI's viewer asks for it on
+// every scroll (w3/m475).
 const maxRESTLogLimit = 1000
 
 // maxLogResources is how many resources one log read, tail or value

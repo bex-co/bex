@@ -175,7 +175,7 @@ PY
 
 ## Reading a whole build log
 
-In a script, `bex logs` prints **one page**. The history API accepts `--limit` values up to 1000 and caps the requested page size at 100. It keeps lines with the same timestamp together, so a page can contain extra lines. The CLI prints the entries in JSON, YAML or text and drops the API's `hasMore`, `nextStartTime` and `nextEndTime` fields.
+In a script, `bex logs` prints **one page**. The history API accepts `--limit` values up to 1000 and serves a page that size. It keeps lines with the same timestamp together, so a page can contain extra lines. The CLI prints the entries in JSON, YAML or text and drops the API's `hasMore`, `nextStartTime` and `nextEndTime` fields.
 
 **A deploy can log more lines after `finishedAt`.** On a successful web deploy, the primary URL block follows the live line by 1–6 milliseconds. If the release is still serving five minutes later, the port confirmation and its documentation link can appear then. To include those lines, read again after five minutes. Extending the time range doesn't make the command wait.
 

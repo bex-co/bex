@@ -20,8 +20,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -224,26 +226,36 @@ func TestLogPagesSayExactlyWhetherMoreRemain(t *testing.T) {
 	}
 }
 
-// The pinned Render CLI's viewer asks for limit=1000 on every scroll (w3/m475).
-// A page still holds at most maxLogLimit lines, and hasMore compares against
-// that clamp, not the 1000 asked for, so the walk goes on page by page: 250
-// lines come back as 100, 100 and 50, each line once, the last page saying
-// there is no more.
-func TestOversizeLimitServesClampedPagesThatKeepPaging(t *testing.T) {
+// Render's live /v1/logs answers limit=1000 with 1,000 lines and refuses
+// limit=1001 (read 2026-12-23, w6/359); the pinned Render CLI's viewer asks
+// for 1000 on every scroll (w3/m475). A REST page holds the same 1,000, and
+// hasMore compares against it, so 1,050 lines come back as 1,000 and 50 in
+// either direction, each line once, the last page saying there is no more.
+// The store is asked for one line past the page, never more.
+func TestRESTServesRendersThousandLinePage(t *testing.T) {
 	base := time.Date(2026, 7, 5, 0, 0, 0, 0, time.UTC)
 	const start, end = "2026-07-05T00:00:00Z", "2026-07-05T01:00:00Z"
-	const total = 250
+	const total = maxRESTLogLimit + 50
 	var lines []LogEntry
 	for i := range total {
-		lines = append(lines, lineAt(base.Add(time.Duration(i+1)*time.Second), fmt.Sprintf("l%03d", i)))
+		lines = append(lines, lineAt(base.Add(time.Duration(i+1)*time.Second), fmt.Sprintf("l%04d", i)))
 	}
 	svc := storedService(lines...)
+	var mu sync.Mutex
+	var largest int64
+	stored := svc.History
+	svc.History = func(ctx context.Context, namespace string, q LogQuery) ([]LogEntry, error) {
+		mu.Lock()
+		largest = max(largest, q.Limit)
+		mu.Unlock()
+		return stored(ctx, namespace, q)
+	}
 
 	for direction, ends := range map[string][2]string{
-		DirectionBackward: {"l249", "l000"},
-		DirectionForward:  {"l000", "l249"},
+		DirectionBackward: {"l1049", "l0000"},
+		DirectionForward:  {"l0000", "l1049"},
 	} {
-		pages := walkLogPages(t, svc, "resource=web", start, end, 1000, direction)
+		pages := walkLogPages(t, svc, "resource=web", start, end, maxRESTLogLimit, direction)
 		var sizes []int
 		seen := map[string]bool{}
 		for _, page := range pages {
@@ -255,16 +267,22 @@ func TestOversizeLimitServesClampedPagesThatKeepPaging(t *testing.T) {
 				seen[line.Message] = true
 			}
 		}
-		if fmt.Sprint(sizes) != "[100 100 50]" || len(seen) != total {
-			t.Fatalf("%s limit=1000 over %d lines = pages %v (%d distinct lines), want [100 100 50]", direction, total, sizes, len(seen))
+		if fmt.Sprint(sizes) != "[1000 50]" || len(seen) != total {
+			t.Fatalf("%s limit=1000 over %d lines = pages %v (%d distinct lines), want [1000 50]", direction, total, sizes, len(seen))
 		}
-		if first, last := pages[0].Logs[0].Message, pages[2].Logs[49].Message; first != ends[0] || last != ends[1] {
+		if first, last := pages[0].Logs[0].Message, pages[1].Logs[49].Message; first != ends[0] || last != ends[1] {
 			t.Errorf("%s walk runs %s..%s, want %s..%s", direction, first, last, ends[0], ends[1])
 		}
 	}
+	if largest != maxRESTLogLimit+1 {
+		t.Errorf("the store was asked for at most %d lines, want %d: the page and one past it", largest, maxRESTLogLimit+1)
+	}
+	if rec := serveREST(svc, "GET", "/v1/logs?resource=web&startTime="+start+"&endTime="+end+"&limit=1001"); rec.Code != http.StatusBadRequest {
+		t.Errorf("REST limit=1001 = %d %s, want 400", rec.Code, rec.Body.String())
+	}
 
-	// MCP list_logs keeps Render's own handler ceiling of 100 (w9/m799 /
-	// w31/012); GraphQL's page of 1,000 is
+	// MCP list_logs keeps Render's MCP server's ceiling of 100 (its
+	// parseLogsLimit, w9/m799 / w31/012); GraphQL's page of 1,000 is
 	// TestGraphQLServesOneResourceRendersDashboardPage. limit=100 returns a full
 	// page with hasMore on both.
 	schema, err := gqlSchema(svc)
@@ -296,11 +314,48 @@ func TestOversizeLimitServesClampedPagesThatKeepPaging(t *testing.T) {
 	}
 }
 
+// Render's live /v1/logs filled a limit=1000 page across three cron jobs and
+// across a whole project (read 2026-12-23, w6/359): the 1,000 is the page's
+// total, whatever the scope. bex's REST page over three resources and over a
+// project holds 1,000 of their lines, newest first, from every resource.
+func TestRESTThousandLinePageSpansResources(t *testing.T) {
+	base := time.Date(2026, 7, 5, 0, 0, 0, 0, time.UTC)
+	const start, end = "2026-07-05T00:00:00Z", "2026-07-05T01:00:00Z"
+	apps := []string{"web", "api", "worker"}
+	byApp := map[string][]LogEntry{}
+	for i := range 3 * 400 {
+		app := apps[i%len(apps)]
+		byApp[app] = append(byApp[app], lineAt(base.Add(time.Duration(i+1)*time.Second), fmt.Sprintf("%s-%04d", app, i)))
+	}
+	svc := newService(nil, sampleApp("web"), sampleApp("api"), sampleApp("worker"))
+	svc.History = func(ctx context.Context, namespace string, q LogQuery) ([]LogEntry, error) {
+		return storeHistory(byApp[q.App])(ctx, namespace, q)
+	}
+	svc.Projects = &fakeProject{workspace: "tea-home", resources: []savedsearch.Resource{
+		{ID: "web", Name: "storefront", Type: appv1alpha1.TypeWebService},
+		{ID: "api", Name: "api", Type: appv1alpha1.TypeWebService},
+		{ID: "worker", Name: "worker", Type: appv1alpha1.TypeWebService},
+	}}
+	for name, scope := range map[string]string{
+		"three resources": "resource=web&resource=api&resource=worker",
+		"project":         "project=prj-observed",
+	} {
+		page := decodeLogList(t, serveREST(svc, "GET", "/v1/logs?"+scope+"&startTime="+start+"&endTime="+end+"&limit=1000"))
+		perApp := map[string]int{}
+		for _, line := range page.Logs {
+			app, _, _ := strings.Cut(line.Message, "-")
+			perApp[app]++
+		}
+		if len(page.Logs) != maxRESTLogLimit || !page.HasMore || page.Logs[0].Message != "worker-1199" || len(perApp) != len(apps) {
+			t.Errorf("%s limit=1000 = %d lines hasMore=%v from %v, want 1,000 from all three newest first, and more", name, len(page.Logs), page.HasMore, perApp)
+		}
+	}
+}
+
 // Render's dashboard Download logs pages its GraphQL logs 1,000 lines at a
 // time (useDownloadLogs-*.js, read 2026-12-09; w4/820). GraphQL's read of one
-// resource serves that page and the next page picks up after it, while REST
-// asked for the same 1,000 still serves Render's public 100, and so does a
-// project's GraphQL read.
+// resource serves that page and the next page picks up after it, as REST's
+// does (w6/359), while a project's GraphQL read keeps Render's public 100.
 func TestGraphQLServesOneResourceRendersDashboardPage(t *testing.T) {
 	base := time.Date(2026, 7, 5, 0, 0, 0, 0, time.UTC)
 	const start, end = "2026-07-05T00:00:00Z", "2026-07-05T01:00:00Z"
@@ -331,8 +386,8 @@ func TestGraphQLServesOneResourceRendersDashboardPage(t *testing.T) {
 	}
 
 	rest := decodeLogList(t, serveREST(svc, "GET", "/v1/logs?resource=web&startTime="+start+"&endTime="+end+"&limit=1000&direction=forward"))
-	if len(rest.Logs) != maxLogLimit || !rest.HasMore {
-		t.Fatalf("REST limit=1000 = %d lines hasMore=%v, want %d and more", len(rest.Logs), rest.HasMore, maxLogLimit)
+	if len(rest.Logs) != maxRESTLogLimit || !rest.HasMore || rest.Logs[999].Message != "l0999" {
+		t.Fatalf("REST limit=1000 = %d lines hasMore=%v, want l0000..l0999 and more", len(rest.Logs), rest.HasMore)
 	}
 
 	svc.Projects = &fakeProject{workspace: "tea-home", resources: []savedsearch.Resource{

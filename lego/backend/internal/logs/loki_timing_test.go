@@ -29,8 +29,10 @@ package logs
 //	LOKI_TIMING_TARGETS='busy=<namespace>/<app CR name>/<srv- id>;idle=…' \
 //	go test -tags lokitiming -run TestLokiTiming -v -timeout 60m ./internal/logs/
 //
-// LOKI_TIMING_ONLY keeps the shapes whose name holds it (`text`), and
-// LOKI_TIMING_TEXT names the term a text shape searches for.
+// LOKI_TIMING_ONLY keeps the shapes whose name holds it (`text`),
+// LOKI_TIMING_TEXT names the term a text shape searches for, and
+// LOKI_TIMING_LIMIT the page a read fills (default REST's 1,000, w6/359; 100
+// times MCP's).
 //
 // The targets name tenants, so they come from the environment and are never
 // written down in the repository.
@@ -152,9 +154,13 @@ func (s timingShape) String() string {
 
 // query is the LogQuery QueryLogs hands the store for this shape: scoped to the
 // App's incarnation, floored at a Hobby workspace's retention, read one line
-// past Render's 100-line page (queryLogPage's probe), normalized.
+// past the page (queryLogPage's probe), normalized.
 func (s timingShape) query(target timingTarget, now time.Time) LogQuery {
-	q := LogQuery{App: target.app, Types: s.types, Limit: maxLogLimit + 1, Direction: s.direction, probe: true}
+	page := int64(maxRESTLogLimit)
+	if n, err := strconv.ParseInt(os.Getenv("LOKI_TIMING_LIMIT"), 10, 64); err == nil {
+		page = n
+	}
+	q := LogQuery{App: target.app, Types: s.types, Limit: page + 1, Direction: s.direction, probe: true, maxLimit: maxRESTLogLimit}
 	q.appID = target.appID
 	q.retentionFloor = now.Add(-7 * 24 * time.Hour)
 	if s.window > 0 {

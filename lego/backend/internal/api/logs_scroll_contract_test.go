@@ -39,8 +39,9 @@ import (
 // logs.PaginationLogLimit, so a pin bump that changes the page size moves the
 // golden and this replay with it). It runs through the composed handler,
 // Render contract gate included, which refused this exact limit=1000 with a
-// 400 until w3/m475. The answer is a Render log page of at most 100 lines whose
-// cursors the viewer can follow to the oldest line.
+// 400 until w3/m475. The answer is a Render log page of up to 1,000 lines, as
+// Render's own (w6/359), whose cursors the viewer can follow to the oldest
+// line.
 func TestPinnedCLIScrollRequestPages(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "cli", "testdata", "logs-scroll-request.json"))
 	if err != nil {
@@ -86,13 +87,13 @@ func TestPinnedCLIScrollRequestPages(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 250 lines, one a second, up to the scroll window's end.
-	const total = 250
+	// 1,050 lines, one a second, up to the scroll window's end.
+	const total = 1050
 	var lines []logs.LogEntry
 	for i := range total {
 		lines = append(lines, logs.LogEntry{
 			Timestamp: end.Add(time.Duration(i-total+1) * time.Second).Format(time.RFC3339Nano),
-			Message:   fmt.Sprintf("l%03d", i),
+			Message:   fmt.Sprintf("l%04d", i),
 			Labels:    map[string]string{logs.LabelInstance: resource + "-abcde"},
 		})
 	}
@@ -133,12 +134,12 @@ func TestPinnedCLIScrollRequestPages(t *testing.T) {
 			t.Fatalf("page %d does not decode as a Render log list: %v (%s)", page, err, rec.Body)
 		}
 		sizes = append(sizes, len(list.Logs))
-		if page == 0 && (len(list.Logs) == 0 || list.Logs[0].Message != "l249") {
+		if page == 0 && (len(list.Logs) == 0 || list.Logs[0].Message != "l1049") {
 			t.Errorf("the first page does not start at the newest line: %s", rec.Body)
 		}
 		if !list.HasMore {
-			if len(list.Logs) == 0 || list.Logs[len(list.Logs)-1].Message != "l000" {
-				t.Errorf("the walk does not end at the oldest line l000: %s", rec.Body)
+			if len(list.Logs) == 0 || list.Logs[len(list.Logs)-1].Message != "l0000" {
+				t.Errorf("the walk does not end at the oldest line l0000: %s", rec.Body)
 			}
 			break
 		}
@@ -150,10 +151,10 @@ func TestPinnedCLIScrollRequestPages(t *testing.T) {
 		query.Set("endTime", list.NextEndTime)
 		target = golden.Path + "?" + query.Encode()
 	}
-	if fmt.Sprint(sizes) != "[100 100 50]" {
-		t.Errorf("limit=%d over %d lines = pages %v, want [100 100 50]", golden.PaginationLogLimit, total, sizes)
+	if fmt.Sprint(sizes) != "[1000 50]" {
+		t.Errorf("limit=%d over %d lines = pages %v, want [1000 50]", golden.PaginationLogLimit, total, sizes)
 	}
-	if largest > 101 {
-		t.Errorf("the store was asked for %d lines; a page reads at most 100 and one past it", largest)
+	if largest > 1001 {
+		t.Errorf("the store was asked for %d lines; a page reads at most 1,000 and one past it", largest)
 	}
 }
