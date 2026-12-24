@@ -152,6 +152,30 @@ bex's entrypoint plugin answers each row in the same order (`edgeRefusal` in `cl
 - Go's server writes `TRACE`'s HTTP/1.1 status line as `405 Method Not Allowed`.
 - A static site's answer to 257 or more header fields is the web service's, with no `vary`: the entrypoint refuses it before the static site's route runs.
 
+## A request target Go cannot parse, and `*` (w8-routine/m993)
+
+**Captured:** 2026-12-24 23:12–23:18 UTC, with `curl` 8.5.0 and `--path-as-is` over HTTP/2 and HTTP/1.1, on `wc3v.onrender.com` and `create-react-app.onrender.com` (static sites), `httpbin.onrender.com` (a web service) and `api.render.com`. Every host answered every row alike, and no answer below carries an `rndr-id`, so none reached a service. The commands: `curl -g --path-as-is --http2 https://<host>/%zz`, the same with `--http1.1` and over `http://`, `-X HEAD`/`-X POST`/`-X TRACE` for the order, and `--request-target` for `*` and the absolute form.
+
+**The rule.** Go's server refuses a path holding a `%` that two hex digits do not follow; Render's hosts split those targets in two:
+
+- Cloudflare's front answers the target with its own `400` page unless the target ends inside its first bad escape. A `?` or `#` counts as a byte that is not hex, and a bad escape in the query passes.
+- A target whose one fault is an escape its end cuts short (`%`, or `%` and one hex digit, as its last bytes, every earlier escape well formed) is passed on to Render's proxy, a Go server, which cannot parse it either. Over HTTPS the proxy resets it, and Cloudflare answers `520`. Over plain HTTP Cloudflare passes on the proxy's own plain-text `400`.
+
+| Request | Render's answer |
+| --- | --- |
+| a bad escape the target does not end in: `/%zz`, `/a%G1b`, `/%zz/b`, `/%e/x`, `/a%/b`, `/%ez`, `/%%41`, `/50%off`, `/sale-20%-off.html`, `/%z`, `/a%g`, `/%2z`, `/%z2`, `/%e%`, `/%%`, `/%zz%e`, `/%e%41`, `/%e/`, `/%e?x=1`, `/a%?x`, `/a%2?x` | the `400` page of [§ A path that decodes to a NUL](#a-path-that-decodes-to-a-nul-w8-routine488) (155 bytes, md5 `38b4930f…`), `server: cloudflare`, `content-type: text/html`, `cf-ray: -`, and over HTTP/1.1 `Connection: close`. The same to `GET`, `HEAD` and `POST`, over `https://` and over `http://`, where it comes ahead of the `301`. |
+| an escape the target's end cuts short, over `https://`: `/%e`, `/a%2`, `/100%`, `/%`, `/%E`, `/%41%e`, `/a%2F%` | `520`, `content-type: text/plain; charset=UTF-8`, `content-length: 16`, the body `error code: 520` and a newline, the `cache-control`, `expires`, `referrer-policy` and `x-frame-options` of the `1000` refusal, a real `cf-ray` and `alt-svc`. Over HTTP/1.1 the status line reads `HTTP/1.1 520 <none>` and the connection stays open. |
+| the same over `http://` | `400`, `content-type: text/plain; charset=utf-8`, chunked, the body `400 Bad Request` (15 bytes, Go's), a real `cf-ray`, `cf-cache-status: DYNAMIC` on the web service and `BYPASS` with `vary: accept-encoding` on a static site, ahead of the `301` |
+| `OPTIONS *`, `GET *`, `HEAD *`, `TRACE *` | the `400` page, over both protocols and over `http://`; `OPTIONS /` reaches the service |
+| a target that is neither a path nor an absolute URL: `foo`, `a/b`, `*?x`, `**`, `http://<host>:abc/` (HTTP/1.1), and the `:path` `foo`, `*?x` or `**` over HTTP/2 | the `400` page |
+| an absolute-form target over HTTP/1.1: `GET https://<host>/%zz`, `GET https://<host>/%e` | as its path: the `400` page, then the `520` |
+
+**The order.** The `400` page comes ahead of every other refusal Cloudflare makes: `TRACE /%zz`, `PURGE /%zz`, `FOO /%zz`, `get /%zz`, `/%zz` with `CDN-Loop: cloudflare; loops=16` or 257 header fields, and `OPTIONS *` with that `CDN-Loop`, all get it. A cut-short escape comes after them. `TRACE /%e` gets the `405` page of [§ Methods, dot segments and header fields](#methods-dot-segments-and-header-fields-cloudflare-answers-itself-w8-routine498), `PURGE /%e` PURGE's `400`, `get /%e`, `/%00%e` and `/../%e` the `400` page, `/%e` with `CDN-Loop: cloudflare; loops=16` the `403` `error code: 1000`, and `/%e` with 257 header fields the empty `400` (with `vary: accept-encoding` on a static site). `FOO /%e` gets the `520`, so it comes before the `405` of a method Cloudflare does not pass.
+
+**The connection.** Over HTTP/2 the next stream on the same connection is served after each answer. Over HTTP/1.1 the connection stays open after the `520` and closes after the `400` page (`curl --http1.1` sending a refused URL and `/headers` in one run: one connection, then a new one after the `400` page).
+
+**Controls.** `/?q=%zz` and `/?q=50%` reach the service, and so does a well-formed escape (`/%41nything`); `/%25zz` is an ordinary miss with an `rndr-id`.
+
 ## Left for later decisions
 
 - `server: cloudflare` names a vendor bex's edge is not. w4/m687 sends it, as the parity rule asks (ADR018, Services & lifecycle, "Edge headers a web service receives").

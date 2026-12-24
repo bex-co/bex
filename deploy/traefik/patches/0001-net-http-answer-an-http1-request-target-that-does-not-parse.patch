@@ -1,0 +1,470 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Thu, 24 Dec 2026 15:25:00 -0800
+Subject: [PATCH 1/3] net/http: answer an HTTP/1 request target that does not
+ parse as Render's edge does
+
+bex's tenant edge runs this server (Traefik), and every Render host sits
+behind Cloudflare. A request line whose target url.ParseRequestURI
+refuses got Go's own plain-text 400 here, where Render's hosts answer
+it before any service sees it (bex w8-routine/m993,
+docs/render-artifacts/edge-headers.md):
+
+- A target with a percent escape that is not two hex digits, such as
+  /%zz or /50%off, gets Cloudflare's 155-byte 400 page with a CF-Ray of
+  "-", and the connection closes.
+- A target whose one fault is an escape its end cuts short, such as
+  /100% or /%e, reaches Render's proxy, which cannot parse it either:
+  Cloudflare answers 520 over HTTPS, and passes on the proxy's
+  plain-text 400 over plain HTTP. The connection stays open.
+
+The server now reads such a request in full, with an empty URL and
+the refusal recorded, and serverHandler answers it in place of the
+Handler, so no Handler ever sees a target it cannot parse. ReadRequest,
+CONNECT's authority and every other request Go refuses to read keep
+their answers.
+---
+ src/net/http/edgerefusal.go                   |  74 ++++++
+ src/net/http/edgerefusal_test.go              | 214 ++++++++++++++++++
+ .../http/internal/httpcommon/edgerefusal.go   |  45 ++++
+ src/net/http/request.go                       |  17 +-
+ src/net/http/server.go                        |   7 +-
+ 5 files changed, 353 insertions(+), 4 deletions(-)
+ create mode 100644 src/net/http/edgerefusal.go
+ create mode 100644 src/net/http/edgerefusal_test.go
+ create mode 100644 src/net/http/internal/httpcommon/edgerefusal.go
+
+diff --git a/src/net/http/edgerefusal.go b/src/net/http/edgerefusal.go
+new file mode 100644
+index 0000000..6866f24
+--- /dev/null
++++ b/src/net/http/edgerefusal.go
+@@ -0,0 +1,74 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package http
++
++import (
++	"crypto/rand"
++	"encoding/hex"
++	"io"
++	"net/http/internal/httpcommon"
++	"strconv"
++)
++
++// The answers bex's tenant edge gives a request whose target the server
++// cannot parse, byte for byte as Render's hosts gave them (bex
++// docs/render-artifacts/edge-headers.md, w8-routine/m993).
++const (
++	// edgeBadRequestPage is Cloudflare's own 400 page: 155 bytes, each
++	// line ending in CRLF.
++	edgeBadRequestPage = "<html>\r\n<head><title>400 Bad Request</title></head>\r\n<body>\r\n" +
++		"<center><h1>400 Bad Request</h1></center>\r\n<hr><center>cloudflare</center>\r\n</body>\r\n</html>\r\n"
++	// edgeOriginErrorBody is Cloudflare's answer, error 520, when Render's
++	// proxy resets an HTTPS request it cannot parse.
++	edgeOriginErrorBody = "error code: 520\n"
++	// edgeOriginBadRequest is what Render's proxy, a Go server, answers
++	// such a request over plain HTTP, and Cloudflare passes on.
++	edgeOriginBadRequest = "400 Bad Request"
++	// edgeColo ends every CF-Ray the edge mints: Frankfurt, the colo of
++	// bex's bex-client-ip-headers Middleware.
++	edgeColo = "FRA"
++)
++
++// edgeRefuse answers r as Render's hosts answer a request target of
++// refusal's kind. Cloudflare's 400 page carries a CF-Ray of "-" and closes
++// an HTTP/1 connection; the answers Cloudflare passes on from Render's
++// proxy carry a ray of the shape bex's edge mints.
++func edgeRefuse(w ResponseWriter, r *Request, refusal httpcommon.EdgeRefusal) {
++	h := w.Header()
++	h.Set("Server", "cloudflare")
++	code, body := StatusBadRequest, edgeBadRequestPage
++	switch {
++	case refusal == httpcommon.CutEscape && r.TLS != nil:
++		code, body = 520, edgeOriginErrorBody
++		h.Set("Content-Type", "text/plain; charset=UTF-8")
++		h.Set("Cache-Control", "private, max-age=0, no-store, no-cache, must-revalidate, post-check=0, pre-check=0")
++		h.Set("Expires", "Thu, 01 Jan 1970 00:00:01 GMT")
++		h.Set("Referrer-Policy", "same-origin")
++		h.Set("X-Frame-Options", "SAMEORIGIN")
++		h.Set("Cf-Ray", edgeRay())
++	case refusal == httpcommon.CutEscape:
++		body = edgeOriginBadRequest
++		h.Set("Content-Type", "text/plain; charset=utf-8")
++		h.Set("Cf-Cache-Status", "DYNAMIC")
++		h.Set("Cf-Ray", edgeRay())
++	default:
++		h.Set("Content-Type", "text/html")
++		h.Set("Cf-Ray", "-")
++		if r.ProtoMajor == 1 {
++			h.Set("Connection", "close")
++		}
++	}
++	h.Set("Content-Length", strconv.Itoa(len(body)))
++	w.WriteHeader(code)
++	io.WriteString(w, body)
++}
++
++// edgeRay is a CF-Ray as bex's edge mints one: 16 lowercase hex digits,
++// "-", the colo.
++func edgeRay() string {
++	var b [8]byte
++	rand.Read(b[:])
++	return hex.EncodeToString(b[:]) + "-" + edgeColo
++}
+diff --git a/src/net/http/edgerefusal_test.go b/src/net/http/edgerefusal_test.go
+new file mode 100644
+index 0000000..6769472
+--- /dev/null
++++ b/src/net/http/edgerefusal_test.go
+@@ -0,0 +1,214 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package http_test
++
++import (
++	"bufio"
++	"io"
++	"net"
++	. "net/http"
++	"net/http/httptrace"
++	"net/url"
++	"regexp"
++	"slices"
++	"strings"
++	"sync/atomic"
++	"testing"
++)
++
++// The answers bex's tenant edge gives a request target the server cannot
++// parse, as Render's hosts gave them (bex docs/render-artifacts/edge-headers.md,
++// w8-routine/m993). None of them reaches the Handler.
++
++const edgeBadRequestPage = "<html>\r\n<head><title>400 Bad Request</title></head>\r\n<body>\r\n" +
++	"<center><h1>400 Bad Request</h1></center>\r\n<hr><center>cloudflare</center>\r\n</body>\r\n</html>\r\n"
++
++var edgeRayShape = regexp.MustCompile(`^[0-9a-f]{16}-FRA$`)
++
++// edgeUnparsedTargets are targets url.ParseRequestURI refuses. cut marks
++// the ones whose one fault is an escape the target's end cuts short.
++var edgeUnparsedTargets = []struct {
++	target string
++	cut    bool
++}{
++	{"/%zz", false},
++	{"/a%G1b", false},
++	{"/50%off", false},
++	{"/sale-20%-off.html", false},
++	{"/%e/x", false},
++	{"/%ez", false},
++	{"/%e?x=1", false},
++	{"/a%?x", false},
++	{"/%zz%e", false},
++	{"/%e%41", false},
++	{"/%e%", false},
++	{"/%%", false},
++	{"/%e", true},
++	{"/a%2", true},
++	{"/100%", true},
++	{"/%", true},
++	{"/%E", true},
++	{"/%41%e", true},
++	{"/a%2F%", true},
++}
++
++func TestEdgeAnswersUnparsedTarget(t *testing.T) {
++	run(t, testEdgeAnswersUnparsedTarget, []testMode{http1Mode, https1Mode})
++}
++func testEdgeAnswersUnparsedTarget(t *testing.T, mode testMode) {
++	testEdgeUnparsedTargets(t, mode)
++}
++
++// testEdgeUnparsedTargets sends every edgeUnparsedTargets row, then the
++// controls, which the Handler serves.
++func testEdgeUnparsedTargets(t *testing.T, mode testMode) {
++	var served atomic.Int32
++	cst := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {
++		served.Add(1)
++		w.Header().Set("X-Request-Uri", r.RequestURI)
++	}))
++	for _, tt := range edgeUnparsedTargets {
++		for _, method := range []string{"GET", "HEAD", "POST"} {
++			res, body := edgeDo(t, cst, method, tt.target, nil)
++			wantEdgeAnswer(t, mode, method+" "+tt.target, res, body, tt.cut, method == "HEAD")
++		}
++	}
++	if n := served.Load(); n != 0 {
++		t.Errorf("the Handler served %d requests whose target does not parse", n)
++	}
++	for _, target := range []string{"/?q=%zz", "/?q=50%", "/%25zz", "/%41", "/a%2Fb"} {
++		res, _ := edgeDo(t, cst, "GET", target, nil)
++		if res.StatusCode != 200 || res.Header.Get("X-Request-Uri") != target || res.Header.Get("Server") != "" {
++			t.Errorf("GET %s: %d, Handler saw %q, Server %q; want the Handler's 200", target, res.StatusCode, res.Header.Get("X-Request-Uri"), res.Header.Get("Server"))
++		}
++	}
++}
++
++// edgeDo sends method with the raw request target target through cst's
++// client and reads the answer. trace, when set, follows the connection.
++func edgeDo(t *testing.T, cst *clientServerTest, method, target string, trace *httptrace.ClientTrace) (*Response, string) {
++	t.Helper()
++	u, err := url.Parse(cst.ts.URL)
++	if err != nil {
++		t.Fatal(err)
++	}
++	u.Opaque = target
++	req := &Request{Method: method, URL: u, Header: Header{}, Host: u.Host}
++	if method == "POST" {
++		req.Body = io.NopCloser(strings.NewReader("a=1"))
++		req.ContentLength = 3
++	}
++	if trace != nil {
++		req = req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
++	}
++	res, err := cst.c.Do(req)
++	if err != nil {
++		t.Fatalf("%s %s: %v", method, target, err)
++	}
++	defer res.Body.Close()
++	body, err := io.ReadAll(res.Body)
++	if err != nil {
++		t.Fatalf("%s %s: reading the body: %v", method, target, err)
++	}
++	return res, string(body)
++}
++
++// wantEdgeAnswer fails t unless res is the edge's answer to a target of
++// its kind: Cloudflare's 400 page, or for a cut-short escape the 520 an
++// HTTPS request gets and the plain-text 400 a plain-HTTP one gets.
++func wantEdgeAnswer(t *testing.T, mode testMode, what string, res *Response, body string, cut, head bool) {
++	t.Helper()
++	code, wantBody := 400, edgeBadRequestPage
++	want := map[string]string{"Server": "cloudflare", "Content-Type": "text/html", "Cf-Ray": "-"}
++	tls := mode == https1Mode || mode == http2Mode
++	switch {
++	case cut && tls:
++		code, wantBody = 520, "error code: 520\n"
++		want = map[string]string{
++			"Server":          "cloudflare",
++			"Content-Type":    "text/plain; charset=UTF-8",
++			"Cache-Control":   "private, max-age=0, no-store, no-cache, must-revalidate, post-check=0, pre-check=0",
++			"Expires":         "Thu, 01 Jan 1970 00:00:01 GMT",
++			"Referrer-Policy": "same-origin",
++			"X-Frame-Options": "SAMEORIGIN",
++		}
++	case cut:
++		wantBody = "400 Bad Request"
++		want = map[string]string{"Server": "cloudflare", "Content-Type": "text/plain; charset=utf-8", "Cf-Cache-Status": "DYNAMIC"}
++	}
++	if res.StatusCode != code || res.ContentLength != int64(len(wantBody)) {
++		t.Errorf("%s: %d with Content-Length %d, want %d with %d", what, res.StatusCode, res.ContentLength, code, len(wantBody))
++	}
++	if head {
++		wantBody = ""
++	}
++	if body != wantBody {
++		t.Errorf("%s: body %q, want %q", what, body, wantBody)
++	}
++	for name, value := range want {
++		if got := res.Header.Values(name); len(got) != 1 || got[0] != value {
++			t.Errorf("%s: %s = %q, want %q", what, name, got, value)
++		}
++	}
++	if cut && !edgeRayShape.MatchString(res.Header.Get("Cf-Ray")) {
++		t.Errorf("%s: Cf-Ray %q, want a minted ray", what, res.Header.Get("Cf-Ray"))
++	}
++	if closes := !cut && res.ProtoMajor == 1; res.Close != closes {
++		t.Errorf("%s: %s answer closes the connection: %v, want %v", what, res.Proto, res.Close, closes)
++	}
++}
++
++// An HTTP/1.1 connection stays open after a cut-short escape's answer and
++// closes after Cloudflare's 400 page, as on Render.
++func TestEdgeAnswerKeepsHTTP1Connection(t *testing.T) {
++	run(t, testEdgeAnswerKeepsHTTP1Connection, []testMode{http1Mode, https1Mode})
++}
++func testEdgeAnswerKeepsHTTP1Connection(t *testing.T, mode testMode) {
++	cst := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {}))
++	var reused []bool
++	trace := &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) { reused = append(reused, info.Reused) }}
++	for _, target := range []string{"/", "/100%", "/", "/%zz", "/"} {
++		edgeDo(t, cst, "GET", target, trace)
++	}
++	if want := []bool{false, true, true, true, false}; !slices.Equal(reused, want) {
++		t.Errorf("connections reused %v, want %v", reused, want)
++	}
++}
++
++// Every other request Go refuses to read keeps Go's own answer, and so does
++// a CONNECT whose authority does not parse.
++func TestEdgeKeepsGoAnswerToOtherBadRequests(t *testing.T) {
++	run(t, testEdgeKeepsGoAnswerToOtherBadRequests, []testMode{http1Mode})
++}
++func testEdgeKeepsGoAnswerToOtherBadRequests(t *testing.T, mode testMode) {
++	cst := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {
++		t.Errorf("the Handler served %s %s", r.Method, r.RequestURI)
++	}))
++	for _, line := range []string{"GET /%zz HTTP/9", "G@T /%zz HTTP/1.1", "CONNECT %zz:443 HTTP/1.1"} {
++		conn, err := net.Dial("tcp", cst.ts.Listener.Addr().String())
++		if err != nil {
++			t.Fatal(err)
++		}
++		io.WriteString(conn, line+"\r\nHost: example.com\r\n\r\n")
++		res, err := ReadResponse(bufio.NewReader(conn), &Request{Method: "GET"})
++		if err != nil {
++			t.Fatalf("%s: %v", line, err)
++		}
++		body, _ := io.ReadAll(res.Body)
++		conn.Close()
++		if res.StatusCode != 400 || res.Header.Get("Content-Type") != "text/plain; charset=utf-8" ||
++			!strings.HasPrefix(string(body), "400 Bad Request") || res.Header.Get("Server") != "" {
++			t.Errorf("%s: %d %q %q, want Go's own 400", line, res.StatusCode, res.Header, body)
++		}
++	}
++}
++
++// ReadRequest, which reads a request outside the server, still refuses a
++// target that does not parse.
++func TestReadRequestRefusesUnparsedTarget(t *testing.T) {
++	if _, err := ReadRequest(bufio.NewReader(strings.NewReader("GET /%zz HTTP/1.1\r\nHost: example.com\r\n\r\n"))); err == nil {
++		t.Error("ReadRequest read GET /%zz without an error")
++	}
++}
+diff --git a/src/net/http/internal/httpcommon/edgerefusal.go b/src/net/http/internal/httpcommon/edgerefusal.go
+new file mode 100644
+index 0000000..742aab6
+--- /dev/null
++++ b/src/net/http/internal/httpcommon/edgerefusal.go
+@@ -0,0 +1,45 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package httpcommon
++
++import "net/url"
++
++// EdgeRefusal is how bex's tenant edge answers a request target it cannot
++// parse: as Render's Cloudflare front answers it, before any Handler sees
++// the request (bex deploy/traefik, w8-routine/m993).
++type EdgeRefusal uint8
++
++const (
++	// NoEdgeRefusal: the Handler serves the request.
++	NoEdgeRefusal EdgeRefusal = iota
++	// BadTarget: Cloudflare's own 400 page, as for /%zz, /50%off or foo.
++	BadTarget
++	// CutEscape: the target's one fault is a percent escape its end cuts
++	// short, as in /100% or /%e. Cloudflare passes such a target on, and
++	// Render's proxy cannot parse it either.
++	CutEscape
++)
++
++// UnparsedTarget is the refusal for target, which url.ParseRequestURI
++// refused: CutEscape when completing the escape at its end makes it parse,
++// and BadTarget otherwise.
++func UnparsedTarget(target string) EdgeRefusal {
++	switch n := len(target); {
++	case n >= 1 && target[n-1] == '%':
++		target += "00"
++	case n >= 2 && target[n-2] == '%' && isHex(target[n-1]):
++		target += "0"
++	default:
++		return BadTarget
++	}
++	if _, err := url.ParseRequestURI(target); err != nil {
++		return BadTarget
++	}
++	return CutEscape
++}
++
++func isHex(c byte) bool {
++	return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F'
++}
+diff --git a/src/net/http/request.go b/src/net/http/request.go
+index 93329bc..4ca550f 100644
+--- a/src/net/http/request.go
++++ b/src/net/http/request.go
+@@ -21,6 +21,7 @@ import (
+ 	"mime/multipart"
+ 	"net/http/httptrace"
+ 	"net/http/internal/ascii"
++	"net/http/internal/httpcommon"
+ 	"net/textproto"
+ 	"net/url"
+ 	urlpkg "net/url"
+@@ -341,6 +342,10 @@ type Request struct {
+ 	pat         *pattern          // the pattern that matched
+ 	matches     []string          // values for the matching wildcards in pat
+ 	otherValues map[string]string // for calls to SetPathValue that don't match a wildcard
++
++	// edgeRefusal is how the server answers a request whose target it
++	// could not parse, in place of the Handler (bex, w8-routine/m993).
++	edgeRefusal httpcommon.EdgeRefusal
+ }
+ 
+ // Context returns the request's context. To change the context, use
+@@ -1092,10 +1097,13 @@ func readMIMEHeader(r *textproto.Reader, maxMemory, maxHeaders int64) (textproto
+ //
+ //go:linkname readRequest
+ func readRequest(b *bufio.Reader) (req *Request, err error) {
+-	return readRequestLimit(b, math.MaxInt64)
++	return readRequestLimit(b, math.MaxInt64, false)
+ }
+ 
+-func readRequestLimit(b *bufio.Reader, maxHeaders int64) (req *Request, err error) {
++// readRequestLimit reads a request. With edge, as the server reads one, a
++// target that does not parse, other than CONNECT's authority, gives a
++// request whose edgeRefusal says how to answer it, with an empty URL.
++func readRequestLimit(b *bufio.Reader, maxHeaders int64, edge bool) (req *Request, err error) {
+ 	tp := newTextprotoReader(b)
+ 	defer putTextprotoReader(tp)
+ 
+@@ -1140,7 +1148,10 @@ func readRequestLimit(b *bufio.Reader, maxHeaders int64) (req *Request, err erro
+ 	}
+ 
+ 	if req.URL, err = url.ParseRequestURI(rawurl); err != nil {
+-		return nil, err
++		if !edge || justAuthority {
++			return nil, err
++		}
++		req.URL, req.edgeRefusal, err = new(url.URL), httpcommon.UnparsedTarget(rawurl), nil
+ 	}
+ 
+ 	if justAuthority {
+diff --git a/src/net/http/server.go b/src/net/http/server.go
+index 96bb12b..11c14ee 100644
+--- a/src/net/http/server.go
++++ b/src/net/http/server.go
+@@ -20,6 +20,7 @@ import (
+ 	"math/rand/v2"
+ 	"net"
+ 	"net/http/internal"
++	"net/http/internal/httpcommon"
+ 	"net/textproto"
+ 	"net/url"
+ 	urlpkg "net/url"
+@@ -1051,7 +1052,7 @@ func (c *conn) readRequest(ctx context.Context) (w *response, err error) {
+ 		peek, _ := c.bufr.Peek(4) // ReadRequest will get err below
+ 		c.bufr.Discard(numLeadingCRorLF(peek))
+ 	}
+-	req, err := readRequestLimit(c.bufr, int64(c.server.maxHeaderValueCount()))
++	req, err := readRequestLimit(c.bufr, int64(c.server.maxHeaderValueCount()), true)
+ 	if err != nil {
+ 		if c.r.hitReadLimit() {
+ 			return nil, errTooLarge
+@@ -3425,6 +3426,10 @@ type serverHandler struct {
+ //
+ //go:linkname badServeHTTP net/http.serverHandler.ServeHTTP
+ func (sh serverHandler) ServeHTTP(rw ResponseWriter, req *Request) {
++	if req.edgeRefusal != httpcommon.NoEdgeRefusal {
++		edgeRefuse(rw, req, req.edgeRefusal)
++		return
++	}
+ 	handler := sh.srv.Handler
+ 	if handler == nil {
+ 		handler = DefaultServeMux

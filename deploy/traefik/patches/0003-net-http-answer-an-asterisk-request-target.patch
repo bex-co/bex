@@ -1,0 +1,250 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Thu, 24 Dec 2026 15:29:03 -0800
+Subject: [PATCH 3/3] net/http: answer a "*" request target as Render's edge
+ does
+
+serverHandler answered OPTIONS * with an empty 200 of its own
+(globalOptionsHandler) and handed every other "*" target to the
+Handler. Render's hosts answer OPTIONS *, GET *, HEAD * and every other
+"*" target with Cloudflare's 400 page before any service sees it (bex
+w8-routine/m993).
+
+Unless DisableGeneralOptionsHandler hands them to the Handler, every
+"*" target but PRI's, which the HTTP/2 preface uses, now gets that page
+over HTTP/1 and HTTP/2 alike, and an HTTP/1 connection closes after it.
+The upstream tests that pinned the old answer read the new one.
+---
+ src/net/http/clientserver_test.go | 37 +++++----------------
+ src/net/http/edgerefusal_test.go  | 28 ++++++++++++++++
+ src/net/http/serve_test.go        | 55 +++++++++++++------------------
+ src/net/http/server.go            | 30 +++++------------
+ 4 files changed, 67 insertions(+), 83 deletions(-)
+
+diff --git a/src/net/http/clientserver_test.go b/src/net/http/clientserver_test.go
+index ab47872..4881beb 100644
+--- a/src/net/http/clientserver_test.go
++++ b/src/net/http/clientserver_test.go
+@@ -1201,40 +1201,21 @@ func testStarRequest(t *testing.T, method string, mode testMode) {
+ 	}
+ 	res.Body.Close()
+ 
+-	wantFoo := "bar"
+-	wantLen := int64(-1)
+-	if method == "OPTIONS" {
+-		wantFoo = ""
+-		wantLen = 0
++	// bex: every "*" target gets Cloudflare's 400 page, as on Render's
++	// hosts, and the Handler never sees it (w8-routine/m993).
++	if res.StatusCode != 400 {
++		t.Errorf("status code = %v; want %d", res.Status, 400)
+ 	}
+-	if res.StatusCode != 200 {
+-		t.Errorf("status code = %v; want %d", res.Status, 200)
++	if res.ContentLength != 155 {
++		t.Errorf("content length = %v; want %d", res.ContentLength, 155)
+ 	}
+-	if res.ContentLength != wantLen {
+-		t.Errorf("content length = %v; want %d", res.ContentLength, wantLen)
+-	}
+-	if got := res.Header.Get("foo"); got != wantFoo {
+-		t.Errorf("response \"foo\" header = %q; want %q", got, wantFoo)
++	if got := res.Header.Get("Cf-Ray"); got != "-" {
++		t.Errorf("response \"Cf-Ray\" header = %q; want %q", got, "-")
+ 	}
+ 	select {
+ 	case req = <-gotc:
++		t.Errorf("handler got %s %s", req.Method, req.RequestURI)
+ 	default:
+-		req = nil
+-	}
+-	if req == nil {
+-		if method != "OPTIONS" {
+-			t.Fatalf("handler never got request")
+-		}
+-		return
+-	}
+-	if req.Method != method {
+-		t.Errorf("method = %q; want %q", req.Method, method)
+-	}
+-	if req.URL.Path != "*" {
+-		t.Errorf("URL.Path = %q; want *", req.URL.Path)
+-	}
+-	if req.RequestURI != "*" {
+-		t.Errorf("RequestURI = %q; want *", req.RequestURI)
+ 	}
+ }
+ 
+diff --git a/src/net/http/edgerefusal_test.go b/src/net/http/edgerefusal_test.go
+index 1830f8a..9761658 100644
+--- a/src/net/http/edgerefusal_test.go
++++ b/src/net/http/edgerefusal_test.go
+@@ -237,3 +237,31 @@ func testEdgeAnswerKeepsHTTP2Connection(t *testing.T, mode testMode) {
+ 		t.Errorf("connections reused %v, want %v", reused, want)
+ 	}
+ }
++
++// Every "*" target but PRI's gets Cloudflare's 400 page, as on Render's
++// hosts, over HTTP/1 and HTTP/2, unless DisableGeneralOptionsHandler hands
++// it to the Handler.
++func TestEdgeAnswersAsteriskTarget(t *testing.T) {
++	run(t, testEdgeAnswersAsteriskTarget, []testMode{http1Mode, https1Mode, http2Mode})
++}
++func testEdgeAnswersAsteriskTarget(t *testing.T, mode testMode) {
++	var served atomic.Int32
++	handler := HandlerFunc(func(w ResponseWriter, r *Request) { served.Add(1) })
++	cst := newClientServerTest(t, mode, handler)
++	for _, method := range []string{"OPTIONS", "GET", "HEAD", "TRACE"} {
++		res, body := edgeDo(t, cst, method, "*", nil)
++		wantEdgeAnswer(t, mode, method+" *", res, body, false, method == "HEAD")
++	}
++	if n := served.Load(); n != 0 {
++		t.Errorf("the Handler served %d \"*\" targets", n)
++	}
++	cst = newClientServerTest(t, mode, handler, func(s *Server) { s.DisableGeneralOptionsHandler = true })
++	for _, method := range []string{"OPTIONS", "GET"} {
++		if res, _ := edgeDo(t, cst, method, "*", nil); res.StatusCode != 200 {
++			t.Errorf("%s * with DisableGeneralOptionsHandler: %d, want the Handler's 200", method, res.StatusCode)
++		}
++	}
++	if n := served.Load(); n != 2 {
++		t.Errorf("with DisableGeneralOptionsHandler, the Handler served %d \"*\" targets, want 2", n)
++	}
++}
+diff --git a/src/net/http/serve_test.go b/src/net/http/serve_test.go
+index 9051d33..7258358 100644
+--- a/src/net/http/serve_test.go
++++ b/src/net/http/serve_test.go
+@@ -4091,40 +4091,28 @@ func testOptions(t *testing.T, mode testMode) {
+ 	})
+ 	ts := newClientServerTest(t, mode, mux).ts
+ 
+-	conn, err := net.Dial("tcp", ts.Listener.Addr().String())
+-	if err != nil {
+-		t.Fatal(err)
+-	}
+-	defer conn.Close()
+-
+-	// An OPTIONS * request should succeed.
+-	_, err = conn.Write([]byte("OPTIONS * HTTP/1.1\r\nHost: foo.com\r\n\r\n"))
+-	if err != nil {
+-		t.Fatal(err)
+-	}
+-	br := bufio.NewReader(conn)
+-	res, err := ReadResponse(br, &Request{Method: "OPTIONS"})
+-	if err != nil {
+-		t.Fatal(err)
+-	}
+-	if res.StatusCode != 200 {
+-		t.Errorf("Got non-200 response to OPTIONS *: %#v", res)
+-	}
+-
+-	// A GET * request on a ServeMux should fail.
+-	_, err = conn.Write([]byte("GET * HTTP/1.1\r\nHost: foo.com\r\n\r\n"))
+-	if err != nil {
+-		t.Fatal(err)
+-	}
+-	res, err = ReadResponse(br, &Request{Method: "GET"})
+-	if err != nil {
+-		t.Fatal(err)
+-	}
+-	if res.StatusCode != 400 {
+-		t.Errorf("Got non-400 response to GET *: %#v", res)
++	// bex: OPTIONS * and GET * get Cloudflare's 400 page, as on Render's
++	// hosts, and each closes the connection (w8-routine/m993).
++	for _, method := range []string{"OPTIONS", "GET"} {
++		conn, err := net.Dial("tcp", ts.Listener.Addr().String())
++		if err != nil {
++			t.Fatal(err)
++		}
++		defer conn.Close()
++		_, err = conn.Write([]byte(method + " * HTTP/1.1\r\nHost: foo.com\r\n\r\n"))
++		if err != nil {
++			t.Fatal(err)
++		}
++		res, err := ReadResponse(bufio.NewReader(conn), &Request{Method: method})
++		if err != nil {
++			t.Fatal(err)
++		}
++		if res.StatusCode != 400 || res.Header.Get("Cf-Ray") != "-" || !res.Close {
++			t.Errorf("Got a response to %s * other than the edge's 400: %#v", method, res)
++		}
+ 	}
+ 
+-	res, err = Get(ts.URL + "/second")
++	res, err := Get(ts.URL + "/second")
+ 	if err != nil {
+ 		t.Fatal(err)
+ 	}
+@@ -4458,8 +4446,9 @@ func testHTTP10ConnectionHeader(t *testing.T, mode testMode) {
+ 			expect: nil,
+ 		},
+ 		{
++			// bex: Cloudflare's 400 page closes the connection (w8-routine/m993).
+ 			req:    "OPTIONS * HTTP/1.0\r\n\r\n",
+-			expect: nil,
++			expect: []string{"close"},
+ 		},
+ 		{
+ 			req:    "GET / HTTP/1.0\r\nConnection: keep-alive\r\n\r\n",
+diff --git a/src/net/http/server.go b/src/net/http/server.go
+index 11c14ee..32adf96 100644
+--- a/src/net/http/server.go
++++ b/src/net/http/server.go
+@@ -3068,7 +3068,8 @@ type Server struct {
+ 	Handler Handler // handler to invoke, http.DefaultServeMux if nil
+ 
+ 	// DisableGeneralOptionsHandler, if true, passes "OPTIONS *" requests to the Handler,
+-	// otherwise responds with 200 OK and Content-Length: 0.
++	// otherwise answers every "*" request target but PRI's as Render's edge
++	// does, with Cloudflare's 400 page (bex, w8-routine/m993).
+ 	DisableGeneralOptionsHandler bool
+ 
+ 	// TLSConfig optionally provides a TLS configuration for use
+@@ -3426,17 +3427,18 @@ type serverHandler struct {
+ //
+ //go:linkname badServeHTTP net/http.serverHandler.ServeHTTP
+ func (sh serverHandler) ServeHTTP(rw ResponseWriter, req *Request) {
+-	if req.edgeRefusal != httpcommon.NoEdgeRefusal {
+-		edgeRefuse(rw, req, req.edgeRefusal)
++	refusal := req.edgeRefusal
++	if !sh.srv.DisableGeneralOptionsHandler && req.RequestURI == "*" && req.Method != "PRI" {
++		refusal = httpcommon.BadTarget
++	}
++	if refusal != httpcommon.NoEdgeRefusal {
++		edgeRefuse(rw, req, refusal)
+ 		return
+ 	}
+ 	handler := sh.srv.Handler
+ 	if handler == nil {
+ 		handler = DefaultServeMux
+ 	}
+-	if !sh.srv.DisableGeneralOptionsHandler && req.RequestURI == "*" && req.Method == "OPTIONS" {
+-		handler = globalOptionsHandler{}
+-	}
+ 
+ 	handler.ServeHTTP(rw, req)
+ }
+@@ -4186,22 +4188,6 @@ func (oc *onceCloseListener) Close() error {
+ 
+ func (oc *onceCloseListener) close() { oc.closeErr = oc.Listener.Close() }
+ 
+-// globalOptionsHandler responds to "OPTIONS *" requests.
+-type globalOptionsHandler struct{}
+-
+-func (globalOptionsHandler) ServeHTTP(w ResponseWriter, r *Request) {
+-	w.Header().Set("Content-Length", "0")
+-	if r.ContentLength != 0 {
+-		// Read up to 4KB of OPTIONS body (as mentioned in the
+-		// spec as being reserved for future use), but anything
+-		// over that is considered a waste of server resources
+-		// (or an attack) and we abort and close the connection,
+-		// courtesy of MaxBytesReader's EOF behavior.
+-		mb := MaxBytesReader(w, r.Body, 4<<10)
+-		io.Copy(io.Discard, mb)
+-	}
+-}
+-
+ // initALPNRequest is an HTTP handler that initializes certain
+ // uninitialized fields in its *Request. Such partially-initialized
+ // Requests come from ALPN protocol handlers.

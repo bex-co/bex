@@ -42,6 +42,13 @@ import (
 // in deploy/gitops/base/values/traefik.values.yaml (w8/m145).
 const edgeTraefikImage = "traefik:v3.7.17@sha256:30ff62491aacdb862ceb8c9edcf2627da638d7deafdd4b6dab32fe34f8aa3e90"
 
+// edgeTraefikRunImage is the image the actual-proxy gates run:
+// edgeTraefikImage, or BEX_TRAEFIK_IMAGE, as scripts/test_edge_websocket.py
+// reads it, to run them on a build before it is pinned.
+func edgeTraefikRunImage() string {
+	return cmp.Or(os.Getenv("BEX_TRAEFIK_IMAGE"), edgeTraefikImage)
+}
+
 // TestEdgeCompressionOnTheDeployedTraefik is w8/m83's actual-proxy gate: the
 // operator's own middleware chain, loaded into the deployed Traefik release,
 // gzips eligible responses that decode byte for byte, leaves partial, encoded,
@@ -296,7 +303,7 @@ func runEdgeTraefik(t *testing.T, originPort int, cfg edgeTraefikConfig) (base, 
 		tlsBase = fmt.Sprintf("https://127.0.0.1:%d", tlsPort)
 	}
 	args = append(args, cfg.dockerArgs...)
-	args = append(args, edgeTraefikImage, "--providers.file.filename=/dynamic/dynamic.yml",
+	args = append(args, edgeTraefikRunImage(), "--providers.file.filename=/dynamic/dynamic.yml",
 		// The configuration never changes, so no inotify watch, which a host
 		// out of inotify instances cannot give.
 		"--providers.file.watch=false")

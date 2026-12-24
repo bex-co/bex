@@ -1,0 +1,86 @@
+# Traefik, built from the release UPSTREAM names with bex's reviewed patches
+# to Go's net/http (w8-routine/m993, docs/ADR022-tenant-isolation.md § The
+# tenant edge's own Traefik build).
+#
+# Traefik serves every entrypoint with Go's own HTTP server, and three of that
+# server's answers come before Traefik's handlers, where no middleware can
+# give Render's (docs/render-artifacts/edge-headers.md § A request target Go
+# cannot parse, and "*"):
+#
+# patches/0001-net-http-answer-an-http1-request-target-that-does-not-parse.patch
+# answers an HTTP/1 request target url.ParseRequestURI refuses as Render's
+# hosts do, in place of Go's plain-text 400: Cloudflare's 400 page, or, for an
+# escape the target's end cuts short (/100%), the 520 Cloudflare answers over
+# HTTPS and the plain-text 400 it passes on over plain HTTP.
+#
+# patches/0002-net-http-answer-an-http2-path-that-does-not-parse.patch gives
+# the same answers to an HTTP/2 :path, where Go reset the stream with
+# PROTOCOL_ERROR.
+#
+# patches/0003-net-http-answer-an-asterisk-request-target.patch answers every
+# "*" target, OPTIONS * among them, with the 400 page, where Go answered
+# OPTIONS * with an empty 200.
+#
+# None of these requests reaches Traefik's handlers, on any entrypoint. Each
+# patch comes out once Go or Traefik lets a server give these answers itself.
+#
+# The build mirrors the release's own: CGO_ENABLED=0, -trimpath, the version,
+# codename and date ldflags, and the web UI the release embeds, taken from its
+# source archive. The toolchain is the Go the release binary reports, with the
+# patches applied to its own tree, which the go command compiles net/http
+# from. The runtime stage is the release image itself, so everything else in
+# it (Alpine, the CA certificates, the entrypoint) is the release's own; only
+# /usr/local/bin/traefik is replaced.
+#
+# Build (CI: .github/workflows/traefik-image.yml):
+#   docker buildx build --platform linux/amd64,linux/arm64 deploy/traefik
+
+# Cross-compiles on the build host's platform. Only the last step reads the
+# target, so a two-platform build patches, tests and fetches once.
+FROM --platform=$BUILDPLATFORM golang:1.27.3-bookworm@sha256:dc0963f32053e4bc451d24d87e3892d42d01021b61f093e98eb95c0352bb84b0 AS builder
+ENV GOTOOLCHAIN=local CGO_ENABLED=0
+COPY UPSTREAM /bex/UPSTREAM
+COPY patches/ /bex/patches/
+# The toolchain is UPSTREAM's Go, and a patch that no longer applies to its
+# tree fails the build.
+RUN . /bex/UPSTREAM \
+    && { [ "$(go env GOVERSION)" = "go${GO_VERSION}" ] || { echo "the builder's Go is $(go env GOVERSION), UPSTREAM says go${GO_VERSION}" >&2; exit 1; }; } \
+    && cd "$(go env GOROOT)" \
+    && for patch in /bex/patches/*.patch; do \
+      git apply --check "$patch" && git apply "$patch" || { echo "$patch does not apply" >&2; exit 1; }; \
+    done
+# The patched packages' tests, upstream's and the patches' own.
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    go vet net/http net/http/internal/... && go test net/http/...
+WORKDIR /src/traefik
+# The release tag must still name the reviewed commit.
+RUN . /bex/UPSTREAM \
+    && git init -q . \
+    && git remote add origin https://github.com/traefik/traefik \
+    && git fetch -q --depth 1 origin "refs/tags/v${TRAEFIK_VERSION}:refs/tags/v${TRAEFIK_VERSION}" \
+    && tagged="$(git rev-parse "v${TRAEFIK_VERSION}^{commit}")" \
+    && { [ "$tagged" = "$TRAEFIK_COMMIT" ] || { echo "v${TRAEFIK_VERSION} is $tagged, UPSTREAM says $TRAEFIK_COMMIT" >&2; exit 1; }; } \
+    && git -c advice.detachedHead=false checkout -q "$TRAEFIK_COMMIT"
+# The release builds its web UI outside git; the release's source archive
+# carries it, read by checksum.
+RUN . /bex/UPSTREAM \
+    && curl -fsSL --retry 3 -o /tmp/src.tar.gz "https://github.com/traefik/traefik/releases/download/v${TRAEFIK_VERSION}/traefik-v${TRAEFIK_VERSION}.src.tar.gz" \
+    && echo "${TRAEFIK_SRC_SHA256}  /tmp/src.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/src.tar.gz ./webui/static \
+    && rm /tmp/src.tar.gz
+# go mod download retries (3 attempts, backoff): one proxy.golang.org timeout
+# must not fail the build (deploy/opensandbox/controller.Dockerfile).
+RUN n=0; until go mod download; do n=$((n+1)); [ "$n" -ge 3 ] && exit 1; sleep $((n*15)); done
+ARG TARGETOS TARGETARCH
+RUN --mount=type=cache,target=/root/.cache/go-build . /bex/UPSTREAM \
+    && date="$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ "$TRAEFIK_COMMIT")" \
+    && version=github.com/traefik/traefik/v3/pkg/version \
+    && GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -trimpath -o /out/traefik \
+      -ldflags "-s -w -X $version.Version=${TRAEFIK_VERSION} -X $version.Codename=${TRAEFIK_CODENAME} -X $version.BuildDate=${date}" \
+      ./cmd/traefik
+
+# The release image of UPSTREAM's TRAEFIK_VERSION, by index digest.
+FROM traefik:v3.7.17@sha256:30ff62491aacdb862ceb8c9edcf2627da638d7deafdd4b6dab32fe34f8aa3e90
+COPY --from=builder --chmod=0755 /out/traefik /usr/local/bin/traefik
+LABEL org.opencontainers.image.source="https://github.com/bex-co/bex" \
+      org.opencontainers.image.base.name="docker.io/library/traefik:v3.7.17@sha256:30ff62491aacdb862ceb8c9edcf2627da638d7deafdd4b6dab32fe34f8aa3e90"

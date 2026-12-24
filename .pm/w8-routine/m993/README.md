@@ -1,14 +1,14 @@
 # w8-routine · m993 — The tenant edge runs bex's own Traefik build, so a path with a malformed `%` escape and `OPTIONS *` get Cloudflare's answers, as on every Render host
 
-**Worker:** worker8 **Goal:** every tenant host answers a request target Go's parser refuses the way Render's Cloudflare front does. A `%` not followed by two hex digits (`/%zz`, `/50%off`) gets Cloudflare's 155-byte `400` page. A truncated escape at the end (`/%e`, `/100%`) gets `520` `error code: 520`, or whatever rule t001 pins. `OPTIONS *` gets the `400` page. Each answer comes over HTTP/2 and HTTP/1.1 alike, with no `rndr-id`, and never reaches the site or the app. Today HTTP/2 resets the stream with `PROTOCOL_ERROR`, HTTP/1.1 gets Go's plain-text `400`, and `OPTIONS *` gets Go's empty `200`. Only a Traefik built with a patched Go `net/http` can change that. bex builds it the way it already builds Hydra and the CloudNativePG operator: an `UPSTREAM` file, `patches/`, a Dockerfile and an image workflow. **Status:** todo
+**Worker:** worker8 **Goal:** every tenant host answers a request target Go's parser refuses the way Render's Cloudflare front does. A `%` not followed by two hex digits (`/%zz`, `/50%off`) gets Cloudflare's 155-byte `400` page. A truncated escape at the end (`/%e`, `/100%`) gets `520` `error code: 520`, or whatever rule t001 pins. `OPTIONS *` gets the `400` page. Each answer comes over HTTP/2 and HTTP/1.1 alike, with no `rndr-id`, and never reaches the site or the app. Today HTTP/2 resets the stream with `PROTOCOL_ERROR`, HTTP/1.1 gets Go's plain-text `400`, and `OPTIONS *` gets Go's empty `200`. Only a Traefik built with a patched Go `net/http` can change that. bex builds it the way it already builds Hydra and the CloudNativePG operator: an `UPSTREAM` file, `patches/`, a Dockerfile and an image workflow. **Status:** todo (t001, t002, t003 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | The ledger pins Render's answers to a target Go cannot parse and to `OPTIONS *`: which escapes get `400` and which `520`, their bytes and headers, the order | 45m | — |
-| [t002](t002.md) | `deploy/traefik/` builds Traefik v3.7.17 with Go's `net/http` patched to answer those targets and `OPTIONS *` as Cloudflare does | 2h30m | t001 |
-| [t003](t003.md) | The deployed-Traefik tests read each row over HTTP/1.1, HTTP/2 and plain HTTP on bex's build, and show that no backend on any entrypoint sees such a target | 1h | t002 |
+| [t001](done/t001.md) | The ledger pins Render's answers to a target Go cannot parse and to `OPTIONS *`: which escapes get `400` and which `520`, their bytes and headers, the order — **DONE** | 45m | — |
+| [t002](done/t002.md) | `deploy/traefik/` builds Traefik v3.7.17 with Go's `net/http` patched to answer those targets and `OPTIONS *` as Cloudflare does — **DONE** | 2h30m | t001 |
+| [t003](done/t003.md) | The deployed-Traefik tests read each row over HTTP/1.1, HTTP/2 and plain HTTP on bex's build, and show that no backend on any entrypoint sees such a target — **DONE** | 1h | t002 |
 | [t004](t004.md) | `traefik-image.yml` publishes the build, and production, the local stacks and the tests pin its digest; the ledgers say what bex answers | 1h30m | t003 |
 | [t005](t005.md) | Production walk: each row on a disposable Free static site and web service, with the controls | 45m | t004 |
 | [t006](t006.md) | Render parity | 20m | t005 |

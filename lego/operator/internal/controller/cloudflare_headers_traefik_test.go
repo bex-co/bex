@@ -123,8 +123,6 @@ func TestCloudflareHeadersOnTheDeployedTraefik(t *testing.T) {
 	}
 	// w8-routine/488: Cloudflare's own 400 page for a path holding a NUL,
 	// ahead of a loop refusal, as every Render host answered /a%00b.
-	const badRequestPage = "<html>\r\n<head><title>400 Bad Request</title></head>\r\n<body>\r\n" +
-		"<center><h1>400 Bad Request</h1></center>\r\n<hr><center>cloudflare</center>\r\n</body>\r\n</html>\r\n"
 	for _, tc := range []struct{ name, url string }{{"HTTPS", tlsBase}, {"plain HTTP", base}} {
 		t.Run("a NUL in the path over "+tc.name, func(t *testing.T) {
 			resp, body := send(t, tc.url+"/a%00b", http.Header{"Cdn-Loop": {"cloudflare; loops=16"}})

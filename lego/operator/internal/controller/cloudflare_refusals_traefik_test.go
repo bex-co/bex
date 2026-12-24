@@ -37,6 +37,14 @@ type edgeRefusalCase struct {
 	want               map[string]string
 }
 
+// badRequestPage is Cloudflare's own 400 page, as Render's hosts send it
+// (docs/render-artifacts/edge-headers.md), and cloudflareFront the headers
+// its front answers with: no ray minted.
+const badRequestPage = "<html>\r\n<head><title>400 Bad Request</title></head>\r\n<body>\r\n" +
+	"<center><h1>400 Bad Request</h1></center>\r\n<hr><center>cloudflare</center>\r\n</body>\r\n</html>\r\n"
+
+var cloudflareFront = map[string]string{"Content-Type": "text/html", "Content-Length": "155", "Cf-Ray": "-"}
+
 // TestCloudflareRefusalsOnTheDeployedTraefik is w8-routine/498's actual-proxy
 // gate. On the deployed Traefik release, with the entrypoints configured as in
 // production, TRACE gets Cloudflare's 405 page and a method it cannot read, or
@@ -64,15 +72,12 @@ func TestCloudflareRefusalsOnTheDeployedTraefik(t *testing.T) {
 	h1 := &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, DisableKeepAlives: true}
 	h2 := &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, DisableKeepAlives: true, ForceAttemptHTTP2: true}
 
-	const badRequestPage = "<html>\r\n<head><title>400 Bad Request</title></head>\r\n<body>\r\n" +
-		"<center><h1>400 Bad Request</h1></center>\r\n<hr><center>cloudflare</center>\r\n</body>\r\n</html>\r\n"
 	const notAllowedPage = "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n" +
 		"<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>cloudflare</center>\r\n</body>\r\n</html>\r\n"
-	front := map[string]string{"Content-Type": "text/html", "Content-Length": "155", "Cf-Ray": "-"}
 	for _, tc := range []edgeRefusalCase{
-		{"TRACE", "TRACE", "/", http.Header{}, http.StatusMethodNotAllowed, notAllowedPage, front},
-		{"a lowercase method", "get", "/", http.Header{}, http.StatusBadRequest, badRequestPage, front},
-		{"a climb behind an escaped slash", http.MethodGet, "/a/..%2f..%2fb", http.Header{}, http.StatusBadRequest, badRequestPage, front},
+		{"TRACE", "TRACE", "/", http.Header{}, http.StatusMethodNotAllowed, notAllowedPage, cloudflareFront},
+		{"a lowercase method", "get", "/", http.Header{}, http.StatusBadRequest, badRequestPage, cloudflareFront},
+		{"a climb behind an escaped slash", http.MethodGet, "/a/..%2f..%2fb", http.Header{}, http.StatusBadRequest, badRequestPage, cloudflareFront},
 		{"PURGE", "PURGE", "/", http.Header{}, http.StatusBadRequest, badRequestPage, map[string]string{
 			"Content-Type": "text/html; charset=UTF-8", "Content-Length": "155", "Cf-Ray": "ray", "X-Frame-Options": "SAMEORIGIN",
 			"Cache-Control": "private, max-age=0, no-store, no-cache, must-revalidate, post-check=0, pre-check=0",
@@ -156,11 +161,17 @@ func edgeRoundTrip(t *testing.T, rt http.RoundTripper, method, url string, heade
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Host = "probe.onbex.co"
 	req.Header = header
+	return sendToEdge(t, rt, req)
+}
+
+// sendToEdge sends req for probe.onbex.co through rt and reads its answer.
+func sendToEdge(t *testing.T, rt http.RoundTripper, req *http.Request) (*http.Response, []byte) {
+	t.Helper()
+	req.Host = "probe.onbex.co"
 	resp, err := rt.RoundTrip(req)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("%s %s: %v", req.Method, req.URL.RequestURI(), err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(resp.Body)

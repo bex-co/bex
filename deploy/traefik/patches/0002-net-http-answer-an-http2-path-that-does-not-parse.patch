@@ -1,0 +1,240 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Thu, 24 Dec 2026 15:27:11 -0800
+Subject: [PATCH 2/3] net/http: answer an HTTP/2 :path that does not parse as
+ Render's edge does
+
+A :path that url.ParseRequestURI refuses, or that neither starts with
+"/" nor is "*", was a stream error with PROTOCOL_ERROR ("bad_path"),
+so every HTTP/2 client, every browser among them, got a reset and no
+answer. Render's hosts answer the same request with Cloudflare's 400
+page, or with its 520 for an escape the path's end cuts short (bex
+w8-routine/m993).
+
+NewServerRequest now returns such a request with an empty URL and the
+refusal recorded, and serverHandler answers it as it answers the same
+HTTP/1 request target, on that stream alone: the connection's other
+streams are served. An empty :path, and one Go refuses as a header
+field value, are still stream errors.
+---
+ src/net/http/edgerefusal_test.go              | 25 +++++++++
+ src/net/http/http2.go                         |  2 +
+ src/net/http/internal/http2/api.go            |  5 ++
+ src/net/http/internal/http2/server.go         |  2 +
+ src/net/http/internal/http2/server_test.go    | 52 ++++++++++++++++++-
+ .../http/internal/httpcommon/httpcommon.go    | 17 ++++--
+ 6 files changed, 97 insertions(+), 6 deletions(-)
+
+diff --git a/src/net/http/edgerefusal_test.go b/src/net/http/edgerefusal_test.go
+index 6769472..1830f8a 100644
+--- a/src/net/http/edgerefusal_test.go
++++ b/src/net/http/edgerefusal_test.go
+@@ -212,3 +212,28 @@ func TestReadRequestRefusesUnparsedTarget(t *testing.T) {
+ 		t.Error("ReadRequest read GET /%zz without an error")
+ 	}
+ }
++
++func TestEdgeAnswersUnparsedHTTP2Path(t *testing.T) {
++	run(t, testEdgeAnswersUnparsedHTTP2Path, []testMode{http2Mode, http2UnencryptedMode})
++}
++func testEdgeAnswersUnparsedHTTP2Path(t *testing.T, mode testMode) {
++	testEdgeUnparsedTargets(t, mode)
++}
++
++// An HTTP/2 connection serves its next streams after each answer.
++func TestEdgeAnswerKeepsHTTP2Connection(t *testing.T) {
++	run(t, testEdgeAnswerKeepsHTTP2Connection, []testMode{http2Mode})
++}
++func testEdgeAnswerKeepsHTTP2Connection(t *testing.T, mode testMode) {
++	cst := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {}))
++	var reused []bool
++	trace := &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) { reused = append(reused, info.Reused) }}
++	for _, target := range []string{"/", "/%zz", "/", "/100%", "/"} {
++		if res, _ := edgeDo(t, cst, "GET", target, trace); target == "/" && res.StatusCode != 200 {
++			t.Errorf("GET / after a refused stream: %d, want 200", res.StatusCode)
++		}
++	}
++	if want := []bool{false, true, true, true, true}; !slices.Equal(reused, want) {
++		t.Errorf("connections reused %v, want %v", reused, want)
++	}
++}
+diff --git a/src/net/http/http2.go b/src/net/http/http2.go
+index 2146818..ced84f9 100644
+--- a/src/net/http/http2.go
++++ b/src/net/http/http2.go
+@@ -126,6 +126,7 @@ func http2ServerRequestFromRequest(req *Request) *http2.ServerRequest {
+ 		RequestURI:    req.RequestURI,
+ 		TLS:           req.TLS,
+ 		MultipartForm: req.MultipartForm,
++		EdgeRefusal:   req.edgeRefusal,
+ 	}
+ }
+ 
+@@ -150,6 +151,7 @@ func (h http2Handler) ServeHTTP(w *http2.ResponseWriter, req *http2.ServerReques
+ 		RemoteAddr:    req.RemoteAddr,
+ 		TLS:           req.TLS,
+ 		MultipartForm: req.MultipartForm,
++		edgeRefusal:   req.EdgeRefusal,
+ 	})
+ }
+ 
+diff --git a/src/net/http/internal/http2/api.go b/src/net/http/internal/http2/api.go
+index 1728bc3..54d2fdd 100644
+--- a/src/net/http/internal/http2/api.go
++++ b/src/net/http/internal/http2/api.go
+@@ -13,6 +13,7 @@ import (
+ 	"mime/multipart"
+ 	"net"
+ 	"net/http/internal"
++	"net/http/internal/httpcommon"
+ 	"net/textproto"
+ 	"net/url"
+ 	"time"
+@@ -147,6 +148,10 @@ type ServerRequest struct {
+ 	RequestURI    string
+ 	TLS           *tls.ConnectionState
+ 	MultipartForm *multipart.Form
++
++	// EdgeRefusal is how the server answers a :path that does not parse
++	// (bex, w8-routine/m993).
++	EdgeRefusal httpcommon.EdgeRefusal
+ }
+ 
+ // ConnState is identical to net/http.ConnState.
+diff --git a/src/net/http/internal/http2/server.go b/src/net/http/internal/http2/server.go
+index 6a0311a..602c2d6 100644
+--- a/src/net/http/internal/http2/server.go
++++ b/src/net/http/internal/http2/server.go
+@@ -2222,6 +2222,8 @@ func (sc *serverConn) newWriterAndRequestNoBody(st *stream, rp httpcommon.Server
+ 		Host:       rp.Authority,
+ 		Body:       st.reqBody,
+ 		Trailer:    res.Trailer,
++
++		EdgeRefusal: res.EdgeRefusal,
+ 	}
+ 	return rw, &rw.rws.req, nil
+ }
+diff --git a/src/net/http/internal/http2/server_test.go b/src/net/http/internal/http2/server_test.go
+index 18bab6a..452f2a7 100644
+--- a/src/net/http/internal/http2/server_test.go
++++ b/src/net/http/internal/http2/server_test.go
+@@ -5266,7 +5266,6 @@ func testServerInvalidPathHeader(t *testing.T) {
+ 	for _, path := range []string{
+ 		"",
+ 		"\x00",
+-		"https://example.com/",
+ 	} {
+ 		testServerRejectsStream(t, ErrCodeProtocol, func(st *serverTester) {
+ 			st.fr.AllowIllegalWrites = true
+@@ -5282,6 +5281,57 @@ func testServerInvalidPathHeader(t *testing.T) {
+ 	}
+ }
+ 
++// A :path that does not parse gets the answer bex's edge gives it, as
++// Render's hosts do, on its own stream, and never reaches the Handler; the
++// connection's next stream is served (bex, w8-routine/m993).
++func TestServerAnswersUnparsedPath(t *testing.T) {
++	synctest.Test(t, testServerAnswersUnparsedPath)
++}
++func testServerAnswersUnparsedPath(t *testing.T) {
++	st := newServerTester(t, func(w http.ResponseWriter, r *http.Request) {
++		if r.URL.Path != "/" {
++			t.Errorf("the Handler served %q", r.RequestURI)
++		}
++	})
++	st.greet()
++	const page = "<html>\r\n<head><title>400 Bad Request</title></head>\r\n<body>\r\n" +
++		"<center><h1>400 Bad Request</h1></center>\r\n<hr><center>cloudflare</center>\r\n</body>\r\n</html>\r\n"
++	for i, tt := range []struct {
++		path, status, ray, body string
++	}{
++		{"/%zz", "400", "-", page},
++		{"/", "200", "", ""},
++		{"/50%off", "400", "-", page},
++		{"https://example.com/", "400", "-", page},
++		{"foo", "400", "-", page},
++		{"/100%", "520", "ray", "error code: 520\n"},
++		{"/%e", "520", "ray", "error code: 520\n"},
++		{"/", "200", "", ""},
++	} {
++		id := uint32(2*i + 1)
++		st.fr.AllowIllegalWrites = true
++		st.writeHeaders(HeadersFrameParam{
++			StreamID:      id,
++			BlockFragment: st.encodeHeader(":path", tt.path),
++			EndStream:     true,
++			EndHeaders:    true,
++		})
++		want := http.Header{":status": {tt.status}}
++		if tt.ray != "" {
++			want["server"] = []string{"cloudflare"}
++			want["content-length"] = []string{strconv.Itoa(len(tt.body))}
++		}
++		if tt.ray == "-" {
++			want["cf-ray"] = []string{"-"}
++			want["content-type"] = []string{"text/html"}
++		}
++		st.wantHeaders(wantHeader{streamID: id, endStream: tt.body == "", header: want})
++		if tt.body != "" {
++			st.wantData(wantData{streamID: id, endStream: true, data: []byte(tt.body)})
++		}
++	}
++}
++
+ func TestServerPathInitialSlashes(t *testing.T) {
+ 	synctest.Test(t, testServerPathInitialSlashes)
+ }
+diff --git a/src/net/http/internal/httpcommon/httpcommon.go b/src/net/http/internal/httpcommon/httpcommon.go
+index 113a968..434d974 100644
+--- a/src/net/http/internal/httpcommon/httpcommon.go
++++ b/src/net/http/internal/httpcommon/httpcommon.go
+@@ -548,6 +548,10 @@ type ServerRequestResult struct {
+ 
+ 	NeedsContinue bool // client provided an "Expect: 100-continue" header
+ 
++	// EdgeRefusal is how the server answers a :path that does not parse,
++	// with an empty URL, in place of the Handler (bex, w8-routine/m993).
++	EdgeRefusal EdgeRefusal
++
+ 	// If the request should be rejected, this is a short string suitable for passing
+ 	// to the http2 package's CountError function.
+ 	// It might be a bit odd to return errors this way rather than returning an error,
+@@ -595,13 +599,14 @@ func NewServerRequest(rp ServerRequestParam) ServerRequestResult {
+ 
+ 	var url_ *url.URL
+ 	var requestURI string
++	var refusal EdgeRefusal
+ 	if rp.Method == "CONNECT" && rp.Protocol == "" {
+ 		url_ = &url.URL{Host: rp.Authority}
+ 		requestURI = rp.Authority // mimic HTTP/1 server behavior
+ 	} else {
+ 		// "[The :path] pseudo-header field MUST NOT be empty [...]"
+ 		// https://www.rfc-editor.org/rfc/rfc9113.html#section-8.3.1-2.4.2
+-		if rp.Path == "" || (rp.Path[0] != '/' && rp.Path != "*") {
++		if rp.Path == "" {
+ 			return ServerRequestResult{
+ 				InvalidReason: "bad_path",
+ 			}
+@@ -609,10 +614,11 @@ func NewServerRequest(rp ServerRequestParam) ServerRequestResult {
+ 
+ 		var err error
+ 		url_, err = url.ParseRequestURI(rp.Path)
+-		if err != nil {
+-			return ServerRequestResult{
+-				InvalidReason: "bad_path",
+-			}
++		switch {
++		case rp.Path[0] != '/' && rp.Path != "*":
++			url_, refusal = new(url.URL), BadTarget
++		case err != nil:
++			url_, refusal = new(url.URL), UnparsedTarget(rp.Path)
+ 		}
+ 		requestURI = rp.Path
+ 	}
+@@ -622,5 +628,6 @@ func NewServerRequest(rp ServerRequestParam) ServerRequestResult {
+ 		NeedsContinue: needsContinue,
+ 		RequestURI:    requestURI,
+ 		Trailer:       trailer,
++		EdgeRefusal:   refusal,
+ 	}
+ }
