@@ -25,6 +25,8 @@
 # fixture trees instead of the real repository.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. scripts/ops/lib/require-bash.sh
+require_bash 4
 
 ADR_DIR="${ADR_DIR:-docs}"
 SCAN_ROOT="${SCAN_ROOT:-.}"

@@ -22,6 +22,7 @@ on:
       - ".prettierignore"
       - "scripts/adr-registry-validate.sh"
       - "scripts/adr-registry-validate.test.sh"
+      - "scripts/ops/lib/require-bash.sh"
       - ".github/workflows/docs.yml"
   push:
     branches: [main]
@@ -38,6 +39,7 @@ on:
       - ".prettierignore"
       - "scripts/adr-registry-validate.sh"
       - "scripts/adr-registry-validate.test.sh"
+      - "scripts/ops/lib/require-bash.sh"
       - ".github/workflows/docs.yml"
 
 permissions:

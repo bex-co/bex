@@ -49,6 +49,8 @@ set -euo pipefail
 # bootstrap since w33/m975 (w22/089).
 
 cd "$(dirname "$0")/../.."
+. scripts/ops/lib/require-bash.sh
+require_bash 4
 
 [ "${BEX_LIVE_VERIFY:-0}" = 1 ] || {
   echo "error: set BEX_LIVE_VERIFY=1 to authorize disposable live verification fixtures" >&2

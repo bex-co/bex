@@ -13,6 +13,8 @@
 # is the evidence and nothing needs to be committed (DO_NOT_DO #NO-ARTIFACTS-IN-GIT).
 
 set -Eeuo pipefail
+# shellcheck source=scripts/ops/lib/require-bash.sh
+. "$(dirname "${BASH_SOURCE[0]}")/require-bash.sh"
 # A leg that stops on an unhandled error says where, so a failed run is diagnosable.
 trap 'echo "ERR line $LINENO of ${BASH_SOURCE[1]:-?}: $BASH_COMMAND" >&2' ERR
 
@@ -59,6 +61,7 @@ measure() { printf 'MEASURE %s %s\n' "$1" "$2"; }
 # port-forward that exits), which only lets one more call start early.
 in_flight() {
   local count="$1" parallel="$2" fn="$3" n running=0
+  require_bash 4
   for n in $(seq 1 "$count"); do
     if [ "$running" -ge "$parallel" ]; then
       wait -n || true

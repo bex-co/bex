@@ -15,6 +15,9 @@
 # once (default: the CPU count, at most 8).
 set -euo pipefail
 export LC_ALL=C
+# shellcheck source=scripts/ops/lib/require-bash.sh
+. "$(dirname "$0")/ops/lib/require-bash.sh"
+require_bash 5
 dir="${1:?usage: promtool-test-rules.sh DIR}"
 budget="${BEX_PROMTOOL_FILE_BUDGET:-120}"
 jobs="${BEX_PROMTOOL_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)}"

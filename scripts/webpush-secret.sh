@@ -5,6 +5,8 @@
 # after a public-key change.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. scripts/ops/lib/require-bash.sh
+require_bash 4
 
 namespace="${BEX_SYSTEM_NAMESPACE:-bex-system}"
 secret_name="${BEX_WEBPUSH_SECRET_NAME:-bex-webpush}"

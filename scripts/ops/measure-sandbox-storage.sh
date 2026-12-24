@@ -24,6 +24,8 @@
 # evidence. BEX_MEASURE_ACCRUAL_WAIT_MIN (default 22) bounds step 2.
 
 cd "$(dirname "$0")/../.."
+. scripts/ops/lib/require-bash.sh
+require_bash 4
 # shellcheck source=lib/sandbox-measure.sh
 . scripts/ops/lib/sandbox-measure.sh
 

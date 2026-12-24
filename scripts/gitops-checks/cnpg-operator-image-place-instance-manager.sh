@@ -93,6 +93,7 @@ fi
 # LoadBalancer) is rendered here, not first in prod. Namespace comes from the
 # Application itself so this generalizes across components in different namespaces
 # (auth vs secrets vs traefik).
+require_bash 4 # sourced by gitops-validate.sh, which loads it
 declare -A chart_archives
 for chart in kratos hydra openfga openbao traefik; do
   app="deploy/gitops/base/$chart.yaml"

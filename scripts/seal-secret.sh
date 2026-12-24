@@ -29,6 +29,9 @@ CONTROLLER_NAME=sealed-secrets
 
 # shellcheck source=ops/lib/secret-install.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/ops/lib/secret-install.sh"
+# shellcheck source=ops/lib/require-bash.sh
+. "$(dirname "${BASH_SOURCE[0]}")/ops/lib/require-bash.sh"
+require_bash 4
 
 command -v kubeseal >/dev/null || { echo "error: kubeseal not found — https://github.com/bitnami-labs/sealed-secrets/releases" >&2; exit 1; }
 

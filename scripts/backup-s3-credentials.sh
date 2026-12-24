@@ -51,6 +51,8 @@
 # writer credential rather than the shared TF_STATE_* root key.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. scripts/ops/lib/require-bash.sh
+require_bash 4
 
 COMMAND="${1:-}"
 case "$COMMAND" in

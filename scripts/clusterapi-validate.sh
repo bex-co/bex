@@ -39,6 +39,8 @@ set -euo pipefail
 # through a pipe. grep -q exits at its first match, and under pipefail the
 # writer it leaves behind can die of SIGPIPE, so a match reads as a miss.
 cd "$(dirname "$0")/.."
+. scripts/ops/lib/require-bash.sh
+require_bash 4
 
 # Non-interactive shells can miss the local toolchain. Preserve an explicit
 # PATH choice and diagnose a missing parser before any YAML comparisons.

@@ -17,7 +17,11 @@
 # Keeping this logic in one place is what lets both prod-deploy scripts target
 # the leader directly instead of the round-robin Service (the HA fix
 # bao-init.sh already had, now shared with bao-k8s-auth.sh).
+# shellcheck source=scripts/ops/lib/require-bash.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/require-bash.sh"
+
 bao_resolve_endpoints() {
+  require_bash 4
   local NS="${1:-secrets}"
   local port="${BAO_PF_PORT_START:-38200}"
   BAO_PF_PIDS=()

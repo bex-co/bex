@@ -13,6 +13,9 @@
 # (steps skipped with a WARN when absent; CI installs both).
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# 5: promtool-test-rules.sh, below, times each file with $EPOCHREALTIME.
+. scripts/ops/lib/require-bash.sh
+require_bash 5
 # Checks below compare sort, comm and join output with text spelled out here,
 # so they collate as C, as CI's C.UTF-8 does, in every caller's locale and in
 # every script this one runs. Under zh_CN.UTF-8 or en_US.UTF-8, `aliases:`

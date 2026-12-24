@@ -16,6 +16,7 @@ on:
       - "infra/packer/**"
       - ".github/workflows/snapshot.yml"
       - "scripts/clusterapi-validate.sh"
+      - "scripts/ops/lib/require-bash.sh"
       - ".github/workflows/clusterapi-validate.yml"
       # w7/m83: the build-pool scheduling floor is computed from the gitops
       # DaemonSets and build.go's memory request, so a change to either can
@@ -39,6 +40,7 @@ on:
       - "infra/packer/**"
       - ".github/workflows/snapshot.yml"
       - "scripts/clusterapi-validate.sh"
+      - "scripts/ops/lib/require-bash.sh"
       - ".github/workflows/clusterapi-validate.yml"
       # w7/m83: the build-pool scheduling floor is computed from the gitops
       # DaemonSets and build.go's memory request, so a change to either can

@@ -6,6 +6,8 @@
 # file over the time budget fails in CI and only warns elsewhere.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. scripts/ops/lib/require-bash.sh
+require_bash 5
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT

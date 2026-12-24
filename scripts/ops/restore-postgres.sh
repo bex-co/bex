@@ -7,6 +7,9 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/ops/lib/restore.sh
 source "$HERE/lib/restore.sh"
+# shellcheck source=scripts/ops/lib/require-bash.sh
+source "$HERE/lib/require-bash.sh"
+require_bash 4
 
 usage() {
   cat <<'EOF'
