@@ -27,10 +27,13 @@
 #     and no code ever issued; re-seated with a `billing` tuple (a real member
 #     in a non-qualifying role) B still bounces — absence from the
 #     admin/developer/viewer map IS the deny;
-#   * DENY — user C, an ops-workspace admin whose email is NOT verified,
-#     bounces with the verified-email gate's own description: the role never
-#     outranks the gate (docs/ADR075 D8 revision). A and B hold verified
-#     addresses (written through Kratos' admin API; this Kratos has no
+#   * VERIFY FIRST — user C, an ops-workspace admin whose email is NOT
+#     verified, is sent to the dashboard's verification page, which leads back
+#     to this consent, and Grafana gets no code: the role never outranks the
+#     verified-email gate (docs/ADR075 D8 revision). Once verified, C finishes
+#     that same sign-in; unverified again and asked with prompt=none, which
+#     allows no page, C bounces with that gate's own description. A and B hold
+#     verified addresses (written through Kratos' admin API; this Kratos has no
 #     courier), so their verdicts are the ops gate's alone.
 #
 # obs.bex.co is never resolved or fetched anywhere: the browser walk stops at
@@ -388,6 +391,18 @@ create_identity() { # email name verified(true|false) -> identity id on stdout
     "credentials": { "password": { "config": { "password": "'"$USER_PASSWORD"'" } } }
   }' "$KRATOS_ADM/admin/identities" | python3 -c 'import sys,json;print(json.load(sys.stdin)["id"])'
 }
+set_verified() { # identity-id true|false — rewrite its one verifiable address
+  local status=pending
+  [ "$2" = "true" ] && status=completed
+  curl -sf -X PATCH -H 'Content-Type: application/json' -d '[
+    {"op":"replace","path":"/verifiable_addresses/0/verified","value":'"$2"'},
+    {"op":"replace","path":"/verifiable_addresses/0/status","value":"'"$status"'"}
+  ]' "$KRATOS_ADM/admin/identities/$1" | python3 -c "
+import sys, json
+a = json.load(sys.stdin)['verifiable_addresses']
+assert [x['verified'] for x in a] == [json.loads('$2')], a
+"
+}
 IDENTITY_A="$(create_identity "$USER_A_EMAIL" "$USER_A_NAME" true)"
 IDENTITY_B="$(create_identity "$USER_B_EMAIL" "$USER_B_NAME" true)"
 IDENTITY_C="$(create_identity "$USER_C_EMAIL" "$USER_C_NAME" false)"
@@ -429,7 +444,7 @@ follow() { # url jar -> final url on stdout
 # The dashboard login page's exact call (use-ory-flow.ts): create a browser
 # login flow bound to the challenge, then submit the password form. Success
 # answers 422 browser_location_change_required -> Hydra's continue URL (Kratos
-# accepted the login challenge natively). Every leg here drives a FRESH jar,
+# accepted the login challenge natively). No jar here signs in twice,
 # so the already-signed-in shortcircuit (auth-oauth21-e2e.sh leg 13) must never
 # appear — a `null` flow answer is a bug in this script's jar hygiene.
 kratos_login() { # login_challenge jar email -> continue url on stdout
@@ -466,10 +481,11 @@ print(next(n['attributes']['value'] for n in f['ui']['nodes'] if n['attributes']
 # ends at the captured Grafana callback with a code; a REJECT ends there with
 # error=access_denied). Identity-only scopes and no audience parameter — the
 # registered ADR088 §3 shape; PKCE S256 because the consent gate refuses
-# anything less (pkceSatisfied).
-authorize() { # state jar email -> final url on stdout
-  local state="$1" jar="$2" email="$3" final challenge cont
-  final="$(follow "$ISSUER/oauth2/auth?client_id=$OBS_CLIENT&response_type=code&scope=openid+profile+email&redirect_uri=$REDIRECT_ENC&state=$state&code_challenge=$CHALLENGE&code_challenge_method=S256" "$jar")"
+# anything less (pkceSatisfied). `extra` is appended to the authorize query as
+# given (`&prompt=none`).
+authorize() { # state jar email [extra] -> final url on stdout
+  local state="$1" jar="$2" email="$3" extra="${4:-}" final challenge cont
+  final="$(follow "$ISSUER/oauth2/auth?client_id=$OBS_CLIENT&response_type=code&scope=openid+profile+email&redirect_uri=$REDIRECT_ENC&state=$state&code_challenge=$CHALLENGE&code_challenge_method=S256$extra" "$jar")"
   case "$final" in
     "$DASH/auth/login"*)
       challenge="$(qparam "$final" login_challenge)"
@@ -586,11 +602,34 @@ final="$(authorize state-deny-billing "$JAR_B2" "$USER_B_EMAIL")"
 assert_denied "$final" "the billing-role flow"
 echo "  ✓ billing is real membership but no observability role — absence from the map IS the deny"
 
-echo "-> 13/13 DENY: C (ops-workspace ADMIN, email NOT verified) -> the verified-email gate's access_denied..."
-JAR_C="$TMP/deny-unverified.jar"
-final="$(authorize state-deny-unverified "$JAR_C" "$USER_C_EMAIL")"
-assert_denied "$final" "the unverified-admin flow" "$UNVERIFIED_DENIED"
-echo "  ✓ the admin role does not outrank the verified-email gate: C bounces before the ops gate"
+echo "-> 13/13 VERIFY FIRST: C (ops-workspace ADMIN, email NOT verified) -> the verification page; prompt=none -> access_denied..."
+JAR_C="$TMP/unverified.jar"
+final="$(authorize state-unverified "$JAR_C" "$USER_C_EMAIL")"
+expect_at "$DASH/auth/verification?" "$final" "the unverified-admin flow did not end at the verification page"
+# The page continues to `next` once the code is accepted, so it must be this
+# very consent. The walk never passed Grafana's callback (follow stops there),
+# so no code was delivered; the URL carries none either.
+next="$(qparam "$final" next)"
+expect_at "/auth/consent?" "$next" "the verification page does not lead back to the consent"
+[ -n "$(qparam "$next" consent_challenge)" ] || { echo "error: the way back to the consent lost its challenge: $final" >&2; exit 1; }
+[ -z "$(qparam "$final" code)$(qparam "$next" code)" ] || { echo "error: the unverified-admin flow still delivered an authorization code: $final" >&2; exit 1; }
+# prompt=none allows no page, so the consent refuses the client instead. Hydra
+# passes such a request on only for a login and a consent it remembers, so C
+# first verifies and finishes this very sign-in, then holds an unverified
+# address again.
+set_verified "$IDENTITY_C" true
+final="$(follow "$DASH$next" "$JAR_C")"
+expect_at "$OBS_REDIRECT" "$final" "the verified admin did not finish the waiting sign-in"
+[ -n "$(qparam "$final" code)" ] || { echo "error: the finished sign-in delivered no authorization code: $final" >&2; exit 1; }
+set_verified "$IDENTITY_C" false
+# The login page sends an unverified session to verification before any consent,
+# so this browser keeps Hydra's cookies and no Kratos session, and signs in anew.
+JAR_C2="$TMP/unverified-none.jar"
+grep ory_hydra_ "$JAR_C" >"$JAR_C2"
+final="$(authorize state-unverified-none "$JAR_C2" "$USER_C_EMAIL" "&prompt=none")"
+assert_denied "$final" "the unverified-admin prompt=none flow" "$UNVERIFIED_DENIED"
+echo "  ✓ the admin role does not outrank the verified-email gate: C must verify first,"
+echo "    which finishes the same sign-in, and prompt=none is refused"
 
 echo
 echo "✓ ADR088 §4-5 end-to-end: auth-bootstrap-client.sh registered bex-obs ->"
@@ -598,5 +637,6 @@ echo "  PKCE code flow through Kratos login and the dashboard's verified-email +
 echo "  ops-gated HEADLESS consent (claims and role resolved via bex-api's decoupled"
 echo "  /internal/identity-claims and /internal/ops-role, no CP DB)"
 echo "  -> id_token + userinfo carry ops_role/email/name for the verified admin;"
-echo "  non-members, non-qualifying roles and an unverified admin are rejected with"
-echo "  access_denied, no code"
+echo "  non-members and non-qualifying roles are rejected with access_denied, no code;"
+echo "  an unverified admin is sent to verify their email first, no code, and with"
+echo "  prompt=none is rejected with access_denied, no code"
