@@ -54,6 +54,57 @@ func TestIdempotentCreateWithADifferentRequestIsRefused(t *testing.T) {
 	}
 }
 
+// A retry that only reorders the set-like lists (tags, attachmentIds),
+// respells an egress destination's case (the effective allowlist lowercases
+// it), is the same request and replays, as a reordered secretNames does on
+// steer (ADR094 D4: same normalized request).
+func TestIdempotentCreateReorderedSetLikeListsReplay(t *testing.T) {
+	svc, st, _, _ := fixture()
+	req := createInput()
+	req.Tags = []string{"alpha", "beta"}
+	req.EgressAllowlist = []string{"Docs.Example.Com"}
+	req.IdempotencyKey = str("respell")
+	// Attachments are not enabled in this fixture's store, so the
+	// service-level replay covers tags and egress; the digest-level check
+	// below covers attachmentIds.
+	first, err := svc.Create(caller("alice"), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Tags = []string{"beta", "alpha"}
+	req.EgressAllowlist = []string{"docs.example.com"}
+	second, err := svc.Create(caller("alice"), req)
+	if err != nil {
+		t.Fatalf("respelt retry = %v, want replay of %s", err, first.ID)
+	}
+	if second.ID != first.ID || second.Created == nil || *second.Created {
+		t.Fatalf("respelt retry = %+v, want the first session with created=false", second)
+	}
+	if len(st.rows) != 1 {
+		t.Fatalf("respelt retry created a session: rows=%d", len(st.rows))
+	}
+
+	// The digest itself: attachmentIds order changes nothing, a different
+	// attachment does.
+	base := createInput()
+	base.IdempotencyKey = str("respell")
+	base.AttachmentIDs = []string{"att-1", "att-2"}
+	_, hash, err := idempotencyOf("tea-a", base, store.AgentTurnOutput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reordered := base
+	reordered.AttachmentIDs = []string{"att-2", "att-1"}
+	if _, got, err := idempotencyOf("tea-a", reordered, store.AgentTurnOutput{}); err != nil || got != hash {
+		t.Fatalf("reordered attachmentIds digest = %s, %v; want %s", got, err, hash)
+	}
+	different := base
+	different.AttachmentIDs = []string{"att-1", "att-3"}
+	if _, got, err := idempotencyOf("tea-a", different, store.AgentTurnOutput{}); err != nil || got == hash {
+		t.Fatalf("different attachmentIds digest = %s, %v; want a refusal-grade change from %s", got, err, hash)
+	}
+}
+
 func TestIdempotencyKeyIsScopedToTheWorkspaceAndExpires(t *testing.T) {
 	svc, st, _, _ := fixture()
 	req := createInput()

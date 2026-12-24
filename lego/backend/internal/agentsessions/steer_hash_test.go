@@ -54,3 +54,52 @@ func TestSteerRequestHashKeepsItsStoredEncoding(t *testing.T) {
 		}
 	}
 }
+
+// The digest covers the normalized request (ADR047 D12, as idempotencyOf
+// does for a create): reordering attachmentIds or egressAllowlist, or
+// repeating an egress entry the effective allowlist dedupes, is the same
+// message and hashes the same; a different attachment or destination does not.
+func TestSteerRequestHashNormalizesSetLikeLists(t *testing.T) {
+	base := SteerRequest{
+		EgressAllowlist: []string{"a.example.com", "b.example.com"},
+		AttachmentIDs:   []string{"att-1", "att-2"},
+	}
+	output, err := parseTurnOutput(base.OutputSchema, base.OutputRequired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := steerRequestHash("go", base, output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	variants := map[string]SteerRequest{
+		"reordered": {
+			EgressAllowlist: []string{"b.example.com", "a.example.com"},
+			AttachmentIDs:   []string{"att-2", "att-1"},
+		},
+		"respelt egress case": {
+			EgressAllowlist: []string{"A.Example.Com", "B.EXAMPLE.COM"},
+			AttachmentIDs:   []string{"att-1", "att-2"},
+		},
+		"duplicated egress": {
+			EgressAllowlist: []string{"a.example.com", "a.example.com", "b.example.com"},
+			AttachmentIDs:   []string{"att-1", "att-2"},
+		},
+	}
+	for name, req := range variants {
+		got, err := steerRequestHash("go", req, output)
+		if err != nil || got != want {
+			t.Errorf("%s: digest = %s, %v; want %s", name, got, err, want)
+		}
+	}
+	different := base
+	different.AttachmentIDs = []string{"att-1", "att-3"}
+	if got, err := steerRequestHash("go", different, output); err != nil || got == want {
+		t.Errorf("different attachmentIds digest = %s, %v; want a change from %s", got, err, want)
+	}
+	different = base
+	different.EgressAllowlist = []string{"a.example.com", "c.example.com"}
+	if got, err := steerRequestHash("go", different, output); err != nil || got == want {
+		t.Errorf("different egressAllowlist digest = %s, %v; want a change from %s", got, err, want)
+	}
+}

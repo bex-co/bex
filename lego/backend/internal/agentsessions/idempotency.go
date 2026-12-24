@@ -63,8 +63,7 @@ func idempotencyOf(workspaceID string, req CreateRequest, output store.AgentTurn
 	if key == "" {
 		return "", "", nil
 	}
-	egress := slices.Clone(req.EgressAllowlist)
-	slices.Sort(egress)
+	egress := sortedDestinations(req.EgressAllowlist)
 	digest, err := json.Marshal(struct {
 		Workspace string      `json:"w"`
 		Repo      string      `json:"r"`
@@ -92,7 +91,7 @@ func idempotencyOf(workspaceID string, req CreateRequest, output store.AgentTurn
 		Takeover int `json:"x,omitempty"`
 		// The pull request a review session reviews; omitted otherwise.
 		Review int `json:"v,omitempty"`
-	}{workspaceID, deref(req.Repo), req.Branch, req.AgentConfig, egress, req.Title, req.Tags, req.AttachmentIDs, output.Schema, output.Required, req.MaxSpendUSD, secretNamesOf(req.SessionSecretsInput), req.Skills, req.parent(), req.parent() != "" && req.SecretNames == nil && len(req.Secrets) == 0, req.Takeover.number(), req.Review.number()})
+	}{workspaceID, deref(req.Repo), req.Branch, req.AgentConfig, egress, req.Title, sortedIDsOf(req.Tags), sortedIDsOf(req.AttachmentIDs), output.Schema, output.Required, req.MaxSpendUSD, secretNamesOf(req.SessionSecretsInput), req.Skills, req.parent(), req.parent() != "" && req.SecretNames == nil && len(req.Secrets) == 0, req.Takeover.number(), req.Review.number()})
 	if err != nil {
 		return "", "", err
 	}
@@ -122,6 +121,31 @@ func (s *Service) replayCreate(ctx context.Context, workspaceID, key, hash strin
 	created := false
 	view.Created = &created
 	return view, true, nil
+}
+
+// sortedIDsOf is the digest spelling of a set-like id list (tags,
+// attachmentIds): sorted and deduped, so a retry that only reorders it hashes
+// as the first send did. The stored request keeps its order; only the digest
+// normalizes.
+func sortedIDsOf(in []string) []string {
+	out := slices.Clone(in)
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// sortedDestinations is the digest spelling of an egress allowlist: the
+// lowercased, sorted, deduped entries the effective allowlist carries
+// (sessionegress.ExtraDestinations lowercases and sorts, and a queued
+// message's hash is recorded before that validation runs), so a retry that
+// only respells a destination's case or repeats an entry hashes as the
+// first send did.
+func sortedDestinations(in []string) []string {
+	out := make([]string, len(in))
+	for i, host := range in {
+		out[i] = strings.ToLower(host)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // secretNamesOf is the sorted, distinct names a request attaches.
