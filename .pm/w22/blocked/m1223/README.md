@@ -1,6 +1,6 @@
 # w22 · m1223 — A Metrics page's burst of chart reads costs bex-api one List of Apps and one Kratos whoami per pod, and CPU and Memory draw within 0.5 s of their sections
 
-**Worker:** worker22 **Goal:** the CPU and Memory charts on the busiest request-log service's Metrics page draw within 0.5 s of their sections, on a hard load and on an in-app navigation, because the page's burst of reads no longer waits in bex-api for a List of Apps and a Kratos whoami per read. **Status:** todo (t001, t002, t004, t005 done)
+**Worker:** worker22 **Goal:** the CPU and Memory charts on the busiest request-log service's Metrics page draw within 0.5 s of their sections, on a hard load and on an in-app navigation, because the page's burst of reads no longer waits in bex-api for a List of Apps and a Kratos whoami per read. **Status:** blocked (t001, t002, t004, t005 done; t003 waits for a production pin carrying `6738b0f15b`)
 
 ## Tasks (in order)
 
@@ -18,20 +18,20 @@ Total: **6 tasks, ~3h25m**.
 ## Definition of done
 
 1. A service metrics read sends at most one List of Apps of its own, on REST, GraphQL and MCP, and the page's 12 chart reads in flight together send one. Each read still runs its own authorization check and audit row, and a service whose delete was accepted still answers as not found (t001).
-2. A page's burst of requests on one Kratos session sends at most one whoami for that session at a time from each bex-api pod (t002). Alternatively, if t002 takes its configuration option, a traced burst shows each whoami answering within 10 ms. Admission, shedding, the invalid-session charge and sign-in recording are unchanged, and the revocation semantics are written down in [ADR012](../../../docs/ADR012-auth.md).
-3. On production, the busiest request-log service's Metrics page at the default 12-hour range: the CPU and Memory charts draw within 0.5 s of their sections appearing, on 5 hard loads and on 5 in-app navigations from Events, with [w22/118's method](../done/118.md#reading-on-production-2026-12-23-loopx-w22-every-chart-read-goes-alone-and-nothing-is-shed-but-cpu-and-memory-draw-055-to-106-s-after-their-sections).
+2. A page's burst of requests on one Kratos session sends at most one whoami for that session at a time from each bex-api pod (t002). Alternatively, if t002 takes its configuration option, a traced burst shows each whoami answering within 10 ms. Admission, shedding, the invalid-session charge and sign-in recording are unchanged, and the revocation semantics are written down in [ADR012](../../../../docs/ADR012-auth.md).
+3. On production, the busiest request-log service's Metrics page at the default 12-hour range: the CPU and Memory charts draw within 0.5 s of their sections appearing, on 5 hard loads and on 5 in-app navigations from Events, with [w22/118's method](../../done/118.md#reading-on-production-2026-12-23-loopx-w22-every-chart-read-goes-alone-and-nothing-is-shed-but-cpu-and-memory-draw-055-to-106-s-after-their-sections).
 4. The page's session is not shed: `bex_api_auth_admission_sheds_total` is unchanged for every cause on every bex-api pod, and no answer during the runs is a 429 or carries `RATE_LIMITED` or `AUTH_OVERLOADED`.
 5. A test pins each mechanism and fails without it.
-6. Then w22/m1222/t006 times again, or cites t003's reading, for [w22/m1222](../blocked/m1222/README.md)'s definition of done point 1.
+6. Then w22/m1222/t006 times again, or cites t003's reading, for [w22/m1222](../m1222/README.md)'s definition of done point 1.
 
 ## Progress (2026-12-23, `/loopx w22`)
 
-- **Points 1, 2 and 5 hold in the code** ([t001](done/t001.md), [t002](done/t002.md), [t005](done/t005.md)). A service metrics read lists its service once, on REST, GraphQL and MCP, and a page's 12 GraphQL reads in flight together send one List. A pod sends Kratos at most one whoami of a session at a time: the first request's, then one shared by every request that arrived during it. No request is judged by a whoami that began before it arrived, so the revocation semantics are unchanged, and [ADR012 §8d](../../../docs/ADR012-auth.md#8d-revocation-latency-w21085) records them. Admission, sheds, the invalid-session charge and the sign-in record count each request.
+- **Points 1, 2 and 5 hold in the code** ([t001](done/t001.md), [t002](done/t002.md), [t005](done/t005.md)). A service metrics read lists its service once, on REST, GraphQL and MCP, and a page's 12 GraphQL reads in flight together send one List. A pod sends Kratos at most one whoami of a session at a time: the first request's, then one shared by every request that arrived during it. No request is judged by a whoami that began before it arrived, so the revocation semantics are unchanged, and [ADR012 §8d](../../../../docs/ADR012-auth.md#8d-revocation-latency-w21085) records them. Admission, sheds, the invalid-session charge and the sign-in record count each request.
 - **Points 3 and 4 wait for production** (t003). Its trace should find one List of Apps per pod for the page's burst, and at most two whoamis of the session per pod, one at a time.
 
 ## Where the time goes (2026-12-23, pin `c021b2d71208`)
 
-From [w22/128](../done/128.md) and [w22/m1222's reading](../blocked/m1222/README.md#reading-on-production-2026-12-23-loopx-w22-pin-c021b2d71208-nothing-is-shed-and-the-percentages-fit-but-cpu-and-memory-still-draw-033-to-082-s-after-their-sections):
+From [w22/128](../../done/128.md) and [w22/m1222's reading](../m1222/README.md#reading-on-production-2026-12-23-loopx-w22-pin-c021b2d71208-nothing-is-shed-and-the-percentages-fit-but-cpu-and-memory-still-draw-033-to-082-s-after-their-sections):
 
 - **The page.** CPU drew 0.64 to 0.82 s after its section on 5 hard loads and 0.33 to 0.77 s on 5 in-app navigations. Memory drew 0.42 to 0.79 s after its section. Each chart draws when its percentage read answers. Every read of the page's burst took 0.28 to 0.87 s, the 64-byte `CPU_TARGET` included. One read alone takes about 0.25 to 0.3 s from the measuring host. Nothing was shed.
 - **bex-api's time per request in the burst:** 43 to 661 ms. Most requests outside the burst took 6 to 90 ms. The page's 15 requests split 7 or 8 to each pod.
@@ -53,8 +53,8 @@ From [w22/128](../done/128.md) and [w22/m1222's reading](../blocked/m1222/README
 
 ## Source + Goal linkage
 
-- **Source:** promoted from [w22/128](../done/128.md) on 2026-12-23. That note was filed by w22/m1222/t006, which timed pin `c021b2d71208` and found point 1 unmet.
-- **Goal linkage:** pillar 1, [ADR008](../../../docs/ADR008-vision.md), and [ADR010](../../../docs/ADR010-observability.md). The Metrics page is where a customer sees an instance's CPU and memory, and these two charts draw last.
+- **Source:** promoted from [w22/128](../../done/128.md) on 2026-12-23. That note was filed by w22/m1222/t006, which timed pin `c021b2d71208` and found point 1 unmet.
+- **Goal linkage:** pillar 1, [ADR008](../../../../docs/ADR008-vision.md), and [ADR010](../../../../docs/ADR010-observability.md). The Metrics page is where a customer sees an instance's CPU and memory, and these two charts draw last.
 - **Expected outcome:** each chart read of the page's burst costs bex-api about what a read alone costs, so CPU and Memory draw within 0.5 s of their sections. Every surface's metrics read, REST and MCP included, sends one List of Apps fewer.
-- **Why now:** [w22/m1222](../blocked/m1222/README.md)'s definition of done point 1 waits on it, and through it [w22/m1176](../blocked/m1176/README.md)'s point 3.
-- **Render parity omitted:** no field, value, error or shape changes on REST, GraphQL, MCP or the dashboard. Only bex-api's time in a burst changes. Render's own charts cannot be timed without a Render account ([w10/002](../../w10/blocked/002.md)).
+- **Why now:** [w22/m1222](../m1222/README.md)'s definition of done point 1 waits on it, and through it [w22/m1176](../m1176/README.md)'s point 3.
+- **Render parity omitted:** no field, value, error or shape changes on REST, GraphQL, MCP or the dashboard. Only bex-api's time in a burst changes. Render's own charts cannot be timed without a Render account ([w10/002](../../../w10/blocked/002.md)).
