@@ -42,7 +42,9 @@
       "id": "gemini",
       "executable": "/usr/local/bin/gemini",
       "args": ["--acp"],
-      "env": {},
+      "env": {
+        "GEMINI_CLI_INTEGRATION_TEST": "true"
+      },
       "modelEndpoint": "https://generativelanguage.googleapis.com/v1beta",
       "modelProxy": {
         "baseUrlEnv": "GOOGLE_GEMINI_BASE_URL",

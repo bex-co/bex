@@ -55,13 +55,13 @@ test("configuration accepts only operator-owned adapter paths", () => {
       BEX_AGENT_ARGS: '["--acp"]',
       BEX_AGENT_CWD: "/tmp/repo",
       BEX_AGENT_LISTEN_PORT: "9000",
-      BEX_AGENT_ENV_JSON: "{}",
+      BEX_AGENT_ENV_JSON: '{"GEMINI_CLI_INTEGRATION_TEST":"true"}',
     }),
   );
   assert.equal(config.command, "/usr/local/bin/gemini");
   assert.equal(config.profile, "gemini");
   assert.deepEqual(config.args, ["--acp"]);
-  assert.deepEqual(config.agentEnv, {});
+  assert.deepEqual(config.agentEnv, { GEMINI_CLI_INTEGRATION_TEST: "true" });
   assert.equal(config.prRecordPath, "/var/run/bex-agent/pull-request.json");
   assert.equal(config.networkTier, "");
   assert.equal(

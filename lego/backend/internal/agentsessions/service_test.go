@@ -115,7 +115,7 @@ func TestAgentSelectorIsClosedAndResolvesOnlyAbsoluteImagePaths(t *testing.T) {
 		t.Fatalf("codex runtime config = args %q env %q", codexArgs, codexEnv)
 	}
 	geminiArgs, geminiEnv := agentRuntimeConfig("gemini")
-	if geminiArgs != `["--acp"]` || geminiEnv != "" {
+	if geminiArgs != `["--acp"]` || geminiEnv != `{"GEMINI_CLI_INTEGRATION_TEST":"true"}` {
 		t.Fatalf("gemini runtime config = args %q env %q", geminiArgs, geminiEnv)
 	}
 	for _, agent := range []string{"./adapter", "/workspace/adapter", "claude-agent-acp", "unknown"} {

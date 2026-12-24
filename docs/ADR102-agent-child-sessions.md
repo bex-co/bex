@@ -148,6 +148,7 @@ An agent ends an MCP tool call after a time of its own, and an ACP `mcpServers` 
 | Gemini CLI | 600 s | ACP | 570 s |
 
 - 7170 s is 30 seconds under the default two hours of `BEX_AGENT_TOOL_CALL_TIMEOUT`, past which the driver fails the turn.
+- Gemini CLI starts an MCP server only in a folder it trusts, and says nothing when it does not, so before w36/047 a Gemini session had no `bex` tool at all. Every documented way to trust a folder also loads the repository's own `.gemini/` settings, MCP servers, hooks and `.env`, and no setting turns `.gemini/.env` off again. The profile sets `GEMINI_CLI_INTEGRATION_TEST` instead, the switch the CLI has for its own integration tests: it starts the servers ACP passes and reads the repository's `GEMINI.md` and skills, and none of the rest. The switch is undocumented, so CI runs the pinned CLI against a model server of its own (`driver/test/gemini.test.ts`).
 - A Codex model in code mode calls the tool from a script, which yields to the model after 10 s unless the script asks for longer; the tool's description tells it to.
 - Stopping the turn ends the wait at once: a canceled call or a closed connection drops the gateway request and starts no other. A wait under way fails only at the sixth failed gateway request in a row, about 25 seconds, so a restart does not end it.
 - On 2026-12-24 production held 4 parent sessions, all in one workspace, whose 5 stored turns made 26 waits, at most 17 in one turn: too few to measure the cost by, so the choice rests on the arithmetic above.

@@ -78,7 +78,7 @@
 - [ ] **044** — [The `/loopx` loop's costs and limits are measured on the model that runs it](044.md) (~1h, then tests on real notes) ← found by the w36/m1151 harness audit, 2026-12-23
 - [x] **045** — **DONE 2026-12-24** — [Removing a card, renaming an organization and changing its sign-in rules answer a token without `bex.read` what they saved](done/045.md) (~1h) ← found during w36/037, 2026-12-23
 - [x] **046** — **DONE 2026-12-24** — [`scripts/events-verify.sh`, which cannot pass, is deleted, and a Go test runs its whole sequence](done/046.md) (~1h) ← found during w36/023, 2026-12-24
-- [ ] **047** — [A Gemini CLI session gets the bex tools](047.md) (~45m) ← found during w36/041, 2026-12-24
+- [x] **047** — **DONE 2026-12-24** — [A Gemini CLI session gets the bex tools](done/047.md) (~45m) ← found during w36/041, 2026-12-24
 - [x] **008** — [Refresh sandbox log access and membership on every live check](done/008.md) (~45m) ← transferred from w34-routine/460, sandbox logs brainstorm item 1, checked at `d535540db8` on 2026-12-12
 - [x] **009** — [Check the selected sandbox and time range before opening the stream](done/009.md) (~55m) ← transferred from w34-routine/451, item 2, checked at `d535540db8` on 2026-12-12
 - [x] **010** — [Withhold `Sandbox.source` email, cron-run `triggeredBy`/`canceledBy` emails, and `serviceInstances.deployId` from scoped keys and Billing callers lacking their Render permissions](done/010.md) (~55m) ← from `/pm-brainstorm one aspect of render parity for w36` 2026-12-10 (scoped API keys, items 1–2 remainders), re-verified at `origin/main` `5f66615a4b` on 2026-12-12; transferred from w34-routine/453 (remainder), 454, 247
