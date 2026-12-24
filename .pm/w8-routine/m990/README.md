@@ -1,12 +1,12 @@
 # w8-routine · m990 — A request to a suspended sandbox's public URL wakes it and is forwarded once the app listens, as on Render since 2026-12-23
 
-**Worker:** worker8 **Goal:** the first request to an exposed port of a `suspended` `/v1/sandboxes` sandbox resumes the sandbox, through the same billing gate, group admission and resume stamps as wake-on-exec. The edge holds that request through `resuming` and forwards it once the sandbox runs and the port accepts a connection, within a bound. A held port, a hidden port, an agent session's sandbox and a terminated sandbox answer as today. A request to a running sandbox still never moves its idle deadline. **Status:** todo
+**Worker:** worker8 **Goal:** the first request to an exposed port of a `suspended` `/v1/sandboxes` sandbox resumes the sandbox, through the same billing gate, group admission and resume stamps as wake-on-exec. The edge holds that request through `resuming` and forwards it once the sandbox runs and the port accepts a connection, within a bound. A held port, a hidden port, an agent session's sandbox and a terminated sandbox answer as today. A request to a running sandbox still never moves its idle deadline. **Status:** todo (t001 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | The ledgers record Render's 2026-12-23 contract in a changelog row, the re-read `sandboxes-creating` row and ADR104's ports contract | 30m | — |
+| [t001](done/t001.md) | The ledgers record Render's 2026-12-23 contract in a changelog row, the re-read `sandboxes-creating` row and ADR104's ports contract — **DONE** | 30m | — |
 | [t002](t002.md) | bex-api's resolve verb wakes a suspended sandbox's exposed port once, spaced like wake-on-exec, and answers it as resuming | 1h30m | — |
 | [t003](t003.md) | The edge holds a request through the wake and forwards it once the port accepts a connection, within a bound | 1h30m | t002 |
 | [t004](t004.md) | ADR104, ADR014 and the MCP expose tool say a URL request wakes a suspended sandbox, and that serving the woken request needs D5's checkpoint | 30m | t003 |
