@@ -32,3 +32,4 @@
 - [ ] [020](020.md) — Mobile: at the largest text size, Status breaks its labels into pieces and the menu hides names
 - [ ] [021](021.md) — Mobile: four small texts that say the wrong thing
 - [ ] [022](022.md) — Mobile QA tooling: `type` is too fast for the app's own fields
+- [ ] [023](023.md) — Mobile: a swipe to the right opens the drawer from the middle of the screen
