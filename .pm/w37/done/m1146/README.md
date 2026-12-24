@@ -1,6 +1,6 @@
 # w37 · m1146 — A new App's first push stops waiting on the Zot background pass its own ACL write starts
 
-**Worker:** worker37 **Goal:** creating an App stops restarting Zot's garbage collection, dedupe and scrub, so the App's first push is answered as an idle Zot answers it: `Uploaded in` within 3 s for the 30-byte static site, where it read `34.8s` on production pin `93e023a28f2b`, and no request of that push longer than 0.5 s in Zot's handler. **Status:** blocked (t001–t004, t006 and t007 done; t005 waits for a production pin carrying `9bb29546ff`)
+**Worker:** worker37 **Goal:** creating an App stops restarting Zot's garbage collection, dedupe and scrub, so the App's first push is answered as an idle Zot answers it: `Uploaded in` within 3 s for the 30-byte static site, where it read `34.8s` on production pin `93e023a28f2b`, and no request of that push longer than 0.5 s in Zot's handler. **Status:** done (t005's live check on production pin `c021b2d71208` read `Uploaded in 0.9s` for the first push, its longest request 79 ms in Zot's handler)
 
 ## Tasks (in order)
 
@@ -10,10 +10,10 @@
 | [t002](done/t002.md) | A new App in a workspace that already has Apps makes one `config.json` write, and it leaves the storage block as it is — **DONE** | 1h45m | t001 |
 | [t003](done/t003.md) | Carry a Zot patch: a reload that changes no storage or extension setting restarts no background task — **DONE** | 2h30m | t001 |
 | [t004](done/t004.md) | Pin the patched Zot on production and in the harness — **DONE** | 1h | t002, t003 |
-| [t005](t005.md) | Live check in `bex-canary`, then re-gate w37/m1139 | 45m | t004 |
+| [t005](done/t005.md) | Live check in `bex-canary`, then re-gate w37/m1139 — **DONE** | 45m | t004 |
 | [t006](done/t006.md) | Simplify — **DONE** | 20m | t002, t003, t004 |
 | [t007](done/t007.md) | Test coverage — **DONE** | 45m | t002, t003, t004 |
-| [t008](t008.md) | Closeout | 10m | t005, t006, t007 |
+| [t008](done/t008.md) | Closeout — **DONE** | 10m | t005, t006, t007 |
 
 Total: **8 tasks, ~8h15m**.
 
@@ -22,11 +22,11 @@ Total: **8 tasks, ~8h15m**.
 1. A pinned-Zot test (`BEX_TEST_ZOT=1`, beside `TestStaticCarrierPushSendsOnlyItsOwnLayersOnceBusyboxIsLinked`) writes a new App's ACL to `config.json` the way the kubelet delivers it (a `..data` symlink swap), then pushes a static carrier to the new repository. On the patched image the push takes under 3 s and no request takes more than 0.5 s in Zot's handler. On upstream v2.1.22 the same test fails and names the task the push waited on.
 2. Creating an App in a workspace that already has Apps makes one `config.json` write, and that write leaves the `storage` block unchanged. A test fails when the per-repository retention listing is restored. Each plan still keeps its count of builds: `scripts/verify-zot-retention.py --kept-builds` passes on the patched image.
 3. The patched Zot restarts no background task on a reload that changes only access control or auth. A storage or extension change still restarts them, so a retention change still applies live, as w4/649 relies on. Scrub still runs at start and every 24 h and reports a corrupted blob, which is [ADR060 D4](../../../../docs/ADR060-build-worker-reliability-and-performance.md#d4--registry-hardening-for-the-build-path)'s integrity tripwire. A workflow builds the image from `deploy/zot/`, following `deploy/hydra/`, and the build fails when the patch no longer applies or Zot's reloader tests fail. ADR060 D4 and [ADR022 § Credential activation](../../../../docs/ADR022-tenant-isolation.md) record what a reload restarts now.
-4. On production, the first deploy of a disposable free static site in `bex-canary` reads `Uploaded in` within 3 s, and no request of that push takes more than 0.5 s in Zot's handler, read from Zot's log. The site is the 30-byte one of [w37/m1139's Evidence](../m1139/README.md#evidence-2026-12-23-pin-93e023a28f2b). Both figures are recorded here and in w37/m1139's Evidence, and w37/m1139's workstream line is re-gated on this milestone's commits in the checkable pin form.
+4. On production, the first deploy of a disposable free static site in `bex-canary` reads `Uploaded in` within 3 s, and no request of that push takes more than 0.5 s in Zot's handler, read from Zot's log. The site is the 30-byte one of [w37/m1139's Evidence](../../blocked/m1139/README.md#evidence-2026-12-23-pin-93e023a28f2b). Both figures are recorded here and in w37/m1139's Evidence, and w37/m1139's workstream line is re-gated on this milestone's commits in the checkable pin form.
 
 ## Source + Goal linkage
 
-- **Source:** promoted from inbox note [w37/044](../../done/044.md), which w37/m1139's live check filed (`4aa24a7039`), 2026-12-23. The evidence is in [w37/m1139's Evidence](../m1139/README.md#evidence-2026-12-23-pin-93e023a28f2b) and [§ Findings](../m1139/README.md#findings-2026-12-22-production-pin-ef22e67e8d9f).
+- **Source:** promoted from inbox note [w37/044](../044.md), which w37/m1139's live check filed (`4aa24a7039`), 2026-12-23. The evidence is in [w37/m1139's Evidence](../../blocked/m1139/README.md#evidence-2026-12-23-pin-93e023a28f2b) and [§ Findings](../../blocked/m1139/README.md#findings-2026-12-22-production-pin-ef22e67e8d9f).
 - **Findings at promotion** (`main` at `4aa24a7039`; Zot read at tag `v2.1.22`, commit `6bbc7e56db2b`, cloned to a scratch directory):
   - **Every reload restarts every background task, whatever changed.** `HotReloader.reloadConfig` (`pkg/cli/server/config_reloader.go`) runs `StopBackgroundTasks`, `LoadNewConfig` and `StartBackgroundTasks` on every change it sees. It sees changes two ways: an in-place write, debounced 150 ms, and a 1 s stat poll that compares the file's identity, size and mtime, which is how a kubelet `..data` swap arrives. `StartBackgroundTasks` (`pkg/api/controller.go:661`) builds a new scheduler and queues GC and retention (`RunGCTasks`), a one-shot dedupe over every digest (`RunDedupeBlobs(0, …)`) and scrub (`EnableScrubExtension`) at once, not on their intervals. Scrub therefore runs after every reload, not once a day as `interval: 24h` says.
   - **What holds the store.** With `dedupe: true`, the dedupe pass walks the whole store once per digest under the store's read lock (`GetNextDigestWithBlobPaths`), then takes the write lock for that digest (`RunDedupeForDigest`). Every blob `HEAD`, mount and upload check takes the write lock (`ImageStore.CheckBlob`, `imagestore.go:1764`). That is the one-per-second rhythm of w37/m1139's cold push, whose answers came right after each `deduping blobs for digest` step.
@@ -53,3 +53,36 @@ t001–t004, t006 and t007 shipped in `2a179bd6e6` (the patch, `deploy/zot/`, `z
 
 - **Gate:** pin must carry `9bb29546ff`.
 - **Next, once it does:** t005 as written. Check first that `zot-0` runs `ghcr.io/bex-co/bex-operator:zot-2.1.22-bex.1-2a179bd6e6…@sha256:c4441086…` and that its log reads `background task settings unchanged, background tasks keep their schedule` for an App's grant. Then, as the QA user in `bex-canary`, give the disposable free 30-byte static site its first deploy, read `Uploaded in` from its build log and each request's time from authentication to answer from Zot's log (Zot's `latency` field is in whole seconds), delete the site and confirm `404`, record both figures here and in w37/m1139's Evidence, then t008. w37/m1139's line now names `9bb29546ff` beside `a7c7ea1dd7`, so its t005 can share the walk.
+
+## Unblocked (2026-12-24)
+
+- **Items:** w37/m1146/t005, w37/m1146/t008.
+- **Source:** verified finding, the gate's own form. The newest `chore(deploy): pin platform images to c021b2d71208` (`f367d6a6a3`, 2026-12-23 21:44 UTC) carries `9bb29546ff` and `2a179bd6e6`: `git merge-base --is-ancestor 9bb29546ff c021b2d71208` succeeds. `zot-0` runs `ghcr.io/bex-co/bex-operator:zot-2.1.22-bex.1-2a179bd6e6…@sha256:c4441086…` (started 2026-12-23 11:20 UTC), and `bex-controller-manager` runs the pin's operator digest (`sha256:29f7b302c745…`). All 15 config reloads in Zot's log from 23:02 to 00:53 UTC read `background task settings unchanged, background tasks keep their schedule`, and none restarted a task.
+- **Remaining gates:** none. t005 runs its live check as § Parked says, in `bex-canary` with a free static site marked (disposable). The same pin carries w37/045's `a7c7ea1dd7`, so the walk also takes two cached redeploys and records each deploy's build-command end, `Uploaded in` and live time for w37/045 and w37/m1139/t005. t008 closes the milestone if the first push is within 3 s and 0.5 s.
+
+## Evidence (2026-12-24, pin `c021b2d71208`)
+
+Taken in `bex-canary` with one free static site, `qa-20261224-m1146-small` (`srv-dcm78t19qj3c73bdq2o0`) (disposable), created through the QA user's API key (revoked after the run) at 01:25:08 UTC and deleted at 01:29:47 UTC. It lived 5 minutes on the free plan ($0), and after it `GET /v1/services/srv-dcm78t19qj3c73bdq2o0` and its host both answer 404. It is w37/m1139's 30-byte site: `render-examples/express-hello-world@039c347`, publish directory `out`, and the build command `mkdir -p out && printf "<h1>hello</h1>" > out/index.html && printf 0123456789abcdef > out/data.txt`. Times are UTC. The build command's end is its `==> Uploading build...` line, 1 ms after `==> Running build command`, read from the build log (`GET /v1/logs?type=build&direction=forward`). Live is the REST deploy row's `finishedAt`, which equals the `==> Your site is live` line. A request's time in Zot's handler runs from its `user profile successfully set` line to its `HTTP API` answer on the same goroutine.
+
+| deploy | build command's end | `Uploaded in` | live | build command → live |
+| --- | --- | --- | --- | --- |
+| first, cold (`dep-dcm78t19qj3c73bdq2og`) | 01:26:15.653 | `0.9s` | 01:26:23.329 | **7.7 s** |
+| redeploy, cache hit (`dep-dcm79nest30c739qnkfg`) | 01:27:48.417 | `0.7s` | 01:27:53.834 | **5.4 s** |
+| redeploy, cache hit (`dep-dcm7acmst30c739qnki0`) | 01:29:18.477 | `0.9s` | 01:29:23.298 | **4.8 s** |
+| before (pin `93e023a28f2b`), first, cold | | `34.8s` | | 48.3 s |
+| before, redeploys, cache hit | | `1.6s`, `0.7s` | | 8.5 s, 7.5 s |
+
+Definition of done 4 holds: the first push read `Uploaded in 0.9s` against 3 s, and its longest request took 79 ms in Zot's handler against 0.5 s.
+
+- **The cold push took 0.42 s** (the first `HEAD` at 01:26:16.131 to the manifest `PUT`'s answer at 01:26:16.553). Its 16 requests spent 0.15 s in Zot's handlers in all: the manifest `PUT` 78.5 ms, the three blob `PUT`s 11–14 ms, and every `HEAD`, `POST` and `PATCH` 2–4 ms. On pin `93e023a28f2b` the same push took 34.9 s, 32.0 s of it in the handlers, with single requests up to 8.0 s. The 0.48 s from `==> Uploading build...` to the first `HEAD` comes before any request.
+- **One reload, and no task restarted.** Creating the site wrote its htpasswd entry, which Zot reloaded at 01:25:09.29, and its ACL, which Zot's stat poll saw at 01:25:09.42 (`config file changed`). 34 ms later Zot logged `background task settings unchanged, background tasks keep their schedule`. That was the site's only `config.json` reload between 01:24:30 and its deletion, where on pin `93e023a28f2b` there were two (t002). Zot logged no GC, dedupe or scrub step in that window. The `busybox` link's mount (`POST …/blobs/uploads/?from=bex_native-base&mount=sha256:68fe9bff2ad4…`) answered 201 in 23 ms at 01:25:09.83, and the push's `HEAD` of that digest answered 200.
+- **The cached pushes** (four `HEAD`s and the manifest `PUT`) took 0.11 s each, the longest request 26 ms.
+- **The publish Jobs, for w37/045 and w37/m1139/t005.** Both items' workers cite this walk rather than walk again. The times below come from each publish Job's pod and the operator's log, in whole seconds, and live is the deploy row's.
+
+  | deploy | Job created | extract, variants | `upload` | `static site running` | live | Job `Complete` |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | first | 01:26:17 | :18, :18 | :19–:20 | 01:26:22 | 01:26:23.33 | 01:26:23 |
+  | redeploy 1 | 01:27:50 | :50, :51 | :52–:53 | 01:27:53 | 01:27:53.83 | 01:27:55 |
+  | redeploy 2 | 01:29:19 | :20, :20 | :21–:22 | 01:29:22 | 01:29:23.30 | 01:29:24 |
+
+  Both redeploys went live within about a second of `upload`'s exit, 1–2 s before their Jobs read `Complete`. The first deploy went live with its Job's `Complete`, 2.3–3.3 s after `upload`'s exit and 0.3–1.3 s after the operator's `static site running`, a step that took 3 s on pin `93e023a28f2b`.

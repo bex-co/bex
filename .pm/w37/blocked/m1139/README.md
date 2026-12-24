@@ -1,6 +1,6 @@
 # w37 · m1139 — A static site goes live within seconds of its build command's end, as Render's does
 
-**Worker:** worker37 **Goal:** a static site's deploy goes from the end of its build command to `==> Your site is live` in under 8 s, cold and cached, against 34 s and 20.6 s on production pin `ef22e67e8d9f` and Render's 4 s. A cold push sends only the layers its build made, each registry request stops waiting about half a second, and the operator learns that a build or a publish Job has finished when it finishes, not on its next poll. **Status:** blocked (t001–t004, t006 and t007 shipped in `9f17c9ab37`; t005's live check on pin `93e023a28f2b` read 48.3 s cold and 7.5–8.5 s cached, so it waits for [w37/m1146](../m1146/README.md), promoted from [w37/044](../../done/044.md), and [w37/045](../045.md))
+**Worker:** worker37 **Goal:** a static site's deploy goes from the end of its build command to `==> Your site is live` in under 8 s, cold and cached, against 34 s and 20.6 s on production pin `ef22e67e8d9f` and Render's 4 s. A cold push sends only the layers its build made, each registry request stops waiting about half a second, and the operator learns that a build or a publish Job has finished when it finishes, not on its next poll. **Status:** blocked (t001–t004, t006 and t007 shipped in `9f17c9ab37`; t005's live check on pin `93e023a28f2b` read 48.3 s cold and 7.5–8.5 s cached, so it waits for [w37/m1146](../../done/m1146/README.md), promoted from [w37/044](../../done/044.md), and [w37/045](../045.md))
 
 ## Tasks (in order)
 
@@ -124,7 +124,7 @@ The cold deploy misses 8 s by 40 s, and the cached one sits on the bar, so defin
 
 **Decision.**
 
-- **Zot's post-reload pass gets its own item, [w37/044](../../done/044.md), promoted to [w37/m1146](../m1146/README.md).** With the authentication wait gone, it is nearly all of the cold push: 32.0 of its 34.9 s.
+- **Zot's post-reload pass gets its own item, [w37/044](../../done/044.md), promoted to [w37/m1146](../../done/m1146/README.md).** With the authentication wait gone, it is nearly all of the cold push: 32.0 of its 34.9 s.
 - **The publish Job's tail gets [w37/045](../045.md).** The cached interval is now 6.8–6.9 s from the push to live, and 3–4 s of that is the kubelet's teardown before the Job reads `Complete` plus a second per step.
 - t005 runs again once both are in production.
 
@@ -136,3 +136,7 @@ t005 ran on pin `93e023a28f2b` and missed the bar (§ Evidence above). t006 and 
 - **w37/045 landed (2026-12-23)** in `a7c7ea1dd7`: the publish is live at its last step's exit, and bex-api runs a settled release's pass at once. The workstream line now names it as ``pin must carry `a7c7ea1dd7` ``, beside w37/m1146's part, which is still free text.
 - **w37/m1146 landed (2026-12-23)** in `2a179bd6e6` and `9bb29546ff`: production's Zot is bex's build, whose config reload restarts no GC, dedupe or scrub for an access-control change, and a new App in a workspace that already has Apps makes one `zot-config` write that leaves the storage block as it is. In the pinned-Zot harness the first push after a grant read `Uploaded in 0.5s`–`1.3s`, against `2.4s`–`4.9s` on upstream v2.1.22. The workstream line now names both fixes as ``pin must carry `a7c7ea1dd7`, `9bb29546ff` ``.
 - **Next, once production carries both:** t005 again, on a new disposable site of the same 30-byte shape, with a first deploy and a cached redeploy. If both are within 8 s, record them here and in ADR029's "Verified live" paragraph for w37/m1139, then run t008.
+
+## Evidence (2026-12-24, pin `c021b2d71208`, w37/m1146/t005's walk)
+
+w37/m1146/t005 walked the same 30-byte site, `qa-20261224-m1146-small` (`srv-dcm78t19qj3c73bdq2o0`) (disposable; free, deleted, `GET` 404). Its first push read `Uploaded in 0.9s`, and the push's longest request took 79 ms in Zot's handler, where on pin `93e023a28f2b` they read `34.8s` and 8.0 s. The walk also took two cached redeploys for this milestone's t005 and w37/045. [w37/m1146's Evidence](../../done/m1146/README.md#evidence-2026-12-24-pin-c021b2d71208) has each deploy's build-command end, `Uploaded in`, live time and publish Job steps, to cite rather than walk again.
