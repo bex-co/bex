@@ -21,14 +21,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/graphql-go/graphql"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	stripe "github.com/stripe/stripe-go/v86"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -444,6 +447,113 @@ func TestRemovePaymentMethodRefusalOnEverySurface(t *testing.T) {
 		RequestString: `mutation { removeWorkspacePaymentMethod(workspaceId:"tea-a") { paymentMethodRemoved } }`})
 	if len(out.Errors) != 1 || out.Errors[0].Message != want || out.Errors[0].Extensions["code"] != CodePaymentMethodInUse || out.Errors[0].Extensions["resources"] == nil {
 		t.Fatalf("GraphQL = %+v", out.Errors)
+	}
+}
+
+// removeOnEverySurface removes tea-a's payment method over REST, GraphQL
+// (selecting every field) and MCP as ctx's caller, and returns each 200 answer
+// without the fields it answers null.
+func removeOnEverySurface(t *testing.T, svc *Service, ctx context.Context) map[string]map[string]any {
+	t.Helper()
+	on := surfacesOf(t, svc, ctx)
+	answers := map[string]map[string]any{}
+
+	rec := httptest.NewRecorder()
+	on.mux.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/v1/workspaces/tea-a/billing/payment-method", nil).WithContext(ctx))
+	var rest map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &rest); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("REST = %d %s, want 200", rec.Code, rec.Body)
+	}
+	answers["REST"] = rest
+
+	var selection []string
+	for name, field := range billingReadinessGQLType.Fields() {
+		if _, object := field.Type.(*graphql.Object); object {
+			name += " { __typename }"
+		}
+		selection = append(selection, name)
+	}
+	out := graphql.Do(graphql.Params{Schema: on.schema, Context: ctx,
+		RequestString: `mutation { removeWorkspacePaymentMethod(workspaceId:"tea-a") { ` + strings.Join(selection, " ") + ` } }`})
+	if len(out.Errors) != 0 {
+		t.Fatalf("GraphQL = %+v, want no error", out.Errors)
+	}
+	graph := out.Data.(map[string]any)["removeWorkspacePaymentMethod"].(map[string]any)
+	maps.DeleteFunc(graph, func(_ string, v any) bool { return v == nil })
+	answers["GraphQL"] = graph
+
+	res, err := on.client.CallTool(on.mcpCtx, &mcp.CallToolParams{Name: "remove_payment_method", Arguments: map[string]any{}})
+	if err != nil || res.IsError {
+		t.Fatalf("MCP = %+v, %v, want a result", res, err)
+	}
+	answers["MCP"], _ = res.StructuredContent.(map[string]any)
+	return answers
+}
+
+// w36/045: the removal's answer read the readiness back, so a token without
+// bex.read was told 403 for a card that was already gone. It is answered that
+// the card is removed and when one can be added again, and nothing else of the
+// readiness, which stays refused.
+func TestRemovePaymentMethodAnswersATokenWithoutRead(t *testing.T) {
+	scopedTo := func(scopes string) context.Context {
+		return core.WithIdentity(context.Background(), core.Identity{Subject: "user:admin", Method: core.MethodOAuth2, Human: true, CanonicalScopes: scopes})
+	}
+	writeOnly, reader := scopedTo(core.ScopeWrite), scopedTo(core.ScopeRead+" "+core.ScopeWrite)
+	removed := map[string]any{"paymentMethodRemoved": true, "paymentMethodLockedUntil": nextMonth(time.Now()).Format(time.RFC3339)}
+
+	for name, tc := range map[string]struct {
+		world *removalWorld
+		want  map[string]any
+	}{
+		"card on file": {cardOnFile(), removed},
+		// Its card is gone all the same, though nothing refuses it paid intent.
+		"comped": {&removalWorld{eligibility: store.PaymentEligibility{Bound: true, Comped: true}, methods: []string{"pm_default"}}, removed},
+		"removed before, and the wait over": {&removalWorld{eligibility: store.PaymentEligibility{Bound: true, Removed: true}},
+			map[string]any{"paymentMethodRemoved": true}},
+		"never had a card": {&removalWorld{}, map[string]any{"paymentMethodRemoved": false}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc := removalService(t, tc.world)
+			// The first surface removes the card, and the others find it gone.
+			for surface, got := range removeOnEverySurface(t, svc, writeOnly) {
+				if !reflect.DeepEqual(got, tc.want) {
+					t.Errorf("%s = %v, want %v", surface, got, tc.want)
+				}
+			}
+			if len(tc.world.methods) != 0 {
+				t.Errorf("methods = %v, want none", tc.world.methods)
+			}
+			if _, err := svc.Status(writeOnly, "tea-a"); !core.IsInsufficientScope(err) {
+				t.Errorf("Status = %v, want the scope refusal", err)
+			}
+		})
+	}
+
+	// A token with bex.read is answered the readiness, as before.
+	svc := removalService(t, cardOnFile())
+	answers := removeOnEverySurface(t, svc, reader)
+	status, err := svc.Status(reader, "tea-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(status)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want map[string]any
+	if err := json.Unmarshal(raw, &want); err != nil {
+		t.Fatal(err)
+	}
+	for _, surface := range []string{"REST", "MCP"} {
+		if got := answers[surface]; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s with bex.read = %v\nwant the readiness = %v", surface, got, want)
+		}
+	}
+	graph := answers["GraphQL"]
+	for name := range want {
+		if _, ok := graph[name]; !ok {
+			t.Errorf("GraphQL with bex.read leaves out %s: %v", name, graph)
+		}
 	}
 }
 

@@ -195,9 +195,7 @@ func (s *Service) Status(ctx context.Context, workspaceID string) (Readiness, er
 			return Readiness{}, core.HideCause(core.ErrBillingUnavailable, fmt.Errorf("payment eligibility: %w", err))
 		}
 		status.PaymentMethodRejection = eligibility.Rejection
-		if eligibility.LockedUntil != nil {
-			status.PaymentMethodLockedUntil = eligibility.LockedUntil.UTC().Format(time.RFC3339)
-		}
+		status.PaymentMethodLockedUntil = lockedUntil(eligibility)
 		if eligibility.Removing {
 			// Refused for the seconds a removal takes, which is not sign-up.
 			status.PaymentMethodOnboardingRequired = false

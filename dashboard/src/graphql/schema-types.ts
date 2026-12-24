@@ -5128,19 +5128,19 @@ export type OrgUserAuthStatus = {
 export type Organization = {
   __typename: 'Organization';
   allowedLoginMethods: Array<Scalars['String']['output']>;
-  createdAt: Scalars['String']['output'];
+  createdAt: Maybe<Scalars['String']['output']>;
   id: Scalars['String']['output'];
   is2FARequired: Scalars['Boolean']['output'];
   name: Scalars['String']['output'];
-  organizationAPITokens: Array<ApiToken>;
-  plan: Scalars['String']['output'];
-  primaryWorkspaceId: Scalars['String']['output'];
+  organizationAPITokens: Maybe<Array<ApiToken>>;
+  plan: Maybe<Scalars['String']['output']>;
+  primaryWorkspaceId: Maybe<Scalars['String']['output']>;
   requireGoogleLogin: Scalars['Boolean']['output'];
   requireTwoFactor: Scalars['Boolean']['output'];
   ssoEnabled: Scalars['Boolean']['output'];
   ssoRequired: Scalars['Boolean']['output'];
-  viewerRole: Scalars['String']['output'];
-  workspaces: Array<OrganizationWorkspace>;
+  viewerRole: Maybe<Scalars['String']['output']>;
+  workspaces: Maybe<Array<OrganizationWorkspace>>;
 };
 
 export type OrganizationInvite = {

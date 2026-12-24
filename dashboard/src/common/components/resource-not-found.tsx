@@ -349,7 +349,7 @@ function AccessDeniedWithJoinHint({
   } | null = null;
   for (const org of data?.organizations ?? []) {
     if (!org || org.viewerRole === "GUEST") continue;
-    const ws = org.workspaces.find(
+    const ws = org.workspaces?.find(
       (candidate) => candidate.id === workspaceId && !candidate.viewerIsMember,
     );
     if (ws) {

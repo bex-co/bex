@@ -46,6 +46,20 @@ var paymentMethodRejectionGQLEnum = graphql.NewEnum(graphql.EnumConfig{
 	},
 })
 
+// removalField is a readiness field that a removal answers a token without
+// bex.read too: it reads a PaymentMethodRemovalResult. The other fields read a
+// Readiness, which that answer does not hold, so they are null in it.
+func removalField(f *graphql.Field) *graphql.Field {
+	resolve := f.Resolve
+	f.Resolve = func(p graphql.ResolveParams) (any, error) {
+		if r, ok := p.Source.(Readiness); ok {
+			p.Source = readinessAfterRemoval(r)
+		}
+		return resolve(p)
+	}
+	return f
+}
+
 var billingReadinessGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name: "WorkspaceBillingReadiness",
 	Fields: graphql.Fields{
@@ -60,12 +74,12 @@ var billingReadinessGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"paymentMethodOnboardingRequired": gqlutil.BoolField(func(r Readiness) any {
 			return r.PaymentMethodOnboardingRequired
 		}),
-		"paymentMethodRemoved": gqlutil.BoolField(func(r Readiness) any { return r.PaymentMethodRemoved }),
-		"paymentMethodLockedUntil": &graphql.Field{
+		"paymentMethodRemoved": removalField(gqlutil.BoolField(func(r PaymentMethodRemovalResult) any { return r.PaymentMethodRemoved })),
+		"paymentMethodLockedUntil": removalField(&graphql.Field{
 			Type:        graphql.String,
 			Description: "When a payment method can be added again after the workspace removed its own (RFC 3339); null when one can be added now.",
-			Resolve:     gqlutil.OptionalStrField(func(r Readiness) any { return r.PaymentMethodLockedUntil }).Resolve,
-		},
+			Resolve:     gqlutil.OptionalStrField(func(r PaymentMethodRemovalResult) any { return r.PaymentMethodLockedUntil }).Resolve,
+		}),
 		"paymentMethodRejection": gqlutil.Typed(paymentMethodRejectionGQLEnum, func(r Readiness) any {
 			if r.PaymentMethodRejection == "" {
 				return nil
@@ -233,10 +247,14 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 		},
 		"removeWorkspacePaymentMethod": &graphql.Field{
 			Type:        billingReadinessGQLType,
-			Description: "Remove the workspace's payment method, after charging its unbilled usage to it. Refused with PAYMENT_METHOD_IN_USE while something in the workspace is billed (extensions.resources names it), BILLING_BALANCE_DUE when the charge failed, and the retryable BILLING_SETTLING while the usage is still counted. No payment method can be added again until paymentMethodLockedUntil.",
+			Description: "Remove the workspace's payment method, after charging its unbilled usage to it. Refused with PAYMENT_METHOD_IN_USE while something in the workspace is billed (extensions.resources names it), BILLING_BALANCE_DUE when the charge failed, and the retryable BILLING_SETTLING while the usage is still counted. No payment method can be added again until paymentMethodLockedUntil. A token without bex.read is answered only paymentMethodRemoved and paymentMethodLockedUntil; the rest is null.",
 			Args:        billingWorkspaceArg(),
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return s.RemovePaymentMethod(p.Context, gqlutil.Str(p.Args, "workspaceId"))
+				out, err := s.RemovePaymentMethod(p.Context, gqlutil.Str(p.Args, "workspaceId"))
+				if err != nil || out.Readiness == nil {
+					return out, err
+				}
+				return *out.Readiness, nil
 			},
 		},
 		// setWorkspaceBillingInfo replaces the billing info every later

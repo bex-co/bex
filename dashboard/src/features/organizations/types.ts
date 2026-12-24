@@ -10,8 +10,10 @@ import {
   type WorkspacePrivacy,
 } from "@/features/workspaces/types";
 
+type NonNullableFields<T> = { [Field in keyof T]: NonNullable<T[Field]> };
+
 type RawOrganizationWorkspace =
-  OrganizationFieldsFragment["workspaces"][number];
+  NonNullableFields<OrganizationFieldsFragment>["workspaces"][number];
 
 /** An org workspace, its privacy read once (`toOrganization`). */
 export type OrganizationWorkspace = Omit<
@@ -21,15 +23,26 @@ export type OrganizationWorkspace = Omit<
   privacy: WorkspacePrivacy;
 };
 
-export type Organization = Omit<OrganizationFieldsFragment, "workspaces"> & {
+export type Organization = Omit<
+  NonNullableFields<OrganizationFieldsFragment>,
+  "workspaces"
+> & {
   workspaces: OrganizationWorkspace[];
 };
 
-/** bex-api's org, each workspace's privacy string read as a setting. */
+/**
+ * bex-api's org, each workspace's privacy string read as a setting. bex-api
+ * answers a field null only to a change made with a token that may not read it
+ * (w36/045), never to the dashboard's session.
+ */
 export function toOrganization(raw: OrganizationFieldsFragment): Organization {
   return {
     ...raw,
-    workspaces: raw.workspaces.map((workspace) => ({
+    plan: raw.plan ?? "",
+    primaryWorkspaceId: raw.primaryWorkspaceId ?? "",
+    viewerRole: raw.viewerRole ?? "",
+    createdAt: raw.createdAt ?? "",
+    workspaces: (raw.workspaces ?? []).map((workspace) => ({
       ...workspace,
       privacy:
         toWorkspacePrivacy(workspace.privacy) ?? DEFAULT_WORKSPACE_PRIVACY,

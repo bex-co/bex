@@ -30,6 +30,9 @@ type billingCheckoutArgs struct {
 	CancelURL  string `json:"cancelUrl" jsonschema:"trusted dashboard URL after cancellation"`
 }
 
+// removalOutput requires what a token without bex.read is answered too.
+var removalOutput = mcputil.OutputSchema[PaymentMethodRemovalResult]("remove_payment_method", "paymentMethodRemoved")
+
 type billingPortalArgs struct {
 	ReturnURL string `json:"returnUrl" jsonschema:"trusted dashboard URL used to return from Stripe Customer Portal"`
 }
@@ -109,11 +112,12 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{
-		Name:        "remove_payment_method",
-		Title:       "Remove payment method",
-		Description: "Remove the workspace's payment method. Its unbilled usage is charged to it first. Then paid resources cannot be created, upgraded or resumed, and no payment method can be added again until the 1st of the next month (paymentMethodLockedUntil), so confirm with the user first. Refused with PAYMENT_METHOD_IN_USE while something in the workspace is billed, naming it; with BILLING_BALANCE_DUE and a payment link when the charge failed; and with BILLING_SETTLING while the usage is still counted: retry that one in a minute. Requires the billing role or workspace admin. bex extension over Render's MCP.",
-		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(true), OpenWorldHint: new(true)},
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, Readiness, error) {
+		Name:         "remove_payment_method",
+		Title:        "Remove payment method",
+		Description:  "Remove the workspace's payment method. Its unbilled usage is charged to it first. Then paid resources cannot be created, upgraded or resumed, and no payment method can be added again until the 1st of the next month (paymentMethodLockedUntil), so confirm with the user first. Refused with PAYMENT_METHOD_IN_USE while something in the workspace is billed, naming it; with BILLING_BALANCE_DUE and a payment link when the charge failed; and with BILLING_SETTLING while the usage is still counted: retry that one in a minute. Requires the billing role or workspace admin. A token without bex.read is answered only paymentMethodRemoved and paymentMethodLockedUntil. bex extension over Render's MCP.",
+		Annotations:  &mcp.ToolAnnotations{DestructiveHint: new(true), OpenWorldHint: new(true)},
+		OutputSchema: removalOutput,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, PaymentMethodRemovalResult, error) {
 		out, err := s.RemovePaymentMethod(ctx, core.NamedWorkspace(ctx))
 		return nil, out, err
 	})

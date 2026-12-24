@@ -151,32 +151,67 @@ func newPaymentMethodInUseError(resources []BilledResource) *core.CodedError {
 		map[string]any{"resources": resources})
 }
 
+// PaymentMethodRemovalResult is what RemovePaymentMethod answers: the readiness
+// that follows or, to a token without bex.read, only that the card is removed
+// and when one can be added again (w36/045).
+type PaymentMethodRemovalResult struct {
+	// Readiness is nil for a token without bex.read: JSON leaves its members
+	// out and GraphQL answers them null.
+	*Readiness
+	// PaymentMethodRemoved and PaymentMethodLockedUntil are Readiness's own
+	// where there is one, else as the removal recorded them. Removed is then
+	// false only where the workspace never had a card to remove.
+	PaymentMethodRemoved     bool   `json:"paymentMethodRemoved"`
+	PaymentMethodLockedUntil string `json:"paymentMethodLockedUntil,omitempty"`
+}
+
+func readinessAfterRemoval(r Readiness) PaymentMethodRemovalResult {
+	return PaymentMethodRemovalResult{Readiness: &r, PaymentMethodRemoved: r.PaymentMethodRemoved, PaymentMethodLockedUntil: r.PaymentMethodLockedUntil}
+}
+
 // RemovePaymentMethod takes every payment method of the workspace off bex, or
 // refuses and leaves all as it was: PAYMENT_METHOD_IN_USE while something in it
 // bills, BILLING_BALANCE_DUE when its unbilled usage could not be charged, and
-// the retryable BILLING_SETTLING while Stripe still counts that usage. It
-// answers the readiness that follows. A workspace whose card is gone already is
-// answered the same way, with nothing charged.
-func (s *Service) RemovePaymentMethod(ctx context.Context, workspaceID string) (Readiness, error) {
+// the retryable BILLING_SETTLING while Stripe still counts that usage. A
+// workspace whose card is gone already is answered the same way, with nothing
+// charged.
+func (s *Service) RemovePaymentMethod(ctx context.Context, workspaceID string) (PaymentMethodRemovalResult, error) {
 	ctx, tenantID, err := s.authorize(core.WithDeferredAllowedWriteAudit(ctx), workspaceID, core.RelCanManageBilling)
 	if err != nil {
-		return Readiness{}, err
+		return PaymentMethodRemovalResult{}, err
 	}
 	// Uncached, as for Checkout and the portal.
 	if err := s.AuthorizeFresh(ctx, core.RelCanManageBilling); err != nil {
-		return Readiness{}, err
+		return PaymentMethodRemovalResult{}, err
 	}
 	if s.Removal == nil {
-		return Readiness{}, core.ErrBillingUnavailable
+		return PaymentMethodRemovalResult{}, core.ErrBillingUnavailable
 	}
 	if err := s.removePaymentMethod(ctx, tenantID); err != nil {
 		var coded *core.CodedError
 		if errors.As(err, &coded) {
-			return Readiness{}, err
+			return PaymentMethodRemovalResult{}, err
 		}
-		return Readiness{}, core.HideCause(core.ErrBillingUnavailable, fmt.Errorf("remove payment method of %s: %w", tenantID, err))
+		return PaymentMethodRemovalResult{}, core.HideCause(core.ErrBillingUnavailable, fmt.Errorf("remove payment method of %s: %w", tenantID, err))
 	}
-	return s.Status(ctx, tenantID)
+	return s.removalResult(ctx, tenantID)
+}
+
+// removalResult reads the answer of a removal back. Status would refuse a token
+// without bex.read for a card that is already gone.
+func (s *Service) removalResult(ctx context.Context, workspaceID string) (PaymentMethodRemovalResult, error) {
+	if id, _ := core.IdentityFrom(ctx); id.RequireCapability(core.RelCanViewBilling) == nil {
+		status, err := s.Status(ctx, workspaceID)
+		if err != nil {
+			return PaymentMethodRemovalResult{}, err
+		}
+		return readinessAfterRemoval(status), nil
+	}
+	eligibility, err := s.Removal.Store.PaymentEligibility(ctx, workspaceID)
+	if err != nil {
+		return PaymentMethodRemovalResult{}, core.HideCause(core.ErrBillingUnavailable, fmt.Errorf("payment eligibility: %w", err))
+	}
+	return PaymentMethodRemovalResult{PaymentMethodRemoved: eligibility.Removed, PaymentMethodLockedUntil: lockedUntil(eligibility)}, nil
 }
 
 func (s *Service) removePaymentMethod(ctx context.Context, workspaceID string) error {
@@ -249,6 +284,15 @@ func (s *Service) removePaymentMethod(ctx context.Context, workspaceID string) e
 func nextMonth(at time.Time) time.Time {
 	at = at.UTC()
 	return time.Date(at.Year(), at.Month()+1, 1, 0, 0, 0, 0, time.UTC)
+}
+
+// lockedUntil is when a payment method can be added again (RFC 3339), "" when
+// one can be added now.
+func lockedUntil(e store.PaymentEligibility) string {
+	if e.LockedUntil == nil {
+		return ""
+	}
+	return e.LockedUntil.UTC().Format(time.RFC3339)
 }
 
 // refuseWhileBilled is PAYMENT_METHOD_IN_USE while something in the workspace

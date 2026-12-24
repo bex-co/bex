@@ -680,7 +680,13 @@ func (s *billingInfoProviderSpy) SetCustomerBillingInfo(_ context.Context, works
 }
 
 type billingInfoSurfaceHarness struct {
-	spy    *billingInfoProviderSpy
+	spy *billingInfoProviderSpy
+	billingSurfaces
+}
+
+// billingSurfaces is a billing service as ctx's caller reaches it: over REST,
+// GraphQL and MCP (in workspace tea-a).
+type billingSurfaces struct {
 	ctx    context.Context
 	mcpCtx context.Context
 	mux    *http.ServeMux
@@ -693,8 +699,11 @@ func newBillingInfoSurfaceHarness(t *testing.T) *billingInfoSurfaceHarness {
 	spy := &billingInfoProviderSpy{}
 	svc := billingTestService(&billingProviderFake{})
 	svc.Info = spy
-	ctx := billingIdentity(context.Background())
+	return &billingInfoSurfaceHarness{spy: spy, billingSurfaces: surfacesOf(t, svc, billingIdentity(context.Background()))}
+}
 
+func surfacesOf(t *testing.T, svc *Service, ctx context.Context) billingSurfaces {
+	t.Helper()
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
 
@@ -718,7 +727,7 @@ func newBillingInfoSurfaceHarness(t *testing.T) *billingInfoSurfaceHarness {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = client.Close() })
-	return &billingInfoSurfaceHarness{spy: spy, ctx: ctx, mcpCtx: mcpCtx, mux: mux, schema: schema, client: client}
+	return billingSurfaces{ctx: ctx, mcpCtx: mcpCtx, mux: mux, schema: schema, client: client}
 }
 
 // w34-routine/092: unassigned two-letter country codes like "XX" must be

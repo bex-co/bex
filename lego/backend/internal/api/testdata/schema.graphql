@@ -2795,19 +2795,19 @@ type OrgUserAuthStatus {
 
 type Organization {
   allowedLoginMethods: [String!]!
-  createdAt: String!
+  createdAt: String
   id: String!
   is2FARequired: Boolean!
   name: String!
-  organizationAPITokens: [APIToken!]!
-  plan: String!
-  primaryWorkspaceId: String!
+  organizationAPITokens: [APIToken!]
+  plan: String
+  primaryWorkspaceId: String
   requireGoogleLogin: Boolean!
   requireTwoFactor: Boolean!
   ssoEnabled: Boolean!
   ssoRequired: Boolean!
-  viewerRole: String!
-  workspaces: [OrganizationWorkspace!]!
+  viewerRole: String
+  workspaces: [OrganizationWorkspace!]
 }
 
 type OrganizationInvite {

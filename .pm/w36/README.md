@@ -76,7 +76,7 @@
 - [ ] **042** — [bex's own MCP tools say what they return, and the skill pack names tools that exist](042.md) (~1h) ← found by the w36/m1151 prompt audit, 2026-12-23
 - [ ] **043** — [The model proxy's limits are measured on the current Claude models](043.md) (~1h, then a week of data) ← found by the w36/m1151 harness audit, 2026-12-23
 - [ ] **044** — [The `/loopx` loop's costs and limits are measured on the model that runs it](044.md) (~1h, then tests on real notes) ← found by the w36/m1151 harness audit, 2026-12-23
-- [ ] **045** — [Removing a card, renaming an organization and changing its sign-in rules answer a token without `bex.read` what they saved](045.md) (~1h) ← found during w36/037, 2026-12-23
+- [x] **045** — **DONE 2026-12-24** — [Removing a card, renaming an organization and changing its sign-in rules answer a token without `bex.read` what they saved](done/045.md) (~1h) ← found during w36/037, 2026-12-23
 - [ ] **046** — [`scripts/events-verify.sh` starts its operator again](046.md) (~1h) ← found during w36/023, 2026-12-24
 - [x] **008** — [Refresh sandbox log access and membership on every live check](done/008.md) (~45m) ← transferred from w34-routine/460, sandbox logs brainstorm item 1, checked at `d535540db8` on 2026-12-12
 - [x] **009** — [Check the selected sandbox and time range before opening the stream](done/009.md) (~55m) ← transferred from w34-routine/451, item 2, checked at `d535540db8` on 2026-12-12

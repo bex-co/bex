@@ -547,7 +547,7 @@ describe("useJoinOrganizationWorkspace", () => {
       { workspaceId: "tea-web" },
     ]);
     expect(
-      result.current.list?.organizations[0]?.workspaces.find(
+      result.current.list?.organizations[0]?.workspaces?.find(
         (workspace) => workspace.id === "tea-web",
       )?.viewerIsMember,
     ).toBe(true);

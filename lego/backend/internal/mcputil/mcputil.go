@@ -173,6 +173,14 @@ func outputSchema(tool string, rt reflect.Type) *jsonschema.Schema {
 	return cached.(*jsonschema.Schema)
 }
 
+// OutputSchema is the schema AddTool infers for Out, for a tool whose answer
+// always holds required and may leave out any other member.
+func OutputSchema[Out any](tool string, required ...string) *jsonschema.Schema {
+	schema := *outputSchema(tool, reflect.TypeFor[Out]())
+	schema.Required = required
+	return &schema
+}
+
 // RenderText is the result of a tool whose answer must be the text Render's
 // MCP server sends (w4/m378): json.Marshal of the value as the one text
 // content, then any extra text items (a truncation notice), and no

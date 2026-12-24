@@ -12,8 +12,10 @@ import {
 } from "@/common/lib/graphql-error";
 
 export type OrganizationApiToken = NonNullable<
-  OrganizationApiTokensQuery["organization"]
->["organizationAPITokens"][number];
+  NonNullable<
+    OrganizationApiTokensQuery["organization"]
+  >["organizationAPITokens"]
+>[number];
 
 const NO_TOKENS: OrganizationApiToken[] = [];
 

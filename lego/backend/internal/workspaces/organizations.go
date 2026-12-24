@@ -86,7 +86,9 @@ type OrganizationView struct {
 	AllowedLoginMethods []string `json:"allowedLoginMethods"`
 	RequireGoogleLogin  bool     `json:"requireGoogleLogin"`
 	// Workspaces are the org's workspaces, the primary first. A Guest sees
-	// only the one they belong to.
+	// only the one they belong to. Nil, unlike an empty list, is an org that
+	// savedOrganization answered: everything but its id, name and login
+	// settings is left out.
 	Workspaces []OrganizationWorkspaceView `json:"workspaces"`
 }
 
@@ -401,13 +403,27 @@ func (s *Service) RenameOrganization(ctx context.Context, orgID, name string) (O
 	if err != nil {
 		return OrganizationView{}, err
 	}
-	if o.Name != name {
-		if _, err := orgs.RenameOrganization(ctx, orgID, name); err != nil {
+	if from := o.Name; from != name {
+		if o, err = orgs.RenameOrganization(ctx, orgID, name); err != nil {
 			return OrganizationView{}, mapStoreErr(err)
 		}
-		s.RecordOrganizationEvent(ctx, core.AuditVerbOrgRenamed, orgID, core.OrganizationAudit{From: o.Name, To: name})
+		s.RecordOrganizationEvent(ctx, core.AuditVerbOrgRenamed, orgID, core.OrganizationAudit{From: from, To: name})
 	}
-	return s.GetOrganization(ctx, orgID)
+	return s.savedOrganization(ctx, o)
+}
+
+// savedOrganization is what an org write answers, o being the org as saved:
+// GetOrganization's answer or, to a token without bex.read, which it would
+// refuse for a change that is already live, only o's id, name and login
+// settings (w36/045).
+func (s *Service) savedOrganization(ctx context.Context, o store.Organization) (OrganizationView, error) {
+	if id, _ := core.IdentityFrom(ctx); id.RequireCapability(core.RelCanView) == nil {
+		return s.GetOrganization(ctx, o.ID)
+	}
+	return OrganizationView{
+		ID: o.ID, Name: o.Name,
+		RequireTwoFactor: o.RequireTwoFactor, AllowedLoginMethods: o.LoginMethods.Strings(), RequireGoogleLogin: o.RequireGoogleLogin(),
+	}, nil
 }
 
 // SetOrganizationRequireTwoFactor turns the org's "require two-factor
@@ -423,8 +439,11 @@ func (s *Service) RenameOrganization(ctx context.Context, orgID, name string) (O
 func (s *Service) SetOrganizationRequireTwoFactor(ctx context.Context, orgID string, enabled bool) (OrganizationView, error) {
 	ctx = core.WithDeferredAllowedWriteAudit(ctx)
 	orgs, o, err := s.ownedOrganization(ctx, orgID)
-	if err != nil || o.RequireTwoFactor == enabled {
-		return s.unchangedOrganization(ctx, orgID, err) // already there — nothing to write
+	if err != nil {
+		return OrganizationView{}, err
+	}
+	if o.RequireTwoFactor == enabled {
+		return s.savedOrganization(ctx, o) // already there — nothing to write
 	}
 	if enabled {
 		if err := s.guardLoginRequirement(ctx, o.Plan, core.FeatureTwoFactorEnforcement, (*Service).actorEnrolled,
@@ -433,9 +452,15 @@ func (s *Service) SetOrganizationRequireTwoFactor(ctx context.Context, orgID str
 		}
 	}
 	changed, err := orgs.SetOrganizationRequireTwoFactor(ctx, orgID, enabled)
-	return s.organizationLoginWritten(ctx, orgID, changed, err, func() {
+	if err != nil {
+		return OrganizationView{}, mapStoreErr(err)
+	}
+	if changed {
+		s.organizationLoginChanged(ctx, orgs, orgID)
 		s.RecordOrganizationTwoFactorEnforcement(ctx, orgID, enabled)
-	})
+	}
+	o.RequireTwoFactor = enabled
+	return s.savedOrganization(ctx, o)
 }
 
 // SetOrganizationRequireGoogleLogin is bex's name before w1/m792, kept as an
@@ -488,8 +513,11 @@ func (s *Service) setOrganizationLoginMethods(ctx context.Context, orgID string,
 		return OrganizationView{}, err
 	}
 	methods, err := next(o.LoginMethods)
-	if err != nil || o.LoginMethods == methods {
-		return s.unchangedOrganization(ctx, orgID, err) // already there — nothing to write
+	if err != nil {
+		return OrganizationView{}, err
+	}
+	if o.LoginMethods == methods {
+		return s.savedOrganization(ctx, o) // already there — nothing to write
 	}
 	if methods != 0 {
 		notMet := core.NewOrganizationLoginMethodOwnerNotSignedInError(orgID, methods)
@@ -499,9 +527,15 @@ func (s *Service) setOrganizationLoginMethods(ctx context.Context, orgID string,
 		}
 	}
 	changed, err := orgs.SetOrganizationLoginMethods(ctx, orgID, methods)
-	return s.organizationLoginWritten(ctx, orgID, changed, err, func() {
+	if err != nil {
+		return OrganizationView{}, mapStoreErr(err)
+	}
+	if changed {
+		s.organizationLoginChanged(ctx, orgs, orgID)
 		s.RecordOrganizationLoginMethods(ctx, orgID, o.LoginMethods, methods)
-	})
+	}
+	o.LoginMethods = methods
+	return s.savedOrganization(ctx, o)
 }
 
 // ownedOrganization authorizes the caller as an Owner of orgID, the login
@@ -523,41 +557,21 @@ func (s *Service) ownedOrganization(ctx context.Context, orgID string) (Organiza
 	return orgs, o, err
 }
 
-// unchangedOrganization answers a login setter that writes nothing: its
-// refusal, or the org as it is.
-func (s *Service) unchangedOrganization(ctx context.Context, orgID string, err error) (OrganizationView, error) {
-	if err != nil {
-		return OrganizationView{}, err
-	}
-	return s.GetOrganization(ctx, orgID)
-}
-
-// organizationLoginWritten is the login setters' ending: the org as written
-// and, when this call changed it (another Owner may have made the same
-// change first), the cache drop (organizationLoginChanged) and the audit row.
-func (s *Service) organizationLoginWritten(ctx context.Context, orgID string, changed bool, err error, record func()) (OrganizationView, error) {
-	if err != nil {
-		return OrganizationView{}, mapStoreErr(err)
-	}
-	v, err := s.GetOrganization(ctx, orgID)
-	if err != nil || !changed {
-		return v, err
-	}
-	s.organizationLoginChanged(v)
-	record()
-	return v, nil
-}
-
 // organizationLoginChanged drops this replica's cached login settings of the
-// org and of each of its workspaces (other replicas within the gate's TTL),
-// read from an Owner's view, which lists every org workspace.
-func (s *Service) organizationLoginChanged(v OrganizationView) {
+// org and of each of its workspaces (other replicas within the gate's TTL).
+// The setting is saved by now, so workspaces that cannot be listed wait for the
+// TTL too.
+func (s *Service) organizationLoginChanged(ctx context.Context, orgs OrganizationStore, orgID string) {
 	if s.TwoFactorChanged == nil {
 		return
 	}
-	s.TwoFactorChanged(core.OrganizationObject(v.ID))
-	for _, w := range v.Workspaces {
-		s.TwoFactorChanged(w.ID)
+	s.TwoFactorChanged(core.OrganizationObject(orgID))
+	workspaces, err := orgs.ListOrganizationWorkspaces(ctx, orgID)
+	if err != nil {
+		log.Printf("workspaces: list the workspaces of %s after a login setting changed: %v", orgID, err)
+	}
+	for _, t := range workspaces {
+		s.TwoFactorChanged(t.ID)
 	}
 }
 

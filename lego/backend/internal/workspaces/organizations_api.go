@@ -100,14 +100,14 @@ func (s *Service) organizationType() *graphql.Object {
 	s.gqlOrganizationOnce.Do(func() {
 		s.gqlOrganization = graphql.NewObject(graphql.ObjectConfig{
 			Name:        "Organization",
-			Description: "A Render organization (ADR115): a Scale or Enterprise primary workspace and the workspaces it holds under its plan.",
+			Description: "A Render organization (ADR115): a Scale or Enterprise primary workspace and the workspaces it holds under its plan. A change made with a token without bex.read is answered only the id, name and login settings; the other fields are then null.",
 			Fields: graphql.Fields{
 				"id":                 gqlutil.ReqStrField(func(o OrganizationView) any { return o.ID }),
 				"name":               gqlutil.ReqStrField(func(o OrganizationView) any { return o.Name }),
-				"plan":               gqlutil.ReqStrField(func(o OrganizationView) any { return o.Plan }),
-				"primaryWorkspaceId": gqlutil.ReqStrField(func(o OrganizationView) any { return o.PrimaryWorkspaceID }),
-				"viewerRole":         gqlutil.ReqStrField(func(o OrganizationView) any { return o.ViewerRole }),
-				"createdAt":          gqlutil.ReqStrField(func(o OrganizationView) any { return o.CreatedAt }),
+				"plan":               gqlutil.OptionalStrField(func(o OrganizationView) any { return o.Plan }),
+				"primaryWorkspaceId": gqlutil.OptionalStrField(func(o OrganizationView) any { return o.PrimaryWorkspaceID }),
+				"viewerRole":         gqlutil.OptionalStrField(func(o OrganizationView) any { return o.ViewerRole }),
+				"createdAt":          gqlutil.OptionalStrField(func(o OrganizationView) any { return o.CreatedAt }),
 				// The org's login settings (w7/m466), every org member's to read:
 				// Render's allowedLoginMethods and is2FARequired (w1/m792), and
 				// bex's names before them. ssoEnabled and ssoRequired are always
@@ -118,19 +118,26 @@ func (s *Service) organizationType() *graphql.Object {
 				"is2FARequired":       gqlutil.ReqBoolField(func(o OrganizationView) any { return o.RequireTwoFactor }),
 				"ssoEnabled":          gqlutil.ReqBoolField(func(OrganizationView) any { return false }),
 				"ssoRequired":         gqlutil.ReqBoolField(func(OrganizationView) any { return false }),
-				"workspaces": gqlutil.Typed(graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(organizationWorkspaceGQLType))),
-					func(o OrganizationView) any { return o.Workspaces }),
+				"workspaces": gqlutil.Typed(graphql.NewList(graphql.NewNonNull(organizationWorkspaceGQLType)), func(o OrganizationView) any {
+					if o.Workspaces == nil {
+						return nil
+					}
+					return o.Workspaces
+				}),
 				// Render's organizationAPITokens (w1/m657): the org's
 				// audit-log keys, for its Owners only. Read only when
 				// selected.
 				"organizationAPITokens": &graphql.Field{
-					Type:        graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(apiTokenGQLType))),
+					Type:        graphql.NewList(graphql.NewNonNull(apiTokenGQLType)),
 					Description: "The organization's audit-log API keys, oldest first (Org Owners).",
 					Resolve: func(p graphql.ResolveParams) (any, error) {
+						o, _ := p.Source.(OrganizationView)
+						if o.Workspaces == nil {
+							return nil, nil // a savedOrganization
+						}
 						if s.OrganizationKeys == nil {
 							return nil, core.ErrAPIKeysUnavailable
 						}
-						o, _ := p.Source.(OrganizationView)
 						return s.OrganizationKeys.ListOrganizationAPITokens(p.Context, o.ID)
 					},
 				},
