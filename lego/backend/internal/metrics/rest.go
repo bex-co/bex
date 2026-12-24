@@ -89,10 +89,12 @@ var datastoreMetricPaths = map[string]string{
 // extensions.
 func (s *Service) RegisterREST(mux *http.ServeMux) {
 	// Every route is a read, and its lookups of a service share the Lists
-	// in flight and list it once for the whole read (core.AppLookups).
+	// in flight and list it once for the whole read (core.AppLookups). Each
+	// answers a region outside Render's in Render's words.
 	handle := func(path string, read func(*http.Request) (any, error)) {
 		mux.HandleFunc("GET /v1/metrics/"+path, core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
-			return read(r.WithContext(core.WithAppLookups(r.Context(), &s.appLookups)))
+			res, err := read(r.WithContext(core.WithAppLookups(r.Context(), &s.appLookups)))
+			return res, savedsearch.RESTUnknownRegion(err)
 		}))
 	}
 	for seg, metric := range metricPaths {

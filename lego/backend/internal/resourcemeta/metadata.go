@@ -223,13 +223,22 @@ func ResourceDataCenter(obj metav1.Object) datacenters.DataCenter {
 // (StampRegion; ADR049 D7, user decision D1 2026-10-29, w8/152; w9/105;
 // ADR128). BEX_REGION's own spelling
 // is not one of Render's regions and no surface reads it back (D7, w8/218),
-// so it is refused like any other value outside Render's enum (w8/415).
+// so it is refused like any other value outside Render's enum (w8/415). The
+// refusal is an *UnknownRegion.
 func CheckRequestedRegion(region string) error {
 	if region == "" || slices.Contains(RenderRegions, region) {
 		return nil
 	}
-	return UnknownRegionError()
+	return &UnknownRegion{Region: region}
 }
+
+// UnknownRegion is CheckRequestedRegion's refusal: UnknownRegionError, with
+// the region the request named kept for the reads that answer it in Render's
+// own words (savedsearch.RESTUnknownRegion, w6/370).
+type UnknownRegion struct{ Region string }
+
+func (e *UnknownRegion) Error() string { return UnknownRegionError().Error() }
+func (e *UnknownRegion) Unwrap() error { return core.ErrBadRequest }
 
 // UnknownRegionError is the 400 for a region outside Render's enum, worded
 // like the pinned Render CLI's own check (`ParseRegion`, pkg/types/region.go):

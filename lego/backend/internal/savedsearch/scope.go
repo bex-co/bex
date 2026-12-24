@@ -55,6 +55,23 @@ func LogsRegionHoldsNone(region string) error {
 	return core.BadRequestSentence("none of the project's resources are in region " + region)
 }
 
+// RESTUnknownRegion is Render's REST /metrics and /logs answer to a region
+// outside its own (resourcemeta.UnknownRegion), 400 `unknown region
+// "<region>"`, on every /metrics path and the three log reads alike (read
+// live 2026-12-24, w6/370). It repeats the region only when it is made of an
+// id's characters (core.IDCharacters, ADR006), where Render repeats any
+// value. GraphQL and MCP answer the CLI's sentence the creates answer.
+func RESTUnknownRegion(err error) error {
+	var unknown *resourcemeta.UnknownRegion
+	if !errors.As(err, &unknown) {
+		return err
+	}
+	if core.IDCharacters.MatchString(unknown.Region) {
+		return core.BadRequestSentence(`unknown region "` + unknown.Region + `"`)
+	}
+	return core.BadRequestSentence("unknown region")
+}
+
 var scopeMissing = []error{ErrMetricsScopeMissing, ErrMetricsRegionAlone, ErrLogsScopeMissing, ErrLogsRegionAlone, ErrLogsEnvironmentAlone}
 
 // IsScopeMissing reports whether err is one of those refusals. Render judges

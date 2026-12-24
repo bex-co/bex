@@ -243,7 +243,7 @@ func (s *Service) logsValues(r *http.Request) (any, error) {
 		},
 	})
 	if err != nil {
-		return nil, restScopeNotFound(err)
+		return nil, restScopeRefusal(err)
 	}
 	label := restLabel(v)
 	all, err := s.queryLogLabelValues(ctx, resolved, label, q)
@@ -267,7 +267,8 @@ func (s *Service) restLogQuery(r *http.Request) (LogQuery, error) {
 	return q, s.renderWindow(&q)
 }
 
-// restScopeNotFound is Render's REST answer on its three log reads to a
+// restScopeRefusal is Render's REST answer on its three log reads to a
+// region outside Render's (savedsearch.RESTUnknownRegion, w6/370) and to a
 // scope they cannot find (read live 2026-12-24, w6/369): a resource beside a
 // project or environment that does not hold it is 404 `not found: <id>`,
 // whether it is of another project, of none or of nothing; a project that
@@ -278,10 +279,10 @@ func (s *Service) restLogQuery(r *http.Request) (LogQuery, error) {
 // the id only when it is made of an id's characters (core.IDCharacters,
 // ADR006), where Render repeats any value. GraphQL and MCP answer
 // savedsearch's refusal as it is.
-func restScopeNotFound(err error) error {
+func restScopeRefusal(err error) error {
 	var scope *savedsearch.ScopeNotFound
 	if !errors.As(err, &scope) {
-		return err
+		return savedsearch.RESTUnknownRegion(err)
 	}
 	id := func(sep string) string {
 		if core.IDCharacters.MatchString(scope.ID) {
@@ -318,7 +319,7 @@ func (s *Service) logsQuery(r *http.Request) (any, error) {
 		},
 	})
 	if err != nil {
-		return nil, restScopeNotFound(err)
+		return nil, restScopeRefusal(err)
 	}
 	page, err := s.readLogPage(ctx, resolved.IDs, q)
 	if err != nil {
@@ -394,7 +395,7 @@ func (s *Service) logsSubscribe(w http.ResponseWriter, r *http.Request) {
 		},
 	})
 	if err != nil {
-		core.WriteErr(w, restScopeNotFound(err))
+		core.WriteErr(w, restScopeRefusal(err))
 		return
 	}
 	// Refuse invalid bounds and filters before writing streaming headers or
@@ -616,7 +617,7 @@ func (s *Service) projectSubscribe(w http.ResponseWriter, r *http.Request) {
 		},
 	})
 	if err != nil {
-		core.WriteErr(w, err)
+		core.WriteErr(w, savedsearch.RESTUnknownRegion(err))
 		return
 	}
 	workspace, resources, err := s.scopeProjectView(ctx, loaded.WorkspaceID, loaded.Resources, view, nil)
