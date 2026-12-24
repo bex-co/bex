@@ -433,20 +433,30 @@ const (
 	// storeTailSkew is how far back "now" is taken where a clock other than
 	// bex-api's stamped what is compared with it (w8/288).
 	storeTailSkew = time.Second
+	// storeTailLateWindow is how long after a store outage its request lines may
+	// still arrive: the shipper retries a refused push with a backoff of up to five
+	// minutes (docs/ADR010-observability.md, "Buffering limits").
+	storeTailLateWindow = 6 * time.Minute
 )
 
 // storeTailState is the position of a store-backed tail (a sandbox group's, a
-// one-off job's) in its window (w36/m1045). The tail reads from the latest of
-// the caller's startTime, its Last-Event-ID and the plan's retention floor,
-// through the caller's inclusive end, or on without one.
+// one-off job's, a service's request lines') in its window (w36/m1045). The
+// tail reads from the latest of the caller's startTime, its Last-Event-ID and
+// the plan's retention floor, through the caller's inclusive end, or on without
+// one.
 type storeTailState struct {
 	// query is what each page sends, but for its Since. Its End is the tail's.
 	query LogQuery
 	// cursors is what was sent of each sandbox the tail reads, by id, or of the
 	// job, under "". A source's lines reach the store in the order it wrote
 	// them, but two sandboxes' do not, so no sandbox's line moves another's
-	// cursor (w36/m1046).
+	// cursor (w36/m1046). A tail of request lines has one per instance, each
+	// made at start when the instance's first line arrives.
 	cursors map[string]*requestCursor
+	// byInstance marks a tail of request lines, whose sources are not known
+	// ahead; start is where their cursors begin.
+	byInstance bool
+	start      time.Time
 	// scanFrom is where the store may still hold unread lines whatever the
 	// cursors say: a span read whole and found empty moves it too.
 	scanFrom time.Time
@@ -455,6 +465,12 @@ type storeTailState struct {
 	covered time.Time
 	// recent holds the times of the last storeTailOverlapLines lines sent.
 	recent []time.Time
+	// newest is the newest line read. failing says the last read failed, and
+	// lateUntil is when an outage's lines can no longer arrive, kept for
+	// request lines only.
+	newest    time.Time
+	failing   bool
+	lateUntil time.Time
 }
 
 // newStoreTailState is a tail of sources at the start of q's window.
@@ -468,9 +484,26 @@ func newStoreTailState(q LogQuery, sources ...string) *storeTailState {
 	return st
 }
 
+// newRequestTailState is a tail of q's request lines, opened at now.
+func newRequestTailState(q LogQuery, now time.Time) *storeTailState {
+	st := newStoreTailState(q)
+	st.byInstance, st.start = true, st.scanFrom
+	st.skipTo(later(st.start, now.Add(-storeTailOverlap)))
+	return st
+}
+
+// skipTo moves the tail past everything before at, read or not.
+func (st *storeTailState) skipTo(at time.Time) {
+	st.scanFrom, st.covered = later(st.scanFrom, at), later(st.covered, at)
+}
+
 // next is where the tail's next read starts: at the cursor furthest behind,
-// but never before scanFrom.
+// but never before scanFrom. A tail of request lines starts at scanFrom: an
+// instance it has no cursor for may be further behind than those it has.
 func (st *storeTailState) next() time.Time {
+	if st.byInstance {
+		return st.scanFrom
+	}
 	var behind time.Time
 	for _, c := range st.cursors {
 		if behind.IsZero() || c.at.Before(behind) {
@@ -489,6 +522,13 @@ func (st *storeTailState) ended(at time.Time) bool {
 // tail reads, and not sent before.
 func (st *storeTailState) admit(ts time.Time, e LogEntry) bool {
 	c := st.cursors[e.Labels[LabelSandbox]]
+	if st.byInstance {
+		instance := e.Labels[LabelInstance]
+		if c = st.cursors[instance]; c == nil {
+			c = newRequestCursor(st.start)
+			st.cursors[instance] = c
+		}
+	}
 	if c == nil || !c.admitAt(ts, e) {
 		return false
 	}
@@ -502,9 +542,13 @@ func (st *storeTailState) admit(ts time.Time, e LogEntry) bool {
 // Later reads start there, or storeTailOverlap before readAt when that is
 // earlier (storeTailOverlapLines back in a busy group), so a caught-up tail's
 // polls stay that short and the first one after a store outage still reads all
-// of it.
+// of it. Until lateUntil a caught-up tail's start no later than the newest line
+// read, for the outage's lines the shipper has yet to store.
 func (st *storeTailState) settle(edge, readAt time.Time) {
 	st.covered = later(st.covered, edge)
+	if edge.Equal(readAt) && readAt.Before(st.lateUntil) {
+		edge = earlier(edge, st.newest)
+	}
 	overlap := readAt.Add(-storeTailOverlap)
 	if len(st.recent) == storeTailOverlapLines {
 		overlap = later(overlap, st.recent[0])
@@ -539,7 +583,14 @@ func (s *Service) drainStoreTail(ctx context.Context, namespace, resource string
 			if ctx.Err() != nil {
 				return false, context.Cause(ctx)
 			}
+			st.failing = true
 			return false, nil
+		}
+		if st.failing {
+			st.failing = false
+			if st.byInstance {
+				st.lateUntil = readAt.Add(storeTailLateWindow)
+			}
 		}
 		newest := at
 		for _, e := range setLogResource(entries, resource) {
@@ -550,7 +601,7 @@ func (s *Service) drainStoreTail(ctx context.Context, namespace, resource string
 			if err != nil || st.ended(ts) {
 				continue
 			}
-			newest = later(newest, ts)
+			newest, st.newest = later(newest, ts), later(st.newest, ts)
 			if !st.admit(ts, e) {
 				continue
 			}

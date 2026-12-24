@@ -2724,7 +2724,7 @@ func (s *Service) followPods(ctx context.Context, q LogQuery, selectors []string
 				return err
 			}
 		case e := <-ch:
-			if !capped.admit(e) || !q.keep(e) {
+			if !isMissedRequests(e) && (!capped.admit(e) || !q.keep(e)) {
 				continue
 			}
 			setLogEntryResource(&e, target.resource)
@@ -2759,14 +2759,6 @@ func logEntryKey(e LogEntry) string {
 	return e.Timestamp + "\x00" + e.Labels[LabelInstance] + "\x00" + e.Labels[LabelSandbox] + "\x00" + e.Message
 }
 
-func (c *requestCursor) admit(e LogEntry) bool {
-	ts, err := time.Parse(time.RFC3339Nano, e.Timestamp)
-	if err != nil {
-		return false
-	}
-	return c.admitAt(ts, e)
-}
-
 func (c *requestCursor) admitAt(ts time.Time, e LogEntry) bool {
 	if ts.Before(c.at) {
 		return false
@@ -2784,94 +2776,110 @@ func (c *requestCursor) admitAt(ts time.Time, e LogEntry) bool {
 	return true
 }
 
+const (
+	// requestTailMaxLines and requestTailMaxAge bound what a tail of request
+	// lines catches up on: a longer backlog, after a store outage or behind a
+	// service that writes faster than the tail reads, is skipped, and the tail
+	// says so (missedRequestsEntry). The dashboard keeps as many live lines.
+	requestTailMaxLines = 5000
+	requestTailMaxAge   = time.Hour
+)
+
+// missedRequestsEntry is the platform line that tells a tail's reader which
+// request lines it skipped. It is stamped where the tail goes on, so a client
+// that reconnects from it does not read the gap again.
+func missedRequestsEntry(from, to time.Time) LogEntry {
+	return LogEntry{
+		Timestamp: to.UTC().Format(time.RFC3339Nano),
+		Message: fmt.Sprintf("==> Some request logs between %s and %s are missing from this live tail. Search that time range to see them.",
+			from.UTC().Format(time.RFC3339), to.UTC().Format(time.RFC3339)),
+		Labels: map[string]string{LabelType: LogTypeRequest, "container": progressContainer},
+	}
+}
+
+// isMissedRequests reports whether e is missedRequestsEntry's line. No filter
+// of the reader's hides it: it says their filtered lines are incomplete too.
+func isMissedRequests(e LogEntry) bool {
+	return e.Labels[LabelType] == LogTypeRequest && e.Labels["container"] == progressContainer
+}
+
 // pollRequestLogs is the subscribe stream's store producer (w4/m237): every
 // RequestPollInterval it reads the request lines that have reached the log
-// store since the furthest-behind cursor and feeds the same merge channel
-// the pod follows feed, so app and request lines interleave on one stream.
-// It runs on the tail's revalidated ctx, so a revoked grant ends it with the
-// pods. A store error retries next tick — a Loki blip must not tear down an
-// established tail, exactly like a failed pod re-list.
+// store and feeds the same merge channel the pod follows feed, so app and
+// request lines interleave on one stream. It runs on the tail's revalidated
+// ctx, so a revoked grant ends it with the pods. A store error retries next
+// tick: a Loki blip must not tear down an established tail, exactly like a
+// failed pod re-list.
 //
-// Each instance keeps its own cursor (w36/m1046's rule, as the sandbox
-// group's tail keeps one per sandbox): an instance's lines reach the store
-// in the order it wrote them, but two instances' do not, so one instance's
-// newest line must not move another's cursor — a line that reaches the
-// store late, older than a line already sent from another instance, is
-// still sent, once. Lines with no instance share the "" cursor.
+// It keeps its position as a sandbox group's tail does (storeTailState), with
+// a cursor per instance, so the first read after an outage starts where the
+// last good one ended (w4/867). Its first read starts at most storeTailOverlap
+// back, whatever the subscription's start: the history read beside the tail
+// has the rest.
 func (s *Service) pollRequestLogs(ctx context.Context, q LogQuery, namespace string, ch chan<- LogEntry) {
-	pq := q
-	pq.Types = []string{LogTypeRequest}
-	pq.Direction = DirectionForward
-	pq.Limit = maxLogLimit
-	pq.End = time.Time{}
-	cursors := map[string]*requestCursor{}
-	// scanFrom is where the next read starts: the cursor furthest behind,
-	// or the subscription's start before any line was sent.
-	scanFrom := func() time.Time {
-		var behind time.Time
-		for _, c := range cursors {
-			if behind.IsZero() || c.at.Before(behind) {
-				behind = c.at
-			}
-		}
-		if behind.IsZero() {
-			return q.Since
-		}
-		return behind
-	}
-	// cursorFor is an instance's cursor, created at the subscription's
-	// start: an instance first seen mid-tail may hold lines from it.
-	cursorFor := func(instance string) *requestCursor {
-		c, ok := cursors[instance]
-		if !ok {
-			c = newRequestCursor(q.Since)
-			cursors[instance] = c
-		}
-		return c
-	}
-	tick := func() {
-		// Drain a burst within the tick: a full page with fresh lines means
-		// the next page is already in the store.
-		for range 10 {
-			// Bound the scan window on a quiet subscription: the emitted
-			// cursors barely move while the store query's end is now, so an
-			// unfloored Since would re-scan the subscription's whole life
-			// every tick (and a path/host/text filter takes the sliced scan
-			// path). The scan therefore starts one minute behind the
-			// furthest-behind cursor, never before the subscription's
-			// start or the last minute: one minute of overlap is far
-			// beyond shipper ingest lag, so a lagging instance's older
-			// line is still in the window, and the dedupe cursors
-			// guarantee exactly-once inside it.
-			pq.Since = scanFrom().Add(-time.Minute)
-			if pq.Since.Before(q.Since) {
-				pq.Since = q.Since
-			}
-			if floor := time.Now().Add(-time.Minute); pq.Since.Before(floor) {
-				pq.Since = floor
-			}
-			entries, err := s.History(ctx, namespace, pq)
-			if err != nil {
-				return
-			}
-			fresh := 0
-			for _, e := range entries {
-				if !cursorFor(e.Labels[LabelInstance]).admit(e) {
-					continue
-				}
-				fresh++
-				select {
-				case ch <- e:
-				case <-ctx.Done():
-					return
-				}
-			}
-			if len(entries) < int(pq.Limit) || fresh == 0 {
-				return
-			}
+	q.Types = []string{LogTypeRequest}
+	st := newRequestTailState(q, time.Now())
+	send := func(e LogEntry) error {
+		select {
+		case ch <- e:
+			return nil
+		case <-ctx.Done():
+			return context.Cause(ctx)
 		}
 	}
-	tick()
+	// skippedFrom is where a span the tail gave up on begins, until a read
+	// succeeds and the reader is told. backlog counts the lines read since
+	// the tail was last caught up.
+	var skippedFrom time.Time
+	backlog := 0
+	tick := func() error {
+		if st.ended(st.scanFrom) {
+			return nil // past the caller's endTime: nothing is left to read or miss
+		}
+		if floor := time.Now().Add(-requestTailMaxAge); st.covered.Before(floor) {
+			if skippedFrom.IsZero() {
+				skippedFrom = st.scanFrom
+			}
+			st.skipTo(floor)
+		}
+		resumed := st.scanFrom
+		tell := func() error {
+			if skippedFrom.IsZero() {
+				return nil
+			}
+			from := skippedFrom
+			skippedFrom = time.Time{}
+			return send(missedRequestsEntry(from, resumed))
+		}
+		// The lines keep their pods' names, which the cursors go by; followPods
+		// names their resource and instance.
+		behind, err := s.drainStoreTail(ctx, namespace, "", st, func(e LogEntry) error {
+			if err := tell(); err != nil {
+				return err
+			}
+			return send(e)
+		})
+		if err != nil || st.failing {
+			return err
+		}
+		if err := tell(); err != nil {
+			return err
+		}
+		if !behind {
+			backlog = 0
+			return nil
+		}
+		if backlog += storeTailMaxPages * maxLogLimit; backlog < requestTailMaxLines {
+			return nil
+		}
+		from, now := st.covered, time.Now()
+		backlog = 0
+		st.skipTo(now)
+		return send(missedRequestsEntry(from, now))
+	}
+	if tick() != nil {
+		return
+	}
 	ticker := time.NewTicker(s.requestPollInterval())
 	defer ticker.Stop()
 	for ticks := 1; ; ticks++ {
@@ -2879,8 +2887,8 @@ func (s *Service) pollRequestLogs(ctx context.Context, q LogQuery, namespace str
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if q.pace.due(ticks) {
-				tick()
+			if q.pace.due(ticks) && tick() != nil {
+				return
 			}
 		}
 	}

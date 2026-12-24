@@ -18,6 +18,7 @@ package logs
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"sync"
 	"testing"
@@ -54,6 +55,7 @@ func (s *lateRequestStore) history(_ context.Context, _ string, q LogQuery) ([]L
 		if !q.End.IsZero() && ts.After(q.End) {
 			continue
 		}
+		e.Labels = maps.Clone(e.Labels) // the tail rewrites a line's labels in place
 		out = append(out, e)
 	}
 	slices.SortFunc(out, func(a, b LogEntry) int {
