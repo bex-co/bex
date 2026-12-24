@@ -514,12 +514,12 @@ func (s *PGStore) DisconnectBlueprint(ctx context.Context, id, tenantID string) 
 			FROM blueprints WHERE id = $1 AND tenant_id = $2 FOR UPDATE`,
 			id, tenantID).Scan(&status, &generation, &active); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
-				return ErrNotFound
+				return fmt.Errorf("blueprint: %w", ErrNotFound)
 			}
 			return err
 		}
 		if status == "disconnected" {
-			return ErrNotFound
+			return fmt.Errorf("blueprint: %w", ErrNotFound)
 		}
 		if active != "" {
 			var runState string

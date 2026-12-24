@@ -256,6 +256,8 @@ func TestRenderMCPCronJobNonCronAndSuspendedRefusals(t *testing.T) {
 					{"run_cron_job", map[string]any{"serviceId": tc.id}},
 					{"cancel_cron_job_run", map[string]any{"serviceId": tc.id}},
 					{"cancel_cron_job_run", map[string]any{"serviceId": tc.id, "runId": "crr-00000000000000000000"}},
+					{"list_cron_job_runs", map[string]any{"serviceId": tc.id}},
+					{"get_cron_job_run", map[string]any{"serviceId": tc.id, "runId": "crr-00000000000000000000"}},
 				} {
 					got := callAppsMCPError(t, svc, call.tool, call.args)
 					if got != want {
@@ -290,6 +292,15 @@ func TestRenderMCPCronJobNonCronAndSuspendedRefusals(t *testing.T) {
 				if len(gqlRes.Errors) != 1 || strings.Contains(gqlRes.Errors[0].Message, "trigger_deploy") {
 					t.Errorf("GraphQL runCronJob = %v, want non-cron error without MCP guidance", gqlRes.Errors)
 				}
+				for query, want := range map[string]string{
+					`{ cronJobRuns(serviceId:"` + tc.id + `") { id } }`:                                  "cron job not found",
+					`{ cronJobRun(serviceId:"` + tc.id + `", runId:"crr-00000000000000000000") { id } }`: `cron run "crr-00000000000000000000" was not found`,
+				} {
+					res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(), RequestString: query})
+					if len(res.Errors) != 1 || res.Errors[0].Message != want {
+						t.Errorf("GraphQL %s = %v, want %q", query, res.Errors, want)
+					}
+				}
 			})
 		}
 	})
@@ -313,6 +324,10 @@ func TestRenderMCPCronJobNonCronAndSuspendedRefusals(t *testing.T) {
 				t.Errorf("%s(%v) = %q, want %q", call.tool, call.args, got, want)
 			}
 		}
+		// Its past runs still read.
+		if res := callMCPTool(t, svc, "list_cron_job_runs", map[string]any{"serviceId": "srv-nightly"}); res.IsError || !strings.Contains(mcpResultText(res), `"cronJobRuns":[{`) {
+			t.Errorf("list_cron_job_runs of a suspended cron job = %s, want its runs", mcpResultText(res))
+		}
 	})
 
 	t.Run("nonexistent and unauthorized services never leak type or suspension state", func(t *testing.T) {
@@ -325,10 +340,12 @@ func TestRenderMCPCronJobNonCronAndSuspendedRefusals(t *testing.T) {
 			{"run_cron_job", map[string]any{"serviceId": "srv-missing"}},
 			{"cancel_cron_job_run", map[string]any{"serviceId": "srv-missing"}},
 			{"cancel_cron_job_run", map[string]any{"serviceId": "srv-missing", "runId": "crr-00000000000000000000"}},
+			{"list_cron_job_runs", map[string]any{"serviceId": "srv-missing"}},
+			{"get_cron_job_run", map[string]any{"serviceId": "srv-missing", "runId": "crr-00000000000000000000"}},
 		} {
 			got := callAppsMCPError(t, svc, call.tool, call.args)
-			if got != "NOT_FOUND: not found" {
-				t.Errorf("%s(missing) = %q, want NOT_FOUND: not found", call.tool, got)
+			if got != "NOT_FOUND: service not found" {
+				t.Errorf("%s(missing) = %q, want NOT_FOUND: service not found", call.tool, got)
 			}
 		}
 
@@ -346,8 +363,12 @@ func TestRenderMCPCronJobNonCronAndSuspendedRefusals(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = session.Close() })
-		for _, tool := range []string{"run_cron_job", "cancel_cron_job_run"} {
-			res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: map[string]any{"serviceId": "srv-web"}})
+		for _, tool := range []string{"run_cron_job", "cancel_cron_job_run", "list_cron_job_runs", "get_cron_job_run"} {
+			args := map[string]any{"serviceId": "srv-web"}
+			if tool == "get_cron_job_run" {
+				args["runId"] = "crr-00000000000000000000"
+			}
+			res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
 			if err != nil {
 				t.Fatalf("%s: %v", tool, err)
 			}

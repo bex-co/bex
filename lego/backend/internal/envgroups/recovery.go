@@ -120,7 +120,7 @@ func (s *Service) preparePatchOperation(ctx context.Context, op store.EnvGroupOp
 }
 
 // contentErr maps a content claim, advance or release error: a lost race is
-// ENV_GROUP_REVISION_CONFLICT, a missing group core.ErrNotFound, and anything
+// ENV_GROUP_REVISION_CONFLICT, a missing group errGroupNotFound, and anything
 // else fallback.
 func contentErr(err, fallback error) error {
 	switch {
@@ -129,7 +129,7 @@ func contentErr(err, fallback error) error {
 	case errors.Is(err, store.ErrEnvGroupChanged):
 		return envGroupRevisionConflict()
 	case errors.Is(err, store.ErrNotFound):
-		return core.ErrNotFound
+		return errGroupNotFound
 	}
 	return fallback
 }

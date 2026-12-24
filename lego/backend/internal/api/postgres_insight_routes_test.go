@@ -31,7 +31,7 @@ func TestPostgresInsightRenderRoutes(t *testing.T) {
 	for _, insight := range []string{"processes", "top-queries", "sizes", "table-scans"} {
 		for prefix, coded := range map[string]bool{"": true, "query/": false} {
 			w := do(t, h, http.MethodGet, "/v1/postgres/dpg-missing/"+prefix+insight, testToken, "")
-			if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), `"message":"not found"`) ||
+			if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), `"message":"Postgres not found"`) ||
 				strings.Contains(w.Body.String(), `"code":"NOT_FOUND"`) != coded {
 				t.Fatalf("%s%s: %d %s, want NOT_FOUND only on bex's own route", prefix, insight, w.Code, w.Body.String())
 			}

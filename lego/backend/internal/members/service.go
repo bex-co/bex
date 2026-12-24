@@ -2165,7 +2165,7 @@ func (s *Service) newInviteToken() (string, error) {
 func mapStoreErr(err error) error {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		return fmt.Errorf("%w: %v", core.ErrNotFound, err)
+		return store.MapError(err)
 	case errors.Is(err, store.ErrLastAdmin):
 		return errLastAdmin(lastAdminRemove)
 	case errors.Is(err, store.ErrConflict), errors.Is(err, store.ErrInvalid):

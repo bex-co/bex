@@ -1232,7 +1232,7 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 			}
 			limit = *in.Limit
 		}
-		runs, err := s.listCronRunsFetched(ctx, a, in.Cursor, limit)
+		runs, err := s.listCronRunsFetched(withMCPCronRules(ctx), a, in.Cursor, limit)
 		if err != nil {
 			return nil, listCronJobRunsResult{}, err
 		}
@@ -1251,7 +1251,7 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 		Title:       "Get cron job run",
 		Description: "Get one run of a cron job by its crr- id (from list_cron_job_runs or run_cron_job): its status (pending until it ends, then successful, unsuccessful or canceled), startedAt and finishedAt, and the email of whoever triggered or canceled it by hand.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in cronJobRunArgs) (*mcp.CallToolResult, renderCronJobRun, error) {
-		run, err := s.GetCronRun(ctx, in.ServiceID, in.RunID)
+		run, err := s.GetCronRun(withMCPCronRules(ctx), in.ServiceID, in.RunID)
 		return nil, toRenderCronJobRun(run), err
 	})
 

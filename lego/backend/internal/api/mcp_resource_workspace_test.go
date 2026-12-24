@@ -536,9 +536,9 @@ func TestMCPMetricsResourceCheckKeepsTheToolsAnswer(t *testing.T) {
 			t.Errorf("get_metrics %v = error=%t %q, want metrics for %s", args, isErr, text, tc.wantID)
 		}
 	}
-	// Legacy resource array with an unresolved name keeps NOT_FOUND: not found.
-	if isErr, text := callResult(t, cs, "get_metrics", map[string]any{"resource": []any{"nope"}, "metricTypes": []any{"cpu_usage"}, "workspaceId": first.ID}); !isErr || text != "NOT_FOUND: not found" {
-		t.Errorf("get_metrics legacy resource array = error=%t %q, want NOT_FOUND: not found", isErr, text)
+	// Legacy resource array with an unresolved name keeps NOT_FOUND: service not found.
+	if isErr, text := callResult(t, cs, "get_metrics", map[string]any{"resource": []any{"nope"}, "metricTypes": []any{"cpu_usage"}, "workspaceId": first.ID}); !isErr || text != "NOT_FOUND: service not found" {
+		t.Errorf("get_metrics legacy resource array = error=%t %q, want NOT_FOUND: service not found", isErr, text)
 	}
 
 	args := map[string]any{"resourceId": primary + "-ro-replica", "metricTypes": []any{"cpu_usage"}, "workspaceId": first.ID}
@@ -552,8 +552,8 @@ func TestMCPMetricsResourceCheckKeepsTheToolsAnswer(t *testing.T) {
 	selectWorkspace(t, selecting, first.ID)
 	for _, id := range []string{unknown, "nope"} {
 		args = map[string]any{"resourceId": id, "metricTypes": []any{"cpu_usage"}}
-		if isErr, text := callResult(t, selecting, "get_metrics", args); !isErr || gates(text) || text != "NOT_FOUND: not found" {
-			t.Errorf("get_metrics %v with %s selected = error=%t %q, want NOT_FOUND: not found", args, first.ID, isErr, text)
+		if isErr, text := callResult(t, selecting, "get_metrics", args); !isErr || gates(text) || text != "NOT_FOUND: service not found" {
+			t.Errorf("get_metrics %v with %s selected = error=%t %q, want NOT_FOUND: service not found", args, first.ID, isErr, text)
 		}
 	}
 
@@ -562,8 +562,8 @@ func TestMCPMetricsResourceCheckKeepsTheToolsAnswer(t *testing.T) {
 	for _, caller := range []core.Identity{{Subject: "solo", Method: "session", Human: true}, keyOf("key-1")} {
 		soloCS := mcpSessionIdentity(t, srv, caller)
 		args = map[string]any{"resourceId": "nope", "metricTypes": []any{"cpu_usage"}}
-		if isErr, text := callResult(t, soloCS, "get_metrics", args); !isErr || gates(text) || text != "NOT_FOUND: not found" {
-			t.Errorf("%s: get_metrics %v without workspaceId = error=%t %q, want NOT_FOUND: not found", caller.Subject, args, isErr, text)
+		if isErr, text := callResult(t, soloCS, "get_metrics", args); !isErr || gates(text) || text != "NOT_FOUND: service not found" {
+			t.Errorf("%s: get_metrics %v without workspaceId = error=%t %q, want NOT_FOUND: service not found", caller.Subject, args, isErr, text)
 		}
 	}
 	args = map[string]any{"resourceId": "nope", "metricTypes": []any{"cpu_usage"}}

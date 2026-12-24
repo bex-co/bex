@@ -403,7 +403,7 @@ func (s *Service) ActionCapabilities(ctx context.Context, service string) ([]cor
 	if err != nil {
 		return nil, err
 	}
-	if err := s.RequireResourceInActingWorkspace(ctx, a.Labels); err != nil {
+	if err := s.RequireResourceInActingWorkspace(ctx, a.Labels, core.ErrServiceNotFound); err != nil {
 		return nil, err
 	}
 	// The binding above proved the resource lives in the acting workspace —

@@ -227,11 +227,8 @@ func buildDeployID(buildID string) (string, bool) {
 // audit verb walk names the exported verb calling it.
 func (s *Service) buildSourceApp(ctx context.Context, relation, id string) (context.Context, *appv1alpha1.App, error) {
 	ctx = core.WithBuildSources(ctx)
-	a, err := s.AuthorizeApp(ctx, relation, id)
-	if err != nil {
-		return ctx, nil, err
-	}
-	return ctx, a, core.BuildSourceOrNotFound(a)
+	a, err := core.BuildSourceOrNotFound(s.AuthorizeApp(ctx, relation, id))
+	return ctx, a, err
 }
 
 // buildSourceAppAs is buildSourceApp with the verb named by the caller, for
@@ -239,11 +236,8 @@ func (s *Service) buildSourceApp(ctx context.Context, relation, id string) (cont
 // record that frame's name instead of the verb's ("deploys.ListBuilds").
 func (s *Service) buildSourceAppAs(ctx context.Context, verb, relation, id string) (context.Context, *appv1alpha1.App, error) {
 	ctx = core.WithBuildSources(ctx)
-	a, err := s.AuthorizeAppAs(ctx, verb, relation, id)
-	if err != nil {
-		return ctx, nil, err
-	}
-	return ctx, a, core.BuildSourceOrNotFound(a)
+	a, err := core.BuildSourceOrNotFound(s.AuthorizeAppAs(ctx, verb, relation, id))
+	return ctx, a, err
 }
 
 // BuildRequest is what a build of a build source takes: Render's

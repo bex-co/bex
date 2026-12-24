@@ -2122,7 +2122,7 @@ func (s *Service) Get(ctx context.Context, name string) (AppView, error) {
 		return AppView{}, err
 	}
 	if len(views) == 0 {
-		return AppView{}, core.ErrNotFound
+		return AppView{}, core.ErrServiceNotFound
 	}
 	v := views[0]
 	// Push deliverability is computed HERE and nowhere else (w6/m99): this one
@@ -5749,7 +5749,7 @@ func (s *Service) authorizeCronRunsList(ctx context.Context, name string) (*appv
 // verb call and an adapter call refuse out-of-range limits identically.
 func (s *Service) listCronRunsFetched(ctx context.Context, a *appv1alpha1.App, cursor string, limit int) ([]CronRunView, error) {
 	if a.Spec.Type != appv1alpha1.TypeCronJob {
-		return nil, core.ErrNotFound
+		return nil, notCronJob(ctx, a, core.NotFound("cron job"))
 	}
 	if limit == 0 {
 		limit = core.DefaultPageLimit
@@ -5835,15 +5835,16 @@ func cronRunRecordView(rec store.CronRunRecord) CronRunView {
 
 // GetCronRun fetches one run by its stable derived id, scoped to its cron_job.
 // A run from another service, an unknown id, or a non-cron service is the same
-// 404 shape so ids cannot be used to probe across resources. can_view_activity,
-// as ListCronRuns.
+// 404 shape so ids cannot be used to probe across resources; MCP names the type
+// of a non-cron service instead (notCronJob). can_view_activity, as
+// ListCronRuns.
 func (s *Service) GetCronRun(ctx context.Context, name, runID string) (CronRunView, error) {
 	a, err := s.AuthorizeApp(ctx, core.RelCanViewActivity, name)
 	if err != nil {
 		return CronRunView{}, err
 	}
 	if a.Spec.Type != appv1alpha1.TypeCronJob {
-		return CronRunView{}, cronRunNotFound(runID)
+		return CronRunView{}, notCronJob(ctx, a, cronRunNotFound(runID))
 	}
 	run, err := s.findCronRun(ctx, a, runID)
 	if err != nil {
@@ -5894,7 +5895,7 @@ func (s *Service) CancelCurrentCronRun(ctx context.Context, name string) (CronRu
 		}
 	}
 	if a.Spec.Type != appv1alpha1.TypeCronJob {
-		return CronRunView{}, core.ErrNotFound
+		return CronRunView{}, core.NotFound("cron job")
 	}
 	if run, ok := pendingCronRun(a, s.Now()); ok {
 		return s.cancelCronRunFetched(ctx, a, run)

@@ -1331,7 +1331,7 @@ func (s *Service) GroupEnvValue(ctx context.Context, name, key string) (string, 
 	}
 	gid, ok := ids[name]
 	if !ok {
-		return "", false, core.NotFound("env group")
+		return "", false, errGroupNotFound
 	}
 	// The group was just listed, so a missing one is a key it does not set.
 	v, _, err := s.envGroupVar(ctx, gid, key)
@@ -1370,7 +1370,7 @@ func (s *Service) envGroupVar(ctx context.Context, gid, key string) (EnvVarView,
 	}
 	v, ok := env[key]
 	if !ok {
-		return EnvVarView{}, store.EnvGroup{}, core.ErrNotFound
+		return EnvVarView{}, store.EnvGroup{}, core.NotFound("env var")
 	}
 	return EnvVarView{Key: key, Value: v, ValueSet: true}, g, nil
 }
@@ -1433,7 +1433,7 @@ func (s *Service) DeleteEnvGroupVar(ctx context.Context, gid, key string) error 
 		return err
 	}
 	if !slices.Contains(g.EnvKeys, key) {
-		return core.ErrNotFound
+		return core.NotFound("env var")
 	}
 	stored, err := s.putEnvironmentAuthorized(ctx, g, EnvironmentPatch{
 		EnvVars: []EnvVarPatch{{Key: key, Delete: true}}, SaveMode: SaveModeDeploy,
@@ -1513,7 +1513,7 @@ func (s *Service) DeleteEnvGroupFile(ctx context.Context, gid, name string) erro
 		return err
 	}
 	if !slices.Contains(g.FileNames, name) {
-		return core.ErrNotFound
+		return core.NotFound("secret file")
 	}
 	stored, err := s.putEnvironmentAuthorized(ctx, g, EnvironmentPatch{
 		SecretFiles: []SecretFilePatch{{Name: name, Delete: true}}, SaveMode: SaveModeDeploy,
@@ -1553,7 +1553,7 @@ func (s *Service) GetEnvGroupFile(ctx context.Context, gid, name string) (Secret
 	}
 	content, ok := files[name]
 	if !ok {
-		return SecretFileView{}, core.ErrNotFound
+		return SecretFileView{}, core.NotFound("secret file")
 	}
 	return SecretFileView{Name: name, Content: content}, nil
 }
@@ -2483,13 +2483,16 @@ func (s *Service) fetchGroup(ctx context.Context, relation, gid string) (store.E
 		if err := s.requireGroups(); err != nil {
 			return store.EnvGroup{}, err
 		}
-		return store.EnvGroup{}, core.ErrNotFound
+		return store.EnvGroup{}, errGroupNotFound
 	}
 	g, err := s.readGroup(ctx, gid)
 	if err != nil {
 		return store.EnvGroup{}, err
 	}
 	if err := s.AuthorizeLabeled(ctx, relation, map[string]string{core.LabelTenant: g.TenantID}); err != nil {
+		if errors.Is(err, core.ErrNotInNamedWorkspace) {
+			err = core.NotInNamedWorkspace("env group")
+		}
 		return store.EnvGroup{}, err
 	}
 	return g, nil

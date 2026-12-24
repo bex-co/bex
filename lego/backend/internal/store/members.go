@@ -257,7 +257,7 @@ func (s *PGStore) UpdateMemberRole(ctx context.Context, tenantID, subject, role 
 		return classify("tenant_member", err)
 	}
 	if affected == 0 {
-		return fmt.Errorf("tenant_member %s: %w", subject, ErrNotFound)
+		return fmt.Errorf("member: %w", ErrNotFound)
 	}
 	return nil
 }
@@ -314,7 +314,7 @@ func (s *PGStore) RemoveMember(ctx context.Context, tenantID, subject string) er
 		return classify("tenant_member", err)
 	}
 	if affected == 0 {
-		return fmt.Errorf("tenant_member %s: %w", subject, ErrNotFound)
+		return fmt.Errorf("member: %w", ErrNotFound)
 	}
 	return nil
 }
@@ -460,7 +460,7 @@ func (s *PGStore) DeleteInvite(ctx context.Context, tenantID, id string) error {
 		return classify("invite", err)
 	}
 	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("invite %s: %w", id, ErrNotFound)
+		return fmt.Errorf("invite: %w", ErrNotFound)
 	}
 	return nil
 }

@@ -61,7 +61,7 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 		return nil, err
 	}
 	d := target.db
-	if err := s.RequireResourceInActingWorkspace(ctx, d.Labels); err != nil {
+	if err := s.RequireResourceInActingWorkspace(ctx, d.Labels, core.NotFound("Postgres")); err != nil {
 		return nil, err
 	}
 	// Bound to the acting workspace above — probe it directly, and compute

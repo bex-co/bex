@@ -534,7 +534,7 @@ func validateCredentialFields(host, username, secret string) error {
 }
 
 // mapStoreErr maps the store's ErrNotFound (a bare sentinel, wrapped with a
-// "registry credential: " prefix by store.classify) onto core.ErrNotFound so
+// "registry credential: " prefix by store.classify) onto core's not-found so
 // the REST/GraphQL/MCP adapters' shared error mapping applies. Any other
 // error passes through unchanged.
 func mapStoreErr(err error) error {
@@ -542,7 +542,7 @@ func mapStoreErr(err error) error {
 		return nil
 	}
 	if errors.Is(err, store.ErrNotFound) {
-		return core.ErrNotFound
+		return core.NotFound("registry credential")
 	}
 	// A value the database refused as malformed (a SQLSTATE 22 data exception
 	// store.classify maps to ErrInvalid) is the caller's error, not a 500 (w4/504).

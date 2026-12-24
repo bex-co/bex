@@ -1411,8 +1411,6 @@ func normalizeEventTypes(types []string) ([]string, error) {
 	return out, nil
 }
 
-// mapStoreErr maps the store's ErrNotFound onto core.ErrNotFound so the
-// adapters' shared error mapping applies (the registrycreds pattern).
 // endpointNotFound is a resend's 404 for an endpoint the workspace does not
 // have. It carries no id: the caller's id names nothing, and repeating it
 // in params would hand back whatever was pasted there (w34-routine/469).
@@ -1420,12 +1418,14 @@ func endpointNotFound() error {
 	return core.NewNotFoundError(WebhookEndpointNotFoundCode, "webhook endpoint not found", nil)
 }
 
+// mapStoreErr maps the store's missing endpoint onto core's not-found so the
+// adapters' shared error mapping applies (the registrycreds pattern).
 func mapStoreErr(err error) error {
 	if err == nil {
 		return nil
 	}
 	if errors.Is(err, store.ErrNotFound) {
-		return core.ErrNotFound
+		return core.NotFound("webhook endpoint")
 	}
 	return err
 }

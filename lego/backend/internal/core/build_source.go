@@ -115,19 +115,34 @@ func notServiceAppFor(ctx context.Context, err error, app *appv1alpha1.App) erro
 	return err
 }
 
-// BuildSourceOrNotFound refuses an App that is not a build source carrier
-// as a missing build source. Callers authorize first (AuthorizeApp under
-// WithBuildSources) so a denial stays a denial, audited under their own verb.
-func BuildSourceOrNotFound(a *appv1alpha1.App) error {
-	if !IsBuildSource(a) {
-		return NotFound("build source")
+// missingBuildSource is what a lookup of a build source answers when it finds
+// none.
+var missingBuildSource = missingKind("build source")
+
+// missingApp is what a lookup of the App id names answers when it finds none:
+// a missing build source for a build source's id (bds-…) under
+// WithBuildSources, and a missing service for any other.
+func missingApp(ctx context.Context, id string) missing {
+	if kind, ok := ids.KindOf(id); ok && kind == ids.BuildSource && buildSourcesAllowed(ctx) {
+		return missingBuildSource
+	}
+	return missingService
+}
+
+// BuildSourceOrNotFound settles the build-source surface's lookup of a carrier
+// (AuthorizeApp or GetApp under WithBuildSources, whose results it takes): an
+// id that names nothing, or an App that is not a carrier, is a missing build
+// source. A denial stays a denial, audited under the caller's own verb.
+func BuildSourceOrNotFound(a *appv1alpha1.App, err error) (*appv1alpha1.App, error) {
+	if err != nil {
+		return nil, missingBuildSource.name(err)
 	}
 	// A deleting carrier reads as gone the moment its delete is accepted, as a
 	// service does, instead of lingering until its finalizer ends (w4/473).
-	if NotFoundIfDeleting(a) != nil {
-		return NotFound("build source")
+	if !IsBuildSource(a) || NotFoundIfDeleting(a) != nil {
+		return nil, missingBuildSource.absent
 	}
-	return nil
+	return a, nil
 }
 
 // BuildSourceScope is the context the build-source surface acts in on id: it
@@ -142,11 +157,8 @@ func (b *Base) BuildSourceScope(ctx context.Context, id string) (context.Context
 	if err != nil {
 		return ctx, err
 	}
-	app, err := b.GetApp(ctx, RelCanView, id)
-	if err != nil {
-		return ctx, err
-	}
-	return ctx, BuildSourceOrNotFound(app)
+	_, err = BuildSourceOrNotFound(b.GetApp(ctx, RelCanView, id))
+	return ctx, err
 }
 
 // ScopeBuildSourceID is BuildSourceScope for an id that names a build source

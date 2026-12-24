@@ -61,11 +61,12 @@ func TestActionCapabilitiesGraphQLWorkspaceSelection(t *testing.T) {
 		home, shared       string
 		foreign            string
 		kind               ids.Kind
+		notFound           string
 	}{
-		{"serverActions", "id", core.ActionSuspend, home.Labels[core.LabelAppID], shared.Labels[core.LabelAppID], foreign.Labels[core.LabelAppID], ids.Service},
-		{"deployActions", "serviceId", core.ActionDeploy, home.Labels[core.LabelAppID], shared.Labels[core.LabelAppID], foreign.Labels[core.LabelAppID], ids.Service},
-		{"databaseActions", "id", core.ActionSuspend, homeDB.Name, sharedDB.Name, foreignDB.Name, ids.Postgres},
-		{"keyValueActions", "id", core.ActionSuspend, homeKV.Name, sharedKV.Name, foreignKV.Name, ids.KeyValue},
+		{"serverActions", "id", core.ActionSuspend, home.Labels[core.LabelAppID], shared.Labels[core.LabelAppID], foreign.Labels[core.LabelAppID], ids.Service, "service not found"},
+		{"deployActions", "serviceId", core.ActionDeploy, home.Labels[core.LabelAppID], shared.Labels[core.LabelAppID], foreign.Labels[core.LabelAppID], ids.Service, "service not found"},
+		{"databaseActions", "id", core.ActionSuspend, homeDB.Name, sharedDB.Name, foreignDB.Name, ids.Postgres, "Postgres not found"},
+		{"keyValueActions", "id", core.ActionSuspend, homeKV.Name, sharedKV.Name, foreignKV.Name, ids.KeyValue, "Key Value not found"},
 	} {
 		t.Run(projection.field, func(t *testing.T) {
 			for _, tc := range []struct {
@@ -77,10 +78,10 @@ func TestActionCapabilitiesGraphQLWorkspaceSelection(t *testing.T) {
 				{name: "selected shared operator", target: projection.shared, owner: "tea-b", outcome: core.DecisionAllowed, sharedAllowed: true},
 				{name: "omitted owner shared viewer", target: projection.shared, outcome: core.DecisionDenied},
 				{name: "omitted owner shared operator", target: projection.shared, outcome: core.DecisionAllowed, sharedAllowed: true},
-				{name: "omitted owner nonmember target reads absent", target: projection.foreign, wantError: core.ErrNotFound.Error()},
-				{name: "omitted owner missing target reads absent", target: ids.New(projection.kind), wantError: core.ErrNotFound.Error()},
-				{name: "wrong selected workspace cannot read accessible target", target: projection.shared, owner: "tea-a", wantError: core.ErrNotFound.Error()}, // not in the named workspace (w5/086)
-				{name: "missing target has same absence", target: ids.New(projection.kind), owner: "tea-a", wantError: core.ErrNotFound.Error()},
+				{name: "omitted owner nonmember target reads absent", target: projection.foreign, wantError: projection.notFound},
+				{name: "omitted owner missing target reads absent", target: ids.New(projection.kind), wantError: projection.notFound},
+				{name: "wrong selected workspace cannot read accessible target", target: projection.shared, owner: "tea-a", wantError: projection.notFound}, // not in the named workspace (w5/086)
+				{name: "missing target has same absence", target: ids.New(projection.kind), owner: "tea-a", wantError: projection.notFound},
 				{name: "nonmember selection never falls back", target: projection.home, owner: "tea-foreign", wantError: core.ErrForbidden.Error()},
 			} {
 				t.Run(tc.name, func(t *testing.T) {

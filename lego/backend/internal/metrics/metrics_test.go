@@ -297,7 +297,7 @@ func TestMetricsErrors(t *testing.T) {
 	if _, err := svc.Metrics(context.Background(), MetricQuery{App: "web", Metric: MetricHTTPRequests}); err != core.ErrMetricsUnavailable {
 		t.Errorf("http_requests without source => ErrMetricsUnavailable, got %v", err)
 	}
-	if _, err := svc.Metrics(context.Background(), MetricQuery{App: "nope", Metric: MetricInstanceCount}); err != core.ErrNotFound {
+	if _, err := svc.Metrics(context.Background(), MetricQuery{App: "nope", Metric: MetricInstanceCount}); !errors.Is(err, core.ErrNotFound) {
 		t.Errorf("unknown app => ErrNotFound, got %v", err)
 	}
 	if _, err := svc.Metrics(context.Background(), MetricQuery{App: "web", Metric: "bogus"}); err == nil {

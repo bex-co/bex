@@ -804,7 +804,7 @@ func (s *PGStore) DeleteOrganizationInvite(ctx context.Context, orgID, id string
 		return classify("organization invite", err)
 	}
 	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("organization invite %s: %w", id, ErrNotFound)
+		return fmt.Errorf("organization invite: %w", ErrNotFound)
 	}
 	return nil
 }

@@ -359,7 +359,7 @@ func WriteErr(w http.ResponseWriter, err error) {
 		return
 	}
 	code := ErrorStatus(err)
-	msg := err.Error()
+	msg := restMessage(err)
 	var ce *CodedError
 	if errors.As(err, &ce) {
 		// A refusal that knows how long to wait says so (w4/528).
@@ -984,7 +984,7 @@ func ErrorReply(err error) (status int, message, code string) {
 	}
 	status, message = ErrorStatus(err), "internal error"
 	if IsPublicError(err) {
-		message = err.Error()
+		message = restMessage(err)
 	}
 	var ce *CodedError
 	if errors.As(err, &ce) {

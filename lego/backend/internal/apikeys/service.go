@@ -816,6 +816,9 @@ func mintedByCaller(ctx context.Context, key APIKey) bool {
 	return ok && !caller.IsAPIKey() && key.CreatedBy != "" && key.CreatedBy == caller.Subject
 }
 
+// errKeyNotFound is the answer to a key id that names no API key.
+var errKeyNotFound = core.NotFound("API key")
+
 // requireKeyIn refuses a key that is not bound to tenantID, the workspace a
 // request acts in.
 func (s *Service) requireKeyIn(ctx context.Context, tenantID, id string) error {
@@ -827,12 +830,12 @@ func (s *Service) requireKeyIn(ctx context.Context, tenantID, id string) error {
 		// An unbound/unknown key belongs to no workspace (w1/m53): the old
 		// fall-through let a can_manage_keys caller in ANY workspace delete an
 		// orphaned key. It isn't in the caller's workspace, so report not-found.
-		return core.ErrNotFound
+		return errKeyNotFound
 	}
 	if owner != tenantID {
 		// The key lives in another workspace than the one this request
 		// acts in: not found in it (w5/086).
-		return core.ErrNotInNamedWorkspace
+		return core.NotInNamedWorkspace("API key")
 	}
 	return nil
 }
@@ -903,7 +906,7 @@ func (s *Service) UpdateAPIKeyPermissions(ctx context.Context, ownerID, id strin
 		return APIKey{}, err
 	}
 	if key.ID == "" {
-		return APIKey{}, core.ErrNotFound // bound, but gone from the registry
+		return APIKey{}, errKeyNotFound // bound, but gone from the registry
 	}
 	grant, err := core.ValidateKeyGrant(permissions)
 	if err != nil {
@@ -933,7 +936,7 @@ const KeyEditorForbiddenCode = "api_key_permissions_editor_forbidden"
 // boundKey reads one key back from the registry (secret omitted).
 func (s *Service) boundKey(ctx context.Context, id string) (APIKey, error) {
 	if !validHydraClientID(id) {
-		return APIKey{}, core.ErrNotFound
+		return APIKey{}, errKeyNotFound
 	}
 	return s.APIKeys.Get(ctx, id)
 }
@@ -1251,26 +1254,26 @@ func hydraClientPath(id string) string { return "/admin/clients/" + url.PathEsca
 
 // getAPIKey fetches one Hydra client and gates on the bex API-key marker — the
 // shared preamble of every verb that reads or acts on an existing key. A
-// non-API-key client (platform/OIDC) is core.ErrNotFound, indistinguishable
+// non-API-key client (platform/OIDC) is errKeyNotFound, indistinguishable
 // from an absent one, so no verb can list away, revoke, stamp, or resolve a
 // client bex didn't mint.
 func (h *hydraAPIKeys) getAPIKey(ctx context.Context, id string) (hydraClient, error) {
 	if !validHydraClientID(id) {
-		return hydraClient{}, core.ErrNotFound
+		return hydraClient{}, errKeyNotFound
 	}
 	var c hydraClient
 	if err := h.do(ctx, http.MethodGet, hydraClientPath(id), nil, http.StatusOK, &c); err != nil {
 		return hydraClient{}, err
 	}
 	if !isAPIKey(c) {
-		return hydraClient{}, core.ErrNotFound
+		return hydraClient{}, errKeyNotFound
 	}
 	return c, nil
 }
 
 func (h *hydraAPIKeys) Delete(ctx context.Context, id string) error {
 	if !validHydraClientID(id) {
-		return core.ErrNotFound
+		return errKeyNotFound
 	}
 	// Only bex-minted keys are revocable here — deleting a platform client (e.g.
 	// bex-bootstrap) through this endpoint would brick its owner.
@@ -1354,12 +1357,12 @@ func jsonPointerEscape(s string) string {
 }
 
 // do runs one Hydra admin call (shared core.DoJSON mechanics), mapping 404 to
-// core.ErrNotFound.
+// errKeyNotFound.
 func (h *hydraAPIKeys) do(ctx context.Context, method, path string, body []byte, want int, out any) error {
 	err := core.DoJSON(ctx, h.client, method, h.adminURL+path, "", body, want, out)
 	var se *core.HTTPStatusError
 	if errors.As(err, &se) && se.Code == http.StatusNotFound {
-		return core.ErrNotFound
+		return errKeyNotFound
 	}
 	return err
 }

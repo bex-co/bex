@@ -700,10 +700,13 @@ func restNotFound(err error) error {
 		return restScopeNotFound(err)
 	}
 	var named *notFoundNamed
-	if errors.As(err, &named) && core.IDCharacters.MatchString(named.name) {
-		return core.NotFoundSentence("not found: " + named.name)
+	if !errors.As(err, &named) {
+		return err
 	}
-	return err
+	if !core.IDCharacters.MatchString(named.name) {
+		return core.ErrNotFound
+	}
+	return core.NotFoundSentence("not found: " + named.name)
 }
 
 // restScopeNotFound is Render's REST answer to a project or environment a

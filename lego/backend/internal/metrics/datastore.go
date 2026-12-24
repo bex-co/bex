@@ -1000,7 +1000,7 @@ func postgresTargetOf(db *appv1alpha1.Database, resource string) (postgresTarget
 		return postgresTarget{db: db, id: db.Name, cluster: db.Name}, nil
 	}
 	if !core.HasReadReplica(db, replica) {
-		return postgresTarget{}, core.ErrNotFound
+		return postgresTarget{}, core.NotFound("read replica")
 	}
 	return postgresTarget{
 		db:      db,

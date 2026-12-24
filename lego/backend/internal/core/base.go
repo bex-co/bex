@@ -1054,7 +1054,7 @@ func (b *Base) AuthorizeOnOwner(ctx context.Context, relation, owner, kind strin
 	if named, explicit := WorkspaceFrom(ctx); explicit && named != owner {
 		_, err := b.resolveWorkspace(ctx)
 		if err == nil {
-			err = &CodedError{Code: NotFoundCode, sentinel: ErrNotInNamedWorkspace, msg: kind + " not found"}
+			err = NotInNamedWorkspace(kind)
 		}
 		return b.authorizeAndAudit(ctx, relation, WorkspaceObject(named), "", verb, err)
 	}
@@ -1068,7 +1068,7 @@ func (b *Base) AuthorizeOnOwnerAs(ctx context.Context, verb, relation, owner, ki
 	if named, explicit := WorkspaceFrom(ctx); explicit && named != owner {
 		_, err := b.resolveWorkspace(ctx)
 		if err == nil {
-			err = &CodedError{Code: NotFoundCode, sentinel: ErrNotInNamedWorkspace, msg: kind + " not found"}
+			err = NotInNamedWorkspace(kind)
 		}
 		return b.authorizeAndAudit(ctx, relation, WorkspaceObject(named), "", verb, err)
 	}
@@ -1764,7 +1764,7 @@ func (b *Base) AuthorizeAppAs(ctx context.Context, verb, relation, name string) 
 func (b *Base) authorizeApp(ctx context.Context, verb, relation, name string) (*appv1alpha1.App, error) {
 	a, err := b.resolveAuthorizedApp(ctx, verb, relation, name)
 	if err != nil {
-		return nil, err
+		return nil, missingApp(ctx, name).name(err)
 	}
 	if err := NotFoundIfDeleting(a); err != nil {
 		return nil, err
@@ -2100,15 +2100,22 @@ func AppPublicName(a *appv1alpha1.App) string {
 	return a.Name
 }
 
+// missingPostgres and missingKeyValue are what a datastore lookup answers when
+// it finds none (AuthorizeDatabase, AuthorizeKeyValue).
+var (
+	missingPostgres = missingKind("Postgres")
+	missingKeyValue = missingKind("Key Value")
+)
+
 // NotFoundIfDeleting implements the m81/m35 read contract for any CR whose
 // deletion Kubernetes has accepted (a stamped DeletionTimestamp): every by-id
-// tenant read reports it as absent — ErrNotFound, indistinguishable from a
-// resource that never existed — so detail surfaces agree with List and with
-// Render's GET 404. Applied to Apps (w3/m81) and Database/KeyValue (w8/m35).
-// AuthorizeApp applies it to every App verb (w8/366). A Database or KeyValue
-// verb calls it after Authorize*, reads and tenant writes alike; only the
-// project and environment placement fan-outs, which must still clear a
-// departing datastore's labels, skip it.
+// tenant read reports it as absent — the not-found its own lookup answers,
+// indistinguishable from a resource that never existed — so detail surfaces
+// agree with List and with Render's GET 404. Applied to Apps (w3/m81) and
+// Database/KeyValue (w8/m35). AuthorizeApp applies it to every App verb
+// (w8/366). A Database or KeyValue verb calls it after Authorize*, reads and
+// tenant writes alike; only the project and environment placement fan-outs,
+// which must still clear a departing datastore's labels, skip it.
 func NotFoundIfDeleting(obj client.Object) error {
 	if obj == nil {
 		return nil
@@ -2116,6 +2123,17 @@ func NotFoundIfDeleting(obj client.Object) error {
 	ts := obj.GetDeletionTimestamp()
 	if ts == nil || ts.IsZero() {
 		return nil
+	}
+	switch o := obj.(type) {
+	case *appv1alpha1.App:
+		if IsBuildSource(o) {
+			return missingBuildSource.absent
+		}
+		return ErrServiceNotFound
+	case *appv1alpha1.Database:
+		return missingPostgres.absent
+	case *appv1alpha1.KeyValue:
+		return missingKeyValue.absent
 	}
 	return ErrNotFound
 }
@@ -2147,28 +2165,28 @@ func canonicalAppTarget(a *appv1alpha1.App) string {
 // AuthorizeApp's doc for the design; the two are siblings because Database (and
 // KeyValue, below) carry the same core.LabelTenant contract as an App.
 func (b *Base) AuthorizeDatabase(ctx context.Context, relation, name string) (*appv1alpha1.Database, error) {
-	return authorizeDatastore(b, ctx, relation, DatabaseTarget(name), callerVerb(ctx, verbFrameSkip),
+	return authorizeDatastore(b, ctx, missingPostgres, relation, DatabaseTarget(name), callerVerb(ctx, verbFrameSkip),
 		func(ctx context.Context) (*appv1alpha1.Database, error) { return b.findDatabase(ctx, name) })
 }
 
 // AuthorizeDatabaseAs is AuthorizeDatabase with the verb named by the caller;
 // see AuthorizeAppAs.
 func (b *Base) AuthorizeDatabaseAs(ctx context.Context, verb, relation, name string) (*appv1alpha1.Database, error) {
-	return authorizeDatastore(b, ctx, relation, DatabaseTarget(name), verb,
+	return authorizeDatastore(b, ctx, missingPostgres, relation, DatabaseTarget(name), verb,
 		func(ctx context.Context) (*appv1alpha1.Database, error) { return b.findDatabase(ctx, name) })
 }
 
 // AuthorizeKeyValue is AuthorizeApp for a managed KeyValue — see AuthorizeApp
 // and AuthorizeDatabase.
 func (b *Base) AuthorizeKeyValue(ctx context.Context, relation, name string) (*appv1alpha1.KeyValue, error) {
-	return authorizeDatastore(b, ctx, relation, KeyValueTarget(name), callerVerb(ctx, verbFrameSkip),
+	return authorizeDatastore(b, ctx, missingKeyValue, relation, KeyValueTarget(name), callerVerb(ctx, verbFrameSkip),
 		func(ctx context.Context) (*appv1alpha1.KeyValue, error) { return b.findKeyValue(ctx, name) })
 }
 
 // AuthorizeKeyValueAs is AuthorizeKeyValue with the verb named by the caller;
 // see AuthorizeAppAs.
 func (b *Base) AuthorizeKeyValueAs(ctx context.Context, verb, relation, name string) (*appv1alpha1.KeyValue, error) {
-	return authorizeDatastore(b, ctx, relation, KeyValueTarget(name), verb,
+	return authorizeDatastore(b, ctx, missingKeyValue, relation, KeyValueTarget(name), verb,
 		func(ctx context.Context) (*appv1alpha1.KeyValue, error) { return b.findKeyValue(ctx, name) })
 }
 
@@ -2183,8 +2201,8 @@ func (b *Base) AuthorizeKeyValueAs(ctx context.Context, verb, relation, name str
 // resource's workspace would leak existence, and one that authorized the found
 // arm against the caller's would reintroduce the two-workspace intersection
 // bug. Neither mistake fails to compile, and neither is visible in a diff of
-// the sibling alone. find, target, and the returned type are the only things
-// that legitimately differ, so they are the only things passed in.
+// the sibling alone. find, target, none, and the returned type are the only
+// things that legitimately differ, so they are the only things passed in.
 //
 // find must return a non-nil object whenever it returns a nil error (both
 // finders do): the hit arm reads the object's labels to decide WHICH workspace
@@ -2193,7 +2211,7 @@ func (b *Base) AuthorizeKeyValueAs(ctx context.Context, verb, relation, name str
 // the inlined `d.Labels` had before the fold.
 //
 // verb is a parameter, not derived here: see verbFrameSkip.
-func authorizeDatastore[PT client.Object](b *Base, ctx context.Context, relation, target, verb string,
+func authorizeDatastore[PT client.Object](b *Base, ctx context.Context, none missing, relation, target, verb string,
 	find func(context.Context) (PT, error)) (PT, error) {
 	var zero PT
 	// Resolve the acting workspace ONCE for the whole seam. find resolves it to
@@ -2211,14 +2229,14 @@ func authorizeDatastore[PT client.Object](b *Base, ctx context.Context, relation
 		if err := b.authorizeAndAudit(ctx, relation, object, target, verb, resolveErr); err != nil {
 			return zero, err
 		}
-		return zero, ErrNotFound
+		return zero, none.absent
 	}
 	if getErr != nil {
 		return zero, getErr
 	}
 	object, resolveErr := b.resourceWorkspace(ctx, obj.GetLabels())
 	if err := b.authorizeAndAudit(ctx, relation, object, target, verb, resolveErr); err != nil {
-		return zero, err
+		return zero, none.name(err)
 	}
 	return obj, nil
 }
@@ -2474,8 +2492,8 @@ func (b *Base) LiveSuccessor(ctx context.Context, acting, name string, a *appv1a
 }
 
 // GetApp fetches one App by typed service id or name, mapping absence to
-// ErrNotFound, and gates it on `relation` — the SAME relation the calling verb
-// just authorized. Shared by the apps/logs/metrics/secrets/deploys/events/
+// ErrServiceNotFound, and gates it on `relation` — the SAME relation the
+// calling verb just authorized. Shared by the apps/logs/metrics/secrets/deploys/events/
 // envgroups services — each needs "does this App exist / read its status"
 // without reimplementing the not-found mapping, and each inherits the
 // cross-workspace gate from this one fetch (a caller who knows an App name must
@@ -2532,6 +2550,14 @@ func (b *Base) LiveSuccessor(ctx context.Context, acting, name string, a *appv1a
 // duplicate (Service.create scopes its own probe to the target workspace
 // directly, never through GetApp, for exactly that reason).
 func (b *Base) GetApp(ctx context.Context, relation, name string) (*appv1alpha1.App, error) {
+	a, err := b.getApp(ctx, relation, name)
+	if err != nil {
+		return nil, missingApp(ctx, name).name(err)
+	}
+	return a, nil
+}
+
+func (b *Base) getApp(ctx context.Context, relation, name string) (*appv1alpha1.App, error) {
 	ctx, acting, err := b.resolveWorkspaceMemo(ctx)
 	if err != nil {
 		return nil, err

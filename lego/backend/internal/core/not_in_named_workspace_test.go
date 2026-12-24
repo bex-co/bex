@@ -19,6 +19,9 @@ package core
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -202,4 +205,41 @@ func TestAuthorizeOnScoped(t *testing.T) {
 			t.Fatal("owner lookup ran for insufficient scope")
 		}
 	})
+}
+
+// Each kind's not-found reads the same for an id that never existed and one
+// another workspace holds, on every surface, and REST names no missing service
+// (w34-routine/586).
+func TestMissingResourceReadsAlikeElsewhere(t *testing.T) {
+	rest := func(err error) string {
+		rec := httptest.NewRecorder()
+		WriteErr(rec, err)
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("%v on REST = %d, want 404", err, rec.Code)
+		}
+		return rec.Body.String()
+	}
+	for _, tc := range []struct {
+		missing    missing
+		text, rest string
+	}{
+		{missingService, "service not found", "not found"},
+		{missingBuildSource, "build source not found", "build source not found"},
+		{missingPostgres, "Postgres not found", "Postgres not found"},
+		{missingKeyValue, "Key Value not found", "Key Value not found"},
+	} {
+		absent, elsewhere := tc.missing.name(ErrNotFound), tc.missing.name(ErrNotInNamedWorkspace)
+		if !errors.Is(elsewhere, ErrNotInNamedWorkspace) || errors.Is(absent, ErrNotInNamedWorkspace) || !errors.Is(absent, ErrNotFound) {
+			t.Errorf("%s: absent %#v, elsewhere %#v lost their sentinels", tc.text, absent, elsewhere)
+		}
+		if MCPError(absent).Error() != "NOT_FOUND: "+tc.text || MCPError(elsewhere).Error() != "NOT_FOUND: "+tc.text {
+			t.Errorf("MCP answers %q and %q, want NOT_FOUND: %s", MCPError(absent), MCPError(elsewhere), tc.text)
+		}
+		if got := rest(absent); got != rest(elsewhere) || !strings.Contains(got, `"message":"`+tc.rest+`"`) {
+			t.Errorf("REST answers %s and %s, want %q for both", got, rest(elsewhere), tc.rest)
+		}
+		if err := tc.missing.name(ErrForbidden); err != ErrForbidden {
+			t.Errorf("a denial became %v", err)
+		}
+	}
 }

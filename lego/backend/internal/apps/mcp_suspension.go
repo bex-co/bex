@@ -237,11 +237,11 @@ func explainSuspender(v AppView, suspender string) string {
 
 type mcpCronRulesKey struct{}
 
-// withMCPCronRules marks a TriggerCronRun, CancelCronRun, or
-// CancelCurrentCronRun call coming from MCP run_cron_job or
-// cancel_cron_job_run so post-authz non-cron and suspended refusals use
-// pinned render-mcp-server's exact bare guidance sentences while REST and
-// GraphQL keep their existing errors unchanged (w9/m801, w31/519).
+// withMCPCronRules marks a cron run verb's call coming from an MCP tool, so
+// its post-authz refusal of a service that is not a cron job, and
+// run_cron_job's and cancel_cron_job_run's of a suspended one, use pinned
+// render-mcp-server's exact bare guidance sentences while REST and GraphQL
+// keep their own errors (w9/m801, w31/519, w34-routine/586).
 func withMCPCronRules(ctx context.Context) context.Context {
 	return context.WithValue(ctx, mcpCronRulesKey{}, true)
 }
@@ -256,9 +256,7 @@ func isMCPCronRules(ctx context.Context) bool {
 // both run_cron_job and cancel_cron_job_run.
 func mcpCronJobRefusal(a *appv1alpha1.App) error {
 	if a.Spec.Type != appv1alpha1.TypeCronJob {
-		return core.BadRequestSentence(fmt.Sprintf(
-			"service %s is a %s, not a cron job. Cron job runs only apply to cron jobs; use trigger_deploy to redeploy other service types",
-			publicID(a), effectiveType(a.Spec.Type)))
+		return mcpNotCronJob(a)
 	}
 	if a.Spec.Suspended {
 		return core.ConflictSentence(fmt.Sprintf(
@@ -266,4 +264,20 @@ func mcpCronJobRefusal(a *appv1alpha1.App) error {
 			publicID(a)))
 	}
 	return nil
+}
+
+func mcpNotCronJob(a *appv1alpha1.App) error {
+	return core.BadRequestSentence(fmt.Sprintf(
+		"service %s is a %s, not a cron job. Cron job runs only apply to cron jobs; use trigger_deploy to redeploy other service types",
+		publicID(a), effectiveType(a.Spec.Type)))
+}
+
+// notCronJob is a cron run read's refusal of the service a, which the caller
+// may read and which is not a cron job: its type on MCP, as run_cron_job says
+// it, and absent on REST and GraphQL. A suspended cron job's runs still read.
+func notCronJob(ctx context.Context, a *appv1alpha1.App, absent error) error {
+	if isMCPCronRules(ctx) {
+		return mcpNotCronJob(a)
+	}
+	return absent
 }

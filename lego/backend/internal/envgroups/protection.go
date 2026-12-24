@@ -142,7 +142,7 @@ func (s *Service) ActionCapabilities(ctx context.Context, gid string) ([]core.Ac
 	if err != nil {
 		return nil, err
 	}
-	if err := s.RequireResourceInActingWorkspace(ctx, map[string]string{core.LabelTenant: g.TenantID}); err != nil {
+	if err := s.RequireResourceInActingWorkspace(ctx, map[string]string{core.LabelTenant: g.TenantID}, errGroupNotFound); err != nil {
 		return nil, err
 	}
 	workspace := core.WorkspaceObject(g.TenantID)

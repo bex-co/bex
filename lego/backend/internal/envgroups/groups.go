@@ -78,20 +78,23 @@ func (s *Service) requireGroups() error {
 	return nil
 }
 
+// errGroupNotFound is the answer to a group id that names no group.
+var errGroupNotFound = core.NotFound("env group")
+
 // groupErr maps a metadata store error onto the API's sentinels.
 func groupErr(err error) error {
 	switch {
 	case err == nil:
 		return nil
 	case errors.Is(err, store.ErrNotFound):
-		return core.ErrNotFound
+		return errGroupNotFound
 	case errors.Is(err, store.ErrEnvGroupChanged):
 		return envGroupMetadataConflict()
 	}
 	return err
 }
 
-// readGroup returns one group's row, or core.ErrNotFound.
+// readGroup returns one group's row, or errGroupNotFound.
 func (s *Service) readGroup(ctx context.Context, gid string) (store.EnvGroup, error) {
 	if err := s.requireGroups(); err != nil {
 		return store.EnvGroup{}, err
@@ -103,7 +106,7 @@ func (s *Service) readGroup(ctx context.Context, gid string) (store.EnvGroup, er
 // mutateGroup re-reads the group, applies mutate to its metadata, and writes
 // it back only if no other writer changed the row in between, re-reading after
 // a lost race. mutate may return errMetaUnchanged (nothing to write) or a
-// refusal. A missing group is core.ErrNotFound; a taken name is
+// refusal. A missing group is errGroupNotFound; a taken name is
 // ENV_GROUP_NAME_EXISTS.
 func (s *Service) mutateGroup(ctx context.Context, gid string, mutate func(cur *store.EnvGroup) error) (store.EnvGroup, error) {
 	if err := s.requireGroups(); err != nil {

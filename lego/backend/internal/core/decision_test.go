@@ -141,24 +141,24 @@ func TestRequireResourceInActingWorkspace(t *testing.T) {
 
 	t.Run("own-workspace resource binds", func(t *testing.T) {
 		b := &Base{Workspace: fakeWorkspace{"u1": "tea-a"}}
-		if err := b.RequireResourceInActingWorkspace(member, map[string]string{LabelTenant: "tea-a"}); err != nil {
+		if err := b.RequireResourceInActingWorkspace(member, map[string]string{LabelTenant: "tea-a"}, ErrServiceNotFound); err != nil {
 			t.Fatalf("own resource = %v, want nil", err)
 		}
 	})
 
 	t.Run("foreign resource reads as absent", func(t *testing.T) {
 		b := &Base{Workspace: fakeWorkspace{"u1": "tea-a"}}
-		if err := b.RequireResourceInActingWorkspace(member, map[string]string{LabelTenant: "tea-b"}); !errors.Is(err, ErrNotFound) {
+		if err := b.RequireResourceInActingWorkspace(member, map[string]string{LabelTenant: "tea-b"}, ErrServiceNotFound); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("foreign resource = %v, want ErrNotFound", err)
 		}
 	})
 
 	t.Run("store off: unlabeled binds to default, labeled does not", func(t *testing.T) {
 		b := &Base{}
-		if err := b.RequireResourceInActingWorkspace(context.Background(), nil); err != nil {
+		if err := b.RequireResourceInActingWorkspace(context.Background(), nil, ErrServiceNotFound); err != nil {
 			t.Fatalf("unlabeled in store-off mode = %v, want nil", err)
 		}
-		if err := b.RequireResourceInActingWorkspace(context.Background(), map[string]string{LabelTenant: "tea-a"}); !errors.Is(err, ErrNotFound) {
+		if err := b.RequireResourceInActingWorkspace(context.Background(), map[string]string{LabelTenant: "tea-a"}, ErrServiceNotFound); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("labeled resource against the default workspace = %v, want ErrNotFound", err)
 		}
 	})

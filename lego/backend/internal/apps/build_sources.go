@@ -578,11 +578,8 @@ func errBuildSourceLimit(limit int64) error {
 // audit verb walk names the exported verb calling it.
 func (s *Service) buildSourceApp(ctx context.Context, relation, id string) (context.Context, *appv1alpha1.App, error) {
 	ctx = core.WithBuildSources(ctx)
-	a, err := s.AuthorizeApp(ctx, relation, id)
-	if err != nil {
-		return ctx, nil, err
-	}
-	return ctx, a, core.BuildSourceOrNotFound(a)
+	a, err := core.BuildSourceOrNotFound(s.AuthorizeApp(ctx, relation, id))
+	return ctx, a, err
 }
 
 // GetBuildSource returns one build source.

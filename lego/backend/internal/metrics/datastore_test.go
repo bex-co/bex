@@ -19,6 +19,7 @@ package metrics
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -207,7 +208,7 @@ func TestDatastoreMetricsUnavailableWithoutSource(t *testing.T) {
 	if _, err := svc.DatastoreMetrics(context.Background(), DatastoreMetricQuery{Kind: DatastoreDatabase, Resource: "pg", Metric: MetricDisk}); err != core.ErrMetricsUnavailable {
 		t.Errorf("disk without source => ErrMetricsUnavailable, got %v", err)
 	}
-	if _, err := svc.DatastoreMetrics(context.Background(), DatastoreMetricQuery{Kind: DatastoreDatabase, Resource: "nope", Metric: MetricDisk}); err != core.ErrNotFound {
+	if _, err := svc.DatastoreMetrics(context.Background(), DatastoreMetricQuery{Kind: DatastoreDatabase, Resource: "nope", Metric: MetricDisk}); !errors.Is(err, core.ErrNotFound) {
 		t.Errorf("unknown database => ErrNotFound, got %v", err)
 	}
 }
@@ -1019,7 +1020,7 @@ func TestDatastoreServiceUnknownResourceIsNotFound(t *testing.T) {
 	svc := newService(nil, nil, sampleAppWithDisk("web", nil))
 	if _, err := svc.DatastoreMetrics(context.Background(), DatastoreMetricQuery{
 		Kind: DatastoreService, Resource: "nope", Metric: MetricDisk,
-	}); err != core.ErrNotFound {
+	}); !errors.Is(err, core.ErrNotFound) {
 		t.Errorf("unknown service => ErrNotFound, got %v", err)
 	}
 }

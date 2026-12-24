@@ -339,14 +339,15 @@ func (b *Base) BillingPreconditionFor(ctx context.Context, tenantID string) stri
 // already picked the acting workspace for a request that named none. That stops a client
 // from rendering workspace A's screen with workspace B's resource, and stops
 // the response from distinguishing a foreign target from a nonexistent one.
+// absent is what the resource's own lookup answers when it finds none.
 // An unlabeled CR (hand-applied, store-off) belongs to the default workspace.
-func (b *Base) RequireResourceInActingWorkspace(ctx context.Context, labels map[string]string) error {
+func (b *Base) RequireResourceInActingWorkspace(ctx context.Context, labels map[string]string, absent error) error {
 	owner := labels[LabelTenant]
 	if owner == "" {
 		owner = DefaultTenant
 	}
 	if owner != b.WorkspaceOrDefault(ctx) {
-		return ErrNotFound
+		return absent
 	}
 	return nil
 }

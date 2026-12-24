@@ -895,6 +895,55 @@ func NotFound(resource string) error {
 	return NewNotFoundError(NotFoundCode, resource+" not found", nil)
 }
 
+// NotInNamedWorkspace is NotFound for a resource another workspace than the
+// one the request names holds (ErrNotInNamedWorkspace). Its text is NotFound's,
+// so the answer does not tell that the resource exists.
+func NotInNamedWorkspace(resource string) error {
+	return NewNotInNamedWorkspaceError(NotFoundCode, resource+" not found", nil)
+}
+
+// ErrServiceNotFound is the not-found of a service looked up by id or name.
+// GraphQL and MCP answer "service not found"; WriteErr keeps the bare "not
+// found" on REST, where Render's own text for it is not read yet (w34-routine/586).
+var ErrServiceNotFound = NotFound("service")
+
+// errServiceNotInNamedWorkspace is ErrServiceNotFound for a service another
+// workspace than the one the request names holds. Its answer is the same on
+// every surface.
+var errServiceNotInNamedWorkspace = NotInNamedWorkspace("service")
+
+// restMessage is err's text on REST, which names no missing service.
+func restMessage(err error) string {
+	msg := err.Error()
+	if msg == ErrServiceNotFound.Error() && (errors.Is(err, ErrServiceNotFound) || errors.Is(err, errServiceNotInNamedWorkspace)) {
+		return ErrNotFound.Error()
+	}
+	return msg
+}
+
+// missing is what a by-id lookup of one kind of resource answers when it finds
+// nothing: absent, and elsewhere for a resource another workspace than the
+// named one holds. The two read the same.
+type missing struct{ absent, elsewhere error }
+
+var missingService = missing{ErrServiceNotFound, errServiceNotInNamedWorkspace}
+
+func missingKind(resource string) missing {
+	return missing{NotFound(resource), NotInNamedWorkspace(resource)}
+}
+
+// name answers a lookup's err with its not-found naming the resource. Any
+// other error, a denial included, is returned as it is.
+func (m missing) name(err error) error {
+	switch {
+	case errors.Is(err, ErrNotInNamedWorkspace):
+		return m.elsewhere
+	case errors.Is(err, ErrNotFound):
+		return m.absent
+	}
+	return err
+}
+
 // SandboxGroupNotFoundCode is the 404 of a sandbox group id that names no group
 // of the caller's workspace.
 const SandboxGroupNotFoundCode = "SANDBOX_GROUP_NOT_FOUND"

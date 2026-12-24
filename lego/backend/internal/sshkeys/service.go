@@ -182,14 +182,14 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 		return core.ErrSSHKeysUnavailable
 	}
 	if kind, ok := ids.KindOf(id); !ok || kind != ids.SSHKey {
-		return core.ErrNotFound
+		return core.NotFound("SSH key")
 	}
 	subject, err := callerSubject(ctx)
 	if err != nil {
 		return err
 	}
 	if err := s.Store.DeleteSSHKey(ctx, subject, id); errors.Is(err, store.ErrNotFound) {
-		return core.ErrNotFound
+		return core.NotFound("SSH key")
 	} else {
 		return err
 	}

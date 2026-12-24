@@ -17,6 +17,7 @@ limitations under the License.
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -137,6 +138,7 @@ func TestTheDashboardsRefusalsAreCodedOnEverySurface(t *testing.T) {
 		method, path string
 		body         string
 		want         codedRefusal
+		restMsg      string // REST's own message, when it is not want's
 		query, tool  string
 		args         map[string]any
 	}{{
@@ -165,9 +167,20 @@ func TestTheDashboardsRefusalsAreCodedOnEverySurface(t *testing.T) {
 		query: `{ auditLogs(ownerId: "tea-a") { id } }`,
 	}, {
 		name: "not found", method: http.MethodGet, path: "/v1/services/missing",
-		want:  codedRefusal{status: http.StatusNotFound, code: "NOT_FOUND", msg: "not found"},
-		query: `{ service(id: "missing") { id } }`,
-		tool:  "get_service", args: map[string]any{"serviceId": "missing"},
+		want:    codedRefusal{status: http.StatusNotFound, code: "NOT_FOUND", msg: "service not found"},
+		restMsg: "not found",
+		query:   `{ service(id: "missing") { id } }`,
+		tool:    "get_service", args: map[string]any{"serviceId": "missing"},
+	}, {
+		name: "Postgres not found", method: http.MethodGet, path: "/v1/postgres/dpg-missing",
+		want:  codedRefusal{status: http.StatusNotFound, code: "NOT_FOUND", msg: "Postgres not found"},
+		query: `{ database(id: "dpg-missing") { id } }`,
+		tool:  "get_postgres", args: map[string]any{"postgresId": "dpg-missing"},
+	}, {
+		name: "Key Value not found", method: http.MethodGet, path: "/v1/key-value/red-missing",
+		want:  codedRefusal{status: http.StatusNotFound, code: "NOT_FOUND", msg: "Key Value not found"},
+		query: `{ keyValue(id: "red-missing") { id } }`,
+		tool:  "get_key_value", args: map[string]any{"keyValueId": "red-missing"},
 	}, {
 		name: "a named resource not found", method: http.MethodGet, path: "/v1/services/web/custom-domains/shop.example.com",
 		want:  codedRefusal{status: http.StatusNotFound, code: "NOT_FOUND", msg: "custom domain not found"},
@@ -238,10 +251,12 @@ func TestTheDashboardsRefusalsAreCodedOnEverySurface(t *testing.T) {
 			}
 
 			t.Run("REST", func(t *testing.T) {
+				want := tc.want
+				want.msg = cmp.Or(tc.restMsg, want.msg)
 				if tc.native {
-					tc.want.onREST(t, h, tc.method, tc.path, tc.body)
+					want.onREST(t, h, tc.method, tc.path, tc.body)
 				} else {
-					tc.want.onRenderREST(t, h, tc.method, tc.path, tc.body)
+					want.onRenderREST(t, h, tc.method, tc.path, tc.body)
 				}
 			})
 			t.Run("GraphQL", func(t *testing.T) { tc.want.onGraphQL(t, h, tc.query) })

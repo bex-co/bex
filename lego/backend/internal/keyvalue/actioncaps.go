@@ -47,7 +47,7 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 	if err != nil {
 		return nil, err
 	}
-	if err := s.RequireResourceInActingWorkspace(ctx, kv.Labels); err != nil {
+	if err := s.RequireResourceInActingWorkspace(ctx, kv.Labels, core.NotFound("Key Value")); err != nil {
 		return nil, err
 	}
 	// Bound to the acting workspace above — probe it directly, and compute

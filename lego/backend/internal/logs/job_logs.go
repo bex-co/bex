@@ -66,10 +66,10 @@ func (s *Service) authorizeJobOwner(ctx context.Context, jobID string) (*appv1al
 			return nil, err
 		}
 	}
-	if _, err := s.AuthorizeApp(ctx, core.RelCanViewLogs, jobID); err != nil {
+	if _, err := s.AuthorizeApp(ctx, core.RelCanViewLogs, jobID); err != nil && !errors.Is(err, core.ErrNotFound) {
 		return nil, err
 	}
-	return nil, core.ErrNotFound
+	return nil, core.NotFound("job")
 }
 
 // scopeToJob points q at jobID's lines in app's streams, and reports whether
