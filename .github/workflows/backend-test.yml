@@ -277,13 +277,13 @@ jobs:
           cache-dependency-path: lego/agent-image/driver/package-lock.json
       - name: test agent session driver (ACP spawn, streams, resume gate, overlay, delivery check, bex MCP)
         working-directory: lego/agent-image/driver
-        # test/gemini.test.ts runs the pinned Gemini CLI itself, against a
-        # model server of its own (w36/047).
+        # Some tests run the pinned agents themselves, against a model server
+        # of their own (w36/047, w36/048). None needs DeepSeek Harness (1.3 GB).
         run: |
           npm ci --ignore-scripts
-          gemini="$(node -p "require('../../backend/internal/agentsession/agent-profiles.json').profiles.find((p) => p.id === 'gemini').npmPackage")"
-          npm install --prefix "$RUNNER_TEMP/gemini-cli" --ignore-scripts --no-audit --no-fund "$gemini"
-          BEX_TEST_GEMINI_CLI="$RUNNER_TEMP/gemini-cli/node_modules/.bin/gemini" npm test
+          mapfile -t agents < <(node -p "require('../../backend/internal/agentsession/agent-profiles.json').profiles.filter((p) => p.id !== 'deepseek').map((p) => p.npmPackage).join('\n')")
+          npm install --prefix "$RUNNER_TEMP/agents" --ignore-scripts --no-audit --no-fund "${agents[@]}"
+          BEX_TEST_AGENT_BIN="$RUNNER_TEMP/agents/node_modules/.bin" npm test
       # Fill the module cache first, with retries: a single proxy.golang.org
       # fetch failure otherwise fails the suite (operator run 42069264215).
       - name: download Go modules (with retries)

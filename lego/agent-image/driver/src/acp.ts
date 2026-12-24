@@ -354,22 +354,42 @@ function autoApprove(
 
 class SessionStateUnavailable extends Error {}
 
-function canRebuildSession(error: unknown): boolean {
-  if (!error || typeof error !== "object" || !("code" in error)) return false;
-  if (error.code !== -32002 && error.code !== -32603) return false;
-  const detail = describeError(error);
-  // Adapters can wrap provider failures in an internal-error envelope. Only
-  // recognized state-loss failures permit a fresh process, never auth/routing.
-  if (
-    /authenticat|authoriz|forbidden|unauthorized|api[ -]?key|credential|routing|proxy|provider|model not found/i.test(
-      detail,
-    )
-  )
-    return false;
+// canRebuildSession is true only for an adapter's own answer that it no longer
+// has this conversation, whose file is gone or unreadable. Each answer is
+// matched whole, with the session id where the adapter names it. Any other
+// failure, such as a sign-in, routing, quota or provider error, fails the turn:
+// a rebuilt session would run paid work again under a fault it did not fix.
+// lost-session.test.ts holds these to the pinned adapters (w36/048). DeepSeek
+// Harness has no session/load.
+export function canRebuildSession(error: unknown, sessionId: string): boolean {
+  const { code, message, data } = asRecord(error);
+  const { uri, details } = asRecord(data);
+  switch (code) {
+    case -32002: // Claude Code: the missing resource is the session itself.
+      return uri === sessionId;
+    case -32602: // Muse Code, whose missing provider credentials have it too.
+      return (
+        message ===
+        `Invalid params: session ${sessionId} not found in the muse session store`
+      );
+    case -32603: // Codex and Gemini CLI, whose other failures have it too.
+      return typeof details === "string" && saysSessionLost(details, sessionId);
+    default:
+      return false;
+  }
+}
+
+function saysSessionLost(details: string, sessionId: string): boolean {
+  const codexFile = `-${sessionId}.jsonl`;
   return (
-    error.code === -32002 ||
-    /\bquery closed before response received\b|\b(?:session|conversation)\b.*\b(?:not found|does not exist|missing|corrupt)\b|\b(?:no|missing|corrupt|invalid)\b.*\b(?:session|conversation)(?: state)?\b/i.test(
-      detail,
+    details === `no rollout found for thread id ${sessionId}` ||
+    (details.startsWith("failed to resolve rollout path `") &&
+      details.endsWith(`${codexFile}\`: file does not exist`)) ||
+    (details.startsWith("failed to read thread: ") &&
+      details.endsWith(`${codexFile} is empty`)) ||
+    details === "No previous sessions found for this project." ||
+    details.startsWith(
+      `Invalid session identifier "${sessionId}".\n  Searched for sessions in `,
     )
   );
 }
@@ -821,7 +841,7 @@ async function createSessionAttempt(
         options.abortSignal?.throwIfAborted();
         const rejected = overlayRejection(error, sentOverlay);
         if (rejected !== error) throw rejected;
-        if (!canRebuildSession(error)) throw error;
+        if (!canRebuildSession(error, config.existingSessionId)) throw error;
         throw new SessionStateUnavailable(describeError(error));
       }
       loadingSession = false;

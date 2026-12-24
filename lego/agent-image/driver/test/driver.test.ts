@@ -710,7 +710,15 @@ test("log open and terminal close failures persist failed status", async (t) => 
   }
 });
 
-for (const mode of ["missing", "missingLocalized", "corrupt", "closed"]) {
+for (const mode of [
+  "claude",
+  "codex",
+  "codexDeleted",
+  "codexDamaged",
+  "gemini",
+  "geminiOthers",
+  "muse",
+]) {
   test(`unavailable native session (${mode}) restarts once and re-primes transcript`, async (t) => {
     const config = await tempConfig({
       existingSessionId: "prior-session",
@@ -824,7 +832,7 @@ test("an abort between failed load and replacement spawn stays aborted", async (
   const callsPath = path.join(config.root, "calls.log");
   config.agentEnv = {
     ACP_FIXTURE_LOAD_SESSION: "1",
-    ACP_FIXTURE_LOAD_ERROR: "closed",
+    ACP_FIXTURE_LOAD_ERROR: "codex",
     ACP_FIXTURE_LOG: callsPath,
   };
   const controller = new AbortController();
@@ -847,7 +855,7 @@ test("replacement session/new failure is not retried recursively", async (t) => 
   const callsPath = path.join(config.root, "calls.log");
   config.agentEnv = {
     ACP_FIXTURE_LOAD_SESSION: "1",
-    ACP_FIXTURE_LOAD_ERROR: "closed",
+    ACP_FIXTURE_LOAD_ERROR: "codex",
     ACP_FIXTURE_FAIL_NEW: "1",
     ACP_FIXTURE_LOG: callsPath,
   };
@@ -916,7 +924,7 @@ for (const failsLoad of [false, true]) {
       ACP_FIXTURE_LOAD_SESSION: "1",
       ACP_FIXTURE_REPLAY_LOAD: "1",
       ACP_FIXTURE_SETUP_METADATA: "1",
-      ...(failsLoad ? { ACP_FIXTURE_LOAD_ERROR: "closed" } : {}),
+      ...(failsLoad ? { ACP_FIXTURE_LOAD_ERROR: "codex" } : {}),
     };
     t.mock.method(console, "warn", () => {});
     const hub = new UIMessageStreamHub();

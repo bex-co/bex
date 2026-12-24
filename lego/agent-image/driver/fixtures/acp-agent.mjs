@@ -313,28 +313,38 @@ lines.on("line", async (line) => {
       if (mode === "timeout") break;
       if (mode) {
         rejectedLoad = true;
+        const internal = (details) => ({
+          code: -32603,
+          message: "Internal error",
+          data: { details },
+        });
         const errors = {
-          missing: {
+          // The pinned adapters' answers for a conversation they do not have.
+          claude: {
             code: -32002,
-            message: "Resource not found",
-            data: { uri: "session:prior-session" },
+            message: "Resource not found: prior-session",
+            data: { uri: "prior-session" },
           },
-          missingLocalized: { code: -32002, message: "Sitzung nicht gefunden" },
-          corrupt: {
-            code: -32603,
-            message: "Saved session state is corrupt",
-            data: "near the saved transcript",
-          },
-          closed: {
-            code: -32603,
-            message: "Query closed before response received",
+          codex: internal("no rollout found for thread id prior-session"),
+          codexDeleted: internal(
+            "failed to resolve rollout path `/home/agent/.codex/sessions/2026/12/24/rollout-2026-12-24T08-00-00-prior-session.jsonl`: file does not exist",
+          ),
+          codexDamaged: internal(
+            "failed to read thread: thread-store internal error: rollout at /home/agent/.codex/sessions/2026/12/24/rollout-2026-12-24T08-00-00-prior-session.jsonl is empty",
+          ),
+          gemini: internal("No previous sessions found for this project."),
+          geminiOthers: internal(
+            'Invalid session identifier "prior-session".\n  Searched for sessions in /home/agent/.gemini/tmp/workspace/chats.\n  Use --list-sessions to see available sessions, then use --resume {number}, --resume {uuid}, or --resume latest.',
+          ),
+          muse: {
+            code: -32602,
+            message:
+              "Invalid params: session prior-session not found in the muse session store",
           },
           auth: { code: -32000, message: "Authentication required" },
-          wrappedAuth: {
-            code: -32603,
-            message: "Query closed before response received",
-            data: "provider authentication failed",
-          },
+          wrappedAuth: internal(
+            "no rollout found for thread id prior-session: provider authentication failed",
+          ),
           routing: { code: -32603, message: "model proxy routing failed" },
           unknown: { code: -32603, message: "unknown session failure" },
           cancelled: { code: -32800, message: "Request cancelled" },

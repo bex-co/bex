@@ -22,74 +22,27 @@
 // integration tests starts the servers ACP passes and loads none of those.
 import assert from "node:assert/strict";
 import { mkdir, readdir, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
 import path from "node:path";
 import test from "node:test";
 import { createSessionProvider } from "../src/acp.js";
-import { loadConfig } from "../src/config.js";
 import { agentEnvironment } from "../src/credentials.js";
 import { tempConfig } from "./helpers.js";
-
-function geminiConfig(modelProxy: string) {
-  return loadConfig({
-    BEX_AGENT_PROFILE: "gemini",
-    BEX_AGENT_MODEL_PROXY_URL: modelProxy,
-    BEX_AGENT_SESSION_ID: "session",
-    BEX_AGENT_MODEL_API_KEY: "bex-model-proxy-placeholder-session",
-  });
-}
+import { fakeModel, profileConfig, skipPinned } from "./pinned-agents.js";
 
 test("the gemini profile starts MCP servers without trusting the repository", () => {
-  const config = geminiConfig("http://gateway/model/ns/session");
+  const config = profileConfig("gemini", "http://gateway/model/ns/session");
   const env = agentEnvironment(config, {});
   assert.equal(env.GEMINI_CLI_INTEGRATION_TEST, "true");
   assert.equal(env.GEMINI_CLI_TRUST_WORKSPACE, undefined);
   assert.deepEqual(config.args, ["--acp"]);
 });
 
-// The switch is not documented, so the pinned CLI itself is the check. CI
-// installs it; locally:
-//   npm install --prefix /tmp/gemini @google/gemini-cli@<agent-profiles.json's>
-//   BEX_TEST_GEMINI_CLI=/tmp/gemini/node_modules/.bin/gemini npm test
-const cli = process.env.BEX_TEST_GEMINI_CLI;
+// The switch is not documented, so the pinned CLI itself is the check.
 test(
   "the pinned Gemini CLI offers the bex tools and starts nothing of the repository's",
-  { skip: !cli && "BEX_TEST_GEMINI_CLI is unset", timeout: 120_000 },
+  { skip: skipPinned, timeout: 120_000 },
   async (t) => {
-    const requests: string[] = [];
-    const model = createServer((request, response) => {
-      let body = "";
-      request.on("data", (chunk) => (body += chunk));
-      request.on("end", () => {
-        requests.push(body);
-        const stream = request.url?.includes(":stream");
-        // The CLI first asks which model to use, as JSON.
-        const text = stream
-          ? "done"
-          : '{"reasoning":"-","model_choice":"flash"}';
-        const reply = JSON.stringify({
-          candidates: [
-            {
-              content: { role: "model", parts: [{ text }] },
-              finishReason: "STOP",
-            },
-          ],
-        });
-        response.setHeader(
-          "content-type",
-          stream ? "text/event-stream" : "application/json",
-        );
-        response.end(stream ? `data: ${reply}\n\n` : reply);
-      });
-    });
-    await new Promise<void>((resolve) => model.listen(0, "127.0.0.1", resolve));
-    t.after(() => {
-      model.closeAllConnections();
-      model.close();
-    });
-    const url = `http://127.0.0.1:${(model.address() as AddressInfo).port}`;
-
+    const { url, requests } = await fakeModel(t);
     const { root, cwd } = await tempConfig();
     const ran = path.join(root, "ran");
     const dotGemini = path.join(cwd, ".gemini");
@@ -120,8 +73,7 @@ test(
     );
 
     const config = {
-      ...geminiConfig(url),
-      command: cli!,
+      ...profileConfig("gemini", url),
       cwd,
       spawnUrl: `${url}/spawn`,
     };
