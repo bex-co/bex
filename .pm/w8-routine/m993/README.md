@@ -50,7 +50,7 @@ Total: **9 tasks, about 7h45m**.
 
 - w8-routine/498's divergences (5)–(8) stay with [w8-routine/498](../blocked/498.md) and the user's decision: the `/../` cleaning, `CONNECT`'s `501`, `TRACE`'s reason phrase, and a static site's 257-field `vary`. Once this build exists, `/unblock w8-routine` can send (6) and (7) to it. This milestone does not take them.
 - Custom domains and sandbox public URLs go through the same entrypoints and the same server. t005 reads one sandbox URL only if a disposable sandbox fits the walk's $1 limit. Otherwise t006 notes it as unread.
-- A static-site path of 950 bytes or more is [w8-routine/500](../500.md).
+- A static-site path of 950 bytes or more is [w8-routine/500](../blocked/500.md).
 
 ## Source + Goal linkage
 
