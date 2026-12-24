@@ -255,10 +255,10 @@ func TestAnEmptyInstanceReadsTheLinesThatNameNone(t *testing.T) {
 // none of its instances' own, on the Render CLI's WebSocket and on SSE alike.
 func TestAnEmptyInstanceTailStreamsTheLinesThatNameNone(t *testing.T) {
 	// serve starts a service of its own for each read. Its request line is
-	// stamped a second ahead, so the store answers it only after the tail has
-	// had that second to follow the pod: the app line, stamped half a second
-	// earlier, comes first. One service for every read raced, because a read
-	// opened after the request line's stamp gets it at once.
+	// stamped a second ahead, so the store answers it only once the tail has
+	// had that second to send the app line, stamped half a second earlier: an
+	// empty-instance read, which ends at the request line, would show an app
+	// line it should not send.
 	serve := func(t *testing.T) (*httptest.Server, string) {
 		t.Helper()
 		opened := time.Now().UTC()
@@ -279,14 +279,17 @@ func TestAnEmptyInstanceTailStreamsTheLinesThatNameNone(t *testing.T) {
 		return srv, opened.Add(-time.Second).Format(time.RFC3339)
 	}
 
-	// read follows a new service's tail until the request line, and reports
-	// every message it sent up to and including it.
-	read := func(t *testing.T, transport string, q url.Values) []string {
+	// read follows a new service's tail until it has sent every line in want,
+	// in any order, and reports every message it sent up to then.
+	read := func(t *testing.T, transport string, q url.Values, want ...string) []string {
 		t.Helper()
 		srv, startTime := serve(t)
 		q = maps.Clone(q)
 		q.Set("startTime", startTime)
 		var got []string
+		complete := func() bool {
+			return !slices.ContainsFunc(want, func(line string) bool { return !slices.Contains(got, line) })
+		}
 		deadline := time.Now().Add(5 * time.Second)
 		if transport == "WebSocket" {
 			conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/v1/logs/subscribe?"+q.Encode(), nil)
@@ -304,7 +307,7 @@ func TestAnEmptyInstanceTailStreamsTheLinesThatNameNone(t *testing.T) {
 				if err := json.Unmarshal(payload, &line); err != nil {
 					t.Fatalf("frame %s: %v", payload, err)
 				}
-				if got = append(got, line.Message); line.Message == emptyInstanceRequestLine {
+				if got = append(got, line.Message); complete() {
 					return got
 				}
 			}
@@ -328,7 +331,7 @@ func TestAnEmptyInstanceTailStreamsTheLinesThatNameNone(t *testing.T) {
 			if err := json.Unmarshal([]byte(data), &line); err != nil {
 				t.Fatalf("SSE event %s: %v", data, err)
 			}
-			if got = append(got, line.Message); line.Message == emptyInstanceRequestLine {
+			if got = append(got, line.Message); complete() {
 				return got
 			}
 		}
@@ -338,17 +341,18 @@ func TestAnEmptyInstanceTailStreamsTheLinesThatNameNone(t *testing.T) {
 
 	for _, transport := range []string{"WebSocket", "SSE"} {
 		q := url.Values{"resource": {emptyInstanceRes}}
-		// The control: with no instance filter the app line comes first.
-		if got := read(t, transport, q); !slices.Contains(got, emptyInstanceAppLine) {
-			t.Errorf("%s with no instance = %q, want the app line before the request line", transport, got)
-		}
+		// The control: with no instance filter the tail sends both lines, or
+		// read fails at its deadline. It sends each as it gets it, the app line
+		// from the pod and the request line from the store, so their order is
+		// not fixed (ADR010).
+		read(t, transport, q, emptyInstanceAppLine, emptyInstanceRequestLine)
 		for _, logType := range []string{"", LogTypeRequest} {
 			q.Set("instance", "")
 			q.Del("type")
 			if logType != "" {
 				q.Set("type", logType)
 			}
-			if got := read(t, transport, q); !slices.Equal(got, []string{emptyInstanceRequestLine}) {
+			if got := read(t, transport, q, emptyInstanceRequestLine); !slices.Equal(got, []string{emptyInstanceRequestLine}) {
 				t.Errorf("%s type=%q instance= = %q, want the request line alone", transport, logType, got)
 			}
 		}
