@@ -710,7 +710,7 @@ func (s *Service) ApproveBlueprint(ctx context.Context, bpID, ownerID, planned s
 // approve whichever is newest, so it is refused (w34-routine/572).
 func (s *Service) approveBlueprintAsSent(ctx context.Context, bpID, ownerID string, syncID *string, supplied []ManualEnvVar) (ApprovedSync, error) {
 	if err := s.refuseOnceAuthorized(ctx, "apps.ApproveBlueprint", bpID, ownerID,
-		blankArgument(syncID, "syncId must name the plan that was reviewed; leave it out to approve the newest plan")); err != nil {
+		core.BlankArgument(syncID, "syncId must name the plan that was reviewed; leave it out to approve the newest plan")); err != nil {
 		return ApprovedSync{}, err
 	}
 	return s.ApproveBlueprint(ctx, bpID, ownerID, derefString(syncID), supplied)
@@ -1163,8 +1163,7 @@ func parseBlueprintRepoURL(raw string) (string, string, error) {
 	return u.String(), name, nil
 }
 
-// blankSetting refuses a supplied but blank string setting with upstream's
-// sentence alone (w5/207).
+// blankSetting is core.BlankArgument with upstream's sentence alone (w5/207).
 func blankSetting(v *string, refusal string) error {
 	if v != nil && strings.TrimSpace(*v) == "" {
 		return core.BadRequestSentence(refusal)

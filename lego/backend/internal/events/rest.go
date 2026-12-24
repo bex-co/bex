@@ -726,7 +726,7 @@ func filterFromQuery(q url.Values) (Filter, error) {
 	if err != nil {
 		return Filter{}, err
 	}
-	f, err := FilterOf(core.QueryList(q, "type"), core.QueryArg(q, "startTime"), core.QueryArg(q, "endTime"), q.Get("cursor"), int(limit))
+	f, err := FilterOf(q["type"], core.QueryArg(q, "startTime"), core.QueryArg(q, "endTime"), q.Get("cursor"), int(limit))
 	if err != nil {
 		return Filter{}, err
 	}

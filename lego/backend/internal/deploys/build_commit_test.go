@@ -198,7 +198,7 @@ func TestTriggerBuildBuildsTheChosenCommitForTheChosenServices(t *testing.T) {
 
 	ids := []string{manualID}
 	res, err := svc.TriggerBuild(context.Background(), bdsID, BuildRequest{
-		CommitID: " 5cbf2d3 ",
+		CommitID: new(" 5cbf2d3 "),
 		Deploy:   &BuildDeployScope{ServiceScope: BuildDeployScopeCustom, ServiceIDs: &ids},
 	})
 	if err != nil {
@@ -250,7 +250,7 @@ func TestTriggerBuildRefusesAnUnknownCommitBeforeAnyWrite(t *testing.T) {
 
 	ids := []string{manualID}
 	_, err := svc.TriggerBuild(context.Background(), bdsID, BuildRequest{
-		CommitID: "deadbee",
+		CommitID: new("deadbee"),
 		Deploy:   &BuildDeployScope{ServiceScope: BuildDeployScopeCustom, ServiceIDs: &ids},
 	})
 	var coded *core.CodedError
@@ -276,11 +276,11 @@ func TestTriggerBuildRefusesACommitItCannotBuild(t *testing.T) {
 	ctx := context.Background()
 	none := &BuildDeployScope{ServiceScope: BuildDeployScopeNone}
 
-	_, err := svc.TriggerBuild(ctx, "bds-img", BuildRequest{CommitID: "5cbf2d3", Deploy: none})
+	_, err := svc.TriggerBuild(ctx, "bds-img", BuildRequest{CommitID: new("5cbf2d3"), Deploy: none})
 	if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "image-backed") {
 		t.Errorf("commit build of an image source = %v, want its image-backed refusal", err)
 	}
-	if _, err := svc.TriggerBuild(ctx, "bds-git", BuildRequest{CommitID: "--upload-pack=touch /tmp/x", Deploy: none}); !errors.Is(err, core.ErrBadRequest) || strings.Contains(err.Error(), "serviceScope") {
+	if _, err := svc.TriggerBuild(ctx, "bds-git", BuildRequest{CommitID: new("--upload-pack=touch /tmp/x"), Deploy: none}); !errors.Is(err, core.ErrBadRequest) || strings.Contains(err.Error(), "serviceScope") {
 		t.Errorf("commit build of an option-shaped ref = %v, want its own ErrBadRequest", err)
 	}
 	if n := len(ds.byApp["bds-git"]) + len(ds.byApp["bds-img"]); n != 0 {

@@ -162,6 +162,69 @@ func TestEventsRESTTypeAdmitsBexTypesOnlyWhenAsked(t *testing.T) {
 	}
 }
 
+// w34-routine/581: a blank event type listed every type on GraphQL, on MCP and
+// on REST with includeBexEvents=true, where a plain `?type=` is refused. Each
+// refuses it now, and the store is not read; leaving it out lists every type.
+func TestABlankEventTypeIsRefusedOnEverySurface(t *testing.T) {
+	at := time.Date(2026, 7, 10, 12, 0, 0, 0, time.UTC)
+	fake := eventFixture(at)
+	base := &core.Base{Client: fakeClient(eventsApp()), Namespace: "default", Authz: &fakeChecker{allow: true}}
+	h, srv := serverWith(t, base, Deps{EventStore: fake})
+	cs := mcpSessionAs(t, srv, "user-x")
+
+	rest := func(query string) string {
+		return do(t, h, "GET", "/v1/services/web/events?"+query, testToken, "").Body.String()
+	}
+	graphQL := func(document string) string {
+		body, _ := json.Marshal(map[string]any{"query": document, "variables": map[string]any{"null": nil}})
+		return do(t, h, "POST", "/graphql", testToken, string(body)).Body.String()
+	}
+	mcpTool := func(tool string, args map[string]any) string {
+		args["serviceId"] = "web"
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tool, Arguments: args})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rendertest.MCPText(t, res)
+	}
+	for name, call := range map[string]func() string{
+		"REST type=":           func() string { return rest("type=") },
+		"REST bex type=":       func() string { return rest("includeBexEvents=true&type=") },
+		"REST bex type=%20":    func() string { return rest("includeBexEvents=true&type=%20") },
+		"REST bex stray comma": func() string { return rest("includeBexEvents=true&type=deploy_ended,") },
+		`GraphQL type ""`:      func() string { return graphQL(`{ serviceEvents(serviceId: "web", type: "") { id } }`) },
+		`GraphQL type "  "`:    func() string { return graphQL(`{ serviceEvents(serviceId: "web", type: "  ") { id } }`) },
+		`GraphQL include [""]`: func() string { return graphQL(`{ serviceEvents(serviceId: "web", include: [""]) { id } }`) },
+		`MCP list_events [""]`: func() string { return mcpTool("list_events", map[string]any{"eventTypes": []string{""}}) },
+		`MCP list_events ["", type]`: func() string {
+			return mcpTool("list_events", map[string]any{"eventTypes": []string{"", "deploy_ended"}})
+		},
+		`MCP list_service_events type ""`:  func() string { return mcpTool("list_service_events", map[string]any{"type": ""}) },
+		`MCP list_service_events type " "`: func() string { return mcpTool("list_service_events", map[string]any{"type": " "}) },
+	} {
+		fake.gotFil = store.ServiceEventFilter{}
+		if got := call(); !strings.Contains(got, "type must be one of") && !strings.Contains(got, `invalid query parameter \"type\"`) {
+			t.Errorf("%s = %.120s, want a refusal naming type", name, got)
+		}
+		if fake.gotFil.Limit != 0 {
+			t.Errorf("%s reached the store: %+v", name, fake.gotFil)
+		}
+	}
+	for name, call := range map[string]func() string{
+		"GraphQL": func() string { return graphQL(`{ serviceEvents(serviceId: "web") { id } }`) },
+		"GraphQL null": func() string {
+			return graphQL(`query($null: String) { serviceEvents(serviceId: "web", type: $null) { id } }`)
+		},
+		"MCP list_events":         func() string { return mcpTool("list_events", map[string]any{}) },
+		"MCP list_service_events": func() string { return mcpTool("list_service_events", map[string]any{}) },
+	} {
+		fake.gotFil = store.ServiceEventFilter{}
+		if got := call(); fake.gotFil.Limit == 0 || strings.Contains(got, "type must be one of") {
+			t.Errorf("%s with no type = %.120s, want every type listed", name, got)
+		}
+	}
+}
+
 // TestListEventsWindowFollowsUpstream: list_events defaults to Render's MCP
 // lookback (7 days), while the list_service_events alias keeps REST's now-1h —
 // retiring or changing the alias would break its existing callers.

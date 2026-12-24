@@ -71,11 +71,11 @@ func TestFilterOfRejectsMalformedParams(t *testing.T) {
 		before, after *string
 		limit         int
 	}{
-		{ptr("yesterday"), nil, 0},
-		{nil, ptr("2026-13-45"), 0},
-		{ptr("1699999999"), nil, 0}, // an epoch, not RFC3339
-		{ptr(""), nil, 0},           // a bound sent empty is present, not omitted (w2/m1010)
-		{nil, ptr(""), 0},
+		{new("yesterday"), nil, 0},
+		{nil, new("2026-13-45"), 0},
+		{new("1699999999"), nil, 0}, // an epoch, not RFC3339
+		{new(""), nil, 0},           // a bound sent empty is present, not omitted (w2/m1010)
+		{nil, new(""), 0},
 		{nil, nil, -1},  // a negative limit must never read as "unbounded"
 		{nil, nil, 101}, // nor one above Render's 100 as the store's clamp (w37/m978)
 	} {
@@ -85,10 +85,8 @@ func TestFilterOfRejectsMalformedParams(t *testing.T) {
 	}
 }
 
-func ptr(s string) *string { return &s }
-
 func TestFilterOfParses(t *testing.T) {
-	f, err := FilterOf([]string{"live"}, ptr("2026-07-01T00:05:00Z"), ptr("2026-07-01T00:00:00Z"), nil, nil, nil, nil, "dep-3", 7)
+	f, err := FilterOf([]string{"live"}, new("2026-07-01T00:05:00Z"), new("2026-07-01T00:00:00Z"), nil, nil, nil, nil, "dep-3", 7)
 	if err != nil {
 		t.Fatalf("FilterOf: %v", err)
 	}

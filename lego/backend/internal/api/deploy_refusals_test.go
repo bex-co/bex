@@ -105,6 +105,17 @@ func TestDeployCallsRefuseWhatTheRESTGateRefuses(t *testing.T) {
 			"trigger_deploy", map[string]any{"serviceId": "web", "deployMode": ""}, deployMode},
 		{"empty clearCache", http.MethodPost, "/v1/services/srv-web/deploys", `{"clearCache":""}`, `mutation { triggerDeploy(serviceId: "web", clearCache: "") { id } }`,
 			"trigger_deploy", map[string]any{"serviceId": "web", "clearCache": ""}, clearCache},
+		// Render's OpenAPI admits a blank one of these three, so each surface's
+		// own check refuses it, not the gate (w34-routine/581).
+		{"empty commitId", http.MethodPost, "/v1/services/srv-web/deploys", `{"commitId":""}`, `mutation { triggerDeploy(serviceId: "web", commitId: "") { id } }`,
+			"trigger_deploy", map[string]any{"serviceId": "web", "commitId": ""},
+			"commitId must name the commit to deploy; leave it out to deploy the newest commit on the service's branch"},
+		{"blank imageUrl", http.MethodPost, "/v1/services/srv-web/deploys", `{"imageUrl":"  "}`, `mutation { triggerDeploy(serviceId: "web", imageUrl: "  ") { id } }`,
+			"trigger_deploy", map[string]any{"serviceId": "web", "imageUrl": "  "},
+			"imageUrl must name the image to deploy; leave it out to deploy the service's saved image"},
+		{"empty buildId", http.MethodPost, "/v1/services/srv-web/deploys", `{"buildId":""}`, `mutation { triggerDeploy(serviceId: "web", buildId: "") { id } }`,
+			"trigger_deploy", map[string]any{"serviceId": "web", "buildId": ""},
+			"buildId must name the build to deploy; leave it out to deploy the build source's current build"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := rest(t, tc.method, tc.path, tc.body); got != tc.want {

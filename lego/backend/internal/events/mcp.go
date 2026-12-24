@@ -76,7 +76,7 @@ type listEventsArgs struct {
 // tool.
 type listServiceEventsArgs struct {
 	ServiceID string  `json:"serviceId" jsonschema:"the service id (bex App name), as returned by list_services"`
-	Type      string  `json:"type,omitempty" jsonschema:"filter to one event type (or several, comma-separated), e.g. deploy_ended or suspender_added; omit for all"`
+	Type      *string `json:"type,omitempty" jsonschema:"filter to one event type (or several, comma-separated), e.g. deploy_ended or suspender_added; omit for all"`
 	StartTime *string `json:"startTime,omitempty" jsonschema:"RFC3339 start of the window; DEFAULTS TO ONE HOUR AGO — pass it to look further back"`
 	EndTime   *string `json:"endTime,omitempty" jsonschema:"RFC3339 end of the window; defaults to now"`
 	Cursor    string  `json:"cursor,omitempty" jsonschema:"resume after this cursor (the cursor of the last event of the previous page)"`
@@ -175,7 +175,11 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			if err != nil {
 				return Filter{}, err
 			}
-			return FilterOf([]string{in.Type}, in.StartTime, in.EndTime, in.Cursor, limit)
+			var types []string
+			if in.Type != nil {
+				types = []string{*in.Type}
+			}
+			return FilterOf(types, in.StartTime, in.EndTime, in.Cursor, limit)
 		})
 		if err != nil {
 			return nil, listServiceEventsResult{}, err

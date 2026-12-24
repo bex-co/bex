@@ -271,7 +271,7 @@ func TestInvalidBuildSourceBuildMeetsNoBillingGate(t *testing.T) {
 	t.Run("trigger build of an option-shaped commit", func(t *testing.T) {
 		svc, gate := setup(t, nil)
 
-		_, err := svc.TriggerBuild(ctx, "bds-git", BuildRequest{CommitID: "--upload-pack=touch /tmp/x"})
+		_, err := svc.TriggerBuild(ctx, "bds-git", BuildRequest{CommitID: new("--upload-pack=touch /tmp/x")})
 		if !errors.Is(err, core.ErrBadRequest) || errors.Is(err, core.ErrBillingEnforced) {
 			t.Fatalf("TriggerBuild option-shaped commit under enforcement = %v, want the 400 refusal, never the billing refusal", err)
 		}

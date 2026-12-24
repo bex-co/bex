@@ -25,6 +25,7 @@ limitations under the License.
 package deploys
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -33,6 +34,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"k8s.io/utils/ptr"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
@@ -747,10 +750,11 @@ type TriggerParams struct {
 	// deploy, which waits for this very build (BuildSucceeded), so the
 	// fan-out never waits behind it.
 	firstBuild bool
-	// invalid is an argument a GraphQL or MCP adapter could not read (an
-	// unknown clearCache or deployMode): the trigger refuses it once the
-	// caller is authorized, so a caller with no access reads that refusal
-	// and its denied audit row, never how to shape the call (w22/m1212).
+	// invalid is an argument an adapter could not read (an unknown clearCache
+	// or deployMode, a blank commitId, imageUrl or buildId): the trigger
+	// refuses it once the caller is authorized, so a caller with no access
+	// reads that refusal and its denied audit row, never how to shape the
+	// call (w22/m1212).
 	invalid error
 	// resume marks the deploy a Resume opens (Service.ResumeDeploy, w5/m773): it
 	// is the resume's own App change, run in the release write, which also
@@ -758,6 +762,22 @@ type TriggerParams struct {
 	// its deploy is live. ResumeDeploy checked that nothing is in flight, so it
 	// never waits.
 	resume func(*appv1alpha1.App)
+}
+
+// paramsAsSent is the commit, image and build a REST, GraphQL or MCP caller
+// named for a deploy, nil where it left one out. A blank one is refused once
+// the caller is authorized: read as left out, it deployed the branch's newest
+// commit or the saved image, which nobody asked for (w34-routine/581). What
+// Render's REST answers to one is unread (ADR018 § Deploys, Trigger a deploy).
+func paramsAsSent(commitID, imageURL, buildID *string) TriggerParams {
+	return TriggerParams{
+		CommitID: ptr.Deref(commitID, ""), ImageURL: ptr.Deref(imageURL, ""), BuildID: ptr.Deref(buildID, ""),
+		invalid: cmp.Or(
+			core.BlankArgument(commitID, "commitId must name the commit to deploy; leave it out to deploy the newest commit on the service's branch"),
+			core.BlankArgument(imageURL, "imageUrl must name the image to deploy; leave it out to deploy the service's saved image"),
+			core.BlankArgument(buildID, "buildId must name the build to deploy; leave it out to deploy the build source's current build"),
+		),
+	}
 }
 
 // Trigger starts a fresh deploy (Render's POST .../deploys): bumps

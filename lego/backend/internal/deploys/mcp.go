@@ -70,10 +70,10 @@ const queuedTriggerText = "The deploy request was accepted, but the deploy has n
 // triggerDeployArgs is trigger_deploy's input (w2/m44).
 type triggerDeployArgs struct {
 	ServiceID  string  `json:"serviceId" jsonschema:"the service id, as returned by list_services"`
-	ImageURL   string  `json:"imageUrl,omitempty" jsonschema:"image-backed services only: deploy this specific image tag or digest instead of the saved image; rejected for repo-backed services"`
-	CommitID   string  `json:"commitId,omitempty" jsonschema:"repo-backed services only: build from this git ref instead of Branch HEAD; rejected for image-backed and cron_job services"`
+	ImageURL   *string `json:"imageUrl,omitempty" jsonschema:"image-backed services only: deploy this specific image tag or digest instead of the saved image; rejected for repo-backed services"`
+	CommitID   *string `json:"commitId,omitempty" jsonschema:"repo-backed services only: build from this git ref instead of Branch HEAD; rejected for image-backed and cron_job services"`
 	DeployMode *string `json:"deployMode,omitempty" jsonschema:"build_and_deploy (default) or deploy_only (deploys the last successful build without rebuilding on any service that has one; cannot be combined with commitId, imageUrl, clearCache true/clear, or buildId)"`
-	BuildID    string  `json:"buildId,omitempty" jsonschema:"services linked to a build source only: deploy this build (a bld- id from the build source's builds) instead of the source's current build; cannot be combined with imageUrl, commitId or deployMode"`
+	BuildID    *string `json:"buildId,omitempty" jsonschema:"services linked to a build source only: deploy this build (a bld- id from the build source's builds) instead of the source's current build; cannot be combined with imageUrl, commitId or deployMode"`
 	// ClearCache is a boolean on Render's MCP server (w5/m145); bex also keeps
 	// accepting its REST clear|do_not_clear spelling.
 	ClearCache any    `json:"clearCache,omitempty" jsonschema:"true clears the build cache (Render's MCP boolean); the REST strings clear and do_not_clear are also accepted. With the build cache on, as it is in every bex workspace, clearing deletes the service's cached build layers, rebuilds without them, and caches the fresh build for later deploys."`
@@ -220,14 +220,10 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in triggerDeployArgs) (*mcp.CallToolResult, renderDeploy, error) {
 		clearCache, clearErr := clearCacheArg(in.ClearCache)
 		deployMode, modeErr := deployModeArg(in.DeployMode)
-		d, err := s.Trigger(core.WithSettleDeployRow(core.WithConfirm(ctx, in.Confirm)), in.ServiceID, TriggerParams{
-			ImageURL:   in.ImageURL,
-			CommitID:   in.CommitID,
-			DeployMode: deployMode,
-			ClearCache: clearCache,
-			BuildID:    in.BuildID,
-			invalid:    cmp.Or(clearErr, modeErr),
-		})
+		p := paramsAsSent(in.CommitID, in.ImageURL, in.BuildID)
+		p.DeployMode, p.ClearCache = deployMode, clearCache
+		p.invalid = cmp.Or(clearErr, modeErr, p.invalid)
+		d, err := s.Trigger(core.WithSettleDeployRow(core.WithConfirm(ctx, in.Confirm)), in.ServiceID, p)
 		if err != nil {
 			return nil, renderDeploy{}, err
 		}

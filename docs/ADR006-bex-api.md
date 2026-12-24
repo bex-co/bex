@@ -571,8 +571,8 @@ Every workspace-scoped row below also accepts optional `workspaceId`; it is omit
 | `sync_blueprint` (w2/m15, bex extension) | `{id, bexYaml?, commitId?, path?, repo?, confirm?, workspaceId?}` (one sent blank is refused, `confirm` aside; w34-routine/572) | `SyncBlueprint` | `{blueprint, stack: {services, databases?, keyValues?, envGroups?, buildSources?}, detachedResources}`; `services` holds the object `get_service` returns, and REST `POST /v1/blueprints/{id}/sync` answers the same shape with the object `GET /v1/services/{id}` returns (w34-routine/563) |
 | `list_deploys` | `{serviceId, status?, createdBefore?, createdAfter?, updatedBefore?, updatedAfter?, finishedBefore?, finishedAfter?, cursor?, limit?}` | `List` | `{deploys: [deploy, ...], cursor}` |
 | `get_deploy` | `{serviceId, deployId}` | `Get` | `deploy` |
-| `list_events` (w1/m165) | `{serviceId, eventTypes?: [type, ...], startTime?, endTime?, cursor?, limit?}` | `events.List` (7-day default window) | `{events: [{event, cursor}, ...]}` |
-| `list_service_events` (alias of `list_events`) | `{serviceId, type?, startTime?, endTime?, cursor?, limit?}` | `events.List` (now-1h default) | `{events: [{event, cursor}, ...]}` |
+| `list_events` (w1/m165) | `{serviceId, eventTypes?: [type, ...], startTime?, endTime?, cursor?, limit?}` (a blank type is refused, as on REST; w34-routine/581) | `events.List` (7-day default window) | `{events: [{event, cursor}, ...]}` |
+| `list_service_events` (alias of `list_events`) | `{serviceId, type?, startTime?, endTime?, cursor?, limit?}` (a blank `type` is refused too) | `events.List` (now-1h default) | `{events: [{event, cursor}, ...]}` |
 | `list_logs` | `{resource: [id, ...], type?, level?, instance?, host?, statusCode?, method?, path?, text?, startTime?, endTime?, direction?, limit?}` | `QueryLogs` | `{logs: [{timestamp, message, labels}, ...]}` |
 | `list_log_label_values` | `{label, resource: [id, ...], + the same filters}` | `LogLabelValues` | `{values: [...]}` |
 | `get_metrics` | `{resource: [id, ...], metricTypes: [...], startTime?, endTime?, resolutionSeconds?, quantile?, percentage?}` | `Metrics` | `{series: [{labels, unit, points}, ...]}` |

@@ -120,9 +120,10 @@ func TestTriggerAcceptsImageDigestWithoutChangingSavedImage(t *testing.T) {
 }
 
 // triggerVia fires one trigger with args through REST, GraphQL or MCP and
-// reports whether it was accepted, with the refusal's message otherwise. A
-// clearCache value reaches MCP as Render's MCP boolean.
-func triggerVia(t *testing.T, svc *Service, adapter string, args map[string]string) (bool, string) {
+// reports whether it was accepted, with the refusal's message otherwise. An
+// any(nil) argument is sent as null. A clearCache value reaches MCP as
+// Render's MCP boolean.
+func triggerVia[V any](t *testing.T, svc *Service, adapter string, args map[string]V) (bool, string) {
 	t.Helper()
 	switch adapter {
 	case "REST":
@@ -155,8 +156,8 @@ func triggerVia(t *testing.T, svc *Service, adapter string, args map[string]stri
 		if err != nil {
 			t.Fatal(err)
 		}
-		var params, fields []string
-		vars := map[string]any{}
+		params, fields := []string{"$serviceId: String!"}, []string{"serviceId: $serviceId"}
+		vars := map[string]any{"serviceId": "web"}
 		for k, v := range args {
 			params = append(params, "$"+k+": String")
 			fields = append(fields, k+": $"+k)
@@ -164,7 +165,7 @@ func triggerVia(t *testing.T, svc *Service, adapter string, args map[string]stri
 		}
 		res := graphql.Do(graphql.Params{
 			Schema: schema, Context: context.Background(), VariableValues: vars,
-			RequestString: `mutation(` + strings.Join(params, ", ") + `) { triggerDeploy(serviceId: "web", ` + strings.Join(fields, ", ") + `) { id } }`,
+			RequestString: `mutation(` + strings.Join(params, ", ") + `) { triggerDeploy(` + strings.Join(fields, ", ") + `) { id } }`,
 		})
 		switch len(res.Errors) {
 		case 0:
@@ -179,7 +180,7 @@ func triggerVia(t *testing.T, svc *Service, adapter string, args map[string]stri
 			in[k] = v
 		}
 		if v, ok := args["clearCache"]; ok {
-			in["clearCache"] = v == "clear"
+			in["clearCache"] = any(v) == "clear"
 		}
 		res, err := newMCPSession(t, svc).CallTool(context.Background(), &mcp.CallToolParams{Name: "trigger_deploy", Arguments: in})
 		if err != nil {

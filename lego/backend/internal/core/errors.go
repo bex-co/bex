@@ -278,6 +278,16 @@ func ConflictSentence(msg string) error { return &sentenceErr{sentinel: ErrConfl
 // NotFoundSentence is BadRequestSentence's 404, with no "NOT_FOUND: " or code.
 func NotFoundSentence(msg string) error { return &sentenceErr{sentinel: ErrNotFound, msg: msg} }
 
+// BlankArgument refuses an argument that was sent and is blank, "" or spaces,
+// as a 400 saying refusal. A caller whose variable is empty sends one: read as
+// left out (nil), it would run the default, which that caller did not ask for.
+func BlankArgument(v *string, refusal string) error {
+	if v == nil || strings.TrimSpace(*v) != "" {
+		return nil
+	}
+	return fmt.Errorf("%w: %s", ErrBadRequest, refusal)
+}
+
 // constErr is a comparable string error for fixed messages (config refusals,
 // upstream "not found" summaries) — like the standard library's errors.New but
 // usable as a package-level constant.

@@ -1251,7 +1251,7 @@ type Filter struct {
 //
 // It refuses what REST's request gate refuses, because GraphQL and MCP do not
 // pass that gate and used to answer an empty list or the default window
-// instead (w2/m1008): a type outside the vocabulary (KnownEventType), a
+// instead (w2/m1008): a type outside the vocabulary (KnownEventType), "" too, a
 // bound that is present but not RFC3339 (nil is omitted, "" is not), a limit
 // outside Render's 1-100 (0 is omitted, the default page) and a startTime
 // after endTime.
@@ -1340,16 +1340,15 @@ var errUnknownEventType = sync.OnceValue(func() error {
 // separated by commas. Render's REST parameter declares a single enum value, but
 // the API accepts a comma-joined list — which is exactly how Render's own MCP
 // server drives it (render-oss/render-mcp-server pkg/event/tools.go: list_events
-// sends strings.Join(eventTypes, ",") as one `type` param). Blank entries are
-// dropped, so "" (and a stray trailing comma) means no type constraint.
+// sends strings.Join(eventTypes, ",") as one `type` param). A blank entry stays
+// one, so filterOf refuses it as REST's gate refuses `?type=` and a stray comma,
+// never read as no type constraint (w34-routine/581).
 func splitTypes(raw string) []string {
-	var out []string
-	for _, t := range strings.Split(raw, ",") {
-		if t = strings.TrimSpace(t); t != "" {
-			out = append(out, t)
-		}
+	types := strings.Split(raw, ",")
+	for i, t := range types {
+		types[i] = strings.TrimSpace(t)
 	}
-	return out
+	return types
 }
 
 // pageLimit is a filter's page size: Render's default page when the caller

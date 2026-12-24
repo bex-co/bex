@@ -278,25 +278,21 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 	// shared validateTrigger so REST/GraphQL/MCP reject typos identically.
 	mux.HandleFunc("POST "+base+"/{id}/deploys", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			CommitID   string `json:"commitId"`
-			ClearCache string `json:"clearCache"`
-			DeployMode string `json:"deployMode"`
-			ImageURL   string `json:"imageUrl"`
-			BuildID    string `json:"buildId"`
+			CommitID   *string `json:"commitId"`
+			ClearCache string  `json:"clearCache"`
+			DeployMode string  `json:"deployMode"`
+			ImageURL   *string `json:"imageUrl"`
+			BuildID    *string `json:"buildId"`
 		}
 		if err := core.DecodeJSON(r, &body); err != nil && !errors.Is(err, io.EOF) {
 			core.WriteErr(w, fmt.Errorf("%w: %v", core.ErrBadRequest, err))
 			return
 		}
+		p := paramsAsSent(body.CommitID, body.ImageURL, body.BuildID)
+		p.DeployMode, p.ClearCache = body.DeployMode, body.ClearCache
 		// ?confirm=<phrase> arms an imageUrl/commitId deploy on a protected
 		// member (w4/m176).
-		d, err := s.Trigger(core.WithSettleDeployRow(core.WithConfirm(r.Context(), r.URL.Query().Get("confirm"))), r.PathValue("id"), TriggerParams{
-			CommitID:   body.CommitID,
-			DeployMode: body.DeployMode,
-			ImageURL:   body.ImageURL,
-			ClearCache: body.ClearCache,
-			BuildID:    body.BuildID,
-		})
+		d, err := s.Trigger(core.WithSettleDeployRow(core.WithConfirm(r.Context(), r.URL.Query().Get("confirm"))), r.PathValue("id"), p)
 		if err != nil {
 			core.WriteErr(w, err)
 			return

@@ -934,10 +934,9 @@ func TestFilterOfReadsRendersCommaWire(t *testing.T) {
 		want []string
 	}{
 		{"absent", nil, nil},
-		{"empty string means all", []string{""}, nil},
 		{"one type", []string{TypeDeployEnded}, []string{TypeDeployEnded}},
 		{"comma list", []string{"deploy_ended,server_failed"}, []string{TypeDeployEnded, TypeServerFailed}},
-		{"spaces and a stray comma", []string{" deploy_ended , server_failed,"}, []string{TypeDeployEnded, TypeServerFailed}},
+		{"spaces", []string{" deploy_ended , server_failed "}, []string{TypeDeployEnded, TypeServerFailed}},
 		{"array entries", []string{TypeDeployEnded, TypeServerFailed}, []string{TypeDeployEnded, TypeServerFailed}},
 		{"array and comma forms agree", []string{"deploy_ended,server_failed", "deploy_ended"}, []string{TypeDeployEnded, TypeServerFailed}},
 	}
@@ -974,6 +973,10 @@ func TestFilterOfRefusesWhatRESTRefuses(t *testing.T) {
 		{name: "unknown type", types: []string{"not_a_type"}, refusal: "type must be one of artifact_fetch_failed|"},
 		{name: "unknown type in a comma list", types: []string{"deploy_ended,deploy_failed"}, refusal: "type must be one of "},
 		{name: "a datastore type the service feed has no home for", types: []string{TypePostgresCreated}, refusal: "type must be one of "},
+		{name: "empty type", types: []string{""}, refusal: "type must be one of "},
+		{name: "blank type", types: []string{"  "}, refusal: "type must be one of "},
+		{name: "empty type beside a known one", types: []string{"", TypeDeployEnded}, refusal: "type must be one of "},
+		{name: "stray comma", types: []string{"deploy_ended,"}, refusal: "type must be one of "},
 		{name: "malformed start", start: str("yesterday"), refusal: "startTime must be an RFC3339 timestamp"},
 		{name: "empty end", end: str(""), refusal: "endTime must be an RFC3339 timestamp"},
 		{name: "inverted", start: str(t1), end: str(t0), refusal: "startTime must be before or equal to endTime"},

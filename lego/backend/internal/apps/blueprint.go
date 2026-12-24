@@ -202,24 +202,15 @@ type sentBlueprintSync struct {
 // (w34-routine/572).
 func (s *Service) syncBlueprintAsSent(ctx context.Context, bpID, ownerID string, in sentBlueprintSync) (SyncBlueprintResult, error) {
 	if err := s.refuseOnceAuthorized(ctx, "apps.SyncBlueprint", bpID, ownerID, cmp.Or(
-		blankArgument(in.CommitID, "commitId must name the commit that was reviewed; leave it out to sync the branch's newest commit"),
-		blankArgument(in.Path, "path must name the Blueprint file that was reviewed at commitId; leave both out to sync the branch's newest commit"),
-		blankArgument(in.Repo, "repo must name the repository that was reviewed; leave it out to sync from the Blueprint's own"),
-		blankArgument(in.BexYAML, "bexYaml must hold the Blueprint file to apply; leave it out to sync the Blueprint's own source"),
+		core.BlankArgument(in.CommitID, "commitId must name the commit that was reviewed; leave it out to sync the branch's newest commit"),
+		core.BlankArgument(in.Path, "path must name the Blueprint file that was reviewed at commitId; leave both out to sync the branch's newest commit"),
+		core.BlankArgument(in.Repo, "repo must name the repository that was reviewed; leave it out to sync from the Blueprint's own"),
+		core.BlankArgument(in.BexYAML, "bexYaml must hold the Blueprint file to apply; leave it out to sync the Blueprint's own source"),
 	)); err != nil {
 		return SyncBlueprintResult{}, err
 	}
 	return s.SyncBlueprint(ctx, bpID, ownerID, derefString(in.BexYAML), in.Confirm,
 		&ReviewedBlueprintSource{Repo: derefString(in.Repo), Path: derefString(in.Path), CommitID: derefString(in.CommitID)})
-}
-
-// blankArgument refuses an argument that was sent and is blank: blankSetting
-// for a refusal in bex's words rather than upstream's.
-func blankArgument(v *string, refusal string) error {
-	if v == nil || strings.TrimSpace(*v) != "" {
-		return nil
-	}
-	return fmt.Errorf("%w: %s", core.ErrBadRequest, refusal)
 }
 
 // refuseOnceAuthorized answers refusal, if any, to a caller who may run the

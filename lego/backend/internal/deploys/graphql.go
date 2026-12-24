@@ -422,16 +422,11 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				clearCache, clearErr := clearCacheArg(p.Args["clearCache"])
 				deployMode, modeErr := deployModeArg(gqlutil.StrPtr(p.Args, "deployMode"))
-				disable, _ := p.Args["disableAutoDeploy"].(bool)
-				d, err := s.TriggerManual(core.WithConfirm(p.Context, gqlutil.Str(p.Args, "confirm")), p.Args["serviceId"].(string), TriggerParams{
-					CommitID:          gqlutil.Str(p.Args, "commitId"),
-					DeployMode:        deployMode,
-					ImageURL:          gqlutil.Str(p.Args, "imageUrl"),
-					ClearCache:        clearCache,
-					BuildID:           gqlutil.Str(p.Args, "buildId"),
-					DisableAutoDeploy: disable,
-					invalid:           cmp.Or(clearErr, modeErr),
-				})
+				params := paramsAsSent(gqlutil.StrPtr(p.Args, "commitId"), gqlutil.StrPtr(p.Args, "imageUrl"), gqlutil.StrPtr(p.Args, "buildId"))
+				params.DeployMode, params.ClearCache = deployMode, clearCache
+				params.DisableAutoDeploy, _ = p.Args["disableAutoDeploy"].(bool)
+				params.invalid = cmp.Or(clearErr, modeErr, params.invalid)
+				d, err := s.TriggerManual(core.WithConfirm(p.Context, gqlutil.Str(p.Args, "confirm")), p.Args["serviceId"].(string), params)
 				return s.gqlDeploy(p, d, err)
 			},
 		},

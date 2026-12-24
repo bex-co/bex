@@ -30,6 +30,7 @@ import (
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -258,8 +259,9 @@ type BuildRequest struct {
 	// CommitID builds this commit (a short or full SHA, or a ref) instead of
 	// the branch head: Render's commitId on REST and MCP (its 2026-12-21
 	// OpenAPI, w41/m2) and buildArtifactSourceV2's input.commitId on GraphQL.
-	// It needs deploy.serviceScope none or custom.
-	CommitID string
+	// It needs deploy.serviceScope none or custom. nil is left out, which a
+	// blank one is not (TriggerBuild).
+	CommitID *string
 	// invalid is a clearCache a GraphQL or MCP adapter could not read,
 	// refused once the caller is authorized, as TriggerParams' is.
 	invalid error
@@ -288,8 +290,10 @@ func (s *Service) TriggerBuild(ctx context.Context, id string, req BuildRequest)
 	if err != nil {
 		return TriggerBuildResult{}, err
 	}
-	if req.invalid != nil {
-		return TriggerBuildResult{}, req.invalid
+	// A blank commitId is refused as a deploy's is (paramsAsSent).
+	if err := cmp.Or(req.invalid, core.BlankArgument(req.CommitID,
+		"commitId must name the commit to build; leave it out to build the newest commit on the build source's branch")); err != nil {
+		return TriggerBuildResult{}, err
 	}
 	if carrier.Spec.Repo == "" {
 		return TriggerBuildResult{}, fmt.Errorf("%w: only a git build source can be built; build source %s is image-backed", core.ErrBadRequest, id)
@@ -298,7 +302,7 @@ func (s *Service) TriggerBuild(ctx context.Context, id string, req BuildRequest)
 	if err != nil {
 		return TriggerBuildResult{}, err
 	}
-	p := TriggerParams{ClearCache: req.ClearCache, CommitID: strings.TrimSpace(req.CommitID)}
+	p := TriggerParams{ClearCache: req.ClearCache, CommitID: strings.TrimSpace(ptr.Deref(req.CommitID, ""))}
 	if p.CommitID != "" && scope != BuildDeployScopeNone && scope != BuildDeployScopeCustom {
 		return TriggerBuildResult{}, fmt.Errorf("%w: commitId requires deploy.serviceScope to be %s or %s", core.ErrBadRequest, BuildDeployScopeNone, BuildDeployScopeCustom)
 	}
@@ -1081,7 +1085,7 @@ func (s *Service) registerBuildSourceRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/build-sources/{buildSourceId}/builds", core.HandleJSON(http.StatusCreated, func(r *http.Request) (any, error) {
 		var body struct {
 			ClearCache string            `json:"clearCache"`
-			CommitID   string            `json:"commitId"`
+			CommitID   *string           `json:"commitId"`
 			Deploy     *BuildDeployScope `json:"deploy"`
 		}
 		if err := core.DecodeJSON(r, &body); err != nil && !errors.Is(err, io.EOF) {
@@ -1275,7 +1279,7 @@ func (s *Service) buildGQLMutationFields() graphql.Fields {
 				res, err := s.TriggerBuild(p.Context, p.Args["buildSourceId"].(string), BuildRequest{
 					ClearCache: clearCache,
 					Deploy:     gqlBuildDeployScope(p.Args),
-					CommitID:   gqlutil.Str(p.Args, "commitId"),
+					CommitID:   gqlutil.StrPtr(p.Args, "commitId"),
 					invalid:    invalid,
 				})
 				if err != nil {
@@ -1335,7 +1339,7 @@ type triggerBuildArgs struct {
 	Deploy *BuildDeployScope `json:"deploy,omitempty" jsonschema:"optional deploy scope: {serviceScope: autodeploy_only|none|custom, serviceIds?: [...]}; omitted defaults to autodeploy_only"`
 	// CommitID is Render's commitId: a commit to build instead of the
 	// branch head.
-	CommitID string `json:"commitId,omitempty" jsonschema:"optional SHA (or Git ref) of a commit in the build source's repository to build instead of the branch head; requires deploy.serviceScope none or custom, and a commit that is not the branch head turns auto-deploy off on each service the build deploys"`
+	CommitID *string `json:"commitId,omitempty" jsonschema:"optional SHA (or Git ref) of a commit in the build source's repository to build instead of the branch head; requires deploy.serviceScope none or custom, and a commit that is not the branch head turns auto-deploy off on each service the build deploys"`
 }
 
 type listBuildsArgs struct {
