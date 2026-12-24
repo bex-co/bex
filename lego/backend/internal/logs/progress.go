@@ -31,7 +31,6 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
-	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -2169,10 +2168,9 @@ func (s *Service) synthesizeProgress(ctx context.Context, q LogQuery, resource s
 // progressLabelValues lists the values label takes on the synthetic build
 // progress and initial-deploy-hook lines q's window keeps (a rollout's lines
 // list none, as Render's `label=type&instance=` lists no type for them,
-// w6/m1166), so
-// LogLabelValues on a type=build (or build-filtered) read discovers the
-// synthetic instances QueryLogs emits and translateInstanceFilter resolves
-// (w32/105) and their type; a level's values are Render's fixed list
+// w6/m1166), so LogLabelValues on a type=build (or build-filtered) read
+// discovers their type, and no instance, as a build line names none
+// (scopeToBuildLines); a level's values are Render's fixed list
 // (renderListedValues). Each value is placed at its first kept line
 // (labelValue), so one read of the deploys serves every day of a day-ordered
 // discovery. Best-effort: a DeployProgress error adds nothing so Loki
@@ -2223,13 +2221,12 @@ func (s *Service) progressLabelValues(ctx context.Context, q LogQuery, resource 
 // emitted, so subscribe-time catch-up, wait-loop transitions, the reads while
 // the build streams and the close wait each emit a line exactly once.
 type progressFollower struct {
-	s         *Service
-	q         LogQuery
-	selectors []string
-	resource  string
-	pc        progressContext
-	emitted   map[string]bool
-	row       DeployProgress // the deploy row read last: the newest, or the followed one
+	s        *Service
+	q        LogQuery
+	resource string
+	pc       progressContext
+	emitted  map[string]bool
+	row      DeployProgress // the deploy row read last: the newest, or the followed one
 	// followed is the deploy whose build pod the tail attached to; the reads
 	// while the build streams and the close wait read its row, not a newer one.
 	followed string
@@ -2334,15 +2331,6 @@ func (f *progressFollower) emitReached(ctx context.Context, emit func(LogEntry) 
 	rows, err := f.s.DeployProgress(ctx, f.resource, time.Time{})
 	if err != nil || len(rows) == 0 {
 		return nil
-	}
-	if len(f.selectors) > 0 {
-		cands := make([]ids.InstanceCandidate, 0, len(rows))
-		for _, r := range rows {
-			if bid := store.DeployBuildID(r.ID); bid != "" {
-				cands = append(cands, ids.InstanceCandidate{Name: bid})
-			}
-		}
-		f.q.mergeResolvedInstances(f.selectors, f.resource, cands)
 	}
 	idx := -1
 	if len(f.q.Build) == 0 {

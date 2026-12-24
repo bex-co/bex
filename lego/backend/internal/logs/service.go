@@ -2160,7 +2160,9 @@ func (s *Service) followLogs(ctx context.Context, q LogQuery, emit func(LogEntry
 	}
 	// The caller's instance selectors, before translation: a pod that starts
 	// after subscribe is matched against these, not against the names that
-	// resolved from the pods present now.
+	// resolved from the pods present now. Only the App's pods take them: a
+	// build line names no instance, so a build tail takes none
+	// (scopeToBuildLines).
 	selectors := slices.Clone(q.Instance)
 	s.translateInstanceFilter(ctx, resource, app.Namespace, &q, candidatesFromPods(podsLive))
 	// Authorization lifetime (w4/034): admission authorized once above, but an
@@ -2191,9 +2193,9 @@ func (s *Service) followLogs(ctx context.Context, q LogQuery, emit func(LogEntry
 	}
 	if len(q.Types) == 1 && q.Types[0] == LogTypeBuild {
 		if q.renderStream {
-			return s.followBuilds(ctx, q, selectors, resource, pc, emit, heartbeat)
+			return s.followBuilds(ctx, q, resource, pc, emit, heartbeat)
 		}
-		return s.followBuildLogs(ctx, q, selectors, resource, pc, emit)
+		return s.followBuildLogs(ctx, q, resource, pc, emit)
 	}
 	if q.mixesBuild() {
 		return s.followPodsAndBuilds(ctx, q, selectors, target, podsLive, resource, pc, emit, heartbeat)
@@ -2236,7 +2238,7 @@ const followBuildsDedupe = 1024
 // the last line sent, one progress follower narrates each platform line once,
 // and recent line identities are kept as a second guard. heartbeat (nil-safe)
 // is written on its interval under the same lock as every line.
-func (s *Service) followBuilds(ctx context.Context, q LogQuery, selectors []string, resource string, pc progressContext, emit func(LogEntry) error, heartbeat func() error) error {
+func (s *Service) followBuilds(ctx context.Context, q LogQuery, resource string, pc progressContext, emit func(LogEntry) error, heartbeat func() error) error {
 	if q.Since.IsZero() {
 		q.Since = time.Now()
 	}
@@ -2294,13 +2296,12 @@ func (s *Service) followBuilds(ctx context.Context, q LogQuery, selectors []stri
 	}
 	prog := s.newProgressFollower(q, resource, pc)
 	if prog != nil {
-		prog.selectors = selectors
 		prog.streamPreDeploy = !pc.isBuildSource()
 	}
 	seenPreDeploy := map[string]bool{}
 	for {
 		passStart := time.Now()
-		_ = s.followBuild(ctx, q, selectors, resource, pc.isBuildSource(), prog, send)
+		_ = s.followBuild(ctx, q, resource, pc.isBuildSource(), prog, send)
 		mu.Lock()
 		failed := writeErr
 		mu.Unlock()
@@ -2311,7 +2312,7 @@ func (s *Service) followBuilds(ctx context.Context, q LogQuery, selectors []stri
 			return ctx.Err()
 		}
 		if !pc.isBuildSource() {
-			_ = s.followPreDeploy(ctx, q, selectors, resource, pc.namespace, prog, seenPreDeploy, send)
+			_ = s.followPreDeploy(ctx, q, resource, pc.namespace, prog, seenPreDeploy, send)
 		}
 		mu.Lock()
 		failed, resume := writeErr, last.Add(time.Nanosecond)
@@ -2349,9 +2350,9 @@ func (s *Service) followBuilds(ctx context.Context, q LogQuery, selectors []stri
 // streaming (or the step settles with no started container), so even a fast
 // step prints its output before `==> Pre-deploy has failed` or `==> Pre-deploy
 // complete!`.
-func (s *Service) followPreDeploy(ctx context.Context, q LogQuery, selectors []string, resource, appNS string, prog *progressFollower, seenPods map[string]bool, emit func(LogEntry) error) error {
+func (s *Service) followPreDeploy(ctx context.Context, q LogQuery, resource, appNS string, prog *progressFollower, seenPods map[string]bool, emit func(LogEntry) error) error {
 	if prog == nil {
-		pod, found := s.findPreDeployPod(ctx, q, selectors, resource, appNS, 0, q.readFrom(), seenPods)
+		pod, found := s.findPreDeployPod(ctx, q, appNS, 0, q.readFrom(), seenPods)
 		if !found || !containerStarted(&pod, core.PreDeployContainer) {
 			return nil
 		}
@@ -2381,7 +2382,7 @@ func (s *Service) followPreDeploy(ctx context.Context, q LogQuery, selectors []s
 				gen = prog.row.Generation
 			}
 		}
-		pod, found := s.findPreDeployPod(ctx, q, selectors, resource, appNS, gen, since, seenPods)
+		pod, found := s.findPreDeployPod(ctx, q, appNS, gen, since, seenPods)
 		if found && containerStarted(&pod, core.PreDeployContainer) {
 			if prog.row.PreDeploy.Native && prog.row.PreDeploy.ContainerStartedAt.IsZero() && preDeployOpen(prog.row) && runningWaitLeft > 0 {
 				runningWaitLeft--
@@ -2413,12 +2414,11 @@ func (s *Service) followPreDeploy(ctx context.Context, q LogQuery, selectors []s
 // findPreDeployPod resolves the newest unseen pre-deploy step pod for q.App in
 // appNS. When gen > 0 it matches the exact Job name for that release
 // generation, excluding other deploys' pods and initialDeployHook pods.
-func (s *Service) findPreDeployPod(ctx context.Context, q LogQuery, selectors []string, resource, appNS string, gen int64, since time.Time, seenPods map[string]bool) (corev1.Pod, bool) {
+func (s *Service) findPreDeployPod(ctx context.Context, q LogQuery, appNS string, gen int64, since time.Time, seenPods map[string]bool) (corev1.Pod, bool) {
 	pods, err := s.PreDeployPods(ctx, q.App, appNS)
 	if err != nil {
 		return corev1.Pod{}, false
 	}
-	q.mergeResolvedInstances(selectors, resource, candidatesFromPods(pods))
 	var job string
 	if gen > 0 {
 		job = appv1alpha1.PreDeployJobName(q.App, appv1alpha1.BuildRevision(gen))
@@ -2563,7 +2563,7 @@ func (s *Service) followPodsAndBuilds(ctx context.Context, q LogQuery, selectors
 	defer cancel()
 	buildErr := make(chan error, 1)
 	go func() {
-		err := s.followBuilds(ctx, builds, nil, resource, pc, serial, nil)
+		err := s.followBuilds(ctx, builds, resource, pc, serial, nil)
 		cancel()
 		buildErr <- err
 	}()
@@ -3059,23 +3059,19 @@ func (s *Service) revalidateTailTarget(ctx context.Context, namespace, name stri
 // direct publish, w6/m771) arrives when the row records the build's start,
 // not after the build (w8/m159 t009); after
 // the pod's streams end, the tail waits for the row's verdict (awaitClose).
-func (s *Service) followBuildLogs(ctx context.Context, q LogQuery, selectors []string, resource string, pc progressContext, emit func(LogEntry) error) error {
-	prog := s.newProgressFollower(q, resource, pc)
-	if prog != nil {
-		prog.selectors = selectors
-	}
-	return s.followBuild(ctx, q, selectors, resource, pc.isBuildSource(), prog, emit)
+func (s *Service) followBuildLogs(ctx context.Context, q LogQuery, resource string, pc progressContext, emit func(LogEntry) error) error {
+	return s.followBuild(ctx, q, resource, pc.isBuildSource(), s.newProgressFollower(q, resource, pc), emit)
 }
 
 // followBuild is followBuildLogs with its narration follower supplied, so a
 // tail that follows several builds narrates each platform line once
 // (followBuilds).
-func (s *Service) followBuild(ctx context.Context, q LogQuery, selectors []string, resource string, isBuildSource bool, prog *progressFollower, emit func(LogEntry) error) error {
+func (s *Service) followBuild(ctx context.Context, q LogQuery, resource string, isBuildSource bool, prog *progressFollower, emit func(LogEntry) error) error {
 	prog.beginBuild()
 	if err := prog.emitReached(ctx, emit); err != nil {
 		return err
 	}
-	pod, err := s.awaitBuildPod(ctx, q, selectors, resource, prog, emit)
+	pod, err := s.awaitBuildPod(ctx, q, prog, emit)
 	if err != nil {
 		return err
 	}
@@ -3219,14 +3215,13 @@ func (s *Service) followBuild(ctx context.Context, q LogQuery, selectors []strin
 // belongs to Loki). Each wait tick also re-reads the deploy row
 // through prog (nil-safe) so phase transitions narrate live while the pod is
 // still silent.
-func (s *Service) awaitBuildPod(ctx context.Context, q LogQuery, selectors []string, resource string, prog *progressFollower, emit func(LogEntry) error) (corev1.Pod, error) {
+func (s *Service) awaitBuildPod(ctx context.Context, q LogQuery, prog *progressFollower, emit func(LogEntry) error) (corev1.Pod, error) {
 	wait := s.buildPodWait()
 	for {
 		pods, err := s.BuildPods(ctx, q.App, s.BuildNamespace)
 		if err != nil {
 			return corev1.Pod{}, err
 		}
-		q.mergeResolvedInstances(selectors, resource, candidatesFromPods(pods))
 		var active []corev1.Pod
 		waiting := false
 		for i := range pods {

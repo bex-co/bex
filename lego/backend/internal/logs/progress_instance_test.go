@@ -19,6 +19,7 @@ package logs
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"slices"
 	"strings"
@@ -372,8 +373,9 @@ func TestLiveTailOfBuildLinesTakesNoInstance(t *testing.T) {
 	defer srv.Close()
 
 	// dialRead reads the tail until wantMsg, or for the whole wait when
-	// wantMsg is empty, which must then send nothing.
-	dialRead := func(t *testing.T, query, wantMsg string, wait time.Duration) []renderLog {
+	// wantMsg is empty, which must then send nothing, and returns the read
+	// error that ended that wait.
+	dialRead := func(t *testing.T, query, wantMsg string, wait time.Duration) ([]renderLog, error) {
 		t.Helper()
 		conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/v1/logs/subscribe?"+query, nil)
 		if err != nil {
@@ -386,7 +388,7 @@ func TestLiveTailOfBuildLinesTakesNoInstance(t *testing.T) {
 			_, payload, err := conn.ReadMessage()
 			if err != nil {
 				if wantMsg == "" {
-					return got
+					return got, err
 				}
 				t.Fatalf("waiting for %q on %s after %d lines: %v", wantMsg, query, len(got), err)
 			}
@@ -396,23 +398,31 @@ func TestLiveTailOfBuildLinesTakesNoInstance(t *testing.T) {
 			}
 			got = append(got, line)
 			if line.Message == wantMsg {
-				return got
+				return got, nil
 			}
 		}
 	}
 	startParam := opened.Format(time.RFC3339)
 
-	// A build tail by an instance follows no line, and stays open.
+	// A build tail by an instance, an App pod's or any other, follows no
+	// line, and stays open on its keepalives until the reader gives up: the
+	// wait ends on the read deadline, not on the tail closing.
 	t.Run("type=build with an instance", func(t *testing.T) {
-		if got := dialRead(t, "resource="+progressRes+"&type=build&instance="+depInst+"&startTime="+startParam, "", time.Second); len(got) != 0 {
-			t.Errorf("type=build&instance=%s sent %+v, want nothing", depInst, got)
+		for _, inst := range []string{depInst, appInst} {
+			got, err := dialRead(t, "resource="+progressRes+"&type=build&instance="+inst+"&startTime="+startParam, "", time.Second)
+			if len(got) != 0 {
+				t.Errorf("type=build&instance=%s sent %+v, want nothing", inst, got)
+			}
+			if ne, ok := err.(net.Error); !ok || !ne.Timeout() {
+				t.Errorf("type=build&instance=%s ended with %v, want a tail still open at the read deadline", inst, err)
+			}
 		}
 	})
 
 	// A tail naming no type follows the build beside the app, each build
 	// line as history labels it: no instance, type app.
 	t.Run("typeless tail", func(t *testing.T) {
-		got := dialRead(t, "resource="+progressRes+"&startTime="+startParam, rendersLive, 3*time.Second)
+		got, _ := dialRead(t, "resource="+progressRes+"&startTime="+startParam, rendersLive, 3*time.Second)
 		for _, l := range got {
 			if strings.HasPrefix(l.Message, "app stdout") {
 				continue
@@ -425,7 +435,7 @@ func TestLiveTailOfBuildLinesTakesNoInstance(t *testing.T) {
 
 	// A tail naming no type by an App pod's instance follows that pod alone.
 	t.Run("typeless tail with app pod instance", func(t *testing.T) {
-		got := dialRead(t, "resource="+progressRes+"&instance="+appInst+"&startTime="+startParam, "app stdout line", 3*time.Second)
+		got, _ := dialRead(t, "resource="+progressRes+"&instance="+appInst+"&startTime="+startParam, "app stdout line", 3*time.Second)
 		for _, l := range got {
 			if strings.HasPrefix(l.Message, "==>") || !slices.ContainsFunc(l.Labels, func(lb renderLabel) bool { return lb.Name == LabelInstance && lb.Value == appInst }) {
 				t.Errorf("app-pod tail leaked non-app entry %q labels=%+v", l.Message, l.Labels)

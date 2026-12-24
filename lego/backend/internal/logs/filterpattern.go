@@ -202,8 +202,8 @@ func matchInstancePattern(re *regexp.Regexp, resourceID string, c ids.InstanceCa
 
 // resolveInstanceSelectors translates public, legacy, raw-name, bare-slug,
 // wildcard (`*`), and `/RE2/` regex instance selectors into the internal pod
-// or deploy names Loki and live tails match on, bounded strictly to the
-// authorized candidate set (w32/114). Exact selectors keep
+// names Loki and live tails match on, bounded strictly to the authorized
+// candidate set (w32/114). Exact selectors keep
 // ids.ResolveInstanceSelector's uniqueness check; wildcard and regex selectors
 // return every matching candidate name (deduplicated, preserving candidate
 // order per selector).
