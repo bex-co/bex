@@ -83,11 +83,15 @@ func newDirs(t *testing.T) dirs {
 	return d
 }
 
+// testPrefix is the revision prefix the publish Job passes (-prefix).
+const testPrefix = "tea-x/web/rev-3/"
+
 // runStep runs the step as the publish Job does and returns what it printed.
 func (d dirs) runStep(t *testing.T, extra ...string) string {
 	t.Helper()
 	var stderr bytes.Buffer
-	variants(append([]string{"-site", d.site, "-out", d.out, "-staging", d.staging}, extra...), &stderr)
+	flags := []string{"-site", d.site, "-out", d.out, "-staging", d.staging, "-prefix", testPrefix}
+	variants(slices.Concat(flags, extra), &stderr)
 	return stderr.String()
 }
 
@@ -398,26 +402,6 @@ func TestTheStepStopsCleanlyAtItsTimeBudget(t *testing.T) {
 // whose files the manifest would leave out. Its variants are written as
 // before.
 func TestTheStepWritesNoManifestItCannotBeSureOf(t *testing.T) {
-	t.Run("a path that is not UTF-8", func(t *testing.T) {
-		d := newDirs(t)
-		// APFS (macOS) refuses the name, so no site built there holds one.
-		if err := os.WriteFile(filepath.Join(d.site, "caf\xe9.html"), []byte("menu"), 0o644); errors.Is(err, syscall.EILSEQ) {
-			t.Skip("this filesystem refuses a name that is not UTF-8")
-		} else if err != nil {
-			t.Fatal(err)
-		}
-		writeFile(t, d.site, "large.json", compressible(threshold+1))
-		if printed := d.runStep(t); printed != "" {
-			t.Errorf("the step printed %q, want nothing", printed)
-		}
-		if got := d.manifest(t); got != nil {
-			t.Errorf("manifest = %v, want none", got)
-		}
-		if got := d.written(t); len(got) != len(staticserver.VariantCodings) {
-			t.Errorf("variants written = %q, want large.json's", got)
-		}
-		d.assertNoPartial(t)
-	})
 	t.Run("an unreadable directory", func(t *testing.T) {
 		if os.Geteuid() == 0 {
 			t.Skip("root reads a directory whatever its mode")
@@ -438,6 +422,72 @@ func TestTheStepWritesNoManifestItCannotBeSureOf(t *testing.T) {
 		}
 		d.assertNoPartial(t)
 	})
+}
+
+// A file whose key the store cannot name (not UTF-8, holding a line feed,
+// past 1,024 bytes under the revision prefix), which the upload leaves out,
+// is not in the manifest, and a directory under a bad name leaves nothing in
+// it there; the manifest is still written and lists every other file, a
+// UTF-8 name that is not ASCII among them (w8-routine/m988).
+func TestTheManifestLeavesOutWhatTheStoreCannotName(t *testing.T) {
+	d := newDirs(t)
+	// APFS (macOS) refuses the name, so no site built there holds one.
+	if err := os.WriteFile(filepath.Join(d.site, "caf\xe9-l1.txt"), []byte("x"), 0o644); errors.Is(err, syscall.EILSEQ) {
+		t.Skip("this filesystem refuses a name that is not UTF-8")
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	deep := strings.Repeat(strings.Repeat("d", 200)+"/", 5) + "f.txt"
+	for _, rel := range []string{"docs/\xff/x.html", "a\nb.txt", deep} {
+		writeFile(t, d.site, rel, []byte("x"))
+	}
+	files := map[string][]byte{
+		"café.txt": []byte("utf-8"), "index.html": []byte("home"), "large.json": compressible(threshold + 1),
+	}
+	for rel, body := range files {
+		writeFile(t, d.site, rel, body)
+	}
+	if printed := d.runStep(t); printed != "" {
+		t.Errorf("the step printed %q, want nothing", printed)
+	}
+	if got, want := d.manifest(t), d.variantSizes(t, sizes(files)); !maps.Equal(got, want) {
+		t.Fatalf("manifest = %v, want %v", got, want)
+	}
+	d.assertNoPartial(t)
+}
+
+// The manifest lists a file whose key is exactly the store's 1,024 bytes and
+// leaves out one a byte longer, as the upload stores them; a file gets each
+// variant whose own key the store can name and no other, and is served
+// identity without them.
+func TestTheStepNamesOnlyKeysTheStoreCanName(t *testing.T) {
+	d := newDirs(t)
+	variantPrefix := identity.StaticVariantPrefix(testPrefix)
+	dirs := strings.Repeat(strings.Repeat("d", 199)+"/", 4)
+	// path is the site path whose key under testPrefix is keyBytes long.
+	path := func(keyBytes int, ext string) string {
+		return dirs + strings.Repeat("n", keyBytes-len(testPrefix)-len(dirs)-len(ext)) + ext
+	}
+	// The br variant's key is the longest the store names; the gzip one's is
+	// two bytes longer.
+	brOnly := path(identity.MaxStaticKeyBytes-len(variantPrefix+"br/")+len(testPrefix), ".json")
+	noVariant := path(identity.MaxStaticKeyBytes, ".json")
+	tooLong := path(identity.MaxStaticKeyBytes+1, ".json")
+	large := compressible(threshold + 1)
+	for _, rel := range []string{brOnly, noVariant, tooLong} {
+		writeFile(t, d.site, rel, large)
+	}
+	d.runStep(t)
+	if got, want := d.written(t), []string{staticserver.VariantPath("br", brOnly)}; !slices.Equal(got, want) {
+		t.Fatalf("variants written = %.60q, want only the br variant of the file whose br key fits", got)
+	}
+	if key := variantPrefix + staticserver.VariantPath("br", brOnly); len(key) != identity.MaxStaticKeyBytes {
+		t.Fatalf("the br variant's key is %d bytes, want exactly %d", len(key), identity.MaxStaticKeyBytes)
+	}
+	want := d.variantSizes(t, map[string]int64{brOnly: int64(len(large)), noVariant: int64(len(large))})
+	if got := d.manifest(t); !maps.Equal(got, want) {
+		t.Fatalf("manifest lists %d names, want the two files whose keys fit and the one variant written", len(got))
+	}
 }
 
 // A file the step cannot read gets no variant, and the others still do.
@@ -465,7 +515,7 @@ func TestTheStepNeverFailsThePublish(t *testing.T) {
 	variants([]string{"-no-such-flag"}, &stderr)
 	scratch := t.TempDir()
 	out, staging := filepath.Join(scratch, "o"), filepath.Join(scratch, "s")
-	missingSite := []string{"-site", "/no/such/dir", "-out", out, "-staging", staging}
+	missingSite := []string{"-site", "/no/such/dir", "-out", out, "-staging", staging, "-prefix", testPrefix}
 	variants(missingSite, &stderr)
 	variants(nil, &stderr)
 	if !strings.Contains(stderr.String(), "required") || !strings.Contains(stderr.String(), "stopped") {

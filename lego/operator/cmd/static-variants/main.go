@@ -29,12 +29,16 @@ limitations under the License.
 // wrote, with their sizes, so the server answers a path the site has no file
 // for without asking the store. It lists every file even once the budgets
 // stop the variants, and only the variants actually written. Git metadata,
-// which the server never serves, gets neither. A walk that could not read
-// every directory, or a site the manifest cannot describe (a path that is
-// not UTF-8, more files than its bound), gets no manifest, and is served as
-// a revision published before it.
+// which the server never serves, gets neither. A file whose key under the
+// revision prefix -prefix the store cannot name (identity.StaticKeyFault),
+// which the upload leaves out, gets neither too, and a file gets no variant
+// whose own key the store cannot name: it is served identity (w8-routine/m988).
+// A walk that could not read every directory, or a site with more files than
+// the manifest's bound, gets no manifest, and is served as a revision
+// published before it.
 //
-// Usage: static-variants -site <dir> -out <dir> -staging <dir> [-running <file>] [-max-bytes N] [-max-duration D]
+// Usage: static-variants -site <dir> -out <dir> -staging <dir> -prefix <revision prefix>
+// [-running <file>] [-max-bytes N] [-max-duration D]
 //
 // The step runs in a container of its own beside the publish pod's upload,
 // not before it (w37/045): the kubelet takes about a second to start each
@@ -94,14 +98,15 @@ func variants(args []string, stderr io.Writer) {
 	site := flags.String("site", "", "the staged site directory, read only")
 	out := flags.String("out", "", "directory the finished variants are left in for the upload")
 	staging := flags.String("staging", "", "directory a variant is written in until it is complete, outside -out")
+	prefix := flags.String("prefix", "", "the revision's key prefix the upload stores the site under, ending in /")
 	maxBytes := flags.Int64("max-bytes", 512<<20, "variant bytes to write in all")
 	maxDuration := flags.Duration("max-duration", 2*time.Minute, "time to spend encoding")
 	running := flags.String("running", "", "a file, outside -out, the step holds locked until it ends")
 	if err := flags.Parse(args); err != nil {
 		return
 	}
-	if *site == "" || *out == "" || *staging == "" {
-		_, _ = fmt.Fprintln(stderr, "static-variants: -site, -out and -staging are required")
+	if *site == "" || *out == "" || *staging == "" || *prefix == "" {
+		_, _ = fmt.Fprintln(stderr, "static-variants: -site, -out, -staging and -prefix are required")
 		return
 	}
 	if *running != "" {
@@ -115,7 +120,7 @@ func variants(args []string, stderr io.Writer) {
 		}
 	}
 	b := &budget{left: *maxBytes, deadline: time.Now().Add(*maxDuration)}
-	if err := run(*site, *out, *staging, b); err != nil {
+	if err := run(*site, *out, *staging, *prefix, b); err != nil {
 		_, _ = fmt.Fprintf(stderr, "static-variants: stopped: %v\n", err)
 	}
 }
@@ -179,9 +184,9 @@ func (b *budget) refund(n int64) {
 }
 
 // run writes the variants of every file under siteDir that gets them into
-// outDir, and the revision's manifest. It returns the error that stopped the
-// variants early, if any.
-func run(siteDir, outDir, stagingDir string, b *budget) error {
+// outDir, and the revision's manifest, for the revision stored under prefix.
+// It returns the error that stopped the variants early, if any.
+func run(siteDir, outDir, stagingDir, prefix string, b *budget) error {
 	// The upload syncs outDir whether or not any file gets a variant.
 	for _, dir := range []string{outDir, stagingDir} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -200,7 +205,9 @@ func run(siteDir, outDir, stagingDir string, b *budget) error {
 	_ = fs.WalkDir(site.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
 		// An unreadable directory's files are left out, and so the
 		// manifest; every entry but a regular file (a symlink, a device) is
-		// left out of both, as the upload leaves it out.
+		// left out of both, as the upload leaves it out, and so is a file
+		// whose key the store cannot name, or a directory whose every file's
+		// key it cannot.
 		if err != nil {
 			listed = false
 			return nil
@@ -211,7 +218,10 @@ func run(siteDir, outDir, stagingDir string, b *budget) error {
 			}
 			return nil
 		}
-		if !d.Type().IsRegular() {
+		if d.IsDir() && rel != "." && identity.StaticPathFault(prefix, rel, true) != "" {
+			return fs.SkipDir
+		}
+		if !d.Type().IsRegular() || identity.StaticPathFault(prefix, rel, false) != "" {
 			return nil
 		}
 		info, err := d.Info()
@@ -225,7 +235,7 @@ func run(siteDir, outDir, stagingDir string, b *budget) error {
 		}
 		return nil
 	})
-	stopped := encodeAll(site, large, outDir, stagingDir, b, &manifest)
+	stopped := encodeAll(site, large, identity.StaticVariantPrefix(prefix), outDir, stagingDir, b, &manifest)
 	if listed {
 		// Without it the revision is served as one published before it.
 		_ = place(filepath.Join(outDir, identity.StaticManifestName), stagingDir, manifest.Write)
@@ -234,9 +244,10 @@ func run(siteDir, outDir, stagingDir string, b *budget) error {
 }
 
 // encodeAll writes the variants of the site files at rels, encoders files at
-// a time, and lists each one written in manifest. The first error other than
-// errUnreadable stops them: no file starts after it, and it is returned.
-func encodeAll(site *os.Root, rels []string, outDir, stagingDir string, b *budget,
+// a time, and lists each one written in manifest. A variant whose key under
+// variantPrefix the store cannot name is not written. The first error other
+// than errUnreadable stops them: no file starts after it, and it is returned.
+func encodeAll(site *os.Root, rels []string, variantPrefix, outDir, stagingDir string, b *budget,
 	manifest *staticserver.Manifest) error {
 	var mu sync.Mutex
 	var stopped error
@@ -253,6 +264,9 @@ func encodeAll(site *os.Root, rels []string, outDir, stagingDir string, b *budge
 				for _, coding := range staticserver.VariantCodings {
 					if halted() {
 						break
+					}
+					if identity.StaticKeyFault(variantPrefix+staticserver.VariantPath(coding, rel)) != "" {
+						continue
 					}
 					n, err := writeVariant(site, rel, coding, outDir, stagingDir, b)
 					if errors.Is(err, errUnreadable) {

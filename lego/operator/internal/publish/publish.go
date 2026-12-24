@@ -30,6 +30,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"math"
 	"path"
 	"slices"
 	"strconv"
@@ -318,6 +319,11 @@ type Observation struct {
 	CheckedOutAt time.Time
 	// Created reports that this call created the publish Job.
 	Created bool
+	// Unpublished is what a succeeded publish left out because the store
+	// cannot name it (w8-routine/m988), as its upload reported it
+	// (unpublishedFiles), with no generation; nil for none, and for a
+	// restore, which copies what the store holds.
+	Unpublished *appv1alpha1.UnpublishedFilesStatus
 }
 
 // NextLook is how long the reconciler waits before it observes an in-flight
@@ -368,10 +374,9 @@ func Ensure(ctx context.Context, o Options) (Observation, error) {
 	if podsErr != nil {
 		pods = nil
 	}
+	stored := slices.IndexFunc(pods, func(pod corev1.Pod) bool { return metav1.IsControlledBy(&pod, cur) && Stored(&pod) })
 	switch {
-	case execution.JobHasCondition(cur, batchv1.JobComplete) || slices.ContainsFunc(pods, func(pod corev1.Pod) bool {
-		return metav1.IsControlledBy(&pod, cur) && Stored(&pod)
-	}):
+	case execution.JobHasCondition(cur, batchv1.JobComplete) || stored >= 0:
 		// A pod of this Job that finished every step has stored the
 		// revision, whatever the Job reads after it: the Job turns Complete
 		// only once the kubelet has torn that pod down, 2–3 s later on
@@ -380,6 +385,9 @@ func Ensure(ctx context.Context, o Options) (Observation, error) {
 		obs := Observation{Phase: PhaseSucceeded}
 		if o.Repo != "" {
 			obs.StartedAt, obs.CheckedOutAt = cloneRunTimes(pods)
+		}
+		if stored >= 0 {
+			obs.Unpublished = unpublishedFiles(&pods[stored])
 		}
 		return obs, nil
 	case execution.JobHasCondition(cur, batchv1.JobFailed):
@@ -421,6 +429,28 @@ func Stored(pod *corev1.Pod) bool {
 		}
 	}
 	return len(pod.Spec.Containers) > 0
+}
+
+// unpublishedFiles is what the upload of pod, the pod that stored the
+// revision, left out because the store cannot name it, from its termination
+// message (identity.UnpublishedReport, w8-routine/m988). A Job whose pod was
+// swept before a pass saw it loses the report, never the publish.
+func unpublishedFiles(pod *corev1.Pod) *appv1alpha1.UnpublishedFilesStatus {
+	for _, cs := range pod.Status.ContainerStatuses {
+		if cs.Name != uploadStep || cs.State.Terminated == nil {
+			continue
+		}
+		left, more := identity.ParseUnpublishedReport(cs.State.Terminated.Message)
+		if len(left) == 0 && more == 0 {
+			return nil
+		}
+		rec := &appv1alpha1.UnpublishedFilesStatus{Files: make([]appv1alpha1.UnpublishedFile, len(left)), More: int32(min(more, math.MaxInt32))}
+		for i, f := range left {
+			rec.Files[i] = appv1alpha1.UnpublishedFile(f)
+		}
+		return rec
+	}
+	return nil
 }
 
 // cloneProgress places an in-flight direct publish from its Job's pods and
@@ -665,7 +695,7 @@ func stepFailureFallback(container string) string {
 		return "the retained publication could not be staged for restoring"
 	case variantsStep:
 		return "the compressed copies of the site's large files could not be prepared; this is a platform fault, not a problem with your site"
-	case "upload":
+	case uploadStep:
 		return "the site was built but could not be uploaded to the static-site store; this is a platform fault, not a problem with your site"
 	default:
 		return "the publish step failed without recording a reason"
@@ -842,7 +872,7 @@ func PublishJob(o Options) *batchv1.Job {
 // through bex's PublishBinary, else through aws-cli's sync.
 func stagedPod(o Options, awsImage string, uploadEnv []corev1.EnvVar, stage corev1.Container, pullSecrets []corev1.LocalObjectReference) corev1.PodSpec {
 	upload := corev1.Container{
-		Name:  "upload",
+		Name:  uploadStep,
 		Image: awsImage,
 		// --no-follow-symlinks prevents tenant-controlled output from
 		// turning /proc or another uploader-local path into an S3 object.
@@ -900,6 +930,12 @@ func stagedPod(o Options, awsImage string, uploadEnv []corev1.EnvVar, stage core
 // attempts) must not outlive a variants upload that fails: then the revision
 // has none, and is served as one published before manifests. A removal that
 // fails fails the attempt, as the site's own upload would.
+//
+// Both steps leave out a file whose key under the revision prefix the store
+// cannot name (identity.StaticKeyFault, w8-routine/m988), and a successful
+// upload lists each on /dev/termination-log, which Ensure reads back
+// (unpublishedFiles). That is its own report, never a quote of the store, so
+// the default ReadFile policy keeps the credentials it holds out of it.
 func addVariantsStep(pod *corev1.PodSpec, o Options) {
 	pod.Volumes = append(pod.Volumes, corev1.Volume{
 		Name:         variantsVolume,
@@ -908,7 +944,8 @@ func addVariantsStep(pod *corev1.PodSpec, o Options) {
 	upload := &pod.Containers[0]
 	upload.Image = o.HelperImage
 	upload.Command = []string{PublishBinary, "upload", "-endpoint", o.Store.Endpoint, "-bucket", o.Store.Bucket,
-		"-prefix", o.Prefix(), "-site", outMount, "-variants", variantsTree, "-variants-running", variantsRunning}
+		"-prefix", o.Prefix(), "-site", outMount, "-variants", variantsTree, "-variants-running", variantsRunning,
+		"-termination-log", "/dev/termination-log"}
 	upload.Args = nil
 	upload.SecurityContext = uploadSecurityContext()
 	upload.VolumeMounts = append(upload.VolumeMounts, corev1.VolumeMount{Name: variantsVolume, MountPath: variantsMount, ReadOnly: true})
@@ -920,7 +957,7 @@ func addVariantsStep(pod *corev1.PodSpec, o Options) {
 		Name:  variantsStep,
 		Image: o.HelperImage,
 		Command: []string{
-			VariantsBinary, "-site", outMount, "-out", variantsTree, "-staging", variantsStaging, "-running", variantsRunning,
+			VariantsBinary, "-site", outMount, "-out", variantsTree, "-staging", variantsStaging, "-running", variantsRunning, "-prefix", o.Prefix(),
 			"-max-bytes", strconv.Itoa(variantsMaxBytes), "-max-duration", variantsTimeout.String(),
 		},
 		VolumeMounts: []corev1.VolumeMount{
@@ -977,6 +1014,9 @@ func restorePod(o Options, env []corev1.EnvVar) corev1.PodSpec {
 
 // restoreStep names the step that stages, or copies, a retained publication.
 const restoreStep = "fetch"
+
+// uploadStep names the step that stores a staged site.
+const uploadStep = "upload"
 
 // restoreEmptyDirLimit bounds the volume a restore carries and never uses.
 const restoreEmptyDirLimit = "16Mi"

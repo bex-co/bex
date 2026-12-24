@@ -1137,6 +1137,20 @@ func (m *memStore) SetDeployRollbackRuntime(_ context.Context, id, note string) 
 	return nil
 }
 
+// SetDeployUnpublished mirrors PGStore: open rows only, the first record
+// stands.
+func (m *memStore) SetDeployUnpublished(_ context.Context, id string, rec DeployUnpublished) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	d, ok := m.deploys[id]
+	if !ok || d.FinishedAt != nil || rec.empty() || d.Unpublished != nil {
+		return nil
+	}
+	d.Unpublished = &rec
+	m.deploys[id] = d
+	return nil
+}
+
 // AddDeployQueuedWait mirrors PGStore: a created or queued row only, each
 // wait once, in the order first seen.
 func (m *memStore) AddDeployQueuedWait(_ context.Context, id string, wait DeployQueuedWait) error {

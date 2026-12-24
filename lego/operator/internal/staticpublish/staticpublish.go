@@ -20,12 +20,16 @@ limitations under the License.
 // It replaces `aws s3 sync`, which stored a site ten files at a time behind
 // a Python start-up, and the rollback's download and re-upload of every byte.
 //
-//	static-publish upload -endpoint E -bucket B -prefix P -site DIR [-variants DIR [-variants-running F]]
+//	static-publish upload -endpoint E -bucket B -prefix P -site DIR [-variants DIR [-variants-running F]] [-termination-log F]
 //	static-publish copy   -endpoint E -bucket B -prefix P -source S [-termination-log F]
 //
 // upload stores the staged site under the revision prefix P as the sync did:
 // every regular file, typed as that uploader typed it (guessType), symlinks
-// skipped, and every other key under P removed. With -variants it first
+// skipped, and every other key under P removed. A file whose key the store
+// cannot name (identity.StaticKeyFault: not UTF-8, holding a line feed, past
+// 1,024 bytes) is left out, which no visitor could reach anyway, and a
+// successful upload lists each on -termination-log (identity.UnpublishedReport),
+// for the deploy's log to name (w8-routine/m988). With -variants it first
 // removes the revision's manifest (identity.StaticManifestKey), so one an
 // earlier attempt stored never describes other files, and after the site it
 // stores the variants step's output under P's variant prefix, untyped, the
@@ -80,7 +84,8 @@ func Main() int {
 type config struct {
 	endpoint, bucket, prefix        string
 	site, variants, variantsRunning string // upload
-	source, terminationLog          string // copy
+	source                          string // copy
+	terminationLog                  string
 }
 
 // run carries out one mode and returns the process's exit status: 0, 1 for a
@@ -102,7 +107,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 	flags.StringVar(&c.variants, "variants", "", "upload: the variants step's output")
 	flags.StringVar(&c.variantsRunning, "variants-running", "", "upload: the file the variants step holds locked while it runs")
 	flags.StringVar(&c.source, "source", "", "copy: the retained publication's prefix, ending in /")
-	flags.StringVar(&c.terminationLog, "termination-log", "", "copy: where a failure's sentence is written")
+	flags.StringVar(&c.terminationLog, "termination-log", "", "copy: where a failure's sentence is written; upload: where the files left out are listed")
 	if err := flags.Parse(args[1:]); err != nil {
 		return 1
 	}

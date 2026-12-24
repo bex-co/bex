@@ -18,7 +18,9 @@ limitations under the License.
 // names (w2/m75, docs/ADR074-workspace-scoped-artifact-identity.md): Zot
 // repository, htpasswd user, pull Secret, static-site prefix, and the
 // future build-cache repository. Call sites must not concatenate App.Name
-// into those identities themselves.
+// into those identities themselves. It also holds the one rule for which
+// static-site keys the store can name, and how a publish reports the files
+// it leaves out by it (statickey.go, w8-routine/m988).
 package identity
 
 import (

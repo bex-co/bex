@@ -1052,6 +1052,19 @@ func queuedWaits(waits []store.DeployQueuedWait) []logs.QueuedWait {
 	return out
 }
 
+// unpublished is what a static deploy row records its publish left out
+// (w8-routine/m988), as the deploy log narrates it.
+func unpublished(rec *store.DeployUnpublished) logs.Unpublished {
+	if rec == nil {
+		return logs.Unpublished{}
+	}
+	out := logs.Unpublished{More: rec.More, Files: make([]logs.UnpublishedFile, len(rec.Files))}
+	for i, f := range rec.Files {
+		out.Files[i] = logs.UnpublishedFile(f)
+	}
+	return out
+}
+
 // datastoreLogsAdapter projects the shared log service onto the datastore log
 // seam. Postgres and Key Value both alias datastorelogs.Query/Entry, so one
 // concrete adapter serves both fields rather than a copy per datastore.
@@ -1228,7 +1241,7 @@ func NewServer(base *core.Base, d Deps) *Server {
 					RolloutStartedAt: at(r.Rollout.StartedAt), AppStartedAt: r.Rollout.AppStarts, AppRestarts: instanceRestarts(r.Rollout.AppRestarts), StartCommand: r.Rollout.Command, InstanceAnnounces: r.Rollout.InstanceAnnounces, WebConcurrencyDefault: r.Rollout.WebConcurrency, FirstExitAt: at(r.Rollout.FirstExitAt), FirstExitCode: r.Rollout.FirstExitCode, LiveURLs: r.LiveURLs, CloneLines: r.CloneLines, CloneAccessLost: r.CloneAccessLost, CloneStartedAt: at(r.CloneStartedAt), CloneCheckedOutAt: at(r.CloneCheckedOutAt), RollbackRuntimeNote: r.RollbackRuntimeNote,
 					PreDeploy: logs.PreDeployRun{Status: r.PreDeployStatus, StartedAt: at(r.PreDeployRun.StartedAt), ContainerStartedAt: at(r.PreDeployRun.ContainerStartedAt), FinishedAt: at(r.PreDeployRun.FinishedAt),
 						Command: r.PreDeployRun.Command, Native: r.PreDeployRun.Native, ExitCode: r.PreDeployRun.ExitCode, OOMKilled: r.PreDeployRun.OOMKilled},
-					QueuedWaits: queuedWaits(r.QueuedWaits), ReadAt: readAt})
+					QueuedWaits: queuedWaits(r.QueuedWaits), Unpublished: unpublished(r.Unpublished), ReadAt: readAt})
 			}
 			return out, nil
 		}

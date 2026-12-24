@@ -1613,6 +1613,15 @@ func (r *Reconciler) stampReleaseRecords(ctx context.Context, open Deploy, cur *
 			log.Printf("controlplane: set deploy rollback runtime %s: %v", open.ID, err)
 		}
 	}
+	// w8-routine/m988: what this row's own static publish left out because
+	// the store cannot name it, stamped before the transition below closes
+	// the row live, so its log names each file before `==> Your site is
+	// live 🎉`.
+	if rec, ok := unpublishedFor(cur, open.Generation); ok && open.Unpublished == nil {
+		if err := r.Store.SetDeployUnpublished(ctx, open.ID, rec); err != nil {
+			log.Printf("controlplane: set deploy unpublished files %s: %v", open.ID, err)
+		}
+	}
 	// w22/073: a linked datastore or service the row's own release waits
 	// for while the row is queued, kept on the row so its log keeps the wait
 	// line once the deploy starts. Stamped before the transition below takes
@@ -1755,6 +1764,22 @@ func rollbackRuntimeFor(app *appv1alpha1.App, generation int64) string {
 		return ""
 	}
 	return rec.Message
+}
+
+// unpublishedFor is what one static deploy row's release generation's
+// publish left out because the store cannot name it
+// (status.unpublishedFiles, w8-routine/m988). ok is false when the record is
+// another release's, or there is none.
+func unpublishedFor(app *appv1alpha1.App, generation int64) (DeployUnpublished, bool) {
+	rec := app.Status.UnpublishedFiles
+	if rec == nil || generation <= 0 || rec.Generation != generation {
+		return DeployUnpublished{}, false
+	}
+	out := DeployUnpublished{More: int(rec.More), Files: make([]DeployUnpublishedFile, len(rec.Files))}
+	for i, f := range rec.Files {
+		out.Files[i] = DeployUnpublishedFile(f)
+	}
+	return out, !out.empty()
 }
 
 // releaseRolloutFor is the operator's record of one deploy row's release

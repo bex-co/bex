@@ -339,7 +339,7 @@ func TestNoCacheReadsNoManifest(t *testing.T) {
 // before any manifest is read.
 func TestGitAndOverlongPathsAnswerBeforeTheManifest(t *testing.T) {
 	h, origin := newManifestHandler(t, Site{}, map[string]Object{key(".git/config"): {Body: []byte("[core]")}})
-	for _, p := range []string{"/.git/config", "/" + strings.Repeat("a", maxObjectKeyBytes)} {
+	for _, p := range []string{"/.git/config", "/" + strings.Repeat("a", identity.MaxStaticKeyBytes)} {
 		if rec := do(h, http.MethodGet, p); rec.Code != http.StatusNotFound {
 			t.Errorf("GET %.40s… = %d, want 404", p, rec.Code)
 		}

@@ -5812,6 +5812,8 @@ func (r *AppReconciler) publishStaticRevision(ctx context.Context, app *appv1alp
 	cloneStamped := direct && stampCloneLines(app, appv1alpha1.CloneLinesNarration, accessLost, obs.StartedAt, obs.CheckedOutAt)
 	switch obs.Phase {
 	case publish.PhaseSucceeded:
+		// Rides the status write that records the published revision.
+		recordUnpublished(app, obs)
 		return ctrl.Result{}, nil
 	case publish.PhaseWaiting:
 		// A direct publish's clone is a build that has not started: Render's
@@ -5847,6 +5849,17 @@ func (r *AppReconciler) publishStaticRevision(ctx context.Context, app *appv1alp
 	// In flight: hand the worker back; the requeue re-observes the Job
 	// (Ensure is create/get, never a wait).
 	return ctrl.Result{RequeueAfter: obs.NextLook(direct)}, nil
+}
+
+// recordUnpublished records what the release's publish left out because the
+// store cannot name it (status.unpublishedFiles, w8-routine/m988), which
+// bex-api copies onto its deploy row for the log to name each file, or clears
+// an earlier release's record when it left out nothing.
+func recordUnpublished(app *appv1alpha1.App, obs publish.Observation) {
+	app.Status.UnpublishedFiles = obs.Unpublished
+	if obs.Unpublished != nil {
+		app.Status.UnpublishedFiles.Generation = releaseGeneration(app)
+	}
 }
 
 // installHandoverRequeue is how soon the pass after a hand-over

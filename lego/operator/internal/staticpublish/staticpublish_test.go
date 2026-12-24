@@ -20,6 +20,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -28,6 +30,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bex-co/bex/lego/operator/internal/identity"
 	"github.com/bex-co/bex/lego/operator/internal/publish"
 )
 
@@ -328,19 +331,119 @@ func TestUploadStoresALargeFileInTheSyncsParts(t *testing.T) {
 }
 
 // A file the sync would have skipped with a warning is left out and the
-// upload exits 2, the sync's status, after storing every other file.
+// upload exits 2, the sync's status, after storing every other file. It
+// reports nothing on its termination log, whatever else it left out, so the
+// deploy's failure reads as it did.
 func TestUploadSkipsWhatTheSyncSkippedAndSaysSo(t *testing.T) {
 	store, server := newFakeStore(t)
-	site := writeTree(t, map[string]string{"index.html": "ok"})
+	site := writeTree(t, map[string]string{"index.html": "ok", "a\nb.txt": "lf"})
 	if err := syscall.Mkfifo(filepath.Join(site, "pipe"), 0o644); err != nil {
 		t.Skipf("mkfifo: %v", err)
 	}
-	code, said := runPublish(t, server.URL, "upload", "-prefix", sitePrefix, "-site", site)
+	term := filepath.Join(t.TempDir(), "termination-log")
+	code, said := runPublish(t, server.URL, "upload", "-prefix", sitePrefix, "-site", site, "-termination-log", term)
 	if code != 2 || !strings.Contains(said, `"pipe"`) {
 		t.Fatalf("upload = %d, %q; want 2 naming the FIFO", code, said)
 	}
 	if got := store.keys(sitePrefix); !slices.Equal(got, []string{sitePrefix + "index.html"}) {
 		t.Fatalf("site keys = %q", got)
+	}
+	if _, err := os.Stat(term); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a failed upload wrote its termination log (%v)", err)
+	}
+}
+
+// writeUnnameable writes the files whose names the store cannot hold beside
+// a site's own (w8-routine/m988), and skips the test on a filesystem that
+// refuses a name that is not UTF-8 (APFS).
+func writeUnnameable(t *testing.T, site string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(site, "caf\xe9-l1.txt"), []byte("x"), 0o644); errors.Is(err, syscall.EILSEQ) {
+		t.Skip("this filesystem refuses a name that is not UTF-8")
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{"docs/\xff/x.html", "docs/\xff/y.html", "a\nb.txt", deepFile} {
+		p := filepath.Join(site, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// deepFile is a path of 1,010 bytes, five nested 200-character directories and
+// f.txt, as w8-routine/484's repro wrote: under sitePrefix its key passes the
+// store's 1,024 bytes, while its directories' keys do not.
+var deepFile = strings.Repeat(strings.Repeat("d", 200)+"/", 5) + "f.txt"
+
+// A file whose name the store cannot hold (not UTF-8, holding a line feed, a
+// key past 1,024 bytes) is left out and never sent; the rest of the site is
+// stored, a symlink is still skipped silently, and the upload exits 0. Its
+// termination log lists each, a directory under a bad name once, in the form
+// the deploy log shows.
+func TestUploadLeavesOutWhatTheStoreCannotNameAndListsIt(t *testing.T) {
+	store, server := newFakeStore(t)
+	site := writeTree(t, map[string]string{"index.html": "ok", "café.txt": "utf-8", "docs/ok.html": "ok"})
+	writeUnnameable(t, site)
+	if err := os.Symlink("/etc/passwd", filepath.Join(site, "leak")); err != nil {
+		t.Fatal(err)
+	}
+	term := filepath.Join(t.TempDir(), "termination-log")
+	code, said := runPublish(t, server.URL, "upload", "-prefix", sitePrefix, "-site", site, "-termination-log", term)
+	if code != 0 {
+		t.Fatalf("upload = %d, %s; want 0", code, said)
+	}
+	want := []string{sitePrefix + "café.txt", sitePrefix + "docs/ok.html", sitePrefix + "index.html"}
+	if got := store.keys(sitePrefix); !slices.Equal(got, want) {
+		t.Fatalf("site keys = %q, want %q", got, want)
+	}
+	for _, r := range store.requests() {
+		if strings.Contains(r, "\xe9") || strings.Contains(r, "\xff") || strings.Contains(r, "\n") || strings.Contains(r, "/f.txt") {
+			t.Errorf("sent a request for a file the store cannot name: %.80q", r)
+		}
+	}
+	report, err := os.ReadFile(term)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, more := identity.ParseUnpublishedReport(string(report))
+	wantLeft := []identity.UnpublishedFile{
+		{Path: `a\x0ab.txt`, Reason: identity.StaticKeyLineFeed},
+		{Path: `caf\xe9-l1.txt`, Reason: identity.StaticKeyNotUTF8},
+		{Path: identity.ShownStaticPath(deepFile), Reason: identity.StaticKeyTooLong},
+		{Path: `docs/\xff/`, Reason: identity.StaticKeyNotUTF8},
+	}
+	if !slices.Equal(files, wantLeft) || more != 0 {
+		t.Fatalf("reported %q and %d more, want %q", files, more, wantLeft)
+	}
+}
+
+// The upload stores a key of exactly the store's 1,024 bytes and leaves out
+// one byte more, as the static server answers them (unstorableKey), and a
+// directory whose key with its slash passes the cap goes as one entry.
+func TestUploadLeavesOutAKeyPastTheStoresCapAndNoShorter(t *testing.T) {
+	store, server := newFakeStore(t)
+	dir := strings.Repeat("d", 250) + "/"
+	room := identity.MaxStaticKeyBytes - len(sitePrefix) - 4*len(dir) // bytes left for a file name four levels down
+	fits := strings.Repeat(dir, 4) + strings.Repeat("f", room)
+	over := strings.Repeat(dir, 4) + strings.Repeat("g", room+1)
+	tooDeep := strings.Repeat(dir, 4) + strings.Repeat("h", room) + "/x.html"
+	site := writeTree(t, map[string]string{fits: "fits", over: "over", tooDeep: "deep", "index.html": "ok"})
+	term := filepath.Join(t.TempDir(), "termination-log")
+	if code, said := runPublish(t, server.URL, "upload", "-prefix", sitePrefix, "-site", site, "-termination-log", term); code != 0 {
+		t.Fatalf("upload = %d, %s", code, said)
+	}
+	if len(sitePrefix+fits) != identity.MaxStaticKeyBytes || store.object(sitePrefix+fits) == nil || store.object(sitePrefix+over) != nil {
+		t.Fatalf("stored %d keys; want the %d-byte one and not one byte longer", len(store.keys(sitePrefix)), identity.MaxStaticKeyBytes)
+	}
+	report, _ := os.ReadFile(term)
+	files, _ := identity.ParseUnpublishedReport(string(report))
+	if len(files) != 2 || files[0].Reason != identity.StaticKeyTooLong || !strings.HasSuffix(files[0].Path, "g") ||
+		files[1].Reason != identity.StaticKeyTooLong || !strings.HasSuffix(files[1].Path, "h/") {
+		t.Fatalf("reported %q, want the long file and the directory past the cap", files)
 	}
 }
 
@@ -576,7 +679,7 @@ func TestThePublishJobsStepsRunAgainstTheStore(t *testing.T) {
 		Workspace: "tea-x", Revision: "rev-3", Namespace: "bex-build", HelperImage: "ghcr.io/bex-co/bex:test",
 		Store: publish.Store{Bucket: "bex-static", Endpoint: "https://s3.example.invalid", Secret: "bex-static-publish-s3"},
 	}
-	site := writeTree(t, map[string]string{"index.html": "v3"})
+	site := writeTree(t, map[string]string{"index.html": "v3", "a\nb.txt": "lf"})
 	variants := writeTree(t, map[string]string{"manifest.gz": "M3"})
 	// The variants step beside the upload has ended: its lock is free.
 	running := filepath.Join(t.TempDir(), "running")
@@ -586,14 +689,18 @@ func TestThePublishJobsStepsRunAgainstTheStore(t *testing.T) {
 	if upload.Name != "upload" || upload.Command[0] != publish.PublishBinary {
 		t.Fatalf("upload runs %q", upload.Command)
 	}
+	report := filepath.Join(t.TempDir(), "termination-log")
 	args := retarget(upload.Command[1:], map[string]string{"https://s3.example.invalid": server.URL, "/out": site,
-		"/variants/encoded": variants, "/variants/running": running})
+		"/variants/encoded": variants, "/variants/running": running, "/dev/termination-log": report})
 	var said bytes.Buffer
 	if code := run(context.Background(), args, func(k string) string { return testEnv[k] }, &said); code != 0 {
 		t.Fatalf("upload step = %d, %s", code, said.String())
 	}
 	if got := store.keys("tea-x/web/"); !slices.Equal(got, []string{manifestKey, sitePrefix + "index.html"}) {
 		t.Fatalf("stored %q", got)
+	}
+	if b, _ := os.ReadFile(report); string(b) != "lineFeed a\\x0ab.txt\n" {
+		t.Fatalf("upload step reported %q on its termination log, want the file it left out", b)
 	}
 
 	o.Image, o.PublishPath, o.SourcePrefix, o.Revision = "", "", sitePrefix, "rev-4"

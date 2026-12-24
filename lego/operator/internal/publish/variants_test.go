@@ -25,6 +25,8 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
+
+	"github.com/bex-co/bex/lego/operator/internal/identity"
 )
 
 const testHelperImage = "ghcr.io/bex-co/bex@sha256:0000000000000000000000000000000000000000000000000000000000000000"
@@ -78,7 +80,7 @@ func TestEverySourceModeRunsTheVariantsStepBesideTheUpload(t *testing.T) {
 			}
 			args := strings.Join(step.Command, " ")
 			for _, want := range []string{
-				"-site " + outMount, "-out " + variantsTree, "-staging " + variantsStaging, "-running " + variantsRunning,
+				"-site " + outMount, "-out " + variantsTree, "-staging " + variantsStaging, "-running " + variantsRunning, "-prefix mysite/rev-3/",
 				"-max-bytes " + strconv.Itoa(variantsMaxBytes), "-max-duration " + variantsTimeout.String(),
 			} {
 				if !strings.Contains(args, want) {
@@ -90,11 +92,29 @@ func TestEverySourceModeRunsTheVariantsStepBesideTheUpload(t *testing.T) {
 			}
 			upload := pod.Containers[1]
 			if want := []string{PublishBinary, "upload", "-endpoint", o.Store.Endpoint, "-bucket", "bex-static",
-				"-prefix", "mysite/rev-3/", "-site", outMount, "-variants", variantsTree, "-variants-running", variantsRunning}; upload.Image != testHelperImage ||
+				"-prefix", "mysite/rev-3/", "-site", outMount, "-variants", variantsTree, "-variants-running", variantsRunning,
+				"-termination-log", "/dev/termination-log"}; upload.Image != testHelperImage ||
 				!slices.Equal(upload.Command, want) || len(upload.Args) != 0 {
 				t.Errorf("upload runs %s %q %q, want bex's image's %q", upload.Image, upload.Command, upload.Args, want)
 			}
 		})
+	}
+}
+
+// The upload's report of what it left out (identity.UnpublishedReport) fits
+// its termination message whole: the kubelet keeps 4 KiB of one container's
+// and 12 KiB of a pod's, split evenly among its containers, and cuts the
+// rest, so a step added to the pod would cut the report's closing count.
+func TestTheUploadsReportFitsItsTerminationMessage(t *testing.T) {
+	clone := testOptions()
+	clone.Image, clone.Repo = "", "https://github.com/bex-co/site"
+	for name, o := range map[string]Options{"extract": testOptions(), "clone": clone} {
+		pod := variantsJob(o)
+		steps := len(pod.InitContainers) + len(pod.Containers)
+		if share := min(4<<10, (12<<10)/steps); identity.MaxUnpublishedReportBytes > share {
+			t.Errorf("%s: the report holds %d bytes, but the kubelet keeps %d of each of the pod's %d containers' messages",
+				name, identity.MaxUnpublishedReportBytes, share, steps)
+		}
 	}
 }
 

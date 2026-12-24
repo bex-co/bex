@@ -30,6 +30,8 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/sync/semaphore"
+
+	"github.com/bex-co/bex/lego/operator/internal/identity"
 )
 
 // fakeOrigin is an in-memory object store keyed by full object key; it counts
@@ -55,7 +57,7 @@ func (f *fakeOrigin) Get(ctx context.Context, key string) (Object, error) {
 	}
 	// Emulate the store's key cap: real S3 answers a key past 1024 bytes with a
 	// KeyTooLongError client error, not a clean not-found (w6/047).
-	if len(key) > maxObjectKeyBytes {
+	if len(key) > identity.MaxStaticKeyBytes {
 		return Object{}, errors.New("api error KeyTooLongError: your key is too long")
 	}
 	// The store refuses a key that is not UTF-8 or holds a line feed with an
@@ -296,11 +298,11 @@ func TestImplicitSPAFallback(t *testing.T) {
 }
 
 func TestOverlongPathIs404NotOriginError(t *testing.T) {
-	// The store caps object keys at maxObjectKeyBytes; a request path whose
+	// The store caps object keys at identity.MaxStaticKeyBytes; a request path whose
 	// derived key is longer can never match an object, so it must be a hard 404
 	// with no origin round trip — not even the SPA fallback — rather than a 502
 	// "origin error" from the store's key-length complaint (w6/047).
-	pad := maxObjectKeyBytes - len(key("")) // longest legal site-relative key
+	pad := identity.MaxStaticKeyBytes - len(key("")) // longest legal site-relative key
 	deep := strings.Repeat("a", pad-len(".html")) + ".html"
 	h, origin := newTestHandler(t, Site{}, map[string]Object{
 		key(deep):         {Body: []byte("deep"), ContentType: "text/html"},
@@ -325,7 +327,7 @@ func TestOverlongPathIs404NotOriginError(t *testing.T) {
 		t.Errorf("SPA fallback fetched index.html %d times for impossible keys, want 0", n)
 	}
 	for k, n := range origin.gets {
-		if len(k) > maxObjectKeyBytes {
+		if len(k) > identity.MaxStaticKeyBytes {
 			t.Errorf("origin saw impossible %d-byte key (%d gets)", len(k), n)
 		}
 	}
@@ -768,14 +770,14 @@ func TestErrorResponsesCarryCustomHeaders(t *testing.T) {
 	})
 
 	t.Run("404 overlong path", func(t *testing.T) {
-		pad := maxObjectKeyBytes - len(key(""))
+		pad := identity.MaxStaticKeyBytes - len(key(""))
 		p := "/" + strings.Repeat("a", pad+1-len(".html")) + ".html"
 		h, _ := newTestHandler(t, Site{Headers: markerHeaders()}, nil)
 		assertBareNotFound(t, do(h, http.MethodGet, p))
 	})
 
 	t.Run("404 overlong rewrite target", func(t *testing.T) {
-		pad := maxObjectKeyBytes - len(key(""))
+		pad := identity.MaxStaticKeyBytes - len(key(""))
 		dest := "/" + strings.Repeat("b", pad+1-len(".html")) + ".html"
 		h, _ := newTestHandler(t, Site{
 			Headers: markerHeaders(),

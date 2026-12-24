@@ -25,7 +25,6 @@ import (
 	"os"
 	"syscall"
 	"time"
-	"unicode/utf8"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -43,7 +42,7 @@ func upload(ctx context.Context, s *store, c config, stderr io.Writer) int {
 			return 1
 		}
 	}
-	skipped, err := s.syncDir(ctx, c.site, c.prefix, true, stderr)
+	left, skipped, err := s.syncDir(ctx, c.site, c.prefix, true, stderr)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "static-publish: store the site: %v\n", err)
 		return 1
@@ -54,12 +53,19 @@ func upload(ctx context.Context, s *store, c config, stderr io.Writer) int {
 		}
 		// The site is published whatever happens to its variants: a file
 		// without one is served identity.
-		if _, err := s.syncDir(ctx, c.variants, identity.StaticVariantPrefix(c.prefix), false, stderr); err != nil {
+		if _, _, err := s.syncDir(ctx, c.variants, identity.StaticVariantPrefix(c.prefix), false, stderr); err != nil {
 			_, _ = fmt.Fprintf(stderr, "static-publish: store the variants: %v\n", err)
 		}
 	}
 	if skipped {
 		return 2
+	}
+	// The site is published without them, and the deploy's log names each
+	// (w8-routine/m988).
+	if report := identity.UnpublishedReport(left); report != "" && c.terminationLog != "" {
+		if err := os.WriteFile(c.terminationLog, []byte(report), 0o644); err != nil {
+			_, _ = fmt.Fprintf(stderr, "static-publish: report the files left out: %v\n", err)
+		}
 	}
 	return 0
 }
@@ -136,21 +142,23 @@ type localFile struct {
 // syncDir makes the objects under prefix the regular files of dir: each is
 // stored (typed by guessType when typed, else with no type), and every other
 // key under prefix is removed, as `aws s3 sync --delete --no-follow-symlinks`
-// did. A symlink is left out silently. A file or directory the sync would
-// have skipped with a warning (one it cannot read, a FIFO, socket or device,
-// a name that is not UTF-8) is left out and reported: skipped is true, the
+// did. A symlink is left out silently. A file whose key the store cannot name
+// (identity.StaticKeyFault), or a directory whose every file's key it cannot,
+// is left out and returned in left: no visitor could reach it. A file or
+// directory the sync would have skipped with a warning (one it cannot read, a
+// FIFO, socket or device) is left out and reported: skipped is true, the
 // sync's exit status 2. In the variants tree the manifest goes after every
 // variant.
-func (s *store) syncDir(ctx context.Context, dir, prefix string, typed bool, stderr io.Writer) (skipped bool, err error) {
+func (s *store) syncDir(ctx context.Context, dir, prefix string, typed bool, stderr io.Writer) (left []identity.UnpublishedFile, skipped bool, err error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return false, err
+		return nil, false, err
 	}
 	defer func() { _ = root.Close() }()
-	files, skipped := walk(root, stderr)
+	files, left, skipped := walk(root, prefix, stderr)
 	stored, err := s.list(ctx, prefix)
 	if err != nil {
-		return skipped, fmt.Errorf("list %s: %w", prefix, err)
+		return left, skipped, fmt.Errorf("list %s: %w", prefix, err)
 	}
 	keep := make(map[string]bool, len(files))
 	var last []localFile
@@ -165,22 +173,32 @@ func (s *store) syncDir(ctx context.Context, dir, prefix string, typed bool, std
 		g.Go(func() error { return s.put(gctx, root, f, prefix, typed) })
 	}
 	if err := g.Wait(); err != nil {
-		return skipped, err
+		return left, skipped, err
 	}
 	for _, f := range last {
 		if err := s.put(ctx, root, f, prefix, typed); err != nil {
-			return skipped, err
+			return left, skipped, err
 		}
 	}
-	return skipped, s.prune(ctx, stored, keep)
+	return left, skipped, s.prune(ctx, stored, keep)
 }
 
-// walk lists the regular files under root, reporting each entry the sync
-// would have skipped with a warning.
-func walk(root *os.Root, stderr io.Writer) (files []localFile, skipped bool) {
+// walk lists the regular files under root that the store can name under
+// prefix, and those it cannot (identity.StaticPathFault, a directory with a
+// fault as one entry), reporting each entry the sync would have skipped with
+// a warning.
+func walk(root *os.Root, prefix string, stderr io.Writer) (files []localFile, left []identity.UnpublishedFile, skipped bool) {
 	skip := func(rel, why string) {
 		skipped = true
 		_, _ = fmt.Fprintf(stderr, "static-publish: skipped %q: %s\n", rel, why)
+	}
+	leave := func(rel string, dir bool, fault string) {
+		shown := identity.ShownStaticPath(rel)
+		if dir {
+			shown += "/"
+		}
+		left = append(left, identity.UnpublishedFile{Path: shown, Reason: fault})
+		_, _ = fmt.Fprintf(stderr, "static-publish: left out %s: the store cannot name it (%s)\n", shown, fault)
 	}
 	_ = fs.WalkDir(root.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
 		switch {
@@ -188,13 +206,20 @@ func walk(root *os.Root, stderr io.Writer) (files []localFile, skipped bool) {
 			// A directory that cannot be read, which WalkDir then leaves.
 			skip(rel, err.Error())
 			return nil
-		case d.Type()&fs.ModeSymlink != 0, d.IsDir():
+		case d.Type()&fs.ModeSymlink != 0, rel == ".":
 			return nil
-		case !utf8.ValidString(rel):
-			skip(rel, "the name is not UTF-8")
+		case d.IsDir():
+			if fault := identity.StaticPathFault(prefix, rel, true); fault != "" {
+				leave(rel, true, fault)
+				return fs.SkipDir
+			}
 			return nil
 		case !d.Type().IsRegular():
 			skip(rel, "not a regular file")
+			return nil
+		}
+		if fault := identity.StaticPathFault(prefix, rel, false); fault != "" {
+			leave(rel, false, fault)
 			return nil
 		}
 		info, err := d.Info()
@@ -205,7 +230,7 @@ func walk(root *os.Root, stderr io.Writer) (files []localFile, skipped bool) {
 		files = append(files, localFile{rel: rel, size: info.Size()})
 		return nil
 	})
-	return files, skipped
+	return files, left, skipped
 }
 
 // put stores f as prefix+f.rel: in one request below partSize, else in parts.

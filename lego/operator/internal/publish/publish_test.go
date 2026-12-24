@@ -18,6 +18,8 @@ package publish
 
 import (
 	"context"
+	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -31,6 +33,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
+	"github.com/bex-co/bex/lego/operator/internal/identity"
 	"github.com/bex-co/bex/lego/types/renderlog"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -1290,6 +1293,43 @@ func TestAPublishSucceedsOnceAPodOfItsJobStoredTheRevision(t *testing.T) {
 			State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 0}}})
 		if got := phase(t, o).Phase; got != PhaseSucceeded {
 			t.Errorf("phase = %q, want %q", got, PhaseSucceeded)
+		}
+	})
+
+	t.Run("the files its upload left out", func(t *testing.T) {
+		o, cl, job := dispatch(t, testOptions())
+		left := make([]identity.UnpublishedFile, identity.MaxUnpublishedFiles+2)
+		for i := range left {
+			left[i] = identity.UnpublishedFile{Path: fmt.Sprintf(`%d-caf\xe9.txt`, i), Reason: identity.StaticKeyNotUTF8}
+		}
+		left[1] = identity.UnpublishedFile{Path: `docs/\xff/`, Reason: identity.StaticKeyNotUTF8}
+		left[2] = identity.UnpublishedFile{Path: `a\x0ab.txt`, Reason: identity.StaticKeyLineFeed}
+		left[3] = identity.UnpublishedFile{Path: "d/f.txt", Reason: identity.StaticKeyTooLong}
+		stored := upload(0)
+		stored.State.Terminated.Message = identity.UnpublishedReport(left)
+		failed := upload(1)
+		failed.State.Terminated.Message = identity.UnpublishedReport([]identity.UnpublishedFile{{Path: "not-this-attempts.txt", Reason: identity.StaticKeyTooLong}})
+		addPod(t, cl, job, "first", "uid-publish-job", nil, failed)
+		addPod(t, cl, job, "second", "uid-publish-job", nil, stored)
+		addPod(t, cl, job, "stray", "uid-earlier-job", nil, failed)
+		obs := phase(t, o)
+		want := &appv1alpha1.UnpublishedFilesStatus{More: 2}
+		for _, f := range left[:identity.MaxUnpublishedFiles] {
+			want.Files = append(want.Files, appv1alpha1.UnpublishedFile(f))
+		}
+		if obs.Phase != PhaseSucceeded || !reflect.DeepEqual(obs.Unpublished, want) {
+			t.Errorf("succeeded = %+v, want the stored attempt's %d files and 2 more", obs, identity.MaxUnpublishedFiles)
+		}
+		if got := obs.Unpublished.Files[2]; got.Reason != appv1alpha1.UnpublishedLineFeed || got.Path != `a\x0ab.txt` {
+			t.Errorf("a line feed's file = %+v", got)
+		}
+	})
+
+	t.Run("an upload that left nothing out", func(t *testing.T) {
+		o, cl, job := dispatch(t, testOptions())
+		addPod(t, cl, job, "attempt", "uid-publish-job", nil, upload(0))
+		if obs := phase(t, o); obs.Phase != PhaseSucceeded || obs.Unpublished != nil {
+			t.Errorf("succeeded = %+v, want nothing left out", obs)
 		}
 	})
 

@@ -545,6 +545,12 @@ type Deploy struct {
 	// first saw them (AddDeployQueuedWait); nil is none. The deploy log keeps
 	// their wait lines after the deploy starts; not a Render deploy field.
 	QueuedWaits []DeployQueuedWait `json:"-"`
+	// Unpublished is what a static deploy's publish left out because the
+	// static-site store cannot name it (status.unpublishedFiles,
+	// w8-routine/m988), stamped once while the row was open
+	// (SetDeployUnpublished); nil is none. The deploy log names each file;
+	// not a Render deploy field.
+	Unpublished *DeployUnpublished `json:"-"`
 	// LiveURLs are the URLs a web service's deploy went live at, primary
 	// first, recorded once by its live close (w32/m567); nil is no record.
 	// The deploy log closes with Render's primary URL block from them, so the
@@ -1056,6 +1062,11 @@ type Store interface {
 	// operator's native runtime base decision (status.rollbackRuntime,
 	// w35/m1080) once. Ignored once the row is terminal.
 	SetDeployRollbackRuntime(ctx context.Context, id, note string) error
+	// SetDeployUnpublished stamps an OPEN static deploy row with what its
+	// publish left out because the store cannot name it
+	// (status.unpublishedFiles, w8-routine/m988) once. Ignored once the row is
+	// terminal.
+	SetDeployUnpublished(ctx context.Context, id string, rec DeployUnpublished) error
 	// AddDeployQueuedWait records a dependency wait that holds a deploy's
 	// release while its row is created or queued (w22/073), once each.
 	// Ignored once the row has left the queue.
@@ -4279,6 +4290,45 @@ func (s *PGStore) SetDeployRollbackRuntime(ctx context.Context, id, note string)
 	return classify("deploy rollback runtime", err)
 }
 
+// DeployUnpublished is what a static deploy's publish left out because the
+// static-site store cannot name it (w8-routine/m988): each file in the order
+// the publish walked them, and how many more the operator's record had no
+// room for.
+type DeployUnpublished struct {
+	Files []DeployUnpublishedFile `json:"files,omitempty"`
+	More  int                     `json:"more,omitempty"`
+}
+
+// empty reports a record that names no file and counts none.
+func (u DeployUnpublished) empty() bool { return len(u.Files) == 0 && u.More == 0 }
+
+// DeployUnpublishedFile is one file, or a directory with everything in it
+// (its path ending in "/"), a static deploy's publish left out: its path as
+// the deploy log names it and appv1alpha1.UnpublishedNotUTF8,
+// UnpublishedLineFeed or UnpublishedTooLong.
+type DeployUnpublishedFile struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
+}
+
+// SetDeployUnpublished stamps an open deploy row with what its publish left
+// out once (status.unpublishedFiles, w8-routine/m988). Like SetDeployRollout
+// it leaves updated_at alone and skips terminal rows.
+func (s *PGStore) SetDeployUnpublished(ctx context.Context, id string, rec DeployUnpublished) error {
+	if rec.empty() {
+		return nil
+	}
+	b, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	_, err = s.Pool.Exec(ctx,
+		`UPDATE deploys SET unpublished_files = $2::jsonb
+		 WHERE id = $1 AND finished_at IS NULL AND unpublished_files IS NULL`,
+		id, string(b))
+	return classify("deploy unpublished files", err)
+}
+
 // DeployQueuedWait is one dependency wait that held a deploy's release while
 // its row was queued (w22/073): the operator's Ready reason
 // (appv1alpha1.ReasonDatastorePending or ReasonServicePending) and its
@@ -4421,7 +4471,7 @@ func pageKeyset(query string, args []any, table, sortCol, scopeWhere, cursor str
 	return query, args
 }
 
-const deployColumns = `id, app_id, trigger, image, resolved_image, repo, branch, runtime, image_sha, rollback_of, generation, commit, commit_message, commit_author_at, triggered_by, clear_cache, status, overlap_pending, created_at, updated_at, started_at, finished_at, pre_deploy_status, failure_reason, cancel_reason, stall_reason, port_scan_since, port_scan_until, COALESCE(port_scan_found, ''), port_scan_found_at, detected_http_port, COALESCE(build_id, ''), restart_deferred, build_deploy_scope, awaiting_build, end_exit_code, end_oom_killed, end_timed_out_seconds, end_eviction_reason, rollout_started_at, app_started_at, COALESCE(rollout_command, ''), COALESCE(rollout_web_concurrency, 0), COALESCE(rollout_instance_announces, false), rollout_first_exit_at, rollout_first_exit_code, app_restarted_at, app_restart_instances, app_restart_observed_at, live_urls, pre_deploy_started_at, pre_deploy_container_started_at, pre_deploy_finished_at, COALESCE(pre_deploy_command, ''), COALESCE(pre_deploy_native, false), pre_deploy_exit_code, COALESCE(pre_deploy_oom_killed, false), COALESCE(blueprint_id, ''), COALESCE(blueprint_sync_id, ''), free_plan_transition, canceled_by, canceled_with_api_key, COALESCE(clone_lines, ''), clone_access_lost, clone_started_at, clone_checked_out_at, rollback_runtime_note, triggered_with_api_key, trigger_user_agent, plan, registry_credential_name, queued_waits`
+const deployColumns = `id, app_id, trigger, image, resolved_image, repo, branch, runtime, image_sha, rollback_of, generation, commit, commit_message, commit_author_at, triggered_by, clear_cache, status, overlap_pending, created_at, updated_at, started_at, finished_at, pre_deploy_status, failure_reason, cancel_reason, stall_reason, port_scan_since, port_scan_until, COALESCE(port_scan_found, ''), port_scan_found_at, detected_http_port, COALESCE(build_id, ''), restart_deferred, build_deploy_scope, awaiting_build, end_exit_code, end_oom_killed, end_timed_out_seconds, end_eviction_reason, rollout_started_at, app_started_at, COALESCE(rollout_command, ''), COALESCE(rollout_web_concurrency, 0), COALESCE(rollout_instance_announces, false), rollout_first_exit_at, rollout_first_exit_code, app_restarted_at, app_restart_instances, app_restart_observed_at, live_urls, pre_deploy_started_at, pre_deploy_container_started_at, pre_deploy_finished_at, COALESCE(pre_deploy_command, ''), COALESCE(pre_deploy_native, false), pre_deploy_exit_code, COALESCE(pre_deploy_oom_killed, false), COALESCE(blueprint_id, ''), COALESCE(blueprint_sync_id, ''), free_plan_transition, canceled_by, canceled_with_api_key, COALESCE(clone_lines, ''), clone_access_lost, clone_started_at, clone_checked_out_at, rollback_runtime_note, triggered_with_api_key, trigger_user_agent, plan, registry_credential_name, queued_waits, unpublished_files`
 
 // scanDeploy scans deployColumns, then any extra columns a query appends.
 func scanDeploy(row pgx.Row, extra ...any) (Deploy, error) {
@@ -4432,7 +4482,7 @@ func scanDeploy(row pgx.Row, extra ...any) (Deploy, error) {
 	err := row.Scan(append([]any{&d.ID, &d.AppID, &d.Trigger, &d.Image, &d.ResolvedImage, &d.Repo, &d.Branch, &d.Runtime, &d.ImageSHA, &d.RollbackOf, &d.Generation, &d.Commit, &d.CommitMessage, &d.CommitAuthorAt, &d.TriggeredBy, &d.ClearCache, &d.Status, &d.OverlapPending, &d.CreatedAt, &d.UpdatedAt, &d.StartedAt, &d.FinishedAt, &d.PreDeployStatus, &d.FailureReason, &d.CancelReason, &d.StallReason, &d.PortScanSince, &d.PortScanUntil, &d.PortScanFound, &d.PortScanFoundAt, &d.DetectedHTTPPort, &d.BuildID, &d.Deferred, &d.BuildDeployScope, &d.AwaitingBuild, &d.End.ExitCode, &d.End.OOMKilled, &d.End.TimedOutSeconds, &d.End.EvictionReason,
 		&d.Rollout.StartedAt, &d.Rollout.AppStarts, &d.Rollout.Command, &d.Rollout.WebConcurrency, &d.Rollout.InstanceAnnounces, &d.Rollout.FirstExitAt, &d.Rollout.FirstExitCode, &restartedAt, &restartInstances, &restartObservedAt, &d.LiveURLs,
 		&d.PreDeployRun.StartedAt, &d.PreDeployRun.ContainerStartedAt, &d.PreDeployRun.FinishedAt, &d.PreDeployRun.Command, &d.PreDeployRun.Native,
-		&d.PreDeployRun.ExitCode, &d.PreDeployRun.OOMKilled, &d.BlueprintID, &d.BlueprintSyncID, &d.FreePlanTransition, &d.CanceledBy.Subject, &d.CanceledBy.APIKey, &d.CloneLines, &d.CloneAccessLost, &d.CloneStartedAt, &d.CloneCheckedOutAt, &d.RollbackRuntimeNote, &d.TriggeredWithAPIKey, &d.TriggerUserAgent, &d.Plan, &d.RegistryCredentialName, &d.QueuedWaits}, extra...)...)
+		&d.PreDeployRun.ExitCode, &d.PreDeployRun.OOMKilled, &d.BlueprintID, &d.BlueprintSyncID, &d.FreePlanTransition, &d.CanceledBy.Subject, &d.CanceledBy.APIKey, &d.CloneLines, &d.CloneAccessLost, &d.CloneStartedAt, &d.CloneCheckedOutAt, &d.RollbackRuntimeNote, &d.TriggeredWithAPIKey, &d.TriggerUserAgent, &d.Plan, &d.RegistryCredentialName, &d.QueuedWaits, &d.Unpublished}, extra...)...)
 	for i := range min(len(restartedAt), len(restartInstances)) {
 		var observed time.Time
 		if i < len(restartObservedAt) && restartObservedAt[i] != nil {

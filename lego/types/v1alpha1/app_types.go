@@ -2389,6 +2389,54 @@ type CloneLinesStatus struct {
 	CheckedOutAt *metav1.Time `json:"checkedOutAt,omitempty"`
 }
 
+// Why a static publish left a file out (UnpublishedFile.Reason,
+// w8-routine/m988): the static-site store cannot name its object key. The
+// operator's publish steps share the rule (identity.StaticKeyFault, the same
+// words).
+const (
+	// UnpublishedNotUTF8: the file's name is not UTF-8.
+	UnpublishedNotUTF8 = "notUTF8"
+	// UnpublishedLineFeed: the file's name holds a line feed.
+	UnpublishedLineFeed = "lineFeed"
+	// UnpublishedTooLong: the file's object key passes the store's 1,024
+	// bytes, its revision prefix counted.
+	UnpublishedTooLong = "tooLong"
+)
+
+// UnpublishedFilesStatus is what one static release's publish left out
+// because the static-site store cannot name it (w8-routine/m988): no visitor
+// could reach such a file, so the site goes live without it. bex-api copies
+// it onto the release's deploy row, whose log names each file.
+type UnpublishedFilesStatus struct {
+	// Generation is the release generation the publish was for.
+	Generation int64 `json:"generation"`
+
+	// Files are the files left out, in the order the publish walked them, as
+	// many as the upload's report holds (identity.MaxUnpublishedFiles).
+	// +kubebuilder:validation:MaxItems=64
+	// +optional
+	Files []UnpublishedFile `json:"files,omitempty"`
+
+	// More counts the files left out that Files has no room for.
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	More int32 `json:"more,omitempty"`
+}
+
+// UnpublishedFile is one file, or one directory with everything in it, that a
+// static publish left out (w8-routine/m988).
+type UnpublishedFile struct {
+	// Path is the file's path under the publish directory as the deploy log
+	// writes it: each byte that is not UTF-8 and each control character as
+	// \xNN, a long path cut in its middle, and a directory's ending in "/".
+	// +kubebuilder:validation:MaxLength=512
+	Path string `json:"path"`
+
+	// Reason is UnpublishedNotUTF8, UnpublishedLineFeed or UnpublishedTooLong.
+	// +kubebuilder:validation:Enum=notUTF8;lineFeed;tooLong
+	Reason string `json:"reason"`
+}
+
 // InstallHandoverStatus records a release whose static site the direct
 // publish handed to the native static build (w6/m786): the site has no build
 // command, and its clone found a package.json or a Gemfile in its root
@@ -3029,6 +3077,14 @@ type AppStatus struct {
 	// generation, like ReleaseRollout.
 	// +optional
 	RollbackRuntime *RollbackRuntimeStatus `json:"rollbackRuntime,omitempty"`
+
+	// UnpublishedFiles is what the latest static release published from
+	// source left out because the store cannot name it (w8-routine/m988).
+	// bex-api copies it onto the release's deploy row for the deploy log.
+	// Attributed to the release generation, like CloneLines; a release whose
+	// publish left nothing out clears it.
+	// +optional
+	UnpublishedFiles *UnpublishedFilesStatus `json:"unpublishedFiles,omitempty"`
 
 	// InstallHandover is the latest release whose direct static publish
 	// handed it to the native static build to install its dependencies

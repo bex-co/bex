@@ -32,6 +32,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/bex-co/bex/lego/operator/internal/identity"
 	"github.com/bex-co/bex/lego/operator/internal/publish"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -448,5 +449,57 @@ var _ = Describe("a direct static publish (w32/028)", func() {
 		failEnvtestJob(secondJob, "BackoffLimitExceeded", "")
 		reconcileN(site)
 		expectCloneLines(site, secondGen, &fetchStarted, nil)
+	})
+
+	// w8-routine/m988: a file whose name the store cannot hold is left out of
+	// the publish, and the upload lists it on its termination message. The
+	// release records the list for bex-api's deploy log, and a later release
+	// whose publish left nothing out clears it.
+	It("records what a publish left out for its release, and a later release clears it", func() {
+		site := types.NamespacedName{Name: "site-direct-unpublished", Namespace: ns}
+		createSite(site, "main")
+		reconcileN(site)
+		// storedPod is the kubelet's report of a publish pod that stored the
+		// revision, its upload having said report.
+		storedPod := func(j *batchv1.Job, report string) {
+			GinkgoHelper()
+			pod := placePod(j)
+			pod.OwnerReferences = []metav1.OwnerReference{{APIVersion: "batch/v1", Kind: "Job", Name: j.Name, UID: j.UID, Controller: new(true)}}
+			Expect(k8sClient.Update(ctx, pod)).To(Succeed())
+			now := metav1.Now()
+			pod.Status.InitContainerStatuses = []corev1.ContainerStatus{{Name: "clone",
+				State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 0, StartedAt: now, FinishedAt: now}}}}
+			pod.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "upload",
+				State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 0, Message: report, StartedAt: now, FinishedAt: now}}}}
+			Expect(k8sClient.Status().Update(ctx, pod)).To(Succeed())
+			completeEnvtestJob(j, now)
+		}
+
+		By("recording the four files the first publish left out")
+		firstGen := releaseGeneration(envtestApp(site))
+		storedPod(job(site), identity.UnpublishedReport([]identity.UnpublishedFile{
+			{Path: `caf\xe9-l1.txt`, Reason: identity.StaticKeyNotUTF8}, {Path: `docs/\xff/`, Reason: identity.StaticKeyNotUTF8},
+			{Path: `a\x0ab.txt`, Reason: identity.StaticKeyLineFeed}, {Path: "d/f.txt", Reason: identity.StaticKeyTooLong},
+		}))
+		reconcileN(site)
+		served := envtestApp(site)
+		Expect(served.Status.Phase).To(Equal(appv1alpha1.PhaseRunning), "the site goes live without them")
+		Expect(served.Status.UnpublishedFiles).To(Equal(&appv1alpha1.UnpublishedFilesStatus{Generation: firstGen, Files: []appv1alpha1.UnpublishedFile{
+			{Path: `caf\xe9-l1.txt`, Reason: appv1alpha1.UnpublishedNotUTF8},
+			{Path: `docs/\xff/`, Reason: appv1alpha1.UnpublishedNotUTF8},
+			{Path: `a\x0ab.txt`, Reason: appv1alpha1.UnpublishedLineFeed},
+			{Path: "d/f.txt", Reason: appv1alpha1.UnpublishedTooLong},
+		}}))
+
+		By("clearing the record once a later release publishes everything")
+		deploy(site, commitB, "2026-12-23T10:05:00Z", nil)
+		reconcileN(site)
+		second := job(site)
+		Expect(second.Name).NotTo(Equal(publish.JobName(site.Name, served.Status.ActiveRevision)))
+		storedPod(second, "")
+		reconcileN(site)
+		republished := envtestApp(site)
+		Expect(republished.Status.ActiveRevision).To(Equal(releaseRevision(republished)))
+		Expect(republished.Status.UnpublishedFiles).To(BeNil())
 	})
 })

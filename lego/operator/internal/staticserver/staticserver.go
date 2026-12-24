@@ -59,6 +59,7 @@ import (
 
 	"github.com/bex-co/bex/lego/operator/internal/byterange"
 	"github.com/bex-co/bex/lego/operator/internal/cachepolicy"
+	"github.com/bex-co/bex/lego/operator/internal/identity"
 	"github.com/bex-co/bex/lego/operator/internal/notserving"
 	"github.com/bex-co/bex/lego/types/netutil"
 	"github.com/bex-co/bex/lego/types/routepattern"
@@ -76,13 +77,6 @@ var ErrOverloaded = errors.New("staticserver: origin fetch capacity reached")
 // never held whole (codex-security #10): it streams from the store per request
 // (stream.go, w6/m737), as Render serves a file of any size.
 const maxOriginObjectBytes = 32 << 20 // 32 MiB
-
-// maxObjectKeyBytes is the object store's hard cap on an object key's length
-// (S3 caps keys at 1024 bytes, counting the site's revision prefix). A longer
-// derived key can never name an existing object, so the handler answers 404 up
-// front rather than letting the store's key-length client error surface as a
-// 502 "origin error" (w6/047).
-const maxObjectKeyBytes = 1024
 
 // DefaultCacheBytes is the default in-memory object cache budget (main.go may
 // override it via BEX_STATIC_CACHE_BYTES).
@@ -469,7 +463,7 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, site Site, ok bo
 	// denials, timeouts, capacity and size failures keep their own classes
 	// below rather than degrading into a rule.
 	//
-	// The store cannot name a key past maxObjectKeyBytes (w6/047) or one
+	// The store cannot name a key past identity.MaxStaticKeyBytes (w6/047) or one
 	// holding a line feed (w8-routine/483), so a path whose derived key (after
 	// index.html defaulting) is one can never match an object, nor be an SPA
 	// route. fetchPage treats it as a miss without an origin round trip
@@ -1017,13 +1011,13 @@ func (h *Handler) fetch(ctx context.Context, site Site, reqPath string) (Object,
 }
 
 // unstorableKey reports whether p's derived object key (after index.html
-// defaulting) is one the store cannot name, and so can never match an object:
-// past the store's key cap (w6/047), not UTF-8, or holding a line feed, which
-// the store refuses as it does an over-long key (w8-routine/483). A publish
-// uploads no such file (w8-routine/484).
+// defaulting) is one the store cannot name (identity.StaticKeyFault), and so
+// can never match an object: past the store's key cap, not UTF-8, or holding
+// a line feed. The handler answers it up front rather than letting the
+// store's client error surface as a 502 "origin error" (w6/047,
+// w8-routine/483), and a publish stores no such file (w8-routine/m988).
 func unstorableKey(site Site, p string) bool {
-	key := site.keyFor(lookupPath(p))
-	return len(key) > maxObjectKeyBytes || !utf8.ValidString(key) || holdsLineFeed(key)
+	return identity.StaticKeyFault(site.keyFor(lookupPath(p))) != ""
 }
 
 // lookupPath applies index.html defaulting: "/" and directory-style paths

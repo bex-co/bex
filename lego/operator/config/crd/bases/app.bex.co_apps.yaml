@@ -2985,6 +2985,58 @@ spec:
                   UndeployedReasonHistoricalRelease when a rollback or restart serves a
                   retained release. Empty while UndeployedChanges is false.
                 type: string
+              unpublishedFiles:
+                description: |-
+                  UnpublishedFiles is what the latest static release published from
+                  source left out because the store cannot name it (w8-routine/m988).
+                  bex-api copies it onto the release's deploy row for the deploy log.
+                  Attributed to the release generation, like CloneLines; a release whose
+                  publish left nothing out clears it.
+                properties:
+                  files:
+                    description: |-
+                      Files are the files left out, in the order the publish walked them, as
+                      many as the upload's report holds (identity.MaxUnpublishedFiles).
+                    items:
+                      description: |-
+                        UnpublishedFile is one file, or one directory with everything in it, that a
+                        static publish left out (w8-routine/m988).
+                      properties:
+                        path:
+                          description: |-
+                            Path is the file's path under the publish directory as the deploy log
+                            writes it: each byte that is not UTF-8 and each control character as
+                            \xNN, a long path cut in its middle, and a directory's ending in "/".
+                          maxLength: 512
+                          type: string
+                        reason:
+                          description: Reason is UnpublishedNotUTF8, UnpublishedLineFeed
+                            or UnpublishedTooLong.
+                          enum:
+                          - notUTF8
+                          - lineFeed
+                          - tooLong
+                          type: string
+                      required:
+                      - path
+                      - reason
+                      type: object
+                    maxItems: 64
+                    type: array
+                  generation:
+                    description: Generation is the release generation the publish
+                      was for.
+                    format: int64
+                    type: integer
+                  more:
+                    description: More counts the files left out that Files has no
+                      room for.
+                    format: int32
+                    minimum: 0
+                    type: integer
+                required:
+                - generation
+                type: object
               unscopedSnapshotGeneration:
                 description: |-
                   UnscopedSnapshotGeneration marks the one generation whose linked-group
