@@ -29,6 +29,7 @@ import time
 import unittest
 from unittest import mock
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import envtest_procs
 
 SCRIPT = Path(__file__).resolve().parent / "envtest_procs.py"
