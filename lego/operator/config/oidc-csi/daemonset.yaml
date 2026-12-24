@@ -8,9 +8,10 @@
 # republish calls. Its CSIDriver object is deploy/gitops/base/managed-oidc-csi.yaml.
 #
 # config/default wires it in, and the manager's
-# BEX_MANAGED_OIDC_INSTANCE_TOKENS has new releases mount it, only once a
-# production pin's operator image carries /oidc-csi (w41/m9/t015): Argo applies
-# a manifest at the push and the image moves at the next pin.
+# BEX_MANAGED_OIDC_INSTANCE_TOKENS has each release decided with it mount it
+# (w41/m9/t015). Removing the driver strands each running release decided with
+# it, so the switch goes off first and the driver only once each such release
+# has deployed again.
 #
 # It runs on every node that runs tenant services, cron runs and pre-deploy
 # steps: the untainted tenant pool and the dedicated serving pools. A tenant

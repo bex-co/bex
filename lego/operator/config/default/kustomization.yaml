@@ -64,6 +64,13 @@ resources:
 - ../egress-meter
 # Tells the operator which ports a pod on its node listens on, so discovery never sweeps it (w6/m530).
 - ../listener-reader
+# managed-oidc.csi.bex.co, the Managed OIDC node driver (docs/ADR116-managed-oidc.md
+# D9, w41/m9): writes each pod's own token files before its containers start
+# and keeps them fresh, on every node that runs tenant services, cron runs and
+# pre-deploy steps. The manager's BEX_MANAGED_OIDC_INSTANCE_TOKENS
+# (config/manager) has releases mount it, so the two ship together
+# (internal/oidccsi/manifests_test.go).
+- ../oidc-csi
 # Admission-time tenant-image signature verification webhook (w7/m11).
 # Requires cert-manager to be installed (it signs the TLS cert and injects
 # the caBundle into the ValidatingWebhookConfiguration).

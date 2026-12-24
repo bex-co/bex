@@ -196,10 +196,11 @@ func TestTheCSIDriverObjectIsWhatTheDriverAndBexAPIRelyOn(t *testing.T) {
 	}
 }
 
-// TestInstanceTokensAreOnOnlyWhereTheDriverRuns: the manager decides
-// releases onto the driver (BEX_MANAGED_OIDC_INSTANCE_TOKENS) only with the
-// DaemonSet in config/default, since a pod whose volume no driver serves
-// never starts (ADR116 D9 amendment, Rollout).
+// TestInstanceTokensAreOnOnlyWhereTheDriverRuns: config/default runs the
+// DaemonSet and the manager decides releases onto it
+// (BEX_MANAGED_OIDC_INSTANCE_TOKENS). A pod whose volume no driver serves
+// never starts, and a release decided without the switch reads the shared
+// Secret, whose token carries no jti (ADR116 D9 amendment, Rollout).
 func TestInstanceTokensAreOnOnlyWhereTheDriverRuns(t *testing.T) {
 	raw, err := os.ReadFile(managerConfig)
 	if err != nil {
@@ -225,7 +226,10 @@ func TestInstanceTokensAreOnOnlyWhereTheDriverRuns(t *testing.T) {
 		Resources []string `json:"resources"`
 	}
 	readYAML(t, defaultConfig, &kustomization)
-	if on && !slices.Contains(kustomization.Resources, "../oidc-csi") {
-		t.Fatal("the manager sets BEX_MANAGED_OIDC_INSTANCE_TOKENS=true, but config/default does not run the driver (../oidc-csi)")
+	if !slices.Contains(kustomization.Resources, "../oidc-csi") {
+		t.Error("config/default does not run the driver (../oidc-csi): a pod of a release decided onto it would never start")
+	}
+	if !on {
+		t.Error("the manager does not set BEX_MANAGED_OIDC_INSTANCE_TOKENS=true: every release would read the shared Secret, whose token carries no jti")
 	}
 }

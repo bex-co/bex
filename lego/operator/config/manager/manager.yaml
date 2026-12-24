@@ -271,6 +271,17 @@ spec:
             value: bex-activator
           - name: BEX_ACTIVATOR_PORT
             value: "8888"
+          # Each release decided from now on reads Managed OIDC tokens of its
+          # own, each with a jti, from the node driver managed-oidc.csi.bex.co
+          # (config/oidc-csi, which config/default runs) in place of the
+          # shared <app>-oidc Secret (docs/ADR116-managed-oidc.md D9, w41/m9).
+          # A pod whose volume no driver serves never starts, so this is on
+          # only with the driver (internal/oidccsi/manifests_test.go).
+          # Rollback: remove this first. A release decided with it keeps the
+          # driver's volume until its next deploy, so the driver stays until
+          # each such release has deployed again.
+          - name: BEX_MANAGED_OIDC_INSTANCE_TOKENS
+            value: "true"
           # Persistent service disks (ADR082). BEX_DISK_STORAGE_CLASS is
           # deliberately NOT set here: unset selects the cluster's default
           # StorageClass, which is what lets this base serve the CAPD mock
