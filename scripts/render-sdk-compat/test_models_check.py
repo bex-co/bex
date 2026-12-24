@@ -208,7 +208,13 @@ class Catalog(unittest.TestCase):
             self.assertEqual(modules[models_check.key(operation)], f"render.public_api.api.{module}")
 
     def test_the_known_list_parses(self):
-        models_check.read_known(models_check.KNOWN)
+        known = models_check.read_known(models_check.KNOWN)
+        # Every entry line must land in the dict: a parser that silently
+        # dropped lines would still "parse" without raising. Count the
+        # file's entry lines independently (blank and comment lines aside).
+        with open(models_check.KNOWN, encoding="utf-8") as handle:
+            entries = [line for line in handle if line.strip() and not line.startswith("#")]
+        self.assertEqual(len(known), len(entries))
 
 
 if __name__ == "__main__":

@@ -64,28 +64,24 @@ describe("Encode Utility", () => {
     it("should handle strings with - (plus replacement)", () => {
       const encoded = "aGVsbG8-d29ybGQ"; // contains -
       const result = base64UrlDecode(encoded);
-      expect(result).toBeTruthy();
+      // '-' stands for '+', which decodes to '>' here: pin the exact text,
+      // not mere non-emptiness, so a wrong translation cannot pass.
+      expect(result).toBe("hello>world");
     });
 
     it("should handle strings with _ (slash replacement)", () => {
       const encoded = "aGVsbG8_d29ybGQ"; // contains _
       const result = base64UrlDecode(encoded);
-      expect(result).toBeTruthy();
+      // '_' stands for '/', which decodes to '?' here.
+      expect(result).toBe("hello?world");
     });
 
     it("should add padding when needed", () => {
-      // Test with different padding requirements
-      const testCases = [
-        base64UrlEncode("a"), // Will need padding
-        base64UrlEncode("ab"),
-        base64UrlEncode("abc"),
-        base64UrlEncode("abcd"),
-      ];
-
-      testCases.forEach((encoded) => {
-        const decoded = base64UrlDecode(encoded);
-        expect(decoded).toBeTruthy();
-      });
+      // Lengths 1 and 2 mod 3 encode with padding the decoder must restore;
+      // pin the exact round-trip, not mere non-emptiness.
+      for (const original of ["a", "ab", "abc", "abcd"]) {
+        expect(base64UrlDecode(base64UrlEncode(original))).toBe(original);
+      }
     });
 
     it("should round-trip encode/decode", () => {

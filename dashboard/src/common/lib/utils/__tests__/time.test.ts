@@ -114,9 +114,23 @@ describe("Time Utility", () => {
         return Date.now() - start;
       })();
 
-      vi.advanceTimersByTime(1000);
+      // The awaited sleep must hold the async function until its timer
+      // fires: mere eventual resolution would pass an immediate resolve.
+      let settled = false;
+      void promise.then(() => {
+        settled = true;
+      });
+      await Promise.resolve();
+      expect(settled).toBe(false);
 
-      await expect(promise).resolves.toBeDefined();
+      vi.advanceTimersByTime(999);
+      await Promise.resolve();
+      expect(settled).toBe(false);
+
+      vi.advanceTimersByTime(1);
+
+      await expect(promise).resolves.toBe(1000);
+      expect(settled).toBe(true);
     });
 
     it("should resolve to undefined", async () => {
