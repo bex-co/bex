@@ -1,6 +1,6 @@
 # w41 · m8 — Outbound connections per instance and per sandbox are capped as on Render, and a sandbox's port 465 is settled
 
-**Worker:** worker41 **Goal:** a service instance holds at most 800 concurrent outbound connections to the internet on Free and 3,000 on a paid plan, and a `/v1/sandboxes` sandbox 4,096 under `allow-all` and 1,024 under `allow-list`, as render.com/docs/outbound-connections caps them. The next attempt fails while the open ones keep working, and connections over the private network are not counted. The user's answer on a sandbox's port `465` is recorded, so the ADR018 row carries no unsigned divergence about caps or ports. **Status:** blocked (t001 to t004 and t006 to t009 done in `1f23d30d2c`; t005 waits for the user, t010 for production's pin)
+**Worker:** worker41 **Goal:** a service instance holds at most 800 concurrent outbound connections to the internet on Free and 3,000 on a paid plan, and a `/v1/sandboxes` sandbox 4,096 under `allow-all` and 1,024 under `allow-list`, as render.com/docs/outbound-connections caps them. The next attempt fails while the open ones keep working, and connections over the private network are not counted. The user's answer on a sandbox's port `465` is recorded, so the ADR018 row carries no unsigned divergence about caps or ports. **Status:** blocked (t001 to t004 and t006 to t009 done in `1f23d30d2c`, t010 walked on production pin `c021b2d71208`; t005 waits for the user)
 
 ## Tasks (in order)
 
@@ -15,7 +15,7 @@
 | [t007](done/t007.md) | Render parity — **DONE** | 30m | t006 |
 | [t008](done/t008.md) | Simplify — **DONE** | 15m | t007 |
 | [t009](done/t009.md) | Test coverage — **DONE** | 30m | t007 |
-| [t010](t010.md) | Production walk in `bex-canary` — **BLOCKED** | 45m | t008, t009 |
+| [t010](done/t010.md) | Production walk in `bex-canary` — **DONE** | 45m | t008, t009 |
 | [t011](t011.md) | Closeout | 10m | t005, t010 |
 
 Total: **11 tasks, about 7h40m**.
@@ -54,3 +54,12 @@ Total: **11 tasks, about 7h40m**.
   - **Which cap.** `app.bex.co/free-plan=true`, which the operator sets on every Free Pod and drops on a paid plan, gives 800, and any other App Pod 3,000. A sandbox's `bex.co/egress` gives 4,096 (`allow-all`) or 1,024 (`allow-list`). A Pod with neither label keeps the paid number.
   - **Excluded.** The meter's own exclusions (`BEX_EGRESS_EXCLUDED_CIDRS` plus its built-in RFC 1918, ULA, link-local, loopback, multicast and node addresses), so "private network" means the same thing for billing and for the cap.
 - **Render parity task included (t007):** the caps are tenant-facing behavior for every service type and sandbox posture. They add no REST, GraphQL, MCP or dashboard field, because Render's have none.
+
+## Unblock (2026-12-23): production carries `1f23d30d2c`
+
+- **Affected:** w41/m8/t010 (the production walk). w41/m8/t005 and w41/m8/t011 are unchanged.
+- **Source:** verified evidence, no user decision. The newest `chore(deploy): pin platform images to <sha>` on `origin/main` is `f367d6a6a3` (pin `c021b2d71208`, 21:44Z), and `git merge-base --is-ancestor 1f23d30d2c c021b2d71208` holds. At 23:40Z the `bex-egress-meter` DaemonSet in `bex-system` ran that pin's `ghcr.io/bex-co/bex-operator@sha256:29f7b302c745…` on all 11 tenant and sandbox nodes, each with `bex_egress_connection_cap_healthy` 1.
+- **Chosen behavior and scope:** none changes; t010's steps stand as written, read with the definition of done's 2026-12-22 amendment: a group sandbox's brokered 443 is the broker's leg, and one budget for it and the other ports is [w41/m10](../m10/README.md)'s.
+- **Remaining gate:** t005's, the user's answer on a sandbox's TCP `465` (`/unblock w41`). The milestone stays in `blocked/` on it alone once t010's walk is recorded.
+- **Next:** walk t010 in `bex-canary` on pin `c021b2d71208` and record it in t010.
+- **Outcome (2026-12-24):** t010 passed on pin `c021b2d71208` ([its record](done/t010.md)). A Starter and a Free web service and an `allow-all` sandbox were each refused their next connection at once, at 3,000, 800 and 4,096. An `allow-list` sandbox was reset at 1,025 by the credential broker. The open connections all answered again, and the Starter service reached a private service at its cap. No burst passed a cap on production's 6.8 kernel, 256 or about 1,000 at a time. Every fixture is deleted. The milestone stays parked on t005's gate alone.
