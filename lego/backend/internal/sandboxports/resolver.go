@@ -30,9 +30,12 @@ import (
 // ErrNotExposed is a host that serves nothing: the edge answers 404.
 var ErrNotExposed = errors.New("sandbox port not exposed")
 
-// Resolver answers where a request for one sandbox port goes.
+// Resolver answers where a request for one sandbox port goes. Wake is the
+// resolve a request asks of a suspended sandbox: it may resume the sandbox and
+// answer it resuming (sandboxhost.WakeParam, w8-routine/m990).
 type Resolver interface {
 	Resolve(ctx context.Context, sandboxID string, port int) (sandboxhost.Target, error)
+	Wake(ctx context.Context, sandboxID string, port int) (sandboxhost.Target, error)
 }
 
 // maxResolveBody bounds the resolve verb's answer, a few short fields.
@@ -52,8 +55,16 @@ type APIResolver struct {
 // Resolve asks once. A 404 is ErrNotExposed; any other failure is an error the
 // edge answers 503 for and never caches.
 func (r *APIResolver) Resolve(ctx context.Context, sandboxID string, port int) (sandboxhost.Target, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
-		strings.TrimRight(r.BaseURL, "/")+sandboxhost.ResolvePath(sandboxID, port), nil)
+	return r.ask(ctx, sandboxhost.ResolvePath(sandboxID, port))
+}
+
+// Wake asks once with the wake, as Resolve does without it.
+func (r *APIResolver) Wake(ctx context.Context, sandboxID string, port int) (sandboxhost.Target, error) {
+	return r.ask(ctx, sandboxhost.WakePath(sandboxID, port))
+}
+
+func (r *APIResolver) ask(ctx context.Context, path string) (sandboxhost.Target, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(r.BaseURL, "/")+path, nil)
 	if err != nil {
 		return sandboxhost.Target{}, err
 	}

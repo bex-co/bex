@@ -46,10 +46,29 @@ type fakeResolver struct {
 	targets map[int]sandboxhost.Target // port -> answer; absent = not exposed
 	fail    error
 	calls   atomic.Int32
+	// woken is what a wake turns a suspended port's answer into, as bex-api's
+	// resume does; nil answers a wake as a resolve, as a bex-api that refuses
+	// the resume or predates the wake does.
+	woken *sandboxhost.Target
+	wakes atomic.Int32
 }
 
 func (f *fakeResolver) Resolve(_ context.Context, sandboxID string, port int) (sandboxhost.Target, error) {
 	f.calls.Add(1)
+	return f.answer(sandboxID, port)
+}
+
+func (f *fakeResolver) Wake(_ context.Context, sandboxID string, port int) (sandboxhost.Target, error) {
+	f.wakes.Add(1)
+	f.mu.Lock()
+	if t, ok := f.targets[port]; ok && f.woken != nil && f.fail == nil && t.Status == sandboxhost.StatusSuspended {
+		f.targets[port] = *f.woken
+	}
+	f.mu.Unlock()
+	return f.answer(sandboxID, port)
+}
+
+func (f *fakeResolver) answer(sandboxID string, port int) (sandboxhost.Target, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.fail != nil {
@@ -286,17 +305,26 @@ func TestProxyNamesTheRequestOnEveryOtherAnswer(t *testing.T) {
 	check("a WebSocket", resp, http.StatusSwitchingProtocols, testRndrID)
 }
 
-// A suspended sandbox answers 503 and never reaches the sandbox; once it
-// runs again its ports serve with no new expose.
+// A suspended sandbox whose wake bex-api refuses (billing, the group's limit,
+// or a bex-api that predates the wake) answers 503 at once and never reaches
+// the sandbox; once it runs again its ports serve with no new expose. A wake
+// bex-api accepts holds the request instead (wake_test.go).
 func TestProxySuspendedIs503UntilResume(t *testing.T) {
 	port, seen := sandboxServer(t)
 	r := &fakeResolver{targets: map[int]sandboxhost.Target{port: *suspended()}}
 	now := time.Unix(1_800_000_000, 0)
 	var mu sync.Mutex
 	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
-	srv := edge(t, &Proxy{Resolver: r, Now: clock})
-	if code, _ := get(t, srv, host(port)); code != http.StatusServiceUnavailable {
-		t.Fatalf("suspended = %d, want 503", code)
+	srv := edge(t, &Proxy{Resolver: r, Now: clock, WakeHold: 10 * time.Second})
+	start := time.Now()
+	if code, body := get(t, srv, host(port)); code != http.StatusServiceUnavailable || body != notRunningBody {
+		t.Fatalf("suspended = %d %q, want 503 %q", code, body, notRunningBody)
+	}
+	if waited := time.Since(start); waited > time.Second {
+		t.Fatalf("a refused wake was answered after %v, want at once", waited)
+	}
+	if n := r.wakes.Load(); n != 1 {
+		t.Fatalf("the request asked bex-api to wake the sandbox %d times, want once", n)
 	}
 	if len(seen) != 0 {
 		t.Fatal("a request to a suspended sandbox reached it")
@@ -505,7 +533,8 @@ func TestProxyReleasesClosedSocketsAndCountsOnce(t *testing.T) {
 // fails ends none.
 func TestRecheckEndsOnSuspendButNotOnFailure(t *testing.T) {
 	port, _ := sandboxServer(t)
-	r := &fakeResolver{targets: map[int]sandboxhost.Target{port: *running()}}
+	r := &fakeResolver{targets: map[int]sandboxhost.Target{port: *running()},
+		woken: &sandboxhost.Target{Workspace: "tea-a", Status: sandboxhost.StatusResuming}}
 	p := &Proxy{Resolver: r}
 	srv := edge(t, p)
 	c := dialWS(t, srv, host(port))
@@ -520,6 +549,11 @@ func TestRecheckEndsOnSuspendButNotOnFailure(t *testing.T) {
 	p.recheck(context.Background())
 	if !closedWithin(c, 5*time.Second) {
 		t.Fatal("suspending the sandbox left its WebSocket open")
+	}
+	// The watch asks without the wake: a sandbox that suspends under an open
+	// WebSocket is not woken by the re-ask that ends it.
+	if n := r.wakes.Load(); n != 0 {
+		t.Fatalf("the watch asked bex-api to wake the sandbox %d times", n)
 	}
 }
 
@@ -545,6 +579,10 @@ func TestAPIResolver(t *testing.T) {
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case sandboxhost.ResolvePath(testSandbox, 8080):
+			if r.URL.Query().Get(sandboxhost.WakeParam) == "1" {
+				_, _ = io.WriteString(w, `{"workspace":"tea-a","status":"resuming"}`)
+				return
+			}
 			_, _ = io.WriteString(w, `{"workspace":"tea-a","status":"running","podIP":"10.0.0.7"}`)
 		case sandboxhost.ResolvePath(testSandbox, 8081):
 			http.Error(w, "resolve failed", http.StatusServiceUnavailable)
@@ -563,6 +601,16 @@ func TestAPIResolver(t *testing.T) {
 	}
 	if _, err := res.Resolve(context.Background(), testSandbox, 8081); err == nil || errors.Is(err, ErrNotExposed) {
 		t.Fatalf("503 = %v, want a failure that is not ErrNotExposed", err)
+	}
+	// Wake asks the same verb with the wake, and maps the same answers.
+	if got, err := res.Wake(context.Background(), testSandbox, 8080); err != nil || got.Status != sandboxhost.StatusResuming || got.Serves() {
+		t.Fatalf("wake 8080 = %+v, %v; want resuming", got, err)
+	}
+	if _, err := res.Wake(context.Background(), testSandbox, 9000); !errors.Is(err, ErrNotExposed) {
+		t.Fatalf("wake 404 = %v, want ErrNotExposed", err)
+	}
+	if _, err := res.Wake(context.Background(), testSandbox, 8081); err == nil || errors.Is(err, ErrNotExposed) {
+		t.Fatalf("wake 503 = %v, want a failure that is not ErrNotExposed", err)
 	}
 }
 

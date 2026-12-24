@@ -210,7 +210,7 @@ func TestPortChangesWhileSuspendedApplyOnResume(t *testing.T) {
 	pod.Namespace = store.SandboxNamespace("tea-a")
 	f.svc.Pods = podReader(t, pod)
 	resolve := func(port int) (sandboxhost.Target, error) {
-		return f.svc.resolvePort(context.Background(), portsTestSbx, port)
+		return f.svc.resolvePort(context.Background(), portsTestSbx, port, false)
 	}
 
 	decodePort(t, f.port(http.MethodPut, 8080))

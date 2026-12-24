@@ -241,8 +241,20 @@ func podReader(t *testing.T, pods ...client.Object) client.WithWatch {
 
 func resolveOverHTTP(t *testing.T, svc *Service, sandboxID string, port int) (int, sandboxhost.Target) {
 	t.Helper()
+	return askOverHTTP(t, svc, sandboxhost.ResolvePath(sandboxID, port))
+}
+
+// wakeOverHTTP is the resolve a request to the port asks, which may wake a
+// suspended sandbox (w8-routine/m990).
+func wakeOverHTTP(t *testing.T, svc *Service, sandboxID string, port int) (int, sandboxhost.Target) {
+	t.Helper()
+	return askOverHTTP(t, svc, sandboxhost.WakePath(sandboxID, port))
+}
+
+func askOverHTTP(t *testing.T, svc *Service, path string) (int, sandboxhost.Target) {
+	t.Helper()
 	rec := httptest.NewRecorder()
-	svc.PortResolveHandler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, sandboxhost.ResolvePath(sandboxID, port), nil))
+	svc.PortResolveHandler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
 	var target sandboxhost.Target
 	if rec.Code == http.StatusOK {
 		if err := json.Unmarshal(rec.Body.Bytes(), &target); err != nil {
@@ -253,16 +265,20 @@ func resolveOverHTTP(t *testing.T, svc *Service, sandboxID string, port int) (in
 }
 
 // A running sandbox's exposed port resolves to its ready pod, over the verb
-// the edge calls, and the resolve neither records activity nor resumes.
+// the edge calls, and the resolve neither records activity nor resumes,
+// whether a request asked it or the edge's watch: "Requests to a running
+// sandbox's public URLs do not reset its idle timeout."
 func TestResolvePortServesARunningSandboxsReadyPod(t *testing.T) {
 	f := newPortsFixture(t,
 		portPod("os-sbx-0", portsSbx, "10.0.0.7", true, nil),
 		portPod("os-other-0", portsOther, "10.0.0.9", true, nil))
-	for _, port := range []int{8080, 6080} {
-		code, target := resolveOverHTTP(t, f.svc, portsSbx, port)
-		if code != http.StatusOK || !target.Serves() || target.PodIP != "10.0.0.7" || target.Workspace != portsWS ||
-			target.Namespace != store.SandboxNamespace(portsWS) {
-			t.Fatalf("port %d = %d %+v, want the ready pod of %s", port, code, target, portsWS)
+	for _, ask := range []func(*testing.T, *Service, string, int) (int, sandboxhost.Target){resolveOverHTTP, wakeOverHTTP} {
+		for _, port := range []int{8080, 6080} {
+			code, target := ask(t, f.svc, portsSbx, port)
+			if code != http.StatusOK || !target.Serves() || target.PodIP != "10.0.0.7" || target.Workspace != portsWS ||
+				target.Namespace != store.SandboxNamespace(portsWS) {
+				t.Fatalf("port %d = %d %+v, want the ready pod of %s", port, code, target, portsWS)
+			}
 		}
 	}
 	if len(f.posts) != 0 {
@@ -287,11 +303,16 @@ func TestResolvePortNotFoundCases(t *testing.T) {
 		{"port out of range", portsSbx, 65536},
 		{"not an sbx id", "sbg-d4mvfo6vpot3h9ff1bbb", 8080},
 	} {
-		if _, err := f.svc.resolvePort(context.Background(), tc.sandbox, tc.port); !errors.Is(err, errPortNotExposed) {
-			t.Errorf("%s: err = %v, want errPortNotExposed", tc.name, err)
+		for _, wake := range []bool{false, true} {
+			if _, err := f.svc.resolvePort(context.Background(), tc.sandbox, tc.port, wake); !errors.Is(err, errPortNotExposed) {
+				t.Errorf("%s (wake %v): err = %v, want errPortNotExposed", tc.name, wake, err)
+			}
 		}
 		if code, _ := resolveOverHTTP(t, f.svc, tc.sandbox, tc.port); code != http.StatusNotFound {
 			t.Errorf("%s: verb answered %d, want 404", tc.name, code)
+		}
+		if code, _ := wakeOverHTTP(t, f.svc, tc.sandbox, tc.port); code != http.StatusNotFound {
+			t.Errorf("%s: the wake verb answered %d, want 404", tc.name, code)
 		}
 	}
 	rec := httptest.NewRecorder()
@@ -369,22 +390,34 @@ func TestResolvePort44772FollowsThePodAResumeStarted(t *testing.T) {
 	}
 }
 
-// A sandbox that is not running gets no address, so the edge answers 503:
-// suspended, resuming, and suspending, whose frozen pod still reads Running
-// and Ready while the pause commits its disk.
+// A sandbox that is not running gets no address: suspended, resuming, and
+// suspending, whose frozen pod still reads Running and Ready while the pause
+// commits its disk. A resolve without the wake (the edge's watch of open
+// connections) resumes nothing, so a sandbox that suspends under an open
+// WebSocket stays suspended. A request's resolve wakes only a suspended
+// sandbox (ports_wake_test.go): every other state answers as it reads and
+// writes nothing.
 func TestResolvePortGivesNoAddressUnlessTheSandboxRuns(t *testing.T) {
 	f := newPortsFixture(t, portPod("os-sbx-0", portsSbx, "10.0.0.7", true, nil))
-	for state, want := range map[string]Status{
+	states := map[string]Status{
 		"Paused": StatusSuspended, "Pausing": StatusSuspending, "Resuming": StatusResuming, "Pending": StatusCreating,
-	} {
+	}
+	for state, want := range states {
 		f.setState(portsSbx, state)
 		code, target := resolveOverHTTP(t, f.svc, portsSbx, 8080)
 		if code != http.StatusOK || target.Serves() || target.PodIP != "" || target.Status != string(want) {
 			t.Fatalf("%s: %d %+v, want status %s and no address", state, code, target, want)
 		}
+		if state == "Paused" {
+			continue
+		}
+		code, target = wakeOverHTTP(t, f.svc, portsSbx, 8080)
+		if code != http.StatusOK || target.Serves() || target.PodIP != "" || target.Status != string(want) {
+			t.Fatalf("%s, asked to wake: %d %+v, want status %s and no address", state, code, target, want)
+		}
 	}
 	if len(f.posts) != 0 {
-		t.Fatalf("a resolve of a suspended sandbox wrote to OpenSandbox (a resume?): %v", f.posts)
+		t.Fatalf("a resolve wrote to OpenSandbox (a resume?): %v", f.posts)
 	}
 }
 
@@ -401,7 +434,7 @@ func TestResolvePortSkipsPodsThatCannotServe(t *testing.T) {
 		"agent":     portPod("os-sbx-0", portsSbx, "10.0.0.7", true, map[string]string{agentsession.LabelSession: "ags-a"}),
 	} {
 		f := newPortsFixture(t, pod)
-		target, err := f.svc.resolvePort(context.Background(), portsSbx, 8080)
+		target, err := f.svc.resolvePort(context.Background(), portsSbx, 8080, true)
 		if err != nil || target.Serves() || target.Status != string(StatusRunning) {
 			t.Errorf("%s: %+v, %v; want running with no address", name, target, err)
 		}
@@ -435,10 +468,12 @@ func TestResolvePortAnswersAHold(t *testing.T) {
 		f.svc.ExposedPorts.(*exposedSet).hold(holder)
 		f.svc.Client = NewClient("http://127.0.0.1:1") // a read would fail the resolve
 		for _, port := range []int{8080, sandboxhost.ExecdPort} {
-			code, target := resolveOverHTTP(t, f.svc, portsSbx, port)
-			if code != http.StatusOK || !target.Held || target.Serves() || target.PodIP != "" ||
-				target.Workspace != portsWS || target.Namespace != store.SandboxNamespace(portsWS) {
-				t.Fatalf("held by %s: port %d = %d %+v, want held with no address", holder, port, code, target)
+			for _, ask := range []func(*testing.T, *Service, string, int) (int, sandboxhost.Target){resolveOverHTTP, wakeOverHTTP} {
+				code, target := ask(t, f.svc, portsSbx, port)
+				if code != http.StatusOK || !target.Held || target.Serves() || target.PodIP != "" ||
+					target.Workspace != portsWS || target.Namespace != store.SandboxNamespace(portsWS) {
+					t.Fatalf("held by %s: port %d = %d %+v, want held with no address", holder, port, code, target)
+				}
 			}
 		}
 		if code, _ := resolveOverHTTP(t, f.svc, portsSbx, 3000); code != http.StatusNotFound {

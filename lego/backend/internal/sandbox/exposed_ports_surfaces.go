@@ -28,6 +28,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/gqlutil"
 	"github.com/bex-co/bex/lego/backend/internal/mcputil"
+	"github.com/bex-co/bex/lego/backend/internal/sandboxhost"
 )
 
 // The REST, GraphQL and MCP surfaces of a sandbox's ports (w22/m939). REST is
@@ -166,7 +167,7 @@ func (s *Service) registerPortMCP(server *mcp.Server) {
 			out, err := s.ListPorts(core.WithWorkspace(ctx, in.OwnerID), in.ID)
 			return nil, listSandboxPortsResult{Ports: out}, err
 		})
-	addTool(s, server, &mcp.Tool{Name: "expose_sandbox_port", Title: "Expose sandbox port", Description: fmt.Sprintf("Serve a sandbox's port at a public https URL, over HTTP and WebSocket, with no authentication, and return the URL. A sandbox exposes at most %d ports (port_limit_exceeded past that); exposing a port again returns the same URL. A suspended sandbox's URL answers 503 until it resumes; requests to it never resume the sandbox or reset its idle timeout.", MaxExposedPorts)},
+	addTool(s, server, &mcp.Tool{Name: "expose_sandbox_port", Title: "Expose sandbox port", Description: fmt.Sprintf("Serve a sandbox's port at a public https URL, over HTTP and WebSocket, with no authentication, and return the URL. A sandbox exposes at most %d ports (port_limit_exceeded past that); exposing a port again returns the same URL. A request to a suspended sandbox's URL resumes the sandbox and is forwarded once something listens on the port, within %d s. bex keeps a suspended sandbox's files but not its processes, so start the server again (sandbox_exec) for that request to be served. Requests to a running sandbox's URL do not reset its idle timeout.", MaxExposedPorts, int(sandboxhost.WakeHold.Seconds()))},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in sandboxPortArgs) (*mcp.CallToolResult, ExposedPort, error) {
 			out, err := s.ExposePort(core.WithWorkspace(ctx, in.OwnerID), in.ID, in.Port)
 			return nil, out, err

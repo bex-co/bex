@@ -358,7 +358,8 @@ func (s *Service) GetPort(ctx context.Context, id string, port int) (ExposedPort
 // ExposePort serves the sandbox's port at its public URL and returns it
 // (Render's expose-sandbox-port). It works while the sandbox is creating,
 // running, resuming, suspending or suspended: one without a running VM serves
-// the port once it runs. An exposed port is no change, and an expose past
+// the port once it runs, and a request to a suspended one's URL wakes it
+// (wakeForPort). An exposed port is no change, and an expose past
 // MaxExposedPorts is Render's 409 port_limit_exceeded.
 func (s *Service) ExposePort(ctx context.Context, id string, port int) (ExposedPort, error) {
 	ws, box, err := s.portSandbox(ctx, core.RelCanOperate, id, port)

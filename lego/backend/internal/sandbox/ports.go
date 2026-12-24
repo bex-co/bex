@@ -23,6 +23,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -40,9 +41,16 @@ import (
 // such host goes. bex-api answers from three reads: the exposed set (the
 // store), the sandbox's state (OpenSandbox, the same state every read of the
 // sandbox reports) and its pod's address (the pod read bex-tenant-sandbox-api
-// grants). None of them touches the sandbox's activity record, and none
-// resumes it: Render's "Incoming requests to a sandbox URL do not reset the
-// sandbox's idle timeout or resume a suspended sandbox."
+// grants). None of them touches a running sandbox's activity record: "Requests
+// to a running sandbox's public URLs do not reset its idle timeout."
+//
+// Since Render's 2026-12-23 rule, "A request to a suspended sandbox's public
+// URL automatically resumes the sandbox" (w8-routine/m990). A resolve a
+// request asks with sandboxhost.WakeParam resumes a suspended sandbox's exposed
+// port through wake-on-exec's resume (resumeForActivity: the billing gate, the
+// group's admission and the resume stamps), and the edge holds the request
+// until the port accepts. The edge's watch of open connections asks without
+// it, so a resolve that is not a visitor's never wakes anything.
 
 // ExposedPortStore is each sandbox's exposed set: the edge reads it, and the
 // ports verbs (exposed_ports.go, w22/m939) write it. *store.PGStore
@@ -69,8 +77,10 @@ const portReadTimeout = 5 * time.Second
 // agent session's sandbox, which has no public ports, and never gives the
 // address of a pod that may still run execd for execd's port (w22/m957). A
 // held port answers Held before any other read: the hold takes the URL offline
-// whatever the sandbox's state (w22/m938).
-func (s *Service) resolvePort(ctx context.Context, sandboxID string, port int) (sandboxhost.Target, error) {
+// whatever the sandbox's state (w22/m938). With wake, a suspended sandbox is
+// resumed (wakeForPort) and answers resuming; every other state answers as it
+// reads, and nothing but that resume writes.
+func (s *Service) resolvePort(ctx context.Context, sandboxID string, port int, wake bool) (sandboxhost.Target, error) {
 	if _, ok := sandboxhost.Label(sandboxID, port); !ok {
 		return sandboxhost.Target{}, errPortNotExposed
 	}
@@ -108,6 +118,9 @@ func (s *Service) resolvePort(ctx context.Context, sandboxID string, port int) (
 		return sandboxhost.Target{}, errPortNotExposed
 	}
 	status := mapOpenSandboxStatus(raw.Status.State)
+	if wake && status == StatusSuspended && s.wakeForPort(ctx, key, ws, raw) {
+		status = StatusResuming
+	}
 	target := sandboxhost.Target{Workspace: ws, Namespace: store.SandboxNamespace(ws), Status: string(status)}
 	if status != StatusRunning {
 		return target, nil
@@ -124,6 +137,56 @@ func (s *Service) resolvePort(ctx context.Context, sandboxID string, port int) (
 		target.PodIP = pod.Status.PodIP
 	}
 	return target, nil
+}
+
+// wakeForPort resumes a suspended sandbox for a request to one of its exposed
+// ports and reports whether it is waking. A sandbox that a resume reached
+// within resumeRetryInterval (bex.co/resumed-at: this verb on any replica, an
+// exec or the explicit verb) is waking already, while OpenSandbox may still
+// read it paused. Otherwise one wake per sandbox per resumeRetryInterval runs
+// on this replica, shared by concurrent resolves, on a context the visitor's
+// hang-up does not end, so a slot or a stamp is never left half-applied. A
+// wake the billing gate or the group's limit refuses reports false, so the
+// edge answers 503 at once, and is not tried again inside the window.
+func (s *Service) wakeForPort(ctx context.Context, key, ws string, raw osSandbox) bool {
+	if at := metadataTime(raw.Metadata[metadataResumedAt]); at != nil && s.Now().Sub(*at) < resumeRetryInterval {
+		return true
+	}
+	woke, err := s.wakes().Load(ctx, canonicalID(raw), resumeRetryInterval, func(ctx context.Context) (bool, error) {
+		return s.wakeOnce(ctx, key, ws, raw), nil
+	})
+	// An error is only this request's end; the wake runs on, and the edge's
+	// next re-ask reads it.
+	return err != nil || woke
+}
+
+// wakeOnce issues the resume and restarts the idle window once, as every
+// resume does: a sandbox the sweeper suspended for its idle timeout would
+// otherwise be claimed again on its next pass, before its app could listen.
+// Requests to a running sandbox still touch nothing.
+func (s *Service) wakeOnce(ctx context.Context, key, ws string, raw osSandbox) bool {
+	if err := s.resumeForActivity(ctx, key, ws, raw); err != nil {
+		log.Printf("sandbox ports: wake workspace=%s sandbox=%s: %v", ws, canonicalID(raw), err)
+		return false
+	}
+	s.touchActivity(ctx, ws, raw.ID)
+	return true
+}
+
+// portWakesInit guards the lazy creation of a Service's portWakes.
+var portWakesInit sync.Mutex
+
+// wakes is the replica's last wake attempt per sandbox, by public id. The
+// edge re-asks a port every 2 s on each of its replicas, and the resume stamp
+// spaces the wakes across bex-api replicas.
+func (s *Service) wakes() *core.TTLCache[bool] {
+	portWakesInit.Lock()
+	defer portWakesInit.Unlock()
+	if s.portWakes == nil {
+		s.portWakes = core.NewTTLCache[bool]()
+		s.portWakes.Now = s.Now
+	}
+	return s.portWakes
 }
 
 // servingSandboxPod is the sandbox's ready pod, nil when it has none: a pod
@@ -176,7 +239,8 @@ func (s *Service) PortResolveHandler() http.Handler {
 			core.WriteErrStatus(w, http.StatusNotFound, "not exposed")
 			return
 		}
-		target, err := s.resolvePort(r.Context(), r.PathValue("sandboxId"), port)
+		wake := r.URL.Query().Get(sandboxhost.WakeParam) == "1"
+		target, err := s.resolvePort(r.Context(), r.PathValue("sandboxId"), port, wake)
 		switch {
 		case errors.Is(err, errPortNotExposed):
 			core.WriteErrStatus(w, http.StatusNotFound, "not exposed")

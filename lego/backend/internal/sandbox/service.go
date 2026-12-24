@@ -303,6 +303,9 @@ type Service struct {
 	// and the open-stream activity heartbeat; zero uses the defaults.
 	ResumePoll        time.Duration
 	ActivityHeartbeat time.Duration
+	// portWakes spaces the resumes URL requests start (wakeForPort); nil until
+	// the first, so a Service stays copyable.
+	portWakes *core.TTLCache[bool]
 }
 
 // CreateRequest is the caller's create input. OwnerID binds the workspace (as

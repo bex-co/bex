@@ -544,6 +544,48 @@ func TestImplicitResumeIsHeldToTheLimit(t *testing.T) {
 	}
 }
 
+// A request to a suspended sandbox's public URL is held to the limit as an exec
+// is (w8-routine/m990): in a group at its limit the resolve wakes nothing and
+// answers the sandbox suspended, so the edge answers 503 at once. Once a slot
+// is free, the same request wakes it.
+func TestPortWakeIsHeldToTheLimit(t *testing.T) {
+	f := newGroupFixture(t)
+	f.svc.ExposedPorts = f.st
+	f.svc.Keys = &byIDKeys{keys: map[string]string{f.ws: "key-a"}}
+	f.svc.Pods = podReader(t)
+	g := f.createGroup(t, "limited")
+	f.setLimit(t, g, 1)
+	asleep := f.mustCreate(t, g.ID)
+	if _, exceeded, err := f.st.ExposeSandboxPort(context.Background(), f.ws, asleep.ID, 8080, 10); err != nil || exceeded {
+		t.Fatalf("expose = %v, %v", exceeded, err)
+	}
+	f.suspend(t, asleep)
+	other := f.mustCreate(t, g.ID) // takes the only slot
+
+	if code, target := wakeOverHTTP(t, f.svc, asleep.ID, 8080); code != http.StatusOK || target.Status != string(StatusSuspended) {
+		t.Fatalf("a URL request at the limit = %d %+v, want suspended", code, target)
+	}
+	for _, call := range f.os.lifecycleCalls() {
+		if strings.HasPrefix(call, "resume") {
+			t.Fatalf("a URL request resumed a sandbox of a group at its limit: %v", f.os.lifecycleCalls())
+		}
+	}
+	if got := f.os.state(f.os.idOf(asleep.ID)); got != "Paused" {
+		t.Fatalf("the refused wake left the sandbox %s, want Paused", got)
+	}
+
+	if code, body := f.do(t, http.MethodPost, "/v1/sandboxes/"+other.ID+"/terminate?ownerId="+f.ws, ""); code != http.StatusNoContent {
+		t.Fatalf("terminate = %d %s", code, body)
+	}
+	f.now = f.now.Add(resumeRetryInterval)
+	if code, target := wakeOverHTTP(t, f.svc, asleep.ID, 8080); code != http.StatusOK || target.Status != string(StatusResuming) {
+		t.Fatalf("a URL request with room = %d %+v, want resuming", code, target)
+	}
+	if got := f.os.state(f.os.idOf(asleep.ID)); got != "Resuming" {
+		t.Fatalf("the wake left the sandbox %s, want Resuming", got)
+	}
+}
+
 // A sandbox that is not running does not make the exec route 429 when there is
 // room: the same wake-on-exec succeeds once a slot is free.
 func TestImplicitResumeSucceedsWithRoom(t *testing.T) {

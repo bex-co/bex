@@ -23,9 +23,16 @@ limitations under the License.
 // Traefik terminates TLS and routes only that host shape here. For each request
 // the edge asks bex-api where the host goes (Resolver), answers 404 for a port
 // that serves nothing and 503 for a sandbox that is not running, and forwards
-// everything else to the sandbox pod's address and port. It never records
-// activity and never resumes a sandbox: a request to a URL leaves the idle
-// timeout where it was, as on Render.
+// everything else to the sandbox pod's address and port. A request to a
+// running sandbox never records activity: it leaves the idle timeout where it
+// was, as on Render.
+//
+// A request to a suspended sandbox wakes it, as Render's does since 2026-12-23
+// (w8-routine/m990): "Render automatically resumes the sandbox and forwards the
+// request once your app is listening on the exposed port." The edge asks
+// bex-api's resolve with the wake, holds the request while the sandbox
+// suspends or resumes, and forwards it once the sandbox runs and its port
+// accepts a connection, within DefaultWakeHold (awaitWake).
 //
 // Every open request and WebSocket is tracked against its sandbox port. Run
 // re-asks bex-api about each tracked port every watch interval and ends the ones
@@ -85,6 +92,13 @@ const (
 	// overCapacityRetryAfter is the Retry-After of an over-capacity 503, in
 	// seconds.
 	overCapacityRetryAfter = 5
+	// DefaultWakeHold bounds how long the edge holds a request to a waking
+	// sandbox (sandboxhost.WakeHold has why).
+	DefaultWakeHold = sandboxhost.WakeHold
+	// defaultWakePoll is how often a held request looks again: the resolve
+	// through the cache (so held requests cost one resolve a CacheTTL), and a
+	// dial of the port once the sandbox runs.
+	defaultWakePoll = 500 * time.Millisecond
 )
 
 // The sentences the edge answers with itself. Render documents the 503 and
@@ -122,6 +136,26 @@ type answer struct {
 }
 
 func (a answer) serves() bool { return !a.notExposed && a.target.Serves() }
+
+// waking reports a sandbox the edge holds a new request for: one that suspends
+// or resumes, or a suspended one a wake may resume. A hold, a hidden port and
+// every other state are answered at once.
+func (a answer) waking() bool {
+	if a.notExposed || a.target.Held {
+		return false
+	}
+	switch a.target.Status {
+	case sandboxhost.StatusSuspending, sandboxhost.StatusSuspended, sandboxhost.StatusResuming:
+		return true
+	}
+	return false
+}
+
+// holdable reports an answer a held request keeps waiting through: a waking
+// sandbox, or one that runs but whose pod is not ready to serve yet.
+func (a answer) holdable() bool {
+	return a.waking() || (!a.notExposed && !a.target.Held && !a.target.NoListener && a.target.Status == sandboxhost.StatusRunning)
+}
 
 // openRequest is one open request or WebSocket on a sandbox port.
 type openRequest struct {
@@ -169,7 +203,11 @@ type Proxy struct {
 	// MaxOpen is the replica's ceiling on requests in flight; 0 is
 	// DefaultMaxOpen.
 	MaxOpen int
-	Now     func() time.Time
+	// WakeHold and WakePoll bound and pace a request held for a waking
+	// sandbox; zero is DefaultWakeHold and 500 ms.
+	WakeHold time.Duration
+	WakePoll time.Duration
+	Now      func() time.Time
 
 	once      sync.Once
 	transport http.RoundTripper
@@ -249,6 +287,18 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	key := portKey{sandboxID, port}
 	a, err := p.lookup(r.Context(), key)
+	if err == nil && a.waking() {
+		var atBound bool
+		a, atBound, err = p.awaitWake(r.Context(), key, a)
+		switch {
+		case r.Context().Err() != nil:
+			// The visitor left during the hold: there is no one to answer.
+			return
+		case atBound:
+			p.refuseAtBound(w, a)
+			return
+		}
+	}
 	if err != nil {
 		if r.Context().Err() == nil {
 			log.Printf("sandbox-ports: resolve %s: %v", key, err)
@@ -335,6 +385,117 @@ func (p *Proxy) reverseProxy(podIP string, port int) *httputil.ReverseProxy {
 			p.refuse(w, http.StatusBadGateway, noListenerBody, resultNoListener)
 		},
 	}
+}
+
+// awaitWake holds a request to a sandbox that suspends, is suspended or
+// resumes. It wakes a suspended one (bex-api answers resuming), looks again
+// every WakePoll, and returns once the sandbox runs and the port accepts a
+// connection, or the answer stops being one to wait through (a hide, a hold,
+// an ended sandbox, a wake bex-api refused), with that answer. atBound reports
+// the bound passing first; the answer is then the last one read. The request
+// body is not read here, so it reaches the app whole. Only the first wake's
+// failure is returned: a later resolve that fails ends nothing, as the watch's
+// does not.
+func (p *Proxy) awaitWake(ctx context.Context, key portKey, a answer) (_ answer, atBound bool, _ error) {
+	start := time.Now()
+	defer func() { p.Metrics.waited(time.Since(start)) }()
+	deadline := start.Add(p.wakeHold())
+	for first := true; ; first = false {
+		if a.target.Status == sandboxhost.StatusSuspended {
+			woken, err := p.wake(ctx, key)
+			switch {
+			case err != nil && first:
+				return a, false, err
+			case err != nil:
+			case woken.target.Status == sandboxhost.StatusSuspended:
+				// bex-api resumed nothing: billing, the group's limit, or a
+				// bex-api that predates the wake.
+				return woken, false, nil
+			default:
+				a = woken
+			}
+		}
+		switch {
+		case a.serves():
+			if p.accepts(ctx, a.target.PodIP, key.port) {
+				return a, false, nil
+			}
+		case !a.holdable():
+			return a, false, nil
+		}
+		if !time.Now().Before(deadline) {
+			return a, true, nil
+		}
+		if err := sleepCtx(ctx, p.wakePoll()); err != nil {
+			return a, false, err
+		}
+		if next, err := p.lookup(ctx, key); err == nil {
+			a = next
+		}
+	}
+}
+
+// refuseAtBound answers a request held to the bound with what a new request
+// would get: 502 when the sandbox runs and nothing listens on the port, 503
+// when it still does not run.
+func (p *Proxy) refuseAtBound(w http.ResponseWriter, a answer) {
+	if a.serves() {
+		p.refuse(w, http.StatusBadGateway, noListenerBody, resultWakeTimeout)
+		return
+	}
+	p.refuse(w, http.StatusServiceUnavailable, notRunningBody, resultWakeTimeout)
+}
+
+// accepts reports whether the pod's port takes a connection now. A held
+// request is forwarded only then: the woken sandbox's app may not listen yet.
+func (p *Proxy) accepts(ctx context.Context, podIP string, port int) bool {
+	ctx, cancel := context.WithTimeout(ctx, min(dialTimeout, p.wakePoll()))
+	defer cancel()
+	var d net.Dialer
+	conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(podIP, strconv.Itoa(port)))
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
+}
+
+func (p *Proxy) wakeHold() time.Duration {
+	if p.WakeHold > 0 {
+		return p.WakeHold
+	}
+	return DefaultWakeHold
+}
+
+func (p *Proxy) wakePoll() time.Duration {
+	if p.WakePoll > 0 {
+		return p.WakePoll
+	}
+	return defaultWakePoll
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+// wake is the resolve that may resume a suspended sandbox, shared like lookup:
+// the requests a replica holds for one port ask bex-api to wake it at most
+// once a CacheTTL, and bex-api spaces the resumes themselves.
+func (p *Proxy) wake(ctx context.Context, key portKey) (answer, error) {
+	return p.cache.Load(ctx, key.String()+"?"+sandboxhost.WakeParam, p.cacheTTL(), func(ctx context.Context) (answer, error) {
+		target, err := p.Resolver.Wake(ctx, key.sandbox, key.port)
+		if errors.Is(err, ErrNotExposed) {
+			return answer{notExposed: true}, nil
+		}
+		return answer{target: target}, err
+	})
 }
 
 // lookup is the cached resolve: concurrent requests for one port share one

@@ -183,7 +183,7 @@ func TestDeleteGroupEndsItsSandboxesPorts(t *testing.T) {
 		if ports, err := f.st.SandboxExposedPorts(ctx, f.ws, sb.ID); err != nil || len(ports) != 0 {
 			t.Fatalf("sandbox %s of the deleted group still exposes %v (%v)", sb.ID, ports, err)
 		}
-		if _, err := f.svc.resolvePort(ctx, sb.ID, 8080); !errors.Is(err, errPortNotExposed) {
+		if _, err := f.svc.resolvePort(ctx, sb.ID, 8080, true); !errors.Is(err, errPortNotExposed) {
 			t.Fatalf("the edge still resolves sandbox %s of the deleted group: %v", sb.ID, err)
 		}
 	}

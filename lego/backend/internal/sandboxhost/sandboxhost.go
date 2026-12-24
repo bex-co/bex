@@ -136,6 +136,39 @@ func ResolvePath(sandboxID string, port int) string {
 	return "/v1/sandbox-ports/" + sandboxID + "/" + strconv.Itoa(port)
 }
 
+// WakeHold bounds how long the edge holds a request to a waking sandbox
+// before it answers what a new request would get then: the no-listener 502
+// for a sandbox that runs with nothing on the port, the not-running 503 for one
+// that still does not run (w8-routine/m990). Render names no bound. It is
+// bex's resume wait for an exec over GraphQL and MCP (the sandbox package's
+// defaultResumeWait); production resumed a sandbox for an exec in 4.2 s on
+// 2026-12-24 (w8-routine/493).
+const WakeHold = 20 * time.Second
+
+// WakeParam is the resolve verb's query parameter a request to the port sends
+// (w8-routine/m990): "1" lets the resolve of a suspended sandbox's exposed port
+// resume it and answer it resuming, as Render's "A request to a suspended
+// sandbox's public URL automatically resumes the sandbox." The edge's watch of
+// open connections never sends it, so a sandbox that suspends under an open
+// WebSocket is not woken by the re-ask that ends it. A bex-api that predates
+// the parameter ignores it and answers suspended.
+const WakeParam = "wake"
+
+// WakePath is ResolvePath asking the verb to wake a suspended sandbox.
+func WakePath(sandboxID string, port int) string {
+	return ResolvePath(sandboxID, port) + "?" + WakeParam + "=1"
+}
+
+// The Render statuses the edge reads off a Target to hold a request: a sandbox
+// that suspends or resumes, or a suspended one a wake may resume
+// (w8-routine/m990). They are the sandbox package's Status values.
+const (
+	StatusRunning    = "running"
+	StatusSuspending = "suspending"
+	StatusSuspended  = "suspended"
+	StatusResuming   = "resuming"
+)
+
 // Target is the resolve verb's answer: where a request for one exposed
 // sandbox port goes. The verb answers 404 for a port that serves nothing.
 type Target struct {
@@ -148,8 +181,8 @@ type Target struct {
 	// Status is the sandbox's Render status; empty when Held.
 	Status string `json:"status,omitempty"`
 	// PodIP is set only while the sandbox is running and its pod is ready.
-	// Without it the edge answers 503, as Render answers "Requests to any URL
-	// of a suspended sandbox receive a 503 response."
+	// Without it the edge answers 503 for a sandbox that is not running, or
+	// holds the request while the sandbox suspends or resumes (w8-routine/m990).
 	PodIP string `json:"podIP,omitempty"`
 	// Held is an operator's hold on the sandbox's or its workspace's public
 	// URLs (w22/m938, docs/runbooks/sandbox-port-abuse.md): the edge answers

@@ -22,6 +22,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -44,9 +45,14 @@ const (
 	// open requests (w22/m938).
 	resultHeld         requestResult = "held"
 	resultOverCapacity requestResult = "over_capacity"
+	// resultWakeTimeout is a request held for a waking sandbox past the hold's
+	// bound (w8-routine/m990): 502 when the sandbox runs and nothing listens,
+	// 503 when it still does not run. A held request that is forwarded counts
+	// as forwarded.
+	resultWakeTimeout requestResult = "wake_timeout"
 )
 
-var allResults = []requestResult{resultForwarded, resultNotExposed, resultNotRunning, resultUnavailable, resultNoListener, resultHeld, resultOverCapacity}
+var allResults = []requestResult{resultForwarded, resultNotExposed, resultNotRunning, resultUnavailable, resultNoListener, resultHeld, resultOverCapacity, resultWakeTimeout}
 
 // The direction label of bex_sandbox_ports_bytes_total: out is what the
 // sandbox served to the visitor, in what the visitor sent it.
@@ -67,6 +73,7 @@ type Metrics struct {
 	limit    prometheus.Gauge
 	bytes    *prometheus.CounterVec
 	endings  prometheus.Counter
+	waits    prometheus.Histogram
 }
 
 // NewMetrics builds the edge's registry.
@@ -75,7 +82,7 @@ func NewMetrics() *Metrics {
 		registry: prometheus.NewRegistry(),
 		requests: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "bex", Subsystem: "sandbox_ports", Name: "requests_total",
-			Help: "Requests the sandbox-ports edge answered, by result: forwarded to a sandbox, or refused (not_exposed 404, not_running 503, unavailable 503, no_listener 502, held 503 for an operator's hold, over_capacity 503 past the replica's ceiling on open requests).",
+			Help: "Requests the sandbox-ports edge answered, by result: forwarded to a sandbox, or refused (not_exposed 404, not_running 503, unavailable 503, no_listener 502, held 503 for an operator's hold, over_capacity 503 past the replica's ceiling on open requests, wake_timeout 502 or 503 for a request held past the bound while its sandbox woke).",
 		}, []string{"result"}),
 		open: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Namespace: "bex", Subsystem: "sandbox_ports", Name: "open_requests",
@@ -94,7 +101,12 @@ func NewMetrics() *Metrics {
 			Help: "Open requests and WebSockets the edge ended because their port was hidden, their sandbox stopped running or an operator held its URLs.",
 		}),
 	}
-	m.registry.MustRegister(m.requests, m.open, m.limit, m.bytes, m.endings, prometheus.NewGoCollector(), prometheus.NewProcessCollector(prometheus.ProcessCollectorOpts{}))
+	m.waits = prometheus.NewHistogram(prometheus.HistogramOpts{
+		Namespace: "bex", Subsystem: "sandbox_ports", Name: "wake_wait_seconds",
+		Help:    "How long the edge held a request to a suspending, suspended or resuming sandbox before it forwarded or answered it, whatever it ended in.",
+		Buckets: []float64{0.5, 1, 2, 5, 10, 15, 20, 30},
+	})
+	m.registry.MustRegister(m.requests, m.open, m.limit, m.bytes, m.endings, m.waits, prometheus.NewGoCollector(), prometheus.NewProcessCollector(prometheus.ProcessCollectorOpts{}))
 	// Every label value exists from the start, so a rate over a quiet series
 	// is 0, not absent.
 	for _, r := range allResults {
@@ -110,6 +122,13 @@ func (m *Metrics) answered(r requestResult) {
 }
 
 func (m *Metrics) forwarded() { m.answered(resultForwarded) }
+
+// waited records one request's hold for a waking sandbox.
+func (m *Metrics) waited(d time.Duration) {
+	if m != nil {
+		m.waits.Observe(d.Seconds())
+	}
+}
 
 func (m *Metrics) setLimit(n int) {
 	if m != nil {
