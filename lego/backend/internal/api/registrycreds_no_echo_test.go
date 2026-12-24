@@ -40,7 +40,7 @@ func TestMCPCreateRegistryCredentialNeverRepeatsTheValue(t *testing.T) {
 		args  map[string]any
 		names string
 	}{
-		{map[string]any{"registry": marker}, "/properties/registry"},
+		{map[string]any{"registry": marker}, "registry must be one of GITHUB, "},
 		{map[string]any{"host": "https://" + marker + "/bad/path"}, "host must be a registry host"},
 		{map[string]any{"registry": "GITHUB", "host": marker}, "does not match host"},
 	} {

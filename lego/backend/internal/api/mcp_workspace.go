@@ -554,12 +554,13 @@ func mcpToolNotFound(name string) error {
 	return &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: fmt.Sprintf("tool '%s' not found: tool not found", name)}
 }
 
-// mcpToolInfo records the per-tool metadata mcpBindCallWorkspace reads from the
-// server's own tools/list once per server: whether the tool is read-only
-// (Annotations.ReadOnlyHint, which governs resource-workspace inference) and
-// whether its `resource` property is a string rather than an array (only bex's
-// get_datastore_metrics legacy alias).
+// mcpToolInfo records the per-tool metadata mcpBindCallWorkspace and
+// bexArgumentRefusal read from the server's own tools/list once per server: the
+// tool as registered, whether it is read-only (Annotations.ReadOnlyHint, which
+// governs resource-workspace inference) and whether its `resource` property is
+// a string rather than an array (only bex's get_datastore_metrics legacy alias).
 type mcpToolInfo struct {
+	tool             *mcp.Tool
 	readOnly         bool
 	resourceIsString bool
 }
@@ -620,6 +621,7 @@ func (r *mcpToolRegistry) read(ctx context.Context, session *mcp.ServerSession) 
 		for _, tool := range listed.Tools {
 			if tool != nil {
 				tools[tool.Name] = mcpToolInfo{
+					tool:             tool,
 					readOnly:         tool.Annotations != nil && tool.Annotations.ReadOnlyHint,
 					resourceIsString: toolResourceIsString(tool),
 				}
@@ -1187,14 +1189,19 @@ func (l *mcpToolListing) list(in *mcp.ListToolsResult) *mcp.ListToolsResult {
 // copies those bytes instead of walking the schema again.
 func listedTool(tool *mcp.Tool) *mcp.Tool {
 	clone := *tool
-	if _, callerScoped := mcpCallerScopedTools[clone.Name]; !callerScoped {
-		clone.InputSchema = workspaceInputSchema(clone.InputSchema)
-	}
-	clone.InputSchema = encodedSchema(clone.InputSchema)
+	clone.InputSchema = encodedSchema(listedInputSchema(tool))
 	if clone.OutputSchema != nil {
 		clone.OutputSchema = encodedSchema(clone.OutputSchema)
 	}
 	return &clone
+}
+
+// listedInputSchema is the input schema tools/list shows for tool.
+func listedInputSchema(tool *mcp.Tool) any {
+	if _, callerScoped := mcpCallerScopedTools[tool.Name]; callerScoped {
+		return tool.InputSchema
+	}
+	return workspaceInputSchema(tool.InputSchema)
 }
 
 // encodedSchema encodes a schema the way the SDK's JSON-RPC layer encodes a

@@ -2971,9 +2971,11 @@ func mcpNormalizeRenderArguments(next mcp.MethodHandler) mcp.MethodHandler {
 // mcpArgumentRefusal rewrites the SDK's input schema refusal ("validating
 // \"arguments\": …") and post-schema JSON unmarshal errors ("json: …"). A tool
 // that shares Render's name answers Render's own sentence where Render has one
-// (renderArgumentRefusal, w5/208). Any other refusal drops the argument value,
-// adjacent payload bytes, unknown property names, and Go struct/type names the
-// SDK echoes, the MCP side of redactInvalidValue: the value may be a write-only
+// (renderArgumentRefusal, w5/208). A bex-only tool names what its schema takes
+// for an undeclared argument or an off-enum value (bexArgumentRefusal,
+// w34-routine/561). Any other refusal drops the argument value, adjacent
+// payload bytes, unknown property names, and Go struct/type names the SDK
+// echoes, the MCP side of redactInvalidValue: the value may be a write-only
 // secret (an agent environment's modelApiKey) put in the wrong field.
 // dashboardURL is BEX_DASHBOARD_URL, which a sentence naming Render's
 // dashboard names instead. A call the workspace gate let through with only the
@@ -2981,20 +2983,22 @@ func mcpNormalizeRenderArguments(next mcp.MethodHandler) mcp.MethodHandler {
 // refusal where Render's handler would read past the SDK's (w37/m971).
 func mcpArgumentRefusal(dashboardURL string) mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
+		registry := &mcpToolRegistry{list: next}
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 			result, err := next(ctx, method, req)
 			res, ok := result.(*mcp.CallToolResult)
 			if !ok || res == nil || !res.IsError {
 				return result, err
 			}
-			var tool string
-			var args json.RawMessage
-			if call, ok := req.(*mcp.CallToolRequest); ok && call.Params != nil {
-				tool, args = call.Params.Name, call.Params.Arguments
+			call, ok := req.(*mcp.CallToolRequest)
+			if !ok || call.Params == nil {
+				call = &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{}} // names no tool: redact only
 			}
 			for _, c := range res.Content {
 				if text, ok := c.(*mcp.TextContent); ok {
-					if sentence, ok := renderArgumentRefusal(tool, args, text.Text, dashboardURL, mcputil.Refusal(ctx)); ok {
+					if sentence, ok := renderArgumentRefusal(call.Params.Name, call.Params.Arguments, text.Text, dashboardURL, mcputil.Refusal(ctx)); ok {
+						text.Text = sentence
+					} else if sentence, ok := bexArgumentRefusal(ctx, registry, call, text.Text); ok {
 						text.Text = sentence
 					} else {
 						text.Text = redactArgumentValue(text.Text)

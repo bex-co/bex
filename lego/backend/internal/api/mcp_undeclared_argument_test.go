@@ -21,9 +21,11 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -85,7 +87,7 @@ func TestMCPRenderToolsIgnoreAnUndeclaredArgument(t *testing.T) {
 
 	t.Run("a bex-only tool still refuses an undeclared argument without echoing its name", func(t *testing.T) {
 		res, text := call(t, "scale_service", map[string]any{"serviceId": "web", "numInstances": 2, "bogus": 1})
-		if want := `validating "arguments": validating root: unexpected additional properties`; !res.IsError || text != want || strings.Contains(text, "bogus") {
+		if want := "unknown argument; scale_service takes numInstances (required), serviceId (required), workspaceId"; !res.IsError || text != want || strings.Contains(text, "bogus") {
 			t.Fatalf("scale_service with bogus => isError=%v %q, want %q", res.IsError, text, want)
 		}
 	})
@@ -258,7 +260,7 @@ func TestMCPRenderEnvVarEntriesIgnoreAnUndeclaredKey(t *testing.T) {
 		isError, text := answer(t, "update_env_vars", map[string]any{"serviceId": "web", "envVars": []any{
 			map[string]any{"key": "A", "value": "1", "secret": true},
 		}})
-		if want := `validating "arguments": validating root: validating /properties/envVars: validating /properties/envVars/items: unexpected additional properties`; !isError || text != want || strings.Contains(text, "secret") {
+		if want := "envVars[] contains an unsupported field; use key (required), generateValue, value"; !isError || text != want || strings.Contains(text, "secret") {
 			t.Errorf("update_env_vars {key, value, secret} => isError=%v %q, want %q", isError, text, want)
 		}
 	})
@@ -313,6 +315,141 @@ func TestMCPApproveBlueprintManualEnvVarsRefusesUnsupportedKey(t *testing.T) {
 			if strings.Contains(dirtyText, k) {
 				t.Errorf("approve_blueprint extra=%v echoed caller field name %q in %q", extra, k, dirtyText)
 			}
+		}
+	}
+}
+
+// TestMCPBexToolsNameTheirArguments is w34-routine/561 through the composed
+// Server.MCPServer(): every bex-only tool refuses an undeclared argument by
+// naming every argument its tools/list entry declares and which are required,
+// and never the name the caller sent, which can itself be a secret
+// (w9-routine/m801).
+func TestMCPBexToolsNameTheirArguments(t *testing.T) {
+	const sent = "sk_live_NEVER_ECHOED"
+	pin, err := loadRenderMCPContract()
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := fullyWiredServer()
+	cs := mcpSessionAs(t, srv, "user-1")
+	checked := 0
+	for _, tool := range listBexTools(t, srv).Tools {
+		if _, shared := pin.Tool(tool.Name); shared {
+			continue
+		}
+		checked++
+		raw, err := json.Marshal(tool.InputSchema)
+		if err != nil {
+			t.Fatalf("%s: %v", tool.Name, err)
+		}
+		var schema struct {
+			Properties map[string]any `json:"properties"`
+			Required   []string       `json:"required"`
+		}
+		if err := json.Unmarshal(raw, &schema); err != nil {
+			t.Fatalf("%s: %v", tool.Name, err)
+		}
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tool.Name, Arguments: map[string]any{sent: sent}})
+		if err != nil {
+			t.Fatalf("%s: protocol error: %v", tool.Name, err)
+		}
+		text := mcpText(res)
+		if !res.IsError || strings.Contains(text, sent) {
+			t.Errorf("%s with an undeclared argument => isError=%v %q, want a refusal without the name sent", tool.Name, res.IsError, text)
+			continue
+		}
+		if len(schema.Properties) == 0 {
+			if want := "unknown argument; " + tool.Name + " takes no arguments"; text != want {
+				t.Errorf("%s => %q, want %q", tool.Name, text, want)
+			}
+			continue
+		}
+		list, ok := strings.CutPrefix(text, "unknown argument; "+tool.Name+" takes ")
+		if !ok {
+			t.Errorf("%s => %q, want the arguments it takes", tool.Name, text)
+			continue
+		}
+		var want []string
+		for name := range schema.Properties {
+			if slices.Contains(schema.Required, name) {
+				name += " (required)"
+			}
+			want = append(want, name)
+		}
+		got := strings.Split(list, ", ")
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s names %q, want its declared %q", tool.Name, got, want)
+		}
+	}
+	if checked < 200 {
+		t.Errorf("checked %d bex-only tools, want every one (over 200)", checked)
+	}
+}
+
+// TestMCPBexToolsNameNestedFieldsAndEnumValues is w34-routine/561 below the
+// top level and for an enum: the refusal names the fields of the object that
+// was refused, or the values the argument takes, and nothing the caller sent.
+func TestMCPBexToolsNameNestedFieldsAndEnumValues(t *testing.T) {
+	const sent = "sk_live_NEVER_ECHOED"
+	cs := mcpSessionAs(t, fullyWiredServer(), "user-1")
+	for _, tc := range []struct {
+		name, tool string
+		args       map[string]any
+		want       string
+	}{
+		{"object", "update_service", map[string]any{"serviceId": "web", "autoscaling": map[string]any{sent: true}},
+			"autoscaling contains an unsupported field; use maxInstances (required), minInstances (required), disabledCPUPercent, disabledMemoryPercent, targetCPUPercent, targetMemoryPercent"},
+		{"list entry", "update_env_vars", map[string]any{"serviceId": "web", "envVars": []any{map[string]any{"key": "A", sent: "1"}}},
+			"envVars[] contains an unsupported field; use key (required), generateValue, value"},
+		{"enum", "update_key_value", map[string]any{"keyValueId": "red-x", "persistenceMode": sent},
+			"persistenceMode must be one of journal-snapshot, journal_snapshot, off, snapshot"},
+		// A value written like the SDK's own refusal is still only a value.
+		{"enum value shaped like a path", "link_env_group", map[string]any{"id": "evg-x", "serviceId": "web", "deployMode": "validating /properties/" + sent + ": enum: x"},
+			"deployMode must be one of BUILD_AND_DEPLOY, DEPLOY_ONLY, NO_DEPLOY"},
+		{"missing argument", "get_agent_skill", map[string]any{},
+			`validating "arguments": validating root: required: missing properties: ["skill"]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tc.tool, Arguments: tc.args})
+			if err != nil {
+				t.Fatalf("%s: protocol error: %v", tc.tool, err)
+			}
+			if text := mcpText(res); !res.IsError || text != tc.want {
+				t.Errorf("%s %v => isError=%v %q, want %q", tc.tool, tc.args, res.IsError, text, tc.want)
+			}
+		})
+	}
+}
+
+// TestBexArgumentRefusalKeepsTheRedactedText: a refusal bexArgumentRefusal has
+// no names for is left to redactArgumentValue: another keyword, a tool sharing
+// Render's name, a tool the server does not register, and a schema path the
+// tool does not have.
+func TestBexArgumentRefusalKeepsTheRedactedText(t *testing.T) {
+	const root = `validating "arguments": validating root: `
+	tool := func(name string) *mcp.Tool {
+		return &mcp.Tool{Name: name, InputSchema: &jsonschema.Schema{Type: "object", Properties: map[string]*jsonschema.Schema{"id": {Type: "string"}}}}
+	}
+	registry := &mcpToolRegistry{list: func(context.Context, string, mcp.Request) (mcp.Result, error) {
+		return &mcp.ListToolsResult{Tools: []*mcp.Tool{tool("bex_tool"), tool("list_services")}}, nil
+	}}
+	for _, tc := range []struct {
+		tool, text string
+		want       string // "" leaves the text to redactArgumentValue
+	}{
+		{"bex_tool", root + `unexpected additional properties ["x"]`, "unknown argument; bex_tool takes id, workspaceId"},
+		{"list_services", root + `unexpected additional properties ["x"]`, ""},
+		{"unregistered_tool", root + `unexpected additional properties ["x"]`, ""},
+		{"bex_tool", root + `validating /properties/id: type: 7 has type "integer", want "string"`, ""},
+		{"bex_tool", root + `validating /properties/gone: enum: x does not equal any of: [a]`, ""},
+		{"bex_tool", root + `validating /properties/id/anyOf/0: unexpected additional properties ["x"]`, ""},
+		{"bex_tool", `unexpected additional properties ["x"]`, ""},
+	} {
+		call := &mcp.CallToolRequest{Session: &mcp.ServerSession{}, Params: &mcp.CallToolParamsRaw{Name: tc.tool}}
+		if got, ok := bexArgumentRefusal(context.Background(), registry, call, tc.text); got != tc.want || ok != (tc.want != "") {
+			t.Errorf("%s %q => %q %v, want %q", tc.tool, tc.text, got, ok, tc.want)
 		}
 	}
 }

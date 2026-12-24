@@ -18,13 +18,18 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/apps"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
@@ -51,6 +56,11 @@ var (
 	// every nested schema the validator descended into, then the keyword.
 	sdkArgumentRefusal = regexp.MustCompile(`^validating /properties/([A-Za-z0-9_]+): ((?:validating /properties/[^:\s]+: )*)([A-Za-z]+): `)
 	sdkNestedPath      = regexp.MustCompile(`validating (/properties/[^:\s]+): `)
+	// sdkDeclaredRefusal is a refusal the tool's own schema can correct, an
+	// undeclared property or a value outside an enum: the schemas the
+	// validator descended into, then the keyword. What the caller sent comes
+	// only after it.
+	sdkDeclaredRefusal = regexp.MustCompile(`^validating "arguments": validating root: ((?:validating /properties/[^:\s]+: )*)(unexpected additional properties |enum: )`)
 )
 
 // renderGoTypes is the %T pkg/validate names for upstream's JSON type: mcp-go
@@ -440,4 +450,89 @@ func renderAcceptsType(value json.RawMessage, want string) bool {
 		return want == "array"
 	}
 	return false
+}
+
+// bexArgumentRefusal is what a bex-only tool answers for an argument its input
+// schema does not declare or a value outside an enum (w34-routine/561): the
+// names or values the refused part of the schema takes, in the words Render's
+// approve_blueprint uses for a nested field. They are public in tools/list;
+// the name or value the caller sent may be a secret and is never repeated
+// (redactArgumentValue). False for any other refusal, a tool that shares
+// Render's name, or a schema that cannot be read.
+func bexArgumentRefusal(ctx context.Context, registry *mcpToolRegistry, call *mcp.CallToolRequest, sdkText string) (string, bool) {
+	m := sdkDeclaredRefusal.FindStringSubmatch(sdkText)
+	if m == nil {
+		return "", false
+	}
+	pin, err := renderMCPPin()
+	if err != nil {
+		return "", false
+	}
+	if _, shared := pin.Tool(call.Params.Name); shared {
+		return "", false
+	}
+	info, ok := registry.lookup(ctx, call)
+	if !ok {
+		return "", false
+	}
+	var root jsonschema.Schema
+	if raw, err := json.Marshal(listedInputSchema(info.tool)); err != nil || json.Unmarshal(raw, &root) != nil {
+		return "", false
+	}
+	path := ""
+	if nested := sdkNestedPath.FindAllStringSubmatch(m[1], -1); len(nested) > 0 {
+		path = nested[len(nested)-1][1]
+	}
+	schema, field := schemaAt(&root, path)
+	switch {
+	case schema == nil:
+		return "", false
+	case m[2] == "enum: ":
+		values := make([]string, len(schema.Enum))
+		for i, v := range schema.Enum {
+			values[i] = fmt.Sprint(v)
+		}
+		return field + " must be one of " + strings.Join(values, ", "), true
+	case field != "":
+		return field + " contains an unsupported field; use " + declaredFields(schema), true
+	case len(schema.Properties) == 0:
+		return "unknown argument; " + call.Params.Name + " takes no arguments", true
+	}
+	return "unknown argument; " + call.Params.Name + " takes " + declaredFields(schema), true
+}
+
+// schemaAt follows path, the SDK's name for a schema nested in root
+// ("/properties/envVars/items"), and returns that schema and the argument it
+// describes ("envVars[]"), or nil when root has no such schema.
+func schemaAt(root *jsonschema.Schema, path string) (schema *jsonschema.Schema, field string) {
+	schema = root
+	steps := strings.Split(path, "/")[1:]
+	for i := 0; i < len(steps) && schema != nil; i++ {
+		switch {
+		case steps[i] == "properties" && i+1 < len(steps):
+			i++
+			schema = schema.Properties[steps[i]]
+			field += "." + steps[i]
+		case steps[i] == "items":
+			schema = schema.Items
+			field += "[]"
+		default:
+			return nil, ""
+		}
+	}
+	return schema, strings.TrimPrefix(field, ".")
+}
+
+// declaredFields lists the properties an object schema declares, the required
+// ones first and marked.
+func declaredFields(schema *jsonschema.Schema) string {
+	var required, optional []string
+	for _, name := range slices.Sorted(maps.Keys(schema.Properties)) {
+		if slices.Contains(schema.Required, name) {
+			required = append(required, name+" (required)")
+		} else {
+			optional = append(optional, name)
+		}
+	}
+	return strings.Join(append(required, optional...), ", ")
 }
