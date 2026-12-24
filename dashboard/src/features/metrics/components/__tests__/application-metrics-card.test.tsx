@@ -196,12 +196,14 @@ describe("ApplicationMetricsCard", () => {
       skip: true,
     });
     // Absolute usage (Total tab + percentage-unavailable witness).
-    expect(mockUseMetrics).toHaveBeenCalledWith("beancount-cms", "cpu", WINDOW);
-    expect(mockUseMetrics).toHaveBeenCalledWith(
-      "beancount-cms",
-      "memory",
-      WINDOW,
-    );
+    expect(mockUseMetrics).toHaveBeenCalledWith("beancount-cms", "cpu", {
+      ...WINDOW,
+      skip: false,
+    });
+    expect(mockUseMetrics).toHaveBeenCalledWith("beancount-cms", "memory", {
+      ...WINDOW,
+      skip: false,
+    });
     // Server-side percentages (w5/m90) — only while the Percentage tab is on.
     expect(mockUseMetrics).toHaveBeenCalledWith("beancount-cms", "cpu", {
       ...WINDOW,
@@ -227,6 +229,115 @@ describe("ApplicationMetricsCard", () => {
       "instance_count",
       WINDOW,
     );
+  });
+
+  // w22/132: from a far browser the absolute answers' 30 KB of the page's
+  // burst held the percentage answers about one more round trip, so on the
+  // Percentage tab the absolute reads leave once both percentages answered.
+  it("sends the absolute CPU and memory reads only once both percentage reads have answered", async () => {
+    let answered = false;
+    mockUseMetrics.mockImplementation((_resource, metric, opts) => {
+      if (opts?.skip) return emptyResult();
+      if ((metric === "cpu" || metric === "memory") && opts?.percentage)
+        return answered
+          ? seriesResult("percentage", [40, 64.4])
+          : { ...emptyResult(), loading: true };
+      if (metric === "cpu" || metric === "memory")
+        return { ...emptyResult(), loading: true };
+      return emptyResult();
+    });
+    /** The absolute reads the card asked for unskipped. */
+    const absoluteSent = () =>
+      mockUseMetrics.mock.calls.filter(
+        ([, metric, opts]) =>
+          (metric === "cpu" || metric === "memory") &&
+          !opts?.percentage &&
+          !opts?.skip,
+      );
+    function Harness() {
+      const [, setTick] = useState(0);
+      return (
+        <>
+          <button type="button" onClick={() => setTick((n) => n + 1)}>
+            percentages-answer
+          </button>
+          <ApplicationMetricsCard
+            resource="app"
+            window={WINDOW}
+            runsInstances
+            scalable
+          />
+        </>
+      );
+    }
+    const rootRoute = createRootRoute();
+    const router = createRouter({
+      routeTree: rootRoute.addChildren([
+        createRoute({
+          getParentRoute: () => rootRoute,
+          path: "/",
+          component: Harness,
+        }),
+      ]),
+      history: createMemoryHistory({ initialEntries: ["/"] }),
+      context: { client: {} as never, session: null },
+    });
+    const { container } = render(<RouterProvider router={router} />);
+    await screen.findByText("Application Metrics");
+
+    expect(absoluteSent()).toEqual([]);
+    // The instance filter's box stays while its inventory read is held.
+    expect(
+      container.querySelector("[data-instance-filter-slot]"),
+    ).not.toBeNull();
+
+    answered = true;
+    await userEvent.click(
+      screen.getByRole("button", { name: "percentages-answer" }),
+    );
+
+    expect(absoluteSent().map(([, metric]) => metric)).toEqual(
+      expect.arrayContaining(["cpu", "memory"]),
+    );
+    // Each chart draws from its percentage read while its absolute read loads.
+    expect(screen.getAllByText("64.4%")).toHaveLength(2);
+    expect(
+      screen.getAllByRole("img", { name: /2 data points/ }).length,
+    ).toBeGreaterThanOrEqual(2);
+  });
+
+  it("sends the absolute reads at once on the Total tab, and keeps them once sent", async () => {
+    mockUseMetrics.mockImplementation((_resource, metric, opts) =>
+      opts?.skip
+        ? emptyResult()
+        : (metric === "cpu" || metric === "memory") && opts?.percentage
+          ? { ...emptyResult(), loading: true }
+          : emptyResult(),
+    );
+    renderCard();
+    await screen.findByText("Application Metrics");
+    expect(mockUseMetrics).not.toHaveBeenCalledWith("app", "memory", {
+      ...WINDOW,
+      skip: false,
+    });
+
+    await selectTotalTab();
+    expect(mockUseMetrics).toHaveBeenCalledWith("app", "memory", {
+      ...WINDOW,
+      skip: false,
+    });
+
+    // Back on Percentage with its reads loading again, the absolute reads stay.
+    mockUseMetrics.mockClear();
+    await userEvent.click(screen.getByRole("tab", { name: "Percentage" }));
+    expect(mockUseMetrics).toHaveBeenCalledWith("app", "memory", {
+      ...WINDOW,
+      skip: false,
+    });
+    expect(mockUseMetrics).not.toHaveBeenCalledWith("app", "memory", {
+      ...WINDOW,
+      skip: true,
+    });
   });
 
   // w4/446: on a narrow header the instance filter wraps onto its own row, so

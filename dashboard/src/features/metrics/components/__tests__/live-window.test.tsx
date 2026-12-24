@@ -349,7 +349,9 @@ describe.each(Object.entries(PAGES))("a live %s Metrics page", (name, page) => {
 
   it("holds as many cached windows after 20 ticks as after the first read", async () => {
     mount(page());
-    await pass(LATENCY + 1);
+    // The absolute CPU and memory reads leave once the percentage reads have
+    // answered (w22/132), so the first read ends a LATENCY later.
+    await pass(2 * LATENCY + 1);
     const first = cachedWindows();
     expect(first.length).toBeGreaterThan(2);
     const reads = requests.length;

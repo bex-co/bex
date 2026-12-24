@@ -152,25 +152,11 @@ export function ApplicationMetricsCard({
     successText: t("metrics.instanceIdCopied"),
     errorText: t("metrics.instanceIdCopyFailed"),
   });
-  // Unfiltered CPU series seeds historical instance choices (terminated pods
-  // still in the window). When there is no INSTANCE selection and no aggregate,
-  // this is the same query as cpuAbsolute — share it so we don't double-POST
-  // the identical Metrics(CPU) document (w4/m100 t002).
   const resourceOpts: UseMetricsOptions = {
     ...window,
     ...(selectedInstances.length > 0 ? { instances: selectedInstances } : {}),
     ...(aggregateMethod ? { aggregateMethod } : {}),
   };
-  const shareInventoryWithAbsolute =
-    selectedInstances.length === 0 && !aggregateMethod;
-  const inventory = useMetrics(resource, "cpu", {
-    ...window,
-    skip: shareInventoryWithAbsolute,
-  });
-  // Absolute usage (Total tab; also the "is there anything to percentize?"
-  // witness for the percentage-unavailable state).
-  const cpuAbsolute = useMetrics(resource, "cpu", resourceOpts);
-  const memoryAbsolute = useMetrics(resource, "memory", resourceOpts);
   // Server-side per-instance percentages (w5/m90) — only fetched while the
   // Percentage tab is active so Total mode does not double the fan-out.
   const cpuPercentage = useMetrics(resource, "cpu", {
@@ -182,6 +168,34 @@ export function ApplicationMetricsCard({
     ...resourceOpts,
     percentage: true,
     skip: !percentage,
+  });
+  // The Percentage tab draws from the percentage reads, so the absolute CPU
+  // and memory reads leave once both have answered, the first time only
+  // (w22/132). Sent with them, the absolute answers' 30 KB of the burst's
+  // 54 KB held the percentage answers about 0.15 s longer from a far browser.
+  const percentagesPending =
+    percentage && (cpuPercentage.loading || memoryPercentage.loading);
+  const [absoluteHeld, setAbsoluteHeld] = useState(percentagesPending);
+  if (absoluteHeld && !percentagesPending) setAbsoluteHeld(false);
+  // Unfiltered CPU series seeds historical instance choices (terminated pods
+  // still in the window). When there is no INSTANCE selection and no aggregate,
+  // this is the same query as cpuAbsolute — share it so we don't double-POST
+  // the identical Metrics(CPU) document (w4/m100 t002).
+  const shareInventoryWithAbsolute =
+    selectedInstances.length === 0 && !aggregateMethod;
+  const inventory = useMetrics(resource, "cpu", {
+    ...window,
+    skip: shareInventoryWithAbsolute || absoluteHeld,
+  });
+  // Absolute usage (Total tab; also the "is there anything to percentize?"
+  // witness for the percentage-unavailable state).
+  const cpuAbsolute = useMetrics(resource, "cpu", {
+    ...resourceOpts,
+    skip: absoluteHeld,
+  });
+  const memoryAbsolute = useMetrics(resource, "memory", {
+    ...resourceOpts,
+    skip: absoluteHeld,
   });
   // Per-instance limits for truthful headers (w5/m90): no aggregate collapse,
   // so a uniform limit still reads as one value while mixed limits read as
@@ -206,6 +220,8 @@ export function ApplicationMetricsCard({
   // never removes the active INSTANCE filter.
   const inventoryRead = shareInventoryWithAbsolute ? cpuAbsolute : inventory;
   const inventorySeries = inventoryRead.series;
+  // A held inventory read is one still to come.
+  const inventoryLoading = absoluteHeld || inventoryRead.loading;
   const availableInstances = useMemo(() => {
     const fromSeries = new Set<string>();
     for (const s of inventorySeries) {
@@ -342,7 +358,7 @@ export function ApplicationMetricsCard({
                 </button>
               ) : null}
             </span>
-          ) : runsInstances && inventoryRead.loading ? (
+          ) : runsInstances && inventoryLoading ? (
             // The instance filter's box while its choices load: on a narrow
             // header it wraps onto its own row, which must not appear late
             // and push every chart down (w4/446).
@@ -386,7 +402,7 @@ export function ApplicationMetricsCard({
         </div>
       </CardHeader>
       <CardContent className="space-y-6">
-        {!inventoryRead.loading && unavailableInstances.length > 0 ? (
+        {!inventoryLoading && unavailableInstances.length > 0 ? (
           <p className="text-xs text-muted-foreground">
             {t("metrics.instancesUnavailable", {
               count: unavailableInstances.length,
