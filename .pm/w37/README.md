@@ -101,4 +101,5 @@
 - [ ] **047** — [bex's MCP server moves to go-sdk v1.9.0 and still answers as Render's does](047.md) (~1h) ← w37/m1142/t003, 2026-12-23: v1.9.0 held at v1.8.0 because it changes MCP number parsing, error codes and stream framing
 - [ ] **048** — [The dashboard moves to Ory Elements 1.5 with the re-login screen checked in a browser](048.md) (~45m) ← w37/m1142/t002, 2026-12-23: held at 1.2.1 because 1.5 changes how a re-login renders
 - [ ] **049** — [Find why one bex-api replica's database calls timed out for 20 minutes on 2026-12-23, until it restarted twice](049.md) (~45m) ← proposed by w37/m1141's partial production read (`6eb7b330c8`), 2026-12-24
+- [ ] **050** — [`/mcp/cloud-agents`' 401 asks for `scope="bex.cloud_agents"` and its metadata lists only that scope, as Devin's asks for `scope="devin"`](050.md) (~45m) ← w37/m1144/t006's Devin comparison, 2026-12-23
 - [x] **002** — [Name the selected range in empty charts](done/002.md) (~45–60m) ← transferred from w6/259
