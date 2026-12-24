@@ -30,19 +30,27 @@ import (
 
 // CleanupAgentDispatches deletes only the abandoned generation, never a newer
 // sandbox or its session-wide egress policy. Legacy intents predate turn labels.
+//
+// It never mints the workspace's tenant key. A workspace with none holds no
+// sandbox, so there is nothing to end: its first create mints the key, and a
+// workspace delete ends every sandbox before the key goes with the workspace.
+// A minting read failed on the deleted workspace's foreign key instead, and
+// recovery retried it every minute (w37/m1145).
 func (l *AgentSessionLifecycle) CleanupAgentDispatches(ctx context.Context, dispatches []store.AgentDispatch) error {
 	if len(dispatches) == 0 {
 		return nil
 	}
 	s := l.service
 	workspace := dispatches[0].WorkspaceID
-	key, err := s.agentSessionKey(ctx, workspace)
+	key, found, err := s.agentSessionKeyLookup(ctx, workspace)
 	if err != nil {
 		return err
 	}
-	rows, err := s.Client.List(ctx, key)
-	if err != nil {
-		return err
+	var rows []osSandbox
+	if found {
+		if rows, err = s.Client.List(ctx, key); err != nil {
+			return err
+		}
 	}
 	intents := make(map[string][]store.AgentDispatch)
 	for _, d := range dispatches {

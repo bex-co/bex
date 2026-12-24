@@ -1,18 +1,18 @@
 # w37 · m1145 — Platform logs say only what failed
 
-**Worker:** worker37 **Goal:** bex-api's and the operator's error lines are real failures: an endless recovery retry, a library's errors for answers bex handles, a dropped logger and a replica write conflict no longer fill them. **Status:** todo
+**Worker:** worker37 **Goal:** bex-api's and the operator's error lines are real failures: an endless recovery retry, a library's errors for answers bex handles, a dropped logger and a replica write conflict no longer fill them. **Status:** todo (t001–t004, t006 and t007 done; t004 already met by w22/124's `54424d59a3`)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Dispatch recovery treats a workspace with no sandbox tenant key as nothing to clean | 40m | — |
-| [t002](t002.md) | stripe-go logs through bex and stays quiet on refusals bex already handles | 25m | — |
-| [t003](t003.md) | bex-api sets controller-runtime's logger, so rollback and env-group lines print | 25m | — |
-| [t004](t004.md) | A read replica's Cluster write stops conflicting with CNPG's | 45m | — |
+| [t001](done/t001.md) | Dispatch recovery treats a workspace with no sandbox tenant key as nothing to clean — **DONE** | 40m | — |
+| [t002](done/t002.md) | stripe-go logs through bex and stays quiet on refusals bex already handles — **DONE** | 25m | — |
+| [t003](done/t003.md) | bex-api sets controller-runtime's logger, so rollback and env-group lines print — **DONE** | 25m | — |
+| [t004](done/t004.md) | A read replica's Cluster write stops conflicting with CNPG's — **DONE** | 45m | — |
 | [t005](t005.md) | Production check: 24 hours with none of the four messages | 20m | t001, t002, t003, t004 |
-| [t006](t006.md) | Simplify | 15m | t001, t002, t003, t004 |
-| [t007](t007.md) | Test coverage | 30m | t001, t002, t003, t004 |
+| [t006](done/t006.md) | Simplify — **DONE** | 15m | t001, t002, t003, t004 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 30m | t001, t002, t003, t004 |
 | [t008](t008.md) | Closeout | 10m | t005, t006, t007 |
 
 Total: **8 tasks, about 3h30m**.
@@ -22,7 +22,7 @@ Total: **8 tasks, about 3h30m**.
 1. A dispatch whose workspace has no sandbox tenant key is cleaned once instead of retried every minute, and a real cleanup failure is still retried.
 2. A duplicate meter event Stripe refuses leaves no `[ERROR]` line, and an unexpected Stripe error is still logged.
 3. The lines `deploys/rollback_config.go` and `envgroups/service.go` write appear in bex-api's log, and the `SetLogger` stack dump does not.
-4. An envtest shows a read replica booting with no conflict error, and a spec change still reaching its `Cluster`.
+4. An envtest shows a read replica booting with no conflict error, and a spec change still reaching its `Cluster`. (2026-12-24: met by w22/124's `54424d59a3` and its fake-client test, whose updates check resourceVersions; see t004.)
 5. For 24 hours of production after the pin carries t001–t004, none of the four messages appears (`## Evidence`).
 
 ## Source + Goal linkage

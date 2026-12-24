@@ -21,6 +21,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -28,7 +29,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/rollout"
@@ -46,19 +46,20 @@ func (s *Service) targetReleaseConfig(ctx context.Context, a *appv1alpha1.App, t
 	if !restart {
 		image = rollbackImage(target)
 		if registryImage(target) && !strings.Contains(image, "@") {
-			logf.FromContext(ctx).Info("rollback pulls the target's tag again: the target deploy recorded no image digest",
-				"app", a.Name, "deploy", target.ID, "image", image)
+			log.Printf("deploys: rollback of %s to %s pulls the target's tag %s again: the target deploy recorded no image digest", a.Name, target.ID, image)
 		}
 	}
 	selected := &appv1alpha1.ReleaseConfigReference{Image: image, PreserveGroupValues: restart}
 	if target.Generation <= 0 {
 		return selected, nil
 	}
-	log := logf.FromContext(ctx).WithValues("app", a.Name, "deploy", target.ID, "generation", target.Generation)
+	note := func(what string) {
+		log.Printf("deploys: release of %s to %s (generation %d) %s", a.Name, target.ID, target.Generation, what)
+	}
 	rec := &corev1.Secret{}
 	err := s.Client.Get(ctx, client.ObjectKey{Namespace: a.Namespace, Name: appv1alpha1.ReleaseRecordName(a.Name, target.Generation)}, rec)
 	if apierrors.IsNotFound(err) {
-		log.Info("release selects image only: target configuration record is unavailable")
+		note("selects image only: target configuration record is unavailable")
 		return selected, nil
 	}
 	if err != nil {
@@ -76,11 +77,11 @@ func (s *Service) targetReleaseConfig(ctx context.Context, a *appv1alpha1.App, t
 	// before them leaves those to the saved spec.
 	selected.Runtime = spec.Runtime
 	if spec.Runtime == nil {
-		log.Info("release runs the saved port, shutdown delay and pre-deploy command: target record predates them")
+		note("runs the saved port, shutdown delay and pre-deploy command: target record predates them")
 	}
 	selected.Registry = recordedRegistryBinding(a, spec, rec)
 	if selected.Registry == nil {
-		log.Info("release pulls with the saved registry credential: target record predates its binding")
+		note("pulls with the saved registry credential: target record predates its binding")
 	}
 	return selected, nil
 }
@@ -407,8 +408,7 @@ func (s *Service) restartSelectable(ctx context.Context, service string, a *appv
 	}
 	target, selected, err := s.staticRestartSelection(ctx, service, a)
 	if err == nil && selected == nil && target.ID != "" {
-		logf.FromContext(ctx).Info("static restart rebuilds the live commit with the saved settings: the serving release has no retained publication",
-			"app", a.Name, "deploy", target.ID, "generation", target.Generation)
+		log.Printf("deploys: static restart of %s rebuilds the live commit of %s (generation %d) with the saved settings: the serving release has no retained publication", a.Name, target.ID, target.Generation)
 	}
 	return selected != nil, err
 }

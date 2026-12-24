@@ -32,6 +32,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"slices"
 	"sort"
@@ -43,7 +44,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
-	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/id"
@@ -852,8 +852,7 @@ func (s *Service) persistCreate(
 	}
 	for _, a := range rebuild {
 		if _, err := s.rebuildLinked(ctx, a); err != nil {
-			logf.FromContext(ctx).Info("env group create: a linked service's rebuild was refused; its link waits for its next deploy",
-				"group", gid, "service", core.AppPublicID(a), "reason", err.Error())
+			log.Printf("envgroups: create of %s: linked service %s's rebuild was refused, so its link waits for its next deploy: %v", gid, core.AppPublicID(a), err)
 			pending = append(pending, core.AppPublicID(a))
 		}
 	}

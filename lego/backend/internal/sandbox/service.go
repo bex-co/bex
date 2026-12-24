@@ -1931,6 +1931,18 @@ func (s *Service) agentSessionKey(ctx context.Context, workspaceID string) (stri
 	return s.Keys.WorkspaceKey(ctx, workspaceID)
 }
 
+// agentSessionKeyLookup is agentSessionKey without the mint: found is false
+// for a workspace that has no key, and so no sandbox in OpenSandbox.
+func (s *Service) agentSessionKeyLookup(ctx context.Context, workspaceID string) (key string, found bool, err error) {
+	if !s.enabled() {
+		return "", false, core.ErrSandboxesUnavailable
+	}
+	if s.Keys == nil {
+		return "", true, nil
+	}
+	return s.Keys.SandboxKeyLookup(ctx, workspaceID)
+}
+
 func (s *Service) agentSessionSandbox(ctx context.Context, key, workspaceID, sessionID, sandboxID string) (osSandbox, error) {
 	raw, err := s.Client.Get(ctx, key, sandboxID)
 	if err != nil {

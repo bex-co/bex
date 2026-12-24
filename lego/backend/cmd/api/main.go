@@ -224,6 +224,7 @@ const drainWindow = 15 * time.Second
 const streamDrainBound = time.Hour
 
 func main() {
+	ctrl.SetLogger(controllerRuntimeLogger())
 	ctx := ctrl.SetupSignalHandler()
 	// Parse + validate the ENTIRE environment contract first (.pm/w1/070.md):
 	// a malformed knob aborts HERE — before store.Migrate runs, any worker

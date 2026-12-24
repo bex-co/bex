@@ -273,6 +273,7 @@ func NewStripe(cfg StripeConfig) *StripeClient {
 		HTTPClient:        cfg.HTTPClient,
 		URL:               stripeURL(cfg.BaseURL),
 		MaxNetworkRetries: stripe.Int64(retries),
+		LeveledLogger:     stripeLogger{},
 	})
 	sc := &client.API{}
 	sc.Init(cfg.SecretKey, &stripe.Backends{API: apiBackend})
@@ -305,6 +306,28 @@ func NewStripe(cfg StripeConfig) *StripeClient {
 
 		metrics: cfg.Metrics,
 	}
+}
+
+// stripeLogger is stripe-go's logger: the SDK's error lines print through
+// bex-api's own log, except a request error whose answer bex takes as success,
+// a duplicate meter event (duplicateMeterEvent). The SDK's default logger
+// printed each of those at [ERROR], 116 in six hours on production, each for
+// an event Stripe already held (w37/m1145). Like that logger it prints errors
+// only: the SDK's warnings and info are its retries and timings, which the
+// caller's own result reports.
+type stripeLogger struct{}
+
+func (stripeLogger) Debugf(string, ...any) {}
+func (stripeLogger) Infof(string, ...any)  {}
+func (stripeLogger) Warnf(string, ...any)  {}
+
+func (stripeLogger) Errorf(format string, v ...any) {
+	for _, arg := range v {
+		if err, ok := arg.(error); ok && duplicateMeterEvent(err) {
+			return
+		}
+	}
+	log.Printf("billing: stripe-go: "+format, v...)
 }
 
 func stripeURL(base string) *string {

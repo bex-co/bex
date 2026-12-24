@@ -17,9 +17,12 @@ limitations under the License.
 package deploys
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -189,6 +192,36 @@ func TestRollbackWithoutARecordSelectsOnlyTheImage(t *testing.T) {
 	selected := getApp(t, cl, "web").Spec.ReleaseConfig
 	if selected == nil || selected.SourceGeneration != 0 || selected.Image != "web:v1" {
 		t.Fatalf("legacy selection = %+v", selected)
+	}
+}
+
+// w37/m1145: these lines went through controller-runtime's logger, which
+// bex-api never set, so each was dropped after a stack dump. They print
+// through bex-api's own log, naming the service, the target and its release.
+func TestARollbackSaysWhatItCannotRestoreInBexAPIsLog(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		withRecord bool
+		want       string
+	}{
+		{"no record", false, "selects image only: target configuration record is unavailable"},
+		{"a record from before runtime settings", true, "runs the saved port, shutdown delay and pre-deploy command: target record predates them"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, _, d1 := rollbackFixture(t, tc.withRecord)
+			var logged bytes.Buffer
+			previous := log.Writer()
+			log.SetOutput(&logged)
+			_, err := svc.Rollback(context.Background(), "web", d1.ID)
+			log.SetOutput(previous)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := fmt.Sprintf("deploys: release of web to %s (generation 1) %s", d1.ID, tc.want)
+			if !strings.Contains(logged.String(), want) {
+				t.Fatalf("bex-api's log = %q, want a line with %q", logged.String(), want)
+			}
+		})
 	}
 }
 

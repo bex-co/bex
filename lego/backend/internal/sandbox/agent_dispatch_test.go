@@ -19,6 +19,7 @@ package sandbox
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -103,4 +104,42 @@ func TestDispatchCleanupDeletedSessionRetriesLatePolicy(t *testing.T) {
 	if len(eg.calls) != 2 || eg.calls[0].op != "delete" || eg.calls[1].session != "ags-deleted" {
 		t.Fatalf("late policy cleanup not retried: %+v", eg.calls)
 	}
+}
+
+// w37/m1145: a deleted workspace's tombstones outlive its tenant key, and a
+// minting read failed on the workspace's foreign key, so recovery retried
+// them every minute. A workspace with no key holds no sandbox: cleanup ends
+// nothing, mints nothing, still drops a deleted session's policy, and
+// succeeds. A key it cannot read is still a failure to retry.
+func TestDispatchCleanupOfAWorkspaceWithNoTenantKeyEndsNothingAndSucceeds(t *testing.T) {
+	svc := stubServer(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("OpenSandbox call %s %s for a workspace with no tenant key", r.Method, r.URL.Path)
+	})
+	keys := &byIDKeys{keys: map[string]string{}}
+	svc.Keys = keys
+	eg := &fakeSessionEgress{}
+	svc.SessionEgress = eg
+	d := store.AgentDispatch{SessionID: "ags-gone", WorkspaceID: "tea-gone", Turn: 1, SessionDeleted: true}
+	if err := NewAgentSessionLifecycle(svc).CleanupAgentDispatches(context.Background(), []store.AgentDispatch{d}); err != nil {
+		t.Fatalf("cleanup of a workspace with no tenant key: %v, want nil", err)
+	}
+	if len(keys.minted) != 0 {
+		t.Fatalf("minted %v, want no key", keys.minted)
+	}
+	if len(eg.calls) != 1 || eg.calls[0].op != "delete" || eg.calls[0].session != "ags-gone" {
+		t.Fatalf("deleted session's policy cleanup = %+v, want one delete", eg.calls)
+	}
+
+	lookupErr := errors.New("store unavailable")
+	svc.Keys = failingKeyLookup{err: lookupErr}
+	if err := NewAgentSessionLifecycle(svc).CleanupAgentDispatches(context.Background(), []store.AgentDispatch{d}); !errors.Is(err, lookupErr) {
+		t.Fatalf("cleanup whose key lookup fails: %v, want %v", err, lookupErr)
+	}
+}
+
+type failingKeyLookup struct{ err error }
+
+func (k failingKeyLookup) WorkspaceKey(context.Context, string) (string, error) { return "", k.err }
+func (k failingKeyLookup) SandboxKeyLookup(context.Context, string) (string, bool, error) {
+	return "", false, k.err
 }
