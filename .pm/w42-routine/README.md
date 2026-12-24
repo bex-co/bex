@@ -26,3 +26,4 @@
 - [x] [014](done/014.md) — Mobile: a link opened while Settings is open lands underneath it
 - [ ] [015](015.md) — Mobile: metric numbers ignore the chosen language, and two small wordings
 - [ ] [016](016.md) — Mobile: the Pre-deploy log filter always says "Logs are unavailable"
+- [ ] [017](017.md) — Mobile: a link between two service pages hides an action's result, and the drawer's edge swipe goes back instead
