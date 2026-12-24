@@ -231,6 +231,15 @@ type LogHistorySource func(ctx context.Context, namespace string, q LogQuery) ([
 // the logs sibling of MetricsFilterValuesSource.
 type LogLabelValuesSource func(ctx context.Context, namespace, label string, q LogQuery) ([]string, error)
 
+// LogFirstLinesSource answers when each pod q reads first logged in q's
+// window, in one read: the instant of its earliest line, by pod name, a pod
+// with no line there left out. A cron job's runs are ordered by it within
+// their day (runStarts). q names its pods in Instance, at most
+// maxRunStartPods of them, and is scoped to one App as every read is.
+// Injected from BEX_LOKI_URL via NewLokiFirstLinesSource; nil leaves those
+// runs' starts unknown.
+type LogFirstLinesSource func(ctx context.Context, namespace string, q LogQuery) (map[string]time.Time, error)
+
 // LogEntry is one log line in Render's log shape: a timestamp, the message, and
 // a label set (service/instance/container). Adapters render it verbatim.
 type LogEntry struct {
@@ -266,6 +275,10 @@ type Service struct {
 	// discovery over the store's labels and lines; nil => an App's discovery
 	// reports ErrLogStoreUnavailable.
 	LabelValues LogLabelValuesSource
+	// FirstLines, when wired (BEX_LOKI_URL), reads when many cron runs began
+	// in one read (runStarts); nil leaves the starts their pods' names do not
+	// carry unknown.
+	FirstLines LogFirstLinesSource
 	// MaxQueryHours, when positive, caps the startTime–endTime window accepted by
 	// REST log queries. 0 = unlimited.
 	MaxQueryHours int

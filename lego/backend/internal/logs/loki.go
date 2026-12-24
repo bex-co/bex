@@ -411,6 +411,70 @@ func lokiValuesInWindow(ctx context.Context, hc *http.Client, base, namespace, l
 	return out, nil
 }
 
+// lokiLineMillis is the label a first-lines read (NewLokiFirstLinesSource)
+// gives each line its instant in, to unwrap.
+const lokiLineMillis = "bex_line_ms"
+
+// NewLokiFirstLinesSource returns the production LogFirstLinesSource: one
+// instant metric query, the earliest of each pod's line instants in the
+// window, `min_over_time(<q's read> | label_format bex_line_ms=<the line's
+// Unix milliseconds> | unwrap bex_line_ms [<window>]) by (pod)`. Loki's
+// instant read of a range [R] at T covers (T-R, T], R in whole milliseconds,
+// so the read reaches from the window's start to less than a millisecond
+// past its end: a UTC day's read covers exactly that day. An instant comes
+// to the millisecond. It scans every line of the pods it names in the
+// window, which a cron run's lines keep small.
+func NewLokiFirstLinesSource(base string, hc *http.Client) LogFirstLinesSource {
+	if hc == nil {
+		hc = core.UpstreamClient
+	}
+	base = strings.TrimRight(base, "/")
+	return func(ctx context.Context, namespace string, q LogQuery) (map[string]time.Time, error) {
+		start, end := lokiRange(q, time.Now())
+		if start.After(end) {
+			return nil, nil
+		}
+		pod := lokiLabelFor(LabelInstance)
+		span := (end.Sub(start) + time.Millisecond) / time.Millisecond * time.Millisecond
+		query := fmt.Sprintf("min_over_time(%s | label_format %s=`{{ __timestamp__ | unixEpochMillis }}` | unwrap %[2]s [%dms]) by (%s)",
+			lokiQueryFor(namespace, q), lokiLineMillis, span.Milliseconds(), pod)
+		u := fmt.Sprintf("%s/loki/api/v1/query?%s", base, url.Values{
+			"query": {query},
+			"time":  {strconv.FormatInt(start.Add(span-time.Nanosecond).UnixNano(), 10)},
+		}.Encode())
+		var vr lokiVectorResponse
+		if err := lokiGet(ctx, hc, u, &vr); err != nil {
+			return nil, err
+		}
+		if vr.Status != "success" || vr.Data.ResultType != "vector" {
+			return nil, fmt.Errorf("loki status %q, result type %q", vr.Status, vr.Data.ResultType)
+		}
+		out := make(map[string]time.Time, len(vr.Data.Result))
+		for _, s := range vr.Data.Result {
+			v, _ := s.Value[1].(string)
+			ms, err := strconv.ParseFloat(v, 64)
+			if err != nil {
+				return nil, fmt.Errorf("loki: sample value %q: %w", v, err)
+			}
+			out[s.Metric[pod]] = time.UnixMilli(int64(ms)).UTC()
+		}
+		return out, nil
+	}
+}
+
+// lokiVectorResponse is the shape of Loki's answer to an instant metric
+// query: a sample, `[<seconds>, "<value>"]`, for each series.
+type lokiVectorResponse struct {
+	Status string `json:"status"`
+	Data   struct {
+		ResultType string `json:"resultType"`
+		Result     []struct {
+			Metric map[string]string `json:"metric"`
+			Value  [2]any            `json:"value"`
+		} `json:"result"`
+	} `json:"data"`
+}
+
 // lokiIngesterWindow is Loki's query_ingesters_within, its default of 3 hours,
 // which deploy/gitops/base/loki.yaml keeps (production's /config, read
 // 2026-12-24): a label read ending within it of now is answered by the

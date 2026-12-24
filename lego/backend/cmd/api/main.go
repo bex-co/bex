@@ -998,6 +998,7 @@ func wireObservability(deps *api.Deps, cfg *Config) *egressquery.Reader {
 	if lokiURL := cfg.LokiURL; lokiURL != "" {
 		deps.LogHistory = logs.NewLokiSource(lokiURL, nil)
 		deps.LogLabelValues = logs.NewLokiLabelValuesSource(lokiURL, nil)
+		deps.LogFirstLines = logs.NewLokiFirstLinesSource(lokiURL, nil)
 		// Host/path-filtered request metrics and path-filter suggestions are
 		// served from the same Traefik access log in Loki (w5/m58, w34/m587) —
 		// the only store with a per-request host/path axis; unset => 503.

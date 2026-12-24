@@ -19,7 +19,6 @@ package logs
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -313,10 +312,17 @@ func nameInstances(resource string, found []labelValue) []labelValue {
 	return out
 }
 
-// maxRunStartReads bounds how many cron runs one discovery reads the first
-// line of (runStarts), maxConcurrentLogReads at a time: a run whose pod name
-// carries its schedule needs none, so these are manual runs and the runs of a
-// cron job whose name is too long to leave its pods the schedule.
+// maxRunStartPods bounds the runs one read of their first lines names
+// (LogFirstLinesSource): the read answers a series for each, which keeps it
+// well under Loki's max_query_series (its default of 500, which
+// deploy/gitops/base/loki.yaml keeps).
+const maxRunStartPods = 250
+
+// maxRunStartReads bounds how many such reads one discovery makes,
+// maxConcurrentDayReads at a time: a run whose pod name carries its schedule
+// needs none, so these are manual runs and the runs of a cron job whose name
+// is too long to leave its pods the schedule. 128 reads of 250 runs hold an
+// every-2-minutes cron job's 30 days.
 const maxRunStartReads = 128
 
 // scheduledRun is when the CronJob cronJob scheduled the run whose pod is
@@ -351,53 +357,69 @@ func scheduledRun(cronJob, pod string) (time.Time, bool) {
 // day lists its runs in the order they ran: a run's scheduled minute where its
 // pod's name carries it (scheduledRun), the instant of its first line where
 // the read knows it (a deploy's narrated lines, a sampled read), and
-// otherwise the first line of the day whose read listed it, read from the
-// store (at most maxRunStartReads of them). An instance whose start stays
+// otherwise its first line in the day whose read listed it, read from the
+// store for many runs at once (readRunStarts). An instance whose start stays
 // unknown keeps a zero at. found holds pod names; namespace is the App's.
 func (s *Service) runStarts(ctx context.Context, namespace, cronJob string, found []labelValue) []labelValue {
 	out := firstPlacings(found)
-	var unread []int
+	unread := map[*LogQuery][]int{}
 	for i, v := range out {
 		if started, ok := scheduledRun(cronJob, v.value); ok {
 			out[i].at = started
 		} else if v.at.IsZero() && v.from != nil {
-			unread = append(unread, i)
+			unread[v.from] = append(unread[v.from], i)
 		}
 	}
-	if s.History == nil {
-		return out
+	if s.FirstLines != nil {
+		s.readRunStarts(ctx, namespace, out, unread)
 	}
+	return out
+}
+
+// runStartRead is one read of the first lines of runs, out's indices, in the
+// day q reads.
+type runStartRead struct {
+	q    LogQuery
+	runs []int
+}
+
+// readRunStarts sets each run of out that unread names, by the day read that
+// listed it, to start at its first line in that day: one read of the store
+// (FirstLines) for up to maxRunStartPods runs of a day, the newest days
+// first, at most maxRunStartReads of them. A run the store cannot say keeps
+// its zero start.
+func (s *Service) readRunStarts(ctx context.Context, namespace string, out []labelValue, unread map[*LogQuery][]int) {
+	var reads []runStartRead
+	for from, runs := range unread {
+		slices.SortFunc(runs, func(a, b int) int { return strings.Compare(out[a].value, out[b].value) })
+		for chunk := range slices.Chunk(runs, maxRunStartPods) {
+			q := *from
+			q.Instance = make([]string, len(chunk))
+			for j, i := range chunk {
+				q.Instance[j] = out[i].value
+			}
+			q.negated = slices.DeleteFunc(slices.Clone(q.negated), func(l string) bool { return l == LabelInstance })
+			reads = append(reads, runStartRead{q, chunk})
+		}
+	}
+	slices.SortFunc(reads, func(a, b runStartRead) int {
+		return cmp.Or(b.q.Since.Compare(a.q.Since), strings.Compare(a.q.Instance[0], b.q.Instance[0]))
+	})
 	var g errgroup.Group
-	g.SetLimit(maxConcurrentLogReads)
-	for _, i := range unread[:min(len(unread), maxRunStartReads)] {
+	g.SetLimit(maxConcurrentDayReads)
+	for _, r := range reads[:min(len(reads), maxRunStartReads)] {
 		g.Go(func() error {
-			out[i].at = s.firstLineAt(ctx, namespace, out[i].value, *out[i].from)
+			starts, err := s.FirstLines(ctx, namespace, r.q)
+			if err != nil {
+				return nil // the runs keep their unknown start
+			}
+			for _, i := range r.runs {
+				out[i].at = starts[out[i].value]
+			}
 			return nil
 		})
 	}
 	_ = g.Wait()
-	return out
-}
-
-// firstLineAt is the instant of pod's first line in dq's window, or zero when
-// it has none there or the store cannot say.
-func (s *Service) firstLineAt(ctx context.Context, namespace, pod string, dq LogQuery) time.Time {
-	dq.Instance = []string{pod}
-	dq.negated = slices.DeleteFunc(slices.Clone(dq.negated), func(l string) bool { return l == LabelInstance })
-	dq.Limit, dq.Direction, dq.dayRead = 1, DirectionForward, false
-	entries, err := s.History(ctx, namespace, dq)
-	var partial *ScanIncompleteError
-	if errors.As(err, &partial) {
-		entries, err = partial.Entries, nil
-	}
-	if err != nil || len(entries) == 0 {
-		return time.Time{}
-	}
-	at, err := time.Parse(time.RFC3339Nano, entries[0].Timestamp)
-	if err != nil {
-		return time.Time{}
-	}
-	return at
 }
 
 // runKey orders a cron job's instance within its day by when it started: the

@@ -416,7 +416,10 @@ type Deps struct {
 	LogHistory logs.LogHistorySource
 	// LogLabelValues, when set (BEX_LOKI_URL), backs list_log_label_values /
 	// GET /v1/logs/values — filter-value discovery over the store's labels.
-	LogLabelValues       logs.LogLabelValuesSource
+	LogLabelValues logs.LogLabelValuesSource
+	// LogFirstLines, when set (BEX_LOKI_URL), reads when a cron job's runs
+	// began, many runs at once, to list them in that order (w6/373).
+	LogFirstLines        logs.LogFirstLinesSource
 	ResourceMetrics      metrics.ResourceMetricsSource
 	ResourceMetricsRange metrics.ResourceMetricsRangeSource
 	// ResourceLimitRange, when set (BEX_PROM_URL, same Prometheus as the usage
@@ -1190,7 +1193,7 @@ func NewServer(base *core.Base, d Deps) *Server {
 	if base != nil {
 		exportSigner = postgres.NewS3ExportSigner(base.Client)
 	}
-	logSvc := &logs.Service{Base: base, PodLogs: d.PodLogs, PodLogsFollow: d.PodLogsFollow, History: d.LogHistory, LabelValues: d.LogLabelValues, BuildNamespace: d.DeployBuildNamespace}
+	logSvc := &logs.Service{Base: base, PodLogs: d.PodLogs, PodLogsFollow: d.PodLogsFollow, History: d.LogHistory, LabelValues: d.LogLabelValues, FirstLines: d.LogFirstLines, BuildNamespace: d.DeployBuildNamespace}
 	// A one-off job's lines are read by its id through its service (w6/m998).
 	if d.JobStore != nil {
 		logSvc.Jobs = d.JobStore

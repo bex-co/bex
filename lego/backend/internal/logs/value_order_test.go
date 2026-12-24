@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -246,17 +247,7 @@ func TestCronRunsOfOneDayComeInTheOrderTheyStarted(t *testing.T) {
 		}},
 	}}
 	svc := orderService(t, store, cron)
-	var mu sync.Mutex
-	var firstLineReads []LogQuery
-	svc.History = func(_ context.Context, _ string, q LogQuery) ([]LogEntry, error) {
-		mu.Lock()
-		firstLineReads = append(firstLineReads, q)
-		mu.Unlock()
-		if slices.Equal(q.Instance, []string{runs[1]}) {
-			return []LogEntry{{Timestamp: manual.Add(3 * time.Second).Format(time.RFC3339Nano), Message: "manual run", Labels: map[string]string{LabelInstance: runs[1]}}}, nil
-		}
-		return nil, nil
-	}
+	reads := firstLinesFrom(svc, map[string]time.Time{runs[1]: manual.Add(3 * time.Second)})
 
 	named := ids.ServiceInstanceIDs("nightly", append([]string{earlier}, runs...))
 	want := []string{named[earlier], named[runs[0]], named[runs[1]], named[runs[2]]}
@@ -266,17 +257,144 @@ func TestCronRunsOfOneDayComeInTheOrderTheyStarted(t *testing.T) {
 	got := valuesOn(t, svc, LabelInstance, []string{"nightly"}, orderDay(0).Add(12*time.Hour), day.Add(12*time.Hour), nil)
 	checkSurfaces(t, "cron instance", got, want)
 
-	// Only the manual run's first line was read, as a one-line forward read
-	// of the day that listed it.
-	mu.Lock()
-	defer mu.Unlock()
-	for _, q := range firstLineReads {
-		if !slices.Equal(q.Instance, []string{runs[1]}) || q.Limit != 1 || q.Direction != DirectionForward || !utcDay(q.Since).Equal(day) {
-			t.Errorf("first-line read %+v, want one line of the manual run's day", q)
+	// Only the manual run's first line was read, in a read of the day that
+	// listed it.
+	for _, q := range reads.all() {
+		if !slices.Equal(q.Instance, []string{runs[1]}) || !utcDay(q.Since).Equal(day) || !utcDay(q.End).Equal(day) {
+			t.Errorf("first-lines read %+v, want the manual run's day", q)
 		}
 	}
-	if len(firstLineReads) == 0 {
+	if len(reads.all()) == 0 {
 		t.Error("the manual run's first line was never read")
+	}
+}
+
+// firstLinesReads records the reads a fake LogFirstLinesSource answered.
+type firstLinesReads struct {
+	mu    sync.Mutex
+	reads []LogQuery
+}
+
+func (r *firstLinesReads) all() []LogQuery {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.reads)
+}
+
+// firstLinesFrom wires svc's FirstLines to answer each pod a read names with
+// its start in starts, when that falls in the read's window, and records the
+// reads.
+func firstLinesFrom(svc *Service, starts map[string]time.Time) *firstLinesReads {
+	reads := &firstLinesReads{}
+	svc.FirstLines = func(_ context.Context, _ string, q LogQuery) (map[string]time.Time, error) {
+		reads.mu.Lock()
+		reads.reads = append(reads.reads, q)
+		reads.mu.Unlock()
+		out := map[string]time.Time{}
+		for _, pod := range q.Instance {
+			if at, ok := starts[pod]; ok && !at.Before(q.Since) && !at.After(q.End) {
+				out[pod] = at
+			}
+		}
+		return out, nil
+	}
+	return reads
+}
+
+// runPod is the name Kubernetes gives a pod of the Job job: the Job's name
+// and a dash, cut to 58 characters, then a 5-character suffix.
+func runPod(job, suffix string) string {
+	base := job + "-"
+	return base[:min(len(base), 58)] + suffix
+}
+
+// podSuffix is the i-th of distinct 5-character pod suffixes, drawn from the
+// alphabet Kubernetes draws them from.
+func podSuffix(i int) string {
+	const alphabet = "bcdfghjklmnpqrstvwxz2456789"
+	n := (i*7919 + 13) % 14348907 // 27^5; 7919 is prime to 27
+	out := make([]byte, 5)
+	for j := range out {
+		out[j] = alphabet[n%27]
+		n /= 27
+	}
+	return string(out)
+}
+
+// A cron job whose name is 51 characters leaves its pods no minute
+// (scheduledRun), so each run's start is its first line. Its runs of a day,
+// and manual runs between them, still come in the order they started: read
+// for up to maxRunStartPods runs at once, rather than one read each, at most
+// 128 of them in all (w6/373). Render answered an every-2-minutes cron job's
+// 720 runs of a day in start order (w6/m1162).
+func TestManyRunsOfALongNamedCronJobComeInTheOrderTheyStarted(t *testing.T) {
+	for _, scheduled := range []int{200, 2*maxRunStartPods + 1} {
+		t.Run(strconv.Itoa(scheduled), func(t *testing.T) {
+			name := "nightly-" + strings.Repeat("x", 43)
+			if len(appv1alpha1.CronJobName(name)) != 51 {
+				t.Fatalf("CronJob name %q is not 51 characters", appv1alpha1.CronJobName(name))
+			}
+			cron := sampleApp(name)
+			cron.Spec.Type = appv1alpha1.TypeCronJob
+			day := orderDay(1)
+			var inOrder []string
+			starts := map[string]time.Time{}
+			run := func(job string, at time.Time) {
+				pod := runPod(job, podSuffix(len(inOrder)))
+				if _, ok := scheduledRun(appv1alpha1.CronJobName(name), pod); ok {
+					t.Fatalf("pod %q names its minute", pod)
+				}
+				inOrder = append(inOrder, pod)
+				starts[pod] = at
+			}
+			for i := range scheduled {
+				at := day.Add(time.Duration(2*i)*time.Minute + time.Duration(3+i%5)*time.Second)
+				run(fmt.Sprintf("%s-%d", appv1alpha1.CronJobName(name), at.Unix()/60), at)
+				if i%70 == 35 { // a manual run between two scheduled ones
+					run(appv1alpha1.ManualCronRunJobName(name, at.Format(time.RFC3339)), at.Add(time.Minute))
+				}
+			}
+			listed := slices.Clone(inOrder)
+			slices.Reverse(listed)
+			store := &byDayStore{t: t, values: map[string]map[string]map[time.Time][]string{
+				name: {LabelInstance: {day: listed}},
+			}}
+			svc := orderService(t, store, cron)
+			reads := firstLinesFrom(svc, starts)
+
+			named := ids.ServiceInstanceIDs(name, inOrder)
+			want := make([]string, len(inOrder))
+			for i, pod := range inOrder {
+				want[i] = named[pod]
+			}
+			if slices.IsSorted(want) {
+				t.Fatal("the runs' ids already sort in start order")
+			}
+			got := valuesOn(t, svc, LabelInstance, []string{name}, day.Add(12*time.Hour), day.Add(13*time.Hour), nil)
+			checkSurfaces(t, "cron instance", got, want)
+
+			// Each surface read the day's runs in reads of up to
+			// maxRunStartPods, each run once.
+			surfaces := len(got)
+			perSurface := (len(inOrder) + maxRunStartPods - 1) / maxRunStartPods
+			read := map[string]int{}
+			for _, q := range reads.all() {
+				if len(q.Instance) > maxRunStartPods || !utcDay(q.Since).Equal(day) || !utcDay(q.End).Equal(day) {
+					t.Errorf("a first-lines read of %d runs over %s .. %s, want up to %d runs of the day", len(q.Instance), q.Since, q.End, maxRunStartPods)
+				}
+				for _, pod := range q.Instance {
+					read[pod]++
+				}
+			}
+			if n := len(reads.all()); n != surfaces*perSurface {
+				t.Errorf("%d first-lines reads, want %d on each of %d surfaces", n, perSurface, surfaces)
+			}
+			for _, pod := range inOrder {
+				if read[pod] != surfaces {
+					t.Errorf("run %s read %d times, want once on each of %d surfaces", pod, read[pod], surfaces)
+				}
+			}
+		})
 	}
 }
 
@@ -615,13 +733,22 @@ func TestCronRunOrderOnThePinnedLoki(t *testing.T) {
 	}
 	lokiPush(t, base, line(runs[0], now.Add(-10*time.Second)), line(runs[1], now.Add(-8*time.Second)), line(runs[2], now.Add(-6*time.Second)))
 
+	checkPinnedRunOrder(t, base, cron, now, want)
+}
+
+// checkPinnedRunOrder asks REST's /v1/logs/values for cron's instances since
+// an hour before now, served from the pinned Loki at base, until it answers
+// want.
+func checkPinnedRunOrder(t *testing.T, base string, cron *appv1alpha1.App, now time.Time, want []string) {
+	t.Helper()
 	svc := newService(nil, cron)
 	svc.History = NewLokiSource(base, nil)
 	svc.LabelValues = NewLokiLabelValuesSource(base, nil)
+	svc.FirstLines = NewLokiFirstLinesSource(base, nil)
 	var got []string
 	// The store indexes pushed lines within a moment; ask until they are in.
 	for range 50 {
-		rec := serveREST(svc, http.MethodGet, "/v1/logs/values?resource="+name+"&label=instance&startTime="+url.QueryEscape(now.Add(-time.Hour).UTC().Format(time.RFC3339)))
+		rec := serveREST(svc, http.MethodGet, "/v1/logs/values?resource="+cron.Name+"&label=instance&startTime="+url.QueryEscape(now.Add(-time.Hour).UTC().Format(time.RFC3339)))
 		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil {
 			t.Fatalf("values = %d %s", rec.Code, rec.Body)
 		}
@@ -631,4 +758,92 @@ func TestCronRunOrderOnThePinnedLoki(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	t.Errorf("cron instances = %v, want the runs in start order %v", got, want)
+}
+
+// On the pinned Loki, the 200 runs of a cron job whose 51-character name
+// leaves its pods no minute, and manual runs between them, come in the order
+// they started: each run's first line, read for all of them in one metric
+// query (NewLokiFirstLinesSource, w6/373).
+func TestManyRunsOfALongNamedCronJobOnThePinnedLoki(t *testing.T) {
+	base := os.Getenv("BEX_TEST_LOKI_URL")
+	if base == "" {
+		testenv.Skip(t, "BEX_TEST_LOKI_URL not set")
+	}
+	base = strings.TrimRight(base, "/")
+	now := time.Now()
+	if into := now.Sub(utcDay(now)); into < 20*time.Second {
+		time.Sleep(20*time.Second - into) // keep every line on today
+		now = time.Now()
+	}
+	name := fmt.Sprintf("w6-373-%d", now.UnixNano())
+	name += "-" + strings.Repeat("x", 51-len(name)-1)
+	cron := sampleApp(name)
+	cron.Spec.Type = appv1alpha1.TypeCronJob
+	var runs []string
+	var lines []lokiPushLine
+	line := func(pod, level string, at time.Time) lokiPushLine {
+		return lokiPushLine{labels: map[string]string{"namespace": "default", "app": name, "container": "app", "pod": pod, "type": LogTypeApp, "level": level}, at: at, line: "run " + pod}
+	}
+	run := func(job string) {
+		at := now.Add(-10*time.Second + time.Duration(len(runs))*40*time.Millisecond)
+		pod := runPod(job, podSuffix(len(runs)))
+		runs = append(runs, pod)
+		// Its later line in a stream of its own comes first.
+		lines = append(lines, line(pod, "error", at.Add(20*time.Millisecond)), line(pod, "info", at))
+	}
+	for i := range 200 {
+		run(fmt.Sprintf("%s-%d", name, now.Add(time.Duration(i-200)*time.Minute).Unix()/60))
+		if i%70 == 35 {
+			run(appv1alpha1.ManualCronRunJobName(name, strconv.Itoa(i)))
+		}
+	}
+	named := ids.ServiceInstanceIDs(name, runs)
+	want := make([]string, len(runs))
+	for i, pod := range runs {
+		want[i] = named[pod]
+	}
+	if slices.IsSorted(want) {
+		t.Fatal("the runs' ids already sort in start order")
+	}
+	lokiPush(t, base, lines...)
+	checkPinnedRunOrder(t, base, cron, now, want)
+}
+
+// On the pinned Loki, a first-lines read covers its window from its start to
+// less than a millisecond past its end, each pod's earliest line there
+// answered to the millisecond, whatever stream of the pod holds it.
+func TestFirstLinesReadTheirWindowOnThePinnedLoki(t *testing.T) {
+	base := os.Getenv("BEX_TEST_LOKI_URL")
+	if base == "" {
+		testenv.Skip(t, "BEX_TEST_LOKI_URL not set")
+	}
+	base = strings.TrimRight(base, "/")
+	name := fmt.Sprintf("w6-373-window-%d", time.Now().UnixNano())
+	start := time.Now().Add(-time.Minute).Truncate(time.Millisecond)
+	end := start.Add(30 * time.Second)
+	line := func(pod, level string, at time.Time) lokiPushLine {
+		return lokiPushLine{labels: map[string]string{"namespace": "default", "app": name, "container": "app", "pod": pod, "type": LogTypeApp, "level": level}, at: at, line: "line of " + pod}
+	}
+	lokiPush(t, base,
+		line("early", "info", start.Add(-time.Millisecond)), line("early", "error", start), line("early", "info", start.Add(time.Second)),
+		line("middle", "info", start.Add(10*time.Second+123456789)), line("middle", "error", start.Add(11*time.Second)),
+		line("last", "info", end),
+		line("after", "info", end.Add(time.Millisecond)),
+		line("unnamed", "info", start.Add(time.Second)),
+	)
+	read := NewLokiFirstLinesSource(base, nil)
+	q := LogQuery{App: name, Since: start, End: end, Instance: []string{"early", "middle", "last", "after"}}
+	want := map[string]time.Time{"early": start, "middle": start.Add(10*time.Second + 123*time.Millisecond), "last": end}
+	var got map[string]time.Time
+	for range 50 {
+		var err error
+		if got, err = read(context.Background(), "default", q); err != nil {
+			t.Fatal(err)
+		}
+		if len(got) == len(want) && !slices.ContainsFunc(slices.Collect(maps.Keys(want)), func(pod string) bool { return !got[pod].Equal(want[pod]) }) {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Errorf("first lines = %v, want %v", got, want)
 }
