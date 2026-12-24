@@ -45,6 +45,15 @@ describe("SSEParser", () => {
     }
   });
 
+  it("tells the end of a build's stream with no build running from a refusal", () => {
+    // TestFollowBuildLogsNoActivePodIsNamedTerminalOutcome holds bex-api to
+    // this frame.
+    const [event] = new SSEParser().feed(
+      'event: error\ndata: "no running build is available to follow"\n\n',
+    );
+    expect(event.type === "error" && event.error.code).toBe("no_build");
+  });
+
   it("classifies the backend's explicit store-only refusal", () => {
     const error = classifyLogError(
       503,

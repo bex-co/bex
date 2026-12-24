@@ -929,7 +929,9 @@ func TestFollowBuildLogsNoActivePodIsNamedTerminalOutcome(t *testing.T) {
 	req := httptest.NewRequest("GET", "/v1/logs/subscribe?resource=web&type=build", nil)
 	req.Header.Set("Accept", "text/event-stream")
 	serveSubscribe(mux, rec, req)
-	if body := rec.Body.String(); !strings.Contains(body, "event: error") || !strings.Contains(body, ErrBuildNotRunning.Error()) {
+	// Released mobile apps know this frame by its text, so it cannot change
+	// (mobile/src/features/logs/sse-parser.ts).
+	if body := rec.Body.String(); !strings.HasSuffix(body, "event: error\ndata: \"no running build is available to follow\"\n\n") {
 		t.Fatalf("terminal SSE body = %q", body)
 	}
 }

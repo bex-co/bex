@@ -1,5 +1,8 @@
 import { LogApiError, type LogLine } from "./types";
 
+/** How bex-api ends a build's stream when no build runs (ErrBuildNotRunning). */
+const noBuildMessage = "no running build is available to follow";
+
 export type SSEEvent =
   { type: "line"; line: LogLine } | { type: "error"; error: LogApiError };
 
@@ -90,7 +93,13 @@ export class SSEParser {
         // The server's terminal SSE error is normally a JSON string, but retain
         // a plain-text message so an upstream proxy cannot hide the failure.
       }
-      return { type: "error", error: classifyLogError(400, message) };
+      return {
+        type: "error",
+        error:
+          message === noBuildMessage
+            ? new LogApiError("no_build", message)
+            : classifyLogError(400, message),
+      };
     }
     return parseLine(payload);
   }

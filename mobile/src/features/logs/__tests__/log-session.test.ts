@@ -338,6 +338,143 @@ describe("LogSession", () => {
     expect(shown(subject)).toEqual([50, 99]);
   });
 
+  /** The Build view. `after(ms)` runs what waits that long. */
+  const building = async () => {
+    const transport = new FakeTransport();
+    transport.page = pageOf([numbered(1)]);
+    const waiting = new Map<number, () => void>();
+    const subject = new LogSession(
+      transport,
+      50,
+      () => new Date(boundary),
+      (callback, delayMs) => {
+        expect(waiting.has(delayMs)).toBe(false);
+        waiting.set(delayMs, callback);
+        return () => waiting.delete(delayMs);
+      },
+    );
+    const phases: string[] = [];
+    subject.subscribe(({ phase, error }) => {
+      const shown = error ? `${phase}: ${error.code}` : phase;
+      if (phases.at(-1) !== shown) phases.push(shown);
+    });
+    await subject.start({ resource: "srv-1", types: ["build"] });
+    const after = async (delayMs: number) => {
+      const due = waiting.get(delayMs);
+      waiting.delete(delayMs);
+      due?.();
+      await settle();
+    };
+    const refuse = (code: LogApiError["code"]) =>
+      transport.callbacks?.onError(new LogApiError(code, code));
+    /** Reads, asks for the stream, and hears that no build runs. */
+    const poll = async () => {
+      await after(5_000);
+      refuse("no_build");
+    };
+    const open = () => transport.subscriptions.length - transport.closed;
+    return { transport, subject, waiting, phases, after, refuse, poll, open };
+  };
+
+  it("reads a build's lines on while no build runs, with no error and never live", async () => {
+    const { transport, subject, phases, refuse, poll, open, waiting } =
+      await building();
+    // The platform's lines come before the answer.
+    transport.callbacks?.onLine(numbered(1));
+    transport.callbacks?.onLine(numbered(2));
+    refuse("no_build");
+    for (const second of [3, 4, 5]) {
+      transport.page = pageOf([numbered(second)]);
+      await poll();
+      expect(open()).toBe(0);
+    }
+    expect(shown(subject)).toEqual([1, 2, 3, 4, 5]);
+    expect(transport.subscriptions.length).toBe(4);
+    expect(phases).toEqual(["idle", "catching_up", "connecting", "polling"]);
+    expect([...waiting.keys()]).toEqual([5_000]);
+  });
+
+  it("follows a build that starts while the view is open, and reads on when it ends", async () => {
+    const { transport, subject, phases, after, refuse, poll, open } =
+      await building();
+    refuse("no_build");
+    await poll();
+    phases.length = 0;
+
+    await after(5_000);
+    expect(transport.subscriptions.at(-1)?.startTime).toBe(
+      numbered(-29).timestamp,
+    );
+    transport.callbacks?.onLine(numbered(2));
+    expect(shown(subject)).toEqual([1, 2]);
+    await after(4_000);
+    expect(open()).toBe(1);
+    expect(phases).toEqual(["polling", "live"]);
+
+    transport.callbacks?.onClose();
+    expect(open()).toBe(0);
+    transport.page = pageOf([numbered(3)]);
+    await poll();
+    expect(shown(subject)).toEqual([1, 2, 3]);
+    expect(phases).toEqual(["polling", "live", "polling"]);
+  });
+
+  it("says that a build's stream was refused or lost, as for other lines", async () => {
+    const refused = await building();
+    refused.refuse("invalid_filter");
+    expect(refused.phases.at(-1)).toBe("error: invalid_filter");
+    expect(refused.waiting.size).toBe(0);
+
+    const { phases, after, refuse, open } = await building();
+    await after(4_000);
+    refuse("network");
+    await after(1_000);
+    expect(open()).toBe(1);
+    await after(4_000);
+    expect(phases.slice(3)).toEqual([
+      "live",
+      "reconnecting: network",
+      "connecting",
+      "live",
+    ]);
+  });
+
+  it("reads a build's lines on when only the stream fails, and says when the reads do", async () => {
+    const { transport, phases, after, refuse } = await building();
+    refuse("no_build");
+    phases.length = 0;
+    for (const code of ["unknown", "network", "invalid_filter"] as const) {
+      await after(5_000);
+      refuse(code);
+    }
+    expect(phases).toEqual([]);
+
+    const streams = transport.subscriptions.length;
+    const read = transport.history.bind(transport);
+    transport.history = async () => {
+      throw new LogApiError("network", "lost");
+    };
+    await after(5_000);
+    expect(phases).toEqual(["polling: network"]);
+    expect(transport.subscriptions.length).toBe(streams);
+    transport.history = read;
+    await after(5_000);
+    expect(phases).toEqual(["polling: network", "polling"]);
+    expect(transport.subscriptions.length).toBe(streams + 1);
+  });
+
+  it("closes a build's stream when the screen leaves before its answer", async () => {
+    const { subject, after, refuse, open, waiting } = await building();
+    refuse("no_build");
+    await after(5_000);
+    expect(open()).toBe(1);
+    subject.stop();
+    refuse("no_build");
+    expect(open()).toBe(0);
+    expect(waiting.size).toBe(0);
+    expect(subject.snapshot().phase).toBe("idle");
+  });
+
   it("tails from the newest history line when it is older than the overlap", async () => {
     const transport = new FakeTransport();
     transport.page = pageOf([numbered(10)]);

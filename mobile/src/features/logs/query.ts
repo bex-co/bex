@@ -46,3 +46,9 @@ export function hasLiveTail(filters: LogFilters): boolean {
     ? types.includes("request")
     : types.some((type) => type !== "predeploy");
 }
+
+/** Whether the stream is a build's: it ends with the build, and with no build
+ * running it says so and ends. */
+export function followsBuild({ types }: LogFilters): boolean {
+  return types?.length === 1 && types[0] === "build";
+}

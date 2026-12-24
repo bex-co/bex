@@ -1,5 +1,5 @@
 import { LogBuffer } from "./log-buffer";
-import { hasLiveTail } from "./query";
+import { followsBuild, hasLiveTail } from "./query";
 import {
   LogApiError,
   type LogFilters,
@@ -45,6 +45,11 @@ const LINE_UPDATE_MS = 100;
 // How often the dashboard reads the lines that have no stream.
 const POLL_MS = 5_000;
 
+// A build's stream also opens when no build runs, and then says so: 0.3 s after
+// the request, or 2.7 s when bex-api looks twice. One still open by now has a
+// build to follow.
+const BUILD_ANSWER_MS = 4_000;
+
 const defaultScheduler: Scheduler = (callback, delayMs) => {
   const id = setTimeout(callback, delayMs);
   return () => clearTimeout(id);
@@ -59,6 +64,7 @@ export class LogSession {
   private abort?: AbortController;
   private connection?: LogTailConnection;
   private cancelNext?: () => void;
+  private cancelBuildAnswer?: () => void;
   private cancelLineUpdate?: () => void;
   private linesPending = false;
   private generation = 0;
@@ -96,7 +102,7 @@ export class LogSession {
   }
 
   /**
-   * Loads history and follows the live tail, or reads on where bex-api has
+   * Loads history and follows the live tail, or reads on while bex-api has
    * none. Called again with the filters it already shows, it keeps the lines
    * and loads what was written since. When only the search text changed, the old
    * lines stay until the new ones are in.
@@ -134,9 +140,7 @@ export class LogSession {
         emptyStart = page.nextStartTime;
       } else if (!(await this.catchUp(filters, abort.signal, handoff))) return;
       if (!hasLiveTail(filters)) {
-        this.phase = "polling";
-        this.emit();
-        this.poll(filters, abort.signal);
+        this.readOn(filters, abort.signal);
         return;
       }
       this.phase = "connecting";
@@ -155,12 +159,21 @@ export class LogSession {
     }
   }
 
+  /** Shows that there is no stream to follow, and reads in its place. */
+  private readOn(filters: LogFilters, signal: AbortSignal): void {
+    if (this.phase !== "polling") this.showPhase("polling");
+    this.poll(filters, signal);
+  }
+
   /**
    * Reads what was written since, again and again. A read that failed leaves
-   * the lines there and says so until one succeeds.
+   * the lines there and says so until one succeeds. Each one that succeeds
+   * asks for the build's stream again, in case a build has started: one stream
+   * at a time, as bex-api allows an account five.
    */
   private poll(filters: LogFilters, signal: AbortSignal): void {
     this.cancelNext = this.schedule(async () => {
+      this.cancelNext = undefined;
       const { lines } = this.buffer;
       const { error: before } = this;
       let failure: LogApiError | undefined;
@@ -176,7 +189,8 @@ export class LogSession {
       }
       this.error = failure;
       if (this.buffer.lines !== lines || failure !== before) this.emit();
-      this.poll(filters, signal);
+      if (failure || !hasLiveTail(filters)) this.poll(filters, signal);
+      else void this.reconnect(filters, this.generation);
     }, POLL_MS);
   }
 
@@ -267,17 +281,16 @@ export class LogSession {
             // only ever repeats must keep backing off.
             const added = this.buffer.append([line]) > 0;
             if (added) this.reconnectAttempt = 0;
-            if (this.phase === "live") {
+            // The platform's lines come also when no build runs.
+            if (this.phase === "live" || followsBuild(filters)) {
               if (added) this.emitLines();
               return;
             }
-            this.error = undefined;
-            this.phase = "live";
-            this.emit();
+            this.showPhase("live");
           },
           onError: (error) => {
             if (generation !== this.generation) return;
-            if (isRefusal(error)) {
+            if (isRefusal(error) && this.phase !== "polling") {
               this.fail(error);
               return;
             }
@@ -288,18 +301,18 @@ export class LogSession {
             this.queueReconnect(
               filters,
               generation,
-              new LogApiError("network", "Log stream closed."),
+              new LogApiError(
+                followsBuild(filters) ? "no_build" : "network",
+                "Log stream closed.",
+              ),
             );
           },
         },
         abort.signal,
       );
       if (generation !== this.generation) this.connection.close();
-      else {
-        this.error = undefined;
-        this.phase = "live";
-        this.emit();
-      }
+      else if (followsBuild(filters)) this.awaitBuildAnswer();
+      else this.showPhase("live");
     } catch (error) {
       if (generation === this.generation && !abort.signal.aborted) {
         this.queueReconnect(filters, generation, error);
@@ -307,39 +320,60 @@ export class LogSession {
     }
   }
 
+  /** Says "Live" once the stream has not said that no build runs. */
+  private awaitBuildAnswer(): void {
+    // Not on every read: most of them find no build.
+    if (this.phase !== "polling") this.showPhase("connecting");
+    this.cancelBuildAnswer = this.schedule(
+      () => this.showPhase("live"),
+      BUILD_ANSWER_MS,
+    );
+  }
+
   private queueReconnect(
     filters: LogFilters,
     generation: number,
-    error: unknown,
+    cause: unknown,
   ): void {
     if (this.cancelNext || generation !== this.generation) return;
-    this.connection?.close();
-    this.connection = undefined;
+    this.closeStream();
+    const error = asLogError(cause);
+    // The reads go on without a stream, and tell of a refusal or a lost
+    // connection themselves.
+    if (this.abort && (error.code === "no_build" || this.phase === "polling")) {
+      this.reconnectAttempt = 0;
+      this.readOn(filters, this.abort.signal);
+      return;
+    }
     this.reconnectAttempt += 1;
-    this.error = asLogError(error);
+    this.error = error;
     this.phase = "reconnecting";
     this.emit();
     const delay = Math.min(1_000 * 2 ** (this.reconnectAttempt - 1), 30_000);
     this.cancelNext = this.schedule(() => {
       this.cancelNext = undefined;
-      if (generation !== this.generation || !this.activeFilters) return;
-      const newest = this.newestTimestamp();
-      void this.connect(
-        {
-          ...this.activeFilters,
-          startTime: newest ? this.tailStart(newest) : filters.startTime,
-        },
-        generation,
-      );
+      if (generation === this.generation)
+        void this.reconnect(filters, generation);
     }, delay);
+  }
+
+  private reconnect(filters: LogFilters, generation: number): Promise<void> {
+    const newest = this.newestTimestamp();
+    const startTime = newest ? this.tailStart(newest) : filters.startTime;
+    return this.connect({ ...filters, startTime }, generation);
+  }
+
+  private showPhase(phase: LogSessionPhase): void {
+    this.phase = phase;
+    this.error = undefined;
+    this.emit();
   }
 
   private fail(error: unknown): void {
     this.error = asLogError(error);
     this.phase = "error";
     if (this.updating) this.showResults([]);
-    this.connection?.close();
-    this.connection = undefined;
+    this.closeStream();
     this.emit();
   }
 
@@ -348,10 +382,16 @@ export class LogSession {
     this.cancelNext = undefined;
     this.cancelLineUpdate?.();
     this.cancelLineUpdate = undefined;
-    this.connection?.close();
-    this.connection = undefined;
+    this.closeStream();
     this.abort?.abort();
     this.abort = undefined;
+  }
+
+  private closeStream(): void {
+    this.cancelBuildAnswer?.();
+    this.cancelBuildAnswer = undefined;
+    this.connection?.close();
+    this.connection = undefined;
   }
 
   /** Shows a new line at once, and the ones right after it together. */

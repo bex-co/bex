@@ -246,6 +246,7 @@ const {
   useNotifications,
 } = require("../src/features/notifications/notifications-provider");
 const { LogSession } = require("../src/features/logs/log-session");
+const { SSEParser } = require("../src/features/logs/sse-parser");
 const { LogViewer } = require("../src/features/logs/log-viewer");
 const workspaceData = (ids = ["tea-a"]) => ({
   workspaces: ids.map((id) => ({
@@ -2527,7 +2528,7 @@ test("logs keep their search, pause and lines while access is checked again", as
   }
 });
 
-test("every log filter opens a stream only where bex-api has one, and Pre-deploy reads on instead", async (t) => {
+test("every log filter opens a stream only where bex-api has one, and Pre-deploy and Build read on without", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const streams = JSON.parse(
     fs.readFileSync(
@@ -2540,10 +2541,12 @@ test("every log filter opens a stream only where bex-api has one, and Pre-deploy
   );
   let opened = [];
   let lines = [];
+  let stream;
   const session = new LogSession({
     history: async () => ({ logs: lines, hasMore: false }),
-    subscribe: async ({ types }) => {
+    subscribe: async ({ types }, callbacks) => {
       opened.push(types?.join() ?? "all");
+      stream = callbacks;
       return { close: () => undefined };
     },
   });
@@ -2567,6 +2570,10 @@ test("every log filter opens a stream only where bex-api has one, and Pre-deploy
       opened = [];
       await press(f, translate(`logs.type.${type}`));
       const live = streams[type] ?? type === "all";
+      if (type === "build") {
+        assert.ok(!status().includes(translate("logs.phase.live")));
+        await React.act(async () => t.mock.timers.tick(4_000));
+      }
       assert.deepEqual(opened, live ? [type] : [], type);
       assert.equal(status().includes(translate("logs.phase.live")), live, type);
     }
@@ -2588,6 +2595,15 @@ test("every log filter opens a stream only where bex-api has one, and Pre-deploy
     await React.act(async () => t.mock.timers.tick(5_000));
     assert.ok(treeText(f.root).includes("migrating"));
     assert.ok(status().includes(translate("logs.unavailable")));
+
+    lines = [];
+    await press(f, translate("logs.type.build"));
+    const [noBuild] = new SSEParser().feed(
+      'event: error\ndata: "no running build is available to follow"\n\n',
+    );
+    await React.act(async () => stream.onError(noBuild.error));
+    assert.ok(status().includes(translate("logs.phase.polling")));
+    assert.ok(!status().includes(translate("logs.unavailable")));
   } finally {
     await f.close();
   }

@@ -45,6 +45,7 @@ export type LogFailureCode =
   | "unavailable"
   | "invalid_filter"
   | "network"
+  | "no_build"
   | "unknown";
 
 export class LogApiError extends Error {
