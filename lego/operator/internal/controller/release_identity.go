@@ -592,9 +592,10 @@ type appReleaseDecision struct {
 // image since w4/635; a Rollback, Restart or image override since w4/661; a
 // no-build static site's publish since w8/392). A release that settles failed,
 // parks asleep, or whose own deploy is canceled leaves this state; one a newer
-// trigger reaches before it was adopted never entered it. Suspended releases
-// never pin, and neither does a selected one judged on a spec that no longer
-// carries its selection: only its adopted view (heldReleaseView) can render it.
+// trigger reaches before it was adopted never entered it. A release its App's
+// suspension ended (endedBySuspend) never pins, and neither does a selected one
+// judged on a spec that no longer carries its selection: only its adopted view
+// (heldReleaseView) can render it.
 func releaseInFlight(app *appv1alpha1.App) bool {
 	// Render's Override policy (w4/653): the newest release replaces the one
 	// in flight at once, so nothing is held.
@@ -641,6 +642,16 @@ func releaseSourceFixed(app *appv1alpha1.App) bool {
 	return run != nil && run.Generation == app.Status.ReleaseGeneration && run.StartedAt != ""
 }
 
+// endedBySuspend reports that the App's suspension ended its release: any
+// release of a suspended App but the one its Resume opened, which builds and
+// rolls out like any deploy's while the App still reads suspended (w5/m773). A
+// release that was in flight at the suspend stays ended while the Resume's is
+// requested: the Resume's replaces it (w37/m977).
+func endedBySuspend(app *appv1alpha1.App) bool {
+	resume, resuming := app.ResumeRollingRelease()
+	return app.Spec.Suspended && (!resuming || app.Status.ReleaseGeneration != resume)
+}
+
 // pinnableRelease reports whether the App's release is one a pin can carry
 // through: a source build, a saved prebuilt image, a build-source-linked
 // release, or a selected release, whose build and runtime come from its
@@ -658,7 +669,7 @@ func pinnableRelease(app *appv1alpha1.App) bool {
 // to hold.
 func selectedRelease(app *appv1alpha1.App) bool {
 	ref := app.ActiveReleaseConfig()
-	return ref != nil && ref.Generation == app.Status.ReleaseGeneration && !app.Spec.Suspended
+	return ref != nil && ref.Generation == app.Status.ReleaseGeneration && !endedBySuspend(app)
 }
 
 // pinnableSourceRelease reports whether the App's release is a source build a
@@ -666,7 +677,7 @@ func selectedRelease(app *appv1alpha1.App) bool {
 // publish Job clones the commit and publishes the directory of the release's
 // adopted view, so a newer deploy waits for it as for a build (w8/392).
 func pinnableSourceRelease(app *appv1alpha1.App) bool {
-	return app.ActiveReleaseConfig() == nil && app.Spec.Repo != "" && app.Spec.Image == "" && !app.Spec.Suspended
+	return app.ActiveReleaseConfig() == nil && app.Spec.Repo != "" && app.Spec.Image == "" && !endedBySuspend(app)
 }
 
 // pinnedReleaseDecision keeps the release in flight on its own identity, with
@@ -791,9 +802,9 @@ func owePendingRelease(app *appv1alpha1.App) {
 // (AnnotationRequestedRelease, w22/m787) and the saved spec's operational
 // fields, as releaseView keeps them. It is nil when the record names another
 // release or does not parse, and on a suspended service, which deploys
-// nothing.
+// nothing but the release its Resume opened (parkedBySuspend).
 func requestedReleaseView(app *appv1alpha1.App) *appv1alpha1.AppSpec {
-	if !releaseUnadopted(app) || app.Spec.Suspended {
+	if !releaseUnadopted(app) || parkedBySuspend(app) {
 		return nil
 	}
 	rec, err := appv1alpha1.RequestedReleaseOf(app)
@@ -951,7 +962,7 @@ func survivorInFlight(app *appv1alpha1.App) bool {
 // savedImageRelease reports a release of the saved prebuilt image: no build, and
 // no selected (Rollback, Restart, deploy --image) release configuration.
 func savedImageRelease(app *appv1alpha1.App) bool {
-	return app.ActiveReleaseConfig() == nil && app.Spec.Image != "" && app.Spec.Repo == "" && !app.Spec.Suspended
+	return app.ActiveReleaseConfig() == nil && app.Spec.Image != "" && app.Spec.Repo == "" && !endedBySuspend(app)
 }
 
 // buildSourceRelease reports a release of a service linked to a build source:
@@ -959,7 +970,7 @@ func savedImageRelease(app *appv1alpha1.App) bool {
 // configuration. A TypeBuildSource carrier uses Spec.Repo or Spec.Image rather
 // than Spec.BuildSource and is unaffected.
 func buildSourceRelease(app *appv1alpha1.App) bool {
-	return app.ActiveReleaseConfig() == nil && app.Spec.BuildSource != nil && app.Spec.Repo == "" && app.Spec.Image == "" && !app.Spec.Suspended
+	return app.ActiveReleaseConfig() == nil && app.Spec.BuildSource != nil && app.Spec.Repo == "" && app.Spec.Image == "" && !endedBySuspend(app)
 }
 
 // redispatchSurvivor makes the cancel's surviving saved-image release the one in

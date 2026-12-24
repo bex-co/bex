@@ -518,6 +518,14 @@ func TestSourcePatchDecidesItsHoldAgainstTheLiveApp(t *testing.T) {
 			live.Generation = 5
 			live.Spec.Suspended = true
 		}, pending: "6"},
+		// A Resume's deploy rolls out while the App still reads suspended
+		// (w5/m773), so it is one the save waits behind (w36/030).
+		"the service suspended and a Resume's deploy requested": {adopted: 4, race: func(live *appv1alpha1.App) {
+			live.Generation = 6
+			live.Spec.Suspended = true
+			live.Annotations[appv1alpha1.AnnotationReleaseGeneration] = "6"
+			live.Annotations[appv1alpha1.AnnotationResumeReleaseGeneration] = "6"
+		}, pending: "7", recorded: 6},
 	}
 	for saveName, path := range heldSaves() {
 		for raceName, tc := range races {

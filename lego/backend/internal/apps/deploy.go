@@ -5653,6 +5653,12 @@ func (s *Service) patchChangedStackService(ctx context.Context, req CreateReques
 		}
 	}
 	repoLeft := deploySpecChanged && s.leaveFormerRepo(ctx, existing, final)
+	if hold && (final.Spec.Repo != existing.Spec.Repo || final.Spec.Branch != existing.Spec.Branch) {
+		// As any source save (applySourceChange): a pinned commit belongs to the
+		// source it was resolved from (w5/138).
+		final.Spec.BuildCommit = ""
+	}
+	read := existing.DeepCopy()
 	if deploySpecChanged {
 		if req.applyCopiedEnv != nil {
 			if err := req.applyCopiedEnv(final); err != nil {
@@ -5663,15 +5669,18 @@ func (s *Service) patchChangedStackService(ctx context.Context, req CreateReques
 			return AppView{}, fmt.Errorf("update source of truth: %w", err)
 		}
 	}
+	if hold {
+		// final is the change on the App as the sync read it. The marker above
+		// answered with the live App, and PatchHeld applies the change to that.
+		read.DeepCopyInto(existing)
+	}
 	base := client.MergeFrom(existing.DeepCopy())
 	if req.applyCopiedEnv != nil && deploySpecChanged {
 		base = client.MergeFromWithOptions(existing.DeepCopy(), client.MergeFromWithOptimisticLock{})
 	}
 	oldCloneSecret := existing.Spec.CloneSecret
 	if deploySpecChanged {
-		if hold {
-			metav1.SetMetaDataAnnotation(&existing.ObjectMeta, appv1alpha1.AnnotationPendingSourceGeneration, strconv.FormatInt(existing.Generation+1, 10))
-		} else {
+		if !hold {
 			metav1.SetMetaDataAnnotation(&existing.ObjectMeta, appv1alpha1.AnnotationReleaseGeneration, strconv.FormatInt(existing.Generation+1, 10))
 			// This release runs every saved change, so nothing is pending behind
 			// it: not persistBlueprintIntent's marker, nor a later one a resync
@@ -5751,7 +5760,15 @@ func (s *Service) patchChangedStackService(ctx context.Context, req CreateReques
 		metav1.SetMetaDataAnnotation(&existing.ObjectMeta, initialDeployHookRanAnnotation, "true")
 	}
 	resourcemeta.Touch(existing, s.Now())
-	if err := s.Client.Patch(ctx, existing, base); err != nil {
+	if hold {
+		// Decided on the live App: a deploy that landed since the read, the
+		// first push's or a Resume's, runs the spec it was requested with, and
+		// the change waits for the next one (w36/030).
+		if err := rollout.PatchHeld(ctx, s.Client, read, func(a *appv1alpha1.App) { *a = *existing }); err != nil {
+			return AppView{}, err
+		}
+		*existing = *read
+	} else if err := s.Client.Patch(ctx, existing, base); err != nil {
 		return AppView{}, err
 	}
 	if req.copiedEnvCommitted != nil && deploySpecChanged {

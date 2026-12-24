@@ -19,8 +19,10 @@ package controller
 import (
 	"testing"
 
+	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -105,6 +107,66 @@ func TestResumeRollsItsReleaseBehindTheSuspendedAnswer(t *testing.T) {
 	}
 	if got := deploymentReplicas(t, cl, nn); got != 1 {
 		t.Fatalf("replicas after the lift = %d, want 1", got)
+	}
+}
+
+// TestASaveBesideAResumeWaitsForTheNextDeploy is w36/030: a save made while a
+// Resume's release is on its way waits for the next deploy, as one behind any
+// deploy does. Whether the operator had adopted that release or not, it rolls
+// out on the spec the Resume requested, and the save starts nothing once the
+// suspension lifts.
+func TestASaveBesideAResumeWaitsForTheNextDeploy(t *testing.T) {
+	for name, adopted := range map[string]bool{"before the adoption": false, "after the adoption": true} {
+		t.Run(name, func(t *testing.T) {
+			app := alwaysOnWebApp("tea-w36030")
+			r, cl, nn := lifecycleFixture(t, app)
+			served := resumeIntoReleaseThree(t, r, cl, nn)
+			if adopted {
+				reconcileTwice(t, r, nn)
+				live := liveApp(t, cl, nn)
+				if spec, err := r.adoptedReleaseSpec(t.Context(), &live, 3); err != nil || spec == nil || spec.Image != "nginx:3" {
+					t.Fatalf("adopted spec of release 3 = %+v, %v; want it recorded, for the release to run once the saved spec moves on", spec, err)
+				}
+			}
+			updateApp(t, cl, nn, func(a *appv1alpha1.App) {
+				if !adopted {
+					if err := appv1alpha1.SetRequestedRelease(a, 3, a.Spec); err != nil {
+						t.Fatal(err)
+					}
+				}
+				a.Spec.Image, a.Spec.HealthCheckPath = "nginx:4", "/saved"
+				a.Generation = 4
+				a.Annotations[appv1alpha1.AnnotationPendingSourceGeneration] = "4"
+			})
+			assertRelease := func(when string) {
+				t.Helper()
+				var dep appsv1.Deployment
+				if err := cl.Get(t.Context(), nn, &dep); err != nil {
+					t.Fatal(err)
+				}
+				c := dep.Spec.Template.Spec.Containers[0]
+				if rev := deploymentTemplateRevision(t, cl, nn); rev == served || c.Image != "nginx:3" || ptr.Deref(probedHealthCheckPath(c), "") == "/saved" {
+					t.Fatalf("%s the template is %q running %q probed at %q, want the Resume's release on nginx:3", when, rev, c.Image, ptr.Deref(probedHealthCheckPath(c), ""))
+				}
+				if got := liveApp(t, cl, nn).Status.ReleaseGeneration; got != 3 {
+					t.Fatalf("%s release = %d, want the Resume's 3", when, got)
+				}
+			}
+			reconcileTwice(t, r, nn)
+			assertRelease("while it rolls")
+			setDeploymentStatus(t, cl, nn, statusRolledOut)
+			reconcileTwice(t, r, nn)
+			if live := liveApp(t, cl, nn); live.Status.Phase != appv1alpha1.PhaseRunning || live.Status.ActiveRevision == served {
+				t.Fatalf("after the rollout the App reads %q on %q, want Running on the Resume's release", live.Status.Phase, live.Status.ActiveRevision)
+			}
+			updateApp(t, cl, nn, func(a *appv1alpha1.App) {
+				a.Spec.Suspended = false
+				a.Generation = 5
+				a.EndResume()
+			})
+			reconcileTwice(t, r, nn)
+			assertRelease("after the lift")
+		})
 	}
 }
 

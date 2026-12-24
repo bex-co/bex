@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"maps"
 	"reflect"
 	"sort"
 	"testing"
@@ -859,30 +860,44 @@ func TestARequestedReleaseRunsOnTheSpecItWasRequestedWith(t *testing.T) {
 // w36/018: a save that lands beside a deploy is written as bex-api decides it
 // on the live App: pending a generation above the deploy's, with the spec the
 // deploy was requested with on record. Whether the operator adopts the deploy
-// before the save or after it, the deploy runs once, on that spec, and the
-// saved source starts nothing when it settles.
+// before the save or after it, the deploy builds and runs once, on that spec,
+// and the saved source starts nothing when it settles. So does the deploy a
+// Resume opened, while the App still reads suspended (w36/030).
 func TestASaveBesideADeployStartsNoReleaseOfItsOwn(t *testing.T) {
-	for name, adoptedFirst := range map[string]bool{"the save lands before the adoption": false, "the save lands while the deploy builds": true} {
+	for name, tc := range map[string]struct{ adoptedFirst, resume bool }{
+		"the save lands before the adoption":                     {},
+		"the save lands while the deploy builds":                 {adoptedFirst: true},
+		"the save lands before a Resume's deploy is adopted":     {resume: true},
+		"the save lands while the deploy a Resume opened builds": {adoptedFirst: true, resume: true},
+	} {
 		t.Run(name, func(t *testing.T) {
 			c := newRequestedReleaseCase()
+			c.served.Suspended, c.requested.Suspended, c.saved.Suspended = tc.resume, tc.resume, tc.resume
 			a := c.app(c.record(t, 3))
-			if adoptedFirst {
-				beside := *a
-				beside.Annotations = map[string]string{appv1alpha1.AnnotationReleaseGeneration: "3"}
-				beside.Generation, beside.Spec = 3, c.requested
-				prepareAppReleaseDecision(&beside, nil)
-				a.Status = beside.Status
-				a.Status.Phase = appv1alpha1.PhaseBuilding
+			if tc.resume {
+				a.Annotations[appv1alpha1.AnnotationResumeReleaseGeneration] = "3"
 			}
 			view := releaseView(c.saved, c.requested)
 			want := desiredAppReleaseIdentity(view)
-			var held *appv1alpha1.AppSpec
-			if adoptedFirst {
-				held = &view
+			if tc.adoptedFirst {
+				beside := *a
+				beside.Annotations = maps.Clone(a.Annotations)
+				delete(beside.Annotations, appv1alpha1.AnnotationPendingSourceGeneration)
+				delete(beside.Annotations, appv1alpha1.AnnotationRequestedRelease)
+				beside.Generation, beside.Spec = 3, c.requested
+				prepareAppReleaseDecision(&beside, nil)
+				a.Status = beside.Status
+			} else if decision := prepareAppReleaseDecision(a, nil); decision.requested == nil || decision.desired != want {
+				t.Fatalf("decision = %+v; want release 3 adopted on the spec it was requested with", decision)
 			}
-			decision := prepareAppReleaseDecision(a, held)
-			if a.Status.ReleaseGeneration != 3 || decision.desired != want || a.Status.ReleaseFingerprint != want.release {
-				t.Fatalf("decision = %+v, release %d; want release 3 on the spec it was requested with", decision, a.Status.ReleaseGeneration)
+
+			a.Status.Phase = appv1alpha1.PhaseBuilding
+			decision := prepareAppReleaseDecision(a, &view)
+			if a.Status.ReleaseGeneration != 3 || !decision.pinned || decision.desired != want || a.Status.ReleaseFingerprint != want.release {
+				t.Fatalf("decision = %+v, release %d; want release 3 building the spec it was requested with", decision, a.Status.ReleaseGeneration)
+			}
+			if image, _ := reusableArtifactImage(a, decision); image != "" {
+				t.Fatalf("release 3 reuses %q, want its own build", image)
 			}
 
 			a.Status.Phase, a.Status.ActiveRevision = appv1alpha1.PhaseRunning, "rev-3"
@@ -894,6 +909,23 @@ func TestASaveBesideADeployStartsNoReleaseOfItsOwn(t *testing.T) {
 					decision, a.Status.ReleaseGeneration, a.Status.PendingReleaseGeneration)
 			}
 		})
+	}
+}
+
+// w37/m977: a suspend ends the release in flight, and a Resume's release
+// replaces it: the operator adopts the Resume's at once rather than after it.
+func TestAResumesReleaseReplacesTheOneItsSuspendEnded(t *testing.T) {
+	c := newRequestedReleaseCase()
+	c.saved = c.requested
+	a := c.app("")
+	delete(a.Annotations, appv1alpha1.AnnotationPendingSourceGeneration)
+	a.Annotations[appv1alpha1.AnnotationResumeReleaseGeneration] = "3"
+	a.Spec.Suspended = true
+	a.Status.Phase, a.Status.ActiveRevision = appv1alpha1.PhaseBuilding, "rev-1"
+	view := c.served
+	view.Suspended = true
+	if decision := prepareAppReleaseDecision(a, &view); decision.pinned || !decision.releaseChanged || a.Status.ReleaseGeneration != 3 {
+		t.Fatalf("decision = %+v, release %d; want the Resume's release 3 adopted over release 2", decision, a.Status.ReleaseGeneration)
 	}
 }
 

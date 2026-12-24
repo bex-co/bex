@@ -52,14 +52,15 @@ func StampReleaseGeneration(a *appv1alpha1.App, generation int64) {
 // record for that release already there is kept: the spec before the first
 // held save is the release's own, and a later save's is not. Any other record
 // is dropped, and a release the operator adopted, or a suspended service,
-// which deploys nothing, gets none. A stale status read can only record a
+// which deploys nothing but the release its Resume opened
+// (App.ResumeRolling), gets none. A stale status read can only record a
 // release the operator has adopted already, and the operator ignores that
 // record.
 func HoldForNextDeploy(a *appv1alpha1.App, before appv1alpha1.AppSpec) error {
 	metav1.SetMetaDataAnnotation(&a.ObjectMeta, appv1alpha1.AnnotationPendingSourceGeneration,
 		strconv.FormatInt(a.Generation+1, 10))
 	stamped, ok := appv1alpha1.GenerationAnnotation(a, appv1alpha1.AnnotationReleaseGeneration)
-	if !ok || stamped <= a.Status.ReleaseGeneration || a.Spec.Suspended {
+	if !ok || stamped <= a.Status.ReleaseGeneration || (a.Spec.Suspended && !a.ResumeRolling()) {
 		delete(a.Annotations, appv1alpha1.AnnotationRequestedRelease)
 		return nil
 	}
