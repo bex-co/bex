@@ -1150,6 +1150,64 @@ func TestDirectPublishEnsureReportsCloneStartAndCheckoutTimes(t *testing.T) {
 	})
 }
 
+// dispatchPublish runs Ensure once on a fake client to create the publish Job
+// and stamps the Job's UID, so pods can name it as their controller.
+func dispatchPublish(t *testing.T, o Options) (Options, client.Client, *batchv1.Job) {
+	t.Helper()
+	ctx := context.Background()
+	cl := fake.NewClientBuilder().Build()
+	o.Client = cl
+	if _, err := Ensure(ctx, o); err != nil {
+		t.Fatalf("dispatch Job: %v", err)
+	}
+	job := &batchv1.Job{}
+	if err := cl.Get(ctx, client.ObjectKeyFromObject(PublishJob(o)), job); err != nil {
+		t.Fatalf("get Job: %v", err)
+	}
+	job.UID = "uid-publish-job"
+	if err := cl.Update(ctx, job); err != nil {
+		t.Fatalf("stamp the Job's UID: %v", err)
+	}
+	return o, cl, job
+}
+
+// uploadExited is the upload step's status once it exited with code.
+func uploadExited(code int32) corev1.ContainerStatus {
+	return corev1.ContainerStatus{Name: uploadStep, State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: code}}}
+}
+
+// addPublishPod adds a pod of job's template with the given step statuses,
+// controlled by the Job of ownerUID (none when it is empty).
+func addPublishPod(t *testing.T, cl client.Client, job *batchv1.Job, name string, ownerUID string, init []corev1.ContainerStatus, main ...corev1.ContainerStatus) {
+	t.Helper()
+	ctx := context.Background()
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: job.Namespace, Labels: map[string]string{jobNameLabel: job.Name}},
+		Spec:       *job.Spec.Template.Spec.DeepCopy(),
+	}
+	if ownerUID != "" {
+		pod.OwnerReferences = []metav1.OwnerReference{{APIVersion: "batch/v1", Kind: "Job", Name: job.Name,
+			UID: types.UID(ownerUID), Controller: new(true)}}
+	}
+	if err := cl.Create(ctx, pod); err != nil {
+		t.Fatalf("create pod: %v", err)
+	}
+	pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses = init, main
+	if err := cl.Status().Update(ctx, pod); err != nil {
+		t.Fatalf("set pod status: %v", err)
+	}
+}
+
+// observePublish runs Ensure once more and fails the test on an error.
+func observePublish(t *testing.T, o Options) Observation {
+	t.Helper()
+	obs, err := Ensure(context.Background(), o)
+	if err != nil {
+		t.Fatalf("Ensure: %v", err)
+	}
+	return obs
+}
+
 // A publish has succeeded once a pod of its Job finished every step with exit
 // 0: the revision is in the store. The Job reads Complete only once the
 // kubelet has torn that pod down, 2–3 s later on production (w37/045). A step
@@ -1157,92 +1215,46 @@ func TestDirectPublishEnsureReportsCloneStartAndCheckoutTimes(t *testing.T) {
 // not count, and a stored pod outranks a Job the deadline failed after it.
 func TestAPublishSucceedsOnceAPodOfItsJobStoredTheRevision(t *testing.T) {
 	ctx := context.Background()
-	dispatch := func(t *testing.T, o Options) (Options, client.Client, *batchv1.Job) {
-		t.Helper()
-		cl := fake.NewClientBuilder().Build()
-		o.Client = cl
-		if _, err := Ensure(ctx, o); err != nil {
-			t.Fatalf("dispatch Job: %v", err)
-		}
-		job := &batchv1.Job{}
-		if err := cl.Get(ctx, client.ObjectKeyFromObject(PublishJob(o)), job); err != nil {
-			t.Fatalf("get Job: %v", err)
-		}
-		job.UID = "uid-publish-job"
-		if err := cl.Update(ctx, job); err != nil {
-			t.Fatalf("stamp the Job's UID: %v", err)
-		}
-		return o, cl, job
-	}
-	upload := func(code int32) corev1.ContainerStatus {
-		return corev1.ContainerStatus{Name: "upload", State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: code}}}
-	}
-	running := corev1.ContainerStatus{Name: "upload", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}
-	addPod := func(t *testing.T, cl client.Client, job *batchv1.Job, name string, ownerUID string, init []corev1.ContainerStatus, main ...corev1.ContainerStatus) {
-		t.Helper()
-		pod := &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: job.Namespace, Labels: map[string]string{jobNameLabel: job.Name}},
-			Spec:       *job.Spec.Template.Spec.DeepCopy(),
-		}
-		if ownerUID != "" {
-			pod.OwnerReferences = []metav1.OwnerReference{{APIVersion: "batch/v1", Kind: "Job", Name: job.Name,
-				UID: types.UID(ownerUID), Controller: new(true)}}
-		}
-		if err := cl.Create(ctx, pod); err != nil {
-			t.Fatalf("create pod: %v", err)
-		}
-		pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses = init, main
-		if err := cl.Status().Update(ctx, pod); err != nil {
-			t.Fatalf("set pod status: %v", err)
-		}
-	}
-	phase := func(t *testing.T, o Options) Observation {
-		t.Helper()
-		obs, err := Ensure(ctx, o)
-		if err != nil {
-			t.Fatalf("Ensure: %v", err)
-		}
-		return obs
-	}
+	running := corev1.ContainerStatus{Name: uploadStep, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}
 
 	for name, tc := range map[string]struct {
 		owner string
 		main  []corev1.ContainerStatus
 		want  Phase
 	}{
-		"the upload exited 0":            {"uid-publish-job", []corev1.ContainerStatus{upload(0)}, PhaseSucceeded},
+		"the upload exited 0":            {"uid-publish-job", []corev1.ContainerStatus{uploadExited(0)}, PhaseSucceeded},
 		"the upload still running":       {"uid-publish-job", []corev1.ContainerStatus{running}, PhasePublishing},
-		"the upload failed, a retry due": {"uid-publish-job", []corev1.ContainerStatus{upload(1)}, PhasePublishing},
+		"the upload failed, a retry due": {"uid-publish-job", []corev1.ContainerStatus{uploadExited(1)}, PhasePublishing},
 		"no step recorded yet":           {"uid-publish-job", nil, PhasePublishing},
-		"another Job's pod of that name": {"uid-earlier-job", []corev1.ContainerStatus{upload(0)}, PhasePublishing},
-		"a pod no Job controls":          {"", []corev1.ContainerStatus{upload(0)}, PhasePublishing},
+		"another Job's pod of that name": {"uid-earlier-job", []corev1.ContainerStatus{uploadExited(0)}, PhasePublishing},
+		"a pod no Job controls":          {"", []corev1.ContainerStatus{uploadExited(0)}, PhasePublishing},
 	} {
 		t.Run(name, func(t *testing.T) {
-			o, cl, job := dispatch(t, testOptions())
-			addPod(t, cl, job, "attempt", tc.owner, nil, tc.main...)
-			if got := phase(t, o).Phase; got != tc.want {
+			o, cl, job := dispatchPublish(t, testOptions())
+			addPublishPod(t, cl, job, "attempt", tc.owner, nil, tc.main...)
+			if got := observePublish(t, o).Phase; got != tc.want {
 				t.Errorf("Job not Complete, %s: phase = %q, want %q", name, got, tc.want)
 			}
 		})
 	}
 
 	t.Run("a retry that stored the revision after a failed attempt", func(t *testing.T) {
-		o, cl, job := dispatch(t, testOptions())
-		addPod(t, cl, job, "first", "uid-publish-job", nil, upload(1))
-		addPod(t, cl, job, "second", "uid-publish-job", nil, upload(0))
-		if got := phase(t, o).Phase; got != PhaseSucceeded {
+		o, cl, job := dispatchPublish(t, testOptions())
+		addPublishPod(t, cl, job, "first", "uid-publish-job", nil, uploadExited(1))
+		addPublishPod(t, cl, job, "second", "uid-publish-job", nil, uploadExited(0))
+		if got := observePublish(t, o).Phase; got != PhaseSucceeded {
 			t.Errorf("phase = %q, want %q", got, PhaseSucceeded)
 		}
 	})
 
 	t.Run("the deadline failing the Job after its pod stored the revision", func(t *testing.T) {
-		o, cl, job := dispatch(t, testOptions())
-		addPod(t, cl, job, "attempt", "uid-publish-job", nil, upload(0))
+		o, cl, job := dispatchPublish(t, testOptions())
+		addPublishPod(t, cl, job, "attempt", "uid-publish-job", nil, uploadExited(0))
 		job.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionTrue, Reason: "DeadlineExceeded"}}
 		if err := cl.Status().Update(ctx, job); err != nil {
 			t.Fatal(err)
 		}
-		if got := phase(t, o).Phase; got != PhaseSucceeded {
+		if got := observePublish(t, o).Phase; got != PhaseSucceeded {
 			t.Errorf("phase = %q, want %q: the store holds the revision", got, PhaseSucceeded)
 		}
 	})
@@ -1266,10 +1278,10 @@ func TestAPublishSucceedsOnceAPodOfItsJobStoredTheRevision(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			o := testOptions()
 			o.HelperImage = "bex:pinned"
-			o, cl, job := dispatch(t, o)
+			o, cl, job := dispatchPublish(t, o)
 			// The kubelet lists a pod's container statuses by name.
-			addPod(t, cl, job, "attempt", "uid-publish-job", nil, upload(0), tc.variants)
-			if got := phase(t, o).Phase; got != tc.want {
+			addPublishPod(t, cl, job, "attempt", "uid-publish-job", nil, uploadExited(0), tc.variants)
+			if got := observePublish(t, o).Phase; got != tc.want {
 				t.Fatalf("phase = %q, want %q", got, tc.want)
 			}
 			if tc.variants.State.Terminated == nil || tc.variants.State.Terminated.ExitCode == 0 {
@@ -1279,7 +1291,7 @@ func TestAPublishSucceedsOnceAPodOfItsJobStoredTheRevision(t *testing.T) {
 			if err := cl.Status().Update(ctx, job); err != nil {
 				t.Fatal(err)
 			}
-			if obs := phase(t, o); obs.Phase != PhaseFailed || obs.UserError || !strings.HasPrefix(obs.Message, variantsStep+": ") {
+			if obs := observePublish(t, o); obs.Phase != PhaseFailed || obs.UserError || !strings.HasPrefix(obs.Message, variantsStep+": ") {
 				t.Errorf("once the Job failed = %+v, want failed under the variants step's name", obs)
 			}
 		})
@@ -1288,16 +1300,35 @@ func TestAPublishSucceedsOnceAPodOfItsJobStoredTheRevision(t *testing.T) {
 	t.Run("a restore's one step copying the retained publication", func(t *testing.T) {
 		o := testOptions()
 		o.Image, o.PublishPath, o.SourcePrefix, o.HelperImage = "", "", "mysite/rev-2/", "bex:pinned"
-		o, cl, job := dispatch(t, o)
-		addPod(t, cl, job, "attempt", "uid-publish-job", nil, corev1.ContainerStatus{Name: restoreStep,
+		o, cl, job := dispatchPublish(t, o)
+		addPublishPod(t, cl, job, "attempt", "uid-publish-job", nil, corev1.ContainerStatus{Name: restoreStep,
 			State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 0}}})
-		if got := phase(t, o).Phase; got != PhaseSucceeded {
+		if got := observePublish(t, o).Phase; got != PhaseSucceeded {
 			t.Errorf("phase = %q, want %q", got, PhaseSucceeded)
 		}
 	})
 
+	t.Run("a direct publish keeps its clone's times", func(t *testing.T) {
+		o := testOptions()
+		o.Image, o.Repo = "", "https://github.com/bex-co/site"
+		o, cl, job := dispatchPublish(t, o)
+		started, checkedOut := metav1.NewTime(time.Date(2026, 12, 23, 7, 4, 31, 0, time.UTC)), metav1.NewTime(time.Date(2026, 12, 23, 7, 4, 32, 0, time.UTC))
+		addPublishPod(t, cl, job, "attempt", "uid-publish-job", []corev1.ContainerStatus{{Name: cloneStep, State: corev1.ContainerState{
+			Terminated: &corev1.ContainerStateTerminated{ExitCode: 0, StartedAt: started, FinishedAt: checkedOut}}}}, uploadExited(0))
+		obs := observePublish(t, o)
+		if obs.Phase != PhaseSucceeded || !obs.StartedAt.Equal(started.Time) || !obs.CheckedOutAt.Equal(checkedOut.Time) {
+			t.Errorf("direct publish = %+v, want succeeded, started %v, checked out %v", obs, started.Time, checkedOut.Time)
+		}
+	})
+}
+
+// A publish that stored its revision reports the files its upload left out
+// (w8-routine/m988): the stored attempt's own report, bounded as
+// identity.UnpublishedReport bounds it, never a failed attempt's or another
+// Job's pod's, and nothing when it left nothing out.
+func TestAStoredPublishReportsTheFilesItsUploadLeftOut(t *testing.T) {
 	t.Run("the files its upload left out", func(t *testing.T) {
-		o, cl, job := dispatch(t, testOptions())
+		o, cl, job := dispatchPublish(t, testOptions())
 		left := make([]identity.UnpublishedFile, identity.MaxUnpublishedFiles+2)
 		for i := range left {
 			left[i] = identity.UnpublishedFile{Path: fmt.Sprintf(`%d-caf\xe9.txt`, i), Reason: identity.StaticKeyNotUTF8}
@@ -1305,14 +1336,14 @@ func TestAPublishSucceedsOnceAPodOfItsJobStoredTheRevision(t *testing.T) {
 		left[1] = identity.UnpublishedFile{Path: `docs/\xff/`, Reason: identity.StaticKeyNotUTF8}
 		left[2] = identity.UnpublishedFile{Path: `a\x0ab.txt`, Reason: identity.StaticKeyLineFeed}
 		left[3] = identity.UnpublishedFile{Path: "d/f.txt", Reason: identity.StaticKeyTooLong}
-		stored := upload(0)
+		stored := uploadExited(0)
 		stored.State.Terminated.Message = identity.UnpublishedReport(left)
-		failed := upload(1)
+		failed := uploadExited(1)
 		failed.State.Terminated.Message = identity.UnpublishedReport([]identity.UnpublishedFile{{Path: "not-this-attempts.txt", Reason: identity.StaticKeyTooLong}})
-		addPod(t, cl, job, "first", "uid-publish-job", nil, failed)
-		addPod(t, cl, job, "second", "uid-publish-job", nil, stored)
-		addPod(t, cl, job, "stray", "uid-earlier-job", nil, failed)
-		obs := phase(t, o)
+		addPublishPod(t, cl, job, "first", "uid-publish-job", nil, failed)
+		addPublishPod(t, cl, job, "second", "uid-publish-job", nil, stored)
+		addPublishPod(t, cl, job, "stray", "uid-earlier-job", nil, failed)
+		obs := observePublish(t, o)
 		want := &appv1alpha1.UnpublishedFilesStatus{More: 2}
 		for _, f := range left[:identity.MaxUnpublishedFiles] {
 			want.Files = append(want.Files, appv1alpha1.UnpublishedFile(f))
@@ -1326,23 +1357,10 @@ func TestAPublishSucceedsOnceAPodOfItsJobStoredTheRevision(t *testing.T) {
 	})
 
 	t.Run("an upload that left nothing out", func(t *testing.T) {
-		o, cl, job := dispatch(t, testOptions())
-		addPod(t, cl, job, "attempt", "uid-publish-job", nil, upload(0))
-		if obs := phase(t, o); obs.Phase != PhaseSucceeded || obs.Unpublished != nil {
+		o, cl, job := dispatchPublish(t, testOptions())
+		addPublishPod(t, cl, job, "attempt", "uid-publish-job", nil, uploadExited(0))
+		if obs := observePublish(t, o); obs.Phase != PhaseSucceeded || obs.Unpublished != nil {
 			t.Errorf("succeeded = %+v, want nothing left out", obs)
-		}
-	})
-
-	t.Run("a direct publish keeps its clone's times", func(t *testing.T) {
-		o := testOptions()
-		o.Image, o.Repo = "", "https://github.com/bex-co/site"
-		o, cl, job := dispatch(t, o)
-		started, checkedOut := metav1.NewTime(time.Date(2026, 12, 23, 7, 4, 31, 0, time.UTC)), metav1.NewTime(time.Date(2026, 12, 23, 7, 4, 32, 0, time.UTC))
-		addPod(t, cl, job, "attempt", "uid-publish-job", []corev1.ContainerStatus{{Name: cloneStep, State: corev1.ContainerState{
-			Terminated: &corev1.ContainerStateTerminated{ExitCode: 0, StartedAt: started, FinishedAt: checkedOut}}}}, upload(0))
-		obs := phase(t, o)
-		if obs.Phase != PhaseSucceeded || !obs.StartedAt.Equal(started.Time) || !obs.CheckedOutAt.Equal(checkedOut.Time) {
-			t.Errorf("direct publish = %+v, want succeeded, started %v, checked out %v", obs, started.Time, checkedOut.Time)
 		}
 	})
 }
