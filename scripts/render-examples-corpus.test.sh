@@ -47,7 +47,7 @@ check() {
   out="$(PATH="$tmp/bin:$PATH" FAIL_PATH="$fail" bash "$here/render-examples-corpus.sh" "$dir" 2>&1)"
   got=$?
   set -e
-  if [ "$got" -ne "$want" ] || ! printf '%s' "$out" | grep -qF "$needle"; then
+  if [ "$got" -ne "$want" ] || ! grep -qF "$needle" <<<"$out"; then
     echo "FAIL: $label — exit $got (want $want): $out" >&2
     fails=$((fails + 1))
   else

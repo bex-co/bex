@@ -48,7 +48,7 @@ check() { # check <label> <json> <want_exit> [want_substring]
     fails=$((fails + 1))
     return
   fi
-  if [ -n "$needle" ] && ! printf '%s' "$out" | grep -qF -- "$needle"; then
+  if [ -n "$needle" ] && ! grep -qF -- "$needle" <<<"$out"; then
     echo "FAIL [$label]: output missing '$needle'" >&2
     echo "$out" | sed 's/^/    /' >&2
     fails=$((fails + 1))
@@ -160,7 +160,7 @@ validate() { # validate <label> <want_exit> [want_substring]
   out="$(BEX_CI_DRIFT_WINDOWS="$tmp/windows" BEX_CI_DRIFT_WORKFLOWS_DIR="$wf" bash "$SCRIPT" validate 2>&1)"
   rc=$?
   set -e
-  if [ "$rc" != "$2" ] || { [ -n "${3:-}" ] && ! printf '%s' "$out" | grep -qF -- "$3"; }; then
+  if [ "$rc" != "$2" ] || { [ -n "${3:-}" ] && ! grep -qF -- "$3" <<<"$out"; }; then
     echo "FAIL [$1]: exit=$rc want=$2${3:+ with '$3'}" >&2
     echo "$out" | sed 's/^/    /' >&2
     fails=$((fails + 1))
@@ -238,7 +238,7 @@ fetch() { # fetch <label> <want_exit> [needle] — the real fetch path over runs
   out="$(PATH="$stub:$PATH" BEX_CI_DRIFT_NOW="$NOW" BEX_CI_DRIFT_WINDOWS="$tmp/windows" GH_RETRY_DELAY=0 bash "$SCRIPT" 2>&1)"
   rc=$?
   set -e
-  if [ "$rc" != "$want" ] || { [ -n "$needle" ] && ! printf '%s' "$out" | grep -qF -- "$needle"; }; then
+  if [ "$rc" != "$want" ] || { [ -n "$needle" ] && ! grep -qF -- "$needle" <<<"$out"; }; then
     echo "FAIL [$label]: exit=$rc want=$want${needle:+ with '$needle'}" >&2
     echo "$out" | sed 's/^/    /' >&2
     fails=$((fails + 1))

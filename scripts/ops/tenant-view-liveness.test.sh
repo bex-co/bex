@@ -103,7 +103,7 @@ run() {
   if [ "$got" -ne "$want" ]; then
     echo "FAIL: $label — exit $got, want $want: $out" >&2
     fails=$((fails + 1))
-  elif ! printf '%s' "$out" | grep -qF "$needle"; then
+  elif ! grep -qF "$needle" <<<"$out"; then
     echo "FAIL: $label — output lacks '$needle': $out" >&2
     fails=$((fails + 1))
   else

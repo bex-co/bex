@@ -25,7 +25,7 @@ write_env() {
 }
 run() { DRY_RUN=1 bash "$tmp/scripts/gh-secrets.sh" 2>&1; }
 expect() { # <label> <output> <needle>
-  if printf '%s' "$2" | grep -qF -- "$3"; then echo "ok: $1"; else echo "FAIL: $1 — missing '$3' in: $2" >&2; fails=$((fails + 1)); fi
+  if grep -qF -- "$3" <<<"$2"; then echo "ok: $1"; else echo "FAIL: $1 — missing '$3' in: $2" >&2; fails=$((fails + 1)); fi
 }
 
 write_env "BEX_SSH_PRIVATE_KEY_FILE=$tmp/priv"

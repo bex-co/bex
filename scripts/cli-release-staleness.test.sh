@@ -33,8 +33,8 @@ check() {
   out="$(bash "$dir/scripts/cli-release-staleness.sh" 2>&1)"
   got=$?
   set -e
-  if [ "$got" -ne "$want" ] || ! printf '%s' "$out" | grep -qF "$needle" ||
-    { [ -n "$absent" ] && printf '%s' "$out" | grep -qF "$absent"; }; then
+  if [ "$got" -ne "$want" ] || ! grep -qF "$needle" <<<"$out" ||
+    { [ -n "$absent" ] && grep -qF "$absent" <<<"$out"; }; then
     echo "FAIL: $label — exit $got (want $want): $out" >&2
     fails=$((fails + 1))
   else

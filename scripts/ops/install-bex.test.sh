@@ -119,25 +119,25 @@ out="$(BEX_API_URL="$base" BEX_DOWNLOAD_URL="$base/dl" BEX_INSTALL_DIR="$tmp/bin
   fail "installer (latest) exited nonzero:\n$out"
 [ -x "$tmp/bin1/bex" ] || fail "installer (latest) did not install bex"
 "$tmp/bin1/bex" | grep -q "bex v$version (fixture)" || fail "installed binary is not the fixture"
-echo "$out" | grep -q "v$version" || fail "installer output missing resolved version:\n$out"
+grep -q "v$version" <<<"$out" || fail "installer output missing resolved version:\n$out"
 
 # ── installer: shows the bex telemetry notice once, honoring BEX_CLI_CONFIG_DIR
 # (ADR113 D5) ─────────────────────────────────────────────────────────────────
-echo "$out" | grep -q "The data goes to Bex, not to Render." || fail "installer did not print the telemetry notice:\n$out"
+grep -q "The data goes to Bex, not to Render." <<<"$out" || fail "installer did not print the telemetry notice:\n$out"
 [ -e "$HOME/.bex/state/analytics/bex-notice-shown" ] || fail "installer did not record the notice under \$HOME/.bex"
 out="$(BEX_CLI_CONFIG_DIR="$tmp/cfg" BEX_VERSION="$version" BEX_API_URL="$base" BEX_DOWNLOAD_URL="$base/dl" BEX_INSTALL_DIR="$tmp/bin-notice" sh "$INSTALL" 2>&1)" ||
   fail "installer (BEX_CLI_CONFIG_DIR) exited nonzero:\n$out"
-echo "$out" | grep -q "The data goes to Bex" || fail "installer skipped the notice for a fresh BEX_CLI_CONFIG_DIR:\n$out"
+grep -q "The data goes to Bex" <<<"$out" || fail "installer skipped the notice for a fresh BEX_CLI_CONFIG_DIR:\n$out"
 [ -e "$tmp/cfg/state/analytics/bex-notice-shown" ] || fail "notice marker not written under BEX_CLI_CONFIG_DIR"
 out="$(BEX_CLI_CONFIG_DIR="$tmp/cfg" BEX_VERSION="$version" BEX_API_URL="$base" BEX_DOWNLOAD_URL="$base/dl" BEX_INSTALL_DIR="$tmp/bin-notice" sh "$INSTALL" 2>&1)" ||
   fail "installer (upgrade) exited nonzero:\n$out"
-echo "$out" | grep -q "The data goes to Bex" && fail "an upgrade showed the notice again:\n$out"
+grep -q "The data goes to Bex" <<<"$out" && fail "an upgrade showed the notice again:\n$out"
 # A failing or silent notice command never fails the install, and prints nothing.
 for mode in fail silent; do
   out="$(FIXTURE_NOTICE="$mode" BEX_CLI_CONFIG_DIR="$tmp/cfg-$mode" BEX_VERSION="$version" BEX_API_URL="$base" BEX_DOWNLOAD_URL="$base/dl" BEX_INSTALL_DIR="$tmp/bin-notice-$mode" sh "$INSTALL" 2>&1)" ||
     fail "installer failed because the notice command did ($mode):\n$out"
   [ -x "$tmp/bin-notice-$mode/bex" ] || fail "installer ($mode notice) did not install bex"
-  echo "$out" | grep -q "Error:" && fail "installer surfaced the notice command's output ($mode):\n$out"
+  grep -q "Error:" <<<"$out" && fail "installer surfaced the notice command's output ($mode):\n$out"
 done
 
 # ── installer: pinned version skips the API entirely ────────────────────────
@@ -152,12 +152,12 @@ mkdir -p "$tmp/bin-desk" "$tmp/bin-foreign"
 ln -s "/Applications/Bex.app/Contents/MacOS/cli" "$tmp/bin-desk/bex"
 out="$(BEX_VERSION="$version" BEX_API_URL="$base" BEX_DOWNLOAD_URL="$base/dl" BEX_INSTALL_DIR="$tmp/bin-desk" sh "$INSTALL" 2>&1)" ||
   fail "installer over a desktop link exited nonzero:\n$out"
-echo "$out" | grep -q "Replacing the old bex desktop link" || fail "desktop-link notice missing:\n$out"
+grep -q "Replacing the old bex desktop link" <<<"$out" || fail "desktop-link notice missing:\n$out"
 [ ! -L "$tmp/bin-desk/bex" ] && "$tmp/bin-desk/bex" | grep -q "fixture" || fail "desktop link was not replaced by bex"
 ln -s "/opt/other/bex" "$tmp/bin-foreign/bex"
 out="$(BEX_VERSION="$version" BEX_API_URL="$base" BEX_DOWNLOAD_URL="$base/dl" BEX_INSTALL_DIR="$tmp/bin-foreign" sh "$INSTALL" 2>&1)" ||
   fail "installer over a foreign link exited nonzero:\n$out"
-echo "$out" | grep -q "bex desktop" && fail "foreign link got the desktop notice:\n$out"
+grep -q "bex desktop" <<<"$out" && fail "foreign link got the desktop notice:\n$out"
 [ ! -L "$tmp/bin-foreign/bex" ] && "$tmp/bin-foreign/bex" | grep -q "fixture" || fail "foreign link was not replaced by bex"
 mv "$tmp/repos-hidden" "$srv/repos"
 
@@ -165,7 +165,7 @@ mv "$tmp/repos-hidden" "$srv/repos"
 if out="$(BEX_VERSION="9.9.9" BEX_API_URL="$base" BEX_DOWNLOAD_URL="$base/dl" BEX_INSTALL_DIR="$tmp/bin-missing" sh "$INSTALL" 2>&1)"; then
   fail "installer accepted a nonexistent version:\n$out"
 fi
-echo "$out" | grep -q "download failed" || fail "missing-asset error not reported:\n$out"
+grep -q "download failed" <<<"$out" || fail "missing-asset error not reported:\n$out"
 [ ! -e "$tmp/bin-missing/bex" ] || fail "binary installed despite missing asset"
 
 # ── installer: no bex-cli release in the API listing fails clearly ──────────
@@ -173,7 +173,7 @@ printf '[{"tag_name": "operator/v9.9.9", "draft": false}]\n' > "$srv/repos/bex-c
 if out="$(BEX_API_URL="$base" BEX_DOWNLOAD_URL="$base/dl" BEX_INSTALL_DIR="$tmp/bin-none" sh "$INSTALL" 2>&1)"; then
   fail "installer resolved a version with no bex-cli release:\n$out"
 fi
-echo "$out" | grep -q "no bex-cli/v\* release found" || fail "no-release error not reported:\n$out"
+grep -q "no bex-cli/v\* release found" <<<"$out" || fail "no-release error not reported:\n$out"
 cat > "$srv/repos/bex-co/bex/releases" <<EOF
 [
   {"tag_name": "operator/v9.9.9", "draft": false},
@@ -187,7 +187,7 @@ printf '%s  bex-9.9.9-other-arch.tar.gz\n' "000000000000000000000000000000000000
 if out="$(BEX_VERSION="$version" BEX_API_URL="$base" BEX_DOWNLOAD_URL="$base/dl" BEX_INSTALL_DIR="$tmp/bin-noentry" sh "$INSTALL" 2>&1)"; then
   fail "installer accepted checksums.txt without the platform entry:\n$out"
 fi
-echo "$out" | grep -q "no entry for" || fail "missing-entry error not reported:\n$out"
+grep -q "no entry for" <<<"$out" || fail "missing-entry error not reported:\n$out"
 cp "$tmp/checksums.orig" "$release_dir/checksums.txt"
 
 # ── installer: missing Sigstore bundle must abort before install ────────────
@@ -195,7 +195,7 @@ rm -f "$release_dir/checksums.txt.sigstore.json"
 if out="$(BEX_VERSION="$version" BEX_API_URL="$base" BEX_DOWNLOAD_URL="$base/dl" BEX_INSTALL_DIR="$tmp/bin-nosig" sh "$INSTALL" 2>&1)"; then
   fail "installer accepted a release without checksums.txt.sigstore.json:\n$out"
 fi
-echo "$out" | grep -q "sigstore.json" || fail "missing-signature error not reported:\n$out"
+grep -q "sigstore.json" <<<"$out" || fail "missing-signature error not reported:\n$out"
 [ ! -e "$tmp/bin-nosig/bex" ] || fail "binary installed despite missing signature"
 printf '{}\n' > "$release_dir/checksums.txt.sigstore.json"
 
@@ -203,7 +203,7 @@ printf '{}\n' > "$release_dir/checksums.txt.sigstore.json"
 if out="$(COSIGN_STUB_VERSION=2.4.1 BEX_VERSION="$version" BEX_API_URL="$base" BEX_DOWNLOAD_URL="$base/dl" BEX_INSTALL_DIR="$tmp/bin-oldcosign" sh "$INSTALL" 2>&1)"; then
   fail "installer accepted cosign 2.4.1:\n$out"
 fi
-echo "$out" | grep -q "cosign >= 2.4.2 is required.*found 2.4.1" || fail "old-cosign error not actionable:\n$out"
+grep -q "cosign >= 2.4.2 is required.*found 2.4.1" <<<"$out" || fail "old-cosign error not actionable:\n$out"
 [ ! -e "$tmp/bin-oldcosign" ] || fail "install dir written despite old cosign"
 out="$(COSIGN_STUB_VERSION=2.4.2 BEX_VERSION="$version" BEX_API_URL="$base" BEX_DOWNLOAD_URL="$base/dl" BEX_INSTALL_DIR="$tmp/bin-mincosign" sh "$INSTALL" 2>&1)" ||
   fail "installer refused cosign 2.4.2 (the minimum):\n$out"
@@ -211,7 +211,7 @@ out="$(COSIGN_STUB_VERSION=2.4.2 BEX_VERSION="$version" BEX_API_URL="$base" BEX_
 if out="$(COSIGN_STUB_VERIFY=fail BEX_VERSION="$version" BEX_API_URL="$base" BEX_DOWNLOAD_URL="$base/dl" BEX_INSTALL_DIR="$tmp/bin-badsig" sh "$INSTALL" 2>&1)"; then
   fail "installer accepted a failed signature verification:\n$out"
 fi
-echo "$out" | grep -q "signature verification failed.*cosign >= 2.4.2 is required; found 3.1.4" || fail "verify failure does not name the cosign requirement:\n$out"
+grep -q "signature verification failed.*cosign >= 2.4.2 is required; found 3.1.4" <<<"$out" || fail "verify failure does not name the cosign requirement:\n$out"
 [ ! -e "$tmp/bin-badsig/bex" ] || fail "binary installed despite failed signature"
 
 # ── installer: checksum mismatch must abort before installing ───────────────
@@ -221,7 +221,7 @@ awk '{ replacement = substr($1, 1, 1) == "0" ? "1" : "0"; print replacement subs
 if out="$(BEX_VERSION="$version" BEX_API_URL="$base" BEX_DOWNLOAD_URL="$base/dl" BEX_INSTALL_DIR="$tmp/bin3" sh "$INSTALL" 2>&1)"; then
   fail "installer accepted a corrupted checksum:\n$out"
 fi
-echo "$out" | grep -q "checksum mismatch" || fail "mismatch error not reported:\n$out"
+grep -q "checksum mismatch" <<<"$out" || fail "mismatch error not reported:\n$out"
 [ ! -e "$tmp/bin3/bex" ] || fail "binary installed despite checksum mismatch"
 
 # ── formula renderer: four platforms from one checksums.txt ─────────────────
@@ -236,7 +236,7 @@ for want in 'version "0.1.0"' 'bex-cli%2Fv0.1.0' \
   1111111111111111111111111111111111111111111111111111111111111111 \
   4444444444444444444444444444444444444444444444444444444444444444 \
   'class Bex < Formula' 'bin.install' 'def caveats' 'The data goes to Bex, not to Render.'; do
-  echo "$formula" | grep -qF "$want" || fail "formula missing: $want"
+  grep -qF "$want" <<<"$formula" || fail "formula missing: $want"
 done
 
 # ── formula renderer: a missing platform entry must abort ───────────────────

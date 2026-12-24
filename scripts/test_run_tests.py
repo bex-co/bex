@@ -249,6 +249,26 @@ class Problems(Repo):
         self.write("scripts/latest.sh", "")
         self.assertEqual([p.split(" is named")[0] for p in self.problems()], sorted(named))
 
+    def test_a_variable_piped_into_a_quiet_grep_under_pipefail_fails(self):
+        piped = ["echo \"$out\" | grep -q x", "if ! printf '%s\\n' \"$out\" | grep -qF -- x; then exit 1; fi",
+                 "printf \"%s\" \"${out#v}\" | grep -F -q x", "printf '%s|%s' \"$a\" \"$b\" | grep --quiet x",
+                 "echo $out | egrep -iq x", "[ $# = 1 ] && echo \"$1\" | grep -q x",
+                 "printf '%s' \"$out\" \\\n  | grep -q x", "echo \"$out\" |\n  grep -q x"]
+        harmless = ["# printf '%s' \"$out\" | grep -q x", "true # echo \"$out\" | grep -q x",
+                    "grep -q x <<<\"$out\"", "printf '%s' \"$out\" | grep -c x", "echo \"$out\" | grep x >/dev/null",
+                    "echo \"$out\" || grep -q x file", "echo \"$out\"\ngrep -q x file", "echo \"$out\" | sed s/q/-q/",
+                    # A string another shell evaluates, as dev-env.test.sh's assert does with pipefail off.
+                    "check \"printf '%s' \\\"\\$out\\\" | grep -q x\""]
+        for line in piped:
+            self.write("scripts/pass.test.sh", f"set -euo pipefail\n{line}\n")
+            self.assertEqual(self.problems(), [
+                "scripts/pass.test.sh:2 pipes a variable into grep -q, which loses a match to SIGPIPE under "
+                "pipefail: write grep -q PATTERN <<<\"$var\""], line)
+        self.write("scripts/pass.test.sh", "\n".join(["set -euo pipefail", *harmless, ""]))
+        self.assertEqual(self.problems(), [])
+        self.write("scripts/pass.test.sh", "\n".join(["set -eu", *piped, ""]))
+        self.assertEqual(self.problems(), [], "without pipefail the pipe's status is grep's")
+
     def test_a_problem_fails_the_run_after_every_test_gives_its_verdict(self):
         self.write("scripts/gitops.sh", "true\n")
         rc, out, err = self.main("pass")

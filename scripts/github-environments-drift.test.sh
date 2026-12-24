@@ -26,7 +26,7 @@ case_run() {
   if [ "$got" -ne "$want" ]; then
     echo "FAIL: $label — exit $got, want $want: $out" >&2; fails=$((fails + 1)); return
   fi
-  if [ -n "$needle" ] && ! printf '%s' "$out" | grep -qF "$needle"; then
+  if [ -n "$needle" ] && ! grep -qF "$needle" <<<"$out"; then
     echo "FAIL: $label — output did not contain '$needle': $out" >&2; fails=$((fails + 1)); return
   fi
   echo "ok: $label"
@@ -67,7 +67,7 @@ release_run() { # <label> <want-rc> <needle> <policies JSON>
   printf '%s' "$4" >"$dir/production-release.policies.json"
   local out got
   set +e; out="$(BEX_PRODUCTION_SECRETS_FILE="$tmp/release.txt" BEX_ENV_DRIFT_FIXTURE_DIR="$dir" "$SCRIPT" 2>&1)"; got=$?; set -e
-  if [ "$got" -ne "$2" ] || ! printf '%s' "$out" | grep -qF "$3"; then echo "FAIL: $1 — exit $got, want $2, needle '$3': $out" >&2; fails=$((fails + 1)); return; fi
+  if [ "$got" -ne "$2" ] || ! grep -qF "$3" <<<"$out"; then echo "FAIL: $1 — exit $got, want $2, needle '$3': $out" >&2; fails=$((fails + 1)); return; fi
   echo "ok: $1"
 }
 release_run "production-release with main + both release tags passes" 0 "allows deployments from main only" "$release_tags"

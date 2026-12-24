@@ -36,7 +36,7 @@ assert() {
   if [ "$got" -ne "$want" ]; then
     echo "FAIL: $label — exit $got, want $want" >&2; fails=$((fails + 1)); return
   fi
-  if [ -n "$needle" ] && ! printf '%s' "$err" | grep -qF "$needle"; then
+  if [ -n "$needle" ] && ! grep -qF "$needle" <<<"$err"; then
     echo "FAIL: $label — stderr did not name '$needle'" >&2; fails=$((fails + 1)); return
   fi
   echo "ok: $label (exit $got)"

@@ -54,7 +54,7 @@ assert() {
     fails=$((fails + 1))
     return
   fi
-  if [ -n "$needle" ] && ! printf '%s' "$err" | grep -qF -- "$needle"; then
+  if [ -n "$needle" ] && ! grep -qF -- "$needle" <<<"$err"; then
     echo "FAIL: $label — stderr did not name '$needle'" >&2
     printf '%s\n' "$err" | sed 's/^/        /' >&2
     fails=$((fails + 1))

@@ -40,7 +40,7 @@ check() { # check <label> <json> <want_exit> [want_substring]
     fails=$((fails + 1))
     return
   fi
-  if [ -n "$needle" ] && ! printf '%s' "$out" | grep -qF "$needle"; then
+  if [ -n "$needle" ] && ! grep -qF "$needle" <<<"$out"; then
     echo "FAIL [$label]: output missing '$needle'" >&2
     echo "$out" | sed 's/^/    /' >&2
     fails=$((fails + 1))
@@ -247,7 +247,7 @@ set +e
 out="$(PATH="$stub:$PATH" BEX_CI_RUN_LIMIT=15 bash "$SCRIPT" 2>&1)"
 rc=$?
 set -e
-if [ "$rc" != 1 ] || ! printf '%s' "$out" | grep -qF "**deploy** — 3 consecutive failures"; then
+if [ "$rc" != 1 ] || ! grep -qF "**deploy** — 3 consecutive failures" <<<"$out"; then
   echo "FAIL [interleaved deploy streak]: exit=$rc want=1 naming deploy's 3-failure streak" >&2
   echo "$out" | sed 's/^/    /' >&2
   fails=$((fails + 1))
@@ -273,7 +273,7 @@ last_good() { # last_good <label> <runs> <want_exit> <want_substring>
   out="$(PATH="$batched:$PATH" GH_RETRY_DELAY=0 bash "$SCRIPT" 2>&1)"
   rc=$?
   set -e
-  if [ "$rc" != "$3" ] || ! printf '%s' "$out" | grep -qF "$4"; then
+  if [ "$rc" != "$3" ] || ! grep -qF "$4" <<<"$out"; then
     echo "FAIL [$1]: exit=$rc want=$3 with '$4'" >&2
     echo "$out" | sed 's/^/    /' >&2
     fails=$((fails + 1))
@@ -285,7 +285,7 @@ last_good "last good skips batched passes" \
   "$red$(rid 94 success b2 6)$(rid 13 cancelled c1 5)$(rid 92 success b1 4)$(rid 11 success p1 3)$(rid 10 success p0 2)" \
   1 "Last good: \`p1\`. First failure: \`f1\`"
 last_good "only batched passes are no pass" "$red$(rid 94 success b2 6)" 1 "Never passed in the runs inspected"
-sed -i 's|^  "api "|  "api-off "|' "$batched/gh"
+sed -i.bak 's|^  "api "|  "api-off "|' "$batched/gh"
 last_good "unreadable jobs are unusable" "$red$(rid 11 success p1 3)" 2 "UNUSABLE: could not read the jobs of run 11"
 
 # (k) One transient `gh run list` failure is retried, not reported unusable
@@ -306,7 +306,7 @@ set +e
 out="$(PATH="$flaky:$stub:$PATH" GH_RETRY_DELAY=0 BEX_CI_RUN_LIMIT=15 bash "$SCRIPT" 2>&1)"
 rc=$?
 set -e
-if [ "$rc" != 1 ] || [ ! -e "$flaky/failed-once" ] || ! printf '%s' "$out" | grep -qF "**deploy** — 3 consecutive failures"; then
+if [ "$rc" != 1 ] || [ ! -e "$flaky/failed-once" ] || ! grep -qF "**deploy** — 3 consecutive failures" <<<"$out"; then
   echo "FAIL [transient gh failure retried]: exit=$rc want=1 naming deploy's streak" >&2
   echo "$out" | sed 's/^/    /' >&2
   fails=$((fails + 1))

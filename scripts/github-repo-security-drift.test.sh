@@ -35,9 +35,9 @@ case_run() {
   bad() { echo "FAIL: $label — $1: $out" >&2; fails=$((fails + 1)); }
   if [ "$got" -ne "$want" ]; then
     bad "exit $got, want $want"
-  elif [ -n "$needle" ] && ! printf '%s' "$out" | grep -qF "$needle"; then
+  elif [ -n "$needle" ] && ! grep -qF "$needle" <<<"$out"; then
     bad "output did not contain '$needle'"
-  elif [ -n "$absent" ] && printf '%s' "$out" | grep -qF "$absent"; then
+  elif [ -n "$absent" ] && grep -qF "$absent" <<<"$out"; then
     bad "output contained '$absent'"
   else
     echo "ok: $label"

@@ -28,6 +28,10 @@ scripts/ci_test_inputs.py reads one: a mention is no run) or whose runner CI
 does not run, and a file named like a test that no pattern matches
 (`-test.sh`, `_test.py`, `test-x.sh`), which this would otherwise skip.
 
+A shell test under pipefail that pipes a variable into `grep -q` is a problem too:
+grep exits at its first match, the printf or echo behind it can die of SIGPIPE,
+and on a busy runner the match reads as a miss.
+
 scripts/ci_test_inputs.py follows `selected`, so scripts.yml's trigger paths
 still cover every file the tests this runs read.
 
@@ -122,6 +126,12 @@ SECONDS = 4
 
 WORKFLOWS = ".github/workflows/"
 _NEAR_MISS = re.compile(r"[-_.](self-)?test\.(sh|py|mjs|js|cjs)$|\.test\.(js|cjs)$|/test[-_][^/]*\.(sh|mjs|js|cjs)$")
+
+# An echo or printf that expands a variable, piped into a quiet grep, outside a comment. _WORDS is what one simple
+# command holds: single-quoted strings, continued lines and any text up to a pipe, a ; or an &.
+_WORDS = r"(?:'[^'\n]*'|\\\n|[^'|;&\n])*"
+_PIPED_MATCH = re.compile(rf"^(?:[^#\n]|(?<=\S)#)*?\b(echo|printf)\s{_WORDS}(?<!\\)\${_WORDS}"
+                          r"\|\s*[ef]?grep\s+(?:-\S+\s+)*-(?:[A-Za-z]*q|-quiet|-silent)", re.MULTILINE)
 
 
 def kind(path: str) -> str | None:
@@ -221,6 +231,14 @@ def problems(repo: pathlib.Path, tracked) -> list[str]:
         if path.startswith(ROOT) and not kind(path) and _NEAR_MISS.search(path):
             found.append(f"{path} is named like a test, but no pattern runs it: rename a test *.test.sh, "
                          "test_*.py or *.test.mjs, and anything else to a name without test")
+    for path in sorted(p for p in tests if kind(p) == "bash"):
+        text = (repo / path).read_text(encoding="utf-8", errors="replace")
+        if "pipefail" not in text:
+            continue
+        for match in _PIPED_MATCH.finditer(text):
+            line = text.count("\n", 0, match.start(1)) + 1
+            found.append(f"{path}:{line} pipes a variable into grep -q, which loses a match to SIGPIPE under "
+                         "pipefail: write grep -q PATTERN <<<\"$var\"")
     return found
 
 

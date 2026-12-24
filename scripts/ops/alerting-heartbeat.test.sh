@@ -17,7 +17,7 @@ case_run() { # <label> <want-rc> <needle>
   local out got
   set +e; out="$(BEX_HEARTBEAT_FIXTURE_DIR="$dir" "$SCRIPT" 2>&1)"; got=$?; set -e
   if [ "$got" -ne "$2" ]; then echo "FAIL: $1 — exit $got, want $2: $out" >&2; fails=$((fails + 1)); return; fi
-  if [ -n "$3" ] && ! printf '%s' "$out" | grep -qF "$3"; then echo "FAIL: $1 — missing '$3': $out" >&2; fails=$((fails + 1)); return; fi
+  if [ -n "$3" ] && ! grep -qF "$3" <<<"$out"; then echo "FAIL: $1 — missing '$3': $out" >&2; fails=$((fails + 1)); return; fi
   echo "ok: $1"
 }
 healthy; case_run "healthy pipeline passes (a 404 page is still up)" 0 "OK: Watchdog active"
@@ -65,7 +65,7 @@ live_run() { # <label> <want-rc> <needle> [env...]
     for _ in $(seq 1 20); do kill -0 "$pid" 2>/dev/null || continue 2; sleep 0.1; done
     left+=" $pid"; kill "$pid" 2>/dev/null || true
   done <"$tmp/pf.pids"
-  if [ "$got" -ne "$want" ] || ! printf '%s' "$out" | grep -qF "$needle"; then echo "FAIL: $label — exit $got, want $want, needle '$needle': $out" >&2; fails=$((fails + 1)); return; fi
+  if [ "$got" -ne "$want" ] || ! grep -qF "$needle" <<<"$out"; then echo "FAIL: $label — exit $got, want $want, needle '$needle': $out" >&2; fails=$((fails + 1)); return; fi
   if [ -n "$left" ]; then echo "FAIL: $label — port-forward left running (pid$left)" >&2; fails=$((fails + 1)); return; fi
   echo "ok: $label"
 }

@@ -59,7 +59,7 @@ got="$(resolve "$d" "$REMOTE")" || got="rc=$?"
 # 3. A .env other users can read is refused, not read.
 d="$(workdir dotenv-open "BEX_BOOTSTRAP_CLIENT_SECRET=$FROM_DOTENV" 644)"
 if err="$(resolve "$d" "$REMOTE" 2>&1)"; then bad "0644 .env was read: '$err'"
-elif printf '%s' "$err" | grep -qF "chmod 600"; then ok "0644 .env refused with the fix named"
+elif grep -qF "chmod 600" <<<"$err"; then ok "0644 .env refused with the fix named"
 else bad "0644 .env refusal did not name the fix: '$err'"; fi
 
 # 4. No known secret on a loopback cluster: a fresh 256-bit random value.

@@ -14,7 +14,7 @@ check() { # <label> <mode-or-missing> <want-rc>
   if [ "$mode" != missing ]; then printf 'X=1\n' >"$f"; chmod "$mode" "$f"; fi
   set +e; err="$(bex_env_file_guard "$f" 2>&1)"; got=$?; set -e
   if [ "$got" -ne "$want" ]; then echo "FAIL: $label — rc $got, want $want" >&2; fails=$((fails + 1)); return; fi
-  if [ "$want" -ne 0 ] && ! printf '%s' "$err" | grep -qF "chmod 600 $f"; then
+  if [ "$want" -ne 0 ] && ! grep -qF "chmod 600 $f" <<<"$err"; then
     echo "FAIL: $label — refusal did not name the fix" >&2; fails=$((fails + 1)); return
   fi
   echo "ok: $label"

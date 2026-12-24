@@ -48,8 +48,8 @@ check() {
   out="$(cd "$tmp/repo" && VERSION=0.2.1 bash scripts/ops/bex-cli-release-notes.sh "$@" 2>&1)"
   got=$?
   set -e
-  if [ "$got" -ne "$want" ] || ! printf '%s' "$out" | grep -qF "$needle" ||
-    { [ -n "$absent" ] && printf '%s' "$out" | grep -qF "$absent"; }; then
+  if [ "$got" -ne "$want" ] || ! grep -qF "$needle" <<<"$out" ||
+    { [ -n "$absent" ] && grep -qF "$absent" <<<"$out"; }; then
     echo "FAIL: $label — exit $got (want $want): $out" >&2
     fails=$((fails + 1))
   else
@@ -82,7 +82,7 @@ git -C "$pinrepo" tag bex-cli/v0.1.0
 echo v2 >"$pinrepo/lego/cli/go.mod" && git -C "$pinrepo" add -A &&
   git -C "$pinrepo" commit -q -m "chore(deps): bump render-oss/cli to v9"
 pin_out="$(cd "$pinrepo" && VERSION=0.1.1 bash scripts/ops/bex-cli-release-notes.sh HEAD 2>&1)"
-if ! printf '%s' "$pin_out" | grep -qF "bump render-oss/cli"; then
+if ! grep -qF "bump render-oss/cli" <<<"$pin_out"; then
   echo "FAIL: an upstream pin bump is listed — got: $pin_out" >&2
   fails=$((fails + 1))
 else
@@ -100,7 +100,7 @@ git -C "$emptyrepo" tag bex-cli/v0.1.0
 echo b >"$emptyrepo/lego/backend/b.txt" && git -C "$emptyrepo" add -A &&
   git -C "$emptyrepo" commit -q -m "feat(backend): only backend moves"
 empty_out="$(cd "$emptyrepo" && VERSION=0.1.1 bash scripts/ops/bex-cli-release-notes.sh HEAD 2>&1)"
-if ! printf '%s' "$empty_out" | grep -qF "user-facing CLI changes"; then
+if ! grep -qF "user-facing CLI changes" <<<"$empty_out"; then
   echo "FAIL: an empty range says so — got: $empty_out" >&2
   fails=$((fails + 1))
 else
@@ -123,7 +123,7 @@ set +e
 shallow_out="$(cd "$tmp/shallow" && VERSION=0.2.1 bash scripts/ops/bex-cli-release-notes.sh HEAD 2>&1)"
 shallow_rc=$?
 set -e
-if [ "$shallow_rc" -eq 0 ] || ! printf '%s' "$shallow_out" | grep -qF "shallow clone"; then
+if [ "$shallow_rc" -eq 0 ] || ! grep -qF "shallow clone" <<<"$shallow_out"; then
   echo "FAIL: a shallow clone fails — exit $shallow_rc: $shallow_out" >&2
   fails=$((fails + 1))
 else

@@ -47,7 +47,7 @@ expect() {
   shift
   out="$(env PATH="$STUBS:$PATH" ${envs[@]+"${envs[@]}"} bash "$SCRIPT" "$@" 2>&1)"
   rc=$?
-  if [ "$rc" -eq "$want" ] && { [ -z "$needle" ] || printf '%s' "$out" | grep -qF -- "$needle"; }; then
+  if [ "$rc" -eq "$want" ] && { [ -z "$needle" ] || grep -qF -- "$needle" <<<"$out"; }; then
     echo "ok   $desc"
   else
     echo "FAIL $desc: exit $rc (want $want), needle '$needle'"
@@ -85,7 +85,7 @@ expect 3 "production sandbox pool" "a real run (not just --guard-only) is refuse
 out="$(env PATH="$STUBS:$PATH" STUB_POOL="$POOL" bash "$SCRIPT" --dry-run --docker-versions "29 28" 2>&1)"
 rc=$?
 count="$(printf '%s\n' "$out" | grep -c '^PLAN  ')"
-if [ "$rc" -eq 0 ] && [ "$count" -eq 13 ] && ! printf '%s' "$out" | grep -q "stub docker"; then
+if [ "$rc" -eq 0 ] && [ "$count" -eq 13 ] && ! grep -q "stub docker" <<<"$out"; then
   echo "ok   --dry-run prints all 13 functional checks and calls nothing"
 else
   echo "FAIL --dry-run: exit $rc, $count PLAN lines"
@@ -93,7 +93,7 @@ else
 fi
 
 # The isolation checks are opt-in: absent by default, listed with --isolation.
-if printf '%s' "$out" | grep -q "PLAN  spoof_arp"; then
+if grep -q "PLAN  spoof_arp" <<<"$out"; then
   echo "FAIL --dry-run listed isolation checks without --isolation"
   FAILURES=$((FAILURES + 1))
 else

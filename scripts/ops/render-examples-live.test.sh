@@ -269,7 +269,7 @@ expect() {
     return
   fi
   for needle; do
-    if ! printf '%s\n%s' "$out" "$calls" | grep -qF -- "$needle"; then
+    if ! grep -qF -- "$needle" <<<"$out"$'\n'"$calls"; then
       echo "FAIL: $label — no \"$needle\" in: $out / $calls" >&2
       fails=$((fails + 1))
       return
@@ -314,14 +314,14 @@ OWNER='' run live fixture-a
 expect "a key that reaches one workspace needs no BEX_OWNER_ID" 0 "fixture-a live - " "ownerId=tea-test"
 OWNER='' run two-owners fixture-a
 expect "a key that reaches two workspaces asks for BEX_OWNER_ID" 2 "error: the key reaches 2 workspaces; set BEX_OWNER_ID"
-if printf '%s' "$calls" | grep -q 'POST https://api.test/v1/blueprints'; then
+if grep -q 'POST https://api.test/v1/blueprints' <<<"$calls"; then
   echo "FAIL: a run with no workspace created a Blueprint" >&2
   fails=$((fails + 1))
 fi
 
 run refused fixture-a
 expect "a refused create is stage validate" 1 "fixture-a failed validate POST /v1/blueprints answered 400: services[0].plan"
-if printf '%s' "$calls" | grep -q approve; then
+if grep -q approve <<<"$calls"; then
   echo "FAIL: a refused create was approved" >&2
   fails=$((fails + 1))
 fi
@@ -332,7 +332,7 @@ expect "planning errors are stage plan" 1 "fixture-a failed plan startCommand: T
 run adopt fixture-a
 expect "a plan that changes an existing resource is not approved" 1 \
   "fixture-a failed plan the plan would change existing resources, so it was not approved: update service web"
-if printf '%s' "$calls" | grep -qE 'approve|DELETE https://api.test/v1/services'; then
+if grep -qE 'approve|DELETE https://api.test/v1/services' <<<"$calls"; then
   echo "FAIL: an adopting plan was approved or a resource it named was deleted: $calls" >&2
   fails=$((fails + 1))
 fi
@@ -394,7 +394,7 @@ expect "searxng-render fails when / answers 200, the limiter off" 1 \
 
 run build-failed fixture-a --keep
 expect "--keep leaves a failed run's resources" 1 "fixture-a failed build" "cleanup: kept for triage, delete by hand: Blueprint exs-1 srv-web"
-if printf '%s' "$calls" | grep -q DELETE; then
+if grep -q DELETE <<<"$calls"; then
   echo "FAIL: --keep deleted something: $calls" >&2
   fails=$((fails + 1))
 fi
@@ -455,7 +455,7 @@ expect "a peer check with no text still needs an answer" 1 \
 
 CHECKS='peer ps 8123 Ok.' run peer-refused fixture-p --keep
 expect "--keep names the peer among the kept resources" 1 "fixture-p failed check" "srv-peer"
-if printf '%s' "$calls" | grep -q DELETE; then
+if grep -q DELETE <<<"$calls"; then
   echo "FAIL: --keep deleted the peer: $calls" >&2
   fails=$((fails + 1))
 fi
@@ -489,7 +489,7 @@ no_value_in_output() {
   local label="$1" v
   shift
   for v; do
-    if printf '%s' "$out" | grep -qF -- "$v"; then
+    if grep -qF -- "$v" <<<"$out"; then
       echo "FAIL: $label — the value $v is in the output: $out" >&2
       fails=$((fails + 1))
       return
@@ -538,7 +538,7 @@ printf '%s\n' 'web:MODE=demo' 'bex-test-value-0003' >"$tmp/bad-values.txt"
 run values fixture-v --values "$tmp/bad-values.txt"
 expect "a malformed line names its line number, not its text" 2 "error: line 2 of $tmp/bad-values.txt is not"
 no_value_in_output "a malformed line is not echoed" bex-test-value-0003
-if printf '%s' "$calls" | grep -q 'POST https://api.test/v1/blueprints'; then
+if grep -q 'POST https://api.test/v1/blueprints' <<<"$calls"; then
   echo "FAIL: a run with a malformed value created a Blueprint" >&2
   fails=$((fails + 1))
 fi
@@ -619,7 +619,7 @@ service_body_ok "guide web_service sends pure Render POST /v1/services body" \
    and .serviceDetails == {runtime: "python", plan: "starter",
        envSpecificDetails: {buildCommand: "pip install -r requirements.txt", startCommand: "gunicorn app:app"}}
    and (keys - ["type","name","ownerId","repo","branch","autoDeploy","serviceDetails"] | length == 0)'
-if [ ! -e "$tmp/state/deleted-srv-guide" ] || printf '%s' "$calls" | grep -q '/v1/blueprints'; then
+if [ ! -e "$tmp/state/deleted-srv-guide" ] || grep -q '/v1/blueprints' <<<"$calls"; then
   echo "FAIL: guide web_service did not clean up or called /v1/blueprints: $calls" >&2
   fails=$((fails + 1))
 fi
@@ -684,7 +684,7 @@ expect "a refused guide POST /v1/services is stage validate" 1 \
 run build-failed flask-hello-world --guide --keep
 expect "--guide --keep leaves the failed service without Blueprint wording" 1 \
   "flask-hello-world failed build" "cleanup: kept for triage, delete by hand: srv-guide"
-if printf '%s' "$calls" | grep -q DELETE; then
+if grep -q DELETE <<<"$calls"; then
   echo "FAIL: --guide --keep deleted something: $calls" >&2
   fails=$((fails + 1))
 fi
