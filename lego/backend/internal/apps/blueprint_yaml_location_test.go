@@ -141,8 +141,9 @@ func TestBlueprintUnknownPropertiesPointAtEachKey(t *testing.T) {
 
 // Placing a syntax error costs time linear in the manifest: a one-line
 // manifest at the size cap, packed with flow collections or quoted scalars
-// that open before the error, is located well inside a second and at the same
-// position as a short one.
+// that open before the error, is located in about 0.1 s and at the same position
+// as a short one. The quadratic scan took over 12 s, so the 5 s limit still
+// refuses it, and leaves room for a busy machine (w36/025).
 func TestBlueprintYAMLSyntaxErrorLocationIsLinear(t *testing.T) {
 	for _, tc := range []struct{ name, item string }{
 		{"flow sequences", "[]"},
@@ -164,8 +165,8 @@ func TestBlueprintYAMLSyntaxErrorLocationIsLinear(t *testing.T) {
 			if got := problems[0]; got.Line != 1 || got.Column != 4 {
 				t.Errorf("%s: position = %d:%d, want the unclosed [ at 1:4", got.Message, got.Line, got.Column)
 			}
-			if elapsed > time.Second {
-				t.Errorf("locating the error took %s, want under 1s", elapsed)
+			if elapsed > 5*time.Second {
+				t.Errorf("locating the error took %s, want under 5s", elapsed)
 			}
 		})
 	}

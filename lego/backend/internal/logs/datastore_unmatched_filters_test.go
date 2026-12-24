@@ -192,7 +192,7 @@ func TestADatastoreTailOfAFilterItsLinesCannotMatchStaysOpenAndIdle(t *testing.T
 			rec := httptest.NewRecorder()
 			req := httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?"+query.Encode(), nil)
 			req.Header.Set("Accept", "text/event-stream")
-			serveSubscribe(mux, rec, req)
+			serveSubscribe(t, mux, rec, req)
 			body := rec.Body.String()
 			switch {
 			case rec.Code != http.StatusOK || strings.Contains(body, "event: error"):

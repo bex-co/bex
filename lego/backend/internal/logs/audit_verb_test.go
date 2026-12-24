@@ -88,7 +88,7 @@ func TestLogsSubscribeRecordsFollowLogsOnEveryPath(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?resource="+tc.resources, nil)
 			req.Header.Set("Accept", "text/event-stream")
 			req = req.WithContext(core.WithIdentity(req.Context(), core.Identity{Subject: "user-1", Method: core.MethodSession}))
-			serveSubscribe(mux, rec, req)
+			serveSubscribe(t, mux, rec, req)
 
 			got := rows.verbs()
 			if len(got) != len(tc.want) {

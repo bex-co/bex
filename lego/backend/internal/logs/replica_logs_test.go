@@ -120,7 +120,7 @@ func TestReadReplicaLogsAreItsOwnOnEverySurface(t *testing.T) {
 	mux := http.NewServeMux()
 	newReplicaLogService().RegisterREST(mux)
 	tail := httptest.NewRecorder()
-	serveSubscribe(mux, tail, httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?resource="+eastReplicaID, nil))
+	serveSubscribe(t, mux, tail, httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?resource="+eastReplicaID, nil))
 	if tail.Code != http.StatusOK {
 		t.Fatalf("replica tail => %d %s", tail.Code, tail.Body.String())
 	}
@@ -186,7 +186,7 @@ func TestReadReplicaLogsAreAuthorizedAsItsPostgres(t *testing.T) {
 		rec := httptest.NewRecorder()
 		mux := http.NewServeMux()
 		svc.RegisterREST(mux)
-		serveSubscribe(mux, rec, httptest.NewRequest(http.MethodGet, route+"resource="+core.ReadReplicaID(postgresID, "north"), nil))
+		serveSubscribe(t, mux, rec, httptest.NewRequest(http.MethodGet, route+"resource="+core.ReadReplicaID(postgresID, "north"), nil))
 		if rec.Code != http.StatusNotFound {
 			t.Errorf("%s an undeclared replica => %d %s, want 404", route, rec.Code, rec.Body.String())
 		}
@@ -197,7 +197,7 @@ func TestReadReplicaLogsAreAuthorizedAsItsPostgres(t *testing.T) {
 			rec := httptest.NewRecorder()
 			mux := http.NewServeMux()
 			denied.RegisterREST(mux)
-			serveSubscribe(mux, rec, httptest.NewRequest(http.MethodGet, route+"resource="+resource, nil))
+			serveSubscribe(t, mux, rec, httptest.NewRequest(http.MethodGet, route+"resource="+resource, nil))
 			if rec.Code != http.StatusForbidden {
 				t.Errorf("%s%s without can_view_logs => %d, want 403", route, resource, rec.Code)
 			}
@@ -219,7 +219,7 @@ func TestReadReplicaLogsAreAuthorizedAsItsPostgres(t *testing.T) {
 	svc.RegisterREST(mux)
 	statusOf := func(resource string) int {
 		rec := httptest.NewRecorder()
-		serveSubscribe(mux, rec, httptest.NewRequest(http.MethodGet, "/v1/logs?resource="+resource, nil).WithContext(ctx))
+		serveSubscribe(t, mux, rec, httptest.NewRequest(http.MethodGet, "/v1/logs?resource="+resource, nil).WithContext(ctx))
 		return rec.Code
 	}
 	if primary, replica := statusOf(postgresID), statusOf(eastReplicaID); replica != primary || replica < 400 {

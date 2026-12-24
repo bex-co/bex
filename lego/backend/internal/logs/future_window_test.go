@@ -187,7 +187,7 @@ func TestLogTailAnswersRendersWindowRefusalsOnEveryTransport(t *testing.T) {
 		if tc.resume != "" {
 			req.Header.Set("Last-Event-ID", tc.resume)
 		}
-		serveSubscribe(mux, rec, req)
+		serveSubscribe(t, mux, rec, req)
 		if rec.Code != http.StatusOK {
 			t.Errorf("%s = %d %s, want the tail followed", tc.name, rec.Code, rec.Body.String())
 		}
@@ -351,7 +351,7 @@ func TestLogTailAnswersRendersFloorRefusal(t *testing.T) {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?resource=web&"+window, nil)
 		req.Header.Set("Accept", "text/event-stream")
-		serveSubscribe(mux, rec, req)
+		serveSubscribe(t, mux, rec, req)
 		if rec.Code != http.StatusOK {
 			t.Errorf("%s = %d %s, want it followed", name, rec.Code, rec.Body.String())
 		}

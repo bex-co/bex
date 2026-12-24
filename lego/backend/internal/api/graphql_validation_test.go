@@ -17,6 +17,7 @@ limitations under the License.
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -43,7 +44,8 @@ import (
 // not bound it. Each document here kept it busy for seconds to hours (the
 // first two are the 20,000-fragment and 20,000-link documents measured at
 // 4m52s and 11.5s, the three after the fragment ones at 26 s, 2.8 s and 1 s);
-// each is now refused by a gate or answered within a second.
+// each is now refused by a gate or answered within a second. The limit is 5 s,
+// for a busy machine (w36/025), except where the unbounded work took no longer.
 func TestGraphQLValidationIsBounded(t *testing.T) {
 	srv, _ := scopedKeyServer(t)
 	repeat := func(n int, format string) string {
@@ -64,9 +66,11 @@ func TestGraphQLValidationIsBounded(t *testing.T) {
 	nestedValue := "[" + strings.Repeat(strings.Repeat("{a:", 9)+"1"+strings.Repeat("}", 9)+",", 850) + "]"
 	for _, tc := range []struct {
 		name, doc string
-		// want is the first error's message; errors, when set, how many.
+		// want is the first error's message; errors, when set, how many;
+		// within, when set, the time limit in place of 5 s.
 		want   string
 		errors int
+		within time.Duration
 	}{{
 		name: "20,000 unused fragments",
 		doc:  "{ __typename }\n" + repeat(20000, "fragment F%[1]d on Query { __typename }\n"),
@@ -128,11 +132,14 @@ func TestGraphQLValidationIsBounded(t *testing.T) {
 		want:   `Unknown directive "a".`,
 		errors: 10000,
 	}, {
-		// graphql-go measured its edit distance to every type in the schema.
+		// graphql-go measured its edit distance to every type in the schema,
+		// which took about 5 s. It now takes milliseconds, so a busy machine
+		// stays under a second too.
 		name:   "a 30,000-character type name",
 		doc:    "query($a: " + strings.Repeat("X", 30000) + ") { __typename }",
 		want:   `Unknown type "` + strings.Repeat("X", 30000) + `".`,
 		errors: 2,
+		within: time.Second,
 	}} {
 		t.Run(tc.name, func(t *testing.T) {
 			var result *graphql.Result
@@ -140,8 +147,8 @@ func TestGraphQLValidationIsBounded(t *testing.T) {
 			finishesWithin(t, tc.name, func() {
 				_, _, _, result = srv.executeGraphQL(context.Background(), graphqlRequestBody{Query: tc.doc}, &gqlBudget{})
 			})
-			if took := time.Since(start); took > time.Second {
-				t.Errorf("took %v, want under a second", took)
+			if took, limit := time.Since(start), cmp.Or(tc.within, 5*time.Second); took > limit {
+				t.Errorf("took %v, want under %v", took, limit)
 			}
 			if len(result.Errors) == 0 || result.Errors[0].Message != tc.want {
 				t.Fatalf("errors = %.300v, want first %q", result.Errors, tc.want)

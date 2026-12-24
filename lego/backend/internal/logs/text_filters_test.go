@@ -165,7 +165,7 @@ func TestTextFilterUnionOnAppTail(t *testing.T) {
 	svc.RegisterREST(mux)
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?resource=web&text=qa_text_A&text=qa_text_B", nil)
-	serveSubscribe(mux, rec, req)
+	serveSubscribe(t, mux, rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("tail = %d %s", rec.Code, rec.Body.String())
 	}

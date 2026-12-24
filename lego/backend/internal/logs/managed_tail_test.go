@@ -81,7 +81,7 @@ func TestSubscribeTailsManagedDatastores(t *testing.T) {
 			if accept != "" {
 				req.Header.Set("Accept", accept)
 			}
-			serveSubscribe(mux, rec, req)
+			serveSubscribe(t, mux, rec, req)
 			body := rec.Body.String()
 			if rec.Code != http.StatusOK {
 				t.Errorf("accept %q, %s = %d %q, want a stream", accept, tc.query, rec.Code, body)
@@ -160,7 +160,7 @@ func TestSubscribeRefusesManagedTailsBeforeStreaming(t *testing.T) {
 			if accept != "" {
 				req.Header.Set("Accept", accept)
 			}
-			serveSubscribe(mux, rec, req)
+			serveSubscribe(t, mux, rec, req)
 			if rec.Code != tc.status || rec.Header().Get("Content-Type") == "text/event-stream" ||
 				strings.Contains(rec.Body.String(), "password authentication") || strings.Contains(rec.Body.String(), "Memory overcommit") {
 				t.Errorf("accept %q, %s = %d %q, want %d before streaming", accept, tc.query, rec.Code, rec.Body.String(), tc.status)

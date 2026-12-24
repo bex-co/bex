@@ -158,11 +158,11 @@ func (a *auditRows) deniedRows() int {
 
 var tableCaller = core.WithIdentity(context.Background(), core.Identity{Subject: "alice", Method: core.MethodSession})
 
-func serveTableREST(svc *Service, path string) string {
+func serveTableREST(t *testing.T, svc *Service, path string) string {
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
 	rec := httptest.NewRecorder()
-	serveSubscribe(mux, rec, httptest.NewRequest(http.MethodGet, path, nil).WithContext(tableCaller))
+	serveSubscribe(t, mux, rec, httptest.NewRequest(http.MethodGet, path, nil).WithContext(tableCaller))
 	if rec.Code == http.StatusOK {
 		return "200"
 	}
@@ -355,7 +355,7 @@ func TestLogsReadsRefuseAsTheTableRecords(t *testing.T) {
 					var outcome string
 					switch rd.surface {
 					case "REST":
-						outcome = serveTableREST(svc, req)
+						outcome = serveTableREST(t, svc, req)
 					case "GraphQL":
 						outcome = serveTableGraphQL(t, svc, req)
 					case "MCP":

@@ -106,7 +106,7 @@ func TestALogReadRefusesAMalformedInstance(t *testing.T) {
 		sse := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?"+tail.Encode(), nil)
 		req.Header.Set("Accept", "text/event-stream")
-		serveSubscribe(mux, sse, req)
+		serveSubscribe(t, mux, sse, req)
 		check("SSE tail", sse.Code, sse.Body.String())
 		conn, resp, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(tailSrv.URL, "http")+"/v1/logs/subscribe?"+tail.Encode(), nil)
 		if err == nil {

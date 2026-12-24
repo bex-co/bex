@@ -132,7 +132,7 @@ func TestAPostgresLineNamesNoInstanceOnEverySurface(t *testing.T) {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?resource="+postgresID+"&startTime="+fixtureDay, nil)
 	req.Header.Set("Accept", "text/event-stream")
-	serveSubscribe(mux, rec, req)
+	serveSubscribe(t, mux, rec, req)
 	frames := 0
 	for _, line := range strings.Split(rec.Body.String(), "\n") {
 		payload, ok := strings.CutPrefix(line, "data: ")
@@ -224,7 +224,7 @@ func TestAPostgresInstanceFilterReadsNoLine(t *testing.T) {
 		tail := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?"+url.Values{"resource": {postgresID}, "instance": {instance}, "startTime": {fixtureDay}}.Encode(), nil)
 		req.Header.Set("Accept", "text/event-stream")
-		serveSubscribe(mux, tail, req)
+		serveSubscribe(t, mux, tail, req)
 		if body := tail.Body.String(); tail.Code != http.StatusOK || strings.Contains(body, "data:") || !strings.Contains(body, ": keepalive") {
 			t.Errorf("tail %s = %d %q, want keepalives and no line", name, tail.Code, body)
 		}

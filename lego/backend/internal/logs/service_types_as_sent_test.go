@@ -190,7 +190,7 @@ func TestAServiceReadsTypesAsSent(t *testing.T) {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, path+"resource=web&type=bogus"+window, nil)
 		req.Header.Set("Accept", "text/event-stream")
-		serveSubscribe(svcMux(svc), rec, req)
+		serveSubscribe(t, svcMux(svc), rec, req)
 		if rec.Code != http.StatusForbidden {
 			t.Errorf("denied %stype=bogus => %d %s, want 403", path, rec.Code, rec.Body.String())
 		}
@@ -212,7 +212,7 @@ func TestAServiceTailOfATypeNamingNoLineStaysOpenAndIdle(t *testing.T) {
 			rec := httptest.NewRecorder()
 			req := httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?"+query.Encode(), nil)
 			req.Header.Set("Accept", "text/event-stream")
-			serveSubscribe(svcMux(svc), rec, req)
+			serveSubscribe(t, svcMux(svc), rec, req)
 			body := rec.Body.String()
 			reads := slices.Contains(types, LogTypeApp)
 			switch {

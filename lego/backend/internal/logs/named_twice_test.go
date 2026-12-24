@@ -117,7 +117,7 @@ func TestSubscribeServiceNamedByIDAndNameTakesOneSlot(t *testing.T) {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?resource="+pair[0]+"&resource="+pair[1]+"&startTime="+fixtureDay, nil)
 		req.Header.Set("Accept", "text/event-stream")
-		serveSubscribe(mux, rec, req)
+		serveSubscribe(t, mux, rec, req)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("subscribe %v => %d %s", pair, rec.Code, rec.Body)
 		}

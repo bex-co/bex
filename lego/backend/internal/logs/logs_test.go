@@ -30,6 +30,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -145,21 +146,33 @@ func staticLogStream(lines map[string][]string) PodLogStream {
 // client that disconnects: after the canned lines have had time to be written,
 // the request context is cancelled and the handler's return is awaited before
 // rec is read. A request that ends by itself returns straight away.
-func serveSubscribe(h http.Handler, rec *httptest.ResponseRecorder, req *http.Request) {
-	ctx, cancel := context.WithCancel(req.Context())
-	defer cancel()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		h.ServeHTTP(rec, req.WithContext(ctx))
-	}()
-	select {
-	case <-done:
-		return
-	case <-time.After(300 * time.Millisecond):
-	}
-	cancel()
-	<-done
+//
+// It runs in a synctest bubble, whose clock moves only once the handler has
+// nothing left to do but wait. The lines are therefore written, and every
+// keepalive due in the time is sent, however busy the machine is: 300 ms of
+// real time sometimes ended before the tail had opened (w36/025). The bubble's
+// clock starts at the real time, by which the handler judges the fixtures'
+// dates.
+func serveSubscribe(t *testing.T, h http.Handler, rec *httptest.ResponseRecorder, req *http.Request) {
+	t.Helper()
+	now := time.Now().Round(0) // the wall clock alone: the bubble has its own monotonic one
+	synctest.Test(t, func(*testing.T) {
+		time.Sleep(time.Until(now))
+		ctx, cancel := context.WithCancel(req.Context())
+		defer cancel()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			h.ServeHTTP(rec, req.WithContext(ctx))
+		}()
+		select {
+		case <-done:
+			return
+		case <-time.After(300 * time.Millisecond):
+		}
+		cancel()
+		<-done
+	})
 }
 
 // fixtureDay is the day the pod-log fixtures are stamped. A read on Render's
@@ -577,7 +590,7 @@ func TestManagedPostgresLogsRejectAnotherWorkspaceOnEveryAdapter(t *testing.T) {
 	svc.RegisterREST(mux)
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/logs?resource="+postgresID, nil).WithContext(requestContext)
-	serveSubscribe(mux, rec, req)
+	serveSubscribe(t, mux, rec, req)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("REST cross-workspace Postgres logs => %d, want 403", rec.Code)
 	}
@@ -837,7 +850,7 @@ func TestRESTLogsSubscribeSSE(t *testing.T) {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?resource=web", nil)
 	req.Header.Set("Accept", "text/event-stream")
-	serveSubscribe(mux, rec, req)
+	serveSubscribe(t, mux, rec, req)
 	if rec.Code != 200 || rec.Header().Get("Content-Type") != "text/event-stream" {
 		t.Fatalf("subscribe => 200 SSE, got %d %q", rec.Code, rec.Header().Get("Content-Type"))
 	}
@@ -928,7 +941,7 @@ func TestFollowBuildLogsNoActivePodIsNamedTerminalOutcome(t *testing.T) {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest("GET", "/v1/logs/subscribe?resource=web&type=build", nil)
 	req.Header.Set("Accept", "text/event-stream")
-	serveSubscribe(mux, rec, req)
+	serveSubscribe(t, mux, rec, req)
 	// Released mobile apps know this frame by its text, so it cannot change
 	// (mobile/src/features/logs/sse-parser.ts).
 	if body := rec.Body.String(); !strings.HasSuffix(body, "event: error\ndata: \"no running build is available to follow\"\n\n") {
@@ -2042,7 +2055,7 @@ func TestSubscribeSSEEmitsResumableFrameIDs(t *testing.T) {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?resource=web", nil)
 	req.Header.Set("Accept", "text/event-stream")
-	serveSubscribe(mux, rec, req)
+	serveSubscribe(t, mux, rec, req)
 
 	body := rec.Body.String()
 	if !strings.Contains(body, "id: 2026-07-05T00:00:01Z\ndata: ") ||
@@ -2063,7 +2076,7 @@ func TestSubscribeNDJSONHasNoFrameIDArtifact(t *testing.T) {
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
 	rec := httptest.NewRecorder()
-	serveSubscribe(mux, rec, httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?resource=web", nil))
+	serveSubscribe(t, mux, rec, httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?resource=web", nil))
 
 	body := rec.Body.String()
 	if strings.Contains(body, "EXTRA") || strings.Contains(body, "id: ") {
@@ -2100,7 +2113,7 @@ func TestSubscribeResumesFromLastEventID(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?resource=web", nil)
 	req.Header.Set("Accept", "text/event-stream")
 	req.Header.Set("Last-Event-ID", "2026-07-05T00:00:02Z")
-	serveSubscribe(mux, rec, req)
+	serveSubscribe(t, mux, rec, req)
 
 	// The follow opens where the line cap's replay starts: a minute before
 	// the latest five-minute boundary at or before the bound (w8/341,
@@ -2181,7 +2194,7 @@ func TestSubscribeIgnoresUnparseableLastEventID(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?resource=web", nil)
 	req.Header.Set("Accept", "text/event-stream")
 	req.Header.Set("Last-Event-ID", "not-a-timestamp")
-	serveSubscribe(mux, rec, req)
+	serveSubscribe(t, mux, rec, req)
 
 	if rec.Code != 200 {
 		t.Fatalf("subscribe => %d, want 200 — a bad cursor is ignored, not refused", rec.Code)
@@ -2211,7 +2224,7 @@ func TestExplicitStartTimeWinsOverLastEventID(t *testing.T) {
 		"/v1/logs/subscribe?resource=web&startTime=2026-07-05T00:00:05Z", nil)
 	req.Header.Set("Accept", "text/event-stream")
 	req.Header.Set("Last-Event-ID", "2026-07-05T00:00:02Z")
-	serveSubscribe(mux, rec, req)
+	serveSubscribe(t, mux, rec, req)
 
 	want := newLineCap().replayFrom(time.Date(2026, 7, 5, 0, 0, 5, 0, time.UTC))
 	if len(since) != 1 || !since[0].Equal(want) {
@@ -2241,7 +2254,7 @@ func TestReconnectAdvancesPastStartTime(t *testing.T) {
 		"/v1/logs/subscribe?resource=web&startTime=2026-07-05T00:00:01Z", nil)
 	req.Header.Set("Accept", "text/event-stream")
 	req.Header.Set("Last-Event-ID", "2026-07-05T00:00:08Z")
-	serveSubscribe(mux, rec, req)
+	serveSubscribe(t, mux, rec, req)
 
 	want := newLineCap().replayFrom(time.Date(2026, 7, 5, 0, 0, 8, 0, time.UTC))
 	if len(since) != 1 || !since[0].Equal(want) {
@@ -2265,7 +2278,7 @@ func TestSubscribeSSEOmitsIDForStamplessLine(t *testing.T) {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?resource=web", nil)
 	req.Header.Set("Accept", "text/event-stream")
-	serveSubscribe(mux, rec, req)
+	serveSubscribe(t, mux, rec, req)
 
 	body := rec.Body.String()
 	if strings.Contains(body, "id: \n") {
@@ -2447,7 +2460,7 @@ func TestSubscribeFollowsEveryRequestedResource(t *testing.T) {
 			if accept != "" {
 				req.Header.Set("Accept", accept)
 			}
-			serveSubscribe(mux, rec, req)
+			serveSubscribe(t, mux, rec, req)
 			body := rec.Body.String()
 			if rec.Code != 200 || !strings.Contains(body, "from web") || !strings.Contains(body, "from api") {
 				t.Errorf("accept %q, %s: %d %q, want both services' lines", accept, query, rec.Code, body)
@@ -2488,7 +2501,7 @@ func TestSubscribeRefusesWhenAnyResourceIsUnknown(t *testing.T) {
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
 	rec := httptest.NewRecorder()
-	serveSubscribe(mux, rec, httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?resource=web&resource=ghost", nil))
+	serveSubscribe(t, mux, rec, httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?resource=web&resource=ghost", nil))
 	if rec.Code != 404 || strings.Contains(rec.Body.String(), "from web") {
 		t.Errorf("subscribe with an unknown second resource = %d %q, want 404 before streaming", rec.Code, rec.Body.String())
 	}

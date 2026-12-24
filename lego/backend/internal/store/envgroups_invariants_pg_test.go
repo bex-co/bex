@@ -140,16 +140,30 @@ func TestEnvGroupContentLockUsesOneConnectionAndCommitsCrashEvidence(t *testing.
 	}
 }
 
+// endEnvGroupSession ends the session that holds ctx's content lock and waits
+// until the server has let it go. Its client sees the connection end before
+// the server releases the session's locks, so a test that takes the lock again
+// straight away sometimes found it held (w36/025).
+func endEnvGroupSession(t *testing.T, ctx context.Context, st *PGStore) {
+	t.Helper()
+	var pid int
+	if err := st.envGroupQuery(ctx).QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	// With a timeout, true means the session is gone, not only signalled. The
+	// wait fits in the 5 s one caller has for all its work.
+	var ended bool
+	if err := st.Pool.QueryRow(ctx, `SELECT pg_terminate_backend($1, 2000)`, pid).Scan(&ended); err != nil || !ended {
+		t.Fatalf("the lock's session did not end: %t, %v", ended, err)
+	}
+}
+
 func TestEnvGroupContentLockDropsASessionAfterConnectionLoss(t *testing.T) {
 	st := newReplayTestStore(t)
 	ctx := context.Background()
 	err := st.WithEnvGroupContentLock(ctx, "evg-lost-session", func(ctx context.Context) error {
-		var pid int
-		if err := st.envGroupQuery(ctx).QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
-			return err
-		}
-		_, err := st.Pool.Exec(ctx, `SELECT pg_terminate_backend($1)`, pid)
-		return err
+		endEnvGroupSession(t, ctx, st)
+		return nil
 	})
 	if err == nil {
 		t.Fatal("lost advisory-lock session reported success")
@@ -319,12 +333,8 @@ func TestEnvGroupContentReadLockOneConnectionAndDroppedSessionCleanup(t *testing
 
 	// Dropped session during shared lock fails closed and never leaves a broken or locked connection.
 	err = seed.WithEnvGroupContentReadLock(ctx, "evg-lost-shared", func(ctx context.Context) error {
-		var pid int
-		if err := seed.envGroupQuery(ctx).QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
-			return err
-		}
-		_, err := seed.Pool.Exec(ctx, `SELECT pg_terminate_backend($1)`, pid)
-		return err
+		endEnvGroupSession(t, ctx, seed)
+		return nil
 	})
 	if err == nil {
 		t.Fatal("lost shared advisory-lock session reported success")

@@ -314,7 +314,7 @@ func TestSubscribeRoutesStructuredFiltersBeforeStreaming(t *testing.T) {
 			if accept != "" {
 				req.Header.Set("Accept", accept)
 			}
-			serveSubscribe(mux, rec, req)
+			serveSubscribe(t, mux, rec, req)
 			body := rec.Body.String()
 			if rec.Code != tc.status || !strings.Contains(body, tc.body) || tc.absent != "" && strings.Contains(body, tc.absent) {
 				t.Errorf("accept %q, %s (store %v) = %d %q; want %d with %q", accept, tc.query, tc.store, rec.Code, body, tc.status, tc.body)

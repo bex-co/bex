@@ -52,28 +52,9 @@ func TestBrokerDownloadRunsPastAnHour(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				conn := pipeTunnel(t, tc.creds, func(upstream net.Conn) {
-					gatewaytest.SlowDownload(upstream, 62, time.Minute)
-				})
-				// A cut download leaves the upstream between chunks: let its
-				// minute pass once the sandbox has gone, so it sees the hang-up.
-				t.Cleanup(func() { time.Sleep(2 * time.Minute) })
-				defer conn.NetConn().Close()
-				if got := conn.ConnectionState().PeerCertificates[0].Issuer.CommonName; got != tc.issuer {
-					t.Fatalf("sandbox saw a certificate from %q, want %q", got, tc.issuer)
-				}
-				start := time.Now()
-				if _, err := io.WriteString(conn, "GET /anything/h/download HTTP/1.1\r\nHost: api.example.com\r\n\r\n"); err != nil {
-					t.Fatal(err)
-				}
-				resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
-				if err != nil {
-					t.Fatal(err)
-				}
-				body, err := io.ReadAll(resp.Body)
-				took := time.Since(start)
-				if got := strings.Count(string(body), "chunk-"); err != nil || got != 62 {
-					t.Fatalf("download ended after %s with %d of 62 chunks: %v", took, got, err)
+				issuer, took := slowDownload(t, tc.creds, 62, time.Minute)
+				if issuer != tc.issuer {
+					t.Fatalf("sandbox saw a certificate from %q, want %q", issuer, tc.issuer)
 				}
 				if took < time.Hour {
 					t.Fatalf("download took %s, want past an hour", took)
@@ -81,6 +62,36 @@ func TestBrokerDownloadRunsPastAnHour(t *testing.T) {
 			})
 		})
 	}
+}
+
+// slowDownload fetches a download of chunks, gap apart, through an in-memory
+// broker as a sandbox HTTP/1.1 client does: after its request it sends nothing
+// while the body arrives. It fails the test unless every chunk arrives, and
+// returns who issued the certificate the sandbox saw and how long the download
+// took. It must run in a synctest bubble.
+func slowDownload(t *testing.T, creds []sandbox.BrokerCredential, chunks int, gap time.Duration) (issuer string, took time.Duration) {
+	t.Helper()
+	conn := pipeTunnel(t, creds, func(upstream net.Conn) {
+		gatewaytest.SlowDownload(upstream, chunks, gap)
+	})
+	// A cut download leaves the upstream between chunks: let the gap pass
+	// once the sandbox has gone, so it sees the hang-up.
+	t.Cleanup(func() { time.Sleep(2 * gap) })
+	defer conn.NetConn().Close()
+	start := time.Now()
+	if _, err := io.WriteString(conn, "GET /anything/h/download HTTP/1.1\r\nHost: api.example.com\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	took = time.Since(start)
+	if got := strings.Count(string(body), "chunk-"); err != nil || got != chunks {
+		t.Fatalf("download ended after %s with %d of %d chunks: %v", took, got, chunks, err)
+	}
+	return conn.ConnectionState().PeerCertificates[0].Issuer.CommonName, took
 }
 
 // pipeTunnel runs a broker for api.example.com in memory and returns a

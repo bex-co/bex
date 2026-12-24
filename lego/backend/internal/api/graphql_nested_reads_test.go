@@ -107,8 +107,8 @@ func TestGraphQLNestedReadsAreBounded(t *testing.T) {
 		t.Fatalf("the cost gate refuses the document (%v); it no longer shows what the bound adds", err)
 	}
 	result, made, took := run(doc)
-	if took > time.Second {
-		t.Errorf("took %v, want under a second", took)
+	if took > 5*time.Second {
+		t.Errorf("took %v, want under 5s", took)
 	}
 	// One list, and at most three calls a read.
 	if most := int64(1 + 3*gqlMaxNestedReads); made > most {

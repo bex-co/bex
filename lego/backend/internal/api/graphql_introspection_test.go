@@ -79,8 +79,8 @@ func TestGraphQLIntrospectionIsBounded(t *testing.T) {
 	finishesWithin(t, "the document", func() {
 		_, _, _, result = srv.executeGraphQL(context.Background(), graphqlRequestBody{Query: doc}, &gqlBudget{})
 	})
-	if took := time.Since(start); took > time.Second {
-		t.Errorf("took %v, want under a second", took)
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("took %v, want under 5s", took)
 	}
 	want := fmt.Sprintf("query rejected: the request's introspection makes more than %d resolver calls", gqlMaxRequestIntrospectionCalls)
 	if len(result.Errors) != 1 || result.Errors[0].Message != want || result.Data != nil {

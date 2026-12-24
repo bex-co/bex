@@ -23,78 +23,37 @@ package sandboxbroker
 // (TestBrokerDownloadRunsPastAnHour).
 
 import (
-	"fmt"
-	"io"
-	"net/http"
-	"strings"
+	"net"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"github.com/bex-co/bex/lego/backend/internal/sshgateway/gatewaytest"
 )
 
-// slowDownload streams chunks of an HTTP/1.1 response, gap apart, and stops
-// when the client goes away, as a real server does: Go's net/http cancels the
-// request when the client half-closes its side.
-func slowDownload(chunks int, gap time.Duration) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		rc := http.NewResponseController(w)
-		for i := range chunks {
-			if _, err := fmt.Fprintf(w, "chunk-%d\n", i); err != nil {
-				return
-			}
-			_ = rc.Flush()
-			select {
-			case <-time.After(gap):
-			case <-r.Context().Done():
-				return
-			}
+// A one-way download that runs past the idle timeout arrives whole, though
+// each wait for a chunk uses up most of it. With an idle timeout per
+// direction, the client's silence ended the tunnel at the first timeout, with
+// only the first chunks through. The bubble's clock waits for the relay, so a
+// busy machine cannot stretch a wait past the timeout (w36/025).
+func TestBrokerPassthroughDownloadOutlastsTheIdleTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		if _, took := slowDownload(t, nil, 8, defaultIdleTimeout*4/5); took <= defaultIdleTimeout {
+			t.Fatalf("download took %s, want past the %s idle timeout", took, defaultIdleTimeout)
 		}
 	})
-}
-
-// download fetches the slow download through the broker as a sandbox HTTP/1.1
-// client does: after its request it sends nothing while the body arrives.
-func download(t *testing.T, h *forwardHarness) (int, time.Duration) {
-	t.Helper()
-	start := time.Now()
-	resp, err := h.h1Client().Get("https://api.example.com/download")
-	if err != nil {
-		t.Fatal(err)
-	}
-	body, err := io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
-	if err != nil {
-		t.Fatalf("download cut after %s with %d chunks: %v", time.Since(start), strings.Count(string(body), "chunk-"), err)
-	}
-	return strings.Count(string(body), "chunk-"), time.Since(start)
-}
-
-// A one-way download that runs past the idle timeout arrives whole. With an
-// idle timeout per direction, the silent client side half-closed the upstream
-// at 250 ms, the server took that as the client leaving, and the body ended
-// cleanly with only the first chunks.
-func TestBrokerPassthroughDownloadOutlastsTheIdleTimeout(t *testing.T) {
-	h := newForwardHarness(t, slowDownload(8, 150*time.Millisecond), false, nil, func(b *Broker) {
-		b.IdleTimeout = 250 * time.Millisecond
-	})
-	if got, took := download(t, h); got != 8 {
-		t.Fatalf("download ended after %s with %d of 8 chunks", took, got)
-	}
 }
 
 // A tunnel on which nothing moves either way still closes after the idle
 // timeout.
 func TestBrokerPassthroughClosesWhenNothingMovesEitherWay(t *testing.T) {
-	h := newForwardHarness(t, slowDownload(1, 0), false, nil, func(b *Broker) {
-		b.IdleTimeout = 250 * time.Millisecond
+	synctest.Test(t, func(t *testing.T) {
+		conn := pipeTunnel(t, nil, func(upstream net.Conn) { gatewaytest.SlowDownload(upstream, 1, 0) })
+		defer conn.NetConn().Close()
+		start := time.Now()
+		_, err := conn.Read(make([]byte, 1))
+		if waited := time.Since(start); err == nil || waited != defaultIdleTimeout {
+			t.Fatalf("a silent tunnel stayed open %s (err=%v), want the %s idle timeout", waited, err, defaultIdleTimeout)
+		}
 	})
-	tc, err := h.tunnel(t)
-	if err != nil {
-		t.Fatalf("handshake through the tunnel: %v", err)
-	}
-	_ = tc.SetReadDeadline(time.Now().Add(5 * time.Second))
-	start := time.Now()
-	_, err = tc.Read(make([]byte, 1))
-	if waited := time.Since(start); err == nil || waited > 3*time.Second {
-		t.Fatalf("a silent tunnel stayed open %s (err=%v)", waited, err)
-	}
 }

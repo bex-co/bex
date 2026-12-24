@@ -573,7 +573,7 @@ func TestMixedResourceSubscribeWSAndSSE(t *testing.T) {
 			rec := httptest.NewRecorder()
 			req := httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?resource=web&resource="+ds.id+"&type=app", nil)
 			req.Header.Set("Accept", "text/event-stream")
-			serveSubscribe(mux, rec, req)
+			serveSubscribe(t, mux, rec, req)
 			if rec.Code != http.StatusOK {
 				t.Fatalf("SSE type=app %s => %d %s", ds.id, rec.Code, rec.Body.String())
 			}
@@ -622,7 +622,7 @@ func TestMixedResourceSubscribeWSAndSSE(t *testing.T) {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?resource=web&resource="+keyValueID+"&statusCode=200&startTime=2026-07-05T00:00:00Z", nil)
 		req.Header.Set("Accept", "text/event-stream")
-		serveSubscribe(mux, rec, req)
+		serveSubscribe(t, mux, rec, req)
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "GET /ok 200") || strings.Contains(rec.Body.String(), "kv ready") {
 			t.Fatalf("SSE mixed statusCode=200 => %d %s", rec.Code, rec.Body.String())
 		}
@@ -681,7 +681,7 @@ func TestMixedResourceSubscribeWSAndSSE(t *testing.T) {
 			rec := httptest.NewRecorder()
 			req := httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?"+tc.query, nil)
 			req.Header.Set("Accept", "text/event-stream")
-			serveSubscribe(mux, rec, req)
+			serveSubscribe(t, mux, rec, req)
 			if rec.Code != tc.wantStatus {
 				t.Errorf("subscribe %s => %d %s, want %d", tc.query, rec.Code, rec.Body.String(), tc.wantStatus)
 			}
@@ -789,7 +789,7 @@ func TestMixedResourceAuthorizationPreservedWhenDatastoreSkipped(t *testing.T) {
 				rec := httptest.NewRecorder()
 				req := httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?resource="+order[0]+"&resource="+order[1]+"&statusCode=200", nil).WithContext(identCtx)
 				req.Header.Set("Accept", "text/event-stream")
-				serveSubscribe(mux, rec, req)
+				serveSubscribe(t, mux, rec, req)
 				if rec.Code != tc.wantStatus {
 					t.Errorf("%s REST /v1/logs/subscribe %v => %d %s, want %d", tc.name, order, rec.Code, rec.Body.String(), tc.wantStatus)
 				}
