@@ -473,6 +473,19 @@ test("lines that arrive under a resting finger neither pause nor pull", async (t
   viewer.root.unmount();
 });
 
+test("a pre-deploy log with no lines says so, and not that it is live", async () => {
+  const viewer = await openViewer(500, ({ types }) =>
+    types ? [] : range(0, 100),
+  );
+  viewer.press("logs.type.predeploy");
+  await until(() => viewer.screen().includes("logs.phase.polling"), "read");
+  await viewer.settle();
+  assert.ok(viewer.screen().includes("logs.empty"));
+  assert.ok(!viewer.screen().includes("logs.phase.live"));
+  assert.ok(!viewer.screen().includes("logs.unavailable"));
+  viewer.root.unmount();
+});
+
 test("the text of an empty log is read from its start", async (t) => {
   rowHeight = () => 2 * LIST_HEIGHT;
   t.after(() => (rowHeight = () => 20));

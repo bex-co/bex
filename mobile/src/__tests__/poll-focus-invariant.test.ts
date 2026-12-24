@@ -18,7 +18,7 @@ const APP_RECOVERIES: Record<string, string> = {
   "src/features/capabilities/capabilities-provider.tsx":
     "access is confirmed for the whole app",
   "src/features/logs/use-log-session.ts":
-    "a stream, which nothing in the app covers",
+    "a stream, or reads in its place, which nothing in the app covers",
 };
 const HOOKS = "src/common/hooks/use-recovery.ts";
 

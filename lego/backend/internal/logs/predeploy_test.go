@@ -18,9 +18,13 @@ package logs
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -160,6 +164,29 @@ func TestLiveSubscribableRejectsProducerlessTypes(t *testing.T) {
 	} {
 		if _, err := q.liveSubscribable(); err != nil {
 			t.Errorf("liveSubscribable(%+v) = %v, want nil", q, err)
+		}
+	}
+}
+
+// TestLiveTailTypes holds testdata/live-tail-types.json, one row per log type,
+// to what a service's live tail takes. The mobile app's test reads the same
+// rows (mobile/scripts/access-recovery-tests.js): it opened a stream for
+// predeploy, and its Pre-deploy filter always failed (w42-routine/016).
+func TestLiveTailTypes(t *testing.T) {
+	raw, err := os.ReadFile("testdata/live-tail-types.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var streams map[string]bool
+	if err := json.Unmarshal(raw, &streams); err != nil {
+		t.Fatal(err)
+	}
+	if rows := slices.Sorted(maps.Keys(streams)); !slices.Equal(rows, slices.Sorted(slices.Values(logTypes))) {
+		t.Fatalf("rows = %v, want one per log type %v", rows, logTypes)
+	}
+	for logType, want := range streams {
+		if _, err := (LogQuery{App: "web", Types: []string{logType}}).liveSubscribable(); (err == nil) != want {
+			t.Errorf("liveSubscribable(type=%s) = %v, want streams = %v", logType, err, want)
 		}
 	}
 }

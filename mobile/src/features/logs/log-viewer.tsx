@@ -138,11 +138,7 @@ export function LogViewer({
             { color: theme.mutedForeground },
           ]}
         >
-          {state.tailBlockedByStoreOnlyFilters
-            ? t("logs.historyOnly")
-            : state.updating
-              ? t("logs.updating")
-              : t(`logs.phase.${state.phase}`)}
+          {state.updating ? t("logs.updating") : t(`logs.phase.${state.phase}`)}
         </Text>
         <Pressable
           accessibilityRole="button"

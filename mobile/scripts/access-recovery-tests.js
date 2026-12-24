@@ -2528,6 +2528,72 @@ test("logs keep their search, pause and lines while access is checked again", as
   }
 });
 
+test("every log filter opens a stream only where bex-api has one, and Pre-deploy reads on instead", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const streams = JSON.parse(
+    fs.readFileSync(
+      path.resolve(
+        __dirname,
+        "../../lego/backend/internal/logs/testdata/live-tail-types.json",
+      ),
+      "utf8",
+    ),
+  );
+  let opened = [];
+  let lines = [];
+  const session = new LogSession({
+    history: async () => ({ logs: lines, hasMore: false }),
+    subscribe: async ({ types }) => {
+      opened.push(types?.join() ?? "all");
+      return { close: () => undefined };
+    },
+  });
+  const f = await fixture(() =>
+    React.createElement(LogViewer, { resource: "srv-a", session }),
+  );
+  const status = () =>
+    f.root.container
+      .queryAll((node) => node.type === "Text")
+      .map((node) => node.children.join(""));
+  try {
+    await f.reply("MobileWorkspaces", workspaceData());
+    await f.reply("MobileViewerCapabilities", capabilityData());
+    const offered = Object.keys(translate("logs.type"));
+    const chips = offered.filter((type) =>
+      button(f.root, translate(`logs.type.${type}`)),
+    );
+    assert.deepEqual(chips, offered);
+    // The view opens on All, so it comes last.
+    for (const type of [...chips.filter((name) => name !== "all"), "all"]) {
+      opened = [];
+      await press(f, translate(`logs.type.${type}`));
+      const live = streams[type] ?? type === "all";
+      assert.deepEqual(opened, live ? [type] : [], type);
+      assert.equal(status().includes(translate("logs.phase.live")), live, type);
+    }
+
+    await press(f, translate("logs.type.predeploy"));
+    assert.ok(status().includes(translate("logs.phase.polling")));
+    assert.ok(!status().includes(translate("logs.unavailable")));
+    lines = [
+      {
+        id: "step",
+        message: "migrating",
+        timestamp: "2026-12-23T12:00:00Z",
+        labels: [],
+      },
+    ];
+    await React.act(async () => t.mock.timers.tick(5_000));
+    assert.ok(treeText(f.root).includes("migrating"));
+    lines = null;
+    await React.act(async () => t.mock.timers.tick(5_000));
+    assert.ok(treeText(f.root).includes("migrating"));
+    assert.ok(status().includes(translate("logs.unavailable")));
+  } finally {
+    await f.close();
+  }
+});
+
 test("log search waits for a pause in typing and keeps the lines until the results are in", async (t) => {
   t.mock.timers.enable({
     apis: ["Date", "setTimeout"],

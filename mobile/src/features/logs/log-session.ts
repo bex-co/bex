@@ -1,5 +1,5 @@
 import { LogBuffer } from "./log-buffer";
-import { hasStoreOnlyTailFilters } from "./query";
+import { hasLiveTail } from "./query";
 import {
   LogApiError,
   type LogFilters,
@@ -14,7 +14,7 @@ export type LogSessionPhase =
   | "connecting"
   | "live"
   | "reconnecting"
-  | "history_only"
+  | "polling"
   | "error";
 
 export type LogSessionSnapshot = {
@@ -27,7 +27,6 @@ export type LogSessionSnapshot = {
   /** The lines are still those of the search before this one. */
   updating: boolean;
   reconnectAttempt: number;
-  tailBlockedByStoreOnlyFilters: boolean;
   error?: LogApiError;
 };
 
@@ -43,6 +42,9 @@ const TAIL_OVERLAP_MS = 30_000;
 // processor time.
 const LINE_UPDATE_MS = 100;
 
+// How often the dashboard reads the lines that have no stream.
+const POLL_MS = 5_000;
+
 const defaultScheduler: Scheduler = (callback, delayMs) => {
   const id = setTimeout(callback, delayMs);
   return () => clearTimeout(id);
@@ -53,11 +55,10 @@ export class LogSession {
   private listeners = new Set<Listener>();
   private phase: LogSessionPhase = "idle";
   private reconnectAttempt = 0;
-  private tailBlockedByStoreOnlyFilters = false;
   private error?: LogApiError;
   private abort?: AbortController;
   private connection?: LogTailConnection;
-  private cancelReconnect?: () => void;
+  private cancelNext?: () => void;
   private cancelLineUpdate?: () => void;
   private linesPending = false;
   private generation = 0;
@@ -90,15 +91,15 @@ export class LogSession {
       results: buffer.results,
       updating: this.updating,
       reconnectAttempt: this.reconnectAttempt,
-      tailBlockedByStoreOnlyFilters: this.tailBlockedByStoreOnlyFilters,
       error: this.error,
     };
   }
 
   /**
-   * Loads history and follows the live tail. Called again with the filters it
-   * already shows, it keeps the lines and loads what was written since. When
-   * only the search text changed, the old lines stay until the new ones are in.
+   * Loads history and follows the live tail, or reads on where bex-api has
+   * none. Called again with the filters it already shows, it keeps the lines
+   * and loads what was written since. When only the search text changed, the old
+   * lines stay until the new ones are in.
    */
   async start(filters: LogFilters): Promise<void> {
     this.stopActive();
@@ -113,7 +114,6 @@ export class LogSession {
     const shown = this.updating ? undefined : this.newestTimestamp();
     this.error = undefined;
     this.reconnectAttempt = 0;
-    this.tailBlockedByStoreOnlyFilters = false;
     this.phase = "catching_up";
     this.emit();
     const abort = new AbortController();
@@ -132,12 +132,11 @@ export class LogSession {
         // nothing in, by its own clock. The device's clock can run ahead of
         // that one, and bex-api refuses a start in its future (w6/349).
         emptyStart = page.nextStartTime;
-      } else if (!(await this.catchUp(filters, shown, handoff, abort.signal)))
-        return;
-      if (hasStoreOnlyTailFilters(filters)) {
-        this.tailBlockedByStoreOnlyFilters = true;
-        this.phase = "history_only";
+      } else if (!(await this.catchUp(filters, abort.signal, handoff))) return;
+      if (!hasLiveTail(filters)) {
+        this.phase = "polling";
         this.emit();
+        this.poll(filters, abort.signal);
         return;
       }
       this.phase = "connecting";
@@ -157,17 +156,42 @@ export class LogSession {
   }
 
   /**
-   * Reads everything written since the `shown` line, page by page. More than
+   * Reads what was written since, again and again. A read that failed leaves
+   * the lines there and says so until one succeeds.
+   */
+  private poll(filters: LogFilters, signal: AbortSignal): void {
+    this.cancelNext = this.schedule(async () => {
+      const { lines } = this.buffer;
+      const { error: before } = this;
+      let failure: LogApiError | undefined;
+      try {
+        await this.catchUp(filters, signal);
+      } catch (error) {
+        failure = asLogError(error);
+      }
+      if (signal.aborted) return;
+      if (failure && isRefusal(failure)) {
+        this.fail(failure);
+        return;
+      }
+      this.error = failure;
+      if (this.buffer.lines !== lines || failure !== before) this.emit();
+      this.poll(filters, signal);
+    }, POLL_MS);
+  }
+
+  /**
+   * Reads everything written since the newest line, page by page. More than
    * the buffer holds replaces what is shown, so no gap is left in the middle.
    */
   private async catchUp(
     filters: LogFilters,
-    shown: string,
-    handoff: string,
     signal: AbortSignal,
+    endTime?: string,
   ): Promise<boolean> {
     const missed: LogLine[] = [];
-    let window = { startTime: overlapped(shown), endTime: handoff };
+    const newest = this.newestTimestamp();
+    let window = { startTime: newest && overlapped(newest), endTime };
     for (;;) {
       const page = await this.transport.history(
         { ...filters, ...window, direction: "backward", limit: 100 },
@@ -192,7 +216,10 @@ export class LogSession {
   }
 
   private newestTimestamp(): string | undefined {
-    return this.buffer.lines.at(-1)?.timestamp;
+    // bex-api's own line for a removed container has no time.
+    return this.buffer.lines.findLast(
+      ({ timestamp }) => !Number.isNaN(Date.parse(timestamp)),
+    )?.timestamp;
   }
 
   /**
@@ -250,7 +277,7 @@ export class LogSession {
           },
           onError: (error) => {
             if (generation !== this.generation) return;
-            if (error.code === "invalid_filter" || error.code === "forbidden") {
+            if (isRefusal(error)) {
               this.fail(error);
               return;
             }
@@ -285,7 +312,7 @@ export class LogSession {
     generation: number,
     error: unknown,
   ): void {
-    if (this.cancelReconnect || generation !== this.generation) return;
+    if (this.cancelNext || generation !== this.generation) return;
     this.connection?.close();
     this.connection = undefined;
     this.reconnectAttempt += 1;
@@ -293,8 +320,8 @@ export class LogSession {
     this.phase = "reconnecting";
     this.emit();
     const delay = Math.min(1_000 * 2 ** (this.reconnectAttempt - 1), 30_000);
-    this.cancelReconnect = this.schedule(() => {
-      this.cancelReconnect = undefined;
+    this.cancelNext = this.schedule(() => {
+      this.cancelNext = undefined;
       if (generation !== this.generation || !this.activeFilters) return;
       const newest = this.newestTimestamp();
       void this.connect(
@@ -317,8 +344,8 @@ export class LogSession {
   }
 
   private stopActive(): void {
-    this.cancelReconnect?.();
-    this.cancelReconnect = undefined;
+    this.cancelNext?.();
+    this.cancelNext = undefined;
     this.cancelLineUpdate?.();
     this.cancelLineUpdate = undefined;
     this.connection?.close();
@@ -364,6 +391,11 @@ function oldestFirst(
   lines: readonly LogLine[],
 ): readonly LogLine[] {
   return filters.direction === "forward" ? lines : [...lines].reverse();
+}
+
+/** Asking again gets the same answer. */
+function isRefusal(error: LogApiError): boolean {
+  return error.code === "invalid_filter" || error.code === "forbidden";
 }
 
 function asLogError(error: unknown): LogApiError {

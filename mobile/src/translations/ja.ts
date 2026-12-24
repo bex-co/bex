@@ -769,8 +769,6 @@ export const ja = {
     searchPlaceholder: "ログメッセージを検索",
     pause: "一時停止",
     follow: "追跡",
-    historyOnly:
-      "履歴のみ — これらのフィルターはライブの追跡には適用できません。",
     storeUnavailable: "これらのログフィルターには、永続ログストアが必要です。",
     unavailable:
       "ログを利用できません。接続を確認して、もう一度お試しください。",
@@ -790,7 +788,7 @@ export const ja = {
       connecting: "ライブログに接続中…",
       live: "ライブ",
       reconnecting: "ライブログに再接続中…",
-      history_only: "履歴のみ",
+      polling: "数秒ごとに更新",
       error: "ログの追跡を利用できません",
     },
   },

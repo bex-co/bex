@@ -775,8 +775,6 @@ export const pt = {
     searchPlaceholder: "Buscar mensagens de log",
     pause: "Pausar",
     follow: "Acompanhar",
-    historyOnly:
-      "Somente histórico — estes filtros não podem ser aplicados ao acompanhamento ao vivo.",
     storeUnavailable:
       "Estes filtros de log exigem o armazenamento durável de logs.",
     unavailable:
@@ -798,7 +796,7 @@ export const pt = {
       connecting: "Conectando aos logs ao vivo…",
       live: "Ao vivo",
       reconnecting: "Reconectando aos logs ao vivo…",
-      history_only: "Somente histórico",
+      polling: "Atualiza a cada poucos segundos",
       error: "Acompanhamento de logs indisponível",
     },
   },

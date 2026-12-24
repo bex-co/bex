@@ -760,8 +760,6 @@ export const en = {
     searchPlaceholder: "Search log messages",
     pause: "Pause",
     follow: "Follow",
-    historyOnly:
-      "History only — these filters cannot be applied to the live tail.",
     storeUnavailable: "These log filters require the durable log store.",
     unavailable: "Logs are unavailable. Check your connection and try again.",
     empty: "No log lines in this range.",
@@ -780,7 +778,7 @@ export const en = {
       connecting: "Connecting to live logs…",
       live: "Live",
       reconnecting: "Reconnecting to live logs…",
-      history_only: "History only",
+      polling: "Refreshes every few seconds",
       error: "Log tail unavailable",
     },
   },

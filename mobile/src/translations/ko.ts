@@ -752,7 +752,6 @@ export const ko = {
     searchPlaceholder: "로그 메시지 검색",
     pause: "일시 중지",
     follow: "따라가기",
-    historyOnly: "기록 전용 — 이 필터는 실시간 로그에 적용할 수 없습니다.",
     storeUnavailable:
       "이 로그 필터를 사용하려면 영구 로그 저장소가 필요합니다.",
     unavailable:
@@ -773,7 +772,7 @@ export const ko = {
       connecting: "실시간 로그에 연결하는 중…",
       live: "실시간",
       reconnecting: "실시간 로그에 다시 연결하는 중…",
-      history_only: "기록 전용",
+      polling: "몇 초마다 새로 고침",
       error: "로그 추적을 사용할 수 없습니다",
     },
   },

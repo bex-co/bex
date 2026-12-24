@@ -781,8 +781,6 @@ export const de = {
     searchPlaceholder: "Log-Meldungen durchsuchen",
     pause: "Pausieren",
     follow: "Folgen",
-    historyOnly:
-      "Nur Verlauf — diese Filter können nicht auf den Live-Tail angewendet werden.",
     storeUnavailable:
       "Diese Log-Filter erfordern den dauerhaften Log-Speicher.",
     unavailable:
@@ -804,7 +802,7 @@ export const de = {
       connecting: "Verbindung zu Live-Logs wird hergestellt…",
       live: "Live",
       reconnecting: "Verbindung zu Live-Logs wird wiederhergestellt…",
-      history_only: "Nur Verlauf",
+      polling: "Wird alle paar Sekunden aktualisiert",
       error: "Log-Tail nicht verfügbar",
     },
   },

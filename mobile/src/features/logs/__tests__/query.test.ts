@@ -1,4 +1,5 @@
-import { buildLogQuery, hasStoreOnlyTailFilters } from "../query";
+import { buildLogQuery, hasLiveTail } from "../query";
+import type { LogFilters } from "../types";
 
 describe("log query", () => {
   it("preserves repeatable Render filters", () => {
@@ -61,21 +62,21 @@ describe("log query", () => {
     expect(withoutMode.get("textMode")).toBe(null);
   });
 
-  it("distinguishes pod-tail filters from store-only filters", () => {
-    expect(
-      hasStoreOnlyTailFilters({
-        resource: "srv-1",
-        types: ["app"],
-        instance: ["web-abc"],
-        text: "ready",
-        textMode: "display",
-      }),
-    ).toBe(false);
-    expect(
-      hasStoreOnlyTailFilters({ resource: "srv-1", level: ["error"] }),
-    ).toBe(true);
-    expect(
-      hasStoreOnlyTailFilters({ resource: "srv-1", types: ["request"] }),
-    ).toBe(true);
+  it("knows which filters bex-api streams", () => {
+    for (const filters of [
+      {},
+      { types: [] },
+      { text: "ready", instance: ["web-abc"], level: ["error"] },
+      { types: ["request"], statusCode: ["5xx"], path: ["/x"] },
+      { types: ["app", "request"], method: ["GET"] },
+      { host: ["a.onbex.co"] },
+    ] satisfies Partial<LogFilters>[])
+      expect(hasLiveTail({ resource: "srv-1", ...filters })).toBe(true);
+    for (const filters of [
+      { types: ["predeploy"] },
+      { types: ["app"], statusCode: ["500"] },
+      { types: ["build"], path: ["/x"] },
+    ] satisfies Partial<LogFilters>[])
+      expect(hasLiveTail({ resource: "srv-1", ...filters })).toBe(false);
   });
 });

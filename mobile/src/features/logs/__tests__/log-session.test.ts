@@ -147,15 +147,6 @@ describe("LogSession", () => {
     expect(subject.snapshot().lines.map(({ id }) => id)).toEqual(["a", "b"]);
   });
 
-  it("keeps a store-only filter as explicit history-only state", async () => {
-    const transport = new FakeTransport();
-    const subject = new LogSession(transport, 5, () => new Date(boundary));
-    await subject.start({ resource: "srv-1", statusCode: ["5xx"] });
-    expect(subject.snapshot().phase).toBe("history_only");
-    expect(subject.snapshot().tailBlockedByStoreOnlyFilters).toBe(true);
-    expect(transport.subscriptions.length).toBe(0);
-  });
-
   it("reconnects from before the newest retained line through an injectable scheduler", async () => {
     const transport = new FakeTransport();
     let reconnect: (() => void) | undefined;
@@ -238,6 +229,113 @@ describe("LogSession", () => {
     for (const second of [57, 58, 60, 59, 60])
       transport.callbacks?.onLine(numbered(second));
     expect(shown(subject)).toEqual([57, 58, 59, 60]);
+  });
+
+  /** Pre-deploy lines, which have no stream: `poll` runs the next read. */
+  const predeploy: LogFilters = { resource: "srv-1", types: ["predeploy"] };
+  const polling = async (page: LogHistoryPage) => {
+    const transport = new FakeTransport();
+    transport.page = page;
+    let next: (() => void) | undefined;
+    const subject = new LogSession(
+      transport,
+      5,
+      () => new Date(boundary),
+      (callback, delayMs) => {
+        expect(delayMs).toBe(5_000);
+        next = callback;
+        return () => (next = undefined);
+      },
+    );
+    await subject.start(predeploy);
+    const poll = async () => {
+      const due = next;
+      next = undefined;
+      due?.();
+      await settle();
+    };
+    return { transport, subject, poll, waiting: () => next !== undefined };
+  };
+
+  it("reads the lines that have no stream every 5 seconds", async () => {
+    const { transport, subject, poll } = await polling(pageOf([]));
+    const { phase, results } = subject.snapshot();
+    expect(phase).toBe("polling");
+    await poll();
+    expect(shown(subject)).toEqual([]);
+
+    transport.page = pageOf([numbered(41), numbered(40)]);
+    await poll();
+    expect(shown(subject)).toEqual([40, 41]);
+
+    subject.setPaused(true);
+    transport.pages = [pageOf([numbered(43), numbered(42)], true)];
+    await poll();
+    // From before the newest line, up to bex-api's own clock.
+    expect(transport.historyFilters?.startTime).toBe("next-start");
+    expect(subject.snapshot().unseen).toBe(2);
+    subject.setPaused(false);
+    expect(shown(subject)).toEqual([40, 41, 42, 43]);
+    await poll();
+    expect(transport.historyFilters?.startTime).toBe(numbered(13).timestamp);
+    expect(transport.historyFilters?.endTime).toBe(undefined);
+    expect(subject.snapshot().phase).toBe("polling");
+    expect(subject.snapshot().results).toBe(results);
+    expect(transport.subscriptions).toEqual([]);
+  });
+
+  it("keeps the lines while a read fails, and stops at a refusal", async () => {
+    const { transport, subject, poll, waiting } = await polling(
+      pageOf([numbered(1)]),
+    );
+    const read = transport.history.bind(transport);
+    const failWith = (code: LogApiError["code"]) => {
+      transport.history = async () => {
+        throw new LogApiError(code, code);
+      };
+    };
+    failWith("network");
+    await poll();
+    expect(subject.snapshot().error?.code).toBe("network");
+    expect(shown(subject)).toEqual([1]);
+
+    transport.history = read;
+    await poll();
+    expect(subject.snapshot().error).toBe(undefined);
+
+    failWith("forbidden");
+    await poll();
+    expect(subject.snapshot().phase).toBe("error");
+    expect(waiting()).toBe(false);
+  });
+
+  it("stops reading when the screen leaves, also during a read", async () => {
+    const { transport, subject, poll, waiting } = await polling(
+      pageOf([numbered(1)]),
+    );
+    subject.stop();
+    expect(waiting()).toBe(false);
+
+    await subject.start(predeploy);
+    let answer: (page: LogHistoryPage) => void = () => {};
+    transport.history = () => new Promise((resolve) => (answer = resolve));
+    await poll();
+    subject.stop(true);
+    answer(pageOf([numbered(2)]));
+    await settle();
+    expect(shown(subject)).toEqual([]);
+    expect(waiting()).toBe(false);
+  });
+
+  it("reads on past bex-api's line for a removed container, which has no time", async () => {
+    const gone = { ...numbered(0), id: "line-99", timestamp: "" };
+    const { transport, subject, poll } = await polling(
+      pageOf([gone, numbered(50)]),
+    );
+    await poll();
+    expect(subject.snapshot().error).toBe(undefined);
+    expect(transport.historyFilters?.startTime).toBe(numbered(20).timestamp);
+    expect(shown(subject)).toEqual([50, 99]);
   });
 
   it("tails from the newest history line when it is older than the overlap", async () => {

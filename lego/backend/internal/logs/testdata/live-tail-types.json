@@ -1,0 +1,7 @@
+{
+  "app": true,
+  "build": true,
+  "predeploy": false,
+  "request": true,
+  "sandbox": false
+}

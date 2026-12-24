@@ -6,6 +6,7 @@ on:
     paths:
       - "mobile/**"
       - "lego/backend/internal/logs/testdata/display-text-vectors.json"
+      - "lego/backend/internal/logs/testdata/live-tail-types.json"
       # src/__tests__/backend-vocabulary.test.ts reads these.
       - "lego/backend/internal/agentsessions/models.go"
       - "lego/backend/internal/core/datastore_status.go"
@@ -26,6 +27,7 @@ on:
     paths:
       - "mobile/**"
       - "lego/backend/internal/logs/testdata/display-text-vectors.json"
+      - "lego/backend/internal/logs/testdata/live-tail-types.json"
       # src/__tests__/backend-vocabulary.test.ts reads these.
       - "lego/backend/internal/agentsessions/models.go"
       - "lego/backend/internal/core/datastore_status.go"

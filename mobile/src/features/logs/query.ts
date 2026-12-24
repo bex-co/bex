@@ -34,14 +34,15 @@ export function buildLogQuery(filters: LogFilters, ownerId: string): string {
   return params.toString();
 }
 
-/** Filters the kubelet-backed live stream cannot honor. History remains valid. */
-export function hasStoreOnlyTailFilters(filters: LogFilters): boolean {
-  return (
-    filters.types?.includes("request") === true ||
-    (filters.level?.length ?? 0) > 0 ||
-    (filters.host?.length ?? 0) > 0 ||
-    (filters.statusCode?.length ?? 0) > 0 ||
-    (filters.method?.length ?? 0) > 0 ||
-    (filters.path?.length ?? 0) > 0
-  );
+/**
+ * Whether bex-api streams these lines: `liveSubscribable` in its logs service.
+ * Pre-deploy output has no live producer, and only request lines carry a
+ * request filter.
+ */
+export function hasLiveTail(filters: LogFilters): boolean {
+  const { types, host, statusCode, method, path } = filters;
+  if (!types?.length) return true;
+  return [host, statusCode, method, path].some((values) => values?.length)
+    ? types.includes("request")
+    : types.some((type) => type !== "predeploy");
 }
