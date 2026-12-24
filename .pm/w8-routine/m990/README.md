@@ -1,6 +1,6 @@
 # w8-routine · m990 — A request to a suspended sandbox's public URL wakes it and is forwarded once the app listens, as on Render since 2026-12-23
 
-**Worker:** worker8 **Goal:** the first request to an exposed port of a `suspended` `/v1/sandboxes` sandbox resumes the sandbox, through the same billing gate, group admission and resume stamps as wake-on-exec. The edge holds that request through `resuming` and forwards it once the sandbox runs and the port accepts a connection, within a bound. A held port, a hidden port, an agent session's sandbox and a terminated sandbox answer as today. A request to a running sandbox still never moves its idle deadline. **Status:** todo (t001–t004 done; t005 is next)
+**Worker:** worker8 **Goal:** the first request to an exposed port of a `suspended` `/v1/sandboxes` sandbox resumes the sandbox, through the same billing gate, group admission and resume stamps as wake-on-exec. The edge holds that request through `resuming` and forwards it once the sandbox runs and the port accepts a connection, within a bound. A held port, a hidden port, an agent session's sandbox and a terminated sandbox answer as today. A request to a running sandbox still never moves its idle deadline. **Status:** todo (t001–t005 done; t006 is next)
 
 ## Tasks (in order)
 
@@ -10,7 +10,7 @@
 | [t002](done/t002.md) | bex-api's resolve verb wakes a suspended sandbox's exposed port once, spaced like wake-on-exec, and answers it as resuming — **DONE** | 1h30m | — |
 | [t003](done/t003.md) | The edge holds a request through the wake and forwards it once the port accepts a connection, within a bound — **DONE** | 1h30m | t002 |
 | [t004](done/t004.md) | ADR104, ADR014 and the MCP expose tool say a URL request wakes a suspended sandbox, and that serving the woken request needs D5's checkpoint — **DONE** | 30m | t003 |
-| [t005](t005.md) | Production walk of the note's repro, a request forwarded once a server starts during the hold, and the controls | 45m | t004 |
+| [t005](done/t005.md) | Production walk of the note's repro, a request forwarded once a server starts during the hold, and the controls — **DONE** | 45m | t004 |
 | [t006](t006.md) | Render parity | 20m | t005 |
 | [t007](t007.md) | Simplify | 15m | t006 |
 | [t008](t008.md) | Test coverage | 30m | t006 |
@@ -28,6 +28,20 @@ On production, in `bex-canary` as the QA user, with disposable sandboxes on the 
 4. A sandbox woken by its URL restarts its idle window once, at the wake, as every other resume does. It stays `running` for its idle timeout after the wake, then idle-suspends when nothing else touched it.
 5. Unit tests cover the rest. A resolve of a suspended sandbox's exposed port issues one resume, not one per concurrent resolve or per re-ask inside `resumeRetryInterval`. A held port, a hidden port, a billing refusal and a full group wake nothing and answer as today. The edge forwards a held request once the target serves and the port accepts a connection, and answers the bound's answer past it. Each of these tests fails with its half of the change reverted.
 6. ADR104 § Ports and public URLs, ADR014's wake-on-exec section, the MCP `expose_sandbox_port` description, the `sandboxes-creating` row of `docs/render-artifacts/docs-pages.md` and a 2026-12-23 row of `docs/render-artifacts/render-changelog.md` say a URL request wakes a suspended sandbox. ADR104 also says that serving the woken request needs D5's checkpoint.
+
+## Production walk (t005, 2026-12-24, pin `5582f3d1acad`)
+
+In `bex-canary` as the QA user, with the isolated CLI built from `49b8e30336` (Render CLI v2.46.1). The pin did not move during the walk (18:22–18:31 UTC). The server was a Node script on `0.0.0.0:8080` in `$HOME`, started with `nohup` through `bex sandboxes exec`. Times are UTC.
+
+- **DoD 1 holds.** Sandbox A (idle timeout 300 s) served `200` in 0.72 s, then `suspend --wait` returned `suspended` in 3.3 s. A `curl` at 18:22:48.8 made `bex sandboxes list -o json` read `resuming` at 18:22:50.5 and `running` at 18:22:53.1. The wake recorded `RESUMING` with trigger `CONNECTION` at 18:22:49.4. Nothing restarted the server, because bex keeps files and not processes (ADR104 D5), so that `curl` got the no-listener `502` (`Nothing in the sandbox answered on this port. …`) at 20.65 s, the 20 s bound. Before the change it got `503 This sandbox is not running.` at once, and the sandbox stayed `suspended`.
+- **DoD 2 holds.** A `curl` to idle-suspended A at 18:28:42.5 was held. A `bex sandboxes exec` at 18:28:44.5 started the server and returned in 1.9 s, and the same `curl` got `200` with `m990 walk server pid 22 up 1s` at 4.88 s. The events list one `RESUMING` (`CONNECTION`, 18:28:43.1): the exec found the sandbox resuming and issued no second resume. After another `suspend --wait` (2.1 s), a `curl` at 18:28:57.8 with nothing started read `resuming` at 18:28:59.4 and `running` at 18:29:06.0, and got the no-listener `502` at 20.76 s.
+- **DoD 3 holds.** Sandbox B (idle timeout 300 s) ran the server, and its last exec returned at 18:23:37.8. 30 `curl`s about 10.5 s apart, from 18:23:41 to 18:28:47, all got `200`, with the server's uptime rising from 2 s to 309 s. `GET /v1/sandboxes/{id}` read `suspending` at 18:28:57.2, so the idle suspend came 309–319 s after the last exec. The loop checked the status before each `curl`, so no request reached the suspended URL. `bex sandboxes ports hide <B> 8080` on suspended B, then a `curl` at 18:29:29, got `404 Not Found` in 0.52 s, and `list` and `GET` still read `suspended` at 18:29:33, 18:29:34 and 18:29:46. After `bex sandboxes stop`, `GET` read `terminated` for A and B, and both URLs got `404 Not Found` (18:31:06–07).
+- **DoD 4 holds.** After A's URL wake at 18:22:49.4, with no exec after it, `GET` every 5 s read `running` until 18:27:54 and `suspended` at 18:27:59.6. The sweeper's `SUSPENDING` (`IDLE_TIMEOUT`) came at 18:27:56.2, 306.9 s after the wake, which is inside one 30 s sweep after the idle timeout. The window ran from the wake and not from the last exec: 18:22:24.5 + 300 s would have suspended it at 18:27:24.
+- **Lifecycle trigger (step 5).** Each of the three URL wakes recorded `RESUMING`, then `READY` ("Resumed"), both with trigger `CONNECTION`. bex's dashboard labels `CONNECTION` "New command or file transfer" (`docs/render-artifacts/sandbox-groups.md:28`). t006 checks the label against Render.
+- **Fixtures.** Both were terminated (`GET` reads `terminated`, and `list` no longer shows them):
+  - A, `sbx-dcmm5kkabnpc73btreu0` (disposable), `1c-2g`, 18:22:10–18:30:51, 9 minutes;
+  - B, `sbx-dcmm66p03uos73bl9cig` (disposable), `1c-2g`, 18:23:23–18:30:52, 8 minutes.
+- **Cost and cleanup.** At bex's list price ($0.084 a vCPU-hour, $0.0133 a GB-hour, so $0.11 an hour for `1c-2g`), the 17 minutes cost at most $0.03, counting suspended time as running. The CLI logged out, and both Kratos cookie jars were logged out and deleted.
 
 ## Unblocked (2026-12-24)
 
