@@ -205,6 +205,34 @@ func syncBlueprintOnSurface(t *testing.T, svc *Service, surface, bpID, manifest 
 	return result
 }
 
+func deployBlueprintOnSurface(t *testing.T, svc *Service, surface, manifest string) map[string]any {
+	t.Helper()
+	var result map[string]any
+	switch surface {
+	case "REST":
+		mux := http.NewServeMux()
+		svc.RegisterREST(mux)
+		body, _ := json.Marshal(map[string]any{"ownerId": connOwner, "bexYaml": manifest})
+		rec := httptest.NewRecorder()
+		validated(t, mux).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/blueprints/deploy", strings.NewReader(string(body))).WithContext(ownershipCtx()))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("deploy: %d %s", rec.Code, rec.Body)
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+	case "MCP":
+		var refused bool
+		result, refused = detachSurfaceMCP(t, svc)("deploy", map[string]any{"bexYaml": manifest})
+		if refused {
+			t.Fatalf("MCP deploy refused: %v", result)
+		}
+	default:
+		t.Fatalf("unknown surface %q", surface)
+	}
+	return result
+}
+
 func TestBlueprintDetachSyncResultAcrossSurfaces(t *testing.T) {
 	for _, surface := range []string{"REST", "GraphQL", "MCP"} {
 		t.Run(surface, func(t *testing.T) {
@@ -228,13 +256,13 @@ func TestBlueprintDetachSyncResultAcrossSurfaces(t *testing.T) {
 	}
 }
 
-// w34-routine/563: a sync's services are the service object the surface's own
-// read answers, field for field, not bex-api's internal view.
-func TestBlueprintSyncAnswersTheServiceObjectReadsAnswer(t *testing.T) {
-	const manifest = `services:
+// serviceObjectManifest declares services only: a static site, whose plan and
+// publish path live in serviceDetails, and an image service.
+const serviceObjectManifest = `services:
   - name: site
     type: web
     runtime: static
+    repo: https://github.com/acme/site
     staticPublishPath: dist
   - name: api
     type: web
@@ -243,55 +271,81 @@ func TestBlueprintSyncAnswersTheServiceObjectReadsAnswer(t *testing.T) {
     plan: starter
     healthCheckPath: /healthz
 `
-	reads := map[string]func(t *testing.T, svc *Service, id string) map[string]any{
-		"MCP": func(t *testing.T, svc *Service, id string) map[string]any {
-			got, refused := detachSurfaceMCP(t, svc)("get_service", map[string]any{"serviceId": id})
-			if refused {
-				t.Fatalf("get_service %s refused: %v", id, got)
-			}
-			return got
-		},
-		"REST": func(t *testing.T, svc *Service, id string) map[string]any {
-			mux := http.NewServeMux()
-			svc.RegisterREST(mux)
-			rec := httptest.NewRecorder()
-			validated(t, mux).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/services/"+id, nil).WithContext(ownershipCtx()))
-			if rec.Code != http.StatusOK {
-				t.Fatalf("GET service %s: %d %s", id, rec.Code, rec.Body)
-			}
-			var got map[string]any
-			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-				t.Fatal(err)
-			}
-			return got
-		},
+
+// readServiceOnSurface reads one service as the surface's own read answers it.
+func readServiceOnSurface(t *testing.T, svc *Service, surface, id string) map[string]any {
+	t.Helper()
+	var got map[string]any
+	switch surface {
+	case "REST":
+		mux := http.NewServeMux()
+		svc.RegisterREST(mux)
+		rec := httptest.NewRecorder()
+		validated(t, mux).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/services/"+id, nil).WithContext(ownershipCtx()))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET service %s: %d %s", id, rec.Code, rec.Body)
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+	case "MCP":
+		var refused bool
+		got, refused = detachSurfaceMCP(t, svc)("get_service", map[string]any{"serviceId": id})
+		if refused {
+			t.Fatalf("get_service %s refused: %v", id, got)
+		}
+	default:
+		t.Fatalf("unknown surface %q", surface)
 	}
-	for surface, read := range reads {
+	return got
+}
+
+// assertStackAnswersReads checks a stack that applied serviceObjectManifest:
+// its services are the service object the surface's own read answers, field for
+// field, not bex-api's internal view, and a kind the file does not declare is
+// left out, never null.
+func assertStackAnswersReads(t *testing.T, svc *Service, surface string, stack map[string]any) {
+	t.Helper()
+	services, _ := stack["services"].([]any)
+	if len(services) != 2 {
+		t.Fatalf("services = %v, want site and api", stack["services"])
+	}
+	for _, row := range services {
+		applied := row.(map[string]any)
+		read := readServiceOnSurface(t, svc, surface, applied["id"].(string))
+		for field, value := range applied {
+			if want, ok := read[field]; !ok || !reflect.DeepEqual(value, want) {
+				t.Errorf("%s: the apply answers %s = %v, the read %v (present %t)", applied["name"], field, value, want, ok)
+			}
+		}
+		if applied["suspended"] != "not_suspended" || applied["serviceDetails"] == nil {
+			t.Errorf("%s = %v, want Render's service object", applied["name"], applied)
+		}
+	}
+	for _, kind := range []string{"databases", "keyValues", "envGroups", "buildSources"} {
+		if value, ok := stack[kind]; ok {
+			t.Errorf("stack.%s = %v, want it left out", kind, value)
+		}
+	}
+}
+
+// w34-routine/563.
+func TestBlueprintSyncAnswersTheServiceObjectReadsAnswer(t *testing.T) {
+	for _, surface := range []string{"REST", "MCP"} {
 		t.Run(surface, func(t *testing.T) {
 			svc, _, bp := detachSurfaceFixture(t)
-			stack := syncBlueprintOnSurface(t, svc, surface, bp.ID, manifest)["stack"].(map[string]any)
-			services, _ := stack["services"].([]any)
-			if len(services) != 2 {
-				t.Fatalf("services = %v, want site and api", stack["services"])
-			}
-			for _, row := range services {
-				synced := row.(map[string]any)
-				got := read(t, svc, synced["id"].(string))
-				for field, value := range synced {
-					if want, ok := got[field]; !ok || !reflect.DeepEqual(value, want) {
-						t.Errorf("%s: sync answers %s = %v, the read %v (present %t)", synced["name"], field, value, want, ok)
-					}
-				}
-				if synced["suspended"] != "not_suspended" || synced["serviceDetails"] == nil {
-					t.Errorf("%s = %v, want Render's service object", synced["name"], synced)
-				}
-			}
-			// A kind the file does not declare is left out, never null.
-			for _, kind := range []string{"databases", "keyValues", "envGroups", "buildSources"} {
-				if value, ok := stack[kind]; ok {
-					t.Errorf("stack.%s = %v, want it left out", kind, value)
-				}
-			}
+			stack := syncBlueprintOnSurface(t, svc, surface, bp.ID, serviceObjectManifest)["stack"].(map[string]any)
+			assertStackAnswersReads(t, svc, surface, stack)
+		})
+	}
+}
+
+// w34-routine/565.
+func TestBlueprintDeployAnswersTheServiceObjectReadsAnswer(t *testing.T) {
+	for _, surface := range []string{"REST", "MCP"} {
+		t.Run(surface, func(t *testing.T) {
+			svc, _ := connectionService(t)
+			assertStackAnswersReads(t, svc, surface, deployBlueprintOnSurface(t, svc, surface, serviceObjectManifest))
 		})
 	}
 }

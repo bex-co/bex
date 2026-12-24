@@ -281,15 +281,16 @@ type EnvironmentAssigner interface {
 // validation plan can act on is reported back (w6/064) — envGroups is a bex
 // name choice: Render's public API declares no blueprint apply-result shape
 // (its sync object carries only id/commit/state), so the field follows the
-// GET /v1/env-groups vocabulary.
+// GET /v1/env-groups vocabulary. REST and MCP answer it as renderStack, whose
+// services are Render's service object.
 type StackResult struct {
-	Services  []AppView           `json:"services"`
-	Databases []StackDatabaseView `json:"databases"`
-	KeyValues []StackKeyValueView `json:"keyValues"`
-	EnvGroups []StackEnvGroupView `json:"envGroups"`
+	Services  []AppView
+	Databases []StackDatabaseView
+	KeyValues []StackKeyValueView
+	EnvGroups []StackEnvGroupView
 	// BuildSources are the build sources the Blueprint declares (ADR097 §
 	// Blueprints).
-	BuildSources []StackBuildSourceView `json:"buildSources,omitempty"`
+	BuildSources []StackBuildSourceView
 }
 
 // StackDatabaseView is the minimal managed-Postgres projection a stack deploy

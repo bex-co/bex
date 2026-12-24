@@ -824,7 +824,7 @@ services:
 `
 
 // TestDeployStackResultReportsEveryKind is the w6/064 regression at the
-// StackResult (REST wire shape) level: a manifest declaring an env group used
+// StackResult and REST wire levels: a manifest declaring an env group used
 // to apply it and then report {"services":…,"databases":…,"keyValues":…} with
 // no env-group field at all — applyStackEnvGroups never received the result.
 func TestDeployStackResultReportsEveryKind(t *testing.T) {
@@ -843,8 +843,8 @@ func TestDeployStackResultReportsEveryKind(t *testing.T) {
 		t.Errorf("result = %d databases / %d keyValues / %d services, want 1/1/1", len(res.Databases), len(res.KeyValues), len(res.Services))
 	}
 
-	// REST is StackResult marshalled as-is: the raw wire object must carry the
-	// envGroups key (named after the GET /v1/env-groups vocabulary — Render's
+	// REST answers renderStack, mapped field by field: the raw wire object must
+	// carry the envGroups key (named after the GET /v1/env-groups vocabulary — Render's
 	// public API declares no blueprint apply-result shape to mirror).
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)

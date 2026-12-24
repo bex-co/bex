@@ -68,33 +68,9 @@ func TestBlueprintEmptyEnvironmentDirectApplyAdapters(t *testing.T) {
 			svc, _ := connectionService(t)
 			svc.Store = recorder
 			svc.Client = blueprintSerializedClient{Client: svc.Client}
-			var mux *http.ServeMux
-			var call func(string, map[string]any) (map[string]any, bool)
-			if surface == "REST" {
-				mux = http.NewServeMux()
-				svc.RegisterREST(mux)
-			} else {
-				call = detachSurfaceMCP(t, svc)
-			}
 			apply := func(manifest string) string {
 				t.Helper()
-				var result map[string]any
-				if surface == "MCP" {
-					var refused bool
-					result, refused = call("deploy", map[string]any{"bexYaml": manifest})
-					if refused {
-						t.Fatalf("apply: %v", result)
-					}
-				} else {
-					rec := httptest.NewRecorder()
-					validated(t, mux).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/blueprints/deploy", strings.NewReader(fmt.Sprintf(`{"bexYaml":%q,"ownerId":%q}`, manifest, connOwner))).WithContext(ownershipCtx()))
-					if rec.Code != http.StatusOK {
-						t.Fatalf("apply: %d %s", rec.Code, rec.Body.String())
-					}
-					if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
-						t.Fatal(err)
-					}
-				}
+				result := deployBlueprintOnSurface(t, svc, surface, manifest)
 				return result["services"].([]any)[0].(map[string]any)["id"].(string)
 			}
 			firstID := apply(emptyEnvironmentAdapterManifest)

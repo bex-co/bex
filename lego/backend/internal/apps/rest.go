@@ -2083,9 +2083,13 @@ func (s *Service) registerBlueprintRoutes(mux *http.ServeMux) {
 		if err := core.DecodeJSON(r, &body); err != nil {
 			return nil, fmt.Errorf("%w: %v", core.ErrBadRequest, err)
 		}
-		return s.DeployStack(r.Context(), DeployRequest{
+		res, err := s.DeployStack(r.Context(), DeployRequest{
 			OwnerID: body.OwnerID, Repo: body.Repo, Branch: body.Branch, Manifest: body.BexYAML, Confirm: body.Confirm,
 		})
+		if err != nil {
+			return nil, err
+		}
+		return toRenderStack(res, s.restServices(r.Context(), res.Services)), nil
 	}))
 	mux.HandleFunc("POST /v1/blueprints/generate", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		var body struct {

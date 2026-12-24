@@ -3362,7 +3362,7 @@ func TestRESTDeployBlueprintUsesStackCore(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("deploy Blueprint => 200, got %d: %s", rec.Code, rec.Body)
 	}
-	var result StackResult
+	var result renderStack
 	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
 		t.Fatalf("unmarshal deploy result: %v", err)
 	}

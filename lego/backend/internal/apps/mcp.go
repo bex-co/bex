@@ -749,7 +749,7 @@ type deployArgs struct {
 	Confirm string `json:"confirm,omitempty" jsonschema:"accepted for compatibility and ignored: no phrase is needed in a protected environment"`
 }
 
-// renderStack is the deploy tool's result, and a sync's stack, for a
+// renderStack is a deploy's result, and a sync's stack, on MCP and REST for a
 // multi-resource render.yaml: the services + databases + key values + env
 // groups one call converged (env groups and databases applied first, then
 // services — dependents reference them via fromGroup/fromDatabase). A

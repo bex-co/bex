@@ -246,7 +246,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 
 ### Deploy-from-chat (pillar 4)
 
-"Deploy this" is one compiler-backed operation (ADR: [ADR017-deploy-from-chat.md](ADR017-deploy-from-chat.md)). Over MCP the `deploy` tool and REST `POST /v1/blueprints/deploy` take a `{repo, branch, bexYaml}` payload; both call the same stack core. `scripts/app-apply.sh` is a thin authenticated REST client, never a YAML-to-CR compiler. `create_web_service` is the equivalent single-service operation with structured args (a `repo` or `image`). A later push closes the loop through the webhook below.
+"Deploy this" is one compiler-backed operation (ADR: [ADR017-deploy-from-chat.md](ADR017-deploy-from-chat.md)). Over MCP the `deploy` tool and REST `POST /v1/blueprints/deploy` take a `{repo, branch, bexYaml}` payload; both call the same stack core and answer `{services, databases?, keyValues?, envGroups?, buildSources?}`, where a kind the file does not declare is left out and each service is the object the same surface's read returns (`get_service`, `GET /v1/services/{id}`; w34-routine/565). `scripts/app-apply.sh` is a thin authenticated REST client, never a YAML-to-CR compiler. `create_web_service` is the equivalent single-service operation with structured args (a `repo` or `image`). A later push closes the loop through the webhook below.
 
 #### `render.yaml` — the Blueprint manifest (w1/m24)
 
@@ -289,7 +289,7 @@ Render's create-service JSON and Blueprint YAML are different contracts. `secret
 | direct service `environmentId`, `secretFiles` | ✖ | rejected: these belong to Render's create-service body, not its Blueprint service schema; use `projects[].environments[]` for membership |
 | `previews` (PR preview environments) | ✖ | non-goal (explicitly rejected, [DO_NOT_DO](../.pm/DO_NOT_DO.md)) |
 
-The REST surface has **no bespoke `/v1/deploy`**: a stack rides the same per-resource upsert paths (`POST /v1/services` × N, `POST /v1/postgres` × M, `POST /v1/key-value` × K); `scripts/app-apply.sh` is the scripted form. GraphQL has no stack mutation (the dashboard has no consumer, and a Blueprint UI is a DO_NOT_DO). The MCP `deploy` tool returns `{services:[…], databases:[…], keyValues:[…]}` — a single-service file returns a one-element `services` list.
+REST deploys a stack through `POST /v1/blueprints/deploy`, which bex adds to Render's API, and `scripts/app-apply.sh` is the scripted form. GraphQL has no stack mutation (the dashboard has no consumer, and a Blueprint UI is a DO_NOT_DO). A single-service file returns a one-element `services` list.
 
 ### Deploy history + trigger (w2/m5, Render `/deploys` compatible)
 
@@ -549,7 +549,7 @@ Every workspace-scoped row below also accepts optional `workspaceId`; it is omit
 | `list_cron_job_runs` | `{serviceId, cursor?, limit?}` | `ListCronRuns` | `{cronJobRuns, cursor}` |
 | `get_cron_job_run` | `{serviceId, runId}` | `GetCronRun` | `cronJobRun` |
 | `cancel_cron_job_run` | `{serviceId, runId?}` | `CancelCurrentCronRun`, or `CancelCronRun` given `runId` | `{serviceId, canceled: true, run}` |
-| `deploy` | `{repo?, branch?, bexYaml}` | `Deploy` | created/updated `service` |
+| `deploy` | `{repo?, branch?, bexYaml}` | `DeployStack` | `{services, databases?, keyValues?, envGroups?, buildSources?}`, as REST `POST /v1/blueprints/deploy` answers it |
 | `restart_service` | `{serviceId}` | `Restart` | updated `service` |
 | `suspend_service` / `resume_service` (Render's tools since render-mcp-server #291, w5/m774) | `{serviceId, confirm?}` / `{serviceId}` | `Suspend`/`Resume`, after a read that skips a no-op | Render's `{serviceId, name, type, status, suspenders?, message}` |
 | `delete_service` | `{serviceId}` | `Delete` | `{deleted: true}` |
