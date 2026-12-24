@@ -1,6 +1,6 @@
 # w8-routine · m988 — A static site whose output holds a file the store cannot name goes live without it, and its deploy log names the file
 
-**Worker:** worker8 **Goal:** a static site whose output holds a file whose name is not UTF-8, holds a line feed, or makes an object key past the store's 1,024 bytes goes live with every other file. Its deploy log names each file left out, one line each, instead of failing every deploy with "this is a platform fault, not a problem with your site". **Status:** blocked (t001, t002, t003, t006 and t007 done; t005 partly)
+**Worker:** worker8 **Goal:** a static site whose output holds a file whose name is not UTF-8, holds a line feed, or makes an object key past the store's 1,024 bytes goes live with every other file. Its deploy log names each file left out, one line each, instead of failing every deploy with "this is a platform fault, not a problem with your site". **Status:** done
 
 ## Tasks (in order)
 
@@ -9,11 +9,11 @@
 | [t001](done/t001.md) | The upload and the manifest leave out a file the store cannot name, by one rule, and the publish succeeds — **DONE** | 1h30m | — |
 | [t002](done/t002.md) | The upload reports what it left out, and the operator records it on the release — **DONE** | 1h30m | t001 |
 | [t003](done/t003.md) | bex-api writes one `==> Skipping …` line per file in the deploy's log, on every surface — **DONE** | 2h | t002 |
-| [t004](t004.md) | Production walk: the note's repro goes live and names its file, and a control site logs no such line | 45m | t003 |
-| [t005](t005.md) | Render parity | 30m | t004 |
+| [t004](done/t004.md) | Production walk: the note's repro goes live and names its file, and a control site logs no such line — **DONE** | 45m | t003 |
+| [t005](done/t005.md) | Render parity — **DONE** | 30m | t004 |
 | [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
 | [t007](done/t007.md) | Test coverage — **DONE** | 40m | t005 |
-| [t008](t008.md) | Closeout | 10m | t006, t007 |
+| [t008](done/t008.md) | Closeout — **DONE** | 10m | t006, t007 |
 
 Total: **8 tasks, about 7h20m**.
 
@@ -40,6 +40,26 @@ Total: **8 tasks, about 7h20m**.
 1. t004: the production walk in `bex-canary`.
 2. t005 step 1: the five surfaces read on t004's deploy.
 3. t008: closeout.
+
+## Production walk (2026-12-24, pin `21240698efad`)
+
+**Definition of done point 3 holds, and the five surfaces agree (t004, t005 step 1).** In `bex-canary`, with the bex CLI built at `acaa3a2364` and the QA user by human device login, one disposable Free static site took five deploys, each `bex deploys create --wait` exiting 0.
+
+- **Fixture:** `qa-20261224-m988-stat1` (`srv-dcma0dshscdc73blg7o0`, disposable). A static site, no plan, from `octocat/Spoon-Knife`, publish directory `pub`. Its base build writes `index.html` and a UTF-8 `café.txt`. Created 04:31:50Z and deleted 04:43:49Z, so it lived 12 minutes, at $0 list price. After the delete, REST `GET /v1/services/srv-dcma0dshscdc73blg7o0` and its deploy answer `404`, and so does the site's URL.
+- **Control, the site's first deploy:** `dep-dcma0dshscdc73blg7og` went `live` in 85 s, with no skip line.
+- **The note's repro:** `dep-dcma1asru6gs73e6gfag` (the base build plus `printf x > "pub/$(printf "caf\351")-l1.txt"`, with `ls pub | od -c` showing `c a f 351 - l 1 . t x t`) went `live` in 52 s. Its log ends `==> Build successful 🎉`, then `==> Skipping caf\xe9-l1.txt: its name is not UTF-8, so it cannot be published`, then `==> Your site is live 🎉`. `/caf%c3%a9.txt` answers `200` `ok`. `/caf%e9.txt` and `/caf%e9-l1.txt` get w8-routine/483's empty `200`.
+- **A line feed:** `dep-dcma1sshscdc73blg8ig` (`pub/a\nb.txt`) went `live` in 54 s and logged `==> Skipping a\x0ab.txt: its name holds a line feed, so it cannot be published`. `/a%0Ab.txt` answers `404`.
+- **A 1,010-byte path:** `dep-dcma2gcru6gs73e6gfkg` (five nested 200-byte directories and `f.txt`) went `live` in 62 s. It logged `==> Skipping d…d/ and everything in it: its path is too long, so it cannot be published`, with the path cut to 120 bytes, `…` and 120 bytes. The directory named is the deepest one, whose shortest key already passes 1,024 bytes; its path is past 256 bytes, so it is cut. The file answers `404`.
+- **Control, the same site without such a file:** `dep-dcma36shscdc73blg8pg` went `live` in 64 s, with no skip line.
+- **Five surfaces, on each of the four later deploys:** REST `GET /v1/logs` (type `build`, forward), GraphQL `logs` on the CLI's token, the dashboard deploy page's own `Logs` operation (with `deployId`) on the QA user's dashboard session, MCP `list_logs` and `bex logs` returned the same 12 to 17 lines in the same order. Each skip line has the timestamp and labels of `==> Your site is live 🎉` (the same instance, no level) and comes right before it. The deploy page, drawn headless as the QA user, shows the line in that place on all three repro deploys and shows none on the control.
+- **Not walked:** a direct publish from a repository holding such a name, because no bex fixture repository holds one. The t001 to t003 tests cover it (`TestSkippedFilesReadTheSameOnRESTGraphQLMCPAndTheTail`, "a direct publish").
+- **Left open:** Render's own answer to such a publish. ADR018 § Logs records the lines as bex's own, awaiting a capture, and [w8-routine/490](../../blocked/490.md) owns that capture now.
+
+## Unblocked (2026-12-24, `/loopx w8-routine`)
+
+- **Affected:** t004, t005 step 1 and t008. **Source:** verified evidence, no user decision needed.
+- **Finding:** the gate `pin must carry b0bd7df399` cleared by itself. Production's pin is `21240698efad` (`chore(deploy): pin platform images to 21240698efad`, `830415b5c5`, 04:18Z), and `git merge-base --is-ancestor b0bd7df399 21240698efad` holds.
+- **Next:** t004's production walk in `bex-canary` with the bex CLI and the QA user on disposable Free static sites, then t005 step 1's five-surface read on that deploy, then t008. No gate remains.
 
 ## Findings from triage (2026-12-23, `78ea7afe57`)
 
@@ -71,8 +91,8 @@ So the milestone keeps the note's intent with one rule and one channel:
 
 ## Source + Goal linkage
 
-- **Source:** promoted from [w8-routine/484](../done/484.md) on 2026-12-23 by `/loopx w8-routine`. Routine `cli-qa` sweep aa03 found it on 2026-12-22 (pin `882ad4b76eee`, `bex-canary`, the QA user).
-- **Goal linkage:** pillar 1 and Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)), and [ADR029](../../../docs/ADR029-static-sites.md). A static site's deploy must not fail every time over one file name that no visitor could reach anyway. It must not blame the platform for a cause in the site's own output either.
+- **Source:** promoted from [w8-routine/484](../484.md) on 2026-12-23 by `/loopx w8-routine`. Routine `cli-qa` sweep aa03 found it on 2026-12-22 (pin `882ad4b76eee`, `bex-canary`, the QA user).
+- **Goal linkage:** pillar 1 and Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)), and [ADR029](../../../../docs/ADR029-static-sites.md). A static site's deploy must not fail every time over one file name that no visitor could reach anyway. It must not blame the platform for a cause in the site's own output either.
 - **Expected outcome:** such a site goes live on its next deploy, and its log tells the user which file was left out and why, so they rename one file instead of retrying or opening a ticket. Its revision keeps a manifest, so its misses stop costing store requests.
 - **Why now:** major severity. Every static site in every workspace is exposed, native builds and direct publishes alike. Its server-side sibling, w8-routine/483, shipped in `2421511196` and waits for the pin. The fix spans the operator's two helper steps, a CRD field, a bex-api migration and the log narration on every surface, which is more than one sitting.
 - **Render parity included:** t003 adds lines to the deploy log that REST, GraphQL, MCP, `bex logs` and the dashboard all read. t005 checks the surfaces against each other and records what Render publishes.

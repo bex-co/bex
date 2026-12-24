@@ -51,7 +51,7 @@ Not captured: one of the four sites answered `/a%0ab` with the empty `200` inste
 - **The operator** reads that list off the pod that stored the revision into the App's `status.unpublishedFiles` for the release's generation. A release whose publish left nothing out clears it.
 - **bex-api** copies it onto the deploy row (`deploys.unpublished_files`) before it closes the row. The deploy's log then writes one line per file at the publish's end, right before `==> Your site is live 🎉`, such as `==> Skipping caf\xe9-l1.txt: its name is not UTF-8, so it cannot be published`. A directory reads `==> Skipping docs/\xff/ and everything in it: …`, and the count reads `==> Skipping 3 more files that cannot be published`. These are platform lines with no level, the same on REST, GraphQL, MCP, `bex logs` and the dashboard, for a native build and a direct publish alike.
 - **Where the lines go.** They come at the publish's end, not before `==> Uploading build...`. No publish pod's output reaches a log, only the upload knows the exact key, and the staging steps run the tenant's image or busybox, which cannot judge UTF-8.
-- **Render's own answer** to such a publish is not captured ([ADR018 § Logs](ADR018/logs.md)). A Render visitor cannot reach such a file either, since Render answers a path that is not UTF-8 with the empty `200` above.
+- **Render's own answer** to such a publish is not captured ([ADR018 § Logs](ADR018/logs.md)); w8-routine/490 owns the capture. A Render visitor cannot reach such a file either, since Render answers a path that is not UTF-8 with the empty `200` above.
 
 A FIFO, socket or device in the output still fails the upload with exit 2, and a rollback copies only what the store already holds.
 
