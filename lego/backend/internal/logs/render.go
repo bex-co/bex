@@ -102,9 +102,9 @@ type renderLogList struct {
 // replica), a sandbox line names its sandbox instead and a build line its
 // build, so fall back to the sandbox, then the build, then the service name,
 // to avoid a leading "-": two builds' identical lines at one instant stay
-// apart. A platform line is named by its deploy or cron run first
-// (LogEntry.idOwner), so two deploys' rollout lines at one instant stay apart
-// too. A line whose moment was moved after it was made keeps the id it was
+// apart. A platform line, and a build pod's, is named by its deploy or cron
+// run first (LogEntry.idOwner), so two deploys' rollout lines at one instant
+// stay apart too. A line whose moment was moved after it was made keeps the id it was
 // made with (LogEntry.idStamp).
 func logID(e LogEntry) string {
 	h := fnv.New32a()

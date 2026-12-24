@@ -40,10 +40,10 @@ func TestDeployProgressReadsWhatEachPublishLeftOut(t *testing.T) {
 		return store.Deploy{ID: id, AppID: "site", Status: store.DeployDeactivated, Repo: repo, Branch: "main",
 			CreatedAt: *at(sec), StartedAt: at(sec + 2), FinishedAt: at(sec + 20), Unpublished: left}
 	}
-	skipped := row("dep-skipped", 0, &store.DeployUnpublished{More: 4, Files: []store.DeployUnpublishedFile{
+	skipped := row("dep-skipped0000000000000", 0, &store.DeployUnpublished{More: 4, Files: []store.DeployUnpublishedFile{
 		{Path: `caf\xe9-l1.txt`, Reason: appv1alpha1.UnpublishedNotUTF8},
 	}})
-	clean := row("dep-clean", 30, nil)
+	clean := row("dep-clean000000000000000", 30, nil)
 	ds := &builtConformDeployStore{
 		conformDeployStore: conformDeployStore{byApp: map[string][]store.Deploy{"site": {clean, skipped}}},
 		built:              map[string]bool{skipped.ID: true, clean.ID: true},
@@ -60,17 +60,18 @@ func TestDeployProgressReadsWhatEachPublishLeftOut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	byDeploy := map[string][]string{}
+	// A deploy's build lines carry its build's bld- id (w6/m1167).
+	byBuild := map[string][]string{}
 	for _, e := range entries {
-		byDeploy[e.Labels[logs.LabelBuild]] = append(byDeploy[e.Labels[logs.LabelBuild]], e.Message)
+		byBuild[e.Labels[logs.LabelBuild]] = append(byBuild[e.Labels[logs.LabelBuild]], e.Message)
 	}
 	live := "==> Your site is live 🎉"
 	want := []string{`==> Skipping caf\xe9-l1.txt: its name is not UTF-8, so it cannot be published`,
 		"==> Skipping 4 more files that cannot be published", live}
-	if got := byDeploy[skipped.ID]; len(got) < 3 || !slices.Equal(got[len(got)-3:], want) {
+	if got := byBuild[store.DeployBuildID(skipped.ID)]; len(got) < 3 || !slices.Equal(got[len(got)-3:], want) {
 		t.Errorf("%s's log ends %q, want %q", skipped.ID, got, want)
 	}
-	if got := byDeploy[clean.ID]; len(got) == 0 || got[len(got)-1] != live || slices.ContainsFunc(got, func(m string) bool { return strings.HasPrefix(m, "==> Skipping") }) {
+	if got := byBuild[store.DeployBuildID(clean.ID)]; len(got) == 0 || got[len(got)-1] != live || slices.ContainsFunc(got, func(m string) bool { return strings.HasPrefix(m, "==> Skipping") }) {
 		t.Errorf("%s's log = %q, want no skip line before its live line", clean.ID, got)
 	}
 }

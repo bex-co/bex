@@ -418,7 +418,7 @@ func narratedLevelCases(t *testing.T, base time.Time) []narratedLevelCase {
 	}
 	site := sampleApp("site")
 	site.Spec.Type, site.Spec.Image, site.Spec.Repo, site.Spec.Branch = appv1alpha1.TypeStaticSite, "", repo, "main"
-	publish := DeployProgress{ID: "dep-site", Generation: 1, Status: "live", Built: true, Repo: repo, Branch: "main", Commit: commit,
+	publish := DeployProgress{ID: "dep-site0000000000000000", Generation: 1, Status: "live", Built: true, Repo: repo, Branch: "main", Commit: commit,
 		CreatedAt: base, StartedAt: base.Add(2 * time.Second), FinishedAt: base.Add(15 * time.Second),
 		CloneLines: appv1alpha1.CloneLinesNarration, CloneAccessLost: true}
 	clone := []string{
@@ -428,12 +428,12 @@ func narratedLevelCases(t *testing.T, base time.Time) []narratedLevelCase {
 		renderlog.BuildShell.Line(renderlog.EmptyBuildCommand),
 	}
 	missingDir := publish
-	missingDir.ID, missingDir.Status = "dep-site-failed", "build_failed"
+	missingDir.ID, missingDir.Status = "dep-sitefailed0000000000", "build_failed"
 	missingDir.FailureReason = appv1alpha1.FormatBuildFailed(appv1alpha1.PublishStep, "Publish directory dist does not exist!")
 
 	web := sampleApp("web")
 	web.Spec.Repo = rolloutRepo
-	rollout := DeployProgress{ID: "dep-web", Generation: 2, Status: "live", Built: true, Repo: rolloutRepo, Branch: "main", Commit: commit,
+	rollout := DeployProgress{ID: "dep-native00000000000000", Generation: 2, Status: "live", Built: true, Repo: rolloutRepo, Branch: "main", Commit: commit,
 		CreatedAt: base, StartedAt: base.Add(2 * time.Second), CloneLines: appv1alpha1.CloneLinesBuild,
 		PreDeploy: PreDeployRun{Status: preDeploySucceeded, Command: "npm run migrate", Native: true,
 			StartedAt: base.Add(5 * time.Second), ContainerStartedAt: base.Add(6 * time.Second), FinishedAt: base.Add(8 * time.Second)},
@@ -581,8 +581,8 @@ func TestANarratedBuildLineCarriesRendersBuildLevel(t *testing.T) {
 			if got := values(t, LabelType, LogQuery{Level: []string{"info"}}); !slices.Equal(got, []string{LogTypeBuild}) {
 				t.Errorf("type values at level=info = %q, want [build]", got)
 			}
-			if got := values(t, LabelBuild, LogQuery{Level: []string{"info"}}); len(got) != 1 {
-				t.Errorf("build values at level=info = %q, want the deploy's", got)
+			if got := values(t, LabelBuild, LogQuery{Level: []string{"info"}}); len(got) != 1 || !strings.HasPrefix(got[0], "bld-") {
+				t.Errorf("build values at level=info = %q, want the deploy's build", got)
 			}
 			if got := values(t, LabelInstance, LogQuery{Level: []string{"info"}}); len(got) != 0 {
 				t.Errorf("instance values at level=info = %q, want none", got)

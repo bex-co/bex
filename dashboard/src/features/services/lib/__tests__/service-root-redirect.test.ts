@@ -620,6 +620,28 @@ describe("a web service's, private service's and background worker's build URL (
     });
   });
 
+  // bex names a service's build by its deploy's bld- id (w6/m1167), the id
+  // its build events and build lines carry.
+  it("opens the failed deploy that ran a service's build, named by its bld- id", async () => {
+    expect(
+      await thrown(
+        redirectBuildsByType(
+          withFailedDeploys("web_service", [
+            "dep-cvmlr5rlg21ba85q68ta",
+            "dep-cvmlr5rlg21ba85q68tb",
+          ]),
+          "srv-1",
+          "bld-cvmlr5rlg21ba85q68tb",
+        ),
+      ),
+    ).toMatchObject({
+      options: {
+        to: "/services/$serviceId/deploys/$deployId",
+        params: { serviceId: "srv-1", deployId: "dep-cvmlr5rlg21ba85q68tb" },
+      },
+    });
+  });
+
   it("opens Deploys with ?et=DeployEnded for a build that did not fail recently", async () => {
     for (const failed of [["dep-9"], []]) {
       const error = await thrown(

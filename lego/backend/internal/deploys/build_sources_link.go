@@ -390,7 +390,7 @@ func (s *Service) planOnOpenBuild(ctx context.Context, id string, open store.Dep
 	for k, t := range targets {
 		appIDs[k] = appStoreID(t.app)
 	}
-	planned, err := aw.CreateAwaitingDeploysOnOpenBuild(bctx, appStoreID(carrier), BuildID(open.ID), appIDs, store.TriggerAPI, open.CommitInfo(), s.ActingSubject(bctx))
+	planned, err := aw.CreateAwaitingDeploysOnOpenBuild(bctx, appStoreID(carrier), store.DeployBuildID(open.ID), appIDs, store.TriggerAPI, open.CommitInfo(), s.ActingSubject(bctx))
 	if err != nil {
 		return nil, err
 	}

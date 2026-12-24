@@ -119,9 +119,9 @@ func TestPreDeployLinesReadEachDeploysOwnRecord(t *testing.T) {
 	launched, container, settled := at.Add(-17*time.Second), at.Add(-5*time.Second).Truncate(time.Second), at.Add(-time.Second)
 	code := int32(127)
 	oldEnd := at.Add(-time.Hour)
-	old := store.Deploy{ID: "dep-old", Status: store.DeployPreDeployFailed, PreDeployStatus: store.PreDeployFailed, CreatedAt: oldEnd.Add(-time.Minute),
+	old := store.Deploy{ID: "dep-old00000000000000000", Status: store.DeployPreDeployFailed, PreDeployStatus: store.PreDeployFailed, CreatedAt: oldEnd.Add(-time.Minute),
 		FinishedAt: &oldEnd, FailureReason: "The pre-deploy command exited with code 1; check the pre-deploy logs"}
-	latest := store.Deploy{ID: "dep-new", Status: store.DeployPreDeployFailed, PreDeployStatus: store.PreDeployFailed, CreatedAt: at.Add(-time.Minute),
+	latest := store.Deploy{ID: "dep-latest00000000000000", Status: store.DeployPreDeployFailed, PreDeployStatus: store.PreDeployFailed, CreatedAt: at.Add(-time.Minute),
 		FinishedAt: &at, FailureReason: "The pre-deploy command exited with code 127; check the pre-deploy logs",
 		PreDeployRun: store.DeployPreDeployRun{StartedAt: &launched, ContainerStartedAt: &container, FinishedAt: &settled,
 			Command: "alembic upgrade head", Native: true, ExitCode: &code}}
@@ -136,16 +136,17 @@ func TestPreDeployLinesReadEachDeploysOwnRecord(t *testing.T) {
 	lines := map[string][]string{}
 	for _, e := range entries {
 		if strings.Contains(strings.ToLower(e.Message), "pre-deploy") || strings.Contains(e.Message, "Running '") || strings.Contains(e.Message, "Exited with") {
+			// A deploy's build lines carry its build's bld- id (w6/m1167).
 			lines[e.Labels[logs.LabelBuild]] = append(lines[e.Labels[logs.LabelBuild]], e.Message)
 		}
 	}
 	want := []string{"==> Starting pre-deploy: alembic upgrade head", renderlog.Instance.Line("Running 'alembic upgrade head'"), "==> Pre-deploy has failed",
 		renderlog.PlatformFailure.Line("Exited with status 127")}
-	if !slices.Equal(lines["dep-new"], want) {
-		t.Fatalf("dep-new's step lines = %q, want %q", lines["dep-new"], want)
+	if got := lines["bld-latest00000000000000"]; !slices.Equal(got, want) {
+		t.Fatalf("%s's step lines = %q, want %q", latest.ID, got, want)
 	}
-	if want := []string{"==> Pre-deploy failed: The pre-deploy command exited with code 1; check the pre-deploy logs"}; !slices.Equal(lines["dep-old"], want) {
-		t.Fatalf("dep-old's step lines = %q, want bex's %q", lines["dep-old"], want)
+	if want := []string{"==> Pre-deploy failed: The pre-deploy command exited with code 1; check the pre-deploy logs"}; !slices.Equal(lines["bld-old00000000000000000"], want) {
+		t.Fatalf("%s's step lines = %q, want bex's %q", old.ID, lines["bld-old00000000000000000"], want)
 	}
 }
 

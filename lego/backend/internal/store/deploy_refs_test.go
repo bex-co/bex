@@ -32,3 +32,20 @@ func TestWithBuildGivesEveryDeployABuildID(t *testing.T) {
 		}
 	}
 }
+
+// TestDeployBuildIDIsTheDeploysIDRekinded pins w6/m1167: a deploy's build is
+// bld- and the deploy's own 20 characters, as the dashboard's deployBuildId
+// copies it; a bld- id is its own build, which names a Build Source carrier's
+// build lines; and an id of no registered kind names none.
+func TestDeployBuildIDIsTheDeploysIDRekinded(t *testing.T) {
+	for in, want := range map[string]string{
+		"dep-d1abc2def3ghi4jkl5mn": "bld-d1abc2def3ghi4jkl5mn",
+		"bld-d1abc2def3ghi4jkl5mn": "bld-d1abc2def3ghi4jkl5mn",
+		"dep-not-an-xid":           "",
+		"":                         "",
+	} {
+		if got := DeployBuildID(in); got != want {
+			t.Errorf("DeployBuildID(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

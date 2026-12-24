@@ -79,7 +79,7 @@ func progressFilterFixture(t *testing.T) (*Service, time.Time, time.Time) {
 	)
 
 	row := DeployProgress{
-		ID:         "dep-filter",
+		ID:         "dep-filter00000000000000",
 		Generation: 4,
 		Status:     "live",
 		Built:      true,
@@ -130,11 +130,11 @@ func TestSynthesizeProgressExcludesPositiveLevelAndRequestFilters(t *testing.T) 
 		{"type=build method=POST", LogQuery{Types: []string{LogTypeBuild}, Method: []string{"POST"}}},
 		{"type=build host=bogus.example", LogQuery{Types: []string{LogTypeBuild}, Host: []string{"bogus.example"}}},
 		{"type=build path=/never-hit", LogQuery{Types: []string{LogTypeBuild}, Path: []string{"/never-hit"}}},
-		{"build=dep-filter level=error", LogQuery{Build: []string{"dep-filter"}, Level: []string{"error"}}},
-		{"build=dep-filter statusCode=404", LogQuery{Build: []string{"dep-filter"}, StatusCode: []string{"404"}}},
-		{"build=dep-filter method=POST", LogQuery{Build: []string{"dep-filter"}, Method: []string{"POST"}}},
-		{"build=dep-filter host=bogus.example", LogQuery{Build: []string{"dep-filter"}, Host: []string{"bogus.example"}}},
-		{"build=dep-filter path=/never-hit", LogQuery{Build: []string{"dep-filter"}, Path: []string{"/never-hit"}}},
+		{"build=bld-filter level=error", LogQuery{Build: []string{"bld-filter00000000000000"}, Level: []string{"error"}}},
+		{"build=bld-filter statusCode=404", LogQuery{Build: []string{"bld-filter00000000000000"}, StatusCode: []string{"404"}}},
+		{"build=bld-filter method=POST", LogQuery{Build: []string{"bld-filter00000000000000"}, Method: []string{"POST"}}},
+		{"build=bld-filter host=bogus.example", LogQuery{Build: []string{"bld-filter00000000000000"}, Host: []string{"bogus.example"}}},
+		{"build=bld-filter path=/never-hit", LogQuery{Build: []string{"bld-filter00000000000000"}, Path: []string{"/never-hit"}}},
 		{"negated level + positive statusCode", LogQuery{Types: []string{LogTypeBuild}, Level: []string{"error"}, StatusCode: []string{"404"}, negated: []string{LabelLevel}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -213,11 +213,11 @@ func TestSynthesizeProgressExcludesPositiveLevelAndRequestFilters(t *testing.T) 
 		if app := messages(read(t, LogQuery{Types: []string{LogTypeApp}, Search: []string{"Your service is live"}})); !slices.Equal(app, []string{rendersLive}) {
 			t.Errorf("text-filtered type=app = %q, want [%q]", app, rendersLive)
 		}
-		deployFiltered := messages(read(t, LogQuery{Types: []string{LogTypeBuild}, Deploy: "dep-filter"}))
+		deployFiltered := messages(read(t, LogQuery{Types: []string{LogTypeBuild}, Deploy: "dep-filter00000000000000"}))
 		if !slices.Contains(deployFiltered, rolloutBuilding) || !slices.Contains(deployFiltered, hookLineSucceeded) {
 			t.Errorf("deploy-filtered type=build = %q, want progress and hook lines", deployFiltered)
 		}
-		buildFiltered := messages(read(t, LogQuery{Build: []string{"dep-filter"}}))
+		buildFiltered := messages(read(t, LogQuery{Build: []string{"bld-filter00000000000000"}}))
 		if !slices.Contains(buildFiltered, rolloutBuilding) || !slices.Contains(buildFiltered, "real build output") || slices.Contains(buildFiltered, rendersLive) {
 			t.Errorf("build-filtered read = %q, want progress and build pod lines and no rollout line", buildFiltered)
 		}
@@ -239,8 +239,8 @@ func TestBuildFilterExcludesProgressLinesAcrossRESTGraphQLAndMCP(t *testing.T) {
 		"type=build&path=/never-hit",
 		"type=build&level=critical",
 		"type=build&level=unknown",
-		"build=dep-filter&level=error",
-		"build=dep-filter&statusCode=404",
+		"build=bld-filter00000000000000&level=error",
+		"build=bld-filter00000000000000&statusCode=404",
 	} {
 		env := decodeLogList(t, serveREST(svc, http.MethodGet, restURL(extra)))
 		if len(env.Logs) != 0 || env.HasMore {
@@ -275,7 +275,7 @@ func TestBuildFilterExcludesProgressLinesAcrossRESTGraphQLAndMCP(t *testing.T) {
 		`type:"build", path:["/never-hit"]`,
 		`type:"build", level:["critical"]`,
 		`type:"build", level:["unknown"]`,
-		`build:["dep-filter"], statusCode:["404"]`,
+		`build:["bld-filter00000000000000"], statusCode:["404"]`,
 	} {
 		if rows, more := gqlLogs(args); len(rows) != 0 || more {
 			t.Errorf("GraphQL %s = %d logs (hasMore=%v), want 0 (hasMore=false)", args, len(rows), more)
@@ -323,7 +323,7 @@ func TestBuildFilterExcludesProgressLinesAcrossRESTGraphQLAndMCP(t *testing.T) {
 		{"type": []string{LogTypeBuild}, "host": []string{"bogus.example"}},
 		{"type": []string{LogTypeBuild}, "path": []string{"/never-hit"}},
 		{"type": []string{LogTypeBuild}, "level": []string{"critical"}},
-		{"build": []string{"dep-filter"}, "level": []string{"error"}},
+		{"build": []string{"bld-filter00000000000000"}, "level": []string{"error"}},
 	} {
 		if got := callMCP(extra); len(got.Logs) != 0 || got.HasMore {
 			t.Errorf("MCP %v = %d logs (hasMore=%v), want 0 (hasMore=false)", extra, len(got.Logs), got.HasMore)

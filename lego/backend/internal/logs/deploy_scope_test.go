@@ -42,13 +42,21 @@ var scopeBase = time.Date(2026, 11, 10, 22, 41, 48, 0, time.UTC)
 
 // scopeRows is the live-QA shape: dep-first is superseded while dep-second
 // (created a second later) builds and fails, and dep-old ran long before.
+// scopeRows' deploys and the builds they ran. Each is a well-formed id, so
+// its build is a `bld-` id of its own (store.DeployBuildID, w6/m1167).
+const (
+	depSecond, bldSecond = "dep-second00000000000000", "bld-second00000000000000"
+	depFirst, bldFirst   = "dep-first000000000000000", "bld-first000000000000000"
+	depOld, bldOld       = "dep-old00000000000000000", "bld-old00000000000000000"
+)
+
 func scopeRows() []DeployProgress {
 	return []DeployProgress{
-		{ID: "dep-second", Generation: 5, Status: "build_failed", FailureReason: "fatal: couldn't find remote ref abc", Built: true,
+		{ID: depSecond, Generation: 5, Status: "build_failed", FailureReason: "fatal: couldn't find remote ref abc", Built: true,
 			CreatedAt: scopeBase.Add(time.Second), StartedAt: scopeBase.Add(2 * time.Second), FinishedAt: scopeBase.Add(39 * time.Second)},
-		{ID: "dep-first", Generation: 4, Status: "canceled",
+		{ID: depFirst, Generation: 4, Status: "canceled",
 			CreatedAt: scopeBase, FinishedAt: scopeBase.Add(26 * time.Second)},
-		{ID: "dep-old", Generation: 3, Status: "live", Built: true,
+		{ID: depOld, Generation: 3, Status: "live", Built: true,
 			CreatedAt: scopeBase.Add(-time.Hour), StartedAt: scopeBase.Add(-time.Hour + time.Second), FinishedAt: scopeBase.Add(-50 * time.Minute)},
 	}
 }
@@ -103,10 +111,10 @@ func TestDeployScopeKeepsOnlyThatDeploysPlatformLines(t *testing.T) {
 		t.Fatalf("app read = %v, want the superseded deploy's queued and canceled lines", got)
 	}
 
-	if first := scopeRead(t, svc, "dep-first"); len(first) != 0 {
+	if first := scopeRead(t, svc, depFirst); len(first) != 0 {
 		t.Fatalf("the superseded deploy's build = %v, want none: it built nothing", first)
 	}
-	second := scopeRead(t, svc, "dep-second")
+	second := scopeRead(t, svc, depSecond)
 	if slices.Contains(second, "==> Deploy canceled") || slices.Contains(second, "==> Deploy queued") {
 		t.Fatalf("the failed deploy's page = %v, want none of the superseded deploy's lines", second)
 	}
@@ -122,7 +130,7 @@ func TestDeployScopeKeepsOnlyThatDeploysPlatformLines(t *testing.T) {
 func TestDeployScopeExcludesOtherDeploysJobPods(t *testing.T) {
 	var got LogQuery
 	svc := scopeService(scopeRows(), func(q LogQuery) { got = q })
-	scopeRead(t, svc, "dep-second")
+	scopeRead(t, svc, depSecond)
 
 	want := []string{
 		appv1alpha1.BuildJobName("web", appv1alpha1.BuildRevision(4)),
@@ -271,18 +279,18 @@ func TestDeployScopeFailsOpen(t *testing.T) {
 func TestDeployFilterAppliesOnlyToBuildAndPreDeployLogs(t *testing.T) {
 	svc := scopeService(scopeRows(), nil)
 	for _, types := range [][]string{nil, {LogTypeApp}, {LogTypeRequest}, {LogTypeApp, LogTypeRequest}} {
-		_, err := svc.QueryLogs(context.Background(), LogQuery{App: "web", Types: types, Deploy: "dep-first"})
+		_, err := svc.QueryLogs(context.Background(), LogQuery{App: "web", Types: types, Deploy: depFirst})
 		if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "deploy filter") {
 			t.Errorf("types %v with a deploy => %v, want a 400 naming the deploy filter", types, err)
 		}
 	}
 	for _, types := range [][]string{{LogTypeBuild}, {LogTypePreDeploy}} {
-		if err := (LogQuery{Types: types, Deploy: "dep-first"}).validate(); err != nil {
+		if err := (LogQuery{Types: types, Deploy: depFirst}).validate(); err != nil {
 			t.Errorf("types %v with a deploy refused: %v", types, err)
 		}
 	}
 	// A managed datastore has no deploys.
-	_, err := svc.QueryLogs(context.Background(), LogQuery{App: postgresID, Deploy: "dep-first"})
+	_, err := svc.QueryLogs(context.Background(), LogQuery{App: postgresID, Deploy: depFirst})
 	if err == nil {
 		t.Error("a datastore read with a deploy filter was accepted")
 	}
@@ -317,7 +325,7 @@ func TestDeployScopeDropsOtherDeploysPreDeployPods(t *testing.T) {
 		}
 		return out
 	}
-	if got := read("dep-second"); !slices.Equal(got, []string{"migrating (own)"}) {
+	if got := read(depSecond); !slices.Equal(got, []string{"migrating (own)"}) {
 		t.Fatalf("scoped pre-deploy read = %v, want only the deploy's own step", got)
 	}
 	if got := read(""); len(got) != 2 {
@@ -332,13 +340,13 @@ func TestGraphQLLogsTakesADeployID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res := runQuery(t, schema, `{ logs(resource: "web", type: "build", deployId: "dep-second", startTime: "2026-11-10T22:40:48Z", endTime: "2026-11-10T22:42:48Z") { logs { message } } }`)
+	res := runQuery(t, schema, `{ logs(resource: "web", type: "build", deployId: "`+depSecond+`", startTime: "2026-11-10T22:40:48Z", endTime: "2026-11-10T22:42:48Z") { logs { message } } }`)
 	logs := res["logs"].(map[string]any)["logs"].([]any)
 	messages := make([]string, 0, len(logs))
 	for _, l := range logs {
 		messages = append(messages, l.(map[string]any)["message"].(string))
 	}
-	if got.Deploy != "dep-second" || slices.Contains(messages, "==> Deploy canceled") {
+	if got.Deploy != depSecond || slices.Contains(messages, "==> Deploy canceled") {
 		t.Fatalf("deploy = %q, lines = %v; want the filter applied and the other deploy's lines gone", got.Deploy, messages)
 	}
 }

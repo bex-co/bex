@@ -50,6 +50,7 @@ import (
 func TestARolloutsAndACronJobsPlatformLinesReadAsRendersDo(t *testing.T) {
 	at := currentHour().Add(-30 * time.Minute)
 	ws, srvID, crnID, depID := "tea-a", ids.New(ids.Service), ids.New(ids.CronJob), ids.New(ids.Deploy)
+	buildID, _ := ids.Rekind(ids.Build, depID) // the deploy's build (w6/m1167)
 	web := &appv1alpha1.App{
 		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default", Labels: map[string]string{core.LabelTenant: ws, store.LabelAppID: srvID}},
 		Spec:       appv1alpha1.AppSpec{Type: appv1alpha1.TypeWebService, Repo: "https://github.com/bex-co/sample", Branch: "main"},
@@ -204,9 +205,11 @@ func TestARolloutsAndACronJobsPlatformLinesReadAsRendersDo(t *testing.T) {
 		{"type=build", url.Values{"type": {"build"}}, func(got []string) bool {
 			return slices.Contains(got, buildLine) && !slices.ContainsFunc(got, isRollout)
 		}},
-		{"build=" + depID, url.Values{"build": {depID}}, func(got []string) bool {
+		{"build=" + buildID, url.Values{"build": {buildID}}, func(got []string) bool {
 			return slices.Contains(got, buildLine) && !slices.ContainsFunc(got, isRollout)
 		}},
+		// A deploy's own id names no build, as on Render (w6/m1167).
+		{"build=" + depID, url.Values{"build": {depID}}, func(got []string) bool { return len(got) == 0 }},
 		{"instance=" + restarted, url.Values{"instance": {restarted}}, func(got []string) bool { return slices.Equal(got, []string{appLine}) }},
 	} {
 		if got := messages(read(t, srvID, c.filters)); !c.want(got) {

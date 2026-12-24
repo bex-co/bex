@@ -167,6 +167,7 @@ func (s stubLoki) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func TestATypelessLogReadCarriesTheDeploysBuildLinesAsRendersDoes(t *testing.T) {
 	at := currentHour().Add(-30 * time.Minute)
 	ws, srvID, depID := "tea-a", ids.New(ids.Service), ids.New(ids.Deploy)
+	buildID, _ := ids.Rekind(ids.Build, depID) // the deploy's build (w6/m1167)
 	app := &appv1alpha1.App{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: "web", Namespace: "default",
@@ -312,8 +313,8 @@ func TestATypelessLogReadCarriesTheDeploysBuildLinesAsRendersDoes(t *testing.T) 
 			if label(l, logs.LabelLevel) == "" {
 				want = slices.Delete(want, 2, 3)
 			}
-			if !slices.Equal(names(l), want) || label(l, logs.LabelType) != logs.LogTypeApp || label(l, logs.LabelBuild) != depID {
-				t.Errorf("build line %q labels = %+v, want %v with build %s and type app", l.Message, l.Labels, want, depID)
+			if !slices.Equal(names(l), want) || label(l, logs.LabelType) != logs.LogTypeApp || label(l, logs.LabelBuild) != buildID {
+				t.Errorf("build line %q labels = %+v, want %v with build %s and type app", l.Message, l.Labels, want, buildID)
 			}
 		case isRollout(l):
 			if label(l, logs.LabelType) != logs.LogTypeApp {
@@ -348,7 +349,7 @@ func TestATypelessLogReadCarriesTheDeploysBuildLinesAsRendersDoes(t *testing.T) 
 		{"type=app&type=request", url.Values{"type": {"app", "request"}}, func(l line) bool { return !isBuild(l) }},
 		{"type=build", url.Values{"type": {"build"}}, isBuild},
 		{"level=warning", url.Values{"level": {"warning"}}, func(l line) bool { return label(l, logs.LabelLevel) == "warning" }},
-		{"build=" + depID, url.Values{"build": {depID}}, isBuild},
+		{"build=" + buildID, url.Values{"build": {buildID}}, isBuild},
 		{"instance=" + appInstance, url.Values{"instance": {appInstance}}, func(l line) bool { return l.Message == appLine }},
 		{"instance=", url.Values{"instance": {""}}, func(l line) bool { return isRollout(l) || label(l, logs.LabelType) == logs.LogTypeRequest }},
 		{"statusCode=404", url.Values{"statusCode": {"404"}}, func(l line) bool { return label(l, logs.LabelType) == logs.LogTypeRequest }},

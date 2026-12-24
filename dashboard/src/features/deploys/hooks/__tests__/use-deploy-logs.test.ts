@@ -777,6 +777,27 @@ describe("useDeployLogs", () => {
     }
   });
 
+  // bex-api names a deploy's build by its own bld- id and reads no build line
+  // for the deploy's dep- id, as Render does (w6/m1167).
+  it("follows the deploy's build by its bld- id", () => {
+    stubByType({}, []);
+    renderHook(() =>
+      useDeployLogs(
+        "web",
+        "2026-07-14T00:00:00Z",
+        undefined,
+        false,
+        true,
+        streamFactory,
+        "dep-cvmlr5rlg21ba85q68tb",
+      ),
+    );
+    const url = new URL(stream!.url, "https://api.test");
+    expect(url.searchParams.getAll("build")).toEqual([
+      "bld-cvmlr5rlg21ba85q68tb",
+    ]);
+  });
+
   it("reopens a terminated build tail while the build is still being followed", () => {
     vi.useFakeTimers();
     try {

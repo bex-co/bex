@@ -59,8 +59,9 @@ func TestRenderEventDetailsMatchTheirMember(t *testing.T) {
 		// buildStatus / reason); Pre Deploy Started/Ended carry
 		// deployCommandExecutionId. Only the deprecated integer status stays
 		// omitted on the ended members.
-		{row: store.ServiceEventRow{Source: store.EventSourceFact, FactType: TypeBuildStarted, DeployID: "dep-1"}},
-		{row: store.ServiceEventRow{Source: store.EventSourceFact, FactType: TypeBuildEnded, DeployID: "dep-1", FactStatus: store.EventStatusSucceeded}, missing: []string{"status"}},
+		{row: store.ServiceEventRow{Source: store.EventSourceFact, FactType: TypeBuildStarted, DeployID: "dep-0123456789abcdefghij"}},
+		{row: store.ServiceEventRow{Source: store.EventSourceFact, FactType: TypeBuildEnded, DeployID: "dep-0123456789abcdefghij", FactStatus: store.EventStatusSucceeded}, missing: []string{"status"}},
+		{row: store.ServiceEventRow{Key: "build:failed", Source: store.EventSourceFact, FactType: TypeBuildEnded, DeployID: "dep-0123456789abcdefghij", FactStatus: store.EventStatusFailed}, missing: []string{"status"}},
 		{row: store.ServiceEventRow{Source: store.EventSourceFact, FactType: TypePreDeployStarted, DeployID: "dep-1"}},
 		{row: store.ServiceEventRow{Key: "pre:legacy", Source: store.EventSourceFact, FactType: TypePreDeployEnded, DeployID: "dep-1", FactStatus: store.EventStatusFailed}, missing: []string{"status"}},
 		// w33/m751: structured failure and cancel reasons on pre_deploy_ended and

@@ -32,27 +32,28 @@ import (
 
 // w33/m590: a build that ran out of its memory ends with Render's
 // build_ended reason.failure.oomKilled.memoryLimit, the same on REST, GraphQL
-// and MCP, listed and by id; a build that failed otherwise keeps the empty
-// reason.
+// and MCP, listed and by id. Every failed build names itself by its bld- id in
+// reason.buildFailed.id beside its failure, as Render's does (w6/m1167).
 func TestBuildEndedOutOfMemoryReadsTheSameOnEverySurface(t *testing.T) {
 	at := time.Date(2026, 11, 23, 9, 0, 0, 0, time.UTC)
-	oom := store.ServiceEventRow{Key: "fact:deploy:dep-oom:build_ended", At: at, Source: store.EventSourceFact,
-		FactType: events.TypeBuildEnded, DeployID: "dep-oom", FactStatus: store.EventStatusFailed,
+	oom := store.ServiceEventRow{Key: "fact:deploy:dep-oom00000000000000000:build_ended", At: at, Source: store.EventSourceFact,
+		FactType: events.TypeBuildEnded, DeployID: "dep-oom00000000000000000", FactStatus: store.EventStatusFailed,
 		ReasonCode: store.EventReasonOOMKilled, BuildMemoryLimit: "8G"}
-	failed := store.ServiceEventRow{Key: "fact:deploy:dep-exit:build_ended", At: at.Add(-time.Hour), Source: store.EventSourceFact,
-		FactType: events.TypeBuildEnded, DeployID: "dep-exit", FactStatus: store.EventStatusFailed}
+	failed := store.ServiceEventRow{Key: "fact:deploy:dep-crash000000000000000:build_ended", At: at.Add(-time.Hour), Source: store.EventSourceFact,
+		FactType: events.TypeBuildEnded, DeployID: "dep-crash000000000000000", FactStatus: store.EventStatusFailed}
 	base := &core.Base{Client: fakeClient(eventsApp()), Namespace: "default", Authz: &fakeChecker{allow: true}}
 	h, srv := serverWith(t, base, Deps{EventStore: &fakeEventStore{rows: []store.ServiceEventRow{oom, failed}}})
 
-	want := map[string]any{"failure": map[string]any{"evicted": false, "oomKilled": map[string]any{"memoryLimit": "8G"}}}
-	empty := map[string]any{}
+	want := map[string]any{"buildFailed": map[string]any{"id": "bld-oom00000000000000000"},
+		"failure": map[string]any{"evicted": false, "oomKilled": map[string]any{"memoryLimit": "8G"}}}
+	buildFailed := map[string]any{"buildFailed": map[string]any{"id": "bld-crash000000000000000"}, "failure": map[string]any{"evicted": false}}
 
 	res := do(t, h, http.MethodGet, "/v1/services/web/events?startTime=2026-11-01T00:00:00Z", testToken, "")
 	var rest []restEvent
 	if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &rest) != nil || len(rest) != 2 {
 		t.Fatalf("REST events: %d %s", res.Code, res.Body.String())
 	}
-	for i, wantReason := range []map[string]any{want, empty} {
+	for i, wantReason := range []map[string]any{want, buildFailed} {
 		d := rest[i].Event.Details
 		if d["buildStatus"] != "failed" || !reflect.DeepEqual(d["reason"], wantReason) {
 			t.Errorf("REST build_ended %d details = %v, want buildStatus failed and reason %v", i, d, wantReason)
@@ -65,7 +66,7 @@ func TestBuildEndedOutOfMemoryReadsTheSameOnEverySurface(t *testing.T) {
 	// The by-id read, which a webhook receiver makes, through the core REST's
 	// GET /v1/events/{id} shares with GraphQL and MCP.
 	id := ids.Derive(ids.Event, oom.Key)
-	query := fmt.Sprintf(`{ serviceEvent(id: %q) { type details { reasonCode memoryLimit reason { failure { evicted oomKilled { memoryLimit } } } } } }`, id)
+	query := fmt.Sprintf(`{ serviceEvent(id: %q) { type details { reasonCode memoryLimit reason { buildFailed { id } failure { evicted oomKilled { memoryLimit } } } } } }`, id)
 	gqlEvent, _ := gql(t, h, query)["serviceEvent"].(map[string]any)
 	gqlDetails, _ := gqlEvent["details"].(map[string]any)
 	if gqlDetails["reasonCode"] != store.EventReasonOOMKilled || gqlDetails["memoryLimit"] != "8G" || !reflect.DeepEqual(gqlDetails["reason"], want) {
@@ -73,7 +74,7 @@ func TestBuildEndedOutOfMemoryReadsTheSameOnEverySurface(t *testing.T) {
 	}
 
 	mcpEvents := callListServiceEvents(t, srv, map[string]any{"serviceId": "web", "startTime": "2026-11-01T00:00:00Z"})
-	if len(mcpEvents) != 2 || !reflect.DeepEqual(mcpEvents[0].Event.Details["reason"], want) || !reflect.DeepEqual(mcpEvents[1].Event.Details["reason"], empty) {
+	if len(mcpEvents) != 2 || !reflect.DeepEqual(mcpEvents[0].Event.Details["reason"], want) || !reflect.DeepEqual(mcpEvents[1].Event.Details["reason"], buildFailed) {
 		t.Errorf("MCP list_service_events = %+v, want REST's reasons", mcpEvents)
 	}
 	if got := callGetServiceEvent(t, srv, id); !reflect.DeepEqual(got.Details["reason"], want) {

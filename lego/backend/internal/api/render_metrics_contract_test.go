@@ -1504,14 +1504,16 @@ func TestRenderMetricsScopeInstanceAndBreakdownAnswerRendersLiveRead(t *testing.
 // relays from REST (w6/368).
 func TestRenderLogValuesListTheSevenLabels(t *testing.T) {
 	at := currentHour()
-	const ws, web, quiet, dep, failed = "tea-a", "srv-1", "srv-2", "dep-1", "dep-2"
+	const ws, web, quiet, dep, failed = "tea-a", "srv-1", "srv-2", "dep-built000000000000000", "dep-failed00000000000000"
+	// Each deploy's build is a bld- id of its own (w6/m1167).
+	const bld, bldFailed = "bld-built000000000000000", "bld-failed00000000000000"
 	webApp := eventsApp()
 	quietApp := &appv1alpha1.App{
 		ObjectMeta: metav1.ObjectMeta{Name: "quiet", Namespace: "default",
 			Labels: map[string]string{store.LabelAppID: quiet, core.LabelTenant: ws}},
 		Spec: appv1alpha1.AppSpec{Image: "quiet:v1"},
 	}
-	// dep-1's build pod wrote a line; dep-2's build failed before its pod
+	// dep's build pod wrote a line; failed's build failed before its pod
 	// wrote one, so only its platform lines carry it.
 	built, finished := at.Add(-6*time.Minute), at.Add(-5*time.Minute)
 	retried, failedAt := at.Add(-3*time.Minute), at.Add(-2*time.Minute)
@@ -1546,8 +1548,9 @@ func TestRenderLogValuesListTheSevenLabels(t *testing.T) {
 			switch {
 			case !isWeb:
 			case label == "pod" && isBuild:
-				// A build filter selects its builds' Job pods (includeJobsMatcher).
-				if !strings.Contains(query, "pod=~") || strings.Contains(query, buildJob) {
+				// A build filter selects its builds' Job pods, or no pod for
+				// a build it does not know (includeJobsMatcher).
+				if !strings.Contains(query, "pod=") || strings.Contains(query, buildJob) {
 					values = fmt.Sprintf("[%q]", buildPod)
 				}
 			case label == "pod":
@@ -1611,14 +1614,16 @@ func TestRenderLogValuesListTheSevenLabels(t *testing.T) {
 		{"resource", "", []string{quiet, web}, []string{web}},
 		{"resource", "type=request", []string{web}, []string{}},
 		{"resource", "type=build", []string{web}, []string{web}},
-		{"build", "", []string{web}, []string{dep, failed}},
-		{"build", "type=build&build=" + dep, []string{web}, []string{dep}},
-		{"build", "build=" + failed, []string{web}, []string{failed}},
+		{"build", "", []string{web}, []string{bld, bldFailed}},
+		{"build", "type=build&build=" + bld, []string{web}, []string{bld}},
+		{"build", "build=" + bldFailed, []string{web}, []string{bldFailed}},
+		// A deploy's own id names no build, as on Render.
+		{"build", "build=" + dep, []string{web}, []string{}},
 		// A level filter keeps a build's own lines and drops the platform's.
-		{"build", "level=info", []string{web}, []string{dep}},
+		{"build", "level=info", []string{web}, []string{bld}},
 		{"build", "type=app", []string{web}, []string{}},
 		{"build", "type=request", []string{web}, []string{}},
-		{"build", "", []string{quiet, web}, []string{dep, failed}},
+		{"build", "", []string{quiet, web}, []string{bld, bldFailed}},
 		{"path", "", []string{web}, []string{}},
 		{"text", "", []string{web}, []string{}},
 		{"task", "", []string{web}, []string{}},

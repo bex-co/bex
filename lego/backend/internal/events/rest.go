@@ -101,7 +101,7 @@ type renderDetails struct {
 	BuildStatus string `json:"buildStatus,omitempty"`
 	// BuildID is Render's buildId (w9/m345, w4/m510, w4/710): for
 	// build_started, build_ended and pipeline_minutes_exhausted, the deploy's
-	// dep- id (or bld- id for a build-source carrier); for deploy_started and
+	// bld- id (w6/m1167); for deploy_started and
 	// deploy_ended, the build-source bld- id when the deploy shipped one; for
 	// artifact_fetch_failed, the build-source bld- id that could not be fetched.
 	BuildID string `json:"buildId,omitempty"`
@@ -578,8 +578,6 @@ func renderRunDetails(d *renderDetails, e *Event) {
 		if e.Details.EndReason != nil {
 			d.Reason = e.Details.EndReason
 		}
-	case TypePipelineMinutesExhausted:
-		d.BuildID = cmp.Or(e.Details.BuildID, e.Details.DeployID)
 	case TypeServerRestarted:
 		d.User = nil
 	}

@@ -452,7 +452,7 @@ func TestBuildReadsListTheDeploysThatShipIt(t *testing.T) {
 		Namespace: "default", Carrier: bdsID, Image: "registry.local/mono:new"}); err != nil {
 		t.Fatal(err)
 	}
-	pushedID := BuildID(pushed.ID)
+	pushedID := store.DeployBuildID(pushed.ID)
 
 	data := do(`{ chosen: build(buildSourceId:"` + bdsID + `", id:"` + chosenID + `") { ` + refFields + ` }
 		pushed: build(buildSourceId:"` + bdsID + `", id:"` + pushedID + `") { ` + refFields + ` }

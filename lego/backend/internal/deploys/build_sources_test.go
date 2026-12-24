@@ -66,7 +66,7 @@ func TestTriggerBuildDeploysTheCarrierAndReportsABuild(t *testing.T) {
 	if len(rows) != 1 {
 		t.Fatalf("carrier deploy rows = %d, want 1", len(rows))
 	}
-	if b.ID != BuildID(rows[0].ID) || b.BuildSourceID != "bds-git" || b.BuildRun == nil || b.BuildRun.ID != rows[0].ID || b.BuildRun.Status != "created" || b.BuildRun.Runtime != "node" || b.Image != nil {
+	if b.ID != store.DeployBuildID(rows[0].ID) || b.BuildSourceID != "bds-git" || b.BuildRun == nil || b.BuildRun.ID != rows[0].ID || b.BuildRun.Status != "created" || b.BuildRun.Runtime != "node" || b.Image != nil {
 		t.Fatalf("build = %+v (run %+v), want the derived id of %s, created, node", b, b.BuildRun, rows[0].ID)
 	}
 
@@ -261,8 +261,8 @@ func TestBuildSucceededDeploysLinkedAutoDeployServices(t *testing.T) {
 		if n := len(ds.byApp[id]); n != 1 || ds.byApp[id][0].Trigger != store.TriggerNewCommit {
 			t.Fatalf("%s deploys = %+v, want one new_commit deploy", id, ds.byApp[id])
 		}
-		if ds.builds[id] != built || ds.byApp[id][0].BuildID != BuildID(carrierDeploy) {
-			t.Errorf("%s row build = %q, deploy buildId %q; want %s from %s", id, ds.builds[id], ds.byApp[id][0].BuildID, built, BuildID(carrierDeploy))
+		if ds.builds[id] != built || ds.byApp[id][0].BuildID != store.DeployBuildID(carrierDeploy) {
+			t.Errorf("%s row build = %q, deploy buildId %q; want %s from %s", id, ds.builds[id], ds.byApp[id][0].BuildID, built, store.DeployBuildID(carrierDeploy))
 		}
 		// w2/m262 t005: the deploy reports the build's commit, as Render's does.
 		if d := ds.byApp[id][0]; d.Commit != "abc1234" || d.CommitMessage != "ship the monorepo" {
@@ -311,11 +311,11 @@ func TestLinkedDeploysCarryAndAcceptABuildID(t *testing.T) {
 	svc, cl := newService(ds, builtCarrier("bds-1", "zot/src@sha256:new"), linkedService("web", "srv-1", "bds-1", "", false), sampleApp("api", "srv-2"))
 
 	d, err := svc.Trigger(ctx, "web", TriggerParams{})
-	if err != nil || d.BuildID != BuildID(live.ID) || ds.byApp["srv-1"][0].BuildID != BuildID(live.ID) {
-		t.Fatalf("deploy = %+v, %v; want buildId %s on the view and the row", d, err, BuildID(live.ID))
+	if err != nil || d.BuildID != store.DeployBuildID(live.ID) || ds.byApp["srv-1"][0].BuildID != store.DeployBuildID(live.ID) {
+		t.Fatalf("deploy = %+v, %v; want buildId %s on the view and the row", d, err, store.DeployBuildID(live.ID))
 	}
-	d, err = svc.Trigger(ctx, "web", TriggerParams{BuildID: BuildID(old.ID)})
-	if err != nil || d.BuildID != BuildID(old.ID) || getApp(t, cl, "web").Spec.BuildSource.Image != "zot/src@sha256:old" {
+	d, err = svc.Trigger(ctx, "web", TriggerParams{BuildID: store.DeployBuildID(old.ID)})
+	if err != nil || d.BuildID != store.DeployBuildID(old.ID) || getApp(t, cl, "web").Spec.BuildSource.Image != "zot/src@sha256:old" {
 		t.Fatalf("deploy of the older build = %+v, %v (image %s)", d, err, getApp(t, cl, "web").Spec.BuildSource.Image)
 	}
 
@@ -325,12 +325,12 @@ func TestLinkedDeploysCarryAndAcceptABuildID(t *testing.T) {
 		code          string
 		sentinel      error
 	}{
-		{"unknown build", "web", TriggerParams{BuildID: BuildID(ids.New(ids.Deploy))}, buildNotFoundCode, core.ErrNotFound},
+		{"unknown build", "web", TriggerParams{BuildID: store.DeployBuildID(ids.New(ids.Deploy))}, buildNotFoundCode, core.ErrNotFound},
 		{"not a build id", "web", TriggerParams{BuildID: old.ID}, buildNotFoundCode, core.ErrNotFound},
-		{"failed build", "web", TriggerParams{BuildID: BuildID(failed.ID)}, buildNotSucceededCode, core.ErrConflict},
-		{"with commitId", "web", TriggerParams{BuildID: BuildID(old.ID), CommitID: "abc"}, "", core.ErrBadRequest},
-		{"with deployMode", "web", TriggerParams{BuildID: BuildID(old.ID), DeployMode: "build_and_deploy"}, "", core.ErrBadRequest},
-		{"unlinked service", "api", TriggerParams{BuildID: BuildID(old.ID)}, "", core.ErrBadRequest},
+		{"failed build", "web", TriggerParams{BuildID: store.DeployBuildID(failed.ID)}, buildNotSucceededCode, core.ErrConflict},
+		{"with commitId", "web", TriggerParams{BuildID: store.DeployBuildID(old.ID), CommitID: "abc"}, "", core.ErrBadRequest},
+		{"with deployMode", "web", TriggerParams{BuildID: store.DeployBuildID(old.ID), DeployMode: "build_and_deploy"}, "", core.ErrBadRequest},
+		{"unlinked service", "api", TriggerParams{BuildID: store.DeployBuildID(old.ID)}, "", core.ErrBadRequest},
 	} {
 		_, err := svc.Trigger(ctx, tc.service, tc.p)
 		if !errors.Is(err, tc.sentinel) || codeOf(err) != tc.code {
@@ -370,18 +370,18 @@ func TestTriggerBuildIDRefusesABuildThatIsNoLongerStored(t *testing.T) {
 	svc, _ := newService(ds, carrier, linkedService("web", "srv-1", "bds-1", "", false))
 
 	// A succeeded build the registry still holds still deploys.
-	if _, err := svc.Trigger(ctx, "web", TriggerParams{BuildID: BuildID(prev.ID)}); err != nil {
+	if _, err := svc.Trigger(ctx, "web", TriggerParams{BuildID: store.DeployBuildID(prev.ID)}); err != nil {
 		t.Fatalf("deploy of a stored build: %v", err)
 	}
 
 	before, _ := ds.ListDeploys(ctx, "srv-1", store.DeployFilter{Limit: 50})
-	_, err := svc.Trigger(ctx, "web", TriggerParams{BuildID: BuildID(old.ID)})
+	_, err := svc.Trigger(ctx, "web", TriggerParams{BuildID: store.DeployBuildID(old.ID)})
 	if !errors.Is(err, core.ErrConflict) || codeOf(err) != buildNotSucceededCode {
 		t.Fatalf("deploy of a pruned build = %v (code %q), want a build_not_succeeded conflict", err, codeOf(err))
 	}
 	// It names the build and what to do, without the registry's
 	// cluster-internal host.
-	for _, want := range []string{BuildID(old.ID), "no longer stored", "trigger a new build"} {
+	for _, want := range []string{store.DeployBuildID(old.ID), "no longer stored", "trigger a new build"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("refusal %q does not say %q", err, want)
 		}
@@ -423,11 +423,11 @@ func TestABuildBuiltForAnotherRuntimeCannotBeChosen(t *testing.T) {
 	svc, _ := newService(ds, carrier, linkedService("web", "srv-1", "bds-1", "", false))
 
 	before, _ := ds.ListDeploys(ctx, "srv-1", store.DeployFilter{Limit: 50})
-	_, err = svc.Trigger(ctx, "web", TriggerParams{BuildID: BuildID(node.ID)})
+	_, err = svc.Trigger(ctx, "web", TriggerParams{BuildID: store.DeployBuildID(node.ID)})
 	if !errors.Is(err, core.ErrConflict) || codeOf(err) != buildNotSucceededCode {
 		t.Fatalf("deploy of another runtime's build = %v (code %q), want a build_not_succeeded conflict", err, codeOf(err))
 	}
-	for _, want := range []string{BuildID(node.ID), "built for Node", "runtime is now Docker"} {
+	for _, want := range []string{store.DeployBuildID(node.ID), "built for Node", "runtime is now Docker"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("refusal %q does not say %q", err, want)
 		}
@@ -445,7 +445,7 @@ func TestRollbackCarriesTheRestoredBuildID(t *testing.T) {
 	if won, err := ds.CloseDeploy(ctx, first.ID, store.DeployLive, "web:v1"); err != nil || !won {
 		t.Fatalf("close first live: won=%v err=%v", won, err)
 	}
-	buildID := BuildID(ids.New(ids.Deploy))
+	buildID := store.DeployBuildID(ids.New(ids.Deploy))
 	ds.byApp["srv-1"][0].BuildID = buildID
 	bad, _ := ds.CreateDeploy(ctx, "srv-1", "api", "web:bad", 2, store.CommitInfo{}, "")
 	if won, err := ds.CloseDeploy(ctx, bad.ID, store.DeployUpdateFailed, ""); err != nil || !won {
@@ -910,8 +910,8 @@ func TestBuildSourceHistoricalProvenanceAcrossSourceSwitches(t *testing.T) {
 	carrier.Spec.Repo = "https://github.com/acme/repo-b"
 	svc, cl := newService(ds, carrier)
 
-	imgBuildID := BuildID(imgDep.ID)
-	gitBuildID := BuildID(gitDep.ID)
+	imgBuildID := store.DeployBuildID(imgDep.ID)
+	gitBuildID := store.DeployBuildID(gitDep.ID)
 
 	assertViews := func(t *testing.T, label string) {
 		t.Helper()
@@ -1032,7 +1032,7 @@ func TestBuildSourceBuildsRequireViewActivity(t *testing.T) {
 		UpdatedAt: time.Now().UTC(),
 	}
 	ds.byApp["bds-act"] = []store.Deploy{dep}
-	buildID := BuildID(dep.ID)
+	buildID := store.DeployBuildID(dep.ID)
 
 	authz := roleAuthzChecker{
 		allowed: map[string]map[string]bool{
@@ -1217,7 +1217,7 @@ func TestBuildSucceededPromotesAwaitingCreateDeployAndSkipsCreationPending(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	buildID := BuildID(carrierDeploy.ID)
+	buildID := store.DeployBuildID(carrierDeploy.ID)
 	createDeploy, err := ds.CreateAwaitingBuildDeploy(ctx, svcID, store.TriggerCreate, buildID, carrierDeploy.CommitInfo(), "user-creator")
 	if err != nil {
 		t.Fatal(err)

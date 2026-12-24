@@ -4696,19 +4696,30 @@ func (s *PGStore) DeployIDByGeneration(ctx context.Context, appID string, genera
 	return id, err
 }
 
+// DeployBuildID is the public `bld-` id of the build deploy deployID ran: its
+// id re-kinded (id.Rekind), so a build maps back to its deploy without a
+// lookup. A Build Source carrier's build (ADR097) and a service's or a cron
+// job's (w6/m1167) are named alike, so a build line, a build event and a
+// forwarded line's build tag name one build by one id. Render mints a
+// service build's id apart from its deploy's; bex's shares the deploy's 20
+// characters. "" for an id of no registered kind.
+func DeployBuildID(deployID string) string {
+	bld, _ := ids.Rekind(ids.Build, deployID)
+	return bld
+}
+
 // DeployRefs are the public ids a log line is tagged with: the deploy a
 // release belongs to and its build (bld-): the build source build a release
-// shipped from, else the deploy's own build id (id.Rekind of its dep- id), so
-// a deploy that builds is never left without one (w2/129). Build is "" only
-// when Deploy is.
+// shipped from, else the deploy's own build (DeployBuildID), so a deploy that
+// builds is never left without one (w2/129). Build is "" only when Deploy is.
 type DeployRefs struct{ Deploy, Build string }
 
 // withBuild fills a row's build id: the recorded build source build, else the
-// deploy's own Rekind-ed id. The id derives from the deploy id, so rows
+// deploy's own (DeployBuildID). The id derives from the deploy id, so rows
 // written before this answer too and no migration is needed.
 func withBuild(r DeployRefs) DeployRefs {
 	if r.Build == "" && r.Deploy != "" {
-		r.Build, _ = ids.Rekind(ids.Build, r.Deploy)
+		r.Build = DeployBuildID(r.Deploy)
 	}
 	return r
 }

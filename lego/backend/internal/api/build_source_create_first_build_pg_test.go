@@ -34,7 +34,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
-	"github.com/bex-co/bex/lego/backend/internal/deploys"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/rendertest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -151,7 +150,7 @@ func TestPGCreateServiceOnRunningFirstBuildCrossSurface(t *testing.T) {
 		t.Fatalf("carrier deploys = %+v, %v; want 1 open initial build", carrierDeploys, err)
 	}
 	firstCarrierDeploy := carrierDeploys[0]
-	firstBuildID := deploys.BuildID(firstCarrierDeploy.ID)
+	firstBuildID := store.DeployBuildID(firstCarrierDeploy.ID)
 
 	type createdSvc struct {
 		label    string

@@ -375,7 +375,8 @@ describe.each(["deploy", "source"] as const)("%s build search", (kind) => {
       ),
     ).toMatchObject({
       type: "build",
-      build: deploy ? "dep-first" : "bld-first",
+      // A deploy's build is its own bld- id, as a Build Source's (w6/m1167).
+      build: "bld-first",
       startTime: stamp(0),
       text: posix,
       textMode: "display",

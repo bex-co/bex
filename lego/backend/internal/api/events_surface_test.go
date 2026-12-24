@@ -362,8 +362,8 @@ func TestGetEventHonorsNamedWorkspace(t *testing.T) {
 func TestLifecycleFactStatusAcrossSurfaces(t *testing.T) {
 	at := time.Date(2026, 7, 31, 12, 0, 0, 0, time.UTC)
 	fake := &fakeEventStore{rows: []store.ServiceEventRow{{
-		Key: "fact:deploy:dep-1:build_ended", At: at, Source: store.EventSourceFact,
-		FactType: string(store.EventFactBuildEnded), FactStatus: "failed", DeployID: "dep-1",
+		Key: "fact:deploy:dep-0123456789abcdefghij:build_ended", At: at, Source: store.EventSourceFact,
+		FactType: string(store.EventFactBuildEnded), FactStatus: "failed", DeployID: "dep-0123456789abcdefghij",
 	}}}
 	base := &core.Base{Client: fakeClient(eventsApp()), Namespace: "default", Authz: &fakeChecker{allow: true}}
 	h, srv := serverWith(t, base, Deps{EventStore: fake})
@@ -1474,9 +1474,9 @@ func TestPreDeployEndedAndDeployEndedReasonsSurfaceParity(t *testing.T) {
 			PreDeployEnd: store.DeployEnd{TimedOutSeconds: 1800},
 		},
 		{
-			Key: "dep-build:ended", At: baseAt.Add(-8 * time.Minute),
+			Key: "dep-build000000000000000:ended", At: baseAt.Add(-8 * time.Minute),
 			Source: store.EventSourceDeploy, Phase: store.EventPhaseEnded,
-			DeployID: "dep-build", Status: store.DeployBuildFailed,
+			DeployID: "dep-build000000000000000", Status: store.DeployBuildFailed,
 		},
 	}}
 	base := &core.Base{Client: fakeClient(app), Namespace: "default", Authz: &fakeChecker{allow: true}}
@@ -1491,7 +1491,8 @@ func TestPreDeployEndedAndDeployEndedReasonsSurfaceParity(t *testing.T) {
 		`{"failure":{"evicted":false,"nonZeroExit":1}}`,
 		`{"failure":{"evicted":false,"nonZeroExit":137,"oomKilled":{"memoryLimit":"2Gi"}}}`,
 		`{"failure":{"evicted":false,"timedOutSeconds":1800}}`,
-		`{"buildFailed":{"id":"dep-build"}}`,
+		// The failed build is named by its bld- id (w6/m1167).
+		`{"buildFailed":{"id":"bld-build000000000000000"}}`,
 	}
 
 	mustMarshal := func(v any) string {

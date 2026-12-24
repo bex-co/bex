@@ -26,6 +26,7 @@ import {
   type OlderLogPages,
 } from "@/features/logs/hooks/use-older-log-pages";
 import type { DeployLogContext } from "../lib/log-range";
+import { deployBuildId } from "../lib/deploy-build-id";
 import { isLogStoreUnavailable } from "@/features/logs/lib/log-store";
 
 /** The deploy viewer's type buckets; Application is everything but build. */
@@ -166,10 +167,11 @@ export function useDeployLogs(
     !hasPreDeploy || skipApp,
   );
   const app = useBuildLogWindow(LOG_TYPE_APP, window, filters, poll, skipApp);
-  // For a service the public build ID is its deploy ID (build_filter.go).
+  // The tail follows the deploy's build by its own `bld-` id: bex-api reads
+  // no build line for a deploy's `dep-` id, as Render does (w6/m1167).
   const liveBuild = useBuildLogTail(
     resource,
-    deployId,
+    deployId ? deployBuildId(deployId) : undefined,
     startTime,
     followBuild && !skipBuild && !context,
     filters,

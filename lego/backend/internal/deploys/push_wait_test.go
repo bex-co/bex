@@ -150,8 +150,8 @@ func TestFanoutBehindAnUnadoptedDeployShipsItsBuildOnceThatEnds(t *testing.T) {
 		t.Fatalf("the fan-out behind a deploy not adopted yet wrote build %q to the service", ds.builds["srv-1"])
 	}
 	waiting := ds.byApp["srv-1"][0]
-	if waiting.Status != store.DeployQueued || !waiting.Deferred || ds.requests[waiting.ID].BuildID != BuildID(carrierDeploy.ID) {
-		t.Fatalf("fan-out deploy = %+v (request %+v), want it waiting on build %s", waiting, ds.requests[waiting.ID], BuildID(carrierDeploy.ID))
+	if waiting.Status != store.DeployQueued || !waiting.Deferred || ds.requests[waiting.ID].BuildID != store.DeployBuildID(carrierDeploy.ID) {
+		t.Fatalf("fan-out deploy = %+v (request %+v), want it waiting on build %s", waiting, ds.requests[waiting.ID], store.DeployBuildID(carrierDeploy.ID))
 	}
 	if ds.builds["srv-6"] != built || ds.byApp["srv-6"][0].Deferred {
 		t.Fatalf("first deploy's build = %q (deploys %+v), want the fan-out to ship %s at once", ds.builds["srv-6"], ds.byApp["srv-6"], built)

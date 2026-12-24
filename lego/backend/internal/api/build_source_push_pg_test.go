@@ -32,7 +32,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
-	"github.com/bex-co/bex/lego/backend/internal/deploys"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -316,7 +315,7 @@ func TestPGBuildSourcePushToBuildAndFanoutCrossSurface(t *testing.T) {
 	if pushedDeploy.Trigger != store.TriggerNewCommit || pushedDeploy.Commit != commitSHA || pushedDeploy.BuildDeployScope != "" {
 		t.Fatalf("pushed carrier deploy = %+v, want trigger=new_commit commit=%s empty scope", pushedDeploy, commitSHA)
 	}
-	wantBuildID := deploys.BuildID(pushedDeploy.ID)
+	wantBuildID := store.DeployBuildID(pushedDeploy.ID)
 	wantCommitURL := repoURL + "/commit/" + commitSHA
 
 	// Verify identical build fields across REST, GraphQL, and MCP.

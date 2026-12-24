@@ -54,10 +54,13 @@ const (
 	deployCanceled   = "==> Deploy canceled"
 	cancelWindowFrom = "2026-12-01T09:27:00Z"
 	cancelWindowTo   = "2026-12-01T09:30:00Z"
+	// The canceled deploy and the build it ran (store.DeployBuildID).
+	cancelDeploy = "dep-cancel00000000000000"
+	cancelBuild  = "bld-cancel00000000000000"
 )
 
 func canceledMidBuild() DeployProgress {
-	return DeployProgress{ID: "dep-cancel", Generation: 7, Status: "canceled", Built: true, Commit: "039c347aaaa",
+	return DeployProgress{ID: cancelDeploy, Generation: 7, Status: "canceled", Built: true, Commit: "039c347aaaa",
 		CreatedAt: cancelCreated, StartedAt: cancelStarted, FinishedAt: cancelFinished}
 }
 
@@ -197,7 +200,7 @@ func TestAHeldVerdictKeepsTheIDItHasAtTheClose(t *testing.T) {
 	held, _ := canceledBuildService(t, canceledMidBuild(), buildOutput(downloadingCache, cancelLateLine))
 	early, _ := canceledBuildService(t, canceledMidBuild())
 
-	tail := progressEntry("dep-cancel", cancelFinished, deployCanceled)
+	tail := progressEntry(cancelDeploy, cancelFinished, deployCanceled)
 	setLogEntryResource(&tail, "web")
 	atClose := line(onePage(t, early), deployCanceled)
 	moved := line(onePage(t, held), deployCanceled)
@@ -224,7 +227,7 @@ func TestAVerdictAfterTheBuildsLastLineKeepsItsMoment(t *testing.T) {
 	if want := []string{"==> Build queued", cancelBuilding, downloadingCache, deployCanceled}; !slices.Equal(got, want) {
 		t.Errorf("lines = %v, want %v", got, want)
 	}
-	verdict := progressEntry("dep-cancel", cancelFinished, deployCanceled)
+	verdict := progressEntry(cancelDeploy, cancelFinished, deployCanceled)
 	setLogEntryResource(&verdict, "web")
 	if l := line(logs, deployCanceled); l.Timestamp != verdict.Timestamp || l.ID != logID(verdict) {
 		t.Errorf("verdict = %s %s, want %s %s", l.Timestamp, l.ID, verdict.Timestamp, logID(verdict))
@@ -294,8 +297,8 @@ func TestBuildDiscoveryFindsAHeldVerdict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(got, "dep-cancel") {
-		t.Errorf("builds = %v, want dep-cancel among them", got)
+	if !slices.Contains(got, cancelBuild) {
+		t.Errorf("builds = %v, want %s among them", got, cancelBuild)
 	}
 	if got, err := svc.LogLabelValues(context.Background(), LabelInstance, q); err != nil || len(got) != 0 {
 		t.Errorf("instances = %v (%v), want none", got, err)

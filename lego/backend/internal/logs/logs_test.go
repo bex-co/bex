@@ -957,7 +957,7 @@ func TestFollowBuildLogsNoActivePodIsNamedTerminalOutcome(t *testing.T) {
 // lines earned, no terminal line yet.
 func inFlightDeploy() DeployProgress {
 	return DeployProgress{
-		ID:        "dep-progress-1",
+		ID:        "dep-progress100000000000",
 		Status:    "build_in_progress",
 		Commit:    "abc1234def5678",
 		CreatedAt: time.Date(2026, 7, 17, 20, 16, 14, 0, time.UTC),
@@ -1012,10 +1012,13 @@ func TestQueryLogsSynthesizesProgressLinesForExplicitBuildType(t *testing.T) {
 		if e.Message == "#1 real build line" {
 			continue
 		}
-		// A platform line names its deploy as its build, and no instance
-		// (w6/m1163).
-		if e.Labels[LabelType] != LogTypeBuild || e.Labels[LabelBuild] != "dep-progress-1" || e.Labels[LabelInstance] != "" || e.Labels["container"] != progressContainer {
+		// A platform line names its deploy's build (w6/m1167), and no
+		// instance (w6/m1163), and is named by its deploy.
+		if e.Labels[LabelType] != LogTypeBuild || e.Labels[LabelBuild] != "bld-progress100000000000" || e.Labels[LabelInstance] != "" || e.Labels["container"] != progressContainer {
 			t.Errorf("synthesized labels = %+v", e.Labels)
+		}
+		if id := logID(e); !strings.HasPrefix(id, "dep-progress100000000000-") {
+			t.Errorf("synthesized line %q id = %s, want it named by its deploy", e.Message, id)
 		}
 	}
 

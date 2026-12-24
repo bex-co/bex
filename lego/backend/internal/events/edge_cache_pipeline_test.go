@@ -141,8 +141,8 @@ func TestGetOfAProfileSaveThatChangedNothingIsNotFound(t *testing.T) {
 
 func TestPipelineMinutesExhaustedNamesTheRefusedBuildAndItsTrigger(t *testing.T) {
 	row := store.ServiceEventRow{
-		Key: "fact:deploy:dep-9:pipeline_minutes_exhausted", At: now, Source: store.EventSourceFact,
-		FactType: TypePipelineMinutesExhausted, DeployID: "dep-9", Trigger: store.TriggerManual, Caller: "user-x",
+		Key: "fact:deploy:dep-refused0000000000000:pipeline_minutes_exhausted", At: now, Source: store.EventSourceFact,
+		FactType: TypePipelineMinutesExhausted, DeployID: "dep-refused0000000000000", Trigger: store.TriggerManual, Caller: "user-x",
 	}
 	ev := view(row, "web")
 	if ev.Type != TypePipelineMinutesExhausted {
@@ -159,8 +159,8 @@ func TestPipelineMinutesExhaustedNamesTheRefusedBuildAndItsTrigger(t *testing.T)
 		t.Fatal(err)
 	}
 	tr := got.Trigger
-	if got.BuildID != "dep-9" {
-		t.Errorf("buildId = %q, want the refused deploy dep-9", got.BuildID)
+	if got.BuildID != "bld-refused0000000000000" {
+		t.Errorf("buildId = %q, want the refused deploy's build bld-refused0000000000000 (w6/m1167)", got.BuildID)
 	}
 	for name, flag := range map[string]*bool{"firstBuild": tr.FirstBuild, "envUpdated": tr.EnvUpdated, "deployedByRender": tr.DeployedByRender, "clearCache": tr.ClearCache, "rollback": tr.Rollback} {
 		if flag == nil || *flag {

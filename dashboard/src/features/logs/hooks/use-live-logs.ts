@@ -62,7 +62,7 @@ export function subscribeUrl(opts: {
   /** A project view's scope (w3/m505): sent instead of `resource`; bex-api
    *  resolves the view's resources and follows them all. */
   project?: ProjectLogScope;
-  /** One service build (`dep-…`) or Build Source build (`bld-…`). */
+  /** One build (`bld-…`): a service's, a cron job's or a Build Source's. */
   build?: string;
   /** Scope a sandbox group's tail to one of its sandboxes (`sbx-…`, w1/m757). */
   sandbox?: string;
@@ -143,7 +143,7 @@ export interface UseLiveLogsOptions {
   resource: string;
   /** Tail a project view (w3/m505) instead of `resource`. */
   project?: ProjectLogScope;
-  /** One service build (`dep-…`) or Build Source build (`bld-…`). */
+  /** One build (`bld-…`): a service's, a cron job's or a Build Source's. */
   build?: string;
   /** Scope a sandbox group's tail to one of its sandboxes (`sbx-…`, w1/m757). */
   sandbox?: string;

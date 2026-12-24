@@ -24,38 +24,38 @@ import (
 	"strings"
 	"time"
 
-	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // LabelBuild is the build a build line belongs to: Render's `build` log label
 // and filter, added to its contract on 2026-11-16 (w8/m442, ADR018 round 8).
-// A service build's ID is its deploy's `dep-` id (the id
-// pipeline_minutes_exhausted's buildId carries, w9/m345, and the instance a
-// deploy's platform lines carry). A Build Source carrier's build ID is its
-// public `bld-` id (id.Rekind of the carrier's deploy row, ADR097, w2/m611).
-// bex's sandbox image builds write no log lines, so no line carries an `sbb-`
-// build.
+// A build's ID is its public `bld-` id (store.DeployBuildID), for a service's
+// or a cron job's build as for a Build Source carrier's (ADR097, w2/m611): the id
+// its build_started, build_ended and pipeline_minutes_exhausted events carry
+// (w6/m1167). bex's sandbox image builds write no log lines, so no line
+// carries an `sbb-` build.
 const LabelBuild = "build"
 
-// publicBuildID returns the public build identifier for a deploy row: for a
-// Build Source carrier (TypeBuildSource), its public `bld-` id via id.Rekind;
-// for an ordinary service, the deploy's own `dep-` id.
-func publicBuildID(isBuildSource bool, deployID string) string {
+// buildOwner is the id that names deploy row deployID's build lines in logID
+// (LogEntry.idOwner): a service's deploy id, which its build lines carried
+// as their build until w6/m1167, and a Build Source carrier's `bld-` id, so
+// every build line keeps the id it had. Either one's build is
+// store.DeployBuildID of it, a `bld-` id being its own build.
+func buildOwner(isBuildSource bool, deployID string) string {
 	if isBuildSource {
-		if bld, ok := ids.Rekind(ids.Build, deployID); ok {
-			return bld
-		}
+		return store.DeployBuildID(deployID)
 	}
 	return deployID
 }
 
-// buildIndex names each build Job of an App by the build that ran it (`dep-`
-// for a service, `bld-` for a Build Source carrier), so a build pod's line can
-// carry its build and a build filter can select the Jobs of the builds it
-// names. A build Job is named for its release generation
-// (appv1alpha1.BuildJobName), as scopeToDeploy reads it.
-type buildIndex map[string]string // build Job name → public build id
+// buildIndex names each build Job of an App by the deploy that ran it, as its
+// buildOwner, so a build pod's line can carry its build (store.DeployBuildID)
+// and keep its id, and a build filter can select the Jobs of the builds it
+// names.
+// A build Job is named for its release generation (appv1alpha1.BuildJobName),
+// as scopeToDeploy reads it.
+type buildIndex map[string]string // build Job name → buildOwner of its deploy
 
 // newBuildIndex indexes rows (newest first). A generation two rows share goes
 // to the row that built: the other ran no build of its own.
@@ -68,16 +68,16 @@ func newBuildIndex(app string, rows []DeployProgress, isBuildSource bool) buildI
 			}
 			job := appv1alpha1.BuildJobName(app, appv1alpha1.BuildRevision(d.Generation))
 			if _, taken := index[job]; !taken {
-				index[job] = publicBuildID(isBuildSource, d.ID)
+				index[job] = buildOwner(isBuildSource, d.ID)
 			}
 		}
 	}
 	return index
 }
 
-// buildOf is the build a pod's lines belong to, or "" for a pod no build Job
-// owns (a kpack build, a pre-deploy step).
-func (index buildIndex) buildOf(pod string) string {
+// ownerOf is the buildOwner of the deploy whose build Job ran pod, or "" for a
+// pod no build Job owns (a kpack build, a pre-deploy step).
+func (index buildIndex) ownerOf(pod string) string {
 	// A Job's pod suffix has no dash (isJobPod), so the Job is all before the last.
 	if i := strings.LastIndexByte(pod, '-'); i > 0 && i < len(pod)-1 {
 		return index[pod[:i]]
@@ -85,16 +85,32 @@ func (index buildIndex) buildOf(pod string) string {
 	return ""
 }
 
+// buildOf is the build a pod's lines belong to, or "" for a pod no build Job
+// owns.
+func (index buildIndex) buildOf(pod string) string {
+	return store.DeployBuildID(index.ownerOf(pod))
+}
+
 // jobsOf is the build Jobs of the given builds, sorted.
 func (index buildIndex) jobsOf(builds []string) []string {
 	var jobs []string
-	for job, deploy := range index {
-		if slices.Contains(builds, deploy) {
+	for job, owner := range index {
+		if slices.Contains(builds, store.DeployBuildID(owner)) {
 			jobs = append(jobs, job)
 		}
 	}
 	slices.Sort(jobs)
 	return jobs
+}
+
+// attribute gives e, a line of pod, its build, named by the deploy that ran it
+// as its build named it before (buildOwner). A line of a pod no build Job owns
+// is left as it is.
+func (index buildIndex) attribute(e *LogEntry, pod string) {
+	owner := index.ownerOf(pod)
+	if build := store.DeployBuildID(owner); build != "" {
+		e.Labels[LabelBuild], e.idOwner = build, owner
+	}
 }
 
 // label gives each build pod line its build. A platform line already carries
@@ -103,12 +119,9 @@ func (index buildIndex) label(entries []LogEntry) []LogEntry {
 	if len(index) == 0 {
 		return entries
 	}
-	for _, e := range entries {
-		if e.Labels[LabelType] != LogTypeBuild || e.Labels[LabelBuild] != "" {
-			continue
-		}
-		if build := index.buildOf(e.Labels[LabelInstance]); build != "" {
-			e.Labels[LabelBuild] = build
+	for i := range entries {
+		if e := &entries[i]; e.Labels[LabelType] == LogTypeBuild && e.Labels[LabelBuild] == "" {
+			index.attribute(e, e.Labels[LabelInstance])
 		}
 	}
 	return entries

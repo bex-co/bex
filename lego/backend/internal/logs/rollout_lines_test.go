@@ -193,8 +193,12 @@ func TestARolloutLineIsAnAppLineThatNamesNoInstance(t *testing.T) {
 	if got := messages(read(url.Values{"type": {LogTypeBuild}})); !slices.Equal(got, wantBuild) {
 		t.Errorf("type=build = %q, want the build's lines %q", got, wantBuild)
 	}
-	if got := messages(read(url.Values{"build": {fx.deploy}})); !slices.Equal(got, wantBuild) {
-		t.Errorf("build=%s = %q, want the build's lines %q", fx.deploy, got, wantBuild)
+	const build = "bld-rolloutlines00000001" // the deploy's build (w6/m1167)
+	if got := messages(read(url.Values{"build": {build}})); !slices.Equal(got, wantBuild) {
+		t.Errorf("build=%s = %q, want the build's lines %q", build, got, wantBuild)
+	}
+	if got := messages(read(url.Values{"build": {fx.deploy}})); len(got) != 0 {
+		t.Errorf("build=%s = %q, want none: a deploy's id is not its build's", fx.deploy, got)
 	}
 	// A read naming no type answers both, in time order.
 	all := messages(read(nil))
@@ -253,8 +257,8 @@ func TestARolloutLineIsAnAppLineThatNamesNoInstance(t *testing.T) {
 	if got := values(LabelType, url.Values{"instance": {""}}); !slices.Equal(got, []string{LogTypeRequest}) {
 		t.Errorf("label=type&instance= = %q, want [request]", got)
 	}
-	if got := values(LabelBuild, nil); !slices.Equal(got, []string{fx.deploy}) {
-		t.Errorf("label=build = %q, want the build's %s", got, fx.deploy)
+	if got := values(LabelBuild, nil); !slices.Equal(got, []string{build}) {
+		t.Errorf("label=build = %q, want the build's %s", got, build)
 	}
 	if got := values(LabelInstance, nil); !slices.Equal(got, []string{fx.restarted}) {
 		t.Errorf("label=instance = %q, want the instance once", got)

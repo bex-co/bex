@@ -234,13 +234,13 @@ func TestLinkServicesReusesAnUpToDateBuild(t *testing.T) {
 		if n := len(ds.byApp[f.bds]); n != 1 {
 			t.Fatalf("carrier builds = %d, want none started", n)
 		}
-		if res.Build == nil || res.Build.ID != BuildID(live.ID) {
-			t.Fatalf("build = %+v, want the reused %s", res.Build, BuildID(live.ID))
+		if res.Build == nil || res.Build.ID != store.DeployBuildID(live.ID) {
+			t.Fatalf("build = %+v, want the reused %s", res.Build, store.DeployBuildID(live.ID))
 		}
 		for _, sid := range []string{f.auto, f.auto2} {
 			e := entry(t, res, sid)
 			d, err := ds.GetDeploy(ctx, sid, e.DeployID)
-			if e.Status != LinkStatusLinked || err != nil || d.BuildID != BuildID(live.ID) || d.AwaitingBuild {
+			if e.Status != LinkStatusLinked || err != nil || d.BuildID != store.DeployBuildID(live.ID) || d.AwaitingBuild {
 				t.Errorf("%s = %+v, deploy %+v, %v; want a deploy of the reused build", sid, e, d, err)
 			}
 		}
@@ -297,8 +297,8 @@ func TestLinkServicesWaitsForTheHeadBuildStillRunning(t *testing.T) {
 			if n := len(ds.byApp[f.bds]); n != 1 {
 				t.Fatalf("carrier builds = %d, want only the running one", n)
 			}
-			if res.Build == nil || res.Build.ID != BuildID(running.ID) {
-				t.Fatalf("build = %+v, want the running %s", res.Build, BuildID(running.ID))
+			if res.Build == nil || res.Build.ID != store.DeployBuildID(running.ID) {
+				t.Fatalf("build = %+v, want the running %s", res.Build, store.DeployBuildID(running.ID))
 			}
 			e := entry(t, res, f.auto)
 			if e.Status != LinkStatusLinked || e.DeployID == "" {
@@ -335,7 +335,7 @@ func TestLinkServicesBuildsTheHeadPastARunningBuild(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LinkServices: %v", err)
 	}
-	if n := len(ds.byApp[f.bds]); n != 2 || res.Build == nil || res.Build.ID != BuildID(ds.byApp[f.bds][0].ID) {
+	if n := len(ds.byApp[f.bds]); n != 2 || res.Build == nil || res.Build.ID != store.DeployBuildID(ds.byApp[f.bds][0].ID) {
 		t.Fatalf("build = %+v (%d carrier builds), want a new build of the head", res.Build, n)
 	}
 }
@@ -377,7 +377,7 @@ func TestLinkServicesDeploysABuildThatClosedBeforePlanning(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LinkServices: %v", err)
 	}
-	if n := len(ds.byApp[f.bds]); n != 1 || res.Build == nil || res.Build.ID != BuildID(running.ID) {
+	if n := len(ds.byApp[f.bds]); n != 1 || res.Build == nil || res.Build.ID != store.DeployBuildID(running.ID) {
 		t.Fatalf("build = %+v (%d carrier builds), want the build that went live", res.Build, n)
 	}
 	e := entry(t, res, f.auto)

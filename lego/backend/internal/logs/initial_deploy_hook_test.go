@@ -41,9 +41,9 @@ var hookLive = time.Date(2026, 11, 16, 9, 0, 0, 250_000_000, time.UTC)
 // hookRows is a first deploy that went live, and the deploy that followed it.
 func hookRows() []DeployProgress {
 	return []DeployProgress{
-		{ID: "dep-second", Generation: 2, Status: "live",
+		{ID: depSecond, Generation: 2, Status: "live",
 			CreatedAt: hookLive.Add(20 * time.Second), StartedAt: hookLive.Add(21 * time.Second), FinishedAt: hookLive.Add(50 * time.Second)},
-		{ID: "dep-first", Generation: 1, Status: "deactivated",
+		{ID: depFirst, Generation: 1, Status: "deactivated",
 			CreatedAt: hookLive.Add(-time.Minute), StartedAt: hookLive.Add(-50 * time.Second), FinishedAt: hookLive},
 	}
 }
@@ -138,13 +138,13 @@ func TestInitialDeployHookLinesFollowTheDeploysLiveLine(t *testing.T) {
 	}
 	// Its deploy-scoped build read is the hook's: the deploy built nothing,
 	// and its rollout's lines are app lines (w6/m1166).
-	scoped := inOrder(buildRead(t, svc, LogQuery{Deploy: "dep-first", Since: hookLive.Add(-2 * time.Minute), End: hookLive.Add(time.Minute)}))
+	scoped := inOrder(buildRead(t, svc, LogQuery{Deploy: depFirst, Since: hookLive.Add(-2 * time.Minute), End: hookLive.Add(time.Minute)}))
 	if want := []string{hookLineRunning, "seeded 42 rows", hookLineSucceeded}; !slices.Equal(scoped, want) {
 		t.Fatalf("first deploy's build log = %q\nwant %q", scoped, want)
 	}
 
 	// The deploy that followed carries none of it.
-	second := inOrder(buildRead(t, svc, LogQuery{Deploy: "dep-second", Since: hookLive.Add(-2 * time.Minute), End: hookLive.Add(2 * time.Minute)}))
+	second := inOrder(buildRead(t, svc, LogQuery{Deploy: depSecond, Since: hookLive.Add(-2 * time.Minute), End: hookLive.Add(2 * time.Minute)}))
 	for _, line := range second {
 		if strings.Contains(line, "initial deploy hook") || strings.Contains(line, "Initial deploy hook") {
 			t.Fatalf("the second deploy's log narrates the first deploy's hook: %q", second)
@@ -167,18 +167,18 @@ func TestInitialDeployHookFailureIsALineThatNamesTheHookAndItsExitCode(t *testin
 			t.Fatalf("a failed hook produced a deploy failure line: %q", got)
 		}
 	}
-	// The hook's lines are the platform's, named by the deploy, beside the
-	// hook's own output, which the shipper files under build.
+	// The hook's lines are the platform's, named by the deploy's build, beside
+	// the hook's own output, which the shipper files under build.
 	for _, e := range entries[3:] {
-		if e.Labels[LabelBuild] != "dep-first" || e.Labels[LabelInstance] != "" || e.Labels["container"] != progressContainer || e.Labels[LabelType] != LogTypeBuild {
-			t.Fatalf("hook line %q labels = %v, want a build line of dep-first", e.Message, e.Labels)
+		if e.Labels[LabelBuild] != bldFirst || e.Labels[LabelInstance] != "" || e.Labels["container"] != progressContainer || e.Labels[LabelType] != LogTypeBuild {
+			t.Fatalf("hook line %q labels = %v, want a build line of %s", e.Message, e.Labels, bldFirst)
 		}
 	}
 }
 
 func TestInitialDeployHookStillRunningNarratesOnlyItsStart(t *testing.T) {
 	svc := hookService(hookRows(), hookRun1(appv1alpha1.PreDeployRunning, "", false), nil)
-	got := inOrder(buildRead(t, svc, LogQuery{Deploy: "dep-first", Since: hookLive.Add(-2 * time.Minute)}))
+	got := inOrder(buildRead(t, svc, LogQuery{Deploy: depFirst, Since: hookLive.Add(-2 * time.Minute)}))
 	if got[len(got)-1] != hookLineRunning {
 		t.Fatalf("log = %q, want it to end at the running line", got)
 	}
@@ -225,7 +225,7 @@ func TestInitialDeployHookLinesBelongToTheDeployThatWentLiveUnderTheRun(t *testi
 func TestDeployScopeKeepsItsOwnHookPodAndDropsOtherDeploys(t *testing.T) {
 	var build LogQuery
 	svc := hookService(hookRows(), nil, func(q LogQuery) []LogEntry { build = q; return nil })
-	buildRead(t, svc, LogQuery{Deploy: "dep-second"})
+	buildRead(t, svc, LogQuery{Deploy: depSecond})
 	for pod, dropped := range map[string]bool{
 		"predeploy-web-gen-1-hook-x7k2p": true,  // the first deploy's hook, running inside this deploy's window
 		"predeploy-web-gen-2-hook-ab12c": false, // its own
@@ -255,10 +255,10 @@ func TestDeployScopeKeepsItsOwnHookPodAndDropsOtherDeploys(t *testing.T) {
 		slices.Sort(got)
 		return got
 	}
-	if got := read("dep-first"); !slices.Equal(got, []string{"migrated", "seeded"}) {
+	if got := read(depFirst); !slices.Equal(got, []string{"migrated", "seeded"}) {
 		t.Fatalf("first deploy's pre-deploy read = %q, want its step's and its hook's output", got)
 	}
-	if got := read("dep-second"); !slices.Equal(got, []string{"migrated again"}) {
+	if got := read(depSecond); !slices.Equal(got, []string{"migrated again"}) {
 		t.Fatalf("second deploy's pre-deploy read = %q, want its own step's output only", got)
 	}
 }

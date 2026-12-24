@@ -46,8 +46,8 @@ func TestEdgeCacheAndPipelineEventsAgreeOnEverySurface(t *testing.T) {
 		cache("aud-on:", 0, core.AuditVerbSetCacheProfile, new(true)),
 		cache("aud-purge:", 1, core.AuditVerbPurgeCache, nil),
 		cache("aud-off:", 2, core.AuditVerbSetCacheProfile, new(false)),
-		{Key: "fact:deploy:dep-9:pipeline_minutes_exhausted", At: at.Add(-3 * time.Minute), Source: store.EventSourceFact,
-			FactType: events.TypePipelineMinutesExhausted, DeployID: "dep-9", Trigger: store.TriggerManual, Caller: "user-x"},
+		{Key: "fact:deploy:dep-refused0000000000000:pipeline_minutes_exhausted", At: at.Add(-3 * time.Minute), Source: store.EventSourceFact,
+			FactType: events.TypePipelineMinutesExhausted, DeployID: "dep-refused0000000000000", Trigger: store.TriggerManual, Caller: "user-x"},
 	}}
 	base := &core.Base{Client: fakeClient(eventsApp()), Namespace: "default", Authz: &fakeChecker{allow: true}}
 	// Emails resolve through the identity reader, as in production: Render's
@@ -79,12 +79,12 @@ func TestEdgeCacheAndPipelineEventsAgreeOnEverySurface(t *testing.T) {
 	}
 	pipeline := rest[3].Event.Details
 	trigger, _ := pipeline["trigger"].(map[string]any)
-	if pipeline["buildId"] != "dep-9" || trigger["manual"] != true || trigger["firstBuild"] != false || trigger["user"] == nil {
-		t.Errorf("pipeline_minutes_exhausted details = %v, want buildId dep-9 and the manual deploy's trigger", pipeline)
+	if pipeline["buildId"] != "bld-refused0000000000000" || trigger["manual"] != true || trigger["firstBuild"] != false || trigger["user"] == nil {
+		t.Errorf("pipeline_minutes_exhausted details = %v, want the refused deploy's buildId bld-refused0000000000000 (w6/m1167) and its manual trigger", pipeline)
 	}
 
 	mcpEvents := callListServiceEvents(t, srv, map[string]any{"serviceId": "web", "startTime": "2026-11-01T00:00:00Z"})
-	gqlData := gql(t, h, `{ serviceEvents(serviceId: "web", startTime: "2026-11-01T00:00:00Z") { id type details { deployId edgeCacheTrigger { manual system user { id email } } trigger { manual firstBuild user { id } } } } }`)
+	gqlData := gql(t, h, `{ serviceEvents(serviceId: "web", startTime: "2026-11-01T00:00:00Z") { id type details { deployId buildId edgeCacheTrigger { manual system user { id email } } trigger { manual firstBuild user { id } } } } }`)
 	gqlList, _ := gqlData["serviceEvents"].([]any)
 	if len(mcpEvents) != len(rest) || len(gqlList) != len(rest) {
 		t.Fatalf("MCP %d / GraphQL %d events, want %d", len(mcpEvents), len(gqlList), len(rest))
@@ -103,7 +103,7 @@ func TestEdgeCacheAndPipelineEventsAgreeOnEverySurface(t *testing.T) {
 		t.Errorf("GraphQL edge_cache_enabled details = %v, want edgeCacheTrigger %v and no deploy trigger", gqlCache, cacheTrigger)
 	}
 	gqlPipeline := gqlList[3].(map[string]any)["details"].(map[string]any)
-	if gqlPipeline["deployId"] != "dep-9" || gqlPipeline["edgeCacheTrigger"] != nil || gqlPipeline["trigger"] == nil {
+	if gqlPipeline["deployId"] != "dep-refused0000000000000" || gqlPipeline["buildId"] != "bld-refused0000000000000" || gqlPipeline["edgeCacheTrigger"] != nil || gqlPipeline["trigger"] == nil {
 		t.Errorf("GraphQL pipeline_minutes_exhausted details = %v", gqlPipeline)
 	}
 

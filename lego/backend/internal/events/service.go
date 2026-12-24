@@ -749,8 +749,9 @@ type EdgeCacheTrigger struct {
 }
 
 // EndReason is Render's buildDeployEndReason on deploy_ended and build_ended
-// (w8/m146): at most one member, and an empty object when the deploy or build
-// ended for no recorded cause (a success, a user cancel).
+// (w8/m146): one member, buildFailed and failure on a failed build_ended, as
+// Render's (w6/m1167), and an empty object when the deploy or build ended for
+// no recorded cause (a success, a user cancel).
 type EndReason struct {
 	BuildFailed *EndReasonID   `json:"buildFailed,omitempty"`
 	Failure     *FailureReason `json:"failure,omitempty"`
@@ -839,8 +840,10 @@ func memoryKilled(ev Event) bool {
 }
 
 // deployEndReason maps an ended deploy row onto Render's reason (w8/m146):
-// a build failure names its build (bex's build is the deploy's own), a
-// supersede names the newer deploy, a cancel someone asked for names who
+// a build failure names its build by its bld- id (store.DeployBuildID,
+// w6/m1167), as Render's did until 2026-01-28 (it has since sent the build's
+// exit message, "Exited with status 1", which needs an exit code bex does not
+// record), a supersede names the newer deploy, a cancel someone asked for names who
 // asked (w1/m762, resolved by resolveUsers), a pre_deploy_failed deploy
 // reports the pre-deploy step's structured cause (w33/m751), and an
 // update_failed rollout reports the operator's structured cause. A rollout
@@ -848,7 +851,9 @@ func memoryKilled(ev Event) bool {
 func deployEndReason(r store.ServiceEventRow) *EndReason {
 	switch {
 	case r.Status == store.DeployBuildFailed:
-		return &EndReason{BuildFailed: &EndReasonID{ID: r.DeployID}}
+		if id := store.DeployBuildID(r.DeployID); id != "" {
+			return &EndReason{BuildFailed: &EndReasonID{ID: id}}
+		}
 	case r.Status == store.DeployCanceled:
 		if id := store.SupersedingDeployID(r.CancelReason); id != "" {
 			return &EndReason{NewDeploy: &EndReasonID{ID: id}}
@@ -886,33 +891,28 @@ func preDeployEndReason(r store.ServiceEventRow) *EndReason {
 	return &EndReason{}
 }
 
-// buildIDForEvent returns Render's buildId for a build event on service: the
-// deploy's dep- id for a service build (the id GET /v1/logs?build= takes,
-// w8/m442), or the carrier deploy's bld- id for a build-source build
-// (w2/m254, w4/710).
-func buildIDForEvent(service, deployID string) string {
-	if k, ok := ids.KindOf(service); ok && k == ids.BuildSource {
-		if bld, ok := ids.Rekind(ids.Build, deployID); ok {
-			return bld
-		}
-	}
-	return deployID
-}
-
-// buildEndReason is build_ended's reason: a build a newer deploy superseded
-// names that deploy's build, which in bex is the deploy itself (or its bld- id
-// for a build-source build), and a build that ran out of its memory reports
-// Render's failure.oomKilled with the limit it ran out of (w33/m590).
-func buildEndReason(r store.ServiceEventRow, service string) *EndReason {
+// buildEndReason is build_ended's reason, as Render's reads (read live
+// 2026-12-24, w6/m1167): a build a newer deploy superseded names that deploy
+// (newDeploy, its dep- id), and a failed build names itself by its bld- id
+// (buildFailed, store.DeployBuildID) beside its failure, which reports a build
+// that ran out of its memory as failure.oomKilled with the limit it ran out of
+// (w33/m590). Render's failure also carries the build's exit code
+// (nonZeroExit), which bex does not record.
+func buildEndReason(r store.ServiceEventRow) *EndReason {
 	switch r.FactStatus {
 	case store.EventStatusCanceled:
 		if id := store.SupersedingDeployID(r.CancelReason); id != "" {
-			return &EndReason{NewBuild: &EndReasonID{ID: buildIDForEvent(service, id)}}
+			return &EndReason{NewDeploy: &EndReasonID{ID: id}}
 		}
 	case store.EventStatusFailed:
-		if r.ReasonCode == store.EventReasonOOMKilled {
-			return &EndReason{Failure: &FailureReason{OOMKilled: &OOMKilledInfo{MemoryLimit: r.BuildMemoryLimit}}}
+		reason := &EndReason{Failure: &FailureReason{}}
+		if id := store.DeployBuildID(r.DeployID); id != "" {
+			reason.BuildFailed = &EndReasonID{ID: id}
 		}
+		if r.ReasonCode == store.EventReasonOOMKilled {
+			reason.Failure.OOMKilled = &OOMKilledInfo{MemoryLimit: r.BuildMemoryLimit}
+		}
+		return reason
 	}
 	return &EndReason{}
 }
@@ -1168,8 +1168,8 @@ type Details struct {
 	FromBuildSourceID string
 	ToBuildSourceID   string
 	// BuildID is Render's buildId (w4/m510, w4/710): for build_started,
-	// build_ended and pipeline_minutes_exhausted, the deploy's dep- id (or
-	// bld- id for a build-source carrier's build); for deploy_started and
+	// build_ended and pipeline_minutes_exhausted, the deploy's bld- id, a
+	// service's as a build-source carrier's (w6/m1167); for deploy_started and
 	// deploy_ended, the build-source bld- id when the deploy shipped a linked
 	// build source's build (empty otherwise); for artifact_fetch_failed, the
 	// build-source bld- id that could not be fetched.
@@ -1808,7 +1808,7 @@ func view(r store.ServiceEventRow, service string) Event {
 	case store.EventSourceAudit:
 		viewAudit(&ev, r)
 	case store.EventSourceFact:
-		viewFact(&ev, r, service)
+		viewFact(&ev, r)
 	}
 	return ev
 }
@@ -1993,7 +1993,7 @@ func viewAudit(ev *Event, r store.ServiceEventRow) {
 }
 
 // viewFact fills a fact row: the platform recorded its type and details.
-func viewFact(ev *Event, r store.ServiceEventRow, service string) {
+func viewFact(ev *Event, r store.ServiceEventRow) {
 	ev.Type = r.FactType
 	ev.Details.DeployID = r.DeployID
 	ev.Details.Image = store.PublicImageRef(r.Image)
@@ -2027,14 +2027,14 @@ func viewFact(ev *Event, r store.ServiceEventRow, service string) {
 	}
 	switch ev.Type {
 	case TypeBuildStarted:
-		// w4/710: build_started sends Render's required buildId (the
-		// deploy's dep- id, or bld- for a build-source carrier) and its
-		// deploy's trigger (w4/639).
-		ev.Details.BuildID = buildIDForEvent(service, r.DeployID)
+		// w4/710: build_started sends Render's required buildId (its
+		// deploy's bld- id, a service's as a build-source carrier's,
+		// w6/m1167) and its deploy's trigger (w4/639).
+		ev.Details.BuildID = store.DeployBuildID(r.DeployID)
 		ev.Details.Trigger = deployTrigger(r)
 	case TypeBuildEnded:
-		ev.Details.BuildID = buildIDForEvent(service, r.DeployID)
-		ev.Details.EndReason = buildEndReason(r, service)
+		ev.Details.BuildID = store.DeployBuildID(r.DeployID)
+		ev.Details.EndReason = buildEndReason(r)
 		// GraphQL reads the limit beside reasonCode oom_killed, as it
 		// does on server_failed.
 		ev.Details.MemoryLimit = r.BuildMemoryLimit
@@ -2046,7 +2046,7 @@ func viewFact(ev *Event, r store.ServiceEventRow, service string) {
 	case TypePipelineMinutesExhausted:
 		// The build and trigger of the deploy whose build was refused
 		// (w9/m345); the store joins that deploy's row.
-		ev.Details.BuildID = buildIDForEvent(service, r.DeployID)
+		ev.Details.BuildID = store.DeployBuildID(r.DeployID)
 		ev.Details.Trigger = deployTrigger(r)
 	case TypeZeroDowntimeRedeployStarted:
 		ev.Details.RedeployTrigger = r.ReasonCode

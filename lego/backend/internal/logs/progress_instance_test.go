@@ -54,6 +54,11 @@ type progressInstanceFixture struct {
 	dep1          string
 	dep2          string
 	depOutOfRange string
+	// bld1, bld2 and bldOutOfRange are the builds the deploys ran
+	// (store.DeployBuildID, w6/m1167).
+	bld1          string
+	bld2          string
+	bldOutOfRange string
 	progressCalls *atomic.Int32
 }
 
@@ -88,7 +93,7 @@ func newProgressInstanceFixture(t *testing.T) progressInstanceFixture {
 
 	rows := []DeployProgress{
 		{
-			ID:         "dep-second",
+			ID:         depSecond,
 			Generation: 5,
 			Status:     "live",
 			Image:      "docker.io/library/nginx:1.27-alpine",
@@ -98,7 +103,7 @@ func newProgressInstanceFixture(t *testing.T) progressInstanceFixture {
 			LiveURLs:   []string{"https://web.onbex.co"},
 		},
 		{
-			ID:         "dep-first",
+			ID:         depFirst,
 			Generation: 4,
 			Status:     "deactivated",
 			Built:      true,
@@ -111,7 +116,7 @@ func newProgressInstanceFixture(t *testing.T) progressInstanceFixture {
 		{
 			// The day before the window's: an instance discovery lists the
 			// whole UTC days its window touches (w6/m1162), and no more.
-			ID:         "dep-ancient",
+			ID:         "dep-ancient0000000000000",
 			Generation: 1,
 			Status:     "deactivated",
 			Image:      "docker.io/library/nginx:1.26-alpine",
@@ -151,9 +156,12 @@ func newProgressInstanceFixture(t *testing.T) progressInstanceFixture {
 		start:         base,
 		end:           base.Add(time.Minute),
 		buildPodName:  buildPodName,
-		dep1:          "dep-first",
-		dep2:          "dep-second",
-		depOutOfRange: "dep-ancient",
+		dep1:          depFirst,
+		dep2:          depSecond,
+		depOutOfRange: "dep-ancient0000000000000",
+		bld1:          bldFirst,
+		bld2:          bldSecond,
+		bldOutOfRange: "bld-ancient0000000000000",
 		progressCalls: &calls,
 	}
 }
@@ -203,8 +211,8 @@ func TestABuildLineNamesNoInstance(t *testing.T) {
 		if got := read(t, LogQuery{Types: []string{LogTypeBuild}, Instance: []string{inst}}); len(got) != 0 {
 			t.Errorf("type=build&instance=%s = %q, want none", inst, msgs(got))
 		}
-		if got := read(t, LogQuery{Build: []string{fx.dep1}, Instance: []string{inst}}); len(got) != 0 {
-			t.Errorf("build=dep1&instance=%s = %q, want none", inst, msgs(got))
+		if got := read(t, LogQuery{Build: []string{fx.bld1}, Instance: []string{inst}}); len(got) != 0 {
+			t.Errorf("build=bld1&instance=%s = %q, want none", inst, msgs(got))
 		}
 	}
 	// A negated one excludes none of them.
@@ -441,7 +449,7 @@ func TestInstanceDiscoveryListsNoBuildLine(t *testing.T) {
 		return got
 	}
 	wantAppPod := ids.ServiceInstanceID(progressRes, "web-1")
-	for _, q := range []LogQuery{{Types: []string{LogTypeBuild}}, {Build: []string{fx.dep1}}} {
+	for _, q := range []LogQuery{{Types: []string{LogTypeBuild}}, {Build: []string{fx.bld1}}} {
 		if got := values(t, LabelInstance, q); len(got) != 0 {
 			t.Errorf("instance values of %+v = %v, want []", q, got)
 		}
@@ -454,7 +462,7 @@ func TestInstanceDiscoveryListsNoBuildLine(t *testing.T) {
 	// The image deploy built nothing: its lines are its rollout's, app lines
 	// that name no build (w6/m1166).
 	builds := values(t, LabelBuild, LogQuery{Types: []string{LogTypeBuild}})
-	if !slices.Contains(builds, fx.dep1) || slices.Contains(builds, fx.dep2) || slices.Contains(builds, fx.depOutOfRange) {
-		t.Errorf("build values = %v, want %s, not %s or %s", builds, fx.dep1, fx.dep2, fx.depOutOfRange)
+	if !slices.Contains(builds, fx.bld1) || slices.Contains(builds, fx.bld2) || slices.Contains(builds, fx.bldOutOfRange) {
+		t.Errorf("build values = %v, want %s, not %s or %s", builds, fx.bld1, fx.bld2, fx.bldOutOfRange)
 	}
 }

@@ -32,6 +32,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
 // Platform progress lines (w1/m48): Render's deploy feed is never silent — the
@@ -567,19 +568,21 @@ func digitsOnly(s string) bool {
 	return true
 }
 
-// progressEntry is one platform line of the deploy deployID's build, stamped
-// at t. The deploy is also its build (LabelBuild), and it names no instance,
-// as a build line names none (w6/m1163).
-func progressEntry(deployID string, t time.Time, msg string) LogEntry {
+// progressEntry is one platform line of the build of the deploy named owner
+// (its buildOwner: a service's deploy id, a Build Source carrier's bld- id),
+// stamped at t. It carries its build's `bld-` id (store.DeployBuildID), as
+// Render's build narration does (w6/m1167), is named by owner in logID, and
+// names no instance, as a build line names none (w6/m1163).
+func progressEntry(owner string, t time.Time, msg string) LogEntry {
 	return LogEntry{
 		Timestamp: t.UTC().Format(time.RFC3339Nano),
 		Message:   msg,
 		Labels: map[string]string{
 			LabelType:   LogTypeBuild,
-			LabelBuild:  deployID,
+			LabelBuild:  store.DeployBuildID(owner),
 			"container": progressContainer,
 		},
-		idOwner: deployID,
+		idOwner: owner,
 	}
 }
 
@@ -699,17 +702,17 @@ func deploySource(d DeployProgress, pc progressContext) (repo, branch string) {
 // runs none (w6/m782). A root directory the checkout did not hold stops
 // Render's build before that line (w6/219). A row an older operator built keeps
 // bex's own `==> Building from`.
-func sourceEntries(buildID string, d DeployProgress, repo, branch string) []LogEntry {
+func sourceEntries(owner string, d DeployProgress, repo, branch string) []LogEntry {
 	switch d.CloneLines {
 	case appv1alpha1.CloneLinesBuild:
 		if d.CloneStartedAt.IsZero() {
 			return nil
 		}
-		return cloningEntries(buildID, d, repo, cloneStartMoment(d))
+		return cloningEntries(owner, d, repo, cloneStartMoment(d))
 	case appv1alpha1.CloneLinesNarration:
-		return narratedCloneEntries(buildID, d, repo, branch)
+		return narratedCloneEntries(owner, d, repo, branch)
 	}
-	return []LogEntry{progressEntry(buildID, d.StartedAt, buildingFromLine(repo, branch, d.Commit))}
+	return []LogEntry{progressEntry(owner, d.StartedAt, buildingFromLine(repo, branch, d.Commit))}
 }
 
 // narratedCloneEntries are Render's clone lines (and empty-build line) for a
@@ -734,7 +737,7 @@ func sourceEntries(buildID string, d DeployProgress, repo, branch string) []LogE
 // to [d.CreatedAt+1ms, d.FinishedAt] so whole-second kubelet timestamps never
 // sort ahead of the deploy's start window (or a pre-cutoff `==> Build queued`)
 // or after the close.
-func narratedCloneEntries(buildID string, d DeployProgress, repo, branch string) []LogEntry {
+func narratedCloneEntries(owner string, d DeployProgress, repo, branch string) []LogEntry {
 	if d.CloneStartedAt.IsZero() && !directCloneSettled(d) {
 		return nil
 	}
@@ -749,13 +752,13 @@ func narratedCloneEntries(buildID string, d DeployProgress, repo, branch string)
 			checkedOutAt = d.FinishedAt
 		}
 	}
-	out := cloningEntries(buildID, d, repo, cloningAt)
+	out := cloningEntries(owner, d, repo, cloningAt)
 	if cloneCheckedOut(d) {
 		if core.ValidCommitSHA(d.Commit) {
-			out = append(out, buildWrittenEntry(buildID, checkedOutAt, renderlog.BuildShell.Line(renderlog.CheckingOutCommit(d.Commit, cmp.Or(branch, appv1alpha1.DefaultBranch)))))
+			out = append(out, buildWrittenEntry(owner, checkedOutAt, renderlog.BuildShell.Line(renderlog.CheckingOutCommit(d.Commit, cmp.Or(branch, appv1alpha1.DefaultBranch)))))
 		}
 		if !missingRootDirectory(d) {
-			out = append(out, buildWrittenEntry(buildID, checkedOutAt, renderlog.BuildShell.Line(renderlog.EmptyBuildCommand)))
+			out = append(out, buildWrittenEntry(owner, checkedOutAt, renderlog.BuildShell.Line(renderlog.EmptyBuildCommand)))
 		}
 	}
 	return out
@@ -782,9 +785,9 @@ func cloneStartMoment(d DeployProgress) time.Time {
 // `==> Cloning from`. They keep d.StartedAt as their idStamp when at differs,
 // so a live tail that emitted them before CloneStartedAt arrived or was
 // clamped does not emit them again.
-func cloningEntries(buildID string, d DeployProgress, repo string, at time.Time) []LogEntry {
+func cloningEntries(owner string, d DeployProgress, repo string, at time.Time) []LogEntry {
 	entry := func(msg string) LogEntry {
-		e := buildWrittenEntry(buildID, at, msg)
+		e := buildWrittenEntry(owner, at, msg)
 		if !at.Equal(d.StartedAt) {
 			e.idStamp = d.StartedAt.UTC().Format(time.RFC3339Nano)
 		}
@@ -865,7 +868,7 @@ var buildQueuedCutoff = time.Date(2026, time.December, 6, 0, 0, 0, 0, time.UTC)
 func buildProgressLines(d DeployProgress, pc progressContext, includeClosing, holdPreDeployEnd bool) []LogEntry {
 	repo, branch := deploySource(d, pc)
 	isBuildSource := pc.isBuildSource()
-	buildID := publicBuildID(isBuildSource, d.ID)
+	owner := buildOwner(isBuildSource, d.ID)
 	if isBuildSource {
 		// An image-backed Build Source never builds (ADR097); emit no
 		// build or runtime rollout narration for it.
@@ -873,7 +876,7 @@ func buildProgressLines(d DeployProgress, pc progressContext, includeClosing, ho
 			return nil
 		}
 		var out []LogEntry
-		add := func(t time.Time, msg string) { out = append(out, progressEntry(buildID, t, msg)) }
+		add := func(t time.Time, msg string) { out = append(out, progressEntry(owner, t, msg)) }
 		if !d.CreatedAt.IsZero() {
 			if d.CreatedAt.Before(buildQueuedCutoff) {
 				add(d.CreatedAt, "==> Build queued")
@@ -885,12 +888,12 @@ func buildProgressLines(d DeployProgress, pc progressContext, includeClosing, ho
 			}
 		}
 		if !d.StartedAt.IsZero() {
-			out = append(out, sourceEntries(buildID, d, repo, branch)...)
+			out = append(out, sourceEntries(owner, d, repo, branch)...)
 		}
 		// Build Source carriers never run pre-deploy, rollout, port scans,
 		// live URLs, or Managed OIDC (ADR097 §Decision 1, ADR116 D12).
 		if includeClosing && !d.FinishedAt.IsZero() {
-			out = append(out, closingEntries(buildID, d, pc.serviceType, buildPhase)...)
+			out = append(out, closingEntries(owner, d, pc.serviceType, buildPhase)...)
 		}
 		return out
 	}
@@ -928,7 +931,7 @@ func buildProgressLines(d DeployProgress, pc progressContext, includeClosing, ho
 		opening = rolloutPhase
 	}
 	var out []LogEntry
-	add := func(t time.Time, msg string) { out = append(out, opening.platform(buildID, t, msg)) }
+	add := func(t time.Time, msg string) { out = append(out, opening.platform(owner, t, msg)) }
 	if !d.CreatedAt.IsZero() {
 		if built {
 			if d.CreatedAt.Before(buildQueuedCutoff) {
@@ -944,7 +947,7 @@ func buildProgressLines(d DeployProgress, pc progressContext, includeClosing, ho
 	if !d.StartedAt.IsZero() {
 		switch {
 		case built:
-			out = append(out, sourceEntries(buildID, d, repo, branch)...)
+			out = append(out, sourceEntries(owner, d, repo, branch)...)
 		case d.PlatformImage:
 			// A Git-backed service's restart, rollback or config-change
 			// deploy reruns bex's own build, a registry path the user never
@@ -977,13 +980,13 @@ func buildProgressLines(d DeployProgress, pc progressContext, includeClosing, ho
 	deploying := (repo != "" && d.Built) || d.PlatformImage
 	out = append(out, rolloutLines(d, deploying, includeClosing, rollout)...)
 	out = append(out, portScanLines(d, rollout)...)
-	roll := func(t time.Time, msg string) { out = append(out, rollout.platform(buildID, t, msg)) }
+	roll := func(t time.Time, msg string) { out = append(out, rollout.platform(owner, t, msg)) }
 	if includeClosing && !d.FinishedAt.IsZero() {
 		closing := rollout
 		if closesBuild(d, built) {
 			closing = buildPhase
 		}
-		out = append(out, closingEntries(buildID, d, pc.serviceType, closing)...)
+		out = append(out, closingEntries(owner, d, pc.serviceType, closing)...)
 		// Each line of the block has its own moment: a line's id is its
 		// instance, moment and text, and the block repeats two of its lines.
 		for i, msg := range primaryURLLines(d) {
@@ -2057,7 +2060,7 @@ func (s *Service) buildLineAfterClose(ctx context.Context, q LogQuery, pc progre
 	from, until := d.FinishedAt.Add(time.Nanosecond), d.FinishedAt.Add(buildStopWindow)
 	read := LogQuery{
 		App: q.App, appID: q.appID, notBefore: q.notBefore, retentionFloor: q.retentionFloor,
-		Types: []string{LogTypeBuild}, Build: []string{publicBuildID(pc.isBuildSource(), d.ID)}, includeJobs: []string{job},
+		Types: []string{LogTypeBuild}, Build: []string{store.DeployBuildID(d.ID)}, includeJobs: []string{job},
 		Since: from, End: until, Limit: 1, Direction: DirectionBackward,
 	}
 	entries, err := s.History(ctx, pc.namespace, read.normalized())
@@ -2074,8 +2077,11 @@ func (s *Service) buildLineAfterClose(ctx context.Context, q LogQuery, pc progre
 	return last
 }
 
-func matchesDeployFilter(q LogQuery, deployID, buildID string) bool {
-	return q.Deploy == "" || deployID == q.Deploy || buildID == q.Deploy
+// matchesDeployFilter reports whether q's deployId, when it has one, names
+// the deploy deployID: by its own id, or a Build Source carrier's by its bld-
+// id.
+func matchesDeployFilter(q LogQuery, isBuildSource bool, deployID string) bool {
+	return q.Deploy == "" || deployID == q.Deploy || (isBuildSource && store.DeployBuildID(deployID) == q.Deploy)
 }
 
 // readsRollout reports whether q reads a deploy's rollout lines: app lines
@@ -2139,8 +2145,7 @@ func (s *Service) synthesizeProgress(ctx context.Context, q LogQuery, resource s
 		if ended := rowEnd(d, pc); !q.Since.IsZero() && !ended.IsZero() && ended.Before(q.Since) {
 			continue
 		}
-		buildID := publicBuildID(isBS, d.ID)
-		builds := build && q.keepPod(buildID) && matchesDeployFilter(q, d.ID, buildID)
+		builds := build && q.keepPod(store.DeployBuildID(d.ID)) && matchesDeployFilter(q, isBS, d.ID)
 		if !builds && !rollout {
 			continue
 		}
@@ -2199,8 +2204,7 @@ func (s *Service) progressLabelValues(ctx context.Context, q LogQuery, resource 
 		if ended := rowEnd(d, pc); !ended.IsZero() && ended.Before(start) {
 			continue
 		}
-		buildID := publicBuildID(isBS, d.ID)
-		if !q.keepPod(buildID) || !matchesDeployFilter(q, d.ID, buildID) {
+		if !q.keepPod(store.DeployBuildID(d.ID)) || !matchesDeployFilter(q, isBS, d.ID) {
 			continue
 		}
 		rowLines, earned := rowProgress(d, pc, i == 0)
@@ -2245,7 +2249,7 @@ func preDeployOpen(d DeployProgress) bool {
 // before emitting d's pre-deploy verdict or anything after it. An older deploy
 // whose step already finished before the tail's lower bound is never replayed.
 func (f *progressFollower) needsPreDeploy(d DeployProgress) bool {
-	if f == nil || !f.streamPreDeploy || f.pc.isBuildSource() || d.ID == "" || f.preDeployDrained[d.ID] || !f.q.keepPod(publicBuildID(f.pc.isBuildSource(), d.ID)) {
+	if f == nil || !f.streamPreDeploy || f.pc.isBuildSource() || d.ID == "" || f.preDeployDrained[d.ID] || !f.q.keepPod(store.DeployBuildID(d.ID)) {
 		return false
 	}
 	if preDeployOpen(d) {
@@ -2331,11 +2335,10 @@ func (f *progressFollower) emitReached(ctx context.Context, emit func(LogEntry) 
 	if err != nil || len(rows) == 0 {
 		return nil
 	}
-	isBS := f.pc.isBuildSource()
 	if len(f.selectors) > 0 {
 		cands := make([]ids.InstanceCandidate, 0, len(rows))
 		for _, r := range rows {
-			if bid := publicBuildID(isBS, r.ID); bid != "" {
+			if bid := store.DeployBuildID(r.ID); bid != "" {
 				cands = append(cands, ids.InstanceCandidate{Name: bid})
 			}
 		}
@@ -2343,12 +2346,12 @@ func (f *progressFollower) emitReached(ctx context.Context, emit func(LogEntry) 
 	}
 	idx := -1
 	if len(f.q.Build) == 0 {
-		if f.q.keepPod(publicBuildID(isBS, rows[0].ID)) {
+		if f.q.keepPod(store.DeployBuildID(rows[0].ID)) {
 			idx = 0
 		}
 	} else {
 		for i := range rows {
-			if f.q.keepPod(publicBuildID(isBS, rows[i].ID)) {
+			if f.q.keepPod(store.DeployBuildID(rows[i].ID)) {
 				idx = i
 				break
 			}

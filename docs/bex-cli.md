@@ -185,6 +185,7 @@ In a script, `bex logs` prints **one page**. The history API accepts `--limit` v
 set -eo pipefail
 export LC_ALL=C
 svc=srv-… dep=dep-…
+bld="bld-${dep#dep-}" # the deploy's build
 clock=date
 if command -v gdate >/dev/null; then clock=gdate; fi
 
@@ -198,17 +199,17 @@ while :; do
   page=$(bex logs -r "$svc" --type build --direction forward \
     --start "$start" --end "$end" --limit 100 -o json | jq -cs '.')
   [[ $page != '[]' ]] || break
-  jq -c --arg dep "$dep" '
-    .[] | select(any(.labels[]?; .name == "build" and .value == $dep))' <<< "$page"
+  jq -c --arg bld "$bld" '
+    .[] | select(any(.labels[]?; .name == "build" and .value == $bld))' <<< "$page"
   last=$(jq -er '.[-1].timestamp' <<< "$page")
   start=$("$clock" -u -d "$last +0.000000001 second" +%FT%T.%NZ)
   if [[ $start > $end ]]; then break; fi
 done
 ```
 
-Both bounds are inclusive. Like the API's forward cursor, the next read starts one nanosecond after the last timestamp on the **unfiltered** page. That keeps a full page of tied timestamps from repeating. The `build` label selects the deploy even when a neighboring deploy also logged during that window. Lines without the label are omitted.
+Both bounds are inclusive. Like the API's forward cursor, the next read starts one nanosecond after the last timestamp on the **unfiltered** page. That keeps a full page of tied timestamps from repeating. The `build` label selects the deploy's build even when a neighboring deploy also logged during that window. A deploy's build ID is `bld-` followed by the deploy ID's 20 characters, the `buildId` of its `build_started` event. Lines without the label are omitted.
 
-For an export that must check whether the server finished searching, use `GET /v1/logs` with `ownerId`, `resource`, `type=build`, `build=<deploy ID>`, `direction=forward`, `startTime` and `endTime`. While `hasMore` is true, pass both returned cursors as the next `startTime` and `endTime`. A partial search can return no entries and still have more to scan. The CLI can't distinguish that case from the end of the log.
+For an export that must check whether the server finished searching, use `GET /v1/logs` with `ownerId`, `resource`, `type=build`, `build=<build ID>`, `direction=forward`, `startTime` and `endTime`. While `hasMore` is true, pass both returned cursors as the next `startTime` and `endTime`. A partial search can return no entries and still have more to scan. The CLI can't distinguish that case from the end of the log.
 
 **Follow a running build.** Start `bex logs -r <service> --type build --tail` before `bex deploys create`. It streams new lines only. Stop it with Ctrl-C.
 

@@ -162,15 +162,28 @@ func TestBuildSourceNewBuildIndexAndPublicBuildID(t *testing.T) {
 	if got := labeled[0].Labels[LabelBuild]; got != bld2 {
 		t.Errorf("carrier labeled build = %q, want %q", got, bld2)
 	}
+	if id := logID(labeled[0]); !strings.HasPrefix(id, bld2+"-") {
+		t.Errorf("carrier build line id = %s, want it named by %s as before", id, bld2)
+	}
 
-	// Ordinary services keep dep-… unchanged.
+	// An ordinary service's build is its deploy's bld- id too (w6/m1167), and
+	// its line is named by the deploy, as it was while the deploy was its build.
 	svcIndex := newBuildIndex("web", rows, false)
 	svcJob2 := appv1alpha1.BuildJobName("web", appv1alpha1.BuildRevision(2))
-	if got := svcIndex.buildOf(svcJob2 + "-ccccc"); got != dep2 {
-		t.Errorf("service buildOf(gen-2) = %q, want %q", got, dep2)
+	if got := svcIndex.buildOf(svcJob2 + "-ccccc"); got != bld2 {
+		t.Errorf("service buildOf(gen-2) = %q, want %q", got, bld2)
 	}
-	if jobs := svcIndex.jobsOf([]string{dep2}); !slices.Equal(jobs, []string{svcJob2}) {
-		t.Errorf("service jobsOf([%s]) = %v, want [%s]", dep2, jobs, svcJob2)
+	if jobs := svcIndex.jobsOf([]string{bld2}); !slices.Equal(jobs, []string{svcJob2}) {
+		t.Errorf("service jobsOf([%s]) = %v, want [%s]", bld2, jobs, svcJob2)
+	}
+	if jobs := svcIndex.jobsOf([]string{dep2}); len(jobs) != 0 {
+		t.Errorf("service jobsOf([%s]) = %v, want none: a deploy's id is not its build's", dep2, jobs)
+	}
+	svcLine := svcIndex.label([]LogEntry{
+		{Message: "step 1", Labels: map[string]string{LabelType: LogTypeBuild, LabelInstance: svcJob2 + "-ccccc"}},
+	})[0]
+	if got, id := svcLine.Labels[LabelBuild], logID(svcLine); got != bld2 || !strings.HasPrefix(id, dep2+"-") {
+		t.Errorf("service build line build = %q id = %s, want %s named by %s", got, id, bld2, dep2)
 	}
 }
 
@@ -652,19 +665,24 @@ func TestBuildSourceLogsHistoryLabelValuesAndCrossSurface(t *testing.T) {
 		}
 	}
 
-	// 9. Ordinary service build logs stay dep-… and never include carrier logs.
-	srvRec := serveREST(svc, http.MethodGet, "/v1/logs?resource="+srvID+"&build="+svcDep+"&startTime="+startStr+"&endTime="+endStr)
+	// 9. An ordinary service's build logs are its deploy's bld-… (w6/m1167)
+	// and never include carrier logs; its deploy's dep-… names no build.
+	svcBld, _ := ids.Rekind(ids.Build, svcDep)
+	srvRec := serveREST(svc, http.MethodGet, "/v1/logs?resource="+srvID+"&build="+svcBld+"&startTime="+startStr+"&endTime="+endStr)
 	srvEnv := decodeLogList(t, srvRec)
 	if len(srvEnv.Logs) == 0 {
-		t.Fatalf("service build=%s returned 0 lines", svcDep)
+		t.Fatalf("service build=%s returned 0 lines", svcBld)
+	}
+	if byDeploy := decodeLogList(t, serveREST(svc, http.MethodGet, "/v1/logs?resource="+srvID+"&build="+svcDep+"&startTime="+startStr+"&endTime="+endStr)); len(byDeploy.Logs) != 0 {
+		t.Errorf("service build=%s returned %d lines, want none", svcDep, len(byDeploy.Logs))
 	}
 	for _, l := range srvEnv.Logs {
 		if strings.Contains(l.Message, "carrier build") {
 			t.Errorf("service build logs leaked carrier line: %q", l.Message)
 		}
 		for _, lb := range l.Labels {
-			if lb.Name == LabelBuild && lb.Value != svcDep {
-				t.Errorf("service build label = %q, want %q", lb.Value, svcDep)
+			if lb.Name == LabelBuild && lb.Value != svcBld {
+				t.Errorf("service build label = %q, want %q", lb.Value, svcBld)
 			}
 		}
 	}

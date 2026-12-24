@@ -255,7 +255,9 @@ type LogEntry struct {
 	// idOwner is the deploy, or the cron run, a platform line belongs to,
 	// which names it in logID before its labels do: a rollout line names no
 	// build and a restart line its instance only (w6/m1166), and each keeps
-	// the id it had as a build line. "" for every line a pod or the edge wrote.
+	// the id it had as a build line. A build pod's line is named by its
+	// deploy's buildOwner too, the build it carried until its build became a
+	// bld- id (w6/m1167). "" for every other line a pod or the edge wrote.
 	idOwner string
 }
 
@@ -1092,9 +1094,7 @@ func (s *Service) scopeToDeploy(ctx context.Context, resource string, app *appv1
 		return
 	}
 	isBS := core.IsBuildSource(app)
-	target := slices.IndexFunc(rows, func(d DeployProgress) bool {
-		return d.ID == q.Deploy || (isBS && publicBuildID(true, d.ID) == q.Deploy)
-	})
+	target := slices.IndexFunc(rows, func(d DeployProgress) bool { return matchesDeployFilter(*q, isBS, d.ID) })
 	if target < 0 {
 		return
 	}
@@ -3082,7 +3082,6 @@ func (s *Service) followBuild(ctx context.Context, q LogQuery, selectors []strin
 	// The pod's build, read as the tail attaches to it: a tail outlives the
 	// deploys that existed when it opened. Labels are best-effort.
 	index, _ := s.buildIndexOf(ctx, resource, q.App, isBuildSource)
-	build := index.buildOf(pod.Name)
 	prog.follow()
 	// What the row earned before this build's output, which a tail that
 	// found the pod first has not read yet.
@@ -3198,9 +3197,7 @@ func (s *Service) followBuild(ctx context.Context, q LogQuery, selectors []strin
 				continue
 			}
 			setLogEntryResource(&e, resource)
-			if build != "" {
-				e.Labels[LabelBuild] = build
-			}
+			index.attribute(&e, pod.Name)
 			if err := emit(e); err != nil {
 				return err
 			}

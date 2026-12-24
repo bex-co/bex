@@ -11,6 +11,7 @@ import {
 } from "@/features/services/lib/service-type";
 import { isSuspended } from "@/features/services/lib/status";
 import { FAILED_DEPLOY_STATUSES } from "@/features/deploys/lib/deploy-status";
+import { deployBuildId } from "@/features/deploys/lib/deploy-build-id";
 import {
   redirectPreservingSuffix,
   splatParts,
@@ -128,9 +129,11 @@ export async function redirectBuildsByType(
  * service, private service, background worker and static site alike (w4/836,
  * w4/839): the deploy that ran the build when it is among the service's ten
  * most recent failed deploys, else the service's root with `?et=DeployEnded`.
- * bex names a service's build by its deploy's `dep-` id, and a deploy built
- * by a Build Source carries its `bld-` id in `buildId`, so either names the
- * deploy. The root is Deploys, a static site's under `/static` (w4/841).
+ * bex names a service's build by its deploy's `bld-` id (deployBuildId,
+ * w6/m1167), and a deploy built by a Build Source carries its build's in
+ * `buildId`, so either names the deploy, as the deploy's own `dep-` id, which
+ * named its build before, still does. The root is Deploys, a static site's
+ * under `/static` (w4/841).
  * Neither landing keeps the link's own query or hash, as Render's do not.
  */
 async function redirectFailedBuild(
@@ -148,7 +151,9 @@ async function redirectFailedBuild(
     errorPolicy: "all",
   });
   const deployId = data?.deploys?.find(
-    (deploy) => deploy?.id === buildId || deploy?.buildId === buildId,
+    (deploy) =>
+      !!deploy?.id &&
+      [deploy.id, deployBuildId(deploy.id), deploy.buildId].includes(buildId),
   )?.id;
   if (deployId) {
     throw redirect({

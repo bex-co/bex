@@ -209,13 +209,8 @@ func parseBuildDeployScope(d *BuildDeployScope) (scope string, serviceIDs []stri
 	}
 }
 
-// BuildID is the public id of the build a carrier deploy row is.
-func BuildID(deployID string) string {
-	id, _ := ids.Rekind(ids.Build, deployID)
-	return id
-}
-
-// buildDeployID is BuildID's inverse: the carrier deploy row buildID names.
+// buildDeployID is store.DeployBuildID's inverse: the carrier deploy row
+// buildID names.
 func buildDeployID(buildID string) (string, bool) {
 	if k, ok := ids.KindOf(buildID); !ok || k != ids.Build {
 		return "", false
@@ -350,7 +345,7 @@ func (s *Service) buildForTargets(ctx context.Context, id string, carrier *appv1
 		return BuildView{}, err
 	}
 
-	buildID := BuildID(d.ID)
+	buildID := store.DeployBuildID(d.ID)
 	refs := make([]BuildDeployRef, 0, len(targets))
 	queued := []QueuedBuildService{}
 	if len(targets) > 0 {
@@ -690,7 +685,7 @@ func (s *Service) withBuildDeploys(ctx context.Context, builds []BuildView, read
 }
 
 func buildView(carrier *appv1alpha1.App, sourceID string, d DeployView) BuildView {
-	v := BuildView{ID: BuildID(d.ID), BuildSourceID: sourceID, deployID: d.ID,
+	v := BuildView{ID: store.DeployBuildID(d.ID), BuildSourceID: sourceID, deployID: d.ID,
 		CreatedAt: formatTime(d.CreatedAt), UpdatedAt: formatTime(d.UpdatedAt)}
 	if carrier != nil {
 		v.tenantID = carrier.Labels[core.LabelTenant]
@@ -778,7 +773,7 @@ func (s *Service) currentBuild(ctx context.Context, carrier *appv1alpha1.App) (*
 	if err != nil || d.ID == "" {
 		return b, store.Deploy{}
 	}
-	b.id, b.commit = BuildID(d.ID), d.CommitInfo()
+	b.id, b.commit = store.DeployBuildID(d.ID), d.CommitInfo()
 	return b, d
 }
 
@@ -805,7 +800,7 @@ func (s *Service) chosenBuild(ctx context.Context, carrier *appv1alpha1.App, bui
 	// current one is refused at once: the deploy would otherwise be accepted
 	// and fail at the pull minutes later, mid-rollout, or run a build its
 	// runtime cannot execute.
-	stored := BuildID(d.ID)
+	stored := store.DeployBuildID(d.ID)
 	if !RollbackEligible(carrier, d) {
 		return nil, core.NewConflictError(buildNotSucceededCode, fmt.Sprintf("build %s has not succeeded", stored), map[string]any{"buildId": stored})
 	}
@@ -927,7 +922,7 @@ func (s *Service) BuildSucceeded(ctx context.Context, b store.BuiltSource) error
 	if err != nil {
 		return errors.Join(planned, wrap("its services", err))
 	}
-	build := &sourceBuild{link: &appv1alpha1.BuildSourceLink{Name: b.Carrier, Image: b.Image}, id: BuildID(b.DeployID), commit: b.Commit, fanout: true}
+	build := &sourceBuild{link: &appv1alpha1.BuildSourceLink{Name: b.Carrier, Image: b.Image}, id: store.DeployBuildID(b.DeployID), commit: b.Commit, fanout: true}
 	errs := []error{planned}
 	for _, row := range links {
 		waiting := row.BuildSourceImage == ""
@@ -957,7 +952,7 @@ func (s *Service) servicesOnBuild(ctx context.Context, b store.BuiltSource) (map
 	if !ok {
 		return nil, nil
 	}
-	rows, err := lister.ListBuildDeploys(ctx, b.TenantID, []string{BuildID(b.DeployID)})
+	rows, err := lister.ListBuildDeploys(ctx, b.TenantID, []string{store.DeployBuildID(b.DeployID)})
 	if err != nil {
 		return nil, err
 	}
@@ -979,7 +974,7 @@ func (s *Service) fanoutPlannedBuildDeploys(ctx context.Context, b store.BuiltSo
 	if !ok {
 		return nil
 	}
-	planned, err := aw.ListBuildAwaitingDeploys(ctx, BuildID(b.DeployID))
+	planned, err := aw.ListBuildAwaitingDeploys(ctx, store.DeployBuildID(b.DeployID))
 	if err != nil {
 		return wrap("its planned deploys", err)
 	}
@@ -1001,7 +996,7 @@ func (s *Service) fanoutPlannedBuildDeploys(ctx context.Context, b store.BuiltSo
 		}
 		return wrap("its planned deploys", err)
 	}
-	build := &sourceBuild{link: &appv1alpha1.BuildSourceLink{Name: b.Carrier, Image: b.Image}, id: BuildID(b.DeployID), commit: b.Commit, fanout: true}
+	build := &sourceBuild{link: &appv1alpha1.BuildSourceLink{Name: b.Carrier, Image: b.Image}, id: store.DeployBuildID(b.DeployID), commit: b.Commit, fanout: true}
 	var errs []error
 	for _, wd := range planned {
 		var list appv1alpha1.AppList

@@ -32,8 +32,8 @@ import (
 )
 
 // w4/710: build_started/build_ended send Render's required buildId (the
-// deploy's dep- id for a service build, or its bld- id for a build-source
-// build), deploy_started/deploy_ended send buildId when the deploy shipped a
+// deploy's bld- id, for a service's build as for a build-source carrier's,
+// w6/m1167), deploy_started/deploy_ended send buildId when the deploy shipped a
 // build-source build and omit it otherwise, and pre_deploy_started/_ended send
 // Render's required deployCommandExecutionId as the deploy id — identically on
 // REST, GraphQL and MCP.
@@ -42,8 +42,9 @@ func TestBuildAndPreDeployEventsCarryTheirIDs(t *testing.T) {
 	carrierID := ids.New(ids.BuildSource)
 	deployID := ids.New(ids.Deploy)
 	supersededBy := ids.New(ids.Deploy)
-	carrierBuildID, _ := ids.Rekind(ids.Build, deployID)
-	supersededBuildID, _ := ids.Rekind(ids.Build, supersededBy)
+	// A deploy's build is its bld- id, a service's as a carrier's.
+	buildID, _ := ids.Rekind(ids.Build, deployID)
+	carrierBuildID := buildID
 	shippedBuildID := ids.New(ids.Build)
 
 	for _, tc := range []struct {
@@ -52,19 +53,44 @@ func TestBuildAndPreDeployEventsCarryTheirIDs(t *testing.T) {
 		row               store.ServiceEventRow
 		wantBuildID       string
 		wantPreDeployExec string
-		wantNewBuildID    string
+		wantNewDeployID   string
+		wantFailedBuildID string
 	}{
 		{
 			name:        "service build_started",
 			serviceID:   serviceID,
 			row:         store.ServiceEventRow{Key: "fact:deploy:" + deployID + ":build_started", At: now, Source: store.EventSourceFact, FactType: TypeBuildStarted, DeployID: deployID, Trigger: store.TriggerManual},
-			wantBuildID: deployID,
+			wantBuildID: buildID,
 		},
 		{
 			name:        "service build_ended",
 			serviceID:   serviceID,
 			row:         store.ServiceEventRow{Key: "fact:deploy:" + deployID + ":build_ended", At: now, Source: store.EventSourceFact, FactType: TypeBuildEnded, DeployID: deployID, FactStatus: store.EventStatusSucceeded},
-			wantBuildID: deployID,
+			wantBuildID: buildID,
+		},
+		{
+			// Render's superseded build names the newer deploy (newDeploy,
+			// read live 2026-12-24).
+			name:            "service build_ended superseded",
+			serviceID:       serviceID,
+			row:             store.ServiceEventRow{Key: "fact:deploy:" + deployID + ":build_ended", At: now, Source: store.EventSourceFact, FactType: TypeBuildEnded, DeployID: deployID, FactStatus: store.EventStatusCanceled, CancelReason: "Superseded by " + supersededBy},
+			wantBuildID:     buildID,
+			wantNewDeployID: supersededBy,
+		},
+		{
+			// Render's failed build_ended names the build that failed
+			// (buildFailed.id, read live 2026-12-24).
+			name:              "service build_ended failed",
+			serviceID:         serviceID,
+			row:               store.ServiceEventRow{Key: "fact:deploy:" + deployID + ":build_ended", At: now, Source: store.EventSourceFact, FactType: TypeBuildEnded, DeployID: deployID, FactStatus: store.EventStatusFailed},
+			wantBuildID:       buildID,
+			wantFailedBuildID: buildID,
+		},
+		{
+			name:        "service pipeline_minutes_exhausted",
+			serviceID:   serviceID,
+			row:         store.ServiceEventRow{Key: "fact:deploy:" + deployID + ":pipeline_minutes_exhausted", At: now, Source: store.EventSourceFact, FactType: TypePipelineMinutesExhausted, DeployID: deployID, Trigger: store.TriggerManual},
+			wantBuildID: buildID,
 		},
 		{
 			name:        "build-source build_started",
@@ -73,11 +99,11 @@ func TestBuildAndPreDeployEventsCarryTheirIDs(t *testing.T) {
 			wantBuildID: carrierBuildID,
 		},
 		{
-			name:           "build-source build_ended superseded",
-			serviceID:      carrierID,
-			row:            store.ServiceEventRow{Key: "fact:deploy:" + deployID + ":build_ended", At: now, Source: store.EventSourceFact, FactType: TypeBuildEnded, DeployID: deployID, FactStatus: store.EventStatusCanceled, CancelReason: "Superseded by " + supersededBy},
-			wantBuildID:    carrierBuildID,
-			wantNewBuildID: supersededBuildID,
+			name:            "build-source build_ended superseded",
+			serviceID:       carrierID,
+			row:             store.ServiceEventRow{Key: "fact:deploy:" + deployID + ":build_ended", At: now, Source: store.EventSourceFact, FactType: TypeBuildEnded, DeployID: deployID, FactStatus: store.EventStatusCanceled, CancelReason: "Superseded by " + supersededBy},
+			wantBuildID:     carrierBuildID,
+			wantNewDeployID: supersededBy,
 		},
 		{
 			name:        "build-source pipeline_minutes_exhausted",
@@ -145,11 +171,11 @@ func TestBuildAndPreDeployEventsCarryTheirIDs(t *testing.T) {
 				} else if details["deployCommandExecutionId"] != tc.wantPreDeployExec {
 					t.Errorf("%s deployCommandExecutionId = %v, want %q", surface, details["deployCommandExecutionId"], tc.wantPreDeployExec)
 				}
-				if tc.wantNewBuildID != "" {
-					reason, _ := details["reason"].(map[string]any)
-					nb, _ := reason["newBuild"].(map[string]any)
-					if nb["id"] != tc.wantNewBuildID {
-						t.Errorf("%s reason.newBuild.id = %v, want %q", surface, nb["id"], tc.wantNewBuildID)
+				reason, _ := details["reason"].(map[string]any)
+				for member, want := range map[string]string{"newDeploy": tc.wantNewDeployID, "buildFailed": tc.wantFailedBuildID} {
+					got, _ := reason[member].(map[string]any)
+					if (want != "" || got != nil) && got["id"] != want {
+						t.Errorf("%s reason.%s = %v, want id %q", surface, member, reason[member], want)
 					}
 				}
 			}
@@ -177,7 +203,7 @@ func TestBuildAndPreDeployEventsCarryTheirIDs(t *testing.T) {
 					t.Fatal(err)
 				}
 				result := graphql.Do(graphql.Params{Schema: schema, Context: ctx,
-					RequestString: fmt.Sprintf(`{serviceEvent(id:%q){details{deployId buildId deployCommandExecutionId reason{newBuild{id}}}}}`, eventID)})
+					RequestString: fmt.Sprintf(`{serviceEvent(id:%q){details{deployId buildId deployCommandExecutionId reason{newDeploy{id} buildFailed{id}}}}}`, eventID)})
 				if len(result.Errors) > 0 {
 					t.Fatal(result.Errors)
 				}

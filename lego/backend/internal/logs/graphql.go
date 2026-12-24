@@ -55,8 +55,8 @@ var logGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"path": gqlutil.StrField(func(e LogEntry) any { return e.Labels[LabelPath] }),
 		// A request line's edge-minted Rndr-Id (w8/m125); empty for app lines.
 		"requestId": gqlutil.StrField(func(e LogEntry) any { return e.Labels[LabelRequestID] }),
-		// A build line's build (w8/m442, w2/m611): a service build's dep- id or
-		// a Build Source build's bld- id; empty for other lines.
+		// A build line's build (w8/m442, w2/m611): its bld- id, a service's,
+		// a cron job's or a Build Source's (w6/m1167); empty for other lines.
 		"build": gqlutil.StrField(func(e LogEntry) any { return e.Labels[LabelBuild] }),
 		// A sandbox line's sandbox (w1/m757): its sbx- id; empty for other
 		// lines, whose resource is their own.

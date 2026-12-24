@@ -291,11 +291,11 @@ func TestDeployProgressReadsEachDeploysCloneRecord(t *testing.T) {
 		return store.Deploy{ID: id, AppID: "web", Status: store.DeployDeactivated, Repo: repo, Branch: "main", Commit: commit,
 			CreatedAt: *at(sec), StartedAt: at(sec + 2), FinishedAt: at(sec + 20), CloneLines: writer, CloneAccessLost: accessLost}
 	}
-	older := row("dep-older", 0, "", false)
-	built := row("dep-built", 30, appv1alpha1.CloneLinesBuild, false)
-	published := row("dep-published", 60, appv1alpha1.CloneLinesNarration, false)
-	lostAccess := row("dep-lost", 90, appv1alpha1.CloneLinesNarration, true)
-	timed := row("dep-timed", 120, appv1alpha1.CloneLinesNarration, false)
+	older := row("dep-older000000000000000", 0, "", false)
+	built := row("dep-built000000000000000", 30, appv1alpha1.CloneLinesBuild, false)
+	published := row("dep-published00000000000", 60, appv1alpha1.CloneLinesNarration, false)
+	lostAccess := row("dep-lost0000000000000000", 90, appv1alpha1.CloneLinesNarration, true)
+	timed := row("dep-timed000000000000000", 120, appv1alpha1.CloneLinesNarration, false)
 	timed.CloneStartedAt = at(125)
 	timed.CloneCheckedOutAt = at(131)
 	ds := &builtConformDeployStore{
@@ -316,13 +316,14 @@ func TestDeployProgressReadsEachDeploysCloneRecord(t *testing.T) {
 	}
 	started := map[string][]string{}
 	timedStamps := map[string]string{}
+	// A deploy's build lines carry its build's bld- id (w6/m1167).
 	for _, e := range entries {
 		for _, d := range []store.Deploy{older, built, published, lostAccess} {
-			if e.Labels[logs.LabelBuild] == d.ID && e.Timestamp == d.StartedAt.UTC().Format(time.RFC3339Nano) {
+			if e.Labels[logs.LabelBuild] == store.DeployBuildID(d.ID) && e.Timestamp == d.StartedAt.UTC().Format(time.RFC3339Nano) {
 				started[d.ID] = append(started[d.ID], e.Message)
 			}
 		}
-		if e.Labels[logs.LabelBuild] == timed.ID {
+		if e.Labels[logs.LabelBuild] == store.DeployBuildID(timed.ID) {
 			timedStamps[e.Message] = e.Timestamp
 		}
 	}

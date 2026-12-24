@@ -467,10 +467,10 @@ func TestLabelValuesOfferExactlyWhatLogsReturns(t *testing.T) {
 // app lines (w6/m1166), so neither offers one.
 func TestBuildProgressBuildsNarrowByText(t *testing.T) {
 	fx := newProgressInstanceFixture(t)
-	dep1, dep2 := fx.dep1, fx.dep2
+	bld1, bld2 := fx.bld1, fx.bld2
 	for text, want := range map[string][]string{
-		"abc1234":                    {dep1},
-		"build queued":               {dep1},
+		"abc1234":                    {bld1},
+		"build queued":               {bld1},
 		"NGINX:1.27":                 {},
 		"your service is live":       {},
 		"no platform line says this": {},
@@ -481,7 +481,7 @@ func TestBuildProgressBuildsNarrowByText(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%q: %v", text, err)
 		}
-		deploys := slices.DeleteFunc(got, func(v string) bool { return v != dep1 && v != dep2 })
+		deploys := slices.DeleteFunc(got, func(v string) bool { return v != bld1 && v != bld2 })
 		slices.Sort(want)
 		if !slices.Equal(deploys, want) {
 			t.Errorf("text %q offered deploys %v, want %v", text, deploys, want)

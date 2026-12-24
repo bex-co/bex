@@ -37,17 +37,20 @@ import (
 
 // TestBuildEndedEventBuildIDDrivesBuildLogFilter is w4/710's end-to-end
 // acceptance check: GET /v1/events/{id} for a build_ended returns details.buildId
-// equal to its deploy id, and passing that exact buildId to
+// as its deploy's bld- id (w6/m1167), and passing that exact buildId to
 // GET /v1/logs?resource=<svc>&build=<buildId> queries Loki for that build's
-// Job and returns its build-labeled lines (excluding another build's lines).
-// The same test checks build_started, pre_deploy_started, pre_deploy_ended's
-// deployCommandExecutionId and a build-source deploy_ended's buildId.
+// Job and returns its build-labeled lines (excluding another build's lines),
+// label=build lists it, and the deploy's own dep- id reads nothing, as on
+// Render. The same test checks build_started, pre_deploy_started,
+// pre_deploy_ended's deployCommandExecutionId and a build-source
+// deploy_ended's buildId.
 func TestBuildEndedEventBuildIDDrivesBuildLogFilter(t *testing.T) {
 	// An hour back: Render's logs read refuses a start more than 30 days
 	// back (w6/339).
 	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 	dep1 := ids.New(ids.Deploy)
 	dep2 := ids.New(ids.Deploy)
+	bld2, _ := ids.Rekind(ids.Build, dep2)
 	depBS := ids.New(ids.Deploy)
 	shippedBuild := ids.New(ids.Build)
 
@@ -89,10 +92,26 @@ func TestBuildEndedEventBuildIDDrivesBuildLogFilter(t *testing.T) {
 	job1 := appv1alpha1.BuildJobName("web", appv1alpha1.BuildRevision(2))
 	job2 := appv1alpha1.BuildJobName("web", appv1alpha1.BuildRevision(3))
 	pod2 := job2 + "-bbbbb"
+	// The fake answers dep2's build pod to a query its pod selector admits,
+	// as Loki would.
 	var lokiQuery string
 	lokiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		lokiQuery = r.URL.Query().Get("query")
+		query := r.URL.Query().Get("query")
+		admits := !strings.Contains(query, "pod=") || strings.Contains(query, job2)
 		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(r.URL.Path, "/label/") {
+			if admits && strings.Contains(r.URL.Path, "/label/pod/values") {
+				_, _ = fmt.Fprintf(w, `{"status":"success","data":[%q]}`, pod2)
+				return
+			}
+			_, _ = w.Write([]byte(`{"status":"success","data":[]}`))
+			return
+		}
+		lokiQuery = query
+		if !admits {
+			_, _ = w.Write([]byte(`{"status":"success","data":{"resultType":"streams","result":[]}}`))
+			return
+		}
 		ts := fmt.Sprintf("%d", at.Add(-30*time.Second).UnixNano())
 		_, _ = fmt.Fprintf(w, `{"status":"success","data":{"resultType":"streams","result":[{"stream":{"type":"build","pod":%q,"app":"web"},"values":[[%q,"second build line"]]}]}}`, pod2, ts)
 	}))
@@ -104,9 +123,10 @@ func TestBuildEndedEventBuildIDDrivesBuildLogFilter(t *testing.T) {
 	// ended members whose only documented omission is Render's deprecated
 	// integer status (pinned per member by TestRenderEventDetailsMatchTheirMember).
 	h, srv := serverWith(t, base, Deps{
-		EventStore:  evStore,
-		DeployStore: deployStore,
-		LogHistory:  logs.NewLokiSource(lokiSrv.URL, lokiSrv.Client()),
+		EventStore:     evStore,
+		DeployStore:    deployStore,
+		LogHistory:     logs.NewLokiSource(lokiSrv.URL, lokiSrv.Client()),
+		LogLabelValues: logs.NewLokiLabelValuesSource(lokiSrv.URL, lokiSrv.Client()),
 	})
 	raw, err := srv.Handler()
 	if err != nil {
@@ -118,7 +138,7 @@ func TestBuildEndedEventBuildIDDrivesBuildLogFilter(t *testing.T) {
 	for _, tc := range []struct {
 		key, field, want string
 	}{
-		{buildStartedRow.Key, "buildId", dep2},
+		{buildStartedRow.Key, "buildId", bld2},
 		{preDeployStartedRow.Key, "deployCommandExecutionId", dep2},
 	} {
 		res := do(t, h, http.MethodGet, "/v1/events/"+ids.Derive(ids.Event, tc.key), testToken, "")
@@ -134,7 +154,7 @@ func TestBuildEndedEventBuildIDDrivesBuildLogFilter(t *testing.T) {
 		}
 	}
 
-	// 2. GET /v1/events/{id} for build_ended returns buildId == dep2.
+	// 2. GET /v1/events/{id} for build_ended returns buildId == bld2.
 	buildEventID := ids.Derive(ids.Event, buildEndedRow.Key)
 	res := do(t, raw, http.MethodGet, "/v1/events/"+buildEventID, testToken, "")
 	if res.Code != http.StatusOK {
@@ -145,8 +165,8 @@ func TestBuildEndedEventBuildIDDrivesBuildLogFilter(t *testing.T) {
 		t.Fatal(err)
 	}
 	gotBuildID, _ := buildEv.Details["buildId"].(string)
-	if gotBuildID != dep2 {
-		t.Fatalf("build_ended details.buildId = %q, want %q (body: %s)", gotBuildID, dep2, res.Body.String())
+	if gotBuildID != bld2 {
+		t.Fatalf("build_ended details.buildId = %q, want %q (body: %s)", gotBuildID, bld2, res.Body.String())
 	}
 
 	// 3. Follow buildId to GET /v1/logs?resource=<svc>&build=<that id> through
@@ -187,8 +207,8 @@ func TestBuildEndedEventBuildIDDrivesBuildLogFilter(t *testing.T) {
 					buildLabel = lbl.Value
 				}
 			}
-			if buildLabel != dep2 {
-				t.Errorf("build log line label build = %q, want %q", buildLabel, dep2)
+			if buildLabel != bld2 {
+				t.Errorf("build log line label build = %q, want %q", buildLabel, bld2)
 			}
 		}
 	}
@@ -197,6 +217,22 @@ func TestBuildEndedEventBuildIDDrivesBuildLogFilter(t *testing.T) {
 	}
 	if slices.ContainsFunc(messages, func(m string) bool { return strings.Contains(m, "dep1 build failed") }) {
 		t.Errorf("logs for build %s leaked dep1's platform line: %v", gotBuildID, messages)
+	}
+
+	// The deploy's own id names no build: Render answers build=<dep- id>
+	// with an empty page (read live 2026-12-24, w6/m1167).
+	q.Set("build", dep2)
+	if byDeploy := do(t, h, http.MethodGet, "/v1/logs?"+q.Encode(), testToken, ""); byDeploy.Code != http.StatusOK || strings.Contains(byDeploy.Body.String(), `"message"`) {
+		t.Errorf("GET /v1/logs?build=%s = %d %s, want an empty page", dep2, byDeploy.Code, byDeploy.Body.String())
+	}
+
+	// label=build lists the build by the id its event carries, and no deploy.
+	valQ := url.Values{"ownerId": {"tea-a"}, "resource": {appID}, "label": {logs.LabelBuild}, "startTime": q["startTime"], "endTime": q["endTime"]}
+	valRes := do(t, h, http.MethodGet, "/v1/logs/values?"+valQ.Encode(), testToken, "")
+	var builds []string
+	if err := json.Unmarshal(valRes.Body.Bytes(), &builds); valRes.Code != http.StatusOK || err != nil || !slices.Contains(builds, bld2) ||
+		slices.ContainsFunc(builds, func(b string) bool { return strings.HasPrefix(b, "dep-") }) {
+		t.Errorf("GET /v1/logs/values?label=build = %d %s, want %s and no deploy id", valRes.Code, valRes.Body.String(), bld2)
 	}
 
 	// 4. GET /v1/events/{id} for pre_deploy_ended returns deployCommandExecutionId == dep2.
