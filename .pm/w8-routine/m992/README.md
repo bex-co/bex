@@ -1,0 +1,70 @@
+# w8-routine · m992 — A sandbox lifecycle event answers Render's `trigger` (what caused it) and `source` (the surface it came through), and the drawer's Events tab words both as Render's does
+
+**Worker:** worker8 **Goal:** `sandboxEvents` answers each lifecycle event's `trigger` from Render's 2026-12-24 enum (`CONNECTION GROUP_SUSPENDED IDLE_TIMEOUT MANUAL SYSTEM WORKSPACE_SUSPENDED`). For a transition that a request made, it also answers that request's `source` (`API CLI DASHBOARD SDK`), and `apiKeyName` wherever Render's drawer reads it. An explicit verb reads `MANUAL`, wake-on-exec and the URL wake read `CONNECTION`, the idle sweep reads `IDLE_TIMEOUT`, and bex's own transitions read `SYSTEM`. An event stored before the change still reads a valid pair. The dashboard's Events tab labels the trigger and the source, and words a suspend's detail line, as Render's drawer does. **Status:** todo
+
+## Tasks (in order)
+
+| id | title | est | depends_on |
+| --- | --- | --- | --- |
+| [t001](t001.md) | The ledger records Render's 2026-12-24 lifecycle-event shape, with the trigger and source each bex transition will answer | 45m | — |
+| [t002](t002.md) | bex records the cause as the trigger and the surface as a new `source`, and reads a stored surface trigger as `MANUAL` with that source | 1h30m | t001 |
+| [t003](t003.md) | GraphQL `SandboxLifecycleEvent` answers `source` and `apiKeyName` | 45m | t002 |
+| [t004](t004.md) | The drawer's Events tab and Details label the trigger and the source, and word a suspend's detail line, as Render's drawer does | 1h30m | t003 |
+| [t005](t005.md) | Production walk: each transition's pair on GraphQL and in the drawer, and an event stored before the change | 45m | t004 |
+| [t006](t006.md) | Render parity | 20m | t005 |
+| [t007](t007.md) | Simplify | 15m | t006 |
+| [t008](t008.md) | Test coverage | 30m | t006 |
+| [t009](t009.md) | Closeout | 10m | t007, t008 |
+
+Total: **9 tasks, about 6h30m**.
+
+## Definition of done
+
+On production, in `bex-canary` as the QA user, with one disposable default-plan sandbox:
+
+1. Walk one sandbox through these transitions: create it with `bex sandboxes create`, suspend it with `bex sandboxes suspend --wait`, wake it with `bex sandboxes exec`, suspend it through REST with an API key made for the walk, wake it with a request to an exposed port's public URL, let it idle-suspend, and stop it from the dashboard. GraphQL `sandboxEvents` then answers each event with the trigger and source that t001 tabulates. The CLI and REST suspends and the dashboard stop read `MANUAL`, with `CLI`, `API` (or `SDK` by its user agent) and `DASHBOARD`. The exec's wake reads `CONNECTION` with `CLI`. The idle suspend reads `IDLE_TIMEOUT` with no source. The API key's events carry `apiKeyName`, the key's name.
+2. The drawer's Events tab shows each of those events' trigger and source in Render's words: "Manual", "New command or file transfer", "Idle timeout" and bex's word for `SYSTEM` for triggers, and Dashboard, CLI, SDK or API for sources. Each suspend's detail line reads as Render's drawer words it: "Reached configured idle timeout (N)", "<email> via CLI", "<key name> via API", or whichever form t001 records for that case.
+3. An event stored before the change still reads a valid pair. On production, the events of w8-routine/m990's walk sandbox `sbx-dcmm5kkabnpc73btreu0` (disposable, terminated 2026-12-24, its record kept until about 2027-01-23) read its CLI `suspend --wait` as `MANUAL` with `CLI`, and its URL wakes as `CONNECTION`. A real-store test reads every legacy surface trigger (`SDK`, `CLI`, `API`, `DASHBOARD`) on every lifecycle type the same way.
+4. Unit tests cover each record site's pair, the legacy read, the GraphQL fields with the key-members grant withheld, and the dashboard's labels and detail lines. Each test fails with its half of the change reverted.
+5. `docs/render-artifacts/sandbox-groups.md` records the 2026-12-24 shape in § Render's group pages (Events), and its Events and Trigger rows in § What bex can report say what bex answers. ADR104's explicit-suspend row no longer lists surfaces as triggers.
+
+## Findings from triage (2026-12-24, `adb5d0fdba`)
+
+**The premise holds on `origin/main`.** No commit since the note was filed changes `events.go`'s triggers.
+
+- `lifecycleTrigger` answers the request's surface (`TriggerSDK`, `TriggerCLI`, `TriggerAPI`, `TriggerDashboard`), or `SYSTEM` when no request made the transition (`lego/backend/internal/sandbox/events.go:94-115`).
+- The sites that record the surface as the trigger are the create, `recordCreated` (`events.go:144`) and its settles (`creating.go:192`, `:235`, `:251`). So are the explicit verbs' phase events (`service.go:2469`, `phaseLifecycle`), a terminate during creating (`creating.go:533`) and a terminate of an errored sandbox (`creating.go:557`).
+- The cause is already the trigger at a few sites. Wake-on-exec and the URL wake record `CONNECTION` (`resumeForActivity`, `idle.go:360`), and the idle sweep records `IDLE_TIMEOUT` (`idle.go:561`). A group delete's terminate (`service.go:2338`, `groups.go:808`), an errored create (`creating.go:329`) and an ended sandbox read from its record (`events.go:446`) record `SYSTEM`.
+- A completion event copies its request's trigger (`settleLifecycle`, `events.go:205`).
+- `recordLifecycleAt` attributes an event to its caller unless the trigger is `SYSTEM` or `IDLE_TIMEOUT` (`events.go:131`). After the split, that rule needs to key off whether a request made the transition.
+- The store has one `trigger` column (`lego/backend/internal/store/sandbox_lifecycle_events.go:48`, migration 0350). The next free migration is 0454. Events are kept 35 days (`SandboxLifecycleEventRetention`), so legacy rows age out by about 2027-01-28. A rolling deploy also means old replicas keep writing surface triggers until the roll ends, so the legacy read has to happen at read time. A migration's `UPDATE` alone would not cover those rows.
+- GraphQL `SandboxLifecycleEvent` has `trigger`, `apiKeyId` and `creationSource`, but no `source` or `apiKeyName` (`lego/backend/internal/sandbox/group_pages_surfaces.go:261`, `lego/backend/internal/api/testdata/schema.graphql:3697`). `resolveLifecyclePeople` blanks the user, email and key id unless the key-members grant allows them (`events.go:390`), and `apiKeyName` needs the same gate.
+- The list's `Sandbox.trigger` reads the created event's trigger (`group_sandboxes.go:344`), and the drawer's Details show it (`dashboard/src/features/sandbox-group-pages/components/sandbox-drawer.tsx:508`). After the split, a create's trigger stops being its surface. t001 reads what Render's Details show there.
+- The dashboard maps triggers in `TRIGGER_LABEL` (`dashboard/src/features/sandbox-group-pages/lib/sandbox-view.ts:348`). The event card shows a Trigger row and an API key row (`components/sandbox-event-details.tsx:43`). There are eight locales under `features/sandbox-group-pages/locales/`.
+- No REST, MCP or CLI surface answers sandbox events. The only reader is GraphQL `sandboxEvents` (`group_pages_surfaces.go:431`).
+
+**Render (from [w8-routine/495](../done/495.md), the dashboard bundle read 2026-12-24, entry `index-D8BgFBVb.js`).**
+
+- The fragment `sandboxLifecycleEventFields` selects `lifecycleType trigger source user { id email avatarDownload { url } }`.
+- The `trigger` enum is `CONNECTION GROUP_SUSPENDED IDLE_TIMEOUT MANUAL SYSTEM WORKSPACE_SUSPENDED`, and `source` is `API CLI DASHBOARD SDK SSH`.
+- The drawer labels each trigger and source, and words a suspend's detail line from the trigger, the source, the user's email and `apiKeyName`.
+
+**Choices the worker makes, and reports under `decisions:`.**
+
+- **The trigger of a create, its ready and a terminate.** Render's enum has no create value. t001 reads the drawer's created card and Details. If they settle nothing, bex answers `MANUAL` with the source.
+- **The source of a URL wake.** A public URL request comes through none of Render's sources, so bex answers none.
+- **`apiKeyName` for a deleted key.** bex reads the key's name when the events are read. A deleted key's event shows no name, and the card keeps the key id. Render does not say what it does here.
+- **How a legacy row reads.** At read time, a stored `SDK`, `CLI`, `API` or `DASHBOARD` trigger reads as `MANUAL` with that value as the source. On a create, it reads as whatever t001 settles for a create.
+
+**Not tasked here.**
+
+- `GROUP_SUSPENDED` and `WORKSPACE_SUSPENDED`. bex has no suspended group, and a workspace suspension is ADR046's. The note leaves this undecided, and bex records neither value.
+- The `SSH` source. An SSH login's resume is [w8-routine/m991](../blocked/m991/README.md)'s. w8-routine/m991/t001 recorded Render's "Requested via SSH", and w8-routine/m991/t007 files what differs. This milestone adds the `source` field that w8-routine/m991 then fills.
+- The weekly `render-dashboard-ops` job compares operations and flags only, so it did not see the enum change. t006 files a note if comparing the enums of the fragments bex mirrors is worth a job change.
+
+## Source + Goal linkage
+
+- **Source:** promoted from [w8-routine/495](../done/495.md) on 2026-12-24 by `/loopx w8-routine`. w8-routine/m990/t002 filed that note the same day, while choosing the trigger a URL wake records.
+- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)) for the sandbox drawer's Events ([sandbox-groups.md](../../../docs/render-artifacts/sandbox-groups.md)), whose event shape Render changed after bex mirrored it on 2026-11-26.
+- **Expected outcome:** a client written against Render's current schema reads a known `trigger` and a `source` on every bex lifecycle event. The drawer shows who or what suspended a sandbox in Render's words, instead of a surface in the Trigger row.
+- **Why now:** every new event bex writes adds another surface-as-trigger row, and w8-routine/m991's SSH logins will add a source bex has nowhere to put. Render parity is included because the change alters a GraphQL type and the dashboard's Events tab in every workspace.

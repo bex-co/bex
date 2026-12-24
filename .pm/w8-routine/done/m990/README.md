@@ -53,7 +53,7 @@ In `bex-canary` as the QA user, with the isolated CLI built from `49b8e30336` (R
 - **Shipped.** t001 in `ebb2ac4a24`: the ledger rows and ADR104's quote of Render's new rule. t002–t004 in `bb7c9b6e8a`: bex-api's resolve wakes a suspended sandbox's exposed port when a request's resolve asks with `?wake=1`, the edge holds the request for up to 20 s and forwards it once the port accepts, and ADR104, ADR014, ADR018's ports row, the ledgers and the MCP expose text say so. Each task's `done/` file records its choices and tests.
 - **The gate.** The production walk (t005) needs a pin that carries `bb7c9b6e8a`. bex-api and the edge ship in one manager image, so one pin carries both.
 - **Next, once it clears.** t005 walks DoD 1–4 in `bex-canary`. t006 checks the surfaces against Render, then t007, t008 and t009 run. `/simplify` already ran over t002–t004's diff, and it replaced a hand-rolled wake memo with `core.TTLCache`. So t007 covers what t006 changes. t008 still owes the real-store tests its file names: the idle window and the sweeper against Postgres, and a resolve and an exec waking one sandbox at once. t002 already added one real-store test, `TestPortWakeIsHeldToTheLimit`.
-- **Filed.** [w8-routine/495](../../495.md): Render's lifecycle events split `trigger` from a new `source` field, found while choosing the URL wake's trigger.
+- **Filed.** [w8-routine/495](../495.md): Render's lifecycle events split `trigger` from a new `source` field, found while choosing the URL wake's trigger.
 
 ## Findings from triage (2026-12-24, `776464b974`)
 
