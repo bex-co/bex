@@ -487,7 +487,7 @@ func TestBuildSourceLogsHistoryLabelValuesAndCrossSurface(t *testing.T) {
 	}
 
 	// 5. Label values: label=type -> ["build"], label=instance&build=bld2 -> projected pod2 + bld2 narration instances,
-	//    and passing that projected narration instance back filters cleanly; label=build -> 400 (Render contract).
+	//    and passing that projected narration instance back filters cleanly; label=build -> the builds read.
 	typeValsRec := serveREST(svc, http.MethodGet, "/v1/logs/values?resource="+bdsID+"&label=type&startTime="+startStr+"&endTime="+endStr)
 	if typeValsRec.Code != http.StatusOK {
 		t.Fatalf("GET /v1/logs/values?label=type: %d %s", typeValsRec.Code, typeValsRec.Body)
@@ -519,8 +519,19 @@ func TestBuildSourceLogsHistoryLabelValuesAndCrossSurface(t *testing.T) {
 	if want := "invalid instance ID " + wantNarr2Inst; narrRec.Code != http.StatusBadRequest || !strings.Contains(narrRec.Body.String(), want) {
 		t.Errorf("instance=%s = %d %s, want 400 %q", wantNarr2Inst, narrRec.Code, narrRec.Body, want)
 	}
-	if badLabel := serveREST(svc, http.MethodGet, "/v1/logs/values?resource="+bdsID+"&label=build&startTime="+startStr+"&endTime="+endStr); badLabel.Code != http.StatusBadRequest {
-		t.Errorf("GET /v1/logs/values?label=build = %d, want 400 (Render contract)", badLabel.Code)
+	// label=build lists the builds of the build lines read, a pod's and a
+	// platform line's alike, as Render's read lists a service's (w6/355).
+	for query, want := range map[string][]string{
+		"":                    {bld1, bld2},
+		"&build=" + bld2:      {bld2},
+		"&build=" + dep2:      {},
+		"&type=" + LogTypeApp: {},
+	} {
+		rec := serveREST(svc, http.MethodGet, "/v1/logs/values?resource="+bdsID+"&label=build"+query+"&startTime="+startStr+"&endTime="+endStr)
+		var got []string
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); rec.Code != http.StatusOK || err != nil || !slices.Equal(got, want) {
+			t.Errorf("GET /v1/logs/values?label=build%s = %d %s, want %q", query, rec.Code, rec.Body, want)
+		}
 	}
 
 	// 6. GraphQL: logs(resource, build), logs(resource, deployId: bld2), logLabelValues, logRetention.

@@ -1609,13 +1609,18 @@ func TestSubscriptionWorkspaceCapPreservesAnotherTenantsCapacity(t *testing.T) {
 // card's filters reuse (w5/m58): `path` is deliberately NOT a discoverable
 // label of one resource's read — a high-cardinality line field outside
 // Render's six — so the metrics UI uses a free-text Path filter rather than a
-// fabricated dropdown, exactly as the Logs tab does. Only a project view's
+// fabricated dropdown, exactly as the Logs tab does. Render's read takes the
+// label and lists nothing for it, on a web service with request lines too
+// (w6/355), so it answers [] without asking the store. Only a project view's
 // pickers sample it (w3/084, path_values_test.go). Its Host dropdown reads
 // `host`, which comes from request lines (w4/m883, loki_test.go).
 func TestLogLabelValuesPathIsNotAResourceLabel(t *testing.T) {
-	svc := &Service{Base: &core.Base{Client: fakeClientWith(sampleApp("web")), Namespace: "default"}}
-	if _, err := svc.LogLabelValues(context.Background(), "path", LogQuery{App: "web"}); !errors.Is(err, core.ErrBadRequest) {
-		t.Errorf("path discovery: want ErrBadRequest (not a discoverable label), got %v", err)
+	svc := &Service{Base: &core.Base{Client: fakeClientWith(sampleApp("web")), Namespace: "default"},
+		LabelValues: func(_ context.Context, _, label string, _ LogQuery) ([]string, error) {
+			return nil, fmt.Errorf("the store was asked for %s", label)
+		}}
+	if got, err := svc.LogLabelValues(context.Background(), "path", LogQuery{App: "web"}); err != nil || got == nil || len(got) != 0 {
+		t.Errorf("path discovery = %q %v, want []", got, err)
 	}
 }
 

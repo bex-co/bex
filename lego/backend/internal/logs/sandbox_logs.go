@@ -90,8 +90,8 @@ type SandboxLogSource interface {
 	SandboxLogScopes(ctx context.Context, q SandboxLogScopesQuery) ([]SandboxLogScope, error)
 }
 
-// sandboxLogLabels are the labels a sandbox line carries for discovery: its
-// level and its type.
+// sandboxLogLabels are the labels of Render's documented six a sandbox line
+// carries for discovery: its level and its type.
 var sandboxLogLabels = []string{LabelLevel, LabelType}
 
 func isSandboxGroupResource(resource string) bool {
@@ -381,18 +381,24 @@ func (s *Service) querySandboxLogs(ctx context.Context, q LogQuery) ([]LogEntry,
 	return labelHistory(entries, err, target.resource)
 }
 
-// sandboxLogLabelValues discovers a sandbox group's type values; its level
-// answers Render's fixed list (renderListedValues), as every resource's does.
-// The label is judged after the key's grant and before the group resolves,
-// as sandboxTarget judges the filters, so an unsupported label reads the same
-// 400 whether the group exists or not (w34-routine/452); the refusal names
-// the labels a group carries, never the one sent.
+// sandboxLogLabelValues discovers a sandbox group's type and sandbox values;
+// its level answers Render's fixed list (renderListedValues), as every
+// resource's does, and the other labels Render's read takes beyond its six
+// (valueLabels) list nothing, a sandbox line carrying no build, path, task or
+// text. The label is judged after the key's grant and before the group
+// resolves, as sandboxTarget judges the filters, so an unsupported label
+// reads the same 400 whether the group exists or not (w34-routine/452); the
+// refusal of one of Render's six names the labels a group carries, never the
+// one sent.
 func (s *Service) sandboxLogLabelValues(ctx context.Context, label string, q LogQuery) ([]string, error) {
 	if err := s.requireSandboxLogsGrant(ctx); err != nil {
 		return nil, err
 	}
-	if !slices.Contains(sandboxLogLabels, label) {
+	if slices.Contains(DiscoverableLabels, label) && !slices.Contains(sandboxLogLabels, label) {
 		return nil, fmt.Errorf("%w: label must be one of %s for a sandbox group (sbg-)", core.ErrBadRequest, strings.Join(sandboxLogLabels, "|"))
+	}
+	if err := checkLabel(label); err != nil {
+		return nil, err
 	}
 	target, err := s.sandboxTarget(ctx, &q)
 	if err != nil {
@@ -401,7 +407,7 @@ func (s *Service) sandboxLogLabelValues(ctx context.Context, label string, q Log
 	if listed, ok := listedValues(label); ok {
 		return listed, nil
 	}
-	if len(q.sandboxes) == 0 {
+	if len(q.sandboxes) == 0 || (label != LabelType && label != LabelSandbox) {
 		return []string{}, nil
 	}
 	if s.LabelValues == nil {

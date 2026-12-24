@@ -193,19 +193,6 @@ func checkWindowShape(start, end, now time.Time) error {
 	return nil
 }
 
-// renderValueLabels are the labels Render's live `/logs/values` takes (read
-// 2026-12-23, w6/348): its document's six and the other filters the read
-// takes, resource, task, taskRun, sandbox, build, text and path. Which of
-// them bex lists values for is the read's own (checkLabel).
-var renderValueLabels = []string{
-	LabelInstance, LabelHost, LabelStatusCode, LabelMethod, LabelLevel, LabelType,
-	"resource", "task", "taskRun", LabelSandbox, LabelBuild, "text", LabelPath,
-}
-
-// errLabelRequired is Render's REST `/logs/values` refusal of a read naming
-// no label, or a blank one (read live 2026-12-23, w6/348).
-var errLabelRequired = core.BadRequestSentence("label is required")
-
 // restLabel is the label a REST `/logs/values` read names: the last of
 // several, as Render's live read takes it (`label=bogus&label=level` reads
 // level, read 2026-12-23, w6/348).
@@ -219,21 +206,9 @@ func restLabel(v url.Values) string {
 
 // CheckRESTLabel refuses what Render's live `/logs/values` refuses of its
 // label, before ownerId, the filters and the scope (read 2026-12-23,
-// w6/348): none, or a blank one, `label is required`, and one it does not
-// take `invalid label: <label>`, which repeats the label only when it is
-// made of an id's characters (core.IDCharacters, ADR006).
+// w6/348), in Render's sentences (checkLabel).
 func CheckRESTLabel(v url.Values) error {
-	label := restLabel(v)
-	switch {
-	case label == "":
-		return errLabelRequired
-	case slices.Contains(renderValueLabels, label):
-		return nil
-	case core.IDCharacters.MatchString(label):
-		return core.BadRequestSentence("invalid label: " + label)
-	default:
-		return core.BadRequestSentence("invalid label")
-	}
+	return checkLabel(restLabel(v))
 }
 
 // logsValues serves GET /v1/logs/values — Render's filter-value discovery: the

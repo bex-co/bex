@@ -549,8 +549,8 @@ func TestDatastoreLabelValuesAnswerEveryRenderLabel(t *testing.T) {
 		}
 		res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(),
 			RequestString: `{ logLabelValues(resource:"` + id + `", label:"bogus", startTime:"` + start + `") }`})
-		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, "label must be one of instance|host|statusCode|method|level|type") {
-			t.Errorf("GraphQL %s label=bogus = %+v, want the unknown-label refusal", id, res)
+		if len(res.Errors) == 0 || res.Errors[0].Message != "invalid label: bogus" {
+			t.Errorf("GraphQL %s label=bogus = %+v, want REST's unknown-label refusal", id, res)
 		}
 	}
 }

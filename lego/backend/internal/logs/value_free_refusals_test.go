@@ -125,7 +125,8 @@ func TestLogFilterRefusalsAreValueFreeOnEverySurface(t *testing.T) {
 
 // A sandbox group's unsupported label is refused, without repeating it,
 // before the group resolves: the same 400 whether the group exists or not
-// (w34-routine/452).
+// (w34-routine/452). One of Render's six names the labels a group carries,
+// and a label no read takes answers REST's sentence (w6/355).
 func TestSandboxLabelRefusalIsValueFreeAndPrecedesTheGroup(t *testing.T) {
 	svc := &Service{
 		Base:      &core.Base{Client: fakeClientWith(), Namespace: "default"},
@@ -136,10 +137,13 @@ func TestSandboxLabelRefusalIsValueFreeAndPrecedesTheGroup(t *testing.T) {
 	}
 	ctx := context.Background()
 	for _, group := range []string{sbxGroup, unknownSbg} {
-		for _, label := range []string{LabelHost, valueFreeMarker} {
+		for label, want := range map[string]string{
+			LabelHost:       "bad request: label must be one of level|type for a sandbox group (sbg-)",
+			valueFreeMarker: "invalid label",
+		} {
 			_, err := svc.LogLabelValues(ctx, label, LogQuery{App: group})
-			if !errors.Is(err, core.ErrBadRequest) || err.Error() != "bad request: label must be one of level|type for a sandbox group (sbg-)" {
-				t.Errorf("%s label %s = %v, want the sandbox label 400", group, label, err)
+			if !errors.Is(err, core.ErrBadRequest) || err.Error() != want {
+				t.Errorf("%s label %s = %v, want %q", group, label, err, want)
 			}
 		}
 	}

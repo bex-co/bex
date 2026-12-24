@@ -134,7 +134,7 @@ func (s *Service) queryJobLogs(ctx context.Context, q LogQuery) ([]LogEntry, err
 	return labelHistory(entries, err, jobID)
 }
 
-func (s *Service) jobLogLabelValues(ctx context.Context, label string, q LogQuery, admitted []string) ([]string, error) {
+func (s *Service) jobLogLabelValues(ctx context.Context, label string, q LogQuery, fromLines []string) ([]string, error) {
 	jobID := q.App
 	app, err := s.authorizeJobOwner(ctx, jobID)
 	if err != nil {
@@ -143,7 +143,7 @@ func (s *Service) jobLogLabelValues(ctx context.Context, label string, q LogQuer
 	if err := q.refuseSandboxFilters(); err != nil {
 		return nil, err
 	}
-	if err := checkLabel(label, admitted); err != nil {
+	if err := checkLabel(label); err != nil {
 		return nil, err
 	}
 	ok, err := s.jobTargetRest(ctx, &q, app, jobID)
@@ -153,7 +153,9 @@ func (s *Service) jobLogLabelValues(ctx context.Context, label string, q LogQuer
 	if listed, isListed := listedValues(label); isListed {
 		return listed, nil
 	}
-	if !ok {
+	if !ok || !slices.Contains(fromLines, label) {
+		// A job runs no build, and its lines carry no task, sandbox or text
+		// (labelValues).
 		return []string{}, nil
 	}
 	if s.LabelValues == nil {

@@ -23,9 +23,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/getkin/kin-openapi/openapi3"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -1316,5 +1319,160 @@ func TestRenderMetricsScopeInstanceAndBreakdownAnswerRendersLiveRead(t *testing.
 			expect(path+"resource="+webID+"&statusCode=abc&"+args, http.StatusBadRequest, badCode)
 		}
 		expect(path+"resource="+webID+"&statusCode=1&statusCode=2&aggregateBy=bogus&foo=1", http.StatusBadRequest, "field statusCode only accepts one value")
+	}
+}
+
+// w6/355: Render's `/logs/values` lists values for the seven labels it takes
+// beyond its document's six, as its log store labels its lines (read live
+// 2026-12-23 on the reference account's web services, a cron job, a static
+// site and a suspended service): resource lists the resources with a line in
+// the read, build the builds of its build lines (none for type=app or
+// type=request), and path, text, task, taskRun and sandbox list nothing, on a
+// web service with request lines too. GraphQL's read of one resource answers
+// the same, and an unknown label in REST's sentence.
+func TestRenderLogValuesListTheSevenLabels(t *testing.T) {
+	at := currentHour()
+	const ws, web, quiet, dep, failed = "tea-a", "srv-1", "srv-2", "dep-1", "dep-2"
+	webApp := eventsApp()
+	quietApp := &appv1alpha1.App{
+		ObjectMeta: metav1.ObjectMeta{Name: "quiet", Namespace: "default",
+			Labels: map[string]string{store.LabelAppID: quiet, core.LabelTenant: ws}},
+		Spec: appv1alpha1.AppSpec{Image: "quiet:v1"},
+	}
+	// dep-1's build pod wrote a line; dep-2's build failed before its pod
+	// wrote one, so only its platform lines carry it.
+	built, finished := at.Add(-6*time.Minute), at.Add(-5*time.Minute)
+	retried, failedAt := at.Add(-3*time.Minute), at.Add(-2*time.Minute)
+	deploys := &builtConformDeployStore{
+		conformDeployStore: conformDeployStore{byApp: map[string][]store.Deploy{web: {{
+			ID: failed, AppID: web, Generation: 2, Status: store.DeployBuildFailed, Commit: "2222222bbbb",
+			FailureReason: "build timed out", CreatedAt: retried.Add(-5 * time.Second), StartedAt: &retried, FinishedAt: &failedAt,
+		}, {
+			ID: dep, AppID: web, Generation: 1, Status: store.DeployLive, Commit: "1111111aaaa",
+			CreatedAt: built.Add(-5 * time.Second), StartedAt: &built, FinishedAt: &finished,
+		}}}},
+		built: map[string]bool{dep: true, failed: true},
+	}
+	buildJob := appv1alpha1.BuildJobName(webApp.Name, appv1alpha1.BuildRevision(1))
+	buildPod := buildJob + "-x7k2p"
+	var asked []string // the labels the store was asked for
+	var mu sync.Mutex
+	stream := func(typ, pod, container, msg string) string {
+		return fmt.Sprintf(`{"stream":{"type":%q,"pod":%q,"app":"web","container":%q},"values":[[%q,%q]]}`,
+			typ, pod, container, fmt.Sprint(built.Add(20*time.Second).UnixNano()), msg)
+	}
+	loki := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		query := r.URL.Query().Get("query")
+		isWeb, isBuild := strings.Contains(query, `app="web"`), strings.Contains(query, `type="build"`)
+		if label, ok := strings.CutPrefix(r.URL.Path, "/loki/api/v1/label/"); ok {
+			label = strings.TrimSuffix(label, "/values")
+			mu.Lock()
+			asked = append(asked, label)
+			mu.Unlock()
+			values := "[]"
+			switch {
+			case !isWeb:
+			case label == "pod" && isBuild:
+				// A build filter selects its builds' Job pods (includeJobsMatcher).
+				if !strings.Contains(query, "pod=~") || strings.Contains(query, buildJob) {
+					values = fmt.Sprintf("[%q]", buildPod)
+				}
+			case label == "pod":
+				values = `["web-6d4f9-abcde"]`
+			case label == "type":
+				values = `["app"]`
+			}
+			_, _ = fmt.Fprintf(w, `{"status":"success","data":%s}`, values)
+			return
+		}
+		var streams []string
+		switch {
+		case !isWeb || strings.Contains(query, `type="request"`):
+		case isBuild:
+			streams = append(streams, stream("build", buildPod, "build", "building web"))
+		default:
+			streams = append(streams, stream("app", "web-6d4f9-abcde", "app", "listening on 8080"))
+		}
+		_, _ = fmt.Fprintf(w, `{"status":"success","data":{"resultType":"streams","result":[%s]}}`, strings.Join(streams, ","))
+	}))
+	t.Cleanup(loki.Close)
+	h, _ := serverWith(t, &core.Base{
+		Client: fakeClient(webApp, quietApp), Namespace: "default", Authz: &fakeChecker{allow: true},
+	}, Deps{
+		DeployStore:    deploys,
+		LogHistory:     logs.NewLokiSource(loki.URL, loki.Client()),
+		LogLabelValues: logs.NewLokiLabelValuesSource(loki.URL, loki.Client()),
+	})
+	window := url.Values{"startTime": {at.Add(-10 * time.Minute).Format(time.RFC3339)}, "endTime": {at.Format(time.RFC3339)}}
+
+	for _, tc := range []struct {
+		label, filters string
+		resources      []string
+		want           []string
+	}{
+		{"resource", "", []string{web}, []string{web}},
+		{"resource", "", []string{quiet}, []string{}},
+		{"resource", "", []string{quiet, web}, []string{web}},
+		{"resource", "type=request", []string{web}, []string{}},
+		{"resource", "type=build", []string{web}, []string{web}},
+		{"build", "", []string{web}, []string{dep, failed}},
+		{"build", "type=build&build=" + dep, []string{web}, []string{dep}},
+		{"build", "build=" + failed, []string{web}, []string{failed}},
+		// A level filter keeps a build's own lines and drops the platform's.
+		{"build", "level=info", []string{web}, []string{dep}},
+		{"build", "type=app", []string{web}, []string{}},
+		{"build", "type=request", []string{web}, []string{}},
+		{"build", "", []string{quiet, web}, []string{dep, failed}},
+		{"path", "", []string{web}, []string{}},
+		{"text", "", []string{web}, []string{}},
+		{"task", "", []string{web}, []string{}},
+		{"taskRun", "", []string{web}, []string{}},
+		{"sandbox", "", []string{web}, []string{}},
+	} {
+		q, _ := url.ParseQuery(tc.filters)
+		for k, v := range window {
+			q[k] = v
+		}
+		q.Set("ownerId", ws)
+		q.Set("label", tc.label)
+		q["resource"] = tc.resources
+		rec := do(t, h, http.MethodGet, "/v1/logs/values?"+q.Encode(), testToken, "")
+		var got []string
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); rec.Code != http.StatusOK || err != nil || got == nil || !slices.Equal(got, tc.want) {
+			t.Errorf("REST label=%s %s %v = %d %s, want %q", tc.label, tc.filters, tc.resources, rec.Code, rec.Body, tc.want)
+		}
+		if len(tc.resources) > 1 {
+			continue // GraphQL logLabelValues names one resource.
+		}
+		args := fmt.Sprintf(`resource: %q, label: %q, startTime: %q, endTime: %q`, tc.resources[0], tc.label, window.Get("startTime"), window.Get("endTime"))
+		if typ := q.Get("type"); typ != "" {
+			args += fmt.Sprintf(`, type: %q`, typ)
+		}
+		for _, filter := range []string{"build", "level"} {
+			if v := q.Get(filter); v != "" {
+				args += fmt.Sprintf(`, %s: [%q]`, filter, v)
+			}
+		}
+		body, _ := json.Marshal(map[string]string{"query": "{ logLabelValues(" + args + ") }"})
+		var gql struct {
+			Data   struct{ LogLabelValues []string }
+			Errors []struct{ Message string }
+		}
+		gqlRec := do(t, h, http.MethodPost, "/graphql", testToken, string(body))
+		if err := json.Unmarshal(gqlRec.Body.Bytes(), &gql); err != nil || len(gql.Errors) > 0 || gql.Data.LogLabelValues == nil || !slices.Equal(gql.Data.LogLabelValues, tc.want) {
+			t.Errorf("GraphQL label=%s %s %v = %s, want %q", tc.label, tc.filters, tc.resources, gqlRec.Body, tc.want)
+		}
+	}
+	for _, label := range []string{"path", "text", "task", "taskRun", "sandbox"} {
+		if slices.Contains(asked, label) {
+			t.Errorf("the store was asked for %s's values (%v): no line carries one", label, asked)
+		}
+	}
+
+	body, _ := json.Marshal(map[string]string{"query": fmt.Sprintf(`{ logLabelValues(resource: %q, label: "bogus") }`, web)})
+	rec := do(t, h, http.MethodPost, "/graphql", testToken, string(body))
+	if !strings.Contains(rec.Body.String(), `"message":"invalid label: bogus"`) {
+		t.Errorf("GraphQL label=bogus = %s, want REST's invalid label: bogus", rec.Body)
 	}
 }

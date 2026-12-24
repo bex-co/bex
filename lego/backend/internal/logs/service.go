@@ -129,20 +129,38 @@ const (
 	LabelHost      = "host"
 	// LabelPath is a request line's path, read from the line like LabelHost.
 	LabelPath = "path"
+	// LabelResource is the resource a line belongs to, Render's `resource`
+	// label. A line keeps it under its "service" key (renderLabels).
+	LabelResource = "resource"
 )
 
-// DiscoverableLabels is the label enum LogLabelValues accepts — Render's exact six
-// (render-oss/render-mcp-server's `list_log_label_values`), sorted so the error
-// message and the MCP tool description read the same. The domain owns this
-// vocabulary; translating it to a particular store's label names is the store
-// adapter's job (see NewLokiLabelValuesSource).
+// DiscoverableLabels is Render's documented label enum, the six its
+// `list_log_label_values` declares (render-oss/render-mcp-server), sorted so
+// the MCP tool description reads the same. The domain owns this vocabulary;
+// translating it to a particular store's label names is the store adapter's
+// job (see NewLokiLabelValuesSource).
 var DiscoverableLabels = []string{LabelHost, LabelInstance, LabelLevel, LabelMethod, LabelStatusCode, LabelType}
 
-// projectDiscoverableLabels is what a project view's value discovery accepts
-// (w3/084): Render's six and `path`, which its Edit view lists from the same
-// logValues read. Render's public label-values enum has no path, so REST and
-// MCP keep DiscoverableLabels.
+// projectDiscoverableLabels is what a project view's value discovery lists
+// from the lines (w3/084): Render's six and `path`, which its Edit view lists
+// from the same logValues read. Render's public read answers path with no
+// value (w6/355), so REST, MCP and one resource's GraphQL read list
+// DiscoverableLabels.
 var projectDiscoverableLabels = []string{LabelHost, LabelInstance, LabelLevel, LabelMethod, LabelPath, LabelStatusCode, LabelType}
+
+// valueLabels are the labels Render's live `/logs/values` takes: its
+// document's six, and resource, task, taskRun, sandbox, build, text and path
+// (read 2026-12-23, w6/348). Render answers the seven beyond the six as its
+// log store labels its lines (read 2026-12-23, w6/355): resource lists the
+// resources with a line in the read, build the builds of its build lines, and
+// task, taskRun, sandbox, text and path list nothing on a web service with
+// request lines, a cron job, a static site or a suspended service. Every read
+// that takes a label takes these (checkLabel). Which of them bex lists values
+// for is the read's own (labelValues).
+var valueLabels = []string{
+	LabelInstance, LabelHost, LabelStatusCode, LabelMethod, LabelLevel, LabelType,
+	LabelResource, "task", "taskRun", LabelSandbox, LabelBuild, "text", LabelPath,
+}
 
 // renderListedValues are the labels Render's `/logs/values` answers with one
 // fixed list, in its order, for every resource and whatever filters sit
@@ -1715,22 +1733,29 @@ func (q LogQuery) filter(entries []LogEntry) []LogEntry {
 // matching request lines, as `path` is: it is not a stream label (the cardinality
 // budget keeps it in the line). `level` and `method` are the exception: they
 // answer Render's fixed lists (renderListedValues) once the read is authorized
-// and its filters judged, whatever the lines carry (w6/344).
+// and its filters judged, whatever the lines carry (w6/344). The labels beyond
+// Render's documented six answer as Render's read does (valueLabels, w6/355).
 func (s *Service) LogLabelValues(ctx context.Context, label string, q LogQuery) ([]string, error) {
 	return s.labelValues(ctx, label, q, DiscoverableLabels)
 }
 
-// labelValues is LogLabelValues over the labels admitted: Render's six for its
-// public read, and Path besides for a project view's pickers (w3/084).
-func (s *Service) labelValues(ctx context.Context, label string, q LogQuery, admitted []string) ([]string, error) {
+// labelValues is LogLabelValues with the labels listed from the lines:
+// Render's six for its public read, and path besides for a project view's
+// pickers (w3/084). Of the other labels the read takes (valueLabels),
+// resource and build list what the lines carry, as on Render, and the rest
+// list nothing.
+func (s *Service) labelValues(ctx context.Context, label string, q LogQuery, fromLines []string) ([]string, error) {
+	if label == LabelResource {
+		return s.resourceLabelValues(ctx, q)
+	}
 	if isSandboxGroupResource(q.App) {
 		return s.sandboxLogLabelValues(ctx, label, q)
 	}
 	if isJobResource(q.App) {
-		return s.jobLogLabelValues(ctx, label, q, admitted)
+		return s.jobLogLabelValues(ctx, label, q, fromLines)
 	}
 	if core.IsDatastoreResource(q.App) {
-		return s.datastoreLogLabelValues(ctx, label, q, admitted)
+		return s.datastoreLogLabelValues(ctx, label, q)
 	}
 	requested := q.App
 	app, err := s.AuthorizeApp(logResourceCtx(ctx, requested), core.RelCanViewLogs, requested)
@@ -1745,7 +1770,7 @@ func (s *Service) labelValues(ctx context.Context, label string, q LogQuery, adm
 		return nil, err
 	}
 	q.scopeToApp(app)
-	if err := checkLabel(label, admitted); err != nil {
+	if err := checkLabel(label); err != nil {
 		return nil, err
 	}
 	isBuildSource, empty := scopeAppLogRead(app, &q)
@@ -1760,6 +1785,12 @@ func (s *Service) labelValues(ctx context.Context, label string, q LogQuery, adm
 	}
 	if listed, ok := listedValues(label); ok {
 		return listed, nil
+	}
+	if label != LabelBuild && !slices.Contains(fromLines, label) {
+		// No line of an App carries a task, a task run, a sandbox or a text,
+		// and Render's public read lists no path, on a web service with
+		// request lines too (w6/355).
+		return []string{}, nil
 	}
 	if s.LabelValues == nil {
 		return nil, core.ErrLogStoreUnavailable
@@ -1784,12 +1815,24 @@ func (s *Service) labelValues(ctx context.Context, label string, q LogQuery, adm
 		}
 		q.Types = []string{LogTypeRequest}
 	}
+	if label == LabelBuild {
+		// Only a build line has a build: Render's read answers type=app or
+		// type=request with none, and a read naming no type with its builds
+		// (w6/355).
+		if !q.wants(LogTypeBuild) {
+			return []string{}, nil
+		}
+		q.Types = []string{LogTypeBuild}
+	}
 	// app.Namespace is the App's `<ws>` namespace under ADR043 (see QueryLogs);
 	// the discoverable stream labels live there, not in the shared s.Namespace.
 	nq := q.normalized()
 	if len(nq.Instance) > 0 {
 		pods, _ := s.ownPods(ctx, app.Namespace, nq)
 		s.translateInstanceFilter(ctx, resource, app.Namespace, isBuildSource, &nq, candidatesFromPods(pods))
+	}
+	if label == LabelBuild {
+		return s.buildLabelValues(ctx, app, resource, isBuildSource, nq)
 	}
 	var values []string
 	for _, part := range nq.storeReads() {
@@ -1812,23 +1855,70 @@ func (s *Service) labelValues(ctx context.Context, label string, q LogQuery, adm
 	return slices.Compact(slices.Sorted(slices.Values(values))), nil
 }
 
-// renderLabelOrder is the order Render's `label` enum lists the labels in, the
-// order REST's gate names them in. A bex-only label (path) is not listed.
-var renderLabelOrder = []string{LabelInstance, LabelHost, LabelStatusCode, LabelMethod, LabelLevel, LabelType}
+// buildLabelValues lists the builds of an App's build lines that nq reads, as
+// a /logs read labels them: a build Job pod's build (buildIndex) and a
+// platform line's own (progressLabelValues).
+func (s *Service) buildLabelValues(ctx context.Context, app *appv1alpha1.App, resource string, isBuildSource bool, nq LogQuery) ([]string, error) {
+	pods, err := s.LabelValues(ctx, app.Namespace, LabelInstance, nq)
+	if err != nil {
+		return nil, err
+	}
+	index, err := s.buildIndexOf(ctx, resource, nq.App, isBuildSource)
+	if err != nil {
+		return nil, err
+	}
+	values := s.progressLabelValues(ctx, nq, resource, newProgressContext(app), LabelBuild)
+	for _, pod := range pods {
+		if build := index.buildOf(pod); build != "" {
+			values = append(values, build)
+		}
+	}
+	return slices.Compact(slices.Sorted(slices.Values(values))), nil
+}
 
-// checkLabel refuses a label outside admitted by name, in REST's gate sentence
-// (`label must be one of instance|host|...`): naming the offending label beats
-// an empty list, which a client would read as "this service has no such values".
-func checkLabel(label string, admitted []string) error {
-	if slices.Contains(admitted, label) {
+// resourceLabelValues answers the resource label for one resource: its id
+// when the read finds a line of it, and nothing otherwise. Render's read
+// lists a resource only with a line: a static site with none, or a cron job
+// read for request lines, answers [] (read 2026-12-23, w6/355). The line is
+// read as a /logs page reads it (QueryLogs), so every kind of resource, its
+// authorization, its filters and its plan answer as they answer there.
+func (s *Service) resourceLabelValues(ctx context.Context, q LogQuery) ([]string, error) {
+	q.Limit = 1
+	entries, err := s.QueryLogs(ctx, q)
+	var partial *ScanIncompleteError
+	if errors.As(err, &partial) {
+		entries, err = partial.Entries, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(entries) == 0 {
+		return []string{}, nil
+	}
+	return []string{entries[0].Labels["service"]}, nil
+}
+
+// errLabelRequired is Render's `/logs/values` refusal of a read naming no
+// label, or a blank one (read live 2026-12-23, w6/348).
+var errLabelRequired = core.BadRequestSentence("label is required")
+
+// checkLabel refuses a label no read takes (valueLabels) in Render's
+// sentences (read live 2026-12-23, w6/348): none, or a blank one, `label is
+// required`, and any other `invalid label: <label>`, which repeats the label
+// only when it is made of an id's characters (core.IDCharacters, ADR006).
+// REST, GraphQL and the reads of each resource answer it alike; MCP's schema
+// takes Render's six alone.
+func checkLabel(label string) error {
+	switch {
+	case label == "":
+		return errLabelRequired
+	case slices.Contains(valueLabels, label):
 		return nil
+	case core.IDCharacters.MatchString(label):
+		return core.BadRequestSentence("invalid label: " + label)
+	default:
+		return core.BadRequestSentence("invalid label")
 	}
-	listed := slices.DeleteFunc(slices.Clone(renderLabelOrder), func(l string) bool { return !slices.Contains(admitted, l) })
-	if label == "" {
-		return fmt.Errorf("%w: label must be one of %s", core.ErrBadRequest, strings.Join(listed, "|"))
-	}
-	_, err := core.ParseEnum("label", label, listed...)
-	return err
 }
 
 // datastoreLogLabels are the labels a managed datastore's lines carry: a
@@ -1846,19 +1936,19 @@ func datastoreLogLabels(resource string) []string {
 
 // datastoreLogLabelValues discovers a Key Value's instance values and a
 // Postgres's type (datastoreLogLabels); level and method answer Render's
-// fixed lists (renderListedValues), as on every resource. Any other admitted
-// label has no values: Render documents every label for every resource, and a
-// datastore's lines carry no host or statusCode, nor a Key Value's a type a
-// filter names (they read keyvalue), so a datastore-only read answers []
-// rather than refusing (w22/076), as one whose filters match none of its
-// lines does (w6/333).
-func (s *Service) datastoreLogLabelValues(ctx context.Context, label string, q LogQuery, admitted []string) ([]string, error) {
+// fixed lists (renderListedValues), as on every resource. Any other label it
+// takes (checkLabel) has no values: Render documents every label for every
+// resource, and a datastore's lines carry no host, statusCode or build, nor a
+// Key Value's a type a filter names (they read keyvalue), so a datastore-only
+// read answers [] rather than refusing (w22/076), as one whose filters match
+// none of its lines does (w6/333).
+func (s *Service) datastoreLogLabelValues(ctx context.Context, label string, q LogQuery) ([]string, error) {
 	// Store-read values, or pod names, which carry no time.
 	target, err := s.datastoreTarget(ctx, &q, true)
 	if err != nil {
 		return nil, err
 	}
-	if err := checkLabel(label, admitted); err != nil {
+	if err := checkLabel(label); err != nil {
 		return nil, err
 	}
 	if listed, ok := listedValues(label); ok {

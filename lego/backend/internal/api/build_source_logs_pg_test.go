@@ -341,12 +341,20 @@ func TestBuildSourceLogsPGAndOpenFGAE2E(t *testing.T) {
 		t.Fatalf("expected pod line (%v) and Build succeeded narration (%v), got %+v", sawPod, sawSucceeded, restPage.Logs)
 	}
 
-	// Render OpenAPI refuses label=build with 400; label=type&build=bld2 answers ["build"].
-	badLabelRec := httptest.NewRecorder()
-	restMux.ServeHTTP(badLabelRec, httptest.NewRequest(http.MethodGet,
-		"/v1/logs/values?ownerId="+ws.ID+"&resource="+bdsID+"&label=build", nil).WithContext(core.WithIdentity(ctx, contribID)))
-	if badLabelRec.Code != http.StatusBadRequest {
-		t.Fatalf("label=build status = %d, want 400: %s", badLabelRec.Code, badLabelRec.Body.String())
+	// label=build lists both builds, as Render's read lists a service's
+	// (w6/355), and build=bld2 narrows it to bld2; label=type&build=bld2
+	// answers ["build"].
+	bld1, _ := ids.Rekind(ids.Build, d1.ID)
+	both := []string{bld1, bld2}
+	slices.Sort(both)
+	for query, want := range map[string][]string{"": both, "&build=" + bld2: {bld2}} {
+		buildRec := httptest.NewRecorder()
+		restMux.ServeHTTP(buildRec, httptest.NewRequest(http.MethodGet,
+			"/v1/logs/values?ownerId="+ws.ID+"&resource="+bdsID+"&label=build"+query, nil).WithContext(core.WithIdentity(ctx, contribID)))
+		var builds []string
+		if err := json.Unmarshal(buildRec.Body.Bytes(), &builds); buildRec.Code != http.StatusOK || err != nil || !slices.Equal(builds, want) {
+			t.Fatalf("label=build%s = %d %s, want %q", query, buildRec.Code, buildRec.Body.String(), want)
+		}
 	}
 	typeValRec := httptest.NewRecorder()
 	restMux.ServeHTTP(typeValRec, httptest.NewRequest(http.MethodGet,

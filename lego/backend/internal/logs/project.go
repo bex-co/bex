@@ -278,11 +278,12 @@ func (q LogQuery) skipDatastoreForQuery(id string) bool {
 
 // skipDatastoreForLabelValues reports whether id is a managed datastore that
 // contributes no values for label under q in a project-scoped or mixed read.
+// One the read includes lists itself for resource.
 func (q LogQuery) skipDatastoreForLabelValues(id, label string) bool {
 	if !(q.mixedResources || q.projectScope) || !core.IsDatastoreResource(id) {
 		return false
 	}
-	return !q.includesDatastore(id) || !slices.Contains(datastoreLogLabels(id), label)
+	return !q.includesDatastore(id) || (label != LabelResource && !slices.Contains(datastoreLogLabels(id), label))
 }
 
 // keepLogResourceForQuery filters a project's resources to the kinds that can
@@ -436,7 +437,7 @@ func (s *Service) queryLogLabelValues(ctx context.Context, resolved savedsearch.
 		return nil, err
 	}
 	if resolved.Scoped {
-		if err := checkLabel(label, DiscoverableLabels); err != nil {
+		if err := checkLabel(label); err != nil {
 			return nil, err
 		}
 		if err := q.validate(); err != nil {
@@ -509,14 +510,15 @@ const AuditVerbLogLabelValues = "logs.LogLabelValues"
 // view's, resolved and authorized as a page read resolves it, so it reads at
 // most maxLogResources resources and names none the caller may not
 // read. Each resource then answers its own LogLabelValues, eight at a time,
-// so an instance keeps its resource's id as its prefix. It answers Render's
-// six labels and `path` (w3/084), which a web service's request lines carry.
+// so an instance keeps its resource's id as its prefix. It lists Render's
+// six labels and `path` (w3/084), which a web service's request lines carry,
+// from the lines, and the other labels as REST does (labelValues).
 // A datastore, whose lines carry only an instance, a level and a Postgres's
 // type, adds nothing to another label, and a resource that refuses or is gone
 // by its read adds nothing either.
 func (s *Service) queryLoadedProjectLabelValues(ctx context.Context, workspace string, all []savedsearch.Resource, project, region string, rawDoc any, label string, q LogQuery) ([]string, error) {
 	ctx = core.WithAuditVerb(ctx, AuditVerbLogLabelValues)
-	if err := checkLabel(label, projectDiscoverableLabels); err != nil {
+	if err := checkLabel(label); err != nil {
 		return nil, err
 	}
 	v, err := newProjectView(project, region, rawDoc, &q)

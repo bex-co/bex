@@ -308,7 +308,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 					return s.queryLoadedProjectLabelValues(ctx, resolved.WorkspaceID, resolved.Resources, scopeReq.Project, scopeReq.Region, p.Args["filterDocument"], label, q)
 				}
 				if scopeReq.Project != "" {
-					if err := checkLabel(label, projectDiscoverableLabels); err != nil {
+					if err := checkLabel(label); err != nil {
 						return nil, err
 					}
 					if err := s.checkSandboxShape(ctx, resolved.IDs, q); err != nil {
