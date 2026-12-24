@@ -83,8 +83,9 @@ type listLogLabelValuesArgs struct {
 // (NormalizeTypes), and the window stays unset. Keep the filter copies in
 // sync with query. App stays unset — the caller loops over Resource.
 func (f logFilters) scopeQuery() LogQuery {
-	// Direction is vetted by the verb (LogQuery.validate) — one refusal, three
-	// surfaces.
+	// Direction arrives as the tools' enum admits it: Render's MCP server
+	// refuses any other value, where its REST API reads one as the default
+	// (api.renderLogDirectionRefusal, w6/364).
 	return LogQuery{
 		Types:      NormalizeTypes(f.Type),
 		Search:     f.Text,

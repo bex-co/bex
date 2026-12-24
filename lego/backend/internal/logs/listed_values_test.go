@@ -178,9 +178,9 @@ func TestLevelAndMethodValuesFollowAuthorizationAndValidation(t *testing.T) {
 		if rec.Code != http.StatusNotFound {
 			t.Errorf("unknown resource %s => %d %s, want 404", label, rec.Code, rec.Body)
 		}
-		rec = serveREST(svc, http.MethodGet, "/v1/logs/values?resource=web&label="+label+"&direction=sideways")
+		rec = serveREST(svc, http.MethodGet, "/v1/logs/values?resource=web&label="+label+"&textMode=sideways")
 		if rec.Code != http.StatusBadRequest {
-			t.Errorf("bad direction %s => %d %s, want 400", label, rec.Code, rec.Body)
+			t.Errorf("bad textMode %s => %d %s, want 400", label, rec.Code, rec.Body)
 		}
 	}
 	svc.Base.Authz = denyLogChecker{}

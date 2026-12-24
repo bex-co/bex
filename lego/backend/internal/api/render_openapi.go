@@ -146,6 +146,25 @@ var renderCommaListQueryCompatibility = map[string][]string{
 	"list-events": {"type"},
 }
 
+// renderOpenQueryCompatibility names query parameters whose pinned enum the
+// live Render API does not judge: it takes any value. The parameter is
+// re-declared on a copy without its enum, its type and default kept.
+//
+// Render's live log reads take any `direction` and read every value but
+// `forward`, `FORWARD` and `sideways` included, as the default, backward
+// (read 2026-12-24, w6/364; logs.LogQuery.validate). Its audit log lists
+// share the parameter, and a Hobby workspace's list answers `audit logs not
+// available for this plan` for any direction, though it refuses a cursor or
+// a limit that does not parse before that: all the reference account can read
+// of them (audit.Filter.Direction).
+var renderOpenQueryCompatibility = map[string][]string{
+	"list-logs":                    {"direction"},
+	"list-logs-values":             {"direction"},
+	"subscribe-logs":               {"direction"},
+	"list-owner-audit-logs":        {"direction"},
+	"list-organization-audit-logs": {"direction"},
+}
+
 // renderLiveQueryRefusals names query parameters the pinned document declares
 // on an operation that Render's live API refuses as undeclared. Unlike the
 // compatibility maps, it narrows the document, and only to what a dated live
@@ -924,6 +943,7 @@ func applyRenderCompatibility(doc *openapi3.T) {
 			optional := renderOptionalParameterCompatibility[operationID]
 			patterns := renderPathParameterPatternCompatibility[operationID]
 			commaLists := renderCommaListQueryCompatibility[operationID]
+			open := renderOpenQueryCompatibility[operationID]
 			maxima := renderQueryMaximumCompatibility[operationID]
 			for _, parameters := range []openapi3.Parameters{item.Parameters, operation.Parameters} {
 				for i, ref := range parameters {
@@ -935,6 +955,10 @@ func applyRenderCompatibility(doc *openapi3.T) {
 					// operations reuse.
 					if ref.Value.In == openapi3.ParameterInQuery && slices.Contains(commaLists, ref.Value.Name) {
 						ref = &openapi3.ParameterRef{Value: commaListParameter(ref.Value)}
+						parameters[i] = ref
+					}
+					if ref.Value.In == openapi3.ParameterInQuery && slices.Contains(open, ref.Value.Name) {
+						ref = &openapi3.ParameterRef{Value: withoutEnum(ref.Value)}
 						parameters[i] = ref
 					}
 					if maximum, ok := maxima[ref.Value.Name]; ok && ref.Value.In == openapi3.ParameterInQuery {
@@ -1022,6 +1046,19 @@ func commaListParameter(p *openapi3.Parameter) *openapi3.Parameter {
 	list.Explode = &explode
 	list.Schema = openapi3.NewSchemaRef("", openapi3.NewArraySchema().WithItems(item.Value))
 	return &list
+}
+
+// withoutEnum re-declares a parameter without its schema's enum, on copies of
+// the parameter and its schema.
+func withoutEnum(p *openapi3.Parameter) *openapi3.Parameter {
+	if p.Schema == nil || p.Schema.Value == nil {
+		return p
+	}
+	schema := *p.Schema.Value
+	schema.Enum = nil
+	open := *p
+	open.Schema = &openapi3.SchemaRef{Value: &schema}
+	return &open
 }
 
 // withMaximum re-declares a numeric parameter with a raised maximum, on copies
@@ -1942,8 +1979,8 @@ func safeRenderValidationMessage(err error) string {
 
 // parameterConstraintMessage turns a kin-openapi parameter SchemaError into a
 // bex-shaped constraint message (w5/063): name the bound or enum from the
-// schema so REST matches the actionable vocabulary ParseEnum/ParseDirection
-// already use on GraphQL/MCP, instead of bare `invalid query parameter "x"`.
+// schema so REST matches the actionable vocabulary ParseEnum already uses
+// on GraphQL/MCP, instead of bare `invalid query parameter "x"`.
 func parameterConstraintMessage(requestError *openapi3filter.RequestError) string {
 	var schemaError *openapi3.SchemaError
 	if !errors.As(requestError.Err, &schemaError) && !errors.As(requestError, &schemaError) {

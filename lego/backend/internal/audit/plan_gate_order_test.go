@@ -19,19 +19,16 @@ package audit
 import (
 	"context"
 	"errors"
-	"strings"
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
-// The audit-log plan gate is judged after the pure filter validation the
-// list owes — authorization, then the direction, then the gate — so an
-// invalid read on Hobby answers its own 400 naming the direction, never
-// masked by the PLAN_FEATURE_REQUIRED refusal a valid read meets. The
-// adapters already judge the time bounds before the verb; the direction
-// was the one pure argument still judged behind the gate, in list().
-func TestInvalidListMeetsNoPlanGate(t *testing.T) {
+// Render's audit log list answers a Hobby workspace's plan refusal whatever
+// its direction says, `sideways` and `FORWARD` included (read 2026-12-24 on
+// the reference account, w6/364): the direction is no argument the list
+// refuses, so it never answers before the gate. Authorization still does.
+func TestAnyDirectionMeetsThePlanGate(t *testing.T) {
 	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "admin-1", Method: "session"})
 
 	fs := &fakeStore{}
@@ -42,30 +39,17 @@ func TestInvalidListMeetsNoPlanGate(t *testing.T) {
 	})}
 	svc := &Service{Base: base, Store: fs}
 
-	_, err := svc.List(ctx, "tea-owner", Filter{Direction: "sideways"})
-	if !errors.Is(err, core.ErrBadRequest) {
-		t.Fatalf("List(direction=sideways) on Hobby = %v, want the direction 400, never the plan refusal", err)
-	}
-	if !strings.Contains(err.Error(), "direction must be one of forward|backward") {
-		t.Errorf("error %q should be REST's direction sentence", err)
-	}
-	if calls != 0 {
-		t.Fatalf("invalid list consulted the plan source %d times, want 0", calls)
-	}
-	if fs.gotWorkspace != "" {
-		t.Fatalf("invalid list consulted the store")
-	}
-
-	// A valid read still meets the gate exactly once.
-	_, err = svc.List(ctx, "tea-owner", Filter{Direction: DirectionForward})
-	var coded *core.CodedError
-	if !errors.As(err, &coded) || coded.Code != core.PlanFeatureRequiredCode {
-		t.Fatalf("valid Hobby list = %v, want PLAN_FEATURE_REQUIRED", err)
-	}
-	if calls != 1 {
-		t.Fatalf("valid list consulted the plan source %d times, want 1", calls)
-	}
-	if fs.gotWorkspace != "" {
-		t.Fatalf("plan-refused list consulted the store")
+	for i, direction := range []string{"sideways", "FORWARD", DirectionForward, ""} {
+		_, err := svc.List(ctx, "tea-owner", Filter{Direction: direction})
+		var coded *core.CodedError
+		if !errors.As(err, &coded) || coded.Code != core.PlanFeatureRequiredCode {
+			t.Fatalf("List(direction=%q) on Hobby = %v, want PLAN_FEATURE_REQUIRED", direction, err)
+		}
+		if calls != i+1 {
+			t.Fatalf("List(direction=%q) consulted the plan source %d times in all, want %d", direction, calls, i+1)
+		}
+		if fs.gotWorkspace != "" {
+			t.Fatalf("plan-refused list consulted the store")
+		}
 	}
 }

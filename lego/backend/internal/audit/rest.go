@@ -391,8 +391,8 @@ func (s *Service) resolveMemberTargets(ctx context.Context, events []Event) erro
 
 // filterFromQuery translates Render's startTime/endTime/direction/cursor/
 // limit query params into Filter, over the one shared translator (FilterOf)
-// the GraphQL fragment also uses. direction is honored (w4/013) and validated
-// in Service.List; the time bounds are validated in FilterOf.
+// the GraphQL fragment also uses. direction is honored (w4/013) and read in
+// Service.List; the time bounds are validated in FilterOf.
 //
 // limit keeps the tolerant Atoi reading: this list clamps rather than rejects
 // (see Filter.Limit), so an unparseable one falls through to the store's real

@@ -117,11 +117,6 @@ func TestListFilterEnumsDoNotRepeatTheValue(t *testing.T) {
 		t.Errorf("ParseEnum = %v", err)
 	}
 	assertValueFree(t, err)
-	_, err = ParseDirection(valueFreeMarker)
-	if !errors.Is(err, ErrBadRequest) || err.Error() != fmt.Sprintf("bad request: direction must be one of %s|%s", DirectionForward, DirectionBackward) {
-		t.Errorf("ParseDirection = %v", err)
-	}
-	assertValueFree(t, err)
 }
 
 // A list's name refusal never repeats the name, so it names the entry by its

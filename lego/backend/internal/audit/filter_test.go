@@ -181,16 +181,18 @@ func TestUnparseableLimitStillClampsRatherThanRejecting(t *testing.T) {
 	}
 }
 
-// TestUnknownDirectionStillRejected guards the rule that was already right,
-// since FilterOf now sits between the adapters and Service.List and could
-// swallow it.
-func TestUnknownDirectionStillRejected(t *testing.T) {
-	_, mux, schema := filterHarness(t)
-	if rec := getAuditREST(t, mux, "direction=sideways"); rec.Code != http.StatusBadRequest {
-		t.Errorf("REST direction=sideways = %d, want 400", rec.Code)
-	}
-	if err := queryAuditGraphQL(t, schema, `, direction: "sideways"`); err == nil {
-		t.Error("GraphQL direction=sideways accepted, want a named 400")
+// TestUnknownDirectionReadsNewestFirst: a direction other than forward is
+// the newest-first default on both surfaces, as Render's log reads take it
+// (w6/364), and forward still reaches the store through FilterOf.
+func TestUnknownDirectionReadsNewestFirst(t *testing.T) {
+	fs, mux, schema := filterHarness(t)
+	for direction, oldestFirst := range map[string]bool{"sideways": false, "FORWARD": false, "forward": true} {
+		if rec := getAuditREST(t, mux, "direction="+direction); rec.Code != http.StatusOK || fs.filter().OldestFirst != oldestFirst {
+			t.Errorf("REST direction=%s = %d, OldestFirst %v, want 200 and %v", direction, rec.Code, fs.filter().OldestFirst, oldestFirst)
+		}
+		if err := queryAuditGraphQL(t, schema, `, direction: "`+direction+`"`); err != nil || fs.filter().OldestFirst != oldestFirst {
+			t.Errorf("GraphQL direction=%s: %v, OldestFirst %v, want %v", direction, err, fs.filter().OldestFirst, oldestFirst)
+		}
 	}
 }
 

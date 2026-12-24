@@ -396,8 +396,8 @@ type LogQuery struct {
 	Since    time.Time // zero == no lower bound
 	End      time.Time // zero == no upper bound
 	Limit    int64     // max lines
-	// Direction picks which end of the window Limit keeps: DirectionBackward
-	// (default, newest) or DirectionForward (oldest).
+	// Direction picks which end of the window Limit keeps: DirectionForward
+	// the oldest, and any other value, as on Render, the newest (w6/364).
 	Direction string
 	// Resolve, when set by an adapter (e.g. datastoreLogsAdapter), parses raw
 	// transport query params AFTER resource authorization and before validate()
@@ -572,11 +572,12 @@ func (p tailPace) due(tick int) bool {
 }
 
 // validate rejects a filter value outside the accepted vocabulary — an unknown
-// `direction` or log `type`. It runs inside the verbs (before normalized(), which
+// `textMode` or log `type`. It runs inside the verbs (before normalized(), which
 // coerces), so the refusal is the service's, not each adapter's: a fourth caller
 // cannot forget it, and all three surfaces refuse identically. core.ErrBadRequest
 // maps to 400; a refusal names the field and what it accepts, never the value
-// sent (w22/m1214).
+// sent (w22/m1214). A `direction` is never refused: Render reads every value
+// but `forward` as the default (w6/364), as normalized() does.
 func (q LogQuery) validate() error {
 	if err := core.ValidateInclusiveQueryRange(q.Since, q.End); err != nil {
 		return err
@@ -587,9 +588,6 @@ func (q LogQuery) validate() error {
 		if err := checkInstanceIDs(q.Instance); err != nil {
 			return err
 		}
-	}
-	if _, err := core.ParseDirection(q.Direction); err != nil {
-		return err
 	}
 	if _, err := core.ParseEnum("textMode", q.TextMode, TextModeRaw, TextModeDisplay); err != nil {
 		return err

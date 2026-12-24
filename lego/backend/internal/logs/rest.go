@@ -200,11 +200,18 @@ func checkWindowShape(start, end, now time.Time) error {
 // several, as Render's live read takes it (`label=bogus&label=level` reads
 // level, read 2026-12-23, w6/348).
 func restLabel(v url.Values) string {
-	labels := v["label"]
-	if len(labels) == 0 {
+	return lastValue(v["label"])
+}
+
+// lastValue is the last of a REST log read's values for a parameter that
+// takes one, as Render reads `label` (w6/348) and `direction`
+// (`direction=backward&direction=forward` reads forward, read 2026-12-24,
+// w6/364).
+func lastValue(values []string) string {
+	if len(values) == 0 {
 		return ""
 	}
-	return labels[len(labels)-1]
+	return values[len(values)-1]
 }
 
 // CheckRESTLabel refuses what Render's live `/logs/values` refuses of its
@@ -267,8 +274,7 @@ func (s *Service) logsQuery(r *http.Request) (any, error) {
 	v := r.URL.Query()
 	// Render's `resource` / `project` resolve to a bounded set of resource ids;
 	// queryLogPage merges each resource's lines, then sorts and caps. QueryLogs
-	// gets the query as parsed: normalizing here first would coerce an invalid
-	// `direction` to the default before the verb could refuse it.
+	// gets the query as parsed, and the verb judges and normalizes it.
 	ctx := core.WithRequestMemo(core.WithWorkspace(core.WithAuditVerb(r.Context(), AuditVerbQueryLogs), v.Get("ownerId")))
 	resolved, q, err := s.openLogRead(ctx, logRead{
 		scope:   scopeRequestFromValues(v),
@@ -1139,9 +1145,10 @@ var unsupportedLogFilters = []struct{ name, reason string }{
 // parseLogParams maps Render's logs query string onto a ScopeRequest + a LogQuery.
 // Every filter Render documents (level/instance/host/statusCode/method/path/
 // build/sandbox, repeatable; project/environment/region/resource) is parsed into the
-// query and honored downstream; a value the vocabulary doesn't contain — an
-// unknown `type` or `direction` — is a 400 naming it, and so is a filter bex
-// has no streams for (unsupportedLogFilters), never a silently widened query.
+// query and honored downstream; a filter bex has no streams for
+// (unsupportedLogFilters) is a 400 naming it, never a silently widened query.
+// A `type` that names no line reads none (w6/346), and a `direction` other
+// than `forward` reads the default (w6/364), as on Render.
 // Shared by /v1/logs, /v1/logs/values and /v1/logs/subscribe so the three agree
 // on what a filter means.
 func parseLogParams(r *http.Request) (savedsearch.ScopeRequest, LogQuery, error) {
@@ -1188,7 +1195,7 @@ func scopeQueryFromValues(v url.Values) LogQuery {
 		Path:       v["path"],
 		Build:      v["build"],
 		Sandbox:    v["sandbox"],
-		Direction:  v.Get("direction"), // vetted by LogQuery.validate
+		Direction:  lastValue(v["direction"]),
 		Types:      NormalizeTypes(v["type"]),
 	}
 }
@@ -1208,8 +1215,6 @@ func refuseUnsupportedLogFilters(v url.Values) error {
 // first (refuseUnsupportedLogFilters). The historical reads call it after the
 // scope resolves (and authorizes); the live tails call it first, as before.
 func parseLogQuery(v url.Values) (LogQuery, error) {
-	// `direction` values are vetted by the verb (LogQuery.validate), so the
-	// three surfaces refuse identically.
 	q := scopeQueryFromValues(v)
 	q.setTypes(v["type"], v["resource"])
 

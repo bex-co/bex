@@ -681,8 +681,9 @@ func TestRESTLogsTypeAndErrors(t *testing.T) {
 	if rec := serveREST(svc, "GET", "/v1/logs?resource=web&type=bogus"); rec.Code != 200 || len(decodeLogList(t, rec).Logs) != 0 {
 		t.Errorf("type=bogus => %d %s, want an empty page", rec.Code, rec.Body.String())
 	}
-	if serveREST(svc, "GET", "/v1/logs?resource=web&direction=sideways").Code != 400 {
-		t.Error("bad direction => 400")
+	// So is a direction other than forward, read as the default (w6/364).
+	if rec := serveREST(svc, "GET", "/v1/logs?resource=web&direction=sideways"); rec.Code != 200 {
+		t.Errorf("direction=sideways => %d %s, want the default page", rec.Code, rec.Body.String())
 	}
 }
 

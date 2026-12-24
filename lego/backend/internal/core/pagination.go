@@ -409,25 +409,14 @@ func Filter[T any](items []T, keep func(T) bool) []T {
 }
 
 // Render's `direction` ordering enum, shared by every list endpoint that
-// honors it (logs and audit logs): backward is newest-first (the default),
-// forward starts with the oldest item in the window.
+// honors it (logs and audit logs): forward starts with the oldest item in the
+// window, and every other value, `backward`, empty, `FORWARD` or `sideways`,
+// is the newest-first default, never a refusal (read 2026-12-24 on /v1/logs,
+// /logs/values and the tail, w6/364).
 const (
 	DirectionBackward = "backward"
 	DirectionForward  = "forward"
 )
-
-// ParseDirection validates Render's `direction` param — one vocabulary and
-// one 400 message for every surface, so a second direction-honoring list
-// can't drift from the first ("nothing accepted is ignored", w3/m8).
-// "" or DirectionBackward is newest-first (oldestFirst=false),
-// DirectionForward oldest-first; anything else is a named ErrBadRequest.
-func ParseDirection(direction string) (oldestFirst bool, err error) {
-	if direction != "" && direction != DirectionBackward && direction != DirectionForward {
-		return false, fmt.Errorf("%w: direction must be one of %s|%s",
-			ErrBadRequest, DirectionForward, DirectionBackward)
-	}
-	return direction == DirectionForward, nil
-}
 
 // Render's cursor-pagination contract for list endpoints
 // (docs/render-artifacts/owners-api.md, pagination.md): the `limit` query

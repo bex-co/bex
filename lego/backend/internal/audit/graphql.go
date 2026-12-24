@@ -146,8 +146,9 @@ var auditLogGQLType = graphql.NewObject(graphql.ObjectConfig{
 })
 
 // GraphQLQuery contributes `auditLogs(ownerId, startTime, endTime, direction,
-// cursor, limit)` to the root Query. direction is validated by the verb
-// (Service.List), so an unknown value errors identically over REST and here.
+// cursor, limit)` to the root Query. direction is read by the verb
+// (Service.List), so a value other than forward is newest-first over REST and
+// here alike (w6/364).
 //
 // organizationAuditLogs(organizationId, …) is the org log in the same dialect
 // (w7/m464, ADR115 D7), through ListOrganization, which REST's org route

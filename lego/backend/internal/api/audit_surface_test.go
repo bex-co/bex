@@ -360,56 +360,35 @@ func TestAuditSurfaceParity(t *testing.T) {
 
 // TestAuditDirectionSurface is w4/013: Render's direction param is honored,
 // not silently ignored — forward reaches the store as oldest-first on both
-// surfaces, and an unknown value is a named 400 on REST / a named GraphQL
-// error, per w3/m8's "nothing accepted is ignored" principle.
+// surfaces, through the request gate too, and any other value is the
+// newest-first default, as Render's log reads take it (w6/364).
 func TestAuditDirectionSurface(t *testing.T) {
 	fakeStore := &fakeAuditStore{}
 	base := &core.Base{Client: fakeClient(), Namespace: "default", Authz: &fakeChecker{allow: true}}
 	h, _ := serverWith(t, base, Deps{Audit: &audit.Service{Base: base, Store: fakeStore}})
 
-	// REST: forward => the store's oldest-first flag.
-	if code := do(t, h, "GET", "/v1/owners/tea-a/audit-logs?direction=forward", testToken, "").Code; code != 200 {
-		t.Fatalf("REST direction=forward: %d", code)
-	}
-	if !fakeStore.gotFilter.OldestFirst {
-		t.Errorf("REST direction=forward did not reach the store as OldestFirst")
-	}
-
-	// REST: backward (and unset — covered by every other test here) stays newest-first.
-	if code := do(t, h, "GET", "/v1/owners/tea-a/audit-logs?direction=backward", testToken, "").Code; code != 200 {
-		t.Fatalf("REST direction=backward: %d", code)
-	}
-	if fakeStore.gotFilter.OldestFirst {
-		t.Errorf("REST direction=backward must stay newest-first")
-	}
-
-	// REST: unknown value is a named 400.
-	bad := do(t, h, "GET", "/v1/owners/tea-a/audit-logs?direction=sideways", testToken, "")
-	if bad.Code != 400 {
-		t.Fatalf("REST direction=sideways: %d, want 400 — an accepted param must never be ignored", bad.Code)
-	}
-	if !strings.Contains(bad.Body.String(), "direction") || strings.Contains(bad.Body.String(), "sideways") {
-		t.Errorf("400 body %q should name the parameter without echoing its value", bad.Body.String())
+	for direction, oldestFirst := range map[string]bool{"forward": true, "backward": false, "sideways": false, "FORWARD": false} {
+		fakeStore.gotFilter = store.AuditFilter{OldestFirst: !oldestFirst}
+		if rec := do(t, h, "GET", "/v1/owners/tea-a/audit-logs?direction="+direction, testToken, ""); rec.Code != http.StatusOK {
+			t.Fatalf("REST direction=%s: %d %s", direction, rec.Code, rec.Body)
+		}
+		if fakeStore.gotFilter.OldestFirst != oldestFirst {
+			t.Errorf("REST direction=%s reached the store as OldestFirst=%v, want %v", direction, fakeStore.gotFilter.OldestFirst, oldestFirst)
+		}
+		// The org list has no store here: the gate lets the direction
+		// through to the handler's own answer.
+		if rec := do(t, h, "GET", "/v1/organizations/org-1/audit-logs?direction="+direction, testToken, ""); rec.Code == http.StatusBadRequest {
+			t.Errorf("REST org direction=%s: %d %s, want no refusal of the direction", direction, rec.Code, rec.Body)
+		}
 	}
 
-	// GraphQL: same verb, same behavior on both sides of the enum.
-	fakeStore.gotFilter = store.AuditFilter{}
-	gql(t, h, `{ auditLogs(ownerId: "tea-a", direction: "forward") { id } }`)
-	if !fakeStore.gotFilter.OldestFirst {
-		t.Errorf("GraphQL direction=forward did not reach the store as OldestFirst")
-	}
-	body, _ := json.Marshal(map[string]string{"query": `{ auditLogs(ownerId: "tea-a", direction: "sideways") { id } }`})
-	w := do(t, h, "POST", "/graphql", testToken, string(body))
-	var out struct {
-		Errors []struct {
-			Message string `json:"message"`
-		} `json:"errors"`
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if len(out.Errors) == 0 || !strings.Contains(out.Errors[0].Message, "direction must be one of forward|backward") {
-		t.Errorf("GraphQL direction=sideways: errors = %+v, want REST's direction sentence", out.Errors)
+	// GraphQL: same verb, same behavior.
+	for direction, oldestFirst := range map[string]bool{"forward": true, "sideways": false} {
+		fakeStore.gotFilter = store.AuditFilter{OldestFirst: !oldestFirst}
+		gql(t, h, `{ auditLogs(ownerId: "tea-a", direction: "`+direction+`") { id } }`)
+		if fakeStore.gotFilter.OldestFirst != oldestFirst {
+			t.Errorf("GraphQL direction=%s reached the store as OldestFirst=%v, want %v", direction, fakeStore.gotFilter.OldestFirst, oldestFirst)
+		}
 	}
 }
 

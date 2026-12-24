@@ -780,10 +780,6 @@ func TestRenderRequestValidatorNamesParameterConstraints(t *testing.T) {
 			want: []string{"invalid limit: too large"},
 		},
 		{
-			path: "/v1/logs?ownerId=tea-a&resource=srv-x&direction=sideways",
-			want: []string{"direction", "forward", "backward"},
-		},
-		{
 			path: "/v1/services?limit=500",
 			want: []string{"invalid limit: too large"},
 		},

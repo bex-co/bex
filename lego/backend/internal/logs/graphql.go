@@ -416,8 +416,7 @@ func scopeQueryFromArgs(args map[string]any) LogQuery {
 		q.Search = []string{s}
 	}
 	q.TextMode, _ = args["textMode"].(string) // vetted by LogQuery.validate
-	// Direction is validated by the verb (LogQuery.validate), not here — one
-	// enforcement point for all three surfaces.
+	// A direction other than forward reads the default, as on REST (w6/364).
 	q.Direction, _ = args["direction"].(string)
 	q.Level = gqlutil.StringList(args["level"])
 	q.Instance = gqlutil.StringList(args["instance"])
@@ -431,9 +430,8 @@ func scopeQueryFromArgs(args map[string]any) LogQuery {
 }
 
 // logQueryFromArgs maps the GraphQL filter args onto a LogQuery: a type is
-// matched as sent, as REST's is (setTypes), and an unknown direction errors
-// (naming the field) in the verb rather than widening the query silently —
-// the same contract the REST adapter enforces. The historical resolvers call it
+// matched as sent, and a direction other than forward reads the default, as
+// REST's are (setTypes, w6/364). The historical resolvers call it
 // after the scope resolves (and authorizes); the project-view branch calls it
 // first, as before.
 func logQueryFromArgs(args map[string]any) (LogQuery, error) {

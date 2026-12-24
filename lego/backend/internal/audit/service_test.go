@@ -201,8 +201,9 @@ func TestListStartsAtTheUpgradeToPro(t *testing.T) {
 
 // TestListDirectionMapsToStoreOrdering proves the Render direction enum
 // (w4/013) reaches the store as its ordering flag: forward => oldest-first,
-// backward/empty => newest-first. Before this, direction was accepted and
-// silently ignored — the exact drift ADR018's audit row documented.
+// any other value => newest-first, as Render's log reads take it (w6/364).
+// Before w4/013, direction was accepted and silently ignored — the exact
+// drift ADR018's audit row documented.
 func TestListDirectionMapsToStoreOrdering(t *testing.T) {
 	for _, tc := range []struct {
 		direction   string
@@ -211,6 +212,8 @@ func TestListDirectionMapsToStoreOrdering(t *testing.T) {
 		{direction: "", oldestFirst: false},
 		{direction: DirectionBackward, oldestFirst: false},
 		{direction: DirectionForward, oldestFirst: true},
+		{direction: "FORWARD", oldestFirst: false},
+		{direction: "sideways", oldestFirst: false},
 	} {
 		fs := &fakeStore{}
 		svc := &Service{Base: &core.Base{Authz: fakeAllowChecker{}}, Store: fs}
@@ -221,27 +224,6 @@ func TestListDirectionMapsToStoreOrdering(t *testing.T) {
 		if fs.gotFilter.OldestFirst != tc.oldestFirst {
 			t.Errorf("direction %q: store OldestFirst = %v, want %v", tc.direction, fs.gotFilter.OldestFirst, tc.oldestFirst)
 		}
-	}
-}
-
-// TestListRejectsUnknownDirection is the "nothing accepted is ignored" check
-// (w3/m8's principle, w4/013): an unrecognized direction is a named
-// core.ErrBadRequest — before the store is ever consulted — never a silent
-// newest-first fallback.
-func TestListRejectsUnknownDirection(t *testing.T) {
-	fs := &fakeStore{}
-	svc := &Service{Base: &core.Base{Authz: fakeAllowChecker{}}, Store: fs}
-	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "admin-1", Method: "session"})
-
-	_, err := svc.List(ctx, "tea-owner", Filter{Direction: "sideways"})
-	if !errors.Is(err, core.ErrBadRequest) {
-		t.Fatalf("List(direction=sideways): err = %v, want ErrBadRequest", err)
-	}
-	if !strings.Contains(err.Error(), "direction must be one of forward|backward") {
-		t.Errorf("error %q should be REST's direction sentence", err)
-	}
-	if fs.gotWorkspace != "" {
-		t.Errorf("store consulted despite invalid direction")
 	}
 }
 

@@ -143,15 +143,21 @@ const (
 	notWired           = "the census server wires no store for it, so it answers 503 before reading the argument"
 )
 
+// directionNeverRefused: Render reads any direction but forward as the
+// newest-first default, so no surface refuses one (w6/364).
+const directionNeverRefused = "any direction but forward reads newest-first, as on Render (w6/364)"
+
 // listMarkerUnreached is every list parameter no surface judged when sent the
 // marker, keyed "<operation> | <parameter>", with why.
 var listMarkerUnreached = map[string]string{
-	"list-organization-audit-logs | cursor":   notWired,
-	"list-owner-audit-logs | cursor":          notWired,
-	"list-resource-log-streams | cursor":      notWired,
-	"list-resource-log-streams | logStreamId": notWired,
-	"list-resource-log-streams | ownerId":     notWired,
-	"list-resource-log-streams | resourceId":  notWired,
+	"list-organization-audit-logs | cursor":    notWired,
+	"list-organization-audit-logs | direction": directionNeverRefused,
+	"list-owner-audit-logs | cursor":           notWired,
+	"list-owner-audit-logs | direction":        directionNeverRefused,
+	"list-resource-log-streams | cursor":       notWired,
+	"list-resource-log-streams | logStreamId":  notWired,
+	"list-resource-log-streams | ownerId":      notWired,
+	"list-resource-log-streams | resourceId":   notWired,
 }
 
 // TestListRefusalsNeverRepeatTheValue sends every query parameter a Render list

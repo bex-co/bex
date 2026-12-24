@@ -194,9 +194,8 @@ func view(r store.AuditRow) Event {
 	}
 }
 
-// Render's direction vocabulary (api-docs.render.com list-owner-audit-logs) —
-// the shared enum core.ParseDirection validates for every list surface that
-// honors it, aliased here for the adapters' convenience.
+// Render's direction vocabulary (api-docs.render.com list-owner-audit-logs),
+// shared with the logs, aliased here for the adapters' convenience.
 const (
 	DirectionBackward = core.DirectionBackward
 	DirectionForward  = core.DirectionForward
@@ -417,11 +416,11 @@ func denied(e Event) bool { return e.Outcome == string(core.AuditDenied) }
 type Filter struct {
 	Since time.Time
 	Until time.Time
-	// Direction is Render's ordering enum: "" or DirectionBackward is
-	// newest-first, DirectionForward oldest-first; anything else is a named
-	// 400 (w3/m8's "nothing accepted is ignored" — w4/013 closed the drift
-	// where this param was accepted and ignored). Validated here in the verb
-	// so REST and GraphQL cannot diverge.
+	// Direction is Render's ordering enum: DirectionForward is oldest-first
+	// and every other value newest-first, as Render's log reads take it and
+	// as its audit list takes it as far as a Hobby workspace can read it
+	// (w6/364; w4/013 made the list honor it). Read here in the verb so REST
+	// and GraphQL cannot diverge.
 	Direction string
 	Cursor    string
 	// Limit is clamped, not rejected, when non-positive or above the audit cap
@@ -453,9 +452,8 @@ type Filter struct {
 // was never row-unbounded: Limit stayed 0 and the store substitutes
 // store.DefaultAuditPageSize. It is the dropped FILTER that is the defect.)
 //
-// That is the same rule the Direction field above already carries (w3/m8,
-// "nothing accepted is ignored"); it had simply never been applied to the time
-// bounds beside it.
+// That is w3/m8's rule, "nothing accepted is ignored", applied to the time
+// bounds.
 func FilterOf(startTime, endTime, direction, cursor string, limit int) (Filter, error) {
 	f := Filter{Direction: direction, Cursor: cursor, Limit: limit}
 	var err error
@@ -493,13 +491,6 @@ func (s *Service) List(ctx context.Context, ownerID string, filter Filter) ([]Ev
 // (AuthorizeWorkspaceAuditLogAs) so an unauthorized caller reads the authz
 // refusal before any filter argument is judged.
 func (s *Service) listAuthorized(ctx context.Context, ownerID string, filter Filter) ([]Event, error) {
-	// The direction is a pure function of the filter, so it is judged
-	// before the plan gate below (list re-judges it for the org read,
-	// which has no gate): an authorized Hobby caller naming a bad
-	// direction reads its own 400, never the plan refusal in its place.
-	if _, err := core.ParseDirection(filter.Direction); err != nil {
-		return nil, err
-	}
 	// Render: audit logs are a Pro-and-higher feature (w8/m138), and their
 	// history starts at the upgrade to Pro: "Retention starts only when you
 	// upgrade to Pro or higher. Earlier data is unavailable." (w9/098). Events
@@ -521,16 +512,12 @@ func (s *Service) list(ctx context.Context, key string, visibleFrom time.Time, f
 	if visibleFrom.After(filter.Since) {
 		filter.Since = visibleFrom
 	}
-	oldestFirst, err := core.ParseDirection(filter.Direction)
-	if err != nil {
-		return nil, err
-	}
 	if s.Store == nil {
 		return nil, core.ErrAuditUnavailable
 	}
 	storeFilter := store.AuditFilter{
 		Since: filter.Since, Until: filter.Until, Cursor: filter.Cursor, Limit: filter.Limit,
-		OldestFirst: oldestFirst,
+		OldestFirst: filter.Direction == DirectionForward,
 	}
 	if filter.RenderEventsOnly {
 		storeFilter.Verbs = renderEventVerbs

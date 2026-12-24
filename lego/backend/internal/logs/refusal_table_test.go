@@ -260,7 +260,7 @@ var (
 		{name: "valid"},
 		{name: "unparsed", value: "&startTime=yesterday"},
 		{name: "limit", value: "&limit=abc"},
-		{name: "refused", value: "&direction=bogus"},
+		{name: "refused", value: "&textMode=bogus"},
 		{name: "pattern", value: "&text=/(/"},
 		{name: "region", value: "&region=mars"},
 	}
@@ -268,7 +268,7 @@ var (
 		{name: "valid"},
 		{name: "unparsed", value: `, startTime: "yesterday"`},
 		{name: "limit", value: `, limit: -1`},
-		{name: "refused", value: `, direction: "bogus"`},
+		{name: "refused", value: `, textMode: "bogus"`},
 		{name: "pattern", value: `, text: "/(/"`},
 		{name: "region", value: `, region: "mars"`},
 	}

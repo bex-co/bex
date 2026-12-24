@@ -286,31 +286,6 @@ func TestFilter(t *testing.T) {
 	}
 }
 
-func TestParseDirection(t *testing.T) {
-	cases := []struct {
-		direction     string
-		wantOldest    bool
-		wantBadReqest bool
-	}{
-		{"", false, false},                // absent ⇒ newest-first
-		{DirectionBackward, false, false}, // explicit newest-first
-		{DirectionForward, true, false},   // oldest-first
-		{"sideways", false, true},
-	}
-	for _, c := range cases {
-		oldestFirst, err := ParseDirection(c.direction)
-		if c.wantBadReqest {
-			if !errors.Is(err, ErrBadRequest) || !strings.Contains(err.Error(), "direction must be one of forward|backward") {
-				t.Errorf("ParseDirection(%q) = %v, want REST's direction sentence", c.direction, err)
-			}
-			continue
-		}
-		if err != nil || oldestFirst != c.wantOldest {
-			t.Errorf("ParseDirection(%q) = (%v, %v), want (%v, nil)", c.direction, oldestFirst, err, c.wantOldest)
-		}
-	}
-}
-
 func TestPageParams(t *testing.T) {
 	q := func(s string) url.Values { v, _ := url.ParseQuery(s); return v }
 	cases := []struct {

@@ -83,7 +83,6 @@ func TestRESTAuditLogsAuthorizeBeforeJudgingFilter(t *testing.T) {
 	ownerBadArgs := []string{
 		"/v1/owners/tea-owner/audit-logs?startTime=yesterday",
 		"/v1/owners/tea-owner/audit-logs?endTime=1699999999",
-		"/v1/owners/tea-owner/audit-logs?direction=sideways",
 		"/v1/owners/tea-owner/audit-logs?includeBexEvents=maybe",
 	}
 	for _, path := range ownerBadArgs {
@@ -95,7 +94,6 @@ func TestRESTAuditLogsAuthorizeBeforeJudgingFilter(t *testing.T) {
 	// a bad bound, never the bound's 400.
 	orgBadArgs := []string{
 		"/v1/organizations/org-1/audit-logs?startTime=yesterday",
-		"/v1/organizations/org-1/audit-logs?direction=sideways",
 	}
 	for _, path := range orgBadArgs {
 		if code := getDeniedAudit(t, mux, path); code == http.StatusBadRequest {
@@ -137,7 +135,6 @@ func TestGraphQLAuditLogsAuthorizeBeforeJudgingFilter(t *testing.T) {
 
 	ownerBad := []string{
 		`{ auditLogs(ownerId:"tea-owner", startTime:"yesterday") { id } }`,
-		`{ auditLogs(ownerId:"tea-owner", direction:"sideways") { id } }`,
 	}
 	for _, q := range ownerBad {
 		msg := do(q)
