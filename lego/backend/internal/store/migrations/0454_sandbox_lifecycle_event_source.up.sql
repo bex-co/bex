@@ -1,0 +1,12 @@
+-- w8-routine/m992: Render's sandbox lifecycle events split what made a
+-- transition (`trigger`: MANUAL, CONNECTION, IDLE_TIMEOUT, SYSTEM, …) from
+-- the surface its request came through (`source`: API, CLI, DASHBOARD, SDK,
+-- SSH), in its dashboard bundle of 2026-12-24
+-- (docs/render-artifacts/sandbox-groups.md § Lifecycle events). source is
+-- that surface, NULL when no request made the transition.
+--
+-- A row written before this column, or by a replica still running the old
+-- code until the roll ends, keeps its surface in trigger and has no source.
+-- bex-api reads such a row as MANUAL through that surface (sandbox's
+-- storedCause), on every read, so no row is rewritten here.
+ALTER TABLE sandbox_lifecycle_events ADD COLUMN source text;

@@ -648,21 +648,21 @@ const zh: Record<string, TranslationEntry> = {
     message: "查看快照",
     description: "Link to a snapshot's drawer",
   },
-  "sandboxGroupPages.triggerSdk": {
+  "sandboxGroupPages.sourceSdk": {
     message: "SDK",
-    description: "Trigger: the SDK",
+    description: "Source: an SDK",
   },
-  "sandboxGroupPages.triggerCli": {
+  "sandboxGroupPages.sourceCli": {
     message: "CLI",
-    description: "Trigger: the CLI",
+    description: "Source: the CLI",
   },
-  "sandboxGroupPages.triggerApi": {
+  "sandboxGroupPages.sourceApi": {
     message: "API",
-    description: "Trigger: the API",
+    description: "Source: the API",
   },
-  "sandboxGroupPages.triggerDashboard": {
+  "sandboxGroupPages.sourceDashboard": {
     message: "控制台",
-    description: "Trigger: the dashboard",
+    description: "Source: the dashboard",
   },
   "sandboxGroupPages.triggerIdleTimeout": {
     message: "空闲超时",
@@ -674,7 +674,71 @@ const zh: Record<string, TranslationEntry> = {
   },
   "sandboxGroupPages.triggerConnection": {
     message: "新命令或文件传输",
-    description: "Trigger: a resume a command started",
+    description:
+      "Trigger: a resume a command, a file transfer or a URL request started",
+  },
+  "sandboxGroupPages.triggerManual": {
+    message: "手动",
+    description: "Trigger: a transition a caller asked for",
+  },
+  "sandboxGroupPages.triggerGroupSuspended": {
+    message: "沙盒组已暂停",
+    description: "Trigger and suspend line: the sandbox's group was suspended",
+  },
+  "sandboxGroupPages.triggerWorkspaceSuspended": {
+    message: "工作区已暂停",
+    description: "Trigger and suspend line: the workspace was suspended",
+  },
+  "sandboxGroupPages.sourceSsh": {
+    message: "SSH",
+    description: "Source: an SSH session",
+  },
+  "sandboxGroupPages.eventBy": {
+    message: "操作者",
+    description:
+      "Lifecycle event row: who made the transition, or the surface it came through",
+  },
+  "sandboxGroupPages.eventVia": {
+    message: "通过 {source}",
+    description:
+      "After a person in a lifecycle event: the surface the request came through, e.g. via CLI",
+  },
+  "sandboxGroupPages.suspendCauseIdleTimeout": {
+    message: "已达到配置的空闲超时 ({timeout})",
+    description: "Why a sandbox is suspended: its idle timeout, e.g. 5m",
+  },
+  "sandboxGroupPages.suspendCauseIdleTimeoutBare": {
+    message: "已达到配置的空闲超时",
+    description:
+      "Why a sandbox is suspended: its idle timeout, with no value to show",
+  },
+  "sandboxGroupPages.suspendCauseSystem": {
+    message: "已由 bex 暂停",
+    description: "Why a sandbox is suspended: the platform suspended it",
+  },
+  "sandboxGroupPages.suspendCauseWhoVia": {
+    message: "{who} 通过 {source}",
+    description:
+      "Why a sandbox is suspended: a person asked through a surface, e.g. ada@example.com via CLI",
+  },
+  "sandboxGroupPages.suspendCauseRequestedBy": {
+    message: "由 {who} 请求",
+    description:
+      "Why a sandbox is suspended: a person asked, through no known surface",
+  },
+  "sandboxGroupPages.suspendCauseRequestedVia": {
+    message: "通过 {source} 请求",
+    description:
+      "Why a sandbox is suspended: a request through a surface, by no one shown",
+  },
+  "sandboxGroupPages.suspendCauseUnavailable": {
+    message: "详情不可用",
+    description:
+      "A suspended sandbox's status tooltip when its events could not be read",
+  },
+  "sandboxGroupPages.suspendCauseNone": {
+    message: "未记录原因",
+    description: "A suspended sandbox's status tooltip when no event says why",
   },
   "sandboxGroupPages.loading": {
     message: "正在加载",

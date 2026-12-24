@@ -344,13 +344,99 @@ export const LIFECYCLE_LABEL: Record<string, MessageKey> = {
   ERRORED: "sandboxGroupPages.eventErrored",
 };
 
-/** Render's trigger labels. */
+/**
+ * Render's lifecycle trigger labels: what made a transition (bundle of
+ * 2026-12-24, docs/render-artifacts/sandbox-groups.md § Lifecycle events).
+ * bex-api reads an event stored with a surface as its trigger as MANUAL
+ * through that surface, so no surface reaches this map (w8-routine/m992).
+ */
 export const TRIGGER_LABEL: Record<string, MessageKey> = {
-  SDK: "sandboxGroupPages.triggerSdk",
-  CLI: "sandboxGroupPages.triggerCli",
-  API: "sandboxGroupPages.triggerApi",
-  DASHBOARD: "sandboxGroupPages.triggerDashboard",
-  IDLE_TIMEOUT: "sandboxGroupPages.triggerIdleTimeout",
-  SYSTEM: "sandboxGroupPages.triggerSystem",
   CONNECTION: "sandboxGroupPages.triggerConnection",
+  GROUP_SUSPENDED: "sandboxGroupPages.triggerGroupSuspended",
+  IDLE_TIMEOUT: "sandboxGroupPages.triggerIdleTimeout",
+  MANUAL: "sandboxGroupPages.triggerManual",
+  SYSTEM: "sandboxGroupPages.triggerSystem",
+  WORKSPACE_SUSPENDED: "sandboxGroupPages.triggerWorkspaceSuspended",
 };
+
+/** Render's lifecycle source labels: the surface a request came through. */
+export const SOURCE_LABEL: Record<string, MessageKey> = {
+  API: "sandboxGroupPages.sourceApi",
+  CLI: "sandboxGroupPages.sourceCli",
+  DASHBOARD: "sandboxGroupPages.sourceDashboard",
+  SDK: "sandboxGroupPages.sourceSdk",
+  SSH: "sandboxGroupPages.sourceSsh",
+};
+
+/**
+ * The label of the Details' Trigger row, the surface that started the
+ * sandbox (`Sandbox.trigger`), as Render's Details label it: a source, or
+ * the platform (SYSTEM) when no request did.
+ */
+export function startedByLabel(
+  trigger: string | null | undefined,
+): MessageKey | undefined {
+  if (!trigger) return undefined;
+  return SOURCE_LABEL[trigger] ?? TRIGGER_LABEL[trigger];
+}
+
+/** What a suspend line reads of a lifecycle event. */
+export interface SuspendCauseEvent {
+  __typename?: string;
+  lifecycleType?: string;
+  trigger?: string | null;
+  source?: string | null;
+  user?: { email?: string | null } | null;
+}
+
+/** A suspend line's words: a message and its values. */
+export interface SuspendCause {
+  key: MessageKey;
+  who?: string;
+  sourceKey?: MessageKey;
+  timeout?: string;
+}
+
+/**
+ * Why a suspended sandbox is suspended, in Render's words (its drawer's and
+ * list's status tooltip): read from the newest lifecycle event of the
+ * timeline, newest first, when it is a suspend. The idle timeout reads the
+ * sandbox's own, as its Details show it. Null for anything else, and for a
+ * requested suspend with neither a person nor a source.
+ */
+export function suspendCause(
+  events: readonly SuspendCauseEvent[],
+  idleTimeoutSeconds: number | null | undefined,
+): SuspendCause | null {
+  const newest = events.find(
+    (event) => event.__typename === "SandboxLifecycleEvent",
+  );
+  if (
+    newest?.lifecycleType !== "SUSPENDING" &&
+    newest?.lifecycleType !== "SUSPENDED"
+  )
+    return null;
+  switch (newest.trigger) {
+    case "IDLE_TIMEOUT":
+      return idleTimeoutSeconds
+        ? {
+            key: "sandboxGroupPages.suspendCauseIdleTimeout",
+            timeout: formatSeconds(idleTimeoutSeconds, ""),
+          }
+        : { key: "sandboxGroupPages.suspendCauseIdleTimeoutBare" };
+    case "GROUP_SUSPENDED":
+      return { key: "sandboxGroupPages.triggerGroupSuspended" };
+    case "WORKSPACE_SUSPENDED":
+      return { key: "sandboxGroupPages.triggerWorkspaceSuspended" };
+    case "SYSTEM":
+      return { key: "sandboxGroupPages.suspendCauseSystem" };
+  }
+  const who = newest.user?.email ?? undefined;
+  const sourceKey = newest.source ? SOURCE_LABEL[newest.source] : undefined;
+  if (who && sourceKey)
+    return { key: "sandboxGroupPages.suspendCauseWhoVia", who, sourceKey };
+  if (who) return { key: "sandboxGroupPages.suspendCauseRequestedBy", who };
+  if (sourceKey)
+    return { key: "sandboxGroupPages.suspendCauseRequestedVia", sourceKey };
+  return null;
+}

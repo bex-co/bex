@@ -274,7 +274,9 @@ func (s *Service) ensureRunning(ctx context.Context, key, ws string, raw osSandb
 			// A fresh claim: the sweeper's pause is about to land. Wait for it.
 		case StatusSuspended:
 			if lastResume.IsZero() || now.Sub(lastResume) >= resumeRetryInterval {
-				if err := s.resumeForActivity(ctx, key, ws, raw); err != nil {
+				// A command or a file transfer, through its request's source.
+				cause := lifecycleCause{trigger: TriggerConnection, source: lifecycleSource(ctx)}
+				if err := s.resumeForActivity(ctx, key, ws, raw, cause); err != nil {
 					return raw, err
 				}
 				lastResume, resumed, claimed = now, true, nil
@@ -332,12 +334,13 @@ func (s *Service) ensureRunning(ctx context.Context, key, ws string, raw osSandb
 	}
 }
 
-// resumeForActivity issues one resume for wake-on-exec. The billing gate is
-// the one the explicit resume verb applies: a workspace that may not start
-// compute is not resumed by a command either. A 409 means another request or
-// replica is already resuming it. Like the explicit verb, it stamps the
-// resume and restarts the runtime timeout (beforeResume, afterResume).
-func (s *Service) resumeForActivity(ctx context.Context, key, ws string, raw osSandbox) error {
+// resumeForActivity issues one resume for wake-on-exec, recorded with cause
+// (CONNECTION). The billing gate is the one the explicit resume verb applies:
+// a workspace that may not start compute is not resumed by a command either.
+// A 409 means another request or replica is already resuming it. Like the
+// explicit verb, it stamps the resume and restarts the runtime timeout
+// (beforeResume, afterResume).
+func (s *Service) resumeForActivity(ctx context.Context, key, ws string, raw osSandbox, cause lifecycleCause) error {
 	if err := s.RequireResumeBilling(ctx, ws, true); err != nil {
 		return err
 	}
@@ -357,7 +360,7 @@ func (s *Service) resumeForActivity(ctx context.Context, key, ws string, raw osS
 	case err == nil:
 		// The runtime timeout restarts at the resume, as on Render.
 		s.afterResume(ctx, key, raw)
-		s.recordLifecycleAt(ctx, ws, canonicalID(raw), LifecycleResuming, TriggerConnection, phaseAt)
+		s.recordLifecycleAt(ctx, ws, canonicalID(raw), LifecycleResuming, cause, phaseAt)
 	case errors.Is(err, errOpenSandboxConflict):
 		// Another request or replica is resuming it and renews the expiry.
 	case errors.Is(err, errOpenSandboxNotFound):
@@ -558,7 +561,7 @@ func (w *IdleSuspender) suspendIfIdle(ctx context.Context, key store.SandboxTena
 		return false
 	}
 	s.afterSuspend(ctx, raw)
-	s.recordLifecycleAt(ctx, key.WorkspaceID, canonicalID(raw), LifecycleSuspending, TriggerIdleTimeout, phaseAt)
+	s.recordLifecycleAt(ctx, key.WorkspaceID, canonicalID(raw), LifecycleSuspending, idleCause, phaseAt)
 	// A suspended sandbox holds no concurrency slot.
 	s.clearSlotLease(ctx, key.WorkspaceID, canonicalID(raw))
 	// Close the running interval now: compute stops accruing at the moment

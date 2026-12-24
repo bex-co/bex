@@ -615,11 +615,11 @@ func TestGraphQLSandboxesAndCreateSandboxHydrateDetails(t *testing.T) {
 		for _, id := range []string{"os-old", "os-new"} {
 			_ = lifecycle.RecordSandboxLifecycleEvent(context.Background(), store.SandboxLifecycleEvent{
 				ID: "evt-c-" + id, WorkspaceID: ws, SandboxID: id, LifecycleType: LifecycleCreated,
-				Trigger: TriggerDashboard, UserEmail: email, ActorSubject: "id-a", At: createdAt,
+				Trigger: TriggerManual, Source: SourceDashboard, UserEmail: email, ActorSubject: "id-a", At: createdAt,
 			})
 			_ = lifecycle.RecordSandboxLifecycleEvent(context.Background(), store.SandboxLifecycleEvent{
 				ID: "evt-r-" + id, WorkspaceID: ws, SandboxID: id, LifecycleType: LifecycleReady,
-				Trigger: TriggerDashboard, At: readyAt,
+				Trigger: TriggerManual, Source: SourceDashboard, At: readyAt,
 			})
 		}
 
@@ -663,8 +663,8 @@ func TestGraphQLSandboxesAndCreateSandboxHydrateDetails(t *testing.T) {
 		if listed["startedAt"] != readyAt.UTC().Format(time.RFC3339) || listed["startedAt"] != single["startedAt"] {
 			t.Errorf("startedAt = %v, single = %v, want %s", listed["startedAt"], single["startedAt"], readyAt.UTC().Format(time.RFC3339))
 		}
-		if listed["trigger"] != TriggerDashboard || listed["trigger"] != single["trigger"] {
-			t.Errorf("trigger = %v, single = %v, want %s", listed["trigger"], single["trigger"], TriggerDashboard)
+		if listed["trigger"] != SourceDashboard || listed["trigger"] != single["trigger"] {
+			t.Errorf("trigger = %v, single = %v, want %s", listed["trigger"], single["trigger"], SourceDashboard)
 		}
 		if src, _ := listed["source"].(map[string]any); src == nil || src["email"] != email {
 			t.Errorf("source = %v, want %q", listed["source"], email)
@@ -685,7 +685,7 @@ func TestGraphQLSandboxesAndCreateSandboxHydrateDetails(t *testing.T) {
 		if roRow["source"] != nil {
 			t.Errorf("key-ro leaked source on Query.sandboxes: %v", roRow["source"])
 		}
-		if roRow["trigger"] != TriggerDashboard || roRow["startedAt"] == nil || roRow["sourceBuild"].(map[string]any)["name"] != "python-ml" {
+		if roRow["trigger"] != SourceDashboard || roRow["startedAt"] == nil || roRow["sourceBuild"].(map[string]any)["name"] != "python-ml" {
 			t.Errorf("key-ro lost non-email details on Query.sandboxes: %v", roRow)
 		}
 	})
@@ -727,8 +727,8 @@ func TestGraphQLSandboxesAndCreateSandboxHydrateDetails(t *testing.T) {
 		if created["startedAt"] != nil {
 			t.Errorf("async creating sandbox startedAt = %v, want null", created["startedAt"])
 		}
-		if created["trigger"] != TriggerDashboard {
-			t.Errorf("async creating sandbox trigger = %v, want %s", created["trigger"], TriggerDashboard)
+		if created["trigger"] != SourceDashboard {
+			t.Errorf("async creating sandbox trigger = %v, want %s", created["trigger"], SourceDashboard)
 		}
 		if src, _ := created["source"].(map[string]any); src == nil || src["email"] != email {
 			t.Errorf("async creating sandbox source = %v, want %q", created["source"], email)
@@ -755,7 +755,7 @@ func TestGraphQLSandboxesAndCreateSandboxHydrateDetails(t *testing.T) {
 				continue
 			}
 			foundCreated = true
-			if row["startedAt"] != nil || row["trigger"] != TriggerDashboard ||
+			if row["startedAt"] != nil || row["trigger"] != SourceDashboard ||
 				row["source"].(map[string]any)["email"] != email ||
 				row["sourceBuild"].(map[string]any)["name"] != "python-ml" {
 				t.Errorf("Query.sandboxes creating row = %v", row)
@@ -780,8 +780,8 @@ func TestGraphQLSandboxesAndCreateSandboxHydrateDetails(t *testing.T) {
 		if created["startedAt"] == nil {
 			t.Errorf("sync running sandbox startedAt = nil, want timestamp")
 		}
-		if created["trigger"] != TriggerDashboard {
-			t.Errorf("sync running sandbox trigger = %v, want %s", created["trigger"], TriggerDashboard)
+		if created["trigger"] != SourceDashboard {
+			t.Errorf("sync running sandbox trigger = %v, want %s", created["trigger"], SourceDashboard)
 		}
 		if src, _ := created["source"].(map[string]any); src == nil || src["email"] != email {
 			t.Errorf("sync running sandbox source = %v, want %q", created["source"], email)

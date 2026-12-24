@@ -17,6 +17,7 @@ limitations under the License.
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strings"
@@ -341,7 +342,10 @@ func (s *Service) withDetails(ctx context.Context, ws string, boxes []Sandbox) (
 			}
 			switch e.LifecycleType {
 			case LifecycleCreated:
-				boxes[i].details.trigger = e.Trigger
+				// The surface that started it, as Render's Details label
+				// their Trigger row, or SYSTEM when no request did.
+				cause := storedCause(e)
+				boxes[i].details.trigger = cmp.Or(cause.source, cause.trigger)
 				if showEmails {
 					boxes[i].details.createdBy = e.UserEmail
 				}

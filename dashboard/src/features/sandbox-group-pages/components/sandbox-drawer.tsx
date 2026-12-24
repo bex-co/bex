@@ -37,7 +37,7 @@ import {
   formatSandboxCost,
   formatSeconds,
   isEndedSandbox,
-  TRIGGER_LABEL,
+  startedByLabel,
   timelineDayKey,
 } from "@/features/sandbox-group-pages/lib/sandbox-view";
 import {
@@ -46,9 +46,9 @@ import {
   LoadError,
   SandboxActionsMenu,
   SandboxDuration,
-  SandboxStatusBadge,
   SnapshotStatusBadge,
 } from "./parts";
+import { SandboxStatus } from "./sandbox-status";
 import {
   SuspendSandboxesDialog,
   type SuspendTarget,
@@ -220,7 +220,7 @@ export function SandboxDrawer({
                 <SheetTitle className="truncate">
                   {sandbox.name ?? sandbox.id}
                 </SheetTitle>
-                <SandboxStatusBadge status={sandbox.status} />
+                <SandboxStatus sandbox={sandbox} />
                 <SandboxActionsMenu
                   className="ml-auto"
                   status={sandbox.status}
@@ -505,7 +505,7 @@ function DetailsTab({ sandbox }: { sandbox: SandboxDetail }) {
       : policy === "allow-list"
         ? "sandboxGroupPages.networkAllowList"
         : "sandboxGroupPages.networkAllowAll";
-  const trigger = sandbox.trigger ? TRIGGER_LABEL[sandbox.trigger] : undefined;
+  const trigger = startedByLabel(sandbox.trigger);
   return (
     <dl className="divide-y">
       <DetailRow label={t("sandboxGroupPages.detailSandboxId")}>

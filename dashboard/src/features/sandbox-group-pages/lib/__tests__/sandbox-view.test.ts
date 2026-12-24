@@ -16,7 +16,9 @@ import {
   shortDigest,
   snapshotFailureKey,
   snapshotNeverExpires,
+  startedByLabel,
   statusFromSearch,
+  suspendCause,
 } from "@/features/sandbox-group-pages/lib/sandbox-view";
 import {
   isSandboxGroupNavItemActive,
@@ -248,5 +250,120 @@ describe("image versions newest first (w6/308)", () => {
       "none",
     ]);
     expect(rows[0].id).toBe("whole");
+  });
+});
+
+// Render's suspend line (bundle of 2026-12-24, w8-routine/m992): why a
+// suspended sandbox is suspended, from its newest lifecycle event.
+describe("a suspended sandbox's cause (w8-routine/m992)", () => {
+  const lifecycle = (fields: Record<string, unknown>) => ({
+    __typename: "SandboxLifecycleEvent",
+    lifecycleType: "SUSPENDED",
+    trigger: null,
+    source: null,
+    user: null,
+    ...fields,
+  });
+  const ada = { email: "ada@example.com" };
+
+  it.each([
+    [
+      "the idle timeout, with the sandbox's own",
+      { trigger: "IDLE_TIMEOUT" },
+      300,
+      { key: "sandboxGroupPages.suspendCauseIdleTimeout", timeout: "5m" },
+    ],
+    [
+      "the idle timeout, with none to show",
+      { trigger: "IDLE_TIMEOUT" },
+      0,
+      { key: "sandboxGroupPages.suspendCauseIdleTimeoutBare" },
+    ],
+    [
+      "its group's suspension",
+      { trigger: "GROUP_SUSPENDED", source: "CLI", user: ada },
+      300,
+      { key: "sandboxGroupPages.triggerGroupSuspended" },
+    ],
+    [
+      "its workspace's suspension",
+      { trigger: "WORKSPACE_SUSPENDED" },
+      300,
+      { key: "sandboxGroupPages.triggerWorkspaceSuspended" },
+    ],
+    [
+      "the platform",
+      { trigger: "SYSTEM" },
+      300,
+      { key: "sandboxGroupPages.suspendCauseSystem" },
+    ],
+    [
+      "a person through a surface",
+      { trigger: "MANUAL", source: "CLI", user: ada },
+      300,
+      {
+        key: "sandboxGroupPages.suspendCauseWhoVia",
+        who: "ada@example.com",
+        sourceKey: "sandboxGroupPages.sourceCli",
+      },
+    ],
+    [
+      "a person through no known surface",
+      { trigger: "MANUAL", user: ada },
+      300,
+      {
+        key: "sandboxGroupPages.suspendCauseRequestedBy",
+        who: "ada@example.com",
+      },
+    ],
+    [
+      "a surface, the person withheld",
+      { lifecycleType: "SUSPENDING", trigger: "MANUAL", source: "API" },
+      300,
+      {
+        key: "sandboxGroupPages.suspendCauseRequestedVia",
+        sourceKey: "sandboxGroupPages.sourceApi",
+      },
+    ],
+  ])("names %s", (_, fields, idle, want) => {
+    expect(suspendCause([lifecycle(fields)], idle)).toEqual(want);
+  });
+
+  it("names nothing for a request with neither a person nor a source, or a newest lifecycle event that is not a suspend", () => {
+    expect(suspendCause([lifecycle({ trigger: "MANUAL" })], 300)).toBeNull();
+    expect(
+      suspendCause(
+        [
+          { __typename: "SandboxExecutionEvent" },
+          lifecycle({ lifecycleType: "RESUMING", trigger: "CONNECTION" }),
+          lifecycle({ trigger: "IDLE_TIMEOUT" }),
+        ],
+        300,
+      ),
+    ).toBeNull();
+    expect(suspendCause([], 300)).toBeNull();
+  });
+
+  it("reads the newest lifecycle event, past the commands run after it", () => {
+    expect(
+      suspendCause(
+        [
+          { __typename: "SandboxExecutionEvent" },
+          lifecycle({ trigger: "IDLE_TIMEOUT" }),
+          lifecycle({ trigger: "MANUAL", source: "CLI", user: ada }),
+        ],
+        3600,
+      ),
+    ).toEqual({
+      key: "sandboxGroupPages.suspendCauseIdleTimeout",
+      timeout: "1h",
+    });
+  });
+
+  it("labels the Details' Trigger with the surface that started the sandbox", () => {
+    expect(startedByLabel("CLI")).toBe("sandboxGroupPages.sourceCli");
+    expect(startedByLabel("SDK")).toBe("sandboxGroupPages.sourceSdk");
+    expect(startedByLabel("SYSTEM")).toBe("sandboxGroupPages.triggerSystem");
+    expect(startedByLabel(null)).toBeUndefined();
   });
 });

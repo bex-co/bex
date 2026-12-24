@@ -805,7 +805,7 @@ func (s *Service) terminateGroupSandboxes(ctx context.Context, g store.SandboxGr
 			creatingInGroup[r.SandboxID] = true
 			continue
 		}
-		if err := s.endCreating(ctx, g.WorkspaceID, box, TriggerSystem); err != nil {
+		if err := s.endCreating(ctx, g.WorkspaceID, box, systemCause); err != nil {
 			creatingInGroup[r.SandboxID] = false
 			errs = append(errs, fmt.Errorf("terminate creating %s: %w", box.ID, err))
 			continue

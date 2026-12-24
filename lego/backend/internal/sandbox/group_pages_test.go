@@ -158,7 +158,7 @@ func TestSandboxesForGroupListsFiltersPagesAndSummarizes(t *testing.T) {
 			}
 		case alpha:
 			src, _ := row["source"].(map[string]any)
-			if row["trigger"] != TriggerDashboard || src["email"] != "ada@example.com" || row["startedAt"] == nil {
+			if row["trigger"] != SourceDashboard || src["email"] != "ada@example.com" || row["startedAt"] == nil {
 				t.Errorf("a sandbox the dashboard started reads trigger %v, source %v, startedAt %v", row["trigger"], row["source"], row["startedAt"])
 			}
 			if plan, _ := row["planSpec"].(map[string]any); plan["cpus"] != 1.0 || plan["memoryGb"] != 2.0 {
@@ -263,7 +263,7 @@ func TestSandboxEventsMergeKindsNewestFirstAndPageBackwards(t *testing.T) {
 
 	const doc = `query($id: String!, $before: String, $beforeId: String, $limit: Int) {
   sandboxEvents(sandboxId: $id, before: $before, beforeId: $beforeId, limit: $limit) { hasMore events { __typename id timestamp outcome
-    ... on SandboxLifecycleEvent { lifecycleType trigger userEmail durationSeconds resumed }
+    ... on SandboxLifecycleEvent { lifecycleType trigger source userEmail durationSeconds resumed }
     ... on SandboxExecutionEvent { executionId exitCode } } } }`
 	read := func(vars map[string]any) ([]map[string]any, bool) {
 		data := f.mustQuery(t, doc, vars)
@@ -292,8 +292,11 @@ func TestSandboxEventsMergeKindsNewestFirstAndPageBackwards(t *testing.T) {
 		t.Fatalf("the timeline reads %v (more %v), want %v then created and ready", kinds, more, want)
 	}
 	for _, e := range all {
-		if e["lifecycleType"] == "CREATED" && (e["trigger"] != TriggerDashboard || e["userEmail"] != "ada@example.com") {
-			t.Errorf("the created event reads %v, want the dashboard and the person who started it", e)
+		if e["lifecycleType"] == "CREATED" && (e["trigger"] != TriggerManual || e["source"] != SourceDashboard || e["userEmail"] != "ada@example.com") {
+			t.Errorf("the created event reads %v, want a manual create through the dashboard and the person who started it", e)
+		}
+		if e["lifecycleType"] == "TERMINATED" && (e["trigger"] != TriggerManual || e["source"] != SourceDashboard) {
+			t.Errorf("the dashboard's terminate reads %v, want a manual terminate through the dashboard", e)
 		}
 		if e["lifecycleType"] == "READY" && (e["durationSeconds"] != float64(0) || e["resumed"] != false) {
 			t.Errorf("the initial ready event reads %v, want a zero-second start", e)

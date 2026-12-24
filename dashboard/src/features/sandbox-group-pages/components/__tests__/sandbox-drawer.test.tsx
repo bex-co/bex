@@ -36,6 +36,7 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
 const state = vi.hoisted(() => ({
   details: {} as Record<string, unknown>,
   events: {} as Record<string, unknown>,
+  suspendCause: {} as Record<string, unknown>,
   snapshots: {} as Record<string, unknown>,
   terminate: vi.fn(),
 }));
@@ -48,6 +49,7 @@ vi.mock(
     >()),
     useSandboxDetails: () => state.details,
     useSandboxEvents: () => state.events,
+    useSandboxSuspendCause: () => state.suspendCause,
     useGroupSnapshots: () => state.snapshots,
     useTerminateSandboxes: () => ({
       terminate: state.terminate,
@@ -189,7 +191,8 @@ const EVENTS = [
     outcome: "SUCCESS",
     label: "Created",
     lifecycleType: "CREATED",
-    trigger: "CLI",
+    trigger: "MANUAL",
+    source: "CLI",
     userEmail: "ada@example.com",
     user: {
       __typename: "EventUser",
@@ -273,6 +276,7 @@ describe("SandboxDrawer (w1/m658)", () => {
       earlierError: false,
     };
     state.snapshots = { snapshots: [], loading: false, error: undefined };
+    state.suspendCause = { events: [], loading: false, error: undefined };
     state.terminate = vi.fn().mockResolvedValue([]);
   });
 
@@ -308,7 +312,7 @@ describe("SandboxDrawer (w1/m658)", () => {
     await userEvent.click(created);
     const creationCard = screen.getByRole("region", { name: "Created" });
     expect(creationCard).toHaveTextContent(
-      /Source.*example-image.*Trigger.*CLI.*User.*ada@example.com.*API key.*example-key/,
+      /Source.*example-image.*Trigger.*Manual.*By.*ada@example.com.*via CLI.*API key.*example-key/,
     );
     await userEvent.click(
       screen.getByRole("button", { name: "Load earlier events" }),
@@ -532,7 +536,8 @@ const LIFECYCLE = (id: string, type: string) => ({
   outcome: "SUCCESS",
   label: type,
   lifecycleType: type,
-  trigger: "DASHBOARD",
+  trigger: "MANUAL",
+  source: "DASHBOARD",
   userEmail: "ada@example.com",
   user: null,
   apiKeyId: null,
@@ -1225,5 +1230,216 @@ describe("StartedSandboxesList's loading frame (w1/m658 t009)", () => {
       />,
     );
     expect(rowFrames(container.querySelector("ul")!)).toEqual(loading);
+  });
+});
+
+// w8-routine/m992: Render's lifecycle event of 2026-12-24 carries what made
+// the transition (trigger) and the surface its request came through (source);
+// its drawer labels both on the card, and words why a suspended sandbox is
+// suspended in its status badge's tooltip.
+describe("SandboxDrawer's lifecycle triggers and sources (w8-routine/m992)", () => {
+  const ADA = {
+    __typename: "EventUser",
+    id: "usr-00000000000000000001",
+    email: "ada@example.com",
+    avatarDownload: null,
+  };
+  const event = (
+    id: string,
+    type: string,
+    fields: Record<string, unknown>,
+  ) => ({
+    ...LIFECYCLE(id, type),
+    userEmail: null,
+    source: null,
+    ...fields,
+  });
+  const CASES = [
+    {
+      name: "a CLI suspend",
+      event: event("evt-cli", "SUSPENDING", {
+        trigger: "MANUAL",
+        source: "CLI",
+        user: ADA,
+      }),
+      card: /Trigger.*Manual.*By.*ada@example.com.*via CLI/,
+      absent: ["API key"],
+    },
+    {
+      name: "an API key's suspend",
+      event: event("evt-key", "SUSPENDING", {
+        trigger: "MANUAL",
+        source: "API",
+        user: ADA,
+        apiKeyId: "rnd_example-key",
+      }),
+      card: /Trigger.*Manual.*By.*ada@example.com.*via API.*API key.*rnd_example-key/,
+      absent: [],
+    },
+    {
+      name: "an idle suspend",
+      event: event("evt-idle", "SUSPENDING", { trigger: "IDLE_TIMEOUT" }),
+      card: /Trigger.*Idle timeout/,
+      absent: ["By", "API key"],
+    },
+    {
+      name: "an exec's wake",
+      event: event("evt-exec", "RESUMING", {
+        trigger: "CONNECTION",
+        source: "CLI",
+        user: ADA,
+      }),
+      card: /Trigger.*New command or file transfer.*By.*ada@example.com.*via CLI/,
+      absent: ["API key"],
+    },
+    {
+      name: "a URL wake",
+      event: event("evt-url", "RESUMING", { trigger: "CONNECTION" }),
+      card: /Trigger.*New command or file transfer/,
+      absent: ["By", "API key"],
+    },
+    {
+      name: "a request whose person is withheld",
+      event: event("evt-anon", "SUSPENDING", {
+        trigger: "MANUAL",
+        source: "SDK",
+      }),
+      card: /Trigger.*Manual.*By.*SDK/,
+      absent: ["API key"],
+    },
+  ];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    api = suspendApi();
+    state.details = {
+      sandbox: SANDBOX,
+      loading: false,
+      notFound: false,
+      error: undefined,
+      refetch: vi.fn(),
+    };
+    state.snapshots = { snapshots: [], loading: false, error: undefined };
+    state.suspendCause = { events: [], loading: false, error: undefined };
+  });
+
+  it.each(CASES)(
+    "labels $name's trigger and source as Render's card does",
+    async ({ event, card, absent }) => {
+      state.events = {
+        events: [event],
+        hasMore: false,
+        loading: false,
+        error: undefined,
+        loadEarlier: vi.fn(),
+        loadingEarlier: false,
+        earlierError: false,
+      };
+      renderDrawer();
+      const panel = screen.getByRole("tabpanel");
+      await userEvent.click(within(panel).getAllByRole("button")[0]);
+      const region = within(panel).getByRole("region");
+      expect(region).toHaveTextContent(card);
+      const labels = [...region.querySelectorAll("dt")].map(
+        (dt) => dt.textContent,
+      );
+      for (const label of absent) expect(labels).not.toContain(label);
+    },
+  );
+
+  // Render's Details label their Trigger row with the surface that started
+  // the sandbox (Sandbox.trigger), SYSTEM as the platform.
+  it.each([
+    ["CLI", "CLI"],
+    ["DASHBOARD", "Dashboard"],
+    ["SYSTEM", "bex"],
+  ])("reads a sandbox started by %s as %s in Details", (trigger, label) => {
+    state.details = {
+      ...(state.details as object),
+      sandbox: { ...SANDBOX, trigger },
+    };
+    renderDrawer("details");
+    expect(
+      within(screen.getByRole("dialog")).getByText("Trigger", {
+        selector: "dt",
+      }).nextElementSibling,
+    ).toHaveTextContent(new RegExp(`^${label}$`));
+  });
+
+  const suspended = {
+    ...SANDBOX,
+    status: "suspended",
+    idleTimeoutSeconds: 300,
+  };
+  it.each([
+    [
+      "the idle timeout",
+      [event("evt-s", "SUSPENDED", { trigger: "IDLE_TIMEOUT" })],
+      "Reached configured idle timeout (5m)",
+    ],
+    [
+      "a person through the CLI",
+      [
+        event("evt-s", "SUSPENDED", {
+          trigger: "MANUAL",
+          source: "CLI",
+          user: ADA,
+        }),
+      ],
+      "ada@example.com via CLI",
+    ],
+    [
+      "a request with no person shown",
+      [event("evt-s", "SUSPENDING", { trigger: "MANUAL", source: "API" })],
+      "Requested via API",
+    ],
+    [
+      "nothing, when the newest lifecycle event is not a suspend",
+      [event("evt-r", "RESUMING", { trigger: "CONNECTION" })],
+      "No cause recorded",
+    ],
+  ])(
+    "says in the header's Suspended tooltip that %s suspended it",
+    async (_, events, line) => {
+      state.details = { ...(state.details as object), sandbox: suspended };
+      state.events = {
+        events: [],
+        hasMore: false,
+        loading: false,
+        error: undefined,
+        loadEarlier: vi.fn(),
+        loadingEarlier: false,
+        earlierError: false,
+      };
+      state.suspendCause = { events, loading: false, error: undefined };
+      const user = userEvent.setup();
+      renderDrawer();
+      await user.hover(
+        within(screen.getByRole("dialog")).getByText("Suspended", {
+          selector: "[data-slot=badge]",
+        }),
+      );
+      expect((await screen.findByRole("tooltip")).textContent).toBe(line);
+    },
+  );
+
+  it("says the details are unavailable when the events cannot be read", async () => {
+    state.details = { ...(state.details as object), sandbox: suspended };
+    state.events = { events: [], loading: false, hasMore: false };
+    state.suspendCause = {
+      events: undefined,
+      loading: false,
+      error: new Error("down"),
+    };
+    const user = userEvent.setup();
+    renderDrawer();
+    await user.hover(
+      within(screen.getByRole("dialog")).getByText("Suspended", {
+        selector: "[data-slot=badge]",
+      }),
+    );
+    expect((await screen.findByRole("tooltip")).textContent).toBe(
+      "Details unavailable",
+    );
   });
 });

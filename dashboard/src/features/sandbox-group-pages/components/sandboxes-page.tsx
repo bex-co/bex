@@ -77,6 +77,7 @@ import {
 } from "./suspend-sandboxes-dialog";
 import type { SandboxDrawerTab } from "@/features/sandbox-group-pages/lib/drawer-tabs";
 import { SandboxesListSkeleton } from "./group-page-skeletons";
+import { SandboxStatus } from "./sandbox-status";
 
 const OPTIONAL_COLUMNS = ["created", "duration", "plan", "source"] as const;
 type OptionalColumn = (typeof OPTIONAL_COLUMNS)[number];
@@ -670,7 +671,7 @@ function SandboxTable({
                   ) : null}
                 </TableCell>
                 <TableCell>
-                  <SandboxStatusBadge status={row.status} />
+                  <SandboxStatus sandbox={row} />
                 </TableCell>
                 {show("created") ? (
                   <TableCell className="text-muted-foreground text-sm">

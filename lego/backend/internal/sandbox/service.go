@@ -2335,7 +2335,7 @@ func (s *Service) endTerminated(ctx context.Context, workspace string, raw osSan
 	s.releaseSlot(ctx, workspace, canonicalID(raw))
 	raw.Status.State = string(StatusTerminated)
 	s.Meter.Observe(ctx, raw)
-	s.recordLifecycle(ctx, workspace, canonicalID(raw), LifecycleTerminated, TriggerSystem)
+	s.recordLifecycle(ctx, workspace, canonicalID(raw), LifecycleTerminated, systemCause)
 	s.recordEnded(ctx, workspace, raw)
 }
 
@@ -2466,7 +2466,7 @@ func (s *Service) lifecycle(ctx context.Context, relation, id string, phase Stat
 		if phase == StatusTerminated {
 			phaseAt = s.Now()
 		}
-		s.recordLifecycleAt(ctx, ws, canonicalID(raw), phaseLifecycle[phase], lifecycleTrigger(ctx), phaseAt)
+		s.recordLifecycleAt(ctx, ws, canonicalID(raw), phaseLifecycle[phase], manualCause(ctx), phaseAt)
 	}
 	if phase == StatusTerminated {
 		s.recordEnded(ctx, ws, raw)

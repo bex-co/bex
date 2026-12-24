@@ -189,7 +189,7 @@ func (s *Service) createNow(ctx context.Context, p *pendingCreate) (Sandbox, err
 	}
 	s.Metrics.observeCreate(nil, s.Now().Sub(p.started))
 	s.recordCreated(ctx, p.ws, p.creating)
-	s.settleCreated(ctx, p.ws, raw, lifecycleTrigger(ctx))
+	s.settleCreated(ctx, p.ws, raw, manualCause(ctx))
 	s.createUsed(ctx, p)
 	return s.createdView(p, raw), nil
 }
@@ -232,7 +232,7 @@ func (s *Service) finishCreate(ctx context.Context, p *pendingCreate) {
 	raw, err := s.startSandbox(ctx, p.ws, p.createSpec, nil)
 	s.Metrics.observeCreate(err, s.Now().Sub(p.started))
 	if err == nil {
-		s.settleCreate(ctx, p.ws, p.key, raw, lifecycleTrigger(ctx))
+		s.settleCreate(ctx, p.ws, p.key, raw, manualCause(ctx))
 		return
 	}
 	// OpenSandbox may have made the sandbox all the same: a create the runtime
@@ -248,7 +248,7 @@ func (s *Service) finishCreate(ctx context.Context, p *pendingCreate) {
 		}
 		switch mapOpenSandboxStatus(row.Status.State) {
 		case StatusRunning:
-			s.settleCreate(ctx, p.ws, p.key, row, lifecycleTrigger(ctx))
+			s.settleCreate(ctx, p.ws, p.key, row, manualCause(ctx))
 			return
 		case StatusCreating:
 			log.Printf("sandbox: create of %s failed (%v) while OpenSandbox still starts it; the sweep settles it", p.id, err)
@@ -261,7 +261,7 @@ func (s *Service) finishCreate(ctx context.Context, p *pendingCreate) {
 // settleCreate settles a create whose sandbox runs, once across replicas. When
 // a terminate ended the sandbox during its create, or the sweep failed it,
 // what the create made is removed instead.
-func (s *Service) settleCreate(ctx context.Context, ws, key string, raw osSandbox, trigger string) {
+func (s *Service) settleCreate(ctx context.Context, ws, key string, raw osSandbox, cause lifecycleCause) {
 	id := canonicalID(raw)
 	settled, err := s.Records.SettleSandboxCreate(ctx, ws, id)
 	if err != nil {
@@ -269,7 +269,7 @@ func (s *Service) settleCreate(ctx context.Context, ws, key string, raw osSandbo
 		return
 	}
 	if settled {
-		s.settleCreated(ctx, ws, raw, trigger)
+		s.settleCreated(ctx, ws, raw, cause)
 		return
 	}
 	r, err := s.Records.GetSandboxRecord(ctx, ws, id)
@@ -297,12 +297,12 @@ func (s *Service) settleCreate(ctx context.Context, ws, key string, raw osSandbo
 
 // settleCreated is what follows a create whose sandbox runs: its slot's lease
 // shortens to the list's lag, it is metered from now, and it records ready.
-func (s *Service) settleCreated(ctx context.Context, ws string, raw osSandbox, trigger string) {
+func (s *Service) settleCreated(ctx context.Context, ws string, raw osSandbox, cause lifecycleCause) {
 	id := canonicalID(raw)
 	s.settleSlot(ctx, ws, id)
 	s.Meter.Observe(ctx, raw)
 	s.Meter.Label(ctx, raw)
-	s.recordLifecycle(ctx, ws, id, LifecycleReady, trigger)
+	s.recordLifecycle(ctx, ws, id, LifecycleReady, cause)
 }
 
 // failCreate ends a create that failed after its answer: whatever OpenSandbox
@@ -326,7 +326,7 @@ func (s *Service) failCreate(ctx context.Context, ws, key string, box Sandbox, c
 		return
 	}
 	log.Printf("sandbox: create of %s failed after its answer: %v", box.ID, cause)
-	s.recordLifecycle(ctx, ws, box.ID, LifecycleErrored, TriggerSystem)
+	s.recordLifecycle(ctx, ws, box.ID, LifecycleErrored, systemCause)
 }
 
 // endCreate removes what the create of a sandbox a terminate ended during it
@@ -425,7 +425,7 @@ func (s *Service) settleCreates(ctx context.Context, key store.SandboxTenantKey,
 				s.endCreate(ctx, ws, key.APIKey, box)
 			}
 		case ok && mapOpenSandboxStatus(raw.Status.State) == StatusRunning:
-			s.settleCreate(ctx, ws, key.APIKey, raw, TriggerSystem)
+			s.settleCreate(ctx, ws, key.APIKey, raw, systemCause)
 		case due:
 			s.failCreate(ctx, ws, key.APIKey, box, fmt.Errorf("not running at the create's deadline %s", r.CreatingUntil.UTC().Format(time.RFC3339)))
 		}
@@ -513,14 +513,14 @@ func (s *Service) withCreating(ctx context.Context, ws string, live []Sandbox) (
 // (keeping creating_until so finishCreate or settleCreates removes whatever
 // OpenSandbox creates via endCreate), releases its slot, drops its holds, and
 // records LifecycleTerminated.
-func (s *Service) endCreating(ctx context.Context, ws string, box Sandbox, trigger string) error {
+func (s *Service) endCreating(ctx context.Context, ws string, box Sandbox, cause lifecycleCause) error {
 	at := s.Now().UTC()
 	if err := s.writeRecordErr(ctx, ws, box, &at, nil); err != nil {
 		return err
 	}
 	s.releaseSlot(ctx, ws, box.ID)
 	s.dropHolds(ctx, ws, box)
-	s.recordLifecycle(ctx, ws, box.ID, LifecycleTerminated, trigger)
+	s.recordLifecycle(ctx, ws, box.ID, LifecycleTerminated, cause)
 	return nil
 }
 
@@ -530,7 +530,7 @@ func (s *Service) endCreating(ctx context.Context, ws string, box Sandbox, trigg
 func (s *Service) creatingLifecycle(ctx context.Context, ws string, box Sandbox, phase Status) error {
 	switch phase {
 	case StatusTerminated:
-		if err := s.endCreating(ctx, ws, box, lifecycleTrigger(ctx)); err != nil {
+		if err := s.endCreating(ctx, ws, box, manualCause(ctx)); err != nil {
 			return store.MapError(err)
 		}
 		return nil
@@ -554,7 +554,7 @@ func (s *Service) terminateErrored(ctx context.Context, ws string, box Sandbox) 
 		return
 	}
 	if ended {
-		s.recordLifecycle(ctx, ws, box.ID, LifecycleTerminated, lifecycleTrigger(ctx))
+		s.recordLifecycle(ctx, ws, box.ID, LifecycleTerminated, manualCause(ctx))
 	}
 }
 

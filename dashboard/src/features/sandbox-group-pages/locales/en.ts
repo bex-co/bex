@@ -700,21 +700,21 @@ const en: Record<string, TranslationEntry> = {
     message: "View snapshot",
     description: "Link to a snapshot's drawer",
   },
-  "sandboxGroupPages.triggerSdk": {
+  "sandboxGroupPages.sourceSdk": {
     message: "SDK",
-    description: "Trigger: the SDK",
+    description: "Source: an SDK",
   },
-  "sandboxGroupPages.triggerCli": {
+  "sandboxGroupPages.sourceCli": {
     message: "CLI",
-    description: "Trigger: the CLI",
+    description: "Source: the CLI",
   },
-  "sandboxGroupPages.triggerApi": {
+  "sandboxGroupPages.sourceApi": {
     message: "API",
-    description: "Trigger: the API",
+    description: "Source: the API",
   },
-  "sandboxGroupPages.triggerDashboard": {
+  "sandboxGroupPages.sourceDashboard": {
     message: "Dashboard",
-    description: "Trigger: the dashboard",
+    description: "Source: the dashboard",
   },
   "sandboxGroupPages.triggerIdleTimeout": {
     message: "Idle timeout",
@@ -726,7 +726,71 @@ const en: Record<string, TranslationEntry> = {
   },
   "sandboxGroupPages.triggerConnection": {
     message: "New command or file transfer",
-    description: "Trigger: a resume a command started",
+    description:
+      "Trigger: a resume a command, a file transfer or a URL request started",
+  },
+  "sandboxGroupPages.triggerManual": {
+    message: "Manual",
+    description: "Trigger: a transition a caller asked for",
+  },
+  "sandboxGroupPages.triggerGroupSuspended": {
+    message: "Sandbox group suspended",
+    description: "Trigger and suspend line: the sandbox's group was suspended",
+  },
+  "sandboxGroupPages.triggerWorkspaceSuspended": {
+    message: "Workspace suspended",
+    description: "Trigger and suspend line: the workspace was suspended",
+  },
+  "sandboxGroupPages.sourceSsh": {
+    message: "SSH",
+    description: "Source: an SSH session",
+  },
+  "sandboxGroupPages.eventBy": {
+    message: "By",
+    description:
+      "Lifecycle event row: who made the transition, or the surface it came through",
+  },
+  "sandboxGroupPages.eventVia": {
+    message: "via {source}",
+    description:
+      "After a person in a lifecycle event: the surface the request came through, e.g. via CLI",
+  },
+  "sandboxGroupPages.suspendCauseIdleTimeout": {
+    message: "Reached configured idle timeout ({timeout})",
+    description: "Why a sandbox is suspended: its idle timeout, e.g. 5m",
+  },
+  "sandboxGroupPages.suspendCauseIdleTimeoutBare": {
+    message: "Reached configured idle timeout",
+    description:
+      "Why a sandbox is suspended: its idle timeout, with no value to show",
+  },
+  "sandboxGroupPages.suspendCauseSystem": {
+    message: "Suspended by bex",
+    description: "Why a sandbox is suspended: the platform suspended it",
+  },
+  "sandboxGroupPages.suspendCauseWhoVia": {
+    message: "{who} via {source}",
+    description:
+      "Why a sandbox is suspended: a person asked through a surface, e.g. ada@example.com via CLI",
+  },
+  "sandboxGroupPages.suspendCauseRequestedBy": {
+    message: "Requested by {who}",
+    description:
+      "Why a sandbox is suspended: a person asked, through no known surface",
+  },
+  "sandboxGroupPages.suspendCauseRequestedVia": {
+    message: "Requested via {source}",
+    description:
+      "Why a sandbox is suspended: a request through a surface, by no one shown",
+  },
+  "sandboxGroupPages.suspendCauseUnavailable": {
+    message: "Details unavailable",
+    description:
+      "A suspended sandbox's status tooltip when its events could not be read",
+  },
+  "sandboxGroupPages.suspendCauseNone": {
+    message: "No cause recorded",
+    description: "A suspended sandbox's status tooltip when no event says why",
   },
   "sandboxGroupPages.loading": {
     message: "Loading",

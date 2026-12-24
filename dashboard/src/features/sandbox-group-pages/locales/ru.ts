@@ -788,21 +788,21 @@ const ru: Record<string, TranslationEntry> = {
     message: "Открыть снимок",
     description: "Link to a snapshot's drawer",
   },
-  "sandboxGroupPages.triggerSdk": {
+  "sandboxGroupPages.sourceSdk": {
     message: "SDK",
-    description: "Trigger: the SDK",
+    description: "Source: an SDK",
   },
-  "sandboxGroupPages.triggerCli": {
+  "sandboxGroupPages.sourceCli": {
     message: "CLI",
-    description: "Trigger: the CLI",
+    description: "Source: the CLI",
   },
-  "sandboxGroupPages.triggerApi": {
+  "sandboxGroupPages.sourceApi": {
     message: "API",
-    description: "Trigger: the API",
+    description: "Source: the API",
   },
-  "sandboxGroupPages.triggerDashboard": {
+  "sandboxGroupPages.sourceDashboard": {
     message: "Панель",
-    description: "Trigger: the dashboard",
+    description: "Source: the dashboard",
   },
   "sandboxGroupPages.triggerIdleTimeout": {
     message: "Тайм-аут простоя",
@@ -814,7 +814,71 @@ const ru: Record<string, TranslationEntry> = {
   },
   "sandboxGroupPages.triggerConnection": {
     message: "Новая команда или передача файлов",
-    description: "Trigger: a resume a command started",
+    description:
+      "Trigger: a resume a command, a file transfer or a URL request started",
+  },
+  "sandboxGroupPages.triggerManual": {
+    message: "Вручную",
+    description: "Trigger: a transition a caller asked for",
+  },
+  "sandboxGroupPages.triggerGroupSuspended": {
+    message: "Группа песочниц приостановлена",
+    description: "Trigger and suspend line: the sandbox's group was suspended",
+  },
+  "sandboxGroupPages.triggerWorkspaceSuspended": {
+    message: "Рабочее пространство приостановлено",
+    description: "Trigger and suspend line: the workspace was suspended",
+  },
+  "sandboxGroupPages.sourceSsh": {
+    message: "SSH",
+    description: "Source: an SSH session",
+  },
+  "sandboxGroupPages.eventBy": {
+    message: "Кем",
+    description:
+      "Lifecycle event row: who made the transition, or the surface it came through",
+  },
+  "sandboxGroupPages.eventVia": {
+    message: "через {source}",
+    description:
+      "After a person in a lifecycle event: the surface the request came through, e.g. via CLI",
+  },
+  "sandboxGroupPages.suspendCauseIdleTimeout": {
+    message: "Достигнут настроенный тайм-аут простоя ({timeout})",
+    description: "Why a sandbox is suspended: its idle timeout, e.g. 5m",
+  },
+  "sandboxGroupPages.suspendCauseIdleTimeoutBare": {
+    message: "Достигнут настроенный тайм-аут простоя",
+    description:
+      "Why a sandbox is suspended: its idle timeout, with no value to show",
+  },
+  "sandboxGroupPages.suspendCauseSystem": {
+    message: "Приостановлена bex",
+    description: "Why a sandbox is suspended: the platform suspended it",
+  },
+  "sandboxGroupPages.suspendCauseWhoVia": {
+    message: "{who} через {source}",
+    description:
+      "Why a sandbox is suspended: a person asked through a surface, e.g. ada@example.com via CLI",
+  },
+  "sandboxGroupPages.suspendCauseRequestedBy": {
+    message: "Запрошено {who}",
+    description:
+      "Why a sandbox is suspended: a person asked, through no known surface",
+  },
+  "sandboxGroupPages.suspendCauseRequestedVia": {
+    message: "Запрошено через {source}",
+    description:
+      "Why a sandbox is suspended: a request through a surface, by no one shown",
+  },
+  "sandboxGroupPages.suspendCauseUnavailable": {
+    message: "Подробности недоступны",
+    description:
+      "A suspended sandbox's status tooltip when its events could not be read",
+  },
+  "sandboxGroupPages.suspendCauseNone": {
+    message: "Причина не записана",
+    description: "A suspended sandbox's status tooltip when no event says why",
   },
   "sandboxGroupPages.loading": {
     message: "Загрузка",

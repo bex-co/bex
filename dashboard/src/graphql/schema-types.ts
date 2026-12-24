@@ -7425,6 +7425,7 @@ export type SandboxLifecycleEvent = SandboxEvent & {
   lifecycleType: Scalars['String']['output'];
   outcome: Scalars['String']['output'];
   resumed: Scalars['Boolean']['output'];
+  source: Maybe<Scalars['String']['output']>;
   timestamp: Scalars['String']['output'];
   trigger: Maybe<Scalars['String']['output']>;
   user: Maybe<EventUser>;

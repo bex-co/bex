@@ -658,21 +658,21 @@ const ko: Record<string, TranslationEntry> = {
     message: "스냅샷 보기",
     description: "Link to a snapshot's drawer",
   },
-  "sandboxGroupPages.triggerSdk": {
+  "sandboxGroupPages.sourceSdk": {
     message: "SDK",
-    description: "Trigger: the SDK",
+    description: "Source: an SDK",
   },
-  "sandboxGroupPages.triggerCli": {
+  "sandboxGroupPages.sourceCli": {
     message: "CLI",
-    description: "Trigger: the CLI",
+    description: "Source: the CLI",
   },
-  "sandboxGroupPages.triggerApi": {
+  "sandboxGroupPages.sourceApi": {
     message: "API",
-    description: "Trigger: the API",
+    description: "Source: the API",
   },
-  "sandboxGroupPages.triggerDashboard": {
+  "sandboxGroupPages.sourceDashboard": {
     message: "대시보드",
-    description: "Trigger: the dashboard",
+    description: "Source: the dashboard",
   },
   "sandboxGroupPages.triggerIdleTimeout": {
     message: "유휴 시간 제한",
@@ -684,7 +684,71 @@ const ko: Record<string, TranslationEntry> = {
   },
   "sandboxGroupPages.triggerConnection": {
     message: "새 명령 또는 파일 전송",
-    description: "Trigger: a resume a command started",
+    description:
+      "Trigger: a resume a command, a file transfer or a URL request started",
+  },
+  "sandboxGroupPages.triggerManual": {
+    message: "수동",
+    description: "Trigger: a transition a caller asked for",
+  },
+  "sandboxGroupPages.triggerGroupSuspended": {
+    message: "샌드박스 그룹이 일시 중지됨",
+    description: "Trigger and suspend line: the sandbox's group was suspended",
+  },
+  "sandboxGroupPages.triggerWorkspaceSuspended": {
+    message: "워크스페이스가 일시 중지됨",
+    description: "Trigger and suspend line: the workspace was suspended",
+  },
+  "sandboxGroupPages.sourceSsh": {
+    message: "SSH",
+    description: "Source: an SSH session",
+  },
+  "sandboxGroupPages.eventBy": {
+    message: "실행자",
+    description:
+      "Lifecycle event row: who made the transition, or the surface it came through",
+  },
+  "sandboxGroupPages.eventVia": {
+    message: "{source} 통해",
+    description:
+      "After a person in a lifecycle event: the surface the request came through, e.g. via CLI",
+  },
+  "sandboxGroupPages.suspendCauseIdleTimeout": {
+    message: "설정된 유휴 시간 제한에 도달함 ({timeout})",
+    description: "Why a sandbox is suspended: its idle timeout, e.g. 5m",
+  },
+  "sandboxGroupPages.suspendCauseIdleTimeoutBare": {
+    message: "설정된 유휴 시간 제한에 도달함",
+    description:
+      "Why a sandbox is suspended: its idle timeout, with no value to show",
+  },
+  "sandboxGroupPages.suspendCauseSystem": {
+    message: "bex에서 일시 중지함",
+    description: "Why a sandbox is suspended: the platform suspended it",
+  },
+  "sandboxGroupPages.suspendCauseWhoVia": {
+    message: "{who} ({source} 통해)",
+    description:
+      "Why a sandbox is suspended: a person asked through a surface, e.g. ada@example.com via CLI",
+  },
+  "sandboxGroupPages.suspendCauseRequestedBy": {
+    message: "{who}의 요청",
+    description:
+      "Why a sandbox is suspended: a person asked, through no known surface",
+  },
+  "sandboxGroupPages.suspendCauseRequestedVia": {
+    message: "{source}을(를) 통해 요청됨",
+    description:
+      "Why a sandbox is suspended: a request through a surface, by no one shown",
+  },
+  "sandboxGroupPages.suspendCauseUnavailable": {
+    message: "세부 정보를 사용할 수 없음",
+    description:
+      "A suspended sandbox's status tooltip when its events could not be read",
+  },
+  "sandboxGroupPages.suspendCauseNone": {
+    message: "기록된 원인 없음",
+    description: "A suspended sandbox's status tooltip when no event says why",
   },
   "sandboxGroupPages.loading": {
     message: "불러오는 중",

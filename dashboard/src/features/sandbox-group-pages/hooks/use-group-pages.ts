@@ -318,6 +318,26 @@ export function useSandboxEvents(
   };
 }
 
+/** Events a suspend line reads, as Render's list reads them on hover. */
+const SUSPEND_CAUSE_EVENTS = 10;
+
+/**
+ * The newest events of a suspended sandbox, read when its status tooltip
+ * opens, for the line that says why it is suspended (w8-routine/m992).
+ */
+export function useSandboxSuspendCause(sandboxId: string, ownerId: string) {
+  const query = useQuery(SandboxEventsDocument, {
+    variables: { sandboxId, ownerId, limit: SUSPEND_CAUSE_EVENTS },
+    fetchPolicy: "cache-and-network",
+    errorPolicy: "all",
+  });
+  return {
+    events: query.data?.sandboxEvents.events,
+    loading: query.loading && query.data === undefined,
+    error: query.data === undefined ? query.error : undefined,
+  };
+}
+
 export interface GroupSnapshotsQuery {
   groupId: string;
   ownerId: string;

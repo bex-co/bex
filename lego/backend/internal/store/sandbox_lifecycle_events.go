@@ -27,13 +27,16 @@ import (
 const SandboxLifecycleEventRetention = 35 * 24 * time.Hour
 
 // SandboxLifecycleEvent is one transition of a sandbox's lifecycle (w1/m658,
-// migration 0350): the transition, its trigger, and any recorded attribution.
+// migration 0350): the transition, what made it (its trigger), the surface
+// of the request that made it (its source, migration 0454; "" for none and
+// for a row written before it), and any recorded attribution.
 type SandboxLifecycleEvent struct {
 	ID                  string
 	WorkspaceID         string
 	SandboxID           string
 	LifecycleType       string
 	Trigger             string
+	Source              string
 	UserEmail           string
 	ActorSubject        string
 	APIKeyID            string
@@ -46,14 +49,15 @@ type SandboxLifecycleEvent struct {
 func (s *PGStore) RecordSandboxLifecycleEvent(ctx context.Context, e SandboxLifecycleEvent) error {
 	_, err := s.Pool.Exec(ctx, `
 		INSERT INTO sandbox_lifecycle_events (id, workspace_id, sandbox_id, lifecycle_type, trigger, user_email, at,
-		                                     actor_subject, api_key_id, transition_started_at, resumed)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), NULLIF($9, ''), $10, $11) ON CONFLICT (id) DO NOTHING`,
-		e.ID, e.WorkspaceID, e.SandboxID, e.LifecycleType, e.Trigger, e.UserEmail, e.At.UTC(), e.ActorSubject, e.APIKeyID, e.TransitionStartedAt, e.Resumed)
+		                                     actor_subject, api_key_id, transition_started_at, resumed, source)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), NULLIF($9, ''), $10, $11, NULLIF($12, '')) ON CONFLICT (id) DO NOTHING`,
+		e.ID, e.WorkspaceID, e.SandboxID, e.LifecycleType, e.Trigger, e.UserEmail, e.At.UTC(), e.ActorSubject, e.APIKeyID, e.TransitionStartedAt, e.Resumed, e.Source)
 	return classify("sandbox lifecycle event", err)
 }
 
 const sandboxLifecycleEventColumns = `id, workspace_id, sandbox_id, lifecycle_type, trigger, user_email, at,
-                                      COALESCE(actor_subject, ''), COALESCE(api_key_id, ''), transition_started_at, resumed`
+                                      COALESCE(actor_subject, ''), COALESCE(api_key_id, ''), transition_started_at, resumed,
+                                      COALESCE(source, '')`
 
 // SandboxLifecycleEvents are one sandbox's lifecycle events, newest first.
 func (s *PGStore) SandboxLifecycleEvents(ctx context.Context, workspaceID, sandboxID string) ([]SandboxLifecycleEvent, error) {
@@ -100,7 +104,7 @@ func (s *PGStore) sandboxLifecycleEvents(ctx context.Context, query string, args
 	for rows.Next() {
 		var e SandboxLifecycleEvent
 		if err := rows.Scan(&e.ID, &e.WorkspaceID, &e.SandboxID, &e.LifecycleType, &e.Trigger, &e.UserEmail, &e.At,
-			&e.ActorSubject, &e.APIKeyID, &e.TransitionStartedAt, &e.Resumed); err != nil {
+			&e.ActorSubject, &e.APIKeyID, &e.TransitionStartedAt, &e.Resumed, &e.Source); err != nil {
 			return nil, err
 		}
 		out = append(out, e)

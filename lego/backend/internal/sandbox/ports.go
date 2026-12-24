@@ -160,12 +160,16 @@ func (s *Service) wakeForPort(ctx context.Context, key, ws string, raw osSandbox
 	return err != nil || woke
 }
 
+// urlWakeCause is a URL wake's: a public URL request comes through none of
+// Render's sources, and no caller made it.
+var urlWakeCause = lifecycleCause{trigger: TriggerConnection}
+
 // wakeOnce issues the resume and restarts the idle window once, as every
 // resume does: a sandbox the sweeper suspended for its idle timeout would
 // otherwise be claimed again on its next pass, before its app could listen.
 // Requests to a running sandbox still touch nothing.
 func (s *Service) wakeOnce(ctx context.Context, key, ws string, raw osSandbox) bool {
-	if err := s.resumeForActivity(ctx, key, ws, raw); err != nil {
+	if err := s.resumeForActivity(ctx, key, ws, raw, urlWakeCause); err != nil {
 		log.Printf("sandbox ports: wake workspace=%s sandbox=%s: %v", ws, canonicalID(raw), err)
 		return false
 	}

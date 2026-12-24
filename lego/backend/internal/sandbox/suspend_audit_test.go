@@ -141,33 +141,33 @@ func TestResumedSandboxSuspendWriteOrderAndEvents(t *testing.T) {
 		timeoutMeta string
 		viaSweeper  bool
 		wantWrites  []string
-		wantTrigger string
+		want        lifecycleCause
 	}{
 		{
 			name:        "explicit suspend of resumed sandbox with default timeout",
 			timeoutMeta: "86400",
 			wantWrites:  []string{"patch os-1", "renew os-1", "pause os-1"},
-			wantTrigger: TriggerAPI,
+			want:        lifecycleCause{trigger: TriggerManual, source: SourceAPI},
 		},
 		{
 			name:        "explicit suspend of resumed sandbox with timeoutSeconds 0",
 			timeoutMeta: timeoutNone,
 			wantWrites:  []string{"patch os-1", "pause os-1"},
-			wantTrigger: TriggerAPI,
+			want:        lifecycleCause{trigger: TriggerManual, source: SourceAPI},
 		},
 		{
 			name:        "idle sweeper suspend of resumed sandbox with default timeout",
 			timeoutMeta: "86400",
 			viaSweeper:  true,
 			wantWrites:  []string{"patch os-1", "renew os-1", "pause os-1"},
-			wantTrigger: TriggerIdleTimeout,
+			want:        idleCause,
 		},
 		{
 			name:        "idle sweeper suspend of resumed sandbox with timeoutSeconds 0",
 			timeoutMeta: timeoutNone,
 			viaSweeper:  true,
 			wantWrites:  []string{"patch os-1", "pause os-1"},
-			wantTrigger: TriggerIdleTimeout,
+			want:        idleCause,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -203,8 +203,8 @@ func TestResumedSandboxSuspendWriteOrderAndEvents(t *testing.T) {
 				t.Fatalf("record expiry = %v (calls=%d), want %s (calls=1)", exp, calls, f.now.Add(suspendedRetention))
 			}
 			gotEvents := events.list()
-			if len(gotEvents) != 1 || gotEvents[0].LifecycleType != LifecycleSuspending || gotEvents[0].Trigger != tc.wantTrigger {
-				t.Fatalf("lifecycle events = %+v, want single SUSPENDING(%s)", gotEvents, tc.wantTrigger)
+			if len(gotEvents) != 1 || gotEvents[0].LifecycleType != LifecycleSuspending || written(gotEvents[0]) != tc.want {
+				t.Fatalf("lifecycle events = %+v, want single SUSPENDING(%+v)", gotEvents, tc.want)
 			}
 
 			// The repeat observes Paused and records completion without asking
@@ -220,7 +220,7 @@ func TestResumedSandboxSuspendWriteOrderAndEvents(t *testing.T) {
 				t.Fatalf("idempotent suspend rewrote record expiry (calls=%d)", calls)
 			}
 			settled := events.list()
-			if len(settled) != 2 || settled[1].LifecycleType != LifecycleSuspended || settled[1].Trigger != tc.wantTrigger ||
+			if len(settled) != 2 || settled[1].LifecycleType != LifecycleSuspended || written(settled[1]) != tc.want ||
 				settled[1].TransitionStartedAt == nil || settled[1].At.Sub(*settled[1].TransitionStartedAt) != 3*time.Second {
 				t.Fatalf("idempotent suspend recorded %+v, want one completion 3s after its request", settled)
 			}
@@ -342,7 +342,7 @@ func TestSandboxLifecyclePeopleRespectMemberVisibility(t *testing.T) {
 	f.svc.Emails = lifecycleEventEmails{"creator": "creator@example.com"}
 	const id = "os-1"
 	f.os.add(id, "Running", f.now.Add(-time.Hour), "0", nil)
-	f.svc.recordLifecycle(asKey("example-key"), "tea-a", id, LifecycleResuming, TriggerAPI)
+	f.svc.recordLifecycle(asKey("example-key"), "tea-a", id, LifecycleResuming, lifecycleCause{trigger: TriggerManual, source: SourceAPI})
 	page, err := f.svc.ListEvents(callerCtx(), id, nil, "", 1)
 	if err != nil || len(page.Events) != 1 {
 		t.Fatalf("page = %+v, %v", page, err)

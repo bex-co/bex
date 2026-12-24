@@ -359,8 +359,9 @@ func TestPortWakeRestartsTheIdleWindowOncePG(t *testing.T) {
 	if last, claimed := f.activityRow(t, osID); !last.Equal(wake) || claimed != nil {
 		t.Fatalf("after the wake, last activity = %v and claim = %v, want the wake's %v and none", last, claimed, wake)
 	}
-	if got := f.resumingEvents(t, sb.ID); len(got) != 1 || got[0].Trigger != TriggerConnection || !got[0].At.Equal(wake) {
-		t.Fatalf("RESUMING events = %+v, want one at the wake with trigger %s", got, TriggerConnection)
+	// A public URL request comes through none of Render's sources.
+	if got := f.resumingEvents(t, sb.ID); len(got) != 1 || written(got[0]) != urlWakeCause || got[0].ActorSubject != "" || !got[0].At.Equal(wake) {
+		t.Fatalf("RESUMING events = %+v, want one at the wake, CONNECTION with no source and no caller", got)
 	}
 	f.os.set(osID, func(b *fakeBox) { b.state, b.next = "Running", "" })
 

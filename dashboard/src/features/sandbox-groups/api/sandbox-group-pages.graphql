@@ -127,6 +127,7 @@ query SandboxEvents(
       ... on SandboxLifecycleEvent {
         lifecycleType
         trigger
+        source
         userEmail
         user {
           id

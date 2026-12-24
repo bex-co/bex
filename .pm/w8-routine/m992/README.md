@@ -1,15 +1,15 @@
 # w8-routine · m992 — A sandbox lifecycle event answers Render's `trigger` (what caused it) and `source` (the surface it came through), and the drawer's Events tab words both as Render's does
 
-**Worker:** worker8 **Goal:** `sandboxEvents` answers each lifecycle event's `trigger` from Render's 2026-12-24 enum (`CONNECTION GROUP_SUSPENDED IDLE_TIMEOUT MANUAL SYSTEM WORKSPACE_SUSPENDED`). For a transition that a request made, it also answers that request's `source` (`API CLI DASHBOARD SDK`), and `apiKeyName` wherever Render's drawer reads it. An explicit verb reads `MANUAL`, wake-on-exec and the URL wake read `CONNECTION`, the idle sweep reads `IDLE_TIMEOUT`, and bex's own transitions read `SYSTEM`. An event stored before the change still reads a valid pair. The dashboard's Events tab labels the trigger and the source, and words a suspend's detail line, as Render's drawer does. **Status:** todo
+**Worker:** worker8 **Goal:** `sandboxEvents` answers each lifecycle event's `trigger` from Render's 2026-12-24 enum (`CONNECTION GROUP_SUSPENDED IDLE_TIMEOUT MANUAL SYSTEM WORKSPACE_SUSPENDED`). For a transition that a request made, it also answers that request's `source` (`API CLI DASHBOARD SDK`), and `apiKeyName` wherever Render's drawer reads it. An explicit verb reads `MANUAL`, wake-on-exec and the URL wake read `CONNECTION`, the idle sweep reads `IDLE_TIMEOUT`, and bex's own transitions read `SYSTEM`. An event stored before the change still reads a valid pair. The dashboard's Events tab labels the trigger and the source, and words a suspend's detail line, as Render's drawer does. **Status:** todo (t001–t004 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | The ledger records Render's 2026-12-24 lifecycle-event shape, with the trigger and source each bex transition will answer | 45m | — |
-| [t002](t002.md) | bex records the cause as the trigger and the surface as a new `source`, and reads a stored surface trigger as `MANUAL` with that source | 1h30m | t001 |
-| [t003](t003.md) | GraphQL `SandboxLifecycleEvent` answers `source` and `apiKeyName` | 45m | t002 |
-| [t004](t004.md) | The drawer's Events tab and Details label the trigger and the source, and word a suspend's detail line, as Render's drawer does | 1h30m | t003 |
+| [t001](done/t001.md) | The ledger records Render's 2026-12-24 lifecycle-event shape, with the trigger and source each bex transition will answer — **DONE** | 45m | — |
+| [t002](done/t002.md) | bex records the cause as the trigger and the surface as a new `source`, and reads a stored surface trigger as `MANUAL` with that source — **DONE** | 1h30m | t001 |
+| [t003](done/t003.md) | GraphQL `SandboxLifecycleEvent` answers `source` (`apiKeyName` split out to w8-routine/496) — **DONE** | 45m | t002 |
+| [t004](done/t004.md) | The drawer's Events tab and Details label the trigger and the source, and word a suspend's detail line, as Render's drawer does — **DONE** | 1h30m | t003 |
 | [t005](t005.md) | Production walk: each transition's pair on GraphQL and in the drawer, and an event stored before the change | 45m | t004 |
 | [t006](t006.md) | Render parity | 20m | t005 |
 | [t007](t007.md) | Simplify | 15m | t006 |
@@ -22,11 +22,16 @@ Total: **9 tasks, about 6h30m**.
 
 On production, in `bex-canary` as the QA user, with one disposable default-plan sandbox:
 
-1. Walk one sandbox through these transitions: create it with `bex sandboxes create`, suspend it with `bex sandboxes suspend --wait`, wake it with `bex sandboxes exec`, suspend it through REST with an API key made for the walk, wake it with a request to an exposed port's public URL, let it idle-suspend, and stop it from the dashboard. GraphQL `sandboxEvents` then answers each event with the trigger and source that t001 tabulates. The CLI and REST suspends and the dashboard stop read `MANUAL`, with `CLI`, `API` (or `SDK` by its user agent) and `DASHBOARD`. The exec's wake reads `CONNECTION` with `CLI`. The idle suspend reads `IDLE_TIMEOUT` with no source. The API key's events carry `apiKeyName`, the key's name.
-2. The drawer's Events tab shows each of those events' trigger and source in Render's words: "Manual", "New command or file transfer", "Idle timeout" and bex's word for `SYSTEM` for triggers, and Dashboard, CLI, SDK or API for sources. Each suspend's detail line reads as Render's drawer words it: "Reached configured idle timeout (N)", "<email> via CLI", "<key name> via API", or whichever form t001 records for that case.
+1. Walk one sandbox through these transitions: create it with `bex sandboxes create`, suspend it with `bex sandboxes suspend --wait`, wake it with `bex sandboxes exec`, suspend it through REST with an API key made for the walk, wake it with a request to an exposed port's public URL, let it idle-suspend, and stop it from the dashboard. GraphQL `sandboxEvents` then answers each event with the trigger and source that t001 tabulates. The CLI and REST suspends and the dashboard stop read `MANUAL`, with `CLI`, `API` (or `SDK` by its user agent) and `DASHBOARD`. The exec's wake reads `CONNECTION` with `CLI`. The idle suspend reads `IDLE_TIMEOUT` with no source. The URL wake reads `CONNECTION` with no source. The API key's events carry the key's `apiKeyId` and its creator as `user` (`apiKeyName` is [w8-routine/496](../blocked/496.md)'s).
+2. The drawer's Events tab shows each of those events' trigger and source in Render's words: "Manual", "New command or file transfer", "Idle timeout" and bex's word for `SYSTEM` for triggers, and Dashboard, CLI, SDK or API for sources. While the sandbox is suspended, the tooltip of its Suspended badge, in the drawer's header and on its row of the Sandboxes list, gives the cause as Render's drawer words it: "Reached configured idle timeout (N)" after the idle suspend, "<email> via CLI" after the CLI suspend, "<the key creator's email> via API" after the REST suspend, or whichever form t001 records for that case.
 3. An event stored before the change still reads a valid pair. On production, the events of w8-routine/m990's walk sandbox `sbx-dcmm5kkabnpc73btreu0` (disposable, terminated 2026-12-24, its record kept until about 2027-01-23) read its CLI `suspend --wait` as `MANUAL` with `CLI`, and its URL wakes as `CONNECTION`. A real-store test reads every legacy surface trigger (`SDK`, `CLI`, `API`, `DASHBOARD`) on every lifecycle type the same way.
 4. Unit tests cover each record site's pair, the legacy read, the GraphQL fields with the key-members grant withheld, and the dashboard's labels and detail lines. Each test fails with its half of the change reverted.
 5. `docs/render-artifacts/sandbox-groups.md` records the 2026-12-24 shape in § Render's group pages (Events), and its Events and Trigger rows in § What bex can report say what bex answers. ADR104's explicit-suspend row no longer lists surfaces as triggers.
+
+## Amended (2026-12-24, w8-routine/m992/t001)
+
+- **`apiKeyName` is split out to [w8-routine/496](../blocked/496.md), behind the user's decision.** Basis: the `/loopx` worker rule "Only the user widens what an existing grant reaches", and evidence. A key's name is its Hydra client's `client_name`, which `tenant_members` does not keep. `ListAPIKeys` gives another member's key names only to `can_manage`, so answering the name on every event read would let a Viewer, Contributor or Developer read it. Render's fragment does not select `apiKeyName`, so Render shows no key name either. DoD lines 1 and 2 now read the key's id and its creator, and t003 and t004 shipped `source` without the name.
+- **The suspend line is the Suspended badge's tooltip**, in the drawer's header and on a suspended row of the Sandboxes list, not a line on the event card. Render's bundle shows it only there (t001). DoD line 2 says so.
 
 ## Findings from triage (2026-12-24, `adb5d0fdba`)
 

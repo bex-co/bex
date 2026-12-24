@@ -162,7 +162,8 @@ func TestSandboxMemberVisibility(t *testing.T) {
 				WorkspaceID:   "tea-a",
 				SandboxID:     sandboxID,
 				LifecycleType: LifecycleCreated,
-				Trigger:       TriggerDashboard,
+				Trigger:       TriggerManual,
+				Source:        SourceDashboard,
 				UserEmail:     email,
 				ActorSubject:  "id-a",
 				At:            createdAt,
@@ -174,8 +175,24 @@ func TestSandboxMemberVisibility(t *testing.T) {
 				WorkspaceID:   "tea-a",
 				SandboxID:     sandboxID,
 				LifecycleType: LifecycleReady,
-				Trigger:       TriggerDashboard,
+				Trigger:       TriggerManual,
+				Source:        SourceDashboard,
 				At:            readyAt,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			// An API key's suspend: its source names a surface, not a person,
+			// so it is never withheld with the key and its creator.
+			if err := lifecycle.RecordSandboxLifecycleEvent(context.Background(), store.SandboxLifecycleEvent{
+				ID:            "evt-suspending",
+				WorkspaceID:   "tea-a",
+				SandboxID:     sandboxID,
+				LifecycleType: LifecycleSuspending,
+				Trigger:       TriggerManual,
+				Source:        SourceAPI,
+				ActorSubject:  "id-a",
+				APIKeyID:      "key-1",
+				At:            readyAt.Add(time.Minute),
 			}); err != nil {
 				t.Fatal(err)
 			}
@@ -185,8 +202,8 @@ func TestSandboxMemberVisibility(t *testing.T) {
 			if err != nil {
 				t.Fatalf("GetDetailed: %v", err)
 			}
-			if got.details.trigger != TriggerDashboard || got.details.startedAt == nil || !got.details.startedAt.Equal(readyAt) {
-				t.Errorf("GetDetailed non-email metadata = trigger:%q startedAt:%v, want %q / %v", got.details.trigger, got.details.startedAt, TriggerDashboard, readyAt)
+			if got.details.trigger != SourceDashboard || got.details.startedAt == nil || !got.details.startedAt.Equal(readyAt) {
+				t.Errorf("GetDetailed non-email metadata = trigger:%q startedAt:%v, want %q / %v", got.details.trigger, got.details.startedAt, SourceDashboard, readyAt)
 			}
 			wantCreatedBy := ""
 			if tc.wantEmails {
@@ -205,8 +222,8 @@ func TestSandboxMemberVisibility(t *testing.T) {
 				t.Fatalf("ListGroupSandboxes len = %d, want 1", len(page.Sandboxes))
 			}
 			listed := page.Sandboxes[0]
-			if listed.details.trigger != TriggerDashboard || listed.details.startedAt == nil || !listed.details.startedAt.Equal(readyAt) {
-				t.Errorf("ListGroupSandboxes non-email metadata = trigger:%q startedAt:%v, want %q / %v", listed.details.trigger, listed.details.startedAt, TriggerDashboard, readyAt)
+			if listed.details.trigger != SourceDashboard || listed.details.startedAt == nil || !listed.details.startedAt.Equal(readyAt) {
+				t.Errorf("ListGroupSandboxes non-email metadata = trigger:%q startedAt:%v, want %q / %v", listed.details.trigger, listed.details.startedAt, SourceDashboard, readyAt)
 			}
 			if listed.details.createdBy != wantCreatedBy {
 				t.Errorf("ListGroupSandboxes details.createdBy = %q, want %q", listed.details.createdBy, wantCreatedBy)
@@ -231,7 +248,7 @@ func TestSandboxMemberVisibility(t *testing.T) {
 					sandboxEvents(sandboxId: $id) {
 						events {
 							... on SandboxLifecycleEvent {
-								lifecycleType trigger userEmail apiKeyId user { id email }
+								lifecycleType trigger source userEmail apiKeyId user { id email }
 							}
 						}
 					}
@@ -244,8 +261,8 @@ func TestSandboxMemberVisibility(t *testing.T) {
 			data := res.Data.(map[string]any)
 
 			checkSource := func(label string, box map[string]any) {
-				if box["trigger"] != TriggerDashboard || box["startedAt"] == nil {
-					t.Errorf("%s non-email fields = trigger:%v startedAt:%v, want %q and non-nil", label, box["trigger"], box["startedAt"], TriggerDashboard)
+				if box["trigger"] != SourceDashboard || box["startedAt"] == nil {
+					t.Errorf("%s non-email fields = trigger:%v startedAt:%v, want %q and non-nil", label, box["trigger"], box["startedAt"], SourceDashboard)
 				}
 				if tc.wantEmails {
 					src, _ := box["source"].(map[string]any)
@@ -264,15 +281,28 @@ func TestSandboxMemberVisibility(t *testing.T) {
 			checkSource("Query.sandboxesForGroup", groupRows[0].(map[string]any))
 
 			evRows := data["sandboxEvents"].(map[string]any)["events"].([]any)
-			foundCreated := false
+			foundCreated, foundSuspend := false, false
 			for _, raw := range evRows {
 				ev := raw.(map[string]any)
+				if ev["lifecycleType"] == LifecycleSuspending {
+					foundSuspend = true
+					user, _ := ev["user"].(map[string]any)
+					if ev["trigger"] != TriggerManual || ev["source"] != SourceAPI {
+						t.Errorf("Query.sandboxEvents SUSPENDING trigger/source = %v/%v, want %s/%s", ev["trigger"], ev["source"], TriggerManual, SourceAPI)
+					}
+					if tc.wantEmails && (ev["apiKeyId"] != "key-1" || user == nil || user["email"] != email) {
+						t.Errorf("Query.sandboxEvents SUSPENDING = %v, want the key and its creator", ev)
+					}
+					if !tc.wantEmails && (ev["apiKeyId"] != nil || ev["user"] != nil) {
+						t.Errorf("Query.sandboxEvents SUSPENDING leaked attribution: %v", ev)
+					}
+				}
 				if ev["lifecycleType"] != LifecycleCreated {
 					continue
 				}
 				foundCreated = true
-				if ev["trigger"] != TriggerDashboard {
-					t.Errorf("Query.sandboxEvents CREATED trigger = %v, want %q", ev["trigger"], TriggerDashboard)
+				if ev["trigger"] != TriggerManual || ev["source"] != SourceDashboard {
+					t.Errorf("Query.sandboxEvents CREATED trigger/source = %v/%v, want %s/%s", ev["trigger"], ev["source"], TriggerManual, SourceDashboard)
 				}
 				if tc.wantEmails {
 					user, _ := ev["user"].(map[string]any)
@@ -285,8 +315,8 @@ func TestSandboxMemberVisibility(t *testing.T) {
 					}
 				}
 			}
-			if !foundCreated {
-				t.Fatalf("Query.sandboxEvents missing CREATED event: %v", evRows)
+			if !foundCreated || !foundSuspend {
+				t.Fatalf("Query.sandboxEvents missing CREATED or SUSPENDING event: %v", evRows)
 			}
 			if tc.wantEmails {
 				if emails.calls == 0 {

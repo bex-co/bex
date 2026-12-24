@@ -3703,6 +3703,7 @@ type SandboxLifecycleEvent implements SandboxEvent {
   lifecycleType: String!
   outcome: String!
   resumed: Boolean!
+  source: String
   timestamp: String!
   trigger: String
   user: EventUser

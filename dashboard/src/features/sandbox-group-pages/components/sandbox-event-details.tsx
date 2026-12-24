@@ -11,6 +11,7 @@ import type { SandboxEventRow } from "@/features/sandbox-group-pages/hooks/use-g
 import {
   LIFECYCLE_LABEL,
   snapshotFailureKey,
+  SOURCE_LABEL,
   TRIGGER_LABEL,
 } from "@/features/sandbox-group-pages/lib/sandbox-view";
 import { TimelineEventRow } from "./event-row";
@@ -25,6 +26,12 @@ type SnapshotEvent = Extract<
   { __typename: "SandboxSnapshotEvent" }
 >;
 
+/**
+ * A lifecycle event and its card, as Render's drawer lays it out
+ * (w8-routine/m992): Trigger, then By (the person, "via" the source, or the
+ * source alone), then the API key; a created card shows its Source first
+ * and every other card its Duration last.
+ */
 export function SandboxLifecycleEventRow({
   event,
   startedAt,
@@ -41,10 +48,12 @@ export function SandboxLifecycleEventRow({
     ? "sandboxGroupPages.eventResumed"
     : LIFECYCLE_LABEL[event.lifecycleType];
   const trigger = event.trigger ? TRIGGER_LABEL[event.trigger] : undefined;
+  const source = event.source ? SOURCE_LABEL[event.source] : undefined;
   const email = event.user?.email ?? event.userEmail;
   const hasDetails =
     event.creationSource ||
     trigger ||
+    source ||
     email ||
     event.apiKeyId ||
     event.durationSeconds != null;
@@ -68,18 +77,31 @@ export function SandboxLifecycleEventRow({
                     {t(trigger)}
                   </DetailRow>
                 )}
-                {email && (
-                  <DetailRow label={t("sandboxGroupPages.detailUser")}>
-                    <span className="inline-flex min-w-0 items-center gap-2">
-                      <UserAvatar
-                        email={email}
-                        imageURL={event.user?.avatarDownload?.url}
-                        size="small"
-                      />
-                      <EmailText className="min-w-0 break-all">
-                        {email}
-                      </EmailText>
-                    </span>
+                {(email || source) && (
+                  <DetailRow label={t("sandboxGroupPages.eventBy")}>
+                    {email ? (
+                      <span className="inline-flex max-w-full min-w-0 flex-wrap items-center justify-end gap-x-1">
+                        <span className="inline-flex min-w-0 items-center gap-2">
+                          <UserAvatar
+                            email={email}
+                            imageURL={event.user?.avatarDownload?.url}
+                            size="small"
+                          />
+                          <EmailText className="min-w-0 break-all">
+                            {email}
+                          </EmailText>
+                        </span>
+                        {source && (
+                          <span className="text-muted-foreground">
+                            {t("sandboxGroupPages.eventVia", {
+                              source: t(source),
+                            })}
+                          </span>
+                        )}
+                      </span>
+                    ) : (
+                      source && t(source)
+                    )}
                   </DetailRow>
                 )}
                 {event.apiKeyId && (

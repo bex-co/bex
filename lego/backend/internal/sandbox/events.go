@@ -77,41 +77,97 @@ var lifecycleLabels = map[string]string{
 	LifecycleErrored:    "Errored",
 }
 
-// Render's lifecycle triggers: who or what made the transition.
+// Render's lifecycle triggers: what made a transition (Render's bundle of
+// 2026-12-24, docs/render-artifacts/sandbox-groups.md § Lifecycle events).
+// bex records neither GROUP_SUSPENDED nor WORKSPACE_SUSPENDED.
 const (
-	TriggerSDK         = "SDK"
-	TriggerCLI         = "CLI"
-	TriggerAPI         = "API"
-	TriggerDashboard   = "DASHBOARD"
+	// TriggerManual is a transition a caller asked for: a create or an
+	// explicit suspend, resume or terminate.
+	TriggerManual = "MANUAL"
+	// TriggerConnection is a resume a command, a file transfer or a request
+	// to a public URL started.
+	TriggerConnection  = "CONNECTION"
 	TriggerIdleTimeout = "IDLE_TIMEOUT"
 	TriggerSystem      = "SYSTEM"
-	// TriggerConnection is a resume a command or a file transfer started.
-	TriggerConnection = "CONNECTION"
 )
+
+// Render's lifecycle sources: the surface the request that made a transition
+// came through. SSH is w8-routine/m991's.
+const (
+	SourceSDK       = "SDK"
+	SourceCLI       = "CLI"
+	SourceAPI       = "API"
+	SourceDashboard = "DASHBOARD"
+)
+
+// lifecycleCause is what made a transition (Render's trigger) and the
+// surface of the request that made it (Render's source), "" when no request
+// did.
+type lifecycleCause struct {
+	trigger, source string
+}
+
+var (
+	systemCause = lifecycleCause{trigger: TriggerSystem}
+	idleCause   = lifecycleCause{trigger: TriggerIdleTimeout}
+)
+
+// requested reports whether a caller's request made the transition, so the
+// event is attributed to the caller.
+func (c lifecycleCause) requested() bool {
+	return c.trigger == TriggerManual || c.trigger == TriggerConnection
+}
 
 // sdkUserAgents are the User-Agent prefixes of Render's SDKs.
 var sdkUserAgents = []string{"render-sdk", "render-python", "render-typescript", "renderinc-sdk"}
 
-// lifecycleTrigger is the trigger of a transition the request in ctx made:
-// the surface it came through (core.ProductSurface), or SYSTEM for one no
-// request made.
-func lifecycleTrigger(ctx context.Context) string {
+// lifecycleSource is the surface the request in ctx came through
+// (core.ProductSurface), as Render's sources name it: an MCP call is API's
+// (SDK's by its user agent), and a request bex does not class among them (a
+// Blueprint, an automation, a public URL) has none.
+func lifecycleSource(ctx context.Context) string {
 	switch core.ProductSurface(ctx) {
 	case core.SurfaceDashboard:
-		return TriggerDashboard
+		return SourceDashboard
 	case core.SurfaceCLI:
-		return TriggerCLI
+		return SourceCLI
 	case core.SurfaceAPI, core.SurfaceMCP:
 		if origin, ok := core.RequestOriginFrom(ctx); ok {
 			agent := strings.ToLower(origin.UserAgent)
 			if slices.ContainsFunc(sdkUserAgents, func(p string) bool { return strings.HasPrefix(agent, p) }) {
-				return TriggerSDK
+				return SourceSDK
 			}
 		}
-		return TriggerAPI
+		return SourceAPI
 	default:
-		return TriggerSystem
+		return ""
 	}
+}
+
+// manualCause is the cause of a transition the request in ctx asked for:
+// MANUAL through its source, or SYSTEM when no request with a source made it
+// (a sweep, or a create a Blueprint or an automation started).
+func manualCause(ctx context.Context) lifecycleCause {
+	if source := lifecycleSource(ctx); source != "" {
+		return lifecycleCause{trigger: TriggerManual, source: source}
+	}
+	return systemCause
+}
+
+// legacySurfaceTriggers are the surfaces bex recorded as an event's trigger
+// until w8-routine/m992 moved them to its source.
+var legacySurfaceTriggers = []string{SourceSDK, SourceCLI, SourceAPI, SourceDashboard}
+
+// storedCause is a stored event's trigger and source. An event written before
+// w8-routine/m992, or by a replica that still runs that code until a roll
+// ends, kept its request's surface as its trigger and has no source: it reads
+// as MANUAL through that surface, whatever its lifecycle type. The timeline
+// and Sandbox.trigger both read an event's cause here.
+func storedCause(e store.SandboxLifecycleEvent) lifecycleCause {
+	if e.Source == "" && slices.Contains(legacySurfaceTriggers, e.Trigger) {
+		return lifecycleCause{trigger: TriggerManual, source: e.Trigger}
+	}
+	return lifecycleCause{trigger: e.Trigger, source: e.Source}
 }
 
 // lifecycleEventWriteTimeout bounds an event write, which never fails the verb.
@@ -119,16 +175,19 @@ const lifecycleEventWriteTimeout = 5 * time.Second
 
 // recordLifecycle records one transition of a sandbox, now. Best effort, like
 // the record writes: a failed write only leaves the event out of the timeline.
-func (s *Service) recordLifecycle(ctx context.Context, ws, sandboxID, lifecycleType, trigger string) {
-	s.recordLifecycleAt(ctx, ws, sandboxID, lifecycleType, trigger, s.Now())
+func (s *Service) recordLifecycle(ctx context.Context, ws, sandboxID, lifecycleType string, cause lifecycleCause) {
+	s.recordLifecycleAt(ctx, ws, sandboxID, lifecycleType, cause, s.Now())
 }
 
-func (s *Service) recordLifecycleAt(ctx context.Context, ws, sandboxID, lifecycleType, trigger string, at time.Time) {
+// recordLifecycleAt records one transition at a time. A transition a caller's
+// request made is attributed to the caller, except a READY, which only
+// completes one.
+func (s *Service) recordLifecycleAt(ctx context.Context, ws, sandboxID, lifecycleType string, cause lifecycleCause, at time.Time) {
 	if s.Lifecycle == nil {
 		return
 	}
-	e := store.SandboxLifecycleEvent{WorkspaceID: ws, SandboxID: sandboxID, LifecycleType: lifecycleType, Trigger: trigger, At: at}
-	if lifecycleType != LifecycleReady && trigger != TriggerSystem && trigger != TriggerIdleTimeout {
+	e := store.SandboxLifecycleEvent{WorkspaceID: ws, SandboxID: sandboxID, LifecycleType: lifecycleType, Trigger: cause.trigger, Source: cause.source, At: at}
+	if lifecycleType != LifecycleReady && cause.requested() {
 		s.attributeLifecycle(ctx, &e)
 	}
 	s.writeLifecycle(ctx, e)
@@ -141,14 +200,15 @@ func (s *Service) recordCreated(ctx context.Context, ws string, box Sandbox) {
 	if s.Lifecycle == nil {
 		return
 	}
-	created := store.SandboxLifecycleEvent{WorkspaceID: ws, SandboxID: box.ID, LifecycleType: LifecycleCreated, Trigger: lifecycleTrigger(ctx), At: s.Now()}
+	cause := manualCause(ctx)
+	created := store.SandboxLifecycleEvent{WorkspaceID: ws, SandboxID: box.ID, LifecycleType: LifecycleCreated, Trigger: cause.trigger, Source: cause.source, At: s.Now()}
 	if box.CreatedAt != nil {
 		created.At = *box.CreatedAt
 	}
 	s.attributeLifecycle(ctx, &created)
 	s.writeLifecycle(ctx, created)
 	if box.Status == StatusRunning {
-		s.recordLifecycle(ctx, ws, box.ID, LifecycleReady, created.Trigger)
+		s.recordLifecycle(ctx, ws, box.ID, LifecycleReady, cause)
 	}
 }
 
@@ -276,6 +336,7 @@ type Event struct {
 	// Lifecycle events.
 	LifecycleType   string
 	Trigger         string
+	Source          string
 	UserEmail       string
 	User            *core.UserRef
 	APIKeyID        string
@@ -448,10 +509,11 @@ func (s *Service) lifecycleEvents(ctx context.Context, ws string, box Sandbox, l
 	out := make([]Event, 0, len(stored))
 	for _, e := range stored {
 		id := cmp.Or(e.ID, ids.Derive(ids.Event, box.ID, e.LifecycleType))
+		cause := storedCause(e)
 		event := Event{
 			Kind: EventKindLifecycle, ID: id, Timestamp: e.At.UTC(), Outcome: OutcomeSuccess,
-			Label: lifecycleLabels[e.LifecycleType], LifecycleType: e.LifecycleType, Trigger: e.Trigger, UserEmail: e.UserEmail,
-			APIKeyID: e.APIKeyID,
+			Label: lifecycleLabels[e.LifecycleType], LifecycleType: e.LifecycleType, Trigger: cause.trigger, Source: cause.source,
+			UserEmail: e.UserEmail, APIKeyID: e.APIKeyID,
 		}
 		if e.ActorSubject != "" {
 			event.User = &core.UserRef{ID: e.ActorSubject}

@@ -28,6 +28,8 @@ const state = vi.hoisted(() => ({
   list: {} as Record<string, unknown>,
   calls: [] as Record<string, unknown>[],
   terminate: vi.fn(),
+  suspendCause: {} as Record<string, unknown>,
+  suspendCauseReads: [] as string[],
 }));
 
 vi.mock(
@@ -44,6 +46,10 @@ vi.mock(
       terminate: state.terminate,
       pending: false,
     }),
+    useSandboxSuspendCause: (sandboxId: string) => {
+      state.suspendCauseReads.push(sandboxId);
+      return state.suspendCause;
+    },
   }),
 );
 
@@ -681,5 +687,57 @@ describe("SandboxesPageSkeleton matches the ready page (w1/m658 t009)", () => {
       menuHead: expect.stringContaining("w-12"),
       menuBoxes: [["size-8"], ["size-8", "-mt-1", "-mr-1"]],
     });
+  });
+});
+
+// w8-routine/m992: Render's list opens a tooltip on a suspended row's status
+// that says why it is suspended, reading the row's events only then.
+describe("SandboxesPage's suspend line (w8-routine/m992)", () => {
+  beforeEach(() => {
+    state.calls = [];
+    state.suspendCauseReads = [];
+    state.list = listState({
+      sandboxes: [
+        row("sbx-0000000000000000000a", "running", "alpha"),
+        row("sbx-0000000000000000000d", "suspended", "delta"),
+      ],
+    });
+    api = suspendApi();
+    vi.clearAllMocks();
+  });
+
+  it("says a suspended row reached its idle timeout, reading its events when the tooltip opens", async () => {
+    state.suspendCause = {
+      events: [
+        {
+          __typename: "SandboxLifecycleEvent",
+          id: "evt-s",
+          lifecycleType: "SUSPENDED",
+          trigger: "IDLE_TIMEOUT",
+          source: null,
+          user: null,
+        },
+      ],
+      loading: false,
+      error: undefined,
+    };
+    const user = userEvent.setup();
+    renderPage();
+    const table = screen.getByRole("table");
+    expect(state.suspendCauseReads).toEqual([]);
+    // A running row's status has no tooltip.
+    await user.hover(
+      within(table).getByText("Running", { selector: "[data-slot=badge]" }),
+    );
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    await user.hover(
+      within(table).getByText("Suspended", { selector: "[data-slot=badge]" }),
+    );
+    expect((await screen.findByRole("tooltip")).textContent).toBe(
+      "Reached configured idle timeout (15m)",
+    );
+    expect(new Set(state.suspendCauseReads)).toEqual(
+      new Set(["sbx-0000000000000000000d"]),
+    );
   });
 });

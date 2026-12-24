@@ -149,8 +149,9 @@ func sandboxDetailFields() graphql.Fields {
 			}
 			return b
 		}),
-		// Which surface started the sandbox (Render's created event trigger:
-		// DASHBOARD, CLI, API, SDK); null when bex did not record it.
+		// Which surface started the sandbox, as Render's Details label their
+		// Trigger row: its created event's source (DASHBOARD, CLI, API, SDK),
+		// SYSTEM when no request did, and null when bex did not record it.
 		"trigger":  gqlutil.OptionalStrField(func(b Sandbox) any { return b.details.trigger }),
 		"planSpec": gqlutil.Typed(sandboxPlanSpecGQLType, func(b Sandbox) any { return planSpec(b.Plan) }),
 		// What the bill charges the sandbox so far (w1/m759), Render's
@@ -258,8 +259,12 @@ func eventObject(name string, extra graphql.Fields) *graphql.Object {
 }
 
 var sandboxLifecycleEventGQLType = eventObject("SandboxLifecycleEvent", graphql.Fields{
-	"lifecycleType":   gqlutil.ReqStrField(func(e Event) any { return e.LifecycleType }),
+	"lifecycleType": gqlutil.ReqStrField(func(e Event) any { return e.LifecycleType }),
+	// What made the transition (Render's MANUAL, CONNECTION, IDLE_TIMEOUT,
+	// SYSTEM) and the surface of the request that made it (API, CLI,
+	// DASHBOARD, SDK), null when none did (w8-routine/m992).
 	"trigger":         gqlutil.OptionalStrField(func(e Event) any { return e.Trigger }),
+	"source":          gqlutil.OptionalStrField(func(e Event) any { return e.Source }),
 	"user":            gqlutil.UserRefField(func(e Event) *core.UserRef { return e.User }),
 	"apiKeyId":        gqlutil.OptionalStrField(func(e Event) any { return e.APIKeyID }),
 	"creationSource":  gqlutil.OptionalStrField(func(e Event) any { return e.CreationSource }),
