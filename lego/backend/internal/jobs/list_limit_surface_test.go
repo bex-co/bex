@@ -164,10 +164,10 @@ func TestNegativeLimitIsRejectedOnEverySurface(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("status = %d, want 400 (body: %s)", rec.Code, rec.Body.String())
 		}
-		assertRejectedForLimit(t, h, errors.New(rec.Body.String()))
+		assertRejectedForLimitRange(t, h, errors.New(rec.Body.String()), -1)
 	})
 
-	for _, bad := range []int{-5, -1, 0, 101, 500} {
+	for _, bad := range []int{-5, -1, 101, 500} {
 		t.Run("GraphQL", func(t *testing.T) {
 			h := newSurfaceHarness(t)
 			err := h.listJobsGraphQL(t, ", limit: "+strconv.Itoa(bad))
@@ -188,25 +188,35 @@ func TestNegativeLimitIsRejectedOnEverySurface(t *testing.T) {
 	}
 }
 
-// An omitted limit leaves the page size to the store. Explicit zero is invalid.
-func TestExplicitZeroLimitIsRejectedWhereItIsDistinguishable(t *testing.T) {
-	t.Run("GraphQL rejects limit: 0", func(t *testing.T) {
-		h := newSurfaceHarness(t)
-		err := h.listJobsGraphQL(t, ", limit: 0")
-		if err == nil {
-			t.Fatal("explicit limit: 0 was accepted, but REST 400s the same input")
-		}
-		assertRejectedForLimitRange(t, h, err, 0)
-	})
-
-	t.Run("MCP rejects limit: 0", func(t *testing.T) {
-		h := newSurfaceHarness(t)
-		err := h.listJobsMCP(t, map[string]any{"serviceId": "web", "limit": 0})
-		if err == nil {
-			t.Fatal("explicit MCP limit: 0 was accepted, but REST 400s the same input")
-		}
-		assertRejectedForLimitRange(t, h, err, 0)
-	})
+// An omitted limit leaves the page size to the store. An explicit zero is
+// Render's every job, which bex reads as the first 1000 (core.ZeroFirstThousand, w6/m1164),
+// on every surface alike.
+func TestExplicitZeroLimitReadsTheFirstThousandOnEverySurface(t *testing.T) {
+	for _, tc := range []struct {
+		surface string
+		call    func(t *testing.T, h *surfaceHarness) error
+	}{
+		{"REST", func(t *testing.T, h *surfaceHarness) error {
+			if rec := getJobs(t, h.mux, "/v1/services/web/jobs?limit=0"); rec.Code != http.StatusOK {
+				return errors.New(rec.Body.String())
+			}
+			return nil
+		}},
+		{"GraphQL", func(t *testing.T, h *surfaceHarness) error { return h.listJobsGraphQL(t, ", limit: 0") }},
+		{"MCP", func(t *testing.T, h *surfaceHarness) error {
+			return h.listJobsMCP(t, map[string]any{"serviceId": "web", "limit": 0})
+		}},
+	} {
+		t.Run(tc.surface, func(t *testing.T) {
+			h := newSurfaceHarness(t)
+			if err := tc.call(t, h); err != nil {
+				t.Fatalf("limit 0 = %v, want accepted", err)
+			}
+			if h.store.filter.Limit != int(core.ZeroFirstThousand) {
+				t.Fatalf("store saw Limit = %d, want %d", h.store.filter.Limit, core.ZeroFirstThousand)
+			}
+		})
+	}
 
 	t.Run("an omitted limit uses the store cap", func(t *testing.T) {
 		h := newSurfaceHarness(t)
@@ -274,19 +284,6 @@ func TestListFilterRejectsMalformedTimeOnEverySurface(t *testing.T) {
 	// does; a caller who spelled a timestamp wrong has nothing else to go on.
 	if got := err.Error(); !strings.Contains(got, "createdBefore") || !strings.Contains(got, "2026-01-02T15:04:05Z") {
 		t.Fatalf("message = %q, want the field name and a worked example", got)
-	}
-}
-
-// assertRejectedForLimit checks that the rejection was ABOUT the limit — an
-// unrelated 400/forbidden must not be able to stand in for the guard under
-// test — and that the store was never handed the negative value.
-func assertRejectedForLimit(t *testing.T, h *surfaceHarness, err error) {
-	t.Helper()
-	if !strings.Contains(err.Error(), core.ErrLimitNotPositive.Error()) {
-		t.Fatalf("rejected with %q, want the limit message — some other check answered first", err)
-	}
-	if h.store.filter.Limit < 0 {
-		t.Fatalf("store saw Limit = %d; a negative limit must never reach clampPageLimit", h.store.filter.Limit)
 	}
 }
 

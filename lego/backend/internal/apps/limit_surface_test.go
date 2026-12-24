@@ -65,7 +65,7 @@ func TestOutOfRangeDomainLimitRejectedOnGraphQLAndMCP(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = cs.Close() })
 
-	for _, bad := range []int{-5, -1, 0, 101, 500} {
+	for _, bad := range []int{-5, -1, 101, 500} {
 		res := graphql.Do(graphql.Params{
 			Schema:        schema,
 			Context:       ctx,
@@ -97,6 +97,8 @@ func TestOutOfRangeDomainLimitRejectedOnGraphQLAndMCP(t *testing.T) {
 		{`{ customDomains(id: "web") { name } }`, map[string]any{"serviceId": "web"}, 3},
 		{`{ customDomains(id: "web", limit: 1) { name } }`, map[string]any{"serviceId": "web", "limit": 1}, 1},
 		{`{ customDomains(id: "web", limit: 100) { name } }`, map[string]any{"serviceId": "web", "limit": 100}, 3},
+		// A zero is every domain, as REST reads it (w6/m1164).
+		{`{ customDomains(id: "web", limit: 0) { name } }`, map[string]any{"serviceId": "web", "limit": 0}, 3},
 	} {
 		res := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: tc.gql})
 		if len(res.Errors) > 0 {
@@ -155,7 +157,7 @@ func TestOutOfRangeBuildSourceLimitRejectedOnGraphQLAndMCP(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = cs.Close() })
 
-	for _, bad := range []int{-5, -1, 0, 101, 500} {
+	for _, bad := range []int{-5, -1, 101, 500} {
 		res := graphql.Do(graphql.Params{
 			Schema:        schema,
 			Context:       ctx,
@@ -186,6 +188,8 @@ func TestOutOfRangeBuildSourceLimitRejectedOnGraphQLAndMCP(t *testing.T) {
 		{`{ buildSources { id } }`, map[string]any{}, 3},
 		{`{ buildSources(limit: 1) { id } }`, map[string]any{"limit": 1}, 1},
 		{`{ buildSources(limit: 100) { id } }`, map[string]any{"limit": 100}, 3},
+		// A zero is every build source, as REST reads it (w6/m1164).
+		{`{ buildSources(limit: 0) { id } }`, map[string]any{"limit": 0}, 3},
 	} {
 		res := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: tc.gql})
 		if len(res.Errors) > 0 {
@@ -231,7 +235,7 @@ func TestOutOfRangeBlueprintSyncsLimitRejectedOnGraphQLAndMCP(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = cs.Close() })
 
-	for _, bad := range []int{-5, -1, 0, 101, 500} {
+	for _, bad := range []int{-5, -1, 101, 500} {
 		fs.gotSyncLimit = 0
 		res := graphql.Do(graphql.Params{
 			Schema:        schema,
@@ -271,6 +275,8 @@ func TestOutOfRangeBlueprintSyncsLimitRejectedOnGraphQLAndMCP(t *testing.T) {
 		{`{ blueprintSyncs(id: "bp-1", ownerId: "tea-a") { id } }`, map[string]any{"id": "bp-1"}, core.DefaultPageLimit},
 		{`{ blueprintSyncs(id: "bp-1", ownerId: "tea-a", limit: 1) { id } }`, map[string]any{"id": "bp-1", "limit": 1}, 1},
 		{`{ blueprintSyncs(id: "bp-1", ownerId: "tea-a", limit: 100) { id } }`, map[string]any{"id": "bp-1", "limit": 100}, 100},
+		// A zero is a history's first 1000, as REST reads it (core.ZeroFirstThousand, w6/m1164).
+		{`{ blueprintSyncs(id: "bp-1", ownerId: "tea-a", limit: 0) { id } }`, map[string]any{"id": "bp-1", "limit": 0}, int(core.ZeroFirstThousand)},
 	} {
 		fs.gotSyncLimit = 0
 		res := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: tc.gql})

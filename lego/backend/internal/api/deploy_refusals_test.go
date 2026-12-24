@@ -77,9 +77,9 @@ func TestDeployCallsRefuseWhatTheRESTGateRefuses(t *testing.T) {
 		return sentence(rendertest.MCPText(t, res))
 	}
 
-	// Render's sentences for a limit outside 1 to 100 (read live 2026-12-23, w6/361).
+	// Render's sentences for a limit outside 0 to 100 (read live 2026-12-23,
+	// w6/361); a zero is the first 1000 deploys (w6/m1164).
 	const (
-		zeroLimit  = "limit must be greater than 0"
 		negative   = "invalid limit: negative"
 		tooLarge   = "invalid limit: too large"
 		deployMode = "deployMode must be one of deploy_only|build_and_deploy"
@@ -90,8 +90,6 @@ func TestDeployCallsRefuseWhatTheRESTGateRefuses(t *testing.T) {
 		args                                  map[string]any
 		want                                  string
 	}{
-		{"limit 0", http.MethodGet, "/v1/services/srv-web/deploys?limit=0", "", `{ deploys(serviceId: "web", limit: 0) { id } }`,
-			"list_deploys", map[string]any{"serviceId": "web", "limit": 0}, zeroLimit},
 		{"limit -1", http.MethodGet, "/v1/services/srv-web/deploys?limit=-1", "", `{ deploys(serviceId: "web", limit: -1) { id } }`,
 			"list_deploys", map[string]any{"serviceId": "web", "limit": -1}, negative},
 		{"limit 200", http.MethodGet, "/v1/services/srv-web/deploys?limit=200", "", `{ deploys(serviceId: "web", limit: 200) { id } }`,

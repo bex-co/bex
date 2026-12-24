@@ -400,8 +400,10 @@ func matchesEnvGroupFilter(g store.EnvGroup, filter EnvGroupListFilter) bool {
 // pageEnvGroups is the shared GraphQL/MCP/REST paging rule. Callers pass
 // requested=false when neither cursor nor limit was supplied, preserving the
 // historical complete-list behavior; an explicit page is stable by group id.
+// Each caller judges its limit first, a zero reading every row
+// (core.ZeroEveryRow).
 func pageEnvGroups(groups []EnvGroupView, cursor string, limit int, requested bool) []EnvGroupView {
-	return core.StablePage(groups, cursor, core.PageLimitOrDefault(limit), requested, func(group EnvGroupView) string { return group.ID })
+	return core.StablePage(groups, cursor, limit, requested, func(group EnvGroupView) string { return group.ID })
 }
 
 // EnvironmentMembership is the non-secret, narrow projection the Environments

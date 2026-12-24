@@ -76,7 +76,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		if err != nil {
 			return nil, listJobsResult{}, err
 		}
-		limit, _, err := core.ValidateOptionalPageLimit(in.Limit)
+		limit, _, err := core.ZeroFirstThousand.OptionalPageLimit(in.Limit)
 		if err != nil {
 			return nil, listJobsResult{}, err
 		}

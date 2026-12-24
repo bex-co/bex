@@ -525,7 +525,8 @@ func IntPtr(args map[string]any, key string) *int {
 // it reads the shared `cursor`/`limit` arguments, defaults an absent limit to
 // core.DefaultPageLimit, refuses a supplied one outside [1, core.MaxPageLimit]
 // as REST's limit gate does (w2/m1012), and hands the window to
-// core.StablePage. cursorOf yields each item's opaque cursor.
+// core.StablePage. cursorOf yields each item's opaque cursor, and zero is the
+// page an explicit zero limit reads (core.ZeroLimit).
 //
 // The `requested` flag StablePage takes is deliberately `cursorSet || limitSet`
 // rather than a constant: a caller that named NEITHER argument gets the whole
@@ -537,9 +538,9 @@ func IntPtr(args map[string]any, key string) *int {
 // apps (services, customDomains), environments, projects, postgres, and
 // keyvalue fragments — enough that the defaulting rule could drift per feature
 // without anything failing.
-func Page[T any](p graphql.ResolveParams, items []T, cursorOf func(T) string) ([]T, error) {
+func Page[T any](p graphql.ResolveParams, zero core.ZeroLimit, items []T, cursorOf func(T) string) ([]T, error) {
 	cursor, cursorSet := p.Args["cursor"].(string)
-	limit, limitSet, err := PageLimitRange(p.Args)
+	limit, limitSet, err := PageLimitRange(p.Args, zero)
 	if err != nil {
 		return nil, err
 	}
@@ -552,25 +553,25 @@ func Page[T any](p graphql.ResolveParams, items []T, cursorOf func(T) string) ([
 // PageByID is Page for a list REST always answers in id order: an unpaged
 // list is every item sorted by id (Page leaves it in store order, so one
 // workspace read two orders, w2/121), a requested page is Page's.
-func PageByID[T any](p graphql.ResolveParams, items []T, cursorOf func(T) string) ([]T, error) {
+func PageByID[T any](p graphql.ResolveParams, zero core.ZeroLimit, items []T, cursorOf func(T) string) ([]T, error) {
 	_, cursorSet := p.Args["cursor"].(string)
-	_, limitSet, err := PageLimitRange(p.Args)
+	_, limitSet, err := PageLimitRange(p.Args, zero)
 	if err != nil {
 		return nil, err
 	}
 	if !cursorSet && !limitSet {
 		return core.SortedByCursor(items, cursorOf), nil
 	}
-	return Page(p, items, cursorOf)
+	return Page(p, zero, items, cursorOf)
 }
 
 // PageInOrder is Page for a list whose own order is the contract, one REST
 // pages as it stands (the sandboxes list, newest first): a requested page is a
 // slice of the items in that order, not of their id order. Unpaged, it returns
 // every item.
-func PageInOrder[T any](p graphql.ResolveParams, items []T, cursorOf func(T) string) ([]T, error) {
+func PageInOrder[T any](p graphql.ResolveParams, zero core.ZeroLimit, items []T, cursorOf func(T) string) ([]T, error) {
 	cursor, cursorSet := p.Args["cursor"].(string)
-	limit, limitSet, err := PageLimitRange(p.Args)
+	limit, limitSet, err := PageLimitRange(p.Args, zero)
 	if err != nil {
 		return nil, err
 	}
@@ -651,16 +652,18 @@ func PositiveLimit(args map[string]any) (int, error) {
 }
 
 // PageLimitRange reads an optional `limit` GraphQL argument and validates it
-// against [1, core.MaxPageLimit] when explicitly supplied. Absent returns
-// (0, false, nil) so resolvers that preserve an unpaged default keep it.
-func PageLimitRange(args map[string]any) (int, bool, error) {
-	return core.ValidateOptionalPageLimit(IntPtr(args, "limit"))
+// against [1, core.MaxPageLimit] when explicitly supplied, an explicit zero
+// reading as zero's page on a list that takes one (core.ZeroLimit). Absent
+// returns (0, false, nil) so resolvers that preserve an unpaged default keep
+// it.
+func PageLimitRange(args map[string]any, zero core.ZeroLimit) (int, bool, error) {
+	return zero.OptionalPageLimit(IntPtr(args, "limit"))
 }
 
-// PageLimitOrDefault reads an optional `limit` GraphQL argument and validates
-// it against [1, core.MaxPageLimit], returning core.DefaultPageLimit when absent.
-func PageLimitOrDefault(args map[string]any) (int, error) {
-	return core.ValidatePageLimitOrDefault(IntPtr(args, "limit"))
+// PageLimitOrDefault is PageLimitRange with an absent limit read as
+// core.DefaultPageLimit.
+func PageLimitOrDefault(args map[string]any, zero core.ZeroLimit) (int, error) {
+	return zero.PageLimitOrDefault(IntPtr(args, "limit"))
 }
 
 // ClampedLimit reads a `limit` GraphQL argument for a CLAMP-policy list — one

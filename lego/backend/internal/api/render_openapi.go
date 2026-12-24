@@ -976,6 +976,7 @@ func applyRenderCompatibility(doc *openapi3.T) {
 			commaLists := renderCommaListQueryCompatibility[operationID]
 			open := renderOpenQueryCompatibility[operationID]
 			maxima := renderQueryMaximumCompatibility[operationID]
+			zero := renderZeroLimits[operationID]
 			for _, parameters := range []openapi3.Parameters{item.Parameters, operation.Parameters} {
 				for i, ref := range parameters {
 					if ref == nil || ref.Value == nil {
@@ -989,11 +990,16 @@ func applyRenderCompatibility(doc *openapi3.T) {
 						parameters[i] = ref
 					}
 					if ref.Value.In == openapi3.ParameterInQuery && slices.Contains(open, ref.Value.Name) {
-						ref = &openapi3.ParameterRef{Value: withoutEnum(ref.Value)}
+						ref = &openapi3.ParameterRef{Value: withParameterSchema(ref.Value, func(s *openapi3.Schema) { s.Enum = nil })}
 						parameters[i] = ref
 					}
 					if maximum, ok := maxima[ref.Value.Name]; ok && ref.Value.In == openapi3.ParameterInQuery {
-						ref = &openapi3.ParameterRef{Value: withMaximum(ref.Value, maximum)}
+						ref = &openapi3.ParameterRef{Value: withParameterSchema(ref.Value, func(s *openapi3.Schema) { s.Max = &maximum })}
+						parameters[i] = ref
+					}
+					if zero.taken() && ref.Value.Name == "limit" && ref.Value.In == openapi3.ParameterInQuery {
+						// A list that takes a zero limit (renderZeroLimits).
+						ref = &openapi3.ParameterRef{Value: withParameterSchema(ref.Value, func(s *openapi3.Schema) { s.Min = new(0.0) })}
 						parameters[i] = ref
 					}
 					if slices.Contains(optional, ref.Value.Name) {
@@ -1079,27 +1085,15 @@ func commaListParameter(p *openapi3.Parameter) *openapi3.Parameter {
 	return &list
 }
 
-// withoutEnum re-declares a parameter without its schema's enum, on copies of
-// the parameter and its schema.
-func withoutEnum(p *openapi3.Parameter) *openapi3.Parameter {
+// withParameterSchema re-declares a parameter with edit applied to its
+// schema, on copies of the parameter and its schema: the pinned parameter is
+// a component other operations share.
+func withParameterSchema(p *openapi3.Parameter, edit func(*openapi3.Schema)) *openapi3.Parameter {
 	if p.Schema == nil || p.Schema.Value == nil {
 		return p
 	}
 	schema := *p.Schema.Value
-	schema.Enum = nil
-	open := *p
-	open.Schema = &openapi3.SchemaRef{Value: &schema}
-	return &open
-}
-
-// withMaximum re-declares a numeric parameter with a raised maximum, on copies
-// of the parameter and its schema.
-func withMaximum(p *openapi3.Parameter, maximum float64) *openapi3.Parameter {
-	if p.Schema == nil || p.Schema.Value == nil {
-		return p
-	}
-	schema := *p.Schema.Value
-	schema.Max = &maximum
+	edit(&schema)
 	widened := *p
 	widened.Schema = &openapi3.SchemaRef{Value: &schema}
 	return &widened
@@ -1914,15 +1908,14 @@ func refuseInvalidSnapshotField(field string) func(string, any) error {
 // w6/361). Every Render list reads the first limit as a base-10 int64, so a
 // sign and leading zeros pass, and answers one that does not parse `invalid
 // limit: "<v>"`, and one outside the range in core.LimitRangeSentence's
-// words. A zero is the list's own call: the log reads answer `limit must be
-// greater than 0` and the sandbox lists (renderSandboxLists) `invalid limit:
-// must be at least 1`; the other lists take it, which bex's do not yet
-// (w6/375), and answer the log reads' sentence meanwhile. The sandbox image
-// and snapshot lists answer every refused value in their own words
-// (sandbox.HistoryLimitError). A value is repeated only when it is made of
-// an id's characters, as in every refusal in Render's words
-// (core.IDCharacters, ADR006). The sandbox group, image and snapshot lists
-// carry the pinned vocabulary's `invalid_limit` (w22/004, w22/016).
+// words. A zero is the list's own call (renderZeroLimits): most take it, and
+// one that refuses it answers its row's sentence, `limit must be greater
+// than 0` on the log reads and `invalid limit: must be at least 1` on the
+// sandbox lists. The sandbox image and snapshot lists answer every refused
+// value in their own words (sandbox.HistoryLimitError). A value is repeated
+// only when it is made of an id's characters, as in every refusal in Render's
+// words (core.IDCharacters, ADR006). The sandbox group, image and snapshot
+// lists carry the pinned vocabulary's `invalid_limit` (w22/004, w22/016).
 func renderLimitRefusal(operationID string, err error, raw string) error {
 	var requestError *openapi3filter.RequestError
 	if !errors.As(err, &requestError) || requestError.Parameter == nil ||
@@ -1943,22 +1936,13 @@ func renderLimitRefusal(operationID string, err error, raw string) error {
 		message = fmt.Sprintf("invalid limit: %q", raw)
 	case parseErr != nil:
 		message = "invalid limit"
-	case renderSandboxLists[operationID]:
-		message = core.LimitRangeSentence(n, maximum, core.SandboxZeroLimitSentence)
 	default:
-		message = core.LimitRangeSentence(n, maximum, core.ZeroLimitSentence)
+		message = core.LimitRangeSentence(n, maximum, renderZeroLimits[operationID].refusal)
 	}
 	if operationID == "list-sandbox-groups" {
 		return sandbox.InvalidLimitError(message)
 	}
 	return core.BadRequestSentence(message)
-}
-
-// renderSandboxLists answer a zero limit `invalid limit: must be at least 1`
-// (core.SandboxZeroLimitSentence), where Render's log reads answer `limit
-// must be greater than 0` (w6/361).
-var renderSandboxLists = map[string]bool{
-	"list-sandboxes": true, "list-sandbox-executions": true, "list-sandbox-groups": true,
 }
 
 // renderLimitMaximum is the largest limit an operation admits: the pinned

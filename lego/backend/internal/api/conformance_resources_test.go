@@ -926,7 +926,7 @@ func (s *conformMutableDeployStore) ListDeploys(_ context.Context, appID string,
 			(!f.UpdatedBefore.IsZero() && !d.UpdatedAt.Before(f.UpdatedBefore)) ||
 			(at != nil && (d.CreatedAt.After(at.CreatedAt) || (d.CreatedAt.Equal(at.CreatedAt) && d.ID >= at.ID)))
 	})
-	if limit := core.PageLimitOrAbsent(f.Limit); len(out) > limit {
+	if limit := core.ZeroFirstThousand.PageLimitOrAbsent(f.Limit); len(out) > limit {
 		out = out[:limit]
 	}
 	return out, nil

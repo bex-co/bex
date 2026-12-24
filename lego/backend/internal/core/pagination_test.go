@@ -469,11 +469,67 @@ func TestValidateOptionalPageLimit(t *testing.T) {
 			}
 		})
 	}
-	if got, err := ValidatePageLimitOrDefault(nil); err != nil || got != DefaultPageLimit {
-		t.Errorf("ValidatePageLimitOrDefault(nil) = (%d, %v), want (%d, nil)", got, err, DefaultPageLimit)
+	if got, err := ZeroRefused.PageLimitOrDefault(nil); err != nil || got != DefaultPageLimit {
+		t.Errorf("ZeroRefused.PageLimitOrDefault(nil) = (%d, %v), want (%d, nil)", got, err, DefaultPageLimit)
 	}
-	if _, err := ValidatePageLimitOrDefault(intPtr(0)); !errors.Is(err, ErrBadRequest) {
-		t.Errorf("ValidatePageLimitOrDefault(0) err = %v, want ErrBadRequest", err)
+	if _, err := ZeroRefused.PageLimitOrDefault(intPtr(0)); !errors.Is(err, ErrBadRequest) {
+		t.Errorf("ZeroRefused.PageLimitOrDefault(0) err = %v, want ErrBadRequest", err)
+	}
+}
+
+// TestAZeroLimitReadsItsListsPage: an explicit zero is the page its list's
+// ZeroLimit names, spelled as Render's parser reads one (`0`, `-0`, `+0`,
+// `00`), on REST's query and a typed adapter alike, and a deep clamp lets that
+// page through; every other value is judged as before (w6/m1164).
+func TestAZeroLimitReadsItsListsPage(t *testing.T) {
+	zero := 0
+	for _, z := range []ZeroLimit{ZeroEmpty, ZeroFirstThousand, ZeroEveryRow} {
+		for _, raw := range []string{"0", "-0", "+0", "00"} {
+			if after, got := z.PageParams(url.Values{"limit": {raw}, "cursor": {"c"}}); got != int(z) || after != "c" {
+				t.Errorf("%d.PageParams(limit=%s) = (%q, %d), want (c, %d)", z, raw, after, got, z)
+			}
+			if got, err := z.QueryPageLimit(url.Values{"limit": {raw}}); err != nil || got != int(z) {
+				t.Errorf("%d.QueryPageLimit(limit=%s) = (%d, %v), want %d", z, raw, got, err, z)
+			}
+		}
+		if got, set, err := z.OptionalPageLimit(&zero); err != nil || !set || got != int(z) {
+			t.Errorf("%d.OptionalPageLimit(0) = (%d, %v, %v), want (%d, true, nil)", z, got, set, err, z)
+		}
+		if _, after := z.PageParams(url.Values{"limit": {"7"}}); after != 7 {
+			t.Errorf("%d.PageParams(limit=7) = %d, want 7", z, after)
+		}
+		if _, got := z.PageParams(url.Values{}); got != DefaultPageLimit {
+			t.Errorf("%d.PageParams() = %d, want the default page", z, got)
+		}
+		if got, err := z.QueryPageLimit(url.Values{"limit": {"-1"}}); err == nil {
+			t.Errorf("%d.QueryPageLimit(limit=-1) = %d, want a refusal", z, got)
+		}
+	}
+	if _, got := ZeroRefused.PageParams(url.Values{"limit": {"0"}}); got != 1 {
+		t.Errorf("ZeroRefused.PageParams(limit=0) = %d, want PageParams' floor of 1", got)
+	}
+	if _, _, err := ZeroRefused.OptionalPageLimit(&zero); !errors.Is(err, ErrBadRequest) {
+		t.Errorf("ZeroRefused.OptionalPageLimit(0) err = %v, want the refusal", err)
+	}
+	for _, tc := range []struct {
+		z            ZeroLimit
+		limit, clamp int
+		orAbsent     int
+	}{
+		{ZeroEveryRow, int(ZeroEveryRow), int(ZeroEveryRow), int(ZeroEveryRow)},
+		{ZeroFirstThousand, 1000, 1000, 1000},
+		{ZeroFirstThousand, 999, MaxPageLimit, MaxPageLimit},
+		{ZeroFirstThousand, int(ZeroEveryRow), MaxPageLimit, MaxPageLimit},
+		// No row is the adapter's to answer: below it a zero is also absent.
+		{ZeroEmpty, 0, 1, DefaultPageLimit},
+		{ZeroRefused, 0, 1, DefaultPageLimit},
+	} {
+		if got := tc.z.PageLimit(tc.limit); got != tc.clamp {
+			t.Errorf("%d.PageLimit(%d) = %d, want %d", tc.z, tc.limit, got, tc.clamp)
+		}
+		if got := tc.z.PageLimitOrAbsent(tc.limit); got != tc.orAbsent {
+			t.Errorf("%d.PageLimitOrAbsent(%d) = %d, want %d", tc.z, tc.limit, got, tc.orAbsent)
+		}
 	}
 }
 

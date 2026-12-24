@@ -185,7 +185,7 @@ func filterCredentialViews(args map[string]any, views []CredentialView) ([]Crede
 	if err != nil {
 		return nil, err
 	}
-	limit, limitSet, err := gqlutil.PageLimitRange(args)
+	limit, limitSet, err := gqlutil.PageLimitRange(args, core.ZeroEveryRow)
 	if err != nil {
 		return nil, err
 	}

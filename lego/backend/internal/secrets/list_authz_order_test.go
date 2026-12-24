@@ -170,7 +170,7 @@ func TestAuthorizedSecretListsStillJudgeLimit(t *testing.T) {
 	cs := listAuthzMCPClient(t, ctx, svc)
 
 	for _, tc := range secretListCases {
-		for _, bad := range []int{-1, 0, 101} {
+		for _, bad := range []int{-1, 101} {
 			res := graphql.Do(graphql.Params{
 				Schema:        schema,
 				Context:       ctx,

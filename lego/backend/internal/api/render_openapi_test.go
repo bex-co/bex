@@ -756,6 +756,7 @@ func TestRenderRequestValidatorNamesParameterConstraints(t *testing.T) {
 		"GET /v1/logs",
 		"GET /v1/services",
 		"GET /v1/postgres",
+		"GET /v1/sandboxes",
 	} {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusNoContent)
@@ -771,10 +772,11 @@ func TestRenderRequestValidatorNamesParameterConstraints(t *testing.T) {
 		want []string // every substring must appear; none of the "bare" message
 	}{
 		// Render's sentences for a limit (w6/361). A log read's zero is its
-		// handler's to refuse, after the scope (w6/369).
+		// handler's to refuse, after the scope (w6/369), and most lists take
+		// one (renderZeroLimits, w6/m1164).
 		{
-			path: "/v1/services?limit=0",
-			want: []string{"limit must be greater than 0"},
+			path: "/v1/sandboxes?ownerId=tea-a&limit=0",
+			want: []string{"invalid limit: must be at least 1"},
 		},
 		{
 			path: "/v1/logs?ownerId=tea-a&resource=srv-x&limit=1001",

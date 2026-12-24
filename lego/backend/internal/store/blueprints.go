@@ -377,7 +377,7 @@ func (s *PGStore) ListBlueprintSyncs(ctx context.Context, blueprintID, cursor st
 	// service layer clamps before calling and can no longer pass an oversized
 	// value down, so this was the same defect one layer deeper — latent rather
 	// than live, and the copy the service's own version was written from.
-	limit = core.PageLimitOrAbsent(limit)
+	limit = core.ZeroFirstThousand.PageLimitOrAbsent(limit)
 	query := `SELECT id, blueprint_id, commit_id, state, started_at, completed_at, created_at, error_message, note, commit_message, failure_reason
 		FROM blueprint_syncs WHERE blueprint_id = $1 AND state <> 'created'`
 	query, args := pageKeyset(query, []any{blueprintID}, "blueprint_syncs", "started_at", "blueprint_id = $1", cursor, limit, false)

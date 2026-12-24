@@ -112,13 +112,14 @@ func listVia(t *testing.T, svc *Service, adapter string, limit any, statuses []s
 
 // A limit outside Render's limitParam (1-100) is refused on every surface
 // with REST's sentence: never MCP's default page or the store's clamp to 100.
-// An omitted one keeps each surface's own default.
+// An omitted one keeps each surface's own default, and a zero reads the first
+// 1000 deploys (TestADeployListReadsAZeroLimitAsItsFirstThousand).
 func TestDeployListRefusesALimitOutsideRendersRange(t *testing.T) {
 	ds := newFakeStore()
 	seedHistory(ds)
 	svc, _ := newService(ds, sampleApp("web", "srv-1"))
 	for _, adapter := range []string{"REST", "GraphQL", "MCP"} {
-		for _, limit := range []int{0, -1, 101, 200} {
+		for _, limit := range []int{-1, 101, 200} {
 			t.Run(fmt.Sprintf("%s/%d", adapter, limit), func(t *testing.T) {
 				ids, refusal := listVia(t, svc, adapter, limit, nil)
 				if want := coretest.LimitRefusal(limit); !strings.Contains(refusal, want) {
@@ -127,7 +128,7 @@ func TestDeployListRefusesALimitOutsideRendersRange(t *testing.T) {
 			})
 		}
 		t.Run(adapter+"/in range", func(t *testing.T) {
-			for limit, want := range map[any]int{nil: 5, 1: 1, 100: 5} {
+			for limit, want := range map[any]int{nil: 5, 1: 1, 100: 5, 0: 5} {
 				if ids, refusal := listVia(t, svc, adapter, limit, nil); refusal != "" || len(ids) != want {
 					t.Errorf("limit %v = %v %q, want %d deploys", limit, ids, refusal, want)
 				}

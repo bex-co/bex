@@ -366,7 +366,7 @@ func (s *Service) workspaceGraphQLQuery() graphql.Fields {
 				}
 				// PageInOrder, like REST's owners list: a requested page
 				// walks the store's creation order instead of id order.
-				views, err = gqlutil.PageInOrder(p, views, func(w WorkspaceView) string { return w.ID })
+				views, err = gqlutil.PageInOrder(p, core.ZeroEveryRow, views, func(w WorkspaceView) string { return w.ID })
 				if err != nil {
 					return nil, err
 				}

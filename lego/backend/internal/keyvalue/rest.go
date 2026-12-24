@@ -355,7 +355,7 @@ func (s *Service) handleListKeyValues(w http.ResponseWriter, r *http.Request, d 
 	// CLI's list decode (ListKeyValueResponse.JSON200 is *[]KeyValueWithCursor).
 	// Like Render, omitted params are the first page of 20 (w8/191); pages use
 	// stable id order so a full walk has no gaps or duplicates.
-	after, limit := core.PageParams(q)
+	after, limit := core.ZeroEveryRow.PageParams(q)
 	page := core.StablePage(out, after, limit, true, func(kv KeyValueView) string { return kv.ID })
 	core.WriteJSON(w, http.StatusOK, s.toKeyValueList(r.Context(), d, page)) // [{keyValue|redis, cursor}, ...]
 }

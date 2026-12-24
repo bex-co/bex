@@ -458,7 +458,7 @@ func (f *fakeStore) ListDeploys(_ context.Context, appID string, filter store.De
 		}
 		out = append(out, d)
 	}
-	if limit := min(filter.Limit, core.MaxPageLimit); limit > 0 && len(out) > limit {
+	if limit := core.ZeroFirstThousand.PageLimit(filter.Limit); filter.Limit > 0 && len(out) > limit { // store.clampHistoryLimit
 		out = out[:limit]
 	}
 	return out, nil

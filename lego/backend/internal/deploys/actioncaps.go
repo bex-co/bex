@@ -243,8 +243,10 @@ func (s *Service) buildOrigins(ctx context.Context, a *appv1alpha1.App, rows ...
 		return nil, nil
 	}
 	var digests []string
+	seen := map[string]bool{}
 	for _, d := range rows {
-		if digest := d.PulledDigest(); digest != "" && !slices.Contains(digests, digest) {
+		if digest := d.PulledDigest(); digest != "" && !seen[digest] {
+			seen[digest] = true
 			digests = append(digests, digest)
 		}
 	}

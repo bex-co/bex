@@ -183,7 +183,7 @@ func TestServiceEventsAuthorizeBeforeJudgingArguments(t *testing.T) {
 	for _, bad := range []struct{ query, args string }{
 		{"startTime=yesterday", `, startTime: "yesterday"`},
 		{"type=not_a_type", `, type: "not_a_type"`},
-		{"limit=0", `, limit: 0`},
+		{"limit=-1", `, limit: -1`},
 		{"startTime=2026-07-10T00:00:00Z&endTime=2026-07-01T00:00:00Z", `, startTime: "2026-07-10T00:00:00Z", endTime: "2026-07-01T00:00:00Z"`},
 	} {
 		if code := drive("mallory", "/v1/services/web/events?"+bad.query); code != http.StatusForbidden && code != http.StatusNotFound {
@@ -217,7 +217,7 @@ func TestServiceEventsAuthorizeBeforeJudgingArguments(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = cs.Close() })
-	for _, args := range []map[string]any{{"startTime": "yesterday"}, {"type": "not_a_type"}, {"limit": 0}} {
+	for _, args := range []map[string]any{{"startTime": "yesterday"}, {"type": "not_a_type"}, {"limit": -1}} {
 		args["serviceId"] = "web"
 		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_service_events", Arguments: args})
 		if err != nil || !res.IsError {

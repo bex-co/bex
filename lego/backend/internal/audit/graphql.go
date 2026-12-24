@@ -204,6 +204,11 @@ func (s *Service) auditLogsField(key string, authorize func(context.Context, str
 			if err != nil {
 				return nil, err
 			}
+			// An explicit zero is REST's: no row. The argument map tells it
+			// from an omitted limit, which reads as zero once an int.
+			if limit := gqlutil.IntPtr(p.Args, "limit"); limit != nil && *limit == 0 {
+				f.Empty = true
+			}
 			events, err := read(f)
 			if err != nil {
 				return nil, err

@@ -1672,7 +1672,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				// PageInOrder, like REST's single-workspace list: a requested
 				// page walks the list's own order instead of id order, so both
 				// surfaces name the same first service.
-				page, err := gqlutil.PageInOrder(p, out, func(a AppView) string { return a.ID })
+				page, err := gqlutil.PageInOrder(p, core.ZeroEmpty, out, func(a AppView) string { return a.ID })
 				if err != nil {
 					return nil, err
 				}
@@ -1789,7 +1789,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				if _, _, err := gqlutil.PageLimitRange(p.Args); err != nil {
+				if _, _, err := gqlutil.PageLimitRange(p.Args, core.ZeroEveryRow); err != nil {
 					return nil, err
 				}
 				out, err := s.listDomainsFetched(p.Context, app)
@@ -1804,7 +1804,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				return gqlutil.Page(p, out, func(d DomainView) string { return d.Name })
+				return gqlutil.Page(p, core.ZeroEveryRow, out, func(d DomainView) string { return d.Name })
 			},
 		},
 		"customDomain": gqlutil.ArgMutation(customDomainGQLType, "name", s.GetDomain),
@@ -1821,7 +1821,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				}
 				// PageByID: REST and MCP answer id order (the store's is
 				// newest-first), so an unpaged list sorts by id too (w2/121).
-				return gqlutil.PageByID(p, views, func(b BlueprintView) string { return b.ID })
+				return gqlutil.PageByID(p, core.ZeroEveryRow, views, func(b BlueprintView) string { return b.ID })
 			},
 		},
 		// blueprint: fetch a single blueprint by id (w7/m27 — dashboard detail page).
@@ -1947,7 +1947,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				limit, err := gqlutil.PageLimitOrDefault(p.Args)
+				limit, err := gqlutil.PageLimitOrDefault(p.Args, core.ZeroFirstThousand)
 				if err != nil {
 					return nil, err
 				}

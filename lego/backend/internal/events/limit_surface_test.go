@@ -35,10 +35,11 @@ import (
 )
 
 // limit_surface_test.go pins the limit contract of the service event list on
-// all three surfaces. An omitted limit keeps the default page, and an
-// explicit one outside Render's limitParam (1-100) is refused everywhere, as
-// REST's request gate refuses `?limit=0` (w2/m1008). GraphQL and MCP used to
-// floor 0 at one item and clamp 101 to 100.
+// all three surfaces. An omitted limit keeps the default page, an explicit
+// zero reads the first 1000 (core.ZeroFirstThousand, w6/m1164), and any other one outside
+// Render's limitParam (1-100) is refused everywhere, as REST's request gate
+// refuses `?limit=-1` (w2/m1008). GraphQL and MCP used to floor 0 at one item
+// and clamp 101 to 100.
 
 // pagingFakeStore is the shared fake with the production store's limit
 // behavior: the verb pushes Filter.Limit down to the store, and the store
@@ -138,7 +139,7 @@ func countMCPEvents(t *testing.T, svc *Service, ctx context.Context, args map[st
 
 func TestOutOfRangeLimitIsRefusedOnEverySurface(t *testing.T) {
 	ctx := limitCtx()
-	for _, limit := range []int{0, -1, 101} {
+	for _, limit := range []int{-1, 101} {
 		n := strconv.Itoa(limit)
 		want := "bad request: " + coretest.LimitRefusal(limit)
 		mux := http.NewServeMux()
@@ -163,6 +164,13 @@ func TestOutOfRangeLimitIsRefusedOnEverySurface(t *testing.T) {
 	}
 	if got := countMCPEvents(t, limitFixture(), ctx, map[string]any{"serviceId": "web", "limit": 100}); got != 3 {
 		t.Errorf("MCP limit 100 returned %d events, want all 3", got)
+	}
+	// A zero reads every event up to the first 1000, as REST does.
+	if got := countGraphQLEvents(t, limitFixture(), ctx, `, limit: 0`); got != 3 {
+		t.Errorf("GraphQL limit: 0 returned %d events, want all 3", got)
+	}
+	if got := countMCPEvents(t, limitFixture(), ctx, map[string]any{"serviceId": "web", "limit": 0}); got != 3 {
+		t.Errorf("MCP limit 0 returned %d events, want all 3", got)
 	}
 }
 

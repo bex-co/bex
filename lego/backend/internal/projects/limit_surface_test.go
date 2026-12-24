@@ -145,7 +145,7 @@ func TestOutOfRangeProjectLimitRejectedOnGraphQLAndMCP(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = cs.Close() })
 
-	for _, bad := range []int{-5, -1, 0, 101, 500} {
+	for _, bad := range []int{-5, -1, 101, 500} {
 		res := graphql.Do(graphql.Params{
 			Schema:        schema,
 			Context:       ctx,
@@ -176,6 +176,14 @@ func TestOutOfRangeProjectLimitRejectedOnGraphQLAndMCP(t *testing.T) {
 		t.Errorf("GraphQL limit: 100 returned %d projects, want 3", got)
 	}
 	checkMCPProjects(t, svc, map[string]any{"limit": 100}, []string{"alpha", "bravo", "charlie"}, nil)
+	// A zero is every project, as REST reads it (w6/m1164).
+	if got := countRESTProjects(t, svc, "?limit=0"); got != 3 {
+		t.Errorf("REST limit=0 returned %d projects, want 3", got)
+	}
+	if got := countGraphQLProjects(t, svc, `, limit: 0`); got != 3 {
+		t.Errorf("GraphQL limit: 0 returned %d projects, want 3", got)
+	}
+	checkMCPProjects(t, svc, map[string]any{"limit": 0}, []string{"alpha", "bravo", "charlie"}, nil)
 }
 
 func TestOmittedProjectLimitKeepsEachSurfaceDefault(t *testing.T) {

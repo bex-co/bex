@@ -1140,8 +1140,10 @@ func (s *Service) registerServiceRoutes(mux *http.ServeMux) {
 				created.Contains(a.CreatedAt) && updated.Contains(a.UpdatedAt)
 		})
 		// Render's cursor pagination (docs/render-artifacts/owners-api.md): a
-		// service's cursor is its name; `cursor`/`limit` page the result.
-		after, limit := core.PageParams(q)
+		// service's cursor is its name; `cursor`/`limit` page the result, and
+		// a zero limit is no service, as Render's /services answers it
+		// (w6/m1164).
+		after, limit := core.ZeroEmpty.PageParams(q)
 		cursorOf := func(a AppView) string { return a.Name }
 		if len(owners) > 1 {
 			// Names are unique within a workspace, not across them, so a name
@@ -1686,7 +1688,7 @@ func (s *Service) registerDomainRoutes(mux *http.ServeMux) {
 		// Cursor/limit pagination — cursor is the domain name, matching the per-item cursor
 		// emitted by toCustomDomainList. Omitted cursor and limit are the first page of 20,
 		// as on Render (w8/191).
-		after, limit := core.PageParams(q)
+		after, limit := core.ZeroEveryRow.PageParams(q)
 		domains = core.StablePage(domains, after, limit, true,
 			func(d DomainView) string { return d.Name })
 		return toCustomDomainList(domains), nil
@@ -1796,7 +1798,7 @@ func (s *Service) registerDomainRoutes(mux *http.ServeMux) {
 		})
 		// Route order is priority, the order the rules apply in, so the page
 		// keeps it; unpaged is Render's first page of 20 (w10/m377).
-		after, limit := core.PageParams(q)
+		after, limit := core.ZeroEveryRow.PageParams(q)
 		routes = core.Page(routes, after, limit, func(rt renderRoute) string { return rt.ID })
 		out := make([]routeWithCursor, len(routes))
 		for i, rt := range routes {
@@ -1828,7 +1830,7 @@ func (s *Service) registerDomainRoutes(mux *http.ServeMux) {
 		headers := core.Filter(toRenderHeaderObjects(serviceID, views), func(h renderHeader) bool {
 			return matchesAny(paths, h.Path) && matchesAnyFold(names, h.Name) && matchesAny(values, h.Value)
 		})
-		after, limit := core.PageParams(q)
+		after, limit := core.ZeroEveryRow.PageParams(q)
 		headers = core.Page(headers, after, limit, func(h renderHeader) string { return h.ID })
 		out := make([]headerWithCursor, len(headers))
 		for i, h := range headers {
@@ -2045,8 +2047,8 @@ func (s *Service) registerBlueprintRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/blueprints/{id}/syncs/subscribe", s.blueprintSyncSubscription())
 	mux.HandleFunc("GET /v1/blueprints/{id}/syncs", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		q := r.URL.Query()
-		limit, _ := strconv.Atoi(q.Get("limit"))
-		runs, err := s.ListBlueprintSyncs(r.Context(), r.PathValue("id"), q.Get("ownerId"), q.Get("cursor"), limit)
+		cursor, limit := core.ZeroFirstThousand.PageParams(q)
+		runs, err := s.ListBlueprintSyncs(r.Context(), r.PathValue("id"), q.Get("ownerId"), cursor, limit)
 		if err != nil {
 			return nil, err
 		}
@@ -2139,7 +2141,7 @@ func (s *Service) registerBlueprintRoutes(mux *http.ServeMux) {
 		if err != nil {
 			return nil, err
 		}
-		after, limit := core.PageParams(q)
+		after, limit := core.ZeroEveryRow.PageParams(q)
 		// Cursors are the public exs- ids the rows carry; a cursor saved
 		// before w2/m269 names the same Blueprint as blp-.
 		page := core.StablePage(views, ids.BlueprintPublicID(after), limit, true, func(v BlueprintView) string { return v.ID })
@@ -2240,7 +2242,7 @@ func (s *Service) registerNotificationOverrideRoutes(mux *http.ServeMux) {
 			}
 			apps = filtered
 		}
-		after, limit := core.PageParams(q)
+		after, limit := core.ZeroEveryRow.PageParams(q)
 		apps = core.StablePage(apps, after, limit, true,
 			func(a AppView) string { return a.ID })
 		out := make([]notificationOverrideEntry, 0, len(apps))

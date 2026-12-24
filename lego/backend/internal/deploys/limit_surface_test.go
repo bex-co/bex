@@ -131,7 +131,7 @@ func TestOutOfRangeBuildLimitRejectedOnGraphQLAndMCP(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = cs.Close() })
 
-	for _, bad := range []int{-5, -1, 0, 101, 500} {
+	for _, bad := range []int{-5, -1, 101, 500} {
 		res := graphql.Do(graphql.Params{
 			Schema:        schema,
 			Context:       ctx,
@@ -165,6 +165,16 @@ func TestOutOfRangeBuildLimitRejectedOnGraphQLAndMCP(t *testing.T) {
 	}
 	if got := countMCPBuilds(t, svc, map[string]any{"buildSourceId": bdsID, "limit": 100}); got != 3 {
 		t.Errorf("MCP limit 100 returned %d builds, want 3", got)
+	}
+	// A zero is every build up to the first 1000, as REST reads it (core.ZeroFirstThousand).
+	if got := countRESTBuilds(t, svc, "/v1/build-sources/"+bdsID+"/builds?limit=0"); got != 3 {
+		t.Errorf("REST limit=0 returned %d builds, want all 3", got)
+	}
+	if got := countGraphQLBuilds(t, svc, bdsID, `, limit: 0`); got != 3 {
+		t.Errorf("GraphQL limit: 0 returned %d builds, want all 3", got)
+	}
+	if got := countMCPBuilds(t, svc, map[string]any{"buildSourceId": bdsID, "limit": 0}); got != 3 {
+		t.Errorf("MCP limit 0 returned %d builds, want all 3", got)
 	}
 }
 

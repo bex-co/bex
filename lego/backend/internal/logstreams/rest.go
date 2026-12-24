@@ -132,7 +132,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			return (len(settings) == 0 || slices.Contains(settings, v.Setting)) &&
 				(len(resources) == 0 || slices.Contains(resources, v.ResourceID))
 		})
-		after, limit := core.PageParams(q)
+		after, limit := core.ZeroEveryRow.PageParams(q)
 		views = core.StablePage(views, after, limit, true, func(v ResourceView) string { return v.ResourceID })
 		out := make([]resourceWire, 0, len(views))
 		for _, v := range views {

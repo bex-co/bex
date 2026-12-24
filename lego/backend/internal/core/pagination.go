@@ -21,6 +21,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/url"
 	"slices"
 	"strconv"
@@ -682,17 +683,118 @@ func ValidateOptionalPageLimit(limit *int) (int, bool, error) {
 	return *limit, true, nil
 }
 
-// ValidatePageLimitOrDefault validates an optional pagination limit against
-// [1, MaxPageLimit], returning DefaultPageLimit when omitted (nil).
-func ValidatePageLimitOrDefault(limit *int) (int, error) {
-	n, set, err := ValidateOptionalPageLimit(limit)
+// ZeroLimit is the page an explicit `limit` of zero stands for on one Render
+// list. Render's lists do not agree on it (read live 2026-12-24 with the
+// reference account's Render CLI login, w6/m1164): services and the audit
+// logs answer a zero with `[]`, a service's events with its first 1000 rows,
+// and the other lists that take one with every row, in the order their paged
+// reads give them. Each list names its own, and the REST gate's table
+// (renderZeroLimits, internal/api) records which. ZeroRefused is a list that
+// refuses a zero in CheckLimitRange's sentence.
+type ZeroLimit int
+
+const (
+	ZeroRefused ZeroLimit = -1
+	ZeroEmpty   ZeroLimit = 0
+	// ZeroFirstThousand is a service's events, Render's own cap, and every
+	// history that grows with use (deploys, jobs, a build source's builds, a
+	// blueprint's syncs, a webhook's deliveries), where Render answers every
+	// row: bex never reads an unbounded history for one request (codex-security
+	// round 6 #7), and the history stores let this page through
+	// (store.clampHistoryLimit).
+	ZeroFirstThousand ZeroLimit = 1000
+	// ZeroEveryRow is every row of a list a workspace's quotas bound: a page no
+	// store holds more rows than, and one that a cursor added to it cannot
+	// overflow.
+	ZeroEveryRow ZeroLimit = math.MaxInt32
+)
+
+// Taken reports whether the list takes a zero rather than refusing it.
+func (z ZeroLimit) Taken() bool { return z != ZeroRefused }
+
+// IsPage reports whether limit is z's page past the adapter, which only one
+// that read an explicit zero hands a verb or a store. ZeroEmpty's page, none,
+// is never one: below the adapter a zero is also how "absent" arrives.
+func (z ZeroLimit) IsPage(limit int) bool { return z > 0 && limit == int(z) }
+
+// IsZeroLimit reports whether raw is a `limit` that reads as zero, as
+// Render's list parser reads one (a base-10 integer): `0`, `-0`, `+0`, `00`.
+func IsZeroLimit(raw string) bool {
+	n, err := strconv.ParseInt(raw, 10, 64)
+	return err == nil && n == 0
+}
+
+// PageParams is core.PageParams for a list that takes a zero: a first
+// `limit` that reads as zero is z's page.
+func (z ZeroLimit) PageParams(q url.Values) (after string, limit int) {
+	if z.Taken() && IsZeroLimit(q.Get("limit")) {
+		return q.Get("cursor"), int(z)
+	}
+	return PageParams(q)
+}
+
+// OptionalPageLimit is ValidateOptionalPageLimit for a typed adapter (a
+// GraphQL argument, an MCP field) of a list that takes a zero: an explicit
+// zero is z's page, and every other value is judged as before.
+func (z ZeroLimit) OptionalPageLimit(limit *int) (int, bool, error) {
+	if z.Taken() && limit != nil && *limit == 0 {
+		return int(z), true, nil
+	}
+	return ValidateOptionalPageLimit(limit)
+}
+
+// PageLimitOrDefault is OptionalPageLimit with an omitted limit read as
+// DefaultPageLimit.
+func (z ZeroLimit) PageLimitOrDefault(limit *int) (int, error) {
+	n, set, err := z.OptionalPageLimit(limit)
+	if err != nil || set {
+		return n, err
+	}
+	return DefaultPageLimit, nil
+}
+
+// QueryPageLimit is the `limit` query param of a list whose handler judges
+// it as well as the REST gate: absent or blank is DefaultPageLimit, a zero
+// z's page, and any other value that does not parse, or lies outside
+// [1, MaxPageLimit], a 400 in ParseLimit64's and CheckLimitRange's sentences.
+func (z ZeroLimit) QueryPageLimit(q url.Values) (int, error) {
+	raw := q.Get("limit")
+	if raw == "" {
+		return DefaultPageLimit, nil
+	}
+	n, err := ParseLimit64("limit", raw)
 	if err != nil {
 		return 0, err
 	}
-	if !set {
-		return DefaultPageLimit, nil
+	limit := int(n)
+	return z.PageLimitOrDefault(&limit)
+}
+
+// CheckPageLimit is a verb's own judgment of the page an adapter hands it:
+// 0 (absent), z's page, or one inside [1, MaxPageLimit] (CheckLimitRange).
+func (z ZeroLimit) CheckPageLimit(limit int) error {
+	if limit == 0 || z.IsPage(limit) {
+		return nil
 	}
-	return n, nil
+	return CheckLimitRange(int64(limit), MaxPageLimit)
+}
+
+// PageLimit is core.PageLimit for a verb or store a list that takes a zero
+// pages through: z's page passes as it is (IsPage).
+func (z ZeroLimit) PageLimit(limit int) int {
+	if z.IsPage(limit) {
+		return limit
+	}
+	return PageLimit(limit)
+}
+
+// PageLimitOrAbsent is core.PageLimitOrAbsent letting z's page through, as
+// PageLimit does.
+func (z ZeroLimit) PageLimitOrAbsent(limit int) int {
+	if z.IsPage(limit) {
+		return limit
+	}
+	return PageLimitOrAbsent(limit)
 }
 
 // QueryLimitRange64 parses an optional `limit` query param and, when present,

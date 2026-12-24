@@ -95,7 +95,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				if _, _, err := gqlutil.PageLimitRange(p.Args); err != nil {
+				if _, _, err := gqlutil.PageLimitRange(p.Args, core.ZeroEveryRow); err != nil {
 					return nil, err
 				}
 				keep, err := environmentFilterOf(p.Args)
@@ -112,7 +112,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				}
 				// PageInOrder, like REST: a requested page walks the store's
 				// creation order instead of id order.
-				return gqlutil.PageInOrder(p, out, func(e EnvironmentView) string { return e.ID })
+				return gqlutil.PageInOrder(p, core.ZeroEveryRow, out, func(e EnvironmentView) string { return e.ID })
 			},
 		},
 		"workspaceEnvironments": &graphql.Field{
@@ -129,7 +129,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				if _, _, err := gqlutil.PageLimitRange(p.Args); err != nil {
+				if _, _, err := gqlutil.PageLimitRange(p.Args, core.ZeroEveryRow); err != nil {
 					return nil, err
 				}
 				keep, err := environmentFilterOf(p.Args)
@@ -145,7 +145,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 					p.Args["cursor"] = ids.EnvironmentPublicID(cursor)
 				}
 				// PageInOrder, like the environments query above.
-				return gqlutil.PageInOrder(p, out, func(e EnvironmentView) string { return e.ID })
+				return gqlutil.PageInOrder(p, core.ZeroEveryRow, out, func(e EnvironmentView) string { return e.ID })
 			},
 		},
 		"environment": &graphql.Field{

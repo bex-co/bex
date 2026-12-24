@@ -141,7 +141,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 				(len(usernames) == 0 || slices.Contains(usernames, v.Username)) &&
 				created.Contains(v.CreatedAt) && updated.Contains(v.UpdatedAt)
 		})
-		after, limit := core.PageParams(q)
+		after, limit := core.ZeroEveryRow.PageParams(q)
 		views = core.StablePage(views, after, limit, true,
 			func(v CredentialView) string { return v.ID })
 		return toWireList(views), nil

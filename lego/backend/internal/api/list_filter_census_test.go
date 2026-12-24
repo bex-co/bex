@@ -34,6 +34,7 @@ import (
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
@@ -105,32 +106,37 @@ type censusEnv struct {
 	foreign map[string]string
 }
 
-func newCensusEnv(t *testing.T) *censusEnv {
+// censusDatastore is a ready Key Value store and a ready database of
+// tenant's, named name and created at created.
+func censusDatastore(tenant, name string, created time.Time) (*appv1alpha1.KeyValue, *appv1alpha1.Database) {
+	meta := func(id string) metav1.ObjectMeta {
+		return metav1.ObjectMeta{Name: id, Namespace: "default", Labels: map[string]string{core.LabelTenant: tenant},
+			CreationTimestamp: metav1.NewTime(created)}
+	}
+	return &appv1alpha1.KeyValue{ObjectMeta: meta(ids.New(ids.KeyValue)), Spec: appv1alpha1.KeyValueSpec{Name: name, Plan: "starter"},
+			Status: appv1alpha1.KeyValueStatus{Phase: appv1alpha1.KVPhaseReady}},
+		&appv1alpha1.Database{ObjectMeta: meta(ids.New(ids.Postgres)), Spec: appv1alpha1.DatabaseSpec{Name: name, Plan: "starter"},
+			Status: appv1alpha1.DatabaseStatus{Phase: appv1alpha1.DBPhaseReady}}
+}
+
+// newCensusEnv is the composed server with every list wired, over the rows
+// below and any extra cluster objects a test adds.
+func newCensusEnv(t *testing.T, extra ...client.Object) *censusEnv {
 	t.Helper()
 	at := time.Date(2026, 7, 10, 12, 0, 0, 0, time.UTC)
 	// Two Key Value stores and two Postgres databases a week apart, and one of
 	// each in another workspace, which the tenant label keeps out of every list.
 	earlyDS, lateDS := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 7, 8, 0, 0, 0, 0, time.UTC)
-	datastore := func(tenant, name string, created time.Time) (*appv1alpha1.KeyValue, *appv1alpha1.Database) {
-		meta := func(id string) metav1.ObjectMeta {
-			return metav1.ObjectMeta{Name: id, Namespace: "default", Labels: map[string]string{core.LabelTenant: tenant},
-				CreationTimestamp: metav1.NewTime(created)}
-		}
-		return &appv1alpha1.KeyValue{ObjectMeta: meta(ids.New(ids.KeyValue)), Spec: appv1alpha1.KeyValueSpec{Name: name, Plan: "starter"},
-				Status: appv1alpha1.KeyValueStatus{Phase: appv1alpha1.KVPhaseReady}},
-			&appv1alpha1.Database{ObjectMeta: meta(ids.New(ids.Postgres)), Spec: appv1alpha1.DatabaseSpec{Name: name, Plan: "starter"},
-				Status: appv1alpha1.DatabaseStatus{Phase: appv1alpha1.DBPhaseReady}}
-	}
-	kvEarly, dbEarly := datastore("tea-a", "cache", earlyDS)
-	kvLate, dbLate := datastore("tea-a", "queue", lateDS)
-	kvForeign, dbForeign := datastore("tea-b", "other", lateDS)
+	kvEarly, dbEarly := censusDatastore("tea-a", "cache", earlyDS)
+	kvLate, dbLate := censusDatastore("tea-a", "queue", lateDS)
+	kvForeign, dbForeign := censusDatastore("tea-b", "other", lateDS)
 	base := &core.Base{
-		Client: fakeClient(kvEarly, kvLate, kvForeign, dbEarly, dbLate, dbForeign, eventsApp(),
+		Client: fakeClient(append([]client.Object{kvEarly, kvLate, kvForeign, dbEarly, dbLate, dbForeign, eventsApp(),
 			tenantBuildSource("tea-a", "bds-aaaaaaaaaaaaaaaaaaaa", "alpha"),
 			tenantBuildSource("tea-a", "bds-bbbbbbbbbbbbbbbbbbbb", "beta"),
 			tenantBuildSource("tea-a", "bds-cccccccccccccccccccc", "gamma"),
 			tenantWebApp("tea-a", "srv-aaaaaaaaaaaaaaaaaaaa", "api"),
-			tenantWebApp("tea-a", "srv-bbbbbbbbbbbbbbbbbbbb", "worker")), Namespace: "default", Authz: &fakeChecker{allow: true},
+			tenantWebApp("tea-a", "srv-bbbbbbbbbbbbbbbbbbbb", "worker")}, extra...)...), Namespace: "default", Authz: &fakeChecker{allow: true},
 		Workspace: coretest.Workspaces{"tea-a"},
 		Clock:     func() time.Time { return at },
 	}
@@ -541,8 +547,10 @@ func filterCases(op string, declared map[string]bool) []filterCase {
 		}
 	}
 	if _, ok := declared["limit"]; ok {
+		// A zero is refused where Render refuses it, and taken, with the same
+		// rows on every surface, where it takes it (renderZeroLimits).
 		cases = append(cases,
-			filterCase{"limit 0", [][2]string{{"limit", "0"}}, true},
+			filterCase{"limit 0", [][2]string{{"limit", "0"}}, !renderZeroLimits[op].taken()},
 			filterCase{"limit 101", [][2]string{{"limit", "101"}}, op != "list-logs" && op != "list-logs-values"})
 	}
 	const early, late = "2026-07-01T00:00:00Z", "2026-07-10T00:00:00Z"
@@ -684,9 +692,12 @@ func reaches(a answer) bool { return !a.refused || !unreached.MatchString(a.mess
 // API does not, so a tool that shares Render's name keeps it (ADR006). Render's
 // `list_logs` tool refuses a limit above 100 with "invalid limit <n>: must be
 // between 1 and 100" (render-oss/render-mcp-server), while REST admits 1000 for
-// the pinned CLI's log viewer and GraphQL `logs` follows REST.
+// the pinned CLI's log viewer and GraphQL `logs` follows REST. Its
+// `list_blueprints` refuses a zero with "limit must be an integer from 1 to
+// 100" (pkg/blueprint/tools.go), which REST and GraphQL take (w6/m1164).
 var renderHandlerRange = map[string]string{
-	"list-logs | limit 101": "MCP list_logs",
+	"list-logs | limit 101":     "MCP list_logs",
+	"list-blueprints | limit 0": "MCP list_blueprints",
 }
 
 // censusDrift is every disagreement the census found that is not fixed, keyed
@@ -1169,7 +1180,8 @@ func TestListFiltersReturnTheSameRowsOnEverySurface(t *testing.T) {
 	env := newCensusEnv(t)
 	for _, op := range slices.Sorted(maps.Keys(validCases)) {
 		tw := env.twin(op)
-		for _, vc := range validCases[op] {
+		env.t = t
+		for _, vc := range append(validCases[op], env.zeroCase(op)...) {
 			t.Run(op+" | "+vc.name, func(t *testing.T) {
 				env.t = t
 				surfaces := []string{"REST", "REST repeated"}
@@ -1210,6 +1222,26 @@ func TestListFiltersReturnTheSameRowsOnEverySurface(t *testing.T) {
 			})
 		}
 	}
+}
+
+// zeroCase is a zero limit on a list that takes one, with the rows Render's
+// answer leaves (renderZeroLimits): none on services and the audit logs, and
+// every row of the fixture, which holds fewer than 100, on the others.
+func (e *censusEnv) zeroCase(op string) []validCase {
+	e.t.Helper()
+	zero := renderZeroLimits[op]
+	if !zero.taken() {
+		return nil
+	}
+	want := 0
+	if zero.rows != core.ZeroEmpty {
+		all, refused := e.rowsOf(e.twin(op), validCase{params: map[string][]string{"limit": {"100"}}}, "REST")
+		if refused != "" {
+			e.t.Fatalf("%s: REST refused a page of 100: %s", op, refused)
+		}
+		want = len(all)
+	}
+	return []validCase{{"a zero", map[string][]string{"limit": {"0"}}, want}}
 }
 
 // TestCensusSpecExceptionsStayScoped holds censusSpecMisdeclared to what it

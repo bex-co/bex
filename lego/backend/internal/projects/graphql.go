@@ -96,7 +96,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				if _, _, err := gqlutil.PageLimitRange(p.Args); err != nil {
+				if _, _, err := gqlutil.PageLimitRange(p.Args, core.ZeroEveryRow); err != nil {
 					return nil, err
 				}
 				keep, err := gqlutil.ListFilterOf(p.Args)
@@ -108,7 +108,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 					// The limit was judged above, so PageByID cannot refuse
 					// it. PageByID, like REST: an unpaged list is id order,
 					// not the store's creation order (w2/121).
-					page, _ := gqlutil.PageByID(p, ps, func(project ProjectView) string { return project.ID })
+					page, _ := gqlutil.PageByID(p, core.ZeroEveryRow, ps, func(project ProjectView) string { return project.ID })
 					return page
 				})
 			},

@@ -188,7 +188,7 @@ func TestListJobsFilterEdgeCases(t *testing.T) {
 		}
 	})
 
-	for _, bad := range []string{"limit=0", "limit=-1", "limit=abc", "createdBefore=not-a-time", "status=pending,bogus", "status=pending&status=bogus"} {
+	for _, bad := range []string{"limit=-1", "limit=abc", "createdBefore=not-a-time", "status=pending,bogus", "status=pending&status=bogus"} {
 		t.Run("rejects "+bad, func(t *testing.T) {
 			_, mux := filterHarness(t)
 			if rec := getJobs(t, mux, "/v1/services/web/jobs?"+bad); rec.Code != http.StatusBadRequest {

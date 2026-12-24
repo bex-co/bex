@@ -142,7 +142,7 @@ func TestAuthorizedProjectListsStillJudgeLimit(t *testing.T) {
 	ctx := limitTestCtx()
 	schema := projectsTestSchema(t, svc)
 
-	for _, bad := range []int{-1, 0, 101} {
+	for _, bad := range []int{-1, 101} {
 		res := graphql.Do(graphql.Params{
 			Schema:        schema,
 			Context:       ctx,
@@ -154,7 +154,7 @@ func TestAuthorizedProjectListsStillJudgeLimit(t *testing.T) {
 	}
 
 	cs := projectsMCPClient(t, ctx, svc)
-	for _, bad := range []int{-1, 0, 101} {
+	for _, bad := range []int{-1, 101} {
 		res, err := cs.CallTool(ctx, &mcp.CallToolParams{
 			Name:      "list_projects",
 			Arguments: map[string]any{"limit": bad},

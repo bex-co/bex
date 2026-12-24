@@ -457,7 +457,7 @@ func judgeLabelValuesLimit(field *graphql.Field) *graphql.Field {
 		if err != nil {
 			return nil, err
 		}
-		if _, _, err := gqlutil.PageLimitRange(p.Args); err != nil {
+		if _, _, err := gqlutil.PageLimitRange(p.Args, core.ZeroRefused); err != nil {
 			return nil, err
 		}
 		return out, nil

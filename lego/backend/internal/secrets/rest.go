@@ -230,8 +230,8 @@ func (s *Service) registerEnvRoutes(mux *http.ServeMux, p envRoutes) {
 
 // listPaged reads one page of a list. Render pages by default (a limit of 20),
 // so an omitted cursor and limit is the first page, not the whole list
-// (w8/191).
+// (w8/191), and a zero limit is every row (w6/m1164).
 func listPaged[T any](p envRoutes, r *http.Request, page func(context.Context, string, string, int) ([]T, error)) ([]T, error) {
-	after, limit := core.PageParams(r.URL.Query())
+	after, limit := core.ZeroEveryRow.PageParams(r.URL.Query())
 	return page(r.Context(), p.id(r), after, limit)
 }

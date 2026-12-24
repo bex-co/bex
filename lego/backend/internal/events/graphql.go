@@ -541,10 +541,11 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 // filterFromArgs is the GraphQL twin of filterFromQuery: it pulls the same five
 // params out of the resolver's argument map and hands them to the one shared
 // translator, so the two surfaces cannot page or refuse differently. An
-// explicit limit outside 1-100 and an explicit "" bound are refused as REST's
-// gate refuses `?limit=0` and `?startTime=`; an omitted one keeps the default.
+// explicit limit outside 0-100 and an explicit "" bound are refused as REST's
+// gate refuses `?limit=-1` and `?startTime=`, a zero reads REST's first 1000,
+// and an omitted one keeps the default.
 func filterFromArgs(args map[string]any) (Filter, error) {
-	limit, _, err := gqlutil.PageLimitRange(args)
+	limit, _, err := gqlutil.PageLimitRange(args, core.ZeroFirstThousand)
 	if err != nil {
 		return Filter{}, err
 	}

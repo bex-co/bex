@@ -171,7 +171,7 @@ type JobListFilter struct {
 
 // PageSize is the maximum number of rows returned by one ListJobs call.
 func (f JobListFilter) PageSize() int {
-	return clampPageLimit(f.Limit)
+	return clampHistoryLimit(f.Limit)
 }
 
 func (s *PGStore) ListJobs(ctx context.Context, serviceName, tenantID string, filter JobListFilter) ([]Job, error) {

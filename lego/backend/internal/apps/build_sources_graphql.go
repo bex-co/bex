@@ -187,7 +187,7 @@ func (s *Service) buildSourceGQLQueryFields() graphql.Fields {
 					gqlutil.StringList(p.Args["name"]),
 					func(k string) *string { return gqlutil.StrPtr(p.Args, k) },
 					gqlutil.Str(p.Args, "cursor"),
-					func() (int, error) { return gqlutil.PageLimitOrDefault(p.Args) })
+					func() (int, error) { return gqlutil.PageLimitOrDefault(p.Args, core.ZeroEveryRow) })
 			},
 		},
 		"buildSource": gqlutil.IDVerb(buildSourceGQLType, s.GetBuildSource),
@@ -375,7 +375,7 @@ func (s *Service) registerBuildSourceTools(srv *mcp.Server) {
 					"updatedBefore": in.UpdatedBefore, "updatedAfter": in.UpdatedAfter}[k]
 			},
 			in.Cursor,
-			func() (int, error) { return core.ValidatePageLimitOrDefault(in.Limit) })
+			func() (int, error) { return core.ZeroEveryRow.PageLimitOrDefault(in.Limit) })
 		return nil, listBuildSourcesResult{BuildSources: toBuildSourceList(page)}, err
 	})
 	mcputil.AddTool(srv, &mcp.Tool{

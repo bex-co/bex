@@ -396,8 +396,9 @@ func (s *Service) resolveMemberTargets(ctx context.Context, events []Event) erro
 //
 // limit keeps the tolerant Atoi reading: this list clamps rather than rejects
 // (see Filter.Limit), so an unparseable one falls through to the store's real
-// default page. Contrast deploys and jobs, whose stores read <=0 as absent and
-// answer with the MAX page — which is why they reject instead.
+// default page, and an explicit zero is no row (Filter.Empty). Contrast deploys
+// and jobs, whose stores read <=0 as absent and answer with the MAX page —
+// which is why they reject a negative one instead.
 //
 // includeBexEvents is bex's one addition (w22/m903): the list answers only
 // Render's events unless it is true, and a value other than true or false is
@@ -413,6 +414,7 @@ func filterFromQuery(q url.Values) (Filter, error) {
 	if err != nil {
 		return Filter{}, err
 	}
+	f.Empty = core.IsZeroLimit(q.Get("limit"))
 	includeBex, err := core.IncludeBexEvents(q)
 	if err != nil {
 		return Filter{}, err

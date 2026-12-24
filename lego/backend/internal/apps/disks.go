@@ -592,7 +592,7 @@ func (s *Service) registerDiskRoutes(mux *http.ServeMux) {
 				created.ContainsTime(d.CreatedAt) && updated.ContainsTime(d.UpdatedAt)
 		})
 
-		after, limit := core.PageParams(q)
+		after, limit := core.ZeroEveryRow.PageParams(q)
 		disks = core.StablePage(disks, after, limit, true,
 			func(d DiskView) string { return d.ID })
 		return toDiskList(disks), nil
@@ -734,7 +734,7 @@ func (s *Service) diskGQLQueryFields() graphql.Fields {
 				disks = core.Filter(disks, func(d DiskView) bool {
 					return (len(diskIDs) == 0 || slices.Contains(diskIDs, d.ID)) && f.Keep(d.Name, d.CreatedAt, d.UpdatedAt)
 				})
-				return gqlutil.PageByID(p, disks, func(d DiskView) string { return d.ID })
+				return gqlutil.PageByID(p, core.ZeroEveryRow, disks, func(d DiskView) string { return d.ID })
 			},
 		},
 		"disk": &graphql.Field{

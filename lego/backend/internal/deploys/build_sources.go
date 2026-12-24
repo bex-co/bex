@@ -1095,7 +1095,7 @@ func (s *Service) registerBuildSourceRoutes(mux *http.ServeMux) {
 		return s.LinkServices(r.Context(), r.PathValue("buildSourceId"), req)
 	}))
 	mux.HandleFunc("GET /v1/build-sources/{buildSourceId}/builds", core.HandleMapped(http.StatusOK, func(r *http.Request) ([]BuildView, error) {
-		cursor, limit := core.PageParams(r.URL.Query())
+		cursor, limit := core.ZeroFirstThousand.PageParams(r.URL.Query())
 		return s.ListBuilds(r.Context(), r.PathValue("buildSourceId"), cursor, limit)
 	}, toBuildList))
 	mux.HandleFunc("GET /v1/build-sources/{buildSourceId}/builds/{buildId}", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
@@ -1220,7 +1220,7 @@ func (s *Service) buildGQLQueryFields() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				limit, err := gqlutil.PageLimitOrDefault(p.Args)
+				limit, err := gqlutil.PageLimitOrDefault(p.Args, core.ZeroFirstThousand)
 				if err != nil {
 					return nil, err
 				}
@@ -1379,7 +1379,7 @@ func (s *Service) registerBuildTools(srv *mcp.Server) {
 		if err != nil {
 			return nil, listBuildsResult{}, err
 		}
-		limit, err := core.ValidatePageLimitOrDefault(in.Limit)
+		limit, err := core.ZeroFirstThousand.PageLimitOrDefault(in.Limit)
 		if err != nil {
 			return nil, listBuildsResult{}, err
 		}

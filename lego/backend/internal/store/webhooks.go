@@ -215,7 +215,7 @@ func (s *PGStore) CreateWebhookEndpoint(ctx context.Context, tenantID, name, url
 // ListWebhookEndpoints returns the requested workspaces' endpoints, newest
 // first, keyset-paged on immutable (created_at,id).
 func (s *PGStore) ListWebhookEndpoints(ctx context.Context, tenantIDs []string, afterAt time.Time, afterKey string, limit int) ([]WebhookEndpoint, error) {
-	limit = core.PageLimitOrAbsent(limit)
+	limit = core.ZeroEveryRow.PageLimitOrAbsent(limit)
 	rows, err := s.Pool.Query(ctx,
 		`SELECT `+webhookEndpointColumnsQualified+`, `+webhookEndpointLatestColumns+`
 		 FROM webhook_endpoints e`+webhookEndpointLatestJoin+`
@@ -584,7 +584,7 @@ func scanWebhookAttempt(row pgx.Row) (WebhookAttempt, error) {
 // not pretend to have exchange evidence; QueueWebhookResend returns its pending
 // reservation directly and it joins history after the worker terminalizes it.
 func (s *PGStore) ListWebhookAttempts(ctx context.Context, filter WebhookAttemptFilter) ([]WebhookAttempt, error) {
-	filter.Limit = core.PageLimitOrAbsent(filter.Limit)
+	filter.Limit = core.ZeroFirstThousand.PageLimitOrAbsent(filter.Limit)
 	rows, err := s.Pool.Query(ctx,
 		`SELECT `+webhookAttemptProjection+`
 		 FROM webhook_delivery_attempts a

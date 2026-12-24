@@ -50,6 +50,9 @@ func TestFilterCredentialViewsIsRESTsList(t *testing.T) {
 		"a page of one":   {map[string]any{"limit": 1}, []string{"rgc-1"}},
 		"the next page":   {map[string]any{"limit": 1, "cursor": "rgc-1"}, []string{"rgc-2"}},
 		"a filter + page": {map[string]any{"username": []any{"u2"}, "limit": 1}, []string{"rgc-2"}},
+		// A zero is every row, as REST reads it (w6/m1164).
+		"a limit of zero":             {map[string]any{"limit": 0}, []string{"rgc-1", "rgc-2", "rgc-3"}},
+		"a limit of zero after rgc-1": {map[string]any{"limit": 0, "cursor": "rgc-1"}, []string{"rgc-2", "rgc-3"}},
 	} {
 		if got := ids(tc.args); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: %v, want %v", name, got, tc.want)
@@ -58,7 +61,7 @@ func TestFilterCredentialViewsIsRESTsList(t *testing.T) {
 	for name, args := range map[string]map[string]any{
 		"an unknown registry type": {"type": []any{"nowhere"}},
 		"a bad time":               {"updatedAfter": "x"},
-		"a limit of zero":          {"limit": 0},
+		"a negative limit":         {"limit": -1},
 	} {
 		if _, err := filterCredentialViews(args, views); err == nil {
 			t.Errorf("%s: no refusal", name)

@@ -124,10 +124,10 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		InputSchema: mcputil.InputSchema[listEventsArgs](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listEventsArgs) (*mcp.CallToolResult, any, error) {
 		events, err := s.listWith(ctx, in.ServiceID, func() (Filter, error) {
-			// An explicit limit outside 1-100, 0 included, is refused as
-			// Render's REST refuses the limit its list_events forwards
-			// unchanged; an omitted one is the default page.
-			limit, _, err := core.ValidateOptionalPageLimit(in.Limit)
+			// An explicit limit outside 0-100 is refused as Render's REST
+			// refuses the limit its list_events forwards unchanged, a zero
+			// reads REST's first 1000, and an omitted one is the default page.
+			limit, _, err := core.ZeroFirstThousand.OptionalPageLimit(in.Limit)
 			if err != nil {
 				return Filter{}, err
 			}
@@ -171,7 +171,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		InputSchema: mcputil.InputSchema[listServiceEventsArgs](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listServiceEventsArgs) (*mcp.CallToolResult, listServiceEventsResult, error) {
 		events, err := s.listWith(ctx, in.ServiceID, func() (Filter, error) {
-			limit, _, err := core.ValidateOptionalPageLimit(in.Limit)
+			limit, _, err := core.ZeroFirstThousand.OptionalPageLimit(in.Limit)
 			if err != nil {
 				return Filter{}, err
 			}

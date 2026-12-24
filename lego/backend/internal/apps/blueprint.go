@@ -2651,7 +2651,7 @@ func (s *Service) listBlueprintSyncsFetched(ctx context.Context, bpID, cursor st
 	if _, err := s.Blueprints.GetBlueprint(ctx, bpID, tenantID); err != nil {
 		return nil, store.MapError(err)
 	}
-	limit = core.PageLimitOrAbsent(limit)
+	limit = core.ZeroFirstThousand.PageLimitOrAbsent(limit)
 	runs, err := s.Blueprints.ListBlueprintSyncs(ctx, bpID, ids.BlueprintSyncStorageID(cursor), limit)
 	if err != nil {
 		return nil, store.MapError(err)

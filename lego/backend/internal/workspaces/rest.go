@@ -47,7 +47,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		}
 		// Render's cursor pagination (docs/render-artifacts/owners-api.md): each
 		// item's cursor is its workspace id; `cursor`/`limit` page the result.
-		after, limit := core.PageParams(q)
+		after, limit := core.ZeroEveryRow.PageParams(q)
 		page := core.Page(owners, after, limit, func(o OwnerView) string { return o.ID })
 		core.WriteJSON(w, http.StatusOK, toOwnerList(page)) // [{owner, cursor}, ...]
 	})

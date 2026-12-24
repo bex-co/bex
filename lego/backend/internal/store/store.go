@@ -4081,8 +4081,9 @@ func (s *PGStore) CreateRollbackDeploy(ctx context.Context, appID, image, resolv
 // created/updated/finished time bounds. Cursor resumes strictly after a
 // previously returned deploy's id (newest-first keyset paging, stable under
 // concurrent inserts); an unknown cursor yields an empty page. Limit is
-// clamped here by clampPageLimit: <=0 (absent) and >core.MaxPageLimit both
-// become core.MaxPageLimit — no query runs uncapped.
+// clamped here by clampHistoryLimit: <=0 (absent) and >core.MaxPageLimit both
+// become core.MaxPageLimit, but for a zero limit's first 1000 — no query runs
+// uncapped.
 type DeployFilter struct {
 	Statuses       []string
 	CreatedBefore  time.Time
@@ -4096,7 +4097,8 @@ type DeployFilter struct {
 }
 
 // clampPageLimit is the store's page-size invariant for the history lists
-// (DeployFilter, JobListFilter): every query gets a LIMIT. An absent limit
+// (through clampHistoryLimit, DeployFilter and JobListFilter; and agent
+// session attachments): every query gets a LIMIT. An absent limit
 // (<=0) becomes core.MaxPageLimit — the pre-m31 "omitted limit = full
 // history" contract let any service viewer materialize an unbounded history
 // (DB + memory + JSON + per-row k8s sync work, codex-security round-6 #7);
@@ -4109,6 +4111,18 @@ func clampPageLimit(n int) int {
 		return core.MaxPageLimit
 	}
 	return min(n, core.MaxPageLimit)
+}
+
+// clampHistoryLimit is clampPageLimit for the Render history lists that take
+// a zero limit (deploys, a build source's builds, one-off jobs, w6/m1164): the
+// first 1000 rows a zero reads (core.ZeroFirstThousand) pass, so the read
+// stays bounded where Render's every row is not. Their adapters refuse any
+// other limit past 100, so only a zero hands it over.
+func clampHistoryLimit(n int) int {
+	if core.ZeroFirstThousand.IsPage(n) {
+		return n
+	}
+	return clampPageLimit(n)
 }
 
 // SetDeployStallReason records (or clears) why an open deploy is not
@@ -4558,7 +4572,7 @@ func (s *PGStore) ListDeploys(ctx context.Context, appID string, filter DeployFi
 		args = append(args, filter.FinishedBefore)
 		query += fmt.Sprintf(" AND finished_at < $%d", len(args))
 	}
-	query, args = pageKeyset(query, args, "deploys", "created_at", "app_id = $1", filter.Cursor, clampPageLimit(filter.Limit), false)
+	query, args = pageKeyset(query, args, "deploys", "created_at", "app_id = $1", filter.Cursor, clampHistoryLimit(filter.Limit), false)
 	rows, err := s.Pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err

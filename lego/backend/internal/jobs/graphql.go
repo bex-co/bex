@@ -69,7 +69,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				limit, _, err := gqlutil.PageLimitRange(p.Args)
+				limit, _, err := gqlutil.PageLimitRange(p.Args, core.ZeroFirstThousand)
 				if err != nil {
 					return nil, err
 				}

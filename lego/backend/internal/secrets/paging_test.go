@@ -167,6 +167,20 @@ func TestBothSensitiveListsShareOnePagingPolicy(t *testing.T) {
 				}
 			})
 
+			t.Run("the every-row page a zero limit reads is not clamped", func(t *testing.T) {
+				got, err := lister.page(svc, ctx, "", int(core.ZeroEveryRow))
+				if err != nil {
+					t.Fatalf("page: %v", err)
+				}
+				if len(got) != seedSize {
+					t.Fatalf("got %d items, want all %d — an explicit zero is every row (w6/m1164)", len(got), seedSize)
+				}
+				tail, err := lister.page(svc, ctx, seeded[0], int(core.ZeroEveryRow))
+				if err != nil || len(tail) != seedSize-1 {
+					t.Fatalf("every row after %q = %d items, %v; want the other %d", seeded[0], len(tail), err, seedSize-1)
+				}
+			})
+
 			t.Run("a cursor with no limit uses DefaultPageLimit", func(t *testing.T) {
 				got, err := lister.page(svc, ctx, seeded[0], 0)
 				if err != nil {

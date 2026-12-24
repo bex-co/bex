@@ -566,10 +566,17 @@ func listHandlerQueryReads(t *testing.T, cache map[string]*parsedPkg, root listH
 				}
 			case *ast.SelectorExpr:
 				owner, _ := callee.X.(*ast.Ident)
+				// core.PageParams, and a list's zero answer reading the page
+				// as it does: core.ZeroEveryRow.PageParams(q) or
+				// core.ZeroFirstThousand.QueryPageLimit(q) (w6/m1164).
+				switch callee.Sel.Name {
+				case "PageParams":
+					summary.reads["cursor"], summary.reads["limit"] = true, true
+				case "QueryPageLimit":
+					summary.reads["limit"] = true
+				}
 				if owner != nil && owner.Name == "core" {
 					switch callee.Sel.Name {
-					case "PageParams":
-						summary.reads["cursor"], summary.reads["limit"] = true, true
 					case "QueryLimit":
 						summary.reads["limit"] = true
 					case "IncludeBexEvents":

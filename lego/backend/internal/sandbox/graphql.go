@@ -217,7 +217,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 					return nil, err
 				}
 				// REST's order: newest first, which a page keeps.
-				page, err := gqlutil.PageInOrder(p, out, func(b Sandbox) string { return b.ID })
+				page, err := gqlutil.PageInOrder(p, core.ZeroRefused, out, func(b Sandbox) string { return b.ID })
 				if err != nil {
 					return nil, err
 				}

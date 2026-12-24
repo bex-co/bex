@@ -279,7 +279,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				if _, _, err := gqlutil.PageLimitRange(p.Args); err != nil {
+				if _, _, err := gqlutil.PageLimitRange(p.Args, core.ZeroEveryRow); err != nil {
 					return nil, err
 				}
 				rows, err := gqlutil.ListFilterOf(p.Args)
@@ -304,7 +304,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 						groups[i] = withheld(groups[i])
 					}
 				}
-				return gqlutil.PageByID(p, groups, func(group EnvGroupView) string { return group.ID })
+				return gqlutil.PageByID(p, core.ZeroEveryRow, groups, func(group EnvGroupView) string { return group.ID })
 			},
 		},
 		"envGroup": gqlutil.IDVerb(envGroupGQLType, func(ctx context.Context, id string) (EnvGroupView, error) {

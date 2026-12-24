@@ -328,7 +328,7 @@ func (s *Service) customDomainEligibilityQueries() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				limit, _, err := gqlutil.PageLimitRange(p.Args)
+				limit, _, err := gqlutil.PageLimitRange(p.Args, core.ZeroRefused)
 				if err != nil {
 					return nil, err
 				}

@@ -38,7 +38,7 @@ import (
 //	                  unparameterized call means the same thing on both)
 //	query  endTime    RFC3339; default now
 //	query  cursor     opaque; resume after the last item of the previous page
-//	query  limit      default 20, clamped to [1,100] (core.PageParams)
+//	query  limit      default 20, 1 to 100, and 0 the first 1000 (core.ZeroFirstThousand)
 //	200               a BARE ARRAY of {event, cursor} — no outer object, no
 //	                  hasMore/nextCursor (Render's list envelope for this endpoint)
 //	event             id (evt-…), timestamp, serviceId, type, details — all five
@@ -722,11 +722,11 @@ func filterFromQuery(q url.Values) (Filter, error) {
 	if err != nil {
 		return Filter{}, err
 	}
-	limit, err := core.QueryLimitRange64(q, "limit", core.MaxPageLimit)
+	limit, err := core.ZeroFirstThousand.QueryPageLimit(q)
 	if err != nil {
 		return Filter{}, err
 	}
-	f, err := FilterOf(typeArg, core.QueryList(q, "type"), core.QueryArg(q, "startTime"), core.QueryArg(q, "endTime"), q.Get("cursor"), int(limit))
+	f, err := FilterOf(typeArg, core.QueryList(q, "type"), core.QueryArg(q, "startTime"), core.QueryArg(q, "endTime"), q.Get("cursor"), limit)
 	if err != nil {
 		return Filter{}, err
 	}

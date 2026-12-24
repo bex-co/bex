@@ -167,7 +167,7 @@ func decodeEventFilter(raw json.RawMessage) (*[]string, error) {
 func (s *Service) RegisterREST(mux *http.ServeMux) {
 	listHandler := func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		cursor, limit := core.PageParams(q)
+		cursor, limit := core.ZeroEveryRow.PageParams(q)
 		ownerIDs, err := s.ListOwnerIDs(r.Context(), append(core.QueryList(q, "ownerId"), core.QueryList(q, "ownerId[]")...))
 		if err != nil {
 			core.WriteErr(w, err)
@@ -249,7 +249,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		// judged, like the deploy and jobs lists: an unauthorized caller
 		// reads the authz refusal, never a 400 naming which argument was
 		// wrong. PageParams is lenient, so it stays ahead.
-		cursor, limit := core.PageParams(q)
+		cursor, limit := core.ZeroFirstThousand.PageParams(q)
 		ctx, ep, err := s.scopeDeliveries(r.Context(), "webhooks.ListDeliveriesFiltered", q.Get("ownerId"), r.PathValue("id"))
 		if err != nil {
 			core.WriteErr(w, err)

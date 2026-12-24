@@ -667,7 +667,8 @@ func (s *Service) listEnvVarsPageFetched(ctx context.Context, a *appv1alpha1.App
 // (ListEnvVarsPage and ListSecretFilesPage): naming NEITHER cursor nor limit
 // returns the whole list, preserving the pre-pagination clients' complete
 // response; naming either opts into Render's window, where an absent limit is
-// DefaultPageLimit and an oversized one clamps to MaxPageLimit.
+// DefaultPageLimit and an oversized one clamps to MaxPageLimit, but for the
+// every-row page a zero limit reads (core.ZeroEveryRow).
 //
 // A NEGATIVE limit is refused rather than clamped. These lists page in memory
 // over an already-sorted slice, so a negative would otherwise flow into
@@ -688,7 +689,7 @@ func applyPageLimits[T any](items []T, after string, limit int, cursorOf func(T)
 	if limit == 0 {
 		limit = core.DefaultPageLimit
 	}
-	return core.Page(items, after, core.PageLimit(limit), cursorOf), nil
+	return core.Page(items, after, core.ZeroEveryRow.PageLimit(limit), cursorOf), nil
 }
 
 // GetEnvVar returns a single variable (Render's GET .../env-vars/{key}), the bare

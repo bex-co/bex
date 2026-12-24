@@ -107,7 +107,7 @@ func TestOutOfRangeEnvironmentLimitRejectedOnGraphQLAndMCP(t *testing.T) {
 	ctx := ctxAs("user-a")
 	cs := newMCPClient(t, ctx, svc)
 
-	for _, bad := range []int{-5, -1, 0, 101, 500} {
+	for _, bad := range []int{-5, -1, 101, 500} {
 		for _, q := range []string{
 			fmt.Sprintf(`{ environments(projectId: "prj-1", limit: %d) { id } }`, bad),
 			fmt.Sprintf(`{ workspaceEnvironments(ownerId: "tea-a", limit: %d) { id } }`, bad),
@@ -142,6 +142,16 @@ func TestOutOfRangeEnvironmentLimitRejectedOnGraphQLAndMCP(t *testing.T) {
 	}
 	if got := countMCPEnvironments(t, svc, map[string]any{"projectId": "prj-1", "limit": 100}); got != 3 {
 		t.Errorf("MCP limit 100 returned %d environments, want 3", got)
+	}
+	// A zero is every environment, as REST reads it (w6/m1164).
+	if got := countRESTEnvironments(t, svc, "&limit=0"); got != 3 {
+		t.Errorf("REST limit=0 returned %d environments, want 3", got)
+	}
+	if got := countGraphQLEnvironments(t, svc, `, limit: 0`); got != 3 {
+		t.Errorf("GraphQL limit: 0 returned %d environments, want 3", got)
+	}
+	if got := countMCPEnvironments(t, svc, map[string]any{"projectId": "prj-1", "limit": 0}); got != 3 {
+		t.Errorf("MCP limit 0 returned %d environments, want 3", got)
 	}
 }
 

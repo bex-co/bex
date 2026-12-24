@@ -66,7 +66,7 @@ func TestOutOfRangeEnvVarAndSecretFileLimitsRejectedOnGraphQLAndMCP(t *testing.T
 	}
 	t.Cleanup(func() { _ = cs.Close() })
 
-	for _, bad := range []int{-5, -1, 0, 101, 500} {
+	for _, bad := range []int{-5, -1, 101, 500} {
 		for _, tc := range []struct {
 			name string
 			gql  string
@@ -94,7 +94,8 @@ func TestOutOfRangeEnvVarAndSecretFileLimitsRejectedOnGraphQLAndMCP(t *testing.T
 		}
 	}
 
-	// Omitted returns the complete list; valid 1 and 100 succeed.
+	// Omitted returns the complete list; valid 1 and 100 succeed, and a zero
+	// is every row, as REST reads it (w6/m1164).
 	for _, tc := range []struct {
 		field string
 		gql   string
@@ -108,6 +109,8 @@ func TestOutOfRangeEnvVarAndSecretFileLimitsRejectedOnGraphQLAndMCP(t *testing.T
 		{"secretFiles", `{ secretFiles(serviceId: "web") { secretFile { name } } }`, "list_secret_files", map[string]any{"serviceId": "web"}, 3},
 		{"secretFiles", `{ secretFiles(serviceId: "web", limit: 1) { secretFile { name } } }`, "list_secret_files", map[string]any{"serviceId": "web", "limit": 1}, 1},
 		{"secretFiles", `{ secretFiles(serviceId: "web", limit: 100) { secretFile { name } } }`, "list_secret_files", map[string]any{"serviceId": "web", "limit": 100}, 3},
+		{"envVars", `{ envVars(serviceId: "web", limit: 0) { envVar { key } } }`, "list_env_vars", map[string]any{"serviceId": "web", "limit": 0}, 3},
+		{"secretFiles", `{ secretFiles(serviceId: "web", limit: 0) { secretFile { name } } }`, "list_secret_files", map[string]any{"serviceId": "web", "limit": 0}, 3},
 	} {
 		res := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: tc.gql})
 		if len(res.Errors) > 0 {

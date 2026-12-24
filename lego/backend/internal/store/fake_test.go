@@ -871,7 +871,7 @@ func (m *memStore) ListDeploys(_ context.Context, appID string, filter DeployFil
 				(d.CreatedAt.Equal(c.CreatedAt) && d.ID >= c.ID)
 		})
 	}
-	if limit := clampPageLimit(filter.Limit); limit > 0 && len(out) > limit {
+	if limit := clampHistoryLimit(filter.Limit); limit > 0 && len(out) > limit {
 		out = out[:limit]
 	}
 	return out, nil

@@ -182,7 +182,7 @@ func (s *Service) graphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				limit, _, err := gqlutil.PageLimitRange(p.Args)
+				limit, _, err := gqlutil.PageLimitRange(p.Args, core.ZeroEveryRow)
 				if err != nil {
 					return nil, err
 				}
@@ -216,7 +216,7 @@ func (s *Service) graphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				limit, _, err := gqlutil.PageLimitRange(p.Args)
+				limit, _, err := gqlutil.PageLimitRange(p.Args, core.ZeroEveryRow)
 				if err != nil {
 					return nil, err
 				}

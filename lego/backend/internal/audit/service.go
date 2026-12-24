@@ -428,8 +428,14 @@ type Filter struct {
 	// store substitutes a real default page (store.DefaultAuditPageSize)
 	// rather than reading <=0 as "unbounded", which is the discriminator
 	// core.ErrLimitNotPositive documents between the two limit policies. The
-	// deploys/jobs lists reject for exactly the opposite reason.
+	// deploys/jobs lists reject a negative one for exactly the opposite
+	// reason.
 	Limit int
+	// Empty is an explicit zero limit, which Render's audit logs answer with
+	// no row (core.ZeroEmpty, read live 2026-12-24, w6/m1164). It is judged
+	// after the plan gate, as Render's plan refusal answers whatever the
+	// limit.
+	Empty bool
 	// RenderEventsOnly keeps only the rows whose verb renderEvents maps onto
 	// an event of Render's published enum (w22/m903), which leaves out the
 	// docsOnlyEvents (w22/060). REST sets it unless the caller asks for
@@ -514,6 +520,9 @@ func (s *Service) list(ctx context.Context, key string, visibleFrom time.Time, f
 	}
 	if s.Store == nil {
 		return nil, core.ErrAuditUnavailable
+	}
+	if filter.Empty {
+		return []Event{}, nil
 	}
 	storeFilter := store.AuditFilter{
 		Since: filter.Since, Until: filter.Until, Cursor: filter.Cursor, Limit: filter.Limit,

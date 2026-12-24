@@ -155,7 +155,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		// Render's list schema is [{environment, cursor}], not a flat array.
 		// The official CLI unwraps the environment member and otherwise decodes
 		// every flat object as an all-zero Environment.
-		after, limit := core.PageParams(q)
+		after, limit := core.ZeroEveryRow.PageParams(q)
 		after = ids.EnvironmentPublicID(after)
 		out = core.Page(out, after, limit, func(e environmentWithCursor) string { return e.Cursor })
 		if out == nil {

@@ -206,7 +206,6 @@ func TestRESTListRejectsMalformedParams(t *testing.T) {
 		"/v1/services/web/deploys?updatedBefore=not-a-time",
 		"/v1/services/web/deploys?finishedAfter=not-a-time",
 		"/v1/services/web/deploys?limit=abc",
-		"/v1/services/web/deploys?limit=0",
 		"/v1/services/web/deploys?limit=-3",
 	} {
 		if rec := get(path); rec.Code != http.StatusBadRequest {
@@ -430,12 +429,12 @@ func TestGraphQLDeploysFiltersMatchREST(t *testing.T) {
 	}
 
 	// A malformed timestamp is a resolver error (the REST 400), never a
-	// silently-dropped filter — and an explicit limit below 1 is rejected the
-	// same way REST rejects ?limit=0 (only an ABSENT limit gets the default
-	// store-bounded page).
+	// silently-dropped filter — and an explicit negative limit is rejected the
+	// same way REST rejects ?limit=-2 (only an ABSENT limit gets the default
+	// store-bounded page; a zero is the first 1000,
+	// TestADeployListReadsAZeroLimitAsItsFirstThousand).
 	for _, q := range []string{
 		`{ deploys(serviceId: "web", createdBefore: "yesterday") { id } }`,
-		`{ deploys(serviceId: "web", limit: 0) { id } }`,
 		`{ deploys(serviceId: "web", limit: -2) { id } }`,
 	} {
 		if res := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: q}); len(res.Errors) == 0 {
@@ -586,7 +585,7 @@ func TestMCPListDeploysPagination(t *testing.T) {
 	}
 	// One outside it is refused with REST's sentence, never read as the
 	// default page or clamped to the cap.
-	for _, limit := range []int{0, -1, 101, 200, 5000} {
+	for _, limit := range []int{-1, 101, 200, 5000} {
 		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_deploys",
 			Arguments: map[string]any{"serviceId": "web", "limit": limit}})
 		if err != nil {

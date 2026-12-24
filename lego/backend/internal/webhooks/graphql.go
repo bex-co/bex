@@ -96,7 +96,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				}
 				// The page is the service's, which judges the cursor as REST does;
 				// an absent limit keeps every endpoint, as the dashboard reads them.
-				limit, set, err := gqlutil.PageLimitRange(p.Args)
+				limit, set, err := gqlutil.PageLimitRange(p.Args, core.ZeroEveryRow)
 				if err != nil {
 					return nil, err
 				}
@@ -136,7 +136,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				limit, err := gqlutil.PageLimitOrDefault(p.Args)
+				limit, err := gqlutil.PageLimitOrDefault(p.Args, core.ZeroFirstThousand)
 				if err != nil {
 					return nil, err
 				}

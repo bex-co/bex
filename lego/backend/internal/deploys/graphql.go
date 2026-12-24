@@ -358,8 +358,9 @@ func filterFromArgs(args map[string]any) (ListFilter, error) {
 		}
 	}
 	// An explicit limit outside 1-100 is refused, as REST's limitParam
-	// refuses it (w37/m978); an absent one is the store-bounded page.
-	limit, _, err := gqlutil.PageLimitRange(args)
+	// refuses it (w37/m978), a zero is REST's first 1000, and an absent one
+	// is the store-bounded page.
+	limit, _, err := gqlutil.PageLimitRange(args, core.ZeroFirstThousand)
 	if err != nil {
 		return ListFilter{}, err
 	}

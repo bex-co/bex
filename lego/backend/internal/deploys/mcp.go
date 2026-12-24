@@ -135,9 +135,10 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		}
 		// Render's own tool's default page of 10 when unset (w2/m31: an agent
 		// polling a long-lived service should not re-fetch hundreds of deploys
-		// per call; page with cursor). A limit outside 1-100 is refused, as
-		// Render's REST API refuses the limit its tool forwards (w37/m978).
-		limit, set, err := core.ValidateOptionalPageLimit(in.Limit)
+		// per call; page with cursor). A limit outside 0-100 is refused, as
+		// Render's REST API refuses the limit its tool forwards (w37/m978),
+		// and a zero reads REST's first 1000 (w6/m1164).
+		limit, set, err := core.ZeroFirstThousand.OptionalPageLimit(in.Limit)
 		if err != nil {
 			return nil, nil, err
 		}

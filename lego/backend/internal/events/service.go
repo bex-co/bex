@@ -1259,8 +1259,9 @@ const typeArg = "type"
 // pass that gate and used to answer an empty list or the default window
 // instead (w2/m1008): a type outside the vocabulary (KnownEventType), "" too, a
 // bound that is present but not RFC3339 (nil is omitted, "" is not), a limit
-// outside Render's 1-100 (0 is omitted, the default page) and a startTime
-// after endTime.
+// outside Render's 1-100 (0 is omitted, the default page, and an adapter
+// hands an explicit zero as the first 1000, core.ZeroFirstThousand) and a
+// startTime after endTime.
 func FilterOf(arg string, eventTypes []string, startTime, endTime *string, cursor string, limit int) (Filter, error) {
 	since, err := core.ParseTimeArg("startTime", startTime)
 	if err != nil {
@@ -1274,14 +1275,14 @@ func FilterOf(arg string, eventTypes []string, startTime, endTime *string, curso
 }
 
 // filterOf is FilterOf past reading the bounds, for list_events, which reads
-// them in Render's own words.
+// them in Render's own words. A limit is 0 (absent, the default page),
+// Render's 1-100, or the first 1000 a zero limit reads, as Render's answered
+// 1000 of a service's 1,864 events (core.ZeroFirstThousand, w6/m1164).
 func filterOf(arg string, eventTypes []string, since, until time.Time, cursor string, limit int) (Filter, error) {
-	if limit != 0 {
-		if err := core.CheckLimitRange(int64(limit), core.MaxPageLimit); err != nil {
-			return Filter{}, err
-		}
+	if err := core.ZeroFirstThousand.CheckPageLimit(limit); err != nil {
+		return Filter{}, err
 	}
-	f := Filter{Since: since, Until: until, Cursor: cursor, Limit: pageLimit(limit)}
+	f := Filter{Since: since, Until: until, Cursor: cursor, Limit: core.ZeroFirstThousand.PageLimitOrAbsent(limit)}
 	for i, t := range eventTypes {
 		types := splitTypes(t)
 		if slices.ContainsFunc(types, func(t string) bool { return !KnownEventType(t) }) {

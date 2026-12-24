@@ -174,7 +174,7 @@ func (s *Service) listFetched(ctx context.Context, a *appv1alpha1.App, serviceID
 	key, tenant := jobKey(a, serviceID), tenantOf(a)
 	query := filter.candidates()
 	limit := query.PageSize()
-	out := make([]JobView, 0, limit)
+	out := make([]JobView, 0, min(limit, core.MaxPageLimit))
 	for {
 		jobs, err := s.Store.ListJobs(ctx, key, tenant, query)
 		if err != nil {
@@ -724,9 +724,10 @@ func StatusValid(s string) bool {
 //
 // A NEGATIVE limit is rejected here, not in each adapter, so every surface is
 // covered by construction — this is the backstop, and MCP has no other guard.
-// Zero stays legal: it is how an omitted limit arrives, and only an adapter
-// that can still see presence may reject an explicit one. See
-// core.ErrLimitNotPositive for why these lists reject rather than clamp.
+// Zero stays legal: it is how an omitted limit arrives, and an adapter that
+// can still see presence reads an explicit one as the first 1000
+// (core.ZeroFirstThousand). See core.ErrLimitNotPositive for why these lists
+// reject rather than clamp.
 func FilterFromStrings(statuses []string, createdBefore, createdAfter, startedBefore, startedAfter, finishedBefore, finishedAfter *string, cursor string, limit int) (ListFilter, error) {
 	if limit < 0 {
 		return ListFilter{}, core.ErrLimitNotPositive

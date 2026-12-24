@@ -131,7 +131,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		if err != nil {
 			return nil, err
 		}
-		after, limit := core.PageParams(q)
+		after, limit := core.ZeroEveryRow.PageParams(q)
 		page, err := s.renderEnvGroups(r.Context(), pageEnvGroups(out, after, limit, true))
 		if err != nil {
 			return nil, err

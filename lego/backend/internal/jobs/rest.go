@@ -89,10 +89,10 @@ func toJobList(views []JobView) []jobWithCursor {
 
 // filterFromQuery translates Render's ListJobParams query params into a
 // ListFilter. An absent limit is Render's page of 20 (w10/m377), as for
-// deploys; core.QueryLimit rejects a present-but-bad one; see
-// FilterFromStrings for why presence has to be judged here.
+// deploys, a zero the first 1000 jobs (core.ZeroFirstThousand), and a present-but-bad one a
+// 400; see FilterFromStrings for why presence has to be judged here.
 func filterFromQuery(q url.Values) (ListFilter, error) {
-	limit, err := core.QueryLimit(q)
+	limit, err := core.ZeroFirstThousand.QueryPageLimit(q)
 	if err != nil {
 		return ListFilter{}, err
 	}
@@ -101,7 +101,7 @@ func filterFromQuery(q url.Values) (ListFilter, error) {
 		core.QueryArg(q, "createdBefore"), core.QueryArg(q, "createdAfter"),
 		core.QueryArg(q, "startedBefore"), core.QueryArg(q, "startedAfter"),
 		core.QueryArg(q, "finishedBefore"), core.QueryArg(q, "finishedAfter"),
-		q.Get("cursor"), core.PageLimitOrDefault(limit),
+		q.Get("cursor"), limit,
 	)
 }
 

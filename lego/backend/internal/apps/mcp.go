@@ -1496,7 +1496,7 @@ func (s *Service) registerCustomDomainTools(srv *mcp.Server) {
 		if err != nil {
 			return nil, domainListResult{}, err
 		}
-		limit, err := core.ValidatePageLimitOrDefault(in.Limit)
+		limit, err := core.ZeroEveryRow.PageLimitOrDefault(in.Limit)
 		if err != nil {
 			return nil, domainListResult{}, err
 		}
@@ -1691,7 +1691,7 @@ func (s *Service) registerBlueprintTools(srv *mcp.Server) {
 		if err != nil {
 			return nil, listBlueprintSyncsResult{}, err
 		}
-		limit, err := core.ValidatePageLimitOrDefault(in.Limit)
+		limit, err := core.ZeroFirstThousand.PageLimitOrDefault(in.Limit)
 		if err != nil {
 			return nil, listBlueprintSyncsResult{}, err
 		}

@@ -1258,7 +1258,7 @@ func (s *Service) registerBuildSourceRoutes(mux *http.ServeMux) {
 		if err != nil {
 			return nil, err
 		}
-		after, limit := core.PageParams(q)
+		after, limit := core.ZeroEveryRow.PageParams(q)
 		return toBuildSourceList(core.StablePage(views, after, limit, true, func(v BuildSourceView) string { return v.ID })), nil
 	}))
 	mux.HandleFunc("GET /v1/build-sources/{buildSourceId}", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {

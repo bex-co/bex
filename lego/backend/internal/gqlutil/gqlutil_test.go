@@ -101,7 +101,7 @@ func pageSchema(t *testing.T, count int) graphql.Schema {
 					Type: graphql.NewList(itemType),
 					Args: PageArgs(nil),
 					Resolve: func(p graphql.ResolveParams) (any, error) {
-						return Page(p, items, func(i pageItem) string { return i.ID })
+						return Page(p, core.ZeroRefused, items, func(i pageItem) string { return i.ID })
 					},
 				},
 			},
@@ -247,28 +247,42 @@ func TestClampedLimitFloorsAnExplicitZero(t *testing.T) {
 }
 
 func TestPageLimitRangeRejectsOutOfRangeValues(t *testing.T) {
-	if got, set, err := PageLimitRange(map[string]any{}); err != nil || set || got != 0 {
+	refused := core.ZeroRefused
+	if got, set, err := PageLimitRange(map[string]any{}, refused); err != nil || set || got != 0 {
 		t.Fatalf("absent PageLimitRange = (%d, %v, %v), want (0, false, nil)", got, set, err)
 	}
-	if got, err := PageLimitOrDefault(map[string]any{}); err != nil || got != core.DefaultPageLimit {
+	if got, err := PageLimitOrDefault(map[string]any{}, refused); err != nil || got != core.DefaultPageLimit {
 		t.Fatalf("absent PageLimitOrDefault = (%d, %v), want (%d, nil)", got, err, core.DefaultPageLimit)
 	}
 	for _, valid := range []int{1, 20, core.MaxPageLimit} {
-		got, set, err := PageLimitRange(map[string]any{"limit": valid})
+		got, set, err := PageLimitRange(map[string]any{"limit": valid}, refused)
 		if err != nil || !set || got != valid {
 			t.Errorf("PageLimitRange(%d) = (%d, %v, %v), want (%d, true, nil)", valid, got, set, err, valid)
 		}
-		gotDef, err := PageLimitOrDefault(map[string]any{"limit": valid})
+		gotDef, err := PageLimitOrDefault(map[string]any{"limit": valid}, refused)
 		if err != nil || gotDef != valid {
 			t.Errorf("PageLimitOrDefault(%d) = (%d, %v), want (%d, nil)", valid, gotDef, err, valid)
 		}
 	}
 	for _, invalid := range []int{-5, -1, 0, core.MaxPageLimit + 1, 500} {
-		if _, _, err := PageLimitRange(map[string]any{"limit": invalid}); !errors.Is(err, core.ErrBadRequest) {
+		if _, _, err := PageLimitRange(map[string]any{"limit": invalid}, refused); !errors.Is(err, core.ErrBadRequest) {
 			t.Errorf("PageLimitRange(%d) err = %v, want ErrBadRequest", invalid, err)
 		}
-		if _, err := PageLimitOrDefault(map[string]any{"limit": invalid}); !errors.Is(err, core.ErrBadRequest) {
+		if _, err := PageLimitOrDefault(map[string]any{"limit": invalid}, refused); !errors.Is(err, core.ErrBadRequest) {
 			t.Errorf("PageLimitOrDefault(%d) err = %v, want ErrBadRequest", invalid, err)
+		}
+	}
+	// A list that takes a zero reads it as its own page; the other values are
+	// judged as before (w6/m1164).
+	for _, zero := range []core.ZeroLimit{core.ZeroEmpty, core.ZeroFirstThousand, core.ZeroEveryRow} {
+		if got, set, err := PageLimitRange(map[string]any{"limit": 0}, zero); err != nil || !set || got != int(zero) {
+			t.Errorf("PageLimitRange(0) on a %d list = (%d, %v, %v), want (%d, true, nil)", zero, got, set, err, zero)
+		}
+		if got, err := PageLimitOrDefault(map[string]any{"limit": 0}, zero); err != nil || got != int(zero) {
+			t.Errorf("PageLimitOrDefault(0) on a %d list = (%d, %v), want (%d, nil)", zero, got, err, zero)
+		}
+		if _, _, err := PageLimitRange(map[string]any{"limit": -1}, zero); !errors.Is(err, core.ErrBadRequest) {
+			t.Errorf("PageLimitRange(-1) on a %d list err = %v, want ErrBadRequest", zero, err)
 		}
 	}
 }

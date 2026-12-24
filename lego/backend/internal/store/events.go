@@ -380,7 +380,8 @@ type ServiceEventFilter struct {
 	// WithoutRestarts leaves out a Restart's started phase, before the LIMIT:
 	// Render's Restart opens no deploy (w1/m1201).
 	WithoutRestarts bool
-	// Limit caps the page (<1 or >core.MaxPageLimit clamps to core.DefaultPageLimit).
+	// Limit caps the page (<1 or >core.MaxPageLimit clamps to core.DefaultPageLimit,
+	// but for the first 1000 a zero limit reads, core.ZeroFirstThousand).
 	Limit int
 }
 
@@ -725,8 +726,10 @@ LIMIT $9`
 // ListServiceEvents returns one service's composed activity feed, newest first.
 // Audit, deploy, and fact rows all use the immutable control-plane app id.
 func (s *PGStore) ListServiceEvents(ctx context.Context, appID, ownerWorkspace string, f ServiceEventFilter) ([]ServiceEventRow, error) {
+	// A zero limit's first 1000 (core.ZeroFirstThousand) is the one page
+	// past Render's 100 a caller can ask for (w6/m1164).
 	limit := f.Limit
-	if limit < 1 || limit > core.MaxPageLimit {
+	if (limit < 1 || limit > core.MaxPageLimit) && !core.ZeroFirstThousand.IsPage(limit) {
 		limit = core.DefaultPageLimit
 	}
 	rows, err := s.Pool.Query(ctx, serviceEventsQuery,

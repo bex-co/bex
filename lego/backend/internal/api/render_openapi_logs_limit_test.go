@@ -121,9 +121,9 @@ func TestRESTListsRefuseALimitInRendersWords(t *testing.T) {
 		{values + "limit=101", "invalid limit: too large", ""},
 		{tail + "limit=101", "invalid limit: too large", ""},
 		// A zero: the log reads' sentence, which they answer once the scope
-		// holds (TestRenderLogReadsAnswerAScopeTheyCannotFindInRendersWords).
-		// Render's other lists take it, which bex's do not yet (w6/375).
-		{"/v1/services?limit=0", "limit must be greater than 0", ""},
+		// holds (TestRenderLogReadsAnswerAScopeTheyCannotFindInRendersWords),
+		// and the sandbox lists' below. Render's other lists take it
+		// (TestRESTListsAnswerAZeroLimitAsRendersDo, w6/m1164).
 		// The sandbox lists: a zero in their own words, and the group list
 		// with the pinned vocabulary's code.
 		{"/v1/sandboxes?ownerId=tea-a&limit=0", "invalid limit: must be at least 1", ""},

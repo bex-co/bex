@@ -141,7 +141,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			return (len(names) == 0 || slices.Contains(names, p.Name)) &&
 				created.ContainsTime(p.CreatedAt) && updated.ContainsTime(p.UpdatedAt)
 		})
-		after, limit := core.PageParams(q)
+		after, limit := core.ZeroEveryRow.PageParams(q)
 		ps = core.StablePage(ps, after, limit, true, func(p ProjectView) string { return p.ID })
 		rendered, err := s.renderProjects(r.Context(), ps)
 		if err != nil {

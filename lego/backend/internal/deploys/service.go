@@ -35,6 +35,7 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/errgroup"
 	"k8s.io/utils/ptr"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -565,14 +566,13 @@ type ListFilter struct {
 // (400): events falls back to its default window, but deploys has none —
 // silently dropping a bound (or turning a negative limit into "absent",
 // which the store reads <=0 as) would return the default page as if it were
-// the filtered one. A limit is 0 (absent, the store's page) or Render's
-// 1-100, and every status is one of Render's: a status outside them would
-// answer an empty list as if no deploy had it (w37/m978).
+// the filtered one. A limit is 0 (absent, the store's page), Render's 1-100,
+// or the first 1000 a zero limit reads (core.ZeroFirstThousand, w6/m1164),
+// and every status is one of Render's: a status outside them would answer an
+// empty list as if no deploy had it (w37/m978).
 func FilterOf(statuses []string, createdBefore, createdAfter, updatedBefore, updatedAfter, finishedBefore, finishedAfter *string, cursor string, limit int) (ListFilter, error) {
-	if limit != 0 {
-		if err := core.CheckLimitRange(int64(limit), core.MaxPageLimit); err != nil {
-			return ListFilter{}, err
-		}
+	if err := core.ZeroFirstThousand.CheckPageLimit(limit); err != nil {
+		return ListFilter{}, err
 	}
 	if known := store.DeployStatuses(); slices.ContainsFunc(statuses, func(status string) bool { return !slices.Contains(known, status) }) {
 		return ListFilter{}, errUnknownDeployStatus
@@ -648,11 +648,23 @@ func (s *Service) listFetched(ctx context.Context, a *appv1alpha1.App, filter Li
 	// row is judged on its own record, and the verb decides.
 	origins, _ := s.buildOrigins(ctx, a, deploys...)
 	out := make([]DeployView, len(deploys))
+	// A static site reads each row's retained publication from the cluster,
+	// up to a zero limit's 1000 rows (core.ZeroFirstThousand), so the reads
+	// run a few at a time rather than one after another.
+	var rows errgroup.Group
+	rows.SetLimit(restoreViewReads)
 	for i, d := range deploys {
-		out[i] = s.restoreView(ctx, a, d, origins)
+		rows.Go(func() error {
+			out[i] = s.restoreView(ctx, a, d, origins)
+			return nil
+		})
 	}
+	_ = rows.Wait()
 	return out, nil
 }
+
+// restoreViewReads is how many rows' static publications a list reads at once.
+const restoreViewReads = 8
 
 // restoreView is view with whether d's build can still be rolled back to, as
 // the verb judges it (restoreRefusal, and a static site's retained
