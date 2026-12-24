@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { csvTextField, quoteCsvField } from "@/common/lib/csv";
 import type { BillingInvoice, ChargeLine } from "../hooks/use-usage";
 import { isUnnamedWorkspaceResource } from "./charge-labels";
 import { currentPeriod, type ChargeCategory } from "./charges";
@@ -89,7 +90,10 @@ export function parsePendingInvoicePeriod(
 }
 
 /** True when `period` ("YYYY-MM") is strictly after the current calendar month. */
-export function isFuturePeriod(period: string, now: Date = new Date()): boolean {
+export function isFuturePeriod(
+  period: string,
+  now: Date = new Date(),
+): boolean {
   return period > currentPeriod(now);
 }
 
@@ -127,19 +131,6 @@ export function pendingInvoiceViewHref(period: string): string | null {
   return `/pending-invoice/${monthName}/${year}/view`;
 }
 
-/** RFC-4180 CSV cell escaping (matches Render's `ChargesTableSummary`). */
-export function escapeCsvCell(value: string): string {
-  if (
-    value.includes('"') ||
-    value.includes(",") ||
-    value.includes("\n") ||
-    value.includes("\r")
-  ) {
-    return `"${value.replaceAll('"', '""')}"`;
-  }
-  return value;
-}
-
 /** Filename Render's invoice/usage CSV download uses. */
 export function invoiceCsvFileName(period: string): string {
   const safe = period.replace(/[^A-Za-z0-9_-]/g, "");
@@ -156,6 +147,10 @@ export interface InvoiceCsvLabels {
 /**
  * Build Render's invoice/usage CSV export:
  * `invoice_date,charge_type,name,charge,rate,usage,cost`
+ *
+ * Fields are quoted as Render's `ChargesTableSummary` quotes them. The name
+ * column alone is a csvTextField, a difference from Render the user signed off
+ * (docs/ADR018/billing-invoicing.md); the amounts stay as they are.
  */
 export function buildInvoiceCsv(
   period: string,
@@ -179,16 +174,16 @@ export function buildInvoiceCsv(
           ? `${line.quantity} ${line.unit}`
           : line.quantity;
         rows.push([
-          period,
-          chargeType,
-          resourceName,
-          chargeLabel,
-          labels.rate(line),
-          usageLabel,
-          labels.cost(line.costUsd),
+          quoteCsvField(period),
+          quoteCsvField(chargeType),
+          csvTextField(resourceName),
+          quoteCsvField(chargeLabel),
+          quoteCsvField(labels.rate(line)),
+          quoteCsvField(usageLabel),
+          quoteCsvField(labels.cost(line.costUsd)),
         ]);
       }
     }
   }
-  return rows.map((row) => row.map(escapeCsvCell).join(",")).join("\n");
+  return rows.map((row) => row.join(",")).join("\n");
 }

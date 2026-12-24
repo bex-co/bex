@@ -15,7 +15,6 @@
 import { describe, expect, it } from "vitest";
 import {
   buildInvoiceCsv,
-  escapeCsvCell,
   invoiceCsvFileName,
   invoicePeriod,
   isFuturePeriod,
@@ -90,10 +89,7 @@ describe("invoice-view helpers (w3/149)", () => {
     expect(pendingInvoiceViewHref("bad")).toBeNull();
   });
 
-  it("escapes CSV cells per RFC 4180 and sanitizes filenames", () => {
-    expect(escapeCsvCell("plain")).toBe("plain");
-    expect(escapeCsvCell('a, "b"')).toBe('"a, ""b"""');
-    expect(escapeCsvCell("line1\nline2")).toBe('"line1\nline2"');
+  it("sanitizes the CSV's filename", () => {
     expect(invoiceCsvFileName("2026-10")).toBe("download-2026-10.csv");
   });
 
@@ -128,6 +124,54 @@ describe("invoice-view helpers (w3/149)", () => {
         "invoice_date,charge_type,name,charge,rate,usage,cost",
         '2026-10,Services,"api, ""prod""",Compute (starter),$0.0097/hr,720 hr,$7.00',
       ].join("\n"),
+    );
+  });
+
+  describe("the CSV's name column", () => {
+    const row = (serviceName: string) => {
+      const categories = groupByCategory([
+        {
+          serviceId: "srv-1",
+          serviceName,
+          deleted: false,
+          resourceKind: "service",
+          costUsd: "-1.50",
+          charges: [
+            {
+              kind: "instance_seconds",
+              tier: "",
+              unit: "",
+              rateUsd: "-0.5",
+              quantity: "-3",
+              costUsd: "-1.50",
+            },
+          ],
+        },
+      ]);
+      return buildInvoiceCsv("2026-10", categories, {
+        category: () => "Services",
+        charge: () => "Credit",
+        rate: (c) => c.rateUsd ?? "",
+        cost: (v) => v,
+      }).split("\n")[1];
+    };
+
+    // The other columns keep their leading minus: an amount stays a number.
+    it.each([
+      ["=1+1", "'=1+1"],
+      ["+1", "'+1"],
+      ["-1", "'-1"],
+      ["@SUM(A1)", "'@SUM(A1)"],
+      ['=SUM(A1,"b")', `"'=SUM(A1,""b"")"`],
+    ])("keeps %s as text, and only there", (name, field) => {
+      expect(row(name)).toBe(`2026-10,Services,${field},Credit,-0.5,-3,-1.50`);
+    });
+
+    it.each(["api", "my-api", "a=b", "team@example.com", "café 1+1", "'web'"])(
+      "writes the ordinary name %s unchanged",
+      (name) => {
+        expect(row(name)).toBe(`2026-10,Services,${name},Credit,-0.5,-3,-1.50`);
+      },
     );
   });
 });

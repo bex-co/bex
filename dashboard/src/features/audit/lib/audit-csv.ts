@@ -1,3 +1,4 @@
+import { csvTextField } from "@/common/lib/csv";
 import { config } from "@/config/config";
 
 // Render's audit-log export (render.com/docs/audit-logs): a workspace admin
@@ -105,17 +106,6 @@ export async function fetchAuditLogRange(
 }
 
 /**
- * A spreadsheet treats a cell starting with one of these as a formula; names
- * in the log are tenant-controlled, so such a cell is prefixed to stay text.
- */
-const FORMULA_LEAD = /^[=+\-@\t\r]/;
-
-function csvCell(value: string): string {
-  const text = FORMULA_LEAD.test(value) ? `'${value}` : value;
-  return /[",\n\r]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
-}
-
-/**
  * How Render names a person who has deleted their account (w9/099): the
  * export's actor column and the Audit Log table's actor cell (w9/101) alike.
  */
@@ -146,5 +136,7 @@ export function auditLogsToCSV(logs: RenderAuditLog[]): string {
       JSON.stringify(log.metadata ?? {}),
     ]);
   }
-  return rows.map((row) => row.map(csvCell).join(",")).join("\r\n") + "\r\n";
+  return (
+    rows.map((row) => row.map(csvTextField).join(",")).join("\r\n") + "\r\n"
+  );
 }
