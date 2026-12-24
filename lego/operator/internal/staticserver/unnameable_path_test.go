@@ -297,13 +297,15 @@ func TestAnUnnameableRewriteTargetIsAMiss(t *testing.T) {
 func TestPeersRouteByTheObjectAPathNames(t *testing.T) {
 	origin := newFakeOrigin(map[string]Object{})
 	pool := newPool(t, peerSite, origin, nil)
-	// A file replica 1 owns whose spelling with a trailing space replica 0
-	// would own, were it routed by that spelling.
+	// A file replica 1 owns whose spelling with a trailing tab replica 0 would
+	// own, were it routed by that spelling. A space can leave every owner as it
+	// was: fnv-1a's lowest bit is the parity of the bytes' lowest bits, and it
+	// alone decides between two ports that differ in it, as macOS hands out.
 	peers := pool[0].h.peers
 	var p string
 	for n := range 1000 {
 		candidate := fmt.Sprintf("/f%d.txt", n)
-		if peers.owner(peerSite.cacheKey(candidate)) == pool[1].addr && peers.owner(peerSite.cacheKey(candidate+" ")) == pool[0].addr {
+		if peers.owner(peerSite.cacheKey(candidate)) == pool[1].addr && peers.owner(peerSite.cacheKey(candidate+"\t")) == pool[0].addr {
 			p = candidate
 			break
 		}
@@ -312,7 +314,7 @@ func TestPeersRouteByTheObjectAPathNames(t *testing.T) {
 		t.Fatal("no path splits its owners")
 	}
 	origin.objs[key(strings.TrimPrefix(p, "/"))] = Object{Body: []byte("f"), ContentType: "text/plain"}
-	for i, path := range []string{p, p + "%20", p + "%0a"} {
+	for i, path := range []string{p, p + "%09", p + "%20", p + "%0a"} {
 		res, body := getVia(t, pool[0], path, nil)
 		want := "HIT"
 		if i == 0 {

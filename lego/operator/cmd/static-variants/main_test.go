@@ -461,7 +461,9 @@ func TestTheManifestLeavesOutWhatTheStoreCannotName(t *testing.T) {
 // variant whose own key the store can name and no other, and is served
 // identity without them.
 func TestTheStepNamesOnlyKeysTheStoreCanName(t *testing.T) {
-	d := newDirs(t)
+	// Relative, because macOS refuses a whole path of 1,024 bytes.
+	t.Chdir(filepath.Dir(newDirs(t).site))
+	d := dirs{site: "out", out: filepath.Join("variants", "encoded"), staging: filepath.Join("variants", "partial")}
 	variantPrefix := identity.StaticVariantPrefix(testPrefix)
 	dirs := strings.Repeat(strings.Repeat("d", 199)+"/", 4)
 	// path is the site path whose key under testPrefix is keyBytes long.

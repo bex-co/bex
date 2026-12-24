@@ -52,16 +52,22 @@ func runPublish(t *testing.T, endpoint string, args ...string) (int, string) {
 	return code, stderr.String()
 }
 
-// writeTree writes files (slash paths) under a new directory.
+// writeTree writes files (slash paths) under a new directory, through an
+// os.Root as the upload reads them: macOS refuses a whole path of 1,024 bytes.
 func writeTree(t *testing.T, files map[string]string) string {
 	t.Helper()
 	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
 	for name, body := range files {
-		p := filepath.Join(dir, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		p := filepath.FromSlash(name)
+		if err := root.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		if err := root.WriteFile(p, []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
