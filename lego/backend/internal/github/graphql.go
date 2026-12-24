@@ -84,7 +84,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 		"gitConnection": &graphql.Field{
 			Type:              gitConnectionGQLType,
 			Args:              ownerIDArg,
-			DeprecationReason: "A workspace can hold several GitHub connections (ADR078); use gitConnections. This returns the oldest connection only.",
+			DeprecationReason: "A workspace can hold several GitHub connections; use gitConnections. This returns the oldest connection only.", // ADR078
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				connection, err := s.GetConnection(p.Context, gqlutil.Str(p.Args, "ownerId"))
 				if err != nil {

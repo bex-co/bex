@@ -337,7 +337,7 @@ var diskSnapshotHealthGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"state": gqlutil.StrField(func(v DiskSnapshotHealth) any { return v.State }),
 		"reason": func() *graphql.Field {
 			f := gqlutil.StrField(func(v DiskSnapshotHealth) any { return v.Reason })
-			f.Description = "unavailable: the operator's DiskReady reason code; failing: the stage the last backup stopped at (read, upload, config); otherwise empty."
+			f.Description = "unavailable: a code for why the disk is not ready; failing: the stage the last backup stopped at (read, upload, config); otherwise empty."
 			return f
 		}(),
 		"lastSnapshotAt": gqlutil.TimeField(func(v DiskSnapshotHealth) any { return v.LastSnapshotAt }),

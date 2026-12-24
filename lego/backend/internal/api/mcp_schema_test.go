@@ -183,17 +183,105 @@ func protectedPhraseRequests(text string) []string {
 // four tools kept describing the phrase after w8/187 retired it, two of them
 // beside a confirm argument that said it was ignored.
 func TestMCPToolsAskForNoPhraseInAProtectedEnvironment(t *testing.T) {
-	check := func(tool, where, text string) {
+	walkBexToolTexts(t, func(tool, where, text string) {
 		for _, sentence := range protectedPhraseRequests(text) {
 			t.Errorf("%s: %s asks for a confirmation phrase in a protected environment, which asks for none: %q", tool, where, sentence)
 		}
-	}
+	})
+}
+
+// walkBexToolTexts visits what tools/list says of every tool in words: its
+// title, its description and every description in its two schemas.
+func walkBexToolTexts(t *testing.T, visit func(tool, where, text string)) {
+	t.Helper()
 	for _, tool := range listBexTools(t, fullyWiredServer()).Tools {
-		check(tool.Name, "description", tool.Description)
+		visit(tool.Name, "title", tool.Title)
+		visit(tool.Name, "description", tool.Description)
 	}
 	walkBexToolSchemas(t, func(tool, side string, tree any) {
-		walkDescriptions(tree, side, func(path, desc string) { check(tool, path, desc) })
+		walkDescriptions(tree, side, func(path, desc string) { visit(tool, path, desc) })
 	})
+}
+
+// bexInternalRe matches what a customer cannot look up in a description: a
+// board item, an ADR, a server setting, and the components and Kubernetes
+// objects bex runs a resource on.
+var bexInternalRe = regexp.MustCompile(`\bw\d+(?:-[a-z]+)?/|\bADR ?\d+|\bBEX_[A-Z_]+|\bCNPG\b|\bCloudNativePG\b|\bLoki\b|\bKubernetes\b|\bApp name\b|\bCR names?\b|\bthe operator\b|\bspec\.[a-z]|\b[Pp]ods?\b`)
+
+// TestMCPDescriptionsNameNoBexInternals guards w34-routine/589: tools/list is
+// the product's documentation for every agent that connects, and 72 of its
+// descriptions cited bex's own board, ADRs, settings and components. Say what
+// the tool does, and keep the history in a Go comment beside the text.
+// /mcp/cloud-agents serves a subset of these tools.
+func TestMCPDescriptionsNameNoBexInternals(t *testing.T) {
+	walkBexToolTexts(t, func(tool, where, text string) {
+		if hit := bexInternalRe.FindString(text); hit != "" {
+			t.Errorf("%s: %s names %q, which means nothing to a customer: %q", tool, where, hit, text)
+		}
+	})
+}
+
+// TestGraphQLDescriptionsNameNoBexInternals is the same guard for the
+// descriptions and deprecation reasons GraphQL introspection answers.
+func TestGraphQLDescriptionsNameNoBexInternals(t *testing.T) {
+	texts := 0
+	walkGraphQLTexts(servedIntrospection(t), "", func(path, text string) {
+		texts++
+		if hit := bexInternalRe.FindString(text); hit != "" {
+			t.Errorf("%s names %q, which means nothing to a customer: %q", path, hit, text)
+		}
+	})
+	if texts == 0 {
+		t.Fatal("introspection answered no description; the guard would be vacuous")
+	}
+}
+
+// walkGraphQLTexts visits every description and deprecation reason of an
+// introspection answer with the dotted names that lead to it.
+func walkGraphQLTexts(node any, path string, visit func(path, text string)) {
+	switch n := node.(type) {
+	case map[string]any:
+		if name, ok := n["name"].(string); ok {
+			path = strings.TrimPrefix(path+"."+name, ".")
+		}
+		for _, key := range []string{"description", "deprecationReason"} {
+			if text, ok := n[key].(string); ok && text != "" {
+				visit(path, text)
+			}
+		}
+		for _, child := range n {
+			walkGraphQLTexts(child, path, visit)
+		}
+	case []any:
+		for _, child := range n {
+			walkGraphQLTexts(child, path, visit)
+		}
+	}
+}
+
+func TestBexInternalDetection(t *testing.T) {
+	for text, want := range map[string]string{
+		"without any writes — zero side effects (w2/m29)":              "w2/",
+		"restricted to workspace Admins (w34-routine/562)":             "w34-routine/",
+		"the disk attached to a service (ADR082)":                      "ADR082",
+		"With BEX_LOKI_URL configured, lines survive":                  "BEX_LOKI_URL",
+		"the service id (bex App name)":                                "App name",
+		"during CNPG's pg_upgrade":                                     "CNPG",
+		"served from the request-log store (Loki)":                     "Loki",
+		"KeyValue CR names":                                            "CR names",
+		"everything the operator derived from it":                      "the operator",
+		"its fixed spec.replicas count":                                "spec.r",
+		"the service's pods roll":                                      "pods",
+		"not a platform-reserved name such as BEX_* or PATH":           "",
+		"the GitHub App is not configured on this bex deployment":      "",
+		"preview the resolved spec without any writes":                 "",
+		"src/**, w/o a leading slash; may operate the database":        "",
+		"the service id (srv-…, or crn-… for a cron job), as returned": "",
+	} {
+		if got := bexInternalRe.FindString(text); got != want {
+			t.Errorf("%q: found %q, want %q", text, got, want)
+		}
+	}
 }
 
 func TestProtectedPhraseRequestDetection(t *testing.T) {

@@ -155,7 +155,7 @@ func (s *Service) planCapacityBlockers(ctx context.Context, id, plan, caller str
 
 var planChangeBlockerGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name:        "WorkspacePlanChangeBlocker",
-	Description: "One refusal changeWorkspacePlan would give for a plan (w3/m708): Render's plan page names each under Plan selection errors before Select plan.",
+	Description: "One refusal changeWorkspacePlan would give for a plan: Render's plan page names each under Plan selection errors before Select plan.", // w3/m708
 	Fields: graphql.Fields{
 		"kind": gqlutil.ReqStrField(func(b core.DowngradePrecondition) any { return b.Kind }),
 		"items": gqlutil.Typed(graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(graphql.String))),

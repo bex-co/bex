@@ -109,7 +109,7 @@ type envGroupFileArgs struct {
 
 type linkEnvGroupArgs struct {
 	ID         string     `json:"id" jsonschema:"the env group id (evg-...)"`
-	ServiceID  string     `json:"serviceId" jsonschema:"the service id (bex App name) to link/unlink"`
+	ServiceID  string     `json:"serviceId" jsonschema:"the service id (srv-…, or crn-… for a cron job) to link/unlink, as returned by list_services"`
 	DeployMode DeployMode `json:"deployMode,omitempty" jsonschema:"how the change reaches the service, as Render's DeployMode: BUILD_AND_DEPLOY rebuilds and deploys (a build source: rebuilds it), DEPLOY_ONLY deploys the build it serves, NO_DEPLOY waits for its next deploy. Omitted: BUILD_AND_DEPLOY for a service built from its own repo, DEPLOY_ONLY for any other, NO_DEPLOY when Auto-Deploy is off on a repo-backed service, the service is suspended, or it is a build source"`
 }
 

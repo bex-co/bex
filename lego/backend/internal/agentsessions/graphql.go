@@ -400,7 +400,7 @@ var agentSessionPRAutoMergeGQLType = graphql.NewObject(graphql.ObjectConfig{
 
 var agentSessionCostGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name:        "AgentSessionCost",
-	Description: "What the session has cost so far, in USD decimal strings: its platform-route model requests and its attributed sandbox compute (ADR094 D7).",
+	Description: "What the session has cost so far, in USD decimal strings: its platform-route model requests and its attributed sandbox compute.", // ADR094 D7
 	Fields: graphql.Fields{
 		"modelUSD":   gqlutil.ReqStrField(func(v Cost) any { return v.ModelUSD }),
 		"computeUSD": gqlutil.ReqStrField(func(v Cost) any { return v.ComputeUSD }),
@@ -485,7 +485,7 @@ var agentSessionOutcomeGQLType = graphql.NewObject(graphql.ObjectConfig{
 			}
 			return files
 		}),
-		"result": jsonTextField("The current turn's last valid final structured result (ADR094 D5) as JSON text, or null.", func(v Outcome) any { return resolved(v.Result, v.loadResult) }),
+		"result": jsonTextField("The current turn's last valid final structured result as JSON text, or null.", func(v Outcome) any { return resolved(v.Result, v.loadResult) }), // ADR094 D5
 		"cost": gqlutil.Typed(agentSessionCostGQLType, func(v Outcome) any {
 			cost := resolved(v.Cost, v.loadCost)
 			if cost == nil {
@@ -615,7 +615,7 @@ var agentSessionGQLType = graphql.NewObject(graphql.ObjectConfig{
 			return gqlTime(*v.ArchivedAt)
 		})},
 		"pendingMessages": &graphql.Field{Type: graphql.NewNonNull(graphql.Int),
-			Description: "How many queued messages wait to run as this session's next turns (ADR047 D12); set on lists and single-session reads.",
+			Description: "How many queued messages wait to run as this session's next turns; set on lists and single-session reads.", // ADR047 D12
 			Resolve:     gqlutil.Field(func(v View) any { return resolved(v.PendingMessages, v.loadPending) })},
 		"queuedMessages": &graphql.Field{Type: graphql.NewList(graphql.NewNonNull(queuedMessageGQLType)),
 			Description: "The messages waiting to run, next first; only on a single-session read.",
@@ -706,10 +706,10 @@ var transcriptTurnGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name: "AgentSessionTranscriptTurn",
 	Fields: graphql.Fields{
 		"attachments": &graphql.Field{Type: graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(turnAttachmentGQLType))),
-			Description: "The files this turn attached (ADR095), as recorded when it was accepted.",
+			Description: "The files this turn attached, as recorded when it was accepted.", // ADR095
 			Resolve:     gqlutil.Field(func(v TranscriptTurn) any { return v.Attachments })},
 		"skills": &graphql.Field{Type: graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(agentSessionSkillGQLType))),
-			Description: "The workspace skills this turn invoked (ADR099).",
+			Description: "The workspace skills this turn invoked.", // ADR099
 			Resolve:     gqlutil.Field(func(v TranscriptTurn) any { return v.Skills })},
 		"turn":                &graphql.Field{Type: graphql.NewNonNull(graphql.Int), Resolve: gqlutil.Field(func(v TranscriptTurn) any { return v.Turn })},
 		"prompt":              &graphql.Field{Type: graphql.NewNonNull(graphql.String), Resolve: gqlutil.Field(func(v TranscriptTurn) any { return v.Prompt })},
@@ -724,8 +724,9 @@ var transcriptTurnGQLType = graphql.NewObject(graphql.ObjectConfig{
 			}
 			return gqlTime(*v.CompletedAt)
 		})},
-		"outputSchema":   jsonTextField("The JSON Schema the turn was accepted with (ADR094 D5), as JSON text, or null for a free-form turn.", func(v TranscriptTurn) any { return v.OutputSchema }),
-		"interrupted":    &graphql.Field{Type: graphql.NewNonNull(graphql.Boolean), Description: "A person stopped the turn before it ended on its own (ADR047 D12).", Resolve: gqlutil.Field(func(v TranscriptTurn) any { return v.Interrupted })},
+		// outputSchema is ADR094 D5, interrupted ADR047 D12.
+		"outputSchema":   jsonTextField("The JSON Schema the turn was accepted with, as JSON text, or null for a free-form turn.", func(v TranscriptTurn) any { return v.OutputSchema }),
+		"interrupted":    &graphql.Field{Type: graphql.NewNonNull(graphql.Boolean), Description: "A person stopped the turn before it ended on its own.", Resolve: gqlutil.Field(func(v TranscriptTurn) any { return v.Interrupted })},
 		"outputRequired": &graphql.Field{Type: graphql.NewNonNull(graphql.Boolean), Resolve: gqlutil.Field(func(v TranscriptTurn) any { return v.OutputRequired })},
 		"result":         jsonTextField("The agent's last valid structured result for the turn as JSON text, readable while the turn runs, or null.", func(v TranscriptTurn) any { return v.Result }),
 		"resultFinal":    &graphql.Field{Type: graphql.NewNonNull(graphql.Boolean), Description: "The agent declared result final; only a final result becomes outcome.result.", Resolve: gqlutil.Field(func(v TranscriptTurn) any { return v.ResultFinal })},
@@ -762,7 +763,7 @@ var transcriptTurnGQLType = graphql.NewObject(graphql.ObjectConfig{
 
 var turnModelCostGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name:        "AgentSessionTurnModelCost",
-	Description: "One turn's platform-route model requests (ADR091 D6). Token counts are display only.",
+	Description: "One turn's platform-route model requests. Token counts are display only.", // ADR091 D6
 	Fields: graphql.Fields{
 		"turn":     &graphql.Field{Type: graphql.NewNonNull(graphql.Int), Resolve: gqlutil.Field(func(v TurnModelCost) any { return v.Turn })},
 		"costUsd":  gqlutil.ReqStrField(func(v TurnModelCost) any { return v.CostUSD }),
@@ -782,7 +783,7 @@ var turnModelCostGQLType = graphql.NewObject(graphql.ObjectConfig{
 
 var agentSessionTreeGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name:        "AgentSessionTree",
-	Description: "The tree of agent sessions a session belongs to (ADR102): its root and every session below it.",
+	Description: "The tree of agent sessions a session belongs to: its root and every session below it.", // ADR102
 	Fields: graphql.Fields{
 		"rootSessionId": gqlutil.ReqStrField(func(v Tree) any { return v.RootSessionID }),
 		"sessions":      &graphql.Field{Type: graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(agentSessionGQLType))), Description: "The root first, then by depth and creation time.", Resolve: gqlutil.Field(func(v Tree) any { return v.Sessions })},
@@ -791,7 +792,7 @@ var agentSessionTreeGQLType = graphql.NewObject(graphql.ObjectConfig{
 
 var modelCostGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name:        "AgentSessionModelCost",
-	Description: "What a session's platform-route model requests cost (provider cost + 30%), in total and per turn (ADR091 D6). A session on the workspace's own model key records none.",
+	Description: "What a session's platform-route model requests cost (provider cost + 30%), in total and per turn. A session on the workspace's own model key records none.", // ADR091 D6
 	Fields: graphql.Fields{
 		"sessionId":   gqlutil.ReqStrField(func(v ModelCost) any { return v.SessionID }),
 		"modelSource": &graphql.Field{Type: graphql.NewNonNull(agentModelSourceGQLEnum), Description: "The model route the session runs on: PLATFORM (bex bills its requests) or BYO (the workspace's own provider bills them, so cost stays 0.00).", Resolve: gqlutil.Field(func(v ModelCost) any { return v.ModelSource })},
@@ -812,7 +813,7 @@ var transcriptPageGQLType = graphql.NewObject(graphql.ObjectConfig{
 
 var agentSessionSecretGQLInput = graphql.NewInputObject(graphql.InputObjectConfig{
 	Name:        "AgentSessionSecretInput",
-	Description: "An inline secret for one agent session (ADR098): the agent reads it as the env var name. Write-only.",
+	Description: "An inline secret for one agent session: the agent reads it as the env var name. Write-only.", // ADR098
 	Fields: graphql.InputObjectConfigFieldMap{
 		"name":  &graphql.InputObjectFieldConfig{Type: graphql.NewNonNull(graphql.String)},
 		"value": &graphql.InputObjectFieldConfig{Type: graphql.NewNonNull(graphql.String), Description: "1 B to 32 KiB; never returned, redacted from the transcript."},
@@ -840,7 +841,7 @@ var repoStepGQLType = graphql.NewObject(graphql.ObjectConfig{
 
 var repoEnvironmentGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name:        "AgentRepoEnvironment",
-	Description: "A repository's environment for agent sessions (ADR109): setup steps run before the agent, checks it runs before delivering.",
+	Description: "A repository's environment for agent sessions: setup steps run before the agent, checks it runs before delivering.", // ADR109
 	Fields: graphql.Fields{
 		"ownerId": gqlutil.ReqStrField(func(v RepoEnvironment) any { return v.OwnerID }),
 		"repo":    gqlutil.ReqStrField(func(v RepoEnvironment) any { return v.Repo }),
@@ -1005,7 +1006,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 		},
 		"agentSessionToolOutput": &graphql.Field{
 			Type:        graphql.NewNonNull(toolOutputGQLType),
-			Description: "The complete output of one tool call whose transcript part is flagged fullOutput (w10/m18). Not found when no full copy was kept.",
+			Description: "The complete output of one tool call whose transcript part is flagged fullOutput. Not found when no full copy was kept.", // w10/m18
 			Args: graphql.FieldConfigArgument{
 				"id":         gqlutil.ReqArg(graphql.String),
 				"turn":       gqlutil.ReqArg(graphql.Int),
@@ -1024,7 +1025,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 		"agentSessionModelCost": gqlutil.IDVerb(graphql.NewNonNull(modelCostGQLType), s.ModelCost),
 		"agentAttachment": &graphql.Field{
 			Type:        attachmentGQLType,
-			Description: "One agent attachment with a fresh 15-minute downloadUrl (ADR095).",
+			Description: "One agent attachment with a fresh 15-minute downloadUrl.", // ADR095
 			Args:        graphql.FieldConfigArgument{"id": gqlutil.ReqArg(graphql.String)},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				return s.GetAttachment(p.Context, gqlutil.Str(p.Args, "id"))

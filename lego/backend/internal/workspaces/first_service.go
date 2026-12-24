@@ -104,6 +104,6 @@ func (s *Service) holdsService(ctx context.Context, workspaceID string) (bool, e
 // argument. GraphQL-only: Render's REST and MCP have no such read.
 func (s *Service) firstServiceCreationCompletedField() *graphql.Field {
 	field := gqlutil.KeyVerb(graphql.NewNonNull(graphql.Boolean), "ownerId", s.FirstServiceCreationCompleted)
-	field.Description = "Whether the workspace has ever created a service, a Postgres or a Key Value, deleted ones included (w1/m686)."
+	field.Description = "Whether the workspace has ever created a service, a Postgres or a Key Value, deleted ones included." // w1/m686
 	return field
 }

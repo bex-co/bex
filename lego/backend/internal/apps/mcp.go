@@ -77,7 +77,7 @@ var (
 // (opaque, round-tripped from list_services; legacy hand-applied CRs fall
 // back to the App name — w1/m46).
 type serviceArgs struct {
-	ServiceID string `json:"serviceId" jsonschema:"the service id, as returned by list_services"`
+	ServiceID string `json:"serviceId" jsonschema:"the service id (srv-…, or crn-… for a cron job), as returned by list_services"`
 }
 
 // listServicesArgs takes Render's includePreviews (w4/660), type and mode
@@ -130,13 +130,14 @@ type scaleArgs struct {
 // them work. The parity pin classifies update_service as Extension — see
 // internal/api/mcp_parity_ledger_test.go.
 type updateServiceArgs struct {
-	ServiceID   string  `json:"serviceId" jsonschema:"the service id, as returned by list_services"`
+	ServiceID   string  `json:"serviceId" jsonschema:"the service id (srv-…, or crn-… for a cron job), as returned by list_services"`
 	DisplayName *string `json:"displayName,omitempty" jsonschema:"the human-facing service label; empty clears it and falls back to the immutable service name"`
-	// Plan is a BILLING change: it resizes the pod and rolls it, and the
-	// workspace is charged at the new rate. Folded from update_service_plan
-	// (w1/m74) because REST carries it in the same PATCH body; the payment and
-	// plan-billing gates in the Service layer are unchanged by the fold.
-	Plan *string `json:"plan,omitempty" jsonschema:"the instance plan/size, e.g. starter, standard, pro, pro_plus, pro_max (pro_ultra is temporarily unavailable: INSTANCE_TYPE_UNAVAILABLE). Changing it resizes the pod, rolls the service, and CHANGES WHAT THE WORKSPACE IS BILLED. Moving a paid service to free clears its preDeployCommand, which is available only on paid plans. Pass dryRun:true to preview it without any writes"`
+	// Plan is a BILLING change: the next deploy resizes the instances, and the
+	// workspace is charged at the new rate from then (w6/m609). Folded from
+	// update_service_plan (w1/m74) because REST carries it in the same PATCH
+	// body; the payment and plan-billing gates in the Service layer are
+	// unchanged by the fold.
+	Plan *string `json:"plan,omitempty" jsonschema:"the instance plan/size, e.g. starter, standard, pro, pro_plus, pro_max (pro_ultra is temporarily unavailable: INSTANCE_TYPE_UNAVAILABLE). Changing it resizes the service's instances and CHANGES WHAT THE WORKSPACE IS BILLED, both from the next deploy. Moving a paid service to free clears its preDeployCommand, which is available only on paid plans. Pass dryRun:true to preview it without any writes"`
 	// DryRun mirrors PATCH /v1/services/{id}: the whole patch's checks with zero
 	// writes, answered with the service as the patch would leave it (w5/m116).
 	DryRun bool `json:"dryRun,omitempty" jsonschema:"if true, check the whole update and return the service as it would leave it, without any writes (zero side effects)"`
@@ -157,20 +158,20 @@ type updateServiceArgs struct {
 	StartCommand            *string                  `json:"startCommand,omitempty" jsonschema:"the command used to start the service — Render's Docker Command for a Docker service, Start Command for a native runtime; empty restores the image default where supported. A service linked to a native-runtime build source keeps one: empty is refused"`
 	DockerfilePath          *string                  `json:"dockerfilePath,omitempty" jsonschema:"path to the Dockerfile relative to rootDir; empty restores Dockerfile. Triggers a fresh build"`
 	DockerContext           *string                  `json:"dockerContext,omitempty" jsonschema:"Docker build context directory relative to rootDir; empty restores the default (rootDir itself). Docker builds only. Triggers a fresh build"`
-	HealthCheckPath         *string                  `json:"healthCheckPath,omitempty" jsonschema:"HTTP path the platform GETs to gate pod readiness and liveness; must start with /. Empty CLEARS the path, switching the service to a TCP check that only verifies the process is listening — the right choice for a service with no cheap 2xx route. Probed every 10s, so point it at a cheap endpoint. web_service only: any other type refuses a path (a private_service gets the default TCP check), and empty clears one"`
+	HealthCheckPath         *string                  `json:"healthCheckPath,omitempty" jsonschema:"HTTP path the platform GETs to decide whether an instance is ready for traffic and still healthy; must start with /. Empty CLEARS the path, switching the service to a TCP check that only verifies the process is listening — the right choice for a service with no cheap 2xx route. Probed every 10s, so point it at a cheap endpoint. web_service only: any other type refuses a path (a private_service gets the default TCP check), and empty clears one"`
 	PreDeployCommand        *string                  `json:"preDeployCommand,omitempty" jsonschema:"a command run to completion against the new revision's image before it serves traffic (typically a database migration); a non-zero exit fails the deploy and leaves the previous revision serving. Empty clears the step. No effect on cron_job or static_site"`
 	Port                    *int32                   `json:"port,omitempty" jsonschema:"do not send: a service has no port setting, as on Render. To change the port, set the service's PORT environment variable with update_env_vars and deploy. Only two values are accepted, for services given a port before this was removed: the port the service already has, which changes nothing, and 0, which clears that port"`
-	MaxShutdownDelaySeconds *int32                   `json:"maxShutdownDelaySeconds,omitempty" jsonschema:"seconds after SIGTERM before Kubernetes sends SIGKILL (1-300; default 30); web, private, and background-worker services. A service with a disk keeps 30, as on Render, and refuses any other value"`
+	MaxShutdownDelaySeconds *int32                   `json:"maxShutdownDelaySeconds,omitempty" jsonschema:"maximum seconds to wait after SIGTERM before SIGKILL (1-300; default 30); web, private, and background-worker services. A service with a disk keeps 30, as on Render, and refuses any other value"`
 	AutoDeploy              *bool                    `json:"autoDeploy,omitempty" jsonschema:"true = a signed git push to the tracked branch redeploys (Render's Auto-Deploy); false = only explicit deploys. Setting it does not itself redeploy"`
 	AutoDeployTrigger       *string                  `json:"autoDeployTrigger,omitempty" jsonschema:"Render's Auto-Deploy enum: off, commit (deploy on push), or checksPass (deploy a pushed commit once all its GitHub checks pass; needs the GitHub App's Checks: read). Can't be sent with autoDeploy, as on Render's API"`
 	BuildFilter             *buildFilterArg          `json:"buildFilter,omitempty" jsonschema:"Render's Build Filters: repository-root-relative globs (paths/ignoredPaths) deciding whether a git push triggers an auto-deploy; ignored wins over included. Pass empty paths and ignoredPaths to clear the filter"`
 	NotifyOnFail            *string                  `json:"notifyOnFail,omitempty" jsonschema:"deploy-failure notification override: default (defer to each member's own preference), notify (always email every member on a failed deploy), or ignore (never email anyone for this service). Governs failure mail only; mutually exclusive with notificationsToSend"`
 	NotificationsToSend     *string                  `json:"notificationsToSend,omitempty" jsonschema:"service notification policy: default (inherit workspace/member preferences, failure-only), failure, all, or none; mutually exclusive with notifyOnFail"`
-	MaintenanceMode         *maintenanceModeArg      `json:"maintenanceMode,omitempty" jsonschema:"take a web service offline behind an interstitial page without suspending it — pods keep running, every host answers 503. web_service only"`
-	RenderSubdomainPolicy   *string                  `json:"renderSubdomainPolicy,omitempty" jsonschema:"enabled (the platform subdomain <slug>.<BEX_BASE_DOMAIN> serves this service) or disabled (platform host dropped; only custom domains serve it — requires at least one custom domain first)"`
+	MaintenanceMode         *maintenanceModeArg      `json:"maintenanceMode,omitempty" jsonschema:"take a web service offline behind an interstitial page without suspending it — its instances keep running, every host answers 503. web_service only"`
+	RenderSubdomainPolicy   *string                  `json:"renderSubdomainPolicy,omitempty" jsonschema:"enabled (the platform subdomain bex gave the service serves it) or disabled (that subdomain stops serving; only custom domains serve it — requires at least one custom domain first)"`
 	IPAllowList             *[]core.IPAllowListEntry `json:"ipAllowList,omitempty" jsonschema:"replaces the inbound allowlist for a web service or static site with these {cidrBlock, description} entries; [] blocks every public request, and Render's default rule {cidrBlock: 0.0.0.0/0, description: everywhere} allows all again"`
 	IPAllowListCidrs        *[]string                `json:"ipAllowListCidrs,omitempty" jsonschema:"the plain-CIDR-string form of ipAllowList, for callers with no descriptions to keep; setting both to conflicting values is rejected"`
-	Autoscaling             *autoscalingArg          `json:"autoscaling,omitempty" jsonschema:"enable or update autoscaling: the operator holds the target utilization by moving replicas within [minInstances, maxInstances]. Needs a paid compute plan and a Pro workspace plan or higher (PLAN_FEATURE_REQUIRED below Pro). Use disable_autoscaling to turn it off"`
+	Autoscaling             *autoscalingArg          `json:"autoscaling,omitempty" jsonschema:"enable or update autoscaling: the platform holds the target utilization by changing the instance count within [minInstances, maxInstances]. Needs a paid compute plan and a Pro workspace plan or higher (PLAN_FEATURE_REQUIRED below Pro). Use disable_autoscaling to turn it off"`
 	Confirm                 string                   `json:"confirm,omitempty" jsonschema:"accepted for compatibility and ignored: no phrase is needed in a protected environment, where only a workspace Admin may change maintenanceMode or the IP allowlist"`
 
 	// PreviewNotificationsEnabled is the rest of Render's per-service
@@ -215,7 +216,7 @@ func (a *buildFilterArg) toView() *BuildFilterView {
 // update_service and create_web_service (docs/render-artifacts/
 // maintenance-mode.md): web_service only.
 type maintenanceModeArg struct {
-	Enabled bool   `json:"enabled" jsonschema:"true takes every host this service serves offline behind an interstitial page (pods keep running); false restores normal serving"`
+	Enabled bool   `json:"enabled" jsonschema:"true takes every host this service serves offline behind an interstitial page (its instances keep running); false restores normal serving"`
 	URI     string `json:"uri,omitempty" jsonschema:"an absolute http(s) URL to a custom maintenance page, fetched and served in place of the default page; empty uses the default page"`
 }
 
@@ -267,13 +268,13 @@ type createWebServiceArgs struct {
 	SecretFiles             []secretFileInput       `json:"secretFiles,omitempty" jsonschema:"secret files mounted under /etc/secrets from first boot"`
 	AutoDeploy              string                  `json:"autoDeploy,omitempty" jsonschema:"redeploy on a git push to the branch: yes or no (default yes for a repo)"`
 	NotifyOnFail            string                  `json:"notifyOnFail,omitempty" jsonschema:"deploy-failure notification override: default (defer to each member's own preference), notify (always email every member), or ignore (never email anyone for this service); default if omitted"`
-	HealthCheckPath         *string                 `json:"healthCheckPath,omitempty" jsonschema:"HTTP path the platform GETs to gate pod readiness (spec.healthCheckPath); must start with /, and an empty string is refused as on Render; omit it for the default TCP check that only verifies the process is listening. web_service only: any other type refuses a path (a private_service gets the default TCP check)"`
+	HealthCheckPath         *string                 `json:"healthCheckPath,omitempty" jsonschema:"HTTP path the platform GETs to decide whether an instance is ready for traffic and still healthy; must start with /, and an empty string is refused as on Render; omit it for the default TCP check that only verifies the process is listening. web_service only: any other type refuses a path (a private_service gets the default TCP check)"`
 	MaxShutdownDelaySeconds *int32                  `json:"maxShutdownDelaySeconds,omitempty" jsonschema:"maximum seconds to wait after SIGTERM before SIGKILL (1-300; default 30). Attaching a disk returns it to 30: a service with a disk keeps the default, as on Render"`
 	PreDeployCommand        string                  `json:"preDeployCommand,omitempty" jsonschema:"a command run to completion against the new image before it serves traffic (Render's Pre-Deploy Command, e.g. a DB migration); a non-zero exit fails the deploy"`
 	MaintenanceMode         *maintenanceModeArg     `json:"maintenanceMode,omitempty" jsonschema:"Render's maintenanceMode object at create time; web_service only, omit for disabled"`
 	Port                    int32                   `json:"port,omitempty" jsonschema:"do not send: a port is refused, as Render has no port setting. A service that listens on a port other than the default 10000 names it in a PORT environment variable (envVars)"`
 	Replicas                *int32                  `json:"replicas,omitempty" jsonschema:"desired running instances, 1-100 (default 1)"`
-	DryRun                  bool                    `json:"dryRun,omitempty" jsonschema:"if true, return the resolved spec preview without any writes — zero side effects (w2/m29)"`
+	DryRun                  bool                    `json:"dryRun,omitempty" jsonschema:"if true, return the resolved spec preview without any writes — zero side effects"` // w2/m29
 	IPAllowList             []string                `json:"ipAllowList,omitempty" jsonschema:"CIDR blocks to restrict inbound HTTP to (e.g. '203.0.113.0/24'); omit to leave the service open to all source IPs (Render default); [] blocks every public request. Only applies to web_service and static_site."`
 	IPAllowListEntries      []core.IPAllowListEntry `json:"ipAllowListEntries,omitempty" jsonschema:"description-preserving allowlist entries as {cidrBlock, description}; use instead of ipAllowList"`
 }
@@ -663,7 +664,7 @@ type createCronJobArgs struct {
 	SecretFiles    []secretFileInput `json:"secretFiles,omitempty" jsonschema:"secret files mounted under /etc/secrets from first boot"`
 	AutoDeploy     string            `json:"autoDeploy,omitempty" jsonschema:"redeploy on a git push to the branch: yes or no (default yes for a repo)"`
 	NotifyOnFail   string            `json:"notifyOnFail,omitempty" jsonschema:"deploy-failure notification override: default (defer to each member's own preference), notify (always email every member), or ignore (never email anyone for this service); default if omitted"`
-	DryRun         bool              `json:"dryRun,omitempty" jsonschema:"if true, return the resolved spec preview without any writes — zero side effects (w2/m29)"`
+	DryRun         bool              `json:"dryRun,omitempty" jsonschema:"if true, return the resolved spec preview without any writes — zero side effects"` // w2/m29
 }
 
 // createRequest is create_cron_job's whole wire-to-request step.
@@ -918,7 +919,7 @@ type createStaticSiteArgs struct {
 	Headers            []staticHeaderArg       `json:"headers,omitempty" jsonschema:"custom response-header rules scoped by request path"`
 	IPAllowList        []string                `json:"ipAllowList,omitempty" jsonschema:"legacy CIDR allowlist; use ipAllowListEntries to preserve descriptions"`
 	IPAllowListEntries []core.IPAllowListEntry `json:"ipAllowListEntries,omitempty" jsonschema:"description-preserving allowlist entries as {cidrBlock, description}"`
-	DryRun             bool                    `json:"dryRun,omitempty" jsonschema:"if true, return the resolved spec preview without any writes — zero side effects (w2/m29)"`
+	DryRun             bool                    `json:"dryRun,omitempty" jsonschema:"if true, return the resolved spec preview without any writes — zero side effects"` // w2/m29
 }
 
 // createRequest is create_static_site's whole wire-to-request step.
@@ -1047,11 +1048,11 @@ type deletedResult struct {
 // serviceConfirmArgs is serviceArgs plus an optional confirm — used by
 // delete_service/suspend_service, the two lifecycle verbs w6/m19's protected-
 // environment guard (apps.ProtectedConfirmation) can block. confirm is
-// ignored (harmless) when the service isn't a member of a protected
-// Environment.
+// ignored: since w8/187 a protected Environment restricts both to workspace
+// Admins and asks for no phrase.
 type serviceConfirmArgs struct {
-	ServiceID string `json:"serviceId" jsonschema:"the service id (srv-… or crn-…), as returned by list_services"`
-	Confirm   string `json:"confirm,omitempty" jsonschema:"accepted for compatibility and ignored: a protected environment restricts this to workspace Admins (w8/187) and needs no phrase"`
+	ServiceID string `json:"serviceId" jsonschema:"the service id (srv-…, or crn-… for a cron job), as returned by list_services"`
+	Confirm   string `json:"confirm,omitempty" jsonschema:"accepted for compatibility and ignored: a protected environment restricts this to workspace Admins and needs no phrase"`
 }
 
 // RegisterMCP adds the service and custom-domain tools to the shared MCP server.
@@ -1109,10 +1110,12 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 		Description: "Get details about a specific service by id.",
 	}, s.serviceTool(s.Get))
 
+	// Without a published egress set (ADR125 D2) the answer is the tenant node
+	// pool's external IPs, which change as nodes join and leave.
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_service_outbound_ips",
 		Title:       "Get service outbound IPs",
-		Description: "Get the IP addresses a service's outbound traffic originates from ({type, ips}), tracking Render's REST retrieve-service-outbound-ips read. bex answers with the shared tenant node pool's current external IPs: there is no NAT gateway, so pod egress sources from whatever pool node it runs on, and the set changes as the autoscaler adds or removes nodes — re-read before relying on it. type is always \"shared\"; bex offers no dedicated outbound IP sets.",
+		Description: "Get the IP addresses a service's outbound traffic originates from ({type, ips}), tracking Render's REST retrieve-service-outbound-ips read. They are the current public addresses of the machines bex runs services on, shared with other workspaces, and the set can change as machines are added or removed — re-read before relying on it. type is always \"shared\"; bex offers no dedicated outbound IP sets.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in serviceArgs) (*mcp.CallToolResult, core.OutboundIPs, error) {
 		out, err := s.OutboundIPs(ctx, in.ServiceID)
 		if err != nil {
@@ -1291,7 +1294,7 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "delete_service",
 		Title:       "Delete service",
-		Description: "Delete a service permanently, cascading everything the operator derived from it (Deployment, Service, Ingress). This is irreversible. In a protectedStatus=protected Environment only a workspace Admin may delete (w8/187); no confirm phrase is needed. Returns {deleted: true}. Render's own MCP server has no delete tool.",
+		Description: "Delete a service permanently, with its running instances and its URLs. This is irreversible. In a protectedStatus=protected Environment only a workspace Admin may delete; no confirm phrase is needed. Returns {deleted: true}. Render's own MCP server has no delete tool.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in serviceConfirmArgs) (*mcp.CallToolResult, deletedResult, error) {
 		err := s.Delete(core.WithConfirm(ctx, in.Confirm), in.ServiceID)
 		return nil, deletedResult{Deleted: err == nil}, err
@@ -1371,7 +1374,7 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 			mcputil.PropEnum("renderSubdomainPolicy", "enabled", "disabled"),
 			mcputil.PropEnum("cacheProfile", appv1alpha1.CacheProfileNone, appv1alpha1.CacheProfileStatic, appv1alpha1.CacheProfileAll),
 		),
-		Description: "Update a service's settings in one call. Pass only the settings you want to change: an omitted argument is left exactly as it is, and a present argument is written to exactly the value given — including the empty value, which is how you clear a command, a path, or a list. Covers source (repo, image, branch, registryCredentialId), build (runtime, rootDir, buildCommand, startCommand, dockerfilePath, dockerContext, buildFilter), runtime (startCommand, healthCheckPath, preDeployCommand, maxShutdownDelaySeconds, maintenanceMode, autoscaling), delivery (autoDeploy), naming (displayName), networking (renderSubdomainPolicy, ipAllowList), edge caching (cacheProfile), and notifications (notifyOnFail, notificationsToSend, previewNotificationsEnabled). Changes are saved without deploying, as Render's Update Service, a plan change included: the service reports undeployedChanges until you call trigger_deploy, which applies every saved change together (repo or image switches the source kind; runtime, rootDir and dockerfilePath take effect as a fresh build). Until that deploy the service keeps running, and being billed on, the plan it runs. Static sites also take publishPath here; cron jobs take schedule and command, and a repo-backed native-runtime cron job's command (or startCommand) and any schedule apply from its next run, with no deploy. A plan change is billable — pass dryRun:true to check any update and preview its result without writes. Verbs REST keeps behind their own routes keep their own tools: scale_service (instance count), update_static_routes / update_static_headers (edge rules), disable_autoscaling. This tool replaces the retired set_* setters (w1/m71) plus update_service_plan / update_idle_timeout / update_publish_path / update_cron_job (w1/m74). Returns the updated service, or its preview under dryRun.",
+		Description: "Update a service's settings in one call. Pass only the settings you want to change: an omitted argument is left exactly as it is, and a present argument is written to exactly the value given — including the empty value, which is how you clear a command, a path, or a list. Covers source (repo, image, branch, registryCredentialId), build (runtime, rootDir, buildCommand, startCommand, dockerfilePath, dockerContext, buildFilter), runtime (startCommand, healthCheckPath, preDeployCommand, maxShutdownDelaySeconds, maintenanceMode, autoscaling), delivery (autoDeploy), naming (displayName), networking (renderSubdomainPolicy, ipAllowList), edge caching (cacheProfile), and notifications (notifyOnFail, notificationsToSend, previewNotificationsEnabled). Changes are saved without deploying, as Render's Update Service, a plan change included: the service reports undeployedChanges until you call trigger_deploy, which applies every saved change together (repo or image switches the source kind; runtime, rootDir and dockerfilePath take effect as a fresh build). Until that deploy the service keeps running, and being billed on, the plan it runs. Static sites also take publishPath here; cron jobs take schedule and command, and a repo-backed native-runtime cron job's command (or startCommand) and any schedule apply from its next run, with no deploy. A plan change is billable — pass dryRun:true to check any update and preview its result without writes. Verbs REST keeps behind their own routes keep their own tools: scale_service (instance count), update_static_routes / update_static_headers (edge rules), disable_autoscaling. Returns the updated service, or its preview under dryRun.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updateServiceArgs) (*mcp.CallToolResult, renderService, error) {
 		return s.renderServiceResult(ctx)(s.applyServicePatch(core.WithConfirm(ctx, in.Confirm), in))
 	})
@@ -1472,7 +1475,7 @@ func (s *Service) registerAutoscalingTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "disable_autoscaling",
 		Title:       "Disable autoscaling",
-		Description: "Disable autoscaling for a service, reverting it to its fixed spec.replicas count. Tracks Render's DELETE /v1/services/{id}/autoscaling.",
+		Description: "Disable autoscaling for a service, returning it to its manual instance count (numInstances). Tracks Render's DELETE /v1/services/{id}/autoscaling.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in serviceArgs) (*mcp.CallToolResult, deletedResult, error) {
 		err := s.DeleteAutoscaling(ctx, in.ServiceID)
 		return nil, deletedResult{Deleted: err == nil}, err
@@ -1719,10 +1722,11 @@ func (s *Service) registerBlueprintTools(srv *mcp.Server) {
 		return nil, toRenderBlueprintSync(res, s.mcpServices(ctx, res.Stack.Services)), nil
 	})
 
+	// The empty groupings are reclaimed under w8/m20.
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "disconnect_blueprint",
 		Title:       "Disconnect Blueprint",
-		Description: "Disconnect a Blueprint from its Git repo: stops auto-sync on push and hides it from list_blueprints. Resources created by the blueprint remain untouched; empty project/environment groupings the blueprint minted (no member services or datastores) are reclaimed (w8/m20). Returns {disconnected: true}.",
+		Description: "Disconnect a Blueprint from its Git repo: stops auto-sync on push and hides it from list_blueprints. Resources created by the blueprint remain untouched; empty project/environment groupings the blueprint minted (no member services or datastores) are removed. Returns {disconnected: true}.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in disconnectBlueprintArgs) (*mcp.CallToolResult, disconnectedBlueprintResult, error) {
 		err := s.DisconnectBlueprint(ctx, in.ID, core.NamedWorkspace(ctx))
 		return nil, disconnectedBlueprintResult{Disconnected: err == nil}, err

@@ -142,7 +142,7 @@ func (s *Service) workspaceType() *graphql.Object {
 
 var pipelineSettingsGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name:        "PipelineSettings",
-	Description: "A workspace's Build Pipeline settings (w6/m309): Render's Workspace Settings → Build Pipeline.",
+	Description: "A workspace's Build Pipeline settings: Render's Workspace Settings → Build Pipeline.", // w6/m309
 	Fields: graphql.Fields{
 		"workspaceId": gqlutil.ReqStrField(func(p PipelineSettings) any { return p.WorkspaceID }),
 		// spendLimitUsd is the monthly spend limit on build minutes beyond the
@@ -153,7 +153,7 @@ var pipelineSettingsGQLType = graphql.NewObject(graphql.ObjectConfig{
 
 var billingEmailGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name:        "WorkspaceBillingEmail",
-	Description: "Where a workspace's invoices and billing notices go (w6/m627). email is the owner's account email on Hobby, and on a higher plan until the workspace sets its own; configurable is whether its plan lets it set one (Pro and higher).",
+	Description: "Where a workspace's invoices and billing notices go. email is the owner's account email on Hobby, and on a higher plan until the workspace sets its own; configurable is whether its plan lets it set one (Pro and higher).", // w6/m627
 	Fields: graphql.Fields{
 		"workspaceId":  gqlutil.ReqStrField(func(v BillingEmailView) any { return v.WorkspaceID }),
 		"email":        gqlutil.ReqStrField(func(v BillingEmailView) any { return v.Email }),
@@ -273,7 +273,7 @@ var loginRequirementImpactGQLType = graphql.NewObject(graphql.ObjectConfig{
 
 var nonCompliantMemberGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name:        "NonCompliantMember",
-	Description: "A workspace member who does not meet a login requirement right now (w1/m647): Render's \"Members without two-factor authentication\" and \"Members without Google sign-on\".",
+	Description: "A workspace member who does not meet a login requirement right now: Render's \"Members without two-factor authentication\" and \"Members without Google sign-on\".", // w1/m647
 	Fields: graphql.Fields{
 		"userId": gqlutil.ReqStrField(func(m NonCompliantMember) any { return m.UserID }),
 		"email":  gqlutil.ReqStrField(func(m NonCompliantMember) any { return m.Email }),

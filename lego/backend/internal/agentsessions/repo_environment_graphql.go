@@ -37,7 +37,7 @@ var repoEnvironmentBuildStepGQLType = graphql.NewObject(graphql.ObjectConfig{
 
 var repoEnvironmentBuildGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name:        "AgentRepoEnvironmentBuild",
-	Description: "A build of a repository into the image its sessions boot from (ADR111): its default branch cloned and its environment's setup steps run, or the clone alone for a repository with none.",
+	Description: "A build of a repository into the image its sessions boot from: its default branch cloned and its environment's setup steps run, or the clone alone for a repository with none.", // ADR111
 	Fields: graphql.Fields{
 		"id":            gqlutil.ReqStrField(func(v RepoEnvironmentBuild) any { return v.ID }),
 		"ownerId":       gqlutil.ReqStrField(func(v RepoEnvironmentBuild) any { return v.OwnerID }),

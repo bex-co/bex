@@ -352,7 +352,7 @@ type updateBuildSourceArgs struct {
 }
 
 type linkBuildSourceArgs struct {
-	ServiceID     string  `json:"serviceId" jsonschema:"the service id, as returned by list_services"`
+	ServiceID     string  `json:"serviceId" jsonschema:"the service id (srv-…, or crn-… for a cron job), as returned by list_services"`
 	BuildSourceID string  `json:"buildSourceId" jsonschema:"the build source id (bds-…) the service builds from from now on"`
 	StartCommand  *string `json:"startCommand,omitempty" jsonschema:"the service's start command: required for a native-runtime source, refused for a Docker or image one"`
 	DryRun        bool    `json:"dryRun,omitempty" jsonschema:"run every check and change nothing"`

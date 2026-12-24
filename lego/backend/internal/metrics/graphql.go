@@ -401,7 +401,7 @@ var projectMetricsQueryInputType = graphql.NewInputObject(graphql.InputObjectCon
 		"filterDocument": &graphql.InputObjectFieldConfig{Type: gqlutil.JSONObject},
 		"region": &graphql.InputObjectFieldConfig{
 			Type:        graphql.String,
-			Description: "A Render region to keep only the resources that read it back. Omitted reads every resource the view keeps, whatever regions they name (every region maps to one data center, ADR128).",
+			Description: "A Render region to keep only the resources that read it back. Omitted reads every resource the view keeps, whatever regions they name (every region maps to one data center).", // ADR128
 		},
 		"name": &graphql.InputObjectFieldConfig{
 			Type:        graphql.NewNonNull(graphql.String),

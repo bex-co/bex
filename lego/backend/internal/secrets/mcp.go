@@ -37,24 +37,24 @@ import (
 // render-oss/render-mcp-server (pkg/service/tools.go).
 
 type serviceEnvArgs struct {
-	ServiceID string `json:"serviceId" jsonschema:"the service id (bex App name)"`
+	ServiceID string `json:"serviceId" jsonschema:"the service id (srv-…, or crn-… for a cron job), as returned by list_services"`
 	Cursor    string `json:"cursor,omitempty" jsonschema:"resume after this cursor (the cursor of the previous list_env_vars result); omit for the first page"`
 	Limit     *int   `json:"limit,omitempty" jsonschema:"maximum variables to return (1-100); omit for the complete list"`
 }
 
 type serviceSecretFilesArgs struct {
-	ServiceID string `json:"serviceId" jsonschema:"the service id (bex App name)"`
+	ServiceID string `json:"serviceId" jsonschema:"the service id (srv-…, or crn-… for a cron job), as returned by list_services"`
 	Cursor    string `json:"cursor,omitempty" jsonschema:"resume after this cursor (the cursor of the previous list_secret_files result); omit for the first page"`
 	Limit     *int   `json:"limit,omitempty" jsonschema:"maximum secret files to return (1-100); omit for the complete list"`
 }
 
 type envVarKeyArgs struct {
-	ServiceID string `json:"serviceId" jsonschema:"the service id (bex App name)"`
+	ServiceID string `json:"serviceId" jsonschema:"the service id (srv-…, or crn-… for a cron job), as returned by list_services"`
 	Key       string `json:"key" jsonschema:"the environment variable name"`
 }
 
 type setEnvVarsArgs struct {
-	ServiceID string           `json:"serviceId" jsonschema:"the service id (bex App name)"`
+	ServiceID string           `json:"serviceId" jsonschema:"the service id (srv-…, or crn-… for a cron job), as returned by list_services"`
 	EnvVars   []envVarWriteArg `json:"envVars" jsonschema:"the complete desired set of value-or-generate variables (replace semantics)"`
 }
 
@@ -96,7 +96,7 @@ type renderEnvVarInputArg struct {
 }
 
 type setEnvVarArgs struct {
-	ServiceID     string  `json:"serviceId" jsonschema:"the service id (bex App name)"`
+	ServiceID     string  `json:"serviceId" jsonschema:"the service id (srv-…, or crn-… for a cron job), as returned by list_services"`
 	Key           string  `json:"key" jsonschema:"the environment variable name"`
 	Value         *string `json:"value,omitempty" jsonschema:"the value to set, empty included; omit when generateValue is true"`
 	GenerateValue bool    `json:"generateValue,omitempty" jsonschema:"mint a base64-encoded 256-bit value server-side; cannot be combined with value"`
@@ -112,12 +112,12 @@ type deleteEnvVarResult struct {
 }
 
 type secretFileNameArgs struct {
-	ServiceID string `json:"serviceId" jsonschema:"the service id (bex App name)"`
+	ServiceID string `json:"serviceId" jsonschema:"the service id (srv-…, or crn-… for a cron job), as returned by list_services"`
 	Name      string `json:"name" jsonschema:"the secret file name (mounted at /etc/secrets/<name>)"`
 }
 
 type setSecretFileArgs struct {
-	ServiceID string `json:"serviceId" jsonschema:"the service id (bex App name)"`
+	ServiceID string `json:"serviceId" jsonschema:"the service id (srv-…, or crn-… for a cron job), as returned by list_services"`
 	Name      string `json:"name" jsonschema:"the secret file name (mounted at /etc/secrets/<name>)"`
 	Content   string `json:"content" jsonschema:"the file contents"`
 }
@@ -132,7 +132,7 @@ type deleteSecretFileResult struct {
 }
 
 type patchEnvironmentArgs struct {
-	ServiceID           string            `json:"serviceId" jsonschema:"the service id (bex App name)"`
+	ServiceID           string            `json:"serviceId" jsonschema:"the service id (srv-…, or crn-… for a cron job), as returned by list_services"`
 	EnvVars             []EnvVarPatch     `json:"envVars,omitempty" jsonschema:"sparse environment-variable set, generate, or delete operations"`
 	SecretFiles         []SecretFilePatch `json:"secretFiles,omitempty" jsonschema:"sparse secret-file set or delete operations"`
 	SaveMode            SaveMode          `json:"saveMode" jsonschema:"save_only projects configuration without a rollout; deploy rolls exactly once; rebuild rebuilds from source once, recorded as a configuration change. A build source (bds- id) takes save_only, or rebuild, which saves and starts one build of it"`
@@ -266,7 +266,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "update_env_vars",
 		Title:       "Replace environment variables",
-		Description: "Replace a service's whole environment-variable set (Render's replace semantics) and return the new set; the service's pods roll to pick up the change.",
+		Description: "Replace a service's whole environment-variable set (Render's replace semantics) and return the new set; the service is deployed to pick up the change.",
 		InputSchema: mcputil.InputSchema[setEnvVarsArgs](mcputil.NullableEnvVarValue("envVars")),
 	}, mcputil.Scoped(s.envScope, func(in setEnvVarsArgs) string { return in.ServiceID }, func(ctx context.Context, _ *mcp.CallToolRequest, in setEnvVarsArgs) (*mcp.CallToolResult, envVarsResult, error) {
 		writes := make([]EnvVarView, 0, len(in.EnvVars))
@@ -345,7 +345,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "set_env_var",
 		Title:       "Set environment variable",
-		Description: "Add or update one environment variable of a service (merged into the existing set, not a replace); the service's pods roll to pick up the change.",
+		Description: "Add or update one environment variable of a service (merged into the existing set, not a replace); the service is deployed to pick up the change.",
 		InputSchema: mcputil.InputSchema[setEnvVarArgs](mcputil.NullableProps("value")),
 	}, mcputil.Scoped(s.envScope, func(in setEnvVarArgs) string { return in.ServiceID }, func(ctx context.Context, _ *mcp.CallToolRequest, in setEnvVarArgs) (*mcp.CallToolResult, EnvVarView, error) {
 		v, err := s.SetEnvVar(ctx, in.ServiceID, in.Key, EnvVarWrite{Value: ptr.Deref(in.Value, ""), ValueSet: in.Value != nil, GenerateValue: in.GenerateValue})
@@ -355,7 +355,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "delete_env_var",
 		Title:       "Delete environment variable",
-		Description: "Remove one environment variable from a service by key; the service's pods roll to pick up the change.",
+		Description: "Remove one environment variable from a service by key; the service is deployed to pick up the change.",
 	}, mcputil.Scoped(s.envScope, func(in envVarKeyArgs) string { return in.ServiceID }, func(ctx context.Context, _ *mcp.CallToolRequest, in envVarKeyArgs) (*mcp.CallToolResult, deleteEnvVarResult, error) {
 		err := s.DeleteEnvVar(ctx, in.ServiceID, in.Key)
 		return nil, deleteEnvVarResult{Deleted: err == nil}, err
@@ -402,7 +402,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "set_secret_file",
 		Title:       "Set secret file",
-		Description: "Add or update one secret file of a service (mounted at /etc/secrets/<name>); the service's pods roll to pick up the change.",
+		Description: "Add or update one secret file of a service (mounted at /etc/secrets/<name>); the service is deployed to pick up the change.",
 	}, mcputil.Scoped(s.envScope, func(in setSecretFileArgs) string { return in.ServiceID }, func(ctx context.Context, _ *mcp.CallToolRequest, in setSecretFileArgs) (*mcp.CallToolResult, SecretFileView, error) {
 		f, err := s.SetSecretFile(ctx, in.ServiceID, in.Name, in.Content)
 		return nil, f, err
@@ -411,7 +411,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "delete_secret_file",
 		Title:       "Delete secret file",
-		Description: "Remove one secret file from a service by name; the service's pods roll to pick up the change.",
+		Description: "Remove one secret file from a service by name; the service is deployed to pick up the change.",
 	}, mcputil.Scoped(s.envScope, func(in secretFileNameArgs) string { return in.ServiceID }, func(ctx context.Context, _ *mcp.CallToolRequest, in secretFileNameArgs) (*mcp.CallToolResult, deleteSecretFileResult, error) {
 		err := s.DeleteSecretFile(ctx, in.ServiceID, in.Name)
 		return nil, deleteSecretFileResult{Deleted: err == nil}, err

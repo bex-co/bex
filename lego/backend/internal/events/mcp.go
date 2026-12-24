@@ -63,7 +63,7 @@ const listEventsDefaultLookback = 7 * 24 * time.Hour
 
 // listEventsArgs is Render's list_events input, names verbatim from the pin.
 type listEventsArgs struct {
-	ServiceID  string   `json:"serviceId" jsonschema:"the service id (bex App name), as returned by list_services"`
+	ServiceID  string   `json:"serviceId" jsonschema:"the service id (srv-…, or crn-… for a cron job), as returned by list_services"`
 	EventTypes []string `json:"eventTypes,omitempty" jsonschema:"filter to any of these event types, e.g. server_failed and deploy_ended; omit for all types"`
 	StartTime  *string  `json:"startTime,omitempty" jsonschema:"RFC3339 start of the window; defaults to 7 days ago on the first page"`
 	EndTime    *string  `json:"endTime,omitempty" jsonschema:"RFC3339 end of the window; defaults to now"`
@@ -75,7 +75,7 @@ type listEventsArgs struct {
 // Render's REST endpoint takes, keyed on serviceId like every other per-service
 // tool.
 type listServiceEventsArgs struct {
-	ServiceID string  `json:"serviceId" jsonschema:"the service id (bex App name), as returned by list_services"`
+	ServiceID string  `json:"serviceId" jsonschema:"the service id (srv-…, or crn-… for a cron job), as returned by list_services"`
 	Type      *string `json:"type,omitempty" jsonschema:"filter to one event type (or several, comma-separated), e.g. deploy_ended or suspender_added; omit for all"`
 	StartTime *string `json:"startTime,omitempty" jsonschema:"RFC3339 start of the window; DEFAULTS TO ONE HOUR AGO — pass it to look further back"`
 	EndTime   *string `json:"endTime,omitempty" jsonschema:"RFC3339 end of the window; defaults to now"`

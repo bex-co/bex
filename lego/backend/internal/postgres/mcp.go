@@ -66,7 +66,7 @@ type postgresArgs struct {
 // (w8/187) on suspend_postgres instead of advertising it on every tool.
 type suspendPostgresArgs struct {
 	PostgresID string `json:"postgresId" jsonschema:"the immutable postgres id, as returned by list_postgres_instances"`
-	Confirm    string `json:"confirm,omitempty" jsonschema:"accepted for compatibility and ignored: a protected environment restricts this to workspace Admins (w8/187) and needs no phrase"`
+	Confirm    string `json:"confirm,omitempty" jsonschema:"accepted for compatibility and ignored: a protected environment restricts this to workspace Admins and needs no phrase"`
 }
 
 // failoverPostgresArgs is failover_postgres's input. Unlike a suspend, a
@@ -104,7 +104,7 @@ type createPostgresArgs struct {
 	// DatadogAPIKey and DatadogSite are REST's create fields (w6/m1097).
 	DatadogAPIKey *string `json:"datadogAPIKey,omitempty" jsonschema:"a Datadog organization API key: a Datadog agent runs beside the database and reports its Postgres, disk, network, CPU and memory metrics, tagged database-id:<id>. Write-only: no read returns it"`
 	DatadogSite   *string `json:"datadogSite,omitempty" jsonschema:"the Datadog site the metrics go to: US1 (the default), US3, US5 or EU1 (EU)"`
-	DryRun        bool    `json:"dryRun,omitempty" jsonschema:"if true, return the resolved spec preview without any writes — zero side effects (w2/m29)"`
+	DryRun        bool    `json:"dryRun,omitempty" jsonschema:"if true, return the resolved spec preview without any writes — zero side effects"` // w2/m29
 }
 
 // diskSizeGBValue applies the w2/m91 alias policy: Render's diskSizeGb wins
@@ -288,7 +288,8 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 }
 
 // postgresLogsArgs is get_postgres_logs' input — the postgres id and the same
-// filter vocabulary as Render's app list_logs.
+// filter vocabulary as Render's app list_logs. A datastore's lines name no
+// instance (w6/345, w6/365), so Instance selects none of them.
 type postgresLogsArgs struct {
 	PostgresID string   `json:"postgresId" jsonschema:"the immutable postgres id, as returned by list_postgres_instances"`
 	Text       string   `json:"text,omitempty" jsonschema:"case-insensitive substring to match against log lines"`
@@ -296,7 +297,7 @@ type postgresLogsArgs struct {
 	EndTime    *string  `json:"endTime,omitempty" jsonschema:"RFC3339 upper bound (exclusive)"`
 	Limit      *int     `json:"limit,omitempty" jsonschema:"max lines to return (1–100, default 20)"`
 	Direction  string   `json:"direction,omitempty" jsonschema:"backward (default, newest) or forward (oldest)"`
-	Instance   []string `json:"instance,omitempty" jsonschema:"restrict to these pod names (empty = all replicas)"`
+	Instance   []string `json:"instance,omitempty" jsonschema:"leave unset: a database's log lines name no instance, as on Render, so any value matches no line or is refused"`
 }
 
 type postgresLogsResult struct {
@@ -304,10 +305,12 @@ type postgresLogsResult struct {
 }
 
 func (s *Service) registerLogsMCP(srv *mcp.Server) {
+	// The lines come from Loki, so they outlive a restart. Without BEX_LOKI_URL
+	// the read falls back to the running pods' own logs, which do not.
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_postgres_logs",
 		Title:       "Get Postgres logs",
-		Description: "Return recent log lines from a managed Postgres database, oldest-first and capped at limit (default 20, max 100). With BEX_LOKI_URL configured, lines survive pod restarts (standard Loki history). Without Loki, falls back to a live CNPG pod-log read: only currently running pods contribute and restarted-pod history is gone.",
+		Description: "Return recent log lines from a managed Postgres database, oldest-first and capped at limit (default 20, max 100). Logs outlive a restart: lines written before one are still returned.",
 		InputSchema: mcputil.InputSchema[postgresLogsArgs](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in postgresLogsArgs) (*mcp.CallToolResult, postgresLogsResult, error) {
 		entries, err := s.QueryDatabaseLogs(ctx, in.PostgresID, DatabaseLogQuery{
@@ -332,7 +335,7 @@ func (s *Service) registerLifecycleMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "failover_postgres",
 		Title:       "Fail over Postgres instance",
-		Description: "Trigger a planned failover (CNPG switchover) on an HA-enabled managed Postgres database. Promotes a standby to primary, dropping the current primary's connections. Mirrors Render's POST /postgres/{id}/failover. A protected environment does not restrict it: anyone who may operate the database may fail it over, and no confirm phrase is needed.",
+		Description: "Trigger a planned failover on an HA-enabled managed Postgres database. Promotes a standby to primary, dropping the current primary's connections. Mirrors Render's POST /postgres/{id}/failover. A protected environment does not restrict it: anyone who may operate the database may fail it over, and no confirm phrase is needed.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in failoverPostgresArgs) (*mcp.CallToolResult, struct {
 		Accepted bool `json:"accepted"`
 	}, error) {
@@ -468,7 +471,7 @@ type updatePostgresArgs struct {
 	// three of them had) is already this tool's own preview path.
 	Name                  *string `json:"name,omitempty" jsonschema:"the new name: a free-form label of at most 100 characters, no control characters, not blank or padded. A rename changes only the label — the id, connection details, and data plane stay put. On a read replica's id (dpg-...-ro-...) name is the one field taken, and must be unique among its Postgres's replicas"`
 	Plan                  *string `json:"plan,omitempty" jsonschema:"the target instance plan (free, basic-256mb, basic-1gb, 1c-2g, pro-4gb, basic-4gb). A rolling update, not a data-loss operation — and it CHANGES WHAT THE WORKSPACE IS BILLED"`
-	Version               *string `json:"version,omitempty" jsonschema:"the target PostgreSQL major version; must be a supported major newer than the running version, from 16 through 18 (upgrades to 14 or 15 are refused, and PostgreSQL 19 is for new databases only: move an existing database there by migrating to a new instance). The database is OFFLINE during CNPG's pg_upgrade, and durable plans require a completed physical backup first"`
+	Version               *string `json:"version,omitempty" jsonschema:"the target PostgreSQL major version; must be a supported major newer than the running version, from 16 through 18 (upgrades to 14 or 15 are refused, and PostgreSQL 19 is for new databases only: move an existing database there by migrating to a new instance). The database is OFFLINE during the upgrade, and durable plans require a completed physical backup first"`
 	DiskSizeGB            *int32  `json:"diskSizeGB,omitempty" jsonschema:"requested logical storage in GB: a multiple of 5 GB above the current size, at most one increase every 6 hours (as on Render); grow-only, and fixed at 1 GB on free"`
 	ConnectionPool        *string `json:"connectionPool,omitempty" jsonschema:"pgbouncer enables connection pooling on paid plans; none disables it; omission leaves it unchanged"`
 	EnableDiskAutoscaling *bool   `json:"enableDiskAutoscaling,omitempty" jsonschema:"paid plans only; automatic grow-only storage scaling: at 90% full, storage grows by 50% rounded up to 5 GB, capped, at most once every 6 hours"`
@@ -587,7 +590,7 @@ func (s *Service) registerAccessMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "delete_postgres_user",
 		Title:       "Delete Postgres user",
-		Description: "Delete an additional managed login role from a managed Postgres database. Accepted asynchronously: the role is retired (NOLOGIN, NULL password) on the next reconcile, so its credential stops authenticating while its grants and owned objects are kept.",
+		Description: "Delete an additional managed login role from a managed Postgres database. Accepted asynchronously: the role is retired (NOLOGIN, NULL password) shortly after the call returns, so its credential stops authenticating while its grants and owned objects are kept.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in userArgs) (*mcp.CallToolResult, deleteResult, error) {
 		err := s.DeleteUser(ctx, in.PostgresID, in.Name)
 		return nil, deleteResult{Deleted: err == nil}, err
@@ -707,7 +710,7 @@ func (s *Service) registerInsightsMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_postgres_parameter_overrides",
 		Title:       "List Postgres parameter overrides",
-		Description: "List non-default postgresql.conf parameters for a managed Postgres database (pg_settings where source is not 'default'). Shows name, current setting, unit, and source of each override. This is the OBSERVED effective configuration and is mostly set by the platform, not by you — a database nobody has configured still returns ~48 rows, including the operator's WAL archive/restore commands and TLS paths. It is read-only diagnostics. To see what this database itself declares, use list_postgres_parameters. To set a session default, run ALTER DATABASE <name> SET <parameter> = <value> (or ALTER ROLE ... SET) as the database owner over a regular connection.",
+		Description: "List non-default postgresql.conf parameters for a managed Postgres database (pg_settings where source is not 'default'). Shows name, current setting, unit, and source of each override. This is the OBSERVED effective configuration and is mostly set by the platform, not by you — a database nobody has configured still returns ~48 rows, including the platform's WAL archive/restore commands and TLS paths. It is read-only diagnostics. To see what this database itself declares, use list_postgres_parameters. To set a session default, run ALTER DATABASE <name> SET <parameter> = <value> (or ALTER ROLE ... SET) as the database owner over a regular connection.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in postgresArgs) (*mcp.CallToolResult, parameterOverridesResult, error) {
 		out, err := s.ParameterOverrides(ctx, in.PostgresID)
 		if err != nil {
@@ -719,7 +722,7 @@ func (s *Service) registerInsightsMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_postgres_parameters",
 		Title:       "List Postgres parameters",
-		Description: "List the postgresql.conf parameters THIS database declares (Database.spec.parameters). Read-only: parameter overrides are no longer accepted, but any a database already declares keep applying. Empty for most databases. To set a session default instead, run ALTER DATABASE <name> SET <parameter> = <value> (or ALTER ROLE ... SET) as the database owner over a regular connection. Each declaration includes observationStatus (observed, not_observed, or unavailable), observedSetting and observedUnit. Observed means the name exists in non-default pg_settings, not that the requested value has applied; units may differ.",
+		Description: "List the postgresql.conf parameters THIS database declares. Read-only: parameter overrides are no longer accepted, but any a database already declares keep applying. Empty for most databases. To set a session default instead, run ALTER DATABASE <name> SET <parameter> = <value> (or ALTER ROLE ... SET) as the database owner over a regular connection. Each declaration includes observationStatus (observed, not_observed, or unavailable), observedSetting and observedUnit. Observed means the name exists in non-default pg_settings, not that the requested value has applied; units may differ.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in postgresArgs) (*mcp.CallToolResult, parameterSpecResult, error) {
 		out, err := s.ParameterSpec(ctx, in.PostgresID)
 		if err != nil {

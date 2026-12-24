@@ -245,7 +245,7 @@ var freeInstanceHoursGQLType = graphql.NewObject(graphql.ObjectConfig{
 
 var buildMinutesGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name:        "BuildMinutes",
-	Description: "The period's build minutes against the build minutes the workspace plan includes (w6/m308); included is 0 where no plan applies.",
+	Description: "The period's build minutes against the build minutes the workspace plan includes; included is 0 where no plan applies.", // w6/m308
 	Fields: graphql.Fields{
 		"used":     gqlutil.FloatField(func(m IncludedUsage) any { return m.Used }),
 		"included": gqlutil.FloatField(func(m IncludedUsage) any { return m.Included }),
@@ -254,7 +254,7 @@ var buildMinutesGQLType = graphql.NewObject(graphql.ObjectConfig{
 
 var includedBandwidthGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name:        "IncludedBandwidth",
-	Description: "The period's outbound bandwidth against the bandwidth the workspace plan includes, in GB as billed, 2^30 bytes (w6/m319); included is 0 where no plan applies.",
+	Description: "The period's outbound bandwidth against the bandwidth the workspace plan includes, in GB as billed, 2^30 bytes; included is 0 where no plan applies.", // w6/m319
 	Fields: graphql.Fields{
 		"used":     gqlutil.FloatField(func(b IncludedUsage) any { return b.Used }),
 		"included": gqlutil.FloatField(func(b IncludedUsage) any { return b.Included }),
@@ -263,7 +263,7 @@ var includedBandwidthGQLType = graphql.NewObject(graphql.ObjectConfig{
 
 var includedCustomDomainsGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name:        "IncludedCustomDomains",
-	Description: "The workspace's verified custom domains now against the count its plan includes (w7/m429): 2 on Hobby, 15 on Pro, 25 on Scale; unlimited on Enterprise. Each domain above it is charged per domain-month, prorated, as the custom_domain_seconds line of estimatedCost; a domain is never refused for the count.",
+	Description: "The workspace's verified custom domains now against the count its plan includes: 2 on Hobby, 15 on Pro, 25 on Scale; unlimited on Enterprise. Each domain above it is charged per domain-month, prorated, as the custom_domain_seconds line of estimatedCost; a domain is never refused for the count.", // w7/m429
 	Fields: graphql.Fields{
 		"used":      gqlutil.Typed(graphql.NewNonNull(graphql.Int), func(d CustomDomains) any { return d.Used }),
 		"included":  gqlutil.Typed(graphql.NewNonNull(graphql.Int), func(d CustomDomains) any { return d.Included }),
@@ -273,7 +273,7 @@ var includedCustomDomainsGQLType = graphql.NewObject(graphql.ObjectConfig{
 
 var agentModelBreakdownGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name:        "AgentModelUsageBreakdown",
-	Description: "One model's share of the period's platform-route agent model spend (ADR091 D6). Token counts are display only; costUsd is what is billed.",
+	Description: "One model's share of the period's platform-route agent model spend. Token counts are display only; costUsd is what is billed.", // ADR091 D6
 	Fields: graphql.Fields{
 		"model":   gqlutil.ReqStrField(func(m AgentModelBreakdown) any { return m.Model }),
 		"costUsd": gqlutil.ReqStrField(func(m AgentModelBreakdown) any { return m.CostUSD }),
@@ -291,7 +291,7 @@ var agentModelBreakdownGQLType = graphql.NewObject(graphql.ObjectConfig{
 
 var agentModelSummaryGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name:        "AgentModelUsage",
-	Description: "The period's platform-route agent model spend, billed at the model provider's cost + 30% (ADR091 D6).",
+	Description: "The period's platform-route agent model spend, billed at the model provider's cost + 30%.", // ADR091 D6
 	Fields: graphql.Fields{
 		"monthToDateUsd": gqlutil.ReqStrField(func(a AgentModelSummary) any { return a.MonthToDateUSD }),
 		"models":         gqlutil.Typed(graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(agentModelBreakdownGQLType))), func(a AgentModelSummary) any { return a.Models }),

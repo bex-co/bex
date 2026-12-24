@@ -100,7 +100,7 @@ func (s *Service) organizationType() *graphql.Object {
 	s.gqlOrganizationOnce.Do(func() {
 		s.gqlOrganization = graphql.NewObject(graphql.ObjectConfig{
 			Name:        "Organization",
-			Description: "A Render organization (ADR115): a Scale or Enterprise primary workspace and the workspaces it holds under its plan. A change made with a token without bex.read is answered only the id, name and login settings; the other fields are then null.",
+			Description: "A Render organization: a Scale or Enterprise primary workspace and the workspaces it holds under its plan. A change made with a token without bex.read is answered only the id, name and login settings; the other fields are then null.", // ADR115
 			Fields: graphql.Fields{
 				"id":                 gqlutil.ReqStrField(func(o OrganizationView) any { return o.ID }),
 				"name":               gqlutil.ReqStrField(func(o OrganizationView) any { return o.Name }),

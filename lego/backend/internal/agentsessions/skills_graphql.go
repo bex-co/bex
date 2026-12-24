@@ -26,7 +26,7 @@ import (
 
 var agentSkillGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name:        "AgentSkill",
-	Description: "A workspace skill for cloud agents (ADR099): a SKILL.md every session of the workspace receives. body and content are on single reads only.",
+	Description: "A workspace skill for cloud agents: a SKILL.md every session of the workspace receives. body and content are on single reads only.",
 	Fields: graphql.Fields{
 		"id":          gqlutil.ReqStrField(func(v AgentSkill) any { return v.ID }),
 		"ownerId":     gqlutil.ReqStrField(func(v AgentSkill) any { return v.OwnerID }),
@@ -54,7 +54,7 @@ var agentSkillListGQLType = graphql.NewObject(graphql.ObjectConfig{
 
 var agentSkillVersionGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name:        "AgentSkillVersion",
-	Description: "One saved version of a workspace skill (ADR099 D2). content, previousVersion and diff are on a single version read only; diff is a unified line diff against the previous version.",
+	Description: "One saved version of a workspace skill. content, previousVersion and diff are on a single version read only; diff is a unified line diff against the previous version.", // ADR099 D2
 	Fields: graphql.Fields{
 		"skillId":         gqlutil.ReqStrField(func(v AgentSkillVersion) any { return v.SkillID }),
 		"ownerId":         gqlutil.ReqStrField(func(v AgentSkillVersion) any { return v.OwnerID }),
@@ -105,7 +105,7 @@ var agentSkillGQLInput = graphql.NewInputObject(graphql.InputObjectConfig{
 
 var agentSessionSkillGQLInput = graphql.NewInputObject(graphql.InputObjectConfig{
 	Name:        "AgentSessionSkillInput",
-	Description: "A workspace skill a turn must follow (ADR099), with optional arguments for $ARGUMENTS.",
+	Description: "A workspace skill a turn must follow, with optional arguments for $ARGUMENTS.", // ADR099
 	Fields: graphql.InputObjectConfigFieldMap{
 		"name":      &graphql.InputObjectFieldConfig{Type: graphql.NewNonNull(graphql.String)},
 		"arguments": &graphql.InputObjectFieldConfig{Type: graphql.String},

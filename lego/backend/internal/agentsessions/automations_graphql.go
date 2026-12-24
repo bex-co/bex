@@ -37,7 +37,7 @@ func strList(f func(AutomationTemplate) any) *graphql.Field {
 
 var automationScheduleGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name:        "AgentAutomationSchedule",
-	Description: "When an automation fires (ADR101 D2).",
+	Description: "When an automation fires.", // ADR101 D2
 	Fields: graphql.Fields{
 		"frequency": gqlutil.ReqStrField(func(v AutomationSchedule) any { return v.Frequency }),
 		"minute": gqlutil.IntField(func(v AutomationSchedule) any {
@@ -81,7 +81,7 @@ var automationAgentConfigGQLType = graphql.NewObject(graphql.ObjectConfig{
 
 var automationTemplateGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name:        "AgentAutomationTemplate",
-	Description: "The session each fire starts (ADR101 D5).",
+	Description: "The session each fire starts.", // ADR101 D5
 	Fields: graphql.Fields{
 		"task":        gqlutil.ReqStrField(func(v AutomationTemplate) any { return v.Task }),
 		"repo":        gqlutil.OptionalStrField(func(v AutomationTemplate) any { return v.Repo }),
@@ -116,7 +116,7 @@ var automationTemplateGQLType = graphql.NewObject(graphql.ObjectConfig{
 
 var automationNotificationsGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name:        "AgentAutomationNotifications",
-	Description: "How an automation tells its creator about runs (w9/m343).",
+	Description: "How an automation tells its creator about runs.", // w9/m343
 	Fields: graphql.Fields{
 		"email": &graphql.Field{Type: graphql.NewNonNull(graphql.String),
 			Description: "always, on_failure, on_success or never: which run outcomes email the creator.",
@@ -129,7 +129,7 @@ var automationNotificationsGQLType = graphql.NewObject(graphql.ObjectConfig{
 
 var agentAutomationGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name:        "AgentAutomation",
-	Description: "A schedule trigger plus a session template that runs as the member who created it (ADR101).",
+	Description: "A schedule trigger plus a session template that runs as the member who created it.", // ADR101
 	Fields: graphql.Fields{
 		"id":        gqlutil.ReqStrField(func(v AgentAutomation) any { return v.ID }),
 		"ownerId":   gqlutil.ReqStrField(func(v AgentAutomation) any { return v.OwnerID }),
@@ -163,7 +163,7 @@ var agentAutomationListGQLType = graphql.NewObject(graphql.ObjectConfig{
 
 var agentAutomationRunGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name:        "AgentAutomationRun",
-	Description: "One fire of an automation (ADR101 D3, D7).",
+	Description: "One fire of an automation.", // ADR101 D3, D7
 	Fields: graphql.Fields{
 		"automationId": gqlutil.ReqStrField(func(v AgentAutomationRun) any { return v.AutomationID }),
 		"fireAt":       gqlutil.TimeField(func(v AgentAutomationRun) any { return v.FireAt }),
@@ -186,7 +186,7 @@ var agentAutomationRunGQLType = graphql.NewObject(graphql.ObjectConfig{
 
 var agentAutomationRunSessionGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name:        "AgentAutomationRunSession",
-	Description: "An automation run's session as the run's activity shows it (ADR047 § w10/m497).",
+	Description: "An automation run's session as the run's activity shows it.", // ADR047 § w10/m497
 	Fields: graphql.Fields{
 		"state":             gqlutil.ReqStrField(func(v AgentAutomationRunSession) any { return v.State }),
 		"failureReasonCode": gqlutil.OptionalStrField(func(v AgentAutomationRunSession) any { return v.FailureReasonCode }),

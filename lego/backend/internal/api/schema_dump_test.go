@@ -34,12 +34,7 @@ func TestDumpGraphQLSchema(t *testing.T) {
 	if path == "" {
 		t.Skip("set SCHEMA_DUMP_PATH to dump the introspection JSON")
 	}
-	schema := servedSchema(t)
-	res := graphql.Do(graphql.Params{Schema: schema, RequestString: testutil.IntrospectionQuery})
-	if len(res.Errors) > 0 {
-		t.Fatalf("introspection: %v", res.Errors)
-	}
-	out, err := json.MarshalIndent(res.Data, "", "  ")
+	out, err := json.MarshalIndent(servedIntrospection(t), "", "  ")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,4 +42,14 @@ func TestDumpGraphQLSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("wrote introspection JSON to %s (%d bytes)", path, len(out))
+}
+
+// servedIntrospection is the served schema's answer to the introspection query.
+func servedIntrospection(t *testing.T) any {
+	t.Helper()
+	res := graphql.Do(graphql.Params{Schema: servedSchema(t), RequestString: testutil.IntrospectionQuery})
+	if len(res.Errors) > 0 {
+		t.Fatalf("introspection: %v", res.Errors)
+	}
+	return res.Data
 }

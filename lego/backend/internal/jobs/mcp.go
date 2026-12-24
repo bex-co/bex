@@ -32,7 +32,7 @@ import (
 // jobs since w6/m998.
 
 type listJobsArgs struct {
-	ServiceID      string   `json:"serviceId" jsonschema:"the service id (bex App name), as returned by list_services"`
+	ServiceID      string   `json:"serviceId" jsonschema:"the service id (srv-…, or crn-… for a cron job), as returned by list_services"`
 	Statuses       []string `json:"status,omitempty" jsonschema:"include jobs in any of these statuses (pending, running, succeeded, failed, canceled)"`
 	CreatedBefore  *string  `json:"createdBefore,omitempty" jsonschema:"include jobs created before this RFC3339 timestamp"`
 	CreatedAfter   *string  `json:"createdAfter,omitempty" jsonschema:"include jobs created after this RFC3339 timestamp"`
@@ -50,13 +50,13 @@ type listJobsResult struct {
 }
 
 type createJobArgs struct {
-	ServiceID    string `json:"serviceId"    jsonschema:"the service id (bex App name)"`
+	ServiceID    string `json:"serviceId"    jsonschema:"the service id (srv-…, or crn-… for a cron job), as returned by list_services"`
 	StartCommand string `json:"startCommand" jsonschema:"the command to run, launched as the service's own start command is, on its most recent successful deploy"`
 	PlanID       string `json:"planId,omitempty" jsonschema:"optional compute plan id (plan-srv-006 … plan-srv-014, or plan-crn-003 … plan-crn-008 for a cron job); default: the service's own plan"`
 }
 
 type jobIDArgs struct {
-	ServiceID string `json:"serviceId" jsonschema:"the service id (bex App name)"`
+	ServiceID string `json:"serviceId" jsonschema:"the service id (srv-…, or crn-… for a cron job), as returned by list_services"`
 	JobID     string `json:"jobId"     jsonschema:"the job id (job-…), as returned by list_jobs or create_job"`
 }
 

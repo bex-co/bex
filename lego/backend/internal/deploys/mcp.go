@@ -45,7 +45,7 @@ import (
 // previous result). Limit is a pointer so an explicit 0 is refused rather
 // than read as omitted (w37/m978).
 type listDeploysArgs struct {
-	ServiceID      string   `json:"serviceId" jsonschema:"the service id (bex App name), as returned by list_services"`
+	ServiceID      string   `json:"serviceId" jsonschema:"the service id (srv-…, or crn-… for a cron job), as returned by list_services"`
 	Statuses       []string `json:"status,omitempty" jsonschema:"include deploys in any of these Render lifecycle statuses"`
 	CreatedBefore  *string  `json:"createdBefore,omitempty" jsonschema:"include deploys created before this RFC3339 timestamp"`
 	CreatedAfter   *string  `json:"createdAfter,omitempty" jsonschema:"include deploys created after this RFC3339 timestamp"`
@@ -59,7 +59,7 @@ type listDeploysArgs struct {
 
 // getDeployArgs is get_deploy's input — the deploy to poll after a trigger.
 type getDeployArgs struct {
-	ServiceID string `json:"serviceId" jsonschema:"the service id (bex App name), as returned by list_services"`
+	ServiceID string `json:"serviceId" jsonschema:"the service id (srv-…, or crn-… for a cron job), as returned by list_services"`
 	DeployID  string `json:"deployId" jsonschema:"the deploy id (dep-…), as returned by list_deploys"`
 }
 
@@ -69,7 +69,7 @@ const queuedTriggerText = "The deploy request was accepted, but the deploy has n
 
 // triggerDeployArgs is trigger_deploy's input (w2/m44).
 type triggerDeployArgs struct {
-	ServiceID  string  `json:"serviceId" jsonschema:"the service id, as returned by list_services"`
+	ServiceID  string  `json:"serviceId" jsonschema:"the service id (srv-…, or crn-… for a cron job), as returned by list_services"`
 	ImageURL   *string `json:"imageUrl,omitempty" jsonschema:"image-backed services only: deploy this specific image tag or digest instead of the saved image; rejected for repo-backed services"`
 	CommitID   *string `json:"commitId,omitempty" jsonschema:"repo-backed services only: build from this git ref instead of Branch HEAD; rejected for image-backed and cron_job services"`
 	DeployMode *string `json:"deployMode,omitempty" jsonschema:"build_and_deploy (default) or deploy_only (deploys the last successful build without rebuilding on any service that has one; cannot be combined with commitId, imageUrl, clearCache true/clear, or buildId)"`
@@ -83,13 +83,13 @@ type triggerDeployArgs struct {
 // rollbackDeployArgs is rollback_deploy's input: getDeployArgs plus the
 // confirm argument older clients still send (w8/187).
 type rollbackDeployArgs struct {
-	ServiceID string `json:"serviceId" jsonschema:"the service id (bex App name), as returned by list_services"`
+	ServiceID string `json:"serviceId" jsonschema:"the service id (srv-…, or crn-… for a cron job), as returned by list_services"`
 	DeployID  string `json:"deployId" jsonschema:"the deploy id (dep-…), as returned by list_deploys"`
 	Confirm   string `json:"confirm,omitempty" jsonschema:"accepted for compatibility and ignored: no phrase is needed in a protected environment"`
 }
 
 type serviceArgs struct {
-	ServiceID string `json:"serviceId" jsonschema:"the service id (bex App name), as returned by list_services"`
+	ServiceID string `json:"serviceId" jsonschema:"the service id (srv-…, or crn-… for a cron job), as returned by list_services"`
 }
 
 // RegisterMCP adds the deploy-history tools to the shared MCP server.

@@ -72,11 +72,12 @@ type keyValueArgs struct {
 	KeyValueID string `json:"keyValueId" jsonschema:"the immutable key-value id (red-...), as returned by list_key_value"`
 }
 
-// suspendKeyValueArgs keeps the protected-environment confirmation field
-// scoped to suspend_keyvalue instead of advertising it on get_key_value.
+// suspendKeyValueArgs keeps the protected-environment confirmation field older
+// clients still send (w8/187) scoped to suspend_keyvalue instead of advertising
+// it on get_key_value.
 type suspendKeyValueArgs struct {
 	KeyValueID string `json:"keyValueId" jsonschema:"the immutable key-value id (red-...), as returned by list_key_value"`
-	Confirm    string `json:"confirm,omitempty" jsonschema:"accepted for compatibility and ignored: a protected environment restricts this to workspace Admins (w8/187) and needs no phrase"`
+	Confirm    string `json:"confirm,omitempty" jsonschema:"accepted for compatibility and ignored: a protected environment restricts this to workspace Admins and needs no phrase"`
 }
 
 // createKeyValueArgs mirrors the create body the REST/GraphQL surfaces accept
@@ -94,7 +95,7 @@ type createKeyValueArgs struct {
 	IPAllowListEntries []core.IPAllowListEntry `json:"ipAllowListEntries,omitempty" jsonschema:"allowlist entries as {cidrBlock, description} objects; use instead of ipAllowList to keep per-entry descriptions"`
 	MaxmemoryPolicy    string                  `json:"maxmemoryPolicy,omitempty" jsonschema:"key-eviction policy at the memory budget (omit for the default allkeys_lru), e.g. noeviction, allkeys_lru, volatile_ttl"`
 	PersistenceMode    string                  `json:"persistenceMode,omitempty" jsonschema:"persistence: journal_snapshot (default on a paid plan), snapshot (RDB only), or off; a free store is in memory, always off, and refuses the other two (KEY_VALUE_FREE_IN_MEMORY)"`
-	DryRun             bool                    `json:"dryRun,omitempty" jsonschema:"if true, return the resolved spec preview without any writes — zero side effects (w2/m29)"`
+	DryRun             bool                    `json:"dryRun,omitempty" jsonschema:"if true, return the resolved spec preview without any writes — zero side effects"` // w2/m29
 }
 
 // updateKeyValueArgs is update_key_value's input: the patch-shaped fold of
@@ -210,10 +211,12 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		return s.mcpKeyValue(ctx, v, err)
 	})
 
+	// A store created since w8-routine/m134 (live 2026-10-30) switches its TLS
+	// listener at runtime, so its first external enable restarts nothing.
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "update_key_value",
 		Title:       "Update Key Value instance",
-		Description: "Update a managed key-value store's settings in one call: the eviction policy (maxmemoryPolicy), the durability setting (persistenceMode: journal_snapshot | snapshot | off), and/or the external-endpoint IP allowlist (Render's Networking control). Pass only what you want to change — an omitted argument is left alone; a present ipAllowList REPLACES the whole list. Pass [] to disable external connections; a nonempty list enables access for its source CIDRs. An explicit public value overrides that inferred publication state. Only an older store's first enable of external access restarts it (stores created since w8/m134 switch TLS at runtime and never restart for it); on a store with persistenceMode off that deletes every key, so it is refused unless confirm carries the phrase the refusal names. A persistenceMode change RESTARTS the store too (up to a minute), and a switch to or from off deletes every key. Pass dryRun:true to validate and preview without writes. Also carries the name and the plan — a plan change is billable and RESTARTS the store (unavailable for a minute or two); with persistenceMode off that restart deletes every key, and unlike the external-access enable it is accepted without a confirm, as Render does. A free store is in memory (inMemory on the answer, as on REST and get_key_value): it refuses snapshot and journal_snapshot, and its upgrade to a paid plan deletes its data and gives it a disk with journal_snapshot unless persistenceMode says otherwise. A maxmemoryPolicy change applies to the running store without a restart. This tool replaces the retired set_key_value_maxmemory_policy / set_key_value_ip_allow_list (w1/m71) and rename_key_value / update_key_value_plan (w1/m74); the REST mirror is PATCH /v1/key-value/{id} plus PUT .../ip-allow-list.",
+		Description: "Update a managed key-value store's settings in one call: the eviction policy (maxmemoryPolicy), the durability setting (persistenceMode: journal_snapshot | snapshot | off), and/or the external-endpoint IP allowlist (Render's Networking control). Pass only what you want to change — an omitted argument is left alone; a present ipAllowList REPLACES the whole list. Pass [] to disable external connections; a nonempty list enables access for its source CIDRs. An explicit public value overrides that inferred publication state. Only an older store's first enable of external access restarts it (one created since November 2026 never restarts for it); on a store with persistenceMode off that deletes every key, so it is refused unless confirm carries the phrase the refusal names. A persistenceMode change RESTARTS the store too (up to a minute), and a switch to or from off deletes every key. Pass dryRun:true to validate and preview without writes. Also carries the name and the plan — a plan change is billable and RESTARTS the store (unavailable for a minute or two); with persistenceMode off that restart deletes every key, and unlike the external-access enable it is accepted without a confirm, as Render does. A free store is in memory (inMemory on the answer, as on REST and get_key_value): it refuses snapshot and journal_snapshot, and its upgrade to a paid plan deletes its data and gives it a disk with journal_snapshot unless persistenceMode says otherwise. A maxmemoryPolicy change applies to the running store without a restart. The REST mirror is PATCH /v1/key-value/{id} plus PUT .../ip-allow-list.",
 		// The same enums create_key_value advertises: SDK validation refuses
 		// a value outside them by property, never repeating it (w34-routine/432).
 		InputSchema: mcputil.InputSchema[updateKeyValueArgs](
@@ -242,10 +245,12 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		return s.mcpKeyValue(ctx, v, err)
 	})
 
+	// The lines come from Loki, so they outlive a restart. Without BEX_LOKI_URL
+	// the read falls back to the running pods' own logs, which do not.
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_key_value_logs",
 		Title:       "Get Key Value logs",
-		Description: "Return recent log lines from a managed Valkey/Redis key-value store, oldest-first and capped at limit (default 20, max 100). With BEX_LOKI_URL configured, lines survive pod restarts (standard Loki history). Without Loki, falls back to a live Valkey pod-log read: only currently running pods contribute and restarted-pod history is gone.",
+		Description: "Return recent log lines from a managed Valkey/Redis key-value store, oldest-first and capped at limit (default 20, max 100). Logs outlive a restart: lines written before one are still returned.",
 		InputSchema: mcputil.InputSchema[kvLogsArgs](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in kvLogsArgs) (*mcp.CallToolResult, kvLogsResult, error) {
 		// Raw filter inputs ride through unresolved so authorization runs
@@ -275,7 +280,8 @@ func (s *Service) mcpKeyValue(ctx context.Context, v KeyValueView, err error) (*
 	return nil, s.renderOneKeyValue(ctx, v), nil
 }
 
-// kvLogsArgs is get_key_value_logs' input.
+// kvLogsArgs is get_key_value_logs' input. A datastore's lines name no
+// instance (w6/345, w6/365), so Instance selects none of them.
 type kvLogsArgs struct {
 	KeyValueID string   `json:"keyValueId" jsonschema:"the key-value id, as returned by list_key_value"`
 	Text       string   `json:"text,omitempty" jsonschema:"case-insensitive substring to match against log lines"`
@@ -283,7 +289,7 @@ type kvLogsArgs struct {
 	EndTime    *string  `json:"endTime,omitempty" jsonschema:"RFC3339 upper bound (exclusive)"`
 	Limit      *int     `json:"limit,omitempty" jsonschema:"max lines to return (1–100, default 20)"`
 	Direction  string   `json:"direction,omitempty" jsonschema:"backward (default, newest) or forward (oldest)"`
-	Instance   []string `json:"instance,omitempty" jsonschema:"restrict to these pod names (empty = all replicas)"`
+	Instance   []string `json:"instance,omitempty" jsonschema:"leave unset: a store's log lines name no instance, as on Render, so any value matches no line or is refused"`
 }
 
 type kvLogsResult struct {

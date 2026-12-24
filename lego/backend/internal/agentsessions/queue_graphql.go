@@ -27,7 +27,7 @@ import (
 
 var queuedMessageGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name:        "AgentSessionQueuedMessage",
-	Description: "A message sent to an agent session while its turn ran, waiting to run as its own turn (ADR047 D12).",
+	Description: "A message sent to an agent session while its turn ran, waiting to run as its own turn.",
 	Fields: graphql.Fields{
 		"id":        gqlutil.ReqStrField(func(v QueuedMessage) any { return v.ID }),
 		"sessionId": gqlutil.ReqStrField(func(v QueuedMessage) any { return v.SessionID }),

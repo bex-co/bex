@@ -483,7 +483,7 @@ func (s *Service) orgCustomDomainsMeteredEffect(
 
 var planChangeEffectGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name:        "WorkspacePlanChangeEffect",
-	Description: "One effect moving a workspace to a lower plan applies (w3/165): listed on the downgrade confirmation before the typed phrase.",
+	Description: "One effect moving a workspace to a lower plan applies: listed on the downgrade confirmation before the typed phrase.", // w3/165
 	Fields: graphql.Fields{
 		"kind": gqlutil.ReqStrField(func(e PlanChangeEffect) any { return e.Kind }),
 		"items": gqlutil.Typed(graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(graphql.String))),
