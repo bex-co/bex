@@ -1,17 +1,17 @@
 # w22 · m1223 — A Metrics page's burst of chart reads costs bex-api one List of Apps and one Kratos whoami per pod, and CPU and Memory draw within 0.5 s of their sections
 
-**Worker:** worker22 **Goal:** the CPU and Memory charts on the busiest request-log service's Metrics page draw within 0.5 s of their sections, on a hard load and on an in-app navigation, because the page's burst of reads no longer waits in bex-api for a List of Apps and a Kratos whoami per read. **Status:** todo
+**Worker:** worker22 **Goal:** the CPU and Memory charts on the busiest request-log service's Metrics page draw within 0.5 s of their sections, on a hard load and on an in-app navigation, because the page's burst of reads no longer waits in bex-api for a List of Apps and a Kratos whoami per read. **Status:** todo (t001, t002, t004, t005 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | bex-api: a service metrics read finds its service with one List, shared with the page's other reads, on REST, GraphQL and MCP | 45m | — |
-| [t002](t002.md) | bex-api: a page's burst of requests on one session waits for one Kratos whoami in flight per pod, not one each | 1h | — |
+| [t001](done/t001.md) | bex-api: a service metrics read finds its service with one List, shared with the page's other reads, on REST, GraphQL and MCP — **DONE** | 45m | — |
+| [t002](done/t002.md) | bex-api: a page's burst of requests on one session waits for one Kratos whoami in flight per pod, not one each — **DONE** | 1h | — |
 | [t003](t003.md) | Production: 5 hard loads and 5 in-app navigations with w22/118's method, traced, and no shed | 45m | t001, t002 |
-| [t004](t004.md) | Simplify | 15m | t003 |
-| [t005](t005.md) | Test coverage | 30m | t003 |
-| [t006](t006.md) | Closeout | 10m | t004, t005 |
+| [t004](done/t004.md) | Simplify — **DONE** | 15m | t001, t002 |
+| [t005](done/t005.md) | Test coverage — **DONE** | 30m | t001, t002 |
+| [t006](t006.md) | Closeout | 10m | t003, t004, t005 |
 
 Total: **6 tasks, ~3h25m**.
 
@@ -23,6 +23,11 @@ Total: **6 tasks, ~3h25m**.
 4. The page's session is not shed: `bex_api_auth_admission_sheds_total` is unchanged for every cause on every bex-api pod, and no answer during the runs is a 429 or carries `RATE_LIMITED` or `AUTH_OVERLOADED`.
 5. A test pins each mechanism and fails without it.
 6. Then w22/m1222/t006 times again, or cites t003's reading, for [w22/m1222](../blocked/m1222/README.md)'s definition of done point 1.
+
+## Progress (2026-12-23, `/loopx w22`)
+
+- **Points 1, 2 and 5 hold in the code** ([t001](done/t001.md), [t002](done/t002.md), [t005](done/t005.md)). A service metrics read lists its service once, on REST, GraphQL and MCP, and a page's 12 GraphQL reads in flight together send one List. A pod sends Kratos at most one whoami of a session at a time: the first request's, then one shared by every request that arrived during it. No request is judged by a whoami that began before it arrived, so the revocation semantics are unchanged, and [ADR012 §8d](../../../docs/ADR012-auth.md#8d-revocation-latency-w21085) records them. Admission, sheds, the invalid-session charge and the sign-in record count each request.
+- **Points 3 and 4 wait for production** (t003). Its trace should find one List of Apps per pod for the page's burst, and at most two whoamis of the session per pod, one at a time.
 
 ## Where the time goes (2026-12-23, pin `c021b2d71208`)
 

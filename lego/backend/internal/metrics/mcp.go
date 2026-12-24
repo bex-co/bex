@@ -447,6 +447,9 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			mcputil.PropEnum("cpuUsageAggregationMethod", "AVG", cpuAggregationMax, cpuAggregationMin),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in getMetricsArgs) (*mcp.CallToolResult, any, error) {
+		// The read authorizes each service it names, then reads its series,
+		// with one List of Apps per service (core.AppLookups).
+		ctx = core.WithAppLookups(ctx, &s.appLookups)
 		// Each value is read trimmed, and a blank one is absent (w9/m801,
 		// w37/m923): the checks below and the read take the same scope.
 		scopeReq := in.scope()

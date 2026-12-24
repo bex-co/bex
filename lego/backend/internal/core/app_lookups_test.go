@@ -121,3 +121,57 @@ func TestSharedAppLookupErrorReachesEveryReader(t *testing.T) {
 		t.Errorf("Lists = %d, want 2", n)
 	}
 }
+
+// w22/m1223/t001: a read that looks its service up twice, once to authorize
+// the resource it names and once to read its series, lists it once, and each
+// lookup still gets its own copy. Marking the read's context again keeps it
+// one read; another read lists for itself.
+func TestOneReadListsItsServiceOnce(t *testing.T) {
+	release := make(chan struct{})
+	close(release)
+	var lists atomic.Int32
+	b := heldListBase(release, nil, &lists)
+	shared := &AppLookups{}
+	read := WithAppLookups(context.Background(), shared)
+	var first, second appv1alpha1.AppList
+	if err := b.listAppsByID(read, "srv-d0000000000000000001", &first); err != nil || len(first.Items) != 1 {
+		t.Fatalf("first lookup = %d Apps, %v; want the App", len(first.Items), err)
+	}
+	if err := b.listAppsByID(WithAppLookups(read, shared), "srv-d0000000000000000001", &second); err != nil || len(second.Items) != 1 {
+		t.Fatalf("second lookup = %d Apps, %v; want the App", len(second.Items), err)
+	}
+	if got := lists.Load(); got != 1 {
+		t.Errorf("one read's two lookups sent %d Lists, want 1", got)
+	}
+	first.Items[0].Labels["changed"] = "by the first lookup"
+	if _, shared := second.Items[0].Labels["changed"]; shared {
+		t.Error("two lookups were handed the same App, not a copy each")
+	}
+	var other appv1alpha1.AppList
+	if err := b.listAppsByID(WithAppLookups(context.Background(), shared), "srv-d0000000000000000001", &other); err != nil {
+		t.Fatal(err)
+	}
+	if got := lists.Load(); got != 2 {
+		t.Errorf("a second read sent %d Lists in all, want 2", got)
+	}
+}
+
+// A read whose List failed lists again on its next lookup: only an answer is
+// kept for the read.
+func TestOneReadDoesNotKeepAFailedList(t *testing.T) {
+	release := make(chan struct{})
+	close(release)
+	boom := errors.New("apiserver unavailable")
+	var lists atomic.Int32
+	b := heldListBase(release, boom, &lists)
+	read := WithAppLookups(context.Background(), &AppLookups{})
+	for range 2 {
+		var got appv1alpha1.AppList
+		if err := b.listAppsByID(read, "srv-d0000000000000000001", &got); !errors.Is(err, boom) {
+			t.Errorf("lookup = %v, want %v", err, boom)
+		}
+	}
+	if got := lists.Load(); got != 2 {
+		t.Errorf("two lookups after a failed List sent %d Lists, want 2", got)
+	}
+}

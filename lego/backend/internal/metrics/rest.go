@@ -88,8 +88,12 @@ var datastoreMetricPaths = map[string]string{
 // RegisterREST mounts the Render metrics endpoints plus bex's datastore-metric
 // extensions.
 func (s *Service) RegisterREST(mux *http.ServeMux) {
+	// Every route is a read, and its lookups of a service share the Lists
+	// in flight and list it once for the whole read (core.AppLookups).
 	handle := func(path string, read func(*http.Request) (any, error)) {
-		mux.HandleFunc("GET /v1/metrics/"+path, core.HandleJSON(http.StatusOK, read))
+		mux.HandleFunc("GET /v1/metrics/"+path, core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
+			return read(r.WithContext(core.WithAppLookups(r.Context(), &s.appLookups)))
+		}))
 	}
 	for seg, metric := range metricPaths {
 		read := func(r *http.Request) (any, error) { return s.metricQuery(r, metric) }

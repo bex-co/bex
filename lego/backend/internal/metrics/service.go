@@ -596,7 +596,9 @@ type Service struct {
 	// (w3/m508); nil => a project read reports ErrProjectMetricsUnavailable.
 	Projects ProjectResources
 	// appLookups lets the chart reads of one service in flight together find
-	// it with one List of Apps (core.AppLookups, w22/m1222/t004).
+	// it with one List of Apps (core.AppLookups, w22/m1222/t004). Each REST,
+	// GraphQL and MCP read marks its context with it before it authorizes
+	// anything, so it lists the service once (w22/m1223/t001).
 	appLookups core.AppLookups
 }
 

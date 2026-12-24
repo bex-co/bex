@@ -18,6 +18,7 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"log"
@@ -214,6 +215,14 @@ type oryAuth struct {
 	// signIns records a member's sign-in the first time a new Kratos session
 	// reaches this gate (w9/m452). nil (no control-plane store) records none.
 	signIns SignInObserver
+
+	// whoamis lets the requests that carry one Kratos session at the same
+	// moment share a whoami that began after each of them arrived
+	// (w22/m1223/t002): at most one whoami per session is in flight from this
+	// replica, and a session Kratos has revoked is refused on every request
+	// that arrives after the revocation, as when each request asked alone
+	// (docs/ADR012-auth.md §8d). Nothing is kept once Kratos answers.
+	whoamis core.FreshFlight[whoamiAnswer]
 
 	// keys accepts an API key as the bearer by exchanging it at Hydra's token
 	// endpoint (auth_apikey.go, ADR012 §8e). nil when no issuer is configured:
@@ -756,38 +765,69 @@ func (a *oryAuth) introspectUpstream(ctx context.Context, token string) error {
 // session credential (cookie or X-Session-Token). Returns the zero Identity for a
 // missing/expired session, an error when Kratos is unreachable.
 func (a *oryAuth) whoami(r *http.Request) (core.Identity, signins.Session, error) {
-	// Kratos sessions are not positively cached here, so every session request is
-	// an upstream call and is metered as one (w1/m67 F1).
+	// Kratos sessions are not positively cached here, so every session request
+	// waits for an upstream call and is metered as one (w1/m67 F1), shared or
+	// not.
 	release, admitErr := a.admission.admit(r)
 	if admitErr != nil {
 		a.metrics.observeAuthShed(credentialSession, admitErr, a.admission.wasAuthenticated(r))
 		return core.Identity{}, signins.Session{}, admitErr
 	}
 	defer release()
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, a.kratosURL+"/sessions/whoami", nil)
-	if err != nil {
-		return core.Identity{}, signins.Session{}, err
-	}
-	if c := r.Header.Get("Cookie"); c != "" {
-		req.Header.Set("Cookie", c)
-	}
-	if t := r.Header.Get("X-Session-Token"); t != "" {
-		req.Header.Set("X-Session-Token", t)
-	}
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return core.Identity{}, signins.Session{}, err
-	}
-	defer core.DrainClose(resp)
+	// Kratos is sent these two headers and nothing else of the request, so
+	// requests that carry the same ones ask it the same question.
+	cookie, token := r.Header.Get("Cookie"), r.Header.Get("X-Session-Token")
+	asked := sha256.Sum256([]byte(cookie + "\x00" + token))
+	answer, err := a.whoamis.Do(r.Context(), string(asked[:]), func(ctx context.Context) (whoamiAnswer, error) {
+		return a.askKratos(ctx, cookie, token)
+	})
 	switch {
-	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
+	case err != nil:
+		return core.Identity{}, signins.Session{}, err
+	case answer.refused:
 		// Invalid/expired session: charge this source (w1/m67 F1). A legitimate
 		// dashboard SSR pod, whose users all share its IP, is never charged
 		// because its sessions authenticate.
 		a.admission.penalize(r)
 		return core.Identity{}, signins.Session{}, nil
+	case answer.id == core.Identity{}:
+		return core.Identity{}, signins.Session{}, nil
+	}
+	a.admission.markAuthenticated(r)
+	return answer.id, answer.session, nil
+}
+
+// whoamiAnswer is Kratos's answer to one whoami: the session's identity and
+// sign-in, nothing for an answer that names no identity, or refused for a
+// session Kratos does not accept.
+type whoamiAnswer struct {
+	id      core.Identity
+	session signins.Session
+	refused bool
+}
+
+// askKratos sends Kratos one whoami with the session's cookie and token.
+func (a *oryAuth) askKratos(ctx context.Context, cookie, token string) (whoamiAnswer, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.kratosURL+"/sessions/whoami", nil)
+	if err != nil {
+		return whoamiAnswer{}, err
+	}
+	if cookie != "" {
+		req.Header.Set("Cookie", cookie)
+	}
+	if token != "" {
+		req.Header.Set("X-Session-Token", token)
+	}
+	resp, err := a.client.Do(req)
+	if err != nil {
+		return whoamiAnswer{}, err
+	}
+	defer core.DrainClose(resp)
+	switch {
+	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
+		return whoamiAnswer{refused: true}, nil
 	case resp.StatusCode != http.StatusOK:
-		return core.Identity{}, signins.Session{}, core.Err("kratos whoami returned " + resp.Status)
+		return whoamiAnswer{}, core.Err("kratos whoami returned " + resp.Status)
 	}
 	var out struct {
 		// The session's own id, when it authenticated and the device it
@@ -818,12 +858,11 @@ func (a *oryAuth) whoami(r *http.Request) (core.Identity, signins.Session, error
 		} `json:"identity"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return core.Identity{}, signins.Session{}, err
+		return whoamiAnswer{}, err
 	}
 	if out.Identity.ID == "" {
-		return core.Identity{}, signins.Session{}, nil
+		return whoamiAnswer{}, nil
 	}
-	a.admission.markAuthenticated(r)
 	// traits.email is the standard Kratos identity schema's email field — the
 	// address an invite must be sent to for this caller to accept it (w10/m1104).
 	// traits.name is bex's optional display-name trait (w4/m25); "" when unset.
@@ -841,7 +880,7 @@ func (a *oryAuth) whoami(r *http.Request) (core.Identity, signins.Session, error
 	if len(out.Devices) > 0 {
 		session.SourceIP, session.UserAgent = out.Devices[0].IPAddress, out.Devices[0].UserAgent
 	}
-	return core.Identity{
+	return whoamiAnswer{id: core.Identity{
 		Subject:       out.Identity.ID,
 		Method:        "session",
 		Human:         true,
@@ -851,7 +890,7 @@ func (a *oryAuth) whoami(r *http.Request) (core.Identity, signins.Session, error
 		SignIn:        core.SignInFromKratos(out.AuthenticationMethods),
 		// CanonicalScopes / AcceptedAudience / PlatformClient stay zero: a
 		// Kratos session is not a human-delegation OAuth grant.
-	}, session, nil
+	}, session: session}, nil
 }
 
 // signInSession is session as its sign-in row records it: from where the

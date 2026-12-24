@@ -66,6 +66,8 @@ var appEnumerationsThatMayIncludeBuildSources = map[string]string{
 	"store/product_inventory.go:listResources":                  "product inventory counts build sources as their own type",
 	"resourcemeta/backfill.go:BackfillRegionsAndDataCenters":    "a carrier records its region and data center too",
 	"core/app_lookups.go:listAppsByID":                          "its callers, resolveAuthorizedApp and GetApp, filter with serviceAppsFor",
+	"core/app_lookups.go:readLookups":                           "keeps what listAppsByID found for one read, which its callers filter",
+	"core/app_lookups.go:find":                                  "listAppsByID's List for one read, which its callers filter",
 }
 
 func TestEveryAppEnumerationDeclaresBuildSources(t *testing.T) {

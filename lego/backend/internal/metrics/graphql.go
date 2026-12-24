@@ -458,7 +458,10 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 					return nil, err
 				}
 				in, parseErr := metricsQueryInputFromArgs(p.Args["query"])
-				resolved, err := s.openMetricRead(p.Context, metricRead{
+				// The read authorizes the service it names, then reads its
+				// series, with one List of Apps (core.AppLookups).
+				ctx := core.WithAppLookups(p.Context, &s.appLookups)
+				resolved, err := s.openMetricRead(ctx, metricRead{
 					scope:        rawScope,
 					narrowed:     &in.scope,
 					maxResources: maxMetricResources,
@@ -470,7 +473,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				series, err := s.graphQLMetrics(p.Context, in, resolved)
+				series, err := s.graphQLMetrics(ctx, in, resolved)
 				if err != nil {
 					return nil, err
 				}
