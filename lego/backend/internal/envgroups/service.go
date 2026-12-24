@@ -830,7 +830,7 @@ func (s *Service) persistCreate(
 		if !canDeploy && mode != DeployModeNoDeploy {
 			mode = DeployModeNoDeploy
 		}
-		skipped, err := s.rollLinked(ctx, a, stamp, gid, true, mode)
+		skipped, err := s.rollLinked(ctx, a, stamp, gid, true, mode, store.TriggerConfigChange)
 		if err != nil {
 			return nil, store.EnvGroup{}, rollback(err)
 		}
@@ -1590,8 +1590,8 @@ func (s *Service) LinkService(ctx context.Context, gid, service string, mode Dep
 // (rollLinked), and records the service in the group's link set by
 // compare-and-set so a concurrent link to another service is preserved
 // (w4/m97). owner is whether an owner made the link (REST, GraphQL, MCP, the
-// dashboard) rather than a Blueprint sync. It reports the deploy or build the
-// link started.
+// dashboard) rather than a Blueprint sync, whose deploy is recorded as the
+// sync's (w34-routine/577). It reports the deploy or build the link started.
 func (s *Service) linkFetched(ctx context.Context, gid string, a *appv1alpha1.App, owner bool, mode DeployMode) (LinkStarted, error) {
 	g, err := s.fetchGroup(ctx, core.RelCanCreate, gid)
 	if err != nil {
@@ -1618,9 +1618,9 @@ func (s *Service) linkFetched(ctx context.Context, gid string, a *appv1alpha1.Ap
 	if err := core.CheckBuildSourceEnvWrite(a); err != nil {
 		return LinkStarted{}, err
 	}
-	allowed := DeployModes
+	allowed, trigger := DeployModes, store.TriggerBlueprintSync
 	if owner {
-		allowed = ownerDeployModes(a)
+		allowed, trigger = ownerDeployModes(a), store.TriggerConfigChange
 	}
 	if err := mode.validate(allowed); err != nil {
 		return LinkStarted{}, err
@@ -1664,7 +1664,7 @@ func (s *Service) linkFetched(ctx context.Context, gid string, a *appv1alpha1.Ap
 	// A DEPLOY_ONLY roll opens its deploy here (rollout.Tracker.Open).
 	rollCtx, opened := rollout.WithOpenedDeploy(ctx)
 	rollCtx, held := rollout.WithBillingHold(rollCtx)
-	if _, err := s.rollLinked(rollCtx, a, s.now(), gid, true, mode); err != nil {
+	if _, err := s.rollLinked(rollCtx, a, s.now(), gid, true, mode, trigger); err != nil {
 		return LinkStarted{}, err
 	}
 	_, err = s.mutateGroup(ctx, gid, func(cur *store.EnvGroup) error {
@@ -1687,7 +1687,7 @@ func (s *Service) linkFetched(ctx context.Context, gid string, a *appv1alpha1.Ap
 			if mode == DeployModeDeployOnly {
 				undo = DeployModeDeployOnly
 			}
-			_ = s.detachFetched(context.WithoutCancel(ctx), gid, a, undo)
+			_ = s.detachFetched(context.WithoutCancel(ctx), gid, a, undo, trigger)
 		}
 		return LinkStarted{}, err
 	}
@@ -1791,9 +1791,10 @@ func autoDeployGated(a *appv1alpha1.App) bool {
 // deploy row records. The pod keeps serving its current release, and the next
 // deploy mints the release that carries the change: the owner's for
 // NO_DEPLOY, the build the caller starts once the link is recorded for
-// BUILD_AND_DEPLOY (rebuildLinked). It reports whether the change waits for
-// the next deploy, so callers can name those services back to the API client.
-func (s *Service) rollLinked(ctx context.Context, a *appv1alpha1.App, stamp, gid string, link bool, mode DeployMode) (bool, error) {
+// BUILD_AND_DEPLOY (rebuildLinked). trigger is the cause a DEPLOY_ONLY
+// rollout's deploy records. It reports whether the change waits for the next
+// deploy, so callers can name those services back to the API client.
+func (s *Service) rollLinked(ctx context.Context, a *appv1alpha1.App, stamp, gid string, link bool, mode DeployMode, trigger string) (bool, error) {
 	if mode != DeployModeDeployOnly {
 		return mode == DeployModeNoDeploy, rollout.PatchAppLocked(ctx, s.Client, a, func(a *appv1alpha1.App) error {
 			rollout.StageGroupLink(a, envSecretName(gid), filesSecretName(gid), link)
@@ -1801,7 +1802,7 @@ func (s *Service) rollLinked(ctx context.Context, a *appv1alpha1.App, stamp, gid
 		})
 	}
 	ctx, held := rollout.WithBillingHold(ctx)
-	if err := s.rollLinkedService(ctx, a, store.TriggerConfigChange, func(a *appv1alpha1.App) {
+	if err := s.rollLinkedService(ctx, a, trigger, func(a *appv1alpha1.App) {
 		if link {
 			a.Spec.EnvFromSecrets = rollout.InsertGroupRef(a.Spec.EnvFromSecrets, envSecretName(gid))
 			a.Spec.FilesFromSecrets = rollout.InsertGroupRef(a.Spec.FilesFromSecrets, filesSecretName(gid))
@@ -1879,7 +1880,7 @@ func (s *Service) UnlinkService(ctx context.Context, gid, service string, mode D
 	rollCtx, opened := rollout.WithOpenedDeploy(ctx)
 	rollCtx, held := rollout.WithBillingHold(rollCtx)
 	if mounted {
-		if err := s.detachFetched(rollCtx, gid, a, mode); err != nil {
+		if err := s.detachFetched(rollCtx, gid, a, mode, store.TriggerConfigChange); err != nil {
 			return LinkStarted{}, err
 		}
 	}
@@ -1945,7 +1946,7 @@ func (s *Service) detachOnce(ctx context.Context, gid, service string) (*appv1al
 	}
 	// A group delete is Render's modify rule ("including deleting it"): only
 	// a service with Auto-Deploy on deploys.
-	if err := s.detachFetched(ctx, gid, a, gatedMode(a)); err != nil {
+	if err := s.detachFetched(ctx, gid, a, gatedMode(a), store.TriggerConfigChange); err != nil {
 		return nil, err
 	}
 	return a, nil
@@ -1953,9 +1954,10 @@ func (s *Service) detachOnce(ctx context.Context, gid, service string) (*appv1al
 
 // detachFetched is detach's second half, for a caller (UnlinkService) that
 // already holds the App it authorized — reusing it rather than fetching (and
-// authorizing, and auditing) a second time. It unlinks in mode (rollLinked).
-func (s *Service) detachFetched(ctx context.Context, gid string, a *appv1alpha1.App, mode DeployMode) error {
-	_, err := s.rollLinked(ctx, a, s.now(), gid, false, mode)
+// authorizing, and auditing) a second time. It unlinks in mode, for trigger
+// (rollLinked).
+func (s *Service) detachFetched(ctx context.Context, gid string, a *appv1alpha1.App, mode DeployMode, trigger string) error {
+	_, err := s.rollLinked(ctx, a, s.now(), gid, false, mode, trigger)
 	return err
 }
 

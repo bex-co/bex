@@ -1267,17 +1267,28 @@ func getGroup(t *testing.T, svc *Service, gid string) EnvGroupView {
 
 // A group deleted between a link's App write and its link commit leaves no
 // link behind, and the undo rolls only a link that rolled: a staged link is
-// unstaged without restarting the service.
+// unstaged without restarting the service. Both rolls record who linked: the
+// owner, or the Blueprint sync (w34-routine/577).
 func TestALinkRacedByAGroupDeleteUndoesInItsOwnMode(t *testing.T) {
-	for _, tc := range []struct {
-		mode DeployMode
-		rows int // the link's roll and, for a link that rolled, the undo's
+	owner := func(mode DeployMode) func(context.Context, *Service, string) error {
+		return func(ctx context.Context, svc *Service, gid string) error {
+			_, err := svc.LinkService(ctx, gid, "on", mode)
+			return err
+		}
+	}
+	for name, tc := range map[string]struct {
+		link     func(ctx context.Context, svc *Service, gid string) error
+		triggers []string // the link's roll and, for a link that rolled, the undo's
 	}{
-		{DeployModeNoDeploy, 0},
-		{DeployModeBuildAndDeploy, 0},
-		{DeployModeDeployOnly, 2},
+		string(DeployModeNoDeploy):       {link: owner(DeployModeNoDeploy)},
+		string(DeployModeBuildAndDeploy): {link: owner(DeployModeBuildAndDeploy)},
+		string(DeployModeDeployOnly):     {link: owner(DeployModeDeployOnly), triggers: []string{store.TriggerConfigChange, store.TriggerConfigChange}},
+		"a Blueprint sync": {
+			link:     func(ctx context.Context, svc *Service, _ string) error { return svc.LinkEnvGroup(ctx, "shared", "on") },
+			triggers: []string{store.TriggerBlueprintSync, store.TriggerBlueprintSync},
+		},
 	} {
-		t.Run(string(tc.mode), func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
 			ctx := testCtx()
 			rec := &recordingDeploys{}
 			svc := recordedService(rec, trackedRepoApp("on", true))
@@ -1289,17 +1300,21 @@ func TestALinkRacedByAGroupDeleteUndoesInItsOwnMode(t *testing.T) {
 			before := getApp(t, svc.Client, "on")
 			svc.fakeGroups().UpdateErr = func(store.EnvGroup) error { return core.ErrNotFound }
 
-			if _, err := svc.LinkService(ctx, group.ID, "on", tc.mode); !errors.Is(err, core.ErrNotFound) {
+			if err := tc.link(ctx, svc, group.ID); !errors.Is(err, core.ErrNotFound) {
 				t.Fatalf("link = %v, want the group gone", err)
 			}
 			after := getApp(t, svc.Client, "on")
 			if mountsGroup(after, group.ID) || after.Annotations[appv1alpha1.AnnotationPendingGroupLinks] != "" {
 				t.Fatalf("the undo left the group linked: %+v %v", after.Spec, after.Annotations)
 			}
-			if len(rec.rows) != tc.rows || len(*started) != 0 {
-				t.Fatalf("rows %+v, builds %v; want %d rows and no build", rec.rows, *started, tc.rows)
+			var triggers []string
+			for _, row := range rec.rows {
+				triggers = append(triggers, row.Trigger)
 			}
-			if tc.rows == 0 && after.Spec.RestartedAt != before.Spec.RestartedAt {
+			if !slices.Equal(triggers, tc.triggers) || len(*started) != 0 {
+				t.Fatalf("deploys %v, builds %v; want %v and no build", triggers, *started, tc.triggers)
+			}
+			if len(tc.triggers) == 0 && after.Spec.RestartedAt != before.Spec.RestartedAt {
 				t.Fatal("undoing a staged link restarted the service")
 			}
 		})

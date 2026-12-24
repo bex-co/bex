@@ -262,7 +262,7 @@ func TestABlueprintSyncThatOnlyAddsAGroupKeepsTheAutoDeployRule(t *testing.T) {
 		triggers      []string
 		staged        bool
 	}{
-		"Auto-Deploy on":                {before: addedGroupRepo, after: addedGroupRepo + addsShared, triggers: []string{store.TriggerConfigChange}},
+		"Auto-Deploy on":                {before: addedGroupRepo, after: addedGroupRepo + addsShared, triggers: []string{store.TriggerBlueprintSync}},
 		"Auto-Deploy off":               {before: gated, after: gated + addsShared, staged: true},
 		"a changed service, suspended":  {before: addedGroupImage, after: changed + addsShared, suspended: true},
 		"a changed service, waits also": {before: gated, after: strings.Replace(gated, "old.js", "new.js", 1) + addsShared, suspended: true, staged: true},
@@ -288,6 +288,69 @@ func TestABlueprintSyncThatOnlyAddsAGroupKeepsTheAutoDeployRule(t *testing.T) {
 				t.Errorf("the service will run groups %v, want %s", env, s.shared)
 			}
 		})
+	}
+}
+
+// w34-routine/577: the deploy a sync's link opens is the sync's own and names
+// it, whether the link goes with the service's write or waits for the group to
+// leave another environment. It used to read as an owner's settings edit. An
+// owner's own link still does.
+func TestADeployABlueprintSyncsLinkOpensNamesTheSync(t *testing.T) {
+	gated := strings.Replace(addedGroupRepo, "autoDeploy: true", "autoDeploy: false", 1)
+	for _, surface := range []string{"REST", "GraphQL", "MCP"} {
+		for name, tc := range map[string]struct {
+			before, after string
+			groupIn       string // the "shop" environment "shared" starts in
+			waits         bool
+		}{
+			"Auto-Deploy on":  {before: addedGroupRepo, after: addedGroupRepo + addsShared},
+			"Auto-Deploy off": {before: gated, after: gated + addsShared, waits: true},
+			"a group that moves in with the service": {
+				before:  groupedResources(addedGroupImage, "shop", "staging"),
+				after:   groupedResources(declareShared+addedGroupImage+addsShared, "shop", "staging"),
+				groupIn: "production",
+			},
+		} {
+			t.Run(surface+"/"+name, func(t *testing.T) {
+				s := newAddedGroupStack(t)
+				s.svc.Blueprints = newFakeBlueprintStore()
+				s.svc.GitFetcher = multiPathFetcher{byPath: map[string]string{pathSite: tc.before}}
+				bp := connectA(t, s.svc)
+				if tc.groupIn != "" {
+					if err := s.groups.SetGroupEnvironment(s.ctx, "shared", storageEnvID(t, s.st, "shop", tc.groupIn)); err != nil {
+						t.Fatal(err)
+					}
+				}
+
+				s.st.deployCalls = nil
+				syncBlueprintOnSurface(t, s.svc, surface, bp.ID, tc.after)
+				web := s.web(t)
+				if tc.waits {
+					if len(s.st.deployCalls) != 0 || web.Annotations[appv1alpha1.AnnotationPendingGroupLinks] == "" {
+						t.Fatalf("deploys = %+v, annotations %v; want the link waiting", s.st.deployCalls, web.Annotations)
+					}
+					return
+				}
+				if len(s.st.deployCalls) != 1 {
+					t.Fatalf("deploys = %+v, want one", s.st.deployCalls)
+				}
+				if d := s.st.deployCalls[0]; d.AppID != managedAppID(web) || d.Trigger != store.TriggerBlueprintSync || d.BlueprintID != bp.ID || d.BlueprintSyncID == "" {
+					t.Errorf("deploy = %+v, want web's, naming the sync", d)
+				}
+				s.requireLinked(t)
+
+				if _, err := s.groups.UnlinkService(s.ctx, s.shared, stackServiceRef(web), envgroups.DeployModeNoDeploy); err != nil {
+					t.Fatal(err)
+				}
+				s.st.deployCalls = nil
+				if _, err := s.groups.LinkService(s.ctx, s.shared, stackServiceRef(web), envgroups.DeployModeDeployOnly); err != nil {
+					t.Fatal(err)
+				}
+				if len(s.st.deployCalls) != 1 || s.st.deployCalls[0].Trigger != store.TriggerConfigChange {
+					t.Errorf("an owner's link opened %+v, want one config_change", s.st.deployCalls)
+				}
+			})
+		}
 	}
 }
 
@@ -333,7 +396,7 @@ func TestABlueprintSyncThatCopiesAValueDeploysOnceWithTheGroupItAdds(t *testing.
 		"a changed setting":          {after: strings.Replace(adds, "old.js", "new.js", 1), triggers: []string{store.TriggerBlueprintSync}},
 		"a changed setting and copy": {after: strings.Replace(adds, "old.js", "new.js", 1), rotated: true, triggers: []string{store.TriggerBlueprintSync}},
 		"a changed copy":             {after: adds, rotated: true, triggers: []string{store.TriggerBlueprintSync}},
-		"only the group":             {after: adds, triggers: []string{store.TriggerConfigChange}},
+		"only the group":             {after: adds, triggers: []string{store.TriggerBlueprintSync}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newAddedGroupStack(t)
