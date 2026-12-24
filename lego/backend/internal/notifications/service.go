@@ -63,7 +63,7 @@ type NotificationsStore interface {
 	RevokeDevicePushSubscription(ctx context.Context, tenantID, subject, deviceID string) (bool, error)
 	RevokeDevicePushSession(ctx context.Context, subject, deviceID, sessionID string) ([]string, error)
 	DevicePushSubscriptionWorkspaces(ctx context.Context, subject, deviceID string) ([]string, error)
-	WebPushSubscriptionWorkspaces(ctx context.Context, subject, browserID string) ([]string, error)
+	RevokeWebPushBrowser(ctx context.Context, subject, browserID string) ([]string, error)
 	RevokeAllDevicePushSubscriptions(ctx context.Context, tenantID, subject string) (int64, error)
 	UpsertWebPushSubscription(ctx context.Context, sub store.WebPushSubscription) (store.WebPushSubscription, error)
 	ListOwnWebPushSubscriptions(ctx context.Context, tenantID, subject string) ([]store.WebPushSubscription, error)

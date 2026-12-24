@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -98,17 +99,85 @@ func TestPGStoreWebPushSubscriptions(t *testing.T) {
 	if !saw {
 		t.Fatal("active destinations missing the webpush row")
 	}
-	if got, err := st.WebPushSubscriptionWorkspaces(ctx, bob, "wp-bob"); err != nil || len(got) != 1 || got[0] != tenant.ID {
-		t.Fatalf("bob's browser workspaces = %v, %v, want his own", got, err)
-	}
-	if got, err := st.WebPushSubscriptionWorkspaces(ctx, alice, "wp-bob"); err != nil || len(got) != 0 {
-		t.Fatalf("alice read the workspaces of bob's browser: %v, %v", got, err)
-	}
 	changed, err := st.RevokeWebPushSubscription(ctx, tenant.ID, bob, "wp-bob")
 	if err != nil || !changed {
 		t.Fatalf("revoke = (%v, %v)", changed, err)
 	}
-	if got, err := st.WebPushSubscriptionWorkspaces(ctx, bob, "wp-bob"); err != nil || len(got) != 0 {
-		t.Fatalf("a revoked browser still routes: %v, %v", got, err)
+}
+
+// A browser has one endpoint, and its member may register it in several
+// workspaces. Another member's registration still takes it from all of them.
+func TestPGStoreWebPushBrowserInSeveralWorkspaces(t *testing.T) {
+	st, _ := byIDRoutingStore(t)
+	ctx := context.Background()
+	stamp := fmt.Sprintf("%d", time.Now().UnixNano())
+	alice, bob := "webpush-multi-alice-"+stamp, "webpush-multi-bob-"+stamp
+	var workspaces []string
+	for _, name := range []string{"a", "b"} {
+		tenant, err := st.CreateWorkspace(ctx, "webpush-multi-"+name+"-"+stamp, PlanPro, alice)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = st.DeleteTenant(context.Background(), tenant.ID) })
+		if err := st.AddMember(ctx, bob, tenant.ID, "viewer"); err != nil {
+			t.Fatal(err)
+		}
+		workspaces = append(workspaces, tenant.ID)
+	}
+	slices.Sort(workspaces)
+	register := func(subject, browser, workspace string) {
+		t.Helper()
+		if _, err := st.UpsertWebPushSubscription(ctx, WebPushSubscription{
+			TenantID: workspace, Subject: subject, BrowserID: browser,
+			Endpoint: "https://push.example.com/multi-" + stamp, P256dh: "BNpg", Auth: "authsecret16bytes",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	active := func(browser string) []string {
+		t.Helper()
+		destinations, err := st.ListActivePushSubscriptions(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var in []string
+		for _, d := range destinations {
+			if d.DeviceID == browser {
+				in = append(in, d.TenantID)
+			}
+		}
+		slices.Sort(in)
+		return in
+	}
+	aliceBrowser, bobBrowser := "wp-alice-"+stamp, "wp-bob-"+stamp
+
+	for _, workspace := range workspaces {
+		register(alice, aliceBrowser, workspace)
+	}
+	if got := active(aliceBrowser); !slices.Equal(got, workspaces) {
+		t.Fatalf("alice's browser is active in %v, want %v", got, workspaces)
+	}
+
+	register(bob, bobBrowser, workspaces[0])
+	if got := active(aliceBrowser); len(got) != 0 {
+		t.Fatalf("alice's browser is still active in %v after bob took the endpoint", got)
+	}
+	if got := active(bobBrowser); !slices.Equal(got, workspaces[:1]) {
+		t.Fatalf("bob's browser is active in %v", got)
+	}
+
+	for _, workspace := range workspaces {
+		register(alice, aliceBrowser, workspace)
+	}
+	if got, err := st.RevokeWebPushBrowser(ctx, bob, aliceBrowser); err != nil || len(got) != 0 {
+		t.Fatalf("bob revoked alice's browser in %v, %v", got, err)
+	}
+	got, err := st.RevokeWebPushBrowser(ctx, alice, aliceBrowser)
+	slices.Sort(got)
+	if err != nil || !slices.Equal(got, workspaces) {
+		t.Fatalf("revoked in %v, %v, want %v", got, err, workspaces)
+	}
+	if got := active(aliceBrowser); len(got) != 0 {
+		t.Fatalf("a revoked browser is still active in %v", got)
 	}
 }

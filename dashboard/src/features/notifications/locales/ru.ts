@@ -108,11 +108,11 @@ const ruNotifications: Record<string, TranslationEntry> = {
       "Toast after sign-in when the browser wants a click to turn alerts back on; its button is webPushEnable",
   },
   "notifications.webPushOn": {
-    message: "Этот браузер будет получать оповещения bex.",
+    message: "Этот браузер получает оповещения этого рабочего пространства.",
     description: "Subscribed state",
   },
   "notifications.webPushOff": {
-    message: "Этот браузер не подписан.",
+    message: "Этот браузер не получает оповещения этого рабочего пространства.",
     description: "Unsubscribed state",
   },
   "notifications.webPushEnable": {

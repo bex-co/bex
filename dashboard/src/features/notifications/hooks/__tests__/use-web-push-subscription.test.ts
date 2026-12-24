@@ -91,24 +91,31 @@ beforeEach(async () => {
   vi.stubGlobal("localStorage", memoryStorage());
   window.localStorage.setItem("bex.webpush.browserId", ownBrowserId);
   window.localStorage.setItem("bex.webpush.account", "usr-test");
+  window.localStorage.setItem("bex.webpush.on:usr-test", '["tea-b"]');
 });
 
 describe("useWebPushSubscription", () => {
   it("reports unsupported when PushManager is missing", async () => {
     installPushEnv({ permission: "default", supported: false });
-    const { result } = renderHook(() => useWebPushSubscription(vapid, true));
+    const { result } = renderHook(() =>
+      useWebPushSubscription("tea-b", vapid, true),
+    );
     await waitFor(() => expect(result.current.status).toBe("unsupported"));
   });
 
   it("reports unconfigured when the server has no VAPID key", async () => {
     installPushEnv({ permission: "default" });
-    const { result } = renderHook(() => useWebPushSubscription("", true));
+    const { result } = renderHook(() =>
+      useWebPushSubscription("tea-b", "", true),
+    );
     await waitFor(() => expect(result.current.status).toBe("unconfigured"));
   });
 
   it("reports denied when the permission is already denied", async () => {
     installPushEnv({ permission: "denied" });
-    const { result } = renderHook(() => useWebPushSubscription(vapid, true));
+    const { result } = renderHook(() =>
+      useWebPushSubscription("tea-b", vapid, true),
+    );
     await waitFor(() => expect(result.current.status).toBe("denied"));
   });
 
@@ -117,31 +124,48 @@ describe("useWebPushSubscription", () => {
     keys: { p256dh: "p256", auth: "auth" },
   };
 
-  it("reads as off when the subscription is another account's", async () => {
+  it("reads as off when the subscription serves other workspaces only", async () => {
     installPushEnv({ permission: "granted", subscription: left });
     serverListsBrowsers("wp-another-browser");
-    const { result } = renderHook(() => useWebPushSubscription(vapid, true));
+    const { result } = renderHook(() =>
+      useWebPushSubscription("tea-b", vapid, true),
+    );
     await waitFor(() => expect(result.current.status).toBe("prompt"));
+    expect(query).toHaveBeenCalledWith(
+      expect.objectContaining({ variables: { ownerId: "tea-b" } }),
+    );
   });
 
-  it("goes by the browser when the server cannot say whose it is", async () => {
-    installPushEnv({ permission: "granted", subscription: left });
-    query.mockRejectedValue(new TypeError("Failed to fetch"));
-    const { result } = renderHook(() => useWebPushSubscription(vapid, true));
-    await waitFor(() => expect(result.current.status).toBe("subscribed"));
-  });
+  it.each([
+    ["tea-b", "subscribed"],
+    ["tea-c", "prompt"],
+  ])(
+    "goes by what the browser remembers of %s when the server cannot say",
+    async (workspace, status) => {
+      installPushEnv({ permission: "granted", subscription: left });
+      query.mockRejectedValue(new TypeError("Failed to fetch"));
+      const { result } = renderHook(() =>
+        useWebPushSubscription(workspace, vapid, true),
+      );
+      await waitFor(() => expect(result.current.status).toBe(status));
+    },
+  );
 
   it("registers a subscription with a wp- browser id", async () => {
     window.localStorage.clear();
     installPushEnv({ permission: "default" });
-    const { result } = renderHook(() => useWebPushSubscription(vapid, true));
+    const { result } = renderHook(() =>
+      useWebPushSubscription("tea-b", vapid, true),
+    );
     await waitFor(() => expect(result.current.status).toBe("prompt"));
     await act(async () => {
       await result.current.subscribe();
     });
     expect(mutate).toHaveBeenCalled();
-    const vars = mutate.mock.calls[0][0].variables as { browserId: string };
-    expect(vars.browserId).toMatch(/^wp-/);
+    expect(mutate.mock.calls[0][0].variables).toMatchObject({
+      ownerId: "tea-b",
+      browserId: expect.stringMatching(/^wp-/),
+    });
     expect(result.current.status).toBe("subscribed");
   });
 
@@ -153,12 +177,17 @@ describe("useWebPushSubscription", () => {
         keys: { p256dh: "p256", auth: "auth" },
       },
     });
-    const { result } = renderHook(() => useWebPushSubscription(vapid, true));
+    const { result } = renderHook(() =>
+      useWebPushSubscription("tea-b", vapid, true),
+    );
     await waitFor(() => expect(result.current.status).toBe("subscribed"));
     await act(async () => {
       await result.current.unsubscribe();
     });
-    expect(mutate).toHaveBeenCalled();
+    expect(mutate.mock.calls[0][0].variables).toEqual({
+      ownerId: "tea-b",
+      browserId: ownBrowserId,
+    });
     expect(result.current.status).toBe("prompt");
   });
 
@@ -171,7 +200,9 @@ describe("useWebPushSubscription", () => {
       permission: "granted",
       subscription,
     });
-    const { result } = renderHook(() => useWebPushSubscription(vapid, true));
+    const { result } = renderHook(() =>
+      useWebPushSubscription("tea-b", vapid, true),
+    );
     await waitFor(() => expect(result.current.status).toBe("subscribed"));
     const browserSub = await pushManager.getSubscription();
     mutate.mockRejectedValueOnce(new TypeError("Failed to fetch"));
@@ -185,7 +216,9 @@ describe("useWebPushSubscription", () => {
 
   it("names a failed subscribe so it can be retried", async () => {
     installPushEnv({ permission: "default" });
-    const { result } = renderHook(() => useWebPushSubscription(vapid, true));
+    const { result } = renderHook(() =>
+      useWebPushSubscription("tea-b", vapid, true),
+    );
     await waitFor(() => expect(result.current.status).toBe("prompt"));
     mutate.mockRejectedValueOnce(new TypeError("Failed to fetch"));
     await act(async () => {

@@ -10,13 +10,26 @@ import {
 import { useTranslations } from "@/common/hooks/use-translations";
 import { usePushNotificationSettings } from "@/features/notifications/hooks/use-push-notification-settings";
 import { useWebPushSubscription } from "@/features/notifications/hooks/use-web-push-subscription";
+import { useWorkspace } from "@/features/workspaces/context/hooks";
 
+/** Alerts from the selected workspace in this browser. */
 export function WebPushSettingsPanel() {
+  const { currentWorkspaceId } = useWorkspace();
+  return (
+    <WorkspaceWebPush key={currentWorkspaceId} workspace={currentWorkspaceId} />
+  );
+}
+
+function WorkspaceWebPush({ workspace }: { workspace: string | null }) {
   const { t } = useTranslations();
   const { webPushAvailable, vapidPublicKey, loading } =
     usePushNotificationSettings();
   const { status, failedAction, subscribe, unsubscribe } =
-    useWebPushSubscription(vapidPublicKey ?? "", webPushAvailable ?? false);
+    useWebPushSubscription(
+      workspace,
+      vapidPublicKey ?? "",
+      webPushAvailable ?? false,
+    );
 
   if (loading) {
     return null;

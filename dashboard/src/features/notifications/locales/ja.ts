@@ -107,11 +107,11 @@ const jaNotifications: Record<string, TranslationEntry> = {
       "Toast after sign-in when the browser wants a click to turn alerts back on; its button is webPushEnable",
   },
   "notifications.webPushOn": {
-    message: "このブラウザーで bex のアラートを受信します。",
+    message: "このブラウザーはこのワークスペースのアラートを受信します。",
     description: "Subscribed state",
   },
   "notifications.webPushOff": {
-    message: "このブラウザーは登録されていません。",
+    message: "このブラウザーはこのワークスペースのアラートを受信しません。",
     description: "Unsubscribed state",
   },
   "notifications.webPushEnable": {

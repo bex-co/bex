@@ -111,11 +111,11 @@ const esNotifications: Record<string, TranslationEntry> = {
       "Toast after sign-in when the browser wants a click to turn alerts back on; its button is webPushEnable",
   },
   "notifications.webPushOn": {
-    message: "Este navegador recibirá las alertas de bex.",
+    message: "Este navegador recibe las alertas de este espacio de trabajo.",
     description: "Subscribed state",
   },
   "notifications.webPushOff": {
-    message: "Este navegador no está suscrito.",
+    message: "Este navegador no recibe las alertas de este espacio de trabajo.",
     description: "Unsubscribed state",
   },
   "notifications.webPushEnable": {

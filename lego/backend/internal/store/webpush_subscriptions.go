@@ -53,6 +53,11 @@ type WebPushSubscription struct {
 	LastRegisteredAt time.Time  `json:"lastRegisteredAt"`
 }
 
+// UpsertWebPushSubscription registers one browser in one workspace. A browser
+// has one endpoint, which serves every workspace its member registers it in.
+// It never serves two members: registering it revokes any other's, in every
+// workspace. The digest lock orders registrations of one endpoint, because no
+// index can hold that rule.
 func (s *PGStore) UpsertWebPushSubscription(ctx context.Context, sub WebPushSubscription) (WebPushSubscription, error) {
 	digest := pushTokenDigest("webpush", sub.Endpoint)
 	tx, err := s.Pool.Begin(ctx)
@@ -70,8 +75,8 @@ func (s *PGStore) UpsertWebPushSubscription(ctx context.Context, sub WebPushSubs
 		UPDATE webpush_subscriptions
 		SET revoked_at = now(), updated_at = now()
 		WHERE endpoint_digest = $1 AND revoked_at IS NULL
-		  AND ROW(tenant_id, subject, browser_id) IS DISTINCT FROM ROW($2, $3, $4)`,
-		digest, sub.TenantID, sub.Subject, sub.BrowserID,
+		  AND ROW(subject, browser_id) IS DISTINCT FROM ROW($2, $3)`,
+		digest, sub.Subject, sub.BrowserID,
 	); err != nil {
 		return WebPushSubscription{}, classifyWebPushSubscriptionError(err)
 	}
@@ -158,14 +163,15 @@ func (s *PGStore) RevokeWebPushSubscription(ctx context.Context, tenantID, subje
 	return result.RowsAffected() == 1, nil
 }
 
-// WebPushSubscriptionWorkspaces is the by-id routing read for unregister: the
-// workspaces where subject's own browserID is registered and active. Keyed by
-// the caller's subject, so it never reads another member's browsers.
-func (s *PGStore) WebPushSubscriptionWorkspaces(ctx context.Context, subject, browserID string) ([]string, error) {
+// RevokeWebPushBrowser revokes subject's own browserID in every workspace and
+// returns those it was registered in. Keyed by the caller's subject, so it
+// never reaches another member's browsers.
+func (s *PGStore) RevokeWebPushBrowser(ctx context.Context, subject, browserID string) ([]string, error) {
 	rows, err := s.Pool.Query(ctx, `
-		SELECT tenant_id FROM webpush_subscriptions
+		UPDATE webpush_subscriptions
+		SET revoked_at = now(), updated_at = now()
 		WHERE subject = $1 AND browser_id = $2 AND revoked_at IS NULL
-		ORDER BY tenant_id`, subject, browserID)
+		RETURNING tenant_id`, subject, browserID)
 	if err != nil {
 		return nil, classifyWebPushSubscriptionError(err)
 	}

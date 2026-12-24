@@ -108,11 +108,11 @@ const koNotifications: Record<string, TranslationEntry> = {
       "Toast after sign-in when the browser wants a click to turn alerts back on; its button is webPushEnable",
   },
   "notifications.webPushOn": {
-    message: "이 브라우저에서 bex 알림을 받습니다.",
+    message: "이 브라우저에서 이 워크스페이스의 알림을 받습니다.",
     description: "Subscribed state",
   },
   "notifications.webPushOff": {
-    message: "이 브라우저는 구독 중이 아닙니다.",
+    message: "이 브라우저에서 이 워크스페이스의 알림을 받지 않습니다.",
     description: "Unsubscribed state",
   },
   "notifications.webPushEnable": {

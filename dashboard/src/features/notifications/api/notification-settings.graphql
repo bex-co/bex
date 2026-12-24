@@ -91,19 +91,23 @@ mutation UpdatePushNotificationSettings(
   }
 }
 
-query NotificationWebPushSubscriptions {
-  notificationWebPushSubscriptions {
+# A browser is registered per workspace. An unregister with no ownerId covers
+# every workspace (the sign-out's, report-sign-out.ts).
+query NotificationWebPushSubscriptions($ownerId: String) {
+  notificationWebPushSubscriptions(ownerId: $ownerId) {
     browserId
   }
 }
 
 mutation RegisterNotificationWebPushSubscription(
+  $ownerId: String
   $browserId: String!
   $endpoint: String!
   $p256dh: String!
   $auth: String!
 ) {
   registerNotificationWebPushSubscription(
+    ownerId: $ownerId
     browserId: $browserId
     endpoint: $endpoint
     p256dh: $p256dh
@@ -116,6 +120,12 @@ mutation RegisterNotificationWebPushSubscription(
   }
 }
 
-mutation UnregisterNotificationWebPushSubscription($browserId: String!) {
-  unregisterNotificationWebPushSubscription(browserId: $browserId)
+mutation UnregisterNotificationWebPushSubscription(
+  $ownerId: String
+  $browserId: String!
+) {
+  unregisterNotificationWebPushSubscription(
+    ownerId: $ownerId
+    browserId: $browserId
+  )
 }

@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApolloClient } from "@apollo/client";
+import { CombinedGraphQLErrors } from "@apollo/client/errors";
 import {
   dropBrowserPush,
   releaseBrowserPush,
+  resumeBrowserPush,
   subscribeBrowserPush,
   syncBrowserPush,
   unsubscribeBrowserPush,
@@ -17,7 +19,8 @@ const VAPID = "BNpgAAAA";
 
 /** The browser's one subscription, and what bex-api was told of it. */
 let live: { unsubscribe: () => Promise<boolean> } | null;
-/** The accounts-side rows: browser ids registered for the signed-in account. */
+/** The server's rows for the signed-in account: the workspaces this browser is
+ *  registered in, the default one under "". */
 let listed: string[];
 let subscribe: ReturnType<typeof vi.fn>;
 const mutate = vi.fn();
@@ -33,6 +36,22 @@ const registered = () =>
     ([options]) =>
       options.mutation === RegisterNotificationWebPushSubscriptionDocument,
   );
+/** The workspaces bex-api was asked to register the browser in. */
+const registeredIn = () =>
+  registered()
+    .map(([options]) => options.variables.ownerId)
+    .sort();
+
+const enable = (workspace: string, account = "usr-a") =>
+  subscribeBrowserPush(client, VAPID, account, [workspace]);
+
+/** bex-api refuses or misses `workspace`'s registrations, and takes others. */
+function failFor(workspace: string, error: Error) {
+  mutate.mockImplementation(async ({ variables }) => {
+    if (variables.ownerId === workspace) throw error;
+    return {};
+  });
+}
 
 /** The sign-out of `logout.ts`, as far as push goes. */
 async function signOut() {
@@ -84,16 +103,20 @@ beforeEach(async () => {
     },
   });
   mutate.mockReset().mockResolvedValue({});
-  query.mockReset().mockImplementation(async ({ query: document }) => ({
-    data:
-      document === NotificationWebPushSubscriptionsDocument
-        ? {
-            notificationWebPushSubscriptions: listed.map((browserId) => ({
-              browserId,
-            })),
-          }
-        : { webPushAvailable: true, webPushVapidPublicKey: VAPID },
-  }));
+  query
+    .mockReset()
+    .mockImplementation(async ({ query: document, variables }) => ({
+      data:
+        document === NotificationWebPushSubscriptionsDocument
+          ? {
+              notificationWebPushSubscriptions: listed.includes(
+                variables.ownerId ?? "",
+              )
+                ? [{ browserId: localStorage.getItem("bex.webpush.browserId") }]
+                : [],
+            }
+          : { webPushAvailable: true, webPushVapidPublicKey: VAPID },
+    }));
   await dropBrowserPush();
 });
 
@@ -104,7 +127,7 @@ afterEach(() => {
 
 describe("syncBrowserPush", () => {
   it("resumes alerts when the account that turned them on signs in again", async () => {
-    await subscribeBrowserPush(client, VAPID, "usr-a");
+    await enable("tea-b");
     const { browserId } = registered()[0][0].variables;
     await signOut();
     expect(live).toBeNull();
@@ -117,12 +140,145 @@ describe("syncBrowserPush", () => {
     expect(registered()[0][0].variables.browserId).toBe(browserId);
   });
 
+  it("resumes every workspace alerts were on for, and no other", async () => {
+    await enable("tea-a");
+    await enable("tea-b");
+    await enable("tea-c");
+    await unsubscribeBrowserPush(client, "usr-a", "tea-c");
+    // The subscription still serves the other two.
+    expect(live).not.toBeNull();
+    await signOut();
+    mutate.mockClear();
+
+    await syncBrowserPush(client, "usr-a");
+
+    expect(registeredIn()).toEqual(["tea-a", "tea-b"]);
+  });
+
+  it("drops the subscription with the last workspace turned off", async () => {
+    await enable("tea-a");
+    await enable("tea-b");
+    await unsubscribeBrowserPush(client, "usr-a", "tea-a");
+    expect(live).not.toBeNull();
+    await unsubscribeBrowserPush(client, "usr-a", "tea-b");
+    expect(live).toBeNull();
+  });
+
+  it("registers only the workspace turned on, unless the subscription is new", async () => {
+    await enable("tea-a");
+    await enable("tea-b");
+    expect(registeredIn()).toEqual(["tea-a", "tea-b"]);
+    mutate.mockClear();
+
+    // The server's key was rotated: the browser wants a new subscription.
+    subscribe.mockRejectedValueOnce(
+      new DOMException("no", "InvalidStateError"),
+    );
+    await enable("tea-c");
+    expect(registeredIn()).toEqual(["tea-a", "tea-b", "tea-c"]);
+  });
+
+  it("leaves other workspaces' alerts on when turning one on fails", async () => {
+    await enable("tea-a");
+    failFor("tea-b", new TypeError("Failed to fetch"));
+    await expect(enable("tea-b")).rejects.toThrow("Failed to fetch");
+    expect(live).not.toBeNull();
+
+    await signOut();
+    mutate.mockReset().mockResolvedValue({});
+    await syncBrowserPush(client, "usr-a");
+    expect(registeredIn()).toEqual(["tea-a"]);
+  });
+
+  it("retries a workspace the resume missed at the next page load", async () => {
+    await enable("tea-a");
+    await enable("tea-b");
+    await signOut();
+    failFor("tea-b", new TypeError("Failed to fetch"));
+    await syncBrowserPush(client, "usr-a");
+    expect(live).not.toBeNull();
+
+    mutate.mockReset().mockResolvedValue({});
+    await reload();
+    await syncBrowserPush(client, "usr-a");
+    expect(registeredIn()).toEqual(["tea-b"]);
+
+    mutate.mockClear();
+    await reload();
+    await syncBrowserPush(client, "usr-a");
+    expect(mutate).not.toHaveBeenCalled();
+  });
+
+  it("registers every chosen workspace when one is turned on after a failed sign-out", async () => {
+    await enable("tea-a");
+    releaseBrowserPush();
+    mutate.mockClear();
+    await enable("tea-b");
+    expect(registeredIn()).toEqual(["tea-a", "tea-b"]);
+  });
+
+  it("keeps the choice when the click that resumes it fails", async () => {
+    await enable("tea-a");
+    await enable("tea-b");
+    await signOut();
+    permit("default");
+    const refused = await syncBrowserPush(client, "usr-a");
+    permit("granted");
+    mutate.mockRejectedValue(new TypeError("Failed to fetch"));
+    await expect(
+      resumeBrowserPush(client, refused!, "usr-a"),
+    ).rejects.toThrow();
+
+    mutate.mockReset().mockResolvedValue({});
+    await reload();
+    await syncBrowserPush(client, "usr-a");
+    expect(registeredIn()).toEqual(["tea-a", "tea-b"]);
+  });
+
+  it("forgets a workspace the account has left", async () => {
+    await enable("tea-a");
+    await enable("tea-b");
+    await signOut();
+    failFor(
+      "tea-b",
+      new CombinedGraphQLErrors({
+        errors: [{ message: "forbidden", extensions: { code: "FORBIDDEN" } }],
+      }),
+    );
+    await syncBrowserPush(client, "usr-a");
+
+    mutate.mockReset().mockResolvedValue({});
+    await signOut();
+    await syncBrowserPush(client, "usr-a");
+    expect(registeredIn()).toEqual(["tea-a"]);
+  });
+
+  it("resumes a choice made before it named workspaces in the default one", async () => {
+    localStorage.setItem("bex.webpush.on:usr-a", "1");
+    await syncBrowserPush(client, "usr-a");
+    expect(registered().map(([o]) => o.variables.ownerId)).toEqual([null]);
+
+    // Turned off in the default workspace by its id, it leaves nothing on,
+    // and says so only once bex-api has confirmed which workspace that was.
+    query.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await expect(
+      unsubscribeBrowserPush(client, "usr-a", "tea-a"),
+    ).rejects.toThrow();
+    listed = [];
+    await unsubscribeBrowserPush(client, "usr-a", "tea-a");
+    expect(live).toBeNull();
+    await signOut();
+    subscribe.mockClear();
+    await syncBrowserPush(client, "usr-a");
+    expect(subscribe).not.toHaveBeenCalled();
+  });
+
   it("starts nothing for an account that never turned alerts on, or turned them off", async () => {
     await syncBrowserPush(client, "usr-b");
     expect(subscribe).not.toHaveBeenCalled();
 
-    await subscribeBrowserPush(client, VAPID, "usr-a");
-    await unsubscribeBrowserPush(client, "usr-a");
+    await enable("tea-b");
+    await unsubscribeBrowserPush(client, "usr-a", "tea-b");
     await signOut();
     subscribe.mockClear();
     await syncBrowserPush(client, "usr-a");
@@ -130,7 +286,7 @@ describe("syncBrowserPush", () => {
   });
 
   it("drops another account's subscription after an expired session, and resumes it for its own", async () => {
-    await subscribeBrowserPush(client, VAPID, "usr-a");
+    await enable("tea-b");
 
     await syncBrowserPush(client, "usr-b");
     expect(live).toBeNull();
@@ -140,7 +296,7 @@ describe("syncBrowserPush", () => {
   });
 
   it("leaves the account's own subscription alone, asking the server nothing", async () => {
-    await subscribeBrowserPush(client, VAPID, "usr-a");
+    await enable("tea-b");
     await reload();
     subscribe.mockClear();
 
@@ -152,10 +308,10 @@ describe("syncBrowserPush", () => {
   });
 
   it("asks the server whose a subscription with no kept holder is", async () => {
-    await subscribeBrowserPush(client, VAPID, "usr-a");
+    await enable("tea-b");
     localStorage.removeItem("bex.webpush.account");
     localStorage.removeItem("bex.webpush.on:usr-a");
-    listed = [localStorage.getItem("bex.webpush.browserId")!];
+    listed = [""];
 
     await syncBrowserPush(client, "usr-a");
     expect(live).not.toBeNull();
@@ -171,7 +327,7 @@ describe("syncBrowserPush", () => {
   });
 
   it("registers again after a sign-out that failed once it had unregistered", async () => {
-    await subscribeBrowserPush(client, VAPID, "usr-a");
+    await enable("tea-b");
     releaseBrowserPush();
     await reload();
     mutate.mockClear();
@@ -182,12 +338,13 @@ describe("syncBrowserPush", () => {
   });
 
   it("offers a click once where the browser refuses to resume without one", async () => {
-    await subscribeBrowserPush(client, VAPID, "usr-a");
+    await enable("tea-b");
     await signOut();
     subscribe.mockRejectedValue(new DOMException("no", "NotAllowedError"));
 
     await expect(syncBrowserPush(client, "usr-a")).resolves.toEqual({
       vapidPublicKey: VAPID,
+      workspaces: ["tea-b"],
     });
 
     await reload();
@@ -195,19 +352,20 @@ describe("syncBrowserPush", () => {
   });
 
   it("does not raise the browser's permission prompt by itself", async () => {
-    await subscribeBrowserPush(client, VAPID, "usr-a");
+    await enable("tea-b");
     await signOut();
     subscribe.mockClear();
     permit("default");
 
     await expect(syncBrowserPush(client, "usr-a")).resolves.toEqual({
       vapidPublicKey: VAPID,
+      workspaces: ["tea-b"],
     });
     expect(subscribe).not.toHaveBeenCalled();
   });
 
   it("tries again at the next page load after a failure", async () => {
-    await subscribeBrowserPush(client, VAPID, "usr-a");
+    await enable("tea-b");
     await signOut();
     mutate.mockRejectedValueOnce(new TypeError("Failed to fetch"));
 

@@ -32,7 +32,16 @@ const webPush = {
 };
 
 vi.mock("@/features/notifications/hooks/use-web-push-subscription", () => ({
-  useWebPushSubscription: () => webPush,
+  useWebPushSubscription: (workspace: string | null) => {
+    asked(workspace);
+    return webPush;
+  },
+}));
+
+const asked = vi.fn();
+const selected = vi.hoisted(() => ({ currentWorkspaceId: "tea-a" }));
+vi.mock("@/features/workspaces/context/hooks", () => ({
+  useWorkspace: () => selected,
 }));
 
 beforeEach(() => {
@@ -48,6 +57,14 @@ beforeEach(() => {
 });
 
 describe("WebPushSettingsPanel", () => {
+  it("is about the selected workspace, and follows a switch", () => {
+    const { rerender } = render(<WebPushSettingsPanel />);
+    expect(asked).toHaveBeenLastCalledWith("tea-a");
+    selected.currentWorkspaceId = "tea-b";
+    rerender(<WebPushSettingsPanel />);
+    expect(asked).toHaveBeenLastCalledWith("tea-b");
+  });
+
   it("shows unsupported copy", () => {
     webPush.status = "unsupported";
     render(<WebPushSettingsPanel />);

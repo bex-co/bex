@@ -106,11 +106,11 @@ const zhNotifications: Record<string, TranslationEntry> = {
       "Toast after sign-in when the browser wants a click to turn alerts back on; its button is webPushEnable",
   },
   "notifications.webPushOn": {
-    message: "此浏览器将收到 bex 提醒。",
+    message: "此浏览器会收到此工作区的提醒。",
     description: "Subscribed state",
   },
   "notifications.webPushOff": {
-    message: "此浏览器尚未订阅。",
+    message: "此浏览器不会收到此工作区的提醒。",
     description: "Unsubscribed state",
   },
   "notifications.webPushEnable": {

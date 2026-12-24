@@ -380,17 +380,13 @@ func (s *Service) ListWebPushSubscriptions(ctx context.Context) ([]WebPushSubscr
 	return out, nil
 }
 
-// UnregisterWebPushSubscription idempotently revokes one caller-owned browser.
-// With no ownerId it acts in the workspace the caller registered the browser
-// in, as UnregisterDeviceSubscription does.
+// UnregisterWebPushSubscription idempotently revokes one caller-owned browser
+// in the workspace ownerId names. With no ownerId, a browser session revokes
+// it in every workspace the caller registered it in, which is what a sign-out
+// asks for; as in RevokeDeviceSession, the gate is can_view on the caller's
+// own workspace and the store matches their subject. Any other caller stays in
+// its default workspace, the one requirePushWorkspace leaves it.
 func (s *Service) UnregisterWebPushSubscription(ctx context.Context, browserID string) (bool, error) {
-	browserID = strings.TrimSpace(browserID)
-	if s.Store != nil && deviceIDPattern.MatchString(browserID) {
-		var err error
-		if ctx, err = s.scopeWebPush(ctx, browserID); err != nil {
-			return false, err
-		}
-	}
 	if err := s.Authorize(ctx, core.RelCanView); err != nil {
 		return false, err
 	}
@@ -404,30 +400,28 @@ func (s *Service) UnregisterWebPushSubscription(ctx context.Context, browserID s
 	if err := s.requirePushWorkspace(ctx); err != nil {
 		return false, err
 	}
+	browserID = strings.TrimSpace(browserID)
 	if !deviceIDPattern.MatchString(browserID) {
 		return false, fmt.Errorf("%w: browserId must be a safe opaque identifier", core.ErrBadRequest)
 	}
-	changed, err := s.Store.RevokeWebPushSubscription(ctx, tenantID, subject, browserID)
+	var revoked []string
+	_, named := core.WorkspaceFrom(ctx)
+	if _, sessionErr := core.RequireBrowserSession(ctx, "", ""); !named && sessionErr == nil {
+		revoked, err = s.Store.RevokeWebPushBrowser(ctx, subject, browserID)
+	} else {
+		var changed bool
+		changed, err = s.Store.RevokeWebPushSubscription(ctx, tenantID, subject, browserID)
+		if changed {
+			revoked = []string{tenantID}
+		}
+	}
 	if err != nil {
 		return false, err
 	}
-	if changed {
-		s.recordDeviceAudit(ctx, tenantID, auditUnregisterWebPush, browserID)
+	for _, workspaceID := range revoked {
+		s.recordDeviceAudit(ctx, workspaceID, auditUnregisterWebPush, browserID)
 	}
-	return changed, nil
-}
-
-// scopeWebPush is scopeDevice for a browser. Only a browser session is routed:
-// any other caller stays in its default workspace, the one
-// requirePushWorkspace leaves it.
-func (s *Service) scopeWebPush(ctx context.Context, browserID string) (context.Context, error) {
-	id, err := core.RequireBrowserSession(ctx, "", "")
-	if err != nil {
-		return ctx, nil
-	}
-	return s.ScopeByID(ctx, "", func(ctx context.Context) ([]string, error) {
-		return s.Store.WebPushSubscriptionWorkspaces(ctx, id.Subject, browserID)
-	})
+	return len(revoked) > 0, nil
 }
 
 func normalizeWebPushInput(in RegisterWebPushInput) (RegisterWebPushInput, error) {

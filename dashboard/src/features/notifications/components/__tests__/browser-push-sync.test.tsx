@@ -7,7 +7,7 @@ import { BrowserPushSync } from "@/features/notifications/components/browser-pus
 
 const push = vi.hoisted(() => ({
   syncBrowserPush: vi.fn(),
-  subscribeBrowserPush: vi.fn(),
+  resumeBrowserPush: vi.fn(),
 }));
 vi.mock("@/features/notifications/lib/browser-push", () => push);
 const client = vi.hoisted(() => ({}));
@@ -15,7 +15,7 @@ vi.mock("@apollo/client/react", () => ({ useApolloClient: () => client }));
 
 beforeEach(() => {
   push.syncBrowserPush.mockReset().mockResolvedValue(null);
-  push.subscribeBrowserPush.mockReset().mockResolvedValue(undefined);
+  push.resumeBrowserPush.mockReset().mockResolvedValue(undefined);
   vi.mocked(useAccountId).mockReset().mockReturnValue("usr-a");
   vi.stubGlobal("Notification", {
     requestPermission: vi.fn().mockResolvedValue("granted"),
@@ -30,7 +30,8 @@ const page = (
 );
 
 it("turns alerts back on from the toast's click, and withdraws the offer at sign-out", async () => {
-  push.syncBrowserPush.mockResolvedValue({ vapidPublicKey: "key" });
+  const refused = { vapidPublicKey: "key", workspaces: ["tea-a", "tea-b"] };
+  push.syncBrowserPush.mockResolvedValue(refused);
   const { rerender } = render(page);
   const button = () =>
     screen.queryByRole("button", { name: "Enable in this browser" });
@@ -45,9 +46,9 @@ it("turns alerts back on from the toast's click, and withdraws the offer at sign
   await waitFor(() => expect(button()).toBeInTheDocument());
   await userEvent.click(button()!);
   await waitFor(() =>
-    expect(push.subscribeBrowserPush).toHaveBeenCalledWith(
+    expect(push.resumeBrowserPush).toHaveBeenCalledWith(
       client,
-      "key",
+      refused,
       "usr-a",
     ),
   );

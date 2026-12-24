@@ -113,6 +113,27 @@ func TestNotificationGraphQLSelectedWorkspace(t *testing.T) {
 	if run(ctx, `mutation { unregisterNotificationWebPushSubscription(browserId:"browser-b") }`)["unregisterNotificationWebPushSubscription"] != true {
 		t.Fatal("unregister without ownerId did not reach the tea-b browser")
 	}
+	// Registered in both, one can go alone, and no ownerId is both.
+	browsers := `{ a: notificationWebPushSubscriptions(ownerId:"tea-a") { browserId } b: notificationWebPushSubscriptions(ownerId:"tea-b") { browserId } }`
+	for _, tt := range []struct {
+		unregister string
+		a, b       int
+	}{
+		{`mutation { unregisterNotificationWebPushSubscription(ownerId:"tea-b", browserId:"browser-b") }`, 1, 0},
+		{`mutation { unregisterNotificationWebPushSubscription(browserId:"browser-b") }`, 0, 0},
+	} {
+		run(ctx, fmt.Sprintf(registerBrowser, "tea-a"))
+		run(ctx, fmt.Sprintf(registerBrowser, "tea-b"))
+		if data = run(ctx, browsers); len(data["a"].([]any)) != 1 || len(data["b"].([]any)) != 1 {
+			t.Fatalf("one browser in two workspaces = %v", data)
+		}
+		if run(ctx, tt.unregister)["unregisterNotificationWebPushSubscription"] != true {
+			t.Fatalf("%s revoked nothing", tt.unregister)
+		}
+		if data = run(ctx, browsers); len(data["a"].([]any)) != tt.a || len(data["b"].([]any)) != tt.b {
+			t.Fatalf("after %s: %v", tt.unregister, data)
+		}
+	}
 	for _, query := range []string{
 		`{ pushNotificationSettings(ownerId:%q) { timeZone } }`,
 		`{ notificationWebPushSubscriptions(ownerId:%q) { browserId } }`,
@@ -204,7 +225,7 @@ func TestNotificationRESTSelectedWorkspace(t *testing.T) {
 	assertRows("/v1/notification-webpush-subscriptions", "", 0)
 	request("DELETE", "/v1/notification-webpush-subscriptions/browser-b?ownerId=tea-a", "", 200)
 	assertRows("/v1/notification-webpush-subscriptions?ownerId=tea-b", "", 1)
-	request("DELETE", "/v1/notification-webpush-subscriptions/browser-b", "", 200) // its own workspace
+	request("DELETE", "/v1/notification-webpush-subscriptions/browser-b", "", 200) // every workspace it is in
 	assertRows("/v1/notification-webpush-subscriptions?ownerId=tea-b", "", 0)
 	for _, route := range []struct{ method, path, body string }{
 		{"GET", "/v1/notification-settings/push", ""},

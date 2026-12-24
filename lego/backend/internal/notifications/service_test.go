@@ -226,7 +226,7 @@ func (f *fakeStore) UpsertWebPushSubscription(_ context.Context, sub store.WebPu
 	}
 	now := time.Now().UTC()
 	for key, other := range f.browsers {
-		if other.Endpoint == sub.Endpoint && key != [3]string{sub.TenantID, sub.Subject, sub.BrowserID} {
+		if other.Endpoint == sub.Endpoint && (key[1] != sub.Subject || key[2] != sub.BrowserID) {
 			delete(f.browsers, key)
 		}
 	}
@@ -265,16 +265,16 @@ func (f *fakeStore) RevokeWebPushSubscription(_ context.Context, tenantID, subje
 	return true, nil
 }
 
-func (f *fakeStore) WebPushSubscriptionWorkspaces(_ context.Context, subject, browserID string) ([]string, error) {
+func (f *fakeStore) RevokeWebPushBrowser(_ context.Context, subject, browserID string) ([]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var tenants []string
 	for key := range f.browsers {
 		if key[1] == subject && key[2] == browserID {
+			delete(f.browsers, key)
 			tenants = append(tenants, key[0])
 		}
 	}
-	slices.Sort(tenants)
 	return tenants, nil
 }
 

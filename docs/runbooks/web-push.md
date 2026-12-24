@@ -47,7 +47,9 @@ On `/notifications`:
 2. Under **Browser notifications**, choose **Enable in this browser**.
 3. Grant the permission prompt.
 
-Signing out of the dashboard, or deleting the account, unregisters the browser and drops its subscription, so the browser shows no more of that account's alerts; if the unregister did not get through, bex-api prunes the row at the next delivery (§4). When the same account signs in on that browser again, alerts resume by themselves, unless it had turned them off. A browser that refuses to subscribe without a click shows a toast with **Enable in this browser**, once. Signing in as another account drops a subscription that is not that account's. A session that only expires drops nothing. The page shows alerts as on only when the subscription is the signed-in account's.
+This covers the selected workspace, and the page's On or Off is that workspace's. To get another workspace's alerts in the same browser, select it and enable there too. **Disable in this browser** also acts on the selected workspace alone.
+
+Signing out of the dashboard, or deleting the account, unregisters the browser in every workspace and drops its subscription, so the browser shows no more of that account's alerts; if the unregister did not get through, bex-api prunes the row at the next delivery (§4). When the same account signs in on that browser again, alerts resume by themselves in every workspace they were on for. A browser that refuses to subscribe without a click shows a toast with **Enable in this browser**, once. Signing in as another account drops a subscription that is not that account's. A session that only expires drops nothing. The page shows alerts as on only when the subscription is the signed-in account's.
 
 Unsupported browsers, a denied permission, and a server without VAPID keys each show an explicit state instead of a silent toggle.
 
@@ -65,7 +67,7 @@ Payloads contain only short status copy and an allowlisted **relative** route. T
 ## 5. Verification
 
 1. Enable browser notifications as above.
-2. Induce a `deploy_failed` on a service the member would be notified about (same recipe as deploy-notification email).
+2. Induce a `deploy_failed` in that workspace, on a service the member would be notified about (same recipe as deploy-notification email).
 3. Confirm an OS notification appears and that clicking it opens the in-app route.
 4. In DevTools → Application → Notifications / Push, unsubscribe the browser (or revoke the site permission) and induce another event: the worker should log a prune (`410` / `404`) and the subscription list should drop that browser.
 
