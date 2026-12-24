@@ -1930,7 +1930,6 @@ type filterTarget struct {
 	tenant     string
 	notBefore  time.Time
 	app        *appv1alpha1.App
-	db         *appv1alpha1.Database
 }
 
 // normalizeFilterWindow fills a filter-discovery verb's open bounds
@@ -1963,7 +1962,7 @@ func (s *Service) filterResourceWindow(ctx context.Context, tenant string, notBe
 //   - RESOURCE: canonical public IDs of the resolved resources.
 //   - INSTANCE: deduplicated union of Prometheus cAdvisor pods observed during
 //     [Start, End] and live pods (services excluding static sites, plus
-//     managed Postgres/Key Value datastores).
+//     Key Value datastores; a Postgres lists none).
 //   - STATUS_CODE / HOST: observed HTTP status codes and hosts over [Start, End],
 //     with host/statusCode cross-filtering via Loki (503 when cross-filtering
 //     with Loki unwired; unfiltered statusCode still works on Prometheus-only
@@ -2138,11 +2137,11 @@ func (s *Service) authorizeFilterTarget(ctx context.Context, raw string) (filter
 	if err != nil {
 		return filterTarget{}, err
 	}
-	// name is the CNPG cluster whose instances are listed: the Postgres's
-	// own, or the read replica's (w6/m871).
+	// name is the CNPG cluster it reads, the Postgres's own or the read
+	// replica's (w6/m871), so a Postgres and its replica stay two targets.
 	return filterTarget{
 		kind: DatastoreDatabase, namespace: db.Namespace, name: pg.cluster,
-		resourceID: pg.id, tenant: db.Labels[core.LabelTenant], db: db,
+		resourceID: pg.id, tenant: db.Labels[core.LabelTenant],
 	}, nil
 }
 
@@ -2159,7 +2158,9 @@ func targetResourceIDs(targets []filterTarget) []string {
 // the read does not name and the caller cannot read: Render looks up the
 // resource each instance id names after the window, on filters/application
 // and on cpu and memory (w6/336, w6/342). An instance of a resource the caller
-// can read but the read does not name keeps nothing.
+// can read but the read does not name keeps nothing, and one of a Postgres,
+// named or found, is refused once every other id's resource is found
+// (checkNoPostgresInstance, w6/371).
 func (s *Service) checkInstanceResources(ctx context.Context, instances, named []string) error {
 	checked := map[string]bool{}
 	for _, id := range instances {
@@ -2179,7 +2180,7 @@ func (s *Service) checkInstanceResources(ctx context.Context, instances, named [
 			return err
 		}
 	}
-	return nil
+	return checkNoPostgresInstance(instances)
 }
 
 // discoverInstanceFilterValues lists the instances of targets over [start,
@@ -2215,11 +2216,10 @@ func (s *Service) discoverInstanceFilterValues(ctx context.Context, targets []fi
 				live = append(live, ids.InstanceCandidate{Name: p.Name, UID: string(p.UID)})
 			}
 		case DatastoreDatabase:
-			dbPods, err := s.DatabasePods(ctx, t.db)
-			if err != nil {
-				return nil, err
-			}
-			pods = appendMatchingInstancePods(pods, dbPods, instancePods(t.name))
+			// A Postgres's series name no instance, so it lists none, as
+			// Render's filters/application answers [] for one (read live
+			// 2026-12-22 and 2026-12-24, w6/336, w6/371).
+			continue
 		case DatastoreKeyValue:
 			kvPods, err := s.KeyValuePods(ctx, t.namespace, t.name)
 			if err != nil {

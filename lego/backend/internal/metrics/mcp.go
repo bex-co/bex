@@ -71,9 +71,11 @@ type getMetricsArgs struct {
 	// cpu aggregation, it reaches that one read only (mcpReadScope).
 	AggregateHTTPRequestCountsBy string `json:"aggregateHttpRequestCountsBy,omitempty" jsonschema:"Field to aggregate http_requests by: host (one series per request host) or statusCode. When not specified, returns total request counts. Only applies to the http_requests metric type; other types in the same call are read unaggregated."`
 	// Instance is a bex extension (w5/m89, w34/m589): public instance ids from
-	// m87 (or raw pod names) for services and datastores. Omit for all
-	// instances; unresolved ids yield an empty series, never a broaden.
-	Instance []string `json:"instance,omitempty" jsonschema:"public service or datastore instance ids to keep (canonical ids from metricsFilters INSTANCE / serviceInstances, or raw pod names); omit for all"`
+	// m87 (or raw pod names) for services and Key Value. Omit for all
+	// instances; unresolved ids yield an empty series, never a broaden. A
+	// Postgres's series name no instance, so one of its ids is refused, as
+	// Render's metrics reads refuse it (w6/371).
+	Instance []string `json:"instance,omitempty" jsonschema:"public service or Key Value instance ids to keep (canonical ids from metricsFilters INSTANCE / serviceInstances, or raw pod names); a Postgres's instance is refused, as its series name none; omit for all"`
 	// AggregateAllMethod is a bex extension mirroring Render GraphQL
 	// aggregateAllMethod: MIN|MAX|AVG across selected replicas at each timestamp.
 	AggregateAllMethod string `json:"aggregateAllMethod,omitempty" jsonschema:"MIN|MAX|AVG across selected replicas at each timestamp (distinct from cpuUsageAggregationMethod interval aggregation)"`
@@ -419,6 +421,9 @@ func (a getMetricsArgs) read() (mcpReadScope, MetricQuery, error) {
 		Percentage:  a.Percentage,
 		Resolution:  resolution,
 		Instances:   a.Instance,
+	}
+	if err := checkNoPostgresInstance(q.Instances); err != nil {
+		return mcpReadScope{}, MetricQuery{}, err
 	}
 	if a.AggregateAllMethod != "" {
 		if q.ReplicaAggregate, q.AggregateMax, err = parseReplicaAggregate(a.AggregateAllMethod); err != nil {

@@ -173,16 +173,13 @@ func TestRenderMetricsInstanceAndTwoBreakdownsAnswerRendersLiveRead(t *testing.T
 		}
 	}
 	// A Postgres's series have no instance of Render's: an instance of
-	// another resource keeps none. bex's own instance ids of a Postgres
-	// select its series, as on cpu.
+	// another resource keeps none, and one of the Postgres's own is refused
+	// (TestRenderMetricsRefuseAPostgresInstanceAsRendersLiveRead, w6/371).
 	for _, path := range []string{"disk-usage", "disk-capacity", "active-connections"} {
-		for instance, want := range map[string]int{"": 1, webID + "-abcde": 0, pg + "-1": 1} {
+		for instance, want := range map[string]int{"": 1, webID + "-abcde": 0} {
 			query := path + "?resource=" + pg
 			if instance != "" {
 				query += "&instance=" + instance
-			}
-			if path == "disk-capacity" && instance == pg+"-1" {
-				want = 0 // the plan's logical size names no instance
 			}
 			status, _, body := read(query)
 			var series []json.RawMessage

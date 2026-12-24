@@ -276,33 +276,28 @@ func TestApplicationFilterDiscoveryHistoricalPodsStaticAndDatastores(t *testing.
 		t.Errorf("static site queried Prometheus instances: %+v", promCalls)
 	}
 
-	// 3. Datastores (Postgres primary + standby, excluding the initdb job and
-	// the read replica, which has its own id since w6/m871; Key Value) work
-	// across multi-resource queries.
+	// 3. A Key Value lists its instances, beside a Postgres, which lists none,
+	// its live pods and those Prometheus saw alike, as Render's
+	// filters/application answers [] for one (w6/336, w6/371).
+	promCalls = nil
 	rec = serveREST(svc, "/v1/metrics/filters/application?resource="+pgID+"&resource="+kvID)
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil {
 		t.Fatalf("datastore filters/application = %d %s", rec.Code, rec.Body)
 	}
-	wantDS := []string{
-		ids.ServiceInstanceID(pgID, pgID+"-1"),
-		ids.ServiceInstanceID(pgID, pgID+"-2"),
-		ids.ServiceInstanceID(kvID, kvID+"-0"),
-	}
-	slices.Sort(wantDS)
+	wantDS := []string{ids.ServiceInstanceID(kvID, kvID+"-0")}
 	if len(got) != 1 || !slices.Equal(got[0].Values, wantDS) {
 		t.Fatalf("datastore instances = %+v, want %v", got, wantDS)
 	}
-
-	// 3b. The read replica's id lists the replica's own instance, named
-	// from its id (w6/m871).
-	replicaID := core.ReadReplicaID(pgID, "ro")
-	rec = serveREST(svc, "/v1/metrics/filters/application?resource="+replicaID)
-	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil {
-		t.Fatalf("replica filters/application = %d %s", rec.Code, rec.Body)
+	for _, call := range promCalls {
+		if call.Kind == DatastoreDatabase {
+			t.Errorf("a Postgres queried Prometheus instances: %+v", call)
+		}
 	}
-	wantReplica := []string{ids.ServiceInstanceID(replicaID, appv1alpha1.ReadReplicaClusterName(pgID, "ro")+"-1")}
-	if len(got) != 1 || !slices.Equal(got[0].Values, wantReplica) {
-		t.Fatalf("replica instances = %+v, want %v", got, wantReplica)
+
+	// 3b. So does a read replica's id.
+	rec = serveREST(svc, "/v1/metrics/filters/application?resource="+core.ReadReplicaID(pgID, "ro"))
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "[]" {
+		t.Fatalf("replica filters/application = %d %s, want []", rec.Code, rec.Body)
 	}
 
 	// 4. Datastores on /filters/http are refused with 400 (after authorization).
@@ -619,7 +614,17 @@ func TestRenderFilterReadsAnswerWhatRenderAnswers(t *testing.T) {
 		{"application?service=" + webID + "&instance=" + live2 + "&instance=" + apiInstance, listed("instance", live2)},
 		// Every form bex issues names its instance, the listed id answered.
 		{"application?resource=" + webID + "&instance=" + ids.LegacyNameInstanceID(webID, "web-abc12-live1"), listed("instance", live1)},
-		{"application?resource=" + replicaID + "&instance=" + replicaInstance, listed("instance", replicaInstance)},
+		// A Postgres's series name no instance: it lists none, and an id of
+		// one, named or found, is refused once every other id's resource is
+		// found; a read replica's, of five parts, is no instance's shape
+		// (w6/371).
+		{"application?resource=" + pgID, empty},
+		{"application?resource=" + replicaID, empty},
+		{"application?resource=" + pgID + "&instance=" + pgID + "-zzzzz", refused(http.StatusBadRequest, "invalid instance ID "+pgID+"-zzzzz")},
+		{"application?resource=" + webID + "&instance=" + live1 + "&instance=" + pgID + "-1", refused(http.StatusBadRequest, "invalid instance ID "+pgID+"-1")},
+		{"application?resource=" + pgID + "&instance=" + pgID + "-zzzzz&instance=a-b-c", refused(http.StatusNotFound, "not found: a-b")},
+		{"application?resource=" + pgID + "&instance=" + pgID + "-zzzzz" + window, refused(http.StatusBadRequest, "end time must be after start time")},
+		{"application?resource=" + replicaID + "&instance=" + replicaInstance, refused(http.StatusBadRequest, "invalid instance id: "+replicaInstance)},
 		// A well-formed id of no instance, or of a resource the read does
 		// not name, keeps nothing.
 		{"application?resource=" + webID + "&instance=" + webID + "-zzzzz", empty},

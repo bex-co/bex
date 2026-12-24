@@ -962,6 +962,9 @@ func metricsQueryInputFromArgs(raw any) (gqlMetricsQuery, error) {
 	q.Hosts = nonEmptyValues(filters[filterFieldHost])
 	q.Paths = nonEmptyValues(filters[filterFieldPath])
 	q.Instances = filters[filterFieldInstance]
+	if err := checkNoPostgresInstance(q.Instances); err != nil {
+		return gqlMetricsQuery{}, err
+	}
 
 	scopeReq, err := scopeFromGQLFilters(filters, input["filterDocument"])
 	if err != nil {

@@ -88,11 +88,16 @@ func validateInstanceSelection(instances []string) error {
 // an id Render's live API refuses as malformed (read 2026-12-22, w6/336).
 // Render takes `<prefix>-<id>-<slug>`, three hyphen-separated parts whose
 // first two name the resource, and refuses any other shape. bex also takes
-// `<resource>-<slug>` for each of resources, as it names a read replica's
-// instances (`dpg-…-ro-<key>-<slug>`).
+// `<resource>-<slug>` for each service of resources, whose id may be the name
+// of a hand-applied App. A datastore's is judged by Render's shape alone, so
+// a read replica's `dpg-…-ro-<key>-<slug>` is malformed, as Render's live
+// reads answer it (read 2026-12-24, w6/371).
 func instanceIDResource(id string, resources []string) (string, bool) {
 	for _, r := range resources {
-		if slug, ok := strings.CutPrefix(id, r+"-"); ok && r != "" && !strings.Contains(slug, "-") {
+		if r == "" || core.IsDatastoreResource(r) {
+			continue
+		}
+		if slug, ok := strings.CutPrefix(id, r+"-"); ok && !strings.Contains(slug, "-") {
 			return r, true
 		}
 	}
@@ -100,6 +105,40 @@ func instanceIDResource(id string, resources []string) (string, bool) {
 		return parts[0] + "-" + parts[1], true
 	}
 	return "", false
+}
+
+// postgresInstance reports whether id names an instance of a Postgres or of
+// one of its read replicas: its first two hyphen-separated parts are a
+// Postgres's id, as every id bex gives one's instances, and its pods' names,
+// are.
+func postgresInstance(id string) bool {
+	parts := strings.SplitN(id, "-", 3)
+	if len(parts) < 3 {
+		return false
+	}
+	kind, _ := ids.KindOf(parts[0] + "-" + parts[1])
+	return kind == ids.Postgres
+}
+
+// checkNoPostgresInstance refuses the first of instances that names a
+// Postgres's instance. A Postgres's series name no instance on Render, which
+// answers `invalid instance ID <id>` for an instance of one on cpu, memory,
+// their limits, filters/application, disk-usage, disk-capacity and
+// active-connections, whichever resource the read names (read live
+// 2026-12-24 on a Postgres whose id has bex's two parts, w6/371). The id is
+// repeated only when it is made of an id's characters (core.IDCharacters,
+// ADR006).
+func checkNoPostgresInstance(instances []string) error {
+	for _, id := range instances {
+		if !postgresInstance(id) {
+			continue
+		}
+		if core.IDCharacters.MatchString(id) {
+			return core.BadRequestSentence("invalid instance ID " + id)
+		}
+		return core.BadRequestSentence("invalid instance ID")
+	}
+	return nil
 }
 
 // checkInstanceIDs refuses what Render's filters/application refuses of its

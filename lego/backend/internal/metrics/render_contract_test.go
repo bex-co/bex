@@ -770,14 +770,14 @@ func TestDatastoreInstanceAndPercentageCrossSurfaceParity(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. Postgres CPU filtered to replica 2 with percentage=true => 60% on REST, GraphQL, MCP.
-	restRec := serveREST(svc, "/v1/metrics/cpu?resource="+pgID+"&instance="+pgID+"-2&percentage=true")
+	// 1. Key Value CPU filtered to replica 2 with percentage=true => 60% on REST, GraphQL, MCP.
+	restRec := serveREST(svc, "/v1/metrics/cpu?resource="+kvID+"&instance="+kvID+"-2&percentage=true")
 	if restRec.Code != http.StatusOK {
-		t.Fatalf("REST pg cpu pct+instance = %d %s", restRec.Code, restRec.Body)
+		t.Fatalf("REST kv cpu pct+instance = %d %s", restRec.Code, restRec.Body)
 	}
 	restSeries := seriesFrom(t, restRec.Body.Bytes())
 	if len(restSeries) != 1 || restSeries[0].Unit != unitPercentage || !closeTo(restSeries[0].Values[0].Value, 60) {
-		t.Fatalf("REST pg cpu pct+instance = %+v, want 1 series at 60%%", restSeries)
+		t.Fatalf("REST kv cpu pct+instance = %+v, want 1 series at 60%%", restSeries)
 	}
 
 	var gqlSeries []struct {
@@ -786,15 +786,15 @@ func TestDatastoreInstanceAndPercentageCrossSurfaceParity(t *testing.T) {
 		Values []struct{ Value float64 }
 	}
 	decodeGraphQLSeries(t, svc,
-		`metrics(query: {filters: [{field: "RESOURCE", values: ["`+pgID+`"]}, {field: "INSTANCE", values: ["`+pgID+`-2"]}], name: "CPU", percentage: true})`,
+		`metrics(query: {filters: [{field: "RESOURCE", values: ["`+kvID+`"]}, {field: "INSTANCE", values: ["`+kvID+`-2"]}], name: "CPU", percentage: true})`,
 		"unit labels { field value } values { value }", &gqlSeries)
 	if len(gqlSeries) != 1 || gqlSeries[0].Unit != unitPercentage || !closeTo(gqlSeries[0].Values[0].Value, 60) ||
-		labelValue(gqlSeries[0].Labels, "RESOURCE") != pgID || labelValue(gqlSeries[0].Labels, "INSTANCE") == "" {
-		t.Fatalf("GraphQL pg cpu pct+instance = %+v, want 1 series at 60%% with RESOURCE & INSTANCE labels", gqlSeries)
+		labelValue(gqlSeries[0].Labels, "RESOURCE") != kvID || labelValue(gqlSeries[0].Labels, "INSTANCE") == "" {
+		t.Fatalf("GraphQL kv cpu pct+instance = %+v, want 1 series at 60%% with RESOURCE & INSTANCE labels", gqlSeries)
 	}
 
 	mcpRes, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_metrics", Arguments: map[string]any{
-		"resourceId": pgID, "metricTypes": []string{"cpu_usage"}, "instance": []string{pgID + "-2"}, "percentage": true,
+		"resourceId": kvID, "metricTypes": []string{"cpu_usage"}, "instance": []string{kvID + "-2"}, "percentage": true,
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -802,7 +802,36 @@ func TestDatastoreInstanceAndPercentageCrossSurfaceParity(t *testing.T) {
 	mcpGot := decodeGetMetrics(t, mcpRes)
 	if len(mcpGot.Metrics) != 1 || len(mcpGot.Metrics[0].Data) != 1 ||
 		mcpGot.Metrics[0].Data[0].Unit != unitPercentage || !closeTo(mcpGot.Metrics[0].Data[0].Values[0].Value, 60) {
-		t.Fatalf("MCP pg cpu pct+instance = %+v, want 1 series at 60%%", mcpGot)
+		t.Fatalf("MCP kv cpu pct+instance = %+v, want 1 series at 60%%", mcpGot)
+	}
+
+	// 1b. A Postgres's series name no instance, so an id of one is refused
+	// on REST, GraphQL and MCP, as Render's reads refuse it (w6/371).
+	const pgRefusal = "invalid instance ID " + pgID + "-2"
+	if rec := serveREST(svc, "/v1/metrics/cpu?resource="+pgID+"&instance="+pgID+"-2&percentage=true"); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"message":"`+pgRefusal+`"`) {
+		t.Errorf("REST pg cpu instance = %d %s, want 400 %q", rec.Code, rec.Body, pgRefusal)
+	}
+	gqlPG := graphql.Do(graphql.Params{
+		Schema: schema, Context: context.Background(),
+		RequestString: `{ metrics(query: {filters: [{field: "RESOURCE", values: ["` + pgID + `"]}, {field: "INSTANCE", values: ["` + pgID + `-2"]}], name: "CPU", percentage: true}) { series { unit } } }`,
+	})
+	if len(gqlPG.Errors) == 0 || gqlPG.Errors[0].Message != pgRefusal {
+		t.Errorf("GraphQL pg CPU INSTANCE: errors=%v, want %q", gqlPG.Errors, pgRefusal)
+	}
+	mcpPG, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_metrics", Arguments: map[string]any{
+		"resourceId": pgID, "metricTypes": []string{"cpu_usage"}, "instance": []string{pgID + "-2"}, "percentage": true,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mcpPGText strings.Builder
+	for _, c := range mcpPG.Content {
+		if tc, ok := c.(*mcp.TextContent); ok {
+			mcpPGText.WriteString(tc.Text)
+		}
+	}
+	if !mcpPG.IsError || !strings.Contains(mcpPGText.String(), pgRefusal) {
+		t.Errorf("MCP pg cpu_usage instance = %s, want the error %q", mcpPGText.String(), pgRefusal)
 	}
 
 	// 2. Postgres CPU percentage + AVG across both replicas: avg(40%, 60%) = 50% on REST, GraphQL, MCP.
@@ -852,7 +881,7 @@ func TestDatastoreInstanceAndPercentageCrossSurfaceParity(t *testing.T) {
 	// 4. Unknown instance returns empty [] on all three surfaces (never
 	// broadening). REST refuses an id of no instance's shape, as Render's
 	// does (w6/342).
-	if rec := serveREST(svc, "/v1/metrics/cpu-limit?resource="+pgID+"&instance="+pgID+"-zzzzz"); rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "[]" {
+	if rec := serveREST(svc, "/v1/metrics/cpu-limit?resource="+kvID+"&instance="+kvID+"-zzzzz"); rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "[]" {
 		t.Errorf("REST unknown instance on cpu-limit = %d %s, want 200 []", rec.Code, rec.Body)
 	}
 	if rec := serveREST(svc, "/v1/metrics/cpu-limit?resource="+pgID+"&instance=nope"); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"message":"invalid instance id: nope"`) {
@@ -1094,6 +1123,7 @@ func TestMCPActiveConnectionsHonorsSharedFilters(t *testing.T) {
 		}
 		return []MetricSeries{
 			{Labels: map[string]string{"instance": req.Resource + "-0"}, Unit: unitCount, Points: []MetricPoint{{Timestamp: ts, Value: 4}}},
+			{Labels: map[string]string{"instance": req.Resource + "-1"}, Unit: unitCount, Points: []MetricPoint{{Timestamp: ts, Value: 6}}},
 		}, nil
 	}
 	cs := mcpSession(t, svc)
@@ -1101,15 +1131,16 @@ func TestMCPActiveConnectionsHonorsSharedFilters(t *testing.T) {
 		return cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_metrics", Arguments: args})
 	}
 
-	// 1. An instance filter narrows to the selected replica.
+	// 1. A Postgres's series name no instance, so an instance of one is
+	// refused, as Render's active-connections refuses it (w6/371).
 	filtered, err := call(map[string]any{
 		"resourceId": pgID, "metricTypes": []string{"active_connections"}, "instance": []string{pgID + "-2"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := decodeGetMetrics(t, filtered).series(); len(got) != 1 || got[0].Values[0].Value != 30 {
-		t.Errorf("MCP active_connections instance filter = %+v, want the 1 series at 30", got)
+	if !filtered.IsError || len(filtered.Content) == 0 || !strings.Contains(filtered.Content[0].(*mcp.TextContent).Text, "invalid instance ID "+pgID+"-2") {
+		t.Errorf("MCP active_connections Postgres instance = %+v, want Render's refusal", filtered.Content)
 	}
 
 	// 2. An unresolved instance narrows to empty — never broadens to all instances.
@@ -1150,7 +1181,7 @@ func TestMCPActiveConnectionsHonorsSharedFilters(t *testing.T) {
 		t.Errorf("MCP active_connections AVG = %+v, want 1 count series at 20", got)
 	}
 
-	// 5. The Key Value sibling honors the instance filter the same way.
+	// 5. A Key Value's instance filter narrows to the selected instance.
 	kv, err := call(map[string]any{
 		"resourceId": kvID, "metricTypes": []string{"active_connections"}, "instance": []string{kvID + "-0"},
 	})

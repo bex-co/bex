@@ -1061,13 +1061,15 @@ func TestRenderMetricsDatastoreMultiResourceAndInstanceConformance(t *testing.T)
 		{"multi disk-capacity mixed kinds", "/v1/metrics/disk-capacity?resource=" + pgA + "&resource=" + srvD + "&resource=" + kvC, 3},
 		{"multi active-connections mixed kinds", "/v1/metrics/active-connections?resource=" + pgA + "&resource=" + kvC, 2},
 		{"multi replication-lag", "/v1/metrics/replication-lag?resource=" + pgA + "&resource=" + pgB, 2},
-		{"pg cpu instance filter", "/v1/metrics/cpu?resource=" + pgA + "&instance=" + pgA + "-2", 1},
-		{"pg cpu percentage + instance", "/v1/metrics/cpu?resource=" + pgA + "&instance=" + pgA + "-2&percentage=true", 1},
-		{"pg memory percentage + instance", "/v1/metrics/memory?resource=" + pgA + "&instance=" + pgA + "-2&percentage=true", 1},
+		// A Postgres's series name no instance, so its instances are refused
+		// (TestRenderMetricsRefuseAPostgresInstanceAsRendersLiveRead, w6/371).
+		{"pg cpu percentage", "/v1/metrics/cpu?resource=" + pgA + "&percentage=true", 2},
+		{"kv cpu instance filter", "/v1/metrics/cpu?resource=" + kvC + "&instance=" + kvC + "-2", 1},
+		{"kv cpu percentage + instance", "/v1/metrics/cpu?resource=" + kvC + "&instance=" + kvC + "-2&percentage=true", 1},
 		{"kv memory percentage + instance", "/v1/metrics/memory?resource=" + kvC + "&instance=" + kvC + "-0&percentage=true", 1},
-		{"pg cpu-limit instance filter", "/v1/metrics/cpu-limit?resource=" + pgA + "&instance=" + pgA + "-2", 1},
-		{"pg memory-limit instance filter", "/v1/metrics/memory-limit?resource=" + pgA + "&instance=" + pgA + "-2", 1},
-		{"pg cpu unknown instance empty", "/v1/metrics/cpu?resource=" + pgA + "&instance=" + pgA + "-99", 0},
+		{"kv cpu-limit instance filter", "/v1/metrics/cpu-limit?resource=" + kvC + "&instance=" + kvC + "-2", 1},
+		{"kv memory-limit instance filter", "/v1/metrics/memory-limit?resource=" + kvC + "&instance=" + kvC + "-0", 1},
+		{"kv cpu unknown instance empty", "/v1/metrics/cpu?resource=" + kvC + "&instance=" + kvC + "-99", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := do(t, h, http.MethodGet, tc.target, testToken, "")
