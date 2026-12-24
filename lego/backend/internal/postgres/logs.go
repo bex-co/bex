@@ -18,10 +18,14 @@ package postgres
 
 import (
 	"context"
+	"slices"
+
+	corev1 "k8s.io/api/core/v1"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/datastorelogs"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // The managed-Postgres log shapes are the shared datastore ones: the wire
@@ -45,13 +49,23 @@ type (
 // returned when the selected path has no source; unknown instances return
 // ErrNotFound.
 func (s *Service) QueryDatabaseLogs(ctx context.Context, name string, q DatabaseLogQuery) ([]DatabaseLogEntry, error) {
-	if kind, ok := ids.KindOf(name); ok && kind == ids.Postgres && s.DatabaseLogs != nil {
-		return s.DatabaseLogs(ctx, name, q)
+	// A read-replica id ("<primary>-ro-<key>") is a Postgres id too: the
+	// generic logs core resolves it to the replica's own cluster, as it does
+	// for the generic logs surfaces. KindOf alone misses it, and falling
+	// through answered not-found for a replica that exists.
+	if s.DatabaseLogs != nil {
+		if kind, ok := ids.KindOf(name); ok && kind == ids.Postgres {
+			return s.DatabaseLogs(ctx, name, q)
+		}
+		if _, _, isReplica := core.SplitReadReplicaID(name); isReplica {
+			return s.DatabaseLogs(ctx, name, q)
+		}
 	}
-	d, err := s.fetchLiveDatabase(ctx, core.RelCanViewLogs, name)
+	target, err := s.resolveLiveTarget(ctx, core.RelCanViewLogs, name)
 	if err != nil {
 		return nil, err
 	}
+	d := target.db
 	if err := q.Resolve(); err != nil {
 		return nil, err
 	}
@@ -61,6 +75,10 @@ func (s *Service) QueryDatabaseLogs(ctx context.Context, name string, q Database
 	pods, err := s.DatabasePods(ctx, d)
 	if err != nil {
 		return nil, err
+	}
+	if target.isReplica() {
+		cluster := appv1alpha1.ReadReplicaClusterName(d.Name, target.replica.IDKey())
+		pods = slices.DeleteFunc(pods, func(p corev1.Pod) bool { return p.Labels[core.PodLabelCNPGCluster] != cluster })
 	}
 	names := make([]string, 0, len(pods))
 	for i := range pods {
