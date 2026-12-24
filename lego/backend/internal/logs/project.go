@@ -234,14 +234,15 @@ func (s *Service) filterReadableLogResources(ctx context.Context, workspace stri
 	return readable, nil
 }
 
-// includesDatastore reports whether a managed datastore (Postgres or Key
-// Value) can contribute lines to q, in a read of its own (datastoreTarget) or a
-// project-scoped or mixed service+datastore read: datastores emit process logs
-// only (matching `app` or untyped reads, never types that name no line) and
-// carry no request, build, or deploy labels, nor an instance
-// (datastoreLogLabels), so an instance filter selects none of their lines
-// while a negated one excludes none (w6/345, w6/365).
-func (q LogQuery) includesDatastore() bool {
+// matchesInstancelessAppLines reports whether a managed datastore (Postgres or
+// Key Value) or a one-off job can contribute lines to q, in a read of its own
+// (datastoreTarget, scopeToJob) or a project-scoped or mixed service+datastore
+// read: their lines are process logs only (matching `app` or untyped reads,
+// never types that name no line) and carry no request, build, or deploy
+// labels, nor an instance (namesNoInstances), so an instance filter selects
+// none of their lines while a negated one excludes none (w6/345, w6/365,
+// w6/374).
+func (q LogQuery) matchesInstancelessAppLines() bool {
 	if len(q.requestFilters()) > 0 || len(q.Build) > 0 || q.Deploy != "" {
 		return false
 	}
@@ -273,7 +274,7 @@ func hasMixedLogResources(resources []string) bool {
 // Single-datastore and datastore-only reads never skip: the datastore's own
 // read answers no line (datastoreTarget).
 func (q LogQuery) skipDatastoreForQuery(id string) bool {
-	return (q.mixedResources || q.projectScope) && core.IsDatastoreResource(id) && !q.includesDatastore()
+	return (q.mixedResources || q.projectScope) && core.IsDatastoreResource(id) && !q.matchesInstancelessAppLines()
 }
 
 // skipDatastoreForLabelValues reports whether id is a managed datastore that
@@ -283,7 +284,7 @@ func (q LogQuery) skipDatastoreForLabelValues(id, label string) bool {
 	if !(q.mixedResources || q.projectScope) || !core.IsDatastoreResource(id) {
 		return false
 	}
-	return !q.includesDatastore() || (label != LabelResource && !slices.Contains(datastoreLogLabels(id), label))
+	return !q.matchesInstancelessAppLines() || (label != LabelResource && !slices.Contains(datastoreLogLabels(id), label))
 }
 
 // keepLogResourceForQuery filters a project's resources to the kinds that can
@@ -422,7 +423,7 @@ func (q LogQuery) forResource(id string) LogQuery {
 		q.sandboxScope = sc
 		q.sandboxResolved = true
 	}
-	if (q.projectScope || q.mixedResources) && core.IsDatastoreResource(id) && q.includesDatastore() {
+	if (q.projectScope || q.mixedResources) && core.IsDatastoreResource(id) && q.matchesInstancelessAppLines() {
 		q.Types = nil
 	}
 	return q

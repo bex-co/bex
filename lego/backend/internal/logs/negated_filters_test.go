@@ -469,7 +469,7 @@ func TestNegatedRequestFiltersRouteAsTheirSelectingForm(t *testing.T) {
 		if err != nil || !slices.Equal(routed.Types, []string{LogTypeRequest}) {
 			t.Errorf("negated %s tail = types %v, %v; want request lines", label, routed.Types, err)
 		}
-		if q.includesDatastore() {
+		if q.matchesInstancelessAppLines() {
 			t.Errorf("a negated %s filter includes a datastore's lines", label)
 		}
 	}

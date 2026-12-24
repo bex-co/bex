@@ -33,6 +33,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gorilla/websocket"
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	corev1 "k8s.io/api/core/v1"
@@ -40,6 +41,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/rendertest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -859,5 +861,161 @@ func TestJobTailBoundedWindowWithPGStore(t *testing.T) {
 	got, _ := subscribeCollect(t, srv.URL, "ws", "/v1/logs/subscribe?resource="+pgJobID+"&startTime="+startQ+"&endTime="+endQ, "", 2, 120*time.Millisecond)
 	if _, msgs := renderLogIDsAndMessages(got); !slices.Equal(msgs, []string{"pg-job-120s", "pg-job-20s"}) {
 		t.Fatalf("PG-backed job WS subscribe = %v, want [pg-job-120s pg-job-20s]", msgs)
+	}
+}
+
+// TestAJobsLinesNameNoInstance pins w6/374: a one-off job's lines carry no
+// instance, as Render's instance filter takes a service's or a cron job's id
+// alone (w6/353) and its job Logs explorer shows none
+// (`shouldDisplayInstanceId: false`). They name none on REST, MCP, GraphQL
+// and the SSE and WebSocket tails, and `label=instance` lists none. An
+// instance filter reads none of them: an empty page with the window's
+// cursors, no value, no store read and an idle tail, for a well-formed id of
+// another resource, a wildcard, a pattern of the id bex named the job's pod
+// by and an empty value. That id itself is refused, as Render refuses a job-
+// id, and a negated filter excludes none of the job's lines.
+func TestAJobsLinesNameNoInstance(t *testing.T) {
+	const start, end = "2026-12-11T09:00:00Z", "2026-12-11T11:00:00Z"
+	const pod = "job-x-abcde" // the pod jobLogsService's store names
+	var reads []LogQuery
+	svc := jobLogsService(&reads)
+	svc.LabelValues = func(_ context.Context, _ string, label string, _ LogQuery) ([]string, error) {
+		return map[string][]string{LabelInstance: {pod}, LabelType: {LogTypeApp}}[label], nil
+	}
+	svc.TailHeartbeatInterval = 20 * time.Millisecond
+	svc.RequestPollInterval = 10 * time.Millisecond
+	schema, err := gqlSchema(svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs := connectTestMCP(t, svc)
+	noInstance := func(what string, l renderLog) {
+		t.Helper()
+		if l.Message != "hi" || slices.Contains(labelNames(l), LabelInstance) {
+			t.Errorf("%s line %q labels %+v, want the job's line with no instance", what, l.Message, l.Labels)
+		}
+	}
+
+	window := url.Values{"resource": {jobLogID}, "startTime": {start}, "endTime": {end}}
+	page := decodeLogList(t, serveREST(svc, http.MethodGet, "/v1/logs?"+window.Encode()))
+	if len(page.Logs) != 1 {
+		t.Fatalf("REST read %d job lines, want 1", len(page.Logs))
+	}
+	noInstance("REST", page.Logs[0])
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_logs", Arguments: map[string]any{
+		"resource": []string{jobLogID}, "startTime": start, "endTime": end,
+	}})
+	if err != nil || res.IsError {
+		t.Fatalf("MCP list_logs: err=%v res=%+v", err, res)
+	}
+	var mcpPage renderLogList
+	rendertest.DecodeMCPText(t, res, &mcpPage)
+	if len(mcpPage.Logs) != 1 {
+		t.Fatalf("MCP read %d job lines, want 1", len(mcpPage.Logs))
+	}
+	noInstance("MCP", mcpPage.Logs[0])
+	args := fmt.Sprintf(`resource:%q, startTime:%q, endTime:%q`, jobLogID, start, end)
+	data := runQuery(t, schema, `{ logs(`+args+`) { logs { message instance } } }`)
+	rows := data["logs"].(map[string]any)["logs"].([]any)
+	if len(rows) != 1 || rows[0].(map[string]any)["instance"] != "" {
+		t.Errorf("GraphQL job lines = %v, want one with no instance", rows)
+	}
+	from, to := time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC), time.Date(2026, 12, 11, 11, 0, 0, 0, time.UTC)
+	checkSurfaces(t, "job instance", valuesOn(t, svc, LabelInstance, []string{jobLogID}, from, to, nil), []string{})
+	checkSurfaces(t, "job type", valuesOn(t, svc, LabelType, []string{jobLogID}, from, to, nil), []string{LogTypeApp})
+
+	tail := httptest.NewRecorder()
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	req := httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?resource="+jobLogID+"&startTime="+start, nil)
+	req.Header.Set("Accept", "text/event-stream")
+	serveSubscribe(t, mux, tail, req)
+	frames := 0
+	for _, line := range strings.Split(tail.Body.String(), "\n") {
+		payload, ok := strings.CutPrefix(line, "data: ")
+		if !ok {
+			continue
+		}
+		var l renderLog
+		if err := json.Unmarshal([]byte(payload), &l); err != nil {
+			t.Fatalf("SSE frame %q: %v", payload, err)
+		}
+		frames++
+		noInstance("SSE", l)
+	}
+	if frames == 0 {
+		t.Fatalf("SSE tail sent no job line:\n%s", tail.Body.String())
+	}
+	srv := revalidationTestServer(svc)
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/v1/logs/subscribe?resource="+jobLogID+"&startTime="+start, nil)
+	if err != nil {
+		srv.Close()
+		t.Fatalf("WS dial: %v", err)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	_, frame, err := conn.ReadMessage()
+	_ = conn.Close()
+	srv.Close()
+	var l renderLog
+	if err != nil || json.Unmarshal(frame, &l) != nil {
+		t.Fatalf("WS tail frame %s: %v", frame, err)
+	}
+	noInstance("WS", l)
+
+	named := ids.ServiceInstanceID(jobLogID, pod)
+	for _, instance := range []string{jobLogSrvID + "-abcde", "*", "/" + named + "/", ""} {
+		name := "instance=" + instance
+		reads = nil
+		filtered := url.Values{"resource": {jobLogID}, "instance": {instance}, "startTime": {start}, "endTime": {end}}
+		rec := serveREST(svc, http.MethodGet, "/v1/logs?"+filtered.Encode())
+		page := decodeLogList(t, rec)
+		if len(page.Logs) != 0 || page.HasMore || page.NextStartTime != start || page.NextEndTime != end {
+			t.Errorf("REST %s => %s, want an empty page with the window's cursors", name, rec.Body.String())
+		}
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_logs", Arguments: map[string]any{
+			"resource": []string{jobLogID}, "instance": []string{instance}, "startTime": start, "endTime": end,
+		}})
+		if err != nil || res.IsError {
+			t.Fatalf("MCP %s: err=%v res=%+v", name, err, res)
+		}
+		var mcpPage renderLogList
+		rendertest.DecodeMCPText(t, res, &mcpPage)
+		if len(mcpPage.Logs) != 0 {
+			t.Errorf("MCP %s = %q, want no line", name, renderLogMessages(mcpPage))
+		}
+		filtered.Set("label", LabelType)
+		if rec := serveREST(svc, http.MethodGet, "/v1/logs/values?"+filtered.Encode()); rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "[]" {
+			t.Errorf("REST type values %s => %d %s, want []", name, rec.Code, rec.Body.String())
+		}
+		args := fmt.Sprintf(`resource:%q, instance:[%q], startTime:%q, endTime:%q`, jobLogID, instance, start, end)
+		data := runQuery(t, schema, `{ logs(`+args+`) { logs { message } } values: logLabelValues(`+args+`, label:"type") }`)
+		if rows := data["logs"].(map[string]any)["logs"].([]any); len(rows) != 0 {
+			t.Errorf("GraphQL %s = %v, want no line", name, rows)
+		}
+		if raw, _ := json.Marshal(data["values"]); string(raw) != "[]" {
+			t.Errorf("GraphQL type values %s = %s, want []", name, raw)
+		}
+		if len(reads) != 0 {
+			t.Errorf("%s read the store %d times, want none", name, len(reads))
+		}
+
+		tail := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?"+url.Values{"resource": {jobLogID}, "instance": {instance}, "startTime": {start}}.Encode(), nil)
+		req.Header.Set("Accept", "text/event-stream")
+		serveSubscribe(t, mux, tail, req)
+		if body := tail.Body.String(); tail.Code != http.StatusOK || strings.Contains(body, "data:") || !strings.Contains(body, ": keepalive") {
+			t.Errorf("tail %s = %d %q, want keepalives and no line", name, tail.Code, body)
+		}
+	}
+
+	if rec := serveREST(svc, http.MethodGet, "/v1/logs?resource="+jobLogID+"&instance="+named+"&startTime="+start+"&endTime="+end); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid instance ID "+named) {
+		t.Errorf("REST instance=%s => %d %s, want 400 invalid instance ID", named, rec.Code, rec.Body.String())
+	}
+
+	reads = nil
+	since, until := time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC), time.Date(2026, 12, 11, 11, 0, 0, 0, time.UTC)
+	negated, err := svc.QueryLogs(context.Background(), LogQuery{App: jobLogID, Since: since, End: until, Limit: 100, Instance: []string{"*"}, negated: []string{LabelInstance}, viewInstance: true})
+	if err != nil || len(negated) != 1 || len(reads) != 1 || len(reads[0].Instance) != 0 {
+		t.Errorf("job instance IS_NOT * = %+v, %v (store reads %+v), want its line, read with no instance filter", negated, err, reads)
 	}
 }

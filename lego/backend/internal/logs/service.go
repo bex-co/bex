@@ -1654,7 +1654,7 @@ func (s *Service) datastoreTarget(ctx context.Context, q *LogQuery, fromStore bo
 	if err := s.scopeToRetention(ctx, target.workspace, q, fromStore); err != nil {
 		return tailTarget{}, err
 	}
-	target.idle = !q.includesDatastore()
+	target.idle = !q.matchesInstancelessAppLines()
 	// An instance filter left here is a negated one, and a datastore's lines
 	// carry no instance for it to exclude (w6/345, w6/365).
 	q.Instance = nil
@@ -1718,13 +1718,14 @@ func isBuildSourceResource(resource string) bool {
 }
 
 // namesNoInstances reports whether resource's lines carry no instance: a
-// Postgres's, a Key Value's and a Build Source's. Render's database lines
-// carry none (read 2026-12-23, w6/345), and its instance filter refuses
-// every id but a service's or a cron job's (w6/353), so a Key Value's or a
-// Build Source's instance would be one no read could filter by (w6/365).
-// Render's Build Source drawer shows no instance either (w4/834).
+// Postgres's, a Key Value's, a Build Source's and a one-off job's. Render's
+// database lines carry none (read 2026-12-23, w6/345), and its instance
+// filter refuses every id but a service's or a cron job's (w6/353), so a Key
+// Value's, a Build Source's or a job's instance would be one no read could
+// filter by (w6/365, w6/374). Render's Build Source drawer and its job's
+// Logs explorer show no instance either (w4/834, w6/374).
 func namesNoInstances(resource string) bool {
-	return core.IsDatastoreResource(resource) || isBuildSourceResource(resource)
+	return core.IsDatastoreResource(resource) || isBuildSourceResource(resource) || isJobResource(resource)
 }
 
 // logResourceCtx opts into Build Source carrier resolution only when the

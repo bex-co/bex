@@ -571,11 +571,14 @@ func TestALineFilteredReadOrdersItsSampleByDay(t *testing.T) {
 
 // A one-off job's, a Postgres's and a sandbox group's values come day by day
 // too, each read one UTC day at a time. A Key Value's lines carry neither an
-// instance nor a type a read names, so it lists none and reads no day
-// (w6/365).
+// instance nor a type a read names, and a job's no instance, so neither lists
+// one or reads a day for it (w6/365, w6/374).
 func TestJobDatastoreAndSandboxValuesComeDayByDay(t *testing.T) {
 	store := &byDayStore{t: t, values: map[string]map[string]map[time.Time][]string{
-		jobLogID:   {LabelInstance: {orderDay(1): {"web-job-zzzzz"}, orderDay(2): {"web-job-aaaaa", "web-job-zzzzz"}}},
+		jobLogID: {
+			LabelInstance: {orderDay(1): {"web-job-zzzzz"}, orderDay(2): {"web-job-aaaaa", "web-job-zzzzz"}},
+			LabelType:     {orderDay(1): {LogTypeApp}, orderDay(2): {LogTypeApp}},
+		},
 		keyValueID: {LabelInstance: {orderDay(1): {keyValueID + "-1"}, orderDay(2): {keyValueID + "-0"}}},
 		postgresID: {LabelType: {orderDay(1): {legacyPostgresType}, orderDay(2): {LogTypeApp}}},
 		"sandbox":  {LabelType: {orderDay(2): {LogTypeSandbox}}},
@@ -593,7 +596,11 @@ func TestJobDatastoreAndSandboxValuesComeDayByDay(t *testing.T) {
 	var reads []LogQuery
 	jobs := jobLogsService(&reads)
 	jobs.LabelValues = store.read
-	checkSurfaces(t, "job instance", valuesOn(t, jobs, LabelInstance, []string{jobLogID}, start, end, nil), []string{"web-job-zzzzz", "web-job-aaaaa"})
+	checkSurfaces(t, "job instance", valuesOn(t, jobs, LabelInstance, []string{jobLogID}, start, end, nil), []string{})
+	if reads := store.readsOf(LabelInstance, func(q LogQuery) bool { return q.job }); len(reads) > 0 {
+		t.Errorf("a job's instance was read from the store %d times, want none", len(reads))
+	}
+	checkSurfaces(t, "job type", valuesOn(t, jobs, LabelType, []string{jobLogID}, start, end, nil), []string{LogTypeApp})
 
 	selected := "sbx-d4b2c0j5lhkc73a10001"
 	sandboxes := &Service{

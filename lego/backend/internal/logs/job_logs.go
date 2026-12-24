@@ -73,14 +73,13 @@ func (s *Service) authorizeJobOwner(ctx context.Context, jobID string) (*appv1al
 }
 
 // scopeToJob points q at jobID's lines in app's streams, and reports whether
-// q can match any: a job writes only app lines, from its one pod.
+// q can match any: a job writes only app lines, from its one pod, which carry
+// no instance (matchesInstancelessAppLines).
 func (q *LogQuery) scopeToJob(app *appv1alpha1.App, jobID string) bool {
-	if q.noType || (len(q.Types) > 0 && !slices.Contains(q.Types, LogTypeApp)) {
+	if !q.matchesInstancelessAppLines() {
 		return false
 	}
-	if q.Deploy != "" || len(q.Build) > 0 || len(q.requestFilters()) > 0 {
-		return false
-	}
+	q.Instance = nil // a negated filter, which excludes none of its lines
 	q.App = app.Name
 	q.appID = jobID
 	q.job = true
@@ -134,8 +133,8 @@ func (s *Service) queryJobLogs(ctx context.Context, q LogQuery) ([]LogEntry, err
 	return labelHistory(entries, err, jobID)
 }
 
-// jobLogLabelValues discovers a one-off job's values, its pod and its type by
-// day (labelValue).
+// jobLogLabelValues discovers a one-off job's type by day (labelValue). Its
+// lines carry no instance (namesNoInstances), so it lists none.
 func (s *Service) jobLogLabelValues(ctx context.Context, label string, q LogQuery, fromLines []string) ([]labelValue, error) {
 	jobID := q.App
 	app, err := s.authorizeJobOwner(ctx, jobID)
@@ -155,9 +154,9 @@ func (s *Service) jobLogLabelValues(ctx context.Context, label string, q LogQuer
 	if _, isListed := listedValues(label); isListed {
 		return nil, nil // orderedValues answers its fixed list
 	}
-	if !ok || !slices.Contains(fromLines, label) {
-		// A job runs no build, and its lines carry no task, sandbox or text
-		// (labelValues).
+	if !ok || label == LabelInstance || !slices.Contains(fromLines, label) {
+		// A job runs no build, and its lines carry no instance, task, sandbox
+		// or text (labelValues).
 		return nil, nil
 	}
 	if s.LabelValues == nil {
