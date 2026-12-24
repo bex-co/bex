@@ -296,6 +296,39 @@ func TestBexCommentAlwaysRepliesAfterTheReaction(t *testing.T) {
 	}
 }
 
+// A `/bex` with nothing after it is answered with the usage, as Devin answers
+// a bare `/devin`, and starts nothing. Whoever may not start a session still
+// gets no reply, and a session that works on the pull request gets the comment.
+func TestBareBexCommentIsAnsweredWithTheUsage(t *testing.T) {
+	for name, delivery := range map[string]struct {
+		event string
+		body  []byte
+	}{
+		"a comment":         {"issue_comment", prComment("alice-gh", 101, " /BEX \n")},
+		"an inline comment": {"pull_request_review_comment", inlineComment(8, "/bex")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, st, gh, steer := takeoverFixture()
+			n, err := f.HandlePRFeedback(context.Background(), delivery.event, delivery.body, []string{"tea-a"})
+			if err != nil || n != 0 || len(steer.creates) != 0 || len(st.queued) != 0 {
+				t.Fatalf("n=%d err=%v creates=%d queued=%d, want no session", n, err, len(steer.creates), len(st.queued))
+			}
+			if len(gh.reactions) != 1 || len(gh.replies) != 1 || gh.replies[0] != usageReply {
+				t.Fatalf("reactions=%v replies=%v, want one usage reply", gh.reactions, gh.replies)
+			}
+		})
+	}
+	f, _, gh, _ := takeoverFixture()
+	gh.permissions["stranger"] = "write"
+	if n, err := f.HandlePRFeedback(context.Background(), "issue_comment", prComment("stranger", 404, "/bex"), []string{"tea-a"}); err != nil || n != 0 || len(gh.replies) != 0 || len(gh.reactions) != 0 {
+		t.Fatalf("an unlinked commenter: n=%d err=%v reactions=%v replies=%v", n, err, gh.reactions, gh.replies)
+	}
+	f, st, gh, steer := takeoverFixture()
+	if n, err := f.HandlePRFeedback(context.Background(), "issue_comment", commentEvent("alice-gh", 101, "User", "/bex"), []string{"tea-a"}); err != nil || n != 1 || len(gh.replies) != 0 || len(steer.creates) != 0 || !strings.Contains(st.queued[0].Body, "> /bex") {
+		t.Fatalf("on an owned pull request: n=%d err=%v replies=%v queued=%+v", n, err, gh.replies, st.queued)
+	}
+}
+
 // Two `/bex` comments raced: the store refused the second create because the
 // first's session already owns the pull request, so the second comment is
 // that session's feedback.
