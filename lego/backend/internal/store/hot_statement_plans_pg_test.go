@@ -217,11 +217,15 @@ func TestPGHotStatementsReadThroughTheirIndexes(t *testing.T) {
 	sweepMonth := literals(inventoryFrom.AddDate(0, 2, 0).Format(time.RFC3339), inventoryFrom.AddDate(0, 2, 19).Format(time.RFC3339))
 	// The emitter's outbox metrics an hour after the last seeded window, with
 	// production's fast seal for the agent model cost meter and the payment
-	// method required.
+	// method required: once with the floor at the oldest hour Stripe takes, and
+	// once raised three weeks past it, so there are rows below it to count.
 	statsNow := inventoryFrom.Add(2184 * time.Hour)
-	outboxStats := literals(statsNow.Add(-34*24*time.Hour).Format(time.RFC3339), statsNow.Add(-48*time.Hour).Format(time.RFC3339),
-		statsNow.Format(time.RFC3339), "true", "{"+UsageKindAgentModelCostMicroUSD+"}",
-		statsNow.Add(-65*time.Minute).Format(time.RFC3339), "{}")
+	oldestSendable := statsNow.Add(-billingRepairHorizon)
+	outboxStats := func(floor time.Time) string {
+		return literals(floor.Format(time.RFC3339), statsNow.Add(-48*time.Hour).Format(time.RFC3339),
+			statsNow.Format(time.RFC3339), "true", "{"+UsageKindAgentModelCostMicroUSD+"}",
+			statsNow.Add(-65*time.Minute).Format(time.RFC3339), "{}", oldestSendable.Format(time.RFC3339))
+	}
 
 	// A usage summary on February 8 reads its month so far, and the
 	// unmetered-hour gauge every workspace's last 49 hours.
@@ -266,8 +270,13 @@ func TestPGHotStatementsReadThroughTheirIndexes(t *testing.T) {
 			lookups: []indexLookup{{"usage_hourly", "usage_hourly_free_instance_month_idx", "window_start"}},
 		},
 		{
-			name: "outbox_stats", types: "timestamptz, timestamptz, timestamptz, boolean, text[], timestamptz, text[]",
-			sql: billingExportStatsSQL, args: outboxStats,
+			name: "outbox_stats", types: "timestamptz, timestamptz, timestamptz, boolean, text[], timestamptz, text[], timestamptz",
+			sql: billingExportStatsSQL, args: outboxStats(oldestSendable),
+			lookups: []indexLookup{{"usage_hourly", "usage_hourly_billing_pending_idx", "window_start"}},
+		},
+		{
+			name: "outbox_stats_raised_floor", types: "timestamptz, timestamptz, timestamptz, boolean, text[], timestamptz, text[], timestamptz",
+			sql: billingExportStatsSQL, args: outboxStats(oldestSendable.Add(21 * 24 * time.Hour)),
 			lookups: []indexLookup{{"usage_hourly", "usage_hourly_billing_pending_idx", "window_start"}},
 		},
 		{

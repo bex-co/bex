@@ -6,11 +6,11 @@
 
 bex-api's two prunes delete an App CR or a tenant namespace only when the database it reads recorded deleting that service or workspace (a row in `projection_tombstones`, written by a trigger on every delete). Pointed at an empty, restored or foreign database, they delete nothing. Every owned object they keep is counted in `bex_controlplane_prune_refused_total{kind,reason}` and named once in bex-api's log, and `BexControlPlanePruneRefused` fires. Nobody's service stops because of a restore.
 
-A restore still changes three things, and this runbook covers each:
+A restore still changes these things, and this runbook covers each:
 
 - **Services and workspaces created after the restore point** have no row in the recovered database. Their objects keep running, unbilled and unmanaged (no deploys, no settings), as kept orphans (`reason="no_tombstone"`). Someone decides each one (step 4).
 - **Services and workspaces deleted after the restore point** have their rows again. The projector creates their App CRs and namespaces again, and their owners are billed for them. Delete those rows before the cutover (step 2).
-- **Everything else written after the restore point** is lost: deploys, settings, members, keys. That is ADR031's recovery point, not this runbook's.
+- **Everything else written after the restore point** is lost: deploys, settings, members, keys. That is ADR031's recovery point, not this runbook's. It includes which usage was already sent to Stripe, so billing stays off until step 6 has chosen where it resumes.
 
 ## When to use it
 
@@ -64,7 +64,9 @@ Without the old database, these services come back after the cutover. Find them 
 
 ## 3. Cut over
 
-Follow ADR031: point the GitOps Cluster and connection Secret at the recovered authority. bex-api restarts on the new `BEX_CP_DB_URI` and runs its migrations. Then watch what the prunes keep:
+**First keep bex-api from billing twice.** The recovered database reads usage sent after the restore point as unsent, and bex-api would send it again on its first pass. Before it starts on that database, raise `BEX_STRIPE_EPOCH` as [step 6](#6-billing-choose-the-export-floor-and-settle-the-gap) says, or remove the `bex-stripe` Secret until you have.
+
+Then follow ADR031: point the GitOps Cluster and connection Secret at the recovered authority. bex-api restarts on the new `BEX_CP_DB_URI` and runs its migrations. Then watch what the prunes keep:
 
 ```bash
 kubectl -n bex-system logs -l app.kubernetes.io/name=bex-api --tail=-1 | grep 'controlplane: keeping'
@@ -109,6 +111,59 @@ kubectl -n bex-system logs -l app.kubernetes.io/name=bex-api --tail=-1 | grep -c
 ```promql
 sum by (kind, reason) (increase(bex_controlplane_prune_refused_total[10m]))   # empty
 ```
+
+## 6. Billing: choose the export floor and settle the gap
+
+bex-api sends each `usage_hourly` row to Stripe once, about two days after its hour (`agent_model_cost_microusd` after about an hour), and marks it `emitted`. A recovered database has forgotten every mark made after the restore point, so rows Stripe already holds read `pending` again. Stripe refuses a repeated event only for 24 hours; after that, sending such a row again bills it twice. `BEX_STRIPE_EPOCH` is what prevents it: bex-api never sends an hour before it.
+
+**Keep billing off until the floor is chosen.** Without the `bex-stripe` Secret bex-api still meters and sends nothing, and rows wait up to 34 days. Install the Secret last, with the floor in it (`scripts/stripe-billing-secret.sh`, [Stripe setup §4](stripe-billing-setup.md#4-verify-test-mode-behavior)).
+
+**Write down three times while the old cluster can still tell you:**
+
+| time | how to read it |
+| --- | --- |
+| **R**, the first hour the recovered database has not seen sent | `SELECT max(window_start) + interval '1 hour' FROM usage_hourly WHERE billing_export_state = 'emitted' AND kind <> 'agent_model_cost_microusd';` on the recovered Cluster, before the new bex-api sends anything |
+| **S**, when the old bex-api last could send | when you scaled it to 0 or revoked its Stripe key, whichever came first. Do one of them before you start the new bex-api, and record the time: nothing else shows it once the old cluster is gone |
+| **P**, the start of the open billing period | the current period's start on any live bex Subscription in the Stripe Dashboard |
+
+**Choose the floor: the later of S − 48 h, rounded up to the hour, and P.**
+
+- Hours from R to S − 48 h may already be in Stripe. They stay below the floor.
+- Hours from S − 48 h on were never sent by the old cluster, except `agent_model_cost_microusd`, which it sent until about S − 1 h. Compare that meter in Stripe first when its rows in the recovered database reach past the floor.
+- Hours before P belong to the previous invoice. Once it is final, Stripe adds a late event to no invoice, so sending them bills nothing and only makes the meter summary wrong. While it is still a draft (up to 72 hours after P with the [grace rule](stripe-billing-setup.md#invoice-finalization-grace-rule)), S − 48 h alone decides.
+- The 48 h is the export seal ([ADR040 §3](../ADR040-billing-metronome.md)). If bex-api sends sooner than that by the time you read this, use its shortest delay instead.
+- If S is unknown, use the hour the new bex-api started, and treat everything from R on as possibly sent.
+
+The floor is also where a new Subscription starts (`BackdateStartDate`), so it sets the day new customers are billed on. A floor equal to P keeps them on everyone else's day; any other floor gives workspaces that join later a billing day of their own.
+
+**Settle what is left below the floor.** `BillingUsageBelowFloor` fires while such rows exist, for up to 34 days. Size them before deciding, because most are usually worth nothing:
+
+```sql
+SELECT window_start >= '<P>' AS open_period, kind, resource_kind, tier,
+       count(*) AS rows, count(DISTINCT workspace_id) AS workspaces, sum(quantity) AS quantity
+FROM usage_hourly u JOIN tenants t ON t.id = u.workspace_id
+WHERE NOT t.billing_excluded AND billing_export_state = 'pending' AND NOT unbilled AND quantity > 0
+  AND window_start >= now() - interval '34 days' AND window_start < '<BEX_STRIPE_EPOCH>'
+GROUP BY 1, 2, 3, 4 ORDER BY 1, 2, 3, 4;
+```
+
+- The new cluster writes the hours between the restore point and its own start from an empty Prometheus. Service compute, egress and build rows there read 0 whatever ran, and datastore hours, and hours more than 48 h before its start, have no row at all. Only provisioned disks and sandbox snapshots carry a real quantity. That usage cannot be billed from the database.
+- For possibly sent hours, only Stripe can tell. With a live key that may read billing meters, `BEX_STRIPE_ALLOW_LIVE=1 scripts/stripe-billing-reconcile.sh report <workspace> <start> <end>` compares each meter's rows with Stripe's summary: a Stripe total above the `emitted` rows is what the old cluster sent.
+- The account owner decides what happens to each group: lower the floor for hours nobody sent in the open period (change only `BEX_STRIPE_EPOCH`, before that period ends), charge by hand on the next invoice, or write off. The default for a closed period is no retroactive charge ([ADR040 §3](../ADR040-billing-metronome.md)).
+
+To write rows off, mark them `unbilled`: the usage page then shows them at $0, they are never sent whatever the floor becomes, and the alert ends. Leave out rows Stripe is shown to hold, which were billed; they drop out of the alert at 34 days. Compare the row count with the one the owner decided on before committing, and record the decision and the count in the restore's own record.
+
+```sql
+BEGIN;
+UPDATE usage_hourly u SET unbilled = true
+FROM tenants t
+WHERE t.id = u.workspace_id AND NOT t.billing_excluded
+  AND u.billing_export_state = 'pending' AND u.billing_export_attempted_at IS NULL
+  AND u.window_start >= '<from>' AND u.window_start < '<to, at most BEX_STRIPE_EPOCH>';
+COMMIT;
+```
+
+Example, 2026-12-18: the database came back as of 2026-12-15 09:24 UTC, the old cluster was still serving on 2026-12-17 at 06:33 UTC, and the floor was set to the rebuild, 2026-12-18 08:00 UTC. Of 12,689 rows below it, 592 worth $0.58 in all lay in the open period; the rest were zero, or in a closed period and probably sent already (w9-routine/165).
 
 ## Protection that does not depend on this runbook
 

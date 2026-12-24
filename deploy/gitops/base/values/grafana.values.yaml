@@ -7812,8 +7812,8 @@ dashboards:
             {
              "id": 2,
              "type": "timeseries",
-             "title": "Export rejected / ambiguous rows",
-             "description": "Durable reject queue and stale ambiguous provider outcomes. BillingPermanentReject (warning) and BillingExportAmbiguity (critical) both fire at >0 — never blind-retry, reconcile first.",
+             "title": "Export rejected / ambiguous / below-floor rows",
+             "description": "Durable reject queue, stale ambiguous provider outcomes, and non-zero usage rows older than BEX_STRIPE_EPOCH that Stripe would still accept. BillingPermanentReject (warning), BillingExportAmbiguity (critical) and BillingUsageBelowFloor (warning) fire at >0 — never blind-retry, reconcile first.",
              "gridPos": { "h": 9, "w": 12, "x": 12, "y": 0 },
              "datasource": { "type": "prometheus", "uid": "prometheus" },
              "fieldConfig": {
@@ -7841,6 +7841,11 @@ dashboards:
                  "refId": "B",
                  "expr": "max(bex_billing_export_ambiguous_rows)",
                  "legendFormat": "ambiguous"
+                },
+                {
+                 "refId": "C",
+                 "expr": "max(bex_billing_outbox_below_floor_rows)",
+                 "legendFormat": "below the export floor"
                 }
               ]
             },

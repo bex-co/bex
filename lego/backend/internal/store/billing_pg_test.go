@@ -759,7 +759,9 @@ func TestPGStoreBillingExportRejectAmbiguityAndAuditedRepair(t *testing.T) {
 // The open rejects and ambiguities count whatever the usage, and a withheld
 // workspace is a card-less, non-comped one with such a row, counted only while
 // a payment method is required. With nothing pending the read still answers
-// one row: zeros beside the open issues.
+// one row: zeros beside the open issues. The rows a raised floor holds back
+// are counted apart (w9-routine/165): the ones Stripe would still take, until
+// they are written off.
 func TestPGStoreBillingExportStatsCountOnlyWhatTheOutboxWouldSelect(t *testing.T) {
 	s, ctx := newBillingTestStore(t)
 	// The pending rows go with their workspaces, so no later test's outbox
@@ -860,20 +862,52 @@ func TestPGStoreBillingExportStatsCountOnlyWhatTheOutboxWouldSelect(t *testing.T
 		t.Fatal(err)
 	}
 
+	raised := now.Add(-60 * time.Hour)
 	for _, c := range []struct {
 		name                 string
 		floor                time.Time
 		requirePaymentMethod bool
 		want                 BillingExportStats
 	}{
-		{"payment method required", floor, true, BillingExportStats{6, now.Sub(oldest.WindowStart), 1, 1, 2}},
-		{"payment method not required", floor, false, BillingExportStats{6, now.Sub(oldest.WindowStart), 1, 1, 0}},
-		{"nothing pending above the floor", now, true, BillingExportStats{0, 0, 1, 1, 0}},
+		{"payment method required", floor, true, BillingExportStats{6, now.Sub(oldest.WindowStart), 1, 1, 2, 0}},
+		{"payment method not required", floor, false, BillingExportStats{6, now.Sub(oldest.WindowStart), 1, 1, 0, 0}},
+		// Below it: every pending row of the bound and the comped workspace that
+		// is under 34 days old and of no held kind, sealed or not.
+		{"nothing pending above the floor", now, true, BillingExportStats{0, 0, 1, 1, 0, 6}},
+		// A floor raised past every sealed row but the fast kind's.
+		{"floor raised, payment method required", raised, true, BillingExportStats{1, 3 * time.Hour, 1, 1, 0, 3}},
+		{"floor raised, payment method not required", raised, false, BillingExportStats{1, 3 * time.Hour, 1, 1, 0, 5}},
 	} {
 		got, err := s.BillingExportStats(ctx, c.floor, seal, now, c.requirePaymentMethod)
 		if err != nil || got != c.want {
 			t.Errorf("%s: stats = %+v, %v, want %+v", c.name, got, err, c.want)
 		}
+	}
+
+	// A written-off row and an hour with no usage are not held back.
+	for _, change := range []struct {
+		set  string
+		row  HourlyRow
+		want int64
+	}{
+		{"unbilled = true", oldest, 2},
+		{"quantity = 0", row(comped, UsageKindInstanceSeconds, 3*day), 1},
+	} {
+		if _, err := s.Pool.Exec(ctx, `UPDATE usage_hourly SET `+change.set+` WHERE service_id = $1 AND kind = $2 AND window_start = $3`,
+			change.row.ServiceID, change.row.Kind, change.row.WindowStart); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := s.BillingExportStats(ctx, raised, seal, now, true); err != nil || got.BelowFloorRows != change.want {
+			t.Errorf("after %s: %d rows below the floor, %v, want %d", change.set, got.BelowFloorRows, err, change.want)
+		}
+	}
+	// A workspace that removed its card is withheld whatever the floor is.
+	if _, err := s.Pool.Exec(ctx, `UPDATE billing_provider_mappings SET payment_method_locked_until = $2 WHERE workspace_id = $1`,
+		bound, at.Add(day)); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.BillingExportStats(ctx, raised, seal, now, true); err != nil || got.BelowFloorRows != 0 {
+		t.Errorf("after the card was removed: %d rows below the floor, %v, want 0", got.BelowFloorRows, err)
 	}
 }
 

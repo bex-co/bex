@@ -70,6 +70,29 @@ tests:
               summary: "A cycle invoice finalizes before its period's last usage hours are exported"
               description: "The newest period's cycle draft is scheduled to finalize less than an hour after the seal and export interval have exported the period's last hour (negative: before). Stripe adds usage that arrives after finalization to neither that invoice nor the next one. Check the Stripe finalization grace rule (72 hours, metered price, subscription cycle; docs/runbooks/stripe-billing-setup.md section 2) and the emitter's seal and interval (docs/ADR040-billing-metronome.md section 3). Runbook: docs/runbooks/stripe-billing-setup.md#5-operations-reconciliation-and-repair"
 
+  - name: usage held below the export floor raises one alert however many replicas report it
+    interval: 1m
+    input_series:
+      - series: 'bex_billing_enabled{job="bex-api",instance="a"}'
+        values: "1x30"
+      - series: 'bex_billing_enabled{job="bex-api",instance="b"}'
+        values: "1x30"
+      # Both replicas count the same rows; b has not finished its first pass.
+      - series: 'bex_billing_outbox_below_floor_rows{job="bex-api",instance="a"}'
+        values: "4160x30"
+      - series: 'bex_billing_outbox_below_floor_rows{job="bex-api",instance="b"}'
+        values: "0x30"
+    alert_rule_test:
+      - { eval_time: 10m, alertname: BillingUsageBelowFloor, exp_alerts: [] }
+      - eval_time: 20m
+        alertname: BillingUsageBelowFloor
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "4160 usage rows are older than the Stripe export floor and will never be billed"
+              description: "BEX_STRIPE_EPOCH is later than usage that Stripe would still accept, usually because a database restore or a new Stripe setup moved it. Each row can be sent until it is 34 days old, and only an invoice still open can carry it. Decide what to do with the rows: lower the floor for hours no other bex-api can have sent, or write them off. Never lower it past hours an earlier cluster may have exported: they would be billed twice. Runbook: docs/runbooks/control-plane-restore.md#6-billing-choose-the-export-floor-and-settle-the-gap"
+
   - name: a cycle draft with a 72-hour grace stays quiet
     interval: 1m
     input_series:
@@ -244,6 +267,8 @@ tests:
         values: "1x30"
       - series: 'bex_billing_export_ambiguous_rows{job="bex-api",instance="prod"}'
         values: "1x30"
+      - series: 'bex_billing_outbox_below_floor_rows{job="bex-api",instance="prod"}'
+        values: "1x30"
       - series: 'bex_billing_operations_total{job="bex-api",instance="prod",operation="local_stamp",result="error"}'
         values: "0+10x30"
       - series: 'bex_billing_operations_total{job="bex-api",instance="prod",operation="duplicate_subscription",result="error"}'
@@ -258,6 +283,7 @@ tests:
         values: "0+10x30"
     alert_rule_test:
       - { eval_time: 20m, alertname: BillingExportBacklog, exp_alerts: [] }
+      - { eval_time: 20m, alertname: BillingUsageBelowFloor, exp_alerts: [] }
       - { eval_time: 20m, alertname: BillingPermanentReject, exp_alerts: [] }
       - { eval_time: 20m, alertname: BillingExportAmbiguity, exp_alerts: [] }
       - { eval_time: 20m, alertname: BillingLocalStampFailure, exp_alerts: [] }

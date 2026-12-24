@@ -357,6 +357,10 @@ type BillingExportStats struct {
 	RejectedRows       int64
 	AmbiguousRows      int64
 	WithheldWorkspaces int64
+	// BelowFloorRows are the rows the floor alone keeps from Stripe: non-zero,
+	// not written off (unbilled), and recent enough that Stripe would still
+	// take them. They are never billed unless the floor is lowered in time.
+	BelowFloorRows int64
 }
 
 // MarkUsageAttempted durably records the deterministic identifier before any
@@ -557,13 +561,25 @@ const quarantineOldUsageAttemptsSQL = `
 // kept (w22/106). It totals them per workspace before it reads the workspace's
 // exclusion and card, once per workspace rather than once per row. Over no
 // such row it still answers one row: zeros beside the open issue counts.
+// BelowFloorRows reads the same index from $8, the oldest hour Stripe still
+// takes, up to the floor (w9-routine/165).
 const billingExportStatsSQL = `
 		SELECT COALESCE(sum(p.pending), 0)::bigint,
 		       COALESCE(EXTRACT(EPOCH FROM ($3 - min(p.oldest))), 0),
 		       (SELECT count(*) FROM billing_export_issues WHERE resolved_at IS NULL AND issue_kind='permanent_reject'),
 		       (SELECT count(*) FROM billing_export_issues WHERE resolved_at IS NULL AND issue_kind='stamp_ambiguity'),
 		       count(*) FILTER (WHERE NOT t.billing_comped
-		                          AND (($4 AND m.payment_method_bound_at IS NULL) OR m.payment_method_locked_until IS NOT NULL))
+		                          AND (($4 AND m.payment_method_bound_at IS NULL) OR m.payment_method_locked_until IS NOT NULL)),
+		       (SELECT count(*)
+		        FROM usage_hourly b
+		        JOIN tenants bt ON bt.id=b.workspace_id
+		        LEFT JOIN billing_provider_mappings bm ON bm.workspace_id=b.workspace_id
+		        WHERE b.billing_export_state='pending'
+		          AND b.window_start >= $8 AND b.window_start < $1
+		          AND b.quantity > 0 AND NOT b.unbilled AND NOT (b.kind = ANY($7))
+		          AND NOT bt.billing_excluded
+		          AND (NOT $4 OR bt.billing_comped OR bm.payment_method_bound_at IS NOT NULL)
+		          AND (bt.billing_comped OR bm.payment_method_locked_until IS NULL))
 		FROM (SELECT u.workspace_id, count(*) AS pending, min(u.window_start) AS oldest
 		      FROM usage_hourly u
 		      WHERE ` + sealedPendingUsage + `
@@ -576,8 +592,9 @@ func (s *PGStore) BillingExportStats(ctx context.Context, floor time.Time, seal 
 	var stats BillingExportStats
 	var ageSeconds float64
 	err := s.Pool.QueryRow(ctx, billingExportStatsSQL,
-		floor.UTC(), seal.Before.UTC(), now.UTC(), requirePaymentMethod, nonNil(seal.FastKinds), seal.FastBefore.UTC(), nonNil(seal.HoldKinds)).Scan(
-		&stats.PendingRows, &ageSeconds, &stats.RejectedRows, &stats.AmbiguousRows, &stats.WithheldWorkspaces)
+		floor.UTC(), seal.Before.UTC(), now.UTC(), requirePaymentMethod, nonNil(seal.FastKinds), seal.FastBefore.UTC(), nonNil(seal.HoldKinds),
+		now.Add(-billingRepairHorizon).UTC()).Scan(
+		&stats.PendingRows, &ageSeconds, &stats.RejectedRows, &stats.AmbiguousRows, &stats.WithheldWorkspaces, &stats.BelowFloorRows)
 	stats.OldestPendingAge = time.Duration(ageSeconds * float64(time.Second))
 	return stats, err
 }

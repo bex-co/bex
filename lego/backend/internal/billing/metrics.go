@@ -35,6 +35,7 @@ type Metrics struct {
 	oldestPendingAge prometheus.Gauge
 	rejectedRows     prometheus.Gauge
 	ambiguousRows    prometheus.Gauge
+	belowFloorRows   prometheus.Gauge
 	lastWebhook      prometheus.Gauge
 	// agentModelRevenue / agentModelWrittenOff are a calendar month's
 	// agent-model revenue and write-offs (month = current | previous, UTC).
@@ -95,6 +96,10 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 			Namespace: "bex", Subsystem: "billing", Name: "export_ambiguous_rows",
 			Help: "Usage rows held after an attempted export exceeded the provider deduplication window.",
 		}),
+		belowFloorRows: prometheus.NewGauge(prometheus.GaugeOpts{
+			Namespace: "bex", Subsystem: "billing", Name: "outbox_below_floor_rows",
+			Help: "Non-zero usage rows older than the export floor (BEX_STRIPE_EPOCH) that Stripe would still accept; never billed unless the floor is lowered in time.",
+		}),
 		lastWebhook: prometheus.NewGauge(prometheus.GaugeOpts{
 			Namespace: "bex", Subsystem: "billing", Name: "webhook_last_success_timestamp_seconds",
 			Help: "Unix timestamp of the last signature, API-version, and mode-valid Stripe webhook.",
@@ -117,7 +122,7 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 		Help: "Period end (unix seconds) of the cycle drafts bex_billing_finalization_margin_seconds measures.",
 	}, []string{"billing_reason"})
 	registerer.MustRegister(m.finalizationMargin, m.finalizationPeriodEnd)
-	registerer.MustRegister(m.enabled, m.operations, m.pendingRows, m.oldestPendingAge, m.rejectedRows, m.ambiguousRows, m.lastWebhook,
+	registerer.MustRegister(m.enabled, m.operations, m.pendingRows, m.oldestPendingAge, m.rejectedRows, m.ambiguousRows, m.belowFloorRows, m.lastWebhook,
 		m.agentModelRevenue, m.agentModelWrittenOff)
 	m.enabled.Set(0)
 	for result, operations := range alertedOperations {
@@ -153,6 +158,7 @@ func (m *Metrics) SetExportStats(stats store.BillingExportStats) {
 	m.oldestPendingAge.Set(stats.OldestPendingAge.Seconds())
 	m.rejectedRows.Set(float64(stats.RejectedRows))
 	m.ambiguousRows.Set(float64(stats.AmbiguousRows))
+	m.belowFloorRows.Set(float64(stats.BelowFloorRows))
 }
 
 // RecordFinalizationMargin folds one cycle draft's margin into the gauge: the

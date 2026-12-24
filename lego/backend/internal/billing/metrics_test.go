@@ -34,7 +34,7 @@ func TestBillingMetricsAreBoundedAndSecretSafe(t *testing.T) {
 	metrics.SetEnabled(true)
 	metrics.Operation("meter_event", "accepted")
 	metrics.SetExportStats(store.BillingExportStats{
-		PendingRows: 2, OldestPendingAge: 73 * time.Hour, RejectedRows: 1, AmbiguousRows: 1,
+		PendingRows: 2, OldestPendingAge: 73 * time.Hour, RejectedRows: 1, AmbiguousRows: 1, BelowFloorRows: 3,
 	})
 	metrics.WebhookSucceeded(time.Unix(100, 0))
 
@@ -46,6 +46,7 @@ func TestBillingMetricsAreBoundedAndSecretSafe(t *testing.T) {
 		"bex_billing_enabled": false, "bex_billing_operations_total": false,
 		"bex_billing_outbox_pending_rows": false, "bex_billing_outbox_oldest_pending_age_seconds": false,
 		"bex_billing_export_rejected_rows": false, "bex_billing_export_ambiguous_rows": false,
+		"bex_billing_outbox_below_floor_rows":                false,
 		"bex_billing_webhook_last_success_timestamp_seconds": false,
 	}
 	for _, family := range families {
