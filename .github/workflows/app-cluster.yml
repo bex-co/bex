@@ -344,6 +344,18 @@ jobs:
       # operator never registered the Envoy config CRDs, the agents kept the old
       # config, and any agent started later would have read the new config and
       # waited for CRDs that did not exist (w4/m1208).
+      # envoy.clusterMaxConnections bounds each cluster of a node's cilium-envoy.
+      # Every allow-list sandbox outside a group, and every agent session's
+      # allow-list, reaches the internet through one of them (the SNI check), so
+      # Cilium's default 1,024 was shared by all of them on a node where Render
+      # gives each sandbox 1,024. 16,384 is sixteen sandboxes at their 1,024,
+      # the credential broker's own bound (ADR122 D6 item 8), and keeps the two
+      # under Envoy's 50,000 downstream connections; the egress meter holds each
+      # sandbox to its own number (ADR022 § Outbound connection caps, w41/019).
+      # cilium-envoy reads its clusters from the bootstrap ConfigMap only when
+      # it starts, so envoy.rollOutPods stamps that ConfigMap's checksum on its
+      # template and a change rolls it, two nodes at a time: each node's
+      # proxied connections (the broker's and the SNI-checked 443) reset once.
       - name: install Cilium (CNI)
         run: |
           # devices/direct-routing-device pinned to the CAPH private interface
@@ -379,6 +391,8 @@ jobs:
             --set bpf.hostLegacyRouting=true \
             --set l7Proxy=true \
             --set envoyConfig.enabled=true \
+            --set envoy.clusterMaxConnections=16384 \
+            --set envoy.rollOutPods=true \
             --set rollOutCiliumPods=true \
             --set operator.rollOutPods=true \
             --set devices=enp7s0 \
@@ -402,6 +416,12 @@ jobs:
           echo "cilium-config enable-envoy-config: ${envoy_config:-<unset>}"
           test "$envoy_config" = true
           kubectl get crd ciliumclusterwideenvoyconfigs.cilium.io ciliumenvoyconfigs.cilium.io -o name | python3 scripts/ops/lib/public_log.py
+          # Every cilium-envoy runs the bootstrap that allows 16,384 connections
+          # per cluster (w41/019): the template carries its checksum, and the
+          # roll above finished.
+          test -n "$(kubectl -n kube-system get ds cilium-envoy -o jsonpath='{.spec.template.metadata.annotations.cilium\.io/cilium-envoy-configmap-checksum}')"
+          kubectl -n kube-system get configmap cilium-envoy-config -o jsonpath='{.data.bootstrap-config\.json}' \
+            | python3 -c 'import json, sys; c = {x["name"]: x for x in json.load(sys.stdin)["staticResources"]["clusters"]}; n = [c[k]["circuitBreakers"]["thresholds"][0]["maxConnections"] for k in ("egress-cluster", "egress-cluster-tls")]; print("cilium-envoy egress clusters maxConnections:", n); sys.exit(n != [16384, 16384])'
 
       # hcloud-csi: PersistentVolumes (registry volume, stateful apps like a Postgres).
       # Scheduling (w1/m19 t003): the node DaemonSet tolerates everything by default;

@@ -19,8 +19,10 @@
 # Its last stage holds each outbound connection cap Render documents
 # (render.com/docs/outbound-connections, w41/m8): 3,000 for a paid instance,
 # 800 for a Free one, 4,096 for an allow-all sandbox and 1,024 for an
-# allow-list one, the private network uncounted; then it turns the caps off
-# (BEX_EGRESS_CONNECTION_CAPS=off) and the same Pods go past every number.
+# allow-list one, the private network uncounted, and two allow-list sandboxes
+# on one node each hold their own 1,024 at once through the node's Envoy
+# (w41/019); then it turns the caps off (BEX_EGRESS_CONNECTION_CAPS=off) and
+# the same Pods go past every number.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -170,6 +172,9 @@ YAML
   API_IP=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "${CLUSTER_NAME}-control-plane")
   helm repo add cilium https://helm.cilium.io/ --force-update >/dev/null
   helm repo update cilium >/dev/null
+  # envoy.clusterMaxConnections and envoy.rollOutPods are production's
+  # (.github/workflows/app-cluster.yml, w41/019): each node's Envoy lets the
+  # allow-list sandboxes it SNI-checks hold 16,384 between them, not 1,024.
   helm --kube-context "$CONTEXT" upgrade --install cilium cilium/cilium \
     --namespace kube-system --version 1.20.5 \
     --set "k8sServiceHost=${API_IP}" --set k8sServicePort=6443 \
@@ -177,7 +182,7 @@ YAML
     --set routingMode=tunnel --set tunnelProtocol=vxlan \
     --set encryption.enabled=true --set encryption.type=wireguard \
     --set bpf.hostLegacyRouting=true --set envoyConfig.enabled=true \
-    --set envoy.clusterMaxConnections=16384 \
+    --set envoy.clusterMaxConnections=16384 --set envoy.rollOutPods=true \
     --set operator.replicas=1 --wait --timeout 10m
   kubectl --context "$CONTEXT" wait node --all --for=condition=Ready --timeout=5m
 fi
@@ -191,7 +196,8 @@ helm repo add cilium https://helm.cilium.io/ --force-update >/dev/null
 helm --kube-context "$CONTEXT" upgrade cilium cilium/cilium \
   --namespace kube-system --version 1.20.5 --reuse-values \
   --set "k8sServiceHost=${API_IP}" --set k8sServicePort=6443 \
-  --set bpf.hostLegacyRouting=true --set envoy.clusterMaxConnections=16384 --wait --timeout 10m
+  --set bpf.hostLegacyRouting=true \
+  --set envoy.clusterMaxConnections=16384 --set envoy.rollOutPods=true --wait --timeout 10m
 kubectl --context "$CONTEXT" wait node --all --for=condition=Ready --timeout=5m
 kubectl --context "$CONTEXT" -n kube-system rollout status daemonset/cilium --timeout=5m
 sleep 5
@@ -625,10 +631,12 @@ assert_between node_restart_loss_timestamp "$node_loss_time" "$loss_time" 999999
 # Outbound connection caps (w41/m8, ADR022 § Outbound connection caps). The
 # control-plane node plays the internet on two more addresses (the platform
 # node's Traefik owns :443 there), with a plain and TLS echo on 443 and
-# CAP_PORT; CoreDNS names them for the allow-list sandbox. Cilium's Envoy
-# allows 1,024 connections per cluster on a node (envoy.clusterMaxConnections),
-# which would refuse an allow-list sandbox's 1,025th even without the cap, so
-# this cluster raises it: the check must show the cap's own refusal.
+# CAP_PORT; CoreDNS names them for the allow-list sandboxes. Every allow-list
+# sandbox outside a group on a node shares one cluster of that node's Envoy,
+# which allows envoy.clusterMaxConnections connections: Cilium's default 1,024
+# would refuse the second sandbox's first while the first holds 1,024, so the
+# cluster runs production's 16,384 (w41/019) and each check shows the cap's
+# own refusal.
 CONTROL_PLANE="${CLUSTER_NAME}-control-plane"
 CONTROL_PLANE_IP=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$CONTROL_PLANE")
 CAP_IP_A=9.9.9.9
@@ -717,15 +725,28 @@ spec:
   containers:
     - {name: fixture, image: "${FIXTURE_IMAGE}", imagePullPolicy: IfNotPresent, args: ["idle"]}
 ---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: cap-sbx-list2
+  namespace: ${CAP_NS}
+  labels: {bex.co/sandbox-id: sbx-capmatrixallowls2, bex.co/egress: allow-list}
+spec:
+  nodeName: ${WORKER}
+  containers:
+    - {name: fixture, image: "${FIXTURE_IMAGE}", imagePullPolicy: IfNotPresent, args: ["idle"]}
+YAML
 # The shape sessionegress.RenderSandboxPolicy gives an allow-list sandbox
-# outside a group: filtered DNS for, and TLS 443 with a matching SNI to, the
-# listed names. Cilium's Envoy checks the SNI and opens the connection out
-# from the sandbox's own address.
+# outside a group, one policy each: filtered DNS for, and TLS 443 with a
+# matching SNI to, the listed names. Cilium's Envoy checks the SNI and opens
+# the connection out from the sandbox's own address.
+for sandbox in cap-sbx-list:sbx-capmatrixallowlst cap-sbx-list2:sbx-capmatrixallowls2; do
+  kubectl --context "$CONTEXT" apply -f - <<YAML
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
-metadata: {name: cap-sbx-list, namespace: ${CAP_NS}}
+metadata: {name: ${sandbox%%:*}, namespace: ${CAP_NS}}
 spec:
-  endpointSelector: {matchLabels: {bex.co/sandbox-id: sbx-capmatrixallowlst}}
+  endpointSelector: {matchLabels: {bex.co/sandbox-id: ${sandbox#*:}}}
   egress:
     - toEndpoints: [{matchLabels: {k8s:io.kubernetes.pod.namespace: kube-system, k8s:k8s-app: kube-dns}}]
       toPorts:
@@ -736,12 +757,13 @@ spec:
         - ports: [{port: "443", protocol: TCP}]
           serverNames: [cap-a.example.com, cap-b.example.com]
 YAML
+done
 kubectl --context "$CONTEXT" -n default wait pod/cap-server pod/cap-paid pod/cap-free --for=condition=Ready --timeout=3m
-kubectl --context "$CONTEXT" -n "$CAP_NS" wait pod/cap-sbx-all pod/cap-sbx-list --for=condition=Ready --timeout=3m
+kubectl --context "$CONTEXT" -n "$CAP_NS" wait pod/cap-sbx-all pod/cap-sbx-list pod/cap-sbx-list2 --for=condition=Ready --timeout=3m
 CAP_METRICS=http://127.0.0.1:49091/metrics
 wait_metric "$CAP_METRICS" bex_egress_connection_cap_pods 'cap="800"' 1 >/dev/null
 wait_metric "$CAP_METRICS" bex_egress_connection_cap_pods 'cap="4096"' 1 >/dev/null
-wait_metric "$CAP_METRICS" bex_egress_connection_cap_pods 'cap="1024"' 1 >/dev/null
+wait_metric "$CAP_METRICS" bex_egress_connection_cap_pods 'cap="1024"' 2 >/dev/null
 assert_equal connection_caps_healthy "$(metric_value "$CAP_METRICS" bex_egress_connection_cap_healthy 'node=')" 1
 
 # cap_client <namespace> <pod> <fixture cap-client args...>: one run's JSON.
@@ -789,13 +811,69 @@ cap_check "the same Pod on a paid plan holds 3,000 and its 3,001st fails" "$upgr
 kubectl --context "$CONTEXT" -n default label pod cap-free app.bex.co/free-plan=true
 wait_metric "$CAP_METRICS" bex_egress_connection_cap_pods 'cap="800"' 1 >/dev/null
 
-# 4: an allow-all sandbox holds 4,096 across 443 and another port; an
-# allow-list sandbox 1,024 across its two names, counted where Envoy opens
-# them from the sandbox's address.
+# 4: an allow-all sandbox holds 4,096 across 443 and another port.
 sandbox_all=$(cap_client "$CAP_NS" cap-sbx-all 4096 10 "${SANDBOX_MIX[@]}")
 cap_check "allow-all sandbox holds 4,096 across 443 and ${CAP_PORT} and its 4,097th fails" "$sandbox_all" "$(held_at_cap 4096)"
-sandbox_list=$(cap_client "$CAP_NS" cap-sbx-list 1024 10 "${ALLOW_LIST[@]}")
-cap_check "allow-list sandbox holds 1,024 across two names and its 1,025th fails" "$sandbox_list" "$(held_at_cap 1024)"
+
+envoy_rss_kib() {
+  docker exec "$WORKER" sh -c 'for p in /proc/[0-9]*; do [ "$(cat "$p/comm" 2>/dev/null)" = cilium-envoy ] && grep "^VmRSS:" "$p/status"; done; true' \
+    | awk '{ kib += $2 } END { print kib + 0 }'
+}
+# hold_client <pod> <count> <free> <out>: cap-client over the allow-list
+# names in the background, holding its connections after its first line
+# (written to <out>) until `release /hold-release` in the same Pod, when it
+# writes a second line: how many still echoed. Sets HOLD_PID.
+hold_client() {
+  local pod=$1 count=$2 free=$3 out=$4 pid
+  : >"$out"
+  kubectl --context "$CONTEXT" -n "$CAP_NS" exec "$pod" -- \
+    /egress-fixture cap-client "$count" "$free" "${ALLOW_LIST[@]}" --hold /hold-release >"$out" &
+  pid=$!
+  PIDS+=("$pid")
+  for _ in $(seq 1 900); do
+    if [[ $(wc -l <"$out") -ge 1 ]]; then
+      HOLD_PID=$pid
+      return
+    fi
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 1
+  done
+  printf '%s: cap-client %s wrote no result\n' "$pod" "$count" >&2
+  exit 1
+}
+release_holds() {
+  local pod
+  for pod in "$@"; do
+    kubectl --context "$CONTEXT" -n "$CAP_NS" exec "$pod" -- /egress-fixture release /hold-release
+  done
+}
+HOLD_A="/tmp/${CLUSTER_NAME}-hold-a.json"
+HOLD_B="/tmp/${CLUSTER_NAME}-hold-b.json"
+
+# 4, allow-list (w41/019): two allow-list sandboxes on one node each hold
+# 1,024 across their two names, counted where Envoy opens them from each
+# sandbox's address. The first keeps its 1,024 open while the second opens
+# its own, so the node's Envoy carries 2,048 for them; under Cilium's default
+# 1,024 the second would open none. While both hold, each one's next
+# connection fails, and each one's 1,024 still echo afterwards.
+envoy_idle=$(envoy_rss_kib)
+assert_between cilium_envoy_resident_kib "$envoy_idle" 1 999999999
+hold_client cap-sbx-list 1024 10 "$HOLD_A"
+hold_a=$HOLD_PID
+cap_check "allow-list sandbox holds 1,024 across two names and its 1,025th fails" "$(sed -n 1p "$HOLD_A")" "$(held_at_cap 1024)"
+envoy_one=$(envoy_rss_kib)
+hold_client cap-sbx-list2 1024 10 "$HOLD_B"
+hold_b=$HOLD_PID
+cap_check "a second allow-list sandbox on the node holds its own 1,024 beside the first's and its 1,025th fails" "$(sed -n 1p "$HOLD_B")" "$(held_at_cap 1024)"
+envoy_two=$(envoy_rss_kib)
+cap_check "while both hold 1,024, the first's next connection fails" "$(cap_client "$CAP_NS" cap-sbx-list 0 0 "${ALLOW_LIST[@]}")" 'r["held"] == 0 and r["next_refused"]'
+cap_check "while both hold 1,024, the second's next connection fails" "$(cap_client "$CAP_NS" cap-sbx-list2 0 0 "${ALLOW_LIST[@]}")" 'r["held"] == 0 and r["next_refused"]'
+release_holds cap-sbx-list cap-sbx-list2
+wait "$hold_a" "$hold_b"
+cap_check "the first allow-list sandbox's 1,024 still echo" "$(sed -n 2p "$HOLD_A")" 'r["hold_echo"] == 1024'
+cap_check "the second allow-list sandbox's 1,024 still echo" "$(sed -n 2p "$HOLD_B")" 'r["hold_echo"] == 1024'
+printf 'MEASURE cilium-envoy resident memory: %s KiB before, %s KiB with one allow-list sandbox at 1,024, %s KiB with two (%s KiB a connection)\n' \
+  "$envoy_idle" "$envoy_one" "$envoy_two" "$(awk -v a="$envoy_two" -v b="$envoy_idle" 'BEGIN { printf "%.1f", (a - b) / 2048 }')"
 
 # 5: with the caps off, every Pod above goes past its number, so each check
 # above fails without the cap.
@@ -813,9 +891,21 @@ cap_check "without the cap a paid instance opens 3,001" "$(cap_client default ca
 cap_check "without the cap a Free instance opens 801" "$(cap_client default cap-free 801 0 "$PAID_TARGET")" "$(past_cap 801)"
 cap_check "without the cap an allow-all sandbox opens 4,097" "$(cap_client "$CAP_NS" cap-sbx-all 4097 0 "${SANDBOX_MIX[@]}")" "$(past_cap 4097)"
 cap_check "without the cap an allow-list sandbox opens 1,025" "$(cap_client "$CAP_NS" cap-sbx-list 1025 0 "${ALLOW_LIST[@]}")" "$(past_cap 1025)"
+# Without the cap the node's Envoy is what bounds them: its allow-list
+# sandboxes hold production's 16,384 between them (envoy.clusterMaxConnections,
+# w41/019), and the next is refused.
+envoy_before=$(envoy_rss_kib)
+hold_client cap-sbx-list 16384 0 "$HOLD_A"
+hold_a=$HOLD_PID
+cap_check "without the cap the node's Envoy holds its allow-list sandboxes to 16,384 and the next fails" "$(sed -n 1p "$HOLD_A")" 'r["held"] == 16384 and r["held_echo"] == 16384 and r["next_refused"]'
+envoy_full=$(envoy_rss_kib)
+release_holds cap-sbx-list
+wait "$hold_a"
+printf 'MEASURE cilium-envoy resident memory: %s KiB before, %s KiB with 16,384 allow-list connections (%s KiB a connection)\n' \
+  "$envoy_before" "$envoy_full" "$(awk -v a="$envoy_full" -v b="$envoy_before" 'BEGIN { printf "%.1f", (a - b) / 16384 }')"
 kubectl --context "$CONTEXT" -n system set env daemonset/egress-meter BEX_EGRESS_CONNECTION_CAPS-
 kubectl --context "$CONTEXT" -n system rollout status daemonset/egress-meter --timeout=3m
 cap_refusals=$refused_after
 
-printf 'PASS HTTP=%s WebSocket=%s direct_udp=%s direct_tcp=%s Postgres=%s KeyValue=%s private=0 dropped=0 loss_events=%s reset_gap=%s caps=paid:3000,free:800,allow-all:4096,allow-list:1024 cap_refusals_3000=%s\n' \
+printf 'PASS HTTP=%s WebSocket=%s direct_udp=%s direct_tcp=%s Postgres=%s KeyValue=%s private=0 dropped=0 loss_events=%s reset_gap=%s caps=paid:3000,free:800,allow-all:4096,allow-list:1024x2 envoy_allow_list:16384 cap_refusals_3000=%s\n' \
 	"$http_delta" "$ws_value" "$udp_delta" "$tcp_delta" "$pg_value" "$kv_value" "$node_loss_events" "$reset_gap" "$cap_refusals"

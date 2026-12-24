@@ -44,6 +44,7 @@ import (
 	"net/url"
 	"os"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -92,6 +93,14 @@ func main() {
 		err = serveCapEcho(os.Args[2:])
 	case "cap-client":
 		err = runCapClient(os.Args[2:])
+	case "release":
+		// release <path>: ends a cap-client --hold <path> in the same Pod (the
+		// image has no shell to touch a file with).
+		if len(os.Args) != 3 {
+			err = errors.New("usage: egress-fixture release <path>")
+		} else {
+			err = os.WriteFile(os.Args[2], nil, 0o600)
+		}
 	case "gen-cert":
 		err = runGenCert(os.Args[2:])
 	case "private-registry":
@@ -1052,10 +1061,24 @@ func echoOnce(conn net.Conn, line string) error {
 // the cap is held. "A few" is 5% of <count>, at least 5: the kernel's count
 // can trail a burst of hundreds of connections (ADR022).
 //
-//	cap-client <count> <free> <target>... [--private <target>...]
+// With --hold <path> it keeps the connections it holds after reporting, until
+// `egress-fixture release <path>` creates the file (or 20 minutes pass), then
+// echoes once more on each and reports how many answered on a second line
+// ({"hold_echo": n}): another Pod's connections can be opened beside them
+// (w41/019).
+//
+//	cap-client <count> <free> <target>... [--private <target>...] [--hold <path>]
 func runCapClient(args []string) error {
 	if len(args) < 3 {
-		return errors.New("usage: egress-fixture cap-client <count> <free> <target>... [--private <target>...]")
+		return errors.New("usage: egress-fixture cap-client <count> <free> <target>... [--private <target>...] [--hold <path>]")
+	}
+	var hold string
+	if i := slices.Index(args, "--hold"); i >= 0 {
+		if i+1 >= len(args) {
+			return errors.New("cap-client: --hold needs a path")
+		}
+		hold = args[i+1]
+		args = slices.Delete(slices.Clone(args), i, i+2)
 	}
 	count, err := strconv.Atoi(args[0])
 	if err != nil {
@@ -1172,11 +1195,27 @@ func runCapClient(args []string) error {
 		}
 	}
 	out.AfterRefused, _, _ = tryPast()
-	for _, conn := range open {
-		if conn != nil {
+	defer func() {
+		for _, conn := range open {
 			_ = conn.Close()
 		}
-	}
+	}()
 	out.Seconds = time.Since(start).Round(100 * time.Millisecond).Seconds()
-	return json.NewEncoder(os.Stdout).Encode(out)
+	if err := json.NewEncoder(os.Stdout).Encode(out); err != nil || hold == "" {
+		return err
+	}
+	for deadline := time.Now().Add(20 * time.Minute); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+		if _, err := os.Stat(hold); err == nil {
+			break
+		}
+	}
+	var after struct {
+		HoldEcho int `json:"hold_echo"`
+	}
+	for i, conn := range open {
+		if echoOnce(conn, fmt.Sprintf("hold %d\n", i)) == nil {
+			after.HoldEcho++
+		}
+	}
+	return json.NewEncoder(os.Stdout).Encode(after)
 }

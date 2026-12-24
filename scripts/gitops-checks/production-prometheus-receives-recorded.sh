@@ -162,6 +162,19 @@ if [ -f "$EGRESS" ]; then
     grep -qF -- '--set envoyConfig.enabled=true' "$cilium_install" \
       || { echo "FAIL: $cilium_install must install Cilium with envoyConfig.enabled=true (the sandbox credential broker's transparent listener, w4/m1208)" >&2; fail=1; }
   done
+  # Every allow-list sandbox outside a group on a node shares one cluster of
+  # that node's Envoy, so its connection bound is sized for sixteen sandboxes
+  # at Render's 1,024, in production and in the matrix that proves two hold
+  # theirs at once; cilium-envoy reads it only at start, so a change must roll
+  # it, and the install checks every node's bootstrap carries it (w41/019).
+  for cilium_install in .github/workflows/app-cluster.yml scripts/verify-egress-meter.sh; do
+    for envoy_flag in '--set envoy.clusterMaxConnections=16384' '--set envoy.rollOutPods=true'; do
+      grep -qF -- "$envoy_flag" "$cilium_install" \
+        || { echo "FAIL: $cilium_install must install Cilium with $envoy_flag: each allow-list sandbox outside a group holds Render's 1,024 through its node's Envoy, which reads the bound only at start (w41/019)" >&2; fail=1; }
+    done
+  done
+  grep -qF -- 'sys.exit(n != [16384, 16384])' .github/workflows/app-cluster.yml \
+    || { echo "FAIL: .github/workflows/app-cluster.yml must check after the roll that cilium-envoy's egress clusters allow 16,384 connections (w41/019)" >&2; fail=1; }
   # helm upgrade returns before the agents roll, and rolls them at all only when
   # cilium-config's checksum is on their templates: production's install
   # stamps it, watches the operator, cilium and cilium-envoy to Ready and
