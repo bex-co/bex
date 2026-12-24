@@ -24,6 +24,7 @@
 // budget (ADR051) — newest exchanges win when the budget trims.
 
 import type { SessionProvider } from "./acp.js";
+import { lastBytes } from "./repo-setup.js";
 
 export type ContinuityRung =
   | "session-load"
@@ -87,16 +88,12 @@ function clipMiddle(text: string, maxBytes: number): string {
   const bytes = Buffer.from(text, "utf8");
   if (bytes.length <= maxBytes) return text;
   const half = Math.max(0, Math.floor((maxBytes - utf8Length(clipMarker)) / 2));
-  // A cut can split a character; what is left of it decodes to U+FFFD.
+  // A cut can split a character: what is left of it decodes to U+FFFD.
   const head = bytes
     .subarray(0, half)
     .toString("utf8")
     .replace(/\uFFFD+$/, "");
-  const tail = bytes
-    .subarray(bytes.length - half)
-    .toString("utf8")
-    .replace(/^\uFFFD+/, "");
-  return head + clipMarker + tail;
+  return head + clipMarker + lastBytes(text, half);
 }
 
 // minClippedBytes is the least room worth a shortened exchange.

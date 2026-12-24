@@ -184,7 +184,7 @@ func TestContinuityEnvShortensANewestPromptOverTheCap(t *testing.T) {
 				t.Fatalf("newest exchange = turn %d, reply %q", newest.Turn, newest.Reply)
 			}
 			if !strings.HasPrefix(newest.Prompt, "START") || !strings.HasSuffix(newest.Prompt, "END") ||
-				strings.Count(newest.Prompt, clippedPromptMarker) != 1 || strings.ContainsRune(newest.Prompt, '\uFFFD') {
+				strings.Count(newest.Prompt, " chars clipped]") != 1 || strings.ContainsRune(newest.Prompt, '\uFFFD') {
 				t.Fatalf("prompt (%d bytes) lost its ends or its marker", len(newest.Prompt))
 			}
 		})

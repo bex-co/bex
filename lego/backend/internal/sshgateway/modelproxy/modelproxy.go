@@ -141,9 +141,12 @@ func (b *Broker) serveModel(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), b.maxDuration())
 	defer cancel()
 	r = r.WithContext(ctx)
-	if r.ContentLength > maxModelRequestBodyBytes {
+	tooLarge := func() {
 		b.Metrics.LimitRejected("model_request_body")
 		http.Error(w, "model request body too large", http.StatusRequestEntityTooLarge)
+	}
+	if r.ContentLength > maxModelRequestBodyBytes {
+		tooLarge()
 		return
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxModelRequestBodyBytes+1))
@@ -152,8 +155,7 @@ func (b *Broker) serveModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(body) > maxModelRequestBodyBytes {
-		b.Metrics.LimitRejected("model_request_body")
-		http.Error(w, "model request body too large", http.StatusRequestEntityTooLarge)
+		tooLarge()
 		return
 	}
 	pod, err := b.Pods.ResolveSessionPod(r.Context(), namespace, sourceIP)

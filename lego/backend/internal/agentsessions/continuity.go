@@ -23,6 +23,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/bex-co/bex/lego/backend/internal/agenttranscript"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -67,12 +68,9 @@ type continuityTurn struct {
 	Interrupted bool `json:"interrupted,omitempty"`
 }
 
-// What the extract says where text was left out, so the agent does not read a
-// cut reply or prompt as a whole one.
-const (
-	clippedReplyMarker  = "[… the start of this reply is left out …]\n"
-	clippedPromptMarker = "\n[… the middle is left out …]\n"
-)
+// clippedReplyMarker opens a reply whose start was left out, so the agent does
+// not read it as a whole one.
+const clippedReplyMarker = "[… the start of this reply is left out …]\n"
 
 // replyTail is the end of reply, at most continuityMaxReplyBytes with the
 // marker that says the start is missing.
@@ -85,22 +83,6 @@ func replyTail(reply string) string {
 		cut++
 	}
 	return clippedReplyMarker + reply[cut:]
-}
-
-// shortenPrompt keeps the start and the end of prompt, about size bytes in
-// all, around clippedPromptMarker.
-func shortenPrompt(prompt string, size int) string {
-	if len(prompt) <= size {
-		return prompt
-	}
-	head, tail := size/2, len(prompt)-size/2
-	for head > 0 && !utf8.RuneStart(prompt[head]) {
-		head--
-	}
-	for tail < len(prompt) && !utf8.RuneStart(prompt[tail]) {
-		tail++
-	}
-	return prompt[:head] + clippedPromptMarker + prompt[tail:]
 }
 
 // continuityEnv computes the rung-2/rung-3 material for a fresh-sandbox
@@ -145,7 +127,7 @@ func (s *Service) continuityEnv(ctx context.Context, env map[string]string, reco
 		// itself (a pasted log, a batch of review comments) is shortened, by
 		// halves since escaping can lengthen it.
 		for size := continuityMaxSerializedBytes / 2; err == nil && len(kept) == 0 && size > 0 && used+len(element)+1 > continuityMaxSerializedBytes; size /= 2 {
-			entry.Prompt = shortenPrompt(prior[i].Prompt, size)
+			entry.Prompt = agenttranscript.ClipHeadTail(prior[i].Prompt, size)
 			element, err = json.Marshal(entry)
 		}
 		if err != nil {
