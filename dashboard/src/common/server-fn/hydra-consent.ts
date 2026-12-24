@@ -5,8 +5,10 @@ import type {
   Session,
 } from "@ory/client-fetch";
 import {
+  asksPrompt,
   hydraAdmin,
   listConsentSessions,
+  LOGIN_REQUIRED_DESCRIPTION,
 } from "@/common/server-fn/hydra-admin";
 import { fetchSession } from "@/common/server-fn/session";
 import type { SessionState } from "@/common/server-fn/session";
@@ -543,13 +545,6 @@ function isTrusted(consent: OAuth2ConsentRequest): boolean {
   );
 }
 
-/** The authorize request asked for no page at all (OIDC Core §3.1.2.1). */
-function promptNone(consent: OAuth2ConsentRequest): boolean {
-  return (authorizeURL(consent)?.searchParams.getAll("prompt") ?? []).some(
-    (p) => p.split(" ").includes("none"),
-  );
-}
-
 /** Grafana role values the ops-workspace roles map onto (docs/ADR088 §4).
  * Only these three product roles confer observability access; `contributor`
  * and `billing` exist in the members model (docs/ADR024-members.md) but are
@@ -912,10 +907,6 @@ async function rejectConsent(
 const CONSENT_REQUIRED_DESCRIPTION =
   "The request needs the user's consent, and prompt=none allows no page";
 
-/** The error_description of a `prompt=none` request that needs a sign-in. */
-const LOGIN_REQUIRED_DESCRIPTION =
-  "The request needs the user to sign in, and prompt=none allows no page";
-
 /** The RFC 8707 refusal of a `resource` that is not bex's MCP server. */
 const INVALID_TARGET_DESCRIPTION =
   "The requested resource is not this server's MCP endpoint";
@@ -988,6 +979,9 @@ export async function handleConsent(
     return { errorCode: "pkce_required" };
   }
 
+  // The client allowed no page (OIDC Core §3.1.2.1).
+  const silent = asksPrompt(consent.request_url, "none");
+
   // A refusal is answered at the client's own redirect. When the reject itself
   // fails upstream the challenge is still live: the same recoverable shape as a
   // failed accept.
@@ -1034,7 +1028,7 @@ export async function handleConsent(
   // The person themselves, unverified in this browser: verification comes
   // first and returns here, while the challenge is still live. prompt=none
   // allows no page, so its client gets the refusal below.
-  if (unverified && !promptNone(consent)) {
+  if (unverified && !silent) {
     const state = await sessionFor(request);
     if (
       state !== "unknown" &&
@@ -1068,7 +1062,7 @@ export async function handleConsent(
   const { session, aal2Required } = state;
   const wrongUser =
     !!consent.subject && consent.subject !== session?.identity?.id;
-  if ((!session || wrongUser) && promptNone(consent)) {
+  if ((!session || wrongUser) && silent) {
     return refuse(
       rejectConsent(
         hydra,
@@ -1100,7 +1094,7 @@ export async function handleConsent(
     consent.client?.skip_consent !== true &&
     !(await recentlyApproved(hydra, consent, grant))
   ) {
-    return promptNone(consent) ? consentRequired() : askAgain(consent);
+    return silent ? consentRequired() : askAgain(consent);
   }
 
   if (isTrusted(consent)) {
@@ -1123,7 +1117,7 @@ export async function handleConsent(
   }
 
   // Every other consent needs the page.
-  if (promptNone(consent)) return consentRequired();
+  if (silent) return consentRequired();
 
   const clientID = consent.client?.client_id ?? "";
   return {

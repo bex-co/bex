@@ -17,6 +17,22 @@ export function hydraAdmin(): OAuth2Api | null {
   return new OAuth2Api(new Configuration({ basePath: admin }));
 }
 
+/** Whether the authorize request at `requestURL` carries this `prompt` value
+ * (OIDC Core §3.1.2.1): `login` for a fresh sign-in, `none` for no page. */
+export function asksPrompt(
+  requestURL: string | undefined,
+  value: "login" | "none",
+): boolean {
+  if (!requestURL || !URL.canParse(requestURL)) return false;
+  return new URL(requestURL).searchParams
+    .getAll("prompt")
+    .some((p) => p.split(" ").includes(value));
+}
+
+/** The error_description of a `prompt=none` request that needs a sign-in. */
+export const LOGIN_REQUIRED_DESCRIPTION =
+  "The request needs the user to sign in, and prompt=none allows no page";
+
 /** Hydra's largest page. */
 const CONSENT_PAGE_SIZE = 500;
 

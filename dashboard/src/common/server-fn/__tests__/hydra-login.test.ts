@@ -249,7 +249,7 @@ describe("sessionLoginAccept", () => {
 
 /**
  * Mock the two upstreams: Kratos's whoami (the browser's session) and Hydra's
- * admin API (the login request and its accept).
+ * admin API (the login request, its accept and its refusal).
  */
 function mockUpstreams(
   opts: {
@@ -258,6 +258,7 @@ function mockUpstreams(
     lookupStatus?: number;
     lookupBody?: unknown;
     acceptStatus?: number;
+    rejectStatus?: number;
   } = {},
 ) {
   const calls: { url: string; init?: RequestInit }[] = [];
@@ -284,6 +285,14 @@ function mockUpstreams(
           { status: opts.acceptStatus ?? 200 },
         );
       }
+      if (url.includes("/requests/login/reject")) {
+        return new Response(
+          JSON.stringify({
+            redirect_to: `${ISSUER}/oauth2/auth?login_verifier=refused`,
+          }),
+          { status: opts.rejectStatus ?? 200 },
+        );
+      }
       if (url.includes("/requests/login")) {
         return new Response(JSON.stringify(opts.lookupBody ?? loginRequest()), {
           status: opts.lookupStatus ?? 200,
@@ -299,6 +308,23 @@ const hydraCalls = (calls: { url: string }[]) =>
   calls.filter((c) => c.url.startsWith(ADMIN));
 const acceptCalls = (calls: { url: string; init?: RequestInit }[]) =>
   calls.filter((c) => c.url.includes("/requests/login/accept"));
+const rejectCalls = (calls: { url: string; init?: RequestInit }[]) =>
+  calls.filter((c) => c.url.includes("/requests/login/reject"));
+
+/** Signed in, with an email nobody confirmed. */
+const unverifiedSession = () =>
+  session({
+    identity: {
+      id: IDENTITY,
+      schema_id: "default",
+      traits: { email: "dev@example.com" },
+      verifiable_addresses: [{ value: "dev@example.com", verified: false }],
+    },
+  });
+
+/** Signed up with the emailed code, no password chosen yet. */
+const passwordOwedSession = () =>
+  session({ authentication_methods: [{ method: "code", aal: "aal1" }] });
 
 /** The login page's document request as Hydra's redirect makes it. */
 const req = (
@@ -318,6 +344,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
   delete process.env.HYDRA_ADMIN_URL;
 });
+
+/** Where a session without its password goes, and comes back from. */
+const PASSWORD_STEP = `/setup/password?next=${encodeURIComponent(`/auth/login?login_challenge=${CHALLENGE}`)}`;
 
 describe("handleLoginChallenge", () => {
   it("accepts the challenge for a signed-in browser and sends it on to Hydra", async () => {
@@ -349,32 +378,87 @@ describe("handleLoginChallenge", () => {
   });
 
   it("has a sign-up that still owes its password choose it first, then come back", async () => {
-    const calls = mockUpstreams({
-      sessionBody: session({
-        authentication_methods: [{ method: "code", aal: "aal1" }],
-      }),
-    });
+    const calls = mockUpstreams({ sessionBody: passwordOwedSession() });
     const response = await handleLoginChallenge(req());
     expect(response?.status).toBe(302);
-    expect(response?.headers.get("location")).toBe(
-      `/setup/password?next=${encodeURIComponent(`/auth/login?login_challenge=${CHALLENGE}`)}`,
-    );
-    expect(hydraCalls(calls)).toHaveLength(0);
+    expect(response?.headers.get("location")).toBe(PASSWORD_STEP);
+    expect(acceptCalls(calls)).toHaveLength(0);
+    expect(rejectCalls(calls)).toHaveLength(0);
   });
 
   it("answers no challenge for an unverified session, whose page goes to verification", async () => {
-    const calls = mockUpstreams({
-      sessionBody: session({
-        identity: {
-          id: "identity-xyz",
-          traits: { email: "dev@example.com" },
-          verifiable_addresses: [{ value: "dev@example.com", verified: false }],
-        },
-      }),
-    });
+    const calls = mockUpstreams({ sessionBody: unverifiedSession() });
 
     expect(await handleLoginChallenge(req())).toBeNull();
-    expect(hydraCalls(calls)).toHaveLength(0);
+    expect(acceptCalls(calls)).toHaveLength(0);
+    expect(rejectCalls(calls)).toHaveLength(0);
+  });
+
+  describe("a client that allowed no page (prompt=none) is told login_required", () => {
+    const silent = (skip: boolean) =>
+      loginRequest({
+        request_url: authorizeWith("prompt=none"),
+        skip,
+        subject: skip ? IDENTITY : "",
+      });
+
+    it.each([
+      ["an unverified session", unverifiedSession, true],
+      [
+        "an unverified session Hydra does not remember",
+        unverifiedSession,
+        false,
+      ],
+      ["a session that still owes its password", passwordOwedSession, true],
+    ])("for %s", async (_what, body, skip) => {
+      const calls = mockUpstreams({
+        sessionBody: body(),
+        lookupBody: silent(skip),
+      });
+
+      const res = await handleLoginChallenge(req());
+
+      expect(res?.status).toBe(302);
+      expect(res?.headers.get("Location")).toBe(
+        `${ISSUER}/oauth2/auth?login_verifier=refused`,
+      );
+      const [reject] = rejectCalls(calls);
+      expect(reject.init?.method).toBe("PUT");
+      expect(new URL(reject.url).searchParams.get("login_challenge")).toBe(
+        CHALLENGE,
+      );
+      expect(JSON.parse(reject.init?.body as string).error).toBe(
+        "login_required",
+      );
+      expect(acceptCalls(calls)).toHaveLength(0);
+    });
+
+    it("but a verified session Hydra remembers is still Kratos's to accept", async () => {
+      const calls = mockUpstreams({ lookupBody: silent(true) });
+      expect(await handleLoginChallenge(req())).toBeNull();
+      expect(rejectCalls(calls)).toHaveLength(0);
+      expect(acceptCalls(calls)).toHaveLength(0);
+    });
+
+    it.each([
+      ["the lookup", { lookupStatus: 404 }],
+      ["the refusal", { rejectStatus: 500 }],
+    ])("and gets the person's next page when %s fails", async (_what, fail) => {
+      mockUpstreams({
+        sessionBody: unverifiedSession(),
+        lookupBody: silent(true),
+        ...fail,
+      });
+      expect(await handleLoginChallenge(req())).toBeNull();
+
+      mockUpstreams({
+        sessionBody: passwordOwedSession(),
+        lookupBody: silent(true),
+        ...fail,
+      });
+      const res = await handleLoginChallenge(req());
+      expect(res?.headers.get("location")).toBe(PASSWORD_STEP);
+    });
   });
 
   it("renders the page for a visit with no login challenge, asking nobody", async () => {

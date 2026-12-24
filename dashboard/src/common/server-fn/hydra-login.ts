@@ -1,9 +1,14 @@
 import type {
   AcceptOAuth2LoginRequest,
+  OAuth2Api,
   OAuth2LoginRequest,
   Session,
 } from "@ory/client-fetch";
-import { hydraAdmin } from "@/common/server-fn/hydra-admin";
+import {
+  asksPrompt,
+  hydraAdmin,
+  LOGIN_REQUIRED_DESCRIPTION,
+} from "@/common/server-fn/hydra-admin";
 import { fetchSession, sessionTimeMs } from "@/common/server-fn/session";
 import { hasVerifiedSession } from "@/features/onboarding/lib/email-verification";
 import {
@@ -31,8 +36,10 @@ import {
 // fresh login (`prompt=login`) or a recent one (`max_age`), a hint naming
 // another person, and any request whose parameters this cannot read.
 //
-// A session that still owes its password (ADR075 D8) answers nothing yet: the
-// person chooses it first, and that page comes back here with the challenge.
+// A session whose email is unverified, or that still owes its password (ADR075
+// D8), signs nobody in yet: the person finishes that page first, and it comes
+// back here with the challenge. A client that allowed no page (`prompt=none`)
+// is told `login_required` instead.
 //
 // Nothing is granted here. The consent route still decides every grant (a
 // third-party agent's consent page, the device page's Authorize click before
@@ -71,8 +78,9 @@ function authorizeAllowsSession(
   if (!params.get("client_id")) return false;
   if (params.has("request") || params.has("request_uri")) return false;
 
-  const prompts = params.getAll("prompt").flatMap((p) => p.split(" "));
-  if (prompts.includes("login") || prompts.includes("none")) return false;
+  if (asksPrompt(requestURL, "login") || asksPrompt(requestURL, "none")) {
+    return false;
+  }
 
   for (const raw of params.getAll("max_age")) {
     if (!/^\d+$/.test(raw) || authenticatedAt === undefined) return false;
@@ -129,11 +137,36 @@ export function sessionLoginAccept(
 }
 
 /**
+ * Hydra's redirect back to a client that allowed no page (`prompt=none`),
+ * telling it `login_required`; null for any other request, or when Hydra
+ * cannot say.
+ */
+async function refuseSilentLogin(
+  hydra: OAuth2Api,
+  loginChallenge: string,
+): Promise<Response | null> {
+  try {
+    const login = await hydra.getOAuth2LoginRequest({ loginChallenge });
+    if (!asksPrompt(login.request_url, "none")) return null;
+    const { redirect_to } = await hydra.rejectOAuth2LoginRequest({
+      loginChallenge,
+      rejectOAuth2Request: {
+        error: "login_required",
+        error_description: LOGIN_REQUIRED_DESCRIPTION,
+      },
+    });
+    return Response.redirect(redirect_to, 302);
+  } catch {
+    return null;
+  }
+}
+
+/**
  * The /auth/login document request. A redirect to Hydra when this browser's
- * session answers the login challenge, or to the password step when the session
- * still owes it, else null: the login page renders as before and Kratos takes
- * the challenge. Any failure is a null, so the worst case is the password form
- * this replaces.
+ * session answers the login challenge. A session with a sign-up step left goes
+ * to that step, or back to the client when it allowed no page. Else null: the
+ * login page renders as before and Kratos takes the challenge. A failure at
+ * Hydra is no answer, so the person gets their page.
  */
 export async function handleLoginChallenge(
   request: Request,
@@ -149,10 +182,13 @@ export async function handleLoginChallenge(
   const state = await fetchSession(cookie);
   if (state === "unknown" || !state.session) return null;
   const { session } = state;
-  // An unverified session answers nothing: the page's root route sends it to
-  // verification, which comes back here with the challenge.
-  if (!hasVerifiedSession(session)) return null;
-  if (passwordSetupRequired(session)) {
+  const unverified = !hasVerifiedSession(session);
+  if (unverified || passwordSetupRequired(session)) {
+    const refused = await refuseSilentLogin(hydra, loginChallenge);
+    if (refused) return refused;
+    // The page's root route sends an unverified session to verification, which
+    // comes back here with the challenge.
+    if (unverified) return null;
     const { pathname, search } = new URL(request.url);
     return new Response(null, {
       status: 302,

@@ -31,10 +31,12 @@
 #     verified, is sent to the dashboard's verification page, which leads back
 #     to this consent, and Grafana gets no code: the role never outranks the
 #     verified-email gate (docs/ADR075 D8 revision). Once verified, C finishes
-#     that same sign-in; unverified again and asked with prompt=none, which
-#     allows no page, C bounces with that gate's own description. A and B hold
-#     verified addresses (written through Kratos' admin API; this Kratos has no
-#     courier), so their verdicts are the ops gate's alone.
+#     that same sign-in. Unverified again and asked with prompt=none, which
+#     allows no page, C bounces: from the login page with login_required while
+#     the browser is signed in, and from the consent with that gate's own
+#     description otherwise. A and B hold verified addresses (written through
+#     Kratos' admin API; this Kratos has no courier), so their verdicts are the
+#     ops gate's alone.
 #
 # obs.bex.co is never resolved or fetched anywhere: the browser walk stops at
 # the redirect and reads its query string — exactly what Grafana would receive.
@@ -476,6 +478,10 @@ print(next(n['attributes']['value'] for n in f['ui']['nodes'] if n['attributes']
   echo "$cont"
 }
 
+authorize_url() { # state [extra] -> the obs client's authorize url on stdout
+  echo "$ISSUER/oauth2/auth?client_id=$OBS_CLIENT&response_type=code&scope=openid+profile+email&redirect_uri=$REDIRECT_ENC&state=$1&code_challenge=$CHALLENGE&code_challenge_method=S256${2:-}"
+}
+
 # One authorization for the obs client, driven as a browser: authorize ->
 # login -> wherever the consent acceptor sends us (the ACCEPT continue chain
 # ends at the captured Grafana callback with a code; a REJECT ends there with
@@ -485,7 +491,7 @@ print(next(n['attributes']['value'] for n in f['ui']['nodes'] if n['attributes']
 # given (`&prompt=none`).
 authorize() { # state jar email [extra] -> final url on stdout
   local state="$1" jar="$2" email="$3" extra="${4:-}" final challenge cont
-  final="$(follow "$ISSUER/oauth2/auth?client_id=$OBS_CLIENT&response_type=code&scope=openid+profile+email&redirect_uri=$REDIRECT_ENC&state=$state&code_challenge=$CHALLENGE&code_challenge_method=S256$extra" "$jar")"
+  final="$(follow "$(authorize_url "$state" "$extra")" "$jar")"
   case "$final" in
     "$DASH/auth/login"*)
       challenge="$(qparam "$final" login_challenge)"
@@ -602,7 +608,7 @@ final="$(authorize state-deny-billing "$JAR_B2" "$USER_B_EMAIL")"
 assert_denied "$final" "the billing-role flow"
 echo "  ✓ billing is real membership but no observability role — absence from the map IS the deny"
 
-echo "-> 13/13 VERIFY FIRST: C (ops-workspace ADMIN, email NOT verified) -> the verification page; prompt=none -> access_denied..."
+echo "-> 13/13 VERIFY FIRST: C (ops-workspace ADMIN, email NOT verified) -> the verification page; prompt=none -> login_required, access_denied..."
 JAR_C="$TMP/unverified.jar"
 final="$(authorize state-unverified "$JAR_C" "$USER_C_EMAIL")"
 expect_at "$DASH/auth/verification?" "$final" "the unverified-admin flow did not end at the verification page"
@@ -613,23 +619,30 @@ next="$(qparam "$final" next)"
 expect_at "/auth/consent?" "$next" "the verification page does not lead back to the consent"
 [ -n "$(qparam "$next" consent_challenge)" ] || { echo "error: the way back to the consent lost its challenge: $final" >&2; exit 1; }
 [ -z "$(qparam "$final" code)$(qparam "$next" code)" ] || { echo "error: the unverified-admin flow still delivered an authorization code: $final" >&2; exit 1; }
-# prompt=none allows no page, so the consent refuses the client instead. Hydra
-# passes such a request on only for a login and a consent it remembers, so C
-# first verifies and finishes this very sign-in, then holds an unverified
-# address again.
+# prompt=none allows no page, so the client is refused instead. Hydra passes
+# such a request on only for a login and a consent it remembers, so C first
+# verifies and finishes this very sign-in, then holds an unverified address
+# again.
 set_verified "$IDENTITY_C" true
 final="$(follow "$DASH$next" "$JAR_C")"
 expect_at "$OBS_REDIRECT" "$final" "the verified admin did not finish the waiting sign-in"
 [ -n "$(qparam "$final" code)" ] || { echo "error: the finished sign-in delivered no authorization code: $final" >&2; exit 1; }
 set_verified "$IDENTITY_C" false
-# The login page sends an unverified session to verification before any consent,
-# so this browser keeps Hydra's cookies and no Kratos session, and signs in anew.
+# Still signed in: the login page answers the client itself, with no page.
+final="$(follow "$(authorize_url state-unverified-silent "&prompt=none")" "$JAR_C")"
+expect_at "$OBS_REDIRECT" "$final" "prompt=none from an unverified session did not come back to the client"
+[ "$(qparam "$final" error)" = "login_required" ] || { echo "error: prompt=none from an unverified session was not answered login_required: $final" >&2; exit 1; }
+[ "$(qparam "$final" state)" = "state-unverified-silent" ] || { echo "error: state mismatch: $final" >&2; exit 1; }
+[ -z "$(qparam "$final" code)" ] || { echo "error: the unverified session's prompt=none flow still delivered an authorization code: $final" >&2; exit 1; }
+# The consent refuses too. The login page answers a signed-in browser before any
+# consent, so this one keeps Hydra's cookies and no Kratos session, and signs in
+# anew.
 JAR_C2="$TMP/unverified-none.jar"
 grep ory_hydra_ "$JAR_C" >"$JAR_C2"
 final="$(authorize state-unverified-none "$JAR_C2" "$USER_C_EMAIL" "&prompt=none")"
 assert_denied "$final" "the unverified-admin prompt=none flow" "$UNVERIFIED_DENIED"
 echo "  ✓ the admin role does not outrank the verified-email gate: C must verify first,"
-echo "    which finishes the same sign-in, and prompt=none is refused"
+echo "    which finishes the same sign-in, and prompt=none is refused, signed in or not"
 
 echo
 echo "✓ ADR088 §4-5 end-to-end: auth-bootstrap-client.sh registered bex-obs ->"
@@ -639,4 +652,4 @@ echo "  /internal/identity-claims and /internal/ops-role, no CP DB)"
 echo "  -> id_token + userinfo carry ops_role/email/name for the verified admin;"
 echo "  non-members and non-qualifying roles are rejected with access_denied, no code;"
 echo "  an unverified admin is sent to verify their email first, no code, and with"
-echo "  prompt=none is rejected with access_denied, no code"
+echo "  prompt=none is rejected with login_required or access_denied, no page, no code"
