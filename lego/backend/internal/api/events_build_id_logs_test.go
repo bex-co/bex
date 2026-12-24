@@ -152,6 +152,7 @@ func TestBuildEndedEventBuildIDDrivesBuildLogFilter(t *testing.T) {
 	// 3. Follow buildId to GET /v1/logs?resource=<svc>&build=<that id> through
 	//    the Render-validated handler and the real Loki query builder.
 	q := url.Values{
+		"ownerId":   {"tea-a"},
 		"resource":  {appID},
 		"build":     {gotBuildID},
 		"startTime": {at.Add(-5 * time.Minute).Format(time.RFC3339)},

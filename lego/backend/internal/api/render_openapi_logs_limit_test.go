@@ -43,24 +43,24 @@ func TestRenderListLogsAdmitsTheCLIPageLimit(t *testing.T) {
 		path    string
 		message string // "" means admitted
 	}{
-		{"/v1/logs?resource=srv-x&limit=1", ""},
-		{"/v1/logs?resource=srv-x&limit=101", ""},
-		{"/v1/logs?resource=srv-x&limit=1000", ""},
-		{"/v1/logs?resource=srv-x&limit=1001", "limit must be an integer between 1 and 1000"},
-		{"/v1/logs?resource=srv-x&limit=0", "limit must be an integer between 1 and 1000"},
-		{"/v1/logs?resource=srv-x&limit=-5", "limit must be an integer between 1 and 1000"},
+		{"/v1/logs?ownerId=tea-a&resource=srv-x&limit=1", ""},
+		{"/v1/logs?ownerId=tea-a&resource=srv-x&limit=101", ""},
+		{"/v1/logs?ownerId=tea-a&resource=srv-x&limit=1000", ""},
+		{"/v1/logs?ownerId=tea-a&resource=srv-x&limit=1001", "limit must be an integer between 1 and 1000"},
+		{"/v1/logs?ownerId=tea-a&resource=srv-x&limit=0", "limit must be an integer between 1 and 1000"},
+		{"/v1/logs?ownerId=tea-a&resource=srv-x&limit=-5", "limit must be an integer between 1 and 1000"},
 		// A value that is no integer at all fails the parse, before any bound,
 		// with the gate's generic refusal, as on every other operation.
-		{"/v1/logs?resource=srv-x&limit=abc", `invalid query parameter \"limit\"`},
-		{"/v1/logs?resource=srv-x&limit=2.5", `invalid query parameter \"limit\"`},
-		{"/v1/logs/subscribe?resource=srv-x&limit=1000", "limit must be an integer between 1 and 100"},
+		{"/v1/logs?ownerId=tea-a&resource=srv-x&limit=abc", `invalid query parameter \"limit\"`},
+		{"/v1/logs?ownerId=tea-a&resource=srv-x&limit=2.5", `invalid query parameter \"limit\"`},
+		{"/v1/logs/subscribe?ownerId=tea-a&resource=srv-x&limit=1000", "limit must be an integer between 1 and 100"},
 		// Render's project/environment/region scope is admitted on all three
 		// log endpoints (w4/m596), and w3/m505's filterDocument stays admitted on tail.
-		{"/v1/logs/subscribe?project=prj-x&type=app&filterDocument=%7B%22filters%22%3A%5B%5D%2C%22version%22%3A1%7D", ""},
-		{"/v1/logs?project=prj-x&resource=srv-x", ""},
-		{"/v1/logs?project=prj-x&environment=evm-x&region=oregon", ""},
-		{"/v1/logs/values?project=prj-x&environment=evm-x&region=oregon&label=level", ""},
-		{"/v1/logs/values?resource=srv-x&label=level&limit=1000", "limit must be an integer between 1 and 100"},
+		{"/v1/logs/subscribe?ownerId=tea-a&project=prj-x&type=app&filterDocument=%7B%22filters%22%3A%5B%5D%2C%22version%22%3A1%7D", ""},
+		{"/v1/logs?ownerId=tea-a&project=prj-x&resource=srv-x", ""},
+		{"/v1/logs?ownerId=tea-a&project=prj-x&environment=evm-x&region=oregon", ""},
+		{"/v1/logs/values?ownerId=tea-a&project=prj-x&environment=evm-x&region=oregon&label=level", ""},
+		{"/v1/logs/values?ownerId=tea-a&resource=srv-x&label=level&limit=1000", "limit must be an integer between 1 and 100"},
 		{"/v1/services?limit=1000", "limit must be an integer between 1 and 100"},
 	} {
 		w := requestOpenAPITest(t, h, http.MethodGet, tc.path, "", "")

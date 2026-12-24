@@ -160,23 +160,23 @@ func TestProjectScopeReadsEveryRegionAndRegionStillFilters(t *testing.T) {
 
 	// REST: the region keeps its own resources; the unstamped service is in
 	// oregon; a resource named outside the region is outside the scope.
-	onlyFrankfurt("REST logs", conformDo(t, h, http.MethodGet, "/v1/logs?project="+prjID+"&region=frankfurt"+window, "", http.StatusOK).Body.String())
-	w := conformDo(t, h, http.MethodGet, "/v1/logs?project="+prjID+"&region=oregon"+window, "", http.StatusOK)
+	onlyFrankfurt("REST logs", conformDo(t, h, http.MethodGet, "/v1/logs?ownerId="+ws+"&project="+prjID+"&region=frankfurt"+window, "", http.StatusOK).Body.String())
+	w := conformDo(t, h, http.MethodGet, "/v1/logs?ownerId="+ws+"&project="+prjID+"&region=oregon"+window, "", http.StatusOK)
 	if !strings.Contains(w.Body.String(), oregonID) || strings.Contains(w.Body.String(), frankfurtID) {
 		t.Fatalf("REST logs region=oregon = %s, want only the unstamped %s", w.Body.String(), oregonID)
 	}
-	conformDo(t, h, http.MethodGet, "/v1/logs?project="+prjID+"&region=frankfurt&resource="+oregonID+window, "", http.StatusBadRequest)
+	conformDo(t, h, http.MethodGet, "/v1/logs?ownerId="+ws+"&project="+prjID+"&region=frankfurt&resource="+oregonID+window, "", http.StatusBadRequest)
 	conformDo(t, h, http.MethodGet, "/v1/metrics/cpu?project="+prjID+"&region=frankfurt", "", http.StatusOK)
 	onlyFrankfurtMetrics("REST metrics")
 
 	// REST: no region over two regions reads both; one resource named in the
 	// project reads only it, and both named read both.
-	both("REST logs", conformDo(t, h, http.MethodGet, "/v1/logs?project="+prjID+window, "", http.StatusOK).Body.String())
-	both("REST logs of both named", conformDo(t, h, http.MethodGet, "/v1/logs?project="+prjID+"&resource="+oregonID+"&resource="+frankfurtID+window, "", http.StatusOK).Body.String())
-	both("REST log values", conformDo(t, h, http.MethodGet, "/v1/logs/values?label=instance&project="+prjID+window, "", http.StatusOK).Body.String())
+	both("REST logs", conformDo(t, h, http.MethodGet, "/v1/logs?ownerId="+ws+"&project="+prjID+window, "", http.StatusOK).Body.String())
+	both("REST logs of both named", conformDo(t, h, http.MethodGet, "/v1/logs?ownerId="+ws+"&project="+prjID+"&resource="+oregonID+"&resource="+frankfurtID+window, "", http.StatusOK).Body.String())
+	both("REST log values", conformDo(t, h, http.MethodGet, "/v1/logs/values?ownerId="+ws+"&label=instance&project="+prjID+window, "", http.StatusOK).Body.String())
 	conformDo(t, h, http.MethodGet, "/v1/metrics/cpu?project="+prjID, "", http.StatusOK)
 	bothMetrics("REST metrics")
-	onlyFrankfurt("REST logs resource", conformDo(t, h, http.MethodGet, "/v1/logs?project="+prjID+"&resource="+frankfurtID+window, "", http.StatusOK).Body.String())
+	onlyFrankfurt("REST logs resource", conformDo(t, h, http.MethodGet, "/v1/logs?ownerId="+ws+"&project="+prjID+"&resource="+frankfurtID+window, "", http.StatusOK).Body.String())
 
 	// GraphQL.
 	gql := func(query string) string {
@@ -365,7 +365,7 @@ func TestProjectViewReadsEveryRegionUnlessItNamesOne(t *testing.T) {
 	// The live tail streams a view over two regions, and refuses a region
 	// outside Render's before it streams. A tail stays open until its client
 	// leaves, so this client leaves on a short deadline.
-	tail := "/v1/logs/subscribe?project=" + prjID + "&type=app&filterDocument=%7B%22version%22%3A1%2C%22filters%22%3A%5B%5D%7D"
+	tail := "/v1/logs/subscribe?ownerId=" + ws + "&project=" + prjID + "&type=app&filterDocument=%7B%22version%22%3A1%2C%22filters%22%3A%5B%5D%7D"
 	tailCtx, cancelTail := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancelTail()
 	tailReq := httptest.NewRequest(http.MethodGet, tail, nil).WithContext(tailCtx)
@@ -484,8 +484,8 @@ func TestNamedResourcesInTwoRegionsReadTogether(t *testing.T) {
 	// REST: logs, log values and the CPU metrics answer with both services;
 	// the other metrics endpoints, a filter discovery among them, answer 200.
 	for _, path := range []string{
-		"/v1/logs?" + twoRegions,
-		"/v1/logs/values?label=instance&" + twoRegions,
+		"/v1/logs?ownerId=" + ws + "&" + twoRegions,
+		"/v1/logs/values?ownerId=" + ws + "&label=instance&" + twoRegions,
 		"/v1/metrics/cpu?" + twoRegions,
 	} {
 		readsBoth("GET "+path, conformDo(t, h, http.MethodGet, path, "", http.StatusOK).Body.String())
@@ -495,8 +495,8 @@ func TestNamedResourcesInTwoRegionsReadTogether(t *testing.T) {
 		"/v1/metrics/bandwidth-sources?" + twoRegions,
 		"/v1/metrics/filters/application?" + twoRegions,
 		"/v1/metrics/filters/path?resource=" + oregonID + "&resource=" + frankfurtID,
-		"/v1/logs?" + oneRegion,
-		"/v1/logs/values?label=instance&" + oneRegion,
+		"/v1/logs?ownerId=" + ws + "&" + oneRegion,
+		"/v1/logs/values?ownerId=" + ws + "&label=instance&" + oneRegion,
 		"/v1/metrics/cpu?" + oneRegion,
 		"/v1/metrics/filters/application?" + oneRegion,
 	} {
@@ -508,7 +508,7 @@ func TestNamedResourcesInTwoRegionsReadTogether(t *testing.T) {
 	// client leaves on a short deadline.
 	tailCtx, cancelTail := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancelTail()
-	tailReq := httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?"+twoRegions, nil).WithContext(tailCtx)
+	tailReq := httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?ownerId="+ws+"&"+twoRegions, nil).WithContext(tailCtx)
 	tailReq.Header.Set("Authorization", "Bearer "+testToken)
 	tailRec := httptest.NewRecorder()
 	h.ServeHTTP(tailRec, tailReq)
@@ -517,7 +517,7 @@ func TestNamedResourcesInTwoRegionsReadTogether(t *testing.T) {
 	}
 	// The other workspace's frankfurt service is refused as it is alone:
 	// the 400 never tells a caller where a resource it cannot read is.
-	for _, path := range []string{"/v1/logs?" + named(oregonID, foreignID), "/v1/metrics/cpu?" + named(oregonID, foreignID)} {
+	for _, path := range []string{"/v1/logs?ownerId=" + ws + "&" + named(oregonID, foreignID), "/v1/metrics/cpu?" + named(oregonID, foreignID)} {
 		alone := strings.Replace(path, "resource="+oregonID+"&", "", 1)
 		want := do(t, h, http.MethodGet, alone, testToken, "").Code
 		if want != http.StatusNotFound && want != http.StatusForbidden {
@@ -710,7 +710,7 @@ func TestRegionlessStaticSiteAndBuildSourcesReadBesideServices(t *testing.T) {
 
 	// Project scope combining static_site + frankfurt web succeeds with no region and with region=frankfurt.
 	for _, path := range []string{
-		"/v1/logs?project=" + prjID + window,
+		"/v1/logs?ownerId=" + ws + "&project=" + prjID + window,
 		"/v1/metrics/http-requests?project=" + prjID + window,
 		"/v1/metrics/http-requests?project=" + prjID + "&region=frankfurt" + window,
 		"/v1/metrics/http-requests?project=" + prjID + "&region=frankfurt&resource=" + staticID + window,
@@ -721,14 +721,14 @@ func TestRegionlessStaticSiteAndBuildSourcesReadBesideServices(t *testing.T) {
 
 	// Named multi-resource REST: [static_site, frankfurt] and [image_bds, frankfurt] succeed.
 	for _, path := range []string{
-		"/v1/logs?" + named(staticID, frankfurtID),
-		"/v1/logs/values?label=instance&" + named(staticID, frankfurtID),
+		"/v1/logs?ownerId=" + ws + "&" + named(staticID, frankfurtID),
+		"/v1/logs/values?ownerId=" + ws + "&label=instance&" + named(staticID, frankfurtID),
 		"/v1/metrics/http-requests?" + named(staticID, frankfurtID),
 		"/v1/metrics/disk-usage?" + named(staticID, frankfurtID),
 		"/v1/metrics/filters/application?" + named(staticID, frankfurtID),
 		"/v1/metrics/filters/path?resource=" + staticID + "&resource=" + frankfurtID,
-		"/v1/logs?" + named(imageBDSID, frankfurtID),
-		"/v1/logs/values?label=instance&" + named(imageBDSID, frankfurtID),
+		"/v1/logs?ownerId=" + ws + "&" + named(imageBDSID, frankfurtID),
+		"/v1/logs/values?ownerId=" + ws + "&label=instance&" + named(imageBDSID, frankfurtID),
 	} {
 		conformDo(t, h, http.MethodGet, path, "", http.StatusOK)
 	}
@@ -739,9 +739,9 @@ func TestRegionlessStaticSiteAndBuildSourcesReadBesideServices(t *testing.T) {
 		path string
 		want []string
 	}{
-		{"/v1/logs?" + named(gitBDSID, frankfurtID), []string{gitBDSID, frankfurtID}},
-		{"/v1/logs/values?label=instance&" + named(gitBDSID, frankfurtID), []string{gitBDSID, frankfurtID}},
-		{"/v1/logs?" + named(staticID, oregonID, frankfurtID), []string{oregonID, frankfurtID}},
+		{"/v1/logs?ownerId=" + ws + "&" + named(gitBDSID, frankfurtID), []string{gitBDSID, frankfurtID}},
+		{"/v1/logs/values?ownerId=" + ws + "&label=instance&" + named(gitBDSID, frankfurtID), []string{gitBDSID, frankfurtID}},
+		{"/v1/logs?ownerId=" + ws + "&" + named(staticID, oregonID, frankfurtID), []string{oregonID, frankfurtID}},
 		{"/v1/metrics/http-requests?" + named(staticID, oregonID, frankfurtID), []string{staticID, oregonID, frankfurtID}},
 	} {
 		body := conformDo(t, h, http.MethodGet, tc.path, "", http.StatusOK).Body.String()

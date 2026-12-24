@@ -117,7 +117,7 @@ func TestInvalidQueryRangesAcrossSurfaces(t *testing.T) {
 				assertQueryError(t, h, `{ databaseLogs(id: "dpg-c185th5c2rvvnhbfiltg", startTime: "`+start+`", endTime: "`+end+`") { timestamp } }`, inclusiveMessage)
 				assertQueryError(t, h, `{ keyValueLogs(id: "red-c185th5c2rvvnhbfiltg", startTime: "`+start+`", endTime: "`+end+`") { timestamp } }`, inclusiveMessage)
 			}
-			for _, path := range []string{"/v1/metrics/memory?resource=web", "/v1/metrics/disk?resource=pg", "/v1/logs?resource=web", "/v1/logs/values?resource=web&label=level", "/v1/logs/subscribe?resource=web"} {
+			for _, path := range []string{"/v1/metrics/memory?resource=web", "/v1/metrics/disk?resource=pg", "/v1/logs?ownerId=tea-a&resource=web", "/v1/logs/values?ownerId=tea-a&resource=web&label=level", "/v1/logs/subscribe?ownerId=tea-a&resource=web"} {
 				message := metricsMessage
 				if strings.HasPrefix(path, "/v1/logs") {
 					message = logsMessage
@@ -190,7 +190,7 @@ func TestRenderLogFloorAcrossSurfaces(t *testing.T) {
 	cs := mcpSession(t, srv)
 	const message = "start time must not be before 30 days ago"
 	start := time.Now().UTC().Add(-31 * 24 * time.Hour).Format(time.RFC3339)
-	for _, path := range []string{"/v1/logs?resource=web", "/v1/logs/values?resource=web&label=level", "/v1/logs/subscribe?resource=web"} {
+	for _, path := range []string{"/v1/logs?ownerId=tea-a&resource=web", "/v1/logs/values?ownerId=tea-a&resource=web&label=level", "/v1/logs/subscribe?ownerId=tea-a&resource=web"} {
 		rec := do(t, h, http.MethodGet, path+"&startTime="+start, testToken, "")
 		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), message) {
 			t.Errorf("%s from 31 days back = %d %s, want 400 %q", path, rec.Code, rec.Body, message)
@@ -239,7 +239,7 @@ func TestQueryUpstreamFailuresRemainRedacted(t *testing.T) {
 	} {
 		assertQueryError(t, h, query, "internal error")
 	}
-	for _, path := range []string{"/v1/metrics/memory?resource=web", "/v1/metrics/disk?resource=pg", "/v1/logs?resource=web"} {
+	for _, path := range []string{"/v1/metrics/memory?resource=web", "/v1/metrics/disk?resource=pg", "/v1/logs?ownerId=tea-a&resource=web"} {
 		rec := do(t, h, http.MethodGet, path, testToken, "")
 		if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "internal error") || strings.Contains(rec.Body.String(), "private-host") {
 			t.Errorf("%s = %d %s, want redacted server error", path, rec.Code, rec.Body)

@@ -178,12 +178,27 @@ echo "  ok: 200 in ${wake_seconds}s (nonce recorded, not a secret: $NONCE)"
 
 # --- Stage 2: bex-api reports that request back through the logs pipeline ------
 echo "==> 2/4 logs: bex-api must return this run's request line and the app stream (budget ${LOG_BUDGET}s)"
+# Render's log reads name their workspace (`ownerId is required`, w6/354): the
+# canary service's own, read from the service until it answers.
+OWNER_ID=""
+canary_owner() {
+  [ -n "$OWNER_ID" ] && return 0
+  acurl -o "$TMP_DIR/service.json" "$API/v1/services/$SERVICE_ID" 2>/dev/null || return 1
+  OWNER_ID="$(jq -r '.ownerId // empty' "$TMP_DIR/service.json" 2>/dev/null || true)"
+  [ -n "$OWNER_ID" ]
+}
 request_hit=""
 app_hit=""
 waited=0
 while [ "$waited" -lt "$LOG_BUDGET" ]; do
+  if ! canary_owner; then
+    sleep "$POLL"
+    waited=$((waited + POLL))
+    continue
+  fi
   if [ -z "$request_hit" ]; then
     if acurl -o "$TMP_DIR/request.json" --get "$API/v1/logs" \
+      --data-urlencode "ownerId=$OWNER_ID" \
       --data-urlencode "resource=$SERVICE_ID" \
       --data-urlencode "type=request" \
       --data-urlencode "startTime=$WINDOW_START" \
@@ -202,6 +217,7 @@ while [ "$waited" -lt "$LOG_BUDGET" ]; do
   fi
   if [ -z "$app_hit" ]; then
     if acurl -o "$TMP_DIR/app.json" --get "$API/v1/logs" \
+      --data-urlencode "ownerId=$OWNER_ID" \
       --data-urlencode "resource=$SERVICE_ID" \
       --data-urlencode "type=app" \
       --data-urlencode "startTime=$WINDOW_START" \
@@ -214,6 +230,11 @@ while [ "$waited" -lt "$LOG_BUDGET" ]; do
   waited=$((waited + POLL))
 done
 if [ -z "$request_hit" ] || [ -z "$app_hit" ]; then
+  if [ -z "$OWNER_ID" ]; then
+    echo "FAIL(2/4 logs): after ${waited}s GET /v1/services/$SERVICE_ID never named the service's workspace,"
+    echo "      which every log read names (ownerId)."
+    exit 4
+  fi
   echo "FAIL(2/4 logs): after ${waited}s bex-api still does not report this service's own traffic."
   echo "      type=request line for this run: ${request_hit:+found}${request_hit:-MISSING}"
   echo "      type=app lines for this service: ${app_hit:+found}${app_hit:-MISSING}"
@@ -367,6 +388,7 @@ held_awake_check() {
   # gaps cannot be judged, so the stall verdict stands.
   for page in $(seq 1 40); do
     acurl -o "$TMP_DIR/held.json" --get "$API/v1/logs" \
+      --data-urlencode "ownerId=$OWNER_ID" \
       --data-urlencode "resource=$SERVICE_ID" \
       --data-urlencode "type=request" \
       --data-urlencode "direction=forward" \

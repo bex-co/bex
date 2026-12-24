@@ -266,8 +266,9 @@ func declaresQuery(item *openapi3.PathItem, operation *openapi3.Operation) bool 
 }
 
 var renderOptionalParameterCompatibility = map[string][]string{
-	// bex resolves an omitted ownerId from the authenticated caller's selected
-	// or default workspace on all three log reads.
+	// The three log reads' ownerId is judged outside the document, in
+	// Render's place (judgeLogOwner): the document would judge it before a
+	// time or limit that does not convert, which Render answers first.
 	"list-logs": {"ownerId"},
 	// list-logs-values' label is judged before the gate (judgeLogLabel).
 	"list-logs-values": {"ownerId", "label"},
@@ -553,6 +554,29 @@ func judgeLogLabel(operationID string, validationRequest *http.Request) error {
 		return nil
 	}
 	return refusal
+}
+
+// judgeLogOwner refuses a log read that names no workspace, or a blank one,
+// as Render's live reads do: `ownerId is required` (read 2026-12-23,
+// w6/354). Render judges it after an undeclared parameter, a startTime,
+// endTime or limit that does not convert and list-logs-values' label, and
+// before a direction, a limit out of range, an instance and the scope. The
+// gate writes it before the document is validated when the query converts,
+// and once the document passes otherwise.
+func judgeLogOwner(operationID string, validationRequest *http.Request) error {
+	switch operationID {
+	case "list-logs", "list-logs-values", "subscribe-logs":
+		if validationRequest.URL.Query().Get("ownerId") == "" {
+			return ownerRequiredError()
+		}
+	}
+	return nil
+}
+
+// ownerRequiredError is Render's refusal of a request that names no
+// workspace, on a create's body (w8/355) and a log read's query (w6/354).
+func ownerRequiredError() error {
+	return core.NewBadRequestError("OWNER_REQUIRED", "ownerId is required", map[string]any{"field": "ownerId"})
 }
 
 // logQueryConverts reports whether a log read's typed parameters convert as
@@ -1314,6 +1338,11 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		core.WriteErr(w, err)
 		return
 	}
+	ownerRefusal := judgeLogOwner(operationID, validationRequest)
+	if ownerRefusal != nil && logQueryConverts(validationRequest.URL.Query()) {
+		core.WriteErr(w, ownerRefusal)
+		return
+	}
 
 	if check := sandboxListQueryChecks[operationID]; check != nil {
 		if err := check(r.URL.Query()); err != nil {
@@ -1359,7 +1388,7 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		}
 		if field == "ownerId" && (constraint == "required" || constraint == "minLength") {
 			// An absent or blank body ownerId on a create (w8/355).
-			core.WriteErr(w, core.NewBadRequestError("OWNER_REQUIRED", "ownerId is required", map[string]any{"field": "ownerId"}))
+			core.WriteErr(w, ownerRequiredError())
 			return
 		}
 		if code := renderValidationErrorCodes[field]; code != "" {
@@ -1367,6 +1396,10 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		core.WriteErrStatus(w, http.StatusBadRequest, message)
+		return
+	}
+	if ownerRefusal != nil {
+		core.WriteErr(w, ownerRefusal)
 		return
 	}
 

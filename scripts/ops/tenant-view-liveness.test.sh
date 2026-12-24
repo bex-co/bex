@@ -38,7 +38,16 @@ if [ -n "$wfmt" ]; then sleep "${STUB_HOLD:-0}"; printf 200; exit 0; fi
 # iso <epoch> — RFC3339 UTC on GNU or BSD date.
 iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%S.123Z 2>/dev/null || date -u -r "$1" +%Y-%m-%dT%H:%M:%S.123Z; }
 case "$url" in
+  */v1/services/srv-test)
+    # The service names its workspace, unless STUB_NO_OWNER is set (w6/354).
+    if [ -n "${STUB_NO_OWNER:-}" ]; then body='{"id":"srv-test"}'; else body='{"id":"srv-test","ownerId":"tea-canary"}'; fi
+    ;;
   */v1/logs*)
+    # bex-api refuses a log read that names no workspace, as Render's does (w6/354).
+    if [[ $data != *" ownerId=tea-canary "* ]]; then
+      printf '%s' '{"message":"ownerId is required"}' >"${out:-/dev/stdout}"
+      exit 0
+    fi
     # The probe's own line, plus STUB_REQ_GAPS: space-separated seconds between
     # earlier requests from a repeating caller, newest first.
     now=$(date -u +%s)
@@ -169,6 +178,11 @@ run "fast 200, a JSON error body then a stalled feed is still 6" 6 "no event in 
 # again without it rather than failing every read of the budget.
 run "held 200, an API that refuses includeBexEvents is read without it" 0 "ok: service_woken" \
   STUB_HOLD=1 STUB_OLD_API=1 STUB_EVENT_TYPE=service_woken BEX_CANARY_WOKEN_BUDGET=10
+
+# w6/354: every log read names the canary service's workspace, read from the
+# service; a service read that never names it fails stage 2 saying so.
+run "a service that names no workspace fails stage 2 naming it" 4 "never named the service's workspace" \
+  STUB_HOLD=0 BEX_CANARY_WAKE_THRESHOLD=5 STUB_NO_OWNER=1 BEX_CANARY_LOG_BUDGET=2
 
 [ "$fails" -eq 0 ] || exit 1
 echo "PASS: tenant-view-liveness stage 4"

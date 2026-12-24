@@ -301,7 +301,7 @@ done
 blocked_deadline=$((SECONDS + 120))
 while ((SECONDS < blocked_deadline)); do
   blocked_cli="$(request_deadline="$blocked_deadline" cli_logs --type request --status-code 403 --path "$blocked_path" --limit 100)"
-  blocked_rest="$(request_deadline="$blocked_deadline" api_json GET "/v1/logs?resource=$service_id&type=request&statusCode=403&path=$blocked_path&limit=100" | jq '.logs')"
+  blocked_rest="$(request_deadline="$blocked_deadline" api_json GET "/v1/logs?ownerId=$workspace_id&resource=$service_id&type=request&statusCode=403&path=$blocked_path&limit=100" | jq '.logs')"
   ((SECONDS < blocked_deadline)) || fail "refusal reads exceeded the 120s deadline"
   [[ "$(jq length <<<"$blocked_cli")" == "2" && "$(jq length <<<"$blocked_rest")" == "2" ]] && break
   sleep 5
@@ -326,7 +326,7 @@ done
   || fail "--path did not return both refusals without a status filter"
 jq -e --arg p "$blocked_path" "$JQ_LAB"' [.[] | select(lab("path") == $p)] | length == 2' \
   <<<"$(cli_logs --type request --limit 100)" >/dev/null || fail "unfiltered request history omitted refusals"
-api_json GET "/v1/logs/values?resource=$service_id&label=statusCode&limit=100" | jq -e 'index("403") != null' >/dev/null \
+api_json GET "/v1/logs/values?ownerId=$workspace_id&resource=$service_id&label=statusCode&limit=100" | jq -e 'index("403") != null' >/dev/null \
   || fail "statusCode discovery omitted visible 403s"
 echo "PASS edge IPAllowList: two truthful 403s in CLI + raw REST; exact/class/path filters, exclusion, history, discovery agree"
 

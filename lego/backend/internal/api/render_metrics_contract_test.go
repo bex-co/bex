@@ -356,7 +356,7 @@ func TestRenderLogsScopeRefusalsAnswerRendersSentences(t *testing.T) {
 		Client: fakeClient(), Namespace: "default", Workspace: fakeWorkspace{"client-1": "tea-cli"},
 	}, Deps{APIKeys: newFakeKeyStore()})
 	const srv = "srv-c185th5c2rvvnhbfiltg"
-	for _, path := range []string{"/logs?", "/logs/values?label=level&", "/logs/subscribe?"} {
+	for _, path := range []string{"/logs?ownerId=tea-cli&", "/logs/values?ownerId=tea-cli&label=level&", "/logs/subscribe?ownerId=tea-cli&"} {
 		for query, want := range map[string]string{
 			"":                                     "must specify at least one resource in filters",
 			"region=oregon":                        "region requires project",
@@ -569,6 +569,74 @@ func TestRenderLogValuesJudgeTheLabelFirst(t *testing.T) {
 	}
 }
 
+// w6/354: Render's three live log reads refuse a read that names no
+// workspace, or a blank one, with `ownerId is required`: after an undeclared
+// parameter, a startTime, endTime or limit that does not convert and
+// /logs/values' label, and before a direction, a limit out of range, an
+// instance and the scope (read 2026-12-23 on the reference account). bex had
+// read such a read as the caller's default workspace.
+func TestRenderLogReadsRequireAnOwner(t *testing.T) {
+	h, _ := serverWith(t, &core.Base{
+		Client: fakeClient(), Namespace: "default", Workspace: fakeWorkspace{"client-1": "tea-cli"},
+	}, Deps{APIKeys: newFakeKeyStore()})
+	const (
+		required = "ownerId is required"
+		noScope  = "must specify at least one resource in filters"
+		srv      = "srv-c185th5c2rvvnhbfiltg"
+	)
+	message := func(t *testing.T, path string) (int, string) {
+		t.Helper()
+		rec := do(t, h, http.MethodGet, path, testToken, "")
+		var body struct {
+			Message string `json:"message"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &body)
+		return rec.Code, body.Message
+	}
+	for _, read := range []string{"/v1/logs?", "/v1/logs/values?label=level&", "/v1/logs/subscribe?"} {
+		for _, query := range []string{
+			"resource=" + srv,
+			"resource=" + srv + "&ownerId=",
+			"",
+			"ownerId=",
+			"resource=" + srv + "&direction=sideways",
+			"resource=" + srv + "&limit=0",
+			"resource=" + srv + "&limit=1001",
+			"resource=" + srv + "&instance=bogus",
+			"region=oregon",
+			"resource=srv-doesnotexist00000000",
+		} {
+			if code, got := message(t, read+query); code != http.StatusBadRequest || got != required {
+				t.Errorf("GET %s%s = %d %q, want 400 %q", read, query, code, got, required)
+			}
+		}
+		// What does not convert, and a parameter the read does not declare,
+		// answer first.
+		for _, query := range []string{"resource=" + srv + "&startTime=garbage", "resource=" + srv + "&endTime=garbage", "resource=" + srv + "&limit=abc"} {
+			if code, got := message(t, read+query); code != http.StatusBadRequest || got == "" || got == required {
+				t.Errorf("GET %s%s = %d %q, want the parameter's own 400", read, query, code, got)
+			}
+		}
+		// A read naming its workspace passes the gate to the scope.
+		if code, got := message(t, read+"ownerId=tea-cli"); code != http.StatusBadRequest || got != noScope {
+			t.Errorf("GET %sownerId=tea-cli = %d %q, want 400 %q", read, code, got, noScope)
+		}
+	}
+	if code, got := message(t, "/v1/logs?resource="+srv+"&foo=1"); code != http.StatusBadRequest || got != `could not parse filter parameters: schema: invalid path "foo"` {
+		t.Errorf("GET /v1/logs?foo=1 = %d %q, want the undeclared parameter's 400", code, got)
+	}
+	// /logs/values judges its label before the workspace.
+	for query, want := range map[string]string{
+		"/v1/logs/values?resource=" + srv:                  "label is required",
+		"/v1/logs/values?resource=" + srv + "&label=":      "label is required",
+		"/v1/logs/values?resource=" + srv + "&label=bogus": "invalid label: bogus",
+	} {
+		if code, got := message(t, query); code != http.StatusBadRequest || got != want {
+			t.Errorf("GET %s = %d %q, want 400 %q", query, code, got, want)
+		}
+	}
+}
+
 // w6/353: through the composed server and Render's request gate, the three
 // log reads answer an `instance` value of no instance's shape in Render's
 // sentence, and take a service's instance id of any slug.
@@ -593,7 +661,7 @@ func TestRenderLogReadsRefuseAMalformedInstance(t *testing.T) {
 		if strings.Contains(tc.path, "?") {
 			sep = "&"
 		}
-		rec := do(t, h, http.MethodGet, tc.path+sep+"resource="+resource+"&instance="+tc.instance, testToken, "")
+		rec := do(t, h, http.MethodGet, tc.path+sep+"ownerId=tea-a&resource="+resource+"&instance="+tc.instance, testToken, "")
 		var body struct {
 			Message string `json:"message"`
 		}
@@ -603,7 +671,7 @@ func TestRenderLogReadsRefuseAMalformedInstance(t *testing.T) {
 		}
 	}
 	for _, instance := range []string{"srv-x-abcde", resource + "-ABCDEF"} {
-		if rec := do(t, h, http.MethodGet, "/v1/logs?resource="+resource+"&instance="+instance, testToken, ""); rec.Code != http.StatusOK {
+		if rec := do(t, h, http.MethodGet, "/v1/logs?ownerId=tea-a&resource="+resource+"&instance="+instance, testToken, ""); rec.Code != http.StatusOK {
 			t.Errorf("GET /v1/logs instance=%s = %d %s, want 200", instance, rec.Code, rec.Body)
 		}
 	}

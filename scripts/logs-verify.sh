@@ -66,6 +66,10 @@ NONCE="m8-$(date -u +%s)" # unique per run: the exact request path / planted lin
 LOKI=127.0.0.1:23100
 EDGE_PORT=18443 # the Traefik websecure entrypoint: plain HTTP to a tenant host is redirected (w8/m118)
 API=127.0.0.1:18090
+# Render's log reads name their workspace (`ownerId is required`, w6/354). This
+# bex-api runs without the control-plane store, where every id reads as its one
+# workspace.
+OWNER=tea-logsverify
 HYDRA_PUBLIC=127.0.0.1:23444
 HYDRA_ADMIN=127.0.0.1:23445
 API_PID=""
@@ -190,7 +194,7 @@ START_RFC="$(date -u -v-10M +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d '10 mi
 END_RFC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 # 1. DURABLE over REST: the pre-restart window still returns lines from the OLD pod.
-rest="$(api_curl -sf "http://$API/v1/logs?resource=$SVC&startTime=$START_RFC&endTime=$END_RFC&limit=100")"
+rest="$(api_curl -sf "http://$API/v1/logs?ownerId=$OWNER&resource=$SVC&startTime=$START_RFC&endTime=$END_RFC&limit=100")"
 oldlines="$(echo "$rest" | jq --arg p "$OLD_POD" '[.logs[] | select(.labels[]? | .value == $p)] | length')"
 [ "${oldlines:-0}" -gt 0 ] \
   && pass "REST: $oldlines pre-restart line(s) from the deleted pod $OLD_POD still served (durable)" \
@@ -206,7 +210,7 @@ echo "$mcp" | grep -q "$OLD_POD" \
 # 2. BOUNDED: a range ending before the run excludes everything.
 past="$(date -u -v-1H +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d '1 hour ago' +%Y-%m-%dT%H:%M:%SZ)"
 past_end="$(date -u -v-30M +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d '30 min ago' +%Y-%m-%dT%H:%M:%SZ)"
-empty="$(api_curl -sf "http://$API/v1/logs?resource=$SVC&startTime=$past&endTime=$past_end&limit=100" | jq '.logs | length')"
+empty="$(api_curl -sf "http://$API/v1/logs?ownerId=$OWNER&resource=$SVC&startTime=$past&endTime=$past_end&limit=100" | jq '.logs | length')"
 [ "${empty:-1}" -eq 0 ] \
   && pass "BOUNDED: a pre-run time range returns 0 lines (real bounds, not a live tail)" \
   || fail "a pre-run time range should be empty, got $empty lines"
@@ -214,7 +218,7 @@ empty="$(api_curl -sf "http://$API/v1/logs?resource=$SVC&startTime=$past&endTime
 # 3. FALLBACK: same post-restart query with Loki unwired => the deleted pod's
 #    lines are GONE (only the live pod's buffer remains) — the truthful answer.
 start_api ""
-fb="$(api_curl -sf "http://$API/v1/logs?resource=$SVC&startTime=$START_RFC&endTime=$END_RFC&limit=100")"
+fb="$(api_curl -sf "http://$API/v1/logs?ownerId=$OWNER&resource=$SVC&startTime=$START_RFC&endTime=$END_RFC&limit=100")"
 fb_old="$(echo "$fb" | jq --arg p "$OLD_POD" '[.logs[] | select(.labels[]? | .value == $p)] | length')"
 [ "${fb_old:-0}" -eq 0 ] \
   && pass "FALLBACK: with BEX_LOKI_URL unset the deleted pod's lines are gone (honest live-only answer)" \
@@ -224,7 +228,7 @@ fb_old="$(echo "$fb" | jq --arg p "$OLD_POD" '[.logs[] | select(.labels[]? | .va
 #     stdout — so a store-only filter is REFUSED (503), never silently ignored and
 #     answered with unfiltered lines.
 for filter in "type=request" "level=error" "statusCode=500" "method=GET" "path=/x"; do
-  code="$(api_curl -s -o /dev/null -w '%{http_code}' "http://$API/v1/logs?resource=$SVC&$filter")"
+  code="$(api_curl -s -o /dev/null -w '%{http_code}' "http://$API/v1/logs?ownerId=$OWNER&resource=$SVC&$filter")"
   [ "$code" = "503" ] || fail "fallback: $filter should be 503 (store-only), got $code"
 done
 pass "FALLBACK HONESTY: type=request + every store-only filter => 503, not a fake empty page"
@@ -245,7 +249,7 @@ info "requested https://$HOST/$NONCE through the edge; waiting for the access li
 
 req=""
 for i in $(seq 1 30); do
-  req="$(api_curl -sf "http://$API/v1/logs?resource=$SVC&type=request&limit=100")"
+  req="$(api_curl -sf "http://$API/v1/logs?ownerId=$OWNER&resource=$SVC&type=request&limit=100")"
   # The nonce is the request path, a label since w4/m325 (the message is
   # Render's summary); an older bex-api kept it in the raw access line.
   echo "$req" | jq -e --arg n "$NONCE" '[.logs[] | select((.message | contains($n)) or any(.labels[]?; .name == "path" and (.value | contains($n))))] | length > 0' >/dev/null 2>&1 && break
@@ -262,9 +266,9 @@ lbl() { echo "$line" | jq -r --arg k "$1" 'first(.labels[] | select(.name == $k)
 pass "REQUEST: type=request returns the access line for /$NONCE (method=GET, statusCode=200 — truthful)"
 
 # path is line-searchable (never a stream label — the cardinality budget), statusCode narrows.
-n_path="$(api_curl -sf "http://$API/v1/logs?resource=$SVC&type=request&path=/$NONCE&limit=100" | jq '.logs | length')"
+n_path="$(api_curl -sf "http://$API/v1/logs?ownerId=$OWNER&resource=$SVC&type=request&path=/$NONCE&limit=100" | jq '.logs | length')"
 [ "${n_path:-0}" -gt 0 ] || fail "the path filter should find /$NONCE, got $n_path lines"
-n_5xx="$(api_curl -sf "http://$API/v1/logs?resource=$SVC&type=request&statusCode=5xx&limit=100" \
+n_5xx="$(api_curl -sf "http://$API/v1/logs?ownerId=$OWNER&resource=$SVC&type=request&statusCode=5xx&limit=100" \
   | jq --arg n "$NONCE" '[.logs[] | select((.message | contains($n)) or any(.labels[]?; .name == "path" and (.value | contains($n))))] | length')"
 [ "${n_5xx:-1}" -eq 0 ] || fail "statusCode=5xx must exclude the 200 access line, got $n_5xx"
 pass "REQUEST FILTERS: path=/$NONCE finds it; statusCode=5xx excludes it (filters really narrow)"
@@ -305,10 +309,10 @@ fi
 pass "TENANT ATTRIBUTION: the live shipper regex attributes tea-<xid> AND default, and rejects kube-system"
 
 # 5. SPLIT: the two types don't bleed into each other, in either direction.
-app_reqs="$(api_curl -sf "http://$API/v1/logs?resource=$SVC&type=app&limit=100" \
+app_reqs="$(api_curl -sf "http://$API/v1/logs?ownerId=$OWNER&resource=$SVC&type=app&limit=100" \
   | jq '[.logs[] | select(.labels[]? | select(.name == "type") | .value == "request")] | length')"
 [ "${app_reqs:-1}" -eq 0 ] || fail "type=app returned $app_reqs request line(s) — the split leaks"
-req_apps="$(api_curl -sf "http://$API/v1/logs?resource=$SVC&type=request&limit=100" \
+req_apps="$(api_curl -sf "http://$API/v1/logs?ownerId=$OWNER&resource=$SVC&type=request&limit=100" \
   | jq '[.logs[] | select(.labels[]? | select(.name == "type") | .value == "app")] | length')"
 [ "${req_apps:-1}" -eq 0 ] || fail "type=request returned $req_apps app line(s) — the split leaks"
 pass "SPLIT: type=app excludes access lines and type=request excludes app lines (clean both ways)"
@@ -338,7 +342,7 @@ kubectl -n "$APP_NS" wait --for=condition=complete "job/$JSVC-$NONCE" --timeout=
 
 errs=""
 for i in $(seq 1 30); do
-  errs="$(api_curl -sf "http://$API/v1/logs?resource=$JSVC&type=app&level=error&limit=100")"
+  errs="$(api_curl -sf "http://$API/v1/logs?ownerId=$OWNER&resource=$JSVC&type=app&level=error&limit=100")"
   [ "$(echo "$errs" | jq '.logs | length')" -gt 0 ] && break
   sleep 2
 done
@@ -348,27 +352,27 @@ echo "$errs" | jq -e --arg n "$NONCE" '.logs[0].message | contains("planted fail
   || fail "level=error returned the wrong line: $(echo "$errs" | jq -c '.logs[0].message')"
 pass "LEVEL: level=error isolates exactly the planted error line (parsed from JSON, not guessed)"
 
-n_unknown="$(api_curl -sf "http://$API/v1/logs?resource=$JSVC&type=app&level=unknown&limit=100" \
+n_unknown="$(api_curl -sf "http://$API/v1/logs?ownerId=$OWNER&resource=$JSVC&type=app&level=unknown&limit=100" \
   | jq '[.logs[] | select(.message | contains("plain text, not json"))] | length')"
 [ "${n_unknown:-0}" -gt 0 ] \
   && pass "LEVEL: the plaintext line lands in the honest 'unknown' bucket (never substring-guessed)" \
   || fail "the plaintext line should be level=unknown, got $n_unknown lines"
 
 # 7. DISCOVERY: real values, and scoped to the service that asked (tenancy).
-levels="$(api_curl -sf "http://$API/v1/logs/values?resource=$JSVC&label=level&limit=100")"
+levels="$(api_curl -sf "http://$API/v1/logs/values?ownerId=$OWNER&resource=$JSVC&label=level&limit=100")"
 echo "$levels" | jq -e 'index("error") != null and index("info") != null and index("unknown") != null' >/dev/null \
   || fail "level discovery should list the fixture's real levels (error/info/unknown), got $levels"
-statuses="$(api_curl -sf "http://$API/v1/logs/values?resource=$SVC&label=statusCode&limit=100")"
+statuses="$(api_curl -sf "http://$API/v1/logs/values?ownerId=$OWNER&resource=$SVC&label=statusCode&limit=100")"
 echo "$statuses" | jq -e 'index("200") != null' >/dev/null \
   || fail "statusCode discovery should list 200 for $SVC, got $statuses"
 pass "DISCOVERY: label values are the service's REAL levels ($(echo "$levels" | jq -c .)) and statuses"
 
 # TENANCY: the JSON fixture never served a request, so it must expose NO methods —
 # proving discovery is scoped to the asking service, not the whole store.
-jmethods="$(api_curl -sf "http://$API/v1/logs/values?resource=$JSVC&label=method&limit=100")"
+jmethods="$(api_curl -sf "http://$API/v1/logs/values?ownerId=$OWNER&resource=$JSVC&label=method&limit=100")"
 [ "$(echo "$jmethods" | jq 'length')" -eq 0 ] \
   || fail "TENANCY LEAK: $JSVC has no request logs but method discovery returned $jmethods"
-jinst="$(api_curl -sf "http://$API/v1/logs/values?resource=$JSVC&label=instance&limit=100")"
+jinst="$(api_curl -sf "http://$API/v1/logs/values?ownerId=$OWNER&resource=$JSVC&label=instance&limit=100")"
 echo "$jinst" | jq -e --arg p "$NEW_POD" 'index($p) == null' >/dev/null \
   || fail "TENANCY LEAK: $JSVC's instance discovery lists $SVC's pod $NEW_POD"
 pass "TENANCY: $JSVC's discovery never returns $SVC's methods or pods (scoped to the caller's service)"

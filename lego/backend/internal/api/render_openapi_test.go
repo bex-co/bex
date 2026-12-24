@@ -771,15 +771,15 @@ func TestRenderRequestValidatorNamesParameterConstraints(t *testing.T) {
 		want []string // every substring must appear; none of the "bare" message
 	}{
 		{
-			path: "/v1/logs?resource=srv-x&limit=0",
+			path: "/v1/logs?ownerId=tea-a&resource=srv-x&limit=0",
 			want: []string{"limit must be an integer between 1 and 1000"},
 		},
 		{
-			path: "/v1/logs?resource=srv-x&limit=1001",
+			path: "/v1/logs?ownerId=tea-a&resource=srv-x&limit=1001",
 			want: []string{"limit must be an integer between 1 and 1000"},
 		},
 		{
-			path: "/v1/logs?resource=srv-x&direction=sideways",
+			path: "/v1/logs?ownerId=tea-a&resource=srv-x&direction=sideways",
 			want: []string{"direction", "forward", "backward"},
 		},
 		{
@@ -808,8 +808,8 @@ func TestRenderRequestValidatorNamesParameterConstraints(t *testing.T) {
 	}
 
 	// Distinct violations of opposite bounds must not collapse to one opaque string.
-	lo := requestOpenAPITest(t, h, http.MethodGet, "/v1/logs?resource=srv-x&limit=0", "", "")
-	hi := requestOpenAPITest(t, h, http.MethodGet, "/v1/logs?resource=srv-x&limit=1001", "", "")
+	lo := requestOpenAPITest(t, h, http.MethodGet, "/v1/logs?ownerId=tea-a&resource=srv-x&limit=0", "", "")
+	hi := requestOpenAPITest(t, h, http.MethodGet, "/v1/logs?ownerId=tea-a&resource=srv-x&limit=1001", "", "")
 	if lo.Body.String() == hi.Body.String() {
 		// Both may still say "between 1 and 1000" — that's fine and distinct from
 		// the old bare message. Require at least that they name the constraint.
@@ -820,7 +820,7 @@ func TestRenderRequestValidatorNamesParameterConstraints(t *testing.T) {
 
 	// An undeclared param is not a constraint failure (w5/060): the read
 	// answers Render's sentence for it (w6/335).
-	w := requestOpenAPITest(t, h, http.MethodGet, "/v1/logs?resource=srv-x&notARealParam=1", "", "")
+	w := requestOpenAPITest(t, h, http.MethodGet, "/v1/logs?ownerId=tea-a&resource=srv-x&notARealParam=1", "", "")
 	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `schema: invalid path \"notARealParam\"`) {
 		t.Fatalf("undeclared param = %d %s, want Render's invalid path", w.Code, w.Body.String())
 	}

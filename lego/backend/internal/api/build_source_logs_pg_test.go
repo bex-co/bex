@@ -296,7 +296,7 @@ func TestBuildSourceLogsPGAndOpenFGAE2E(t *testing.T) {
 	endTime := now.Add(5 * time.Minute).Format(time.RFC3339)
 
 	// 1. Contributor with real OpenFGA can_view_logs reads bld2 over REST, GraphQL, MCP.
-	restPath := "/v1/logs?resource=" + bdsID + "&build=" + bld2 +
+	restPath := "/v1/logs?ownerId=" + ws.ID + "&resource=" + bdsID + "&build=" + bld2 +
 		"&startTime=" + url.QueryEscape(startTime) + "&endTime=" + url.QueryEscape(endTime)
 	req := httptest.NewRequest(http.MethodGet, restPath, nil)
 	rec := httptest.NewRecorder()
@@ -344,13 +344,13 @@ func TestBuildSourceLogsPGAndOpenFGAE2E(t *testing.T) {
 	// Render OpenAPI refuses label=build with 400; label=type&build=bld2 answers ["build"].
 	badLabelRec := httptest.NewRecorder()
 	restMux.ServeHTTP(badLabelRec, httptest.NewRequest(http.MethodGet,
-		"/v1/logs/values?resource="+bdsID+"&label=build", nil).WithContext(core.WithIdentity(ctx, contribID)))
+		"/v1/logs/values?ownerId="+ws.ID+"&resource="+bdsID+"&label=build", nil).WithContext(core.WithIdentity(ctx, contribID)))
 	if badLabelRec.Code != http.StatusBadRequest {
 		t.Fatalf("label=build status = %d, want 400: %s", badLabelRec.Code, badLabelRec.Body.String())
 	}
 	typeValRec := httptest.NewRecorder()
 	restMux.ServeHTTP(typeValRec, httptest.NewRequest(http.MethodGet,
-		"/v1/logs/values?resource="+bdsID+"&label=type&build="+bld2, nil).WithContext(core.WithIdentity(ctx, contribID)))
+		"/v1/logs/values?ownerId="+ws.ID+"&resource="+bdsID+"&label=type&build="+bld2, nil).WithContext(core.WithIdentity(ctx, contribID)))
 	if typeValRec.Code != http.StatusOK {
 		t.Fatalf("label=type status = %d: %s", typeValRec.Code, typeValRec.Body.String())
 	}
@@ -442,7 +442,7 @@ func TestBuildSourceLogsPGAndOpenFGAE2E(t *testing.T) {
 	// project-wide log queries and rejects explicit project + bds-… combos.
 	projRec := httptest.NewRecorder()
 	restMux.ServeHTTP(projRec, httptest.NewRequest(http.MethodGet,
-		"/v1/logs?project="+prj.ID+"&startTime="+url.QueryEscape(startTime)+"&endTime="+url.QueryEscape(endTime),
+		"/v1/logs?ownerId="+ws.ID+"&project="+prj.ID+"&startTime="+url.QueryEscape(startTime)+"&endTime="+url.QueryEscape(endTime),
 		nil).WithContext(core.WithIdentity(ctx, contribID)))
 	if projRec.Code != http.StatusOK {
 		t.Fatalf("project logs status = %d: %s", projRec.Code, projRec.Body.String())
@@ -455,7 +455,7 @@ func TestBuildSourceLogsPGAndOpenFGAE2E(t *testing.T) {
 	}
 	projAndBDSRec := httptest.NewRecorder()
 	restMux.ServeHTTP(projAndBDSRec, httptest.NewRequest(http.MethodGet,
-		"/v1/logs?project="+prj.ID+"&resource="+bdsID, nil).WithContext(core.WithIdentity(ctx, contribID)))
+		"/v1/logs?ownerId="+ws.ID+"&project="+prj.ID+"&resource="+bdsID, nil).WithContext(core.WithIdentity(ctx, contribID)))
 	if projAndBDSRec.Code != http.StatusBadRequest {
 		t.Fatalf("project + bds status = %d, want 400: %s", projAndBDSRec.Code, projAndBDSRec.Body.String())
 	}

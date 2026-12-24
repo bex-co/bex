@@ -411,7 +411,7 @@ func TestLogQueryRangeCapClamps(t *testing.T) {
 
 	end := time.Now().Truncate(time.Second)
 	start := end.Add(-30 * 24 * time.Hour) // 30-day window > 24h cap
-	path := "/v1/logs?resource=myapp&startTime=" + start.Format(time.RFC3339) + "&endTime=" + end.Format(time.RFC3339)
+	path := "/v1/logs?ownerId=tea-a&resource=myapp&startTime=" + start.Format(time.RFC3339) + "&endTime=" + end.Format(time.RFC3339)
 	w := do(t, h, "GET", path, testToken, "")
 	if w.Code != http.StatusOK {
 		t.Fatalf("over-wide log query: want 200, got %d: %s", w.Code, w.Body.String())
@@ -445,7 +445,7 @@ func TestLogQueryRangeCapAccepts(t *testing.T) {
 
 	start := time.Now().Add(-1 * time.Hour) // 1-hour window < 24h cap
 	end := time.Now()
-	path := "/v1/logs?resource=myapp&startTime=" + start.Format(time.RFC3339) + "&endTime=" + end.Format(time.RFC3339)
+	path := "/v1/logs?ownerId=tea-a&resource=myapp&startTime=" + start.Format(time.RFC3339) + "&endTime=" + end.Format(time.RFC3339)
 	w := do(t, h, "GET", path, testToken, "")
 	if w.Code == http.StatusBadRequest {
 		t.Errorf("in-range log query should not be rejected: %s", w.Body.String())
@@ -529,7 +529,7 @@ func TestSSEConnCapRejectsExcess(t *testing.T) {
 	firstDone := make(chan struct{})
 	go func() {
 		defer close(firstDone)
-		r := httptest.NewRequest("GET", "/v1/logs/subscribe?resource=myapp", nil).
+		r := httptest.NewRequest("GET", "/v1/logs/subscribe?ownerId=tea-a&resource=myapp", nil).
 			WithContext(ctx1)
 		r.Header.Set("Authorization", "Bearer "+testToken)
 		w := httptest.NewRecorder()
@@ -544,7 +544,7 @@ func TestSSEConnCapRejectsExcess(t *testing.T) {
 	}
 
 	// Second SSE connection should be rejected while the first holds the cap.
-	w := do(t, h, "GET", "/v1/logs/subscribe?resource=myapp", testToken, "")
+	w := do(t, h, "GET", "/v1/logs/subscribe?ownerId=tea-a&resource=myapp", testToken, "")
 	if w.Code != http.StatusTooManyRequests {
 		t.Errorf("second SSE beyond cap: want 429, got %d: %s", w.Code, w.Body.String())
 	}
@@ -557,7 +557,7 @@ func TestSSEConnCapRejectsExcess(t *testing.T) {
 	// leaves on a short deadline once the handler has answered.
 	ctx3, cancel3 := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel3()
-	r3 := httptest.NewRequest("GET", "/v1/logs/subscribe?resource=myapp", nil).WithContext(ctx3)
+	r3 := httptest.NewRequest("GET", "/v1/logs/subscribe?ownerId=tea-a&resource=myapp", nil).WithContext(ctx3)
 	r3.Header.Set("Authorization", "Bearer "+testToken)
 	w2 := httptest.NewRecorder()
 	h.ServeHTTP(w2, r3)

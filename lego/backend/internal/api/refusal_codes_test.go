@@ -140,12 +140,12 @@ func TestTheDashboardsRefusalsAreCodedOnEverySurface(t *testing.T) {
 		query, tool  string
 		args         map[string]any
 	}{{
-		name: "pod-log source missing", method: http.MethodGet, path: "/v1/logs?resource=web",
+		name: "pod-log source missing", method: http.MethodGet, path: "/v1/logs?ownerId=tea-a&resource=web",
 		want:  unavailable("LOGS_UNAVAILABLE", "logs source not configured"),
 		query: `{ logs(resource: "web") { logs { timestamp } } }`,
 		tool:  "list_logs", args: map[string]any{"resource": []string{"web"}},
 	}, {
-		name: "durable log store missing", method: http.MethodGet, path: "/v1/logs/values?resource=web&label=statusCode",
+		name: "durable log store missing", method: http.MethodGet, path: "/v1/logs/values?ownerId=tea-a&resource=web&label=statusCode",
 		want:  unavailable("LOG_STORE_UNAVAILABLE", "request logs and structured log filters require the durable log store"),
 		query: `{ logLabelValues(resource: "web", label: "statusCode") }`,
 		tool:  "list_log_label_values", args: map[string]any{"resource": []string{"web"}, "label": "statusCode"},

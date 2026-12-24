@@ -293,32 +293,32 @@ func TestRound9ProjectScopedLogsAndMetricsConformance(t *testing.T) {
 	srv.Metrics.Projects = proj
 
 	// --- Logs (t004) ---
-	w := conformDo(t, h, http.MethodGet, "/v1/logs?project="+prjID+"&startTime="+start+"&endTime="+end, "", http.StatusOK)
+	w := conformDo(t, h, http.MethodGet, "/v1/logs?ownerId="+ws+"&project="+prjID+"&startTime="+start+"&endTime="+end, "", http.StatusOK)
 	if !strings.Contains(w.Body.String(), `"value":"`+webID+`"`) || !strings.Contains(w.Body.String(), `"value":"`+pgID+`"`) || strings.Contains(w.Body.String(), staticID) {
 		t.Fatalf("project logs = %s", w.Body.String())
 	}
 	// Environment narrows to envProd (web + pg, not wrk or kv).
-	w = conformDo(t, h, http.MethodGet, "/v1/logs?project="+prjID+"&environment="+envProd+"&region=oregon&startTime="+start+"&endTime="+end, "", http.StatusOK)
+	w = conformDo(t, h, http.MethodGet, "/v1/logs?ownerId="+ws+"&project="+prjID+"&environment="+envProd+"&region=oregon&startTime="+start+"&endTime="+end, "", http.StatusOK)
 	if !strings.Contains(w.Body.String(), webID) || strings.Contains(w.Body.String(), wrkID) {
 		t.Fatalf("project+env logs = %s", w.Body.String())
 	}
 	// Resource narrows further; outside resource is 400.
-	w = conformDo(t, h, http.MethodGet, "/v1/logs?project="+prjID+"&resource="+wrkID+"&startTime="+start+"&endTime="+end, "", http.StatusOK)
+	w = conformDo(t, h, http.MethodGet, "/v1/logs?ownerId="+ws+"&project="+prjID+"&resource="+wrkID+"&startTime="+start+"&endTime="+end, "", http.StatusOK)
 	if !strings.Contains(w.Body.String(), wrkID) || strings.Contains(w.Body.String(), webID) {
 		t.Fatalf("project+resource logs = %s", w.Body.String())
 	}
-	conformDo(t, h, http.MethodGet, "/v1/logs?project="+prjID+"&resource="+outID, "", http.StatusBadRequest)
+	conformDo(t, h, http.MethodGet, "/v1/logs?ownerId="+ws+"&project="+prjID+"&resource="+outID, "", http.StatusBadRequest)
 	// Environment or region without project -> 400.
-	conformDo(t, h, http.MethodGet, "/v1/logs?environment="+envProd, "", http.StatusBadRequest)
-	conformDo(t, h, http.MethodGet, "/v1/logs?region=oregon", "", http.StatusBadRequest)
+	conformDo(t, h, http.MethodGet, "/v1/logs?ownerId="+ws+"&environment="+envProd, "", http.StatusBadRequest)
+	conformDo(t, h, http.MethodGet, "/v1/logs?ownerId="+ws+"&region=oregon", "", http.StatusBadRequest)
 	// Over 100 resources -> 400 too_many_resources (w4/m886); 51 is a read.
-	conformDo(t, h, http.MethodGet, "/v1/logs?project="+prj51+"&startTime="+start+"&endTime="+end, "", http.StatusOK)
-	w = conformDo(t, h, http.MethodGet, "/v1/logs?project="+prj101, "", http.StatusBadRequest)
+	conformDo(t, h, http.MethodGet, "/v1/logs?ownerId="+ws+"&project="+prj51+"&startTime="+start+"&endTime="+end, "", http.StatusOK)
+	w = conformDo(t, h, http.MethodGet, "/v1/logs?ownerId="+ws+"&project="+prj101, "", http.StatusBadRequest)
 	if !strings.Contains(w.Body.String(), `"code":"too_many_resources"`) {
 		t.Fatalf("logs over cap = %s", w.Body.String())
 	}
 	// Log label values by project.
-	conformDo(t, h, http.MethodGet, "/v1/logs/values?project="+prjID+"&environment="+envProd+"&label=level&startTime="+start+"&endTime="+end, "", http.StatusOK)
+	conformDo(t, h, http.MethodGet, "/v1/logs/values?ownerId="+ws+"&project="+prjID+"&environment="+envProd+"&label=level&startTime="+start+"&endTime="+end, "", http.StatusOK)
 
 	// --- Metrics (t005) ---
 	for _, path := range []string{
