@@ -328,6 +328,7 @@ func (s *Service) resolveLogScope(ctx context.Context, req savedsearch.ScopeRequ
 		MaxResources:                 maxLogResources,
 		Keep:                         keepLogResourceForQuery(*q),
 		Unavailable:                  ErrProjectLogsUnavailable,
+		RegionBoundsNamed:            true,
 	})
 	if err != nil {
 		return savedsearch.ResolvedScope{}, err

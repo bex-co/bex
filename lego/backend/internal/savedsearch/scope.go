@@ -59,8 +59,11 @@ func IsScopeMissing(err error) bool {
 // names as one it cannot find: the scope's 404, or an environment outside the
 // project the read names. It keeps the kind ("project" or "environment") and
 // the id the request gave, which Render's REST /metrics reads repeat as 404
-// `not found: project: <id>` (read live 2026-12-23, w6/351). Every other
-// surface answers Err as it is.
+// `not found: project: <id>` (read live 2026-12-23, w6/351). Kind "" is a
+// resource the read names beside a project or environment that does not hold
+// it (FilterScope), a blank one included, which those reads answer as
+// `not found: <id>` (read live 2026-12-23, w6/356). Every other surface
+// answers Err as it is.
 type ScopeNotFound struct {
 	Kind, ID string
 	Err      error
@@ -130,6 +133,12 @@ type ScopePolicy struct {
 	// Unavailable is the error returned when project/environment scoping is
 	// requested but no ScopeLister is wired.
 	Unavailable error
+	// RegionBoundsNamed makes the region narrow the scope a named resource
+	// must belong to, so one of the scope in another region is outside it
+	// (logs, w8/426). Otherwise the region narrows only what the read reads,
+	// and such a resource reads nothing, as Render's REST /metrics reads
+	// answer it (read live 2026-12-23, w6/356).
+	RegionBoundsNamed bool
 }
 
 // ResolvedScope is the outcome of ResolveScope.
@@ -148,7 +157,9 @@ type ResolvedScope struct {
 //   - `region` requires `project` (or `project`/`environment` when environment
 //     is allowed alone) and must be one of Render's five regions (w8/415). It
 //     narrows the scope to the resources in that region, the region each reads
-//     back (w8/426), so a named `resource` in another region is outside it.
+//     back (w8/426), so a named `resource` of the scope in another region
+//     reads nothing, as Render's metrics read it (w6/356), or is outside the
+//     scope when policy.RegionBoundsNamed.
 //     Without `region`, the scope is read whole, whatever regions its
 //     resources name: every resource runs in bex's one data center, so a
 //     region partitions nothing (ADR128, w10/m1020), where Render answers 400
@@ -158,9 +169,10 @@ type ResolvedScope struct {
 //     The named resources are returned unread: the read authorizes the caller
 //     on each and resolves it to its id (ResolveNamed).
 //   - When `project` or `environment` is set, explicit `resource` IDs narrow
-//     the scope and every named resource must belong to that scope (else 400).
-//     When `resource` is omitted, policy.Keep filters out resource kinds the
-//     operation does not apply to.
+//     the scope and every named resource must belong to that scope, else the
+//     first that does not is a ScopeNotFound of kind "" (its Err a 400 naming
+//     the entry's index). When `resource` is omitted, policy.Keep filters out
+//     resource kinds the operation does not apply to.
 //   - Exceeding policy.MaxResources returns 400 with code `too_many_resources`.
 func ResolveScope(ctx context.Context, lister ScopeLister, req ScopeRequest, policy ScopePolicy) (ResolvedScope, error) {
 	if req.Environment != "" && policy.RequireProjectForEnvironment && req.Project == "" {
@@ -203,16 +215,20 @@ func ResolveScope(ctx context.Context, lister ScopeLister, req ScopeRequest, pol
 	return FilterScope(workspace, all, req, policy)
 }
 
-// FilterScope applies region validation, narrowing, explicit resource
-// membership checks, policy.Keep, and policy.MaxResources to an already
-// authorized project or environment resource listing.
+// FilterScope applies narrowing, explicit resource membership checks,
+// policy.Keep, region validation and narrowing, and policy.MaxResources to an
+// already authorized project or environment resource listing. A named
+// resource the scope does not hold answers before the region is judged, and
+// one it holds in another region reads nothing, as Render's REST /metrics
+// reads answer them (read live 2026-12-23, w6/356), unless
+// policy.RegionBoundsNamed.
 func FilterScope(workspace string, all []Resource, req ScopeRequest, policy ScopePolicy) (ResolvedScope, error) {
-	if req.Region != "" {
+	if policy.RegionBoundsNamed {
 		if err := resourcemeta.CheckRequestedRegion(req.Region); err != nil {
 			return ResolvedScope{}, err
 		}
+		all = InRegion(all, req.Region)
 	}
-	all = InRegion(all, req.Region)
 	if req.Narrow != nil {
 		all = slices.DeleteFunc(slices.Clone(all), func(r Resource) bool { return !req.Narrow(r) })
 	}
@@ -231,11 +247,11 @@ func FilterScope(workspace string, all []Resource, req ScopeRequest, policy Scop
 		for _, id := range want {
 			r, ok := byID[id]
 			if !ok {
-				// The entry's index, never the id: an id that names
-				// nothing in scope may be anything pasted into the list
-				// (w34-routine/438). It counts the non-blank entries
-				// (ScopeRequest.Trimmed).
-				return ResolvedScope{}, core.BadEntry("resource", slices.Index(req.Resources, id), "does not belong to the requested scope")
+				// Err names the entry's index, never the id: an id that
+				// names nothing in scope may be anything pasted into the
+				// list (w34-routine/438). REST /metrics repeats the id
+				// only when it is made of an id's characters.
+				return ResolvedScope{}, &ScopeNotFound{ID: id, Err: core.BadEntry("resource", slices.Index(req.Resources, id), "does not belong to the requested scope")}
 			}
 			selected = append(selected, r)
 		}
@@ -247,6 +263,12 @@ func FilterScope(workspace string, all []Resource, req ScopeRequest, policy Scop
 			}
 			selected = append(selected, r)
 		}
+	}
+	if !policy.RegionBoundsNamed {
+		if err := resourcemeta.CheckRequestedRegion(req.Region); err != nil {
+			return ResolvedScope{}, err
+		}
+		selected = InRegion(selected, req.Region)
 	}
 
 	if policy.MaxResources > 0 && len(selected) > policy.MaxResources {

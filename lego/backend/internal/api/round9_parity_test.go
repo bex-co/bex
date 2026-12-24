@@ -347,12 +347,12 @@ func TestRound9ProjectScopedLogsAndMetricsConformance(t *testing.T) {
 		conformDo(t, h, http.MethodGet, path, "", http.StatusOK)
 	}
 
-	// Refusals: unknown project/env -> 404; env outside project -> 400; region alone -> 400; outside resource -> 400.
+	// Refusals: unknown project/env -> 404; env outside project -> 400; region alone -> 400; outside resource -> 404, as Render's (w6/356).
 	conformDo(t, h, http.MethodGet, "/v1/metrics/cpu?project=prj-missing0000000000000", "", http.StatusNotFound)
 	conformDo(t, h, http.MethodGet, "/v1/metrics/cpu?environment=evm-missing0000000000000", "", http.StatusNotFound)
 	conformDo(t, h, http.MethodGet, "/v1/metrics/cpu?project="+prjID+"&environment="+envOut, "", http.StatusBadRequest)
 	conformDo(t, h, http.MethodGet, "/v1/metrics/cpu?region=oregon", "", http.StatusBadRequest)
-	conformDo(t, h, http.MethodGet, "/v1/metrics/cpu?project="+prjID+"&resource="+outID, "", http.StatusBadRequest)
+	conformDo(t, h, http.MethodGet, "/v1/metrics/cpu?project="+prjID+"&resource="+outID, "", http.StatusNotFound)
 
 	// Caps: 51 on /metrics/cpu and 31 on /metrics/bandwidth-sources -> 400 too_many_resources.
 	w = conformDo(t, h, http.MethodGet, "/v1/metrics/cpu?project="+prj51, "", http.StatusBadRequest)

@@ -174,11 +174,13 @@ func (s *Service) loadMetricScopeResources(ctx context.Context, projectID, envir
 }
 
 // errBlankResource answers a REST read naming a blank `resource` or
-// `service` (metricScopeFromQuery) as Render answers it, a resource that
-// exists nowhere (read live 2026-12-23, w6/348): 404 `not found: ` from
+// `service` alone (metricScopeFromQuery) as Render answers it, a resource
+// that exists nowhere (read live 2026-12-23, w6/348): 404 `not found: ` from
 // restNotFound, and `not found` on filters/path, which names no resource in
 // its 404. Every scope check before the lookup holds first, a region alone
-// included.
+// included. Beside a project or environment a blank one is a resource the
+// scope does not hold (savedsearch.FilterScope), `not found: ` on every read,
+// filters/path included (read live 2026-12-23, w6/356).
 var errBlankResource = namedNotFound("", core.NotFoundSentence("not found"))
 
 // authorizeScopeActivity refuses a project-wide metrics read to a caller

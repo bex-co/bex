@@ -121,6 +121,23 @@ func TestResolveScopeRules(t *testing.T) {
 	if _, err := ResolveScope(context.Background(), lister, ScopeRequest{Project: "prj-1", Resources: []string{"srv-outside"}}, logsPolicy); !errors.Is(err, core.ErrBadRequest) {
 		t.Fatalf("outside resource = %v, want 400", err)
 	}
+	// It is the first the scope does not hold, in the order named, a blank
+	// one included, kept with its id and judged before the region (w6/356).
+	for _, tc := range []struct {
+		resources    []string
+		region, want string
+	}{
+		{[]string{"dpg-db", "srv-outside", "srv-other"}, "", "srv-outside"},
+		{[]string{"", "dpg-db"}, "", ""},
+		{[]string{"dpg-db", ""}, "", ""},
+		{[]string{"srv-outside"}, "mars", "srv-outside"},
+	} {
+		_, err := ResolveScope(context.Background(), lister, ScopeRequest{Project: "prj-1", Region: tc.region, Resources: tc.resources}, ScopePolicy{MaxResources: 50})
+		var lost *ScopeNotFound
+		if !errors.Is(err, core.ErrBadRequest) || !errors.As(err, &lost) || lost.Kind != "" || lost.ID != tc.want {
+			t.Errorf("%q region=%q = %v, want the 400 of %q outside the scope", tc.resources, tc.region, err, tc.want)
+		}
+	}
 
 	// Metrics: environment alone is allowed, region with environment is allowed.
 	got, err = ResolveScope(context.Background(), lister, ScopeRequest{Environment: "evm-staging", Region: "oregon"}, metricsPolicy)
@@ -192,9 +209,18 @@ func TestResolveScopeRegion(t *testing.T) {
 		}
 	}
 
-	// A resource named outside the region is outside the scope.
-	if _, err := resolve(ScopeRequest{Project: "prj-1", Region: "frankfurt", Resources: []string{"srv-unstamped"}}); !errors.Is(err, core.ErrBadRequest) {
-		t.Errorf("oregon resource with region=frankfurt = %v, want 400", err)
+	// A resource of the scope named outside the region reads nothing, as
+	// Render's metrics read it (w6/356), and is outside the scope where the
+	// region bounds what a read may name (logs).
+	outside := ScopeRequest{Project: "prj-1", Region: "frankfurt", Resources: []string{"srv-unstamped", "dpg-fra"}}
+	if got, err := resolve(outside); err != nil || !slices.Equal(got.IDs, []string{"dpg-fra"}) {
+		t.Errorf("oregon and frankfurt resources with region=frankfurt = %v, %v; want [dpg-fra]", got.IDs, err)
+	}
+	bounded := policy
+	bounded.RegionBoundsNamed = true
+	var lost *ScopeNotFound
+	if _, err := ResolveScope(context.Background(), lister, outside, bounded); !errors.Is(err, core.ErrBadRequest) || !errors.As(err, &lost) || lost.ID != "srv-unstamped" {
+		t.Errorf("oregon resource with region=frankfurt bounding named = %v, want 400 naming srv-unstamped", err)
 	}
 	// No region over two regions reads every resource, in order.
 	for _, tc := range []struct {

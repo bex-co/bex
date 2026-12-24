@@ -342,7 +342,22 @@ func (s *Service) metricQuery(r *http.Request, metric string) (any, error) {
 // `resource` (and `service`) and Render's `project`/`environment`/`region`
 // query parameters (w34/m589, w4/m596).
 func (s *Service) datastoreMetricQuery(r *http.Request, metric string) (any, error) {
-	return s.serveDatastoreResources(r, keepMetricResource(metric), func(_, _ string) (string, error) { return metric, nil })
+	return s.serveDatastoreResources(r, keepMetricResource(metric), func(kind, _ string) (string, error) {
+		if kind == DatastoreService && serviceHasNoSeriesOf(metric) {
+			return "", nil
+		}
+		return metric, nil
+	})
+}
+
+// serviceHasNoSeriesOf reports whether metric is one of Render's Postgres
+// reads, replication-lag and the seven gauges, which answer a web service, a
+// cron job or a static site with 200 `[]`, named alone, beside its project or
+// beside a Postgres (read live 2026-12-23, w6/356), as active-connections
+// does (activeConnectionsMetric). bex's own datastore paths keep refusing a
+// service (datastoreKindMetric).
+func serviceHasNoSeriesOf(metric string) bool {
+	return metric == MetricReplicationLag || isPostgresGaugeMetric(metric)
 }
 
 // emptyDatastoreRead is base as a read of no resource judges it. metricFor
@@ -628,16 +643,22 @@ func restNotFound(err error) error {
 // /metrics read names that it cannot find, on every read, filters/path
 // included: 404 `not found: project: <id>` or `not found: environment: <id>`,
 // for one that exists nowhere and for an environment outside the project the
-// read names alike (read live 2026-12-23, w6/351). Every such refusal reads
-// alike, so the sentence tells a caller nothing the status did not, and a
-// scope the caller may not view still answers 403. It repeats the id only
-// when it is made of an id's characters (core.IDCharacters, ADR006).
+// read names alike (read live 2026-12-23, w6/351); and to a resource it names
+// beside a project or environment that does not hold it, `not found: <id>`,
+// whether it exists in another project, outside any or nowhere (read live
+// 2026-12-23, w6/356). Every such refusal reads alike, so the sentence tells
+// a caller nothing the status did not, and a scope the caller may not view
+// still answers 403. It repeats the id only when it is made of an id's
+// characters (core.IDCharacters, ADR006).
 func restScopeNotFound(err error) error {
 	var scope *savedsearch.ScopeNotFound
 	if !errors.As(err, &scope) {
 		return err
 	}
-	msg := "not found: " + scope.Kind
+	msg := "not found"
+	if scope.Kind != "" {
+		msg += ": " + scope.Kind
+	}
 	if core.IDCharacters.MatchString(scope.ID) {
 		msg += ": " + scope.ID
 	}

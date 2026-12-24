@@ -32,6 +32,7 @@ import (
 
 	"github.com/getkin/kin-openapi/openapi3"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
@@ -457,20 +458,19 @@ func TestRenderPostgresGaugesTakeAScope(t *testing.T) {
 }
 
 // w6/348: Render reads a blank `resource` or `service` as a resource that
-// exists nowhere, 404 `not found: `, named alone, beside a resource that
-// exists or beside a project, and `not found` on filters/path, after a
-// region alone and a parameter that does not parse (read 2026-12-23).
+// exists nowhere, 404 `not found: `, named alone or beside a resource that
+// exists, and `not found` on filters/path, after a region alone and a
+// parameter that does not parse (read 2026-12-23). Beside a project it is a
+// resource the project does not hold, `not found: ` on filters/path too
+// (TestRenderMetricsResourceOutsideItsScopeExistsNowhere, w6/356).
 func TestRenderMetricsBlankResourceExistsNowhere(t *testing.T) {
 	const ws = "tea-cli"
 	webID := ids.New(ids.Service)
 	web := conformApp("web", webID)
 	web.Labels[core.LabelTenant] = ws
-	h, srv := serverWith(t, &core.Base{
+	h, _ := serverWith(t, &core.Base{
 		Client: fakeClient(web), Namespace: "default", Workspace: fakeWorkspace{"client-1": ws},
 	}, Deps{APIKeys: newFakeKeyStore()})
-	srv.Metrics.Projects = &round9Projects{workspace: ws, byProject: map[string][]savedsearch.Resource{
-		"prj-c185th5c2rvvnhbfiltg": {{ID: webID, Type: appv1alpha1.TypeWebService}},
-	}}
 	contract, err := renderContractOnce()
 	if err != nil {
 		t.Fatal(err)
@@ -495,7 +495,6 @@ func TestRenderMetricsBlankResourceExistsNowhere(t *testing.T) {
 			scope + "=%20",
 			scope + "=&" + scope + "=" + webID,
 			scope + "=" + webID + "&" + scope + "=",
-			scope + "=&project=prj-c185th5c2rvvnhbfiltg",
 		} {
 			if path == "/metrics/http-latency" {
 				query += "&quantile=0.95"
@@ -516,6 +515,156 @@ func TestRenderMetricsBlankResourceExistsNowhere(t *testing.T) {
 	// A parameter that does not parse answers first.
 	if rec := do(t, h, http.MethodGet, "/v1/metrics/cpu?resource=&startTime=garbage", testToken, ""); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "startTime") {
 		t.Errorf("GET cpu?resource=&startTime=garbage = %d %s, want startTime's 400", rec.Code, rec.Body)
+	}
+}
+
+// w6/356: Render reads a resource named beside a project or environment that
+// does not hold it as one that exists nowhere, 404 `not found: <id>`, on every
+// /metrics path, filters/path and a blank resource included: one of another
+// project, one in no project, one that exists nowhere, the first such of
+// several in the order named. It answers after a parameter that does not
+// parse and before the window, a region outside Render's and a missing
+// quantile; one the scope holds in another region reads nothing (read
+// 2026-12-23 on the reference account's web service and Postgres, and two of
+// its projects).
+func TestRenderMetricsResourceOutsideItsScopeExistsNowhere(t *testing.T) {
+	const (
+		ws      = "tea-cli"
+		prjA    = "prj-c185th5c2rvvnhbfiltg"
+		prjB    = "prj-c185th5c2rvvnhbfilth"
+		envA    = "evm-c185th5c2rvvnhbfiltg"
+		missing = "srv-c185th5c2rvvnhbfiltj"
+		past    = "&endTime=2020-01-01T00:00:00Z" // an hour back from now ends before it starts
+	)
+	webA, webB, loose := ids.New(ids.Service), ids.New(ids.Service), ids.New(ids.Service)
+	pgA, pgB := ids.New(ids.Postgres), ids.New(ids.Postgres)
+	var apps []client.Object
+	for name, id := range map[string]string{"web-a": webA, "web-b": webB, "loose": loose} {
+		app := conformApp(name, id)
+		app.Spec.Type = appv1alpha1.TypeWebService
+		app.Labels[core.LabelTenant] = ws
+		apps = append(apps, app)
+	}
+	h, srv := serverWith(t, &core.Base{
+		Client: fakeClient(apps...), Namespace: "default", Workspace: fakeWorkspace{"client-1": ws},
+	}, Deps{APIKeys: newFakeKeyStore()})
+	srv.Metrics.Projects = &round9Projects{
+		workspace: ws,
+		byProject: map[string][]savedsearch.Resource{
+			prjA: {
+				{ID: webA, Type: appv1alpha1.TypeWebService, EnvironmentID: envA, Region: "oregon"},
+				{ID: pgA, Type: savedsearch.KindPostgres, EnvironmentID: envA, Region: "oregon"},
+			},
+			prjB: {
+				{ID: webB, Type: appv1alpha1.TypeWebService, Region: "oregon"},
+				{ID: pgB, Type: savedsearch.KindPostgres, Region: "oregon"},
+			},
+		},
+		envProj: map[string]string{envA: prjA},
+	}
+	read := func(query string) (int, string, string) {
+		t.Helper()
+		rec := do(t, h, http.MethodGet, "/v1"+query, testToken, "")
+		var body struct {
+			Message string `json:"message"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &body)
+		return rec.Code, body.Message, strings.TrimSpace(rec.Body.String())
+	}
+	contract, err := renderContractOnce()
+	if err != nil {
+		t.Fatal(err)
+	}
+	walked := 0
+	for path := range contract.document.Paths.Map() {
+		item := contract.document.Paths.Find(path)
+		if !strings.HasPrefix(path, "/metrics/") {
+			continue
+		}
+		if _, omitted := renderOperationOmissions[item.Get.OperationID]; omitted {
+			continue
+		}
+		walked++
+		in, out := webA, webB
+		if renderMetricsDatastorePaths[path] {
+			in, out = pgA, pgB
+		}
+		scope := renderMetricsScope(item) + "="
+		for query, want := range map[string]string{
+			scope + out + "&project=" + prjA:                       "not found: " + out,
+			scope + out + "&environment=" + envA:                   "not found: " + out,
+			scope + loose + "&project=" + prjA:                     "not found: " + loose,
+			scope + missing + "&project=" + prjA:                   "not found: " + missing,
+			scope + in + "&" + scope + out + "&project=" + prjA:    "not found: " + out,
+			scope + out + "&" + scope + loose + "&project=" + prjA: "not found: " + out,
+			scope + loose + "&" + scope + out + "&project=" + prjA: "not found: " + loose,
+			scope + out + "&" + scope + "&project=" + prjA:         "not found: " + out,
+			scope + "&" + scope + in + "&project=" + prjA:          "not found: ",
+			scope + "&project=" + prjA:                             "not found: ",
+			scope + "&environment=" + envA:                         "not found: ",
+			scope + out + "&project=" + prjA + "&region=mars":      "not found: " + out,
+			scope + out + "&project=" + prjA + "&region=oregon":    "not found: " + out,
+			// A value of other characters than an id's is not repeated (ADR006).
+			scope + "SRV-UPPER&project=" + prjA: "not found",
+		} {
+			if status, msg, body := read(path + "?" + query); status != http.StatusNotFound || msg != want {
+				t.Errorf("GET %s?%s = %d %s, want 404 %q", path, query, status, body, want)
+			}
+		}
+		// The window answers after it, on a read that takes one.
+		if path != "/metrics/filters/path" {
+			query := scope + out + "&project=" + prjA + "&startTime=2026-12-22T10:00:00Z" + past
+			if status, msg, body := read(path + "?" + query); status != http.StatusNotFound || msg != "not found: "+out {
+				t.Errorf("GET %s?%s = %d %s, want 404 %q", path, query, status, body, "not found: "+out)
+			}
+		}
+		// A parameter that does not parse answers first.
+		if status, msg, body := read(path + "?" + scope + out + "&project=" + prjA + "&foo=bar"); status != http.StatusBadRequest || !strings.Contains(msg, "foo") {
+			t.Errorf("GET %s with an undeclared parameter = %d %s, want its 400", path, status, body)
+		}
+		// One the scope holds in another region reads nothing.
+		query := scope + in + "&project=" + prjA + "&region=frankfurt"
+		if path == "/metrics/http-latency" {
+			query += "&quantile=0.95"
+		}
+		if status, _, body := read(path + "?" + query); status != http.StatusOK || body != "[]" {
+			t.Errorf("GET %s?%s = %d %s, want 200 []", path, query, status, body)
+		}
+	}
+	if walked < 20 {
+		t.Fatalf("walked %d /metrics paths, want every one the pinned document lists", walked)
+	}
+	for _, query := range []string{
+		"/metrics/cpu?resource=" + webB + "&project=" + prjA + "&startTime=bogus",
+		"/metrics/cpu?resource=" + webB + "&project=" + prjA + "&resolutionSeconds=10",
+	} {
+		if status, _, body := read(query); status != http.StatusBadRequest {
+			t.Errorf("GET %s = %d %s, want the parameter's 400 first", query, status, body)
+		}
+	}
+	// The instance and the quantile answer after it.
+	for _, query := range []string{
+		"/metrics/cpu?resource=" + webB + "&project=" + prjA + "&instance=bogus",
+		"/metrics/instance-count?resource=" + webB + "&project=" + prjA + "&instance=bogus",
+		"/metrics/http-latency?resource=" + webB + "&environment=" + envA,
+	} {
+		if status, msg, body := read(query); status != http.StatusNotFound || msg != "not found: "+webB {
+			t.Errorf("GET %s = %d %s, want 404 %q", query, status, body, "not found: "+webB)
+		}
+	}
+	// A web service named on a Postgres read answers no series, alone or
+	// beside its project.
+	for _, path := range []string{
+		"postgres-load", "postgres-database-size", "postgres-replication-slot-active",
+		"postgres-replication-slot-lag", "postgres-replication-slot-retained-wal",
+		"postgres-transaction-id-exhaustion", "postgres-transaction-id-exhaustion-limit",
+		"replication-lag", "disk-usage",
+	} {
+		for _, query := range []string{"?resource=" + webA, "?resource=" + webA + "&project=" + prjA} {
+			if status, _, body := read("/metrics/" + path + query); status != http.StatusOK || body != "[]" {
+				t.Errorf("GET %s%s = %d %s, want 200 []", path, query, status, body)
+			}
+		}
 	}
 }
 

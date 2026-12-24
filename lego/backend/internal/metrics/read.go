@@ -125,7 +125,10 @@ func (s *Service) namedDatastores(kind string) func(context.Context, savedsearch
 // whole. A caller without can_view_activity on its workspace is refused
 // outright (w9/m621): the read skips each resource it may not read, so a
 // Billing member would otherwise read an empty answer where every other
-// surface answers 403. A blank resource is refused once either holds.
+// surface answers 403. A blank resource the read names alone is refused once
+// either holds; one beside a project or environment is a resource the scope
+// does not hold, refused in its place among the others (filter), as Render
+// refuses it (read live 2026-12-23, w6/356).
 func (s *Service) loadMetricScope(ctx context.Context, read metricRead) (savedsearch.ResolvedScope, error) {
 	req := read.scope
 	var (
@@ -145,7 +148,7 @@ func (s *Service) loadMetricScope(ctx context.Context, read metricRead) (savedse
 		}
 		resolved, err = savedsearch.ResolveScope(ctx, nil, req, read.policy())
 	}
-	if err == nil && slices.Contains(req.Resources, "") {
+	if err == nil && !resolved.Scoped && slices.Contains(req.Resources, "") {
 		err = errBlankResource
 	}
 	return resolved, err
