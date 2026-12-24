@@ -156,12 +156,25 @@ func (a getMetricsArgs) path() string {
 }
 
 // groupByStatus and groupByHost are MetricQuery.GroupBy's per-status-code and
-// per-request-host breakdowns.
+// per-request-host breakdowns, and groupByStatusHost the two at once, which
+// REST's aggregateBy names with both values (parseRESTGroupBy, w6/358).
 const (
-	groupByStatus = "status"
-	groupByMethod = "method"
-	groupByHost   = "host"
+	groupByStatus     = "status"
+	groupByMethod     = "method"
+	groupByHost       = "host"
+	groupByStatusHost = groupByStatus + "," + groupByHost
 )
+
+// groupsByHost reports whether a breakdown has a request host axis, which
+// only the request-log store carries.
+func groupsByHost(groupBy string) bool {
+	return groupBy == groupByHost || groupBy == groupByStatusHost
+}
+
+// groupsByStatus reports whether a breakdown has a status code axis.
+func groupsByStatus(groupBy string) bool {
+	return groupBy == groupByStatus || groupBy == groupByStatusHost
+}
 
 // requestGroupBy maps Render's MCP request-count breakdown,
 // `aggregateHttpRequestCountsBy` (`statusCode|host`), onto MetricQuery.GroupBy.

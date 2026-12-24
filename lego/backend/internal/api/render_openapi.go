@@ -441,7 +441,12 @@ var renderQueryExtensions = map[string]map[string]struct{}{
 	// to read a disk's USED bytes (that route is bex-native, so ungated) but not
 	// its capacity, while GraphQL and MCP could read both. Found by the w1/m86
 	// parity audit.
-	"get-disk-capacity": {"kind": {}},
+	// Render's live disk-capacity, disk-usage and active-connections take
+	// `instance`, which their document does not declare, as cpu takes it
+	// (read 2026-12-24, w6/358; metrics.instanceTaken).
+	"get-disk-capacity":      {"kind": {}, "instance": {}},
+	"get-disk-usage":         {"instance": {}},
+	"get-active-connections": {"instance": {}},
 
 	// Bex's replica-percentage surface (w5/m89's aggregateAllMethod +
 	// w5/m90's percentage) on the eight App-metrics operations sharing
@@ -468,7 +473,12 @@ var renderQueryExtensions = map[string]map[string]struct{}{
 	// code as http-requests declares it (read 2026-12-23, w6/351).
 	"get-http-requests": {"percentage": {}, "aggregateAllMethod": {}, "statusCode": {}, "instance": {}},
 	"get-http-latency":  {"percentage": {}, "aggregateAllMethod": {}, "statusCode": {}, "instance": {}, "aggregateBy": {}},
-	"get-bandwidth":     {"percentage": {}, "aggregateAllMethod": {}},
+	// Render's live bandwidth, bandwidth-sources and replication-lag take
+	// `instance`, which their document does not declare, to refuse it as
+	// instance-count does (read 2026-12-24, w6/358).
+	"get-bandwidth":         {"percentage": {}, "aggregateAllMethod": {}, "instance": {}},
+	"get-bandwidth-sources": {"instance": {}},
+	"get-replication-lag":   {"instance": {}},
 	// Render's live filters/application takes `instance`, which its document
 	// does not declare, and lists only the instances it names (read
 	// 2026-12-22, w6/336).
@@ -476,14 +486,15 @@ var renderQueryExtensions = map[string]map[string]struct{}{
 	// Render's seven live Postgres gauge reads take the scope every other
 	// /metrics read declares, which their document does not (read 2026-12-23,
 	// w6/348): a project's or environment's Postgres, `service` as an alias of
-	// `resource`, and a region beside a project or environment.
-	"get-postgres-load":                            postgresGaugeScope,
-	"get-postgres-database-size":                   postgresGaugeScope,
-	"get-postgres-replication-slot-active":         postgresGaugeScope,
-	"get-postgres-replication-slot-lag":            postgresGaugeScope,
-	"get-postgres-replication-slot-retained-wal":   postgresGaugeScope,
-	"get-postgres-transaction-id-exhaustion":       postgresGaugeScope,
-	"get-postgres-transaction-id-exhaustion-limit": postgresGaugeScope,
+	// `resource`, and a region beside a project or environment. They take
+	// `instance` to refuse it (read 2026-12-24, w6/358).
+	"get-postgres-load":                            postgresGaugeQuery,
+	"get-postgres-database-size":                   postgresGaugeQuery,
+	"get-postgres-replication-slot-active":         postgresGaugeQuery,
+	"get-postgres-replication-slot-lag":            postgresGaugeQuery,
+	"get-postgres-replication-slot-retained-wal":   postgresGaugeQuery,
+	"get-postgres-transaction-id-exhaustion":       postgresGaugeQuery,
+	"get-postgres-transaction-id-exhaustion-limit": postgresGaugeQuery,
 
 	// The audit-log lists answer only Render's events, the closed enum its
 	// SDKs read, unless includeBexEvents=true asks for bex's own rows beside
@@ -496,9 +507,9 @@ var renderQueryExtensions = map[string]map[string]struct{}{
 	"list-events": {"includeBexEvents": {}},
 }
 
-// postgresGaugeScope is the scope Render's live Postgres gauge reads take
-// beyond `resource` (renderQueryExtensions).
-var postgresGaugeScope = map[string]struct{}{"project": {}, "environment": {}, "service": {}, "region": {}}
+// postgresGaugeQuery is what Render's live Postgres gauge reads take beyond
+// `resource` (renderQueryExtensions).
+var postgresGaugeQuery = map[string]struct{}{"project": {}, "environment": {}, "service": {}, "region": {}, "instance": {}}
 
 // admitBexEventTypes lets list-events' `type` name bex's own event types when
 // includeBexEvents=true opts into them (w22/m984): it drops `type` from the
@@ -533,6 +544,31 @@ func judgeStatusCodeFirst(operationID string, r *http.Request) error {
 		return nil
 	}
 	return metrics.CheckRESTStatusCode(r.URL.Query())
+}
+
+// judgeAggregateBy refuses http-requests' aggregateBy as Render's live read
+// does (read 2026-12-24, w6/358; metrics.CheckRESTGroupBy): each value,
+// repeated or comma-separated, judged after a startTime, endTime or
+// resolutionSeconds that does not parse and before resolutionSeconds under
+// 30. It leaves aggregateBy out of the validation clone, whose one-value enum
+// would refuse a breakdown by status code and host, as http-latency, which
+// does not declare it, leaves it to its handler. The handler reads the
+// original request.
+func judgeAggregateBy(operationID string, validationRequest *http.Request) error {
+	if operationID != "get-http-requests" {
+		return nil
+	}
+	query := validationRequest.URL.Query()
+	if !query.Has("aggregateBy") {
+		return nil
+	}
+	refusal := metrics.CheckRESTGroupBy(query)
+	query.Del("aggregateBy")
+	validationRequest.URL.RawQuery = query.Encode()
+	if refusal == nil || !metricQueryConverts(query) {
+		return nil
+	}
+	return refusal
 }
 
 // judgeLogLabel refuses list-logs-values' label as Render's live read does
@@ -584,16 +620,41 @@ func ownerRequiredError() error {
 // as RFC 3339, a blank one included, and limit as an integer (read live
 // 2026-12-23, w6/348).
 func logQueryConverts(query url.Values) bool {
+	if !queryTimesConvert(query) {
+		return false
+	}
+	if query.Has("limit") {
+		if _, err := strconv.Atoi(query.Get("limit")); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// metricQueryConverts reports whether a /metrics read's window converts as
+// Render decodes it before it judges an aggregateBy: startTime and endTime
+// as RFC 3339, and resolutionSeconds as a number (read live 2026-12-24,
+// w6/358).
+func metricQueryConverts(query url.Values) bool {
+	if !queryTimesConvert(query) {
+		return false
+	}
+	if query.Has("resolutionSeconds") {
+		if _, err := strconv.ParseFloat(query.Get("resolutionSeconds"), 64); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// queryTimesConvert reports whether startTime and endTime, where present,
+// convert as RFC 3339, a blank one included.
+func queryTimesConvert(query url.Values) bool {
 	for _, name := range []string{"startTime", "endTime"} {
 		if query.Has(name) {
 			if _, err := time.Parse(time.RFC3339, query.Get(name)); err != nil {
 				return false
 			}
-		}
-	}
-	if query.Has("limit") {
-		if _, err := strconv.Atoi(query.Get("limit")); err != nil {
-			return false
 		}
 	}
 	return true
@@ -1338,6 +1399,10 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		core.WriteErr(w, err)
 		return
 	}
+	if err := judgeAggregateBy(operationID, validationRequest); err != nil {
+		core.WriteErr(w, err)
+		return
+	}
 	ownerRefusal := judgeLogOwner(operationID, validationRequest)
 	if ownerRefusal != nil && logQueryConverts(validationRequest.URL.Query()) {
 		core.WriteErr(w, ownerRefusal)
@@ -1708,12 +1773,6 @@ var renderOperationRefusals = map[string]map[string]renderOperationRefusal{
 	"get-http-latency": {"quantile": {refuse: func(_ string, value any) error {
 		text, _ := value.(string)
 		return metrics.UnparsedInput("quantile", text)
-	}}},
-	// An aggregateBy outside the enum is Render's live sentence, as on
-	// http-latency, which judges it in the handler (read 2026-12-23, w6/351).
-	"get-http-requests": {"aggregateBy": {refuse: func(_ string, value any) error {
-		text, _ := value.(string)
-		return metrics.InvalidValue("aggregateBy", text)
 	}}},
 }
 

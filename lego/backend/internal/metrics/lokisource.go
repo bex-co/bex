@@ -302,7 +302,7 @@ func lokiRequestPipeline(req RequestMetricsRequest, latency bool, entryWindow st
 	if latency {
 		fields = append(fields, `latency_ns="Duration"`)
 	}
-	if hostFilter != "" || lokiGroupLabel(req.GroupBy) == lokiLabelRequestHost {
+	if hostFilter != "" || groupsByHost(req.GroupBy) {
 		fields = append(fields, lokiLabelRequestHost+`="RequestHost"`)
 	}
 	if pathFilter != "" {
@@ -634,6 +634,8 @@ func lokiGroupLabel(groupBy string) string {
 	case groupByHost:
 		// Not a stream label: lokiRequestPipeline extracts it from each line.
 		return lokiLabelRequestHost
+	case groupByStatusHost:
+		return "status, " + lokiLabelRequestHost
 	default:
 		return ""
 	}

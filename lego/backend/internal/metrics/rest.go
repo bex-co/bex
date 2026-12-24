@@ -104,13 +104,20 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		handle(seg, read)
 	}
 	for seg, metric := range datastoreMetricPaths {
-		handle(seg, func(r *http.Request) (any, error) { return s.datastoreMetricQuery(r, metric) })
+		instance := instanceUnread
+		switch {
+		case seg == "disk-capacity":
+			instance = instanceTaken
+		case serviceHasNoSeriesOf(metric):
+			instance = instanceRefused
+		}
+		handle(seg, func(r *http.Request) (any, error) { return s.datastoreMetricQuery(r, metric, instance) })
 	}
 	// Render's own datastore paths (w1/m155). Render's query has no `kind`, so
 	// the resource id's prefix names it (datastoreKindFor).
-	handle("disk-usage", func(r *http.Request) (any, error) { return s.datastoreMetricQuery(r, MetricDisk) })
+	handle("disk-usage", func(r *http.Request) (any, error) { return s.datastoreMetricQuery(r, MetricDisk, instanceTaken) })
 	handle("active-connections", func(r *http.Request) (any, error) {
-		return s.serveDatastoreResources(r, keepActiveConnectionsResource, activeConnectionsMetric)
+		return s.serveDatastoreResources(r, keepActiveConnectionsResource, activeConnectionsMetric, instanceTaken)
 	})
 	handle("filters/application", s.applicationFilters)
 	handle("filters/http", s.httpFilters)
@@ -314,12 +321,7 @@ func (s *Service) metricQuery(r *http.Request, metric string) (any, error) {
 		maxResources: maxMetricResources,
 		keep:         keepMetricResource(metric),
 		named:        s.namedResources,
-		arguments: func(scopeErr error) error {
-			if parseErr != nil {
-				return parseErr
-			}
-			return instanceRefusal(metric, v, scopeErr, scopeReq)
-		},
+		arguments:    instanceArguments(parseErr, instanceFilterSupported(metric), v, scopeReq),
 		judge: func() error {
 			if err := checkRESTMetricArgs(q, scopeReq.Resources); err != nil {
 				return err
@@ -341,14 +343,32 @@ func (s *Service) metricQuery(r *http.Request, metric string) (any, error) {
 // disk-capacity/replication-lag/db-connections/...), honoring repeatable
 // `resource` (and `service`) and Render's `project`/`environment`/`region`
 // query parameters (w34/m589, w4/m596).
-func (s *Service) datastoreMetricQuery(r *http.Request, metric string) (any, error) {
+func (s *Service) datastoreMetricQuery(r *http.Request, metric string, instance datastoreInstance) (any, error) {
 	return s.serveDatastoreResources(r, keepMetricResource(metric), func(kind, _ string) (string, error) {
 		if kind == DatastoreService && serviceHasNoSeriesOf(metric) {
 			return "", nil
 		}
 		return metric, nil
-	})
+	}, instance)
 }
+
+// datastoreInstance is how a REST datastore read answers `instance`, which
+// Render's document declares on none of them (read live 2026-12-24, w6/358).
+type datastoreInstance uint8
+
+const (
+	// instanceUnread: bex's own datastore paths read no instance.
+	instanceUnread datastoreInstance = iota
+	// instanceRefused: Render's replication-lag and Postgres gauges refuse
+	// any instance (instanceArgument).
+	instanceRefused
+	// instanceTaken: Render's disk-usage, disk-capacity and
+	// active-connections take it as cpu does: an id of no instance's shape is
+	// refused, the resource each names is looked up once the window holds,
+	// and the read keeps the series of the instances named, none of a
+	// Postgres's or Key Value's on Render, whose ids name no instance.
+	instanceTaken
+)
 
 // serviceHasNoSeriesOf reports whether metric is one of Render's Postgres
 // reads, replication-lag and the seven gauges, which answer a web service, a
@@ -368,7 +388,7 @@ func emptyDatastoreRead(base DatastoreMetricQuery, metricFor func(kind, resource
 	return base
 }
 
-func (s *Service) serveDatastoreResources(r *http.Request, keep func(savedsearch.Resource) bool, metricFor func(kind, resource string) (string, error)) (any, error) {
+func (s *Service) serveDatastoreResources(r *http.Request, keep func(savedsearch.Resource) bool, metricFor func(kind, resource string) (string, error), instance datastoreInstance) (any, error) {
 	// The scope resolves (and authorizes) first, and a resource the caller
 	// cannot read gives way to the arguments' refusal, like metricQuery.
 	// Render's document asks for one Postgres at a time on the gauges whose
@@ -377,18 +397,26 @@ func (s *Service) serveDatastoreResources(r *http.Request, keep func(savedsearch
 	v := r.URL.Query()
 	scopeReq := metricScopeFromQuery(v)
 	_, base, parseErr := parseDatastoreMetricParams(r)
-	resolved, err := s.openMetricRead(r.Context(), metricRead{
+	var instances []string
+	if instance == instanceTaken {
+		instances = v["instance"]
+	}
+	read := metricRead{
 		scope:        scopeReq,
 		maxResources: maxMetricResources,
 		keep:         keep,
 		named:        s.namedDatastores(v.Get("kind")),
 		parseErr:     parseErr,
 		judge:        func() error { return s.checkEmptyDatastoreRead(emptyDatastoreRead(base, metricFor)) },
-	})
+	}
+	if instance != instanceUnread {
+		read.arguments = instanceArguments(parseErr, instance == instanceTaken, v, scopeReq)
+	}
+	resolved, err := s.openMetricRead(r.Context(), read)
 	if err != nil {
 		return nil, restNotFound(err)
 	}
-	series, err := s.datastoreSeries(r.Context(), base, scopeReq, resolved, metricFor)
+	series, err := s.datastoreSeries(r.Context(), base, scopeReq, resolved, metricFor, instances)
 	if err != nil {
 		return nil, err
 	}
@@ -524,11 +552,11 @@ func CheckRESTStatusCode(v url.Values) error {
 	return err
 }
 
-// InvalidValue is Render's REST refusal of a /metrics parameter whose value
+// invalidValue is Render's REST refusal of a /metrics parameter whose value
 // is not one it takes, `field <name> has invalid value: <v>` (read live
 // 2026-12-23, w6/351). It repeats the value only when it is made of an id's
 // characters (core.IDCharacters, ADR006).
-func InvalidValue(field, value string) error {
+func invalidValue(field, value string) error {
 	msg := "field " + field + " has invalid value"
 	if core.IDCharacters.MatchString(value) {
 		msg += ": " + value
@@ -537,50 +565,87 @@ func InvalidValue(field, value string) error {
 }
 
 // parseRESTGroupBy reads aggregateBy as Render's live http-requests and
-// http-latency take it (read 2026-12-23, w6/351): `statusCode` or `host`,
-// spelled so, and anything else, an empty value or `HOST` included, refused
-// as InvalidValue. Render reads two values as one breakdown by both; bex
-// reads the first.
+// http-latency take it (read 2026-12-23 and 2026-12-24, w6/351, w6/358):
+// `statusCode` or `host`, spelled so, each value repeated or
+// comma-separated, and the two together one breakdown by both. Any other, an
+// empty one or `HOST` included, is refused as invalidValue naming it.
 func parseRESTGroupBy(v url.Values) (string, error) {
-	var groupBy string
-	for i, by := range v["aggregateBy"] {
-		group, ok := restGroupBys[by]
-		if !ok {
-			return "", InvalidValue("aggregateBy", by)
-		}
-		if i == 0 {
-			groupBy = group
+	var status, host bool
+	for _, value := range v["aggregateBy"] {
+		for _, by := range strings.Split(value, ",") {
+			switch by {
+			case "statusCode":
+				status = true
+			case "host":
+				host = true
+			default:
+				return "", invalidValue("aggregateBy", by)
+			}
 		}
 	}
-	return groupBy, nil
+	switch {
+	case status && host:
+		return groupByStatusHost, nil
+	case status:
+		return groupByStatus, nil
+	case host:
+		return groupByHost, nil
+	}
+	return "", nil
 }
 
-// restGroupBys are the aggregateBy values REST takes, and the breakdown each
-// names.
-var restGroupBys = map[string]string{"statusCode": groupByStatus, "host": groupByHost}
+// CheckRESTGroupBy refuses the aggregateBy of a REST http-requests read as
+// parseRESTGroupBy does, which the REST gate judges in Render's place.
+func CheckRESTGroupBy(v url.Values) error {
+	_, err := parseRESTGroupBy(v)
+	return err
+}
 
 // errInstanceNotAFilter is Render's REST refusal of `instance` on a read
 // whose series have no instance: instance-count, cpu-target, memory-target,
-// http-requests and http-latency answer any instance, a well-formed or an
-// empty one included, with it (read live 2026-12-23, w6/351).
+// http-requests, http-latency, bandwidth, bandwidth-sources, replication-lag
+// and the seven Postgres gauges answer any instance, a well-formed or an
+// empty one included, with it (read live 2026-12-23 and 2026-12-24, w6/351,
+// w6/358).
 var errInstanceNotAFilter = core.BadRequestSentence("invalid filter for query name")
 
-// instanceRefusal is errInstanceNotAFilter for a read of metric that names an
-// instance, given scopeErr from resolving its scope, where Render judges it:
-// after a parameter that does not parse, a region alone or outside Render's,
-// and the 404 of a project or environment, and before a read that names
-// nothing, a resource's 404 and every other argument (read live 2026-12-23,
-// w6/351). It is nil where the scope's refusal answers first, and
-// argumentsBeforeResource orders it among the rest as a parameter that does
-// not parse.
-func instanceRefusal(metric string, v url.Values, scopeErr error, scope savedsearch.ScopeRequest) error {
-	if !v.Has("instance") || instanceFilterSupported(metric) {
+// instanceArgument is how a REST read that names an instance judges it among
+// its arguments, given scopeErr from resolving its scope, where Render's live
+// reads judge it: after a parameter that does not parse, a region alone or
+// beside resources alone, and the 404 of a project or environment, and before
+// a read that names nothing, a resource's 404 and the window (read live
+// 2026-12-23 and 2026-12-24, w6/351, w6/358). A read that takes instances
+// refuses an id of no instance's shape (checkInstanceIDs), here only when the
+// scope did not resolve: a resolved read judges it beside the resources it
+// resolved (checkRESTMetricArgs, datastoreSeries). Any other read refuses
+// every instance (errInstanceNotAFilter). It is nil where the scope's refusal
+// answers first, and argumentsBeforeResource orders it among the rest as a
+// parameter that does not parse.
+func instanceArgument(takes bool, v url.Values, scopeErr error, scope savedsearch.ScopeRequest) error {
+	if !v.Has("instance") {
 		return nil
 	}
 	if scopeErr != nil && (scope.Project != "" || scope.Environment != "" || errors.Is(scopeErr, savedsearch.ErrMetricsRegionAlone)) {
 		return nil
 	}
-	return errInstanceNotAFilter
+	if !takes {
+		return errInstanceNotAFilter
+	}
+	if scopeErr == nil {
+		return nil
+	}
+	return checkInstanceIDs(v["instance"], scope.Resources)
+}
+
+// instanceArguments judges a REST read's arguments for metricRead: a
+// parameter that does not parse, then its instance (instanceArgument).
+func instanceArguments(parseErr error, takes bool, v url.Values, scope savedsearch.ScopeRequest) func(error) error {
+	return func(scopeErr error) error {
+		if parseErr != nil {
+			return parseErr
+		}
+		return instanceArgument(takes, v, scopeErr, scope)
+	}
 }
 
 // checkRESTMetricArgs refuses what Render's REST read judges once its
@@ -673,10 +738,6 @@ func parseMetricParams(r *http.Request) (savedsearch.ScopeRequest, MetricQuery, 
 	if err != nil {
 		return savedsearch.ScopeRequest{}, MetricQuery{}, err
 	}
-	groupBy, err := parseRESTGroupBy(v)
-	if err != nil {
-		return savedsearch.ScopeRequest{}, MetricQuery{}, err
-	}
 	cpuAgg, err := parseCPUAggregation("aggregationMethod", v.Get("aggregationMethod"))
 	if err != nil {
 		return savedsearch.ScopeRequest{}, MetricQuery{}, err
@@ -689,7 +750,6 @@ func parseMetricParams(r *http.Request) (savedsearch.ScopeRequest, MetricQuery, 
 		// host/path are parsed only so Metrics can refuse them (see MetricQuery.Hosts).
 		Hosts:      nonEmptyValues(v["host"]),
 		Paths:      nonEmptyValues(v["path"]),
-		GroupBy:    groupBy,
 		Percentage: v.Get("percentage") == "true",
 		Instances:  v["instance"],
 	}
@@ -719,6 +779,11 @@ func parseMetricParams(r *http.Request) (savedsearch.ScopeRequest, MetricQuery, 
 	if len(q.Quantiles) == 1 {
 		q.Quantile = q.Quantiles[0]
 		q.QuantileSet = true
+	}
+	// After the quantile, as Render's http-latency judges it (read live
+	// 2026-12-24, w6/358).
+	if q.GroupBy, err = parseRESTGroupBy(v); err != nil {
+		return savedsearch.ScopeRequest{}, MetricQuery{}, err
 	}
 	if method := v.Get("aggregateAllMethod"); method != "" {
 		replica, aggMax, parseErr := parseReplicaAggregate(method)

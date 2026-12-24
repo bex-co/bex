@@ -49,10 +49,10 @@ func (s *Service) metricSeries(ctx context.Context, q MetricQuery, scope savedse
 		return nil, err
 	}
 	// Render looks up the resource an instance id names once the window
-	// holds, on a read that names its resources, and answers 404 when it does
-	// not exist (read live 2026-12-22, w6/342), as filters/application does
-	// (w6/336).
-	if len(q.Instances) > 0 && instanceFilterSupported(q.Metric) && !resolved.Scoped {
+	// holds, and answers 404 when it does not exist (read live 2026-12-22,
+	// w6/342), as filters/application does (w6/336), on a read of a project
+	// or environment too (read live 2026-12-24, w6/358).
+	if len(q.Instances) > 0 && instanceFilterSupported(q.Metric) {
 		if err := s.checkMetricNonPlanArgs(q); err != nil {
 			return nil, err
 		}
@@ -98,10 +98,25 @@ func (s *Service) metricSeries(ctx context.Context, q MetricQuery, scope savedse
 }
 
 // datastoreSeries reads base of each datastore in resolved, merged into one
-// answer. metricFor names the metric a resource of a kind reads.
-func (s *Service) datastoreSeries(ctx context.Context, base DatastoreMetricQuery, scope savedsearch.ScopeRequest, resolved savedsearch.ResolvedScope, metricFor func(kind, resource string) (string, error)) ([]MetricSeries, error) {
+// answer, of each only the series of instances when it names any
+// (instanceTaken). metricFor names the metric a resource of a kind reads.
+func (s *Service) datastoreSeries(ctx context.Context, base DatastoreMetricQuery, scope savedsearch.ScopeRequest, resolved savedsearch.ResolvedScope, metricFor func(kind, resource string) (string, error), instances []string) ([]MetricSeries, error) {
 	if err := checkFanOut(len(resolved.IDs), 1, 1); err != nil {
 		return nil, err
+	}
+	// As on cpu (metricSeries): an id of no instance's shape before the
+	// window, and the resource each names once the window holds (read live
+	// 2026-12-24, w6/358).
+	if len(instances) > 0 {
+		if err := checkInstanceIDs(instances, slices.Concat(scope.Resources, resolved.IDs)); err != nil {
+			return nil, err
+		}
+		if err := s.checkEmptyDatastoreRead(emptyDatastoreRead(base, metricFor)); err != nil {
+			return nil, err
+		}
+		if err := s.checkInstanceResources(core.WithAuditVerb(ctx, AuditVerbMetrics), instances, resolved.IDs); err != nil {
+			return nil, err
+		}
 	}
 	if len(resolved.IDs) == 0 {
 		return nil, s.checkEmptyDatastoreRead(emptyDatastoreRead(base, metricFor))
@@ -161,6 +176,9 @@ func (s *Service) datastoreSeries(ctx context.Context, base DatastoreMetricQuery
 				continue
 			}
 			return nil, err
+		}
+		if len(instances) > 0 {
+			series = filterSeriesByInstances(res, instances, series, nil)
 		}
 		projectPublicReplicaLagLabels(q.Metric, series)
 		all = append(all, series...)

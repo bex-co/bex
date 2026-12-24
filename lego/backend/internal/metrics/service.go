@@ -200,7 +200,7 @@ type MetricQuery struct {
 	// core.ErrLogStoreUnavailable, never a silently-unfiltered Prometheus result.
 	Hosts   []string
 	Paths   []string
-	GroupBy string // request group-by: "status" | "method" | "host" | "" (checkGroupBy)
+	GroupBy string // request group-by: "status" | "method" | "host" | "status,host" | "" (checkGroupBy)
 	// Instances selects public instance ids (m87) for cpu/memory and their
 	// limit series. Empty means all instances. Oversized/blank values error;
 	// unresolved selectors yield an empty result rather than broadening (w5/m89).
@@ -918,7 +918,7 @@ func checkMetricFilters(q MetricQuery) (MetricQuery, error) {
 // status or method breakdown stay open on every plan, as do the filter
 // value reads (MetricsFilters, PathFilterSuggestions).
 func (s *Service) requireRequestFilters(ctx context.Context, workspace string, q MetricQuery) error {
-	if len(q.Hosts) == 0 && len(q.Paths) == 0 && q.GroupBy != groupByHost {
+	if len(q.Hosts) == 0 && len(q.Paths) == 0 && !groupsByHost(q.GroupBy) {
 		return nil
 	}
 	return s.RequirePlanFeature(ctx, workspace, core.FeatureRequestFilters)
@@ -1551,7 +1551,7 @@ func (s *Service) requestMetric(ctx context.Context, q MetricQuery, app *appv1al
 	// A per-host breakdown is served from there for the same reason, and never
 	// falls back to the counter below: it has no host, so it would answer one
 	// unlabelled series as if it were the breakdown.
-	if len(q.Hosts) > 0 || len(q.Paths) > 0 || q.GroupBy == groupByHost {
+	if len(q.Hosts) > 0 || len(q.Paths) > 0 || groupsByHost(q.GroupBy) {
 		if s.RequestLogMetrics == nil {
 			return nil, core.ErrLogStoreUnavailable
 		}

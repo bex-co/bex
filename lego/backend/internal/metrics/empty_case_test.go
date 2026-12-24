@@ -234,10 +234,12 @@ func TestEmptyScopeRefusesWhatAResourceRefuses(t *testing.T) {
 func TestEmptyScopeStillAnswersAValidRead(t *testing.T) {
 	const empty = 2
 	reads := map[string]refusal{
-		"REST filters/http":               restRefusal("/v1/metrics/filters/http", "statusCode=5xx&host=example.com"),
-		"REST filters/path":               restRefusal("/v1/metrics/filters/path", "path=/api/*"),
-		"REST http-requests":              restRefusal("/v1/metrics/http-requests", "path=/api/*&host=example.com&statusCode=500"),
-		"REST cpu":                        restRefusal("/v1/metrics/cpu", "instance=srv-c185th5c2rvvnhbfilt0-abcde&aggregationMethod=MAX&percentage=true"),
+		"REST filters/http":  restRefusal("/v1/metrics/filters/http", "statusCode=5xx&host=example.com"),
+		"REST filters/path":  restRefusal("/v1/metrics/filters/path", "path=/api/*"),
+		"REST http-requests": restRefusal("/v1/metrics/http-requests", "path=/api/*&host=example.com&statusCode=500"),
+		// No instance: a project read looks up the resource one names, and
+		// answers 404 when it exists nowhere, as Render's does (w6/358).
+		"REST cpu":                        restRefusal("/v1/metrics/cpu", "aggregationMethod=MAX&percentage=true"),
 		"REST disk":                       restRefusal("/v1/metrics/disk", "kind=service"),
 		"REST disk-usage":                 restRefusal("/v1/metrics/disk-usage", "startTime=1970-01-12T12:00:00Z"),
 		"GraphQL metricsFilters":          gqlRefusal(`{ metricsFilters(query: {type: "HTTP", filters: [%s, {field: "STATUS_CODE", values: ["5xx"]}], outputFilters: ["HOST", "STATUS_CODE"]}) { values { field } } }`),

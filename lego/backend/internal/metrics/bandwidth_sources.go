@@ -183,7 +183,8 @@ func (s *Service) bandwidthSources(r *http.Request) (any, error) {
 	// cannot read gives way to the window's refusal, like metricQuery. The
 	// floor is judged after the resource, as Render judges it (read live
 	// 2026-12-22, w6/329).
-	scopeReq := metricScopeFromQuery(r.URL.Query())
+	v := r.URL.Query()
+	scopeReq := metricScopeFromQuery(v)
 	_, q, parseErr := parseMetricParams(r)
 	// An omitted startTime opens the window an hour before now, whatever
 	// endTime says, so an endTime alone before 2025-03-09 is an empty window,
@@ -195,7 +196,7 @@ func (s *Service) bandwidthSources(r *http.Request) (any, error) {
 		maxResources: maxBandwidthSourceResources,
 		keep:         keepMetricResource(MetricBandwidth),
 		named:        s.namedResources,
-		parseErr:     parseErr,
+		arguments:    instanceArguments(parseErr, false, v, scopeReq),
 		judge:        func() error { return core.ValidateQueryRange(q.Start, q.End) },
 	})
 	if err != nil {
@@ -263,14 +264,15 @@ func (s *Service) bandwidth(r *http.Request) (any, error) {
 	// The scope resolves (and authorizes) first, and a resource the caller
 	// cannot read gives way to the arguments' refusal, as on every /metrics
 	// read (argumentsBeforeResource).
-	scopeReq := metricScopeFromQuery(r.URL.Query())
+	v := r.URL.Query()
+	scopeReq := metricScopeFromQuery(v)
 	_, q, parseErr := parseMetricParams(r)
 	resolved, err := s.openMetricRead(r.Context(), metricRead{
 		scope:        scopeReq,
 		maxResources: maxMetricResources,
 		keep:         keepBandwidthService,
 		named:        s.namedResources,
-		parseErr:     parseErr,
+		arguments:    instanceArguments(parseErr, false, v, scopeReq),
 		judge: func() error {
 			read, _, err := s.bandwidthHours(q, s.Now())
 			if err != nil {

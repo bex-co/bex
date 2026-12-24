@@ -231,6 +231,7 @@ func TestRecordedReadsThatStayOnLoki(t *testing.T) {
 		"host filter":       func(r *RequestMetricsRequest) { r.Hosts = []string{"web.example.com"} },
 		"path filter":       func(r *RequestMetricsRequest) { r.Paths = []string{"/api/*"} },
 		"host breakdown":    func(r *RequestMetricsRequest) { r.GroupBy = "host" },
+		"status and host":   func(r *RequestMetricsRequest) { r.GroupBy = groupByStatusHost },
 		"latency by method": func(r *RequestMetricsRequest) { r.Metric, r.GroupBy = MetricHTTPLatency, "method" },
 		"sub-minute step":   func(r *RequestMetricsRequest) { r.Resolution = 30 * time.Second },
 		"off-minute step":   func(r *RequestMetricsRequest) { r.Resolution = 90 * time.Second },

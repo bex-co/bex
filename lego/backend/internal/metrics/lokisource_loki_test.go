@@ -576,9 +576,11 @@ func TestLokiRequestReadsMatchOneClippedReadOnLoki(t *testing.T) {
 		{"count", RequestMetricsRequest{Metric: MetricHTTPRequests}},
 		{"count by status", RequestMetricsRequest{Metric: MetricHTTPRequests, GroupBy: "status"}},
 		{"count by host", RequestMetricsRequest{Metric: MetricHTTPRequests, GroupBy: groupByHost}},
+		{"count by status and host", RequestMetricsRequest{Metric: MetricHTTPRequests, GroupBy: groupByStatusHost}},
 		{"count of a host", RequestMetricsRequest{Metric: MetricHTTPRequests, Hosts: []string{host}}},
 		{"p90", RequestMetricsRequest{Metric: MetricHTTPLatency, Quantile: 0.9}},
 		{"p50 by status", RequestMetricsRequest{Metric: MetricHTTPLatency, Quantile: 0.5, GroupBy: "status"}},
+		{"p50 by status and host", RequestMetricsRequest{Metric: MetricHTTPLatency, Quantile: 0.5, GroupBy: groupByStatusHost}},
 		{"p90 of a host", RequestMetricsRequest{Metric: MetricHTTPLatency, Quantile: 0.9, Hosts: []string{host}}},
 	}
 	got := map[string]map[string]map[string]float64{}
@@ -593,6 +595,19 @@ func TestLokiRequestReadsMatchOneClippedReadOnLoki(t *testing.T) {
 			}
 		})
 	}
+	// REST's aggregateBy=statusCode&aggregateBy=host (w6/358): the status
+	// breakdown, each series labelled with the one host too.
+	t.Run("a breakdown by status and host is the status breakdown of the one host", func(t *testing.T) {
+		for both, status := range map[string]string{"count by status and host": "count by status", "p50 by status and host": "p50 by status"} {
+			want := map[string]map[string]float64{}
+			for key, pts := range got[status] {
+				want[key+groupByHost+"\x00"+host+"\x00"] = pts
+			}
+			if !maps.EqualFunc(got[both], want, maps.Equal) {
+				t.Errorf("%s = %v, want %s's series labelled host=%s: %v", both, got[both], status, host, want)
+			}
+		}
+	})
 	t.Run("a host every line matches reads the same as no filter", func(t *testing.T) {
 		if !maps.EqualFunc(got["count"], got["count of a host"], maps.Equal) {
 			t.Errorf("count %v, of the host %v", got["count"], got["count of a host"])

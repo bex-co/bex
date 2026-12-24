@@ -76,7 +76,7 @@ const (
 // restStatusCode renames a per-status breakdown's source label to REST's
 // statusCode.
 func restStatusCode(s MetricSeries, groupBy string) MetricSeries {
-	if groupBy != groupByStatus {
+	if !groupsByStatus(groupBy) {
 		return s
 	}
 	if code, ok := s.Labels[sourceStatusCodeLabel]; ok {
