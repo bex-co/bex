@@ -90,6 +90,11 @@ on:
 permissions:
   contents: read
 
+# The checksum-pinned ShellCheck both jobs install (github-actions-validate.sh).
+env:
+  SHELLCHECK_VERSION: 0.11.0
+  SHELLCHECK_LINUX_ARM64_SHA256: 12b331c1d2db6b9eb13cfca64306b1b157a86eb69db83023e261eaa7e7c14588
+
 concurrency:
   group: scripts-${{ github.ref }}
   # Only PRs cancel a running check: on main, steady pushes cancelled every
@@ -193,8 +198,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          SHELLCHECK_VERSION=0.11.0
-          SHELLCHECK_LINUX_ARM64_SHA256=12b331c1d2db6b9eb13cfca64306b1b157a86eb69db83023e261eaa7e7c14588
           archive="$RUNNER_TEMP/shellcheck.tar.xz"
           bash scripts/ci-fetch-verified.sh \
             "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.aarch64.tar.xz" \
@@ -202,9 +205,10 @@ jobs:
           tar -xJf "$archive" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/shellcheck-v${SHELLCHECK_VERSION}" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/shellcheck-v${SHELLCHECK_VERSION}/shellcheck" --version
+      # Four at a time, as the four cores allow: one after another took 50-80 s.
       - name: Production script shellcheck
         run: >-
-          shellcheck --severity=warning scripts/ops/lib/restore.sh scripts/ops/restore-etcd.sh
+          printf '%s\n' scripts/ops/lib/restore.sh scripts/ops/restore-etcd.sh
           scripts/ops/restore-openbao.sh scripts/ops/restore-postgres.sh
           scripts/ops/restore-keyvalue.sh scripts/ops/restore.test.sh
           scripts/ops/ssh-gateway-db-role.sh scripts/ops/ssh-gateway-db-role.test.sh
@@ -256,6 +260,7 @@ jobs:
           scripts/ops/bex-cli-release-notes.sh scripts/ops/bex-cli-release-notes.test.sh
           scripts/ops/deploy-canary.sh
           scripts/funnel-counters.sh
+          | xargs -P4 -n8 shellcheck --severity=warning
       # A script nothing runs rots unseen: it is deleted, or registered with a
       # review date in scripts/manual-scripts.txt.
       - name: Every script has a caller or a review date
@@ -264,7 +269,46 @@ jobs:
       # Every test under scripts/ that no other job runs, each in its own log
       # group; scripts/run_tests.py lists the ones other jobs run and why. It
       # runs after a failed check or install too, so one red step above still
-      # leaves every test's verdict (the job fails either way).
+      # leaves every test's verdict (the job fails either way). Half of them:
+      # test-2 runs the other half beside this job, since the tests keep a
+      # hosted runner's four cores busy for 5 to 8 minutes (w37/m1143).
       - name: Script tests
         if: ${{ !cancelled() }}
-        run: python3 -B scripts/run_tests.py
+        run: python3 -B scripts/run_tests.py --shard 2/2
+
+  # The other half of the script tests, with the tools they use: shard 1,
+  # which holds the slowest test, since this job has no checks to run first.
+  test-2:
+    # Public-repo safety (github-actions-validate.sh rule 7): fork PR heads never run this job.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.pm/
+            /.pm/w*/dev-*/
+            /.pm/AGENTS.md
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: lego/operator/go.mod
+          cache-dependency-path: |
+            lego/operator/go.sum
+            lego/types/go.sum
+            lego/backend/go.sum
+      - name: Install ShellCheck
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          archive="$RUNNER_TEMP/shellcheck.tar.xz"
+          bash scripts/ci-fetch-verified.sh \
+            "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.aarch64.tar.xz" \
+            "$SHELLCHECK_LINUX_ARM64_SHA256" "$archive"
+          tar -xJf "$archive" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/shellcheck-v${SHELLCHECK_VERSION}" >> "$GITHUB_PATH"
+      - name: Script tests
+        run: python3 -B scripts/run_tests.py --shard 1/2

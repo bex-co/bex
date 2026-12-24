@@ -103,6 +103,37 @@ class Select(Repo):
         self.assertIn("no test path contains nothing-matches", err)
 
 
+class Shard(Repo):
+    """scripts.yml runs the tests as two jobs: each test in exactly one, and the slow ones apart."""
+
+    def test_every_test_runs_in_exactly_one_shard_and_the_slowest_are_dealt_apart(self):
+        tests = [f"scripts/t{i:02d}.test.sh" for i in range(30)] + ["scripts/big.test.sh", "scripts/huge.test.sh"]
+        with mock.patch.dict(rt.SLOWEST, {"scripts/huge.test.sh": 100, "scripts/big.test.sh": 90}, clear=True):
+            one, two = rt.shard(tests, 1, 2), rt.shard(tests, 2, 2)
+            self.assertEqual(sorted(one + two), sorted(tests))
+            self.assertFalse(set(one) & set(two))
+            self.assertIn("scripts/huge.test.sh", one)
+            self.assertIn("scripts/big.test.sh", two)
+            seconds = [sum(rt.SLOWEST.get(t, rt.SECONDS) for t in s) for s in (one, two)]
+            self.assertLessEqual(abs(seconds[0] - seconds[1]), 100)
+        self.assertEqual(rt.shard(tests, 1, 1), sorted(tests))
+
+    def test_a_shard_runs_and_fails_on_its_own_tests_alone(self):
+        shards = [self.main("--list", "--shard", f"{k}/2")[1].split() for k in (1, 2)]
+        self.assertEqual(sorted(shards[0] + shards[1]), rt.selected(self.tracked()))
+        failing = 1 if "scripts/fail.test.sh" in shards[0] else 2
+        rc, out, _ = self.main("--shard", f"{failing}/2")
+        self.assertEqual(rc, 1)
+        self.assertIn("FAIL scripts/fail.test.sh", out)
+        self.assertEqual(self.main("--shard", f"{3 - failing}/2")[0], 0)
+
+    def test_a_shard_outside_its_count_is_refused(self):
+        for bad in ("0/2", "3/2", "2", "a/b"):
+            rc, _, err = self.main("--list", "--shard", bad)
+            self.assertEqual(rc, 2, bad)
+            self.assertIn("--shard takes K/N", err)
+
+
 class Run(Repo):
     def test_every_test_runs_and_a_failure_shows_its_output(self):
         rc, out, err = self.main()

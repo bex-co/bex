@@ -40,6 +40,7 @@ cat >"$stub/kubectl" <<'K'
 #!/usr/bin/env bash
 case " $* " in *" get --raw "*) echo "service proxy must not be used" >&2; exit 1 ;; esac
 if [ -n "${STUB_PF_ERROR:-}" ]; then echo "$STUB_PF_ERROR" >&2; exit 1; fi
+echo $$ >>"$STUB_PIDS"
 echo "Forwarding from 127.0.0.1:4$RANDOM -> 9093"
 exec sleep 300
 K
@@ -55,9 +56,17 @@ chmod +x "$stub/kubectl" "$stub/curl"
 touch "$tmp/kubeconfig"
 live_run() { # <label> <want-rc> <needle> [env...]
   local label="$1" want="$2" needle="$3" out got; shift 3
-  set +e; out="$(env "$@" PATH="$stub:$PATH" KUBECONFIG="$tmp/kubeconfig" BEX_HEARTBEAT_FIXTURE_DIR= "$SCRIPT" 2>&1)"; got=$?; set -e
+  local pid left=""; : >"$tmp/pf.pids"
+  set +e; out="$(env "$@" PATH="$stub:$PATH" KUBECONFIG="$tmp/kubeconfig" BEX_HEARTBEAT_FIXTURE_DIR= STUB_PIDS="$tmp/pf.pids" "$SCRIPT" 2>&1)"; got=$?; set -e
+  # Its own port-forwards only: a machine-wide pgrep saw, and pkill ended, other
+  # tests' `sleep 300` stubs running beside it (scripts/run_tests.py runs four).
+  # The script's cleanup signals them without waiting, so each gets 2 s to go.
+  while read -r pid; do
+    for _ in $(seq 1 20); do kill -0 "$pid" 2>/dev/null || continue 2; sleep 0.1; done
+    left+=" $pid"; kill "$pid" 2>/dev/null || true
+  done <"$tmp/pf.pids"
   if [ "$got" -ne "$want" ] || ! printf '%s' "$out" | grep -qF "$needle"; then echo "FAIL: $label — exit $got, want $want, needle '$needle': $out" >&2; fails=$((fails + 1)); return; fi
-  if pgrep -f "^sleep 300$" >/dev/null 2>&1; then echo "FAIL: $label — port-forward left running" >&2; fails=$((fails + 1)); pkill -f "^sleep 300$" || true; return; fi
+  if [ -n "$left" ]; then echo "FAIL: $label — port-forward left running (pid$left)" >&2; fails=$((fails + 1)); return; fi
   echo "ok: $label"
 }
 live_run "live reads go through port-forward and pass" 0 "OK: Watchdog active"

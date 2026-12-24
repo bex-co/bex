@@ -580,6 +580,10 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     repo = pathlib.Path(args.repo)
     if args.affected:
+        paths = sys.stdin.read().split()
+        if not paths:  # nothing changed: skip the 2 s scan of every suite's scripts (w37/m1143)
+            print()
+            return 0
         try:
             tracked = _tracked(repo)
             scripts = {path for workflow, suite in SUITES.items() if suite.runs and workflow in tracked
@@ -587,7 +591,7 @@ def main(argv: list[str]) -> int:
         except (OSError, ValueError, subprocess.CalledProcessError) as exc:
             print(f"ci-test-inputs: unusable: {exc}", file=sys.stderr)
             return 2
-        print("\n".join(affected(sys.stdin.read().split(), scripts)))
+        print("\n".join(affected(paths, scripts)))
         return 0
     if args.suites:
         print("\n".join(os.path.basename(w) for w in sorted(SUITES)))

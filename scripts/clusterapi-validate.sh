@@ -705,35 +705,46 @@ for i in "${!ds_files[@]}"; do
     *) ds_pool_exprs+=('[select(.kind == "DaemonSet") | .spec.template.spec.nodeSelector."bex.co/pool"] | .[0] // "tenant"') ;;
   esac
 done
+# Each DaemonSet's pool and summed requests (with the messages for the ones it
+# cannot parse) are read once a run: daemonset_floor runs once per serving pool
+# and once more for bex-tenant-0, each time over every file.
+declare -A ds_pool_of=() ds_mem_of=() ds_cpu_of=() ds_err_of=()
 daemonset_floor() {
-  local key="$1" value="$2" i file q bytes milli cpu_expr name
+  local key="$1" value="$2" i file q bytes milli cpu_expr name mem cpu err
   ds_mem=0 ds_cpu=0 ds_names=()
   for i in "${!ds_files[@]}"; do
     file="${ds_files[$i]}"
     # eval-all with the collector outside the select: one answer per file on
     # both yq 4.44 and 4.5x (see scripts/gitops-validate.sh on the `//` trap).
-    [ "$(yq -N ea "${ds_pool_exprs[$i]}" "$file" 2>/dev/null)" = tenant ] || continue
+    [ -n "${ds_pool_of[$i]+set}" ] || ds_pool_of[$i]="$(yq -N ea "${ds_pool_exprs[$i]}" "$file" 2>/dev/null || true)"
+    [ "${ds_pool_of[$i]}" = tenant ] || continue
     if [ -n "$key" ] && ! tolerates_taint "$file" "${ds_tol_exprs[$i]}" "$key" "$value" NoSchedule; then
       continue
     fi
     name="$(basename "$file" .yaml)"; [ "$name" != daemonset ] || name="$(basename "$(dirname "$file")")"
     ds_names+=("$name")
-    while read -r q; do
-      [ -n "$q" ] || continue
-      if bytes="$(mem_bytes "$q")"; then ds_mem=$((ds_mem + bytes)); else
-        echo "FAIL: $file declares an unparseable memory request '$q'" >&2; fail=1
-      fi
-    done < <(yq -N "${ds_req_exprs[$i]} | .[]" "$file" 2>/dev/null)
-    # CPU mirrors the memory expressions; the chart sidecar allowance is the
-    # Alloy chart's config-reloader request (10m, chart default — not measured).
-    cpu_expr="${ds_req_exprs[$i]//.memory/.cpu}"
-    cpu_expr="${cpu_expr//\"50Mi\"/\"10m\"}"
-    while read -r q; do
-      [ -n "$q" ] || continue
-      if milli="$(cpu_milli "$q")"; then ds_cpu=$((ds_cpu + milli)); else
-        echo "FAIL: $file declares an unparseable cpu request '$q'" >&2; fail=1
-      fi
-    done < <(yq -N "$cpu_expr | .[]" "$file" 2>/dev/null)
+    if [ -z "${ds_mem_of[$i]+set}" ]; then
+      mem=0 cpu=0 err=""
+      while read -r q; do
+        [ -n "$q" ] || continue
+        if bytes="$(mem_bytes "$q")"; then mem=$((mem + bytes)); else
+          err+="FAIL: $file declares an unparseable memory request '$q'"$'\n'
+        fi
+      done < <(yq -N "${ds_req_exprs[$i]} | .[]" "$file" 2>/dev/null)
+      # CPU mirrors the memory expressions; the chart sidecar allowance is the
+      # Alloy chart's config-reloader request (10m, chart default — not measured).
+      cpu_expr="${ds_req_exprs[$i]//.memory/.cpu}"
+      cpu_expr="${cpu_expr//\"50Mi\"/\"10m\"}"
+      while read -r q; do
+        [ -n "$q" ] || continue
+        if milli="$(cpu_milli "$q")"; then cpu=$((cpu + milli)); else
+          err+="FAIL: $file declares an unparseable cpu request '$q'"$'\n'
+        fi
+      done < <(yq -N "$cpu_expr | .[]" "$file" 2>/dev/null)
+      ds_mem_of[$i]=$mem ds_cpu_of[$i]=$cpu ds_err_of[$i]=$err
+    fi
+    ds_mem=$((ds_mem + ds_mem_of[$i])) ds_cpu=$((ds_cpu + ds_cpu_of[$i]))
+    if [ -n "${ds_err_of[$i]}" ]; then printf '%s' "${ds_err_of[$i]}" >&2; fail=1; fi
   done
 }
 
@@ -744,6 +755,14 @@ daemonset_floor() {
 overlay_one() { yq -N ea "[select(.kind==\"$1\" and .metadata.name==\"$2\") | $3] | .[0] // ${4:-\"\"}" "$OVERLAY"; }
 md_field() { overlay_one MachineDeployment "$1" "$2"; }
 md_hint() { md_field "$1" ".metadata.annotations.\"$2\""; }
+# hint <var> <md> <annotation>: md_hint into var, read once a run; tier_fits
+# asks for its pool's hints once per tier.
+declare -A hint_of=()
+hint() {
+  local memo="$2|$3"
+  [ -n "${hint_of[$memo]+set}" ] || hint_of[$memo]="$(md_hint "$2" "$3")"
+  printf -v "$1" '%s' "${hint_of[$memo]}"
+}
 
 # tier_fits <id> <cpu> <mem> <disk> <where> <md> <server type>: the tier's pod plus the
 # DaemonSet floor (ds_mem/ds_cpu, set by the caller) must fit what the CA
@@ -751,8 +770,8 @@ md_hint() { md_field "$1" ".metadata.annotations.\"$2\""; }
 tier_fits() {
   local id="$1" cpu="$2" mem="$3" disk="$4" where="$5" md="$6" type="$7"
   local cpu_hint mem_hint disk_hint alloc vcpus need_mem need_cpu hint_bytes cpu_m mem_b disk_b
-  cpu_hint="$(md_hint "$md" capacity.cluster-autoscaler.kubernetes.io/cpu)"
-  mem_hint="$(md_hint "$md" capacity.cluster-autoscaler.kubernetes.io/memory)"
+  hint cpu_hint "$md" capacity.cluster-autoscaler.kubernetes.io/cpu
+  hint mem_hint "$md" capacity.cluster-autoscaler.kubernetes.io/memory
   if ! cpu_m="$(cpu_milli "$cpu")" || ! mem_b="$(mem_bytes "$mem")"; then
     echo "FAIL: tier $id has an unparseable cpu '$cpu' or memory '$mem' in $TIERS_FILE" >&2; fail=1; return
   fi
@@ -769,7 +788,7 @@ tier_fits() {
     fail=1
   fi
   if [ -n "$disk" ]; then
-    disk_hint="$(md_hint "$md" capacity.cluster-autoscaler.kubernetes.io/ephemeral-disk)"
+    hint disk_hint "$md" capacity.cluster-autoscaler.kubernetes.io/ephemeral-disk
     if ! disk_b="$(mem_bytes "$disk")" || [ -z "$disk_hint" ] || ! hint_bytes="$(mem_bytes "$disk_hint")" || ((disk_b > hint_bytes)); then
       echo "FAIL: tier $id requests $disk ephemeral-storage but $md's CA ephemeral-disk hint is '$disk_hint' — a scale-from-zero template node without room for it fits no pod (w2/m250)" >&2
       fail=1
@@ -810,7 +829,7 @@ for pool in $serving_pools; do
     echo "FAIL: serving pool $md max-size is '$max' (want $want_max, the user-approved ceiling, w2/m250)" >&2
     fail=1
   fi
-  taint_hint="$(md_hint "$md" capacity.cluster-autoscaler.kubernetes.io/taints)"
+  hint taint_hint "$md" capacity.cluster-autoscaler.kubernetes.io/taints
   if [ "$taint_hint" != "$SERVING_KEY=$pool:NoSchedule" ]; then
     echo "FAIL: serving pool $md scale-from-zero taints hint is '$taint_hint' (want $SERVING_KEY=$pool:NoSchedule)" >&2
     fail=1
@@ -846,7 +865,7 @@ for pool in $serving_pools; do
     echo "FAIL: serving pool $md ($infra) uses placement group '$pg' (want tenant-large: a shared spread group would pass Hetzner's 10-server cap)" >&2
     fail=1
   fi
-  mem_hint="$(md_hint "$md" capacity.cluster-autoscaler.kubernetes.io/memory)"
+  hint mem_hint "$md" capacity.cluster-autoscaler.kubernetes.io/memory
   if alloc="$(alloc_ki "$type")" && hint_bytes="$(mem_bytes "$mem_hint")" && ((hint_bytes > alloc * 1024)); then
     echo "FAIL: $md ($type) CA memory hint $mem_hint EXCEEDS its allocatable $(mib $((alloc * 1024)))Mi — scale-from-zero simulation must stay conservative" >&2
     fail=1
@@ -869,7 +888,8 @@ done
 # pool a tier does name but no label advertises is caught above.
 while read -r md; do
   [ -n "$md" ] || continue
-  pool="$(md_hint "$md" capacity.cluster-autoscaler.kubernetes.io/taints | sed -n "s#^$SERVING_KEY=\([^:]*\):NoSchedule\$#\1#p")"
+  hint pool_taints "$md" capacity.cluster-autoscaler.kubernetes.io/taints
+  pool="$(sed -n "s#^$SERVING_KEY=\([^:]*\):NoSchedule\$#\1#p" <<<"$pool_taints")"
   if [ -z "$pool" ] || ! grep -qx "$pool" <<<"$(printf '%s\n' $serving_pools)"; then
     echo "FAIL: $md carries the $SERVING_KEY taint but no tier in $TIERS_FILE routes to its pool ('$pool')" >&2
     fail=1

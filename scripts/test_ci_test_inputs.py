@@ -357,6 +357,14 @@ class RunsRepo(Throwaway):
             self.assertEqual(cti.main(["--repo", str(self.repo), "--affected"]), 0)
         self.assertEqual(out.getvalue().split(), ["scripts/guard.sh"])
 
+    def test_affected_with_nothing_changed_scans_no_suite(self):
+        # ship-gates.sh asks on every push, a base of HEAD included; the scan took 2 s of each gate run.
+        out = io.StringIO()
+        with mock.patch.object(cti, "_tracked", side_effect=AssertionError("scanned")), \
+                mock.patch("sys.stdin", io.StringIO("")), contextlib.redirect_stdout(out):
+            self.assertEqual(cti.main(["--repo", str(self.repo), "--affected"]), 0)
+        self.assertEqual(out.getvalue(), "\n")
+
 
 class Affected(unittest.TestCase):
     def test_only_what_could_open_a_gap(self):

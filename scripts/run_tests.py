@@ -31,13 +31,18 @@ does not run, and a file named like a test that no pattern matches
 scripts/ci_test_inputs.py follows `selected`, so scripts.yml's trigger paths
 still cover every file the tests this runs read.
 
-  python3 -B scripts/run_tests.py [--list] [--jobs N] [FILTER ...]   # FILTER: part of a test's path
+  python3 -B scripts/run_tests.py [--list] [--jobs N] [--shard K/N] [FILTER ...]   # FILTER: part of a test's path
+
+scripts.yml runs it as two jobs, --shard 1/2 and 2/2: four at a time on a hosted
+runner's four cores, the tests took 5 to 8 minutes of CPU-bound wall time in one.
+Shard 1 holds the slowest test, so it goes to the job without the checks.
 """
 
 from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import importlib
 import os
 import pathlib
 import re
@@ -107,9 +112,13 @@ ELSEWHERE = {
 # Tests no CI job runs: test -> why, and what it takes to run it by hand.
 MANUAL: dict[str, str] = {}
 
-# The tests that take over a minute on a hosted runner.
-SLOWEST = {"scripts/clusterapi-validate.test.sh", "scripts/ship-gates.test.sh", "scripts/render-schema-drift.test.sh",
-           "scripts/ops/render-examples-live.test.sh", "scripts/test_loopx_guard.py"}
+# The tests that take over a minute on a hosted runner, with about their seconds there four at a time
+# (run 51489601439, less what w37/m1143 cut): they start first, so none is left running alone at the end,
+# and --shard deals them out first. Every other test counts as SECONDS.
+SLOWEST = {"scripts/ship-gates.test.sh": 350, "scripts/clusterapi-validate.test.sh": 150,
+           "scripts/render-schema-drift.test.sh": 140, "scripts/test_loopx_guard.py": 110,
+           "scripts/ops/render-examples-live.test.sh": 90}
+SECONDS = 4
 
 WORKFLOWS = ".github/workflows/"
 _NEAR_MISS = re.compile(r"[-_.](self-)?test\.(sh|py|mjs|js|cjs)$|\.test\.(js|cjs)$|/test[-_][^/]*\.(sh|mjs|js|cjs)$")
@@ -139,18 +148,27 @@ def selected(tracked) -> list[str]:
     return [p for p in discover(tracked) if p not in ELSEWHERE and p not in MANUAL]
 
 
-def _checker():
-    """scripts/ci_test_inputs.py beside this file, whose shell scanner decides what a file runs."""
-    if "ci_test_inputs" not in sys.modules:
-        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-        import ci_test_inputs  # noqa: F401
-    return sys.modules["ci_test_inputs"]
+def shard(tests: list[str], index: int, count: int) -> list[str]:
+    """Shard index (from 1) of count, split as the backend suite's shards are (slowest first onto the shard
+    with the fewest seconds so far): every test runs in exactly one, and they take about as long."""
+    seconds = {test: SLOWEST.get(test, SECONDS) for test in tests}
+    return sorted(_sibling("backend_gate").shard(tests, seconds, count)[index - 1])
+
+
+def _sibling(name: str):
+    """A module beside this file: ci_test_inputs, whose shell scanner decides what a file runs, or backend_gate."""
+    if name not in sys.modules:
+        here = os.path.dirname(os.path.abspath(__file__))
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        importlib.import_module(name)
+    return sys.modules[name]
 
 
 def problems(repo: pathlib.Path, tracked) -> list[str]:
     tracked = set(tracked)
     tests = set(discover(tracked))
-    cti = _checker()
+    cti = _sibling("ci_test_inputs")
     scanned: dict[str, tuple[set[str], str]] = {}
 
     def runs(runner: str, path: str) -> bool:
@@ -232,7 +250,7 @@ def run(repo: pathlib.Path, tests: list[str], jobs: int = 1) -> int:
     failed = []
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
         # The slowest start first, so none of them is left running alone at the end.
-        started = {test: pool.submit(execute, repo, test) for test in sorted(tests, key=lambda t: t not in SLOWEST)}
+        started = {test: pool.submit(execute, repo, test) for test in sorted(tests, key=lambda t: -SLOWEST.get(t, SECONDS))}
         for test in tests:
             code, output, seconds = started[test].result()
             if actions:
@@ -257,6 +275,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--repo", default=str(pathlib.Path(__file__).resolve().parent.parent))
     parser.add_argument("--list", action="store_true", help="print the tests this would run, and run none")
     parser.add_argument("--jobs", type=int, default=min(4, os.cpu_count() or 1), help="tests to run at once")
+    parser.add_argument("--shard", default="1/1", metavar="K/N", help="run only the Kth of N shares of the tests")
     parser.add_argument("filters", nargs="*", help="run only the tests whose path contains one of these")
     args = parser.parse_args(argv)
     repo = pathlib.Path(args.repo)
@@ -266,11 +285,16 @@ def main(argv: list[str]) -> int:
     except (OSError, subprocess.CalledProcessError) as exc:
         print(f"run-tests: unusable: {exc}", file=sys.stderr)
         return 2
+    index, _, count = args.shard.partition("/")
+    if not (index.isdigit() and count.isdigit() and 1 <= int(index) <= int(count)):
+        print(f"run-tests: --shard takes K/N with 1 <= K <= N, not {args.shard}", file=sys.stderr)
+        return 2
     found = problems(repo, tracked)
     tests = [t for t in selected(tracked) if not args.filters or any(f in t for f in args.filters)]
     if args.filters and not tests:
         print(f"run-tests: no test path contains {' or '.join(args.filters)}", file=sys.stderr)
         return 2
+    tests = shard(tests, int(index), int(count))
     # A table problem fails the run, but every test still gives its verdict first.
     code = 0
     if args.list:

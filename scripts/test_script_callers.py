@@ -6,6 +6,7 @@ import pathlib
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("script_callers", HERE / "script_callers.py")
@@ -101,6 +102,16 @@ class ScriptCallers(unittest.TestCase):
         self.commit()
         [problem] = self.found("base")
         self.assertIn("scripts/new.sh", problem)
+
+    def test_a_push_that_adds_no_script_reads_no_callers(self):
+        self.write("scripts/orphan.sh")
+        self.commit()
+        self.git("tag", "base")
+        self.write("scripts/orphan.test.sh")
+        self.write("docs/a.md", "a\n")
+        self.commit()
+        with mock.patch.object(callers, "names_by_file", side_effect=AssertionError("read every caller")):
+            self.assertEqual(self.found("base"), [])
 
 
 if __name__ == "__main__":

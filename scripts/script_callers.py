@@ -109,17 +109,25 @@ def registry():
     return entries, bad
 
 
+def is_script(path):
+    return bool(SCRIPT.match(path)) and not TEST.search(path)
+
+
 def problems(base=None, today=None):
     today = today or datetime.date.today()
-    targets = {p for p in git("ls-files", "-z").split("\0") if SCRIPT.match(p) and not TEST.search(p)}
+    if base:
+        added = set(filter(is_script, git("diff", "--name-only", "--diff-filter=A", "--no-renames",
+                                          f"{base}...HEAD", "--", "scripts").splitlines()))
+        if not added:
+            return []  # no script added: skip the whole tree's grep, 1.4 s of every gate run (w37/m1143)
+    targets = set(filter(is_script, git("ls-files", "-z").split("\0")))
     names = names_by_file()
     entries, bad = registry()
     live = reach(names, targets, [p for p in names if not p.startswith("scripts/")])
     manual = reach(names, targets, entries)
     orphans = targets - live - manual - set(entries)
     if base:
-        added = git("diff", "--name-only", "--diff-filter=A", "--no-renames", f"{base}...HEAD", "--", "scripts")
-        orphans &= set(added.splitlines())
+        orphans &= added
     found = [f"{path}: nothing runs it. {ADVICE}" for path in sorted(orphans)]
     if base:
         return found

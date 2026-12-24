@@ -16,6 +16,8 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/.." && pwd)"
 SCRIPT="$here/clusterapi-validate.sh"
+. "$here/ops/lib/require-bash.sh"
+require_bash 4
 
 OVERLAY_SRC="$root/infra/clusterapi/overlays/hetzner-caph/cluster.yaml"
 SANDBOX_SRC="$root/infra/clusterapi/overlays/hetzner-caph/sandbox-pool.yaml"
@@ -27,7 +29,8 @@ FRAMING_SRC="$root/infra/packer/log-record-framing"
 
 fails=0
 tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
+# A case still running when the test stops early is ended before its fixture goes.
+trap 'kill $(jobs -p) 2>/dev/null || true; wait; rm -rf "$tmp"' EXIT
 
 # Isolate tool discovery from both the runner's PATH and its home directory.
 mkdir -p "$tmp/bin" "$tmp/home/.local/toolchains/bin"
@@ -69,7 +72,20 @@ fixture() {
 }
 
 # assert <label> <want-rc> <fixture-dir> [expected-stderr-substring]
+# Runs the validator in the background, CASE_JOBS at a time, each case in a
+# fixture of its own that nothing changes after its assert; the verdicts print
+# in order once every case is done (report_cases). One after another, these
+# runs made this the slowest test in scripts (test) (w37/m1143).
+cases="$tmp/cases" case_no=0
+mkdir -p "$cases"
 assert() {
+  case_no=$((case_no + 1))
+  local out
+  out="$cases/$(printf '%03d' "$case_no")"
+  while [ "$(jobs -pr | wc -l)" -ge "${CASE_JOBS:-4}" ]; do wait -n || true; done
+  check_case "$@" >"$out.out" 2>"$out.err" &
+}
+check_case() {
   local label="$1" want="$2" dir="$3" needle="${4:-}" err got
   set +e
   err="$(OVERLAY_FILE="$dir/cluster.yaml" SANDBOX_OVERLAY_FILE="$dir/sandbox-pool.yaml" GITOPS_BASE_DIR="$dir/gitops" PACKER_FILE="$dir/bex-worker.pkr.hcl" TIERS_FILE="$dir/tiers.yaml" \
@@ -79,16 +95,24 @@ assert() {
   if [ "$got" -ne "$want" ]; then
     echo "FAIL: $label — exit $got, want $want" >&2
     printf '%s\n' "$err" | sed 's/^/    /' >&2
-    fails=$((fails + 1))
-    return
+    return 1
   fi
   if [ -n "$needle" ] && ! grep -qF "$needle" <<<"$err"; then
     echo "FAIL: $label — stderr did not name '$needle'" >&2
     printf '%s\n' "$err" | sed 's/^/    /' >&2
-    fails=$((fails + 1))
-    return
+    return 1
   fi
   echo "ok: $label (exit $got)"
+}
+report_cases() {
+  local out
+  wait
+  for out in "$cases"/*.out; do
+    cat "$out"
+    cat "${out%.out}.err" >&2
+    # A case that died before its verdict printed no ok either.
+    if ! grep -q '^ok: ' "$out"; then fails=$((fails + 1)); fi
+  done
 }
 
 # ── GREEN: the canonical tree, read through the same overrides ───────────────
@@ -340,10 +364,19 @@ printf 'tampered-shim' > "$d/www/containerd-shim-runsc-v1"
 # The compromised origin serves checksums matching its own tampered bytes —
 # this pair is exactly what the retired same-origin verification accepted.
 ( cd "$d/www" && sha256sum runsc | awk '{print $1"  runsc"}' > runsc.sha256 )
+# It takes the flags the command passes: before -T, the stub copied nothing,
+# the command slept through its five retries (150 s) and failed for want of a
+# file, not for its digest (w37/m1143).
 cat > "$d/bin/wget" <<'EOF'
 #!/usr/bin/env bash
-[ "$1" = "-q" ] && shift
-for u in "$@"; do cp "$BEX_FAKE_ORIGIN/${u##*/}" . || exit 1; done
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -q) shift ;;
+    -T) shift 2 ;;
+    -*) echo "stub wget: unexpected flag $1" >&2; exit 2 ;;
+    *) cp "$BEX_FAKE_ORIGIN/${1##*/}" . || exit 1; shift ;;
+  esac
+done
 EOF
 cat > "$d/bin/uname" <<'EOF'
 #!/usr/bin/env bash
@@ -358,6 +391,9 @@ tamper_rc=$?
 set -e
 if [ "$tamper_rc" -eq 0 ]; then
   echo "FAIL: tampered gVisor binaries passed the repository-pinned digest check" >&2
+  fails=$((fails + 1))
+elif [ "$(cat "$d/work/runsc" 2>/dev/null)" != tampered-by-compromised-origin ]; then
+  echo "FAIL: the bootstrap command never fetched the tampered runsc, so its digest check went unexercised (exit $tamper_rc)" >&2
   fails=$((fails + 1))
 else
   echo "ok: tampered gVisor binaries + tampered same-origin checksum fail against the pinned digests (exit $tamper_rc)"
@@ -546,6 +582,8 @@ if piped="$(grep -nE '^[^#]*(echo|printf|yq|jq) .*[|] *grep -[a-zA-Z]*q|^ *[|] *
 else
   echo "ok: no check pipes its text into grep -q"
 fi
+
+report_cases
 
 # ── GREEN: the real tree, with no overrides at all ───────────────────────────
 if "$SCRIPT" >/dev/null 2>&1; then

@@ -930,8 +930,8 @@ if [ -e .gitleaks.toml ] && { ! grep -qx 'useDefault = true' .gitleaks.toml \
   echo "FAIL: .gitleaks.toml may only add allowlists that name their targetRules and match a secret or finding by shape, over the default rules" >&2
   exit 1
 fi
-if ! grep -Fq 'SHELLCHECK_VERSION=0.11.0' .github/workflows/scripts.yml \
-  || ! grep -Fq 'SHELLCHECK_LINUX_ARM64_SHA256=12b331c1d2db6b9eb13cfca64306b1b157a86eb69db83023e261eaa7e7c14588' .github/workflows/scripts.yml \
+if ! grep -Fqx '  SHELLCHECK_VERSION: 0.11.0' .github/workflows/scripts.yml \
+  || ! grep -Fqx '  SHELLCHECK_LINUX_ARM64_SHA256: 12b331c1d2db6b9eb13cfca64306b1b157a86eb69db83023e261eaa7e7c14588' .github/workflows/scripts.yml \
   || ! grep -Fq 'shellcheck-v${SHELLCHECK_VERSION}.linux.aarch64.tar.xz' .github/workflows/scripts.yml; then
   echo "FAIL: scripts workflow must checksum-pin its rootless ShellCheck install" >&2
   exit 1
