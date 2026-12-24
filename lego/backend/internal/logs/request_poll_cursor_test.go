@@ -19,10 +19,12 @@ package logs
 import (
 	"context"
 	"maps"
-	"slices"
+	"sort"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
 // lateRequestStore is a store of request lines, labelled by instance, that
@@ -37,7 +39,7 @@ func (s *lateRequestStore) add(instance string, at time.Time, message string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.lines = append(s.lines, LogEntry{
-		Timestamp: at.Format(time.RFC3339Nano),
+		Timestamp: at.UTC().Format(time.RFC3339Nano), // as the store's reader stamps them
 		Message:   message,
 		Labels:    map[string]string{LabelInstance: instance, LabelType: LogTypeRequest},
 	})
@@ -58,16 +60,7 @@ func (s *lateRequestStore) history(_ context.Context, _ string, q LogQuery) ([]L
 		e.Labels = maps.Clone(e.Labels) // the tail rewrites a line's labels in place
 		out = append(out, e)
 	}
-	slices.SortFunc(out, func(a, b LogEntry) int {
-		switch {
-		case a.Timestamp < b.Timestamp:
-			return -1
-		case a.Timestamp > b.Timestamp:
-			return 1
-		default:
-			return 0
-		}
-	})
+	sort.SliceStable(out, func(i, j int) bool { return core.TimestampLess(out[i].Timestamp, out[j].Timestamp) })
 	if q.Limit > 0 && int64(len(out)) > q.Limit {
 		out = out[:q.Limit]
 	}

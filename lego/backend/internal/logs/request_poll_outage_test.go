@@ -204,7 +204,7 @@ func TestRequestTailNamesWhatALongOutageCost(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		store := &outageStore{}
 		sent := outageTail(t, store, LogQuery{StatusCode: []string{"500"}, Search: []string{"kept"}})
-		time.Sleep(time.Minute)
+		time.Sleep(time.Minute + time.Second) // between two polls, so the last good one is known
 		store.setDown(true)
 		opened := time.Now()
 		store.add("web-1", opened.Add(time.Minute), "kept, too old")
@@ -222,8 +222,8 @@ func TestRequestTailNamesWhatALongOutageCost(t *testing.T) {
 		if back := time.Since(until); err != nil || back < requestTailMaxAge || back > requestTailMaxAge+5*time.Second {
 			t.Errorf("the notice is stamped %v back (%v), want where the tail went on", back, err)
 		}
-		from := opened.Add(-storeTailOverlap - DefaultRequestPollInterval).UTC()
-		if !strings.Contains(got[0].Message, until.Format(time.RFC3339)) || !strings.Contains(got[0].Message, from.Format("2006-01-02T15:04")) {
+		from := opened.Add(-storeTailOverlap - time.Second).UTC()
+		if !strings.Contains(got[0].Message, until.Format(time.RFC3339)) || !strings.Contains(got[0].Message, from.Format(time.RFC3339)) {
 			t.Errorf("the notice %q does not name the span from %v to %v", got[0].Message, from, until)
 		}
 		time.Sleep(20 * time.Minute)
