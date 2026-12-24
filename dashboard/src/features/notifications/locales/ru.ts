@@ -102,6 +102,11 @@ const ruNotifications: Record<string, TranslationEntry> = {
     message: "Не удалось обновить уведомления в браузере. Попробуйте ещё раз.",
     description: "Subscribe error",
   },
+  "notifications.webPushResumeRefused": {
+    message: "Уведомления в браузере не включились снова при входе.",
+    description:
+      "Toast after sign-in when the browser wants a click to turn alerts back on; its button is webPushEnable",
+  },
   "notifications.webPushOn": {
     message: "Этот браузер будет получать оповещения bex.",
     description: "Subscribed state",

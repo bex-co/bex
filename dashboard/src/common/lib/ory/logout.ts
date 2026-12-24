@@ -10,6 +10,8 @@ import { forgetInviteDismissals } from "@/features/invites/invite-dismissal";
 import { forgetReauthDrafts } from "@/common/hooks/use-reauth-draft";
 import { dropBrowserPush } from "@/features/notifications/lib/browser-push";
 import { forgetSqlHistory } from "@/features/databases/lib/sql";
+import { forgetHandedEnvGroupContents } from "@/features/env-groups/hooks/use-handed-env-group-contents";
+import { clearPersistedWorkspaceShape } from "@/features/workspaces/lib/selection";
 import { announceSignOut } from "@/common/lib/ory/tab-account";
 
 /**
@@ -47,13 +49,20 @@ export async function clearBrowserAccountState(): Promise<void> {
   // next account signed in here.
   forgetReauthDrafts();
   forgetSqlHistory();
+  // And the variables and secret files it handed to New Environment Group,
+  // which Back would open again.
+  forgetHandedEnvGroupContents();
+  // And its workspace's shape, which names the organization. The selection
+  // itself stays, so the same person returns to the same workspace.
+  clearPersistedWorkspaceShape();
   // And the client sign-in its sign-up was to go on to.
   forgetOAuthContinue();
   // And the browser's other tabs: each one still showing this account reloads
   // as signed out (tab-account.ts).
   announceSignOut();
   // And the browser alerts this account turned on: they would go on showing
-  // here, to whoever uses the browser next.
+  // here, to whoever uses the browser next. They resume when it signs in here
+  // again (browser-push.ts).
   await Promise.all([dropBrowserPush(), getClient().clearStore()]);
 }
 

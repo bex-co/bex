@@ -104,6 +104,12 @@ const esNotifications: Record<string, TranslationEntry> = {
       "No se pudieron actualizar las notificaciones del navegador. Inténtalo de nuevo.",
     description: "Subscribe error",
   },
+  "notifications.webPushResumeRefused": {
+    message:
+      "Las notificaciones del navegador no se reactivaron al iniciar sesión.",
+    description:
+      "Toast after sign-in when the browser wants a click to turn alerts back on; its button is webPushEnable",
+  },
   "notifications.webPushOn": {
     message: "Este navegador recibirá las alertas de bex.",
     description: "Subscribed state",

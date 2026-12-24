@@ -1,5 +1,10 @@
 import { useCallback } from "react";
-import { forgetStorageKeys } from "@/common/lib/forget-storage-keys";
+import { useAccountId } from "@/common/hooks/use-account-id";
+import {
+  forgetAccountRecords,
+  readAccountRecord,
+  writeAccountRecord,
+} from "@/common/lib/account-records";
 
 /**
  * Survive-the-redirect draft persistence for unsaved form work (w3/m80 t005).
@@ -17,13 +22,16 @@ import { forgetStorageKeys } from "@/common/lib/forget-storage-keys";
  * working values ever reach here — never a secret fetched from the API purely to
  * display it: the Environment editor strips a value it loaded only to show it
  * before storing its draft (w1/207).
+ *
+ * A draft names the account that typed it and is restored to that account
+ * alone, whoever signs in to this tab next (account-records.ts).
  */
 const PREFIX = "bex:reauth-draft:";
 const DEFAULT_TTL_MS = 60 * 60 * 1000; // 1h
 
-/** Forget every unsaved draft of this tab (sign-out). */
-export function forgetReauthDrafts(): void {
-  forgetStorageKeys(() => window.sessionStorage, [PREFIX]);
+/** Forget this tab's unsaved drafts, but for those the account `keep` typed. */
+export function forgetReauthDrafts(keep?: string): void {
+  forgetAccountRecords(PREFIX, keep);
 }
 
 interface StoredDraft<T> {
@@ -50,19 +58,14 @@ export function useReauthDraft<T>(
   ttlMs: number = DEFAULT_TTL_MS,
 ): ReauthDraft<T> {
   const storageKey = PREFIX + key;
+  const account = useAccountId();
 
   const save = useCallback(
     (value: T) => {
-      if (typeof window === "undefined") return;
-      try {
-        const payload: StoredDraft<T> = { at: Date.now(), value };
-        window.sessionStorage.setItem(storageKey, JSON.stringify(payload));
-      } catch {
-        // Storage full/blocked (private mode, quota) — losing the safety net is
-        // acceptable; the edit itself is unaffected.
-      }
+      const draft: StoredDraft<T> = { at: Date.now(), value };
+      writeAccountRecord(storageKey, account, draft);
     },
-    [storageKey],
+    [storageKey, account],
   );
 
   const clear = useCallback(() => {
@@ -75,29 +78,16 @@ export function useReauthDraft<T>(
   }, [storageKey]);
 
   const consumeRestored = useCallback((): T | null => {
-    if (typeof window === "undefined") return null;
-    let raw: string | null;
-    try {
-      raw = window.sessionStorage.getItem(storageKey);
-      if (raw !== null) window.sessionStorage.removeItem(storageKey);
-    } catch {
-      return null;
-    }
-    if (!raw) return null;
-    try {
-      const parsed = JSON.parse(raw) as StoredDraft<T>;
-      if (
-        !parsed ||
-        typeof parsed.at !== "number" ||
-        Date.now() - parsed.at > ttlMs
-      ) {
-        return null;
-      }
-      return parsed.value;
-    } catch {
-      return null;
-    }
-  }, [storageKey, ttlMs]);
+    const draft = readAccountRecord(
+      storageKey,
+      account,
+    ) as StoredDraft<T> | null;
+    if (!draft) return null;
+    clear();
+    return typeof draft.at === "number" && Date.now() - draft.at <= ttlMs
+      ? draft.value
+      : null;
+  }, [storageKey, account, ttlMs, clear]);
 
   return { save, clear, consumeRestored };
 }

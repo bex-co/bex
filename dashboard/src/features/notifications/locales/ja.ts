@@ -101,6 +101,11 @@ const jaNotifications: Record<string, TranslationEntry> = {
     message: "ブラウザー通知を更新できませんでした。もう一度お試しください。",
     description: "Subscribe error",
   },
+  "notifications.webPushResumeRefused": {
+    message: "サインイン時にブラウザー通知を再開できませんでした。",
+    description:
+      "Toast after sign-in when the browser wants a click to turn alerts back on; its button is webPushEnable",
+  },
   "notifications.webPushOn": {
     message: "このブラウザーで bex のアラートを受信します。",
     description: "Subscribed state",

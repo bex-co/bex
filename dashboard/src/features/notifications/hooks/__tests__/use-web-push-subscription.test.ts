@@ -3,13 +3,13 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 
 const mutate = vi.fn();
 const query = vi.fn();
-const client = { query };
+const client = { query, mutate };
 vi.mock("@apollo/client/react", () => ({
   useApolloClient: () => client,
-  useMutation: () => [mutate],
 }));
 
 import { memoryStorage } from "@/test/mocks/storage";
+import { dropBrowserPush } from "@/features/notifications/lib/browser-push";
 import { useWebPushSubscription } from "@/features/notifications/hooks/use-web-push-subscription";
 
 const vapid =
@@ -44,6 +44,7 @@ function installPushEnv(opts: {
       endpoint: "https://push.example/ep",
       keys: { p256dh: "p256", auth: "auth" },
     }),
+    unsubscribe: vi.fn().mockResolvedValue(true),
   });
   const pushManager = {
     getSubscription: vi.fn().mockResolvedValue(subscription),
@@ -56,6 +57,7 @@ function installPushEnv(opts: {
       value: {
         getRegistration: vi.fn().mockResolvedValue(registration),
         register: vi.fn().mockResolvedValue(registration),
+        ready: Promise.resolve(registration),
       },
     });
     vi.stubGlobal("PushManager", function PushManager() {});
@@ -79,7 +81,8 @@ function serverListsBrowsers(...browserIds: string[]) {
   });
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  await dropBrowserPush();
   query.mockReset();
   serverListsBrowsers(ownBrowserId);
   mutate.mockReset();
@@ -87,6 +90,7 @@ beforeEach(() => {
   vi.unstubAllGlobals();
   vi.stubGlobal("localStorage", memoryStorage());
   window.localStorage.setItem("bex.webpush.browserId", ownBrowserId);
+  window.localStorage.setItem("bex.webpush.account", "usr-test");
 });
 
 describe("useWebPushSubscription", () => {

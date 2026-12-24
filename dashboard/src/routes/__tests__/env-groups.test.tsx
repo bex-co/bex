@@ -14,6 +14,7 @@ import { formatDateTime } from "@/common/lib/format";
 import { codedGraphQLError } from "@/test/mocks/apollo";
 import type { EnvGroupView } from "@/features/env-groups/types";
 import type { ServiceView } from "@/features/services/types";
+import { handedFor } from "@/test/handed-env-group";
 import { useCachedEnvGroupLinkCount } from "@/features/env-groups/hooks/use-cached-env-group-links";
 import { ADMIN_ONLY_REASON, adminOnlyAs } from "@/test/mocks/admin-only";
 
@@ -926,12 +927,16 @@ describe("EnvGroupDetailPage", () => {
     await waitFor(() =>
       expect(router.state.location.pathname).toBe("/new/env-group"),
     );
-    expect(router.state.location.state).toMatchObject({
-      envGroupVariables: [
+    // The values reach the form, and the navigation's state holds none.
+    expect(JSON.stringify(router.state.location.state)).not.toMatch(
+      /val-|content-/,
+    );
+    expect(handedFor(router.state.location.state)).toEqual({
+      envVars: [
         { key: "A_KEY", value: "val-A_KEY" },
         { key: "Z_KEY", value: "val-Z_KEY" },
       ],
-      envGroupSecretFiles: [
+      secretFiles: [
         { name: "a.pem", content: "content-a.pem" },
         { name: "b.pem", content: "content-b.pem" },
       ],

@@ -1,17 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
 import type { ApolloClient } from "@apollo/client";
-import { useApolloClient, useMutation } from "@apollo/client/react";
+import { useApolloClient } from "@apollo/client/react";
+import { useAccountId } from "@/common/hooks/use-account-id";
 import {
   browserPushSubscription,
   browserSupportsPush,
+  serverListsThisBrowser,
+  subscribeBrowserPush,
+  syncBrowserPush,
+  unsubscribeBrowserPush,
 } from "@/features/notifications/lib/browser-push";
-import {
-  NotificationWebPushSubscriptionsDocument,
-  RegisterNotificationWebPushSubscriptionDocument,
-  UnregisterNotificationWebPushSubscriptionDocument,
-} from "@/graphql/definitions";
-
-const browserIdKey = "bex.webpush.browserId";
 
 export type WebPushStatus =
   | "unsupported"
@@ -22,54 +20,23 @@ export type WebPushStatus =
   | "busy"
   | "error";
 
-function readBrowserId(): string {
-  let id = window.localStorage.getItem(browserIdKey);
-  if (id && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/.test(id)) {
-    return id;
-  }
-  id = `wp-${crypto.randomUUID()}`;
-  window.localStorage.setItem(browserIdKey, id);
-  return id;
-}
-
-function urlBase64ToUint8Array(value: string): Uint8Array {
-  const padding = "=".repeat((4 - (value.length % 4)) % 4);
-  const raw = atob((value + padding).replace(/-/g, "+").replace(/_/g, "/"));
-  const out = new Uint8Array(raw.length);
-  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
-  return out;
-}
-
-/**
- * Whether the browser's subscription is the signed-in account's. One another
- * account left here is not, and reads as off. When the server cannot say, the
- * browser's own answer stands, so that it can still be turned off.
- */
-async function ownsSubscription(client: ApolloClient): Promise<boolean> {
-  try {
-    const { data } = await client.query({
-      query: NotificationWebPushSubscriptionsDocument,
-      fetchPolicy: "network-only",
-    });
-    const rows = data?.notificationWebPushSubscriptions;
-    if (!rows) return true;
-    const browserId = readBrowserId();
-    return rows.some((row) => row?.browserId === browserId);
-  } catch {
-    return true;
-  }
-}
-
 async function probeWebPushStatus(
   client: ApolloClient,
+  account: string | null,
   vapidPublicKey: string,
   serverAvailable: boolean,
 ): Promise<WebPushStatus> {
   if (!browserSupportsPush()) return "unsupported";
   if (!serverAvailable || !vapidPublicKey) return "unconfigured";
   if (Notification.permission === "denied") return "denied";
+  // A sign-in may still be resuming alerts, or dropping another account's.
+  if (account !== null) await syncBrowserPush(client, account);
   if (!(await browserPushSubscription())) return "prompt";
-  return (await ownsSubscription(client)) ? "subscribed" : "prompt";
+  // One another account left here reads as off. When the server cannot say,
+  // the browser's own answer stands, so that it can still be turned off.
+  return (await serverListsThisBrowser(client)) === false
+    ? "prompt"
+    : "subscribed";
 }
 
 export type WebPushAction = "subscribe" | "unsubscribe";
@@ -79,29 +46,28 @@ export function useWebPushSubscription(
   serverAvailable: boolean,
 ) {
   const client = useApolloClient();
+  const account = useAccountId();
   const [status, setStatus] = useState<WebPushStatus>("busy");
   const [lastAction, setLastAction] = useState<WebPushAction>("subscribe");
-  const [register] = useMutation(
-    RegisterNotificationWebPushSubscriptionDocument,
-  );
-  const [unregister] = useMutation(
-    UnregisterNotificationWebPushSubscriptionDocument,
-  );
-
   useEffect(() => {
     let cancelled = false;
-    void probeWebPushStatus(client, vapidPublicKey, serverAvailable).then(
-      (next) => {
-        if (!cancelled) setStatus(next);
-      },
-    );
+    void probeWebPushStatus(
+      client,
+      account,
+      vapidPublicKey,
+      serverAvailable,
+    ).then((next) => {
+      if (!cancelled) setStatus(next);
+    });
     return () => {
       cancelled = true;
     };
-  }, [client, serverAvailable, vapidPublicKey]);
+  }, [client, account, serverAvailable, vapidPublicKey]);
 
   const subscribe = useCallback(async () => {
-    if (!browserSupportsPush() || !vapidPublicKey) return false;
+    if (!browserSupportsPush() || !vapidPublicKey || account === null) {
+      return false;
+    }
     setLastAction("subscribe");
     setStatus("busy");
     try {
@@ -110,53 +76,27 @@ export function useWebPushSubscription(
         setStatus(permission === "denied" ? "denied" : "prompt");
         return false;
       }
-      const registration =
-        await navigator.serviceWorker.register("/push-sw.js");
-      const key = urlBase64ToUint8Array(vapidPublicKey);
-      const applicationServerKey = new ArrayBuffer(key.byteLength);
-      new Uint8Array(applicationServerKey).set(key);
-      const sub = await registration.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey,
-      });
-      const json = sub.toJSON();
-      if (!json.endpoint || !json.keys?.p256dh || !json.keys.auth) {
-        setStatus("error");
-        return false;
-      }
-      await register({
-        variables: {
-          browserId: readBrowserId(),
-          endpoint: json.endpoint,
-          p256dh: json.keys.p256dh,
-          auth: json.keys.auth,
-        },
-      });
+      await subscribeBrowserPush(client, vapidPublicKey, account);
       setStatus("subscribed");
       return true;
     } catch {
       setStatus("error");
       return false;
     }
-  }, [register, vapidPublicKey]);
+  }, [client, vapidPublicKey, account]);
 
   const unsubscribe = useCallback(async () => {
     setLastAction("unsubscribe");
     setStatus("busy");
     try {
-      // Server first: if it fails (e.g. a dropped connection) the browser
-      // subscription is still intact and a retry finishes the job, instead of
-      // leaving the server delivering to a subscription the browser dropped.
-      await unregister({ variables: { browserId: readBrowserId() } });
-      const sub = await browserPushSubscription();
-      await sub?.unsubscribe();
+      await unsubscribeBrowserPush(client, account);
       setStatus("prompt");
       return true;
     } catch {
       setStatus("error");
       return false;
     }
-  }, [unregister]);
+  }, [client, account]);
 
   // The action an "error" status came from, so the panel can offer it again.
   const failedAction = status === "error" ? lastAction : null;

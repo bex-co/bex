@@ -7,6 +7,7 @@ import { PasswordSetupGate } from "@/features/onboarding/components/password-set
 import { WorkspaceLoginGate } from "@/features/workspaces/components/workspace-login-gate";
 import { TwoFactorSetupDialog } from "@/features/workspaces/components/two-factor-setup-dialog";
 import { InviteDialogs } from "@/features/invites/invite-dialogs";
+import { BrowserPushSync } from "@/features/notifications/components/browser-push-sync";
 import { AccountThemeSync } from "@/features/appearance/components/account-theme-sync";
 import { TanStackDevtools } from "@tanstack/react-devtools";
 import {
@@ -55,6 +56,8 @@ export const RootComponent = () => {
   // `AccountThemeSync` binds the signed-in account's theme to the theme
   // provider (w3/m531), so the account's stored theme wins over the
   // browser's copy and every change is written to the account.
+  // `BrowserPushSync` makes the browser's alerts the signed-in account's, on
+  // bare pages too, so another account's stop wherever the sign-in lands.
   // `UnsavedChangesProvider` is Render's root unsaved-changes warning (w3/118):
   // a navigation away from an edited, unsaved settings row asks first.
   const chrome = useMatches({
@@ -91,6 +94,7 @@ export const RootComponent = () => {
       initialWorkspaceShape={workspaceShape}
       onWorkspaceChange={invalidate}
     >
+      <BrowserPushSync />
       <UnsavedChangesProvider>
         {chrome ? (
           <PasswordSetupGate>

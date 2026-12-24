@@ -604,19 +604,22 @@ describe("EnvGroupEditors draft base revision (w4/m161)", () => {
     sessionStorage.setItem(
       "bex:reauth-draft:env:eg-1",
       JSON.stringify({
-        at: Date.now(),
+        account: "usr-test",
         value: {
-          envVars: [
-            {
-              id: "env:FOO",
-              originalKey: "FOO",
-              key: "FOO",
-              value: "legacy",
-              valueChanged: true,
-              deleted: false,
-            },
-          ],
-          secretFiles: [],
+          at: Date.now(),
+          value: {
+            envVars: [
+              {
+                id: "env:FOO",
+                originalKey: "FOO",
+                key: "FOO",
+                value: "legacy",
+                valueChanged: true,
+                deleted: false,
+              },
+            ],
+            secretFiles: [],
+          },
         },
       }),
     );

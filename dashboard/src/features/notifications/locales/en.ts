@@ -101,6 +101,11 @@ const enNotifications: Record<string, TranslationEntry> = {
     message: "Couldn't update browser notifications. Try again.",
     description: "Subscribe error",
   },
+  "notifications.webPushResumeRefused": {
+    message: "Browser notifications didn't turn back on when you signed in.",
+    description:
+      "Toast after sign-in when the browser wants a click to turn alerts back on; its button is webPushEnable",
+  },
   "notifications.webPushOn": {
     message: "This browser will receive bex alerts.",
     description: "Subscribed state",

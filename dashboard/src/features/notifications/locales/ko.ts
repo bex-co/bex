@@ -102,6 +102,11 @@ const koNotifications: Record<string, TranslationEntry> = {
     message: "브라우저 알림을 업데이트하지 못했습니다. 다시 시도하세요.",
     description: "Subscribe error",
   },
+  "notifications.webPushResumeRefused": {
+    message: "로그인할 때 브라우저 알림이 다시 켜지지 않았습니다.",
+    description:
+      "Toast after sign-in when the browser wants a click to turn alerts back on; its button is webPushEnable",
+  },
   "notifications.webPushOn": {
     message: "이 브라우저에서 bex 알림을 받습니다.",
     description: "Subscribed state",

@@ -100,6 +100,11 @@ const zhNotifications: Record<string, TranslationEntry> = {
     message: "无法更新浏览器通知，请重试。",
     description: "Subscribe error",
   },
+  "notifications.webPushResumeRefused": {
+    message: "登录后，浏览器通知未能重新开启。",
+    description:
+      "Toast after sign-in when the browser wants a click to turn alerts back on; its button is webPushEnable",
+  },
   "notifications.webPushOn": {
     message: "此浏览器将收到 bex 提醒。",
     description: "Subscribed state",

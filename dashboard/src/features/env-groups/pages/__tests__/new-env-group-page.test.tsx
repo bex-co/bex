@@ -39,6 +39,10 @@ vi.mock("@/features/env-groups/hooks/use-env-group-mutations", () => ({
   },
 }));
 
+import {
+  forgetHandedEnvGroupContents,
+  newEnvGroupWith,
+} from "@/features/env-groups/hooks/use-handed-env-group-contents";
 import { NewEnvGroupPage } from "@/features/env-groups/pages/new-env-group-page";
 import { EnvGroupsDocument, EnvironmentsDocument } from "@/graphql/definitions";
 
@@ -162,14 +166,14 @@ describe("NewEnvGroupPage (w1/m684)", () => {
   });
 
   // w4/m739: Render's Export → Create environment group opens this page with
-  // the service's variables in the navigation's state, and no secret files.
+  // the service's variables, and no secret files.
   it("opens with the variables a service's Export handed over, and creates the group with them", async () => {
-    historyState.current = {
-      envGroupVariables: [
+    historyState.current = newEnvGroupWith({
+      envVars: [
         { key: "DATABASE_URL", value: "postgres://db" },
         { key: "WIN_PATH", value: "C:\\Users\\me" },
       ],
-    };
+    }).state;
     const user = userEvent.setup();
     render(<NewEnvGroupPage />);
     const keys = screen.getAllByRole("textbox", { name: /key/i });
@@ -197,9 +201,10 @@ describe("NewEnvGroupPage (w1/m684)", () => {
   // too. Render's page splits them out and, with no variables, opens no
   // blank variable row.
   it("opens with handed secret files, and no blank variable row when no variable came", () => {
-    historyState.current = {
-      envGroupSecretFiles: [{ name: "cert.pem", content: "pem" }, { name: 1 }],
-    };
+    historyState.current = newEnvGroupWith({
+      envVars: [],
+      secretFiles: [{ name: "cert.pem", content: "pem" }],
+    }).state;
     render(<NewEnvGroupPage />);
     expect(screen.queryByRole("textbox", { name: /key/i })).toBeNull();
     expect(
@@ -213,12 +218,22 @@ describe("NewEnvGroupPage (w1/m684)", () => {
     ).toBeNull();
   });
 
-  it("ignores handed state that is not a list of variables", () => {
-    historyState.current = { envGroupVariables: [{ key: 1 }, "x"] };
-    render(<NewEnvGroupPage />);
-    const keys = screen.getAllByRole("textbox", { name: /key/i });
-    expect(keys).toHaveLength(1);
-    expect(keys[0]).toHaveValue("");
+  it("opens the same contents again on Back, and a blank form once they are forgotten", () => {
+    historyState.current = newEnvGroupWith({
+      envVars: [{ key: "API_KEY", value: "k1" }],
+    }).state;
+    const firstKey = () => {
+      const view = render(<NewEnvGroupPage />);
+      const [key] = screen.getAllByRole("textbox", { name: /key/i });
+      const { value } = key as HTMLInputElement;
+      view.unmount();
+      return value;
+    };
+    expect(firstKey()).toBe("API_KEY");
+    expect(firstKey()).toBe("API_KEY");
+
+    forgetHandedEnvGroupContents();
+    expect(firstKey()).toBe("");
   });
 
   it("turns a .env pasted into a Key field into one row per variable", async () => {

@@ -35,6 +35,10 @@ vi.mock("@/features/invites/invite-dialogs", () => ({
   InviteDialogs: () => null,
 }));
 
+vi.mock("@/features/notifications/components/browser-push-sync", () => ({
+  BrowserPushSync: () => null,
+}));
+
 const { RootComponent } = await import("../root-component");
 
 // w22/m1222/t005: hydration does not rerun the root beforeLoad, so the session

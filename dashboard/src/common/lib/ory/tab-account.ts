@@ -2,6 +2,7 @@ import { forgetOAuthContinue } from "@/features/onboarding/lib/password-setup";
 import type { Session } from "@ory/client-fetch";
 import { forgetReauthDrafts } from "@/common/hooks/use-reauth-draft";
 import { forgetSqlHistory } from "@/features/databases/lib/sql";
+import { forgetHandedEnvGroupContents } from "@/features/env-groups/hooks/use-handed-env-group-contents";
 
 /**
  * The account a tab's account-scoped state belongs to (docs/ADR012-auth.md
@@ -27,6 +28,8 @@ const CHANNEL = "bex-account";
 type Announcement = { account: string | null };
 
 let tabAccount: string | null = null;
+/** The last account this document showed, kept through a sign-in here. */
+let shownAccount: string | null = null;
 let channel: BroadcastChannel | null = null;
 let leaving = false;
 const replaceDocument = (href: string) => window.location.replace(href);
@@ -131,6 +134,12 @@ export function holdTabToAccount(
   if (account === null || account === tabAccount) return Promise.resolve();
   if (tabAccount === null) {
     tabAccount = account;
+    // A sign-in after an expired session: what the same account left in the
+    // tab is still its own, and anything of another account's goes.
+    if (shownAccount !== account) forgetHandedEnvGroupContents();
+    shownAccount = account;
+    forgetReauthDrafts(account);
+    forgetSqlHistory(account);
     announce(account);
     return Promise.resolve();
   }
@@ -157,6 +166,7 @@ export function resetTabAccountForTests(): void {
   channel?.close();
   channel = null;
   tabAccount = null;
+  shownAccount = null;
   leaving = false;
   reloadDocument = replaceDocument;
 }

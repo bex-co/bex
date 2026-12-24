@@ -34,6 +34,12 @@ export function persistWorkspaceId(id: string): void {
  *  the selected workspace's shape stored beside it (w3/073). */
 export function clearPersistedWorkspaceId(): void {
   removeCookie(WORKSPACE_SELECTION_KEY, { path: "/" });
+  clearPersistedWorkspaceShape();
+}
+
+/** Clears the stored shape alone (sign-out): it names the organization, while
+ *  the selection brings the person back to the same workspace. */
+export function clearPersistedWorkspaceShape(): void {
   removeCookie(WORKSPACE_SHAPE_KEY, { path: "/" });
 }
 

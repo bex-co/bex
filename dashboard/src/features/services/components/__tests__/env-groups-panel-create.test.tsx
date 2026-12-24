@@ -158,8 +158,11 @@ describe("EnvGroupsPanel Create environment group (w6/211)", () => {
         name: "New Environment Group",
       }),
     ).toBeInTheDocument();
-    // The values travel in the navigation's state, never the URL.
+    // The values are in neither the URL nor the navigation's state.
     expect(router.state.location.href).toBe("/new/env-group");
+    expect(JSON.stringify(router.state.location.state)).not.toMatch(
+      /postgres|BEGIN CERT/,
+    );
     expect(
       screen
         .getAllByRole("textbox", { name: /^Variable \d+ key$/ })

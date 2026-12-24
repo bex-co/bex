@@ -7,6 +7,8 @@ import {
   installTabAccountSync,
   resetTabAccountForTests,
 } from "../tab-account";
+import { newEnvGroupWith } from "@/features/env-groups/hooks/use-handed-env-group-contents";
+import { handedFor } from "@/test/handed-env-group";
 import { SQL_HISTORY_PREFIX } from "@/features/databases/lib/sql";
 
 const DRAFT_KEY = "bex:reauth-draft:env:srv-1";
@@ -186,6 +188,26 @@ describe("a tab's account", () => {
     await holdTabToAccount(signedIn("usr-b"), "/");
 
     expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("keeps what the same account typed when it signs in again, and drops another's", async () => {
+    const kept = (account: string) => JSON.stringify({ account, value: [] });
+    await holdTabToAccount(signedIn("usr-a"), "/services/srv-1");
+    sessionStorage.setItem(DRAFT_KEY, kept("usr-a"));
+    sessionStorage.setItem(HISTORY_KEY, kept("usr-a"));
+    const handed = newEnvGroupWith({ envVars: [{ key: "K", value: "v" }] });
+
+    forgetTabAccount();
+    await holdTabToAccount(signedIn("usr-a"), "/");
+    expect(sessionStorage.getItem(DRAFT_KEY)).not.toBeNull();
+    expect(sessionStorage.getItem(HISTORY_KEY)).not.toBeNull();
+    expect(handedFor(handed.state)?.envVars).toHaveLength(1);
+
+    forgetTabAccount();
+    await holdTabToAccount(signedIn("usr-b"), "/");
+    expect(sessionStorage.getItem(DRAFT_KEY)).toBeNull();
+    expect(sessionStorage.getItem(HISTORY_KEY)).toBeNull();
+    expect(handedFor(handed.state)).toBeNull();
   });
 
   it("reloads once, however many changes it hears of", async () => {

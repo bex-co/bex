@@ -1378,7 +1378,7 @@ export function EnvironmentEditor({
         })),
       );
       if (kind === "group") {
-        // In the navigation's state, never the URL (w4/m739).
+        // Held by the page, never in the URL (w4/m739).
         void navigate(newEnvGroupWith({ envVars: values }));
         return;
       }

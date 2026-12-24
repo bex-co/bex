@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useAccountId } from "@/common/hooks/use-account-id";
 import { SQLConsole } from "@/features/databases/components/sql-console";
 import { isReadOnlySQL } from "@/features/databases/lib/sql";
 import { uncodedGraphQLError } from "@/test/mocks/apollo";
@@ -16,9 +17,41 @@ vi.mock("@/features/databases/hooks/use-execute-database-query", () => ({
 beforeEach(() => {
   mocks.execute.mockReset();
   window.sessionStorage.clear();
+  vi.mocked(useAccountId).mockReset().mockReturnValue("usr-test");
 });
 
 describe("SQLConsole", () => {
+  it("shows its query history to the account that ran it, and to no other", async () => {
+    mocks.execute.mockResolvedValue({
+      columns: [],
+      rows: [],
+      rowCount: 0,
+      truncated: false,
+    });
+    const openAs = (account: string) => {
+      vi.mocked(useAccountId).mockReturnValue(account);
+      return render(<SQLConsole id="shared-db" />);
+    };
+    const ran = () => screen.queryByRole("button", { name: /marker_a/ });
+    const user = userEvent.setup();
+
+    const first = openAs("usr-a");
+    const editor = screen.getByRole("textbox", { name: "SQL query" });
+    await user.clear(editor);
+    await user.type(editor, "SELECT 1 AS marker_a");
+    await user.click(screen.getByRole("button", { name: "Run query" }));
+    await waitFor(() => expect(ran()).toBeInTheDocument());
+    first.unmount();
+
+    const again = openAs("usr-a");
+    expect(ran()).toBeInTheDocument();
+    again.unmount();
+
+    openAs("usr-b");
+    expect(ran()).toBeNull();
+    expect(sessionStorage).toHaveLength(0);
+  });
+
   it("holds execution while suspended and keeps the draft for after resume (w4/177)", async () => {
     mocks.execute.mockResolvedValue({
       columns: ["marker"],

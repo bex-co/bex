@@ -7,6 +7,13 @@ import {
   takeOAuthContinue,
 } from "@/features/onboarding/lib/password-setup";
 import { SQL_HISTORY_PREFIX } from "@/features/databases/lib/sql";
+import { newEnvGroupWith } from "@/features/env-groups/hooks/use-handed-env-group-contents";
+import { handedFor } from "@/test/handed-env-group";
+import {
+  getPersistedWorkspaceId,
+  persistWorkspaceId,
+  WORKSPACE_SHAPE_KEY,
+} from "@/features/workspaces/lib/selection";
 import { memoryStorage } from "@/test/mocks/storage";
 import { dismissTwoFactorSetup } from "@/features/workspaces/lib/two-factor-setup-dismissal";
 import {
@@ -155,6 +162,21 @@ describe("endBrowserSession", () => {
     expect(result.current.consumeRestored()).toBeNull();
     expect(sessionStorage.getItem(`${SQL_HISTORY_PREFIX}dpg-1`)).toBeNull();
     expect(sessionStorage.getItem("bex.ory-flow.login")).toBe("flow-1");
+  });
+
+  it("forgets handed variables and the workspace's shape, and keeps the selection", async () => {
+    createBrowserLogoutFlow.mockRejectedValue({
+      response: new Response(null, { status: 401 }),
+    });
+    const handed = newEnvGroupWith({ envVars: [{ key: "K", value: "v" }] });
+    persistWorkspaceId("tea-1");
+    document.cookie = `${WORKSPACE_SHAPE_KEY}=shape; path=/`;
+
+    await endBrowserSession();
+
+    expect(handedFor(handed.state)).toBeNull();
+    expect(document.cookie).not.toContain(WORKSPACE_SHAPE_KEY);
+    expect(getPersistedWorkspaceId()).toBe("tea-1");
   });
 
   it("tells the browser's other tabs that no account is signed in", async () => {

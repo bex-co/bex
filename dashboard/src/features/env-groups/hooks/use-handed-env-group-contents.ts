@@ -1,6 +1,5 @@
 import { useMemo } from "react";
 import { useRouterState } from "@tanstack/react-router";
-import type { HistoryState } from "@tanstack/history";
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
 import type { DotenvEntry } from "@/features/services/lib/dotenv-import";
 
@@ -13,16 +12,11 @@ interface HandedSecretFile {
 declare module "@tanstack/history" {
   interface HistoryState {
     /**
-     * The variables a service's Create environment group opens New
-     * Environment Group with, handed over in the navigation's state as
-     * Render's are, so no value is ever in the URL (w4/m739).
+     * Names the contents handed to New Environment Group (`handedContents`).
+     * Only the name goes into the navigation's state: the browser keeps that
+     * with the history entry, where a value would outlive a sign-out.
      */
-    envGroupVariables?: DotenvEntry[];
-    /**
-     * The secret files the Environment page's own Create environment group
-     * hands over beside them; its Export menu item hands none (w6/211).
-     */
-    envGroupSecretFiles?: HandedSecretFile[];
+    envGroupHandoff?: string;
   }
 }
 
@@ -33,77 +27,52 @@ export interface HandedEnvGroupContents {
 }
 
 /**
+ * The contents handed over in this document, by the name each navigation's
+ * state carries. In memory only: Back and Forward find them again, and a
+ * reload, a sign-out or another account in the tab leaves a blank form.
+ */
+const handedContents = new Map<string, HandedEnvGroupContents>();
+
+/** Forget every handed content (sign-out, or another account in the tab). */
+export function forgetHandedEnvGroupContents(): void {
+  handedContents.clear();
+}
+
+/**
  * Where Render's createEnvironmentGroup goes, from a service's Export menu
  * (the variables) or its Environment page (the variables and the secret
- * files): New Environment Group at `/new/env-group`, with the contents in the
- * navigation's state. The page links no service.
+ * files): New Environment Group at `/new/env-group`, with the contents kept
+ * for it under a name in the navigation's state. The page links no service.
  */
 export function newEnvGroupWith({
   envVars,
-  secretFiles,
+  secretFiles = [],
 }: {
   envVars: DotenvEntry[];
   secretFiles?: HandedSecretFile[];
 }) {
-  return {
-    to: "/new/env-group" as const,
-    state: { envGroupVariables: envVars, envGroupSecretFiles: secretFiles },
-  };
-}
-
-function isEntry(value: unknown): value is DotenvEntry {
-  if (typeof value !== "object" || value === null) return false;
-  const { key, value: text } = value as Record<string, unknown>;
-  return typeof key === "string" && typeof text === "string";
-}
-
-function isFile(value: unknown): value is HandedSecretFile {
-  if (typeof value !== "object" || value === null) return false;
-  const { name, content } = value as Record<string, unknown>;
-  return typeof name === "string" && typeof content === "string";
+  const envGroupHandoff = crypto.randomUUID();
+  handedContents.set(envGroupHandoff, { envVars, secretFiles });
+  return { to: "/new/env-group" as const, state: { envGroupHandoff } };
 }
 
 /**
- * The contents a navigation handed over, or null when there are none: a
- * pasted link, or a history entry another build wrote.
- */
-function readHandedEnvGroupContents(
-  state: HistoryState | undefined,
-): HandedEnvGroupContents | null {
-  const variables = state?.envGroupVariables as unknown;
-  const files = state?.envGroupSecretFiles as unknown;
-  const envVars = Array.isArray(variables)
-    ? variables.filter(isEntry).map(({ key, value }) => ({ key, value }))
-    : [];
-  const secretFiles = Array.isArray(files)
-    ? files.filter(isFile).map(({ name, content }) => ({ name, content }))
-    : [];
-  return envVars.length > 0 || secretFiles.length > 0
-    ? { envVars, secretFiles }
-    : null;
-}
-
-/**
- * The contents handed to New Environment Group. The state lives in the
+ * The contents handed to New Environment Group, or null when there are none: a
+ * pasted link, a reload, or contents since forgotten. The state lives in the
  * browser's history, which the server render cannot see, so until the page has
- * hydrated it is `undefined` (not yet known); after, the contents or null.
+ * hydrated it is `undefined` (not yet known).
  */
 export function useHandedEnvGroupContents():
   HandedEnvGroupContents | null | undefined {
   const hydrated = useIsHydrated();
-  const variables = useRouterState({
-    select: (s) => s.location.state.envGroupVariables,
+  const handoff = useRouterState({
+    select: (s) => s.location.state.envGroupHandoff,
   });
-  const files = useRouterState({
-    select: (s) => s.location.state.envGroupSecretFiles,
-  });
-  const handed = useMemo(
-    () =>
-      readHandedEnvGroupContents({
-        envGroupVariables: variables,
-        envGroupSecretFiles: files,
-      }),
-    [variables, files],
-  );
+  const handed = useMemo(() => {
+    const contents = handoff ? handedContents.get(handoff) : undefined;
+    return contents && contents.envVars.length + contents.secretFiles.length > 0
+      ? contents
+      : null;
+  }, [handoff]);
   return hydrated ? handed : undefined;
 }

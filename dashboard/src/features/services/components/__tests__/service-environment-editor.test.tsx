@@ -81,6 +81,7 @@ vi.mock("@/features/services/hooks/use-trigger-deploy", () => ({
 const downloadTextFile = vi.hoisted(() => vi.fn());
 vi.mock("@/common/lib/download-file", () => ({ downloadTextFile }));
 
+import { useHandedEnvGroupContents } from "@/features/env-groups/hooks/use-handed-env-group-contents";
 import { ServiceEnvironmentEditor } from "../service-environment-editor";
 import type { SecretFilesAccess } from "@/features/services/lib/service-type";
 
@@ -140,17 +141,19 @@ function renderEditor({
       pageScroll ? <div data-page-scroll="">{editor()}</div> : editor(),
   });
   // Where Export → Create environment group lands (w4/m739): it shows the
-  // URL it was opened at and the variables in the navigation's state.
+  // URL and state it was opened with, and the contents handed to it.
   const newGroup = createRoute({
     getParentRoute: () => root,
     path: "/new/env-group",
     component: function HandedVariables() {
       const location = useRouterState({ select: (s) => s.location });
+      const handed = useHandedEnvGroupContents();
       return (
         <output aria-label="New Environment Group">
           {JSON.stringify({
             href: location.href,
-            envGroupVariables: location.state.envGroupVariables,
+            state: location.state,
+            handed,
           })}
         </output>
       );
@@ -2196,7 +2199,7 @@ describe("ServiceEnvironmentEditor as Render's editor", () => {
     );
   });
 
-  it("opens New Environment Group with the variables in the navigation's state, never the URL", async () => {
+  it("opens New Environment Group with the variables, in neither the URL nor the navigation's state", async () => {
     const user = userEvent.setup();
     renderEditor();
     await user.click(await screen.findByRole("button", { name: "Export" }));
@@ -2215,14 +2218,17 @@ describe("ServiceEnvironmentEditor as Render's editor", () => {
     const page = await screen.findByRole("status", {
       name: "New Environment Group",
     });
-    const handed = JSON.parse(page.textContent ?? "{}");
+    const { href, state, handed } = JSON.parse(page.textContent ?? "{}");
+    expect(href).toBe("/new/env-group");
     expect(handed).toEqual({
-      href: "/new/env-group",
-      envGroupVariables: [
+      envVars: [
         { key: "PATH_WIN", value: "C:\\Users\\me" },
         { key: "PORT", value: "8080" },
       ],
+      secretFiles: [],
     });
+    expect(state.envGroupHandoff).toEqual(expect.any(String));
+    expect(JSON.stringify(state)).not.toMatch(/PATH_WIN|Users|8080/);
     // The secret files stay behind, as on Render.
     expect(revealFile).not.toHaveBeenCalled();
   });
@@ -4430,7 +4436,9 @@ describe("ServiceEnvironmentEditor empty cards start in edit mode (w35/006)", ()
 
     await user.click(within(files).getByRole("button", { name: "Edit" }));
     await user.click(
-      within(files).getByRole("button", { name: "Delete secret file only.pem" }),
+      within(files).getByRole("button", {
+        name: "Delete secret file only.pem",
+      }),
     );
     await user.click(
       within(files).getByRole("button", { name: "Save and deploy" }),

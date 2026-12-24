@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { memoryStorage } from "@/test/mocks/storage";
 import { reportSignOut, SIGN_OUT_REPORT_TIMEOUT_MS } from "../report-sign-out";
 
 vi.mock("@/config/config", () => ({
@@ -27,6 +28,26 @@ describe("reportSignOut (LogoutEvent, w9/m452)", () => {
     });
     expect(timeout).toHaveBeenCalledWith(SIGN_OUT_REPORT_TIMEOUT_MS);
     expect(init?.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("unregisters a browser that gets alerts in the same request, after the report", async () => {
+    vi.stubGlobal("localStorage", memoryStorage());
+    localStorage.setItem("bex.webpush.browserId", "wp-1");
+    localStorage.setItem("bex.webpush.account", "usr-a");
+    vi.mocked(fetch).mockResolvedValue(Response.json({ data: {} }));
+
+    await reportSignOut();
+
+    expect(fetch).toHaveBeenCalledOnce();
+    const { query, variables } = JSON.parse(
+      String(vi.mocked(fetch).mock.calls[0][1]?.body),
+    );
+    expect(query).toMatch(
+      /recordSignOut unregisterNotificationWebPushSubscription\(/,
+    );
+    expect(variables).toEqual({ browserId: "wp-1" });
+    // The browser keeps its name.
+    expect(localStorage.getItem("bex.webpush.browserId")).toBe("wp-1");
   });
 
   it.each([

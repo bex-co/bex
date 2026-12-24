@@ -102,6 +102,12 @@ const deNotifications: Record<string, TranslationEntry> = {
       "Browser-Benachrichtigungen konnten nicht aktualisiert werden. Versuche es erneut.",
     description: "Subscribe error",
   },
+  "notifications.webPushResumeRefused": {
+    message:
+      "Browser-Benachrichtigungen wurden bei der Anmeldung nicht wieder aktiviert.",
+    description:
+      "Toast after sign-in when the browser wants a click to turn alerts back on; its button is webPushEnable",
+  },
   "notifications.webPushOn": {
     message: "Dieser Browser erhält bex-Warnungen.",
     description: "Subscribed state",

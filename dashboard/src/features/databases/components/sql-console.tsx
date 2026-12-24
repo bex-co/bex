@@ -19,7 +19,12 @@ import {
   TableRow,
 } from "@/common/components/ui/table";
 import { Textarea } from "@/common/components/ui/textarea";
+import { useAccountId } from "@/common/hooks/use-account-id";
 import { useTranslations } from "@/common/hooks/use-translations";
+import {
+  readAccountRecord,
+  writeAccountRecord,
+} from "@/common/lib/account-records";
 import { mutationErrorMessage } from "@/common/lib/graphql-error";
 import {
   useExecuteDatabaseQuery,
@@ -61,7 +66,10 @@ export function SQLConsole({
   const [sql, setSQL] = useState("SELECT version();");
   const [result, setResult] = useState<QueryResult | null>(null);
   const [error, setError] = useState("");
-  const [history, setHistory] = useState<string[]>(() => readHistory(id));
+  const account = useAccountId();
+  const [history, setHistory] = useState<string[]>(() =>
+    readHistory(id, account),
+  );
   const [page, setPage] = useState(0);
   const [pendingWrite, setPendingWrite] = useState<string | null>(null);
 
@@ -84,7 +92,7 @@ export function SQLConsole({
         statement,
         ...current.filter((item) => item !== statement),
       ].slice(0, HISTORY_LIMIT);
-      writeHistory(id, next);
+      writeAccountRecord(historyKey(id), account, next);
       return next;
     });
   }
@@ -113,7 +121,7 @@ export function SQLConsole({
 
   function clearHistory() {
     setHistory([]);
-    writeHistory(id, []);
+    writeAccountRecord(historyKey(id), account, []);
   }
 
   return (
@@ -337,27 +345,11 @@ function historyKey(id: string) {
   return `${SQL_HISTORY_PREFIX}${id}`;
 }
 
-function readHistory(id: string): string[] {
-  if (typeof window === "undefined") return [];
-  try {
-    const parsed: unknown = JSON.parse(
-      window.sessionStorage.getItem(historyKey(id)) ?? "[]",
-    );
-    return Array.isArray(parsed)
-      ? parsed
-          .filter((item): item is string => typeof item === "string")
-          .slice(0, HISTORY_LIMIT)
-      : [];
-  } catch {
-    return [];
-  }
-}
-
-function writeHistory(id: string, history: string[]) {
-  if (typeof window === "undefined") return;
-  try {
-    window.sessionStorage.setItem(historyKey(id), JSON.stringify(history));
-  } catch {
-    // The console remains usable when storage is unavailable or full.
-  }
+function readHistory(id: string, account: string | null): string[] {
+  const kept = readAccountRecord(historyKey(id), account);
+  return Array.isArray(kept)
+    ? kept
+        .filter((item): item is string => typeof item === "string")
+        .slice(0, HISTORY_LIMIT)
+    : [];
 }

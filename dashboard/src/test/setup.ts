@@ -102,6 +102,14 @@ vi.mock("@/features/capabilities/hooks/use-admin-only-actions", () => ({
   useAdminOnlyActions: vi.fn(() => () => undefined),
 }));
 
+// The signed-in account, which a tab's drafts and SQL console history belong
+// to, is read from the root route's context, so default to one account for
+// every test that renders an editor without that route. Tests of an account
+// change override per file with vi.mocked(useAccountId).mockReturnValue.
+vi.mock("@/common/hooks/use-account-id", () => ({
+  useAccountId: vi.fn(() => "usr-test"),
+}));
+
 // Whether the caller may open a service's shell (w4/726) is read from the
 // service's action projection through Apollo too, so default to "may": the
 // Shell tab and the Connect menu render as before. Gating tests override per
