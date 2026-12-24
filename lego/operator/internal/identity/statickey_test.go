@@ -131,10 +131,12 @@ func TestUnpublishedReportReadsBack(t *testing.T) {
 		{Path: "dddd…dddd/f.txt", Reason: StaticKeyTooLong},
 		{Path: "with space.txt", Reason: StaticKeyTooLong},
 		{Path: strings.Repeat("d", maxShownPathBytes) + "/", Reason: StaticKeyTooLong},
+		{Path: "pipe", Reason: StaticEntryNotRegular},
+		{Path: "shut/", Reason: StaticEntryUnreadable},
 	}
 	report := UnpublishedReport(files)
 	want := "notUTF8 caf\\xe9-l1.txt\nnotUTF8 docs/\\xff/\nlineFeed a\\x0ab.txt\ntooLong dddd…dddd/f.txt\ntooLong with space.txt\n" +
-		"tooLong " + strings.Repeat("d", maxShownPathBytes) + "/\n"
+		"tooLong " + strings.Repeat("d", maxShownPathBytes) + "/\nnotRegular pipe\nunreadable shut/\n"
 	if report != want {
 		t.Fatalf("report = %q, want %q", report, want)
 	}

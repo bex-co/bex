@@ -2390,9 +2390,10 @@ type CloneLinesStatus struct {
 }
 
 // Why a static publish left a file out (UnpublishedFile.Reason,
-// w8-routine/m988): the static-site store cannot name its object key. The
-// operator's publish steps share the rule (identity.StaticKeyFault, the same
-// words).
+// w8-routine/m988): the static-site store cannot name its object key (the
+// first three; the operator's publish steps share the rule,
+// identity.StaticKeyFault), or it holds nothing the upload could store
+// (w8-routine/489). The same words as identity.UnpublishedReasons.
 const (
 	// UnpublishedNotUTF8: the file's name is not UTF-8.
 	UnpublishedNotUTF8 = "notUTF8"
@@ -2401,12 +2402,17 @@ const (
 	// UnpublishedTooLong: the file's object key passes the store's 1,024
 	// bytes, its revision prefix counted.
 	UnpublishedTooLong = "tooLong"
+	// UnpublishedNotRegular: the entry is a FIFO, socket or device.
+	UnpublishedNotRegular = "notRegular"
+	// UnpublishedUnreadable: the file or directory cannot be read.
+	UnpublishedUnreadable = "unreadable"
 )
 
 // UnpublishedFilesStatus is what one static release's publish left out
-// because the static-site store cannot name it (w8-routine/m988): no visitor
-// could reach such a file, so the site goes live without it. bex-api copies
-// it onto the release's deploy row, whose log names each file.
+// (w8-routine/m988): a file the static-site store cannot name, which no
+// visitor could reach, or an entry with nothing to store, so the site goes
+// live without it. bex-api copies it onto the release's deploy row, whose
+// log names each file.
 type UnpublishedFilesStatus struct {
 	// Generation is the release generation the publish was for.
 	Generation int64 `json:"generation"`
@@ -2432,8 +2438,9 @@ type UnpublishedFile struct {
 	// +kubebuilder:validation:MaxLength=512
 	Path string `json:"path"`
 
-	// Reason is UnpublishedNotUTF8, UnpublishedLineFeed or UnpublishedTooLong.
-	// +kubebuilder:validation:Enum=notUTF8;lineFeed;tooLong
+	// Reason is UnpublishedNotUTF8, UnpublishedLineFeed, UnpublishedTooLong,
+	// UnpublishedNotRegular or UnpublishedUnreadable.
+	// +kubebuilder:validation:Enum=notUTF8;lineFeed;tooLong;notRegular;unreadable
 	Reason string `json:"reason"`
 }
 

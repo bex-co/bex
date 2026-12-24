@@ -31,15 +31,19 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// w8-routine/m988: each file a static deploy's publish left out because the
-// store cannot name it gets one line naming its one cause, a directory left
-// out whole once, and a record past its room counts the rest.
+// w8-routine/m988: each file a static deploy's publish left out gets one
+// line naming its one cause, a name the store cannot hold or, since
+// w8-routine/489, an entry with nothing to store; a directory left out whole
+// once, and a record past its room counts the rest.
 func TestSkippingLinesNameEachFileAndItsCause(t *testing.T) {
 	got := skippingLines(Unpublished{More: 2, Files: []UnpublishedFile{
 		{Path: `caf\xe9-l1.txt`, Reason: appv1alpha1.UnpublishedNotUTF8},
 		{Path: `docs/\xff/`, Reason: appv1alpha1.UnpublishedNotUTF8},
 		{Path: `a\x0ab.txt`, Reason: appv1alpha1.UnpublishedLineFeed},
 		{Path: "dddd…dddd/f.txt", Reason: appv1alpha1.UnpublishedTooLong},
+		{Path: "pipe", Reason: appv1alpha1.UnpublishedNotRegular},
+		{Path: "locked.txt", Reason: appv1alpha1.UnpublishedUnreadable},
+		{Path: "shut/", Reason: appv1alpha1.UnpublishedUnreadable},
 		{Path: "later.txt", Reason: "aReasonOfALaterOperator"},
 	}})
 	want := []string{
@@ -47,6 +51,9 @@ func TestSkippingLinesNameEachFileAndItsCause(t *testing.T) {
 		`==> Skipping docs/\xff/ and everything in it: its name is not UTF-8, so it cannot be published`,
 		`==> Skipping a\x0ab.txt: its name holds a line feed, so it cannot be published`,
 		"==> Skipping dddd…dddd/f.txt: its path is too long, so it cannot be published",
+		"==> Skipping pipe: it is not a regular file, so it cannot be published",
+		"==> Skipping locked.txt: it cannot be read, so it cannot be published",
+		"==> Skipping shut/ and everything in it: it cannot be read, so it cannot be published",
 		"==> Skipping later.txt: it cannot be published",
 		"==> Skipping 2 more files that cannot be published",
 	}

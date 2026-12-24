@@ -3010,12 +3010,15 @@ spec:
                           maxLength: 512
                           type: string
                         reason:
-                          description: Reason is UnpublishedNotUTF8, UnpublishedLineFeed
-                            or UnpublishedTooLong.
+                          description: |-
+                            Reason is UnpublishedNotUTF8, UnpublishedLineFeed, UnpublishedTooLong,
+                            UnpublishedNotRegular or UnpublishedUnreadable.
                           enum:
                           - notUTF8
                           - lineFeed
                           - tooLong
+                          - notRegular
+                          - unreadable
                           type: string
                       required:
                       - path

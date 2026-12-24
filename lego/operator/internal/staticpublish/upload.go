@@ -42,7 +42,7 @@ func upload(ctx context.Context, s *store, c config, stderr io.Writer) int {
 			return 1
 		}
 	}
-	left, skipped, err := s.syncDir(ctx, c.site, c.prefix, true, stderr)
+	left, err := s.syncDir(ctx, c.site, c.prefix, true, stderr)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "static-publish: store the site: %v\n", err)
 		return 1
@@ -53,15 +53,12 @@ func upload(ctx context.Context, s *store, c config, stderr io.Writer) int {
 		}
 		// The site is published whatever happens to its variants: a file
 		// without one is served identity.
-		if _, _, err := s.syncDir(ctx, c.variants, identity.StaticVariantPrefix(c.prefix), false, stderr); err != nil {
+		if _, err := s.syncDir(ctx, c.variants, identity.StaticVariantPrefix(c.prefix), false, stderr); err != nil {
 			_, _ = fmt.Fprintf(stderr, "static-publish: store the variants: %v\n", err)
 		}
 	}
-	if skipped {
-		return 2
-	}
 	// The site is published without them, and the deploy's log names each
-	// (w8-routine/m988).
+	// (w8-routine/m988, w8-routine/489).
 	if report := identity.UnpublishedReport(left); report != "" && c.terminationLog != "" {
 		if err := os.WriteFile(c.terminationLog, []byte(report), 0o644); err != nil {
 			_, _ = fmt.Fprintf(stderr, "static-publish: report the files left out: %v\n", err)
@@ -144,21 +141,24 @@ type localFile struct {
 // key under prefix is removed, as `aws s3 sync --delete --no-follow-symlinks`
 // did. A symlink is left out silently. A file whose key the store cannot name
 // (identity.StaticKeyFault), or a directory whose every file's key it cannot,
-// is left out and returned in left: no visitor could reach it. A file or
-// directory the sync would have skipped with a warning (one it cannot read, a
-// FIFO, socket or device) is left out and reported: skipped is true, the
-// sync's exit status 2. In the variants tree the manifest goes after every
-// variant.
-func (s *store) syncDir(ctx context.Context, dir, prefix string, typed bool, stderr io.Writer) (left []identity.UnpublishedFile, skipped bool, err error) {
+// is left out and returned in left: no visitor could reach it. So is an entry
+// the sync skipped with a warning and exit status 2, which failed the deploy
+// (w8-routine/489): a FIFO, socket or device, and a file or directory that
+// cannot be read. A dir that cannot itself be read is an error. In the
+// variants tree the manifest goes after every variant.
+func (s *store) syncDir(ctx context.Context, dir, prefix string, typed bool, stderr io.Writer) (left []identity.UnpublishedFile, err error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	defer func() { _ = root.Close() }()
-	files, left, skipped := walk(root, prefix, stderr)
+	files, left, err := walk(root, prefix, stderr)
+	if err != nil {
+		return nil, err
+	}
 	stored, err := s.list(ctx, prefix)
 	if err != nil {
-		return left, skipped, fmt.Errorf("list %s: %w", prefix, err)
+		return left, fmt.Errorf("list %s: %w", prefix, err)
 	}
 	keep := make(map[string]bool, len(files))
 	var last []localFile
@@ -173,64 +173,83 @@ func (s *store) syncDir(ctx context.Context, dir, prefix string, typed bool, std
 		g.Go(func() error { return s.put(gctx, root, f, prefix, typed) })
 	}
 	if err := g.Wait(); err != nil {
-		return left, skipped, err
+		return left, err
 	}
 	for _, f := range last {
 		if err := s.put(ctx, root, f, prefix, typed); err != nil {
-			return left, skipped, err
+			return left, err
 		}
 	}
-	return left, skipped, s.prune(ctx, stored, keep)
+	return left, s.prune(ctx, stored, keep)
 }
 
 // walk lists the regular files under root that the store can name under
-// prefix, and those it cannot (identity.StaticPathFault, a directory with a
-// fault as one entry), reporting each entry the sync would have skipped with
-// a warning.
-func walk(root *os.Root, prefix string, stderr io.Writer) (files []localFile, left []identity.UnpublishedFile, skipped bool) {
-	skip := func(rel, why string) {
-		skipped = true
-		_, _ = fmt.Fprintf(stderr, "static-publish: skipped %q: %s\n", rel, why)
-	}
-	leave := func(rel string, dir bool, fault string) {
+// prefix and the upload can read, and every entry it leaves out
+// (identity.UnpublishedReasons: a directory as one entry). It fails only on
+// root itself that cannot be read: nothing of the site could be stored.
+func walk(root *os.Root, prefix string, stderr io.Writer) (files []localFile, left []identity.UnpublishedFile, err error) {
+	leave := func(rel string, dir bool, reason string, cause error) {
 		shown := identity.ShownStaticPath(rel)
 		if dir {
 			shown += "/"
 		}
-		left = append(left, identity.UnpublishedFile{Path: shown, Reason: fault})
-		_, _ = fmt.Fprintf(stderr, "static-publish: left out %s: the store cannot name it (%s)\n", shown, fault)
+		left = append(left, identity.UnpublishedFile{Path: shown, Reason: reason})
+		why := reason
+		if cause != nil {
+			why += ": " + cause.Error()
+		}
+		_, _ = fmt.Fprintf(stderr, "static-publish: left out %s (%s)\n", shown, why)
 	}
-	_ = fs.WalkDir(root.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
+	walked := fs.WalkDir(root.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
 		switch {
+		case err != nil && rel == ".":
+			return err
 		case err != nil:
-			// A directory that cannot be read, which WalkDir then leaves.
-			skip(rel, err.Error())
-			return nil
+			// A directory that cannot be read, left out with any entries
+			// it did list, as one.
+			leave(rel, true, identity.StaticEntryUnreadable, err)
+			return fs.SkipDir
 		case d.Type()&fs.ModeSymlink != 0, rel == ".":
 			return nil
 		case d.IsDir():
 			if fault := identity.StaticPathFault(prefix, rel, true); fault != "" {
-				leave(rel, true, fault)
+				leave(rel, true, fault, nil)
 				return fs.SkipDir
 			}
 			return nil
 		case !d.Type().IsRegular():
-			skip(rel, "not a regular file")
+			leave(rel, false, identity.StaticEntryNotRegular, nil)
 			return nil
 		}
 		if fault := identity.StaticPathFault(prefix, rel, false); fault != "" {
-			leave(rel, false, fault)
+			leave(rel, false, fault, nil)
 			return nil
 		}
 		info, err := d.Info()
+		if err == nil {
+			err = readable(root, rel)
+		}
 		if err != nil {
-			skip(rel, err.Error())
+			leave(rel, false, identity.StaticEntryUnreadable, err)
 			return nil
 		}
 		files = append(files, localFile{rel: rel, size: info.Size()})
 		return nil
 	})
-	return files, left, skipped
+	return files, left, walked
+}
+
+// readable is why the upload cannot open the file at rel, or nil. The walk
+// checks each file so before any is sent, as the sync did (os.access), so the
+// report keeps the walk's order and the prune keeps no key for such a file.
+// It opens without blocking: a file turned into a FIFO since the walk listed
+// it cannot hold the upload.
+func readable(root *os.Root, rel string) error {
+	f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	return f.Close()
 }
 
 // put stores f as prefix+f.rel: in one request below partSize, else in parts.

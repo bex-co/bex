@@ -4327,8 +4327,8 @@ func (u DeployUnpublished) empty() bool { return len(u.Files) == 0 && u.More == 
 
 // DeployUnpublishedFile is one file, or a directory with everything in it
 // (its path ending in "/"), a static deploy's publish left out: its path as
-// the deploy log names it and appv1alpha1.UnpublishedNotUTF8,
-// UnpublishedLineFeed or UnpublishedTooLong.
+// the deploy log names it and appv1alpha1.UnpublishedNotUTF8 or one of its
+// siblings.
 type DeployUnpublishedFile struct {
 	Path   string `json:"path"`
 	Reason string `json:"reason"`

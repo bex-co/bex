@@ -433,9 +433,9 @@ func Stored(pod *corev1.Pod) bool {
 }
 
 // unpublishedFiles is what the upload of pod, the pod that stored the
-// revision, left out because the store cannot name it, from its termination
-// message (identity.UnpublishedReport, w8-routine/m988). A Job whose pod was
-// swept before a pass saw it loses the report, never the publish.
+// revision, left out, from its termination message
+// (identity.UnpublishedReport, w8-routine/m988). A Job whose pod was swept
+// before a pass saw it loses the report, never the publish.
 func unpublishedFiles(pod *corev1.Pod) *appv1alpha1.UnpublishedFilesStatus {
 	for _, cs := range pod.Status.ContainerStatuses {
 		if cs.Name != uploadStep || cs.State.Terminated == nil {
@@ -942,8 +942,9 @@ func stagedPod(o Options, awsImage string, uploadEnv []corev1.EnvVar, stage core
 // fails fails the attempt, as the site's own upload would.
 //
 // Both steps leave out a file whose key under the revision prefix the store
-// cannot name (identity.StaticKeyFault, w8-routine/m988), and a successful
-// upload lists each on /dev/termination-log, which Ensure reads back
+// cannot name (identity.StaticKeyFault, w8-routine/m988), and every entry but
+// a regular file. A successful upload lists each, and each file it cannot
+// read (w8-routine/489), on /dev/termination-log, which Ensure reads back
 // (unpublishedFiles). That is its own report, never a quote of the store, so
 // the default ReadFile policy keeps the credentials it holds out of it.
 func addVariantsStep(pod *corev1.PodSpec, o Options) {

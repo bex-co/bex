@@ -336,23 +336,71 @@ func TestUploadStoresALargeFileInTheSyncsParts(t *testing.T) {
 	}
 }
 
-// A file the sync would have skipped with a warning is left out and the
-// upload exits 2, the sync's status, after storing every other file. It
-// reports nothing on its termination log, whatever else it left out, so the
-// deploy's failure reads as it did.
-func TestUploadSkipsWhatTheSyncSkippedAndSaysSo(t *testing.T) {
+// A FIFO, socket or device, and a file or directory the upload cannot read,
+// holds nothing to store: it is left out, a directory with everything in it,
+// and the site is published (w8-routine/489). The upload exits 0 and lists
+// each on its termination log in walk order, beside a file whose name the
+// store cannot hold. Before, it exited 2, the sync's status for them, with no
+// report, and the deploy failed in the platform-fault sentence. Root reads
+// whatever the mode, as the production upload does (DAC_OVERRIDE), so there
+// only the FIFO and the name are left out.
+func TestUploadLeavesOutWhatHoldsNothingToStoreAndListsIt(t *testing.T) {
 	store, server := newFakeStore(t)
+	site := writeTree(t, map[string]string{"index.html": "ok", "a\nb.txt": "lf", "locked.txt": "x", "shut/page.html": "x"})
+	if err := syscall.Mkfifo(filepath.Join(site, "pipe"), 0o644); err != nil {
+		t.Skipf("mkfifo: %v", err)
+	}
+	wantKeys := []string{sitePrefix + "index.html", sitePrefix + "locked.txt", sitePrefix + "shut/page.html"}
+	wantLeft := []identity.UnpublishedFile{
+		{Path: `a\x0ab.txt`, Reason: identity.StaticKeyLineFeed},
+		{Path: "pipe", Reason: identity.StaticEntryNotRegular},
+	}
+	if os.Geteuid() != 0 {
+		for _, rel := range []string{"locked.txt", "shut"} {
+			p := filepath.Join(site, rel)
+			if err := os.Chmod(p, 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(p, 0o755) })
+		}
+		wantKeys = wantKeys[:1]
+		wantLeft = []identity.UnpublishedFile{
+			wantLeft[0],
+			{Path: "locked.txt", Reason: identity.StaticEntryUnreadable},
+			wantLeft[1],
+			{Path: "shut/", Reason: identity.StaticEntryUnreadable},
+		}
+	}
+	term := filepath.Join(t.TempDir(), "termination-log")
+	code, said := runPublish(t, server.URL, "upload", "-prefix", sitePrefix, "-site", site, "-termination-log", term)
+	if code != 0 {
+		t.Fatalf("upload = %d, %s; want 0", code, said)
+	}
+	if got := store.keys(sitePrefix); !slices.Equal(got, wantKeys) {
+		t.Fatalf("site keys = %q, want %q", got, wantKeys)
+	}
+	report, err := os.ReadFile(term)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if files, more := identity.ParseUnpublishedReport(string(report)); !slices.Equal(files, wantLeft) || more != 0 {
+		t.Fatalf("reported %q and %d more, want %q", files, more, wantLeft)
+	}
+}
+
+// A site the store refuses fails the upload with exit 1 and nothing on its
+// termination log, whatever it left out, so the deploy still closes in the
+// upload's platform-fault sentence (publish.stepFailureFallback).
+func TestAFailedUploadReportsNothingItLeftOut(t *testing.T) {
+	store, server := newFakeStore(t)
+	store.fail = func(op, key string) bool { return op == "PUT" && key == sitePrefix+"index.html" }
 	site := writeTree(t, map[string]string{"index.html": "ok", "a\nb.txt": "lf"})
 	if err := syscall.Mkfifo(filepath.Join(site, "pipe"), 0o644); err != nil {
 		t.Skipf("mkfifo: %v", err)
 	}
 	term := filepath.Join(t.TempDir(), "termination-log")
-	code, said := runPublish(t, server.URL, "upload", "-prefix", sitePrefix, "-site", site, "-termination-log", term)
-	if code != 2 || !strings.Contains(said, `"pipe"`) {
-		t.Fatalf("upload = %d, %q; want 2 naming the FIFO", code, said)
-	}
-	if got := store.keys(sitePrefix); !slices.Equal(got, []string{sitePrefix + "index.html"}) {
-		t.Fatalf("site keys = %q", got)
+	if code, said := runPublish(t, server.URL, "upload", "-prefix", sitePrefix, "-site", site, "-termination-log", term); code != 1 {
+		t.Fatalf("upload = %d, %s; want 1", code, said)
 	}
 	if _, err := os.Stat(term); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("a failed upload wrote its termination log (%v)", err)

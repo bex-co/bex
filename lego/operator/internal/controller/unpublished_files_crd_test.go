@@ -32,7 +32,8 @@ import (
 
 // w8-routine/m988: the App CRD's status.unpublishedFiles holds every report
 // the upload can write: its MaxUnpublishedFiles files, the longest path
-// ShownStaticPath gives with a directory's slash, and every fault. A record
+// ShownStaticPath gives with a directory's slash, and every reason
+// (w8-routine/489 added a FIFO's and an unreadable entry's). A record
 // the schema refused would fail the status write that makes the site live.
 func TestCRDHoldsEveryUnpublishedReport(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "config", "crd", "bases", "app.bex.co_apps.yaml"))
@@ -64,9 +65,9 @@ func TestCRDHoldsEveryUnpublishedReport(t *testing.T) {
 			}
 			reasons = append(reasons, s)
 		}
-		for _, fault := range identity.StaticKeyFaults {
-			if !slices.Contains(reasons, fault) {
-				t.Errorf("%s: the reason enum %q lacks %q; regenerate with `make manifests`", v.Name, reasons, fault)
+		for _, reason := range identity.UnpublishedReasons {
+			if !slices.Contains(reasons, reason) {
+				t.Errorf("%s: the reason enum %q lacks %q; regenerate with `make manifests`", v.Name, reasons, reason)
 			}
 		}
 	}

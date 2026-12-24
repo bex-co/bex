@@ -27,9 +27,11 @@ limitations under the License.
 // every regular file, typed as that uploader typed it (guessType), symlinks
 // skipped, and every other key under P removed. A file whose key the store
 // cannot name (identity.StaticKeyFault: not UTF-8, holding a line feed, past
-// 1,024 bytes) is left out, which no visitor could reach anyway, and a
-// successful upload lists each on -termination-log (identity.UnpublishedReport),
-// for the deploy's log to name (w8-routine/m988). With -variants it first
+// 1,024 bytes) is left out, which no visitor could reach anyway, and so is a
+// FIFO, socket or device and a file or directory it cannot read, which the
+// sync skipped with exit status 2 (w8-routine/489). A successful upload lists
+// each on -termination-log (identity.UnpublishedReport), for the deploy's log
+// to name (w8-routine/m988). With -variants it first
 // removes the revision's manifest (identity.StaticManifestKey), so one an
 // earlier attempt stored never describes other files, and after the site it
 // stores the variants step's output under P's variant prefix, untyped, the
@@ -89,8 +91,7 @@ type config struct {
 }
 
 // run carries out one mode and returns the process's exit status: 0, 1 for a
-// store or site failure, 2 for files the upload had to skip (the sync's own
-// status for them), 3 for an empty retained publication.
+// store or site failure, 3 for an empty retained publication.
 func run(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer) int {
 	if len(args) == 0 || (args[0] != "upload" && args[0] != "copy") {
 		_, _ = fmt.Fprintln(stderr, "usage: static-publish upload|copy -endpoint E -bucket B -prefix P ...")

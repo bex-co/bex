@@ -191,8 +191,7 @@ type Unpublished struct {
 // UnpublishedFile is one file, or a directory with everything in it (its path
 // ending in "/"), that a static deploy's publish left out: its path as the
 // log names it, each byte that is not UTF-8 and each control character
-// written \xNN, and appv1alpha1.UnpublishedNotUTF8, UnpublishedLineFeed or
-// UnpublishedTooLong.
+// written \xNN, and appv1alpha1.UnpublishedNotUTF8 or one of its siblings.
 type UnpublishedFile struct {
 	Path   string
 	Reason string
@@ -1612,11 +1611,13 @@ func closingEntries(id string, d DeployProgress, serviceType string) []LogEntry 
 }
 
 // skippingLines are bex's lines for the files a static deploy's publish left
-// out because the static-site store cannot name them (w8-routine/m988), one
-// each, at the publish's end before its closing line, `==> Your site is live
-// 🎉` for a live one. They name the one cause that applies; a record past its
-// room counts the rest. No capture shows what Render's log says for such a
-// file (docs/ADR018/logs.md), and a Render visitor cannot reach one either
+// out (w8-routine/m988): files the static-site store cannot name, and
+// entries with nothing to store, a FIFO, socket or device or one that cannot
+// be read (w8-routine/489). One each, at the publish's end before its closing
+// line, `==> Your site is live 🎉` for a live one. They name the one cause
+// that applies; a record past its room counts the rest. No capture shows what
+// Render's log says for such a file (docs/ADR018/logs.md), and a Render
+// visitor cannot reach one with a name the store cannot hold either
 // (w8-routine/483), so the words are bex's own.
 func skippingLines(u Unpublished) []string {
 	var out []string
@@ -1643,9 +1644,11 @@ func skippingLines(u Unpublished) []string {
 // unpublishedWhy is why skippingLines says a file was left out, by its
 // record's reason.
 var unpublishedWhy = map[string]string{
-	appv1alpha1.UnpublishedNotUTF8:  "its name is not UTF-8, so it cannot be published",
-	appv1alpha1.UnpublishedLineFeed: "its name holds a line feed, so it cannot be published",
-	appv1alpha1.UnpublishedTooLong:  "its path is too long, so it cannot be published",
+	appv1alpha1.UnpublishedNotUTF8:    "its name is not UTF-8, so it cannot be published",
+	appv1alpha1.UnpublishedLineFeed:   "its name holds a line feed, so it cannot be published",
+	appv1alpha1.UnpublishedTooLong:    "its path is too long, so it cannot be published",
+	appv1alpha1.UnpublishedNotRegular: "it is not a regular file, so it cannot be published",
+	appv1alpha1.UnpublishedUnreadable: "it cannot be read, so it cannot be published",
 }
 
 // rendersVerdict is Render's verdict line for a failed deploy whose close

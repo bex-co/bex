@@ -45,8 +45,21 @@ const (
 	StaticKeyTooLong = "tooLong"
 )
 
-// StaticKeyFaults is every fault StaticKeyFault reports.
-var StaticKeyFaults = [...]string{StaticKeyNotUTF8, StaticKeyLineFeed, StaticKeyTooLong}
+// Why the upload leaves out an entry whatever its name (w8-routine/489): it
+// holds no bytes the upload could store. Each is also a reason
+// status.unpublishedFiles records, appv1alpha1.UnpublishedNotRegular and
+// UnpublishedUnreadable.
+const (
+	// StaticEntryNotRegular: a FIFO, socket or device, which `aws s3 sync`
+	// skipped too.
+	StaticEntryNotRegular = "notRegular"
+	// StaticEntryUnreadable: a file or directory the upload cannot read.
+	StaticEntryUnreadable = "unreadable"
+)
+
+// UnpublishedReasons is every reason an UnpublishedReport gives: each fault
+// StaticKeyFault reports, then each entry reason.
+var UnpublishedReasons = [...]string{StaticKeyNotUTF8, StaticKeyLineFeed, StaticKeyTooLong, StaticEntryNotRegular, StaticEntryUnreadable}
 
 // StaticKeyFault is why the static-site store cannot name key, or "" when it
 // can. It is the one rule for the publish's upload and variants steps, which
@@ -123,9 +136,10 @@ func ShownStaticPath(p string) string {
 }
 
 // UnpublishedFile is a file, or a directory with everything in it, that a
-// static publish leaves out because the store cannot name it: its path under
-// the site as ShownStaticPath gives it, a directory's ending in "/", and the
-// StaticKeyFault of its key, the fields of appv1alpha1.UnpublishedFile.
+// static publish leaves out: its path under the site as ShownStaticPath gives
+// it, a directory's ending in "/", and one of UnpublishedReasons, the
+// StaticKeyFault of its key or why it holds nothing to store, the fields of
+// appv1alpha1.UnpublishedFile.
 type UnpublishedFile struct {
 	Path, Reason string
 }
@@ -143,7 +157,7 @@ const (
 const unpublishedMore = "more"
 
 // UnpublishedReport is how the upload tells the operator what it left out
-// (w8-routine/m988): one line "<fault> <path>" per file, in order, as many as
+// (w8-routine/m988): one line "<reason> <path>" per file, in order, as many as
 // fit in MaxUnpublishedReportBytes up to MaxUnpublishedFiles, then
 // "more <N>" counting the rest. "" for none.
 func UnpublishedReport(files []UnpublishedFile) string {
@@ -166,7 +180,7 @@ func UnpublishedReport(files []UnpublishedFile) string {
 
 // ParseUnpublishedReport reads UnpublishedReport's text back: the files it
 // names, at most MaxUnpublishedFiles, and how many more it counts. A line it
-// cannot read is left out: a fault it does not know, or a path no
+// cannot read is left out: a reason it does not know, or a path no
 // ShownStaticPath gives (too long, not UTF-8, holding a control character).
 func ParseUnpublishedReport(report string) (files []UnpublishedFile, more int) {
 	for line := range strings.SplitSeq(report, "\n") {
@@ -177,7 +191,7 @@ func ParseUnpublishedReport(report string) (files []UnpublishedFile, more int) {
 			}
 			continue
 		}
-		if !slices.Contains(StaticKeyFaults[:], head) || rest == "" || len(rest) > maxShownPathBytes+1 ||
+		if !slices.Contains(UnpublishedReasons[:], head) || rest == "" || len(rest) > maxShownPathBytes+1 ||
 			!utf8.ValidString(rest) || strings.ContainsFunc(rest, unicode.IsControl) {
 			continue
 		}
