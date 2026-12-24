@@ -24,7 +24,7 @@ Develop against `.pm/w9-routine/dev-9/`, this worker's own isolated stack on the
 - [x] **m174** — [Session-scoped secrets for cloud agents (Devin parity)](done/m174/README.md) (8 tasks)
 - [x] **m175** — [Knowledge and Playbooks for cloud agents (Devin parity)](done/m175/README.md) (8 tasks)
 - [x] **m176** — [Approval mode: the agent asks before risky actions (`needs_input`)](done/m176/README.md) (7 tasks) ← coordinates with w11/m7 (mobile client)
-- [ ] **m177** — w9-routine/m177/t002 next: the worker builds bex-desktop and checks the tools itself, signed in as the QA user (user, 2026-12-23); `bex agent` is released since CLI v0.5.0 — [Cloud Agents from the terminal and the editor: `bex agent` and bex desktop MCP preconfig](m177/README.md) (7 tasks)
+- [x] **m177** — [Cloud Agents from the terminal and the editor: `bex agent` and bex desktop MCP preconfig](done/m177/README.md) (7 tasks) — **DONE 2026-12-23:** a signed-in build of bex-desktop `main` lists the 41 `/mcp/cloud-agents` tools and drops the server on sign-out; the released CLI returns files and a structured result to a CI-style shell
 - [x] **m179** — [Remove approval mode (ADR100 withdrawn)](done/m179/README.md) (7 tasks) ← user decision 2026-11-07, DO_NOT_DO #APPROVAL-MODE
 - [x] **m180** — [Build Sources: close the gaps between ADR097 and the code](done/m180/README.md) (10 tasks) ← ADR097 audit 2026-11-08
 - [ ] **083** — live check next, with a private registry the worker runs itself in `bex-canary`; code shipped in 95f1e1f39 — [A service linked to a private image build source cannot pull the image](083.md)

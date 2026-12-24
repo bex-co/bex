@@ -1,18 +1,18 @@
 # w9-routine · m177 — Cloud Agents from the terminal and the editor: `bex agent` and bex desktop MCP preconfig
 
-**Worker:** worker9 **Goal:** `bex agent run/wait/get/list/send/logs/files/cancel` drives cloud agents from CI and scripts, and bex desktop ships with `/mcp/cloud-agents` preconfigured for its signed-in user. **Status:** todo (t001 and t003–t006 done; t002 needs one signed-in desktop check, then t007 closes)
+**Worker:** worker9 **Goal:** `bex agent run/wait/get/list/send/logs/files/cancel` drives cloud agents from CI and scripts, and bex desktop ships with `/mcp/cloud-agents` preconfigured for its signed-in user. **Status:** done
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
 | t001 | `bex agent` commands in the CLI launcher — **DONE** | 120m | — |
-| t002 | bex desktop preconfigures /mcp/cloud-agents | 60m | — |
+| t002 | bex desktop preconfigures /mcp/cloud-agents — **DONE** | 60m | — |
 | t003 | Docs and release — **DONE** | 30m | t001, t002 |
 | t004 | Render parity (Devin reference for agent surfaces) — **DONE** | 25m | t003 |
 | t005 | Simplify — **DONE** | 15m | t004 |
 | t006 | Test coverage — **DONE** | 45m | t004, t005 |
-| t007 | Closeout | 10m | t006 |
+| t007 | Closeout — **DONE** | 10m | t006 |
 
 ## Definition of done
 
@@ -53,3 +53,7 @@ After both, the worker runs the release and closes t007.
   4. If macOS will not let the worker drive the app, park with that exact blocker and leave the built app ready for a two-minute look by the user.
 - **Not authorized:** publishing a desktop release. Ask for that once the check passes.
 - **Reference:** Devin offers its agent from the editor as well as from the API and CLI.
+
+## Closed (2026-12-23)
+
+A signed-in build of bex-desktop `main` runs `bex-cloud-agents` and lists its 41 tools, and signing out removes it ([t002](done/t002.md)). The released CLI returns a cloud agent's files and structured result to a CI-style shell with the documented exit codes ([t007](done/t007.md)). Publishing a desktop release, which customers need before they get the server, waits for the user as w9-routine/166.
