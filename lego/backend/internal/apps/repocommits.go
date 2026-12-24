@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -133,6 +134,17 @@ func (s *Service) RepoEmpty(ctx context.Context, name string) (bool, error) {
 	// poll this field, so they spend no GitHub read on it.
 	if releaseServed(a) {
 		return false, nil
+	}
+	// So was one with a deploy opened from a commit of this repository, which
+	// may still be building. GitHub's own answer can lag it by minutes: a page's
+	// read is kept, longest without a connection (w4/865). A failed lookup
+	// leaves the question to GitHub.
+	if appID := store.ManagedAppID(a.Labels); s.Store != nil && appID != "" {
+		if opened, err := s.Store.HasDeployFromRepo(ctx, appID, a.Spec.Repo); err != nil {
+			log.Printf("apps: deploys of %s from its repository: %v", a.Name, err)
+		} else if opened {
+			return false, nil
+		}
 	}
 	return core.AppRepoEmpty(ctx, s.Commits, s.AppWorkspace(ctx, a), a), nil
 }

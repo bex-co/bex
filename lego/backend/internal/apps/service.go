@@ -498,6 +498,10 @@ type IntentStore interface {
 	// rollout.Tracker seam that carries a prior release's provenance onto
 	// config_change re-rolls (w4/m100). Zero when none exists.
 	LatestDeployCommit(ctx context.Context, appID string) (store.CommitInfo, error)
+	// HasDeployFromRepo reports whether a deploy of the app was opened from a
+	// commit of repo, whatever became of it: proof that repo is not empty
+	// (RepoEmpty, w4/865).
+	HasDeployFromRepo(ctx context.Context, appID, repo string) (bool, error)
 	// DeployIDByGeneration names the deploy row of a release generation, ""
 	// when none records it: the deploy an instance runs (ListInstanceDeploys,
 	// w1/m661).

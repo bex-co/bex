@@ -30,6 +30,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/github"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
 // w4/m995: a service created on a Git repository with no commits opens no
@@ -96,6 +97,49 @@ func TestRepoEmptyAsksOnlyForAServiceThatNeverServed(t *testing.T) {
 		if err != nil || got == served || (commits.asked == 0) != served {
 			t.Errorf("served=%v: RepoEmpty = %v, %v after %d GitHub reads", served, got, err, commits.asked)
 		}
+	}
+}
+
+// w4/865: GitHub's answer to a page is kept for minutes without a connection,
+// so a deploy opened from a commit ends the notice by itself, while it still
+// builds and with no GitHub read. A deploy of another repository, one with no
+// commit and a store that cannot say leave the question to GitHub.
+func TestRepoEmptyEndsWithADeployFromTheRepository(t *testing.T) {
+	const appID = "srv-1"
+	for name, tc := range map[string]struct {
+		deploy    store.Deploy
+		storeErr  error
+		wantEmpty bool
+	}{
+		"building from a commit": {deploy: store.Deploy{Repo: checksRepo, Commit: shaA, Status: store.DeployBuildInProgress}},
+		"from another repo":      {deploy: store.Deploy{Repo: checksRepo + "-old", Commit: shaA}, wantEmpty: true},
+		"no commit resolved":     {deploy: store.Deploy{Repo: checksRepo}, wantEmpty: true},
+		"the store failed":       {deploy: store.Deploy{Repo: checksRepo, Commit: shaA}, storeErr: errors.New("db is down"), wantEmpty: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := blueprintIntentApp(true)
+			a.Spec.Repo, a.Spec.Image = checksRepo, ""
+			metav1.SetMetaDataLabel(&a.ObjectMeta, store.LabelAppID, appID)
+			rec := &recordingStore{}
+			// The kept answer, which no later push changes.
+			commits := &emptyRepoCommits{empty: true}
+			svc := &Service{Base: &core.Base{Client: fakeClient(a), Namespace: "default"}, Store: rec, Commits: commits}
+			ctx := core.WithRepoEmptyPageRead(context.Background())
+			if got, err := svc.RepoEmpty(ctx, a.Name); err != nil || !got {
+				t.Fatalf("before the deploy: RepoEmpty = %v, %v; want empty", got, err)
+			}
+			asked := commits.asked
+
+			tc.deploy.AppID = appID
+			rec.deployCalls, rec.err = []store.Deploy{tc.deploy}, tc.storeErr
+			got, err := svc.RepoEmpty(ctx, a.Name)
+			if err != nil || got != tc.wantEmpty {
+				t.Fatalf("after the deploy: RepoEmpty = %v, %v; want %v", got, err, tc.wantEmpty)
+			}
+			if read := commits.asked > asked; read != tc.wantEmpty {
+				t.Errorf("asked GitHub = %v, want %v", read, tc.wantEmpty)
+			}
+		})
 	}
 }
 

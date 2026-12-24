@@ -987,6 +987,15 @@ func (r *recordingStore) LatestDeployCommit(_ context.Context, _ string) (store.
 	return r.priorCommit, nil
 }
 
+func (r *recordingStore) HasDeployFromRepo(_ context.Context, appID, repo string) (bool, error) {
+	if r.err != nil {
+		return false, r.err
+	}
+	return slices.ContainsFunc(r.deployCalls, func(d store.Deploy) bool {
+		return d.AppID == appID && d.Repo == repo && d.Commit != ""
+	}), nil
+}
+
 func (r *recordingStore) DeployIDByGeneration(_ context.Context, appID string, generation int64) (string, error) {
 	r.releaseDeployLookups++
 	if r.err != nil {

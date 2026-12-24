@@ -3836,6 +3836,22 @@ func (s *PGStore) LatestDeployCommit(ctx context.Context, appID string) (CommitI
 	return c, nil
 }
 
+// HasDeployFromRepo reports whether a deploy of appID, in any status, was
+// opened from a commit resolved in repo. A settings or config re-roll records
+// the service's current repository beside the commit it carried from the
+// release before (rollout.Tracker.Open), so a commit that another row of the
+// app records under another source proves nothing about repo.
+func (s *PGStore) HasDeployFromRepo(ctx context.Context, appID, repo string) (bool, error) {
+	var opened bool
+	err := s.Pool.QueryRow(ctx,
+		`SELECT EXISTS (
+		   SELECT 1 FROM deploys d
+		   WHERE d.app_id = $1 AND d.repo = $2 AND d.commit <> ''
+		     AND NOT EXISTS (SELECT 1 FROM deploys o WHERE o.app_id = d.app_id AND o.commit = d.commit AND o.repo <> d.repo))`,
+		appID, repo).Scan(&opened)
+	return opened, classify("deploy", err)
+}
+
 // prepareDeployCreate serializes creation for one App, then compares App
 // generations before choosing the visible initial status. A delayed request
 // for an older generation records itself canceled, naming the

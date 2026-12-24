@@ -383,3 +383,76 @@ func TestPGDeploySourceRecordsAndSurvivesSourceSwitches(t *testing.T) {
 		t.Fatalf("re-added columns default = (%q, %q), want empty", reAddedRepo, reAddedBranch)
 	}
 }
+
+// w4/865: a deploy opened from a commit proves its repository is not empty,
+// in any status. A commit a re-roll carried over a source change was resolved
+// in the repository before, so it proves nothing about the new one.
+func TestPGHasDeployFromRepo(t *testing.T) {
+	ctx := context.Background()
+	uri := os.Getenv("BEX_TEST_DB_URI")
+	if uri == "" {
+		testenv.Skip(t, "BEX_TEST_DB_URI not set")
+	}
+	if err := Migrate(uri); err != nil {
+		t.Fatal(err)
+	}
+	pool, err := pgxpool.New(ctx, uri)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	st := NewPGStore(pool)
+	ten, err := st.CreateWorkspace(ctx, fmt.Sprintf("deploy-from-repo-%d", time.Now().UnixNano()), PlanHobby, "test-source")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.DeleteTenant(ctx, ten.ID) }()
+
+	const repoA, repoB = "https://github.com/bex-co/bex", "https://github.com/bex-co/hello-go"
+	app, err := st.CreateApp(ctx, App{
+		TenantID: ten.ID, Name: "web", Repo: repoA, Branch: "main",
+		Type: "web_service", Port: 10000, Replicas: 1, Tier: "free", SkipFirstDeploy: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assert := func(label, repo string, want bool) {
+		t.Helper()
+		if got, err := st.HasDeployFromRepo(ctx, app.ID, repo); err != nil || got != want {
+			t.Fatalf("%s: HasDeployFromRepo(%s) = %v, %v; want %v", label, repo, got, err, want)
+		}
+	}
+	open := func(trigger string, generation int64, commit string) Deploy {
+		t.Helper()
+		d, err := st.CreateDeploy(ctx, app.ID, trigger, "", generation, CommitInfo{Hash: commit}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	assert("no deploy", repoA, false)
+	unresolved := open(TriggerAPI, 1, "")
+	assert("no commit resolved", repoA, false)
+	if ok, err := st.CancelDeploy(ctx, unresolved.ID, DeployCanceler{}); err != nil || !ok {
+		t.Fatalf("cancel = %v, %v", ok, err)
+	}
+
+	first := open(TriggerAPI, 2, "1111111aaaa")
+	assert("open from a commit", repoA, true)
+	assert("another repository", repoB, false)
+	if ok, err := st.CancelDeploy(ctx, first.ID, DeployCanceler{}); err != nil || !ok {
+		t.Fatalf("cancel = %v, %v", ok, err)
+	}
+	assert("canceled", repoA, true)
+
+	if _, err := pool.Exec(ctx, `UPDATE apps SET repo = $2 WHERE id = $1`, app.ID, repoB); err != nil {
+		t.Fatal(err)
+	}
+	carried := open(TriggerSettingsChange, 3, "1111111aaaa")
+	if carried.Repo != repoB {
+		t.Fatalf("carried deploy repo = %q, want %q", carried.Repo, repoB)
+	}
+	assert("carried commit", repoB, false)
+	open(TriggerNewCommit, 4, "2222222bbbb")
+	assert("the new repository's own commit", repoB, true)
+}
