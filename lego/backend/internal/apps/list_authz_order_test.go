@@ -214,7 +214,7 @@ func TestMCPAppsListsAuthorizeBeforeJudgingLimit(t *testing.T) {
 // past authorization: an authorized caller still reads each surface's 400
 // for a bad limit.
 func TestAuthorizedAppsListsStillJudgeLimit(t *testing.T) {
-	const wantMsg = "limit must be an integer between 1 and 100"
+	const wantMsg = "invalid limit: "
 	ctx := listAuthzIdentityCtx()
 
 	svc, _ := newService(nil, sampleApp("web"))

@@ -588,7 +588,7 @@ func judgeLogLabel(operationID string, validationRequest *http.Request) error {
 	refusal := logs.CheckRESTLabel(query)
 	query.Del("label")
 	validationRequest.URL.RawQuery = query.Encode()
-	if refusal == nil || !logQueryConverts(query) {
+	if refusal == nil || !logQueryConverts(operationID, query) {
 		return nil
 	}
 	return refusal
@@ -619,14 +619,17 @@ func ownerRequiredError() error {
 
 // logQueryConverts reports whether a log read's typed parameters convert as
 // Render decodes them before it judges anything else: startTime and endTime
-// as RFC 3339, a blank one included, and limit as an integer (read live
-// 2026-12-23, w6/348).
-func logQueryConverts(query url.Values) bool {
+// as RFC 3339, a blank one included (read live 2026-12-23, w6/348), and limit
+// as its list parser takes it, an integer from 0 to the read's maximum: a
+// negative or too large one is refused before the workspace and the label,
+// and a zero after them (w6/361).
+func logQueryConverts(operationID string, query url.Values) bool {
 	if !queryTimesConvert(query) {
 		return false
 	}
 	if query.Has("limit") {
-		if _, err := strconv.Atoi(query.Get("limit")); err != nil {
+		n, err := strconv.ParseInt(query.Get("limit"), 10, 64)
+		if err != nil || n < 0 || n > renderLimitMaximum(operationID) {
 			return false
 		}
 	}
@@ -1389,11 +1392,12 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		// The handler reads the request as though they were absent, as Render's does.
-		stripped := *r.URL
-		stripped.RawQuery = withoutQueryNames(r.URL.RawQuery, unknown)
-		r = r.WithContext(r.Context())
-		r.URL = &stripped
-		validationRequest.URL.RawQuery = stripped.RawQuery
+		r = withoutQuery(r, validationRequest, unknown)
+	}
+	// A blank first limit (`?limit=`) is absent, as on every Render list and
+	// log read (read live 2026-12-23, w6/361).
+	if values := r.URL.Query()["limit"]; len(values) > 0 && values[0] == "" {
+		r = withoutQuery(r, validationRequest, []string{"limit"})
 	}
 	v.contract.joinExplodeFalseQuery(route, validationRequest)
 	admitBexEventTypes(operationID, validationRequest)
@@ -1406,7 +1410,7 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	ownerRefusal := judgeLogOwner(operationID, validationRequest)
-	if ownerRefusal != nil && logQueryConverts(validationRequest.URL.Query()) {
+	if ownerRefusal != nil && logQueryConverts(operationID, validationRequest.URL.Query()) {
 		core.WriteErr(w, ownerRefusal)
 		return
 	}
@@ -1441,6 +1445,10 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 			} else if query := r.URL.Query(); query.Has(field) {
 				value = query.Get(field)
 			}
+		}
+		if refusal := renderLimitRefusal(operationID, err, r.URL.Query().Get("limit")); refusal != nil {
+			core.WriteErr(w, refusal)
+			return
 		}
 		if override, ok := renderOperationRefusals[operationID][field]; ok && (override.constraint == "" || override.constraint == constraint) {
 			core.WriteErr(w, override.refuse(message, value))
@@ -1666,6 +1674,17 @@ func undeclaredQueryMessage(answer undeclaredQueryAnswer, unknown []string, rout
 	return fmt.Sprintf("unsupported query %s %s for %s", noun, list, route.Operation.OperationID)
 }
 
+// withoutQuery is r with every query pair named in names dropped, and the
+// validation clone, whose query is still r's, read the same way.
+func withoutQuery(r, validationRequest *http.Request, names []string) *http.Request {
+	stripped := *r.URL
+	stripped.RawQuery = withoutQueryNames(r.URL.RawQuery, names)
+	r = r.WithContext(r.Context())
+	r.URL = &stripped
+	validationRequest.URL.RawQuery = stripped.RawQuery
+	return r
+}
+
 // withoutQueryNames drops from a raw query every pair whose name is one of
 // names and keeps the others byte for byte.
 func withoutQueryNames(rawQuery string, names []string) string {
@@ -1731,15 +1750,12 @@ var renderOperationRefusals = map[string]map[string]renderOperationRefusal{
 		// Render's invalid_port for every exposedPorts its schema refuses (w6/298).
 		"exposedPorts": {refuse: func(_ string, value any) error { return sandbox.InvalidExposedPortsError(value) }},
 	},
-	"list-sandbox-groups": {"limit": {refuse: refuseInvalidLimit}},
 	"list-sandbox-builds": {
-		"limit": {refuse: refuseInvalidLimit},
 		"status": {refuse: func(message string, _ any) error {
 			return core.NewBadRequestError(sandbox.CodeInvalidBuildStatus, message, map[string]any{"field": "status", "supported": sandbox.BuildStatuses()})
 		}},
 	},
 	"list-sandbox-snapshots": {
-		"limit": {refuse: refuseInvalidLimit},
 		"status": {refuse: func(message string, _ any) error {
 			return core.NewBadRequestError(sandbox.CodeInvalidSnapshotStatus, message, map[string]any{"field": "status", "supported": sandbox.SnapshotStatuses()})
 		}},
@@ -1813,10 +1829,65 @@ func refuseInvalidSnapshotField(field string) func(string, any) error {
 	}
 }
 
-// refuseInvalidLimit is Render's `invalid_limit` for a page size outside the
-// pinned 1 to 100 (w22/004, w22/016).
-func refuseInvalidLimit(message string, _ any) error {
-	return core.NewBadRequestError(sandbox.CodeInvalidLimit, message, map[string]any{"field": "limit"})
+// renderLimitRefusal is Render's refusal of the `limit` the gate refused, or
+// nil when err refuses another parameter (read live 2026-12-23 on 30 lists,
+// w6/361). Every Render list reads the first limit as a base-10 int64, so a
+// sign and leading zeros pass, and answers one that does not parse `invalid
+// limit: "<v>"`, and one outside the range in core.LimitRangeSentence's
+// words. A zero is the list's own call: the log reads answer `limit must be
+// greater than 0` and the sandbox lists (renderSandboxLists) `invalid limit:
+// must be at least 1`; the other lists take it, which bex's do not yet
+// (w6/375), and answer the log reads' sentence meanwhile. The sandbox image
+// and snapshot lists answer every refused value in their own words
+// (sandbox.HistoryLimitError). A value is repeated only when it is made of
+// an id's characters, as in every refusal in Render's words
+// (core.IDCharacters, ADR006). The sandbox group, image and snapshot lists
+// carry the pinned vocabulary's `invalid_limit` (w22/004, w22/016).
+func renderLimitRefusal(operationID string, err error, raw string) error {
+	var requestError *openapi3filter.RequestError
+	if !errors.As(err, &requestError) || requestError.Parameter == nil ||
+		requestError.Parameter.In != openapi3.ParameterInQuery || requestError.Parameter.Name != "limit" {
+		return nil
+	}
+	if operationID == "list-sandbox-builds" || operationID == "list-sandbox-snapshots" {
+		return sandbox.HistoryLimitError(raw)
+	}
+	maximum := int64(core.MaxPageLimit)
+	if schema := requestError.Parameter.Schema; schema != nil && schema.Value != nil && schema.Value.Max != nil {
+		maximum = int64(*schema.Value.Max)
+	}
+	n, parseErr := strconv.ParseInt(raw, 10, 64)
+	var message string
+	switch {
+	case parseErr != nil && core.IDCharacters.MatchString(raw):
+		message = fmt.Sprintf("invalid limit: %q", raw)
+	case parseErr != nil:
+		message = "invalid limit"
+	case renderSandboxLists[operationID]:
+		message = core.LimitRangeSentence(n, maximum, core.SandboxZeroLimitSentence)
+	default:
+		message = core.LimitRangeSentence(n, maximum, core.ZeroLimitSentence)
+	}
+	if operationID == "list-sandbox-groups" {
+		return sandbox.InvalidLimitError(message)
+	}
+	return core.BadRequestSentence(message)
+}
+
+// renderSandboxLists answer a zero limit `invalid limit: must be at least 1`
+// (core.SandboxZeroLimitSentence), where Render's log reads answer `limit
+// must be greater than 0` (w6/361).
+var renderSandboxLists = map[string]bool{
+	"list-sandboxes": true, "list-sandbox-executions": true, "list-sandbox-groups": true,
+}
+
+// renderLimitMaximum is the largest limit an operation admits: the pinned
+// 100, or the maximum renderQueryMaximumCompatibility raises it to.
+func renderLimitMaximum(operationID string) int64 {
+	if maximum, ok := renderQueryMaximumCompatibility[operationID]["limit"]; ok {
+		return int64(maximum)
+	}
+	return core.MaxPageLimit
 }
 
 // sandboxListQueryChecks are the list requests' own checks the schema gate

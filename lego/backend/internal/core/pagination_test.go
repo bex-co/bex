@@ -467,22 +467,22 @@ func TestValidateOptionalPageLimit(t *testing.T) {
 		in      *int
 		want    int
 		wantSet bool
-		wantErr bool
+		wantErr string // Render's sentence (w6/361); "" when accepted
 	}{
-		{"nil is omitted", nil, 0, false, false},
-		{"min bound accepted", intPtr(1), 1, true, false},
-		{"mid range accepted", intPtr(20), 20, true, false},
-		{"max bound accepted", intPtr(MaxPageLimit), MaxPageLimit, true, false},
-		{"explicit zero rejected", intPtr(0), 0, true, true},
-		{"negative rejected", intPtr(-1), 0, true, true},
-		{"above max rejected", intPtr(MaxPageLimit + 1), 0, true, true},
-		{"large value rejected", intPtr(500), 0, true, true},
+		{"nil is omitted", nil, 0, false, ""},
+		{"min bound accepted", intPtr(1), 1, true, ""},
+		{"mid range accepted", intPtr(20), 20, true, ""},
+		{"max bound accepted", intPtr(MaxPageLimit), MaxPageLimit, true, ""},
+		{"explicit zero rejected", intPtr(0), 0, true, "limit must be greater than 0"},
+		{"negative rejected", intPtr(-1), 0, true, "invalid limit: negative"},
+		{"above max rejected", intPtr(MaxPageLimit + 1), 0, true, "invalid limit: too large"},
+		{"large value rejected", intPtr(500), 0, true, "invalid limit: too large"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, set, err := ValidateOptionalPageLimit(tc.in)
-			if tc.wantErr {
-				if !errors.Is(err, ErrBadRequest) || !strings.Contains(err.Error(), "limit must be an integer between 1 and 100") {
-					t.Fatalf("err = %v, want ErrBadRequest with 1..100 message", err)
+			if tc.wantErr != "" {
+				if !errors.Is(err, ErrBadRequest) || err.Error() != "bad request: "+tc.wantErr {
+					t.Fatalf("err = %v, want ErrBadRequest %q", err, tc.wantErr)
 				}
 				return
 			}
@@ -545,16 +545,19 @@ func TestQueryLimit64NeverEchoesCallerInput(t *testing.T) {
 	}
 }
 
-// w2/m1039: a limit sent empty is present and refused; an omitted one is not.
-func TestQueryLimitRange64RefusesAnEmptyLimit(t *testing.T) {
-	if n, err := QueryLimitRange64(url.Values{}, "limit", 100); n != 0 || err != nil {
-		t.Errorf("omitted limit = %d, %v; want 0, nil", n, err)
+// w6/361: a limit sent empty is absent, as on every Render list and log read
+// (read live 2026-12-23); w2/m1039 had refused it.
+func TestQueryLimitRange64ReadsAnEmptyLimitAsAbsent(t *testing.T) {
+	for _, q := range []url.Values{{}, {"limit": {""}}, {"limit": {"", "abc"}}} {
+		if n, err := QueryLimitRange64(q, "limit", 100); n != 0 || err != nil {
+			t.Errorf("%v = %d, %v; want 0, nil", q, n, err)
+		}
 	}
 	if n, err := QueryLimitRange64(url.Values{"limit": {"7"}}, "limit", 100); n != 7 || err != nil {
 		t.Errorf("limit=7 = %d, %v", n, err)
 	}
-	_, err := QueryLimitRange64(url.Values{"limit": {""}}, "limit", 100)
-	if !errors.Is(err, ErrBadRequest) || !strings.Contains(err.Error(), "limit must be an integer between 1 and 100") {
-		t.Errorf("limit= = %v; want the range 400", err)
+	_, err := QueryLimitRange64(url.Values{"limit": {"101"}}, "limit", 100)
+	if !errors.Is(err, ErrBadRequest) || !strings.Contains(err.Error(), "invalid limit: too large") {
+		t.Errorf("limit=101 = %v; want Render's too large", err)
 	}
 }

@@ -134,7 +134,7 @@ func TestGraphQLEnvGroupListAuthorizesBeforeJudgingFilter(t *testing.T) {
 		Context:       testCtx(),
 		RequestString: `{ envGroups(limit: -1) { id } }`,
 	})
-	if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, "limit must be an integer between 1 and 100") {
+	if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, "invalid limit: negative") {
 		t.Errorf("authorized envGroups(limit: -1) errors = %+v, want the limit 400", res.Errors)
 	}
 }
@@ -161,7 +161,7 @@ func TestMCPListEnvGroupsAuthorizesBeforeJudgingFilter(t *testing.T) {
 		Name:      "list_env_groups",
 		Arguments: map[string]any{"limit": -1},
 	})
-	if msg := mcpListGroupsText(res, err); !strings.Contains(msg, "limit must be an integer between 1 and 100") {
+	if msg := mcpListGroupsText(res, err); !strings.Contains(msg, "invalid limit: negative") {
 		t.Errorf("authorized list_env_groups(limit -1) = %q, want the limit 400", msg)
 	}
 }

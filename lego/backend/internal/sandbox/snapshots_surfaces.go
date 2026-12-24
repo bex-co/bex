@@ -131,7 +131,7 @@ func (s *Service) snapshotQueryFields() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				limit, err := validateSandboxPageLimit(gqlutil.IntPtr(p.Args, "limit"))
+				limit, err := historyPageLimit(gqlutil.IntPtr(p.Args, "limit"))
 				if err != nil {
 					return nil, err
 				}
@@ -262,7 +262,7 @@ func (s *Service) registerSnapshotMCP(server *mcp.Server) {
 			if err != nil {
 				return nil, listSnapshotsResult{}, err
 			}
-			limit, err := validateSandboxPageLimit(in.Limit)
+			limit, err := historyPageLimit(in.Limit)
 			if err != nil {
 				return nil, listSnapshotsResult{}, err
 			}

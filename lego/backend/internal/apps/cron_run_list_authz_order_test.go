@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -29,6 +30,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 )
 
 // TestCronRunListAuthorizesBeforeJudgingLimit pins the guard order for the
@@ -41,7 +43,6 @@ import (
 // byte-identical (TestCronRunListLimitValidationAcrossSurfaces).
 func TestCronRunListAuthorizesBeforeJudgingLimit(t *testing.T) {
 	ctx := listAuthzIdentityCtx()
-	const wantRangeMsg = "limit must be an integer between 1 and 100"
 
 	newSvc := func(authz core.Checker) *Service {
 		svc, _ := newService(nil, cronApp("nightly"))
@@ -71,7 +72,8 @@ func TestCronRunListAuthorizesBeforeJudgingLimit(t *testing.T) {
 			return rec
 		}
 		for _, basePath := range []string{"/v1/cron-jobs/nightly/runs", "/v1/services/nightly/runs"} {
-			for _, bad := range []string{"0", "-1", "101"} {
+			for _, n := range []int{0, -1, 101} {
+				bad, wantRangeMsg := strconv.Itoa(n), coretest.LimitRefusal(n)
 				rec := serve(denied, basePath+"?limit="+bad)
 				if rec.Code == http.StatusBadRequest || strings.Contains(rec.Body.String(), wantRangeMsg) {
 					t.Errorf("denied GET %s?limit=%s = %d %s, want the authz refusal, not the limit's 400", basePath, bad, rec.Code, rec.Body)
@@ -101,6 +103,7 @@ func TestCronRunListAuthorizesBeforeJudgingLimit(t *testing.T) {
 			return string(raw)
 		}
 		for _, bad := range []int{0, -1, 101} {
+			wantRangeMsg := coretest.LimitRefusal(bad)
 			if msg := exec(denied, bad); msg == "" || !strings.Contains(msg, "FORBIDDEN") && !strings.Contains(strings.ToLower(msg), "forbidden") || strings.Contains(msg, wantRangeMsg) {
 				t.Errorf("denied cronJobRuns(limit: %d) => %s, want the FORBIDDEN refusal, not the limit's 400", bad, msg)
 			}
@@ -120,6 +123,7 @@ func TestCronRunListAuthorizesBeforeJudgingLimit(t *testing.T) {
 			return mcpAppsCallText(res, err)
 		}
 		for _, bad := range []int{0, -1, 101} {
+			wantRangeMsg := coretest.LimitRefusal(bad)
 			msg := call(denied, bad)
 			if strings.Contains(msg, wantRangeMsg) || (!strings.Contains(msg, "FORBIDDEN") && !strings.Contains(strings.ToLower(msg), "forbidden")) {
 				t.Errorf("denied list_cron_job_runs(limit %d) => %s, want the FORBIDDEN refusal, not the limit's 400", bad, msg)

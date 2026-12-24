@@ -32,6 +32,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -283,8 +284,8 @@ func TestKeyValueLogsLimitBoundsAcrossSurfaces(t *testing.T) {
 			RequestString: fmt.Sprintf(`{ keyValueLogs(id:"my-kv", limit:%d) { message } }`, bad),
 			Context:       ctx,
 		})
-		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, "limit must be an integer between 1 and 100") {
-			t.Errorf("GraphQL keyValueLogs limit=%d errors = %v, want bad request", bad, res.Errors)
+		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, coretest.LimitRefusal(bad)) {
+			t.Errorf("GraphQL keyValueLogs limit=%d errors = %v, want %q", bad, res.Errors, coretest.LimitRefusal(bad))
 		}
 	}
 	for _, q := range []string{

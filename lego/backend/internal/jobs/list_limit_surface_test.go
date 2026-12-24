@@ -36,6 +36,7 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 )
 
 // list_limit_surface_test.go pins the `limit` contract of list_jobs on ALL
@@ -173,7 +174,7 @@ func TestNegativeLimitIsRejectedOnEverySurface(t *testing.T) {
 			if err == nil {
 				t.Fatalf("GraphQL limit: %d was accepted", bad)
 			}
-			assertRejectedForLimitRange(t, h, err)
+			assertRejectedForLimitRange(t, h, err, bad)
 		})
 
 		t.Run("MCP", func(t *testing.T) {
@@ -182,7 +183,7 @@ func TestNegativeLimitIsRejectedOnEverySurface(t *testing.T) {
 			if err == nil {
 				t.Fatalf("MCP limit %d was accepted", bad)
 			}
-			assertRejectedForLimitRange(t, h, err)
+			assertRejectedForLimitRange(t, h, err, bad)
 		})
 	}
 }
@@ -195,7 +196,7 @@ func TestExplicitZeroLimitIsRejectedWhereItIsDistinguishable(t *testing.T) {
 		if err == nil {
 			t.Fatal("explicit limit: 0 was accepted, but REST 400s the same input")
 		}
-		assertRejectedForLimitRange(t, h, err)
+		assertRejectedForLimitRange(t, h, err, 0)
 	})
 
 	t.Run("MCP rejects limit: 0", func(t *testing.T) {
@@ -204,7 +205,7 @@ func TestExplicitZeroLimitIsRejectedWhereItIsDistinguishable(t *testing.T) {
 		if err == nil {
 			t.Fatal("explicit MCP limit: 0 was accepted, but REST 400s the same input")
 		}
-		assertRejectedForLimitRange(t, h, err)
+		assertRejectedForLimitRange(t, h, err, 0)
 	})
 
 	t.Run("an omitted limit uses the store cap", func(t *testing.T) {
@@ -289,10 +290,9 @@ func assertRejectedForLimit(t *testing.T, h *surfaceHarness, err error) {
 	}
 }
 
-func assertRejectedForLimitRange(t *testing.T, h *surfaceHarness, err error) {
+func assertRejectedForLimitRange(t *testing.T, h *surfaceHarness, err error, limit int) {
 	t.Helper()
-	const wantMsg = "limit must be an integer between 1 and 100"
-	if !strings.Contains(err.Error(), wantMsg) {
+	if wantMsg := coretest.LimitRefusal(limit); !strings.Contains(err.Error(), wantMsg) {
 		t.Fatalf("rejected with %q, want %q", err.Error(), wantMsg)
 	}
 	if h.store.filter.Limit != 0 {

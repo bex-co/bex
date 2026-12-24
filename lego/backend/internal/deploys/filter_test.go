@@ -31,6 +31,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/rendertest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
@@ -593,7 +594,7 @@ func TestMCPListDeploysPagination(t *testing.T) {
 		if err != nil {
 			t.Fatalf("limit %d: %v", limit, err)
 		}
-		if text := mcpResultText(res); !res.IsError || text != "bad request: limit must be an integer between 1 and 100" {
+		if text := mcpResultText(res); !res.IsError || text != "bad request: "+coretest.LimitRefusal(limit) {
 			t.Errorf("limit %d = isError %v %q, want REST's refusal", limit, res.IsError, text)
 		}
 	}

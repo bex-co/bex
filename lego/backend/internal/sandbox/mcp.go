@@ -155,7 +155,7 @@ func (s *Service) RegisterMCP(server *mcp.Server) {
 			if err != nil {
 				return nil, listExecutionsResult{}, err
 			}
-			limit, err := core.ValidatePageLimitOrDefault(in.Limit)
+			limit, err := listPageLimit(in.Limit)
 			if err != nil {
 				return nil, listExecutionsResult{}, err
 			}

@@ -27,6 +27,8 @@ import (
 
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 )
 
 // limit_surface_test.go pins the pagination limit contract of the build-source
@@ -110,7 +112,7 @@ func countMCPBuilds(t *testing.T, svc *Service, args map[string]any) int {
 }
 
 func TestOutOfRangeBuildLimitRejectedOnGraphQLAndMCP(t *testing.T) {
-	const wantMsg = "limit must be an integer between 1 and 100"
+	// Render's sentences for each limit (w6/361): coretest.LimitRefusal.
 	svc, bdsID := seedThreeBuilds(t)
 	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()})})
 	if err != nil {
@@ -135,8 +137,8 @@ func TestOutOfRangeBuildLimitRejectedOnGraphQLAndMCP(t *testing.T) {
 			Context:       ctx,
 			RequestString: fmt.Sprintf(`{ builds(buildSourceId: %q, limit: %d) { id } }`, bdsID, bad),
 		})
-		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, wantMsg) {
-			t.Errorf("GraphQL builds limit=%d errors = %v, want %q", bad, res.Errors, wantMsg)
+		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, coretest.LimitRefusal(bad)) {
+			t.Errorf("GraphQL builds limit=%d errors = %v, want %q", bad, res.Errors, coretest.LimitRefusal(bad))
 		}
 
 		out, err := cs.CallTool(ctx, &mcp.CallToolParams{
@@ -147,8 +149,8 @@ func TestOutOfRangeBuildLimitRejectedOnGraphQLAndMCP(t *testing.T) {
 			t.Fatalf("MCP list_build_source_builds limit=%d transport err: %v", bad, err)
 		}
 		raw, _ := json.Marshal(out.Content)
-		if !out.IsError || !strings.Contains(string(raw), wantMsg) {
-			t.Errorf("MCP list_build_source_builds limit=%d isErr=%v content=%s, want %q", bad, out.IsError, raw, wantMsg)
+		if !out.IsError || !strings.Contains(string(raw), coretest.LimitRefusal(bad)) {
+			t.Errorf("MCP list_build_source_builds limit=%d isErr=%v content=%s, want %q", bad, out.IsError, raw, coretest.LimitRefusal(bad))
 		}
 	}
 

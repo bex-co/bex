@@ -29,6 +29,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -43,7 +44,7 @@ func limitTestCtx() context.Context {
 }
 
 func TestOutOfRangeDomainLimitRejectedOnGraphQLAndMCP(t *testing.T) {
-	const wantMsg = "limit must be an integer between 1 and 100"
+	// Render's sentences for each limit (w6/361): coretest.LimitRefusal.
 	svc, _ := newService(nil, appWithHosts("web", "a.example.com", "b.example.com", "c.example.com"))
 	ctx := limitTestCtx()
 
@@ -70,8 +71,8 @@ func TestOutOfRangeDomainLimitRejectedOnGraphQLAndMCP(t *testing.T) {
 			Context:       ctx,
 			RequestString: fmt.Sprintf(`{ customDomains(id: "web", limit: %d) { name } }`, bad),
 		})
-		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, wantMsg) {
-			t.Errorf("GraphQL customDomains limit=%d errors = %v, want %q", bad, res.Errors, wantMsg)
+		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, coretest.LimitRefusal(bad)) {
+			t.Errorf("GraphQL customDomains limit=%d errors = %v, want %q", bad, res.Errors, coretest.LimitRefusal(bad))
 		}
 
 		out, err := cs.CallTool(ctx, &mcp.CallToolParams{
@@ -82,8 +83,8 @@ func TestOutOfRangeDomainLimitRejectedOnGraphQLAndMCP(t *testing.T) {
 			t.Fatalf("MCP list_custom_domains limit=%d transport err: %v", bad, err)
 		}
 		raw, _ := json.Marshal(out.Content)
-		if !out.IsError || !strings.Contains(string(raw), wantMsg) {
-			t.Errorf("MCP list_custom_domains limit=%d isErr=%v content=%s, want %q", bad, out.IsError, raw, wantMsg)
+		if !out.IsError || !strings.Contains(string(raw), coretest.LimitRefusal(bad)) {
+			t.Errorf("MCP list_custom_domains limit=%d isErr=%v content=%s, want %q", bad, out.IsError, raw, coretest.LimitRefusal(bad))
 		}
 	}
 
@@ -134,7 +135,7 @@ func seedThreeBuildSources(t *testing.T) (*Service, context.Context) {
 }
 
 func TestOutOfRangeBuildSourceLimitRejectedOnGraphQLAndMCP(t *testing.T) {
-	const wantMsg = "limit must be an integer between 1 and 100"
+	// Render's sentences for each limit (w6/361): coretest.LimitRefusal.
 	svc, ctx := seedThreeBuildSources(t)
 
 	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()})})
@@ -160,8 +161,8 @@ func TestOutOfRangeBuildSourceLimitRejectedOnGraphQLAndMCP(t *testing.T) {
 			Context:       ctx,
 			RequestString: fmt.Sprintf(`{ buildSources(limit: %d) { id } }`, bad),
 		})
-		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, wantMsg) {
-			t.Errorf("GraphQL buildSources limit=%d errors = %v, want %q", bad, res.Errors, wantMsg)
+		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, coretest.LimitRefusal(bad)) {
+			t.Errorf("GraphQL buildSources limit=%d errors = %v, want %q", bad, res.Errors, coretest.LimitRefusal(bad))
 		}
 
 		out, err := cs.CallTool(ctx, &mcp.CallToolParams{
@@ -172,8 +173,8 @@ func TestOutOfRangeBuildSourceLimitRejectedOnGraphQLAndMCP(t *testing.T) {
 			t.Fatalf("MCP list_build_sources limit=%d transport err: %v", bad, err)
 		}
 		raw, _ := json.Marshal(out.Content)
-		if !out.IsError || !strings.Contains(string(raw), wantMsg) {
-			t.Errorf("MCP list_build_sources limit=%d isErr=%v content=%s, want %q", bad, out.IsError, raw, wantMsg)
+		if !out.IsError || !strings.Contains(string(raw), coretest.LimitRefusal(bad)) {
+			t.Errorf("MCP list_build_sources limit=%d isErr=%v content=%s, want %q", bad, out.IsError, raw, coretest.LimitRefusal(bad))
 		}
 	}
 
@@ -209,7 +210,7 @@ func TestOutOfRangeBuildSourceLimitRejectedOnGraphQLAndMCP(t *testing.T) {
 }
 
 func TestOutOfRangeBlueprintSyncsLimitRejectedOnGraphQLAndMCP(t *testing.T) {
-	const wantMsg = "limit must be an integer between 1 and 100"
+	// Render's sentences for each limit (w6/361): coretest.LimitRefusal.
 	fs := newFakeBlueprintStore(store.Blueprint{ID: "bp-1", TenantID: "tea-a", Name: "stack"})
 	svc := newBlueprintService(fs, fakeWorkspace{"user-a": "tea-a"})
 	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "user-a", Method: "session"})
@@ -237,8 +238,8 @@ func TestOutOfRangeBlueprintSyncsLimitRejectedOnGraphQLAndMCP(t *testing.T) {
 			Context:       ctx,
 			RequestString: fmt.Sprintf(`{ blueprintSyncs(id: "bp-1", ownerId: "tea-a", limit: %d) { id } }`, bad),
 		})
-		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, wantMsg) {
-			t.Errorf("GraphQL blueprintSyncs limit=%d errors = %v, want %q", bad, res.Errors, wantMsg)
+		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, coretest.LimitRefusal(bad)) {
+			t.Errorf("GraphQL blueprintSyncs limit=%d errors = %v, want %q", bad, res.Errors, coretest.LimitRefusal(bad))
 		}
 		if fs.gotSyncLimit != 0 {
 			t.Errorf("GraphQL blueprintSyncs limit=%d reached store with %d", bad, fs.gotSyncLimit)
@@ -253,8 +254,8 @@ func TestOutOfRangeBlueprintSyncsLimitRejectedOnGraphQLAndMCP(t *testing.T) {
 			t.Fatalf("MCP list_blueprint_syncs limit=%d transport err: %v", bad, err)
 		}
 		raw, _ := json.Marshal(out.Content)
-		if !out.IsError || !strings.Contains(string(raw), wantMsg) {
-			t.Errorf("MCP list_blueprint_syncs limit=%d isErr=%v content=%s, want %q", bad, out.IsError, raw, wantMsg)
+		if !out.IsError || !strings.Contains(string(raw), coretest.LimitRefusal(bad)) {
+			t.Errorf("MCP list_blueprint_syncs limit=%d isErr=%v content=%s, want %q", bad, out.IsError, raw, coretest.LimitRefusal(bad))
 		}
 		if fs.gotSyncLimit != 0 {
 			t.Errorf("MCP list_blueprint_syncs limit=%d reached store with %d", bad, fs.gotSyncLimit)

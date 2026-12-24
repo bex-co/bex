@@ -30,6 +30,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -137,9 +138,9 @@ func countMCPEvents(t *testing.T, svc *Service, ctx context.Context, args map[st
 
 func TestOutOfRangeLimitIsRefusedOnEverySurface(t *testing.T) {
 	ctx := limitCtx()
-	const want = "bad request: limit must be an integer between 1 and 100"
 	for _, limit := range []int{0, -1, 101} {
 		n := strconv.Itoa(limit)
+		want := "bad request: " + coretest.LimitRefusal(limit)
 		mux := http.NewServeMux()
 		limitFixture().RegisterREST(mux)
 		rec := httptest.NewRecorder()

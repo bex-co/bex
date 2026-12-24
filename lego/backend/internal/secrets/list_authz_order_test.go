@@ -27,6 +27,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 )
 
 // list_authz_order_test.go pins the env-var/secret-file list authz invariant:
@@ -162,7 +163,7 @@ func TestMCPSecretListsAuthorizeBeforeJudgingLimit(t *testing.T) {
 // past authorization: an authorized caller still reads each surface's 400
 // for a bad limit.
 func TestAuthorizedSecretListsStillJudgeLimit(t *testing.T) {
-	const wantMsg = "limit must be an integer between 1 and 100"
+	// Render's sentences for each limit (w6/361): coretest.LimitRefusal.
 	svc := newService(newFakeSecretStore(), sampleApp("web"))
 	ctx := context.Background()
 	schema := listAuthzSchema(t, svc)
@@ -175,15 +176,15 @@ func TestAuthorizedSecretListsStillJudgeLimit(t *testing.T) {
 				Context:       ctx,
 				RequestString: fmt.Sprintf(`{ %s(serviceId: "web", limit: %d) { %s } }`, tc.field, bad, tc.sel),
 			})
-			if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, wantMsg) {
-				t.Errorf("authorized %s(limit: %d) errors = %v, want %q", tc.field, bad, res.Errors, wantMsg)
+			if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, coretest.LimitRefusal(bad)) {
+				t.Errorf("authorized %s(limit: %d) errors = %v, want %q", tc.field, bad, res.Errors, coretest.LimitRefusal(bad))
 			}
 			mcpRes, err := cs.CallTool(ctx, &mcp.CallToolParams{
 				Name:      tc.tool,
 				Arguments: map[string]any{"serviceId": "web", "limit": bad},
 			})
-			if msg := mcpAuthzCallText(mcpRes, err); !strings.Contains(msg, wantMsg) {
-				t.Errorf("authorized %s(limit %d) = %q, want %q", tc.tool, bad, msg, wantMsg)
+			if msg := mcpAuthzCallText(mcpRes, err); !strings.Contains(msg, coretest.LimitRefusal(bad)) {
+				t.Errorf("authorized %s(limit %d) = %q, want %q", tc.tool, bad, msg, coretest.LimitRefusal(bad))
 			}
 		}
 	}

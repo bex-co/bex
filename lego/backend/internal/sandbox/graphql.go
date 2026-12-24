@@ -211,6 +211,11 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
+				// A limit outside 1 to 100 answers the sandbox lists'
+				// sentence, as REST's gate does, before PageInOrder's.
+				if _, err := listPageLimit(gqlutil.IntPtr(p.Args, "limit")); err != nil {
+					return nil, err
+				}
 				// REST's order: newest first, which a page keeps.
 				page, err := gqlutil.PageInOrder(p, out, func(b Sandbox) string { return b.ID })
 				if err != nil {
@@ -241,7 +246,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				limit, err := gqlutil.PageLimitOrDefault(p.Args)
+				limit, err := listPageLimit(gqlutil.IntPtr(p.Args, "limit"))
 				if err != nil {
 					return nil, err
 				}

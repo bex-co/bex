@@ -17,6 +17,7 @@ limitations under the License.
 package api
 
 import (
+	"encoding/json"
 	"net/http"
 	"slices"
 	"strings"
@@ -27,7 +28,8 @@ import (
 
 // w3/m475: the pinned Render CLI's log viewer pages with limit=1000, so
 // list-logs admits 1 to 1000. Every other operation, the two other log routes
-// included, keeps the pinned 1 to 100.
+// included, keeps the pinned 1 to 100, and each refuses a limit past it in
+// Render's words (w6/361).
 func TestRenderListLogsAdmitsTheCLIPageLimit(t *testing.T) {
 	mux := http.NewServeMux()
 	for _, pattern := range []string{"GET /v1/logs", "GET /v1/logs/values", "GET /v1/logs/subscribe", "GET /v1/services"} {
@@ -46,14 +48,11 @@ func TestRenderListLogsAdmitsTheCLIPageLimit(t *testing.T) {
 		{"/v1/logs?ownerId=tea-a&resource=srv-x&limit=1", ""},
 		{"/v1/logs?ownerId=tea-a&resource=srv-x&limit=101", ""},
 		{"/v1/logs?ownerId=tea-a&resource=srv-x&limit=1000", ""},
-		{"/v1/logs?ownerId=tea-a&resource=srv-x&limit=1001", "limit must be an integer between 1 and 1000"},
-		{"/v1/logs?ownerId=tea-a&resource=srv-x&limit=0", "limit must be an integer between 1 and 1000"},
-		{"/v1/logs?ownerId=tea-a&resource=srv-x&limit=-5", "limit must be an integer between 1 and 1000"},
-		// A value that is no integer at all fails the parse, before any bound,
-		// with the gate's generic refusal, as on every other operation.
-		{"/v1/logs?ownerId=tea-a&resource=srv-x&limit=abc", `invalid query parameter \"limit\"`},
-		{"/v1/logs?ownerId=tea-a&resource=srv-x&limit=2.5", `invalid query parameter \"limit\"`},
-		{"/v1/logs/subscribe?ownerId=tea-a&resource=srv-x&limit=1000", "limit must be an integer between 1 and 100"},
+		{"/v1/logs?ownerId=tea-a&resource=srv-x&limit=1001", "invalid limit: too large"},
+		{"/v1/logs?ownerId=tea-a&resource=srv-x&limit=0", "limit must be greater than 0"},
+		{"/v1/logs?ownerId=tea-a&resource=srv-x&limit=-5", "invalid limit: negative"},
+		{"/v1/logs?ownerId=tea-a&resource=srv-x&limit=abc", `invalid limit: \"abc\"`},
+		{"/v1/logs/subscribe?ownerId=tea-a&resource=srv-x&limit=1000", "invalid limit: too large"},
 		// Render's project/environment/region scope is admitted on all three
 		// log endpoints (w4/m596), and w3/m505's filterDocument stays admitted on tail.
 		{"/v1/logs/subscribe?ownerId=tea-a&resource=srv-x&replayRequests=false", ""},
@@ -61,8 +60,8 @@ func TestRenderListLogsAdmitsTheCLIPageLimit(t *testing.T) {
 		{"/v1/logs?ownerId=tea-a&project=prj-x&resource=srv-x", ""},
 		{"/v1/logs?ownerId=tea-a&project=prj-x&environment=evm-x&region=oregon", ""},
 		{"/v1/logs/values?ownerId=tea-a&project=prj-x&environment=evm-x&region=oregon&label=level", ""},
-		{"/v1/logs/values?ownerId=tea-a&resource=srv-x&label=level&limit=1000", "limit must be an integer between 1 and 100"},
-		{"/v1/services?limit=1000", "limit must be an integer between 1 and 100"},
+		{"/v1/logs/values?ownerId=tea-a&resource=srv-x&label=level&limit=1000", "invalid limit: too large"},
+		{"/v1/services?limit=1000", "invalid limit: too large"},
 	} {
 		w := requestOpenAPITest(t, h, http.MethodGet, tc.path, "", "")
 		if tc.message == "" {
@@ -71,8 +70,97 @@ func TestRenderListLogsAdmitsTheCLIPageLimit(t *testing.T) {
 			}
 			continue
 		}
-		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"message":"`+tc.message) {
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"message":"`+tc.message+`"`) {
 			t.Errorf("%s = %d %s, want 400 %q", tc.path, w.Code, w.Body, tc.message)
+		}
+	}
+}
+
+// w6/361: through the composed server, every REST list refuses a limit in
+// the sentences Render's live lists answer (read 2026-12-23 on 30 lists with
+// the reference account's Render CLI login). Render reads the first limit as
+// a base-10 int64, so a sign and leading zeros pass, and a blank one is
+// absent. Each sentence repeats the value only when it is made of an id's
+// characters (core.IDCharacters, ADR006).
+func TestRESTListsRefuseALimitInRendersWords(t *testing.T) {
+	h := newCensusEnv(t).h // the composed server with every list wired, sandboxes included
+	const (
+		srv     = "srv-c185th5c2rvvnhbfiltg"
+		group   = "sbg-d0000000000000000000"
+		logs    = "/v1/logs?ownerId=tea-a&resource=" + srv + "&"
+		values  = "/v1/logs/values?ownerId=tea-a&label=level&resource=" + srv + "&"
+		tail    = "/v1/logs/subscribe?ownerId=tea-a&resource=" + srv + "&"
+		history = "invalid limit: must be between 1 and 100"
+	)
+	for _, tc := range []struct {
+		path, message, code string
+	}{
+		// The shared parser, on a top-level list, a service's lists, a
+		// datastore list, and the three log reads.
+		{"/v1/services?limit=abc", `invalid limit: "abc"`, ""},
+		{"/v1/services?limit=-abc", `invalid limit: "-abc"`, ""},
+		{"/v1/services?limit=1e2", `invalid limit: "1e2"`, ""},
+		{"/v1/services?limit=99999999999999999999", `invalid limit: "99999999999999999999"`, ""},
+		{"/v1/services?limit=1.5", "invalid limit", ""},
+		{"/v1/services?limit=%205", "invalid limit", ""},
+		{"/v1/services?limit=sk-live-M1214MARKER", "invalid limit", ""},
+		{"/v1/services?limit=abc&limit=5", `invalid limit: "abc"`, ""},
+		{"/v1/services?limit=-1", "invalid limit: negative", ""},
+		{"/v1/services?limit=101", "invalid limit: too large", ""},
+		{"/v1/services?limit=9223372036854775807", "invalid limit: too large", ""},
+		{"/v1/services/" + srv + "/deploys?limit=-1", "invalid limit: negative", ""},
+		{"/v1/services/" + srv + "/events?limit=abc", `invalid limit: "abc"`, ""},
+		{"/v1/postgres?limit=101", "invalid limit: too large", ""},
+		{"/v1/env-groups?limit=-1", "invalid limit: negative", ""},
+		{logs + "limit=1001", "invalid limit: too large", ""},
+		{logs + "limit=-1", "invalid limit: negative", ""},
+		{logs + "limit=abc", `invalid limit: "abc"`, ""},
+		{values + "limit=101", "invalid limit: too large", ""},
+		{tail + "limit=101", "invalid limit: too large", ""},
+		// A zero: the log reads' sentence. Render's other lists take it,
+		// which bex's do not yet (w6/375).
+		{logs + "limit=0", "limit must be greater than 0", ""},
+		{logs + "limit=-0", "limit must be greater than 0", ""},
+		{values + "limit=0", "limit must be greater than 0", ""},
+		{"/v1/services?limit=0", "limit must be greater than 0", ""},
+		// The sandbox lists: a zero in their own words, and the group list
+		// with the pinned vocabulary's code.
+		{"/v1/sandboxes?ownerId=tea-a&limit=0", "invalid limit: must be at least 1", ""},
+		{"/v1/sandboxes?ownerId=tea-a&limit=abc", `invalid limit: "abc"`, ""},
+		{"/v1/sandboxes?ownerId=tea-a&limit=101", "invalid limit: too large", ""},
+		{"/v1/sandbox-groups?ownerId=tea-a&limit=0", "invalid limit: must be at least 1", "invalid_limit"},
+		{"/v1/sandbox-groups?ownerId=tea-a&limit=-1", "invalid limit: negative", "invalid_limit"},
+		// The sandbox image and snapshot lists: one sentence for any value.
+		{"/v1/sandbox-groups/" + group + "/builds?limit=0", `invalid limit "0": must be between 1 and 100`, "invalid_limit"},
+		{"/v1/sandbox-groups/" + group + "/builds?limit=-0", `invalid limit "-0": must be between 1 and 100`, "invalid_limit"},
+		{"/v1/sandbox-groups/" + group + "/builds?limit=1.5", history, "invalid_limit"},
+		{"/v1/sandbox-groups/" + group + "/snapshots?ownerId=tea-a&limit=abc", `invalid limit "abc": must be between 1 and 100`, "invalid_limit"},
+		{"/v1/sandbox-groups/" + group + "/snapshots?ownerId=tea-a&limit=101", `invalid limit "101": must be between 1 and 100`, "invalid_limit"},
+	} {
+		rec := do(t, h, http.MethodGet, tc.path, testToken, "")
+		var body struct {
+			Message string `json:"message"`
+			Code    string `json:"code"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &body)
+		if rec.Code != http.StatusBadRequest || body.Message != tc.message || body.Code != tc.code {
+			t.Errorf("GET %s = %d %s, want 400 %q (code %q)", tc.path, rec.Code, rec.Body, tc.message, tc.code)
+		}
+	}
+	// A blank first limit is absent, and a sign, leading zeros and a second
+	// value Render does not read pass the gate.
+	for _, path := range []string{
+		"/v1/services?limit=", "/v1/services?limit", "/v1/services?limit=&limit=abc", "/v1/services?limit=%2B5",
+		"/v1/services?limit=05", "/v1/services?limit=5&limit=abc", "/v1/services/" + srv + "/deploys?limit=",
+		logs + "limit=", values + "limit=", "/v1/sandbox-groups?ownerId=tea-a&limit=",
+	} {
+		rec := do(t, h, http.MethodGet, path, testToken, "")
+		var body struct {
+			Message string `json:"message"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &body)
+		if rec.Code >= http.StatusBadRequest && strings.Contains(body.Message, "limit") {
+			t.Errorf("GET %s = %d %s, want the limit admitted", path, rec.Code, rec.Body)
 		}
 	}
 }

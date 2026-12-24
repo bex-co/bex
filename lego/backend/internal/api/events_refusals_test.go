@@ -89,10 +89,13 @@ func TestServiceEventListsRefuseWhatTheRESTGateRefuses(t *testing.T) {
 	}
 
 	const (
-		limit    = "limit must be an integer between 1 and 100"
-		start    = "startTime must be an RFC3339 timestamp (e.g. 2026-01-02T15:04:05Z)"
-		end      = "endTime must be an RFC3339 timestamp (e.g. 2026-01-02T15:04:05Z)"
-		inverted = "startTime must be before or equal to endTime"
+		// Render's sentences for a limit outside 1 to 100 (w6/361).
+		zeroLimit = "limit must be greater than 0"
+		negative  = "invalid limit: negative"
+		tooLarge  = "invalid limit: too large"
+		start     = "startTime must be an RFC3339 timestamp (e.g. 2026-01-02T15:04:05Z)"
+		end       = "endTime must be an RFC3339 timestamp (e.g. 2026-01-02T15:04:05Z)"
+		inverted  = "startTime must be before or equal to endTime"
 	)
 	early, late := "2026-07-01T00:00:00Z", "2026-07-10T00:00:00Z"
 	for _, tc := range []struct {
@@ -117,9 +120,9 @@ func TestServiceEventListsRefuseWhatTheRESTGateRefuses(t *testing.T) {
 			nil, map[string]any{"endTime": "tomorrow"}, end},
 		{"inverted window", url.Values{"startTime": {late}, "endTime": {early}}, `, startTime: "` + late + `", endTime: "` + early + `"`,
 			map[string]any{"startTime": late, "endTime": early}, map[string]any{"startTime": late, "endTime": early}, inverted},
-		{"limit 0", url.Values{"limit": {"0"}}, `, limit: 0`, map[string]any{"limit": 0}, map[string]any{"limit": 0}, limit},
-		{"limit -1", url.Values{"limit": {"-1"}}, `, limit: -1`, map[string]any{"limit": -1}, map[string]any{"limit": -1}, limit},
-		{"limit 101", url.Values{"limit": {"101"}}, `, limit: 101`, map[string]any{"limit": 101}, map[string]any{"limit": 101}, limit},
+		{"limit 0", url.Values{"limit": {"0"}}, `, limit: 0`, map[string]any{"limit": 0}, map[string]any{"limit": 0}, zeroLimit},
+		{"limit -1", url.Values{"limit": {"-1"}}, `, limit: -1`, map[string]any{"limit": -1}, map[string]any{"limit": -1}, negative},
+		{"limit 101", url.Values{"limit": {"101"}}, `, limit: 101`, map[string]any{"limit": 101}, map[string]any{"limit": 101}, tooLarge},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fake.gotFil = store.ServiceEventFilter{}

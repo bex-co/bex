@@ -690,8 +690,13 @@ func TestRenderLogValuesJudgeTheLabelFirst(t *testing.T) {
 		"ownerId=tea-cli&label=bogus":  bogus,
 		"label=bogus":                  bogus,
 		"ownerId=tea-cli&label=region": "invalid label: region",
-		"ownerId=tea-cli&label=bogus&direction=sideways":  bogus,
-		"ownerId=tea-cli&label=bogus&limit=0":             bogus,
+		"ownerId=tea-cli&label=bogus&direction=sideways": bogus,
+		"ownerId=tea-cli&label=bogus&limit=0":            bogus,
+		"ownerId=tea-cli&label=bogus&limit=":             bogus,
+		// A negative or too large limit does not convert (w6/361).
+		"ownerId=tea-cli&label=bogus&limit=-1":            "invalid limit: negative",
+		"ownerId=tea-cli&label=bogus&limit=101":           "invalid limit: too large",
+		"label=bogus&limit=-1":                            "invalid limit: negative",
 		"ownerId=tea-cli&label=bogus&region=oregon":       bogus,
 		"ownerId=tea-cli&label=level&label=bogus":         bogus,
 		"ownerId=tea-cli&label=bogus&label=level":         noScope,
@@ -724,9 +729,10 @@ func TestRenderLogValuesJudgeTheLabelFirst(t *testing.T) {
 // w6/354: Render's three live log reads refuse a read that names no
 // workspace, or a blank one, with `ownerId is required`: after an undeclared
 // parameter, a startTime, endTime or limit that does not convert and
-// /logs/values' label, and before a direction, a limit out of range, an
-// instance and the scope (read 2026-12-23 on the reference account). bex had
-// read such a read as the caller's default workspace.
+// /logs/values' label, and before a direction, a zero limit, an instance and
+// the scope (read 2026-12-23 on the reference account). bex had read such a
+// read as the caller's default workspace. A negative or too large limit does
+// not convert, and a blank one is absent (w6/361).
 func TestRenderLogReadsRequireAnOwner(t *testing.T) {
 	h, _ := serverWith(t, &core.Base{
 		Client: fakeClient(), Namespace: "default", Workspace: fakeWorkspace{"client-1": "tea-cli"},
@@ -753,7 +759,7 @@ func TestRenderLogReadsRequireAnOwner(t *testing.T) {
 			"ownerId=",
 			"resource=" + srv + "&direction=sideways",
 			"resource=" + srv + "&limit=0",
-			"resource=" + srv + "&limit=1001",
+			"resource=" + srv + "&limit=",
 			"resource=" + srv + "&instance=bogus",
 			"region=oregon",
 			"resource=srv-doesnotexist00000000",
@@ -764,9 +770,20 @@ func TestRenderLogReadsRequireAnOwner(t *testing.T) {
 		}
 		// What does not convert, and a parameter the read does not declare,
 		// answer first.
-		for _, query := range []string{"resource=" + srv + "&startTime=garbage", "resource=" + srv + "&endTime=garbage", "resource=" + srv + "&limit=abc"} {
+		for _, query := range []string{"resource=" + srv + "&startTime=garbage", "resource=" + srv + "&endTime=garbage"} {
 			if code, got := message(t, read+query); code != http.StatusBadRequest || got == "" || got == required {
 				t.Errorf("GET %s%s = %d %q, want the parameter's own 400", read, query, code, got)
+			}
+		}
+		// So does a limit Render's parser refuses: one that is no integer, a
+		// negative one and one past the read's maximum (w6/361).
+		for query, want := range map[string]string{
+			"resource=" + srv + "&limit=abc":  `invalid limit: "abc"`,
+			"resource=" + srv + "&limit=-1":   "invalid limit: negative",
+			"resource=" + srv + "&limit=1001": "invalid limit: too large",
+		} {
+			if code, got := message(t, read+query); code != http.StatusBadRequest || got != want {
+				t.Errorf("GET %s%s = %d %q, want 400 %q", read, query, code, got, want)
 			}
 		}
 		// A read naming its workspace passes the gate to the scope.

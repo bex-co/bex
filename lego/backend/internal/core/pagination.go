@@ -645,10 +645,35 @@ func QueryLimit64(q url.Values, key string) (int64, error) {
 	return ParseLimit64(key, q.Get(key))
 }
 
-// CheckLimitRange validates an explicit log-query limit against [1, max].
+// The sentence Render's lists answer a zero limit with, where they refuse one
+// (read live 2026-12-23, w6/361): its log reads say ZeroLimitSentence, its
+// sandbox lists SandboxZeroLimitSentence.
+const (
+	ZeroLimitSentence        = "limit must be greater than 0"
+	SandboxZeroLimitSentence = "invalid limit: must be at least 1"
+)
+
+// LimitRangeSentence is Render's refusal of a limit outside [1, max], or ""
+// for one inside it (read live 2026-12-23, w6/361): `invalid limit: negative`
+// below zero, zero for zero, and `invalid limit: too large` past max.
+func LimitRangeSentence(n, max int64, zero string) string {
+	switch {
+	case n < 0:
+		return "invalid limit: negative"
+	case n == 0:
+		return zero
+	case n > max:
+		return "invalid limit: too large"
+	}
+	return ""
+}
+
+// CheckLimitRange validates an explicit limit against [1, max] and refuses one
+// outside it in Render's sentences (LimitRangeSentence), so GraphQL and MCP
+// answer what the REST gate answers for the same value.
 func CheckLimitRange(n, max int64) error {
-	if n < 1 || n > max {
-		return fmt.Errorf("%w: limit must be an integer between 1 and %d", ErrBadRequest, max)
+	if sentence := LimitRangeSentence(n, max, ZeroLimitSentence); sentence != "" {
+		return fmt.Errorf("%w: %s", ErrBadRequest, sentence)
 	}
 	return nil
 }
@@ -657,8 +682,7 @@ func CheckLimitRange(n, max int64) error {
 // against Render's [1, MaxPageLimit] contract. A nil pointer means omitted and
 // returns (0, false, nil) so each surface keeps its own default (complete list
 // or DefaultPageLimit). A non-nil pointer outside [1, MaxPageLimit] fails with
-// ErrBadRequest ("limit must be an integer between 1 and 100"), matching REST's
-// OpenAPI limitParam validator.
+// ErrBadRequest in CheckLimitRange's sentences, as REST's gate answers.
 func ValidateOptionalPageLimit(limit *int) (int, bool, error) {
 	if limit == nil {
 		return 0, false, nil
@@ -683,12 +707,9 @@ func ValidatePageLimitOrDefault(limit *int) (int, error) {
 }
 
 // QueryLimitRange64 parses an optional `limit` query param and, when present,
-// enforces 1 <= limit <= max. A parameter sent empty (`?limit=`) is present: it
-// is refused as Render's OpenAPI gate refuses it, where an omitted one keeps the
-// downstream default.
+// enforces 1 <= limit <= max. A parameter sent empty (`?limit=`) is absent, as
+// on every Render list and log read (read live 2026-12-23, w6/361), and keeps
+// the downstream default.
 func QueryLimitRange64(q url.Values, key string, max int64) (int64, error) {
-	if q.Has(key) && q.Get(key) == "" {
-		return 0, CheckLimitRange(0, max)
-	}
 	return ParseLimitRange64(key, q.Get(key), max)
 }

@@ -160,7 +160,7 @@ func TestGraphQLEnvironmentListAuthorizesBeforeJudgingLimit(t *testing.T) {
 	} {
 		ran++
 		res := graphql.Do(graphql.Params{Schema: *allowedSchema, Context: ctx, RequestString: q})
-		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, "limit must be an integer between 1 and 100") {
+		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, "invalid limit: negative") {
 			t.Errorf("authorized %s errors = %+v, want the limit 400", q, res.Errors)
 		}
 	}
@@ -200,7 +200,7 @@ func TestMCPListEnvironmentsAuthorizesBeforeJudgingLimit(t *testing.T) {
 		Name:      "list_environments",
 		Arguments: map[string]any{"projectId": "prj-1", "limit": -1},
 	})
-	if msg := mcpListEnvironmentsText(res, err); !strings.Contains(msg, "limit must be an integer between 1 and 100") {
+	if msg := mcpListEnvironmentsText(res, err); !strings.Contains(msg, "invalid limit: negative") {
 		t.Errorf("authorized list_environments(limit -1) = %q, want the limit 400", msg)
 	}
 }

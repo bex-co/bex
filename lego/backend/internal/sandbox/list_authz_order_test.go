@@ -195,7 +195,7 @@ func TestSandboxListsAuthorizeBeforeJudgingLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	res = graphql.Do(graphql.Params{Schema: allowedSchema, Context: ctx, RequestString: `{ sandboxGroups(limit: 0) { id } }`})
-	if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, "limit must be an integer between 1 and 100") {
+	if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, "invalid limit: must be at least 1") {
 		t.Errorf("authorized GraphQL sandboxGroups limit=0 errors = %v, want the limit's 400", res.Errors)
 	}
 

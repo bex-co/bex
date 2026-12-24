@@ -121,7 +121,7 @@ func (s *Service) imageQueryFields() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				limit, err := validateSandboxPageLimit(gqlutil.IntPtr(p.Args, "limit"))
+				limit, err := historyPageLimit(gqlutil.IntPtr(p.Args, "limit"))
 				if err != nil {
 					return nil, err
 				}
@@ -231,7 +231,7 @@ func (s *Service) registerImageMCP(server *mcp.Server) {
 			if err != nil {
 				return nil, listImagesResult{}, err
 			}
-			limit, err := validateSandboxPageLimit(in.Limit)
+			limit, err := historyPageLimit(in.Limit)
 			if err != nil {
 				return nil, listImagesResult{}, err
 			}

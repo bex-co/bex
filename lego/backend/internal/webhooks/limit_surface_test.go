@@ -28,6 +28,7 @@ import (
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -107,7 +108,7 @@ func countMCPDeliveries(t *testing.T, svc *Service, args map[string]any) int {
 }
 
 func TestOutOfRangeDeliveryLimitRejectedOnGraphQLAndMCP(t *testing.T) {
-	const wantMsg = "limit must be an integer between 1 and 100"
+	// Render's sentences for each limit (w6/361): coretest.LimitRefusal.
 	svc, endpointID := seedThreeDeliveries(t)
 	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()})})
 	if err != nil {
@@ -122,8 +123,8 @@ func TestOutOfRangeDeliveryLimitRejectedOnGraphQLAndMCP(t *testing.T) {
 			Context:       ctx,
 			RequestString: fmt.Sprintf(`{ webhookDeliveries(endpointId: %q, limit: %d) { id } }`, endpointID, bad),
 		})
-		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, wantMsg) {
-			t.Errorf("GraphQL limit=%d errors = %v, want %q", bad, res.Errors, wantMsg)
+		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, coretest.LimitRefusal(bad)) {
+			t.Errorf("GraphQL limit=%d errors = %v, want %q", bad, res.Errors, coretest.LimitRefusal(bad))
 		}
 
 		mcpRes, err := client.CallTool(ctx, &mcp.CallToolParams{
@@ -134,8 +135,8 @@ func TestOutOfRangeDeliveryLimitRejectedOnGraphQLAndMCP(t *testing.T) {
 			t.Fatalf("MCP limit=%d transport err: %v", bad, err)
 		}
 		raw, _ := json.Marshal(mcpRes.Content)
-		if !mcpRes.IsError || !strings.Contains(string(raw), wantMsg) {
-			t.Errorf("MCP limit=%d isErr=%v content=%s, want %q", bad, mcpRes.IsError, raw, wantMsg)
+		if !mcpRes.IsError || !strings.Contains(string(raw), coretest.LimitRefusal(bad)) {
+			t.Errorf("MCP limit=%d isErr=%v content=%s, want %q", bad, mcpRes.IsError, raw, coretest.LimitRefusal(bad))
 		}
 	}
 

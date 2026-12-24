@@ -31,6 +31,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/api/openapi"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/rendertest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
@@ -39,8 +40,6 @@ import (
 // refuses against Render's contract (limitParam's 1-100, the deployStatus,
 // DeployMode and clearCache enums) is refused the same way on GraphQL and
 // MCP, instead of being clamped, emptied, or run as a live deploy.
-
-const limitRefusal = "limit must be an integer between 1 and 100"
 
 // listVia lists web's deploys on one surface, sending limit (nil leaves it
 // out) and statuses as the caller wrote them. It returns the listed ids, or
@@ -122,8 +121,8 @@ func TestDeployListRefusesALimitOutsideRendersRange(t *testing.T) {
 		for _, limit := range []int{0, -1, 101, 200} {
 			t.Run(fmt.Sprintf("%s/%d", adapter, limit), func(t *testing.T) {
 				ids, refusal := listVia(t, svc, adapter, limit, nil)
-				if !strings.Contains(refusal, limitRefusal) {
-					t.Fatalf("limit %d = %v %q, want %q", limit, ids, refusal, limitRefusal)
+				if want := coretest.LimitRefusal(limit); !strings.Contains(refusal, want) {
+					t.Fatalf("limit %d = %v %q, want %q", limit, ids, refusal, want)
 				}
 			})
 		}

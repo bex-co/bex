@@ -100,12 +100,12 @@ func TestBuildsListsAuthorizeBeforeJudgingLimit(t *testing.T) {
 		Context:       ctx,
 		RequestString: `{ builds(buildSourceId: "bds-git", limit: -1) { id } }`,
 	})
-	if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, "limit must be an integer between 1 and 100") {
+	if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, "invalid limit: negative") {
 		t.Errorf("authorized builds(limit: -1) = %+v, want the limit's 400", res.Errors)
 	}
 	okCS := newMCPSession(t, svc)
 	mcpRes, err = okCS.CallTool(ctx, &mcp.CallToolParams{Name: "list_build_source_builds", Arguments: map[string]any{"buildSourceId": "bds-git", "limit": -1}})
-	if msg := mcpCallText(mcpRes, err); !strings.Contains(msg, "limit must be an integer between 1 and 100") {
+	if msg := mcpCallText(mcpRes, err); !strings.Contains(msg, "invalid limit: negative") {
 		t.Errorf("authorized list_build_source_builds(limit -1) = %q, want the limit's 400", msg)
 	}
 }

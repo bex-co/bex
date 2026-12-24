@@ -30,6 +30,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -105,7 +106,6 @@ func countMCPExecutions(t *testing.T, f *connectFixture, args map[string]any) in
 }
 
 func TestOutOfRangeExecutionLimitRejectedOnGraphQLAndMCP(t *testing.T) {
-	const wantMsg = "limit must be an integer between 1 and 100"
 	f := newConnectFixture(t, "id-a", nil)
 	seedThreeExecutions(f)
 
@@ -127,6 +127,7 @@ func TestOutOfRangeExecutionLimitRejectedOnGraphQLAndMCP(t *testing.T) {
 	t.Cleanup(func() { _ = client.Close() })
 
 	for _, bad := range []int{-5, -1, 0, 101, 500} {
+		wantMsg := sandboxListLimitRefusal(bad)
 		res := graphql.Do(graphql.Params{
 			Schema:        schema,
 			Context:       ctx,
@@ -274,7 +275,6 @@ func (f fakeSnapshotLimitStore) SandboxSnapshots(_ context.Context, _, _, _ stri
 }
 
 func TestOutOfRangeGroupImageSnapshotLimitsRejectedOnGraphQLAndMCP(t *testing.T) {
-	const wantMsg = "limit must be an integer between 1 and 100"
 	const groupID = "sbg-00000000000000000001"
 	svc := groupLimitService()
 	svc.Groups.(*fakeGroupStore).groups[groupID] = store.SandboxGroup{ID: groupID, WorkspaceID: "tea-a", Name: "images-group", ConcurrencyLimit: 2}
@@ -309,30 +309,35 @@ func TestOutOfRangeGroupImageSnapshotLimitsRejectedOnGraphQLAndMCP(t *testing.T)
 
 	for _, bad := range []int{-5, -1, 0, 101, 500} {
 		for _, tc := range []struct {
-			name string
-			gql  string
-			tool string
-			args map[string]any
+			name    string
+			gql     string
+			tool    string
+			args    map[string]any
+			wantMsg string
 		}{
 			{
-				name: "groups",
-				gql:  fmt.Sprintf(`{ sandboxGroups(limit: %d) { id } }`, bad),
-				tool: "list_sandbox_groups",
-				args: map[string]any{"limit": bad},
+				name:    "groups",
+				wantMsg: sandboxListLimitRefusal(bad),
+				gql:     fmt.Sprintf(`{ sandboxGroups(limit: %d) { id } }`, bad),
+				tool:    "list_sandbox_groups",
+				args:    map[string]any{"limit": bad},
 			},
 			{
-				name: "images",
-				gql:  fmt.Sprintf(`{ sandboxImages(sandboxGroupId: %q, limit: %d) { id } }`, groupID, bad),
-				tool: "list_sandbox_images",
-				args: map[string]any{"sandboxGroupId": groupID, "limit": bad},
+				name:    "images",
+				wantMsg: fmt.Sprintf(`invalid limit "%d": must be between 1 and 100`, bad),
+				gql:     fmt.Sprintf(`{ sandboxImages(sandboxGroupId: %q, limit: %d) { id } }`, groupID, bad),
+				tool:    "list_sandbox_images",
+				args:    map[string]any{"sandboxGroupId": groupID, "limit": bad},
 			},
 			{
-				name: "snapshots",
-				gql:  fmt.Sprintf(`{ sandboxSnapshots(sandboxGroupId: %q, limit: %d) { id } }`, groupID, bad),
-				tool: "list_sandbox_snapshots",
-				args: map[string]any{"sandboxGroupId": groupID, "limit": bad},
+				name:    "snapshots",
+				wantMsg: fmt.Sprintf(`invalid limit "%d": must be between 1 and 100`, bad),
+				gql:     fmt.Sprintf(`{ sandboxSnapshots(sandboxGroupId: %q, limit: %d) { id } }`, groupID, bad),
+				tool:    "list_sandbox_snapshots",
+				args:    map[string]any{"sandboxGroupId": groupID, "limit": bad},
 			},
 		} {
+			wantMsg := tc.wantMsg
 			res := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: tc.gql})
 			if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, wantMsg) {
 				t.Errorf("GraphQL %s limit=%d errors = %v, want %q", tc.name, bad, res.Errors, wantMsg)
@@ -346,7 +351,8 @@ func TestOutOfRangeGroupImageSnapshotLimitsRejectedOnGraphQLAndMCP(t *testing.T)
 			}
 			raw, _ := json.Marshal(mcpRes.Content)
 			gotText := string(raw)
-			if !mcpRes.IsError || !strings.Contains(gotText, wantMsg) || !strings.Contains(gotText, CodeInvalidLimit) {
+			quoted, _ := json.Marshal(wantMsg) // the content is JSON, so its quotes are escaped
+			if !mcpRes.IsError || !strings.Contains(gotText, string(quoted[1:len(quoted)-1])) || !strings.Contains(gotText, CodeInvalidLimit) {
 				t.Errorf("MCP %s limit=%d isErr=%v content=%s, want %q + %q", tc.tool, bad, mcpRes.IsError, raw, CodeInvalidLimit, wantMsg)
 			}
 		}
@@ -471,4 +477,14 @@ func TestSpawnSandboxArgumentsStateTheirLimits(t *testing.T) {
 			}
 		}
 	}
+}
+
+// sandboxListLimitRefusal is what Render's sandbox, execution and group lists
+// answer a limit n outside 1 to 100 with (read live 2026-12-23, w6/361): a
+// zero in their own words, anything else as every list does.
+func sandboxListLimitRefusal(n int) string {
+	if n == 0 {
+		return "invalid limit: must be at least 1"
+	}
+	return coretest.LimitRefusal(n)
 }

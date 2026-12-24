@@ -77,8 +77,11 @@ func TestDeployCallsRefuseWhatTheRESTGateRefuses(t *testing.T) {
 		return sentence(rendertest.MCPText(t, res))
 	}
 
+	// Render's sentences for a limit outside 1 to 100 (read live 2026-12-23, w6/361).
 	const (
-		limit      = "limit must be an integer between 1 and 100"
+		zeroLimit  = "limit must be greater than 0"
+		negative   = "invalid limit: negative"
+		tooLarge   = "invalid limit: too large"
 		deployMode = "deployMode must be one of deploy_only|build_and_deploy"
 		clearCache = "clearCache must be one of clear|do_not_clear"
 	)
@@ -88,11 +91,11 @@ func TestDeployCallsRefuseWhatTheRESTGateRefuses(t *testing.T) {
 		want                                  string
 	}{
 		{"limit 0", http.MethodGet, "/v1/services/srv-web/deploys?limit=0", "", `{ deploys(serviceId: "web", limit: 0) { id } }`,
-			"list_deploys", map[string]any{"serviceId": "web", "limit": 0}, limit},
+			"list_deploys", map[string]any{"serviceId": "web", "limit": 0}, zeroLimit},
 		{"limit -1", http.MethodGet, "/v1/services/srv-web/deploys?limit=-1", "", `{ deploys(serviceId: "web", limit: -1) { id } }`,
-			"list_deploys", map[string]any{"serviceId": "web", "limit": -1}, limit},
+			"list_deploys", map[string]any{"serviceId": "web", "limit": -1}, negative},
 		{"limit 200", http.MethodGet, "/v1/services/srv-web/deploys?limit=200", "", `{ deploys(serviceId: "web", limit: 200) { id } }`,
-			"list_deploys", map[string]any{"serviceId": "web", "limit": 200}, limit},
+			"list_deploys", map[string]any{"serviceId": "web", "limit": 200}, tooLarge},
 		{"status running", http.MethodGet, "/v1/services/srv-web/deploys?status=running", "", `{ deploys(serviceId: "web", status: ["running"]) { id } }`,
 			"list_deploys", map[string]any{"serviceId": "web", "status": []string{"running"}},
 			"status must be one of created|queued|build_in_progress|update_in_progress|live|deactivated|build_failed|update_failed|canceled|pre_deploy_in_progress|pre_deploy_failed"},

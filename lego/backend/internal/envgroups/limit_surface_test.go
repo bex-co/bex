@@ -26,6 +26,8 @@ import (
 
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 )
 
 // limit_surface_test.go pins the pagination limit contract of the env-group
@@ -90,7 +92,7 @@ func countMCPGroups(t *testing.T, cs *mcp.ClientSession, args map[string]any) in
 }
 
 func TestOutOfRangeEnvGroupLimitRejectedOnGraphQLAndMCP(t *testing.T) {
-	const wantMsg = "limit must be an integer between 1 and 100"
+	// Render's sentences for each limit (w6/361): coretest.LimitRefusal.
 	svc := newService(newFakeStore())
 	seedThreeGroups(t, svc)
 
@@ -113,8 +115,8 @@ func TestOutOfRangeEnvGroupLimitRejectedOnGraphQLAndMCP(t *testing.T) {
 			Context:       ctx,
 			RequestString: fmt.Sprintf(`{ envGroups(limit: %d) { id } }`, bad),
 		})
-		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, wantMsg) {
-			t.Errorf("GraphQL limit=%d errors = %v, want %q", bad, res.Errors, wantMsg)
+		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, coretest.LimitRefusal(bad)) {
+			t.Errorf("GraphQL limit=%d errors = %v, want %q", bad, res.Errors, coretest.LimitRefusal(bad))
 		}
 
 		mcpRes, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
@@ -125,8 +127,8 @@ func TestOutOfRangeEnvGroupLimitRejectedOnGraphQLAndMCP(t *testing.T) {
 			t.Fatalf("MCP limit=%d transport err: %v", bad, err)
 		}
 		raw, _ := json.Marshal(mcpRes.Content)
-		if !mcpRes.IsError || !strings.Contains(string(raw), wantMsg) {
-			t.Errorf("MCP limit=%d isErr=%v content=%s, want %q", bad, mcpRes.IsError, raw, wantMsg)
+		if !mcpRes.IsError || !strings.Contains(string(raw), coretest.LimitRefusal(bad)) {
+			t.Errorf("MCP limit=%d isErr=%v content=%s, want %q", bad, mcpRes.IsError, raw, coretest.LimitRefusal(bad))
 		}
 	}
 

@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -197,11 +198,13 @@ func TestLogsLimitBoundsAcrossSurfaces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range []int{0, -5, 1001, 9999} {
+	// Render's sentences for a limit outside 1 to 1000 (w6/361).
+	refusal := map[int]string{0: "limit must be greater than 0", -5: "invalid limit: negative", 1001: "invalid limit: too large", 9999: "invalid limit: too large"}
+	for bad, want := range refusal {
 		q := fmt.Sprintf(`{ logs(resource:"web", startTime:%q, endTime:%q, limit:%d) { hasMore } }`, start, end, bad)
 		res := graphql.Do(graphql.Params{Schema: schema, RequestString: q, Context: ctx})
-		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, "limit must be an integer between 1 and 1000") {
-			t.Errorf("GraphQL logs limit=%d errors = %v, want bad request", bad, res.Errors)
+		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, want) {
+			t.Errorf("GraphQL logs limit=%d errors = %v, want %q", bad, res.Errors, want)
 		}
 	}
 	for _, q := range []string{
@@ -216,10 +219,10 @@ func TestLogsLimitBoundsAcrossSurfaces(t *testing.T) {
 	}
 
 	// Direct REST handler (without OpenAPI middleware) enforces 1..1000.
-	for _, bad := range []string{"0", "-5", "1001"} {
-		rec := serveREST(svc, http.MethodGet, "/v1/logs?resource=web&startTime="+start+"&endTime="+end+"&limit="+bad)
-		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "limit must be an integer between 1 and 1000") {
-			t.Errorf("REST limit=%s = %d %s, want 400", bad, rec.Code, rec.Body)
+	for _, bad := range []int{0, -5, 1001} {
+		rec := serveREST(svc, http.MethodGet, "/v1/logs?resource=web&startTime="+start+"&endTime="+end+"&limit="+strconv.Itoa(bad))
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), refusal[bad]) {
+			t.Errorf("REST limit=%d = %d %s, want 400 %q", bad, rec.Code, rec.Body, refusal[bad])
 		}
 	}
 	for _, okLimit := range []string{"", "&limit=1", "&limit=100", "&limit=1000"} {

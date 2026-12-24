@@ -770,13 +770,14 @@ func TestRenderRequestValidatorNamesParameterConstraints(t *testing.T) {
 		path string
 		want []string // every substring must appear; none of the "bare" message
 	}{
+		// Render's sentences for a limit (w6/361).
 		{
 			path: "/v1/logs?ownerId=tea-a&resource=srv-x&limit=0",
-			want: []string{"limit must be an integer between 1 and 1000"},
+			want: []string{"limit must be greater than 0"},
 		},
 		{
 			path: "/v1/logs?ownerId=tea-a&resource=srv-x&limit=1001",
-			want: []string{"limit must be an integer between 1 and 1000"},
+			want: []string{"invalid limit: too large"},
 		},
 		{
 			path: "/v1/logs?ownerId=tea-a&resource=srv-x&direction=sideways",
@@ -784,7 +785,7 @@ func TestRenderRequestValidatorNamesParameterConstraints(t *testing.T) {
 		},
 		{
 			path: "/v1/services?limit=500",
-			want: []string{"limit", "1", "100"},
+			want: []string{"invalid limit: too large"},
 		},
 		{
 			path: "/v1/postgres?suspended=bogus",
@@ -804,17 +805,6 @@ func TestRenderRequestValidatorNamesParameterConstraints(t *testing.T) {
 			if !strings.Contains(body, s) {
 				t.Fatalf("%s body %q missing %q", tc.path, body, s)
 			}
-		}
-	}
-
-	// Distinct violations of opposite bounds must not collapse to one opaque string.
-	lo := requestOpenAPITest(t, h, http.MethodGet, "/v1/logs?ownerId=tea-a&resource=srv-x&limit=0", "", "")
-	hi := requestOpenAPITest(t, h, http.MethodGet, "/v1/logs?ownerId=tea-a&resource=srv-x&limit=1001", "", "")
-	if lo.Body.String() == hi.Body.String() {
-		// Both may still say "between 1 and 1000" — that's fine and distinct from
-		// the old bare message. Require at least that they name the constraint.
-		if !strings.Contains(lo.Body.String(), "between") {
-			t.Fatalf("limit=0 and limit=1001 both opaque: %s", lo.Body.String())
 		}
 	}
 

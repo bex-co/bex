@@ -27,6 +27,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -136,7 +137,7 @@ func TestMCPListProjectsAuthorizesBeforeJudgingLimit(t *testing.T) {
 // past authorization: an authorized caller still reads each surface's 400 for
 // a bad limit.
 func TestAuthorizedProjectListsStillJudgeLimit(t *testing.T) {
-	const wantMsg = "limit must be an integer between 1 and 100"
+	// Render's sentences for each limit (w6/361): coretest.LimitRefusal.
 	svc := seedThreeProjects(t)
 	ctx := limitTestCtx()
 	schema := projectsTestSchema(t, svc)
@@ -147,8 +148,8 @@ func TestAuthorizedProjectListsStillJudgeLimit(t *testing.T) {
 			Context:       ctx,
 			RequestString: fmt.Sprintf(`{ projects(ownerId: "tea-a", limit: %d) { id } }`, bad),
 		})
-		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, wantMsg) {
-			t.Errorf("authorized projects(limit: %d) errors = %v, want %q", bad, res.Errors, wantMsg)
+		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, coretest.LimitRefusal(bad)) {
+			t.Errorf("authorized projects(limit: %d) errors = %v, want %q", bad, res.Errors, coretest.LimitRefusal(bad))
 		}
 	}
 
@@ -162,8 +163,8 @@ func TestAuthorizedProjectListsStillJudgeLimit(t *testing.T) {
 			t.Fatalf("MCP limit=%d transport err: %v", bad, err)
 		}
 		raw, _ := json.Marshal(res.Content)
-		if !res.IsError || !strings.Contains(string(raw), wantMsg) {
-			t.Errorf("MCP limit=%d isErr=%v content=%s, want %q", bad, res.IsError, raw, wantMsg)
+		if !res.IsError || !strings.Contains(string(raw), coretest.LimitRefusal(bad)) {
+			t.Errorf("MCP limit=%d isErr=%v content=%s, want %q", bad, res.IsError, raw, coretest.LimitRefusal(bad))
 		}
 	}
 }

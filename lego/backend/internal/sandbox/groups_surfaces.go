@@ -19,6 +19,7 @@ package sandbox
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"sync"
 
 	"github.com/graphql-go/graphql"
@@ -31,18 +32,67 @@ import (
 	"github.com/bex-co/bex/lego/types/datacenters"
 )
 
-// validateSandboxPageLimit validates an optional pagination limit against
-// [1, core.MaxPageLimit], returning core.DefaultPageLimit when omitted and
-// Render's `invalid_limit` BadRequest error when out of range — matching
-// REST's refuseInvalidLimit on sandbox groups, images, and snapshots.
-func validateSandboxPageLimit(limit *int) (int, error) {
-	n, err := core.ValidatePageLimitOrDefault(limit)
-	if err != nil {
-		return 0, core.NewBadRequestError(CodeInvalidLimit,
-			fmt.Sprintf("limit must be an integer between 1 and %d", core.MaxPageLimit),
-			map[string]any{"field": "limit"})
+// sandboxLimitSentence is Render's refusal of a sandbox, execution or group
+// list's limit outside [1, core.MaxPageLimit], or "" for an omitted one or one
+// inside it: core.LimitRangeSentence, a zero answering `invalid limit: must
+// be at least 1` (read live 2026-12-23, w6/361).
+func sandboxLimitSentence(limit *int) string {
+	if limit == nil {
+		return ""
 	}
-	return n, nil
+	return core.LimitRangeSentence(int64(*limit), core.MaxPageLimit, core.SandboxZeroLimitSentence)
+}
+
+// pageLimitOrDefault is limit, or core.DefaultPageLimit when omitted.
+func pageLimitOrDefault(limit *int) int {
+	if limit == nil {
+		return core.DefaultPageLimit
+	}
+	return *limit
+}
+
+// listPageLimit is the sandbox and execution lists' limit, refused in
+// sandboxLimitSentence's words as REST's gate refuses it.
+func listPageLimit(limit *int) (int, error) {
+	if sentence := sandboxLimitSentence(limit); sentence != "" {
+		return 0, fmt.Errorf("%w: %s", core.ErrBadRequest, sentence)
+	}
+	return pageLimitOrDefault(limit), nil
+}
+
+// validateSandboxPageLimit is the group list's limit: listPageLimit's
+// sentences with the pinned vocabulary's `invalid_limit`, as REST's gate
+// answers them.
+func validateSandboxPageLimit(limit *int) (int, error) {
+	if sentence := sandboxLimitSentence(limit); sentence != "" {
+		return 0, InvalidLimitError(sentence)
+	}
+	return pageLimitOrDefault(limit), nil
+}
+
+// historyPageLimit is the image and snapshot lists' limit, refused as
+// HistoryLimitError, as REST's gate refuses it.
+func historyPageLimit(limit *int) (int, error) {
+	if limit != nil && (*limit < 1 || *limit > core.MaxPageLimit) {
+		return 0, HistoryLimitError(strconv.Itoa(*limit))
+	}
+	return pageLimitOrDefault(limit), nil
+}
+
+// InvalidLimitError is the pinned vocabulary's `invalid_limit` (w22/004).
+func InvalidLimitError(message string) error {
+	return core.NewBadRequestError(CodeInvalidLimit, message, map[string]any{"field": "limit"})
+}
+
+// HistoryLimitError is what Render's sandbox image and snapshot lists answer
+// any limit they refuse with, `invalid limit "<v>": must be between 1 and
+// 100` (read live 2026-12-23, w6/361). It repeats the value only when it is
+// made of an id's characters (core.IDCharacters, ADR006).
+func HistoryLimitError(raw string) error {
+	if core.IDCharacters.MatchString(raw) {
+		return InvalidLimitError(fmt.Sprintf("invalid limit %q: must be between 1 and %d", raw, core.MaxPageLimit))
+	}
+	return InvalidLimitError(fmt.Sprintf("invalid limit: must be between 1 and %d", core.MaxPageLimit))
 }
 
 // The GraphQL and MCP surfaces of sandbox groups (w22/m311). Both call the same

@@ -104,8 +104,10 @@ func TestListsRefuseACallerWithNoAccessBeforeTheLimit(t *testing.T) {
 	}
 
 	open, _ := newTestService()
-	for _, limit := range []string{"-1", "0", "101"} {
-		if msg := endpoints(open, "limit: "+limit); msg != "bad request: limit must be an integer between 1 and 100" {
+	for limit, want := range map[string]string{
+		"-1": "bad request: invalid limit: negative", "0": "bad request: limit must be greater than 0", "101": "bad request: invalid limit: too large",
+	} {
+		if msg := endpoints(open, "limit: "+limit); msg != want {
 			t.Errorf("authorized webhookEndpoints(limit: %s) error = %q, want the limit's refusal", limit, msg)
 		}
 		if rec := webhookREST(t, open, http.MethodGet, "/v1/webhooks?limit="+limit, ""); rec.Code != http.StatusOK {

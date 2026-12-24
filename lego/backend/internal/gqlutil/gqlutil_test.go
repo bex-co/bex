@@ -181,11 +181,17 @@ func TestPageRefusesALimitOutsideRendersBounds(t *testing.T) {
 			}
 		})
 	}
-	for _, limit := range []string{"0", "-7", "101", "500"} {
+	// Render's sentences, as REST's gate answers them (w6/361).
+	for limit, want := range map[string]string{
+		"0":   "limit must be greater than 0",
+		"-7":  "invalid limit: negative",
+		"101": "invalid limit: too large",
+		"500": "invalid limit: too large",
+	} {
 		t.Run("refuses "+limit, func(t *testing.T) {
 			result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ items(limit: ` + limit + `) { id } }`})
-			if len(result.Errors) != 1 || !strings.Contains(result.Errors[0].Message, "limit must be an integer between 1 and 100") {
-				t.Fatalf("limit %s = %v, want REST's limit refusal", limit, result.Errors)
+			if len(result.Errors) != 1 || !strings.Contains(result.Errors[0].Message, want) {
+				t.Fatalf("limit %s = %v, want %q", limit, result.Errors, want)
 			}
 		})
 	}

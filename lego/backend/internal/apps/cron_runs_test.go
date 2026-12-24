@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -33,6 +34,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -744,15 +746,14 @@ func TestCronRunListLimitValidationAcrossSurfaces(t *testing.T) {
 	}
 	svc, _ := newService(nil, app)
 
-	const wantRangeMsg = "limit must be an integer between 1 and 100"
-
 	t.Run("REST", func(t *testing.T) {
 		mux := http.NewServeMux()
 		svc.RegisterREST(mux)
 		handler := validated(t, mux)
 
 		for _, basePath := range []string{"/v1/cron-jobs/nightly/runs", "/v1/services/nightly/runs"} {
-			for _, bad := range []string{"0", "-1", "101", "500"} {
+			for _, n := range []int{0, -1, 101, 500} {
+				bad, wantRangeMsg := strconv.Itoa(n), coretest.LimitRefusal(n)
 				rec := httptest.NewRecorder()
 				handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, basePath+"?limit="+bad, nil))
 				if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), wantRangeMsg) {
@@ -790,6 +791,7 @@ func TestCronRunListLimitValidationAcrossSurfaces(t *testing.T) {
 
 	t.Run("MCP", func(t *testing.T) {
 		for _, bad := range []int{0, -1, 101, 500} {
+			wantRangeMsg := coretest.LimitRefusal(bad)
 			got := callAppsMCPError(t, svc, "list_cron_job_runs", map[string]any{"serviceId": "nightly", "limit": bad})
 			if !strings.Contains(got, wantRangeMsg) {
 				t.Errorf("MCP list_cron_job_runs(limit=%d) = %q, want %q", bad, got, wantRangeMsg)
@@ -841,6 +843,7 @@ func TestCronRunListLimitValidationAcrossSurfaces(t *testing.T) {
 		}
 		const q = `query($id: String!, $l: Int) { cronJobRuns(serviceId: $id, limit: $l) { id } }`
 		for _, bad := range []int{0, -1, 101, 500} {
+			wantRangeMsg := coretest.LimitRefusal(bad)
 			res := graphql.Do(graphql.Params{
 				Schema:         schema,
 				Context:        context.Background(),
@@ -893,6 +896,7 @@ func TestCronRunListLimitValidationAcrossSurfaces(t *testing.T) {
 
 	t.Run("Service", func(t *testing.T) {
 		for _, bad := range []int{-1, 101, 500} {
+			wantRangeMsg := coretest.LimitRefusal(bad)
 			if _, err := svc.ListCronRuns(context.Background(), "nightly", "", bad); !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), wantRangeMsg) {
 				t.Errorf("ListCronRuns(limit=%d) = %v, want ErrBadRequest %q", bad, err, wantRangeMsg)
 			}
