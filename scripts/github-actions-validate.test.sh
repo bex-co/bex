@@ -657,6 +657,36 @@ else
   fails=$((fails + 1))
 fi
 
+# A CLI release without the Homebrew tap key fails before it publishes, instead
+# of skipping Homebrew and ending green (w4/862). Runs the step's own script.
+if tap_err="$(python3 - "$root" <<'PY' 2>&1
+import os, pathlib, re, subprocess, sys, textwrap
+text = (pathlib.Path(sys.argv[1]) / ".github/workflows/cli-release.yml").read_text()
+release = text.split("\n  release:\n", 1)[1]
+steps = re.split(r"(?m)^      - ", release)[1:]
+def step(name):
+    found = [i for i, s in enumerate(steps) if s.startswith(f"name: {name}\n")]
+    assert len(found) == 1, f"cli-release.yml has {len(found)} steps named {name!r}"
+    return found[0]
+check, publish, brew = map(step, ("require the Homebrew tap key", "publish GitHub release", "publish Homebrew formula"))
+assert check < publish < brew, "the tap key is not required before the release is published"
+for i in (check, brew):
+    assert "TAP_KEY: ${{ secrets.BEX_TAP_PUSH_KEY }}" in steps[i], f"step {i} does not read BEX_TAP_PUSH_KEY"
+    assert not re.search(r"(?m)^        (if|continue-on-error):", steps[i]), f"step {i} can be skipped or ignored"
+script = textwrap.dedent(steps[check].split("        run: |\n", 1)[1])
+def run(key):
+    return subprocess.run(["bash", "-e", "-c", script], env={**os.environ, "TAP_KEY": key}, capture_output=True, text=True)
+missing, present = run(""), run("not-a-key")
+assert missing.returncode == 1 and "::error::BEX_TAP_PUSH_KEY is not set" in missing.stderr, f"a missing key: {missing}"
+assert present.returncode == 0 and not present.stdout + present.stderr, "a present key is refused or printed"
+PY
+)"; then
+  echo "ok: a CLI release without the Homebrew tap key fails before it publishes"
+else
+  echo "FAIL: cli-release.yml Homebrew tap key: $tap_err" >&2
+  fails=$((fails + 1))
+fi
+
 if [ "$fails" -eq 0 ]; then
   echo "PASS: github-actions-validate.sh"
 else

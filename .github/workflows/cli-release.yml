@@ -55,12 +55,17 @@ jobs:
     permissions:
       contents: write
       id-token: write # cosign keyless signing (GitHub OIDC)
-    env:
-      # secrets.* is not allowed in step-level `if` (contexts-availability
-      # rule — the workflow file is rejected outright), so the presence check
-      # is hoisted here and steps gate on env.HAS_TAP_KEY.
-      HAS_TAP_KEY: ${{ secrets.BEX_TAP_PUSH_KEY != '' }}
     steps:
+      # First, so a release that cannot reach Homebrew publishes nothing: set
+      # the secret, then re-run the job (w4/862).
+      - name: require the Homebrew tap key
+        env:
+          TAP_KEY: ${{ secrets.BEX_TAP_PUSH_KEY }}
+        run: |
+          if [ -z "$TAP_KEY" ]; then
+            echo "::error::BEX_TAP_PUSH_KEY is not set on the production-release environment, so Homebrew would stay on the previous release. See .env.example to replace the key, then re-run this job." >&2
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # w6/m157: .pm is 93% of the tree (board evidence); skip it.
@@ -132,9 +137,8 @@ jobs:
           fi
       - name: publish Homebrew formula
         # BEX_TAP_PUSH_KEY is the write deploy key of bex-co/homebrew-tap —
-        # repo-scoped, non-personal, no expiry (docs/ADR019 custody: private
-        # half in .env's BEX_TAP_PUSH_KEY_FILE). Skips cleanly while unset.
-        if: ${{ env.HAS_TAP_KEY == 'true' }}
+        # repo-scoped, non-personal, no expiry; its private half exists only as
+        # that secret (docs/ADR019).
         env:
           TAP_KEY: ${{ secrets.BEX_TAP_PUSH_KEY }}
         run: |
@@ -168,7 +172,7 @@ jobs:
       - name: scrub tap credentials
         # Runs even when the tap push failed, so the write key never outlives
         # the push step (codex-security 2026-08 F6).
-        if: ${{ always() && env.HAS_TAP_KEY == 'true' }}
+        if: ${{ always() }}
         run: |
           rm -f -- "$RUNNER_TEMP/tap-key" "$RUNNER_TEMP/tap-known-hosts" "$RUNNER_TEMP/bex.rb"
           rm -rf -- "$RUNNER_TEMP/tap"

@@ -12,7 +12,7 @@ One line — detects OS/arch, verifies the Sigstore-signed `checksums.txt`, inst
 curl -fsSL https://raw.githubusercontent.com/bex-co/bex/main/scripts/install-bex.sh | sh
 ```
 
-Or via Homebrew: `brew install bex-co/tap/bex` — the formula in [bex-co/homebrew-tap](https://github.com/bex-co/homebrew-tap) is rendered by `scripts/ops/bex-cli-formula.sh` and pushed automatically by the release workflow (gated on the `BEX_TAP_PUSH_KEY` secret: the private half of a write **deploy key** scoped to only the tap repo, custodied via `.env`'s `BEX_TAP_PUSH_KEY_FILE` + `scripts/gh-secrets.sh`).
+Or via Homebrew: `brew install bex-co/tap/bex` — the formula in [bex-co/homebrew-tap](https://github.com/bex-co/homebrew-tap) is rendered by `scripts/ops/bex-cli-formula.sh` and pushed automatically by the release workflow (with the `BEX_TAP_PUSH_KEY` secret: the private half of a write **deploy key** scoped to only the tap repo, which exists only as that `production-release` secret; without it the release fails before it publishes anything).
 
 Both end with the CLI's one-time [usage-telemetry notice](#cli-usage-telemetry): the installer prints it and records it as shown, and Homebrew shows it as caveats.
 
