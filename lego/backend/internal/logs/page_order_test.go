@@ -25,8 +25,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/bex-co/bex/lego/backend/internal/savedsearch"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // Render's List logs (w8/m116): "Backward will return most recent logs first.
@@ -261,20 +263,13 @@ func TestOversizeLimitServesClampedPagesThatKeepPaging(t *testing.T) {
 		}
 	}
 
-	// GraphQL admits REST's 1..1000 (w2/110) and serves the clamped page; MCP
-	// list_logs keeps Render's own handler ceiling of 100 (w9/m799 / w31/012).
-	// limit=100 returns a full page with hasMore.
+	// MCP list_logs keeps Render's own handler ceiling of 100 (w9/m799 /
+	// w31/012); GraphQL's page of 1,000 is
+	// TestGraphQLServesOneResourceRendersDashboardPage. limit=100 returns a full
+	// page with hasMore on both.
 	schema, err := gqlSchema(svc)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if res := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ logs(resource:"web", startTime:"` + start + `", endTime:"` + end + `", limit:1001) { hasMore logs { message } } }`, Context: context.Background()}); len(res.Errors) == 0 {
-		t.Fatalf("GraphQL logs limit=1001 succeeded, want bad request")
-	}
-	var viaGraphQL1000 wirePage
-	raw1000, _ := json.Marshal(runQuery(t, schema, `{ logs(resource:"web", startTime:"`+start+`", endTime:"`+end+`", limit:1000) { hasMore logs { message } } }`)["logs"])
-	if err := json.Unmarshal(raw1000, &viaGraphQL1000); err != nil || len(viaGraphQL1000.Logs) != maxLogLimit || !viaGraphQL1000.HasMore {
-		t.Fatalf("GraphQL logs limit=1000 = %d lines hasMore=%v (%v), want a clamped page of %d and more", len(viaGraphQL1000.Logs), viaGraphQL1000.HasMore, err, maxLogLimit)
 	}
 	if result, err := mcpLogsClient(t, svc).CallTool(context.Background(), &mcp.CallToolParams{Name: "list_logs", Arguments: map[string]any{
 		"resource": []string{"web"}, "startTime": start, "endTime": end, "limit": 1000}}); err != nil || !result.IsError {
@@ -297,6 +292,60 @@ func TestOversizeLimitServesClampedPagesThatKeepPaging(t *testing.T) {
 	for surface, page := range map[string]wirePage{"GraphQL": viaGraphQL, "MCP": viaMCP} {
 		if len(page.Logs) != maxLogLimit || !page.HasMore {
 			t.Errorf("%s limit=100 = %d lines hasMore=%v, want %d and more", surface, len(page.Logs), page.HasMore, maxLogLimit)
+		}
+	}
+}
+
+// Render's dashboard Download logs pages its GraphQL logs 1,000 lines at a
+// time (useDownloadLogs-*.js, read 2026-12-09; w4/820). GraphQL's read of one
+// resource serves that page and the next page picks up after it, while REST
+// asked for the same 1,000 still serves Render's public 100, and so does a
+// project's GraphQL read.
+func TestGraphQLServesOneResourceRendersDashboardPage(t *testing.T) {
+	base := time.Date(2026, 7, 5, 0, 0, 0, 0, time.UTC)
+	const start, end = "2026-07-05T00:00:00Z", "2026-07-05T01:00:00Z"
+	var lines []LogEntry
+	for i := range maxRESTLogLimit + 50 {
+		lines = append(lines, lineAt(base.Add(time.Duration(i+1)*time.Second), fmt.Sprintf("l%04d", i)))
+	}
+	svc := storedService(lines...)
+	schema, err := gqlSchema(svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := func(from string) wirePage {
+		t.Helper()
+		raw, _ := json.Marshal(runQuery(t, schema, fmt.Sprintf(`{ logs(resource:"web", startTime:%q, endTime:%q, limit:1000, direction:"forward") { hasMore nextStartTime nextEndTime logs { message } } }`, from, end))["logs"])
+		var got wirePage
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	first := page(start)
+	if len(first.Logs) != 1000 || !first.HasMore || first.Logs[0].Message != "l0000" || first.Logs[999].Message != "l0999" {
+		t.Fatalf("GraphQL limit=1000 = %d lines hasMore=%v, want l0000..l0999 and more", len(first.Logs), first.HasMore)
+	}
+	if second := page(first.NextStartTime); len(second.Logs) != 50 || second.HasMore || second.Logs[0].Message != "l1000" {
+		t.Fatalf("GraphQL next page = %d lines hasMore=%v, want l1000..l1049 and no more", len(second.Logs), second.HasMore)
+	}
+
+	rest := decodeLogList(t, serveREST(svc, "GET", "/v1/logs?resource=web&startTime="+start+"&endTime="+end+"&limit=1000&direction=forward"))
+	if len(rest.Logs) != maxLogLimit || !rest.HasMore {
+		t.Fatalf("REST limit=1000 = %d lines hasMore=%v, want %d and more", len(rest.Logs), rest.HasMore, maxLogLimit)
+	}
+
+	svc.Projects = &fakeProject{workspace: "tea-home", resources: []savedsearch.Resource{
+		{ID: "web", Name: "storefront", Type: appv1alpha1.TypeWebService},
+	}}
+	for name, scope := range map[string]string{
+		"project view":            `project:"prj-observed", type:"app"`,
+		"resource in the project": `project:"prj-observed", resource:"web"`,
+	} {
+		raw, _ := json.Marshal(runQuery(t, schema, fmt.Sprintf(`{ logs(%s, startTime:%q, endTime:%q, limit:1000, direction:"forward") { hasMore logs { message } } }`, scope, start, end))["logs"])
+		var got wirePage
+		if err := json.Unmarshal(raw, &got); err != nil || len(got.Logs) != maxLogLimit || !got.HasMore {
+			t.Errorf("%s limit=1000 = %d lines hasMore=%v (%v), want %d and more", name, len(got.Logs), got.HasMore, err, maxLogLimit)
 		}
 	}
 }

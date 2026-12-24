@@ -153,8 +153,8 @@ func TestMCPListLogsAndLabelValuesRejectMalformedTimestamps(t *testing.T) {
 
 // TestLogsLimitBoundsAcrossSurfaces guards w9/m799/t002 (w31/012): explicit
 // out-of-range limits fail on MCP (1..100, Render's bare sentence, preserving
-// missing-resource precedence), GraphQL (1..100), and REST (1..1000 for CLI
-// paging), while omitted limits keep each surface's default.
+// missing-resource precedence), GraphQL and REST (1..1000, w2/110), while
+// omitted limits keep each surface's default.
 func TestLogsLimitBoundsAcrossSurfaces(t *testing.T) {
 	svc := newService(nil, sampleApp("web"))
 	svc.PodLogs, svc.PodLogsFollow = nil, nil
@@ -208,6 +208,7 @@ func TestLogsLimitBoundsAcrossSurfaces(t *testing.T) {
 		fmt.Sprintf(`{ logs(resource:"web", startTime:%q, endTime:%q) { hasMore } }`, start, end),
 		fmt.Sprintf(`{ logs(resource:"web", startTime:%q, endTime:%q, limit:1) { hasMore } }`, start, end),
 		fmt.Sprintf(`{ logs(resource:"web", startTime:%q, endTime:%q, limit:100) { hasMore } }`, start, end),
+		fmt.Sprintf(`{ logs(resource:"web", startTime:%q, endTime:%q, limit:1000) { hasMore } }`, start, end),
 	} {
 		if res := graphql.Do(graphql.Params{Schema: schema, RequestString: q, Context: ctx}); len(res.Errors) > 0 {
 			t.Errorf("GraphQL %s unexpected errors: %v", q, res.Errors)

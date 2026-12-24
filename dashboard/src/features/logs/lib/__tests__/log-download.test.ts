@@ -3,6 +3,7 @@ import type { LogLine } from "../../types";
 import { parseAnsi } from "../ansi";
 import {
   LOG_DOWNLOAD_MAX_LINES,
+  LOG_DOWNLOAD_PAGE_SIZE,
   logDownloadFileName,
   logDownloadText,
   logsExpired,
@@ -35,20 +36,27 @@ function line(n: number, overrides: Partial<LogLine> = {}): LogLine {
   };
 }
 
-/** A leg of `lines`, served `pageSize` at a time from the asked start on,
- *  with Render's forward cursor (the instant after the page's newest line). */
+/** A leg of `lines` (oldest first), served `pageSize` at a time from the
+ *  asked start on, with Render's forward cursor (the instant after the
+ *  page's newest line). */
 function leg(lines: LogLine[], pageSize = 100) {
   const asked: string[] = [];
   const read = vi.fn(async (startTime: string): Promise<LogDownloadPage> => {
     asked.push(startTime);
-    const from = lines.filter(
-      (l) => Date.parse(l.timestamp) >= Date.parse(startTime),
-    );
-    const page = from.slice(0, pageSize);
+    // The first line at or after the start: a 200,000-line leg is read 200
+    // times, so this does not scan it.
+    const at = Date.parse(startTime);
+    let from = 0;
+    for (let to = lines.length; from < to;) {
+      const mid = (from + to) >> 1;
+      if (Date.parse(lines[mid].timestamp) < at) from = mid + 1;
+      else to = mid;
+    }
+    const page = lines.slice(from, from + pageSize);
     const last = page.at(-1);
     return {
       lines: page,
-      hasMore: from.length > pageSize,
+      hasMore: lines.length - from > pageSize,
       nextStartTime: last
         ? new Date(Date.parse(last.timestamp) + 1).toISOString()
         : startTime,
@@ -138,15 +146,41 @@ describe("readLogsForward", () => {
     ]);
   });
 
-  it("stops at Render's 200,000 lines and says lines were left", async () => {
+  it("stops at Render's 200,000 lines, read in its 200 pages of 1,000, and says lines were left", async () => {
     const all = Array.from({ length: LOG_DOWNLOAD_MAX_LINES + 50 }, (_, n) =>
       line(n),
     );
-    const { lines, truncated } = await readLogsForward([leg(all, 10_000)]);
+    const app = leg(all, LOG_DOWNLOAD_PAGE_SIZE);
+    const { lines, truncated } = await readLogsForward([app]);
+    expect(LOG_DOWNLOAD_PAGE_SIZE).toBe(1_000);
     expect(LOG_DOWNLOAD_MAX_LINES).toBe(200_000);
     expect(truncated).toBe(true);
     expect(lines).toHaveLength(200_000);
     expect(lines.at(-1)).toBe(all[199_999]);
+    // The server's hasMore says lines were left: no 201st page is read.
+    expect(app.read).toHaveBeenCalledTimes(200);
+  });
+
+  it("says lines were left when the cap falls inside a page", async () => {
+    const all = Array.from({ length: 30 }, (_, n) => line(n));
+    const app = leg(all, 7);
+    const { lines, truncated } = await readLogsForward([app], 20);
+    expect(truncated).toBe(true);
+    expect(lines).toEqual(all.slice(0, 20));
+    expect(app.read).toHaveBeenCalledTimes(3);
+  });
+
+  it("is not truncated by a copy of a line it already kept", async () => {
+    const shared = line(2, { type: "build", key: "id:shared" });
+    const build = leg([
+      line(0, { type: "build" }),
+      line(1, { type: "build" }),
+      shared,
+    ]);
+    const predeploy = leg([{ ...shared, type: "predeploy" }]);
+    const { lines, truncated } = await readLogsForward([build, predeploy], 3);
+    expect(truncated).toBe(false);
+    expect(lines.map((l) => l.message)).toEqual(["line 0", "line 1", "line 2"]);
   });
 
   it("is not truncated when the window holds exactly the cap", async () => {

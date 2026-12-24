@@ -10,13 +10,13 @@ import { LogsDocument } from "@/graphql/definitions";
 import { toLogLine } from "../lib/map";
 import {
   LOG_DOWNLOAD_MAX_LINES,
+  LOG_DOWNLOAD_PAGE_SIZE,
   logDownloadText,
   logsExpired,
   readLogsForward,
   retainedStart,
   type LogDownloadTarget,
 } from "../lib/log-download";
-import { LOG_PAGE_SIZE } from "../types";
 import { useLogRetention } from "./use-log-retention";
 
 /** Render's four item states, and `downloading` while it reads. */
@@ -37,12 +37,13 @@ const STATE_MS = 2000;
 
 /**
  * Render's Download logs (w4/m885, its useDownloadLogs-*.js): reads the
- * target's window oldest first through bex-api's `logs`, a page at a time,
- * and saves it as a `.log` file. No line reads `empty`, and a failed read
- * `failed` with Render's toast; over 200,000 lines the first 200,000 are
- * saved with Render's warning. The window's start is floored at the plan's
- * days, and a window the plan no longer keeps is not read at all. Leaving
- * the page abandons a download in flight. Undefined without a target.
+ * target's window oldest first through bex-api's `logs`, 1,000 lines a page
+ * as Render's does (w4/820), and saves it as a `.log` file. No line reads
+ * `empty`, and a failed read `failed` with Render's toast; over 200,000
+ * lines the first 200,000 are saved with Render's warning. The window's
+ * start is floored at the plan's days, and a window the plan no longer keeps
+ * is not read at all. Leaving the page abandons a download in flight.
+ * Undefined without a target.
  */
 export function useDownloadLogs(
   target: LogDownloadTarget | undefined,
@@ -84,7 +85,7 @@ export function useDownloadLogs(
                 ...leg,
                 startTime,
                 endTime: end ?? target.end,
-                limit: LOG_PAGE_SIZE,
+                limit: LOG_DOWNLOAD_PAGE_SIZE,
                 direction: "forward",
               },
               fetchPolicy: "no-cache",

@@ -214,6 +214,12 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 							return q, err
 						}
 						q.Deploy, _ = p.Args["deployId"].(string)
+						// One resource's page reaches Render's dashboard 1,000, the
+						// page its Download logs reads (w4/820); a project's keeps
+						// 100.
+						if scopeReq.Project == "" {
+							q.maxLimit = maxRESTLogLimit
+						}
 						if n, ok := p.Args["limit"].(int); ok {
 							if err := core.CheckLimitRange(int64(n), maxRESTLogLimit); err != nil {
 								return q, err

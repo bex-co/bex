@@ -201,6 +201,11 @@ func mergedLabelValues(label string, values []string) []string {
 // viewer keeps paging. Whether Render's server fills such a page past 100 is
 // unverified; serving 100 is w3/m475's recorded recommendation, not a user
 // sign-off (docs/ADR018/logs.md, Application logs).
+//
+// GraphQL's read of one resource serves up to maxRESTLogLimit: Render's
+// dashboard Download logs pages its own GraphQL logs 1,000 lines at a time
+// (useDownloadLogs-*.js, read 2026-12-09; w4/820). REST, MCP and a project's
+// read keep Render's public 100.
 const (
 	defaultLogLimit = 20
 	maxLogLimit     = 100
@@ -508,6 +513,10 @@ type LogQuery struct {
 	// probe lets a page read one line past the caller's (clamped) Limit, so the
 	// page can tell whether any line lies beyond it (queryLogPage).
 	probe bool
+	// maxLimit is the most lines a page of this read serves; zero is
+	// maxLogLimit. Only GraphQL's read of one resource raises it, to
+	// maxRESTLogLimit (w4/820).
+	maxLimit int64
 	// projectScope marks a project view's or project-wide scope's read
 	// (w3/m505, w4/m596): its type filter names the scope, not a datastore's
 	// lines (forResource). Set by newProjectView / resolveLogScope, never by a
@@ -609,13 +618,14 @@ func (q LogQuery) validate() error {
 	return nil
 }
 
-// normalized clamps Limit to Render's paging range, defaults the direction, and
-// normalizes the text terms without mutating caller-owned slices.
+// normalized clamps Limit to the read's paging range (maxLimit), defaults the
+// direction, and normalizes the text terms without mutating caller-owned
+// slices.
 func (q LogQuery) normalized() LogQuery {
 	if q.Limit <= 0 {
 		q.Limit = defaultLogLimit
 	}
-	limit := int64(maxLogLimit)
+	limit := max(q.maxLimit, maxLogLimit)
 	if q.probe {
 		limit++ // the one line past the caller's maximum
 	}

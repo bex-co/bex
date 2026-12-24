@@ -7,8 +7,12 @@ import { logRecordText } from "./log-rows";
 // 2026-12-09: a deploy's or a build's window, read oldest first, saved as a
 // plain-text `.log` file of at most 200 pages of 1,000 lines.
 
+/** Render's page (`w`): 1,000 lines a `logs` read, which bex-api's GraphQL
+ *  serves a read of one resource (w4/820). */
+export const LOG_DOWNLOAD_PAGE_SIZE = 1_000;
+
 /** Render's cap: 200 pages of 1,000 lines (`E = w * T`). */
-export const LOG_DOWNLOAD_MAX_LINES = 200_000;
+export const LOG_DOWNLOAD_MAX_LINES = 200 * LOG_DOWNLOAD_PAGE_SIZE;
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -158,6 +162,17 @@ async function fill(leg: LegReader): Promise<void> {
   }
 }
 
+/** Whether a line is left once the cap is reached: a new line in a page in
+ *  hand, or a leg whose server says it has more. No page is read for it, as
+ *  Render's download reads none past its 200th. */
+function linesLeft(readers: LegReader[], identity: LogIdentity): boolean {
+  return readers.some(
+    (reader) =>
+      reader.next !== null ||
+      reader.page.slice(reader.index).some((line) => identity.admit(line)),
+  );
+}
+
 /**
  * Reads every leg oldest first, a page at a time, and merges them in time
  * order with one copy of a line two legs return (a pre-deploy line the
@@ -194,9 +209,9 @@ export async function readLogsForward(
     if (!earliest) return { lines, truncated: false };
     const line = earliest.page[earliest.index];
     earliest.index += 1;
-    if (identity.admit(line)) {
-      if (lines.length === maxLines) return { lines, truncated: true };
-      lines.push(line);
+    if (identity.admit(line)) lines.push(line);
+    if (lines.length === maxLines) {
+      return { lines, truncated: linesLeft(readers, identity) };
     }
     if (earliest.index >= earliest.page.length) await fill(earliest);
   }

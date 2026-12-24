@@ -31,8 +31,6 @@ const T0 = Date.parse(CREATED);
 interface Answers {
   /** Lines per leg type, each `{ts, message}`, oldest first. */
   lines?: Record<string, string[]>;
-  /** How many lines a page carries, whatever the read asked. */
-  pageSize?: number;
   fail?: boolean;
   retentionDays?: number | null;
 }
@@ -59,31 +57,31 @@ function client(answers: Answers, asked: Asked[]) {
               return;
             }
             const type = String(variables.type);
-            const all = (answers.lines?.[type] ?? []).map((message, n) => ({
-              timestamp: stamp(n),
-              message,
-            }));
-            const from = all.filter(
-              (l) =>
-                Date.parse(l.timestamp) >=
-                Date.parse(String(variables.startTime)),
+            const all = answers.lines?.[type] ?? [];
+            // Line n is stamped n seconds after T0: the first one at or after
+            // the asked start, without scanning a 200,000-line leg each read.
+            const from = Math.max(
+              0,
+              Math.ceil((Date.parse(String(variables.startTime)) - T0) / 1000),
             );
-            const size = answers.pageSize ?? Number(variables.limit);
-            const page = from.slice(0, size);
+            const size = Number(variables.limit);
+            const page = all
+              .slice(from, from + size)
+              .map((message, n) => ({ timestamp: stamp(from + n), message }));
             const last = page.at(-1);
             observer.next({
               data: {
                 logs: {
                   __typename: "LogList",
-                  hasMore: from.length > size,
+                  hasMore: all.length - from > size,
                   nextStartTime: last
                     ? new Date(Date.parse(last.timestamp) + 1).toISOString()
                     : String(variables.startTime),
                   nextEndTime: String(variables.endTime ?? ""),
                   resources: null,
-                  logs: page.map((l, n) => ({
+                  logs: page.map((l) => ({
                     __typename: "LogEntry",
-                    id: `${type}-${l.timestamp}-${n}`,
+                    id: `${type}-${l.timestamp}`,
                     timestamp: l.timestamp,
                     message: l.message,
                     resource: null,
@@ -183,7 +181,7 @@ describe("useDownloadLogs", () => {
     expect(probe()).toBe("no item");
   });
 
-  it("saves a 2,500-line deploy as one file, read forward 100 lines a page", async () => {
+  it("saves a 2,500-line deploy as one file, read forward 1,000 lines a page as Render's", async () => {
     const app = Array.from({ length: 2500 }, (_, n) => `app ${n}`);
     const asked = mount({ lines: { app, build: [] } }, deployTarget());
     act(() => latest?.download());
@@ -203,10 +201,10 @@ describe("useDownloadLogs", () => {
       deployId: "dep-1",
       startTime: "2026-12-09T09:59:00.000Z",
       endTime: "2026-12-09T11:01:00.000Z",
-      limit: 100,
+      limit: 1000,
       direction: "forward",
     });
-    expect(reads.filter((r) => r.variables.type === "app")).toHaveLength(25);
+    expect(reads.filter((r) => r.variables.type === "app")).toHaveLength(3);
     expect(toast.warning).not.toHaveBeenCalled();
   });
 
@@ -226,15 +224,18 @@ describe("useDownloadLogs", () => {
     expect(downloadTextFile).not.toHaveBeenCalled();
   });
 
-  it("saves the first 200,000 lines of a longer window with Render's warning", async () => {
+  it("saves the first 200,000 lines of a longer window in at most 200 reads a leg, with Render's warning", async () => {
     const build = Array.from({ length: 200_010 }, (_, n) => `b${n}`);
-    mount({ lines: { build }, pageSize: 50_000 }, deployTarget());
+    const asked = mount({ lines: { build } }, deployTarget());
     act(() => latest?.download());
     await waitFor(() => expect(probe()).toBe("downloaded|-"), {
       timeout: 15_000,
     });
     const text = vi.mocked(downloadTextFile).mock.calls[0][1];
     expect(text.split("\n")).toHaveLength(200_000);
+    const reads = logsAsked(asked);
+    expect(reads.filter((r) => r.variables.type === "build")).toHaveLength(200);
+    expect(reads.filter((r) => r.variables.type === "app")).toHaveLength(1);
     expect(toast.warning).toHaveBeenCalledWith(
       "Downloaded the first 200,000 lines. Narrow the time range to get the rest.",
     );
