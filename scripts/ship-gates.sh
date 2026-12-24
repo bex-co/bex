@@ -125,7 +125,8 @@
 #      suite, built once and run as CI's four shards at once, and the other
 #      tests of the packages it reaches, with the envtest control plane from a
 #      cache every run shares. Blocks: 888f91beb6 turned test (operator) red for
-#      ten pushes while CI's verdict came over an hour late (w22/m1207).
+#      ten pushes while CI's verdict came over an hour late (w22/m1207). A
+#      stopped gate leaves none of their processes (scripts/envtest_procs.py).
 #  23. Retired: a line budget for scripts/ (2026-12-22 to 2026-12-23, user
 #      decision). Four script commits in five add lines, so it stopped work and
 #      rewarded deleting a guard; gate 25 keeps unused scripts out instead.
@@ -606,7 +607,7 @@ go_lint_pid=""
 interrupted=0
 on_signal() {
   local sig=$1 code=$2 pid
-  trap - INT TERM
+  trap - INT TERM HUP
   interrupted=1
   for pid in "$backend_pid" "$dashboard_pid" "$analytics_pid" "$cli_pid" "$native_pid" "$mobile_pid"; do
     [ -z "$pid" ] || kill "-$sig" "$pid" 2>/dev/null || true
@@ -653,6 +654,8 @@ release_tree() {
 trap 'rc=$?; release_tree; status_finish "$rc"' EXIT
 trap 'on_signal INT 130' INT
 trap 'on_signal TERM 143' TERM
+# A closed terminal stops the gate as TERM does.
+trap 'on_signal TERM 129' HUP
 common_dir() { (cd "$1" && cd "$(git rev-parse --git-common-dir)" && pwd -P) 2>/dev/null; }
 # Every input hash a suite ever passed leaves a verdict file, and one past the
 # TTL can never be reused (suite_cache_read checks its age), so each run
@@ -1182,14 +1185,15 @@ run_go_lint_checks() (
 run_operator_checks() {
   work=$(mktemp -d)
   child_pid="" packages_pid="" shard_pids=""
+  # Every test runs under this: when it ends or gets TERM, or the gate dies,
+  # even by KILL, it ends what the test left, the envtest control plane too.
+  # The control plane's data, over 100 MB, goes with $work.
+  supervised=(env TMPDIR="$work" python3 -B "$PWD/scripts/envtest_procs.py" run "$gate_pid")
   stop_operator_tests() {
     local rc=$? pid
-    # go test leads a process group of its own, so its test binaries stop
-    # with it; a Ginkgo shard stops its own envtest control plane on TERM.
-    [ -z "$packages_pid" ] || kill -TERM -- "-$packages_pid" 2>/dev/null || true
-    for pid in $child_pid $shard_pids; do kill -TERM "$pid" 2>/dev/null || true; done
+    for pid in $child_pid $packages_pid $shard_pids; do kill -TERM "$pid" 2>/dev/null || true; done
     for pid in $child_pid $packages_pid $shard_pids; do wait "$pid" 2>/dev/null || true; done
-    rm -rf "$work"
+    rm -rf "$work" || true
     return "$rc"
   }
   trap stop_operator_tests EXIT
@@ -1224,26 +1228,26 @@ run_operator_checks() {
   }
   export KUBEBUILDER_ASSETS
   # One heavy analysis at a time on the machine (scripts/heavy_lock.py): this
-  # job holds the lock on fd 9 until it and the tests it starts have ended.
+  # job and what supervises each test hold the lock on fd 9 until they and the
+  # tests have ended. The tests do not have it, so no process one leaves behind
+  # can keep it (w34-routine/594).
   exec 9>>"$(python3 -B scripts/heavy_lock.py --path)"
   python3 -B scripts/heavy_lock.py --fd 9 "the operator tests ship-gates runs in $PWD"
   started=$SECONDS
   if [ -n "$packages" ]; then
     # shellcheck disable=SC2086 # one package per word
-    (cd lego/operator && exec python3 -B -c 'import os, sys
-os.setpgid(0, 0)
-os.execvp(sys.argv[1], sys.argv[1:])' go test -count=1 -timeout 30m -skip '^TestControllers$' $packages) &
+    (cd lego/operator && exec "${supervised[@]}" go test -count=1 -timeout 30m -skip '^TestControllers$' $packages) &
     packages_pid=$!
   fi
   if [ "$controller" = 1 ]; then
     # One build for CI's four shards (lego/operator/hack/controller_shard.py),
     # run at once; each runs where go test would, in the package directory.
-    run_in_dir lego/operator go test -c -o "$work/controller.test" ./internal/controller
+    run_in_dir lego/operator "${supervised[@]}" go test -c -o "$work/controller.test" ./internal/controller
     for shard in 1 2 3 4; do
       python3 -B lego/operator/hack/controller_shard.py "$shard" 4 >"$work/focus-$shard"
       # shellcheck disable=SC2046 # one -ginkgo.focus-file flag per line, no spaces
-      (cd lego/operator/internal/controller && exec "$work/controller.test" -test.run '^TestControllers$' \
-        -test.timeout 30m -ginkgo.no-color $(cat "$work/focus-$shard")) >"$work/shard-$shard.log" 2>&1 &
+      (cd lego/operator/internal/controller && exec "${supervised[@]}" "$work/controller.test" \
+        -test.run '^TestControllers$' -test.timeout 30m -ginkgo.no-color $(cat "$work/focus-$shard")) >"$work/shard-$shard.log" 2>&1 &
       shard_pids="$shard_pids $!"
     done
   fi

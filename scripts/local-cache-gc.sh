@@ -25,9 +25,11 @@
 #   Step D: Docker reclaimable usage report + opt-in --docker-prune
 #           (builder until=48h, dangling images until=72h; never --all, never
 #           running/CAPD containers or volumes)
+#   Step E: etcd and kube-apiserver processes an interrupted operator test left
+#           running, never a real cluster's (scripts/envtest_procs.py)
 #
 #   bash scripts/local-cache-gc.sh                          # dry-run (default)
-#   bash scripts/local-cache-gc.sh --apply                  # clean A + B + aged GOCACHE
+#   bash scripts/local-cache-gc.sh --apply                  # clean A + B + aged GOCACHE + E
 #   bash scripts/local-cache-gc.sh --apply --docker-prune   # also prune old Docker cache
 #   bash scripts/local-cache-gc.sh --apply --gocache-full   # full `go clean -cache` when idle
 set -euo pipefail
@@ -510,6 +512,14 @@ if command -v docker >/dev/null 2>&1; then
   fi
 else
   echo "docker not found; skipping"
+fi
+
+echo ""
+echo "== Step E: Control planes left by operator tests =="
+if [ "$apply" = 1 ]; then
+  python3 -B "$root/scripts/envtest_procs.py" leftovers --apply || echo "local-cache-gc: warning: a leftover control plane could not be ended" >&2
+else
+  python3 -B "$root/scripts/envtest_procs.py" leftovers || echo "local-cache-gc: warning: could not list leftover control planes" >&2
 fi
 
 if [ "$apply" = 0 ]; then

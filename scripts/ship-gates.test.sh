@@ -156,7 +156,7 @@ repo="$tmp/repo"
 mkdir -p "$repo/scripts" "$repo/dashboard" "$repo/docs" "$repo/.github/scripts" "$repo/.github/workflows" "$repo/lego/operator"
 cp "$root/scripts/ship-gates.sh" "$root/scripts/backend_gate.py" "$root/scripts/operator_gate.py" "$root/scripts/dashboard_test_selection.py" "$root/scripts/repo-artifact-guard.sh" "$root/scripts/ci_test_inputs.py" "$root/scripts/gitleaks.sh" "$root/scripts/manifest_flag_guard.py" "$root/scripts/migration_order_guard.py" "$root/scripts/pm-board-validate.py" "$root/scripts/pm_gates.py" "$root/scripts/pm_numbers.py" "$root/scripts/secret-argv-validate.sh" "$root/scripts/production-secrets.txt" "$root/scripts/workspace_id_guard.py" "$root/scripts/board_ref_guard.py" "$root/scripts/env-example-validate.sh" "$root/scripts/agent-context-budget.py" "$repo/scripts/"
 cp "$root/scripts/docs-links-validate.sh" "$root/scripts/adr018-owners.py" "$root/scripts/render-ledger-owners.py" "$repo/scripts/"
-cp "$root/scripts/go_lint_gate.py" "$root/scripts/heavy_lock.py" "$repo/scripts/"
+cp "$root/scripts/go_lint_gate.py" "$root/scripts/heavy_lock.py" "$root/scripts/envtest_procs.py" "$repo/scripts/"
 # The gate sources its ~/.local/toolchains lookup from scripts/lib/.
 mkdir -p "$repo/scripts/lib"
 cp "$root/scripts/lib/toolchains-path.sh" "$root/scripts/lib/parity_ledger_owners.py" "$repo/scripts/lib/"
@@ -231,11 +231,21 @@ done
 # lego/operator `go list` answers that module, `go test -c` builds a stand-in
 # Ginkgo binary, `go test` stands in for the other packages' tests, and make
 # names an envtest directory; any other go call passes on to the next go on
-# PATH. Each logs what it ran and fails, or blocks until TERM, on demand.
+# PATH. Each logs what it ran and fails, or blocks until TERM, on demand. A
+# blocked test has a control plane as envtest starts one, in a process group of
+# its own, and like a test that dies before its AfterSuite does not stop it.
 op="$repo/lego/operator"
 mkdir -p "$op/internal/controller" "$op/internal/leaf" "$op/internal/other" "$op/hack" "$tmp/opstub" "$tmp/envtest-assets"
 cp "$root/lego/operator/hack/controller_shard.py" "$root/lego/operator/hack/deadcode.sh" "$op/hack/"
 echo '# no function only tests call is kept here' >"$op/hack/deadcode-test-only.txt"
+cat >"$tmp/fake-control-plane" <<STUB
+#!/usr/bin/env python3
+import os
+os.setpgid(0, 0)
+with open("$tmp/operator.log", "a") as log:
+    log.write(f"control-plane {os.getpid()}\\n")
+os.execvp("sleep", ["sleep", "300"])
+STUB
 # What gate 26 keys its tool cache on.
 printf 'GOLANGCI_LINT_VERSION ?= v2.0.0\nDEADCODE_VERSION ?= v0.1.0\n' >"$op/Makefile"
 echo 'version: v2.0.0' >"$op/.custom-gcl.yml"
@@ -266,6 +276,7 @@ JSON
         echo "packages GOWORK=\$GOWORK KUBECONFIG=\${KUBECONFIG:-} VALKEY=\${BEX_TEST_VALKEY:-} ASSETS=\$KUBEBUILDER_ASSETS \$*" >>"$tmp/operator.log"
         if [ -e "$tmp/operator-blocks" ]; then
           trap 'echo "packages stopped" >>"$tmp/operator.log"; exit 143' TERM
+          "$tmp/fake-control-plane" &
           while :; do /bin/sleep 0.1; done
         fi
         if [ -e "$tmp/op-packages-fail" ]; then echo "--- FAIL: TestOnPurpose"; exit 1; fi
@@ -299,6 +310,7 @@ cat >"$tmp/fake-controller-test" <<STUB
 echo "shard \${PWD#*/tree/} ASSETS=\$KUBEBUILDER_ASSETS \$*" >>"$tmp/operator.log"
 if [ -e "$tmp/operator-blocks" ]; then
   trap 'echo "shard stopped" >>"$tmp/operator.log"; exit 143' TERM
+  "$tmp/fake-control-plane" &
   while :; do /bin/sleep 0.1; done
 fi
 case "\$*" in
@@ -334,7 +346,7 @@ case " \$* " in *" -test "*) pass=test ;; *) pass=production ;; esac
 echo "deadcode \${PWD#*/tree/} \$pass \$last" >>"$tmp/golint.log"
 [ ! -e "$tmp/dead-finds" ] || [ "\$last" != ./cli/... ] || echo "cli/internal/kept/kept.go:3:6: unreachable func: Kept"
 STUB
-chmod +x "$tmp/opstub/go" "$tmp/opstub/make" "$tmp/fake-controller-test" "$tmp/stub-golangci-lint" "$tmp/stub-deadcode"
+chmod +x "$tmp/opstub/go" "$tmp/opstub/make" "$tmp/fake-control-plane" "$tmp/fake-controller-test" "$tmp/stub-golangci-lint" "$tmp/stub-deadcode"
 commit base
 stub "[$(r success completed 10)]"
 cat >"$tmp/yarn" <<YARN
@@ -957,30 +969,55 @@ git -C "$repo" rebase -q op-base
 rm -f "$tmp/operator.log"
 op_gate op-base || fail "a rebased operator push failed the gate: $(cat "$tmp/err")"
 [ ! -e "$tmp/operator.log" ] || fail "a clean rebase re-ran the operator tests: $(cat "$tmp/operator.log")"
-# An interrupted gate stops its shards and the package tests, removes their
-# scratch directory and releases the worktree.
-mkdir -p "$tmp/op-tmp"
-touch "$tmp/operator-blocks"
-op_push lego/operator/internal/leaf/leaf.go "// interrupted"
-(TMPDIR="$tmp/op-tmp" op_gate HEAD~1) &
-op_wrapper=$!
-for _ in $(seq 1 200); do
-  [ "$(op_ran shard)$(op_ran packages)" = 41 ] && break
-  /bin/sleep 0.05
-done
-[ "$(op_ran shard)$(op_ran packages)" = 41 ] || {
-  kill -TERM "$op_wrapper" 2>/dev/null || true
-  rm -f "$tmp/operator-blocks"
-  fail "the operator tests did not all start: $(cat "$tmp/operator.log" "$tmp/err")"
+# However a gate is stopped, its shards, the package tests and the control
+# planes they started end, their scratch directory goes and the machine-wide
+# lock is free (w34-routine/594). A killed gate runs no trap of its own, so
+# only the worktree's lock, which the next gate finds stale, outlives it.
+op_control_planes() { # those still running; a zombie has ended
+  local pid
+  sed -n 's/^control-plane //p' "$tmp/operator.log" | while read -r pid; do
+    case "$(ps -o stat= -p "$pid")" in "" | Z*) ;; *) echo "$pid" ;; esac
+  done
 }
-kill -TERM "$(cat "$tmp/tree.lock/pid")"
-op_rc=0
-wait "$op_wrapper" || op_rc=$?
-rm "$tmp/operator-blocks"
-[ "$op_rc" != 0 ] || fail "an interrupted operator gate passed"
-[ "$(op_ran "shard stopped")$(op_ran "packages stopped")" = 41 ] || fail "an interrupted gate left operator tests running: $(cat "$tmp/operator.log")"
-[ -z "$(find "$tmp/op-tmp" -name controller.test)" ] || fail "an interrupted gate left its controller binary behind"
-[ ! -e "$tmp/tree.lock" ] || fail "an interrupted operator gate left the worktree locked"
+lock_free() {
+  python3 -c 'import fcntl, sys; fcntl.flock(open(sys.argv[1]), fcntl.LOCK_EX | fcntl.LOCK_NB)' "$BEX_HEAVY_LOCK_FILE" 2>/dev/null
+}
+op_started() { [ "$(op_ran "shard lego")$(op_ran "packages GOWORK")$(op_ran control-plane)" = 415 ]; }
+op_ended() { [ -z "$(op_control_planes)" ] && lock_free && [ -z "$(find "$tmp/op-tmp" -name controller.test)" ]; }
+within() { # <seconds> <command>
+  local end=$((SECONDS + $1))
+  until "$2"; do
+    [ "$SECONDS" -lt "$end" ] || return 1
+    /bin/sleep 0.05
+  done
+}
+mkdir -p "$tmp/op-tmp"
+for sig in TERM HUP KILL; do
+  touch "$tmp/operator-blocks"
+  op_push lego/operator/internal/leaf/leaf.go "// interrupted by $sig"
+  (TMPDIR="$tmp/op-tmp" op_gate HEAD~1) &
+  op_wrapper=$!
+  within 20 op_started || {
+    kill -TERM "$op_wrapper" 2>/dev/null || true
+    rm -f "$tmp/operator-blocks"
+    fail "the operator tests did not all start: $(cat "$tmp/operator.log" "$tmp/err")"
+  }
+  if lock_free; then fail "the operator tests ran without the machine-wide lock"; fi
+  kill -"$sig" "$(cat "$tmp/tree.lock/pid")"
+  op_rc=0
+  wait "$op_wrapper" || op_rc=$?
+  within 20 op_ended || {
+    op_left=$(op_control_planes)
+    # shellcheck disable=SC2086 # one pid per word
+    [ -z "$op_left" ] || kill -KILL $op_left 2>/dev/null || true
+    rm -f "$tmp/operator-blocks"
+    fail "a gate stopped by $sig left control planes (${op_left:-none}), the lock or its scratch directory behind: $(cat "$tmp/operator.log")"
+  }
+  rm "$tmp/operator-blocks"
+  [ "$op_rc" != 0 ] || fail "an operator gate stopped by $sig passed"
+  [ "$(op_ran "shard stopped")$(op_ran "packages stopped")" = 41 ] || fail "a gate stopped by $sig left operator tests running: $(cat "$tmp/operator.log")"
+  [ "$sig" = KILL ] || [ ! -e "$tmp/tree.lock" ] || fail "an operator gate stopped by $sig left the worktree locked"
+done
 
 # The Go lint gate (gate 26, w22/m1221): a push that changes Go code runs the
 # pinned golangci-lint on the packages it changes, for issues the merge base

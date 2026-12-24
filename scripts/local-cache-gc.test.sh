@@ -17,12 +17,15 @@
 # (w36/m1123): verifies default dry-run safety, stale custom/orphaned worktree
 # pruning, <8hex> warm-worktree and live-lock preservation, aged GOCACHE
 # pruning, --gocache-full live-lock/active-go refusal, and opt-in
-# --docker-prune without touching real host caches or Docker containers.
+# --docker-prune without touching real host caches or Docker containers. The
+# control planes it ends are scripts/test_envtest_procs.py's to test; here, that
+# a dry run ends none.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+leftover=""
+trap '[ -z "$leftover" ] || kill "$leftover" 2>/dev/null || true; rm -rf "$tmp"' EXIT
 
 fail() {
   echo "FAIL: $*" >&2
@@ -143,9 +146,19 @@ STUB
 
 # Stub ps so concurrent host builds never make --gocache-full tests flaky.
 printf '  1 /sbin/init\n 42 bash\n 99 go version\n' >"$tmp/ps.out"
+# The one control plane a test left is a process of our own, listed as pid 1's
+# child: the host's real ones are never listed.
+mkdir -p "$tmp/clone/lego/operator/internal/controller"
+(cd "$tmp/clone/lego/operator/internal/controller" && exec -a ../../bin/k8s/1.37.0/etcd \
+  python3 -c 'import time; time.sleep(300)' --data-dir=/tmp/k8s_test_framework_1) &
+leftover=$!
+real_ps=$(command -v ps)
 cat >"$stub_bin/ps" <<STUB
 #!/bin/sh
-cat "$tmp/ps.out"
+case "\$*" in
+  *ppid=*) "$real_ps" -ww -o pid=,ppid=,stat=,rss=,etime=,args= -p "$leftover" | awk '{ \$2 = 1; print }' ;;
+  *) cat "$tmp/ps.out" ;;
+esac
 STUB
 chmod +x "$stub_bin/docker" "$stub_bin/go" "$stub_bin/ps"
 
@@ -175,6 +188,8 @@ grep -q '^clean ' "$tmp/go.log" && fail "dry-run ran go clean: $(cat "$tmp/go.lo
 [ -d "$sg_dir/cafe1234" ] && [ -d "$sg_dir/custom-stale" ] || fail "dry-run deleted worktrees"
 [ -f "$fake_gocache/aa/old-artifact" ] || fail "dry-run deleted GOCACHE file"
 [ -d "$fake_tmp/bex-test-dead0001" ] || fail "dry-run deleted shim dir"
+grep -q "\[dry-run\] would end etcd pid $leftover (.* from .*/clone)" "$tmp/out" || fail "Step E did not list the leftover etcd: $(cat "$tmp/out" "$tmp/err")"
+kill -0 "$leftover" || fail "dry-run ended the leftover etcd"
 
 # --- Test 2: --apply cleans dead stacks, stale custom/orphaned worktrees, and aged GOCACHE only ---
 rm -f "$tmp/docker.log" "$tmp/go.log"
@@ -186,6 +201,9 @@ grep -qE '^(builder|image) prune' "$tmp/docker.log" && fail "--apply without --d
 grep -q '^clean ' "$tmp/go.log" && fail "--apply without --gocache-full ran go clean: $(cat "$tmp/go.log")"
 [ ! -e "$fake_tmp/bex-test-dead0001" ] || fail "Step A did not remove dead shim dir"
 [ -d "$fake_tmp/bex-test-live0002" ] || fail "Step A removed live shim dir"
+grep -q "envtest control planes: ended 1, 0 kept" "$tmp/out" || fail "Step E did not end the leftover etcd: $(cat "$tmp/out" "$tmp/err")"
+if wait "$leftover"; then fail "the leftover etcd was not ended by a signal"; fi
+leftover=""
 
 # Worktree assertions: stale custom + orphaned 8-hex removed; warm, recent-head, fresh, live-lock, suites/status/log kept.
 [ ! -e "$sg_dir/cafe1234" ] || fail "--apply did not remove orphaned 8-hex worktree"
