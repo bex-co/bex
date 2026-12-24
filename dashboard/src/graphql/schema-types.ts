@@ -2737,6 +2737,7 @@ export type Mutation = {
   createSandbox: Maybe<Sandbox>;
   createSandboxGroup: Maybe<SandboxGroup>;
   createSandboxGroupCredential: Maybe<SandboxGroupCredential>;
+  createSandboxShellSession: SandboxShellSession;
   createSandboxSnapshot: Maybe<SandboxSnapshot>;
   createSavedSearch: Maybe<SavedSearch>;
   createService: Maybe<Service>;
@@ -3366,6 +3367,11 @@ export type MutationCreateSandboxGroupCredentialArgs = {
   input: CreateSandboxGroupCredentialInput;
   ownerId?: InputMaybe<Scalars['String']['input']>;
   sandboxGroupId: Scalars['String']['input'];
+};
+
+
+export type MutationCreateSandboxShellSessionArgs = {
+  sandboxId: Scalars['String']['input'];
 };
 
 
@@ -5258,6 +5264,20 @@ export enum PaymentMethodRejection {
   PrepaidCard = 'PREPAID_CARD',
   UnpaidBalance = 'UNPAID_BALANCE'
 }
+
+export enum PermissionLevel {
+  Allowed = 'ALLOWED',
+  DenyInsufficientRole = 'DENY_INSUFFICIENT_ROLE',
+  DenyInsufficientTier = 'DENY_INSUFFICIENT_TIER',
+  DenyInternalError = 'DENY_INTERNAL_ERROR',
+  DenyProtectedEnvironment = 'DENY_PROTECTED_ENVIRONMENT'
+}
+
+export type PermissionResult = {
+  __typename: 'PermissionResult';
+  message: Maybe<Scalars['String']['output']>;
+  permissionLevel: PermissionLevel;
+};
 
 export type PipelineSettings = {
   __typename: 'PipelineSettings';
@@ -7309,6 +7329,7 @@ export type SandboxGroup = {
   isDefault: Scalars['Boolean']['output'];
   name: Scalars['String']['output'];
   ownerId: Scalars['String']['output'];
+  permissions: SandboxGroupPermissions;
   region: Scalars['String']['output'];
   runningSandboxCount: Maybe<Scalars['Int']['output']>;
   updatedAt: Maybe<Scalars['String']['output']>;
@@ -7358,6 +7379,11 @@ export type SandboxGroupDeletionSummary = {
 
 export type SandboxGroupPatchInput = {
   name?: InputMaybe<Scalars['String']['input']>;
+};
+
+export type SandboxGroupPermissions = {
+  __typename: 'SandboxGroupPermissions';
+  accessShell: PermissionResult;
 };
 
 export type SandboxGroupRuns = {
@@ -7446,6 +7472,13 @@ export type SandboxRunBucket = {
   errored: Scalars['Int']['output'];
   succeeded: Scalars['Int']['output'];
   time: Maybe<Scalars['String']['output']>;
+};
+
+export type SandboxShellSession = {
+  __typename: 'SandboxShellSession';
+  expiresAt: Scalars['String']['output'];
+  ticket: Scalars['String']['output'];
+  url: Scalars['String']['output'];
 };
 
 export type SandboxSnapshot = {

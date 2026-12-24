@@ -618,14 +618,35 @@ describe("SandboxDrawer's Logs tab (w1/m757)", () => {
     }
   };
 
-  it("comes in Render's order: Events, Details, Snapshots, Logs", () => {
+  it("comes in its order: Events, Details, Snapshots, Logs, then Shell right after Logs, as on Render", () => {
     renderDrawer();
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
       "Events",
       "Details",
       "Snapshots",
       "Logs",
+      "Shell",
     ]);
+  });
+
+  // w8-routine/m991: Render's drawer shows no Shell for an ended sandbox, and
+  // a Shell link opens its Events.
+  it("shows an ended sandbox no Shell tab, and opens Events for a Shell link", () => {
+    state.details = {
+      ...(state.details as object),
+      sandbox: { ...SANDBOX, status: "terminated" },
+    };
+    renderDrawer("shell");
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
+      "Events",
+      "Details",
+      "Snapshots",
+      "Logs",
+    ]);
+    expect(screen.getByRole("tab", { name: "Events" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
   });
 
   it("reads the group's logs for the sandbox, live while it runs", () => {
@@ -1035,6 +1056,7 @@ describe("SandboxDrawer's loading frames (w1/m658 t009)", () => {
       "Details",
       "Snapshots",
       "Logs",
+      "Shell",
     ]);
 
     state.details = {
@@ -1060,10 +1082,10 @@ describe("SandboxDrawer's loading frames (w1/m658 t009)", () => {
           tab.className.replace(/\s*disabled:\S+/g, ""),
         ]),
     ).toEqual(
-      frame.tabs.map(([name, cls]) => [
-        name,
-        cls!.replace(/\s*disabled:\S+/g, ""),
-      ]),
+      // An ended sandbox has no Shell tab (w8-routine/m991).
+      frame.tabs
+        .filter(([name]) => name !== "Shell")
+        .map(([name, cls]) => [name, cls!.replace(/\s*disabled:\S+/g, "")]),
     );
   });
 });

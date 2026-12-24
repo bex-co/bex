@@ -95,6 +95,11 @@ type Server struct {
 	// ticket. A ticket is routed by the field it names, never by an id's
 	// prefix, so a service ticket keeps Apps byte-identically.
 	AgentSessions sshgateway.TargetResolver
+	// Sandboxes resolves and holds a ticket naming a /v1/sandboxes sandbox
+	// (its SandboxID, w8-routine/m991), the sandbox drawer's Shell:
+	// *sshgateway.SandboxResolver, which native SSH routes sbx- logins to.
+	// nil refuses every such ticket.
+	Sandboxes SandboxShells
 	// Shells ends the temporary instance a cron job's Shell opened
 	// (w6/m1001) when its terminal closes: apps.EphemeralShells. nil leaves
 	// it to bex-api's sync, which deletes one nobody connected to.
@@ -348,18 +353,27 @@ func (s *Server) serveWebSocket(w http.ResponseWriter, r *http.Request) {
 	// Where the browser connected from, for the workspace audit log's shell
 	// rows and any refusal the resolver records (w9/m451).
 	origin := core.RequestOrigin{SourceIP: clientIP, UserAgent: r.UserAgent()}
-	s.runWebSocketSession(r.Context(), &wsConn{conn: conn}, claims, remoteAddress, origin)
+	s.runWebSocketSession(r.Context(), &wsConn{conn: conn}, claims, token, remoteAddress, origin)
+}
+
+// SandboxShells resolves a sandbox ticket's sandbox and holds it active
+// while its shell is open: *sshgateway.SandboxResolver.
+type SandboxShells interface {
+	sshgateway.TargetResolver
+	sshgateway.SandboxHolder
 }
 
 // runWebSocketSession resolves the target, enforces caps, and bridges the
 // browser to one pods/exec stream. Post-upgrade failures are delivered as an
 // {type:"error"} control frame so the terminal can display them. An agent
 // session's sandbox that is starting is waited for first (awaitSandbox).
-func (s *Server) runWebSocketSession(ctx context.Context, ws *wsConn, claims shellticket.Claims, remoteAddress string, origin core.RequestOrigin) {
+func (s *Server) runWebSocketSession(ctx context.Context, ws *wsConn, claims shellticket.Claims, token, remoteAddress string, origin core.RequestOrigin) {
 	ctx = core.WithRequestOrigin(ctx, origin)
-	t := s.ticketTarget(claims)
+	t := s.ticketTarget(claims, token)
 	resolveCtx, cancelResolve := context.WithTimeout(t.as(ctx), s.HandshakeTimeout)
-	target, err := t.resolve(resolveCtx)
+	// The shell's start may resume the sandbox it names, as bex-api's mint
+	// did (w8-routine/m991); its revalidation below never does.
+	target, err := t.resolve(sshgateway.WithSandboxWake(resolveCtx))
 	starting := false
 	// The temporary instance of a cron job's Shell, whether it runs yet or not.
 	shellTarget := target
@@ -407,7 +421,7 @@ func (s *Server) runWebSocketSession(ctx context.Context, ws *wsConn, claims she
 	}
 	defer s.Limits.Release(claims.Subject)
 	s.Metrics.Authentication("accepted")
-	if t.session && s.SessionTimeout > 0 {
+	if (t.session || t.sandbox) && s.SessionTimeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeoutCause(ctx, s.SessionTimeout, errSessionCap)
 		defer cancel()
@@ -461,6 +475,11 @@ func (s *Server) runWebSocketSession(ctx context.Context, ws *wsConn, claims she
 	}
 	sshgateway.RecordShellEvent(s.Audit, core.AuditVerbStartShell, shell, started)
 	defer func() { sshgateway.RecordShellEvent(s.Audit, core.AuditVerbEndShell, shell, time.Now().UTC()) }()
+	// A sandbox's shell holds it active while it is open, as an exec does.
+	if t.sandbox {
+		stop := s.Sandboxes.Hold(t.as(ctx), target)
+		defer stop()
+	}
 
 	// codex round-9 #6: keep re-running the ticket-time resolution + fresh
 	// authorization while the shell is LIVE — a revocation cancels the exec
@@ -593,8 +612,11 @@ func bridgeShell(ctx context.Context, cancel context.CancelFunc, ws *wsConn, exe
 	// Agent-session sandboxes enter /workspace explicitly because the Pod's main
 	// container workingDir is forced to / (w3-routine/m833).
 	command := []string{"/bin/sh"}
-	if target.Sandbox {
+	switch {
+	case target.Sandbox:
 		command = []string{"/bin/sh", "-c", agentSandboxShellScript}
+	case target.HostedSandbox:
+		command = sshgateway.HostedSandboxCommand(target, sshgateway.ShellLogin)
 	}
 	code, err := executor.Execute(ctx, target, command, true, sizes, stdin, ws, nil)
 	_ = stdin.Close()

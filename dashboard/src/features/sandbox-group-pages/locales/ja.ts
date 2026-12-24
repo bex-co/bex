@@ -404,6 +404,122 @@ const ja: Record<string, TranslationEntry> = {
     message: "ログ",
     description: "Drawer tab: the sandbox's command output (w1/m757)",
   },
+  "sandboxGroupPages.tabShell": {
+    message: "シェル",
+    description: "Drawer tab: a web shell in the sandbox (w8-routine/m991)",
+  },
+  "sandboxGroupPages.shellConnecting": {
+    message: "接続しています…",
+    description: "Shell status while it connects, Render's words",
+  },
+  "sandboxGroupPages.shellConnected": {
+    message: "接続済み",
+    description: "Shell status when the shell is live",
+  },
+  "sandboxGroupPages.shellExited": {
+    message: "シェルが終了しました。",
+    description: "Shell status when the shell exited, Render's words",
+  },
+  "sandboxGroupPages.shellDisconnected": {
+    message: "シェルの接続が切れました。",
+    description:
+      "Shell status when the server ended the shell for a stated reason, Render's words",
+  },
+  "sandboxGroupPages.shellCouldNotStart": {
+    message: "シェルを開始できませんでした。",
+    description:
+      "Shell status when it failed to start or connect, Render's words",
+  },
+  "sandboxGroupPages.shellCouldNotStartRetry": {
+    message:
+      "シェルを開始できませんでした。しばらくしてからもう一度お試しください。",
+    description:
+      "Shell error when it could not start for a reason it does not name, Render's words",
+  },
+  "sandboxGroupPages.shellStartNew": {
+    message: "新しいシェルを開始",
+    description:
+      "Button that opens a new shell after one ended, Render's words",
+  },
+  "sandboxGroupPages.shellEndRevoked": {
+    message: "このサンドボックスへのアクセスが終了しました。",
+    description:
+      "Shell end reason: the caller lost access to the sandbox (deliberately unspecific)",
+  },
+  "sandboxGroupPages.shellEndStopped": {
+    message:
+      "サンドボックスが停止しました。新しいシェルを開始すると再開します。",
+    description:
+      "Shell end reason: the sandbox stopped running (suspended or ended) under the shell",
+  },
+  "sandboxGroupPages.shellEndTimeout": {
+    message:
+      "シェルが制限時間に達しました。作業を続けるには新しいシェルを開始してください。",
+    description: "Shell end reason: it reached its time limit",
+  },
+  "sandboxGroupPages.shellEndUnverified": {
+    message:
+      "アクセスを再確認できなかったため、シェルを閉じました。もう一度試すには新しいシェルを開始してください。",
+    description:
+      "Shell end reason: the periodic access check could not complete",
+  },
+  "sandboxGroupPages.shellLimited": {
+    message: "シェルへのアクセスは制限されています",
+    description: "Title when the caller may not open a shell, Render's words",
+  },
+  "sandboxGroupPages.shellProtected": {
+    message: "保護された環境",
+    description:
+      "Title when a protected environment's rule refuses the shell, Render's words",
+  },
+  "sandboxGroupPages.shellForbidden": {
+    message: "このサンドボックスでシェルを開く権限がありません。",
+    description:
+      "Why the caller may not open a shell in the sandbox, Render's words",
+  },
+  "sandboxGroupPages.shellSuspended": {
+    message: "このサンドボックスは一時停止中です",
+    description:
+      "Shell tab of a suspended sandbox before the person resumes it, Render's words",
+  },
+  "sandboxGroupPages.shellResumeAndOpen": {
+    message: "再開してシェルを開く",
+    description:
+      "Button that resumes a suspended sandbox and opens its shell, Render's words",
+  },
+  "sandboxGroupPages.shellUnavailable": {
+    message:
+      "このプラットフォームではブラウザーのシェルが有効になっていません。代わりに SSH で接続してください。",
+    description:
+      "Shell error when the browser shell is not configured on the platform",
+  },
+  "sandboxGroupPages.shellStillResuming": {
+    message:
+      "サンドボックスはまだ再開中です。しばらくしてからもう一度お試しください。",
+    description:
+      "Shell error when the sandbox did not finish resuming yet, Render's words",
+  },
+  "sandboxGroupPages.shellGroupLimit": {
+    message:
+      "このグループは実行中のサンドボックスの上限 {limit} 個に達しています。1 つ停止してから、もう一度お試しください。",
+    description:
+      "Shell error when the sandbox's group is at its concurrency limit; {limit} is the limit, Render's words",
+  },
+  "sandboxGroupPages.shellGroupLimitNoCount": {
+    message:
+      "このグループは実行中のサンドボックスの上限に達しています。1 つ停止してから、もう一度お試しください。",
+    description:
+      "Shell error when the sandbox's group is at its concurrency limit and the limit is unknown, Render's words",
+  },
+  "sandboxGroupPages.shellSandboxEnded": {
+    message: "サンドボックスは終了しているため、シェルを開始できません。",
+    description: "Shell error when the sandbox has ended, Render's words",
+  },
+  "sandboxGroupPages.shellNotAvailable": {
+    message:
+      "このサンドボックスで使えるシェルはありません。終了している可能性があります。",
+    description: "Shell error when the sandbox is not found, Render's words",
+  },
   "sandboxGroupPages.viewInLogs": {
     message: "ログで表示",
     description:

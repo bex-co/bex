@@ -24,6 +24,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/apps"
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
+	"github.com/bex-co/bex/lego/backend/internal/sshgateway"
 )
 
 // w9/125: the SSH gateway holds a stream a bex API key opened to the action
@@ -55,6 +56,7 @@ func TestStreamTicketMintsNeedTheActionTheGatewayHoldsThemTo(t *testing.T) {
 		"GQL Mutation.createShellSession":                apps.ShellKeyActions,
 		"REST POST /v1/agent-sessions/{id}/shell-ticket": agentsessions.ShellKeyActions,
 		"GQL Mutation.createAgentSessionShellSession":    agentsessions.ShellKeyActions,
+		"GQL Mutation.createSandboxShellSession":         sshgateway.SandboxShellKeyActions,
 	} {
 		needed := slices.Sorted(slices.Values(keyPermissionOps[op]))
 		if want := slices.Sorted(slices.Values(held)); !slices.Equal(needed, want) {

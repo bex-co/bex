@@ -23,10 +23,10 @@ import (
 	"log"
 	"net/http"
 	"strconv"
-	"sync"
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/sshgateway"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -56,9 +56,11 @@ const (
 	// file transfers is open, so an in-progress command is never idle. It is
 	// a third of the 60 s minimum idle timeout, so a sweep never finds an
 	// open stream's last touch a whole window old.
-	activityHeartbeat = 20 * time.Second
+	// The gateway's SSH shells into a sandbox beat at the same cadence
+	// (w8-routine/m991), so the two are one constant.
+	activityHeartbeat = sshgateway.ActivityHeartbeat
 	// activityTouchTimeout bounds one heartbeat or closing touch.
-	activityTouchTimeout = 10 * time.Second
+	activityTouchTimeout = sshgateway.ActivityTouchTimeout
 	// suspendClaimGrace is how long an exec that finds a fresh sweeper claim
 	// on a still-running sandbox waits for the claimed pause to show up. A
 	// claim older than this belongs to a sweeper that died before pausing.
@@ -218,37 +220,11 @@ func (s *Service) holdActive(ctx context.Context, ws string, raw osSandbox) func
 	if s.Activity == nil || !idleTracked(raw) {
 		return func() {}
 	}
-	// Detached from the request so the closing touch lands after a client
-	// hangs up, but bounded so a stalled store never pins the handler.
-	base := context.WithoutCancel(ctx)
-	touch := func() {
-		ctx, cancel := context.WithTimeout(base, activityTouchTimeout)
-		defer cancel()
-		s.touchActivity(ctx, ws, raw.ID)
-	}
 	interval := s.ActivityHeartbeat
 	if interval <= 0 {
 		interval = activityHeartbeat
 	}
-	done := make(chan struct{})
-	var wg sync.WaitGroup
-	wg.Go(func() {
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-done:
-				return
-			case <-ticker.C:
-				touch()
-			}
-		}
-	})
-	return sync.OnceFunc(func() {
-		close(done)
-		wg.Wait()
-		touch()
-	})
+	return sshgateway.HoldActive(ctx, interval, func(ctx context.Context) { s.touchActivity(ctx, ws, raw.ID) })
 }
 
 // ensureRunning is wake-on-exec. It records the interaction, then makes sure

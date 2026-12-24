@@ -386,6 +386,114 @@ const zh: Record<string, TranslationEntry> = {
     message: "日志",
     description: "Drawer tab: the sandbox's command output (w1/m757)",
   },
+  "sandboxGroupPages.tabShell": {
+    message: "Shell",
+    description: "Drawer tab: a web shell in the sandbox (w8-routine/m991)",
+  },
+  "sandboxGroupPages.shellConnecting": {
+    message: "正在连接…",
+    description: "Shell status while it connects, Render's words",
+  },
+  "sandboxGroupPages.shellConnected": {
+    message: "已连接",
+    description: "Shell status when the shell is live",
+  },
+  "sandboxGroupPages.shellExited": {
+    message: "Shell 已退出。",
+    description: "Shell status when the shell exited, Render's words",
+  },
+  "sandboxGroupPages.shellDisconnected": {
+    message: "Shell 已断开连接。",
+    description:
+      "Shell status when the server ended the shell for a stated reason, Render's words",
+  },
+  "sandboxGroupPages.shellCouldNotStart": {
+    message: "Shell 无法启动。",
+    description:
+      "Shell status when it failed to start or connect, Render's words",
+  },
+  "sandboxGroupPages.shellCouldNotStartRetry": {
+    message: "Shell 无法启动。请稍后再试。",
+    description:
+      "Shell error when it could not start for a reason it does not name, Render's words",
+  },
+  "sandboxGroupPages.shellStartNew": {
+    message: "启动新的 Shell",
+    description:
+      "Button that opens a new shell after one ended, Render's words",
+  },
+  "sandboxGroupPages.shellEndRevoked": {
+    message: "你对此沙箱的访问已结束。",
+    description:
+      "Shell end reason: the caller lost access to the sandbox (deliberately unspecific)",
+  },
+  "sandboxGroupPages.shellEndStopped": {
+    message: "沙箱已停止运行。启动新的 Shell 即可恢复它。",
+    description:
+      "Shell end reason: the sandbox stopped running (suspended or ended) under the shell",
+  },
+  "sandboxGroupPages.shellEndTimeout": {
+    message: "Shell 已达到时间上限。启动新的 Shell 以继续工作。",
+    description: "Shell end reason: it reached its time limit",
+  },
+  "sandboxGroupPages.shellEndUnverified": {
+    message:
+      "无法重新核实你的访问权限，因此 Shell 已关闭。启动新的 Shell 以重试。",
+    description:
+      "Shell end reason: the periodic access check could not complete",
+  },
+  "sandboxGroupPages.shellLimited": {
+    message: "Shell 访问受限",
+    description: "Title when the caller may not open a shell, Render's words",
+  },
+  "sandboxGroupPages.shellProtected": {
+    message: "受保护的环境",
+    description:
+      "Title when a protected environment's rule refuses the shell, Render's words",
+  },
+  "sandboxGroupPages.shellForbidden": {
+    message: "你没有在此沙箱中打开 Shell 的权限。",
+    description:
+      "Why the caller may not open a shell in the sandbox, Render's words",
+  },
+  "sandboxGroupPages.shellSuspended": {
+    message: "此沙箱已暂停",
+    description:
+      "Shell tab of a suspended sandbox before the person resumes it, Render's words",
+  },
+  "sandboxGroupPages.shellResumeAndOpen": {
+    message: "恢复并打开 Shell",
+    description:
+      "Button that resumes a suspended sandbox and opens its shell, Render's words",
+  },
+  "sandboxGroupPages.shellUnavailable": {
+    message: "此平台未启用浏览器内的 Shell。请改用 SSH 连接。",
+    description:
+      "Shell error when the browser shell is not configured on the platform",
+  },
+  "sandboxGroupPages.shellStillResuming": {
+    message: "沙箱仍在恢复中。请稍后再试。",
+    description:
+      "Shell error when the sandbox did not finish resuming yet, Render's words",
+  },
+  "sandboxGroupPages.shellGroupLimit": {
+    message: "此组已达到 {limit} 个运行中沙箱的上限。请停止一个后重试。",
+    description:
+      "Shell error when the sandbox's group is at its concurrency limit; {limit} is the limit, Render's words",
+  },
+  "sandboxGroupPages.shellGroupLimitNoCount": {
+    message: "此组已达到运行中沙箱的上限。请停止一个后重试。",
+    description:
+      "Shell error when the sandbox's group is at its concurrency limit and the limit is unknown, Render's words",
+  },
+  "sandboxGroupPages.shellSandboxEnded": {
+    message: "沙箱已结束，因此无法启动 Shell。",
+    description: "Shell error when the sandbox has ended, Render's words",
+  },
+  "sandboxGroupPages.shellNotAvailable": {
+    message: "此沙箱没有可用的 Shell。它可能已结束。",
+    description: "Shell error when the sandbox is not found, Render's words",
+  },
   "sandboxGroupPages.viewInLogs": {
     message: "在日志中查看",
     description:

@@ -149,6 +149,9 @@ type Group struct {
 	// deletion counts what a delete takes with the group, for GraphQL's
 	// deletionSummary (w6/281), only when that field is asked for.
 	deletion func(context.Context) (GroupDeletionSummary, error)
+	// shellAccess is GraphQL's permissions.accessShell for the caller
+	// (w8-routine/m991).
+	shellAccess func(context.Context) ShellPermission
 }
 
 // GroupEnvelope wraps a Group for Render's list surface, a cursor-paginated

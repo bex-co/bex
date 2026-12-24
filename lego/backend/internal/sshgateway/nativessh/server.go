@@ -202,6 +202,12 @@ type Server struct {
 	// settled; 0 gets defaultWakePollInterval (tests shorten it).
 	wakePollInterval time.Duration
 
+	// Sandboxes holds an open sbx- connection's sandbox active through
+	// bex-api's hold verb (w8-routine/m991): *sshgateway.SandboxResolver,
+	// which Apps routes sbx- usernames to. nil holds nothing, and the
+	// sandbox idles under the shell as under no command.
+	Sandboxes sshgateway.SandboxHolder
+
 	// mu guards the drain state (w6/m482): the listener Serve accepts on, which
 	// Shutdown closes, and the open connections Shutdown waits for.
 	mu       sync.Mutex
@@ -386,6 +392,7 @@ func (s *Server) config(ctx context.Context) (*ssh.ServerConfig, error) {
 		// The origin rides the authorization, so a refusal's denied row (the
 		// audit log's StartShellEvent error) says where the caller connected from.
 		authCtx := core.WithIdentity(core.WithRequestOrigin(ctx, core.RequestOrigin{SourceIP: sourceIP(conn.RemoteAddr())}), keyIdentity(registered))
+		authCtx = sandboxCaller(authCtx, subject, ssh.FingerprintSHA256(key), "")
 		authCtx, cancel := context.WithTimeout(authCtx, s.HandshakeTimeout)
 		defer cancel()
 		tell := func(r refusal) (*ssh.Permissions, error) {
@@ -395,12 +402,15 @@ func (s *Server) config(ctx context.Context) (*ssh.ServerConfig, error) {
 			}
 			return nil, errors.New("public key rejected: " + r.reason)
 		}
-		target, resolveErr := s.Apps.ResolveSSHSession(authCtx, conn.User())
+		// A login may resume the sandbox it names (w8-routine/m991); no
+		// other resolver reads the wake.
+		target, resolveErr := s.Apps.ResolveSSHSession(sshgateway.WithSandboxWake(authCtx), conn.User())
 		// A session whose sandbox closed or is starting may still be
 		// reached: the login is held for it once it passed every check an
-		// admitted login passes (w10/m597).
+		// admitted login passes (w10/m597). So is a sandbox still resuming.
 		wake := s.wakeOf(conn.User(), resolveErr)
-		if err := resolveErr; err != nil && wake.state == "" {
+		resumingIn, resuming := sshgateway.IsSandboxResuming(resolveErr)
+		if err := resolveErr; err != nil && wake.state == "" && !resuming {
 			if r, ok := s.toldRefusal(authCtx, subject, conn.User(), err); ok {
 				return tell(r)
 			}
@@ -420,6 +430,15 @@ func (s *Server) config(ctx context.Context) (*ssh.ServerConfig, error) {
 			if target, told = s.wakeSession(authCtx, conn, registered, wake, resolveErr); told != nil {
 				return tell(*told)
 			}
+			permissions.Extensions[permissionWaking] = "1"
+		}
+		if resuming {
+			// The client hears why the login waits; the connection waits
+			// for the sandbox before it serves a channel (serveSandbox).
+			if pre, ok := conn.(ssh.ServerPreAuthConn); ok {
+				_ = pre.SendAuthBanner("bex: sandbox " + conn.User() + " is resuming. This connection continues once it runs.\n")
+			}
+			target = apps.SSHInstanceTarget{ID: conn.User(), ServiceID: conn.User(), OwnerID: resumingIn, HostedSandbox: true}
 			permissions.Extensions[permissionWaking] = "1"
 		}
 		s.Metrics.Authentication("accepted")
@@ -627,7 +646,7 @@ func (s *Server) serveConn(ctx context.Context, raw net.Conn, config *ssh.Server
 			endCtx, cancel := context.WithTimeout(context.Background(), shellEndTimeout)
 			defer cancel()
 			if err := s.Shells.EndEphemeralShell(endCtx, target); err != nil {
-				log.Printf("ssh gateway: %s", boundedError(err))
+				log.Printf("ssh gateway: %s", sshgateway.BoundedError(err))
 			}
 		}()
 	}
@@ -673,6 +692,12 @@ func (s *Server) serveConn(ctx context.Context, raw net.Conn, config *ssh.Server
 	go keepalive(keepaliveCtx, conn, s.KeepaliveInterval)
 	sessionCtx, cancel := context.WithTimeout(ctx, s.SessionTimeout)
 	defer cancel()
+	// A sandbox connection (w8-routine/m991) is capped like the sandbox
+	// exec it parallels, and holds its sandbox active.
+	if target.HostedSandbox {
+		result, err = s.serveSandbox(sessionCtx, channels, subject, fingerprint, connUser, sticky, waking)
+		return err
+	}
 	// A service shell lasts as long as its client, its access and its
 	// instance, with no time limit, as on Render (w6/174, ADR035 § How long a
 	// session lasts); sessionCtx bounds only the wait for it. An agent-session
@@ -1176,10 +1201,6 @@ const (
 	causeKeyGrantCheck   = "key_grant_check_failed"
 )
 
-// maxLoggedErrorLength bounds the dependency error an unanswered
-// reauthorization logs.
-const maxLoggedErrorLength = 200
-
 // reauthorize re-runs, immediately before a channel is accepted, the two checks
 // transport authentication made: the fingerprint's key still exists and still
 // belongs to the subject, and the subject is still authorized for the requested
@@ -1205,7 +1226,7 @@ func (s *Server) reauthorize(ctx context.Context, subject, fingerprint, connUser
 	default:
 		s.Metrics.Reauthorization("unavailable")
 		if ctx.Err() == nil { // not the session itself ending mid-check
-			log.Printf("ssh gateway: reauthorization unanswered: %s: %s", failure.cause, boundedError(failure.err))
+			log.Printf("ssh gateway: reauthorization unanswered: %s: %s", failure.cause, sshgateway.BoundedError(failure.err))
 		}
 	}
 	return apps.SSHInstanceTarget{}, failure
@@ -1225,7 +1246,7 @@ func (s *Server) reassert(ctx context.Context, subject, fingerprint, connUser st
 		}
 		return apps.SSHInstanceTarget{}, &reauthFailure{cause: causeEmailCheck, err: fmt.Errorf("email verification: %w", err)}
 	}
-	authCtx := core.WithIdentity(lookupCtx, keyIdentity(registered))
+	authCtx := sandboxCaller(core.WithIdentity(lookupCtx, keyIdentity(registered)), subject, fingerprint, sticky.Get().OwnerID)
 	target, err := s.Apps.ResolveSSHSession(authCtx, sticky.Get().ID)
 	if errors.Is(err, core.ErrNotFound) && !sticky.Attached() {
 		target, err = s.Apps.ResolveSSHSession(authCtx, connUser)
@@ -1272,8 +1293,11 @@ func (s *Server) keyOwnerActions(ctx context.Context, subject, connUser string) 
 		return nil, nil
 	}
 	held := apps.ShellKeyActions
-	if sshgateway.AgentSessionUsername(connUser) {
+	switch {
+	case sshgateway.AgentSessionUsername(connUser):
 		held = agentsessions.ShellKeyActions
+	case sshgateway.SandboxUsername(connUser):
+		held = sshgateway.SandboxShellKeyActions
 	}
 	actions := core.KeyActionStrings(held)
 	key, err := s.KeyGrants.RequireSubject(ctx, subject, actions...)
@@ -1284,15 +1308,23 @@ func (s *Server) keyOwnerActions(ctx context.Context, subject, connUser string) 
 }
 
 // toldRefusal is the refusal of resolving connUser that the client is told
-// about, if any: a login requirement, or an agent session with no sandbox to
-// open. The second is told to a key owner only when its grant covers the
-// target, the check an admitted connection passes next (keyOwnerActions).
+// about, if any: a login requirement, an agent session with no sandbox to
+// open, or bex-api's refusal of a sandbox (w8-routine/m991). The last two
+// are told to a key owner only when its grant covers the target, the check
+// an admitted connection passes next (keyOwnerActions).
 func (s *Server) toldRefusal(ctx context.Context, subject, connUser string, err error) (refusal, bool) {
 	if r, ok := loginRefusal(err); ok {
 		return r, true
 	}
-	r, ok := sessionRefusal(err)
-	if !ok || !sshgateway.AgentSessionUsername(connUser) {
+	var r refusal
+	ok := false
+	switch {
+	case sshgateway.AgentSessionUsername(connUser):
+		r, ok = sessionRefusal(err)
+	case sshgateway.SandboxUsername(connUser):
+		r, ok = sandboxRefusal(err)
+	}
+	if !ok {
 		return refusal{}, false
 	}
 	if _, err := s.keyOwnerActions(ctx, subject, connUser); err != nil {
@@ -1308,9 +1340,14 @@ func (s *Server) toldRefusal(ctx context.Context, subject, connUser string, err 
 // reach.
 func resolveFailure(err error) *reauthFailure {
 	var refusal *apps.ShellRefusal
+	var sandbox *sshgateway.SandboxRefusal
 	switch {
 	case errors.As(err, &refusal):
 		return &reauthFailure{cause: refusal.Reason, definite: true, err: err}
+	case errors.As(err, &sandbox):
+		// bex-api's answer for a sandbox: it no longer runs, it ended, or
+		// the caller may no longer open it (w8-routine/m991).
+		return &reauthFailure{cause: "sandbox_" + sandbox.Reason, definite: true, err: err}
 	case errors.Is(err, core.ErrForbidden):
 		return &reauthFailure{cause: causeDenied, definite: true, err: err}
 	case errors.Is(err, core.ErrNotFound):
@@ -1318,15 +1355,6 @@ func resolveFailure(err error) *reauthFailure {
 	default:
 		return &reauthFailure{cause: causeResolveFailed, err: err}
 	}
-}
-
-// boundedError is err's text cut to maxLoggedErrorLength bytes.
-func boundedError(err error) string {
-	msg := err.Error()
-	if len(msg) > maxLoggedErrorLength {
-		msg = msg[:maxLoggedErrorLength] + "…"
-	}
-	return msg
 }
 
 // revalidator is a live session's watchdog check (codex round-9 #6). A
@@ -1410,7 +1438,7 @@ func encodeTarget(target apps.SSHInstanceTarget) string {
 func decodeTarget(raw string, waking bool) (apps.SSHInstanceTarget, error) {
 	var target apps.SSHInstanceTarget
 	if err := json.Unmarshal([]byte(raw), &target); err != nil || target.ID == "" ||
-		(target.PodName == "" && !(waking && target.Sandbox)) {
+		(target.PodName == "" && !(waking && (target.Sandbox || target.HostedSandbox))) {
 		return apps.SSHInstanceTarget{}, errors.New("invalid authorized target")
 	}
 	return target, nil

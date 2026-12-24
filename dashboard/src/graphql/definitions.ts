@@ -102,6 +102,7 @@ export { CreateRegistryCredentialDocument, type CreateRegistryCredentialMutation
 export { CreateRouterKeyDocument, type CreateRouterKeyMutationVariables, type CreateRouterKeyMutation } from "./documents/CreateRouterKeyDocument";
 export { CreateSandboxGroupCredentialDocument, type CreateSandboxGroupCredentialMutationVariables, type CreateSandboxGroupCredentialMutation } from "./documents/CreateSandboxGroupCredentialDocument";
 export { CreateSandboxGroupDocument, type CreateSandboxGroupMutationVariables, type CreateSandboxGroupMutation } from "./documents/CreateSandboxGroupDocument";
+export { CreateSandboxShellSessionDocument, type CreateSandboxShellSessionMutationVariables, type CreateSandboxShellSessionMutation } from "./documents/CreateSandboxShellSessionDocument";
 export { CreateSavedSearchDocument, type CreateSavedSearchMutationVariables, type CreateSavedSearchMutation } from "./documents/CreateSavedSearchDocument";
 export { CreateServiceDocument, type CreateServiceMutationVariables, type CreateServiceMutation } from "./documents/CreateServiceDocument";
 export { CreateShellSessionDocument, type CreateShellSessionMutationVariables, type CreateShellSessionMutation } from "./documents/CreateShellSessionDocument";
@@ -340,6 +341,7 @@ export { SandboxGroupDocument, type SandboxGroupQueryVariables, type SandboxGrou
 export { SandboxGroupFieldsFragmentDoc, type SandboxGroupFieldsFragment } from "./documents/SandboxGroupFieldsFragmentDoc";
 export { SandboxGroupSandboxesPageDocument, type SandboxGroupSandboxesPageQueryVariables, type SandboxGroupSandboxesPageQuery } from "./documents/SandboxGroupSandboxesPageDocument";
 export { SandboxGroupsDocument, type SandboxGroupsQueryVariables, type SandboxGroupsQuery } from "./documents/SandboxGroupsDocument";
+export { SandboxGroupShellPermissionDocument, type SandboxGroupShellPermissionQueryVariables, type SandboxGroupShellPermissionQuery } from "./documents/SandboxGroupShellPermissionDocument";
 export { SandboxImageVersionDocument, type SandboxImageVersionQueryVariables, type SandboxImageVersionQuery } from "./documents/SandboxImageVersionDocument";
 export { SandboxImageVersionsDocument, type SandboxImageVersionsQueryVariables, type SandboxImageVersionsQuery } from "./documents/SandboxImageVersionsDocument";
 export { SandboxListFieldsFragmentDoc, type SandboxListFieldsFragment } from "./documents/SandboxListFieldsFragmentDoc";

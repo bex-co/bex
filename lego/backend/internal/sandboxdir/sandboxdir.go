@@ -73,6 +73,17 @@ const Decide = `decide_start_dir() {
 }
 `
 
+// PickShell sets $shell to bash where the image has it and /bin/sh
+// otherwise: the shell a sandbox's exec runs a command in, and its SSH
+// shell (w8-routine/m991).
+const PickShell = `shell=/bin/sh
+if command -v bash >/dev/null 2>&1; then shell=bash; fi
+`
+
+// SessionWorkdir is where an agent session's sandbox starts a command or a
+// shell: the session's checkout, matching Devin (ADR047).
+const SessionWorkdir = "/workspace"
+
 // Resolve defines start_dir <record>, which sets $start to the sandbox's
 // starting directory, or to nothing when there is none to enter.
 //

@@ -155,16 +155,12 @@ const systemExecSubject = sandboxexec.SystemSubject
 // failing. `exec` replaces the wrapper, so the exit code, signals and output
 // are the command's own.
 const agentExecShell = `cd -- "$1" 2>/dev/null || :
-` + pickShell + `exec "$shell" -c "$2"`
+` + sandboxdir.PickShell + `exec "$shell" -c "$2"`
 
 // agentWorkdir is where an agent-session sandbox's exec starts (the session's
 // checkout, matching Devin, ADR047). A variable so tests on hosts without
 // /workspace can point it at a temporary directory.
-var agentWorkdir = "/workspace"
-
-const pickShell = `shell=/bin/sh
-if command -v bash >/dev/null 2>&1; then shell=bash; fi
-`
+var agentWorkdir = sandboxdir.SessionWorkdir
 
 // homeExecScript also starts the command in the sandbox's starting
 // directory (render.com/docs/sandboxes-executing § Starting directory, read
@@ -188,7 +184,7 @@ if command -v bash >/dev/null 2>&1; then shell=bash; fi
 // instead (execDispatch); this is what every other pod runs.
 const homeExecScript = sandboxdir.Resolve + `start_dir "$4"
 cd -- "${start:-/}" 2>/dev/null || cd /
-` + pickShell + `reg=$1
+` + sandboxdir.PickShell + `reg=$1
 if [ -z "$reg" ] || { [ ! -d "${reg%/*}" ] && ! mkdir -p "${reg%/*}" 2>/dev/null; }; then exec "$shell" -c "$5"; fi
 ` + logCopyStart + `if [ -n "$copy" ]; then
   /bin/sh -c "$2" bex-exec "$reg" $ss "$shell" -c "$5" >"$reg.o" 2>"$reg.e"
@@ -456,36 +452,52 @@ func (s *Service) openExecution(ctx context.Context, req ExecRequest, target exe
 // (and audited) before any input is judged, and before the sandbox is read,
 // so a refused request never resumes a suspended sandbox (w22/053).
 func (s *Service) authorizeExecTarget(ctx context.Context, ownerID, sandboxID string, refusal error) (string, osSandbox, error) {
-	ctx, err := s.scopeSandbox(ctx, ownerID, sandboxID)
+	ctx, ws, key, raw, err := s.execGate(ctx, ownerID, sandboxID, refusal)
 	if err != nil {
 		return "", osSandbox{}, err
 	}
-	if err := s.Authorize(ctx, core.RelCanCreate); err != nil {
+	raw, err = s.ensureRunning(ctx, key, ws, raw)
+	if err != nil {
 		return "", osSandbox{}, err
+	}
+	return ws, raw, nil
+}
+
+// execGate is authorizeExecTarget without the wake: every check it makes,
+// through the ended sandbox's refusal, on the context scoped to the
+// sandbox's workspace. It returns that context, the workspace, its tenant
+// key and the live sandbox, which it neither resumes nor touches.
+func (s *Service) execGate(ctx context.Context, ownerID, sandboxID string, refusal error) (context.Context, string, string, osSandbox, error) {
+	ctx, err := s.scopeSandbox(ctx, ownerID, sandboxID)
+	if err != nil {
+		return ctx, "", "", osSandbox{}, err
+	}
+	if err := s.Authorize(ctx, core.RelCanCreate); err != nil {
+		return ctx, "", "", osSandbox{}, err
 	}
 	if err := s.AuthorizeFresh(ctx, core.RelCanViewSensitive); err != nil {
-		return "", osSandbox{}, err
+		return ctx, "", "", osSandbox{}, err
 	}
 	if refusal != nil {
-		return "", osSandbox{}, refusal
+		return ctx, "", "", osSandbox{}, refusal
 	}
 	if !s.execEnabled() || !s.enabled() {
-		return "", osSandbox{}, core.ErrSandboxesUnavailable
+		return ctx, "", "", osSandbox{}, core.ErrSandboxesUnavailable
 	}
 	if sandboxID == "" {
-		return "", osSandbox{}, errExecTargetRequired
+		return ctx, "", "", osSandbox{}, errExecTargetRequired
 	}
 	ws, ok := s.Tenant(ctx)
 	if !ok {
-		return "", osSandbox{}, fmt.Errorf("%w: no workspace resolved for exec", core.ErrForbidden)
+		return ctx, "", "", osSandbox{}, fmt.Errorf("%w: no workspace resolved for exec", core.ErrForbidden)
 	}
 	key, err := s.workspaceKey(ctx)
 	if err != nil {
-		return "", osSandbox{}, err
+		return ctx, "", "", osSandbox{}, err
 	}
 	raw, err := s.awaitListed(ctx, key, ws, sandboxID)
 	if err != nil {
-		return "", osSandbox{}, s.endedConflict(ctx, ws, sandboxID, err)
+		return ctx, "", "", osSandbox{}, s.endedConflict(ctx, ws, sandboxID, err)
 	}
 	// An agent-session sandbox is a credential-capable pod (the Git-write and
 	// model proxies live behind it), and model.fga deliberately gates a real
@@ -497,24 +509,20 @@ func (s *Service) authorizeExecTarget(ctx context.Context, ownerID, sandboxID st
 	// (ags-… SSH, agent attach) already enforce exactly this (round-13 #1).
 	if sessionID := raw.Metadata[metadataAgentSession]; sessionID != "" {
 		if err := s.AuthorizeFreshOn(ctx, core.RelCanViewSensitive, agentsession.SessionObject(sessionID)); err != nil {
-			return "", osSandbox{}, err
+			return ctx, "", "", osSandbox{}, err
 		}
 		// w31/168: the session's sandbox is credential-capable, and the key
 		// reaches the relation above through its creator ceiling, so a bex
 		// API key additionally needs agents.manage — the grant the dedicated
 		// session surfaces need — or the generic exec becomes their side door.
 		if err := s.RequireKeyGrant(ctx, core.KeyAgentsManage); err != nil {
-			return "", osSandbox{}, err
+			return ctx, "", "", osSandbox{}, err
 		}
 	}
 	if endedLive(raw) {
-		return "", osSandbox{}, sandboxEndedError(s.sandboxView(raw))
+		return ctx, "", "", osSandbox{}, sandboxEndedError(s.sandboxView(raw))
 	}
-	raw, err = s.ensureRunning(ctx, key, ws, raw)
-	if err != nil {
-		return "", osSandbox{}, err
-	}
-	return ws, raw, nil
+	return ctx, ws, key, raw, nil
 }
 
 // mintAndDial signs an exec ticket binding the exact pod/namespace/command and

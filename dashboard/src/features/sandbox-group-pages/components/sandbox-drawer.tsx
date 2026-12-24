@@ -70,6 +70,7 @@ import {
 } from "@/features/logs/lib/datastore-log-search";
 import type { LogRange } from "@/features/logs/lib/log-range";
 import { ExecutionEvent } from "./execution-event";
+import { SandboxShellTab } from "./sandbox-shell-tab";
 import { TIMELINE_LIST, TimelineDateDivider } from "./event-row";
 import {
   SandboxLifecycleEventRow,
@@ -81,6 +82,7 @@ const TAB_LABEL = {
   details: "sandboxGroupPages.tabDetails",
   snapshots: "sandboxGroupPages.tabSnapshots",
   logs: "sandboxGroupPages.tabLogs",
+  shell: "sandboxGroupPages.tabShell",
 } as const;
 
 /** The open drawer's Logs tab state, the URL's log keys (w1/m757). */
@@ -95,9 +97,9 @@ export interface SandboxLogsState {
 /**
  * Render's sandbox details drawer (w1/m658): the sandbox's name and id, its
  * status, Suspend sandbox (while it runs, w3/m749) and Terminate sandbox in
- * its menu, and the Events, Details, Snapshots and Logs tabs in Render's
- * order (w1/m757). Its Shell tab is behind a flag Render documents nothing
- * of.
+ * its menu, and the Events, Details, Snapshots and Logs tabs (w1/m757), then
+ * Shell (w8-routine/m991), which an ended sandbox does not show, as on
+ * Render.
  */
 export function SandboxDrawer({
   sandboxId,
@@ -139,7 +141,15 @@ export function SandboxDrawer({
   // member without its logs permission (bex's can_view_logs), and a Logs
   // link opens Events for them.
   const logsDenied = denied("can_view_logs");
-  const shownTab = tab === "logs" && logsDenied ? "events" : tab;
+  // An ended sandbox has no Shell tab, and a Shell link opens its Events.
+  const ended = sandbox ? isEndedSandbox(sandbox.status) : false;
+  const tabs = ended
+    ? SANDBOX_DRAWER_TABS.filter((key) => key !== "shell")
+    : SANDBOX_DRAWER_TABS;
+  const shownTab =
+    (tab === "logs" && logsDenied) || (tab === "shell" && ended)
+      ? "events"
+      : tab;
   const [confirming, setConfirming] = useState(false);
   // The suspend confirmation and the sandbox it names, kept while it closes.
   const [suspendDialog, setSuspendDialog] = useState<{
@@ -239,7 +249,7 @@ export function SandboxDrawer({
               className="gap-0"
             >
               <TabsList variant="underline" className="justify-start px-2">
-                {SANDBOX_DRAWER_TABS.map((key) => (
+                {tabs.map((key) => (
                   <TabsTrigger
                     key={key}
                     value={key}
@@ -267,6 +277,9 @@ export function SandboxDrawer({
               </TabsContent>
               <TabsContent value="logs" className="p-4">
                 <LogsTab sandbox={sandbox} logs={logs} />
+              </TabsContent>
+              <TabsContent value="shell" className="p-4">
+                <SandboxShellTab sandbox={sandbox} groupId={group.id} />
               </TabsContent>
             </Tabs>
           </>

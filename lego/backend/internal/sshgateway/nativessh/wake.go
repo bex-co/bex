@@ -21,9 +21,7 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"strings"
 	"time"
-	"unicode"
 
 	"golang.org/x/crypto/ssh"
 
@@ -52,9 +50,6 @@ const (
 	defaultWakePollInterval = 2 * time.Second
 	// wakeProgressInterval is how often a held channel says it still waits.
 	wakeProgressInterval = 30 * time.Second
-	// maxWakeMessageLength bounds bex-api's refusal message in a banner, in
-	// characters.
-	maxWakeMessageLength = 300
 )
 
 // SessionWaker asks bex-api to start a closed agent session's sandbox as the
@@ -102,33 +97,18 @@ func (s *Server) wakeSession(ctx context.Context, conn ssh.ConnMetadata, key sto
 		switch {
 		case err != nil:
 			s.Metrics.SessionWake("unavailable")
-			log.Printf("ssh gateway: starting a session's sandbox got no answer, so the login is told to start it: %s", boundedError(err))
+			log.Printf("ssh gateway: starting a session's sandbox got no answer, so the login is told to start it: %s", sshgateway.BoundedError(err))
 			return apps.SSHInstanceTarget{}, &banner
 		case answer.Refusal == agentsession.SessionWakeForbidden:
 			s.Metrics.SessionWake("refused")
 			return apps.SSHInstanceTarget{}, &banner
 		case answer.Refusal != "":
 			s.Metrics.SessionWake("refused_start")
-			reason := "agent session " + user + " is not running, and its sandbox could not start: " + bannerText(answer.Message)
+			reason := "agent session " + user + " is not running, and its sandbox could not start: " + sshgateway.BannerText(answer.Message)
 			return apps.SSHInstanceTarget{}, &refusal{banner: "bex: " + reason + ".\n", reason: reason, metric: banner.metric}
 		}
 	}
 	return apps.SSHInstanceTarget{ID: user, ServiceID: user, OwnerID: wake.workspace, Sandbox: true}, nil
-}
-
-// bannerText is bex-api's message as one bounded line of printable text,
-// without its closing period.
-func bannerText(msg string) string {
-	msg = strings.Map(func(r rune) rune {
-		if unicode.IsPrint(r) {
-			return r
-		}
-		return ' '
-	}, msg)
-	if runes := []rune(msg); len(runes) > maxWakeMessageLength {
-		msg = string(runes[:maxWakeMessageLength]) + "…"
-	}
-	return strings.TrimRight(strings.TrimSpace(msg), ".")
 }
 
 // wakeFailure is why a held login ended without a sandbox, told to every
@@ -195,7 +175,7 @@ func (s *Server) pollSandbox(ctx context.Context, subject, fingerprint, connUser
 			return "abandoned", &wakeFailure{reason: reauthorizeFailed}
 		}
 		if unanswered++; unanswered >= maxUnansweredRevalidations {
-			log.Printf("ssh gateway: ending a held login after %d reads in a row without an answer: %s", unanswered, boundedError(err))
+			log.Printf("ssh gateway: ending a held login after %d reads in a row without an answer: %s", unanswered, sshgateway.BoundedError(err))
 			return "abandoned", &wakeFailure{reason: reauthorizeFailed}
 		}
 	}

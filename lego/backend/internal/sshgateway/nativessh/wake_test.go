@@ -676,11 +676,11 @@ func TestAHeldChannelSaysEvery30SecondsThatItStillWaits(t *testing.T) {
 // bex-api's refusal message reaches the client's terminal, so it is one
 // bounded line of printable text, cut on a character boundary.
 func TestWakeBannerTextIsOneBoundedPrintableLine(t *testing.T) {
-	if got := bannerText("payment method required.\x1b[2J\nthen\tmore."); got != "payment method required. [2J then more" {
-		t.Fatalf("bannerText = %q", got)
+	if got := sshgateway.BannerText("payment method required.\x1b[2J\nthen\tmore."); got != "payment method required. [2J then more" {
+		t.Fatalf("BannerText = %q", got)
 	}
-	long := bannerText(strings.Repeat("é", maxWakeMessageLength+10))
-	if !utf8.ValidString(long) || utf8.RuneCountInString(long) != maxWakeMessageLength+1 || !strings.HasSuffix(long, "…") {
+	long := sshgateway.BannerText(strings.Repeat("é", 310))
+	if !utf8.ValidString(long) || utf8.RuneCountInString(long) != 301 || !strings.HasSuffix(long, "…") {
 		t.Fatalf("a long message became %d runes, valid %v", utf8.RuneCountInString(long), utf8.ValidString(long))
 	}
 }

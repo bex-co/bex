@@ -111,6 +111,10 @@ var signedVerbs = map[string]signedVerb{
 	"InternalResultPath":             {kind: ResultKind},
 	"InternalSpawnPath":              {kind: SpawnKind},
 	"InternalSessionWakePath":        {kind: SessionWakeKind},
+	// w8-routine/m991: one handler serves both sandbox SSH verbs, each in
+	// its own kind (sandbox_ssh_test.go reads them).
+	"InternalSandboxSSHPath":     {kind: SandboxSSHKind},
+	"InternalSandboxSSHHoldPath": {kind: SandboxSSHHoldKind},
 }
 
 // claimProbe records whether a request got as far as its nonce claim, which

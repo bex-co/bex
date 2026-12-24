@@ -16,7 +16,11 @@ limitations under the License.
 
 package nativessh
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/bex-co/bex/lego/backend/internal/sshgateway"
+)
 
 // A service's SSH session runs in the shell /etc/passwd gives the container's
 // running user, as Render's sshd does (w4/m734, ADR035 § The shell a session
@@ -124,6 +128,6 @@ var serviceShellScript = userShellScript("/etc/passwd", "/proc/self/status")
 // running user's shell: mode is exec, login or shell, and command is exec's
 // client command. /bin/sh runs the script, so an image without it still fails
 // with the bounded shell-unavailable exit (runExec).
-func userShellCommand(mode string, command ...string) []string {
-	return append([]string{"/bin/sh", "-c", serviceShellScript, "sh", mode}, command...)
+func userShellCommand(mode sshgateway.ShellMode, command ...string) []string {
+	return append([]string{"/bin/sh", "-c", serviceShellScript, "sh", string(mode)}, command...)
 }

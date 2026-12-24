@@ -1,0 +1,24 @@
+# The sandbox drawer's Shell (w8-routine/m991): Render's
+# CreateSandboxShellSession and sandboxGroupShellPermission, as its dashboard
+# bundle of 2026-12-24 sends them. createSandboxShellSession runs the gate
+# `sandboxes exec` runs and resumes a suspended sandbox; `ticket` is bex's,
+# the credential the gateway's WebSocket takes, as for a service's Shell.
+mutation CreateSandboxShellSession($sandboxId: String!) {
+  createSandboxShellSession(sandboxId: $sandboxId) {
+    url
+    expiresAt
+    ticket
+  }
+}
+
+query sandboxGroupShellPermission($id: String!) {
+  sandboxGroup(id: $id) {
+    id
+    permissions {
+      accessShell {
+        permissionLevel
+        message
+      }
+    }
+  }
+}

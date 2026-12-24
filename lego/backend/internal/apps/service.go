@@ -2351,6 +2351,15 @@ type SSHInstanceTarget struct {
 	// and the gateway deletes the instance when the connection ends
 	// (EndEphemeralShell).
 	Ephemeral bool `json:"Ephemeral,omitempty"`
+	// HostedSandbox marks a /v1/sandboxes sandbox target (w8-routine/m991):
+	// ID and ServiceID are its sbx- id. It gets one shell or command per
+	// connection, in the directory its exec commands start in, no file
+	// channel and no forward, never Sandbox's carve-outs. Set only by the
+	// gateway's sandbox resolver from bex-api's answer, never from caller
+	// input. SessionBound marks one an agent session owns, reached by its
+	// sbx- id: its shell starts in /workspace and nothing holds it active.
+	HostedSandbox bool `json:"HostedSandbox,omitempty"`
+	SessionBound  bool `json:"SessionBound,omitempty"`
 }
 
 // ResolveSSHSession performs resource-scoped authorization and resolves a raw

@@ -397,6 +397,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"GQL Mutation.createSandbox":                                             {core.KeySandboxesManage},
 	"GQL Mutation.createSandboxGroup":                                        {core.KeySandboxesGroups},
 	"GQL Mutation.createSandboxGroupCredential":                              {core.KeySandboxesCredentials},
+	"GQL Mutation.createSandboxShellSession":                                 {core.KeySandboxesExec},
 	"GQL Mutation.createSandboxSnapshot":                                     {core.KeySandboxesSnapshots},
 	"GQL Mutation.createSavedSearch":                                         {core.KeyProjectsManage},
 	"GQL Mutation.createService":                                             {core.KeyServicesManage},

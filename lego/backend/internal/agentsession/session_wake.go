@@ -142,30 +142,19 @@ func (h *SessionWakeHandler) answer(ctx context.Context, req SessionWakeRequest)
 	if !isSessionID(req.SessionID) || req.Subject == "" || req.Fingerprint == "" {
 		return SessionWakeResponse{}, ErrInvalidRequest
 	}
-	var origin core.RequestOrigin
-	if req.SourceIP != "" {
-		addr, err := netip.ParseAddr(req.SourceIP)
-		if err != nil {
-			return SessionWakeResponse{}, ErrInvalidRequest
-		}
-		origin.SourceIP = addr.String()
-	}
 	out := SessionWakeResponse{SessionID: req.SessionID}
-	key, err := h.Keys.SSHKeyByFingerprint(ctx, req.Fingerprint)
-	switch {
-	case errors.Is(err, store.ErrNotFound):
+	ctx, err := keyOwner(ctx, h.Keys, req.Subject, req.Fingerprint, req.SourceIP)
+	if errors.Is(err, errCallerRefused) {
 		out.Refusal = SessionWakeForbidden
 		return out, nil
-	case err != nil:
-		return SessionWakeResponse{}, fmt.Errorf("read the SSH key: %w", err)
-	case key.Subject == "" || key.Subject != req.Subject:
-		out.Refusal = SessionWakeForbidden
-		return out, nil
+	}
+	if err != nil {
+		return SessionWakeResponse{}, err
 	}
 	// A key enrolled by a bex API key (before ADR072 F3 refused that) is held
 	// to the key's grant, as its own REST resume would be (agents.manage),
 	// besides the sandbox execution its login needed (w9/125).
-	grant, bound, err := h.Grants.BoundAPIKeyGrant(ctx, key.Subject)
+	grant, bound, err := h.Grants.BoundAPIKeyGrant(ctx, req.Subject)
 	if err != nil {
 		return SessionWakeResponse{}, fmt.Errorf("read the API key grant: %w", err)
 	}
@@ -173,7 +162,6 @@ func (h *SessionWakeHandler) answer(ctx context.Context, req SessionWakeRequest)
 		out.Refusal = SessionWakeForbidden
 		return out, nil
 	}
-	ctx = core.WithIdentity(core.WithRequestOrigin(ctx, origin), core.Identity{Subject: key.Subject, Method: core.MethodSSH, SignIn: key.CreatedSignIn})
 	phase, err := h.Resume(ctx, req.SessionID)
 	var coded *core.CodedError
 	switch {
@@ -189,6 +177,44 @@ func (h *SessionWakeHandler) answer(ctx context.Context, req SessionWakeRequest)
 		return SessionWakeResponse{}, err
 	}
 	return out, nil
+}
+
+// errCallerRefused is a caller whose proof does not hold: a verb answers
+// it forbidden.
+var errCallerRefused = errors.New("the caller's proof does not hold")
+
+// keyOwner is ctx acting as the owner of the registered key fingerprint
+// names, as a native SSH login authenticates: its owner, method ssh, the
+// sign-in the key was added under, with the client's address for the audit
+// rows. bex-api re-reads the key, so the gateway can name no other subject:
+// a key that is gone or not subject's is errCallerRefused.
+func keyOwner(ctx context.Context, keys SSHKeyReader, subject, fingerprint, sourceIP string) (context.Context, error) {
+	origin, err := requestOrigin(sourceIP)
+	if err != nil {
+		return nil, err
+	}
+	key, err := keys.SSHKeyByFingerprint(ctx, fingerprint)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return nil, errCallerRefused
+	case err != nil:
+		return nil, fmt.Errorf("read the SSH key: %w", err)
+	case key.Subject == "" || key.Subject != subject:
+		return nil, errCallerRefused
+	}
+	return core.WithIdentity(core.WithRequestOrigin(ctx, origin), core.Identity{Subject: key.Subject, Method: core.MethodSSH, SignIn: key.CreatedSignIn}), nil
+}
+
+// requestOrigin is the client address a verb's request names, if any.
+func requestOrigin(sourceIP string) (core.RequestOrigin, error) {
+	if sourceIP == "" {
+		return core.RequestOrigin{}, nil
+	}
+	addr, err := netip.ParseAddr(sourceIP)
+	if err != nil {
+		return core.RequestOrigin{}, ErrInvalidRequest
+	}
+	return core.RequestOrigin{SourceIP: addr.String()}, nil
 }
 
 // SessionWakeClient is the gateway's caller for the verb.

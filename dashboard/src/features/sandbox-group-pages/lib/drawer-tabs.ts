@@ -1,11 +1,12 @@
-/** The sandbox drawer's tabs in Render's order: Events, Details (Render's
- *  `configurations`), Snapshots and Logs (w1/m757). Render's Shell is behind
- *  a flag it documents nothing of. */
+/** The sandbox drawer's tabs: Events, Details (Render's `configurations`),
+ *  Snapshots and Logs (w1/m757), then Shell, which Render's drawer puts right
+ *  after Logs (w8-routine/m991). */
 export const SANDBOX_DRAWER_TABS = [
   "events",
   "details",
   "snapshots",
   "logs",
+  "shell",
 ] as const;
 export type SandboxDrawerTab = (typeof SANDBOX_DRAWER_TABS)[number];
 

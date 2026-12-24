@@ -27,6 +27,7 @@ import (
 	"github.com/gorilla/websocket"
 	"k8s.io/client-go/tools/remotecommand"
 
+	"github.com/bex-co/bex/lego/backend/internal/agentsession"
 	"github.com/bex-co/bex/lego/backend/internal/agentsessions"
 	"github.com/bex-co/bex/lego/backend/internal/apps"
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -89,11 +90,22 @@ var sessionEndMessages = map[string]string{
 	endInstanceGone: "the sandbox this session ran in stopped",
 }
 
+// sandboxEndMessages are a sandbox shell's (w8-routine/m991).
+var sandboxEndMessages = map[string]string{
+	endRevoked:      "your access to this sandbox ended",
+	endInstanceGone: "the sandbox stopped running",
+}
+
 // ticketTarget is what a verified ticket opens: a service, through Apps
 // exactly as before, or an agent session's sandbox, through AgentSessions.
 // The ticket's field decides, never the id's prefix.
 type ticketTarget struct {
 	session bool
+	// sandbox is a /v1/sandboxes sandbox (w8-routine/m991): its ticket is
+	// the proof bex-api checks on every resolution and hold, and binds the
+	// sandbox's workspace.
+	sandbox bool
+	ticket  string
 	// shell is a cron job's temporary instance (w6/m1001): its ticket names
 	// the shell bex-api started, which the gateway waits for and deletes.
 	shell bool
@@ -107,27 +119,39 @@ type ticketTarget struct {
 	resolver   sshgateway.TargetResolver
 }
 
-func (s *Server) ticketTarget(claims shellticket.Claims) ticketTarget {
+func (s *Server) ticketTarget(claims shellticket.Claims, token string) ticketTarget {
 	t := ticketTarget{username: claims.Username(), subject: claims.Subject, keyActions: claims.KeyActions,
 		keyGrants: s.KeyGrants, resolver: s.Apps, pinned: claims.InstanceID != ""}
-	if claims.SessionID != "" {
+	switch {
+	case claims.SessionID != "":
 		t.session, t.resolver = true, s.AgentSessions
+	case claims.SandboxID != "":
+		t.sandbox, t.ticket, t.resolver = true, token, s.Sandboxes
 	}
 	t.shell = claims.ShellID != ""
 	return t
 }
 
 func (t ticketTarget) noun() string {
-	if t.session {
+	switch {
+	case t.session:
 		return "agent session"
+	case t.sandbox:
+		return "sandbox"
 	}
 	return "service"
 }
 
 // as is ctx acting as the ticket's subject, the identity every resolution of
-// the ticket runs under.
+// the ticket runs under. A sandbox ticket also carries itself, the proof
+// bex-api checks before it acts as the subject.
 func (t ticketTarget) as(ctx context.Context) context.Context {
-	return core.WithIdentity(ctx, core.Identity{Subject: t.subject, Method: core.MethodShell})
+	ctx = core.WithIdentity(ctx, core.Identity{Subject: t.subject, Method: core.MethodShell})
+	if t.sandbox {
+		ctx = sshgateway.WithSandboxCaller(ctx, sshgateway.SandboxCaller{
+			SandboxSSHCaller: agentsession.SandboxSSHCaller{Subject: t.subject, Ticket: t.ticket}})
+	}
+	return ctx
 }
 
 func (t ticketTarget) resolve(ctx context.Context) (apps.SSHInstanceTarget, error) {
@@ -173,6 +197,16 @@ func (t ticketTarget) sandboxState(err error) string {
 // which the resolver says only after can_view_sensitive passed, so no more
 // than the caller's own read of the session would.
 func (t ticketTarget) refusal(err error) string {
+	if t.sandbox {
+		var refused *sshgateway.SandboxRefusal
+		if errors.As(err, &refused) {
+			return refused.Message
+		}
+		if _, resuming := sshgateway.IsSandboxResuming(err); resuming {
+			return "the sandbox is still resuming; try again shortly"
+		}
+		return "this sandbox's shell can't be opened right now"
+	}
 	if !t.session {
 		return "this service has no instance available for a shell right now"
 	}
@@ -224,6 +258,11 @@ func (t ticketTarget) endReason(err error) string {
 	if refusal, _, _ := agentsessions.SSHNoSandbox(err); t.session && refusal != nil {
 		return endInstanceGone
 	}
+	// A sandbox that no longer runs, or ended, under its shell.
+	var refused *sshgateway.SandboxRefusal
+	if t.sandbox && errors.As(err, &refused) && refused.Reason == sshgateway.SandboxRefusalRefused {
+		return endInstanceGone
+	}
 	return watchdogEndReason(err)
 }
 
@@ -231,6 +270,10 @@ func (t ticketTarget) endReason(err error) string {
 // target's words.
 func (t ticketTarget) end(ws *wsConn, reason string) {
 	if msg, ok := sessionEndMessages[reason]; ok && t.session {
+		ws.endWith(reason, msg)
+		return
+	}
+	if msg, ok := sandboxEndMessages[reason]; ok && t.sandbox {
 		ws.endWith(reason, msg)
 		return
 	}

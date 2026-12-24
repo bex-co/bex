@@ -16,8 +16,9 @@ limitations under the License.
 
 // Package shellticket mints and verifies the short-lived exec ticket that
 // authorizes a Browser Web Shell session (docs/ADR035-ssh.md § Browser Web
-// Shell): a service's Shell page, or an agent session's Terminal (w10/m615,
-// docs/ADR054-open-in-zed.md D10). It is a leaf: bex-api (which can authorize
+// Shell): a service's Shell page, an agent session's Terminal (w10/m615,
+// docs/ADR054-open-in-zed.md D10), or a sandbox drawer's Shell
+// (w8-routine/m991). It is a leaf: bex-api (which can authorize
 // but must never gain pods/exec) mints a ticket after can_view_sensitive on its
 // target; the isolated SSH gateway (which holds pods/exec) verifies it before
 // opening a browser terminal. The ticket is an HMAC-SHA256-signed token (the envelope is
@@ -67,6 +68,12 @@ type Claims struct {
 	// the gateway waits for it, attaches, and deletes it when the terminal
 	// closes. Never with InstanceID or SessionID.
 	ShellID string `json:"shl,omitempty"`
+	// SandboxID is the sbx-… /v1/sandboxes sandbox the shell opens, in the
+	// workspace WorkspaceID (w8-routine/m991): bex-api ran the gate
+	// `sandboxes exec` runs and resumed it as it minted the ticket. Never
+	// with a service, an instance, a shell or an agent session.
+	SandboxID   string `json:"sbx,omitempty"`
+	WorkspaceID string `json:"ws,omitempty"`
 	// KeyActions are the API-key actions (core.KeyAction) the ticket was
 	// minted under when its subject is a bex API key, none for a person
 	// (w9/125): Services Read & write's and View environment variables for a
@@ -95,12 +102,9 @@ func Mint(secret []byte, claims Claims) (string, error) {
 // NOT check single-use — the gateway tracks consumed nonces itself, so an
 // in-memory reuse guard survives a stateless verify.
 func Verify(secret []byte, token string, now time.Time) (Claims, error) {
-	var claims Claims
-	if err := codec.Open(secret, token, &claims); err != nil {
+	claims, err := Open(secret, token)
+	if err != nil {
 		return Claims{}, err
-	}
-	if claims.Subject == "" || claims.Nonce == "" || claims.ExpiresAt == 0 || !claims.oneTarget() {
-		return Claims{}, ErrMalformed
 	}
 	if err := codec.CheckBounds(now, claims.IssuedAt, claims.ExpiresAt); err != nil {
 		return Claims{}, err
@@ -108,9 +112,31 @@ func Verify(secret []byte, token string, now time.Time) (Claims, error) {
 	return claims, nil
 }
 
+// Open checks the signature and the claims' shape, but not the time bounds:
+// it says whom bex-api signed a ticket for. The gateway presents a sandbox
+// shell's ticket to bex-api's internal verbs as its proof of the subject for
+// as long as the shell it opened lasts (w8-routine/m991), past its expiry;
+// redeeming one is Verify's alone.
+func Open(secret []byte, token string) (Claims, error) {
+	var claims Claims
+	if err := codec.Open(secret, token, &claims); err != nil {
+		return Claims{}, err
+	}
+	if claims.Subject == "" || claims.Nonce == "" || claims.ExpiresAt == 0 || !claims.oneTarget() {
+		return Claims{}, ErrMalformed
+	}
+	return claims, nil
+}
+
 // oneTarget reports whether the claims name exactly one target: a service
-// (optionally one of its instances), or an agent session by its ags-… id.
+// (optionally one of its instances), an agent session by its ags-… id, or a
+// sandbox by its sbx-… id in its workspace.
 func (c Claims) oneTarget() bool {
+	if c.SandboxID != "" || c.WorkspaceID != "" {
+		kind, ok := ids.KindOf(c.SandboxID)
+		return ok && kind == ids.Sandbox && c.WorkspaceID != "" &&
+			c.ServiceID == "" && c.InstanceID == "" && c.SessionID == "" && c.ShellID == ""
+	}
 	if c.ShellID != "" {
 		kind, ok := ids.KindOf(c.ShellID)
 		return c.SessionID == "" && c.InstanceID == "" && c.ServiceID != "" && ok && kind == ids.Shell
@@ -128,11 +154,15 @@ func (c Claims) oneTarget() bool {
 func (c Claims) NonceExpiry() time.Time { return hmacticket.NonceExpiry(c.ExpiresAt) }
 
 // Username returns the SSH-style username the gateway feeds ResolveSSHSession:
-// the agent session's id for a session ticket, `<shellId>.<serviceId>` for
+// the sandbox's id for a sandbox ticket, the agent session's id for a session
+// ticket, `<shellId>.<serviceId>` for
 // a cron job's temporary instance, else the specific instance id
 // when the ticket pins one, else the bare service id (which selects a random
 // Ready replica, matching native SSH).
 func (c Claims) Username() string {
+	if c.SandboxID != "" {
+		return c.SandboxID
+	}
 	if c.SessionID != "" {
 		return c.SessionID
 	}

@@ -96,6 +96,22 @@ func newSessionWaker(secret, apiURL string) nativessh.SessionWaker {
 	return &agentsession.SessionWakeClient{URL: apiURL, Secret: []byte(secret), HTTP: &http.Client{Timeout: 5 * time.Second}}
 }
 
+// newSandboxResolver builds the resolver of sbx- logins and sandbox shell
+// tickets (w8-routine/m991) over bex-api's two internal verbs, under the same
+// BEX_SANDBOX_EXEC_SECRET HMAC as the gateway's other verbs. Without the
+// secret it has no verb, and every such login is told SSH into sandboxes is
+// unavailable. A login's resolve may wait up to 5 s for a resume, inside the
+// 10 s handshake.
+func newSandboxResolver(secret, resolveURL, holdURL string) *sshgateway.SandboxResolver {
+	if secret == "" {
+		log.Printf("ssh gateway: BEX_SANDBOX_EXEC_SECRET is unset, so an SSH login into a sandbox cannot be resolved")
+		return &sshgateway.SandboxResolver{}
+	}
+	return &sshgateway.SandboxResolver{Asker: &agentsession.SandboxSSHClient{
+		ResolveURL: resolveURL, HoldURL: holdURL, Secret: []byte(secret), HTTP: &http.Client{Timeout: 8 * time.Second},
+	}}
+}
+
 // newKeyGrantGate builds the gateway's hold on a bex API key's grant (w9/125)
 // over bex-api's internal verb, authenticated with the same
 // BEX_SANDBOX_EXEC_SECRET HMAC as the two-factor verb. Without the secret the
@@ -204,7 +220,12 @@ func main() {
 	// sandbox resolver, which authorizes can_view_sensitive on the agent_session
 	// object and derives the sandbox pod from the (SELECT-only) session row.
 	agentResolver := &agentsessions.SSHResolver{Base: base, Store: st}
-	sshResolver := sshgateway.CompositeResolver{Apps: appService, AgentSessions: agentResolver}
+	// sbx-… usernames and the sandbox drawer's Shell resolve through bex-api,
+	// which alone can route, gate and resume a sandbox (w8-routine/m991).
+	sandboxResolver := newSandboxResolver(os.Getenv("BEX_SANDBOX_EXEC_SECRET"),
+		env.Or("BEX_SANDBOX_SSH_API_URL", "http://bex-api.bex-system.svc:8091"+agentsession.InternalSandboxSSHPath),
+		env.Or("BEX_SANDBOX_SSH_HOLD_API_URL", "http://bex-api.bex-system.svc:8091"+agentsession.InternalSandboxSSHHoldPath))
+	sshResolver := sshgateway.CompositeResolver{Apps: appService, AgentSessions: agentResolver, Sandboxes: sandboxResolver}
 
 	registry := prometheus.NewRegistry()
 	// The metrics, the limiters, and the nonce guard are each constructed ONCE
@@ -300,6 +321,8 @@ func main() {
 		// ADR054 D9); unwired without the secret, so such a login keeps
 		// w10/043's banner.
 		Wakes: newSessionWaker(os.Getenv("BEX_SANDBOX_EXEC_SECRET"), env.Or("BEX_AGENT_SESSION_WAKE_API_URL", "http://bex-api.bex-system.svc:8091"+agentsession.InternalSessionWakePath)),
+		// An sbx- connection holds its sandbox active (w8-routine/m991).
+		Sandboxes: sandboxResolver,
 	}
 	shell := &webshell.Server{
 		TicketSecret: []byte(os.Getenv("BEX_SHELL_TICKET_SECRET")),
@@ -312,7 +335,10 @@ func main() {
 		// names the session, which the same sandbox resolver native SSH uses
 		// opens, waiting while a sandbox bex-api's mint started comes up, and
 		// capped like an SSH connection to an agent session.
-		AgentSessions:    agentResolver,
+		AgentSessions: agentResolver,
+		// The sandbox drawer's Shell (w8-routine/m991): its ticket names the
+		// sandbox, which the resolver sbx- logins use opens and holds.
+		Sandboxes:        sandboxResolver,
 		SessionTimeout:   sessionTimeout,
 		Executor:         executor,
 		Metrics:          metrics,

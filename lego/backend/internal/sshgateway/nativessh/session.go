@@ -178,13 +178,16 @@ func serveSession(ctx context.Context, channel ssh.Channel, requests <-chan *ssh
 					continue
 				}
 				_ = request.Reply(true, nil)
-				mode := "shell"
+				mode := sshgateway.ShellPlain
 				if tty {
-					mode = "login"
+					mode = sshgateway.ShellLogin
 				}
 				command := userShellCommand(mode)
-				if target.Sandbox {
+				switch {
+				case target.Sandbox:
 					command = []string{"/bin/sh", "-c", agentSandboxShellScript}
+				case target.HostedSandbox:
+					command = sshgateway.HostedSandboxCommand(target, mode)
 				}
 				return run(sshgateway.RequestShell, command, tty, initial)
 			case "exec":
@@ -200,16 +203,21 @@ func serveSession(ctx context.Context, channel ssh.Channel, requests <-chan *ssh
 				// agent-session sandbox keeps refusing it (ADR054 D4).
 				kind := sshgateway.RequestExec
 				if isSCPProtocolCommand(payload.Command) {
-					if target.Sandbox {
+					// Nor does a /v1/sandboxes sandbox: Render shows no file
+					// transfer over its SSH (w8-routine/m991).
+					if target.Sandbox || target.HostedSandbox {
 						_ = request.Reply(false, nil)
 						continue
 					}
 					kind = sshgateway.RequestSCP
 				}
 				_ = request.Reply(true, nil)
-				command := userShellCommand("exec", payload.Command)
-				if target.Sandbox {
+				command := userShellCommand(sshgateway.ShellExec, payload.Command)
+				switch {
+				case target.Sandbox:
 					command = []string{"/bin/sh", "-c", agentSandboxExecScript, "sh", payload.Command}
+				case target.HostedSandbox:
+					command = sshgateway.HostedSandboxCommand(target, sshgateway.ShellExec, payload.Command)
 				}
 				return run(kind, command, tty, initial)
 			case "subsystem":
@@ -218,7 +226,7 @@ func serveSession(ctx context.Context, channel ssh.Channel, requests <-chan *ssh
 				// an agent-session sandbox, so Zed can upload its remote server
 				// (ADR054 D4). Every other name is refused, as before.
 				var payload subsystemRequest
-				if ssh.Unmarshal(request.Payload, &payload) != nil || payload.Name != "sftp" {
+				if ssh.Unmarshal(request.Payload, &payload) != nil || payload.Name != "sftp" || target.HostedSandbox {
 					_ = request.Reply(false, nil)
 					continue
 				}

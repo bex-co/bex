@@ -434,6 +434,123 @@ const de: Record<string, TranslationEntry> = {
     message: "Logs",
     description: "Drawer tab: the sandbox's command output (w1/m757)",
   },
+  "sandboxGroupPages.tabShell": {
+    message: "Shell",
+    description: "Drawer tab: a web shell in the sandbox (w8-routine/m991)",
+  },
+  "sandboxGroupPages.shellConnecting": {
+    message: "Verbindung wird hergestellt…",
+    description: "Shell status while it connects, Render's words",
+  },
+  "sandboxGroupPages.shellConnected": {
+    message: "Verbunden",
+    description: "Shell status when the shell is live",
+  },
+  "sandboxGroupPages.shellExited": {
+    message: "Die Shell wurde beendet.",
+    description: "Shell status when the shell exited, Render's words",
+  },
+  "sandboxGroupPages.shellDisconnected": {
+    message: "Die Verbindung zur Shell wurde getrennt.",
+    description:
+      "Shell status when the server ended the shell for a stated reason, Render's words",
+  },
+  "sandboxGroupPages.shellCouldNotStart": {
+    message: "Die Shell konnte nicht gestartet werden.",
+    description:
+      "Shell status when it failed to start or connect, Render's words",
+  },
+  "sandboxGroupPages.shellCouldNotStartRetry": {
+    message:
+      "Die Shell konnte nicht gestartet werden. Versuche es gleich noch einmal.",
+    description:
+      "Shell error when it could not start for a reason it does not name, Render's words",
+  },
+  "sandboxGroupPages.shellStartNew": {
+    message: "Neue Shell starten",
+    description:
+      "Button that opens a new shell after one ended, Render's words",
+  },
+  "sandboxGroupPages.shellEndRevoked": {
+    message: "Dein Zugriff auf diese Sandbox wurde beendet.",
+    description:
+      "Shell end reason: the caller lost access to the sandbox (deliberately unspecific)",
+  },
+  "sandboxGroupPages.shellEndStopped": {
+    message:
+      "Die Sandbox läuft nicht mehr. Starte eine neue Shell, um sie fortzusetzen.",
+    description:
+      "Shell end reason: the sandbox stopped running (suspended or ended) under the shell",
+  },
+  "sandboxGroupPages.shellEndTimeout": {
+    message:
+      "Die Shell hat ihr Zeitlimit erreicht. Starte eine neue Shell, um weiterzuarbeiten.",
+    description: "Shell end reason: it reached its time limit",
+  },
+  "sandboxGroupPages.shellEndUnverified": {
+    message:
+      "Dein Zugriff konnte nicht erneut geprüft werden, daher wurde die Shell geschlossen. Starte eine neue Shell, um es erneut zu versuchen.",
+    description:
+      "Shell end reason: the periodic access check could not complete",
+  },
+  "sandboxGroupPages.shellLimited": {
+    message: "Shell-Zugriff ist eingeschränkt",
+    description: "Title when the caller may not open a shell, Render's words",
+  },
+  "sandboxGroupPages.shellProtected": {
+    message: "Geschützte Umgebung",
+    description:
+      "Title when a protected environment's rule refuses the shell, Render's words",
+  },
+  "sandboxGroupPages.shellForbidden": {
+    message:
+      "Du hast keine Berechtigung, eine Shell in dieser Sandbox zu öffnen.",
+    description:
+      "Why the caller may not open a shell in the sandbox, Render's words",
+  },
+  "sandboxGroupPages.shellSuspended": {
+    message: "Diese Sandbox ist pausiert",
+    description:
+      "Shell tab of a suspended sandbox before the person resumes it, Render's words",
+  },
+  "sandboxGroupPages.shellResumeAndOpen": {
+    message: "Fortsetzen und Shell öffnen",
+    description:
+      "Button that resumes a suspended sandbox and opens its shell, Render's words",
+  },
+  "sandboxGroupPages.shellUnavailable": {
+    message:
+      "Die Shell im Browser ist auf dieser Plattform nicht aktiviert. Verbinde dich stattdessen per SSH.",
+    description:
+      "Shell error when the browser shell is not configured on the platform",
+  },
+  "sandboxGroupPages.shellStillResuming": {
+    message:
+      "Die Sandbox wird noch fortgesetzt. Versuche es gleich noch einmal.",
+    description:
+      "Shell error when the sandbox did not finish resuming yet, Render's words",
+  },
+  "sandboxGroupPages.shellGroupLimit": {
+    message:
+      "Diese Gruppe hat ihr Limit von {limit} laufenden Sandboxen erreicht. Stoppe eine und versuche es dann erneut.",
+    description:
+      "Shell error when the sandbox's group is at its concurrency limit; {limit} is the limit, Render's words",
+  },
+  "sandboxGroupPages.shellGroupLimitNoCount": {
+    message:
+      "Diese Gruppe hat ihr Limit laufender Sandboxen erreicht. Stoppe eine und versuche es dann erneut.",
+    description:
+      "Shell error when the sandbox's group is at its concurrency limit and the limit is unknown, Render's words",
+  },
+  "sandboxGroupPages.shellSandboxEnded": {
+    message: "Die Sandbox wurde beendet, daher kann keine Shell starten.",
+    description: "Shell error when the sandbox has ended, Render's words",
+  },
+  "sandboxGroupPages.shellNotAvailable": {
+    message:
+      "Für diese Sandbox ist keine Shell verfügbar. Sie wurde möglicherweise beendet.",
+    description: "Shell error when the sandbox is not found, Render's words",
+  },
   "sandboxGroupPages.viewInLogs": {
     message: "In Logs anzeigen",
     description:

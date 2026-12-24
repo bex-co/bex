@@ -926,8 +926,18 @@ describe.each([
   [
     "/sandbox-groups/$sandboxGroupId/",
     SandboxGroupIndexRoute,
-    { sandbox: "srv-123", tab: "shell" },
+    { sandbox: "srv-123", tab: "terminal" },
     { ...parseDatastoreLogSearch({}), sandbox: undefined, tab: undefined },
+  ],
+  [
+    "/sandbox-groups/$sandboxGroupId/",
+    SandboxGroupIndexRoute,
+    { sandbox: "sbx-dc44tha9086ovmjtv6c0", tab: "shell" },
+    {
+      ...parseDatastoreLogSearch({}),
+      sandbox: "sbx-dc44tha9086ovmjtv6c0",
+      tab: "shell",
+    },
   ],
   [
     "/sandbox-groups/$sandboxGroupId/",

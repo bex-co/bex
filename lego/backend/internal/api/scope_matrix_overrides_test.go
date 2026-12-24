@@ -204,6 +204,9 @@ var scopeClassOverrides = map[string]string{
 	"MCP create_sandbox_snapshot":                          core.OpClassSensitive,
 	"REST POST /v1/sandboxes/{id}/snapshots":               core.OpClassSensitive,
 	"GQL Mutation.createSandboxSnapshot":                   core.OpClassSensitive,
+	// The sandbox drawer's Shell ticket (w8-routine/m991): a shell runs
+	// commands in the sandbox, as its exec does.
+	"GQL Mutation.createSandboxShellSession": core.OpClassSensitive,
 
 	// Membership issuance and redemption (an invite, its resend, its
 	// redemption, a role change) are mint too: each establishes a durable

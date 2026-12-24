@@ -1,16 +1,16 @@
 # w8-routine · m991 — `ssh <sandbox-id>@ssh.bex.co` opens a shell in the caller's sandbox, and the dashboard's sandbox drawer opens a web shell, as on Render since 2026-12-23
 
-**Worker:** worker8 **Goal:** a user who registered an SSH key logs in to their own `/v1/sandboxes` sandbox with any standard SSH client, using the sandbox's id as the username, as Render's 2026-12-23 changelog says. The login passes the gate `sandboxes exec` passes. It resumes a suspended sandbox, and the sandbox does not idle-suspend while the session is open. The sandbox drawer in the dashboard opens a web shell in the same sandbox. Logins that fail say why in the SSH banner instead of a bare `Permission denied (publickey)`. The `srv-` and `ags-` paths stay byte-identical. **Status:** todo
+**Worker:** worker8 **Goal:** a user who registered an SSH key logs in to their own `/v1/sandboxes` sandbox with any standard SSH client, using the sandbox's id as the username, as Render's 2026-12-23 changelog says. The login passes the gate `sandboxes exec` passes. It resumes a suspended sandbox, and the sandbox does not idle-suspend while the session is open. The sandbox drawer in the dashboard opens a web shell in the same sandbox. Logins that fail say why in the SSH banner instead of a bare `Permission denied (publickey)`. The `srv-` and `ags-` paths stay byte-identical. **Status:** todo (t001 to t005 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Re-read Render's sandbox SSH and its dashboard Shell, and record the contract in the ledgers and ADR104 | 45m | — |
-| [t002](t002.md) | bex-api's internal verbs resolve an `sbx-` login as the key's owner, through the exec gate and the wake, and hold an open session's sandbox active | 2h | t001 |
-| [t003](t003.md) | The gateway routes an `sbx-` username to the sandbox resolver: one shell or command, a told refusal, the hold, and the revalidation | 2h | t002 |
-| [t004](t004.md) | The sandbox drawer's Shell tab opens a web shell in the sandbox, through `createSandboxShellSession` and the web shell's sandbox ticket | 2h30m | t002 |
-| [t005](t005.md) | bex's docs say how to SSH into a sandbox, with `ssh.bex.co` where Render says `ssh.oregon.render.com` | 30m | t003, t004 |
+| [t001](done/t001.md) | Re-read Render's sandbox SSH and its dashboard Shell, and record the contract in the ledgers and ADR104 — **DONE** | 45m | — |
+| [t002](done/t002.md) | bex-api's internal verbs resolve an `sbx-` login as the key's owner, through the exec gate and the wake, and hold an open session's sandbox active — **DONE** | 2h | t001 |
+| [t003](done/t003.md) | The gateway routes an `sbx-` username to the sandbox resolver: one shell or command, a told refusal, the hold, and the revalidation — **DONE** | 2h | t002 |
+| [t004](done/t004.md) | The sandbox drawer's Shell tab opens a web shell in the sandbox, through `createSandboxShellSession` and the web shell's sandbox ticket — **DONE** | 2h30m | t002 |
+| [t005](done/t005.md) | bex's docs say how to SSH into a sandbox, with `ssh.bex.co` where Render says `ssh.oregon.render.com` — **DONE** | 30m | t003, t004 |
 | [t006](t006.md) | Production walk: a login, a resume by login, a session past the idle timeout, the refusals and the dashboard Shell | 1h | t005 |
 | [t007](t007.md) | Render parity | 20m | t006 |
 | [t008](t008.md) | Simplify | 15m | t007 |
@@ -68,6 +68,16 @@ On production, in `bex-canary` as the QA user, with disposable sandboxes on the 
 
 - `bex ssh sbx-…`. The pinned Render CLI v2.46.1 has no sandbox SSH and answers upstream's `No service found with name or ID 'sbx-…'`, as Render's own CLI does. File it when Render's CLI takes a sandbox id.
 - What Render does that its docs do not yet say: `scp`, `sftp` and `-L` into a sandbox, a session's effect on the idle timeout, and the lifecycle trigger of a login's resume. t001 records what it finds, and t007 files what differs.
+
+## Implementation (2026-12-24)
+
+t001 to t005 shipped on `main`: the Render re-read and the ledgers, bex-api's two internal verbs, the gateway's `sbx-` resolver with its hold and told refusals, the web shell's sandbox ticket and the drawer's Shell tab, and the docs ([ADR104 § SSH into a sandbox](../../../docs/ADR104-sandbox-render-parity.md#ssh-into-a-sandbox-w8-routinem991)). Each task's record says what landed and how it is tested. The § Choices are settled this way:
+
+- **A login to a suspended sandbox resumes it**, with the `CONNECTION` trigger an exec's resume records. A resume past the handshake's 5 s holds the login, up to 10 minutes, with a banner that says so.
+- **A session is capped at `BEX_SSH_SESSION_TIMEOUT` (4 h)**, as a sandbox exec is. The web shell is capped the same way. A connection that opens no session channel within 30 s ends, so it holds no sandbox awake.
+- **The shell** starts where `sandboxes exec` commands start. It runs `bash -l` on a terminal where the image has bash and `sh -l` otherwise, and `<shell> -c` for a command.
+- **A session's sandbox reached by its `sbx-` id** passes exec's agent-session gate and gets the hosted sandbox's rules: one shell, no `sftp`, `scp` or `-L`, `/workspace` as its start, and no hold.
+- **The drawer's Shell tab** sits right after Logs, as on Render. bex's tabs keep their order (Events, Details, Snapshots, Logs, Shell), and Render's drawer of 2026-12-24 reads Events, Logs, Shell, Details with no Snapshots tab. t007 files that difference.
 
 ## Source + Goal linkage
 

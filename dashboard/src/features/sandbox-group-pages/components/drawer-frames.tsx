@@ -289,6 +289,7 @@ const SANDBOX_TABS = [
   { key: "details", label: "sandboxGroupPages.tabDetails" },
   { key: "snapshots", label: "sandboxGroupPages.tabSnapshots" },
   { key: "logs", label: "sandboxGroupPages.tabLogs" },
+  { key: "shell", label: "sandboxGroupPages.tabShell" },
 ] as const satisfies readonly { key: SandboxDrawerTab; label: MessageKey }[];
 
 const SANDBOX_DETAIL_ROWS = [
@@ -343,6 +344,8 @@ export function SandboxDrawerSkeleton({
           <SnapshotRowsFrame />
         ) : tab === "logs" ? (
           <SandboxLogsFrame />
+        ) : tab === "shell" ? (
+          <LoadingStatus label="sandboxGroupPages.shellConnecting" />
         ) : (
           <>
             <LoadingStatus label="sandboxGroupPages.loading" />

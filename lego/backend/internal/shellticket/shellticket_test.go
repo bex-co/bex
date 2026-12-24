@@ -236,3 +236,42 @@ func TestShellTicketNamesOneTemporaryInstance(t *testing.T) {
 		}
 	}
 }
+
+// A sandbox ticket (w8-routine/m991) names one sbx- sandbox in its workspace
+// and nothing else, and Open, the proof bex-api's sandbox verbs read for as
+// long as the shell lasts, takes it past its expiry but never with another
+// secret.
+func TestSandboxTicketNamesOneSandboxInItsWorkspace(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	const sandbox = "sbx-d4ae2ab0f8cs73a9ejo0"
+	claims := func(c Claims) Claims {
+		c.Subject, c.IssuedAt, c.ExpiresAt = "user-1", now.Unix(), now.Add(time.Minute).Unix()
+		return c
+	}
+	token := mint(t, claims(Claims{SandboxID: sandbox, WorkspaceID: "tea-a"}))
+	got, err := Verify(testSecret, token, now)
+	if err != nil || got.SandboxID != sandbox || got.WorkspaceID != "tea-a" || got.Username() != sandbox {
+		t.Fatalf("Verify a sandbox ticket = %+v (username %q), %v", got, got.Username(), err)
+	}
+	for name, c := range map[string]Claims{
+		"no workspace":                {SandboxID: sandbox},
+		"a workspace alone":           {WorkspaceID: "tea-a"},
+		"a sandbox and a service":     {SandboxID: sandbox, WorkspaceID: "tea-a", ServiceID: "srv-d4ae2ab0f8cs73a9ejo0"},
+		"a sandbox and a session":     {SandboxID: sandbox, WorkspaceID: "tea-a", SessionID: "ags-d4ae2ab0f8cs73a9ejo0"},
+		"a service id as the sandbox": {SandboxID: "srv-d4ae2ab0f8cs73a9ejo0", WorkspaceID: "tea-a"},
+		"a pod name as the sandbox":   {SandboxID: sandbox + "-0", WorkspaceID: "tea-a"},
+	} {
+		if _, err := Verify(testSecret, mint(t, claims(c)), now); !errors.Is(err, ErrMalformed) {
+			t.Errorf("%s: Verify = %v, want ErrMalformed", name, err)
+		}
+	}
+	if _, err := Verify(testSecret, token, now.Add(time.Hour)); err == nil {
+		t.Fatal("Verify took an expired ticket")
+	}
+	if got, err := Open(testSecret, token); err != nil || got.SandboxID != sandbox {
+		t.Fatalf("Open an expired ticket = %+v, %v; want its claims", got, err)
+	}
+	if _, err := Open([]byte("another-secret"), token); !errors.Is(err, ErrSignature) {
+		t.Fatalf("Open with another secret = %v, want ErrSignature", err)
+	}
+}

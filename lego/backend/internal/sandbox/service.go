@@ -164,10 +164,16 @@ type SandboxEgress interface {
 // every verb returns ErrSandboxesUnavailable (BEX_OPENSANDBOX_URL unset).
 type Service struct {
 	*core.Base
-	Client      *Client
-	Keys        KeyProvider
-	Templates   map[string]Template
-	DefaultPlan Plan
+	// ShellTicketSecret and ShellWSURL mint the sandbox drawer's Shell
+	// ticket and name the gateway's WebSocket (w8-routine/m991), as for a
+	// service's Shell (BEX_SHELL_TICKET_SECRET, BEX_SHELL_WS_URL). Unset,
+	// createSandboxShellSession answers the shell unavailable.
+	ShellTicketSecret []byte
+	ShellWSURL        string
+	Client            *Client
+	Keys              KeyProvider
+	Templates         map[string]Template
+	DefaultPlan       Plan
 	// DefaultTemplate is used when a create names no template — the Render CLI's
 	// `ea sandbox create` sends only a plan (no template flag exists), so an empty
 	// template must resolve to a registered default rather than 400 (w3/m32 t009).

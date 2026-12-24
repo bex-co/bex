@@ -47,8 +47,9 @@ type ShellSession struct {
 
 // RecordShellEvent writes s's verb row, core.AuditVerbStartShell or
 // core.AuditVerbEndShell (Render's StartShellEvent and EndShellEvent), in the
-// target's workspace audit log. An agent-session sandbox is not a service
-// shell (its reference product is Devin, not Render) and records nothing. The
+// target's workspace audit log, naming the service and instance, or a
+// sandbox. An agent-session sandbox is not a service shell (its reference
+// product is Devin, not Render) and records nothing. The
 // write is bounded and fail-open (core.RecordAuditEvent): a failed write is
 // logged and never blocks or ends the session. A nil sink records nothing.
 func RecordShellEvent(sink core.AuditSink, verb string, s ShellSession, at time.Time) {
@@ -56,11 +57,17 @@ func RecordShellEvent(sink core.AuditSink, verb string, s ShellSession, at time.
 		return
 	}
 	workspace := cmp.Or(s.Target.OwnerID, core.DefaultTenant)
+	// A /v1/sandboxes sandbox's shell names the sandbox, which has no
+	// instances (w8-routine/m991).
+	target, instance := core.ServiceTarget(s.Target.ServiceID), s.Target.ID
+	if s.Target.HostedSandbox {
+		target, instance = core.SandboxTarget(s.Target.ID), ""
+	}
 	core.RecordAuditEvent(context.Background(), sink, core.AuditEvent{
 		ID:     ids.Derive(ids.Audit, s.ID, verb),
 		Caller: s.Subject, CallerMethod: s.Method, Verb: verb,
-		Resource: core.WorkspaceObject(workspace), Target: core.ServiceTarget(s.Target.ServiceID),
+		Resource: core.WorkspaceObject(workspace), Target: target,
 		Outcome: core.AuditAllowed, At: at,
-		SourceIP: s.SourceIP, UserAgent: core.AuditUserAgent(s.UserAgent), InstanceID: s.Target.ID,
+		SourceIP: s.SourceIP, UserAgent: core.AuditUserAgent(s.UserAgent), InstanceID: instance,
 	})
 }

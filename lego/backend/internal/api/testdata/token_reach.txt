@@ -76,6 +76,7 @@ GQL Mutation.createSSHKey = app: none; bex client: bex.write; role: can_manage_s
 GQL Mutation.createSandbox = app: bex.write; role: can_create; key: sandboxes.manage
 GQL Mutation.createSandboxGroup = app: bex.write; role: can_create; key: sandboxes.groups
 GQL Mutation.createSandboxGroupCredential = app: bex.write; role: can_create; key: sandboxes.credentials
+GQL Mutation.createSandboxShellSession = app: bex.write+bex.sensitive; role: can_create+can_view_sensitive; key: sandboxes.exec
 GQL Mutation.createSandboxSnapshot = app: bex.write+bex.sensitive; role: can_create; key: sandboxes.snapshots
 GQL Mutation.createSavedSearch = app: bex.write; role: can_create; key: projects.manage
 GQL Mutation.createService = app: bex.write; app, every call: bex.read+bex.write; role: can_create; role, every call: can_create+can_view; key: services.manage

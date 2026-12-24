@@ -26,19 +26,25 @@ import (
 
 // CompositeResolver routes an SSH username to the resolver that owns its id kind
 // (ADR054 D1): a well-formed agent-session id (`ags-<xid>`) goes to the
-// agent-session sandbox resolver; everything else — App ids (`srv-<xid>` /
+// agent-session sandbox resolver; a sandbox id (`sbx-<xid>`, and the
+// suffixed forms its resolver refuses) to the sandbox resolver
+// (w8-routine/m991); everything else — App ids (`srv-<xid>` /
 // `srv-<xid>-<instance>`) AND malformed usernames — goes to Apps, whose
 // ResolveSSHSession keeps its authorize-before-parse contract unchanged. Routing
-// only a POSITIVELY-identified ags id away from Apps is what makes the srv-…
-// path byte-identical to before this feature.
+// only a POSITIVELY-identified ags or sbx id away from Apps is what makes the
+// srv-… path byte-identical to before these features.
 type CompositeResolver struct {
 	Apps          TargetResolver
 	AgentSessions TargetResolver
+	Sandboxes     TargetResolver
 }
 
 func (c CompositeResolver) ResolveSSHSession(ctx context.Context, username string) (apps.SSHInstanceTarget, error) {
-	if c.AgentSessions != nil && AgentSessionUsername(username) {
+	switch {
+	case c.AgentSessions != nil && AgentSessionUsername(username):
 		return c.AgentSessions.ResolveSSHSession(ctx, username)
+	case c.Sandboxes != nil && SandboxUsername(username):
+		return c.Sandboxes.ResolveSSHSession(ctx, username)
 	}
 	return c.Apps.ResolveSSHSession(ctx, username)
 }

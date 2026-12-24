@@ -125,6 +125,9 @@ var sandboxGroupGQLType = graphql.NewObject(graphql.ObjectConfig{
 		// What deleting the group takes with it, counted as Render's
 		// SandboxGroupDeletionSummary does (w6/281).
 		"deletionSummary": deletionSummaryField,
+		// Render's permissions { accessShell { permissionLevel message } },
+		// which the sandbox drawer's Shell reads (w8-routine/m991).
+		"permissions": sandboxGroupPermissionsField,
 	},
 })
 
@@ -172,6 +175,7 @@ func (s *Service) withGroupCounters(g Group, workspaceBoxes func(context.Context
 		}
 		return s.GroupDeletionSummary(wsCtx, g.ID)
 	}
+	g.shellAccess = func(ctx context.Context) ShellPermission { return s.shellAccess(ctx, g) }
 	// A deployment that keeps no credentials has no count: its panel draws
 	// their unavailable state, not a list. The parent resolver already held
 	// the caller to can_view (or can_create), all a list needs.

@@ -415,5 +415,6 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 	maps.Copy(fields, s.credentialMutationFields())
 	maps.Copy(fields, s.imageMutationFields())
 	maps.Copy(fields, s.snapshotMutationFields())
+	maps.Copy(fields, s.shellMutationFields())
 	return s.limitedFields("Mutation", fields)
 }

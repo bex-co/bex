@@ -222,6 +222,14 @@ spec:
             # Unreachable, the login keeps the "not running" banner.
             - name: BEX_AGENT_SESSION_WAKE_API_URL
               value: http://__AGENT_HOST_API_HOST__:__AGENT_HOST_API_PORT__/v1/agent-session-wake
+            # w8-routine/m991: an sbx- login and the sandbox drawer's Shell
+            # resolve and hold their sandbox through bex-api's internal verbs
+            # on the same listener. Unreachable, the login is told SSH into
+            # sandboxes is unavailable.
+            - name: BEX_SANDBOX_SSH_API_URL
+              value: http://__AGENT_HOST_API_HOST__:__AGENT_HOST_API_PORT__/v1/sandbox-ssh-resolve
+            - name: BEX_SANDBOX_SSH_HOLD_API_URL
+              value: http://__AGENT_HOST_API_HOST__:__AGENT_HOST_API_PORT__/v1/sandbox-ssh-hold
             # Agent-session conversation transport (ADR047 D9). dev-env.sh
             # port-forwards this listener to the host so the dashboard's
             # useChat can reach it; the CORS origin is the dev-N dashboard.

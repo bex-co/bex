@@ -27,46 +27,61 @@ import (
 type recordingResolver struct {
 	name   string
 	seen   string
+	calls  int
 	target apps.SSHInstanceTarget
 }
 
 func (r *recordingResolver) ResolveSSHSession(_ context.Context, username string) (apps.SSHInstanceTarget, error) {
 	r.seen = username
+	r.calls++
 	return r.target, nil
 }
 
 func TestCompositeRoutesByIDKind(t *testing.T) {
 	agsID := ids.New(ids.AgentSession)
 	srvID := ids.New(ids.Service)
+	sbxID := ids.New(ids.Sandbox)
+	shlID := ids.New(ids.Shell)
 	cases := []struct {
 		name     string
 		username string
-		wantAgg  bool // routed to AgentSessions?
+		want     string // the resolver it reaches
 	}{
-		{"agent session id", agsID, true},
-		{"bare service id", srvID, false},
-		{"service instance id", srvID + "-abcd", false},
-		{"malformed username", "not-an-id", false},
-		{"empty username", "", false},
-		{"single segment", "root", false},
+		{"agent session id", agsID, "agent"},
+		{"bare service id", srvID, "apps"},
+		{"service instance id", srvID + "-abcd", "apps"},
+		{"ephemeral shell", shlID + "." + srvID, "apps"},
+		{"sandbox id", sbxID, "sandbox"},
+		{"sandbox id with a pod suffix", sbxID + "-0", "sandbox"},
+		{"bare sandbox prefix", "sbx-", "apps"},
+		{"sandbox prefix, no xid", "sbx-abc", "apps"},
+		{"malformed username", "not-an-id", "apps"},
+		{"empty username", "", "apps"},
+		{"single segment", "root", "apps"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			appsR := &recordingResolver{name: "apps"}
-			agentR := &recordingResolver{name: "agent"}
-			c := CompositeResolver{Apps: appsR, AgentSessions: agentR}
+			resolvers := map[string]*recordingResolver{"apps": {}, "agent": {}, "sandbox": {}}
+			c := CompositeResolver{Apps: resolvers["apps"], AgentSessions: resolvers["agent"], Sandboxes: resolvers["sandbox"]}
 			if _, err := c.ResolveSSHSession(context.Background(), tc.username); err != nil {
 				t.Fatalf("resolve: %v", err)
 			}
-			routedToAgent := agentR.seen == tc.username && appsR.seen == ""
-			routedToApps := appsR.seen == tc.username && agentR.seen == ""
-			if tc.wantAgg && !routedToAgent {
-				t.Fatalf("username %q should route to AgentSessions (apps.seen=%q agent.seen=%q)", tc.username, appsR.seen, agentR.seen)
-			}
-			if !tc.wantAgg && !routedToApps {
-				t.Fatalf("username %q should route to Apps (apps.seen=%q agent.seen=%q)", tc.username, appsR.seen, agentR.seen)
+			for name, r := range resolvers {
+				if want := name == tc.want; (r.seen == tc.username && r.calls == 1) != want || (!want && r.calls != 0) {
+					t.Fatalf("username %q reached %s %d times, want it only at %s", tc.username, name, r.calls, tc.want)
+				}
 			}
 		})
+	}
+}
+
+// Without a sandbox resolver (the gateway predates it), an sbx- username
+// goes to Apps as before.
+func TestCompositeNilSandboxResolverFallsThroughToApps(t *testing.T) {
+	appsR := &recordingResolver{}
+	sbxID := ids.New(ids.Sandbox)
+	if _, err := (CompositeResolver{Apps: appsR}).ResolveSSHSession(context.Background(), sbxID); err != nil || appsR.seen != sbxID {
+		t.Fatalf("nil sandbox resolver: apps.seen=%q err=%v", appsR.seen, err)
 	}
 }
 

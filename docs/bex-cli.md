@@ -410,6 +410,17 @@ Workspace skills are what cloud sessions read; skills for the coding agents on y
 - **Package-manager installs are left alone.** When the binary lives under a Homebrew path (Cellar / `opt/homebrew` / Linuxbrew), `bex upgrade` prints `brew upgrade bex` instead of overwriting files the package manager owns.
 - Signature verification is in-process (no `cosign` binary required) and **fail-closed**: if the sigstore trusted root can't be fetched, or the signature/identity/checksum doesn't verify, the upgrade aborts.
 
+## SSH into a sandbox
+
+Render's changelog of 2026-12-23 says to "connect using any standard SSH client with your sandbox's ID as the SSH username: `ssh sbx-abc123@ssh.oregon.render.com`". On bex use the same username on bex's one SSH host, with the key you registered for services:
+
+```sh
+ssh sbx-…@ssh.bex.co
+ssh sbx-…@ssh.bex.co 'echo ok'
+```
+
+The shell starts where `bex sandboxes exec` commands start, and a suspended sandbox resumes when you log in. A login that cannot open says why in the banner. The sandbox drawer in the dashboard has a Shell tab that opens the same shell in the browser. `bex ssh sbx-…` keeps the pinned Render CLI's answer, `No service found with name or ID 'sbx-…'`, as Render's own CLI does: it has no sandbox SSH. The details are [ADR104 § SSH into a sandbox](ADR104-sandbox-render-parity.md#ssh-into-a-sandbox-w8-routinem991).
+
 ## Canceling a running query over `bex psql`
 
 Pressing Ctrl+C in `bex psql` (and in any psql connected to a `*.db.bex.co` external URL) does **not** stop the running statement: psql, including 18.x, sends PostgreSQL's legacy cancel request, a plaintext packet with no TLS server name. bex's shared external endpoint routes every connection by TLS SNI and never decrypts it (ADR009 § TLS passthrough), so that packet has nowhere to go. The query runs to completion and the session stays usable. This is a user-signed difference from Render (w8-routine/m87, ADR018).

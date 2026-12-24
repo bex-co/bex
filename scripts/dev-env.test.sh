@@ -137,6 +137,9 @@ assert "ssh-gateway asks the host bex-api about API key grants" \
 # w10/m597: the session wake verb likewise, or a closed session's login gets the banner.
 assert "ssh-gateway asks the host bex-api to wake a closed agent session" \
   "grep -A1 'name: BEX_AGENT_SESSION_WAKE_API_URL' scripts/dev-env/agent/ssh-gateway.yaml | grep -q '__AGENT_HOST_API_HOST__:__AGENT_HOST_API_PORT__/v1/agent-session-wake'"
+# w8-routine/m991: the sandbox SSH verbs likewise, or an sbx- login is told SSH into sandboxes is unavailable.
+assert "ssh-gateway asks the host bex-api to resolve and hold an sbx- login's sandbox" \
+  "grep -A1 'name: BEX_SANDBOX_SSH_API_URL' scripts/dev-env/agent/ssh-gateway.yaml | grep -q '__AGENT_HOST_API_HOST__:__AGENT_HOST_API_PORT__/v1/sandbox-ssh-resolve' && grep -A1 'name: BEX_SANDBOX_SSH_HOLD_API_URL' scripts/dev-env/agent/ssh-gateway.yaml | grep -q '__AGENT_HOST_API_HOST__:__AGENT_HOST_API_PORT__/v1/sandbox-ssh-hold'"
 # The egress proxy refuses node addresses and answers 503 while it can read no
 # Node list, so without this grant every full-tier request in a dev-N fails.
 assert "ssh-gateway may list Nodes for the outbound proxies' node-address floor" \

@@ -156,12 +156,15 @@ var rateClasses = map[string]RateClass{
 	"REST POST /v1/shared-filesystems":                                                 RateClassWrite,
 	"REST DELETE /v1/shared-filesystems/{sharedFilesystemId}":                          RateClassWrite,
 
-	"GQL Mutation.createSandbox":                 RateClassCreate,
-	"GQL Mutation.suspendSandbox":                RateClassWrite,
-	"GQL Mutation.terminateSandbox":              RateClassTerminate,
-	"GQL Mutation.exposeSandboxPort":             RateClassWrite,
-	"GQL Mutation.hideSandboxPort":               RateClassWrite,
-	"GQL Mutation.stopSandboxExecution":          RateClassWrite,
+	"GQL Mutation.createSandbox":        RateClassCreate,
+	"GQL Mutation.suspendSandbox":       RateClassWrite,
+	"GQL Mutation.terminateSandbox":     RateClassTerminate,
+	"GQL Mutation.exposeSandboxPort":    RateClassWrite,
+	"GQL Mutation.hideSandboxPort":      RateClassWrite,
+	"GQL Mutation.stopSandboxExecution": RateClassWrite,
+	// The drawer's Shell runs commands in the sandbox, as an exec does
+	// (w8-routine/m991).
+	"GQL Mutation.createSandboxShellSession":     RateClassExec,
 	"GQL Mutation.createSandboxSnapshot":         RateClassCapture,
 	"GQL Query.sandboxes":                        RateClassRead,
 	"GQL Query.sandbox":                          RateClassRead,
