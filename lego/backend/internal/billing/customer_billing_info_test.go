@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -942,4 +943,21 @@ func countPostBodies(reqs []struct {
 		}
 	}
 	return out
+}
+
+// update_billing_info states each field's length bound in text, which is all
+// an agent reads before it writes one (w34-routine/567).
+func TestBillingInfoArgumentsStateTheirLengths(t *testing.T) {
+	states := func(typ reflect.Type, name string, limit int) {
+		t.Helper()
+		field, _ := typ.FieldByName(name)
+		described := field.Tag.Get("jsonschema")
+		if want := fmt.Sprintf("at most %d characters", limit); !strings.Contains(described, want) {
+			t.Errorf("%s.%s = %q, want it to state %q", typ.Name(), name, described, want)
+		}
+	}
+	for _, name := range []string{"Line1", "Line2", "City", "State", "PostalCode"} {
+		states(reflect.TypeFor[billingAddressArgs](), name, maxAddressFieldLength)
+	}
+	states(reflect.TypeFor[BillingTaxID](), "Value", maxTaxIDValueLength)
 }

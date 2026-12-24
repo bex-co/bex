@@ -58,8 +58,8 @@ func ValidateCIDRs(cidrs []string) error {
 // store row carry {cidr, description} entries), and an empty description reads
 // back empty — never fabricated.
 type IPAllowListEntry struct {
-	CIDRBlock   string `json:"cidrBlock"`
-	Description string `json:"description"`
+	CIDRBlock   string `json:"cidrBlock" jsonschema:"the IPv4 or IPv6 range to allow, in CIDR form: 203.0.113.0/24, or 203.0.113.7/32 for one address"`
+	Description string `json:"description" jsonschema:"a note shown with the range, in any words; an empty string for none"`
 }
 
 // AllowListToSpec / AllowListFromSpec convert between the wire entries and the

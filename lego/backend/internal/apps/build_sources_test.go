@@ -2466,3 +2466,23 @@ func TestABuildSourceReturnsFromAnImageOnANativeRuntime(t *testing.T) {
 		t.Fatalf("back on git = %+v, want go with no Docker settings", got.Git)
 	}
 }
+
+// The Build Source tools state the runtimes and the build filter's bound in
+// text, which is all an agent reads before it sends one (w34-routine/567).
+func TestBuildSourceArgumentsStateWhatTheyAccept(t *testing.T) {
+	states := func(typ reflect.Type, name string, stated ...string) {
+		t.Helper()
+		field, _ := typ.FieldByName(name)
+		described := field.Tag.Get("jsonschema")
+		for _, want := range stated {
+			if !strings.Contains(described, want) {
+				t.Errorf("%s.%s = %q, want it to state %q", typ.Name(), name, described, want)
+			}
+		}
+	}
+	states(reflect.TypeFor[BuildSourceGit](), "Runtime", buildSourceRuntimes...)
+	states(reflect.TypeFor[BuildSourceGitPatch](), "Runtime", buildSourceRuntimes...)
+	globs := fmt.Sprintf("at most %d", maxBuildFilterGlobs)
+	states(reflect.TypeFor[BuildFilterView](), "Paths", globs)
+	states(reflect.TypeFor[BuildFilterView](), "IgnoredPaths", globs)
+}

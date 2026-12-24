@@ -19,7 +19,9 @@ package postgres
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -77,5 +79,10 @@ func TestReadReplicaNameVectors(t *testing.T) {
 	}
 	if readReplicaNameMaxLength != 35 {
 		t.Fatalf("readReplicaNameMaxLength = %d; the vectors' 35/36 boundary assumes 63 - len(\"dpg-<20>-ro-\")", readReplicaNameMaxLength)
+	}
+	// MCP's readReplicas[].name states the bound in text (w34-routine/567).
+	described := reflect.TypeFor[ReadReplicaInput]().Field(0).Tag.Get("jsonschema")
+	if want := fmt.Sprintf("1 to %d lowercase letters", readReplicaNameMaxLength); !strings.Contains(described, want) {
+		t.Errorf("ReadReplicaInput.Name = %q, want it to state %q", described, want)
 	}
 }

@@ -28,14 +28,14 @@ import (
 // Omitted entries are preserved, and a rename carries the existing opaque
 // value without returning it to the caller.
 type EnvVarPatch struct {
-	Key     string `json:"key"`
-	FromKey string `json:"fromKey,omitempty"`
-	Value   string `json:"value,omitempty"`
+	Key     string `json:"key" jsonschema:"the variable to set or delete, or the new name in a rename: at most 253 letters, digits, hyphens, underscores or periods, not starting with \"..\". Each entry sends exactly one of value, generateValue, fromKey or delete; a variable no entry names is kept"`
+	FromKey string `json:"fromKey,omitempty" jsonschema:"renames this stored variable to key and keeps its value; refused when key is already stored, unless an earlier entry deletes it"`
+	Value   string `json:"value,omitempty" jsonschema:"the new value; an empty string is a value. KEY=value at most 131071 bytes, with no NUL byte"`
 	// ValueSet distinguishes an explicit empty literal from an omitted value.
 	// It is populated by JSON adapters and explicit internal constructors.
 	ValueSet      bool `json:"-"`
-	GenerateValue bool `json:"generateValue,omitempty"`
-	Delete        bool `json:"delete,omitempty"`
+	GenerateValue bool `json:"generateValue,omitempty" jsonschema:"true to store a random value, 256 bits in base64"`
+	Delete        bool `json:"delete,omitempty" jsonschema:"true to remove the variable"`
 }
 
 func (p *EnvVarPatch) UnmarshalJSON(data []byte) error {
@@ -99,13 +99,13 @@ func SecretFileContent(name string, content *string) (string, error) {
 }
 
 type SecretFilePatch struct {
-	Name     string `json:"name"`
-	FromName string `json:"fromName,omitempty"`
-	Content  string `json:"content,omitempty"`
+	Name     string `json:"name" jsonschema:"the file to write or delete, or the new name in a rename; a service reads it at /etc/secrets/<name>: at most 253 letters, digits, hyphens, underscores or periods, not starting with \"..\". Each entry sends exactly one of content, fromName or delete; a file no entry names is kept"`
+	FromName string `json:"fromName,omitempty" jsonschema:"renames this stored file to name and keeps its contents; refused when name is already stored, unless an earlier entry deletes it"`
+	Content  string `json:"content,omitempty" jsonschema:"the file's whole new contents; an empty string makes an empty file. All files together hold at most 1 MiB"`
 	// ContentSet distinguishes an explicit empty file from an omitted content,
 	// as EnvVarPatch.ValueSet does for a value.
 	ContentSet bool `json:"-"`
-	Delete     bool `json:"delete,omitempty"`
+	Delete     bool `json:"delete,omitempty" jsonschema:"true to remove the file"`
 }
 
 func (p *SecretFilePatch) UnmarshalJSON(data []byte) error {

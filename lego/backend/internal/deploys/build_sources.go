@@ -110,8 +110,8 @@ const (
 
 // BuildDeployScope is Render's trigger-build-source-build deploy body object.
 type BuildDeployScope struct {
-	ServiceScope string    `json:"serviceScope"`
-	ServiceIDs   *[]string `json:"serviceIds,omitempty"`
+	ServiceScope string    `json:"serviceScope" jsonschema:"which linked services deploy the build: autodeploy_only (those with auto-deploy on), none, or custom (those serviceIds names)"`
+	ServiceIDs   *[]string `json:"serviceIds,omitempty" jsonschema:"the services to deploy (srv-… or crn-…), each linked to this build source; required with custom and refused with any other scope. A suspended one is skipped"`
 }
 
 // BuildDeployRef is one entry of Render's trigger-build-source-build 201

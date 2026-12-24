@@ -82,23 +82,23 @@ func (b *buildSourceCreate) scope() string {
 
 // BuildSourceGit is Render's git-backed build source configuration.
 type BuildSourceGit struct {
-	RepoURL              string           `json:"repoUrl,omitempty"`
-	Branch               string           `json:"branch,omitempty"`
-	BuildCommand         string           `json:"buildCommand,omitempty"`
-	BuildFilter          *BuildFilterView `json:"buildFilter,omitempty"`
-	DockerContext        string           `json:"dockerContext,omitempty"`
-	DockerfilePath       string           `json:"dockerfilePath,omitempty"`
-	Runtime              string           `json:"runtime,omitempty"`
-	RegistryCredentialID *string          `json:"registryCredentialId,omitempty"`
-	Region               string           `json:"region,omitempty"`
-	RootDir              string           `json:"rootDir,omitempty"`
+	RepoURL              string           `json:"repoUrl,omitempty" jsonschema:"the repository to build, which a create requires: an https URL with no credentials in it, or a GitHub SSH URL (git@github.com:owner/repo.git)"`
+	Branch               string           `json:"branch,omitempty" jsonschema:"the branch to build; default the repository's default branch"`
+	BuildCommand         string           `json:"buildCommand,omitempty" jsonschema:"the command a native runtime builds with; omitted or empty runs none. Refused with docker"`
+	BuildFilter          *BuildFilterView `json:"buildFilter,omitempty" jsonschema:"which changed files make a push to the branch start a build; omitted, any file under rootDir does"`
+	DockerContext        string           `json:"dockerContext,omitempty" jsonschema:"docker only: the build context directory, relative to rootDir; default rootDir itself"`
+	DockerfilePath       string           `json:"dockerfilePath,omitempty" jsonschema:"docker only: the path to the Dockerfile, relative to rootDir; default Dockerfile"`
+	Runtime              string           `json:"runtime,omitempty" jsonschema:"what builds the repository, which a create requires: docker, elixir, go, node, python, ruby or rust"`
+	RegistryCredentialID *string          `json:"registryCredentialId,omitempty" jsonschema:"docker only: the stored credential that pulls a private FROM image, by id (list_registry_credentials); omitted, images are pulled anonymously"`
+	Region               string           `json:"region,omitempty" jsonschema:"Render region: frankfurt, ohio, oregon, singapore or virginia; default frankfurt. It is recorded and read back, and does not change where the build runs"`
+	RootDir              string           `json:"rootDir,omitempty" jsonschema:"the directory to build from, relative to the repository root and not starting with /; default the root"`
 }
 
 // BuildSourceImage is Render's image-backed build source configuration.
 type BuildSourceImage struct {
-	OwnerID              string  `json:"ownerId,omitempty"`
-	ImageURL             string  `json:"imageUrl,omitempty"`
-	RegistryCredentialID *string `json:"registryCredentialId,omitempty"`
+	OwnerID              string  `json:"ownerId,omitempty" jsonschema:"the build source's own workspace (tea-…), which is the default; any other is refused"`
+	ImageURL             string  `json:"imageUrl,omitempty" jsonschema:"the prebuilt image, by tag or digest, such as ghcr.io/acme/api:1.4; required except to update a source that already has an image"`
+	RegistryCredentialID *string `json:"registryCredentialId,omitempty" jsonschema:"the stored credential that pulls a private image, by id (list_registry_credentials); empty for none. Omitted, a new source pulls anonymously and an update keeps the one it has"`
 }
 
 // BuildSourceServiceLink names a service linked to a build source.
@@ -157,16 +157,16 @@ type CreateBuildSourceRequest struct {
 // omitted (nil) preserves the stored value, while an explicit "" clears or
 // resets optional fields, matching ServicePatch (w36/m836).
 type BuildSourceGitPatch struct {
-	RepoURL              *string          `json:"repoUrl,omitempty"`
-	Branch               *string          `json:"branch,omitempty"`
-	BuildCommand         *string          `json:"buildCommand,omitempty"`
-	BuildFilter          *BuildFilterView `json:"buildFilter,omitempty"`
-	DockerContext        *string          `json:"dockerContext,omitempty"`
-	DockerfilePath       *string          `json:"dockerfilePath,omitempty"`
-	Runtime              *string          `json:"runtime,omitempty"`
-	RegistryCredentialID *string          `json:"registryCredentialId,omitempty"`
-	Region               *string          `json:"region,omitempty"`
-	RootDir              *string          `json:"rootDir,omitempty"`
+	RepoURL              *string          `json:"repoUrl,omitempty" jsonschema:"the repository to build, required to switch an image source to git: an https URL with no credentials in it, or a GitHub SSH URL (git@github.com:owner/repo.git)"`
+	Branch               *string          `json:"branch,omitempty" jsonschema:"the branch to build. Omitted, it stays, or becomes the new repository's default branch when repoUrl names another one; empty returns to that default, or to main on the same repository"`
+	BuildCommand         *string          `json:"buildCommand,omitempty" jsonschema:"the command a native runtime builds with; empty runs none. Refused with docker"`
+	BuildFilter          *BuildFilterView `json:"buildFilter,omitempty" jsonschema:"replaces which changed files make a push to the branch start a build; both lists empty removes the filter"`
+	DockerContext        *string          `json:"dockerContext,omitempty" jsonschema:"docker only: the build context directory, relative to rootDir; empty returns to rootDir itself"`
+	DockerfilePath       *string          `json:"dockerfilePath,omitempty" jsonschema:"docker only: the path to the Dockerfile, relative to rootDir; empty returns to Dockerfile"`
+	Runtime              *string          `json:"runtime,omitempty" jsonschema:"what builds the repository: docker, elixir, go, node, python, ruby or rust. A move to docker drops the build command, and a move off docker drops dockerfilePath and dockerContext"`
+	RegistryCredentialID *string          `json:"registryCredentialId,omitempty" jsonschema:"docker only: the stored credential that pulls a private FROM image, by id (list_registry_credentials); empty removes it. Omitted, it stays, unless repoUrl is sent, which removes it"`
+	Region               *string          `json:"region,omitempty" jsonschema:"only to switch an image source to git, refused otherwise. Render region: frankfurt, ohio, oregon, singapore or virginia; default the one the source has. It is recorded and read back, and does not change where the build runs"`
+	RootDir              *string          `json:"rootDir,omitempty" jsonschema:"the directory to build from, relative to the repository root and not starting with /; empty returns to the root"`
 }
 
 // UpdateBuildSourceRequest is Render's update-build-source body: each

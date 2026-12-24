@@ -44,11 +44,11 @@ type billingInfoArgs struct {
 // billingAddressArgs is BillingAddress with every line but the country
 // optional.
 type billingAddressArgs struct {
-	Line1      string `json:"line1,omitempty"`
-	Line2      string `json:"line2,omitempty"`
-	City       string `json:"city,omitempty"`
-	State      string `json:"state,omitempty"`
-	PostalCode string `json:"postalCode,omitempty"`
+	Line1      string `json:"line1,omitempty" jsonschema:"street address or PO box, at most 200 characters"`
+	Line2      string `json:"line2,omitempty" jsonschema:"apartment, suite, unit or building, at most 200 characters"`
+	City       string `json:"city,omitempty" jsonschema:"city, town or district, at most 200 characters"`
+	State      string `json:"state,omitempty" jsonschema:"state, province, county or region, at most 200 characters"`
+	PostalCode string `json:"postalCode,omitempty" jsonschema:"ZIP or postal code, at most 200 characters"`
 	Country    string `json:"country" jsonschema:"ISO 3166-1 alpha-2 country code, such as DE or US"`
 }
 

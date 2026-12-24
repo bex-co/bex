@@ -1262,8 +1262,8 @@ func canonicalHost(value string) string {
 // output, and blueprint decode — no per-surface duplicate. Both arrays are
 // present (never null) when the object is, matching Render's required fields.
 type BuildFilterView struct {
-	Paths        []string `json:"paths"`
-	IgnoredPaths []string `json:"ignoredPaths"`
+	Paths        []string `json:"paths" jsonschema:"include globs relative to the repository root, such as src/**, at most 100: a push builds only when a changed file matches one, even outside rootDir. [] includes every file under rootDir"`
+	IgnoredPaths []string `json:"ignoredPaths" jsonschema:"exclude globs relative to the repository root, such as docs/**, at most 100: a changed file that matches one never starts a build, even if it also matches paths. [] excludes none"`
 }
 
 // buildFilterView projects the CR spec onto the neutral view. A nil or all-empty
@@ -1304,6 +1304,9 @@ func normalizeBuildFilter(in *BuildFilterView) (*appv1alpha1.BuildFilterSpec, er
 	return &appv1alpha1.BuildFilterSpec{Paths: paths, IgnoredPaths: ignored}, nil
 }
 
+// maxBuildFilterGlobs bounds each buildFilter list; BuildFilterView states it.
+const maxBuildFilterGlobs = 100
+
 // cleanGlobs trims and validates one buildFilter list, dropping empty entries and
 // rejecting a malformed or over-long glob at the API boundary (so the webhook
 // matcher never sees a pattern it can't compile). A refusal names the entry's
@@ -1320,8 +1323,8 @@ func cleanGlobs(field string, globs []string) ([]string, error) {
 		}
 		out = append(out, g)
 	}
-	if len(out) > 100 {
-		return nil, fmt.Errorf("%w: buildFilter.%s has too many patterns (max 100)", core.ErrBadRequest, field)
+	if len(out) > maxBuildFilterGlobs {
+		return nil, fmt.Errorf("%w: buildFilter.%s has too many patterns (max %d)", core.ErrBadRequest, field, maxBuildFilterGlobs)
 	}
 	return out, nil
 }

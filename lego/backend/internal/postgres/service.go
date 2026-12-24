@@ -363,7 +363,7 @@ type ReadReplicaConnectionInfo struct {
 
 // ReadReplicaInput is one item in CreatePostgresRequest.ReadReplicas.
 type ReadReplicaInput struct {
-	Name string `json:"name"`
+	Name string `json:"name" jsonschema:"the replica's name, unique in the list. A new one is 1 to 35 lowercase letters, digits or hyphens, starting and ending with a letter or digit, and becomes part of its hostname. In an update, a name the database already has keeps that replica"`
 }
 
 // PostgresConnectionInfo mirrors Render's postgresConnectionInfo schema.

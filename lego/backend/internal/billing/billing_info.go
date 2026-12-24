@@ -51,8 +51,8 @@ type BillingAddress struct {
 // BillingTaxID is a VAT or tax ID typed as one of Stripe's customer tax ID
 // types (eu_vat, gb_vat, us_ein, …).
 type BillingTaxID struct {
-	Type  string `json:"type"`
-	Value string `json:"value"`
+	Type  string `json:"type" jsonschema:"a Stripe customer tax ID type, such as eu_vat, gb_vat or us_ein"`
+	Value string `json:"value" jsonschema:"the VAT or tax ID itself, such as DE123456789 for eu_vat: at most 64 characters, in the form its type requires"`
 }
 
 // BillingInfo is a workspace's billing info as REST, GraphQL and MCP serve

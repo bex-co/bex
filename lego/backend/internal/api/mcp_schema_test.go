@@ -19,12 +19,19 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/deploys"
+	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 )
 
 // TestMCPSchemasHaveNoByteArrays guards w6/m398. jsonschema-go infers a
@@ -355,9 +362,11 @@ func assertApproveBlueprintManualEnvVarsSchema(t *testing.T, raw []byte) {
 func TestMCPSchemasHaveNoUntypedInputProperties(t *testing.T) {
 	sawTriggerBuild := false
 	walkListedInputSchemas(t, func(endpoint, tool string, schema map[string]any) {
-		for _, hit := range untypedSchemaProps(schema, "") {
-			t.Errorf("%s %s: input schema property %s has no JSON Schema type constraint", endpoint, tool, hit)
-		}
+		walkSchemaProperties(schema, "", func(path string, property map[string]any) {
+			if !hasSchemaTypeConstraint(property) {
+				t.Errorf("%s %s: input schema property %s has no JSON Schema type constraint", endpoint, tool, path)
+			}
+		})
 		if endpoint == "/mcp" && tool == "trigger_build_source_build" {
 			sawTriggerBuild = true
 			props, _ := schema["properties"].(map[string]any)
@@ -398,34 +407,6 @@ func walkListedInputSchemas(t *testing.T, visit func(endpoint, tool string, sche
 			visit(endpoint, tool.Name, schema)
 		}
 	}
-}
-
-func untypedSchemaProps(node any, path string) []string {
-	m, ok := node.(map[string]any)
-	if !ok {
-		return nil
-	}
-	var found []string
-	if props, ok := m["properties"].(map[string]any); ok {
-		for name, child := range props {
-			childPath := path + "/properties/" + name
-			if cm, ok := child.(map[string]any); ok {
-				if !hasSchemaTypeConstraint(cm) {
-					found = append(found, childPath)
-				}
-			}
-			found = append(found, untypedSchemaProps(child, childPath)...)
-		}
-	}
-	if items, ok := m["items"]; ok {
-		found = append(found, untypedSchemaProps(items, path+"/items")...)
-	}
-	if defs, ok := m["$defs"].(map[string]any); ok {
-		for name, child := range defs {
-			found = append(found, untypedSchemaProps(child, path+"/$defs/"+name)...)
-		}
-	}
-	return found
 }
 
 func hasSchemaTypeConstraint(m map[string]any) bool {
@@ -476,23 +457,135 @@ func TestMCPExplicitNullIsATypeError(t *testing.T) {
 	}
 }
 
-// TestMCPEveryArgumentHasADescription guards w34-routine/564: tools/list is all
-// an agent has to pick a value from, so every argument of every tool on /mcp
-// and /mcp/cloud-agents says what it is. There is no exception list: describe
-// the argument in its struct's jsonschema tag.
+// TestMCPEveryArgumentHasADescription guards w34-routine/564 and 567:
+// tools/list is all an agent has to pick a value from, so every argument of
+// every tool on /mcp and /mcp/cloud-agents says what it is, and so does every
+// key inside an object or list argument, at any depth. There is no exception
+// list: describe the argument in its struct's jsonschema tag.
 func TestMCPEveryArgumentHasADescription(t *testing.T) {
-	arguments := 0
+	arguments, nested := 0, 0
 	walkListedInputSchemas(t, func(endpoint, tool string, schema map[string]any) {
-		properties, _ := schema["properties"].(map[string]any)
-		for name, property := range properties {
+		walkSchemaProperties(schema, "", func(path string, property map[string]any) {
 			arguments++
-			argument, _ := property.(map[string]any)
-			if description, _ := argument["description"].(string); strings.TrimSpace(description) == "" {
-				t.Errorf("%s %s: argument %s has no description", endpoint, tool, name)
+			if strings.ContainsAny(path, ".[") {
+				nested++
+			}
+			if description, _ := property["description"].(string); strings.TrimSpace(description) == "" {
+				t.Errorf("%s %s: argument %s has no description", endpoint, tool, path)
+			}
+		})
+	})
+	if arguments == nested || nested == 0 {
+		t.Fatalf("walked %d arguments, %d of them inside another; the guard would be vacuous", arguments, nested)
+	}
+}
+
+// TestMCPNestedArgumentsStateTheirLimits holds the limits and accepted values
+// that descriptions inside object arguments spell out to what the code
+// enforces: an agent reads only the description (w34-routine/567).
+func TestMCPNestedArgumentsStateTheirLimits(t *testing.T) {
+	name := fmt.Sprintf("at most %d letters", validation.DNS1123SubdomainMaxLength)
+	value := fmt.Sprintf("at most %d bytes", core.MaxEnvEntryBytes-1)
+	content := fmt.Sprintf("at most %d MiB", corev1.MaxSecretSize>>20)
+	scopes := []string{deploys.BuildDeployScopeAutoDeployOnly, deploys.BuildDeployScopeNone, deploys.BuildDeployScopeCustom}
+	var levels []string
+	for _, area := range core.KeyPermissionCatalog {
+		for _, permission := range area.Permissions {
+			for _, level := range permission.Levels {
+				levels = append(levels, string(level.Level))
 			}
 		}
+	}
+	want := map[string]map[string][]string{
+		"patch_service_environment":   {"envVars[].key": {name}, "envVars[].value": {value}, "secretFiles[].name": {name}, "secretFiles[].content": {content}},
+		"patch_env_group_environment": {"envVars[].key": {name}, "envVars[].value": {value}, "secretFiles[].name": {name}, "secretFiles[].content": {content}},
+		"create_env_group":            {"envVars[].key": {name}, "envVars[].value": {value}, "secretFiles[].name": {name}, "secretFiles[].content": {content}},
+		"update_env_group_vars":       {"envVars[].key": {name}, "envVars[].value": {value}},
+		"create_build_source":         {"git.region": append([]string{"default " + resourcemeta.DefaultRegion}, resourcemeta.RenderRegions...)},
+		"update_build_source":         {"git.region": resourcemeta.RenderRegions},
+		"trigger_build_source_build":  {"deploy.serviceScope": scopes},
+		"create_api_key":              {"permissions.grants[].level": levels},
+		"update_api_key_permissions":  {"permissions.grants[].level": levels},
+	}
+	walkListedInputSchemas(t, func(endpoint, tool string, schema map[string]any) {
+		if endpoint != "/mcp" {
+			return
+		}
+		walkSchemaProperties(schema, "", func(path string, property map[string]any) {
+			description, _ := property["description"].(string)
+			for _, stated := range want[tool][path] {
+				if !strings.Contains(description, stated) {
+					t.Errorf("%s %s = %q, want it to state %q", tool, path, description, stated)
+				}
+			}
+			delete(want[tool], path)
+		})
+		if len(want[tool]) == 0 {
+			delete(want, tool)
+		}
 	})
-	if arguments == 0 {
-		t.Fatal("no tool lists an argument; the guard would be vacuous")
+	if len(want) > 0 {
+		t.Errorf("not listed: %v", want)
+	}
+}
+
+// walkSchemaProperties calls visit for every property a schema declares, at any
+// depth, with its path as a caller writes it: image.credential.name, or
+// envVars[].key for a key of a list's items.
+func walkSchemaProperties(node any, path string, visit func(path string, property map[string]any)) {
+	switch n := node.(type) {
+	case []any:
+		for _, child := range n {
+			walkSchemaProperties(child, path, visit)
+		}
+	case map[string]any:
+		if properties, ok := n["properties"].(map[string]any); ok {
+			for name, child := range properties {
+				childPath := strings.TrimPrefix(path+"."+name, ".")
+				property, _ := child.(map[string]any)
+				visit(childPath, property)
+				walkSchemaProperties(child, childPath, visit)
+			}
+		}
+		for _, keyword := range []string{"items", "prefixItems"} {
+			walkSchemaProperties(n[keyword], path+"[]", visit)
+		}
+		walkSchemaProperties(n["additionalProperties"], path+"{}", visit)
+		for _, keyword := range []string{"anyOf", "oneOf", "allOf"} {
+			walkSchemaProperties(n[keyword], path, visit)
+		}
+		if defs, ok := n["$defs"].(map[string]any); ok {
+			for name, child := range defs {
+				walkSchemaProperties(child, "$defs."+name, visit)
+			}
+		}
+	}
+}
+
+func TestWalkSchemaProperties(t *testing.T) {
+	const schema = `{
+		"properties": {
+			"name": {"type": "string"},
+			"git": {"properties": {"filter": {"properties": {"paths": {"type": "array", "items": {"type": "string"}}}}}},
+			"envVars": {"type": "array", "items": {"properties": {"key": {"type": "string"}}}},
+			"labels": {"additionalProperties": {"properties": {"value": {"type": "string"}}}},
+			"target": {"anyOf": [{"properties": {"id": {"type": "string"}}}, {"type": "null"}]},
+			"grant": {"$ref": "#/$defs/Grant"}
+		},
+		"$defs": {"Grant": {"properties": {"level": {"type": "string"}}}}
+	}`
+	var tree any
+	if err := json.Unmarshal([]byte(schema), &tree); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	walkSchemaProperties(tree, "", func(path string, _ map[string]any) { got = append(got, path) })
+	slices.Sort(got)
+	want := []string{
+		"$defs.Grant.level", "envVars", "envVars[].key", "git", "git.filter", "git.filter.paths",
+		"grant", "labels", "labels{}.value", "name", "target", "target.id",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("walked %q, want %q", got, want)
 	}
 }

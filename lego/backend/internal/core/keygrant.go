@@ -513,8 +513,8 @@ func LookupKeyPermissionLevel(permission string, level KeyLevel) (KeyPermissionL
 
 // KeyGrantEntry is one permission of a grant at one level.
 type KeyGrantEntry struct {
-	Permission string   `json:"permission"`
-	Level      KeyLevel `json:"level"`
+	Permission string   `json:"permission" jsonschema:"a permission's id from list_api_key_permissions, such as services or deploys_run; name each at most once"`
+	Level      KeyLevel `json:"level" jsonschema:"a level list_api_key_permissions offers for that permission: read, write, read_write, run or execute"`
 }
 
 // KeyGrant is what a key may do: All (every permission its creator's role

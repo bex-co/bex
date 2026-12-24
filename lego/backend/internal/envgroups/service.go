@@ -124,10 +124,10 @@ type Service struct {
 // EnvVarView is a group env var ({key, value}); value is empty in list/get
 // responses (fetched per key), present only on the sensitive single-var read.
 type EnvVarView struct {
-	Key           string `json:"key"`
-	Value         string `json:"value,omitempty"`
+	Key           string `json:"key" jsonschema:"the variable's name: at most 253 letters, digits, hyphens, underscores or periods, not starting with \"..\""`
+	Value         string `json:"value,omitempty" jsonschema:"the value; a write sends exactly one of value or generateValue, and an empty string is a value. KEY=value at most 131071 bytes, with no NUL byte"`
 	ValueSet      bool   `json:"-"`
-	GenerateValue bool   `json:"generateValue,omitempty"`
+	GenerateValue bool   `json:"generateValue,omitempty" jsonschema:"true to store a random value, 256 bits in base64, instead of sending one"`
 }
 
 func (v EnvVarView) MarshalJSON() ([]byte, error) {
@@ -158,8 +158,8 @@ func (v *EnvVarView) UnmarshalJSON(data []byte) error {
 // SecretFileView is a group secret file ({name, content}); content follows the
 // same names-first discipline as EnvVarView.
 type SecretFileView struct {
-	Name    string `json:"name"`
-	Content string `json:"content,omitempty"`
+	Name    string `json:"name" jsonschema:"the file's name; a linked service reads it at /etc/secrets/<name>: at most 253 letters, digits, hyphens, underscores or periods, not starting with \"..\""`
+	Content string `json:"content,omitempty" jsonschema:"the file's contents, which a write must send; an empty string makes an empty file. A group's files together hold at most 1 MiB"`
 	// ContentSet records that a write sent a content, "" included; a JSON null
 	// is not one (core.UnmarshalPresence). Responses carry names only, so this
 	// only gates writes.
@@ -202,10 +202,10 @@ func (s *Service) revealEnvGroupFile(ctx context.Context, gid, name string) (Sec
 // GenerateValue is resolved before the group id is minted, so a generation or
 // validation failure cannot leave a partially created group behind.
 type CreateEnvVarInput struct {
-	Key           string `json:"key"`
-	Value         string `json:"value,omitempty"`
+	Key           string `json:"key" jsonschema:"the variable's name: at most 253 letters, digits, hyphens, underscores or periods, not starting with \"..\""`
+	Value         string `json:"value,omitempty" jsonschema:"the value; send exactly one of value or generateValue. An empty string is a value. KEY=value at most 131071 bytes, with no NUL byte"`
 	ValueSet      bool   `json:"-"`
-	GenerateValue bool   `json:"generateValue,omitempty"`
+	GenerateValue bool   `json:"generateValue,omitempty" jsonschema:"true to store a random value, 256 bits in base64, instead of sending one"`
 }
 
 func (v *CreateEnvVarInput) UnmarshalJSON(data []byte) error {
