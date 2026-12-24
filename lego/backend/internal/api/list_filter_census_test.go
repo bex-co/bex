@@ -704,11 +704,12 @@ func stripToolCode(message string) string {
 	return message
 }
 
-var unreached = regexp.MustCompile(`not configured|not found|NOT_FOUND|unavailable|UNAVAILABLE|required|requires|invalid path|invalid query parameter|not present|missing|not a static_site|BEX_CP_DB_URI|not available on this deployment|not answering`)
+var unreached = regexp.MustCompile(`not configured|not found|NOT_FOUND|unavailable|UNAVAILABLE|required|requires|invalid path|invalid query parameter|not present|missing|not a static_site|BEX_CP_DB_URI|not available on this deployment|not answering|unknown resource type for logs`)
 
 // reaches reports whether a surface's answer came from the list's filter
 // handling rather than from a missing store, a missing resource or a missing
-// required argument the census did not supply.
+// required argument the census did not supply. A REST log read answers a
+// name it cannot find with Render's `unknown resource type for logs` (w6/382).
 func reaches(a answer) bool { return !a.refused || !unreached.MatchString(a.message) }
 
 // renderHandlerRange is a refusal Render's own MCP handler makes where its REST
