@@ -544,3 +544,4 @@
 - [ ] **587** — [Five refusals name no argument, or one the call did not send: agent session filters, environment and project members, registry credentials, `textMode` and a service's `type`](587.md) (~50m; minor) ← from `/qa-find-bugs-mcp w34-routine` 2026-12-24
 - [ ] **588** — [`get_viewer_capabilities` tells an API key that may only read audit logs that it can manage the workspace](588.md) (~20m; minor) ← from `/qa-find-bugs-mcp w34-routine` 2026-12-24
 - [ ] **589** — [MCP tool descriptions quote bex's own board items, ADR numbers, server settings and internal component names](589.md) (~50m; minor) ← from `/qa-find-bugs-mcp w34-routine` 2026-12-24
+- [ ] **590** — [`TestAnEmptyInstanceTailStreamsTheLinesThatNameNone` turns `test (backend)` red on commits that do not touch logs](590.md) (~40m; minor) ← from a red run met by `/loopx w34-routine`, 2026-12-24
