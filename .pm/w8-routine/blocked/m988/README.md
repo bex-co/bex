@@ -1,18 +1,18 @@
 # w8-routine · m988 — A static site whose output holds a file the store cannot name goes live without it, and its deploy log names the file
 
-**Worker:** worker8 **Goal:** a static site whose output holds a file whose name is not UTF-8, holds a line feed, or makes an object key past the store's 1,024 bytes goes live with every other file. Its deploy log names each file left out, one line each, instead of failing every deploy with "this is a platform fault, not a problem with your site". **Status:** todo
+**Worker:** worker8 **Goal:** a static site whose output holds a file whose name is not UTF-8, holds a line feed, or makes an object key past the store's 1,024 bytes goes live with every other file. Its deploy log names each file left out, one line each, instead of failing every deploy with "this is a platform fault, not a problem with your site". **Status:** blocked (t001, t002, t003, t006 and t007 done; t005 partly)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | The upload and the manifest leave out a file the store cannot name, by one rule, and the publish succeeds | 1h30m | — |
-| [t002](t002.md) | The upload reports what it left out, and the operator records it on the release | 1h30m | t001 |
-| [t003](t003.md) | bex-api writes one `==> Skipping …` line per file in the deploy's log, on every surface | 2h | t002 |
+| [t001](done/t001.md) | The upload and the manifest leave out a file the store cannot name, by one rule, and the publish succeeds — **DONE** | 1h30m | — |
+| [t002](done/t002.md) | The upload reports what it left out, and the operator records it on the release — **DONE** | 1h30m | t001 |
+| [t003](done/t003.md) | bex-api writes one `==> Skipping …` line per file in the deploy's log, on every surface — **DONE** | 2h | t002 |
 | [t004](t004.md) | Production walk: the note's repro goes live and names its file, and a control site logs no such line | 45m | t003 |
 | [t005](t005.md) | Render parity | 30m | t004 |
-| [t006](t006.md) | Simplify | 15m | t005 |
-| [t007](t007.md) | Test coverage | 40m | t005 |
+| [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 40m | t005 |
 | [t008](t008.md) | Closeout | 10m | t006, t007 |
 
 Total: **8 tasks, about 7h20m**.
@@ -23,6 +23,23 @@ Total: **8 tasks, about 7h20m**.
 2. The deploy of such a site reads `live`, and its log holds one `==> Skipping …` line for each file left out, naming the path with each byte that is not UTF-8 and each line feed written as `\xNN`. REST, GraphQL, MCP, `bex logs` and the dashboard show the same lines. A site with no such file shows none.
 3. On production, in `bex-canary` with the bex CLI and the QA user: the note's repro on a disposable Free static site goes live, and its log names `caf\xe9-l1.txt`. `/caf%c3%a9.txt` serves the file, and a control site's deploy logs no skip line. The fixtures are deleted and answer `404`.
 4. ADR029 § Paths the store cannot name says what the publish leaves out, by which rule, and where the deploy log says so.
+
+## Progress (2026-12-23, `b0bd7df399`)
+
+**Shipped in `b0bd7df399`: t001 to t003, t006 and t007.** t005's ADR work too. Definition of done points 1, 2 and 4 hold in code and tests. Point 3 waits for production's pin.
+
+- **One rule.** `identity.StaticKeyFault` (`lego/operator/internal/identity/statickey.go`) decides it for the static server's `unstorableKey`, the upload and the variants step. `identity.StaticPathFault` leaves a directory out whole, as one entry ending in `/`, when the shortest key under it fails.
+- **The publish goes live.** The upload sends nothing for such a file and exits 0. The variants step (`-prefix`, now required) leaves the same files out of the manifest it still writes, and writes no variant whose own key fails. A FIFO, socket, device or unreadable entry still exits 2, filed as [w8-routine/489](../../489.md).
+- **The report.** On exit 0 the upload lists each file on `/dev/termination-log`: at most 64 files and 4,096 bytes, then `more N`. Each path has every byte that is not UTF-8 and every control character written `\xNN`, and a path past 256 bytes is cut in its middle. `publish.Ensure` reads it off the pod that stored the revision. The controller records `status.unpublishedFiles` for the release's generation, and a release that left nothing out clears it.
+- **The log.** bex-api stamps the open row (`deploys.unpublished_files`, migration 0448) before it closes it. The log then writes one line per file right before `==> Your site is live 🎉`, the same on REST, GraphQL, MCP and the tail: `==> Skipping caf\xe9-l1.txt: its name is not UTF-8, so it cannot be published`, `… its name holds a line feed …`, `… its path is too long …`, `==> Skipping docs/\xff/ and everything in it: …`, `==> Skipping N more files that cannot be published`.
+- **Rebased over w37/045 (`10f79e2b47`).** The variants step now runs beside the upload as the pod's first container. The pod still has three containers, so the upload's 4,096-byte share of the kubelet's 12 KiB stands (`TestTheUploadsReportFitsItsTerminationMessage`).
+- **Not run here.** The Postgres store test ran in the ship gate's real-DB suite only.
+
+**Next, once production's pin carries `b0bd7df399`:**
+
+1. t004: the production walk in `bex-canary`.
+2. t005 step 1: the five surfaces read on t004's deploy.
+3. t008: closeout.
 
 ## Findings from triage (2026-12-23, `78ea7afe57`)
 
