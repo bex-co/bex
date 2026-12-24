@@ -29,6 +29,7 @@ import json
 import os
 import pathlib
 import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -636,6 +637,38 @@ class RemoteTest(RemoteFixture):
         self.assertNotIn("pid", self.listener())
         # It only reports; the checkout is not touched until the loop pulls.
         self.assertFalse((self.repo / ".pm" / "w2" / "007.md").exists())
+
+    def test_the_pull_wait_names_never_stashes_a_teammates_uncommitted_file(self) -> None:
+        self.write("shared.txt", "one\n")
+        self.push("a shared file")
+        self.pull()
+        shared = self.repo / "shared.txt"
+        shared.write_text("a teammate's edit in progress\n")
+
+        def named_pull() -> subprocess.CompletedProcess:
+            result = self.run_guard("wait", "w2", *FAST)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            command = re.search(r"Run `(git pull [^`]+)`", result.stdout)
+            self.assertIsNotNone(command, result.stdout)
+            return subprocess.run(
+                shlex.split(command.group(1)), cwd=self.repo, capture_output=True, text=True,
+                env={**os.environ, **GIT_ENV}, check=False,
+            )
+
+        self.write(".pm/w2/007.md", "new note\n")
+        self.push("add a note beside the edit")
+        self.assertEqual(named_pull().returncode, 0)
+        self.assertTrue((self.repo / ".pm" / "w2" / "007.md").exists())
+        self.assertEqual(shared.read_text(), "a teammate's edit in progress\n")
+
+        # Incoming work that would overwrite the edit is refused, not merged over a stash.
+        self.write("shared.txt", "two\n")
+        self.push("change the file the teammate is editing")
+        before = self.git(self.repo, "rev-parse", "HEAD")
+        self.assertNotEqual(named_pull().returncode, 0)
+        self.assertEqual(self.git(self.repo, "rev-parse", "HEAD"), before)
+        self.assertEqual(shared.read_text(), "a teammate's edit in progress\n")
+        self.assertEqual(self.git(self.repo, "stash", "list"), "")
 
     def test_wait_wakes_while_running_and_prefers_milestones(self) -> None:
         proc = subprocess.Popen(

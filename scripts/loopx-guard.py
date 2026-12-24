@@ -298,7 +298,9 @@ DEP_TASK = re.compile(rf"({WORKSTREAM.pattern})/({MILESTONE})/({TASK})")
 DEP_MILESTONE = re.compile(rf"({WORKSTREAM.pattern})/({MILESTONE})")
 DEP_NOTE = re.compile(rf"({WORKSTREAM.pattern})/({NOTE})")
 REMOTE_REF = "origin/main"
-PULL = "git pull --rebase --autostash origin main"
+# The loop has nothing unpushed when it pulls. A fast-forward never stashes a
+# teammate's uncommitted files: it refuses when it would overwrite one.
+PULL = "git pull --ff-only origin main"
 # `outcome` prints at most this many leftover paths, and always their count.
 LEFTOVER_SHOWN = 50
 

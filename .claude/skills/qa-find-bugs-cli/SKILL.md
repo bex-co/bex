@@ -149,7 +149,7 @@ Search `.pm/` open **and done** with `rg` for distinctive symptoms, endpoints, a
 
 Unless `DRY_RUN=1` or audit-only, use `../pm/SKILL.md` to file researched, non-duplicate findings (default `w6`). File only through `/pm`; do not hand-edit `.pm/`. Use an inbox note for ≤ ~1 hour; a milestone requires > ~1 hour across multiple tasks. Supply source/goal linkage, one task per bug, estimates/dependencies, explicit observable CLI acceptance commands and target results, and unverified areas. Shared-code blast-radius verification gets its own task. Let `/pm` allocate numbering and standing closing tasks, including parity when applicable. Verify status/frontmatter consistency and required Markdown formatting.
 
-**Commit/push only with explicit user `/land` or `$land` authorization.** Invoking this QA skill alone does not override the repository's commit rule. When authorized, read `../land/SKILL.md` and ship only this hunt's board filing; exclude pre-existing changes and secret/raw artifacts. Otherwise leave the filing reviewable and uncommitted. Creating or editing this skill does not authorize running a live hunt or shipping it.
+**Commit or push only with an explicit `/land`/`$land`**, or when a `/loopx` routine runs this skill, which is that authorization. Invoking this QA skill alone does not override the repository's commit rule. When authorized, read `../land/SKILL.md` and ship only this hunt's board filing; exclude pre-existing changes and secret/raw artifacts. Otherwise leave the filing reviewable and uncommitted. Creating or editing this skill does not authorize running a live hunt or shipping it.
 
 ## 6 — Cleanup and report
 
