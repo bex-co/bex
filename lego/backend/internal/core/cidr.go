@@ -36,13 +36,15 @@ import (
 // parser would admit a value that is unparseable at enforcement time — which
 // deletes the route and pins the shared proxy health gauge to unhealthy for
 // every tenant (round-21 finding 8).
-func ValidateCIDRs(cidrs []string) error {
+//
+// field is the argument the caller sent the list as, which a refusal names.
+func ValidateCIDRs(field string, cidrs []string) error {
 	if len(cidrs) > MaxAllowListEntries {
-		return fmt.Errorf("%w: ipAllowList has %d entries; the limit is %d", ErrBadRequest, len(cidrs), MaxAllowListEntries)
+		return fmt.Errorf("%w: %s has %d entries; the limit is %d", ErrBadRequest, field, len(cidrs), MaxAllowListEntries)
 	}
 	for i, c := range cidrs {
 		if _, err := netip.ParsePrefix(c); err != nil {
-			return BadEntry("ipAllowList", i, "is not a valid CIDR block, such as 203.0.113.0/24")
+			return BadEntry(field, i, "is not a valid CIDR block, such as 203.0.113.0/24")
 		}
 	}
 	return nil
@@ -260,9 +262,17 @@ func resolveAllowListInputs(entries []IPAllowListEntry, entriesSet bool, cidrs [
 // Every folded update_* tool resolves the pair through here rather than
 // repeating the unwrap, so the three surfaces cannot drift on what "both forms
 // present" means: equivalent is accepted, conflicting is a bad request.
+//
+// The CIDR form alone is validated here, where its argument's name is known:
+// past this point a bad entry is refused as ipAllowList's (w34-routine/569).
 func ResolveAllowListPatch(entries *[]IPAllowListEntry, cidrs *[]string) (*[]IPAllowListEntry, error) {
 	if entries == nil && cidrs == nil {
 		return nil, nil
+	}
+	if entries == nil {
+		if err := ValidateCIDRs("ipAllowListCidrs", *cidrs); err != nil {
+			return nil, err
+		}
 	}
 	var entryList []IPAllowListEntry
 	if entries != nil {
@@ -444,5 +454,5 @@ func EnvironmentLayerCIDRs(entries []IPAllowListEntry) []string {
 // ValidateAllowList is ValidateCIDRs over entry CIDRs — descriptions are never
 // validated (free text) and never influence enforcement.
 func ValidateAllowList(entries []IPAllowListEntry) error {
-	return ValidateCIDRs(AllowListCIDRs(entries))
+	return ValidateCIDRs("ipAllowList", AllowListCIDRs(entries))
 }

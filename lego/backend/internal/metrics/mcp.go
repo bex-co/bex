@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -644,7 +645,7 @@ type getDatastoreMetricsArgs struct {
 	ResourceID        string   `json:"resourceId,omitempty" jsonschema:"the Database, read replica, KeyValue, or service id (dpg-…, a read replica's dpg-…-ro-<key>, the name it was created with, red-…, srv-…, crn-…) — Render-shaped alias of resource"`
 	Resource          string   `json:"resource,omitempty" jsonschema:"legacy spelling of resourceId — the CR name, not the display name; ignored when resourceId is also set"`
 	Kind              string   `json:"kind,omitempty" jsonschema:"database|keyvalue|service; omit to infer it from the id prefix (red- keyvalue, srv-/crn- service, otherwise database); service reads the disk attached to a service (ADR082)"`
-	MetricTypes       []string `json:"metricTypes" jsonschema:"metric ids: disk|disk_capacity (Database, KeyValue, or a service with an attached disk) | db_connections|replication_lag|replication_apply_lag (Database only; each lag metric returns one series per read replica with host set to the replica ID) | database_size|database_transaction_exhaustion|database_transaction_exhaustion_limit (Postgres database gauges) | database_replication_slot_active|database_replication_slot_lag|database_replication_slot_retained_wal (per logical slot, labeled slotName) | database_load (average active session count by waitEventType and waitEvent) | kv_memory|kv_connections (KeyValue only) | cpu|memory|memory_rss|memory_cache|cpu_limit|memory_limit (Database or KeyValue: the datastore's own container's CPU, working set, resident set and page cache; a KeyValue's memory is kv_memory) | network_activity|transaction_volume|lock_delayed_queries|lock_delayed_seconds (Database only; per-bucket bytes, counts or seconds, network split by direction read|write; lock_delayed_queries counts the queries a lock delayed a second or more and lock_delayed_seconds adds up how long they waited, both from the log store) | disk_activity (Database, KeyValue, or a service with a disk; bytes read and written per bucket, by direction) | disk_operations (Database or a service with a disk; read and write operations per bucket, by direction)"`
+	MetricTypes       []string `json:"metricTypes" jsonschema:"metric ids: disk|disk_capacity (Database, KeyValue, or a service with an attached disk) | db_connections|replication_lag|replication_apply_lag (Database only; each lag metric returns one series per read replica with host set to the replica ID) | database_size|database_transaction_exhaustion|database_transaction_exhaustion_limit (Postgres database gauges) | database_replication_slot_active|database_replication_slot_lag|database_replication_slot_retained_wal (per logical slot, labeled slotName) | database_load (average active session count by waitEventType and waitEvent) | kv_memory|kv_connections (KeyValue only) | cpu|memory|memory_rss|memory_cache|cpu_limit|memory_limit (Database or KeyValue: the datastore's own container's CPU, working set, resident set and page cache; a KeyValue's memory is kv_memory) | network_activity|transaction_volume|lock_delayed_queries|lock_delayed_seconds (Database only; per-bucket bytes, counts or seconds, network split by direction read|write; lock_delayed_queries counts the queries a lock delayed a second or more and lock_delayed_seconds adds up how long they waited, both from the log store) | disk_activity (Database, KeyValue, or a service with a disk; bytes read and written per bucket, by direction) | disk_operations (Database or a service with a disk; read and write operations per bucket, by direction) | bandwidth (Database or KeyValue; outbound bytes per bucket)"`
 	StartTime         *string  `json:"startTime,omitempty" jsonschema:"RFC3339 start of the window"`
 	EndTime           *string  `json:"endTime,omitempty" jsonschema:"RFC3339 end of the window"`
 	Resolution        *float64 `json:"resolution,omitempty" jsonschema:"step in seconds — Render-shaped alias of resolutionSeconds"`
@@ -658,6 +659,25 @@ func (a getDatastoreMetricsArgs) resource() (string, error) {
 
 func (a getDatastoreMetricsArgs) resolution() (time.Duration, error) {
 	return parseMCPResolution(a.Resolution, a.ResolutionSeconds)
+}
+
+// checkDatastoreMetricTypes refuses the first entry that is no id
+// get_datastore_metrics takes, by its index and the ids it takes for kind, and
+// never by the value sent (ADR006 § A refusal names the field and what it
+// accepts, w34-routine/569). An id only another kind has is left to
+// DatastoreMetrics, whose refusal names it and says which kind that is.
+func checkDatastoreMetricTypes(kind string, metricTypes []string) error {
+	// database_indexes_size is GraphQL's alone.
+	takes := func(metric string) bool { return isDatastoreMetric(metric) && metric != MetricDatabaseIndexesSize }
+	i := slices.IndexFunc(metricTypes, func(metric string) bool { return !takes(metric) })
+	if i < 0 {
+		return nil
+	}
+	served := core.Filter(datastoreMetricIDs, func(id string) bool {
+		_, err := datastoreKindMetric(kind, id)
+		return err == nil && takes(id)
+	})
+	return core.BadEntry("metricTypes", i, "must be one of "+strings.Join(served, "|"))
 }
 
 // RegisterDatastoreMetricsMCP adds the get_datastore_metrics tool — split from
@@ -705,11 +725,11 @@ func RegisterDatastoreMetricsMCP(s *Service, srv *mcp.Server) {
 		if err := checkFanOut(1, len(in.MetricTypes), 1); err != nil {
 			return nil, datastoreMetricsResult{}, err
 		}
+		if err := checkDatastoreMetricTypes(kind, in.MetricTypes); err != nil {
+			return nil, datastoreMetricsResult{}, err
+		}
 		var all []MetricSeries
 		for _, metric := range in.MetricTypes {
-			if metric == MetricDatabaseIndexesSize {
-				return nil, datastoreMetricsResult{}, fmt.Errorf("%w: unknown datastore metric %q", core.ErrBadRequest, metric)
-			}
 			q.Metric = metric
 			series, err := s.DatastoreMetrics(ctx, q)
 			if err != nil {

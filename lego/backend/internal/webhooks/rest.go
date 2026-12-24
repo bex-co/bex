@@ -18,6 +18,7 @@ package webhooks
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -272,6 +273,10 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 	resendHandler := func(w http.ResponseWriter, r *http.Request) {
 		v, err := s.Resend(r.Context(), r.URL.Query().Get("ownerId"), r.PathValue("id"),
 			r.PathValue("attemptId"), r.Header.Get("Idempotency-Key"))
+		var coded *core.CodedError
+		if errors.As(err, &coded) && coded.Code == WebhookResendIdempotencyKeyInvalidCode {
+			err = resendIdempotencyKeyInvalid("Idempotency-Key")
+		}
 		if err != nil {
 			core.WriteErr(w, err)
 			return

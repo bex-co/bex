@@ -62,7 +62,7 @@ type listDeliveriesResult struct {
 type resendDeliveryArgs struct {
 	EndpointID     string `json:"endpointId" jsonschema:"the webhook endpoint id (whk-…)"`
 	AttemptID      string `json:"attemptId" jsonschema:"the failed or delivered attempt id (whd-…) to resend"`
-	IdempotencyKey string `json:"idempotencyKey" jsonschema:"8 to 128 safe characters; retry the same request with the same key"`
+	IdempotencyKey string `json:"idempotencyKey" jsonschema:"8 to 128 letters, digits, dots, underscores, colons, or hyphens, starting with a letter or digit; retry the same request with the same key"`
 }
 
 type updateEndpointArgs struct {

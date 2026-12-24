@@ -145,3 +145,40 @@ func TestResendNotFoundCarriesNoCallerID(t *testing.T) {
 		}
 	}
 }
+
+// A resend whose idempotency key the pattern refuses names the key as its
+// surface takes it, and every rule it breaks: the length, the characters and
+// the first one (w34-routine/569).
+func TestResendNamesTheIdempotencyKeyAsItsSurfaceTakesIt(t *testing.T) {
+	svc, _ := newTestService()
+	ctx := context.Background()
+	created, err := svc.Create(ctx, CreateRequest{Name: "hook", URL: "https://example.com/hook", EventTypes: []string{}, Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Long enough and of accepted characters, but it starts with a hyphen.
+	const key = "-starts-with-a-hyphen"
+	const rule = " must be 8 to 128 letters, digits, dots, underscores, colons, or hyphens, and start with a letter or digit"
+
+	rec := webhookRESTWithHeaders(t, svc, http.MethodPost, "/v1/webhooks/"+created.ID+"/events/whd-source/resend", "",
+		map[string]string{"Idempotency-Key": key})
+	gql := graphql.Do(graphql.Params{Schema: webhookGraphQLSchema(t, svc), Context: ctx, RequestString: fmt.Sprintf(
+		`mutation { resendWebhookDelivery(endpointId:%q, attemptId:"whd-source", idempotencyKey:%q) { id } }`, created.ID, key)})
+	gqlRaw, _ := json.Marshal(gql.Errors)
+	res, err := webhookMCPClient(t, ctx, svc).CallTool(ctx, &mcp.CallToolParams{Name: "resend_webhook_delivery", Arguments: map[string]any{
+		"endpointId": created.ID, "attemptId": "whd-source", "idempotencyKey": key}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mcpRaw, _ := json.Marshal(res.Content)
+
+	for _, tc := range []struct{ surface, name, got string }{
+		{"REST", "Idempotency-Key", rec.Body.String()},
+		{"GraphQL", "idempotencyKey", string(gqlRaw)},
+		{"MCP", "idempotencyKey", string(mcpRaw)},
+	} {
+		if !strings.Contains(tc.got, tc.name+rule) || !strings.Contains(tc.got, WebhookResendIdempotencyKeyInvalidCode) || strings.Contains(tc.got, key) {
+			t.Errorf("%s = %s, want the coded refusal of %s without its value", tc.surface, tc.got, tc.name)
+		}
+	}
+}

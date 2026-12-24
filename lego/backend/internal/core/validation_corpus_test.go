@@ -47,7 +47,7 @@ func TestLabelCorpus(t *testing.T) {
 func TestCIDRCorpus(t *testing.T) {
 	t.Parallel()
 	validationcorpus.Check(t, "cidr", func(c validationcorpus.Case) error {
-		return ValidateCIDRs([]string{validationcorpus.FormTrim(c.Text())})
+		return ValidateCIDRs("ipAllowList", []string{validationcorpus.FormTrim(c.Text())})
 	})
 }
 

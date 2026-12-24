@@ -1100,8 +1100,12 @@ func serviceAllowListInputs(entries []core.IPAllowListEntry, entriesSet bool, ci
 func serviceAllowListPatch(entries *[]core.IPAllowListEntry, cidrs *[]string) (*[]core.IPAllowListEntry, error) {
 	if cidrs != nil {
 		flat := core.ProvidedAllowList(core.ServiceAllowListFromCIDRs(*cidrs))
-		// Alone, or beside the entries it was read with.
+		// Alone, or beside the entries it was read with: a bad entry is
+		// refused as ipAllowListCidrs' before the flat form becomes a rule.
 		if entries == nil || slices.Equal(*entries, flat) {
+			if _, err := core.ResolveAllowListPatch(nil, cidrs); err != nil {
+				return nil, err
+			}
 			return &flat, nil
 		}
 	}

@@ -1043,6 +1043,15 @@ const (
 
 var resendIdempotencyKeyPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$`)
 
+// resendIdempotencyKeyInvalid refuses a key resendIdempotencyKeyPattern does
+// not match. name is what the caller sent it as: the idempotencyKey argument
+// of GraphQL and MCP, or REST's Idempotency-Key header (w34-routine/569).
+func resendIdempotencyKeyInvalid(name string) error {
+	return core.NewBadRequestError(WebhookResendIdempotencyKeyInvalidCode,
+		name+" must be 8 to 128 letters, digits, dots, underscores, colons, or hyphens, and start with a letter or digit",
+		map[string]any{"field": "idempotencyKey"})
+}
+
 // Resend reserves an immediate manual attempt for a previous exchange. The
 // store owns the cross-replica idempotency boundary: repeating the same key for
 // an endpoint returns the same reservation and cannot amplify sends. The
@@ -1070,9 +1079,7 @@ func (s *Service) Resend(ctx context.Context, ownerID, endpointID, sourceAttempt
 		return DeliveryView{}, err
 	}
 	if !resendIdempotencyKeyPattern.MatchString(idempotencyKey) {
-		return DeliveryView{}, core.NewBadRequestError(WebhookResendIdempotencyKeyInvalidCode,
-			"Idempotency-Key must be 8 to 128 letters, digits, dots, underscores, colons, or hyphens",
-			map[string]any{"field": "idempotencyKey"})
+		return DeliveryView{}, resendIdempotencyKeyInvalid("idempotencyKey")
 	}
 	requestedBy, err := s.actorSubject(ctx)
 	if err != nil {

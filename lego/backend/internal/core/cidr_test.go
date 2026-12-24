@@ -103,13 +103,13 @@ func TestValidateAllowListNamesTheBadEntry(t *testing.T) {
 // the tenant's route and pinning the fleet-wide proxy health gauge to unhealthy.
 func TestValidateCIDRsRejectsZeroPaddedPrefixLength(t *testing.T) {
 	for _, bad := range []string{"10.0.0.0/024", "10.0.0.0/08", "192.168.0.0/016"} {
-		if err := ValidateCIDRs([]string{bad}); !errors.Is(err, ErrBadRequest) {
+		if err := ValidateCIDRs("ipAllowList", []string{bad}); !errors.Is(err, ErrBadRequest) {
 			t.Fatalf("ValidateCIDRs(%q): want ErrBadRequest, got %v", bad, err)
 		}
 	}
 	// The canonical forms the platform itself emits must still pass.
 	for _, ok := range []string{"0.0.0.0/0", "::/0", "255.255.255.255/32", "10.0.0.0/24", "10.0.0.5/32"} {
-		if err := ValidateCIDRs([]string{ok}); err != nil {
+		if err := ValidateCIDRs("ipAllowList", []string{ok}); err != nil {
 			t.Fatalf("ValidateCIDRs(%q): want nil, got %v", ok, err)
 		}
 	}
@@ -133,7 +133,7 @@ func TestValidateAllowListRejectsExcessCardinality(t *testing.T) {
 	for i := range cidrs {
 		cidrs[i] = "10.0.0.0/8"
 	}
-	if err := ValidateCIDRs(cidrs); !errors.Is(err, ErrBadRequest) {
+	if err := ValidateCIDRs("ipAllowList", cidrs); !errors.Is(err, ErrBadRequest) {
 		t.Fatalf("over-cap ValidateCIDRs: want ErrBadRequest, got %v", err)
 	}
 	// Exactly at the cap is still accepted.

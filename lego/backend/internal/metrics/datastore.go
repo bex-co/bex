@@ -269,18 +269,24 @@ func metricNamed(metric string) string {
 	return "this metric"
 }
 
+// datastoreMetricIDs are the metrics DatastoreMetrics reads, for one kind or
+// another (datastoreKindMetric), in the order get_datastore_metrics lists them.
+var datastoreMetricIDs = []string{
+	MetricDisk, MetricDiskCapacity,
+	MetricDBConnections, MetricReplicationLag, MetricReplicationApplyLag,
+	MetricDatabaseSize, MetricDatabaseIndexesSize,
+	MetricDatabaseTransactionExhaustion, MetricDatabaseTransactionExhaustionLimit,
+	MetricDatabaseReplicationSlotActive, MetricDatabaseReplicationSlotLag, MetricDatabaseReplicationSlotRetainedWAL,
+	MetricDatabaseLoad,
+	MetricKVMemory, MetricKVConnections,
+	MetricCPU, MetricMemory, MetricMemoryRSS, MetricMemoryCache, MetricCPULimit, MetricMemoryLimit,
+	MetricNetworkActivity, MetricTransactionVolume, MetricLockDelayedQueries, MetricLockDelayedSeconds,
+	MetricDiskActivity, MetricDiskOperations,
+	MetricBandwidth,
+}
+
 func isDatastoreMetric(metric string) bool {
-	switch metric {
-	case MetricDiskCapacity, MetricDisk,
-		MetricKVMemory, MetricKVConnections,
-		MetricDiskActivity, MetricDiskOperations,
-		MetricCPU, MetricMemory, MetricCPULimit, MetricMemoryLimit,
-		MetricMemoryRSS, MetricMemoryCache,
-		MetricBandwidth:
-		return true
-	default:
-		return isPostgresOnlyMetric(metric)
-	}
+	return slices.Contains(datastoreMetricIDs, metric)
 }
 
 func isPostgresOnlyMetric(metric string) bool {
