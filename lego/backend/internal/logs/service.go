@@ -2513,8 +2513,8 @@ func withoutBuild(types []string) []string {
 // are serialized; the first producer to fail ends both. A positive level filter
 // that does not select buildLineLevel (a build line's only level, which a
 // narrated line carries or lacks, w4/837), and a positive instance filter that
-// resolved only to App pods or noSuchInstance, cannot match a build pod or
-// deploy narration, so those skip the build producer.
+// resolved only to App pods, noSuchInstance or noInstance, cannot match a
+// build pod or deploy narration, so those skip the build producer.
 func (s *Service) followPodsAndBuilds(ctx context.Context, q LogQuery, selectors []string, target tailTarget, pods []corev1.Pod, resource string, pc progressContext, emit func(LogEntry) error, heartbeat func() error) error {
 	rest := q
 	rest.Types = withoutBuild(q.Types)
@@ -3326,6 +3326,21 @@ func appLogResource(labels map[string]string, requested string) string {
 // stays narrow instead of dropping the filter and returning every line.
 const noSuchInstance = "__bex_no_such_instance__"
 
+// noInstance is the pod selector of an `instance` filter whose every value is
+// empty: Render's `instance=` reads the lines that name no instance, a
+// service's request lines, and none of its instances', builds' or
+// datastores' (read live 2026-12-24, w6/363). A store stream with no pod label
+// matches it (Loki's `pod=""`), and no pod, build or deploy does.
+const noInstance = ""
+
+// namesNoInstance reports whether every value of an `instance` filter is
+// empty. One empty value beside an id is no filter of its own: Render reads
+// `instance=&instance=<id>` as the id alone, as resolveInstanceSelectors
+// does.
+func namesNoInstance(values []string) bool {
+	return len(values) > 0 && !slices.ContainsFunc(values, func(v string) bool { return v != "" })
+}
+
 // projectLogInstance is the public id of a line streamed on its own: the
 // pod's 5-character id (w4/m736).
 func projectLogInstance(resourceID, podName string) string {
@@ -3345,10 +3360,10 @@ func candidatesFromPods(pods []corev1.Pod) []ids.InstanceCandidate {
 
 // instanceMayMatchBuild reports whether any resolved instance selector could
 // match a build pod, pre-deploy pod, or synthetic deploy progress line rather
-// than only live App pods or noSuchInstance (w32/105).
+// than only live App pods, noSuchInstance or noInstance (w32/105).
 func instanceMayMatchBuild(instances []string, appPods []corev1.Pod) bool {
 	for _, name := range instances {
-		if name == "" || name == noSuchInstance {
+		if name == noInstance || name == noSuchInstance {
 			continue
 		}
 		if !slices.ContainsFunc(appPods, func(p corev1.Pod) bool { return p.Name == name }) {
@@ -3366,6 +3381,10 @@ func instanceMayMatchBuild(instances []string, appPods []corev1.Pod) bool {
 // service's own deploy IDs — never a cross-resource enumeration.
 func (s *Service) translateInstanceFilter(ctx context.Context, resourceID, namespace string, isBuildSource bool, q *LogQuery, live []ids.InstanceCandidate) {
 	if len(q.Instance) == 0 {
+		return
+	}
+	if namesNoInstance(q.Instance) && !q.negates(LabelInstance) {
+		q.Instance = []string{noInstance}
 		return
 	}
 	cands := append([]ids.InstanceCandidate(nil), live...)
