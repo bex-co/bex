@@ -150,8 +150,9 @@ type ProtectionReader interface {
 }
 
 // rollApp applies mutate to an already-fetched App and merge-patches it,
-// opening a deploy row when the change rolls a new release. The single App
-// write path for every env/secret-file materialization — the staged
+// opening a deploy row when the change rolls a new release. The App write path
+// for every env/secret-file materialization but a Blueprint sync's, whose
+// deploy is the sync's own (rollEnv) — the staged
 // (save_only) mode changes no release-identity field and correctly records
 // nothing until the caller later deploys.
 //
@@ -983,91 +984,57 @@ func (s *Service) DeleteEnvVar(ctx context.Context, service, key string) error {
 // generated values persist rather than re-minting). literals seed to their given
 // value; generates mint a fresh core.GenerateValue when the key is unset. Because
 // these land in the mutable env store (not the App's spec.Env), the env-vars API
-// naturally overrides them later. A no-op when every key is already present: no
-// Secret write, no pod roll — the stack re-apply idempotency contract. Manage scope.
-func (s *Service) SeedEnvVars(ctx context.Context, service string, literals map[string]string, generates []string) error {
+// naturally overrides them later. When every key is already present it writes no
+// Secret and rolls no pod — the stack re-apply idempotency contract — and only
+// runs companion, the sync's change of the same service, which otherwise shares
+// the seeds' App patch (writeBlueprintEnv, w34-routine/571). Manage scope.
+func (s *Service) SeedEnvVars(ctx context.Context, service string, literals map[string]string, generates []string, companion ...core.EnvCopyApply) error {
 	a, ctx, service, err := s.scopeForWrite(ctx, core.RelCanCreate, service)
 	if err != nil {
 		return err
 	}
-	if err := core.CheckBuildSourceEnvWrite(a); err != nil {
+	generated, err := core.GenerateValues(generates)
+	if err != nil {
 		return err
 	}
-	// Match the plan's service-level names. Retained literals (including
-	// empty ones) and references already supply a value. specEnv indexes
-	// both without resolving a Secret or including linked groups.
-	var existing map[string]string
-	if len(generates) > 0 {
-		existing = specEnv(a)
-	}
-	var seedErr, quota error
-	changed := false
-	env, envWrite, err := s.updateMapCAS(ctx, envPath(service), func(current map[string]string) bool {
-		quota = nil
-		if changed, seedErr = seedEnv(current, existing, literals, generates); seedErr != nil || !changed {
-			return false // a refused seed, or every key already seeded: no Secret write, no roll
-		}
-		// Round-11 #6: the merged map must fit the aggregate quota (a
-		// blueprint seeding onto an already-large map is the same
-		// amplification a per-key write is).
-		if quota = envMapWithinQuota(current); quota != nil {
-			return false
-		}
-		return true
-	})
-	switch {
-	case err != nil:
-		return err
-	case seedErr != nil:
-		return seedErr
-	case quota != nil:
-		return quota
-	case !changed:
-		return nil
-	}
-	original := a.DeepCopy()
-	if err := s.materializeEnv(ctx, a, env, committedAt(envWrite.version)); err != nil {
-		return s.compensateEnvironment(ctx, envPatchTxn{service: service, originalApp: original, env: envWrite}, err)
-	}
-	// Past seed-once's "every key already present" return above, so a blueprint
-	// re-apply that seeded nothing records nothing.
-	s.RecordEnvVarWrite(ctx, a, core.AuditVerbSeedEnvVars, envChanges(envWrite, nil, env), false)
-	return nil
+	return s.writeBlueprintEnv(ctx, a, service, blueprintEnvWrite{
+		verb: core.AuditVerbSeedEnvVars, seeds: core.EnvSeeds{Literals: literals, Generated: generated},
+	}, companion)
 }
 
-// seedEnv seeds literals and generates into current, seed-once: a key current
-// holds keeps its live value, and a generated key the service's spec already
-// supplies (spec, specEnv's index) is left alone. Keys go in sorted order, so
-// a rand.Read failure or a bad name is deterministic across runs. It reports
-// whether it added a key.
-func seedEnv(current, spec, literals map[string]string, generates []string) (bool, error) {
+// seedEnv writes seeds into current, seed-once: a key current holds keeps its
+// live value, and a generated key the service's spec already supplies (spec,
+// specEnv's index) is left alone. Keys go in sorted order, so which bad name is
+// refused is deterministic across runs. It reports whether it added a key.
+func seedEnv(current, spec map[string]string, seeds core.EnvSeeds) (bool, error) {
 	changed := false
-	seed := func(key string, write EnvVarWrite) error {
-		key = strings.TrimSpace(key)
+	seed := func(declared string, generated bool) error {
+		key, value := strings.TrimSpace(declared), seeds.Literals[declared]
 		if err := core.CheckEnvKey(key); err != nil {
 			return err
 		}
 		if _, ok := current[key]; ok {
 			return nil
 		}
-		if _, ok := spec[key]; write.GenerateValue && ok {
-			return nil
-		}
-		v, err := resolveValue(key, write)
-		if err != nil {
+		if generated {
+			if _, ok := spec[key]; ok {
+				return nil
+			}
+			value = seeds.Generated[declared]
+		} else if err := core.CheckEnvValue(key, value); err != nil {
 			return err
 		}
-		current[key] = v
+		current[key] = value
 		changed = true
 		return nil
 	}
-	for _, key := range core.SortedKeys(literals) {
-		if err := seed(key, EnvVarWrite{Value: literals[key], ValueSet: true}); err != nil {
+	for _, key := range core.SortedKeys(seeds.Literals) {
+		if err := seed(key, false); err != nil {
 			return changed, err
 		}
 	}
-	for _, key := range generates {
-		if err := seed(key, EnvVarWrite{GenerateValue: true}); err != nil {
+	for _, key := range core.SortedKeys(seeds.Generated) {
+		if err := seed(key, true); err != nil {
 			return changed, err
 		}
 	}
@@ -1136,12 +1103,12 @@ func BlueprintSeedsFit(s *Service) func(ctx context.Context, service string, lit
 		if err != nil {
 			return err
 		}
-		var spec map[string]string
-		if len(generates) > 0 {
-			spec = specEnv(app)
+		generated, err := core.GenerateValues(generates)
+		if err != nil {
+			return err
 		}
 		next := core.CloneStringMap(env)
-		if changed, err := seedEnv(next, spec, literals, generates); err != nil || !changed {
+		if changed, err := seedEnv(next, specEnv(app), core.EnvSeeds{Literals: literals, Generated: generated}); err != nil || !changed {
 			return err // a seed SeedEnvVars refuses, or one that writes nothing
 		}
 		return envMapWithinQuota(next)
@@ -1652,25 +1619,27 @@ func envVarViews(env map[string]string, revision string, owned map[string]bool) 
 // envSecretName is the per-app projection Secret an App consumes via envFrom.
 func envSecretName(service string) string { return service + "-env" }
 
-// materializeEnv projects a service's env map into its <service>-env Secret and
-// rolls the pods so the values take effect, given the App already fetched by the
-// caller (so the write path reads the App once). OpenBao stays the source of
+// materializeEnvEditing projects a service's env map into its <service>-env
+// Secret and rolls the pods so the values take effect, given the App already
+// fetched by the caller (so the write path reads the App once). OpenBao stays the source of
 // truth; this Secret is a derived copy that lives in etcd (the accepted trade-off
 // in docs/ADR013-secrets.md — OpenBao buys durability/versioning/audit/policy, not
 // etcd-avoidance). Pointing spec.envFromSecret at the Secret wires envFrom into
 // the Deployment; bumping spec.restartedAt rolls the pods, since envFrom is read
 // only at pod creation — the same no-downtime mechanism as the restart verb.
-func (s *Service) materializeEnv(ctx context.Context, a *appv1alpha1.App, env map[string]string, revision sourceRevision) error {
-	return s.materializeEnvEditing(ctx, a, env, revision, nil)
-}
-
-// materializeEnvEditing is materializeEnv with an edit of the App inside the
-// same locked patch, for a write that also changes spec.Env.
+// edit, when set, changes the App inside the same locked patch, for a write
+// that also changes spec.Env.
 func (s *Service) materializeEnvEditing(ctx context.Context, a *appv1alpha1.App, env map[string]string, revision sourceRevision, edit func(*appv1alpha1.App) error) error {
 	if stagedWrite(ctx) {
 		return s.stageEnvWrite(ctx, a, env, revision, edit)
 	}
-	return s.rollApp(ctx, a, func(a *appv1alpha1.App) error {
+	return s.rollEnv(ctx, a, store.TriggerConfigChange, env, revision, edit)
+}
+
+// rollEnv is materializeEnvEditing's deploying write, whose deploy records
+// trigger.
+func (s *Service) rollEnv(ctx context.Context, a *appv1alpha1.App, trigger string, env map[string]string, revision sourceRevision, edit func(*appv1alpha1.App) error) error {
+	return s.Rollout.PatchLocked(ctx, s.Client, a, trigger, func(a *appv1alpha1.App) error {
 		if err := s.projectEnv(ctx, a, env, revision); err != nil {
 			return err
 		}
@@ -1688,7 +1657,7 @@ func (s *Service) materializeEnvEditing(ctx context.Context, a *appv1alpha1.App,
 // changing restartedAt or persisting the App. Batch environment writes call it
 // together with projectFiles, then patch the App once to notify a Save-only
 // comparison or request a rollout. The older single-item verbs keep calling
-// materializeEnv and retain their immediate-roll behavior.
+// materializeEnvEditing and retain their immediate-roll behavior.
 func (s *Service) projectEnv(ctx context.Context, a *appv1alpha1.App, env map[string]string, revision sourceRevision) error {
 	if _, err := s.projectSource(ctx, a, envProjection, env, revision); err != nil {
 		return err

@@ -415,6 +415,14 @@ func (s *Service) applyStackBuildSource(ctx context.Context, b parsedBuildSource
 	links := splitGroupLinks(b.svc.groupLinks, leaving)
 	req.initialEnvGroups, req.groupLinks = links.now, links
 	if current == nil {
+		seededAtCreate := s.CreateSecrets != nil
+		if seededAtCreate { // its first build has its seeds too
+			seeds, err := b.svc.mintSeeds()
+			if err != nil {
+				return nil, err
+			}
+			req.initialSeedEnv = seeds.Values()
+		}
 		id, created, err := s.createBuildSourceCarrier(ctx, req, b.name, projectID)
 		if err != nil {
 			return nil, err
@@ -430,7 +438,10 @@ func (s *Service) applyStackBuildSource(ctx context.Context, b parsedBuildSource
 		for _, g := range links.later {
 			*groupLinks = append(*groupLinks, deferredGroupLink{ctx: verbCtx, kind: BlueprintResourceBuildSource, group: g, service: b.name, ref: ref})
 		}
-		return carrier, s.seedBuildSourceEnv(ctx, b, carrier)
+		if seededAtCreate {
+			return carrier, nil
+		}
+		return carrier, s.seedBuildSourceEnv(ctx, b, carrier, nil)
 	}
 	// A build source's project cannot change (ADR097 Blueprints §2), either
 	// way: a projects[] entry naming an unscoped or other-project source, or a
@@ -458,9 +469,6 @@ func (s *Service) applyStackBuildSource(ctx context.Context, b parsedBuildSource
 	if err := s.linkStackGroups(ctx, b.name, current, links); err != nil {
 		return nil, err
 	}
-	if err := s.seedBuildSourceEnv(ctx, b, current); err != nil {
-		return nil, err
-	}
 	// Preserve or establish the build region annotation across image<->git
 	// switches, matching UpdateBuildSource (ADR097 §7): a switch to git
 	// records the region it names, whatever the image source recorded
@@ -470,7 +478,15 @@ func (s *Service) applyStackBuildSource(ctx context.Context, b parsedBuildSource
 	if current.Spec.Image != "" && req.Image == "" {
 		region = b.region
 	}
-	if _, err := s.updateStackService(ctx, req, b.svc.fields, desired, current); err != nil {
+	// The seeds go into the update's App patch, so the two start one build,
+	// which has them (w34-routine/571).
+	updateCtx := core.WithAuditVerb(ctx, core.CurrentVerb(ctx))
+	if err := s.seedBuildSourceEnv(ctx, b, current, func(edit func(*appv1alpha1.App) error) (bool, error) {
+		return carryStoreEnv(req, edit, func(req CreateRequest) error {
+			_, err := s.updateStackService(updateCtx, req, b.svc.fields, desired, current)
+			return err
+		})
+	}); err != nil {
 		return nil, err
 	}
 	updated, err := s.currentStackService(ctx, current)
@@ -485,16 +501,17 @@ func (s *Service) applyStackBuildSource(ctx context.Context, b parsedBuildSource
 
 // seedBuildSourceEnv seeds a carrier's sync: false and generateValue
 // build-time vars once, as a service's are: a later sync neither overwrites
-// nor re-mints them.
-func (s *Service) seedBuildSourceEnv(ctx context.Context, b parsedBuildSource, carrier *appv1alpha1.App) error {
-	if len(b.svc.seedLiterals) == 0 && len(b.svc.seedGenerates) == 0 {
+// nor re-mints them. update, the rest of the sync's change of the carrier,
+// runs with them, or alone when it declares none.
+func (s *Service) seedBuildSourceEnv(ctx context.Context, b parsedBuildSource, carrier *appv1alpha1.App, update core.EnvCopyApply) error {
+	if b.svc.seeded() {
+		return s.seedStackService(core.WithBuildSources(ctx), b.svc, carrier, "seeding build-time env", update)
+	}
+	if update == nil {
 		return nil
 	}
-	verbCtx, ref := stackServiceTarget(core.WithBuildSources(ctx), carrier)
-	if err := s.EnvSeeder.SeedEnvVars(verbCtx, ref, b.svc.seedLiterals, b.svc.seedGenerates); err != nil {
-		return fmt.Errorf("seeding build-time env: %w", err)
-	}
-	return nil
+	_, err := update(nil)
+	return err
 }
 
 // buildSourceScope is the project an existing carrier is scoped to; "" with

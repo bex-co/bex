@@ -215,9 +215,9 @@ type countingSeeder struct {
 	calls int
 }
 
-func (c *countingSeeder) SeedEnvVars(ctx context.Context, service string, literals map[string]string, generates []string) error {
+func (c *countingSeeder) SeedEnvVars(ctx context.Context, service string, literals map[string]string, generates []string, companion ...core.EnvCopyApply) error {
 	c.calls++
-	return c.EnvSeeder.SeedEnvVars(ctx, service, literals, generates)
+	return c.EnvSeeder.SeedEnvVars(ctx, service, literals, generates, companion...)
 }
 
 // w8/296: a service a Blueprint creates gets its generateValue and sync:false

@@ -266,13 +266,13 @@ type resolvingSeeder struct {
 	reached []string
 }
 
-func (r *resolvingSeeder) SeedEnvVars(ctx context.Context, service string, _ map[string]string, _ []string) error {
+func (r *resolvingSeeder) SeedEnvVars(ctx context.Context, service string, _ map[string]string, _ []string, companion ...core.EnvCopyApply) error {
 	app, err := r.svc.AuthorizeApp(ctx, core.RelCanCreate, service)
 	if err != nil {
 		return err
 	}
 	r.reached = append(r.reached, app.Name)
-	return nil
+	return runCompanion(companion)
 }
 
 // TestTheApplysLaterVerbsReachTheServiceItWrote (w5/m133): after writing a

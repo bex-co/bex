@@ -18,6 +18,8 @@ package core
 
 import (
 	"context"
+	"maps"
+
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -75,8 +77,24 @@ func EnvVarsFrom(ctx context.Context) (EnvVarReader, bool) {
 }
 
 // EnvCopyApply applies companion service settings with the same App patch
-// as the copied environment. It reports whether it consumed the edit.
+// as the environment a Blueprint sync writes. It reports whether it consumed
+// the edit; a nil edit means that write stored nothing new.
 type EnvCopyApply func(edit func(*appv1alpha1.App) error) (bool, error)
+
+// EnvSeeds are the variables a Blueprint gives a service once: each is written
+// only while the service has none of that name.
+type EnvSeeds struct {
+	Literals  map[string]string // sync: false values
+	Generated map[string]string // a minted value for each generateValue key
+}
+
+// Values is each seeded variable's value; a literal wins over a generated one.
+func (s EnvSeeds) Values() map[string]string {
+	values := make(map[string]string, len(s.Literals)+len(s.Generated))
+	maps.Copy(values, s.Generated)
+	maps.Copy(values, s.Literals)
+	return values
+}
 
 // EnvVarCopy is one Blueprint fromService.envVarKey copy of a sibling's
 // generated value: ToKey on the receiving service takes FromKey's value from

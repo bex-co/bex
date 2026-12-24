@@ -288,12 +288,12 @@ type fakeSeeder struct {
 	err error
 }
 
-func (f *fakeSeeder) SeedEnvVars(_ context.Context, service string, literals map[string]string, generates []string) error {
+func (f *fakeSeeder) SeedEnvVars(_ context.Context, service string, literals map[string]string, generates []string, companion ...core.EnvCopyApply) error {
 	if f.err != nil {
 		return f.err
 	}
 	f.seeds = append(f.seeds, seedCall{service: service, literals: literals, generates: generates})
-	return nil
+	return runCompanion(companion)
 }
 
 // ListEnvVarNames is the names service holds once its seeds land, as the

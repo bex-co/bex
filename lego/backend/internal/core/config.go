@@ -48,6 +48,22 @@ func GenerateValue() (string, error) {
 	return base64.StdEncoding.EncodeToString(b[:]), nil
 }
 
+// GenerateValues mints a value (GenerateValue) for each key.
+func GenerateValues(keys []string) (map[string]string, error) {
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	values := make(map[string]string, len(keys))
+	for _, key := range keys {
+		value, err := GenerateValue()
+		if err != nil {
+			return nil, err
+		}
+		values[key] = value
+	}
+	return values, nil
+}
+
 // SortedKeys returns a string-map's keys in sorted order — the deterministic
 // iteration order the two config features (secrets seeding, env-group apply) rely
 // on so a blueprint seed's minting order (and any rand failure) is reproducible.

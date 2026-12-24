@@ -57,7 +57,7 @@ func copyEnvVars(copier EnvCopier, ctx context.Context, service string, copies [
 	if err != nil {
 		return err
 	}
-	return copier.WriteEnvCopies(ctx, service, values)
+	return copier.WriteEnvCopies(ctx, service, values, core.EnvSeeds{})
 }
 
 var webCopies = []core.EnvVarCopy{
@@ -114,12 +114,12 @@ func TestWriteEnvCopiesBatchesChangesAndRejectsAnOversizeMerge(t *testing.T) {
 	svc.Rollout = &rollout.Tracker{Store: deploys}
 	ctx := context.Background()
 	copier := NewEnvCopier(svc)
-	if err := copier.WriteEnvCopies(ctx, "web", map[string]string{"A": "old", "B": "old"}); err != nil {
+	if err := copier.WriteEnvCopies(ctx, "web", map[string]string{"A": "old", "B": "old"}, core.EnvSeeds{}); err != nil {
 		t.Fatal(err)
 	}
 	prior := store.puts
 	deploys.rows = nil
-	if err := copier.WriteEnvCopies(ctx, "web", map[string]string{"A": "new", "B": "new", "C": "added"}); err != nil {
+	if err := copier.WriteEnvCopies(ctx, "web", map[string]string{"A": "new", "B": "new", "C": "added"}, core.EnvSeeds{}); err != nil {
 		t.Fatal(err)
 	}
 	app := getApp(t, svc.Client, "web")
@@ -133,7 +133,7 @@ func TestWriteEnvCopiesBatchesChangesAndRejectsAnOversizeMerge(t *testing.T) {
 	for i := range 1500 {
 		oversize[fmt.Sprintf("VAR_%d", i)] = "value"
 	}
-	err := copier.WriteEnvCopies(ctx, "web", oversize)
+	err := copier.WriteEnvCopies(ctx, "web", oversize, core.EnvSeeds{})
 	if err == nil || len(deploys.rows) != 1 || store.puts != prior+1 || store.m[envPath("web")]["A"] != "new" ||
 		getApp(t, svc.Client, "web").Spec.RestartedAt != app.Spec.RestartedAt {
 		t.Fatalf("oversize copy: err %v, writes %d, current A %q", err, store.puts, store.m[envPath("web")]["A"])

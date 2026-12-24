@@ -332,7 +332,7 @@ func TestABlueprintSyncThatCopiesAValueDeploysOnceWithTheGroupItAdds(t *testing.
 	}{
 		"a changed setting":          {after: strings.Replace(adds, "old.js", "new.js", 1), triggers: []string{store.TriggerBlueprintSync}},
 		"a changed setting and copy": {after: strings.Replace(adds, "old.js", "new.js", 1), rotated: true, triggers: []string{store.TriggerBlueprintSync}},
-		"a changed copy":             {after: adds, rotated: true, triggers: []string{store.TriggerConfigChange}},
+		"a changed copy":             {after: adds, rotated: true, triggers: []string{store.TriggerBlueprintSync}},
 		"only the group":             {after: adds, triggers: []string{store.TriggerConfigChange}},
 	} {
 		t.Run(name, func(t *testing.T) {

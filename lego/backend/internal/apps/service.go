@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"math/rand/v2"
 	"net"
 	"net/url"
@@ -2758,8 +2759,8 @@ type CreateRequest struct {
 	// groupLinks are the groups the Blueprint entry of an existing service or
 	// build source declares.
 	groupLinks *stackGroupLinks
-	// initialSeedEnv is a new Blueprint service's env-store content, written
-	// with its first write (createdServicesSeedEnv).
+	// initialSeedEnv is a new Blueprint service's or build source's env-store
+	// content, written with its first write (createdServicesSeedEnv).
 	initialSeedEnv map[string]string
 	// waitForServices are same-sync Blueprint sibling App CR names whose first
 	// deploy must go live before this service starts its release (w6/189).
@@ -3324,6 +3325,11 @@ func (s *Service) createNamed(ctx context.Context, req CreateRequest, desired ap
 	// A nil seeder (OpenBao off) keeps the pre-w6/m45 spec-only behavior.
 	if s.CreateSecrets != nil {
 		seed.env = takeCreateEnvLiterals(&a.Spec)
+		if len(req.initialSeedEnv) > 0 { // a Blueprint build source's; its literals win
+			env := maps.Clone(req.initialSeedEnv)
+			maps.Copy(env, seed.env)
+			seed.env = env
+		}
 	}
 	if err := s.planNewApp(ctx, req, a, tenantID, seed); err != nil {
 		return AppView{}, s.nameStorageRefusal(ctx, tenantID, req.Name, err)

@@ -67,7 +67,7 @@ func (s *Service) requireUnstagedRolloutKeyGrant(ctx context.Context, a *appv1al
 	return s.RequireKeyGrant(ctx, core.KeyDeploysRun)
 }
 
-// stageEnvWrite is materializeEnv's Save-only counterpart: the projected
+// stageEnvWrite is materializeEnvEditing's Save-only counterpart: the projected
 // Secret is updated, the App's references stay as they are (a release that
 // never consumed the Secret gets it on its next deploy), and a fresh
 // notification wakes the status comparison with the serving release. edit

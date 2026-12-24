@@ -230,9 +230,11 @@ type EnvGroupApplier interface {
 
 // EnvSeeder is the blueprint apply path's seam onto the env-vars feature
 // (*secrets.Service satisfies it structurally): seed a service's sync:false +
-// generateValue vars into the mutable env store SEED-ONCE.
+// generateValue vars into the mutable env store SEED-ONCE. companion, the sync's
+// change of the same service, shares the App patch that carries a new seed, and
+// runs alone when there is none (w34-routine/571).
 type EnvSeeder interface {
-	SeedEnvVars(ctx context.Context, service string, literals map[string]string, generates []string) error
+	SeedEnvVars(ctx context.Context, service string, literals map[string]string, generates []string, companion ...core.EnvCopyApply) error
 }
 
 // EnvCopier writes a service's fromService.envVarKey copies of its siblings'
@@ -241,10 +243,11 @@ type EnvSeeder interface {
 // Reading a source is a sensitive reveal, authorized as one; a copy already
 // equal to its source writes nothing and rolls nothing. CopiedEnvValues only
 // reads the sources; WriteEnvCopies writes values the apply read itself
-// (a live copy, w4/m742) the same way.
+// (a live copy, w4/m742) the same way, with the seeds of a service that has
+// both, in one store write.
 type EnvCopier interface {
 	CopiedEnvValues(ctx context.Context, copies []core.EnvVarCopy) (map[string]string, error)
-	WriteEnvCopies(ctx context.Context, to string, values map[string]string, companion ...core.EnvCopyApply) error
+	WriteEnvCopies(ctx context.Context, to string, values map[string]string, seeds core.EnvSeeds, companion ...core.EnvCopyApply) error
 }
 
 // BlueprintGroupingStore is the narrow store seam used by Render's canonical
@@ -757,6 +760,19 @@ type parsedService struct {
 	registryCredentialName string
 	grouping               string
 	ungrouped              bool
+}
+
+// seeded reports whether the apply seeds a variable into the service's store.
+func (p parsedService) seeded() bool { return len(p.seedLiterals)+len(p.seedGenerates) > 0 }
+
+// mintSeeds is what the apply seeds into the service's store: its sync:false
+// literals, and a value it mints for each generateValue key.
+func (p parsedService) mintSeeds() (core.EnvSeeds, error) {
+	generated, err := core.GenerateValues(p.seedGenerates)
+	if err != nil {
+		return core.EnvSeeds{}, fmt.Errorf("seeding env for %q: %w", p.req.Name, err)
+	}
+	return core.EnvSeeds{Literals: p.seedLiterals, Generated: generated}, nil
 }
 
 // ownedEnvNames are the env var names the service's manifest declares with a
@@ -1706,18 +1722,132 @@ type deferredService struct {
 	provisional map[string]string
 }
 
+// envServiceUpdate is an existing service's update that shares its release with
+// the variables the sync writes into the service's env store.
+type envServiceUpdate struct {
+	deferredService
+	seeds core.EnvSeeds // written with the service's copies
+	view  AppView       // what the update left, as app
+}
+
+// envCompanion is u as the companion of an env-store write: it applies the
+// service's settings and group links, with the write's variables in their App
+// patch. When the settings deploy nothing, the write opens the deploy, which
+// takes the links.
+func (s *Service) envCompanion(ctx context.Context, u *envServiceUpdate, appsByName map[string]*appv1alpha1.App, carriers []*appv1alpha1.App) core.EnvCopyApply {
+	ctx = core.WithAuditVerb(ctx, core.CurrentVerb(ctx))
+	return func(edit func(*appv1alpha1.App) error) (bool, error) {
+		carried, err := carryStoreEnv(u.req, edit, func(req CreateRequest) error {
+			var err error
+			u.view, u.app, err = s.applyStackService(ctx, req, u.fields, appsByName, carriers)
+			return err
+		})
+		if err != nil {
+			return carried, err
+		}
+		if edit != nil && !carried && managedAppID(u.app) != "" {
+			return false, s.linkGroupsForRelease(ctx, u.req.Name, u.app, u.req.groupLinks)
+		}
+		return carried, s.linkStackGroups(ctx, u.req.Name, u.app, u.req.groupLinks)
+	}
+}
+
+// carryStoreEnv runs update on req with edit, the variables of an env-store
+// write, in the App patch of the release it stamps, and reports whether that
+// patch landed with them.
+func carryStoreEnv(req CreateRequest, edit func(*appv1alpha1.App) error, update func(CreateRequest) error) (bool, error) {
+	carried := false
+	if edit != nil {
+		req.applyCopiedEnv, req.copiedEnvCommitted = edit, &carried
+	}
+	err := update(req)
+	return carried, err
+}
+
+// writeStoreEnv runs write, an env-store write of app, with update, the rest of
+// the sync's change of app, as its companion when there is one. It notes the
+// deploy the write opened itself, so the roll of a group the sync changed skips
+// app as it skips a service whose settings deployed it (noteBlueprintDeploy).
+// A refusal of the write names it as doing; the update's own reads as it does
+// without a write.
+func writeStoreEnv(ctx context.Context, app *appv1alpha1.App, doing string, update core.EnvCopyApply, write func(ctx context.Context, ref string, companion ...core.EnvCopyApply) error) error {
+	refused := false
+	var companion []core.EnvCopyApply
+	if update != nil {
+		companion = append(companion, func(edit func(*appv1alpha1.App) error) (bool, error) {
+			carried, err := update(edit)
+			refused = err != nil
+			return carried, err
+		})
+	}
+	verbCtx, ref := stackServiceTarget(ctx, app)
+	verbCtx, opened := rollout.WithOpenedDeploy(verbCtx)
+	err := write(verbCtx, ref, companion...)
+	if opened() != "" {
+		noteBlueprintDeploy(ctx, app)
+	}
+	if err != nil && !refused {
+		return fmt.Errorf("%s: %w", doing, err)
+	}
+	return err
+}
+
+// seedStackService seeds svc's sync:false and generateValue variables into app
+// once, in one release with update, the rest of the sync's change of app.
+func (s *Service) seedStackService(ctx context.Context, svc parsedService, app *appv1alpha1.App, doing string, update core.EnvCopyApply) error {
+	return writeStoreEnv(ctx, app, doing, update, func(ctx context.Context, ref string, companion ...core.EnvCopyApply) error {
+		return s.EnvSeeder.SeedEnvVars(ctx, ref, svc.seedLiterals, svc.seedGenerates, companion...)
+	})
+}
+
+// generatedCopyValues reads copies, one service's copies of its siblings'
+// generated and sync:false values, from the siblings' stores (refs), keyed by
+// the service's key. held are the services whose own write is still to come: of
+// two that copy each other, the one written first takes the value the other is
+// about to be seeded with.
+func (s *Service) generatedCopyValues(ctx context.Context, copies []generatedCopy, refs map[string]string, held map[string]*envServiceUpdate) (map[string]string, error) {
+	values := map[string]string{}
+	if len(copies) == 0 {
+		return values, nil
+	}
+	reads := make([]core.EnvVarCopy, 0, len(copies))
+	for _, c := range copies {
+		read := core.EnvVarCopy{From: refs[c.source], FromKey: c.sourceKey, ToKey: c.key, Optional: c.optional}
+		if source := held[c.source]; source != nil {
+			if value, seeded := source.seeds.Values()[c.sourceKey]; seeded {
+				values[c.key], read.Optional = value, true
+			}
+		}
+		reads = append(reads, read)
+	}
+	stored, err := s.EnvCopier.CopiedEnvValues(ctx, reads)
+	maps.Copy(values, stored)
+	return values, err
+}
+
+// writeStackCopies writes values, svc's copies, into app's store, in one
+// release with u, the update an existing service held for them.
+func (s *Service) writeStackCopies(ctx context.Context, svc parsedService, app *appv1alpha1.App, values map[string]string, u *envServiceUpdate, appsByName map[string]*appv1alpha1.App, carriers []*appv1alpha1.App) error {
+	var seeds core.EnvSeeds
+	var update core.EnvCopyApply
+	if u != nil {
+		seeds, update = u.seeds, s.envCompanion(ctx, u, appsByName, carriers)
+	} else if len(values) == 0 {
+		return nil
+	}
+	return writeStoreEnv(ctx, app, fmt.Sprintf("copying values into %q", svc.req.Name), update, func(ctx context.Context, ref string, companion ...core.EnvCopyApply) error {
+		return s.EnvCopier.WriteEnvCopies(ctx, ref, values, seeds, companion...)
+	})
+}
+
 // applyStackServices is the first service pass: each stack service is applied
 // with every already-resolvable reference on its env and its applied view
 // appended onto res; the services whose host refs were forward references are
 // returned for the post-create patch pass.
 func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsByName map[string]*appv1alpha1.App, carriers []*appv1alpha1.App, assignments map[string]core.EnvironmentAssignment, dbRefs map[string]databaseRef, kvCRNames map[string]string, serviceApps map[string]*appv1alpha1.App, lookupTarget func(string) *appv1alpha1.App, leaving map[string]bool, groupLinks *[]deferredGroupLink, res *StackResult) ([]deferredService, error) {
 	var deferred []deferredService
-	type appliedTarget struct {
-		ctx context.Context
-		ref string
-	}
-	targets := make(map[string]appliedTarget, len(st.services))
-	companionUpdates := make(map[string]deferredService)
+	refs := make(map[string]string, len(st.services)) // each applied service's stackServiceRef
+	held := make(map[string]*envServiceUpdate)
 	// Live copies read after every group the apply writes exists.
 	var groupIDs map[string]string
 	if st.copiesLive() {
@@ -1762,15 +1892,22 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 		created := appsByName[svc.req.Name] == nil
 		svc.req.initialSeedEnv = firstEnv[svc.req.Name]
 		svc.req.waitForServices = waitForServiceCRNames(acyclicDeps[svc.req.Name], lookupTarget)
-		seededAtCreate := created && s.CreateSecrets != nil
+		seeding := fmt.Sprintf("seeding env for %q", svc.req.Name)
 		var v AppView
 		app := appsByName[svc.req.Name]
-		if app != nil && len(svc.generatedCopies) > 0 {
+		switch {
+		case app != nil && len(svc.generatedCopies) > 0:
 			// The sources may still need a create or seed. Hold the consumer's
-			// settings until the copied values can join the same App patch.
-			companionUpdates[svc.req.Name] = deferredService{req: svc.req, fields: svc.fields, refs: laterRefs, app: app, provisional: provisional}
-			v = s.view(app)
-		} else {
+			// settings and its own seeds until the copied values can join the
+			// same App patch.
+			u := &envServiceUpdate{deferredService: deferredService{req: svc.req, fields: svc.fields, refs: laterRefs, app: app, provisional: provisional}}
+			u.seeds, err = svc.mintSeeds()
+			held[svc.req.Name], v = u, s.view(app)
+		case app != nil && svc.seeded():
+			u := &envServiceUpdate{deferredService: deferredService{req: svc.req, fields: svc.fields, app: app}}
+			err = s.seedStackService(ctx, svc, app, seeding, s.envCompanion(ctx, u, appsByName, carriers))
+			v, app = u.view, u.app
+		default:
 			v, app, err = s.applyStackService(ctx, svc.req, svc.fields, appsByName, carriers)
 		}
 		if err != nil {
@@ -1789,47 +1926,46 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 				log.Printf("blueprint: service %s keeps its resource name as its label: %v", ref, err)
 			}
 		}
-		targets[svc.req.Name] = appliedTarget{ctx: verbCtx, ref: ref}
+		refs[svc.req.Name] = ref
 		serviceApps[svc.req.Name] = app
-		if _, held := companionUpdates[svc.req.Name]; len(laterRefs) > 0 && !held {
+		waits := held[svc.req.Name] != nil
+		if len(laterRefs) > 0 && !waits {
 			deferred = append(deferred, deferredService{req: svc.req, fields: svc.fields, refs: laterRefs, app: app, provisional: provisional})
 		}
 		// A service the apply created linked its fromGroup groups as it was
 		// written (initialEnvGroups), and one its update deployed linked them
 		// for that release (patchChangedStackService). Any other links them
-		// here, which is idempotent (w5/143), or, when its update waits for
-		// its copies, with that update. A group that leaves its environment
-		// is linked after its move.
+		// here, which is idempotent (w5/143), or, when its update joins its
+		// seeds or waits for its copies, with that update. A group that leaves
+		// its environment is linked after its move.
 		for _, g := range links.later {
 			*groupLinks = append(*groupLinks, deferredGroupLink{ctx: verbCtx, kind: BlueprintResourceService, group: g, service: svc.req.Name, ref: ref})
 		}
-		if _, held := companionUpdates[svc.req.Name]; !created && !held {
+		if !created && !waits {
 			if err := s.linkStackGroups(ctx, svc.req.Name, app, links); err != nil {
 				tracker.fail(ctx, BlueprintResourceService, svc.req.Name, err)
 				return nil, err
 			}
 		}
-		// Seed sync:false/generateValue vars (seed-once) into a service that
-		// already existed.
-		if !seededAtCreate && (len(svc.seedLiterals) > 0 || len(svc.seedGenerates) > 0) {
+		// A create without the create seeder seeds after its write.
+		if created && s.CreateSecrets == nil && svc.seeded() {
 			if err := requireDeployAuthority(ctx, s); err != nil {
 				return nil, err
 			}
-			if err := s.EnvSeeder.SeedEnvVars(verbCtx, ref, svc.seedLiterals, svc.seedGenerates); err != nil {
-				err = fmt.Errorf("seeding env for %q: %w", svc.req.Name, err)
+			if err := s.seedStackService(ctx, svc, app, seeding, nil); err != nil {
 				tracker.fail(ctx, BlueprintResourceService, svc.req.Name, err)
 				return nil, err
 			}
 		}
-		if _, pending := companionUpdates[svc.req.Name]; !pending {
+		if !waits {
 			tracker.succeed(ctx, BlueprintResourceService, svc.req.Name)
 		}
 		views[svc.req.Name] = v
 	}
 	// Every service now exists and every generateValue is minted, whatever
 	// order the file declared them in: copy each generated source value into
-	// its consumers (w1/m175). A copy a created consumer took with its first
-	// write is not read again.
+	// its consumers, each after the consumers it copies from (w1/m175). A copy
+	// a created consumer took with its first write is not read again.
 	for _, svc := range referencedFirst(st.services, nil) {
 		if len(svc.generatedCopies) == 0 {
 			continue
@@ -1837,72 +1973,44 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 		if err := requireDeployAuthority(ctx, s); err != nil {
 			return nil, err
 		}
-		copies := make([]core.EnvVarCopy, 0, len(svc.generatedCopies))
-		var liveCopies []generatedCopy
+		var copies, liveCopies []generatedCopy
 		for _, c := range svc.generatedCopies {
 			if _, held := firstEnv[svc.req.Name][c.key]; held {
 				continue
 			}
 			if c.live {
 				liveCopies = append(liveCopies, c)
-				continue
+			} else {
+				copies = append(copies, c)
 			}
-			copies = append(copies, core.EnvVarCopy{From: targets[c.source].ref, FromKey: c.sourceKey, ToKey: c.key, Optional: c.optional})
 		}
 		live, err := s.liveCopyValues(ctx, st, svc.req.Name, liveCopies, appsByName, groupIDs)
 		if err != nil {
 			tracker.fail(ctx, BlueprintResourceService, svc.req.Name, err)
 			return nil, err
 		}
-		to := targets[svc.req.Name]
-		if len(copies) > 0 {
-			generated, err := s.EnvCopier.CopiedEnvValues(to.ctx, copies)
-			if err != nil {
-				err = fmt.Errorf("copying generated values into %q: %w", svc.req.Name, err)
-				tracker.fail(ctx, BlueprintResourceService, svc.req.Name, err)
-				return nil, err
-			}
-			if live == nil {
-				live = generated
-			} else {
-				maps.Copy(live, generated)
-			}
+		app, u := serviceApps[svc.req.Name], held[svc.req.Name]
+		verbCtx, _ := stackServiceTarget(ctx, app)
+		values, err := s.generatedCopyValues(verbCtx, copies, refs, held)
+		if err != nil {
+			err = fmt.Errorf("copying generated values into %q: %w", svc.req.Name, err)
+			tracker.fail(ctx, BlueprintResourceService, svc.req.Name, err)
+			return nil, err
 		}
-		var companion []core.EnvCopyApply
-		if pending, ok := companionUpdates[svc.req.Name]; ok {
-			if _, err := s.resolveDeferredStackService(&pending, lookupTarget); err != nil {
-				tracker.fail(ctx, BlueprintResourceService, svc.req.Name, err)
-				return nil, err
-			}
-			verb := core.CurrentVerb(ctx)
-			companion = append(companion, func(edit func(*appv1alpha1.App) error) (bool, error) {
-				applied := false
-				if edit != nil {
-					pending.req.applyCopiedEnv = edit
-					pending.req.copiedEnvCommitted = &applied
-				}
-				ctx := core.WithAuditVerb(ctx, verb)
-				v, app, err := s.applyStackService(ctx, pending.req, pending.fields, appsByName, carriers)
-				if err != nil {
-					return applied, err
-				}
-				views[svc.req.Name], serviceApps[svc.req.Name] = v, app
-				if edit != nil && !applied && managedAppID(app) != "" {
-					// The copies changed and the settings did not: the
-					// copies' own deploy, next, takes the links.
-					return false, s.linkGroupsForRelease(ctx, svc.req.Name, app, pending.req.groupLinks)
-				}
-				return applied, s.linkStackGroups(ctx, svc.req.Name, app, pending.req.groupLinks)
-			})
-		}
-		if len(live) > 0 || len(companion) > 0 {
-			if err := s.EnvCopier.WriteEnvCopies(to.ctx, to.ref, live, companion...); err != nil {
-				err = fmt.Errorf("copying values into %q: %w", svc.req.Name, err)
+		maps.Copy(values, live)
+		if u != nil {
+			if _, err := s.resolveDeferredStackService(&u.deferredService, lookupTarget); err != nil {
 				tracker.fail(ctx, BlueprintResourceService, svc.req.Name, err)
 				return nil, err
 			}
 		}
-		if len(companion) > 0 {
+		if err := s.writeStackCopies(ctx, svc, app, values, u, appsByName, carriers); err != nil {
+			tracker.fail(ctx, BlueprintResourceService, svc.req.Name, err)
+			return nil, err
+		}
+		if u != nil {
+			views[svc.req.Name], serviceApps[svc.req.Name] = u.view, u.app
+			delete(held, svc.req.Name)
 			tracker.succeed(ctx, BlueprintResourceService, svc.req.Name)
 		}
 	}
@@ -5549,24 +5657,14 @@ func (s *Service) createdServicesSeedEnv(ctx context.Context, st parsedStack, ap
 	services := st.services
 	env := map[string]map[string]string{}
 	for _, svc := range services {
-		if appsByName[svc.req.Name] != nil || (len(svc.seedLiterals) == 0 && len(svc.seedGenerates) == 0) {
+		if appsByName[svc.req.Name] != nil || !svc.seeded() {
 			continue
 		}
-		own := maps.Clone(svc.seedLiterals)
-		if own == nil {
-			own = make(map[string]string, len(svc.seedGenerates))
+		seeds, err := svc.mintSeeds()
+		if err != nil {
+			return nil, err
 		}
-		for _, key := range svc.seedGenerates {
-			if _, set := own[key]; set {
-				continue
-			}
-			value, err := core.GenerateValue()
-			if err != nil {
-				return nil, fmt.Errorf("seeding env for %q: %w", svc.req.Name, err)
-			}
-			own[key] = value
-		}
-		env[svc.req.Name] = own
+		env[svc.req.Name] = seeds.Values()
 	}
 	// A copy's source key is a generateValue or sync:false key, never another
 	// copy, so the order of this pass does not matter.
@@ -5925,6 +6023,9 @@ func (s *Service) patchStackSpec(ctx context.Context, live, read, changed *appv1
 		if err := s.prepareStackGroupRefs(ctx, next, linkedAfter); err != nil {
 			return err
 		}
+		// So do the variables and files saved without a deploy: the operator
+		// keeps a Secret still marked pending out of the release.
+		rollout.ActivatePendingProjectionReferences(next)
 		release = next.Generation + 1
 		core.StampReleaseGeneration(next, release)
 		// This release runs every saved change, so nothing is pending behind

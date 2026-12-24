@@ -64,9 +64,19 @@ type copyLog struct {
 
 type loggingSeeder struct{ log *copyLog }
 
-func (s loggingSeeder) SeedEnvVars(_ context.Context, service string, _ map[string]string, generates []string) error {
+func (s loggingSeeder) SeedEnvVars(_ context.Context, service string, _ map[string]string, generates []string, companion ...core.EnvCopyApply) error {
 	s.log.calls = append(s.log.calls, "seed "+service+" "+strings.Join(generates, ","))
-	return nil
+	return runCompanion(companion)
+}
+
+// runCompanion applies the settings a sync hands a fake env store, which holds
+// no variables for their patch to carry.
+func runCompanion(companion []core.EnvCopyApply) error {
+	if len(companion) == 0 {
+		return nil
+	}
+	_, err := companion[0](nil)
+	return err
 }
 
 type loggingCopier struct {
@@ -74,16 +84,15 @@ type loggingCopier struct {
 	err error
 }
 
-func (c loggingCopier) WriteEnvCopies(_ context.Context, to string, values map[string]string, companion ...core.EnvCopyApply) error {
+func (c loggingCopier) WriteEnvCopies(_ context.Context, to string, values map[string]string, _ core.EnvSeeds, companion ...core.EnvCopyApply) error {
 	c.log.writes++
 	for _, key := range core.SortedKeys(values) {
 		c.log.calls = append(c.log.calls, "write "+to+"."+key+"="+values[key])
 	}
-	if c.err == nil && len(companion) > 0 {
-		_, err := companion[0](nil)
-		return err
+	if c.err != nil {
+		return c.err
 	}
-	return c.err
+	return runCompanion(companion)
 }
 
 func (c loggingCopier) CopiedEnvValues(_ context.Context, copies []core.EnvVarCopy) (map[string]string, error) {
@@ -470,7 +479,7 @@ type failingCopyWriter struct {
 	err error
 }
 
-func (c failingCopyWriter) WriteEnvCopies(context.Context, string, map[string]string, ...core.EnvCopyApply) error {
+func (c failingCopyWriter) WriteEnvCopies(context.Context, string, map[string]string, core.EnvSeeds, ...core.EnvCopyApply) error {
 	return c.err
 }
 

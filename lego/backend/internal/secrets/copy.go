@@ -22,6 +22,7 @@ import (
 	"maps"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -30,7 +31,7 @@ import (
 // from what a source runs with (w4/m742).
 type EnvCopier interface {
 	CopiedEnvValues(ctx context.Context, copies []core.EnvVarCopy) (map[string]string, error)
-	WriteEnvCopies(ctx context.Context, to string, values map[string]string, companion ...core.EnvCopyApply) error
+	WriteEnvCopies(ctx context.Context, to string, values map[string]string, seeds core.EnvSeeds, companion ...core.EnvCopyApply) error
 }
 
 type envCopier struct{ service *Service }
@@ -57,33 +58,64 @@ func (c envCopier) CopiedEnvValues(ctx context.Context, copies []core.EnvVarCopy
 	return values, nil
 }
 
-// WriteEnvCopies merges the resolved values with the receiver's environment
-// in one store write and one release patch.
-func (c envCopier) WriteEnvCopies(ctx context.Context, to string, values map[string]string, companion ...core.EnvCopyApply) error {
-	if len(values) == 0 {
-		if len(companion) != 0 {
-			_, err := companion[0](nil)
-			return err
-		}
-		return nil
+// WriteEnvCopies merges the resolved values with the receiver's environment,
+// and the seeds the same sync gives it, in one store write and one release
+// patch.
+func (c envCopier) WriteEnvCopies(ctx context.Context, to string, values map[string]string, seeds core.EnvSeeds, companion ...core.EnvCopyApply) error {
+	if len(values)+len(seeds.Literals)+len(seeds.Generated) == 0 {
+		return applyCompanionAlone(companion)
 	}
-	s := c.service
-	a, ctx, service, err := s.scopeAs(core.WithDeferredAllowedWriteAudit(ctx), core.AuditVerbSetEnvVars, core.RelCanCreate, to)
+	s, verb := c.service, core.AuditVerbSetEnvVars
+	if len(values) == 0 {
+		verb = core.AuditVerbSeedEnvVars
+	}
+	a, ctx, service, err := s.scopeAs(core.WithDeferredAllowedWriteAudit(ctx), verb, core.RelCanCreate, to)
 	if err != nil {
 		return err
 	}
-	if err := s.requireUnstagedRolloutKeyGrant(ctx, a); err != nil {
-		return err
+	// Seeds alone ask a scoped key for no more than SeedEnvVars does.
+	if len(values) > 0 {
+		if err := s.requireUnstagedRolloutKeyGrant(ctx, a); err != nil {
+			return err
+		}
 	}
+	return s.writeBlueprintEnv(ctx, a, service, blueprintEnvWrite{verb: verb, seeds: seeds, copies: values}, companion)
+}
+
+// applyCompanionAlone runs the sync's change of a service whose environment
+// the sync leaves as it is.
+func applyCompanionAlone(companion []core.EnvCopyApply) error {
+	if len(companion) == 0 {
+		return nil
+	}
+	_, err := companion[0](nil)
+	return err
+}
+
+// blueprintEnvWrite is what a Blueprint sync writes into one service's env
+// store: seeds, each only while the service has none of that name, and copies,
+// which replace what the store holds.
+type blueprintEnvWrite struct {
+	verb   string // the audit verb that records it
+	seeds  core.EnvSeeds
+	copies map[string]string
+}
+
+// writeBlueprintEnv merges w into the service's environment in one store
+// write, and releases it once, as the sync's own deploy: in the App patch of
+// companion, the sync's change of the same service, or, when that changes
+// nothing to deploy, in a patch of its own. A refusal of either half leaves
+// both unwritten. With nothing new to store, companion runs alone.
+func (s *Service) writeBlueprintEnv(ctx context.Context, a *appv1alpha1.App, service string, w blueprintEnvWrite, companion []core.EnvCopyApply) error {
 	if err := core.CheckBuildSourceEnvWrite(a); err != nil {
 		return err
 	}
-	keys := core.SortedKeys(values)
+	keys := core.SortedKeys(w.copies)
 	for _, key := range keys {
 		if err := core.CheckEnvKey(key); err != nil {
 			return err
 		}
-		if err := core.CheckEnvValue(key, values[key]); err != nil {
+		if err := core.CheckEnvValue(key, w.copies[key]); err != nil {
 			return err
 		}
 	}
@@ -91,36 +123,46 @@ func (c envCopier) WriteEnvCopies(ctx context.Context, to string, values map[str
 	if err := s.resolveManifestRefs(ctx, a, moved); err != nil {
 		return err
 	}
-	var quota error
+	// Match the plan's service-level names. Retained literals (including
+	// empty ones) and references already supply a value. specEnv indexes
+	// both without resolving a Secret or including linked groups.
+	supplied := specEnv(a)
+	var refused error
 	env, write, err := s.updateMapCAS(ctx, envPath(service), func(current map[string]string) bool {
-		changed := len(moved) != 0
-		for key, value := range values {
+		var changed bool
+		if changed, refused = seedEnv(current, supplied, w.seeds); refused != nil {
+			return false
+		}
+		changed = changed || len(moved) != 0
+		for key, value := range w.copies {
 			old, ok := current[key]
 			changed = changed || !ok || old != value
 		}
 		if !changed {
-			quota = nil
 			return false
 		}
-		maps.Copy(current, values)
-		quota = envMapWithinQuota(current)
-		return quota == nil
+		maps.Copy(current, w.copies)
+		// The merged map must fit the aggregate quota: adding to an
+		// already-large map is the amplification a per-key write is.
+		refused = envMapWithinQuota(current)
+		return refused == nil
 	})
 	if err != nil {
 		return err
 	}
-	if quota != nil {
-		return quota
+	if refused != nil {
+		return refused
 	}
-	unchanged, err := s.nothingToProject(ctx, a, envProjection, write, env)
-	if err != nil {
-		return err
+	// Seeds alone that are all present write nothing, the re-apply contract;
+	// an unchanged copy still repairs a projection that is not the store's.
+	unchanged := !write.changed && len(w.copies) == 0
+	if !unchanged {
+		if unchanged, err = s.nothingToProject(ctx, a, envProjection, write, env); err != nil {
+			return err
+		}
 	}
 	if unchanged {
-		if len(companion) != 0 {
-			_, err = companion[0](nil)
-		}
-		return err
+		return applyCompanionAlone(companion)
 	}
 	original := a.DeepCopy()
 	rollback := func(err error) error {
@@ -143,10 +185,10 @@ func (c envCopier) WriteEnvCopies(ctx context.Context, to string, values map[str
 		}
 	}
 	if !handled {
-		if err := s.materializeEnvEditing(holdMoved(ctx, moved), a, env, committedAt(write.version), movedEdit(moved)); err != nil {
+		if err := s.rollEnv(ctx, a, store.TriggerBlueprintSync, env, committedAt(write.version), movedEdit(moved)); err != nil {
 			return rollback(err)
 		}
 	}
-	s.RecordEnvVarWrite(ctx, a, core.AuditVerbSetEnvVars, envChanges(write, moved, env), false)
+	s.RecordEnvVarWrite(ctx, a, w.verb, envChanges(write, moved, env), false)
 	return err
 }
