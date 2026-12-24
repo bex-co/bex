@@ -131,7 +131,7 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 		}, []string{"result"}),
 		limitRejections: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "bex", Subsystem: "ssh_gateway", Name: "limit_rejections_total",
-			Help: "Connections and streams refused by a concurrency limit, by scope: global and identity (BEX_SSH_MAX_SESSIONS[_PER_IDENTITY]), sandbox_global and sandbox_identity (BEX_SANDBOX_MAX_STREAMS[_PER_IDENTITY]), sandbox_platform_global and sandbox_platform_identity (BEX_SANDBOX_MAX_PLATFORM_STREAMS[_PER_KEY]), sandbox_detached (BEX_SANDBOX_MAX_DETACHED_STREAMS: an exec whose client left was ended, not read on), channel_*, listener_* and archive_index_*.",
+			Help: "Connections and streams refused by a concurrency limit, by scope: global and identity (BEX_SSH_MAX_SESSIONS[_PER_IDENTITY]), sandbox_global and sandbox_identity (BEX_SANDBOX_MAX_STREAMS[_PER_IDENTITY]), sandbox_platform_global and sandbox_platform_identity (BEX_SANDBOX_MAX_PLATFORM_STREAMS[_PER_KEY]), sandbox_detached (BEX_SANDBOX_MAX_DETACHED_STREAMS: an exec whose client left was ended, not read on), channel_*, listener_*, archive_index_*, and model_* (a model call over the request-body cap or a session's or workspace's request budget).",
 		}, []string{"scope"}),
 		channels: prometheus.NewCounter(prometheus.CounterOpts{
 			Namespace: "bex", Subsystem: "ssh_gateway", Name: "channels_total",

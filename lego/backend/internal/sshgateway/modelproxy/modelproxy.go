@@ -142,6 +142,7 @@ func (b *Broker) serveModel(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	r = r.WithContext(ctx)
 	if r.ContentLength > maxModelRequestBodyBytes {
+		b.Metrics.LimitRejected("model_request_body")
 		http.Error(w, "model request body too large", http.StatusRequestEntityTooLarge)
 		return
 	}
@@ -151,6 +152,7 @@ func (b *Broker) serveModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(body) > maxModelRequestBodyBytes {
+		b.Metrics.LimitRejected("model_request_body")
 		http.Error(w, "model request body too large", http.StatusRequestEntityTooLarge)
 		return
 	}

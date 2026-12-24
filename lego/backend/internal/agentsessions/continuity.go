@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"log"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
@@ -34,8 +35,8 @@ import (
 // is injected:
 //
 //   - BEX_AGENT_CONTEXT_JSON — prior conversation extract (ladder rung 2):
-//     [{"turn":N,"prompt":"…","reply":"…"}, …] oldest→newest. The driver
-//     prepends a bounded preamble unless ACP session/load succeeded (rung 1).
+//     [{"turn":N,"prompt":"…","reply":"…"}, …] oldest→newest, with
+//     "interrupted":true on a turn a person stopped. The driver prepends a bounded preamble unless ACP session/load succeeded (rung 1).
 //   - BEX_AGENT_ORIGINAL_TASK — the session's task (rung 3), injected when
 //     prior turns exist but none ever produced agent output (setup-phase
 //     failures): "try again" must retry the task, not interrogate a blank
@@ -62,6 +63,44 @@ type continuityTurn struct {
 	Turn   int    `json:"turn"`
 	Prompt string `json:"prompt"`
 	Reply  string `json:"reply,omitempty"`
+	// Interrupted says a person stopped the turn, so its reply is cut short.
+	Interrupted bool `json:"interrupted,omitempty"`
+}
+
+// What the extract says where text was left out, so the agent does not read a
+// cut reply or prompt as a whole one.
+const (
+	clippedReplyMarker  = "[… the start of this reply is left out …]\n"
+	clippedPromptMarker = "\n[… the middle is left out …]\n"
+)
+
+// replyTail is the end of reply, at most continuityMaxReplyBytes with the
+// marker that says the start is missing.
+func replyTail(reply string) string {
+	if len(reply) <= continuityMaxReplyBytes {
+		return reply
+	}
+	cut := len(reply) - continuityMaxReplyBytes + len(clippedReplyMarker)
+	for cut < len(reply) && !utf8.RuneStart(reply[cut]) {
+		cut++
+	}
+	return clippedReplyMarker + reply[cut:]
+}
+
+// shortenPrompt keeps the start and the end of prompt, about size bytes in
+// all, around clippedPromptMarker.
+func shortenPrompt(prompt string, size int) string {
+	if len(prompt) <= size {
+		return prompt
+	}
+	head, tail := size/2, len(prompt)-size/2
+	for head > 0 && !utf8.RuneStart(prompt[head]) {
+		head--
+	}
+	for tail < len(prompt) && !utf8.RuneStart(prompt[tail]) {
+		tail++
+	}
+	return prompt[:head] + clippedPromptMarker + prompt[tail:]
 }
 
 // continuityEnv computes the rung-2/rung-3 material for a fresh-sandbox
@@ -100,8 +139,15 @@ func (s *Service) continuityEnv(ctx context.Context, env map[string]string, reco
 	kept := make([]continuityTurn, 0, len(prior))
 	used := 2 // enclosing []
 	for i := len(prior) - 1; i >= 0; i-- {
-		entry := continuityTurn{Turn: prior[i].Turn, Prompt: prior[i].Prompt, Reply: replies[prior[i].Turn]}
+		entry := continuityTurn{Turn: prior[i].Turn, Prompt: prior[i].Prompt, Reply: replies[prior[i].Turn], Interrupted: prior[i].Interrupted}
 		element, err := json.Marshal(entry)
+		// The newest exchange always goes: a prompt too long for the cap by
+		// itself (a pasted log, a batch of review comments) is shortened, by
+		// halves since escaping can lengthen it.
+		for size := continuityMaxSerializedBytes / 2; err == nil && len(kept) == 0 && size > 0 && used+len(element)+1 > continuityMaxSerializedBytes; size /= 2 {
+			entry.Prompt = shortenPrompt(prior[i].Prompt, size)
+			element, err = json.Marshal(entry)
+		}
 		if err != nil {
 			log.Printf("agent-session continuity: marshal failed (session=%s): %v", record.ID, err)
 			return
@@ -171,11 +217,7 @@ func (s *Service) assistantReplies(ctx context.Context, sessionID string) (repli
 		b.WriteString(chunk.Delta)
 	}
 	for turn, b := range builders {
-		text := b.String()
-		if len(text) > continuityMaxReplyBytes {
-			text = text[len(text)-continuityMaxReplyBytes:]
-		}
-		replies[turn] = text
+		replies[turn] = replyTail(b.String())
 	}
 	return replies, sawParts
 }

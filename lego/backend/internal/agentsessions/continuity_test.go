@@ -154,4 +154,58 @@ func TestContinuityReplyKeepsTail(t *testing.T) {
 	if len(extract[0].Reply) > continuityMaxReplyBytes {
 		t.Fatalf("reply %d bytes exceeds the %d cap", len(extract[0].Reply), continuityMaxReplyBytes)
 	}
+	if !strings.HasPrefix(extract[0].Reply, clippedReplyMarker+"a") {
+		t.Fatalf("a cut reply does not say its start is missing: %q", extract[0].Reply[:60])
+	}
+}
+
+// A newest prompt over the cap by itself (a pasted log, a batch of review
+// comments) is shortened around a marker. It used to end the extract before it
+// began, which left the agent with no history at all.
+func TestContinuityEnvShortensANewestPromptOverTheCap(t *testing.T) {
+	for name, filler := range map[string]string{"plain": "é", "escaped": "\x01"} {
+		t.Run(name, func(t *testing.T) {
+			s, f, record := continuityFixture(t, 3)
+			turn := f.turns[record.ID][2]
+			turn.Prompt = "START" + strings.Repeat(filler, 90_000/len(filler)) + "END"
+			f.turns[record.ID][2] = turn
+			appendTextParts(t, f, record.ID, 2, "the last reply")
+			env := map[string]string{}
+			s.continuityEnv(context.Background(), env, record, "task")
+			if n := len(env[continuityContextEnv]); n == 0 || n > continuityMaxSerializedBytes {
+				t.Fatalf("extract is %d bytes, want 1 to %d", n, continuityMaxSerializedBytes)
+			}
+			var extract []continuityTurn
+			if err := json.Unmarshal([]byte(env[continuityContextEnv]), &extract); err != nil {
+				t.Fatal(err)
+			}
+			newest := extract[len(extract)-1]
+			if newest.Turn != 2 || newest.Reply != "the last reply" {
+				t.Fatalf("newest exchange = turn %d, reply %q", newest.Turn, newest.Reply)
+			}
+			if !strings.HasPrefix(newest.Prompt, "START") || !strings.HasSuffix(newest.Prompt, "END") ||
+				strings.Count(newest.Prompt, clippedPromptMarker) != 1 || strings.ContainsRune(newest.Prompt, '\uFFFD') {
+				t.Fatalf("prompt (%d bytes) lost its ends or its marker", len(newest.Prompt))
+			}
+		})
+	}
+}
+
+// The agent is told which earlier turn a person stopped: its reply is cut
+// short, and nothing else in the extract says so.
+func TestContinuityEnvMarksAnInterruptedTurn(t *testing.T) {
+	s, f, record := continuityFixture(t, 3)
+	turn := f.turns[record.ID][2]
+	turn.Interrupted = true
+	f.turns[record.ID][2] = turn
+	appendTextParts(t, f, record.ID, 1, "done")
+	env := map[string]string{}
+	s.continuityEnv(context.Background(), env, record, "task")
+	var extract []continuityTurn
+	if err := json.Unmarshal([]byte(env[continuityContextEnv]), &extract); err != nil {
+		t.Fatal(err)
+	}
+	if len(extract) != 2 || extract[0].Interrupted || !extract[1].Interrupted {
+		t.Fatalf("extract = %+v, want turn 2 alone interrupted", extract)
+	}
 }

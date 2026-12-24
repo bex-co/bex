@@ -273,7 +273,7 @@ type Service struct {
 	// TurnTimeout bounds one agent turn inside the sandbox (w5/m80 t002,
 	// BEX_AGENT_TURN_TIMEOUT). It is injected as BEX_AGENT_TURN_TIMEOUT_MS so a
 	// turn that never converges — a hung model call or an infinite tool loop —
-	// is bounded here instead of the driver's 4h fallback. <= 0 ⇒ the 30m
+	// is bounded here, not by the driver's own fallback. <= 0 ⇒ the 30m
 	// defaultTurnTimeout; there is deliberately no "disable" (removing the bound
 	// is the failure mode this fixes). It is the hard ceiling over
 	// TurnIdleTimeout, capped at the sandbox's own lifetime (turnCeiling).
@@ -2034,8 +2034,8 @@ func (s *Service) driverEnv(config AgentConfig, record store.AgentSession, works
 			env["BEX_AGENT_MODEL_PROXY_URL"] = url
 		}
 	}
-	// Bound one turn (w5/m80 t002): the driver's own fallback is otherwise 4h, so
-	// a hung model call or a runaway tool loop would hold the sandbox for hours.
+	// Bound one turn (w5/m80 t002), so a hung model call or a runaway tool loop
+	// does not hold the sandbox for its whole lifetime.
 	// Always inject a positive millisecond bound; <= 0 ⇒ the 30m default. It is
 	// the ceiling; the idle bound, and the tool-call cap on pausing it, are what
 	// end a hung turn.
@@ -2059,8 +2059,8 @@ func (s *Service) driverEnv(config AgentConfig, record store.AgentSession, works
 }
 
 // defaultTurnTimeout bounds one agent turn when BEX_AGENT_TURN_TIMEOUT is unset.
-// It is generous enough for a real coding task yet far below the driver's 4h
-// fallback, so a stuck turn converges to failed in tens of minutes, not hours.
+// Production raises it to 4h (lego/operator/config/prod), since real coding
+// turns passed 30 minutes; the idle bound below ends a stuck one sooner.
 const defaultTurnTimeout = 30 * time.Minute
 
 // defaultTurnIdleTimeout is how long a turn may make no progress when

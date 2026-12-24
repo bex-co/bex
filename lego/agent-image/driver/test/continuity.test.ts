@@ -33,6 +33,20 @@ test("renderPreamble renders oldest-first with both roles", () => {
   assert.ok(preamble.includes("</session-context>"));
 });
 
+test("renderPreamble says which turn the user stopped", () => {
+  const preamble = renderPreamble(
+    JSON.stringify([
+      { turn: 1, prompt: "one", reply: "first" },
+      { turn: 2, prompt: "two", reply: "half a", interrupted: true },
+    ]),
+  );
+  assert.match(
+    preamble,
+    /assistant:\nhalf a\n\n\[turn 2\] The user stopped this turn before it finished\./,
+  );
+  assert.doesNotMatch(preamble, /\[turn 1\] The user stopped/);
+});
+
 test("renderPreamble trims oldest exchanges first under the byte budget", () => {
   const big = JSON.stringify([
     { turn: 1, prompt: "OLD ".repeat(200), reply: "old reply" },

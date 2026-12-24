@@ -40,6 +40,8 @@ interface ContextTurn {
   turn: number;
   prompt: string;
   reply?: string;
+  // A person stopped the turn, so its reply is cut short.
+  interrupted?: boolean;
 }
 
 // preambleBudgetBytes bounds the rendered rung-2 preamble measured in UTF-8
@@ -62,12 +64,16 @@ function parseContext(contextJson: string): ContextTurn[] {
   const turns: ContextTurn[] = [];
   for (const item of parsed) {
     if (item === null || typeof item !== "object") continue;
-    const { turn, prompt, reply } = item as Record<string, unknown>;
+    const { turn, prompt, reply, interrupted } = item as Record<
+      string,
+      unknown
+    >;
     if (typeof turn !== "number" || typeof prompt !== "string") continue;
     turns.push({
       turn,
       prompt,
       reply: typeof reply === "string" ? reply : undefined,
+      interrupted: interrupted === true,
     });
   }
   return turns;
@@ -113,6 +119,11 @@ function renderExchange(entry: ContextTurn): string {
   const lines = [`[turn ${entry.turn}] user:\n${entry.prompt.trim()}`];
   if (entry.reply?.trim()) {
     lines.push(`[turn ${entry.turn}] assistant:\n${entry.reply.trim()}`);
+  }
+  if (entry.interrupted) {
+    lines.push(
+      `[turn ${entry.turn}] The user stopped this turn before it finished.`,
+    );
   }
   return lines.join("\n\n");
 }

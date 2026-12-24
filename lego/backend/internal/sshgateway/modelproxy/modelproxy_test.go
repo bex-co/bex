@@ -33,6 +33,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/bex-co/bex/lego/backend/internal/agentsession"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway/modelproxy"
@@ -528,6 +530,45 @@ func TestProxyRejectsOversizedRequestBeforePodOrCredentialLookup(t *testing.T) {
 	}
 	if st.calls != 0 || capture.last != nil {
 		t.Fatalf("oversized request crossed admission boundary: session reads=%d upstream=%v", st.calls, capture.last != nil)
+	}
+}
+
+// A long conversation that grows past the request cap fails every call after
+// it, so each refusal is counted, whether or not the client declares a length.
+func TestProxyCountsOversizedRequests(t *testing.T) {
+	registry := prometheus.NewRegistry()
+	broker := inMemoryBroker(liveSession("https://api.anthropic.com/v1"), "sk-ant-api03-REAL", &captureTransport{})
+	broker.Metrics = sshgateway.NewMetrics(registry)
+	base, err := agentsession.ModelProxyURL("http://gateway", "tea-a-sandbox", "ags-one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, length := range []int64{(4 << 20) + 1, -1} {
+		req := httptest.NewRequest(http.MethodPost, base+"/v1/messages", strings.NewReader(strings.Repeat("x", (4<<20)+1)))
+		req.ContentLength = length
+		recorder := httptest.NewRecorder()
+		broker.Handler().ServeHTTP(recorder, req)
+		if recorder.Code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("length %d: status = %d, want 413", length, recorder.Code)
+		}
+	}
+	families, err := registry.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	counted := 0.0
+	for _, family := range families {
+		if family.GetName() != "bex_ssh_gateway_limit_rejections_total" {
+			continue
+		}
+		for _, metric := range family.GetMetric() {
+			if metric.GetLabel()[0].GetValue() == "model_request_body" {
+				counted = metric.GetCounter().GetValue()
+			}
+		}
+	}
+	if counted != 2 {
+		t.Fatalf("counted %v oversized requests, want 2", counted)
 	}
 }
 
