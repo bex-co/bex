@@ -533,3 +533,4 @@
 - [ ] **576** — [The ship gate's Go lint misses a function a push makes too complex, because gocyclo reports on the `func` line the push did not change](576.md) (~40m; minor) ← from the `ci:go-lint` fix run of `/loopx w34-routine`, 2026-12-24
 - [ ] **577** — [A sync that only links a service to an environment group opens a deploy that reads `service_updated`, not `blueprint_sync`](577.md) (~20m; minor) ← follow-up from w34-routine/571, 2026-12-24
 - [ ] **578** — [`TestConcurrentIdenticalChecksCoalesceIntoOneUpstreamCall` fails now and then, because a check that just missed the cache can start a second OpenFGA call](578.md) (~30m; minor) ← from a red `test (backend)` run met by `/loopx w34-routine`, 2026-12-24
+- [ ] **579** — [GraphQL drops a null inside a list argument, so a replace call such as `cidrs: [null]` acts as an empty list and shuts off access](579.md) (~1h; major if the live check holds) ← found by the `w34-routine/574` worker, 2026-12-24
