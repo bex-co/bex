@@ -1,6 +1,6 @@
 # w4 · m995 — A service on an empty repository says it has not been deployed and opens no failing deploy, as on Render
 
-**Worker:** worker4 **Goal:** creating or deploying a service whose GitHub repository has no commits opens no doomed deploy: bex reports `isGithubRepoEmpty`, refuses the trigger with Render's sentence, and the Deploys and Events pages say the service (or cron job) has not been deployed (or run) because the repository is empty **Status:** blocked (t001–t004 and t006–t008 done; t005, t009 open)
+**Worker:** worker4 **Goal:** creating or deploying a service whose GitHub repository has no commits opens no doomed deploy: bex reports `isGithubRepoEmpty`, refuses the trigger with Render's sentence, and the Deploys and Events pages say the service (or cron job) has not been deployed (or run) because the repository is empty **Status:** todo (t001–t004 and t006–t008 done; t005, t009 open)
 
 ## Tasks (in order)
 
@@ -30,7 +30,7 @@
   - Render: the notice, the Manual Deploy error and `isGithubRepoEmpty` are quoted in t002 and t004 from bundle chunks `index-C1TLYQNg.js`, `server-BObZbrTf.js` and `cronjob-C8t_DPZ1.js`.
   - bex: no field, notice or refusal names an empty repository, and `lookupCommit` ignores the resolve failure, so the deploy is expected to fail in its build (t001 confirms).
   - Not duplicated: no board item names an empty repository (`scripts/pm-search.py` "empty repo", "repository is empty", "isGithubRepoEmpty").
-- **Goal linkage:** [Render parity first](../../../../docs/ADR008-vision.md#render-parity-first): a new user's first service is the path Render designed this state for, and bex has no counterpart; nothing in [ADR018 § deploys](../../../../docs/ADR018/deploys.md) records a sign-off.
+- **Goal linkage:** [Render parity first](../../../docs/ADR008-vision.md#render-parity-first): a new user's first service is the path Render designed this state for, and bex has no counterpart; nothing in [ADR018 § deploys](../../../docs/ADR018/deploys.md) records a sign-off.
 - **Expected outcome:** A user who creates a service before their first commit reads why nothing deployed and what to do, instead of a failed build.
 - **Why now:** Creating a repository and a service before pushing is a common first step for new users. The confidence is medium because bex's current behavior has not been walked, which is why t001 comes first.
 - **Render parity task:** included, because this milestone changes GraphQL, REST, MCP and dashboard behavior.
@@ -79,3 +79,10 @@ Production carries the change: its pin `ef22e67e8d9f` contains `b5e4b34a31`. Che
 3. Create a cron job from the same repository and read its notice (a cron job has a monthly minimum charge; stay inside the $1 walk limit).
 4. Push a first commit. Expect a deploy that goes live, and the notices gone. If the repository has no bex GitHub App installed, no push event arrives: install it, or use Manual Deploy and say so.
 5. Delete the services and the repository, record the result here, then close with t009.
+
+## 解阻记录 2026-12-23（复核证据，`/unblock w4`）
+
+- **涉及：** w4/m995 的 t005、t009。**核查版本：** `origin/main` `15e7b6f0cf`。
+- **结论：** 用户已补上 GitHub 权限；2026-12-23 复查，`gh` token 的 scope 含 `delete_repo`。QA 登录和生产版本也已满足，上文 Gate 全部解除。
+- **worker 下一步：** 按上文 Gate 的五步在 `bex-canary` 实测；`delete_repo` 只用于删除本次创建的临时仓库。然后以 t009 关闭。
+- **验收不变。**

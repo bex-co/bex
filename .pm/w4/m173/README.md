@@ -42,7 +42,7 @@ Live replay on owned Free fixtures (deleted afterwards). Read `GET /v1/usage?own
 - **Severity:** major.
 - **Live replay 2026-10-05 (loop39, pin `f837cec46294`):** proration (t001) holds on the short-life bullet. `qa-20261005-l39-pro` (`srv-db1n2futdtps73dl0c9g`, Free, `traefik/whoami`) went Live at 09:43:40Z and was kept awake by a 2-minute pinger. After the ~10:55Z rollup tick, `GET /v1/usage?ownerId=tea-daif693dqjvc73e7as3g` read `instance_seconds` **990** for it (expected ≈980 for 09:43:30–10:00, against 3600 before t001). It was deleted at 10:59Z, before its 10:00 hour rolled up at ~11:55Z. Under t007 that hour (~3540 s) is expected to stay unmetered, which is a third replay of that gap. The sidecar, rollout and full-hour control bullets are still unprobed.
 - **Related, 2026-10-05 code review:** t001's query still meters a pod that ends inside the window for ~285 s after its last sample. The subquery's instant selector looks back 5 minutes, and cAdvisor series get no staleness markers (w4/m110). In a promtool replay, a 5-minute pod read 585 s.
-  - The DoD's "Rollout" bullet will fail until [w5/m111](../../w5/m111/README.md) lands.
+  - The DoD's "Rollout" bullet will fail until [w5/m111](../../w5/done/m111/README.md) lands.
   - t007's deleted-resource metering would add the same tail to every deleted resource.
   - t002's paid-exposure read should include this overcount.
   - w5/m111 owns only the query; enumeration, rollup timing and historical repair stay here.
@@ -57,3 +57,12 @@ Live replay on owned Free fixtures (deleted afterwards). Read `GET /v1/usage?own
 - **清理（用户要求，验收的一部分）：** 验收结束删除本次在 bex-canary 创建的全部资源；若为此把 bex-canary 切到付费套餐，所有依赖付费档的项做完后切回 Hobby；在本条记录清理结果（删除后 404 / 列表为空、套餐读回 Hobby）。
 - **剩余阻塞：** 需要用户决定的部分只在只读结果非零时出现（见上文“worker 下一步”）；在此之前可以开工。
 - **验收：** 原 DoD / Acceptance 不变，未删减。
+
+## 解阻记录 2026-12-23（用户决定，`/unblock w4`）
+
+- **涉及：** w4/m173 的 t002、t006。**核查版本：** `origin/main` `15e7b6f0cf`。
+- **决定：** 用户接受 workspace `bex` 在 2026-08-01 至 10-06 的多计量（按标价约 $104–108，上限值）作为内部历史，不重算，也不用 ADR040 `mark_repaired` 修复。范围只限只读结果中的这一个自有 workspace。
+- **对标依据：** 不适用（只影响 bex 自己的 workspace，没有客户受影响）。
+- **剩余条件：** 无。
+- **worker 下一步：** 把决定记入 t002 并关闭；再按 DoD 在 `bex-canary` 完成 t006 的线上重放，验完清理。
+- **验收：** 原 DoD 不变。

@@ -1,6 +1,6 @@
 # w4 · m200 — Preserve logical records in mixed stdout/stderr pod logs
 
-**Worker:** worker4 **Goal:** complete stdout and stderr records survive live/fallback pod-log reads without joining or splitting their message bytes. **Status:** blocked (t001, t003, t005, t006 and t007 done)
+**Worker:** worker4 **Goal:** complete stdout and stderr records survive live/fallback pod-log reads without joining or splitting their message bytes. **Status:** todo (t001, t003, t005, t006 and t007 done)
 
 ## Tasks (in order)
 
@@ -53,3 +53,10 @@ The live replay, the dashboard walk, the w4/m96 cron walk and the Loki-down chec
 - **Needed from the user:** the production `HCLOUD_TOKEN` (made after the 2026-12-18 rebuild) in the `.env` of the checkout that runs the worker.
 - **The step it is for:** read the `bex.co/kubelet` label of the snapshot whose `caph-image-name` label is `bex-worker-k8s-1-35-r20261218`; it must be `e7d1e31adc36`. If the label is absent, run `bash scripts/ops/fetch-app-kubeconfig.sh <path outside the repo>` (it needs the same token) and compare `sha256sum` of the kubelet on one node per pool, control plane included, with `kubelet_amd64_sha256` in `infra/packer/bex-worker.pkr.hcl`.
 - **Then:** a match closes t002, t004 and t008. A mismatch means a bake through `snapshot.yml` and a node roll before they close.
+
+## 解阻记录 2026-12-23（复核证据，`/unblock w4`）
+
+- **涉及：** w4/m200 的 t002、t004、t008。**核查版本：** `origin/main` `15e7b6f0cf`。
+- **结论：** 用户已在本 checkout 的 `.env` 放入 `HCLOUD_TOKEN`；2026-12-23 用它请求 Hetzner API 返回 200。上文 Gate 的条件已满足，快照标签尚未读取。
+- **worker 下一步：** 按上文 Gate 的步骤核对 kubelet。一致则关闭 t002、t004、t008；不一致则写明结果，重新烘焙和滚动节点前先停放。
+- **验收不变。**
