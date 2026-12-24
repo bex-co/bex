@@ -1,6 +1,6 @@
 # w8-routine · m990 — A request to a suspended sandbox's public URL wakes it and is forwarded once the app listens, as on Render since 2026-12-23
 
-**Worker:** worker8 **Goal:** the first request to an exposed port of a `suspended` `/v1/sandboxes` sandbox resumes the sandbox, through the same billing gate, group admission and resume stamps as wake-on-exec. The edge holds that request through `resuming` and forwards it once the sandbox runs and the port accepts a connection, within a bound. A held port, a hidden port, an agent session's sandbox and a terminated sandbox answer as today. A request to a running sandbox still never moves its idle deadline. **Status:** todo (t001–t005 done; t006 is next)
+**Worker:** worker8 **Goal:** the first request to an exposed port of a `suspended` `/v1/sandboxes` sandbox resumes the sandbox, through the same billing gate, group admission and resume stamps as wake-on-exec. The edge holds that request through `resuming` and forwards it once the sandbox runs and the port accepts a connection, within a bound. A held port, a hidden port, an agent session's sandbox and a terminated sandbox answer as today. A request to a running sandbox still never moves its idle deadline. **Status:** done
 
 ## Tasks (in order)
 
@@ -11,10 +11,10 @@
 | [t003](done/t003.md) | The edge holds a request through the wake and forwards it once the port accepts a connection, within a bound — **DONE** | 1h30m | t002 |
 | [t004](done/t004.md) | ADR104, ADR014 and the MCP expose tool say a URL request wakes a suspended sandbox, and that serving the woken request needs D5's checkpoint — **DONE** | 30m | t003 |
 | [t005](done/t005.md) | Production walk of the note's repro, a request forwarded once a server starts during the hold, and the controls — **DONE** | 45m | t004 |
-| [t006](t006.md) | Render parity | 20m | t005 |
-| [t007](t007.md) | Simplify | 15m | t006 |
-| [t008](t008.md) | Test coverage | 30m | t006 |
-| [t009](t009.md) | Closeout | 10m | t007, t008 |
+| [t006](done/t006.md) | Render parity — **DONE** | 20m | t005 |
+| [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
+| [t008](done/t008.md) | Test coverage — **DONE** | 30m | t006 |
+| [t009](done/t009.md) | Closeout — **DONE** | 10m | t007, t008 |
 
 Total: **9 tasks, about 6h**.
 
@@ -53,7 +53,7 @@ In `bex-canary` as the QA user, with the isolated CLI built from `49b8e30336` (R
 - **Shipped.** t001 in `ebb2ac4a24`: the ledger rows and ADR104's quote of Render's new rule. t002–t004 in `bb7c9b6e8a`: bex-api's resolve wakes a suspended sandbox's exposed port when a request's resolve asks with `?wake=1`, the edge holds the request for up to 20 s and forwards it once the port accepts, and ADR104, ADR014, ADR018's ports row, the ledgers and the MCP expose text say so. Each task's `done/` file records its choices and tests.
 - **The gate.** The production walk (t005) needs a pin that carries `bb7c9b6e8a`. bex-api and the edge ship in one manager image, so one pin carries both.
 - **Next, once it clears.** t005 walks DoD 1–4 in `bex-canary`. t006 checks the surfaces against Render, then t007, t008 and t009 run. `/simplify` already ran over t002–t004's diff, and it replaced a hand-rolled wake memo with `core.TTLCache`. So t007 covers what t006 changes. t008 still owes the real-store tests its file names: the idle window and the sweeper against Postgres, and a resolve and an exec waking one sandbox at once. t002 already added one real-store test, `TestPortWakeIsHeldToTheLimit`.
-- **Filed.** [w8-routine/495](../495.md): Render's lifecycle events split `trigger` from a new `source` field, found while choosing the URL wake's trigger.
+- **Filed.** [w8-routine/495](../../495.md): Render's lifecycle events split `trigger` from a new `source` field, found while choosing the URL wake's trigger.
 
 ## Findings from triage (2026-12-24, `776464b974`)
 
@@ -65,7 +65,7 @@ In `bex-canary` as the QA user, with the isolated CLI built from `49b8e30336` (R
 - The user-facing text says the same. ADR104 says so at `docs/ADR104-sandbox-render-parity.md:756-757` and `:769-770`, and so does the MCP tool `expose_sandbox_port` ("requests to it never resume the sandbox or reset its idle timeout", `sandbox/exposed_ports_surfaces.go:169`).
 - No commit since the note was filed (`23654b1e16`) touches these. `776464b974` changes only `sandbox/graphql.go`'s list limit.
 
-**Render (quoted in [w8-routine/493](../done/493.md), read 2026-12-24).**
+**Render (quoted in [w8-routine/493](../493.md), read 2026-12-24).**
 
 - The changelog of 2026-12-23 says: "Wake a suspended sandbox with a request to its public URL. Render automatically resumes the sandbox and forwards the request once your app is listening on the exposed port."
 - render.com/docs/sandboxes-creating adds "Sending a request to one of the sandbox's public URLs" to the three things that resume a suspended sandbox within 30 days, and keeps "Requests to a running sandbox's public URLs do not reset its idle timeout."
@@ -98,12 +98,12 @@ In `bex-canary` as the QA user, with the isolated CLI built from `49b8e30336` (R
 
 **Not tasked here.**
 
-- Running the app again after the wake. bex's suspend keeps files and not processes ([ADR104 D5](../../../docs/ADR104-sandbox-render-parity.md#d5--the-main-substrate-divergence-memory-and-processes)), so a woken bex sandbox listens on nothing until something starts its server. A held request then ends at the bound unless an exec starts one in time, which DoD line 2 uses. The wake is still Render's documented behavior and does not wait on D5 ([ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first)).
+- Running the app again after the wake. bex's suspend keeps files and not processes ([ADR104 D5](../../../../docs/ADR104-sandbox-render-parity.md#d5--the-main-substrate-divergence-memory-and-processes)), so a woken bex sandbox listens on nothing until something starts its server. A held request then ends at the bound unless an exec starts one in time, which DoD line 2 uses. The wake is still Render's documented behavior and does not wait on D5 ([ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first)).
 - Render's answer outside the 30-day window. bex reaps a suspended sandbox at 30 days (`suspendedRetention`, `lifetime.go:106`), and its URL then answers `404`, as for any unknown sandbox.
 
 ## Source + Goal linkage
 
-- **Source:** promoted from [w8-routine/493](../done/493.md) on 2026-12-24 by `/loopx w8-routine`. Routine `cli-qa` sweep 990b filed it that day, on production pin `9041f9a5e17a` in `bex-canary`.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)) for sandbox ports ([ADR104 § Ports and public URLs](../../../docs/ADR104-sandbox-render-parity.md#ports-and-public-urls-w22m937)), whose resume rules Render rewrote on 2026-12-23.
+- **Source:** promoted from [w8-routine/493](../493.md) on 2026-12-24 by `/loopx w8-routine`. Routine `cli-qa` sweep 990b filed it that day, on production pin `9041f9a5e17a` in `bex-canary`.
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)) for sandbox ports ([ADR104 § Ports and public URLs](../../../../docs/ADR104-sandbox-render-parity.md#ports-and-public-urls-w22m937)), whose resume rules Render rewrote on 2026-12-23.
 - **Expected outcome:** a preview server or webhook receiver in a suspended sandbox is woken by its first visitor, as on Render, instead of answering 503 until something runs a command in the sandbox. Once D5's checkpoint keeps processes, the woken request is served.
 - **Why now:** Render documents the wake since 2026-12-23, and the Monday `render-changelog` job fails until the entry has a row (t001). Render parity is included because the change alters what every exposed sandbox URL answers, in every workspace, and what the MCP expose tool says.

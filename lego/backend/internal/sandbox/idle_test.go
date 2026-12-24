@@ -105,6 +105,13 @@ type fakeOpenSandbox struct {
 	// sends none; a resume that named one would boot the sandbox from it, and
 	// the fake does (w22/m447).
 	resumeImages []string
+	// resumeHeld, when set (holdResumes), holds every resume request until it
+	// closes, after sending the request's sandbox id on resumeArrived, so two
+	// wakers of one sandbox both reach OpenSandbox before either is answered.
+	resumeHeld    chan struct{}
+	resumeArrived chan string
+	// resumesAccepted counts the resumes answered 202.
+	resumesAccepted int
 	// terminateStatus, when set, is what a terminate answers instead of
 	// removing the box (an OpenSandbox outage, w2/m359).
 	terminateStatus int
@@ -184,6 +191,16 @@ func (f *fakeOpenSandbox) lifecycleCalls() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.calls)
+}
+
+// holdResumes holds every resume request from now on until release, sending
+// each one's sandbox id on arrived as it comes in.
+func (f *fakeOpenSandbox) holdResumes() (arrived <-chan string, release func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	held, in := make(chan struct{}), make(chan string, 8)
+	f.resumeHeld, f.resumeArrived = held, in
+	return in, sync.OnceFunc(func() { close(held) })
 }
 
 func (f *fakeOpenSandbox) writeOrder() []string {
@@ -302,6 +319,15 @@ func (f *fakeOpenSandbox) serve(w http.ResponseWriter, r *http.Request) {
 		f.serveCapture(w, r, strings.TrimPrefix(r.URL.Path, "/snapshots/"))
 		return
 	}
+	if id, ok := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, "/sandboxes/"), "/resume"); ok && r.Method == http.MethodPost {
+		f.mu.Lock()
+		held, arrived := f.resumeHeld, f.resumeArrived
+		f.mu.Unlock()
+		if held != nil {
+			arrived <- id
+			<-held
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	path := strings.TrimPrefix(r.URL.Path, "/sandboxes")
@@ -405,6 +431,7 @@ func (f *fakeOpenSandbox) serve(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusConflict)
 			return
 		}
+		f.resumesAccepted++
 		if b.lag {
 			w.WriteHeader(http.StatusAccepted) // accepted, but the list still reads Paused
 			return

@@ -81,7 +81,7 @@ t001 to t005 shipped on `main`: the Render re-read and the ledgers, bex-api's tw
 
 ## Source + Goal linkage
 
-- **Source:** promoted from [w8-routine/494](../../done/494.md) on 2026-12-24 by `/loopx w8-routine`. Routine `cli-qa` sweep 990b filed it that day, on production pin `9041f9a5e17a` in `bex-canary`. The same changelog entry's URL wake is [w8-routine/m990](../../m990/README.md).
+- **Source:** promoted from [w8-routine/494](../../done/494.md) on 2026-12-24 by `/loopx w8-routine`. Routine `cli-qa` sweep 990b filed it that day, on production pin `9041f9a5e17a` in `bex-canary`. The same changelog entry's URL wake is [w8-routine/m990](../../done/m990/README.md).
 - **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)) for sandboxes ([ADR104](../../../../docs/ADR104-sandbox-render-parity.md)) and SSH ([ADR035](../../../../docs/ADR035-ssh.md)). It builds the web shell that [w1/m658](../../../w1/done/m658/README.md) left unbuilt behind Render's `sandbox_shell` flag (README § The shell (not built)).
 - **Expected outcome:** a user who follows Render's instructions on bex gets a shell in their sandbox, from a terminal or from the dashboard, instead of a key refusal that sends them to check a key that is fine.
 - **Why now:** Render documents it since 2026-12-23, and the changelog row names this item as the owner of the gap. Render parity is included because the change adds a way into every workspace's sandboxes on native SSH and the dashboard, and new GraphQL operations.
