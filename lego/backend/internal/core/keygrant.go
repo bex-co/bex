@@ -166,10 +166,10 @@ type KeyActionInfo struct {
 // KeyPermissionLevel is one level a permission offers: the actions it grants,
 // the workspace relations its creator must hold to grant it (Relations), and
 // optionally the workspace capability relations it projects in
-// KeyGrant.CoversRelation (CapabilityRelations; when empty, CoversRelation
-// uses Relations). Separating CapabilityRelations lets a read-only level
-// require a stronger creator role without reporting write or create capability
-// in CoversRelation.
+// KeyGrant.CoversRelation (CapabilityRelations; when nil, CoversRelation uses
+// Relations, and when empty but not nil the level projects none). Separating
+// CapabilityRelations lets a read-only level require a stronger creator role
+// without reporting a write, create or manage capability in CoversRelation.
 type KeyPermissionLevel struct {
 	Level               KeyLevel
 	Actions             []KeyAction
@@ -197,13 +197,15 @@ func lvl(level KeyLevel, relations []string, actions ...KeyAction) KeyPermission
 	return KeyPermissionLevel{Level: level, Actions: actions, Relations: relations}
 }
 
+// withCapabilityRelations sets what the level projects; no relations means it
+// projects none, not that it falls back to Relations.
 func (l KeyPermissionLevel) withCapabilityRelations(relations ...string) KeyPermissionLevel {
-	l.CapabilityRelations = relations
+	l.CapabilityRelations = append([]string{}, relations...)
 	return l
 }
 
 func (l KeyPermissionLevel) capabilityRelations() []string {
-	if len(l.CapabilityRelations) > 0 {
+	if l.CapabilityRelations != nil {
 		return l.CapabilityRelations
 	}
 	return l.Relations
@@ -443,8 +445,11 @@ var KeyPermissionCatalog = []KeyArea{
 		}},
 	}},
 	{ID: "audit_logs", Name: "Audit logs", Permissions: []KeyPermission{
+		// Only an Admin grants it, but the key manages nothing, and no
+		// workspace relation means "reads the audit log" alone: even
+		// can_view_activity promises deploys and metrics (w34-routine/588).
 		{ID: "audit_logs", Name: "Read workspace audit logs", Levels: []KeyPermissionLevel{
-			lvl(KeyLevelRead, rels(RelCanManage), KeyAuditLogsView),
+			lvl(KeyLevelRead, rels(RelCanManage), KeyAuditLogsView).withCapabilityRelations(),
 		}},
 	}},
 	{ID: "cloud_agents", Name: "Cloud agents", Bex: true, Permissions: []KeyPermission{

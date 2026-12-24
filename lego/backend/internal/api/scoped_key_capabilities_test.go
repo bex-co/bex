@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/bex-co/bex/lego/backend/internal/audit"
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/envgroups/envgroupstest"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
@@ -53,7 +54,8 @@ func (allowAllChecker) Check(context.Context, string, string, string) (bool, err
 // key's grant — denying all 10 capabilities for a Clear-All key and denying
 // write/sensitive/logs/billing/activity/keys capabilities for a services:read
 // key — while preserving full admin capabilities for All keys and human
-// sessions.
+// sessions. A key that may only read the audit log is told it can do none of
+// the 10, and still reads the log (w34-routine/588).
 func TestScopedAPIKeyViewerCapabilitiesAcrossSurfaces(t *testing.T) {
 	grants := &grantStore{grants: map[string]core.KeyGrant{}}
 	base := &core.Base{
@@ -63,7 +65,7 @@ func TestScopedAPIKeyViewerCapabilitiesAcrossSurfaces(t *testing.T) {
 		Authz:     allowAllChecker{},
 		KeyGrants: grants,
 	}
-	srv := NewServer(base, Deps{})
+	srv := NewServer(base, Deps{Audit: &audit.Service{Base: base, Store: &fakeAuditStore{}}})
 	schema, err := srv.newSchema()
 	if err != nil {
 		t.Fatal(err)
@@ -78,6 +80,8 @@ func TestScopedAPIKeyViewerCapabilitiesAcrossSurfaces(t *testing.T) {
 	grants.set(agentsReadKey.Subject, grantOf("agents:read"))
 	gitReadKey := keyOf("key-git-read")
 	grants.set(gitReadKey.Subject, grantOf("git:read"))
+	auditReadKey := keyOf("key-audit-read")
+	grants.set(auditReadKey.Subject, grantOf("audit_logs:read"))
 	allKey := keyOf("key-all")
 	grants.set(allKey.Subject, core.AllKeyGrant())
 	human := core.Identity{Subject: "admin-human", Method: core.MethodSession}
@@ -140,6 +144,7 @@ func TestScopedAPIKeyViewerCapabilitiesAcrossSurfaces(t *testing.T) {
 		{"services:read key", svcReadKey, map[string]bool{core.RelCanView: true}},
 		{"agents:read key", agentsReadKey, map[string]bool{core.RelCanView: true}},
 		{"git:read key", gitReadKey, map[string]bool{core.RelCanView: true}},
+		{"audit_logs:read key", auditReadKey, map[string]bool{}},
 		{"All key", allKey, allTrue},
 		{"human session", human, allTrue},
 	} {
@@ -180,6 +185,15 @@ func TestScopedAPIKeyViewerCapabilitiesAcrossSurfaces(t *testing.T) {
 			}
 			assertCaps(t, "MCP", mcpCaps, tc.want)
 		})
+	}
+
+	// What the audit key was granted still works on both surfaces that serve
+	// the log.
+	if status, body := restAs(t, srv, auditReadKey, http.MethodGet, "/v1/owners/tea-a/audit-logs", ""); status != http.StatusOK {
+		t.Errorf("REST audit log with the audit_logs:read key = %d %v, want 200", status, body)
+	}
+	if out := graphqlDo(t, srv, auditReadKey, `{ auditLogs(ownerId: "tea-a") { id } }`); out["errors"] != nil {
+		t.Errorf("GraphQL audit log with the audit_logs:read key: %v", out["errors"])
 	}
 }
 

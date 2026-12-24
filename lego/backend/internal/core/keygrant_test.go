@@ -260,8 +260,9 @@ func TestKeyPermissionCatalogShapes(t *testing.T) {
 					}
 				}
 				if l.Level == KeyLevelRead {
-					for _, rel := range l.capabilityRelations() {
-						if rel == RelCanCreate || rel == RelCanOperate {
+					g := KeyGrant{Grants: []KeyGrantEntry{{Permission: p.ID, Level: l.Level}}}
+					for _, rel := range []string{RelCanCreate, RelCanOperate, RelCanManage, RelCanManageBilling, RelCanManageKeys} {
+						if g.CoversRelation(rel) {
 							t.Errorf("%s %s is read-only but projects %s in CoversRelation; separate CapabilityRelations from creator Relations", p.ID, l.Level, rel)
 						}
 					}
@@ -614,6 +615,9 @@ func TestKeyGrantCoversRelation(t *testing.T) {
 		{"git:read requires developer to grant but covers only can_view",
 			KeyGrantFromEntries([]string{"git:read"}),
 			wantSet(RelCanView)},
+		{"audit_logs:read requires admin to grant but covers no relation",
+			KeyGrantFromEntries([]string{"audit_logs:read"}),
+			wantSet()},
 		{"agents:read_write covers view/operate/create",
 			KeyGrantFromEntries([]string{"agents:read_write"}),
 			wantSet(RelCanView, RelCanOperate, RelCanCreate)},
