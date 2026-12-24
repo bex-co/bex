@@ -127,10 +127,6 @@ var linuxAMD64 = v1.Platform{OS: "linux", Architecture: "amd64"}
 
 var buildStatuses = []string{store.SandboxBuildPending, store.SandboxBuildRunning, store.SandboxBuildSucceeded, store.SandboxBuildFailed}
 
-// BuildStatuses is the build list's status filter vocabulary, for refusals
-// the REST gate answers before the Service (w8/312).
-func BuildStatuses() []string { return slices.Clone(buildStatuses) }
-
 // Build is Render's sandbox build, the shape of the pinned OpenAPI schema.
 type Build struct {
 	ID             string      `json:"id"`
@@ -1007,12 +1003,8 @@ func (s *Service) listImagesFetched(ctx context.Context, group store.SandboxGrou
 	if err := checkListCursor(after, ids.SandboxBuild); err != nil {
 		return nil, "", err
 	}
-	for _, st := range statuses {
-		if !slices.Contains(buildStatuses, st) {
-			return nil, "", core.NewBadRequestError(CodeInvalidBuildStatus,
-				"status must be one of "+strings.Join(buildStatuses, "|"),
-				map[string]any{"field": "status", "supported": buildStatuses})
-		}
+	if err := CheckBuildStatuses(statuses); err != nil {
+		return nil, "", err
 	}
 	rows, err := s.Images.Store.SandboxBuilds(ctx, group.WorkspaceID, group.ID, imageName, statuses)
 	if err != nil {

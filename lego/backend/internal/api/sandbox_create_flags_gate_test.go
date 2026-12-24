@@ -18,6 +18,7 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -173,11 +174,11 @@ func TestSandboxCLIv235FlagsReachNamedAnswersThroughTheComposedServer(t *testing
 			if rec.Code != tc.status || got.Code != restCode {
 				t.Fatalf("= %d %s, want %d %q", rec.Code, rec.Body.String(), tc.status, restCode)
 			}
-			statuses := sandbox.BuildStatuses()
+			statuses := []string{"pending", "running", "succeeded", "failed"}
 			if strings.Contains(tc.path, "/snapshots") {
-				statuses = sandbox.SnapshotStatuses()
+				statuses = []string{"creating", "available", "failed"}
 			}
-			if supported, _ := got.Params["supported"].([]any); tc.code == sandbox.CodeInvalidBuildStatus && len(supported) != len(statuses) {
+			if supported, _ := got.Params["supported"].([]any); tc.code == sandbox.CodeInvalidBuildStatus && fmt.Sprint(supported) != fmt.Sprint(statuses) {
 				t.Fatalf("params = %v, want the supported statuses the Service names", got.Params)
 			}
 			if strings.Contains(got.Message, "unknown field") {

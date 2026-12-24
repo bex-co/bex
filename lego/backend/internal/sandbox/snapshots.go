@@ -129,10 +129,6 @@ var snapshotNoExpiry = time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
 
 var snapshotStatuses = []string{store.SandboxSnapshotCreating, store.SandboxSnapshotAvailable, store.SandboxSnapshotFailed}
 
-// SnapshotStatuses is the snapshot list's status filter vocabulary, for
-// refusals the REST gate answers before the Service.
-func SnapshotStatuses() []string { return slices.Clone(snapshotStatuses) }
-
 // Snapshot is Render's sandbox snapshot, the shape of the pinned OpenAPI schema.
 type Snapshot struct {
 	ID              string  `json:"id"`
@@ -664,7 +660,7 @@ func (s *Service) listSnapshotsFetched(ctx context.Context, group store.SandboxG
 	if err := checkListCursor(after, ids.SandboxSnapshot); err != nil {
 		return nil, "", err
 	}
-	if err := validateSnapshotStatuses(statuses); err != nil {
+	if err := CheckSnapshotStatuses(statuses); err != nil {
 		return nil, "", err
 	}
 	rows, err := s.Snapshots.Store.SandboxSnapshots(ctx, group.WorkspaceID, group.ID, snapshotName, statuses, s.Now())
@@ -683,19 +679,6 @@ func (s *Service) listSnapshotsFetched(ctx context.Context, group store.SandboxG
 	}
 	page, next := core.PageNext(out, after, core.PageLimitOrDefault(limit), func(sn Snapshot) string { return sn.ID })
 	return page, next, nil
-}
-
-// validateSnapshotStatuses refuses a status filter value that is not a
-// snapshot status, by name.
-func validateSnapshotStatuses(statuses []string) error {
-	for _, st := range statuses {
-		if !slices.Contains(snapshotStatuses, st) {
-			return core.NewBadRequestError(CodeInvalidSnapshotStatus,
-				"status must be one of "+strings.Join(snapshotStatuses, "|"),
-				map[string]any{"field": "status", "supported": snapshotStatuses})
-		}
-	}
-	return nil
 }
 
 // snapshotTimedOutReason is the failure a capture past snapshotCaptureTimeout

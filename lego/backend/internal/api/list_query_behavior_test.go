@@ -514,18 +514,18 @@ func TestRepeatedExplodeFalseEnumQueriesRejectedComposed(t *testing.T) {
 		{
 			name:     "list-sandboxes status",
 			path:     "/v1/sandboxes?ownerId=tea-aaaaaaaaaaaaaaaaaaaa&status=running&status=BOGUS",
-			wantText: "status must be one of",
+			wantText: `"message":"invalid status"`,
 		},
 		{
 			name:     "list-sandbox-builds status",
 			path:     "/v1/sandbox-groups/sbg-aaaaaaaaaaaaaaaaaaaa/builds?status=succeeded&status=BOGUS",
-			wantText: "status must be one of",
+			wantText: `"message":"invalid status"`,
 			wantCode: "invalid_status",
 		},
 		{
 			name:     "list-sandbox-snapshots status",
 			path:     "/v1/sandbox-groups/sbg-aaaaaaaaaaaaaaaaaaaa/snapshots?ownerId=tea-aaaaaaaaaaaaaaaaaaaa&status=available&status=BOGUS",
-			wantText: "status must be one of",
+			wantText: `"message":"invalid status"`,
 			wantCode: "invalid_status",
 		},
 	} {

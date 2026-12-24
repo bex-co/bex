@@ -236,7 +236,9 @@ func TestRESTListsRefuseACursorNoListIssued(t *testing.T) {
 // TestRESTListsJudgeTheCursorInRendersOrder is the read's order through the
 // composed server: an undeclared parameter and a time filter that does not
 // parse answer before a cursor no list issued; an enum filter, ownerId, limit
-// and the parent's lookup answer after it.
+// and the parent's lookup answer after it. The sandbox lists judge their
+// status, list-sandboxes its sandboxGroupId and the group lists a malformed
+// group id in their path before it too (w6/378).
 func TestRESTListsJudgeTheCursorInRendersOrder(t *testing.T) {
 	env := newCensusEnv(t)
 	for _, op := range slices.Sorted(maps.Keys(listTwins)) {
@@ -270,16 +272,30 @@ func TestRESTListsJudgeTheCursorInRendersOrder(t *testing.T) {
 				switch {
 				case strings.HasSuffix(name, "Before"), strings.HasSuffix(name, "After"), strings.HasSuffix(name, "Time"):
 					answersFirst(restQuery(tw, "cursor", "zzz", name, "yesterday"), restQuery(tw, name, "yesterday"))
+				case name == "status" && renderSandboxStatusChecks[op] != nil:
+					answersFirst(restQuery(tw, "cursor", "zzz", name, "not_a_value"), restQuery(tw, name, "not_a_value"))
+				case name == "sandboxGroupId":
+					answersFirst(restQuery(tw, "cursor", "zzz", name, "bogus"), restQuery(tw, name, "bogus"))
 				case enum:
 					refusesCursor(tw.rest, restQuery(tw, "cursor", "zzz", name, "not_a_value"))
 				case name == "ownerId" && !ownerFirst:
 					refusesCursor(tw.rest, restQuery(tw, "cursor", "zzz", name, "tea-bogus"))
 				}
 			}
-			// A missing parent is looked up after the cursor.
+			// A missing parent is looked up after the cursor; a malformed
+			// sandbox group id is refused before it.
 			for placeholder, id := range env.fixture {
-				if strings.Contains(tw.rest, id) && placeholder != "" {
+				if !strings.Contains(tw.rest, id) || placeholder == "" {
+					continue
+				}
+				if !strings.HasPrefix(id, "sbg-") {
 					refusesCursor(strings.Replace(tw.rest, id, "missing-parent", 1), restQuery(tw, "cursor", "zzz"))
+					continue
+				}
+				refusesCursor(strings.Replace(tw.rest, id, "sbg-00000000000000000000", 1), restQuery(tw, "cursor", "zzz"))
+				malformed := strings.Replace(tw.rest, id, "missing-parent", 1)
+				if got := env.restRaw(malformed, restQuery(tw, "cursor", "zzz").Encode()); got.status != http.StatusBadRequest || got.message != "invalid sandbox group ID" {
+					t.Errorf("GET %s?cursor=zzz = %d %s, want the group id's 400", malformed, got.status, got.body)
 				}
 			}
 			if strings.HasPrefix(tw.rest, "services/web/") {

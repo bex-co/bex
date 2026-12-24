@@ -67,7 +67,7 @@ func (s *Service) searchSnapshotsFetched(ctx context.Context, group store.Sandbo
 	if err := validatePtrWindow(q.CreatedAfter, q.CreatedBefore); err != nil {
 		return SnapshotPage{}, err
 	}
-	if err := validateSnapshotStatuses(q.Statuses); err != nil {
+	if err := CheckSnapshotStatuses(q.Statuses); err != nil {
 		return SnapshotPage{}, err
 	}
 	rows, err := s.Snapshots.Store.SandboxSnapshots(ctx, group.WorkspaceID, group.ID, q.Name, q.Statuses, s.Now())

@@ -26,11 +26,11 @@ limitations under the License.
 package sandbox
 
 import (
-	"cmp"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
-	"strings"
+	"slices"
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -351,21 +351,53 @@ var renderListStatuses = []string{
 // parseStatusFilter checks Render's list `status` filter values (REST splits
 // its comma/repeated form with core.QueryList). Empty means Render's default —
 // every status except terminated. An unknown status is refused by name, never
-// dropped, so a filter is never silently widened (w2/m263).
+// dropped, so a filter is never silently widened (w2/m263); an empty one too.
 func parseStatusFilter(values []string) (map[Status]bool, error) {
+	if err := CheckSandboxStatuses(values); err != nil {
+		return nil, err
+	}
 	want := make(map[Status]bool, len(values))
 	for _, status := range values {
-		// ParseEnum passes an empty value; an empty status is still refused.
-		_, err := core.ParseEnum("status", cmp.Or(status, "-"), renderListStatuses...)
-		if err != nil {
-			// REST's gate sentence, keeping the code a sandbox client keys on.
-			return nil, core.NewBadRequestError("SANDBOX_STATUS_INVALID",
-				strings.TrimPrefix(err.Error(), core.ErrBadRequest.Error()+": "),
-				map[string]any{"field": "status", "supported": renderListStatuses})
-		}
 		want[Status(status)] = true
 	}
 	return want, nil
+}
+
+// CheckSandboxStatuses, CheckSnapshotStatuses and CheckBuildStatuses refuse
+// the first value outside the sandbox, snapshot or build list's statuses in
+// Render's sentence, `invalid status "<v>"` (read live 2026-12-24, w6/378).
+// The Service verbs run them, and REST's gate runs them first, because
+// Render judges a status before a limit and a cursor. The sandbox list keeps
+// the code a sandbox client of GraphQL and MCP keys on, which REST drops, as
+// Render's refusal there carries none; the snapshot and build lists' is
+// Render's invalid_status.
+func CheckSandboxStatuses(statuses []string) error {
+	return checkStatuses(statuses, renderListStatuses, "SANDBOX_STATUS_INVALID")
+}
+
+func CheckSnapshotStatuses(statuses []string) error {
+	return checkStatuses(statuses, snapshotStatuses, CodeInvalidSnapshotStatus)
+}
+
+func CheckBuildStatuses(statuses []string) error {
+	return checkStatuses(statuses, buildStatuses, CodeInvalidBuildStatus)
+}
+
+// checkStatuses names the refused value only when it is made of an id's
+// characters (core.IDCharacters, ADR006 § A refusal names the field), and
+// its params the statuses the list takes.
+func checkStatuses(statuses, vocabulary []string, code string) error {
+	for _, status := range statuses {
+		if slices.Contains(vocabulary, status) {
+			continue
+		}
+		message := "invalid status"
+		if core.IDCharacters.MatchString(status) {
+			message = fmt.Sprintf("invalid status %q", status)
+		}
+		return core.NewBadRequestError(code, message, map[string]any{"field": "status", "supported": vocabulary})
+	}
+	return nil
 }
 
 // filterStatuses keeps the sandboxes whose status is wanted, or every

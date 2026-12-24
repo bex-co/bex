@@ -1466,6 +1466,10 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		core.WriteErr(w, err)
 		return
 	}
+	if err := judgeSandboxGroupPath(pathParams); err != nil {
+		core.WriteErr(w, err)
+		return
+	}
 	if unknown := v.contract.unknownRenderQuery(route, r); len(unknown) > 0 {
 		answer := v.contract.undeclaredQuery[route.Operation]
 		if answer != undeclaredQueryIgnored {
@@ -1488,9 +1492,12 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 			core.WriteErr(w, err)
 			return
 		}
-		if len(owners) != 1 || owners[0] != owner {
-			r = withQueryValue(r, validationRequest, "ownerId", owner)
-		}
+		r = withReadValue(r, validationRequest, "ownerId", owners, owner)
+	}
+	r, err := judgeSandboxListFilters(operationID, r, validationRequest)
+	if err != nil {
+		core.WriteErr(w, err)
+		return
 	}
 	r, cursor := judgeRenderCursor(operationID, r, validationRequest)
 	if cursor.refusal != nil && renderTimeFiltersParse(route, r.URL.Query()) {
@@ -1522,7 +1529,7 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		validationRequest.Header = validationRequest.Header.Clone()
 		validationRequest.Header.Set("Content-Type", "application/json")
 	}
-	err := validateRenderRequest(r.Context(), validationRequest, route, pathParams)
+	err = validateRenderRequest(r.Context(), validationRequest, route, pathParams)
 	r.Body = validationRequest.Body
 	r.GetBody = validationRequest.GetBody
 	r.ContentLength = validationRequest.ContentLength
@@ -1838,8 +1845,8 @@ type renderOperationRefusal struct {
 // renderOperationRefusals are per-operation overrides for field names whose
 // meaning differs by operation: the Service's own refusal, so REST answers
 // what GraphQL and MCP do (w8/312). The gate refuses create-sandbox's
-// over-long name and malformed exposedPorts, the list routes' unknown status
-// and a snapshot capture's malformed fields before the Service, a Key Value's maxmemoryPolicy or
+// over-long name and malformed exposedPorts and a snapshot capture's
+// malformed fields before the Service, a Key Value's maxmemoryPolicy or
 // persistenceMode outside the enum, a Postgres or Key Value plan outside it,
 // which the Service answers with the plans to choose from (w32/121), and a
 // deploy's deployMode or clearCache outside theirs (w37/m978).
@@ -1849,16 +1856,6 @@ var renderOperationRefusals = map[string]map[string]renderOperationRefusal{
 		"snapshotName": {refuse: func(string, any) error { return sandbox.InvalidSnapshotNameError("snapshotName") }},
 		// Render's invalid_port for every exposedPorts its schema refuses (w6/298).
 		"exposedPorts": {refuse: func(_ string, value any) error { return sandbox.InvalidExposedPortsError(value) }},
-	},
-	"list-sandbox-builds": {
-		"status": {refuse: func(message string, _ any) error {
-			return core.NewBadRequestError(sandbox.CodeInvalidBuildStatus, message, map[string]any{"field": "status", "supported": sandbox.BuildStatuses()})
-		}},
-	},
-	"list-sandbox-snapshots": {
-		"status": {refuse: func(message string, _ any) error {
-			return core.NewBadRequestError(sandbox.CodeInvalidSnapshotStatus, message, map[string]any{"field": "status", "supported": sandbox.SnapshotStatuses()})
-		}},
 	},
 	"create-sandbox-snapshot": {
 		"name":       {refuse: func(string, any) error { return sandbox.InvalidSnapshotNameError("name") }},
