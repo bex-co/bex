@@ -360,7 +360,7 @@ func (s *Service) requireBlueprintBuildSourceKeyGrants(ctx context.Context, st p
 // applyStackBuildSources creates or synchronizes each declared build source
 // before the services that link it, returning every carrier a service may
 // link (declared ones as applied, then the workspace's others).
-func (s *Service) applyStackBuildSources(ctx context.Context, st parsedStack, assignments map[string]core.EnvironmentAssignment, snap *workspaceSnapshot, dbRefs map[string]databaseRef, kvCRNames map[string]string, moving map[string]bool, groupLinks *[]deferredGroupLink, res *StackResult) (map[string]*appv1alpha1.App, error) {
+func (s *Service) applyStackBuildSources(ctx context.Context, st parsedStack, assignments map[string]core.EnvironmentAssignment, snap *workspaceSnapshot, dbRefs map[string]databaseRef, kvCRNames map[string]string, leaving map[string]bool, groupLinks *[]deferredGroupLink, res *StackResult) (map[string]*appv1alpha1.App, error) {
 	if len(st.buildSources) == 0 && !st.linksBuildSources() {
 		return nil, nil
 	}
@@ -386,7 +386,7 @@ func (s *Service) applyStackBuildSources(ctx context.Context, st parsedStack, as
 			tracker.fail(ctx, BlueprintResourceBuildSource, b.name, err)
 			return nil, err
 		}
-		carrier, err := s.applyStackBuildSource(ctx, b, projectID, existing[b.name], moving, groupLinks)
+		carrier, err := s.applyStackBuildSource(ctx, b, projectID, existing[b.name], leaving, groupLinks)
 		if err != nil {
 			err = fmt.Errorf("build source %q: %w", b.name, err)
 			tracker.fail(ctx, BlueprintResourceBuildSource, b.name, err)
@@ -403,16 +403,17 @@ func (s *Service) applyStackBuildSources(ctx context.Context, st parsedStack, as
 // as CreateBuildSource does (and it builds once it exists); an existing one
 // takes the declared fields through the service update, so a change rebuilds
 // it and an unchanged re-apply writes nothing.
-func (s *Service) applyStackBuildSource(ctx context.Context, b parsedBuildSource, projectID string, current *appv1alpha1.App, moving map[string]bool, groupLinks *[]deferredGroupLink) (*appv1alpha1.App, error) {
+func (s *Service) applyStackBuildSource(ctx context.Context, b parsedBuildSource, projectID string, current *appv1alpha1.App, leaving map[string]bool, groupLinks *[]deferredGroupLink) (*appv1alpha1.App, error) {
 	if err := s.claimBlueprintResourceName(ctx, store.BlueprintClaimBuildSource, b.name); err != nil {
 		return nil, err
 	}
 	req := b.svc.req
 	// A new carrier links its groups as it is written, so its first build
 	// has them; an existing one links them before the update rebuilds it.
-	// Either holds the links to a group the sync moves until after the
-	// move, like a service's do.
-	req.fromGroups, req.initialEnvGroups = b.svc.groupLinks, withoutMovingGroups(b.svc.groupLinks, moving)
+	// Either holds the links to a group that leaves its environment until
+	// after the move, like a service's do.
+	links := splitGroupLinks(b.svc.groupLinks, leaving)
+	req.initialEnvGroups, req.groupLinks = links.now, links
 	if current == nil {
 		id, created, err := s.createBuildSourceCarrier(ctx, req, b.name, projectID)
 		if err != nil {
@@ -426,10 +427,8 @@ func (s *Service) applyStackBuildSource(ctx context.Context, b parsedBuildSource
 			carrier = created
 		}
 		verbCtx, ref := stackServiceTarget(core.WithBuildSources(ctx), carrier)
-		for _, g := range b.svc.groupLinks {
-			if moving[g] {
-				*groupLinks = append(*groupLinks, deferredGroupLink{ctx: verbCtx, kind: BlueprintResourceBuildSource, group: g, service: b.name, ref: ref})
-			}
+		for _, g := range links.later {
+			*groupLinks = append(*groupLinks, deferredGroupLink{ctx: verbCtx, kind: BlueprintResourceBuildSource, group: g, service: b.name, ref: ref})
 		}
 		return carrier, s.seedBuildSourceEnv(ctx, b, carrier)
 	}
@@ -453,14 +452,11 @@ func (s *Service) applyStackBuildSource(ctx context.Context, b parsedBuildSource
 	req.buildSource.shape(&desired)
 	ctx = core.WithBuildSources(ctx)
 	verbCtx, ref := stackServiceTarget(ctx, current)
-	for _, g := range b.svc.groupLinks {
-		if moving[g] {
-			*groupLinks = append(*groupLinks, deferredGroupLink{ctx: verbCtx, kind: BlueprintResourceBuildSource, group: g, service: b.name, ref: ref})
-			continue
-		}
-		if err := s.EnvGroups.LinkEnvGroup(verbCtx, g, ref); err != nil {
-			return nil, fmt.Errorf("linking env group %q: %w", g, err)
-		}
+	for _, g := range links.later {
+		*groupLinks = append(*groupLinks, deferredGroupLink{ctx: verbCtx, kind: BlueprintResourceBuildSource, group: g, service: b.name, ref: ref})
+	}
+	if err := s.linkStackGroups(ctx, b.name, current, links); err != nil {
+		return nil, err
 	}
 	if err := s.seedBuildSourceEnv(ctx, b, current); err != nil {
 		return nil, err

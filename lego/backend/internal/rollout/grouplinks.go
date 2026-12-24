@@ -167,8 +167,9 @@ func EffectiveGroupSecrets(a *appv1alpha1.App) (env, files []string) {
 // owner started, never by a reconcile or a write that ships nothing.
 //
 // relinked are the ids of groups the writer links again after this release, as
-// a Blueprint sync does with each group its file declares. A staged unlink of
-// one stays staged, so the release keeps the group and that link settles it.
+// a Blueprint sync does with a group it moves to another environment. A staged
+// unlink of one stays staged, so the release keeps the group and that link
+// settles it.
 func PrepareGroupRefsForRelease(a *appv1alpha1.App, relinked ...string) {
 	if a == nil {
 		return

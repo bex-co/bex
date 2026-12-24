@@ -2382,6 +2382,10 @@ func GroupWritesOwed(s *Service) func(ctx context.Context, name string, literals
 // unknown here, not linked. Idempotent: an already-linked service is not
 // re-patched, so a stack re-apply neither churns the spec nor rolls the pod.
 // Manage scope (via LinkService's AuthorizeApp).
+//
+// Under rollout.WithSaveOnly the link waits, whatever Auto-Deploy says, for the
+// release the sync stamps on the service next, so the two are one deploy
+// (w36/035).
 func (s *Service) LinkEnvGroup(ctx context.Context, name, service string) error {
 	// Deferred audit (w4/m122) — the comment this replaces said "authorize (+
 	// audit) FIRST", which is exactly the shape that reported an unknown group
@@ -2399,7 +2403,11 @@ func (s *Service) LinkEnvGroup(ctx context.Context, name, service string) error 
 	}
 	// Render documents no deploy for a Blueprint's own link, so it keeps
 	// the Auto-Deploy gate (w4/m239).
-	_, err = s.linkFetched(ctx, g.ID, a, false, gatedMode(a))
+	mode := gatedMode(a)
+	if rollout.SaveOnly(ctx) {
+		mode = DeployModeNoDeploy
+	}
+	_, err = s.linkFetched(ctx, g.ID, a, false, mode)
 	return err
 }
 

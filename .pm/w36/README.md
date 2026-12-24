@@ -66,7 +66,7 @@
 - [ ] **032** — [The loop guard tells a loop that broke a deploy which was already red for another reason](032.md) (~1h) ← found during w36/020, 2026-12-23
 - [x] **033** — **DONE 2026-12-23** — [A Blueprint sync that deploys keeps a setting saved while it runs](done/033.md) (~1h) ← found during w36/030, 2026-12-23
 - [x] **034** — **DONE 2026-12-23** — [A Blueprint sync that deploys carries the env-group links that wait for the next deploy](done/034.md) (~30m) ← found during w36/033, 2026-12-23
-- [ ] **035** — [A Blueprint sync that changes a service and adds an env group to it deploys both at once](035.md) (~1h) ← found during w36/034, 2026-12-23
+- [x] **035** — **DONE 2026-12-23** — [A Blueprint sync that changes a service and adds an env group to it deploys both at once](done/035.md) (~1h) ← found during w36/034, 2026-12-23
 - [ ] **036** — [A Blueprint sync that moves an env group out of an environment and adds it to a service it changes deploys the service before the link](036.md) (~45m) ← found during w36/035, 2026-12-23
 - [x] **008** — [Refresh sandbox log access and membership on every live check](done/008.md) (~45m) ← transferred from w34-routine/460, sandbox logs brainstorm item 1, checked at `d535540db8` on 2026-12-12
 - [x] **009** — [Check the selected sandbox and time range before opening the stream](done/009.md) (~55m) ← transferred from w34-routine/451, item 2, checked at `d535540db8` on 2026-12-12

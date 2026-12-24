@@ -217,7 +217,9 @@ type EnvGroupApplier interface {
 	// set it (w4/m742).
 	GroupEnvValue(ctx context.Context, name, key string) (value string, ok bool, err error)
 	// LinkEnvGroup links the named group to a service. Idempotent (an already-linked
-	// service is not re-patched, so a re-apply doesn't roll the pod).
+	// service is not re-patched, so a re-apply doesn't roll the pod). Under
+	// rollout.WithSaveOnly the link waits for the release the caller is about
+	// to stamp instead of deploying itself (w36/035).
 	LinkEnvGroup(ctx context.Context, name, service string) error
 	// SetGroupEnvironment assigns the named group to an environment, or to
 	// workspace scope for "". Called after ApplyEnvGroup when a Blueprint env
@@ -736,7 +738,7 @@ type parsedService struct {
 	kvRefs        []bexEnvVar       // resolved after keyvalue CR names are known
 	hostRefs      []hostRef         // fromService host/hostport/port — resolved at apply from the target's slug and serving port
 	serviceDeps   []string          // declared sibling names referenced via fromService (host/hostport/port/envVarKey), deduplicated
-	groupLinks    []string          // fromGroup names, linked as a create writes the service or after an update
+	groupLinks    []string          // fromGroup names, linked as a create or a deploying update writes the service, or after any other update
 	seedLiterals  map[string]string // sync:false literals, seeded once
 	seedGenerates []string          // generateValue keys, minted + seeded once
 	promptKeys    []string          // sync:false keys without a manifest value
@@ -1209,11 +1211,15 @@ func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st p
 	if err := s.applyStackDatastores(ctx, st, assignments, snap, dbRefs, kvCRNames, &res); err != nil {
 		return res, err
 	}
-	// Links to a group the sync moves land after the move: a link judges
-	// the group's environment at link time, so linking before the move
-	// refuses a sync the plan approved for its end state. Services and
-	// build-source carriers collect theirs below; the moves flush them.
-	moving := movingGroupNames(groupMoves)
+	// Links to a group the sync takes out of an environment land after the
+	// move: a link judges the group's environment at link time, so linking
+	// before the move refuses a sync the plan approved for its end state.
+	// Services and build-source carriers collect theirs below; the moves
+	// flush them.
+	leaving, err := s.leavingGroupNames(ctx, groupMoves)
+	if err != nil {
+		return res, err
+	}
 	// A service that leaves an environment is judged by where the sync
 	// leaves the groups that link it (linkedEnvGroupHold).
 	ctx = withBlueprintGroupMoves(ctx, groupMoves)
@@ -1222,7 +1228,7 @@ func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st p
 		if err := s.requireBlueprintExecution(ctx, req); err != nil {
 			return res, err
 		}
-		carriers, err := s.applyStackBuildSources(ctx, st, assignments, snap, dbRefs, kvCRNames, moving, &groupLinks, &res)
+		carriers, err := s.applyStackBuildSources(ctx, st, assignments, snap, dbRefs, kvCRNames, leaving, &groupLinks, &res)
 		if err != nil {
 			return res, err
 		}
@@ -1261,7 +1267,7 @@ func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st p
 	if err := s.requireBlueprintExecution(ctx, req); err != nil {
 		return res, err
 	}
-	deferred, err := s.applyStackServices(ctx, st, appsByName, carriers, assignments, dbRefs, kvCRNames, serviceApps, lookupTarget, moving, &groupLinks, &res)
+	deferred, err := s.applyStackServices(ctx, st, appsByName, carriers, assignments, dbRefs, kvCRNames, serviceApps, lookupTarget, leaving, &groupLinks, &res)
 	if err != nil {
 		return res, err
 	}
@@ -1353,11 +1359,11 @@ type envGroupMove struct {
 	environmentID string
 }
 
-// deferredGroupLink is a fromGroup link the apply holds until its group
-// finishes moving: the link guard judges the group's environment at link
-// time, so linking before the move refuses a sync the plan approved for its
-// end state. A move the apply refuses still refuses — the held links never
-// run — so the plan keeps refusing exactly what the apply refuses.
+// deferredGroupLink is a fromGroup link the apply holds until its group has
+// left its environment (leavingGroupNames): the link guard judges the group's
+// environment at link time, so linking before the move refuses a sync the plan
+// approved for its end state. A move the apply refuses still refuses — the held
+// links never run — so the plan keeps refusing exactly what the apply refuses.
 type deferredGroupLink struct {
 	ctx     context.Context       // the linked service's workspace-scoped verb ctx
 	kind    BlueprintResourceKind // BlueprintResourceService or BlueprintResourceBuildSource
@@ -1378,33 +1384,100 @@ func withBlueprintGroupMoves(ctx context.Context, moves []envGroupMove) context.
 	return context.WithValue(ctx, blueprintGroupMovesKey{}, targets)
 }
 
-// movingGroupNames is the set of groups a sync moves, whose new links wait
-// for applyStackEnvGroupMoves.
-func movingGroupNames(moves []envGroupMove) map[string]bool {
-	moving := make(map[string]bool, len(moves))
-	for _, m := range moves {
-		moving[m.name] = true
+// leavingGroupNames is the set of groups a sync takes out of the environment
+// they are in, whose new links wait for applyStackEnvGroupMoves. A group already
+// where the file places it, or in no environment yet, links any service the
+// sync has placed there, so its links go with the service's own write and its
+// release has the group (w36/035). Without the group placements every declared
+// placement is taken for such a move.
+func (s *Service) leavingGroupNames(ctx context.Context, moves []envGroupMove) (map[string]bool, error) {
+	if len(moves) == 0 {
+		return nil, nil
 	}
-	return moving
-}
-
-// withoutMovingGroups strips a create's initial links to groups the sync
-// moves: they land through applyDeferredGroupLinks instead, after the move.
-func withoutMovingGroups(refs []string, moving map[string]bool) []string {
-	if len(moving) == 0 {
-		return refs
-	}
-	var out []string
-	for _, ref := range refs {
-		if !moving[ref] {
-			out = append(out, ref)
+	var placements map[string]string
+	if s.EnvGroupPlacements != nil {
+		var err error
+		if placements, err = s.EnvGroupPlacements(ctx); err != nil {
+			return nil, err
 		}
 	}
-	return out
+	leaving := make(map[string]bool, len(moves))
+	for _, m := range moves {
+		current := id.EnvironmentStorageID(placements[m.name])
+		if s.EnvGroupPlacements == nil || (current != "" && current != id.EnvironmentStorageID(m.environmentID)) {
+			leaving[m.name] = true
+		}
+	}
+	return leaving, nil
+}
+
+// stackGroupLinks are the fromGroup groups of one service or build source: now
+// holds those linked with its own write, later those linked once they have left
+// their environment (applyDeferredGroupLinks).
+type stackGroupLinks struct {
+	now, later []string
+	made       bool // the sync has linked an existing service to now
+}
+
+func splitGroupLinks(refs []string, leaving map[string]bool) *stackGroupLinks {
+	links := &stackGroupLinks{}
+	for _, ref := range refs {
+		if leaving[ref] {
+			links.later = append(links.later, ref)
+		} else {
+			links.now = append(links.now, ref)
+		}
+	}
+	return links
+}
+
+// after are the groups the sync links once the update has landed.
+func (l *stackGroupLinks) after() []string {
+	switch {
+	case l == nil:
+		return nil
+	case l.made:
+		return l.later
+	}
+	return slices.Concat(l.now, l.later)
+}
+
+// linkStackGroups makes links.now on app, an existing service or build source
+// declared as name, unless the sync already did. Each link authorizes the read of its group's
+// values and judges the service's environment.
+func (s *Service) linkStackGroups(ctx context.Context, name string, app *appv1alpha1.App, links *stackGroupLinks) error {
+	if links == nil || links.made {
+		return nil
+	}
+	verbCtx, ref := stackServiceTarget(ctx, app)
+	for _, g := range links.now {
+		if err := requireDeployAuthority(ctx, s); err != nil {
+			return err
+		}
+		if err := s.EnvGroups.LinkEnvGroup(verbCtx, g, ref); err != nil {
+			return fmt.Errorf("linking env group %q to %q: %w", g, name, err)
+		}
+	}
+	links.made = true
+	return nil
+}
+
+// linkGroupsForRelease is linkStackGroups for a caller about to stamp a release
+// on live: the links wait for that release, which takes them
+// (rollout.PrepareGroupRefsForRelease), so the sync opens one deploy and it has
+// the groups (w36/035). It leaves live as last read.
+func (s *Service) linkGroupsForRelease(ctx context.Context, name string, live *appv1alpha1.App, links *stackGroupLinks) error {
+	if links == nil || links.made || len(links.now) == 0 {
+		return nil
+	}
+	if err := s.linkStackGroups(rollout.WithSaveOnly(ctx), name, live, links); err != nil {
+		return err
+	}
+	return core.RereadApp(ctx, s.Client, live)
 }
 
 // applyDeferredGroupLinks lands the fromGroup links the sync held for a
-// moving group, now that the guard reads the group's target environment.
+// group that left its environment, now that the guard reads the one it moved to.
 func (s *Service) applyDeferredGroupLinks(deferred []deferredGroupLink) error {
 	for _, d := range deferred {
 		if err := requireDeployAuthority(d.ctx, s); err != nil {
@@ -1637,7 +1710,7 @@ type deferredService struct {
 // with every already-resolvable reference on its env and its applied view
 // appended onto res; the services whose host refs were forward references are
 // returned for the post-create patch pass.
-func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsByName map[string]*appv1alpha1.App, carriers []*appv1alpha1.App, assignments map[string]core.EnvironmentAssignment, dbRefs map[string]databaseRef, kvCRNames map[string]string, serviceApps map[string]*appv1alpha1.App, lookupTarget func(string) *appv1alpha1.App, moving map[string]bool, groupLinks *[]deferredGroupLink, res *StackResult) ([]deferredService, error) {
+func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsByName map[string]*appv1alpha1.App, carriers []*appv1alpha1.App, assignments map[string]core.EnvironmentAssignment, dbRefs map[string]databaseRef, kvCRNames map[string]string, serviceApps map[string]*appv1alpha1.App, lookupTarget func(string) *appv1alpha1.App, leaving map[string]bool, groupLinks *[]deferredGroupLink, res *StackResult) ([]deferredService, error) {
 	var deferred []deferredService
 	type appliedTarget struct {
 		ctx context.Context
@@ -1684,7 +1757,8 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 		} else if svc.ungrouped {
 			svc.req.EnvironmentSpecified = true
 		}
-		svc.req.fromGroups, svc.req.initialEnvGroups = svc.groupLinks, withoutMovingGroups(svc.groupLinks, moving)
+		links := splitGroupLinks(svc.groupLinks, leaving)
+		svc.req.initialEnvGroups, svc.req.groupLinks = links.now, links
 		created := appsByName[svc.req.Name] == nil
 		svc.req.initialSeedEnv = firstEnv[svc.req.Name]
 		svc.req.waitForServices = waitForServiceCRNames(acyclicDeps[svc.req.Name], lookupTarget)
@@ -1721,30 +1795,18 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 			deferred = append(deferred, deferredService{req: svc.req, fields: svc.fields, refs: laterRefs, app: app, provisional: provisional})
 		}
 		// A service the apply created linked its fromGroup groups as it was
-		// written (initialEnvGroups); one that existed links them here, which is
-		// idempotent (w5/143). Either holds the links to a group the sync
-		// moves until after the move: the link guard judges the group's
-		// environment at link time, so linking before the move refuses a
-		// sync the plan approved for its end state.
-		for _, g := range svc.groupLinks {
-			if !moving[g] {
-				continue
-			}
+		// written (initialEnvGroups), and one its update deployed linked them
+		// for that release (patchChangedStackService). Any other links them
+		// here, which is idempotent (w5/143), or, when its update waits for
+		// its copies, with that update. A group that leaves its environment
+		// is linked after its move.
+		for _, g := range links.later {
 			*groupLinks = append(*groupLinks, deferredGroupLink{ctx: verbCtx, kind: BlueprintResourceService, group: g, service: svc.req.Name, ref: ref})
 		}
-		if !created {
-			for _, g := range svc.groupLinks {
-				if moving[g] {
-					continue
-				}
-				if err := requireDeployAuthority(ctx, s); err != nil {
-					return nil, err
-				}
-				if err := s.EnvGroups.LinkEnvGroup(verbCtx, g, ref); err != nil {
-					err = fmt.Errorf("linking env group %q to %q: %w", g, svc.req.Name, err)
-					tracker.fail(ctx, BlueprintResourceService, svc.req.Name, err)
-					return nil, err
-				}
+		if _, held := companionUpdates[svc.req.Name]; !created && !held {
+			if err := s.linkStackGroups(ctx, svc.req.Name, app, links); err != nil {
+				tracker.fail(ctx, BlueprintResourceService, svc.req.Name, err)
+				return nil, err
 			}
 		}
 		// Seed sync:false/generateValue vars (seed-once) into a service that
@@ -1819,11 +1881,18 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 					pending.req.applyCopiedEnv = edit
 					pending.req.copiedEnvCommitted = &applied
 				}
-				v, app, err := s.applyStackService(core.WithAuditVerb(ctx, verb), pending.req, pending.fields, appsByName, carriers)
-				if err == nil {
-					views[svc.req.Name], serviceApps[svc.req.Name] = v, app
+				ctx := core.WithAuditVerb(ctx, verb)
+				v, app, err := s.applyStackService(ctx, pending.req, pending.fields, appsByName, carriers)
+				if err != nil {
+					return applied, err
 				}
-				return applied, err
+				views[svc.req.Name], serviceApps[svc.req.Name] = v, app
+				if edit != nil && !applied && managedAppID(app) != "" {
+					// The copies changed and the settings did not: the
+					// copies' own deploy, next, takes the links.
+					return false, s.linkGroupsForRelease(ctx, svc.req.Name, app, pending.req.groupLinks)
+				}
+				return applied, s.linkStackGroups(ctx, svc.req.Name, app, pending.req.groupLinks)
 			})
 		}
 		if len(live) > 0 || len(companion) > 0 {
@@ -4439,7 +4508,7 @@ type envRef struct {
 // req.Env directly; the rest is deferred to apply time or resolved in pass 2.
 type serviceEnv struct {
 	refVars       []envRef          // fromDatabase / fromService — resolved once every name is known
-	groupLinks    []string          // fromGroup names, linked as a create writes the service or after an update
+	groupLinks    []string          // fromGroup names, linked as a create or a deploying update writes the service, or after any other update
 	seedLiterals  map[string]string // sync:false literals, seeded once into the mutable env store
 	seedGenerates []string          // generateValue keys, minted + seeded once
 	promptKeys    []string          // sync:false keys with no manifest value
@@ -5775,8 +5844,15 @@ func (s *Service) patchChangedStackService(ctx context.Context, req CreateReques
 	resourcemeta.Touch(existing, s.Now())
 	deployed := false
 	if deploySpecChanged {
+		// The link guard reads where the sync places the service from its row.
+		// One with no row moves with the write below, so it links after.
+		if !hold && labelMove == nil {
+			if err := s.linkGroupsForRelease(ctx, req.Name, live, req.groupLinks); err != nil {
+				return AppView{}, err
+			}
+		}
 		var err error
-		if deployed, err = s.patchStackSpec(ctx, live, read, existing, req.fromGroups, hold, awaitAhead); err != nil {
+		if deployed, err = s.patchStackSpec(ctx, live, read, existing, req.groupLinks.after(), hold, awaitAhead); err != nil {
 			return AppView{}, err
 		}
 		*existing = *live
@@ -5820,7 +5896,7 @@ func (s *Service) patchChangedStackService(ctx context.Context, req CreateReques
 // A change the caller holds waits for the next deploy, and so does one that
 // finds the service suspended since: a deploy that landed ahead of it, the
 // first push's or a Resume's, runs the spec it was requested with (w36/030).
-func (s *Service) patchStackSpec(ctx context.Context, live, read, changed *appv1alpha1.App, fromGroups []string, hold bool, awaitAhead func(*appv1alpha1.App) error) (bool, error) {
+func (s *Service) patchStackSpec(ctx context.Context, live, read, changed *appv1alpha1.App, linkedAfter []string, hold bool, awaitAhead func(*appv1alpha1.App) error) (bool, error) {
 	var release int64
 	var inputs stackReleaseInputs
 	sourceChanged := blueprintSourceChangeOf(&read.Spec, &changed.Spec) != blueprintSourceKept
@@ -5846,7 +5922,7 @@ func (s *Service) patchStackSpec(ctx context.Context, live, read, changed *appv1
 		if err := inputs.resolve(ctx, s, next); err != nil {
 			return err
 		}
-		if err := s.prepareStackGroupRefs(ctx, next, fromGroups); err != nil {
+		if err := s.prepareStackGroupRefs(ctx, next, linkedAfter); err != nil {
 			return err
 		}
 		release = next.Generation + 1
@@ -5881,19 +5957,19 @@ func (s *Service) patchStackSpec(ctx context.Context, live, read, changed *appv1
 }
 
 // prepareStackGroupRefs gives the release a sync stamps on a the env-group
-// links and unlinks that waited for one (w36/034). The sync links each group
-// in fromGroups, the file's own, after this write, so the unlink of one does
-// not ship: the service would run without a group the file declares until its
-// next deploy.
-func (s *Service) prepareStackGroupRefs(ctx context.Context, a *appv1alpha1.App, fromGroups []string) error {
+// links and unlinks that waited for one (w36/034), the sync's own new links
+// among them. The sync links each group in linkedAfter once this write has
+// landed, so the unlink of one does not ship: the service would run without a
+// group the file declares until its next deploy.
+func (s *Service) prepareStackGroupRefs(ctx context.Context, a *appv1alpha1.App, linkedAfter []string) error {
 	var relinked []string
-	if len(fromGroups) > 0 && a.Annotations[appv1alpha1.AnnotationPendingGroupLinks] != "" {
+	if len(linkedAfter) > 0 && a.Annotations[appv1alpha1.AnnotationPendingGroupLinks] != "" {
 		verbCtx, _ := stackServiceTarget(ctx, a)
 		ids, err := s.EnvGroups.GroupIDsByName(verbCtx)
 		if err != nil {
 			return err
 		}
-		for _, name := range fromGroups {
+		for _, name := range linkedAfter {
 			relinked = append(relinked, ids[name])
 		}
 	}

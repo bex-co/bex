@@ -871,6 +871,29 @@ func TestABlueprintSyncLinkStillWaitsOnAnAutoDeployOffService(t *testing.T) {
 	}
 }
 
+// A sync about to deploy the service links first, and that link waits for the
+// sync's release whatever Auto-Deploy says, so the two are one deploy (w36/035).
+func TestASaveOnlyBlueprintSyncLinkWaitsForTheSyncsOwnRelease(t *testing.T) {
+	ctx := testCtx()
+	rec := &recordingDeploys{}
+	svc := recordedService(rec, trackedRepoApp("on", true))
+	group, err := svc.CreateEnvGroup(ctx, CreateEnvGroupRequest{Name: "shared"})
+	if err != nil {
+		t.Fatalf("create group: %v", err)
+	}
+	before := getApp(t, svc.Client, "on")
+	if err := svc.LinkEnvGroup(rollout.WithSaveOnly(ctx), "shared", "on"); err != nil {
+		t.Fatalf("sync link: %v", err)
+	}
+	after := getApp(t, svc.Client, "on")
+	if len(rec.rows) != 0 {
+		t.Fatalf("the link opened %d deploys", len(rec.rows))
+	}
+	wantStaged(t, before, after, group.ID, true)
+	rollout.PrepareGroupRefsForRelease(after)
+	wantRunsGroup(t, after, group.ID)
+}
+
 // A service built from a build source with Auto-Deploy off opts out of the
 // changes nobody chose a mode for, like a repo-backed service with it off:
 // a Blueprint sync's link and a group delete's unlink stage instead of
