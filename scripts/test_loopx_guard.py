@@ -28,6 +28,7 @@ from __future__ import annotations
 import json
 import os
 import pathlib
+import re
 import signal
 import subprocess
 import sys
@@ -1632,27 +1633,32 @@ class BoardTest(RemoteFixture):
 FAKE_GH = """#!/usr/bin/env python3
 import json, os, pathlib, sys
 args = sys.argv[1:]
-pathlib.Path(os.environ["FAKE_GH_DIR"], "calls").open("a").write(" ".join(args) + "\\n")
-runs = pathlib.Path(os.environ["FAKE_GH_DIR"], "runs.json")
+here = pathlib.Path(os.environ["FAKE_GH_DIR"])
+here.joinpath("calls").open("a").write(" ".join(args).replace("\\n", " ") + "\\n")
+runs = here / "runs.json"
 if not runs.exists():
     sys.stderr.write("HTTP 502: Bad Gateway\\n")
     sys.exit(1)
-if args[0] == "api":  # one run's jobs: a batched run skips every job but its gate
-    batched = pathlib.Path(os.environ["FAKE_GH_DIR"], "batched.json")
-    if not batched.exists():
-        sys.exit(1)
-    skipped = f"/runs/{args[1].split('/runs/')[1].split('/')[0]}/" in batched.read_text()
-    unit = {"name": "unit", "conclusion": "skipped" if skipped else "success"}
-    sys.stdout.write(json.dumps({"jobs": [{"name": "gate", "conclusion": "success"}, unit]}))
+listed = json.loads(runs.read_text())  # newest first
+if args[0] == "run":
+    sys.stdout.write(json.dumps(listed[: int(args[args.index("--limit") + 1])]))
     sys.exit(0)
-listed = json.loads(runs.read_text())
-if "--workflow" in args:  # that workflow's own history, which may reach further back
-    history = pathlib.Path(os.environ["FAKE_GH_DIR"], "history.json")
-    workflow = args[args.index("--workflow") + 1]
-    listed = [r for r in json.loads((history if history.exists() else runs).read_text()) if r["workflowName"] == workflow]
-if "--limit" in args:
-    listed = listed[: int(args[args.index("--limit") + 1])]
-sys.stdout.write(json.dumps(listed))
+# A workflow's own history, which may reach further back, a page at a time, each run with its jobs.
+if (here / "no-history").exists():
+    sys.exit(1)
+fields = dict(a.split("=", 1) for a in args if "=" in a)
+workflow = next(r["workflowName"] for r in listed if r["url"] == fields["url"])
+history = here / "history.json"
+known = [r for r in json.loads((history if history.exists() else runs).read_text()) if r["workflowName"] == workflow]
+page, start = int(os.environ.get("FAKE_GH_PAGE", 100)), int(fields.get("after", 0))
+def node(run):
+    jobs = [{"name": name, "conclusion": verdict.upper() or None} for name, verdict in run["jobs"].items()]
+    suite = {"status": run["status"].upper(), "conclusion": run["conclusion"].upper() or None, "commit": {"oid": run["headSha"]}}
+    suite |= {"branch": {"name": run["headBranch"]}, "checkRuns": {"nodes": jobs}}
+    return {k: run[k] for k in ("databaseId", "event", "createdAt", "url")} | {"checkSuite": suite}
+found = {"nodes": [node(r) for r in known[start : start + page]]}
+found["pageInfo"] = {"endCursor": str(start + page), "hasNextPage": start + page < len(known)}
+sys.stdout.write(json.dumps({"data": {"resource": {"workflow": {"runs": found}}}}))
 """
 
 
@@ -1670,28 +1676,30 @@ class CITest(RemoteFixture):
         self.theirs = self.git(self.repo, "rev-parse", "HEAD").strip()  # someone else's commit
         self.ours = self.local_commit("cli/app.py", "print(1)\n")
         self.clock = 0
-        self.batched = self.gh_dir / "batched.json"
-        self.batched.write_text("[]")
 
-    def run_on(self, workflow: str, sha: str, conclusion: str | None, event: str = "push", branch: str = "main") -> dict:
+    def run_on(
+        self, workflow: str, sha: str, conclusion: str | None, event: str = "push", branch: str = "main", **jobs: str
+    ) -> dict:
+        """A run of WORKFLOW. JOBS are its jobs' conclusions; `unit` alone, with the run's own, when none is given."""
         self.clock += 1
+        if not jobs and conclusion != "cancelled":  # cancelled in the queue, it never started a job
+            jobs = {"unit": conclusion or ""}
         return {
+            "jobs": {"gate": "success", **jobs} if jobs else {},
             "databaseId": 1000 + self.clock, "workflowName": workflow, "headSha": sha, "headBranch": branch, "event": event,
             "status": "completed" if conclusion else "in_progress", "conclusion": conclusion or "",
             "createdAt": f"2026-11-14T10:{self.clock:02d}:00Z", "url": f"https://example.invalid/runs/{1000 + self.clock}",
         }
 
     def batched_on(self, workflow: str, sha: str) -> dict:
-        """A run suite_due.py batched: it concludes success and tests nothing."""
-        run = self.run_on(workflow, sha, "success")
-        self.batched.write_text(json.dumps([*json.loads(self.batched.read_text()), f"/runs/{run['databaseId']}/"]))
-        return run
+        """A run suite_due.py batched: it concludes success and skips every job but its gate."""
+        return self.run_on(workflow, sha, "success", unit="skipped")
 
     def gh_says(self, *runs: dict) -> None:
         (self.gh_dir / "runs.json").write_text(json.dumps(list(reversed(runs))))  # gh lists newest first
 
     def gh_history(self, *runs: dict) -> None:
-        """What `gh run list --workflow` answers: runs older than the repository-wide listing reaches."""
+        """What the workflow's own history answers: runs older than the repository-wide listing reaches."""
         (self.gh_dir / "history.json").write_text(json.dumps(list(reversed(runs))))
 
     def gh_calls(self, containing: str = "") -> int:
@@ -1789,15 +1797,17 @@ class CITest(RemoteFixture):
     def test_a_batched_success_after_a_failure_does_not_start_the_range_again(self) -> None:
         # Red at f, batched at e, red at ours: the suite was red before our push.
         self.pushed(self.ours)
-        runs = [self.run_on("test (backend)", self.theirs, "success"), self.run_on("test (backend)", "f" * 40, "failure"),
-                self.batched_on("test (backend)", "e" * 40), self.run_on("test (backend)", self.ours, "failure")]
-        self.gh_says(*runs)
+        def red_batched_red(first: str, then: str) -> list[dict]:
+            return [self.run_on("test (backend)", self.theirs, "success"), self.run_on("test (backend)", first, "failure"),
+                    self.batched_on("test (backend)", "e" * 40), self.run_on("test (backend)", then, "failure")]
+
+        self.gh_says(*red_batched_red("f" * 40, self.ours))
         ci = self.ci()
         self.assertEqual((ci["own_failures"], ci["still_red"]), ([], []))
         # And the loop that broke it hears of it once, not on every call.
         broke = self.local_commit("cli/app.py", "print(2)\n")
         self.pushed(broke)
-        self.gh_says(runs[0], runs[1] | {"headSha": broke}, runs[2], runs[3] | {"headSha": "d" * 40})
+        self.gh_says(*red_batched_red(broke, "d" * 40))
         self.assertEqual([(f["since"], f["attempt"]) for f in self.ci()["own_failures"]], [(broke[:9], 1)])
         self.assertEqual(self.ci()["own_failures"], [])
 
@@ -1813,11 +1823,11 @@ class CITest(RemoteFixture):
     def test_a_range_gh_cannot_read_is_said_and_asked_for_again(self) -> None:
         self.pushed(self.ours)
         self.gh_says(self.run_on("test (backend)", self.theirs, "success"), self.run_on("test (backend)", self.ours, "failure"))
-        self.batched.unlink()  # the fake gh fails on a run's jobs
+        (self.gh_dir / "no-history").touch()
         ci = self.ci()
         self.assertEqual((ci["checked"], ci["own_failures"]), (True, []))
         self.assertIn("test (backend)", ci["reason"])
-        self.batched.write_text("[]")
+        (self.gh_dir / "no-history").unlink()
         ci = self.ci()
         self.assertEqual((len(ci["own_failures"]), "reason" in ci), (1, False))
 
@@ -1841,7 +1851,7 @@ class CITest(RemoteFixture):
         ci = self.ci()
         self.assertTrue(ci["checked"])
         self.assertEqual((ci["own_failures"], ci["still_red"]), ([], []))
-        self.assertEqual(self.gh_calls("--workflow pg operand"), 1)
+        self.assertEqual(self.gh_calls("graphql"), 1)
 
     def test_the_history_stops_at_the_last_success(self) -> None:
         self.pushed(self.ours)
@@ -1858,7 +1868,7 @@ class CITest(RemoteFixture):
         self.assertEqual((failure["workflow"], failure["since"], failure["attempt"]), ("pg operand", self.ours[:9], 1))
         self.assertIsNone(failure["range"])  # no tested pass in reach to start one from
         self.assertEqual(self.ci()["still_red"], ["pg operand"])
-        self.assertEqual(self.gh_calls("--workflow"), 1)  # where it began is read once, not on every poll
+        self.assertEqual(self.gh_calls("graphql"), 1)  # where it began is read once, not on every poll
 
     def test_an_entry_an_older_guard_owned_is_dropped_when_its_streak_began_earlier(self) -> None:
         # The state an older guard left: it took the listing's first red run for the streak's start.
@@ -1962,6 +1972,117 @@ class CITest(RemoteFixture):
         failure = self.ci()["own_failures"][0]
         self.assertEqual((failure["attempt"], failure["since"]), (2, self.ours[:9]))
 
+    def deploy(self, sha: str, conclusion: str | None = "failure", **jobs: str) -> dict:
+        return self.run_on("deploy", sha, conclusion, **jobs)
+
+    def test_a_second_break_in_a_red_deploy_is_told_to_the_loop_that_pushed_it(self) -> None:
+        self.pushed(self.ours)
+        self.gh_says(self.deploy(self.theirs, "success"), self.deploy("a" * 40, backend="failure", lint="success"),
+                     self.deploy(self.ours, "cancelled"), self.deploy("b" * 40, backend="success", lint="failure"),
+                     self.deploy("c" * 40, backend="success", lint="failure"))
+        failure = self.ci()["own_failures"][0]
+        self.assertEqual((failure["since"], failure["range"], failure["jobs"]), ("b" * 9, f"{'a' * 9}..{'b' * 9}", ["lint"]))
+        self.assertEqual((failure["pushes"], failure["ours"]), ([self.ours[:9], "b" * 9], [self.ours[:9]]))
+        self.assertEqual((failure["run"], failure["attempt"]), (1004, 1))
+        again = self.ci()
+        self.assertEqual((again["own_failures"], again["still_red"]), ([], ["deploy"]))
+
+    def test_the_loop_behind_the_first_break_is_not_told_of_the_second(self) -> None:
+        self.pushed(self.ours)
+        runs = [self.deploy(self.theirs, "success"), self.deploy(self.ours, backend="failure", lint="success")]
+        self.gh_says(*runs)
+        self.assertEqual([f["jobs"] for f in self.ci()["own_failures"]], [["backend"]])
+        runs += [self.deploy("a" * 40, "cancelled"), self.deploy("b" * 40, backend="success", lint="failure")]
+        self.gh_says(*runs)
+        ci = self.ci()
+        self.assertEqual((ci["own_failures"], ci["still_red"]), ([], []))
+        # A run in which both fail leads back to the first break, which it has been told of.
+        self.gh_says(*runs, self.deploy("c" * 40, backend="failure", lint="failure"))
+        ci = self.ci()
+        self.assertEqual((ci["own_failures"], ci["still_red"]), ([], ["deploy"]))
+
+    def test_a_break_hidden_behind_another_is_told_when_that_one_is_fixed(self) -> None:
+        self.pushed(self.ours)
+        runs = [self.deploy(self.theirs, "success"), self.deploy("a" * 40, backend="failure", lint="success"),
+                self.deploy(self.ours, backend="failure", lint="failure")]
+        self.gh_says(*runs)
+        self.assertEqual(self.ci()["own_failures"], [])  # judged as one failure while the first job goes on failing
+        self.gh_says(*runs, self.deploy("b" * 40, backend="success", lint="failure"))
+        failure = self.ci()["own_failures"][0]
+        self.assertEqual((failure["since"], failure["range"]), (self.ours[:9], f"{'a' * 9}..{self.ours[:9]}"))
+
+    def test_the_range_goes_back_past_runs_that_skipped_the_failed_job(self) -> None:
+        self.pushed(self.ours)
+        self.gh_says(self.deploy(self.theirs, "success", backend="success", rollout="success"), self.deploy(self.ours, "cancelled"),
+                     self.deploy("a" * 40, backend="failure", rollout="skipped"), self.deploy("b" * 40, backend="success", rollout="failure"))
+        failure = self.ci()["own_failures"][0]
+        self.assertEqual((failure["range"], failure["pushes"]), (f"{self.theirs[:9]}..{'b' * 9}", [self.ours[:9], "a" * 9, "b" * 9]))
+
+    def test_a_push_is_not_told_of_a_job_that_passed_after_it(self) -> None:
+        self.pushed(self.ours)
+        for tested in (self.run_on("deploy", self.ours, "success", event="schedule"),
+                       self.deploy("a" * 40, "cancelled", unit="success", rollout="cancelled")):
+            self.gh_says(self.deploy(self.theirs, "success") | {"createdAt": "2026-11-14T09:00:00Z"},
+                         self.batched_on("deploy", self.ours) | {"createdAt": "2026-11-14T09:30:00Z"}, tested, self.deploy("b" * 40))
+            ci = self.ci()
+            self.assertEqual((ci["checked"], ci["own_failures"], ci["still_red"]), (True, [], []), tested)
+
+    def test_a_red_workflow_is_read_once_for_each_red_run(self) -> None:
+        self.pushed(self.ours)
+        runs = [self.deploy(self.theirs, "success"), self.deploy("a" * 40), self.deploy(self.ours)]  # not ours, so nothing is owned
+        self.gh_says(*runs)
+        self.assertEqual([self.ci()["own_failures"] for _ in range(3)], [[]] * 3)
+        self.assertEqual(self.gh_calls("graphql"), 1)
+        self.gh_says(*runs, self.deploy("b" * 40, None))
+        self.ci()
+        self.assertEqual(self.gh_calls("graphql"), 1)
+        self.gh_says(*runs, self.deploy("b" * 40))
+        self.ci()
+        self.assertEqual(self.gh_calls("graphql"), 2)
+
+    def test_a_run_that_fails_after_a_newer_one_did_is_told(self) -> None:
+        later = self.local_commit("cli/app.py", "print(2)\n")
+        self.pushed(self.ours, later)
+        slow = self.deploy(later, None)
+        runs = [self.deploy(self.ours, "success") | {"createdAt": "2026-11-14T09:00:00Z"}, slow, self.deploy("b" * 40)]
+        self.gh_says(*runs)
+        self.assertEqual(self.ci()["own_failures"], [])  # it is still going, and will answer for itself
+        slow.update(status="completed", conclusion="failure", jobs={"unit": "failure"})
+        self.gh_says(*runs)
+        self.assertEqual([f["since"] for f in self.ci()["own_failures"]], [later[:9]])
+
+    def test_a_long_history_is_read_a_page_at_a_time_up_to_a_limit(self) -> None:
+        self.pushed(self.ours)
+        self.extra_env["FAKE_GH_PAGE"] = "2"
+        runs = [self.deploy(self.theirs, "success"), self.deploy(self.ours, "cancelled"), self.deploy("a" * 40, "cancelled"), self.deploy("b" * 40)]
+        self.gh_says(*runs)
+        self.assertEqual(self.ci()["own_failures"][0]["range"], f"{self.theirs[:9]}..{'b' * 9}")
+        self.assertEqual(self.gh_calls("graphql"), 2)
+        runs[2:3] = [self.deploy(f"{n}" * 40, "cancelled") | {"createdAt": f"2026-11-14T10:03:{n}0Z"} for n in range(1, 5)]
+        runs.append(self.deploy("c" * 40))
+        self.gh_says(*runs)
+        ci = self.ci()  # three pages stop at our push and not at the pass before it, so the entry stays
+        self.assertEqual((ci["own_failures"], ci["still_red"]), ([], ["deploy"]))
+        self.assertEqual(self.gh_calls("graphql"), 5)
+
+    def test_a_push_five_hours_older_than_the_failed_deploy_is_told(self) -> None:
+        # Its own run was batched, and has left the listing by the time a deploy tests it.
+        self.crowded_out(450, first=self.batched_on("deploy", self.ours), last=self.deploy("f" * 40))
+        state = self.repo / ".git" / "loopx" / "ci-w2.state"
+        recorded = json.loads(state.read_text())
+        recorded["pushes"][0]["at"] -= 6 * 3600  # the deploy ran for an hour
+        state.write_text(json.dumps(recorded))
+        self.assertEqual(self.run_guard("wait", "w2", *FAST).returncode, 6)
+        failure = self.ci()["own_failures"][0]
+        self.assertEqual((failure["workflow"], failure["range"]), ("deploy", f"{self.theirs[:9]}..{'f' * 9}"))
+        self.assertEqual((self.gh_calls("graphql"), self.gh_calls("--limit 1600")), (1, 0))
+
+    def test_a_push_is_watched_for_longer_than_a_deploy_waits_for_the_pin(self) -> None:
+        deploy = (GUARD.parents[1] / ".github/workflows/deploy.yml").read_text()
+        waits = int(re.search(r"push \| schedule\) min_age=(\d+)", deploy)[1])
+        window = int(re.search(r"^CI_WINDOW = (\d+) \* 3600", GUARD.read_text(), re.MULTILINE)[1])
+        self.assertGreaterEqual(window, waits + 2)  # the deploy itself runs for up to an hour
+
     def test_only_push_triggered_runs_on_main_are_read(self) -> None:
         # deploy.yml also runs hourly on a schedule; that run's head says nothing about who broke it.
         self.pushed(self.ours)
@@ -1985,11 +2106,12 @@ class CITest(RemoteFixture):
         self.assertNotIn("--branch", call)
         self.assertNotIn("--event", call)
 
-    def crowded_out(self, others: int) -> None:
-        """Our red run, then OTHERS newer runs of another workflow; every one is newer than our commit."""
+    def crowded_out(self, others: int, first: dict | None = None, last: dict | None = None) -> None:
+        """Our red run (or FIRST), OTHERS newer runs of another workflow, and LAST; every one is newer than our commit."""
         self.pushed(self.ours)
-        runs = [self.run_on("test (backend)", self.theirs, "success"), self.run_on("test (backend)", self.ours, "failure")]
-        runs += [self.run_on("docs", self.theirs, "success") for _ in range(others)]
+        first = first or self.run_on("test (backend)", self.ours, "failure")
+        runs = [self.run_on(first["workflowName"], self.theirs, "success"), first]
+        runs += [self.run_on("docs", self.theirs, "success") for _ in range(others)] + ([last] if last else [])
         for n, run in enumerate(runs):
             run["createdAt"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 60 + n))
         runs[0]["createdAt"] = "2026-11-14T10:00:00Z"

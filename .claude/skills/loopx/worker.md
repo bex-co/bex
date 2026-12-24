@@ -197,10 +197,10 @@ notes: <at most two lines: skipped candidates and why, flakes, stash name>
 
 ## CI fix runs
 
-When the dispatch says you are a **CI-fix worker**, there is no board item either. A workflow on `main` went red somewhere in a range of pushes, at least one of them this loop's, and the dispatch gives you the workflow, the range, its pushes, which of them this loop made, and the run URL. Your one job is to turn that workflow green again:
+When the dispatch says you are a **CI-fix worker**, there is no board item either. A workflow on `main` went red somewhere in a range of pushes, at least one of them this loop's, and the dispatch gives you the workflow, the failing jobs, the range, its pushes, which of them this loop made, and the run URL. Your one job is to turn that workflow green again:
 
 - Read the failure first: `gh run view <run id> --log-failed`, where the run id is the last part of the URL. Check whether main already contains a fix. Then reproduce it locally when the environment allows. Some jobs cannot be reproduced on this machine (another architecture, the real cluster, a built image): work from the log.
-- Find the push that broke it (`git log --oneline <range>`). The failed run was the first to test any push in the range, so its own commit is no likelier than the ones before it. Fix the cause whoever pushed it.
+- Find the push that broke it (`git log --oneline <range>`). The failed run was the first to run those jobs on any push in the range, so its own commit is no likelier than the ones before it. Fix the cause whoever pushed it.
 - Every loop with a push in the range gets this dispatch, so look for a fix on main again right before you ship. If there is one, drop yours and report `outcome: shipped` with no commits and the SHA of that fix in `notes`.
 - Fix the cause in the code or the test that is wrong, with a regression test where one fits. Never delete, skip, or weaken the failing check, never move a job off the GitHub-hosted runners, and never revert someone else's commit to get to green.
 - Run the checks for every module you change (step 2's list), then ship the fix alone through `/land` as `fix(ci): …` with `--fixes-red-main`. Do not wait for CI: the orchestrator reads the result of your push and comes back if it is still red.
