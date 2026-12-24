@@ -84,8 +84,8 @@ func TestHTTPPortNarrationUsesTheClosedDeployRecord(t *testing.T) {
 				t.Fatalf("confirmation must follow the primary URL block: %+v", entries)
 			}
 			for _, e := range entries[found:] {
-				if e.Timestamp != due.Format(time.RFC3339Nano) || e.Labels[LabelBuild] != row.ID ||
-					e.Labels[LabelType] != LogTypeBuild || e.Labels["container"] != progressContainer {
+				if e.Timestamp != due.Format(time.RFC3339Nano) || e.Labels[LabelBuild] != "" || e.idOwner != row.ID ||
+					e.Labels[LabelType] != LogTypeApp || e.Labels["container"] != progressContainer {
 					t.Fatalf("wrong confirmation identity: %+v", e)
 				}
 			}
@@ -98,7 +98,7 @@ func TestHTTPPortProgressFollowerEmitsOnce(t *testing.T) {
 	at := time.Date(2026, 10, 28, 16, 0, 0, 0, time.UTC)
 	row := DeployProgress{ID: "dep-http", Status: "live", CreatedAt: at.Add(-time.Minute), FinishedAt: at, DetectedHTTPPort: 15672, ReadAt: at}
 	svc.DeployProgress = func(context.Context, string, time.Time) ([]DeployProgress, error) { return []DeployProgress{row}, nil }
-	follower := svc.newProgressFollower(LogQuery{App: "web", Types: []string{LogTypeBuild}}, "web", progressContext{})
+	follower := svc.newRolloutFollower(LogQuery{App: "web", Types: []string{LogTypeApp}}, "web", progressContext{})
 	var entries []LogEntry
 	emit := func(e LogEntry) error { entries = append(entries, e); return nil }
 	if err := follower.emitReached(t.Context(), emit); err != nil {
@@ -146,6 +146,7 @@ func TestDetectedPortLinesReadTheSameAcrossSurfaces(t *testing.T) {
 	}, app)
 	svc.BuildNamespace = "builds"
 	svc.BuildPodWaitInterval = 10 * time.Millisecond
+	svc.TailRelistInterval = 10 * time.Millisecond
 	svc.History = func(context.Context, string, LogQuery) ([]LogEntry, error) { return nil, nil }
 	var mu sync.Mutex
 	row := DeployProgress{ID: "dep-port", Generation: 4, Status: "live", Built: true, Commit: "abc1234def5678",
@@ -171,7 +172,7 @@ func TestDetectedPortLinesReadTheSameAcrossSurfaces(t *testing.T) {
 	}
 
 	// REST GET /v1/logs
-	rec := serveREST(svc, http.MethodGet, "/v1/logs?resource=web&type=build&startTime="+start+"&endTime="+end)
+	rec := serveREST(svc, http.MethodGet, "/v1/logs?resource=web&type=app&startTime="+start+"&endTime="+end)
 	var env renderLogList
 	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil || rec.Code != http.StatusOK {
 		t.Fatalf("REST = %d %s (%v)", rec.Code, rec.Body, err)
@@ -184,7 +185,7 @@ func TestDetectedPortLinesReadTheSameAcrossSurfaces(t *testing.T) {
 
 	// REST display-mode search matches the plain words Render shows.
 	phrase := url.QueryEscape("==> Detected service running on port 8000")
-	recSearch := serveREST(svc, http.MethodGet, "/v1/logs?resource=web&type=build&startTime="+start+"&endTime="+end+"&textMode=display&text="+phrase)
+	recSearch := serveREST(svc, http.MethodGet, "/v1/logs?resource=web&type=app&startTime="+start+"&endTime="+end+"&textMode=display&text="+phrase)
 	var searchEnv renderLogList
 	if err := json.Unmarshal(recSearch.Body.Bytes(), &searchEnv); err != nil || recSearch.Code != http.StatusOK {
 		t.Fatalf("REST search = %d %s (%v)", recSearch.Code, recSearch.Body, err)
@@ -198,7 +199,7 @@ func TestDetectedPortLinesReadTheSameAcrossSurfaces(t *testing.T) {
 	if err != nil {
 		t.Fatalf("schema: %v", err)
 	}
-	data := runQuery(t, schema, `{ logs(resource:"web", type:"build", startTime:"`+start+`", endTime:"`+end+`") { logs { id message } } }`)
+	data := runQuery(t, schema, `{ logs(resource:"web", type:"app", startTime:"`+start+`", endTime:"`+end+`") { logs { id message } } }`)
 	messages, ids = nil, nil
 	for _, r := range data["logs"].(map[string]any)["logs"].([]any) {
 		m := r.(map[string]any)
@@ -222,7 +223,7 @@ func TestDetectedPortLinesReadTheSameAcrossSurfaces(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = cs.Close() })
 	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_logs", Arguments: map[string]any{
-		"resource": []string{"web"}, "type": []string{LogTypeBuild}, "startTime": start, "endTime": end,
+		"resource": []string{"web"}, "type": []string{LogTypeApp}, "startTime": start, "endTime": end,
 	}})
 	if err != nil || res.IsError {
 		t.Fatalf("list_logs: %v %+v", err, res)
@@ -243,7 +244,9 @@ func TestDetectedPortLinesReadTheSameAcrossSurfaces(t *testing.T) {
 	}
 	httpSrv := revalidationTestServer(svc)
 	defer httpSrv.Close()
-	sseReq, err := http.NewRequestWithContext(ctx, http.MethodGet, httpSrv.URL+"/v1/logs/subscribe?resource=web&type=build", nil)
+	sseCtx, sseDone := context.WithTimeout(ctx, 5*time.Second)
+	defer sseDone()
+	sseReq, err := http.NewRequestWithContext(sseCtx, http.MethodGet, httpSrv.URL+"/v1/logs/subscribe?resource=web&type=app", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,6 +271,9 @@ func TestDetectedPortLinesReadTheSameAcrossSurfaces(t *testing.T) {
 			continue
 		}
 		messages, ids = append(messages, item.Message), append(ids, item.ID)
+		if item.Message == wantTriple[2] {
+			break // an app tail stays open
+		}
 	}
 	if sseIDs := extractTriple("SSE", messages, ids); !slices.Equal(sseIDs, restIDs) {
 		t.Fatalf("SSE ids %q, REST %q", sseIDs, restIDs)
@@ -277,7 +283,7 @@ func TestDetectedPortLinesReadTheSameAcrossSurfaces(t *testing.T) {
 	mu.Lock()
 	row.Status, row.FinishedAt, row.DetectedHTTPPort = deployStatusBuildInProgress, time.Time{}, 0
 	mu.Unlock()
-	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(httpSrv.URL, "http")+"/v1/logs/subscribe?resource=web&type=build", nil)
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(httpSrv.URL, "http")+"/v1/logs/subscribe?resource=web", nil)
 	if err != nil {
 		t.Fatalf("WS dial: %v", err)
 	}

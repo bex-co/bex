@@ -50,7 +50,8 @@ import (
 // answers the empty page, and so does a database, whose lines name no
 // instance in the API either. One empty value beside an instance id reads as
 // the id alone. /logs/values agrees: type lists `request`, instance lists
-// nothing. The tail streams the same lines.
+// nothing. The tail streams the same lines. A deploy's rollout lines name no
+// instance either: a read naming no type and type=app read them (w6/m1166).
 
 const emptyInstanceRes = "srv-emptyinst000000001"
 
@@ -106,8 +107,9 @@ func newEmptyInstanceFixture(t *testing.T) emptyInstanceFixture {
 	svc := newService(nil, app, pod, pg, pgPod)
 	svc.History = NewLokiSource(loki.srv.URL, loki.srv.Client())
 	svc.LabelValues = NewLokiLabelValuesSource(loki.srv.URL, loki.srv.Client())
-	// A deploy whose narrated lines (type=build, the deploy as instance) fall
-	// in the window: an empty instance reads none of them.
+	// A deploy whose narrated lines fall in the window: an empty instance
+	// reads its rollout's, app lines that name no instance (w6/m1166), and
+	// none of its build's.
 	svc.DeployProgress = func(context.Context, string, time.Time) ([]DeployProgress, error) {
 		return []DeployProgress{{
 			ID: "dep-ei00000000000000001", Generation: 4, Status: "live", Built: true, Commit: "abc1234",
@@ -205,16 +207,20 @@ func jsonList(values []string) string {
 func TestAnEmptyInstanceReadsTheLinesThatNameNone(t *testing.T) {
 	fx := newEmptyInstanceFixture(t)
 	empty := []string{""}
+	// The deploy's live line and its URL block, newest first as a read
+	// answers them.
+	rollout := append([]string{rendersLive}, rendersBlock(rendersURLLine("https://web.onbex.co"))...)
+	slices.Reverse(rollout)
 	for _, surface := range []string{"REST", "GraphQL", "MCP"} {
 		for _, tc := range []struct {
 			name, resource, logType string
 			instance                []string
 			want                    []string
 		}{
-			{"no type", emptyInstanceRes, "", empty, []string{emptyInstanceRequestLine}},
-			{"two empty values", emptyInstanceRes, "", []string{"", ""}, []string{emptyInstanceRequestLine}},
+			{"no type", emptyInstanceRes, "", empty, append([]string{emptyInstanceRequestLine}, rollout...)},
+			{"two empty values", emptyInstanceRes, "", []string{"", ""}, append([]string{emptyInstanceRequestLine}, rollout...)},
 			{"type=request", emptyInstanceRes, LogTypeRequest, empty, []string{emptyInstanceRequestLine}},
-			{"type=app", emptyInstanceRes, LogTypeApp, empty, nil},
+			{"type=app", emptyInstanceRes, LogTypeApp, empty, rollout},
 			// Neither the build pod's lines nor the deploy's narration.
 			{"type=build", emptyInstanceRes, LogTypeBuild, empty, nil},
 			{"a database", postgresID, "", empty, nil},
@@ -228,9 +234,11 @@ func TestAnEmptyInstanceReadsTheLinesThatNameNone(t *testing.T) {
 			}
 		}
 		// The build read without the filter holds lines the empty value
-		// leaves out, so its empty page above is the filter's.
-		if got := fx.lines(t, surface, emptyInstanceRes, LogTypeBuild, nil); !slices.Contains(got, emptyInstanceBuildLine) || !slices.Contains(got, rendersLive) {
-			t.Errorf("%s type=build with no instance = %q, want the build pod's and the deploy's lines", surface, got)
+		// leaves out, so its empty page above is the filter's. It holds no
+		// rollout line.
+		if got := fx.lines(t, surface, emptyInstanceRes, LogTypeBuild, nil); !slices.Contains(got, emptyInstanceBuildLine) ||
+			!slices.Contains(got, rolloutBuilding) || slices.Contains(got, rendersLive) {
+			t.Errorf("%s type=build with no instance = %q, want the build pod's and the deploy's build lines", surface, got)
 		}
 
 		for _, tc := range []struct {

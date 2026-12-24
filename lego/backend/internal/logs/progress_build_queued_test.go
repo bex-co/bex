@@ -312,7 +312,8 @@ func TestGitDeployLogOpensWithCloneOrCacheLineAcrossSurfaces(t *testing.T) {
 			return []DeployProgress{row}, nil
 		}
 
-		want := []string{downloadingCache, cloning, checkout, rendersLive}
+		// The live line is the rollout's, an app line (w6/m1166).
+		want := []string{downloadingCache, cloning, checkout}
 		for surface, got := range readAllHistorySurfaces(t, svc, "web", created.Add(-time.Second), finished.Add(time.Second)) {
 			if slices.Contains(got, "==> Build queued") {
 				t.Fatalf("%s unexpectedly emitted Build queued: %q", surface, got)

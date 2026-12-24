@@ -99,7 +99,10 @@ export interface UseDeployLogsResult {
  *
  * While the deploy is in-flight (!endTime), build lines are ALSO streamed live
  * from the build Job's pod stdout via SSE (w3/m14) and merged with the
- * historical query result so new lines appear in real time.
+ * historical query result so new lines appear in real time. A deploy's
+ * rollout lines, `==> Deploying...` to its verdict, are app lines, as on
+ * Render (w6/m1166): the application leg reads them, polled while the deploy
+ * runs, which keeps an image-backed deploy's Application logs whole too.
  *
  * `deployId` (w21/m324) scopes the build and predeploy legs to that deploy: the
  * window alone cannot, because two deploys that overlap in time (a hook fired

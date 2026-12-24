@@ -113,6 +113,17 @@ var filePatches = map[string][]rule{
 		r("`list_postgres`", "`list_postgres_instances`"),
 		r("`query_postgres`", "`query_render_postgres`"),
 	},
+	// Render's CLI takes `--type` app, request or build, and refuses
+	// upstream's `--type deploy`. A deploy's rollout lines, from
+	// `==> Deploying...` to its verdict, are app lines on Render and on bex
+	// alike, so a failed rollout reads with `--type app` (w6/m1166).
+	"render-debug/references/log-analysis.md": {
+		r(`--type deploy\b`, "--type build"),
+		r(`\*\*Get deploy logs \(build/deployment phase\):\*\*`, "**Get build logs (the build phase):**"),
+		r(`(?m)^\*\*Get runtime logs \(after service starts\):\*\*$`, rolloutLogs+"\n\n**Get runtime logs (after service starts):**"),
+	},
+	"render-debug/references/troubleshooting.md": {r(`--type deploy\b`, "--type build")},
+	"render-monitor/SKILL.md":                    {r(`--type deploy\b`, "--type build")},
 	// Upstream's transfer line, "SCP with SSH or Magic-Wormhole", holds on
 	// bex as written: scp and sftp reach a paid service (w6/m996), and every
 	// native runtime has wormhole (w6/m549).
@@ -382,6 +393,12 @@ const postgresLogicalReplication = "## Logical Replication\n\n" +
 
 // disksRootDirectory is where the pack's disk skill puts a disk for a
 // service with a root directory.
+// rolloutLogs is how a deploy's rollout reads (render-debug's log analysis).
+const rolloutLogs = "**Get a deploy's rollout and its verdict** (`==> Deploying...` through `==> Your service is live 🎉`, " +
+	"or `==> Exited with status 1` and `==> Timed Out` for one that failed), which are app logs:\n" +
+	"```bash\nbex logs -r <service-id> --type app -o json\n```\n\n" +
+	"With no `--type`, a read carries the build's lines and the rollout's together."
+
 const disksRootDirectory = "A service with a root directory (`rootDir`) runs from it: with `rootDir: backend`, mount the disk at " +
 	"`/opt/render/project/src/backend/uploads` to keep what the app writes to `uploads/`. " +
 	"A path under `/opt/render/project/src` outside the root directory is outside the service's own files."

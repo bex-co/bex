@@ -1083,7 +1083,9 @@ func TestQueryLogsProgressTerminalLineIsTypeAware(t *testing.T) {
 			svc.DeployProgress = func(_ context.Context, _ string, _ time.Time) ([]DeployProgress, error) {
 				return []DeployProgress{deploy}, nil
 			}
-			entries, err := svc.QueryLogs(context.Background(), LogQuery{App: "svc", Types: []string{LogTypeBuild}})
+			// The deploy's story: its build's lines and its rollout's, which
+			// are app lines on every type but a static site (w6/m1166).
+			entries, err := svc.QueryLogs(context.Background(), LogQuery{App: "svc", Types: []string{LogTypeApp, LogTypeBuild}})
 			if err != nil {
 				t.Fatalf("QueryLogs: %v", err)
 			}

@@ -43,9 +43,16 @@ func TestHTTPPortProgressHistoryKeepsEachDeploysListener(t *testing.T) {
 		DeployStore: &conformDeployStore{byApp: map[string][]store.Deploy{"web": {latest, old}}},
 		LogHistory:  func(context.Context, string, logs.LogQuery) ([]logs.LogEntry, error) { return nil, nil },
 	})
-	entries, err := server.Logs.QueryLogs(context.Background(), logs.LogQuery{App: "web", Types: []string{logs.LogTypeBuild}, Since: oldEnd.Add(5 * time.Minute), End: at.Add(5 * time.Minute)})
+	// The confirmation is a rollout line, an app line (w6/m1166).
+	entries, err := server.Logs.QueryLogs(context.Background(), logs.LogQuery{App: "web", Types: []string{logs.LogTypeApp}, Since: oldEnd.Add(5 * time.Minute), End: at.Add(5 * time.Minute)})
 	if err != nil {
 		t.Fatal(err)
+	}
+	owner := map[string]string{}
+	for id, lines := range deployLines(entries, latest, old) {
+		for _, e := range lines {
+			owner[e.Timestamp+e.Message] = id
+		}
 	}
 	wantOld := renderlog.PlatformSuccess.Line("Detected service running on port 15672")
 	wantNew := renderlog.PlatformSuccess.Line("Detected service running on port 80")
@@ -57,14 +64,14 @@ func TestHTTPPortProgressHistoryKeepsEachDeploysListener(t *testing.T) {
 			found[entry.Message] = entry
 		}
 		if entry.Message == wantDocs {
-			docsByDeploy[entry.Labels[logs.LabelBuild]] = entry
+			docsByDeploy[owner[entry.Timestamp+entry.Message]] = entry
 		}
 		if strings.Contains(entry.Message, "9999") {
 			t.Fatal("history borrowed the current candidate's listener")
 		}
 	}
 	oldLine, newLine := found[wantOld], found[wantNew]
-	if oldLine.Timestamp != oldEnd.Add(5*time.Minute).Format(time.RFC3339Nano) || newLine.Timestamp != newEnd.Add(5*time.Minute).Format(time.RFC3339Nano) || oldLine.Labels[logs.LabelBuild] == newLine.Labels[logs.LabelBuild] {
+	if oldLine.Timestamp != oldEnd.Add(5*time.Minute).Format(time.RFC3339Nano) || newLine.Timestamp != newEnd.Add(5*time.Minute).Format(time.RFC3339Nano) || oldLine.Labels[logs.LabelBuild] != "" || newLine.Labels[logs.LabelBuild] != "" {
 		t.Fatalf("historical narration=%v entries=%+v", found, entries)
 	}
 	if docsByDeploy[old.ID].Timestamp != oldEnd.Add(5*time.Minute).Format(time.RFC3339Nano) || docsByDeploy[latest.ID].Timestamp != newEnd.Add(5*time.Minute).Format(time.RFC3339Nano) {
@@ -85,14 +92,17 @@ func TestPrimaryURLBlockReadsEachDeploysOwnRecord(t *testing.T) {
 		DeployStore: &conformDeployStore{byApp: map[string][]store.Deploy{"web": {latest, old}}},
 		LogHistory:  func(context.Context, string, logs.LogQuery) ([]logs.LogEntry, error) { return nil, nil },
 	})
-	entries, err := server.Logs.QueryLogs(context.Background(), logs.LogQuery{App: "web", Types: []string{logs.LogTypeBuild}, Since: at.Add(-3 * time.Minute), End: at.Add(time.Minute)})
+	// The block is the rollout's, app lines (w6/m1166).
+	entries, err := server.Logs.QueryLogs(context.Background(), logs.LogQuery{App: "web", Types: []string{logs.LogTypeApp}, Since: at.Add(-3 * time.Minute), End: at.Add(time.Minute)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	urls := map[string][]string{}
-	for _, e := range entries {
-		if strings.Contains(e.Message, "Available at your primary URL ") {
-			urls[e.Labels[logs.LabelBuild]] = append(urls[e.Labels[logs.LabelBuild]], e.Message)
+	for id, lines := range deployLines(entries, latest, old) {
+		for _, e := range lines {
+			if strings.Contains(e.Message, "Available at your primary URL ") {
+				urls[id] = append(urls[id], e.Message)
+			}
 		}
 	}
 	if want := []string{renderlog.PlatformSuccess.Line("Available at your primary URL https://shop.example + 1 more domain")}; len(urls) != 1 || !slices.Equal(urls["dep-new"], want) {
@@ -159,14 +169,17 @@ func TestRolloutRunningLineReadsEachDeploysOwnRecord(t *testing.T) {
 		DeployStore: &conformDeployStore{byApp: map[string][]store.Deploy{"web": {latest, old}}},
 		LogHistory:  func(context.Context, string, logs.LogQuery) ([]logs.LogEntry, error) { return nil, nil },
 	})
-	entries, err := server.Logs.QueryLogs(context.Background(), logs.LogQuery{App: "web", Types: []string{logs.LogTypeBuild}, Since: at.Add(-4 * time.Minute), End: at.Add(time.Minute)})
+	// A rollout's lines are app lines (w6/m1166).
+	entries, err := server.Logs.QueryLogs(context.Background(), logs.LogQuery{App: "web", Types: []string{logs.LogTypeApp}, Since: at.Add(-4 * time.Minute), End: at.Add(time.Minute)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	running := map[string][]string{}
-	for _, e := range entries {
-		if strings.Contains(e.Message, "Running '") {
-			running[e.Labels[logs.LabelBuild]] = append(running[e.Labels[logs.LabelBuild]], e.Message)
+	for id, lines := range deployLines(entries, latest, old) {
+		for _, e := range lines {
+			if strings.Contains(e.Message, "Running '") {
+				running[id] = append(running[id], e.Message)
+			}
 		}
 	}
 	if want := []string{renderlog.Instance.Line("Running 'node main.js'")}; len(running) != 1 || !slices.Equal(running["dep-old"], want) {
@@ -199,14 +212,19 @@ func TestRestartLineReadsEachDeploysOwnRestarts(t *testing.T) {
 		DeployStore: &conformDeployStore{byApp: map[string][]store.Deploy{"web": {latest, legacy, old}}},
 		LogHistory:  func(context.Context, string, logs.LogQuery) ([]logs.LogEntry, error) { return nil, nil },
 	})
-	entries, err := server.Logs.QueryLogs(context.Background(), logs.LogQuery{App: "web", Types: []string{logs.LogTypeBuild}, Since: at.Add(-4 * time.Minute), End: at.Add(time.Minute)})
+	// A restart line is a rollout's app line labeled with the instance it
+	// restarted (w6/m1166); the two deploys overlap, so each is told by its
+	// instance.
+	entries, err := server.Logs.QueryLogs(context.Background(), logs.LogQuery{App: "web", Types: []string{logs.LogTypeApp}, Since: at.Add(-4 * time.Minute), End: at.Add(time.Minute)})
 	if err != nil {
 		t.Fatal(err)
 	}
+	deployOf := map[string]string{"srv-d4restart0000000000-mk74w": latest.ID, "srv-d4restart0000000000-7gvr2": legacy.ID}
 	restarted := map[string][]string{}
 	for _, e := range entries {
 		if strings.Contains(e.Message, " restarted") {
-			restarted[e.Labels[logs.LabelBuild]] = append(restarted[e.Labels[logs.LabelBuild]], e.Message+" @ "+e.Timestamp)
+			id := deployOf[e.Labels[logs.LabelInstance]]
+			restarted[id] = append(restarted[id], e.Message+" @ "+e.Timestamp)
 		}
 	}
 	wantNew := []string{renderlog.PlatformWarning.Line("Instance srv-d4restart0000000000-mk74w restarted") + " @ " + observed.Format(time.RFC3339Nano)}

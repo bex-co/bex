@@ -191,7 +191,7 @@ func TestRolloutLinesQuoteTheCommandAtItsRecordedStarts(t *testing.T) {
 	second := firstAppStart.Add(3 * time.Second)
 	d.AppStartedAt = []time.Time{firstAppStart, second}
 	var got []string
-	for _, e := range rolloutLines(d, true, true) {
+	for _, e := range rolloutLines(d, true, true, rolloutPhase) {
 		got = append(got, e.Timestamp+" "+e.Message)
 	}
 	stamp := func(t time.Time) string { return t.Format(time.RFC3339Nano) + " " }
@@ -214,7 +214,7 @@ func TestRolloutLinesKeepTheirOrderWithinASecond(t *testing.T) {
 	d := nativeRollout("live")
 	d.RolloutStartedAt = d.StartedAt
 	d.AppStartedAt = []time.Time{d.StartedAt.Truncate(time.Second)}
-	lines := rolloutLines(d, true, true)
+	lines := rolloutLines(d, true, true, rolloutPhase)
 	if len(lines) != 3 {
 		t.Fatalf("lines = %v, want three", lines)
 	}
@@ -241,20 +241,26 @@ func TestDeployingReadsAfterTheBuildsLastLineInTheSameSecond(t *testing.T) {
 	app := sampleApp("web")
 	app.Spec.Repo = rolloutRepo
 	svc := newService(nil, app)
-	svc.History = func(context.Context, string, LogQuery) ([]LogEntry, error) { return []LogEntry{output}, nil }
+	svc.History = func(_ context.Context, _ string, q LogQuery) ([]LogEntry, error) {
+		if !q.includesBuild() {
+			return nil, nil
+		}
+		return []LogEntry{output}, nil
+	}
 	svc.DeployProgress = func(context.Context, string, time.Time) ([]DeployProgress, error) { return []DeployProgress{d}, nil }
-	got := inOrder(buildRead(t, svc, LogQuery{Since: rolloutCreated, End: rolloutClose.Add(time.Minute)}))
+	got := inOrder(storyRead(t, svc, LogQuery{Since: rolloutCreated, End: rolloutClose.Add(time.Minute)}))
 	at := slices.Index(got, "==> Build successful 🎉")
 	if at < 0 || at+3 >= len(got) || !slices.Equal(got[at+1:at+4], []string{rendersDeploying, rendersWebConc1, rendersRunning}) {
 		t.Fatalf("log = %q, want the rollout lines right after the build's last line", got)
 	}
 }
 
-// w32/m560 t006: the CLI's build tail (Render's WebSocket subscription, which
+// w32/m560 t006: the CLI's tail (Render's WebSocket subscription, which
 // follows every build) sends the rollout lines while the row is in its
 // rollout, in order and each once, then the verdict; a history read over the
-// same window returns the same lines with the same ids.
-func TestWebSocketBuildTailSendsTheRolloutLinesAsTheyAreRecorded(t *testing.T) {
+// same window returns the same lines with the same ids. They are app lines
+// (w6/m1166): a type-less tail follows them beside the build's.
+func TestWebSocketTailSendsTheRolloutLinesAsTheyAreRecorded(t *testing.T) {
 	app := sampleApp("web")
 	app.Spec.Repo = rolloutRepo
 	opened := time.Now()
@@ -264,6 +270,7 @@ func TestWebSocketBuildTailSendsTheRolloutLinesAsTheyAreRecorded(t *testing.T) {
 	}, app)
 	svc.BuildNamespace = "builds"
 	svc.BuildPodWaitInterval = 10 * time.Millisecond
+	svc.TailRelistInterval = 10 * time.Millisecond
 	svc.History = func(context.Context, string, LogQuery) ([]LogEntry, error) { return nil, nil }
 	var mu sync.Mutex
 	row := DeployProgress{ID: "dep-r", Generation: 4, Status: deployStatusBuildInProgress, Built: true, Commit: "abc1234def5678",
@@ -276,7 +283,7 @@ func TestWebSocketBuildTailSendsTheRolloutLinesAsTheyAreRecorded(t *testing.T) {
 	}
 	srv := revalidationTestServer(svc)
 	defer srv.Close()
-	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/v1/logs/subscribe?resource=web&type=build", nil)
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/v1/logs/subscribe?resource=web", nil)
 	if err != nil {
 		t.Fatalf("WS dial: %v", err)
 	}
@@ -335,7 +342,7 @@ func TestWebSocketBuildTailSendsTheRolloutLinesAsTheyAreRecorded(t *testing.T) {
 		t.Fatalf("tail sent %q, want %q in order, each once (all lines %q)", sent, rollout, got)
 	}
 
-	history, err := svc.QueryLogs(context.Background(), LogQuery{App: "web", Types: []string{LogTypeBuild}, Since: opened, End: soon(2 * time.Hour)})
+	history, err := svc.QueryLogs(context.Background(), LogQuery{App: "web", Types: []string{LogTypeApp}, Since: opened, End: soon(2 * time.Hour)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -376,7 +383,7 @@ func TestADeploysAppAndBuildViewShowsOneRunningLinePerStart(t *testing.T) {
 	}{
 		{"an image whose native-init names the command", true,
 			[]LogEntry{instanceLine(firstAppStart.Add(150 * time.Millisecond)), instanceLine(second.Add(150 * time.Millisecond))}, LogTypeApp},
-		{"an image built before it", false, nil, LogTypeBuild},
+		{"an image built before it", false, nil, LogTypeApp},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := nativeRollout("live")

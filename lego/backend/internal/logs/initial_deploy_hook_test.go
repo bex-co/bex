@@ -94,6 +94,18 @@ func buildRead(t *testing.T, svc *Service, q LogQuery) []LogEntry {
 	return entries
 }
 
+// storyRead is a type=app&type=build read of web, a deploy's whole story: the
+// build's and the hook's lines and the rollout's (w6/m1166).
+func storyRead(t *testing.T, svc *Service, q LogQuery) []LogEntry {
+	t.Helper()
+	q.App, q.Types = "web", []string{LogTypeApp, LogTypeBuild}
+	entries, err := svc.QueryLogs(context.Background(), q)
+	if err != nil {
+		t.Fatalf("QueryLogs: %v", err)
+	}
+	return entries
+}
+
 // inOrder is the entries' messages as the read returned them.
 func inOrder(entries []LogEntry) []string {
 	out := make([]string, 0, len(entries))
@@ -111,13 +123,24 @@ func TestInitialDeployHookLinesFollowTheDeploysLiveLine(t *testing.T) {
 		Message:   "seeded 42 rows",
 		Labels:    map[string]string{LabelType: LogTypeBuild, LabelInstance: "predeploy-web-gen-1-hook-x7k2p", "container": "predeploy"},
 	}
-	svc := hookService(hookRows(), hookRun1(appv1alpha1.PreDeploySucceeded, "", true), func(LogQuery) []LogEntry { return []LogEntry{output} })
+	svc := hookService(hookRows(), hookRun1(appv1alpha1.PreDeploySucceeded, "", true), func(q LogQuery) []LogEntry {
+		if !q.includesBuild() {
+			return nil // the store's app streams
+		}
+		return []LogEntry{output}
+	})
 
-	got := inOrder(buildRead(t, svc, LogQuery{Deploy: "dep-first", Since: hookLive.Add(-2 * time.Minute), End: hookLive.Add(time.Minute)}))
+	got := inOrder(storyRead(t, svc, LogQuery{Since: hookLive.Add(-2 * time.Minute), End: hookLive.Add(10 * time.Second)}))
 	want := []string{"==> Deploy queued", "==> Rolling out the current release", rendersLive,
 		hookLineRunning, "seeded 42 rows", hookLineSucceeded}
 	if !slices.Equal(got, want) {
 		t.Fatalf("first deploy's log = %q\nwant %q", got, want)
+	}
+	// Its deploy-scoped build read is the hook's: the deploy built nothing,
+	// and its rollout's lines are app lines (w6/m1166).
+	scoped := inOrder(buildRead(t, svc, LogQuery{Deploy: "dep-first", Since: hookLive.Add(-2 * time.Minute), End: hookLive.Add(time.Minute)}))
+	if want := []string{hookLineRunning, "seeded 42 rows", hookLineSucceeded}; !slices.Equal(scoped, want) {
+		t.Fatalf("first deploy's build log = %q\nwant %q", scoped, want)
 	}
 
 	// The deploy that followed carries none of it.
@@ -131,7 +154,7 @@ func TestInitialDeployHookLinesFollowTheDeploysLiveLine(t *testing.T) {
 
 func TestInitialDeployHookFailureIsALineThatNamesTheHookAndItsExitCode(t *testing.T) {
 	svc := hookService(hookRows(), hookRun1(appv1alpha1.PreDeployFailed, "The initial deploy hook exited with code 3", true), nil)
-	entries := buildRead(t, svc, LogQuery{Deploy: "dep-first", Since: hookLive.Add(-2 * time.Minute), End: hookLive.Add(time.Minute)})
+	entries := storyRead(t, svc, LogQuery{Since: hookLive.Add(-2 * time.Minute), End: hookLive.Add(10 * time.Second)})
 	got := inOrder(entries)
 	want := []string{"==> Deploy queued", "==> Rolling out the current release", rendersLive, hookLineRunning,
 		"==> Initial deploy hook failed: The initial deploy hook exited with code 3", hookLineRetry}
@@ -144,11 +167,11 @@ func TestInitialDeployHookFailureIsALineThatNamesTheHookAndItsExitCode(t *testin
 			t.Fatalf("a failed hook produced a deploy failure line: %q", got)
 		}
 	}
-	// The hook's lines are the platform's, on the deploy, like the live line.
-	live := entries[2].Labels
+	// The hook's lines are the platform's, named by the deploy, beside the
+	// hook's own output, which the shipper files under build.
 	for _, e := range entries[3:] {
-		if e.Labels[LabelInstance] != live[LabelInstance] || e.Labels["container"] != progressContainer || e.Labels[LabelType] != LogTypeBuild {
-			t.Fatalf("hook line %q labels = %v, want the live line's (%v)", e.Message, e.Labels, live)
+		if e.Labels[LabelBuild] != "dep-first" || e.Labels[LabelInstance] != "" || e.Labels["container"] != progressContainer || e.Labels[LabelType] != LogTypeBuild {
+			t.Fatalf("hook line %q labels = %v, want a build line of dep-first", e.Message, e.Labels)
 		}
 	}
 }

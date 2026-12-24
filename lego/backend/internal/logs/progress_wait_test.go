@@ -82,11 +82,13 @@ func queuedWaitService(t *testing.T, app *appv1alpha1.App, extra ...client.Objec
 	return svc
 }
 
+// buildNarration is the messages of app's deploy story, its build's lines and
+// its rollout's, which a type=app&type=build read answers (w6/m1166).
 func buildNarration(t *testing.T, svc *Service, app string) []string {
 	t.Helper()
-	entries, err := svc.QueryLogs(context.Background(), LogQuery{App: app, Types: []string{LogTypeBuild}})
+	entries, err := svc.QueryLogs(context.Background(), LogQuery{App: app, Types: []string{LogTypeApp, LogTypeBuild}})
 	if err != nil {
-		t.Fatalf("QueryLogs(type=build): %v", err)
+		t.Fatalf("QueryLogs(type=app&type=build): %v", err)
 	}
 	out := make([]string, 0, len(entries))
 	for _, e := range entries {

@@ -84,7 +84,8 @@ type stampedLine struct{ at, message string }
 // TestHeldDeployKeepsItsWaitLinesOnEveryLogSurface reads the otari deploy after
 // it went live, over REST, GraphQL and MCP: the wait lines stay at the
 // deploy's creation, where a tail read them, and "==> Deploying image" is
-// dated to when the release left the wait. An older deploy keeps its waits
+// dated to when the release left the wait. An image deploy builds nothing, so
+// they are app lines (w6/m1166). An older deploy keeps its waits
 // too: the App's current Ready condition describes only the newest.
 func TestHeldDeployKeepsItsWaitLinesOnEveryLogSurface(t *testing.T) {
 	const since = "2026-12-11T04:00:00Z"
@@ -111,19 +112,19 @@ func TestHeldDeployKeepsItsWaitLinesOnEveryLogSurface(t *testing.T) {
 				{left, heldDeployed},
 				{heldLeft.Add(42 * time.Second).Format(time.RFC3339Nano), rendersLive},
 			}
-			rest := restBuildLines(t, svc, since)
+			rest := restAppLines(t, svc, since)
 			if got := rest[:min(len(rest), len(want))]; !slices.Equal(got, want) {
-				t.Fatalf("REST build log = %q,\nwant it to open %q", rest, want)
+				t.Fatalf("REST app log = %q,\nwant it to open %q", rest, want)
 			}
 			var restMessages []string
 			for _, l := range rest {
 				restMessages = append(restMessages, l.message)
 			}
-			if got := gqlBuildMessages(t, svc, since); !slices.Equal(got, restMessages) {
-				t.Errorf("GraphQL build log = %q, REST = %q", got, restMessages)
+			if got := gqlAppMessages(t, svc, since); !slices.Equal(got, restMessages) {
+				t.Errorf("GraphQL app log = %q, REST = %q", got, restMessages)
 			}
-			if got := mcpBuildMessages(t, svc, since); !slices.Equal(got, restMessages) {
-				t.Errorf("MCP build log = %q, REST = %q", got, restMessages)
+			if got := mcpAppMessages(t, svc, since); !slices.Equal(got, restMessages) {
+				t.Errorf("MCP app log = %q, REST = %q", got, restMessages)
 			}
 		})
 	}
@@ -167,13 +168,13 @@ func TestTailSendsAHeldDeploysWaitLineOnce(t *testing.T) {
 	svc.DeployProgress = func(context.Context, string, time.Time) ([]DeployProgress, error) {
 		return []DeployProgress{row}, nil
 	}
-	q := LogQuery{App: "otari", Types: []string{LogTypeBuild}}
-	follow := func() *progressFollower {
+	q := LogQuery{App: "otari", Types: []string{LogTypeApp}}
+	follow := func() *rolloutFollower {
 		var cur appv1alpha1.App
 		if err := svc.Client.Get(ctx, client.ObjectKey{Namespace: "default", Name: "otari"}, &cur); err != nil {
 			t.Fatal(err)
 		}
-		return svc.newProgressFollower(q, "otari", newProgressContext(&cur))
+		return svc.newRolloutFollower(q, "otari", newProgressContext(&cur))
 	}
 	var sent []string
 	emit := func(e LogEntry) error { sent = append(sent, e.Message); return nil }
@@ -214,12 +215,12 @@ func TestTailSendsAHeldDeploysWaitLineOnce(t *testing.T) {
 	}
 }
 
-func restBuildLines(t *testing.T, svc *Service, since string) []stampedLine {
+func restAppLines(t *testing.T, svc *Service, since string) []stampedLine {
 	t.Helper()
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
 	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest("GET", "/v1/logs?resource=otari&type=build&direction=forward&startTime="+since, nil))
+	mux.ServeHTTP(rec, httptest.NewRequest("GET", "/v1/logs?resource=otari&type=app&direction=forward&startTime="+since, nil))
 	var env renderLogList
 	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
 		t.Fatalf("decode REST logs: %v (body %s)", err, rec.Body.String())
@@ -231,13 +232,13 @@ func restBuildLines(t *testing.T, svc *Service, since string) []stampedLine {
 	return out
 }
 
-func gqlBuildMessages(t *testing.T, svc *Service, since string) []string {
+func gqlAppMessages(t *testing.T, svc *Service, since string) []string {
 	t.Helper()
 	schema, err := gqlSchema(svc)
 	if err != nil {
 		t.Fatalf("schema: %v", err)
 	}
-	data := runQuery(t, schema, `{ logs(resource:"otari", type:"build", direction:"forward", startTime:"`+since+`") { logs { message } } }`)
+	data := runQuery(t, schema, `{ logs(resource:"otari", type:"app", direction:"forward", startTime:"`+since+`") { logs { message } } }`)
 	var out []string
 	for _, row := range data["logs"].(map[string]any)["logs"].([]any) {
 		msg, _ := row.(map[string]any)["message"].(string)
@@ -246,7 +247,7 @@ func gqlBuildMessages(t *testing.T, svc *Service, since string) []string {
 	return out
 }
 
-func mcpBuildMessages(t *testing.T, svc *Service, since string) []string {
+func mcpAppMessages(t *testing.T, svc *Service, since string) []string {
 	t.Helper()
 	ctx := context.Background()
 	srv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
@@ -261,7 +262,7 @@ func mcpBuildMessages(t *testing.T, svc *Service, since string) []string {
 	}
 	t.Cleanup(func() { _ = cs.Close() })
 	out, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_logs", Arguments: map[string]any{
-		"resource": []string{"otari"}, "type": []string{LogTypeBuild}, "direction": "forward", "startTime": since,
+		"resource": []string{"otari"}, "type": []string{LogTypeApp}, "direction": "forward", "startTime": since,
 	}})
 	if err != nil || out.IsError {
 		t.Fatalf("list_logs = %+v, err %v", out, err)

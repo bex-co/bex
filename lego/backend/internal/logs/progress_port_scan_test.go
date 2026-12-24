@@ -172,8 +172,8 @@ func TestPortScanLinesKeepRendersCadence(t *testing.T) {
 	}
 }
 
-// TestPortScanTailSendsEachLineOnceAsItFallsDue is the subscribe stream: a
-// build tail reads the row every few seconds, and each scan line and its docs
+// TestPortScanTailSendsEachLineOnceAsItFallsDue is the subscribe stream: an
+// app tail reads the row every few seconds, and each scan line and its docs
 // line reach it once, when their minute comes, never ahead of time; after the
 // timeout pair nothing more arrives.
 func TestPortScanTailSendsEachLineOnceAsItFallsDue(t *testing.T) {
@@ -182,7 +182,7 @@ func TestPortScanTailSendsEachLineOnceAsItFallsDue(t *testing.T) {
 	svc.DeployProgress = func(context.Context, string, time.Time) ([]DeployProgress, error) {
 		return []DeployProgress{scanRow("update_in_progress", time.Time{}, time.Time{}, read)}, nil
 	}
-	follower := svc.newProgressFollower(LogQuery{App: "web", Types: []string{LogTypeBuild}, Since: scanSince.Add(-time.Second)}, "web", progressContext{})
+	follower := svc.newRolloutFollower(LogQuery{App: "web", Types: []string{LogTypeApp}, Since: scanSince.Add(-time.Second)}, "web", progressContext{})
 	var sent []string
 	emit := func(e LogEntry) error { sent = append(sent, e.Timestamp+" "+e.Message); return nil }
 	for ; read.Before(scanSince.Add(8 * time.Minute)); read = read.Add(5 * time.Second) {
@@ -203,7 +203,7 @@ func TestPortScanTailSendsEachLineOnceAsItFallsDue(t *testing.T) {
 }
 
 // TestPortScanLineReadsTheSameOnRESTAndGraphQL is the history read: REST
-// /v1/logs (the CLI's `bex logs --type build`) and GraphQL logs (the
+// /v1/logs (the CLI's `bex logs --type app`) and GraphQL logs (the
 // dashboard's deploy log panel) carry the same scan lines with the same ids.
 func TestPortScanLineReadsTheSameOnRESTAndGraphQL(t *testing.T) {
 	svc := newService(nil, sampleApp("web"))
@@ -216,7 +216,7 @@ func TestPortScanLineReadsTheSameOnRESTAndGraphQL(t *testing.T) {
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
 	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest("GET", "/v1/logs?resource=web&type=build&"+window, nil))
+	mux.ServeHTTP(rec, httptest.NewRequest("GET", "/v1/logs?resource=web&type=app&"+window, nil))
 	var env renderLogList
 	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
 		t.Fatalf("decode REST logs: %v (body %s)", err, rec.Body.String())
@@ -233,7 +233,7 @@ func TestPortScanLineReadsTheSameOnRESTAndGraphQL(t *testing.T) {
 		t.Fatalf("schema: %v", err)
 	}
 	gqlWindow := `startTime:"` + scanSince.Add(-time.Minute).Format(time.RFC3339) + `", endTime:"` + scanSince.Add(2*time.Minute).Format(time.RFC3339) + `"`
-	data := runQuery(t, schema, `{ logs(resource:"web", type:"build", `+gqlWindow+`) { logs { id message } } }`)
+	data := runQuery(t, schema, `{ logs(resource:"web", type:"app", `+gqlWindow+`) { logs { id message } } }`)
 	var gql []string
 	for _, row := range data["logs"].(map[string]any)["logs"].([]any) {
 		if m := row.(map[string]any); m["message"] == portScanLine {
@@ -301,7 +301,7 @@ func TestPortScanTailWordsTheLinesAfterTheFinding(t *testing.T) {
 		}
 		return []DeployProgress{d}, nil
 	}
-	follower := svc.newProgressFollower(LogQuery{App: "web", Types: []string{LogTypeBuild}, Since: scanSince.Add(-time.Second)}, "web", progressContext{})
+	follower := svc.newRolloutFollower(LogQuery{App: "web", Types: []string{LogTypeApp}, Since: scanSince.Add(-time.Second)}, "web", progressContext{})
 	var sent []string
 	emit := func(e LogEntry) error { sent = append(sent, e.Timestamp+" "+e.Message); return nil }
 	for ; read.Before(scanSince.Add(190 * time.Second)); read = read.Add(5 * time.Second) {

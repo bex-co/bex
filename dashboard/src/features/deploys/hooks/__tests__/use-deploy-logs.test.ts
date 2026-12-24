@@ -3,6 +3,7 @@ import { act, renderHook } from "@testing-library/react";
 import { useDeployLogs } from "@/features/deploys/hooks/use-deploy-logs";
 import { codedGraphQLError } from "@/test/mocks/apollo";
 import type { EventSourceLike } from "@/features/logs/hooks/use-live-logs";
+import { EMPTY_LOG_FILTERS, LOG_TYPE_APP } from "@/features/logs/types";
 
 vi.mock("@/features/workspaces/context/hooks", async () =>
   (await import("@/test/mocks/workspace")).mockWorkspaceContext(),
@@ -429,6 +430,80 @@ describe("useDeployLogs", () => {
       "pre-deploy ok",
       "==> build done",
       "app started",
+    ]);
+  });
+
+  // w6/m1166: a deploy's rollout lines, `==> Deploying...` to its verdict,
+  // are app lines, as on Render, so the application leg reads them. All logs
+  // shows the build and the rollout in order, Application the rollout's and
+  // Build the build's; an image-backed deploy, whose page reads its
+  // application leg alone, keeps its rollout's.
+  it("reads a deploy's rollout lines through its application leg", () => {
+    const legs = {
+      build: {
+        logs: [
+          entry("2026-07-14T00:00:01.000Z", "==> Cloning from repo", "build"),
+          entry("2026-07-14T00:00:05.000Z", "==> Build successful 🎉", "build"),
+        ],
+      },
+      app: {
+        logs: [
+          entry("2026-07-14T00:00:06.000Z", "==> Deploying...", "app"),
+          entry("2026-07-14T00:00:08.000Z", "Server listening", "app"),
+          entry(
+            "2026-07-14T00:00:10.000Z",
+            "==> Your service is live 🎉",
+            "app",
+          ),
+        ],
+      },
+    };
+    stubByType(legs, []);
+    const { result } = renderHook(() =>
+      useDeployLogs("web", "2026-07-14T00:00:00Z", undefined, false, false),
+    );
+    const { lines, inLogBucket } = result.current;
+    expect(lines.map((l) => l.message)).toEqual([
+      "==> Cloning from repo",
+      "==> Build successful 🎉",
+      "==> Deploying...",
+      "Server listening",
+      "==> Your service is live 🎉",
+    ]);
+    const bucket = (b: "app" | "build") =>
+      lines.filter((l) => inLogBucket(l, b)).map((l) => l.message);
+    expect(bucket("app")).toEqual([
+      "==> Deploying...",
+      "Server listening",
+      "==> Your service is live 🎉",
+    ]);
+    expect(bucket("build")).toEqual([
+      "==> Cloning from repo",
+      "==> Build successful 🎉",
+    ]);
+
+    const calls: Call[] = [];
+    stubByType({ app: legs.app }, calls);
+    const image = renderHook(() =>
+      useDeployLogs(
+        "web",
+        "2026-07-14T00:00:00Z",
+        undefined,
+        false,
+        false,
+        undefined,
+        "dep-image",
+        undefined,
+        { ...EMPTY_LOG_FILTERS, type: LOG_TYPE_APP },
+      ),
+    );
+    expect(calls.filter((c) => c.type === "build").every((c) => c.skip)).toBe(
+      true,
+    );
+    expect(image.result.current.lines.map((l) => l.message)).toEqual([
+      "==> Deploying...",
+      "Server listening",
+      "==> Your service is live 🎉",
     ]);
   });
 

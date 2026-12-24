@@ -74,7 +74,8 @@ func TestPrimaryURLBlockFollowsTheLiveLineInRendersBytes(t *testing.T) {
 		if want := d.FinishedAt.Add(time.Duration(i) * time.Millisecond).Format(time.RFC3339Nano); e.Timestamp != want {
 			t.Errorf("%q at %s, want %s", e.Message, e.Timestamp, want)
 		}
-		if e.Labels[LabelBuild] != d.ID || e.Labels["container"] != progressContainer || e.Labels[LabelType] != LogTypeBuild {
+		// A rollout line: an app line that names no build (w6/m1166).
+		if e.Labels[LabelBuild] != "" || e.Labels["container"] != progressContainer || e.Labels[LabelType] != LogTypeApp {
 			t.Errorf("%q labels = %v, want the live line's", e.Message, e.Labels)
 		}
 		if id := logID(e); ids[id] {
@@ -148,7 +149,7 @@ func TestPrimaryURLBlockComesBeforeTheInitialDeployHook(t *testing.T) {
 	rows := hookRows()
 	rows[1].LiveURLs = []string{"https://web.onbex.co"}
 	svc := hookService(rows, hookRun1(appv1alpha1.PreDeploySucceeded, "", true), nil)
-	got := inOrder(buildRead(t, svc, LogQuery{Deploy: "dep-first", Since: hookLive.Add(-2 * time.Minute), End: hookLive.Add(time.Minute)}))
+	got := inOrder(storyRead(t, svc, LogQuery{Since: hookLive.Add(-2 * time.Minute), End: hookLive.Add(10 * time.Second)}))
 	want := slices.Concat([]string{"==> Deploy queued", "==> Rolling out the current release", rendersLive},
 		rendersBlock(rendersURLLine("https://web.onbex.co")), []string{hookLineRunning, hookLineSucceeded})
 	if !slices.Equal(got, want) {
@@ -165,27 +166,29 @@ func TestPrimaryURLBlockSurvivesAWindowOpenedInsideIt(t *testing.T) {
 	svc := newService(nil, app)
 	svc.History = func(context.Context, string, LogQuery) ([]LogEntry, error) { return nil, nil }
 	svc.DeployProgress = func(context.Context, string, time.Time) ([]DeployProgress, error) { return []DeployProgress{d}, nil }
-	got := inOrder(buildRead(t, svc, LogQuery{Since: d.FinishedAt.Add(3 * time.Millisecond), End: d.FinishedAt.Add(time.Minute)}))
+	got := inOrder(storyRead(t, svc, LogQuery{Since: d.FinishedAt.Add(3 * time.Millisecond), End: d.FinishedAt.Add(time.Minute)}))
 	if want := rendersBlock(rendersURL)[2:]; !slices.Equal(got, want) {
 		t.Fatalf("log = %q, want the block from its third line on %q", got, want)
 	}
 	// A window that closes inside it keeps the lines before its end.
-	got = inOrder(buildRead(t, svc, LogQuery{Since: d.FinishedAt, End: d.FinishedAt.Add(2 * time.Millisecond)}))
+	got = inOrder(storyRead(t, svc, LogQuery{Since: d.FinishedAt, End: d.FinishedAt.Add(2 * time.Millisecond)}))
 	if want := []string{rendersLive, rendersURLBlank, rendersURLRule}; !slices.Equal(got, want) {
 		t.Fatalf("log = %q, want %q", got, want)
 	}
 }
 
-// A row first seen live while its build's output is still arriving keeps its
-// live line and the block until the build's last line, then sends each line
-// of the block once, in order.
-func TestBuildTailHoldsThePrimaryURLBlockUntilTheBuildsLastLine(t *testing.T) {
+// A row first seen live while its build's output is still arriving holds
+// nothing back for the build tail: its live line and the block are the
+// rollout's app lines, which a type=build tail does not follow (w6/m1166).
+// The tail ends at the build's last line with neither.
+func TestBuildTailSendsNoneOfTheRolloutsLines(t *testing.T) {
 	b := startBuildTail(t)
 	b.print("==> Using Node 24")
 	b.expect("==> Using Node 24")
 	b.update(func(d *DeployProgress) {
 		d.Status, d.Built = "live", true
 		d.StartedAt, d.FinishedAt = d.CreatedAt.Add(time.Second), d.CreatedAt.Add(time.Minute)
+		d.RolloutStartedAt = d.CreatedAt.Add(50 * time.Second)
 		d.LiveURLs = []string{"https://z0-auth.onbex.co"}
 	})
 	b.expect(buildingFrom)
@@ -195,29 +198,14 @@ func TestBuildTailHoldsThePrimaryURLBlockUntilTheBuildsLastLine(t *testing.T) {
 	if err := b.out.Close(); err != nil {
 		t.Fatal(err)
 	}
-	// The tail ends once it has sent the row's close; every line it sent is
-	// in the buffered channel by then.
-	select {
-	case err := <-b.done:
-		if err != nil {
-			t.Fatalf("tail ended with %v, want a clean end", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the tail did not end")
-	}
-	var rest []string
-	for len(b.got) > 0 {
-		rest = append(rest, <-b.got)
-	}
-	if want := append([]string{rendersLive}, rendersBlock(rendersURL)...); !slices.Equal(rest, want) {
-		t.Fatalf("after the build's last line the tail sent %q\nwant %q", rest, want)
-	}
+	b.ends()
 }
 
-// The CLI's build tail (Render's WebSocket subscription, which follows every
-// build) sends the block with the live line, each line once however many
-// passes read the row again, with the ids a history read gives them.
-func TestWebSocketBuildTailSendsThePrimaryURLBlockOnce(t *testing.T) {
+// The CLI's tail (Render's WebSocket subscription) sends the block with the
+// live line, each line once however many passes read the row again, with the
+// ids a history read gives them. They are app lines (w6/m1166), which a
+// type-less tail follows beside the build's.
+func TestWebSocketTailSendsThePrimaryURLBlockOnce(t *testing.T) {
 	app := sampleApp("web")
 	app.Spec.Repo = rolloutRepo
 	opened := time.Now()
@@ -227,6 +215,7 @@ func TestWebSocketBuildTailSendsThePrimaryURLBlockOnce(t *testing.T) {
 	}, app)
 	svc.BuildNamespace = "builds"
 	svc.BuildPodWaitInterval = 10 * time.Millisecond
+	svc.TailRelistInterval = 10 * time.Millisecond
 	svc.History = func(context.Context, string, LogQuery) ([]LogEntry, error) { return nil, nil }
 	var mu sync.Mutex
 	row := DeployProgress{ID: "dep-r", Generation: 4, Status: deployStatusBuildInProgress, Built: true, Commit: "abc1234def5678",
@@ -238,7 +227,7 @@ func TestWebSocketBuildTailSendsThePrimaryURLBlockOnce(t *testing.T) {
 	}
 	srv := revalidationTestServer(svc)
 	defer srv.Close()
-	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/v1/logs/subscribe?resource=web&type=build", nil)
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/v1/logs/subscribe?resource=web", nil)
 	if err != nil {
 		t.Fatalf("WS dial: %v", err)
 	}
@@ -279,7 +268,7 @@ func TestWebSocketBuildTailSendsThePrimaryURLBlockOnce(t *testing.T) {
 	if at < 0 || !slices.Equal(got[at+1:], rendersBlock(rendersURL)) {
 		t.Fatalf("tail sent %q, want the live line then the block, each line once", got)
 	}
-	history, err := svc.QueryLogs(context.Background(), LogQuery{App: "web", Types: []string{LogTypeBuild}, Since: opened, End: soon(2 * time.Hour)})
+	history, err := svc.QueryLogs(context.Background(), LogQuery{App: "web", Types: []string{LogTypeApp}, Since: opened, End: soon(2 * time.Hour)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,9 +285,10 @@ func TestWebSocketBuildTailSendsThePrimaryURLBlockOnce(t *testing.T) {
 	}
 }
 
-// REST /v1/logs (`bex logs --type build`), GraphQL logs (the dashboard's
-// deploy log pane) and MCP list_logs read the block's six lines in order,
-// with the same ids, and the JSON keeps each blank line's trailing space.
+// REST /v1/logs (`bex logs --type app`), GraphQL logs (the dashboard's
+// deploy log pane's application leg) and MCP list_logs read the block's six
+// lines in order, with the same ids, and the JSON keeps each blank line's
+// trailing space. They are app lines (w6/m1166).
 func TestPrimaryURLBlockReadsTheSameOnRESTGraphQLAndMCP(t *testing.T) {
 	d := webLive()
 	app := sampleApp("web")
@@ -323,7 +313,7 @@ func TestPrimaryURLBlockReadsTheSameOnRESTGraphQLAndMCP(t *testing.T) {
 		return ids[at:]
 	}
 
-	rec := serveREST(svc, http.MethodGet, "/v1/logs?resource=web&type=build&startTime="+start+"&endTime="+end)
+	rec := serveREST(svc, http.MethodGet, "/v1/logs?resource=web&type=app&startTime="+start+"&endTime="+end)
 	var env renderLogList
 	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
 		t.Fatalf("REST = %d %s (%v)", rec.Code, rec.Body, err)
@@ -343,7 +333,7 @@ func TestPrimaryURLBlockReadsTheSameOnRESTGraphQLAndMCP(t *testing.T) {
 	if err != nil {
 		t.Fatalf("schema: %v", err)
 	}
-	data := runQuery(t, schema, `{ logs(resource:"web", type:"build", startTime:"`+start+`", endTime:"`+end+`") { logs { id message } } }`)
+	data := runQuery(t, schema, `{ logs(resource:"web", type:"app", startTime:"`+start+`", endTime:"`+end+`") { logs { id message } } }`)
 	messages, ids = nil, nil
 	for _, row := range data["logs"].(map[string]any)["logs"].([]any) {
 		m := row.(map[string]any)
@@ -366,7 +356,7 @@ func TestPrimaryURLBlockReadsTheSameOnRESTGraphQLAndMCP(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = cs.Close() })
 	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_logs", Arguments: map[string]any{
-		"resource": []string{"web"}, "type": []string{LogTypeBuild}, "startTime": start, "endTime": end,
+		"resource": []string{"web"}, "type": []string{LogTypeApp}, "startTime": start, "endTime": end,
 	}})
 	if err != nil || res.IsError {
 		t.Fatalf("list_logs: %v %+v", err, res)

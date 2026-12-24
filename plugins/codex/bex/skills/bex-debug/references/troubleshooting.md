@@ -272,7 +272,7 @@ app.get('/health', async (req, res) => {
 
 1. Check build logs:
 ```bash
-bex logs -r <service-id> --type deploy --level error -o json
+bex logs -r <service-id> --type build --level error -o json
 ```
 
 2. Identify error type:

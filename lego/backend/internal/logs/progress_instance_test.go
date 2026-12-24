@@ -182,10 +182,14 @@ func TestABuildLineNamesNoInstance(t *testing.T) {
 
 	all := read(t, LogQuery{Types: []string{LogTypeBuild}})
 	gotMsgs := msgs(all)
-	for _, want := range []string{"==> Build queued", "real buildkit output", rendersLive, hookLineRunning, hookLineSucceeded} {
+	for _, want := range []string{"==> Build queued", "real buildkit output", hookLineRunning, hookLineSucceeded} {
 		if !slices.Contains(gotMsgs, want) {
 			t.Errorf("type=build missing %q in %q", want, gotMsgs)
 		}
+	}
+	// The rollout's lines are app lines (w6/m1166).
+	if slices.Contains(gotMsgs, rendersLive) {
+		t.Errorf("type=build = %q, want no rollout line", gotMsgs)
 	}
 	for _, e := range all {
 		if e.Labels[LabelInstance] != "" || e.Labels[LabelBuild] == "" {
@@ -447,8 +451,10 @@ func TestInstanceDiscoveryListsNoBuildLine(t *testing.T) {
 			t.Errorf("instance values of type=%v = %v, want [%s]", types, got, wantAppPod)
 		}
 	}
+	// The image deploy built nothing: its lines are its rollout's, app lines
+	// that name no build (w6/m1166).
 	builds := values(t, LabelBuild, LogQuery{Types: []string{LogTypeBuild}})
-	if !slices.Contains(builds, fx.dep1) || !slices.Contains(builds, fx.dep2) || slices.Contains(builds, fx.depOutOfRange) {
-		t.Errorf("build values = %v, want %s and %s, not %s", builds, fx.dep1, fx.dep2, fx.depOutOfRange)
+	if !slices.Contains(builds, fx.dep1) || slices.Contains(builds, fx.dep2) || slices.Contains(builds, fx.depOutOfRange) {
+		t.Errorf("build values = %v, want %s, not %s or %s", builds, fx.dep1, fx.dep2, fx.depOutOfRange)
 	}
 }

@@ -277,6 +277,8 @@ func TestATypelessLogReadCarriesTheDeploysBuildLinesAsRendersDoes(t *testing.T) 
 		return out
 	}
 	isBuild := func(l line) bool { return label(l, logs.LabelBuild) != "" }
+	// A deploy's rollout line names no build and no instance (w6/m1166).
+	isRollout := func(l line) bool { return slices.Equal(names(l), []string{"resource", logs.LabelType}) }
 
 	// No type: the build's lines, its narration among them, beside the
 	// instance's app line and the request line, in time order.
@@ -287,8 +289,11 @@ func TestATypelessLogReadCarriesTheDeploysBuildLinesAsRendersDoes(t *testing.T) 
 			t.Errorf("a read naming no type misses %q: %q", want, got)
 		}
 	}
-	if !slices.ContainsFunc(all, func(l line) bool { return strings.Contains(l.Message, "Your service is live") && isBuild(l) }) {
-		t.Errorf("a read naming no type misses the deploy's narration: %q", got)
+	if !slices.ContainsFunc(all, func(l line) bool { return strings.Contains(l.Message, "Building from") && isBuild(l) }) {
+		t.Errorf("a read naming no type misses the deploy's build narration: %q", got)
+	}
+	if !slices.ContainsFunc(all, func(l line) bool { return strings.Contains(l.Message, "Your service is live") && isRollout(l) }) {
+		t.Errorf("a read naming no type misses the deploy's rollout narration: %q", got)
 	}
 	if !slices.IsSortedFunc(all, func(a, b line) int {
 		ta, _ := time.Parse(time.RFC3339Nano, a.Timestamp)
@@ -309,6 +314,10 @@ func TestATypelessLogReadCarriesTheDeploysBuildLinesAsRendersDoes(t *testing.T) 
 			}
 			if !slices.Equal(names(l), want) || label(l, logs.LabelType) != logs.LogTypeApp || label(l, logs.LabelBuild) != depID {
 				t.Errorf("build line %q labels = %+v, want %v with build %s and type app", l.Message, l.Labels, want, depID)
+			}
+		case isRollout(l):
+			if label(l, logs.LabelType) != logs.LogTypeApp {
+				t.Errorf("rollout line %q labels = %+v, want resource and type app", l.Message, l.Labels)
 			}
 		case l.Message == appLine:
 			if !slices.Equal(names(l), []string{"resource", logs.LabelInstance, logs.LabelLevel, logs.LabelType}) || label(l, logs.LabelInstance) != appInstance || label(l, logs.LabelType) != logs.LogTypeApp {
@@ -341,6 +350,7 @@ func TestATypelessLogReadCarriesTheDeploysBuildLinesAsRendersDoes(t *testing.T) 
 		{"level=warning", url.Values{"level": {"warning"}}, func(l line) bool { return label(l, logs.LabelLevel) == "warning" }},
 		{"build=" + depID, url.Values{"build": {depID}}, isBuild},
 		{"instance=" + appInstance, url.Values{"instance": {appInstance}}, func(l line) bool { return l.Message == appLine }},
+		{"instance=", url.Values{"instance": {""}}, func(l line) bool { return isRollout(l) || label(l, logs.LabelType) == logs.LogTypeRequest }},
 		{"statusCode=404", url.Values{"statusCode": {"404"}}, func(l line) bool { return label(l, logs.LabelType) == logs.LogTypeRequest }},
 	} {
 		want := slices.Collect(func(yield func(string) bool) {
@@ -387,7 +397,8 @@ func TestATypelessLogReadCarriesTheDeploysBuildLinesAsRendersDoes(t *testing.T) 
 	}
 
 	// GraphQL reads the same lines; a build row names no instance and keeps
-	// the stored type build, which the deploy viewer buckets by.
+	// the stored type build, which the deploy viewer buckets by, and a
+	// rollout row names neither and reads type app.
 	gqlBody, _ := json.Marshal(map[string]string{"query": fmt.Sprintf(
 		`{ logs(resource: %q, startTime: %q, endTime: %q, direction: "forward", limit: 100) { logs { message type instance build } } }`,
 		srvID, window.Get("startTime"), window.Get("endTime"))})
@@ -408,6 +419,9 @@ func TestATypelessLogReadCarriesTheDeploysBuildLinesAsRendersDoes(t *testing.T) 
 		gqlMessages = append(gqlMessages, row.Message)
 		if row.Build != "" && (row.Instance != "" || row.Type != logs.LogTypeBuild) {
 			t.Errorf("GraphQL build row %+v, want no instance and type build", row)
+		}
+		if strings.Contains(row.Message, "Your service is live") && (row.Build != "" || row.Instance != "" || row.Type != logs.LogTypeApp) {
+			t.Errorf("GraphQL rollout row %+v, want no build, no instance and type app", row)
 		}
 	}
 	if !slices.Equal(gqlMessages, got) {

@@ -492,7 +492,9 @@ func TestWebSocketBuildTailNarratesEachBuildOnce(t *testing.T) {
 	readUntil("first build line")
 	first.Status, first.FinishedAt = "live", opened.Add(90*time.Minute)
 	setRows(first, rows[0])
-	readUntil(rendersLive)
+	// The live close is the rollout's, which a build tail does not send
+	// (w6/m1166): let its pass read the close before the next build starts.
+	time.Sleep(100 * time.Millisecond)
 
 	second := DeployProgress{ID: "dep-b", Status: "build_in_progress", Built: true, Commit: "bbbbbbb2222",
 		CreatedAt: opened.Add(100 * time.Minute), StartedAt: opened.Add(101 * time.Minute)}
@@ -535,5 +537,9 @@ func TestWebSocketBuildTailNarratesEachBuildOnce(t *testing.T) {
 	}
 	if counts["==> Building from https://github.com/x/y@aaaaaaa"] != 1 || counts["==> Building from https://github.com/x/y@bbbbbbb"] != 1 {
 		t.Errorf("each build's narration once, got %v", got)
+	}
+	// The first deploy's live line is its rollout's, an app line (w6/m1166).
+	if counts[rendersLive] != 0 {
+		t.Errorf("the build tail sent the rollout's live line: %v", got)
 	}
 }

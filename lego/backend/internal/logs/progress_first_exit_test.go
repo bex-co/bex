@@ -139,7 +139,7 @@ func TestFirstExitVerdictOrdersWhenRun2StartsInSameWholeSecond(t *testing.T) {
 // deploy (StartCommand: ""), the interleaved app+build log places the verdict
 // pair right after run 1's nanosecond app output (in the same second as
 // FirstExitAt) and strictly before run 2's lines in the next second, with no
-// Running lines in type=build and nothing at FinishedAt.
+// narrated Running lines and nothing at FinishedAt.
 func TestFirstExitVerdictInterleavesBetweenRun1OutputAndRun2(t *testing.T) {
 	run1Start := firstAppStart
 	run1Exit := firstAppStart.Add(4 * time.Second) // whole second: 22:15:02Z
@@ -223,13 +223,22 @@ func TestFirstExitVerdictInterleavesBetweenRun1OutputAndRun2(t *testing.T) {
 				t.Fatalf("interleaved:\n got %q\nwant %q", got, tc.wantOrder)
 			}
 
-			// type=build read carries the verdict once at run 1's exit, no Running lines, nothing at close.
-			buildOnly := buildRead(t, svc, LogQuery{Since: rolloutCreated, End: closedAt})
-			wantBuild := []string{"==> Build queued", rolloutBuilding, rendersDeploying, rendersWebConc1, rendersExited1, rendersTroubleshoot}
-			if got := inOrder(buildOnly); !slices.Equal(got, wantBuild) {
-				t.Fatalf("type=build:\n got %q\nwant %q", got, wantBuild)
+			// type=build reads the build's lines alone; the rollout's are app
+			// lines (w6/m1166), which carry the verdict once at run 1's exit,
+			// no Running line, and nothing at close.
+			if got, want := inOrder(buildRead(t, svc, LogQuery{Since: rolloutCreated, End: closedAt})), []string{"==> Build queued", rolloutBuilding}; !slices.Equal(got, want) {
+				t.Fatalf("type=build:\n got %q\nwant %q", got, want)
 			}
-			for _, e := range buildOnly {
+			appRead, err := svc.QueryLogs(context.Background(), LogQuery{App: "web", Types: []string{LogTypeApp}, Since: rolloutCreated, End: closedAt})
+			if err != nil {
+				t.Fatal(err)
+			}
+			rollout := slices.DeleteFunc(appRead, func(e LogEntry) bool { return !isPlatformLine(e) })
+			wantRollout := []string{rendersDeploying, rendersWebConc1, rendersExited1, rendersTroubleshoot}
+			if got := inOrder(rollout); !slices.Equal(got, wantRollout) {
+				t.Fatalf("type=app's rollout lines:\n got %q\nwant %q", got, wantRollout)
+			}
+			for _, e := range rollout {
 				if e.Message == rendersExited1 || e.Message == rendersTroubleshoot {
 					at, _ := time.Parse(time.RFC3339Nano, e.Timestamp)
 					if !at.Before(run2Start) || !at.Before(closedAt) {
@@ -346,10 +355,11 @@ func TestFirstExitVerdictSuppressionAndFallbacks(t *testing.T) {
 	}
 }
 
-// w32/m591: a row first seen update_failed with FirstExitAt < FinishedAt while
-// its build pod is still draining holds back the first-exit verdict until the
-// build's last line, then emits it once.
-func TestBuildTailHoldsFirstExitVerdictUntilTheBuildsLastLine(t *testing.T) {
+// w32/m591, w6/m1166: a row first seen update_failed with FirstExitAt <
+// FinishedAt while its build pod is still draining: a build tail sends the
+// build's lines and ends, with none of the rollout's, its first-exit verdict
+// included, which are app lines an app tail sends.
+func TestBuildTailSendsNoneOfAFailedRolloutsLines(t *testing.T) {
 	b := startBuildTail(t)
 	b.print("==> Using Node 24")
 	b.expect("==> Using Node 24")
@@ -365,36 +375,19 @@ func TestBuildTailHoldsFirstExitVerdictUntilTheBuildsLastLine(t *testing.T) {
 		d.FinishedAt = d.CreatedAt.Add(time.Minute)
 	})
 	b.expect(buildingFrom)
-	b.expect(rendersDeploying)
-	b.expect(rendersWebConc1)
 	b.quiet()
 	b.print("==> Build successful 🎉")
 	b.expect("==> Build successful 🎉")
 	if err := b.out.Close(); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case err := <-b.done:
-		if err != nil {
-			t.Fatalf("tail ended with %v, want clean end", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the tail did not end")
-	}
-	var rest []string
-	for len(b.got) > 0 {
-		rest = append(rest, <-b.got)
-	}
-	want := []string{rendersExited1, rendersTroubleshoot}
-	if !slices.Equal(rest, want) {
-		t.Fatalf("after the build's last line the tail sent %q\nwant %q", rest, want)
-	}
+	b.ends()
 }
 
 // w32/m591: the live WebSocket build tail emits no Exited line while the
 // deploy is update_in_progress (even after FirstExitAt is recorded), emits the
 // pair once when the deploy settles update_failed, and matches history IDs.
-func TestWebSocketBuildTailSendsFirstExitVerdictOnceOnUpdateFailed(t *testing.T) {
+func TestWebSocketTailSendsFirstExitVerdictOnceOnUpdateFailed(t *testing.T) {
 	app := sampleApp("web")
 	app.Spec.Repo = rolloutRepo
 	opened := time.Now()
@@ -404,6 +397,7 @@ func TestWebSocketBuildTailSendsFirstExitVerdictOnceOnUpdateFailed(t *testing.T)
 	}, app)
 	svc.BuildNamespace = "builds"
 	svc.BuildPodWaitInterval = 10 * time.Millisecond
+	svc.TailRelistInterval = 10 * time.Millisecond
 	svc.History = func(context.Context, string, LogQuery) ([]LogEntry, error) { return nil, nil }
 	var mu sync.Mutex
 	row := DeployProgress{
@@ -418,7 +412,7 @@ func TestWebSocketBuildTailSendsFirstExitVerdictOnceOnUpdateFailed(t *testing.T)
 	}
 	srv := revalidationTestServer(svc)
 	defer srv.Close()
-	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/v1/logs/subscribe?resource=web&type=build", nil)
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/v1/logs/subscribe?resource=web", nil)
 	if err != nil {
 		t.Fatalf("WS dial: %v", err)
 	}
@@ -513,7 +507,7 @@ func TestWebSocketBuildTailSendsFirstExitVerdictOnceOnUpdateFailed(t *testing.T)
 		t.Fatalf("tail sent %q, want %q once each (all %q)", sent, want, got)
 	}
 
-	history, err := svc.QueryLogs(context.Background(), LogQuery{App: "web", Types: []string{LogTypeBuild}, Since: opened, End: soon(2 * time.Hour)})
+	history, err := svc.QueryLogs(context.Background(), LogQuery{App: "web", Types: []string{LogTypeApp}, Since: opened, End: soon(2 * time.Hour)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -581,7 +575,7 @@ func TestFirstExitVerdictReadsTheSameOnRESTGraphQLAndMCP(t *testing.T) {
 	}
 
 	// REST
-	rec := serveREST(svc, http.MethodGet, "/v1/logs?resource=web&type=build&startTime="+start+"&endTime="+end)
+	rec := serveREST(svc, http.MethodGet, "/v1/logs?resource=web&type=app&startTime="+start+"&endTime="+end)
 	var restEnv renderLogList
 	if err := json.Unmarshal(rec.Body.Bytes(), &restEnv); err != nil {
 		t.Fatalf("REST = %d %s (%v)", rec.Code, rec.Body, err)
@@ -602,7 +596,7 @@ func TestFirstExitVerdictReadsTheSameOnRESTGraphQLAndMCP(t *testing.T) {
 	if err != nil {
 		t.Fatalf("schema: %v", err)
 	}
-	data := runQuery(t, schema, `{ logs(resource:"web", type:"build", startTime:"`+start+`", endTime:"`+end+`") { logs { id timestamp message } } }`)
+	data := runQuery(t, schema, `{ logs(resource:"web", type:"app", startTime:"`+start+`", endTime:"`+end+`") { logs { id timestamp message } } }`)
 	var gqlRows []verdictRow
 	for _, row := range data["logs"].(map[string]any)["logs"].([]any) {
 		m := row.(map[string]any)
@@ -626,7 +620,7 @@ func TestFirstExitVerdictReadsTheSameOnRESTGraphQLAndMCP(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = cs.Close() })
 	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_logs", Arguments: map[string]any{
-		"resource": []string{"web"}, "type": []string{LogTypeBuild}, "startTime": start, "endTime": end,
+		"resource": []string{"web"}, "type": []string{LogTypeApp}, "startTime": start, "endTime": end,
 	}})
 	if err != nil || res.IsError {
 		t.Fatalf("list_logs: %v %+v", err, res)
@@ -684,7 +678,7 @@ func TestRestartLineBytesMatchRendersCaptureOnRESTGraphQLAndMCP(t *testing.T) {
 	}
 
 	// REST
-	rec := serveREST(svc, http.MethodGet, "/v1/logs?resource=web&type=build&startTime="+start+"&endTime="+end)
+	rec := serveREST(svc, http.MethodGet, "/v1/logs?resource=web&type=app&startTime="+start+"&endTime="+end)
 	var restEnv renderLogList
 	if err := json.Unmarshal(rec.Body.Bytes(), &restEnv); err != nil || rec.Code != http.StatusOK {
 		t.Fatalf("REST = %d %s (%v)", rec.Code, rec.Body, err)
@@ -708,7 +702,7 @@ func TestRestartLineBytesMatchRendersCaptureOnRESTGraphQLAndMCP(t *testing.T) {
 	if err != nil {
 		t.Fatalf("schema: %v", err)
 	}
-	data := runQuery(t, schema, `{ logs(resource:"web", type:"build", startTime:"`+start+`", endTime:"`+end+`") { logs { id timestamp message } } }`)
+	data := runQuery(t, schema, `{ logs(resource:"web", type:"app", startTime:"`+start+`", endTime:"`+end+`") { logs { id timestamp message } } }`)
 	var gqlRows []row
 	for _, item := range data["logs"].(map[string]any)["logs"].([]any) {
 		m := item.(map[string]any)
@@ -732,7 +726,7 @@ func TestRestartLineBytesMatchRendersCaptureOnRESTGraphQLAndMCP(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = cs.Close() })
 	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_logs", Arguments: map[string]any{
-		"resource": []string{"web"}, "type": []string{LogTypeBuild}, "startTime": start, "endTime": end,
+		"resource": []string{"web"}, "type": []string{LogTypeApp}, "startTime": start, "endTime": end,
 	}})
 	if err != nil || res.IsError {
 		t.Fatalf("list_logs: %v %+v", err, res)
@@ -784,12 +778,16 @@ func TestFirstExitVerdictReachesSinceBoundedFollow(t *testing.T) {
 		}
 		return n
 	}
-	follow := func(since time.Time, polls int) []LogEntry {
-		f := &progressFollower{q: LogQuery{Since: since}, pc: web, emitted: map[string]bool{}}
+	// follow is an app tail from since over row, read polls times: the
+	// rollout's lines are app lines (w6/m1166).
+	follow := func(row DeployProgress, since time.Time, polls int) []LogEntry {
+		svc := newService(nil, sampleApp("web"))
+		svc.DeployProgress = func(context.Context, string, time.Time) ([]DeployProgress, error) { return []DeployProgress{row}, nil }
+		f := svc.newRolloutFollower(LogQuery{App: "web", Since: since}, "web", web)
 		var got []LogEntry
 		emit := func(e LogEntry) error { got = append(got, e); return nil }
 		for i := 0; i < polls; i++ {
-			if err := f.emitRow(d, false, emit); err != nil {
+			if err := f.emitReached(t.Context(), emit); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -801,17 +799,17 @@ func TestFirstExitVerdictReachesSinceBoundedFollow(t *testing.T) {
 		t.Fatalf("full read misses the verdict pair: %q", got)
 	}
 	// A tail from the start shows the pair exactly once across polls.
-	if got := msgs(follow(time.Time{}, 2)); countOf(got, pair[0]) != 1 || countOf(got, pair[1]) != 1 {
+	if got := msgs(follow(d, time.Time{}, 2)); countOf(got, pair[0]) != 1 || countOf(got, pair[1]) != 1 {
 		t.Fatalf("unbounded follow shows the pair %d/%d times, want once each: %q",
 			countOf(got, pair[0]), countOf(got, pair[1]), got)
 	}
 	// A tail that attached after run 1 exited still shows the pair.
-	if got := msgs(follow(mid, 1)); !slices.Contains(got, pair[0]) || !slices.Contains(got, pair[1]) {
+	if got := msgs(follow(d, mid, 1)); !slices.Contains(got, pair[0]) || !slices.Contains(got, pair[1]) {
 		t.Fatalf("since-bounded follow misses the verdict pair: %q", got)
 	}
 	// A tail that starts after the close shows nothing: the close itself
 	// predates its window.
-	if got := follow(late, 1); len(got) != 0 {
+	if got := follow(d, late, 1); len(got) != 0 {
 		t.Fatalf("post-close follow shows %d lines, want none: %q", len(got), msgs(got))
 	}
 	// Control: a legacy row without a first exit keeps its verdict at the
@@ -821,11 +819,7 @@ func TestFirstExitVerdictReachesSinceBoundedFollow(t *testing.T) {
 	legacy.AppStartedAt = []time.Time{firstAppStart}
 	lastCode := int32(2)
 	legacy.ExitCode = &lastCode
-	f := &progressFollower{q: LogQuery{Since: mid}, pc: web, emitted: map[string]bool{}}
-	var got []LogEntry
-	if err := f.emitRow(legacy, false, func(e LogEntry) error { got = append(got, e); return nil }); err != nil {
-		t.Fatal(err)
-	}
+	got := follow(legacy, mid, 1)
 	want := renderlog.PlatformFailure.Line("Exited with status 2")
 	if !slices.Contains(msgs(got), want) || !slices.Contains(msgs(got), rendersTroubleshoot) {
 		t.Fatalf("legacy follow misses the closing verdict: %q", msgs(got))

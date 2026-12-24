@@ -252,6 +252,11 @@ type LogEntry struct {
 	// by its moment without the verdict (rolloutLines, w6/m772). "" for
 	// every other line.
 	idStamp string
+	// idOwner is the deploy, or the cron run, a platform line belongs to,
+	// which names it in logID before its labels do: a rollout line names no
+	// build and a restart line its instance only (w6/m1166), and each keeps
+	// the id it had as a build line. "" for every line a pod or the edge wrote.
+	idOwner string
 }
 
 // Service reads an App's pod logs over the injected sources.
@@ -2176,6 +2181,8 @@ func (s *Service) followLogs(ctx context.Context, q LogQuery, emit func(LogEntry
 	}
 	ctx, stopWatchdog := core.WithRevalidation(ctx, s.revalidateInterval(), s.withKeyGrant(target.revalidate))
 	defer stopWatchdog()
+	pc := newProgressContext(app)
+	target.rollout = s.newRolloutFollower(q, resource, pc)
 	if q.noType {
 		// Types that name no line: the tail follows nothing and stays open on
 		// its keepalives under the watchdog, as Render's does (w6/346).
@@ -2184,12 +2191,12 @@ func (s *Service) followLogs(ctx context.Context, q LogQuery, emit func(LogEntry
 	}
 	if len(q.Types) == 1 && q.Types[0] == LogTypeBuild {
 		if q.renderStream {
-			return s.followBuilds(ctx, q, selectors, resource, newProgressContext(app), emit, heartbeat)
+			return s.followBuilds(ctx, q, selectors, resource, pc, emit, heartbeat)
 		}
-		return s.followBuildLogs(ctx, q, selectors, resource, newProgressContext(app), emit)
+		return s.followBuildLogs(ctx, q, selectors, resource, pc, emit)
 	}
 	if q.mixesBuild() {
-		return s.followPodsAndBuilds(ctx, q, selectors, target, podsLive, resource, newProgressContext(app), emit, heartbeat)
+		return s.followPodsAndBuilds(ctx, q, selectors, target, podsLive, resource, pc, emit, heartbeat)
 	}
 	if !q.wants(LogTypeApp) && !q.wants(LogTypeRequest) && !((staticSite || isBuildSource) && q.onlyRequest()) {
 		// SECURITY (codex #3): a query wanting no produced type (e.g.
@@ -2650,6 +2657,9 @@ type tailTarget struct {
 	// idle says the query matches none of a datastore's lines: a read answers
 	// none and a tail follows no pod (datastoreTarget).
 	idle bool
+	// rollout narrates an App's platform app lines, its deploys' rollouts and
+	// a cron job's runs (w6/m1166); nil narrates none.
+	rollout *rolloutFollower
 }
 
 // followPods is the pod tail's producer loop. It attaches a follow to every
@@ -2733,6 +2743,18 @@ func (s *Service) followPods(ctx context.Context, q LogQuery, selectors []string
 	relist := time.NewTicker(target.relist)
 	defer relist.Stop()
 	relists := 0
+	// The platform's app lines are read on their own cadence, the first time
+	// at once, with the tail's pace.
+	var narrate <-chan time.Time
+	narrations := 0
+	if target.rollout != nil && !target.idle {
+		if err := target.rollout.emitReached(ctx, emit); err != nil {
+			return err
+		}
+		ticker := time.NewTicker(s.rolloutPollInterval())
+		defer ticker.Stop()
+		narrate = ticker.C
+	}
 	var beat <-chan time.Time
 	if heartbeat != nil {
 		ticker := time.NewTicker(s.tailHeartbeatInterval())
@@ -2754,6 +2776,14 @@ func (s *Service) followPods(ctx context.Context, q LogQuery, selectors []string
 			}
 			q.mergeResolvedInstances(selectors, target.resource, candidatesFromPods(current))
 			attach(current)
+		case <-narrate:
+			narrations++
+			if !q.pace.due(narrations) {
+				continue
+			}
+			if err := target.rollout.emitReached(ctx, emit); err != nil {
+				return err
+			}
 		case end := <-ended:
 			if f := follows[end.key]; f != nil {
 				f.active, f.opened = false, end.opened
@@ -3437,7 +3467,9 @@ func (s *Service) translateInstanceFilter(ctx context.Context, resourceID, names
 func setLogResource(entries []LogEntry, resource string) []LogEntry {
 	pods := make([]string, 0, len(entries))
 	for i := range entries {
-		pods = append(pods, entries[i].Labels[LabelInstance])
+		if !isPlatformLine(entries[i]) {
+			pods = append(pods, entries[i].Labels[LabelInstance])
+		}
 	}
 	named := ids.ServiceInstanceIDs(resource, pods)
 	for i := range entries {
@@ -3459,7 +3491,8 @@ func setLogEntryResource(entry *LogEntry, resource string) {
 // name gives for the line's pod. A build line, and a line of a resource whose
 // lines name no instance (namesNoInstances), carries none: Render's build
 // line names its build alone (w6/m1163). A build pod's name has named its
-// build by then (buildIndex.label).
+// build by then (buildIndex.label). A platform line's instance, a restart
+// line's, is the instance's public id already (isPlatformLine).
 func tagLogEntry(entry *LogEntry, resource string, name func(pod string) string) {
 	if entry.Labels == nil {
 		entry.Labels = map[string]string{}
@@ -3469,7 +3502,7 @@ func tagLogEntry(entry *LogEntry, resource string, name func(pod string) string)
 		delete(entry.Labels, LabelInstance)
 		return
 	}
-	if pod := entry.Labels[LabelInstance]; pod != "" {
+	if pod := entry.Labels[LabelInstance]; pod != "" && !isPlatformLine(*entry) {
 		entry.Labels[LabelInstance] = name(pod)
 	}
 }

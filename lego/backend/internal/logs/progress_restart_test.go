@@ -207,12 +207,12 @@ func TestRestartLinesInterleaveWithTheInstancesOwnOutput(t *testing.T) {
 }
 
 // w6/m772: the kubelet restarts a crashed command at once, so the first
-// restart usually starts in the first exit's own whole second. The live build
-// tail sends that restart's line while the deploy runs, and once the deploy
+// restart usually starts in the first exit's own whole second. The live tail
+// sends that restart's line while the deploy runs, and once the deploy
 // settles failed the verdict pair is placed before it: the line keeps the id
 // it was sent with, so the tail does not send it a second time, and a history
 // read names it by the same id.
-func TestBuildTailSendsTheRestartLineOnceAcrossTheVerdict(t *testing.T) {
+func TestTailSendsTheRestartLineOnceAcrossTheVerdict(t *testing.T) {
 	app := sampleApp("web")
 	app.Spec.Repo = rolloutRepo
 	opened := time.Now()
@@ -222,6 +222,7 @@ func TestBuildTailSendsTheRestartLineOnceAcrossTheVerdict(t *testing.T) {
 	}, app)
 	svc.BuildNamespace = "builds"
 	svc.BuildPodWaitInterval = 10 * time.Millisecond
+	svc.TailRelistInterval = 10 * time.Millisecond
 	svc.History = func(context.Context, string, LogQuery) ([]LogEntry, error) { return nil, nil }
 	var mu sync.Mutex
 	row := DeployProgress{
@@ -236,7 +237,7 @@ func TestBuildTailSendsTheRestartLineOnceAcrossTheVerdict(t *testing.T) {
 	}
 	srv := revalidationTestServer(svc)
 	defer srv.Close()
-	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/v1/logs/subscribe?resource=web&type=build", nil)
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/v1/logs/subscribe?resource=web", nil)
 	if err != nil {
 		t.Fatalf("WS dial: %v", err)
 	}
@@ -327,7 +328,7 @@ func TestBuildTailSendsTheRestartLineOnceAcrossTheVerdict(t *testing.T) {
 	if !slices.Equal(sent, want) {
 		t.Fatalf("tail sent %q, want %q once each (all %q)", sent, want, got)
 	}
-	history, err := svc.QueryLogs(context.Background(), LogQuery{App: "web", Types: []string{LogTypeBuild}, Since: opened, End: soon(2 * time.Hour)})
+	history, err := svc.QueryLogs(context.Background(), LogQuery{App: "web", Types: []string{LogTypeApp}, Since: opened, End: soon(2 * time.Hour)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -649,7 +650,7 @@ func TestEveryRestartedRunNarratesItsRunningLine(t *testing.T) {
 // the live tail emits it at ObservedAt before the deploy settles and does not
 // duplicate it once settlement places the verdict pair ahead of it; history
 // names it by the same id and places it after the verdict pair.
-func TestBuildTailSendsObservedRestartLineOnceAcrossTheVerdict(t *testing.T) {
+func TestTailSendsObservedRestartLineOnceAcrossTheVerdict(t *testing.T) {
 	app := sampleApp("web")
 	app.Spec.Repo = rolloutRepo
 	opened := time.Now()
@@ -659,6 +660,7 @@ func TestBuildTailSendsObservedRestartLineOnceAcrossTheVerdict(t *testing.T) {
 	}, app)
 	svc.BuildNamespace = "builds"
 	svc.BuildPodWaitInterval = 10 * time.Millisecond
+	svc.TailRelistInterval = 10 * time.Millisecond
 	svc.History = func(context.Context, string, LogQuery) ([]LogEntry, error) { return nil, nil }
 	var mu sync.Mutex
 	row := DeployProgress{
@@ -673,7 +675,7 @@ func TestBuildTailSendsObservedRestartLineOnceAcrossTheVerdict(t *testing.T) {
 	}
 	srv := revalidationTestServer(svc)
 	defer srv.Close()
-	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/v1/logs/subscribe?resource=web&type=build", nil)
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/v1/logs/subscribe?resource=web", nil)
 	if err != nil {
 		t.Fatalf("WS dial: %v", err)
 	}
@@ -770,7 +772,7 @@ func TestBuildTailSendsObservedRestartLineOnceAcrossTheVerdict(t *testing.T) {
 	if !slices.Equal(sent, want) {
 		t.Fatalf("tail sent %q, want %q once each (all %q)", sent, want, got)
 	}
-	history, err := svc.QueryLogs(context.Background(), LogQuery{App: "web", Types: []string{LogTypeBuild}, Since: opened, End: soon(2 * time.Hour)})
+	history, err := svc.QueryLogs(context.Background(), LogQuery{App: "web", Types: []string{LogTypeApp}, Since: opened, End: soon(2 * time.Hour)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -836,7 +838,7 @@ func TestObservedRestartLineReadsTheSameOnRESTGraphQLAndMCP(t *testing.T) {
 	}
 
 	// REST (which also backs `bex logs`)
-	rec := serveREST(svc, http.MethodGet, "/v1/logs?resource=web&type=build&startTime="+start+"&endTime="+end)
+	rec := serveREST(svc, http.MethodGet, "/v1/logs?resource=web&type=app&startTime="+start+"&endTime="+end)
 	var restEnv renderLogList
 	if err := json.Unmarshal(rec.Body.Bytes(), &restEnv); err != nil {
 		t.Fatalf("REST = %d %s (%v)", rec.Code, rec.Body, err)
@@ -862,7 +864,7 @@ func TestObservedRestartLineReadsTheSameOnRESTGraphQLAndMCP(t *testing.T) {
 	if err != nil {
 		t.Fatalf("schema: %v", err)
 	}
-	data := runQuery(t, schema, `{ logs(resource:"web", type:"build", startTime:"`+start+`", endTime:"`+end+`") { logs { id timestamp message } } }`)
+	data := runQuery(t, schema, `{ logs(resource:"web", type:"app", startTime:"`+start+`", endTime:"`+end+`") { logs { id timestamp message } } }`)
 	var gqlRows []row
 	for _, item := range data["logs"].(map[string]any)["logs"].([]any) {
 		m := item.(map[string]any)
@@ -886,7 +888,7 @@ func TestObservedRestartLineReadsTheSameOnRESTGraphQLAndMCP(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = cs.Close() })
 	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_logs", Arguments: map[string]any{
-		"resource": []string{"web"}, "type": []string{LogTypeBuild}, "startTime": start, "endTime": end,
+		"resource": []string{"web"}, "type": []string{LogTypeApp}, "startTime": start, "endTime": end,
 	}})
 	if err != nil || res.IsError {
 		t.Fatalf("list_logs: %v %+v", err, res)

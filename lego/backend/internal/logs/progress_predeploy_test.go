@@ -319,9 +319,14 @@ func TestPreDeployLinesReadAroundTheBuildAndTheStepsOutput(t *testing.T) {
 	read := func(d DeployProgress, output ...LogEntry) []string {
 		t.Helper()
 		svc := newService(nil, app)
-		svc.History = func(context.Context, string, LogQuery) ([]LogEntry, error) { return output, nil }
+		svc.History = func(_ context.Context, _ string, q LogQuery) ([]LogEntry, error) {
+			if !q.includesBuild() {
+				return nil, nil // the store's app streams
+			}
+			return output, nil
+		}
 		svc.DeployProgress = func(context.Context, string, time.Time) ([]DeployProgress, error) { return []DeployProgress{d}, nil }
-		got := inOrder(buildRead(t, svc, LogQuery{Since: d.CreatedAt, End: d.FinishedAt.Add(time.Minute)}))
+		got := inOrder(storyRead(t, svc, LogQuery{Since: d.CreatedAt, End: d.FinishedAt.Add(time.Minute)}))
 		at := slices.Index(got, "==> Build successful 🎉")
 		if at < 0 {
 			t.Fatalf("log = %q, no build line", got)

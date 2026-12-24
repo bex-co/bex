@@ -589,11 +589,12 @@ describe("DeployLogPanel", () => {
 
   // Render's log API returns its `==>` lines coloured, and bex writes the same
   // bytes (w32/m576): the pane draws each with the words it showed before, the
-  // marker in its colour, and finds it by those words.
+  // marker in its colour, and finds it by those words. A rollout's lines are
+  // app lines (w6/m1166).
   it("draws Render's coloured `==>` lines with their words and finds them by those words", async () => {
     const esc = "\u001b";
     const colored = (key: string, message: string): LogLine => ({
-      ...line(message, "build"),
+      ...line(message, "app"),
       key,
       spans: parseAnsi(message),
     });

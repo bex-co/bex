@@ -188,7 +188,7 @@ func TestSynthesizeProgressExcludesPositiveLevelAndRequestFilters(t *testing.T) 
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			msgs := messages(read(t, tc.q))
-			for _, want := range []string{"==> Build queued", rendersLive, hookLineRunning, hookLineSucceeded} {
+			for _, want := range []string{"==> Build queued", rolloutBuilding, hookLineRunning, hookLineSucceeded} {
 				if !slices.Contains(msgs, want) {
 					t.Errorf("negated read missing %q; got %q", want, msgs)
 				}
@@ -197,25 +197,29 @@ func TestSynthesizeProgressExcludesPositiveLevelAndRequestFilters(t *testing.T) 
 	}
 
 	// Controls: text, deploy, build, and unfiltered type=build still synthesize
-	// and filter progress and hook lines normally.
+	// and filter progress and hook lines normally. The rollout's lines are app
+	// lines (w6/m1166), which a type=app read synthesizes.
 	t.Run("controls keep progress and hook lines", func(t *testing.T) {
 		unfiltered := messages(read(t, LogQuery{Types: []string{LogTypeBuild}}))
-		for _, want := range []string{"==> Build queued", "real build output", rendersLive, hookLineRunning, hookLineSucceeded} {
+		for _, want := range []string{"==> Build queued", "real build output", rolloutBuilding, hookLineRunning, hookLineSucceeded} {
 			if !slices.Contains(unfiltered, want) {
 				t.Errorf("unfiltered type=build missing %q; got %q", want, unfiltered)
 			}
 		}
-		textFiltered := messages(read(t, LogQuery{Types: []string{LogTypeBuild}, Search: []string{"Your service is live"}}))
-		if !slices.Equal(textFiltered, []string{rendersLive}) {
-			t.Errorf("text-filtered type=build = %q, want [%q]", textFiltered, rendersLive)
+		textFiltered := messages(read(t, LogQuery{Types: []string{LogTypeBuild}, Search: []string{"Building from"}}))
+		if !slices.Equal(textFiltered, []string{rolloutBuilding}) {
+			t.Errorf("text-filtered type=build = %q, want [%q]", textFiltered, rolloutBuilding)
+		}
+		if app := messages(read(t, LogQuery{Types: []string{LogTypeApp}, Search: []string{"Your service is live"}})); !slices.Equal(app, []string{rendersLive}) {
+			t.Errorf("text-filtered type=app = %q, want [%q]", app, rendersLive)
 		}
 		deployFiltered := messages(read(t, LogQuery{Types: []string{LogTypeBuild}, Deploy: "dep-filter"}))
-		if !slices.Contains(deployFiltered, rendersLive) || !slices.Contains(deployFiltered, hookLineSucceeded) {
+		if !slices.Contains(deployFiltered, rolloutBuilding) || !slices.Contains(deployFiltered, hookLineSucceeded) {
 			t.Errorf("deploy-filtered type=build = %q, want progress and hook lines", deployFiltered)
 		}
 		buildFiltered := messages(read(t, LogQuery{Build: []string{"dep-filter"}}))
-		if !slices.Contains(buildFiltered, rendersLive) || !slices.Contains(buildFiltered, "real build output") {
-			t.Errorf("build-filtered read = %q, want progress and build pod lines", buildFiltered)
+		if !slices.Contains(buildFiltered, rolloutBuilding) || !slices.Contains(buildFiltered, "real build output") || slices.Contains(buildFiltered, rendersLive) {
+			t.Errorf("build-filtered read = %q, want progress and build pod lines and no rollout line", buildFiltered)
 		}
 	})
 }
@@ -249,8 +253,8 @@ func TestBuildFilterExcludesProgressLinesAcrossRESTGraphQLAndMCP(t *testing.T) {
 	if mixedReq := decodeLogList(t, serveREST(svc, http.MethodGet, restURL("type=build&type=request&statusCode=404"))); len(mixedReq.Logs) != 1 || !strings.Contains(mixedReq.Logs[0].Message, `requestID="req-404"`) {
 		t.Errorf("REST type=build&type=request&statusCode=404 = %+v, want only req-404", mixedReq.Logs)
 	}
-	if ctrl := decodeLogList(t, serveREST(svc, http.MethodGet, restURL("type=build"))); len(ctrl.Logs) == 0 || !slices.ContainsFunc(ctrl.Logs, func(l renderLog) bool { return l.Message == rendersLive }) {
-		t.Errorf("REST control type=build = %+v, want progress lines including live", ctrl.Logs)
+	if ctrl := decodeLogList(t, serveREST(svc, http.MethodGet, restURL("type=build"))); len(ctrl.Logs) == 0 || !slices.ContainsFunc(ctrl.Logs, func(l renderLog) bool { return l.Message == rolloutBuilding }) {
+		t.Errorf("REST control type=build = %+v, want progress lines including the build's", ctrl.Logs)
 	}
 
 	// GraphQL logs
@@ -331,7 +335,7 @@ func TestBuildFilterExcludesProgressLinesAcrossRESTGraphQLAndMCP(t *testing.T) {
 	if got := callMCP(map[string]any{"type": []string{LogTypeBuild, LogTypeRequest}, "path": []string{"/never-hit"}}); len(got.Logs) != 1 || !strings.Contains(got.Logs[0].Message, `requestID="req-404"`) {
 		t.Errorf("MCP build+request path=/never-hit = %+v, want only req-404", got.Logs)
 	}
-	if ctrl := callMCP(map[string]any{"type": []string{LogTypeBuild}}); len(ctrl.Logs) == 0 || !slices.ContainsFunc(ctrl.Logs, func(l renderLog) bool { return l.Message == rendersLive }) {
-		t.Errorf("MCP control type=build = %+v, want progress lines including live", ctrl.Logs)
+	if ctrl := callMCP(map[string]any{"type": []string{LogTypeBuild}}); len(ctrl.Logs) == 0 || !slices.ContainsFunc(ctrl.Logs, func(l renderLog) bool { return l.Message == rolloutBuilding }) {
+		t.Errorf("MCP control type=build = %+v, want progress lines including the build's", ctrl.Logs)
 	}
 }

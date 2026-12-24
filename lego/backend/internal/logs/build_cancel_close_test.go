@@ -107,7 +107,13 @@ func buildReads(loki *frontendLoki) int {
 // onePage is the REST type=build read of the repro's window in one page.
 func onePage(t *testing.T, svc *Service) []renderLog {
 	t.Helper()
-	pages := walkLogPages(t, svc, "resource=web&type=build", cancelWindowFrom, cancelWindowTo, 100, DirectionForward)
+	return onePageOf(t, svc, "resource=web&type=build")
+}
+
+// onePageOf is the REST read query of the repro's window in one page.
+func onePageOf(t *testing.T, svc *Service, query string) []renderLog {
+	t.Helper()
+	pages := walkLogPages(t, svc, query, cancelWindowFrom, cancelWindowTo, 100, DirectionForward)
 	if len(pages) != 1 {
 		t.Fatalf("pages = %d, want 1", len(pages))
 	}
@@ -229,28 +235,32 @@ func TestAVerdictAfterTheBuildsLastLineKeepsItsMoment(t *testing.T) {
 // it closed. A failed build's verdict is written after its Job ended, a
 // rollout or pre-deploy step follows a build that ended, and a deploy canceled
 // before its build started has no build: none of them is looked for, and each
-// keeps its verdict at its close, even with a build line after it.
+// keeps its verdict at its close, even with a build line after it. A cancel
+// during the rollout, and a deploy with no build, close with an app line
+// (w6/m1166), which type=app reads.
 func TestOnlyABuildStoppedByItsCancelIsLookedFor(t *testing.T) {
 	late := buildOutput("late", cancelLateLine)
+	const build, app = "resource=web&type=build", "resource=web&type=app"
 	for name, tc := range map[string]struct {
 		row     func(*DeployProgress)
 		verdict string
+		read    string
 	}{
-		"a failed build": {func(d *DeployProgress) { d.Status = "build_failed" }, "==> Build failed"},
+		"a failed build": {func(d *DeployProgress) { d.Status = "build_failed" }, "==> Build failed", build},
 		"canceled during its rollout": {func(d *DeployProgress) {
 			d.RolloutStartedAt = cancelFinished.Add(-time.Second)
-		}, deployCanceled},
+		}, deployCanceled, app},
 		"canceled during its pre-deploy step": {func(d *DeployProgress) {
 			d.PreDeploy = PreDeployRun{Status: "canceled", StartedAt: cancelFinished.Add(-time.Second), Command: "./migrate"}
-		}, deployCanceled},
-		"canceled before its build started": {func(d *DeployProgress) { d.StartedAt = time.Time{} }, deployCanceled},
-		"canceled with no build":            {func(d *DeployProgress) { d.Built = false }, deployCanceled},
+		}, deployCanceled, build},
+		"canceled before its build started": {func(d *DeployProgress) { d.StartedAt = time.Time{} }, deployCanceled, build},
+		"canceled with no build":            {func(d *DeployProgress) { d.Built = false }, deployCanceled, app},
 	} {
 		t.Run(name, func(t *testing.T) {
 			row := canceledMidBuild()
 			tc.row(&row)
 			svc, loki := canceledBuildService(t, row, late)
-			logs := onePage(t, svc)
+			logs := onePageOf(t, svc, tc.read)
 			if n := buildReads(loki); n != 0 {
 				t.Errorf("%d reads looked for the build's last line, want none", n)
 			}

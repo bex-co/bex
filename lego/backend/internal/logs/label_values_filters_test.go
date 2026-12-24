@@ -462,15 +462,17 @@ func TestLabelValuesOfferExactlyWhatLogsReturns(t *testing.T) {
 }
 
 // A build read's platform lines are matched by the text as /logs matches
-// them: a deploy is offered as a build only when one of its own lines
-// carries the term.
+// them: a deploy is offered as a build only when one of its own build lines
+// carries the term. An image deploy builds nothing, and a rollout's lines are
+// app lines (w6/m1166), so neither offers one.
 func TestBuildProgressBuildsNarrowByText(t *testing.T) {
 	fx := newProgressInstanceFixture(t)
 	dep1, dep2 := fx.dep1, fx.dep2
 	for text, want := range map[string][]string{
 		"abc1234":                    {dep1},
-		"NGINX:1.27":                 {dep2},
-		"your service is live":       {dep1, dep2},
+		"build queued":               {dep1},
+		"NGINX:1.27":                 {},
+		"your service is live":       {},
 		"no platform line says this": {},
 	} {
 		got, err := fx.svc.LogLabelValues(context.Background(), LabelBuild, LogQuery{

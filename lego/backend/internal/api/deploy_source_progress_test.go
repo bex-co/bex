@@ -32,6 +32,26 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
+// deployLines groups a read's platform lines by the deploy they narrate: a
+// build line by its build, and a rollout line, an app line that names no
+// build (w6/m1166), by the newest of rows created at or before it.
+func deployLines(entries []logs.LogEntry, rows ...store.Deploy) map[string][]logs.LogEntry {
+	out := map[string][]logs.LogEntry{}
+	for _, e := range entries {
+		id := e.Labels[logs.LabelBuild]
+		if at, err := time.Parse(time.RFC3339Nano, e.Timestamp); id == "" && err == nil {
+			var newest time.Time
+			for _, d := range rows {
+				if !d.CreatedAt.After(at) && !d.CreatedAt.Before(newest) {
+					id, newest = d.ID, d.CreatedAt
+				}
+			}
+		}
+		out[id] = append(out[id], e)
+	}
+	return out
+}
+
 type builtConformDeployStore struct {
 	conformDeployStore
 	built map[string]bool
@@ -94,17 +114,13 @@ func TestDeploySourceProgressHistoryKeepsEachDeploysOwnSource(t *testing.T) {
 			LogHistory:  func(context.Context, string, logs.LogQuery) ([]logs.LogEntry, error) { return nil, nil },
 		})
 		entries, err := server.Logs.QueryLogs(context.Background(), logs.LogQuery{
-			App: "web", Types: []string{logs.LogTypeBuild},
+			App: "web", Types: []string{logs.LogTypeApp, logs.LogTypeBuild},
 			Since: base.Add(-2 * time.Minute), End: base.Add(2 * time.Minute),
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		byDeploy := map[string][]logs.LogEntry{}
-		for _, e := range entries {
-			byDeploy[e.Labels[logs.LabelBuild]] = append(byDeploy[e.Labels[logs.LabelBuild]], e)
-		}
-		return byDeploy
+		return deployLines(entries, depImage, depRepoB, depRepoA, depLegacy)
 	}
 
 	// Read while the App is on repoA@main vs after switching to a prebuilt image.
@@ -216,15 +232,17 @@ func TestDeployLogNamesNoBuildAGitBackedDeployReruns(t *testing.T) {
 			LogHistory:  func(context.Context, string, logs.LogQuery) ([]logs.LogEntry, error) { return nil, nil },
 		})
 		entries, err := server.Logs.QueryLogs(context.Background(), logs.LogQuery{
-			App: app.Name, Types: []string{logs.LogTypeBuild},
+			App: app.Name, Types: []string{logs.LogTypeApp, logs.LogTypeBuild},
 			Since: base.Add(-time.Minute), End: base.Add(5 * time.Minute),
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
 		byDeploy := map[string][]string{}
-		for _, e := range entries {
-			byDeploy[e.Labels[logs.LabelBuild]] = append(byDeploy[e.Labels[logs.LabelBuild]], e.Message)
+		for id, lines := range deployLines(entries, ds.byApp[app.Name]...) {
+			for _, e := range lines {
+				byDeploy[id] = append(byDeploy[id], e.Message)
+			}
 		}
 		return byDeploy
 	}

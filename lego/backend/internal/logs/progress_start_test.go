@@ -28,9 +28,9 @@ import (
 // used to be narrated "==> Deploying image" at 03:15:08 — the live observation
 // stamped as its start, after the app had already started. A deploy whose
 // start is unknown now gets no start banner at all, while its queued and live
-// lines stay (the application's own log is a separate type=app stream this
-// narration never touches). An observed start keeps its banner at exactly
-// that instant.
+// lines stay. A restart builds nothing, so they are app lines, read by
+// type=app beside the application's own (w6/m1166). An observed start keeps
+// its banner at exactly that instant.
 func TestImageRestartWithUnknownStartNarratesNoStartBanner(t *testing.T) {
 	const image = "traefik/whoami:v1.10.1"
 	created := time.Date(2026, 10, 3, 3, 14, 52, 339929000, time.UTC)
@@ -45,7 +45,7 @@ func TestImageRestartWithUnknownStartNarratesNoStartBanner(t *testing.T) {
 			return []DeployProgress{row}, nil
 		}
 		entries, err := svc.QueryLogs(context.Background(), LogQuery{
-			App: "web", Types: []string{LogTypeBuild},
+			App: "web", Types: []string{LogTypeApp},
 			Since: created.Add(-time.Minute), End: finished.Add(time.Minute),
 		})
 		if err != nil {

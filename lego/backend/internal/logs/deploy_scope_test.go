@@ -86,17 +86,25 @@ func scopeRead(t *testing.T, svc *Service, deploy string) []string {
 func TestDeployScopeKeepsOnlyThatDeploysPlatformLines(t *testing.T) {
 	svc := scopeService(scopeRows(), nil)
 
-	// Unscoped, the window alone: both overlapping deploys' lines interleave.
+	// Unscoped, the window alone: the build that ran reads its lines. The
+	// superseded deploy built nothing, so its queued and canceled lines are
+	// app lines (w6/m1166), which no deploy scope reads.
 	all := scopeRead(t, svc, "")
-	for _, want := range []string{"==> Deploy canceled", "==> Deploy queued", "==> Build queued"} {
-		if !slices.Contains(all, want) {
-			t.Fatalf("unscoped read lacks %q: %v", want, all)
-		}
+	if !slices.Contains(all, "==> Build queued") || slices.Contains(all, "==> Deploy queued") || slices.Contains(all, "==> Deploy canceled") {
+		t.Fatalf("unscoped build read = %v, want the build's lines alone", all)
+	}
+	app, err := svc.QueryLogs(context.Background(), LogQuery{
+		App: "web", Types: []string{LogTypeApp}, Since: scopeBase.Add(-time.Minute), End: scopeBase.Add(time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := inOrder(app); !slices.Equal(got, []string{"==> Deploy queued", "==> Deploy canceled"}) {
+		t.Fatalf("app read = %v, want the superseded deploy's queued and canceled lines", got)
 	}
 
-	first := scopeRead(t, svc, "dep-first")
-	if !slices.Equal(first, []string{"==> Deploy queued", "==> Deploy canceled"}) {
-		t.Fatalf("the superseded deploy's page = %v, want only its own queued and canceled lines", first)
+	if first := scopeRead(t, svc, "dep-first"); len(first) != 0 {
+		t.Fatalf("the superseded deploy's build = %v, want none: it built nothing", first)
 	}
 	second := scopeRead(t, svc, "dep-second")
 	if slices.Contains(second, "==> Deploy canceled") || slices.Contains(second, "==> Deploy queued") {

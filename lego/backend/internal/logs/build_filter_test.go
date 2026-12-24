@@ -188,7 +188,7 @@ func TestEveryAttributableBuildLineCarriesItsBuild(t *testing.T) {
 		"#4 building the first":   "dep-first",
 		"#3 building the old one": "dep-old",
 		"buildpack detect":        "",
-		"==> Deploy canceled":     "dep-first",
+		"==> Build queued":        "dep-second",
 	} {
 		if build, ok := labels[message]; !ok || build != want {
 			t.Errorf("line %q build = %q (present %v), want %q", message, build, ok, want)

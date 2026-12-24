@@ -350,8 +350,9 @@ func TestColouredLinesShowTheirWordsInEveryRead(t *testing.T) {
 	}
 }
 
-// The same rule on REST GET /v1/logs, the CLI's `bex logs --type build
-// --text`: a display-mode search finds the coloured line by the words it
+// The same rule on REST GET /v1/logs, the CLI's `bex logs --type app
+// --text` (a rollout line is an app line, w6/m1166): a display-mode search
+// finds the coloured line by the words it
 // shows; the raw default does not, as for any coloured app line, and finds it
 // by its words alone.
 func TestRESTTextSearchFindsAColouredLineByItsWords(t *testing.T) {
@@ -365,7 +366,7 @@ func TestRESTTextSearchFindsAColouredLineByItsWords(t *testing.T) {
 	window := "&startTime=" + d.CreatedAt.Add(-time.Second).Format(time.RFC3339) + "&endTime=" + d.FinishedAt.Add(time.Second).Format(time.RFC3339)
 	search := func(query string) []string {
 		t.Helper()
-		rec := serveREST(svc, http.MethodGet, "/v1/logs?resource=web&type=build"+window+query)
+		rec := serveREST(svc, http.MethodGet, "/v1/logs?resource=web&type=app"+window+query)
 		var env renderLogList
 		if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil || rec.Code != http.StatusOK {
 			t.Fatalf("REST %s = %d %s (%v)", query, rec.Code, rec.Body, err)

@@ -1,0 +1,654 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package logs
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/graphql-go/graphql"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/bex-co/bex/lego/types/renderlog"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
+
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/rendertest"
+)
+
+// w6/m1166: Render's read of a web service answers its rollout's lines,
+// `==> Deploying...` through `==> Detected service running on port <p>`, as
+// app lines labeled `resource` and `type: app` alone, and `==> Instance <id>
+// restarted` with the instance it restarted beside them and no level (read
+// live and read-only on the reference account, 2026-12-24). type=app, a read
+// naming no type and `instance=` read them; type=build, build= and
+// `instance=<the restarted instance>` read none; /logs/values lists none. A
+// cron job's runs read `==> Cron job run started` and `==> Cron job run
+// finished successfully` the same way.
+
+const (
+	rolloutLinesRes = "srv-rolloutlines0000001"
+	cronLinesRes    = "crn-cronlines000000001"
+	rolloutAppLine  = "app listening on 10000"
+	rolloutRequest  = "GET /ok 200"
+	rolloutBuildOut = "buildkit step 1/3"
+)
+
+type rolloutLinesFixture struct {
+	svc        *Service
+	schema     graphql.Schema
+	cs         *mcp.ClientSession
+	start, end string
+	deploy     string
+	restarted  string // the restarted instance's public id, its pod's
+	rollout    []string
+}
+
+func newRolloutLinesFixture(t *testing.T) rolloutLinesFixture {
+	t.Helper()
+	base := time.Date(2026, 12, 24, 6, 0, 0, 0, time.UTC)
+	app := logTenantNSApp("web", logTestWS, rolloutLinesRes)
+	app.Spec.Type, app.Spec.Repo = appv1alpha1.TypeWebService, rolloutRepo
+	pod := podFor(app.Name, "web-6d9f7c8b5-r3st4")
+	pod.Namespace = app.Namespace
+	restarted := ids.ServiceInstanceID(rolloutLinesRes, pod.Name)
+	text := func(s string) func(int64) string { return func(int64) string { return s } }
+	loki := newFrontendLoki(t,
+		fakeStream{
+			labels: map[string]string{"namespace": app.Namespace, "app": app.Name, "container": "build", "type": LogTypeBuild, "pod": appv1alpha1.BuildJobName(app.Name, appv1alpha1.BuildRevision(4)) + "-ro111", "level": "info"},
+			stamps: []int64{base.Add(10 * time.Second).UnixNano()},
+			text:   text(rolloutBuildOut),
+		},
+		fakeStream{
+			labels: map[string]string{"namespace": app.Namespace, "app": app.Name, "container": "app", "type": LogTypeApp, "pod": pod.Name, "level": "info"},
+			stamps: []int64{base.Add(45 * time.Second).UnixNano()},
+			text:   text(rolloutAppLine),
+		},
+		fakeStream{
+			labels: map[string]string{"namespace": app.Namespace, "app": app.Name, "type": LogTypeRequest, "level": "info", "method": "GET", "status": "200"},
+			stamps: []int64{base.Add(50 * time.Second).UnixNano()},
+			text:   text(rolloutRequest),
+		},
+	)
+	svc := newService(nil, app, pod)
+	svc.History = NewLokiSource(loki.srv.URL, loki.srv.Client())
+	svc.LabelValues = NewLokiLabelValuesSource(loki.srv.URL, loki.srv.Client())
+	row := DeployProgress{
+		ID: "dep-rolloutlines00000001", Generation: 4, Status: "live", Built: true, Commit: "abc1234def5678",
+		CreatedAt: base.Add(time.Second), StartedAt: base.Add(2 * time.Second),
+		RolloutStartedAt: base.Add(20 * time.Second), WebConcurrencyDefault: 1,
+		AppStartedAt: []time.Time{base.Add(25 * time.Second), base.Add(30 * time.Second)},
+		AppRestarts:  []InstanceRestart{{At: base.Add(30 * time.Second), ObservedAt: base.Add(30*time.Second + 400*time.Millisecond), Instance: restarted}},
+		FinishedAt:   base.Add(40 * time.Second), LiveURLs: []string{"https://web.onbex.co"},
+		DetectedHTTPPort: 10000, ReadAt: base.Add(10 * time.Minute),
+	}
+	svc.DeployProgress = func(context.Context, string, time.Time) ([]DeployProgress, error) { return []DeployProgress{row}, nil }
+	schema, err := gqlSchema(svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rollout := slices.Concat([]string{rendersDeploying, rendersWebConc1, restartedLine(restarted), rendersLive},
+		rendersBlock(rendersURLLine("https://web.onbex.co")), []string{rendersDetectedPortLine(10000), rendersDetectedPortDocs})
+	return rolloutLinesFixture{
+		svc: svc, schema: schema, cs: connectTestMCP(t, svc),
+		start: base.Format(time.RFC3339), end: base.Add(10 * time.Minute).Format(time.RFC3339),
+		deploy: row.ID, restarted: restarted, rollout: rollout,
+	}
+}
+
+// rest reads resource's lines on REST, oldest first, with the filters.
+func rolloutREST(t *testing.T, svc *Service, resource, start, end string, filters url.Values) []renderLog {
+	t.Helper()
+	q := url.Values{"resource": {resource}, "startTime": {start}, "endTime": {end}, "direction": {"forward"}, "limit": {"100"}}
+	for k, v := range filters {
+		q[k] = v
+	}
+	return decodeLogList(t, serveREST(svc, http.MethodGet, "/v1/logs?"+q.Encode())).Logs
+}
+
+func labelOf(l renderLog, name string) string {
+	for _, lb := range l.Labels {
+		if lb.Name == name {
+			return lb.Value
+		}
+	}
+	return ""
+}
+
+func TestARolloutLineIsAnAppLineThatNamesNoInstance(t *testing.T) {
+	fx := newRolloutLinesFixture(t)
+	read := func(filters url.Values) []renderLog {
+		t.Helper()
+		return rolloutREST(t, fx.svc, rolloutLinesRes, fx.start, fx.end, filters)
+	}
+	messages := func(lines []renderLog) []string {
+		return renderLogMessages(renderLogList{Logs: lines})
+	}
+	without := func(lines []renderLog, drop ...string) []string {
+		return slices.DeleteFunc(messages(lines), func(m string) bool { return slices.Contains(drop, m) })
+	}
+
+	// type=app answers the rollout's lines beside the instance's own, each
+	// labeled as Render's: resource and type app, and a restart line its
+	// instance, with no level.
+	app := read(url.Values{"type": {LogTypeApp}})
+	if got := without(app, rolloutAppLine); !slices.Equal(got, fx.rollout) {
+		t.Fatalf("type=app's platform lines = %q\nwant %q", got, fx.rollout)
+	}
+	for _, l := range app {
+		switch {
+		case l.Message == rolloutAppLine:
+		case l.Message == restartedLine(fx.restarted):
+			if !slices.Equal(labelNames(l), []string{"resource", LabelInstance, LabelType}) || labelOf(l, LabelInstance) != fx.restarted || labelOf(l, LabelType) != LogTypeApp {
+				t.Errorf("restart line labels = %+v, want resource, instance %s and type app", l.Labels, fx.restarted)
+			}
+		default:
+			if !slices.Equal(labelNames(l), []string{"resource", LabelType}) || labelOf(l, LabelType) != LogTypeApp {
+				t.Errorf("rollout line %q labels = %+v, want resource and type app alone", l.Message, l.Labels)
+			}
+		}
+	}
+	if !strings.HasPrefix(app[0].ID, fx.deploy+"-") {
+		t.Errorf("a rollout line's id %q, want its deploy's", app[0].ID)
+	}
+
+	// instance= reads exactly them, the restart line included, and a read
+	// naming no type the request line beside them.
+	if got := messages(read(url.Values{"type": {LogTypeApp}, "instance": {""}})); !slices.Equal(got, fx.rollout) {
+		t.Errorf("type=app&instance= = %q\nwant %q", got, fx.rollout)
+	}
+	if got := without(read(url.Values{"instance": {""}}), rolloutRequest); !slices.Equal(got, fx.rollout) {
+		t.Errorf("instance= with no type, less the request line = %q\nwant %q", got, fx.rollout)
+	}
+	// The restarted instance's id reads its own line, and none of them.
+	if got := messages(read(url.Values{"instance": {fx.restarted}})); !slices.Equal(got, []string{rolloutAppLine}) {
+		t.Errorf("instance=%s = %q, want the instance's own line", fx.restarted, got)
+	}
+	// type=build and build= read the build's lines alone.
+	wantBuild := []string{rolloutBuilding, rolloutBuildOut}
+	if got := messages(read(url.Values{"type": {LogTypeBuild}})); !slices.Equal(got, wantBuild) {
+		t.Errorf("type=build = %q, want the build's lines %q", got, wantBuild)
+	}
+	if got := messages(read(url.Values{"build": {fx.deploy}})); !slices.Equal(got, wantBuild) {
+		t.Errorf("build=%s = %q, want the build's lines %q", fx.deploy, got, wantBuild)
+	}
+	// A read naming no type answers both, in time order.
+	all := messages(read(nil))
+	for _, want := range slices.Concat(wantBuild, fx.rollout, []string{rolloutAppLine, rolloutRequest}) {
+		if !slices.Contains(all, want) {
+			t.Errorf("a read naming no type misses %q: %q", want, all)
+		}
+	}
+
+	// GraphQL's row reads type app with no build, and an instance on the
+	// restart line alone; MCP answers REST's lines.
+	data := runQuery(t, fx.schema, fmt.Sprintf(`{ logs(resource:%q, type:"app", instance:[""], direction:"forward", startTime:%q, endTime:%q) { logs { message type build instance level } } }`,
+		rolloutLinesRes, fx.start, fx.end))
+	var gql []string
+	for _, raw := range data["logs"].(map[string]any)["logs"].([]any) {
+		row := raw.(map[string]any)
+		gql = append(gql, row["message"].(string))
+		instance := ""
+		if row["message"] == restartedLine(fx.restarted) {
+			instance = fx.restarted
+		}
+		if row["type"] != LogTypeApp || row["build"] != "" || row["instance"] != instance || row["level"] != "" {
+			t.Errorf("GraphQL row %v, want type app, no build or level, instance %q", row, instance)
+		}
+	}
+	if !slices.Equal(gql, fx.rollout) {
+		t.Errorf("GraphQL type=app&instance= = %q\nwant %q", gql, fx.rollout)
+	}
+	res, err := fx.cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_logs", Arguments: map[string]any{
+		"resource": []string{rolloutLinesRes}, "type": []string{LogTypeApp}, "instance": []string{""},
+		"direction": "forward", "startTime": fx.start, "endTime": fx.end,
+	}})
+	if err != nil || res.IsError {
+		t.Fatalf("MCP list_logs: %v %+v", err, res)
+	}
+	var mcpList renderLogList
+	rendertest.DecodeMCPText(t, res, &mcpList)
+	if got := renderLogMessages(mcpList); !slices.Equal(got, fx.rollout) {
+		t.Errorf("MCP type=app&instance= = %q\nwant %q", got, fx.rollout)
+	}
+
+	// /logs/values lists none of them.
+	values := func(label string, filters url.Values) []string {
+		t.Helper()
+		q := url.Values{"resource": {rolloutLinesRes}, "label": {label}, "startTime": {fx.start}, "endTime": {fx.end}}
+		for k, v := range filters {
+			q[k] = v
+		}
+		rec := serveREST(fx.svc, http.MethodGet, "/v1/logs/values?"+q.Encode())
+		var out []string
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &out) != nil {
+			t.Fatalf("values %s = %d %s", q.Encode(), rec.Code, rec.Body.String())
+		}
+		return out
+	}
+	if got := values(LabelType, url.Values{"instance": {""}}); !slices.Equal(got, []string{LogTypeRequest}) {
+		t.Errorf("label=type&instance= = %q, want [request]", got)
+	}
+	if got := values(LabelBuild, nil); !slices.Equal(got, []string{fx.deploy}) {
+		t.Errorf("label=build = %q, want the build's %s", got, fx.deploy)
+	}
+	if got := values(LabelInstance, nil); !slices.Equal(got, []string{fx.restarted}) {
+		t.Errorf("label=instance = %q, want the instance once", got)
+	}
+}
+
+// A deploy that ran no build opens with its rollout: every line of it is an
+// app line, as Render's platform redeploy's `==> Deploying...` is. A static
+// site's whole log is its build's, and a failed build's and a failed
+// pre-deploy step's verdict stay build lines.
+func TestEachLineOfADeployKeepsItsPhase(t *testing.T) {
+	web := progressContext{repo: rolloutRepo, serviceType: appv1alpha1.TypeWebService}
+	types := func(d DeployProgress, pc progressContext) map[string]string {
+		out := map[string]string{}
+		for _, e := range progressLines(d, pc) {
+			out[e.Message] = e.Labels[LabelType]
+			if e.Labels[LabelType] == LogTypeApp && e.Labels[LabelBuild] != "" {
+				t.Errorf("app line %q names build %s", e.Message, e.Labels[LabelBuild])
+			}
+		}
+		return out
+	}
+	rollback := nativeRollout("live")
+	rollback.Built, rollback.Commit, rollback.Image = false, "", "registry.bex.co/web@sha256:abc"
+	got := types(rollback, web)
+	for _, line := range []string{"==> Deploy queued", "==> Deploying image registry.bex.co/web@sha256:abc", rendersWebConc1, rendersLive} {
+		if got[line] != LogTypeApp {
+			t.Errorf("a rollback's %q type = %q, want app", line, got[line])
+		}
+	}
+	built := types(nativeRollout("live"), web)
+	if built[rolloutBuilding] != LogTypeBuild || built[rendersDeploying] != LogTypeApp || built[rendersLive] != LogTypeApp {
+		t.Errorf("a built deploy's types = %v, want its build's lines build and its rollout's app", built)
+	}
+	site := types(nativeRollout("live"), progressContext{repo: rolloutRepo, serviceType: appv1alpha1.TypeStaticSite})
+	for line, typ := range site {
+		if typ != LogTypeBuild {
+			t.Errorf("a static site's %q type = %q, want build", line, typ)
+		}
+	}
+	failed := nativeRollout("build_failed")
+	failed.RolloutStartedAt, failed.AppStartedAt, failed.StartCommand, failed.WebConcurrencyDefault = time.Time{}, nil, "", 0
+	if got := types(failed, web)["==> Build failed"]; got != LogTypeBuild {
+		t.Errorf("a failed build's verdict type = %q, want build", got)
+	}
+	canceled := nativeRollout("canceled")
+	if got := types(canceled, web)["==> Deploy canceled"]; got != LogTypeApp {
+		t.Errorf("a cancel during the rollout type = %q, want app", got)
+	}
+	canceled.RolloutStartedAt = time.Time{}
+	if got := types(canceled, web)["==> Deploy canceled"]; got != LogTypeBuild {
+		t.Errorf("a cancel before the rollout type = %q, want build", got)
+	}
+}
+
+// rolloutTail is a service whose deploy row the test moves through its
+// statuses while a tail follows it, every line stamped after the tail opened.
+type rolloutTail struct {
+	svc    *Service
+	mu     sync.Mutex
+	row    DeployProgress
+	soon   func(time.Duration) time.Time
+	podID  string
+	server string
+}
+
+func newRolloutTail(t *testing.T) *rolloutTail {
+	t.Helper()
+	app := logTenantNSApp("web", logTestWS, rolloutLinesRes)
+	app.Spec.Repo = rolloutRepo
+	pod := podFor(app.Name, "web-6d9f7c8b5-t4il1")
+	pod.Namespace = app.Namespace
+	opened := time.Now()
+	rt := &rolloutTail{soon: func(d time.Duration) time.Time { return opened.Add(d).UTC() }, podID: projectLogInstance(rolloutLinesRes, pod.Name)}
+	rt.svc = newService(map[string][]string{pod.Name: {rt.soon(time.Hour).Format(time.RFC3339Nano) + " " + rolloutAppLine}}, app, pod)
+	rt.svc.TailRelistInterval = 10 * time.Millisecond
+	rt.row = DeployProgress{ID: "dep-tail", Generation: 4, Status: deployStatusBuildInProgress, Built: true, Commit: "abc1234def5678",
+		CreatedAt: rt.soon(30 * time.Minute), StartedAt: rt.soon(31 * time.Minute)}
+	rt.svc.DeployProgress = func(context.Context, string, time.Time) ([]DeployProgress, error) {
+		rt.mu.Lock()
+		defer rt.mu.Unlock()
+		return []DeployProgress{rt.row}, nil
+	}
+	srv := revalidationTestServer(rt.svc)
+	t.Cleanup(srv.Close)
+	rt.server = srv.URL
+	return rt
+}
+
+func (rt *rolloutTail) update(change func(*DeployProgress)) {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	change(&rt.row)
+}
+
+// goLive moves the row through its rollout to live.
+func (rt *rolloutTail) goLive() {
+	rt.update(func(d *DeployProgress) {
+		d.Status, d.RolloutStartedAt, d.WebConcurrencyDefault = "update_in_progress", rt.soon(70*time.Minute), 1
+	})
+	time.Sleep(50 * time.Millisecond)
+	rt.update(func(d *DeployProgress) { d.Status, d.FinishedAt = "live", rt.soon(72*time.Minute) })
+}
+
+// collect reads lines until want are all in, then for quiet longer.
+func collect(t *testing.T, next func(time.Duration) (renderLog, bool), want []string, quiet time.Duration) []renderLog {
+	t.Helper()
+	var got []renderLog
+	has := func(m string) bool { return slices.ContainsFunc(got, func(l renderLog) bool { return l.Message == m }) }
+	deadline := time.Now().Add(5 * time.Second)
+	for slices.ContainsFunc(want, func(m string) bool { return !has(m) }) {
+		l, ok := next(time.Until(deadline))
+		if !ok {
+			t.Fatalf("waiting for %q after %q", want, renderLogMessages(renderLogList{Logs: got}))
+		}
+		got = append(got, l)
+	}
+	for {
+		l, ok := next(quiet)
+		if !ok {
+			return got
+		}
+		got = append(got, l)
+	}
+}
+
+func wsNext(ch <-chan renderLog) func(time.Duration) (renderLog, bool) {
+	return func(wait time.Duration) (renderLog, bool) {
+		select {
+		case l, ok := <-ch:
+			return l, ok
+		case <-time.After(wait):
+			return renderLog{}, false
+		}
+	}
+}
+
+func sseNext(t *testing.T, url string) func(time.Duration) (renderLog, bool) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req.Header.Set("Accept", "text/event-stream")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("SSE %s: %v %v", url, err, resp)
+	}
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	ch := make(chan renderLog, 128)
+	go func() {
+		defer close(ch)
+		sc := bufio.NewScanner(resp.Body)
+		for sc.Scan() {
+			data, ok := strings.CutPrefix(sc.Text(), "data: ")
+			var l renderLog
+			if ok && json.Unmarshal([]byte(data), &l) == nil && l.ID != "" {
+				ch <- l
+			}
+		}
+	}()
+	return wsNext(ch)
+}
+
+// w6/m1166/t002: an app tail, SSE or WebSocket, and one with an empty instance, send
+// the rollout's lines as the row earns them, each once and labeled as the
+// read labels them. An instance's id follows its pod alone.
+func TestAnAppTailSendsTheRolloutLinesAsTheyAreEarned(t *testing.T) {
+	want := []string{rendersDeploying, rendersWebConc1, rendersLive}
+	for _, tc := range []struct {
+		name, query string
+		sse         bool
+	}{
+		{"WebSocket type=app", "type=app", false},
+		{"SSE type=app", "type=app", true},
+		{"WebSocket instance=", "instance=", false},
+		{"WebSocket with no type", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rt := newRolloutTail(t)
+			path := rt.server + "/v1/logs/subscribe?resource=" + rolloutLinesRes + "&" + tc.query
+			var next func(time.Duration) (renderLog, bool)
+			if tc.sse {
+				next = sseNext(t, path)
+			} else {
+				_, ch := dialLogWS(t, "ws"+strings.TrimPrefix(path, "http"))
+				next = wsNext(ch)
+			}
+			time.Sleep(30 * time.Millisecond)
+			rt.goLive()
+			got := collect(t, next, want, 150*time.Millisecond)
+			var sent []string
+			for _, l := range got {
+				if !slices.Contains(want, l.Message) {
+					continue
+				}
+				sent = append(sent, l.Message)
+				if !slices.Equal(labelNames(l), []string{"resource", LabelType}) || labelOf(l, LabelType) != LogTypeApp {
+					t.Errorf("%q labels = %+v, want resource and type app", l.Message, l.Labels)
+				}
+			}
+			if !slices.Equal(sent, want) {
+				t.Errorf("sent %q, want %q each once", sent, want)
+			}
+		})
+	}
+	t.Run("an instance's id", func(t *testing.T) {
+		rt := newRolloutTail(t)
+		_, ch := dialLogWS(t, "ws"+strings.TrimPrefix(rt.server, "http")+"/v1/logs/subscribe?resource="+rolloutLinesRes+"&instance="+rt.podID)
+		next := wsNext(ch)
+		rt.goLive()
+		for _, l := range collect(t, next, []string{rolloutAppLine}, 200*time.Millisecond) {
+			if l.Message != rolloutAppLine {
+				t.Errorf("instance=%s tail sent %q, want the pod's own line alone", rt.podID, l.Message)
+			}
+		}
+	})
+}
+
+// cronApp is a cron job whose run history holds a run that succeeded, one
+// that exited 2 and one still running, and whose run pods wrote a line each.
+func cronApp(base time.Time) (*appv1alpha1.App, []string) {
+	app := logTenantNSApp("job", logTestWS, cronLinesRes)
+	app.Spec.Type = appv1alpha1.TypeCronJob
+	job := appv1alpha1.CronJobName(app.Name)
+	two := int32(2)
+	at := func(d time.Duration) string { return base.Add(d).Format(time.RFC3339) }
+	app.Status.Runs = []appv1alpha1.CronRun{
+		{Name: job + "-29960002", Status: appv1alpha1.CronRunRunning, StartedAt: at(2 * time.Minute)},
+		{Name: job + "-29960001", Status: appv1alpha1.CronRunFailed, StartedAt: at(time.Minute), FinishedAt: at(time.Minute + 5*time.Second),
+			FailureReason: appv1alpha1.CronRunReasonNonZeroExit, ExitCode: &two},
+		{Name: job + "-29960000", Status: appv1alpha1.CronRunSucceeded, StartedAt: at(0), FinishedAt: at(8 * time.Second)},
+	}
+	return app, []string{job + "-29960000-aaaaa", job + "-29960001-bbbbb"}
+}
+
+var (
+	rendersRunStarted   = renderlog.PlatformStep.Line("Cron job run started")
+	rendersRunSucceeded = renderlog.PlatformSuccess.Line("Cron job run finished successfully")
+	runFailedLine       = "==> Cron job run failed: exited with status 2"
+)
+
+// w6/m1166/t003: a cron job's runs write Render's run lines, app lines that name no
+// instance: a read naming no type, type=app and instance= answer them, an
+// instance= read nothing else, and a run's own instance, type=build and
+// /logs/values none of them.
+func TestACronJobsRunsAreNarratedAsRendersAre(t *testing.T) {
+	base := time.Date(2026, 12, 24, 17, 0, 0, 0, time.UTC)
+	app, pods := cronApp(base)
+	text := func(s string) func(int64) string { return func(int64) string { return s } }
+	loki := newFrontendLoki(t,
+		fakeStream{
+			labels: map[string]string{"namespace": app.Namespace, "app": app.Name, "container": "app", "type": LogTypeApp, "pod": pods[0], "level": "info"},
+			stamps: []int64{base.Add(5 * time.Second).UnixNano()},
+			text:   text("run 1 output"),
+		},
+		fakeStream{
+			labels: map[string]string{"namespace": app.Namespace, "app": app.Name, "container": "app", "type": LogTypeApp, "pod": pods[1], "level": "info"},
+			stamps: []int64{base.Add(time.Minute + 3*time.Second).UnixNano()},
+			text:   text("run 2 output"),
+		},
+	)
+	svc := newService(nil, app)
+	svc.History = NewLokiSource(loki.srv.URL, loki.srv.Client())
+	svc.LabelValues = NewLokiLabelValuesSource(loki.srv.URL, loki.srv.Client())
+	start, end := base.Add(-time.Minute).Format(time.RFC3339), base.Add(10*time.Minute).Format(time.RFC3339)
+	read := func(filters url.Values) []renderLog {
+		t.Helper()
+		return rolloutREST(t, svc, cronLinesRes, start, end, filters)
+	}
+	runLines := []string{rendersRunStarted, rendersRunSucceeded, rendersRunStarted, runFailedLine, rendersRunStarted}
+	all := []string{rendersRunStarted, "run 1 output", rendersRunSucceeded, rendersRunStarted, "run 2 output", runFailedLine, rendersRunStarted}
+
+	for name, filters := range map[string]url.Values{"no type": nil, "type=app": {"type": {LogTypeApp}}} {
+		got := read(filters)
+		if msgs := renderLogMessages(renderLogList{Logs: got}); !slices.Equal(msgs, all) {
+			t.Errorf("%s = %q\nwant %q", name, msgs, all)
+		}
+		for _, l := range got {
+			if slices.Contains(runLines, l.Message) && (!slices.Equal(labelNames(l), []string{"resource", LabelType}) || labelOf(l, LabelType) != LogTypeApp) {
+				t.Errorf("%s: run line %q labels = %+v, want resource and type app alone", name, l.Message, l.Labels)
+			}
+		}
+	}
+	if got := renderLogMessages(renderLogList{Logs: read(url.Values{"instance": {""}})}); !slices.Equal(got, runLines) {
+		t.Errorf("instance= = %q\nwant the run lines alone %q", got, runLines)
+	}
+	if got := renderLogMessages(renderLogList{Logs: read(url.Values{"instance": {projectLogInstance(cronLinesRes, pods[0])}})}); !slices.Equal(got, []string{"run 1 output"}) {
+		t.Errorf("a run's instance = %q, want its own line alone", got)
+	}
+	if got := read(url.Values{"type": {LogTypeBuild}}); len(got) != 0 {
+		t.Errorf("type=build = %q, want none", renderLogMessages(renderLogList{Logs: got}))
+	}
+	rec := serveREST(svc, http.MethodGet, "/v1/logs/values?"+url.Values{"resource": {cronLinesRes}, "label": {LabelType}, "instance": {""}, "startTime": {start}, "endTime": {end}}.Encode())
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "[]" {
+		t.Errorf("label=type&instance= = %d %s, want []", rec.Code, rec.Body)
+	}
+
+	// GraphQL and MCP answer REST's lines.
+	schema, err := gqlSchema(svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := runQuery(t, schema, fmt.Sprintf(`{ logs(resource:%q, instance:[""], direction:"forward", startTime:%q, endTime:%q) { logs { message type instance } } }`, cronLinesRes, start, end))
+	var gql []string
+	for _, raw := range data["logs"].(map[string]any)["logs"].([]any) {
+		row := raw.(map[string]any)
+		gql = append(gql, row["message"].(string))
+		if row["type"] != LogTypeApp || row["instance"] != "" {
+			t.Errorf("GraphQL run row %v, want type app and no instance", row)
+		}
+	}
+	if !slices.Equal(gql, runLines) {
+		t.Errorf("GraphQL instance= = %q\nwant %q", gql, runLines)
+	}
+	res, err := connectTestMCP(t, svc).CallTool(context.Background(), &mcp.CallToolParams{Name: "list_logs", Arguments: map[string]any{
+		"resource": []string{cronLinesRes}, "instance": []string{""}, "direction": "forward", "startTime": start, "endTime": end,
+	}})
+	if err != nil || res.IsError {
+		t.Fatalf("MCP list_logs: %v %+v", err, res)
+	}
+	var mcpList renderLogList
+	rendertest.DecodeMCPText(t, res, &mcpList)
+	if got := renderLogMessages(mcpList); !slices.Equal(got, runLines) {
+		t.Errorf("MCP instance= = %q\nwant %q", got, runLines)
+	}
+}
+
+// A run's ending is read from its record: Render's line for a success, and
+// bex's own for a failure, a cancel and a run still going, which writes none.
+func TestACronRunsEndingNamesHowItEnded(t *testing.T) {
+	two, one := int32(2), int32(1)
+	for _, c := range []struct {
+		run  appv1alpha1.CronRun
+		want string
+	}{
+		{appv1alpha1.CronRun{Status: appv1alpha1.CronRunSucceeded}, rendersRunSucceeded},
+		{appv1alpha1.CronRun{Status: appv1alpha1.CronRunFailed, FailureReason: appv1alpha1.CronRunReasonNonZeroExit, ExitCode: &two}, runFailedLine},
+		{appv1alpha1.CronRun{Status: appv1alpha1.CronRunFailed, FailureReason: appv1alpha1.CronRunReasonOOMKilled, ExitCode: &one}, cronRunFailedLine},
+		{appv1alpha1.CronRun{Status: appv1alpha1.CronRunFailed, FailureReason: appv1alpha1.CronRunReasonDeadlineExceeded}, cronRunFailedLine},
+		{appv1alpha1.CronRun{Status: appv1alpha1.CronRunCanceled}, cronRunCanceledLine},
+		{appv1alpha1.CronRun{Status: appv1alpha1.CronRunRunning}, ""},
+	} {
+		if got := cronRunEnding(c.run); got != c.want {
+			t.Errorf("%s %s: ending = %q, want %q", c.run.Status, c.run.FailureReason, got, c.want)
+		}
+	}
+	// A run that never started writes no line; a finish in whole seconds is
+	// held at the close of its second, after the run's own output.
+	started := time.Date(2026, 12, 24, 17, 0, 0, 0, time.UTC)
+	lines := cronRunLines([]appv1alpha1.CronRun{
+		{Name: "job-1", Status: appv1alpha1.CronRunCanceled, FinishedAt: started.Format(time.RFC3339)},
+		{Name: "job-2", Status: appv1alpha1.CronRunSucceeded, StartedAt: started.Format(time.RFC3339), FinishedAt: started.Add(8 * time.Second).Format(time.RFC3339)},
+	})
+	if len(lines) != 2 || lines[1].Timestamp != started.Add(9*time.Second-time.Nanosecond).Format(time.RFC3339Nano) {
+		t.Fatalf("run lines = %+v, want the second run's two, its finish held to the close of its second", lines)
+	}
+	if lines[0].idOwner != ids.Derive(ids.CronRun, "job-2") {
+		t.Errorf("a run line's id names %q, want the run's public id", lines[0].idOwner)
+	}
+}
+
+// An app tail of a cron job sends a run's started line when the run starts
+// and its ending when the run ends, as the operator records them.
+func TestACronJobsAppTailSendsEachRunAsItRuns(t *testing.T) {
+	opened := time.Now().UTC()
+	app, _ := cronApp(opened)
+	app.Status.Runs = nil
+	svc := newService(nil, app)
+	svc.TailRelistInterval = 10 * time.Millisecond
+	srv := revalidationTestServer(svc)
+	t.Cleanup(srv.Close)
+	_, ch := dialLogWS(t, "ws"+strings.TrimPrefix(srv.URL, "http")+"/v1/logs/subscribe?resource="+cronLinesRes+"&type=app")
+	next := wsNext(ch)
+	setRuns := func(runs ...appv1alpha1.CronRun) {
+		t.Helper()
+		var cur appv1alpha1.App
+		if err := svc.Client.Get(context.Background(), client.ObjectKeyFromObject(app), &cur); err != nil {
+			t.Fatal(err)
+		}
+		cur.Status.Runs = runs
+		if err := svc.Client.Update(context.Background(), &cur); err != nil {
+			t.Fatal(err)
+		}
+	}
+	job := appv1alpha1.CronJobName(app.Name) + "-30000000"
+	run := appv1alpha1.CronRun{Name: job, Status: appv1alpha1.CronRunRunning, StartedAt: opened.Add(time.Minute).Format(time.RFC3339)}
+	setRuns(run)
+	if got := collect(t, next, []string{rendersRunStarted}, 100*time.Millisecond); len(got) != 1 {
+		t.Fatalf("a started run's tail sent %q, want its started line once", renderLogMessages(renderLogList{Logs: got}))
+	}
+	run.Status, run.FinishedAt = appv1alpha1.CronRunSucceeded, opened.Add(2*time.Minute).Format(time.RFC3339)
+	setRuns(run)
+	got := collect(t, next, []string{rendersRunSucceeded}, 100*time.Millisecond)
+	if len(got) != 1 || !slices.Equal(labelNames(got[0]), []string{"resource", LabelType}) {
+		t.Fatalf("an ended run's tail sent %+v, want its ending once, labeled resource and type", got)
+	}
+}

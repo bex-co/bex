@@ -429,7 +429,7 @@ func TestWebSocketBuildTailCarriesPassingPreDeployAndFollowsSecondDeploy(t *test
 	dep1.RolloutStartedAt = soon(14 * time.Minute)
 	dep1.WebConcurrencyDefault = 1
 	setRows(dep1)
-	readUntil(rendersLive)
+	readUntil(rendersStepComplete)
 
 	// Deploy 2 on the same tail: build -> failing pre-deploy.
 	one := int32(1)
@@ -464,8 +464,10 @@ func TestWebSocketBuildTailCarriesPassingPreDeployAndFollowsSecondDeploy(t *test
 	if idx("migration 1 applied") < 0 || idx(rendersStepComplete) < 0 || idx("migration 1 applied") > idx(rendersStepComplete) {
 		t.Fatalf("deploy 1: migration output must come before Pre-deploy complete!: %q", got)
 	}
-	if idx(rendersStepComplete) > idx(rendersDeploying) || idx(rendersDeploying) > idx(rendersLive) {
-		t.Fatalf("deploy 1: Pre-deploy complete! must precede Deploying... and live: %q", got)
+	// The rollout's lines are app lines (w6/m1166), which a build tail
+	// does not send.
+	if idx(rendersDeploying) >= 0 || idx(rendersLive) >= 0 {
+		t.Fatalf("deploy 1: the build tail sent the rollout's lines: %q", got)
 	}
 	if idx("migration 2 failed") < 0 || idx(rendersStepFailed) < 0 || idx("migration 2 failed") > idx(rendersStepFailed) {
 		t.Fatalf("deploy 2: migration output must come before Pre-deploy has failed: %q", got)
@@ -531,9 +533,9 @@ func TestWebSocketBuildTailHoldsPreDeployVerdictOnFastImageDeploy(t *testing.T) 
 			t.Fatalf("timed out after %q", got)
 		}
 	}
+	// An image deploy builds nothing: its opening lines are its rollout's,
+	// app lines (w6/m1166), and the build tail carries the step's.
 	want := []string{
-		"==> Deploy queued",
-		"==> Deploying image docker.io/library/node:22",
 		"==> Starting pre-deploy: node migrate.js",
 		"migrating...",
 		"fatal: bad SQL",
@@ -580,7 +582,7 @@ func TestWebSocketTypelessTailCarriesPreDeployOutput(t *testing.T) {
 
 	var got []string
 	deadline := time.After(5 * time.Second)
-	for !slices.Contains(got, rendersLive) {
+	for !slices.Contains(got, rendersLive) || !slices.Contains(got, rendersStepComplete) {
 		select {
 		case line, ok := <-ch:
 			if !ok {
@@ -717,9 +719,9 @@ func TestWebSocketBuildTailDoesNotHangWhenPreDeployPodNeverStarts(t *testing.T) 
 			t.Fatalf("timed out after %q", got)
 		}
 	}
+	// An image deploy builds nothing: its opening lines are its rollout's,
+	// app lines (w6/m1166), and the build tail carries the step's.
 	want := []string{
-		"==> Deploy queued",
-		"==> Deploying image docker.io/library/node:22",
 		"==> Starting pre-deploy: release",
 		rendersStepFailed,
 		rendersExited128,

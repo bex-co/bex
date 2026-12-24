@@ -205,8 +205,12 @@ func TestABuildLineCarriesRendersLevelFromHistory(t *testing.T) {
 			}
 		}
 	}
-	if platform == 0 || !slices.ContainsFunc(all, func(e LogEntry) bool { return e.Message == rendersLive }) {
+	if platform == 0 || !slices.ContainsFunc(all, func(e LogEntry) bool { return e.Message == rolloutBuilding }) {
 		t.Fatalf("unfiltered type=build = %q, want the platform's lines beside the build's", messages(all))
+	}
+	// The rollout's lines are app lines (w6/m1166).
+	if slices.ContainsFunc(all, func(e LogEntry) bool { return e.Message == rendersLive }) {
+		t.Fatalf("unfiltered type=build = %q, want no rollout line", messages(all))
 	}
 
 	// level=info keeps the build's own lines and drops the platform's.
@@ -219,7 +223,7 @@ func TestABuildLineCarriesRendersLevelFromHistory(t *testing.T) {
 	}
 	// A negated level keeps both: a platform line has no level to match.
 	negated := messages(read(t, LogQuery{Types: build, Level: []string{"error"}, negated: []string{LabelLevel}}))
-	for _, want := range append(slices.Clone(buildLevelLines), rendersLive) {
+	for _, want := range append(slices.Clone(buildLevelLines), rolloutBuilding) {
 		if !slices.Contains(negated, want) {
 			t.Errorf("type=build level!=error = %q, missing %q", negated, want)
 		}
@@ -440,9 +444,11 @@ func narratedLevelCases(t *testing.T, base time.Time) []narratedLevelCase {
 		{"a direct publish's clone", "site", serve(site, publish), clone, []string{"==> Your site is live 🎉"}},
 		{"a direct publish's missing publish directory", "site", serve(site, missingDir),
 			append(slices.Clone(clone), "==> Publish directory dist does not exist!"), []string{"==> Build failed 😞", rendersTroubleshoot}},
+		// The rollout's lines, `==> Running 'npm start'` among them, are app
+		// lines (w6/m1166): a build read carries the pre-deploy step's.
 		{"a native service's commands", "web", serve(web, rollout),
-			[]string{runningLine("npm run migrate"), runningLine("npm start")},
-			[]string{"==> Starting pre-deploy: npm run migrate", preDeployCompleteLine, renderlog.PlatformStep.Line("Deploying..."), rendersLive}},
+			[]string{runningLine("npm run migrate")},
+			[]string{"==> Starting pre-deploy: npm run migrate", preDeployCompleteLine}},
 	}
 }
 

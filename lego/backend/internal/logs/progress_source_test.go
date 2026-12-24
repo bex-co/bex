@@ -208,13 +208,14 @@ func TestPerDeploySourceReadsTheSameAcrossSurfaces(t *testing.T) {
 	}, app)
 	svc.BuildNamespace = "builds"
 	svc.BuildPodWaitInterval = 10 * time.Millisecond
+	svc.TailRelistInterval = 10 * time.Millisecond
 	svc.History = func(context.Context, string, LogQuery) ([]LogEntry, error) { return nil, nil }
 	svc.DeployProgress = func(context.Context, string, time.Time) ([]DeployProgress, error) {
 		return []DeployProgress{row}, nil
 	}
 
 	start, end := created.Add(-time.Second).Format(time.RFC3339), finished.Add(time.Second).Format(time.RFC3339)
-	preRec := serveREST(svc, http.MethodGet, "/v1/logs?resource=web&type=build&startTime="+start+"&endTime="+end)
+	preRec := serveREST(svc, http.MethodGet, "/v1/logs?resource=web&startTime="+start+"&endTime="+end)
 	var preEnv renderLogList
 	if err := json.Unmarshal(preRec.Body.Bytes(), &preEnv); err != nil || preRec.Code != http.StatusOK {
 		t.Fatalf("pre-switch REST = %d %s (%v)", preRec.Code, preRec.Body, err)
@@ -249,7 +250,7 @@ func TestPerDeploySourceReadsTheSameAcrossSurfaces(t *testing.T) {
 	}
 
 	// REST GET /v1/logs
-	rec := serveREST(svc, http.MethodGet, "/v1/logs?resource=web&type=build&startTime="+start+"&endTime="+end)
+	rec := serveREST(svc, http.MethodGet, "/v1/logs?resource=web&startTime="+start+"&endTime="+end)
 	var env renderLogList
 	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil || rec.Code != http.StatusOK {
 		t.Fatalf("REST = %d %s (%v)", rec.Code, rec.Body, err)
@@ -265,7 +266,7 @@ func TestPerDeploySourceReadsTheSameAcrossSurfaces(t *testing.T) {
 	if err != nil {
 		t.Fatalf("schema: %v", err)
 	}
-	data := runQuery(t, schema, `{ logs(resource:"web", type:"build", startTime:"`+start+`", endTime:"`+end+`") { logs { id message } } }`)
+	data := runQuery(t, schema, `{ logs(resource:"web", startTime:"`+start+`", endTime:"`+end+`") { logs { id message } } }`)
 	messages, ids = nil, nil
 	for _, r := range data["logs"].(map[string]any)["logs"].([]any) {
 		m := r.(map[string]any)
@@ -287,7 +288,7 @@ func TestPerDeploySourceReadsTheSameAcrossSurfaces(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = cs.Close() })
 	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_logs", Arguments: map[string]any{
-		"resource": []string{"web"}, "type": []string{LogTypeBuild}, "startTime": start, "endTime": end,
+		"resource": []string{"web"}, "startTime": start, "endTime": end,
 	}})
 	if err != nil || res.IsError {
 		t.Fatalf("list_logs: %v %+v", err, res)
@@ -306,7 +307,9 @@ func TestPerDeploySourceReadsTheSameAcrossSurfaces(t *testing.T) {
 	}
 	httpSrv := revalidationTestServer(svc)
 	defer httpSrv.Close()
-	sseReq, err := http.NewRequestWithContext(ctx, http.MethodGet, httpSrv.URL+"/v1/logs/subscribe?resource=web&type=build", nil)
+	sseCtx, sseDone := context.WithTimeout(ctx, 5*time.Second)
+	defer sseDone()
+	sseReq, err := http.NewRequestWithContext(sseCtx, http.MethodGet, httpSrv.URL+"/v1/logs/subscribe?resource=web", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -331,18 +334,21 @@ func TestPerDeploySourceReadsTheSameAcrossSurfaces(t *testing.T) {
 			continue
 		}
 		messages, ids = append(messages, item.Message), append(ids, item.ID)
+		if !slices.ContainsFunc(wantLines, func(want string) bool { return !slices.Contains(messages, want) }) {
+			break // a tail of app lines stays open
+		}
 	}
 	assertSurface("SSE", messages, ids)
 
 	// WebSocket GET /v1/logs/subscribe (CLI --tail)
-	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(httpSrv.URL, "http")+"/v1/logs/subscribe?resource=web&type=build", nil)
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(httpSrv.URL, "http")+"/v1/logs/subscribe?resource=web", nil)
 	if err != nil {
 		t.Fatalf("WS dial: %v", err)
 	}
 	defer conn.Close()
 	messages, ids = nil, nil
 	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-	for !slices.Contains(messages, rendersLive) {
+	for slices.ContainsFunc(wantLines, func(want string) bool { return !slices.Contains(messages, want) }) {
 		_, payload, err := conn.ReadMessage()
 		if err != nil {
 			t.Fatalf("WS waiting after %q: %v", messages, err)

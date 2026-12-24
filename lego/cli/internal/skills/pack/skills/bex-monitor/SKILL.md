@@ -273,7 +273,7 @@ bex deploys list <service-id> -o json
 # Logs
 bex logs -r <service-id> --tail -o text          # Stream logs
 bex logs -r <service-id> --level error -o json   # Error logs
-bex logs -r <service-id> --type deploy -o json   # Build logs
+bex logs -r <service-id> --type build -o json   # Build logs
 
 # Database
 bex psql <database-id>                           # Connect to PostgreSQL

@@ -25,10 +25,17 @@ Logs are categorized by severity:
 
 ### Basic Log Retrieval
 
-**Get deploy logs (build/deployment phase):**
+**Get build logs (the build phase):**
 ```bash
-bex logs -r <service-id> --type deploy -o json
+bex logs -r <service-id> --type build -o json
 ```
+
+**Get a deploy's rollout and its verdict** (`==> Deploying...` through `==> Your service is live 🎉`, or `==> Exited with status 1` and `==> Timed Out` for one that failed), which are app logs:
+```bash
+bex logs -r <service-id> --type app -o json
+```
+
+With no `--type`, a read carries the build's lines and the rollout's together.
 
 **Get runtime logs (after service starts):**
 ```bash
@@ -54,7 +61,7 @@ bex logs -r <service-id> --tail -o text
 
 **Combine filters:**
 ```bash
-bex logs -r <service-id> --type deploy --level error --limit 100 -o json
+bex logs -r <service-id> --type build --level error --limit 100 -o json
 ```
 
 **Output formats:**
@@ -343,7 +350,7 @@ Most errors appear in recent logs.
 If deployment failed, deploy logs contain the error:
 
 ```bash
-bex logs -r <service-id> --type deploy --level error -o json
+bex logs -r <service-id> --type build --level error -o json
 ```
 
 ### 5. Use Real-Time Streaming
@@ -445,7 +452,7 @@ Deploy failed
 bex logs -r <id> --level error -o json
 
 # Deploy logs
-bex logs -r <id> --type deploy -o json
+bex logs -r <id> --type build -o json
 
 # Stream logs
 bex logs -r <id> --tail -o text
@@ -454,7 +461,7 @@ bex logs -r <id> --tail -o text
 bex logs -r <id> --limit 200 -o json
 
 # All options combined
-bex logs -r <id> --type deploy --level error --limit 100 -o json
+bex logs -r <id> --type build --level error --limit 100 -o json
 ```
 
 ### Error Keywords to Search For

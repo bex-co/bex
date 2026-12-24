@@ -39,7 +39,13 @@ func TestManagedOIDCRefusalIsALineInTheDeployThatAskedForIt(t *testing.T) {
 		svc := newService(nil, app)
 		svc.History = func(context.Context, string, LogQuery) ([]LogEntry, error) { return nil, nil }
 		svc.DeployProgress = func(context.Context, string, time.Time) ([]DeployProgress, error) { return hookRows(), nil }
-		return inOrder(buildRead(t, svc, LogQuery{Deploy: deploy, Since: hookLive.Add(-2 * time.Minute), End: hookLive.Add(2 * time.Minute)}))
+		// Neither deploy built: their lines are app lines (w6/m1166), read in
+		// each deploy's own window.
+		window := map[string]LogQuery{
+			"dep-first":  {Since: hookLive.Add(-2 * time.Minute), End: hookLive.Add(time.Second)},
+			"dep-second": {Since: hookLive.Add(19 * time.Second), End: hookLive.Add(2 * time.Minute)},
+		}[deploy]
+		return inOrder(storyRead(t, svc, window))
 	}
 	hobby := &appv1alpha1.ManagedOIDCStatus{Generation: 2, Providers: []string{"aws"}}
 

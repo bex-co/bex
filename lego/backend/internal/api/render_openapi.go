@@ -165,6 +165,18 @@ var renderOpenQueryCompatibility = map[string][]string{
 	"list-organization-audit-logs": {"direction"},
 }
 
+// renderEmptyQueryCompatibility names query parameters whose live Render API
+// takes an empty value, which the pinned document does not allow
+// (allowEmptyValue). Render's log reads take `instance=` and read the lines
+// that name no instance: a service's request lines and its platform lines, a
+// deploy's rollout and a cron job's runs (read live 2026-12-24, w6/363,
+// w6/m1166; logs.namesNoInstance).
+var renderEmptyQueryCompatibility = map[string][]string{
+	"list-logs":        {"instance"},
+	"list-logs-values": {"instance"},
+	"subscribe-logs":   {"instance"},
+}
+
 // renderLiveQueryRefusals names query parameters the pinned document declares
 // on an operation that Render's live API refuses as undeclared. Unlike the
 // compatibility maps, it narrows the document, and only to what a dated live
@@ -975,6 +987,7 @@ func applyRenderCompatibility(doc *openapi3.T) {
 			patterns := renderPathParameterPatternCompatibility[operationID]
 			commaLists := renderCommaListQueryCompatibility[operationID]
 			open := renderOpenQueryCompatibility[operationID]
+			empty := renderEmptyQueryCompatibility[operationID]
 			maxima := renderQueryMaximumCompatibility[operationID]
 			zero := renderZeroLimits[operationID]
 			for _, parameters := range []openapi3.Parameters{item.Parameters, operation.Parameters} {
@@ -991,6 +1004,12 @@ func applyRenderCompatibility(doc *openapi3.T) {
 					}
 					if ref.Value.In == openapi3.ParameterInQuery && slices.Contains(open, ref.Value.Name) {
 						ref = &openapi3.ParameterRef{Value: withParameterSchema(ref.Value, func(s *openapi3.Schema) { s.Enum = nil })}
+						parameters[i] = ref
+					}
+					if ref.Value.In == openapi3.ParameterInQuery && slices.Contains(empty, ref.Value.Name) {
+						taken := *ref.Value
+						taken.AllowEmptyValue = true
+						ref = &openapi3.ParameterRef{Value: &taken}
 						parameters[i] = ref
 					}
 					if maximum, ok := maxima[ref.Value.Name]; ok && ref.Value.In == openapi3.ParameterInQuery {
