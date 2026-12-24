@@ -136,7 +136,8 @@ func (s *Service) projectSource(ctx context.Context, a *appv1alpha1.App, kind pr
 		return sourceProjection{HoldsData: len(data) > 0}, s.upsertSecret(ctx, a, name, data)
 	}
 	var out sourceProjection
-	for attempt := 0; attempt <= casMaxRetries; attempt++ {
+	var tries core.Contention
+	for {
 		sec := &corev1.Secret{}
 		err := s.Client.Get(ctx, client.ObjectKey{Namespace: a.Namespace, Name: name}, sec)
 		if apierrors.IsNotFound(err) {
@@ -147,6 +148,9 @@ func (s *Service) projectSource(ctx context.Context, a *appv1alpha1.App, kind pr
 			}
 			if err := s.Client.Create(ctx, sec); err != nil {
 				if apierrors.IsAlreadyExists(err) {
+					if err := tries.Wait(ctx, errProjectionConflict); err != nil {
+						return out, err
+					}
 					continue // another write created it first: judge its revision
 				}
 				return out, err
@@ -201,12 +205,14 @@ func (s *Service) projectSource(ctx context.Context, a *appv1alpha1.App, kind pr
 		}
 		err = s.Client.Update(ctx, sec)
 		if apierrors.IsConflict(err) || apierrors.IsNotFound(err) {
+			if err := tries.Wait(ctx, errProjectionConflict); err != nil {
+				return out, err
+			}
 			continue // changed since the read: judge the new object
 		}
 		out.HoldsData = len(project) > 0
 		return out, err
 	}
-	return out, errProjectionConflict
 }
 
 // recordedVerdict is what the revision a Secret already records says about a

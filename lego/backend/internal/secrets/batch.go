@@ -981,7 +981,7 @@ func (s *Service) compensateEnvironment(ctx context.Context, txn envPatchTxn, ca
 	case superseded:
 		return envRestorationFailed()
 	case errors.Is(cause, errProjectionConflict):
-		return secretChanged()
+		return writesInProgress()
 	}
 	return refusedProjection(cause, app.Name)
 }

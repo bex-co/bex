@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -333,25 +334,30 @@ func TestPatchLockedDecidesAgainAfterAConflict(t *testing.T) {
 }
 
 // TestPatchLockedGivesUpUnderPersistentContention (w5/m131): a write that
-// keeps losing answers core.ErrConflict after lockedPatchAttempts tries, not
-// the raw Kubernetes conflict an API surface would report as an internal
-// error, and records no rollout.
+// keeps losing tries again until core.Contention ends it, then answers
+// core.ErrConflict, not the raw Kubernetes conflict an API surface would report
+// as an internal error, and records no rollout.
 func TestPatchLockedGivesUpUnderPersistentContention(t *testing.T) {
-	cl, read := lockedPatchFixture(t, interceptor.Funcs{
-		Patch: func(context.Context, client.WithWatch, client.Object, client.Patch, ...client.PatchOption) error {
-			return apierrors.NewConflict(schema.GroupResource{Group: "app.bex.co", Resource: "apps"}, "web", fmt.Errorf("changed"))
-		},
+	synctest.Test(t, func(t *testing.T) {
+		cl, read := lockedPatchFixture(t, interceptor.Funcs{
+			Patch: func(context.Context, client.WithWatch, client.Object, client.Patch, ...client.PatchOption) error {
+				return apierrors.NewConflict(schema.GroupResource{Group: "app.bex.co", Resource: "apps"}, "web", fmt.Errorf("changed"))
+			},
+		})
+		ds := &fakeDeployStore{}
+		runs, began := 0, time.Now()
+		err := (&Tracker{Store: ds}).PatchLocked(context.Background(), cl, read, store.TriggerConfigChange, func(a *appv1alpha1.App) error {
+			runs++
+			a.Spec.RestartedAt = "restart"
+			return nil
+		})
+		if !errors.Is(err, core.ErrConflict) || runs < 5 || len(ds.created) != 0 {
+			t.Fatalf("err = %v after %d runs and %d rows, want the conflict after several runs and no row", err, runs, len(ds.created))
+		}
+		if took := time.Since(began); took > core.ContentionBound {
+			t.Fatalf("the write took %s, want at most %s", took, core.ContentionBound)
+		}
 	})
-	ds := &fakeDeployStore{}
-	runs := 0
-	err := (&Tracker{Store: ds}).PatchLocked(context.Background(), cl, read, store.TriggerConfigChange, func(a *appv1alpha1.App) error {
-		runs++
-		a.Spec.RestartedAt = "restart"
-		return nil
-	})
-	if !errors.Is(err, core.ErrConflict) || runs != lockedPatchAttempts || len(ds.created) != 0 {
-		t.Fatalf("err = %v after %d runs and %d rows, want the conflict after %d runs and no row", err, runs, len(ds.created), lockedPatchAttempts)
-	}
 }
 
 // TestPatchLockedLeavesARecreatedNamesakeAlone (w5/157): a write whose App was

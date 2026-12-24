@@ -475,9 +475,6 @@ func (t *Tracker) Patch(ctx context.Context, cl client.Client, a *appv1alpha1.Ap
 	return nil
 }
 
-// lockedPatchAttempts bounds PatchAppLocked's re-reads under contention.
-const lockedPatchAttempts = 5
-
 // PatchLocked is Patch under an optimistic lock (w5/m131), through
 // PatchAppLocked: a write that loses the App race decides again from what the
 // winner left rather than overwriting it. The deploy row is opened once, for
@@ -520,13 +517,13 @@ func (t *Tracker) PatchLocked(ctx context.Context, cl client.Client, a *appv1alp
 
 // PatchAppLocked applies mutate to a and merge-patches it with the
 // resourceVersion a was read at (w5/m131). On a conflict it re-reads a and runs
-// mutate again, so mutate must be safe to run more than once. A write that
-// keeps losing answers core.ErrConflict after lockedPatchAttempts tries. A
-// re-read that finds another App at a's name answers core.ErrServiceReplaced
-// without running mutate again, leaving a with the mutation that never landed
-// (w5/157).
+// mutate again, as core.Contention paces it, so mutate must be safe to run more
+// than once. A write that keeps losing answers core.ErrConflict. A re-read that
+// finds another App at a's name answers core.ErrServiceReplaced without running
+// mutate again, leaving a with the mutation that never landed (w5/157).
 func PatchAppLocked(ctx context.Context, cl client.Client, a *appv1alpha1.App, mutate func(*appv1alpha1.App) error) error {
-	for attempt := 1; ; attempt++ {
+	var tries core.Contention
+	for {
 		base := client.MergeFromWithOptions(a.DeepCopy(), client.MergeFromWithOptimisticLock{})
 		if err := mutate(a); err != nil {
 			return err
@@ -535,8 +532,8 @@ func PatchAppLocked(ctx context.Context, cl client.Client, a *appv1alpha1.App, m
 		if !apierrors.IsConflict(err) {
 			return err
 		}
-		if attempt == lockedPatchAttempts {
-			return fmt.Errorf("%w: too many concurrent updates to service %q; retry", core.ErrConflict, core.DisplayedAppName(a))
+		if err := tries.Wait(ctx, fmt.Errorf("%w: too many concurrent updates to service %q; retry", core.ErrConflict, core.DisplayedAppName(a))); err != nil {
+			return err
 		}
 		if err := core.RereadApp(ctx, cl, a); err != nil {
 			return err

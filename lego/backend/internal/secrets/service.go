@@ -601,9 +601,11 @@ func envSourceUnavailable(cause error) error {
 	return core.HideCause(core.ErrSecretsStoreFailed, cause)
 }
 
-// secretChanged is the answer to a write that kept losing to concurrent ones.
-func secretChanged() error {
-	return fmt.Errorf("%w: secret changed; refresh before saving", core.ErrConflict)
+// writesInProgress is the answer to a write that kept losing to concurrent
+// ones until core.Contention ended it. The write carried no revision, so its
+// caller has nothing to refresh: the same call saves once the others are done.
+func writesInProgress() error {
+	return fmt.Errorf("%w: this change was not saved because other changes to the service's environment were being saved at the same time; send the same request again", core.ErrConflict)
 }
 
 // AuditVerbListEnvVarsPage is the audit verb of a paged env-var list on every
@@ -1240,10 +1242,6 @@ func admissible(m map[string]string, valid func(string) bool) map[string]string 
 	return out
 }
 
-// casMaxRetries bounds the optimistic-concurrency retry loop so a continuously
-// contended path fails rather than spinning (codex #7).
-const casMaxRetries = 3
-
 // Aggregate per-service secret-map quotas (round-11 #6): per-key writes merged
 // into one whole-map object made each write cost O(total map) in OpenBao AND in
 // the Kubernetes Secret projection, with no bound on count or bytes — repeated
@@ -1383,9 +1381,9 @@ func (s *Service) retireMap(ctx context.Context, path string) error {
 
 // updateMapCAS performs a conflict-safe read-modify-write of one OpenBao KV path:
 // it reads the current map with its version, applies mutate, and writes back with
-// check-and-set. On a CAS conflict it re-reads and retries up to casMaxRetries
-// times. Stores that do not implement VersionedSecretKV (test doubles) fall back
-// to the unconditional storeMap path. It returns the final map and the write
+// check-and-set. On a CAS conflict it re-reads and retries, as core.Contention
+// paces it. Stores that do not implement VersionedSecretKV (test doubles) fall
+// back to the unconditional storeMap path. It returns the final map and the write
 // it made, which a failed projection undoes (restoreMap); mutate reporting no
 // change writes nothing.
 //
@@ -1413,7 +1411,8 @@ func (s *Service) updateMapCAS(ctx context.Context, path string, mutate func(cur
 		}
 		return current, mapWrite{prior: prior, changed: true}, nil
 	}
-	for attempt := 0; attempt <= casMaxRetries; attempt++ {
+	var tries core.Contention
+	for {
 		snapshot, err := versioned.GetVersioned(ctx, path)
 		if err != nil {
 			return nil, mapWrite{}, envSourceUnavailable(err)
@@ -1423,15 +1422,17 @@ func (s *Service) updateMapCAS(ctx context.Context, path string, mutate func(cur
 			return current, mapWrite{version: snapshot.Version}, nil
 		}
 		version, err := versioned.PutCAS(ctx, path, current, snapshot.Version)
-		if err != nil {
-			if errors.Is(err, core.ErrConflict) && attempt < casMaxRetries {
-				continue // re-read and retry
+		if errors.Is(err, core.ErrConflict) {
+			if err := tries.Wait(ctx, writesInProgress()); err != nil {
+				return nil, mapWrite{}, err
 			}
+			continue // re-read and retry
+		}
+		if err != nil {
 			return nil, mapWrite{}, err
 		}
 		return current, mapWrite{prior: snapshot.Data, version: version, changed: true}, nil
 	}
-	return nil, mapWrite{}, secretChanged()
 }
 
 // envChanges is what w did to a service's variables, which it left as next:
@@ -1543,7 +1544,8 @@ func (s *Service) deleteMapKeyAfterProjection(ctx context.Context, a *appv1alpha
 		return true, s.storeMap(ctx, path, current)
 	}
 
-	for attempt := 0; attempt <= casMaxRetries; attempt++ {
+	var tries core.Contention
+	for {
 		snapshot, err := versioned.GetVersioned(ctx, path)
 		if err != nil {
 			return false, envSourceUnavailable(err)
@@ -1564,24 +1566,19 @@ func (s *Service) deleteMapKeyAfterProjection(ctx context.Context, a *appv1alpha
 		if found {
 			revision = provisionalAt(snapshot.Version + 1)
 		}
-		if err := project(current, revision); err != nil {
-			if errors.Is(err, errProjectionConflict) {
-				continue
-			}
+		err = project(current, revision)
+		lost := errors.Is(err, errProjectionConflict)
+		if err == nil && found {
+			_, err = versioned.PutCAS(ctx, path, current, snapshot.Version)
+			lost = errors.Is(err, core.ErrConflict)
+		}
+		if !lost {
 			return found, err
 		}
-		if !found {
-			return false, nil
+		if err := tries.Wait(ctx, writesInProgress()); err != nil {
+			return found, err
 		}
-		if _, err := versioned.PutCAS(ctx, path, current, snapshot.Version); err != nil {
-			if errors.Is(err, core.ErrConflict) && attempt < casMaxRetries {
-				continue
-			}
-			return true, err
-		}
-		return true, nil
 	}
-	return false, secretChanged()
 }
 
 // projectionHolds reports whether a's derived Secret of kind carries key: the

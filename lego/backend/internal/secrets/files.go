@@ -477,6 +477,10 @@ func compensationContext(ctx context.Context) (context.Context, context.CancelFu
 // by a live App, a create in progress, or a deleted one's Secret still going.
 var errSecretNameHeld = fmt.Errorf("%w: a service of this name is still being created or deleted; retry shortly", core.ErrConflict)
 
+// claimRetries bounds createPreparedSecret's re-reads of a Secret that keeps
+// changing under its claim.
+const claimRetries = 3
+
 // createPreparedSecret creates sec, ownerless, for a's create. A vacated
 // Secret — a deleted namesake's that garbage collection has not reached, or a
 // preparation its create abandoned — is taken over and left ownerless as a
@@ -484,7 +488,7 @@ var errSecretNameHeld = fmt.Errorf("%w: a service of this name is still being cr
 // controller: the create-time half of w5/118's takeover (w5/128, w5/135). Any
 // other holder refuses the create with errSecretNameHeld.
 func (s *Service) createPreparedSecret(ctx context.Context, a *appv1alpha1.App, kind projectionKind, sec *corev1.Secret) error {
-	for attempt := 0; attempt <= casMaxRetries; attempt++ {
+	for attempt := 0; attempt <= claimRetries; attempt++ {
 		err := s.Client.Create(ctx, sec)
 		if !apierrors.IsAlreadyExists(err) {
 			return err

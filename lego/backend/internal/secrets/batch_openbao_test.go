@@ -195,3 +195,32 @@ func TestPatchEnvironmentRealOpenBaoConcurrentWriters(t *testing.T) {
 		t.Fatal("concurrent writes did not retain exactly one winner")
 	}
 }
+
+// The writes of TestWritesAtOnceOfDifferentNamesAreAllSaved against OpenBao's
+// own refusal of a stale compare-and-set.
+func TestPatchesAtOnceRealOpenBaoAreAllSaved(t *testing.T) {
+	bao := realBatchBao(t)
+	svc := newService(bao, sampleApp("web"))
+	const writers = 8
+	errs := make([]error, writers)
+	want := map[string]string{}
+	var wg sync.WaitGroup
+	for i := range writers {
+		name := fmt.Sprintf("NAME_%02d", i)
+		want[name] = "saved"
+		wg.Go(func() {
+			_, errs[i] = svc.PatchEnvironment(t.Context(), "web", EnvironmentPatch{SaveMode: SaveModeOnly, EnvVars: []EnvVarPatch{{Key: name, Value: "saved"}}})
+		})
+	}
+	wg.Wait()
+	if err := errors.Join(errs...); err != nil {
+		t.Fatalf("a patch was refused:\n%v", err)
+	}
+	stored, err := bao.GetVersioned(t.Context(), envPath("web"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(stored.Data, want) {
+		t.Fatalf("stored %v, want %v", stored.Data, want)
+	}
+}
