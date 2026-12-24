@@ -165,15 +165,15 @@ type BuildEnvelope struct {
 // RegistryCredential pulls a private source image. It is used for one import
 // and never stored or logged.
 type RegistryCredential struct {
-	Username string `json:"username"`
-	Password string `json:"password"`
+	Username string `json:"username" jsonschema:"the registry username"`
+	Password string `json:"password" jsonschema:"the registry password or access token"`
 }
 
 // ImportImageRequest is the body of Render's create-sandbox-build.
 type ImportImageRequest struct {
-	Name               string              `json:"name"`
-	SourceImage        string              `json:"sourceImage"`
-	RegistryCredential *RegistryCredential `json:"registryCredential,omitempty"`
+	Name               string              `json:"name" jsonschema:"the name spawn_sandbox's buildName finds the image by: 1 to 255 characters, with no leading or trailing space, not starting with sbb-. Several imports can share one"`
+	SourceImage        string              `json:"sourceImage" jsonschema:"the OCI image to import, by tag or digest (python:3.13); it must have a linux/amd64 version"`
+	RegistryCredential *RegistryCredential `json:"registryCredential,omitempty" jsonschema:"the login of a private registry, used for this import only and never stored; omit it for a public image"`
 }
 
 // ImageStore is where builds live; *store.PGStore implements it.

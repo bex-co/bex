@@ -182,9 +182,9 @@ type Environment struct {
 // the plan default, which the wire adapters record in
 // AgentModelMonthlySpendCapSet.
 type EnvironmentInput struct {
-	NetworkTier                    *string   `json:"networkTier,omitempty"`
-	CustomHosts                    *[]string `json:"customHosts,omitempty"`
-	DefaultModel                   *string   `json:"defaultModel,omitempty"`
+	NetworkTier                    *string   `json:"networkTier,omitempty" jsonschema:"which hosts sessions can reach: registries (GitHub and the package registries, the default), custom (those and customHosts) or full (any public host)"`
+	CustomHosts                    *[]string `json:"customHosts,omitempty" jsonschema:"replaces the hosts the custom tier adds: exact public hostnames, with no scheme, port, path or wildcard, at most 32; [] clears them"`
+	DefaultModel                   *string   `json:"defaultModel,omitempty" jsonschema:"the model of a session that names none: a model id of at most 255 characters, on the platform model route one of the environment's enabledModels. An empty string returns to the provider's default"`
 	DefaultTemplate                *string   `json:"defaultTemplate,omitempty" jsonschema:"the sandbox template sessions and automation runs that name none run on: one of the environment's templates (\"\" returns to agent); applies to sessions created afterwards"`
 	AgentModelMonthlySpendCapUSD   *float64  `json:"agentModelMonthlySpendCapUsd,omitempty" jsonschema:"monthly agent-model spend cap in USD (admins only), up to 10x the plan default; null returns to the plan default"`
 	ResetAgentModelMonthlySpendCap bool      `json:"resetAgentModelMonthlySpendCap,omitempty" jsonschema:"true returns the spend cap to the plan default"`

@@ -214,16 +214,16 @@ func (s *Service) snapshotMutationFields() graphql.Fields {
 
 type createSnapshotArgs struct {
 	OwnerID   string `json:"ownerId,omitempty"`
-	SandboxID string `json:"sandboxId"`
+	SandboxID string `json:"sandboxId" jsonschema:"the running sandbox to capture (sbx-…, from list_sandboxes)"`
 	CreateSnapshotRequest
 }
 
 type listSnapshotsArgs struct {
-	SandboxGroupID string   `json:"sandboxGroupId"`
-	Name           string   `json:"name,omitempty"`
-	Status         []string `json:"status,omitempty"`
+	SandboxGroupID string   `json:"sandboxGroupId" jsonschema:"the sandbox group's id (sbg-…, from list_sandbox_groups)"`
+	Name           string   `json:"name,omitempty" jsonschema:"only snapshots with exactly this name"`
+	Status         []string `json:"status,omitempty" jsonschema:"only snapshots in these statuses: creating, available, failed; default all"`
 	Cursor         string   `json:"cursor,omitempty" jsonschema:"the cursor of the previous page; omit it for the first page"`
-	Limit          *int     `json:"limit,omitempty"`
+	Limit          *int     `json:"limit,omitempty" jsonschema:"snapshots per page, 1 to 100; default 20"`
 }
 
 type listSnapshotsResult struct {
@@ -232,8 +232,8 @@ type listSnapshotsResult struct {
 }
 
 type getSnapshotArgs struct {
-	SandboxGroupID string `json:"sandboxGroupId"`
-	ID             string `json:"id"`
+	SandboxGroupID string `json:"sandboxGroupId" jsonschema:"the sandbox group's id (sbg-…, from list_sandbox_groups)"`
+	ID             string `json:"id" jsonschema:"the snapshot's id (snp-…, from list_sandbox_snapshots)"`
 }
 
 func (s *Service) registerSnapshotMCP(server *mcp.Server) {

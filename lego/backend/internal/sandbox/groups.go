@@ -164,8 +164,8 @@ type GroupEnvelope struct {
 // be empty, Render's `oregon`, or the platform's (validateGroupRegion).
 type CreateGroupRequest struct {
 	OwnerID string `json:"ownerId,omitempty"`
-	Name    string `json:"name"`
-	Region  string `json:"region,omitempty"`
+	Name    string `json:"name" jsonschema:"the group's name, unique in the workspace: 1 to 100 characters, with no leading or trailing space"`
+	Region  string `json:"region,omitempty" jsonschema:"omit it, or send oregon (Render's value) or the platform's own region; any other is refused, and the group runs in the platform's region either way"`
 	// EnvironmentID places the group in a project environment of the workspace
 	// (evm-…; the legacy env-… spelling is accepted), as Render's dashboard does
 	// (w22/m412) and Render's SDK v1.10.0 createGroup and CLI v2.38.0

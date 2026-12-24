@@ -69,7 +69,7 @@ const (
 // are additive.
 type AutomationTrigger struct {
 	Type     string              `json:"type" jsonschema:"schedule"`
-	Schedule *AutomationSchedule `json:"schedule,omitempty"`
+	Schedule *AutomationSchedule `json:"schedule,omitempty" jsonschema:"when the automation runs"`
 }
 
 // AutomationAgentConfig is the agent part of a template. GitHubCLI is the
@@ -79,8 +79,8 @@ type AutomationTrigger struct {
 // turns `gh` off and true turns it on.
 type AutomationAgentConfig struct {
 	Agent     string `json:"agent" jsonschema:"a supported agent profile, as on a session create"`
-	Model     string `json:"model,omitempty"`
-	Template  string `json:"template,omitempty"`
+	Model     string `json:"model,omitempty" jsonschema:"the model the agent runs, by id: on the platform model route one of the agent's models in get_agent_session_capabilities; default the workspace's default model"`
+	Template  string `json:"template,omitempty" jsonschema:"the sandbox template to run on, one of templates in get_agent_session_capabilities (agent, with 2 CPUs and 4 GB, or a larger one); default the workspace's defaultTemplate"`
 	GitHubCLI *bool  `json:"githubCli,omitempty" jsonschema:"this automation's gh binding, which only a workspace admin may set or change (AGENT_AUTOMATION_GITHUB_CLI_LOCKED, reason admin_required; an unchanged one is kept): omit to inherit the workspace's automations default; false turns gh off for its sessions; true turns it on against an inherited off, which nobody may while the workspace's gh off is mandatory (reason mandatory). An edit applies to its running sessions from their next gh call"`
 }
 
@@ -89,18 +89,18 @@ type AutomationAgentConfig struct {
 // secrets and idempotencyKey. Decoding rejects unknown fields, so those can
 // never be stored.
 type AutomationTemplate struct {
-	Task            string                `json:"task"`
-	Repo            string                `json:"repo,omitempty"`
-	Branch          string                `json:"branch,omitempty"`
-	Title           string                `json:"title,omitempty"`
-	Tags            []string              `json:"tags,omitempty"`
-	AgentConfig     AutomationAgentConfig `json:"agentConfig"`
+	Task            string                `json:"task" jsonschema:"what the agent is to do, as its first prompt: at most 100,000 bytes"`
+	Repo            string                `json:"repo,omitempty" jsonschema:"the GitHub repository to work on, as owner/name; omit it for a session with no repository, branch or pull request"`
+	Branch          string                `json:"branch,omitempty" jsonschema:"the branch to push to, which must start with bex-agent/ and have at most 255 characters; default bex-agent/<the session's id>. Ignored without repo"`
+	Title           string                `json:"title,omitempty" jsonschema:"the session's display title, at most 200 characters; default the task's first line"`
+	Tags            []string              `json:"tags,omitempty" jsonschema:"labels list_agent_sessions can filter by: at most 20, each [a-z0-9:_-]{1,64}"`
+	AgentConfig     AutomationAgentConfig `json:"agentConfig" jsonschema:"which agent runs, and optionally its model and sandbox"`
 	MaxSpendUSD     *float64              `json:"maxSpendUSD,omitempty" jsonschema:"required when the model is platform-metered"`
-	SecretNames     []string              `json:"secretNames,omitempty"`
-	Skills          []SkillInvocation     `json:"skills,omitempty"`
-	OutputSchema    map[string]any        `json:"outputSchema,omitempty"`
-	OutputRequired  *bool                 `json:"outputRequired,omitempty"`
-	EgressAllowlist []string              `json:"egressAllowlist,omitempty"`
+	SecretNames     []string              `json:"secretNames,omitempty" jsonschema:"names of workspace agent secrets (list_agent_secrets) to give the agent as env vars, at most 20"`
+	Skills          []SkillInvocation     `json:"skills,omitempty" jsonschema:"workspace skills (list_agent_skills) each run must follow, at most 5"`
+	OutputSchema    map[string]any        `json:"outputSchema,omitempty" jsonschema:"a JSON Schema object (at most 64 KiB, no external $ref) each run's result must satisfy; read the result from the session's outcome.result"`
+	OutputRequired  *bool                 `json:"outputRequired,omitempty" jsonschema:"default true when outputSchema is set: a run that ends without a valid result fails STRUCTURED_OUTPUT_MISSING"`
+	EgressAllowlist []string              `json:"egressAllowlist,omitempty" jsonschema:"hosts to reach besides the ones the workspace's network tier allows (get_agent_environment): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included"`
 }
 
 // UnmarshalJSON refuses any field a template does not define, with the named

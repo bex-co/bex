@@ -76,14 +76,14 @@ var automationCronParser = cron.NewParser(cron.Minute | cron.Hour | cron.Dom | c
 
 // AutomationSchedule is the schedule trigger of an automation (ADR101 D2).
 type AutomationSchedule struct {
-	Frequency string     `json:"frequency"`
-	Minute    *int       `json:"minute,omitempty"`   // hour
-	At        string     `json:"at,omitempty"`       // day, week: "HH:MM" 24h
-	Weekdays  []string   `json:"weekdays,omitempty"` // week: mon..sun
-	RunAt     *time.Time `json:"runAt,omitempty"`    // once
-	Cron      string     `json:"cron,omitempty"`     // custom: five fields
-	Timezone  string     `json:"timezone"`           // IANA name, required
-	EndsAt    *time.Time `json:"endsAt,omitempty"`   // exclusive
+	Frequency string     `json:"frequency" jsonschema:"hour (needs minute), day (at), week (at and weekdays), once (runAt) or custom (cron); a field of another frequency is refused"`
+	Minute    *int       `json:"minute,omitempty" jsonschema:"for hour: the minute of each hour it runs at, 0 to 59"`
+	At        string     `json:"at,omitempty" jsonschema:"for day and week: the time it runs at, 24-hour HH:MM"`
+	Weekdays  []string   `json:"weekdays,omitempty" jsonschema:"for week: the days it runs on, from mon, tue, wed, thu, fri, sat and sun"`
+	RunAt     *time.Time `json:"runAt,omitempty" jsonschema:"for once: the RFC 3339 time it runs at, in the future"`
+	Cron      string     `json:"cron,omitempty" jsonschema:"for custom: five fields (minute hour day-of-month month day-of-week) that run no more often than every 5 minutes"`
+	Timezone  string     `json:"timezone" jsonschema:"the IANA time zone the schedule is read in, such as Europe/Berlin"`
+	EndsAt    *time.Time `json:"endsAt,omitempty" jsonschema:"a future RFC 3339 time from which it no longer runs; omit it for no end"`
 }
 
 func scheduleInvalid(field, msg string) error {

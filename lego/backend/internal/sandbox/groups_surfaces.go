@@ -308,7 +308,7 @@ func (s *Service) groupMutationFields() graphql.Fields {
 
 type listGroupsArgs struct {
 	Cursor string `json:"cursor,omitempty" jsonschema:"the cursor of the previous page; omit it for the first page"`
-	Limit  *int   `json:"limit,omitempty"`
+	Limit  *int   `json:"limit,omitempty" jsonschema:"groups per page, 1 to 100; default 20"`
 }
 
 type listGroupsResult struct {
@@ -321,14 +321,18 @@ type deleteResult struct {
 	Deleted bool   `json:"deleted"`
 }
 
+type groupIDArgs struct {
+	ID string `json:"id" jsonschema:"the sandbox group's id (sbg-…, from list_sandbox_groups)"`
+}
+
 type setGroupEnvironmentArgs struct {
-	ID            string  `json:"id"`
+	ID            string  `json:"id" jsonschema:"the sandbox group's id (sbg-…, from list_sandbox_groups)"`
 	EnvironmentID *string `json:"environmentId,omitempty" jsonschema:"the environment (evm-...) to put the group in; omit it or pass null to take the group out of its environment"`
 }
 
 type updateGroupArgs struct {
-	ID               string `json:"id"`
-	ConcurrencyLimit int    `json:"concurrencyLimit"`
+	ID               string `json:"id" jsonschema:"the sandbox group's id (sbg-…, from list_sandbox_groups)"`
+	ConcurrencyLimit int    `json:"concurrencyLimit" jsonschema:"the most active sandboxes the group allows, at least 1; more than the workspace's plan allows a group is lowered to that"`
 }
 
 func (s *Service) registerGroupMCP(server *mcp.Server) {
@@ -347,7 +351,7 @@ func (s *Service) registerGroupMCP(server *mcp.Server) {
 			return nil, listGroupsResult{SandboxGroups: out, Cursor: next}, err
 		})
 	addTool(s, server, &mcp.Tool{Name: "get_sandbox_group", Title: "Get sandbox group", Description: "Get one sandbox group by id."},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in sandboxIDArgs) (*mcp.CallToolResult, Group, error) {
+		func(ctx context.Context, _ *mcp.CallToolRequest, in groupIDArgs) (*mcp.CallToolResult, Group, error) {
 			g, err := s.GetGroup(ctx, in.ID)
 			return nil, g, err
 		})
@@ -357,12 +361,12 @@ func (s *Service) registerGroupMCP(server *mcp.Server) {
 			return nil, g, err
 		})
 	addTool(s, server, &mcp.Tool{Name: "set_default_sandbox_group", Title: "Set default sandbox group", Description: "Make a sandbox group the workspace's default: a sandbox create or image import that names no group then uses it. The previous default stays as an ordinary group. A group in an environment can't be the default (default_sandbox_group_not_allowed_in_environment); take it out of its environment first (set_sandbox_group_environment).", Annotations: mcputil.NonDestructiveAnnotations(true, false)},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in sandboxIDArgs) (*mcp.CallToolResult, Group, error) {
+		func(ctx context.Context, _ *mcp.CallToolRequest, in groupIDArgs) (*mcp.CallToolResult, Group, error) {
 			g, err := s.SetDefaultGroup(ctx, in.ID)
 			return nil, g, err
 		})
 	addTool(s, server, &mcp.Tool{Name: "delete_sandbox_group", Title: "Delete sandbox group", Description: "Delete a sandbox group. This is irreversible: it terminates the group's sandboxes and deletes its imported images, snapshots, and credentials. Deleting a group that holds credentials requires a workspace Admin (and sandbox_credentials: write on a scoped API key), and deleting a group in a protected environment requires a workspace Admin (PROTECTED_ENVIRONMENT_ADMIN_REQUIRED). The workspace's default group cannot be deleted (default_sandbox_group_not_deletable); make another group the default first with set_default_sandbox_group."},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in sandboxIDArgs) (*mcp.CallToolResult, deleteResult, error) {
+		func(ctx context.Context, _ *mcp.CallToolRequest, in groupIDArgs) (*mcp.CallToolResult, deleteResult, error) {
 			if err := s.DeleteGroup(ctx, in.ID); err != nil {
 				return nil, deleteResult{}, err
 			}

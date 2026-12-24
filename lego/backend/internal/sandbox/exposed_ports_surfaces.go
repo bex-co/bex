@@ -147,8 +147,8 @@ func (s *Service) portMutationFields() graphql.Fields {
 }
 
 type sandboxPortArgs struct {
-	ID      string `json:"id"`
-	Port    int    `json:"port"`
+	ID      string `json:"id" jsonschema:"the sandbox's id (sbx-…, from list_sandboxes)"`
+	Port    int    `json:"port" jsonschema:"the port a process in the sandbox listens on, 1 to 65535"`
 	OwnerID string `json:"ownerId,omitempty"`
 }
 

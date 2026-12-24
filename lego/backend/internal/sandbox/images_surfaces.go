@@ -183,11 +183,11 @@ func (s *Service) imageMutationFields() graphql.Fields {
 }
 
 type listImagesArgs struct {
-	SandboxGroupID string   `json:"sandboxGroupId"`
-	Name           string   `json:"name,omitempty"`
-	Status         []string `json:"status,omitempty"`
+	SandboxGroupID string   `json:"sandboxGroupId" jsonschema:"the sandbox group's id (sbg-…, from list_sandbox_groups)"`
+	Name           string   `json:"name,omitempty" jsonschema:"only imports of exactly this image name"`
+	Status         []string `json:"status,omitempty" jsonschema:"only imports in these statuses: pending, running, succeeded, failed; default all"`
 	Cursor         string   `json:"cursor,omitempty" jsonschema:"the cursor of the previous page; omit it for the first page"`
-	Limit          *int     `json:"limit,omitempty"`
+	Limit          *int     `json:"limit,omitempty" jsonschema:"imports per page, 1 to 100; default 20"`
 }
 
 type listImagesResult struct {
@@ -196,12 +196,12 @@ type listImagesResult struct {
 }
 
 type getImageArgs struct {
-	SandboxGroupID string `json:"sandboxGroupId"`
-	ID             string `json:"id"`
+	SandboxGroupID string `json:"sandboxGroupId" jsonschema:"the sandbox group's id (sbg-…, from list_sandbox_groups)"`
+	ID             string `json:"id" jsonschema:"the import's id (sbb-…, from list_sandbox_images)"`
 }
 
 type importImageArgs struct {
-	SandboxGroupID string `json:"sandboxGroupId"`
+	SandboxGroupID string `json:"sandboxGroupId" jsonschema:"the sandbox group's id (sbg-…, from list_sandbox_groups)"`
 	ImportImageRequest
 }
 

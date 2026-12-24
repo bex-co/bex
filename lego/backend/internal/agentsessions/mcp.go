@@ -77,20 +77,20 @@ type listArgs struct {
 	OwnerID string `json:"ownerId,omitempty"`
 	// ADR065 D3 filters + keyset pagination (cursor = the prior page's last
 	// session id; a shorter/empty page signals the end).
-	Archived        string   `json:"archived,omitempty"`
-	Phases          []string `json:"phases,omitempty"`
-	States          []string `json:"states,omitempty"`
-	Tag             string   `json:"tag,omitempty"`
-	Repo            string   `json:"repo,omitempty"`
+	Archived        string   `json:"archived,omitempty" jsonschema:"false (the default) for sessions that are not archived, true for archived ones, all for both"`
+	Phases          []string `json:"phases,omitempty" jsonschema:"only sessions in these lifecycle phases: creating, running, resuming, redispatching, completed, failed, canceling, canceled"`
+	States          []string `json:"states,omitempty" jsonschema:"only sessions in these states: working, succeeded, failed, canceled"`
+	Tag             string   `json:"tag,omitempty" jsonschema:"only sessions with this tag"`
+	Repo            string   `json:"repo,omitempty" jsonschema:"only sessions on this repository, as a session's repo reads: owner/name in lower case"`
 	AutomationID    string   `json:"automationId,omitempty" jsonschema:"only the sessions this agent automation (aut-…) started"`
 	ParentSessionID string   `json:"parentSessionId,omitempty" jsonschema:"only the direct children of this session (ags-…); read the whole tree with get_agent_session_tree"`
 	Mine            bool     `json:"mine,omitempty" jsonschema:"only the sessions you started"`
 	CreatedBy       []string `json:"createdBy,omitempty" jsonschema:"only the sessions these members started, by usr- id as a session's createdBy reads (a raw subject still works); at most 20"`
 	PRStates        []string `json:"prStates,omitempty" jsonschema:"only the sessions whose pull request is in one of these states: open, merged, closed"`
-	CreatedBefore   string   `json:"createdBefore,omitempty"`
-	CreatedAfter    string   `json:"createdAfter,omitempty"`
+	CreatedBefore   string   `json:"createdBefore,omitempty" jsonschema:"only sessions created before this RFC 3339 time (2026-01-02T15:04:05Z)"`
+	CreatedAfter    string   `json:"createdAfter,omitempty" jsonschema:"only sessions created after this RFC 3339 time (2026-01-02T15:04:05Z)"`
 	Cursor          string   `json:"cursor,omitempty" jsonschema:"the previous page's nextCursor"`
-	Limit           *int     `json:"limit,omitempty"`
+	Limit           *int     `json:"limit,omitempty" jsonschema:"sessions per page; default 50, at most 200"`
 }
 
 // positiveMCPLimit validates an optional MCP limit argument: omitted (nil)
@@ -134,29 +134,29 @@ func (a *updateEnvironmentArgs) UnmarshalJSON(data []byte) error {
 }
 
 type updateSessionArgs struct {
-	ID string `json:"id"`
+	ID string `json:"id" jsonschema:"the agent session's id (ags-…, from list_agent_sessions)"`
 	SessionUpdate
 }
 
 type idArgs struct {
-	ID string `json:"id"`
+	ID string `json:"id" jsonschema:"the agent session's id (ags-…, from list_agent_sessions)"`
 }
 
 type setTagsArgs struct {
-	ID   string   `json:"id"`
+	ID   string   `json:"id" jsonschema:"the agent session's id (ags-…, from list_agent_sessions)"`
 	Tags []string `json:"tags" jsonschema:"the session's new tags, replacing all current ones: at most 20, each [a-z0-9:_-]{1,64}; [] clears them"`
 }
 
 type transcriptArgs struct {
-	ID       string `json:"id"`
-	AfterSeq *int64 `json:"afterSeq,omitempty"`
-	Limit    *int   `json:"limit,omitempty"`
+	ID       string `json:"id" jsonschema:"the agent session's id (ags-…, from list_agent_sessions)"`
+	AfterSeq *int64 `json:"afterSeq,omitempty" jsonschema:"only the parts after this seq: the previous page's nextAfterSeq; omit it to read from the start"`
+	Limit    *int   `json:"limit,omitempty" jsonschema:"parts per page; default 200, at most 1000. A page also ends at 4 MiB"`
 }
 
 type toolOutputArgs struct {
-	ID         string `json:"id"`
-	Turn       int    `json:"turn"`
-	ToolCallID string `json:"toolCallId"`
+	ID         string `json:"id" jsonschema:"the agent session's id (ags-…, from list_agent_sessions)"`
+	Turn       int    `json:"turn" jsonschema:"the turn of the transcript part, as get_agent_session_transcript reads it"`
+	ToolCallID string `json:"toolCallId" jsonschema:"the toolCallId of the transcript part, at most 512 bytes"`
 }
 
 type deleteResult struct {
@@ -164,16 +164,16 @@ type deleteResult struct {
 }
 
 type attachTicketArgs struct {
-	ID     string `json:"id"`
-	Action string `json:"action,omitempty"` // "read" or "turn", defaults to "read"
+	ID     string `json:"id" jsonschema:"the agent session's id (ags-…, from list_agent_sessions)"`
+	Action string `json:"action,omitempty" jsonschema:"read (the default) replays the transcript; turn runs a live prompt and needs the right to create sessions"`
 }
 
 type steerArgs struct {
-	ID              string   `json:"id"`
-	Prompt          string   `json:"prompt"`
+	ID              string   `json:"id" jsonschema:"the agent session's id (ags-…, from list_agent_sessions)"`
+	Prompt          string   `json:"prompt" jsonschema:"the message, at most 100,000 bytes"`
 	IdempotencyKey  string   `json:"idempotencyKey,omitempty" jsonschema:"makes a retried send harmless: the same key and message return what the first attempt did, the turn it started or the message it queued. 1-128 printable ASCII characters"`
-	EgressAllowlist []string `json:"egressAllowlist,omitempty"`
-	AttachmentIDs   []string `json:"attachmentIds,omitempty"`
+	EgressAllowlist []string `json:"egressAllowlist,omitempty" jsonschema:"hosts to reach besides the ones the workspace's network tier allows (get_agent_environment): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included. Each message names its own: an earlier turn's are not kept"`
+	AttachmentIDs   []string `json:"attachmentIds,omitempty" jsonschema:"files to give the turn, by attachment id (att-…, from upload_agent_attachment): at most 10, each once"`
 	// OutputSchema and OutputRequired: this turn's structured-output contract (ADR094 D5).
 	OutputSchema   map[string]any `json:"outputSchema,omitempty" jsonschema:"a JSON Schema object (at most 64 KiB, no external $ref) the turn's result must satisfy, read as Draft 7 unless its $schema or a 2020-12-only keyword makes it 2020-12; read the result from outcome.result"`
 	OutputRequired *bool          `json:"outputRequired,omitempty" jsonschema:"default true when outputSchema is set: a turn that ends without a final valid result fails STRUCTURED_OUTPUT_MISSING"`
@@ -250,7 +250,7 @@ type listAttachmentsArgs struct {
 	Direction string `json:"direction,omitempty" jsonschema:"input (uploaded by users) or output (shared by the agent); omit for both"`
 	Turn      *int   `json:"turn,omitempty" jsonschema:"only the files of this turn"`
 	Cursor    string `json:"cursor,omitempty" jsonschema:"the previous page's last attachment id"`
-	Limit     *int   `json:"limit,omitempty"`
+	Limit     *int   `json:"limit,omitempty" jsonschema:"attachments per page; default and most 100"`
 }
 
 type listAttachmentsResult struct {

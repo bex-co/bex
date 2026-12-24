@@ -47,9 +47,9 @@ type OwnerSettingsView struct {
 
 // OwnerSettingsInput is Render's PATCH body: an omitted field keeps its value.
 type OwnerSettingsInput struct {
-	EmailEnabled                *bool   `json:"emailEnabled,omitempty"`
-	PreviewNotificationsEnabled *bool   `json:"previewNotificationsEnabled,omitempty"`
-	NotificationsToSend         *string `json:"notificationsToSend,omitempty"`
+	EmailEnabled                *bool   `json:"emailEnabled,omitempty" jsonschema:"whether the workspace sends notification email; omit it to keep the current setting"`
+	PreviewNotificationsEnabled *bool   `json:"previewNotificationsEnabled,omitempty" jsonschema:"only false is accepted: bex has no preview environments"`
+	NotificationsToSend         *string `json:"notificationsToSend,omitempty" jsonschema:"what a service with no setting of its own sends: none, failure or all; omit it to keep the current one"`
 }
 
 // OwnerPolicy is the part of the workspace policy the fan-out reads.

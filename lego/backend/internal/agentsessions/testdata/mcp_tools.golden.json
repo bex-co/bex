@@ -12,6 +12,7 @@
       "additionalProperties": false,
       "properties": {
         "id": {
+          "description": "the agent session's id (ags-…, from list_agent_sessions)",
           "type": "string"
         }
       },
@@ -28,6 +29,7 @@
           "additionalProperties": false,
           "properties": {
             "agent": {
+              "description": "the coding agent to run: the id of one of agents in get_agent_session_capabilities, such as claude",
               "type": "string"
             },
             "githubCli": {
@@ -38,15 +40,19 @@
               ]
             },
             "model": {
+              "description": "the model the agent runs, by id: on the platform model route one of the agent's models in get_agent_session_capabilities; default the workspace's default model",
               "type": "string"
             },
             "modelEndpoint": {
+              "description": "omit it: each agent has one registered model endpoint, and any other is refused",
               "type": "string"
             },
             "task": {
+              "description": "what the agent is to do, as its first prompt: at most 100,000 bytes",
               "type": "string"
             },
             "template": {
+              "description": "the sandbox template to run on, one of templates in get_agent_session_capabilities (agent, with 2 CPUs and 4 GB, or a larger one); default the workspace's defaultTemplate",
               "type": "string"
             }
           },
@@ -661,6 +667,7 @@
       "additionalProperties": false,
       "properties": {
         "action": {
+          "description": "read (the default) replays the transcript; turn runs a live prompt and needs the right to create sessions",
           "enum": [
             "read",
             "turn"
@@ -668,6 +675,7 @@
           "type": "string"
         },
         "id": {
+          "description": "the agent session's id (ags-…, from list_agent_sessions)",
           "type": "string"
         }
       },
@@ -684,6 +692,7 @@
           "additionalProperties": false,
           "properties": {
             "agent": {
+              "description": "the coding agent to run: the id of one of agents in get_agent_session_capabilities, such as claude",
               "type": "string"
             },
             "githubCli": {
@@ -694,15 +703,19 @@
               ]
             },
             "model": {
+              "description": "the model the agent runs, by id: on the platform model route one of the agent's models in get_agent_session_capabilities; default the workspace's default model",
               "type": "string"
             },
             "modelEndpoint": {
+              "description": "omit it: each agent has one registered model endpoint, and any other is refused",
               "type": "string"
             },
             "task": {
+              "description": "what the agent is to do, as its first prompt: at most 100,000 bytes",
               "type": "string"
             },
             "template": {
+              "description": "the sandbox template to run on, one of templates in get_agent_session_capabilities (agent, with 2 CPUs and 4 GB, or a larger one); default the workspace's defaultTemplate",
               "type": "string"
             }
           },
@@ -1444,6 +1457,7 @@
       "additionalProperties": false,
       "properties": {
         "id": {
+          "description": "the agent session's id (ags-…, from list_agent_sessions)",
           "type": "string"
         }
       },
@@ -1460,6 +1474,7 @@
           "additionalProperties": false,
           "properties": {
             "agent": {
+              "description": "the coding agent to run: the id of one of agents in get_agent_session_capabilities, such as claude",
               "type": "string"
             },
             "githubCli": {
@@ -1470,15 +1485,19 @@
               ]
             },
             "model": {
+              "description": "the model the agent runs, by id: on the platform model route one of the agent's models in get_agent_session_capabilities; default the workspace's default model",
               "type": "string"
             },
             "modelEndpoint": {
+              "description": "omit it: each agent has one registered model endpoint, and any other is refused",
               "type": "string"
             },
             "task": {
+              "description": "what the agent is to do, as its first prompt: at most 100,000 bytes",
               "type": "string"
             },
             "template": {
+              "description": "the sandbox template to run on, one of templates in get_agent_session_capabilities (agent, with 2 CPUs and 4 GB, or a larger one); default the workspace's defaultTemplate",
               "type": "string"
             }
           },
@@ -2135,6 +2154,7 @@
           "properties": {
             "agentConfig": {
               "additionalProperties": false,
+              "description": "which agent runs, and optionally its model and sandbox",
               "properties": {
                 "agent": {
                   "description": "a supported agent profile, as on a session create",
@@ -2145,9 +2165,11 @@
                   "type": "boolean"
                 },
                 "model": {
+                  "description": "the model the agent runs, by id: on the platform model route one of the agent's models in get_agent_session_capabilities; default the workspace's default model",
                   "type": "string"
                 },
                 "template": {
+                  "description": "the sandbox template to run on, one of templates in get_agent_session_capabilities (agent, with 2 CPUs and 4 GB, or a larger one); default the workspace's defaultTemplate",
                   "type": "string"
                 }
               },
@@ -2157,9 +2179,11 @@
               "type": "object"
             },
             "branch": {
+              "description": "the branch to push to, which must start with bex-agent/ and have at most 255 characters; default bex-agent/\u003cthe session's id\u003e. Ignored without repo",
               "type": "string"
             },
             "egressAllowlist": {
+              "description": "hosts to reach besides the ones the workspace's network tier allows (get_agent_environment): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included",
               "items": {
                 "type": "string"
               },
@@ -2170,22 +2194,27 @@
               "type": "number"
             },
             "outputRequired": {
+              "description": "default true when outputSchema is set: a run that ends without a valid result fails STRUCTURED_OUTPUT_MISSING",
               "type": "boolean"
             },
             "outputSchema": {
               "additionalProperties": true,
+              "description": "a JSON Schema object (at most 64 KiB, no external $ref) each run's result must satisfy; read the result from the session's outcome.result",
               "type": "object"
             },
             "repo": {
+              "description": "the GitHub repository to work on, as owner/name; omit it for a session with no repository, branch or pull request",
               "type": "string"
             },
             "secretNames": {
+              "description": "names of workspace agent secrets (list_agent_secrets) to give the agent as env vars, at most 20",
               "items": {
                 "type": "string"
               },
               "type": "array"
             },
             "skills": {
+              "description": "workspace skills (list_agent_skills) each run must follow, at most 5",
               "items": {
                 "additionalProperties": false,
                 "properties": {
@@ -2206,15 +2235,18 @@
               "type": "array"
             },
             "tags": {
+              "description": "labels list_agent_sessions can filter by: at most 20, each [a-z0-9:_-]{1,64}",
               "items": {
                 "type": "string"
               },
               "type": "array"
             },
             "task": {
+              "description": "what the agent is to do, as its first prompt: at most 100,000 bytes",
               "type": "string"
             },
             "title": {
+              "description": "the session's display title, at most 200 characters; default the task's first line",
               "type": "string"
             }
           },
@@ -2231,29 +2263,38 @@
             "properties": {
               "schedule": {
                 "additionalProperties": false,
+                "description": "when the automation runs",
                 "properties": {
                   "at": {
+                    "description": "for day and week: the time it runs at, 24-hour HH:MM",
                     "type": "string"
                   },
                   "cron": {
+                    "description": "for custom: five fields (minute hour day-of-month month day-of-week) that run no more often than every 5 minutes",
                     "type": "string"
                   },
                   "endsAt": {
+                    "description": "a future RFC 3339 time from which it no longer runs; omit it for no end",
                     "type": "string"
                   },
                   "frequency": {
+                    "description": "hour (needs minute), day (at), week (at and weekdays), once (runAt) or custom (cron); a field of another frequency is refused",
                     "type": "string"
                   },
                   "minute": {
+                    "description": "for hour: the minute of each hour it runs at, 0 to 59",
                     "type": "integer"
                   },
                   "runAt": {
+                    "description": "for once: the RFC 3339 time it runs at, in the future",
                     "type": "string"
                   },
                   "timezone": {
+                    "description": "the IANA time zone the schedule is read in, such as Europe/Berlin",
                     "type": "string"
                   },
                   "weekdays": {
+                    "description": "for week: the days it runs on, from mon, tue, wed, thu, fri, sat and sun",
                     "items": {
                       "type": "string"
                     },
@@ -2350,6 +2391,7 @@
           "properties": {
             "agentConfig": {
               "additionalProperties": false,
+              "description": "which agent runs, and optionally its model and sandbox",
               "properties": {
                 "agent": {
                   "description": "a supported agent profile, as on a session create",
@@ -2363,9 +2405,11 @@
                   ]
                 },
                 "model": {
+                  "description": "the model the agent runs, by id: on the platform model route one of the agent's models in get_agent_session_capabilities; default the workspace's default model",
                   "type": "string"
                 },
                 "template": {
+                  "description": "the sandbox template to run on, one of templates in get_agent_session_capabilities (agent, with 2 CPUs and 4 GB, or a larger one); default the workspace's defaultTemplate",
                   "type": "string"
                 }
               },
@@ -2375,9 +2419,11 @@
               "type": "object"
             },
             "branch": {
+              "description": "the branch to push to, which must start with bex-agent/ and have at most 255 characters; default bex-agent/\u003cthe session's id\u003e. Ignored without repo",
               "type": "string"
             },
             "egressAllowlist": {
+              "description": "hosts to reach besides the ones the workspace's network tier allows (get_agent_environment): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included",
               "items": {
                 "type": "string"
               },
@@ -2394,6 +2440,7 @@
               ]
             },
             "outputRequired": {
+              "description": "default true when outputSchema is set: a run that ends without a valid result fails STRUCTURED_OUTPUT_MISSING",
               "type": [
                 "null",
                 "boolean"
@@ -2401,12 +2448,15 @@
             },
             "outputSchema": {
               "additionalProperties": true,
+              "description": "a JSON Schema object (at most 64 KiB, no external $ref) each run's result must satisfy; read the result from the session's outcome.result",
               "type": "object"
             },
             "repo": {
+              "description": "the GitHub repository to work on, as owner/name; omit it for a session with no repository, branch or pull request",
               "type": "string"
             },
             "secretNames": {
+              "description": "names of workspace agent secrets (list_agent_secrets) to give the agent as env vars, at most 20",
               "items": {
                 "type": "string"
               },
@@ -2416,6 +2466,7 @@
               ]
             },
             "skills": {
+              "description": "workspace skills (list_agent_skills) each run must follow, at most 5",
               "items": {
                 "additionalProperties": false,
                 "properties": {
@@ -2439,6 +2490,7 @@
               ]
             },
             "tags": {
+              "description": "labels list_agent_sessions can filter by: at most 20, each [a-z0-9:_-]{1,64}",
               "items": {
                 "type": "string"
               },
@@ -2448,9 +2500,11 @@
               ]
             },
             "task": {
+              "description": "what the agent is to do, as its first prompt: at most 100,000 bytes",
               "type": "string"
             },
             "title": {
+              "description": "the session's display title, at most 200 characters; default the task's first line",
               "type": "string"
             }
           },
@@ -2466,38 +2520,47 @@
             "properties": {
               "schedule": {
                 "additionalProperties": false,
+                "description": "when the automation runs",
                 "properties": {
                   "at": {
+                    "description": "for day and week: the time it runs at, 24-hour HH:MM",
                     "type": "string"
                   },
                   "cron": {
+                    "description": "for custom: five fields (minute hour day-of-month month day-of-week) that run no more often than every 5 minutes",
                     "type": "string"
                   },
                   "endsAt": {
+                    "description": "a future RFC 3339 time from which it no longer runs; omit it for no end",
                     "type": [
                       "null",
                       "string"
                     ]
                   },
                   "frequency": {
+                    "description": "hour (needs minute), day (at), week (at and weekdays), once (runAt) or custom (cron); a field of another frequency is refused",
                     "type": "string"
                   },
                   "minute": {
+                    "description": "for hour: the minute of each hour it runs at, 0 to 59",
                     "type": [
                       "null",
                       "integer"
                     ]
                   },
                   "runAt": {
+                    "description": "for once: the RFC 3339 time it runs at, in the future",
                     "type": [
                       "null",
                       "string"
                     ]
                   },
                   "timezone": {
+                    "description": "the IANA time zone the schedule is read in, such as Europe/Berlin",
                     "type": "string"
                   },
                   "weekdays": {
+                    "description": "for week: the days it runs on, from mon, tue, wed, thu, fri, sat and sun",
                     "items": {
                       "type": "string"
                     },
@@ -2572,8 +2635,10 @@
       "properties": {
         "agentConfig": {
           "additionalProperties": false,
+          "description": "which agent runs, its task, and optionally its model and sandbox; required unless resumeSessionId is sent",
           "properties": {
             "agent": {
+              "description": "the coding agent to run: the id of one of agents in get_agent_session_capabilities, such as claude",
               "type": "string"
             },
             "githubCli": {
@@ -2581,15 +2646,19 @@
               "type": "boolean"
             },
             "model": {
+              "description": "the model the agent runs, by id: on the platform model route one of the agent's models in get_agent_session_capabilities; default the workspace's default model",
               "type": "string"
             },
             "modelEndpoint": {
+              "description": "omit it: each agent has one registered model endpoint, and any other is refused",
               "type": "string"
             },
             "task": {
+              "description": "what the agent is to do, as its first prompt: at most 100,000 bytes",
               "type": "string"
             },
             "template": {
+              "description": "the sandbox template to run on, one of templates in get_agent_session_capabilities (agent, with 2 CPUs and 4 GB, or a larger one); default the workspace's defaultTemplate",
               "type": "string"
             }
           },
@@ -2600,21 +2669,25 @@
           "type": "object"
         },
         "attachmentIds": {
+          "description": "files to give the turn, by attachment id (att-…, from upload_agent_attachment): at most 10, each once",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "branch": {
+          "description": "the branch to push to, which must start with bex-agent/ and have at most 255 characters; default bex-agent/\u003cthe session's id\u003e. Ignored without repo",
           "type": "string"
         },
         "egressAllowlist": {
+          "description": "hosts to reach besides the ones the workspace's network tier allows (get_agent_environment): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included. A follow-up message names its own",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "idempotencyKey": {
+          "description": "makes a retried create harmless: for 24 hours the same key and request return the session the first attempt created, and the key with another request is refused (AGENT_SESSION_IDEMPOTENCY_KEY_REUSED). 1-128 printable ASCII characters, no spaces",
           "type": "string"
         },
         "maxSpendUSD": {
@@ -2638,9 +2711,11 @@
           "type": "string"
         },
         "repo": {
+          "description": "the GitHub repository to work on, as owner/name; omit it for a session with no repository, branch or pull request",
           "type": "string"
         },
         "resumeSessionId": {
+          "description": "wake this session (ags-…) as resume_agent_session does instead of creating one; the rest of the request is then ignored",
           "type": "string"
         },
         "secretNames": {
@@ -2694,12 +2769,14 @@
           "type": "array"
         },
         "tags": {
+          "description": "labels list_agent_sessions can filter by: at most 20, each [a-z0-9:_-]{1,64}",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "title": {
+          "description": "the session's display title, at most 200 characters; default the task's first line",
           "type": "string"
         }
       },
@@ -2713,6 +2790,7 @@
           "additionalProperties": false,
           "properties": {
             "agent": {
+              "description": "the coding agent to run: the id of one of agents in get_agent_session_capabilities, such as claude",
               "type": "string"
             },
             "githubCli": {
@@ -2723,15 +2801,19 @@
               ]
             },
             "model": {
+              "description": "the model the agent runs, by id: on the platform model route one of the agent's models in get_agent_session_capabilities; default the workspace's default model",
               "type": "string"
             },
             "modelEndpoint": {
+              "description": "omit it: each agent has one registered model endpoint, and any other is refused",
               "type": "string"
             },
             "task": {
+              "description": "what the agent is to do, as its first prompt: at most 100,000 bytes",
               "type": "string"
             },
             "template": {
+              "description": "the sandbox template to run on, one of templates in get_agent_session_capabilities (agent, with 2 CPUs and 4 GB, or a larger one); default the workspace's defaultTemplate",
               "type": "string"
             }
           },
@@ -3456,6 +3538,7 @@
       "additionalProperties": false,
       "properties": {
         "id": {
+          "description": "the agent session's id (ags-…, from list_agent_sessions)",
           "type": "string"
         }
       },
@@ -3608,6 +3691,7 @@
       "additionalProperties": false,
       "properties": {
         "id": {
+          "description": "the agent session's id (ags-…, from list_agent_sessions)",
           "type": "string"
         }
       },
@@ -3862,6 +3946,7 @@
       "additionalProperties": false,
       "properties": {
         "id": {
+          "description": "the agent session's id (ags-…, from list_agent_sessions)",
           "type": "string"
         }
       },
@@ -4017,6 +4102,7 @@
           "properties": {
             "agentConfig": {
               "additionalProperties": false,
+              "description": "which agent runs, and optionally its model and sandbox",
               "properties": {
                 "agent": {
                   "description": "a supported agent profile, as on a session create",
@@ -4030,9 +4116,11 @@
                   ]
                 },
                 "model": {
+                  "description": "the model the agent runs, by id: on the platform model route one of the agent's models in get_agent_session_capabilities; default the workspace's default model",
                   "type": "string"
                 },
                 "template": {
+                  "description": "the sandbox template to run on, one of templates in get_agent_session_capabilities (agent, with 2 CPUs and 4 GB, or a larger one); default the workspace's defaultTemplate",
                   "type": "string"
                 }
               },
@@ -4042,9 +4130,11 @@
               "type": "object"
             },
             "branch": {
+              "description": "the branch to push to, which must start with bex-agent/ and have at most 255 characters; default bex-agent/\u003cthe session's id\u003e. Ignored without repo",
               "type": "string"
             },
             "egressAllowlist": {
+              "description": "hosts to reach besides the ones the workspace's network tier allows (get_agent_environment): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included",
               "items": {
                 "type": "string"
               },
@@ -4061,6 +4151,7 @@
               ]
             },
             "outputRequired": {
+              "description": "default true when outputSchema is set: a run that ends without a valid result fails STRUCTURED_OUTPUT_MISSING",
               "type": [
                 "null",
                 "boolean"
@@ -4068,12 +4159,15 @@
             },
             "outputSchema": {
               "additionalProperties": true,
+              "description": "a JSON Schema object (at most 64 KiB, no external $ref) each run's result must satisfy; read the result from the session's outcome.result",
               "type": "object"
             },
             "repo": {
+              "description": "the GitHub repository to work on, as owner/name; omit it for a session with no repository, branch or pull request",
               "type": "string"
             },
             "secretNames": {
+              "description": "names of workspace agent secrets (list_agent_secrets) to give the agent as env vars, at most 20",
               "items": {
                 "type": "string"
               },
@@ -4083,6 +4177,7 @@
               ]
             },
             "skills": {
+              "description": "workspace skills (list_agent_skills) each run must follow, at most 5",
               "items": {
                 "additionalProperties": false,
                 "properties": {
@@ -4106,6 +4201,7 @@
               ]
             },
             "tags": {
+              "description": "labels list_agent_sessions can filter by: at most 20, each [a-z0-9:_-]{1,64}",
               "items": {
                 "type": "string"
               },
@@ -4115,9 +4211,11 @@
               ]
             },
             "task": {
+              "description": "what the agent is to do, as its first prompt: at most 100,000 bytes",
               "type": "string"
             },
             "title": {
+              "description": "the session's display title, at most 200 characters; default the task's first line",
               "type": "string"
             }
           },
@@ -4133,38 +4231,47 @@
             "properties": {
               "schedule": {
                 "additionalProperties": false,
+                "description": "when the automation runs",
                 "properties": {
                   "at": {
+                    "description": "for day and week: the time it runs at, 24-hour HH:MM",
                     "type": "string"
                   },
                   "cron": {
+                    "description": "for custom: five fields (minute hour day-of-month month day-of-week) that run no more often than every 5 minutes",
                     "type": "string"
                   },
                   "endsAt": {
+                    "description": "a future RFC 3339 time from which it no longer runs; omit it for no end",
                     "type": [
                       "null",
                       "string"
                     ]
                   },
                   "frequency": {
+                    "description": "hour (needs minute), day (at), week (at and weekdays), once (runAt) or custom (cron); a field of another frequency is refused",
                     "type": "string"
                   },
                   "minute": {
+                    "description": "for hour: the minute of each hour it runs at, 0 to 59",
                     "type": [
                       "null",
                       "integer"
                     ]
                   },
                   "runAt": {
+                    "description": "for once: the RFC 3339 time it runs at, in the future",
                     "type": [
                       "null",
                       "string"
                     ]
                   },
                   "timezone": {
+                    "description": "the IANA time zone the schedule is read in, such as Europe/Berlin",
                     "type": "string"
                   },
                   "weekdays": {
+                    "description": "for week: the days it runs on, from mon, tue, wed, thu, fri, sat and sun",
                     "items": {
                       "type": "string"
                     },
@@ -4703,6 +4810,7 @@
       "additionalProperties": false,
       "properties": {
         "id": {
+          "description": "the agent session's id (ags-…, from list_agent_sessions)",
           "type": "string"
         }
       },
@@ -4719,6 +4827,7 @@
           "additionalProperties": false,
           "properties": {
             "agent": {
+              "description": "the coding agent to run: the id of one of agents in get_agent_session_capabilities, such as claude",
               "type": "string"
             },
             "githubCli": {
@@ -4729,15 +4838,19 @@
               ]
             },
             "model": {
+              "description": "the model the agent runs, by id: on the platform model route one of the agent's models in get_agent_session_capabilities; default the workspace's default model",
               "type": "string"
             },
             "modelEndpoint": {
+              "description": "omit it: each agent has one registered model endpoint, and any other is refused",
               "type": "string"
             },
             "task": {
+              "description": "what the agent is to do, as its first prompt: at most 100,000 bytes",
               "type": "string"
             },
             "template": {
+              "description": "the sandbox template to run on, one of templates in get_agent_session_capabilities (agent, with 2 CPUs and 4 GB, or a larger one); default the workspace's defaultTemplate",
               "type": "string"
             }
           },
@@ -5523,6 +5636,7 @@
       "additionalProperties": false,
       "properties": {
         "id": {
+          "description": "the agent session's id (ags-…, from list_agent_sessions)",
           "type": "string"
         }
       },
@@ -5635,12 +5749,15 @@
       "additionalProperties": false,
       "properties": {
         "id": {
+          "description": "the agent session's id (ags-…, from list_agent_sessions)",
           "type": "string"
         },
         "toolCallId": {
+          "description": "the toolCallId of the transcript part, at most 512 bytes",
           "type": "string"
         },
         "turn": {
+          "description": "the turn of the transcript part, as get_agent_session_transcript reads it",
           "type": "integer"
         }
       },
@@ -5693,12 +5810,15 @@
       "additionalProperties": false,
       "properties": {
         "afterSeq": {
+          "description": "only the parts after this seq: the previous page's nextAfterSeq; omit it to read from the start",
           "type": "integer"
         },
         "id": {
+          "description": "the agent session's id (ags-…, from list_agent_sessions)",
           "type": "string"
         },
         "limit": {
+          "description": "parts per page; default 200, at most 1000. A page also ends at 4 MiB",
           "type": "integer"
         }
       },
@@ -5925,6 +6045,7 @@
       "additionalProperties": false,
       "properties": {
         "id": {
+          "description": "the agent session's id (ags-…, from list_agent_sessions)",
           "type": "string"
         }
       },
@@ -5948,6 +6069,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "agent": {
+                    "description": "the coding agent to run: the id of one of agents in get_agent_session_capabilities, such as claude",
                     "type": "string"
                   },
                   "githubCli": {
@@ -5958,15 +6080,19 @@
                     ]
                   },
                   "model": {
+                    "description": "the model the agent runs, by id: on the platform model route one of the agent's models in get_agent_session_capabilities; default the workspace's default model",
                     "type": "string"
                   },
                   "modelEndpoint": {
+                    "description": "omit it: each agent has one registered model endpoint, and any other is refused",
                     "type": "string"
                   },
                   "task": {
+                    "description": "what the agent is to do, as its first prompt: at most 100,000 bytes",
                     "type": "string"
                   },
                   "template": {
+                    "description": "the sandbox template to run on, one of templates in get_agent_session_capabilities (agent, with 2 CPUs and 4 GB, or a larger one); default the workspace's defaultTemplate",
                     "type": "string"
                   }
                 },
@@ -6759,6 +6885,7 @@
       "additionalProperties": false,
       "properties": {
         "id": {
+          "description": "the agent session's id (ags-…, from list_agent_sessions)",
           "type": "string"
         }
       },
@@ -6775,6 +6902,7 @@
           "additionalProperties": false,
           "properties": {
             "agent": {
+              "description": "the coding agent to run: the id of one of agents in get_agent_session_capabilities, such as claude",
               "type": "string"
             },
             "githubCli": {
@@ -6785,15 +6913,19 @@
               ]
             },
             "model": {
+              "description": "the model the agent runs, by id: on the platform model route one of the agent's models in get_agent_session_capabilities; default the workspace's default model",
               "type": "string"
             },
             "modelEndpoint": {
+              "description": "omit it: each agent has one registered model endpoint, and any other is refused",
               "type": "string"
             },
             "task": {
+              "description": "what the agent is to do, as its first prompt: at most 100,000 bytes",
               "type": "string"
             },
             "template": {
+              "description": "the sandbox template to run on, one of templates in get_agent_session_capabilities (agent, with 2 CPUs and 4 GB, or a larger one); default the workspace's defaultTemplate",
               "type": "string"
             }
           },
@@ -7416,6 +7548,7 @@
           "type": "string"
         },
         "limit": {
+          "description": "runs per page; default 50, at most 200",
           "type": "integer"
         },
         "ownerId": {
@@ -7538,6 +7671,7 @@
           "type": "string"
         },
         "limit": {
+          "description": "automations per page; default 50, at most 200",
           "type": "integer"
         },
         "mine": {
@@ -7623,6 +7757,7 @@
                 "properties": {
                   "agentConfig": {
                     "additionalProperties": false,
+                    "description": "which agent runs, and optionally its model and sandbox",
                     "properties": {
                       "agent": {
                         "description": "a supported agent profile, as on a session create",
@@ -7636,9 +7771,11 @@
                         ]
                       },
                       "model": {
+                        "description": "the model the agent runs, by id: on the platform model route one of the agent's models in get_agent_session_capabilities; default the workspace's default model",
                         "type": "string"
                       },
                       "template": {
+                        "description": "the sandbox template to run on, one of templates in get_agent_session_capabilities (agent, with 2 CPUs and 4 GB, or a larger one); default the workspace's defaultTemplate",
                         "type": "string"
                       }
                     },
@@ -7648,9 +7785,11 @@
                     "type": "object"
                   },
                   "branch": {
+                    "description": "the branch to push to, which must start with bex-agent/ and have at most 255 characters; default bex-agent/\u003cthe session's id\u003e. Ignored without repo",
                     "type": "string"
                   },
                   "egressAllowlist": {
+                    "description": "hosts to reach besides the ones the workspace's network tier allows (get_agent_environment): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included",
                     "items": {
                       "type": "string"
                     },
@@ -7667,6 +7806,7 @@
                     ]
                   },
                   "outputRequired": {
+                    "description": "default true when outputSchema is set: a run that ends without a valid result fails STRUCTURED_OUTPUT_MISSING",
                     "type": [
                       "null",
                       "boolean"
@@ -7674,12 +7814,15 @@
                   },
                   "outputSchema": {
                     "additionalProperties": true,
+                    "description": "a JSON Schema object (at most 64 KiB, no external $ref) each run's result must satisfy; read the result from the session's outcome.result",
                     "type": "object"
                   },
                   "repo": {
+                    "description": "the GitHub repository to work on, as owner/name; omit it for a session with no repository, branch or pull request",
                     "type": "string"
                   },
                   "secretNames": {
+                    "description": "names of workspace agent secrets (list_agent_secrets) to give the agent as env vars, at most 20",
                     "items": {
                       "type": "string"
                     },
@@ -7689,6 +7832,7 @@
                     ]
                   },
                   "skills": {
+                    "description": "workspace skills (list_agent_skills) each run must follow, at most 5",
                     "items": {
                       "additionalProperties": false,
                       "properties": {
@@ -7712,6 +7856,7 @@
                     ]
                   },
                   "tags": {
+                    "description": "labels list_agent_sessions can filter by: at most 20, each [a-z0-9:_-]{1,64}",
                     "items": {
                       "type": "string"
                     },
@@ -7721,9 +7866,11 @@
                     ]
                   },
                   "task": {
+                    "description": "what the agent is to do, as its first prompt: at most 100,000 bytes",
                     "type": "string"
                   },
                   "title": {
+                    "description": "the session's display title, at most 200 characters; default the task's first line",
                     "type": "string"
                   }
                 },
@@ -7739,38 +7886,47 @@
                   "properties": {
                     "schedule": {
                       "additionalProperties": false,
+                      "description": "when the automation runs",
                       "properties": {
                         "at": {
+                          "description": "for day and week: the time it runs at, 24-hour HH:MM",
                           "type": "string"
                         },
                         "cron": {
+                          "description": "for custom: five fields (minute hour day-of-month month day-of-week) that run no more often than every 5 minutes",
                           "type": "string"
                         },
                         "endsAt": {
+                          "description": "a future RFC 3339 time from which it no longer runs; omit it for no end",
                           "type": [
                             "null",
                             "string"
                           ]
                         },
                         "frequency": {
+                          "description": "hour (needs minute), day (at), week (at and weekdays), once (runAt) or custom (cron); a field of another frequency is refused",
                           "type": "string"
                         },
                         "minute": {
+                          "description": "for hour: the minute of each hour it runs at, 0 to 59",
                           "type": [
                             "null",
                             "integer"
                           ]
                         },
                         "runAt": {
+                          "description": "for once: the RFC 3339 time it runs at, in the future",
                           "type": [
                             "null",
                             "string"
                           ]
                         },
                         "timezone": {
+                          "description": "the IANA time zone the schedule is read in, such as Europe/Berlin",
                           "type": "string"
                         },
                         "weekdays": {
+                          "description": "for week: the days it runs on, from mon, tue, wed, thu, fri, sat and sun",
                           "items": {
                             "type": "string"
                           },
@@ -8297,6 +8453,7 @@
           "type": "string"
         },
         "limit": {
+          "description": "attachments per page; default and most 100",
           "type": "integer"
         },
         "turn": {
@@ -8390,6 +8547,7 @@
       "additionalProperties": false,
       "properties": {
         "id": {
+          "description": "the agent session's id (ags-…, from list_agent_sessions)",
           "type": "string"
         }
       },
@@ -8533,6 +8691,7 @@
       "additionalProperties": false,
       "properties": {
         "archived": {
+          "description": "false (the default) for sessions that are not archived, true for archived ones, all for both",
           "type": "string"
         },
         "automationId": {
@@ -8540,9 +8699,11 @@
           "type": "string"
         },
         "createdAfter": {
+          "description": "only sessions created after this RFC 3339 time (2026-01-02T15:04:05Z)",
           "type": "string"
         },
         "createdBefore": {
+          "description": "only sessions created before this RFC 3339 time (2026-01-02T15:04:05Z)",
           "type": "string"
         },
         "createdBy": {
@@ -8557,6 +8718,7 @@
           "type": "string"
         },
         "limit": {
+          "description": "sessions per page; default 50, at most 200",
           "type": "integer"
         },
         "mine": {
@@ -8571,6 +8733,7 @@
           "type": "string"
         },
         "phases": {
+          "description": "only sessions in these lifecycle phases: creating, running, resuming, redispatching, completed, failed, canceling, canceled",
           "items": {
             "type": "string"
           },
@@ -8584,15 +8747,18 @@
           "type": "array"
         },
         "repo": {
+          "description": "only sessions on this repository, as a session's repo reads: owner/name in lower case",
           "type": "string"
         },
         "states": {
+          "description": "only sessions in these states: working, succeeded, failed, canceled",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "tag": {
+          "description": "only sessions with this tag",
           "type": "string"
         }
       },
@@ -8610,6 +8776,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "agent": {
+                    "description": "the coding agent to run: the id of one of agents in get_agent_session_capabilities, such as claude",
                     "type": "string"
                   },
                   "githubCli": {
@@ -8620,15 +8787,19 @@
                     ]
                   },
                   "model": {
+                    "description": "the model the agent runs, by id: on the platform model route one of the agent's models in get_agent_session_capabilities; default the workspace's default model",
                     "type": "string"
                   },
                   "modelEndpoint": {
+                    "description": "omit it: each agent has one registered model endpoint, and any other is refused",
                     "type": "string"
                   },
                   "task": {
+                    "description": "what the agent is to do, as its first prompt: at most 100,000 bytes",
                     "type": "string"
                   },
                   "template": {
+                    "description": "the sandbox template to run on, one of templates in get_agent_session_capabilities (agent, with 2 CPUs and 4 GB, or a larger one); default the workspace's defaultTemplate",
                     "type": "string"
                   }
                 },
@@ -9699,6 +9870,7 @@
           "properties": {
             "agentConfig": {
               "additionalProperties": false,
+              "description": "which agent runs, and optionally its model and sandbox",
               "properties": {
                 "agent": {
                   "description": "a supported agent profile, as on a session create",
@@ -9712,9 +9884,11 @@
                   ]
                 },
                 "model": {
+                  "description": "the model the agent runs, by id: on the platform model route one of the agent's models in get_agent_session_capabilities; default the workspace's default model",
                   "type": "string"
                 },
                 "template": {
+                  "description": "the sandbox template to run on, one of templates in get_agent_session_capabilities (agent, with 2 CPUs and 4 GB, or a larger one); default the workspace's defaultTemplate",
                   "type": "string"
                 }
               },
@@ -9724,9 +9898,11 @@
               "type": "object"
             },
             "branch": {
+              "description": "the branch to push to, which must start with bex-agent/ and have at most 255 characters; default bex-agent/\u003cthe session's id\u003e. Ignored without repo",
               "type": "string"
             },
             "egressAllowlist": {
+              "description": "hosts to reach besides the ones the workspace's network tier allows (get_agent_environment): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included",
               "items": {
                 "type": "string"
               },
@@ -9743,6 +9919,7 @@
               ]
             },
             "outputRequired": {
+              "description": "default true when outputSchema is set: a run that ends without a valid result fails STRUCTURED_OUTPUT_MISSING",
               "type": [
                 "null",
                 "boolean"
@@ -9750,12 +9927,15 @@
             },
             "outputSchema": {
               "additionalProperties": true,
+              "description": "a JSON Schema object (at most 64 KiB, no external $ref) each run's result must satisfy; read the result from the session's outcome.result",
               "type": "object"
             },
             "repo": {
+              "description": "the GitHub repository to work on, as owner/name; omit it for a session with no repository, branch or pull request",
               "type": "string"
             },
             "secretNames": {
+              "description": "names of workspace agent secrets (list_agent_secrets) to give the agent as env vars, at most 20",
               "items": {
                 "type": "string"
               },
@@ -9765,6 +9945,7 @@
               ]
             },
             "skills": {
+              "description": "workspace skills (list_agent_skills) each run must follow, at most 5",
               "items": {
                 "additionalProperties": false,
                 "properties": {
@@ -9788,6 +9969,7 @@
               ]
             },
             "tags": {
+              "description": "labels list_agent_sessions can filter by: at most 20, each [a-z0-9:_-]{1,64}",
               "items": {
                 "type": "string"
               },
@@ -9797,9 +9979,11 @@
               ]
             },
             "task": {
+              "description": "what the agent is to do, as its first prompt: at most 100,000 bytes",
               "type": "string"
             },
             "title": {
+              "description": "the session's display title, at most 200 characters; default the task's first line",
               "type": "string"
             }
           },
@@ -9815,38 +9999,47 @@
             "properties": {
               "schedule": {
                 "additionalProperties": false,
+                "description": "when the automation runs",
                 "properties": {
                   "at": {
+                    "description": "for day and week: the time it runs at, 24-hour HH:MM",
                     "type": "string"
                   },
                   "cron": {
+                    "description": "for custom: five fields (minute hour day-of-month month day-of-week) that run no more often than every 5 minutes",
                     "type": "string"
                   },
                   "endsAt": {
+                    "description": "a future RFC 3339 time from which it no longer runs; omit it for no end",
                     "type": [
                       "null",
                       "string"
                     ]
                   },
                   "frequency": {
+                    "description": "hour (needs minute), day (at), week (at and weekdays), once (runAt) or custom (cron); a field of another frequency is refused",
                     "type": "string"
                   },
                   "minute": {
+                    "description": "for hour: the minute of each hour it runs at, 0 to 59",
                     "type": [
                       "null",
                       "integer"
                     ]
                   },
                   "runAt": {
+                    "description": "for once: the RFC 3339 time it runs at, in the future",
                     "type": [
                       "null",
                       "string"
                     ]
                   },
                   "timezone": {
+                    "description": "the IANA time zone the schedule is read in, such as Europe/Berlin",
                     "type": "string"
                   },
                   "weekdays": {
+                    "description": "for week: the days it runs on, from mon, tue, wed, thu, fri, sat and sun",
                     "items": {
                       "type": "string"
                     },
@@ -10001,6 +10194,7 @@
           "properties": {
             "agentConfig": {
               "additionalProperties": false,
+              "description": "which agent runs, and optionally its model and sandbox",
               "properties": {
                 "agent": {
                   "description": "a supported agent profile, as on a session create",
@@ -10014,9 +10208,11 @@
                   ]
                 },
                 "model": {
+                  "description": "the model the agent runs, by id: on the platform model route one of the agent's models in get_agent_session_capabilities; default the workspace's default model",
                   "type": "string"
                 },
                 "template": {
+                  "description": "the sandbox template to run on, one of templates in get_agent_session_capabilities (agent, with 2 CPUs and 4 GB, or a larger one); default the workspace's defaultTemplate",
                   "type": "string"
                 }
               },
@@ -10026,9 +10222,11 @@
               "type": "object"
             },
             "branch": {
+              "description": "the branch to push to, which must start with bex-agent/ and have at most 255 characters; default bex-agent/\u003cthe session's id\u003e. Ignored without repo",
               "type": "string"
             },
             "egressAllowlist": {
+              "description": "hosts to reach besides the ones the workspace's network tier allows (get_agent_environment): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included",
               "items": {
                 "type": "string"
               },
@@ -10045,6 +10243,7 @@
               ]
             },
             "outputRequired": {
+              "description": "default true when outputSchema is set: a run that ends without a valid result fails STRUCTURED_OUTPUT_MISSING",
               "type": [
                 "null",
                 "boolean"
@@ -10052,12 +10251,15 @@
             },
             "outputSchema": {
               "additionalProperties": true,
+              "description": "a JSON Schema object (at most 64 KiB, no external $ref) each run's result must satisfy; read the result from the session's outcome.result",
               "type": "object"
             },
             "repo": {
+              "description": "the GitHub repository to work on, as owner/name; omit it for a session with no repository, branch or pull request",
               "type": "string"
             },
             "secretNames": {
+              "description": "names of workspace agent secrets (list_agent_secrets) to give the agent as env vars, at most 20",
               "items": {
                 "type": "string"
               },
@@ -10067,6 +10269,7 @@
               ]
             },
             "skills": {
+              "description": "workspace skills (list_agent_skills) each run must follow, at most 5",
               "items": {
                 "additionalProperties": false,
                 "properties": {
@@ -10090,6 +10293,7 @@
               ]
             },
             "tags": {
+              "description": "labels list_agent_sessions can filter by: at most 20, each [a-z0-9:_-]{1,64}",
               "items": {
                 "type": "string"
               },
@@ -10099,9 +10303,11 @@
               ]
             },
             "task": {
+              "description": "what the agent is to do, as its first prompt: at most 100,000 bytes",
               "type": "string"
             },
             "title": {
+              "description": "the session's display title, at most 200 characters; default the task's first line",
               "type": "string"
             }
           },
@@ -10117,38 +10323,47 @@
             "properties": {
               "schedule": {
                 "additionalProperties": false,
+                "description": "when the automation runs",
                 "properties": {
                   "at": {
+                    "description": "for day and week: the time it runs at, 24-hour HH:MM",
                     "type": "string"
                   },
                   "cron": {
+                    "description": "for custom: five fields (minute hour day-of-month month day-of-week) that run no more often than every 5 minutes",
                     "type": "string"
                   },
                   "endsAt": {
+                    "description": "a future RFC 3339 time from which it no longer runs; omit it for no end",
                     "type": [
                       "null",
                       "string"
                     ]
                   },
                   "frequency": {
+                    "description": "hour (needs minute), day (at), week (at and weekdays), once (runAt) or custom (cron); a field of another frequency is refused",
                     "type": "string"
                   },
                   "minute": {
+                    "description": "for hour: the minute of each hour it runs at, 0 to 59",
                     "type": [
                       "null",
                       "integer"
                     ]
                   },
                   "runAt": {
+                    "description": "for once: the RFC 3339 time it runs at, in the future",
                     "type": [
                       "null",
                       "string"
                     ]
                   },
                   "timezone": {
+                    "description": "the IANA time zone the schedule is read in, such as Europe/Berlin",
                     "type": "string"
                   },
                   "weekdays": {
+                    "description": "for week: the days it runs on, from mon, tue, wed, thu, fri, sat and sun",
                     "items": {
                       "type": "string"
                     },
@@ -10222,6 +10437,7 @@
       "additionalProperties": false,
       "properties": {
         "id": {
+          "description": "the agent session's id (ags-…, from list_agent_sessions)",
           "type": "string"
         }
       },
@@ -10238,6 +10454,7 @@
           "additionalProperties": false,
           "properties": {
             "agent": {
+              "description": "the coding agent to run: the id of one of agents in get_agent_session_capabilities, such as claude",
               "type": "string"
             },
             "githubCli": {
@@ -10248,15 +10465,19 @@
               ]
             },
             "model": {
+              "description": "the model the agent runs, by id: on the platform model route one of the agent's models in get_agent_session_capabilities; default the workspace's default model",
               "type": "string"
             },
             "modelEndpoint": {
+              "description": "omit it: each agent has one registered model endpoint, and any other is refused",
               "type": "string"
             },
             "task": {
+              "description": "what the agent is to do, as its first prompt: at most 100,000 bytes",
               "type": "string"
             },
             "template": {
+              "description": "the sandbox template to run on, one of templates in get_agent_session_capabilities (agent, with 2 CPUs and 4 GB, or a larger one); default the workspace's defaultTemplate",
               "type": "string"
             }
           },
@@ -10968,18 +11189,21 @@
       "additionalProperties": false,
       "properties": {
         "attachmentIds": {
+          "description": "files to give the turn, by attachment id (att-…, from upload_agent_attachment): at most 10, each once",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "egressAllowlist": {
+          "description": "hosts to reach besides the ones the workspace's network tier allows (get_agent_environment): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included. Each message names its own: an earlier turn's are not kept",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "id": {
+          "description": "the agent session's id (ags-…, from list_agent_sessions)",
           "type": "string"
         },
         "idempotencyKey": {
@@ -11000,6 +11224,7 @@
           "type": "object"
         },
         "prompt": {
+          "description": "the message, at most 100,000 bytes",
           "type": "string"
         },
         "secretNames": {
@@ -11067,6 +11292,7 @@
           "additionalProperties": false,
           "properties": {
             "agent": {
+              "description": "the coding agent to run: the id of one of agents in get_agent_session_capabilities, such as claude",
               "type": "string"
             },
             "githubCli": {
@@ -11077,15 +11303,19 @@
               ]
             },
             "model": {
+              "description": "the model the agent runs, by id: on the platform model route one of the agent's models in get_agent_session_capabilities; default the workspace's default model",
               "type": "string"
             },
             "modelEndpoint": {
+              "description": "omit it: each agent has one registered model endpoint, and any other is refused",
               "type": "string"
             },
             "task": {
+              "description": "what the agent is to do, as its first prompt: at most 100,000 bytes",
               "type": "string"
             },
             "template": {
+              "description": "the sandbox template to run on, one of templates in get_agent_session_capabilities (agent, with 2 CPUs and 4 GB, or a larger one); default the workspace's defaultTemplate",
               "type": "string"
             }
           },
@@ -12007,6 +12237,7 @@
       "additionalProperties": false,
       "properties": {
         "id": {
+          "description": "the agent session's id (ags-…, from list_agent_sessions)",
           "type": "string"
         },
         "tags": {
@@ -12031,6 +12262,7 @@
           "additionalProperties": false,
           "properties": {
             "agent": {
+              "description": "the coding agent to run: the id of one of agents in get_agent_session_capabilities, such as claude",
               "type": "string"
             },
             "githubCli": {
@@ -12041,15 +12273,19 @@
               ]
             },
             "model": {
+              "description": "the model the agent runs, by id: on the platform model route one of the agent's models in get_agent_session_capabilities; default the workspace's default model",
               "type": "string"
             },
             "modelEndpoint": {
+              "description": "omit it: each agent has one registered model endpoint, and any other is refused",
               "type": "string"
             },
             "task": {
+              "description": "what the agent is to do, as its first prompt: at most 100,000 bytes",
               "type": "string"
             },
             "template": {
+              "description": "the sandbox template to run on, one of templates in get_agent_session_capabilities (agent, with 2 CPUs and 4 GB, or a larger one); default the workspace's defaultTemplate",
               "type": "string"
             }
           },
@@ -12665,8 +12901,10 @@
       "properties": {
         "agentConfig": {
           "additionalProperties": false,
+          "description": "which agent runs, its task, and optionally its model and sandbox; required unless resumeSessionId is sent",
           "properties": {
             "agent": {
+              "description": "the coding agent to run: the id of one of agents in get_agent_session_capabilities, such as claude",
               "type": "string"
             },
             "githubCli": {
@@ -12674,15 +12912,19 @@
               "type": "boolean"
             },
             "model": {
+              "description": "the model the agent runs, by id: on the platform model route one of the agent's models in get_agent_session_capabilities; default the workspace's default model",
               "type": "string"
             },
             "modelEndpoint": {
+              "description": "omit it: each agent has one registered model endpoint, and any other is refused",
               "type": "string"
             },
             "task": {
+              "description": "what the agent is to do, as its first prompt: at most 100,000 bytes",
               "type": "string"
             },
             "template": {
+              "description": "the sandbox template to run on, one of templates in get_agent_session_capabilities (agent, with 2 CPUs and 4 GB, or a larger one); default the workspace's defaultTemplate",
               "type": "string"
             }
           },
@@ -12693,21 +12935,25 @@
           "type": "object"
         },
         "attachmentIds": {
+          "description": "files to give the turn, by attachment id (att-…, from upload_agent_attachment): at most 10, each once",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "branch": {
+          "description": "the branch to push to, which must start with bex-agent/ and have at most 255 characters; default bex-agent/\u003cthe session's id\u003e. Ignored without repo",
           "type": "string"
         },
         "egressAllowlist": {
+          "description": "hosts to reach besides the ones the workspace's network tier allows (get_agent_environment): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included. A follow-up message names its own",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "idempotencyKey": {
+          "description": "makes a retried create harmless: for 24 hours the same key and request return the session the first attempt created, and the key with another request is refused (AGENT_SESSION_IDEMPOTENCY_KEY_REUSED). 1-128 printable ASCII characters, no spaces",
           "type": "string"
         },
         "maxSpendUSD": {
@@ -12731,9 +12977,11 @@
           "type": "string"
         },
         "repo": {
+          "description": "the GitHub repository to work on, as owner/name; omit it for a session with no repository, branch or pull request",
           "type": "string"
         },
         "resumeSessionId": {
+          "description": "wake this session (ags-…) as resume_agent_session does instead of creating one; the rest of the request is then ignored",
           "type": "string"
         },
         "secretNames": {
@@ -12787,12 +13035,14 @@
           "type": "array"
         },
         "tags": {
+          "description": "labels list_agent_sessions can filter by: at most 20, each [a-z0-9:_-]{1,64}",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "title": {
+          "description": "the session's display title, at most 200 characters; default the task's first line",
           "type": "string"
         }
       },
@@ -12806,6 +13056,7 @@
           "additionalProperties": false,
           "properties": {
             "agent": {
+              "description": "the coding agent to run: the id of one of agents in get_agent_session_capabilities, such as claude",
               "type": "string"
             },
             "githubCli": {
@@ -12816,15 +13067,19 @@
               ]
             },
             "model": {
+              "description": "the model the agent runs, by id: on the platform model route one of the agent's models in get_agent_session_capabilities; default the workspace's default model",
               "type": "string"
             },
             "modelEndpoint": {
+              "description": "omit it: each agent has one registered model endpoint, and any other is refused",
               "type": "string"
             },
             "task": {
+              "description": "what the agent is to do, as its first prompt: at most 100,000 bytes",
               "type": "string"
             },
             "template": {
+              "description": "the sandbox template to run on, one of templates in get_agent_session_capabilities (agent, with 2 CPUs and 4 GB, or a larger one); default the workspace's defaultTemplate",
               "type": "string"
             }
           },
@@ -13439,18 +13694,21 @@
       "additionalProperties": false,
       "properties": {
         "attachmentIds": {
+          "description": "files to give the turn, by attachment id (att-…, from upload_agent_attachment): at most 10, each once",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "egressAllowlist": {
+          "description": "hosts to reach besides the ones the workspace's network tier allows (get_agent_environment): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included. Each message names its own: an earlier turn's are not kept",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "id": {
+          "description": "the agent session's id (ags-…, from list_agent_sessions)",
           "type": "string"
         },
         "idempotencyKey": {
@@ -13471,6 +13729,7 @@
           "type": "object"
         },
         "prompt": {
+          "description": "the message, at most 100,000 bytes",
           "type": "string"
         },
         "secretNames": {
@@ -13538,6 +13797,7 @@
           "additionalProperties": false,
           "properties": {
             "agent": {
+              "description": "the coding agent to run: the id of one of agents in get_agent_session_capabilities, such as claude",
               "type": "string"
             },
             "githubCli": {
@@ -13548,15 +13808,19 @@
               ]
             },
             "model": {
+              "description": "the model the agent runs, by id: on the platform model route one of the agent's models in get_agent_session_capabilities; default the workspace's default model",
               "type": "string"
             },
             "modelEndpoint": {
+              "description": "omit it: each agent has one registered model endpoint, and any other is refused",
               "type": "string"
             },
             "task": {
+              "description": "what the agent is to do, as its first prompt: at most 100,000 bytes",
               "type": "string"
             },
             "template": {
+              "description": "the sandbox template to run on, one of templates in get_agent_session_capabilities (agent, with 2 CPUs and 4 GB, or a larger one); default the workspace's defaultTemplate",
               "type": "string"
             }
           },
@@ -14252,6 +14516,7 @@
           "properties": {
             "agentConfig": {
               "additionalProperties": false,
+              "description": "which agent runs, and optionally its model and sandbox",
               "properties": {
                 "agent": {
                   "description": "a supported agent profile, as on a session create",
@@ -14265,9 +14530,11 @@
                   ]
                 },
                 "model": {
+                  "description": "the model the agent runs, by id: on the platform model route one of the agent's models in get_agent_session_capabilities; default the workspace's default model",
                   "type": "string"
                 },
                 "template": {
+                  "description": "the sandbox template to run on, one of templates in get_agent_session_capabilities (agent, with 2 CPUs and 4 GB, or a larger one); default the workspace's defaultTemplate",
                   "type": "string"
                 }
               },
@@ -14277,9 +14544,11 @@
               "type": "object"
             },
             "branch": {
+              "description": "the branch to push to, which must start with bex-agent/ and have at most 255 characters; default bex-agent/\u003cthe session's id\u003e. Ignored without repo",
               "type": "string"
             },
             "egressAllowlist": {
+              "description": "hosts to reach besides the ones the workspace's network tier allows (get_agent_environment): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included",
               "items": {
                 "type": "string"
               },
@@ -14296,6 +14565,7 @@
               ]
             },
             "outputRequired": {
+              "description": "default true when outputSchema is set: a run that ends without a valid result fails STRUCTURED_OUTPUT_MISSING",
               "type": [
                 "null",
                 "boolean"
@@ -14303,12 +14573,15 @@
             },
             "outputSchema": {
               "additionalProperties": true,
+              "description": "a JSON Schema object (at most 64 KiB, no external $ref) each run's result must satisfy; read the result from the session's outcome.result",
               "type": "object"
             },
             "repo": {
+              "description": "the GitHub repository to work on, as owner/name; omit it for a session with no repository, branch or pull request",
               "type": "string"
             },
             "secretNames": {
+              "description": "names of workspace agent secrets (list_agent_secrets) to give the agent as env vars, at most 20",
               "items": {
                 "type": "string"
               },
@@ -14318,6 +14591,7 @@
               ]
             },
             "skills": {
+              "description": "workspace skills (list_agent_skills) each run must follow, at most 5",
               "items": {
                 "additionalProperties": false,
                 "properties": {
@@ -14341,6 +14615,7 @@
               ]
             },
             "tags": {
+              "description": "labels list_agent_sessions can filter by: at most 20, each [a-z0-9:_-]{1,64}",
               "items": {
                 "type": "string"
               },
@@ -14350,9 +14625,11 @@
               ]
             },
             "task": {
+              "description": "what the agent is to do, as its first prompt: at most 100,000 bytes",
               "type": "string"
             },
             "title": {
+              "description": "the session's display title, at most 200 characters; default the task's first line",
               "type": "string"
             }
           },
@@ -14368,38 +14645,47 @@
             "properties": {
               "schedule": {
                 "additionalProperties": false,
+                "description": "when the automation runs",
                 "properties": {
                   "at": {
+                    "description": "for day and week: the time it runs at, 24-hour HH:MM",
                     "type": "string"
                   },
                   "cron": {
+                    "description": "for custom: five fields (minute hour day-of-month month day-of-week) that run no more often than every 5 minutes",
                     "type": "string"
                   },
                   "endsAt": {
+                    "description": "a future RFC 3339 time from which it no longer runs; omit it for no end",
                     "type": [
                       "null",
                       "string"
                     ]
                   },
                   "frequency": {
+                    "description": "hour (needs minute), day (at), week (at and weekdays), once (runAt) or custom (cron); a field of another frequency is refused",
                     "type": "string"
                   },
                   "minute": {
+                    "description": "for hour: the minute of each hour it runs at, 0 to 59",
                     "type": [
                       "null",
                       "integer"
                     ]
                   },
                   "runAt": {
+                    "description": "for once: the RFC 3339 time it runs at, in the future",
                     "type": [
                       "null",
                       "string"
                     ]
                   },
                   "timezone": {
+                    "description": "the IANA time zone the schedule is read in, such as Europe/Berlin",
                     "type": "string"
                   },
                   "weekdays": {
+                    "description": "for week: the days it runs on, from mon, tue, wed, thu, fri, sat and sun",
                     "items": {
                       "type": "string"
                     },
@@ -14473,6 +14759,7 @@
       "additionalProperties": false,
       "properties": {
         "id": {
+          "description": "the agent session's id (ags-…, from list_agent_sessions)",
           "type": "string"
         }
       },
@@ -14489,6 +14776,7 @@
           "additionalProperties": false,
           "properties": {
             "agent": {
+              "description": "the coding agent to run: the id of one of agents in get_agent_session_capabilities, such as claude",
               "type": "string"
             },
             "githubCli": {
@@ -14499,15 +14787,19 @@
               ]
             },
             "model": {
+              "description": "the model the agent runs, by id: on the platform model route one of the agent's models in get_agent_session_capabilities; default the workspace's default model",
               "type": "string"
             },
             "modelEndpoint": {
+              "description": "omit it: each agent has one registered model endpoint, and any other is refused",
               "type": "string"
             },
             "task": {
+              "description": "what the agent is to do, as its first prompt: at most 100,000 bytes",
               "type": "string"
             },
             "template": {
+              "description": "the sandbox template to run on, one of templates in get_agent_session_capabilities (agent, with 2 CPUs and 4 GB, or a larger one); default the workspace's defaultTemplate",
               "type": "string"
             }
           },
@@ -15168,6 +15460,7 @@
           "properties": {
             "agentConfig": {
               "additionalProperties": false,
+              "description": "which agent runs, and optionally its model and sandbox",
               "properties": {
                 "agent": {
                   "description": "a supported agent profile, as on a session create",
@@ -15178,9 +15471,11 @@
                   "type": "boolean"
                 },
                 "model": {
+                  "description": "the model the agent runs, by id: on the platform model route one of the agent's models in get_agent_session_capabilities; default the workspace's default model",
                   "type": "string"
                 },
                 "template": {
+                  "description": "the sandbox template to run on, one of templates in get_agent_session_capabilities (agent, with 2 CPUs and 4 GB, or a larger one); default the workspace's defaultTemplate",
                   "type": "string"
                 }
               },
@@ -15190,9 +15485,11 @@
               "type": "object"
             },
             "branch": {
+              "description": "the branch to push to, which must start with bex-agent/ and have at most 255 characters; default bex-agent/\u003cthe session's id\u003e. Ignored without repo",
               "type": "string"
             },
             "egressAllowlist": {
+              "description": "hosts to reach besides the ones the workspace's network tier allows (get_agent_environment): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included",
               "items": {
                 "type": "string"
               },
@@ -15203,22 +15500,27 @@
               "type": "number"
             },
             "outputRequired": {
+              "description": "default true when outputSchema is set: a run that ends without a valid result fails STRUCTURED_OUTPUT_MISSING",
               "type": "boolean"
             },
             "outputSchema": {
               "additionalProperties": true,
+              "description": "a JSON Schema object (at most 64 KiB, no external $ref) each run's result must satisfy; read the result from the session's outcome.result",
               "type": "object"
             },
             "repo": {
+              "description": "the GitHub repository to work on, as owner/name; omit it for a session with no repository, branch or pull request",
               "type": "string"
             },
             "secretNames": {
+              "description": "names of workspace agent secrets (list_agent_secrets) to give the agent as env vars, at most 20",
               "items": {
                 "type": "string"
               },
               "type": "array"
             },
             "skills": {
+              "description": "workspace skills (list_agent_skills) each run must follow, at most 5",
               "items": {
                 "additionalProperties": false,
                 "properties": {
@@ -15239,15 +15541,18 @@
               "type": "array"
             },
             "tags": {
+              "description": "labels list_agent_sessions can filter by: at most 20, each [a-z0-9:_-]{1,64}",
               "items": {
                 "type": "string"
               },
               "type": "array"
             },
             "task": {
+              "description": "what the agent is to do, as its first prompt: at most 100,000 bytes",
               "type": "string"
             },
             "title": {
+              "description": "the session's display title, at most 200 characters; default the task's first line",
               "type": "string"
             }
           },
@@ -15264,29 +15569,38 @@
             "properties": {
               "schedule": {
                 "additionalProperties": false,
+                "description": "when the automation runs",
                 "properties": {
                   "at": {
+                    "description": "for day and week: the time it runs at, 24-hour HH:MM",
                     "type": "string"
                   },
                   "cron": {
+                    "description": "for custom: five fields (minute hour day-of-month month day-of-week) that run no more often than every 5 minutes",
                     "type": "string"
                   },
                   "endsAt": {
+                    "description": "a future RFC 3339 time from which it no longer runs; omit it for no end",
                     "type": "string"
                   },
                   "frequency": {
+                    "description": "hour (needs minute), day (at), week (at and weekdays), once (runAt) or custom (cron); a field of another frequency is refused",
                     "type": "string"
                   },
                   "minute": {
+                    "description": "for hour: the minute of each hour it runs at, 0 to 59",
                     "type": "integer"
                   },
                   "runAt": {
+                    "description": "for once: the RFC 3339 time it runs at, in the future",
                     "type": "string"
                   },
                   "timezone": {
+                    "description": "the IANA time zone the schedule is read in, such as Europe/Berlin",
                     "type": "string"
                   },
                   "weekdays": {
+                    "description": "for week: the days it runs on, from mon, tue, wed, thu, fri, sat and sun",
                     "items": {
                       "type": "string"
                     },
@@ -15386,6 +15700,7 @@
           "properties": {
             "agentConfig": {
               "additionalProperties": false,
+              "description": "which agent runs, and optionally its model and sandbox",
               "properties": {
                 "agent": {
                   "description": "a supported agent profile, as on a session create",
@@ -15399,9 +15714,11 @@
                   ]
                 },
                 "model": {
+                  "description": "the model the agent runs, by id: on the platform model route one of the agent's models in get_agent_session_capabilities; default the workspace's default model",
                   "type": "string"
                 },
                 "template": {
+                  "description": "the sandbox template to run on, one of templates in get_agent_session_capabilities (agent, with 2 CPUs and 4 GB, or a larger one); default the workspace's defaultTemplate",
                   "type": "string"
                 }
               },
@@ -15411,9 +15728,11 @@
               "type": "object"
             },
             "branch": {
+              "description": "the branch to push to, which must start with bex-agent/ and have at most 255 characters; default bex-agent/\u003cthe session's id\u003e. Ignored without repo",
               "type": "string"
             },
             "egressAllowlist": {
+              "description": "hosts to reach besides the ones the workspace's network tier allows (get_agent_environment): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included",
               "items": {
                 "type": "string"
               },
@@ -15430,6 +15749,7 @@
               ]
             },
             "outputRequired": {
+              "description": "default true when outputSchema is set: a run that ends without a valid result fails STRUCTURED_OUTPUT_MISSING",
               "type": [
                 "null",
                 "boolean"
@@ -15437,12 +15757,15 @@
             },
             "outputSchema": {
               "additionalProperties": true,
+              "description": "a JSON Schema object (at most 64 KiB, no external $ref) each run's result must satisfy; read the result from the session's outcome.result",
               "type": "object"
             },
             "repo": {
+              "description": "the GitHub repository to work on, as owner/name; omit it for a session with no repository, branch or pull request",
               "type": "string"
             },
             "secretNames": {
+              "description": "names of workspace agent secrets (list_agent_secrets) to give the agent as env vars, at most 20",
               "items": {
                 "type": "string"
               },
@@ -15452,6 +15775,7 @@
               ]
             },
             "skills": {
+              "description": "workspace skills (list_agent_skills) each run must follow, at most 5",
               "items": {
                 "additionalProperties": false,
                 "properties": {
@@ -15475,6 +15799,7 @@
               ]
             },
             "tags": {
+              "description": "labels list_agent_sessions can filter by: at most 20, each [a-z0-9:_-]{1,64}",
               "items": {
                 "type": "string"
               },
@@ -15484,9 +15809,11 @@
               ]
             },
             "task": {
+              "description": "what the agent is to do, as its first prompt: at most 100,000 bytes",
               "type": "string"
             },
             "title": {
+              "description": "the session's display title, at most 200 characters; default the task's first line",
               "type": "string"
             }
           },
@@ -15502,38 +15829,47 @@
             "properties": {
               "schedule": {
                 "additionalProperties": false,
+                "description": "when the automation runs",
                 "properties": {
                   "at": {
+                    "description": "for day and week: the time it runs at, 24-hour HH:MM",
                     "type": "string"
                   },
                   "cron": {
+                    "description": "for custom: five fields (minute hour day-of-month month day-of-week) that run no more often than every 5 minutes",
                     "type": "string"
                   },
                   "endsAt": {
+                    "description": "a future RFC 3339 time from which it no longer runs; omit it for no end",
                     "type": [
                       "null",
                       "string"
                     ]
                   },
                   "frequency": {
+                    "description": "hour (needs minute), day (at), week (at and weekdays), once (runAt) or custom (cron); a field of another frequency is refused",
                     "type": "string"
                   },
                   "minute": {
+                    "description": "for hour: the minute of each hour it runs at, 0 to 59",
                     "type": [
                       "null",
                       "integer"
                     ]
                   },
                   "runAt": {
+                    "description": "for once: the RFC 3339 time it runs at, in the future",
                     "type": [
                       "null",
                       "string"
                     ]
                   },
                   "timezone": {
+                    "description": "the IANA time zone the schedule is read in, such as Europe/Berlin",
                     "type": "string"
                   },
                   "weekdays": {
+                    "description": "for week: the days it runs on, from mon, tue, wed, thu, fri, sat and sun",
                     "items": {
                       "type": "string"
                     },
@@ -15636,12 +15972,14 @@
           "type": "boolean"
         },
         "customHosts": {
+          "description": "replaces the hosts the custom tier adds: exact public hostnames, with no scheme, port, path or wildcard, at most 32; [] clears them",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "defaultModel": {
+          "description": "the model of a session that names none: a model id of at most 255 characters, on the platform model route one of the environment's enabledModels. An empty string returns to the provider's default",
           "type": "string"
         },
         "defaultTemplate": {
@@ -15686,6 +16024,7 @@
           "type": "string"
         },
         "networkTier": {
+          "description": "which hosts sessions can reach: registries (GitHub and the package registries, the default), custom (those and customHosts) or full (any public host)",
           "type": "string"
         },
         "ownerId": {
@@ -16049,6 +16388,7 @@
           "type": "object"
         },
         "id": {
+          "description": "the agent session's id (ags-…, from list_agent_sessions)",
           "type": "string"
         },
         "resetGithubCli": {
@@ -16069,6 +16409,7 @@
           "additionalProperties": false,
           "properties": {
             "agent": {
+              "description": "the coding agent to run: the id of one of agents in get_agent_session_capabilities, such as claude",
               "type": "string"
             },
             "githubCli": {
@@ -16079,15 +16420,19 @@
               ]
             },
             "model": {
+              "description": "the model the agent runs, by id: on the platform model route one of the agent's models in get_agent_session_capabilities; default the workspace's default model",
               "type": "string"
             },
             "modelEndpoint": {
+              "description": "omit it: each agent has one registered model endpoint, and any other is refused",
               "type": "string"
             },
             "task": {
+              "description": "what the agent is to do, as its first prompt: at most 100,000 bytes",
               "type": "string"
             },
             "template": {
+              "description": "the sandbox template to run on, one of templates in get_agent_session_capabilities (agent, with 2 CPUs and 4 GB, or a larger one); default the workspace's defaultTemplate",
               "type": "string"
             }
           },
@@ -16902,15 +17247,18 @@
       "additionalProperties": false,
       "properties": {
         "ids": {
+          "description": "the agent sessions to wait for (ags-…), 1 to 20",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "timeoutSeconds": {
+          "description": "the longest to wait, 1 to 25 seconds; default 25",
           "type": "integer"
         },
         "until": {
+          "description": "all (the default) returns when every session has settled, any when the first one has",
           "type": "string"
         }
       },

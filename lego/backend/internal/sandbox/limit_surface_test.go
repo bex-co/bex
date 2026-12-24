@@ -428,3 +428,47 @@ func TestOmittedGroupLimitKeepsTheDefaultPage(t *testing.T) {
 		t.Errorf("MCP omitted limit returned %d groups, want all 3 in the default page", got)
 	}
 }
+
+// TestSpawnSandboxArgumentsStateTheirLimits holds the literal numbers in
+// spawn_sandbox's argument descriptions to the constants its validation
+// enforces: an agent reads only the description (w34-routine/564).
+func TestSpawnSandboxArgumentsStateTheirLimits(t *testing.T) {
+	listed, err := mcpClient(t, &Service{}).ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	var schema struct {
+		Properties map[string]struct {
+			Description string `json:"description"`
+		} `json:"properties"`
+	}
+	for _, tool := range listed.Tools {
+		if tool.Name != "spawn_sandbox" {
+			continue
+		}
+		raw, err := json.Marshal(tool.InputSchema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(raw, &schema); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for argument, stated := range map[string][]string{
+		"timeoutSeconds":     {"0 for no timeout", fmt.Sprintf("%d to %d", minSandboxTimeout, maxSandboxTimeout), fmt.Sprintf("Default %d", defaultSandboxTimeout)},
+		"idleTimeoutSeconds": {"0 to never suspend", fmt.Sprintf("%d to %d", minIdleTimeout, maxIdleTimeout), fmt.Sprintf("Default %d", defaultIdleTimeout)},
+		"plan":               append(planNames(), "Default "+string(DefaultPlan)),
+		"name":               {fmt.Sprintf("at most %d characters", maxSandboxName), "Names are not unique"},
+		"env":                {fmt.Sprintf("at most %d,", maxSandboxEnvVars), fmt.Sprintf("%d KB", maxSandboxEnvBytes/1024)},
+		"exposedPorts":       {fmt.Sprintf("at most %d,", MaxExposedPorts)},
+		"region":             {"has no effect"},
+		"template":           {"default base"},
+	} {
+		description := schema.Properties[argument].Description
+		for _, want := range stated {
+			if !strings.Contains(description, want) {
+				t.Errorf("spawn_sandbox %s = %q, want it to state %q", argument, description, want)
+			}
+		}
+	}
+}

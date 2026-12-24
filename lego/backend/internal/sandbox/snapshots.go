@@ -163,12 +163,12 @@ type SnapshotEnvelope struct {
 // CreateSnapshotRequest is the body of Render's create-sandbox-snapshot.
 type CreateSnapshotRequest struct {
 	// Kind is `filesystem`; empty is Render's default, `runtime`.
-	Kind string  `json:"kind,omitempty"`
-	Name *string `json:"name,omitempty"`
+	Kind string  `json:"kind,omitempty" jsonschema:"must be filesystem: omitted, it is Render's default, runtime, which bex cannot capture and refuses"`
+	Name *string `json:"name,omitempty" jsonschema:"the name spawn_sandbox's snapshotName finds the snapshot by: 1 to 64 characters, not starting with snp-. Several snapshots can share one"`
 	// TTLSeconds is the lifetime after the last use (0 keeps the snapshot
 	// until it is deleted); ExpiresAt is its deprecated form.
-	TTLSeconds *int64     `json:"ttlSeconds,omitempty"`
-	ExpiresAt  *time.Time `json:"expiresAt,omitempty"`
+	TTLSeconds *int64     `json:"ttlSeconds,omitempty" jsonschema:"how long the snapshot lives after its last use, in seconds: 0 keeps it until it is deleted, and the most is 3153600000 (100 years). Default 2592000 (30 days). Not with expiresAt"`
+	ExpiresAt  *time.Time `json:"expiresAt,omitempty" jsonschema:"deprecated, send ttlSeconds: a future RFC 3339 time; the snapshot then lives as long after its last use as that is from now"`
 	// invalid is an argument the GraphQL adapter could not read (an
 	// expiresAt that is no time), refused once the caller is authorized, so
 	// a caller with no access reads that refusal (w34-routine/389).

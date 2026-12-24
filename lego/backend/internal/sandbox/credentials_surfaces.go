@@ -246,7 +246,7 @@ func (s *Service) credentialMutationFields() graphql.Fields {
 }
 
 type listGroupCredentialsArgs struct {
-	SandboxGroupID string `json:"sandboxGroupId"`
+	SandboxGroupID string `json:"sandboxGroupId" jsonschema:"the sandbox group's id (sbg-…, from list_sandbox_groups)"`
 }
 
 type listGroupCredentialsResult struct {
@@ -254,8 +254,8 @@ type listGroupCredentialsResult struct {
 }
 
 type getGroupCredentialArgs struct {
-	SandboxGroupID string `json:"sandboxGroupId"`
-	CredentialID   string `json:"credentialId"`
+	SandboxGroupID string `json:"sandboxGroupId" jsonschema:"the sandbox group's id (sbg-…, from list_sandbox_groups)"`
+	CredentialID   string `json:"credentialId" jsonschema:"the credential's id, as you named it (list_sandbox_group_credentials)"`
 }
 
 type listGroupCredentialVersionsResult struct {
@@ -263,20 +263,20 @@ type listGroupCredentialVersionsResult struct {
 }
 
 type createGroupCredentialArgs struct {
-	SandboxGroupID string `json:"sandboxGroupId"`
+	SandboxGroupID string `json:"sandboxGroupId" jsonschema:"the sandbox group's id (sbg-…, from list_sandbox_groups)"`
 	CreateGroupCredentialRequest
 }
 
 type updateGroupCredentialArgs struct {
-	SandboxGroupID string `json:"sandboxGroupId"`
-	CredentialID   string `json:"credentialId"`
+	SandboxGroupID string `json:"sandboxGroupId" jsonschema:"the sandbox group's id (sbg-…, from list_sandbox_groups)"`
+	CredentialID   string `json:"credentialId" jsonschema:"the credential's id, as you named it (list_sandbox_group_credentials)"`
 	UpdateGroupCredentialRequest
 }
 
 type restoreGroupCredentialArgs struct {
-	SandboxGroupID string `json:"sandboxGroupId"`
-	CredentialID   string `json:"credentialId"`
-	VersionID      int64  `json:"versionId"`
+	SandboxGroupID string `json:"sandboxGroupId" jsonschema:"the sandbox group's id (sbg-…, from list_sandbox_groups)"`
+	CredentialID   string `json:"credentialId" jsonschema:"the credential's id, as you named it (list_sandbox_group_credentials)"`
+	VersionID      int64  `json:"versionId" jsonschema:"the version to restore, by id (list_sandbox_group_credential_versions)"`
 }
 
 func (s *Service) registerCredentialMCP(server *mcp.Server) {

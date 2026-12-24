@@ -29,9 +29,9 @@ const (
 
 // WaitRequest is wait_agent_sessions' input.
 type WaitRequest struct {
-	IDs            []string `json:"ids"`
-	Until          string   `json:"until,omitempty"`
-	TimeoutSeconds *int     `json:"timeoutSeconds,omitempty"`
+	IDs            []string `json:"ids" jsonschema:"the agent sessions to wait for (ags-…), 1 to 20"`
+	Until          string   `json:"until,omitempty" jsonschema:"all (the default) returns when every session has settled, any when the first one has"`
+	TimeoutSeconds *int     `json:"timeoutSeconds,omitempty" jsonschema:"the longest to wait, 1 to 25 seconds; default 25"`
 }
 
 // WaitSession is one waited-on session's id, state and outcome.

@@ -26,52 +26,36 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/mcputil"
 )
 
-// spawnSandboxArgs is the MCP input for spawn_sandbox. Template selects a
-// registered image; plan is the Render-compatible size; ownerId scopes the
-// workspace (empty => the caller's default).
+// spawnSandboxArgs is the MCP input for spawn_sandbox, Render's create-sandbox
+// body plus template. TestSpawnSandboxArgumentsStateTheirLimits holds the
+// limits its descriptions state to the ones Create enforces.
 type spawnSandboxArgs struct {
-	Template string `json:"template,omitempty"`
-	Plan     string `json:"plan,omitempty"`
-	OwnerID  string `json:"ownerId,omitempty"`
-	Region   string `json:"region,omitempty"`
-	// TimeoutSeconds: omitted = 86400 s, 0 = no timeout (see resolveTimeout).
-	TimeoutSeconds *int `json:"timeoutSeconds,omitempty"`
-	// IdleTimeoutSeconds: omitted = 900 s, 0 disables idle suspension (see
-	// resolveIdleTimeout).
-	IdleTimeoutSeconds *int           `json:"idleTimeoutSeconds,omitempty"`
-	NetworkPolicy      *NetworkPolicy `json:"networkPolicy,omitempty"`
-	// Name is Render's optional, non-unique sandbox name (at most 64
-	// characters, never sbx-…).
-	Name string `json:"name,omitempty"`
-	// Env is Render's create-time env: injected into the sandbox, never read back.
-	Env map[string]string `json:"env,omitempty"`
-	// SandboxGroupID is the group to create in (w22/m311); omitted = the
-	// workspace's default group.
-	SandboxGroupID string `json:"sandboxGroupId,omitempty"`
-	// BuildID or BuildName starts from an image imported into that group
-	// (import_sandbox_image, w2/m358).
-	BuildID   string `json:"buildId,omitempty"`
-	BuildName string `json:"buildName,omitempty"`
-	// SnapshotID or SnapshotName starts from a snapshot of that group
-	// (create_sandbox_snapshot, w32/m285).
-	SnapshotID   string `json:"snapshotId,omitempty"`
-	SnapshotName string `json:"snapshotName,omitempty"`
-	// ExposedPorts are served at public URLs from the start (w22/m939).
-	ExposedPorts []PortRequest `json:"exposedPorts,omitempty"`
+	Template           string            `json:"template,omitempty" jsonschema:"the registered template to start from; default base"`
+	Plan               string            `json:"plan,omitempty" jsonschema:"the compute size: 1c-2g (1 CPU and 2 GB), 2c-4g, 4c-8g or 8c-16g, or a deprecated name: starter (0.5 CPU and 512 MB), standard (1c-2g) or pro (2c-4g). Default 1c-2g, or the source sandbox's plan when starting from a snapshot"`
+	OwnerID            string            `json:"ownerId,omitempty"`
+	Region             string            `json:"region,omitempty" jsonschema:"has no effect, so omit it: it is accepted because Render's clients send one, and every sandbox runs in the platform's region, which the answer's region names"`
+	TimeoutSeconds     *int              `json:"timeoutSeconds,omitempty" jsonschema:"the longest the sandbox runs before it is terminated, in seconds: 0 for no timeout, or 60 to 2592000 (30 days). Default 86400, or the source sandbox's when starting from a snapshot. Resuming a suspended sandbox restarts it"`
+	IdleTimeoutSeconds *int              `json:"idleTimeoutSeconds,omitempty" jsonschema:"seconds without activity before the sandbox is suspended: 0 to never suspend it, or 60 to 86400. Default 900, or the source sandbox's when starting from a snapshot"`
+	NetworkPolicy      *NetworkPolicy    `json:"networkPolicy,omitempty" jsonschema:"what the sandbox can reach; default allow-all, or the source sandbox's policy when starting from a snapshot"`
+	Name               string            `json:"name,omitempty" jsonschema:"a label for the sandbox: at most 64 characters, not starting with sbx-. Names are not unique, so address a sandbox by its id"`
+	Env                map[string]string `json:"env,omitempty" jsonschema:"environment variables to set in the sandbox, as an object of names and string values: at most 100, and 256 KB across names and values. Values are never returned"`
+	SandboxGroupID     string            `json:"sandboxGroupId,omitempty" jsonschema:"the sandbox group to create it in (sbg-…, from list_sandbox_groups); default the workspace's default group"`
+	BuildID            string            `json:"buildId,omitempty" jsonschema:"start from this imported image (sbb-…, from list_sandbox_images) instead of the template's; it must have succeeded and be in the same sandbox group. Not with buildName, snapshotId or snapshotName"`
+	BuildName          string            `json:"buildName,omitempty" jsonschema:"start from the sandbox group's newest succeeded import of this image name. Not with buildId, snapshotId or snapshotName"`
+	SnapshotID         string            `json:"snapshotId,omitempty" jsonschema:"start from this snapshot (snp-…, from list_sandbox_snapshots); it must be available and in the same sandbox group. Not with snapshotName, buildId or buildName"`
+	SnapshotName       string            `json:"snapshotName,omitempty" jsonschema:"start from the sandbox group's newest available snapshot of this name. Not with snapshotId, buildId or buildName"`
+	ExposedPorts       []PortRequest     `json:"exposedPorts,omitempty" jsonschema:"ports to serve at public https URLs from the start: at most 10, each once; default none, also when starting from a snapshot"`
 }
 
-// listSandboxesArgs is the MCP input for list_sandboxes: Render's list
-// `status` filter (omitted = every status but terminated).
+// listSandboxesArgs is the MCP input for list_sandboxes: Render's list filters.
 type listSandboxesArgs struct {
-	Status []string `json:"status,omitempty"`
-	// Name keeps only sandboxes with exactly this name.
-	Name string `json:"name,omitempty"`
-	// SandboxGroupID keeps only sandboxes in this group (w22/m311).
-	SandboxGroupID string `json:"sandboxGroupId,omitempty"`
+	Status         []string `json:"status,omitempty" jsonschema:"only sandboxes in these statuses: creating, running, suspending, suspended, resuming, errored, terminated; default all but terminated"`
+	Name           string   `json:"name,omitempty" jsonschema:"only sandboxes with exactly this name; several can share one"`
+	SandboxGroupID string   `json:"sandboxGroupId,omitempty" jsonschema:"only the sandboxes of this group (sbg-…, from list_sandbox_groups)"`
 }
 
 type sandboxIDArgs struct {
-	ID      string `json:"id"`
+	ID      string `json:"id" jsonschema:"the sandbox's id (sbx-…, from list_sandboxes)"`
 	OwnerID string `json:"ownerId,omitempty"`
 }
 
@@ -80,12 +64,12 @@ type suspendSandboxResult struct {
 }
 
 // listExecutionsArgs is the MCP input for list_sandbox_executions: Render's
-// cursor and limit (omitted = 20, at most 100).
+// cursor and limit.
 type listExecutionsArgs struct {
-	ID      string `json:"id"`
+	ID      string `json:"id" jsonschema:"the sandbox's id (sbx-…, from list_sandboxes)"`
 	OwnerID string `json:"ownerId,omitempty"`
-	Cursor  string `json:"cursor,omitempty"`
-	Limit   *int   `json:"limit,omitempty"`
+	Cursor  string `json:"cursor,omitempty" jsonschema:"the cursor of the previous page's last execution; omit it for the first page"`
+	Limit   *int   `json:"limit,omitempty" jsonschema:"executions per page, 1 to 100; default 20"`
 }
 
 type listExecutionsResult struct {
@@ -103,16 +87,16 @@ type stopSandboxResult struct {
 // stopExecutionArgs is the MCP input for stop_sandbox_execution: the sandbox
 // and the execution of it to stop (an exe- id, from list_sandbox_executions).
 type stopExecutionArgs struct {
-	SandboxID   string `json:"sandboxId"`
-	ExecutionID string `json:"executionId"`
+	SandboxID   string `json:"sandboxId" jsonschema:"the sandbox's id (sbx-…, from list_sandboxes)"`
+	ExecutionID string `json:"executionId" jsonschema:"the execution to stop (exe-…, from list_sandbox_executions)"`
 	OwnerID     string `json:"ownerId,omitempty"`
 }
 
 // execSandboxArgs is the MCP input for sandbox_exec: run one command in a
 // sandbox and return its collected output + exit code.
 type execSandboxArgs struct {
-	ID      string `json:"id"`
-	Command string `json:"command"`
+	ID      string `json:"id" jsonschema:"the sandbox's id (sbx-…, from list_sandboxes)"`
+	Command string `json:"command" jsonschema:"the command line, run in a new shell (bash where the sandbox has it, else /bin/sh). The call waits at most 28 seconds for it (REQUEST_TIMEOUT) and returns at most 2 MiB of output (truncated)"`
 	OwnerID string `json:"ownerId,omitempty"`
 }
 
@@ -124,7 +108,7 @@ type execSandboxArgs struct {
 // Render `ea sandbox create` intent; sandbox_exec runs a command via the same
 // authorized gateway path the CLI uses, returning buffered output (no SSE dance).
 func (s *Service) RegisterMCP(server *mcp.Server) {
-	addTool(s, server, &mcp.Tool{Name: "spawn_sandbox", Title: "Spawn sandbox", Description: fmt.Sprintf("Create a hosted agent sandbox from a registered template and return its id and status. As on Render, the sandbox is returned creating while its image is pulled and it starts; list_sandboxes reads it running once it runs, and sandbox_exec waits for it. A create that fails after that reads errored. networkPolicy is Render's: omitted means allow-all (any public destination); {type:\"deny-all\"} blocks all outbound traffic; {type:\"allow-list\", rules:[{domain}]} allows only HTTPS to the listed hostnames (a leading *. covers one subdomain level). env sets environment variables inside the sandbox (at most %d, %d KB across names and values); values are never returned. sandboxGroupId puts it in one of the workspace's sandbox groups (list_sandbox_groups); omitted, it goes in the default group, which a workspace gets when it first needs one. A group at its concurrencyLimit refuses the create with SANDBOX_GROUP_CONCURRENCY_LIMIT. buildId (an sbb- id) or buildName starts it from an image imported into its group (import_sandbox_image); a name uses that group's newest succeeded import of it. snapshotId (an snp- id) or snapshotName starts it from a snapshot of its group (create_sandbox_snapshot) instead: it has the snapshot's files, and its plan, networkPolicy, timeoutSeconds and idleTimeoutSeconds default to the snapshot's source sandbox's; a name uses the group's newest available snapshot of it. exposedPorts ([{port}], at most %d) serves those ports at public https URLs from the start, which the answer lists; expose_sandbox_port and hide_sandbox_port change them later.", maxSandboxEnvVars, maxSandboxEnvBytes/1024, MaxExposedPorts)},
+	addTool(s, server, &mcp.Tool{Name: "spawn_sandbox", Title: "Spawn sandbox", Description: fmt.Sprintf("Create a hosted agent sandbox from a registered template and return its id and status. As on Render, the sandbox is returned creating while its image is pulled and it starts; list_sandboxes reads it running once it runs, and sandbox_exec waits for it. A create that fails after that reads errored. networkPolicy is Render's: omitted means allow-all (any public destination); {type:\"deny-all\"} blocks all outbound traffic; {type:\"allow-list\", rules:[{domain}]} allows only HTTPS to the listed hostnames (a leading *. covers one subdomain level). env sets environment variables inside the sandbox (at most %d, %d KB across names and values); values are never returned. sandboxGroupId puts it in one of the workspace's sandbox groups (list_sandbox_groups); omitted, it goes in the default group, which a workspace gets when it first needs one. A group at its concurrencyLimit refuses the create with SANDBOX_GROUP_CONCURRENCY_LIMIT. buildId (an sbb- id) or buildName starts it from an image imported into its group (import_sandbox_image); a name uses that group's newest succeeded import of it. snapshotId (an snp- id) or snapshotName starts it from a snapshot of its group (create_sandbox_snapshot) instead: it has the snapshot's files, and its plan, networkPolicy, timeoutSeconds and idleTimeoutSeconds default to the snapshot's source sandbox's; a name uses the group's newest available snapshot of it. exposedPorts ([{protocol:\"tcp\", port}], at most %d) serves those ports at public https URLs from the start, which the answer lists; expose_sandbox_port and hide_sandbox_port change them later.", maxSandboxEnvVars, maxSandboxEnvBytes/1024, MaxExposedPorts)},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in spawnSandboxArgs) (*mcp.CallToolResult, Sandbox, error) {
 			sb, err := s.Create(ctx, CreateRequest{
 				OwnerID:            in.OwnerID,

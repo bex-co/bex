@@ -265,18 +265,18 @@ func (s *Service) restDetailView(box Sandbox, r *http.Request) RESTSandbox {
 // `type`). Requests may carry either; normalizeNetworkPolicy folds them into
 // Default, and MarshalJSON writes both.
 type NetworkPolicy struct {
-	Default NetworkPolicyDefault `json:"default,omitempty"`
-	Type    NetworkPolicyDefault `json:"type,omitempty"`
+	Default NetworkPolicyDefault `json:"default,omitempty" jsonschema:"deprecated alias of type; send type"`
+	Type    NetworkPolicyDefault `json:"type,omitempty" jsonschema:"allow-all (any public destination), deny-all (no outbound traffic) or allow-list (only HTTPS to the hosts in rules)"`
 	// Rules are the allow-list destinations: required for allow-list and
 	// refused for any other policy, as on Render.
-	Rules []NetworkPolicyRule `json:"rules,omitempty"`
+	Rules []NetworkPolicyRule `json:"rules,omitempty" jsonschema:"the hosts an allow-list reaches: 1 to 100, each once. Required with allow-list and refused with any other type"`
 }
 
 // NetworkPolicyRule is one Render allow-list destination. Protocol is always
 // `https` (Render accepts no other value and defaults to it).
 type NetworkPolicyRule struct {
-	Domain   string `json:"domain"`
-	Protocol string `json:"protocol,omitempty"`
+	Domain   string `json:"domain" jsonschema:"a public hostname in lower case, at most 253 characters, matched exactly; *.example.com matches one level of subdomains and not example.com"`
+	Protocol string `json:"protocol,omitempty" jsonschema:"https, the default and the only one"`
 }
 
 // MarshalJSON writes Render's response shape: `type`, its `default` alias and,

@@ -115,11 +115,11 @@ const (
 // session, and true (never under a mandatory off) turns it on. Set at create
 // only.
 type AgentConfig struct {
-	Agent         string `json:"agent"`
-	Model         string `json:"model,omitempty"`
-	ModelEndpoint string `json:"modelEndpoint,omitempty"`
-	Task          string `json:"task"`
-	Template      string `json:"template,omitempty"`
+	Agent         string `json:"agent" jsonschema:"the coding agent to run: the id of one of agents in get_agent_session_capabilities, such as claude"`
+	Model         string `json:"model,omitempty" jsonschema:"the model the agent runs, by id: on the platform model route one of the agent's models in get_agent_session_capabilities; default the workspace's default model"`
+	ModelEndpoint string `json:"modelEndpoint,omitempty" jsonschema:"omit it: each agent has one registered model endpoint, and any other is refused"`
+	Task          string `json:"task" jsonschema:"what the agent is to do, as its first prompt: at most 100,000 bytes"`
+	Template      string `json:"template,omitempty" jsonschema:"the sandbox template to run on, one of templates in get_agent_session_capabilities (agent, with 2 CPUs and 4 GB, or a larger one); default the workspace's defaultTemplate"`
 	GitHubCLI     *bool  `json:"githubCli,omitempty" jsonschema:"this session's gh binding, which only a workspace admin may name (AGENT_SESSION_GITHUB_CLI_LOCKED, reason admin_required): omit to inherit the workspace's GitHub CLI setting; false turns gh off for this session; true turns it on against an inherited off, which nobody may while the workspace's gh off is mandatory (reason mandatory). A child session can only turn gh off. A workspace admin changes it later with update_agent_session"`
 }
 
@@ -203,24 +203,24 @@ func agentProfiles() []AgentProfile {
 
 type CreateRequest struct {
 	OwnerID         string      `json:"ownerId,omitempty"`
-	ResumeSessionID string      `json:"resumeSessionId,omitempty"`
-	Repo            string      `json:"repo,omitempty"`
-	Branch          string      `json:"branch,omitempty"`
-	AgentConfig     AgentConfig `json:"agentConfig,omitempty"`
-	EgressAllowlist []string    `json:"egressAllowlist,omitempty"`
+	ResumeSessionID string      `json:"resumeSessionId,omitempty" jsonschema:"wake this session (ags-…) as resume_agent_session does instead of creating one; the rest of the request is then ignored"`
+	Repo            string      `json:"repo,omitempty" jsonschema:"the GitHub repository to work on, as owner/name; omit it for a session with no repository, branch or pull request"`
+	Branch          string      `json:"branch,omitempty" jsonschema:"the branch to push to, which must start with bex-agent/ and have at most 255 characters; default bex-agent/<the session's id>. Ignored without repo"`
+	AgentConfig     AgentConfig `json:"agentConfig,omitempty" jsonschema:"which agent runs, its task, and optionally its model and sandbox; required unless resumeSessionId is sent"`
+	EgressAllowlist []string    `json:"egressAllowlist,omitempty" jsonschema:"hosts to reach besides the ones the workspace's network tier allows (get_agent_environment): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included. A follow-up message names its own"`
 	// IdempotencyKey makes a create safe to retry (ADR094 D4): the same key and
 	// request within 24 h returns the first session (created=false); the same key
 	// with a different request is a 409. 1-128 printable ASCII.
-	IdempotencyKey string `json:"idempotencyKey,omitempty"`
+	IdempotencyKey string `json:"idempotencyKey,omitempty" jsonschema:"makes a retried create harmless: for 24 hours the same key and request return the session the first attempt created, and the key with another request is refused (AGENT_SESSION_IDEMPOTENCY_KEY_REUSED). 1-128 printable ASCII characters, no spaces"`
 	// AutomationID is the automation that fires this create (ADR101 D5). Only
 	// the scheduler sets it; no client surface decodes it.
 	AutomationID string `json:"-"`
 	// Title is the display title (default: the task's first line); Tags are up to
 	// 20 filter and cost-attribution labels, each [a-z0-9:_-]{1,64} (ADR094 D3).
-	Title string   `json:"title,omitempty"`
-	Tags  []string `json:"tags,omitempty"`
+	Title string   `json:"title,omitempty" jsonschema:"the session's display title, at most 200 characters; default the task's first line"`
+	Tags  []string `json:"tags,omitempty" jsonschema:"labels list_agent_sessions can filter by: at most 20, each [a-z0-9:_-]{1,64}"`
 	// AttachmentIDs are uploads to attach to the first turn (ADR095 D3).
-	AttachmentIDs []string `json:"attachmentIds,omitempty"`
+	AttachmentIDs []string `json:"attachmentIds,omitempty" jsonschema:"files to give the turn, by attachment id (att-…, from upload_agent_attachment): at most 10, each once"`
 	// OutputSchema makes the first turn's result machine-readable (ADR094 D5):
 	// a JSON Schema object of at most 64 KiB with no external $ref, Draft 7 as on
 	// Devin unless it declares or needs 2020-12 (compileOutputSchema). The

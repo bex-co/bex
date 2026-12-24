@@ -73,8 +73,8 @@ const (
 
 // PortRequest is one port a create asks to expose: Render's sandboxPort.
 type PortRequest struct {
-	Protocol string `json:"protocol"`
-	Port     int    `json:"port"`
+	Protocol string `json:"protocol" jsonschema:"tcp, the only one"`
+	Port     int    `json:"port" jsonschema:"the port a process in the sandbox listens on, 1 to 65535"`
 }
 
 // ExposedPort is one exposed port and its public URL: Render's

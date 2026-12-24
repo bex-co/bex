@@ -353,12 +353,35 @@ func assertApproveBlueprintManualEnvVarsSchema(t *testing.T, raw []byte) {
 // oneOf, allOf, enum, const, or $ref), and trigger_build_source_build.clearCache
 // must declare ["boolean", "string"] matching trigger_deploy.
 func TestMCPSchemasHaveNoUntypedInputProperties(t *testing.T) {
+	sawTriggerBuild := false
+	walkListedInputSchemas(t, func(endpoint, tool string, schema map[string]any) {
+		for _, hit := range untypedSchemaProps(schema, "") {
+			t.Errorf("%s %s: input schema property %s has no JSON Schema type constraint", endpoint, tool, hit)
+		}
+		if endpoint == "/mcp" && tool == "trigger_build_source_build" {
+			sawTriggerBuild = true
+			props, _ := schema["properties"].(map[string]any)
+			cc, _ := props["clearCache"].(map[string]any)
+			types, _ := cc["type"].([]any)
+			if len(types) != 2 || types[0] != "boolean" || types[1] != "string" {
+				t.Errorf("trigger_build_source_build.clearCache.type = %#v, want [\"boolean\", \"string\"]", cc["type"])
+			}
+		}
+	})
+	if !sawTriggerBuild {
+		t.Fatal("trigger_build_source_build was not found on /mcp")
+	}
+}
+
+// walkListedInputSchemas visits the input schema of every tool the composed
+// server lists on each of its MCP endpoints.
+func walkListedInputSchemas(t *testing.T, visit func(endpoint, tool string, schema map[string]any)) {
+	t.Helper()
 	srv := fullyWiredServer()
 	cloudAgents, err := toolsetSession(t, srv, ToolsetCloudAgents).ListTools(context.Background(), nil)
 	if err != nil {
 		t.Fatalf("list cloud-agents tools: %v", err)
 	}
-	sawTriggerBuild := false
 	for endpoint, tools := range map[string][]*mcp.Tool{
 		"/mcp":              listBexTools(t, srv).Tools,
 		"/mcp/cloud-agents": cloudAgents.Tools,
@@ -368,27 +391,12 @@ func TestMCPSchemasHaveNoUntypedInputProperties(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s %s: marshal: %v", endpoint, tool.Name, err)
 			}
-			var tree any
-			if err := json.Unmarshal(raw, &tree); err != nil {
+			var schema map[string]any
+			if err := json.Unmarshal(raw, &schema); err != nil {
 				t.Fatalf("%s %s: parse: %v", endpoint, tool.Name, err)
 			}
-			for _, hit := range untypedSchemaProps(tree, "") {
-				t.Errorf("%s %s: input schema property %s has no JSON Schema type constraint", endpoint, tool.Name, hit)
-			}
-			if endpoint == "/mcp" && tool.Name == "trigger_build_source_build" {
-				sawTriggerBuild = true
-				root, _ := tree.(map[string]any)
-				props, _ := root["properties"].(map[string]any)
-				cc, _ := props["clearCache"].(map[string]any)
-				types, _ := cc["type"].([]any)
-				if len(types) != 2 || types[0] != "boolean" || types[1] != "string" {
-					t.Errorf("trigger_build_source_build.clearCache.type = %#v, want [\"boolean\", \"string\"]", cc["type"])
-				}
-			}
+			visit(endpoint, tool.Name, schema)
 		}
-	}
-	if !sawTriggerBuild {
-		t.Fatal("trigger_build_source_build was not found on /mcp")
 	}
 }
 
@@ -465,5 +473,26 @@ func TestMCPExplicitNullIsATypeError(t *testing.T) {
 				t.Errorf("answer = %q, want a type error naming %s", text, tc.prop)
 			}
 		})
+	}
+}
+
+// TestMCPEveryArgumentHasADescription guards w34-routine/564: tools/list is all
+// an agent has to pick a value from, so every argument of every tool on /mcp
+// and /mcp/cloud-agents says what it is. There is no exception list: describe
+// the argument in its struct's jsonschema tag.
+func TestMCPEveryArgumentHasADescription(t *testing.T) {
+	arguments := 0
+	walkListedInputSchemas(t, func(endpoint, tool string, schema map[string]any) {
+		properties, _ := schema["properties"].(map[string]any)
+		for name, property := range properties {
+			arguments++
+			argument, _ := property.(map[string]any)
+			if description, _ := argument["description"].(string); strings.TrimSpace(description) == "" {
+				t.Errorf("%s %s: argument %s has no description", endpoint, tool, name)
+			}
+		}
+	})
+	if arguments == 0 {
+		t.Fatal("no tool lists an argument; the guard would be vacuous")
 	}
 }

@@ -28,7 +28,7 @@ type listAutomationsArgs struct {
 	OwnerID string `json:"ownerId,omitempty"`
 	Mine    bool   `json:"mine,omitempty" jsonschema:"only the automations you created"`
 	Cursor  string `json:"cursor,omitempty" jsonschema:"the previous page's nextCursor"`
-	Limit   *int   `json:"limit,omitempty"`
+	Limit   *int   `json:"limit,omitempty" jsonschema:"automations per page; default 50, at most 200"`
 }
 
 type automationToolArgs struct {
@@ -51,7 +51,7 @@ type listAutomationRunsArgs struct {
 	OwnerID    string `json:"ownerId,omitempty"`
 	Automation string `json:"automation" jsonschema:"the automation's aut- id or its name"`
 	Cursor     string `json:"cursor,omitempty" jsonschema:"the previous page's nextCursor"`
-	Limit      *int   `json:"limit,omitempty"`
+	Limit      *int   `json:"limit,omitempty" jsonschema:"runs per page; default 50, at most 200"`
 }
 
 // registerAutomationMCP adds the ADR101 D8 agent automation tools.

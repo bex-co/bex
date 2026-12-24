@@ -43,9 +43,9 @@ type CredentialStore interface {
 
 // GroupCredentialInjection matches Render's injection settings schema.
 type GroupCredentialInjection struct {
-	Type     string `json:"type"`
-	Name     string `json:"name,omitempty"`
-	Template string `json:"template,omitempty"`
+	Type     string `json:"type" jsonschema:"where the secret goes in a matching request: header, basic (HTTP basic authentication), cookie or query"`
+	Name     string `json:"name,omitempty" jsonschema:"the header, cookie or query parameter to set: required for header, cookie and query, refused for basic. A header that controls routing or the connection, such as Host, is refused"`
+	Template string `json:"template,omitempty" jsonschema:"the text to send, with ${SECRET} 1 to 5 times where the secret goes (Bearer ${SECRET}); default the secret alone. For basic the result must read username:password"`
 }
 
 // GroupCredentialVersion matches Render's credential version metadata schema.
@@ -71,24 +71,24 @@ type GroupCredential struct {
 
 // CreateGroupCredentialRequest is the body of POST /v1/sandbox-groups/{id}/credentials.
 type CreateGroupCredentialRequest struct {
-	ID        string                    `json:"id"`
-	Domain    string                    `json:"domain"`
-	Value     string                    `json:"value"`
-	Enabled   *bool                     `json:"enabled,omitempty"`
-	Methods   []string                  `json:"methods,omitempty"`
-	Paths     []string                  `json:"paths,omitempty"`
-	Injection *GroupCredentialInjection `json:"injection"`
+	ID        string                    `json:"id" jsonschema:"the id you give the credential, case-sensitive and unique in its group: letters, digits, periods, underscores, tildes and hyphens; not ., .. or a name starting with rnd-"`
+	Domain    string                    `json:"domain" jsonschema:"the host whose HTTPS requests get the credential: an exact public DNS hostname, with no scheme, port, path or wildcard"`
+	Value     string                    `json:"value" jsonschema:"the secret: at most 5120 bytes of UTF-8; write-only, never returned"`
+	Enabled   *bool                     `json:"enabled,omitempty" jsonschema:"whether matching requests get the credential; default true"`
+	Methods   []string                  `json:"methods,omitempty" jsonschema:"only requests with these HTTP methods get it: GET, HEAD, POST, PUT, PATCH, DELETE or OPTIONS; omitted or [] matches any method"`
+	Paths     []string                  `json:"paths,omitempty" jsonschema:"only requests on these paths get it: patterns that match the whole absolute path, with * for one segment and ** for one or more (/v1/*); omitted or [] matches any path"`
+	Injection *GroupCredentialInjection `json:"injection" jsonschema:"how the secret is added to a matching request"`
 }
 
 // UpdateGroupCredentialRequest is the body of PATCH /v1/sandbox-groups/{id}/credentials/{credId}.
 // Pointer fields distinguish omitted (keep current) from explicitly set (replace / clear).
 type UpdateGroupCredentialRequest struct {
-	Value     *string                   `json:"value,omitempty"`
-	Domain    *string                   `json:"domain,omitempty"`
-	Enabled   *bool                     `json:"enabled,omitempty"`
-	Methods   *[]string                 `json:"methods,omitempty"`
-	Paths     *[]string                 `json:"paths,omitempty"`
-	Injection *GroupCredentialInjection `json:"injection,omitempty"`
+	Value     *string                   `json:"value,omitempty" jsonschema:"a new secret (workspace Admin only): at most 5120 bytes of UTF-8; write-only, never returned. Omit it to keep the current one"`
+	Domain    *string                   `json:"domain,omitempty" jsonschema:"a new destination host (workspace Admin only): an exact public DNS hostname, with no scheme, port, path or wildcard. Omit it to keep the current one"`
+	Enabled   *bool                     `json:"enabled,omitempty" jsonschema:"whether matching requests get the credential; omit it to keep the current setting"`
+	Methods   *[]string                 `json:"methods,omitempty" jsonschema:"replaces the HTTP methods that get it: GET, HEAD, POST, PUT, PATCH, DELETE or OPTIONS; [] matches any method. Omit it to keep the current ones"`
+	Paths     *[]string                 `json:"paths,omitempty" jsonschema:"replaces the paths that get it: patterns that match the whole absolute path, with * for one segment and ** for one or more (/v1/*); [] matches any path. Omit it to keep the current ones"`
+	Injection *GroupCredentialInjection `json:"injection,omitempty" jsonschema:"replaces the whole of how the secret is added to a matching request; omit it to keep the current settings"`
 }
 
 // RestoreGroupCredentialRequest is the body of POST /v1/sandbox-groups/{id}/credentials/{credId}/restore.
