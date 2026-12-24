@@ -6434,8 +6434,10 @@ func (r *AppReconciler) cronReleaseAndScheduleUnchanged(ctx context.Context, app
 }
 
 // annotationCronUserSuspended marks a CronJob paused by the owner's Suspend,
-// as opposed to the pause that delays a slot behind a manual run.
-const annotationCronUserSuspended = "app.bex.co/user-suspended"
+// as opposed to the pause that delays a slot behind a manual run. It aliases
+// v1alpha1's AnnotationUserSuspended, the App-side hold it mirrors, so the
+// two copies of the key cannot drift.
+const annotationCronUserSuspended = appv1alpha1.AnnotationUserSuspended
 
 // skipSlotsMissedWhileSuspended keeps a resumed cron job from running a slot
 // that passed while the owner had it suspended (w4/592): with no starting

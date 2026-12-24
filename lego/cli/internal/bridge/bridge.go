@@ -66,6 +66,16 @@ const (
 	renderDisableUpdateNotifier = "RENDER_CLI_DISABLE_UPDATE_NOTIFIER"
 )
 
+// The upstream names other launcher packages spell: disclosure's analytics
+// opt-out, skills' config dir and branding's input names key off these, so
+// the bridge's set and their read cannot drift apart.
+const (
+	RenderConfigDir        = renderConfigDir
+	RenderOutput           = renderOutput
+	RenderAPIKey           = renderAPIKey
+	RenderDisableAnalytics = renderDisableAnalytics
+)
+
 // Apply installs Bex defaults only when their upstream equivalents are absent.
 // The one upstream input it takes away is a Render-issued RENDER_API_KEY bound
 // for bex (withholdsRenderKey); programs the launcher starts get it back

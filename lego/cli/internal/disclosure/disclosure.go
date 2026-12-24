@@ -41,6 +41,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/bex-co/bex/lego/cli/internal/bridge"
 	"github.com/render-oss/cli/pkg/analytics"
 	"github.com/render-oss/cli/pkg/cfg"
 	"github.com/render-oss/cli/pkg/command"
@@ -63,7 +64,10 @@ const (
 	noticeEligibilityAnnotation = "render.analytics.notice.eligibility"
 	ineligible                  = "ineligible"
 
-	renderDisableAnalytics = "RENDER_CLI_DISABLE_ANALYTICS"
+	// The bridge's opt-out name (bridge.RenderDisableAnalytics): disclosure
+	// sets it while undisclosed, the bridge maps BEX_CLI_DISABLE_ANALYTICS
+	// onto it, so the two spellings cannot drift.
+	renderDisableAnalytics = bridge.RenderDisableAnalytics
 )
 
 // docsURL is the section of the CLI guide the notice links to.

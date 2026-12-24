@@ -24,6 +24,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/bex-co/bex/lego/cli/internal/bridge"
 	"github.com/render-oss/cli/pkg/command"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -84,10 +85,13 @@ var (
 // the user set themselves is absent from it and keeps upstream's name. Exact
 // phrases only, as in runtimeProse.
 func NameBexInputs(filled map[string]string) {
-	apiKeyProse = newInputProse(filled, "RENDER_API_KEY",
+	// The keys are the bridge's (bridge.RenderAPIKey, bridge.RenderOutput):
+	// filled is keyed by them, so a respelling here would silently stop
+	// matching. The phrases stay literal: they are upstream's exact prose.
+	apiKeyProse = newInputProse(filled, bridge.RenderAPIKey,
 		"via the RENDER_API_KEY environment variable.",
 		"Note: RENDER_API_KEY is still set in your environment.")
-	outputProse = newInputProse(filled, "RENDER_OUTPUT", "invalid RENDER_OUTPUT value:")
+	outputProse = newInputProse(filled, bridge.RenderOutput, "invalid RENDER_OUTPUT value:")
 }
 
 func newInputProse(filled map[string]string, upstream string, phrases ...string) *strings.Replacer {

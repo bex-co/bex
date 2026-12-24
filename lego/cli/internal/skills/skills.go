@@ -33,6 +33,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/bex-co/bex/lego/cli/internal/bridge"
 	"github.com/charmbracelet/huh"
 	"github.com/render-oss/cli/pkg/command"
 	upstream "github.com/render-oss/cli/pkg/skills"
@@ -711,7 +712,7 @@ func hasCopy(root string, tools []string, name string) bool {
 // statePath is in the bex config directory the launcher's bridge exports as
 // RENDER_CLI_CONFIG_DIR (default ~/.bex).
 func statePath() (string, error) {
-	if dir := os.Getenv("RENDER_CLI_CONFIG_DIR"); dir != "" {
+	if dir := os.Getenv(bridge.RenderConfigDir); dir != "" {
 		return filepath.Join(dir, stateFile), nil
 	}
 	home, err := os.UserHomeDir()
