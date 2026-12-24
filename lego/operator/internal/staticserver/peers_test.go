@@ -48,11 +48,11 @@ type replica struct {
 	handler http.Handler
 }
 
-// newPool starts n replicas of site over one store, each routing among all
-// of them. wrap, when set, wraps a replica's handler, to watch what it is
-// sent.
-func newPool(t *testing.T, n int, site Site, origin Origin, wrap func(i int, next http.Handler) http.Handler) []*replica {
+// newPool starts two replicas of site over one store, each routing among
+// both. wrap, when set, wraps a replica's handler, to watch what it is sent.
+func newPool(t *testing.T, site Site, origin Origin, wrap func(i int, next http.Handler) http.Handler) []*replica {
 	t.Helper()
+	const n = 2
 	lns := make([]net.Listener, n)
 	addrs := make([]string, n)
 	for i := range lns {
@@ -166,7 +166,7 @@ func TestAPoolFetchesEachPathOnce(t *testing.T) {
 		paths = append(paths, p)
 		origin.objs[key(strings.TrimPrefix(p, "/"))] = Object{Body: repeated(fmt.Sprintf("/* file %d */\n", i)), ContentType: contentType(p, "")}
 	}
-	pool := newPool(t, 2, peerSite, origin, nil)
+	pool := newPool(t, peerSite, origin, nil)
 	codings := []http.Header{{}, {"Accept-Encoding": {"br"}}, {"Accept-Encoding": {"gzip"}}, {"Range": {"bytes=0-9"}}}
 	for _, p := range paths {
 		want := origin.objs[key(strings.TrimPrefix(p, "/"))].Body
@@ -227,7 +227,7 @@ func decodeHTTPBody(t *testing.T, coding string, body []byte) []byte {
 // routed like any other.
 func TestAHopMarkerIsHonoredFromAPeerOnly(t *testing.T) {
 	origin := newFakeOrigin(map[string]Object{})
-	pool := newPool(t, 2, peerSite, origin, nil)
+	pool := newPool(t, peerSite, origin, nil)
 	p := pathOwnedBy(t, pool, peerSite, 1, "/page", ".html")
 	origin.objs[key(strings.TrimPrefix(p, "/"))] = Object{Body: []byte("page"), ContentType: "text/html"}
 	serveVia := func(remote string, hop bool) *httptest.ResponseRecorder {
@@ -283,7 +283,7 @@ func TestAForwardKeepsTheVisitorsRequest(t *testing.T) {
 	site.Routes = []StaticRoute{{Type: "rewrite", Source: "/api/*", Destination: upstream.URL + "/:splat"}}
 	origin := newFakeOrigin(map[string]Object{})
 	var ownerGot atomic.Pointer[http.Request]
-	pool := newPool(t, 2, site, origin, func(i int, next http.Handler) http.Handler {
+	pool := newPool(t, site, origin, func(i int, next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if i == 1 {
 				ownerGot.Store(r.Clone(context.Background()))

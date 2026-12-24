@@ -296,7 +296,7 @@ func TestAnUnnameableRewriteTargetIsAMiss(t *testing.T) {
 // still fetches that object once.
 func TestPeersRouteByTheObjectAPathNames(t *testing.T) {
 	origin := newFakeOrigin(map[string]Object{})
-	pool := newPool(t, 2, peerSite, origin, nil)
+	pool := newPool(t, peerSite, origin, nil)
 	// A file replica 1 owns whose spelling with a trailing space replica 0
 	// would own, were it routed by that spelling.
 	peers := pool[0].h.peers
