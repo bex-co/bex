@@ -34,7 +34,8 @@ import (
 // request's cf-ray, a caller's own CF-Connecting-IP is replaced (bex's edge
 // does not refuse it as Render's does, w4/m687 t004), and a CDN-Loop past 16
 // gets Cloudflare's 403 "error code: 1000" without reaching the app, on HTTPS
-// and plain HTTP alike. Opt-in: needs Docker.
+// and plain HTTP alike, as a path holding a NUL gets its 400 page
+// (w8-routine/488). Opt-in: needs Docker.
 func TestCloudflareHeadersOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to run the Cloudflare headers on the deployed Traefik release")
@@ -127,7 +128,36 @@ func TestCloudflareHeadersOnTheDeployedTraefik(t *testing.T) {
 			}
 		})
 	}
+	// w8-routine/488: Cloudflare's own 400 page for a path holding a NUL,
+	// ahead of a loop refusal, as every Render host answered /a%00b.
+	const badRequestPage = "<html>\r\n<head><title>400 Bad Request</title></head>\r\n<body>\r\n" +
+		"<center><h1>400 Bad Request</h1></center>\r\n<hr><center>cloudflare</center>\r\n</body>\r\n</html>\r\n"
+	for _, tc := range []struct{ name, url string }{{"HTTPS", tlsBase}, {"plain HTTP", base}} {
+		t.Run("a NUL in the path over "+tc.name, func(t *testing.T) {
+			resp, body := send(t, tc.url+"/a%00b", http.Header{"Cdn-Loop": {"cloudflare; loops=16"}})
+			if resp.StatusCode != http.StatusBadRequest || string(body) != badRequestPage {
+				t.Fatalf("answer %d %q, want 400 with Cloudflare's page", resp.StatusCode, body)
+			}
+			for name, want := range map[string]string{
+				"Content-Type": "text/html", "Content-Length": "155", "Server": "cloudflare", "Cf-Ray": "-",
+			} {
+				if got := resp.Header.Values(name); len(got) != 1 || got[0] != want {
+					t.Errorf("%s = %q, want %q", name, got, want)
+				}
+			}
+			if !resp.Close || resp.Header.Get("Rndr-Id") != "" || resp.Header.Get("Cache-Control") != "" {
+				t.Errorf("close %v, rndr-id %q, cache-control %q: want a closed connection and neither header",
+					resp.Close, resp.Header.Get("Rndr-Id"), resp.Header.Get("Cache-Control"))
+			}
+		})
+	}
 	if n := reached.Load() - before; n != 0 {
 		t.Errorf("a refused request reached the app %d times", n)
+	}
+	// A NUL in the query, and any other control character in the path, pass.
+	for _, path := range []string{"/llms.txt?q=%00", "/a%01b"} {
+		if resp, _ := send(t, tlsBase+path, http.Header{}); resp.StatusCode != http.StatusOK {
+			t.Errorf("%s answered %d, want the app's 200", path, resp.StatusCode)
+		}
 	}
 }

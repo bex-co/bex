@@ -28,7 +28,9 @@
 // caller sent, and its answer carries the same cf-ray. Render's edge refuses a
 // caller's own CF-Connecting-IP from outside Cloudflare with 403 "error code:
 // 1000"; this edge replaces it, because tenants' reverse proxies on bex pass
-// Cloudflare's header on to other bex services (w4/m687 t004).
+// Cloudflare's header on to other bex services (w4/m687 t004). A path that
+// decodes to a NUL never reaches a route: Cloudflare answers it with its own
+// 400 page on every Render host (w8-routine/488).
 //
 // It also gives every request Render's Rndr-Id (w8/m125): a fresh id on the
 // request to the app and on the response, which the access log keeps, so a
@@ -270,6 +272,12 @@ func (s *sanitizer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// at the edge, before any activator wake, so queue time includes the
 	// spin-up, as on Render.
 	h.Set("X-Request-Start", strconv.FormatInt(time.Now().UnixMicro(), 10))
+	// Cloudflare refuses a path that decodes to a NUL ahead of a loop. Checked
+	// once the ids are set, so the access log still names the request.
+	if strings.IndexByte(r.URL.Path, 0) >= 0 {
+		badRequest(w, r)
+		return
+	}
 	if ray != "" {
 		w.Header().Set("Cf-Ray", ray)
 	}
@@ -301,6 +309,28 @@ func refuse(w http.ResponseWriter) {
 	h.Set("X-Frame-Options", "SAMEORIGIN")
 	w.WriteHeader(http.StatusForbidden)
 	_, _ = io.WriteString(w, refusalBody)
+}
+
+// badRequestBody is the page Cloudflare's front answers a request it cannot
+// take with, a path holding a NUL among them: 155 bytes, each line ending in
+// CRLF, byte for byte as Render's hosts sent it (captured 2026-12-24).
+const badRequestBody = "<html>\r\n<head><title>400 Bad Request</title></head>\r\n<body>\r\n" +
+	"<center><h1>400 Bad Request</h1></center>\r\n<hr><center>cloudflare</center>\r\n</body>\r\n</html>\r\n"
+
+// badRequest answers as Render's hosts answered /a%00b: 400, text/html, a
+// cf-ray of "-" and no Rndr-Id, as no ray was minted and Render's proxy never
+// saw the request, and over HTTP/1 the connection closed. HEAD gets the same
+// head; net/http drops the body.
+func badRequest(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	h.Set("Content-Type", "text/html")
+	h.Set("Content-Length", strconv.Itoa(len(badRequestBody)))
+	h.Set("Cf-Ray", "-")
+	if r.ProtoMajor == 1 {
+		h.Set("Connection", "close")
+	}
+	w.WriteHeader(http.StatusBadRequest)
+	_, _ = io.WriteString(w, badRequestBody)
 }
 
 // maxCDNLoops is the most Cloudflare hops Render's edge let a request claim:

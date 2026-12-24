@@ -265,3 +265,87 @@ func TestRefusalIsRendersAnswer(t *testing.T) {
 		t.Errorf("cf-ray %q does not name the logged Rndr-Id %q", resp.Header().Get("Cf-Ray"), res.logged.Get("Rndr-Id"))
 	}
 }
+
+// w8-routine/488: Cloudflare answers a path that decodes to a NUL with its
+// own 400 page on every Render host, a web service's, a static site's, the
+// API's and the dashboard's, before the app and before a loop refusal
+// (captured 2026-12-24 from wc3v.onrender.com, httpbin.onrender.com and
+// api.render.com). A NUL in the query passes, and so does any other control
+// character.
+func TestNULPathIsCloudflaresBadRequest(t *testing.T) {
+	const page = "<html>\r\n<head><title>400 Bad Request</title></head>\r\n<body>\r\n" +
+		"<center><h1>400 Bad Request</h1></center>\r\n<hr><center>cloudflare</center>\r\n</body>\r\n</html>\r\n"
+	if len(page) != 155 {
+		t.Fatalf("the page is %d bytes, Render's is 155", len(page))
+	}
+	for _, tc := range []struct {
+		url    string
+		header http.Header
+	}{
+		{"https://web.onbex.co/a%00b", http.Header{}},
+		{"https://site.onbex.co/x%00", http.Header{}},
+		{"https://site.onbex.co/a/%00/b?x=1", http.Header{}},
+		{"http://site.onbex.co/%00", http.Header{}},
+		{"https://web.onbex.co/a%00b", http.Header{"Cdn-Loop": {"cloudflare; loops=16"}, "Rndr-Id": {"caller"}}},
+	} {
+		res := throughEdge(t, CreateConfig(), tc.url, "198.51.100.20:1", tc.header)
+		if res.app != nil {
+			t.Errorf("%s reached the app", tc.url)
+			continue
+		}
+		if res.resp.Code != http.StatusBadRequest || res.resp.Body.String() != page {
+			t.Errorf("%s: answer %d %q, want 400 with Cloudflare's page", tc.url, res.resp.Code, res.resp.Body.String())
+		}
+		for name, want := range map[string]string{
+			"Content-Type":   "text/html",
+			"Content-Length": "155",
+			"Cf-Ray":         "-",
+			"Connection":     "close",
+		} {
+			only(t, res.resp.Header(), name, want)
+		}
+		for _, name := range []string{"Rndr-Id", "Cache-Control", "Cf-Cache-Status"} {
+			if v, ok := res.resp.Header()[name]; ok {
+				t.Errorf("%s: the answer carries %s %q", tc.url, name, v)
+			}
+		}
+		// The access log still names the request.
+		if id := res.logged.Get("Rndr-Id"); id == "" || id == "caller" {
+			t.Errorf("%s: the logged Rndr-Id is %q, want the edge's", tc.url, id)
+		}
+	}
+	for _, url := range []string{
+		"https://site.onbex.co/a%01b",
+		"https://site.onbex.co/llms.txt?q=%00",
+		"https://site.onbex.co/a%2500b",
+		"https://site.onbex.co/%c0%80",
+	} {
+		if res := throughEdge(t, CreateConfig(), url, "198.51.100.20:1", http.Header{}); res.app == nil || res.resp.Code != http.StatusOK {
+			t.Errorf("%s: answer %d, want the app reached", url, res.resp.Code)
+		}
+	}
+}
+
+// Over HTTP/2 the same 400 leaves the connection open, as Cloudflare's does,
+// and a HEAD gets the GET's head.
+func TestNULPathOverHTTP2(t *testing.T) {
+	h, err := New(context.Background(), http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("the request reached the app")
+	}), CreateConfig(), "client-ip-headers")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest(http.MethodHead, "https://site.onbex.co/a%00b", nil)
+	r.Proto, r.ProtoMajor, r.ProtoMinor = "HTTP/2.0", 2, 0
+	r.RemoteAddr = "198.51.100.20:1"
+	w := httptest.NewRecorder()
+	w.Header()["Content-Type"] = nil
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("answer %d, want 400", w.Code)
+	}
+	only(t, w.Header(), "Content-Length", "155")
+	if v, ok := w.Header()["Connection"]; ok {
+		t.Errorf("an HTTP/2 answer carries Connection %q", v)
+	}
+}

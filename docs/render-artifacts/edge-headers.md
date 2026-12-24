@@ -94,6 +94,27 @@ The same request's answer carried `server: cloudflare`, `cf-ray: a60dc4825e08e9e
 | `CDN-Loop: cloudflare; loops=16` (or 17–20) | the `403` `error code: 1000` |
 | two `CDN-Loop` lines, `a` and `b` | the app read `a, cloudflare; loops=1`; whether Cloudflare or the echo dropped `b` is not known |
 
+## A path that decodes to a NUL (w8-routine/488)
+
+**Captured:** 2026-12-23 and 2026-12-24 05:17 UTC, with `curl -g`, on `wc3v.onrender.com` (a static site), `httpbin.onrender.com` (a web service), `api.render.com` and `dashboard.render.com`.
+
+Every host answers a path holding `%00` (`/a%00b`, `/x%00`, `/%00`, `/a/%00/b`, `/%2F%00`, `/a%0000`, and `/a%00b?x=1`) with Cloudflare's own page, before the service, its rules or a loop check (`CDN-Loop: cloudflare; loops=16` too). The same answer comes over HTTP/2 and HTTP/1.1, over `https://` and over `http://` (no `301` first), and to `GET`, `HEAD` and `POST`:
+
+- `400`, `server: cloudflare`, `content-type: text/html`, `content-length: 155` and `cf-ray: -`. Over HTTP/1.1, `Connection: close`. There is no `rndr-id`, `cf-cache-status`, `cache-control` or `alt-svc`.
+- The body is 155 bytes, each of its seven lines ending in CRLF:
+
+  ```text
+  <html>
+  <head><title>400 Bad Request</title></head>
+  <body>
+  <center><h1>400 Bad Request</h1></center>
+  <hr><center>cloudflare</center>
+  </body>
+  </html>
+  ```
+
+A NUL in the query passes (`/llms.txt?q=%00` serves the file), and so do `/a%01b`, `/a%2500b` and an overlong `/%c0%80`, which do not decode to a NUL. bex's entrypoint plugin answers the same way (`badRequest` in `clientipheaders.go`). Its access log keeps the request's `Rndr-Id`, as for a loop refusal.
+
 ## Left for later decisions
 
 - `server: cloudflare` names a vendor bex's edge is not. w4/m687 sends it, as the parity rule asks (ADR018, Services & lifecycle, "Edge headers a web service receives").
