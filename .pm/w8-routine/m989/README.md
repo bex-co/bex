@@ -1,0 +1,67 @@
+# w8-routine · m989 — An `allow-all` sandbox started while its group has no brokered credential reaches port 443 directly, as on Render
+
+**Worker:** worker8 **Goal:** a group sandbox whose group had no brokered credential when its Pod started leaves the credential broker's redirect, so its TCP 443 leaves directly, as every other port does. A connect to an unreachable first address then fails and the client tries the next one. A connection idle for minutes stays open. A sandbox in a group with a credential is still injected as today, and a sandbox started before its group's first credential gets it after a suspend and resume, which is what Render's FAQ tells its users to do. **Status:** todo
+
+## Tasks (in order)
+
+| id | title | est | depends_on |
+| --- | --- | --- | --- |
+| [t001](t001.md) | bex stamps a group sandbox's Pod as direct when its group has no credential at create, at snapshot restore and at resume, and drops the stamp at a resume once the group has one | 1h30m | — |
+| [t002](t002.md) | The redirect leaves a stamped sandbox out, and kind shows its 443 falls back and stays open while a credentialed group's sandbox is still injected | 1h15m | t001 |
+| [t003](t003.md) | ADR122, ADR042, ADR022 and the docs ledger say which group sandboxes' 443 reaches the broker, and when a new credential reaches a running sandbox | 30m | t002 |
+| [t004](t004.md) | Production walk: fallback and idle on 443 in an uncredentialed group, injection in a credentialed one, and the first credential after a suspend and resume | 45m | t003 |
+| [t005](t005.md) | Render parity | 20m | t004 |
+| [t006](t006.md) | Simplify | 15m | t005 |
+| [t007](t007.md) | Test coverage | 30m | t005 |
+| [t008](t008.md) | Closeout | 10m | t006, t007 |
+
+Total: **8 tasks, about 5h15m**.
+
+## Definition of done
+
+On production, in `bex-canary` as the QA user, with `api.bex.co:8443` (the same Cloudflare edge, never redirected) as the control:
+
+1. In a new `allow-all` sandbox of the default group, which has no credential: `curl --connect-timeout 4 --resolve api.bex.co:443:192.0.2.1,104.21.29.76 https://api.bex.co/healthz` tries the second address and answers, as the same command on `:8443` does. Today it exits `35` at `ip=192.0.2.1` in 0.05 s.
+2. In the same sandbox, a keep-alive connection to `api.bex.co:443` that is idle both ways for 6 minutes answers a second request on the same socket. Today the broker closes it at 300.3 s.
+3. In a disposable group with a `header` credential on `httpbin.org`, a sandbox created after the credential gets it into `curl --noproxy '*'` and Python's `http.client` over a certificate issued by `bex-sandbox-credential-broker-ca`, as w4/m1208/t006's walk read.
+4. A sandbox created in a disposable group before the group's first credential reaches `httpbin.org` with its own certificate and no injected header. After a suspend and a resume, the same request gets the header.
+5. `scripts/verify-sandbox-transparent-broker.sh` holds DoD lines 1, 2 and 3 on kind, and its new checks fail when the redirect's selector ignores the stamp.
+6. ADR122 D6 item 8 and the ledger rows for `outbound-connections` and `sandboxes-brokered-credentials` say which group sandboxes reach the broker and when a new credential reaches a running sandbox.
+
+## Findings from triage (2026-12-23, `3d86377d88`)
+
+**The premise holds on `origin/main` and on production's pin `c021b2d71208`.**
+
+- `sandbox-credential-broker-redirect` selects every `allow-all` Pod with `bex.co/sandbox-group` (`deploy/gitops/base/sandbox-credential-broker.yaml:150-160`). For TCP 443 its rule wins over `sandbox-egress-allow-all`'s port-less allow, so Envoy accepts the TCP connect before the broker dials. curl never sees the first address fail, so it never tries the second.
+- The broker passes an uncredentialed group's connection through at once (`Broker.serveUnnamed`, `lego/backend/internal/sshgateway/sandboxbroker/broker.go:601`). That passthrough still closes once nothing has moved either way for `BEX_SANDBOX_BROKER_IDLE_TIMEOUT`, 5 minutes (`broker.go:59`, `lego/backend/cmd/ssh-gateway/main.go:1255`). w8-routine/444 kept that bound on purpose, so that a dead sandbox's tunnel still ends.
+- Neither difference can be fixed inside the redirect. The interception completes the TCP handshake itself, and only leaving the connection alone restores both.
+
+**Render (read 2026-12-23).**
+
+- render.com/docs/outbound-connections, § Collected metadata: a destination hostname is "Collected for outbound HTTPS connection attempts from" "Sandboxes with an allowlist" and "Sandboxes in a sandbox group that uses brokered credentials".
+- render.com/docs/sandboxes-brokered-credentials, FAQ "Why isn't my credential being injected into my sandbox's requests?": "The sandbox has been running since before its group's very first brokered credential was created. In this case, you can suspend and resume the sandbox so that it reloads its credential configuration."
+- Render says nothing about the gateway's idle behavior, nor about what happens once every credential of a group has been deleted.
+
+**Why the stamp marks "direct", not "brokered".**
+
+- ADR042 § Why allow-all is a static policy (`docs/ADR042-sandbox-cluster-substrate.md:132`) keeps every world or CIDR rule out of what bex-api may write. So the redirect stays a GitOps object, and bex-api marks the Pods it should skip with a label stamped through OpenSandbox metadata, which callers cannot set (ADR042 D4).
+- Argo CD applies `deploy/gitops/base` from `main` at once, while bex-api follows the pin. If the redirect required a positive label, it would drop every running sandbox of a credentialed group as soon as Argo applied it, before any Pod carried the label. That would need two ships with a pin gate between them, plus a relabel of running Pods. OpenSandbox's metadata PATCH cannot do that relabel: it patches only the BatchSandbox's `metadata.labels` (opensandbox-server 0.2.2, `services/k8s/kubernetes_service.py` `patch_sandbox_metadata`, `services/k8s/workload_provider.py` `patch_labels`), and bex-api has no `patch` on Pods (`deploy/gitops/base/bex-api-apps-rbac.yaml`).
+- A label that excludes is safe at every step. No Pod carries it when the redirect learns to skip it, and a Pod gains it only when it starts. A wrong stamp costs a credentialed group's sandbox its injection. It never widens what the sandbox reaches: `allow-all` already allows every port directly, and `sandbox-egress-default-deny`'s floor holds without the broker (ADR042 § Sandbox network policies, "The floor holds under every policy").
+
+**Choices the worker makes, and reports under `decisions:`.**
+
+- **A sandbox started before its group's first credential gets it only after a suspend and resume, as on Render's FAQ.** Today bex applies a new credential to running sandboxes at once. ADR122 still says so at line 43, with a reason that is gone: a sandbox no longer carries a proxy variable. Keeping "at once" would mean relabelling running Pods, which nothing in bex can do today (above). The variant is a Pod relabel by a component that can patch Pods, such as the operator, whose ClusterRole already does. File it if t005 finds it wanted.
+- **"Has a credential" means any credential of the group at the Pod's start, enabled or disabled.** A disabled credential that is enabled again then reaches the sandbox at once. The other reading is Render's "very first": a group that ever had a credential stays brokered after every credential is deleted. That reading needs a marker on `sandbox_groups`. The first reading needs none and matches the plain words "a sandbox group that uses brokered credentials".
+- **The label's name and value**, for example `bex.co/sandbox-https: direct`. It goes in `lego/types/v1alpha1/labels.go`, beside `LabelSandboxGroup`, so the stamp, the gitops selector and the egress meter can never drift apart.
+
+**Not tasked here.**
+
+- An `allow-list` sandbox's 443 stays on `sandbox-https` whether or not its group has a credential, because Render collects every allowlist sandbox's hostname. Its idle cut and its accepted connect to an unreachable listed address stand. Render's behavior for them is unmeasured.
+- A credentialed group's passthrough connections keep the 5-minute idle cut (w8-routine/444). Render's gateway behavior is unmeasured.
+
+## Source + Goal linkage
+
+- **Source:** promoted from [w8-routine/487](../done/487.md) on 2026-12-23 by `/loopx w8-routine`. w8-routine/m987/t004 filed that note as the variant m987 set aside, after t003's production replay (pin `c021b2d71208`).
+- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)) for sandboxes ([ADR104](../../../docs/ADR104-sandbox-render-parity.md)), whose default policy "allows outbound network traffic to any destination using any protocol" (render.com/docs/sandboxes-creating), and [ADR122](../../../docs/ADR122-sandbox-credential-brokering.md) D6 item 8.
+- **Expected outcome:** a sandbox in a group without credentials, which is every sandbox of a default group, meets the same 443 as on any other port. A client with several addresses, such as Happy Eyeballs, an SDK retry list or `--resolve`, falls back past a dead one. A database driver, an SSE stream or a long-poll over 443 that sits quiet for more than 5 minutes is not cut. The broker and the gateway also stop carrying traffic they never inject into.
+- **Why now:** since 2026-12-22 every group sandbox's 443 goes through the broker. m987 closed the stall and the connection-cap differences, so these two are what remains of it. Render parity is included because sandbox egress is a tenant-facing surface, and the change alters when a new credential reaches a running sandbox.

@@ -54,7 +54,7 @@ The redirect moved to `sandbox-tcp-443` in `73081445c9` (pushed about 23:44 UTC)
 
    Each certificate is the destination's own, because the group brokers nothing.
 3. **Concurrent connections (DoD line 3).** 1,100 TLS connections to `api.bex.co:443` opened 15 ms apart, one keep-alive `GET /healthz` each, all held 8 s past the last: 1,100 answered `200`, 0 reset, 0 closed before the end, in two runs (23:48:51 and 23:50:02). The `api.bex.co:8443` control: 1,100 answered (`521`), 0 reset.
-4. **Left standing.** Address fallback is unchanged: `curl --connect-timeout 4 --resolve api.bex.co:443:192.0.2.1,104.21.29.76 https://api.bex.co/healthz` exits `35` at `ip=192.0.2.1` in 0.05 s, while `:8443` falls back and answers in 3.1 s. Filed with the idle cut as [w8-routine/487](../../487.md), the variant below (t004).
+4. **Left standing.** Address fallback is unchanged: `curl --connect-timeout 4 --resolve api.bex.co:443:192.0.2.1,104.21.29.76 https://api.bex.co/healthz` exits `35` at `ip=192.0.2.1` in 0.05 s, while `:8443` falls back and answers in 3.1 s. Filed with the idle cut as [w8-routine/487](../487.md), the variant below (t004).
 
 ## Production evidence (routine `cli-qa` sweep `090e`, 2026-12-22 06:33–06:58 UTC, pin `882ad4b76eee`)
 
@@ -87,7 +87,7 @@ Sandbox `sbx-dcl1juve2svs73fm0mfg` (disposable, `qa-20261222-090e-sbx`, terminat
 
 ## Variant, not a gate
 
-Render's outbound-connections page collects a sandbox connection's destination hostname only "for outbound HTTPS connection attempts from" sandboxes with an allowlist policy or "in a group using brokered credentials", and its brokered-credentials FAQ lists a sandbox "running since before its group's very first brokered credential was created" as one that gets no injection. Both read as Render inspecting only those sandboxes' HTTPS, so an `allow-all` sandbox whose group has no credential leaves directly there. w4/m1208 chose to redirect every group sandbox so that a new credential reaches running sandboxes at once. Leaving uncredentialed `allow-all` sandboxes off the redirect would also remove the address-fallback and idle differences above. File it as its own item if t001 and t002 leave either difference standing. _Filed 2026-12-23 by t004 as [w8-routine/487](../../487.md): both differences stand with the redirect on `sandbox-tcp-443`._
+Render's outbound-connections page collects a sandbox connection's destination hostname only "for outbound HTTPS connection attempts from" sandboxes with an allowlist policy or "in a group using brokered credentials", and its brokered-credentials FAQ lists a sandbox "running since before its group's very first brokered credential was created" as one that gets no injection. Both read as Render inspecting only those sandboxes' HTTPS, so an `allow-all` sandbox whose group has no credential leaves directly there. w4/m1208 chose to redirect every group sandbox so that a new credential reaches running sandboxes at once. Leaving uncredentialed `allow-all` sandboxes off the redirect would also remove the address-fallback and idle differences above. File it as its own item if t001 and t002 leave either difference standing. _Filed 2026-12-23 by t004 as [w8-routine/487](../487.md): both differences stand with the redirect on `sandbox-tcp-443`._
 
 ## Source + Goal linkage
 
