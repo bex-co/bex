@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"sort"
 	"strings"
@@ -31,6 +32,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/logs"
 	"github.com/bex-co/bex/lego/backend/internal/metrics"
 	"github.com/bex-co/bex/lego/backend/internal/savedsearch"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -563,6 +565,46 @@ func TestRenderLogValuesJudgeTheLabelFirst(t *testing.T) {
 		rec := do(t, h, http.MethodGet, "/v1/logs/values?ownerId=tea-cli&"+query, testToken, "")
 		if rec.Code != http.StatusBadRequest || strings.Contains(rec.Body.String(), "label") {
 			t.Errorf("GET /logs/values?%s = %d %s, want the time's or limit's 400", query, rec.Code, rec.Body)
+		}
+	}
+}
+
+// w6/353: through the composed server and Render's request gate, the three
+// log reads answer an `instance` value of no instance's shape in Render's
+// sentence, and take a service's instance id of any slug.
+func TestRenderLogReadsRefuseAMalformedInstance(t *testing.T) {
+	app := eventsApp()
+	loki := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"status":"success","data":{"resultType":"streams","result":[]}}`))
+	}))
+	t.Cleanup(loki.Close)
+	h, _ := serverWith(t, &core.Base{Client: fakeClient(app), Namespace: "default", Authz: &fakeChecker{allow: true}}, Deps{
+		LogHistory: logs.NewLokiSource(loki.URL, loki.Client()),
+	})
+	resource := app.Labels[store.LabelAppID]
+	for _, tc := range []struct{ path, instance, want string }{
+		{"/v1/logs", "bogus", "invalid instance ID bogus"},
+		{"/v1/logs", "a-b-c", "invalid instance ID a-b-c"},
+		{"/v1/logs", "dpg-c185th5c2rvvnhbfiltg-a", "invalid instance ID dpg-c185th5c2rvvnhbfiltg-a"},
+		{"/v1/logs/values?label=level", "bogus", "invalid instance ID bogus"},
+		{"/v1/logs/subscribe", "bogus", "invalid instance ID bogus"},
+	} {
+		sep := "?"
+		if strings.Contains(tc.path, "?") {
+			sep = "&"
+		}
+		rec := do(t, h, http.MethodGet, tc.path+sep+"resource="+resource+"&instance="+tc.instance, testToken, "")
+		var body struct {
+			Message string `json:"message"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &body)
+		if rec.Code != http.StatusBadRequest || body.Message != tc.want {
+			t.Errorf("GET %s instance=%s = %d %s, want 400 %q", tc.path, tc.instance, rec.Code, rec.Body, tc.want)
+		}
+	}
+	for _, instance := range []string{"srv-x-abcde", resource + "-ABCDEF"} {
+		if rec := do(t, h, http.MethodGet, "/v1/logs?resource="+resource+"&instance="+instance, testToken, ""); rec.Code != http.StatusOK {
+			t.Errorf("GET /v1/logs instance=%s = %d %s, want 200", instance, rec.Code, rec.Body)
 		}
 	}
 }

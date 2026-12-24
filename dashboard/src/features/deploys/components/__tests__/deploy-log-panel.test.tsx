@@ -952,7 +952,8 @@ describe("DeployLogPanel search box (w4/825)", () => {
   });
 
   // w3-routine/240: the slug a line shows in brackets, typed, filters as the
-  // same chip picked from Common filter values does.
+  // same chip picked from Common filter values does. Each sends the id the
+  // slug names, since Render's reads refuse a bare slug (w6/353).
   it.each([
     ["pasted into the box", "paste"],
     ["typed into the chip and Entered", "instance:r9x2p{Enter}"],
@@ -963,14 +964,12 @@ describe("DeployLogPanel search box (w4/825)", () => {
   ])("leaves one instance's lines by its slug %s", async (_, keys) => {
     const user = userEvent.setup();
     logState.lines = [
-      { ...leveled("one", "app", "info"), instance: "srv-web-bv612" },
-      { ...leveled("two", "app", "info"), instance: "srv-web-r9x2p" },
-      { ...leveled("three", "app", "info"), instance: "srv-web-r9x2p" },
+      { ...leveled("one", "app", "info"), instance: "web-bv612" },
+      { ...leveled("two", "app", "info"), instance: "web-r9x2p" },
+      { ...leveled("three", "app", "info"), instance: "web-r9x2p" },
     ];
     searchResult = ({ instance }) =>
-      instance === (keys.startsWith("instance:{") ? "srv-web-r9x2p" : "r9x2p")
-        ? logState.lines.slice(1)
-        : logState.lines;
+      instance === "web-r9x2p" ? logState.lines.slice(1) : logState.lines;
     render(panel());
 
     if (keys === "paste") {

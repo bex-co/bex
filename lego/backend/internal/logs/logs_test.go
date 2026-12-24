@@ -686,17 +686,22 @@ func TestRESTStructuredFiltersRefusedWithoutStore(t *testing.T) {
 			t.Errorf("%s without the store => 503, got %d (%s)", filter, rec.Code, rec.Body.String())
 		}
 	}
-	// `instance` is the one structured filter the pod-log path CAN honor — a pod
-	// name is a pod name — so it narrows rather than refusing.
+	// `instance` is the one structured filter the pod-log path CAN honor — an
+	// instance id names a pod — so it narrows rather than refusing.
+	const resource = "srv-podlogs00000000001"
+	app := logTenantNSApp("web", logTestWS, resource)
+	pod := podFor(app.Name, "web-1")
+	pod.Namespace = app.Namespace
+	svc = newService(map[string][]string{"web-1": {"2026-07-05T00:00:01Z hi"}}, app, pod)
 	var env renderLogList
-	rec := serveREST(svc, "GET", "/v1/logs?resource=web&instance=web-1&startTime="+fixtureDay)
+	rec := serveREST(svc, "GET", "/v1/logs?resource="+resource+"&instance="+ids.ServiceInstanceID(resource, "web-1")+"&startTime="+fixtureDay)
 	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil || rec.Code != 200 || len(env.Logs) != 1 {
 		t.Errorf("instance filter should be honored on pod logs: %d %+v", rec.Code, env.Logs)
 	}
-	if rec = serveREST(svc, "GET", "/v1/logs?resource=web&instance=web-9"); rec.Code != 200 {
+	if rec = serveREST(svc, "GET", "/v1/logs?resource="+resource+"&instance="+ids.ServiceInstanceID(resource, "web-9")); rec.Code != 200 {
 		t.Errorf("unknown instance => 200 empty, got %d", rec.Code)
 	} else if _ = json.Unmarshal(rec.Body.Bytes(), &env); len(env.Logs) != 0 {
-		t.Errorf("instance=web-9 matches no replica, want no lines: %+v", env.Logs)
+		t.Errorf("an id of no replica matches no line: %+v", env.Logs)
 	}
 }
 

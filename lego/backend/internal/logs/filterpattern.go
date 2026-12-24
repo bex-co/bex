@@ -72,6 +72,33 @@ func (q LogQuery) validateFilterPatterns() error {
 	return nil
 }
 
+// renderInstanceID is the only shape Render's log reads take for an
+// `instance` value: a service's or cron job's instance id, `srv-` or `crn-`
+// and two runs of word characters, the slug of any length or case (read live
+// 2026-12-23, w6/353). Render refuses every other value on every resource: the
+// bare slug a line shows, a Postgres's or Key Value's id, a raw pod name and
+// a deploy id among them.
+var renderInstanceID = regexp.MustCompile(`^(?:srv|crn)-\w*-\w*$`)
+
+// checkInstanceIDs refuses an `instance` value no instance id could be, as
+// Render's reads do: `invalid instance ID <value>`, the first such value,
+// repeated only when it is made of an id's characters (core.IDCharacters,
+// ADR006). An empty value is no id and passes, as on Render. A `*` wildcard
+// or `/…/` regex passes too: Render refuses both, and they stay a bex
+// extension (w32/114) until the user decides (w6/362).
+func checkInstanceIDs(values []string) error {
+	for _, v := range values {
+		if v == "" || isInstancePattern(v) || renderInstanceID.MatchString(v) {
+			continue
+		}
+		if core.IDCharacters.MatchString(v) {
+			return core.BadRequestSentence("invalid instance ID " + v)
+		}
+		return core.BadRequestSentence("invalid instance ID")
+	}
+	return nil
+}
+
 // regexRefusal is the 400 for a `/…/` filter value that does not compile. It
 // names the filter and what RE2 objected to (syntax.ErrorCode, a fixed
 // phrase such as "missing closing ]"), never the value: regexp's own error
@@ -186,10 +213,12 @@ func matchInstancePattern(re *regexp.Regexp, resourceID string, c ids.InstanceCa
 // return every matching candidate name (deduplicated, preserving candidate
 // order per selector).
 //
-// A bare slug, the `18cfc` every log line shows in brackets and Render's
-// filter examples use, is read as `<resourceID>-<slug>`, the id a picked
-// filter value sends (w3-routine/240). Public and legacy ids, deploy ids and
-// the pod names bex runs all have a hyphen, so none is read this way.
+// A bare slug, the `18cfc` every log line shows in brackets, is read as
+// `<resourceID>-<slug>` (w3-routine/240). Since w6/353 only a project view
+// saved with one sends it: the caller's `instance` refuses it, as Render's
+// does (checkInstanceIDs), and the dashboard sends the id a typed slug names.
+// Public and legacy ids, deploy ids and the pod names bex runs all have a
+// hyphen, so none is read this way.
 func resolveInstanceSelectors(selectors []string, resourceID string, candidates []ids.InstanceCandidate) []string {
 	if len(selectors) == 0 {
 		return nil

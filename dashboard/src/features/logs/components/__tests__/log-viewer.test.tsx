@@ -600,6 +600,33 @@ describe("LogViewer URL-backed filter state (w7/m42)", () => {
   });
 });
 
+// w6/353: Render's log reads refuse the bare slug a line shows, so a link that
+// names an instance by its slug reads the id it names on the service, and
+// writes that id back to the URL; an id, a wildcard or a regex stays as linked.
+describe("LogViewer linked instance slug (w6/353)", () => {
+  it.each([
+    ["ohopl", "srv-c185th5c2rvvnhbfiltg-ohopl"],
+    ["srv-c185th5c2rvvnhbfiltg-ohopl", "srv-c185th5c2rvvnhbfiltg-ohopl"],
+    ["*-ohopl", "*-ohopl"],
+    ["/ohopl/", "/ohopl/"],
+  ])("reads instance=%s as %s", async (linked, sent) => {
+    const onFiltersChange = vi.fn();
+    render(
+      <LogViewer
+        resource="srv-c185th5c2rvvnhbfiltg"
+        urlFilters={{ ...EMPTY_LOG_FILTERS, instance: linked }}
+        onFiltersChange={onFiltersChange}
+      />,
+    );
+    expect(useHistorySpy.mock.calls.at(-1)?.[1]).toMatchObject({
+      instance: sent,
+    });
+    expect(useLiveLogsSpy.mock.calls.at(-1)?.[0]).toMatchObject({
+      instance: sent,
+    });
+  });
+});
+
 // w6/m47 t003 split the title so a filtered miss stops asserting "this service
 // has never logged". w6/m111 finished the job: since every range is bounded, the
 // unfiltered miss can't assert that either — it now reports the empty range.

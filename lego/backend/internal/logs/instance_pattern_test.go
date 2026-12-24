@@ -399,32 +399,24 @@ func TestInstancePatternFiltersAcrossSurfaces(t *testing.T) {
 			wantOnly: []string{"app line from pod1"},
 		},
 		{
-			// w3-routine/240: the slug a line shows in brackets.
-			name:     "service app slug matches pod2 only",
-			resource: svcRes, logType: LogTypeApp, inst: []string{slugOf(svcRes, pubPod2)},
-			wantOnly: []string{"app line from pod2"},
-		},
-		{
-			name:     "service app unknown slug returns empty",
-			resource: svcRes, logType: LogTypeApp, inst: []string{"zzzzz"},
+			// w6/353: an id no instance has is Render-shaped, so it reads
+			// the empty page; the bare slug a line shows is refused
+			// (TestALogReadRefusesAMalformedInstance).
+			name:     "service app unknown id returns empty",
+			resource: svcRes, logType: LogTypeApp, inst: []string{svcRes + "-zzzzz"},
 			wantZero: true,
 		},
 		{
-			name:     "predeploy slug matches single pod",
-			resource: svcRes, logType: LogTypePreDeploy, inst: []string{slugOf(svcRes, pubPre1)},
+			name:     "predeploy exact id matches single pod",
+			resource: svcRes, logType: LogTypePreDeploy, inst: []string{pubPre1},
 			wantOnly: []string{"predeploy one"},
 		},
 		{
 			// w6/345: a Postgres's lines carry no instance, as Render's
 			// database lines do not, so no instance filter selects one.
-			name:     "postgres slug reads no line",
-			resource: pgRes, inst: []string{slugOf(pgRes, pubPG1)},
+			name:     "postgres service-shaped id reads no line",
+			resource: pgRes, inst: []string{svcRes + "-" + slugOf(pgRes, pubPG1)},
 			wantZero: true,
-		},
-		{
-			name:     "keyvalue slug matches primary only",
-			resource: kvRes, inst: []string{slugOf(kvRes, pubKV1)},
-			wantOnly: []string{"kv primary line"},
 		},
 		{
 			name:     "service app unmatched wildcard returns empty",
@@ -598,8 +590,7 @@ func TestLiveTailInstancePatternsFollowNewPodsAndDeploys(t *testing.T) {
 			{"wildcard prefix matching late pod only", matchPrefix + "*", false},
 			{"regex matching late pod only", "/" + matchPrefix + "/", false},
 			{"star matching initial and late pods", "*", true},
-			// w3-routine/240: the slug a late pod's lines show.
-			{"slug of the late pod only", strings.TrimPrefix(pubMatch, resource+"-"), false},
+			{"exact id of the late pod only", pubMatch, false},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				lines := map[string][]string{

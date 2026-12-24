@@ -173,9 +173,10 @@ func TestAPostgresLineNamesNoInstanceOnEverySurface(t *testing.T) {
 // An instance filter selects none of a Postgres's lines, as Render's database
 // answers one it accepts: an empty page with the window's cursors, no label
 // value and an idle tail, on REST, MCP, GraphQL and the tail alike. That holds
-// for the id bex named its pod by, a well-formed id of another resource, a
-// wildcard and an empty value. A Key Value's pod still answers its line, and
-// in a read beside a service the service's instance reads its lines alone.
+// for a well-formed id of another resource, a wildcard and an empty value; the
+// id bex named its pod by is refused, as Render's own id is (w6/353). A Key
+// Value's pod still answers its line, and in a read beside a service the
+// service's instance reads its lines alone.
 func TestAPostgresInstanceFilterReadsNoLine(t *testing.T) {
 	const start, end = "2026-07-05T00:00:00Z", "2026-07-05T01:00:00Z"
 	svc, _ := newMixedResourceService()
@@ -184,7 +185,7 @@ func TestAPostgresInstanceFilterReadsNoLine(t *testing.T) {
 		t.Fatal(err)
 	}
 	cs := connectTestMCP(t, svc)
-	for _, instance := range []string{ids.ServiceInstanceID(postgresID, postgresID+"-1"), "srv-c185th5c2rvvnhbfiltg-abcde", "*", ""} {
+	for _, instance := range []string{"srv-c185th5c2rvvnhbfiltg-abcde", "*", ""} {
 		name := "instance=" + instance
 		rest := url.Values{"resource": {postgresID}, "instance": {instance}, "startTime": {start}, "endTime": {end}}
 		rec := serveREST(svc, http.MethodGet, "/v1/logs?"+rest.Encode())
@@ -229,13 +230,20 @@ func TestAPostgresInstanceFilterReadsNoLine(t *testing.T) {
 		}
 	}
 
-	kvPod := ids.ServiceInstanceID(keyValueID, keyValueID+"-0")
-	if got := renderLogMessages(decodeLogList(t, serveREST(svc, http.MethodGet, "/v1/logs?resource="+keyValueID+"&instance="+kvPod+"&startTime="+start+"&endTime="+end))); !slices.Equal(got, []string{"kv ready"}) {
+	pgPod := ids.ServiceInstanceID(postgresID, postgresID+"-1")
+	if rec := serveREST(svc, http.MethodGet, "/v1/logs?resource="+postgresID+"&instance="+pgPod+"&startTime="+start+"&endTime="+end); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid instance ID "+pgPod) {
+		t.Errorf("REST instance=%s => %d %s, want 400 invalid instance ID", pgPod, rec.Code, rec.Body.String())
+	}
+
+	// A Key Value's and a legacy service's instance ids are none Render
+	// takes, so a pattern names them.
+	kvPod := "/" + ids.ServiceInstanceID(keyValueID, keyValueID+"-0") + "/"
+	if got := renderLogMessages(decodeLogList(t, serveREST(svc, http.MethodGet, "/v1/logs?resource="+keyValueID+"&instance="+url.QueryEscape(kvPod)+"&startTime="+start+"&endTime="+end))); !slices.Equal(got, []string{"kv ready"}) {
 		t.Errorf("REST Key Value instance=%s = %q, want its line", kvPod, got)
 	}
 
 	web := ids.ServiceInstanceID("web", "web-1")
-	mixed := url.Values{"resource": {"web", postgresID}, "instance": {web}, "startTime": {start}, "endTime": {end}}
+	mixed := url.Values{"resource": {"web", postgresID}, "instance": {"/^" + web + "$/"}, "startTime": {start}, "endTime": {end}}
 	if got := renderLogMessages(decodeLogList(t, serveREST(svc, http.MethodGet, "/v1/logs?"+mixed.Encode()))); !slices.Contains(got, "web app line") || slices.Contains(got, "pg checkpoint") {
 		t.Errorf("REST web+Postgres instance=%s = %q, want the web service's lines alone", web, got)
 	}

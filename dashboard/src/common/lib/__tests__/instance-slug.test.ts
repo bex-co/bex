@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { instanceSlug, instanceSlugId } from "../instance-slug";
+import {
+  instanceIdForSlug,
+  instanceSlug,
+  instanceSlugId,
+} from "../instance-slug";
 
 // w4/m733 + w4/m736: a public instance id is `<service-id>-<slug>`, the slug
 // 5 characters as Render's, or a few more where two instances would otherwise
@@ -58,5 +62,45 @@ describe("instanceSlugId", () => {
   it("leaves an id without a public suffix as it is", () => {
     expect(instanceSlugId("web-a")).toBe("web-a");
     expect(instanceSlugId("pod")).toBe("pod");
+  });
+});
+
+// w6/353: Render's log reads refuse the bare slug a line shows, so a typed
+// slug is sent as the id it names.
+describe("instanceIdForSlug", () => {
+  it("is the one known instance the slug names", () => {
+    expect(
+      instanceIdForSlug("ohopl", {
+        resource: "srv-other",
+        known: [INSTANCE, `${SERVICE}-bv612`],
+      }),
+    ).toBe(INSTANCE);
+    expect(instanceIdForSlug("ohopl", { known: [INSTANCE] })).toBe(INSTANCE);
+  });
+
+  it("is the slug on the resource when no one known instance has it", () => {
+    expect(instanceIdForSlug("ohopl", { resource: SERVICE })).toBe(INSTANCE);
+    expect(
+      instanceIdForSlug("ohopl", {
+        resource: SERVICE,
+        known: [INSTANCE, `srv-d185th5c2rvvnhbfiltg-ohopl`],
+      }),
+    ).toBe(INSTANCE);
+  });
+
+  it("leaves anything but a bare slug, or a slug with no resource, as typed", () => {
+    for (const typed of [
+      INSTANCE,
+      "*-ohopl",
+      "/ohopl/",
+      "a-b-c",
+      "",
+      "oh opl",
+    ]) {
+      expect(
+        instanceIdForSlug(typed, { resource: SERVICE, known: [INSTANCE] }),
+      ).toBe(typed);
+    }
+    expect(instanceIdForSlug("zzzzz", { known: [INSTANCE] })).toBe("zzzzz");
   });
 });

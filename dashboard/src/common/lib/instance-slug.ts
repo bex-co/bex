@@ -40,7 +40,28 @@ export function instanceSlugId(instance: string): string {
   return `${instance.slice(0, cut)}-${suffix.slice(0, SLUG_LENGTH)}`;
 }
 
+/**
+ * The instance id a log search's typed `instance:` value names (w6/353).
+ * Render's log reads take only an instance id, `srv-…-<slug>` or
+ * `crn-…-<slug>`, and answer the bare slug a line shows with
+ * `invalid instance ID`, so a typed slug is sent as the id it names: the one
+ * known instance it is the slug of, else the slug on `resource`, the service
+ * the explorer reads. Anything else (an id, a `*` wildcard, a `/regex/`) is
+ * sent as typed.
+ */
+export function instanceIdForSlug(
+  typed: string,
+  { resource, known = [] }: { resource?: string; known?: readonly string[] },
+): string {
+  if (!BARE_SLUG.test(typed)) return typed;
+  const named = known.filter((id) => instanceSlug(id) === typed);
+  if (named.length === 1) return named[0];
+  return resource ? `${resource}-${typed}` : typed;
+}
+
 const SLUG_LENGTH = 5;
+// What a typed slug is made of: word characters, and no hyphen.
+const BARE_SLUG = /^\w+$/;
 // A public suffix: 5 characters, lengthened up to 19 only to tell two
 // instances apart.
 const PUBLIC_SUFFIX = /^[0-9a-v]{5,19}$/;

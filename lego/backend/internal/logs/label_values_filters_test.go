@@ -441,7 +441,7 @@ func TestLabelValuesOfferExactlyWhatLogsReturns(t *testing.T) {
 // carries the term.
 func TestBuildProgressInstancesNarrowByText(t *testing.T) {
 	fx := newProgressInstanceFixture(t)
-	dep1, dep2 := ids.ServiceInstanceID("web", fx.dep1), ids.ServiceInstanceID("web", fx.dep2)
+	dep1, dep2 := ids.ServiceInstanceID(progressRes, fx.dep1), ids.ServiceInstanceID(progressRes, fx.dep2)
 	for text, want := range map[string][]string{
 		"abc1234":                    {dep1},
 		"NGINX:1.27":                 {dep2},
@@ -449,7 +449,7 @@ func TestBuildProgressInstancesNarrowByText(t *testing.T) {
 		"no platform line says this": {},
 	} {
 		got, err := fx.svc.LogLabelValues(context.Background(), LabelInstance, LogQuery{
-			App: "web", Types: []string{LogTypeBuild}, Search: []string{text}, Since: fx.start, End: fx.end,
+			App: progressRes, Types: []string{LogTypeBuild}, Search: []string{text}, Since: fx.start, End: fx.end,
 		})
 		if err != nil {
 			t.Fatalf("%q: %v", text, err)

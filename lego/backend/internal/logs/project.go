@@ -133,6 +133,9 @@ func newProjectView(project, region string, rawDoc any, q *LogQuery) (projectVie
 			return projectView{}, fmt.Errorf("%w: the view already filters on %s; edit the view instead of adding the filter", core.ErrBadRequest, f.field)
 		}
 		*f.into = slices.Clone(values)
+		if f.field == savedsearch.FieldInstance {
+			q.viewInstance = true
+		}
 		if negated {
 			q.negated = append(q.negated, f.label)
 		}

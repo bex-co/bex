@@ -33,6 +33,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 )
 
 // w1/m146: a live app tail stays open for as long as it is authorized and the
@@ -306,9 +307,12 @@ func TestAppTailAppliesTheInstanceFilterToLaterPods(t *testing.T) {
 		"web-2": {"2026-09-14T13:00:00Z not this one"},
 		"web-3": {"2026-09-14T13:00:01Z this one"},
 	})
-	svc := tailService(stream.follow, sampleApp("web"))
+	const resource = "srv-latertail000000001"
+	app := sampleApp("web")
+	app.Labels = map[string]string{core.LabelAppID: resource}
+	svc := tailService(stream.follow, app)
 
-	run := startTail(t, svc, LogQuery{App: "web", Instance: []string{"web-3"}})
+	run := startTail(t, svc, LogQuery{App: resource, Instance: []string{ids.ServiceInstanceID(resource, "web-3")}})
 	run.expectOpen(t, 50*time.Millisecond)
 	createPod(t, svc, appPodIn("web", "web-2", corev1.PodRunning, containerRunning, 0))
 	createPod(t, svc, appPodIn("web", "web-3", corev1.PodRunning, containerRunning, 0))

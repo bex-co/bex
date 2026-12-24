@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -35,8 +36,9 @@ import (
 // page whose 5 characters collide are labeled apart, each by a lengthened id,
 // and so are they in the instance label values; each such label filters to
 // its own pod's lines, as does every form bex issued before (the 20-character
-// id, the UID-derived id, the raw pod name), a pod gone from the cluster
-// included; and the shared 5-character form filters to nothing.
+// id, the UID-derived id), a pod gone from the cluster included; the shared
+// 5-character form filters to nothing; and a raw pod name, which Render
+// refuses, is refused (w6/353).
 func TestLogInstanceIDsAndEveryIssuedForm(t *testing.T) {
 	const svcRes = "srv-loginst00000000001"
 	var a, b string
@@ -119,7 +121,6 @@ func TestLogInstanceIDsAndEveryIssuedForm(t *testing.T) {
 		{"a's 20-character id", ids.LegacyNameInstanceID(svcRes, a), a},
 		{"b's 20-character id", ids.LegacyNameInstanceID(svcRes, b), b},
 		{"a's UID-derived id", ids.LegacyServiceInstanceID(svcRes, "uid-a"), a},
-		{"b's raw name", b, b},
 		{"the gone pod's id", labelOf[gone], gone},
 		{"the gone pod's 20-character id", ids.LegacyNameInstanceID(svcRes, gone), gone},
 	} {
@@ -130,5 +131,9 @@ func TestLogInstanceIDsAndEveryIssuedForm(t *testing.T) {
 	}
 	if got := read(shared); len(got) != 0 {
 		t.Errorf("the shared 5-character id %q filtered to %v, want nothing", shared, got)
+	}
+	raw := url.Values{"resource": {svcRes}, "startTime": {startStr}, "endTime": {endStr}, "instance": {b}}
+	if rec := serveREST(svc, http.MethodGet, "/v1/logs?"+raw.Encode()); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid instance ID "+b) {
+		t.Errorf("raw pod name %q = %d %s, want 400 invalid instance ID", b, rec.Code, rec.Body)
 	}
 }

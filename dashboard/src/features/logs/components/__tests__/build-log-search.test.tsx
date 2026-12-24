@@ -135,6 +135,7 @@ function useSourceReader(text: string, open?: EventSourceFactory) {
   });
 }
 
+// A typed slug is sent as the id it names on the service (w6/353).
 it("forwards a typed instance slug with the display predicate on all deploy sources", () => {
   render(
     <DeployLogPanel
@@ -153,7 +154,7 @@ it("forwards a typed instance slug with the display predicate on all deploy sour
         text: "step*",
         textMode: "display",
         level: ["info"],
-        instance: ["abcde"],
+        instance: ["srv-web-abcde"],
       }),
     );
   }

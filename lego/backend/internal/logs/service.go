@@ -418,6 +418,11 @@ type LogQuery struct {
 	// inverts. Set by newProjectView, never by a caller: Render's public log
 	// filters have no operator.
 	negated []string
+	// viewInstance marks an Instance that a project view's filter document
+	// set rather than the caller's `instance` (w3/m505): a saved view keeps
+	// the values it was saved with, so checkInstanceIDs judges only the
+	// caller's. Set by newProjectView, never by a caller.
+	viewInstance bool
 	// Deploy scopes a build or pre-deploy read to one deploy (w21/m324): the
 	// deploy page's log is the service's build stream cut by the deploy's time
 	// window, so two deploys that overlap in time would share lines. A GraphQL
@@ -549,6 +554,13 @@ func (p tailPace) due(tick int) bool {
 func (q LogQuery) validate() error {
 	if err := core.ValidateInclusiveQueryRange(q.Since, q.End); err != nil {
 		return err
+	}
+	// After the window and the resource, before every other argument, as
+	// Render judges it (w6/353).
+	if !q.viewInstance {
+		if err := checkInstanceIDs(q.Instance); err != nil {
+			return err
+		}
 	}
 	if _, err := core.ParseDirection(q.Direction); err != nil {
 		return err

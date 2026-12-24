@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -82,19 +83,17 @@ func TestPreDeployInstanceFiltersAcrossSurfaces(t *testing.T) {
 		selectors, want, pods []string
 	}{
 		{"omitted", nil, []string{"keep B", "keep A"}, []string{a, b}}, // backward: newest first
-		{"raw-a", []string{a}, []string{"keep A"}, []string{a}},
-		{"raw-b", []string{b}, []string{"keep B"}, []string{b}},
 		{"public-a", []string{ids.ServiceInstanceID(resource, a)}, []string{"keep A"}, []string{a}},
 		{"public-b", []string{ids.ServiceInstanceID(resource, b)}, []string{"keep B"}, []string{b}},
 		{"legacy-a", []string{ids.LegacyServiceInstanceID(resource, string(podA.UID))}, []string{"keep A"}, []string{a}},
 		{"legacy-b", []string{ids.LegacyServiceInstanceID(resource, string(podB.UID))}, []string{"keep B"}, []string{b}},
-		{"unknown", []string{"does-not-exist"}, nil, nil},
-		{"app-pod", []string{"app-pod"}, nil, nil},
-		{"foreign-pod", []string{"foreign-migration"}, nil, nil},
+		{"unknown", []string{ids.ServiceInstanceID(resource, "does-not-exist")}, nil, nil},
+		{"app-pod", []string{ids.ServiceInstanceID(resource, "app-pod")}, nil, nil},
+		{"foreign-pod", []string{ids.ServiceInstanceID(resource, "foreign-migration")}, nil, nil},
 		{"foreign-resource", []string{ids.ServiceInstanceID(ids.New(ids.Service), a)}, nil, nil},
 		{"foreign-namespace-uid", []string{ids.LegacyServiceInstanceID(resource, string(foreignNamespace.UID))}, nil, nil},
-		{"mixed", []string{"does-not-exist", a, a}, []string{"keep A"}, []string{a}},
-		{"mixed-two", []string{ids.ServiceInstanceID(resource, b), "does-not-exist", a, ids.LegacyServiceInstanceID(resource, string(podA.UID))}, []string{"keep B", "keep A"}, []string{a, b}},
+		{"mixed", []string{ids.ServiceInstanceID(resource, "does-not-exist"), ids.ServiceInstanceID(resource, a), ids.ServiceInstanceID(resource, a)}, []string{"keep A"}, []string{a}},
+		{"mixed-two", []string{ids.ServiceInstanceID(resource, b), ids.ServiceInstanceID(resource, "does-not-exist"), ids.LegacyServiceInstanceID(resource, string(podA.UID))}, []string{"keep B", "keep A"}, []string{a, b}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, surface := range []string{"REST", "GraphQL", "MCP"} {
@@ -180,5 +179,11 @@ func TestPreDeployInstanceFiltersAcrossSurfaces(t *testing.T) {
 				})
 			}
 		})
+	}
+	// A raw pod name is no instance id, and reads no pod (w6/353).
+	reads = nil
+	params := url.Values{"resource": {resource}, "type": {"predeploy"}, "instance": {a}}
+	if rec := serveREST(svc, http.MethodGet, "/v1/logs?"+params.Encode()); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid instance ID "+a) || len(reads) != 0 {
+		t.Errorf("raw pod name %q = %d %s, reads %q; want 400 invalid instance ID and no read", a, rec.Code, rec.Body, reads)
 	}
 }

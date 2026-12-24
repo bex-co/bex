@@ -60,7 +60,7 @@ func TestNegatedFiltersRenderTheComplementMatcher(t *testing.T) {
 			`{namespace="default", app="web", container="app", level!="debug"}`},
 		{"a Render level name maps to its stored buckets first", LogQuery{Types: []string{LogTypeApp}, Level: []string{"warning"}, negated: []string{LabelLevel}},
 			`{namespace="default", app="web", container="app", level!~"^(warning|warn)$"}`},
-		{"instance", LogQuery{Types: []string{LogTypeApp}, Instance: []string{"web-1"}, negated: []string{LabelInstance}},
+		{"instance", LogQuery{Types: []string{LogTypeApp}, Instance: []string{"web-1"}, negated: []string{LabelInstance}, viewInstance: true},
 			`{namespace="default", app="web", container="app", pod!="web-1"}`},
 		{"method", LogQuery{Types: request, Method: []string{"GET", "HEAD"}, negated: []string{LabelMethod}},
 			`{namespace="default", app="web", type="request", method!~"^(GET|HEAD)$"}`},
@@ -436,19 +436,19 @@ func TestPodLogPathsInvertNegatedFilters(t *testing.T) {
 		if id == postgresID {
 			want = resource(id, func(negationLine) bool { return true })
 		}
-		if got := read(LogQuery{App: id, Instance: []string{ids.ServiceInstanceID(id, pod)}, negated: []string{LabelInstance}}); !slices.Equal(got, want) {
+		if got := read(LogQuery{App: id, Instance: []string{ids.ServiceInstanceID(id, pod)}, negated: []string{LabelInstance}, viewInstance: true}); !slices.Equal(got, want) {
 			t.Errorf("%s instance IS_NOT its only pod = %q, want %q", id, got, want)
 		}
-		if got, want := read(LogQuery{App: id, Instance: []string{"srv-elsewhere-abcde"}, negated: []string{LabelInstance}}),
+		if got, want := read(LogQuery{App: id, Instance: []string{"srv-elsewhere-abcde"}, negated: []string{LabelInstance}, viewInstance: true}),
 			resource(id, func(negationLine) bool { return true }); !slices.Equal(got, want) {
 			t.Errorf("%s instance IS_NOT an unknown instance = %q, want every line %q", id, got, want)
 		}
 	}
-	if got, want := read(LogQuery{App: projectWeb, Instance: []string{ids.ServiceInstanceID(projectWeb, "web-1")}, negated: []string{LabelInstance}}),
+	if got, want := read(LogQuery{App: projectWeb, Instance: []string{ids.ServiceInstanceID(projectWeb, "web-1")}, negated: []string{LabelInstance}, viewInstance: true}),
 		resource(projectWeb, func(l negationLine) bool { return l.pod != "web-1" }); !slices.Equal(got, want) {
 		t.Errorf("web instance IS_NOT web-1 = %q, want %q", got, want)
 	}
-	if got, want := read(LogQuery{App: projectWeb, Instance: []string{"web-9"}, negated: []string{LabelInstance}}),
+	if got, want := read(LogQuery{App: projectWeb, Instance: []string{"web-9"}, negated: []string{LabelInstance}, viewInstance: true}),
 		resource(projectWeb, func(negationLine) bool { return true }); !slices.Equal(got, want) {
 		t.Errorf("web instance IS_NOT an unknown instance = %q, want every line %q", got, want)
 	}
@@ -563,6 +563,7 @@ func TestNegatedFiltersReadTheComplementOnThePinnedLoki(t *testing.T) {
 		{requestLines, LabelPath, []string{"/nowhere"}, []string{`requestID="r1"`, `requestID="r2"`, `requestID="r3"`, `requestID="r4"`, `requestID="r5"`}},
 	} {
 		is := withFilter(LogQuery{Types: tc.types}, tc.label, tc.values...)
+		is.viewInstance = tc.label == LabelInstance // a project view's IS and IS_NOT
 		isNot := is
 		isNot.negated = []string{tc.label}
 		assertComplement(t, fmt.Sprintf("%v %s %v", tc.types, tc.label, tc.values), read(is), read(isNot), read(LogQuery{Types: tc.types}), tc.want)
@@ -579,7 +580,7 @@ func TestPreDeployReadInvertsANegatedInstance(t *testing.T) {
 	}, sampleApp("web"), preDeployPod("web", "predeploy-web-gen-3"), preDeployPod("web", "predeploy-web-gen-4"))
 	read := func(instance string, negated bool) []string {
 		t.Helper()
-		q := LogQuery{App: "web", Types: []string{LogTypePreDeploy}, Instance: []string{instance}}
+		q := LogQuery{App: "web", Types: []string{LogTypePreDeploy}, Instance: []string{instance}, viewInstance: true}
 		if negated {
 			q.negated = []string{LabelInstance}
 		}

@@ -329,6 +329,7 @@ export function DeployLogPanel({
         <LogSearchBox
           key={JSON.stringify([resource, deployId ?? startTime, typeChoice])}
           {...search.box(shown)}
+          resource={resource}
           inputRef={attachSearch}
           // Uneditable until handlers attach: text typed into the server
           // HTML is wiped by hydration (w4/m219).

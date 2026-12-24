@@ -696,7 +696,7 @@ func TestSandboxGroupLogRefusalsMatchAnUnknownIDOnEverySurface(t *testing.T) {
 	// type that names no line among them (w6/346), and the sandbox service is
 	// never asked: they read the same for any group.
 	before, _ := sandboxes.callCount()
-	for _, filter := range []string{"statusCode=500", "instance=x", "type=app", "type=bogus", "type=all", "build=dep-d4b2c0j5lhkc73a1b2c0", "path=/x"} {
+	for _, filter := range []string{"statusCode=500", "instance=srv-x-abcde", "type=app", "type=bogus", "type=all", "build=dep-d4b2c0j5lhkc73a1b2c0", "path=/x"} {
 		for _, group := range []string{sbxGroup, unknownSbg} {
 			rec := serveREST(svc, http.MethodGet, "/v1/logs?resource="+group+"&"+filter)
 			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "sandbox") {

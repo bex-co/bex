@@ -400,6 +400,7 @@ export function LogFilterBar({
         key={JSON.stringify([resource, filters.type, searchVersion])}
         onCommit={onChange}
         filters={filters}
+        resource={resource}
         fields={searchFields(
           servesRequests &&
             (filters.type === LOG_TYPE_REQUEST ||

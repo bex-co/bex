@@ -513,11 +513,11 @@ func TestBuildSourceLogsHistoryLabelValuesAndCrossSurface(t *testing.T) {
 	if !slices.Contains(instVals, wantPod2Inst) || !slices.Contains(instVals, wantNarr2Inst) || len(instVals) != 2 {
 		t.Errorf("label=instance&build=bld2 = %v, want [%s, %s]", instVals, wantPod2Inst, wantNarr2Inst)
 	}
-	// Filtering by the discovered projected narration instance returns bld2's narration lines only.
+	// Render takes a service's or cron job's instance id alone, so a Build
+	// Source's is refused in its sentence (w6/353).
 	narrRec := serveREST(svc, http.MethodGet, "/v1/logs?resource="+bdsID+"&build="+bld2+"&instance="+wantNarr2Inst+"&startTime="+startStr+"&endTime="+endStr)
-	narrEnv := decodeLogList(t, narrRec)
-	if len(narrEnv.Logs) != 3 {
-		t.Errorf("instance=%s returned %d lines (%+v), want 3 narration lines", wantNarr2Inst, len(narrEnv.Logs), narrEnv.Logs)
+	if want := "invalid instance ID " + wantNarr2Inst; narrRec.Code != http.StatusBadRequest || !strings.Contains(narrRec.Body.String(), want) {
+		t.Errorf("instance=%s = %d %s, want 400 %q", wantNarr2Inst, narrRec.Code, narrRec.Body, want)
 	}
 	if badLabel := serveREST(svc, http.MethodGet, "/v1/logs/values?resource="+bdsID+"&label=build&startTime="+startStr+"&endTime="+endStr); badLabel.Code != http.StatusBadRequest {
 		t.Errorf("GET /v1/logs/values?label=build = %d, want 400 (Render contract)", badLabel.Code)

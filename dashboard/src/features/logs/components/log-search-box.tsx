@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { ExternalLink, Search, X } from "lucide-react";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { instanceSlug } from "@/common/lib/instance-slug";
+import { instanceIdForSlug, instanceSlug } from "@/common/lib/instance-slug";
 import { cn } from "@/common/lib/utils/utils";
 import type { en } from "@/i18n";
 import {
@@ -36,6 +36,9 @@ interface LogSearchBoxProps {
   fields: readonly StructuredFilterKey[];
   /** Each field's known values, listed under its chip while it is edited. */
   values?: Partial<Record<StructuredFilterKey, readonly string[]>>;
+  /** The service the explorer reads, whose instance a typed slug names
+   *  (`instanceIdForSlug`); absent where it reads several. */
+  resource?: string;
   /** Example values in place of Render's (a service's own host names). */
   examples?: Partial<Record<StructuredFilterKey, string>>;
   /** Told which field's chip is being typed (null once none is), for a
@@ -67,6 +70,7 @@ export function LogSearchBox({
   filters,
   fields,
   values,
+  resource,
   examples,
   onEditField,
   inputRef,
@@ -135,6 +139,9 @@ export function LogSearchBox({
   };
   const display = (key: StructuredFilterKey, value: string) =>
     key === "instance" ? instanceSlug(value) : value;
+  // A typed `instance:` slug is sent as the id it names (w6/353).
+  const instanceId = (value: string) =>
+    instanceIdForSlug(value, { resource, known: values?.instance });
   const closeMenu = () => {
     setMenuOpen(false);
     setHighlight(-1);
@@ -151,7 +158,8 @@ export function LogSearchBox({
     const current = editingNow.current;
     if (!current) return;
     const { field } = current;
-    const next = (value ?? current.draft).trim();
+    const typed = (value ?? current.draft).trim();
+    const next = field === "instance" ? instanceId(typed) : typed;
     edit(null);
     if (next !== filters[field]) onCommit({ [field]: next });
     if (next) {
@@ -186,7 +194,11 @@ export function LogSearchBox({
           const parsed = parseSearchOperators(text, fields);
           setText(parsed.text);
           closeMenu();
-          onCommit({ text: parsed.text, ...parsed.filters });
+          const patch = { text: parsed.text, ...parsed.filters };
+          if (patch.instance !== undefined) {
+            patch.instance = instanceId(patch.instance);
+          }
+          onCommit(patch);
         }
         return;
       } else if (

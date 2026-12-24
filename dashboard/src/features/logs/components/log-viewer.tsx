@@ -12,6 +12,7 @@ import { PlanBillingLink } from "@/common/components/plan-billing-link";
 import { LogPanelSkeleton } from "@/features/logs/components/log-panel-skeleton";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { planFeatureRequired } from "@/common/lib/graphql-error";
+import { instanceIdForSlug } from "@/common/lib/instance-slug";
 import { useUrlEcho } from "@/common/hooks/use-url-echo";
 import { cn } from "@/common/lib/utils/utils.ts";
 import { EmptyState } from "@/common/components/empty-state";
@@ -216,7 +217,9 @@ export function LogViewer({
       level,
       method,
       statusCode,
-      instance,
+      // A slug from a link reads as the id it names, as a typed one does
+      // (w6/353): Render's reads refuse a bare slug.
+      instance: instanceIdForSlug(instance, { resource }),
       text: committedText,
       path: committedPath,
       host: committedHost,
@@ -227,6 +230,7 @@ export function LogViewer({
       method,
       statusCode,
       instance,
+      resource,
       committedText,
       committedPath,
       committedHost,
