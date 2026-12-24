@@ -1,6 +1,6 @@
 # w37 · m1139 — A static site goes live within seconds of its build command's end, as Render's does
 
-**Worker:** worker37 **Goal:** a static site's deploy goes from the end of its build command to `==> Your site is live` in under 8 s, cold and cached, against 34 s and 20.6 s on production pin `ef22e67e8d9f` and Render's 4 s. A cold push sends only the layers its build made, each registry request stops waiting about half a second, and the operator learns that a build or a publish Job has finished when it finishes, not on its next poll. **Status:** blocked (t001–t004, t006 and t007 shipped in `9f17c9ab37`; t005's live check on pin `93e023a28f2b` read 48.3 s cold and 7.5–8.5 s cached, so it waits for [w37/m1146](../../done/m1146/README.md), promoted from [w37/044](../../done/044.md), and [w37/045](../045.md))
+**Worker:** worker37 **Goal:** a static site's deploy goes from the end of its build command to `==> Your site is live` in under 8 s, cold and cached, against 34 s and 20.6 s on production pin `ef22e67e8d9f` and Render's 4 s. A cold push sends only the layers its build made, each registry request stops waiting about half a second, and the operator learns that a build or a publish Job has finished when it finishes, not on its next poll. **Status:** done (t005 cites w37/m1146/t005's walk on production pin `c021b2d71208`: the 30-byte site went live 7.7 s after its build command cold and 5.4 s and 4.8 s cached)
 
 ## Tasks (in order)
 
@@ -10,10 +10,10 @@
 | [t002](done/t002.md) | A static site's build links the pinned `busybox` layer from the platform repository, so its first push sends only its own layers — **DONE** | 1h30m | — |
 | [t003](done/t003.md) | The App reconciler wakes when a build Job or a publish Job finishes, not on its 5 s and 3 s polls — **DONE** | 2h | — |
 | [t004](done/t004.md) | Cut the publish Job's start and the steps from its completion to live — **DONE** | 1h | t003 |
-| [t005](t005.md) | Live check in `bex-canary`: the 30-byte site is live within 8 s of its build command, cold and cached | 45m | t001, t002, t004 |
+| [t005](done/t005.md) | Live check in `bex-canary`: the 30-byte site is live within 8 s of its build command, cold and cached — **DONE** | 45m | t001, t002, t004 |
 | [t006](done/t006.md) | Simplify — **DONE** | 20m | t001, t002, t004 |
 | [t007](done/t007.md) | Test coverage — **DONE** | 45m | t001, t002, t004 |
-| [t008](t008.md) | Closeout | 10m | t005, t006, t007 |
+| [t008](done/t008.md) | Closeout — **DONE** | 10m | t005, t006, t007 |
 
 Total: **8 tasks, ~8h30m**.
 
@@ -125,7 +125,7 @@ The cold deploy misses 8 s by 40 s, and the cached one sits on the bar, so defin
 **Decision.**
 
 - **Zot's post-reload pass gets its own item, [w37/044](../../done/044.md), promoted to [w37/m1146](../../done/m1146/README.md).** With the authentication wait gone, it is nearly all of the cold push: 32.0 of its 34.9 s.
-- **The publish Job's tail gets [w37/045](../045.md).** The cached interval is now 6.8–6.9 s from the push to live, and 3–4 s of that is the kubelet's teardown before the Job reads `Complete` plus a second per step.
+- **The publish Job's tail gets [w37/045](../../blocked/045.md).** The cached interval is now 6.8–6.9 s from the push to live, and 3–4 s of that is the kubelet's teardown before the Job reads `Complete` plus a second per step.
 - t005 runs again once both are in production.
 
 ## Parked (2026-12-23)
@@ -137,6 +137,30 @@ t005 ran on pin `93e023a28f2b` and missed the bar (§ Evidence above). t006 and 
 - **w37/m1146 landed (2026-12-23)** in `2a179bd6e6` and `9bb29546ff`: production's Zot is bex's build, whose config reload restarts no GC, dedupe or scrub for an access-control change, and a new App in a workspace that already has Apps makes one `zot-config` write that leaves the storage block as it is. In the pinned-Zot harness the first push after a grant read `Uploaded in 0.5s`–`1.3s`, against `2.4s`–`4.9s` on upstream v2.1.22. The workstream line now names both fixes as ``pin must carry `a7c7ea1dd7`, `9bb29546ff` ``.
 - **Next, once production carries both:** t005 again, on a new disposable site of the same 30-byte shape, with a first deploy and a cached redeploy. If both are within 8 s, record them here and in ADR029's "Verified live" paragraph for w37/m1139, then run t008.
 
+## Unblocked (2026-12-24)
+
+- **Items:** w37/m1139/t005, w37/m1139/t008.
+- **Source:** verified finding, the gate's own form. The newest `chore(deploy): pin platform images to c021b2d71208` (`f367d6a6a3`, 2026-12-23 21:44 UTC) carries both `a7c7ea1dd7` and `9bb29546ff`: `git merge-base --is-ancestor <sha> c021b2d71208` succeeds for each.
+- **Remaining gates:** none. w37/m1146/t005's walk on that pin took this milestone's three deploys: a first deploy into a new repository and two cached redeploys of the 30-byte site. It recorded each deploy's build-command end from the build log, its `Uploaded in` and its live time from the REST deploy row, and it recorded the site's deletion with `GET` 404. That is every figure definition of done 4 measures, so t005 cites the walk (§ Evidence below) instead of walking again, and t008 closes the milestone.
+
 ## Evidence (2026-12-24, pin `c021b2d71208`, w37/m1146/t005's walk)
 
 w37/m1146/t005 walked the same 30-byte site, `qa-20261224-m1146-small` (`srv-dcm78t19qj3c73bdq2o0`) (disposable; free, deleted, `GET` 404). Its first push read `Uploaded in 0.9s`, and the push's longest request took 79 ms in Zot's handler, where on pin `93e023a28f2b` they read `34.8s` and 8.0 s. The walk also took two cached redeploys for this milestone's t005 and w37/045. [w37/m1146's Evidence](../../done/m1146/README.md#evidence-2026-12-24-pin-c021b2d71208) has each deploy's build-command end, `Uploaded in`, live time and publish Job steps, to cite rather than walk again.
+
+Cited for w37/m1139/t005. The build command's end is its `==> Uploading build...` line, 1 ms after `==> Running build command`, read from the build log (`GET /v1/logs?type=build&direction=forward`). Live is the REST deploy row's `finishedAt`, which equals the `==> Your site is live` line. Times are UTC.
+
+| deploy | build command's end | `Uploaded in` | live | build command → live |
+| --- | --- | --- | --- | --- |
+| first, cold, a new repository (`dep-dcm78t19qj3c73bdq2og`) | 01:26:15.653 | `0.9s` | 01:26:23.329 | **7.7 s** |
+| redeploy, cache hit (`dep-dcm79nest30c739qnkfg`) | 01:27:48.417 | `0.7s` | 01:27:53.834 | **5.4 s** |
+| redeploy, cache hit (`dep-dcm7acmst30c739qnki0`) | 01:29:18.477 | `0.9s` | 01:29:23.298 | **4.8 s** |
+| before (pin `93e023a28f2b`), first, cold | | `34.8s` | | 48.3 s |
+| before (pin `93e023a28f2b`), redeploys, cache hit | | `1.6s`, `0.7s` | | 8.5 s, 7.5 s |
+| before (pin `ef22e67e8d9f`), first and redeploy | | `18.9s`, `1.2s` | | 34 s, 20.6 s |
+| Render (public log) | | | | 4 s |
+
+Definition of done 4 holds. The first deploy and both cached redeploys went live within 8 s of their build command's end. The site was free, lived 5 minutes ($0) and was deleted at 01:29:47 UTC, and after that `GET /v1/services/srv-dcm78t19qj3c73bdq2o0` and its host answered 404. ADR029's "Verified live" paragraph for w37/m1139/t005 records the figures.
+
+- **The cold 7.7 s.** 0.48 s passed from `==> Uploading build...` to the push's first `HEAD`. The push itself took 0.42 s, to the manifest `PUT`'s answer at 01:26:16.553. The `busybox` layer was mounted from the platform repository (201 in 23 ms) and its `HEAD` answered 200, so t002's link held. The publish Job existed at 01:26:17. Extract and variants started at :18, upload ran :19–:20, the operator logged `static site running` at 01:26:22, and the deploy was live at 01:26:23.33.
+- **The cached 5.4 s and 4.8 s.** Each push (four `HEAD`s and the manifest `PUT`) took 0.11 s. Their publish Jobs existed at 01:27:50 and 01:29:19 (whole seconds), and each redeploy went live within about a second of `upload`'s exit, 1–2 s before its Job read `Complete`.
+- **Closed (2026-12-24).** t005's acceptance holds on these figures, so t008 closes the milestone. The 5 s bar that w37/045 sets for cached redeploys is that item's own, and it is still parked on its pin gate.
