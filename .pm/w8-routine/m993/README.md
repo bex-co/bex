@@ -1,0 +1,60 @@
+# w8-routine · m993 — The tenant edge runs bex's own Traefik build, so a path with a malformed `%` escape and `OPTIONS *` get Cloudflare's answers, as on every Render host
+
+**Worker:** worker8 **Goal:** every tenant host answers a request target Go's parser refuses the way Render's Cloudflare front does. A `%` not followed by two hex digits (`/%zz`, `/50%off`) gets Cloudflare's 155-byte `400` page. A truncated escape at the end (`/%e`, `/100%`) gets `520` `error code: 520`, or whatever rule t001 pins. `OPTIONS *` gets the `400` page. Each answer comes over HTTP/2 and HTTP/1.1 alike, with no `rndr-id`, and never reaches the site or the app. Today HTTP/2 resets the stream with `PROTOCOL_ERROR`, HTTP/1.1 gets Go's plain-text `400`, and `OPTIONS *` gets Go's empty `200`. Only a Traefik built with a patched Go `net/http` can change that. bex builds it the way it already builds Hydra and the CloudNativePG operator: an `UPSTREAM` file, `patches/`, a Dockerfile and an image workflow. **Status:** todo
+
+## Tasks (in order)
+
+| id | title | est | depends_on |
+| --- | --- | --- | --- |
+| [t001](t001.md) | The ledger pins Render's answers to a target Go cannot parse and to `OPTIONS *`: which escapes get `400` and which `520`, their bytes and headers, the order | 45m | — |
+| [t002](t002.md) | `deploy/traefik/` builds Traefik v3.7.17 with Go's `net/http` patched to answer those targets and `OPTIONS *` as Cloudflare does | 2h30m | t001 |
+| [t003](t003.md) | The deployed-Traefik tests read each row over HTTP/1.1, HTTP/2 and plain HTTP on bex's build, and show that no backend on any entrypoint sees such a target | 1h | t002 |
+| [t004](t004.md) | `traefik-image.yml` publishes the build, and production, the local stacks and the tests pin its digest; the ledgers say what bex answers | 1h30m | t003 |
+| [t005](t005.md) | Production walk: each row on a disposable Free static site and web service, with the controls | 45m | t004 |
+| [t006](t006.md) | Render parity | 20m | t005 |
+| [t007](t007.md) | Simplify | 15m | t006 |
+| [t008](t008.md) | Test coverage | 30m | t006 |
+| [t009](t009.md) | Closeout | 10m | t007, t008 |
+
+Total: **9 tasks, about 7h45m**.
+
+## Definition of done
+
+1. On production, in `bex-canary` as the QA user, a disposable Free static site and a disposable Free web service each answer the rows t001 records, with `curl --path-as-is` over HTTP/2 and HTTP/1.1. At least these hold: `/%zz`, `/a%G1b`, `/50%off` and `/sale-20%-off.html` get the 155-byte `400` page with `cf-ray: -`, no `rndr-id`, and `Connection: close` over HTTP/1.1. `/%e`, `/a%2`, `/100%` and `/%` get Render's `520` answer. `OPTIONS *` (`curl -X OPTIONS --request-target '*'`) gets the `400` page. The controls behave as on Render: `/?q=%zz` and `/?q=50%` reach the app, and `/%25zz` is an ordinary miss with an `rndr-id`. Both fixtures are deleted and answer `404`.
+2. Production's tenant Traefik runs bex's build. `.github/workflows/traefik-image.yml` publishes it from `deploy/traefik/` (`UPSTREAM`, `patches/`, `Dockerfile`), and `deploy/gitops/base/values/traefik.values.yaml` pins its digest. The Dockerfile refuses a tag that no longer names `UPSTREAM`'s commit and a patch that no longer applies, and it runs the patched packages' tests.
+3. A request target Go cannot parse reaches no backend on any entrypoint. A deployed-build test shows it on a tenant entrypoint and on one without the sanitizer (`metrics` or Traefik's own).
+4. The deployed-Traefik tests cover each row over HTTP/1.1, HTTP/2 and plain HTTP, with the controls, and they fail on the official `traefik:v3.7.17` image.
+5. `docs/render-artifacts/edge-headers.md` records Render's answers and bex's in a section of their own. The ADR018 edge-headers row (`docs/ADR018/services-lifecycle.md`) says bex answers them and lists no new divergence for them. `docs/ADR022-tenant-isolation.md` records why the tenant edge runs a bex build, what the patches change and how a Traefik or Go bump carries them.
+
+## Findings from triage (2026-12-24, `fbf425911f`)
+
+**The premise holds on `origin/main`.** No commit since the note was filed changes what Go answers before Traefik's handlers.
+
+- On the pinned image `traefik:v3.7.17@sha256:30ff6249…`, run locally with a TLS entrypoint in front of `traefik/whoami`, `curl` 8.5.0 reads the note's table. `/%zz`, `/50%off`, `/%e` and `/100%` over HTTP/2 end in `curl: (92) HTTP/2 stream 1 was not closed cleanly: PROTOCOL_ERROR (err 1)`. Over HTTP/1.1 they get `400`, `text/plain; charset=utf-8`, 15 bytes. `OPTIONS *` gets `200` with only `content-length: 0` and `date` on both protocols, and the backend never sees it. `/?q=%zz` and `/%25zz` reach the backend on both.
+- No stock setting changes it. `traefik --help` on that image lists these `entrypoints.<name>.http.*` options: `aliasheadersstrategy`, `encodedcharacters.*`, `encodequerysemicolons`, `maxheaderbytes`, `maxheadervaluecount`, `middlewares`, `redirections.*`, `sanitizepath`, `tls.*` and `underscoreheadersstrategy`. None of them reaches `Server.DisableGeneralOptionsHandler` or a target that fails to parse.
+- The binary is built with `go1.27.3`, `-trimpath`, `CGO_ENABLED=0`, from `vcs.revision=04e8ccf84ada1dcb450cec06554fe27812903134` (`go version -m`). Its HTTP/2 server is the standard library's own `net/http/internal/http2`. The `golang.org/x/net/http2` (v0.62.0) it links is the client side only: `Framer`, `ClientConn`, `Transport` and `hpack`, and no `(*serverConn)`. So one patched Go `net/http` covers all three rows, and no `x/net` fork is needed.
+- The three places in Go 1.27's `net/http`, as the note found them. A `:path` that `url.ParseRequestURI` refuses is a stream error with `InvalidReason: "bad_path"` (`internal/httpcommon/httpcommon.go`, around line 606). An HTTP/1.1 request line that fails there (`request.go`, `readRequest`) is answered with `const publicErr = "400 Bad Request"` in `(*conn).serve`, and the connection closes. `serverHandler.ServeHTTP` swaps in `globalOptionsHandler` for `OPTIONS *` unless `DisableGeneralOptionsHandler` is set, and Traefik never sets it.
+- The sanitizer cannot answer any of these, because it never sees them. It is `deploy/gitops/charts/traefik-plugins/clientipheaders/clientipheaders.go`, with `ServeHTTP` at `:251`, `edgeRefusal` at `:346`, `badRequestBody` at `:492` and `frontRefusal` at `:501`, on the `web` and `websecure` entrypoints (`traefik.values.yaml:102`, `:111`). The `ssh` and `metrics` entrypoints do not carry it.
+- bex already builds patched upstream images this way. `deploy/hydra/` (`UPSTREAM`, `patches/0001-…patch`, `Dockerfile`, `.github/workflows/hydra-image.yml`) builds on one runner per architecture, then merges, signs and attests the index into `ghcr.io/bex-co/bex-operator`. `deploy/cnpg-operator/` and `deploy/hcloud-csi/` follow the same pattern.
+- These places read the Traefik pin today. `traefik.values.yaml:145-148` holds the tag. `edgeTraefikImage` (`lego/operator/internal/controller/edge_compression_traefik_test.go:43`) must equal it, as `edge_compression_test.go:93` checks. `scripts/test_edge_websocket.py:96-97` builds `docker.io/traefik:` plus the tag, and honors `BEX_TRAEFIK_IMAGE`. `scripts/mock-cluster.sh` runs the image the values pin. `.github/workflows/backend-test.yml` and `s3-contract.yml` trigger on the values file.
+
+**Why a build, and not a divergence awaiting sign-off.** The note offered both: (a) a layer of bex's own that reads the request before Go's parser, or (b) recording the three rows as a divergence and parking on the user. ADR008 says optional decisions never block parity, and (a) reaches Render's answers in every workspace. It also follows a pattern bex already runs in production. So (a) is the parity-sufficient choice, and it is more than an hour across several tasks.
+
+**Choices the worker makes, and reports under `decisions:`.**
+
+- **Where the answer is made.** It can come from the patched server itself, which writes Cloudflare's bytes, or from the sanitizer, which would receive the request marked. Start from the patched server. It never hands a target Go cannot parse to Traefik's routing, its `sanitizePath` or any backend, on any entrypoint, which is the safety line DoD 3 holds. And Render's `400` and `520` answers carry no `rndr-id`, so Render's request logs never record them either. Take the sanitizer route only if t001 shows an answer the server layer cannot give, such as a header only the sanitizer knows. Record which route was taken, and why.
+- **The `520`'s ray.** A real `cf-ray` on the `520` needs one minted in the shape the sanitizer mints (16 hex, `-FRA`). The patched server mints it the same way, or the `520` takes the sanitizer route.
+- **The image's name and tag.** Put the build in the `ghcr.io/bex-co/bex-operator` package beside Hydra's, with a tag that still reads as `v3.7.17` to the chart's version check. Chart 41.0.0 reads the part before `@`; check that it renders.
+
+**Not tasked here.**
+
+- w8-routine/498's divergences (5)–(8) stay with [w8-routine/498](../blocked/498.md) and the user's decision: the `/../` cleaning, `CONNECT`'s `501`, `TRACE`'s reason phrase, and a static site's 257-field `vary`. Once this build exists, `/unblock w8-routine` can send (6) and (7) to it. This milestone does not take them.
+- Custom domains and sandbox public URLs go through the same entrypoints and the same server. t005 reads one sandbox URL only if a disposable sandbox fits the walk's $1 limit. Otherwise t006 notes it as unread.
+- A static-site path of 950 bytes or more is [w8-routine/500](../500.md).
+
+## Source + Goal linkage
+
+- **Source:** promoted from [w8-routine/499](../done/499.md) on 2026-12-24 by `/loopx w8-routine`. Routine `cli-qa` sweep 9626 filed it the same day, on production pin `5582f3d1acad`.
+- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)) for the edge's own answers ([edge-headers.md](../../../docs/render-artifacts/edge-headers.md), ADR018's edge-headers row in [services-lifecycle.md](../../../docs/ADR018/services-lifecycle.md)). Every tenant host has them: web services, static sites, custom domains and sandbox URLs.
+- **Expected outcome:** a link with a stray `%`, such as `https://<site>.onbex.co/sale-20%-off.html`, gets an ordinary `400` page in every browser, as on Render, instead of a protocol error with no page. `OPTIONS *` no longer answers `200`.
+- **Why now:** sibling w8-routine/498 shipped every refusal the sanitizer can make (`684d63573b`). These three are the edge rows left that only a layer ahead of Go's parser can answer, and every HTTP/2 client meets the reset today. Render parity is included because the change alters what every tenant host answers in every workspace. No REST, GraphQL, MCP or dashboard verb exposes the edge, on bex or on Render.
