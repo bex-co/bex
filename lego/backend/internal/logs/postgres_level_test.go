@@ -284,9 +284,8 @@ func TestKeyValueLevelOnEveryAdapter(t *testing.T) {
 	}
 }
 
-// w5/m139: a Key Value's instance discovery reads the keyvalue stream's
-// index as Postgres's does; its level answers Render's fixed list without it
-// (w6/344).
+// w5/m139: a Key Value's level answers Render's fixed list without the store
+// (w6/344), and it lists no instance, since its lines carry none (w6/365).
 func TestKeyValueLevelValues(t *testing.T) {
 	f := newFakeLoki(`{"status":"success","data":["` + keyValueID + `-0"]}`)
 	defer f.srv.Close()
@@ -297,10 +296,7 @@ func TestKeyValueLevelValues(t *testing.T) {
 		t.Fatalf("level values = %v, err=%v, store read %q; want Render's list without the store", values, err, f.lastPath)
 	}
 	values, err = svc.LogLabelValues(context.Background(), LabelInstance, LogQuery{App: keyValueID})
-	if err != nil || !slices.Equal(values, instancesOf(keyValueID, keyValueID+"-0")) {
-		t.Fatalf("instance values = %v, err=%v", values, err)
-	}
-	if f.lastPath != "/loki/api/v1/label/pod/values" || f.lastValues.Get("query") != `{namespace="default", keyvalue="`+keyValueID+`"}` {
-		t.Fatalf("label source = %s %v", f.lastPath, f.lastValues)
+	if err != nil || len(values) != 0 || f.lastPath != "" {
+		t.Fatalf("instance values = %v, err=%v, store read %q; want none without the store", values, err, f.lastPath)
 	}
 }

@@ -73,13 +73,14 @@ func TestADatastoreAnswersAFilterItsLinesCannotMatchWithNoLine(t *testing.T) {
 	cs := connectTestMCP(t, svc)
 	const start, end = "2026-07-05T00:00:00Z", "2026-07-05T01:00:00Z"
 	// The label each probes is one its lines carry: a Postgres's lines name no
-	// instance (w6/345), a Key Value's no type.
+	// instance (w6/345), and a Key Value's no type and no instance (w6/365), so
+	// its instance values are none whatever the filter.
 	for _, ds := range []struct {
 		id, line, label string
 		values          []string
 	}{
 		{postgresID, "pg checkpoint", LabelType, []string{LogTypeApp}},
-		{keyValueID, "kv ready", LabelInstance, instancesOf(keyValueID, keyValueID+"-0")},
+		{keyValueID, "kv ready", LabelInstance, nil},
 	} {
 		for _, tc := range datastoreFilterCases {
 			name := ds.id + "?" + tc.filters.Encode()

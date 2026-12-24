@@ -197,11 +197,12 @@ func TestBuildSourceLogsEndToEndThroughComposedServer(t *testing.T) {
 		}
 	}
 
-	// 2. REST GET /v1/logs/values?resource=bds-…&label=instance&build=bld2 passes OpenAPI validation.
+	// 2. REST GET /v1/logs/values?resource=bds-…&label=build&build=bld2 passes OpenAPI validation and
+	//    scopes Loki to job2; label=instance answers [], as a Build Source's lines carry none (w6/365).
 	valQ := url.Values{
 		"ownerId":   {ws},
 		"resource":  {bdsID},
-		"label":     {logs.LabelInstance},
+		"label":     {logs.LabelBuild},
 		"build":     {bld2},
 		"startTime": {startParam},
 		"endTime":   {endParam},
@@ -213,12 +214,15 @@ func TestBuildSourceLogsEndToEndThroughComposedServer(t *testing.T) {
 	if !strings.Contains(lastValuesQuery, job2) {
 		t.Errorf("Loki label-values query = %q, want scoped to %s", lastValuesQuery, job2)
 	}
-	var vals []string
-	if err := json.Unmarshal(valRes.Body.Bytes(), &vals); err != nil {
-		t.Fatal(err)
+	var builds []string
+	if err := json.Unmarshal(valRes.Body.Bytes(), &builds); err != nil || !slices.Equal(builds, []string{bld2}) {
+		t.Errorf("REST /v1/logs/values?label=build = %s, want [%s]", valRes.Body.String(), bld2)
 	}
-	if len(vals) != 2 {
-		t.Errorf("REST /v1/logs/values?label=instance = %v, want 2 (pod2 + narration)", vals)
+	valQ.Set("label", logs.LabelInstance)
+	valRes = do(t, h, http.MethodGet, "/v1/logs/values?"+valQ.Encode(), testToken, "")
+	var vals []string
+	if err := json.Unmarshal(valRes.Body.Bytes(), &vals); valRes.Code != http.StatusOK || err != nil || vals == nil || len(vals) != 0 {
+		t.Errorf("REST /v1/logs/values?label=instance = %d %s, want []", valRes.Code, valRes.Body.String())
 	}
 
 	// 3. GraphQL logs + logLabelValues agree with REST.

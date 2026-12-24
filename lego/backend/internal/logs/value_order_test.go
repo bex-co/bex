@@ -451,8 +451,10 @@ func TestALineFilteredReadOrdersItsSampleByDay(t *testing.T) {
 	}
 }
 
-// A one-off job's, a Key Value's, a Postgres's and a sandbox group's values
-// come day by day too, each read one UTC day at a time.
+// A one-off job's, a Postgres's and a sandbox group's values come day by day
+// too, each read one UTC day at a time. A Key Value's lines carry neither an
+// instance nor a type a read names, so it lists none and reads no day
+// (w6/365).
 func TestJobDatastoreAndSandboxValuesComeDayByDay(t *testing.T) {
 	store := &byDayStore{t: t, values: map[string]map[string]map[time.Time][]string{
 		jobLogID:   {LabelInstance: {orderDay(1): {"web-job-zzzzz"}, orderDay(2): {"web-job-aaaaa", "web-job-zzzzz"}}},
@@ -464,12 +466,10 @@ func TestJobDatastoreAndSandboxValuesComeDayByDay(t *testing.T) {
 	svc.LabelValues = store.read
 	start, end := orderDay(1).Add(time.Hour), orderDay(2).Add(time.Hour)
 
-	kv := ids.ServiceInstanceIDs(keyValueID, []string{keyValueID + "-0", keyValueID + "-1"})
-	wantKV := []string{kv[keyValueID+"-1"], kv[keyValueID+"-0"]}
-	if slices.IsSorted(wantKV) {
-		t.Fatalf("the Key Value's instance ids %v already sort in day order; pick other pods", wantKV)
+	checkSurfaces(t, "Key Value instance", valuesOn(t, svc, LabelInstance, []string{keyValueID}, start, end, nil), []string{})
+	if reads := store.readsOf("", func(q LogQuery) bool { return q.KeyValue == keyValueID }); len(reads) > 0 {
+		t.Errorf("a Key Value's instance was read from the store %d times, want none", len(reads))
 	}
-	checkSurfaces(t, "Key Value instance", valuesOn(t, svc, LabelInstance, []string{keyValueID}, start, end, nil), wantKV)
 	checkSurfaces(t, "Postgres type", valuesOn(t, svc, LabelType, []string{postgresID}, start, end, nil), []string{LogTypeApp})
 
 	var reads []LogQuery
@@ -484,7 +484,7 @@ func TestJobDatastoreAndSandboxValuesComeDayByDay(t *testing.T) {
 		Sandboxes:   &scriptedSandboxes{workspace: "tea-m1162", visible: []string{selected}},
 	}
 	checkSurfaces(t, "sandbox group type", valuesOn(t, sandboxes, LabelType, []string{sbxGroup}, start, end, url.Values{"sandbox": {selected}}), []string{LogTypeSandbox})
-	for _, key := range []string{keyValueID, postgresID, jobLogID, "sandbox"} {
+	for _, key := range []string{postgresID, jobLogID, "sandbox"} {
 		days := map[time.Time]bool{}
 		for _, q := range store.readsOf("", func(q LogQuery) bool {
 			return q.dayRead && (q.KeyValue == key || q.Database == key || (q.job && q.appID == key) || (key == "sandbox" && len(q.sandboxes) > 0))

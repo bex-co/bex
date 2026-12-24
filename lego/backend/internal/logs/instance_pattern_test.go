@@ -464,14 +464,14 @@ func TestInstancePatternFiltersAcrossSurfaces(t *testing.T) {
 			wantZero: true,
 		},
 		{
-			name:     "keyvalue star matches both pods",
+			name:     "keyvalue star reads no line",
 			resource: kvRes, inst: []string{"*"},
-			wantOnly: []string{"kv primary line", "kv replica line"},
+			wantZero: true,
 		},
 		{
-			name:     "keyvalue regex matches primary only",
+			name:     "keyvalue regex reads no line",
 			resource: kvRes, inst: []string{"/" + prefix(kvRes, pubKV1) + "/"},
-			wantOnly: []string{"kv primary line"},
+			wantZero: true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -522,10 +522,11 @@ func TestNegatedInstancePatternFiltersInProjectView(t *testing.T) {
 		want    []string
 	}{
 		{
-			// A Postgres's lines carry no instance to exclude (w6/345).
+			// A datastore's lines carry no instance to exclude (w6/345,
+			// w6/365).
 			name:    "star excludes every instance",
 			pattern: "*",
-			want:    corpusKeys(func(l negationLine) bool { return l.resource == postgresID }),
+			want:    corpusKeys(func(l negationLine) bool { return l.resource == postgresID || l.resource == keyValueID }),
 		},
 		{
 			name:    "wildcard on one service excludes all its pods only",

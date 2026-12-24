@@ -736,13 +736,14 @@ func TestRegionlessStaticSiteAndBuildSourcesReadBesideServices(t *testing.T) {
 	}
 
 	// A git-backed oregon Build Source + frankfurt web, and static_site +
-	// oregon + frankfurt, read every one they name.
+	// oregon + frankfurt, read every one they name. A Build Source's lines
+	// name no instance (w6/365), so its values read is the resource label's.
 	for _, tc := range []struct {
 		path string
 		want []string
 	}{
 		{"/v1/logs?ownerId=" + ws + "&" + named(gitBDSID, frankfurtID), []string{gitBDSID, frankfurtID}},
-		{"/v1/logs/values?ownerId=" + ws + "&label=instance&" + named(gitBDSID, frankfurtID), []string{gitBDSID, frankfurtID}},
+		{"/v1/logs/values?ownerId=" + ws + "&label=resource&" + named(gitBDSID, frankfurtID), []string{gitBDSID, frankfurtID}},
 		{"/v1/logs?ownerId=" + ws + "&" + named(staticID, oregonID, frankfurtID), []string{oregonID, frankfurtID}},
 		{"/v1/metrics/http-requests?" + named(staticID, oregonID, frankfurtID), []string{staticID, oregonID, frankfurtID}},
 	} {

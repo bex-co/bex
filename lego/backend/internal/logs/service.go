@@ -808,12 +808,19 @@ func dropStaticSiteRequests(app *appv1alpha1.App, q *LogQuery) bool {
 // and no pre-deploy Jobs (ADR097 §Decision 1). Untyped reads without request
 // filters default to type=build, a level filter selecting build lines by
 // buildLineLevel (w4/833); reads asking solely for non-build types or request
-// filters answer empty.
+// filters answer empty. Its lines carry no instance (namesNoInstances), so an
+// instance filter selects none of them, reading as types that name no line
+// (an empty page, no value and an idle tail), and a negated one excludes none.
 func scopeToBuildSource(app *appv1alpha1.App, q *LogQuery) (isBuildSource, empty bool) {
 	if !core.IsBuildSource(app) {
 		return false, false
 	}
 	q.noRequest = true
+	if len(q.Instance) > 0 && !q.negates(LabelInstance) {
+		q.noType = true
+		return true, true
+	}
+	q.Instance = nil
 	if len(q.Types) == 0 {
 		if len(q.requestFilters()) > 0 {
 			return true, true
@@ -1631,12 +1638,10 @@ func (s *Service) datastoreTarget(ctx context.Context, q *LogQuery, fromStore bo
 	if err := s.scopeToRetention(ctx, target.workspace, q, fromStore); err != nil {
 		return tailTarget{}, err
 	}
-	target.idle = !q.includesDatastore(requested)
-	if !slices.Contains(datastoreLogLabels(requested), LabelInstance) {
-		// An instance filter left here is a negated one, and a Postgres's
-		// lines carry no instance for it to exclude (w6/345).
-		q.Instance = nil
-	}
+	target.idle = !q.includesDatastore()
+	// An instance filter left here is a negated one, and a datastore's lines
+	// carry no instance for it to exclude (w6/345, w6/365).
+	q.Instance = nil
 	q.Types = nil
 	return target, nil
 }
@@ -1694,6 +1699,16 @@ func isKeyValueResource(resource string) bool {
 func isBuildSourceResource(resource string) bool {
 	kind, ok := ids.KindOf(resource)
 	return ok && kind == ids.BuildSource
+}
+
+// namesNoInstances reports whether resource's lines carry no instance: a
+// Postgres's, a Key Value's and a Build Source's. Render's database lines
+// carry none (read 2026-12-23, w6/345), and its instance filter refuses
+// every id but a service's or a cron job's (w6/353), so a Key Value's or a
+// Build Source's instance would be one no read could filter by (w6/365).
+// Render's Build Source drawer shows no instance either (w4/834).
+func namesNoInstances(resource string) bool {
+	return core.IsDatastoreResource(resource) || isBuildSourceResource(resource)
 }
 
 // logResourceCtx opts into Build Source carrier resolution only when the
@@ -1807,6 +1822,9 @@ func (s *Service) labelValues(ctx context.Context, label string, q LogQuery, fro
 		// and Render's public read lists no path, on a web service with
 		// request lines too (w6/355).
 		return nil, nil
+	}
+	if isBuildSource && label == LabelInstance {
+		return nil, nil // its lines carry none (namesNoInstances)
 	}
 	if s.LabelValues == nil {
 		return nil, core.ErrLogStoreUnavailable
@@ -1951,26 +1969,26 @@ func checkLabel(label string) error {
 }
 
 // datastoreLogLabels are the labels a managed datastore's lines carry: a
-// level (a Postgres record's severity, a Valkey line's marker — w5/m139), on a
-// Postgres its type, app (w6/326), and on a Key Value its instance. Render
-// labels a database's lines resource, level and type alone (read 2026-12-23,
-// w6/345), so a Postgres's carry no instance (tagLogEntry); a Key Value keeps
-// its pod's until Render's can be read (the reference account has none).
+// level (a Postgres record's severity, a Valkey line's marker — w5/m139), and
+// on a Postgres its type, app (w6/326). Neither carries an instance
+// (namesNoInstances): Render labels a database's lines resource, level and
+// type alone (read 2026-12-23, w6/345), and refuses a Key Value's instance id
+// (w6/365).
 func datastoreLogLabels(resource string) []string {
 	if isPostgresResource(resource) {
 		return []string{LabelLevel, LabelType}
 	}
-	return []string{LabelInstance, LabelLevel}
+	return []string{LabelLevel}
 }
 
-// datastoreLogLabelValues discovers a Key Value's instance values and a
-// Postgres's type (datastoreLogLabels); level and method answer Render's
-// fixed lists (renderListedValues), as on every resource. Any other label it
-// takes (checkLabel) has no values: Render documents every label for every
-// resource, and a datastore's lines carry no host, statusCode or build, nor a
-// Key Value's a type a filter names (they read keyvalue), so a datastore-only
-// read answers [] rather than refusing (w22/076), as one whose filters match
-// none of its lines does (w6/333).
+// datastoreLogLabelValues discovers a Postgres's type values
+// (datastoreLogLabels); level and method answer Render's fixed lists
+// (renderListedValues), as on every resource. Any other label it takes
+// (checkLabel) has no values: Render documents every label for every
+// resource, and a datastore's lines carry no instance, host, statusCode or
+// build, nor a Key Value's a type a filter names (they read keyvalue), so a
+// datastore-only read answers [] rather than refusing (w22/076), as one whose
+// filters match none of its lines does (w6/333).
 func (s *Service) datastoreLogLabelValues(ctx context.Context, label string, q LogQuery) ([]labelValue, error) {
 	target, err := s.datastoreTarget(ctx, &q, true)
 	if err != nil {
@@ -1985,45 +2003,21 @@ func (s *Service) datastoreLogLabelValues(ctx context.Context, label string, q L
 	if target.idle || !slices.Contains(datastoreLogLabels(target.resource), label) {
 		return nil, nil
 	}
+	// What is left is a Postgres's type, read with no instance filter: its
+	// lines carry none (datastoreTarget).
 	if s.LabelValues != nil {
-		nq := q.valuesQuery() // instance or type, both dayLabels
-		if len(nq.Instance) > 0 {
-			pods, _ := target.list(ctx)
-			s.translateInstanceFilter(ctx, target.resource, target.namespace, false, &nq, candidatesFromPods(pods))
-		}
-		found, err := s.storeValues(ctx, target.namespace, label, nq)
+		found, err := s.storeValues(ctx, target.namespace, label, q.valuesQuery())
 		if err != nil {
 			return nil, err
-		}
-		if label == LabelInstance {
-			return nameInstances(target.resource, found), nil
 		}
 		for i := range found {
 			found[i].value = historyType(found[i].value)
 		}
 		return found, nil
 	}
-	// The pod list carries no line times, so its values come sorted.
 	pods, err := target.list(ctx)
-	if err != nil {
+	if err != nil || len(pods) == 0 {
 		return nil, err
-	}
-	nq := q.normalized()
-	if len(nq.Instance) > 0 {
-		s.translateInstanceFilter(ctx, target.resource, target.namespace, false, &nq, candidatesFromPods(pods))
-	}
-	values := make([]string, 0, len(pods))
-	for i := range pods {
-		if !nq.keepPod(pods[i].Name) {
-			continue
-		}
-		values = append(values, pods[i].Name)
-	}
-	if label != LabelType {
-		return nameInstances(target.resource, sortedValues(values)), nil
-	}
-	if len(values) == 0 {
-		return nil, nil
 	}
 	return sortedValues([]string{LogTypeApp}), nil // every line of a Postgres's pods is type app
 }
@@ -3458,14 +3452,14 @@ func setLogEntryResource(entry *LogEntry, resource string) {
 }
 
 // tagLogEntry stamps entry with resource and its instance's public id, which
-// name gives for the line's pod. A Postgres's line names no instance, as
-// Render's database lines do not (datastoreLogLabels, w6/345).
+// name gives for the line's pod. A line of a resource whose lines name no
+// instance (namesNoInstances) carries none.
 func tagLogEntry(entry *LogEntry, resource string, name func(pod string) string) {
 	if entry.Labels == nil {
 		entry.Labels = map[string]string{}
 	}
 	entry.Labels["service"] = resource
-	if isPostgresResource(resource) {
+	if namesNoInstances(resource) {
 		delete(entry.Labels, LabelInstance)
 		return
 	}

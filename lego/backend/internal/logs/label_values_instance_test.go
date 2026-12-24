@@ -362,25 +362,26 @@ func TestLogLabelValuesTranslatesPublicInstanceFilterAcrossSurfaces(t *testing.T
 			want: []string{},
 		},
 		{
-			// w6/353: a Key Value's own instance id is none Render takes,
-			// so its instances are read through a pattern.
+			// w6/353: a Key Value's own instance id is none Render takes.
 			name:     "keyvalue method under a regex is Render's list",
 			resource: kvRes, label: LabelMethod, inst: []string{"/" + pubKV1 + "/"},
 			want: renderMethods,
 		},
 		{
-			name:     "keyvalue regex filters instance",
+			// w6/365: a Key Value's lines carry no instance either, so it
+			// lists none whatever the pattern.
+			name:     "keyvalue lists no instance",
+			resource: kvRes, label: LabelInstance,
+			want: []string{},
+		},
+		{
+			name:     "keyvalue regex lists no instance",
 			resource: kvRes, label: LabelInstance, inst: []string{"/" + pubKV1 + "/"},
-			want: []string{pubKV1},
+			want: []string{},
 		},
 		{
-			name:     "keyvalue wildcard filters instance",
+			name:     "keyvalue wildcard lists no instance",
 			resource: kvRes, label: LabelInstance, inst: []string{prefix(kvRes, pubKV2) + "*"},
-			want: []string{pubKV2},
-		},
-		{
-			name:     "keyvalue unknown instance returns empty",
-			resource: kvRes, label: LabelInstance, inst: []string{kvRes + "-nonexistent*"},
 			want: []string{},
 		},
 	} {
@@ -425,19 +426,34 @@ func TestDatastoreLogLabelValuesFallbackFiltersInstance(t *testing.T) {
 	svc.LabelValues = nil
 
 	ctx := context.Background()
-	// A Postgres's lines carry no instance (w6/345): it lists none whatever
-	// the filter, and its type is app under a negated instance alone.
+	// A datastore's lines carry no instance (w6/345, w6/365): it lists none
+	// whatever the filter, and a Postgres's type is app under a negated
+	// instance alone.
+	for _, ds := range []struct{ res, pod string }{{pgRes, pgPod1.Name}, {kvRes, kvPod1.Name}} {
+		for _, tc := range []struct {
+			name string
+			q    LogQuery
+		}{
+			{"unfiltered", LogQuery{App: ds.res}},
+			{"under a service's instance id", LogQuery{App: ds.res, Instance: []string{"srv-x-abcde"}}},
+			{"under its pod's public id from a view", LogQuery{App: ds.res, Instance: []string{ids.ServiceInstanceID(ds.res, ds.pod)}, viewInstance: true}},
+			{"under a star", LogQuery{App: ds.res, Instance: []string{"*"}}},
+			{"under a negated star", LogQuery{App: ds.res, Instance: []string{"*"}, negated: []string{LabelInstance}, viewInstance: true}},
+		} {
+			if got, err := svc.LogLabelValues(ctx, LabelInstance, tc.q); err != nil || !slices.Equal(got, []string{}) {
+				t.Errorf("%s lists %v, %v %s; want no instance", ds.res, got, err, tc.name)
+			}
+		}
+	}
 	for _, tc := range []struct {
 		name  string
 		label string
 		q     LogQuery
 		want  []string
 	}{
-		{"postgres lists no instance", LabelInstance, LogQuery{App: pgRes}, []string{}},
-		{"postgres lists no instance under a service's instance id", LabelInstance, LogQuery{App: pgRes, Instance: []string{"srv-x-abcde"}}, []string{}},
-		{"postgres lists no instance under its pod's public id from a view", LabelInstance, LogQuery{App: pgRes, Instance: []string{ids.ServiceInstanceID(pgRes, pgPod1.Name)}, viewInstance: true}, []string{}},
 		{"postgres type under an instance is empty", LabelType, LogQuery{App: pgRes, Instance: []string{"*"}}, []string{}},
 		{"postgres type under a negated instance is app", LabelType, LogQuery{App: pgRes, Instance: []string{"*"}, negated: []string{LabelInstance}, viewInstance: true}, []string{LogTypeApp}},
+		{"keyvalue type is empty", LabelType, LogQuery{App: kvRes}, []string{}},
 	} {
 		got, err := svc.LogLabelValues(ctx, tc.label, tc.q)
 		if err != nil || !slices.Equal(got, tc.want) {
@@ -449,47 +465,6 @@ func TestDatastoreLogLabelValuesFallbackFiltersInstance(t *testing.T) {
 		if _, err := svc.LogLabelValues(ctx, LabelInstance, LogQuery{App: kvRes, Instance: []string{inst}}); !errors.Is(err, core.ErrBadRequest) || err.Error() != "invalid instance ID "+inst {
 			t.Errorf("LogLabelValues(instance=%s) err = %v, want invalid instance ID", inst, err)
 		}
-	}
-	for _, ds := range []struct {
-		name string
-		res  string
-		pod1 string
-		pod2 string
-	}{
-		{"keyvalue", kvRes, kvPod1.Name, kvPod2.Name},
-	} {
-		t.Run(ds.name, func(t *testing.T) {
-			pub1 := ids.ServiceInstanceID(ds.res, ds.pod1)
-			pub2 := ids.ServiceInstanceID(ds.res, ds.pod2)
-			both := []string{pub1, pub2}
-			slices.Sort(both)
-			pre1 := pub1[:len(ds.res)+5]
-
-			for _, tc := range []struct {
-				name string
-				q    LogQuery
-				want []string
-			}{
-				{"unfiltered returns all pods", LogQuery{App: ds.res}, both},
-				{"a view's exact public ID selects matching pod", LogQuery{App: ds.res, Instance: []string{pub1}, viewInstance: true}, []string{pub1}},
-				{"wildcard prefix selects matching pod", LogQuery{App: ds.res, Instance: []string{pre1 + "*"}}, []string{pub1}},
-				{"regex selects matching pod", LogQuery{App: ds.res, Instance: []string{"/" + pre1 + "/"}}, []string{pub1}},
-				{"star selects all pods", LogQuery{App: ds.res, Instance: []string{"*"}}, both},
-				{"a view's unknown public ID returns empty", LogQuery{App: ds.res, Instance: []string{ds.res + "-nonexistent"}, viewInstance: true}, []string{}},
-				{"negated exact excludes matching pod", LogQuery{App: ds.res, Instance: []string{pub1}, negated: []string{LabelInstance}, viewInstance: true}, []string{pub2}},
-				{"negated unknown excludes nothing", LogQuery{App: ds.res, Instance: []string{ds.res + "-nonexistent"}, negated: []string{LabelInstance}, viewInstance: true}, both},
-			} {
-				t.Run(tc.name, func(t *testing.T) {
-					got, err := svc.LogLabelValues(ctx, LabelInstance, tc.q)
-					if err != nil {
-						t.Fatalf("LogLabelValues(%+v): %v", tc.q, err)
-					}
-					if !slices.Equal(got, tc.want) {
-						t.Fatalf("LogLabelValues(%+v) = %v, want %v", tc.q, got, tc.want)
-					}
-				})
-			}
-		})
 	}
 }
 

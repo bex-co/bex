@@ -420,6 +420,10 @@ func TestBuildSourceLogsHistoryLabelValuesAndCrossSurface(t *testing.T) {
 		var gotRes, gotBuild, gotType string
 		for _, lb := range l.Labels {
 			switch lb.Name {
+			case LabelInstance:
+				// Render's Build Source drawer shows no instance, and its
+				// filter refuses a bds- one (w6/353, w6/365).
+				t.Errorf("bds line %q names instance %q, want none", l.Message, lb.Value)
 			case "resource":
 				gotRes = lb.Value
 			case LabelBuild:
@@ -486,8 +490,8 @@ func TestBuildSourceLogsHistoryLabelValuesAndCrossSurface(t *testing.T) {
 		}
 	}
 
-	// 5. Label values: label=type -> ["build"], label=instance&build=bld2 -> projected pod2 + bld2 narration instances,
-	//    and passing that projected narration instance back filters cleanly; label=build -> the builds read.
+	// 5. Label values: label=type -> ["build"], label=instance -> [] (its lines carry none, w6/365), an
+	//    instance filter reads no line, and the id bex once named a build by is refused; label=build -> the builds read.
 	typeValsRec := serveREST(svc, http.MethodGet, "/v1/logs/values?resource="+bdsID+"&label=type&startTime="+startStr+"&endTime="+endStr)
 	if typeValsRec.Code != http.StatusOK {
 		t.Fatalf("GET /v1/logs/values?label=type: %d %s", typeValsRec.Code, typeValsRec.Body)
@@ -505,14 +509,30 @@ func TestBuildSourceLogsHistoryLabelValuesAndCrossSurface(t *testing.T) {
 		t.Fatalf("GET /v1/logs/values?label=instance&build=bld2: %d %s", instValsRec.Code, instValsRec.Body)
 	}
 	var instVals []string
-	if err := json.Unmarshal(instValsRec.Body.Bytes(), &instVals); err != nil {
-		t.Fatal(err)
+	if err := json.Unmarshal(instValsRec.Body.Bytes(), &instVals); err != nil || instVals == nil || len(instVals) != 0 {
+		t.Errorf("label=instance&build=bld2 = %s, want []", instValsRec.Body)
 	}
-	wantPod2Inst := projectLogInstance(bdsID, pod2)
+	// An instance filter selects none of its lines, as one selects none of a
+	// database's: an empty page, no value and an idle tail; a negated one, a
+	// project view's IS_NOT, excludes none.
+	for _, instance := range []string{"srv-c185th5c2rvvnhbfiltg-abcde", "*", "/bds-/", ""} {
+		q := url.Values{"resource": {bdsID}, "instance": {instance}, "startTime": {startStr}, "endTime": {endStr}}
+		if rec := serveREST(svc, http.MethodGet, "/v1/logs?"+q.Encode()); rec.Code != http.StatusOK || len(decodeLogList(t, rec).Logs) != 0 {
+			t.Errorf("bds instance=%s = %d %s, want an empty page", instance, rec.Code, rec.Body)
+		}
+		for _, label := range []string{LabelType, LabelBuild, LabelInstance} {
+			q.Set("label", label)
+			if rec := serveREST(svc, http.MethodGet, "/v1/logs/values?"+q.Encode()); rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "[]" {
+				t.Errorf("bds instance=%s label=%s = %d %s, want []", instance, label, rec.Code, rec.Body)
+			}
+		}
+	}
+	since, until := base, base.Add(2*time.Minute)
+	negated, err := svc.QueryLogs(context.Background(), LogQuery{App: bdsID, Since: since, End: until, Limit: 100, Instance: []string{"*"}, negated: []string{LabelInstance}, viewInstance: true})
+	if err != nil || len(negated) != len(allEnv.Logs) {
+		t.Errorf("bds instance IS_NOT * = %d lines, %v; want all %d", len(negated), err, len(allEnv.Logs))
+	}
 	wantNarr2Inst := projectLogInstance(bdsID, bld2)
-	if !slices.Contains(instVals, wantPod2Inst) || !slices.Contains(instVals, wantNarr2Inst) || len(instVals) != 2 {
-		t.Errorf("label=instance&build=bld2 = %v, want [%s, %s]", instVals, wantPod2Inst, wantNarr2Inst)
-	}
 	// Render takes a service's or cron job's instance id alone, so a Build
 	// Source's is refused in its sentence (w6/353).
 	narrRec := serveREST(svc, http.MethodGet, "/v1/logs?resource="+bdsID+"&build="+bld2+"&instance="+wantNarr2Inst+"&startTime="+startStr+"&endTime="+endStr)
@@ -539,15 +559,15 @@ func TestBuildSourceLogsHistoryLabelValuesAndCrossSurface(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gqlData := runQuery(t, schema, `{ logs(resource: "`+bdsID+`", build: ["`+bld2+`"], startTime: "`+startStr+`", endTime: "`+endStr+`") { logs { resource type build message } } }`)
+	gqlData := runQuery(t, schema, `{ logs(resource: "`+bdsID+`", build: ["`+bld2+`"], startTime: "`+startStr+`", endTime: "`+endStr+`") { logs { resource instance type build message } } }`)
 	gqlLogs := gqlData["logs"].(map[string]any)["logs"].([]any)
 	if len(gqlLogs) != len(b2Env.Logs) {
 		t.Fatalf("GraphQL logs count = %d, REST count = %d", len(gqlLogs), len(b2Env.Logs))
 	}
 	for _, raw := range gqlLogs {
 		row := raw.(map[string]any)
-		if row["resource"] != bdsID || row["type"] != LogTypeBuild || row["build"] != bld2 {
-			t.Errorf("GraphQL row = %+v, want resource=%s type=build build=%s", row, bdsID, bld2)
+		if row["resource"] != bdsID || row["instance"] != "" || row["type"] != LogTypeBuild || row["build"] != bld2 {
+			t.Errorf("GraphQL row = %+v, want resource=%s no instance type=build build=%s", row, bdsID, bld2)
 		}
 	}
 	gqlDeployScope := runQuery(t, schema, `{ logs(resource: "`+bdsID+`", type: "build", deployId: "`+bld2+`", startTime: "`+startStr+`", endTime: "`+endStr+`") { logs { build message } } }`)
@@ -555,8 +575,8 @@ func TestBuildSourceLogsHistoryLabelValuesAndCrossSurface(t *testing.T) {
 		t.Errorf("GraphQL deployId=%s count = %d, want %d", bld2, len(rows), len(b2Env.Logs))
 	}
 	gqlVals := runQuery(t, schema, `{ logLabelValues(resource: "`+bdsID+`", label: "instance", build: ["`+bld2+`"], startTime: "`+startStr+`", endTime: "`+endStr+`") }`)
-	if got := gqlVals["logLabelValues"].([]any); len(got) != 2 {
-		t.Errorf("GraphQL logLabelValues = %v, want 2 instances", got)
+	if got := gqlVals["logLabelValues"].([]any); len(got) != 0 {
+		t.Errorf("GraphQL logLabelValues = %v, want no instance", got)
 	}
 
 	// 7. MCP: list_logs and list_log_label_values match REST identically.
@@ -705,6 +725,9 @@ func TestBuildSourceLiveTailSSEWebSocketAndWatchdog(t *testing.T) {
 	for _, l := range sseLines {
 		sseMsgs = append(sseMsgs, l.Message)
 		for _, lb := range l.Labels {
+			if lb.Name == LabelInstance {
+				t.Errorf("SSE line %q names instance %q, want none (w6/365)", l.Message, lb.Value)
+			}
 			if lb.Name == "resource" && lb.Value != bdsID {
 				t.Errorf("SSE resource = %q, want %q", lb.Value, bdsID)
 			}
@@ -744,6 +767,9 @@ func TestBuildSourceLiveTailSSEWebSocketAndWatchdog(t *testing.T) {
 		}
 		wsMsgs = append(wsMsgs, l.Message)
 		for _, lb := range l.Labels {
+			if lb.Name == LabelInstance {
+				t.Errorf("WS line %q names instance %q, want none (w6/365)", l.Message, lb.Value)
+			}
 			if lb.Name == LabelBuild && lb.Value != bld1 {
 				t.Errorf("WS build = %q, want %q", lb.Value, bld1)
 			}
@@ -751,6 +777,19 @@ func TestBuildSourceLiveTailSSEWebSocketAndWatchdog(t *testing.T) {
 	}
 	if !slices.Contains(wsMsgs, "live build 1 step") || !slices.Contains(wsMsgs, "==> Build succeeded 🎉") {
 		t.Errorf("WS lines = %v, want pod1 output and Build succeeded narration", wsMsgs)
+	}
+
+	// An instance filter follows none of its lines: the tail stays open on
+	// its keepalives.
+	svc.TailHeartbeatInterval = 20 * time.Millisecond
+	for _, instance := range []string{"*", ""} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?"+url.Values{"resource": {bdsID}, "instance": {instance}}.Encode(), nil)
+		req.Header.Set("Accept", "text/event-stream")
+		serveSubscribe(t, mux, rec, req)
+		if body := rec.Body.String(); rec.Code != http.StatusOK || strings.Contains(body, "data:") || !strings.Contains(body, ": keepalive") {
+			t.Errorf("bds tail instance=%q = %d %q, want keepalives and no line", instance, rec.Code, body)
+		}
 	}
 
 	// 3. Revalidation watchdog terminates an open Build Source tail when access is revoked.
