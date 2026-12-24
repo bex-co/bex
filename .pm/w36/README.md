@@ -67,7 +67,7 @@
 - [x] **033** — **DONE 2026-12-23** — [A Blueprint sync that deploys keeps a setting saved while it runs](done/033.md) (~1h) ← found during w36/030, 2026-12-23
 - [x] **034** — **DONE 2026-12-23** — [A Blueprint sync that deploys carries the env-group links that wait for the next deploy](done/034.md) (~30m) ← found during w36/033, 2026-12-23
 - [x] **035** — **DONE 2026-12-23** — [A Blueprint sync that changes a service and adds an env group to it deploys both at once](done/035.md) (~1h) ← found during w36/034, 2026-12-23
-- [ ] **036** — [A Blueprint sync that moves an env group out of an environment and adds it to a service it changes deploys the service before the link](036.md) (~45m) ← found during w36/035, 2026-12-23
+- [x] **036** — **DONE 2026-12-24** — [A Blueprint sync that moves an env group out of an environment and adds it to a service it changes deploys the service before the link](done/036.md) (~45m) ← found during w36/035, 2026-12-23
 - [x] **037** — **DONE 2026-12-23** — [An update by a token without `bex.read` answers what it saved, not a 403 after the save](done/037.md) (~45m) ← found during w36/031, 2026-12-23
 - [ ] **038** — [Five agent-file lines that contradict a standing rule agree with it](038.md) (~45m) ← found by the w36/m1151 prompt audit, 2026-12-23
 - [ ] **039** — [A follow-up turn keeps the agent's own conversation when its sandbox's disk was kept, measured against the 24 KiB excerpt it gets today](039.md) (~1h, then paid runs) ← found by the w36/m1151 harness audit, 2026-12-23

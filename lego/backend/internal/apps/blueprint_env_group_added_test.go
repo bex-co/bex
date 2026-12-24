@@ -24,6 +24,7 @@ import (
 	"testing"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/envgroups"
@@ -61,6 +62,20 @@ func (s distinctIDStore) CreateApp(ctx context.Context, a store.App) (store.App,
 	return row, nil
 }
 
+// serviceEnvironment is the environment appID's row is in, which production
+// reads with store.GetApp.
+func (st *blueprintGroupingTestStore) serviceEnvironment(_ context.Context, appID string) (string, error) {
+	if placed, ok := st.placements[appID]; ok {
+		return placed[1], nil
+	}
+	for _, row := range st.appCreates {
+		if row.ID == appID {
+			return row.EnvironmentID, nil
+		}
+	}
+	return "", core.ErrNotFound
+}
+
 func newAddedGroupStack(t *testing.T) addedGroupStack {
 	t.Helper()
 	svc, base, _, ctx, st := groupingStackService(t)
@@ -68,17 +83,7 @@ func newAddedGroupStack(t *testing.T) addedGroupStack {
 	kv := newMemKV()
 	groups := &envgroups.Service{
 		Base: svc.Base, Store: kv, Groups: envgroupstest.New(), Environments: st, Rollout: &rollout.Tracker{Store: st},
-		ServiceEnvironment: func(_ context.Context, appID string) (string, error) {
-			if placed, ok := st.placements[appID]; ok {
-				return placed[1], nil
-			}
-			for _, row := range st.appCreates {
-				if row.ID == appID {
-					return row.EnvironmentID, nil
-				}
-			}
-			return "", core.ErrNotFound
-		},
+		ServiceEnvironment: st.serviceEnvironment,
 	}
 	svc.EnvGroups = groups
 	svc.EnvGroupWritesOwed = envgroups.GroupWritesOwed(groups)
@@ -120,7 +125,7 @@ func (s addedGroupStack) observed(t *testing.T, manifest string) (triggers []str
 			running = a.Spec.RestartedAt
 		}
 	}
-	writes := observeAppWrites(s.svc, s.base)
+	writes := observeAppWrites(s.svc, s.scoped(t))
 	s.sync(t, manifest)
 	web := s.web(t)
 	for _, d := range s.st.deployCalls {
@@ -137,6 +142,41 @@ func (s addedGroupStack) observed(t *testing.T, manifest string) (triggers []str
 	return triggers, releases
 }
 
+// scoped is s.base with each write of web checked: one that gives it "shared"
+// finds the group in web's environment or in none, by its row when the group
+// waits for a deploy, and by the label its pods run under once it does not.
+func (s addedGroupStack) scoped(t *testing.T) client.Client {
+	return interceptor.NewClient(s.base.(client.WithWatch), interceptor.Funcs{
+		Patch: func(ctx context.Context, cl client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+			if err := cl.Patch(ctx, obj, patch, opts...); err != nil {
+				return err
+			}
+			a, ok := obj.(*appv1alpha1.App)
+			if !ok || a.Labels[core.LabelServiceName] != "web" {
+				return nil
+			}
+			if refs, _ := rollout.EffectiveGroupSecrets(a); !slices.Contains(refs, s.shared+"-env") {
+				return nil
+			}
+			g, err := s.groups.GetEnvGroup(s.ctx, s.shared)
+			if err != nil {
+				return err
+			}
+			env, err := s.groups.StoredServiceEnvironment(s.ctx, a)
+			if err != nil {
+				return err
+			}
+			if slices.Contains(a.Spec.EnvFromSecrets, s.shared+"-env") {
+				env = a.Labels[core.LabelEnvironment]
+			}
+			if in := ids.EnvironmentStorageID(g.EnvironmentID); in != "" && in != env {
+				t.Errorf("web, in %q, was given a group in %q", env, in)
+			}
+			return nil
+		},
+	})
+}
+
 // requireLinked checks that web runs group "shared", that nothing waits for its
 // next deploy, and that the group lists it.
 func (s addedGroupStack) requireLinked(t *testing.T) {
@@ -149,8 +189,17 @@ func (s addedGroupStack) requireLinked(t *testing.T) {
 		t.Errorf("still waiting for the next deploy: %s", got)
 	}
 	g, err := s.groups.GetEnvGroup(s.ctx, s.shared)
-	if err != nil || len(g.ServiceLinks) != 1 {
+	if err != nil || !slices.Contains(g.ServiceLinks, stackServiceRef(web)) {
 		t.Errorf("the group's services = %+v, %v; want web", g.ServiceLinks, err)
+	}
+}
+
+// sharedInStaging puts "shared" in the staging environment the sync takes it
+// out of.
+func sharedInStaging(t *testing.T, s addedGroupStack) {
+	t.Helper()
+	if err := s.groups.SetGroupEnvironment(s.ctx, "shared", storageEnvID(t, s.st, "shop", "staging")); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -226,6 +275,25 @@ func TestABlueprintSyncThatChangesAServiceDeploysItOnceWithTheGroupItAdds(t *tes
 		},
 		"a group and a service that stay out of every environment": {
 			before: groupedResources(declareShared+addedGroupImage, "", ""),
+			after:  groupedResources(declareShared+changed(addedGroupImage), "", ""),
+		},
+		"a group the sync moves in from another environment": {
+			before: groupedResources(addedGroupImage, "shop", "production"),
+			setup:  sharedInStaging,
+			after:  groupedResources(declareShared+changed(addedGroupImage), "shop", "production"),
+		},
+		"a service and a group the sync moves from one environment to another": {
+			before: groupedResources(declareShared+addedGroupImage, "shop", "staging"),
+			after:  groupedResources(declareShared+changed(addedGroupImage), "shop", "production"),
+		},
+		"a group the sync moves in, Auto-Deploy off": {
+			before: groupedResources(gated, "shop", "production"),
+			setup:  sharedInStaging,
+			after:  groupedResources(declareShared+changed(gated), "shop", "production"),
+		},
+		"a group the sync moves out of every environment": {
+			before: groupedResources(addedGroupImage, "", ""),
+			setup:  sharedInStaging,
 			after:  groupedResources(declareShared+changed(addedGroupImage), "", ""),
 		},
 	} {
@@ -357,12 +425,251 @@ func TestADeployABlueprintSyncsLinkOpensNamesTheSync(t *testing.T) {
 // A service the sync creates in an environment has the group the file declares
 // beside it from its first deploy, its only one.
 func TestABlueprintCreatesAServiceWithItsEnvironmentsGroupInOneDeploy(t *testing.T) {
+	for name, setup := range map[string]func(t *testing.T, s addedGroupStack){
+		"a group in no environment": nil,
+		"a group the sync moves in from another environment": func(t *testing.T, s addedGroupStack) {
+			s.sync(t, groupedResources(declareShared, "shop", "staging"))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newAddedGroupStack(t)
+			if setup != nil {
+				setup(t, s)
+			}
+			triggers, releases := s.observed(t, groupedResources(declareShared+addedGroupImage+addsShared, "shop", "production"))
+			if len(triggers) != 0 || len(releases) != 0 {
+				t.Errorf("after the first deploy the sync opened %v (releases %v), want none", triggers, releases)
+			}
+			s.requireLinked(t)
+		})
+	}
+}
+
+// addedGroupHolder is a second service in the list, which has "shared".
+const addedGroupHolder = `  - name: api
+    type: web
+    runtime: image
+    image: {url: nginx:1}
+    plan: starter
+    envVars: [{fromGroup: shared}]
+`
+
+// w36/036: a group cannot leave its environment while a service it links sits
+// there. A sync that moves both writes that service before the one it adds the
+// group to, whatever the file's order, so the group is there for the release.
+// A service whose domains the file declares keeps its place, and has the group
+// in a second deploy.
+func TestABlueprintSyncThatMovesAGroupWithItsServiceDeploysTheOneItAddsOnce(t *testing.T) {
+	shop := func(staging, production string) string {
+		indented := func(resources string) string {
+			return strings.TrimSuffix(strings.ReplaceAll("        "+resources, "\n", "\n        "), "        ")
+		}
+		return "projects:\n  - name: shop\n    environments:\n      - name: staging\n" + indented(staging) + "      - name: production\n" + indented(production)
+	}
+	before := func(web string) string { return shop(declareShared+"services:\n"+addedGroupHolder, web) }
+	after := func(web string) string {
+		return shop("", declareShared+strings.Replace(web, "old.js", "new.js", 1)+addsShared+addedGroupHolder)
+	}
+	gated := strings.Replace(addedGroupRepo, "autoDeploy: true", "autoDeploy: false", 1)
+	withDomain := addedGroupImage + "    domains: [www.example.com]\n"
+	for name, tc := range map[string]struct {
+		before, after string
+		triggers      []string
+		groups        int // the groups web's first release has
+	}{
+		"an image service":       {before: before(addedGroupImage), after: after(addedGroupImage), triggers: []string{store.TriggerBlueprintSync}, groups: 1},
+		"Auto-Deploy off":        {before: before(gated), after: after(gated), triggers: []string{store.TriggerBlueprintSync}, groups: 1},
+		"a service with domains": {before: before(withDomain), after: after(withDomain), triggers: []string{store.TriggerBlueprintSync, store.TriggerBlueprintSync}},
+		"a new service":          {before: before(""), after: after(addedGroupImage)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newAddedGroupStack(t)
+			s.sync(t, tc.before)
+			triggers, releases := s.observed(t, tc.after)
+			if !slices.Equal(triggers, tc.triggers) || len(releases) != len(tc.triggers) {
+				t.Errorf("deploys = %v (releases %v), want %v", triggers, releases, tc.triggers)
+			}
+			if len(releases) > 0 && len(releases[0]) != tc.groups {
+				t.Errorf("releases ran groups %v, want %d in the first", releases, tc.groups)
+			}
+			s.requireLinked(t)
+			g, err := s.groups.GetEnvGroup(s.ctx, s.shared)
+			if want := storageEnvID(t, s.st, "shop", "production"); err != nil || ids.EnvironmentStorageID(g.EnvironmentID) != want || len(g.ServiceLinks) != 2 {
+				t.Errorf("the group = %+v, %v; want it in %s with web and api", g, err, want)
+			}
+		})
+	}
+}
+
+// The sync's page tells a group its release moved from one it could not, when the
+// sync stops there.
+func TestABlueprintSyncReportsTheMoveItsReleaseMade(t *testing.T) {
+	for name, tc := range map[string]struct {
+		refuse func(s addedGroupStack)
+		want   string // the state of the group's action
+	}{
+		"the move is refused": {want: store.BlueprintSyncStateError, refuse: func(s addedGroupStack) {
+			s.groups.ExitGuards = func(context.Context, string) (core.EnvironmentExitGuard, error) {
+				return func(...string) error { return core.ErrForbidden }, nil
+			}
+		}},
+		"the link after it is refused": {want: store.BlueprintSyncStateSuccess, refuse: func(s addedGroupStack) {
+			s.svc.EnvGroups = refusingLinks{s.svc.EnvGroups}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newAddedGroupStack(t)
+			s.sync(t, groupedResources(addedGroupImage, "shop", "production"))
+			sharedInStaging(t, s)
+			tc.refuse(s)
+			rec := &actionStateRecorder{}
+			tracker := (&Service{Blueprints: struct {
+				BlueprintStore
+				blueprintSyncActionStateRecorder
+			}{nil, rec}}).newBlueprintSyncActionTracker("bsr-1", []BlueprintPlanAction{
+				{Operation: BlueprintPlanUpdate, Kind: BlueprintResourceEnvVarGroup, Name: "shared", ChangedFields: []BlueprintFieldChange{{Path: "environment"}}},
+				{Operation: BlueprintPlanUpdate, Kind: BlueprintResourceService, Name: "web"},
+			})
+			_, err := s.svc.DeployStack(withBlueprintSyncActionTracker(s.ctx, tracker), DeployRequest{
+				OwnerID: "tea-a", Manifest: groupedResources(declareShared+strings.Replace(addedGroupImage, "old.js", "new.js", 1)+addsShared, "shop", "production"),
+			})
+			if !errors.Is(err, core.ErrForbidden) {
+				t.Fatalf("sync = %v, want the refusal", err)
+			}
+			if len(rec.states) != 2 || rec.states[0].State != tc.want || rec.states[1].State != store.BlueprintSyncStateError {
+				t.Errorf("states = %+v, want the group's %s and web's error", rec.states, tc.want)
+			}
+		})
+	}
+}
+
+// A service that has the group runs with it wherever the group is, so its release
+// moves the service first: the group never leaves while a pod under the old
+// environment's label has it.
+func TestABlueprintSyncMovesAGroupAfterTheServiceThatHasIt(t *testing.T) {
 	s := newAddedGroupStack(t)
-	triggers, releases := s.observed(t, groupedResources(declareShared+addedGroupImage+addsShared, "shop", "production"))
-	if len(triggers) != 0 || len(releases) != 0 {
-		t.Errorf("after the first deploy the sync opened %v (releases %v), want none", triggers, releases)
+	s.sync(t, groupedResources(declareShared+addedGroupImage+addsShared, "shop", "staging"))
+	staging, production := storageEnvID(t, s.st, "shop", "staging"), storageEnvID(t, s.st, "shop", "production")
+	moved := false
+	s.groups.ExitGuards = func(context.Context, string) (core.EnvironmentExitGuard, error) {
+		return func(left ...string) error {
+			if web := s.web(t); slices.Contains(left, staging) {
+				moved = true
+				if got := web.Labels[core.LabelEnvironment]; got != production {
+					t.Errorf("the group left while web is labelled %q, want %q", got, production)
+				}
+			}
+			return nil
+		}, nil
+	}
+	s.sync(t, groupedResources(declareShared+strings.Replace(addedGroupImage, "old.js", "new.js", 1)+addsShared, "shop", "production"))
+	if !moved {
+		t.Error("the group never left staging")
 	}
 	s.requireLinked(t)
+}
+
+// The services a sync writes last, for the groups they join to have moved, are
+// those whose place decides nothing else.
+func TestOnlyServicesWhosePlaceDecidesNothingElseWaitForAMovingGroup(t *testing.T) {
+	existing := func(linked string, page *appv1alpha1.MaintenanceModeSpec) *appv1alpha1.App {
+		a := &appv1alpha1.App{}
+		a.Spec.MaintenanceMode = page
+		if linked != "" {
+			a.Spec.EnvFromSecrets = []string{linked + "-env"}
+		}
+		return a
+	}
+	service := func(name, group string, fields ...string) parsedService {
+		svc := parsedService{req: CreateRequest{Name: name}, fields: map[string]BlueprintField{}, groupLinks: []string{group}}
+		for _, f := range fields {
+			svc.fields[f] = BlueprintField{}
+		}
+		return svc
+	}
+	s := newAddedGroupStack(t)
+	consumer := service("consumer", "stays")
+	consumer.serviceDeps = []string{"referred"}
+	order := []parsedService{
+		service("joins", "shared"),
+		service("new", "shared"),
+		service("referred", "shared"),
+		service("domains", "shared", "domains"),
+		service("page", "shared", "maintenanceMode"),
+		service("kept-page", "shared"),
+		service("holds", "shared"),
+		consumer,
+	}
+	got, err := s.svc.groupLinkersLast(s.ctx, order, map[string]*appv1alpha1.App{
+		"joins": existing("", nil), "domains": existing("", nil), "page": existing("", nil),
+		"kept-page": existing("", &appv1alpha1.MaintenanceModeSpec{}), "holds": existing(s.shared, nil),
+	}, map[string]bool{"shared": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, svc := range got {
+		names = append(names, svc.req.Name)
+	}
+	if want := []string{"referred", "domains", "page", "kept-page", "holds", "consumer", "joins", "new"}; !slices.Equal(names, want) {
+		t.Errorf("order = %v, want %v", names, want)
+	}
+}
+
+// A group's early move is its own move, with its own checks. One refused leaves
+// the group where it was, linked to nothing new: a refusal that stands stops the
+// sync before the release, and one for a service that still holds the group,
+// which the sync may yet place, comes after it. The next sync makes the change,
+// the move and the link.
+func TestABlueprintSyncLinksNoGroupItsMoveIsRefusedFor(t *testing.T) {
+	held := core.NewEnvGroupMoveLinkedServicesError("env-1", []string{"srv-1"})
+	for name, tc := range map[string]struct {
+		refusal   error
+		web       string // before the sync, "" for one it creates
+		releases  int
+		unchanged bool
+	}{
+		"an environment the caller may not take it from": {refusal: core.ErrForbidden, web: addedGroupImage, unchanged: true},
+		"a new service, the same":                        {refusal: core.ErrForbidden, unchanged: true},
+		"a service that holds it":                        {refusal: held, web: addedGroupImage, releases: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newAddedGroupStack(t)
+			s.sync(t, groupedResources(declareShared, "shop", "staging"))
+			if tc.web != "" {
+				s.sync(t, groupedResources(tc.web, "shop", "production"))
+			}
+			staging := storageEnvID(t, s.st, "shop", "staging")
+			s.st.deployCalls = nil
+			s.groups.ExitGuards = func(context.Context, string) (core.EnvironmentExitGuard, error) {
+				return func(left ...string) error {
+					if slices.Contains(left, staging) {
+						return tc.refusal
+					}
+					return nil
+				}, nil
+			}
+			writes := observeAppWrites(s.svc, s.scoped(t))
+			manifest := groupedResources(declareShared+strings.Replace(addedGroupImage, "old.js", "new.js", 1)+addsShared, "shop", "production")
+			if _, err := s.svc.DeployStack(s.ctx, DeployRequest{OwnerID: "tea-a", Manifest: manifest}); !errors.Is(err, tc.refusal) {
+				t.Fatalf("sync = %v, want the move's refusal", err)
+			}
+			if len(s.st.deployCalls) != tc.releases || (len(writes.states()) == 0) != tc.unchanged {
+				t.Errorf("the refused sync opened %+v and wrote web %d times, want %d deploys", s.st.deployCalls, len(writes.states()), tc.releases)
+			}
+			for _, a := range writes.states() {
+				if refs, _ := rollout.EffectiveGroupSecrets(&a); len(refs) != 0 {
+					t.Errorf("web was given %v", refs)
+				}
+			}
+			if g, err := s.groups.GetEnvGroup(s.ctx, s.shared); err != nil || ids.EnvironmentStorageID(g.EnvironmentID) != staging || len(g.ServiceLinks) != 0 {
+				t.Errorf("the group = %+v, %v; want it in staging with no service", g, err)
+			}
+			s.groups.ExitGuards = nil
+			s.sync(t, manifest)
+			s.requireLinked(t)
+		})
+	}
 }
 
 // A service that copies a sibling's generated value is updated after its

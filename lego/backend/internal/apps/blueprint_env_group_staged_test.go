@@ -58,7 +58,8 @@ type stagedGroupsStack struct {
 func newStagedGroupsStack(t *testing.T, manifest string) stagedGroupsStack {
 	t.Helper()
 	svc, base, _, ctx, st := groupingStackService(t)
-	groups := &envgroups.Service{Base: svc.Base, Store: newMemKV(), Groups: envgroupstest.New(), Environments: st}
+	svc.Store = distinctIDStore{st}
+	groups := &envgroups.Service{Base: svc.Base, Store: newMemKV(), Groups: envgroupstest.New(), Environments: st, ServiceEnvironment: st.serviceEnvironment}
 	svc.EnvGroups = groups
 	svc.EnvGroupWritesOwed = envgroups.GroupWritesOwed(groups)
 	svc.EnvGroupPlacements = envgroups.GroupPlacements(groups)
@@ -166,12 +167,22 @@ func TestABlueprintSyncThatDeploysShipsTheGroupLinksThatWaited(t *testing.T) {
 	}
 }
 
-// A group the sync moves is linked after its move, last of all: its waiting
-// unlink holds until then too.
+// A group the sync moves is linked once it has moved, and its waiting unlink
+// holds until then: for the release, or after it when a service the sync writes
+// later still holds the group.
 func TestABlueprintSyncKeepsAMovingGroupWhoseUnlinkWaits(t *testing.T) {
+	t.Run("the group moves first", func(t *testing.T) { syncMovingGroupWhoseUnlinkWaits(t, "") })
+	t.Run("another service holds the group", func(t *testing.T) {
+		syncMovingGroupWhoseUnlinkWaits(t, "    domains: [www.example.com]\n"+strings.ReplaceAll(addedGroupHolder, "shared", "running"))
+	})
+}
+
+// syncMovingGroupWhoseUnlinkWaits runs the sync with rest after web's own fields.
+func syncMovingGroupWhoseUnlinkWaits(t *testing.T, rest string) {
+	t.Helper()
 	grouped := func(environment, command string) string {
 		resources := "envVarGroups:\n  - name: running\n    envVars: [{key: LOG_LEVEL, value: info}]\n" +
-			strings.Replace(stagedGroupsWeb, "node old.js", command, 1) + "    envVars: [{fromGroup: running}]\n"
+			strings.Replace(stagedGroupsWeb, "node old.js", command, 1) + "    envVars: [{fromGroup: running}]\n" + rest
 		return groupedResources(resources, "shop", environment)
 	}
 	s := newStagedGroupsStack(t, grouped("staging", "node old.js"))
@@ -196,11 +207,22 @@ func TestABlueprintSyncKeepsAMovingGroupWhoseUnlinkWaits(t *testing.T) {
 
 // A sync that changes a build source and links it to a group links first, and
 // a link to a build source always waits for its next build: the one this sync
-// starts.
+// starts. A group in an environment, which links no build source, leaves it
+// first (w36/036).
 func TestABlueprintSyncBuildsASourceWithTheGroupItAdds(t *testing.T) {
+	t.Run("a group in no environment", func(t *testing.T) { syncBuildSourceAddingGroup(t, "") })
+	t.Run("a group the sync takes out of its environment", func(t *testing.T) { syncBuildSourceAddingGroup(t, "env-staging") })
+}
+
+func syncBuildSourceAddingGroup(t *testing.T, environment string) {
+	t.Helper()
 	svc, st, ctx := newBuildSourceService(t)
-	groups := &envgroups.Service{Base: svc.Base, Store: newMemKV(), Groups: envgroupstest.New()}
+	groups := &envgroups.Service{
+		Base: svc.Base, Store: newMemKV(), Groups: envgroupstest.New(),
+		EnvironmentWorkspace: func(context.Context, string) (string, error) { return "tea-a", nil },
+	}
 	svc.EnvGroups = groups
+	svc.EnvGroupPlacements = envgroups.GroupPlacements(groups)
 	group, err := groups.CreateEnvGroup(ctx, envgroups.CreateEnvGroupRequest{Name: "shared", OwnerID: "tea-a"})
 	if err != nil {
 		t.Fatal(err)
@@ -215,8 +237,15 @@ func TestABlueprintSyncBuildsASourceWithTheGroupItAdds(t *testing.T) {
 	}
 	apply(buildSourceBlueprint)
 	st.deployCalls = nil
+	ungrouped := ""
+	if environment != "" {
+		if err := groups.SetGroupEnvironment(ctx, "shared", environment); err != nil {
+			t.Fatal(err)
+		}
+		ungrouped = "ungrouped:\n  envVarGroups:\n    - name: shared\n      envVars: [{key: LOG_LEVEL, value: info}]\n"
+	}
 	mono := apply(strings.Replace(strings.Replace(buildSourceBlueprint, "npm ci && npm run build", "npm ci && npm run dist", 1),
-		"      envVars:\n", "      envVars:\n        - fromGroup: shared\n", 1))
+		"      envVars:\n", "      envVars:\n        - fromGroup: shared\n", 1) + ungrouped)
 	if got := mono.Annotations[appv1alpha1.AnnotationPendingGroupLinks]; got != "" || !slices.Equal(mono.Spec.EnvFromSecrets, []string{group.ID + "-env"}) {
 		t.Errorf("the build runs with groups %v, staged %q; want %s and nothing staged", mono.Spec.EnvFromSecrets, got, group.ID)
 	}

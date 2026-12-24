@@ -31,6 +31,9 @@ const (
 	// CodeEnvGroupMoveLinkedServices refuses a group leaving its environment
 	// while a service in that environment links it.
 	CodeEnvGroupMoveLinkedServices = "ENV_GROUP_MOVE_LINKED_SERVICES"
+	// CodeEnvGroupMoveIncompatibleServices refuses a group entering an
+	// environment while a service outside it links the group.
+	CodeEnvGroupMoveIncompatibleServices = "ENV_GROUP_MOVE_INCOMPATIBLE_SERVICES"
 )
 
 // NewServiceMoveLinkedEnvGroupsError names the services a move refuses and

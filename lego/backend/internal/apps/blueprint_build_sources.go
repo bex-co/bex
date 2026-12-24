@@ -411,8 +411,12 @@ func (s *Service) applyStackBuildSource(ctx context.Context, b parsedBuildSource
 	// A new carrier links its groups as it is written, so its first build
 	// has them; an existing one links them before the update rebuilds it.
 	// Either holds the links to a group that leaves its environment until
-	// after the move, like a service's do.
+	// after the move, like a service's do, when a service still holds the
+	// group there.
 	links := splitGroupLinks(b.svc.groupLinks, leaving)
+	if err := s.moveGroupsForRelease(ctx, current, links); err != nil {
+		return nil, err
+	}
 	req.initialEnvGroups, req.groupLinks = links.now, links
 	if current == nil {
 		seededAtCreate := s.CreateSecrets != nil

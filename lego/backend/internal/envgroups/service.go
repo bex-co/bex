@@ -2101,7 +2101,7 @@ func (s *Service) validateLinkedServiceEnvironments(ctx context.Context, links [
 		return nil
 	}
 	return core.NewConflictError(
-		"ENV_GROUP_MOVE_INCOMPATIBLE_SERVICES",
+		core.CodeEnvGroupMoveIncompatibleServices,
 		"move the linked services to the target Environment or unlink them before moving this group",
 		map[string]any{"serviceIds": incompatible, "targetEnvironmentId": id.EnvironmentPublicID(environmentID)},
 	)

@@ -1767,7 +1767,7 @@ func (r *blueprintActionResolver) refuseStrandedEnvGroupMove(ctx context.Context
 	noun, list := named(stranded)
 	project, environment, _ := strings.Cut(group.grouping, "\x00")
 	return blueprintResourceErrors{{kind: BlueprintResourceEnvVarGroup, name: name, err: core.NewBadRequestError(
-		"ENV_GROUP_MOVE_INCOMPATIBLE_SERVICES",
+		core.CodeEnvGroupMoveIncompatibleServices,
 		fmt.Sprintf("cannot move into environment %q with linked %s %s outside it: move them into the same environment first", project+"/"+environment, noun, list),
 		nil,
 	)}}

@@ -1230,8 +1230,9 @@ func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st p
 	// Links to a group the sync takes out of an environment land after the
 	// move: a link judges the group's environment at link time, so linking
 	// before the move refuses a sync the plan approved for its end state.
-	// Services and build-source carriers collect theirs below; the moves
-	// flush them.
+	// A release or build that needs such a group makes the move first when it
+	// can (moveGroupsForRelease). Services and build-source carriers collect
+	// the other links below; the moves flush them.
 	leaving, err := s.leavingGroupNames(ctx, groupMoves)
 	if err != nil {
 		return res, err
@@ -1380,6 +1381,7 @@ type envGroupMove struct {
 // environment at link time, so linking before the move refuses a sync the plan
 // approved for its end state. A move the apply refuses still refuses — the held
 // links never run — so the plan keeps refusing exactly what the apply refuses.
+// One a later release of the service made meanwhile is made already.
 type deferredGroupLink struct {
 	ctx     context.Context       // the linked service's workspace-scoped verb ctx
 	kind    BlueprintResourceKind // BlueprintResourceService or BlueprintResourceBuildSource
@@ -1389,7 +1391,8 @@ type deferredGroupLink struct {
 }
 
 // blueprintGroupMovesKey carries a sync's env group moves, name → target
-// environment, to each service's environment change, which runs before them.
+// environment, to each service's environment change, which runs before them, and
+// to the release that makes one early (moveGroupsForRelease).
 type blueprintGroupMovesKey struct{}
 
 func withBlueprintGroupMoves(ctx context.Context, moves []envGroupMove) context.Context {
@@ -1398,6 +1401,11 @@ func withBlueprintGroupMoves(ctx context.Context, moves []envGroupMove) context.
 		targets[m.name] = m.environmentID
 	}
 	return context.WithValue(ctx, blueprintGroupMovesKey{}, targets)
+}
+
+func blueprintGroupMoves(ctx context.Context) map[string]string {
+	moves, _ := ctx.Value(blueprintGroupMovesKey{}).(map[string]string)
+	return moves
 }
 
 // leavingGroupNames is the set of groups a sync takes out of the environment
@@ -1429,7 +1437,8 @@ func (s *Service) leavingGroupNames(ctx context.Context, moves []envGroupMove) (
 
 // stackGroupLinks are the fromGroup groups of one service or build source: now
 // holds those linked with its own write, later those linked once they have left
-// their environment (applyDeferredGroupLinks).
+// their environment (applyDeferredGroupLinks), or with its write if they can
+// leave by then (moveGroupsForRelease).
 type stackGroupLinks struct {
 	now, later []string
 	made       bool // the sync has linked an existing service to now
@@ -1481,15 +1490,105 @@ func (s *Service) linkStackGroups(ctx context.Context, name string, app *appv1al
 // linkGroupsForRelease is linkStackGroups for a caller about to stamp a release
 // on live: the links wait for that release, which takes them
 // (rollout.PrepareGroupRefsForRelease), so the sync opens one deploy and it has
-// the groups (w36/035). It leaves live as last read.
+// the groups (w36/035), those it can move first among them. It leaves live as
+// last read.
 func (s *Service) linkGroupsForRelease(ctx context.Context, name string, live *appv1alpha1.App, links *stackGroupLinks) error {
-	if links == nil || links.made || len(links.now) == 0 {
+	if links == nil || links.made {
+		return nil
+	}
+	if err := s.moveGroupsForRelease(ctx, live, links); err != nil {
+		return err
+	}
+	if len(links.now) == 0 {
 		return nil
 	}
 	if err := s.linkStackGroups(rollout.WithSaveOnly(ctx), name, live, links); err != nil {
 		return err
 	}
 	return core.RereadApp(ctx, s.Client, live)
+}
+
+// groupsToJoin are the groups among names that app, nil for one the sync is
+// about to create, does not link yet.
+func (s *Service) groupsToJoin(ctx context.Context, app *appv1alpha1.App, names []string) ([]string, error) {
+	if app == nil || len(names) == 0 {
+		return names, nil
+	}
+	linked, err := s.EnvGroups.LinkedGroupNames(ctx, app)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(slices.Clone(names), func(g string) bool { return slices.Contains(linked, g) }), nil
+}
+
+// moveGroupsForRelease moves the groups in links.later that app does not link
+// yet to where the sync places them, ahead of applyStackEnvGroupMoves, so the
+// release or build about to start has them (w36/036). Each is the group's own
+// move, with every check it has, and the group is linked only once it has
+// landed. One that a linked service still holds, which the sync may have yet to
+// place, stays in links.later. So does one app has already, which needs no move
+// for the release: app reaches the new environment before that group does. app
+// is nil for one the sync is about to create.
+func (s *Service) moveGroupsForRelease(ctx context.Context, app *appv1alpha1.App, links *stackGroupLinks) error {
+	joins, err := s.groupsToJoin(ctx, app, links.later)
+	if err != nil {
+		return err
+	}
+	moves, tracker := blueprintGroupMoves(ctx), blueprintSyncActionTrackerFrom(ctx)
+	var held []string
+	for _, g := range links.later {
+		environmentID, moving := moves[g]
+		if !moving || !slices.Contains(joins, g) {
+			held = append(held, g)
+			continue
+		}
+		if err := requireDeployAuthority(ctx, s); err != nil {
+			return err
+		}
+		err := s.moveStackEnvGroup(ctx, g, environmentID)
+		switch code := blueprintRefusalCode(err); {
+		case err == nil:
+			tracker.succeed(ctx, BlueprintResourceEnvVarGroup, g)
+			links.now = append(links.now, g)
+		case code == core.CodeEnvGroupMoveLinkedServices, code == core.CodeEnvGroupMoveIncompatibleServices:
+			held = append(held, g)
+		default:
+			tracker.fail(ctx, BlueprintResourceEnvVarGroup, g, err)
+			return err
+		}
+	}
+	links.later = held
+	return nil
+}
+
+// groupLinkersLast is order with each service that the sync adds to a group
+// leaving its environment moved to the end. The group cannot leave while a
+// service it links sits there, so the services that move with it are placed
+// first, and the release of the one it is added to can have it
+// (moveGroupsForRelease). A service keeps its place when the order decides more
+// than that: a new one a sibling refers to (referencedFirst), and one with
+// domains or a maintenance page in the file, or a page it keeps, which are
+// judged against the hosts the earlier writes left (recordHostClaims).
+func (s *Service) groupLinkersLast(ctx context.Context, order []parsedService, existing map[string]*appv1alpha1.App, leaving map[string]bool) ([]parsedService, error) {
+	var first, last []parsedService
+	for _, svc := range order {
+		app := existing[svc.req.Name]
+		joins, err := s.groupsToJoin(ctx, app, splitGroupLinks(svc.groupLinks, leaving).later)
+		if err != nil {
+			return nil, err
+		}
+		referred := app == nil && slices.ContainsFunc(order, func(sibling parsedService) bool {
+			return slices.Contains(sibling.serviceDeps, svc.req.Name)
+		})
+		_, page := svc.fields["maintenanceMode"]
+		page = page || app != nil && app.Spec.MaintenanceMode != nil
+		if len(joins) > 0 && !referred && !page && !declaresBlueprintDomains(svc.fields) {
+			last = append(last, svc)
+		} else {
+			first = append(first, svc)
+		}
+	}
+	return append(first, last...), nil
 }
 
 // applyDeferredGroupLinks lands the fromGroup links the sync held for a
@@ -1577,6 +1676,7 @@ func (s *Service) applyStackEnvGroups(ctx context.Context, envGroups []parsedEnv
 // Render's scoping rule no longer strands the group's move. A service the
 // sync leaves elsewhere still refuses the move, as it must — the plan named
 // it, the services did not follow, and the error tells which to move next.
+// For a group a release moved already (moveGroupsForRelease) it changes nothing.
 func (s *Service) applyStackEnvGroupMoves(ctx context.Context, moves []envGroupMove) error {
 	tracker := blueprintSyncActionTrackerFrom(ctx)
 	for _, m := range moves {
@@ -1586,18 +1686,24 @@ func (s *Service) applyStackEnvGroupMoves(ctx context.Context, moves []envGroupM
 		if tracker.envGroupMoveOnly(m.name) {
 			tracker.start(ctx, BlueprintResourceEnvVarGroup, m.name)
 		}
-		if err := s.EnvGroups.SetGroupEnvironment(ctx, m.name, m.environmentID); err != nil {
-			if m.environmentID == "" {
-				err = fmt.Errorf("moving env group %q out of its environment: %w", m.name, err)
-			} else {
-				err = fmt.Errorf("assigning env group %q to environment: %w", m.name, err)
-			}
+		if err := s.moveStackEnvGroup(ctx, m.name, m.environmentID); err != nil {
 			tracker.fail(ctx, BlueprintResourceEnvVarGroup, m.name, err)
 			return err
 		}
 		tracker.succeed(ctx, BlueprintResourceEnvVarGroup, m.name)
 	}
 	return nil
+}
+
+func (s *Service) moveStackEnvGroup(ctx context.Context, name, environmentID string) error {
+	err := s.EnvGroups.SetGroupEnvironment(ctx, name, environmentID)
+	switch {
+	case err == nil:
+		return nil
+	case environmentID == "":
+		return fmt.Errorf("moving env group %q out of its environment: %w", name, err)
+	}
+	return fmt.Errorf("assigning env group %q to environment: %w", name, err)
 }
 
 // applyStackDatastores upserts the stack's databases and key values, appending
@@ -1863,7 +1969,11 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 	tracker := blueprintSyncActionTrackerFrom(ctx)
 	acyclicDeps := acyclicServiceDeps(st.services)
 	views := make(map[string]AppView, len(st.services))
-	for _, svc := range referencedFirst(st.services, appsByName) {
+	order, err := s.groupLinkersLast(ctx, referencedFirst(st.services, appsByName), appsByName, leaving)
+	if err != nil {
+		return nil, err
+	}
+	for _, svc := range order {
 		if err := requireDeployAuthority(ctx, s); err != nil {
 			return nil, err
 		}
@@ -1888,8 +1998,14 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 			svc.req.EnvironmentSpecified = true
 		}
 		links := splitGroupLinks(svc.groupLinks, leaving)
-		svc.req.initialEnvGroups, svc.req.groupLinks = links.now, links
 		created := appsByName[svc.req.Name] == nil
+		if created { // its first deploy starts as it is written
+			if err := s.moveGroupsForRelease(ctx, nil, links); err != nil {
+				tracker.fail(ctx, BlueprintResourceService, svc.req.Name, err)
+				return nil, err
+			}
+		}
+		svc.req.initialEnvGroups, svc.req.groupLinks = links.now, links
 		svc.req.initialSeedEnv = firstEnv[svc.req.Name]
 		svc.req.waitForServices = waitForServiceCRNames(acyclicDeps[svc.req.Name], lookupTarget)
 		seeding := fmt.Sprintf("seeding env for %q", svc.req.Name)
@@ -6399,7 +6515,7 @@ func (s *Service) linkedEnvGroupHold(ctx context.Context, a *appv1alpha1.App, ex
 	if err != nil {
 		return nil, err
 	}
-	moves, _ := ctx.Value(blueprintGroupMovesKey{}).(map[string]string)
+	moves := blueprintGroupMoves(ctx)
 	held := map[string][]string{} // environment → the linked groups the sync leaves in it
 	for _, name := range linked {
 		env := id.EnvironmentStorageID(placements[name])
