@@ -37,6 +37,9 @@ limitations under the License.
 //   - xml/_xml decode to []byte, indistinguishable from bytea → plain UTF-8
 //     strings kept by query-local codecs (registerQueryCodecs), leaving bytea
 //     untouched as base64 []byte.
+//   - "char" (pg_class.relkind and the other catalog kinds) decodes to a rune,
+//     which encodes as its number → PostgreSQL's text for the byte, kept by a
+//     query-local codec (queryCharCodec).
 //   - macaddr/macaddr8 decode to net.HardwareAddr ([]byte) and would base64-
 //     encode → canonical colon-hex strings (with _macaddr8 registered so
 //     macaddr8[] decodes as an array too).
@@ -70,6 +73,7 @@ import (
 	"net/netip"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -84,6 +88,7 @@ const macaddr8ArrayOID uint32 = 775
 func registerQueryCodecs(m *pgtype.Map) {
 	registerQueryJSONCodecs(m)
 	registerQueryXMLCodecs(m)
+	m.RegisterType(&pgtype.Type{Name: "char", OID: pgtype.QCharOID, Codec: queryCharCodec{}})
 	if mac8, ok := m.TypeForOID(pgtype.Macaddr8OID); ok {
 		m.RegisterType(&pgtype.Type{Name: "_macaddr8", OID: macaddr8ArrayOID, Codec: &pgtype.ArrayCodec{ElementType: mac8}})
 	}
@@ -114,6 +119,27 @@ func registerQueryXMLCodecs(m *pgtype.Map) {
 		Codec: &pgtype.XMLCodec{Marshal: xml.Marshal, Unmarshal: unmarshalQueryXML}}
 	m.RegisterType(xmlType)
 	m.RegisterType(&pgtype.Type{Name: "_xml", OID: pgtype.XMLArrayOID, Codec: &pgtype.ArrayCodec{ElementType: xmlType}})
+}
+
+// queryCharCodec decodes "char", PostgreSQL's one-byte type, to the server's own
+// text. It is a codec and not a normalizeQueryValue case because pgx's rune is
+// an int32, the Go type of an int4 too. Arrays and records find it through the
+// map: QCharCodec plans no scan into an any, so pgx looks the element type up.
+type queryCharCodec struct{ pgtype.QCharCodec }
+
+// DecodeValue spells the binary format's byte as PostgreSQL's charout does: a
+// zero byte is empty, and one past ASCII a backslash and three octal digits. The
+// text format already carries that spelling.
+func (queryCharCodec) DecodeValue(_ *pgtype.Map, _ uint32, _ int16, src []byte) (any, error) {
+	switch {
+	case src == nil:
+		return nil, nil
+	case len(src) == 1 && src[0] == 0:
+		return "", nil
+	case len(src) == 1 && src[0] >= utf8.RuneSelf:
+		return fmt.Sprintf(`\%03o`, src[0]), nil
+	}
+	return string(src), nil
 }
 
 // unmarshalQueryJSON keeps JSON text bound for an any (a cell or an array

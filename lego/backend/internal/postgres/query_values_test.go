@@ -27,6 +27,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -335,6 +336,47 @@ func TestQueryXMLCodecs(t *testing.T) {
 	}
 }
 
+// TestQueryCharCodec decodes "char" to PostgreSQL's own text, alone and in an
+// array, and leaves an int4 a number: both reach Go as an int32.
+func TestQueryCharCodec(t *testing.T) {
+	m := pgtype.NewMap()
+	registerQueryCodecs(m)
+	for _, c := range []struct {
+		name   string
+		oid    uint32
+		format int16
+		src    []byte
+		want   any
+	}{
+		{"letter", pgtype.QCharOID, pgtype.BinaryFormatCode, []byte("r"), "r"},
+		{"digit", pgtype.QCharOID, pgtype.BinaryFormatCode, []byte("1"), "1"},
+		{"zero byte", pgtype.QCharOID, pgtype.BinaryFormatCode, []byte{0}, ""},
+		{"last ASCII byte", pgtype.QCharOID, pgtype.BinaryFormatCode, []byte{0x7f}, "\x7f"},
+		{"first high byte", pgtype.QCharOID, pgtype.BinaryFormatCode, []byte{0x80}, `\200`},
+		{"last high byte", pgtype.QCharOID, pgtype.BinaryFormatCode, []byte{0xff}, `\377`},
+		{"NULL", pgtype.QCharOID, pgtype.BinaryFormatCode, nil, nil},
+		{"text letter", pgtype.QCharOID, pgtype.TextFormatCode, []byte("r"), "r"},
+		{"text zero byte", pgtype.QCharOID, pgtype.TextFormatCode, []byte{}, ""},
+		{"text high byte", pgtype.QCharOID, pgtype.TextFormatCode, []byte(`\351`), `\351`},
+		{"int4 114", pgtype.Int4OID, pgtype.BinaryFormatCode, []byte{0, 0, 0, 114}, int32(114)},
+	} {
+		var got any
+		if err := m.Scan(c.oid, c.format, c.src, &got); err != nil {
+			t.Errorf("%s: %v", c.name, err)
+		} else if got != c.want {
+			t.Errorf("%s => %#v, want %#v", c.name, got, c.want)
+		}
+	}
+
+	var arr pgtype.Array[any]
+	if err := m.Scan(pgtype.QCharArrayOID, pgtype.TextFormatCode, []byte(`{a,"",NULL,"\\351"}`), &arr); err != nil {
+		t.Fatalf("scan _char: %v", err)
+	}
+	if want := []any{"a", "", nil, `\351`}; !slices.Equal(arr.Elements, want) {
+		t.Errorf("_char elements => %#v, want %#v", arr.Elements, want)
+	}
+}
+
 // TestQueryCellStringJSON pins GraphQL's string cells for JSON values: compact
 // JSON text without HTML escapes, scalar or in an array, never SQL NULL.
 func TestQueryCellStringJSON(t *testing.T) {
@@ -541,6 +583,15 @@ var typedValuesCases = []typedValuesCase{
 			`["08:00:2b:01:02:03",null],["08:00:2b:01:02:03:04:05",null],["\u003ca/\u003e",null],["12:34:56.789"],["1 day 00:00:00"],["101"],` +
 			`["08:00:2b:01:02:03","\u003cx/\u003e","12:34:56"]]]`,
 	},
+	{
+		// "char" as the server's own text, to_json its oracle; the int4 beside
+		// it is the same Go type to pgx and stays a number (w34-routine/573).
+		name: "char",
+		sql: `SELECT relkind, relpersistence, ''::"char", (-23)::"char", to_json((-23)::"char"), NULL::"char",
+			ARRAY['a'::"char",'b','',NULL], ARRAY[['a'::"char"],['b']], ROW(relkind, 114), 114::int4, ARRAY[114]
+			FROM pg_class WHERE oid = 'pg_class'::regclass`,
+		want: `[["r","p","","\\351","\\351",null,["a","b","",null],[["a"],["b"]],["r",114],114,[114]]]`,
+	},
 }
 
 func TestQueryTypedValuesIntegration(t *testing.T) {
@@ -702,6 +753,14 @@ func TestQueryTypedValuesAcrossSurfaces(t *testing.T) {
 		`[{"values":["08:00:2b:01:02:03","08:00:2b:01:02:03:04:05","\u003croot\u003ehi\u003c/root\u003e",`+
 			`"12:34:56.789","1 day 02:00:00","10101","101","'cat':2 'fat':1","(0,1)","192.168.1.1/24","192.168.1.0/24","AAH/",`+
 			`"[\"08:00:2b:01:02:03\"]","[\"\u003ca/\u003e\"]","[\"08:00:2b:01:02:03\",\"\u003cx/\u003e\"]"]}]`)
+
+	// A catalog's "char" column reads as the letter PostgreSQL's documentation
+	// uses, on every surface (w34-routine/573).
+	assertQueryAcrossSurfaces(t, svc, "typed-db",
+		`SELECT relname, relkind, relpersistence, ARRAY[relkind, NULL] AS kinds, ''::"char" AS empty `+
+			`FROM pg_class WHERE oid = 'pg_class'::regclass`,
+		`[["pg_class","r","p",["r",null],""]]`,
+		`[{"values":["pg_class","r","p","[\"r\",null]",""]}]`)
 }
 
 // assertQueryAcrossSurfaces runs sql against the seeded database id through
