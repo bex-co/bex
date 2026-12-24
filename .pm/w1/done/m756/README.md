@@ -70,7 +70,7 @@ Do not upload an avatar to the QA account or to `bex-canary`; both are shared. A
 
 ## Source + Goal linkage
 
-- **Source:** [w1/159](../../done/159.md), found by w1/m648 t004 (2026-11-26). Promoted 2026-12-03 by `/loopx w1`: two of the four sites need a new GraphQL field with a scoped-key decision, and all four need a frame and eight locales, more than one sitting.
+- **Source:** [w1/159](../159.md), found by w1/m648 t004 (2026-11-26). Promoted 2026-12-03 by `/loopx w1`: two of the four sites need a new GraphQL field with a scoped-key decision, and all four need a frame and eight locales, more than one sitting.
 - **Goal linkage:** Render parity, the top product principle ([ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first)). Avatars are w1/m648's ([ADR018 identity-workspaces-account.md](../../../../docs/ADR018/identity-workspaces-account.md), Avatars row).
 - **Expected outcome:** every row in bex that Render draws with a person's avatar draws one too, and the registry credentials list says who added each credential, as Render's does.
 - **Why now:** w1/m648 left these as its only remaining display sites, and webhooks-ui.md's divergence row cites a reason ("no avatar field exists in the current member contract") that m648 removed.

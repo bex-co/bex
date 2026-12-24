@@ -85,7 +85,7 @@ The Definition of done holds. Items 1–5 hold in t002–t005 and t009's tests a
 
 ## Source + Goal linkage
 
-- **Source:** inbox note [w10/028](../../done/028.md), filed by w10/m516's Devin comparison (t007) on 2026-11-19, promoted by `/loopx w10` on 2026-11-20.
+- **Source:** inbox note [w10/028](../028.md), filed by w10/m516's Devin comparison (t007) on 2026-11-19, promoted by `/loopx w10` on 2026-11-20.
 - **Triage evidence (2026-11-20, `e9a2a96f3`):**
   - **No list exists.** The agent environment row has the default model and template, the disabled agents, the data-use acknowledgements and the `gh` opt-out, and nothing that narrows the models (`lego/backend/internal/store/agent_environments.go:31`).
   - **Every caller reads the whole catalog.** `agentsession.PlatformModels` (`lego/backend/internal/agentsession/devroute.go:356`) returns it with no workspace input. Five places take it as the choice:
@@ -101,7 +101,7 @@ The Definition of done holds. Items 1–5 hold in t002–t005 and t009's tests a
   - Devin Desktop and the Devin CLI have an "Allowlisted models" team setting. It covers "which models are available to members", is held by the Devin Desktop admin permission, and hides "a model outside the allowlist" from the picker ([Devin Desktop admin controls](https://docs.devin.ai/desktop/controls), read 2026-11-20).
   - Their default model "must be in the allowlist to take effect". "If the pinned default is not present in the allowed models list above, Devin CLI falls back to the built-in default", because "the allowlist always takes precedence" ([Devin CLI Team Settings](https://docs.devin.ai/cli/enterprise/team-settings), read 2026-11-20).
   - This milestone ships the workspace-wide list, which is Devin's organization-level control. Devin's group-level lists and its filter by provider are narrower variants: t007 files them if users would miss them, and does not hold this milestone for them.
-- **Goal linkage:** ADR008 pillar 5, cloud coding agents ([ADR047](../../../../docs/ADR047-cloud-coding-agent-sessions.md), [ADR090](../../../../docs/ADR090-agent-owned-delivery.md), [ADR091](../../../../docs/ADR091-agent-model-pricing.md)). It completes [w10/m516](../../done/m516/README.md), which gave every session the platform catalog, and follows the enabled-agents list of w7/m392, whose shape it reuses.
+- **Goal linkage:** ADR008 pillar 5, cloud coding agents ([ADR047](../../../../docs/ADR047-cloud-coding-agent-sessions.md), [ADR090](../../../../docs/ADR090-agent-owned-delivery.md), [ADR091](../../../../docs/ADR091-agent-model-pricing.md)). It completes [w10/m516](../m516/README.md), which gave every session the platform catalog, and follows the enabled-agents list of w7/m392, whose shape it reuses.
 - **Expected outcome:** an admin who wants routine runs kept on cheap models turns `anthropic/claude-opus-5.5` off once in Settings → Agents. From then on, no member's session, message or automation in the workspace runs it.
 - **Why now:** since m516, any member can pick the most expensive catalog model for every session. That spend is billed to the workspace at provider cost × 1.3 (ADR091), and only the spend cap stops it. Devin's admins can limit the choice; bex's cannot.
 - **Render parity included (reference product: Devin):** the list is a tenant-facing surface on REST, GraphQL, MCP, the CLI and the dashboard. t007 checks those surfaces against each other, and the behavior against Devin's agent and model allowlists.

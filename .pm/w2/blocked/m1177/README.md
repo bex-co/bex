@@ -27,7 +27,7 @@ Total: **7 tasks, ~4h25m**.
 
 - **Source:** item 1 of the `/pm-brainstorm` on the firing alerts (`BillingPermanentReject`, `ZotRegistryFillingUp`, `TenantNodeFilesystemSpaceLow`) on 2026-12-15 UTC. An agent verified it against the code, Stripe's documentation and production. `/pm w2` filed it, and a second agent re-verified the filed milestone before it landed.
   - The brainstorm's Zot item was dropped as a duplicate of [w9-routine/m1170](../../../w9-routine/done/m1170/README.md) and [w9-routine/m1171](../../../w9-routine/blocked/m1171/README.md).
-  - Its tenant-disk item is the existing [w9-routine/159](../../../w9-routine/blocked/159.md), whose gate the verification found cleared.
+  - Its tenant-disk item is the existing [w9-routine/159](../../../w9-routine/done/159.md), whose gate the verification found cleared.
 - **Measured on production 2026-12-15 UTC** (read-only `SELECT`s, Prometheus and Loki; no workspace is named here):
   - 1311 open rejected rows at filing, 1317 at re-verification. Every one is a sandbox row (CPU and memory, tiers 2c-4g, 4c-8g and 8c-16g) carrying Stripe's `The value in the event payload can have at most 15 digits`, for example `Received "223374.301675977651"`. The stored error code is the generic `invalid_request_error`.
   - New refusals run at 68–88 a day.

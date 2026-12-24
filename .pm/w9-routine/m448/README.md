@@ -1,6 +1,6 @@
 # w9-routine · m448 — Every cron job is charged at least $1 a month, as on Render
 
-**Worker:** worker9 **Goal:** a cron job whose runs cost less than $1 in a billing month is charged up to $1 on that month's invoice, and one whose runs cost $1 or more is charged nothing extra, as Render's "minimum monthly charge of $1 per cron job service" **Status:** blocked (t001–t009 done; November 2026 sweep verified live in `bex-canary`, t010 blocked on verifying a real Stripe invoice item)
+**Worker:** worker9 **Goal:** a cron job whose runs cost less than $1 in a billing month is charged up to $1 on that month's invoice, and one whose runs cost $1 or more is charged nothing extra, as Render's "minimum monthly charge of $1 per cron job service" **Status:** todo (t001–t009 done; t011 creates one billable cron job before 2026-12-31, then t010 closes)
 
 ## Tasks (in order)
 
@@ -15,7 +15,8 @@
 | [t007](done/t007.md) | Render parity — **DONE** | 30m | t004, t005, t006 |
 | [t008](done/t008.md) | Simplify — **DONE** | 20m | t007 |
 | [t009](done/t009.md) | Test coverage — **DONE** | 30m | t007 |
-| [t010](t010.md) | Closeout | 15m | t008, t009 |
+| [t011](t011.md) | Production: one cron job in `bex` puts a real "Cron job minimum" item on a Stripe invoice | 30m | t009 |
+| [t010](t010.md) | Closeout | 15m | t008, t009, t011 |
 
 ## Definition of done
 
@@ -63,3 +64,11 @@
   1. Provide a Stripe test-mode key (`BEX_TEST_STRIPE_KEY`) so t010 can exercise `addCronMinimumItem` against Stripe sandbox and confirm the `"Cron job minimum: <name>, <Month YYYY>"` invoice item end to end;
   2. Authorize creating a cron job in a non-excluded billable workspace (e.g. `bex`, `tea-d98210cbbpdc73dcrkvg`, incurring $0.70 when the calendar month closes) and waiting for that month's close to observe the live Stripe invoice item; or
   3. Decide that the live November 2026 sweep + REST/GraphQL verification in `bex-canary` (alongside t004's stub-Stripe tests and t006's real-Postgres tests) is sufficient to close `w9-routine/m448` without a live Stripe invoice item.
+
+## Decision 2026-12-23 (`/unblock w9-routine`)
+
+- **Affected:** t010, and the new t011.
+- **User decision:** option 2 of 2026-12-05. The worker may create one cron job in the user's own `bex` workspace before 2026-12-31, run it once and delete it, at a cost of $0.70.
+- **Why:** the invoice item has never been written to a real Stripe account, and the first paying customer with a cron job should not be the one to find a fault in it. Render charges a minimum of $1 per cron job a month ([cronjobs](https://render.com/docs/cronjobs)); $0.70 is that price under ADR030 §2.
+- **Read on production 2026-12-23:** `cron_minimum_months` has 11 rows for November and 9 for December, all in `billing_excluded` workspaces, so nothing else will test this by itself.
+- **Next:** t011 now; after the cron job is created and deleted, park the milestone on `date gate: 2027-01-03T01:00Z`.

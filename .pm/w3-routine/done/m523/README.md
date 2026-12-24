@@ -128,13 +128,13 @@ So the line fields Render negates are six, not the note's seven: Text Search is 
 
 ## Source + Goal linkage
 
-- **Source:** inbox note [w3-routine/076](../../done/076.md), filed from w3-routine/m505 on 2026-11-19 (`IS_NOT` on a line field refused, its Render parity row). Promoted by `/loopx w3-routine` on 2026-11-19.
+- **Source:** inbox note [w3-routine/076](../076.md), filed from w3-routine/m505 on 2026-11-19 (`IS_NOT` on a line field refused, its Render parity row). Promoted by `/loopx w3-routine` on 2026-11-19.
 - **Triage evidence (2026-11-19, `a767dc133`):**
   - **The refusal.** `Filter.validate` refuses `IS_NOT` on every field but `RESOURCE` and `RESOURCE_TYPE` (`lego/backend/internal/savedsearch/document.go:180`). `newProjectView` copies a line field's values into `LogQuery` without the operator (`lego/backend/internal/logs/project.go:110`).
   - **No negation in the log query.** `LogQuery`'s structured filters are value sets that only select (`lego/backend/internal/logs/service.go:309`). They are read in six places, and each needs the negated form: the Loki stream selector (`loki.go:499`–`511`: level, instance, method, status code with its classes), the `json` stage for path and host (`loki.go:589`), the text prefilter (`textprefilter.go:71`), the pod-line level matcher and `keep` (`service.go:1258`, `:874`), the pod selection `keepPod` with `translateInstanceFilter` (`service.go:734`, `:2431`), and the live-tail routing `liveSubscribable` (`service.go:536`).
   - **The editor.** `viewFieldOperators` offers `IS_NOT` only on Resource and Resource Type (`dashboard/src/features/logs/lib/view-filters.ts:141`).
   - Render's operators per field: § Render's Edit view above.
-- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)), project observability ([ADR010 § Project views](../../../../docs/ADR010-observability.md#project-views-one-stream-for-a-whole-project-w3-routinem505-2026-11-19)). It finishes the filter set of [w3-routine/m505](../../done/m505/README.md) and the editor of [w3-routine/m507](../../done/m507/README.md).
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)), project observability ([ADR010 § Project views](../../../../docs/ADR010-observability.md#project-views-one-stream-for-a-whole-project-w3-routinem505-2026-11-19)). It finishes the filter set of [w3-routine/m505](../m505/README.md) and the editor of [w3-routine/m507](../m507/README.md).
 - **Expected outcome:** a team keeps an "everything but info" or "not the health checks" (`PATH is not one of /healthz`) view and reads it like any other. A view written on Render with these operators reads on bex.
 - **Why now:** m507 shipped the editor, so a user can now see the six fields Render offers `is not one of` on and cannot pick it. The stores and the tail each read the same `LogQuery`, so the six paths change together.
 - **Render parity included:** the change reaches GraphQL `logs(project, filterDocument)`, the project tail and the dashboard. REST and MCP keep their filters, which have no operator, as Render's public API does.

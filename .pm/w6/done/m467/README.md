@@ -70,7 +70,7 @@
 
 ## Source + Goal linkage
 
-- **Source:** promoted from [w6/137](../../done/137.md) on 2026-11-17. w6/m458 t004 filed it: m458 pooled the replicas with one CNPG `Pooler` of `type: ro` (`ba5357084`), and its open-file fix is `89d8ed7fd`. w6/134 (`d0e19225e`) sets each plan's `max_connections`. This milestone builds on both.
+- **Source:** promoted from [w6/137](../137.md) on 2026-11-17. w6/m458 t004 filed it: m458 pooled the replicas with one CNPG `Pooler` of `type: ro` (`ba5357084`), and its open-file fix is `89d8ed7fd`. w6/134 (`d0e19225e`) sets each plan's `max_connections`. This milestone builds on both.
 - **Render** ([connection pooling](https://render.com/docs/postgresql-connection-pooling) and [read replicas](https://render.com/docs/postgresql-read-replicas), read 2026-11-17): "Each read replica has its own independent connection pool"; a replica is connected to "just like you do your primary instance, using its internal or external connection URL"; pooled URLs are the direct ones on port 6432; Render's `readReplica` schema has its own `id`. Render's HA standby is a separate instance from its read replicas.
 - **bex today (checked at `75053c6e6`):**
   - Replicas are extra instances of the database's one CNPG Cluster (`databaseInstanceCount`, `lego/operator/internal/controller/database_instances.go:28`). Every replica's `internalHost` is the shared `<id>-ro.<ns>.svc` (`updateExternalAddressStatus`, `database_controller.go:2078`), and pg-sni-proxy routes every `<id>-ro-<name>` label to `<id>-ro` (`lego/operator/cmd/pg-sni-proxy/main.go:213`). CNPG's `-ro` Service selects every standby, the HA standby included.

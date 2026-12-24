@@ -78,7 +78,7 @@ What follows:
 - **C costs the most.** `opensandbox-server` is the PyPI package at 0.2.2 with no carried patch (`deploy/opensandbox/requirements.lock`, whose header asks for the gVisor and Cilium matrix on any bump). Forcing the directory needs a server patch or a merge of container fields from the BatchSandbox template that has not been shown to exist. Agent-session exec relies on the image's directory for `/workspace`, so it would need its own `cd`.
 - **D reads every layer a second time** (tar headers behind gzip, whiteouts, symlinked ancestors), inside an import whose bounds are already tested (`import_bounds_test.go`), and still leaves the file case to C.
 
-**Decided by t001 (2026-12-04): A**, after reading OpenSandbox 0.2.2 for C and costing B ([t001 § Result](done/t001.md#result-2026-12-04-loopx-w3-routine)). `WORKDIR /` is [w3-routine/195](../../done/195.md) and a `WORKDIR` that is a file [w3-routine/196](../../done/196.md).
+**Decided by t001 (2026-12-04): A**, after reading OpenSandbox 0.2.2 for C and costing B ([t001 § Result](done/t001.md#result-2026-12-04-loopx-w3-routine)). `WORKDIR /` is [w3-routine/195](../195.md) and a `WORKDIR` that is a file [w3-routine/196](../196.md).
 
 **Recommended at triage, for t001 to confirm or replace: A.** It reaches every line of the definition of done with changes in three places, needs no migration, and covers every build already imported. What it leaves differing from Render's page is `WORKDIR /` (B closes it) and a `WORKDIR` that is a file (C closes it). Neither is in the note's definition of done; t005 files each as its own note with its ADR018 line unless t001 takes B.
 
@@ -117,11 +117,11 @@ Each is something the user will meet in a sandbox, so the worker that ships it r
 
 - **The 10-second margin holds under gVisor.** The runtime made the missing `WORKDIR` 129 ms and 283 ms before the entrypoint wrote the record (21 ms on runc). gVisor makes the directory and its missing parents as runc does: empty, owned by root, mode 0755.
 - **Line 5 ran on a stand-in.** `bex-canary` held no sandbox created before the pin, and the two on the cluster that predate it belong to other workspaces. A sandbox created with `HOME=/home/render` whose record was replaced by a dangling link has what an older sandbox has for exec and the file gateway: no record, and that `HOME`. The earlier entrypoint itself ran only on the local cluster's runc (above). No sandbox created before 2026-12-04 22:01 UTC was run on production.
-- **A removed `WORKDIR` directory ends exec and file transfer under gVisor as on runc**, with 503 "exec failed to start in this sandbox" (`SANDBOX_UNREACHABLE` on MCP), until the sandbox's next resume, when the runtime makes the directory again, empty. Recorded in [w3-routine/196](../../done/196.md).
+- **A removed `WORKDIR` directory ends exec and file transfer under gVisor as on runc**, with 503 "exec failed to start in this sandbox" (`SANDBOX_UNREACHABLE` on MCP), until the sandbox's next resume, when the runtime makes the directory again, empty. Recorded in [w3-routine/196](../196.md).
 - **`/home/render` is gone from the checks:** `scripts/ops/verify-sandbox-isolation.sh` asserts `/root`, and both SDK scenarios assert `/root` and the image's `WORKDIR`.
 - **One stale assertion fixed on the way.** The Python replay's "snapshots.create runtime kind refused" looked for a bex code that REST no longer carries on a Render operation (w8-routine/411). It reads the refusal's sentence now, in the wording the parked [w3-routine/m765](../../blocked/m765/README.md) holds for the same line, so that change still applies over this one.
-- **A lost suspend ([w3-routine/194](../../done/194.md)) was met once**, on a sandbox an exec had resumed 56 s earlier; the same request again went through.
-- **Still different from Render, each with its note:** `WORKDIR /` ([w3-routine/195](../../done/195.md)) and a `WORKDIR` that names a file ([w3-routine/196](../../done/196.md)). `USER` and the TLS variables are w3-routine/m765.
+- **A lost suspend ([w3-routine/194](../194.md)) was met once**, on a sandbox an exec had resumed 56 s earlier; the same request again went through.
+- **Still different from Render, each with its note:** `WORKDIR /` ([w3-routine/195](../195.md)) and a `WORKDIR` that names a file ([w3-routine/196](../196.md)). `USER` and the TLS variables are w3-routine/m765.
 
 ## Ship order
 
@@ -133,11 +133,11 @@ Each is something the user will meet in a sandbox, so the worker that ships it r
 
 - **Removing the image's `WORKDIR` directory ends exec and file transfer for that sandbox**, on runc as measured above and on gVisor by its source. It is true today for any imported image with a `WORKDIR`. Closing it needs candidate C. t004 confirms it on production and files it.
 - **A `WORKDIR` that is a file**, and **`WORKDIR /`** under candidate A, as above.
-- **`USER`, the TLS variables and the required utilities of a custom image** are [w3-routine/181](../../done/181.md), promoted to [w3-routine/m765](../../blocked/m765/README.md). It shares `baseEntrypoint` with this milestone: an image with `USER app` runs the entrypoint as `app` today, so its `mkdir` and its record may fail there until w3-routine/181 lands.
+- **`USER`, the TLS variables and the required utilities of a custom image** are [w3-routine/181](../181.md), promoted to [w3-routine/m765](../../blocked/m765/README.md). It shares `baseEntrypoint` with this milestone: an image with `USER app` runs the entrypoint as `app` today, so its `mkdir` and its record may fail there until w3-routine/181 lands.
 
 ## Source + Goal linkage
 
-- **Source:** inbox note [w3-routine/180](../../done/180.md), filed by w3-routine/m746 t006 on 2026-12-03 from Render's rewritten sandbox pages, and promoted the same day by `/loopx w3-routine`.
+- **Source:** inbox note [w3-routine/180](../180.md), filed by w3-routine/m746 t006 on 2026-12-03 from Render's rewritten sandbox pages, and promoted the same day by `/loopx w3-routine`.
 - **Goal linkage:** Render parity of sandboxes ([ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first), [ADR104 D2](../../../../docs/ADR104-sandbox-render-parity.md#d2--lifecycle-timeouts-and-suspension), [ADR018 § Render operation omissions](../../../../docs/ADR018/render-operation-omissions.md)). It amends w32/019, which followed a sentence Render has since removed.
 - **Expected outcome:** a script written for a Render sandbox that relies on where a command starts (`python main.py` after uploading `main.py`, a tool run from an image's `WORKDIR`) behaves the same on bex, on the default image and on an imported one.
 - **Why now:** Render's pages now name the directory (w3-routine/m746's re-read, 2026-12-03). ADR018's exec row and four docs-pages rows record a difference with no sign-off, which the parity rule does not let stand, and every sandbox created in the meantime adds one that keeps `/home/render` until it is recreated.

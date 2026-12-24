@@ -1,6 +1,6 @@
 # w9-routine · m1194 — A tenant node roll disrupts each service at most once, and drain-guard reports what it did
 
-**Worker:** worker9 **Goal:** during a planned roll of a tenant pool, a rolling-update service is handed over once with zero downtime. A disk-backed service or single-instance datastore, which drain-guard leaves to the drain as Render takes them down for maintenance, goes down at most once and briefly. Replacements stop landing on a node the same roll will drain next. drain-guard's holds and releases are visible in Loki and Prometheus, and a release on timeout alerts. **Status:** blocked (t001–t004, t006 and t007 done; t005 ran on production on 2026-12-22 and missed one criterion as written, so it waits for the user's decision, then t008)
+**Worker:** worker9 **Goal:** during a planned roll of a tenant pool, a rolling-update service is handed over once with zero downtime. A disk-backed service or single-instance datastore, which drain-guard leaves to the drain as Render takes them down for maintenance, goes down at most once and briefly. Replacements stop landing on a node the same roll will drain next. drain-guard's holds and releases are visible in Loki and Prometheus, and a release on timeout alerts. **Status:** done (2026-12-23)
 
 ## Tasks (in order)
 
@@ -10,10 +10,10 @@
 | t002 | [drain-guard's decisions reach Loki and Prometheus, and a timeout release alerts](done/t002.md) — **DONE** | 1h | — |
 | t003 | [Mock drill: a three-node roll disrupts each service at most once](done/t003.md) — **DONE** | 1h15m | t001, t002 |
 | t004 | [Measure a disk-backed service's downtime in a roll and cut its largest share](done/t004.md) — **DONE** | 1h15m | t003 |
-| t005 | [Production: the next tenant roll disrupts each service at most once](t005.md) | 45m | t003, t004 |
+| t005 | [Production: the next tenant roll disrupts each service at most once](done/t005.md) — **DONE** | 45m | t003, t004 |
 | t006 | [Simplify](done/t006.md) — **DONE** | 15m | t005 |
 | t007 | [Test coverage](done/t007.md) — **DONE** | 45m | t005 |
-| t008 | [Closeout](t008.md) | 10m | t007 |
+| t008 | [Closeout](done/t008.md) — **DONE** | 10m | t007 |
 
 Total: **8 tasks, about 6h55m**.
 
@@ -91,3 +91,12 @@ Total: **8 tasks, about 6h55m**.
 - **Not in this milestone:**
   - The platform-pool roll's 22 503s on bex-api, the dashboard, Kratos and Hydra at 06:52 and 07:14Z, which drain-guard does not cover (compare [w3-routine/m175](../../../w3-routine/blocked/m175/README.md)).
   - A pre-roll capacity check in `scripts/ops/wait-capi-rollout.sh` (tenant-0 is at its maximum of 7 nodes). [w5/m1151](../../../w5/done/m1151/README.md) already adds a substrate headroom check to that script.
+
+## Decision and close, 2026-12-23 (`/unblock w9-routine`)
+
+- **Affected:** t005 and t008.
+- **User decision:** no. A rolling-update service does not count as failed by a node roll when its own health check reports a disk service or single-instance database it depends on, during that one's single downtime.
+- **What a customer sees:** an app whose health check depends on a disk service answers errors and gets a failure notice while that service moves (39 s in the 2026-12-22 run). An app that does not depend on one notices nothing.
+- **Reference:** Render's [platform-maintenance](https://render.com/docs/platform-maintenance) (re-read 2026-12-23) says services with a disk, Postgres and Key Value take a brief downtime and stateless services stay available. It does not say what happens to a stateless service that depends on one; that part is an inference.
+- **Result:** with that reading, the 2026-12-22 run meets the definition of done, and the milestone closes.
+- **Still unread:** `bex_disk_prepulls_total` had no series in Prometheus on 2026-12-23. The operator exposes one only after a pull ahead, so the keep-list fix (`84e27cf96d`) shows at the next move of a disk service.

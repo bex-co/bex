@@ -1,6 +1,6 @@
 # w9-routine · m1191 — Sandbox usage reaches Stripe again: every meter value fits Stripe's 15 digits, and the rejected hours are replayed
 
-**Worker:** worker9 **Goal:** every meter event bex sends fits Stripe's value limits (at most 15 digits and at most 12 decimal places) on every branch of `stripeMeterEvent`. The sandbox CPU and memory hours Stripe rejected since the 2026-11-18 cutover are replayed inside their 34-day horizon, or acknowledged one by one with a reason. A reject queue that grows pages someone the same day instead of sitting in a digest. **Status:** blocked (t001–t003, t006 and t007 done; t004 waits for your go-ahead for a live repair)
+**Worker:** worker9 **Goal:** every meter event bex sends fits Stripe's value limits (at most 15 digits and at most 12 decimal places) on every branch of `stripeMeterEvent`. The sandbox CPU and memory hours Stripe rejected since the 2026-11-18 cutover are acknowledged with a reason and not replayed (user decision 2026-12-23). A reject queue that grows pages someone the same day instead of sitting in a digest. **Status:** todo (t001–t003, t006 and t007 done; t004 acknowledges the rejected rows)
 
 ## Tasks (in order)
 
@@ -9,8 +9,8 @@
 | t001 | [Every meter value fits Stripe's 15 digits and 12 decimal places](done/t001.md) — **DONE** | 45m | — |
 | t002 | [A growing reject queue pages, and the warning that fired for three weeks is explained](done/t002.md) — **DONE** | 45m | — |
 | t003 | [`repair` works the whole reject queue oldest first, with a guarded live mode](done/t003.md) — **DONE** | 1h | — |
-| t004 | [Production: replay the rejected sandbox hours (your go-ahead for a live repair)](t004.md) | 45m | t001, t003 |
-| t005 | [Production: the queue is empty, the meter summaries show the replayed hours, and a day of usage adds no reject](t005.md) | 30m | t002, t004 |
+| t004 | [Production: acknowledge the rejected sandbox hours](t004.md) | 45m | t001, t003 |
+| t005 | [Production: the queue is empty and a day of usage adds no reject](t005.md) | 30m | t002, t004 |
 | t006 | [Simplify](done/t006.md) — **DONE** | 15m | t005 |
 | t007 | [Test coverage](done/t007.md) — **DONE** | 30m | t005 |
 | t008 | [Closeout](t008.md) | 10m | t007 |
@@ -20,8 +20,8 @@ Total: **8 tasks, about 4h40m**.
 ## Definition of done
 
 - No meter event bex emits has more than 15 digits or more than 12 decimal places: a property test covers every branch of `stripeMeterEvent`, and the production example `223374.301675977651` is sent as `223374.301675978`.
-- On production, `max(bex_billing_export_rejected_rows)` reads 0. Every row open on 2026-12-15 was replayed and accepted, or acknowledged with a reason, and none passed its 34-day horizon while still open.
-- Stripe's meter event summaries for `sandbox_compute_seconds` show the replayed hours, and 24 hours of sandbox usage add no reject.
+- On production, `max(bex_billing_export_rejected_rows)` reads 0. Every row open on 2026-12-23 was acknowledged with an actor and a reason (user decision 2026-12-23: no replay).
+- 24 hours of sandbox usage add no reject.
 - A reject queue that grows over 6 hours fires a critical alert (promtool test in `alerts_test.yml`).
 
 ## Source + Goal linkage
@@ -59,11 +59,20 @@ Total: **8 tasks, about 4h40m**.
 
 - **Why the warning went unnoticed.** `BillingPermanentReject` is `severity: warning`, and Alertmanager routes every warning to `platform-digest`: one email a day listing every open warning (`deploy/gitops/base/prometheus.yaml`). A reject queue that grew by 70–100 rows a day looked the same in that digest as one row awaiting a decision. `BillingPermanentRejectGrowing` (critical, to the paging route) now fires when the queue is larger than 6 hours earlier.
 - **Whether the warning should name the oldest row's horizon.** No metric carries the oldest open row's hour: `bex_billing_export_rejected_rows` is a count. The warning now says a rejected hour can be retried until 34 days after it, and `repair-all`'s dry run prints the oldest window and lists every row past the horizon. A gauge of the oldest open reject's hour would let the warning name the date; it is not needed for the page and was not added.
-- **For t005:** when this was written, `scripts/stripe-billing-reconcile.sh report` did not convert sandbox CPU and memory rows to weighted units. [w2/m1177](../../../w2/blocked/m1177/README.md) t002 (`5ca833b4db`) now does (`normalized_value` in `scripts/stripe_billing_reconcile.py`), so `report` compares `sandbox_compute_seconds` like with like.
+- **For t005:** when this was written, `scripts/stripe-billing-reconcile.sh report` did not convert sandbox CPU and memory rows to weighted units. [w2/m1177](../../w2/blocked/m1177/README.md) t002 (`5ca833b4db`) now does (`normalized_value` in `scripts/stripe_billing_reconcile.py`), so `report` compares `sandbox_compute_seconds` like with like.
 - **Retry order.** A retried row is sent again with the value the running code computes from its stored quantity. So t004 replays nothing before production runs t001's commit (`git log --grep 'w9-routine/m1191 t001'`): a retry before that is rejected again and reopens its issue.
 
 ## Landing (2026-12-20)
 
-- t001–t003 were rebased over [w2/m1177](../../../w2/blocked/m1177/README.md)'s `5ca833b4db`, which had shipped the 15-digit rounding for the scaled meters (`pricing.StripeMeterDecimal`) the day after this milestone was filed. That rule is now the only one: `fitMeterValue` delegates to it and `TrimDecimal` is gone. This milestone adds the fit on every branch, the `meter_value_too_large` hold, a fix to `StripeMeterDecimal` for whole numbers of 15 digits, the paging alert, the paged issues API and `repair-all`.
+- t001–t003 were rebased over [w2/m1177](../../w2/blocked/m1177/README.md)'s `5ca833b4db`, which had shipped the 15-digit rounding for the scaled meters (`pricing.StripeMeterDecimal`) the day after this milestone was filed. That rule is now the only one: `fitMeterValue` delegates to it and `TrimDecimal` is gone. This milestone adds the fit on every branch, the `meter_value_too_large` hold, a fix to `StripeMeterDecimal` for whole numbers of 15 digits, the paging alert, the paged issues API and `repair-all`.
 - Production already carries `5ca833b4db` (pin `391bac72e236`, 2026-12-20), so new sandbox hours should no longer be refused for their digits, and a retried sandbox row would be accepted. `repair-all` reads past the oldest 100 rows only once production runs t001's commit (the paged `GET /v1/billing/export-issues`); against an older bex-api each run works the oldest 100.
 - **The same rows are w2/m1177 t004's.** That task acknowledges them by default (nothing is sent to Stripe) and retries only if your approval is recorded in its README. Your go-ahead for t004 here decides both: a retry here, or an acknowledgement there. Whichever runs first settles the rows.
+
+## Decision 2026-12-23 (`/unblock w9-routine`)
+
+- **Affected:** t004, t005 and the definition of done. It settles [w2/m1177](../../w2/blocked/m1177/README.md) t004's rows too: they are the same ones, and that task's default was already to acknowledge.
+- **User decision:** acknowledge every open row and replay none. The user accepts writing off about $26, nearly all of it bex's own usage; one customer workspace's share is under $1.
+- **Read on production 2026-12-23** (read-only SQL, counts only): 1,331 open rows, 1,317 in the first-party workspace and 14 in one customer workspace, with windows from 2026-11-21 05:00Z to 2026-12-13 09:00Z. The last was first seen on 2026-12-15 09:18Z, and rows since 2026-12-20 are `emitted`, so the fix holds.
+- **Why not replay:** every window is in the period that ended 2026-12-16 00:00Z. Stripe finalizes a cycle invoice at most 72 hours later and puts later usage on no invoice, so a replay would change meter summaries and bill nothing. That the invoice is final is inferred from this rule: `.env` holds no Stripe key, so it was not read. The decision does not depend on it.
+- **Reference:** none applies. No customer-facing behavior or charge changes.
+- **Remaining gates:** none. Production's pin carries `6c14678862` (t001, t003).
