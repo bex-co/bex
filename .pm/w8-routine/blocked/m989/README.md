@@ -1,6 +1,6 @@
 # w8-routine · m989 — An `allow-all` sandbox started while its group has no brokered credential reaches port 443 directly, as on Render
 
-**Worker:** worker8 **Goal:** a group sandbox whose group had no brokered credential when its Pod started leaves the credential broker's redirect, so its TCP 443 leaves directly, as every other port does. A connect to an unreachable first address then fails and the client tries the next one. A connection idle for minutes stays open. A sandbox in a group with a credential is still injected as today, and a sandbox started before its group's first credential gets it after a suspend and resume, which is what Render's FAQ tells its users to do. **Status:** todo (t001–t003 done)
+**Worker:** worker8 **Goal:** a group sandbox whose group had no brokered credential when its Pod started leaves the credential broker's redirect, so its TCP 443 leaves directly, as every other port does. A connect to an unreachable first address then fails and the client tries the next one. A connection idle for minutes stays open. A sandbox in a group with a credential is still injected as today, and a sandbox started before its group's first credential gets it after a suspend and resume, which is what Render's FAQ tells its users to do. **Status:** blocked (t001–t003 done; t004 waits for production's pin to carry `0876669d52`)
 
 ## Tasks (in order)
 
@@ -58,6 +58,18 @@ On production, in `bex-canary` as the QA user, with `api.bex.co:8443` (the same 
 
 - An `allow-list` sandbox's 443 stays on `sandbox-https` whether or not its group has a credential, because Render collects every allowlist sandbox's hostname. Its idle cut and its accepted connect to an unreachable listed address stand. Render's behavior for them is unmeasured.
 - A credentialed group's passthrough connections keep the 5-minute idle cut (w8-routine/444). Render's gateway behavior is unmeasured.
+
+## Progress (2026-12-23, `0876669d52`)
+
+- **Shipped.** t001 to t003 shipped in `0876669d52`:
+  - bex-api stamps `bex.co/sandbox-https` on an `allow-all` group sandbox at create, restore and resume: `direct` while its group has no credential, `brokered` once it has one.
+  - The redirect leaves `direct` out (`NotIn`).
+  - The egress meter keeps a `direct` Pod out of the joint budget.
+  - `bex-sandbox-pods` keeps the label valid and immutable.
+  - ADR122 D6 item 8 (Which group sandboxes), ADR042, ADR022 and both ledger rows say so.
+- **A resume needs a carried OpenSandbox server patch.** t001 step 1 found that a resumed Pod takes its labels from `spec.template` only, and the metadata PATCH never writes the template. `deploy/opensandbox/patches/server-resume-template-labels.py` carries the label into the template in the resume's own `spec.pause=false` patch ([t001](done/t001.md)). The deploy pins the server image together with bex-api, so DoD line 4 needs nothing more than the same pin.
+- **Kind.** Step 9 of the kind matrix holds DoD lines 1 to 3 (the fallback, the idle connection, and no injection for a sandbox stamped `direct`). Run `51505354976` passed it, and run `51505359155`, which drops the selector's expression, failed exactly those three checks ([t002](done/t002.md)). DoD line 5 holds.
+- **Next.** Once the newest `chore(deploy): pin platform images to <sha>` carries `0876669d52`, run t004's production walk, then t005 to t008.
 
 ## Source + Goal linkage
 
