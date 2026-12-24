@@ -1,0 +1,77 @@
+# w8-routine · m991 — `ssh <sandbox-id>@ssh.bex.co` opens a shell in the caller's sandbox, and the dashboard's sandbox drawer opens a web shell, as on Render since 2026-12-23
+
+**Worker:** worker8 **Goal:** a user who registered an SSH key logs in to their own `/v1/sandboxes` sandbox with any standard SSH client, using the sandbox's id as the username, as Render's 2026-12-23 changelog says. The login passes the gate `sandboxes exec` passes. It resumes a suspended sandbox, and the sandbox does not idle-suspend while the session is open. The sandbox drawer in the dashboard opens a web shell in the same sandbox. Logins that fail say why in the SSH banner instead of a bare `Permission denied (publickey)`. The `srv-` and `ags-` paths stay byte-identical. **Status:** todo
+
+## Tasks (in order)
+
+| id | title | est | depends_on |
+| --- | --- | --- | --- |
+| [t001](t001.md) | Re-read Render's sandbox SSH and its dashboard Shell, and record the contract in the ledgers and ADR104 | 45m | — |
+| [t002](t002.md) | bex-api's internal verbs resolve an `sbx-` login as the key's owner, through the exec gate and the wake, and hold an open session's sandbox active | 2h | t001 |
+| [t003](t003.md) | The gateway routes an `sbx-` username to the sandbox resolver: one shell or command, a told refusal, the hold, and the revalidation | 2h | t002 |
+| [t004](t004.md) | The sandbox drawer's Shell tab opens a web shell in the sandbox, through `createSandboxShellSession` and the web shell's sandbox ticket | 2h30m | t002 |
+| [t005](t005.md) | bex's docs say how to SSH into a sandbox, with `ssh.bex.co` where Render says `ssh.oregon.render.com` | 30m | t003, t004 |
+| [t006](t006.md) | Production walk: a login, a resume by login, a session past the idle timeout, the refusals and the dashboard Shell | 1h | t005 |
+| [t007](t007.md) | Render parity | 20m | t006 |
+| [t008](t008.md) | Simplify | 15m | t007 |
+| [t009](t009.md) | Test coverage | 45m | t007 |
+| [t010](t010.md) | Closeout | 10m | t008, t009 |
+
+Total: **10 tasks, about 10h15m**.
+
+## Definition of done
+
+On production, in `bex-canary` as the QA user, with disposable sandboxes on the default plan only and an ed25519 key registered for the walk:
+
+1. The note's repro: `ssh -i ./k -o IdentitiesOnly=yes <sbx>@ssh.bex.co 'echo ok'` prints `ok` and exits 0 on a running sandbox, and `ssh -t <sbx>@ssh.bex.co` opens an interactive shell in the directory where `bex sandboxes exec` commands start. Today both exit 255 with `Permission denied (publickey)`.
+2. After `bex sandboxes suspend <sbx> --wait`, the same login resumes the sandbox and prints `ok`. `bex sandboxes list -o json` reads `running` after it, and the sandbox's Events show one resume.
+3. With `--idle-timeout 60`, an SSH session left open for 5 minutes keeps the sandbox `running`. The sandbox idle-suspends one idle timeout after the session ends, within one sweep (30 s).
+4. Refusals print a banner and exit 255: a terminated sandbox, an id no workspace of the user holds (with the same text another workspace's real id gets), and a member without the exec relations (on production when a throwaway member can be invited and removed within the walk, otherwise in t002's tests). `sbx-…-0` and a malformed `sbx-` username are refused. `-R`, agent and X11 forwarding are refused, and so are a second shell on one connection and anything t001 does not find Render's sandbox SSH taking (`sftp`, `scp` and `-L`).
+5. The sandbox drawer's Shell tab opens a terminal in the same sandbox. `echo $HOSTNAME` matches what `bex sandboxes exec` prints, and a suspended sandbox resumes when the Shell opens. A member who may not exec sees Render's "You don't have permission to open a shell in this sandbox.".
+6. Unit and real-store tests cover the rest, each failing with its half of the change reverted. `srv-…`, `srv-…-<instance>`, `<shell>.<srv>` and `ags-…` usernames route exactly as before. An `sbx-` login authorizes `can_create` and a fresh `can_view_sensitive` before any read, and applies the agent-session gate to a session's sandbox. A key registered through a bex API key is held to `Sandbox execution`. The hold touches activity while the session lasts and once more at its end.
+7. ADR104 has a § SSH into a sandbox. ADR035 and `docs/bex-cli.md` name the `sbx-` username and bex's one host. The 2026-12-23 row of `docs/render-artifacts/render-changelog.md` and the `sandbox_shell`, `CreateSandboxShellSession` and `sandboxGroupShellPermission` rows of `docs/render-artifacts/dashboard-operations.md` read as t001 finds Render, and name this milestone.
+
+## Findings from triage (2026-12-24, `5d1a846241`)
+
+**The premise holds on `origin/main`.**
+
+- `CompositeResolver.ResolveSSHSession` sends only a well-formed `ags-` id to the agent-session resolver. Every other username goes to Apps (`lego/backend/internal/sshgateway/composite.go:39-44`), and `apps.Service.ResolveSSHSession` authorizes it as an App first (`lego/backend/internal/apps/service.go:2359`). An `sbx-` login therefore fails as an App id. The refusal is not one `toldRefusal` names (`sshgateway/nativessh/server.go:1290`), so the key is rejected without a banner (`server.go:398-407`).
+- Nothing under `lego/backend/internal/sshgateway/` knows the `sbx` kind (`id.Sandbox`, `lego/backend/internal/id/id.go:138`). No commit since the note's pin touches `composite.go`.
+
+**The gateway cannot resolve a `/v1/sandboxes` sandbox by itself, so bex-api does.**
+
+- An agent session's sandbox is resolved inside the gateway from the session row, which the gateway's database role may read (`agentsessions/ssh.go:63`, `sshgateway/dbrole`). A hosted sandbox's truth is OpenSandbox (ADR042 D4). bex-api is the only caller of its lifecycle API (ADR104 § Implementation at a glance). The id is routed by probing the caller's member workspaces with their tenant keys (`sandboxOwner`, `lego/backend/internal/sandbox/byid.go:49`), and a resume runs billing, group admission and stamps (`resumeForActivity`, `sandbox/idle.go:364`). The gateway has none of this.
+- The gateway already asks bex-api to do what its role cannot. An SSH login into a closed agent session is woken by the internal verb `InternalSessionWakePath` (`lego/backend/internal/agentsession/session_wake.go:40`). That verb runs on bex-api's internal `:8091` listener, under the sandbox-exec HMAC with its own MAC domain and a single-use nonce, and acts only as the owner of the key it re-reads by fingerprint. The two-factor and key-grant verbs work the same way (`lego/backend/cmd/ssh-gateway/main.go:91-112`). t002 adds the sandbox's verbs on that pattern, so the gateway's role and `pods/exec` grant stay as they are.
+- The gate is `authorizeExecTarget` (`sandbox/exec.go:458`): scope by the visible id, `can_create`, a fresh `can_view_sensitive`, the agent-session rule for a session's sandbox, `endedLive`, then `ensureRunning`'s resume within the resume wait (`sandbox/idle.go:271`). Its pod is `<substrate id>-0` in `<workspace>-sandbox`, container `sandbox` (`sandboxexec/ticket.go:42`, `:150`). A caller addresses it by its public `sbx-` id, which `canonicalID` maps (`sandbox/service.go:878`).
+
+**An open session has to be held, as an exec stream is.**
+
+- `holdActive` keeps a sandbox active while one exec stream or file transfer is open, with a touch every `activityHeartbeat` (20 s) and another touch when the stream ends (`sandbox/idle.go:213-247`). Render counts a sandbox idle only when no command or transfer is in progress. An idle timeout can be as short as 60 s, so the gateway's 60 s revalidation tick (`core.DefaultStreamRevalidateInterval`) is too slow to carry the hold. t002's hold verb is beaten by the gateway at the exec heartbeat's cadence.
+
+**`Sandbox: true` means an agent session's sandbox, so a hosted sandbox needs a target kind of its own.**
+
+- On native SSH, `SSHInstanceTarget.Sandbox` (`apps/service.go:2343-2348`) turns on several things. It allows Zed's many session channels (`nativessh/server.go:689`) and keeps the 4-hour session cap (`server.go:681`). It runs a shell in `/workspace` (`nativessh/session.go:186`), answers `sftp` with the image's sftp-server and refuses `scp` and `-L` (`session.go:203-227`, `server.go:700`). On the web shell it also changes the shell (`webshell/websocket.go:596`). ADR054 and `.pm/DO_NOT_DO.md`'s SSH line grant those channels to agent sessions only. A hosted sandbox gets one shell or command per connection and the exec helper's starting directory. Its file channels depend on t001's reading of Render.
+
+**Scope against `.pm/DO_NOT_DO.md` and token reach.**
+
+- The DO_NOT_DO line on one-off jobs and ephemeral shells bars expanding the service SSH and Web Shell milestones (w2/m39, w2/m55) into "hosted sandboxes beyond their own carve-outs". This milestone is not such an expansion. #18 put hosted sandboxes back on the roadmap on 2026-07-27, and Render documents sandbox SSH and a dashboard sandbox shell since 2026-12-23, so [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first) applies. The line's bans still hold for an `sbx-` target: no `-R`, agent, X11 or Unix-socket forwarding, and no second shell on one connection.
+- A registered SSH key will reach sandboxes it cannot reach today. Render's changelog settles that widening: "After adding your SSH key to Render, connect using any standard SSH client with your sandbox's ID as the SSH username". The key reaches no more than its owner's `sandboxes exec` already does. A key registered through a bex API key is held to that key's `Sandbox execution` grant (`ExecKeyAction`), as the exec is.
+
+**Choices the worker makes, and reports under `decisions:`.**
+
+- **A login to a suspended sandbox resumes it**, within the resume wait an exec gets, and records the `CONNECTION` trigger as an exec's resume does. Render's changelog does not say. A login is the only way into the sandbox it names, and every other entry point that runs something in a sandbox resumes it.
+- **How long a session lasts.** A service shell has no time limit (ADR035 § How long a session lasts), and an agent-session connection and a sandbox exec are capped at 4 hours (`BEX_SSH_SESSION_TIMEOUT`). The sandbox's own `--timeout` ends it anyway. Pick one and report it.
+- **The shell.** The login shell runs in the directory `sandboxes exec` commands start in (`homeExecScript`, `helperArgv`, `sandbox/exec.go:318`), as `bash -l` where the image has bash and `sh -l` otherwise, as a service's shell does (ADR035 § The shell a session runs).
+- **A session's sandbox reached by its `sbx-` id** passes exec's agent-session gate (`sandbox/exec.go:498-509`) and gets the hosted sandbox's channel rules, not ADR054's. The alternative is to refuse it and name its `ags-` username.
+
+**Not tasked here.**
+
+- `bex ssh sbx-…`. The pinned Render CLI v2.46.1 has no sandbox SSH and answers upstream's `No service found with name or ID 'sbx-…'`, as Render's own CLI does. File it when Render's CLI takes a sandbox id.
+- What Render does that its docs do not yet say: `scp`, `sftp` and `-L` into a sandbox, a session's effect on the idle timeout, and the lifecycle trigger of a login's resume. t001 records what it finds, and t007 files what differs.
+
+## Source + Goal linkage
+
+- **Source:** promoted from [w8-routine/494](../done/494.md) on 2026-12-24 by `/loopx w8-routine`. Routine `cli-qa` sweep 990b filed it that day, on production pin `9041f9a5e17a` in `bex-canary`. The same changelog entry's URL wake is [w8-routine/m990](../blocked/m990/README.md).
+- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)) for sandboxes ([ADR104](../../../docs/ADR104-sandbox-render-parity.md)) and SSH ([ADR035](../../../docs/ADR035-ssh.md)). It builds the web shell that [w1/m658](../../w1/done/m658/README.md) left unbuilt behind Render's `sandbox_shell` flag (README § The shell (not built)).
+- **Expected outcome:** a user who follows Render's instructions on bex gets a shell in their sandbox, from a terminal or from the dashboard, instead of a key refusal that sends them to check a key that is fine.
+- **Why now:** Render documents it since 2026-12-23, and the changelog row names this item as the owner of the gap. Render parity is included because the change adds a way into every workspace's sandboxes on native SSH and the dashboard, and new GraphQL operations.
