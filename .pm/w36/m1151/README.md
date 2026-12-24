@@ -1,6 +1,6 @@
 # w36 · m1151 — Audit and improve bex's prompts and agent files with `/claude-api prompt-audit` and `harness-audit`
 
-**Worker:** worker36 **Goal:** Every prompt and agent harness bex owns, both the agent files and loop its own workers run on and the text and session machinery it puts around customers' cloud agents, is audited against the current Claude models with the `claude-api` skill's `prompt-audit` and `harness-audit` guides. Each finding is either applied or recorded with a reason, and every check still passes. **Status:** todo (t001 to t004 done)
+**Worker:** worker36 **Goal:** Every prompt and agent harness bex owns, both the agent files and loop its own workers run on and the text and session machinery it puts around customers' cloud agents, is audited against the current Claude models with the `claude-api` skill's `prompt-audit` and `harness-audit` guides. Each finding is either applied or recorded with a reason, and every check still passes. **Status:** todo (t001 to t005 done)
 
 ## Tasks (in order)
 
@@ -10,7 +10,7 @@
 | t002 | Prompt-audit and improve the QA, routine and ops skills — **DONE** | 60m | t001 |
 | t003 | Prompt-audit and improve the cloud coding agent overlay and the driver's tool descriptions — **DONE** | 60m | — |
 | t004 | Harness-audit the cloud agent driver's Claude route — **DONE** | 50m | t003 |
-| t005 | Prompt-audit bex-authored MCP tool descriptions and skill-pack overrides; report upstream text | 40m | —                     |
+| t005 | Prompt-audit bex-authored MCP tool descriptions and skill-pack overrides; report upstream text — **DONE** | 40m | — |
 | t010 | Harness-audit the backend's cloud agent session harness                                        | 50m | t004                  |
 | t011 | Harness-audit bex's own agent-development harness (`/loopx` and its loops)                     | 50m | t002                  |
 | t006 | Devin and Render parity                                                                        | 30m | t001–t005, t010, t011 |
