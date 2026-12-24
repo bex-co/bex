@@ -310,6 +310,12 @@ func (s AutomationSchedule) Validate(now time.Time) error {
 	if c.tooCloseAtTransitions(now) {
 		return tooFrequent()
 	}
+	// So can midnight: the last fire of one active day and the first of
+	// the next are close only when two active days are consecutive, which
+	// a day-skipping schedule may show only after the scan above ends.
+	if c.tooCloseAcrossMidnights(now) {
+		return tooFrequent()
+	}
 	return nil
 }
 
@@ -366,6 +372,80 @@ func (c *compiledSchedule) tooCloseAtTransitions(now time.Time) bool {
 		}
 	}
 	return false
+}
+
+// tooCloseAcrossMidnights reports whether the last fire of one active day
+// and the first of the next land closer than minScheduleInterval. Within a
+// day the intraday pattern is the spec's hour×minute bitsets on every
+// active day, so a same-day squeeze shows on the first active day; only
+// the across-midnight gap depends on the calendar: it is under the limit
+// exactly when the bitset span wraps midnight within it AND two active
+// days are consecutive. The walk jumps active day to active day (a dense
+// schedule breaches on its first pair; a sparse one has few), bounded by
+// EndsAt or the same 40-year horizon as the transition scan, and compares
+// real instants so a fall-back day's stretched gap never refuses wrongly.
+func (c *compiledSchedule) tooCloseAcrossMidnights(now time.Time) bool {
+	if c.spec == nil {
+		return false
+	}
+	first, last := intradaySpanMinutes(c.spec)
+	if time.Duration(24*60-last+first)*time.Minute >= minScheduleInterval {
+		return false
+	}
+	end := now.AddDate(transitionScanYears, 0, 0)
+	if c.s.EndsAt != nil && c.s.EndsAt.Before(end) {
+		end = *c.s.EndsAt
+	}
+	endDay := wallDate(wallOf(end, c.loc))
+	day := wallDate(wallOf(now, c.loc))
+	var prevDay time.Time // wall midnight of the previous active day
+	for range 200_000 {
+		w := c.spec.Next(day.Add(-time.Minute))
+		if w.IsZero() {
+			return false
+		}
+		fireDay := wallDate(w)
+		if fireDay.After(endDay) {
+			return false
+		}
+		if !prevDay.IsZero() && fireDay.Equal(prevDay.AddDate(0, 0, 1)) {
+			prevLast := wallToInstant(prevDay.Add(time.Duration(last)*time.Minute), c.loc)
+			nextFirst := wallToInstant(w, c.loc)
+			if c.s.EndsAt != nil && !nextFirst.Before(*c.s.EndsAt) {
+				return false
+			}
+			if prevLast.After(now) && nextFirst.Sub(prevLast) < minScheduleInterval {
+				return true
+			}
+		}
+		prevDay = fireDay
+		day = fireDay.AddDate(0, 0, 1)
+	}
+	return false
+}
+
+// intradaySpanMinutes is the first and last fire's minute of day in the
+// spec's hour×minute bitsets (the pattern every active day repeats).
+func intradaySpanMinutes(spec *cron.SpecSchedule) (first, last int) {
+	first, last = 24*60, -1
+	for h := range 24 {
+		if spec.Hour&(1<<uint(h)) == 0 {
+			continue
+		}
+		for m := range 60 {
+			if spec.Minute&(1<<uint(m)) != 0 {
+				t := h*60 + m
+				first = min(first, t)
+				last = max(last, t)
+			}
+		}
+	}
+	return first, last
+}
+
+// wallDate is w's calendar date as a UTC midnight (w is a wall clock).
+func wallDate(w time.Time) time.Time {
+	return time.Date(w.Year(), w.Month(), w.Day(), 0, 0, 0, 0, time.UTC)
 }
 
 // Next is the first fire strictly after the given instant, in UTC; false when
