@@ -138,7 +138,7 @@ export class LogSession {
         // nothing in, by its own clock. The device's clock can run ahead of
         // that one, and bex-api refuses a start in its future (w6/349).
         emptyStart = page.nextStartTime;
-      } else if (!(await this.catchUp(filters, abort.signal, handoff))) return;
+      } else if (!(await this.catchUp(filters, abort.signal))) return;
       if (!hasLiveTail(filters)) {
         this.readOn(filters, abort.signal);
         return;
@@ -195,17 +195,22 @@ export class LogSession {
   }
 
   /**
-   * Reads everything written since the newest line, page by page. More than
-   * the buffer holds replaces what is shown, so no gap is left in the middle.
+   * Reads everything written since the newest line, page by page, up to
+   * bex-api's own clock: the device's can run behind the newest line's time,
+   * and bex-api refuses a window that ends before it starts (w6/357). More
+   * than the buffer holds replaces what is shown, so no gap is left in the
+   * middle.
    */
   private async catchUp(
     filters: LogFilters,
     signal: AbortSignal,
-    endTime?: string,
   ): Promise<boolean> {
     const missed: LogLine[] = [];
     const newest = this.newestTimestamp();
-    let window = { startTime: newest && overlapped(newest), endTime };
+    let window: Pick<LogFilters, "startTime" | "endTime"> = {
+      startTime: newest && overlapped(newest),
+      endTime: undefined,
+    };
     for (;;) {
       const page = await this.transport.history(
         { ...filters, ...window, direction: "backward", limit: 100 },

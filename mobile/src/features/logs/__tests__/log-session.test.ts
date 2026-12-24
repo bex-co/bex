@@ -49,26 +49,35 @@ class FakeTransport implements LogTransport {
 }
 
 /**
- * bex-api with its own clock and no lines: an empty page's cursor starts the
- * hour before the earlier of its end and that clock, to the second
- * (resolveWindow, pageCursors), and a tail start ahead of that clock is a 400
- * once the request is out (checkWindowShape, w6/338).
+ * bex-api with its own clock over the lines it has `stored`: a read with no
+ * end reads up to that clock, a read with no start the hour before, and an
+ * empty page's cursor names that start to the second (resolveWindow,
+ * pageCursors). A window that ends before it starts is a 400, and so is a tail
+ * start ahead of that clock once the request is out (checkWindowShape,
+ * w6/338).
  */
 class ClockedTransport extends FakeTransport {
+  stored: LogLine[] = [];
+
   constructor(private readonly apiNow: number) {
     super();
   }
 
   override async history(filters: LogFilters): Promise<LogHistoryPage> {
     await super.history(filters);
-    const end = Math.min(Date.parse(filters.endTime!), this.apiNow);
+    const { startTime, endTime } = filters;
+    if (startTime && endTime && Date.parse(startTime) >= Date.parse(endTime))
+      throw classifyLogError(400, "start time must be before end time");
+    const end = Math.min(endTime ? Date.parse(endTime) : Infinity, this.apiNow);
+    const start = startTime ? Date.parse(startTime) : end - 3_600_000;
+    const at = ({ timestamp }: LogLine) => Date.parse(timestamp);
     return {
       hasMore: false,
-      nextStartTime: new Date(end - 3_600_000)
-        .toISOString()
-        .replace(".000Z", "Z"),
-      nextEndTime: filters.endTime!,
-      logs: [],
+      nextStartTime: new Date(start).toISOString().replace(".000Z", "Z"),
+      nextEndTime: new Date(end).toISOString(),
+      logs: this.stored
+        .filter((line) => at(line) >= start && at(line) <= end)
+        .reverse(),
     };
   }
 
@@ -517,6 +526,30 @@ describe("LogSession", () => {
     expect(subject.snapshot().phase).toBe("live");
     expect(subject.snapshot().error).toBe(undefined);
     expect(subject.snapshot().lines.map(({ id }) => id)).toEqual(["same"]);
+  });
+
+  it("catches a view up when the device's clock runs a minute behind its newest line (w6/357)", async () => {
+    const transport = new ClockedTransport(Date.parse(boundary));
+    const subject = new LogSession(
+      transport,
+      50,
+      () => new Date(Date.parse(boundary) - 60_000),
+    );
+    const filters: LogFilters = { resource: "srv-1" };
+    await subject.start(filters);
+    transport.callbacks?.onLine(numbered(55));
+    subject.stop();
+
+    // Written while the screen was away, by bex-api's clock: the line shown
+    // is 5 seconds old, and the device's clock reads 55 seconds before it.
+    transport.stored = newestFirst(59, 55).reverse();
+    await subject.start(filters);
+    expect(subject.snapshot().error).toBe(undefined);
+    expect(subject.snapshot().phase).toBe("live");
+    expect(shown(subject)).toEqual([55, 56, 57, 58, 59]);
+    expect(transport.historyFilters?.startTime).toBe(
+      new Date(Date.parse(numbered(55).timestamp) - 30_000).toISOString(),
+    );
   });
 
   it("keeps backing off from a stream that only repeats lines", async () => {
