@@ -26,6 +26,8 @@ import (
 	"net"
 	"strings"
 	"time"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
 // Line is one log line on its way to a destination.
@@ -49,7 +51,7 @@ type Line struct {
 }
 
 // maxMessageBytes bounds one line's message; a longer one is cut at a rune
-// boundary.
+// boundary, and NUL and invalid bytes are dropped at any length (clip).
 const maxMessageBytes = 32 << 10
 
 // severity maps Render's log levels to RFC 5424 severities; a line with no
@@ -67,12 +69,12 @@ func Severity(level string) int {
 	return 6
 }
 
-// clip cuts a message to maxMessageBytes at a rune boundary.
+// clip makes a message text every destination can carry: NUL and invalid
+// bytes dropped at any length, then cut to maxMessageBytes at a rune
+// boundary (core.BoundText). Gating the cleanup on length sent a short
+// binary log line out raw in the RFC 5424 message, malformed for receivers.
 func clip(msg string) string {
-	if len(msg) > maxMessageBytes {
-		return strings.ToValidUTF8(msg[:maxMessageBytes], "")
-	}
-	return msg
+	return core.BoundText(msg, maxMessageBytes)
 }
 
 // header cleans a syslog header field: printable US-ASCII without spaces, at

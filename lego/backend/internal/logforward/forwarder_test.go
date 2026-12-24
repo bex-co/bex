@@ -271,6 +271,37 @@ func TestFormatMapsRendersLevelsAndKeepsTheMessageWhole(t *testing.T) {
 	}
 }
 
+// A forwarded message is valid UTF-8 with no NUL at any length, as
+// core.BoundText makes every other bounded write: over the cap clip already
+// made it so, but a short line carrying NUL or invalid bytes (binary output
+// an app logged) went out raw inside the RFC 5424 message, which receivers
+// read as malformed.
+func TestFormatDropsNulAndInvalidBytesFromAShortMessage(t *testing.T) {
+	line := Line{Time: t0, Level: "info", Slug: "s", Type: "web", Instance: "1", ResourceID: "srv-1",
+		Message: "before\x00mid\xffafter"}
+	got := string(FormatTo("", line, ""))
+	if !core.ValidText(got) {
+		t.Fatalf("formatted line is not valid text without NUL: %q", got)
+	}
+	if !strings.HasSuffix(got, "beforemidafter") {
+		t.Errorf("formatted line = %q, want the message with NUL and invalid bytes dropped", got)
+	}
+	// The HTTPS destinations share the one clip: no \u0000 reaches Datadog.
+	if out := string(datadog.encode(line)); strings.Contains(out, `\u0000`) || !strings.Contains(out, "beforemidafter") {
+		t.Errorf("datadog line = %s, want the cleaned message and no NUL escape", out)
+	}
+	// Over the cap the same holds, cut at a rune boundary within the cap.
+	long := Line{Time: t0, Level: "info", Slug: "s", Type: "web", Instance: "1", ResourceID: "srv-1",
+		Message: strings.Repeat("é", maxMessageBytes) + "\x00tail\xff"}
+	got = string(FormatTo("", long, ""))
+	if !core.ValidText(got) {
+		t.Fatalf("over-cap formatted line is not valid text without NUL")
+	}
+	if part := got[strings.LastIndex(got, " - ")+3:]; len(part) > maxMessageBytes {
+		t.Errorf("over-cap message is %d bytes, want at most %d", len(part), maxMessageBytes)
+	}
+}
+
 func newForwarder(ca testCA, settings *fakeSettings, tokens fakeTokens, dir Directory, src Source, addrs map[string]string, reg *prometheus.Registry) *Forwarder {
 	return &Forwarder{
 		Settings: settings, Tokens: tokens, Resources: fakeLister(dir), Source: src,
