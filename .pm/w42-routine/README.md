@@ -40,3 +40,4 @@
 - [ ] [028](028.md) — Mobile: with the phone on its side, the notch covers names in the menu
 - [ ] [029](029.md) — Mobile: a swipe across a row in Settings selects that row
 - [ ] [030](030.md) — Mobile: three small texts that say the wrong thing, one of them in the dashboard too
+- [ ] [031](031.md) — Mobile QA tooling: `type` says "typed" while the Simulator shows no window
