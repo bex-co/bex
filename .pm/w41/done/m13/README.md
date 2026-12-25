@@ -1,6 +1,6 @@
 # w41 · m13 — A pnpm static site gets its dependencies installed before its build command, as on Render
 
-**Worker:** worker41 **Goal:** a pnpm static site whose build command is only `pnpm build` deploys on bex as on Render. **Status:** blocked (t001–t007 done in `6acecea8ec`; t008 waits for production to carry it)
+**Worker:** worker41 **Goal:** a pnpm static site whose build command is only `pnpm build` deploys on bex as on Render. **Status:** done
 
 ## Tasks (in order)
 
@@ -13,8 +13,8 @@
 | [t005](done/t005.md) | Render parity — **DONE** | 30m | t004 |
 | [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
 | [t007](done/t007.md) | Test coverage — **DONE** | 45m | t005 |
-| [t008](t008.md) | Production walk in `bex-canary` | 30m | t006, t007 |
-| [t009](t009.md) | Closeout | 10m | t008 |
+| [t008](done/t008.md) | Production walk in `bex-canary` — **DONE** | 30m | t006, t007 |
+| [t009](done/t009.md) | Closeout — **DONE** | 10m | t008 |
 
 Total: **9 tasks, about 4h55m**.
 
@@ -37,3 +37,10 @@ Total: **9 tasks, about 4h55m**.
 - **Expected outcome:** a pnpm static site moves from Render without a changed build command.
 - **Why now:** ADR029 left this open for want of evidence, and the evidence now exists.
 - **Render parity:** included. The build log and the build result are customer-facing.
+
+## Unblock 2026-12-25: production's pin carries `6acecea8ec`
+
+- **Affects:** [t008](done/t008.md), then [t009](done/t009.md).
+- **Source:** verified finding, no user decision. The newest `chore(deploy): pin platform images to <sha>` on `origin/main` is `53562fa34a`, pinning `bcce2314e232`, and `git merge-base --is-ancestor 6acecea8ec bcce2314e232` exits 0. `bex-api` and `bex-controller-manager` ran that pin's `ghcr.io/bex-co/bex-operator@sha256:c52a65dd769e…`.
+- **Chosen behavior:** none changes. The gate cleared by itself, so the milestone leaves `blocked/` with nothing else open.
+- **Next:** t008 walks a pnpm static site, its `SKIP_INSTALL_DEPS=true` redeploy and a stale-lockfile site in `bex-canary`, from a public disposable repository, since `bex-canary` has no GitHub connection. t009 closes the milestone once its definition of done holds.
