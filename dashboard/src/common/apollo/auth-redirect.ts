@@ -25,13 +25,13 @@ export function buildLoginRedirectHref(
 
 /**
  * True once a redirect is committed, so the burst of queries a page fires (each
- * of which 401s) doesn't start its own navigation. A real redirect unloads the
- * document, so this never needs resetting in the app — only tests clear it.
+ * of which 401s) doesn't start its own navigation. It goes with the document,
+ * unless Back returns that document to its account (tab-account.ts).
  */
 let redirecting = false;
 
-/** Test-only: clear the in-flight-redirect guard between cases. */
-export function resetAuthRedirectForTests(): void {
+/** Let the next refusal redirect again. */
+export function resetAuthRedirect(): void {
   redirecting = false;
 }
 

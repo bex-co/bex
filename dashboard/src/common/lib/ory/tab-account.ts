@@ -1,5 +1,11 @@
 import { forgetOAuthContinue } from "@/features/onboarding/lib/password-setup";
 import type { Session } from "@ory/client-fetch";
+import { resetAuthRedirect } from "@/common/apollo/auth-redirect";
+import { currentHref } from "@/common/lib/safe-next";
+import {
+  fetchSession,
+  invalidateSessionCache,
+} from "@/common/server-fn/session";
 import { forgetReauthDrafts } from "@/common/hooks/use-reauth-draft";
 import { forgetSqlHistory } from "@/features/databases/lib/sql";
 import { forgetHandedEnvGroupContents } from "@/features/env-groups/hooks/use-handed-env-group-contents";
@@ -19,7 +25,8 @@ import { forgetHandedEnvGroupContents } from "@/features/env-groups/hooks/use-ha
  * The tabs tell each other over a BroadcastChannel. A tab announces the first
  * account it shows, and a sign-out announces that no account is signed in. The
  * root route also checks the session it reads on every navigation, which
- * covers a change that no tab announced.
+ * covers a change that no tab announced. A document that Back brings back from
+ * the browser's cache heard nothing while it was away, so it is checked too.
  */
 
 const CHANNEL = "bex-account";
@@ -87,8 +94,7 @@ function leaveAccount(href: string): Promise<never> {
 function onAnnouncement(event: MessageEvent<unknown>): void {
   if (!isAnnouncement(event.data)) return;
   if (tabAccount === null || event.data.account === tabAccount) return;
-  const { pathname, search } = window.location;
-  void leaveAccount(pathname + search);
+  void leaveAccount(currentHref());
 }
 
 function announce(account: string | null): void {
@@ -104,6 +110,38 @@ function announce(account: string | null): void {
   once.close();
 }
 
+/** Hide or show the document, keeping its scroll position and its focus. */
+function cover(covered: boolean): void {
+  document.documentElement.style.opacity = covered ? "0" : "";
+}
+
+/** Leave a document that shows an account covered, in case Back returns it. */
+function onPageHide(): void {
+  if (tabAccount !== null) cover(true);
+}
+
+/**
+ * Back can return a document just as it was left, filled in and all. Show it
+ * only to the account it was left by; anyone else gets the page loaded afresh.
+ * With nobody signed in, what the account typed stays kept for its next
+ * sign-in, as it does whenever a session expires.
+ */
+async function onPageShow({ persisted }: PageTransitionEvent): Promise<void> {
+  if (!persisted || tabAccount === null) return;
+  leaving = false;
+  invalidateSessionCache();
+  const answer = await fetchSession();
+  const account = answer === "unknown" ? null : accountOf(answer.session);
+  if (account === tabAccount) {
+    resetAuthRedirect();
+    cover(false);
+  } else if (account === null) {
+    reloadDocument(sameOriginHref(currentHref()));
+  } else {
+    void leaveAccount(currentHref());
+  }
+}
+
 /**
  * Listen for the other tabs' announcements, once per page. `reload` loads an
  * absolute URL on this origin as a new document; the router passes one that
@@ -113,6 +151,8 @@ function announce(account: string | null): void {
 export function installTabAccountSync(reload?: (href: string) => void): void {
   if (typeof window === "undefined" || channel) return;
   if (reload) reloadDocument = reload;
+  window.addEventListener("pagehide", onPageHide);
+  window.addEventListener("pageshow", onPageShow);
   if (typeof BroadcastChannel === "undefined") return;
   channel = new BroadcastChannel(CHANNEL);
   channel.onmessage = onAnnouncement;
@@ -169,4 +209,7 @@ export function resetTabAccountForTests(): void {
   shownAccount = null;
   leaving = false;
   reloadDocument = replaceDocument;
+  window.removeEventListener("pagehide", onPageHide);
+  window.removeEventListener("pageshow", onPageShow);
+  cover(false);
 }

@@ -7,9 +7,19 @@ import {
   installTabAccountSync,
   resetTabAccountForTests,
 } from "../tab-account";
+import { resetAuthRedirect } from "@/common/apollo/auth-redirect";
+import { fetchSession, type SessionState } from "@/common/server-fn/session";
 import { newEnvGroupWith } from "@/features/env-groups/hooks/use-handed-env-group-contents";
 import { handedFor } from "@/test/handed-env-group";
 import { SQL_HISTORY_PREFIX } from "@/features/databases/lib/sql";
+
+vi.mock("@/common/apollo/auth-redirect", () => ({
+  resetAuthRedirect: vi.fn(),
+}));
+vi.mock("@/common/server-fn/session", () => ({
+  fetchSession: vi.fn(),
+  invalidateSessionCache: vi.fn(),
+}));
 
 const DRAFT_KEY = "bex:reauth-draft:env:srv-1";
 const HISTORY_KEY = `${SQL_HISTORY_PREFIX}dpg-1`;
@@ -33,6 +43,13 @@ async function stillHeld(promise: Promise<void>): Promise<boolean> {
   return outcome === "held";
 }
 
+/** The document goes, or shows: on a page load, or as Back returns it. */
+function page(type: "pagehide" | "pageshow", persisted: boolean): void {
+  window.dispatchEvent(Object.assign(new Event(type), { persisted }));
+}
+
+const covered = () => document.documentElement.style.opacity === "0";
+
 describe("a tab's account", () => {
   let reload: ReturnType<typeof vi.fn<(href: string) => void>>;
   /** Another tab of the same browser. */
@@ -40,6 +57,7 @@ describe("a tab's account", () => {
   let heard: unknown[];
 
   beforeEach(() => {
+    vi.clearAllMocks();
     resetTabAccountForTests();
     reload = vi.fn<(href: string) => void>();
     installTabAccountSync(reload);
@@ -220,5 +238,72 @@ describe("a tab's account", () => {
     await delivered();
 
     expect(reload).toHaveBeenCalledOnce();
+  });
+
+  describe("when Back returns its document", () => {
+    const nowSignedIn = (session: Session | null) =>
+      vi.mocked(fetchSession).mockResolvedValue({
+        session,
+        aal2Required: false,
+      });
+    const kept = JSON.stringify({ account: "usr-a", value: "typed" });
+
+    /** usr-a's page is left, and Back returns it. */
+    async function returned() {
+      await holdTabToAccount(signedIn("usr-a"), "/services/srv-1");
+      sessionStorage.setItem(DRAFT_KEY, kept);
+      page("pagehide", true);
+      expect(covered()).toBe(true);
+      page("pageshow", true);
+    }
+
+    it("shows it to the account that left it", async () => {
+      nowSignedIn(signedIn("usr-a"));
+      await returned();
+
+      await vi.waitFor(() => expect(covered()).toBe(false));
+      expect(reload).not.toHaveBeenCalled();
+      expect(resetAuthRedirect).toHaveBeenCalledOnce();
+      expect(sessionStorage.getItem(DRAFT_KEY)).toBe(kept);
+    });
+
+    it.each<[string, SessionState]>([
+      ["nobody is signed in", { session: null, aal2Required: false }],
+      ["the check could not tell", "unknown"],
+    ])(
+      "loads it afresh, still covered, when %s, and keeps what was typed",
+      async (_, answer) => {
+        vi.mocked(fetchSession).mockResolvedValue(answer);
+        await returned();
+
+        await vi.waitFor(() =>
+          expect(reload).toHaveBeenCalledWith(here("/services/srv-1?tab=logs")),
+        );
+        expect(covered()).toBe(true);
+        expect(sessionStorage.getItem(DRAFT_KEY)).toBe(kept);
+      },
+    );
+
+    it("loads it afresh for another account, though it was already left for one", async () => {
+      nowSignedIn(signedIn("usr-b"));
+      await holdTabToAccount(signedIn("usr-a"), "/services/srv-1");
+      void holdTabToAccount(signedIn("usr-b"), "/services/srv-1");
+      expect(reload).toHaveBeenCalledOnce();
+      await returned();
+
+      await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(2));
+      expect(covered()).toBe(true);
+      expect(sessionStorage.getItem(DRAFT_KEY)).toBeNull();
+    });
+
+    it("checks neither a page load nor a document that shows no account", async () => {
+      page("pagehide", true);
+      expect(covered()).toBe(false);
+      page("pageshow", true);
+      await holdTabToAccount(signedIn("usr-a"), "/services/srv-1");
+      page("pageshow", false);
+
+      expect(fetchSession).not.toHaveBeenCalled();
+    });
   });
 });

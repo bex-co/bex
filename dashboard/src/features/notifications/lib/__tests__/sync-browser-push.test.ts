@@ -20,6 +20,8 @@ const VAPID = "BNpgAAAA";
 
 /** The browser's one subscription, and what bex-api was told of it. */
 let live: { unsubscribe: () => Promise<boolean> } | null;
+/** Reads the alerts the browser still shows. */
+let getNotifications: ReturnType<typeof vi.fn>;
 /** The server's rows for the signed-in account: the workspaces this browser is
  *  registered in, the default one under "". */
 let listed: string[];
@@ -96,8 +98,10 @@ beforeEach(async () => {
       }),
     };
   });
+  getNotifications = vi.fn(async () => []);
   const registration = {
     pushManager: { getSubscription: async () => live, subscribe },
+    getNotifications,
   };
   Object.defineProperty(navigator, "serviceWorker", {
     configurable: true,
@@ -299,6 +303,29 @@ describe("syncBrowserPush", () => {
 
     await syncBrowserPush(client, A);
     expect(live).not.toBeNull();
+  });
+
+  it("closes the alerts another account left on screen, and leaves the account its own", async () => {
+    const alert = { close: vi.fn() };
+    getNotifications.mockResolvedValue([alert]);
+    await enable("tea-b");
+
+    await syncBrowserPush(client, A_AGAIN);
+    expect(alert.close).not.toHaveBeenCalled();
+
+    await syncBrowserPush(client, B);
+    expect(alert.close).toHaveBeenCalledOnce();
+  });
+
+  it("resumes the account's own alerts when another's cannot be read", async () => {
+    await enable("tea-b", B);
+    await signOut();
+    await enable("tea-a");
+    getNotifications.mockRejectedValue(new DOMException("no"));
+    mutate.mockClear();
+
+    await syncBrowserPush(client, B);
+    expect(registeredIn()).toEqual(["tea-b"]);
   });
 
   it("registers every chosen workspace again under the account's next session, once", async () => {

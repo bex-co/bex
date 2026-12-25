@@ -3,7 +3,7 @@ import {
   buildLoginRedirectHref,
   handleEmailVerificationRequired,
   handleUnauthenticated,
-  resetAuthRedirectForTests,
+  resetAuthRedirect,
 } from "../auth-redirect";
 import {
   fetchSession,
@@ -41,7 +41,7 @@ describe("handleUnauthenticated (w3/m80 t001)", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    resetAuthRedirectForTests();
+    resetAuthRedirect();
     window.history.replaceState(null, "", "/services/srv-1?tab=env");
     assign = vi.fn();
     Object.defineProperty(window, "location", {
@@ -56,7 +56,7 @@ describe("handleUnauthenticated (w3/m80 t001)", () => {
   });
 
   afterEach(() => {
-    resetAuthRedirectForTests();
+    resetAuthRedirect();
   });
 
   it("redirects to login with next when the session is gone", async () => {
@@ -140,13 +140,13 @@ describe("handleEmailVerificationRequired (ADR075 D8 revision, w2/m168)", () => 
 
   beforeEach(() => {
     vi.clearAllMocks();
-    resetAuthRedirectForTests();
+    resetAuthRedirect();
     assign = vi.fn();
     at("/services/srv-1", "?tab=env");
   });
 
   afterEach(() => {
-    resetAuthRedirectForTests();
+    resetAuthRedirect();
   });
 
   it("hard-navigates to the wall carrying the current href as next", () => {

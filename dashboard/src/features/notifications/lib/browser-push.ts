@@ -16,7 +16,7 @@ import { isForbiddenError } from "@/common/lib/graphql-error";
  * the workspaces each account turned alerts on for here. A sign-out drops the
  * subscription and keeps the choice; the same account's next sign-in turns
  * alerts back on in those workspaces, and another account's sign-in drops a
- * subscription that is not its own.
+ * subscription that is not its own, with the alerts it still shows.
  *
  * bex-api ends the registrations of a session that is revoked, from here or
  * from another device, so `localStorage` also keeps the session they were made
@@ -337,8 +337,10 @@ async function matchPushToSignIn(
       if (listed !== false) return null;
     }
     if (holder !== account) {
-      // Another account's, or left by a sign-out that then failed.
+      // Another account's, or left by a sign-out that then failed. The alerts
+      // it still shows go with it, as they do at a sign-out.
       await sub.unsubscribe();
+      await closeShownAlerts().catch(() => {});
       forgetHolder();
     }
   }
