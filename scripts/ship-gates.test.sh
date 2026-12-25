@@ -155,7 +155,7 @@ if bash "$root/scripts/ship-gates.sh" 2>/dev/null; then fail "a missing base ref
 repo="$tmp/repo"
 mkdir -p "$repo/scripts" "$repo/dashboard" "$repo/docs" "$repo/.github/scripts" "$repo/.github/workflows" "$repo/lego/operator"
 cp "$root/scripts/ship-gates.sh" "$root/scripts/backend_gate.py" "$root/scripts/operator_gate.py" "$root/scripts/dashboard_test_selection.py" "$root/scripts/repo-artifact-guard.sh" "$root/scripts/ci_test_inputs.py" "$root/scripts/gitleaks.sh" "$root/scripts/manifest_flag_guard.py" "$root/scripts/migration_order_guard.py" "$root/scripts/pm-board-validate.py" "$root/scripts/pm_gates.py" "$root/scripts/pm_numbers.py" "$root/scripts/secret-argv-validate.sh" "$root/scripts/production-secrets.txt" "$root/scripts/workspace_id_guard.py" "$root/scripts/board_ref_guard.py" "$root/scripts/env-example-validate.sh" "$root/scripts/agent-context-budget.py" "$repo/scripts/"
-cp "$root/scripts/docs-links-validate.sh" "$root/scripts/adr018-owners.py" "$root/scripts/render-ledger-owners.py" "$repo/scripts/"
+cp "$root/scripts/docs-links-validate.sh" "$root/scripts/adr018-owners.py" "$root/scripts/render-ledger-owners.py" "$root/scripts/kind-kubeconfig-validate.sh" "$repo/scripts/"
 cp "$root/scripts/go_lint_gate.py" "$root/scripts/heavy_lock.py" "$root/scripts/envtest_procs.py" "$repo/scripts/"
 # The gate sources its ~/.local/toolchains lookup from scripts/lib/.
 mkdir -p "$repo/scripts/lib"

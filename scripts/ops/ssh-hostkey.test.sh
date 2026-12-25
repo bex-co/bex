@@ -162,6 +162,8 @@ cat > "$tmp/bin/curl" <<'EOF'
 cat <<'JSON'
 {"servers":[{"name":"bex-control-plane-abc","status":"running","created":"2026-01-01T00:00:00Z","public_net":{"ipv4":{"ip":"1.2.3.4"}}}]}
 JSON
+# -w '\n%{http_code}': the status on a line of its own, as the fetch reads it.
+case " $* " in *" -w "*) printf '\n200' ;; esac
 EOF
 cat > "$tmp/bin/ssh" <<EOF
 #!/usr/bin/env bash
