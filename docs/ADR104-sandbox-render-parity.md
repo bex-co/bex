@@ -425,7 +425,16 @@ In two pushes, because a sandbox pod with the two capabilities is refused until 
 | `scripts/sandbox-docker-spike.sh --isolation` on real sandboxes, peer on the same node | allow-all 23 of 23, allow-list 24 of 24 |
 | An agent session; a shared filesystem and its lock across two sandboxes; a public port; a terminal | work as before |
 
-The default image's wrapper and the agent image's Docker reach production with the bex-api release after this change. Until then `dockerd` in the default image needs the flags given for a customer's own image, which were checked there too.
+The flags given below for a customer's own image were checked there too. The default image's wrapper and the agent image's Docker reached production later that day, with the pin `46118435a76a`.
+
+**Checked on that pin, 2026-12-25 (w9-routine/m1116/t005),** in `bex-canary`:
+
+| Check | Result |
+| --- | --- |
+| A sandbox with no options, by the unmodified Render CLI: the three steps below | `hello-world` 42 s after the first command, the install included (Docker 29.10.2) |
+| The same sandbox: `docker build`, and Compose with an app and `postgres:17` | the image builds; the app reads a row as `db`; the published port answers |
+| An agent session, network setting full: `bash scripts/backend-test-deps.sh up` on the bex repository | five containers up; `TestAccountDeletionStorePG` passes against that Postgres, not skipped |
+| An agent session, default network setting | `hello-world` and `docker build` work; Compose starts, and a Debian container finds the other service by name, but an Alpine one does not (below) |
 
 **To turn it off:** revert the second push (Argo CD applies it in minutes; running sandboxes keep what they have), and then, only once no sandbox on `gvisor-docker` is left, suspended ones included, the first. `scripts/gitops-validate.sh` refuses the capabilities without the class, the admission rule and the namespace level that go with them.
 
@@ -459,6 +468,9 @@ dockerd --iptables=false --ip6tables=false --mtu 1450 \
 
 - Images, containers and volumes are not in a suspended sandbox or in a snapshot, although the rest of the disk is ([ADR018](ADR018/render-operation-omissions.md)).
 - Under an allow-list, a pull needs the registry's hostnames on the list. For Docker Hub they are `registry-1.docker.io`, `auth.docker.io` and `production.cloudfront.docker.com` (the host of the layers, read again on 2026-12-25).
+- Under an allow-list, and in an agent session with the default network setting, a container from an Alpine image cannot find another Compose service by its bare name. Docker gives it the sandbox's search domains, the DNS filter refuses names under them, and Alpine's resolver stops there. `dns_search: .` on the service avoids it; [w9-routine/173](../.pm/w9-routine/173.md) fixes it in the images.
+- The default network setting of an agent session admits Docker Hub, but not `quay.io`, `ghcr.io` or a distribution's package mirror ([w9-routine/170](../.pm/w9-routine/170.md)).
+- Docker's bridge is no slower than the host network: 10 MB took 0.5 to 1.0 s, against 0.9 to 1.5 s (measured on the test cluster [above](#d6-the-route-gvisors-docker-class-on-the-sandbox-pool-w9-routinem1116-2026-12-24)).
 - On the default image a container's network has Docker's defaults; in a full-tier agent session a container reaches the internet only with the session's proxy passed to it, which the session's instructions say.
 
 ### D7 — Groups, plans, limits and regions

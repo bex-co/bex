@@ -1,6 +1,6 @@
 # w9-routine · m1116 — Docker and Docker Compose run in a sandbox and an agent session, as on Render and Devin
 
-**Worker:** worker9 **Goal:** in every workspace, a sandbox created with no options and an agent session's sandbox can start `dockerd`, `docker build` an image and `docker compose up` an app with its database, as Render's Firecracker sandboxes and Devin's machine can. The platform floor (nodes, the Kubernetes API, metadata, private ranges, other tenants) and every `networkPolicy` hold against the nested Docker. **Status:** blocked (t001 to t004, t007 and t008 done: every new sandbox runs the Docker class since 2026-12-25; the walk's last two steps need the next production pin)
+**Worker:** worker9 **Goal:** in every workspace, a sandbox created with no options and an agent session's sandbox can start `dockerd`, `docker build` an image and `docker compose up` an app with its database, as Render's Firecracker sandboxes and Devin's machine can. The platform floor (nodes, the Kubernetes API, metadata, private ranges, other tenants) and every `networkPolicy` hold against the nested Docker. **Status:** done (2026-12-25: every new sandbox runs Docker, a build and Compose, and the backend's database tests run in an agent session)
 
 ## Tasks (in order)
 
@@ -10,11 +10,11 @@
 | t002 | [A Docker-capable sandbox regime: only a pod on the approved class may add `SYS_ADMIN` and `NET_ADMIN`; every other sandbox pod keeps today's floor](done/t002.md) — **DONE** | 3h | — |
 | t003 | [Build the gVisor route and prove it on a real bex sandbox node with `sandbox-docker-spike.sh --isolation`](done/t003.md) — **DONE** | 2h30m | t001, t002 |
 | t004 | [Every sandbox runs on the Docker-capable class, and the default image and the agent template run Docker with no extra flags](done/t004.md) — **DONE** | 2h | t003 |
-| t005 | [Production: Compose in a default sandbox and the backend's test dependencies in an agent session, the floor probed again](t005.md) | 1h30m | t004 |
-| t006 | [Render parity](t006.md) | 30m | t005 |
+| t005 | [Production: Compose in a default sandbox and the backend's test dependencies in an agent session, the floor probed again](done/t005.md) — **DONE** | 1h30m | t004 |
+| t006 | [Render parity](done/t006.md) — **DONE** | 30m | t005 |
 | t007 | [Simplify](done/t007.md) — **DONE** | 15m | t006 |
 | t008 | [Test coverage](done/t008.md) — **DONE** | 30m | t006 |
-| t009 | [Closeout](t009.md) | 10m | t008 |
+| t009 | [Closeout](done/t009.md) — **DONE** | 10m | t008 |
 
 ## Definition of done
 
@@ -104,5 +104,16 @@
 - **Live in every workspace:** a new sandbox runs Docker, a build and Compose, and every isolation check passes on the production node ([ADR104 D6](../../../../docs/ADR104-sandbox-render-parity.md#turned-on-2026-12-25-w9-routinem1116t004)). The pool has one cpx42 node, as before.
 - **Not live yet:** the default image with the `dockerd` wrapper, and the agent image with Docker in it. Both come with the next bex-api and agent-image pin.
 - **Gate:** ``pin must carry `527a9b2a11` ``. Nobody has to do anything; the scheduled deploy writes the pin.
-- **Next step:** [t005](t005.md)'s "Left" list, about 30 minutes: the default image's three steps in a sandbox with no options, then an agent session on the bex repository that runs `bash scripts/backend-test-deps.sh up` and one `BEX_TEST_DB_URI` test. Then ADR018's Docker row to ✅, [t006](t006.md)'s last line, and [t009](t009.md).
+- **Next step:** [t005](done/t005.md)'s "Left" list, about 30 minutes: the default image's three steps in a sandbox with no options, then an agent session on the bex repository that runs `bash scripts/backend-test-deps.sh up` and one `BEX_TEST_DB_URI` test. Then ADR018's Docker row to ✅, [t006](done/t006.md)'s last line, and [t009](done/t009.md).
 - **Rollback, if Docker has to go off:** ADR104 D6, "To turn it off".
+
+## Unblocked and closed 2026-12-25
+
+- **Gate cleared:** the pin `46118435a76a` carries `527a9b2a11`, and bex-api, the default sandbox image and the agent image were the ones it brings.
+- **Definition of done,** item by item:
+  1. The default sandbox: [t005](done/t005.md), steps 1 and 2.
+  2. The agent session: `up` and a `BEX_TEST_DB_URI` test passed, after `f98a930cbe` gave the test Postgres an amd64 image.
+  3. The isolation checks with a second node in the path: [t003](done/t003.md).
+  4. The admission refusals: [t004](done/t004.md).
+  5. ADR018's Docker row reads ✅, and ADR104 D6 has the route, the measurements and what a customer still notices.
+- **Follow-ups:** [w9-routine/168](../../168.md), [w9-routine/169](../../169.md) and [w9-routine/170](../../170.md) from the switch; [w9-routine/173](../../173.md), [w9-routine/174](../../174.md), [w9-routine/175](../../175.md) and [w9-routine/176](../../176.md) from the walk.
