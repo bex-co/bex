@@ -119,9 +119,13 @@ vi.mock("@/features/capabilities/hooks/use-admin-only-actions", () => ({
 // to, is read from the root route's context, so default to one account for
 // every test that renders an editor without that route. Tests of an account
 // change override per file with vi.mocked(useAccountId).mockReturnValue.
-vi.mock("@/common/hooks/use-account-id", () => ({
-  useAccountId: vi.fn(() => "usr-test"),
-}));
+vi.mock("@/common/hooks/use-account-id", () => {
+  const signIn = { account: "usr-test", session: "sess-test" };
+  return {
+    useAccountId: vi.fn(() => signIn.account),
+    useSignIn: vi.fn(() => signIn),
+  };
+});
 
 // Whether the caller may open a service's shell (w4/726) is read from the
 // service's action projection through Apollo too, so default to "may": the

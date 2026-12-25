@@ -18,6 +18,7 @@ package workspaces
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -26,6 +27,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -320,5 +322,52 @@ func TestKratosIdentitiesGitHubUserIDs(t *testing.T) {
 	got, err := k.GitHubUserIDs(context.Background(), []string{alice, bob, carol})
 	if err != nil || len(got) != 1 || got[alice] != "101" {
 		t.Fatalf("GitHubUserIDs = %v err=%v, want only alice → 101", got, err)
+	}
+}
+
+// BrowserSession tells apart what Kratos knows of a session, a session it no
+// longer has, and an answer that says nothing. Its errors never name the
+// session, whose id is in the request URL.
+func TestKratosBrowserSession(t *testing.T) {
+	const live = "11111111-1111-4111-8111-111111111111"
+	expiresAt := time.Date(2026, time.December, 31, 12, 0, 0, 123456000, time.UTC)
+	answers := map[string]struct {
+		status int
+		body   string
+	}{
+		live:        {200, `{"id":"` + live + `","active":true,"expires_at":"2026-12-31T12:00:00.123456Z"}`},
+		"revoked":   {200, `{"id":"revoked","active":false,"expires_at":"2026-12-31T12:00:00.123456Z"}`},
+		"deleted":   {404, `{"error":{"code":404,"message":"Unable to locate the resource"}}`},
+		"failing":   {500, `{"error":{"code":500}}`},
+		"other":     {200, `{"id":"` + live + `","active":false,"expires_at":"2026-12-31T12:00:00Z"}`},
+		"empty":     {200, `{}`},
+		"unexpired": {200, `{"id":"unexpired","active":false}`},
+		"garbled":   {200, `<html>`},
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		answer := answers[strings.TrimPrefix(r.URL.Path, "/admin/sessions/")]
+		w.WriteHeader(answer.status)
+		fmt.Fprint(w, answer.body)
+	}))
+	t.Cleanup(srv.Close)
+	k := NewKratosIdentities(srv.URL)
+
+	for id, wantActive := range map[string]bool{live: true, "revoked": false} {
+		active, at, err := k.BrowserSession(context.Background(), id)
+		if err != nil || active != wantActive || !at.Equal(expiresAt) {
+			t.Errorf("%s = active %v, expires %v, %v", id, active, at, err)
+		}
+	}
+	if _, _, err := k.BrowserSession(context.Background(), "deleted"); !errors.Is(err, core.ErrNotFound) {
+		t.Errorf("deleted = %v, want core.ErrNotFound", err)
+	}
+	unreachable := NewKratosIdentities("http://127.0.0.1:1")
+	for id, reader := range map[string]*KratosIdentities{
+		"failing": k, "other": k, "empty": k, "unexpired": k, "garbled": k, "unreachable": unreachable,
+	} {
+		_, _, err := reader.BrowserSession(context.Background(), id)
+		if err == nil || errors.Is(err, core.ErrNotFound) || strings.Contains(err.Error(), id) || strings.Contains(err.Error(), "/admin/") {
+			t.Errorf("%s = %v, want an error that names no session", id, err)
+		}
 	}
 }

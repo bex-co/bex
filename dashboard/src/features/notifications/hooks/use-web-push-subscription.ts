@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { ApolloClient } from "@apollo/client";
 import { useApolloClient } from "@apollo/client/react";
-import { useAccountId } from "@/common/hooks/use-account-id";
+import { type SignIn, useSignIn } from "@/common/hooks/use-account-id";
 import {
   browserPushSubscription,
   browserSupportsPush,
@@ -23,7 +23,7 @@ export type WebPushStatus =
 
 async function probeWebPushStatus(
   client: ApolloClient,
-  account: string,
+  signIn: SignIn,
   workspace: string,
   vapidPublicKey: string,
   serverAvailable: boolean,
@@ -32,14 +32,14 @@ async function probeWebPushStatus(
   if (!serverAvailable || !vapidPublicKey) return "unconfigured";
   if (Notification.permission === "denied") return "denied";
   // A sign-in may still be resuming alerts, or dropping another account's.
-  await syncBrowserPush(client, account);
+  await syncBrowserPush(client, signIn);
   if (!(await browserPushSubscription())) return "prompt";
   // The browser's subscription may serve other workspaces only, or another
   // account. When the server cannot say, what this browser remembers stands,
   // so that alerts can still be turned off.
   const on =
     (await serverListsThisBrowser(client, workspace)) ??
-    choseBrowserPush(account, workspace);
+    choseBrowserPush(signIn.account, workspace);
   return on ? "subscribed" : "prompt";
 }
 
@@ -53,15 +53,15 @@ export function useWebPushSubscription(
   serverAvailable: boolean,
 ) {
   const client = useApolloClient();
-  const account = useAccountId();
+  const signIn = useSignIn();
   const [status, setStatus] = useState<WebPushStatus>("busy");
   const [lastAction, setLastAction] = useState<WebPushAction>("subscribe");
   useEffect(() => {
-    if (account === null || workspace === null) return;
+    if (signIn === null || workspace === null) return;
     let cancelled = false;
     void probeWebPushStatus(
       client,
-      account,
+      signIn,
       workspace,
       vapidPublicKey,
       serverAvailable,
@@ -71,11 +71,11 @@ export function useWebPushSubscription(
     return () => {
       cancelled = true;
     };
-  }, [client, account, workspace, serverAvailable, vapidPublicKey]);
+  }, [client, signIn, workspace, serverAvailable, vapidPublicKey]);
 
   const subscribe = useCallback(async () => {
     if (!browserSupportsPush() || !vapidPublicKey) return false;
-    if (account === null || workspace === null) return false;
+    if (signIn === null || workspace === null) return false;
     setLastAction("subscribe");
     setStatus("busy");
     try {
@@ -84,28 +84,28 @@ export function useWebPushSubscription(
         setStatus(permission === "denied" ? "denied" : "prompt");
         return false;
       }
-      await subscribeBrowserPush(client, vapidPublicKey, account, [workspace]);
+      await subscribeBrowserPush(client, vapidPublicKey, signIn, [workspace]);
       setStatus("subscribed");
       return true;
     } catch {
       setStatus("error");
       return false;
     }
-  }, [client, vapidPublicKey, account, workspace]);
+  }, [client, vapidPublicKey, signIn, workspace]);
 
   const unsubscribe = useCallback(async () => {
-    if (account === null || workspace === null) return false;
+    if (signIn === null || workspace === null) return false;
     setLastAction("unsubscribe");
     setStatus("busy");
     try {
-      await unsubscribeBrowserPush(client, account, workspace);
+      await unsubscribeBrowserPush(client, signIn.account, workspace);
       setStatus("prompt");
       return true;
     } catch {
       setStatus("error");
       return false;
     }
-  }, [client, account, workspace]);
+  }, [client, signIn, workspace]);
 
   // The action an "error" status came from, so the panel can offer it again.
   const failedAction = status === "error" ? lastAction : null;

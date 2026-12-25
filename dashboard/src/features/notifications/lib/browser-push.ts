@@ -5,6 +5,7 @@ import {
   RegisterNotificationWebPushSubscriptionDocument,
   UnregisterNotificationWebPushSubscriptionDocument,
 } from "@/graphql/definitions";
+import type { SignIn } from "@/common/hooks/use-account-id";
 import { isForbiddenError } from "@/common/lib/graphql-error";
 
 /**
@@ -16,6 +17,10 @@ import { isForbiddenError } from "@/common/lib/graphql-error";
  * subscription and keeps the choice; the same account's next sign-in turns
  * alerts back on in those workspaces, and another account's sign-in drops a
  * subscription that is not its own.
+ *
+ * bex-api ends the registrations of a session that is revoked, from here or
+ * from another device, so `localStorage` also keeps the session they were made
+ * under, and each new session of the account registers them again.
  */
 
 /** Names this browser to bex-api. Kept through a sign-out: a new one each time
@@ -24,6 +29,8 @@ const BROWSER_ID_KEY = "bex.webpush.browserId";
 const BROWSER_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/;
 /** The account the current subscription was made for. */
 const HOLDER_KEY = "bex.webpush.account";
+/** The session the holder's workspaces were last registered under. */
+const SESSION_KEY = "bex.webpush.session";
 /** `<prefix><account>`: the workspaces, as a JSON array of ids, that account
  *  turned alerts on for in this browser. */
 const CHOICE_PREFIX = "bex.webpush.on:";
@@ -68,6 +75,15 @@ function forgetLocal(key: string): void {
   } catch {
     // Storage blocked: nothing was kept.
   }
+}
+
+/** Whether the current subscription was registered under this very sign-in. */
+const registeredUnder = ({ account, session }: SignIn) =>
+  readLocal(HOLDER_KEY) === account && readLocal(SESSION_KEY) === session;
+
+function forgetHolder(): void {
+  forgetLocal(HOLDER_KEY);
+  forgetLocal(SESSION_KEY);
 }
 
 function browserId(): string {
@@ -189,21 +205,23 @@ async function registerBrowser(
 }
 
 /**
- * Turn this browser's alerts on for `account` in `workspaces`; the browser must
- * already permit them. A subscription that is new, or was not the account's, is
- * registered in every workspace the account chose before too. A chosen
- * workspace bex-api did not take is tried again at the next page load, and one
- * the account has left is forgotten. Throws when none of `workspaces` took the
- * browser; a new subscription that no workspace took is dropped again.
+ * Turn this browser's alerts on for the signed-in account in `workspaces`; the
+ * browser must already permit them. A subscription that is new, or was not
+ * registered under this session, is registered in every workspace the account
+ * chose before too. A chosen workspace bex-api did not take is tried again at
+ * the next page load, and one the account has left is forgotten. Throws when
+ * none of `workspaces` took the browser; a new subscription that no workspace
+ * took is dropped again.
  */
 export async function subscribeBrowserPush(
   client: ApolloClient,
   vapidPublicKey: string,
-  account: string,
+  signIn: SignIn,
   workspaces: readonly string[],
 ): Promise<void> {
   const { sub, created } = await ensureSubscription(vapidPublicKey);
-  const held = !created && readLocal(HOLDER_KEY) === account;
+  const { account, session } = signIn;
+  const held = !created && registeredUnder(signIn);
   const wanted = [
     ...new Set([...workspaces, ...(held ? [] : chosenWorkspaces(account))]),
   ];
@@ -232,6 +250,7 @@ export async function subscribeBrowserPush(
       ),
     );
     window.localStorage.setItem(HOLDER_KEY, account);
+    window.localStorage.setItem(SESSION_KEY, session);
   }
   chooseWorkspaces(account, chosen);
   if (!turnedOn) throw failures.get(workspaces[0]);
@@ -262,7 +281,7 @@ export async function unsubscribeBrowserPush(
   }
   if (others.length === 0) {
     await (await browserPushSubscription())?.unsubscribe();
-    forgetLocal(HOLDER_KEY);
+    forgetHolder();
   }
   chooseWorkspaces(account, others);
 }
@@ -277,24 +296,25 @@ export interface RefusedResume {
 export async function resumeBrowserPush(
   client: ApolloClient,
   { vapidPublicKey, workspaces }: RefusedResume,
-  account: string,
+  signIn: SignIn,
 ): Promise<void> {
   // Chosen again first, so that a failure is retried at the next page load.
-  chooseWorkspaces(account, workspaces);
-  await subscribeBrowserPush(client, vapidPublicKey, account, workspaces);
+  chooseWorkspaces(signIn.account, workspaces);
+  await subscribeBrowserPush(client, vapidPublicKey, signIn, workspaces);
 }
 
-async function matchPushToAccount(
+async function matchPushToSignIn(
   client: ApolloClient,
-  account: string,
+  signIn: SignIn,
 ): Promise<RefusedResume | null> {
   if (!browserSupportsPush()) return null;
+  const { account } = signIn;
   const workspaces = chosenWorkspaces(account);
   let missing = workspaces;
   const sub = await browserPushSubscription();
   if (sub) {
     const holder = readLocal(HOLDER_KEY);
-    if (holder === account) {
+    if (registeredUnder(signIn)) {
       const pending = readWorkspaces(PENDING_KEY);
       missing = workspaces.filter((workspace) => pending.includes(workspace));
       if (missing.length === 0) return null;
@@ -311,7 +331,7 @@ async function matchPushToAccount(
     if (holder !== account) {
       // Another account's, or left by a sign-out that then failed.
       await sub.unsubscribe();
-      forgetLocal(HOLDER_KEY);
+      forgetHolder();
     }
   }
   if (workspaces.length === 0) return null;
@@ -325,7 +345,7 @@ async function matchPushToAccount(
   if (!data?.webPushAvailable || !vapidPublicKey) return null;
   if (Notification.permission === "granted") {
     try {
-      await subscribeBrowserPush(client, vapidPublicKey, account, missing);
+      await subscribeBrowserPush(client, vapidPublicKey, signIn, missing);
       return null;
     } catch (error) {
       const refused =
@@ -339,22 +359,25 @@ async function matchPushToAccount(
   return { vapidPublicKey, workspaces };
 }
 
-let matched: { account: string; result: Promise<RefusedResume | null> } | null =
-  null;
+let matched: {
+  session: string;
+  result: Promise<RefusedResume | null>;
+} | null = null;
 
 /**
- * Make this browser's subscription `account`'s own, once per document and
- * sign-in: resume the alerts it turned on here, or drop another account's.
- * Never rejects. Resolves to what a browser that wants a click refused.
+ * Make this browser's subscription the signed-in account's own, once per
+ * document and session: resume the alerts it turned on here, register them
+ * under a new session, or drop another account's. Never rejects. Resolves to
+ * what a browser that wants a click refused.
  */
 export function syncBrowserPush(
   client: ApolloClient,
-  account: string,
+  signIn: SignIn,
 ): Promise<RefusedResume | null> {
-  if (matched?.account !== account) {
+  if (matched?.session !== signIn.session) {
     matched = {
-      account,
-      result: matchPushToAccount(client, account).catch(() => null),
+      session: signIn.session,
+      result: matchPushToSignIn(client, signIn).catch(() => null),
     };
   }
   return matched.result;
@@ -367,7 +390,7 @@ export function syncBrowserPush(
  */
 export function releaseBrowserPush(): string | null {
   if (readLocal(HOLDER_KEY) === null) return null;
-  forgetLocal(HOLDER_KEY);
+  forgetHolder();
   return readLocal(BROWSER_ID_KEY);
 }
 
@@ -384,7 +407,7 @@ export function releaseBrowserPush(): string | null {
 export async function dropBrowserPush(): Promise<void> {
   matched = null;
   if (!browserSupportsPush()) return;
-  forgetLocal(HOLDER_KEY);
+  forgetHolder();
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     await Promise.race([

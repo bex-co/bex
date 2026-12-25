@@ -2519,6 +2519,9 @@ func startDeliveryWorkers(ctx context.Context, cfg *Config, srv *api.Server, st 
 			// policy) applies to its pushes too (w3/m271).
 			Owners: notifications.StoredOwnerPolicy(st), Policy: notifications.AppNotificationPolicy(cl),
 		}
+		if cfg.KratosAdminURL != "" {
+			pushWorker.Sessions = workspaces.NewKratosIdentities(cfg.KratosAdminURL)
+		}
 		go pushWorker.Run(ctx)
 	}
 }

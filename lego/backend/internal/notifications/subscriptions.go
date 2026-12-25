@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/signins"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -308,7 +309,9 @@ type WebPushSubscriptionView struct {
 	LastRegisteredAt time.Time `json:"lastRegisteredAt"`
 }
 
-// RegisterWebPushSubscription is RegisterDeviceSubscription for a browser.
+// RegisterWebPushSubscription is RegisterDeviceSubscription for a browser. The
+// registration keeps the Kratos session the request came with, so that the
+// browser's alerts end if that session is revoked (PushWorker.settleBrowserSession).
 func (s *Service) RegisterWebPushSubscription(ctx context.Context, in RegisterWebPushInput) (WebPushSubscriptionView, error) {
 	if err := s.AuthorizeMintClass(ctx); err != nil {
 		return WebPushSubscriptionView{}, err
@@ -336,6 +339,7 @@ func (s *Service) RegisterWebPushSubscription(ctx context.Context, in RegisterWe
 	row, err := s.Store.UpsertWebPushSubscription(ctx, store.WebPushSubscription{
 		TenantID: tenantID, Subject: subject, BrowserID: in.BrowserID,
 		Endpoint: in.Endpoint, P256dh: in.P256dh, Auth: in.Auth,
+		SessionID: signins.SessionIDFrom(ctx),
 	})
 	if err != nil {
 		switch {

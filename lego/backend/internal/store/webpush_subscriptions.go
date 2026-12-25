@@ -37,7 +37,9 @@ var (
 )
 
 // WebPushSubscription is one browser PushSubscription. Endpoint, keys, and
-// digest are internal delivery capabilities and are omitted from JSON.
+// digest are internal delivery capabilities and are omitted from JSON, and so
+// is SessionID, the Kratos session the browser registered under ("" for a
+// caller without one).
 type WebPushSubscription struct {
 	TenantID         string     `json:"tenantId"`
 	Subject          string     `json:"subject"`
@@ -46,11 +48,19 @@ type WebPushSubscription struct {
 	P256dh           string     `json:"-"`
 	Auth             string     `json:"-"`
 	EndpointDigest   string     `json:"-"`
+	SessionID        string     `json:"-"`
 	PreferenceID     string     `json:"preferenceRef,omitempty"`
 	RevokedAt        *time.Time `json:"-"`
 	CreatedAt        time.Time  `json:"createdAt"`
 	UpdatedAt        time.Time  `json:"updatedAt"`
 	LastRegisteredAt time.Time  `json:"lastRegisteredAt"`
+}
+
+// WebPushSession is the Kratos session a browser registered under, and the
+// expiry Kratos last gave for it: the Unix epoch until it has been asked.
+type WebPushSession struct {
+	ID        string
+	ExpiresAt time.Time
 }
 
 // UpsertWebPushSubscription registers one browser in one workspace. A browser
@@ -106,14 +116,18 @@ func (s *PGStore) UpsertWebPushSubscription(ctx context.Context, sub WebPushSubs
 	sub.EndpointDigest = digest
 	err = tx.QueryRow(ctx, `
 		INSERT INTO webpush_subscriptions
-			(tenant_id, subject, browser_id, endpoint, p256dh, auth, endpoint_digest, preference_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7,
+			(tenant_id, subject, browser_id, endpoint, p256dh, auth, endpoint_digest, session_id, session_expires_at, preference_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
+			(SELECT max(session_expires_at) FROM webpush_subscriptions WHERE session_id = $8 AND $8 <> ''),
 			(SELECT id FROM notification_settings WHERE tenant_id = $1 AND subject = $2))
 		ON CONFLICT (tenant_id, subject, browser_id) DO UPDATE SET
 			endpoint = EXCLUDED.endpoint,
 			p256dh = EXCLUDED.p256dh,
 			auth = EXCLUDED.auth,
 			endpoint_digest = EXCLUDED.endpoint_digest,
+			session_id = EXCLUDED.session_id,
+			session_expires_at = EXCLUDED.session_expires_at,
+			session_checked_at = EXCLUDED.session_checked_at,
 			preference_id = EXCLUDED.preference_id,
 			created_at = CASE WHEN webpush_subscriptions.revoked_at IS NULL
 				THEN webpush_subscriptions.created_at ELSE now() END,
@@ -121,7 +135,7 @@ func (s *PGStore) UpsertWebPushSubscription(ctx context.Context, sub WebPushSubs
 			updated_at = now(),
 			last_registered_at = now()
 		RETURNING COALESCE(preference_id, ''), revoked_at, created_at, updated_at, last_registered_at`,
-		sub.TenantID, sub.Subject, sub.BrowserID, sub.Endpoint, sub.P256dh, sub.Auth, digest,
+		sub.TenantID, sub.Subject, sub.BrowserID, sub.Endpoint, sub.P256dh, sub.Auth, digest, sub.SessionID,
 	).Scan(&sub.PreferenceID, &sub.RevokedAt, &sub.CreatedAt, &sub.UpdatedAt, &sub.LastRegisteredAt)
 	if err != nil {
 		return WebPushSubscription{}, classifyWebPushSubscriptionError(err)
@@ -186,6 +200,83 @@ func (s *PGStore) RevokeWebPushBrowser(ctx context.Context, subject, browserID s
 		return nil, classifyWebPushSubscriptionError(err)
 	}
 	return tenants, nil
+}
+
+// ClaimWebPushSessions returns up to limit sessions that active browsers are
+// registered under and that Kratos was last asked about before askedBefore, the
+// longest unasked first, and marks them asked at now. Replicas that claim at
+// the same time get different sessions.
+func (s *PGStore) ClaimWebPushSessions(ctx context.Context, now, askedBefore time.Time, limit int) ([]WebPushSession, error) {
+	rows, err := s.Pool.Query(ctx, `
+		WITH due AS (
+			SELECT session_id FROM webpush_subscriptions
+			WHERE revoked_at IS NULL AND session_id <> '' AND session_checked_at < $2
+			GROUP BY session_id
+			ORDER BY min(session_checked_at), session_id
+			LIMIT $3
+		), claimed AS (
+			UPDATE webpush_subscriptions w
+			SET session_checked_at = $1
+			FROM due
+			WHERE w.session_id = due.session_id AND w.revoked_at IS NULL AND w.session_checked_at < $2
+			RETURNING w.session_id, w.session_expires_at
+		)
+		SELECT session_id, COALESCE(max(session_expires_at), 'epoch')
+		FROM claimed GROUP BY session_id`, now, askedBefore, limit)
+	if err != nil {
+		return nil, classifyWebPushSubscriptionError(err)
+	}
+	sessions, err := pgx.CollectRows(rows, pgx.RowToStructByPos[WebPushSession])
+	if err != nil {
+		return nil, classifyWebPushSubscriptionError(err)
+	}
+	return sessions, nil
+}
+
+// RecordWebPushSession keeps the expiry Kratos gave for a session that was not
+// revoked. Once it has expired nothing can revoke it any more, so its browsers
+// stay registered under no session and Kratos is not asked about it again.
+func (s *PGStore) RecordWebPushSession(ctx context.Context, session WebPushSession, now time.Time) error {
+	_, err := s.Pool.Exec(ctx, `
+		UPDATE webpush_subscriptions
+		SET session_expires_at = $2,
+		    session_id = CASE WHEN $2 > $3::timestamptz THEN session_id ELSE '' END
+		WHERE session_id = $1`, session.ID, session.ExpiresAt, now)
+	if err != nil {
+		return classifyWebPushSubscriptionError(err)
+	}
+	return nil
+}
+
+// RevokeWebPushSession revokes the browsers registered under a session, in
+// every workspace, and closes what was still to be sent to them, so that none
+// of it arrives when the person signs in there again. A browser that has
+// registered under another session since is left alone. It returns how many
+// registrations it revoked.
+func (s *PGStore) RevokeWebPushSession(ctx context.Context, sessionID string) (int64, error) {
+	if sessionID == "" {
+		return 0, fmt.Errorf("webpush session: %w", ErrInvalid)
+	}
+	var revoked int64
+	// 'permanent' is the nearest code push_deliveries_error_code_check allows.
+	err := s.Pool.QueryRow(ctx, `
+		WITH revoked AS (
+			UPDATE webpush_subscriptions
+			SET revoked_at = now(), updated_at = now()
+			WHERE session_id = $1 AND revoked_at IS NULL
+			RETURNING tenant_id, subject, browser_id
+		), closed AS (
+			UPDATE push_deliveries d
+			SET failed_at = now(), last_error_code = 'permanent', claimed_until = NULL
+			FROM revoked r
+			WHERE d.tenant_id = r.tenant_id AND d.subject = r.subject AND d.device_id = r.browser_id
+			  AND d.accepted_at IS NULL AND d.failed_at IS NULL
+		)
+		SELECT count(*) FROM revoked`, sessionID).Scan(&revoked)
+	if err != nil {
+		return 0, classifyWebPushSubscriptionError(err)
+	}
+	return revoked, nil
 }
 
 func (s *PGStore) RevokeAllWebPushSubscriptions(ctx context.Context, tenantID, subject string) (int64, error) {

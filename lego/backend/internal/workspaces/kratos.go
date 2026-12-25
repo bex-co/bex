@@ -19,6 +19,8 @@ package workspaces
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
@@ -187,6 +189,35 @@ func (k *KratosIdentities) lookupMany(ctx context.Context, subjects []string, cr
 		}
 	}
 	return out, err
+}
+
+// BrowserSession reads one session: whether it is active, and when it expires.
+// Kratos (v26.2.0) keeps a revoked session as inactive with its expiry
+// unchanged, and answers core.ErrNotFound for one that was deleted with the rest
+// of its identity's sessions. The errors leave out the session's id, which the
+// request URL holds, because callers log them.
+func (k *KratosIdentities) BrowserSession(ctx context.Context, id string) (active bool, expiresAt time.Time, err error) {
+	var session struct {
+		ID        string    `json:"id"`
+		Active    bool      `json:"active"`
+		ExpiresAt time.Time `json:"expires_at"`
+	}
+	err = core.DoJSON(ctx, k.client(), http.MethodGet, k.AdminURL+"/admin/sessions/"+url.PathEscape(id), "", nil, http.StatusOK, &session)
+	var status *core.HTTPStatusError
+	var transport *url.Error
+	switch {
+	case errors.As(err, &status) && status.Code == http.StatusNotFound:
+		return false, time.Time{}, core.ErrNotFound
+	case errors.As(err, &status):
+		return false, time.Time{}, fmt.Errorf("kratos session read returned %d", status.Code)
+	case errors.As(err, &transport):
+		return false, time.Time{}, fmt.Errorf("kratos session read: %w", transport.Err)
+	case err != nil:
+		return false, time.Time{}, fmt.Errorf("kratos session read: %w", err)
+	case session.ID != id || session.ExpiresAt.IsZero():
+		return false, time.Time{}, errors.New("kratos session read: the answer is not that session")
+	}
+	return session.Active, session.ExpiresAt, nil
 }
 
 // get decodes the admin API's answer to path, query included, into v; false on

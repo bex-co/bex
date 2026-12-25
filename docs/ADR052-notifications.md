@@ -79,6 +79,15 @@ A browser has one push subscription, so one endpoint, and it can be registered i
 
 A web push has no receipt, so its completion closes the delivery at once: it sets `accepted_at` with `delivered_at`, and the claim skips accepted rows. Migration 0452 closed the rows delivered before it, and its trigger closes one that an older bex-api completes during a rolling update (2026-12-24). A browser is alerted only for what happens while it is registered: registering it again after a sign-out restarts its `createdAt`, and an event from before that is not sent to it.
 
+**A browser's alerts end with its session, when that session is revoked (2026-12-24).** `webpush_subscriptions.session_id` holds the Kratos session of the registering request, and registering again replaces it. It appears in no response, payload, audit row or log. `PushWorker` reads the session from Kratos's admin API (`GET /admin/sessions/{id}`, `BEX_KRATOS_ADMIN_URL`) before each send to a browser, once per session for a batch of alerts. Phones' alerts are never asked about (their sessions are OAuth grants) and do not wait for the answers.
+
+- **Revoked or expired.** Kratos v26.2.0 shows a revoked session as inactive with its expiry still ahead, and an expired one with its expiry past. Once the original expiry has passed, the two look the same. The worker therefore also asks between sends: once a minute, about at most 50 sessions, each at most every 15 minutes, shared between the replicas (`session_checked_at`). With more sessions than that, each is asked about less often.
+- **Revoked** ends every registration made under the session, in every workspace, and closes what was still to be sent to them, so none of it arrives after the next sign-in.
+- **Expired** leaves the browser registered under no session, and Kratos is not asked about it again.
+- **Gone (404).** Kratos deletes the rows when an operator deletes all of an identity's sessions. That counts as revoked if the last expiry Kratos gave (`session_expires_at`) is still ahead, and as expired otherwise.
+- **No answer.** The alert waits a minute and is tried again, with no attempt counted. The alternative was to send it unchecked.
+- **No session to ask about:** a registration from before this change, until the browser next opens the dashboard, or one made without a browser session. Alerts go on as before, and so does everything when `BEX_KRATOS_ADMIN_URL` is unset.
+
 ### D5 — Honest disabled states, everywhere
 
 Every dependency is optional and degrades loudly-or-quietly but never wrongly: store nil ⇒ settings/webhook verbs 503 (`ErrEventsUnavailable`/`ErrWebhooksUnavailable`); mailer nil (either `BEX_SMTP_*` unset) ⇒ email paths no-op with a log line; Expo Secret absent ⇒ no Expo transport is constructed and `pushNotificationsAvailable=false`; VAPID Secret absent ⇒ no web-push transport and `webPushAvailable=false` (distinct from Expo so native stays byte-identical). The dashboard renders explicit “not configured” copy rather than a silently dead toggle. `BEX_WEBHOOK_BACKOFF` compresses the retry schedule for verification only.

@@ -291,7 +291,7 @@ func TestPGStorePushDeliveryQueue(t *testing.T) {
 				t.Fatalf("duplicate/redacted internal claim = %+v", delivery)
 			}
 			seenDevices[delivery.DeviceID] = true
-			if changed, err := store.ReleasePushDelivery(ctx, delivery); err != nil || !changed {
+			if changed, err := store.ReleasePushDelivery(ctx, delivery, now); err != nil || !changed {
 				t.Fatalf("release changed=%v error=%v", changed, err)
 			}
 		}
@@ -325,7 +325,7 @@ func TestPGStorePushDeliveryQueue(t *testing.T) {
 	if changed, err := store.RecordPushReceipt(ctx, receiptClaims[0], "", now.Add(15*time.Minute), now.Add(15*time.Minute), true, false, false); err != nil || !changed {
 		t.Fatalf("record delivered changed=%v error=%v", changed, err)
 	}
-	if changed, err := store.ReleasePushDelivery(ctx, reclaimed[1]); err != nil || !changed {
+	if changed, err := store.ReleasePushDelivery(ctx, reclaimed[1], now); err != nil || !changed {
 		t.Fatalf("release second changed=%v error=%v", changed, err)
 	}
 	remaining, err := store.ClaimDuePushDeliveries(ctx, now, now.Add(3*time.Minute), 10)

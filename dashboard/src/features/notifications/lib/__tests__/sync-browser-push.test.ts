@@ -13,6 +13,7 @@ import {
   NotificationWebPushSubscriptionsDocument,
   RegisterNotificationWebPushSubscriptionDocument,
 } from "@/graphql/definitions";
+import type { SignIn } from "@/common/hooks/use-account-id";
 import { memoryStorage } from "@/test/mocks/storage";
 
 const VAPID = "BNpgAAAA";
@@ -42,8 +43,13 @@ const registeredIn = () =>
     .map(([options]) => options.variables.ownerId)
     .sort();
 
-const enable = (workspace: string, account = "usr-a") =>
-  subscribeBrowserPush(client, VAPID, account, [workspace]);
+const A: SignIn = { account: "usr-a", session: "sess-1" };
+/** The same person's next sign-in. */
+const A_AGAIN: SignIn = { account: "usr-a", session: "sess-2" };
+const B: SignIn = { account: "usr-b", session: "sess-b" };
+
+const enable = (workspace: string, signIn = A) =>
+  subscribeBrowserPush(client, VAPID, signIn, [workspace]);
 
 /** bex-api refuses or misses `workspace`'s registrations, and takes others. */
 function failFor(workspace: string, error: Error) {
@@ -61,12 +67,12 @@ async function signOut() {
 
 /** A page load, which starts with no memory of the one before. */
 async function reload() {
-  const kept = live;
+  const kept = { live, storage: localStorage };
   live = null;
-  const holder = localStorage.getItem("bex.webpush.account");
+  vi.stubGlobal("localStorage", memoryStorage());
   await dropBrowserPush();
-  live = kept;
-  if (holder) localStorage.setItem("bex.webpush.account", holder);
+  vi.stubGlobal("localStorage", kept.storage);
+  live = kept.live;
 }
 
 beforeEach(async () => {
@@ -133,7 +139,7 @@ describe("syncBrowserPush", () => {
     expect(live).toBeNull();
     mutate.mockClear();
 
-    await expect(syncBrowserPush(client, "usr-a")).resolves.toBeNull();
+    await expect(syncBrowserPush(client, A)).resolves.toBeNull();
 
     expect(live).not.toBeNull();
     // Under the same browser id, which counts toward the member's limit.
@@ -150,7 +156,7 @@ describe("syncBrowserPush", () => {
     await signOut();
     mutate.mockClear();
 
-    await syncBrowserPush(client, "usr-a");
+    await syncBrowserPush(client, A);
 
     expect(registeredIn()).toEqual(["tea-a", "tea-b"]);
   });
@@ -186,7 +192,7 @@ describe("syncBrowserPush", () => {
 
     await signOut();
     mutate.mockReset().mockResolvedValue({});
-    await syncBrowserPush(client, "usr-a");
+    await syncBrowserPush(client, A);
     expect(registeredIn()).toEqual(["tea-a"]);
   });
 
@@ -195,17 +201,17 @@ describe("syncBrowserPush", () => {
     await enable("tea-b");
     await signOut();
     failFor("tea-b", new TypeError("Failed to fetch"));
-    await syncBrowserPush(client, "usr-a");
+    await syncBrowserPush(client, A);
     expect(live).not.toBeNull();
 
     mutate.mockReset().mockResolvedValue({});
     await reload();
-    await syncBrowserPush(client, "usr-a");
+    await syncBrowserPush(client, A);
     expect(registeredIn()).toEqual(["tea-b"]);
 
     mutate.mockClear();
     await reload();
-    await syncBrowserPush(client, "usr-a");
+    await syncBrowserPush(client, A);
     expect(mutate).not.toHaveBeenCalled();
   });
 
@@ -222,16 +228,14 @@ describe("syncBrowserPush", () => {
     await enable("tea-b");
     await signOut();
     permit("default");
-    const refused = await syncBrowserPush(client, "usr-a");
+    const refused = await syncBrowserPush(client, A);
     permit("granted");
     mutate.mockRejectedValue(new TypeError("Failed to fetch"));
-    await expect(
-      resumeBrowserPush(client, refused!, "usr-a"),
-    ).rejects.toThrow();
+    await expect(resumeBrowserPush(client, refused!, A)).rejects.toThrow();
 
     mutate.mockReset().mockResolvedValue({});
     await reload();
-    await syncBrowserPush(client, "usr-a");
+    await syncBrowserPush(client, A);
     expect(registeredIn()).toEqual(["tea-a", "tea-b"]);
   });
 
@@ -245,17 +249,17 @@ describe("syncBrowserPush", () => {
         errors: [{ message: "forbidden", extensions: { code: "FORBIDDEN" } }],
       }),
     );
-    await syncBrowserPush(client, "usr-a");
+    await syncBrowserPush(client, A);
 
     mutate.mockReset().mockResolvedValue({});
     await signOut();
-    await syncBrowserPush(client, "usr-a");
+    await syncBrowserPush(client, A);
     expect(registeredIn()).toEqual(["tea-a"]);
   });
 
   it("resumes a choice made before it named workspaces in the default one", async () => {
     localStorage.setItem("bex.webpush.on:usr-a", "1");
-    await syncBrowserPush(client, "usr-a");
+    await syncBrowserPush(client, A);
     expect(registered().map(([o]) => o.variables.ownerId)).toEqual([null]);
 
     // Turned off in the default workspace by its id, it leaves nothing on,
@@ -269,30 +273,92 @@ describe("syncBrowserPush", () => {
     expect(live).toBeNull();
     await signOut();
     subscribe.mockClear();
-    await syncBrowserPush(client, "usr-a");
+    await syncBrowserPush(client, A);
     expect(subscribe).not.toHaveBeenCalled();
   });
 
   it("starts nothing for an account that never turned alerts on, or turned them off", async () => {
-    await syncBrowserPush(client, "usr-b");
+    await syncBrowserPush(client, B);
     expect(subscribe).not.toHaveBeenCalled();
 
     await enable("tea-b");
     await unsubscribeBrowserPush(client, "usr-a", "tea-b");
     await signOut();
     subscribe.mockClear();
-    await syncBrowserPush(client, "usr-a");
+    await syncBrowserPush(client, A);
     expect(subscribe).not.toHaveBeenCalled();
   });
 
   it("drops another account's subscription after an expired session, and resumes it for its own", async () => {
     await enable("tea-b");
 
-    await syncBrowserPush(client, "usr-b");
+    mutate.mockClear();
+    await syncBrowserPush(client, B);
     expect(live).toBeNull();
+    expect(mutate).not.toHaveBeenCalled();
 
-    await syncBrowserPush(client, "usr-a");
+    await syncBrowserPush(client, A);
     expect(live).not.toBeNull();
+  });
+
+  it("registers every chosen workspace again under the account's next session, once", async () => {
+    await enable("tea-a");
+    await enable("tea-b");
+    const drop = vi.spyOn(live!, "unsubscribe");
+    await reload();
+    mutate.mockClear();
+
+    await syncBrowserPush(client, A_AGAIN);
+    expect(registeredIn()).toEqual(["tea-a", "tea-b"]);
+    // The browser's subscription itself carries on.
+    expect(drop).not.toHaveBeenCalled();
+
+    mutate.mockClear();
+    await reload();
+    await syncBrowserPush(client, A_AGAIN);
+    expect(mutate).not.toHaveBeenCalled();
+  });
+
+  it("registers again when the session changes without a page load", async () => {
+    await syncBrowserPush(client, A);
+    await enable("tea-a");
+    mutate.mockClear();
+    await syncBrowserPush(client, A);
+    expect(mutate).not.toHaveBeenCalled();
+    await syncBrowserPush(client, A_AGAIN);
+    expect(registeredIn()).toEqual(["tea-a"]);
+  });
+
+  it("registers a subscription kept from before sessions were, once", async () => {
+    await enable("tea-a");
+    localStorage.removeItem("bex.webpush.session");
+    await reload();
+    mutate.mockClear();
+    await syncBrowserPush(client, A);
+    expect(registeredIn()).toEqual(["tea-a"]);
+    await reload();
+    await syncBrowserPush(client, A);
+    expect(registered()).toHaveLength(1);
+  });
+
+  it("retries a workspace the next session's registration missed", async () => {
+    await enable("tea-a");
+    await enable("tea-b");
+    await reload();
+    failFor("tea-b", new TypeError("Failed to fetch"));
+    await syncBrowserPush(client, A_AGAIN);
+
+    mutate.mockReset().mockResolvedValue({});
+    await reload();
+    await syncBrowserPush(client, A_AGAIN);
+    expect(registeredIn()).toEqual(["tea-b"]);
+  });
+
+  it("registers every chosen workspace when one is turned on before the next session was", async () => {
+    await enable("tea-a");
+    mutate.mockClear();
+    await enable("tea-b", A_AGAIN);
+    expect(registeredIn()).toEqual(["tea-a", "tea-b"]);
   });
 
   it("leaves the account's own subscription alone, asking the server nothing", async () => {
@@ -300,7 +366,7 @@ describe("syncBrowserPush", () => {
     await reload();
     subscribe.mockClear();
 
-    await syncBrowserPush(client, "usr-a");
+    await syncBrowserPush(client, A);
 
     expect(live).not.toBeNull();
     expect(subscribe).not.toHaveBeenCalled();
@@ -313,16 +379,16 @@ describe("syncBrowserPush", () => {
     localStorage.removeItem("bex.webpush.on:usr-a");
     listed = [""];
 
-    await syncBrowserPush(client, "usr-a");
+    await syncBrowserPush(client, A);
     expect(live).not.toBeNull();
     // Adopted: it now resumes after a sign-out like any other.
     await signOut();
-    await syncBrowserPush(client, "usr-a");
+    await syncBrowserPush(client, A);
     expect(live).not.toBeNull();
 
     localStorage.removeItem("bex.webpush.account");
     listed = [];
-    await syncBrowserPush(client, "usr-b");
+    await syncBrowserPush(client, B);
     expect(live).toBeNull();
   });
 
@@ -332,7 +398,7 @@ describe("syncBrowserPush", () => {
     await reload();
     mutate.mockClear();
 
-    await syncBrowserPush(client, "usr-a");
+    await syncBrowserPush(client, A);
 
     expect(registered()).toHaveLength(1);
   });
@@ -342,13 +408,13 @@ describe("syncBrowserPush", () => {
     await signOut();
     subscribe.mockRejectedValue(new DOMException("no", "NotAllowedError"));
 
-    await expect(syncBrowserPush(client, "usr-a")).resolves.toEqual({
+    await expect(syncBrowserPush(client, A)).resolves.toEqual({
       vapidPublicKey: VAPID,
       workspaces: ["tea-b"],
     });
 
     await reload();
-    await expect(syncBrowserPush(client, "usr-a")).resolves.toBeNull();
+    await expect(syncBrowserPush(client, A)).resolves.toBeNull();
   });
 
   it("does not raise the browser's permission prompt by itself", async () => {
@@ -357,7 +423,7 @@ describe("syncBrowserPush", () => {
     subscribe.mockClear();
     permit("default");
 
-    await expect(syncBrowserPush(client, "usr-a")).resolves.toEqual({
+    await expect(syncBrowserPush(client, A)).resolves.toEqual({
       vapidPublicKey: VAPID,
       workspaces: ["tea-b"],
     });
@@ -369,12 +435,12 @@ describe("syncBrowserPush", () => {
     await signOut();
     mutate.mockRejectedValueOnce(new TypeError("Failed to fetch"));
 
-    await expect(syncBrowserPush(client, "usr-a")).resolves.toBeNull();
+    await expect(syncBrowserPush(client, A)).resolves.toBeNull();
     // A subscription the server did not take is not left behind.
     expect(live).toBeNull();
 
     await reload();
-    await syncBrowserPush(client, "usr-a");
+    await syncBrowserPush(client, A);
     expect(live).not.toBeNull();
   });
 });

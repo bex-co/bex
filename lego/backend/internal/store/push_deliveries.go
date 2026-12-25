@@ -169,11 +169,15 @@ type DuePushDelivery struct {
 	// ListActivePushSubscriptions pattern). Populated by
 	// ClaimDuePushDeliveries only; the receipts claim has no eligibility
 	// decision to make.
-	MemberRole       string
-	Token            string `json:"-"`
-	P256dh           string `json:"-"`
-	Auth             string `json:"-"`
-	TokenDigest      string `json:"-"`
+	MemberRole  string
+	Token       string `json:"-"`
+	P256dh      string `json:"-"`
+	Auth        string `json:"-"`
+	TokenDigest string `json:"-"`
+	// BrowserSession is the Kratos session a browser registered under, with an
+	// empty ID when there is none to ask about. It is never sent; SessionID is
+	// a phone's own.
+	BrowserSession   WebPushSession `json:"-"`
 	ClaimedUntil     time.Time
 	AttemptCount     int
 	AcceptedAt       *time.Time
@@ -355,6 +359,7 @@ func (s *PGStore) ClaimDuePushDeliveries(ctx context.Context, now, leaseUntil ti
 		       c.device_id, COALESCE(expo.session_id, ''),
 		       COALESCE(expo.provider, 'webpush'), COALESCE(expo.platform, 'web'),
 		       COALESCE(expo.token, web.endpoint), COALESCE(web.p256dh, ''), COALESCE(web.auth, ''),
+		       COALESCE(web.session_id, ''), COALESCE(web.session_expires_at, 'epoch'),
 		       COALESCE(m.role, ''),
 		       $2, d.attempt_count, d.accepted_at, d.receipt_due_at, d.provider_ticket_id
 		FROM claimed c
@@ -383,7 +388,7 @@ func (s *PGStore) ClaimDuePushDeliveries(ctx context.Context, now, leaseUntil ti
 			&delivery.DeepLink, &delivery.OccurredAt, &delivery.DeliverAt,
 			&delivery.CreatedAt, &delivery.DeviceID, &delivery.SessionID, &delivery.Provider,
 			&delivery.Platform, &delivery.Token, &delivery.P256dh, &delivery.Auth,
-			&delivery.MemberRole, &delivery.ClaimedUntil,
+			&delivery.BrowserSession.ID, &delivery.BrowserSession.ExpiresAt, &delivery.MemberRole, &delivery.ClaimedUntil,
 			&delivery.AttemptCount, &delivery.AcceptedAt, &delivery.ReceiptDueAt,
 			&delivery.ProviderTicketID,
 		); err != nil {
@@ -568,15 +573,15 @@ func (s *PGStore) SweepPushRetention(ctx context.Context, revokedBefore, termina
 	return out, nil
 }
 
-// ReleasePushDelivery leaves a failed provider attempt retryable without
-// persisting provider text. expectedClaim protects a newer lease.
-func (s *PGStore) ReleasePushDelivery(ctx context.Context, delivery DuePushDelivery) (bool, error) {
+// ReleasePushDelivery gives a claimed delivery back unsent, to be claimed no
+// sooner than next. It counts no attempt, and leaves a newer lease alone.
+func (s *PGStore) ReleasePushDelivery(ctx context.Context, delivery DuePushDelivery, next time.Time) (bool, error) {
 	result, err := s.Pool.Exec(ctx, `
-		UPDATE push_deliveries SET claimed_until = NULL
+		UPDATE push_deliveries SET claimed_until = NULL, next_attempt_at = $6
 		WHERE tenant_id = $1 AND subject = $2 AND device_id = $3
 		  AND source_event_key = $4 AND claimed_until = $5 AND accepted_at IS NULL`,
 		delivery.TenantID, delivery.Subject, delivery.DeviceID,
-		delivery.SourceEventKey, delivery.ClaimedUntil)
+		delivery.SourceEventKey, delivery.ClaimedUntil, next)
 	if err != nil {
 		return false, safePushStoreError(ctx, err)
 	}

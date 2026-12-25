@@ -53,6 +53,20 @@ const (
 	pushReceiptWindow       = 24 * time.Hour
 	pushRetention           = 90 * 24 * time.Hour
 	pushSweepInterval       = time.Hour
+	// A pass over the browsers' sessions runs each pushSessionPassInterval and
+	// asks Kratos about at most pushSessionPassBatch of them, each at most once
+	// per pushSessionAskInterval. With more sessions than that allows, each is
+	// asked less often and Kratos gets no more requests.
+	pushSessionPassInterval = time.Minute
+	pushSessionPassBatch    = 50
+	pushSessionAskInterval  = 15 * time.Minute
+	// pushSessionAskTimeout bounds one batch of questions to Kratos, whether a
+	// pass's or a batch of deliveries', so that a slow Kratos cannot hold up
+	// the worker's next tick.
+	pushSessionAskTimeout = 5 * time.Second
+	// pushSessionRetryDelay is how long a browser's delivery waits when Kratos
+	// could not say whether its session was revoked.
+	pushSessionRetryDelay = time.Minute
 )
 
 // PushWorkerStore is the durable projection and queue seam. *store.PGStore
@@ -69,13 +83,23 @@ type PushWorkerStore interface {
 	ClaimDuePushDeliveries(context.Context, time.Time, time.Time, int) ([]store.DuePushDelivery, error)
 	AcceptPushDelivery(context.Context, store.DuePushDelivery, string, time.Time, time.Time) (bool, error)
 	CompletePushDelivery(context.Context, store.DuePushDelivery, time.Time) (bool, error)
-	ReleasePushDelivery(context.Context, store.DuePushDelivery) (bool, error)
+	ReleasePushDelivery(context.Context, store.DuePushDelivery, time.Time) (bool, error)
 	RecordPushSendFailure(context.Context, store.DuePushDelivery, string, time.Time, time.Time, bool) (bool, error)
 	ClaimDuePushReceipts(context.Context, time.Time, time.Time, int) ([]store.DuePushDelivery, error)
 	RecordPushReceipt(context.Context, store.DuePushDelivery, string, time.Time, time.Time, bool, bool, bool) (bool, error)
 	RevokeExactPushSubscription(context.Context, store.DuePushDelivery) (bool, error)
 	PushDeliveryStats(context.Context) (store.PushQueueStats, error)
 	SweepPushRetention(context.Context, time.Time, time.Time) (store.PushSweepResult, error)
+	ClaimWebPushSessions(context.Context, time.Time, time.Time, int) ([]store.WebPushSession, error)
+	RecordWebPushSession(context.Context, store.WebPushSession, time.Time) error
+	RevokeWebPushSession(context.Context, string) (int64, error)
+}
+
+// BrowserSessions asks Kratos, the only judge of a session, about the one a
+// browser registered under: whether it is active and when it expires.
+// core.ErrNotFound means that Kratos no longer has it.
+type BrowserSessions interface {
+	BrowserSession(ctx context.Context, id string) (active bool, expiresAt time.Time, err error)
 }
 
 // PushEnvelopeData is the entire provider-visible custom data envelope. Do not
@@ -145,11 +169,16 @@ type PushWorker struct {
 	// treats every service as following the workspace.
 	Owners OwnerPolicyLookup
 	Policy ServiceNotificationPolicy
+	// Sessions ends a browser's alerts once its session was revoked
+	// (settleBrowserSession). Nil (BEX_KRATOS_ADMIN_URL unset) asks nothing, and only
+	// a sign-out in the browser itself ends them.
+	Sessions BrowserSessions
 
 	// cursor is this worker's cached position in the composed feed, loaded once
 	// and advanced by every committed page (store.FeedCursor).
-	cursor    store.FeedCursor
-	lastSweep time.Time
+	cursor          store.FeedCursor
+	lastSweep       time.Time
+	lastSessionPass time.Time
 	// agentSessions and automationPauses are the workspace-keyed projections'
 	// positions (terminal sessions by updated_at, platform pauses by paused_at).
 	agentSessions    projectionCursor
@@ -256,7 +285,7 @@ func (w *PushWorker) now() time.Time {
 // RunOnce projects first and sends second, so no provider call can occur until
 // logical notifications, device deliveries, and the feed cursor are committed.
 //
-// Send, receipts and sweep run even when a projection failed: the failing feed
+// The rest of the pass runs even when a projection failed: the failing feed
 // page keeps its cursor, so nothing is lost, and what is sent was committed by
 // an earlier pass (w21/m336).
 func (w *PushWorker) RunOnce(ctx context.Context) error {
@@ -293,7 +322,7 @@ func (w *PushWorker) RunOnce(ctx context.Context) error {
 	if w.Sender != nil {
 		sendErr = w.send(ctx)
 	}
-	err = errors.Join(eventsErr, sessionsErr, pausesErr, sendErr, w.checkReceipts(ctx), w.sweep(ctx))
+	err = errors.Join(eventsErr, sessionsErr, pausesErr, sendErr, w.checkReceipts(ctx), w.checkBrowserSessions(ctx), w.sweep(ctx))
 	if stats, statsErr := w.Store.PushDeliveryStats(ctx); statsErr == nil {
 		w.Metrics.SetQueue(stats)
 	}
@@ -943,6 +972,16 @@ func (w *PushWorker) send(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	asks := func(d store.DuePushDelivery) bool { return w.Sessions != nil && d.BrowserSession.ID != "" }
+	var sessions []store.WebPushSession
+	for _, delivery := range deliveries {
+		if asks(delivery) {
+			sessions = append(sessions, delivery.BrowserSession)
+		}
+	}
+	// Asked once for the batch. Only its browsers wait for the answer, and
+	// they hold no send slot meanwhile.
+	settled := sync.OnceValues(func() (map[string]bool, error) { return w.settleBrowserSessions(ctx, sessions) })
 	failures := make(chan error, len(deliveries)*2)
 	sem := make(chan struct{}, pushSendConcurrency)
 	var wg sync.WaitGroup
@@ -951,6 +990,13 @@ func (w *PushWorker) send(ctx context.Context) error {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			if asks(delivery) {
+				revoked, _ := settled()
+				if send, err := w.sessionAllows(ctx, delivery, revoked); !send {
+					failures <- err
+					return
+				}
+			}
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			for _, err := range w.sendDelivery(ctx, delivery) {
@@ -966,12 +1012,13 @@ func (w *PushWorker) send(ctx context.Context) error {
 	for err := range failures {
 		joined = append(joined, err)
 	}
-	return errors.Join(joined...)
+	_, askErr := settled()
+	return errors.Join(append(joined, askErr)...)
 }
 
 func (w *PushWorker) sendDelivery(ctx context.Context, delivery store.DuePushDelivery) []error {
 	if !pushSenderSupports(w.Sender, delivery.Provider) {
-		_, _ = w.Store.ReleasePushDelivery(ctx, delivery)
+		_, _ = w.Store.ReleasePushDelivery(ctx, delivery, w.now())
 		return nil
 	}
 	// Send-time destination re-check (destination_policy.go): the claim query
@@ -1032,6 +1079,90 @@ func (w *PushWorker) sendDelivery(ctx context.Context, delivery store.DuePushDel
 	return failures
 }
 
+// sessionAllows reports whether a browser's delivery may be sent, by what
+// settleBrowserSessions answered for its batch. When nothing is known of its
+// session, the delivery goes back to wait. A revoked session's was closed with
+// the browser's others, unless the browser has signed in again since the claim:
+// that one is claimed again after its lease.
+func (w *PushWorker) sessionAllows(ctx context.Context, delivery store.DuePushDelivery, revoked map[string]bool) (bool, error) {
+	ended, known := revoked[delivery.BrowserSession.ID]
+	if known {
+		return !ended, nil
+	}
+	_, err := w.Store.ReleasePushDelivery(ctx, delivery, w.now().Add(pushSessionRetryDelay))
+	w.Metrics.Operation("send", "deferred")
+	return false, err
+}
+
+// settleBrowserSessions settles each of sessions once and returns, by id, whether it
+// was revoked. It stops at the first failure, since Kratos would likely fail
+// the rest too: a session missing from the answer is one nothing is known of,
+// whose browser stays registered and is sent nothing.
+func (w *PushWorker) settleBrowserSessions(ctx context.Context, sessions []store.WebPushSession) (map[string]bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, pushSessionAskTimeout)
+	defer cancel()
+	revoked := make(map[string]bool, len(sessions))
+	for _, session := range sessions {
+		if _, done := revoked[session.ID]; done {
+			continue
+		}
+		ended, err := w.settleBrowserSession(ctx, session)
+		if err != nil {
+			return revoked, err
+		}
+		revoked[session.ID] = ended
+	}
+	return revoked, nil
+}
+
+// settleBrowserSession asks Kratos whether the session a browser registered under was
+// revoked, and if so revokes every registration made under it. A session that
+// only expired leaves them on: its person did not end it. The two are told
+// apart by the expiry, still ahead for a revoked session, so the answer can
+// only be had until then, and checkBrowserSessions asks between sends.
+func (w *PushWorker) settleBrowserSession(ctx context.Context, session store.WebPushSession) (revoked bool, err error) {
+	active, expiresAt, err := w.Sessions.BrowserSession(ctx, session.ID)
+	if errors.Is(err, core.ErrNotFound) {
+		// Deleted: while it was live if the expiry Kratos last gave is ahead.
+		active, expiresAt = false, session.ExpiresAt
+	} else if err != nil {
+		return false, fmt.Errorf("read a browser's session: %w", err)
+	}
+	now := w.now()
+	if !active && expiresAt.After(now) {
+		browsers, err := w.Store.RevokeWebPushSession(ctx, session.ID)
+		if err != nil {
+			return false, err
+		}
+		if browsers > 0 {
+			w.evidence(ctx, "prune", "session_revoked", "")
+			w.Metrics.Operation("prune", "session_revoked")
+		}
+		return true, nil
+	}
+	if expiresAt.Equal(session.ExpiresAt) && expiresAt.After(now) {
+		return false, nil
+	}
+	return false, w.Store.RecordWebPushSession(ctx, store.WebPushSession{ID: session.ID, ExpiresAt: expiresAt}, now)
+}
+
+// checkBrowserSessions settles the sessions of browsers that had nothing to send,
+// within the bounds above. Those a failure left unsettled are asked about again
+// after pushSessionAskInterval.
+func (w *PushWorker) checkBrowserSessions(ctx context.Context) error {
+	now := w.now()
+	if w.Sessions == nil || !w.lastSessionPass.IsZero() && now.Sub(w.lastSessionPass) < pushSessionPassInterval {
+		return nil
+	}
+	sessions, err := w.Store.ClaimWebPushSessions(ctx, now, now.Add(-pushSessionAskInterval), pushSessionPassBatch)
+	if err != nil {
+		return err
+	}
+	w.lastSessionPass = now
+	_, err = w.settleBrowserSessions(ctx, sessions)
+	return err
+}
+
 func pushRetryDelay(attempt int) time.Duration {
 	d := 30 * time.Second
 	for i := 1; i < attempt && d < time.Hour; i++ {
@@ -1082,7 +1213,7 @@ func (w *PushWorker) prune(ctx context.Context, d store.DuePushDelivery, code st
 
 func (w *PushWorker) recordSendFailure(ctx context.Context, d store.DuePushDelivery, err error) error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		_, releaseErr := w.Store.ReleasePushDelivery(ctx, d)
+		_, releaseErr := w.Store.ReleasePushDelivery(ctx, d, w.now())
 		return releaseErr
 	}
 	delay := pushRetryDelay(d.AttemptCount + 1)

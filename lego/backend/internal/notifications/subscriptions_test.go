@@ -32,6 +32,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
+	"github.com/bex-co/bex/lego/backend/internal/signins"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -386,6 +387,39 @@ func TestWebPushRegistrationIsSecretFreeAndIndependentOfExpo(t *testing.T) {
 	changed, err := svc.UnregisterWebPushSubscription(ctx, "wp-browser")
 	if err != nil || !changed {
 		t.Fatalf("unregister = (%v, %v)", changed, err)
+	}
+}
+
+// A browser's registration keeps the Kratos session of its latest request, and
+// shows it to nobody. A caller without one registers all the same.
+func TestWebPushRegistrationKeepsItsSession(t *testing.T) {
+	st := newFakeStore()
+	audit := &auditRecorder{}
+	svc := subscriptionService(st, fakeWorkspace{"alice": "tea-a"}, audit)
+	webOn := true
+	svc.WebPushAvailable = &webOn
+	browser := testBrowser(t)
+	for _, session := range []string{"sess-one", "sess-two", ""} {
+		ctx := identity("alice")
+		if session != "" {
+			ctx = signins.WithSessionID(ctx, session)
+		}
+		view, err := svc.RegisterWebPushSubscription(ctx, browser)
+		if err != nil {
+			t.Fatal(err)
+		}
+		row := st.browsers[[3]string{"tea-a", "alice", browser.BrowserID}]
+		if row.SessionID != session || len(st.browsers) != 1 {
+			t.Errorf("stored session %q in %d rows, want %q in one", row.SessionID, len(st.browsers), session)
+		}
+		listed, err := svc.ListWebPushSubscriptions(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		shown, _ := json.Marshal([]any{view, listed, row, audit.events})
+		if bytes.Contains(shown, []byte("sess-")) {
+			t.Errorf("the session is shown: %s", shown)
+		}
 	}
 }
 

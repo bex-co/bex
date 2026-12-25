@@ -91,6 +91,7 @@ beforeEach(async () => {
   vi.stubGlobal("localStorage", memoryStorage());
   window.localStorage.setItem("bex.webpush.browserId", ownBrowserId);
   window.localStorage.setItem("bex.webpush.account", "usr-test");
+  window.localStorage.setItem("bex.webpush.session", "sess-test");
   window.localStorage.setItem("bex.webpush.on:usr-test", '["tea-b"]');
 });
 

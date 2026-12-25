@@ -160,12 +160,15 @@ func (r *Recorder) recordSignIn(ctx context.Context, subject string, s Session) 
 type sessionKey struct{}
 
 // WithSessionID records on ctx the Kratos session the request authenticated
-// with. The auth gate sets it; a dashboard sign-out reads it.
+// with. The auth gate sets it; a dashboard sign-out and a browser's push
+// registration read it.
 func WithSessionID(ctx context.Context, sessionID string) context.Context {
 	return context.WithValue(ctx, sessionKey{}, sessionID)
 }
 
-func sessionIDFrom(ctx context.Context) string {
+// SessionIDFrom returns the id WithSessionID recorded, or "" for a request that
+// authenticated with no Kratos session.
+func SessionIDFrom(ctx context.Context) string {
 	sessionID, _ := ctx.Value(sessionKey{}).(string)
 	return sessionID
 }
@@ -184,7 +187,7 @@ func (r *Recorder) RecordSignOut(ctx context.Context, subject, method string) er
 	}
 	at := r.now().UTC()
 	evs := make([]core.AuditEvent, 0, len(workspaces))
-	sessionID := sessionIDFrom(ctx)
+	sessionID := SessionIDFrom(ctx)
 	for _, workspace := range workspaces {
 		ev := event(core.AuditVerbLogout, subject, method, workspace, at)
 		if sessionID != "" {

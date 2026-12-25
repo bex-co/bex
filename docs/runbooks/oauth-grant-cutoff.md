@@ -9,7 +9,7 @@
 A person's device, token or session was lost, stolen or leaked, and waiting out the cache window is not acceptable: a stolen CLI login (the Render CLI client's tokens last seven days), a leaked mobile token, a compromised MCP agent grant. The revocation reaches **human** grants (a subject that is a Kratos identity). It does not reach:
 
 - **An API key** (`client_credentials`; the token's subject is its own client id). The command refuses a subject equal to the client. Revoke the key in Settings, API Keys, or `DELETE /v1/api-keys/{id}`: that path already writes the marker and drops the key's workspace binding, with no window.
-- **A Kratos browser session** (the dashboard cookie). It is never cached: revoke it in Kratos (Settings, active sessions, or `DELETE /admin/identities/{id}/sessions`) and the next request is refused.
+- **A Kratos browser session** (the dashboard cookie). It is never cached: revoke it in Kratos (Settings, active sessions, or `DELETE /admin/identities/{id}/sessions`) and the next request is refused. That browser's alerts end with it.
 - **A request already running.** It finishes; a presigned object URL stays valid until its own expiry.
 
 ## 1. Reach the cluster

@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent } from "react";
 import { useApolloClient } from "@apollo/client/react";
 import { toast } from "sonner";
-import { useAccountId } from "@/common/hooks/use-account-id";
+import { type SignIn, useSignIn } from "@/common/hooks/use-account-id";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { mutationErrorMessage } from "@/common/lib/graphql-error";
 import {
@@ -19,10 +19,11 @@ const TOAST_ID = "browser-push-resume";
  */
 export function BrowserPushSync() {
   const client = useApolloClient();
-  const account = useAccountId();
+  const signIn = useSignIn();
+  const account = signIn?.account;
   const { t } = useTranslations();
 
-  const enable = async (refused: RefusedResume, owner: string) => {
+  const enable = async (refused: RefusedResume, owner: SignIn) => {
     try {
       const permission = await Notification.requestPermission();
       if (permission !== "granted") return;
@@ -31,7 +32,7 @@ export function BrowserPushSync() {
       toast.error(mutationErrorMessage(cause, t("notifications.webPushError")));
     }
   };
-  const offer = useEffectEvent((refused: RefusedResume, owner: string) => {
+  const offer = useEffectEvent((refused: RefusedResume, owner: SignIn) => {
     toast(t("notifications.webPushResumeRefused"), {
       id: TOAST_ID,
       duration: Infinity,
@@ -44,17 +45,18 @@ export function BrowserPushSync() {
   });
 
   useEffect(() => {
-    if (account === null) return;
+    if (signIn === null) return;
     let cancelled = false;
-    void syncBrowserPush(client, account).then((refused) => {
-      if (refused && !cancelled) offer(refused, account);
+    void syncBrowserPush(client, signIn).then((refused) => {
+      if (refused && !cancelled) offer(refused, signIn);
     });
     return () => {
       cancelled = true;
-      // The offer is this account's, not the next one's.
-      toast.dismiss(TOAST_ID);
     };
-  }, [client, account]);
+  }, [client, signIn]);
+
+  // The offer is this account's, whatever its session, and not the next one's.
+  useEffect(() => () => void toast.dismiss(TOAST_ID), [account]);
 
   return null;
 }

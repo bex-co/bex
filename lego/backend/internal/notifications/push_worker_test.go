@@ -67,6 +67,11 @@ type fakePushWorkerStore struct {
 	// keys fall back to the destination rows' role, matching the live join.
 	members map[string]string
 
+	// sessions is the Kratos session each browser id registered under, and
+	// askedSessions when the pass last claimed it.
+	sessions      map[string]store.WebPushSession
+	askedSessions map[string]time.Time
+
 	// factMessages is AlertFactMessages' answer by feed key (w10/m780).
 	factMessages map[string]string
 
@@ -81,6 +86,8 @@ func newFakePushWorkerStore() *fakePushWorkerStore {
 		notifications: map[string]store.PushNotification{},
 		deliveries:    map[string]*fakePushQueueDelivery{},
 		members:       map[string]string{},
+		sessions:      map[string]store.WebPushSession{},
+		askedSessions: map[string]time.Time{},
 	}
 }
 
@@ -258,8 +265,9 @@ func (f *fakePushWorkerStore) ClaimDuePushDeliveries(
 			DeviceID:         delivery.deviceID, Provider: destination.Provider,
 			Platform: destination.Platform, Token: destination.Token,
 			P256dh: destination.P256dh, Auth: destination.Auth,
-			MemberRole:   f.memberRoleLocked(delivery.notification.TenantID, delivery.notification.Subject),
-			ClaimedUntil: leaseUntil, AttemptCount: delivery.attemptCount,
+			BrowserSession: f.sessions[delivery.deviceID],
+			MemberRole:     f.memberRoleLocked(delivery.notification.TenantID, delivery.notification.Subject),
+			ClaimedUntil:   leaseUntil, AttemptCount: delivery.attemptCount,
 		})
 		if len(out) == limit {
 			break
@@ -384,7 +392,7 @@ func (f *fakePushWorkerStore) SweepPushRetention(context.Context, time.Time, tim
 }
 
 func (f *fakePushWorkerStore) ReleasePushDelivery(
-	_ context.Context, due store.DuePushDelivery,
+	_ context.Context, due store.DuePushDelivery, next time.Time,
 ) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -393,7 +401,55 @@ func (f *fakePushWorkerStore) ReleasePushDelivery(
 		return false, nil
 	}
 	delivery.claimedUntil = time.Time{}
+	delivery.nextAttemptAt = next
 	return true, nil
+}
+
+func (f *fakePushWorkerStore) ClaimWebPushSessions(_ context.Context, now, askedBefore time.Time, limit int) ([]store.WebPushSession, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []store.WebPushSession
+	for _, destination := range f.destinations {
+		session := f.sessions[destination.DeviceID]
+		asked, ok := f.askedSessions[session.ID]
+		if session.ID == "" || ok && !asked.Before(askedBefore) || len(out) == limit {
+			continue
+		}
+		f.askedSessions[session.ID] = now
+		out = append(out, session)
+	}
+	return out, nil
+}
+
+func (f *fakePushWorkerStore) RecordWebPushSession(_ context.Context, session store.WebPushSession, now time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for browser, kept := range f.sessions {
+		if kept.ID != session.ID {
+			continue
+		}
+		if session.ExpiresAt.After(now) {
+			f.sessions[browser] = session
+		} else {
+			delete(f.sessions, browser)
+		}
+	}
+	return nil
+}
+
+func (f *fakePushWorkerStore) RevokeWebPushSession(_ context.Context, sessionID string) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	before := len(f.destinations)
+	f.destinations = slices.DeleteFunc(f.destinations, func(d store.ActivePushSubscription) bool {
+		return f.sessions[d.DeviceID].ID == sessionID
+	})
+	for _, delivery := range f.deliveries {
+		if f.sessions[delivery.deviceID].ID == sessionID && !delivery.accepted {
+			delivery.failed = true
+		}
+	}
+	return int64(before - len(f.destinations)), nil
 }
 
 type fakePushSender struct {

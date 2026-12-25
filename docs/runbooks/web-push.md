@@ -49,7 +49,7 @@ On `/notifications`:
 
 This covers the selected workspace: its policy, and the page's On or Off. To get another workspace's alerts in the same browser, select it, set its policy and enable there too. **Disable in this browser** also acts on the selected workspace alone.
 
-Signing out of the dashboard, or deleting the account, unregisters the browser in every workspace and drops its subscription, so the browser shows no more of that account's alerts; if the unregister did not get through, bex-api prunes the row at the next delivery (§4). When the same account signs in on that browser again, alerts resume by themselves in every workspace they were on for. A browser that refuses to subscribe without a click shows a toast with **Enable in this browser**, once. Signing in as another account drops a subscription that is not that account's. A session that only expires drops nothing. The page shows alerts as on only when the subscription is the signed-in account's.
+Signing out of the dashboard, or deleting the account, unregisters the browser in every workspace and drops its subscription, so the browser shows no more of that account's alerts; if the unregister did not get through, bex-api prunes the row at the next delivery (§4). When the same account signs in on that browser again, alerts resume by themselves in every workspace they were on for. A browser that refuses to subscribe without a click shows a toast with **Enable in this browser**, once. Signing in as another account drops a subscription that is not that account's. A session that only expires drops nothing. A session revoked from another device, by an account recovery or by an operator ends the browser's alerts too, whether or not the browser is opened again, and they resume when the same account signs in there. The page shows alerts as on only when the subscription is the signed-in account's.
 
 Unsupported browsers, a denied permission, and a server without VAPID keys each show an explicit state instead of a silent toggle.
 
@@ -61,6 +61,8 @@ One source event creates one logical member notification plus at most one durabl
 - 404/410: revoke **that** browser subscription and stop sending to its endpoint.
 - 429 / 5xx / 408: bounded retry; the subscription stays.
 - 400/413: terminal payload failure; do not prune.
+
+Before each send, and between sends, bex-api asks Kratos whether the browser's session was revoked ([ADR052](../ADR052-notifications.md) D4). A revoked one ends the registration: the log says `push evidence operation=prune result=session_revoked`. When Kratos does not answer, the alert waits a minute and is tried again, and the push worker logs `read a browser's session`.
 
 Payloads contain only short status copy and an allowlisted **relative** route. The service worker (`/push-sw.js`) ignores absolute or protocol-relative click targets.
 
@@ -86,4 +88,5 @@ To prove the disabled path, remove `bex-system/bex-webpush` (or unset the three 
 - **Permission denied** — the dashboard says so; recover in the browser site settings, then enable again.
 - **Toggle missing / “server has not enabled”** — Secret absent or partial `BEX_WEBPUSH_*` (partial set fails bex-api startup).
 - **Notification click does nothing** — the envelope `route` must be a same-origin path starting with `/` and not `//`.
+- **Alerts arrive late, all at once** — bex-api could not reach Kratos's admin API (`BEX_KRATOS_ADMIN_URL`) and held them; look for `read a browser's session` in its log.
 - **Repeated 410** — the browser dropped the subscription (key rotation, site data cleared); the member re-subscribes.
