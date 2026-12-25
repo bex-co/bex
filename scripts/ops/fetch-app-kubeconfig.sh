@@ -97,15 +97,35 @@ ATTEMPTS="${BEX_KUBECONFIG_FETCH_ATTEMPTS:-6}"
 [ "$BEX_SSH_HOSTKEY_TIER" != tofu ] || ATTEMPTS=1
 RETRY_SECONDS="${BEX_KUBECONFIG_FETCH_RETRY_SECONDS:-60}"
 
+# A refused token is named here. A bare `curl -sf` ended the script inside
+# $(discover) under `set -e` with curl's exit code and no message at all, so a
+# stale HCLOUD_TOKEN read as missing production access.
 discover() {
-  bex_curl_bearer HCLOUD_TOKEN -sf \
-    "https://api.hetzner.cloud/v1/servers?label_selector=caph-cluster-${CLUSTER}" \
-    | jq -r --arg p "${CLUSTER}-control-plane" '
+  local response status
+  response=$(bex_curl_bearer HCLOUD_TOKEN -sS -w '\n%{http_code}' \
+    "https://api.hetzner.cloud/v1/servers?label_selector=caph-cluster-${CLUSTER}") || {
+    echo "error: could not reach the Hetzner Cloud API (curl exit $?)" >&2
+    return 1
+  }
+  status=${response##*$'\n'}
+  case "$status" in
+    200) ;;
+    401 | 403)
+      echo "error: the Hetzner Cloud API refused HCLOUD_TOKEN (HTTP $status): it is revoked, expired or from" >&2
+      echo "       another project. Put the current production project's token in .env (ADR019)." >&2
+      return 1
+      ;;
+    *)
+      echo "error: the Hetzner Cloud API answered HTTP $status to the control-plane server list" >&2
+      return 1
+      ;;
+  esac
+  jq -r --arg p "${CLUSTER}-control-plane" '
         [.servers[]
           | select(.status == "running")
           | select(.name | startswith($p))]
         | sort_by(.created) | reverse[]
-        | .public_net.ipv4.ip // empty'
+        | .public_net.ipv4.ip // empty' <<< "${response%$'\n'*}"
 }
 
 TMP=$(mktemp "${OUT}.tmp.XXXXXX")

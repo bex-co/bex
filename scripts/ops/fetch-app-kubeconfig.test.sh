@@ -30,9 +30,15 @@ cat > "$bin/curl" <<'STUB'
 echo "$*" >> "${CURL_LOG:-/dev/null}"
 cat >> "${CURL_STDIN:-/dev/null}"
 env >> "${ENV_LOG:-/dev/null}"
-echo '{"servers":[
+if [ -n "${CURL_HTTP_CODE:-}" ]; then
+  echo '{"error":{"code":"unauthorized","message":"unable to authenticate"}}'
+else
+  echo '{"servers":[
  {"name":"bex-control-plane-a","status":"running","created":"2026-10-24T06:00:00Z","public_net":{"ipv4":{"ip":"10.0.0.1"}}},
  {"name":"bex-control-plane-b","status":"running","created":"2026-10-24T06:01:00Z","public_net":{"ipv4":{"ip":"10.0.0.2"}}}]}'
+fi
+# -w '\n%{http_code}': the status on a line of its own, 200 unless set.
+case " $* " in *" -w "*) printf '\n%s' "${CURL_HTTP_CODE:-200}" ;; esac
 STUB
 # ssh fails host-key verification until $SSH_OK_AFTER calls have been made
 # (counted in $SSH_COUNT); SSH_MODE=refused fails with a plain connect error.
@@ -86,6 +92,16 @@ grep -q "still do not match" "$work/stderr" && fail "blamed the pin for a refuse
 [ "$(cat "$work/count")" = 2 ] || fail "want one pass of 2 ssh calls, got $(cat "$work/count")"
 
 echo "ok: retries only mid-roll host-key failures, bounded, and names a stale pin"
+# A refused token is named, not a silent curl exit (2026-12-24): no ssh call,
+# no kubeconfig, and the error says which credential to replace.
+rm -f "$work/out.kubeconfig"
+if run env CURL_HTTP_CODE=401; then fail "a refused token must fail"; fi
+grep -qF "the Hetzner Cloud API refused HCLOUD_TOKEN (HTTP 401)" "$work/stderr" || fail "a refused token was not named"
+[ ! -s "$work/count" ] || fail "want no ssh call after a refused token, got $(cat "$work/count")"
+[ ! -e "$work/out.kubeconfig" ] || fail "a refused token wrote a kubeconfig"
+if run env CURL_HTTP_CODE=503; then fail "an API error must fail"; fi
+grep -qF "answered HTTP 503" "$work/stderr" || fail "an API error was not named"
+echo "ok: a refused or failing Hetzner API call is named"
 
 # --- control-plane addresses stay out of public Actions logs (w5/m501) --------
 # Under GitHub Actions every discovered address is masked on stderr before
