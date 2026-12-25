@@ -18,7 +18,8 @@ export type MetricsResponseAggParam = "all" | "p50" | "p75" | "p99";
 
 // Backend guardrails (lego/backend/internal/metrics/select.go & service.go):
 // capping/validating URL inputs keeps a malformed deep link from triggering 400s.
-const MAX_SELECTED_INSTANCES = 32;
+// maxInstanceBytes: the instance ids one read takes, in bytes in all (w6/406).
+const MAX_INSTANCE_BYTES = 16384;
 const MAX_HOST_PATTERN_BYTES = 512;
 const MAX_PATH_PATTERN_BYTES = 512;
 const MAX_PATH_WILDCARDS = 8;
@@ -30,6 +31,20 @@ const MAX_FILTER_VALUES = 64;
 const STATUS_CODE_PATTERN = /^[1-5](?:xx|\d{2})$/;
 
 const UTF8 = new TextEncoder();
+
+/**
+ * A running budget of MAX_INSTANCE_BYTES: each call answers whether its entry
+ * still fits, and spends its bytes when it does.
+ */
+function instanceBytesBudget(): (entry: string) => boolean {
+  let left = MAX_INSTANCE_BYTES;
+  return (entry) => {
+    const size = utf8Bytes(entry);
+    if (size > left) return false;
+    left -= size;
+    return true;
+  };
+}
 
 function utf8Bytes(s: string): number {
   return UTF8.encode(s).length;
@@ -156,15 +171,16 @@ function parseInstancesParam(value: unknown): string | undefined {
   if (!raw) return undefined;
   const out: string[] = [];
   const seen = new Set<string>();
+  const fits = instanceBytesBudget();
   for (const part of raw.split(",")) {
     const token = part.trim();
     if (!token) continue;
     const suffix = token.split("-").at(-1);
     if (!suffix) continue;
     if (seen.has(token)) continue;
+    if (!fits(token)) break;
     seen.add(token);
     out.push(token);
-    if (out.length >= MAX_SELECTED_INSTANCES) break;
   }
   return out.length > 0 ? out.join(",") : undefined;
 }
@@ -364,12 +380,13 @@ export function instancesFromSearch(
   if (!i) return [];
   const out: string[] = [];
   const seen = new Set<string>();
+  const fits = instanceBytesBudget();
   for (const part of i.split(",")) {
     const id = instanceIdFromParam(serviceId, part);
     if (!id || seen.has(id)) continue;
+    if (!fits(id)) break;
     seen.add(id);
     out.push(id);
-    if (out.length >= MAX_SELECTED_INSTANCES) break;
   }
   return out;
 }
@@ -402,13 +419,14 @@ export function instancesToParam(
 ): string | undefined {
   const out: string[] = [];
   const seen = new Set<string>();
+  const fits = instanceBytesBudget();
   for (const id of instances) {
     if (!id) continue;
     const token = instanceParamFor(id, serviceId, slug);
     if (seen.has(token)) continue;
+    if (!fits(token)) break;
     seen.add(token);
     out.push(token);
-    if (out.length >= MAX_SELECTED_INSTANCES) break;
   }
   return out.length > 0 ? out.join(",") : undefined;
 }

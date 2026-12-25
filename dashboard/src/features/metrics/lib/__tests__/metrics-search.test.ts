@@ -169,14 +169,19 @@ describe("parseServiceMetricsSearch (w3/161)", () => {
     ).toStrictEqual(CLEARED_SERVICE_METRICS_SEARCH);
   });
 
-  it("deduplicates and caps i tokens at 32 entries", () => {
+  it("deduplicates i tokens and keeps 16 KiB of them, as a read takes (w6/406)", () => {
     const many = Array.from({ length: 40 }, (_, idx) => `my-app-inst${idx}`);
     const parsed = parseServiceMetricsSearch({
       i: ["my-app-inst0", ...many].join(","),
     });
-    expect(parsed.i?.split(",")).toHaveLength(32);
-    expect(parsed.i?.split(",")[0]).toBe("my-app-inst0");
-    expect(parsed.i?.split(",")[31]).toBe("my-app-inst31");
+    expect(parsed.i?.split(",")).toEqual(many);
+    // 2,048 eight-byte tokens are 16,384 bytes; the next one is left out.
+    const tokens = Array.from(
+      { length: 2049 },
+      (_, idx) => `a-${String(idx).padStart(6, "0")}`,
+    );
+    const capped = parseServiceMetricsSearch({ i: tokens.join(",") });
+    expect(capped.i?.split(",")).toEqual(tokens.slice(0, 2048));
   });
 });
 
@@ -228,6 +233,17 @@ describe("instance id mapping (i param ↔ bex instance ids)", () => {
     const encoded = instancesToParam(ids, serviceId, "my-cool-app");
     expect(encoded).toBe(`my-cool-app-${suffix},my-cool-app-second`);
     expect(instancesFromSearch(encoded, serviceId)).toEqual(ids);
+  });
+
+  it("resolves the instance ids a read takes, 16 KiB of them (w6/406)", () => {
+    // Each id is the 24-byte service id, a hyphen and a 5-byte suffix.
+    const tokens = Array.from(
+      { length: 600 },
+      (_, idx) => `s${String(idx).padStart(4, "0")}`,
+    );
+    const ids = instancesFromSearch(tokens.join(","), serviceId);
+    expect(ids).toHaveLength(Math.floor(16384 / 30));
+    expect(ids.at(-1)).toBe(`${serviceId}-s0545`);
   });
 });
 

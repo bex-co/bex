@@ -19,6 +19,8 @@ package metrics
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/graphql-go/graphql"
@@ -116,12 +118,21 @@ func TestValidateInstanceSelection(t *testing.T) {
 	if err := validateInstanceSelection([]string{""}); !errors.Is(err, core.ErrBadRequest) {
 		t.Fatalf("blank = %v", err)
 	}
-	tooMany := make([]string, maxSelectedInstances+1)
-	for i := range tooMany {
-		tooMany[i] = "x"
+	// How many a read takes is judged by their bytes where it reads them,
+	// never by their count here (w6/406).
+	many := slices.Repeat([]string{"x"}, maxInstanceBytes+1)
+	if err := validateInstanceSelection(many); err != nil {
+		t.Fatalf("many = %v", err)
 	}
-	if err := validateInstanceSelection(tooMany); !errors.Is(err, core.ErrBadRequest) {
-		t.Fatalf("oversized = %v", err)
+}
+
+func TestCheckInstanceBytes(t *testing.T) {
+	half := strings.Repeat("x", maxInstanceBytes/2)
+	if err := checkInstanceBytes([]string{half, half}); err != nil {
+		t.Fatalf("%d bytes = %v", maxInstanceBytes, err)
+	}
+	if err := checkInstanceBytes([]string{half, half, "x"}); !errors.Is(err, errInstancesTooLong) || !errors.Is(err, core.ErrBadRequest) {
+		t.Fatalf("%d bytes = %v", maxInstanceBytes+1, err)
 	}
 }
 

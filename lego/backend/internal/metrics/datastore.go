@@ -1219,6 +1219,9 @@ func (s *Service) datastoreAppMetricRead(ctx context.Context, q MetricQuery, res
 	if err := checkInstanceFilter(q.Metric, q.Instances); err != nil {
 		return nil, err
 	}
+	if err := checkInstanceBytes(q.Instances); err != nil {
+		return nil, err
+	}
 	series, err := s.datastoreMetricsInWindow(ctx, DatastoreMetricQuery{
 		Kind: kind, Resource: resource, Metric: q.Metric,
 		Start: q.Start, End: q.End, Resolution: q.Resolution,

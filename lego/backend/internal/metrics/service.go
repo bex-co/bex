@@ -796,6 +796,9 @@ func (s *Service) metrics(ctx context.Context, q MetricQuery, capWindow bool) ([
 	if !isAppMetric(q.Metric) {
 		return nil, unknownMetricError{}
 	}
+	if err := checkInstanceBytes(q.Instances); err != nil {
+		return nil, err
+	}
 	// Both plan gates pass the pure validation above, so an invalid read
 	// answers its own 400 on any plan and only a valid one meets them:
 	// response latency metrics are Pro-and-higher (w8/m138), judged before
@@ -2025,6 +2028,9 @@ func (s *Service) MetricsFilters(ctx context.Context, q MetricsFiltersQuery) ([]
 		return nil, err
 	}
 	if err := s.checkInstanceResources(ctx, q.Instances, targetResourceIDs(targets)); err != nil {
+		return nil, err
+	}
+	if err := checkInstanceBytes(q.Instances); err != nil {
 		return nil, err
 	}
 

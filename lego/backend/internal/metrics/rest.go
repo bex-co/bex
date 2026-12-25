@@ -94,7 +94,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 	handle := func(path string, read func(*http.Request) (any, error)) {
 		mux.HandleFunc("GET /v1/metrics/"+path, core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 			res, err := read(r.WithContext(core.WithAppLookups(r.Context(), &s.appLookups)))
-			return res, savedsearch.RESTUnknownRegion(err)
+			return res, savedsearch.RESTUnknownRegion(restInstancesTooLong(err))
 		}))
 	}
 	for seg, metric := range metricPaths {
@@ -159,10 +159,11 @@ func metricScopeFromQuery(v url.Values) savedsearch.ScopeRequest {
 // the named read's, its 404 and region-alone refusal in their places. An id
 // of no instance's shape names none and is refused as before
 // (instanceArgument), and a Postgres's once its Postgres is found
-// (checkInstanceResources). More instances than bex takes name nothing, so
-// they are refused as beside a resource (checkInstanceIDs).
+// (checkInstanceResources). Instances of more bytes than bex takes are
+// refused as beside their resources, once the read holds (checkInstanceBytes,
+// w6/406).
 func instanceScope(scope savedsearch.ScopeRequest, instances []string) savedsearch.ScopeRequest {
-	if len(scope.Resources) > 0 || scope.Project != "" || scope.Environment != "" || len(instances) > maxSelectedInstances {
+	if len(scope.Resources) > 0 || scope.Project != "" || scope.Environment != "" {
 		return scope
 	}
 	var named []string
@@ -175,6 +176,20 @@ func instanceScope(scope savedsearch.ScopeRequest, instances []string) savedsear
 		scope.Resources = savedsearch.Distinct(named)
 	}
 	return scope
+}
+
+// errInvalidQuerySyntax is Render's REST answer to instances its metrics
+// backend cannot take, on every read that takes `instance` and reads series
+// of them (read live 2026-12-25, w6/406).
+var errInvalidQuerySyntax = core.BadRequestSentence("invalid query syntax")
+
+// restInstancesTooLong answers instances of more bytes than bex takes
+// (checkInstanceBytes) in Render's words, and any other error as it is.
+func restInstancesTooLong(err error) error {
+	if errors.Is(err, errInstancesTooLong) {
+		return errInvalidQuerySyntax
+	}
+	return err
 }
 
 // Render's REST /metrics refusals of a region filter that names no one

@@ -27,9 +27,16 @@ import (
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 )
 
-// maxSelectedInstances bounds INSTANCE filter cardinality so a caller cannot
-// pin the control plane with an unbounded selector list (w5/m89).
-const maxSelectedInstances = 32
+// maxInstanceBytes bounds the instance ids a read takes by their bytes in
+// all, so a caller cannot pin the control plane with an unbounded selector
+// list (w5/m89). Render bounds them where its metrics backend refuses a query
+// too long, `invalid query syntax`, after every other refusal: of 31-byte ids
+// of one service, cpu took 84, memory, memory-limit and disk-usage about 225,
+// cpu-limit, disk-capacity and filters/application about 460 (14,782 bytes
+// with a separator each), and active-connections of a service, which reads
+// none, 1,596, up to the 414 of a 64 KiB request line (read live 2026-12-25,
+// w6/406). bex takes every list each of those reads took (checkInstanceBytes).
+const maxInstanceBytes = 16384
 
 // Replica aggregate method values (Render aggregateAllMethod vocabulary).
 const (
@@ -95,19 +102,34 @@ func checkInstanceFilter(metric string, instances []string) error {
 	return nil
 }
 
-// validateInstanceSelection rejects empty/blank/oversized INSTANCE filters.
-// Omitted selection (nil/empty slice) means all instances and is valid.
+// validateInstanceSelection rejects a blank INSTANCE value. Omitted
+// selection (nil/empty slice) means all instances and is valid. How many a
+// read takes is judged where it reads them (checkInstanceBytes).
 func validateInstanceSelection(instances []string) error {
-	if len(instances) == 0 {
-		return nil
-	}
-	if len(instances) > maxSelectedInstances {
-		return refuseInstanceFilter(
-			fmt.Sprintf("at most %d INSTANCE values per request", maxSelectedInstances),
-			fmt.Sprintf("at most %d instance values per request", maxSelectedInstances))
-	}
 	if i := slices.Index(instances, ""); i >= 0 {
 		return refuseInstanceFilter("INSTANCE filter values must be non-empty", fmt.Sprintf("instance[%d] must be non-empty", i))
+	}
+	return nil
+}
+
+// errInstancesTooLong refuses instance ids of more than maxInstanceBytes in
+// all, in the INSTANCE filter's name on GraphQL and the `instance` argument's
+// on get_metrics. REST answers it in Render's words (restInstancesTooLong).
+var errInstancesTooLong = refuseInstanceFilter(
+	fmt.Sprintf("at most %d bytes of INSTANCE values per request", maxInstanceBytes),
+	fmt.Sprintf("at most %d bytes of instance values per request", maxInstanceBytes))
+
+// checkInstanceBytes refuses instance ids of more than maxInstanceBytes in
+// all. A read judges it once every other refusal has held and before it
+// reads, as Render's backend refuses the query it would send; a read with no
+// series to read (active-connections of a service) does not judge it.
+func checkInstanceBytes(instances []string) error {
+	n := 0
+	for _, id := range instances {
+		n += len(id)
+	}
+	if n > maxInstanceBytes {
+		return errInstancesTooLong
 	}
 	return nil
 }
@@ -171,11 +193,8 @@ func checkNoPostgresInstance(instances []string) error {
 
 // checkInstanceIDs refuses what Render's filters/application refuses of its
 // `instance` filter, before the window (w6/336): an id of no instance's shape,
-// in Render's sentence. bex also bounds how many it takes.
+// in Render's sentence.
 func checkInstanceIDs(instances, resources []string) error {
-	if len(instances) > maxSelectedInstances {
-		return fmt.Errorf("%w: at most %d instance values per request", core.ErrBadRequest, maxSelectedInstances)
-	}
 	for _, id := range instances {
 		if _, ok := instanceIDResource(id, resources); ok {
 			continue

@@ -50,6 +50,9 @@ func (s *Service) checkEmptyMetricRead(ctx context.Context, workspace string, q 
 	if _, err := checkReadWindow(q.Metric, q.Start, q.End, q.Resolution); err != nil {
 		return err
 	}
+	if err := checkInstanceBytes(q.Instances); err != nil {
+		return err
+	}
 	if q.Metric == MetricHTTPLatency && workspace != "" {
 		if err := s.RequirePlanFeature(ctx, workspace, core.FeatureLatencyMetrics); err != nil {
 			return err

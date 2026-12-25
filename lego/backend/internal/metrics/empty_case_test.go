@@ -26,8 +26,8 @@ package metrics
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -234,11 +234,14 @@ func TestEmptyScopeRefusesWhatAResourceRefuses(t *testing.T) {
 
 // A refused instance selection is named as the call sent it (w34-routine/582):
 // GraphQL's INSTANCE filter, and get_metrics' `instance` argument, whose blank
-// entry is named by its index. REST refuses its own `instance` first.
+// entry is named by its index. REST refuses its own `instance` first, and
+// answers ids of more bytes than a read takes in Render's words once its
+// shape holds (TestRenderMetricsInstanceBytesBound, w6/406).
 func TestInstanceRefusalsNameTheArgumentTheCallSent(t *testing.T) {
-	many := make([]string, maxSelectedInstances+1)
+	// Ids of one byte more than a read takes in all (maxInstanceBytes).
+	many := make([]string, maxInstanceBytes/8+1)
 	for i := range many {
-		many[i] = "web-" + strconv.Itoa(i)
+		many[i] = fmt.Sprintf("web-%04d", i)
 	}
 	list := func(instances []string) string {
 		values, _ := json.Marshal(instances)
@@ -256,14 +259,15 @@ func TestInstanceRefusalsNameTheArgumentTheCallSent(t *testing.T) {
 		want string
 	}{
 		"GraphQL blank":            {graphQL("CPU", []string{"web-1", ""}), "bad request: INSTANCE filter values must be non-empty"},
-		"GraphQL too many":         {graphQL("CPU", many), "bad request: at most 32 INSTANCE values per request"},
+		"GraphQL too many":         {graphQL("CPU", many), "bad request: at most 16384 bytes of INSTANCE values per request"},
+		"GraphQL as many":          {graphQL("CPU", many[1:]), ""},
 		"GraphQL wrong metric":     {graphQL("HTTP_REQUESTS", []string{"web-1"}), "bad request: INSTANCE filter" + perInstance},
 		"get_metrics blank":        {getMetrics("cpu_usage", []string{"", "web-1"}), "bad request: instance[0] must be non-empty"},
 		"get_metrics blank second": {getMetrics("cpu_usage", []string{"web-1", ""}), "bad request: instance[1] must be non-empty"},
-		"get_metrics too many":     {getMetrics("cpu_usage", many), "bad request: at most 32 instance values per request"},
+		"get_metrics too many":     {getMetrics("cpu_usage", many), "bad request: at most 16384 bytes of instance values per request"},
+		"get_metrics as many":      {getMetrics("cpu_usage", many[1:]), ""},
 		"get_metrics wrong metric": {getMetrics("http_request_count", []string{"web-1"}), "bad request: instance" + perInstance},
 		"REST blank":               {restRefusal("/v1/metrics/cpu", "instance="), "invalid instance id: "},
-		"REST too many":            {restRefusal("/v1/metrics/cpu", "instance="+strings.Join(many, "&instance=")), "bad request: at most 32 instance values per request"},
 		"REST wrong metric":        {restRefusal("/v1/metrics/http-requests", "instance=web-1"), "invalid filter for query name"},
 	} {
 		t.Run(name, func(t *testing.T) {

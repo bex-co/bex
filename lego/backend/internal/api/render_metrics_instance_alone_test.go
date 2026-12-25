@@ -207,21 +207,24 @@ func TestRenderMetricsReadThatNamesOnlyAnInstanceReadsItsResource(t *testing.T) 
 	// Its aggregationMethod answers before the instance's resource's 404.
 	expect("cpu?instance=a-b-c&aggregationMethod=XX", http.StatusBadRequest, "CPU does not support aggregation method XX")
 	expect("cpu?instance="+a1+"&aggregationMethod=XX", http.StatusBadRequest, "CPU does not support aggregation method XX")
-	// More instances than bex takes are refused alone as beside their
-	// resource, of one service or of many, where Render took 33 of one
-	// (w6/406).
-	var ofOne, ofMany string
+	// Instances alone name their resources however many there are, as
+	// Render's do: 33 of one service read as beside it, and 51 of 51
+	// services as the read that names the 51 (w6/406; the bytes a read
+	// takes, TestRenderMetricsInstanceBytesBound).
+	var ofOne, ofMany, many string
 	for i := range 33 {
 		ofOne += fmt.Sprintf("&instance=%s-ab%03d", a, i)
 	}
 	for i := range 51 {
 		ofMany += fmt.Sprintf("&instance=srv-x%02d-a", i)
+		many += fmt.Sprintf("&resource=srv-x%02d", i)
 	}
-	const tooMany = "bad request: at most 32 instance values per request"
 	for _, path := range []string{"cpu", "filters/application", "disk-usage"} {
-		expect(path+"?"+ofOne[1:], http.StatusBadRequest, tooMany)
-		expect(path+"?resource="+a+ofOne, http.StatusBadRequest, tooMany)
-		expect(path+"?"+ofMany[1:], http.StatusBadRequest, tooMany)
+		readsAs(path+"?"+ofOne[1:], path+"?resource="+a+ofOne)
+		gotStatus, _, got := read(path + "?" + ofMany[1:])
+		if wantStatus, _, want := read(path + "?" + many[1:] + ofMany); gotStatus != wantStatus || got != want {
+			t.Errorf("GET %s?<51 instances of 51 services> = %d %s, want %d %s as with each named", path, gotStatus, got, wantStatus, want)
+		}
 	}
 	// A read whose series have no instance refuses one, alone too, and a
 	// read that names nothing is still refused as one.

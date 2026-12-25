@@ -180,6 +180,9 @@ func (s *Service) datastoreSeries(ctx context.Context, base DatastoreMetricQuery
 			}
 			continue
 		}
+		if err := checkInstanceBytes(instances); err != nil {
+			return nil, err
+		}
 		series, err := s.DatastoreMetrics(ctx, q)
 		if err != nil {
 			if skip && unreadable(err) {
@@ -210,6 +213,9 @@ func (s *Service) filterValues(ctx context.Context, q MetricsFiltersQuery, scope
 	}
 	if len(q.Resources) == 0 {
 		if err := s.checkEmptyMetricsFilters(q); err != nil {
+			return nil, err
+		}
+		if err := checkInstanceBytes(q.Instances); err != nil {
 			return nil, err
 		}
 		empty := make([]MetricsFilterValues, len(q.OutputFilters))
