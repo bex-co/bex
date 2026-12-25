@@ -36,7 +36,7 @@
 - [x] [024](done/024.md) — Mobile QA tooling: `type` says "typed" while a macOS password dialog swallows the keys
 - [x] [025](done/025.md) — Mobile QA: a full signed-in pass once the Mac's password dialog is closed: no blocker and no major bug
 - [x] [026](done/026.md) — Our own test scripts open the keychain password dialog that stops mobile QA
-- [ ] [027](027.md) — The Python and Go tests that start containers still ask the keychain when run by hand
+- [x] [027](done/027.md) — The Python and Go tests that start containers still ask the keychain when run by hand
 - [ ] [028](028.md) — Mobile: with the phone on its side, the notch covers names in the menu
 - [ ] [029](029.md) — Mobile: a swipe across a row in Settings selects that row
 - [ ] [030](030.md) — Mobile: three small texts that say the wrong thing, one of them in the dashboard too

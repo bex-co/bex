@@ -35,6 +35,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/bex-co/bex/lego/operator/internal/build/dockertest"
 	"github.com/bex-co/bex/lego/operator/internal/cachesave"
 	"github.com/bex-co/bex/lego/operator/internal/cachesave/cachesavetest"
 	"github.com/bex-co/bex/lego/operator/internal/execution"
@@ -67,6 +68,7 @@ func TestMain(m *testing.M) {
 	if os.Getenv(cacheSaveUnderTest) == "1" {
 		os.Exit(cachesave.Main())
 	}
+	dockertest.Isolate()
 	os.Exit(m.Run())
 }
 

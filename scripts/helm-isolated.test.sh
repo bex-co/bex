@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Tests isolate_docker (scripts/lib/helm-isolated.sh, w42-routine/026) and that
-# the scripts people run on a Mac call it before their first image pull. No
-# Docker: a stand-in `docker` asks for a login as the CLI does, and a stand-in
-# credential helper records each call.
+# the scripts and Python tests people run on a Mac call it before their first
+# image pull (the operator's Go tests: lego/operator/internal/build/dockertest).
+# No Docker: a stand-in `docker` asks for a login as the CLI does, and a
+# stand-in credential helper records each call.
 #
 #   bash scripts/helm-isolated.test.sh   # exits 0 on pass
 set -euo pipefail
@@ -16,10 +17,20 @@ scripts/auth-oidc-e2e.sh
 scripts/backend-test-deps.sh
 scripts/dev-env.sh
 scripts/dev-env.test.sh
+scripts/go-line-smoke.sh
 scripts/lib/kratos-e2e.sh
+scripts/lib/oidc-sts.sh
 scripts/mock-cluster.sh
+scripts/rust-line-smoke.sh
 scripts/s3-contract.sh
 scripts/ship-gates.sh"
+# The Python ones isolate docker as they load (scripts/docker_isolated.py).
+ISOLATED_PY="scripts/test_edge_websocket.py
+scripts/test_log_delivery.py
+scripts/test_log_shipper.py
+scripts/test_platform_metrics.py
+scripts/verify-zot-gc.py
+scripts/verify-zot-retention.py"
 
 tmp="$(cd "$(mktemp -d)" && pwd)"
 trap 'rm -rf "$tmp"' EXIT
@@ -85,6 +96,17 @@ check "control: so does a config with no login" "$(DOCKER_CONFIG="$tmp/none" ask
 check "isolated, a pull asks nothing" "$(asked isolated "$real" docker pull x)" 0
 check "nor does a child process's" "$(asked isolated "$real" python3 -c 'import subprocess; subprocess.run(["docker", "pull", "x"])')" 0
 check "nor a caller's with no Docker config" "$(asked isolated "$tmp/none" docker pull x)" 0
+# loaded PYTHON_FILE: load it as its command does, without running it, then pull
+loaded() {
+  DOCKER_CONFIG="$real" PYTHONPATH="scripts:." python3 -B -c 'import runpy, subprocess, sys
+runpy.run_path(sys.argv[1], run_name="loaded")
+subprocess.run(["docker", "pull", "x"])' "$1"
+}
+for script in $ISOLATED_PY; do
+  check "nor does a pull by $script" "$(asked loaded "$script")" 0
+done
+grep -vx 'isolate_docker()' scripts/verify-zot-gc.py >"$tmp/bare.py"
+check "control: one that dropped the call asks" "$(asked loaded "$tmp/bare.py")" 1
 iso="$(isolated "$real" printenv DOCKER_CONFIG)"
 check "the config keeps all but the logins" "$(jq -cS . "$iso/config.json")" \
   '{"auths":{"bex-anonymous.invalid":{}},"cliPluginsExtraDirs":["/opt/plugins"],"currentContext":"elsewhere","proxies":{"default":{"httpProxy":"http://proxy.example:3128"}}}'
@@ -96,6 +118,21 @@ check "a script an isolated one runs keeps its config" "$(isolated "$iso" printe
 [ "$(isolated "$tmp/none" printenv DOCKER_CONFIG)" != "$iso" ] && other=yes || other=no
 check "another caller's config has a directory of its own" "$other" yes
 check "a second run changes nothing" "$(isolated "$real" printenv DOCKER_CONFIG) $(readlink "$iso/contexts")" "$iso $real/contexts"
+# A machine's first runs, side by side: each makes the directory's links.
+first_calls() { # prints how many of 60 failed
+  local round i pids failed=0
+  for round in 1 2 3 4 5; do
+    mkdir "$tmp/first-$round"
+    pids=()
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+      TMPDIR="$tmp/first-$round" isolated "$real" true 2>/dev/null &
+      pids+=("$!")
+    done
+    for i in "${pids[@]}"; do wait "$i" || failed=$((failed + 1)); done
+  done
+  echo "$failed"
+}
+check "scripts that start together all find it" "$(first_calls)" 0
 mkdir -p "$tmp/broken"
 printf 'not json' >"$tmp/broken/config.json"
 check "an unreadable config stops the script" "$(isolated "$tmp/broken" echo ran 2>/dev/null || echo stopped)" stopped

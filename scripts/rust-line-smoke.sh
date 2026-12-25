@@ -12,6 +12,10 @@
 # manifest. The workflow runs it on ubuntu-24.04-arm and on ubuntu-latest, the
 # two architectures the official index publishes and native builds run on.
 set -euo pipefail
+# Pulls ask no credential store: on a Mac that opens a password dialog.
+# shellcheck source=scripts/lib/helm-isolated.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/helm-isolated.sh"
+isolate_docker
 
 usage="usage: rust-line-smoke.sh <rust:1-bookworm@sha256:…> <rust release>"
 image="${1:?$usage}"

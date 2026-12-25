@@ -16,6 +16,11 @@
 # OIDC_STS_IMAGE overrides the MinIO image (default: the one the local
 # cluster pins, scripts/mock-cluster.sh).
 
+# Pulls ask no credential store: on a Mac that opens a password dialog.
+# shellcheck source=scripts/lib/helm-isolated.sh
+. "$(dirname "${BASH_SOURCE[0]}")/helm-isolated.sh"
+isolate_docker
+
 oidc_sts_image=${OIDC_STS_IMAGE:-docker.io/bitnamilegacy/minio:2025.7.23-debian-12-r5@sha256:6dabb4a2088c9a79908de3bc05f4586c23ad2182c8908e7e3acbf61c1467fb20}
 oidc_sts_containers=()
 oidc_sts_args=()

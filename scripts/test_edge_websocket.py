@@ -35,6 +35,7 @@ import socket
 import ssl
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -43,6 +44,10 @@ import urllib.error
 import urllib.request
 import uuid
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from docker_isolated import isolate_docker  # noqa: E402
+
+isolate_docker()
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / "deploy/gitops/charts/traefik-plugins/websocketegress"

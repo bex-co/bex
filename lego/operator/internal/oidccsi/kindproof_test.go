@@ -35,7 +35,14 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	"sigs.k8s.io/yaml"
+
+	"github.com/bex-co/bex/lego/operator/internal/build/dockertest"
 )
+
+func TestMain(m *testing.M) {
+	dockertest.Isolate()
+	os.Exit(m.Run())
+}
 
 // TestKindProof shows on kind that each instance reads Managed OIDC tokens of
 // its own, each with a jti a replay-checking provider accepts once

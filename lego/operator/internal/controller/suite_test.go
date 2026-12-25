@@ -33,6 +33,7 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
+	"github.com/bex-co/bex/lego/operator/internal/build/dockertest"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 	// +kubebuilder:scaffold:imports
 )
@@ -47,6 +48,11 @@ var (
 	cfg       *rest.Config
 	k8sClient client.Client
 )
+
+func TestMain(m *testing.M) {
+	dockertest.Isolate()
+	os.Exit(m.Run())
+}
 
 func TestControllers(t *testing.T) {
 	RegisterFailHandler(Fail)

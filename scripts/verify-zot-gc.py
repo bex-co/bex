@@ -19,7 +19,10 @@ import urllib.parse
 import urllib.request
 import uuid
 
+from docker_isolated import isolate_docker
 import zot_image
+
+isolate_docker()
 
 
 def docker(*args, check=True):

@@ -58,8 +58,10 @@ import urllib.parse
 import urllib.request
 import uuid
 
+from docker_isolated import isolate_docker
 import zot_image
 
+isolate_docker()
 IMAGE = os.environ.get("BEX_ZOT_IMAGE") or zot_image.production()
 # lego/operator/internal/registry/zotconfig.go: defaultRetentionCount and
 # liveRetentionCount, in the order buildBaseZotConfig renders them.

@@ -105,8 +105,12 @@ print(json.dumps({"auths": {"bex-anonymous.invalid": {}}, **config}))' "$real/co
     [ -e "$entry" ] && [ "${entry##*/}" != config.json ] && ! [ "$link" -ef "$entry" ] || continue
     # A directory here is one a tool made before the caller had its own.
     [ -d "$link" ] && [ ! -L "$link" ] && continue
-    # Another script may be linking the same entry.
-    ln -sfn "$entry" "$link" 2>/dev/null || [ "$link" -ef "$entry" ] || return 1
+    # Another script may be linking the same entry: with -f, each would remove
+    # the other's link and one could find none.
+    ln -sn "$entry" "$link" 2>/dev/null || [ "$link" -ef "$entry" ] || {
+      echo "error: cannot link $entry to $link" >&2
+      return 1
+    }
   done
   printf '%s\n' "$dir"
 }

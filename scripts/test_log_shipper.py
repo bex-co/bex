@@ -11,11 +11,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
 import uuid
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from docker_isolated import isolate_docker  # noqa: E402
+
+isolate_docker()
 
 ROOT = Path(__file__).resolve().parents[1]
 
