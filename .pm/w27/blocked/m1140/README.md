@@ -1,6 +1,6 @@
 # w27 · m1140 — The finished data migrations are deleted from bex-api and the operator
 
-**Worker:** worker27 **Goal:** code that converted old data and has nothing left to convert is gone, bex-api starts with fewer outside dependencies, and the next one-time migration names the board item that removes it. **Status:** blocked (t001–t006 done; t007 waits for production to run the pinned images)
+**Worker:** worker27 **Goal:** code that converted old data and has nothing left to convert is gone, bex-api starts with fewer outside dependencies, and the next one-time migration names the board item that removes it. **Status:** blocked (t001–t006 done; t007 waits for a deploy that rolls `53700fc778` onto production)
 
 ## Tasks (in order)
 
@@ -45,7 +45,7 @@ Total: **7 tasks, ~5h10m**.
 
 ## What is left (t007)
 
-The code is on `main` since `53700fc778`, and production's pin carries it since 2026-12-25 14:19 UTC (`8bd4b04b0a`, images of `e62bf451d981`). First check that `bex-api` and `bex-controller-manager` in `bex-system` run the image `sha256:ee58f35d…` or a later pin's. While they run `sha256:1ae91faf…`, nothing below can be judged. Then:
+The code is on `main` since `53700fc778`, and the pin in git carries it since 2026-12-25 14:19 UTC (`8bd4b04b0a`, images of `e62bf451d981`), but that pin's `deploy` job failed. First check that `bex-api` and `bex-controller-manager` in `bex-system` run the image `sha256:ee58f35d…` or a later pin's. While they run `sha256:1ae91faf…`, nothing below can be judged. Then:
 
 - Compare the Apps by type and phase with the last baseline before the roll, 2026-12-25 14:21 UTC: web services 23 Running, 8 Hibernated, 3 Failed; private services 5 Running; Apps with no type 3 Running. A difference counts only when it is not a customer's own suspend, deploy or delete.
 - No Pod waits in `ImagePullBackOff` or `ErrImagePull` with an image of bex's registry. The Pods on the broken node below fail on public registries, and did so before the roll.
@@ -53,7 +53,7 @@ The code is on `main` since `53700fc778`, and production's pin carries it since 
 
 Then close the milestone.
 
-## The gate, checked 2026-12-25 14:20 to 14:30 UTC (read only)
+## The gate, checked 2026-12-25 14:20 to 14:30 UTC and again at 19:01 UTC (read only)
 
 The pin is in git, but production has not rolled, so t007 was not judged.
 
@@ -61,5 +61,6 @@ The pin is in git, but production has not rolled, so t007 was not judged.
 - **Those Pods cannot start on one node.** `bex-tenant-0-gk6gs-2rmhl` is `Ready`, but its containerd cannot reach the image pull proxy ([w41/030](../../../w41/030.md)). Its Machine is healthy to every MachineHealthCheck and nobody has cordoned it, so nothing replaces it by itself.
 - **It is not this milestone's doing.** The node joined at 08:12 UTC and the images with `53700fc778` have never run on production. No App's Pod was failing.
 - **Since the 06:15 UTC baseline** (web services 22 Running, private services 4 Running, the rest as above) customers created one web service and one private service, both Running.
-- **What is needed:** whoever works w41/030, or a person with production access, cordons and replaces that node. Argo should then finish the old operation and sync the pin. The date gate only makes `/loopx` look again. If the images are still the old ones then, park it again with a later time.
+- **What is needed:** whoever works w41/030, or a person with production access, cordons and replaces that node. Argo should then finish the old operation and sync the pin. The 14:19 UTC pin's `deploy` job stays failed even then, so the item comes back with the next pin that rolls: `pin must carry` counts no other (w8-routine/518).
+- **At 19:01 UTC nothing had changed.** Both operations still run, and bex-api, the activator and the controller-manager are all on `1ae91faf…` and Ready. The node is Ready, uncordoned and still pulls nothing; it holds only DaemonSet Pods and one `tenant-headroom` placeholder. w41/030 is open.
 - **Filed:** [w27/013](../../done/013.md), so that one such node no longer holds these images back.
