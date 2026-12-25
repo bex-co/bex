@@ -10,6 +10,8 @@
 
 ## Inbox
 
+- [ ] **010** — [`TestAServicesHistoryIsListedOnce` fails when the Docker VM's clock is tens of milliseconds off the host's](010.md) (~45m) ← found shipping w27/m1139, 2026-12-24; it can fail the ship gate of any backend push made on a Mac
+
 ## Closed
 
 - [x] **m1139** — [An API action's OAuth scope and key permission are declared once, for REST, GraphQL and MCP](done/m1139/README.md) (8 tasks) ← from `/pm-brainstorm biggest opportunities for simplification`, 2026-12-24, item 3 — **DONE 2026-12-24**: the 1,256 operations are 428 rows of one table, each action with its three surfaces side by side, and every caller is answered as before; an operation without a row, and surfaces that differ without a reason, fail a test that names them
