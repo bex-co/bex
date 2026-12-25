@@ -32,7 +32,7 @@ Total: **7 tasks, ~4h25m**.
   - `user` costs about 0.001 s as `UserThemeSettings` and 0.02 s as `UserOtpEnabled`.
   - `workspaceBillingReadiness` costs about 0.42 s.
   - The three in one batch cost about 0.56 s.
-- **Why the fix is not parallel batch execution:** a batch's time is its slowest member's, plus a little. Parallel execution would save only the fast members' few milliseconds, and it would add CPU bursts to a bex-api that [m1089](../../blocked/m1089/README.md) is still un-throttling. So the fix takes Stripe off the shared path instead.
+- **Why the fix is not parallel batch execution:** a batch's time is its slowest member's, plus a little. Parallel execution would save only the fast members' few milliseconds, and it would add CPU bursts to a bex-api that [m1089](../m1089/README.md) is still un-throttling. So the fix takes Stripe off the shared path instead.
 - **Stripe calls:** `StripeClient.Readiness` (`lego/backend/internal/billing/sessions.go:63-103`) calls Stripe in series.
   - `taxReadiness` runs twice, at the start and again with the subscription. Each run lists the account's active tax registrations (`:570-600`), a list that is the same for every workspace.
   - `findCustomer` searches Stripe when the workspace has no customer row (`stripe.go:351-373`).
@@ -40,14 +40,14 @@ Total: **7 tasks, ~4h25m**.
   - The shell's payment gate (`dashboard/src/features/onboarding/components/payment-setup-gate.tsx:48`) and the billing pages (`dashboard/src/features/usage/hooks/use-billing-onboarding.ts:124`) read it, and the payment dialog polls it every 2 s (`dashboard/src/features/usage/context/payment-required.tsx`).
 - **Goal linkage:** pillar 1 ([ADR008](../../../../docs/ADR008-vision.md)). The dashboard's GraphQL is how people operate bex, and every page's chrome is in the batch Stripe holds.
 - **Expected outcome:** a page's chrome and content no longer wait 0.4 to 1 s for Stripe, and billing pages answer in about half the time. bex's GraphQL metrics rank operations by their own cost, so the next optimization is chosen from data.
-- **Why now:** the per-operation table is wrong today, and the obvious next targets (`user`, `workspaces`, `firstServiceCreationCompleted`) are artifacts of it. The board's next performance work should not be chosen from misattributed numbers. Sequence: after [m1089](../../blocked/m1089/README.md)'s limit lands, so t004's numbers are free of throttling.
+- **Why now:** the per-operation table is wrong today, and the obvious next targets (`user`, `workspaces`, `firstServiceCreationCompleted`) are artifacts of it. The board's next performance work should not be chosen from misattributed numbers. Sequence: after [m1089](../m1089/README.md)'s limit lands, so t004's numbers are free of throttling.
 - **Render parity omitted:** no REST, GraphQL, MCP or dashboard field, semantic or error shape changes. Readiness answers what it answers today, the metric is internal, and t003 changes only which HTTP request carries a query. One thing is visible: a tax registration added in Stripe reaches readiness's `registrationCount` up to the cache's lifetime later. That is an operator-side Stripe setting, and no tenant can change it.
 
 ## Parked (2026-12-13)
 
 - **Shipped in `0022694050`:** each batch member observed under its own operation (t001); billing readiness counts the account's tax registrations once, from a 5-minute cache, and fetches the Customer beside its Subscription (t002); the dashboard sends `BillingReadiness` and `WorkspaceBillingInfo` in requests of their own (t003); `/simplify` (t005) and the tests (t006).
 - **Measured for t002 step 4 (production, 2026-12-13):** 75 of 92 workspaces have no live mapping row, so each of their readiness reads still costs a `Customers.Search`. The miss stays uncached, for the reason in t002's record. t004's table gives `workspaceBillingReadiness`'s honest count, which says how often that is.
-- **Not yet live:** the Grafana description changes when Argo applies `main`, but bex-api and the dashboard change only once production's pin carries `0022694050`. [m1089](../../blocked/m1089/README.md)'s CPU limit has been live since 2026-12-13T22:37Z, so t004's numbers will not be throttled.
+- **Not yet live:** the Grafana description changes when Argo applies `main`, but bex-api and the dashboard change only once production's pin carries `0022694050`. [m1089](../m1089/README.md)'s CPU limit has been live since 2026-12-13T22:37Z, so t004's numbers will not be throttled.
 - **Gate:** pin must carry `0022694050`. Then:
   1. t004 step 1: as the QA user (`bash scripts/qa-login.sh`), time `BillingReadiness` alone 7 times for the Pro workspace against `https://api.bex.co/graphql`, subtract a `query { __typename }` round trip, and record the median (definition of done point 4, at most 0.2 s). Log the session out.
   2. Park again until 48 hours after that pin for step 2's re-ranked table (point 5) and step 3's board item for the slowest operation left. Then t007.

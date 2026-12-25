@@ -38,7 +38,7 @@ Total: **8 tasks, ~4h40m**.
   - bex-db has no `pg_stat_statements`, so other candidates cannot be ranked yet: the webhook, push and alert-email workers' event cursor (`lego/backend/internal/store/webhooks.go`) and `ListOpenDeploys` (`lego/backend/internal/store/store.go`).
 - **Goal linkage:** pillar 5 and [ADR047](../../../../docs/ADR047-cloud-coding-agent-sessions.md): every model request of an agent session waits on this mint.
 - **Expected outcome:** the mint's cost stops growing with recorded usage, and its mean roughly halves. Slow statements on bex-db become visible.
-- **Why now:** the cost grows every day, and it is on the hottest agent path. [m1089](../../blocked/m1089/README.md) also expects the mint mean to fall (to 0.07 s) from its CPU-limit change; t005 measures after m1089's window and says which change moved what.
+- **Why now:** the cost grows every day, and it is on the hottest agent path. [m1089](../m1089/README.md) also expects the mint mean to fall (to 0.07 s) from its CPU-limit change; t005 measures after m1089's window and says which change moved what.
 - **Render parity omitted:** no REST, GraphQL, MCP or dashboard field, semantic or error shape changes. The headroom and the inventory check return what they return today. For agent sessions the reference is Devin, and nothing a user sees changes.
 
 ## Implementation (2026-12-15)
@@ -106,7 +106,7 @@ Total: **8 tasks, ~4h40m**.
 ## Gate cleared, production access lost, parked again (2026-12-20)
 
 - **Gate (verified evidence):** the newest production pin `b30b6c89aab8` (`9d6e17e042`, 2026-12-21T00:03Z) carries `dc2a77ea27` and `b495df8daa` (`git merge-base --is-ancestor`), and 2026-12-16T21:00Z has passed.
-- **New gate: this checkout cannot read production.** `bash scripts/ops/fetch-app-kubeconfig.sh` exits 56, re-checked at 2026-12-21T04:25Z: the Hetzner API answers `.env`'s `HCLOUD_TOKEN` with 401. bex-db and Prometheus are reachable only inside the cluster. It is the same gate as [w22/m1089](../../blocked/m1089/README.md) and [w10/m1179](../../../w10/done/m1179/README.md): the 2026-12-18 incident rebuild (`24bac13c94`) rotated the credentials.
+- **New gate: this checkout cannot read production.** `bash scripts/ops/fetch-app-kubeconfig.sh` exits 56, re-checked at 2026-12-21T04:25Z: the Hetzner API answers `.env`'s `HCLOUD_TOKEN` with 401. bex-db and Prometheus are reachable only inside the cluster. It is the same gate as [w22/m1089](../m1089/README.md) and [w10/m1179](../../../w10/done/m1179/README.md): the 2026-12-18 incident rebuild (`24bac13c94`) rotated the credentials.
 - **The rebuild voided the 2026-12-15 reading and moved the window.**
   - The rebuild recovered bex-db from the pre-attack archive onto new instances (`24bac13c94`, `e3134e6e98`). PostgreSQL starts its table counters afresh after archive recovery, so t005's second reading can no longer be subtracted from the 20:58Z one. `pg_stat_statements.track: top` stayed in `cluster.yaml` through the rebuild and is on `main`.
   - The rebuild also put bex-api back on `bex-operator@sha256:82f2faa1…`, the image of `8332ebf9be91` (`24477b2f38`), which does not carry `b495df8daa`. So from the rebuild production ran the old headroom and inventory statements again, without `jit=off`, until Argo applied `dbce7dcd7a03` (`c0dad54d74`, 2026-12-20T00:37Z, `sha256:f46d6fdb…`), the first pin after the rebuild with `b495df8daa`. The three pins since (`36945351f56d`, `391bac72e236`, `b30b6c89aab8`) have it too.
