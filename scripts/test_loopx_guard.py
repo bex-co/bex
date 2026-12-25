@@ -619,6 +619,19 @@ class RemoteFixture(unittest.TestCase):
             self.git(self.repo, "push", "-q", "origin", "HEAD:main")
         return self.git(self.repo, "rev-parse", "HEAD").strip()
 
+    def watch(self, silent: float, *options: str, label: str = "w2/007") -> str | None:
+        """What `watch` says of LABEL's worker after SILENT minutes, or None while it keeps waiting."""
+        transcript = self.repo / ".git" / "worker.jsonl"
+        transcript.write_text("{}\n")
+        since = time.time() - silent * 60
+        os.utime(transcript, (since, since))
+        try:
+            woke = self.run_guard("watch", label, str(transcript), "--poll", "0.05", *options, session=A, timeout=2)
+        except subprocess.TimeoutExpired:
+            return None
+        self.assertEqual(woke.returncode, 7, woke.stdout + woke.stderr)
+        return woke.stdout
+
     def listener(self) -> dict:
         path = self.repo / ".git" / "loopx" / "wait-w2.state"
         return json.loads(path.read_text()) if path.exists() else {}
@@ -1210,6 +1223,38 @@ class FinishedWorkerTest(RemoteFixture):
         self.push("unrelated push")
         self.git(self.repo, "fetch", "-q", "origin", "main")  # origin/main is now ahead of HEAD
         self.assertIn("is finished", self.stop(A)["reason"])
+
+    def move(self, source: str, target: str, push: bool = True) -> None:
+        """Move a w2 note as its worker lands it."""
+        (self.repo / ".pm/w2" / target).parent.mkdir(exist_ok=True)
+        self.git(self.repo, "mv", f".pm/w2/{source}", f".pm/w2/{target}")
+        self.git(self.repo, "commit", "-q", "-m", f"move {source}")
+        if push:
+            self.git(self.repo, "push", "-q", "origin", "HEAD:main")
+
+    def test_watch_wakes_early_only_for_a_silent_worker_whose_item_has_shipped(self) -> None:
+        self.assertIsNone(self.watch(20), "an open item's worker may be silent for longer")
+        stalled = self.watch(91)
+        self.assertIn("ended or stalled without a result", stalled)
+        self.assertNotIn("has shipped", stalled)
+        self.move("007.md", "done/007.md", push=False)
+        self.assertIsNone(self.watch(20), "closed here but not pushed")
+        self.git(self.repo, "push", "-q", "origin", "HEAD:main")
+        self.assertIsNone(self.watch(10), "a foreground command may take this long")
+        shipped = self.watch(20)
+        self.assertIn("w2/007 has shipped (it is in done/", shipped)
+        self.assertIn("only its result block is missing", shipped)
+        self.assertIsNone(self.watch(20, "--idle", "30"), "an --idle that was given holds for a shipped item too")
+        self.assertIn("inflight", self.mark(A), "the watch only reports")
+
+    def test_watch_counts_a_park_as_shipped_only_when_this_worker_made_it(self) -> None:
+        self.move("007.md", "blocked/007.md")
+        self.assertIn("it is in blocked/", self.watch(20))
+        self.run_guard("settle", session=A)
+        self.run_guard("dispatch", "w2/007", session=A)  # its gate cleared: dispatched from blocked/
+        self.assertIsNone(self.watch(20))
+        self.move("blocked/007.md", "done/007.md")
+        self.assertIn("it is in done/", self.watch(20))
 
 
 class SharedTreeTest(RemoteFixture):
@@ -2838,6 +2883,16 @@ class PrivateBoardTest(RemoteFixture):
                 result = self.run_guard(*args, session=A)
                 self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
                 self.assertIn("not ignored by git", result.stderr)
+
+    def test_watch_reads_the_move_from_disk_and_the_code_from_origin(self) -> None:
+        self.run_guard("start", self.WS, session=A)
+        self.run_guard("dispatch", f"{self.WS}/150", session=A)
+        self.local_commit("lego/fix.go", "package fix\n", push=False)
+        (self.repo / self.WS / "done").mkdir()
+        (self.repo / self.WS / "150.md").rename(self.repo / self.WS / "done" / "150.md")
+        self.assertIsNone(self.watch(20, label=f"{self.WS}/150"), "its code is not pushed")
+        self.git(self.repo, "push", "-q", "origin", "HEAD:main")
+        self.assertIn("has shipped", self.watch(20, label=f"{self.WS}/150"))
 
     def test_outcome_reads_the_move_from_disk_and_the_code_from_origin(self) -> None:
         self.assertEqual(self.facts("outcome", self.WS, "150")["where"], "open")

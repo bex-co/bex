@@ -173,8 +173,10 @@ Modes:
                                 worker's output file. Exits 0 once <label> is
                                 no longer in flight (verified or settled), 7
                                 when <transcript> has not changed for --idle
-                                minutes (90) while no ship gate runs, 9 when
-                                the mark is past its limit
+                                minutes while no ship gate runs (without
+                                --idle: 90, or 15 once the item has shipped to
+                                done/ or blocked/), 9 when the mark is past
+                                its limit
     loopx-guard.py routine-due <wN>
                                 the next due routine on origin/main (JSON)
     loopx-guard.py routine-done <wN> <name> found|empty|failed
@@ -251,6 +253,11 @@ EXIT_WORK, EXIT_GAVE_UP, EXIT_FETCH, EXIT_ROUTINE, EXIT_CI, EXIT_CHUNK, EXIT_BUS
 # `ship-gates.sh --wait 540` returns inside it).
 EXIT_SETTLED, EXIT_IDLE, EXIT_LOST = 0, 7, 9
 WATCH_IDLE = 90 * 60.0
+# Once its item has shipped, a worker has only its cleanup and its result block
+# left. Silence then is most likely a command that waits for a person's approval,
+# which nobody sees in the background. Confirmed for one wait of 1.5 h, inferred for
+# four of up to 22 h (w42-routine/032).
+WATCH_IDLE_SHIPPED = 15 * 60.0
 WATCH_POLL = 60.0
 
 # A board item's worker marked in flight longer than this is presumed lost.
@@ -1000,6 +1007,30 @@ def open_paths_locally(workstream: str, item: str) -> list[str]:
 
 def item_open_locally(workstream: str, item: str) -> bool:
     return bool(open_paths_locally(workstream, item))
+
+
+def place_of(workstream: str, item: str) -> str:
+    """Where ITEM sits on origin/main as last fetched: `open`, `done`, `blocked` or `absent`.
+
+    A private board's item is read from the working tree: its moves are never pushed.
+    """
+    stem = item.removesuffix(".md")
+
+    def matches(name: str) -> bool:
+        return name == stem or name.removesuffix(".md") == stem or name.startswith(f"{stem}-")
+
+    if is_private(workstream):
+
+        def children(directory: str) -> list[tuple[str, bool]]:
+            return live_entries(project_dir() / directory)
+
+    else:
+        children = Tree(REMOTE_REF).children
+    root = board_root(workstream)
+    for place, directory in (("open", root), ("done", f"{root}/done"), ("blocked", f"{root}/blocked")):
+        if any(matches(name) for name, _ in children(directory)):
+            return place
+    return "absent"
 
 
 def nothing_unpushed() -> bool:
@@ -1834,7 +1865,11 @@ def cmd_dispatch(label: str) -> None:
         "was_open": bool(found) and item_open_locally(*found.groups()),
     }
     if not again:
-        state["baseline"] = {"label": label, "dirty": sorted(dirty_paths() or [])}
+        state["baseline"] = {
+            "label": label,
+            "dirty": sorted(dirty_paths() or []),
+            "place": place_of(*found.groups()) if found else None,
+        }
     if found:
         hand_over(*found.groups())
     state["blocks"] = 0
@@ -1851,6 +1886,21 @@ def cmd_settle() -> None:
     label = (state.pop("inflight", None) or {}).get("label")
     write_json(path, state)
     print(f"loopx guard: settled {label}" if label else "loopx guard: nothing was in flight")
+
+
+def shipped_to(state: dict, label: str) -> str | None:
+    """`done` or `blocked` once the item LABEL was moved there and pushed, else None.
+
+    Only a move since the dispatch in STATE counts: a parked item is dispatched
+    from `blocked`, and one unblocked in this checkout may still be there on
+    origin/main.
+    """
+    found = ITEM_LABEL.fullmatch(label)
+    baseline = state.get("baseline") or {}
+    if not found or "place" not in baseline or item_open_locally(*found.groups()) or not nothing_unpushed():
+        return None
+    place = place_of(*found.groups())
+    return place if place in ("done", "blocked") and place != baseline["place"] else None
 
 
 def cmd_watch(label: str, transcript: str, options: dict[str, float]) -> None:
@@ -1882,12 +1932,22 @@ def cmd_watch(label: str, transcript: str, options: dict[str, float]) -> None:
         except OSError:
             changed = float(inflight.get("since") or 0)
         quiet = time.time() - changed
-        if quiet >= options["idle"] * 60 and not ship_gates_running():
-            print(
-                f"loopx watch: the worker for {label} has written nothing for {quiet / 60:.0f} min and no "
-                "ship gate is running: it ended or stalled without a result." + check
-            )
-            sys.exit(EXIT_IDLE)
+        idle = options["idle"] * 60  # 0: not given
+        if quiet >= (idle or WATCH_IDLE_SHIPPED) and not ship_gates_running():
+            if place := shipped_to(state, label):
+                print(
+                    f"loopx watch: {label} has shipped (it is in {place}/ and everything is pushed), but its "
+                    f"worker has written nothing for {quiet / 60:.0f} min: only its result block is missing. Run "
+                    "`python3 scripts/loopx-guard.py outcome` for it, then stop that worker and ask it for the "
+                    "result block alone (SendMessage), with its cleanup left undone."
+                )
+                sys.exit(EXIT_IDLE)
+            if quiet >= (idle or WATCH_IDLE):
+                print(
+                    f"loopx watch: the worker for {label} has written nothing for {quiet / 60:.0f} min and no "
+                    "ship gate is running: it ended or stalled without a result." + check
+                )
+                sys.exit(EXIT_IDLE)
         time.sleep(options["poll"])
 
 
@@ -2115,27 +2175,7 @@ def cmd_outcome(workstream: str, item: str, shas: list[str]) -> None:
         sys.exit(2)
     fetched = git("fetch", "-q", "origin", "main").returncode == 0
 
-    where = "n/a"
-    if not pseudo:
-        stem = item.removesuffix(".md")
-
-        def matches(name: str) -> bool:
-            return name == stem or name.removesuffix(".md") == stem or name.startswith(f"{stem}-")
-
-        if is_private(workstream):
-
-            def children(directory: str) -> list[tuple[str, bool]]:
-                return live_entries(project_dir() / directory)  # its moves are never pushed
-
-        else:
-            children = Tree(REMOTE_REF).children
-        root = board_root(workstream)
-        where = "absent"
-        for place, directory in (("open", root), ("done", f"{root}/done"), ("blocked", f"{root}/blocked")):
-            if any(matches(name) for name, _ in children(directory)):
-                where = place
-                break
-
+    where = "n/a" if pseudo else place_of(workstream, item)
     missing = [sha for sha in shas if git("merge-base", "--is-ancestor", sha, REMOTE_REF).returncode != 0]
     head = git("rev-parse", "HEAD").stdout.strip()
     # "Pushed" means nothing local is missing from origin/main. Another loop
@@ -2537,7 +2577,7 @@ def parse_wait_options(args: list[str]) -> dict[str, float]:
 
 
 def parse_watch_options(args: list[str]) -> dict[str, float]:
-    return parse_number_options(args, {"idle": WATCH_IDLE / 60, "poll": WATCH_POLL}, positive=True)
+    return parse_number_options(args, {"idle": 0.0, "poll": WATCH_POLL}, positive=True)
 
 
 def parse_start_options(args: list[str]) -> tuple[bool, Limits]:
