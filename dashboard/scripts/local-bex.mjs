@@ -683,7 +683,7 @@ let deployHookGeneration = 1;
 const minutesAgo = (m) => new Date(Date.now() - m * 60_000).toISOString();
 
 // Synthetic per-metric waveforms for the Metrics tab (metrics.graphql's
-// MetricsQueryInput → MetricSeries[]), so its charts — and the chart event
+// MetricsQueryInput → MetricsResult's series), so its charts — and the chart event
 // markers overlaid on them — render offline. Deterministic in wall-clock time:
 // a poll tick extends the series instead of redrawing a new random shape.
 function syntheticMetrics(query) {
@@ -2709,7 +2709,12 @@ function resolveGraphQL({ operationName, variables = {} }) {
         metricsFilters: { __typename: "MetricsFiltersResult", values: [] },
       };
     case "Metrics":
-      return { metrics: syntheticMetrics(variables.query ?? {}) };
+      return {
+        metrics: {
+          __typename: "MetricsResult",
+          series: syntheticMetrics(variables.query ?? {}),
+        },
+      };
     case "MonthToDateBandwidth":
       return { monthToDateBandwidth: null };
     // Scaling tab (w1/m20): no autoscaling configured for any stub service.

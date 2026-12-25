@@ -749,6 +749,32 @@ describe("local-bex.mjs API keys", () => {
   });
 });
 
+// The Metrics tab reads `metrics.series` (w2/m852). A bare list, the shape
+// before it, draws every chart empty with no error.
+describe("local-bex.mjs service metrics", () => {
+  it("answers the Metrics tab's query with a series that has points", async () => {
+    const query = readFileSync(
+      new URL(
+        "../../src/features/metrics/api/metrics.graphql",
+        import.meta.url,
+      ),
+      "utf8",
+    ).match(/^query Metrics\([\s\S]*?^}/m)[0];
+    const { data } = await graphql("Metrics", query, {
+      query: {
+        name: "CPU",
+        filters: [{ field: "RESOURCE", values: ["eden-cms-v2"] }],
+        start: "2026-12-24T00:00:00Z",
+        end: "2026-12-24T00:10:00Z",
+        resolution: 60,
+      },
+    });
+    expect(data.metrics.series.map((s) => [s.unit, s.values.length])).toEqual([
+      ["cpu", 11],
+    ]);
+  });
+});
+
 // A project's observability views (w3/m505, w3/m508) run offline: the seeded
 // project has Render's three default views and its Service Metrics charts
 // answer one series per service, labelled RESOURCE (w3/099's touch-target
