@@ -78,7 +78,7 @@ The definition of done holds.
 1. **DoD 1** holds on production pin `4bfa55e7c815`, in `bex-canary` as the QA user, on the static site `qa-20261225-m993-stat` (`srv-dcmufdg45n1s738hee40`, disposable) and the web service `qa-20261225-m993-web` (`srv-dcmufdo45n1s738hee60`, disposable). Both were Free, lived about 6 minutes and cost $0, and both now answer `404`. Every row and control answered as Render's column over HTTP/2, HTTP/1.1 and `http://`, and the request log held only the controls ([t005](done/t005.md)).
 2. **DoD 2.** No kubeconfig was at hand (`HCLOUD_TOKEN` is absent here), so the pods' image was read from the values Argo applies from `main`. They pin `traefik-3.7.17-bex.2-84458a8e9d34`, w8-routine/501's build on top of this milestone's patches. The answers themselves are the build's: the stock image resets `/%zz` over HTTP/2 and answers `OPTIONS *` with `200`. `traefik-image.yml`, `deploy/traefik/` and the Dockerfile's checks shipped in t002 and t004.
 3. **DoD 3 and 4** are t003's and t008's deployed-build tests.
-4. **DoD 5.** The ledger and ADR018's edge-headers row now record the walk. They also record t006's one new difference, `Connection: keep-alive` and the HTTP/1.0 status line, as divergence (12), owned by [w8-routine/508](../../508.md).
+4. **DoD 5.** The ledger and ADR018's edge-headers row now record the walk. They also record t006's one new difference, `Connection: keep-alive` and the HTTP/1.0 status line, as divergence (12), owned by [w8-routine/508](../508.md).
 
 **For `/unblock w8-routine` on w8-routine/498's (6) and (7).** This was not taken here. The build puts both within reach of seams its patches already use:
 
