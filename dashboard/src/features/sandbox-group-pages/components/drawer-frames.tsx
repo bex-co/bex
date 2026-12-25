@@ -14,9 +14,11 @@ import {
   DATASTORE_LOG_ACTIONS_CLASS,
   LOG_ICON_BUTTON_CLASS,
 } from "@/features/logs/components/log-toolbar-layout";
-import type {
-  ImageDrawerTab,
-  SandboxDrawerTab,
+import {
+  SANDBOX_DRAWER_TAB_LABEL,
+  SANDBOX_DRAWER_TABS,
+  type ImageDrawerTab,
+  type SandboxDrawerTab,
 } from "@/features/sandbox-group-pages/lib/drawer-tabs";
 import {
   TIMELINE_LIST,
@@ -212,31 +214,6 @@ function EventRowFrame({ label }: { label: string }) {
   );
 }
 
-/** One of the sandbox drawer's snapshot rows: name, when and size, status. */
-export function SnapshotRowsFrame() {
-  const { t } = useTranslations();
-  return (
-    <div data-skeleton-region="snapshot-rows">
-      <LoadingStatus label="sandboxGroupPages.loading" />
-      <ul className="divide-y rounded-lg border" aria-hidden="true">
-        <li className="space-y-1 p-3">
-          <div className="flex items-center justify-between gap-2">
-            <span className="relative truncate text-sm font-medium">
-              <ReservedText>{t("sandboxGroupPages.colSnapshot")}</ReservedText>
-            </span>
-            <ReservedBadge variant="secondary">
-              {t("sandboxGroupPages.snapshotAvailable")}
-            </ReservedBadge>
-          </div>
-          <span className="text-muted-foreground relative block w-fit max-w-full truncate text-xs">
-            <ReservedText>{t("sandboxGroupPages.colCaptured")}</ReservedText>
-          </span>
-        </li>
-      </ul>
-    </div>
-  );
-}
-
 /** One of StartedSandboxesList's rows: a sandbox's name and its status. */
 export function StartedRowsFrame() {
   const { t } = useTranslations();
@@ -284,13 +261,10 @@ function VersionRowsFrame() {
   );
 }
 
-const SANDBOX_TABS = [
-  { key: "events", label: "sandboxGroupPages.tabEvents" },
-  { key: "details", label: "sandboxGroupPages.tabDetails" },
-  { key: "snapshots", label: "sandboxGroupPages.tabSnapshots" },
-  { key: "logs", label: "sandboxGroupPages.tabLogs" },
-  { key: "shell", label: "sandboxGroupPages.tabShell" },
-] as const satisfies readonly { key: SandboxDrawerTab; label: MessageKey }[];
+const SANDBOX_TABS = SANDBOX_DRAWER_TABS.map((key) => ({
+  key,
+  label: SANDBOX_DRAWER_TAB_LABEL[key],
+}));
 
 const SANDBOX_DETAIL_ROWS = [
   { label: "sandboxGroupPages.detailSandboxId", tall: true },
@@ -340,8 +314,6 @@ export function SandboxDrawerSkeleton({
       <div className="p-4">
         {tab === "events" ? (
           <EventsFrame />
-        ) : tab === "snapshots" ? (
-          <SnapshotRowsFrame />
         ) : tab === "logs" ? (
           <SandboxLogsFrame />
         ) : tab === "shell" ? (

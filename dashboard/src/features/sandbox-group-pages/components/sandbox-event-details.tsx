@@ -193,17 +193,21 @@ export function SandboxSnapshotEventRow({
               />
             </DetailRow>
           </dl>
-          <div className="mt-2 flex justify-end">
-            <Button asChild variant="outline" size="sm">
-              <Link
-                to="/sandbox-groups/$sandboxGroupId/snapshots"
-                params={{ sandboxGroupId: groupId }}
-                search={{ snapshot: snapshot.id }}
-              >
-                {t("sandboxGroupPages.viewSnapshot")}
-              </Link>
-            </Button>
-          </div>
+          {/* The drawer's way to a snapshot, as Render's `onViewSnapshot`,
+              which a failed capture does not offer (w8-routine/503). */}
+          {snapshot.status !== "failed" && (
+            <div className="mt-2 flex justify-end">
+              <Button asChild variant="outline" size="sm">
+                <Link
+                  to="/sandbox-groups/$sandboxGroupId/snapshots"
+                  params={{ sandboxGroupId: groupId }}
+                  search={{ snapshot: snapshot.id }}
+                >
+                  {t("sandboxGroupPages.viewSnapshot")}
+                </Link>
+              </Button>
+            </div>
+          )}
         </div>
       )}
     >

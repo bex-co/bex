@@ -105,7 +105,6 @@ const zh: Record<string, string> = {
   "sandboxGroupPages.copySandboxId": "复制沙箱 ID",
   "sandboxGroupPages.copySnapshotId": "复制快照 ID",
   "sandboxGroupPages.tabEvents": "事件",
-  "sandboxGroupPages.tabSnapshots": "快照",
   "sandboxGroupPages.tabDetails": "详情",
   "sandboxGroupPages.tabLogs": "日志",
   "sandboxGroupPages.tabShell": "Shell",
@@ -200,9 +199,6 @@ const zh: Record<string, string> = {
   "sandboxGroupPages.suspendCauseNone": "未记录原因",
   "sandboxGroupPages.loading": "正在加载",
   "sandboxGroupPages.loadSnapshotsError": "无法加载快照",
-  "sandboxGroupPages.noSnapshotsRunning":
-    "此沙箱还没有快照。可以用 CLI 或 SDK 捕获一个。",
-  "sandboxGroupPages.noSnapshotsEnded": "此沙箱没有创建过快照。",
   "sandboxGroupPages.detailSandboxId": "沙箱 ID",
   "sandboxGroupPages.detailGroup": "组",
   "sandboxGroupPages.detailPlan": "套餐",

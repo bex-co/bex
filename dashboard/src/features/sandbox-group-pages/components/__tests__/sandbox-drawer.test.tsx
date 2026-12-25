@@ -37,7 +37,6 @@ const state = vi.hoisted(() => ({
   details: {} as Record<string, unknown>,
   events: {} as Record<string, unknown>,
   suspendCause: {} as Record<string, unknown>,
-  snapshots: {} as Record<string, unknown>,
   terminate: vi.fn(),
 }));
 
@@ -50,7 +49,6 @@ vi.mock(
     useSandboxDetails: () => state.details,
     useSandboxEvents: () => state.events,
     useSandboxSuspendCause: () => state.suspendCause,
-    useGroupSnapshots: () => state.snapshots,
     useTerminateSandboxes: () => ({
       terminate: state.terminate,
       pending: false,
@@ -275,7 +273,6 @@ describe("SandboxDrawer (w1/m658)", () => {
       loadingEarlier: false,
       earlierError: false,
     };
-    state.snapshots = { snapshots: [], loading: false, error: undefined };
     state.suspendCause = { events: [], loading: false, error: undefined };
     state.terminate = vi.fn().mockResolvedValue([]);
   });
@@ -300,12 +297,10 @@ describe("SandboxDrawer (w1/m658)", () => {
     expect(within(snapshotCard).getByRole("alert")).toHaveTextContent(
       "This capture timed out.",
     );
+    // Render offers View snapshot only for a capture that did not fail.
     expect(
-      within(snapshotCard).getByRole("link", { name: "View snapshot" }),
-    ).toHaveAttribute(
-      "href",
-      expect.stringContaining("snapshot=snp-0000000000000000000t"),
-    );
+      within(snapshotCard).queryByRole("link", { name: "View snapshot" }),
+    ).toBeNull();
     expect(
       within(snapshotCard).getByRole("button", { name: "Copy snapshot ID" }),
     ).toBeInTheDocument();
@@ -392,11 +387,34 @@ describe("SandboxDrawer (w1/m658)", () => {
     ).toHaveAttribute("href", "mailto:support@bex.co");
   });
 
-  it("says a running sandbox has no snapshots yet", () => {
-    renderDrawer("snapshots");
+  // w8-routine/503: Render's drawer has no Snapshots tab; a snapshot opens
+  // from the event that took it, on the group's Snapshots page.
+  it("opens a captured snapshot from its event on the Snapshots page", async () => {
+    state.events = {
+      ...state.events,
+      events: [
+        {
+          ...EVENTS[1],
+          outcome: "SUCCESS",
+          snapshot: {
+            ...EVENTS[1].snapshot,
+            status: "available",
+            failureCode: null,
+            sizeBytes: 1024,
+          },
+        },
+      ],
+    };
+    renderDrawer();
+    await userEvent.click(screen.getByRole("button", { name: /Snapshot/ }));
+    const card = screen.getByRole("region", { name: /Snapshot/ });
+    expect(within(card).queryByRole("alert")).toBeNull();
     expect(
-      screen.getByText(/No snapshots of this sandbox yet/),
-    ).toBeInTheDocument();
+      within(card).getByRole("link", { name: "View snapshot" }),
+    ).toHaveAttribute(
+      "href",
+      "/sandbox-groups/$sandboxGroupId/snapshots?snapshot=snp-0000000000000000000t",
+    );
   });
 
   it("terminates the sandbox from its menu", async () => {
@@ -607,7 +625,6 @@ describe("SandboxDrawer's Logs tab (w1/m757)", () => {
       loadingEarlier: false,
       earlierError: false,
     };
-    state.snapshots = { snapshots: [], loading: false, error: undefined };
   });
 
   const viewer = () =>
@@ -623,14 +640,15 @@ describe("SandboxDrawer's Logs tab (w1/m757)", () => {
     }
   };
 
-  it("comes in its order: Events, Details, Snapshots, Logs, then Shell right after Logs, as on Render", () => {
+  // w8-routine/503: Render's bundle of 2026-12-24 (`index-D8BgFBVb.js`)
+  // orders them `events`, `logs`, `shell`, `configurations`.
+  it("comes in Render's order: Events, Logs, Shell, Details, with no Snapshots tab", () => {
     renderDrawer();
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
       "Events",
-      "Details",
-      "Snapshots",
       "Logs",
       "Shell",
+      "Details",
     ]);
   });
 
@@ -644,9 +662,8 @@ describe("SandboxDrawer's Logs tab (w1/m757)", () => {
     renderDrawer("shell");
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
       "Events",
-      "Details",
-      "Snapshots",
       "Logs",
+      "Details",
     ]);
     expect(screen.getByRole("tab", { name: "Events" })).toHaveAttribute(
       "aria-selected",
@@ -790,7 +807,6 @@ describe("SandboxDrawer's execution events (w1/225)", () => {
       loadingEarlier: false,
       earlierError: false,
     };
-    state.snapshots = { snapshots: [], loading: false, error: undefined };
   });
 
   const row = (name: RegExp) => screen.getByRole("button", { name });
@@ -941,7 +957,6 @@ describe("SandboxDrawer's loading frames (w1/m658 t009)", () => {
       error: undefined,
       refetch: vi.fn(),
     };
-    state.snapshots = { snapshots: [], loading: false, error: undefined };
   });
 
   it("holds a new sandbox's two events while they load", () => {
@@ -973,77 +988,6 @@ describe("SandboxDrawer's loading frames (w1/m658 t009)", () => {
     expect(timelineLayout()).toEqual(loading);
   });
 
-  it("holds a snapshot row while the sandbox's snapshots load", () => {
-    state.events = { events: [], loading: false, hasMore: false };
-    state.snapshots = { snapshots: [], loading: true, error: undefined };
-    const { rerender } = render(drawer("snapshots"));
-    const dialog = screen.getByRole("dialog");
-    expect(within(dialog).getByRole("status")).toHaveTextContent("Loading");
-    const loading = rowFrames(dialog.querySelector("ul")!);
-    expect(loading).toEqual([expect.objectContaining({ badges: 1 })]);
-
-    state.snapshots = {
-      snapshots: [
-        {
-          id: "snp-0000000000000000000t",
-          name: "nightly",
-          status: "available",
-          requestedAt: "2026-11-26T10:01:00Z",
-          sizeBytes: 1024,
-        },
-      ],
-      loading: false,
-      error: undefined,
-    };
-    rerender(drawer("snapshots"));
-    expect(rowFrames(dialog.querySelector("ul")!)).toEqual(loading);
-  });
-
-  // t009's second production check: beside the badge, the date and size
-  // wrapped in Spanish and Portuguese at 390 px, so the row grew 24 px past
-  // its one-line frame. Both now put the badge on the name's line and keep
-  // the date and size to one line under it.
-  it("keeps a snapshot's date and size to one line under its name and badge", () => {
-    const layout = (list: Element) => {
-      const lines = [...list.querySelector("li")!.children];
-      return {
-        lines: lines.length,
-        badgeOnNameLine:
-          lines[0].querySelector("[data-slot=badge]") !== null &&
-          lines[0].classList.contains("flex"),
-        metaOneLine:
-          lines[1].classList.contains("block") &&
-          lines[1].classList.contains("truncate"),
-      };
-    };
-    const expected = { lines: 2, badgeOnNameLine: true, metaOneLine: true };
-    state.events = { events: [], loading: false, hasMore: false };
-    state.snapshots = { snapshots: [], loading: true, error: undefined };
-    const { rerender } = render(drawer("snapshots"));
-    const dialog = screen.getByRole("dialog");
-    expect(layout(dialog.querySelector("ul")!)).toEqual(expected);
-
-    state.snapshots = {
-      snapshots: [
-        {
-          id: "snp-0000000000000000000t",
-          name: "nightly",
-          status: "available",
-          requestedAt: "2026-11-26T10:01:00Z",
-          sizeBytes: 1024,
-        },
-      ],
-      loading: false,
-      error: undefined,
-    };
-    rerender(drawer("snapshots"));
-    const ready = dialog.querySelector("ul")!;
-    expect(layout(ready)).toEqual(expected);
-    expect(ready.querySelector("li > :last-child")).toHaveTextContent(
-      "1.0 KiB",
-    );
-  });
-
   it("draws the ready header and tab bar while the sandbox loads", () => {
     state.events = { events: [], loading: false, hasMore: false };
     state.details = { sandbox: null, loading: true, refetch: vi.fn() };
@@ -1058,10 +1002,9 @@ describe("SandboxDrawer's loading frames (w1/m658 t009)", () => {
     };
     expect(frame.tabs.map(([name]) => name)).toEqual([
       "Events",
-      "Details",
-      "Snapshots",
       "Logs",
       "Shell",
+      "Details",
     ]);
 
     state.details = {
@@ -1109,7 +1052,6 @@ describe("SandboxDrawer's Cost (w1/m759)", () => {
     vi.clearAllMocks();
     api = suspendApi();
     state.events = { events: [], loading: false, hasMore: false };
-    state.snapshots = { snapshots: [], loading: false, error: undefined };
   });
 
   const showing = (sandbox: Record<string, unknown>) => {
@@ -1319,7 +1261,6 @@ describe("SandboxDrawer's lifecycle triggers and sources (w8-routine/m992)", () 
       error: undefined,
       refetch: vi.fn(),
     };
-    state.snapshots = { snapshots: [], loading: false, error: undefined };
     state.suspendCause = { events: [], loading: false, error: undefined };
   });
 

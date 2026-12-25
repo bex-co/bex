@@ -17,14 +17,12 @@ import {
 } from "@/common/components/ui/tabs";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { LocalDate, LocalDateTime } from "@/common/components/local-time";
-import { formatBytes } from "@/common/lib/format/format-bytes";
 import { dataCenterLabel } from "@/common/lib/data-center";
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
 import { withSupport } from "@/common/lib/with-support";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import {
-  useGroupSnapshots,
   useSandboxDetails,
   useSandboxEvents,
   useSuspendSandboxes,
@@ -46,19 +44,15 @@ import {
   LoadError,
   SandboxActionsMenu,
   SandboxDuration,
-  SnapshotStatusBadge,
 } from "./parts";
 import { SandboxStatus } from "./sandbox-status";
 import {
   SuspendSandboxesDialog,
   type SuspendTarget,
 } from "./suspend-sandboxes-dialog";
+import { EventsFrame, SandboxDrawerSkeleton } from "./drawer-frames";
 import {
-  EventsFrame,
-  SandboxDrawerSkeleton,
-  SnapshotRowsFrame,
-} from "./drawer-frames";
-import {
+  SANDBOX_DRAWER_TAB_LABEL,
   SANDBOX_DRAWER_TABS,
   type SandboxDrawerTab,
 } from "@/features/sandbox-group-pages/lib/drawer-tabs";
@@ -77,14 +71,6 @@ import {
   SandboxSnapshotEventRow,
 } from "./sandbox-event-details";
 
-const TAB_LABEL = {
-  events: "sandboxGroupPages.tabEvents",
-  details: "sandboxGroupPages.tabDetails",
-  snapshots: "sandboxGroupPages.tabSnapshots",
-  logs: "sandboxGroupPages.tabLogs",
-  shell: "sandboxGroupPages.tabShell",
-} as const;
-
 /** The open drawer's Logs tab state, the URL's log keys (w1/m757). */
 export interface SandboxLogsState {
   search: DatastoreLogSearch;
@@ -97,9 +83,9 @@ export interface SandboxLogsState {
 /**
  * Render's sandbox details drawer (w1/m658): the sandbox's name and id, its
  * status, Suspend sandbox (while it runs, w3/m749) and Terminate sandbox in
- * its menu, and the Events, Details, Snapshots and Logs tabs (w1/m757), then
- * Shell (w8-routine/m991), which an ended sandbox does not show, as on
- * Render.
+ * its menu, and Render's tabs in its order: Events, Logs (w1/m757), Shell
+ * (w8-routine/m991), which an ended sandbox does not show, and Details. A
+ * snapshot opens from the event that took it, as on Render (w8-routine/503).
  */
 export function SandboxDrawer({
   sandboxId,
@@ -256,7 +242,7 @@ export function SandboxDrawer({
                     disabled={key === "logs" && logsDenied}
                     className="px-3 py-2 text-sm"
                   >
-                    {t(TAB_LABEL[key])}
+                    {t(SANDBOX_DRAWER_TAB_LABEL[key])}
                   </TabsTrigger>
                 ))}
               </TabsList>
@@ -269,17 +255,14 @@ export function SandboxDrawer({
                   onViewLogs={logsDenied ? undefined : logs.onView}
                 />
               </TabsContent>
-              <TabsContent value="details" className="p-4">
-                <DetailsTab sandbox={sandbox} />
-              </TabsContent>
-              <TabsContent value="snapshots" className="p-4">
-                <SnapshotsTab sandbox={sandbox} />
-              </TabsContent>
               <TabsContent value="logs" className="p-4">
                 <LogsTab sandbox={sandbox} logs={logs} />
               </TabsContent>
               <TabsContent value="shell" className="p-4">
                 <SandboxShellTab sandbox={sandbox} groupId={group.id} />
+              </TabsContent>
+              <TabsContent value="details" className="p-4">
+                <DetailsTab sandbox={sandbox} />
               </TabsContent>
             </Tabs>
           </>
@@ -438,59 +421,6 @@ function EventsTab({
         <p className="text-sm">{t("sandboxGroupPages.loadEventsError")}</p>
       ) : null}
     </div>
-  );
-}
-
-function SnapshotsTab({ sandbox }: { sandbox: SandboxRow }) {
-  const { t } = useTranslations();
-  const { group } = useSandboxGroupDetail();
-  const { snapshots, loading, error } = useGroupSnapshots({
-    groupId: group.id,
-    ownerId: group.ownerId,
-    sourceSandboxId: sandbox.id,
-  });
-  if (loading) return <SnapshotRowsFrame />;
-  if (error)
-    return (
-      <p className="text-sm">{t("sandboxGroupPages.loadSnapshotsError")}</p>
-    );
-  if (snapshots.length === 0) {
-    return (
-      <p className="text-muted-foreground text-sm">
-        {isEndedSandbox(sandbox.status)
-          ? t("sandboxGroupPages.noSnapshotsEnded")
-          : t("sandboxGroupPages.noSnapshotsRunning")}
-      </p>
-    );
-  }
-  return (
-    <ul className="divide-y rounded-lg border">
-      {snapshots.map((snap) => (
-        // The badge shares the name's line so the date and size get the
-        // row's whole width on one line: beside the badge, Spanish and
-        // Portuguese wrapped them at 390 px and the row outgrew its frame
-        // (w1/m658 t009).
-        <li key={snap.id} className="space-y-1 p-3">
-          <div className="flex items-center justify-between gap-2">
-            <Link
-              to="/sandbox-groups/$sandboxGroupId/snapshots"
-              params={{ sandboxGroupId: group.id }}
-              search={{ snapshot: snap.id }}
-              className="truncate text-sm font-medium hover:underline"
-            >
-              {snap.name ?? snap.id}
-            </Link>
-            <SnapshotStatusBadge status={snap.status} />
-          </div>
-          <span className="text-muted-foreground block truncate text-xs">
-            <LocalDateTime value={snap.requestedAt} />
-            {snap.sizeBytes != null
-              ? ` · ${formatBytes(snap.sizeBytes, 1)}`
-              : ""}
-          </span>
-        </li>
-      ))}
-    </ul>
   );
 }
 

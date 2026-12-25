@@ -266,12 +266,14 @@ export function envGroupAliasPath([id]: string[]): string | undefined {
 }
 
 /** Render's sandbox drawer tabs → bex's (`configurations` is Render's
- *  Details, w1/m757 added Logs); Shell has no bex tab, so the drawer opens on
- *  Events. A Logs link's `r` (its range) rides along in the query. */
+ *  Details, w1/m757 added Logs, w8-routine/m991 Shell). Render's drawer has no
+ *  Snapshots tab since 2026-12-24, so a `snapshots` link opens Events, as any
+ *  unknown tab does on Render (w8-routine/503). A Logs link's `r` (its range)
+ *  rides along in the query. */
 const SANDBOX_DRAWER_TAB: Readonly<Record<string, string>> = {
-  configurations: "details",
-  snapshots: "snapshots",
   logs: "logs",
+  shell: "shell",
+  configurations: "details",
 };
 
 /** Render's image drawer tabs → bex's (`builds` is Render's Versions, which

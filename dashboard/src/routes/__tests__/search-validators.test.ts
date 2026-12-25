@@ -916,11 +916,23 @@ describe.each([
   [
     "/sandbox-groups/$sandboxGroupId/",
     SandboxGroupIndexRoute,
-    { sandbox: "sbx-dc44tha9086ovmjtv6c0", tab: "snapshots", extra: 1 },
+    { sandbox: "sbx-dc44tha9086ovmjtv6c0", tab: "details", extra: 1 },
     {
       ...parseDatastoreLogSearch({}),
       sandbox: "sbx-dc44tha9086ovmjtv6c0",
-      tab: "snapshots",
+      tab: "details",
+    },
+  ],
+  // w8-routine/503: Render's drawer has no Snapshots tab, so an old
+  // `tab=snapshots` link opens the drawer on Events.
+  [
+    "/sandbox-groups/$sandboxGroupId/",
+    SandboxGroupIndexRoute,
+    { sandbox: "sbx-dc44tha9086ovmjtv6c0", tab: "snapshots" },
+    {
+      ...parseDatastoreLogSearch({}),
+      sandbox: "sbx-dc44tha9086ovmjtv6c0",
+      tab: undefined,
     },
   ],
   [

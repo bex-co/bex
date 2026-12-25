@@ -117,7 +117,6 @@ const ja: Record<string, string> = {
   "sandboxGroupPages.copySandboxId": "サンドボックス ID をコピー",
   "sandboxGroupPages.copySnapshotId": "スナップショット ID をコピー",
   "sandboxGroupPages.tabEvents": "イベント",
-  "sandboxGroupPages.tabSnapshots": "スナップショット",
   "sandboxGroupPages.tabDetails": "詳細",
   "sandboxGroupPages.tabLogs": "ログ",
   "sandboxGroupPages.tabShell": "シェル",
@@ -223,10 +222,6 @@ const ja: Record<string, string> = {
   "sandboxGroupPages.loading": "読み込み中",
   "sandboxGroupPages.loadSnapshotsError":
     "スナップショットを読み込めませんでした",
-  "sandboxGroupPages.noSnapshotsRunning":
-    "このサンドボックスのスナップショットはまだありません。CLI または SDK で取得してください。",
-  "sandboxGroupPages.noSnapshotsEnded":
-    "このサンドボックスのスナップショットは取得されませんでした。",
   "sandboxGroupPages.detailSandboxId": "サンドボックス ID",
   "sandboxGroupPages.detailGroup": "グループ",
   "sandboxGroupPages.detailPlan": "プラン",

@@ -343,7 +343,6 @@ export interface GroupSnapshotsQuery {
   ownerId: string;
   search?: string;
   range?: TimeRange;
-  sourceSandboxId?: string;
   cursor?: string;
 }
 
@@ -357,7 +356,6 @@ export function useGroupSnapshots(q: GroupSnapshotsQuery) {
         ownerId: q.ownerId,
         search: q.search?.trim() || undefined,
         createdAfter,
-        sourceSandboxId: q.sourceSandboxId,
         cursor: q.cursor,
         limit: PAGE_SIZE,
       },

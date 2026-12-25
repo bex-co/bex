@@ -316,15 +316,17 @@ describe("sandboxGroupAliasPath", () => {
       ["sbg-x", "sandboxes", "sbx-y", "configurations"],
       `${base}?sandbox=sbx-y&tab=details`,
     ],
-    [
-      ["sbg-x", "sandboxes", "sbx-y", "snapshots"],
-      `${base}?sandbox=sbx-y&tab=snapshots`,
-    ],
+    // w8-routine/503: Render's drawer has no Snapshots tab since 2026-12-24,
+    // so its `snapshots` path opens Events, as any unknown tab does there.
+    [["sbg-x", "sandboxes", "sbx-y", "snapshots"], `${base}?sandbox=sbx-y`],
     [
       ["sbg-x", "sandboxes", "sbx-y", "logs"],
       `${base}?sandbox=sbx-y&tab=logs`,
     ],
-    [["sbg-x", "sandboxes", "sbx-y", "shell"], `${base}?sandbox=sbx-y`],
+    [
+      ["sbg-x", "sandboxes", "sbx-y", "shell"],
+      `${base}?sandbox=sbx-y&tab=shell`,
+    ],
     [["sbg-x", "snapshots"], `${base}/snapshots`],
     [["sbg-x", "snapshots", "snp-z"], `${base}/snapshots?snapshot=snp-z`],
     [["sbg-x", "builds"], `${base}/images`],

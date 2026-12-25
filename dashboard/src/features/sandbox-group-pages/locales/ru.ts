@@ -156,7 +156,6 @@ const ru: Record<string, string> = {
   "sandboxGroupPages.copySandboxId": "Копировать ID песочницы",
   "sandboxGroupPages.copySnapshotId": "Копировать ID снимка",
   "sandboxGroupPages.tabEvents": "События",
-  "sandboxGroupPages.tabSnapshots": "Снимки",
   "sandboxGroupPages.tabDetails": "Сведения",
   "sandboxGroupPages.tabLogs": "Логи",
   "sandboxGroupPages.tabShell": "Оболочка",
@@ -258,9 +257,6 @@ const ru: Record<string, string> = {
   "sandboxGroupPages.suspendCauseNone": "Причина не записана",
   "sandboxGroupPages.loading": "Загрузка",
   "sandboxGroupPages.loadSnapshotsError": "Не удалось загрузить снимки",
-  "sandboxGroupPages.noSnapshotsRunning":
-    "У этой песочницы пока нет снимков. Создайте снимок с помощью CLI или SDK.",
-  "sandboxGroupPages.noSnapshotsEnded": "Снимки этой песочницы не создавались.",
   "sandboxGroupPages.detailSandboxId": "ID песочницы",
   "sandboxGroupPages.detailGroup": "Группа",
   "sandboxGroupPages.detailPlan": "Тариф",

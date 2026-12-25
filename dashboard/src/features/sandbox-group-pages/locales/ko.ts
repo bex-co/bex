@@ -111,7 +111,6 @@ const ko: Record<string, string> = {
   "sandboxGroupPages.copySandboxId": "샌드박스 ID 복사",
   "sandboxGroupPages.copySnapshotId": "스냅샷 ID 복사",
   "sandboxGroupPages.tabEvents": "이벤트",
-  "sandboxGroupPages.tabSnapshots": "스냅샷",
   "sandboxGroupPages.tabDetails": "세부 정보",
   "sandboxGroupPages.tabLogs": "로그",
   "sandboxGroupPages.tabShell": "셸",
@@ -214,10 +213,6 @@ const ko: Record<string, string> = {
   "sandboxGroupPages.suspendCauseNone": "기록된 원인 없음",
   "sandboxGroupPages.loading": "불러오는 중",
   "sandboxGroupPages.loadSnapshotsError": "스냅샷을 불러오지 못했습니다",
-  "sandboxGroupPages.noSnapshotsRunning":
-    "이 샌드박스의 스냅샷이 아직 없습니다. CLI 또는 SDK로 스냅샷을 캡처하세요.",
-  "sandboxGroupPages.noSnapshotsEnded":
-    "이 샌드박스에서 생성된 스냅샷이 없습니다.",
   "sandboxGroupPages.detailSandboxId": "샌드박스 ID",
   "sandboxGroupPages.detailGroup": "그룹",
   "sandboxGroupPages.detailPlan": "요금제",

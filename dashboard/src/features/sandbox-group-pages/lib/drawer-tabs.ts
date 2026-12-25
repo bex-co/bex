@@ -1,14 +1,23 @@
-/** The sandbox drawer's tabs: Events, Details (Render's `configurations`),
- *  Snapshots and Logs (w1/m757), then Shell, which Render's drawer puts right
- *  after Logs (w8-routine/m991). */
+import type { en } from "@/i18n";
+
+/** The sandbox drawer's tabs in Render's order: Events, Logs, Shell, Details
+ *  (Render's `configurations`). Render's drawer has no Snapshots tab: a
+ *  snapshot is reached from the event that took it (w8-routine/503). */
 export const SANDBOX_DRAWER_TABS = [
   "events",
-  "details",
-  "snapshots",
   "logs",
   "shell",
+  "details",
 ] as const;
 export type SandboxDrawerTab = (typeof SANDBOX_DRAWER_TABS)[number];
+
+/** Each sandbox drawer tab's label, for the drawer and its loading frame. */
+export const SANDBOX_DRAWER_TAB_LABEL = {
+  events: "sandboxGroupPages.tabEvents",
+  logs: "sandboxGroupPages.tabLogs",
+  shell: "sandboxGroupPages.tabShell",
+  details: "sandboxGroupPages.tabDetails",
+} as const satisfies Record<SandboxDrawerTab, keyof typeof en>;
 
 export function isSandboxDrawerTab(value: unknown): value is SandboxDrawerTab {
   return (

@@ -422,10 +422,6 @@ const en: Record<string, TranslationEntry> = {
     message: "Events",
     description: "Drawer tab",
   },
-  "sandboxGroupPages.tabSnapshots": {
-    message: "Snapshots",
-    description: "Drawer tab",
-  },
   "sandboxGroupPages.tabDetails": {
     message: "Details",
     description: "Drawer tab and section",
@@ -799,15 +795,6 @@ const en: Record<string, TranslationEntry> = {
   "sandboxGroupPages.loadSnapshotsError": {
     message: "Couldn't load snapshots",
     description: "Snapshots failed to load",
-  },
-  "sandboxGroupPages.noSnapshotsRunning": {
-    message:
-      "No snapshots of this sandbox yet. Capture one with the CLI or an SDK.",
-    description: "Snapshots tab of a running sandbox",
-  },
-  "sandboxGroupPages.noSnapshotsEnded": {
-    message: "No snapshots were taken of this sandbox.",
-    description: "Snapshots tab of an ended sandbox",
   },
   "sandboxGroupPages.detailSandboxId": {
     message: "Sandbox ID",

@@ -144,7 +144,6 @@ const es: Record<string, string> = {
   "sandboxGroupPages.copySandboxId": "Copiar ID del sandbox",
   "sandboxGroupPages.copySnapshotId": "Copiar ID del snapshot",
   "sandboxGroupPages.tabEvents": "Eventos",
-  "sandboxGroupPages.tabSnapshots": "Snapshots",
   "sandboxGroupPages.tabDetails": "Detalles",
   "sandboxGroupPages.tabLogs": "Logs",
   "sandboxGroupPages.tabShell": "Shell",
@@ -249,10 +248,6 @@ const es: Record<string, string> = {
   "sandboxGroupPages.suspendCauseNone": "No se registró ninguna causa",
   "sandboxGroupPages.loading": "Cargando",
   "sandboxGroupPages.loadSnapshotsError": "No se pudieron cargar los snapshots",
-  "sandboxGroupPages.noSnapshotsRunning":
-    "Este sandbox todavía no tiene snapshots. Captura uno con la CLI o un SDK.",
-  "sandboxGroupPages.noSnapshotsEnded":
-    "No se tomaron snapshots de este sandbox.",
   "sandboxGroupPages.detailSandboxId": "ID del sandbox",
   "sandboxGroupPages.detailGroup": "Grupo",
   "sandboxGroupPages.detailPlan": "Plan",
