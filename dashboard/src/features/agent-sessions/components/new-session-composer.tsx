@@ -249,6 +249,10 @@ export function NewSessionComposer() {
   const source = useMemo(() => ({ repos, sessions }), [repos, sessions]);
 
   const submitKey = useIdempotencyKey();
+  // The branch sent under a key, so a retry repeats it: the server refuses a
+  // key it has seen with another branch, and a task without ASCII letters or
+  // digits gets its branch from the time.
+  const keyedBranch = useRef({ key: "", branch: "" });
 
   const submit = async (values: ComposerValues) => {
     setAvailabilityError(null);
@@ -270,11 +274,6 @@ export function NewSessionComposer() {
       return;
     }
 
-    // Repo-less (chat-only) sessions are allowed: with no repo the agent just
-    // runs the prompt in an empty sandbox and delivers no PR. A branch is only
-    // meaningful when a repo is chosen, and then it is always derived.
-    const branch = repo ? deriveBranch(task) : "";
-
     const prompt = [
       task.trim(),
       ...sessionIds.map((id) => `Context: agent session ${id}`),
@@ -288,7 +287,6 @@ export function NewSessionComposer() {
       JSON.stringify([
         currentWorkspaceId,
         repo ?? "",
-        branch,
         values.agent,
         model,
         template,
@@ -303,13 +301,22 @@ export function NewSessionComposer() {
         composerSkillsFingerprint(skills),
       ]),
     );
+    if (keyedBranch.current.key !== idempotencyKey) {
+      // Repo-less (chat-only) sessions are allowed: with no repo the agent just
+      // runs the prompt in an empty sandbox and delivers no PR. A branch is only
+      // meaningful when a repo is chosen, and then it is always derived.
+      keyedBranch.current = {
+        key: idempotencyKey,
+        branch: repo ? deriveBranch(task) : "",
+      };
+    }
     const githubCliBound = githubCliBinding(githubCli);
     try {
       const ticket = await create({
         idempotencyKey,
         ownerId: currentWorkspaceId,
         repo: repo ?? "",
-        branch,
+        branch: keyedBranch.current.branch,
         agent: values.agent,
         ...(model ? { model } : {}),
         ...(template ? { template } : {}),

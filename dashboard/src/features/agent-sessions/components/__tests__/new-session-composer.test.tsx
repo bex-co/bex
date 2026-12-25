@@ -853,6 +853,39 @@ describe("NewSessionComposer", () => {
     expect(create.mock.calls[2][0].idempotencyKey).not.toBe(first);
   });
 
+  it("retries a task without Latin letters under the same key and branch, and mints both anew once the task changes", async () => {
+    create.mockRejectedValueOnce(new Error("network down"));
+    create.mockRejectedValueOnce(new Error("network down"));
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const user = userEvent.setup();
+      render(<NewSessionComposer />);
+      const task = await screen.findByLabelText("Task", undefined, {
+        timeout: 5_000,
+      });
+      await user.type(task, "修复测试");
+      await pickRepo(user);
+      const start = screen.getByRole("button", { name: "Start session" });
+      const send = async (nth: number) => {
+        await user.click(start);
+        await waitFor(() => expect(create).toHaveBeenCalledTimes(nth));
+        // The branch of such a task is named after the time.
+        vi.setSystemTime(Date.now() + 60_000);
+        return create.mock.calls[nth - 1][0];
+      };
+
+      const first = await send(1);
+      expect(await send(2)).toEqual(first);
+
+      await user.type(task, "吧");
+      const edited = await send(3);
+      expect(edited.idempotencyKey).not.toBe(first.idempotencyKey);
+      expect(edited.branch).not.toBe(first.branch);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("blocks submit on an out-of-range spend limit", async () => {
     const user = userEvent.setup();
     render(<NewSessionComposer />);
