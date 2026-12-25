@@ -363,6 +363,49 @@ test("a takeover that pushed but did not bring its pull request up to date is nu
   assert.deepEqual(undeliveredFacts(facts, config), []);
 });
 
+// ADR047 D11: a session that reviews a pull request can push nothing, so its
+// scratch edits are not undelivered work; its review is, on its first turn.
+test("a review session owes its review and nothing else, with one nudge", async () => {
+  const reviewNumber = 7;
+  for (const [mode, prompts, undelivered] of [
+    ["first", 1, []],
+    ["on-reminder", 2, []],
+    ["never", 2, ["no review was posted on pull request #7"]],
+  ] as const) {
+    const { config, remote, promptsLog } = await repoSession("dirty");
+    config.reviewPrNumber = reviewNumber;
+    config.agentEnv.ACP_FIXTURE_REVIEW = mode;
+    // A record an earlier turn left is not this turn's review.
+    await writeFile(config.reviewRecordPath, '{"url":"stale","number":7}');
+    const result = await runHeadlessTurn(
+      config,
+      childEnv(config),
+      new UIMessageStreamHub(),
+    );
+    const sent = await promptsSent(promptsLog);
+    assert.equal(sent.length, prompts, mode);
+    if (prompts === 2)
+      assert.equal(
+        sent[1],
+        "Your review is not posted yet. Call `submit_pull_request_review` with your summary and findings, or explain why not.",
+      );
+    assert.deepEqual(result.git?.undelivered, undelivered, mode);
+    assert.equal(result.git?.dirty, false);
+    assert.equal(remoteBranch(remote), "", "nothing was pushed");
+  }
+  // A later message may only ask about a finding: no review is owed.
+  const { config, promptsLog } = await repoSession("dirty");
+  config.reviewPrNumber = reviewNumber;
+  config.turn = 2;
+  const later = await runHeadlessTurn(
+    config,
+    childEnv(config),
+    new UIMessageStreamHub(),
+  );
+  assert.equal((await promptsSent(promptsLog)).length, 1);
+  assert.deepEqual(later.git?.undelivered, []);
+});
+
 // w10/m538: GitHub may delete a branch once its pull request merges. The
 // merged work is delivered, so counting it against the setup-time base
 // would ask the agent to push it again.

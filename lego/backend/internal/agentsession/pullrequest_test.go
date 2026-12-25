@@ -53,6 +53,7 @@ type fakeForge struct {
 	prs      map[string]*github.PullRequest
 	bodies   map[int]string
 	comments []forgeComment
+	reviews  []forgeReview
 	// existing is a person's pull request a takeover session works on;
 	// sessionHead is its session branch's head on GitHub ("" when not
 	// pushed), diverged makes the fast-forward refuse, and moved records the
@@ -283,6 +284,25 @@ func (f *fakeForge) CreateIssueComment(_ context.Context, installation int64, ow
 	return "https://github.com/" + owner + "/" + repo + "/pull/" + strconv.Itoa(number) + "#issuecomment-" + strconv.Itoa(900+len(f.comments)), nil
 }
 
+// forgeReview is one review the review verb posted.
+type forgeReview struct {
+	installation int64
+	owner, repo  string
+	number       int
+	draft        github.ReviewDraft
+}
+
+func (f *fakeForge) CreateCommentReview(_ context.Context, installation int64, owner, repo string, number int, draft github.ReviewDraft) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls++
+	if f.err != nil {
+		return "", f.err
+	}
+	f.reviews = append(f.reviews, forgeReview{installation: installation, owner: owner, repo: repo, number: number, draft: draft})
+	return "https://github.com/" + owner + "/" + repo + "/pull/" + strconv.Itoa(number) + "#pullrequestreview-" + strconv.Itoa(900+len(f.reviews)), nil
+}
+
 func (f *fakeForge) SyncPullRequest(_ context.Context, _ int64, owner, repo, head, title, body string, draft bool) (github.PullRequestSyncResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -329,6 +349,29 @@ type prSessions struct {
 	// <marks>", w10/047), and marksErr fails it.
 	marks    []string
 	marksErr error
+	// reviewedTurn is the turn that posted its review (ADR047 D11), and
+	// claimErr fails the claim.
+	reviewedTurn int
+	claimErr     error
+}
+
+func (s *prSessions) ClaimAgentSessionReview(_ context.Context, id string) (int, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.claimErr != nil || id != s.session.ID || !s.session.IsReview() || s.reviewedTurn >= s.session.Turns {
+		return 0, false, s.claimErr
+	}
+	s.reviewedTurn = s.session.Turns
+	return s.reviewedTurn, true, nil
+}
+
+func (s *prSessions) ReleaseAgentSessionReview(_ context.Context, id string, turn int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if id == s.session.ID && s.reviewedTurn == turn {
+		s.reviewedTurn = turn - 1
+	}
+	return nil
 }
 
 // mergeMarks spells an auto-merge and a merge queue for the marks record:

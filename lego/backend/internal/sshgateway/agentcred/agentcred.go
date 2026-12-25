@@ -108,6 +108,10 @@ type Broker struct {
 	// PullRequestComments is the bex-api comment verb (ADR047 D11) behind the
 	// path tail `pull-request/comment`. nil answers that route 503.
 	PullRequestComments *agentsession.PullRequestCommentClient
+	// PullRequestReviews is the bex-api review verb of a session started to
+	// review a pull request (ADR047 D11) behind the path tail
+	// `pull-request/review`. nil answers that route 503.
+	PullRequestReviews *agentsession.PullRequestReviewClient
 	// PullRequestReady and PullRequestMerges are the bex-api mark-ready and
 	// merge verbs (w10/m538) behind the path tails `pull-request/ready` and
 	// `pull-request/merge`. nil answers that route 503.
@@ -302,6 +306,10 @@ func (b *Broker) serveGit(w http.ResponseWriter, r *http.Request) {
 	}
 	if err == nil && service == agentsession.PullRequestCommentProxySegment {
 		b.servePullRequestComment(w, r, namespace, mintRequest)
+		return
+	}
+	if err == nil && service == agentsession.PullRequestReviewProxySegment {
+		b.servePullRequestReview(w, r, namespace, mintRequest)
 		return
 	}
 	if err == nil && service == agentsession.PullRequestReadyProxySegment {
@@ -541,7 +549,7 @@ func parseProxyPath(path string) (string, agentsession.MintRequest, string, erro
 	case "info/refs":
 		service = "info/refs"
 	case "git-upload-pack", "git-receive-pack", agentsession.PullRequestProxySegment, agentsession.PullRequestCommentProxySegment,
-		agentsession.PullRequestReadyProxySegment, agentsession.PullRequestMergeProxySegment:
+		agentsession.PullRequestReviewProxySegment, agentsession.PullRequestReadyProxySegment, agentsession.PullRequestMergeProxySegment:
 		service = parts[4]
 	default:
 		// The github-api route (w10/m513) carries a GitHub API path after its

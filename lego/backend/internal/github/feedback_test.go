@@ -95,6 +95,68 @@ func TestFeedbackEndpoints(t *testing.T) {
 	}
 }
 
+// A review is posted as a comment review of the named commit, never an
+// approval, with a token for that repository's pull requests alone.
+func TestCreateCommentReview(t *testing.T) {
+	var posted, scope map[string]any
+	c := pullsClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "POST /app/installations/42/access_tokens":
+			_ = json.NewDecoder(r.Body).Decode(&scope)
+			if fmt.Sprint(scope["repositories"]) == "[ungranted]" {
+				http.Error(w, `{"message":"The permissions requested are not granted to this installation."}`, http.StatusUnprocessableEntity)
+				return
+			}
+			w.WriteHeader(http.StatusCreated)
+			fmt.Fprint(w, `{"token":"ghs_fb","expires_at":"2026-11-12T13:00:00Z"}`)
+		case "POST /repos/octo/repo/pulls/7/reviews":
+			_ = json.NewDecoder(r.Body).Decode(&posted)
+			fmt.Fprint(w, `{"id":1,"state":"COMMENTED","html_url":"https://github.com/octo/repo/pull/7#pullrequestreview-1"}`)
+		case "POST /repos/octo/repo/pulls/8/reviews":
+			http.Error(w, `{"message":"Unprocessable Entity","errors":["Line could not be resolved"]}`, http.StatusUnprocessableEntity)
+		default:
+			http.Error(w, "unexpected "+r.Method+" "+r.URL.String(), http.StatusTeapot)
+		}
+	}))
+	draft := ReviewDraft{CommitSHA: "abc", Body: "One bug.", Comments: []ReviewDraftComment{
+		{Path: "a.go", Line: 3, Side: "RIGHT", Body: "nil"},
+		{Path: "b.go", StartLine: 4, StartSide: "LEFT", Line: 6, Side: "LEFT", Body: "kept"},
+	}}
+	url, err := c.CreateCommentReview(context.Background(), 42, "octo", "repo", 7, draft)
+	if err != nil || url != "https://github.com/octo/repo/pull/7#pullrequestreview-1" {
+		t.Fatalf("review = %q %v", url, err)
+	}
+	got, _ := json.Marshal(posted)
+	want := `{"body":"One bug.","comments":[{"body":"nil","line":3,"path":"a.go","side":"RIGHT"},` +
+		`{"body":"kept","line":6,"path":"b.go","side":"LEFT","start_line":4,"start_side":"LEFT"}],"commit_id":"abc","event":"COMMENT"}`
+	if string(got) != want {
+		t.Fatalf("posted %s, want %s", got, want)
+	}
+	if perms, _ := json.Marshal(scope["permissions"]); string(perms) != `{"metadata":"read","pull_requests":"write"}` || fmt.Sprint(scope["repositories"]) != "[repo]" {
+		t.Fatalf("token scope = %v", scope)
+	}
+	var refused *APIError
+	if _, err := c.CreateCommentReview(context.Background(), 42, "octo", "repo", 8, draft); !errors.As(err, &refused) || refused.Status != http.StatusUnprocessableEntity ||
+		!strings.Contains(APIErrorMessage(err), "Line could not be resolved") {
+		t.Fatalf("a line outside the diff = %v", err)
+	}
+	if _, err := c.CreateCommentReview(context.Background(), 42, "octo", "ungranted", 7, draft); !errors.Is(err, ErrPermissionNotGranted) {
+		t.Fatalf("a permission the installation lacks = %v, want ErrPermissionNotGranted", err)
+	}
+}
+
+func TestBexReviewCommandIsTheCommandAlone(t *testing.T) {
+	for body, want := range map[string]bool{
+		"/bex review": true, "  /BEX\tReview \n": true, "/bex\nreview": true,
+		"/bex": false, "/bex review the error handling and fix it": false, "/bex review.": false, "/bex reviews": false,
+		"/bexreview": false, "please /bex review": false, "> /bex review": false, "review": false, "": false,
+	} {
+		if got := BexReviewCommand(body); got != want {
+			t.Errorf("BexReviewCommand(%q) = %v, want %v", body, got, want)
+		}
+	}
+}
+
 // A `/bex` takeover reads the pull request and the review a comment
 // belongs to, and reacts to the comment; a repeat reaction is not an error.
 func TestTakeoverEndpoints(t *testing.T) {

@@ -25,6 +25,7 @@ import (
 	"log"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -559,8 +560,8 @@ func validateCreate(req *CreateRequest) error {
 	// PR delivery (driverEnv sets BEX_AGENT_DELIVER=0, and a turn that pushes
 	// nothing completes as an honest no-op). A branch is meaningless here.
 	if strings.TrimSpace(req.Repo) == "" {
-		if req.Takeover != nil {
-			return core.NewBadRequestError("AGENT_SESSION_INPUT_INVALID", "a pull request takeover needs its repository", map[string]any{"field": "repo"})
+		if req.Takeover != nil || req.Review != nil {
+			return core.NewBadRequestError("AGENT_SESSION_INPUT_INVALID", "a pull request takeover or review needs its repository", map[string]any{"field": "repo"})
 		}
 		req.Repo = ""
 		req.Branch = ""
@@ -579,6 +580,11 @@ func validateCreate(req *CreateRequest) error {
 	}
 	if req.Takeover != nil {
 		if err := req.Takeover.validate(); err != nil {
+			return err
+		}
+	}
+	if req.Review != nil {
+		if err := req.Review.validate(); err != nil {
 			return err
 		}
 	}
@@ -803,6 +809,7 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (View, error) {
 		AdmissionLimit: admission.limit, AdmissionCount: admission.count,
 	}
 	req.Takeover.apply(&row)
+	req.Review.apply(&row)
 	record, err := s.Store.CreateAgentSession(ctx, row)
 	if errors.Is(err, store.ErrAgentSessionAdmissionLimit) {
 		return View{}, admission.refusal(admission.limit)
@@ -2014,6 +2021,13 @@ func (s *Service) driverEnv(config AgentConfig, record store.AgentSession, works
 	if deliver == "1" && record.IsTakeover() {
 		env[envPRTakeover] = "1"
 		env[envBaseBranch] = record.TakeoverHeadRef
+	}
+	// A review's checkout starts from that head too, and its overlay and
+	// tools are only those of a review. An older driver, which does not know
+	// the variable, still cannot change anything: the platform refuses it.
+	if deliver == "1" && record.IsReview() {
+		env[envBaseBranch] = record.ReviewHeadRef
+		env[envReviewPRNumber] = strconv.Itoa(record.ReviewPR)
 	}
 	// w10/m524, w10/m561: a session whose binding chain has gh off gets no
 	// gh configuration in the sandbox, and the overlay names the level;

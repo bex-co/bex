@@ -652,8 +652,9 @@ var secretUnavailableFailure = store.AgentSessionFailure{
 
 // withSessionSecrets resolves the secrets a dispatch applies into its env
 // (ADR098 D5, D9): the names the session attached (the inline value wins,
-// else the workspace secret's), plus every workspace-scoped secret and every
-// secret scoped to the session's repository. It returns what applied, with
+// else the workspace secret's), plus, except for a review session, every
+// workspace-scoped secret and every secret scoped to the session's
+// repository. It returns what applied, with
 // each name's source; the error never carries a value.
 func (s *Service) withSessionSecrets(ctx context.Context, record store.AgentSession, env map[string]string) (map[string]string, []store.AppliedSecret, error) {
 	var inline map[string]string
@@ -663,21 +664,28 @@ func (s *Service) withSessionSecrets(ctx context.Context, record store.AgentSess
 			return nil, nil, err
 		}
 	}
-	return s.withSecrets(ctx, record.WorkspaceID, record.Repo, record.SecretNames, inline, env)
+	// A session that reviews a pull request (ADR047 D11) gets only the
+	// secrets a person names in a message to it. A scoped one could be a
+	// token that pushes, which the review may not do, and it reads text
+	// anyone who can comment on the pull request wrote.
+	var scoped []store.AgentSecretScope
+	if !record.IsReview() {
+		var err error
+		if scoped, err = s.scopedSecretsFor(ctx, record.WorkspaceID, record.Repo, record.SecretNames); err != nil {
+			return nil, nil, err
+		}
+	}
+	return s.withSecrets(ctx, record.WorkspaceID, record.SecretNames, scoped, inline, env)
 }
 
 // withSecrets resolves secrets into env: each attached name (its inline value
-// wins, else the workspace secret's), plus every scoped secret that reaches a
-// session on repo unnamed. An attached name that resolves to nothing fails
+// wins, else the workspace secret's), plus every scoped secret given
+// (scopedSecretsFor). An attached name that resolves to nothing fails
 // rather than running the agent without it; a scoped secret deleted since its
 // row was read is simply not applied. Every applied name joins the driver's
 // scrub list. A repository environment build applies the scoped secrets only
 // (ADR111 D6).
-func (s *Service) withSecrets(ctx context.Context, workspaceID, repo string, attached []string, inline, env map[string]string) (map[string]string, []store.AppliedSecret, error) {
-	scoped, err := s.scopedSecretsFor(ctx, workspaceID, repo, attached)
-	if err != nil {
-		return nil, nil, err
-	}
+func (s *Service) withSecrets(ctx context.Context, workspaceID string, attached []string, scoped []store.AgentSecretScope, inline, env map[string]string) (map[string]string, []store.AppliedSecret, error) {
 	if len(attached) == 0 && len(scoped) == 0 {
 		return env, nil, nil
 	}

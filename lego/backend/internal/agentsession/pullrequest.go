@@ -220,13 +220,15 @@ type PullRequestResponse struct {
 
 // PullRequestGitHub opens or updates the session's PR, brings a taken-over one up
 // to date, comments on it, marks it ready, and merges it (a stacked one with
-// the stack), arms auto-merge on it or queues it (*github.Client).
+// the stack), arms auto-merge on it or queues it, and reviews the PR a review
+// session was started for (*github.Client).
 type PullRequestGitHub interface {
 	SyncPullRequest(ctx context.Context, installationID int64, owner, repo, head, title, body string, draft bool) (github.PullRequestSyncResult, error)
 	GetPullRequest(ctx context.Context, installationID int64, owner, repo string, number int) (github.PullRequestDetail, error)
 	FastForwardBranch(ctx context.Context, installationID int64, owner, repo, branch, from string) (string, error)
 	BranchProtected(ctx context.Context, installationID int64, owner, repo, branch string) (bool, error)
 	CreateIssueComment(ctx context.Context, installationID int64, owner, repo string, number int, body string) (string, error)
+	CreateCommentReview(ctx context.Context, installationID int64, owner, repo string, number int, draft github.ReviewDraft) (string, error)
 	MarkPullRequestReady(ctx context.Context, installationID int64, repo, nodeID string) error
 	MergePullRequest(ctx context.Context, installationID int64, owner, repo string, number int, opts github.MergeOptions) (github.MergeResult, error)
 	MergePullRequestAsync(ctx context.Context, installationID int64, owner, repo string, number int, opts github.MergeOptions) (github.AsyncMergeResult, error)
@@ -239,13 +241,16 @@ type PullRequestGitHub interface {
 // PullRequestSessionStore reads the durable session and records the PR on it
 // mid-turn, and a merge's state at once, on the session or on every session
 // of the workspace that recorded the merged pull request, as it does the
-// pull request's auto-merge and merge queue (*store.PGStore).
+// pull request's auto-merge and merge queue. It also claims a review session's
+// one review a turn (*store.PGStore).
 type PullRequestSessionStore interface {
 	GetAgentSession(context.Context, string) (store.AgentSession, error)
 	RecordAgentSessionPullRequest(ctx context.Context, id, prURL string, prNumber int, headSHA string) error
 	RecordAgentSessionPRState(ctx context.Context, sessionID, state string, at time.Time, next *time.Time) (bool, error)
 	RecordPullRequestState(ctx context.Context, workspaceIDs []string, repo string, number int, state string, at time.Time, next *time.Time) (int, error)
 	RecordPullRequestMergeMarks(ctx context.Context, workspaceIDs []string, repo string, number int, autoMerge *store.PRAutoMerge, queued bool) (int, error)
+	ClaimAgentSessionReview(ctx context.Context, id string) (turn int, claimed bool, err error)
+	ReleaseAgentSessionReview(ctx context.Context, id string, turn int) error
 }
 
 // PullRequester is bex-api's internal-only PR verb. It trusts only a request
@@ -373,11 +378,23 @@ type pullRequestTarget struct {
 	installationID          int64
 }
 
-// sessionTarget re-runs the live-sandbox check on the gateway-verified
+// sessionTarget is liveTarget for every verb that opens, changes, comments on
+// or merges a pull request. A session that reviews one (ADR047 D11) gets none
+// of them, for its own pull request or another it names: only Review serves
+// it.
+func (p *PullRequester) sessionTarget(ctx context.Context, req MintRequest, refuse func(code, message string) *PullRequestError) (pullRequestTarget, *PullRequestError) {
+	target, refusal := p.liveTarget(ctx, req, refuse)
+	if refusal == nil && target.session.IsReview() {
+		return target, refuse(PullRequestForbidden, "this session only reviews a pull request; it cannot open, update, comment on, mark ready or merge one")
+	}
+	return target, refusal
+}
+
+// liveTarget re-runs the live-sandbox check on the gateway-verified
 // identity and resolves the session's repository and GitHub App installation.
 // refuse builds the calling verb's typed refusal. repository is set once it is
 // verified, so the caller's audit names it even when a later step refuses.
-func (p *PullRequester) sessionTarget(ctx context.Context, req MintRequest, refuse func(code, message string) *PullRequestError) (pullRequestTarget, *PullRequestError) {
+func (p *PullRequester) liveTarget(ctx context.Context, req MintRequest, refuse func(code, message string) *PullRequestError) (pullRequestTarget, *PullRequestError) {
 	session, err := p.Sessions.GetAgentSession(ctx, req.SessionID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {

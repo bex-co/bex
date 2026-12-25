@@ -44,6 +44,7 @@ type prForge struct {
 	heads    []string
 	drafts   []bool
 	comments []int
+	reviews  []github.ReviewDraft
 	pr       github.PullRequestDetail
 	readied  []string
 	merged   []github.MergeOptions
@@ -109,6 +110,14 @@ func (f *prForge) CreateIssueComment(_ context.Context, _ int64, owner, repo str
 	f.calls++
 	f.comments = append(f.comments, number)
 	return "https://github.com/" + owner + "/" + repo + "/pull/" + strconv.Itoa(number) + "#issuecomment-1", nil
+}
+
+func (f *prForge) CreateCommentReview(_ context.Context, _ int64, owner, repo string, number int, draft github.ReviewDraft) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls++
+	f.reviews = append(f.reviews, draft)
+	return "https://github.com/" + owner + "/" + repo + "/pull/" + strconv.Itoa(number) + "#pullrequestreview-1", nil
 }
 
 // GetPullRequest reads back the session's pull request for the mark-ready

@@ -508,7 +508,11 @@ func (s *Service) builderEnv(ctx context.Context, claimed store.ClaimedAgentRepo
 		repoEnvironmentEnv: repoEnvironmentJSON(claimed.Environment),
 	}, tier, b.WorkspaceID, b.ID)
 	withCreatedAt(env, b.CreatedAt)
-	env, _, err = s.withSecrets(ctx, b.WorkspaceID, b.Repo, nil, nil, env)
+	scoped, err := s.scopedSecretsFor(ctx, b.WorkspaceID, b.Repo, nil)
+	if err != nil {
+		return nil, err
+	}
+	env, _, err = s.withSecrets(ctx, b.WorkspaceID, nil, scoped, nil, env)
 	return env, err
 }
 

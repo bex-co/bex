@@ -23,8 +23,9 @@ import { createUpdateMapper } from "./acp-map.js";
 import { resolveContinuity, type ContinuityRung } from "./continuity.js";
 import {
   deliveryNudge,
-  readGitFacts,
-  undeliveredFacts,
+  deliveryStatus,
+  reviewNudge,
+  reviewStatus,
   type DeliveryStatus,
 } from "./delivery-check.js";
 import { stampSourceTimestamp } from "./timestamp.js";
@@ -94,13 +95,8 @@ async function checkoutFacts(
   config: AgentDriverConfig,
 ): Promise<DeliveryStatus | undefined> {
   if (!config.deliver) return undefined;
-  return within(
-    readGitFacts(config).then((facts) => ({
-      ...facts,
-      undelivered: undeliveredFacts(facts, config),
-    })),
-    endFactsMs,
-  ).catch(() => undefined);
+  if (config.reviewPrNumber) return reviewStatus(config, false);
+  return within(deliveryStatus(config), endFactsMs).catch(() => undefined);
 }
 
 const maxSessionLogBytes = 16 << 20;
@@ -393,6 +389,8 @@ export async function runHeadlessTurn(
     await turnLog.open();
     // A result recorded by an earlier run in this rootfs is not this turn's.
     if (config.outputSchema) await rm(config.resultRecordPath, { force: true });
+    if (config.reviewPrNumber)
+      await rm(config.reviewRecordPath, { force: true });
     await writeStatus(config.statusPath, { state: "running" });
     // createUIMessageStream's onError swallows an execute() throw into an error
     // chunk, so the consume loop below would otherwise resolve normally on an
@@ -529,17 +527,26 @@ export async function runHeadlessTurn(
             if (config.deliver) {
               // Delivery check before the provider stops, so the one nudge
               // continues the same ACP session with the agent's full context.
-              let facts = await readGitFacts(config);
-              let reasons = undeliveredFacts(facts, config);
-              if (reasons.length > 0) {
+              // A review's first turn owes the review; a later message may
+              // only ask about it.
+              const check = () =>
+                config.reviewPrNumber
+                  ? reviewStatus(config, turn === 1)
+                  : deliveryStatus(config);
+              delivery = await check();
+              if (delivery.undelivered.length > 0) {
                 for (const chunk of mapper.flush()) writer.write(chunk);
                 promptResponse = await sendPrompt(
-                  deliveryNudge(reasons, config.branch, config.prTakeover),
+                  config.reviewPrNumber
+                    ? reviewNudge
+                    : deliveryNudge(
+                        delivery.undelivered,
+                        config.branch,
+                        config.prTakeover,
+                      ),
                 );
-                facts = await readGitFacts(config);
-                reasons = undeliveredFacts(facts, config);
+                delivery = await check();
               }
-              delivery = { ...facts, undelivered: reasons };
             }
             for (const chunk of mapper.flush()) writer.write(chunk);
             if (cutShort) throw cutShort;

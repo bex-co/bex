@@ -31,7 +31,12 @@
 import { readFile } from "node:fs/promises";
 import { describeError } from "./errors.js";
 import { writeJsonAtomic } from "./fs-util.js";
-import { postToGateway, type ToolError } from "./gateway.js";
+import {
+  invalid,
+  postPullRequestVerb,
+  upstreamError,
+  type Refused,
+} from "./gateway.js";
 
 export const markPullRequestReadyToolName = "mark_pull_request_ready";
 export const mergePullRequestToolName = "merge_pull_request";
@@ -39,7 +44,6 @@ export const mergePullRequestToolName = "merge_pull_request";
 export const maxCommitTitleRunes = 256;
 export const maxCommitMessageBytes = 60_000;
 export const mergeMethods = ["merge", "squash", "rebase"] as const;
-const requestTimeoutMs = 60_000;
 
 const onlyWhenAsked =
   "Use it only when the task or a person's message asks for it.";
@@ -200,21 +204,13 @@ const laterOutcomes = [
   "autoMergeDisabled",
 ] as const;
 
-type Outcome<T> = { ok: true; result: T } | { ok: false; error: ToolError };
-
-function invalid(message: string): { ok: false; error: ToolError } {
-  return { ok: false, error: { code: "invalid_request", message } };
-}
-
-function upstreamError(message: string): { ok: false; error: ToolError } {
-  return { ok: false, error: { code: "upstream_error", message } };
-}
+type Outcome<T> = { ok: true; result: T } | Refused;
 
 // validNumber reads an optional pull request number, a positive integer, as
 // the request body's part: {number}, or {} when it is absent.
 function validNumber(
   number: unknown,
-): { ok: false; error: ToolError } | { ok: true; input: { number?: number } } {
+): Refused | { ok: true; input: { number?: number } } {
   if (number === undefined) return { ok: true, input: {} };
   if (
     typeof number !== "number" ||
@@ -230,7 +226,7 @@ function validNumber(
 // and returns the request body to send.
 export function validateReadyInput(
   args: unknown,
-): { ok: false; error: ToolError } | { ok: true; input: { number?: number } } {
+): Refused | { ok: true; input: { number?: number } } {
   if (args === undefined || args === null) return { ok: true, input: {} };
   if (typeof args !== "object" || Array.isArray(args)) {
     return invalid("arguments must be an object");
@@ -259,7 +255,7 @@ export interface MergeInput {
 // request body to send.
 export function validateMergeInput(
   args: unknown,
-): { ok: false; error: ToolError } | { ok: true; input: MergeInput } {
+): Refused | { ok: true; input: MergeInput } {
   if (args === undefined || args === null) return { ok: true, input: {} };
   if (typeof args !== "object" || Array.isArray(args)) {
     return invalid("arguments must be an object");
@@ -346,33 +342,6 @@ export function validateMergeInput(
   return { ok: true, input: { ...named, ...input } };
 }
 
-async function post(
-  endpoint: string,
-  label: string,
-  body: object,
-): Promise<
-  | { ok: true; payload: Record<string, unknown> }
-  | { ok: false; error: ToolError }
-> {
-  if (!endpoint) {
-    return upstreamError(`this session has no ${label} configured`);
-  }
-  const reply = await postToGateway(
-    endpoint,
-    {
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-    },
-    { label, fallbackCode: "upstream_error", timeoutMs: requestTimeoutMs },
-  );
-  if (!reply.ok) return reply;
-  const payload = reply.payload;
-  if (!payload || typeof payload !== "object") {
-    return upstreamError(`${label} returned an unexpected response`);
-  }
-  return { ok: true, payload: payload as Record<string, unknown> };
-}
-
 export async function markPullRequestReady(
   args: unknown,
   env: NodeJS.ProcessEnv = process.env,
@@ -380,7 +349,7 @@ export async function markPullRequestReady(
   const checked = validateReadyInput(args);
   if (!checked.ok) return checked;
   const label = "pull-request ready endpoint";
-  const reply = await post(
+  const reply = await postPullRequestVerb(
     env.BEX_PR_READY_ENDPOINT || "",
     label,
     checked.input,
@@ -408,7 +377,7 @@ export async function mergePullRequest(
   const checked = validateMergeInput(args);
   if (!checked.ok) return checked;
   const label = "pull-request merge endpoint";
-  const reply = await post(
+  const reply = await postPullRequestVerb(
     env.BEX_PR_MERGE_ENDPOINT || "",
     label,
     checked.input,

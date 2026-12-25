@@ -1684,6 +1684,13 @@ func startControlPlaneServer(ctx context.Context, cfg *Config, st *store.PGStore
 				PullRequests: pullRequests,
 				Nonce:        st,
 			})
+			// ADR047 D11: the one review a turn of a session started by
+			// `/bex review`, on the PR its durable record names.
+			internalRoot.Handle(agentsession.InternalPullRequestReviewPath, &agentsession.PullRequestReviewHandler{
+				Secret:       []byte(cfg.SandboxExecSecret),
+				PullRequests: pullRequests,
+				Nonce:        st,
+			})
 			// w10/m538: the agent marks its own PR ready and merges it, when
 			// its task asks. Each has its own MAC domain; the PR number and
 			// the pinned head come from the durable session, never the request.

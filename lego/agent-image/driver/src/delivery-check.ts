@@ -31,6 +31,7 @@ import {
   type DeliveryBaseline,
 } from "./git-setup.js";
 import { toolName } from "./mcp-bex.js";
+import { submitReviewToolName } from "./submit-review.js";
 
 export interface GitFacts {
   dirty: boolean;
@@ -93,8 +94,8 @@ async function prLacksPushedHead(
 }
 
 // readPrRecord reads what the bex MCP tools recorded this turn: the pull
-// request, and the head merge_pull_request merged (mergedHead "" unless it
-// merged).
+// request, or the review of one, and the head merge_pull_request merged
+// (mergedHead "" unless it merged).
 async function readPrRecord(
   recordPath: string,
 ): Promise<{ url: string; number: number | null; mergedHead: string }> {
@@ -245,6 +246,46 @@ export function undeliveredFacts(
   }
   return reasons;
 }
+
+// deliveryStatus is what the session's turn left undelivered in its checkout.
+export async function deliveryStatus(
+  config: DeliveryCheckConfig,
+): Promise<DeliveryStatus> {
+  const facts = await readGitFacts(config);
+  return { ...facts, undelivered: undeliveredFacts(facts, config) };
+}
+
+// reviewStatus is the DeliveryStatus of a session that reviews a pull request
+// (ADR047 D11): it can push nothing, so whatever is in its checkout is
+// scratch, and all it can leave undelivered is the review the turn owes.
+export async function reviewStatus(
+  config: {
+    reviewPrNumber: number | null;
+    reviewRecordPath: string;
+    baseBranch: string;
+  },
+  owed: boolean,
+): Promise<DeliveryStatus> {
+  const missing =
+    owed && (await readPrRecord(config.reviewRecordPath)).url === "";
+  return {
+    dirty: false,
+    unpushedCommits: 0,
+    remoteHead: "",
+    baseBranch: config.baseBranch,
+    prRecorded: false,
+    prUrl: "",
+    prNumber: null,
+    prBehind: false,
+    undelivered: missing
+      ? [`no review was posted on pull request #${config.reviewPrNumber}`]
+      : [],
+  };
+}
+
+export const reviewNudge =
+  `Your review is not posted yet. Call \`${submitReviewToolName}\` with your summary and findings, ` +
+  "or explain why not.";
 
 export function deliveryNudge(
   reasons: string[],

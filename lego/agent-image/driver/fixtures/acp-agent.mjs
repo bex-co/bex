@@ -149,16 +149,36 @@ function deliveryBehavior(promptIndex) {
 // that calls submit_result with final:true, simulated by writing the bex MCP
 // server's driver-owned result record. ACP_FIXTURE_RESULT picks when:
 // "first" on the task prompt, "on-reminder" only once the driver reminds it,
-// anything else (or unset) never.
+// anything else (or unset) never. ACP_FIXTURE_REVIEW does the same for
+// submit_pull_request_review's record (ADR047 D11).
 function resultBehavior(promptIndex) {
-  const mode = process.env.ACP_FIXTURE_RESULT;
-  const record = bexEnv("BEX_RESULT_RECORD_PATH");
+  recordOn(
+    promptIndex,
+    process.env.ACP_FIXTURE_RESULT,
+    "BEX_RESULT_RECORD_PATH",
+    {
+      final: true,
+    },
+  );
+  recordOn(
+    promptIndex,
+    process.env.ACP_FIXTURE_REVIEW,
+    "BEX_REVIEW_RECORD_PATH",
+    {
+      url: "https://github.com/acme/widgets/pull/7#pullrequestreview-1",
+      number: 7,
+    },
+  );
+}
+
+function recordOn(promptIndex, mode, variable, content) {
+  const record = bexEnv(variable);
   if (!mode || !record) return;
   if (
     (mode === "first" && promptIndex === 0) ||
     (mode === "on-reminder" && promptIndex === 1)
   ) {
-    writeFileSync(record, JSON.stringify({ final: true }));
+    writeFileSync(record, JSON.stringify(content));
   }
 }
 

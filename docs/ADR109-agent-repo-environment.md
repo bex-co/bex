@@ -79,7 +79,7 @@ When the repository has checks, the prompt overlay (ADR090) lists them and asks 
 - Postgres `agent_repo_environments (workspace_id, repo, setup jsonb, checks jsonb, updated_at)`.
 - Admins (`can_manage`) write; members who can start sessions (`can_create`) read, since the environment shapes their sessions.
 - REST: `GET /v1/agent-repo-environments`, `PUT|DELETE /v1/agent-repo-environments/{owner}/{repo}`. GraphQL: `agentRepoEnvironments`, `setAgentRepoEnvironment`, `deleteAgentRepoEnvironment`. MCP: `list_agent_repo_environments`, `set_agent_repo_environment`, `delete_agent_repo_environment`. Refusals: `AGENT_REPO_ENVIRONMENT_INVALID` (shape or limits), `AGENT_REPO_ENVIRONMENT_LIMIT_EXCEEDED` (repositories), `AGENT_REPO_ENVIRONMENT_NOT_FOUND`.
-- Dispatch passes the session repository's environment to the driver as `BEX_REPO_ENVIRONMENT` (JSON); a session with no repository, or a repository with no environment, gets none and runs exactly as before.
+- Dispatch passes the session repository's environment to the driver as `BEX_REPO_ENVIRONMENT` (JSON); a session with no repository, or a repository with no environment, gets none and runs exactly as before. A `/bex review` session gets none either: it runs no setup and no checks (w9-routine/167, [ADR047 D11](ADR047-cloud-coding-agent-sessions.md#d11--pr-feedback-steers-the-session-w9-routinem344-2026-11-12)).
 - Dashboard: Agent settings → Repository environments.
 
 ## Consequences

@@ -270,8 +270,9 @@ func (c *Client) MintSessionInstallationToken(ctx context.Context, installationI
 	return c.mintRepositoryWriteToken(ctx, installationID, repository)
 }
 
-// MintRepositoryReadToken mints a repository environment build's clone
-// credential (ADR111): contents read-only, so the token cannot push whatever
+// MintRepositoryReadToken mints the clone credential of a repository
+// environment build (ADR111) and of a session that reviews a pull request
+// (ADR047 D11): contents read-only, so the token cannot push whatever
 // the gateway lets through.
 func (c *Client) MintRepositoryReadToken(ctx context.Context, installationID int64, repository string) (InstallationToken, error) {
 	return c.mintRepositoryToken(ctx, installationID, repository, map[string]string{"contents": "read"})

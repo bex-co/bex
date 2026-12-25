@@ -153,18 +153,34 @@ export function childWaitSeconds(
 // URL, ADR094 D5) and spawn_session, get_child_session and the coordinator
 // tools when the session can still start children (the Pod-bound spawn URL,
 // ADR102 D9). The gateway authenticates the source Pod, so no secret is
-// passed.
+// passed. A session that reviews a pull request (ADR047 D11) gets
+// submit_pull_request_review (/pull-request/review) in place of the four
+// pull-request tools, which the platform refuses it.
 export function bexMcpServers(config: BexServerConfig): McpServerStdio[] {
   const env: Array<{ name: string; value: string }> = [];
   if (config.deliver && config.repoUrl) {
     const pullRequest = `${config.repoUrl.replace(/\/+$/, "")}/pull-request`;
-    env.push(
-      { name: "BEX_PR_ENDPOINT", value: pullRequest },
-      { name: "BEX_PR_RECORD_PATH", value: config.prRecordPath },
-      { name: "BEX_PR_COMMENT_ENDPOINT", value: `${pullRequest}/comment` },
-      { name: "BEX_PR_READY_ENDPOINT", value: `${pullRequest}/ready` },
-      { name: "BEX_PR_MERGE_ENDPOINT", value: `${pullRequest}/merge` },
-    );
+    if (config.reviewPrNumber) {
+      env.push(
+        { name: "BEX_PR_REVIEW_ENDPOINT", value: `${pullRequest}/review` },
+        {
+          name: "BEX_REVIEW_COMMIT",
+          value: config.deliveryBaseline?.baseOid ?? "",
+        },
+        {
+          name: "BEX_REVIEW_RECORD_PATH",
+          value: config.reviewRecordPath ?? "",
+        },
+      );
+    } else {
+      env.push(
+        { name: "BEX_PR_ENDPOINT", value: pullRequest },
+        { name: "BEX_PR_RECORD_PATH", value: config.prRecordPath },
+        { name: "BEX_PR_COMMENT_ENDPOINT", value: `${pullRequest}/comment` },
+        { name: "BEX_PR_READY_ENDPOINT", value: `${pullRequest}/ready` },
+        { name: "BEX_PR_MERGE_ENDPOINT", value: `${pullRequest}/merge` },
+      );
+    }
   }
   if (config.shareUrl) {
     env.push({ name: "BEX_SHARE_ENDPOINT", value: config.shareUrl });
@@ -209,6 +225,9 @@ type BexServerConfig = Pick<
       | "spawnUrl"
       | "profile"
       | "toolCallTimeoutMs"
+      | "reviewPrNumber"
+      | "reviewRecordPath"
+      | "deliveryBaseline"
     >
   >;
 

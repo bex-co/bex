@@ -146,11 +146,16 @@ func childRepo(parent store.AgentSession, requested string) (string, error) {
 }
 
 // verifiedParent re-reads the session the gateway named and holds the Pod to
-// the same current-sandbox rule as every other gateway verb.
+// the same current-sandbox rule as every other gateway verb. A session that
+// reviews a pull request (ADR047 D11) gets no child-session verb: a child,
+// one a person started under it too, can push and merge, which it may not.
 func (s *Service) verifiedParent(ctx context.Context, envelope agentsession.SpawnEnvelope) (store.AgentSession, error) {
 	record, err := s.Store.GetAgentSession(ctx, envelope.SessionID)
 	if err != nil || !agentsession.CurrentSandboxCaller(record, envelope.Workspace, envelope.PodName, envelope.PodUID) {
 		return store.AgentSession{}, agentsession.NewSpawnError(agentsession.SpawnForbidden, "this session is not running a sandbox")
+	}
+	if record.IsReview() {
+		return store.AgentSession{}, agentsession.NewSpawnError(agentsession.SpawnForbidden, "a session that reviews a pull request cannot start or reach child sessions")
 	}
 	return record, nil
 }
@@ -340,10 +345,11 @@ func (s *Service) childView(ctx context.Context, childID string) (agentsession.C
 }
 
 // withSpawnEnv gives a session that can still spawn its Pod-bound spawn URL.
-// A session at the depth limit gets none, so the agent is never offered a tool
-// that can only fail. The URL carries no credential.
+// A session at the depth limit, or one that reviews a pull request, gets none,
+// so the agent is never offered a tool that can only fail. The URL carries no
+// credential.
 func (s *Service) withSpawnEnv(env map[string]string, record store.AgentSession) map[string]string {
-	if record.Depth >= store.MaxAgentSessionDepth {
+	if record.Depth >= store.MaxAgentSessionDepth || record.IsReview() {
 		return env
 	}
 	url, err := agentsession.SpawnURL(s.gitProxyURL(), store.SandboxNamespace(record.WorkspaceID), record.ID)

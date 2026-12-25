@@ -36,7 +36,8 @@ import (
 // The reads and writes the PR feedback loop needs (ADR047 D11): who may steer
 // (the commenter's repository permission), what a review said (its body and
 // inline comments), why CI failed (a suite's check runs), and the agent's
-// reply on its own pull request. A `/bex` takeover also reads the pull
+// reply on its own pull request, or its review of the one it was asked to
+// review. A `/bex` takeover also reads the pull
 // request, acknowledges the comment with a reaction, and fast-forwards the
 // pull request's branch to the session's.
 
@@ -414,5 +415,55 @@ func (c *Client) CreateIssueComment(ctx context.Context, installationID int64, o
 	}
 	err := c.repoJSON(ctx, installationID, repo, map[string]string{"pull_requests": "write"}, http.MethodPost,
 		fmt.Sprintf("%s/issues/%d/comments", c.repoURL(owner, repo), number), map[string]string{"body": body}, http.StatusCreated, &out)
+	return out.URL, err
+}
+
+// reviewCommand is the `/bex` task that, alone, asks for a review.
+const reviewCommand = "review"
+
+// BexReviewCommand reports whether body is a `/bex review` comment, in any
+// case: the command and that one word. More text after it is an ordinary
+// `/bex` task.
+func BexReviewCommand(body string) bool {
+	task, ok := BexCommand(body)
+	return ok && strings.EqualFold(task, reviewCommand)
+}
+
+// ReviewDraft is a pull request review to post: its summary, the commit it
+// was written against and its inline comments.
+type ReviewDraft struct {
+	CommitSHA string               `json:"commit_id"`
+	Body      string               `json:"body"`
+	Comments  []ReviewDraftComment `json:"comments,omitempty"`
+}
+
+// ReviewDraftComment is one inline comment on Line of Path in the diff, or on
+// StartLine to Line. Side is RIGHT for the new file and LEFT for the old one.
+type ReviewDraftComment struct {
+	Path      string `json:"path"`
+	Line      int    `json:"line"`
+	Side      string `json:"side"`
+	StartLine int    `json:"start_line,omitempty"`
+	StartSide string `json:"start_side,omitempty"`
+	Body      string `json:"body"`
+}
+
+// CreateCommentReview posts draft as one review of the pull request and
+// returns its URL. The event is always COMMENT, so it neither approves nor
+// blocks a merge. An installation that has not granted Pull requests write is
+// ErrPermissionNotGranted, never the 422 that means a comment is misplaced.
+func (c *Client) CreateCommentReview(ctx context.Context, installationID int64, owner, repo string, number int, draft ReviewDraft) (string, error) {
+	var out struct {
+		URL string `json:"html_url"`
+	}
+	token, err := c.repoToken(ctx, installationID, repo, map[string]string{"pull_requests": "write"})
+	if err != nil {
+		return "", notGranted(err)
+	}
+	err = c.tokenJSON(ctx, token, http.MethodPost, fmt.Sprintf("%s/pulls/%d/reviews", c.repoURL(owner, repo), number),
+		struct {
+			ReviewDraft
+			Event string `json:"event"`
+		}{draft, "COMMENT"}, http.StatusOK, &out)
 	return out.URL, err
 }

@@ -209,6 +209,32 @@ func TestSpawnSessionLimitsSurfaceTheirNamedCodes(t *testing.T) {
 	}
 }
 
+// A session that reviews a pull request may not start a child, nor reach one a
+// person started under it: the child can push, which the review may not (ADR047
+// D11).
+func TestSpawnSessionRefusesAReview(t *testing.T) {
+	e := newLineageEnv(t)
+	req := e.input("")
+	req.Branch = ""
+	req.Review = &PRReview{Number: 8, HeadRef: "feature/x", Origin: store.AgentSessionFeedback{SourceKey: "comment:1", Kind: store.FeedbackPRComment, Author: "alice-gh", Body: "> /bex review"}}
+	review, err := e.svc.Create(caller("alice"), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.spawn(t, review.ID, agentsession.SpawnContent{Task: "push it"}); spawnCode(err) != agentsession.SpawnForbidden {
+		t.Fatalf("a review spawning = %v, want forbidden", err)
+	}
+	if kids := e.children(t, review.ID); len(kids) != 0 {
+		t.Fatalf("a refused spawn created %d children", len(kids))
+	}
+	child := e.create(t, review.ID)
+	envelope := e.pod(t, review.ID)
+	envelope.ChildID, envelope.Message = child.ID, &agentsession.SpawnMessage{Prompt: "push it"}
+	if _, err := e.svc.MessageChildSession(context.Background(), envelope); spawnCode(err) != agentsession.SpawnForbidden {
+		t.Fatalf("a review messaging a person's child = %v, want forbidden", err)
+	}
+}
+
 func TestSpawnSessionRepoStaysTheParents(t *testing.T) {
 	e := newLineageEnv(t)
 	parent := e.create(t, "")

@@ -313,3 +313,111 @@ func TestPGAgentSessionConcurrentTakeoversStartOne(t *testing.T) {
 		t.Fatalf("created %d, refused as owned %d; want 1 and %d", created, owned, racers-1)
 	}
 }
+
+// A review session records the pull request it reviews and owns none: nothing
+// on that pull request reaches it, the pull request can still be taken over,
+// the comment that started it is found however late it is redelivered, and
+// each turn posts one review.
+func TestPGAgentSessionReviewCreate(t *testing.T) {
+	s, pool, tenant := agentSessionPGStore(t, "agent-session-review")
+	ctx := context.Background()
+	ws := []string{tenant.ID}
+	origin := AgentSessionFeedback{SourceKey: "comment:9101", Kind: FeedbackPRComment, Actor: "alice", Author: "alice-gh",
+		URL: "https://github.com/bex-co/reviewed/pull/8#issuecomment-9101", Body: "> /bex review"}
+	in := AgentSession{WorkspaceID: tenant.ID, Repo: "bex-co/reviewed", InitialPrompt: "review it", CreatedBy: "alice",
+		ReviewPR: 8, ReviewHeadRef: "feature/fix-login", InitialOrigin: &origin}
+	if found, err := s.HasPullRequestReviewFrom(ctx, ws, "bex-co/reviewed", 8, "comment:9101"); err != nil || found {
+		t.Fatalf("before the review: %v %v", found, err)
+	}
+	session, err := s.CreateAgentSession(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.GetAgentSession(ctx, session.ID); err != nil || !got.IsReview() || got.ReviewPR != 8 || got.ReviewHeadRef != "feature/fix-login" ||
+		got.PRNumber != 0 || got.IsTakeover() || got.Branch != DefaultAgentBranchPrefix+got.ID {
+		t.Fatalf("review row = %+v %v", got, err)
+	}
+	if _, err := s.FindAgentSessionForPullRequest(ctx, ws, "bex-co/reviewed", 8); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("the review owns its pull request: %v", err)
+	}
+	for name, tc := range map[string]struct {
+		workspaces []string
+		repo       string
+		number     int
+		key        string
+		want       bool
+	}{
+		"the comment":                 {ws, "Bex-Co/Reviewed", 8, "comment:9101", true},
+		"another comment":             {ws, "bex-co/reviewed", 8, "comment:9102", false},
+		"another pull request":        {ws, "bex-co/reviewed", 9, "comment:9101", false},
+		"another repository":          {ws, "bex-co/other", 8, "comment:9101", false},
+		"another workspace":           {[]string{"tea-elsewhere"}, "bex-co/reviewed", 8, "comment:9101", false},
+		"no connected workspace":      {nil, "bex-co/reviewed", 8, "comment:9101", false},
+		"a repository name with a 0":  {ws, "bex-co/\x00", 8, "comment:9101", false},
+		"a pull request number below": {ws, "bex-co/reviewed", 0, "comment:9101", false},
+	} {
+		if found, err := s.HasPullRequestReviewFrom(ctx, tc.workspaces, tc.repo, tc.number, tc.key); err != nil || found != tc.want {
+			t.Errorf("%s: found = %v %v, want %v", name, found, err, tc.want)
+		}
+	}
+	if delivered, err := s.ListDeliveredFeedback(ctx, session.ID); err != nil || len(delivered) != 1 || *delivered[0].DeliveredTurn != 1 {
+		t.Fatalf("turn-1 origin = %+v %v", delivered, err)
+	}
+	// Another session may work on the pull request meanwhile.
+	if _, err := s.CreateAgentSession(ctx, AgentSession{WorkspaceID: tenant.ID, Repo: "bex-co/reviewed", InitialPrompt: "fix it",
+		TakeoverPR: 8, TakeoverHeadRef: "feature/fix-login", PRNumber: 8, PRURL: "https://github.com/bex-co/reviewed/pull/8", TakeoverScope: ws}); err != nil {
+		t.Fatalf("a takeover beside the review: %v", err)
+	}
+
+	// One review a turn, given back when GitHub took none.
+	claim := func(want bool) int {
+		t.Helper()
+		turn, claimed, err := s.ClaimAgentSessionReview(ctx, session.ID)
+		if err != nil || claimed != want {
+			t.Fatalf("claim = %d %v %v, want %v", turn, claimed, err, want)
+		}
+		return turn
+	}
+	if turn := claim(true); turn != 1 {
+		t.Fatalf("claimed turn %d, want 1", turn)
+	}
+	claim(false)
+	if err := s.ReleaseAgentSessionReview(ctx, session.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	claim(true)
+	if _, err := pool.Exec(ctx, `UPDATE agent_sessions SET turns=2 WHERE id=$1`, session.ID); err != nil {
+		t.Fatal(err)
+	}
+	claim(true)
+	// A late release of an earlier turn's claim gives nothing back.
+	if err := s.ReleaseAgentSessionReview(ctx, session.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	claim(false)
+
+	plain, err := s.CreateAgentSession(ctx, AgentSession{WorkspaceID: tenant.ID, Repo: "bex-co/reviewed", InitialPrompt: "x"})
+	if err != nil || plain.IsReview() {
+		t.Fatalf("plain row = %+v %v", plain, err)
+	}
+	if _, claimed, err := s.ClaimAgentSessionReview(ctx, plain.ID); err != nil || claimed {
+		t.Fatalf("a session that reviews nothing claimed a review: %v %v", claimed, err)
+	}
+	for name, mutate := range map[string]func(*AgentSession){
+		"no head ref":        func(in *AgentSession) { in.ReviewHeadRef = "" },
+		"no repository":      func(in *AgentSession) { in.Repo = "" },
+		"its own PR":         func(in *AgentSession) { in.PRNumber = 8 },
+		"a takeover as well": func(in *AgentSession) { in.TakeoverPR, in.TakeoverHeadRef, in.PRNumber = 8, "x", 8 },
+	} {
+		bad := in
+		mutate(&bad)
+		if _, err := s.CreateAgentSession(ctx, bad); !errors.Is(err, ErrInvalid) {
+			t.Errorf("a review with %s = %v, want ErrInvalid", name, err)
+		}
+	}
+	for _, set := range []string{`review_pr_number=3`, `review_head_ref='x'`, `reviewed_turn=1`} {
+		if _, err := pool.Exec(ctx, `UPDATE agent_sessions SET `+set+` WHERE id=$1`, plain.ID); err == nil {
+			t.Errorf("the schema accepted %s on a session that reviews nothing", set)
+		}
+	}
+}

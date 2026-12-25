@@ -67,6 +67,12 @@ func (credentialSessions) RecordPullRequestMergeMarks(context.Context, []string,
 	return 0, nil
 }
 
+func (credentialSessions) ClaimAgentSessionReview(context.Context, string) (int, bool, error) {
+	return 1, true, nil
+}
+
+func (credentialSessions) ReleaseAgentSessionReview(context.Context, string, int) error { return nil }
+
 type credentialGitHub struct{ calls, apiCalls, apiWriteCalls int }
 
 func (g *credentialGitHub) MintRepositoryAPIWriteToken(context.Context, int64, string) (github.InstallationToken, error) {

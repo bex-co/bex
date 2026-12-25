@@ -147,6 +147,13 @@ export interface AgentDriverConfig {
   // its branch started from the pull request's branch (BEX_AGENT_BASE_BRANCH),
   // which the PR tool fast-forwards to the pushed session branch.
   prTakeover: boolean;
+  // The pull request a `/bex review` comment started the session to review
+  // (ADR047 D11), null for every other session. Its branch started from the
+  // pull request's branch, and it may change nothing on GitHub but the one
+  // review a turn its bex MCP tool posts; the platform refuses the rest.
+  reviewPrNumber: number | null;
+  // Driver-owned file where the bex MCP server records the posted review.
+  reviewRecordPath: string;
   exitAfterTurn: boolean;
   // The sandbox is one bex-api started for a person's editor (ADR054 D8): it
   // checks out the workspace, reports "ready" and runs no turn.
@@ -394,6 +401,7 @@ type DriverPaths = Pick<
   | "statusPath"
   | "prRecordPath"
   | "resultRecordPath"
+  | "reviewRecordPath"
   | "pythonPaths"
 >;
 
@@ -407,6 +415,7 @@ function driverPaths(env: NodeJS.ProcessEnv): DriverPaths {
     statusPath,
     prRecordPath: path.join(path.dirname(statusPath), "pull-request.json"),
     resultRecordPath: path.join(path.dirname(statusPath), "result.json"),
+    reviewRecordPath: path.join(path.dirname(statusPath), "review.json"),
     pythonPaths: imagePythonPaths,
   };
 }
@@ -548,6 +557,11 @@ export function loadConfig(
     existingPrState: pullRequestState(env.BEX_AGENT_PR_STATE),
     prTakeover:
       env.BEX_AGENT_PR_TAKEOVER === "1" && Boolean(env.BEX_AGENT_PR_URL),
+    reviewPrNumber:
+      optionalNonNegativeInt(
+        env.BEX_AGENT_REVIEW_PR_NUMBER,
+        "BEX_AGENT_REVIEW_PR_NUMBER",
+      ) || null,
     exitAfterTurn: env.BEX_AGENT_EXIT_AFTER_TURN === "1",
     editor: env.BEX_AGENT_EDITOR === "1",
     ...turnBounds(env),

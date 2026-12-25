@@ -105,3 +105,48 @@ export async function postToGateway(
   }
   return { ok: true, payload };
 }
+
+export interface Refused {
+  ok: false;
+  error: ToolError;
+}
+
+export function invalid(message: string): Refused {
+  return { ok: false, error: { code: "invalid_request", message } };
+}
+
+export function upstreamError(message: string): Refused {
+  return { ok: false, error: { code: "upstream_error", message } };
+}
+
+const pullRequestVerbTimeoutMs = 60_000;
+
+// postPullRequestVerb posts body as JSON to one of the pull-request verbs
+// beside the Git proxy and returns the JSON object it answers.
+export async function postPullRequestVerb(
+  endpoint: string,
+  label: string,
+  body: object,
+): Promise<{ ok: true; payload: Record<string, unknown> } | Refused> {
+  if (!endpoint) {
+    return upstreamError(`this session has no ${label} configured`);
+  }
+  const reply = await postToGateway(
+    endpoint,
+    {
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    },
+    {
+      label,
+      fallbackCode: "upstream_error",
+      timeoutMs: pullRequestVerbTimeoutMs,
+    },
+  );
+  if (!reply.ok) return reply;
+  const payload = reply.payload;
+  if (!payload || typeof payload !== "object") {
+    return upstreamError(`${label} returned an unexpected response`);
+  }
+  return { ok: true, payload: payload as Record<string, unknown> };
+}

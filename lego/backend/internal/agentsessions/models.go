@@ -249,8 +249,11 @@ type CreateRequest struct {
 	// Takeover makes the session take over an existing pull request. Only the
 	// PR intake sets it, for a `/bex` comment; no client surface decodes it.
 	Takeover *PRTakeover `json:"-"`
+	// Review makes the session review a pull request and change nothing. Only
+	// the internal PR intake sets it; no surface reads it.
+	Review *PRReview `json:"-"`
 	// platformKey marks an IdempotencyKey bex minted itself (a spawn, a
-	// takeover or an automation run), which may use the namespaces a client
+	// takeover, a review or an automation run), which may use the namespaces a client
 	// key may not.
 	platformKey bool
 	// invalid is an argument the GraphQL adapter could not read (an

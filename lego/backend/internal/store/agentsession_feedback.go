@@ -102,6 +102,42 @@ func (s *PGStore) FindAgentSessionsForHead(ctx context.Context, workspaceIDs []s
 		workspaceIDs, repo, sha)
 }
 
+// HasPullRequestReviewFrom reports whether a session in one of workspaceIDs
+// already reviews pull request prNumber of repo because of the comment keyed
+// sourceKey: a redelivery, however late, starts no second review.
+func (s *PGStore) HasPullRequestReviewFrom(ctx context.Context, workspaceIDs []string, repo string, prNumber int, sourceKey string) (bool, error) {
+	if !textBindable(repo) || prNumber <= 0 || len(workspaceIDs) == 0 {
+		return false, nil
+	}
+	var found bool
+	err := s.Pool.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM agent_sessions s
+		JOIN agent_session_feedback f ON f.session_id = s.id
+		WHERE s.repo = lower($2) AND s.review_pr_number = $3 AND s.workspace_id = ANY($1) AND f.source_key = $4)`,
+		workspaceIDs, repo, prNumber, sourceKey).Scan(&found)
+	return found, err
+}
+
+// ClaimAgentSessionReview takes the review session's current turn's one
+// review before it is posted; claimed is false when that turn already posted
+// one. ReleaseAgentSessionReview gives it back when GitHub took no review.
+func (s *PGStore) ClaimAgentSessionReview(ctx context.Context, id string) (turn int, claimed bool, err error) {
+	err = s.Pool.QueryRow(ctx, `
+		UPDATE agent_sessions SET reviewed_turn = turns
+		WHERE id = $1 AND review_pr_number > 0 AND reviewed_turn < turns
+		RETURNING turns`, id).Scan(&turn)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, false, nil
+	}
+	return turn, err == nil, err
+}
+
+// ReleaseAgentSessionReview undoes turn's ClaimAgentSessionReview.
+func (s *PGStore) ReleaseAgentSessionReview(ctx context.Context, id string, turn int) error {
+	_, err := s.Pool.Exec(ctx, `UPDATE agent_sessions SET reviewed_turn = $2 - 1 WHERE id = $1 AND reviewed_turn = $2`, id, turn)
+	return err
+}
+
 // QueueAgentSessionFeedback adds one piece of feedback; inserted is false when
 // the same source was already queued for the session (a redelivery).
 func (s *PGStore) QueueAgentSessionFeedback(ctx context.Context, f AgentSessionFeedback) (bool, error) {

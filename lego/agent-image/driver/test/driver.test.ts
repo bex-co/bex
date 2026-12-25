@@ -86,6 +86,13 @@ test("configuration accepts only operator-owned adapter paths", () => {
     loadConfig(hosted({ BEX_AGENT_PR_TAKEOVER: "1" })).prTakeover,
     false,
   );
+  // ADR047 D11: the pull request a `/bex review` session reviews.
+  assert.equal(config.reviewPrNumber, null);
+  assert.equal(config.reviewRecordPath, "/var/run/bex-agent/review.json");
+  assert.equal(
+    loadConfig(hosted({ BEX_AGENT_REVIEW_PR_NUMBER: "7" })).reviewPrNumber,
+    7,
+  );
   // w10/052: the recorded pull request's state; absent or unknown is open.
   assert.equal(config.existingPrState, "open");
   for (const state of ["open", "merged", "closed"] as const) {

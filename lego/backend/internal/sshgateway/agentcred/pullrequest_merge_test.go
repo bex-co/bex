@@ -78,6 +78,12 @@ func (mergeSessions) RecordPullRequestMergeMarks(context.Context, []string, stri
 	return 1, nil
 }
 
+func (mergeSessions) ClaimAgentSessionReview(context.Context, string) (int, bool, error) {
+	return 1, true, nil
+}
+
+func (mergeSessions) ReleaseAgentSessionReview(context.Context, string, int) error { return nil }
+
 // mergeHarness is prHarness with the mark-ready and merge verbs wired over
 // the same signed hop and the same Pod table; GitHub's PR #7 is a draft at
 // mergeHead.

@@ -90,6 +90,34 @@ func (b *Broker) servePullRequestComment(w http.ResponseWriter, r *http.Request,
 	b.answerPullRequestVerb(w, admitted, agentsession.AuditVerbPullRequestComment, admitted.verified.Repository, agentsession.NewPullRequestCommentError, response, err)
 }
 
+// servePullRequestReview is the review twin of servePullRequestComment (ADR047
+// D11): the same gate, then one signed call to bex-api. The sandbox supplies
+// only {commitSha, body, comments}; bex-api posts one review a turn, on the
+// pull request the session was started to review.
+func (b *Broker) servePullRequestReview(w http.ResponseWriter, r *http.Request, namespace string, claimed agentsession.MintRequest) {
+	if b.PullRequestReviews == nil {
+		agentsession.WritePullRequestError(w, agentsession.NewPullRequestReviewError(agentsession.PullRequestUnavailable, "pull request reviews are not available on this gateway"))
+		return
+	}
+	admitted, raw, ok := b.admitPullRequestVerb(w, r, namespace, claimed, agentsession.NewPullRequestReviewError,
+		"this sandbox may only review its own session's pull request")
+	if !ok {
+		return
+	}
+	defer admitted.release()
+	var content agentsession.PullRequestReviewContent
+	if err := core.UnmarshalJSON(core.WithStrictJSONDecoding(admitted.r.Context()), raw, &content); err != nil {
+		agentsession.WritePullRequestError(w, agentsession.NewPullRequestReviewError(agentsession.PullRequestInvalidRequest, "the body must be a JSON object with only \"commitSha\", \"body\" and \"comments\" (each with \"path\", \"line\", \"body\" and optionally \"startLine\" and \"side\")"))
+		return
+	}
+	if invalid := content.Validate(); invalid != nil {
+		agentsession.WritePullRequestError(w, invalid)
+		return
+	}
+	response, err := b.PullRequestReviews.Review(admitted.r.Context(), agentsession.PullRequestReviewRequest{MintRequest: admitted.verified, PullRequestReviewContent: content})
+	b.answerPullRequestVerb(w, admitted, agentsession.AuditVerbPullRequestReview, stateAuditName(admitted, response.Number, 0), agentsession.NewPullRequestReviewError, response, err)
+}
+
 // servePullRequestReady is the mark-ready twin of servePullRequestComment
 // (w10/m538): the same gate, then one signed call to bex-api. The sandbox
 // sends an empty JSON object, or only the number of another pull request of

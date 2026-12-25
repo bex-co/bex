@@ -21,12 +21,16 @@
 // from the session record, and bex appends a footer naming the agent. No
 // secret is involved.
 
-import { postToGateway, type ToolError } from "./gateway.js";
+import {
+  invalid,
+  postPullRequestVerb,
+  upstreamError,
+  type Refused,
+} from "./gateway.js";
 
 export const replyOnPullRequestToolName = "reply_on_pull_request";
 // The gateway's MaxPullRequestCommentBytes: one value on both sides of the hop.
 export const maxCommentBytes = 60_000;
-const requestTimeoutMs = 60_000;
 
 export const replyOnPullRequestToolDefinition = {
   name: replyOnPullRequestToolName,
@@ -56,13 +60,7 @@ export interface PostedComment {
   number: number;
 }
 
-export type ReplyOutcome =
-  | { ok: true; result: PostedComment }
-  | { ok: false; error: ToolError };
-
-function invalid(message: string): ReplyOutcome {
-  return { ok: false, error: { code: "invalid_request", message } };
-}
+export type ReplyOutcome = { ok: true; result: PostedComment } | Refused;
 
 // validateReplyInput mirrors the gateway's PullRequestCommentContent.Validate
 // (bex-api internal/agentsession) before any network call.
@@ -96,40 +94,17 @@ export async function replyOnPullRequest(
 ): Promise<ReplyOutcome> {
   const rejected = validateReplyInput(args);
   if (rejected) return rejected;
-  const endpoint = env.BEX_PR_COMMENT_ENDPOINT || "";
-  if (!endpoint) {
-    return {
-      ok: false,
-      error: {
-        code: "upstream_error",
-        message: "this session has no pull-request comment endpoint configured",
-      },
-    };
-  }
   const { body } = args as { body: string };
-  const reply = await postToGateway(
-    endpoint,
-    {
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ body }),
-    },
-    {
-      label: "pull-request comment endpoint",
-      fallbackCode: "upstream_error",
-      timeoutMs: requestTimeoutMs,
-    },
+  const label = "pull-request comment endpoint";
+  const reply = await postPullRequestVerb(
+    env.BEX_PR_COMMENT_ENDPOINT || "",
+    label,
+    { body },
   );
   if (!reply.ok) return reply;
-  const { url, number } = (reply.payload ?? {}) as Record<string, unknown>;
+  const { url, number } = reply.payload;
   if (typeof url !== "string" || !url || typeof number !== "number") {
-    return {
-      ok: false,
-      error: {
-        code: "upstream_error",
-        message:
-          "pull-request comment endpoint returned an unexpected response",
-      },
-    };
+    return upstreamError(`${label} returned an unexpected response`);
   }
   return { ok: true, result: { url, number } };
 }

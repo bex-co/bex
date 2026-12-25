@@ -137,6 +137,7 @@ type PRSessions interface {
 // PRFeedbackStore is the durable seam (*store.PGStore).
 type PRFeedbackStore interface {
 	FindAgentSessionForPullRequest(ctx context.Context, workspaceIDs []string, repo string, prNumber int) (store.AgentSession, error)
+	HasPullRequestReviewFrom(ctx context.Context, workspaceIDs []string, repo string, prNumber int, sourceKey string) (bool, error)
 	FindAgentSessionsForHead(ctx context.Context, workspaceIDs []string, repo, sha string) ([]store.AgentSession, error)
 	QueueAgentSessionFeedback(ctx context.Context, f store.AgentSessionFeedback) (bool, error)
 	ClaimDeliverableFeedback(ctx context.Context, now time.Time, lease time.Duration, limit int, phases []string) ([]store.FeedbackBatch, error)
@@ -325,8 +326,8 @@ type humanInput struct {
 	// review an inline comment belongs to.
 	reviewID    int64
 	reviewState string
-	// commentID is a comment's id, which a `/bex` takeover reacts to; a
-	// review has none and never starts a session.
+	// commentID is a comment's id, which a `/bex` command's reaction goes on;
+	// a submitted review has none and never starts a session.
 	commentID int64
 	// inline marks a pull_request_review_comment, at path and line.
 	inline bool
@@ -355,12 +356,13 @@ func (in humanInput) header() string {
 }
 
 // reviewText is a review's quoted body followed by its inline comments, each
-// with its file, line and link, leaving out the one at skipURL.
+// with its file, line and link, leaving out the one at skipURL and every
+// `/bex review`, which asks for a session of its own.
 func reviewText(quotedBody string, comments []github.ReviewComment, skipURL string) string {
 	var b strings.Builder
 	b.WriteString(quotedBody)
 	for _, c := range comments {
-		if skipURL == "" || c.URL != skipURL {
+		if (skipURL == "" || c.URL != skipURL) && !github.BexReviewCommand(c.Body) {
 			fmt.Fprintf(&b, "\n\nOn %s:\n%s", inlineLocation(c.Path, c.Line, c.URL), quoteFeedback(c.Body))
 		}
 	}
@@ -375,13 +377,18 @@ func inlineLocation(path string, line int, url string) string {
 	return fmt.Sprintf("%q (%s)", path, url)
 }
 
-// handleHuman routes a person's comment or review: feedback for the session
+// handleHuman routes a person's comment or review: a `/bex review` comment
+// starts a review session, whoever works on the pull request, as Devin's
+// `/devin review` starts a review and no session; else feedback for the session
 // that works on the pull request, else a `/bex` comment starts a session that
 // takes it over. A session that is archived, canceled or canceling no longer
 // works on it.
 func (f *PRFeedback) handleHuman(ctx context.Context, ev feedbackEvent, workspaceIDs []string, in humanInput) (int, error) {
 	if in.author.Type != "User" || in.author.Login == "" || in.author.ID == 0 {
 		return 0, nil // a Bot, the agent's own replies included, never steers or starts a session
+	}
+	if in.commentID != 0 && github.BexReviewCommand(in.text) {
+		return f.startReview(ctx, ev, workspaceIDs, in)
 	}
 	session, err := f.Store.FindAgentSessionForPullRequest(ctx, workspaceIDs, ev.Repository.FullName, in.number)
 	switch {

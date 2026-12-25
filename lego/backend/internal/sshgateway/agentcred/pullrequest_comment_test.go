@@ -61,6 +61,12 @@ func (commentSessions) RecordPullRequestMergeMarks(context.Context, []string, st
 	return 0, nil
 }
 
+func (commentSessions) ClaimAgentSessionReview(context.Context, string) (int, bool, error) {
+	return 1, true, nil
+}
+
+func (commentSessions) ReleaseAgentSessionReview(context.Context, string, int) error { return nil }
+
 // commentHarness is prHarness with the comment verb wired as well, over the
 // same signed hop and the same Pod table.
 func commentHarness(t *testing.T, prNumber int) (*Broker, *prForge, *credentialAudit) {

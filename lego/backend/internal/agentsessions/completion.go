@@ -881,7 +881,7 @@ func (c *Completer) settleCompleted(ctx context.Context, record store.AgentSessi
 	var fact store.TerminalTurnFact
 	var retention *store.AgentRetainedImage
 	var err error
-	keeps := outcome == turnOutcomeInterrupted && c.Retention.retains() && record.SandboxID != ""
+	keeps := outcome == turnOutcomeInterrupted && c.keepsDisk(record) && record.SandboxID != ""
 	switch {
 	case keeps && !c.editorOpen(ctx, record):
 		// A turn a person stopped keeps its disk (ADR047 D12): the same write

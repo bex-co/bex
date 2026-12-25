@@ -58,8 +58,9 @@ const (
 
 type GitHubClient interface {
 	MintSessionInstallationToken(context.Context, int64, string) (github.InstallationToken, error)
-	// MintRepositoryReadToken is a repository environment build's clone
-	// credential (ADR111): contents read-only.
+	// MintRepositoryReadToken is the clone credential of a repository
+	// environment build (ADR111) and of a session that reviews a pull request
+	// (ADR047 D11): contents read-only.
 	MintRepositoryReadToken(context.Context, int64, string) (github.InstallationToken, error)
 	// MintRepositoryAPIReadToken is a session's `gh` route credential
 	// (w10/m513): read-only Actions, checks, statuses, pull requests and
@@ -299,7 +300,20 @@ func (m *Minter) mint(ctx context.Context, req MintRequest, kind mintKind) (resp
 			return MintResponse{}, err
 		}
 	}
-	return m.installationToken(ctx, req.Workspace, repository, kind.token(m.GitHub))
+	token := kind.token(m.GitHub)
+	if session.IsReview() {
+		// A session that reviews a pull request changes nothing on GitHub
+		// but the review its own verb posts (ADR047 D11), whatever its agent
+		// is told: its Git credential can only read, so GitHub refuses every
+		// push, and no `gh` write gets a credential at all.
+		switch kind {
+		case mintGit:
+			token = m.GitHub.MintRepositoryReadToken
+		case mintGitHubWrite:
+			return MintResponse{}, fmt.Errorf("%w: a session that reviews a pull request makes no gh writes", ErrForbidden)
+		}
+	}
+	return m.installationToken(ctx, req.Workspace, repository, token)
 }
 
 // githubCLIAllowed refuses the `gh` route's credentials with a

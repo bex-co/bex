@@ -105,6 +105,7 @@ var signedVerbs = map[string]signedVerb{
 		_, _, _ = (&KeyGrantClient{URL: url, Secret: s}).Ask(context.Background(), "subject", "action")
 	}},
 	"InternalPullRequestCommentPath": {kind: PullRequestCommentKind},
+	"InternalPullRequestReviewPath":  {kind: PullRequestReviewKind},
 	"InternalPullRequestReadyPath":   {kind: PullRequestReadyKind},
 	"InternalPullRequestMergePath":   {kind: PullRequestMergeKind},
 	"InternalShareFilePath":          {kind: ShareFileKind},

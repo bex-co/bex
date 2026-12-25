@@ -31,7 +31,8 @@ import (
 )
 
 // A `/bex <task>` comment on an open pull request no session works on starts
-// a session that takes the pull request over (ADR047 D11). The session still
+// a session that takes the pull request over (ADR047 D11); `/bex review`
+// alone starts one that only reviews it (pr_review.go). The session still
 // pushes only its own bex-agent/<id> branch, started from the pull request's
 // head; its PR verb fast-forwards the pull request's branch to it through the
 // GitHub API, which refuses anything but a fast-forward, so no push of the
@@ -41,11 +42,12 @@ import (
 // sign-in is linked to a member who may start sessions.
 
 const (
-	// takeoverKeyPrefix opens the idempotency keys of takeover creates: the
-	// comment's id, so a redelivery starts nothing. Client keys may not use it.
-	takeoverKeyPrefix        = "github-pr-"
-	takeoverCommentKey       = takeoverKeyPrefix + "comment:"
-	takeoverReviewCommentKey = takeoverKeyPrefix + "review-comment:"
+	// prStartKeyPrefix opens the idempotency keys of the creates a `/bex`
+	// comment makes, a takeover's or a review's: the comment's id, so a
+	// redelivery starts nothing. Client keys may not use it.
+	prStartKeyPrefix        = "github-pr-"
+	prStartCommentKey       = prStartKeyPrefix + "comment:"
+	prStartReviewCommentKey = prStartKeyPrefix + "review-comment:"
 
 	// envPRTakeover and envBaseBranch tell the driver it took over a pull
 	// request and which branch its own starts from.
@@ -56,8 +58,8 @@ const (
 	// already works on the pull request.
 	codePullRequestOwned = "AGENT_SESSION_PULL_REQUEST_OWNED"
 
-	// maxTakeoverTaskBytes keeps the task under Create's 100,000-byte limit.
-	maxTakeoverTaskBytes = 90000
+	// maxPRStartTaskBytes keeps the task under Create's 100,000-byte limit.
+	maxPRStartTaskBytes = 90000
 
 	// retryReply answers a `/bex` comment the intake could not act on for a
 	// reason that may clear, so the command never vanishes silently.
@@ -67,6 +69,7 @@ const (
 	// bare `/devin`: it starts no session.
 	usageReply = "Say what bex should do after the command, for example:\n\n```\n/bex fix the failing lint check\n```\n\n" +
 		"bex then starts a session that works on this pull request and adds its commits to the pull request's branch. " +
+		"`/bex review` alone starts a session that posts a review and changes nothing. " +
 		"The command must be the first word of the comment, on the pull request or on a line of its diff."
 )
 
@@ -87,11 +90,16 @@ type PRTakeover struct {
 // validate checks what the takeover records: the pull request, a head branch
 // Git accepts, its head commit and the comment that started it.
 func (t *PRTakeover) validate() error {
-	if t.Number <= 0 || t.URL == "" || !core.ValidCommitSHA(t.HeadSHA) || len(t.HeadRef) > 255 || !agentsession.ValidAgentRefName(t.HeadRef) ||
+	if t.Number <= 0 || t.URL == "" || !core.ValidCommitSHA(t.HeadSHA) || !startableRef(t.HeadRef) ||
 		t.Origin.SourceKey == "" || t.Origin.Kind == "" {
 		return core.NewBadRequestError("AGENT_SESSION_INPUT_INVALID", "a pull request takeover needs the pull request, its head branch and commit, and the comment that started it", nil)
 	}
 	return nil
+}
+
+// startableRef reports whether a session's checkout can start from branch ref.
+func startableRef(ref string) bool {
+	return len(ref) <= 255 && agentsession.ValidAgentRefName(ref)
 }
 
 // number is the taken-over pull request for the idempotency digest; 0 when
@@ -124,25 +132,36 @@ func (s *Service) mayCreate(ctx context.Context, subject, workspaceID string) (b
 	return allowedUnlessForbidden(s.AuthorizeAs(ctx, AuditVerbCheckCreateAccess, core.RelCanCreate))
 }
 
+// outOfReach is why no session can start from pull request pr of repository:
+// it is not open, or its branch is not in the repository; "" when one can.
+func outOfReach(pr github.PullRequestDetail, repository string) string {
+	switch {
+	case pr.Merged:
+		return "it is already merged."
+	case pr.State != "open":
+		return "it is closed."
+	case pr.HeadRepo == "":
+		return "the repository its branch came from no longer exists."
+	case !strings.EqualFold(pr.HeadRepo, repository) || !strings.EqualFold(pr.BaseRepo, repository):
+		return fmt.Sprintf("its branch is in the fork `%s`, and bex works only on branches of `%s`. Push the branch to `%s` and open the pull request from there.",
+			pr.HeadRepo, repository, repository)
+	}
+	return ""
+}
+
 // takeoverRefusal is why pull request pr of repository cannot be taken over,
 // as the reply says it; "" when it can.
 func takeoverRefusal(pr github.PullRequestDetail, repository string) string {
 	const prefix = "bex can't take over this pull request: "
+	if reason := outOfReach(pr, repository); reason != "" {
+		return prefix + reason
+	}
 	switch {
-	case pr.Merged:
-		return prefix + "it is already merged."
-	case pr.State != "open":
-		return prefix + "it is closed."
-	case pr.HeadRepo == "":
-		return prefix + "the repository its branch came from no longer exists."
-	case !strings.EqualFold(pr.HeadRepo, repository) || !strings.EqualFold(pr.BaseRepo, repository):
-		return fmt.Sprintf("%sits branch is in the fork `%s`, and bex can update only branches of `%s`. Push the branch to `%s` and open the pull request from there.",
-			prefix, pr.HeadRepo, repository, repository)
 	case pr.HeadRef == pr.DefaultBranch:
 		return fmt.Sprintf("%sits branch `%s` is the repository's default branch, which bex never updates.", prefix, pr.HeadRef)
 	case strings.HasPrefix(pr.HeadRef, agentsession.BranchPrefix):
 		return fmt.Sprintf("%sits branch `%s` belongs to a bex session. Message that session from the bex dashboard instead.", prefix, pr.HeadRef)
-	case len(pr.HeadRef) > 255 || !agentsession.ValidAgentRefName(pr.HeadRef) || !core.ValidCommitSHA(pr.HeadSHA):
+	case !startableRef(pr.HeadRef) || !core.ValidCommitSHA(pr.HeadSHA):
 		return prefix + "its head branch is not one a bex session can start from."
 	}
 	return ""
@@ -186,10 +205,7 @@ func (f *PRFeedback) takeOver(ctx context.Context, ev feedbackEvent, workspaceID
 	if err != nil || member == "" {
 		return 0, err
 	}
-	// Acknowledge the command first; every path below replies.
-	if err := f.GitHub.AddCommentReaction(ctx, installationID, owner, repo, in.commentID, in.inline, github.ReactionEyes); err != nil {
-		log.Printf("agent-session takeover: react to %s: %v", in.url, err)
-	}
+	f.acknowledge(ctx, ev, in)
 	if task == "" {
 		f.reply(ctx, ev, in.number, usageReply)
 		return 0, nil
@@ -220,10 +236,9 @@ func (f *PRFeedback) takeOver(ctx context.Context, ev feedbackEvent, workspaceID
 	req := CreateRequest{
 		OwnerID: workspaceID, Repo: repository,
 		AgentConfig:    AgentConfig{Agent: agentsession.ClaudeAgent, Task: takeoverTask(pr, in, task, review)},
-		IdempotencyKey: in.takeoverKey(), platformKey: true,
+		IdempotencyKey: in.startKey(), platformKey: true,
 		Takeover: &PRTakeover{Number: pr.Number, URL: pr.HTMLURL, HeadRef: pr.HeadRef, HeadSHA: pr.HeadSHA, Workspaces: workspaceIDs,
-			Origin: store.AgentSessionFeedback{SourceKey: in.key, Kind: store.FeedbackPRComment, Author: in.author.Login,
-				URL: in.url, Body: truncateFeedback(in.header() + "\n" + in.quoted())}},
+			Origin: in.origin()},
 	}
 	view, err := f.Sessions.Create(core.WithIdentity(ctx, core.Identity{Subject: member, Method: "session"}), req)
 	if err != nil {
@@ -237,12 +252,19 @@ func (f *PRFeedback) takeOver(ctx context.Context, ev feedbackEvent, workspaceID
 	return 1, nil
 }
 
+// acknowledge reacts to a command before it is acted on; every path after it
+// replies.
+func (f *PRFeedback) acknowledge(ctx context.Context, ev feedbackEvent, in humanInput) {
+	owner, repo, _ := strings.Cut(ev.Repository.FullName, "/")
+	if err := f.GitHub.AddCommentReaction(ctx, ev.Installation.ID, owner, repo, in.commentID, in.inline, github.ReactionEyes); err != nil {
+		log.Printf("agent-session PR comment: react to %s: %v", in.url, err)
+	}
+}
+
 // takeoverRefused answers a create that did not start a session. Another
 // session that took the pull request over meanwhile makes the comment its
-// feedback. A definite refusal (spend, trust tier, model key, …) gets a fixed
-// public reply naming only its code: the details are the workspace's, so they
-// stay in the log and on the dashboard. Anything else may clear: the reply
-// asks for a retry and the error surfaces.
+// feedback, and another delivery of the comment that did start one already
+// replied; anything else is createFailed's.
 func (f *PRFeedback) takeoverRefused(ctx context.Context, ev feedbackEvent, workspaceIDs []string, in humanInput, member string, err error) (int, error) {
 	repository := ev.Repository.FullName
 	var coded *core.CodedError
@@ -263,16 +285,30 @@ func (f *PRFeedback) takeoverRefused(ctx context.Context, ev feedbackEvent, work
 		if findErr == nil && session.TakeoverPR == in.number {
 			return 0, nil
 		}
-	case isDefiniteRefusal(err):
-		log.Printf("agent-session takeover: %s#%d refused for %s: %v", repository, in.number, member, err)
-		f.reply(ctx, ev, in.number, createRefusalReply(code))
-		return 0, nil
 	default:
-		f.reply(ctx, ev, in.number, retryReply)
-		return 0, err
+		return 0, f.createFailed(ctx, ev, in, member, retryReply, err)
 	}
 	f.reply(ctx, ev, in.number, retryReply)
 	return 0, nil
+}
+
+// createFailed answers a create that started no session. A definite refusal
+// (spend, trust tier, model key, …) gets a fixed public reply naming only its
+// code: the details are the workspace's, so they stay in the log and on the
+// dashboard. Anything else may clear: retry asks for that and the error
+// surfaces.
+func (f *PRFeedback) createFailed(ctx context.Context, ev feedbackEvent, in humanInput, member, retry string, err error) error {
+	if !isDefiniteRefusal(err) {
+		f.reply(ctx, ev, in.number, retry)
+		return err
+	}
+	log.Printf("agent-session PR comment: %s#%d refused for %s: %v", ev.Repository.FullName, in.number, member, err)
+	code := ""
+	if coded, ok := errors.AsType[*core.CodedError](err); ok {
+		code = coded.Code
+	}
+	f.reply(ctx, ev, in.number, createRefusalReply(code))
+	return nil
 }
 
 // createRefusalReply is the public answer to a definite create refusal.
@@ -325,7 +361,7 @@ func takeoverTask(pr github.PullRequestDetail, in humanInput, task, reviewContex
 	b.WriteString(quoteFeedback(task))
 	b.WriteString(reviewContext)
 	b.WriteString("\n\nWhen the pull request has your commits, reply on it with reply_on_pull_request saying what you changed.")
-	return clip(b.String(), maxTakeoverTaskBytes)
+	return clip(b.String(), maxPRStartTaskBytes)
 }
 
 // startedReply is the App's reply once the session started.
@@ -339,14 +375,20 @@ func startedReply(dashboardURL, sessionID, headRef string) string {
 func (f *PRFeedback) reply(ctx context.Context, ev feedbackEvent, number int, body string) {
 	owner, repo, _ := strings.Cut(ev.Repository.FullName, "/")
 	if _, err := f.GitHub.CreateIssueComment(ctx, ev.Installation.ID, owner, repo, number, body); err != nil {
-		log.Printf("agent-session takeover: reply on %s#%d: %v", ev.Repository.FullName, number, err)
+		log.Printf("agent-session PR comment: reply on %s#%d: %v", ev.Repository.FullName, number, err)
 	}
 }
 
-// takeoverKey is the create's idempotency key: the comment's own id.
-func (in humanInput) takeoverKey() string {
+// origin is the comment that starts a session, as turn 1's feedback records it.
+func (in humanInput) origin() store.AgentSessionFeedback {
+	return store.AgentSessionFeedback{SourceKey: in.key, Kind: store.FeedbackPRComment, Author: in.author.Login,
+		URL: in.url, Body: truncateFeedback(in.header() + "\n" + in.quoted())}
+}
+
+// startKey is the create's idempotency key: the comment's own id.
+func (in humanInput) startKey() string {
 	if in.inline {
-		return takeoverReviewCommentKey + strconv.FormatInt(in.commentID, 10)
+		return prStartReviewCommentKey + strconv.FormatInt(in.commentID, 10)
 	}
-	return takeoverCommentKey + strconv.FormatInt(in.commentID, 10)
+	return prStartCommentKey + strconv.FormatInt(in.commentID, 10)
 }

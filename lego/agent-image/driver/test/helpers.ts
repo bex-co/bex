@@ -93,6 +93,8 @@ export async function tempConfig(
     existingPrNumber: null,
     existingPrState: "open",
     prTakeover: false,
+    reviewPrNumber: null,
+    reviewRecordPath: path.join(root, "review.json"),
     turn: 1,
     exitAfterTurn: false,
     editor: false,

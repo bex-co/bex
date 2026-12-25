@@ -19,10 +19,10 @@ const maxIdempotencyKeyLen = 128
 const codeIdempotencyKeyReused = "AGENT_SESSION_IDEMPOTENCY_KEY_REUSED"
 
 // platformKeyPrefixes are the idempotency key namespaces bex's own creates
-// use (a spawned child, a `/bex` takeover, an automation run). A client key
+// use (a spawned child, a `/bex` takeover or review, an automation run). A client key
 // in one of them is refused, so no client can claim, or collide with, a key
 // bex will mint.
-var platformKeyPrefixes = []string{spawnKeyPrefix, takeoverKeyPrefix, automationKeyPrefix}
+var platformKeyPrefixes = []string{spawnKeyPrefix, prStartKeyPrefix, automationKeyPrefix}
 
 // checkIdempotencyKey refuses a key that is too long, not printable ASCII, or
 // in a namespace bex mints its own keys in (unless bex is the caller).
@@ -83,7 +83,9 @@ func idempotencyOf(workspaceID string, req CreateRequest, output store.AgentTurn
 		Inherit bool   `json:"i,omitempty"`
 		// The pull request a takeover works on; omitted otherwise.
 		Takeover int `json:"x,omitempty"`
-	}{workspaceID, req.Repo, req.Branch, req.AgentConfig, egress, req.Title, req.Tags, req.AttachmentIDs, output.Schema, output.Required, req.MaxSpendUSD, secretNamesOf(req.SessionSecretsInput), req.Skills, req.ParentSessionID, req.ParentSessionID != "" && req.SecretNames == nil && len(req.Secrets) == 0, req.Takeover.number()})
+		// The pull request a review session reviews; omitted otherwise.
+		Review int `json:"v,omitempty"`
+	}{workspaceID, req.Repo, req.Branch, req.AgentConfig, egress, req.Title, req.Tags, req.AttachmentIDs, output.Schema, output.Required, req.MaxSpendUSD, secretNamesOf(req.SessionSecretsInput), req.Skills, req.ParentSessionID, req.ParentSessionID != "" && req.SecretNames == nil && len(req.Secrets) == 0, req.Takeover.number(), req.Review.number()})
 	if err != nil {
 		return "", "", err
 	}

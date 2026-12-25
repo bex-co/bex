@@ -47,6 +47,13 @@ type fakeFeedbackStore struct {
 	// memberQueries counts the member reads.
 	workspaceMembers map[string][]store.TenantMember
 	memberQueries    int
+	// reviews are the comments that started a review session, as
+	// "<repo>#<n> <source key>" (ADR047 D11).
+	reviews []string
+}
+
+func (f *fakeFeedbackStore) HasPullRequestReviewFrom(_ context.Context, _ []string, repo string, n int, sourceKey string) (bool, error) {
+	return slices.Contains(f.reviews, fmt.Sprintf("%s#%d %s", repo, n, sourceKey)), nil
 }
 
 func (f *fakeFeedbackStore) FindAgentSessionForPullRequest(_ context.Context, ws []string, repo string, n int) (store.AgentSession, error) {
@@ -707,7 +714,7 @@ func TestStoredClipDropsNulAndInvalidUTF8(t *testing.T) {
 	if got := truncateFeedback("a\x00b\xffc"); got != "abc" {
 		t.Fatalf("truncateFeedback = %q, want the NUL and invalid byte dropped", got)
 	}
-	if got := clip("x\x00y", maxTakeoverTaskBytes); got != "xy" {
+	if got := clip("x\x00y", maxPRStartTaskBytes); got != "xy" {
 		t.Fatalf("clip (takeover task) = %q, want the NUL dropped", got)
 	}
 	long := "é\x00" + strings.Repeat("é", maxFeedbackBodyBytes)

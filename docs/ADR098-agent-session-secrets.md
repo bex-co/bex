@@ -116,7 +116,7 @@ Devin's organization secrets "apply to the entire organization" and reach every 
 | `repo` | every session whose repository is the scope's `repo` (`owner/name`, lowercased like a session's repository) |
 | `explicit` | only sessions that name it in `secretNames` (D1's behavior) |
 
-- **Every origin.** Scopes are resolved at every dispatch (D5), so they reach API and dashboard sessions, steers, automation runs, the `/bex` takeover, PR-feedback steers and children alike, and a secret added or rescoped now reaches every session's next turn. Scoped names are not written into `secret_names`; that column stays the set a caller attached.
+- **Every origin.** Scopes are resolved at every dispatch (D5), so they reach API and dashboard sessions, steers, automation runs, the `/bex` takeover, PR-feedback steers and children alike, and a secret added or rescoped now reaches every session's next turn. The exception is a `/bex review` session (w9-routine/167, [ADR047 D11](ADR047-cloud-coding-agent-sessions.md#d11--pr-feedback-steers-the-session-w9-routinem344-2026-11-12)): it gets no scoped secret, only one a person names in a message to it. Scoped names are not written into `secret_names`; that column stays the set a caller attached.
 - **Precedence.** A name is unique in the workspace, so a scope decides only whether a secret applies. A name the session attached keeps its own source, and an inline value still wins over a workspace secret of the same name (D1).
 - **Redaction.** Every applied name, scoped or named, joins `BEX_AGENT_SECRET_NAMES`, so D6 scrubs its value.
 - **A deleted scoped secret** is simply not applied. Only a name a session attached fails its dispatch when it disappears (D7).

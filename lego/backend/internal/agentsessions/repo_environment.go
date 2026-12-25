@@ -284,10 +284,15 @@ func (s *Service) DeleteRepoEnvironment(ctx context.Context, ownerID, repo strin
 // dispatch env (ADR109 D7) and returns it. A session with no repository gets
 // none (the zero environment); a repository with no environment gets none in
 // its env, and returns the clone-only version its snapshot builds have
-// (ADR111 D12).
+// (ADR111 D12). So does a session that reviews a pull request (ADR047 D11),
+// whatever its repository configures: a setup step could need a secret the
+// review is not given and would run the pull request's own scripts.
 func (s *Service) withRepoEnvironment(ctx context.Context, record store.AgentSession, env map[string]string) (map[string]string, store.AgentRepoEnvironment, error) {
 	if s.RepoEnvs == nil || record.Repo == "" {
 		return env, store.AgentRepoEnvironment{}, nil
+	}
+	if record.IsReview() {
+		return env, store.CloneOnlyAgentRepoEnvironment(record.WorkspaceID, record.Repo), nil
 	}
 	row, err := s.RepoEnvs.GetAgentRepoEnvironment(ctx, record.WorkspaceID, record.Repo)
 	if errors.Is(err, store.ErrNotFound) {

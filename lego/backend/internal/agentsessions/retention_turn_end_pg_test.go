@@ -256,6 +256,34 @@ func TestTheIdleCloseKeepsACompletedTurnsUndeliveredWork(t *testing.T) {
 	})
 }
 
+// A session that reviews a pull request (ADR047 D11) can deliver nothing from
+// its checkout, and its next turn reads the pull request's head of that time:
+// no way for a turn to end keeps its disk.
+func TestAReviewsDiskIsNeverKept(t *testing.T) {
+	for name, end := range map[string]func(*retainEnv){
+		"stopped":  func(e *retainEnv) { e.stop(t); e.settle(t) },
+		"failed":   func(e *retainEnv) { e.finished(t, failedStatus(&undeliveredGit)) },
+		"replaced": func(e *retainEnv) { e.finished(t, gitStatus(undeliveredGit)) },
+		"idle":     func(e *retainEnv) { e.finished(t, gitStatus(undeliveredGit)); e.idleOut(t) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newRetainEnv(t)
+			e.c.IdleTTL = time.Hour
+			if _, err := e.pg.Pool.Exec(context.Background(), `UPDATE agent_sessions SET review_pr_number=8, review_head_ref='feature/x' WHERE id=$1`, e.id); err != nil {
+				t.Fatal(err)
+			}
+			end(e)
+			e.send(t, "alice", "review it again")
+			if len(e.rs.retained) != 0 || e.handles(t) != 0 || e.lc.image != (sandbox.AgentImage{}) {
+				t.Fatalf("saves %+v handles %d image %+v, want a fresh checkout", e.rs.retained, e.handles(t), e.lc.image)
+			}
+			if turn := e.turn(t, 1); turn.Retention != "" {
+				t.Fatalf("turn 1 = %+v, want nothing said to be kept or lost", turn)
+			}
+		})
+	}
+}
+
 // DoD 3: a failed turn with undelivered work keeps its disk instead of being
 // torn down at once, and reads failed with its reason; a clean failed turn is
 // torn down at once; a Cancel releases the image.

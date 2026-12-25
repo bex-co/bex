@@ -441,6 +441,12 @@ func main() {
 			URL:    env.Or("BEX_AGENT_PULL_REQUEST_COMMENT_API_URL", "http://bex-api.bex-system.svc:8091"+agentsession.InternalPullRequestCommentPath),
 			Secret: []byte(secret),
 		}
+		// ADR047 D11: a session started by `/bex review` posts its review
+		// through the `pull-request/review` tail; bex-api fixes the PR.
+		credentials.PullRequestReviews = &agentsession.PullRequestReviewClient{
+			URL:    env.Or("BEX_AGENT_PULL_REQUEST_REVIEW_API_URL", "http://bex-api.bex-system.svc:8091"+agentsession.InternalPullRequestReviewPath),
+			Secret: []byte(secret),
+		}
 		// w10/m538: the agent marks its own PR ready and merges it through
 		// the `pull-request/ready` and `pull-request/merge` tails; bex-api
 		// fixes the PR number and the pinned head from the durable session.

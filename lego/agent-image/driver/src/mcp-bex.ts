@@ -32,6 +32,10 @@
 //     pull-request/merge verbs on the same path: they undraft and merge the
 //     session's own pull request, or another of its repository the agent
 //     names by number (w10/041), only when the task or a person asks.
+//   - submit_pull_request_review (a session that reviews a pull request, in
+//     place of the four tools above, ADR047 D11) forwards to the gateway's
+//     pull-request/review verb on the same path: one review a turn on the pull
+//     request the session was started to review.
 //   - share_file (when the deployment stores attachments) posts a file to the
 //     session's Pod-bound share URL.
 //   - submit_result (when the turn carries an outputSchema, ADR094 D5)
@@ -95,6 +99,12 @@ import {
   mergePullRequestToolDefinition,
   mergePullRequestToolName,
 } from "./merge-pr.js";
+
+import {
+  submitReview,
+  submitReviewToolDefinition,
+  submitReviewToolName,
+} from "./submit-review.js";
 
 export const toolName = "open_or_update_draft_pr";
 
@@ -316,6 +326,7 @@ export function availableTools(
   }
   if (env.BEX_PR_READY_ENDPOINT) tools.push(markPullRequestReadyToolDefinition);
   if (env.BEX_PR_MERGE_ENDPOINT) tools.push(mergePullRequestToolDefinition);
+  if (env.BEX_PR_REVIEW_ENDPOINT) tools.push(submitReviewToolDefinition);
   if (env.BEX_SHARE_ENDPOINT) tools.push(shareFileToolDefinition);
   if (env.BEX_RESULT_ENDPOINT && env.BEX_RESULT_SCHEMA) {
     tools.push(submitResultToolDefinition);
@@ -349,6 +360,11 @@ function serverInstructions(env: NodeJS.ProcessEnv): string {
       `Use ${markPullRequestReadyToolName} and ${mergePullRequestToolName} to mark the session's pull request ready and merge it, only when the task or a person's message asks, and pass number for another pull request of the repository a person names; ${mergePullRequestToolName} with auto: true has GitHub merge it once its required checks pass, so asked to merge once they pass or CI is green, arm it and end the turn without watching the checks.`,
     );
   }
+  if (env.BEX_PR_REVIEW_ENDPOINT) {
+    lines.push(
+      `Use ${submitReviewToolName} once, when your review is complete, to post it on the pull request this session reviews.`,
+    );
+  }
   if (env.BEX_SHARE_ENDPOINT) {
     lines.push(
       `Use ${shareFileToolName} to hand the user a file that should not be committed.`,
@@ -376,6 +392,7 @@ type ToolHandler = (
 // toolHandlers maps every tool availableTools can list to its implementation.
 const toolHandlers: Record<string, ToolHandler> = {
   [toolName]: openOrUpdateDraftPr,
+  [submitReviewToolName]: (args, env) => submitReview(args, env),
   [shareFileToolName]: (args, env) => shareFile(args, env),
   [submitResultToolName]: submitResult,
   [spawnSessionToolName]: spawnSession,

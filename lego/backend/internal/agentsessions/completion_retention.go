@@ -225,6 +225,14 @@ func (c *Completer) saveDisk(ctx context.Context, record store.AgentSession, img
 	}
 }
 
+// keepsDisk reports whether a turn of record can leave a disk worth keeping.
+// A session that reviews a pull request (ADR047 D11) can deliver nothing from
+// its checkout, and its next turn reads the pull request's head of that time,
+// which a kept disk would hold back.
+func (c *Completer) keepsDisk(record store.AgentSession) bool {
+	return c.Retention.retains() && !record.IsReview()
+}
+
 // retainOnClose is the close of a settled turn's sandbox, at the point
 // teardown would end it (a failed turn's at its settle, a completed turn's
 // once the idle grace has passed, after the editor pin either way): when its
@@ -233,7 +241,7 @@ func (c *Completer) saveDisk(ctx context.Context, record store.AgentSession, img
 // sandbox is left to a save, this one or another already running; false
 // leaves it to be terminated as before.
 func (c *Completer) retainOnClose(ctx context.Context, record store.AgentSession) bool {
-	if !c.Retention.retains() || record.ArchivedAt != nil || record.Turns < 1 {
+	if !c.keepsDisk(record) || record.ArchivedAt != nil || record.Turns < 1 {
 		return false
 	}
 	var cause string
@@ -275,7 +283,7 @@ func (c *Completer) retainOnClose(ctx context.Context, record store.AgentSession
 // editor: teardown waits for it). A save already running for the sandbox
 // (the Completer's close of it) is the dispatch's to wait for.
 func (c *Completer) retainReplaced(ctx context.Context, prev store.AgentSession) replacedDisk {
-	if !c.Retention.retains() || prev.SandboxID == "" || prev.Turns < 1 {
+	if !c.keepsDisk(prev) || prev.SandboxID == "" || prev.Turns < 1 {
 		return replacedDiskSettled
 	}
 	checkout, editorOpen, ok := c.undelivered(ctx, prev)
@@ -413,7 +421,7 @@ func (c *Completer) recordCheckout(ctx context.Context, record store.AgentSessio
 // it held cannot be read any more, so the stake is unknown, unless the turn
 // recorded its checkout clean.
 func (c *Completer) loseWithSandbox(ctx context.Context, record store.AgentSession) {
-	if !c.Retention.retains() || record.Turns < 1 {
+	if !c.keepsDisk(record) || record.Turns < 1 {
 		return
 	}
 	if turn, found, err := c.currentTurn(ctx, record); err == nil && found {

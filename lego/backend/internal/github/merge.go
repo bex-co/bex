@@ -77,7 +77,7 @@ func mergePermissions() map[string]string {
 	return map[string]string{"contents": "write", "pull_requests": "write", "workflows": "write"}
 }
 
-// ErrPermissionNotGranted refuses a mark-ready or merge whose token the
+// ErrPermissionNotGranted refuses a mark-ready, merge or review whose token the
 // installation cannot mint: it has not granted Contents or Pull requests
 // write (GitHub answers the mint 422), which only an owner of the account can
 // change.
