@@ -2604,14 +2604,33 @@ func repoRelative(dir string) string {
 	return ""
 }
 
+// cloneGitLimit bounds each Git LFS download of the clone step: the checkout
+// of the fetched commit and each submodule's update (execution.GitWithin,
+// w41/m12). A refused credential or a stalled download ends there instead of
+// at the Job's two-hour deadline. Twenty minutes downloads the build's whole
+// 16 GB of disk at 14 MB/s, well under what one of GitHub's LFS downloads
+// gives, so a large, steady download finishes.
+const cloneGitLimit = 20 * time.Minute
+
 // cloneSubmodules classifies a submodule fetch like the parent's and refuses
-// a crafted path as tenant input.
-var cloneSubmodules = execution.GitSubmoduleUpdate(
+// a crafted path as tenant input. The time limit's line reads as transient.
+var cloneSubmodules = execution.GitSubmoduleUpdate(cloneGitLimit,
 	func(command string) string { return "bex_run " + command },
 	func(message string) string {
 		return `bex_fail ` + fmt.Sprint(ExitTenantError) + ` "` + message + `"`
 	},
 )
+
+// cloneCheckout checks the fetched commit out with the fetch's options, so
+// its Git LFS files download with the clone's credential, over HTTPS, as
+// Render's clone downloads them (w41/m12). An LFS failure retrying cannot
+// change (over the quota, a missing object, access refused) is the tenant's
+// and fails the Job at once; a network fault or the time limit is retried.
+// Any other failure keeps git's own words and status (w6/m771).
+var cloneCheckout = execution.GitLFSCheckout(cloneGitLimit,
+	`bex_fail `+fmt.Sprint(ExitTenantError)+` "$bex_lfs_said"`,
+	`bex_fail `+fmt.Sprint(ExitTransient)+` "$bex_lfs_said"`,
+	`bex_fail "$bex_checkout_rc" "$bex_said"`)
 
 // cloneFail defines bex_fail, the clone step's refusal after its fetch: exit
 // with $1, saying each further argument as a line on stderr and as the step's
@@ -2725,14 +2744,13 @@ func buildCloneContainer(o Options, image string) corev1.Container {
 		//
 		// Submodules (w8/m89) come in before the source checks, since a root
 		// directory may live inside one, and before checkoutGit settles .git.
-		Args: []string{classifyPrelude + cloneFail + `cd /source
+		Args: []string{classifyPrelude + cloneFail + execution.GitWithin + `cd /source
 git init -q .
 git remote add origin "$REPO"
 set -- ` + execution.GitHTTPSTransport + `
 if [ -n "${GIT_AUTH_TOKEN:-}" ]; then set -- "$@" -c ` + execution.GitHubCredentialHelper + `; fi
 ` + cloneLines + `bex_run git "$@" fetch -q --depth 1 origin -- "$REF"
-bex_said="$(git checkout -q FETCH_HEAD 2>&1)" || bex_fail $? "$bex_said"
-commit="$(git rev-parse HEAD 2>&1)" || bex_fail $? "$commit"
+` + cloneCheckout + `commit="$(git rev-parse HEAD 2>&1)" || bex_fail $? "$commit"
 ` + checkedOutLine + `if [ -n "${EXPECTED_COMMIT:-}" ]; then
   [ "$commit" = "$EXPECTED_COMMIT" ] || bex_fail 1 "fetched commit does not match EXPECTED_COMMIT"
 fi

@@ -733,7 +733,7 @@ func TestCloneStepsExplainTheirOwnFailures(t *testing.T) {
 	for _, frag := range []string{
 		`fail() { fail_code=$1; shift; printf '%s\n' "$@" > /dev/termination-log; exit "$fail_code"; }`,
 		`fetch -q --depth 1 origin -- "$REF" || fail 66`,
-		`checkout -q FETCH_HEAD || fail $?`,
+		`fail "$bex_checkout_rc" "fetched \"$REF\" but could not check it out"`,
 		`cd "/work/$ROOT_DIR" || fail 65`,
 		`cd "/work/$SRC_DIR" || fail 65`,
 		`cp -a . /out/ || fail $?`,

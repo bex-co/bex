@@ -20,6 +20,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -118,7 +119,7 @@ func TestEnsureReportsAHandOverWithItsCloneStart(t *testing.T) {
 	}
 	rules := job.Spec.PodFailurePolicy
 	if rules == nil || len(rules.Rules) != 1 || rules.Rules[0].Action != batchv1.PodFailurePolicyActionFailJob ||
-		*rules.Rules[0].OnExitCodes.ContainerName != cloneStep || rules.Rules[0].OnExitCodes.Values[0] != installHandoverExit {
+		*rules.Rules[0].OnExitCodes.ContainerName != cloneStep || !slices.Contains(rules.Rules[0].OnExitCodes.Values, installHandoverExit) {
 		t.Fatalf("pod failure policy = %+v; want a hand-over to end the Job without a second clone", rules)
 	}
 	addJobPod(t, cl, job, "handed-over", "node-1", &corev1.ContainerStatus{

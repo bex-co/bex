@@ -30,13 +30,22 @@ import (
 // carried byte-identical copies with the rationale below on only one of them,
 // so an edit to the other copy had no signal that the string is load-bearing.
 //
-// SECURITY: the credential helper is host-bound — it answers only when git
-// asks for github.com credentials (the "host=" line of git's credential
-// protocol). bex-api only mints a GIT_AUTH_TOKEN for a structurally
-// verified github.com origin, so this is defense in depth: even if a
-// crafted REPO caused git to connect elsewhere, the helper returns nothing
-// and the token never leaves for a non-GitHub host.
-const GitHubCredentialHelper = `credential.helper='!f() { [ "$1" = get ] || exit 0; h=; while IFS= read -r l; do [ -z "$l" ] && break; case "$l" in host=*) h=${l#host=};; esac; done; [ "$h" = github.com ] || exit 0; echo "username=x-access-token"; echo "password=$GIT_AUTH_TOKEN"; }; f'`
+// SECURITY: the credential helper is bound to HTTPS and to github.com — it
+// answers only when git asks for credentials with the "protocol=https" and
+// "host=github.com" lines of git's credential protocol. bex-api only mints a
+// GIT_AUTH_TOKEN for a structurally verified github.com origin, so this is
+// defense in depth: even if a crafted REPO caused git to connect elsewhere,
+// the helper returns nothing and the token never leaves for a non-GitHub
+// host. The protocol check is not redundant with GitHTTPSTransport: git-lfs,
+// which asks this helper for the checkout's LFS downloads (w41/m12), ignores
+// protocol.allow, so only the helper keeps the token off plain HTTP.
+//
+// Once git or git-lfs reports the token refused (the protocol's "erase"), the
+// helper answers nothing more, so the download fails at once as refused
+// access. git-lfs 3.7.0, the clone image's, otherwise asks again after every
+// 401 and sent 1,090 requests in 8 seconds (w41/m12). The mark lives at
+// /tmp/bex-credential-refused, private to the clone container.
+const GitHubCredentialHelper = `credential.helper='!f() { p=; h=; while IFS= read -r l; do [ -z "$l" ] && break; case "$l" in protocol=*) p=${l#protocol=};; host=*) h=${l#host=};; esac; done; [ "$p" = https ] && [ "$h" = github.com ] || exit 0; case "$1" in get) [ ! -e /tmp/bex-credential-refused ] || exit 0; echo "username=x-access-token"; echo "password=$GIT_AUTH_TOKEN";; erase) : > /tmp/bex-credential-refused;; esac; }; f'`
 
 // GitHTTPSTransport is the `git -c` option set every tenant fetch carries — the
 // build plane's and the publish plane's parent fetches and the submodule phase

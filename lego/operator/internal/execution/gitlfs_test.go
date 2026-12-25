@@ -1,0 +1,122 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package execution_test
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/bex-co/bex/lego/operator/internal/execution"
+)
+
+// credential asks git for credentials through GitHubCredentialHelper, as the
+// clone's git and git-lfs do (`git credential fill`, or reject for "erase"),
+// in a directory of its own with the helper's mark under dir. It returns the
+// password git got, "" when none.
+func credential(t *testing.T, dir, action, request string) string {
+	t.Helper()
+	helper := strings.ReplaceAll(execution.GitHubCredentialHelper, "/tmp/bex-", filepath.Join(dir, "bex-"))
+	cmd := exec.Command("sh", "-c", "git -c "+helper+" credential "+action)
+	cmd.Dir = dir
+	cmd.Stdin = strings.NewReader(request + "\n")
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0",
+		"GIT_ASKPASS=", "SSH_ASKPASS=", "GIT_AUTH_TOKEN=ghs_w41m12helper")
+	out, _ := cmd.Output()
+	for line := range strings.SplitSeq(string(out), "\n") {
+		if password, ok := strings.CutPrefix(line, "password="); ok {
+			return password
+		}
+	}
+	return ""
+}
+
+// w41/m12: the helper gives the clone's token only to HTTPS requests for
+// github.com. git-lfs ignores protocol.allow, so this check alone keeps the
+// token off plain HTTP; and once a request reports it refused, the helper
+// gives nothing more, so git-lfs 3.7.0 cannot ask again after every 401.
+func TestGitHubCredentialHelperAnswersHTTPSForGitHubUntilRefused(t *testing.T) {
+	dir := t.TempDir()
+	for request, want := range map[string]string{
+		"protocol=https\nhost=github.com\npath=octo/app.git": "ghs_w41m12helper",
+		"protocol=http\nhost=github.com":                     "",
+		"protocol=https\nhost=github.com.example.net":        "",
+		"protocol=https\nhost=example.com":                   "",
+		"protocol=ssh\nhost=github.com":                      "",
+	} {
+		if got := credential(t, dir, "fill", request); got != want {
+			t.Errorf("%q: password %q, want %q", request, got, want)
+		}
+	}
+	// A refusal for another host changes nothing.
+	credential(t, dir, "reject", "protocol=https\nhost=example.com\nusername=x\npassword=y")
+	if got := credential(t, dir, "fill", "protocol=https\nhost=github.com"); got == "" {
+		t.Fatal("a refusal for example.com stopped the answers for github.com")
+	}
+	credential(t, dir, "reject", "protocol=https\nhost=github.com\nusername=x-access-token\npassword=ghs_w41m12helper")
+	if got := credential(t, dir, "fill", "protocol=https\nhost=github.com"); got != "" {
+		t.Errorf("after the token was refused, the helper still answered %q", got)
+	}
+}
+
+// within runs `bex_within limit script` under sh and returns its output and
+// status.
+func within(t *testing.T, limit, script string) (string, int) {
+	t.Helper()
+	dir := t.TempDir()
+	cmd := exec.Command("sh", "-eu", "-c", strings.ReplaceAll(execution.GitWithin, "/tmp/bex-", filepath.Join(dir, "bex-"))+
+		`bex_within `+limit+` sh -c "$1"`, "sh", script)
+	out, err := cmd.CombinedOutput()
+	code := 0
+	if exit, ok := err.(*exec.ExitError); ok {
+		code = exit.ExitCode()
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	return string(out), code
+}
+
+// bex_within keeps the command's status and output, leaving out each URL's
+// credentials and query: a failed LFS download names its signed link.
+func TestBexWithinKeepsTheStatusAndLeavesSecretsOutOfTheOutput(t *testing.T) {
+	out, code := within(t, "30", `echo 'LFS: Get "https://github.com/media/oid?X-Amz-Signature=s3cret&repo=a": EOF' >&2; `+
+		`echo "fetch from 'https://x-access-token:ghs_tok@github.com/octo/app.git' failed"; exit 3`)
+	want := "LFS: Get \"https://github.com/media/oid\": EOF\nfetch from 'https://github.com/octo/app.git' failed\n"
+	if code != 3 || out != want {
+		t.Errorf("exit %d, output %q; want 3, %q", code, out, want)
+	}
+	if out, code := within(t, "30", "echo done"); code != 0 || out != "done\n" {
+		t.Errorf("exit %d, output %q; want 0, done", code, out)
+	}
+}
+
+// At its limit bex_within stops the command and every process under it, as
+// git waits for its LFS filter before it exits on a signal: a parent that
+// holds off SIGTERM until its child ends would otherwise keep it waiting.
+func TestBexWithinStopsTheCommandsTreeAtItsLimit(t *testing.T) {
+	start := time.Now()
+	out, code := within(t, "1", `trap "echo parent stopped" TERM; sh -c "sleep 30; echo child finished"; echo parent finished`)
+	if took := time.Since(start); code != 124 || took > 15*time.Second {
+		t.Errorf("exit %d after %s; want 124 at the limit\n%s", code, took, out)
+	}
+	if !strings.Contains(out, "operation timed out") || strings.Contains(out, "child finished") {
+		t.Errorf("output %q; want the time limit's line, and the child stopped", out)
+	}
+}

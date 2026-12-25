@@ -1,0 +1,126 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package execution
+
+import (
+	"strconv"
+	"time"
+)
+
+// GitWithin defines bex_within, which both tenant clone phases run their
+// Git LFS downloads under (w41/m12): the checkout of the fetched commit,
+// whose LFS filter downloads the repository's LFS files as Render's clone
+// does, and each submodule's update.
+//
+// `bex_within SECONDS COMMAND...` runs COMMAND with its errors on its output
+// and returns its status. Once it has run SECONDS, it and every process under
+// it get SIGTERM, a line saying it timed out joins the output, and the status
+// is 124. git-lfs alone has no such end: one whose credential is always
+// refused retried thousands of times in seconds until it was killed, and one
+// whose download stalled was still retrying after 75 seconds. git waits for
+// its LFS filter to finish before it exits on a signal, so the filter is
+// stopped first (pgrep -P, in the clone image's busybox and on any host).
+//
+// The output leaves out each URL's credentials and query: a failed LFS
+// download names the signed link it was given, and a repository URL can carry
+// a token, so neither reaches a build log or a failure reason. The exit
+// status travels through /tmp/bex-within-rc, private to the clone container.
+const GitWithin = `bex_within_kill() {
+  for bex_within_child in $(pgrep -P "$1" 2>/dev/null || :); do
+    bex_within_kill "$bex_within_child"
+  done
+  kill -TERM "$1" 2>/dev/null || :
+}
+bex_within() {
+  bex_within_limit=$1
+  shift
+  rm -f /tmp/bex-within-rc
+  {
+    "$@" &
+    bex_within_pid=$!
+    (
+      bex_within_sleep=
+      trap 'kill "$bex_within_sleep" 2>/dev/null; exit 0' TERM
+      sleep "$bex_within_limit" &
+      bex_within_sleep=$!
+      wait "$bex_within_sleep" || exit 0
+      echo 124 > /tmp/bex-within-rc
+      echo "bex: git did not finish within its limit of $bex_within_limit seconds: operation timed out"
+      bex_within_kill "$bex_within_pid"
+    ) &
+    bex_within_watch=$!
+    bex_within_status=0
+    wait "$bex_within_pid" || bex_within_status=$?
+    kill -TERM "$bex_within_watch" 2>/dev/null || :
+    wait "$bex_within_watch" || :
+    [ -s /tmp/bex-within-rc ] || echo "$bex_within_status" > /tmp/bex-within-rc
+  } 2>&1 | sed -e 's|//[^/@[:space:]]*@|//|g' -e 's|\(https\{0,1\}://[^?[:space:]"'"'"']*\)?[^[:space:]"'"'"']*|\1|g'
+  return "$(cat /tmp/bex-within-rc)"
+}
+`
+
+// LimitSeconds is limit as bex_within's SECONDS argument.
+func LimitSeconds(limit time.Duration) string {
+	return strconv.Itoa(int(limit / time.Second))
+}
+
+// GitLFSCheckout is the shell both tenant clone phases check the fetched
+// commit out with, once GitWithin is defined and "$@" holds their git options
+// (the transport and the credential helper, so the LFS filter downloads with
+// the clone's credential over HTTPS, and a GitHub SSH URL's LFS files come
+// over HTTPS too).
+//
+// A failure names its cause in bex's words, as "$bex_lfs_said", and runs the
+// caller's statement for its class: tenant for what a retry cannot change (the
+// repository over its LFS quota on GitHub, an LFS object missing there, access
+// refused), transient for a network fault or the time limit, and other for a
+// checkout that failed without an LFS download failing, where "$bex_said" is
+// git's own output and "$bex_checkout_rc" its status. For tenant and transient
+// git's output has already gone to stderr, so the log keeps git's own smudge
+// error as Render's does (community.render.com thread 21668). git-lfs 3.7.0's
+// messages, against GitHub's batch API answers (w41/m12/t001).
+func GitLFSCheckout(limit time.Duration, tenant, transient, other string) string {
+	minutes := strconv.Itoa(int(limit / time.Minute))
+	const head = `could not download the repository's Git LFS files: `
+	return `bex_said="$(bex_within ` + LimitSeconds(limit) + ` git "$@" checkout -q FETCH_HEAD)" || {
+  bex_checkout_rc=$?
+  bex_lfs_class=transient
+  case "$bex_checkout_rc:$bex_said" in
+    124:*) bex_lfs_said="` + head + `the download did not finish within ` + minutes + ` minutes" ;;
+    *"over its data quota"*|*"Bandwidth limit exceeded"*)
+      bex_lfs_class=tenant
+      bex_lfs_said="` + head + `GitHub says the repository is over its Git LFS data quota" ;;
+    *"Object does not exist on the server"*)
+      bex_lfs_class=tenant
+      bex_lfs_said="` + head + `a file this commit stores in Git LFS does not exist on GitHub"
+      bex_lfs_file="$(printf '%s\n' "$bex_said" | sed -n 's/^Error downloading object: \(.*\) ([0-9a-f]*): Smudge error: .*/\1/p' | head -n 1)"
+      [ -z "$bex_lfs_file" ] || bex_lfs_said="$bex_lfs_said: \"$bex_lfs_file\"" ;;
+    *"Git credentials for "*" not found"*|*"too many authentication attempts"*|*"Authorization error"*|*"Bad credentials"*|*"login attempts exceeded"*|*"Repository not found"*|*"Repository or object not found"*)
+      bex_lfs_class=tenant
+      bex_lfs_said="` + head + `GitHub refused access to them — check that bex still has access to the repository" ;;
+    *"smudge filter lfs failed"*) bex_lfs_said="` + head + `the connection to GitHub failed" ;;
+    *) bex_lfs_class= ;;
+  esac
+  [ -z "$bex_lfs_class" ] || printf '%s\n' "$bex_said" >&2
+  case "$bex_lfs_class" in
+    tenant) ` + tenant + ` ;;
+    transient) ` + transient + ` ;;
+    *) ` + other + ` ;;
+  esac
+}
+`
+}

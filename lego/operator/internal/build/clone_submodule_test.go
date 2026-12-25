@@ -49,9 +49,15 @@ func git(t *testing.T, dir string, args ...string) string {
 // for the variables the container takes from a Secret.
 func runClone(t *testing.T, o Options, dest string, extra ...string) (string, int) {
 	t.Helper()
+	return runCloneRewritten(t, o, dest, strings.NewReplacer(), extra...)
+}
+
+// runCloneRewritten is runClone with rewrite applied to the script first.
+func runCloneRewritten(t *testing.T, o Options, dest string, rewrite *strings.Replacer, extra ...string) (string, int) {
+	t.Helper()
 	c := buildCloneContainer(o, defaultGitImage)
-	script := strings.Replace(c.Args[0], "cd /source\n", "cd \"$BEX_TEST_DEST\"\n", 1)
-	if script == c.Args[0] {
+	script := strings.Replace(rewrite.Replace(c.Args[0]), "cd /source\n", "cd \"$BEX_TEST_DEST\"\n", 1)
+	if !strings.Contains(script, "cd \"$BEX_TEST_DEST\"\n") {
 		t.Fatalf("clone script no longer starts in /source:\n%s", c.Args[0])
 	}
 	// The prelude keeps its exit status and log at fixed /tmp paths, private

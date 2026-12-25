@@ -28,6 +28,8 @@ import (
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
+
 	"github.com/bex-co/bex/lego/operator/internal/stagesignal"
 )
 
@@ -103,20 +105,33 @@ func directPublish(t *testing.T, url func(root string) string) (out, msg string,
 // returns the staged tree, the termination message and the exit status.
 func runClone(t *testing.T, root string, o Options) (out, msg string, code int) {
 	t.Helper()
-	clone := cloneContainer(o)
+	return runCloneOf(t, root, cloneContainer(o))
+}
+
+// runCloneOf is runClone for a clone container already built. extra is
+// NAME=value pairs for the variables the container takes from a Secret, and
+// for reaching a fake GitHub.
+func runCloneOf(t *testing.T, root string, clone corev1.Container, extra ...string) (out, msg string, code int) {
+	t.Helper()
 	work := filepath.Join(root, "work")
 	out = filepath.Join(root, "out")
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	term := filepath.Join(root, "termination-log")
-	script := strings.NewReplacer("/work", work, outMount, out, "/dev/termination-log", term).Replace(clone.Command[2])
+	// The clone keeps bex_within's status at a fixed /tmp path, private to
+	// each pod; parallel runs on one host get their own.
+	script := strings.NewReplacer("/work", work, outMount, out, "/dev/termination-log", term,
+		"/tmp/bex-", filepath.Join(root, "bex-")).Replace(clone.Command[2])
 	cmd := exec.Command("sh", "-c", script)
 	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null",
 		"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=protocol.file.allow", "GIT_CONFIG_VALUE_0=always")
 	for _, e := range clone.Env {
-		cmd.Env = append(cmd.Env, e.Name+"="+e.Value)
+		if e.ValueFrom == nil {
+			cmd.Env = append(cmd.Env, e.Name+"="+e.Value)
+		}
 	}
+	cmd.Env = append(cmd.Env, extra...)
 	if err := cmd.Run(); err != nil {
 		var exit *exec.ExitError
 		if !errors.As(err, &exit) {

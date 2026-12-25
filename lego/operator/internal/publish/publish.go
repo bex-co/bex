@@ -415,9 +415,9 @@ func Ensure(ctx context.Context, o Options) (Observation, error) {
 		}
 		return obs, nil
 	case execution.JobHasCondition(cur, batchv1.JobFailed):
-		// The hand-over is the only rule of a clone Job's pod failure
-		// policy, so the Job's reason says it even once its pod is gone.
-		if started, ok := handedOver(pods); o.Repo != "" && (ok || execution.JobFailedReason(cur) == batchv1.JobReasonPodFailurePolicy) {
+		// The Job's reason says a hand-over even once its pod is gone
+		// (policyHandOver).
+		if started, ok := handedOver(pods); o.Repo != "" && (ok || policyHandOver(cur, pods)) {
 			return Observation{Phase: PhaseHandedOver, StartedAt: started}, nil
 		}
 		msg, userErr := failureMessage(cur, pods)
@@ -546,14 +546,33 @@ func cloneRunTimes(pods []corev1.Pod) (started, checkedOut time.Time) {
 // handedOver reports whether a pod's clone step exited with
 // installHandoverExit, and when that step started.
 func handedOver(pods []corev1.Pod) (time.Time, bool) {
+	return cloneExited(pods, installHandoverExit)
+}
+
+// cloneExited reports whether a pod's clone step exited with code, and when
+// that step started.
+func cloneExited(pods []corev1.Pod, code int32) (time.Time, bool) {
 	for i := range pods {
 		for _, cs := range pods[i].Status.InitContainerStatuses {
-			if term := cs.State.Terminated; cs.Name == cloneStep && term != nil && term.ExitCode == installHandoverExit {
+			if term := cs.State.Terminated; cs.Name == cloneStep && term != nil && term.ExitCode == code {
 				return term.StartedAt.Time, true
 			}
 		}
 	}
 	return time.Time{}, false
+}
+
+// policyHandOver reports whether a failed direct publish's pod failure
+// policy failed it on the hand-over when no pod's clone step says so, its
+// pods swept. The policy also fails the Job on a failure of the tenant's own
+// source (w41/m12), so a pod's clone step that exited userSourceExit, or the
+// condition's message naming that exit code (Kubernetes writes "… failed
+// with exit code 66 matching FailJob rule at index 0"), is no hand-over.
+func policyHandOver(job *batchv1.Job, pods []corev1.Pod) bool {
+	if _, failed := cloneExited(pods, userSourceExit); failed || execution.JobFailedReason(job) != batchv1.JobReasonPodFailurePolicy {
+		return false
+	}
+	return !strings.Contains(execution.JobFailureMessage(job, ""), "exit code "+strconv.Itoa(userSourceExit)+" ")
 }
 
 // stageStep names the step that stages a publish Job's site: clone, extract
@@ -869,12 +888,13 @@ func PublishJob(o Options) *batchv1.Job {
 			stage = fetchContainer(o, awsImage, uploadEnv)
 		case o.Image == "":
 			stage = cloneContainer(o)
-			// A hand-over is the clone's answer, not a fault: no second
-			// attempt clones again (w6/m786).
+			// A hand-over is the clone's answer, not a fault, and a
+			// failure of the tenant's own source fails the same way again
+			// (w41/m12): no second attempt clones again (w6/m786).
 			failurePolicy = &batchv1.PodFailurePolicy{Rules: []batchv1.PodFailurePolicyRule{{
 				Action: batchv1.PodFailurePolicyActionFailJob,
 				OnExitCodes: &batchv1.PodFailurePolicyOnExitCodesRequirement{
-					ContainerName: new(cloneStep), Operator: batchv1.PodFailurePolicyOnExitCodesOpIn, Values: []int32{installHandoverExit},
+					ContainerName: new(cloneStep), Operator: batchv1.PodFailurePolicyOnExitCodesOpIn, Values: []int32{userSourceExit, installHandoverExit}, // the API server wants them ordered
 				},
 			}}}
 		default:
@@ -1207,15 +1227,34 @@ cp -a "$PUBLISH_PATH"/. ` + outMount + `/
 // default policy and fall back to the Job-level reason.
 const extractTerminationPolicy = corev1.TerminationMessageFallbackToLogsOnError
 
+// directGitLimit bounds each Git LFS download of the direct publish's clone
+// (execution.GitWithin, w41/m12): the checkout of the fetched commit and each
+// submodule's update. Half the Job's publishTimeout, so the clone says why it
+// stopped before the deadline reaps it, and the upload keeps the other half.
+// Five minutes downloads the 2 GiB a publish can stage at 7 MB/s.
+const directGitLimit = publishTimeout / 2
+
 // directSubmodules brings in the submodules the published directory may hold
 // (w8/m89), each failure in this operator's own words. Both are the tenant's
 // source, as the build plane classifies them.
-var directSubmodules = execution.GitSubmoduleUpdate(
+var directSubmodules = execution.GitSubmoduleUpdate(directGitLimit,
 	func(command string) string {
 		return command + ` || ` + failUserSource + ` "could not fetch the submodule \"$module\" — check that its repository exists and that bex has access to it"`
 	},
 	func(message string) string { return failUserSource + ` "` + message + `"` },
 )
+
+// directCheckout checks the fetched commit out with the fetch's options, so
+// its Git LFS files download with the clone's credential, over HTTPS, as
+// Render's clone downloads them (w41/m12). An LFS failure names its cause in
+// this operator's words and never quotes git, whose output may name the
+// signed link it was given: one retrying cannot change is the tenant's
+// source, a network fault or the time limit the platform's, which the Job's
+// second attempt retries.
+var directCheckout = execution.GitLFSCheckout(directGitLimit,
+	failUserSource+` "$bex_lfs_said"`,
+	`fail "$bex_checkout_rc" "$bex_lfs_said"`,
+	`printf '%s\n' "$bex_said" >&2; fail "$bex_checkout_rc" "fetched \"$REF\" but could not check it out"`)
 
 // cloneStep names the direct publish's staging container, whose progress and
 // failures the reconciler reads off the pod.
@@ -1284,14 +1323,13 @@ func cloneContainer(o Options) corev1.Container {
 	// fails the build, as a repo build's clone does (w32/028, w7/m82).
 	script := `set -e
 fail() { fail_code=$1; shift; printf '%s\n' "$@" > /dev/termination-log; exit "$fail_code"; }
-mkdir -p /work && cd /work
+` + execution.GitWithin + `mkdir -p /work && cd /work
 git init -q .
 git remote add origin "$REPO"
 set -- ` + execution.GitHTTPSTransport + `
 if [ -n "${GIT_AUTH_TOKEN:-}" ]; then set -- "$@" -c ` + execution.GitHubCredentialHelper + `; fi
 git "$@" fetch -q --depth 1 origin -- "$REF" || ` + failUserSource + ` "could not fetch \"$REF\" from this service's repository — check that the branch or commit exists and that bex still has access to the repo"
-git checkout -q FETCH_HEAD || fail $? "fetched \"$REF\" but could not check it out"
-` + directSubmodules + cloneDirectoryChecks + `
+` + directCheckout + directSubmodules + cloneDirectoryChecks + `
 ` + execution.PruneGitMetadata(".") + ` || fail $? "could not leave the repository's git metadata out of the upload"
 cp -a . ` + outMount + `/ || fail $? "the publish directory \"$SRC_DIR\" exists but its contents could not be staged for upload"`
 	env := []corev1.EnvVar{

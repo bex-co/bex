@@ -1,0 +1,180 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package publish
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	"github.com/bex-co/bex/lego/operator/internal/execution"
+	"github.com/bex-co/bex/lego/operator/internal/execution/githubtest"
+)
+
+// clone_lfs_test.go is w41/m12's direct-publish half: a static site published
+// straight from its repository gets its Git LFS files, and a failed download
+// names its cause in this operator's words, never git's.
+
+const lfsToken = "ghs_w41m12siteToken"
+
+var lfsAsset = []byte("hero image bytes\n")
+
+// lfsSite runs the direct publish's real clone script against a fake
+// github.com answering LFS downloads as lfs, for a site whose public/ holds
+// hero.png in Git LFS, with the checkout's time limit at limit. token "" makes
+// the repository public. It returns the staged tree, the termination message,
+// the exit status and how long the clone ran.
+func lfsSite(t *testing.T, repo, token string, lfs githubtest.LFS, limit time.Duration) (out, msg string, code int, took time.Duration) {
+	t.Helper()
+	s := githubtest.New(t, token, lfs)
+	s.Repo(t, "octo/site", map[string]string{"public/index.html": "<h1>site</h1>\n"}, map[string][]byte{"public/hero.png": lfsAsset})
+	o := testOptions()
+	o.Image, o.Repo, o.Ref, o.PublishPath = "", repo, "main", "public"
+	env := s.Env(t)
+	if token != "" {
+		o.CloneSecret = "site-clone"
+		env = append(env, "GIT_AUTH_TOKEN="+token)
+	}
+	clone := cloneContainer(o)
+	clone.Command[2] = strings.ReplaceAll(clone.Command[2], "bex_within "+execution.LimitSeconds(directGitLimit)+" ", "bex_within "+execution.LimitSeconds(limit)+" ")
+	start := time.Now()
+	out, msg, code = runCloneOf(t, t.TempDir(), clone, env...)
+	return out, msg, code, time.Since(start)
+}
+
+// A private repository's LFS file is staged with its content, and so is a
+// public one's written as a GitHub SSH URL. The checkout ran without the
+// fetch's options before: no credential for the one, SSH for the other.
+func TestDirectPublishStagesGitLFSFiles(t *testing.T) {
+	for name, tc := range map[string]struct{ repo, token string }{
+		"private":        {"https://github.com/octo/site", lfsToken},
+		"public SSH URL": {"git@github.com:octo/site.git", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			out, msg, code, _ := lfsSite(t, tc.repo, tc.token, githubtest.Serve, directGitLimit)
+			if code != 0 {
+				t.Fatalf("clone exit %d: %q", code, msg)
+			}
+			if got, err := os.ReadFile(filepath.Join(out, "hero.png")); err != nil || !bytes.Equal(got, lfsAsset) {
+				t.Fatalf("staged hero.png = %q (%v), want the LFS file's content", got, err)
+			}
+		})
+	}
+}
+
+// Each failed LFS download names its cause in this operator's words, never
+// quoting git, whose output names the signed link it was given. What a
+// retry cannot change is the tenant's source (userSourceExit, which the pod
+// failure policy fails at once); a network fault or the time limit is the
+// platform's, which the Job's second attempt retries.
+func TestDirectPublishNamesTheCauseOfAFailedGitLFSDownload(t *testing.T) {
+	const head = "could not download the repository's Git LFS files: "
+	for _, tc := range []struct {
+		name string
+		lfs  githubtest.LFS
+		code int
+		said string
+	}{
+		{"over the quota", githubtest.OverQuota, userSourceExit, head + "GitHub says the repository is over its Git LFS data quota"},
+		{"missing object", githubtest.Missing, userSourceExit, head + `a file this commit stores in Git LFS does not exist on GitHub: "public/hero.png"`},
+		{"refused credential", githubtest.Refused, userSourceExit, head + "GitHub refused access to them — check that bex still has access to the repository"},
+		{"network fault", githubtest.Unreachable, 128, head + "the connection to GitHub failed"},
+		{"stalled download", githubtest.Stalled, 124, head + "the download did not finish within " + strconv.Itoa(int(directGitLimit/time.Minute)) + " minutes"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			limit := directGitLimit
+			if tc.lfs == githubtest.Stalled {
+				limit = 3 * time.Second
+			}
+			_, msg, code, took := lfsSite(t, "https://github.com/octo/site", lfsToken, tc.lfs, limit)
+			// git-lfs's own stall timeout is 30 s.
+			if code != tc.code || msg != tc.said || tc.lfs == githubtest.Stalled && took > limit+20*time.Second {
+				t.Errorf("exit %d after %s, message %q; want %d, %q", code, took, msg, tc.code, tc.said)
+			}
+		})
+	}
+}
+
+// A failure of the tenant's own source fails the direct publish's Job at
+// once, as a hand-over does, and is never read as one: from its pod, or with
+// the pod swept, from the exit code Kubernetes names in the Job's condition.
+func TestDirectPublishRunsATenantSourceFailureOnce(t *testing.T) {
+	ctx := context.Background()
+	o := testOptions()
+	o.Image, o.Repo = "", "https://github.com/bex-co/site"
+	rules := PublishJob(o).Spec.PodFailurePolicy.Rules
+	if !slices.ContainsFunc(rules, func(r batchv1.PodFailurePolicyRule) bool {
+		return r.Action == batchv1.PodFailurePolicyActionFailJob && *r.OnExitCodes.ContainerName == cloneStep &&
+			r.OnExitCodes.Operator == batchv1.PodFailurePolicyOnExitCodesOpIn && slices.Contains(r.OnExitCodes.Values, userSourceExit) &&
+			slices.IsSorted(r.OnExitCodes.Values) // the API server refuses them unordered
+	}) {
+		t.Fatalf("pod failure policy %+v retries a failure of the tenant's source", rules)
+	}
+	const said = "could not download the repository's Git LFS files: GitHub says the repository is over its Git LFS data quota"
+	for _, tc := range []struct {
+		name, revision, condition string
+		pod                       bool
+		want                      Phase
+	}{
+		{"pod", "rev-5", "", true, PhaseFailed},
+		{"swept, source", "rev-6", "Container clone for pod bex-system/x failed with exit code 66 matching FailJob rule at index 0", false, PhaseFailed},
+		{"swept, hand-over", "rev-7", "Container clone for pod bex-system/x failed with exit code 67 matching FailJob rule at index 0", false, PhaseHandedOver},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := o
+			o.Revision = tc.revision
+			cl := fake.NewClientBuilder().Build()
+			o.Client = cl
+			if _, err := Ensure(ctx, o); err != nil {
+				t.Fatalf("Ensure: %v", err)
+			}
+			job := &batchv1.Job{}
+			if err := cl.Get(ctx, client.ObjectKeyFromObject(PublishJob(o)), job); err != nil {
+				t.Fatalf("get dispatched Job: %v", err)
+			}
+			if tc.pod {
+				addJobPod(t, cl, job, "failed", "node-1", &corev1.ContainerStatus{
+					Name: cloneStep, State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: userSourceExit, Message: said}},
+				})
+			}
+			job.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionTrue, Reason: batchv1.JobReasonPodFailurePolicy, Message: tc.condition}}
+			if err := cl.Status().Update(ctx, job); err != nil {
+				t.Fatalf("fail Job: %v", err)
+			}
+			obs, err := Ensure(ctx, o)
+			if err != nil || obs.Phase != tc.want {
+				t.Fatalf("Ensure = %+v, %v; want %s", obs, err, tc.want)
+			}
+			if tc.pod && (!obs.UserError || obs.Message != said) {
+				t.Errorf("Ensure = %+v; want the clone's own words as the tenant's source", obs)
+			}
+		})
+	}
+}

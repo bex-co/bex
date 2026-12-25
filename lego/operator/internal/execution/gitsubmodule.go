@@ -16,6 +16,8 @@ limitations under the License.
 
 package execution
 
+import "time"
+
 // GitSubmoduleUpdate is the shell both tenant clone phases run at the root of
 // a fresh checkout, once the parent commit is checked out, to initialize the
 // submodules its root .gitmodules names, as Render does (w8/m89). Each child
@@ -27,17 +29,19 @@ package execution
 // GitHTTPSTransport, the same rule the App's own repo fetch follows.
 //
 // The caller sets "$@" to its git options (the transport and the credential
-// helper) first. The transport is appended again on purpose: .gitmodules is
-// tenant-controlled, so this phase does not rely on its caller to pin it. run
-// wraps the fetch for the caller's failure handling; refuse is a statement that
-// fails the phase with the message given.
+// helper) and defines GitWithin first. The transport is appended again on
+// purpose: .gitmodules is tenant-controlled, so this phase does not rely on
+// its caller to pin it. Each update, whose checkout downloads the child's Git
+// LFS files, runs under bex_within for limit (w41/m12). run wraps it for the
+// caller's failure handling; refuse is a statement that fails the phase with
+// the message given.
 //
 // SECURITY: a path with a control character is refused outright. Git before
 // 2.50.1 mis-writes a submodule path ending in CR, letting a crafted
 // repository plant a hook that runs in this phase — the one holding
 // GIT_AUTH_TOKEN (CVE-2025-48384). The pinned image is past that, and no
 // legitimate path carries one.
-func GitSubmoduleUpdate(run, refuse func(string) string) string {
+func GitSubmoduleUpdate(limit time.Duration, run, refuse func(string) string) string {
 	return `if [ -f .gitmodules ]; then
   export GIT_LITERAL_PATHSPECS=1
   set -- "$@" ` + GitHTTPSTransport + `
@@ -49,7 +53,7 @@ func GitSubmoduleUpdate(run, refuse func(string) string) string {
     esac
     case "$(git ls-tree HEAD -- "$module" 2>/dev/null)" in
       "160000 commit "*)
-        ` + run(`git "$@" submodule update --init --depth 1 -- "$module" </dev/null`) + `
+        ` + run(`bex_within `+LimitSeconds(limit)+` git "$@" submodule update --init --depth 1 -- "$module" </dev/null`) + `
         rm -f -- "$module/.git" ;;
     esac
   done < .git/bex-modules

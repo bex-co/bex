@@ -1,18 +1,18 @@
 # w41 · m12 — A private repository's Git LFS files reach its build, as on Render
 
-**Worker:** worker41 **Goal:** a private repository with Git LFS files deploys on bex, and a failed LFS download says why. **Status:** todo
+**Worker:** worker41 **Goal:** a private repository with Git LFS files deploys on bex, and a failed LFS download says why. **Status:** todo (t001 to t007 done; t008 waits for a production pin carrying the code)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Check that a GitHub App token can download a private repository's LFS files | 30m | — |
-| [t002](t002.md) | Checkout carries the clone's credential and transport rules, over HTTPS only and within a time limit | 1h | t001 |
-| [t003](t003.md) | A failed LFS download says why, and only a network fault is retried | 1h | t002 |
-| [t004](t004.md) | ADR026 and ADR018 say how LFS files reach a build | 30m | t003 |
-| [t005](t005.md) | Render parity | 30m | t004 |
-| [t006](t006.md) | Simplify | 15m | t005 |
-| [t007](t007.md) | Test coverage | 45m | t005 |
+| [t001](done/t001.md) | Check that a GitHub App token can download a private repository's LFS files — **DONE** | 30m | — |
+| [t002](done/t002.md) | Checkout carries the clone's credential and transport rules, over HTTPS only and within a time limit — **DONE** | 1h | t001 |
+| [t003](done/t003.md) | A failed LFS download says why, and only a network fault is retried — **DONE** | 1h | t002 |
+| [t004](done/t004.md) | ADR026 and ADR018 say how LFS files reach a build — **DONE** | 30m | t003 |
+| [t005](done/t005.md) | Render parity — **DONE** | 30m | t004 |
+| [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 45m | t005 |
 | [t008](t008.md) | Production walk in `bex-canary` | 45m | t006, t007 |
 | [t009](t009.md) | Closeout | 10m | t008 |
 
