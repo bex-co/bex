@@ -182,7 +182,6 @@ bex's entrypoint plugin answers each row in the same order (`edgeRefusal` in `cl
 
 - A static site's answers to a cut-short escape are a web service's: over plain HTTP it reads `cf-cache-status: DYNAMIC` with no `vary`, with 256 header fields it gets the cut-short escape's answer where Render's static sites give the empty `400`, and with 257 or more its empty `400` has no `vary: accept-encoding` ([w8-routine/501](../../.pm/w8-routine/blocked/501.md)).
 - The plain-HTTP `400` carries a `content-length` where Render's is chunked, and no answer carries `alt-svc` ([ADR018 deploys](../ADR018/deploys.md), w8-routine/211).
-- An HTTP/1.1 answer that keeps the connection, the `520` included, carries no `Connection: keep-alive`, where Render's carry one, and an HTTP/1.0 request gets an `HTTP/1.0` status line, where Render's reads `HTTP/1.1` ([w8-routine/508](../../.pm/w8-routine/508.md)). This is every tenant answer's, not only these rows'.
 
 ## The HTTP/1.1 reason phrase (w8-routine/502)
 
@@ -215,7 +214,7 @@ An HTTP/1.0 request gets the same phrase (`HTTP/1.1 425 <none>`, `HTTP/1.1 413 P
 
 HTTP/2 carries no `Connection` header.
 
-**bex answers** with Go's: an HTTP/1.1 answer that keeps the connection carries no `Connection` header, and an HTTP/1.0 request reads `HTTP/1.0 404 Not Found` with none, and keeps its connection when it asks for keep-alive and the answer has a length. The build's `bex.4` index answers as Render's hosts do: its patch `0006` writes `HTTP/1.1` in every HTTP/1.x status line, `Connection: keep-alive` or `Connection: close` in every final answer, and closes every HTTP/1.0 connection ([ADR022 § The tenant edge's own Traefik build](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24), [w8-routine/508](../../.pm/w8-routine/508.md)). A protocol switch keeps the app's `Connection: Upgrade`, and an app's own `Connection` header never reaches the client, as on Render, since Traefik's forwarder drops it as hop-by-hop.
+**bex answers** as Render's hosts do since the tenant edge runs the build's `bex.4` index, whose patch `0006` writes `HTTP/1.1` in every HTTP/1.x status line, `Connection: keep-alive` or `Connection: close` in every final answer, and closes every HTTP/1.0 connection ([ADR022 § The tenant edge's own Traefik build](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24), [w8-routine/508](../../.pm/w8-routine/508.md)). Before it, bex wrote Go's: an HTTP/1.1 answer that kept the connection carried no `Connection` header, and an HTTP/1.0 request read `HTTP/1.0 404 Not Found` with none, its connection kept when it asked for keep-alive and the answer had a length. A protocol switch keeps the app's `Connection: Upgrade`, and an app's own `Connection` header never reaches the client, as on Render, since Traefik's forwarder drops it as hop-by-hop.
 
 ## Left for later decisions
 
