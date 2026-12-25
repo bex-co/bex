@@ -202,6 +202,7 @@ func TestDeployStack_OverrideNeedsNoPhraseOrAdmin(t *testing.T) {
 func TestSyncBlueprint_ProtectedOverrideNeedsNoPhrase(t *testing.T) {
 	rec := &recordingStore{protectedStatus: map[string]string{"srv-1": "protected"}}
 	existing := managedApp("web", "srv-1")
+	existing.Labels[core.LabelBlueprint] = "blp-1"
 	existing.Spec.Image = "old:1"
 	svc, cl := newService(rec, existing)
 	asNonAdmin(svc)

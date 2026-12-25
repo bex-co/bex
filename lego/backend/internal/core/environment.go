@@ -100,6 +100,24 @@ func BlueprintSync(ctx context.Context) bool {
 	return marked
 }
 
+// blueprintSyncRelations are what applying a render.yaml asks of its workspace:
+// reading it, writing its resources, and reading the values the file wires
+// between them. can_manage is not one, so a sync changes no environment's
+// protection.
+var blueprintSyncRelations = map[string]bool{RelCanView: true, RelCanCreate: true, RelCanViewSensitive: true}
+
+// admitBlueprintSync decides for a caller with no identity: ErrForbidden,
+// unless it is a Blueprint's own sync acting in the workspace of its durable
+// row. What that sync may reach inside a protected environment is
+// apps.requireStackReach's to decide, before its first write.
+func admitBlueprintSync(ctx context.Context, relation, object string) error {
+	acting, ok := ActingTenantFrom(ctx)
+	if !ok || !BlueprintSync(ctx) || !blueprintSyncRelations[relation] || object != WorkspaceObject(acting) {
+		return ErrForbidden
+	}
+	return nil
+}
+
 type placementClearedKey struct{}
 
 // WithPlacementCleared records that this request already passed a fresh

@@ -1,0 +1,414 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package apps
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"slices"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/store"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
+)
+
+// requireStackReach refuses, before any write, a file that reaches further
+// than whoever applies it may (docs/ADR032-environments.md § Blueprint syncs
+// and protected environments).
+//
+// A member reads what the file wires, so the datastores it references are
+// theirs to read (requireReadableDatastoreRefs), and putting a resource of a
+// protected environment under a Blueprint takes an Admin, since every later
+// push may then change it. A push has no member to ask: it keeps what the
+// Blueprint already manages or uses, and whatever it would newly take over or
+// read in a protected environment waits for one Manual sync by an Admin.
+//
+// adopts is whether the apply puts the resources it declares under a
+// Blueprint; blueprintID is that Blueprint, "" for one that does not exist yet.
+func (s *Service) requireStackReach(ctx context.Context, st parsedStack, blueprintID string, adopts bool, snap *workspaceSnapshot) error {
+	r := stackReach{s: s, st: st, blueprintID: blueprintID, snap: snap, push: core.BlueprintSync(ctx)}
+	if !r.push {
+		if err := s.requireReadableDatastoreRefs(ctx, st, blueprintID, snap); err != nil || !adopts {
+			return err
+		}
+	}
+	if err := r.read(ctx); err != nil {
+		return err
+	}
+	var reached []reachedResource
+	if adopts {
+		declared, err := r.declared(ctx)
+		if err != nil {
+			return err
+		}
+		reached = declared
+	}
+	if r.push {
+		referenced, err := r.referenced(ctx)
+		if err != nil {
+			return err
+		}
+		reached = append(reached, referenced...)
+	}
+	return r.refuseProtected(ctx, reached)
+}
+
+// reachedResource is a live resource of the workspace that a file declares or
+// reads and that its Blueprint does not manage.
+type reachedResource struct {
+	kind          BlueprintResourceKind
+	name          string
+	environmentID string
+	// app is the service, whose own row says whether it is protected; nil for
+	// the other kinds.
+	app *appv1alpha1.App
+	// use is what the file reads, as used spells it; "" when the file
+	// declares the resource.
+	use string
+}
+
+// stackReach finds what a file reaches beyond what its Blueprint manages.
+type stackReach struct {
+	s           *Service
+	st          parsedStack
+	blueprintID string
+	snap        *workspaceSnapshot
+	// push is a Blueprint's own sync, which no member applies.
+	push   bool
+	owners map[store.BlueprintResourceKey]string
+	// groupIDs and groupEnvironments are the workspace's env groups by name,
+	// and groupClaims the ones the Blueprint manages, by declared name. Read
+	// only for a file that names a group.
+	groupIDs, groupEnvironments, groupClaims map[string]string
+}
+
+// read loads who manages what. A failed read is the caller's error: taken for
+// "nobody manages it", it would refuse, or ask an Admin for, what the
+// Blueprint has long managed.
+func (r *stackReach) read(ctx context.Context) error {
+	var err error
+	if r.owners, err = r.snap.claimOwners(ctx); err != nil {
+		return err
+	}
+	if r.s.EnvGroups == nil || !r.st.namesEnvGroups() {
+		return nil
+	}
+	if r.groupIDs, err = r.s.EnvGroups.GroupIDsByName(ctx); err != nil {
+		return err
+	}
+	if r.s.EnvGroupPlacements != nil {
+		if r.groupEnvironments, err = r.s.EnvGroupPlacements(ctx); err != nil {
+			return err
+		}
+	}
+	if r.s.Blueprints != nil && r.blueprintID != "" {
+		if r.groupClaims, err = r.s.Blueprints.BlueprintEnvGroupClaims(ctx, r.snap.claimTenantID(ctx), r.blueprintID); err != nil {
+			return fmt.Errorf("reading the Blueprint's env group claims: %w", err)
+		}
+	}
+	return nil
+}
+
+// namesEnvGroups reports whether the file declares or links an env group.
+func (st parsedStack) namesEnvGroups() bool {
+	return len(st.envGroups) > 0 ||
+		slices.ContainsFunc(st.envDeclarations(), func(svc parsedService) bool { return len(svc.groupLinks) > 0 })
+}
+
+func (r *stackReach) owner(kind store.BlueprintClaimKind, name string, labels map[string]string) string {
+	return blueprintResourceOwner(r.owners, kind, name, labels[core.LabelBlueprint])
+}
+
+func (r *stackReach) manages(kind store.BlueprintClaimKind, name string, labels map[string]string) bool {
+	return r.blueprintID != "" && r.owner(kind, name, labels) == r.blueprintID
+}
+
+func (r *stackReach) managesGroup(groupID string) bool {
+	return slices.Contains(slices.Collect(maps.Values(r.groupClaims)), groupID)
+}
+
+// declared is each live resource the file declares that its Blueprint does not
+// manage. A push never takes one from another Blueprint, whose ownership
+// conflict says which (refuseUnconfirmedTakeover), so it is left out for one.
+// Build sources belong to a project, never to an environment.
+func (r *stackReach) declared(ctx context.Context) ([]reachedResource, error) {
+	var out []reachedResource
+	add := func(claim store.BlueprintClaimKind, name string, labels map[string]string, app *appv1alpha1.App) {
+		if r.manages(claim, name, labels) || r.push && r.owner(claim, name, labels) != "" {
+			return
+		}
+		out = append(out, reachedResource{kind: blueprintClaimResourceKind(claim), name: name, environmentID: labels[core.LabelEnvironment], app: app})
+	}
+	if len(r.st.services) > 0 {
+		services, err := r.snap.services(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, svc := range r.st.services {
+			if app := services[svc.req.Name]; app != nil {
+				add(store.BlueprintClaimService, svc.req.Name, app.Labels, app)
+			}
+		}
+	}
+	for _, db := range r.st.databases {
+		found, err := r.database(ctx, db.name)
+		if err != nil {
+			return nil, err
+		}
+		if found != nil {
+			add(store.BlueprintClaimDatabase, db.name, found.Labels, nil)
+		}
+	}
+	for _, kv := range r.st.keyValues {
+		found, err := r.keyValue(ctx, kv.name)
+		if err != nil {
+			return nil, err
+		}
+		if found != nil {
+			add(store.BlueprintClaimKeyValue, kv.name, found.Labels, nil)
+		}
+	}
+	for _, g := range r.st.envGroups {
+		// A group the Blueprint claimed under this name and someone renamed
+		// is not listed by it: the apply renames that one back.
+		if groupID := r.groupIDs[g.name]; groupID != "" && !r.managesGroup(groupID) {
+			out = append(out, r.group(g.name, ""))
+		}
+	}
+	return out, nil
+}
+
+// referenced is each secret the file reads from a live resource it neither
+// declares nor, by its Blueprint, manages: a datastore's credentials, a linked
+// group's variables, a variable copied from a service.
+func (r *stackReach) referenced(ctx context.Context) ([]reachedResource, error) {
+	var out []reachedResource
+	databases, keyValues := undeclaredBlueprintRefs(r.st)
+	for _, svc := range r.st.envDeclarations() {
+		for _, ref := range svc.databaseRefs {
+			if ref.FromDatabase == nil || !databases[ref.FromDatabase.Name] || !credentialSecretKeys[dbPropertyKey[ref.FromDatabase.Property]] {
+				continue
+			}
+			found, err := r.database(ctx, ref.FromDatabase.Name)
+			if err != nil {
+				return nil, err
+			}
+			if found != nil && !r.manages(store.BlueprintClaimDatabase, ref.FromDatabase.Name, found.Labels) {
+				out = append(out, reachedResource{kind: BlueprintResourcePostgres, name: ref.FromDatabase.Name,
+					environmentID: found.Labels[core.LabelEnvironment], use: databaseUse(found.Name)})
+			}
+		}
+		for _, ref := range svc.kvRefs {
+			if ref.FromService == nil || !keyValues[ref.FromService.Name] || !credentialSecretKeys[kvPropertyKey[ref.FromService.Property]] {
+				continue
+			}
+			found, err := r.keyValue(ctx, ref.FromService.Name)
+			if err != nil {
+				return nil, err
+			}
+			if found != nil && !r.manages(store.BlueprintClaimKeyValue, ref.FromService.Name, found.Labels) {
+				out = append(out, reachedResource{kind: BlueprintResourceKeyValue, name: ref.FromService.Name,
+					environmentID: found.Labels[core.LabelEnvironment], use: keyValueUse(found.Name)})
+			}
+		}
+		for _, name := range svc.groupLinks {
+			groupID := r.groupIDs[name]
+			if _, declared := parsedBlueprintEnvGroup(r.st, name); declared || groupID == "" || r.managesGroup(groupID) {
+				continue
+			}
+			out = append(out, r.group(name, groupUse(groupID)))
+		}
+		for _, c := range svc.generatedCopies {
+			if _, declared := parsedBlueprintService(r.st, c.source); declared {
+				continue
+			}
+			services, err := r.snap.services(ctx)
+			if err != nil {
+				return nil, err
+			}
+			source := services[c.source]
+			if source == nil || r.manages(store.BlueprintClaimService, c.source, source.Labels) {
+				continue
+			}
+			out = append(out, reachedResource{kind: BlueprintResourceService, name: c.source,
+				environmentID: source.Labels[core.LabelEnvironment], app: source, use: copyUse(source, c.sourceKey)})
+		}
+	}
+	return out, nil
+}
+
+func (r *stackReach) group(name, use string) reachedResource {
+	return reachedResource{kind: BlueprintResourceEnvVarGroup, name: name, environmentID: ids.EnvironmentStorageID(r.groupEnvironments[name]), use: use}
+}
+
+func (r *stackReach) database(ctx context.Context, name string) (*appv1alpha1.Database, error) {
+	databases, err := r.snap.databases(ctx)
+	if err != nil {
+		return nil, err
+	}
+	found, _ := uniqueDatabaseByDisplayName(databases.Items, r.snap.tenantID != "", r.snap.tenantID, name)
+	return found, nil
+}
+
+func (r *stackReach) keyValue(ctx context.Context, name string) (*appv1alpha1.KeyValue, error) {
+	keyValues, err := r.snap.keyValues(ctx)
+	if err != nil {
+		return nil, err
+	}
+	found, _ := uniqueKeyValueByDisplayName(keyValues.Items, r.snap.tenantID != "", r.snap.tenantID, name)
+	return found, nil
+}
+
+// credentialSecretKeys are the connection Secret keys that open a datastore.
+// The rest (host, port, user, database name) are its address.
+var credentialSecretKeys = map[string]bool{"uri": true, "password": true}
+
+// The spellings of one thing a service reads, by the id that survives a rename.
+func databaseUse(id string) string   { return "postgres/" + id }
+func keyValueUse(id string) string   { return "keyvalue/" + id }
+func groupUse(groupID string) string { return "envgroup/" + groupID }
+func copyUse(source *appv1alpha1.App, key string) string {
+	return core.AppPublicID(source) + "/" + key
+}
+
+// used is everything the Blueprint's live services and build sources already
+// read. The stored file does not say: a refused sync may have staged it.
+func (r *stackReach) used(ctx context.Context) (map[string]bool, error) {
+	services, err := r.snap.services(ctx)
+	if err != nil {
+		return nil, err
+	}
+	carriers, err := r.snap.buildSources(ctx)
+	if err != nil {
+		return nil, err
+	}
+	used := map[string]bool{}
+	add := func(kind store.BlueprintClaimKind, name string, app *appv1alpha1.App) error {
+		if !r.manages(kind, name, app.Labels) {
+			return nil
+		}
+		for _, e := range app.Spec.Env {
+			if e.ValueFrom == nil || e.ValueFrom.SecretKeyRef == nil || !credentialSecretKeys[e.ValueFrom.SecretKeyRef.Key] {
+				continue
+			}
+			secret := e.ValueFrom.SecretKeyRef.Name
+			if id, ok := appv1alpha1.DatabaseIDFromSecretName(secret); ok {
+				used[databaseUse(id)] = true
+			}
+			used[keyValueUse(secret)] = true // a Key Value's Secret has its name
+		}
+		for _, use := range blueprintEnvCopies(app) {
+			used[use] = true
+		}
+		if len(r.groupIDs) == 0 {
+			return nil
+		}
+		linked, err := r.s.EnvGroups.LinkedGroupNames(ctx, app)
+		for _, name := range linked {
+			if groupID := r.groupIDs[name]; groupID != "" {
+				used[groupUse(groupID)] = true
+			}
+		}
+		return err
+	}
+	for name, app := range services {
+		if err := add(store.BlueprintClaimService, name, app); err != nil {
+			return nil, err
+		}
+	}
+	for name, carrier := range carriers {
+		if err := add(store.BlueprintClaimBuildSource, name, carrier); err != nil {
+			return nil, err
+		}
+	}
+	return used, nil
+}
+
+// refuseProtected refuses the first of reached that is in a protected
+// environment and that the Blueprint does not already read, unless an Admin
+// is applying the file.
+func (r *stackReach) refuseProtected(ctx context.Context, reached []reachedResource) error {
+	var used map[string]bool
+	for _, res := range reached {
+		protected, err := r.protected(ctx, res)
+		if err != nil {
+			return err
+		}
+		if !protected {
+			continue
+		}
+		if res.use != "" {
+			if used == nil {
+				if used, err = r.used(ctx); err != nil {
+					return err
+				}
+			}
+			if used[res.use] {
+				continue
+			}
+		}
+		if r.push {
+			return r.refusal(ctx, res)
+		}
+		// One answer for the whole file: the Admin role is the workspace's.
+		err = r.s.AuthorizeFresh(ctx, core.RelCanManage)
+		if core.IsRoleRefusal(err) {
+			return r.refusal(ctx, res)
+		}
+		return err
+	}
+	return nil
+}
+
+func (r *stackReach) protected(ctx context.Context, res reachedResource) (bool, error) {
+	if res.app != nil {
+		return r.s.appProtected(ctx, res.app)
+	}
+	return core.EnvironmentProtected(ctx, r.s.environmentProtectionStore(), res.environmentID)
+}
+
+func (r *stackReach) refusal(ctx context.Context, res reachedResource) error {
+	what := fmt.Sprintf("%s %q in %s", blueprintOwnershipWording(res.kind), res.name, r.environmentName(ctx, res.environmentID))
+	var msg string
+	switch {
+	case !r.push:
+		msg = "only workspace Admins can put " + what + " under this Blueprint"
+	case res.use == "":
+		msg = "a push cannot put " + what + " under this Blueprint: a workspace Admin must run Manual sync once, and later pushes then update it"
+	default:
+		msg = "a push cannot start reading the secrets of " + what + ": a workspace Admin must run Manual sync once, and later pushes then apply"
+	}
+	return core.NewForbiddenError(core.ProtectedPlacementCode, msg, map[string]any{
+		"environmentId": ids.EnvironmentPublicID(res.environmentID), "resource": res.name, "kind": string(res.kind),
+	})
+}
+
+// environmentName is the protected environment as the plan names it, "project /
+// environment", or its public id when the listing cannot say.
+func (r *stackReach) environmentName(ctx context.Context, environmentID string) string {
+	if r.s.BlueprintGroups != nil {
+		if placements, err := r.s.blueprintEnvironmentPlacements(ctx, r.snap, nil); err == nil && placements.envLabels[environmentID] != "" {
+			return fmt.Sprintf("the protected environment %q", placements.envLabels[environmentID])
+		}
+	}
+	if environmentID == "" { // an App not labelled yet, protected by its row
+		return "a protected environment"
+	}
+	return "the protected environment " + ids.EnvironmentPublicID(environmentID)
+}

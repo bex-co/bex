@@ -1,0 +1,757 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package apps
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/envgroups"
+	"github.com/bex-co/bex/lego/backend/internal/envgroups/envgroupstest"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/secrets"
+	"github.com/bex-co/bex/lego/backend/internal/store"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
+)
+
+// These tests push a file the way production does: a queued delivery the
+// auto-sync worker claims, a permission checker that knows an Admin from a
+// Developer and nobody without an identity, and the real env-group and
+// env-var services behind their seams.
+
+const pushTestBlueprint = "blp-push"
+
+// roleChecker is the workspace's roles: everyone in it is a Developer, and
+// only the subject admin is an Admin. core refuses a caller with no identity
+// before it asks.
+type roleChecker struct{}
+
+func (roleChecker) Check(_ context.Context, user, relation, _ string) (bool, error) {
+	return relation != core.RelCanManage || user == "user:admin", nil
+}
+func (c roleChecker) CheckFresh(ctx context.Context, user, relation, object string) (bool, error) {
+	return c.Check(ctx, user, relation, object)
+}
+
+// pushTestStore is the grouping store with an id per service, and the
+// protection of the environment each service's row is in.
+type pushTestStore struct{ *blueprintGroupingTestStore }
+
+func (s pushTestStore) CreateApp(ctx context.Context, a store.App) (store.App, error) {
+	a, err := s.blueprintGroupingTestStore.CreateApp(ctx, a)
+	if err != nil {
+		return a, err
+	}
+	a.ID = ids.New(store.ServiceIDKind(a.Type))
+	s.appCreates[len(s.appCreates)-1].ID = a.ID
+	return a, nil
+}
+
+func (s pushTestStore) GetAppProtectedStatus(ctx context.Context, id string) (string, error) {
+	placed, ok := s.placements[id]
+	if !ok {
+		for _, row := range s.appCreates {
+			if row.ID == id {
+				placed = [2]string{row.ProjectID, row.EnvironmentID}
+			}
+		}
+	}
+	if placed[1] == "" {
+		return core.ProtectedStatusUnprotected, nil
+	}
+	return groupingProtection{s.blueprintGroupingTestStore}.GetEnvironmentProtectedStatus(ctx, placed[1])
+}
+
+type pushWorkspace struct {
+	svc        *Service
+	st         pushTestStore
+	blueprints *fakeBlueprintStore
+	groups     *envgroupstest.Groups
+	kv         *memKV
+	env        *secrets.Service
+}
+
+func newPushWorkspace(t *testing.T) *pushWorkspace {
+	t.Helper()
+	st := pushTestStore{&blueprintGroupingTestStore{recordingStore: &recordingStore{}}}
+	svc, _ := newTenantStoreService(fakeWorkspace{"admin": "tea-a", "dev": "tea-a", "other": "tea-b"}, st)
+	svc.Authz = roleChecker{}
+	svc.BlueprintGroups, svc.Environments = st, st
+	svc.EnvironmentProtection = groupingProtection{st.blueprintGroupingTestStore}
+	svc.ExitGuards = refusedApplyExitGuards(svc, st.blueprintGroupingTestStore)
+	kv, rows := newMemKV(), envgroupstest.New()
+	env := &secrets.Service{Base: svc.Base, Store: kv, Protection: svc.ProtectionGuard()}
+	groups := &envgroups.Service{Base: svc.Base, Store: kv, Groups: rows, Protection: svc.EnvironmentProtection, Environments: st, ExitGuards: svc.ExitGuards}
+	svc.EnvGroups, svc.EnvSeeder, svc.EnvNames, svc.EnvCopier = groups, env, env, secrets.NewEnvCopier(env)
+	svc.CreateSecrets = secrets.NewCreateSecretsSeeder(env)
+	svc.EnvStoreHeld, svc.EnvSeedsFit = secrets.BlueprintEnvHeld(env), secrets.BlueprintSeedsFit(env)
+	svc.EnvGroupPlacements, svc.EnvGroupWritesOwed, svc.EnvGroupRename = envgroups.GroupPlacements(groups), envgroups.GroupWritesOwed(groups), envgroups.GroupRename(groups)
+	blueprints := newFakeBlueprintStore(store.Blueprint{ID: pushTestBlueprint, TenantID: "tea-a", Repo: "https://github.com/a/app", Branch: "main",
+		Path: CanonicalBlueprintFilename, Status: "active", Name: "app", AutoSync: true, Manifest: storedFile})
+	svc.Blueprints = blueprints
+	w := &pushWorkspace{svc: svc, st: st, blueprints: blueprints, groups: rows, kv: kv, env: env}
+	// What the workspace holds before the Blueprint reaches any of it.
+	if _, err := svc.DeployStack(asMember("admin"), DeployRequest{OwnerID: "tea-a", Manifest: pushFixture}); err != nil {
+		t.Fatalf("deploy the fixture: %v", err)
+	}
+	for _, service := range []string{"legacy", "helper"} {
+		if _, err := env.SetEnvVar(asMember("admin"), service, "TOKEN", secrets.EnvVarWrite{Value: service + "-token", ValueSet: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return w
+}
+
+func asMember(subject string) context.Context {
+	return core.WithIdentity(context.Background(), core.Identity{Subject: subject, Method: "session"})
+}
+
+// push delivers file and runs the worker once: what the sync recorded.
+func (w *pushWorkspace) push(t *testing.T, file string) (state, message string) {
+	t.Helper()
+	w.svc.GitFetcher = fakeBlueprintFetcher{contents: file}
+	if _, err := w.blueprints.EnqueueBlueprintAutoSyncIntent(context.Background(), store.BlueprintAutoSyncIntent{
+		BlueprintID: pushTestBlueprint, TenantID: "tea-a", DeliveryDigest: fmt.Sprintf("d%d", time.Now().UnixNano()),
+		CommitSHA: testCommitSHA, Path: CanonicalBlueprintFilename,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	w.blueprints.lastSyncUpdate = store.BlueprintSync{}
+	if err := (&BlueprintAutoSyncWorker{Svc: w.svc}).tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if e := w.blueprints.lastSyncUpdate.ErrorMessage; e != nil {
+		message = *e
+	}
+	return w.blueprints.lastSyncUpdate.State, message
+}
+
+func (w *pushWorkspace) mustPush(t *testing.T, file string) {
+	t.Helper()
+	if state, message := w.push(t, file); state != store.BlueprintSyncStateSuccess {
+		t.Fatalf("push = %s (%s), want applied", state, message)
+	}
+}
+
+// pushError is the same push's refusal, with the code the sync history does
+// not carry.
+func (w *pushWorkspace) pushError(file string) error {
+	w.svc.GitFetcher = fakeBlueprintFetcher{contents: file}
+	b := w.blueprints.blueprints[pushTestBlueprint]
+	_, err := w.svc.runSync(core.WithBlueprintSync(core.WithActingTenant(context.Background(), "tea-a")), b, "", "", nil, nil)
+	return err
+}
+
+func (w *pushWorkspace) manualSync(subject, file string) error {
+	w.svc.GitFetcher = fakeBlueprintFetcher{contents: file}
+	_, err := w.svc.SyncBlueprint(asMember(subject), pushTestBlueprint, "tea-a", "", "", nil)
+	return err
+}
+
+func (w *pushWorkspace) mustSyncAsAdmin(t *testing.T, file string) {
+	t.Helper()
+	if err := w.manualSync("admin", file); err != nil {
+		t.Fatalf("an Admin's Manual sync = %v, want applied", err)
+	}
+}
+
+// refused asserts that file is refused for whoever apply applies it as, for
+// want of an Admin, and that nothing at all was written.
+func (w *pushWorkspace) refused(t *testing.T, who string, apply func() error) {
+	t.Helper()
+	before := w.state(t)
+	err := apply()
+	var coded *core.CodedError
+	if !errors.As(err, &coded) || coded.Code != core.ProtectedPlacementCode || !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("%s = %v, want %s", who, err, core.ProtectedPlacementCode)
+	}
+	if after := w.state(t); after != before {
+		t.Fatalf("%s was refused and wrote:\n--- before\n%s\n--- after\n%s", who, before, after)
+	}
+}
+
+// pushRefused is refused for a push, which also leaves the stored file.
+func (w *pushWorkspace) pushRefused(t *testing.T, file string) {
+	t.Helper()
+	stored := w.file()
+	w.refused(t, "the push", func() error { return w.pushError(file) })
+	if got := w.file(); got != stored {
+		t.Fatalf("the refused push stored %q, want %q", got, stored)
+	}
+}
+
+// file is the Blueprint's stored file.
+func (w *pushWorkspace) file() string { return w.blueprints.blueprints[pushTestBlueprint].Manifest }
+
+// state is everything an apply writes: every object with its resource
+// version, the groupings, the env groups, the secrets and the claims.
+func (w *pushWorkspace) state(t *testing.T) string {
+	t.Helper()
+	ctx := context.Background()
+	var apps appv1alpha1.AppList
+	var databases appv1alpha1.DatabaseList
+	var keyValues appv1alpha1.KeyValueList
+	if err := errors.Join(w.svc.Client.List(ctx, &apps), w.svc.Client.List(ctx, &databases), w.svc.Client.List(ctx, &keyValues)); err != nil {
+		t.Fatal(err)
+	}
+	groups, err := w.groups.ListEnvGroups(ctx, "tea-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims := map[string]string{}
+	for k, owner := range w.blueprints.claims {
+		claims[fmt.Sprintf("%v", k)] = owner
+	}
+	out, err := json.MarshalIndent([]any{apps.Items, databases.Items, keyValues.Items, w.st.projects, w.st.environments, w.st.placements,
+		len(w.st.appCreates), groups, w.kv.m, claims, w.blueprints.envGroupClaims}, "", " ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
+}
+
+func (w *pushWorkspace) app(t *testing.T, name string) *appv1alpha1.App {
+	t.Helper()
+	return getTenantApp(t, w.svc.Client, "tea-a", name)
+}
+
+// database is the Postgres displayed as name.
+func (w *pushWorkspace) database(t *testing.T, name string) appv1alpha1.Database {
+	t.Helper()
+	var list appv1alpha1.DatabaseList
+	if err := w.svc.Client.List(context.Background(), &list); err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(list.Items, func(d appv1alpha1.Database) bool { return d.Spec.Name == name })
+	if i < 0 {
+		t.Fatalf("no Postgres %q", name)
+	}
+	return list.Items[i]
+}
+
+// stored is service's variables in the env store.
+func (w *pushWorkspace) stored(t *testing.T, service string) map[string]string {
+	t.Helper()
+	vars, err := w.env.ListEnvVars(asMember("admin"), service)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, v := range vars {
+		out[v.Key] = v.Value
+	}
+	return out
+}
+
+const storedFile = "services: []\n"
+
+const pushFixture = `projects:
+  - name: shop
+    environments:
+      - name: production
+        permissions: {protection: enabled}
+        databases:
+          - {name: orders, plan: basic-256mb, ipAllowList: []}
+        envVarGroups:
+          - name: prod-secrets
+            envVars:
+              - {key: API_KEY, value: live}
+        services:
+          - {name: legacy, type: web, runtime: image, image: {url: "nginx:1"}, plan: starter}
+          - {name: sessions, type: keyvalue, plan: starter, ipAllowList: []}
+databases:
+  - {name: plain, plan: basic-256mb, ipAllowList: []}
+envVarGroups:
+  - name: shared
+    envVars:
+      - {key: A, value: b}
+services:
+  - {name: cache, type: keyvalue, plan: starter, ipAllowList: []}
+  - {name: helper, type: web, runtime: image, image: {url: "nginx:1"}, plan: starter}
+`
+
+// webFile declares one image-backed web service at the top level.
+func webFile(name, image string, env ...string) string {
+	return "services:\n" + webEntry("  ", name, image, env...)
+}
+
+// productionFile declares one web service in the protected environment.
+func productionFile(name, image string, env ...string) string {
+	return "projects:\n  - name: shop\n    environments:\n      - name: production\n        services:\n" + webEntry("          ", name, image, env...)
+}
+
+func webEntry(indent, name, image string, env ...string) string {
+	entry := indent + "- {name: " + name + ", type: web, runtime: image, image: {url: \"" + image + "\"}, plan: starter"
+	if len(env) > 0 {
+		entry += ", envVars: [" + strings.Join(env, ", ") + "]"
+	}
+	return entry + "}\n"
+}
+
+const (
+	ordersURL   = `{key: DATABASE_URL, fromDatabase: {name: orders, property: connectionString}}`
+	sessionsURL = `{key: CACHE_URL, fromService: {type: keyvalue, name: sessions, property: connectionString}}`
+	legacyToken = `{key: COPIED, fromService: {type: web, name: legacy, envVarKey: TOKEN}}`
+)
+
+// A push applies what no Admin has to decide: everything outside a protected
+// environment, a protected datastore's address, and creating in or moving into
+// a protected environment.
+func TestAPushAppliesWhatNeedsNoAdmin(t *testing.T) {
+	for name, tc := range map[string]struct {
+		file  string
+		check func(t *testing.T, w *pushWorkspace)
+	}{
+		"a Postgres outside a protected environment": {
+			file: webFile("web", "a:1", `{key: DATABASE_URL, fromDatabase: {name: plain, property: connectionString}}`),
+		},
+		"a Key Value outside a protected environment": {
+			file: webFile("web", "a:1", `{key: CACHE_URL, fromService: {type: keyvalue, name: cache, property: connectionString}}`),
+		},
+		"a protected datastore's address": {
+			file: webFile("web", "a:1", `{key: DB_HOST, fromDatabase: {name: orders, property: host}}`, `{key: DB_USER, fromDatabase: {name: orders, property: user}}`,
+				`{key: CACHE_HOST, fromService: {type: keyvalue, name: sessions, property: host}}`),
+		},
+		"adopting resources outside a protected environment": {
+			file: "databases:\n  - {name: plain, plan: basic-256mb, ipAllowList: [{source: 203.0.113.7/32}]}\n" +
+				"envVarGroups:\n  - {name: shared, envVars: [{key: A, value: c}]}\n" + webFile("helper", "a:1", `{key: X, value: y}`),
+			check: func(t *testing.T, w *pushWorkspace) {
+				if app := w.app(t, "helper"); app.Spec.Image != "a:1" || app.Labels[core.LabelBlueprint] != pushTestBlueprint {
+					t.Errorf("helper = %s managed by %q", app.Spec.Image, app.Labels[core.LabelBlueprint])
+				}
+			},
+		},
+		"a group the workspace has": {
+			file: webFile("web", "a:1", `{fromGroup: shared}`),
+			check: func(t *testing.T, w *pushWorkspace) {
+				if linked := len(w.app(t, "web").Spec.EnvFromSecrets); linked == 0 {
+					t.Error("web links no group")
+				}
+			},
+		},
+		"a group linked to a service the workspace has": {
+			file: webFile("helper", "a:1", `{fromGroup: shared}`),
+			check: func(t *testing.T, w *pushWorkspace) {
+				if linked := len(w.app(t, "helper").Spec.EnvFromSecrets); linked == 0 {
+					t.Error("helper links no group")
+				}
+			},
+		},
+		"a group the file declares": {
+			file: "envVarGroups:\n  - {name: mine, envVars: [{key: A, value: b}, {key: MINTED, generateValue: true}]}\n" + webFile("web", "a:1", `{fromGroup: mine}`),
+			check: func(t *testing.T, w *pushWorkspace) {
+				if linked := len(w.app(t, "web").Spec.EnvFromSecrets); linked == 0 {
+					t.Error("web links no group")
+				}
+			},
+		},
+		"a copy of a generated value": {
+			file: webFile("web", "a:1", `{key: SECRET, generateValue: true}`) + webEntry("  ", "worker", "a:1", `{key: COPIED, fromService: {type: web, name: web, envVarKey: SECRET}}`),
+			check: func(t *testing.T, w *pushWorkspace) {
+				if minted := w.stored(t, "web")["SECRET"]; minted == "" || w.stored(t, "worker")["COPIED"] != minted {
+					t.Errorf("web holds %q, worker %q; want one minted value", minted, w.stored(t, "worker")["COPIED"])
+				}
+			},
+		},
+		"a copy from a service outside a protected environment": {
+			file: webFile("web", "a:1", `{key: COPIED, fromService: {type: web, name: helper, envVarKey: TOKEN}}`),
+			check: func(t *testing.T, w *pushWorkspace) {
+				if got := w.stored(t, "web")["COPIED"]; got != "helper-token" {
+					t.Errorf("COPIED = %q", got)
+				}
+			},
+		},
+		"a generated value on a service the workspace has": {
+			file: webFile("helper", "a:1", `{key: MINTED, generateValue: true}`),
+			check: func(t *testing.T, w *pushWorkspace) {
+				if got := w.stored(t, "helper"); got["MINTED"] == "" || got["TOKEN"] != "helper-token" {
+					t.Errorf("helper's variables = %v", slices.Collect(maps.Keys(got)))
+				}
+			},
+		},
+		"creating in a protected environment": {
+			file: productionFile("web", "a:1", `{key: MINTED, generateValue: true}`),
+			check: func(t *testing.T, w *pushWorkspace) {
+				if w.app(t, "web").Labels[core.LabelEnvironment] == "" {
+					t.Error("web is in no environment")
+				}
+			},
+		},
+		"moving into a protected environment": {
+			file: productionFile("helper", "a:1"),
+			check: func(t *testing.T, w *pushWorkspace) {
+				if w.app(t, "helper").Labels[core.LabelEnvironment] == "" {
+					t.Error("helper did not move")
+				}
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newPushWorkspace(t)
+			w.mustPush(t, tc.file)
+			if tc.check != nil {
+				tc.check(t, w)
+			}
+			// The next one, which finds all of it applied, applies too.
+			w.mustPush(t, strings.ReplaceAll(tc.file, "a:1", "a:2"))
+		})
+	}
+}
+
+// What a file would newly read or manage in a protected environment waits for
+// an Admin: a push is refused with nothing written, whatever kind of resource
+// it names, and so is a Developer's Manual sync. One by an Admin settles it,
+// and later pushes apply.
+func TestNewReachIntoAProtectedEnvironmentTakesAnAdminOnce(t *testing.T) {
+	for name, tc := range map[string]struct {
+		file string
+		// names is the resource the refusal names.
+		names string
+	}{
+		"reading a Postgres's connection string": {webFile("web", "a:1", ordersURL), `database "orders"`},
+		"reading a Postgres's password": {
+			webFile("web", "a:1", `{key: PGPASSWORD, fromDatabase: {name: orders, property: password}}`), `database "orders"`,
+		},
+		"reading a Key Value's connection string": {webFile("web", "a:1", sessionsURL), `key value "sessions"`},
+		"reading a Postgres from a build source": {
+			"buildSources:\n  - name: mono\n    git:\n      repo: https://github.com/a/app\n      branch: main\n      runtime: node\n      buildCommand: make\n" +
+				"      envVars: [" + ordersURL + "]\n" + webFile("web", "a:1"), `database "orders"`,
+		},
+		"reading an env group":                 {productionFile("web", "a:1", `{fromGroup: prod-secrets}`), `env group "prod-secrets"`},
+		"copying a service's variable":         {webFile("web", "a:1", legacyToken), `service "legacy"`},
+		"managing a service, unchanged":        {productionFile("legacy", "nginx:1"), `service "legacy"`},
+		"managing a service, with a new image": {productionFile("legacy", "a:1"), `service "legacy"`},
+		"managing a service from the top level": {
+			webFile("legacy", "a:1", `{key: X, value: y}`), `service "legacy"`,
+		},
+		"managing a Postgres": {
+			"databases:\n  - {name: orders, plan: basic-256mb, ipAllowList: [{source: 0.0.0.0/0}]}\n" + webFile("web", "a:1"), `database "orders"`,
+		},
+		"managing a Postgres, unchanged": {
+			"databases:\n  - {name: orders, plan: basic-256mb, ipAllowList: []}\n" + webFile("web", "a:1"), `database "orders"`,
+		},
+		"managing a Key Value": {
+			"services:\n  - {name: sessions, type: keyvalue, plan: starter, ipAllowList: [{source: 0.0.0.0/0}]}\n" + webEntry("  ", "web", "a:1"), `key value "sessions"`,
+		},
+		"managing an env group": {
+			"envVarGroups:\n  - {name: prod-secrets, envVars: [{key: API_KEY, value: other}]}\n" + webFile("web", "a:1"), `env group "prod-secrets"`,
+		},
+		"managing an env group, unchanged": {
+			"envVarGroups:\n  - {name: prod-secrets, envVars: []}\n" + webFile("web", "a:1"), `env group "prod-secrets"`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newPushWorkspace(t)
+			before := w.state(t)
+			state, message := w.push(t, tc.file)
+			if state != store.BlueprintSyncStateError {
+				t.Fatalf("push = %s, want refused", state)
+			}
+			for _, want := range []string{tc.names, `"shop / production"`, "Admin must run Manual sync"} {
+				if !strings.Contains(message, want) {
+					t.Errorf("the sync's error %q does not say %q", message, want)
+				}
+			}
+			if after := w.state(t); after != before || w.file() != storedFile {
+				t.Fatalf("the refused push stored %q and wrote:\n--- before\n%s\n--- after\n%s", w.file(), before, after)
+			}
+			w.pushRefused(t, tc.file)
+			w.refused(t, "a Developer's Manual sync", func() error { return w.manualSync("dev", tc.file) })
+
+			w.mustSyncAsAdmin(t, tc.file)
+			w.mustPush(t, strings.ReplaceAll(tc.file, "a:1", "a:2"))
+		})
+	}
+}
+
+// What a Blueprint manages in a protected environment stays a push's to
+// change, in every way the file can.
+func TestAPushChangesWhatItsBlueprintManagesInAProtectedEnvironment(t *testing.T) {
+	const file = `projects:
+  - name: shop
+    environments:
+      - name: production
+        databases:
+          - {name: orders, plan: basic-256mb, ipAllowList: []}
+        envVarGroups:
+          - name: prod-secrets
+            envVars:
+              - {key: API_KEY, value: live}
+        services:
+          - name: legacy
+            type: web
+            runtime: image
+            image: {url: "nginx:1"}
+            plan: starter
+            envVars:
+              - {key: MODE, value: one}
+          - {name: sessions, type: keyvalue, plan: starter, ipAllowList: []}
+`
+	w := newPushWorkspace(t)
+	w.mustSyncAsAdmin(t, file)
+	pushed := strings.NewReplacer(
+		"nginx:1", "nginx:2",
+		"value: one}\n", "value: two}\n              - {fromGroup: prod-secrets}\n              - "+ordersURL+"\n              - "+sessionsURL+
+			"\n              - {key: MINTED, generateValue: true}\n            maintenanceMode: {enabled: true}\n            ipAllowList: [{source: 203.0.113.7/32}]\n",
+		"value: live", "value: rotated",
+		"ipAllowList: []", "ipAllowList: [{source: 203.0.113.7/32}]",
+	).Replace(file)
+	w.mustPush(t, pushed)
+
+	legacy := w.app(t, "legacy")
+	if legacy.Spec.Image != "nginx:2" || legacy.Spec.MaintenanceMode == nil || !legacy.Spec.MaintenanceMode.Enabled ||
+		len(legacy.Spec.EffectiveIPAllowListEntries()) != 1 || len(legacy.Spec.EnvFromSecrets) == 0 {
+		t.Errorf("legacy = %+v", legacy.Spec)
+	}
+	env := map[string]appv1alpha1.EnvVar{}
+	for _, e := range legacy.Spec.Env {
+		env[e.Name] = e
+	}
+	if env["MODE"].Value != "two" || env["DATABASE_URL"].ValueFrom == nil || env["CACHE_URL"].ValueFrom == nil || w.stored(t, "legacy")["MINTED"] == "" {
+		t.Errorf("legacy's variables = %+v", env)
+	}
+	if rules := w.database(t, "orders").Spec.IPAllowList; len(rules) != 1 {
+		t.Errorf("orders admits %v", rules)
+	}
+	if value, _, err := w.svc.EnvGroups.GroupEnvValue(asMember("admin"), "prod-secrets", "API_KEY"); err != nil || value != "rotated" {
+		t.Errorf("the group holds %q (%v)", value, err)
+	}
+}
+
+// A service's existing connection stays its Blueprint's to deploy with after
+// the Postgres's credential moved to another Secret, and serves its other
+// services too.
+func TestAPushKeepsAProtectedConnectionItsBlueprintUses(t *testing.T) {
+	w := newPushWorkspace(t)
+	w.mustSyncAsAdmin(t, webFile("web", "a:1", ordersURL))
+	web := w.app(t, "web")
+	web.Spec.Env[0].ValueFrom.SecretKeyRef.Name = appv1alpha1.DefaultConnectionSecretName(w.database(t, "orders").Name)
+	if err := w.svc.Client.Update(context.Background(), web); err != nil {
+		t.Fatal(err)
+	}
+	w.mustPush(t, webFile("web", "a:2", ordersURL)+webEntry("  ", "worker", "a:1", ordersURL))
+
+	// The address is no credential, so it does not stand in for one.
+	w = newPushWorkspace(t)
+	w.mustSyncAsAdmin(t, webFile("web", "a:1", `{key: DB_HOST, fromDatabase: {name: orders, property: host}}`))
+	w.pushRefused(t, webFile("web", "a:1", ordersURL))
+}
+
+// What a Blueprint uses is what its live services read: once the service is
+// gone, or no longer copies the variable, a push starts over.
+func TestAPushDoesNotResumeAProtectedConnectionItsBlueprintGaveUp(t *testing.T) {
+	t.Run("the service was deleted", func(t *testing.T) {
+		w := newPushWorkspace(t)
+		w.mustSyncAsAdmin(t, webFile("web", "a:1", ordersURL))
+		if err := w.svc.Client.Delete(context.Background(), w.app(t, "web")); err != nil {
+			t.Fatal(err)
+		}
+		w.pushRefused(t, webFile("web", "a:1", ordersURL))
+		w.mustSyncAsAdmin(t, webFile("web", "a:1", ordersURL))
+		w.mustPush(t, webFile("web", "a:2", ordersURL))
+	})
+	t.Run("the copy was dropped", func(t *testing.T) {
+		w := newPushWorkspace(t)
+		w.mustSyncAsAdmin(t, webFile("web", "a:1", legacyToken))
+		w.mustPush(t, webFile("web", "a:2"))
+		w.pushRefused(t, webFile("web", "a:1", legacyToken))
+	})
+	t.Run("another variable of the same service", func(t *testing.T) {
+		w := newPushWorkspace(t)
+		w.mustSyncAsAdmin(t, webFile("web", "a:1", legacyToken))
+		other := strings.ReplaceAll(legacyToken, "envVarKey: TOKEN", "envVarKey: OTHER")
+		w.pushRefused(t, webFile("web", "a:1", other))
+	})
+	t.Run("the service left the file", func(t *testing.T) {
+		w := newPushWorkspace(t)
+		w.mustSyncAsAdmin(t, webFile("web", "a:1", legacyToken)+webEntry("  ", "worker", "a:1"))
+		w.mustPush(t, webFile("worker", "a:2"))
+		if copies := blueprintEnvCopies(w.app(t, "web")); len(copies) != 0 {
+			t.Errorf("web, no longer managed, still records %v", copies)
+		}
+	})
+}
+
+// failingClaims is a Blueprint store whose claim reads fail: every read of the
+// resource owners, or one read of the env group claims.
+type failingClaims struct {
+	*fakeBlueprintStore
+	owners bool
+	// failGroupRead is the env group claims read that fails, counted from 1;
+	// 0 is none.
+	failGroupRead, groupReads int
+}
+
+var errClaims = errors.New("claims unavailable")
+
+func (f *failingClaims) BlueprintResourceOwners(ctx context.Context, tenantID string) (map[store.BlueprintResourceKey]string, error) {
+	if f.owners {
+		return nil, errClaims
+	}
+	return f.fakeBlueprintStore.BlueprintResourceOwners(ctx, tenantID)
+}
+
+func (f *failingClaims) BlueprintEnvGroupClaims(ctx context.Context, tenantID, blueprintID string) (map[string]string, error) {
+	if f.groupReads++; f.groupReads == f.failGroupRead {
+		return nil, errClaims
+	}
+	return f.fakeBlueprintStore.BlueprintEnvGroupClaims(ctx, tenantID, blueprintID)
+}
+
+// Claims that cannot be read fail the sync as the outage they are: neither
+// "nobody manages it", which would send the user to an Admin, nor a pass.
+func TestUnreadableClaimsFailAPush(t *testing.T) {
+	// push pushes file on a workspace whose claims fail as told, and reports
+	// whether they did.
+	push := func(t *testing.T, file string, claims *failingClaims) bool {
+		t.Helper()
+		w := newPushWorkspace(t)
+		claims.fakeBlueprintStore = w.blueprints
+		w.svc.Blueprints = claims
+		before := w.state(t)
+		err := w.pushError(file)
+		if after := w.state(t); after != before {
+			t.Fatalf("the failed push wrote:\n--- before\n%s\n--- after\n%s", before, after)
+		}
+		failed := claims.owners || claims.groupReads >= claims.failGroupRead
+		if failed && !errors.Is(err, errClaims) {
+			t.Fatalf("push = %v, want the failed read", err)
+		}
+		return failed
+	}
+	t.Run("resource claims", func(t *testing.T) {
+		push(t, productionFile("legacy", "a:1"), &failingClaims{owners: true})
+	})
+	t.Run("a reference", func(t *testing.T) {
+		push(t, webFile("web", "a:1", ordersURL), &failingClaims{owners: true})
+	})
+	// The plan and the reach rule each read the group claims: whichever read
+	// fails, the push does.
+	t.Run("env group claims", func(t *testing.T) {
+		read := 1
+		for push(t, productionFile("web", "a:1", `{fromGroup: prod-secrets}`), &failingClaims{failGroupRead: read}) {
+			read++
+		}
+		if read == 1 {
+			t.Fatal("the push read no env group claims")
+		}
+	})
+}
+
+// A push acts in its own workspace, and an environment's protection is an
+// Admin's to change.
+func TestAPushStaysInItsWorkspaceAndLeavesProtectionAlone(t *testing.T) {
+	w := newPushWorkspace(t)
+	if _, err := w.svc.DeployStack(asMember("other"), DeployRequest{OwnerID: "tea-b", Manifest: "envVarGroups:\n  - {name: theirs, envVars: [{key: A, value: b}]}\n" + webFile("theirs", "a:1")}); err != nil {
+		t.Fatal(err)
+	}
+	unprotect := "projects:\n  - name: shop\n    environments:\n      - name: production\n        permissions: {protection: disabled}\n        services:\n" + webEntry("          ", "web", "a:1")
+	for name, tc := range map[string]struct {
+		file string
+		want error
+	}{
+		"another workspace's group":           {webFile("web", "a:1", `{fromGroup: theirs}`), core.ErrBadRequest},
+		"another workspace's service":         {webFile("web", "a:1", `{key: X, fromService: {type: web, name: theirs, envVarKey: A}}`), core.ErrBadRequest},
+		"turning an environment's protection": {unprotect, core.ErrForbidden},
+	} {
+		t.Run(name, func(t *testing.T) {
+			before := w.state(t)
+			if err := w.pushError(tc.file); !errors.Is(err, tc.want) {
+				t.Fatalf("push = %v, want %v", err, tc.want)
+			}
+			if after := w.state(t); after != before {
+				t.Fatalf("the refused push wrote:\n--- before\n%s\n--- after\n%s", before, after)
+			}
+		})
+	}
+}
+
+// A Blueprint is made to manage a protected resource by an Admin, whichever
+// way it comes to: a Developer's create leaves no Blueprint behind, and
+// neither does a takeover from another Blueprint move the resource.
+func TestOnlyAnAdminPutsAProtectedResourceUnderABlueprint(t *testing.T) {
+	unchanged := "databases:\n  - {name: orders, plan: basic-256mb, ipAllowList: []}\n"
+	t.Run("a create", func(t *testing.T) {
+		w := newPushWorkspace(t)
+		w.svc.GitFetcher = fakeBlueprintFetcher{contents: unchanged}
+		create := func(subject string) error {
+			_, err := w.svc.CreateBlueprint(asMember(subject), "tea-a", CreateBlueprintRequest{Repo: "https://github.com/a/other", Branch: "main"})
+			return err
+		}
+		w.refused(t, "a Developer's create", func() error { return create("dev") })
+		if n := len(w.blueprints.blueprints); n != 1 {
+			t.Fatalf("the refused create left %d Blueprints, want the one there was", n)
+		}
+		if err := create("admin"); err != nil {
+			t.Fatalf("an Admin's create = %v", err)
+		}
+	})
+	t.Run("an approved plan", func(t *testing.T) {
+		w := newPushWorkspace(t)
+		w.svc.GitFetcher = fakeBlueprintFetcher{contents: unchanged}
+		planned, err := w.svc.PlanBlueprint(asMember("dev"), pushTestBlueprint, "tea-a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		approve := func(subject string) error {
+			_, err := w.svc.ApproveBlueprint(asMember(subject), pushTestBlueprint, "tea-a", "", nil)
+			return err
+		}
+		w.refused(t, fmt.Sprintf("a Developer's approval of %+v", planned.PlanningOutcome), func() error { return approve("dev") })
+		if planned, err = w.svc.PlanBlueprint(asMember("admin"), pushTestBlueprint, "tea-a"); err != nil {
+			t.Fatal(err)
+		}
+		if err := approve("admin"); err != nil {
+			t.Fatalf("an Admin's approval of %+v = %v", planned.PlanningOutcome, err)
+		}
+		w.mustPush(t, unchanged+webFile("web", "a:1", ordersURL))
+	})
+	t.Run("a deploy that registers a Blueprint", func(t *testing.T) {
+		w := newPushWorkspace(t)
+		deploy := func(subject, repo string) error {
+			_, err := w.svc.DeployStack(asMember(subject), DeployRequest{OwnerID: "tea-a", Repo: repo, Branch: "main", Manifest: unchanged})
+			return err
+		}
+		w.refused(t, "a Developer's deploy", func() error { return deploy("dev", "https://github.com/a/other") })
+		if err := deploy("dev", ""); err != nil {
+			t.Fatalf("a Developer's deploy under no Blueprint = %v", err)
+		}
+	})
+	t.Run("a takeover", func(t *testing.T) {
+		w := newPushWorkspace(t)
+		w.mustSyncAsAdmin(t, unchanged)
+		w.blueprints.blueprints["blp-other"] = store.Blueprint{ID: "blp-other", TenantID: "tea-a", Repo: "https://github.com/a/other", Branch: "main",
+			Path: CanonicalBlueprintFilename, Status: "active", Name: "other", AutoSync: true}
+		takeOver := func(subject string) error {
+			w.svc.GitFetcher = fakeBlueprintFetcher{contents: unchanged}
+			_, err := w.svc.SyncBlueprint(asMember(subject), "blp-other", "tea-a", "", BlueprintTakeoverConfirmation(pushTestBlueprint), nil)
+			return err
+		}
+		w.refused(t, "a Developer's takeover", func() error { return takeOver("dev") })
+		if err := takeOver("admin"); err != nil {
+			t.Fatalf("an Admin's takeover = %v", err)
+		}
+	})
+}

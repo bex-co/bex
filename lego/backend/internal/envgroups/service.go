@@ -1650,13 +1650,9 @@ func (s *Service) linkFetched(ctx context.Context, gid string, a *appv1alpha1.Ap
 		return LinkStarted{}, err
 	}
 	// A link adds the group's values to the service's environment variables,
-	// which a protected environment keeps to Admins (w4/m594). Only an
-	// automated Blueprint push auto-sync (core.WithBlueprintSync, no member
-	// identity) keeps Render's render.yaml exception (w31/220).
-	if owner || !core.BlueprintSync(ctx) {
-		if err := s.requireEnvironmentAdmin(ctx, g.TenantID, serviceEnv, core.VerbEnvironmentVariables); err != nil {
-			return LinkStarted{}, err
-		}
+	// which a protected environment keeps to Admins (w4/m594).
+	if err := s.requireEnvironmentAdmin(ctx, g.TenantID, serviceEnv, core.VerbEnvironmentVariables); err != nil {
+		return LinkStarted{}, err
 	}
 	// A DEPLOY_ONLY roll opens its deploy here (rollout.Tracker.Open).
 	rollCtx, opened := rollout.WithOpenedDeploy(ctx)
@@ -2260,10 +2256,8 @@ func (s *Service) ApplyEnvGroup(ctx context.Context, name string, literals map[s
 		if err != nil || len(writes) == 0 {
 			return err
 		}
-		if !core.BlueprintSync(ctx) {
-			if err := s.requireValuesAdmin(ctx, g); err != nil {
-				return err
-			}
+		if err := s.requireValuesAdmin(ctx, g); err != nil {
+			return err
 		}
 		files, err := s.getGroupMap(ctx, g.TenantID, filesPath(g.ID))
 		if err != nil {

@@ -243,7 +243,6 @@ func TestProtectedEnvGroupBlueprintApplyStaysOpen(t *testing.T) {
 	}
 	// Automated push auto-sync (core.WithBlueprintSync, no member identity) keeps
 	// Render's render.yaml exception.
-	svc.Authz = nil
 	syncCtx := core.WithBlueprintSync(core.WithActingTenant(context.Background(), group.OwnerID))
 	if _, err := svc.ApplyEnvGroup(syncCtx, "prod-secrets", map[string]string{"API_KEY": "from-render-yaml"}, nil); err != nil {
 		t.Fatalf("automated Blueprint sync ApplyEnvGroup on protected group: %v", err)
@@ -251,6 +250,10 @@ func TestProtectedEnvGroupBlueprintApplyStaysOpen(t *testing.T) {
 	if err := svc.LinkEnvGroup(syncCtx, "prod-secrets", "api"); err != nil {
 		t.Fatalf("automated Blueprint sync LinkEnvGroup in protected environment: %v", err)
 	}
+	if value, ok, err := svc.GroupEnvValue(syncCtx, "prod-secrets", "API_KEY"); err != nil || !ok || value != "from-render-yaml" {
+		t.Fatalf("automated Blueprint sync copying from a protected group = %q, %t, %v", value, ok, err)
+	}
+	svc.Authz = nil
 	if v, err := svc.GetEnvGroupVar(testCtx(), group.ID, "API_KEY"); err != nil || v.Value != "from-render-yaml" {
 		t.Fatalf("the applied variable reads %+v (%v)", v, err)
 	}

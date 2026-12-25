@@ -299,11 +299,14 @@ func TestBlueprintApplyWiresAnUnmanagedDatastoreOnlyForItsReaders(t *testing.T) 
 			if thiefExists(t, cl) {
 				t.Fatal("the refused apply created its service")
 			}
-			// A push's auto-sync has no member to refuse (w31/220).
-			svc.Authz = nil
+			// A push has no member to ask, so an Admin's sync goes first
+			// (blueprint_auto_sync_protected_test.go).
 			syncCtx := core.WithBlueprintSync(core.WithActingTenant(context.Background(), core.DefaultTenant))
-			if _, err := svc.DeployStack(syncCtx, DeployRequest{Manifest: externalDatastoreStack}); err != nil {
-				t.Fatalf("the automated sync = %v", err)
+			if _, err := svc.DeployStack(syncCtx, DeployRequest{Manifest: externalDatastoreStack}); !adminOnlyRefusal(err) {
+				t.Fatalf("a push's sync = %v, want PROTECTED_ENVIRONMENT_ADMIN_REQUIRED", err)
+			}
+			if thiefExists(t, cl) {
+				t.Fatal("the refused sync created its service")
 			}
 		})
 	}

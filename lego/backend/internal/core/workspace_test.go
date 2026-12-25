@@ -347,3 +347,34 @@ func TestActingTenantYieldsToIdentity(t *testing.T) {
 		t.Errorf("resolveWorkspace(identity + acting) = (%q, %v), want (tea-a, nil)", got, err)
 	}
 }
+
+// A Blueprint's own sync has no identity to check, so what it may do is fixed:
+// read, write and wire its own workspace, and nothing an Admin decides. Every
+// other caller without an identity, and a member's marked call, decide as
+// before.
+func TestABlueprintSyncActsInItsOwnWorkspace(t *testing.T) {
+	for _, checker := range []Checker{fakeDenyChecker{}, staleFreshChecker{}} {
+		b := &Base{Workspace: aliceResolver(), Authz: checker}
+		sync := WithBlueprintSync(WithActingTenant(context.Background(), "tea-a"))
+		for _, relation := range []string{RelCanView, RelCanCreate, RelCanViewSensitive} {
+			if err := errors.Join(b.Authorize(sync, relation), b.AuthorizeFresh(sync, relation), b.AuthorizeOn(sync, relation, WorkspaceObject("tea-a"))); err != nil {
+				t.Errorf("%T: a sync's %s in its workspace = %v, want admitted", checker, relation, err)
+			}
+			for name, ctx := range map[string]context.Context{
+				"no mark":          WithActingTenant(context.Background(), "tea-a"),
+				"no workspace":     WithBlueprintSync(context.Background()),
+				"a member's call":  WithBlueprintSync(WithActingTenant(aliceCtx(), "tea-a")),
+				"another's object": WithBlueprintSync(WithActingTenant(context.Background(), "tea-b")),
+			} {
+				if err := b.AuthorizeFreshOn(ctx, relation, WorkspaceObject("tea-a")); !errors.Is(err, ErrForbidden) {
+					t.Errorf("%T: %s with %s = %v, want ErrForbidden", checker, relation, name, err)
+				}
+			}
+		}
+		for _, relation := range []string{RelCanManage, RelCanManageKeys, RelCanManageBilling, RelCanViewBilling, RelCanOperate, RelCanJoinAsAdmin} {
+			if err := b.AuthorizeFresh(sync, relation); !errors.Is(err, ErrForbidden) {
+				t.Errorf("%T: a sync's %s = %v, want ErrForbidden", checker, relation, err)
+			}
+		}
+	}
+}

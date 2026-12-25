@@ -287,7 +287,6 @@ func TestBlueprintSyncChangesAProtectedDatastoresRulesForADeveloper(t *testing.T
 	})
 
 	// Automated push auto-sync (core.WithBlueprintSync, no member identity) succeeds.
-	svc.Authz = nil
 	syncCtx := core.WithBlueprintSync(core.WithActingTenant(ctx, core.DefaultTenant))
 	if _, err := svc.DeployStack(syncCtx, DeployRequest{Manifest: blueprintDatastoreManifest("    ipAllowList: []", "[]")}); err != nil {
 		t.Fatalf("automated Blueprint sync of a protected datastore's rules: %v", err)
@@ -366,7 +365,6 @@ func TestDeployStackProtectedServiceEnvVarsAndMaintenanceModeAtomicRefusal(t *te
 		}
 
 		// Automated push auto-sync (no member identity, core.WithBlueprintSync) still succeeds on the exact same manifest.
-		svc.Authz = nil
 		syncCtx := core.WithBlueprintSync(core.WithActingTenant(ctx, core.DefaultTenant))
 		if _, err := svc.DeployStack(syncCtx, DeployRequest{Manifest: `services:
   - name: web

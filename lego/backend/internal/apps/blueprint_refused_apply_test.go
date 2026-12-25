@@ -384,7 +384,8 @@ func refusedApplyCases() []refusedApplyCase {
 				w.groups.environments["cfg"] = storageEnvID(t, w.st, "ops", "prod")
 			},
 			refusal: core.ProtectedPlacementCode, path: "services[1]",
-			exempt:              []string{anAdmin, aPushOwnSync},
+			// A push may not start reading cfg either: an Admin syncs once.
+			exempt:              []string{anAdmin},
 			writeCheckElsewhere: "TestProtectedEnvGroupVerbsNeedAnAdmin (envgroups.LinkService)",
 		},
 		{
@@ -730,10 +731,7 @@ func TestTheCallersABlueprintRefusalExemptsStillApply(t *testing.T) {
 						t.Fatalf("validate = %+v, %v; want valid", v.Errors, err)
 					}
 				case aPushOwnSync:
-					// A push's sync carries no member and validates nothing; it
-					// runs unauthorized, as TestBlueprintSyncChangesAProtected-
-					// DatastoresRulesForADeveloper runs it.
-					w.svc.Authz = nil
+					// A push's sync carries no member and validates nothing.
 					ctx = core.WithBlueprintSync(core.WithActingTenant(context.Background(), "tea-a"))
 				}
 				if _, err := w.svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: tc.manifest}); err != nil {

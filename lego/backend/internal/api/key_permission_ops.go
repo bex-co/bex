@@ -139,7 +139,8 @@ import (
 // manage, apps.Service.requireReadableDatastoreRefs enforces
 // core.KeyPostgresCredentials or core.KeyKeyValueConnection (with the
 // datastore's can_view_sensitive and, in a protected environment, the Admin
-// role) ahead of the first write; a push's auto-sync is exempt (w33/m976).
+// role) ahead of the first write (w33/m976); a push's auto-sync has no key and
+// is held to what its Blueprint manages or uses (apps.Service.requireStackReach).
 // Plan-only operations (MCP create_blueprint/plan_blueprint, REST POST
 // /v1/blueprints/{id}/syncs, and GQL Mutation.createPlannedBlueprint/planBlueprintSync)
 // mutate no managed resources so they never require the eight cross-resource

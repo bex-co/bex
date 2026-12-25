@@ -1313,9 +1313,10 @@ func (b *Base) checkAuthzFor(ctx context.Context, relation, object string) error
 
 // checkAuthz is the raw OpenFGA decision, no audit side effect: nil checker
 // allows (authorization not enforced); with a checker wired, no identity in
-// context or a negative check is ErrForbidden, and an unreachable checker
-// fails closed with ErrAuthzUnavailable — never a pass-through, so the three
-// surfaces stay authorization-identical.
+// context (but for a Blueprint's own sync, admitBlueprintSync) or a negative
+// check is ErrForbidden, and an unreachable checker fails closed with
+// ErrAuthzUnavailable — never a pass-through, so the three surfaces stay
+// authorization-identical.
 func (b *Base) checkAuthz(ctx context.Context, relation, object string) error {
 	if object == WorkspaceObject("") {
 		return fmt.Errorf("%w: workspace id is required", ErrBadRequest)
@@ -1328,7 +1329,7 @@ func (b *Base) checkAuthz(ctx context.Context, relation, object string) error {
 	}
 	id, ok := IdentityFrom(ctx)
 	if !ok {
-		return ErrForbidden
+		return admitBlueprintSync(ctx, relation, object)
 	}
 	if !validFGAObject(object) {
 		return ErrForbidden // an id OpenFGA cannot hold names nothing the caller may touch (w4/481)
@@ -1348,8 +1349,9 @@ func (b *Base) checkAuthz(ctx context.Context, relation, object string) error {
 // checkAuthzFresh is checkAuthz that bypasses the positive-check cache when the
 // wired checker supports it (FreshChecker); otherwise it degrades to the cached
 // checkAuthz (an uncached checker is already authoritative). Same fail-closed
-// contract: nil checker allows, no identity or a negative check is ErrForbidden,
-// an unreachable checker is ErrAuthzUnavailable.
+// contract: nil checker allows, no identity (but for a Blueprint's own sync) or
+// a negative check is ErrForbidden, an unreachable checker is
+// ErrAuthzUnavailable.
 func (b *Base) checkAuthzFresh(ctx context.Context, relation, object string) error {
 	if object == WorkspaceObject("") {
 		return fmt.Errorf("%w: workspace id is required", ErrBadRequest)
@@ -1363,7 +1365,7 @@ func (b *Base) checkAuthzFresh(ctx context.Context, relation, object string) err
 	}
 	id, ok := IdentityFrom(ctx)
 	if !ok {
-		return ErrForbidden
+		return admitBlueprintSync(ctx, relation, object)
 	}
 	if !validFGAObject(object) {
 		return ErrForbidden // as checkAuthz: every freshRelations gate decides here (w4/518)

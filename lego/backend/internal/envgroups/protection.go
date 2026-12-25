@@ -32,10 +32,14 @@ import (
 // variables or secret files are admin-only actions in a protected
 // environment." A non-Admin is refused with PROTECTED_ENVIRONMENT_ADMIN_REQUIRED;
 // a group with no environment belongs to no protected one, and a failed
-// protection read refuses. A Blueprint's own writes never come through here:
-// Render lets anyone who publishes the render.yaml change what it manages
-// (ApplyEnvGroup, LinkEnvGroup).
+// protection read refuses. A Blueprint's own sync has no member to ask and
+// passes: Render lets anyone who publishes the render.yaml change what it
+// manages, and the apply has already refused what it does not
+// (apps.requireStackReach).
 func (s *Service) requireEnvironmentAdmin(ctx context.Context, workspace, environmentID, verb string) error {
+	if core.BlueprintSync(ctx) {
+		return nil
+	}
 	return core.RequireEnvironmentAdmin(ctx, s.Protection, environmentID, verb, func() error {
 		return s.AuthorizeFreshOn(ctx, core.RelCanManage, core.WorkspaceObject(workspace))
 	})

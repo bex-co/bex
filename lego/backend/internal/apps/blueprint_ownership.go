@@ -33,6 +33,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -109,11 +110,12 @@ func blueprintResourceOwner(owners map[store.BlueprintResourceKey]string, kind s
 // identity" (a bare validate): every owned resource conflicts. It reads snap's
 // workspace.
 func (s *Service) blueprintOwnershipConflicts(ctx context.Context, selfID string, st parsedStack, snap *workspaceSnapshot) ([]blueprintOwnershipConflict, error) {
-	tenantID := snap.tenantID
 	if len(st.services) == 0 && len(st.databases) == 0 && len(st.keyValues) == 0 && len(st.buildSources) == 0 {
 		return nil, nil
 	}
-	owners := s.blueprintResourceOwners(ctx, tenantID)
+	// A failed read leaves the CR labels to decide; the claim each write takes
+	// still enforces ownership.
+	owners, _ := snap.claimOwners(ctx)
 	var conflicts []blueprintOwnershipConflict
 	record := func(kind store.BlueprintClaimKind, name, labelOwner string) {
 		if owner := blueprintResourceOwner(owners, kind, name, labelOwner); owner != "" && owner != selfID {
@@ -340,18 +342,40 @@ func (s *Service) labelBlueprintOwnership(ctx context.Context, blueprintID strin
 	return nil
 }
 
+// annotationBlueprintEnvCopies lists, on a Blueprint-managed App, the
+// variables its last sync copied from services the manifest does not declare,
+// each as copyUse spells it (comma-joined, sorted; absent for none). A copy
+// leaves only its value in the env store, so this is what says the Blueprint
+// already reads the source (stackReach.used).
+const annotationBlueprintEnvCopies = "app.bex.co/blueprint-env-copies"
+
+// blueprintEnvCopies reads annotationBlueprintEnvCopies.
+func blueprintEnvCopies(app *appv1alpha1.App) []string {
+	recorded := app.GetAnnotations()[annotationBlueprintEnvCopies]
+	if recorded == "" {
+		return nil
+	}
+	return strings.Split(recorded, ",")
+}
+
 // stampBlueprintEnv records on a service's App which env vars its manifest
 // declares with a value of their own (core.AnnotationBlueprintEnv), so a literal
 // an earlier sync wrote and this manifest no longer names reads as the
-// ordinary variable Render keeps. It patches only when the record differs, and
+// ordinary variable Render keeps, and which it copies from undeclared services
+// (annotationBlueprintEnvCopies). It patches only when a record differs, and
 // fails the sync like a failed label does.
-func (s *Service) stampBlueprintEnv(ctx context.Context, app *appv1alpha1.App, owned []string) error {
+func (s *Service) stampBlueprintEnv(ctx context.Context, app *appv1alpha1.App, owned, copies []string) error {
 	want := strings.Join(owned, ",")
-	if have, ok := app.GetAnnotations()[core.AnnotationBlueprintEnv]; ok && have == want {
+	if have, ok := app.GetAnnotations()[core.AnnotationBlueprintEnv]; ok && have == want && slices.Equal(blueprintEnvCopies(app), copies) {
 		return nil
 	}
 	base := app.DeepCopy()
 	metav1.SetMetaDataAnnotation(&app.ObjectMeta, core.AnnotationBlueprintEnv, want)
+	if len(copies) > 0 {
+		metav1.SetMetaDataAnnotation(&app.ObjectMeta, annotationBlueprintEnvCopies, strings.Join(copies, ","))
+	} else {
+		delete(app.Annotations, annotationBlueprintEnvCopies)
+	}
 	if err := s.Client.Patch(ctx, app, client.MergeFrom(base)); err != nil {
 		return fmt.Errorf("recording the declared environment on %s/%s: %w", app.GetNamespace(), app.GetName(), err)
 	}
@@ -433,7 +457,7 @@ func (s *Service) stampBlueprintOwnership(ctx context.Context, blueprintID strin
 				if err := claimAndLabel(store.BlueprintClaimService, svc.req.Name, app); err != nil {
 					return err
 				}
-				if err := s.stampBlueprintEnv(ctx, app, svc.ownedEnvNames()); err != nil {
+				if err := s.stampBlueprintEnv(ctx, app, svc.ownedEnvNames(), st.undeclaredCopies(svc, services)); err != nil {
 					return err
 				}
 			}
@@ -702,6 +726,7 @@ func releaseBlueprintMarkers(obj client.Object) {
 	setInitialPorts(app, "")
 	delete(app.Annotations, appv1alpha1.AnnotationWaitForServices)
 	delete(app.Annotations, annotationBlueprintBuildSourceName)
+	delete(app.Annotations, annotationBlueprintEnvCopies)
 	metav1.SetMetaDataAnnotation(&app.ObjectMeta, core.AnnotationBlueprintEnv, "")
 }
 
@@ -762,6 +787,8 @@ func blueprintOwnershipWording(kind BlueprintResourceKind) string {
 		return "key value"
 	case BlueprintResourceBuildSource:
 		return "build source"
+	case BlueprintResourceEnvVarGroup:
+		return "env group"
 	default:
 		return string(kind)
 	}

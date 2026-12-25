@@ -1130,7 +1130,7 @@ func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st p
 	if err != nil {
 		return StackResult{}, err
 	}
-	if err := s.requireReadableDatastoreRefs(ctx, st, manager, snap); err != nil {
+	if err := s.requireStackReach(ctx, st, manager, req.BlueprintID != "" || req.Repo != "", snap); err != nil {
 		return StackResult{}, err
 	}
 	existingServices, err := snap.services(ctx)
@@ -2527,14 +2527,11 @@ func (s *Service) resolveExistingBlueprintReferences(ctx context.Context, st par
 //
 // A datastore blueprintID manages keeps its references, or every scoped-key
 // re-sync of a web service beside its database would break; one the apply
-// creates is the caller's own. A Blueprint's own Git-triggered sync keeps
-// Render's render.yaml exception (w31/220). Validation does not run this
-// check: it is a can_view verb, and a file a push auto-syncs applies without
-// it, as fromGroup's check is left to the apply (ADR024).
+// creates is the caller's own. A Blueprint's own Git-triggered sync has no
+// caller to ask: requireStackReach holds it to what the Blueprint manages or
+// already uses. Validation does not run this check: it is a can_view verb, and
+// fromGroup's check is left to the apply too (ADR024).
 func (s *Service) requireReadableDatastoreRefs(ctx context.Context, st parsedStack, blueprintID string, snap *workspaceSnapshot) error {
-	if core.BlueprintSync(ctx) {
-		return nil
-	}
 	databaseNames, keyValueNames := map[string]bool{}, map[string]bool{}
 	for _, service := range st.envDeclarations() {
 		for _, ref := range service.databaseRefs {
@@ -2575,7 +2572,7 @@ func (s *Service) requireReadableDatastoreRefs(ctx context.Context, st parsedSta
 		}
 	}
 	if blueprintID != "" && len(reads) > 0 {
-		owners := s.blueprintResourceOwners(ctx, cmp.Or(snap.tenantID, tenantID))
+		owners, _ := snap.claimOwners(ctx) // unread, the CR labels decide
 		reads = slices.DeleteFunc(reads, func(r datastoreRead) bool {
 			return blueprintResourceOwner(owners, r.kind, r.name, r.labels[core.LabelBlueprint]) == blueprintID
 		})

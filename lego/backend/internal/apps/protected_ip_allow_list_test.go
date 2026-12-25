@@ -180,6 +180,7 @@ func TestProtectedServiceIPAllowListUnchangedRulesStayOpen(t *testing.T) {
 func TestBlueprintSyncChangesAProtectedServicesRulesForADeveloper(t *testing.T) {
 	rec := &recordingStore{protectedStatus: map[string]string{"srv-1": core.ProtectedStatusProtected}}
 	existing := inProtectedEnvironment(managedApp("web", "srv-1"))
+	existing.Labels[core.LabelBlueprint] = "blp-1"
 	existing.Spec.Image = "nginx:1"
 	initial := []appv1alpha1.IPAllowEntry{{CIDR: "203.0.113.0/24", Description: "office"}}
 	existing.Spec.SetIPAllowListEntries(initial)
@@ -209,7 +210,6 @@ func TestBlueprintSyncChangesAProtectedServicesRulesForADeveloper(t *testing.T) 
 	}
 
 	// Automated push auto-sync (core.WithBlueprintSync, no member identity) succeeds.
-	asAdmin(svc)
 	syncCtx := core.WithBlueprintSync(core.WithActingTenant(context.Background(), core.DefaultTenant))
 	if _, err := svc.runSync(syncCtx, bp, "", "", nil, nil); err != nil {
 		t.Fatalf("automated Blueprint sync updating a protected service's ipAllowList: %v", err)

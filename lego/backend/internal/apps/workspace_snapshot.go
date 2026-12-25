@@ -79,6 +79,8 @@ type workspaceSnapshot struct {
 	// protected-placement check and the plan's moves both resolve the declared
 	// groupings against (w9/094).
 	groupingRows *workspaceGroupingRows
+	// claims are the workspace's durable Blueprint claims (claimOwners).
+	claims map[store.BlueprintResourceKey]string
 	// followed is the Blueprint whose datastore claims the listings follow
 	// (followBlueprintDatastores, w33/m959): datastoreClaims are the ids its
 	// claims record for the Postgres and Key Value names its file declares,
@@ -107,7 +109,25 @@ func (snap *workspaceSnapshot) forget() {
 	snap.rawApps, snap.appList, snap.serviceMap, snap.databaseList, snap.keyValueList, snap.buildSourceMap = nil, nil, nil, nil, nil, nil
 	snap.databaseFreeSlots = nil
 	snap.keyValueFreeSlots = nil
-	snap.deletingServices, snap.groupingRows = nil, nil
+	snap.deletingServices, snap.groupingRows, snap.claims = nil, nil, nil
+}
+
+// claimOwners reads the workspace's durable Blueprint claims (w8/m40) once for
+// a whole manifest (w5/114): each claimed resource's managing Blueprint.
+// Without a Blueprint store there are none.
+func (snap *workspaceSnapshot) claimOwners(ctx context.Context) (map[store.BlueprintResourceKey]string, error) {
+	if snap.claims != nil || snap.s.Blueprints == nil {
+		return snap.claims, nil
+	}
+	owners, err := snap.s.Blueprints.BlueprintResourceOwners(ctx, snap.claimTenantID(ctx))
+	if err != nil {
+		return nil, fmt.Errorf("reading the workspace's Blueprint claims: %w", err)
+	}
+	if owners == nil {
+		owners = map[store.BlueprintResourceKey]string{}
+	}
+	snap.claims = owners
+	return owners, nil
 }
 
 // groupings lists the workspace's projects and environments from the grouping

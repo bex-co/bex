@@ -114,6 +114,20 @@ func (st parsedStack) copiesLive() bool {
 	return false
 }
 
+// undeclaredCopies is each variable svc copies from a service of apps the file
+// does not declare, as copyUse spells it, sorted.
+func (st parsedStack) undeclaredCopies(svc parsedService, apps map[string]*appv1alpha1.App) []string {
+	var uses []string
+	for _, c := range svc.generatedCopies {
+		if _, declared := parsedBlueprintService(st, c.source); declared || apps[c.source] == nil {
+			continue
+		}
+		uses = append(uses, copyUse(apps[c.source], c.sourceKey))
+	}
+	slices.Sort(uses)
+	return slices.Compact(uses)
+}
+
 // liveCopyGroupIDs is the workspace's env groups by name, nil when there is
 // no group store.
 func (s *Service) liveCopyGroupIDs(ctx context.Context) (map[string]string, error) {

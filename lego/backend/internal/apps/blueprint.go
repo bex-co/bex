@@ -1836,9 +1836,9 @@ func (s *Service) CreateBlueprint(ctx context.Context, ownerID string, req Creat
 	if err := s.refuseUnconfirmedTakeover(ctx, retryOf, req.Confirm, checked, preflight); err != nil {
 		return BlueprintView{}, err
 	}
-	// So is wiring a datastore's connection the caller may not read: the
-	// apply asks again, but a refusal here leaves no Blueprint behind.
-	if err := s.requireReadableDatastoreRefs(ctx, checked, retryOf, preflight); err != nil {
+	// So is reaching a datastore or a protected environment the caller may
+	// not: the apply asks again, but a refusal here leaves no Blueprint behind.
+	if err := s.requireStackReach(ctx, checked, retryOf, true, preflight); err != nil {
 		return BlueprintView{}, err
 	}
 
@@ -2294,9 +2294,10 @@ func (s *Service) prepareSyncManifest(ctx context.Context, b store.Blueprint, br
 	if err := s.requireStackBilling(ctx, parsed, snap, plan.Actions); err != nil {
 		return store.Blueprint{}, nil, nil, err
 	}
-	// So is wiring a datastore's connection the caller may not read, as a
-	// create asks before admission: the apply asks again under its claim.
-	if err := s.requireReadableDatastoreRefs(ctx, parsed, b.ID, snap); err != nil {
+	// So is reaching a datastore or a protected environment the caller, or a
+	// push, may not, as a create asks before admission: the apply asks again
+	// under its claim.
+	if err := s.requireStackReach(ctx, parsed, b.ID, true, snap); err != nil {
 		return store.Blueprint{}, nil, nil, err
 	}
 	staged, err := s.Blueprints.StageBlueprintManifest(ctx, b.ID, b.TenantID, run.ExecutionGeneration, run.ID, manifest)
