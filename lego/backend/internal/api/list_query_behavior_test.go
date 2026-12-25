@@ -388,15 +388,19 @@ func TestListLogsOwnerIDComposed(t *testing.T) {
 	})
 
 	start := at.Format(time.RFC3339)
-	if rec := do(t, h, http.MethodGet, "/v1/logs?ownerId=tea-cccccccccccccccccccc&resource=srv-aaaaaaaaaaaaaaaaaaaa&startTime="+start, testToken, ""); rec.Code != http.StatusForbidden {
-		t.Errorf("foreign ownerId on /v1/logs = %d %s, want 403", rec.Code, rec.Body.String())
+	// A resource named by its id is read in its own workspace, whatever
+	// ownerId names: one the caller is not in, or another of theirs, as
+	// Render's log reads take it (read live 2026-12-25, w6/398).
+	for _, path := range []string{
+		"/v1/logs?ownerId=tea-cccccccccccccccccccc&resource=srv-aaaaaaaaaaaaaaaaaaaa&startTime=" + start,
+		"/v1/logs/values?ownerId=tea-cccccccccccccccccccc&resource=srv-aaaaaaaaaaaaaaaaaaaa&label=instance&startTime=" + start,
+		"/v1/logs?ownerId=tea-bbbbbbbbbbbbbbbbbbbb&resource=srv-aaaaaaaaaaaaaaaaaaaa&startTime=" + start,
+	} {
+		if rec := do(t, h, http.MethodGet, path, testToken, ""); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "beta-only") {
+			t.Errorf("GET %s = %d %s, want tea-a's service read", path, rec.Code, rec.Body.String())
+		}
 	}
-	if rec := do(t, h, http.MethodGet, "/v1/logs/values?ownerId=tea-cccccccccccccccccccc&resource=srv-aaaaaaaaaaaaaaaaaaaa&label=instance&startTime="+start, testToken, ""); rec.Code != http.StatusForbidden {
-		t.Errorf("foreign ownerId on /v1/logs/values = %d %s, want 403", rec.Code, rec.Body.String())
-	}
-	if rec := do(t, h, http.MethodGet, "/v1/logs?ownerId=tea-bbbbbbbbbbbbbbbbbbbb&resource=srv-aaaaaaaaaaaaaaaaaaaa&startTime="+start, testToken, ""); rec.Code != http.StatusNotFound {
-		t.Errorf("mismatched ownerId on /v1/logs = %d %s, want 404", rec.Code, rec.Body.String())
-	}
+	// A name is looked up in the workspace ownerId names.
 	rec := do(t, h, http.MethodGet, "/v1/logs?ownerId=tea-bbbbbbbbbbbbbbbbbbbb&resource=web&startTime="+start, testToken, "")
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "beta-only") || strings.Contains(rec.Body.String(), "alpha-only") {
 		t.Fatalf("GET /v1/logs?ownerId=tea-b&resource=web = %d %s, want beta-only", rec.Code, rec.Body.String())

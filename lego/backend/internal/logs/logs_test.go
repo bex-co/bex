@@ -461,7 +461,7 @@ func TestLogResourceFanoutIsBoundedAndDeduplicated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resolved, err := svc.resolveLogScope(context.Background(), scopeReq, &q, nil)
+	resolved, err := svc.resolveLogScope(context.Background(), scopeReq, &q, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -476,7 +476,7 @@ func TestLogResourceFanoutIsBoundedAndDeduplicated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resolved, err := svc.resolveLogScope(context.Background(), scopeReq, &q, nil); err != nil || !slices.Equal(resolved.IDs, []string{"web"}) {
+	if resolved, err := svc.resolveLogScope(context.Background(), scopeReq, &q, nil, false); err != nil || !slices.Equal(resolved.IDs, []string{"web"}) {
 		t.Fatalf("one resource named %d times = %v, %v; want it read once", maxLogResources+1, resolved.IDs, err)
 	}
 
@@ -497,7 +497,7 @@ func TestLogResourceFanoutIsBoundedAndDeduplicated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resolved, err := svc.resolveLogScope(context.Background(), scopeReq, &q, nil); err != nil || len(resolved.IDs) != 100 {
+	if resolved, err := svc.resolveLogScope(context.Background(), scopeReq, &q, nil, false); err != nil || len(resolved.IDs) != 100 {
 		t.Fatalf("100 resources = %d ids, %v; want all admitted", len(resolved.IDs), err)
 	}
 	request = httptest.NewRequest(http.MethodGet, "/v1/logs?"+resources(maxLogResources+1), nil)
@@ -505,7 +505,7 @@ func TestLogResourceFanoutIsBoundedAndDeduplicated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = svc.resolveLogScope(context.Background(), scopeReq, &q, nil)
+	_, err = svc.resolveLogScope(context.Background(), scopeReq, &q, nil, false)
 	var coded *core.CodedError
 	if !errors.Is(err, core.ErrBadRequest) || !errors.As(err, &coded) || coded.Code != savedsearch.TooManyResourcesCode {
 		t.Fatalf("101 resources error = %v, want 400 too_many_resources", err)
@@ -591,8 +591,11 @@ func TestManagedPostgresLogsRejectAnotherWorkspaceOnEveryAdapter(t *testing.T) {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/logs?resource="+postgresID, nil).WithContext(requestContext)
 	serveSubscribe(t, mux, rec, req)
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("REST cross-workspace Postgres logs => %d, want 403", rec.Code)
+	// REST reads a resource named by its id in its own workspace, so one of
+	// a workspace the caller is not in reads as one that exists nowhere
+	// (w6/398).
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("REST cross-workspace Postgres logs => %d, want 404", rec.Code)
 	}
 
 	schema, err := gqlSchema(svc)

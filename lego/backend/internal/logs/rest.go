@@ -242,12 +242,13 @@ func (s *Service) logsValues(r *http.Request) (any, error) {
 			// authorized.
 			return q, CheckRESTLabel(v)
 		},
+		byOwnWorkspace: true,
 	})
 	if err != nil {
 		return nil, restScopeRefusal(err)
 	}
 	label := restLabel(v)
-	all, err := s.queryLogLabelValues(ctx, resolved, label, q)
+	all, err := s.queryLogLabelValues(inResourcesWorkspace(ctx, resolved), resolved, label, q)
 	if err != nil {
 		return nil, err
 	}
@@ -337,6 +338,17 @@ func restNamedRefusal(resource string) error {
 	return core.BadRequestSentence("unknown resource type for logs" + core.RepeatedID(": ", resource))
 }
 
+// inResourcesWorkspace is ctx naming the workspace the resources a read
+// names with no project are in (logRead.byOwnWorkspace), so the read runs
+// there as if ownerId had named it; a project's or environment's read, and
+// one whose resources are in no workspace, keep ctx.
+func inResourcesWorkspace(ctx context.Context, resolved savedsearch.ResolvedScope) context.Context {
+	if resolved.Scoped {
+		return ctx
+	}
+	return core.WithWorkspace(ctx, resolved.WorkspaceID)
+}
+
 // logsQuery serves GET /v1/logs — a historical query across App, managed
 // Postgres, Key Value, or a whole project/environment, matching Render's
 // resource/project/environment/region contract.
@@ -354,11 +366,12 @@ func (s *Service) logsQuery(r *http.Request) (any, error) {
 			q.maxLimit = maxRESTLogLimit
 			return q, err
 		},
+		byOwnWorkspace: true,
 	})
 	if err != nil {
 		return nil, restScopeRefusal(err)
 	}
-	page, err := s.readLogPage(ctx, resolved.IDs, q)
+	page, err := s.readLogPage(inResourcesWorkspace(ctx, resolved), resolved.IDs, q)
 	if err != nil {
 		return nil, err
 	}
@@ -430,11 +443,16 @@ func (s *Service) logsSubscribe(w http.ResponseWriter, r *http.Request) {
 			resumeTail(r, &q)
 			return q, nil
 		},
+		byOwnWorkspace: true,
 	})
 	if err != nil {
 		core.WriteErr(w, restScopeRefusal(err))
 		return
 	}
+	// The tail, its admission included, reads the resources it names in
+	// their own workspace.
+	baseCtx, admissionCtx = inResourcesWorkspace(baseCtx, resolved), inResourcesWorkspace(admissionCtx, resolved)
+	r = r.WithContext(baseCtx)
 	// Refuse invalid bounds and filters before writing streaming headers or
 	// upgrading to WebSocket; FollowLogs' validation would otherwise run
 	// after HTTP 200/101. They answer after a region none of the scope's

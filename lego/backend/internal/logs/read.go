@@ -41,6 +41,12 @@ type logRead struct {
 	// followed is the resources a live tail already follows, when it
 	// resolves its scope again (resolveLogScope).
 	followed map[string]bool
+	// byOwnWorkspace reads each resource named by its id with no project in
+	// its own workspace, whatever workspace ctx names, and refuses resources
+	// of two workspaces, as Render's REST reads do (resolveNamedResources,
+	// w6/398). The scope's WorkspaceID is then theirs, which the read names
+	// (inResourcesWorkspace).
+	byOwnWorkspace bool
 	// arguments judges the read's arguments once its scope holds and answers
 	// the query it reads; nil reads filters.
 	arguments func() (LogQuery, error)
@@ -66,7 +72,7 @@ func (s *Service) openLogRead(ctx context.Context, read logRead) (savedsearch.Re
 		resolved.Scoped = true
 		resolved.WorkspaceID, resolved.Resources, err = s.loadProjectLogResources(ctx, read.scope.Project)
 	} else {
-		resolved, err = s.resolveLogScope(ctx, read.scope, &scoped, read.followed)
+		resolved, err = s.resolveLogScope(ctx, read.scope, &scoped, read.followed, read.byOwnWorkspace)
 	}
 	if err != nil {
 		return savedsearch.ResolvedScope{}, LogQuery{}, err

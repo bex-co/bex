@@ -21,12 +21,14 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"time"
 
 	"golang.org/x/sync/errgroup"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/backend/internal/savedsearch"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -323,7 +325,9 @@ func keepLogResourceForQuery(q LogQuery) func(savedsearch.Resource) bool {
 // MCP (w4/m596). When project-scoped, it checks the request-log plan gate and
 // drops resources the caller cannot read logs for. A resource named twice
 // counts once against maxLogResources, as Render's API admits a repeated one.
-func (s *Service) resolveLogScope(ctx context.Context, req savedsearch.ScopeRequest, q *LogQuery, followed map[string]bool) (savedsearch.ResolvedScope, error) {
+// Resources named with no project are read as resolveNamedResources reads
+// them, byOwnWorkspace included, and the workspace it answers is the scope's.
+func (s *Service) resolveLogScope(ctx context.Context, req savedsearch.ScopeRequest, q *LogQuery, followed map[string]bool, byOwnWorkspace bool) (savedsearch.ResolvedScope, error) {
 	req.Resources = savedsearch.Distinct(req.Resources)
 	resolved, err := savedsearch.ResolveScope(ctx, s.Projects, req, savedsearch.ScopePolicy{
 		RequireProjectForEnvironment: true,
@@ -335,7 +339,7 @@ func (s *Service) resolveLogScope(ctx context.Context, req savedsearch.ScopeRequ
 		return savedsearch.ResolvedScope{}, err
 	}
 	if !resolved.Scoped {
-		if resolved.IDs, err = s.resolveNamedResources(ctx, resolved.IDs); err != nil {
+		if resolved.IDs, resolved.WorkspaceID, err = s.resolveNamedResources(ctx, resolved.IDs, byOwnWorkspace); err != nil {
 			return savedsearch.ResolvedScope{}, err
 		}
 		q.mixedResources = hasMixedLogResources(resolved.IDs)
@@ -374,28 +378,76 @@ type namedResourceNotFound struct {
 func (e *namedResourceNotFound) Error() string { return e.err.Error() }
 func (e *namedResourceNotFound) Unwrap() error { return e.err }
 
-// authorizeNamed authorizes one resource a read names with no project: a
-// sandbox group through Sandboxes, which answers a group the caller cannot
-// reach as one that does not exist, and any other through its owner
-// (authorizeLogOwner). A not-found keeps the resource (namedResourceNotFound).
-func (s *Service) authorizeNamed(ctx context.Context, resource string) (client.Object, error) {
+// errResourcesOfTwoWorkspaces is Render's refusal of a log read naming
+// resources of two workspaces (read live 2026-12-25, w6/398).
+var errResourcesOfTwoWorkspaces = core.BadRequestSentence("resources queried must all belong to a single owner")
+
+// authorizeNamed authorizes one resource a read names with no project, and
+// answers it and the workspace it is in: a sandbox group through Sandboxes,
+// which answers a group the caller cannot reach as one that does not exist,
+// and any other through its owner (authorizeLogOwner). A not-found keeps the
+// resource (namedResourceNotFound).
+func (s *Service) authorizeNamed(ctx context.Context, resource string) (client.Object, string, error) {
 	var (
-		owner client.Object
-		err   error
+		owner     client.Object
+		workspace string
+		err       error
 	)
 	if isSandboxGroupResource(resource) {
 		// Without a sandbox service the read answers ErrSandboxesUnavailable
 		// once it opens the group (sandboxTarget).
 		if s.Sandboxes != nil {
-			_, err = s.Sandboxes.SandboxLogWorkspace(ctx, resource)
+			var scope SandboxLogScope
+			scope, err = s.Sandboxes.SandboxLogWorkspace(ctx, resource)
+			workspace = scope.Workspace
 		}
-	} else {
-		owner, err = s.authorizeLogOwner(ctx, resource)
+	} else if owner, err = s.authorizeLogOwner(ctx, resource); err == nil {
+		workspace = owner.GetLabels()[core.LabelTenant]
 	}
 	if errors.Is(err, core.ErrNotFound) {
-		return nil, &namedResourceNotFound{resource: resource, err: err}
+		return nil, "", &namedResourceNotFound{resource: resource, err: err}
 	}
-	return owner, err
+	return owner, workspace, err
+}
+
+// readsByID reports whether resource names one by its id, which no two
+// workspaces share, where a name is looked up in the workspace the read
+// names: a service's or cron job's, a Postgres's (a read replica's too), a
+// Key Value's, a one-off job's, a build source's or a sandbox group's.
+func readsByID(resource string) bool {
+	return ids.IsServiceID(resource) || isPostgresResource(resource) || isKeyValueResource(resource) ||
+		isJobResource(resource) || isBuildSourceResource(resource) || isSandboxGroupResource(resource)
+}
+
+// inOwnWorkspace is ctx for reading resource in its own workspace, whatever
+// workspace ctx names, when resource is an id (readsByID): the workspace that
+// holds it when the caller belongs to it, and otherwise the caller's own,
+// where it reads as one that exists nowhere (core.ScopeActionTarget). A
+// sandbox group is routed so by the sandbox service (sandbox.scopeGroup). A
+// name stays in the workspace ctx names.
+func (s *Service) inOwnWorkspace(ctx context.Context, resource string) (context.Context, error) {
+	if !readsByID(resource) {
+		return ctx, nil
+	}
+	ctx = core.WithoutWorkspace(ctx)
+	if isSandboxGroupResource(resource) {
+		return ctx, nil
+	}
+	return s.ScopeActionTarget(ctx, resource, s.resourceWorkspace)
+}
+
+// resourceWorkspace reads the workspace holding the resource id names,
+// unscoped: a routing read, after which the read still authorizes it there.
+func (s *Service) resourceWorkspace(ctx context.Context, id string) (string, error) {
+	switch {
+	case isPostgresResource(id):
+		return s.DatabaseWorkspace(ctx, id)
+	case isKeyValueResource(id):
+		return s.KeyValueWorkspace(ctx, id)
+	case isJobResource(id):
+		return s.jobWorkspace(ctx, id)
+	}
+	return s.ServiceWorkspace(logResourceCtx(ctx, id), id)
 }
 
 // resolveNamedResources authorizes the resources a read names with no project
@@ -408,37 +460,86 @@ func (s *Service) authorizeNamed(ctx context.Context, resource string) (client.O
 // first, then authorizes each resource in the order named without listing a
 // group's sandboxes, so a group it cannot find answers before the read's
 // filters, as Render's /logs reads answer it (read live 2026-12-24, w6/382).
-func (s *Service) resolveNamedResources(ctx context.Context, resources []string) ([]string, error) {
+//
+// byOwnWorkspace is Render's REST reads' rule (read live 2026-12-25, w6/398):
+// a resource named by its id is read in its own workspace whatever ownerId
+// names (inOwnWorkspace), and once every resource is found, resources of two
+// workspaces are refused (errResourcesOfTwoWorkspaces). It answers the
+// workspace they are in, for the read to name; "" otherwise.
+func (s *Service) resolveNamedResources(ctx context.Context, resources []string, byOwnWorkspace bool) ([]string, string, error) {
 	if len(resources) == 0 {
-		return resources, nil
+		return resources, "", nil
 	}
 	if core.CurrentVerb(ctx) == "" {
 		ctx = core.WithAuditVerb(ctx, AuditVerbQueryLogs)
 	}
+	// With the store off there is one workspace, and nothing to read a
+	// resource in but it.
+	byOwnWorkspace = byOwnWorkspace && s.Workspace != nil
+	var (
+		mu         sync.Mutex
+		workspaces []string
+	)
+	authorize := func(ctx context.Context, resource string) (client.Object, error) {
+		if !byOwnWorkspace {
+			owner, _, err := s.authorizeNamed(ctx, resource)
+			return owner, err
+		}
+		ctx, err := s.inOwnWorkspace(ctx, resource)
+		if err != nil {
+			return nil, err
+		}
+		owner, workspace, err := s.authorizeNamed(ctx, resource)
+		if err == nil && workspace != "" {
+			mu.Lock()
+			if !slices.Contains(workspaces, workspace) {
+				workspaces = append(workspaces, workspace)
+			}
+			mu.Unlock()
+		}
+		return owner, err
+	}
+	resolved, err := s.authorizeEachNamed(ctx, resources, authorize, byOwnWorkspace)
+	switch {
+	case err != nil:
+		return nil, "", err
+	case len(workspaces) == 0:
+		return resolved, "", nil
+	case len(workspaces) > 1:
+		return nil, "", errResourcesOfTwoWorkspaces
+	}
+	return resolved, workspaces[0], nil
+}
+
+// authorizeEachNamed is resolveNamedResources' walk of the resources, each
+// authorized by authorize. A read that names a workspace for its resources'
+// sake has a sandbox group's workspace checked first; one taking each
+// resource by its own (byOwnWorkspace) does not.
+func (s *Service) authorizeEachNamed(ctx context.Context, resources []string, authorize func(context.Context, string) (client.Object, error), byOwnWorkspace bool) ([]string, error) {
 	if slices.ContainsFunc(resources, isSandboxGroupResource) {
 		if err := s.requireSandboxLogsGrant(ctx); err != nil {
 			return nil, err
 		}
-		if _, named := core.WorkspaceFrom(ctx); named {
+		if _, named := core.WorkspaceFrom(ctx); named && !byOwnWorkspace {
 			if err := s.AuthorizeAs(ctx, core.CurrentVerb(ctx), core.RelCanViewLogs); err != nil {
 				return nil, err
 			}
 		}
 		for _, resource := range savedsearch.Distinct(resources) {
-			if _, err := s.authorizeNamed(ctx, resource); err != nil {
+			if _, err := authorize(ctx, resource); err != nil {
 				return nil, err
 			}
 		}
 		return resources, nil
 	}
 	if len(resources) == 1 {
-		if _, err := s.authorizeNamed(ctx, resources[0]); err != nil {
+		if _, err := authorize(ctx, resources[0]); err != nil {
 			return nil, err
 		}
 		return resources, nil
 	}
 	return savedsearch.ResolveNamed(ctx, resources, func(ctx context.Context, id string) (string, error) {
-		owner, err := s.authorizeNamed(ctx, id)
+		owner, err := authorize(ctx, id)
 		if err != nil {
 			return "", err
 		}

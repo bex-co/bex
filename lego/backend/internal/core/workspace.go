@@ -49,6 +49,17 @@ func WithWorkspace(ctx context.Context, tenantID string) context.Context {
 	return context.WithValue(ctx, workspaceKey{}, tenantID)
 }
 
+// WithoutWorkspace is ctx naming no workspace, for a read that takes a
+// resource by its own workspace whatever the caller named (Render's log reads
+// take a resource of any workspace the caller belongs to, w6/398). The
+// workspace ctx resolved to goes with the name.
+func WithoutWorkspace(ctx context.Context) context.Context {
+	if _, named := WorkspaceFrom(ctx); !named {
+		return ctx
+	}
+	return context.WithValue(context.WithValue(ctx, workspaceKey{}, ""), resolvedWorkspaceKey{}, nil)
+}
+
 // WorkspaceFrom returns the workspace the caller named, if any. ok=false means
 // the caller named none — resolve their default workspace instead.
 func WorkspaceFrom(ctx context.Context) (string, bool) {

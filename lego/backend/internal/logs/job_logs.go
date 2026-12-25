@@ -72,6 +72,19 @@ func (s *Service) authorizeJobOwner(ctx context.Context, jobID string) (*appv1al
 	return nil, core.NotFound("job")
 }
 
+// jobWorkspace reads the workspace holding the one-off job jobID names,
+// unscoped: "" for one it cannot find (Service.resourceWorkspace).
+func (s *Service) jobWorkspace(ctx context.Context, jobID string) (string, error) {
+	if s.Jobs == nil {
+		return "", nil
+	}
+	j, err := s.Jobs.JobByID(ctx, jobID)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", nil
+	}
+	return j.TenantID, err
+}
+
 // scopeToJob points q at jobID's lines in app's streams, and reports whether
 // q can match any: a job writes only app lines, from its one pod, which carry
 // no instance (matchesInstancelessAppLines).

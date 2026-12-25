@@ -36,6 +36,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/rendertest"
 	"github.com/bex-co/bex/lego/backend/internal/savedsearch"
@@ -715,7 +716,9 @@ func TestMixedResourceAuthorizationPreservedWhenDatastoreSkipped(t *testing.T) {
 		svc, _ := newMixedResourceService(delKV, forbPG, forbKV)
 		rows := &auditRows{}
 		svc.Base.Audit = rows
-		svc.Base.Workspace = homeWorkspaceOnly{}
+		// The caller belongs to tea-other and may not read logs there: a
+		// datastore of tea-other is refused in its own workspace (w6/398).
+		svc.Base.Workspace = coretest.Members{"user-1": {"tea-home", "tea-other"}}
 		svc.Base.Authz = workspaceDenyChecker{denyWorkspace: "tea-other"}
 		svc.MaxSSEConns = 1
 		return svc, rows
