@@ -128,7 +128,7 @@ func TestFailureMessageNamesAFailingImagePull(t *testing.T) {
 	for _, reason := range []string{"ImagePullBackOff", "ErrImagePull"} {
 		job := failedJob(batchv1.JobReasonDeadlineExceeded)
 		got := FailureMessage(context.Background(), fakeClient(job, jobPod(jobUID, job.Namespace, pullWaiting(reason))), job, nil)
-		if !strings.HasPrefix(got, "image pull is failing: rpc error") || !strings.Contains(got, "never ran") ||
+		if !strings.HasPrefix(got, UnnamedPullFailure("")) || !strings.Contains(got, "never ran") ||
 			strings.Contains(got, "check the pre-deploy logs") || strings.Contains(got, "did not finish") {
 			t.Errorf("%s: message = %q", reason, got)
 		}

@@ -156,7 +156,7 @@ func TestStuckPodMessage(t *testing.T) {
 		{
 			name: "image pull backoff", pod: pulling, port: 3000,
 			wantReason: "ImagePullBackOff",
-			wantIn:     []string{"image pull is failing", "Back-off pulling image"},
+			wantIn:     []string{"image pull is failing", "could not be downloaded or unpacked"},
 		},
 		{
 			name: "merely progressing", pod: starting, port: 3000,

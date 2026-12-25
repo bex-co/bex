@@ -227,6 +227,56 @@ if ! grep -Fq '\[plugins\..*cri.*\.registry\]' <<<"$tenant_prek" \
   fail=1
 fi
 
+# Single-object reads use eval-all with the collector outside the select, so
+# they yield exactly one value on both yq 4.44 (CI) and 4.5x — a bare
+# `select(...) | .x // ""` prints one line PER DOCUMENT on 4.44 (see
+# scripts/gitops-validate.sh).
+overlay_one() { yq -N ea "[select(.kind==\"$1\" and .metadata.name==\"$2\") | $3] | .[0] // ${4:-\"\"}" "$OVERLAY"; }
+
+# Images come from any public registry, and containerd pulls them on the node
+# network, so each bootstrap limits containerd's own cgroup with an nftables
+# table a systemd drop-in loads (ADR022 § Image pulls from the node network). A
+# node that runs customers' pods carries the whole chain, in this order; the
+# others deny link-local destinations. scripts/containerd-egress-check.sh
+# proves the chain on a real containerd.
+tenant_containerd_egress='chain output {
+type filter hook output priority -101; policy accept;
+socket cgroupv2 level 2 "system.slice/containerd.service" jump containerd
+chain containerd {
+ct state established,related accept
+ip daddr 127.0.0.53 meta l4proto { tcp, udp } th dport 53 accept
+ip daddr 127.0.0.1 tcp dport { 30500, 30501 } accept
+fib daddr type local counter reject
+ip daddr { 127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16 } counter reject
+ip6 daddr { ::1, fc00::/7, fe80::/10 } counter reject'
+link_local_containerd_egress='socket cgroupv2 level 2 "system.slice/containerd.service" ip daddr 169.254.0.0/16 counter reject'
+# check_containerd_egress NAME PREKUBEADM_COMMANDS [NODE_LABELS]
+check_containerd_egress() {
+  local name="$1" prek="$2" labels="${3:-}" rules
+  if ! grep -q 'ExecStartPost=/usr/sbin/nft -f /etc/bex-containerd-egress.nft' <<<"$prek" \
+    || ! grep -q "nft list table inet bex_containerd_egress" <<<"$prek"; then
+    echo "FAIL: $name must load containerd's egress table on every start and verify it after restarting containerd" >&2
+    fail=1
+  fi
+  rules="$(sed -n "s#^printf '\(.*\)' > /etc/bex-containerd-egress.nft\$#\1#p" <<<"$prek")"
+  rules="$(printf '%b' "$rules" | sed -E 's/^ +//; /^$/d; /^(table|delete|\})/d')"
+  case "$name,$labels," in
+    KubeadmConfigTemplate/bex-tenant-* | *,bex.co/pool=tenant,*)
+      if [ "$rules" != "$tenant_containerd_egress" ]; then
+        echo "FAIL: $name runs customers' images, so containerd's cgroup must carry the whole egress chain (< wanted, > found):" >&2
+        diff <(echo "$tenant_containerd_egress") <(echo "$rules") | sed 's/^/    /' >&2 || true
+        fail=1
+      fi
+      ;;
+    *)
+      if ! grep -qxF "$link_local_containerd_egress" <<<"$rules"; then
+        echo "FAIL: $name must deny containerd's cgroup link-local egress (w5/171)" >&2
+        fail=1
+      fi
+      ;;
+  esac
+}
+
 # containerd.io's package post-install is allowed to start the service before
 # cloud-init generates the final CRI config. Every kubeadm bootstrap must use
 # restart (not start, which is a no-op for an already-active service) before
@@ -247,14 +297,8 @@ while read -r kind name; do
     echo "FAIL: $kind/$name overrides containerd's enable_unprivileged_ports; tenant services bind ports below 1024 through its default" >&2
     fail=1
   fi
-  # w5/171: tenants may pull from any public registry, so containerd itself
-  # must never reach the instance-metadata service from the node network.
-  if ! grep -q 'socket cgroupv2 level 2 "system.slice/containerd.service" ip daddr 169.254.0.0/16 counter reject' <<<"$prek" \
-    || ! grep -q 'ExecStartPost=/usr/sbin/nft -f /etc/bex-containerd-egress.nft' <<<"$prek" \
-    || ! grep -q "nft list table inet bex_containerd_egress" <<<"$prek"; then
-    echo "FAIL: $kind/$name must deny containerd's cgroup link-local egress (w5/171) and verify the table after restarting containerd" >&2
-    fail=1
-  fi
+  check_containerd_egress "$kind/$name" "$prek" \
+    "$(overlay_one "$kind" "$name" '.spec.template.spec.joinConfiguration.nodeRegistration.kubeletExtraArgs."node-labels"')"
   # The egress rule loads from a systemd drop-in written during bootstrap;
   # restarting containerd without a daemon-reload never reads it, so the table
   # check after it fails and the node never bootstraps.
@@ -748,11 +792,6 @@ daemonset_floor() {
   done
 }
 
-# Single-object reads use eval-all with the collector outside the select, so
-# they yield exactly one value on both yq 4.44 (CI) and 4.5x — a bare
-# `select(...) | .x // ""` prints one line PER DOCUMENT on 4.44 (see
-# scripts/gitops-validate.sh).
-overlay_one() { yq -N ea "[select(.kind==\"$1\" and .metadata.name==\"$2\") | $3] | .[0] // ${4:-\"\"}" "$OVERLAY"; }
 md_field() { overlay_one MachineDeployment "$1" "$2"; }
 md_hint() { md_field "$1" ".metadata.annotations.\"$2\""; }
 # hint <var> <md> <annotation>: md_hint into var, read once a run; tier_fits
@@ -1078,11 +1117,7 @@ fi
 # together), so the same-origin .sha256/.sha512 download must never return.
 echo "==> $SANDBOX_OVERLAY verifies gVisor against repository-pinned digests"
 sandbox_prek="$(yq -N 'select(.kind=="KubeadmConfigTemplate" and .metadata.name=="bex-sandbox") | .spec.template.spec.preKubeadmCommands[]' "$SANDBOX_OVERLAY")"
-if ! grep -q 'ExecStartPost=/usr/sbin/nft -f /etc/bex-containerd-egress.nft' <<<"$sandbox_prek" \
-  || ! grep -q "nft list table inet bex_containerd_egress" <<<"$sandbox_prek"; then
-  echo "FAIL: bex-sandbox must deny containerd's cgroup link-local egress (w5/171)" >&2
-  fail=1
-fi
+check_containerd_egress KubeadmConfigTemplate/bex-sandbox "$sandbox_prek"
 if grep -Eq 'wget.*\.sha(256|512)' <<<"$sandbox_prek"; then
   echo "FAIL: sandbox bootstrap must not co-fetch gVisor checksum files — the repository-pinned digest is the trust anchor" >&2
   fail=1
@@ -1306,6 +1341,7 @@ if [ -f "$METAL_OVERLAY" ]; then
     echo "FAIL: $METAL_OVERLAY must carry the HetznerBareMetalMachineTemplate post-install script and the bex-sandbox-metal KubeadmConfigTemplate" >&2
     fail=1
   fi
+  check_containerd_egress KubeadmConfigTemplate/bex-sandbox-metal "$metal_prek"
   for pair in KUBERNETES_VERSION:kubernetes_version CONTAINERD:containerd_version RUNC:runc_version \
     RUNC_AMD64_SHA256:runc_amd64_sha256 CONTAINERD_AMD64_SHA256:containerd_amd64_sha256 \
     KUBERNETES_RELEASE_KEY_SHA256:kubernetes_release_key_sha256 KUBELET_RELEASE_TAG:kubelet_release_tag \

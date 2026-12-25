@@ -274,7 +274,7 @@ func TestRolloutDeadlineOverPriorReleaseKeepsTheDiagnosis(t *testing.T) {
 			state: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{
 				Reason: "ImagePullBackOff", Message: `Back-off pulling image "docker.io/x/y:does-not-exist-999"`,
 			}},
-			wantReason: "ImagePullBackOff", wantMsg: "image pull failed: Back-off pulling image",
+			wantReason: "ImagePullBackOff", wantMsg: "image pull failed: the image of this release could not be downloaded or unpacked",
 		},
 		"nothing diagnosed": {
 			state:      corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},

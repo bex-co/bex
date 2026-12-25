@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -28,6 +29,7 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
+	"github.com/bex-co/bex/lego/operator/internal/predeploy"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -36,7 +38,7 @@ import (
 // the kubelet's message carries, worded from the same templates as a refused
 // read, and keep the ImagePullBackOff reason bex-api closes the deploy with as
 // image_pull_failed (w4/m669). A pod with a pull secret pulls with the
-// service's credential; a message that names no cause keeps the kubelet's line.
+// service's credential; a message that names no cause is one fixed sentence.
 func TestAKubeletPullFailureNamesRendersCause(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
@@ -46,6 +48,9 @@ func TestAKubeletPullFailureNamesRendersCause(t *testing.T) {
 		notFound = `Back-off pulling image "docker.io/acme/private:v1": ErrImagePull: rpc error: code = NotFound desc = failed to pull and unpack image "docker.io/acme/private:v1": failed to resolve reference "docker.io/acme/private:v1": docker.io/acme/private:v1: not found`
 		refused  = `rpc error: code = Unknown desc = failed to pull and unpack image "docker.io/acme/private:v1": failed to resolve reference "docker.io/acme/private:v1": failed to authorize: failed to fetch oauth token: unexpected status from POST request to https://auth.docker.io/token: 401 Unauthorized`
 		bare     = `Back-off pulling image "docker.io/acme/private:v1"`
+		digest   = `failed to pull and unpack image "docker.io/acme/private:v1": failed commit on ref "layer-sha256:11": unexpected commit digest sha256:aaaa, expected sha256:1111: failed precondition`
+		status   = `failed to pull and unpack image "docker.io/acme/private:v1": failed to copy: httpReadSeeker: failed open: unexpected status from GET request to https://cdn.example/x: 400 Bad Request`
+		token    = `failed to authorize: failed to fetch anonymous token: invalid character '#' looking for beginning of value`
 	)
 	dep := &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"},
@@ -75,8 +80,10 @@ func TestAKubeletPullFailureNamesRendersCause(t *testing.T) {
 			appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImageRegistryRateLimited, param("host", "docker.io"), param("image", image)), false},
 		{"a registry down", "ErrImagePull", "unexpected status from HEAD request: 502 Bad Gateway", false,
 			appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImageRegistryUnavailable, param("host", "docker.io"), param("image", image)), false},
-		{"no cause named", imagePullBackOff, bare, false,
-			appv1alpha1.ImagePullStallWaiting + ": " + image + ": " + bare, false},
+		{"no cause named", imagePullBackOff, bare, false, predeploy.UnnamedPullFailure(image), false},
+		{"a layer that is not what its digest says", "ErrImagePull", digest, false, predeploy.UnnamedPullFailure(image), false},
+		{"an answer with no cause of its own", "ErrImagePull", status, false, predeploy.UnnamedPullFailure(image), false},
+		{"a token answer that is not JSON", "ErrImagePull", token, true, predeploy.UnnamedPullFailure(image), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pod := &corev1.Pod{
@@ -110,5 +117,72 @@ func TestAKubeletPullFailureNamesRendersCause(t *testing.T) {
 				t.Errorf("restated = %q, want it unchanged", terminalStallMessage(imagePullBackOff, tc.want))
 			}
 		})
+	}
+}
+
+// The kubelet's line for an error that names no cause is in the operator's log
+// with the App's name, once per image and interval, however many pods and
+// passes over the stalled rollout word it.
+func TestAPullErrorWithoutACauseIsLogged(t *testing.T) {
+	const kubelet = "unexpected commit digest sha256:aaaa, expected sha256:1111"
+	var logged capturedLog
+	ctx := logged.into(context.Background())
+	r := &AppReconciler{}
+	message := func(pod, image string) {
+		p := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: pod, Namespace: "tea-ws", Labels: map[string]string{labelApp: "web"}}}
+		cs := corev1.ContainerStatus{Name: appContainerName, Image: image,
+			State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ErrImagePull", Message: kubelet}}}
+		if got, want := r.pullFailureMessage(ctx, p, cs), predeploy.UnnamedPullFailure(image); got != want {
+			t.Errorf("message = %q, want %q", got, want)
+		}
+	}
+	message("web-1", "docker.io/acme/web:v1")
+	message("web-2", "docker.io/acme/web:v1")
+	message("web-1", "docker.io/acme/web:v1")
+	message("web-3", "docker.io/acme/web:v2")
+	if len(logged.lines) != 2 {
+		t.Fatalf("logged %d lines, want one per image: %q", len(logged.lines), logged.lines)
+	}
+	for _, line := range logged.lines {
+		if !strings.Contains(line, kubelet) || !strings.Contains(line, `"app"="web"`) {
+			t.Errorf("line = %s, want the kubelet's text and the App's name", line)
+		}
+	}
+	r.pullErrorLogged.Store("tea-ws/web", pullErrorLog{image: "docker.io/acme/web:v2", at: time.Now().Add(-pullErrorLogInterval)})
+	if message("web-3", "docker.io/acme/web:v2"); len(logged.lines) != 3 {
+		t.Errorf("logged %d lines, want the error again after the interval", len(logged.lines))
+	}
+}
+
+// A one-off job whose image can never be pulled names the cause a deploy of
+// the same image does, a build's in product terms, and never the kubelet's
+// line for an error it has no words for.
+func TestAppJobPullFailureNamesTheDeploysCause(t *testing.T) {
+	const (
+		image = "docker.io/acme/job:v1"
+		build = "zot.bex-registry.svc:5000/tea-ws/web:gen-8"
+		head  = "The job's image could not be pulled: "
+	)
+	r := &AppReconciler{Registry: "zot.bex-registry.svc:5000"}
+	for _, tc := range []struct{ name, image, reason, kubelet, want string }{
+		{"a missing tag", image, "ErrImagePull", "404 Not Found",
+			head + appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImageNotFound, appv1alpha1.DeployReasonParam{Name: "image", Value: image})},
+		{"a refusal", image, "ErrImagePull", "unexpected status from GET request to https://cdn.example/x: 403 Forbidden",
+			head + appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImageAccess,
+				appv1alpha1.DeployReasonParam{Name: "image", Value: image}, appv1alpha1.DeployReasonParam{Name: "host", Value: "docker.io"})},
+		{"no cause named", image, "ErrImagePull", "unexpected commit digest sha256:aaaa, expected sha256:1111",
+			head + "the image " + image + " could not be downloaded or unpacked; check that it can be pulled from its registry"},
+		{"an invalid reference", "Bad/Image:TAG", reasonInvalidImageName, "invalid reference format", head + "invalid reference format"},
+		{"a build that is gone", build, "ErrImagePull", build + ": not found",
+			head + "the build this release runs on (tea-ws/web:gen-8) is no longer stored, so its image cannot be pulled. " +
+				"Only a service's recent builds are kept. Deploy the commit again to build it."},
+		{"a build's refused pull", build, "ErrImagePull", "401 Unauthorized",
+			head + "the platform could not pull this release's build (tea-ws/web:gen-8)"},
+	} {
+		cs := corev1.ContainerStatus{Name: appContainerName, Image: tc.image,
+			State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: tc.reason, Message: tc.kubelet}}}
+		if got := r.appJobPullFailure(context.Background(), &corev1.Pod{}, cs); got != tc.want {
+			t.Errorf("%s: message = %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }

@@ -163,20 +163,29 @@ func TestUserPullFailureNamesRendersCause(t *testing.T) {
 
 // A kubelet line that names no registry answer, the back-off line of a
 // kubelet older than 1.30 or an error bex has no words for, names no cause:
-// the caller keeps the kubelet's own text (w4/m669).
-func TestUserPullFailureWithoutACauseKeepsTheKubeletsText(t *testing.T) {
+// the pre-deploy step answers one fixed sentence, and the kubelet's own text,
+// with the requests and digests it quotes, stays out of it.
+func TestAPullErrorWithoutACauseIsOneSentence(t *testing.T) {
+	const image = "docker.io/x/y:1"
+	want := UnnamedPullFailure(image) + "; the pre-deploy command never ran"
+	if want != "image pull is failing: the image docker.io/x/y:1 could not be downloaded or unpacked; check that it can be pulled from its registry; the pre-deploy command never ran" {
+		t.Errorf("sentence = %q", want)
+	}
 	for _, kubelet := range []string{
 		`Back-off pulling image "docker.io/x/y:does-not-exist-999"`,
 		`rpc error: code = Unknown desc = failed to pull and unpack image "docker.io/x/y:1": failed to extract layer: no space left on device`,
+		`failed to pull and unpack image "docker.io/x/y:1": failed to copy: httpReadSeeker: failed open: unexpected status from GET request to https://cdn.example/x: 400 Bad Request`,
+		`failed to pull and unpack image "docker.io/x/y:1": failed commit on ref "layer-sha256:11": unexpected commit digest sha256:aaaa, expected sha256:1111: failed precondition`,
+		`failed to authorize: failed to fetch anonymous token: invalid character '#' looking for beginning of value`,
 		"",
 	} {
-		if got, ok := UserPullFailure("docker.io/x/y:1", kubelet, false); ok {
+		if got, ok := UserPullFailure(image, kubelet, false); ok {
 			t.Errorf("%q named a cause: %q", kubelet, got)
 		}
-	}
-	w := &corev1.ContainerStateWaiting{Reason: "ImagePullBackOff", Message: `Back-off pulling image "docker.io/x/y:1"`}
-	if got, want := pullFailureMessage(w, "docker.io/x/y:1", nil, false), `image pull is failing: Back-off pulling image "docker.io/x/y:1"; the pre-deploy command never ran`; got != want {
-		t.Errorf("pre-deploy message = %q, want %q", got, want)
+		w := &corev1.ContainerStateWaiting{Reason: "ImagePullBackOff", Message: kubelet}
+		if got := pullFailureMessage(context.Background(), w, image, nil, false); got != want {
+			t.Errorf("%q: pre-deploy message = %q, want %q", kubelet, got, want)
+		}
 	}
 }
 
@@ -190,10 +199,10 @@ func TestPreDeployPullFailureNamesTheCause(t *testing.T) {
 		appv1alpha1.DeployReasonParam{Name: "host", Value: "docker.io"},
 		appv1alpha1.DeployReasonParam{Name: "image", Value: image},
 		appv1alpha1.DeployReasonParam{Name: "status", Value: "401"}) + "; the pre-deploy command never ran"
-	if got := pullFailureMessage(w, image, nil, true); got != want {
+	if got := pullFailureMessage(context.Background(), w, image, nil, true); got != want {
 		t.Errorf("message = %q, want %q", got, want)
 	}
-	if got := pullFailureMessage(w, image, nil, false); !strings.HasPrefix(got, "The registry refused access to the image "+image) {
+	if got := pullFailureMessage(context.Background(), w, image, nil, false); !strings.HasPrefix(got, "The registry refused access to the image "+image) {
 		t.Errorf("without a credential, message = %q, want the access refusal", got)
 	}
 }

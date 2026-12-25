@@ -17,6 +17,7 @@ limitations under the License.
 package controller
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -352,11 +353,11 @@ func TestCronPodPullFailureClassification(t *testing.T) {
 
 	t.Run("permanent 404 waits through pull grace then fails with Render cause", func(t *testing.T) {
 		pod := waitingCronPod(img, "ImagePullBackOff", `Back-off pulling image "`+img+`": ErrImagePull: manifest unknown`, created, "")
-		early := r.cronPodPullFailure(pod, "", created.Add(predeploy.ImagePullGrace-10*time.Second))
+		early := r.cronPodPullFailure(context.Background(), pod, "", created.Add(predeploy.ImagePullGrace-10*time.Second))
 		if early.failed || early.requeueAfter != 10*time.Second {
 			t.Fatalf("before grace = %+v, want retry in 10s", early)
 		}
-		got := r.cronPodPullFailure(pod, "", created.Add(predeploy.ImagePullGrace))
+		got := r.cronPodPullFailure(context.Background(), pod, "", created.Add(predeploy.ImagePullGrace))
 		code, _, ok := appv1alpha1.ParseDeployReason(got.message)
 		if !got.failed || !ok || code != appv1alpha1.DeployReasonImageNotFound || got.image != img {
 			t.Fatalf("at grace = %+v (code=%q ok=%v), want ImageNotFound for %s", got, code, ok, img)
@@ -365,12 +366,12 @@ func TestCronPodPullFailureClassification(t *testing.T) {
 
 	t.Run("401/403 with and without registry credential names Render cause", func(t *testing.T) {
 		credPod := waitingCronPod(img, "ErrImagePull", "401 Unauthorized", created, "regcred")
-		cred := r.cronPodPullFailure(credPod, "", created.Add(predeploy.ImagePullGrace))
+		cred := r.cronPodPullFailure(context.Background(), credPod, "", created.Add(predeploy.ImagePullGrace))
 		if code, _, ok := appv1alpha1.ParseDeployReason(cred.message); !cred.failed || !ok || code != appv1alpha1.DeployReasonImageCredential {
 			t.Fatalf("credentialed 401 = %+v (code=%q)", cred, code)
 		}
 		anonPod := waitingCronPod(img, "ImagePullBackOff", "403 Forbidden", created, "")
-		anon := r.cronPodPullFailure(anonPod, "", created.Add(predeploy.ImagePullGrace))
+		anon := r.cronPodPullFailure(context.Background(), anonPod, "", created.Add(predeploy.ImagePullGrace))
 		if code, _, ok := appv1alpha1.ParseDeployReason(anon.message); !anon.failed || !ok || code != appv1alpha1.DeployReasonImageAccess {
 			t.Fatalf("anonymous 403 = %+v (code=%q)", anon, code)
 		}
@@ -378,7 +379,7 @@ func TestCronPodPullFailureClassification(t *testing.T) {
 
 	t.Run("InvalidImageName fails immediately", func(t *testing.T) {
 		pod := waitingCronPod("Bad/Image:TAG", appv1alpha1.ReasonInvalidImageName, "invalid reference format", created, "")
-		got := r.cronPodPullFailure(pod, "", created)
+		got := r.cronPodPullFailure(context.Background(), pod, "", created)
 		if !got.failed || !strings.Contains(got.message, "image reference is invalid") || got.image != "Bad/Image:TAG" {
 			t.Fatalf("InvalidImageName = %+v, want immediate failure", got)
 		}
@@ -392,37 +393,39 @@ func TestCronPodPullFailureTransientAndConfig(t *testing.T) {
 
 	t.Run("CreateContainerConfigError waits through pull grace then fails", func(t *testing.T) {
 		pod := waitingCronPod(img, appv1alpha1.ReasonCreateContainerConfigError, `secret "missing-env" not found`, created, "")
-		early := r.cronPodPullFailure(pod, "", created.Add(30*time.Second))
+		early := r.cronPodPullFailure(context.Background(), pod, "", created.Add(30*time.Second))
 		if early.failed || early.requeueAfter != predeploy.ImagePullGrace-30*time.Second {
 			t.Fatalf("before grace = %+v, want retry after remaining grace", early)
 		}
-		got := r.cronPodPullFailure(pod, "", created.Add(predeploy.ImagePullGrace))
+		got := r.cronPodPullFailure(context.Background(), pod, "", created.Add(predeploy.ImagePullGrace))
 		if !got.failed || !strings.Contains(got.message, `secret "missing-env" not found`) || got.image != img {
 			t.Fatalf("at grace = %+v, want config error failure", got)
 		}
 	})
 
-	t.Run("transient 429 and 5xx keep retrying past pull grace until transient bound", func(t *testing.T) {
+	t.Run("an error that may pass keeps retrying past pull grace until transient bound", func(t *testing.T) {
+		host := appv1alpha1.DeployReasonParam{Name: "host", Value: "docker.io"}
+		image := appv1alpha1.DeployReasonParam{Name: "image", Value: img}
 		for _, tc := range []struct {
-			name, kubelet, wantCode string
+			name, kubelet, want string
 		}{
-			{"429 rate limit", "429 Too Many Requests: toomanyrequests", appv1alpha1.DeployReasonImageRegistryRateLimited},
-			{"503 unavailable", "503 Service Unavailable", appv1alpha1.DeployReasonImageRegistryUnavailable},
+			{"429 rate limit", "429 Too Many Requests: toomanyrequests", appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImageRegistryRateLimited, host, image)},
+			{"503 unavailable", "503 Service Unavailable", appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImageRegistryUnavailable, host, image)},
+			{"no cause", "unexpected status from GET request to https://cdn.example/x: 400 Bad Request", predeploy.UnnamedPullFailure(img)},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				pod := waitingCronPod(img, "ImagePullBackOff", tc.kubelet, created, "")
-				atGrace := r.cronPodPullFailure(pod, "", created.Add(predeploy.ImagePullGrace+time.Minute))
+				atGrace := r.cronPodPullFailure(context.Background(), pod, "", created.Add(predeploy.ImagePullGrace+time.Minute))
 				if atGrace.failed || atGrace.requeueAfter <= 0 {
 					t.Fatalf("past pull grace = %+v, want still retrying", atGrace)
 				}
-				justBefore := r.cronPodPullFailure(pod, "", created.Add(cronRunTransientPullTimeout-time.Second))
+				justBefore := r.cronPodPullFailure(context.Background(), pod, "", created.Add(cronRunTransientPullTimeout-time.Second))
 				if justBefore.failed || justBefore.requeueAfter != time.Second {
 					t.Fatalf("1s before transient bound = %+v, want retry in 1s", justBefore)
 				}
-				atBound := r.cronPodPullFailure(pod, "", created.Add(cronRunTransientPullTimeout))
-				code, _, ok := appv1alpha1.ParseDeployReason(atBound.message)
-				if !atBound.failed || !ok || code != tc.wantCode {
-					t.Fatalf("at transient bound = %+v (code=%q ok=%v), want %s", atBound, code, ok, tc.wantCode)
+				atBound := r.cronPodPullFailure(context.Background(), pod, "", created.Add(cronRunTransientPullTimeout))
+				if !atBound.failed || atBound.message != tc.want {
+					t.Fatalf("at transient bound = %+v, want %q", atBound, tc.want)
 				}
 			})
 		}
@@ -430,11 +433,11 @@ func TestCronPodPullFailureTransientAndConfig(t *testing.T) {
 
 	t.Run("unschedulable or ContainerCreating pod never fails", func(t *testing.T) {
 		pod := waitingCronPod(img, "ContainerCreating", "", created, "")
-		if got := r.cronPodPullFailure(pod, "", created.Add(time.Hour)); got.failed || got.requeueAfter != 0 {
+		if got := r.cronPodPullFailure(context.Background(), pod, "", created.Add(time.Hour)); got.failed || got.requeueAfter != 0 {
 			t.Fatalf("ContainerCreating = %+v, want untouched", got)
 		}
 		unscheduled := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{CreationTimestamp: metav1.NewTime(created)}}
-		if got := r.cronPodPullFailure(unscheduled, "", created.Add(time.Hour)); got.failed || got.requeueAfter != 0 {
+		if got := r.cronPodPullFailure(context.Background(), unscheduled, "", created.Add(time.Hour)); got.failed || got.requeueAfter != 0 {
 			t.Fatalf("unschedulable = %+v, want untouched", got)
 		}
 	})

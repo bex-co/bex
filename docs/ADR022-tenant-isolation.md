@@ -121,7 +121,22 @@ Two properties make this the right shape:
 
 ### Image pulls from the node network (w5/171)
 
-A tenant image may come from any public registry, as on Render (`store.ValidateImage` refuses only private and reserved addresses, localhost, single-label names and cluster or local-network suffixes such as `.svc`, `.cluster.local`, `.local` and `.internal`). containerd pulls on the node network, where none of the pod egress policies above apply. A tenant-chosen registry name could therefore resolve, at pull time, to the metadata service, and a validation-time DNS check cannot stop that rebinding. So every node bootstrap (`infra/clusterapi`) loads an nftables table that rejects link-local (`169.254.0.0/16`) destinations from containerd's own cgroup (`system.slice/containerd.service`) only. Pod traffic, CSI, kubelet and cloud-init, which may read the metadata service, are unaffected. A containerd drop-in re-applies the table on every start, because the rule binds the cgroup of the start that loaded it, and a failed load fails the start. `scripts/clusterapi-validate.sh` refuses a bootstrap without it. containerd also uses HTTPS for any registry without its own `hosts.toml`, and only bex's Zot has one, so a plain-HTTP endpoint such as the metadata service fails at the TLS handshake even before this rule. Because CAPI applies a bootstrap only to new machines, the pools were rolled onto it before bex-api dropped the fixed allowlist (w5/174, 2026-10-24). `BEX_PUBLIC_IMAGE_REGISTRIES=false` remains available for a cluster whose nodes lack the deny.
+A tenant image may come from any public registry, as on Render (`store.ValidateImage` refuses only private and reserved addresses, localhost, single-label names and cluster or local-network suffixes such as `.svc`, `.cluster.local`, `.local` and `.internal`). containerd pulls on the node network, where none of the pod egress policies above apply, so the node itself decides what containerd may reach. Every node bootstrap (`infra/clusterapi`) loads an nftables table, `bex_containerd_egress`, that applies to containerd's own cgroup (`system.slice/containerd.service`) only. Pod traffic, CSI, kubelet and cloud-init, which may read the metadata service, are unaffected.
+
+**On the pools that run customers' images** (`bex-tenant-0`, `bex-tenant-build`, `bex-tenant-xl`, `bex-tenant-xxl`), containerd reaches public addresses and the platform's own registry ports. The chain, in order:
+
+1. Accept replies and established connections. The CRI streaming server answers the kubelet from this cgroup, so exec, Shell and SSH depend on it.
+2. Accept the systemd-resolved stub, `127.0.0.53:53`, and two ports on `127.0.0.1`: `30500` (Zot) and `30501` (the image-pull proxy, [ADR125](ADR125-stable-tenant-egress.md) D12).
+3. Refuse every address of the node itself, its public ones included (`fib daddr type local`).
+4. Refuse `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, `169.254.0.0/16`, `::1`, `fc00::/7` and `fe80::/10`.
+
+The hook runs at priority -101. kube-proxy rewrites `127.0.0.1:30500` to a pod address at -100, so a chain after it would refuse every pull from Zot.
+
+**The other nodes refuse `169.254.0.0/16` only.** They pull no image a customer chose: the control plane and `bex-platform` are tainted against customers' pods, and the sandbox pools pull only from Zot, where bex-api has copied and checked the image. Traefik also runs on `bex-platform`'s host network, and `kubectl port-forward` to it is a connection containerd opens to the node's own address.
+
+A containerd drop-in re-applies the table on every start, because the rule binds the cgroup of the start that loaded it, and a failed load fails the start. `scripts/clusterapi-validate.sh` refuses a tenant pool without the whole chain and any other bootstrap without the link-local deny. `scripts/containerd-egress-check.sh` (CI: `.github/workflows/containerd-egress.yml`) loads the tenant bootstrap's table on a real containerd and checks both halves: what is refused, and that pulls from Zot, through the proxy port and from a public registry, and exec, still work. CAPI applies a bootstrap only to new machines; the pools were rolled onto the link-local deny before bex-api dropped the fixed allowlist (w5/174, 2026-10-24). `BEX_PUBLIC_IMAGE_REGISTRIES=false` remains available for a cluster whose nodes lack the table.
+
+A pull error that names no cause bex knows reaches the owner as one fixed sentence, and the kubelet's line stays in the operator's log (`predeploy.UnnamedPullFailure`).
 
 ## Free-plan SMTP egress (w8-routine/m127)
 

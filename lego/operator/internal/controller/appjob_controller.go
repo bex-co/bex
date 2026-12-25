@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
@@ -194,13 +195,13 @@ func (r *AppJobReconciler) observe(ctx context.Context, job *appv1alpha1.AppJob)
 	if seen.phase.Terminal() {
 		return ctrl.Result{}, r.end(ctx, job, seen.phase, seen.reason, seen.message, &seen)
 	}
-	if seen.permanentPullFailure {
+	if seen.failedPullPod != nil {
 		// A pull that can never succeed would otherwise hold the job pending
 		// until its 30-day deadline.
 		if err := r.Delete(ctx, kj, client.PropagationPolicy(metav1.DeletePropagationBackground)); err != nil && !apierrors.IsNotFound(err) {
 			return ctrl.Result{}, err
 		}
-		return ctrl.Result{}, r.end(ctx, job, appv1alpha1.AppJobFailed, appv1alpha1.AppJobReasonImagePullFailed, seen.message, &seen)
+		return ctrl.Result{}, r.end(ctx, job, appv1alpha1.AppJobFailed, appv1alpha1.AppJobReasonImagePullFailed, r.Apps.appJobPullFailure(ctx, seen.failedPullPod, seen.failedPull), &seen)
 	}
 	before := job.Status.DeepCopy()
 	// Never back to Pending: the pod is read from the cache, which can lag or
@@ -295,7 +296,10 @@ type appJobObservation struct {
 	finishedAt                  *metav1.Time
 	exitCode                    *int32
 	podName                     string
-	permanentPullFailure        bool
+	// failedPull is the app container of failedPullPod, whose image can never
+	// be pulled; the pod is nil otherwise.
+	failedPullPod *corev1.Pod
+	failedPull    corev1.ContainerStatus
 }
 
 // observeAppJob reads a job's state from its Kubernetes Job and pods: Running
@@ -319,8 +323,7 @@ func observeAppJob(kj *batchv1.Job, pods []corev1.Pod, now time.Time, shell bool
 				seen.phase = appv1alpha1.AppJobRunning
 				seen.startedAt = startedOrNil(cs.State.Running.StartedAt)
 			case cs.State.Waiting != nil && predeploy.PermanentPullFailure(cs.State.Waiting, pods[i].CreationTimestamp.Time, now):
-				seen.permanentPullFailure = true
-				seen.message = "The job's image could not be pulled: " + cs.State.Waiting.Message
+				seen.failedPullPod, seen.failedPull = &pods[i], cs
 			}
 		}
 	}
@@ -349,6 +352,22 @@ func observeAppJob(kj *batchv1.Job, pods []corev1.Pod, now time.Time, shell bool
 		seen.phase = appv1alpha1.AppJobRunning
 	}
 	return seen
+}
+
+// appJobPullFailure says why a job's image can never be pulled, with the cause
+// a deploy of the same image names (pullFailureMessage). The job has ended, so
+// a build's failure says nothing about a retry.
+func (r *AppReconciler) appJobPullFailure(ctx context.Context, pod *corev1.Pod, cs corev1.ContainerStatus) string {
+	cause := cs.State.Waiting.Message
+	if build, own := r.platformBuild(cs.Image); own {
+		var advice string
+		if cause, advice = predeploy.BuildPullCause(build, cause); advice != "" {
+			cause += ". " + advice
+		}
+	} else if cs.State.Waiting.Reason != reasonInvalidImageName {
+		cause = r.pullFailureMessage(ctx, pod, cs)
+	}
+	return "The job's image could not be pulled: " + strings.TrimPrefix(cause, appv1alpha1.ImagePullStallWaiting+": ")
 }
 
 // appJobFailure explains a failed job in the service owner's terms, in a

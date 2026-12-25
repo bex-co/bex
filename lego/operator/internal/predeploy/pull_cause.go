@@ -17,6 +17,8 @@ limitations under the License.
 package predeploy
 
 import (
+	"cmp"
+	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
@@ -66,7 +68,7 @@ func ECRRefusedLogin(image string, status int, credentialed bool) bool {
 // metadata read is (RegistryRefusal). A registry that answered 5xx or could
 // not be reached is Render's "Registry unavailable". ok is false when the
 // message names no cause (a back-off line without the error behind it), or
-// the pod reports no image to name: the caller keeps the kubelet's own text.
+// the pod reports no image to name: the caller answers UnnamedPullFailure.
 // credentialed is RegistryRefusal's.
 func UserPullFailure(image, kubelet string, credentialed bool) (msg string, ok bool) {
 	status := kubeletPullStatus(kubelet)
@@ -79,6 +81,15 @@ func UserPullFailure(image, kubelet string, credentialed bool) (msg string, ok b
 			appv1alpha1.DeployReasonParam{Name: "image", Value: image}), true
 	}
 	return RegistryRefusal(image, status, credentialed), true
+}
+
+// UnnamedPullFailure is the stall text of a failed pull whose error names no
+// cause (UserPullFailure): one sentence, whatever the error says. The
+// kubelet's line quotes the node's own requests and digests, so a caller
+// writes it to the operator's log and never into a status.
+func UnnamedPullFailure(image string) string {
+	return fmt.Sprintf("%s: the image %s could not be downloaded or unpacked; check that it can be pulled from its registry",
+		appv1alpha1.ImagePullStallWaiting, cmp.Or(image, "of this release"))
 }
 
 // kubeletPullAnswers are the registry answers a kubelet's pull error carries

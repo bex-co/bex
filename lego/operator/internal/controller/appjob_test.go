@@ -120,7 +120,7 @@ func TestObserveAppJob(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			seen := observeAppJob(c.job, c.pods, now, false)
-			if seen.phase != c.phase || seen.reason != c.reason || seen.permanentPullFailure != c.pullFailed {
+			if seen.phase != c.phase || seen.reason != c.reason || (seen.failedPullPod != nil) != c.pullFailed {
 				t.Fatalf("observed %+v", seen)
 			}
 			if seen.memoryLimit != c.memoryLimit || seen.evictionReason != c.evictionReason {

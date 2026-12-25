@@ -1,0 +1,55 @@
+name: containerd egress (tenant nodes)
+
+# containerd on a node that runs customers' images reaches only public
+# addresses and the platform's own registry ports (ADR022 § Image pulls from
+# the node network). clusterapi-validate.yml pins the nftables chain's text;
+# this loads it from the tenant bootstrap onto a real containerd, the node
+# image's release, and checks what containerd can and cannot reach, so a change
+# to the chain, the containerd pin or the bootstrap turns red before a new node
+# boots with it. The node image is x86_64, hence ubuntu-latest.
+# Run on a throwaway Linux host with:
+#   bash scripts/containerd-egress-check.sh --disposable-host
+on:
+  pull_request:
+    paths:
+      - "infra/clusterapi/overlays/hetzner-caph/cluster.yaml"
+      - "infra/packer/bex-worker.pkr.hcl"
+      - "scripts/containerd-egress-check.sh"
+      - "scripts/ci-fetch-verified.sh"
+      - ".github/workflows/containerd-egress.yml"
+  push:
+    branches: [main]
+    paths:
+      - "infra/clusterapi/overlays/hetzner-caph/cluster.yaml"
+      - "infra/packer/bex-worker.pkr.hcl"
+      - "scripts/containerd-egress-check.sh"
+      - "scripts/ci-fetch-verified.sh"
+      - ".github/workflows/containerd-egress.yml"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: containerd-egress-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  egress:
+    # Public-repo safety (github-actions-validate.sh rule 7): fork PR heads never run this job.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          filter: blob:none
+          sparse-checkout: |
+            infra
+            scripts
+      - name: install nftables and PyYAML
+        run: |
+          sudo apt-get update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends nftables python3-yaml
+      - name: containerd reaches public addresses and the two registry ports only
+        run: bash scripts/containerd-egress-check.sh

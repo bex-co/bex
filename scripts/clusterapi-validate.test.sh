@@ -88,7 +88,8 @@ assert() {
   check_case "$@" >"$out.out" 2>"$out.err" &
 }
 check_case() {
-  local label="$1" want="$2" dir="$3" needle="${4:-}" err got
+  local label="$1" want="$2" dir="$3" needle err got
+  shift 3
   set +e
   err="$(OVERLAY_FILE="$dir/cluster.yaml" SANDBOX_OVERLAY_FILE="$dir/sandbox-pool.yaml" METAL_OVERLAY_FILE="$dir/sandbox-metal.yaml" GITOPS_BASE_DIR="$dir/gitops" PACKER_FILE="$dir/bex-worker.pkr.hcl" TIERS_FILE="$dir/tiers.yaml" \
     SNAPSHOT_RELEASE_FILE="$dir/release.conf" FRAMING_DIR="$dir/framing" AUTOSCALER_APP_FILE="$dir/autoscaler.yaml" "$SCRIPT" 2>&1 >/dev/null)"
@@ -99,11 +100,13 @@ check_case() {
     printf '%s\n' "$err" | sed 's/^/    /' >&2
     return 1
   fi
-  if [ -n "$needle" ] && ! grep -qF "$needle" <<<"$err"; then
-    echo "FAIL: $label — stderr did not name '$needle'" >&2
-    printf '%s\n' "$err" | sed 's/^/    /' >&2
-    return 1
-  fi
+  for needle in "$@"; do
+    if ! grep -qF -- "$needle" <<<"$err"; then
+      echo "FAIL: $label — stderr did not name '$needle'" >&2
+      printf '%s\n' "$err" | sed 's/^/    /' >&2
+      return 1
+    fi
+  done
   echo "ok: $label (exit $got)"
 }
 report_cases() {
@@ -137,12 +140,48 @@ d="$(fixture unprivileged-ports-override)"
 yq -i '(select(.kind=="KubeadmConfigTemplate" and .metadata.name=="bex-tenant-0") | .spec.template.spec.preKubeadmCommands) += ["sed -i s/enable_unprivileged_ports = true/enable_unprivileged_ports = false/ /etc/containerd/config.toml"]' "$d/cluster.yaml"
 assert "a bootstrap that disables unprivileged ports" 1 "$d" "KubeadmConfigTemplate/bex-tenant-0 overrides containerd's enable_unprivileged_ports"
 
-# w5/171: tenants pull from any public registry, so a bootstrap that drops the
-# containerd link-local deny would reopen the instance-metadata service to
-# tenant-chosen registry hosts.
+# w5/171: images come from any public registry, so every bootstrap limits what
+# containerd's own cgroup reaches (ADR022 § Image pulls from the node network).
 d="$(fixture containerd-egress-dropped)"
 yq -i '(select(.kind=="KubeadmConfigTemplate" and .metadata.name=="bex-tenant-0") | .spec.template.spec.preKubeadmCommands) |= map(select(test("bex-containerd-egress") | not))' "$d/cluster.yaml"
-assert "a bootstrap without the containerd metadata deny" 1 "$d" "KubeadmConfigTemplate/bex-tenant-0 must deny containerd's cgroup link-local egress"
+assert "a bootstrap without containerd's egress table" 1 "$d" "KubeadmConfigTemplate/bex-tenant-0 must load containerd's egress table"
+
+# One part of each kind leaves all four tenant templates, so they stay in sync
+# and only the chain's own check can name it.
+d="$(fixture containerd-egress-parts)"
+missing=()
+while IFS='|' read -r part line; do
+  sed -i.bak "s#$part##" "$d/cluster.yaml"
+  if cmp -s "$d/cluster.yaml" "$d/cluster.yaml.bak"; then
+    echo "FAIL: containerd's egress chain without '$part': the fixture changed nothing" >&2
+    exit 1
+  fi
+  missing+=("< $line")
+done <<'CASES'
+ -101|type filter hook output priority -101; policy accept;
+    ct state established,related accept\\n|ct state established,related accept
+    ip daddr 127\.0\.0\.53 [^\\]*\\n|ip daddr 127.0.0.53 meta l4proto { tcp, udp } th dport 53 accept
+, 30501|ip daddr 127.0.0.1 tcp dport { 30500, 30501 } accept
+    fib daddr type local counter reject\\n|fib daddr type local counter reject
+, 100\.64\.0\.0/10|ip daddr { 127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16 } counter reject
+ fc00::/7,|ip6 daddr { ::1, fc00::/7, fe80::/10 } counter reject
+CASES
+assert "containerd's egress chain with a part of each rule gone" 1 "$d" "${missing[@]}"
+
+# A pool is a tenant pool by its node label too, whatever its template's name.
+d="$(fixture containerd-egress-new-pool)"
+yq 'select(.kind=="KubeadmConfigTemplate" and .metadata.name=="bex-platform") | .metadata.name = "bex-new" | .spec.template.spec.joinConfiguration.nodeRegistration.kubeletExtraArgs.node-labels = "bex.co/pool=tenant"' "$OVERLAY_SRC" >"$d/new.yaml"
+{ printf '\n---\n'; cat "$d/new.yaml"; } >>"$d/cluster.yaml"
+assert "a new tenant pool with only the link-local deny" 1 "$d" "KubeadmConfigTemplate/bex-new runs customers' images"
+
+d="$(fixture containerd-egress-link-local)"
+missing=()
+for case in "cluster.yaml bex-platform" "sandbox-pool.yaml bex-sandbox" "sandbox-metal.yaml bex-sandbox-metal"; do
+  read -r file name <<<"$case"
+  name="$name" yq -i '(select(.kind=="KubeadmConfigTemplate" and .metadata.name==strenv(name)) | .spec.template.spec.preKubeadmCommands[] | select(test("^printf .table inet bex_containerd_egress"))) |= sub("169.254.0.0/16", "169.254.169.254")' "$d/$file"
+  missing+=("KubeadmConfigTemplate/$name must deny containerd's cgroup link-local egress")
+done
+assert "the other bootstraps without the link-local deny" 1 "$d" "${missing[@]}"
 
 d="$(fixture containerd-1x)"
 sed -i.bak -E '/variable "containerd_version"/,/}/ s/default[[:space:]]*=[[:space:]]*"[^"]+"/default = "1.7.22"/' "$d/bex-worker.pkr.hcl"

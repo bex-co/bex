@@ -131,10 +131,10 @@ func observeCronRunContainerStartFromPods(run *appv1alpha1.CronRun, pods []corev
 // pull failure that has exhausted cronRunTransientPullTimeout. Unschedulable
 // Pods waiting for a node pool to scale from zero have no pull/config Waiting
 // state and are never failed here.
-func (r *AppReconciler) checkCronPodsPullFailure(pods []corev1.Pod, fallbackImage string, now time.Time) cronPullCheck {
+func (r *AppReconciler) checkCronPodsPullFailure(ctx context.Context, pods []corev1.Pod, fallbackImage string, now time.Time) cronPullCheck {
 	var wait time.Duration
 	for i := range pods {
-		check := r.cronPodPullFailure(&pods[i], fallbackImage, now)
+		check := r.cronPodPullFailure(ctx, &pods[i], fallbackImage, now)
 		if check.failed {
 			return check
 		}
@@ -148,7 +148,7 @@ func (r *AppReconciler) checkCronPodsPullFailure(pods []corev1.Pod, fallbackImag
 // cronPodPullFailure classifies one active cron run Pod's Waiting app container
 // state against predeploy.PermanentPullFailure, CreateContainerConfigError and
 // cronRunTransientPullTimeout.
-func (r *AppReconciler) cronPodPullFailure(pod *corev1.Pod, fallbackImage string, now time.Time) cronPullCheck {
+func (r *AppReconciler) cronPodPullFailure(ctx context.Context, pod *corev1.Pod, fallbackImage string, now time.Time) cronPullCheck {
 	if !pod.DeletionTimestamp.IsZero() {
 		return cronPullCheck{}
 	}
@@ -192,7 +192,7 @@ func (r *AppReconciler) cronPodPullFailure(pod *corev1.Pod, fallbackImage string
 			}
 			withImage := cs
 			withImage.Image = image
-			return cronPullCheck{failed: true, message: truncateCronFailureMessage(r.pullFailureMessage(pod, withImage)), image: image}
+			return cronPullCheck{failed: true, message: truncateCronFailureMessage(r.pullFailureMessage(ctx, pod, withImage)), image: image}
 		}
 	}
 	return cronPullCheck{}
@@ -218,7 +218,7 @@ func (r *AppReconciler) reconcileCronJobPullFailure(
 		}
 		return 0, true, nil
 	case run.Status == appv1alpha1.CronRunRunning && job.DeletionTimestamp.IsZero():
-		check := r.checkCronPodsPullFailure(pods, fallbackImage, now)
+		check := r.checkCronPodsPullFailure(ctx, pods, fallbackImage, now)
 		if !check.failed {
 			return check.requeueAfter, false, nil
 		}

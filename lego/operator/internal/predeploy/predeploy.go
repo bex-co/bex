@@ -60,6 +60,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/bex-co/bex/lego/operator/internal/execution"
 	"github.com/bex-co/bex/lego/types/deploybudgets"
@@ -456,7 +457,7 @@ func failureMessage(ctx context.Context, cl client.Reader, j *batchv1.Job, build
 	// A pod that never got its image never ran the command: no log to point
 	// at, and the deadline only measured the pull retries (w8/m44).
 	if w, image, _ := pullFailure(ctx, cl, j); w != nil {
-		return pullFailureMessage(w, image, builds, pullsWithCredential(j))
+		return pullFailureMessage(ctx, w, image, builds, pullsWithCredential(j))
 	}
 	if execution.JobFailedReason(j) == batchv1.JobReasonDeadlineExceeded {
 		return appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonPreDeployWindowExceeded,
@@ -520,7 +521,7 @@ func PullFailure(ctx context.Context, cl client.Reader, j *batchv1.Job, now time
 	if !PermanentPullFailure(w, created, now) {
 		return ""
 	}
-	return wordedFor(j, pullFailureMessage(w, image, builds, pullsWithCredential(j)))
+	return wordedFor(j, pullFailureMessage(ctx, w, image, builds, pullsWithCredential(j)))
 }
 
 // pullsWithCredential reports a Job that pulls its image with a registry
@@ -592,11 +593,11 @@ func BuildPullCause(build, kubelet string) (cause, advice string) {
 // Image failures cannot be diagnosed from command logs: the command never ran.
 // A build's pull failure reads as the rollout's does; an image the user
 // supplied is worded as the Render cause the registry's answer names, as the
-// rollout's is (UserPullFailure), or keeps naming itself and the kubelet's
-// line when it names none. credentialed says the Job pulls with the service's
-// registry credential. The tail keeps "the pre-deploy command" for
-// hookWording.
-func pullFailureMessage(w *corev1.ContainerStateWaiting, image string, builds BuildImage, credentialed bool) string {
+// rollout's is (UserPullFailure), or as one fixed sentence when it names none
+// (UnnamedPullFailure), with the kubelet's line in the log. credentialed says
+// the Job pulls with the service's registry credential. The tail keeps "the
+// pre-deploy command" for hookWording.
+func pullFailureMessage(ctx context.Context, w *corev1.ContainerStateWaiting, image string, builds BuildImage, credentialed bool) string {
 	const neverRan = "; the pre-deploy command never ran"
 	if w.Reason == appv1alpha1.ReasonInvalidImageName {
 		return "image reference is invalid: " + w.Message + neverRan
@@ -613,7 +614,8 @@ func pullFailureMessage(w *corev1.ContainerStateWaiting, image string, builds Bu
 	if cause, ok := UserPullFailure(image, w.Message, credentialed); ok {
 		return cause + neverRan
 	}
-	return appv1alpha1.ImagePullStallWaiting + ": " + w.Message + neverRan
+	logf.FromContext(ctx).Info("an image pull failed with an error that names no cause", "image", image, "kubelet", w.Message)
+	return UnnamedPullFailure(image) + neverRan
 }
 
 // pullFailure is the pre-deploy container's image-pull wait on the Job's pod,

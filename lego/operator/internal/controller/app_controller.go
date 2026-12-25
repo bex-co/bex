@@ -385,6 +385,9 @@ type AppReconciler struct {
 	// metricsFailureLogged rate-limits the autoscaler's failed-read log line
 	// (w4/m364).
 	metricsFailureLogged sync.Map // "<ns>/<name>" -> time.Time of the last log
+	// pullErrorLogged rate-limits the log line of a pull error that names no
+	// cause, which every pass over a stalled rollout meets again.
+	pullErrorLogged sync.Map // "<ns>/<name>" -> pullErrorLog
 	// storedImagesRead is when each App's repository is next due to be read
 	// (refreshStoredImages): "<ns>/<name>" -> time.Time.
 	storedImagesRead sync.Map
@@ -770,6 +773,7 @@ func (r *AppReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 			r.registryReads().appSucceeded(req.Namespace + "/" + req.Name)
 			r.forgetPortScans(req.Namespace + "/" + req.Name)
 			r.forgetMetricsFailures(req.Namespace, req.Name)
+			r.pullErrorLogged.Delete(req.Namespace + "/" + req.Name)
 		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
@@ -5087,7 +5091,7 @@ func (r *AppReconciler) permanentRolloutPullFailure(ctx context.Context, dep *ap
 				if cs.State.Waiting.Reason == reasonInvalidImageName {
 					return reasonInvalidImageName, fmt.Sprintf("image reference is invalid: %s: %s", cs.Image, cs.State.Waiting.Message)
 				}
-				return imagePullBackOff, r.pullFailureMessage(&pod, cs)
+				return imagePullBackOff, r.pullFailureMessage(ctx, &pod, cs)
 			}
 		}
 	}
@@ -5099,10 +5103,10 @@ func (r *AppReconciler) permanentRolloutPullFailure(ctx context.Context, dep *ap
 // supplied as the Render cause the kubelet's message names (w4/m669), as its
 // metadata read words a refusal; the pod pulls with the service's registry
 // credential when it has any pull secret, since a build's is the only other
-// kind. A message that names no cause keeps the image, when the pod reports
-// one, and the kubelet's line. The reason stays ImagePullBackOff, so bex-api
-// records image_pull_failed.
-func (r *AppReconciler) pullFailureMessage(pod *corev1.Pod, cs corev1.ContainerStatus) string {
+// kind. A message that names no cause is one fixed sentence naming the image
+// (predeploy.UnnamedPullFailure), and the kubelet's line goes to the log. The
+// reason stays ImagePullBackOff, so bex-api records image_pull_failed.
+func (r *AppReconciler) pullFailureMessage(ctx context.Context, pod *corev1.Pod, cs corev1.ContainerStatus) string {
 	kubelet := cs.State.Waiting.Message
 	if msg, own := r.platformPullFailure(cs.Image, kubelet); own {
 		return msg
@@ -5110,10 +5114,33 @@ func (r *AppReconciler) pullFailureMessage(pod *corev1.Pod, cs corev1.ContainerS
 	if msg, ok := predeploy.UserPullFailure(cs.Image, kubelet, len(pod.Spec.ImagePullSecrets) > 0); ok {
 		return msg
 	}
-	if cs.Image == "" {
-		return appv1alpha1.ImagePullStallWaiting + ": " + kubelet
+	r.notePullError(ctx, pod, cs.Image, kubelet)
+	return predeploy.UnnamedPullFailure(cs.Image)
+}
+
+// pullErrorLogInterval is how often an App's pull error that names no cause is
+// logged again for the same image.
+const pullErrorLogInterval = 10 * time.Minute
+
+// pullErrorLog is the last pull error logged for an App.
+type pullErrorLog struct {
+	image string
+	at    time.Time
+}
+
+// notePullError logs the kubelet's line for a pull error that names no cause,
+// once per App, image and pullErrorLogInterval: a rollout's stuck pods share
+// the image, and each pass may meet another of them.
+func (r *AppReconciler) notePullError(ctx context.Context, pod *corev1.Pod, image, kubelet string) {
+	app := pod.Labels[labelApp]
+	key, now := pod.Namespace+"/"+app, time.Now()
+	if v, ok := r.pullErrorLogged.Load(key); ok {
+		if last := v.(pullErrorLog); last.image == image && now.Sub(last.at) < pullErrorLogInterval {
+			return
+		}
 	}
-	return fmt.Sprintf("%s: %s: %s", appv1alpha1.ImagePullStallWaiting, cs.Image, kubelet)
+	r.pullErrorLogged.Store(key, pullErrorLog{image: image, at: now})
+	logf.FromContext(ctx).Info("an image pull failed with an error that names no cause", "app", app, "pod", pod.Name, "image", image, "kubelet", kubelet)
 }
 
 // crashSettleRestarts is the restart floor before a startup crash is final:
@@ -7920,7 +7947,7 @@ func (r *AppReconciler) stuckPodMessage(ctx context.Context, dep *appsv1.Deploym
 			case crashLoopBackOff:
 				return crashLoopBackOff, crashLoopMessage(p, cs, port)
 			case imagePullBackOff, "ErrImagePull":
-				return imagePullBackOff, r.pullFailureMessage(p, cs)
+				return imagePullBackOff, r.pullFailureMessage(ctx, p, cs)
 			case reasonInvalidImageName:
 				if cs.Name != appContainerName || p.DeletionTimestamp != nil || dep.Spec.Template.Labels[labelRevision] == "" ||
 					p.Labels[labelRevision] != dep.Spec.Template.Labels[labelRevision] {

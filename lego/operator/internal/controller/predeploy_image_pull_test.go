@@ -109,7 +109,7 @@ func TestPreDeployFailsFastOnAnUnpullableImage(t *testing.T) {
 	if !halt || pd == nil || pd.Status != appv1alpha1.PreDeployFailed {
 		t.Fatalf("past grace: halt=%v preDeploy=%+v, want Failed", halt, pd)
 	}
-	if !strings.HasPrefix(pd.Message, "image pull is failing: Back-off pulling image") ||
+	if !strings.HasPrefix(pd.Message, predeploy.UnnamedPullFailure("")) ||
 		strings.Contains(pd.Message, "check the pre-deploy logs") || strings.Contains(pd.Message, "did not finish") {
 		t.Errorf("message = %q", pd.Message)
 	}
