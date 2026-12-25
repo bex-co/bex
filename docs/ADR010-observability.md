@@ -454,6 +454,19 @@ Keep the existing PVC, WAL, three-day retention, scrape jobs and rules. Before c
 - **For a mean response time, use the buckets.** `_sum` over `_count` finds nothing now.
 - **A name that is not kept can still be read live**, without history: `kubectl get --raw /api/v1/nodes/<node>/proxy/metrics/cadvisor`, or port 9100 of a Traefik pod.
 - **Checked before it shipped:** Prometheus 3.13.5, given production's own Traefik page and two nodes' cAdvisor pages, stored the kept metrics with the same labels and values under the old rules and the new.
+- **Measured on production, 2026-12-24.** The rules went live on 2026-12-23 at 17:07 UTC. "Before" is the 24 hours to that minute, and "after" is the 24 hours to 2026-12-24 23:07. Averages, unless it says otherwise:
+
+  |                                        | Before  | After   |
+  | -------------------------------------- | ------- | ------- |
+  | Head series                            | 87,049  | 61,834  |
+  | Series stored by a scrape of every job | 71,181  | 44,778  |
+  | of them Traefik's                      | 25,642  | 11,106  |
+  | of them cAdvisor's                     | 21,608  | 4,058   |
+  | Samples a second                       | 4,006   | 2,338   |
+  | WAL                                    | 278 MB  | 296 MB  |
+  | Working set, median                    | 701 MiB | 701 MiB |
+
+  Head series fell 29%, and 44% since before the kube-state-metrics list. Up to about 6,500 of the fall is not the rule's: Traefik's pods were replaced three times, and a new pod starts with no router or service series. Neither the WAL nor steady memory fell, so the 2 GiB limit stays.
 
 ### Retention: ten days, capped by size (w21/091, 2026-11-16)
 

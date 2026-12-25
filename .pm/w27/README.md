@@ -13,10 +13,9 @@
 
 ## Inbox
 
-- [ ] **009** — **BLOCKED (date gate: 2026-12-24T23:10Z; then a `/loopx w27` run compares 24 hours of head series and alerts with the 24 hours before, and closes it)** — [Prometheus stops storing the Traefik and cAdvisor series nothing reads](blocked/009.md) (~1h) ← found by w27/m1135/t004 on production, 2026-12-23: about 23,900 of 79,900 active series. Shipped in `2f92325b03` and live since 17:07Z that day: the two jobs went from 53,233 series to 26,450, and every kept name kept its series
-
 ## Closed
 
+- [x] **009** — [Prometheus stops storing the Traefik and cAdvisor series nothing reads](done/009.md) (~1h) ← found by w27/m1135/t004 on production, 2026-12-23 — **DONE 2026-12-24** (`2f92325b03`): production's head averages 61,834 series over a day, 87,049 before, and a scrape of every job stores 44,778, 71,181 before; every kept name kept its samples and no alert changed state because of it. Part of the fall is Traefik's pods being replaced three times
 - [x] **008** — [A bex-api restart no longer makes the first bandwidth read of a service re-read the whole month](done/008.md) (~1h) ← found by w27/m1134 on production, 2026-12-23 — **DONE 2026-12-23** (`6826b4e895`): the hours a replica reads are kept in bex-db, and on production a new pod's first month-to-date read of the busiest service took 0.035 s in bex-api, against 1.34 s for the pod that found nothing stored
 - [x] **007** — [A deploy names the registry credential that pulled its image](done/007.md) (~1h30m, minor) ← from `/pm-brainstorm one aspect of render parity for w27`, 2026-12-23, item 5 — **DONE 2026-12-23**: REST and MCP return `image.registryCredential` and GraphQL `imageRegistryCredential`, the credential the deploy pulled with, kept after a rename or a delete; tested on Postgres, not on a cluster, and Render sending the field is known only from its schema
 - [x] **005** — [One OpenBao login that hangs no longer queues every other secret read behind it](done/005.md) (~45m) ← found by w27/001, 2026-12-21 — **DONE 2026-12-23**: secret reads that need a login at the same moment share one attempt, so a login that hangs costs them one client timeout in all, not one each; tested against a server that never answers, not on production
