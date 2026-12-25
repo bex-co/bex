@@ -110,7 +110,10 @@ const koAuth: Record<string, string> = {
   "auth.consentTitle": "접근 승인",
   "auth.consentSubtitle":
     "{client} 앱이 bex에서 회원님을 대신하여 작업하도록 요청하고 있습니다.",
-  "auth.consentUnverifiedClient": "확인되지 않은 서드파티 앱",
+  "auth.consentThirdPartyClient":
+    "{client} 앱은 bex가 소유하거나 운영하지 않습니다.",
+  "auth.consentPlatformClient":
+    "방금 이 앱에서 직접 로그인을 시작한 경우에만 승인하세요.",
   "auth.consentClientId": "클라이언트 ID",
   "auth.consentRedirectOrigin": "인증 코드 전달 대상",
   "auth.consentNoRedirectOrigin": "리디렉션 없음 (디바이스 흐름)",

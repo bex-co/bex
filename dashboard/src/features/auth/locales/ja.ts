@@ -115,7 +115,10 @@ const jaAuth: Record<string, string> = {
   "auth.consentTitle": "アクセスを承認",
   "auth.consentSubtitle":
     "{client} が bex でユーザーに代わって操作することを求めています。",
-  "auth.consentUnverifiedClient": "未確認のサードパーティアプリ",
+  "auth.consentThirdPartyClient":
+    "{client} は bex が所有・運営するアプリではありません。",
+  "auth.consentPlatformClient":
+    "このアプリからのログインをたった今自分で始めた場合のみ承認してください。",
   "auth.consentClientId": "クライアント ID",
   "auth.consentRedirectOrigin": "認可コードの送信先",
   "auth.consentNoRedirectOrigin": "リダイレクトなし（デバイスフロー）",

@@ -399,10 +399,15 @@ const enAuth: Record<string, TranslationEntry> = {
     message: "{client} is asking to act on your behalf in bex.",
     description: "OAuth2 consent page hero subtitle, names the OAuth client",
   },
-  "auth.consentUnverifiedClient": {
-    message: "Unverified third-party app",
+  "auth.consentThirdPartyClient": {
+    message: "{client} is not owned or operated by bex.",
     description:
-      "Warning label for an OAuth client whose self-provided branding is not trusted",
+      "Render's consent page: the warning under an app that is not bex's own",
+  },
+  "auth.consentPlatformClient": {
+    message: "Approve only if you just started signing in from this app.",
+    description:
+      "In place of consentThirdPartyClient for bex's own apps. It never says the app is verified: another app can start this request",
   },
   "auth.consentClientId": {
     message: "Client ID",

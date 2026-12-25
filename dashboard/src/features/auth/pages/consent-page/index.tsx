@@ -2,10 +2,10 @@ import { useEffect, useState } from "react";
 import { getRouteApi } from "@tanstack/react-router";
 import {
   AlertTriangle,
+  AppWindow,
   KeyRound,
   Loader2,
   LogOut,
-  ShieldCheck,
 } from "lucide-react";
 import { EmailText } from "@/common/components/email-address";
 import { Alert, AlertDescription } from "@/common/components/ui/alert";
@@ -276,12 +276,17 @@ export default function ConsentPage() {
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
-            <ShieldCheck className="size-5 text-primary" />
+            {/* No shield or check mark: nothing here is verified. */}
+            <AppWindow className="size-5 text-muted-foreground" />
             {consent.clientName}
           </CardTitle>
           <CardDescription className="space-y-2">
             <span className="block font-medium text-amber-700 dark:text-amber-400">
-              {t("auth.consentUnverifiedClient")}
+              {consent.platformClient
+                ? t("auth.consentPlatformClient")
+                : t("auth.consentThirdPartyClient", {
+                    client: consent.clientName,
+                  })}
             </span>
             {consent.clientUri && (
               <a

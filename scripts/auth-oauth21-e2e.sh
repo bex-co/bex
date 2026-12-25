@@ -336,9 +336,12 @@ else
   # BEX_REQUIRE_VERIFIED_EMAIL=0 for the same unverified user: the consent
   # route runs the same gate before any accept, trusted clients included, and
   # answers it with error=access_denied on the agent's callback (w7/065).
+  # OAUTH_PLATFORM_CLIENTS names bex's own apps for the consent page, as in
+  # dashboard/deploy/deployment.yaml.
   launch "$TMP/dash.log" dashboard env VITE_KRATOS_PUBLIC_URL="$KRATOS_PUB" \
     VITE_API_URL="http://localhost:$API_PORT/graphql" HYDRA_ADMIN_URL="$HYDRA_ADM" \
-    HYDRA_PUBLIC_URL="$ISSUER" BEX_REQUIRE_VERIFIED_EMAIL=0 yarn dev --port "$DASH_PORT"
+    HYDRA_PUBLIC_URL="$ISSUER" OAUTH_PLATFORM_CLIENTS=bex-mobile,bex-desktop \
+    BEX_REQUIRE_VERIFIED_EMAIL=0 yarn dev --port "$DASH_PORT"
   DASH_PGID="$LAUNCHED"
   wait_server "$DASH/auth/consent" 90 "$DASH_PGID" "$TMP/dash.log"
 fi
@@ -723,7 +726,7 @@ JAR_CLAUDE="$TMP/claude.jar"
 final="$(agent_authorize claude "$CLAUDE_REDIRECT" "bex.read+bex.write+bex.sensitive+bex.cloud_agents+offline_access" \
   state-claude-code "$JAR_CLAUDE" "&prompt=consent&resource=$RESOURCE")"
 expect_at "$DASH/auth/consent" "$final" "Claude Code's authorize did not reach the consent page (a stock Hydra refuses its localhost callback)"
-grep -q 'Claude' "$TMP/page.html" || { echo "error: the consent page does not name Claude" >&2; exit 1; }
+grep -q 'Claude is not owned or operated by bex' "$TMP/page.html" || { echo "error: the consent page does not say Claude is not bex's" >&2; exit 1; }
 final="$(consent_decide approve "$JAR_CLAUDE" "$CLAUDE_REDIRECT")"
 expect_at "$CLAUDE_REDIRECT" "$final" "approve did not reach Claude Code's callback"
 agent_token "$final" claude "$CLAUDE_REDIRECT"
@@ -808,6 +811,8 @@ for target in "bex-desktop $DESKTOP_REDIRECT" "bex-desktop http://localhost:$(lo
   read -r client redirect extra <<<"$target"
   final="$(agent_authorize "$client" "$redirect" "openid+offline_access+bex.read" state-native "$JAR_NATIVE" "${extra:-}")"
   expect_at "$DASH/auth/consent" "$final" "$client's authorization to $redirect did not stop at the consent page"
+  grep -q 'only if you just started signing in' "$TMP/page.html" && ! grep -q 'not owned or operated' "$TMP/page.html" ||
+    { echo "error: the consent page does not present $client as bex's own app" >&2; exit 1; }
 done
 for target in "bex-desktop $DESKTOP_REDIRECT" "bex-mobile $MOBILE_REDIRECT &audience=$RESOURCE"; do
   read -r client redirect extra <<<"$target"

@@ -700,6 +700,27 @@ describe("handleConsent (GET)", () => {
     expect(view).not.toBeInstanceOf(Response);
   });
 
+  it.each([
+    ["the registry lists its id", "bex-mobile", true],
+    ["it only has the name", "lookalike", false],
+  ])(
+    "tells the page whose app it is: %s",
+    async (_label, clientId, platformClient) => {
+      process.env.OAUTH_PLATFORM_CLIENTS = "bex-mobile,bex-desktop";
+      mockUpstreams({
+        lookupBody: consentRequest({
+          client: {
+            client_id: clientId,
+            client_name: "bex mobile",
+            metadata: { "bex.co/platform-client": true },
+          },
+        }),
+      });
+      const view = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
+      expect(view).toMatchObject({ clientName: "bex mobile", platformClient });
+    },
+  );
+
   it("requires a granular capability even for a registry-listed platform client", async () => {
     process.env.OAUTH_PLATFORM_CLIENTS = "bex-mobile";
     mockUpstreams({

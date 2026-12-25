@@ -117,7 +117,10 @@ const deAuth: Record<string, string> = {
     "bex ist die quelloffene Render-Alternative.",
   "auth.consentTitle": "Zugriff autorisieren",
   "auth.consentSubtitle": "{client} möchte in bex in deinem Namen handeln.",
-  "auth.consentUnverifiedClient": "Nicht verifizierte Drittanbieter-App",
+  "auth.consentThirdPartyClient":
+    "{client} gehört nicht zu bex und wird nicht von bex betrieben.",
+  "auth.consentPlatformClient":
+    "Genehmige dies nur, wenn du die Anmeldung gerade selbst in dieser App gestartet hast.",
   "auth.consentClientId": "Client-ID",
   "auth.consentRedirectOrigin": "Ziel des Autorisierungscodes",
   "auth.consentNoRedirectOrigin": "Keine Weiterleitung (Device Flow)",

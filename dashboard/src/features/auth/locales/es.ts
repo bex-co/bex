@@ -118,7 +118,10 @@ const esAuth: Record<string, string> = {
     "bex es la alternativa a Render de código abierto.",
   "auth.consentTitle": "Autorizar acceso",
   "auth.consentSubtitle": "{client} solicita actuar en tu nombre en bex.",
-  "auth.consentUnverifiedClient": "App de terceros no verificada",
+  "auth.consentThirdPartyClient":
+    "{client} no pertenece a bex, y bex no opera esta app.",
+  "auth.consentPlatformClient":
+    "Aprueba solo si acabas de empezar a iniciar sesión desde esta app.",
   "auth.consentClientId": "ID de cliente",
   "auth.consentRedirectOrigin": "Destino del código de autorización",
   "auth.consentNoRedirectOrigin": "Sin redirección (flujo de dispositivo)",

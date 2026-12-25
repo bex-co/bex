@@ -200,6 +200,22 @@ class AuthBootstrapAgentClientsTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("cursor audience is not exactly", result.stderr)
 
+    def registry(self, path, name):
+        """The client ids the env `name` lists in the Deployment at `path`."""
+        m = re.search(r"- name: " + name + r"\s*\n\s*value:\s*\"?([^\"\n]*)\"?", path.read_text())
+        self.assertIsNotNone(m, f"{name} not found in {path}")
+        return {v.strip() for v in m.group(1).split(",") if v.strip()}
+
+    def test_the_consent_page_knows_bexs_own_apps(self):
+        # The page shows the registered name, and says that an app the
+        # dashboard's registry does not list is not bex's.
+        fake = self.fake()
+        self.assertEqual(self.run_script(fake).returncode, 0)
+        names = {cid: fake.clients[cid]["client_name"] for cid in ("bex-mobile", "bex-desktop")}
+        self.assertEqual(names, {"bex-mobile": "bex mobile", "bex-desktop": "bex Desktop"})
+        listed = self.registry(ROOT / "dashboard/deploy/deployment.yaml", "OAUTH_PLATFORM_CLIENTS")
+        self.assertLessEqual(set(names), listed)
+
     def test_no_agent_client_is_a_platform_or_trusted_client(self):
         # The w1/m67 F1 empty-audience exemption and the consent skip reach
         # only the operator's registries; the agents' ids are in neither.
@@ -208,12 +224,9 @@ class AuthBootstrapAgentClientsTest(unittest.TestCase):
             ROOT / "dashboard/deploy/deployment.yaml": ("OAUTH_PLATFORM_CLIENTS", "OAUTH_TRUSTED_CLIENTS"),
         }
         for path, names in sources.items():
-            text = path.read_text()
             for name in names:
                 with self.subTest(env=name, file=path.name):
-                    m = re.search(r"- name: " + name + r"\s*\n\s*value:\s*\"?([^\"\n]*)\"?", text)
-                    self.assertIsNotNone(m, f"{name} not found in {path}")
-                    listed = {v.strip() for v in m.group(1).split(",") if v.strip()}
+                    listed = self.registry(path, name)
                     self.assertFalse(listed & set(AGENT_IDS), f"{name} lists {listed & set(AGENT_IDS)}")
 
 

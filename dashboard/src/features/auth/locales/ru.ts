@@ -116,7 +116,10 @@ const ruAuth: Record<string, string> = {
   "auth.consentTitle": "Разрешить доступ",
   "auth.consentSubtitle":
     "{client} запрашивает право действовать от вашего имени в bex.",
-  "auth.consentUnverifiedClient": "Непроверенное сторонне приложение",
+  "auth.consentThirdPartyClient":
+    "bex не владеет приложением {client} и не управляет им.",
+  "auth.consentPlatformClient":
+    "Разрешайте, только если вы только что сами начали вход из этого приложения.",
   "auth.consentClientId": "ID клиента",
   "auth.consentRedirectOrigin": "Адрес получения кода авторизации",
   "auth.consentNoRedirectOrigin": "Без перенаправления (device flow)",

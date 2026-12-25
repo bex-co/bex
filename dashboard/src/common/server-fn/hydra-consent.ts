@@ -87,6 +87,10 @@ export type ConsentView = {
   clientId: string;
   clientName: string;
   clientUri?: string;
+  /** The platform's own app, by its registered id and never by its name. Not
+   * proof that the app itself is asking: a loopback or private-use redirect
+   * does not identify it (clientIdentityAssured). */
+  platformClient: boolean;
   /** Exact web origin that receives the authorization code. Missing only for
    * non-code flows (for example RFC 8628 device verification). */
   redirectOrigin?: string;
@@ -177,7 +181,8 @@ function trustedClients(): Set<string> {
   return clientIdSet(process.env.OAUTH_TRUSTED_CLIENTS);
 }
 
-/** Operator-owned platform registry (the bex.api compatibility alias). */
+/** Operator-owned platform registry: the bex.api compatibility alias, and the
+ * apps the consent page presents as bex's own. */
 function platformClients(): Set<string> {
   return clientIdSet(process.env.OAUTH_PLATFORM_CLIENTS);
 }
@@ -1174,6 +1179,7 @@ export async function handleConsent(
     // javascript:/data:/other non-http(s) scheme becomes undefined and the view
     // renders inert text instead of a hostile link (round-21 finding 5).
     clientUri: safeHttpHref(consent.client?.client_uri),
+    platformClient: platformClient(consent),
     redirectOrigin: consentRedirectOrigin(consent),
     // An agent client's page lists what it will be granted (w4/m743 t004),
     // which can be more than it asked for.

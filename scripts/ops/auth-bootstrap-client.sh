@@ -256,7 +256,7 @@ done
 # IP literals 127.0.0.1 and ::1; `localhost` matches on any port only in bex's
 # patched build (deploy/hydra, w4/m743), and only against a registered
 # `http://localhost/<path>`, never a 127.0.0.1 one.
-desktop_body="$(printf '{"client_id":"%s","client_name":"bex Desktop (Zed)","grant_types":["authorization_code","refresh_token"],"response_types":["code"],"redirect_uris":["http://127.0.0.1/callback","http://localhost/callback"],"scope":"openid offline_access bex.read bex.write bex.sensitive","token_endpoint_auth_method":"none","subject_type":"public","skip_consent":true,"authorization_code_grant_access_token_lifespan":"%s","refresh_token_grant_access_token_lifespan":"%s"}' \
+desktop_body="$(printf '{"client_id":"%s","client_name":"bex Desktop","grant_types":["authorization_code","refresh_token"],"response_types":["code"],"redirect_uris":["http://127.0.0.1/callback","http://localhost/callback"],"scope":"openid offline_access bex.read bex.write bex.sensitive","token_endpoint_auth_method":"none","subject_type":"public","skip_consent":true,"authorization_code_grant_access_token_lifespan":"%s","refresh_token_grant_access_token_lifespan":"%s"}' \
   "$DESKTOP_CLIENT_ID" "$CLI_TOKEN_LIFESPAN" "$CLI_TOKEN_LIFESPAN")"
 upsert_client "$DESKTOP_CLIENT_ID" "$desktop_body"
 
@@ -274,7 +274,7 @@ assert_stored "$stored_desktop_client" '"token_endpoint_auth_method":"none"' \
 # platform's own app; as for the desktop client, its private-use redirect does
 # not identify it, so the consent page shows on every authorization (ADR012
 # §7), and the token still requires granular capabilities at bex-api.
-mobile_body="$(printf '{"client_id":"%s","client_name":"bex mobile (first-party native)","grant_types":["authorization_code","refresh_token"],"response_types":["code"],"redirect_uris":["%s"],"audience":["%s"],"scope":"openid offline_access bex.read bex.write","token_endpoint_auth_method":"none","subject_type":"public","skip_consent":true}' \
+mobile_body="$(printf '{"client_id":"%s","client_name":"bex mobile","grant_types":["authorization_code","refresh_token"],"response_types":["code"],"redirect_uris":["%s"],"audience":["%s"],"scope":"openid offline_access bex.read bex.write","token_endpoint_auth_method":"none","subject_type":"public","skip_consent":true}' \
   "$MOBILE_CLIENT_ID" "$MOBILE_REDIRECT_URI" "$MOBILE_AUDIENCE")"
 upsert_client "$MOBILE_CLIENT_ID" "$mobile_body"
 

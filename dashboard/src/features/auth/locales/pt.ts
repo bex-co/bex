@@ -117,7 +117,10 @@ const ptAuth: Record<string, string> = {
     "O bex é a alternativa open source ao Render.",
   "auth.consentTitle": "Autorizar acesso",
   "auth.consentSubtitle": "{client} está pedindo para agir em seu nome no bex.",
-  "auth.consentUnverifiedClient": "App de terceiros não verificado",
+  "auth.consentThirdPartyClient":
+    "{client} não pertence ao bex, e o bex não opera este app.",
+  "auth.consentPlatformClient":
+    "Aprove somente se você acabou de começar a entrar por este app.",
   "auth.consentClientId": "ID do cliente",
   "auth.consentRedirectOrigin": "Destino do código de autorização",
   "auth.consentNoRedirectOrigin": "Sem redirecionamento (fluxo de dispositivo)",

@@ -38,6 +38,7 @@ const view = (overrides: Partial<ConsentView> = {}): ConsentView => ({
   challenge: "challenge-1",
   clientId: "51fb9b2c-agent",
   clientName: "Claude Code",
+  platformClient: false,
   redirectOrigin: "https://agent.example",
   scopes: ["openid", "offline_access"],
   audiences: ["https://api.bex.co/mcp"],
@@ -78,12 +79,45 @@ describe("ConsentPage", () => {
     render(<ConsentPage />);
 
     expect(screen.getAllByText("Claude Code").length).toBeGreaterThan(0);
-    expect(screen.getByText("Unverified third-party app")).toBeInTheDocument();
     expect(screen.getByText("51fb9b2c-agent")).toBeInTheDocument();
     expect(screen.getByText("https://agent.example")).toBeInTheDocument();
     expect(screen.getByText("openid")).toBeInTheDocument();
     expect(screen.getByText("offline_access")).toBeInTheDocument();
     expect(screen.getByText("https://api.bex.co/mcp")).toBeInTheDocument();
+  });
+
+  it("says an app is not bex's, as Render does, whatever it calls itself", () => {
+    routeData.consent = view({ clientName: "bex mobile" });
+
+    render(<ConsentPage />);
+
+    expect(
+      screen.getByText("bex mobile is not owned or operated by bex."),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/only if you just started signing in/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("tells the person when to approve bex's own app, and never that it is verified", () => {
+    routeData.consent = view({
+      clientId: "bex-mobile",
+      clientName: "bex mobile",
+      platformClient: true,
+      redirectOrigin: "co.bex.mobile:",
+    });
+
+    const { container } = render(<ConsentPage />);
+
+    expect(
+      screen.getByText(
+        "Approve only if you just started signing in from this app.",
+      ),
+    ).toBeInTheDocument();
+    expect(container).not.toHaveTextContent(
+      /third.party|verified|not owned or operated/i,
+    );
+    expect(container.querySelector("[class*=shield]")).toBeNull();
   });
 
   it("says the approval is remembered only when the next authorization will skip the page", () => {
