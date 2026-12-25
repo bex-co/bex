@@ -9,11 +9,16 @@ import { formatDuration } from "@/common/lib/format/format-duration";
 import { UserAvatar } from "@/features/avatars/components/avatar";
 import type { SandboxEventRow } from "@/features/sandbox-group-pages/hooks/use-group-pages";
 import {
-  LIFECYCLE_LABEL,
   snapshotFailureKey,
   SOURCE_LABEL,
   TRIGGER_LABEL,
+  type MessageKey,
 } from "@/features/sandbox-group-pages/lib/sandbox-view";
+import {
+  timelineLabelText,
+  type LifecycleCard,
+  type TimelineRow,
+} from "@/features/sandbox-group-pages/lib/sandbox-timeline";
 import { TimelineEventRow } from "./event-row";
 import { DetailRow, IdWithCopy, SnapshotStatusBadge } from "./parts";
 
@@ -27,39 +32,42 @@ type SnapshotEvent = Extract<
 >;
 
 /**
- * A lifecycle event and its card, as Render's drawer lays it out
- * (w8-routine/m992): Trigger, then By (the person, "via" the source, or the
- * source alone), then the API key; a created card shows its Source first
- * and every other card its Duration last.
+ * A lifecycle event's card, as Render's drawer lays it out (w8-routine/m992,
+ * w8-routine/m994): the fold's title and badge, then Trigger, By (the
+ * person, "via" the source, or the source alone) and the API key, with the
+ * fold's Duration or failure rows first on a created card, before its
+ * Source, and last on every other.
  */
 export function SandboxLifecycleEventRow({
   event,
+  card,
   startedAt,
   open,
   onToggle,
 }: {
   event: LifecycleEvent;
+  card: LifecycleCard;
   startedAt: string | null;
   open: boolean;
   onToggle: () => void;
 }) {
-  const { t, i18n } = useTranslations();
-  const labelKey = event.resumed
-    ? "sandboxGroupPages.eventResumed"
-    : LIFECYCLE_LABEL[event.lifecycleType];
+  const { t } = useTranslations();
   const trigger = event.trigger ? TRIGGER_LABEL[event.trigger] : undefined;
   const source = event.source ? SOURCE_LABEL[event.source] : undefined;
   const email = event.user?.email ?? event.userEmail;
+  const created = event.lifecycleType === "CREATED";
+  const foldRows = () =>
+    card.rows.map((row) => <TimelineRowDetail key={row.kind} row={row} />);
   const hasDetails =
+    card.rows.length > 0 ||
     event.creationSource ||
     trigger ||
     source ||
     email ||
-    event.apiKeyId ||
-    event.durationSeconds != null;
+    event.apiKeyId;
   return (
     <TimelineEventRow
-      event={event}
+      event={{ outcome: card.outcome, timestamp: event.timestamp }}
       startedAt={startedAt}
       open={open}
       onToggle={onToggle}
@@ -67,6 +75,7 @@ export function SandboxLifecycleEventRow({
         hasDetails
           ? () => (
               <dl className="group/event-card min-w-0 divide-y rounded-md border px-3">
+                {created && foldRows()}
                 {event.creationSource && (
                   <DetailRow label={t("sandboxGroupPages.eventSource")}>
                     <code>{event.creationSource}</code>
@@ -109,24 +118,41 @@ export function SandboxLifecycleEventRow({
                     <code>{event.apiKeyId}</code>
                   </DetailRow>
                 )}
-                {event.durationSeconds != null && (
-                  <DetailRow label={t("sandboxGroupPages.detailDuration")}>
-                    {formatDuration(
-                      event.durationSeconds * 1000,
-                      i18n.language,
-                    )}
-                  </DetailRow>
-                )}
+                {!created && foldRows()}
               </dl>
             )
           : undefined
       }
     >
-      <span className="font-medium">
-        {labelKey ? t(labelKey) : event.label}
-      </span>
+      <span className="font-medium">{timelineLabelText(card.title, t)}</span>
     </TimelineEventRow>
   );
+}
+
+const ROW_LABEL: Record<TimelineRow["kind"], MessageKey> = {
+  duration: "sandboxGroupPages.detailDuration",
+  ranFor: "sandboxGroupPages.eventRanFor",
+  failedAttempts: "sandboxGroupPages.eventFailedAttempts",
+  error: "sandboxGroupPages.detailError",
+  trigger: "sandboxGroupPages.detailTrigger",
+};
+
+/** One of the rows a fold puts on its card. */
+function TimelineRowDetail({ row }: { row: TimelineRow }) {
+  const { t, i18n } = useTranslations();
+  let value: string;
+  switch (row.kind) {
+    case "duration":
+    case "ranFor":
+      value = formatDuration(row.ms, i18n.language);
+      break;
+    case "failedAttempts":
+      value = row.count.toLocaleString(i18n.language);
+      break;
+    default:
+      value = timelineLabelText(row.value, t);
+  }
+  return <DetailRow label={t(ROW_LABEL[row.kind])}>{value}</DetailRow>;
 }
 
 export function SandboxSnapshotEventRow({

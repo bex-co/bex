@@ -263,7 +263,7 @@ func TestSandboxEventsMergeKindsNewestFirstAndPageBackwards(t *testing.T) {
 
 	const doc = `query($id: String!, $before: String, $beforeId: String, $limit: Int) {
   sandboxEvents(sandboxId: $id, before: $before, beforeId: $beforeId, limit: $limit) { hasMore events { __typename id timestamp outcome
-    ... on SandboxLifecycleEvent { lifecycleType trigger source userEmail durationSeconds resumed }
+    ... on SandboxLifecycleEvent { lifecycleType trigger source userEmail resumed }
     ... on SandboxExecutionEvent { executionId exitCode } } } }`
 	read := func(vars map[string]any) ([]map[string]any, bool) {
 		data := f.mustQuery(t, doc, vars)
@@ -291,6 +291,7 @@ func TestSandboxEventsMergeKindsNewestFirstAndPageBackwards(t *testing.T) {
 	if more || len(kinds) != 6 || !slices.Equal(kinds[:4], want) || !slices.Equal(sortedIDs(kinds[4:]...), []string{"CREATED", "READY"}) {
 		t.Fatalf("the timeline reads %v (more %v), want %v then created and ready", kinds, more, want)
 	}
+	created := all[slices.IndexFunc(all, func(e map[string]any) bool { return e["lifecycleType"] == "CREATED" })]["timestamp"]
 	for _, e := range all {
 		if e["lifecycleType"] == "CREATED" && (e["trigger"] != TriggerManual || e["source"] != SourceDashboard || e["userEmail"] != "ada@example.com") {
 			t.Errorf("the created event reads %v, want a manual create through the dashboard and the person who started it", e)
@@ -298,8 +299,8 @@ func TestSandboxEventsMergeKindsNewestFirstAndPageBackwards(t *testing.T) {
 		if e["lifecycleType"] == "TERMINATED" && (e["trigger"] != TriggerManual || e["source"] != SourceDashboard) {
 			t.Errorf("the dashboard's terminate reads %v, want a manual terminate through the dashboard", e)
 		}
-		if e["lifecycleType"] == "READY" && (e["durationSeconds"] != float64(0) || e["resumed"] != false) {
-			t.Errorf("the initial ready event reads %v, want a zero-second start", e)
+		if e["lifecycleType"] == "READY" && (e["timestamp"] != created || e["resumed"] != false) {
+			t.Errorf("the initial ready event reads %v, want a start at the create's instant %v", e, created)
 		}
 	}
 

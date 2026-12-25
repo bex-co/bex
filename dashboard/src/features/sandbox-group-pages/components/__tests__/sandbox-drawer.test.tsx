@@ -200,7 +200,6 @@ const EVENTS = [
     },
     apiKeyId: "example-key",
     creationSource: "example-image",
-    durationSeconds: null,
     resumed: false,
   },
 ];
@@ -316,13 +315,16 @@ describe("SandboxDrawer (w1/m658)", () => {
   });
 
   it("groups the earlier events by day and shows the exact time on keyboard focus", async () => {
+    const resuming = {
+      ...LIFECYCLE("evt-resuming", "RESUMING"),
+      timestamp: "2026-11-27T11:14:56Z",
+    };
     const resumed = {
       ...LIFECYCLE("evt-resumed", "READY"),
       timestamp: "2026-11-27T11:15:00Z",
-      durationSeconds: 4,
       resumed: true,
     };
-    state.events.events = [resumed, ...EVENTS];
+    state.events.events = [resumed, resuming, ...EVENTS];
     renderDrawer();
     const panel = screen.getByRole("tabpanel");
     expect(within(panel).getAllByRole("listitem")).toHaveLength(4);
@@ -331,7 +333,7 @@ describe("SandboxDrawer (w1/m658)", () => {
     const toggle = within(panel).getByRole("button", { name: "Resumed" });
     toggle.focus();
     await user.tab();
-    expect(within(panel).getByText("25:15:00")).toHaveFocus();
+    expect(within(panel).getByText("25:14:56")).toHaveFocus();
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       /November 27, 2026/,
     );
@@ -547,6 +549,13 @@ function rowFrames(list: Element) {
   }));
 }
 
+const ADA = {
+  __typename: "EventUser",
+  id: "usr-00000000000000000001",
+  email: "ada@example.com",
+  avatarDownload: null,
+};
+
 const LIFECYCLE = (id: string, type: string) => ({
   __typename: "SandboxLifecycleEvent",
   id,
@@ -560,7 +569,6 @@ const LIFECYCLE = (id: string, type: string) => ({
   user: null,
   apiKeyId: null,
   creationSource: null,
-  durationSeconds: null,
   resumed: false,
 });
 
@@ -959,7 +967,7 @@ describe("SandboxDrawer's loading frames (w1/m658 t009)", () => {
     };
   });
 
-  it("holds a new sandbox's two events while they load", () => {
+  it("holds a new sandbox's folded Created card while its events load", () => {
     state.events = { events: [], loading: true, hasMore: false };
     const { rerender } = render(drawer("events"));
     const dialog = screen.getByRole("dialog");
@@ -972,8 +980,9 @@ describe("SandboxDrawer's loading frames (w1/m658 t009)", () => {
         summaryHeight: row.firstElementChild?.classList.contains("min-h-9"),
         timeColumns: row.children[1]?.classList.contains("tabular-nums"),
       }));
+    // Its day, then the one Created card its Created and Ready fold into.
     const loading = timelineLayout();
-    expect(loading).toHaveLength(3);
+    expect(loading).toHaveLength(2);
 
     state.events = {
       events: [LIFECYCLE("evt-2", "READY"), LIFECYCLE("evt-1", "CREATED")],
@@ -1180,12 +1189,6 @@ describe("StartedSandboxesList's loading frame (w1/m658 t009)", () => {
 // its drawer labels both on the card, and words why a suspended sandbox is
 // suspended in its status badge's tooltip.
 describe("SandboxDrawer's lifecycle triggers and sources (w8-routine/m992)", () => {
-  const ADA = {
-    __typename: "EventUser",
-    id: "usr-00000000000000000001",
-    email: "ada@example.com",
-    avatarDownload: null,
-  };
   const event = (
     id: string,
     type: string,
@@ -1382,5 +1385,324 @@ describe("SandboxDrawer's lifecycle triggers and sources (w8-routine/m992)", () 
     expect((await screen.findByRole("tooltip")).textContent).toBe(
       "Details unavailable",
     );
+  });
+});
+
+// w8-routine/m994: Render's drawer folds a transition's start and end into
+// one card (its `wpe` and `xpe`, docs/render-artifacts/sandbox-groups.md
+// § Lifecycle events: the fold), over every event the drawer has loaded.
+describe("SandboxDrawer's folded timeline (w8-routine/m994)", () => {
+  const at = (id: string, type: string, timestamp: string, fields = {}) => ({
+    ...LIFECYCLE(id, type),
+    timestamp,
+    userEmail: null,
+    source: null,
+    ...fields,
+  });
+  const byAda = { trigger: "MANUAL", source: "CLI", user: ADA };
+  const CREATED = at("evt-1", "CREATED", "2026-11-26T10:00:00Z", {
+    ...byAda,
+    creationSource: "example-image",
+  });
+  const READY = at("evt-2", "READY", "2026-11-26T10:00:02.1Z", {
+    trigger: "MANUAL",
+    source: "CLI",
+  });
+  const SUSPENDING = at("evt-3", "SUSPENDING", "2026-11-26T10:03:00Z", byAda);
+  const SUSPENDED = at("evt-4", "SUSPENDED", "2026-11-26T10:03:01.2Z", byAda);
+  const RESUMING = at("evt-5", "RESUMING", "2026-11-26T10:06:00Z", {
+    ...byAda,
+    trigger: "CONNECTION",
+  });
+  const COMMAND = {
+    __typename: "SandboxExecutionEvent",
+    id: "exe-1",
+    timestamp: "2026-11-26T10:06:01Z",
+    outcome: "SUCCESS",
+    label: "echo hi",
+    summary: "echo hi",
+    executionId: "exe-1",
+    executionType: "runs",
+    operation: "sync",
+    fullCommand: "echo hi",
+    exitCode: 0,
+    startedAt: "2026-11-26T10:06:01Z",
+    completedAt: "2026-11-26T10:06:01Z",
+  };
+  const RESUMED = at("evt-6", "READY", "2026-11-26T10:06:02.5Z", {
+    ...byAda,
+    trigger: "CONNECTION",
+    resumed: true,
+  });
+  const TERMINATED = at("evt-7", "TERMINATED", "2026-11-26T10:10:00Z", {
+    trigger: "MANUAL",
+    source: "DASHBOARD",
+    user: ADA,
+  });
+  const failed = (event: ReturnType<typeof at>) => ({
+    ...event,
+    outcome: "ERROR",
+  });
+
+  const showEvents = (events: unknown[], hasMore = false) => {
+    state.events = {
+      events,
+      hasMore,
+      loading: false,
+      error: undefined,
+      loadEarlier: vi.fn(),
+      loadingEarlier: false,
+      earlierError: false,
+    };
+  };
+  /** The lifecycle cards, newest first, by the words of their titles. */
+  const LIFECYCLE_TITLE =
+    /^(Created|Ready|Suspending|Suspended|Resuming|Resumed|Terminated|Errored|Resume failed|Failed to start|Errored · terminated)$/;
+  const cards = () =>
+    within(screen.getByRole("tabpanel"))
+      .getAllByRole("button", { name: LIFECYCLE_TITLE })
+      .map((card) => card.textContent);
+  /** An element's words, as read aloud: an avatar's initial is hidden. */
+  const spoken = (element: Element | null) => {
+    const words: string[] = [];
+    const walk = document.createTreeWalker(element!, NodeFilter.SHOW_TEXT);
+    for (let node = walk.nextNode(); node; node = walk.nextNode())
+      if (!node.parentElement?.closest("[aria-hidden=true]"))
+        words.push(node.textContent ?? "");
+    return words.join(" ").replace(/\s+/g, " ").trim();
+  };
+  /** Opens a card and reads its rows, label then value. */
+  const openCard = async (name: string) => {
+    const panel = screen.getByRole("tabpanel");
+    const card = within(panel).getByRole("button", { name });
+    await userEvent.click(card);
+    const region = within(panel).getByRole("region", { name });
+    return {
+      card,
+      rows: [...region.querySelectorAll("dt")].map(
+        (dt) => `${dt.textContent}: ${spoken(dt.nextElementSibling)}`,
+      ),
+    };
+  };
+  const badge = (card: HTMLElement) =>
+    card.querySelector("[aria-hidden] > span")?.className ?? "";
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    api = suspendApi();
+    state.details = {
+      sandbox: {
+        ...SANDBOX,
+        status: "terminated",
+        endedAt: TERMINATED.timestamp,
+      },
+      loading: false,
+      notFound: false,
+      error: undefined,
+      refetch: vi.fn(),
+    };
+    state.suspendCause = { events: [], loading: false, error: undefined };
+  });
+
+  it("draws a created, suspended, resumed and terminated sandbox as four cards, each with Render's Duration or Ran for", async () => {
+    showEvents([
+      TERMINATED,
+      RESUMED,
+      COMMAND,
+      RESUMING,
+      SUSPENDED,
+      SUSPENDING,
+      READY,
+      CREATED,
+    ]);
+    renderDrawer();
+    expect(cards()).toEqual(["Terminated", "Resumed", "Suspended", "Created"]);
+    // The command between the resume and its end stays its own card.
+    expect(
+      screen.getByRole("button", { name: "Ran echo hi" }),
+    ).toBeInTheDocument();
+    // A folded card sits at its start's time.
+    const times = within(screen.getByRole("tabpanel"))
+      .getAllByRole("listitem")
+      .map((item) => item.querySelector("time")?.textContent);
+    expect(times).toEqual([
+      "00:10:00",
+      "00:06:01",
+      "00:06:00",
+      "00:03:00",
+      "00:00:00",
+    ]);
+
+    expect((await openCard("Created")).rows).toEqual([
+      "Duration: 2.1s",
+      "Source: example-image",
+      "Trigger: Manual",
+      "By: ada@example.com via CLI",
+    ]);
+    expect((await openCard("Suspended")).rows).toEqual([
+      "Trigger: Manual",
+      "By: ada@example.com via CLI",
+      "Duration: 1.2s",
+    ]);
+    expect((await openCard("Resumed")).rows).toEqual([
+      "Trigger: New command or file transfer",
+      "By: ada@example.com via CLI",
+      "Duration: 2.5s",
+    ]);
+    expect((await openCard("Terminated")).rows).toEqual([
+      "Trigger: Manual",
+      "By: ada@example.com via Dashboard",
+      "Ran for: 10m",
+    ]);
+  });
+
+  it("reads a lone Suspending as Suspending, and a create not yet ready as Created with no Duration", async () => {
+    state.details = {
+      ...(state.details as object),
+      sandbox: { ...SANDBOX, status: "suspending" },
+    };
+    showEvents([SUSPENDING, CREATED]);
+    renderDrawer();
+    expect(cards()).toEqual(["Suspending", "Created"]);
+    expect((await openCard("Created")).rows).toEqual([
+      "Source: example-image",
+      "Trigger: Manual",
+      "By: ada@example.com via CLI",
+    ]);
+    expect((await openCard("Suspending")).rows).not.toContainEqual(
+      expect.stringMatching(/^Duration/),
+    );
+  });
+
+  it("folds a start that Load earlier events brings into the end already shown", async () => {
+    showEvents([TERMINATED, SUSPENDED], true);
+    const { rerender } = render(drawer("events"));
+    expect(cards()).toEqual(["Terminated", "Suspended"]);
+    // Its start is on the next page: no pair, so no Duration yet.
+    expect((await openCard("Suspended")).rows).toEqual([
+      "Trigger: Manual",
+      "By: ada@example.com via CLI",
+    ]);
+
+    showEvents([TERMINATED, SUSPENDED, SUSPENDING, READY, CREATED]);
+    rerender(drawer("events"));
+    expect(cards()).toEqual(["Terminated", "Suspended", "Created"]);
+    expect((await openCard("Suspended")).rows).toContain("Duration: 1.2s");
+  });
+
+  it("turns an open Suspending card into Suspended when its end arrives, and keeps it open", async () => {
+    state.details = {
+      ...(state.details as object),
+      sandbox: { ...SANDBOX, status: "suspending" },
+    };
+    showEvents([SUSPENDING, READY, CREATED]);
+    const { rerender } = render(drawer("events"));
+    await openCard("Suspending");
+
+    showEvents([SUSPENDED, SUSPENDING, READY, CREATED]);
+    rerender(drawer("events"));
+    expect(cards()).toEqual(["Suspended", "Created"]);
+    expect(
+      within(screen.getByRole("tabpanel")).getByRole("region", {
+        name: "Suspended",
+      }),
+    ).toHaveTextContent(/Duration.*1\.2s/);
+  });
+
+  it("reads a transition that completed at its request's instant as one card", () => {
+    // bex-api sorts a tie by id, newest first: here the end comes first.
+    const start = at("evt-b", "SUSPENDING", "2026-11-26T10:03:00Z", byAda);
+    const end = at("evt-a", "SUSPENDED", "2026-11-26T10:03:00Z", byAda);
+    showEvents([start, end, READY, CREATED]);
+    renderDrawer();
+    expect(cards()).toEqual(["Suspended", "Created"]);
+  });
+
+  it.each([
+    {
+      name: "a failed suspend run, with its failed attempts",
+      events: [
+        failed({
+          ...SUSPENDING,
+          id: "evt-3c",
+          timestamp: "2026-11-26T10:03:02Z",
+        }),
+        failed({
+          ...SUSPENDING,
+          id: "evt-3b",
+          timestamp: "2026-11-26T10:03:01Z",
+        }),
+        failed(SUSPENDING),
+        READY,
+        CREATED,
+      ],
+      cards: ["Suspending", "Created"],
+      open: "Suspending",
+      rows: [
+        "Trigger: Manual",
+        "By: ada@example.com via CLI",
+        "Failed attempts: 3",
+      ],
+    },
+    {
+      name: "a suspend that failed once, with no count",
+      events: [failed(SUSPENDING), READY, CREATED],
+      cards: ["Suspending", "Created"],
+      open: "Suspending",
+      rows: ["Trigger: Manual", "By: ada@example.com via CLI"],
+    },
+    {
+      name: "a failed resume and the suspension it left",
+      events: [
+        at("evt-8", "SUSPENDED", "2026-11-26T10:06:05Z"),
+        failed(RESUMING),
+        SUSPENDED,
+        SUSPENDING,
+        READY,
+        CREATED,
+      ],
+      cards: ["Resume failed", "Suspended", "Created"],
+      open: "Resume failed",
+      rows: [
+        "Trigger: New command or file transfer",
+        "By: ada@example.com via CLI",
+      ],
+    },
+    {
+      name: "an errored create and its terminate",
+      events: [
+        TERMINATED,
+        at("evt-9", "ERRORED", "2026-11-26T10:00:30Z", { trigger: "SYSTEM" }),
+        CREATED,
+      ],
+      cards: ["Failed to start"],
+      open: "Failed to start",
+      rows: [
+        "Error: Errored",
+        "Trigger: bex",
+        "Source: example-image",
+        "Trigger: Manual",
+        "By: ada@example.com via CLI",
+      ],
+    },
+    {
+      name: "a sandbox that errored after it started, then terminated",
+      events: [
+        TERMINATED,
+        at("evt-9", "ERRORED", "2026-11-26T10:04:00Z", { trigger: "SYSTEM" }),
+        READY,
+        CREATED,
+      ],
+      cards: ["Errored · terminated", "Created"],
+      open: "Errored · terminated",
+      rows: ["Trigger: bex"],
+    },
+  ])("reads $name as Render's one failure card", async (form) => {
+    showEvents(form.events);
+    renderDrawer();
+    expect(cards()).toEqual(form.cards);
+    const { card, rows } = await openCard(form.open);
+    expect(rows).toEqual(form.rows);
+    expect(badge(card)).toContain("bg-destructive");
   });
 });

@@ -3,7 +3,7 @@ import { compareLogTimestamps } from "@/features/logs/lib/map";
 import { parseUsd } from "@/common/lib/plan-list";
 import type { en } from "@/i18n";
 
-type MessageKey = keyof typeof en;
+export type MessageKey = keyof typeof en;
 
 /**
  * How a sandbox group's pages read what bex-api answers (w1/m658), in the

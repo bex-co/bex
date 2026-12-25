@@ -1,0 +1,82 @@
+import { describe, expect, it } from "vitest";
+import { foldTimeline } from "@/features/sandbox-group-pages/lib/sandbox-timeline";
+
+// The rows of Render's fold (docs/render-artifacts/sandbox-groups.md
+// § Lifecycle events: the fold) that bex's events do not reach today, so no
+// drawer test draws them: a resume that did not end, one whose end failed,
+// and a start still in progress.
+const event = (
+  id: string,
+  type: string,
+  second: number,
+  outcome = "SUCCESS",
+) => ({
+  __typename: "SandboxLifecycleEvent",
+  id,
+  timestamp: new Date(Date.UTC(2026, 11, 25, 10, 0, second)).toISOString(),
+  outcome,
+  label: type,
+  lifecycleType: type,
+});
+const fold = (events: ReturnType<typeof event>[]) =>
+  foldTimeline(events, "2026-12-25T10:00:00Z").map(({ event, lifecycle }) => ({
+    id: event.id,
+    title: lifecycle?.title,
+    outcome: lifecycle?.outcome,
+    rows: lifecycle?.rows,
+  }));
+
+describe("foldTimeline (w8-routine/m994)", () => {
+  it("reads a resume that is the newest event as Resuming", () => {
+    expect(
+      fold([event("r", "RESUMING", 5), event("s", "SUSPENDED", 1)]),
+    ).toEqual([
+      {
+        id: "r",
+        title: { key: "sandboxGroupPages.eventResuming" },
+        outcome: "SUCCESS",
+        rows: [],
+      },
+      expect.objectContaining({ id: "s" }),
+    ]);
+  });
+
+  it("leaves a resume whose end failed unfolded, its end Resumed with the Duration between them", () => {
+    expect(
+      fold([event("ready", "READY", 9, "ERROR"), event("r", "RESUMING", 5)]),
+    ).toEqual([
+      {
+        id: "ready",
+        title: { key: "sandboxGroupPages.eventResumed" },
+        outcome: "ERROR",
+        rows: [{ kind: "duration", ms: 4000 }],
+      },
+      {
+        id: "r",
+        title: { key: "sandboxGroupPages.eventResuming" },
+        outcome: "SUCCESS",
+        rows: [],
+      },
+    ]);
+  });
+
+  it("folds a start still in progress with its successful end, and shows it in progress alone", () => {
+    const start = event("s", "SUSPENDING", 1, "IN_PROGRESS");
+    expect(fold([event("e", "SUSPENDED", 3), start])).toEqual([
+      {
+        id: "s",
+        title: { key: "sandboxGroupPages.eventSuspended" },
+        outcome: "SUCCESS",
+        rows: [{ kind: "duration", ms: 2000 }],
+      },
+    ]);
+    expect(fold([start])).toEqual([
+      {
+        id: "s",
+        title: { key: "sandboxGroupPages.eventSuspending" },
+        outcome: "IN_PROGRESS",
+        rows: [],
+      },
+    ]);
+  });
+});

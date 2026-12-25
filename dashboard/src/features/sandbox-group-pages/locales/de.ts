@@ -226,6 +226,11 @@ const de: Record<string, string> = {
   "sandboxGroupPages.sourceSsh": "SSH",
   "sandboxGroupPages.eventBy": "Von",
   "sandboxGroupPages.eventVia": "über {source}",
+  "sandboxGroupPages.eventRanFor": "Laufzeit",
+  "sandboxGroupPages.eventFailedAttempts": "Fehlgeschlagene Versuche",
+  "sandboxGroupPages.eventResumeFailed": "Fortsetzen fehlgeschlagen",
+  "sandboxGroupPages.eventFailedToStart": "Start fehlgeschlagen",
+  "sandboxGroupPages.eventLabelTerminated": "{label} · beendet",
   "sandboxGroupPages.suspendCauseIdleTimeout":
     "Konfiguriertes Leerlauf-Timeout erreicht ({timeout})",
   "sandboxGroupPages.suspendCauseIdleTimeoutBare":

@@ -236,6 +236,11 @@ const pt: Record<string, string> = {
   "sandboxGroupPages.sourceSsh": "SSH",
   "sandboxGroupPages.eventBy": "Por",
   "sandboxGroupPages.eventVia": "via {source}",
+  "sandboxGroupPages.eventRanFor": "Executou por",
+  "sandboxGroupPages.eventFailedAttempts": "Tentativas com falha",
+  "sandboxGroupPages.eventResumeFailed": "Falha ao retomar",
+  "sandboxGroupPages.eventFailedToStart": "Falha ao iniciar",
+  "sandboxGroupPages.eventLabelTerminated": "{label} · encerrado",
   "sandboxGroupPages.suspendCauseIdleTimeout":
     "Tempo limite de inatividade configurado atingido ({timeout})",
   "sandboxGroupPages.suspendCauseIdleTimeoutBare":

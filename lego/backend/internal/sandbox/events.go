@@ -345,15 +345,14 @@ type Event struct {
 	Outcome   string
 	Label     string
 	// Lifecycle events.
-	LifecycleType   string
-	Trigger         string
-	Source          string
-	UserEmail       string
-	User            *core.UserRef
-	APIKeyID        string
-	CreationSource  string
-	DurationSeconds *float64
-	Resumed         bool
+	LifecycleType  string
+	Trigger        string
+	Source         string
+	UserEmail      string
+	User           *core.UserRef
+	APIKeyID       string
+	CreationSource string
+	Resumed        bool
 	// Execution and snapshot events.
 	Execution *Execution
 	Snapshot  *Snapshot
@@ -500,24 +499,13 @@ func (s *Service) lifecycleEvents(ctx context.Context, ws string, box Sandbox, l
 			}
 		}
 	}
-	var createdAt *time.Time
-	var hasTerminated bool
-	for _, e := range stored {
-		switch e.LifecycleType {
-		case LifecycleCreated:
-			if createdAt == nil || e.At.Before(*createdAt) {
-				at := e.At
-				createdAt = &at
-			}
-		case LifecycleTerminated:
-			hasTerminated = true
-		}
+	hasType := func(lifecycleType string) bool {
+		return slices.ContainsFunc(stored, func(e store.SandboxLifecycleEvent) bool { return e.LifecycleType == lifecycleType })
 	}
-	if createdAt == nil && box.CreatedAt != nil {
-		createdAt = box.CreatedAt
-		stored = append(stored, store.SandboxLifecycleEvent{SandboxID: box.ID, LifecycleType: LifecycleCreated, At: *createdAt})
+	if !hasType(LifecycleCreated) && box.CreatedAt != nil {
+		stored = append(stored, store.SandboxLifecycleEvent{SandboxID: box.ID, LifecycleType: LifecycleCreated, At: *box.CreatedAt})
 	}
-	if box.Status == StatusTerminated && box.TerminatedAt != nil && !hasTerminated {
+	if box.Status == StatusTerminated && box.TerminatedAt != nil && !hasType(LifecycleTerminated) {
 		stored = append(stored, store.SandboxLifecycleEvent{SandboxID: box.ID, LifecycleType: LifecycleTerminated, Trigger: TriggerSystem, At: *box.TerminatedAt})
 	}
 	out := make([]Event, 0, len(stored))
@@ -537,14 +525,6 @@ func (s *Service) lifecycleEvents(ctx context.Context, ws string, box Sandbox, l
 		}
 		if e.Resumed {
 			event.Resumed, event.Label = true, "Resumed"
-		}
-		startedAt := e.TransitionStartedAt
-		if startedAt == nil && e.LifecycleType == LifecycleReady && !e.Resumed {
-			startedAt = createdAt
-		}
-		if startedAt != nil && !e.At.Before(*startedAt) {
-			seconds := e.At.Sub(*startedAt).Seconds()
-			event.DurationSeconds = &seconds
 		}
 		out = append(out, event)
 	}

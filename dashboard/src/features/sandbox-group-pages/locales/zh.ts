@@ -190,6 +190,11 @@ const zh: Record<string, string> = {
   "sandboxGroupPages.sourceSsh": "SSH",
   "sandboxGroupPages.eventBy": "操作者",
   "sandboxGroupPages.eventVia": "通过 {source}",
+  "sandboxGroupPages.eventRanFor": "运行时长",
+  "sandboxGroupPages.eventFailedAttempts": "失败次数",
+  "sandboxGroupPages.eventResumeFailed": "恢复失败",
+  "sandboxGroupPages.eventFailedToStart": "启动失败",
+  "sandboxGroupPages.eventLabelTerminated": "{label} · 已终止",
   "sandboxGroupPages.suspendCauseIdleTimeout":
     "已达到配置的空闲超时 ({timeout})",
   "sandboxGroupPages.suspendCauseIdleTimeoutBare": "已达到配置的空闲超时",

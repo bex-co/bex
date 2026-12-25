@@ -247,6 +247,11 @@ const ru: Record<string, string> = {
   "sandboxGroupPages.sourceSsh": "SSH",
   "sandboxGroupPages.eventBy": "Кем",
   "sandboxGroupPages.eventVia": "через {source}",
+  "sandboxGroupPages.eventRanFor": "Проработала",
+  "sandboxGroupPages.eventFailedAttempts": "Неудачных попыток",
+  "sandboxGroupPages.eventResumeFailed": "Не удалось возобновить",
+  "sandboxGroupPages.eventFailedToStart": "Не удалось запустить",
+  "sandboxGroupPages.eventLabelTerminated": "{label} · завершена",
   "sandboxGroupPages.suspendCauseIdleTimeout":
     "Достигнут настроенный тайм-аут простоя ({timeout})",
   "sandboxGroupPages.suspendCauseIdleTimeoutBare":

@@ -5,9 +5,7 @@ import {
 } from "@/common/components/reserved-skeleton";
 import { SheetHeader } from "@/common/components/ui/sheet";
 import { Tabs, TabsList, TabsTrigger } from "@/common/components/ui/tabs";
-import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { timelineDayKey } from "@/features/sandbox-group-pages/lib/sandbox-view";
 import type { en } from "@/i18n";
 import { LogPanelSkeleton } from "@/features/logs/components/log-panel-skeleton";
 import {
@@ -153,33 +151,17 @@ export function DetailRowsFrame({ rows }: { rows: readonly DetailRowFrame[] }) {
 }
 
 /**
- * The Events tab while the events load: the two lifecycle events every
- * started sandbox has (Ready, then Created), each as the ready row lays out.
+ * The Events tab while the events load: a fresh sandbox's first page, its
+ * Created and its Ready, as the fold draws it: one Created card under its
+ * day (foldTimeline, w8-routine/m994).
  */
-export function EventsFrame({
-  createdAt,
-  readyAt,
-}: {
-  createdAt?: string | null;
-  readyAt?: string | null;
-}) {
+export function EventsFrame() {
   const { t } = useTranslations();
-  const hydrated = useIsHydrated();
-  const separateDays =
-    createdAt &&
-    readyAt &&
-    timelineDayKey(createdAt, hydrated) !== timelineDayKey(readyAt, hydrated);
   return (
     <div className="space-y-3" data-skeleton-region="events-list">
       <LoadingStatus label="sandboxGroupPages.loadingEvents" />
       <ol className={TIMELINE_LIST} aria-hidden="true">
         <EventDateFrame text={t("sandboxGroupPages.detailCreated")} />
-        {(readyAt || !createdAt) && (
-          <EventRowFrame label={t("sandboxGroupPages.eventReady")} />
-        )}
-        {separateDays && (
-          <EventDateFrame text={t("sandboxGroupPages.detailCreated")} />
-        )}
         <EventRowFrame label={t("sandboxGroupPages.eventCreated")} />
       </ol>
     </div>

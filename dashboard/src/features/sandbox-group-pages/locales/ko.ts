@@ -203,6 +203,11 @@ const ko: Record<string, string> = {
   "sandboxGroupPages.sourceSsh": "SSH",
   "sandboxGroupPages.eventBy": "실행자",
   "sandboxGroupPages.eventVia": "{source} 통해",
+  "sandboxGroupPages.eventRanFor": "실행 시간",
+  "sandboxGroupPages.eventFailedAttempts": "실패한 시도",
+  "sandboxGroupPages.eventResumeFailed": "재개 실패",
+  "sandboxGroupPages.eventFailedToStart": "시작 실패",
+  "sandboxGroupPages.eventLabelTerminated": "{label} · 종료됨",
   "sandboxGroupPages.suspendCauseIdleTimeout":
     "설정된 유휴 시간 제한에 도달함 ({timeout})",
   "sandboxGroupPages.suspendCauseIdleTimeoutBare":

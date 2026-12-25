@@ -3698,7 +3698,6 @@ type SandboxImageSource {
 type SandboxLifecycleEvent implements SandboxEvent {
   apiKeyId: String
   creationSource: String
-  durationSeconds: Float
   id: String!
   label: String!
   lifecycleType: String!

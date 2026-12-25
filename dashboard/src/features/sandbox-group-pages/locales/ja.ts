@@ -211,6 +211,11 @@ const ja: Record<string, string> = {
   "sandboxGroupPages.sourceSsh": "SSH",
   "sandboxGroupPages.eventBy": "実行者",
   "sandboxGroupPages.eventVia": "{source} 経由",
+  "sandboxGroupPages.eventRanFor": "稼働時間",
+  "sandboxGroupPages.eventFailedAttempts": "失敗した試行",
+  "sandboxGroupPages.eventResumeFailed": "再開に失敗",
+  "sandboxGroupPages.eventFailedToStart": "起動に失敗",
+  "sandboxGroupPages.eventLabelTerminated": "{label} · 終了",
   "sandboxGroupPages.suspendCauseIdleTimeout":
     "設定されたアイドルタイムアウトに達しました ({timeout})",
   "sandboxGroupPages.suspendCauseIdleTimeoutBare":

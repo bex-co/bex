@@ -757,6 +757,30 @@ const en: Record<string, TranslationEntry> = {
     description:
       "After a person in a lifecycle event: the surface the request came through, e.g. via CLI",
   },
+  "sandboxGroupPages.eventRanFor": {
+    message: "Ran for",
+    description:
+      "Terminated event row: how long the sandbox ran, from its creation to its termination",
+  },
+  "sandboxGroupPages.eventFailedAttempts": {
+    message: "Failed attempts",
+    description:
+      "Failed suspend event row: how many suspend attempts failed in a row",
+  },
+  "sandboxGroupPages.eventResumeFailed": {
+    message: "Resume failed",
+    description: "Lifecycle event: a resume that failed",
+  },
+  "sandboxGroupPages.eventFailedToStart": {
+    message: "Failed to start",
+    description:
+      "Lifecycle event: a sandbox that errored while it was being created",
+  },
+  "sandboxGroupPages.eventLabelTerminated": {
+    message: "{label} · terminated",
+    description:
+      "Lifecycle event: a sandbox that errored and was then terminated; {label} is the error event, e.g. Errored",
+  },
   "sandboxGroupPages.suspendCauseIdleTimeout": {
     message: "Reached configured idle timeout ({timeout})",
     description: "Why a sandbox is suspended: its idle timeout, e.g. 5m",

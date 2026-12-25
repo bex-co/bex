@@ -29,7 +29,10 @@ const SandboxLifecycleEventRetention = 35 * 24 * time.Hour
 // SandboxLifecycleEvent is one transition of a sandbox's lifecycle (w1/m658,
 // migration 0350): the transition, what made it (its trigger), the surface
 // of the request that made it (its source, migration 0454; "" for none and
-// for a row written before it), and any recorded attribution.
+// for a row written before it), and any recorded attribution. A
+// completion's TransitionStartedAt (migration 0388) is its request's time:
+// since w8-routine/m994 the drawer reads a Duration from the two events'
+// timestamps, as Render's does, so it stays only a record of the pairing.
 type SandboxLifecycleEvent struct {
 	ID                  string
 	WorkspaceID         string

@@ -24,7 +24,6 @@ function lifecycle(id: string, type: string, timestamp: string) {
     user: null,
     apiKeyId: null,
     creationSource: null,
-    durationSeconds: null,
     resumed: false,
   };
 }

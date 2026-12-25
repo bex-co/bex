@@ -1,4 +1,4 @@
-import { Fragment, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { Button } from "@/common/components/ui/button";
@@ -57,6 +57,7 @@ import {
   type SandboxDrawerTab,
 } from "@/features/sandbox-group-pages/lib/drawer-tabs";
 import { sandboxLogRange } from "@/features/sandbox-group-pages/lib/sandbox-logs";
+import { foldTimeline } from "@/features/sandbox-group-pages/lib/sandbox-timeline";
 import { SandboxLogViewer } from "@/features/logs/components/datastore-log-viewer";
 import {
   datastoreLogSearchProps,
@@ -349,10 +350,13 @@ function EventsTab({
   const { group } = useSandboxGroupDetail();
   const events = useSandboxEvents(sandbox.id, ownerId, sandbox.status);
   const startedAt = sandbox.createdAt ?? sandbox.startedAt;
-  if (events.loading)
-    return (
-      <EventsFrame createdAt={sandbox.createdAt} readyAt={sandbox.startedAt} />
-    );
+  // Every loaded page at once, so a start that Load earlier events brings
+  // folds into the end already shown (w8-routine/m994).
+  const cards = useMemo(
+    () => foldTimeline(events.events, sandbox.createdAt),
+    [events.events, sandbox.createdAt],
+  );
+  if (events.loading) return <EventsFrame />;
   if (events.error) {
     return <p className="text-sm">{t("sandboxGroupPages.loadEventsError")}</p>;
   }
@@ -366,8 +370,8 @@ function EventsTab({
   return (
     <div className="space-y-3">
       <ol className={TIMELINE_LIST}>
-        {events.events.map((event, index) => {
-          const previous = events.events[index - 1];
+        {cards.map(({ event, lifecycle }, index) => {
+          const previous = cards[index - 1]?.event;
           const newDay =
             !previous ||
             timelineDayKey(previous.timestamp, hydrated) !==
@@ -391,8 +395,12 @@ function EventsTab({
                   onViewLogs={onViewLogs}
                 />
               )}
-              {event.__typename === "SandboxLifecycleEvent" && (
-                <SandboxLifecycleEventRow {...row} event={event} />
+              {event.__typename === "SandboxLifecycleEvent" && lifecycle && (
+                <SandboxLifecycleEventRow
+                  {...row}
+                  event={event}
+                  card={lifecycle}
+                />
               )}
               {event.__typename === "SandboxSnapshotEvent" && (
                 <SandboxSnapshotEventRow

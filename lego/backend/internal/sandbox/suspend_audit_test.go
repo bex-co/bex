@@ -228,7 +228,11 @@ func TestResumedSandboxSuspendWriteOrderAndEvents(t *testing.T) {
 	}
 }
 
-func TestSandboxLifecycleDurationsAcrossPagesAndRepeatedResumes(t *testing.T) {
+// TestSandboxLifecycleTransitionsAreDatedAcrossPagesAndRepeatedResumes: the
+// drawer folds a transition's start and end into one card and reads its
+// Duration from their timestamps (w8-routine/m994), so each repeated suspend
+// and resume pages out in order with its end dated by how long it took.
+func TestSandboxLifecycleTransitionsAreDatedAcrossPagesAndRepeatedResumes(t *testing.T) {
 	f := newIdleFixture(t)
 	f.svc.Lifecycle = &spyLifecycleStore{}
 	const id = "os-1"
@@ -238,10 +242,12 @@ func TestSandboxLifecycleDurationsAcrossPagesAndRepeatedResumes(t *testing.T) {
 		if err := f.svc.Suspend(ctx, id); err != nil {
 			t.Fatal(err)
 		}
+		suspendedAt := f.now
 		f.now = f.now.Add(3 * time.Second)
 		if err := f.svc.Resume(ctx, id); err != nil {
 			t.Fatal(err)
 		}
+		resumedAt := f.now
 		f.now = f.now.Add(delay)
 		page, err := f.svc.ListEvents(ctx, id, nil, "", 1)
 		if err != nil || len(page.Events) != 1 {
@@ -249,16 +255,20 @@ func TestSandboxLifecycleDurationsAcrossPagesAndRepeatedResumes(t *testing.T) {
 		}
 		ready := page.Events[0]
 		if !ready.Resumed || ready.Label != "Resumed" || ready.LifecycleType != LifecycleReady ||
-			ready.DurationSeconds == nil || *ready.DurationSeconds != delay.Seconds() {
-			t.Fatalf("latest event = %+v, want Resumed after %s", ready, delay)
+			ready.Timestamp.Sub(resumedAt) != delay {
+			t.Fatalf("latest event = %+v, want Resumed %s after its request at %s", ready, delay, resumedAt)
 		}
-		prior, err := f.svc.ListEvents(ctx, id, &ready.Timestamp, ready.ID, 2)
-		hasResume := slices.ContainsFunc(prior.Events, func(event Event) bool { return event.LifecycleType == LifecycleResuming })
-		hasSuspension := slices.ContainsFunc(prior.Events, func(event Event) bool {
-			return event.LifecycleType == LifecycleSuspended && event.DurationSeconds != nil && *event.DurationSeconds == 3
-		})
-		if err != nil || len(prior.Events) != 2 || !hasResume || !hasSuspension {
-			t.Fatalf("earlier page = %+v, %v, want the resume request and suspension that took 3s", prior, err)
+		prior, err := f.svc.ListEvents(ctx, id, &ready.Timestamp, ready.ID, 3)
+		at := func(kind string) time.Time {
+			i := slices.IndexFunc(prior.Events, func(event Event) bool { return event.LifecycleType == kind })
+			if i < 0 {
+				return time.Time{}
+			}
+			return prior.Events[i].Timestamp
+		}
+		if err != nil || len(prior.Events) != 3 || !at(LifecycleSuspending).Equal(suspendedAt) ||
+			!at(LifecycleSuspended).Equal(resumedAt) || !at(LifecycleResuming).Equal(resumedAt) {
+			t.Fatalf("earlier page = %+v, %v, want the suspend request, the suspension it took 3s to reach and the resume request", prior, err)
 		}
 		f.now = f.now.Add(time.Minute)
 	}
@@ -275,18 +285,20 @@ func TestLifecycleCompletionIsDatedWhenTheProviderSaysItCompleted(t *testing.T) 
 	const id = "os-1"
 	f.os.add(id, "Running", f.now.Add(-time.Hour), "0", nil)
 	ctx := callerCtx()
-	durationOf := func(kind string) float64 {
+	// How long after its request the newest end of a kind is dated: the
+	// Duration the drawer reads from the two timestamps.
+	durationOf := func(kind string, requested time.Time) float64 {
 		t.Helper()
 		page, err := f.svc.ListEvents(ctx, id, nil, "", 10)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, e := range page.Events {
-			if e.LifecycleType == kind && e.DurationSeconds != nil {
-				return *e.DurationSeconds
+			if e.LifecycleType == kind {
+				return e.Timestamp.Sub(requested).Seconds()
 			}
 		}
-		t.Fatalf("no %s event with a duration in %+v", kind, page.Events)
+		t.Fatalf("no %s event in %+v", kind, page.Events)
 		return 0
 	}
 
@@ -297,7 +309,7 @@ func TestLifecycleCompletionIsDatedWhenTheProviderSaysItCompleted(t *testing.T) 
 	paused := suspended.Add(2 * time.Second)
 	f.os.set(id, func(b *fakeBox) { b.transitioned = &paused })
 	f.now = suspended.Add(IdleSweepInterval + 10*time.Second)
-	if got := durationOf(LifecycleSuspended); got != 2 {
+	if got := durationOf(LifecycleSuspended, suspended); got != 2 {
 		t.Fatalf("suspension took %vs, want the controller's 2s", got)
 	}
 
@@ -308,7 +320,7 @@ func TestLifecycleCompletionIsDatedWhenTheProviderSaysItCompleted(t *testing.T) 
 	ready := resumed.Add(5 * time.Second)
 	f.os.set(id, func(b *fakeBox) { b.transitioned = &ready })
 	f.now = resumed.Add(IdleSweepInterval)
-	if got := durationOf(LifecycleReady); got != 5 {
+	if got := durationOf(LifecycleReady, resumed); got != 5 {
 		t.Fatalf("resume took %vs, want the controller's 5s", got)
 	}
 
@@ -322,7 +334,7 @@ func TestLifecycleCompletionIsDatedWhenTheProviderSaysItCompleted(t *testing.T) 
 	f.now = again.Add(7 * time.Second)
 	page, err := f.svc.ListEvents(ctx, id, nil, "", 1)
 	if err != nil || len(page.Events) != 1 || page.Events[0].LifecycleType != LifecycleSuspended ||
-		page.Events[0].DurationSeconds == nil || *page.Events[0].DurationSeconds != 7 {
+		page.Events[0].Timestamp.Sub(again) != 7*time.Second {
 		t.Fatalf("latest = %+v, %v; want a suspension first seen 7s after its request", page.Events, err)
 	}
 }
