@@ -12,8 +12,9 @@ set -euo pipefail
 #   1. Cross-workspace refusal: workspace B gets 404 on workspace A's group credentials.
 #   2. Split RBAC refusal: workspace A Developer gets 403 on create and domain/value PATCH.
 #   3. Cross-group non-injection: Group A's credential injects into Group A's allow-all
-#      sandbox (with zero secret bytes in sandbox env), while Group B's allow-all sandbox
-#      gets ZERO injection and preserves the real upstream TLS issuer.
+#      sandbox (with zero secret bytes and no proxy variable in sandbox env: its 443
+#      reaches the broker transparently, ADR122 D6 item 8), while Group B's allow-all
+#      sandbox gets ZERO injection and preserves the real upstream TLS issuer.
 #   4. deny-all refusal: a deny-all sandbox in Group A has no HTTPS_PROXY and cannot reach
 #      bex-ssh-gateway:8086 or external HTTPS.
 #   5. allow-list intersection: an allow-list sandbox in Group A listing only api.github.com
@@ -174,7 +175,9 @@ sandbox_exec "$sbx_a_allow" 'env' "$fixture_dir/a-env.txt"
 if grep -qF "$secret_marker" "$fixture_dir/a-env.txt"; then
   fail "Group A sandbox env contains secret value"
 fi
-grep -q '^HTTPS_PROXY=http://' "$fixture_dir/a-env.txt" || fail "Group A allow-all sandbox missing HTTPS_PROXY"
+if grep -qiE '^(https?|no|all)_proxy=' "$fixture_dir/a-env.txt"; then
+  fail "Group A allow-all sandbox carries a proxy variable; a new sandbox has none, its 443 reaches the broker transparently (ADR122 D6 item 8)"
+fi
 
 sandbox_exec "$sbx_a_allow" "curl -fsS --max-time 20 https://$echo_host$echo_path || printf 'ECHO_FETCH_FAILED'" "$fixture_dir/a-echo.txt"
 if grep -qF "ECHO_FETCH_FAILED" "$fixture_dir/a-echo.txt"; then
@@ -183,7 +186,7 @@ if grep -qF "ECHO_FETCH_FAILED" "$fixture_dir/a-echo.txt"; then
 fi
 grep -qiF "tok-$secret_marker" "$fixture_dir/a-echo.txt" \
   || fail "Group A allow-all sandbox did not receive injected credential header"
-pass "Group A allow-all sandbox received injected credential with zero secret in env"
+pass "Group A allow-all sandbox received injected credential with zero secret and no proxy variable in env"
 
 echo "==> 4. Verify Group B allow-all receives ZERO Group A credentials"
 sandbox_exec "$sbx_b_allow" "curl -fsS --max-time 20 https://$echo_host$echo_path" "$fixture_dir/b-echo.txt"
