@@ -311,3 +311,139 @@ func TestARolloutsAndACronJobsPlatformLinesReadAsRendersDo(t *testing.T) {
 		t.Errorf("MCP list_logs = %+v\nREST = %+v", mcpBody.Logs, rolloutRead)
 	}
 }
+
+// letGoCronRuns is a cron job's run facts: the runs status.runs has let go of
+// and the ones it still carries, all of which the store's facts keep.
+type letGoCronRuns struct {
+	appID string
+	runs  []appv1alpha1.CronRun
+	asked []string
+}
+
+func (f *letGoCronRuns) ListCronRunRecords(context.Context, string, string, []string, int) ([]store.CronRunRecord, error) {
+	return nil, nil
+}
+
+func (f *letGoCronRuns) CronRunRecord(context.Context, string, string) (store.CronRunRecord, bool, error) {
+	return store.CronRunRecord{}, false, nil
+}
+
+func (f *letGoCronRuns) CronRunsBetween(_ context.Context, appID string, _, _ time.Time, _ bool, _ int) ([]appv1alpha1.CronRun, error) {
+	f.asked = append(f.asked, appID)
+	if appID != f.appID {
+		return nil, nil
+	}
+	return f.runs, nil
+}
+
+// w6/393: a read of a window holding a run status.runs no longer carries
+// answers its `==> Cron job run started` and `==> Cron job run finished
+// successfully` from the run's facts, as Render's log carries every run's
+// for as long as it keeps the logs, on REST, GraphQL and MCP alike; a run
+// status still carries reads its lines once. Driven through NewServer, so the
+// logs service reads the store's cron run history the server wires.
+func TestACronJobsLetGoRunsReadTheirLinesOnEverySurface(t *testing.T) {
+	at := settledHour()
+	ws, crnID := "tea-a", ids.New(ids.CronJob)
+	job := appv1alpha1.CronJobName("job")
+	stamp := func(d time.Duration) string { return at.Add(d).Format(time.RFC3339) }
+	current := appv1alpha1.CronRun{Name: job + "-29999900", Status: appv1alpha1.CronRunSucceeded, StartedAt: stamp(time.Minute), FinishedAt: stamp(time.Minute + 8*time.Second)}
+	letGo := appv1alpha1.CronRun{Name: job + "-29998460", Status: appv1alpha1.CronRunSucceeded, StartedAt: stamp(-24*time.Hour + time.Minute), FinishedAt: stamp(-24*time.Hour + time.Minute + 4*time.Second)}
+	cron := &appv1alpha1.App{
+		ObjectMeta: metav1.ObjectMeta{Name: "job", Namespace: "default", Labels: map[string]string{core.LabelTenant: ws, store.LabelAppID: crnID}},
+		Spec:       appv1alpha1.AppSpec{Type: appv1alpha1.TypeCronJob, Schedule: "* * * * *"},
+		Status:     appv1alpha1.AppStatus{Runs: []appv1alpha1.CronRun{current}},
+	}
+	history := &letGoCronRuns{appID: crnID, runs: []appv1alpha1.CronRun{letGo, current}}
+	loki := httptest.NewServer(stubLoki{})
+	t.Cleanup(loki.Close)
+	base := &core.Base{Client: fakeClient(cron), Namespace: "default", Authz: &fakeChecker{allow: true}}
+	h, srv := serverWith(t, base, Deps{
+		CronRunHistory: history,
+		LogHistory:     logs.NewLokiSource(loki.URL, loki.Client()),
+		LogLabelValues: logs.NewLokiLabelValuesSource(loki.URL, loki.Client()),
+	})
+	runLines := []string{renderlog.PlatformStep.Line("Cron job run started"), renderlog.PlatformSuccess.Line("Cron job run finished successfully")}
+
+	type line struct {
+		ID, Message string
+		Labels      []struct{ Name, Value string }
+	}
+	read := func(t *testing.T, start, end time.Time) []line {
+		t.Helper()
+		q := url.Values{"ownerId": {ws}, "resource": {crnID}, "type": {"app"}, "instance": {""}, "direction": {"forward"}, "limit": {"100"},
+			"startTime": {start.Format(time.RFC3339)}, "endTime": {end.Format(time.RFC3339)}}
+		res := do(t, h, http.MethodGet, "/v1/logs?"+q.Encode(), testToken, "")
+		var body struct{ Logs []line }
+		if err := json.Unmarshal(res.Body.Bytes(), &body); res.Code != http.StatusOK || err != nil {
+			t.Fatalf("GET /v1/logs?%s = %d %s", q.Encode(), res.Code, res.Body.String())
+		}
+		return body.Logs
+	}
+	messages := func(lines []line) []string {
+		out := make([]string, len(lines))
+		for i, l := range lines {
+			out[i] = l.Message
+		}
+		return out
+	}
+
+	start, end := at.Add(-25*time.Hour), at.Add(-23*time.Hour)
+	rest := read(t, start, end)
+	if got := messages(rest); !slices.Equal(got, runLines) {
+		t.Fatalf("REST, the day before = %q\nwant the let-go run's lines %q", got, runLines)
+	}
+	for _, l := range rest {
+		if len(l.Labels) != 2 || l.Labels[0].Name != "resource" || l.Labels[1].Name != logs.LabelType || l.Labels[1].Value != logs.LogTypeApp {
+			t.Errorf("let-go run line %q labels = %+v, want resource and type app", l.Message, l.Labels)
+		}
+	}
+	if !slices.Contains(history.asked, crnID) {
+		t.Errorf("the store was asked for %v, want the cron job's id %s", history.asked, crnID)
+	}
+	if got := messages(read(t, at, at.Add(10*time.Minute))); !slices.Equal(got, runLines) {
+		t.Errorf("REST, status's window = %q\nwant its run's lines once %q", got, runLines)
+	}
+
+	body, _ := json.Marshal(map[string]string{"query": fmt.Sprintf(
+		`{ logs(resource: %q, type: "app", instance: [""], startTime: %q, endTime: %q, direction: "forward", limit: 100) { logs { id message type } } }`,
+		crnID, start.Format(time.RFC3339), end.Format(time.RFC3339))})
+	res := do(t, h, http.MethodPost, "/graphql", testToken, string(body))
+	var resp struct {
+		Data struct {
+			Logs struct {
+				Logs []struct{ ID, Message, Type string } `json:"logs"`
+			} `json:"logs"`
+		} `json:"data"`
+		Errors []any `json:"errors"`
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &resp); err != nil || len(resp.Errors) > 0 {
+		t.Fatalf("GraphQL = %s (%v)", res.Body.String(), err)
+	}
+	var gql []string
+	for i, row := range resp.Data.Logs.Logs {
+		gql = append(gql, row.Message)
+		if row.Type != logs.LogTypeApp || i >= len(rest) || row.ID != rest[i].ID {
+			t.Errorf("GraphQL row %+v, want type app and REST's id", row)
+		}
+	}
+	if !slices.Equal(gql, runLines) {
+		t.Errorf("GraphQL, the day before = %q\nwant %q", gql, runLines)
+	}
+
+	session := mcpSessionAs(t, srv, "alice")
+	mcpRes, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_logs", Arguments: map[string]any{
+		"resource": []string{crnID}, "type": []string{"app"}, "instance": []string{""}, "direction": "forward", "limit": 100,
+		"startTime": start.Format(time.RFC3339), "endTime": end.Format(time.RFC3339),
+	}})
+	if err != nil || mcpRes.IsError {
+		t.Fatalf("MCP list_logs = %v %+v", err, mcpRes)
+	}
+	var mcpBody struct{ Logs []line }
+	if err := json.Unmarshal([]byte(mcpRes.Content[0].(*mcp.TextContent).Text), &mcpBody); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.EqualFunc(mcpBody.Logs, rest, func(a, b line) bool { return a.ID == b.ID && a.Message == b.Message }) {
+		t.Errorf("MCP list_logs, the day before = %+v\nREST = %+v", mcpBody.Logs, rest)
+	}
+}

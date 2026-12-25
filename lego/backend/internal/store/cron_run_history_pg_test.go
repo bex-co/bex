@@ -18,6 +18,7 @@ package store
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -147,6 +148,93 @@ func TestPGCronRunsOverlappingWindow(t *testing.T) {
 	}
 	if want := []string{"web-crossing", "web-inside", "web-last"}; !slices.Equal(got, want) {
 		t.Fatalf("overlapping runs = %v, want %v", got, want)
+	}
+}
+
+// w6/393: a log read's window rebuilds, as status.runs carried them, the runs
+// whose run line falls in it: a run whole when one of its lines does, an end
+// in whole seconds judged at the close of its second, as cronRunLines writes
+// it, the window's limit read from the end its direction names.
+func TestPGCronRunsBetweenRebuildsTheRunsALogWindowHolds(t *testing.T) {
+	s, ctx := newBillingTestStore(t)
+	_, appID := seedDiskApp(t, ctx, s)
+	_, otherID := seedDiskApp(t, ctx, s)
+	hour := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
+	at := func(d time.Duration) string { return hour.Add(d).Format(time.RFC3339) }
+	three, killed := int32(3), int32(137)
+	runs := []appv1alpha1.CronRun{
+		{Name: "web-29960000", Status: appv1alpha1.CronRunSucceeded, StartedAt: at(0), FinishedAt: at(6 * time.Second)},
+		{Name: "web-29960001", Status: appv1alpha1.CronRunFailed, StartedAt: at(time.Minute), FinishedAt: at(time.Minute + 2*time.Second),
+			FailureReason: appv1alpha1.CronRunReasonNonZeroExit, ExitCode: &three},
+		// Started, and let go of before its end was seen.
+		{Name: "web-29960002", Status: appv1alpha1.CronRunRunning, StartedAt: at(2 * time.Minute)},
+		// A manual run canceled before it started.
+		{Name: "web-manual-1766570580", Status: appv1alpha1.CronRunCanceled, FinishedAt: at(3 * time.Minute)},
+		{Name: "web-29960004", Status: appv1alpha1.CronRunFailed, StartedAt: at(4 * time.Minute), FinishedAt: at(4*time.Minute + 30*time.Second),
+			FailureReason: appv1alpha1.CronRunReasonOOMKilled, ExitCode: &killed, MemoryLimit: "512Mi"},
+	}
+	var facts []ServiceEventFact
+	for _, run := range runs {
+		facts = append(facts, cronRunFactsWithImage(appID, run, "")...)
+		facts = append(facts, cronRunFactsWithImage(otherID, run, "")...)
+	}
+	if err := s.InsertServiceEventFacts(ctx, facts); err != nil {
+		t.Fatalf("insert facts: %v", err)
+	}
+	between := func(since, end time.Time, forward bool, limit int) []appv1alpha1.CronRun {
+		t.Helper()
+		got, err := s.CronRunsBetween(ctx, appID, since, end, forward, limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	names := func(runs []appv1alpha1.CronRun) []string {
+		out := make([]string, len(runs))
+		for i, r := range runs {
+			out[i] = r.Name
+		}
+		return out
+	}
+
+	// Each run comes back as status carried it, but for what its facts do not
+	// keep: a run let go of before its end has no status, and the memory limit
+	// an OOM-killed run names is not read.
+	want := slices.Clone(runs)
+	want[2].Status = ""
+	want[4].MemoryLimit = ""
+	got := between(hour.Add(-time.Hour), time.Time{}, true, 100)
+	if len(got) != len(want) {
+		t.Fatalf("the hour's runs = %v, want %v", names(got), names(want))
+	}
+	for i := range want {
+		if !reflect.DeepEqual(got[i], want[i]) {
+			t.Errorf("run %d = %+v\nwant %+v", i, got[i], want[i])
+		}
+	}
+
+	for _, c := range []struct {
+		name       string
+		since, end time.Duration
+		forward    bool
+		limit      int
+		want       []string
+	}{
+		{"its end held into a window opening within its second", 6*time.Second + 500*time.Millisecond, 50 * time.Second, true, 100, []string{"web-29960000"}},
+		{"a window opening after that second", 7 * time.Second, 50 * time.Second, true, 100, nil},
+		{"a window closing on its start", -time.Minute, 0, true, 100, []string{"web-29960000"}},
+		{"a window closing within its end's second", time.Second, 6*time.Second + 500*time.Millisecond, true, 100, nil},
+		{"the oldest line", -time.Hour, time.Hour, true, 1, []string{"web-29960000"}},
+		{"the oldest three lines", -time.Hour, time.Hour, true, 3, []string{"web-29960000", "web-29960001"}},
+		{"the newest line", -time.Hour, time.Hour, false, 1, []string{"web-29960004"}},
+		{"the newest three lines", -time.Hour, time.Hour, false, 3, []string{"web-manual-1766570580", "web-29960004"}},
+	} {
+		if got := names(between(hour.Add(c.since), hour.Add(c.end), c.forward, c.limit)); !slices.Equal(got, c.want) {
+			t.Errorf("%s = %v, want %v", c.name, got, c.want)
+		}
+	}
+	if got := between(hour.Add(-time.Hour), time.Time{}, true, 0); got != nil {
+		t.Errorf("a zero limit = %v, want none", names(got))
 	}
 }
 

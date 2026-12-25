@@ -2124,7 +2124,7 @@ func (s *Service) synthesizeProgress(ctx context.Context, q LogQuery, resource s
 	}
 	merged := entries
 	if rollout {
-		for _, e := range cronRunLines(pc.runs) {
+		for _, e := range cronRunLines(s.cronRunsRead(ctx, q, resource, pc)) {
 			if q.keepProgressLine(DeployProgress{}, e, false) {
 				merged = append(merged, e)
 			}

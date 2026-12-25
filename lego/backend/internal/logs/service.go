@@ -355,6 +355,10 @@ type Service struct {
 	// derived from deploy rows, merged into explicit type=build reads and the
 	// live build tail. nil => no synthesis (byte-identical prior behavior).
 	DeployProgress DeployProgressSource
+	// CronRuns, when wired, reads a cron job's runs that status.runs has let
+	// go of, so a read writes their run lines too (w6/393). nil => a read
+	// writes the lines of status.runs alone.
+	CronRuns CronRunSource
 	// Projects lists a project's resources for its log views (w3/m505);
 	// nil => a project-scoped read answers ErrProjectLogsUnavailable.
 	Projects ProjectResources

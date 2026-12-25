@@ -83,6 +83,11 @@ func (f *fakeCronRunHistory) CronRunRecord(_ context.Context, appID, runID strin
 	return store.CronRunRecord{}, false, nil
 }
 
+// CronRunsBetween is the logs service's read; the apps service makes none.
+func (f *fakeCronRunHistory) CronRunsBetween(context.Context, string, time.Time, time.Time, bool, int) ([]appv1alpha1.CronRun, error) {
+	return nil, errors.New("the apps service reads no log window")
+}
+
 // cronWithHistory is a cron job whose status holds its ten newest runs (the
 // newest still running) and whose facts hold those plus five evicted ones: a
 // canceled-before-start manual run among them, and the only success.

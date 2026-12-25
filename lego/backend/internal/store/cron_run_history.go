@@ -24,6 +24,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // CronRunRecord is one finished cron run rebuilt from its durable
@@ -49,6 +51,12 @@ type CronRunHistory interface {
 	ListCronRunRecords(ctx context.Context, appID, after string, exclude []string, limit int) ([]CronRunRecord, error)
 	// CronRunRecord finds one run by id; ok is false when it has no outcome.
 	CronRunRecord(ctx context.Context, appID, runID string) (CronRunRecord, bool, error)
+	// CronRunsBetween rebuilds, as status.runs carried them, the runs whose
+	// started or finished line falls in a log read's window [since, end] (a
+	// zero end is open): the runs of at most limit of those lines, the oldest
+	// when forward, else the newest. A log read writes the run lines of the
+	// runs status has let go of from these (w6/393).
+	CronRunsBetween(ctx context.Context, appID string, since, end time.Time, forward bool, limit int) ([]appv1alpha1.CronRun, error)
 }
 
 // cronRunEffectiveStartSQL chooses the run's app container start when tracked
@@ -121,6 +129,116 @@ WHERE a.app_id = $1 AND a.run_id = $2 AND a.run_id <> ''
   AND a.fact_type IN ('cron_job_run_started', 'cron_job_run_ended')
 ORDER BY (a.fact_type = 'cron_job_run_ended') DESC
 LIMIT 1`
+
+// cronRunsBetweenFormat reads the run facts whose log line falls in a read's
+// window [$2, $3] by the app_at index, at most $4 of them from the end %[1]s
+// orders first, then each one's run whole, its two facts by primary key, so
+// a run with one fact outside the window still reads both. A run's line is
+// written at its fact's instant, except that an end in whole seconds is held
+// to the close of its second, after the run's own output (cronRunLines,
+// lego/backend/internal/logs): such an end a second before the window opens
+// still writes a line in it, and one in the window's last second does not.
+// The open upper bound is 'infinity' rather than an OR, which a generic plan
+// would keep as a filter instead of an index bound.
+const cronRunsBetweenFormat = `
+WITH hit AS MATERIALIZED (
+  SELECT f.source_key, f.fact_type
+  FROM service_event_facts f
+  WHERE f.app_id = $1
+    AND f.fact_type IN ('` + string(EventFactCronRunStarted) + `', '` + string(EventFactCronRunEnded) + `')
+    AND f.at >= $2::timestamptz - interval '1 second' AND f.at <= COALESCE($3::timestamptz, 'infinity')
+    AND CASE WHEN f.fact_type = '` + string(EventFactCronRunEnded) + `' AND f.at = date_trunc('second', f.at)
+          THEN f.at + interval '1 second' - interval '1 microsecond' ELSE f.at END
+        BETWEEN $2 AND COALESCE($3::timestamptz, 'infinity')
+  ORDER BY f.at %[1]s, f.source_key %[1]s
+  LIMIT $4
+), run AS (
+  SELECT DISTINCT left(h.source_key, -length(CASE h.fact_type
+    WHEN '` + string(EventFactCronRunStarted) + `' THEN ':` + cronRunStarted + `' ELSE ':` + cronRunEnded + `' END)) AS key
+  FROM hit h
+)
+SELECT r.key, s.at, e.at, COALESCE(e.status, ''), COALESCE(e.reason_code, ''), e.exit_code
+FROM run r
+LEFT JOIN service_event_facts s ON s.source_key = r.key || ':` + cronRunStarted + `'
+LEFT JOIN service_event_facts e ON e.source_key = r.key || ':` + cronRunEnded + `'
+ORDER BY COALESCE(s.at, e.at), r.key`
+
+var (
+	cronRunsBetweenNewestFirst = fmt.Sprintf(cronRunsBetweenFormat, "DESC")
+	cronRunsBetweenOldestFirst = fmt.Sprintf(cronRunsBetweenFormat, "ASC")
+)
+
+func (s *PGStore) CronRunsBetween(ctx context.Context, appID string, since, end time.Time, forward bool, limit int) ([]appv1alpha1.CronRun, error) {
+	if limit < 1 {
+		return nil, nil
+	}
+	query := cronRunsBetweenNewestFirst
+	if forward {
+		query = cronRunsBetweenOldestFirst
+	}
+	var upper *time.Time
+	if !end.IsZero() {
+		upper = &end
+	}
+	rows, err := s.Pool.Query(ctx, query, appID, since, upper, limit)
+	if err != nil {
+		return nil, fmt.Errorf("cron runs of %s in [%s, %s]: %w", appID, since, end, err)
+	}
+	defer rows.Close()
+	var out []appv1alpha1.CronRun
+	for rows.Next() {
+		var (
+			key, status, reason string
+			started, finished   *time.Time
+			exitCode            *int32
+		)
+		if err := rows.Scan(&key, &started, &finished, &status, &reason, &exitCode); err != nil {
+			return nil, err
+		}
+		run := appv1alpha1.CronRun{Name: strings.TrimPrefix(key, "cron:"+appID+":"), Status: cronRunStatus(status),
+			FailureReason: cronRunFailureReason(reason), ExitCode: exitCode}
+		if started != nil {
+			run.StartedAt = started.UTC().Format(time.RFC3339Nano)
+		}
+		if finished != nil {
+			run.FinishedAt = finished.UTC().Format(time.RFC3339Nano)
+		}
+		out = append(out, run)
+	}
+	return out, rows.Err()
+}
+
+// cronRunStatus is a cron_job_run_ended fact's status as status.runs names
+// it; "" for a run with no recorded end.
+func cronRunStatus(status string) string {
+	switch status {
+	case EventStatusSucceeded:
+		return appv1alpha1.CronRunSucceeded
+	case EventStatusFailed:
+		return appv1alpha1.CronRunFailed
+	case EventStatusCanceled:
+		return appv1alpha1.CronRunCanceled
+	}
+	return ""
+}
+
+// cronRunFailureReason reads back the reason code cronRunFactsWithImage
+// recorded for a failed run (RunFailureReasonCode, and the image pull's).
+func cronRunFailureReason(code string) string {
+	switch code {
+	case EventReasonNonZeroExit:
+		return appv1alpha1.CronRunReasonNonZeroExit
+	case EventReasonOOMKilled:
+		return appv1alpha1.CronRunReasonOOMKilled
+	case EventReasonEvicted:
+		return appv1alpha1.CronRunReasonEvicted
+	case EventReasonTimedOut:
+		return appv1alpha1.CronRunReasonDeadlineExceeded
+	case EventReasonImagePullBackoff:
+		return appv1alpha1.CronRunReasonImagePullFailed
+	}
+	return ""
+}
 
 func (s *PGStore) ListCronRunRecords(ctx context.Context, appID, after string, exclude []string, limit int) ([]CronRunRecord, error) {
 	if limit < 1 {

@@ -20,6 +20,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -617,6 +618,75 @@ func TestACronRunsEndingNamesHowItEnded(t *testing.T) {
 	}
 	if lines[0].idOwner != ids.Derive(ids.CronRun, "job-2") {
 		t.Errorf("a run line's id names %q, want the run's public id", lines[0].idOwner)
+	}
+}
+
+// w6/393: a read of a window holding runs status.runs has let go of writes
+// their run lines from the runs' facts, as Render's log carries every run's
+// for as long as it keeps the logs. The source is asked for the read's own
+// window, direction and limit; a run both name reads its lines once, from
+// status; a source that fails reads status alone.
+func TestACronJobsLetGoRunsReadTheirLines(t *testing.T) {
+	base := time.Date(2026, 12, 24, 17, 0, 0, 0, time.UTC)
+	app, _ := cronApp(base)
+	job := appv1alpha1.CronJobName(app.Name)
+	at := func(d time.Duration) string { return base.Add(d).Format(time.RFC3339) }
+	three := int32(3)
+	dayBefore := []appv1alpha1.CronRun{
+		{Name: job + "-29958560", Status: appv1alpha1.CronRunSucceeded, StartedAt: at(-24 * time.Hour), FinishedAt: at(-24*time.Hour + 6*time.Second)},
+		{Name: job + "-29958561", Status: appv1alpha1.CronRunFailed, StartedAt: at(-24*time.Hour + time.Minute), FinishedAt: at(-24*time.Hour + time.Minute + 2*time.Second),
+			FailureReason: appv1alpha1.CronRunReasonNonZeroExit, ExitCode: &three},
+	}
+	type call struct {
+		resource   string
+		since, end time.Time
+		forward    bool
+		limit      int
+	}
+	var calls []call
+	var sourceErr error
+	svc := newService(nil, app)
+	loki := newFrontendLoki(t)
+	svc.History = NewLokiSource(loki.srv.URL, loki.srv.Client())
+	svc.CronRuns = func(_ context.Context, resource string, since, end time.Time, forward bool, limit int) ([]appv1alpha1.CronRun, error) {
+		calls = append(calls, call{resource, since, end, forward, limit})
+		if sourceErr != nil {
+			return nil, sourceErr
+		}
+		// The facts also hold the runs status still carries.
+		return append(slices.Clone(dayBefore), app.Status.Runs[1:]...), nil
+	}
+	read := func(start, end time.Time, filters url.Values) []string {
+		t.Helper()
+		return renderLogMessages(renderLogList{Logs: rolloutREST(t, svc, cronLinesRes, start.Format(time.RFC3339), end.Format(time.RFC3339), filters)})
+	}
+
+	yesterday, yesterdayEnd := base.Add(-25*time.Hour), base.Add(-23*time.Hour)
+	want := []string{rendersRunStarted, rendersRunSucceeded, rendersRunStarted, "==> Cron job run failed: exited with status 3"}
+	if got := read(yesterday, yesterdayEnd, url.Values{"instance": {""}}); !slices.Equal(got, want) {
+		t.Fatalf("the day before's instance= = %q\nwant the let-go runs' lines %q", got, want)
+	}
+	if len(calls) != 1 || calls[0].resource != cronLinesRes || !calls[0].since.Equal(yesterday) || !calls[0].end.Equal(yesterdayEnd) || !calls[0].forward || calls[0].limit < 100 {
+		t.Errorf("the source was asked %+v, want the read's resource, window, direction and limit once", calls)
+	}
+	calls = nil
+	if got := read(yesterday, yesterdayEnd, url.Values{"instance": {""}, "direction": {"backward"}}); len(got) != len(want) || len(calls) != 1 || calls[0].forward {
+		t.Errorf("a backward read = %q, asking %+v; want the same lines, the source asked for the newest", got, calls)
+	}
+
+	// Status's runs read their lines once, beside none of the day before's.
+	today, todayEnd := base.Add(-time.Minute), base.Add(10*time.Minute)
+	statusLines := []string{rendersRunStarted, rendersRunSucceeded, rendersRunStarted, runFailedLine, rendersRunStarted}
+	if got := read(today, todayEnd, url.Values{"instance": {""}}); !slices.Equal(got, statusLines) {
+		t.Errorf("today's instance= = %q\nwant status's runs' lines once %q", got, statusLines)
+	}
+
+	sourceErr = errors.New("store down")
+	if got := read(today, todayEnd, url.Values{"instance": {""}}); !slices.Equal(got, statusLines) {
+		t.Errorf("a failing source's today = %q, want status's lines %q", got, statusLines)
+	}
+	if got := read(yesterday, yesterdayEnd, url.Values{"instance": {""}}); len(got) != 0 {
+		t.Errorf("a failing source's day before = %q, want none", got)
 	}
 }
 

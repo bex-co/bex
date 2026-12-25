@@ -19,6 +19,7 @@ package logs
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -96,6 +97,33 @@ func cronRunEnding(run appv1alpha1.CronRun) string {
 		return cronRunCanceledLine
 	}
 	return ""
+}
+
+// CronRunSource lists a cron job's runs, as status.runs carried them, whose
+// started or finished line falls in [since, end] (a zero end is open): the
+// runs of at most limit of those lines, the oldest when forward, else the
+// newest. The resource key is the public crn- id, the store's app_id.
+type CronRunSource func(ctx context.Context, resource string, since, end time.Time, forward bool, limit int) ([]appv1alpha1.CronRun, error)
+
+// cronRunsRead is a cron job's runs whose lines a windowed read of q can
+// keep: status.runs, and the runs it has let go of, read from their facts
+// (w6/393), status's record winning by Job name. A source error reads
+// status.runs alone: narration never breaks a read.
+func (s *Service) cronRunsRead(ctx context.Context, q LogQuery, resource string, pc progressContext) []appv1alpha1.CronRun {
+	if s.CronRuns == nil || pc.serviceType != appv1alpha1.TypeCronJob {
+		return pc.runs
+	}
+	past, err := s.CronRuns(ctx, resource, q.readFrom(), q.End, q.Direction == DirectionForward, int(lokiLimit(q)))
+	if err != nil {
+		return pc.runs
+	}
+	runs := slices.Clone(pc.runs)
+	for _, run := range past {
+		if !slices.ContainsFunc(pc.runs, func(r appv1alpha1.CronRun) bool { return r.Name == run.Name }) {
+			runs = append(runs, run)
+		}
+	}
+	return runs
 }
 
 // appCronRuns is a cron job's run history, nil for every other App.

@@ -1194,6 +1194,11 @@ func NewServer(base *core.Base, d Deps) *Server {
 		exportSigner = postgres.NewS3ExportSigner(base.Client)
 	}
 	logSvc := &logs.Service{Base: base, PodLogs: d.PodLogs, PodLogsFollow: d.PodLogsFollow, History: d.LogHistory, LabelValues: d.LogLabelValues, FirstLines: d.LogFirstLines, BuildNamespace: d.DeployBuildNamespace}
+	// A cron job's runs past status.runs write their run lines from their
+	// facts (w6/393).
+	if d.CronRunHistory != nil {
+		logSvc.CronRuns = d.CronRunHistory.CronRunsBetween
+	}
 	// A one-off job's lines are read by its id through its service (w6/m998).
 	if d.JobStore != nil {
 		logSvc.Jobs = d.JobStore
