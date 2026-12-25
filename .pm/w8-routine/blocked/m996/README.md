@@ -23,7 +23,7 @@ Total: **10 tasks, about 6h45m**.
 
 1. On production, in `bex-canary` as the QA user, one disposable sandbox gets more than 50 events: a create, then more than 50 commands with `bex sandboxes exec`. Its drawer's Events tab opens scrolled to its end, with the newest command's card at the bottom and the Created card not loaded. Scrolling to the top shows "Loading earlier events", then the earlier cards above, with the Created card first and the cards in view not moved. No day divider is drawn while every card is from one day. An expanded card's last row is Time, in the reader's zone. No **Load earlier events** button is shown.
 2. `sandbox-drawer.test.tsx` covers each part, and each test fails with its part reverted: the order oldest first, the panel opened at its end, a polled event at the end kept in view, the load within 20 px of the top and not further down, the cards in view kept where they were as a page lands, "Loading earlier events" and no line for a failed page, which the next scroll to the top reads again (Render's shows none, t001), no button, no divider for one day and one per day across days, and the Time row last on each card kind t001 names (a lifecycle card with Duration, Ran for or a failure row; a command; a snapshot).
-3. The loading frame draws what the loaded tab draws for a fresh sandbox under the new rules (t004).
+3. The loading frame draws what the loaded tab draws for a fresh sandbox under the new rules (t004). Superseded 2026-12-25 by [w8-routine/515](../../done/515.md): the frame is now Render's three skeleton rows (`qB`), as parity asks.
 4. Every new string is in all eight locales of `dashboard/src/features/sandbox-group-pages/locales/`, and a string the change leaves unused (`sandboxGroupPages.loadEarlierEvents`) is gone from all eight.
 5. `docs/render-artifacts/sandbox-groups.md` § Lifecycle events: the fold records Render's order, load, dividers and Time row from t001. Its "The order and the Time row" bullet under **What bex does** says bex draws them as Render does, or names each difference that is left with its item.
 
@@ -40,7 +40,7 @@ Total: **10 tasks, about 6h45m**.
 
 - t001 to t005, t008 and t009 are done: the ledger re-read, the order and the panel's end, the load near the top, the dividers and the frame, the Time row in eight locales, `/simplify` and the tests with twenty mutation spot-checks. DoD 2 to 5 hold on `main`; DoD 2's "error line" reads as Render's panel has none (t001).
 - Beyond the plan, as Render's panel does (t001): Return to Bottom away from the end, the reader's place kept across tabs, every card opening (a command with no full command on its summary), and the summary's tooltip as the log explorer's timestamp card with From previous. The earlier pages now stay under a newer event (`lib/event-pages.ts`), which the polled newest page used to drop.
-- Drift filed: [w8-routine/514](../../done/514.md) (Render's read-ahead and page sizes) and [w8-routine/515](../../515.md) (Render's three-row loading state).
+- Drift filed: [w8-routine/514](../../done/514.md) (Render's read-ahead and page sizes) and [w8-routine/515](../../done/515.md) (Render's three-row loading state).
 
 ## Parked again (2026-12-25)
 

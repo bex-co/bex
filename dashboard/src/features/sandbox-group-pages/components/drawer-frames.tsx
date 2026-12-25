@@ -6,6 +6,7 @@ import {
 import { SheetHeader } from "@/common/components/ui/sheet";
 import { Tabs, TabsList, TabsTrigger } from "@/common/components/ui/tabs";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { cn } from "@/common/lib/utils/utils";
 import type { en } from "@/i18n";
 import { LogPanelSkeleton } from "@/features/logs/components/log-panel-skeleton";
 import {
@@ -150,39 +151,42 @@ export function DetailRowsFrame({ rows }: { rows: readonly DetailRowFrame[] }) {
 }
 
 /**
- * The Events tab while the events load: a fresh sandbox's first page, its
- * Created and its Ready, as the fold draws it: one Created card
- * (foldTimeline, w8-routine/m994), under no day divider, as every card is
- * from one day (w8-routine/m996).
+ * The Events tab while its first page loads: Render's three skeleton rows
+ * (`qB`, bundle `index-D8BgFBVb.js` of 2026-12-25, w8-routine/515) rather
+ * than a ready card, each a card's height with its marker on the rail, a bar
+ * for its title and one for its time, in a list named "Loading events" and
+ * marked busy, as Render's is.
  */
 export function EventsFrame() {
   const { t } = useTranslations();
   return (
     // Under the panel's top inset, where the loaded cards start.
     <div className="pt-6" data-skeleton-region="events-list">
-      <LoadingStatus label="sandboxGroupPages.loadingEvents" />
-      <ol className={TIMELINE_LIST} aria-hidden="true">
-        <EventRowFrame label={t("sandboxGroupPages.eventCreated")} />
+      <ol
+        className={TIMELINE_LIST}
+        aria-busy="true"
+        aria-label={t("sandboxGroupPages.loadingEvents")}
+      >
+        {[0, 1, 2].map((row) => (
+          <li key={row} className={TIMELINE_ROW}>
+            <div aria-hidden="true" className={TIMELINE_SUMMARY}>
+              {/* Opaque under the pulsing marker, so the rail never shows
+                  through it. */}
+              <span className="bg-background flex size-2 shrink-0">
+                <Skeleton className="size-2 rounded-full" />
+              </span>
+              <Skeleton className="h-3.5 w-20" />
+            </div>
+            <div
+              aria-hidden="true"
+              className={cn(TIMELINE_TIME, "flex h-5 items-center")}
+            >
+              <Skeleton className="h-3.5 w-16" />
+            </div>
+          </li>
+        ))}
       </ol>
     </div>
-  );
-}
-
-function EventRowFrame({ label }: { label: string }) {
-  return (
-    <li className={TIMELINE_ROW}>
-      <div className={TIMELINE_SUMMARY}>
-        <span className="bg-accent size-2 shrink-0 rounded-full" />
-        <span className="relative font-medium">
-          <ReservedText>{label}</ReservedText>
-        </span>
-      </div>
-      <span className={TIMELINE_TIME}>
-        <span className="relative">
-          <ReservedText>00:00:00</ReservedText>
-        </span>
-      </span>
-    </li>
   );
 }
 

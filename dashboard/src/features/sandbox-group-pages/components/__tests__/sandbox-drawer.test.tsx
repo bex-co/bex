@@ -1067,23 +1067,31 @@ describe("SandboxDrawer's loading frames (w1/m658 t009)", () => {
     };
   });
 
-  it("holds a new sandbox's folded Created card while its events load", () => {
+  // w8-routine/515: Render's `qB` (bundle index-D8BgFBVb.js, 2026-12-25), a
+  // busy list named "Loading events" of three rows: a marker, a w-20 bar and
+  // a w-16 bar. bex draws each at its own card's height.
+  it("draws Render's three skeleton rows while its events load", () => {
     state.events = { events: [], loading: true, hasMore: false };
     const { rerender } = render(drawer("events"));
     const dialog = screen.getByRole("dialog");
-    expect(within(dialog).getByRole("status")).toHaveTextContent(
-      "Loading events",
-    );
-    const timelineLayout = () =>
-      [...dialog.querySelector("ol")!.children].map((row) => ({
-        row: row.className,
-        summaryHeight: row.firstElementChild?.classList.contains("min-h-9"),
-        timeColumns: row.children[1]?.classList.contains("tabular-nums"),
-      }));
-    // The one Created card its Created and Ready fold into, under no day
-    // divider, as a fresh sandbox's cards are all from one day.
-    const loading = timelineLayout();
-    expect(loading).toHaveLength(1);
+    const frame = within(dialog).getByRole("list", { name: "Loading events" });
+    expect(frame).toHaveAttribute("aria-busy", "true");
+    const rowLayout = (row: Element) => ({
+      row: row.className,
+      summaryHeight: row.firstElementChild?.classList.contains("min-h-9"),
+      timeColumns: row.children[1]?.classList.contains("tabular-nums"),
+    });
+    const rows = [...frame.children];
+    expect(rows).toHaveLength(3);
+    for (const row of rows) {
+      expect(
+        [...row.querySelectorAll("[data-slot=skeleton]")].map(
+          (bar) => bar.className.match(/\b(size-2|w-20|w-16)\b/)?.[1],
+        ),
+      ).toEqual(["size-2", "w-20", "w-16"]);
+      expect(row.textContent).toBe("");
+    }
+    const loading = rows.map(rowLayout);
 
     state.events = {
       events: [LIFECYCLE("evt-2", "READY"), LIFECYCLE("evt-1", "CREATED")],
@@ -1094,8 +1102,16 @@ describe("SandboxDrawer's loading frames (w1/m658 t009)", () => {
       earlierFailed: false,
     };
     rerender(drawer("events"));
-    expect(within(dialog).queryByRole("status")).toBeNull();
-    expect(timelineLayout()).toEqual(loading);
+    expect(
+      within(dialog).queryByRole("list", { name: "Loading events" }),
+    ).toBeNull();
+    const cards = [...dialog.querySelector("ol")!.children];
+    expect(cards).toHaveLength(1);
+    // Each skeleton row has a loaded card's box: its row, its 36 px summary
+    // and its time column.
+    expect(loading).toEqual(
+      Array.from({ length: 3 }, () => rowLayout(cards[0])),
+    );
   });
 
   it("draws the ready header and tab bar while the sandbox loads", () => {
