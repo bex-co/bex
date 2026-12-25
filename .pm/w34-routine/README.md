@@ -564,3 +564,5 @@
 - [ ] **607** — [Tool texts that send an agent to the wrong id, or to a tool its endpoint does not have](607.md) (~45m; minor) ← from `/qa-find-bugs-mcp w34-routine` 2026-12-25
 - [ ] **608** — [`deploy` and `sync_blueprint` answer a database's `status` as `""` or `Ready`, where `get_postgres`, which they say to poll, answers `creating` or `available`](608.md) (~30m; minor) ← from `/qa-find-bugs-mcp w34-routine` 2026-12-25
 - [ ] **609** — [Two not-found answers name a database table: `tenant_member not found` and `blueprint_sync not found`](609.md) (~20m; minor) ← from `/qa-find-bugs-mcp w34-routine` 2026-12-25
+- [ ] **610** — [The MCP QA skill lets a run probe settings that already exist on a production workspace, and one probe made `bex-canary` public to its organization for 22 seconds](610.md) (~40m; minor) ← follow-up from routine `mcp-qa`, 2026-12-25
+- [ ] **611** — [`scripts/qa-mcp.py` hides part of ordinary field names: `sandbox_memory_gb_seconds` prints as `sandbox_mem[REDACTED]`](611.md) (~15m; trivial) ← follow-up from routine `mcp-qa`, 2026-12-25
