@@ -34,6 +34,8 @@ TEMPLATES="scripts/dev-env"
 # keychain must not hang a chart pull. Repo cache and KUBECONFIG are untouched.
 # shellcheck source=lib/helm-isolated.sh
 . scripts/lib/helm-isolated.sh
+# The image builds ask no credential store either (w42-routine/026).
+isolate_docker
 # Production's chart pins (deploy/helm-artifacts.lock), sha-checked (w2/m295 t003).
 # shellcheck source=lib/helm-pinned.sh
 . scripts/lib/helm-pinned.sh

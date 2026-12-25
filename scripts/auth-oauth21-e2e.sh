@@ -113,6 +113,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=scripts/lib/mcp-session.sh
 source scripts/lib/mcp-session.sh
+# Pulls ask no credential store: on a Mac that opens a password dialog.
+# shellcheck source=scripts/lib/helm-isolated.sh
+. scripts/lib/helm-isolated.sh
+isolate_docker
 
 NET=bexoauth-e2e
 # bex's patched Hydra build (deploy/hydra, w4/m743): production's image.

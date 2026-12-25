@@ -157,9 +157,9 @@ mkdir -p "$repo/scripts" "$repo/dashboard" "$repo/docs" "$repo/.github/scripts" 
 cp "$root/scripts/ship-gates.sh" "$root/scripts/backend_gate.py" "$root/scripts/operator_gate.py" "$root/scripts/dashboard_test_selection.py" "$root/scripts/repo-artifact-guard.sh" "$root/scripts/ci_test_inputs.py" "$root/scripts/gitleaks.sh" "$root/scripts/manifest_flag_guard.py" "$root/scripts/migration_order_guard.py" "$root/scripts/pm-board-validate.py" "$root/scripts/pm_gates.py" "$root/scripts/pm_numbers.py" "$root/scripts/secret-argv-validate.sh" "$root/scripts/production-secrets.txt" "$root/scripts/workspace_id_guard.py" "$root/scripts/board_ref_guard.py" "$root/scripts/env-example-validate.sh" "$root/scripts/agent-context-budget.py" "$repo/scripts/"
 cp "$root/scripts/docs-links-validate.sh" "$root/scripts/adr018-owners.py" "$root/scripts/render-ledger-owners.py" "$root/scripts/kind-kubeconfig-validate.sh" "$repo/scripts/"
 cp "$root/scripts/go_lint_gate.py" "$root/scripts/heavy_lock.py" "$root/scripts/envtest_procs.py" "$repo/scripts/"
-# The gate sources its ~/.local/toolchains lookup from scripts/lib/.
+# The gate sources its ~/.local/toolchains lookup and docker isolation from scripts/lib/.
 mkdir -p "$repo/scripts/lib"
-cp "$root/scripts/lib/toolchains-path.sh" "$root/scripts/lib/parity_ledger_owners.py" "$repo/scripts/lib/"
+cp "$root/scripts/lib/toolchains-path.sh" "$root/scripts/lib/helm-isolated.sh" "$root/scripts/lib/parity_ledger_owners.py" "$repo/scripts/lib/"
 # Gate 24 reads the board, the ADR018 sections and the three Render ledgers.
 mkdir -p "$repo/.pm/w9/done" "$repo/docs/ADR018" "$repo/docs/render-artifacts"
 echo '# Owner' | tee "$repo/.pm/w9/001.md" >"$repo/.pm/w9/002.md"
@@ -697,11 +697,12 @@ fi
 [ "\$*" != "\${CLI_FAIL:-}" ] || exit 1
 exit 0
 STUB
+# A run that could ask the caller's credential store fails (w42-routine/026).
 cat >"$tmp/clistub/docker" <<STUB
 #!/bin/sh
 echo "\$*" >>"$tmp/docker.log"
 case "\$1" in
-  run) [ ! -e "$tmp/docker-run-fails" ] || exit 1 ;;
+  run) grep -q bex-anonymous.invalid "\$DOCKER_CONFIG/config.json" && [ ! -e "$tmp/docker-run-fails" ] || exit 1 ;;
   exec) [ ! -e "$tmp/docker-not-ready" ] || exit 1 ;;
 esac
 exit 0

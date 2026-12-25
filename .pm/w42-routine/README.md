@@ -35,4 +35,5 @@
 - [x] [023](done/023.md) — Mobile: a swipe to the right opens the drawer from the middle of the screen
 - [x] [024](done/024.md) — Mobile QA tooling: `type` says "typed" while a macOS password dialog swallows the keys
 - [ ] [025](blocked/025.md) — **BLOCKED (the user answers or closes the keychain password dialog that is open on the Mac; then a worker runs the pass)** — Mobile QA: a full signed-in pass once the Mac's password dialog is closed
-- [ ] [026](026.md) — Our own test scripts open the keychain password dialog that stops mobile QA
+- [x] [026](done/026.md) — Our own test scripts open the keychain password dialog that stops mobile QA
+- [ ] [027](027.md) — The Python and Go tests that start containers still ask the keychain when run by hand

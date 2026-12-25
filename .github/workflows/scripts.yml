@@ -246,7 +246,7 @@ jobs:
           scripts/verify-static-site-security.sh scripts/verify-static-site-security.test.sh
           scripts/samples-lifecycle.sh scripts/samples-lifecycle.test.sh
           scripts/stale-key-name-validate.sh scripts/stale-key-name-validate.test.sh
-          scripts/mock-cluster.sh scripts/mock-cluster.test.sh scripts/lib/helm-isolated.sh
+          scripts/mock-cluster.sh scripts/mock-cluster.test.sh scripts/lib/helm-isolated.sh scripts/helm-isolated.test.sh
           scripts/build-toolchain-freshness.sh scripts/build-toolchain-freshness.test.sh
           scripts/go-line-smoke.sh scripts/go-line-smoke.test.sh
           scripts/rust-line-smoke.sh scripts/rust-line-smoke.test.sh

@@ -26,6 +26,7 @@ on:
       - "lego/cli/go.sum"
       - "scripts/s3-contract.sh"
       - "scripts/s3-contract-boto3.py"
+      - "scripts/lib/helm-isolated.sh"
       - "scripts/ci-fetch-verified.sh"
       - "deploy/gitops/charts/traefik-plugins/s3metadatacase/**"
       - "deploy/gitops/base/values/traefik.values.yaml"

@@ -371,6 +371,11 @@ fi
 # shellcheck source=lib/toolchains-path.sh
 . "$root/scripts/lib/toolchains-path.sh"
 toolchains_path npx yarn go
+# No suite here needs a registry login (CI has none), so no pull asks the
+# caller's credential store: on a Mac that opens a password dialog.
+# shellcheck source=lib/helm-isolated.sh
+. "$root/scripts/lib/helm-isolated.sh"
+isolate_docker
 
 # Repository security settings (w3/m365): a warning, never a stop. Push
 # protection is readable only with an admin token, which shippers hold and the

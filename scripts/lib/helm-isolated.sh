@@ -18,17 +18,24 @@
 # `helm repo add` state and KUBECONFIG keep working.
 #
 # The docker CLI has the same rule (cli/config: a config that ContainsAuth()
-# nothing gets the platform's default store), and `docker build` asks it for
-# every base-image pull, so `mock-cluster.sh operator` hung on the same locked
-# keychain (w2/m295 t002). docker_isolated gives the docker CLI its own private
-# config of the same shape, plus what a bare DOCKER_CONFIG would lose: the
-# active context (currentContext, with the contexts metadata linked in) and the
-# CLI plugins (buildx), so the build still reaches the daemon it reached before.
+# nothing gets the platform's default store), and it asks before every pull, a
+# public image too: `docker build` for each base image, `docker run` for an
+# image the machine lacks. On a locked keychain `mock-cluster.sh operator` hung
+# (w2/m295 t002); on an unlocked one macOS can open a password dialog, which
+# stops all typing into the simulator the mobile QA routine drives
+# (w42-routine/026). A script that pulls calls isolate_docker once, before its
+# first docker command: from there its docker, and every child's (kind, a Go
+# test, a `timeout docker run`), reads the caller's own Docker config without
+# the credentials. The proxies, plugins and context are the caller's.
 #
 #   . scripts/lib/helm-isolated.sh
 #   helm upgrade --install ...                    # the function below
 #   helm_isolated bash scripts/some-helm-user.sh  # a child script's helm too
-#   docker_isolated docker build ...              # one docker command
+#   isolate_docker                                # this script's docker, from here on
+#
+# Every image such a script pulls must be public. One that is not has to be
+# pulled by hand first: `docker run` uses the copy the machine holds.
+# scripts/helm-isolated.test.sh lists the scripts that must call it.
 
 # The placeholder auths entry. .invalid is reserved (RFC 2606), so the entry
 # can never match a real registry; its presence is what stops native-store
@@ -68,35 +75,46 @@ helm_isolated() {
 helm() { helm_isolated command helm "$@"; }
 
 # docker_isolated_dir — print the docker CLI's private config directory: the
-# placeholder auths entry, no credsStore/credHelpers, and the caller's active
-# context. `docker context show` reads only the caller's config (and
-# DOCKER_CONTEXT/DOCKER_HOST); it never calls a credential helper. contexts/
-# and cli-plugins/ are symlinks into the caller's own config dir, so a context
-# or plugin added later is seen without re-copying TLS material anywhere.
+# caller's config.json with its three credential keys replaced by the
+# placeholder auths entry, and everything else in the caller's directory
+# (contexts, cli-plugins, buildx's builders) linked in, so nothing secret is
+# copied and what is added later is seen. One directory per caller's config: a
+# script with another DOCKER_CONFIG never rewrites this one under a running
+# script. A config that is already isolated is printed as it is.
 docker_isolated_dir() {
-  local real="${DOCKER_CONFIG:-$HOME/.docker}" dir ctx config sub
-  real="${real%/}"
-  ctx=$(command docker context show 2>/dev/null) || ctx=
-  config='{"auths":{"bex-anonymous.invalid":{}}'
-  # Context names are [a-zA-Z0-9][a-zA-Z0-9_.+-]+ (docker validates them), so
-  # they need no JSON escaping; "default" is what an absent field means.
-  case $ctx in '' | default) ;; *) config="$config,\"currentContext\":\"$ctx\"" ;; esac
-  dir=$(isolated_config_dir "${BEX_DOCKER_ISOLATED_DIR:-${TMPDIR:-/tmp}/bex-docker-config-$(id -u)}" "$config}") || return 1
-  [ "$dir" != "$real" ] || { echo "error: DOCKER_CONFIG is already the isolated dir $dir" >&2; return 1; }
-  for sub in contexts cli-plugins; do
-    if [ -e "$real/$sub" ]; then
-      ln -sfn "$real/$sub" "$dir/$sub" || return 1
-    else
-      rm -f "$dir/$sub" 2>/dev/null || true
-    fi
+  local real="${DOCKER_CONFIG:-$HOME/.docker}" dir config entry link
+  real=$(cd "$real" 2>/dev/null && pwd) || real="${real%/}"
+  if grep -qs 'bex-anonymous\.invalid' "$real/config.json"; then
+    printf '%s\n' "$real"
+    return 0
+  fi
+  config=$(python3 -I -c 'import json, os, sys
+config = {}
+if os.path.exists(sys.argv[1]):
+    with open(sys.argv[1]) as f:
+        config = json.load(f)
+for key in ("auths", "credsStore", "credHelpers"):
+    config.pop(key, None)
+print(json.dumps({"auths": {"bex-anonymous.invalid": {}}, **config}))' "$real/config.json") || {
+    echo "error: cannot read the Docker config $real/config.json" >&2
+    return 1
+  }
+  dir=$(isolated_config_dir "${TMPDIR:-/tmp}/bex-docker-config-$(id -u)-$(printf '%s' "$real" | cksum | cut -d' ' -f1)" "$config") || return 1
+  for entry in "$real"/*; do
+    link="$dir/${entry##*/}"
+    [ -e "$entry" ] && [ "${entry##*/}" != config.json ] && ! [ "$link" -ef "$entry" ] || continue
+    # A directory here is one a tool made before the caller had its own.
+    [ -d "$link" ] && [ ! -L "$link" ] && continue
+    # Another script may be linking the same entry.
+    ln -sfn "$entry" "$link" 2>/dev/null || [ "$link" -ef "$entry" ] || return 1
   done
   printf '%s\n' "$dir"
 }
 
-# docker_isolated CMD... — run CMD with DOCKER_CONFIG at the private dir. Only
-# CMD sees it; the caller's environment is unchanged.
-docker_isolated() {
+# isolate_docker — point this shell's docker, and its children's, at the
+# private directory.
+isolate_docker() {
   local dir
   dir=$(docker_isolated_dir) || return 1
-  DOCKER_CONFIG="$dir" "$@"
+  export DOCKER_CONFIG="$dir"
 }

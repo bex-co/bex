@@ -25,6 +25,10 @@ check(){ if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (want '$3', got '$2')"; 
 # Source definitions only: the guard returns before any provisioning runs.
 BEX_MOCK_CLUSTER_LIB=1
 export BEX_MOCK_CLUSTER_LIB
+# Its docker isolation reads this stand-in for the caller's own config (part 14).
+export DOCKER_CONFIG="$tmp/real-docker"
+mkdir -p "$DOCKER_CONFIG"
+printf '{"credsStore":"osxkeychain","currentContext":"desktop-linux","auths":{"r.example":{"auth":"SECRET"}}}\n' >"$DOCKER_CONFIG/config.json"
 # shellcheck source=/dev/null
 . scripts/mock-cluster.sh
 
@@ -223,6 +227,7 @@ export HELM_ENV_LOG="$tmp/helm-env"
 # shellcheck source=lib/helm-isolated.sh
 . scripts/lib/helm-isolated.sh
 BEX_HELM_ISOLATED_DIR="$tmp/helm-registry"
+docker_config=$DOCKER_CONFIG
 kubectl() { return 1; }
 PATH="$fakebin:$PATH" install_kubelet_csr_approver >/dev/null
 unset -f kubectl
@@ -236,7 +241,7 @@ check "the private config names no credential store or helper" \
 check "the private config counts as configured (blocks native-store detection)" \
   "$(jq -r '.auths | length > 0' "$reg")" "true"
 check "the private config dir is owner-only" "$(stat -c '%a' "$dcfg" 2>/dev/null || stat -f '%Lp' "$dcfg")" "700"
-check "the caller's own environment keeps no DOCKER_CONFIG" "${DOCKER_CONFIG:-unset}" "unset"
+check "helm's isolation leaves the caller's DOCKER_CONFIG alone" "$DOCKER_CONFIG" "$docker_config"
 check "the autoscaler installer's helm is isolated too" \
   "$(grep -c 'KUBECONFIG="$MGMT_KUBECONFIG" helm_isolated bash scripts/install-autoscaler.sh "$MGMT"' scripts/mock-cluster.sh)" "1"
 # A directory another user owns is refused rather than trusted.
@@ -1009,20 +1014,14 @@ check "the restart repair never prints a node's kubeconfig or the bootstrap Secr
 echo "docker build with isolated credentials (w2/m295 t002):"
 # 14. A locked keychain hung `docker build` in the operator step: the CLI's
 #     credsStore osxkeychain answers every base-image pull. The build must run
-#     with a private, store-less config that still targets the active context.
-real_cfg="$tmp/real-docker"; mkdir -p "$real_cfg/contexts/meta" "$real_cfg/cli-plugins"
-printf '{"credsStore":"osxkeychain","currentContext":"desktop-linux","auths":{"r.example":{"auth":"SECRET"}}}\n' >"$real_cfg/config.json"
+#     with the config isolate_docker made when the script was sourced, which
+#     scripts/helm-isolated.test.sh tests in full.
 cat >"$fakebin/docker" <<'FAKE'
 #!/usr/bin/env bash
-if [ "$1 $2" = "context show" ]; then
-  [ "${DOCKER_CONFIG:-}" = "$REAL_DOCKER_CONFIG" ] || { echo "context show read the wrong config" >&2; exit 1; }
-  echo desktop-linux; exit 0
-fi
-cfg="${DOCKER_CONFIG:-$HOME/.docker}/config.json"
 # A credential lookup with a store configured calls its helper.
-store=$(jq -r '.credsStore // empty' "$cfg")
+store=$(jq -r '.credsStore // empty' "$DOCKER_CONFIG/config.json")
 [ -z "$store" ] || "docker-credential-$store" get </dev/null
-{ echo "DOCKER_CONFIG=${DOCKER_CONFIG:-}"; echo "ARGS=$*"; } >>"$DOCKER_LOG"
+{ echo "CONTEXT=$(jq -r .currentContext "$DOCKER_CONFIG/config.json")"; echo "ARGS=$*"; } >>"$DOCKER_LOG"
 FAKE
 cat >"$fakebin/docker-credential-osxkeychain" <<'FAKE'
 #!/usr/bin/env bash
@@ -1030,27 +1029,16 @@ echo called >>"$HELPER_LOG"
 exit 1 # a hanging helper in real life; the test only counts the call
 FAKE
 chmod +x "$fakebin/docker" "$fakebin/docker-credential-osxkeychain"
-export DOCKER_LOG="$tmp/docker-log" HELPER_LOG="$tmp/helper-log" REAL_DOCKER_CONFIG="$real_cfg"
+export DOCKER_LOG="$tmp/docker-log" HELPER_LOG="$tmp/helper-log"
 : >"$DOCKER_LOG"; : >"$HELPER_LOG"
 unset -f docker
-(DOCKER_CONFIG="$real_cfg" BEX_DOCKER_ISOLATED_DIR="$tmp/docker-iso" PATH="$fakebin:$PATH" operator_build)
-iso="$(sed -n 's/^DOCKER_CONFIG=//p' "$DOCKER_LOG")"
+(PATH="$fakebin:$PATH" operator_build)
 check "operator_build runs docker build" "$(grep -c '^ARGS=build -t bex-operator:dev -f lego/Dockerfile lego$' "$DOCKER_LOG")" "1"
-check "the build's DOCKER_CONFIG is the private dir" "$iso" "$tmp/docker-iso"
 check "the credential helper is never called" "$(wc -l <"$HELPER_LOG" | tr -d ' ')" "0"
-check "the private config names no credential store or helper" \
-  "$(jq -r '[has("credsStore"), has("credHelpers")] | any' "$iso/config.json")" "false"
-check "the private config counts as configured (no native-store detection)" "$(jq -r '.auths | length > 0' "$iso/config.json")" "true"
-check "the private config carries no real auths" "$(grep -c SECRET "$iso/config.json" || true)" "0"
-check "the active context is kept" "$(jq -r .currentContext "$iso/config.json")" "desktop-linux"
-check "the context metadata and CLI plugins are the caller's own" \
-  "$(readlink "$iso/contexts") $(readlink "$iso/cli-plugins")" "$real_cfg/contexts $real_cfg/cli-plugins"
-check "the private dir is owner-only" "$(stat -c '%a' "$iso" 2>/dev/null || stat -f '%Lp' "$iso")" "700"
+check "the active context is kept" "$(sed -n 's/^CONTEXT=//p' "$DOCKER_LOG")" "desktop-linux"
 # The control: the caller's own config would have called the helper.
-: >"$HELPER_LOG"
-(DOCKER_CONFIG="$real_cfg" PATH="$fakebin:$PATH" docker build -t x . >/dev/null 2>&1 || true)
+(DOCKER_CONFIG="$tmp/real-docker" PATH="$fakebin:$PATH" docker build -t x . >/dev/null 2>&1 || true)
 check "control: the unisolated config does call the helper" "$(wc -l <"$HELPER_LOG" | tr -d ' ')" "1"
-check "the operator build goes through docker_isolated" "$(grep -c '^operator_build() { docker_isolated docker build ' scripts/mock-cluster.sh)" "1"
 rm -f "$fakebin/docker" "$fakebin/docker-credential-osxkeychain"
 
 echo "local static-site store (w2/m294 t001/t002):"

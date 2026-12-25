@@ -10,6 +10,10 @@
 #   bash scripts/dev-env.test.sh   # exits 0 on pass
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# The import drill builds images: ask no credential store for them.
+# shellcheck source=scripts/lib/helm-isolated.sh
+. scripts/lib/helm-isolated.sh
+isolate_docker
 
 fails=0
 assert() { # desc  condition

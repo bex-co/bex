@@ -13,6 +13,11 @@
 # KRATOS_HOOK_PORT, where the caller may answer; Kratos fails a flow whose hook
 # nobody answers. E2E_HOST_GATEWAY is the host's address, as in auth-oidc-e2e.sh.
 
+# Pulls ask no credential store: on a Mac that opens a password dialog.
+# shellcheck source=scripts/lib/helm-isolated.sh
+. scripts/lib/helm-isolated.sh
+isolate_docker
+
 KRATOS_IMAGE=oryd/kratos:v26.2.0@sha256:2a13bb8d362c7a7ae33bd7c0f5168aee46921f15c916a06346db91c06dc76643
 MAILPIT_IMAGE=axllent/mailpit:v1.21.8@sha256:81370195cd4a0eab9604d17c2617a7525b0486f9365555253b6c5376c6350f1a # the local overlay's
 KRATOS_PUB=http://localhost:4433

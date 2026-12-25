@@ -52,6 +52,10 @@ BOTO3_VERSION=1.43.125
 TRAEFIK_VERSION=3.7.17
 
 root=$(cd "$(dirname "$0")/.." && pwd)
+# Pulls ask no credential store: on a Mac that opens a password dialog.
+# shellcheck source=scripts/lib/helm-isolated.sh
+. "$root/scripts/lib/helm-isolated.sh"
+isolate_docker
 
 die() {
   echo "s3-contract: $*" >&2

@@ -52,6 +52,10 @@
 # Usage: scripts/auth-obs-e2e.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# Pulls ask no credential store: on a Mac that opens a password dialog.
+# shellcheck source=scripts/lib/helm-isolated.sh
+. scripts/lib/helm-isolated.sh
+isolate_docker
 
 NET=bexobs-e2e
 HYDRA=bexobs-e2e-hydra

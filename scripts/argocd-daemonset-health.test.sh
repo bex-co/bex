@@ -13,6 +13,10 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
+# Pulls ask no credential store: on a Mac that opens a password dialog.
+# shellcheck source=scripts/lib/helm-isolated.sh
+. "$root/scripts/lib/helm-isolated.sh"
+isolate_docker
 lua="$root/deploy/argocd/daemonset-health.lua"
 
 # The image the pinned install.yaml runs (v3.4.6, the multi-arch index digest

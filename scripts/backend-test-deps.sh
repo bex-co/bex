@@ -45,6 +45,10 @@ if [ "$(uname -s)" = Darwin ]; then
 fi
 
 root=$(cd "$(dirname "$0")/.." && pwd)
+# Pulls ask no credential store: on a Mac that opens a password dialog.
+# shellcheck source=scripts/lib/helm-isolated.sh
+. "$root/scripts/lib/helm-isolated.sh"
+isolate_docker
 workflow="$root/.github/workflows/backend-test.yml"
 key=$(printf '%s' "$root" | shasum | cut -c1-8)
 prefix="bex-test-$key"
@@ -204,6 +208,7 @@ up() {
 #!/bin/sh
 last=""; for a in "\$@"; do last=\$a; done
 dir=\$(dirname "\$last")
+export DOCKER_CONFIG='$DOCKER_CONFIG'
 exec docker run --rm --user "\$(id -u):\$(id -g)" -v "\$dir:\$dir" --entrypoint promtool $promtool_image "\$@"
 EOF
     chmod +x "$shim_dir/promtool"

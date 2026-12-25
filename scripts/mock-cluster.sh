@@ -48,6 +48,8 @@ init_cluster_api() {
 # keychain must not hang an OCI chart pull. See scripts/lib/helm-isolated.sh.
 # shellcheck source=lib/helm-isolated.sh
 . scripts/lib/helm-isolated.sh
+# Nor may it hang docker: the operator build and kind's node image pull.
+isolate_docker
 # Production's chart pins (deploy/helm-artifacts.lock), sha-checked.
 # shellcheck source=lib/helm-pinned.sh
 . scripts/lib/helm-pinned.sh
@@ -1124,11 +1126,7 @@ operator_static_server_ready() {
   wl_kubectl -n bex-system rollout status deploy/bex-static-server --timeout=180s
 }
 
-# The build runs with a private, store-less Docker config that keeps the
-# active docker context (w2/m295 t002): with the caller's credsStore
-# osxkeychain, a locked keychain hung the base-image pulls forever. See
-# scripts/lib/helm-isolated.sh.
-operator_build() { docker_isolated docker build -t "$OPERATOR_IMG" -f lego/Dockerfile lego; }
+operator_build() { docker build -t "$OPERATOR_IMG" -f lego/Dockerfile lego; }
 
 # operator_import_image loads the image into containerd on every node the
 # workload cluster reports. CAPD names each node container after its Node,
