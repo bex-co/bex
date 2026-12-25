@@ -34,7 +34,7 @@
 - [x] [022](done/022.md) — Mobile QA tooling: `type` is too fast for the app's own fields
 - [x] [023](done/023.md) — Mobile: a swipe to the right opens the drawer from the middle of the screen
 - [x] [024](done/024.md) — Mobile QA tooling: `type` says "typed" while a macOS password dialog swallows the keys
-- [ ] [025](blocked/025.md) — **BLOCKED (the user answers or closes the keychain password dialog that is open on the Mac; then a worker runs the pass)** — Mobile QA: a full signed-in pass once the Mac's password dialog is closed
+- [x] [025](done/025.md) — Mobile QA: a full signed-in pass once the Mac's password dialog is closed: no blocker and no major bug
 - [x] [026](done/026.md) — Our own test scripts open the keychain password dialog that stops mobile QA
 - [ ] [027](027.md) — The Python and Go tests that start containers still ask the keychain when run by hand
 - [ ] [028](028.md) — Mobile: with the phone on its side, the notch covers names in the menu
