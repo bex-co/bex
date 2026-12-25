@@ -96,9 +96,16 @@ SHOWN_HEADERS = (
     "location",
     "cf-ray",
 )
+# Where a token starts: not inside a name, as in sandbox_memory_gb_seconds. A
+# letter or digit that ends an escape is no part of a name: %3D (or %253D) in a
+# URL, \n or \u0026 in JSON text, the final m of a terminal color in a log line.
+TOKEN_START = (
+    r"(?:(?<![0-9A-Za-z_])|(?<=%[0-9A-Fa-f]{2})|(?<=%25[0-9A-Fa-f]{2})"
+    r"|(?<=\\[bfnrt])|(?<=\\u[0-9A-Fa-f]{4})|(?<=[\[;0-9]m))"
+)
 TOKEN_PATTERNS = (
-    re.compile(r"bex_[0-9A-Za-z-]+_[0-9A-Za-z._~-]+"),
-    re.compile(r"ory_[a-z]{2}_[0-9A-Za-z._~-]+"),
+    re.compile(TOKEN_START + r"bex_[0-9A-Za-z-]+_[0-9A-Za-z._~-]+"),
+    re.compile(TOKEN_START + r"ory_[a-z]{2}_[0-9A-Za-z._~-]+"),
 )
 MAX_PRINTED = 200_000
 

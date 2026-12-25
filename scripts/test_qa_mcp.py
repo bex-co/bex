@@ -21,6 +21,7 @@ import unittest
 SCRIPT = Path(__file__).with_name("qa-mcp.py")
 KEY = "bex_7f3c1a52-0d1e-4c55-9b0e-2b7d3f1e9a10_s3cr3t.v4lue~x"
 OTHER_KEY = "bex_11111111-2222-3333-4444-555555555555_another.secret"
+ACCESS = "ory_at_made-up.example"
 SESSION = "MTcwMDAwMDAwMHxzZXNzaW9uLWNvb2tpZS12YWx1ZQ=="
 JAR = (
     "# Netscape HTTP Cookie File\n"
@@ -115,7 +116,7 @@ class LoopbackTest(unittest.TestCase):
         if key:
             argv += ["--key-file", str(self.key_file)]
         result = subprocess.run(argv + list(args), capture_output=True, text=True, timeout=30)
-        for secret in (KEY, OTHER_KEY, SESSION, "s3cr3t.v4lue~x"):
+        for secret in (KEY, OTHER_KEY, ACCESS, SESSION, "s3cr3t.v4lue~x"):
             self.assertNotIn(secret, result.stdout + result.stderr, "a credential was printed")
         return result
 
@@ -186,6 +187,46 @@ class QAMCPTest(LoopbackTest):
         self.assertEqual(params, {"name": "list_services", "arguments": {"limit": 1}})
         self.assertIn("leaked [REDACTED]", result.stdout)
         self.assertIn(f"session {ISSUED} (initialize -> 200", result.stdout)
+
+    def test_a_name_that_holds_a_token_prefix_prints_whole(self):
+        usage = {"sandbox_memory_gb_seconds": 12, "inventory_id_count": 3, "webex_room_name": "x"}
+        self.server.routes[("POST", "/mcp")] = in_session(lambda h, b: as_json(
+            200, {"jsonrpc": "2.0", "id": json.loads(b)["id"], "result": {"structuredContent": usage}}
+        ))
+        self.server.routes[("GET", "/v1/usage")] = lambda h, b: (200, {"Content-Type": "text/plain"}, " ".join(usage))
+        for command in (["call", "get_usage"], ["rest", "GET", "/v1/usage"]):
+            result = self.run_helper(*command)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for name in usage:
+                self.assertIn(name, result.stdout)
+            self.assertNotIn("[REDACTED]", result.stdout)
+
+    def test_a_token_is_redacted_wherever_one_starts(self):
+        # run_helper refuses output that holds either token; the counts show
+        # that each was there to redact.
+        for token in (ACCESS, OTHER_KEY):
+            with self.subTest("header", token=token[:7]):
+                self.server.routes[("GET", "/moved")] = lambda h, b: (
+                    302, {"Location": f"https://x.test/cb?code={token}&next=%2F%3Ft%3D{token}&then=%253D{token}", "WWW-Authenticate": f"Bearer {token}"}, ""
+                )
+                result = self.run_helper("get-url", self.base + "/moved", key=False)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("location: https://x.test/cb?code=[REDACTED]&next=%2F%3Ft%3D[REDACTED]&then=%253D[REDACTED]", result.stdout)
+                self.assertIn("www-authenticate: Bearer [REDACTED]", result.stdout)
+            with self.subTest("request URL", token=token[:7]):
+                result = self.run_helper("get-url", f"{self.base}/none?t={token}", key=False)
+                self.assertIn("/none?t=[REDACTED] -> 404", result.stdout)
+            with self.subTest("JSON value", token=token[:7]):
+                # A newline prints as an escape that ends in a letter. A tool's
+                # text can itself be JSON, where Go writes & as \u0026.
+                text = f'{token} a:{token}\n{token}\t{token} /{token} \x1b[32m{token} {{"url":"/?a=1\\u0026t={token}\\u0026{token}"}}'
+                self.server.routes[("POST", "/mcp")] = in_session(lambda h, b: as_json(
+                    200, {"jsonrpc": "2.0", "id": json.loads(b)["id"], "result": {"token": token, "text": text}}
+                ))
+                result = self.run_helper("call", "list_logs")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('"token": "[REDACTED]"', result.stdout)
+                self.assertEqual(result.stdout.count("[REDACTED]"), 1 + text.count(token))
 
     def test_notification_has_no_id(self):
         self.server.routes[("POST", "/mcp")] = in_session(lambda h, b: (202, {}, ""))
