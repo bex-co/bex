@@ -17,6 +17,7 @@ limitations under the License.
 package s3
 
 import (
+	"errors"
 	"fmt"
 	"path"
 	"regexp"
@@ -183,6 +184,10 @@ func (f filterFlag) String() string { return "" }
 func (f filterFlag) Type() string   { return "pattern" }
 
 func (f filterFlag) Set(pattern string) error {
+	if strings.TrimSpace(pattern) == "" {
+		// It matches no path, so a sync --delete deletes what it was to keep.
+		return errors.New("must be a glob such as '*.map', not blank")
+	}
 	re, err := globRegexp(pattern)
 	if err != nil {
 		return err

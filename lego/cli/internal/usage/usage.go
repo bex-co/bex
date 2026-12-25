@@ -31,6 +31,7 @@ import (
 
 	"github.com/render-oss/cli/pkg/command"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 // ExitCode is the exit code of a command line that is wrong.
@@ -43,6 +44,31 @@ const helpOnlyAnnotation = "bex.co/usage-help-only"
 // Errorf is a command line that is wrong: exit code 2.
 func Errorf(format string, args ...any) error {
 	return command.NewExitError(ExitCode, fmt.Errorf(format, args...))
+}
+
+// NotBlank makes the flag name of fs refuse a blank value, "" or spaces, as a
+// flag refuses one it cannot parse. A script whose variable is empty sends one,
+// and a command that reads it as left out acts on something else and says it
+// worked (w34-routine/626). refusal says what the flag takes: it follows
+// `invalid argument "" for "--name" flag: `.
+func NotBlank(fs *pflag.FlagSet, name, refusal string) {
+	f := fs.Lookup(name)
+	if f.DefValue == "[]" {
+		f.DefValue = "" // pflag leaves "(default [])" out of the help for its own types only
+	}
+	f.Value = notBlank{f.Value, refusal}
+}
+
+type notBlank struct {
+	pflag.Value
+	refusal string
+}
+
+func (v notBlank) Set(value string) error {
+	if strings.TrimSpace(value) == "" {
+		return errors.New(v.refusal)
+	}
+	return v.Value.Set(value)
 }
 
 // Guard makes a wrong command line anywhere in root's tree exit 2: a flag

@@ -360,6 +360,7 @@ type promptFlags struct{ file string }
 
 func (p *promptFlags) bind(f *pflag.FlagSet) {
 	f.StringVarP(&p.file, "file", "f", "", "read the prompt from this file (- for stdin)")
+	usage.NotBlank(f, "file", "must name the file to read the prompt from (- for stdin)")
 }
 
 // maxPromptBytes bounds a prompt read from a file or stdin.
@@ -540,6 +541,14 @@ func (t *turnFlags) bind(f *pflag.FlagSet) {
 	t.prompt.bind(f)
 }
 
+// refuseBlankFiles refuses a blank --attach or --output-schema on a turn, which
+// would start without what it was given. An automation's template takes no
+// attachment, and its update clears the schema with an empty one.
+func (t *turnFlags) refuseBlankFiles(f *pflag.FlagSet) {
+	usage.NotBlank(f, "attach", "must name the file to attach")
+	usage.NotBlank(f, "output-schema", "must name the JSON Schema file; leave it out for a turn without one")
+}
+
 // turnInput is a turn's parsed flags; the files are uploaded once the API
 // client exists.
 type turnInput struct {
@@ -663,7 +672,18 @@ func (f *createFlags) bind(c *cobra.Command) {
 	f.fs.StringVar(&f.key, "idempotency-key", "", "reuse a key to make re-running this command safe (default: one per invocation)")
 	f.fs.StringVar(&f.parent, "parent", "", "start the session as a child of this one (ags- id or URL); its spend counts against the parent's ceiling")
 	f.turn.bind(f.fs)
+	f.turn.refuseBlankFiles(f.fs)
+	usage.NotBlank(f.fs, "parent", "must name the session to start this one under; leave it out to start one with no parent")
 	c.Flags().AddFlagSet(f.fs)
+}
+
+// refuseBlankKeyAndRepo refuses a blank key or repository on run and chat: read
+// as left out, the rerun the key was to guard starts a second session, and the
+// session runs without the repository (w34-routine/625). handoff has a safe
+// default for both.
+func (f *createFlags) refuseBlankKeyAndRepo() {
+	usage.NotBlank(f.fs, "idempotency-key", "must not be blank; leave it out for a new key each time")
+	usage.NotBlank(f.fs, "repo", "must name the repository to work on; leave it out for a session with no repository")
 }
 
 // given reports whether any create flag was set.
@@ -697,26 +717,8 @@ func (f *createFlags) request(d deps, task []string) (createRequest, error) {
 	return in, nil
 }
 
-// refuseBlank refuses a key or repository given blank, "" or spaces, which a
-// script whose variable is empty sends: read as left out, the rerun the key was
-// to guard starts a second session, and the session runs without the
-// repository (w34-routine/625). handoff has a safe default for both.
-func (f *createFlags) refuseBlank() error {
-	blank := func(flag, value string) bool { return f.fs.Changed(flag) && strings.TrimSpace(value) == "" }
-	if blank("idempotency-key", f.key) {
-		return usageError("--idempotency-key must not be blank; leave it out for a new key each time")
-	}
-	if blank("repo", f.session.repo) {
-		return usageError("--repo must name the repository to work on; leave it out for a session with no repository")
-	}
-	return nil
-}
-
 // create starts the session the flags and task describe.
 func (f *createFlags) create(d deps, a workspaceAPI, task []string) (session, []byte, error) {
-	if err := f.refuseBlank(); err != nil {
-		return session{}, nil, err
-	}
 	in, err := f.request(d, task)
 	if err != nil {
 		return session{}, nil, err
@@ -795,6 +797,7 @@ func runCommand(d deps) *cobra.Command {
 		},
 	}
 	flags.bind(c)
+	flags.refuseBlankKeyAndRepo()
 	waiting.bindTurn(c)
 	c.Flags().BoolVar(&chat, "chat", false, "attach interactively after starting (a terminal only)")
 	return c
@@ -865,6 +868,7 @@ func sendCommand(d deps) *cobra.Command {
 		},
 	}
 	turn.bind(c.Flags())
+	turn.refuseBlankFiles(c.Flags())
 	waiting.bindTurn(c)
 	c.Flags().StringVar(&model, "model", "", "switch the session to this model from this message's turn (`bex agent models` lists them)")
 	return c
@@ -954,6 +958,10 @@ func (f *sessionFilters) bind(c *cobra.Command) {
 	fs.StringVar(&f.until, "until", "", "only sessions created before this time (RFC 3339, or relative)")
 	fs.IntVar(&f.limit, "limit", defaultListLimit, "page size (1-200)")
 	fs.StringVar(&f.cursor, "cursor", "", "the last session id of the previous page")
+	// Dropped, a filter lists every session, and a script goes on to archive them.
+	for _, filter := range []string{"phase", "tag", "repo", "archived", "created-by", "automation", "parent", "since", "until"} {
+		usage.NotBlank(fs, filter, "must not be blank; leave it out to list without this filter")
+	}
 }
 
 // query is the API query the filters ask for, but the automation, which a

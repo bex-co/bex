@@ -114,7 +114,7 @@ func (o *transferOptions) check(src, dst location, verb string) error {
 	if err != nil {
 		return err
 	}
-	o.put = putOptions{contentType: o.contentType, metadata: md}
+	o.put = putOptions{contentType: strings.TrimSpace(o.contentType), metadata: md}
 	if src.Path == stdio || dst.Path == stdio {
 		switch {
 		case o.recursive:

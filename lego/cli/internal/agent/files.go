@@ -30,6 +30,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"github.com/bex-co/bex/lego/cli/internal/usage"
 )
 
 // --direction values: the API's attachment directions, plus all for both.
@@ -92,6 +94,7 @@ func filesCommand(d deps) *cobra.Command {
 	c.Flags().StringVar(&direction, "direction", directionOutput, directionOutput+" (shared by the agent), "+directionInput+" (attached) or "+directionAll)
 	c.Flags().IntVar(&turn, "turn", 0, "only this turn's files")
 	c.Flags().StringVar(&into, "download", "", "save the files into this directory")
+	usage.NotBlank(c.Flags(), "download", "must name the directory to save into; leave it out to list the files")
 	c.Flags().BoolVar(&force, "force", false, "overwrite files that already exist in the --download directory")
 	return c
 }

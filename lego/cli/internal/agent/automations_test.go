@@ -421,6 +421,19 @@ func TestAutomationUpdateChangesOnlyWhatTheFlagsName(t *testing.T) {
 	}
 }
 
+// An automation created without the repository it was to work on runs in an
+// empty sandbox at every fire, so a blank --repo is refused on create, where
+// there is no field to remove (w34-routine/626).
+func TestAutomationCreateRefusesABlankRepo(t *testing.T) {
+	for _, blank := range []string{"", "  "} {
+		f := newFakeAutomations(t)
+		_, stderr, code := run(t, f.deps(), "automations", "create", "--name", "nightly", "--every", "day", "--at", "09:00", "--timezone", "UTC", "--repo", blank, "Triage")
+		if code != exitUsage || !strings.Contains(stderr, `"--repo" flag: must name the repository each run works on; leave it out for runs with no repository`) || len(f.stored) != 0 {
+			t.Errorf("--repo %q: exit %d, %d stored: %s", blank, code, len(f.stored), stderr)
+		}
+	}
+}
+
 // --template names each run's sandbox size (w10/017): create sends it in
 // agentConfig, update changes only it and keeps the agent, an emptied flag
 // returns to the default template, and get shows it.

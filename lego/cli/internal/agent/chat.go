@@ -123,6 +123,7 @@ func chatCommand(d deps) *cobra.Command {
 		},
 	}
 	flags.bind(c)
+	flags.refuseBlankKeyAndRepo()
 	c.Flags().BoolVar(&opts.readOnly, "read-only", false, "watch without an input line (for a session you can read but not steer)")
 	c.Flags().BoolVar(&opts.reasoning, "reasoning", false, "also show the agent's reasoning")
 	return c

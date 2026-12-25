@@ -27,6 +27,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"github.com/bex-co/bex/lego/cli/internal/usage"
 )
 
 // Secret values and the model key are write-only: they come from stdin, a
@@ -109,6 +111,8 @@ func secretBody(value, scope, repo string) map[string]string {
 func addScopeFlags(c *cobra.Command, scope, repo *string) {
 	c.Flags().StringVar(scope, "scope", "", "workspace (every session; the default for a new secret), repo (sessions on --repo) or explicit (only sessions that name it)")
 	c.Flags().StringVar(repo, "repo", "", "owner/name, with --scope repo")
+	usage.NotBlank(c.Flags(), "scope", "must be workspace, repo or explicit")
+	usage.NotBlank(c.Flags(), "repo", "must name the repository, as owner/name")
 }
 
 // scopeLabel is how list prints a scope: workspace, explicit, repo:owner/name.
@@ -175,6 +179,7 @@ func secretsCommand(d deps) *cobra.Command {
 		},
 	}
 	set.Flags().StringVar(&fromEnv, "from-env", "", "read the value from this environment variable")
+	usage.NotBlank(set.Flags(), "from-env", "must name the environment variable that holds the value; leave it out to read the value from stdin")
 	addScopeFlags(set, &scope, &repo)
 	var rescopeScope, rescopeRepo string
 	rescope := &cobra.Command{

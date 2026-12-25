@@ -427,6 +427,7 @@ func automationCreateCommand(d deps) *cobra.Command {
 	bindNotifyFinalResponse(c)
 	sched.bind(c)
 	tpl.bind(c)
+	tpl.refuseBlankOnCreate()
 	return c
 }
 

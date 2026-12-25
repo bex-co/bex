@@ -265,6 +265,10 @@ func TestSyncChangesAreCopiedAndDeleteRemovesExactlyTheExtras(t *testing.T) {
 		t.Errorf("--dryrun wrote: %v", g.s3.requests(""))
 	}
 
+	// Read as matching nothing, a blank --exclude would delete p/also.tmp.
+	if out, _, err := g.bex("sync", filepath.Join(dir, "src"), "s3://photos/p", "--delete", "--exclude", ""); err == nil || !strings.Contains(err.Error(), "must be a glob") || out != "" {
+		t.Errorf("a blank --exclude: %v, printed %q, want a refusal and nothing done", err, out)
+	}
 	g.must("sync", filepath.Join(dir, "src"), "s3://photos/p", "--delete", "--exclude", "*.tmp")
 	if got := g.s3.keys("photos"); !slices.Equal(got, []string{"other/keep", "p/also.tmp", "p/change", "p/keep", "p/skip.tmp"}) {
 		t.Errorf("keys = %v, want the extras gone and the excluded and unrelated ones kept", got)

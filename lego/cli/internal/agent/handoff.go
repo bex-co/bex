@@ -27,6 +27,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"github.com/bex-co/bex/lego/cli/internal/usage"
 )
 
 // ADR106 D6: moving work between a laptop and a Cloud Agent. A session
@@ -36,6 +38,9 @@ import (
 // session there.
 
 const handoffPrefix = "bex-agent/handoff-"
+
+// blankRemote refuses a blank --remote.
+const blankRemote = "must name a git remote of this checkout; leave it out for origin"
 
 func handoffCommand(d deps) *cobra.Command {
 	var (
@@ -96,7 +101,7 @@ func handoffCommand(d deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if in.Repo == "" {
+			if strings.TrimSpace(in.Repo) == "" {
 				if in.Repo, err = g.remoteRepo(a.ctx, remote); err != nil {
 					return err
 				}
@@ -114,7 +119,7 @@ func handoffCommand(d deps) *cobra.Command {
 			if err := g.pushBranch(a.ctx, remote, snap.commit, in.Branch); err != nil {
 				return err
 			}
-			if flags.key == "" {
+			if strings.TrimSpace(flags.key) == "" {
 				sum := sha256.Sum256([]byte(task))
 				in.IdempotencyKey = "handoff:" + snap.commit + ":" + hex.EncodeToString(sum[:])[:16]
 			}
@@ -146,6 +151,8 @@ func handoffCommand(d deps) *cobra.Command {
 	waiting.bindTurn(c)
 	c.Flags().StringVar(&remote, "remote", "origin", "the git remote to push to")
 	c.Flags().StringVar(&notes, "notes", "", "a file of notes for the agent, uploaded as an attachment")
+	usage.NotBlank(c.Flags(), "remote", blankRemote)
+	usage.NotBlank(c.Flags(), "notes", "must name the file of notes; leave it out to send none")
 	c.Flags().BoolVar(&trackedOnly, "tracked-only", false, "send changes to tracked files only, no untracked files")
 	c.Flags().BoolVar(&chat, "chat", false, "attach interactively after starting (a terminal only)")
 	return c
@@ -264,6 +271,7 @@ func pickupCommand(d deps) *cobra.Command {
 		},
 	}
 	c.Flags().StringVar(&remote, "remote", "origin", "the git remote to fetch from")
+	usage.NotBlank(c.Flags(), "remote", blankRemote)
 	c.Flags().BoolVar(&stash, "stash", false, "stash uncommitted changes (untracked files too) before switching")
 	c.Flags().BoolVar(&waiting.wait, "wait", false, "wait until the session's turn ends first")
 	waiting.bindTimeout(c)

@@ -137,6 +137,7 @@ func newCommands(d deps) []*cobra.Command {
 	}
 	usage.MarkHelpOnly(s3)
 	s3.PersistentFlags().StringVar(&g.region, "region", "", "the region requests are signed for, and where mb makes a bucket (default "+defaultRegion+")")
+	usage.NotBlank(s3.PersistentFlags(), "region", "must name a region such as frankfurt; leave it out for "+defaultRegion)
 	s3.AddCommand(
 		lsCommand(d, g), cpCommand(d, g), mvCommand(d, g), rmCommand(d, g), syncCommand(d, g), presignCommand(d, g),
 		mbCommand(d, g), rbCommand(d, g), corsCommand(d, g), lifecycleCommand(d, g),

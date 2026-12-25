@@ -27,6 +27,8 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+
+	"github.com/bex-co/bex/lego/cli/internal/usage"
 )
 
 // Schedule frequencies (ADR101 D2).
@@ -78,6 +80,7 @@ func (s *scheduleFlags) bind(c *cobra.Command) {
 	f.StringVar(&s.timezone, "timezone", "", "IANA time zone (default: this machine's)")
 	f.StringVar(&s.ends, "ends", "", "stop firing at this time (exclusive); a bare date YYYY-MM-DD includes that whole day")
 	f.BoolVar(&s.noEnd, "no-end", false, "remove the end date")
+	usage.NotBlank(f, "timezone", "must be an IANA time zone such as Europe/Berlin")
 	c.Flags().AddFlagSet(f)
 	s.fs = f
 }
@@ -315,7 +318,7 @@ func (t *templateFlags) bind(c *cobra.Command) {
 	f := pflag.NewFlagSet("template", pflag.ContinueOnError)
 	t.session.bind(f)
 	t.turn.bind(f)
-	f.Lookup("repo").Usage = "repository each run works on (owner/name or URL); empty runs without one"
+	f.Lookup("repo").Usage = "repository each run works on (owner/name or URL); an empty one removes it"
 	f.Lookup("skill").Usage = "NAME or NAME:ARGUMENTS: a workspace skill each run uses; repeatable, up to 5"
 	f.Lookup("secret").Usage = "workspace agent secret each run gets as an env var; repeatable"
 	f.Lookup("output-schema").Usage = "JSON Schema file each run's result must satisfy"
@@ -330,6 +333,15 @@ func (t *templateFlags) bind(c *cobra.Command) {
 	}
 	c.Flags().AddFlagSet(f)
 	t.fs = f
+}
+
+// refuseBlankOnCreate refuses a blank --repo or --output-schema on a template
+// that is being created, whose every run would lack it. An update reads an
+// empty one as an instruction to remove the field.
+func (t *templateFlags) refuseBlankOnCreate() {
+	t.fs.Lookup("repo").Usage = "repository each run works on (owner/name or URL); leave it out to run without one"
+	usage.NotBlank(t.fs, "repo", "must name the repository each run works on; leave it out for runs with no repository")
+	usage.NotBlank(t.fs, "output-schema", "must name the JSON Schema file; leave it out for runs without one")
 }
 
 func (t *templateFlags) changed() bool { return anyChanged(t.fs) }
