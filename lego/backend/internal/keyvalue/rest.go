@@ -348,7 +348,7 @@ func (s *Service) handleListKeyValues(w http.ResponseWriter, r *http.Request, d 
 	}
 	// A region outside Render's is Render's 404, after the workspace and every
 	// filter that does not parse (w6/385).
-	if err := resourcemeta.DatastoreListRegionError(resourcemeta.ListedRegions(q)); err != nil {
+	if err := resourcemeta.DatastoreListRegionError(resourcemeta.ListedValues(q, "region")); err != nil {
 		core.WriteErr(w, err)
 		return
 	}

@@ -606,6 +606,10 @@ func listHandlerQueryReads(t *testing.T, cache map[string]*parsedPkg, root listH
 							addLiteral(summary.reads, call.Args[1])
 						}
 					}
+				} else if owner != nil && owner.Name == "resourcemeta" && callee.Sel.Name == "ListedValues" && len(call.Args) == 2 {
+					// Render's comma-split reading of a filter (w6/385, w6/401).
+					addLiteral(summary.reads, call.Args[1])
+					addLiteral(summary.commaListReads, call.Args[1])
 				} else if callee.Sel.Name == "Get" || callee.Sel.Name == "Has" {
 					if len(call.Args) == 1 {
 						addLiteral(summary.reads, call.Args[0])

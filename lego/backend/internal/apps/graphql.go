@@ -1605,14 +1605,11 @@ var syncBlueprintResultGQLType = graphql.NewObject(graphql.ObjectConfig{
 	},
 })
 
-// The enums GET /v1/services pins for its type and env filters, in Render's order.
-var (
-	serviceTypeFilterEnum    = []string{"static_site", "web_service", "private_service", "background_worker", "cron_job"}
-	serviceRuntimeFilterEnum = []string{"docker", "elixir", "go", "node", "python", "ruby", "rust", "image"}
-)
-
 // gqlServiceFilter is GET /v1/services' filters as a row predicate over
-// GraphQL arguments, so the two surfaces keep the same rows (w2/117).
+// GraphQL arguments, so the two surfaces keep the same rows (w2/117) and
+// refuse in the same words: an env, region or suspended value outside
+// Render's in Render's REST sentence (w6/385, w6/401), judged in that order
+// where REST follows its query's, and a type Render does not know dropped.
 func gqlServiceFilter(args map[string]any) (func(AppView) bool, error) {
 	f, err := gqlutil.ListFilterOf(args)
 	if err != nil {
@@ -1622,31 +1619,22 @@ func gqlServiceFilter(args map[string]any) (func(AppView) bool, error) {
 	for _, e := range gqlutil.StringList(args["environmentId"]) {
 		environmentIDs = append(environmentIDs, ids.EnvironmentPublicID(e))
 	}
-	types, runtimes, regions := gqlutil.StringList(args["type"]), gqlutil.StringList(args["env"]), gqlutil.StringList(args["region"])
+	runtimes, regions := gqlutil.StringList(args["env"]), gqlutil.StringList(args["region"])
 	suspended := gqlutil.StringList(args["suspended"])
-	for _, e := range []struct {
-		key  string
-		enum []string
-	}{{"type", serviceTypeFilterEnum}, {"env", serviceRuntimeFilterEnum}} {
-		for _, value := range gqlutil.StringList(args[e.key]) {
-			if _, err := core.ParseEnum(e.key, value, e.enum...); err != nil {
-				return nil, err
-			}
+	for _, refusal := range []error{
+		resourcemeta.ServiceListRuntimeError(runtimes),
+		resourcemeta.ServiceListRegionError(regions),
+		resourcemeta.ServiceListSuspendedError(suspended),
+	} {
+		if refusal != nil {
+			return nil, refusal
 		}
 	}
-	// A region outside Render's is REST's refusal, Render's own (w6/385).
-	if err := resourcemeta.ServiceListRegionError(regions); err != nil {
-		return nil, err
-	}
-	for _, value := range suspended {
-		if _, err := core.ParseEnum("suspended", value, core.RenderSuspended, core.RenderNotSuspended); err != nil {
-			return nil, err
-		}
-	}
+	keepType := resourcemeta.ServiceListTypeFilter(gqlutil.StringList(args["type"]))
 	return func(a AppView) bool {
 		return (len(f.Names) == 0 || f.HasName(renderServiceName(a))) &&
 			(len(environmentIDs) == 0 || slices.Contains(environmentIDs, a.EnvironmentID)) &&
-			(len(types) == 0 || slices.Contains(types, effectiveType(a.Type))) &&
+			keepType(effectiveType(a.Type)) &&
 			(len(suspended) == 0 || slices.Contains(suspended, core.SuspendedEnum(a.Suspended))) &&
 			(len(runtimes) == 0 || effectiveType(a.Type) != "static_site" && slices.Contains(runtimes, a.Runtime)) &&
 			(len(regions) == 0 || slices.Contains(regions, a.Region)) &&

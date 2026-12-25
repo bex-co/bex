@@ -107,9 +107,10 @@ func DatastoreFilterArgs(args graphql.FieldConfigArgument) graphql.FieldConfigAr
 }
 
 // DatastoreFilterOf reads DatastoreFilterArgs' arguments as REST's predicate:
-// a name matches the row's name or id, an unknown suspended value is the same
-// named 400, and a timestamp it cannot place passes.
-func DatastoreFilterOf(args map[string]any) (func(DatastoreRow) bool, error) {
+// a name matches the row's name or id, a timestamp it cannot place passes,
+// and suspended reads the suspended argument as the list's REST filter does,
+// returning the values a row may hold (none for every row).
+func DatastoreFilterOf(args map[string]any, readSuspended func([]string) ([]string, error)) (func(DatastoreRow) bool, error) {
 	f, err := ListFilterOf(args)
 	if err != nil {
 		return nil, err
@@ -118,16 +119,15 @@ func DatastoreFilterOf(args map[string]any) (func(DatastoreRow) bool, error) {
 	for _, e := range StringList(args["environmentId"]) {
 		envIDs = append(envIDs, id.EnvironmentPublicID(e))
 	}
-	regions, suspended := StringList(args["region"]), StringList(args["suspended"])
+	regions := StringList(args["region"])
 	for _, region := range regions {
 		if _, err := core.ParseEnum("region", region, RegionFilterEnum...); err != nil {
 			return nil, err
 		}
 	}
-	for _, value := range suspended {
-		if _, err := core.ParseEnum("suspended", value, core.RenderSuspended, core.RenderNotSuspended); err != nil {
-			return nil, err
-		}
+	suspended, err := readSuspended(StringList(args["suspended"]))
+	if err != nil {
+		return nil, err
 	}
 	return func(r DatastoreRow) bool {
 		return (len(f.Names) == 0 || f.HasName(r.Name) || f.HasName(r.ID)) &&
@@ -136,4 +136,16 @@ func DatastoreFilterOf(args map[string]any) (func(DatastoreRow) bool, error) {
 			(len(suspended) == 0 || slices.Contains(suspended, r.Suspended)) &&
 			f.Created.Contains(r.CreatedAt) && f.Updated.Contains(r.UpdatedAt)
 	}, nil
+}
+
+// AnySuspended reads a suspended argument as a list of alternatives, each
+// one of Render's two values or the named 400: GET /v1/key-value's
+// suspended, a bex extension (w5/060).
+func AnySuspended(values []string) ([]string, error) {
+	for _, value := range values {
+		if _, err := core.ParseEnum("suspended", value, core.RenderSuspended, core.RenderNotSuspended); err != nil {
+			return nil, err
+		}
+	}
+	return values, nil
 }

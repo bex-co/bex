@@ -199,11 +199,30 @@ func TestReadReplicasAddressableAcrossRESTGraphQLAndMCP(t *testing.T) {
 		t.Fatalf("GET includeReplicas=false = %+v, want only primary %s", primaryOnly, primaryID)
 	}
 
-	// Malformed includeReplicas returns 400 without echoing input.
-	for _, bad := range []string{"/v1/postgres?includeReplicas=yes", "/v1/postgres?includeReplicas=", "/v1/postgres?includeReplicas=1", "/v1/postgres?includeReplicas=true&includeReplicas=false"} {
-		badRec := restGet(bad)
-		if badRec.Code != http.StatusBadRequest {
-			t.Errorf("GET %s = %d %s, want 400", bad, badRec.Code, badRec.Body)
+	// includeReplicas reads as Render's list reads it (w6/401): the last
+	// comma-separated piece, a blank one as none sent, strconv.ParseBool's
+	// spellings. One that does not convert is Render's 400, input not echoed.
+	for query, want := range map[string]int{
+		"includeReplicas=":                           3,
+		"includeReplicas=1":                          3,
+		"includeReplicas=TRUE":                       3,
+		"includeReplicas=false,":                     3,
+		"includeReplicas=F":                          1,
+		"includeReplicas=0":                          1,
+		"includeReplicas=true,false":                 1,
+		"includeReplicas=true&includeReplicas=false": 1,
+		"includeReplicas=maybe,false":                1,
+	} {
+		rec := restGet("/v1/postgres?" + query)
+		var rows []json.RawMessage
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &rows) != nil || len(rows) != want {
+			t.Errorf("GET /v1/postgres?%s = %d %s, want %d rows", query, rec.Code, rec.Body, want)
+		}
+	}
+	for _, bad := range []string{"includeReplicas=yes", "includeReplicas=%20true", "includeReplicas=false,maybe", "includeReplicas=false&includeReplicas=maybe"} {
+		badRec := restGet("/v1/postgres?" + bad)
+		if badRec.Code != http.StatusBadRequest || !strings.Contains(badRec.Body.String(), `"message":"could not parse filter parameters: schema: error converting value for \"includeReplicas\""`) {
+			t.Errorf("GET /v1/postgres?%s = %d %s, want Render's 400", bad, badRec.Code, badRec.Body)
 		}
 	}
 

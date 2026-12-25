@@ -49,11 +49,11 @@ func TestListFilterOfRefusesWhatRESTRefuses(t *testing.T) {
 
 func TestDatastoreFilterRefusesAnUnknownEnum(t *testing.T) {
 	for _, args := range []map[string]any{{"region": []any{"mars"}}, {"suspended": []any{"maybe"}}} {
-		if _, err := DatastoreFilterOf(args); err == nil {
+		if _, err := DatastoreFilterOf(args, AnySuspended); err == nil {
 			t.Errorf("%v: no refusal", args)
 		}
 	}
-	keep, err := DatastoreFilterOf(map[string]any{"name": []any{"db-1"}, "region": []any{"oregon"}})
+	keep, err := DatastoreFilterOf(map[string]any{"name": []any{"db-1"}, "region": []any{"oregon"}}, AnySuspended)
 	if err != nil {
 		t.Fatal(err)
 	}

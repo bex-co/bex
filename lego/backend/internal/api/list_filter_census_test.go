@@ -549,7 +549,9 @@ func filterCases(op string, declared map[string]bool) []filterCase {
 				filterCase{"cursor unknown", [][2]string{{"cursor", "zzz"}}, true},
 				filterCase{"cursor another kind", [][2]string{{"cursor", ids.New(ids.Invite)}}, true})
 		case declared[name]:
-			cases = append(cases, filterCase{name + " unknown value", [][2]string{{name, "not_a_value"}}, true})
+			// Render's /services drops a type it does not know (w6/401).
+			refused := op+" | "+name != "list-services | type"
+			cases = append(cases, filterCase{name + " unknown value", [][2]string{{name, "not_a_value"}}, refused})
 		}
 	}
 	if _, ok := declared["limit"]; ok {
@@ -722,10 +724,13 @@ func reaches(a answer) bool { return !a.refused || !unreached.MatchString(a.mess
 // between 1 and 100" (render-oss/render-mcp-server), while REST admits 1000 for
 // the pinned CLI's log viewer and GraphQL `logs` follows REST. Its
 // `list_blueprints` refuses a zero with "limit must be an integer from 1 to
-// 100" (pkg/blueprint/tools.go), which REST and GraphQL take (w6/m1164).
+// 100" (pkg/blueprint/tools.go), which REST and GraphQL take (w6/m1164). Its
+// `list_services` refuses a type it does not know with `invalid type "<v>": …`
+// (pkg/service/tools.go), which REST's /services drops (w6/401).
 var renderHandlerRange = map[string]string{
-	"list-logs | limit 101":     "MCP list_logs",
-	"list-blueprints | limit 0": "MCP list_blueprints",
+	"list-logs | limit 101":              "MCP list_logs",
+	"list-blueprints | limit 0":          "MCP list_blueprints",
+	"list-services | type unknown value": "MCP list_services",
 }
 
 // censusDrift is every disagreement the census found that is not fixed, keyed

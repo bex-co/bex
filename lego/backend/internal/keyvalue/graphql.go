@@ -145,7 +145,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				keep, err := gqlutil.DatastoreFilterOf(p.Args)
+				keep, err := gqlutil.DatastoreFilterOf(p.Args, gqlutil.AnySuspended)
 				if err != nil {
 					return nil, err
 				}

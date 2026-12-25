@@ -215,14 +215,12 @@ func TestRESTListPostgresNameFilterAcceptsCommaAndRepeatedForms(t *testing.T) {
 	}
 }
 
-// TestRESTListPostgresSuspendedFilterIsAnArray pins w1/110: Render declares
-// GET /postgres' `suspended` an ARRAY (components.parameters,
-// `type: array, items: {enum: [suspended, not_suspended]}`), so both supported
-// serializations — repeated `?suspended=` and one comma-joined value — must OR
-// their members. Before this, postgresListFilter read a single `q.Get`, so a
-// repeated pair silently kept only the first value and a comma pair was rejected
-// as one invalid enum member. Every case below fails against that handler.
-func TestRESTListPostgresSuspendedFilterIsAnArray(t *testing.T) {
+// TestRESTListPostgresSuspendedFilterTakesOneValue pins Render's live read
+// (2026-12-25, w6/401): GET /postgres declares `suspended` an array, yet takes
+// exactly one value, blanks dropped, in either serialization. Two values are
+// refused even when both are valid, so w1/110's reading of the declaration,
+// which OR'd them, no longer holds.
+func TestRESTListPostgresSuspendedFilterTakesOneValue(t *testing.T) {
 	svc, _ := newService()
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
@@ -230,61 +228,36 @@ func TestRESTListPostgresSuspendedFilterIsAnArray(t *testing.T) {
 	seedPGWithLabels(t, svc, "active-db", appv1alpha1.DatabaseSpec{Plan: "free"}, nil)
 	seedPGWithLabels(t, svc, "susp-db", appv1alpha1.DatabaseSpec{Plan: "free", Suspended: true}, nil)
 
-	both := []string{"active-db", "susp-db"}
-
-	// Both members, in both serializations and both orders, plus duplicates —
-	// every one selects the whole fixture set.
-	for _, query := range []string{
-		"?suspended=suspended&suspended=not_suspended",
-		"?suspended=not_suspended&suspended=suspended",
-		"?suspended=suspended,not_suspended",
-		"?suspended=not_suspended,suspended",
-		"?suspended=suspended,suspended,not_suspended",
-		"?suspended=suspended&suspended=suspended&suspended=not_suspended",
-		"?suspended=%20suspended%20,%20not_suspended%20",
-	} {
-		got := listPGNames(t, mux, query)
-		slices.Sort(got)
-		if !slices.Equal(got, both) {
-			t.Errorf("%s = %v, want %v", query, got, both)
-		}
-	}
-
-	// A single member still narrows, in either serialization.
+	// One value narrows, a blank piece beside it dropped.
 	for query, want := range map[string]string{
-		"?suspended=suspended":      "susp-db",
-		"?suspended=not_suspended":  "active-db",
-		"?suspended=suspended,":     "susp-db",
-		"?suspended=,not_suspended": "active-db",
+		"?suspended=suspended":                    "susp-db",
+		"?suspended=not_suspended":                "active-db",
+		"?suspended=suspended,":                   "susp-db",
+		"?suspended=,not_suspended":               "active-db",
+		"?suspended=suspended&suspended=":         "susp-db",
+		"?suspended=suspended&name=susp-db":       "susp-db",
+		"?suspended=,,not_suspended,&name=active": "",
 	} {
 		got := listPGNames(t, mux, query)
-		if len(got) != 1 || got[0] != want {
+		if want == "" && len(got) != 0 || want != "" && (len(got) != 1 || got[0] != want) {
 			t.Errorf("%s = %v, want [%s]", query, got, want)
 		}
 	}
 
-	// An invalid member is a named 400 even when a valid one accompanies it, in
-	// either position — never a filter that quietly matches nothing.
-	for _, query := range []string{
-		"?suspended=suspended&suspended=true",
-		"?suspended=true&suspended=suspended",
-		"?suspended=suspended,true",
-		"?suspended=true,suspended",
+	// Anything else is Render's 400, listing the pieces it was sent.
+	for query, want := range map[string]string{
+		"?suspended=suspended&suspended=not_suspended":   "invalid value for suspended: [suspended not_suspended]",
+		"?suspended=not_suspended,suspended":             "invalid value for suspended: [not_suspended suspended]",
+		"?suspended=suspended,suspended":                 "invalid value for suspended: [suspended suspended]",
+		"?suspended=%20suspended%20,%20not_suspended%20": "invalid value for suspended",
+		"?suspended=suspended&suspended=true":            "invalid value for suspended: [suspended true]",
+		"?suspended=true,suspended":                      "invalid value for suspended: [true suspended]",
+		"?suspended=,":                                   "invalid value for suspended: []",
 	} {
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, httptest.NewRequest("GET", "/v1/postgres"+query, nil))
-		if rec.Code != http.StatusBadRequest {
-			t.Errorf("%s => 400, got %d: %s", query, rec.Code, rec.Body.String())
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"message":"`+want+`"`) {
+			t.Errorf("%s = %d %s, want 400 %q", query, rec.Code, rec.Body.String(), want)
 		}
-		if !strings.Contains(rec.Body.String(), "suspended") {
-			t.Errorf("%s 400 body does not name the filter: %s", query, rec.Body.String())
-		}
-	}
-
-	// Composed with another filter, the array still ANDs across keys and ORs
-	// within its own — a two-member suspension plus a name narrows to that name.
-	got := listPGNames(t, mux, "?suspended=suspended,not_suspended&name=susp-db")
-	if len(got) != 1 || got[0] != "susp-db" {
-		t.Errorf("composed suspended+name = %v, want [susp-db]", got)
 	}
 }

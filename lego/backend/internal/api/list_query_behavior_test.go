@@ -476,19 +476,14 @@ func TestRepeatedExplodeFalseEnumQueriesRejectedComposed(t *testing.T) {
 			wantText: `"message":"invalid region. valid regions are [frankfurt, ohio, oregon, singapore, virginia]"`,
 		},
 		{
-			name:     "list-services type",
-			path:     "/v1/services?type=web_service&type=BOGUS",
-			wantText: "type must be one of",
-		},
-		{
 			name:     "list-services env",
 			path:     "/v1/services?env=go&env=BOGUS",
-			wantText: "env must be one of",
+			wantText: `"message":"invalid runtime. valid runtimes are [docker, python, ruby, node, elixir, go, rust, image]"`,
 		},
 		{
 			name:     "list-services suspended",
 			path:     "/v1/services?suspended=suspended&suspended=BOGUS",
-			wantText: "suspended must be one of",
+			wantText: `"message":"invalid suspended value. valid values are [suspended, not_suspended]"`,
 		},
 		{
 			name:     "list-events type",
@@ -508,7 +503,7 @@ func TestRepeatedExplodeFalseEnumQueriesRejectedComposed(t *testing.T) {
 		{
 			name:     "list-postgres suspended",
 			path:     "/v1/postgres?suspended=suspended&suspended=BOGUS",
-			wantText: "suspended must be one of",
+			wantText: `"message":"invalid value for suspended"`,
 		},
 		{
 			name:     "list-registry-credentials type",
@@ -555,10 +550,12 @@ func TestRepeatedExplodeFalseEnumQueriesRejectedComposed(t *testing.T) {
 		})
 	}
 
-	// Valid repeated enum values continue to pass the gate and return 200.
+	// Valid repeated enum values continue to pass the gate and return 200, and
+	// so does a type Render's /services drops (w6/401).
 	for _, path := range []string{
 		"/v1/services?region=frankfurt&region=oregon",
 		"/v1/services?type=web_service&type=static_site",
+		"/v1/services?type=web_service&type=BOGUS",
 		"/v1/services?env=go&env=node",
 		"/v1/services/srv-dddddddddddddddddddd/routes?type=redirect&type=rewrite",
 	} {

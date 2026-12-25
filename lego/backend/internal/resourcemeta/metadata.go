@@ -263,7 +263,7 @@ func ServiceCreateRegionError(region string) error {
 	if slices.Contains(RenderRegions, region) {
 		return nil
 	}
-	return core.BadRequestSentence(withListedRegion("invalid region", region) + ". valid regions are: [" + strings.Join(renderCreateRegionOrder, ", ") + "]")
+	return core.BadRequestSentence(withListedValue("invalid region", region) + ". valid regions are: [" + strings.Join(renderCreateRegionOrder, ", ") + "]")
 }
 
 // CheckSentRegion is CheckRequestedRegion for a create that tells a region
@@ -295,19 +295,20 @@ func RESTDatastoreRegion(err error) error {
 	return core.BadRequestSentence(subject + " must be one of [" + strings.Join(RenderRegions, ", ") + "]")
 }
 
-// ListedRegions is a REST list's region filter as Render's lists read it
-// (read live 2026-12-24, w6/385): the repeated and comma-joined values split
-// at commas, in the order sent, each piece as sent, untrimmed.
-func ListedRegions(query url.Values) []string {
-	var regions []string
-	for _, raw := range query["region"] {
-		regions = append(regions, strings.Split(raw, ",")...)
+// ListedValues is a REST list filter's values as Render's lists read them
+// (read live 2026-12-24, w6/385, and 2026-12-25, w6/401): the repeated and
+// comma-joined values split at commas, in the order sent, each piece as sent,
+// untrimmed. A filter sent bare or blank is one blank piece.
+func ListedValues(query url.Values, name string) []string {
+	var values []string
+	for _, raw := range query[name] {
+		values = append(values, strings.Split(raw, ",")...)
 	}
-	return regions
+	return values
 }
 
 // ServiceListRegionError and DatastoreListRegionError are Render's lists'
-// answers to the first of regions it does not know (ListedRegions). GET
+// answers to the first of regions it does not know (ListedValues). GET
 // /services refuses a blank one too, with 400 `invalid region: <r>. valid
 // regions are [...]`, which it lists in an order that changes from one read
 // to the next. GET /postgres, /key-value and /redis drop a blank one and
@@ -315,26 +316,131 @@ func ListedRegions(query url.Values) []string {
 // made of an id's characters (core.IDCharacters, ADR006), where Render
 // repeats any value.
 func ServiceListRegionError(regions []string) error {
-	for _, region := range regions {
-		if !slices.Contains(RenderRegions, region) {
-			return core.BadRequestSentence(withListedRegion("invalid region", region) + ". valid regions are [" + strings.Join(RenderRegions, ", ") + "]")
-		}
-	}
-	return nil
+	return firstOutside(regions, RenderRegions, "invalid region", "valid regions are")
 }
 
 func DatastoreListRegionError(regions []string) error {
 	for _, region := range regions {
 		if region != "" && !slices.Contains(RenderRegions, region) {
-			return core.NotFoundSentence(withListedRegion("not found: region", region))
+			return core.NotFoundSentence(withListedValue("not found: region", region))
 		}
 	}
 	return nil
 }
 
-func withListedRegion(sentence, region string) string {
-	if core.IDCharacters.MatchString(region) {
-		return sentence + ": " + region
+// serviceListRuntimes is GET /services' env filter's values, in the order
+// its refusal lists them on every read.
+var serviceListRuntimes = []string{"docker", "python", "ruby", "node", "elixir", "go", "rust", "image"}
+
+// serviceListTypes is GET /services' type filter's values.
+var serviceListTypes = []string{
+	appv1alpha1.TypeStaticSite, appv1alpha1.TypeWebService, appv1alpha1.TypePrivateService,
+	appv1alpha1.TypeBackgroundWorker, appv1alpha1.TypeCronJob,
+}
+
+// renderSuspendedValues is the suspended filter's two values.
+var renderSuspendedValues = []string{core.RenderSuspended, core.RenderNotSuspended}
+
+// ServiceListRuntimeError and ServiceListSuspendedError are GET /services'
+// answers to the first value of its env and suspended filters outside
+// Render's (read live 2026-12-25, w6/401), a blank, padded or capitalised one
+// included: 400 `invalid runtime: <v>. valid runtimes are [docker, python,
+// ruby, node, elixir, go, rust, image]` and `invalid suspended value: <v>.
+// valid values are [suspended, not_suspended]`. Each repeats the value only
+// when it is made of an id's characters (ADR006), where Render repeats any.
+func ServiceListRuntimeError(runtimes []string) error {
+	return firstOutside(runtimes, serviceListRuntimes, "invalid runtime", "valid runtimes are")
+}
+
+func ServiceListSuspendedError(values []string) error {
+	return firstOutside(values, renderSuspendedValues, "invalid suspended value", "valid values are")
+}
+
+// ServiceListFilterError is GET /services' refusal of the first of its
+// region, env and suspended filters to hold a value outside Render's. Render
+// judges the three in the order of a Go map of the query, which follows the
+// order the query first names them on most reads and not on every one (read
+// live 2026-12-25, w6/401); bex follows the query's order on every read.
+func ServiceListFilterError(rawQuery string) error {
+	checks := map[string]func([]string) error{
+		"region": ServiceListRegionError, "env": ServiceListRuntimeError, "suspended": ServiceListSuspendedError,
+	}
+	query, _ := url.ParseQuery(rawQuery)
+	for pair := range strings.SplitSeq(rawQuery, "&") {
+		key, _, _ := strings.Cut(pair, "=")
+		name, err := url.QueryUnescape(key)
+		check := checks[name]
+		if err != nil || check == nil {
+			continue
+		}
+		delete(checks, name)
+		if err := check(ListedValues(query, name)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ServiceListTypeFilter is GET /services' type filter as Render's list reads
+// it (read live 2026-12-25, w6/401): a piece that names no service type, a
+// blank, padded or capitalised one included, is dropped and never refused,
+// and a filter sent with none left keeps every service but the cron jobs.
+// With no piece it keeps every service.
+func ServiceListTypeFilter(pieces []string) func(serviceType string) bool {
+	if len(pieces) == 0 {
+		return func(string) bool { return true }
+	}
+	var known []string
+	for _, piece := range pieces {
+		if slices.Contains(serviceListTypes, piece) {
+			known = append(known, piece)
+		}
+	}
+	if len(known) == 0 {
+		return func(serviceType string) bool { return serviceType != appv1alpha1.TypeCronJob }
+	}
+	return func(serviceType string) bool { return slices.Contains(known, serviceType) }
+}
+
+// PostgresListSuspended is GET /postgres' suspended filter as Render's list
+// reads it (read live 2026-12-25, w6/401). Its pieces, blanks dropped, must be
+// exactly one of suspended and not_suspended, so two are refused even when
+// both are, with 400 `invalid value for suspended: [<pieces>]`, the pieces
+// joined by a space (`[]` when every piece was blank). It returns the one
+// value, or "" when no piece was sent. The pieces are listed only when each
+// is one of the two or made of an id's characters (ADR006), otherwise
+// `invalid value for suspended`.
+func PostgresListSuspended(pieces []string) (string, error) {
+	if len(pieces) == 0 {
+		return "", nil
+	}
+	kept := slices.DeleteFunc(slices.Clone(pieces), func(piece string) bool { return piece == "" })
+	if len(kept) == 1 && slices.Contains(renderSuspendedValues, kept[0]) {
+		return kept[0], nil
+	}
+	sentence := "invalid value for suspended"
+	if !slices.ContainsFunc(kept, func(piece string) bool {
+		return !slices.Contains(renderSuspendedValues, piece) && !core.IDCharacters.MatchString(piece)
+	}) {
+		sentence += ": [" + strings.Join(kept, " ") + "]"
+	}
+	return "", core.BadRequestSentence(sentence)
+}
+
+// firstOutside answers `<refusal>: <v>. <valid> [<values>]` for the first of
+// pieces outside values, listing values in their order.
+func firstOutside(pieces, values []string, refusal, valid string) error {
+	for _, piece := range pieces {
+		if !slices.Contains(values, piece) {
+			return core.BadRequestSentence(withListedValue(refusal, piece) + ". " + valid + " [" + strings.Join(values, ", ") + "]")
+		}
+	}
+	return nil
+}
+
+func withListedValue(sentence, value string) string {
+	if core.IDCharacters.MatchString(value) {
+		return sentence + ": " + value
 	}
 	return sentence
 }

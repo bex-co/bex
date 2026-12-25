@@ -1114,17 +1114,13 @@ func (s *Service) registerServiceRoutes(mux *http.ServeMux) {
 		// service is shown as, Render's service.name: a renamed service's
 		// creation name no longer finds it (w8/367), so a newcomer shown under
 		// that name is the one match. environmentId and Render's serviceType
-		// enum (type=, w2/m52) OR the same way.
+		// enum (type=, w2/m52) OR the same way, a type Render does not know
+		// dropped (resourcemeta.ServiceListTypeFilter, w6/401).
 		names := core.QueryNameList(r.URL, "name")
-		types := core.QueryList(q, "type")
+		keepType := resourcemeta.ServiceListTypeFilter(resourcemeta.ListedValues(q, "type"))
 		// Render ORs repeated suspension, runtime (deprecated env alias), and
 		// region values. Region is compared literally with platform metadata.
 		suspended := core.QueryList(q, "suspended")
-		for _, value := range suspended {
-			if _, err := core.ParseEnum("suspended", value, core.RenderSuspended, core.RenderNotSuspended); err != nil {
-				return nil, err
-			}
-		}
 		runtimes := core.QueryList(q, "env")
 		regions := core.QueryList(q, "region")
 		// Time-window filters (w2/m52): Render's createdBefore/createdAfter and
@@ -1137,10 +1133,16 @@ func (s *Service) registerServiceRoutes(mux *http.ServeMux) {
 		if err != nil {
 			return nil, err
 		}
+		// A region, env or suspended value outside Render's, after the time
+		// filters, in Render's words; the request gate has answered it before
+		// the limit and the cursor (resourcemeta.ServiceListFilterError, w6/401).
+		if err := resourcemeta.ServiceListFilterError(r.URL.RawQuery); err != nil {
+			return nil, err
+		}
 		apps = core.Filter(apps, func(a AppView) bool {
 			return (len(names) == 0 || slices.Contains(names, renderServiceName(a))) &&
 				(len(environmentIDs) == 0 || slices.Contains(environmentIDs, a.EnvironmentID)) &&
-				(len(types) == 0 || slices.Contains(types, effectiveType(a.Type))) &&
+				keepType(effectiveType(a.Type)) &&
 				(len(suspended) == 0 || slices.Contains(suspended, core.SuspendedEnum(a.Suspended))) &&
 				(len(runtimes) == 0 || effectiveType(a.Type) != "static_site" && slices.Contains(runtimes, a.Runtime)) &&
 				(len(regions) == 0 || slices.Contains(regions, a.Region)) &&

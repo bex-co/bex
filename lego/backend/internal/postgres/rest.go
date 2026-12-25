@@ -22,6 +22,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"k8s.io/utils/ptr"
@@ -87,9 +88,6 @@ func (s *Service) toPostgresList(ctx context.Context, pgs []PostgresView) []post
 	return out
 }
 
-// postgresListFilter parses GET /v1/postgres' query filters into one predicate,
-// so the route registers its paging and rendering alone (the envGroupListFilter
-// precedent). A malformed filter is a named 400 before anything is listed.
 // environmentPublicIDs is the list's environmentId filter in public form.
 func environmentPublicIDs(q url.Values) []string {
 	envIDs := core.QueryList(q, "environmentId")
@@ -99,31 +97,37 @@ func environmentPublicIDs(q url.Values) []string {
 	return envIDs
 }
 
-// parseIncludeReplicas parses GET /v1/postgres' boolean includeReplicas query
-// parameter (Render's includeReplicasParam: default true). Malformed or
-// repeated values return a named 400 without echoing caller input.
-func parseIncludeReplicas(q url.Values) (bool, error) {
-	if !q.Has("includeReplicas") {
+// IncludeReplicasRefusal is Render's answer to an includeReplicas GET
+// /postgres cannot convert (read live 2026-12-25, w6/401).
+const IncludeReplicasRefusal = `could not parse filter parameters: schema: error converting value for "includeReplicas"`
+
+// ParseIncludeReplicas reads GET /v1/postgres' includeReplicas as Render's
+// list does (read live 2026-12-25, w6/401; Render's includeReplicasParam
+// defaults to true): its values split at commas and only the last piece
+// read, a blank one as though none were sent, any other by
+// strconv.ParseBool's spellings (`1`, `t`, `TRUE`, `False`, ...). A piece
+// that does not convert, a padded one included, is IncludeReplicasRefusal.
+func ParseIncludeReplicas(q url.Values) (bool, error) {
+	pieces := resourcemeta.ListedValues(q, "includeReplicas")
+	if len(pieces) == 0 || pieces[len(pieces)-1] == "" {
 		return true, nil
 	}
-	if vals := q["includeReplicas"]; len(vals) == 1 {
-		switch strings.TrimSpace(vals[0]) {
-		case "true":
-			return true, nil
-		case "false":
-			return false, nil
-		}
+	include, err := strconv.ParseBool(pieces[len(pieces)-1])
+	if err != nil {
+		return false, core.BadRequestSentence(IncludeReplicasRefusal)
 	}
-	return false, core.NewBadRequestError(
-		"INVALID_INCLUDE_REPLICAS",
-		"includeReplicas must be true or false",
-		map[string]any{"field": "includeReplicas"},
-	)
+	return include, nil
 }
 
+// postgresListFilter parses GET /v1/postgres' query filters into one
+// predicate, so the route registers its paging and rendering alone (the
+// envGroupListFilter precedent). A malformed filter is a named 400 before
+// anything is listed: the time filters, then suspended, then the region, the
+// order Render's list judges them in (w6/385, w6/401). The request gate has
+// answered includeReplicas and suspended before the workspace.
 func postgresListFilter(u *url.URL) (func(PostgresView) bool, error) {
 	q := u.Query()
-	includeReplicas, err := parseIncludeReplicas(q)
+	includeReplicas, err := ParseIncludeReplicas(q)
 	if err != nil {
 		return nil, err
 	}
@@ -134,21 +138,6 @@ func postgresListFilter(u *url.URL) (func(PostgresView) bool, error) {
 	names := core.QueryNameList(u, "name")
 	envIDs := environmentPublicIDs(q)
 	regions := core.QueryList(q, "region")
-	// suspended= filters by Render's string enum (w2/m53), and Render declares it
-	// an ARRAY — `components.parameters` for GET /postgres gives
-	// `type: array, items: {enum: [suspended, not_suspended]}` — so repeated and
-	// comma-joined values are OR'd, the same shape `name` and `environmentId`
-	// above already have and the same loop apps/rest.go uses for services
-	// (w1/110). A single `q.Get` here silently dropped every value but the first,
-	// and read a comma pair as one invalid enum member. Every member is validated,
-	// so an unknown value is still a named 400 rather than a filter that quietly
-	// matches nothing.
-	suspended := core.QueryList(q, "suspended")
-	for _, value := range suspended {
-		if _, err := core.ParseEnum("suspended", value, core.RenderSuspended, core.RenderNotSuspended); err != nil {
-			return nil, err
-		}
-	}
 	// Time-window filters (w2/m53): RFC3339, named 400 on malformed, empty
 	// timestamp passes (legacy DBs without stored timestamps are never excluded).
 	created, err := core.QueryTimeWindow(q, "createdBefore", "createdAfter")
@@ -159,9 +148,15 @@ func postgresListFilter(u *url.URL) (func(PostgresView) bool, error) {
 	if err != nil {
 		return nil, err
 	}
+	// suspended= is Render's string enum (w2/m53) declared as an array, yet
+	// Render's list takes exactly one value (resourcemeta.PostgresListSuspended).
+	suspended, err := resourcemeta.PostgresListSuspended(resourcemeta.ListedValues(q, "suspended"))
+	if err != nil {
+		return nil, err
+	}
 	// A region outside Render's is Render's 404, after the workspace and every
 	// filter that does not parse (w6/385).
-	if err := resourcemeta.DatastoreListRegionError(resourcemeta.ListedRegions(q)); err != nil {
+	if err := resourcemeta.DatastoreListRegionError(resourcemeta.ListedValues(q, "region")); err != nil {
 		return nil, err
 	}
 	return func(p PostgresView) bool {
@@ -169,7 +164,7 @@ func postgresListFilter(u *url.URL) (func(PostgresView) bool, error) {
 			(len(names) == 0 || slices.Contains(names, p.Name) || slices.Contains(names, p.ID)) &&
 			(len(envIDs) == 0 || slices.Contains(envIDs, p.EnvironmentID)) &&
 			(len(regions) == 0 || slices.Contains(regions, p.Region)) &&
-			(len(suspended) == 0 || slices.Contains(suspended, p.Suspended)) &&
+			(suspended == "" || p.Suspended == suspended) &&
 			created.Contains(p.CreatedAt) && updated.Contains(p.UpdatedAt)
 	}, nil
 }

@@ -27,9 +27,10 @@ import (
 // server. GET /services refuses a region outside Render's, a blank one
 // included, with 400 `invalid region: <r>. valid regions are [...]` after an
 // undeclared parameter and a time filter that does not parse, and before a
-// limit, a cursor, ownerId and the other filters. GET /postgres, /key-value
-// and /redis drop a blank region and answer any other outside Render's with
-// 404 `not found: region: <r>`, after all of those and the workspace. Both
+// limit, a cursor, ownerId and the filters other than env and suspended. GET
+// /postgres, /key-value and /redis drop a blank region and answer any other
+// outside Render's with 404 `not found: region: <r>`, after all of those and
+// the workspace. Both
 // read repeated and comma-joined values in order, untrimmed, and name the
 // first they do not know, repeating it only when it is made of an id's
 // characters (ADR006).
@@ -86,9 +87,11 @@ func TestRenderListsAnswerARegionOutsideRendersInRendersWords(t *testing.T) {
 		}
 		answers("services", query, http.StatusBadRequest, message)
 	}
+	// An env or suspended value outside Render's answers beside it in the
+	// order the query names them (TestRenderServiceAndPostgresListsJudgeTheirFiltersAsRendersDo).
 	for _, other := range []string{
-		"limit=0", "limit=abc", "limit=101", "limit=-1", "cursor=zzz", "type=bogus", "env=bogus",
-		"suspended=bogus", "ownerId=tea-bogus", "environmentId=bogus", "includePreviews=maybe", "name=x",
+		"limit=0", "limit=abc", "limit=101", "limit=-1", "cursor=zzz", "type=bogus",
+		"ownerId=tea-bogus", "environmentId=bogus", "includePreviews=maybe", "name=x",
 	} {
 		answers("services", "region=mars&"+other, http.StatusBadRequest, "invalid region: mars"+valid)
 		answers("services", other+"&region=mars", http.StatusBadRequest, "invalid region: mars"+valid)

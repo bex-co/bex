@@ -580,21 +580,82 @@ func admitBexEventTypes(operationID string, validationRequest *http.Request) {
 	validationRequest.URL.RawQuery = query.Encode()
 }
 
-// renderRegionLists are the lists the gate serves that filter by region.
-var renderRegionLists = map[string]bool{"list-services": true, "list-postgres": true, "list-key-value": true, "list-redis": true}
+// renderListFilters are, per list, the filters the gate leaves out of the
+// validation clone, whose enum or boolean would answer `<name> must be one of
+// …` or `invalid query parameter "<name>"` where Render answers in its own
+// words and place (read live 2026-12-24, w6/385, and 2026-12-25, w6/401):
+//   - list-services refuses a region, env or suspended value outside Render's
+//     once an undeclared parameter and a time filter that does not parse have
+//     answered, in the order the query names them, and before a limit, a
+//     cursor, ownerId and the other filters (resourcemeta.ServiceListFilterError),
+//     and drops a type it does not know (resourcemeta.ServiceListTypeFilter);
+//   - list-postgres refuses an includeReplicas it cannot convert with an
+//     undeclared parameter (judgeIncludeReplicas), a suspended value it does
+//     not take after the limit and the cursor (resourcemeta.PostgresListSuspended),
+//     and a region in the handler, after the workspace;
+//   - the Key Value lists answer a region in the handler, after all of those
+//     (resourcemeta.DatastoreListRegionError).
+var renderListFilters = map[string][]string{
+	"list-services":  {"region", "env", "suspended", "type"},
+	"list-postgres":  {"region", "suspended", "includeReplicas"},
+	"list-key-value": {"region"},
+	"list-redis":     {"region"},
+}
 
-// admitListRegion drops a region-filtered list's region from the validation
-// clone, whose enum would answer `region must be one of …` where Render
-// answers in its own words and place (read live 2026-12-24, w6/385).
-// list-services' gate refuses a region outside Render's once an undeclared
-// parameter and a time filter that does not parse have answered, and before
-// a limit, a cursor, ownerId and the other filters
-// (resourcemeta.ServiceListRegionError). The datastore lists answer theirs in
-// the handler, after all of those (resourcemeta.DatastoreListRegionError).
-func admitListRegion(operationID string, validationRequest *http.Request) {
-	if renderRegionLists[operationID] {
-		validationRequest.URL.RawQuery = withoutQueryNames(validationRequest.URL.RawQuery, []string{"region"})
+// admitListFilters drops a list's renderListFilters from the validation clone.
+func admitListFilters(operationID string, validationRequest *http.Request) {
+	if names := renderListFilters[operationID]; names != nil {
+		validationRequest.URL.RawQuery = withoutQueryNames(validationRequest.URL.RawQuery, names)
 	}
+}
+
+// renderSchemaDecodedLists are the lists whose Render handler decodes its
+// query in one pass that answers one refusal and counts the others, `(and N
+// other errors)`: an undeclared parameter, a time filter that does not parse
+// and Postgres' includeReplicas (read live 2026-12-25, w6/401). Render names
+// whichever its map of them yields first; bex names an undeclared parameter
+// first, then includeReplicas.
+var renderSchemaDecodedLists = map[string]bool{"list-postgres": true, "list-key-value": true, "list-redis": true}
+
+// renderSchemaDecodeRefusals counts the refusals of a renderSchemaDecodedLists
+// pass other than its undeclared parameters.
+func renderSchemaDecodeRefusals(operationID string, route *routers.Route, query url.Values) int {
+	if !renderSchemaDecodedLists[operationID] {
+		return 0
+	}
+	n := renderTimeFilterRefusals(route, query)
+	if operationID == "list-postgres" {
+		if _, err := postgres.ParseIncludeReplicas(query); err != nil {
+			n++
+		}
+	}
+	return n
+}
+
+// judgeIncludeReplicas is list-postgres' refusal of an includeReplicas it
+// cannot convert, beside no undeclared parameter: Render's sentence
+// (postgres.IncludeReplicasRefusal), counting a time filter that does not
+// parse as another error, before the cursor and the limit (w6/401).
+func judgeIncludeReplicas(operationID string, route *routers.Route, query url.Values) error {
+	if operationID != "list-postgres" {
+		return nil
+	}
+	if _, err := postgres.ParseIncludeReplicas(query); err != nil {
+		return core.BadRequestSentence(postgres.IncludeReplicasRefusal + otherErrors(renderTimeFilterRefusals(route, query)))
+	}
+	return nil
+}
+
+// otherErrors is Render's schema decoder's count of the refusals it does not
+// name.
+func otherErrors(n int) string {
+	switch {
+	case n == 1:
+		return " (and 1 other error)"
+	case n > 1:
+		return fmt.Sprintf(" (and %d other errors)", n)
+	}
+	return ""
 }
 
 // admitAggregationMethod leaves cpu's aggregationMethod to its handler, as
@@ -1537,11 +1598,16 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 	if unknown := v.contract.unknownRenderQuery(route, r); len(unknown) > 0 {
 		answer := v.contract.undeclaredQuery[route.Operation]
 		if answer != undeclaredQueryIgnored {
-			core.WriteErrStatus(w, http.StatusBadRequest, undeclaredQueryMessage(answer, unknown, route))
+			others := renderSchemaDecodeRefusals(operationID, route, r.URL.Query())
+			core.WriteErrStatus(w, http.StatusBadRequest, undeclaredQueryMessage(answer, unknown, route, others))
 			return
 		}
 		// The handler reads the request as though they were absent, as Render's does.
 		r = withoutQuery(r, validationRequest, unknown)
+	}
+	if err := judgeIncludeReplicas(operationID, route, r.URL.Query()); err != nil {
+		core.WriteErr(w, err)
+		return
 	}
 	// A blank first limit (`?limit=`) is absent, as on every Render list and
 	// log read (read live 2026-12-23, w6/361).
@@ -1563,12 +1629,15 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		core.WriteErr(w, err)
 		return
 	}
-	var regionRefusal error
-	if operationID == "list-services" {
-		regionRefusal = resourcemeta.ServiceListRegionError(resourcemeta.ListedRegions(r.URL.Query()))
+	var filterRefusal, suspendedRefusal error
+	switch operationID {
+	case "list-services":
+		filterRefusal = resourcemeta.ServiceListFilterError(r.URL.RawQuery)
+	case "list-postgres":
+		_, suspendedRefusal = resourcemeta.PostgresListSuspended(resourcemeta.ListedValues(r.URL.Query(), "suspended"))
 	}
-	if regionRefusal != nil && renderTimeFiltersParse(route, r.URL.Query()) {
-		core.WriteErr(w, regionRefusal)
+	if filterRefusal != nil && renderTimeFiltersParse(route, r.URL.Query()) {
+		core.WriteErr(w, filterRefusal)
 		return
 	}
 	r, cursor := judgeRenderCursor(operationID, r, validationRequest)
@@ -1578,7 +1647,7 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 	}
 	v.contract.joinExplodeFalseQuery(route, validationRequest)
 	admitBexEventTypes(operationID, validationRequest)
-	admitListRegion(operationID, validationRequest)
+	admitListFilters(operationID, validationRequest)
 	admitAggregationMethod(operationID, validationRequest)
 	if err := judgeLogLabel(operationID, validationRequest); err != nil {
 		core.WriteErr(w, err)
@@ -1643,8 +1712,8 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		core.WriteErr(w, resolutionRefusal)
 		return
 	}
-	if regionRefusal != nil {
-		core.WriteErr(w, regionRefusal)
+	if filterRefusal != nil {
+		core.WriteErr(w, filterRefusal)
 		return
 	}
 	if ownerRefusal != nil {
@@ -1653,6 +1722,12 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 	}
 	if cursor.refusal != nil {
 		core.WriteErr(w, cursor.refusal)
+		return
+	}
+	if suspendedRefusal != nil {
+		// list-postgres' suspended, after the limit and the cursor and before
+		// the workspace (w6/401).
+		core.WriteErr(w, suspendedRefusal)
 		return
 	}
 
@@ -1825,21 +1900,17 @@ const (
 // bex names the first in sorted order. Render's schema sentence counts the
 // others as gorilla/schema does, ` (and 1 other error)`, and its filter
 // sentence names the parameter bare, which bex escapes all the same (w6/335).
-// An operation whose answer is unread keeps bex's own refusal, which names
+// others is the schema decoder's refusals other than an undeclared parameter
+// (renderSchemaDecodeRefusals), which it counts too (w6/401). An operation
+// whose answer is unread keeps bex's own refusal, which names
 // the first few parameters and the operation (w8/059).
-func undeclaredQueryMessage(answer undeclaredQueryAnswer, unknown []string, route *routers.Route) string {
+func undeclaredQueryMessage(answer undeclaredQueryAnswer, unknown []string, route *routers.Route, others int) string {
 	switch answer {
 	case undeclaredQueryFilterField:
 		quoted := quoteQueryName(unknown[0])
 		return fmt.Sprintf("invalid filter parameter: %s is not a valid field", quoted[1:len(quoted)-1])
 	case undeclaredQuerySchemaPath:
-		message := "could not parse filter parameters: schema: invalid path " + quoteQueryName(unknown[0])
-		if others := len(unknown) - 1; others == 1 {
-			message += " (and 1 other error)"
-		} else if others > 1 {
-			message += fmt.Sprintf(" (and %d other errors)", others)
-		}
-		return message
+		return "could not parse filter parameters: schema: invalid path " + quoteQueryName(unknown[0]) + otherErrors(len(unknown)-1+others)
 	}
 	named := unknown[:min(len(unknown), maxNamedUnknownQuery)]
 	quoted := make([]string, 0, len(named))

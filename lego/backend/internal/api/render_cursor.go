@@ -22,6 +22,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"time"
 
 	"github.com/getkin/kin-openapi/routers"
@@ -239,18 +240,26 @@ func withQueryValue(r, validationRequest *http.Request, name, value string) *htt
 // is not before the cursor, so the gate holds a cursor's refusal until the
 // document has been validated.
 func renderTimeFiltersParse(route *routers.Route, query url.Values) bool {
+	return renderTimeFilterRefusals(route, query) == 0
+}
+
+// renderTimeFilterRefusals counts the date-time query parameters the
+// operation declares that are sent with a value that is not an RFC 3339 time.
+func renderTimeFilterRefusals(route *routers.Route, query url.Values) int {
+	n := 0
 	for _, p := range route.Operation.Parameters {
 		if p.Value == nil || p.Value.In != "query" || p.Value.Schema == nil || p.Value.Schema.Value == nil ||
 			p.Value.Schema.Value.Format != "date-time" {
 			continue
 		}
-		for _, v := range query[p.Value.Name] {
-			if _, err := time.Parse(time.RFC3339, v); err != nil {
-				return false
-			}
+		if slices.ContainsFunc(query[p.Value.Name], func(v string) bool {
+			_, err := time.Parse(time.RFC3339, v)
+			return err != nil
+		}) {
+			n++
 		}
 	}
-	return true
+	return n
 }
 
 // cursorResponse holds a list's answer so the gate can wrap the cursors it

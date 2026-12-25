@@ -787,8 +787,9 @@ func TestRenderRequestValidatorNamesParameterConstraints(t *testing.T) {
 			want: []string{"invalid limit: too large"},
 		},
 		{
+			// Render's own sentence, which lists what it was sent (w6/401).
 			path: "/v1/postgres?suspended=bogus",
-			want: []string{"suspended", "not_suspended"},
+			want: []string{"invalid value for suspended: [bogus]"},
 		},
 	}
 	for _, tc := range cases {

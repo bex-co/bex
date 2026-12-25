@@ -31,6 +31,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/gqlutil"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/types/datacenters"
 )
 
@@ -593,6 +594,16 @@ func queryCellString(value any) any {
 	return fmt.Sprint(value)
 }
 
+// postgresSuspendedFilter reads databases' suspended argument as REST's GET
+// /v1/postgres reads its filter: exactly one value (w6/401).
+func postgresSuspendedFilter(values []string) ([]string, error) {
+	value, err := resourcemeta.PostgresListSuspended(values)
+	if value == "" {
+		return nil, err
+	}
+	return []string{value}, nil
+}
+
 // GraphQLQuery returns the database read fields (Render dashboard nouns).
 func (s *Service) GraphQLQuery() graphql.Fields {
 	return graphql.Fields{
@@ -614,7 +625,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				keep, err := gqlutil.DatastoreFilterOf(p.Args)
+				keep, err := gqlutil.DatastoreFilterOf(p.Args, postgresSuspendedFilter)
 				if err != nil {
 					return nil, err
 				}
