@@ -94,14 +94,12 @@ func (f *fakeStore) GetRegistryCredentialsByIDs(_ context.Context, workspaceID s
 
 // UpdateRegistryCredential commits the row only after write succeeds, like
 // PGStore's transaction: write's error leaves the stored row untouched.
-func (f *fakeStore) UpdateRegistryCredential(ctx context.Context, workspaceID, id, name, username string, expiresAt *time.Time, write func(context.Context) error) (store.RegistryCredential, error) {
+func (f *fakeStore) UpdateRegistryCredential(ctx context.Context, workspaceID, id string, patch store.RegistryCredentialPatch, write func(context.Context) error) (store.RegistryCredential, error) {
 	c, ok := f.rows[id]
 	if !ok || c.WorkspaceID != workspaceID {
 		return store.RegistryCredential{}, store.ErrNotFound
 	}
-	c.Name = name
-	c.Username = username
-	c.ExpiresAt = expiresAt
+	c = patch.Apply(c)
 	c.UpdatedAt = time.Now().UTC()
 	if write != nil {
 		if err := write(ctx); err != nil {

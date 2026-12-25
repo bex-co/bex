@@ -167,6 +167,10 @@ func (*conformProjectStore) SetEnvironmentACL(context.Context, string, string, b
 	return nil
 }
 
+func (*conformProjectStore) UpdateEnvironmentACL(context.Context, string, store.EnvironmentACLPatch) (before, after store.Environment, err error) {
+	return store.Environment{}, store.Environment{}, nil
+}
+
 // projectConformanceOwner is the resolvable workspace identity the value-level
 // conformance fixtures seed — reverting the owner-resolution fix turns these
 // assertions red (w4/m109/t003).

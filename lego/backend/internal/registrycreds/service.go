@@ -55,7 +55,7 @@ type CredentialStore interface {
 	GetRegistryCredential(ctx context.Context, workspaceID, id string) (store.RegistryCredential, error)
 	GetRegistryCredentialByID(ctx context.Context, id string) (store.RegistryCredential, error)
 	GetRegistryCredentialsByIDs(ctx context.Context, workspaceID string, ids []string) ([]store.RegistryCredential, error)
-	UpdateRegistryCredential(ctx context.Context, workspaceID, id, name, username string, expiresAt *time.Time, write func(context.Context) error) (store.RegistryCredential, error)
+	UpdateRegistryCredential(ctx context.Context, workspaceID, id string, patch store.RegistryCredentialPatch, write func(context.Context) error) (store.RegistryCredential, error)
 	TouchRegistryCredential(ctx context.Context, workspaceID, id string) error
 	DeleteRegistryCredential(ctx context.Context, workspaceID, id string) error
 }
@@ -77,6 +77,8 @@ type Service struct {
 	Emails core.EmailLookup
 	// RebindService moves one App's saved binding through the source setter.
 	RebindService func(ctx context.Context, serviceID, oldID, newID string) error
+	// updates orders this process's updates of one credential.
+	updates core.Turns
 }
 
 const (
@@ -385,30 +387,29 @@ func (s *Service) Update(ctx context.Context, id string, req UpdateRequest) (Cre
 			return CredentialView{}, fmt.Errorf("%w: registry %s does not match this credential, which is for %s; create a new credential for another registry", core.ErrBadRequest, *req.Registry, scope.name())
 		}
 	}
-	expiresAt := existing.ExpiresAt
+	// Only what the request names is written: another call may have changed the
+	// rest since existing was read.
+	patch := store.RegistryCredentialPatch{SetExpiresAt: req.ExpiresAtSet, ExpiresAt: req.ExpiresAt}
 	if req.ExpiresAtRaw != nil {
 		parsed, err := parseExpiresAt(*req.ExpiresAtRaw)
 		if err != nil {
 			return CredentialView{}, err
 		}
-		expiresAt = parsed
-	} else if req.ExpiresAtSet {
-		expiresAt = req.ExpiresAt
+		patch.SetExpiresAt, patch.ExpiresAt = true, parsed
 	}
-	name := existing.Name
 	if req.Name != nil {
-		name = strings.TrimSpace(*req.Name)
+		name := strings.TrimSpace(*req.Name)
 		if name == "" {
 			return CredentialView{}, fmt.Errorf("%w: name cannot be empty", core.ErrBadRequest)
 		}
-		var err error
-		if name, err = core.CheckLabel("name", name); err != nil {
+		name, err := core.CheckLabel("name", name)
+		if err != nil {
 			return CredentialView{}, err
 		}
+		patch.Name = &name
 	}
-	username := existing.Username
 	if req.Username != nil {
-		username = strings.TrimSpace(*req.Username)
+		username := strings.TrimSpace(*req.Username)
 		if username == "" {
 			return CredentialView{}, fmt.Errorf("%w: username cannot be empty", core.ErrBadRequest)
 		}
@@ -418,6 +419,7 @@ func (s *Service) Update(ctx context.Context, id string, req UpdateRequest) (Cre
 		if hasControlCharacter(username) {
 			return CredentialView{}, fmt.Errorf("%w: username must not contain control characters", core.ErrBadRequest)
 		}
+		patch.Username = &username
 	}
 	// Validate the whole request before any persistence: a rejected update
 	// must leave name, username, expiry, updatedAt, and the stored token
@@ -432,7 +434,8 @@ func (s *Service) Update(ctx context.Context, id string, req UpdateRequest) (Cre
 			return CredentialView{}, fmt.Errorf("%w: authToken must be at most %d bytes", core.ErrBadRequest, maxCredentialSecretBytes)
 		}
 	}
-	if req.Secret == nil && name == existing.Name && username == existing.Username && timePtrEqual(expiresAt, existing.ExpiresAt) {
+	next := patch.Apply(existing)
+	if req.Secret == nil && next.Name == existing.Name && next.Username == existing.Username && timePtrEqual(next.ExpiresAt, existing.ExpiresAt) {
 		return toView(existing, s.Now()), nil
 	}
 	// The token is written inside the metadata update, before it commits: a
@@ -447,7 +450,14 @@ func (s *Service) Update(ctx context.Context, id string, req UpdateRequest) (Cre
 			return nil
 		}
 	}
-	updated, err := s.Store.UpdateRegistryCredential(ctx, workspaceID, id, name, username, expiresAt, rotate)
+	// Another update of this credential holds its row while it stores a token.
+	// Waiting here, not on the row, keeps a connection free.
+	leave, err := s.updates.Enter(ctx, id)
+	if err != nil {
+		return CredentialView{}, err
+	}
+	defer leave()
+	updated, err := s.Store.UpdateRegistryCredential(ctx, workspaceID, id, patch, rotate)
 	if err != nil {
 		return CredentialView{}, mapStoreErr(err)
 	}

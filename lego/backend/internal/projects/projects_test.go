@@ -338,6 +338,10 @@ func (fakeProjectGroupings) CreateEnvironment(context.Context, string, string, s
 func (fakeProjectGroupings) SetEnvironmentACL(context.Context, string, string, bool, []core.IPAllowListEntry) error {
 	return nil
 }
+
+func (fakeProjectGroupings) UpdateEnvironmentACL(context.Context, string, store.EnvironmentACLPatch) (before, after store.Environment, err error) {
+	return store.Environment{}, store.Environment{}, nil
+}
 func (g fakeProjectGroupings) CountWorkspaceGroupings(ctx context.Context, tenantID string) (int, int, error) {
 	ps, err := g.f.ListProjects(ctx, tenantID)
 	return len(ps), 0, err
@@ -439,6 +443,10 @@ func (g dupEnvGroupings) CreateEnvironment(_ context.Context, projectID, _, name
 
 func (dupEnvGroupings) SetEnvironmentACL(context.Context, string, string, bool, []core.IPAllowListEntry) error {
 	return nil
+}
+
+func (dupEnvGroupings) UpdateEnvironmentACL(context.Context, string, store.EnvironmentACLPatch) (before, after store.Environment, err error) {
+	return store.Environment{}, store.Environment{}, nil
 }
 
 func (g dupEnvGroupings) CountWorkspaceGroupings(ctx context.Context, tenantID string) (int, int, error) {

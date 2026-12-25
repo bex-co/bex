@@ -302,6 +302,25 @@ func (f *fakeStore) SetEnvironmentACL(_ context.Context, id, protectedStatus str
 	return nil
 }
 
+func (f *fakeStore) UpdateEnvironmentACL(_ context.Context, id string, patch store.EnvironmentACLPatch) (before, after store.Environment, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	before, ok := f.envs[id]
+	if !ok {
+		return store.Environment{}, store.Environment{}, fmt.Errorf("environment: %w", store.ErrNotFound)
+	}
+	if patch.IfOpen && before.ACLBearing() {
+		return store.Environment{}, store.Environment{}, store.ErrEnvironmentRestricted
+	}
+	after = patch.Apply(before)
+	f.envs[id] = after
+	return before, after, nil
+}
+
+func (f *fakeStore) WithEnvironmentLock(_ context.Context, _ string, fn func() error) error {
+	return fn()
+}
+
 // allowChecker allows every authz check — exercises the store/view logic
 // rather than OpenFGA.
 type allowChecker struct{}
@@ -355,6 +374,10 @@ func (g fakeEnvironmentGroupings) CreateEnvironment(ctx context.Context, project
 }
 func (fakeEnvironmentGroupings) SetEnvironmentACL(context.Context, string, string, bool, []core.IPAllowListEntry) error {
 	return nil
+}
+
+func (fakeEnvironmentGroupings) UpdateEnvironmentACL(context.Context, string, store.EnvironmentACLPatch) (before, after store.Environment, err error) {
+	return store.Environment{}, store.Environment{}, nil
 }
 func (g fakeEnvironmentGroupings) CountWorkspaceGroupings(_ context.Context, tenantID string) (int, int, error) {
 	g.f.mu.Lock()

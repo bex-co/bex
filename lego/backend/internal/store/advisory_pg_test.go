@@ -242,6 +242,7 @@ func TestRequestLocksLeaveTheQueryPoolFree(t *testing.T) {
 		"workspace":                 (*PGStore).WithTenantAdvisoryLock,
 		"serving domain":            (*PGStore).WithServingDomainLock,
 		"trigger":                   (*PGStore).WithAppAdvisoryLock,
+		"environment":               (*PGStore).WithEnvironmentLock,
 		"nested":                    nested,
 		"environment group":         group((*PGStore).WithEnvGroupContentLock),
 		"environment group, shared": group((*PGStore).WithEnvGroupContentReadLock),
@@ -249,8 +250,11 @@ func TestRequestLocksLeaveTheQueryPoolFree(t *testing.T) {
 		for _, key := range []string{"one key", "a key each"} {
 			t.Run(name+", "+key, func(t *testing.T) {
 				st, ctx := newPoolTestStore(t, 4)
-				// A group's second writer is refused at once instead of waiting.
-				refused := name == "environment group" && key == "one key"
+				// A second holder of these is refused at once instead of waiting.
+				refused := map[string]error{"environment group": ErrEnvGroupLocked, "environment": ErrEnvironmentLocked}[name]
+				if key != "one key" {
+					refused = nil
+				}
 				var wg sync.WaitGroup
 				for i := range callers {
 					id := "w36-015-shared"
@@ -262,7 +266,7 @@ func TestRequestLocksLeaveTheQueryPoolFree(t *testing.T) {
 							// Time for the other callers to reach their locks.
 							time.Sleep(50 * time.Millisecond)
 							return queryPool(ctx, st)
-						}); err != nil && !(refused && errors.Is(err, ErrEnvGroupLocked)) {
+						}); err != nil && !(refused != nil && errors.Is(err, refused)) {
 							t.Errorf("caller %d: %v", i, err)
 						}
 					})

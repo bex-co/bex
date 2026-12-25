@@ -71,7 +71,7 @@ func (s *blueprintGroupingTestStore) ListEnvironments(_ context.Context, project
 }
 
 func (s *blueprintGroupingTestStore) CreateEnvironment(_ context.Context, projectID, tenantID, name string) (store.Environment, error) {
-	environment := store.Environment{ID: ids.EnvironmentStorageID(ids.New(ids.Environment)), ProjectID: projectID, TenantID: tenantID, Name: name}
+	environment := store.Environment{ID: ids.EnvironmentStorageID(ids.New(ids.Environment)), ProjectID: projectID, TenantID: tenantID, Name: name, ProtectedStatus: core.ProtectedStatusUnprotected}
 	s.environments = append(s.environments, environment)
 	return environment, nil
 }
@@ -87,6 +87,17 @@ func (s *blueprintGroupingTestStore) SetEnvironmentACL(_ context.Context, enviro
 		}
 	}
 	return store.ErrNotFound
+}
+
+func (s *blueprintGroupingTestStore) UpdateEnvironmentACL(_ context.Context, environmentID string, patch store.EnvironmentACLPatch) (before, after store.Environment, err error) {
+	s.aclWrites++
+	for i := range s.environments {
+		if before := s.environments[i]; before.ID == environmentID {
+			s.environments[i] = patch.Apply(before)
+			return before, s.environments[i], nil
+		}
+	}
+	return store.Environment{}, store.Environment{}, store.ErrNotFound
 }
 
 func (s *blueprintGroupingTestStore) CountWorkspaceGroupings(_ context.Context, tenantID string) (int, int, error) {

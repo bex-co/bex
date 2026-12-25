@@ -36,9 +36,9 @@ func (s *recordingStore) RenameEnvironment(ctx context.Context, id, name string)
 	return s.fakeStore.RenameEnvironment(ctx, id, name)
 }
 
-func (s *recordingStore) SetEnvironmentACL(ctx context.Context, id, protectedStatus string, networkIsolationEnabled bool, ipAllowList []core.IPAllowListEntry) error {
+func (s *recordingStore) UpdateEnvironmentACL(ctx context.Context, id string, patch store.EnvironmentACLPatch) (before, after store.Environment, err error) {
 	s.acls++
-	return s.fakeStore.SetEnvironmentACL(ctx, id, protectedStatus, networkIsolationEnabled, ipAllowList)
+	return s.fakeStore.UpdateEnvironmentACL(ctx, id, patch)
 }
 
 type noopAuditSink struct {

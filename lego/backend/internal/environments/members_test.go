@@ -308,7 +308,7 @@ func TestView_UnwiredKindsResolveEmptyRatherThanFailing(t *testing.T) {
 // three kinds share idsByEnvironment.
 type failingDatabaseIndex struct {
 	*fakeDatabaseIndex
-	listErr, setErr error
+	listErr, setErr, layerErr error
 }
 
 func (f failingDatabaseIndex) ListPostgres(ctx context.Context, ownerID string) ([]postgres.PostgresView, error) {
@@ -323,6 +323,13 @@ func (f failingDatabaseIndex) SetEnvironmentID(ctx context.Context, name, expect
 		return f.setErr
 	}
 	return f.fakeDatabaseIndex.SetEnvironmentID(ctx, name, expectedEnvironmentID, environmentID)
+}
+
+func (f failingDatabaseIndex) SetEnvironmentIPAllowList(ctx context.Context, name, expectedEnvironmentID string, cidrs []string) error {
+	if f.layerErr != nil {
+		return f.layerErr
+	}
+	return f.fakeDatabaseIndex.SetEnvironmentIPAllowList(ctx, name, expectedEnvironmentID, cidrs)
 }
 
 // TestMemberIndexErrors_SurfaceRatherThanDegradeToEmpty pins the line between

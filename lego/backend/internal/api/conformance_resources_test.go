@@ -700,6 +700,21 @@ func (*conformProjectEnvStore) SetEnvironmentACL(context.Context, string, string
 	return nil
 }
 
+func (s *conformProjectEnvStore) UpdateEnvironmentACL(_ context.Context, id string, patch store.EnvironmentACLPatch) (before, after store.Environment, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	before, ok := s.envs[id]
+	if !ok {
+		return store.Environment{}, store.Environment{}, store.ErrNotFound
+	}
+	s.envs[id] = patch.Apply(before)
+	return before, s.envs[id], nil
+}
+
+func (*conformProjectEnvStore) WithEnvironmentLock(_ context.Context, _ string, fn func() error) error {
+	return fn()
+}
+
 func (s *conformProjectEnvStore) CreateProject(_ context.Context, tenantID, name string) (store.Project, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

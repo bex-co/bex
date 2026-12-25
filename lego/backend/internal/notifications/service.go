@@ -636,7 +636,10 @@ func (s *Service) patchSettings(ctx context.Context, ownerID string, deployStart
 	if err != nil {
 		return SettingsView{}, err
 	}
-	if deployStarted == nil && deploySucceeded == nil && deployFailed == nil {
+	// The other two can only be false, so a call that leaves deployFailed out
+	// changes nothing. Writing back the value read above could undo another
+	// call's change of it.
+	if deployFailed == nil && !pick(deployStarted, false) && !pick(deploySucceeded, false) {
 		return cur, nil
 	}
 	return s.UpdateSettings(ctx, ownerID, pick(deployStarted, cur.DeployStarted), pick(deploySucceeded, cur.DeploySucceeded), pick(deployFailed, cur.DeployFailed))

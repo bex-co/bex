@@ -229,7 +229,7 @@ func TestPGEveryReleaseRowNamesItsRegistryCredential(t *testing.T) {
 
 	// A past deploy keeps the name; a release opened since reads the new one,
 	// and none once the credential is gone.
-	if _, err := st.UpdateRegistryCredential(ctx, ten.ID, saved, "renamed", "acme", nil, func(context.Context) error { return nil }); err != nil {
+	if _, err := st.UpdateRegistryCredential(ctx, ten.ID, saved, RegistryCredentialPatch{Name: new("renamed")}, func(context.Context) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	renamed := opened("a deploy after the rename", "renamed", deploy(onSaved))

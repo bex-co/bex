@@ -134,13 +134,13 @@ func TestApprovalModeBlueprintPlansAndAppliesAnEnvironmentSettingAlone(t *testin
 			"update environment production: permissions.protection", "shop", "production", false, `"unprotected" isolated=false`,
 			[]string{core.AuditVerbSetEnvironmentProtection}},
 		{"isolating an environment that holds no service", declaringEnvironment(t, base, "blog", "production", isolationBlock("enabled")),
-			"update environment production: networking.isolation", "blog", "production", false, `"" isolated=true`,
+			"update environment production: networking.isolation", "blog", "production", false, `"unprotected" isolated=true`,
 			[]string{core.AuditVerbSetEnvironmentIsolation}},
 		{"both settings at once", declaringEnvironment(t, base, "blog", "production", protectionBlock("enabled")+isolationBlock("disabled")),
 			"update environment production: networking.isolation, permissions.protection", "blog", "production", false, `"protected" isolated=false`,
 			[]string{core.AuditVerbSetEnvironmentProtection, core.AuditVerbSetEnvironmentIsolation}},
-		{"a new environment with nothing in it", withQA, "create environment qa", "shop", "qa", true, `"" isolated=false`, nil},
-		{"the same file again", withQA, "", "shop", "qa", false, `"" isolated=false`, nil},
+		{"a new environment with nothing in it", withQA, "create environment qa", "shop", "qa", true, `"unprotected" isolated=false`, nil},
+		{"the same file again", withQA, "", "shop", "qa", false, `"unprotected" isolated=false`, nil},
 	} {
 		svc.GitFetcher = fakeBlueprintFetcher{contents: step.manifest}
 		sink.events = nil

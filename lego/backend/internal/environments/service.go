@@ -71,8 +71,13 @@ type EnvironmentStore interface {
 	ReturnEnvironmentServices(ctx context.Context, fromEnvironmentID, toEnvironmentID, toProjectID, tenantID string, serviceIDs []string, exit core.EnvironmentExitGuard) ([]core.ServicePlacementChange, error)
 	ListEnvironmentServices(ctx context.Context, environmentID, projectID string) ([]string, error)
 	ListWorkspaceEnvironmentServices(ctx context.Context, tenantID string) (map[string][]string, error)
-	// SetEnvironmentACL replaces the protected-environment ACL triple (w6/m19).
-	SetEnvironmentACL(ctx context.Context, id, protectedStatus string, networkIsolationEnabled bool, ipAllowList []core.IPAllowListEntry) error
+	// UpdateEnvironmentACL changes the access settings (w6/m19) patch names, and
+	// returns the environment as the write found and left it.
+	UpdateEnvironmentACL(ctx context.Context, id string, patch store.EnvironmentACLPatch) (before, after store.Environment, err error)
+	// WithEnvironmentLock runs fn under the lock for applying the environment's
+	// access settings, or answers store.ErrEnvironmentLocked at once while
+	// another call holds it.
+	WithEnvironmentLock(ctx context.Context, id string, fn func() error) error
 }
 
 // DatabaseIndex is the narrow contract environments needs from managed
@@ -195,6 +200,9 @@ type Service struct {
 	// Cloudflare's edge, where the environment's inbound allowlist layer sees
 	// Cloudflare instead of the client (w1/m171). nil detects nothing.
 	ProxiedHosts *core.ProxiedHostDetector
+	// aclTurns orders this process's calls that apply one environment's access
+	// settings.
+	aclTurns core.Turns
 }
 
 // groupingQuotaStore is the optional store capability behind the direct-create
@@ -324,7 +332,7 @@ func blankProtectedStatus(status *string) error {
 
 func (r CreateEnvironmentRequest) hasACL() bool {
 	// A non-nil empty IPAllowList is an EXPLICIT deny-all (w4/m28) — it must
-	// reach applyACL to overwrite the store's seeded allow-all default; only
+	// reach the store to overwrite its seeded allow-all default; only
 	// an absent (nil) list keeps the seed.
 	return r.ProtectedStatus != "" || r.NetworkIsolationEnabled || r.IPAllowList != nil
 }
@@ -346,9 +354,8 @@ func (r CreateEnvironmentRequest) relation() string {
 // GraphQL updateEnvironment, and MCP update_environment (w4/m30) — pointer
 // fields distinguish "absent" (nil, leave unchanged) from a zero value
 // (networkIsolationEnabled: false must be appliable), mirroring
-// postgres.PostgresPatch. The ACL fields merge into the environment's current
-// triple rather than replacing it wholesale — SetACL/applyACL remain the
-// full-replace verb the bex-native /acl route uses.
+// postgres.PostgresPatch. An ACL field left out is not written, where SetACL,
+// the bex-native /acl route's verb, replaces all three.
 type EnvironmentPatch struct {
 	Name                    *string
 	ProtectedStatus         *string
@@ -358,6 +365,11 @@ type EnvironmentPatch struct {
 
 func (p EnvironmentPatch) hasACL() bool {
 	return p.ProtectedStatus != nil || p.NetworkIsolationEnabled != nil || p.IPAllowList != nil
+}
+
+// acl is the access settings p names.
+func (p EnvironmentPatch) acl() store.EnvironmentACLPatch {
+	return store.EnvironmentACLPatch{ProtectedStatus: p.ProtectedStatus, NetworkIsolationEnabled: p.NetworkIsolationEnabled, IPAllowList: p.IPAllowList}
 }
 
 // environmentResource is the only thing this feature needs to know about a
@@ -984,16 +996,24 @@ func (s *Service) createWithACL(ctx context.Context, req CreateEnvironmentReques
 	if !hasACL {
 		return newView(e), p.TenantID, nil
 	}
-	// An ACL without a list keeps the seeded allow-all rules: applyACL turns a
-	// nil list into an explicit deny-all, which an isolation-only create never
-	// asked for (and which would also dodge the Scale-plan rule gate above).
-	v, err := s.applyACL(ctx, e, req.ProtectedStatus, req.NetworkIsolationEnabled, core.EnvironmentAllowListOrSeed(req.IPAllowList))
+	// An ACL without a list keeps the seeded allow-all rules: written, a nil
+	// list is an explicit deny-all, which an isolation-only create never asked
+	// for (and which would also dodge the Scale-plan rule gate above).
+	patch := store.EnvironmentACLPatch{ProtectedStatus: &req.ProtectedStatus, NetworkIsolationEnabled: &req.NetworkIsolationEnabled}
+	if req.IPAllowList != nil {
+		patch.IPAllowList = &req.IPAllowList
+	}
+	before, after, err := s.Store.UpdateEnvironmentACL(ctx, e.ID, patch)
+	if err != nil {
+		return EnvironmentView{}, "", store.MapError(err)
+	}
+	v, err := s.enforceACL(ctx, after, before.NetworkIsolationEnabled != after.NetworkIsolationEnabled)
 	return v, p.TenantID, err
 }
 
 // create is the post-authorization create body shared by Create and
 // CreateWithACL. It returns the store row rather than a view because
-// CreateWithACL's second phase (applyACL) needs the row, and because a
+// CreateWithACL's second phase (enforceACL) needs the row, and because a
 // brand-new environment id cannot yet be referenced by any
 // service/database/key-value/env group — so Create composes its view with
 // newView instead of paying for view's membership fetches (matching
@@ -1107,10 +1127,10 @@ func (s *Service) Rename(ctx context.Context, id, name string) (EnvironmentView,
 // semantics — only fields set in patch change; everything else is left
 // alone) in one fetch, replacing the REST adapter's former
 // sequence of independently-authorized Rename/Get/SetACL calls. A rename and
-// an ACL merge in the same patch apply together against the one fetched row;
-// the ACL half reuses applyACL (SetACL's post-authorization body) so the
-// merge-then-full-replace semantics stay identical to the standalone /acl
-// route.
+// an ACL change in the same patch are judged together against the one fetched
+// row, on the values the patch would leave; the ACL half then writes only the
+// settings the patch names (applyACL), so an update of another one at the same
+// moment is kept (w34-routine/632).
 func (s *Service) Update(ctx context.Context, id string, patch EnvironmentPatch) (EnvironmentView, error) {
 	ctx, err := s.scopeEnvironment(ctx, id)
 	if err != nil {
@@ -1130,7 +1150,7 @@ func (s *Service) Update(ctx context.Context, id string, patch EnvironmentPatch)
 	if patch.Name == nil && !hasACL {
 		return EnvironmentView{}, fmt.Errorf("%w: nothing to update: set name or an access rule", core.ErrBadRequest)
 	}
-	status, isolated, allowList := mergeACL(e, patch)
+	next := patch.acl().Apply(e)
 	// round-5 finding 12: the access settings are an administrator's, so a
 	// patch that names them takes can_manage when the environment restricts
 	// access before or after it. Re-sending the defaults to a default
@@ -1148,7 +1168,7 @@ func (s *Service) Update(ctx context.Context, id string, patch EnvironmentPatch)
 			return EnvironmentView{}, err
 		}
 	}
-	if hasACL && (aclBearing(e) || core.EnvironmentACLBearing(status, isolated, allowList)) {
+	if hasACL && (aclBearing(e) || aclBearing(next)) {
 		if relation != core.RelCanManage {
 			relation = core.RelCanManage
 			if err := s.Authorize(authCtx, relation); err != nil {
@@ -1168,7 +1188,7 @@ func (s *Service) Update(ctx context.Context, id string, patch EnvironmentPatch)
 		name = trimmed
 	}
 	if hasACL {
-		if err := validateACL(status, allowList); err != nil {
+		if err := validateACL(next.ProtectedStatus, next.IPAllowList); err != nil {
 			return EnvironmentView{}, err
 		}
 	}
@@ -1177,7 +1197,7 @@ func (s *Service) Update(ctx context.Context, id string, patch EnvironmentPatch)
 			return EnvironmentView{}, err
 		}
 	}
-	if err := s.requireACLPlan(ctx, e, status, isolated); err != nil {
+	if err := s.requireACLPlan(ctx, e, next.ProtectedStatus, next.NetworkIsolationEnabled); err != nil {
 		return EnvironmentView{}, err
 	}
 	if patch.Name != nil && name != e.Name {
@@ -1192,24 +1212,15 @@ func (s *Service) Update(ctx context.Context, id string, patch EnvironmentPatch)
 	if !hasACL {
 		return s.toFullView(ctx, e)
 	}
-	return s.applyACLRecorded(ctx, relation, e, status, isolated, allowList)
-}
-
-// mergeACL is e's access settings with patch's present fields applied: the
-// full triple Update saves. A pre-ACL-migration row's empty status reads as
-// unprotected.
-func mergeACL(e store.Environment, patch EnvironmentPatch) (status string, isolated bool, allowList []core.IPAllowListEntry) {
-	status, isolated, allowList = cmp.Or(e.ProtectedStatus, ProtectedStatusUnprotected), e.NetworkIsolationEnabled, e.IPAllowList
-	if patch.ProtectedStatus != nil {
-		status = *patch.ProtectedStatus
+	acl := patch.acl()
+	// Without can_manage, the environment must restrict nothing when it is
+	// written, not only when it was read.
+	acl.IfOpen = relation != core.RelCanManage
+	v, err := s.applyACL(ctx, relation, e, acl)
+	if errors.Is(err, store.ErrEnvironmentRestricted) {
+		return s.Update(ctx, id, patch) // judged again on the row as it is now
 	}
-	if patch.NetworkIsolationEnabled != nil {
-		isolated = *patch.NetworkIsolationEnabled
-	}
-	if patch.IPAllowList != nil {
-		allowList = *patch.IPAllowList
-	}
-	return status, isolated, allowList
+	return v, err
 }
 
 // ProjectMemberClearer adapts Service to the projects feature's
@@ -2364,7 +2375,9 @@ func (s *Service) SetACL(ctx context.Context, id, protectedStatus string, networ
 	if err := s.requireACLPlan(ctx, e, protectedStatus, networkIsolationEnabled); err != nil {
 		return EnvironmentView{}, err
 	}
-	return s.applyACLRecorded(ctx, core.RelCanManage, e, protectedStatus, networkIsolationEnabled, ipAllowList)
+	return s.applyACL(ctx, core.RelCanManage, e, store.EnvironmentACLPatch{
+		ProtectedStatus: &protectedStatus, NetworkIsolationEnabled: &networkIsolationEnabled, IPAllowList: &ipAllowList,
+	})
 }
 
 // requireACLPlan refuses a change to e that protects it or turns its network
@@ -2378,40 +2391,46 @@ func (s *Service) requireACLPlan(ctx context.Context, e store.Environment, prote
 	return s.RequireNetworkIsolation(ctx, e.TenantID, isolated, e.NetworkIsolationEnabled)
 }
 
-// applyACLRecorded is applyACL for a change to an existing environment
-// (SetACL, Update): once the settings are saved it records one row per setting
-// that changed, Render's ChangeEnvironmentProtectionEvent,
+// applyACL is SetACL's and Update's post-authorization body: it saves the
+// access settings patch names, unless e, the environment the caller was judged
+// on, already has them, and enforces what is saved. Once saved it records one
+// row per setting that changed, Render's ChangeEnvironmentProtectionEvent,
 // UpdateEnvironmentIsolatedEvent and UpdateIPAllowListEvent (w9/m449), under
-// the relation the verb checked. A save that changed nothing records none.
-func (s *Service) applyACLRecorded(ctx context.Context, relation string, e store.Environment, protectedStatus string, networkIsolationEnabled bool, ipAllowList []core.IPAllowListEntry) (EnvironmentView, error) {
-	if ipAllowList == nil {
-		ipAllowList = []core.IPAllowListEntry{}
+// the relation the verb checked. A call that changes nothing records none.
+func (s *Service) applyACL(ctx context.Context, relation string, e store.Environment, patch store.EnvironmentACLPatch) (EnvironmentView, error) {
+	if protection, isolation, ipRules := aclChanges(e, patch.Apply(e)); !protection && !isolation && !ipRules {
+		// Applied again: this may be the retry of a call that saved these
+		// settings and then failed.
+		return s.enforceACL(core.WithDeferredAllowedWriteAudit(ctx), e, false)
 	}
-	protChanged := cmp.Or(e.ProtectedStatus, ProtectedStatusUnprotected) != protectedStatus
-	isoChanged := e.NetworkIsolationEnabled != networkIsolationEnabled
-	ipChanged := !slices.Equal(e.IPAllowList, ipAllowList)
-	if !protChanged && !isoChanged && !ipChanged {
-		return s.toFullView(ctx, e)
-	}
-	v, err := s.applyACL(ctx, e, protectedStatus, networkIsolationEnabled, ipAllowList)
+	before, after, err := s.Store.UpdateEnvironmentACL(ctx, e.ID, patch)
 	if err != nil {
-		return v, err
+		return EnvironmentView{}, store.MapError(err)
 	}
+	protection, isolation, ipRules := aclChanges(before, after)
 	if !core.DefersAllowedWriteAudit(ctx) {
 		for _, changed := range []struct {
 			verb string
 			is   bool
 		}{
-			{core.AuditVerbSetEnvironmentProtection, protChanged},
-			{core.AuditVerbSetEnvironmentIsolation, isoChanged},
-			{core.AuditVerbSetEnvironmentIPAllowList, ipChanged},
+			{core.AuditVerbSetEnvironmentProtection, protection},
+			{core.AuditVerbSetEnvironmentIsolation, isolation},
+			{core.AuditVerbSetEnvironmentIPAllowList, ipRules},
 		} {
 			if changed.is {
-				s.RecordAllowedWrite(ctx, changed.verb, relation, e.TenantID, environmentTarget(e), e.Name)
+				s.RecordAllowedWrite(ctx, changed.verb, relation, after.TenantID, environmentTarget(after), after.Name)
 			}
 		}
 	}
-	return v, nil
+	return s.enforceACL(ctx, after, isolation)
+}
+
+// aclChanges reports which access settings differ between two states of one
+// environment.
+func aclChanges(before, after store.Environment) (protection, isolation, ipRules bool) {
+	return cmp.Or(before.ProtectedStatus, ProtectedStatusUnprotected) != after.ProtectedStatus,
+		before.NetworkIsolationEnabled != after.NetworkIsolationEnabled,
+		!slices.Equal(before.IPAllowList, after.IPAllowList)
 }
 
 // environmentTarget is e's audit target.
@@ -2419,42 +2438,58 @@ func environmentTarget(e store.Environment) string {
 	return core.EnvironmentTarget(ids.EnvironmentPublicID(e.ID))
 }
 
-// applyACL is SetACL's post-authorization body and CreateWithACL's second
-// phase. e may be a freshly created row or one loaded from the store; the ACL
-// triple is written, folded into e, and then projected onto the membership
-// this re-reads.
-func (s *Service) applyACL(ctx context.Context, e store.Environment, protectedStatus string, networkIsolationEnabled bool, ipAllowList []core.IPAllowListEntry) (EnvironmentView, error) {
-	if ipAllowList == nil {
-		ipAllowList = []core.IPAllowListEntry{}
-	}
-	if err := s.Store.SetEnvironmentACL(ctx, e.ID, protectedStatus, networkIsolationEnabled, ipAllowList); err != nil {
-		return EnvironmentView{}, store.MapError(err)
-	}
-	toggled := e.NetworkIsolationEnabled != networkIsolationEnabled
-	e.ProtectedStatus, e.NetworkIsolationEnabled, e.IPAllowList = protectedStatus, networkIsolationEnabled, ipAllowList
+// enforceACL puts e's saved access settings into effect, and answers the
+// environment they are in effect on. toggled is a change of its isolation.
+func (s *Service) enforceACL(ctx context.Context, e store.Environment, toggled bool) (EnvironmentView, error) {
 	// The boundary is the workspace's NetworkPolicies, which select pods by
 	// their environment id: converging them is the whole toggle, in effect on
-	// the running pods before this returns (w4/m342). The labels below only
-	// keep the operator's per-store policies and pod labels in step. A failed
-	// converge heals on the namespace reconciler's next resync.
+	// the running pods before this returns (w4/m342). The labels projectACL
+	// stamps only keep the operator's per-store policies and pod labels in
+	// step. A failed converge heals on the namespace reconciler's next resync.
 	if toggled {
 		if err := s.EnforceEnvironmentIsolation(ctx, e.TenantID); err != nil {
 			return EnvironmentView{}, err
 		}
 	}
-	sids, err := s.Store.ListEnvironmentServices(ctx, e.ID, e.ProjectID)
+	e, sids, err := s.projectACL(ctx, e.ID)
 	if err != nil {
 		return EnvironmentView{}, err
 	}
-	// Always resync the labels: applyAppEnvironmentLabels is a no-op patch
-	// for an App already in the target state.
-	if err := s.applyAppEnvironmentLabels(ctx, sids, e.ID, e.NetworkIsolationEnabled); err != nil {
-		return EnvironmentView{}, err
-	}
-	if err := s.propagateEnvironmentLayer(ctx, e.TenantID, e.ID, sids, core.EnvironmentLayerCIDRs(ipAllowList), e.NetworkIsolationEnabled); err != nil {
-		return EnvironmentView{}, err
-	}
 	return s.view(ctx, e, sids)
+}
+
+// aclTurnWait is how long a call waits for others to apply the environment's
+// access settings before it applies them too. What is left of the 25 seconds a
+// GraphQL document gets, the shortest budget a caller has, is for its own work.
+const aclTurnWait = 18 * time.Second
+
+// projectACL applies environment id's access settings to its services and
+// datastores, and returns the environment and the services. Calls take turns,
+// across replicas too, and each applies the row as it finds it in its turn: one
+// that applied the row it saved could put back, on a member, what a later call
+// had already replaced.
+func (s *Service) projectACL(ctx context.Context, id string) (e store.Environment, sids []string, err error) {
+	// The turn runs a closure, which names no verb.
+	ctx = core.WithAuditVerb(ctx, core.CurrentVerb(ctx))
+	apply := func() (err error) {
+		if e, err = s.Store.GetEnvironment(ctx, id); err != nil {
+			return err
+		}
+		if sids, err = s.Store.ListEnvironmentServices(ctx, e.ID, e.ProjectID); err != nil {
+			return err
+		}
+		// Always resync the labels: applyAppEnvironmentLabels is a no-op patch
+		// for an App already in the target state.
+		if err := s.applyAppEnvironmentLabels(ctx, sids, e.ID, e.NetworkIsolationEnabled); err != nil {
+			return err
+		}
+		return s.propagateEnvironmentLayer(ctx, e.TenantID, e.ID, sids, core.EnvironmentLayerCIDRs(e.IPAllowList), e.NetworkIsolationEnabled)
+	}
+	outlasted := fmt.Errorf("%w: the environment's access settings were saved, but are not applied to all of its services yet, because other changes to them were being applied at the same time; send the same request again", core.ErrConflict)
+	err = s.aclTurns.Take(ctx, id, time.Now().Add(aclTurnWait), store.ErrEnvironmentLocked, outlasted, func() error {
+		return s.Store.WithEnvironmentLock(ctx, id, apply)
+	})
+	return e, sids, store.MapError(err)
 }
 
 // validateEnvironmentName trims and rejects an empty environment name — the

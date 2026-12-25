@@ -100,6 +100,10 @@ func (inlineEnvGroupingStore) SetEnvironmentACL(context.Context, string, string,
 	return nil
 }
 
+func (inlineEnvGroupingStore) UpdateEnvironmentACL(context.Context, string, store.EnvironmentACLPatch) (before, after store.Environment, err error) {
+	return store.Environment{}, store.Environment{}, nil
+}
+
 func (g inlineEnvGroupingStore) CountWorkspaceGroupings(ctx context.Context, tenantID string) (int, int, error) {
 	ps, err := g.s.ListProjects(ctx, tenantID)
 	return len(ps), len(g.s.envs), err

@@ -161,15 +161,40 @@ func (s *PGStore) GetRegistryCredentialsByIDs(ctx context.Context, workspaceID s
 	return out, rows.Err()
 }
 
-// UpdateRegistryCredential changes name/username/expiresAt in place. Nil
-// expiresAt clears any existing expiry. This method never touches secret
-// material: a rotated secret is the caller's own OpenBao write, passed as
-// write and run while the updated row is locked and uncommitted. write's
-// error rolls the row back, so the new username and expiry commit only
-// once the secret they pair with is stored, and concurrent updates of one
-// credential serialize on the row lock (the UpsertAgentEnvironmentLocked
-// pattern). A nil write commits the metadata alone.
-func (s *PGStore) UpdateRegistryCredential(ctx context.Context, workspaceID, id, name, username string, expiresAt *time.Time, write func(context.Context) error) (RegistryCredential, error) {
+// RegistryCredentialPatch names what an update changes; a nil field, and an
+// expiry without SetExpiresAt, keeps its stored value.
+type RegistryCredentialPatch struct {
+	Name     *string
+	Username *string
+	// SetExpiresAt writes ExpiresAt, whose nil clears the expiry.
+	SetExpiresAt bool
+	ExpiresAt    *time.Time
+}
+
+// Apply is c with the fields p names.
+func (p RegistryCredentialPatch) Apply(c RegistryCredential) RegistryCredential {
+	if p.Name != nil {
+		c.Name = *p.Name
+	}
+	if p.Username != nil {
+		c.Username = *p.Username
+	}
+	if p.SetExpiresAt {
+		c.ExpiresAt = p.ExpiresAt
+	}
+	return c
+}
+
+// UpdateRegistryCredential changes what patch names in place, and no other
+// column: two calls at once that each change one keep both (w34-routine/632).
+// This method never touches secret material: a rotated secret is the caller's
+// own OpenBao write, passed as write and run while the updated row is locked
+// and uncommitted. write's error rolls the row back, so the new username and
+// expiry commit only once the secret they pair with is stored, and concurrent
+// updates of one credential serialize on the row lock (the
+// UpsertAgentEnvironmentLocked pattern). A nil write commits the metadata
+// alone.
+func (s *PGStore) UpdateRegistryCredential(ctx context.Context, workspaceID, id string, patch RegistryCredentialPatch, write func(context.Context) error) (RegistryCredential, error) {
 	if !textBindable(id) {
 		return RegistryCredential{}, classify("registry credential", pgx.ErrNoRows)
 	}
@@ -177,10 +202,14 @@ func (s *PGStore) UpdateRegistryCredential(ctx context.Context, workspaceID, id,
 	err := s.withTx(ctx, func(tx pgx.Tx) error {
 		var err error
 		c, err = scanRegistryCredential(tx.QueryRow(ctx,
-			`UPDATE registry_credentials SET name = $3, username = $4, expires_at = $5, updated_at = now()
+			`UPDATE registry_credentials SET
+			   name = COALESCE($3, name),
+			   username = COALESCE($4, username),
+			   expires_at = CASE WHEN $5 THEN $6 ELSE expires_at END,
+			   updated_at = now()
 			 WHERE id = $1 AND workspace_id = $2
 			 RETURNING `+registryCredentialColumns,
-			id, workspaceID, name, username, expiresAt,
+			id, workspaceID, patch.Name, patch.Username, patch.SetExpiresAt, patch.ExpiresAt,
 		))
 		if err != nil {
 			return classify("registry credential", err)

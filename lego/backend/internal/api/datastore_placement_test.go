@@ -83,8 +83,12 @@ func (*datastorePlacementStore) RenameEnvironment(context.Context, string, strin
 	return errors.New("unexpected RenameEnvironment")
 }
 
-func (*datastorePlacementStore) SetEnvironmentACL(context.Context, string, string, bool, []core.IPAllowListEntry) error {
-	return errors.New("unexpected SetEnvironmentACL")
+func (*datastorePlacementStore) UpdateEnvironmentACL(context.Context, string, store.EnvironmentACLPatch) (before, after store.Environment, err error) {
+	return store.Environment{}, store.Environment{}, errors.New("unexpected UpdateEnvironmentACL")
+}
+
+func (*datastorePlacementStore) WithEnvironmentLock(context.Context, string, func() error) error {
+	return errors.New("unexpected WithEnvironmentLock")
 }
 
 func (*datastorePlacementStore) SetEnvironmentServices(context.Context, string, string, string, []string, core.EnvironmentExitGuard) ([]core.ServicePlacementChange, error) {

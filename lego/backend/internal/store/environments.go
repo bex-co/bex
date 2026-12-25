@@ -17,6 +17,7 @@ limitations under the License.
 package store
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,7 +25,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
@@ -139,38 +139,88 @@ func (s *PGStore) RenameEnvironment(ctx context.Context, id, name string) error 
 	return nil
 }
 
+// EnvironmentACLPatch names the access settings a write changes; a nil one keeps
+// its stored value.
+type EnvironmentACLPatch struct {
+	ProtectedStatus         *string
+	NetworkIsolationEnabled *bool
+	IPAllowList             *[]core.IPAllowListEntry
+	// IfOpen refuses, with ErrEnvironmentRestricted, an environment that
+	// restricts access (ACLBearing) when it is written.
+	IfOpen bool
+}
+
+// ErrEnvironmentRestricted is an EnvironmentACLPatch.IfOpen that found the
+// environment restricted since the caller read it. Nothing was written.
+var ErrEnvironmentRestricted = errors.New("the environment restricts access now")
+
+// Apply is e with the settings p names. An empty protected status, from before
+// the column, reads as unprotected.
+func (p EnvironmentACLPatch) Apply(e Environment) Environment {
+	e.ProtectedStatus = cmp.Or(e.ProtectedStatus, core.ProtectedStatusUnprotected)
+	if p.ProtectedStatus != nil {
+		e.ProtectedStatus = *p.ProtectedStatus
+	}
+	if p.NetworkIsolationEnabled != nil {
+		e.NetworkIsolationEnabled = *p.NetworkIsolationEnabled
+	}
+	if p.IPAllowList != nil {
+		e.IPAllowList = *p.IPAllowList
+	}
+	return e
+}
+
+// UpdateEnvironmentACL writes the access settings patch names and no other, so
+// two calls at once that each change one keep both (w34-routine/632). It
+// returns the row as the write found it and as the write left it.
+func (s *PGStore) UpdateEnvironmentACL(ctx context.Context, id string, patch EnvironmentACLPatch) (before, after Environment, err error) {
+	err = s.withTx(ctx, func(tx pgx.Tx) error {
+		before, after, err = updateEnvironmentACL(ctx, tx, id, patch)
+		return err
+	})
+	if err != nil {
+		return Environment{}, Environment{}, err
+	}
+	return before, after, nil
+}
+
+// updateEnvironmentACL holds the row from its read to its write, so the settings
+// patch leaves out are written back as they are.
+func updateEnvironmentACL(ctx context.Context, tx pgx.Tx, id string, patch EnvironmentACLPatch) (before, after Environment, err error) {
+	before, err = scanEnvironment(tx.QueryRow(ctx,
+		`SELECT `+environmentColumns+` FROM environments WHERE id = $1 FOR NO KEY UPDATE`, id))
+	if err != nil {
+		return Environment{}, Environment{}, err
+	}
+	if patch.IfOpen && before.ACLBearing() {
+		return Environment{}, Environment{}, ErrEnvironmentRestricted
+	}
+	next := patch.Apply(before)
+	after, err = setEnvironmentACL(ctx, tx, id, next.ProtectedStatus, next.NetworkIsolationEnabled, next.IPAllowList)
+	return before, after, err
+}
+
 // SetEnvironmentACL replaces the full protected-environment ACL triple —
 // full-replace, not a merge, matching every other "Set" verb in this store
 // (SetEnvironmentServices, postgres.SetIPAllowList): the caller always
 // supplies all three fields, never a partial patch.
 func (s *PGStore) SetEnvironmentACL(ctx context.Context, id, protectedStatus string, networkIsolationEnabled bool, ipAllowList []core.IPAllowListEntry) error {
-	return setEnvironmentACL(ctx, s.Pool, id, protectedStatus, networkIsolationEnabled, ipAllowList)
+	_, err := setEnvironmentACL(ctx, s.Pool, id, protectedStatus, networkIsolationEnabled, ipAllowList)
+	return err
 }
 
-// aclExecer is the Exec surface shared by *pgxpool.Pool and pgx.Tx so the ACL
-// write runs identically inside a grouping transaction (w8/m20).
-type aclExecer interface {
-	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
-}
-
-func setEnvironmentACL(ctx context.Context, q aclExecer, id, protectedStatus string, networkIsolationEnabled bool, ipAllowList []core.IPAllowListEntry) error {
+func setEnvironmentACL(ctx context.Context, q groupingQuerier, id, protectedStatus string, networkIsolationEnabled bool, ipAllowList []core.IPAllowListEntry) (Environment, error) {
 	if ipAllowList == nil {
 		ipAllowList = []core.IPAllowListEntry{}
 	}
 	allowList, err := json.Marshal(ipAllowList)
 	if err != nil {
-		return fmt.Errorf("environment: encoding ip_allow_list: %w", err)
+		return Environment{}, fmt.Errorf("environment: encoding ip_allow_list: %w", err)
 	}
-	tag, err := q.Exec(ctx,
-		`UPDATE environments SET protected_status = $2, network_isolation_enabled = $3, ip_allow_list = $4, updated_at = now() WHERE id = $1`,
-		id, protectedStatus, networkIsolationEnabled, allowList)
-	if err != nil {
-		return classify("environment", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("environment: %w", ErrNotFound)
-	}
-	return nil
+	return scanEnvironment(q.QueryRow(ctx,
+		`UPDATE environments SET protected_status = $2, network_isolation_enabled = $3, ip_allow_list = $4, updated_at = now() WHERE id = $1
+		 RETURNING `+environmentColumns,
+		id, protectedStatus, networkIsolationEnabled, allowList))
 }
 
 // ErrLastEnvironment refuses deleting a project's only environment: Render's

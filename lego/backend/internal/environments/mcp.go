@@ -234,8 +234,8 @@ func (s *Service) preflightEnvironmentPatch(ctx context.Context, in updateEnviro
 				return EnvironmentPatch{}, err
 			}
 		}
-		status, isolated, allowList := mergeACL(e, patch)
-		if patch.hasACL() && (aclBearing(e) || core.EnvironmentACLBearing(status, isolated, allowList)) {
+		proposed = patch.acl().Apply(e)
+		if patch.hasACL() && (aclBearing(e) || aclBearing(proposed)) {
 			if !checkedManage {
 				if err := s.Authorize(authCtx, core.RelCanManage); err != nil {
 					return EnvironmentPatch{}, err
@@ -263,7 +263,7 @@ func (s *Service) preflightEnvironmentPatch(ctx context.Context, in updateEnviro
 			}
 		}
 		if patch.hasACL() {
-			if err := validateACL(status, allowList); err != nil {
+			if err := validateACL(proposed.ProtectedStatus, proposed.IPAllowList); err != nil {
 				return EnvironmentPatch{}, err
 			}
 		}
@@ -272,12 +272,9 @@ func (s *Service) preflightEnvironmentPatch(ctx context.Context, in updateEnviro
 				return EnvironmentPatch{}, err
 			}
 		}
-		if err := s.requireACLPlan(authCtx, e, status, isolated); err != nil {
+		if err := s.requireACLPlan(authCtx, e, proposed.ProtectedStatus, proposed.NetworkIsolationEnabled); err != nil {
 			return EnvironmentPatch{}, err
 		}
-		proposed.ProtectedStatus = status
-		proposed.NetworkIsolationEnabled = isolated
-		proposed.IPAllowList = allowList
 	}
 	if !hasMembers {
 		return patch, nil

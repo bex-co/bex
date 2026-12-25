@@ -24,6 +24,7 @@ package apps
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -348,11 +349,61 @@ projects:
 	}
 }
 
+// narrowedAfterList is a store whose environments another call gives new IP
+// rules each time a sync has listed them.
+type narrowedAfterList struct {
+	*blueprintGroupingTestStore
+	lists int
+	rules []core.IPAllowListEntry
+	lost  bool // a write put back rules the sync had listed
+	wrote store.Environment
+}
+
+func (s *narrowedAfterList) UpdateEnvironmentACL(ctx context.Context, id string, patch store.EnvironmentACLPatch) (before, after store.Environment, err error) {
+	before, after, err = s.blueprintGroupingTestStore.UpdateEnvironmentACL(ctx, id, patch)
+	s.wrote, s.lost = after, s.lost || !slices.Equal(after.IPAllowList, s.rules)
+	return before, after, err
+}
+
+func (s *narrowedAfterList) ListEnvironments(ctx context.Context, projectID string) ([]store.Environment, error) {
+	listed, err := s.blueprintGroupingTestStore.ListEnvironments(ctx, projectID)
+	s.lists++
+	s.rules = []core.IPAllowListEntry{{CIDRBlock: fmt.Sprintf("203.0.113.%d/32", s.lists)}}
+	for i := range s.environments {
+		s.environments[i].IPAllowList = s.rules
+	}
+	return listed, err
+}
+
+// w34-routine/632: a sync that changes an environment's protection or isolation
+// keeps the IP rules another call saved since the sync read the environment.
+func TestBlueprintKeepsIPRulesSavedDuringTheSync(t *testing.T) {
+	base := groupedImageService("shop", "staging")
+	for name, block := range map[string]string{"protection": protectionBlock("enabled"), "isolation": isolationBlock("enabled")} {
+		t.Run(name, func(t *testing.T) {
+			st := &narrowedAfterList{blueprintGroupingTestStore: &blueprintGroupingTestStore{recordingStore: &recordingStore{}}}
+			svc, _ := newTenantStoreService(fakeWorkspace{"id-a": "tea-a"}, st)
+			svc.BlueprintGroups = st
+			svc.Environments = st
+			ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: "oauth2"})
+			if _, err := svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: base}); err != nil {
+				t.Fatalf("initial deploy: %v", err)
+			}
+			if _, err := svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: declaringEnvironment(t, base, "shop", "staging", block)}); err != nil {
+				t.Fatalf("sync: %v", err)
+			}
+			if e := st.wrote; e.Name != "staging" || (name == "protection") != (e.ProtectedStatus == core.ProtectedStatusProtected) || (name == "isolation") != e.NetworkIsolationEnabled || st.lost {
+				t.Errorf("the sync left %+v (lost rules: %v), want staging with its %s and the rules saved since", e, st.lost, name)
+			}
+		})
+	}
+}
+
 // w37/029: a Blueprint sync that changes an existing environment's protection
 // or network isolation records Render's per-setting events (environments.SetProtection
 // -> ChangeEnvironmentProtectionEvent, environments.SetNetworkIsolation ->
 // UpdateEnvironmentIsolatedEvent) by evm- id and name under can_manage, in the
-// order environments.Service.applyACLRecorded uses, with no bex-only
+// order environments.Service.applyACL uses, with no bex-only
 // apps.BlueprintGrouping.* row; a re-sync that changes nothing and a refused
 // sync record none.
 func TestBlueprintEnvironmentControlsRecordRenderEvents(t *testing.T) {

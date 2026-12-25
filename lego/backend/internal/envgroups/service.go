@@ -121,7 +121,7 @@ type Service struct {
 	// (w4/m98). Zero uses defaultEnvGroupOpLease.
 	OpLease time.Duration
 	// lockQueue orders this process's calls that wait for a group's content lock.
-	lockQueue lockQueue
+	lockQueue core.Turns
 }
 
 // EnvVarView is a group env var ({key, value}); value is empty in list/get

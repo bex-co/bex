@@ -38,6 +38,9 @@ type GroupingStore interface {
 	ListEnvironments(ctx context.Context, projectID string) ([]Environment, error)
 	CreateEnvironment(ctx context.Context, projectID, tenantID, name string) (Environment, error)
 	SetEnvironmentACL(ctx context.Context, id, protectedStatus string, networkIsolationEnabled bool, ipAllowList []core.IPAllowListEntry) error
+	// UpdateEnvironmentACL changes the access settings patch names, and
+	// returns the environment before and after.
+	UpdateEnvironmentACL(ctx context.Context, id string, patch EnvironmentACLPatch) (before, after Environment, err error)
 	// CountWorkspaceGroupings returns the workspace's durable project and
 	// environment totals — the quota input (w8/m20 t002). Inside a grouping
 	// transaction the counts are consistent with the writes.
@@ -60,7 +63,6 @@ func (s *PGStore) CountWorkspaceGroupings(ctx context.Context, tenantID string) 
 }
 
 // groupingQuerier is the query surface shared by *pgxpool.Pool and pgx.Tx —
-// the same free-function-over-a-small-interface shape as setEnvironmentACL —
 // so every grouping statement is written once and runs on either.
 type groupingQuerier interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
@@ -132,7 +134,12 @@ func (t txGroupingStore) CreateEnvironment(ctx context.Context, projectID, tenan
 }
 
 func (t txGroupingStore) SetEnvironmentACL(ctx context.Context, id, protectedStatus string, networkIsolationEnabled bool, ipAllowList []core.IPAllowListEntry) error {
-	return setEnvironmentACL(ctx, t.tx, id, protectedStatus, networkIsolationEnabled, ipAllowList)
+	_, err := setEnvironmentACL(ctx, t.tx, id, protectedStatus, networkIsolationEnabled, ipAllowList)
+	return err
+}
+
+func (t txGroupingStore) UpdateEnvironmentACL(ctx context.Context, id string, patch EnvironmentACLPatch) (before, after Environment, err error) {
+	return updateEnvironmentACL(ctx, t.tx, id, patch)
 }
 
 func (t txGroupingStore) CountWorkspaceGroupings(ctx context.Context, tenantID string) (int, int, error) {

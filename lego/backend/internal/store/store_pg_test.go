@@ -805,7 +805,7 @@ func assertRegistryCredentials(ctx context.Context, t *testing.T, s *PGStore, te
 		t.Errorf("get scoped to the wrong workspace: want ErrNotFound, got %v", err)
 	}
 
-	updated, err := s.UpdateRegistryCredential(ctx, ten.ID, c.ID, "GHCR alice", "alice2", &expires, nil)
+	updated, err := s.UpdateRegistryCredential(ctx, ten.ID, c.ID, RegistryCredentialPatch{Name: new("GHCR alice"), Username: new("alice2"), SetExpiresAt: true, ExpiresAt: &expires}, nil)
 	if err != nil || updated.Name != "GHCR alice" || updated.Username != "alice2" || updated.ExpiresAt == nil || !updated.ExpiresAt.Equal(expires) {
 		t.Fatalf("update = %+v (err %v)", updated, err)
 	}
@@ -815,7 +815,7 @@ func assertRegistryCredentials(ctx context.Context, t *testing.T, s *PGStore, te
 	// username beside the old token.
 	writeErr := errors.New("openbao down")
 	later := expires.Add(12 * time.Hour)
-	if _, err := s.UpdateRegistryCredential(ctx, ten.ID, c.ID, "ci pull", "ci-bot", &later, func(ctx context.Context) error {
+	if _, err := s.UpdateRegistryCredential(ctx, ten.ID, c.ID, RegistryCredentialPatch{Name: new("ci pull"), Username: new("ci-bot"), SetExpiresAt: true, ExpiresAt: &later}, func(ctx context.Context) error {
 		seen, err := s.GetRegistryCredential(ctx, ten.ID, c.ID)
 		if err != nil || seen.Username != "alice2" {
 			t.Errorf("row seen during the secret write = %+v (err %v), want the committed alice2", seen, err)
@@ -829,7 +829,7 @@ func assertRegistryCredentials(ctx context.Context, t *testing.T, s *PGStore, te
 		t.Fatalf("after a failed secret write = %+v (err %v), want unchanged %+v", got, err, updated)
 	}
 	wrote := false
-	if rotated, err := s.UpdateRegistryCredential(ctx, ten.ID, c.ID, "GHCR alice", "alice3", &expires, func(context.Context) error {
+	if rotated, err := s.UpdateRegistryCredential(ctx, ten.ID, c.ID, RegistryCredentialPatch{Username: new("alice3")}, func(context.Context) error {
 		wrote = true
 		return nil
 	}); err != nil || !wrote || rotated.Username != "alice3" {

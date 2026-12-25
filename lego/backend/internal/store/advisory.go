@@ -18,6 +18,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -100,9 +101,10 @@ func refuseDeletingSubject(ctx context.Context, tx pgx.Tx, subject string) error
 // (w36/015). requestLockConns bounds how many a process opens for request-path
 // locks, by kind, so a burst queues here instead of filling bex-db. A caller
 // may hold one kind while it takes a later one, never an earlier or the same:
-// a workspace's, then a service's serving domains, then an innermost one, a
-// service's deploy trigger or an environment group's content (w36/027). Those
-// two share a limit because bex-db has no connections left for another.
+// a workspace's, then a service's serving domains, then an innermost one: a
+// service's deploy trigger, an environment group's content (w36/027), or an
+// environment's access settings (w34-routine/632). Those share a limit because
+// bex-db has no connections left for another.
 type requestLockConns struct {
 	workspace, servingDomain, innermost *semaphore.Weighted
 }
@@ -187,6 +189,32 @@ func (s *PGStore) WithServingDomainLock(ctx context.Context, appID string, fn fu
 	return s.withRequestLock(ctx, s.requestLocks.servingDomain, appLockSQL, "deploy-trigger:serving-domain:"+appID, fn)
 }
 
+// ErrEnvironmentLocked is an environment lock another call holds. Nothing ran.
+var ErrEnvironmentLocked = errors.New("environment is locked by another call")
+
+// WithEnvironmentLock runs fn while holding a Postgres advisory lock for
+// applying one environment's access settings to its members. A lock another call
+// holds answers ErrEnvironmentLocked at once, before fn runs: waiting here would
+// keep one of the few connections request locks may open.
+func (s *PGStore) WithEnvironmentLock(ctx context.Context, id string, fn func() error) error {
+	return s.withRequestLockConn(ctx, s.requestLocks.innermost, func(conn *pgx.Conn) error {
+		ran, err := tryLocked(ctx, conn, "environment-acl:"+id, fn)
+		if err == nil && !ran {
+			return ErrEnvironmentLocked
+		}
+		return err
+	})
+}
+
+// tryLocked runs fn holding key's advisory lock on conn, unless another session
+// holds it.
+func tryLocked(ctx context.Context, conn *pgx.Conn, key string, fn func() error) (ran bool, err error) {
+	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(hashtextextended($1, 0))`, key).Scan(&ran); err != nil || !ran {
+		return false, err
+	}
+	return true, fn()
+}
+
 // RunExclusive runs fn only if no other session holds the named advisory lock,
 // for a periodic pass that every bex-api replica schedules but only one should
 // run (its external calls would otherwise be duplicated). The lock is
@@ -199,8 +227,5 @@ func (s *PGStore) RunExclusive(ctx context.Context, name string, fn func(context
 		return false, err
 	}
 	defer closeLockConn(conn)
-	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(hashtextextended($1, 0))`, name).Scan(&ran); err != nil || !ran {
-		return false, err
-	}
-	return true, fn(ctx)
+	return tryLocked(ctx, conn, name, func() error { return fn(ctx) })
 }

@@ -194,11 +194,12 @@ func testUnemailedEventTrueRefused(t *testing.T, field string) {
 }
 
 // TestRESTPatchNotificationSettingsIsPartial is w4/478: a field the body
-// omits keeps its stored value, an empty body is a read, and an unknown field
-// is a 400 that changes nothing.
+// omits keeps its stored value, a body that names no choice the member has is a
+// read, and an unknown field is a 400 that changes nothing.
 func TestRESTPatchNotificationSettingsIsPartial(t *testing.T) {
 	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "alice"})
-	svc := newTestService(newFakeStore(), fakeWorkspace{"alice": "tea-a"}, nil, nil)
+	st := newFakeStore()
+	svc := newTestService(st, fakeWorkspace{"alice": "tea-a"}, nil, nil)
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
 	patch := func(body string) (int, SettingsView) {
@@ -210,12 +211,17 @@ func TestRESTPatchNotificationSettingsIsPartial(t *testing.T) {
 		_ = json.Unmarshal(rec.Body.Bytes(), &got)
 		return rec.Code, got
 	}
+	// Neither could undo a change of deployFailed made at the same moment.
+	for _, body := range []string{`{}`, `{"deployStarted":false,"deploySucceeded":false}`} {
+		if code, got := patch(body); code != 200 || got != defaultSettings || len(st.rows) != 0 {
+			t.Errorf("PATCH %s = %d %+v and wrote %d rows, want the settings and no write", body, code, got, len(st.rows))
+		}
+	}
 	for _, c := range []struct {
 		body string
 		code int
 		want SettingsView
 	}{
-		{`{}`, 200, defaultSettings},
 		{`{"deployStarted":false}`, 200, SettingsView{DeployFailed: true}},
 		{`{"deployFailed":false}`, 200, SettingsView{}},
 		{`{"deploySucceeded":false}`, 200, SettingsView{}},

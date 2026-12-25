@@ -39,9 +39,9 @@ type countingCredentialStore struct {
 	updateCalls int
 }
 
-func (c *countingCredentialStore) UpdateRegistryCredential(ctx context.Context, workspaceID, id, name, username string, expiresAt *time.Time, write func(context.Context) error) (store.RegistryCredential, error) {
+func (c *countingCredentialStore) UpdateRegistryCredential(ctx context.Context, workspaceID, id string, patch store.RegistryCredentialPatch, write func(context.Context) error) (store.RegistryCredential, error) {
 	c.updateCalls++
-	return c.fakeStore.UpdateRegistryCredential(ctx, workspaceID, id, name, username, expiresAt, write)
+	return c.fakeStore.UpdateRegistryCredential(ctx, workspaceID, id, patch, write)
 }
 
 type countingSecretKV struct {

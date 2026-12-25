@@ -3506,7 +3506,7 @@ func environmentAudit(verb string, e store.Environment) groupingAuditEntry {
 // environmentControlAudit records a Blueprint sync's change to an existing
 // environment's protection or network isolation under the verb the environment
 // API records for the same setting (w37/029, mirroring
-// environments.Service.applyACLRecorded), so it reads as Render's
+// environments.Service.applyACL), so it reads as Render's
 // ChangeEnvironmentProtectionEvent or UpdateEnvironmentIsolatedEvent by the
 // environment's evm- id and name.
 func environmentControlAudit(verb string, e store.Environment, isolationMoved bool) groupingAuditEntry {
@@ -3614,10 +3614,10 @@ func (s *Service) applyBlueprintGroupingsWith(ctx context.Context, groups Bluepr
 		// absence as unprotected/isolation-off let a Blueprint that never mentions
 		// protection silently downgrade an existing environment — and clearing the
 		// network-isolation label makes the operator delete the App's ingress and
-		// egress NetworkPolicy. desired.isolated is the value actually persisted,
-		// so it (not the possibly-absent manifest declaration) drives the App's
-		// network-isolation label below. The plan compares the same controls,
-		// so it lists every change this applies (w9/095).
+		// egress NetworkPolicy. The value persisted, not the possibly-absent
+		// manifest declaration, drives the App's network-isolation label below.
+		// The plan compares the same controls, so it lists every change this
+		// applies (w9/095).
 		desired := grouping.controls(environment)
 		if err := s.RequireEnvironmentProtection(ctx, tenantID, desired.protected(), environment.ProtectedStatus == core.ProtectedStatusProtected); err != nil {
 			return fail(fmt.Errorf("applying Blueprint environment %q controls: %w", grouping.environmentName, err))
@@ -3643,19 +3643,23 @@ func (s *Service) applyBlueprintGroupingsWith(ctx context.Context, groups Bluepr
 				return fail(err)
 			}
 		}
-		// Render's Blueprint schema declares protection/isolation but no
-		// environment IP rules, so the ACL write PRESERVES the row's current
-		// ipAllowList (the fresh-create seed, or the rules an operator set) —
-		// passing nil would full-replace to empty, which is deny-all since
-		// w4/m28 and would silently cut every blueprint-grouped service off.
-		// The write is conditional (w8/m20 t003): an unchanged re-sync skips
-		// it entirely, so idempotent syncs stop churning rows.
-		if created || aclChanged {
-			if err := groups.SetEnvironmentACL(ctx, environment.ID, desired.protectedStatus, desired.isolated, environment.IPAllowList); err != nil {
+		// Only the controls this changes are written, so a setting another call
+		// changed since the list above is kept (w34-routine/632): the other
+		// control, and the environment's IP rules, which Render's Blueprint
+		// schema does not declare. An unchanged re-sync writes nothing
+		// (w8/m20 t003).
+		if aclChanged {
+			var patch store.EnvironmentACLPatch
+			if protectionChanged {
+				patch.ProtectedStatus = &desired.protectedStatus
+			}
+			if isolationMoved {
+				patch.NetworkIsolationEnabled = &desired.isolated
+			}
+			_, environment, err = groups.UpdateEnvironmentACL(ctx, environment.ID, patch)
+			if err != nil {
 				return fail(fmt.Errorf("applying Blueprint environment %q controls: %w", grouping.environmentName, err))
 			}
-			environment.ProtectedStatus = desired.protectedStatus
-			environment.NetworkIsolationEnabled = desired.isolated
 			if created {
 				// The environment_created entry this iteration appended.
 				audits[len(audits)-1].isolationMoved = isolationMoved
@@ -3672,7 +3676,7 @@ func (s *Service) applyBlueprintGroupingsWith(ctx context.Context, groups Bluepr
 			ID:                      environment.ID,
 			ProjectID:               project.ID,
 			WorkspaceID:             tenantID,
-			NetworkIsolationEnabled: desired.isolated,
+			NetworkIsolationEnabled: environment.NetworkIsolationEnabled,
 			IPAllowList:             environment.IPAllowList,
 		}
 	}
