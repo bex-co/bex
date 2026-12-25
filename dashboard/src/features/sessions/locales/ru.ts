@@ -1,11 +1,11 @@
 const ru: Record<string, string> = {
   "activeSessions.title": "Активные сессии",
   "activeSessions.description":
-    "Браузеры и устройства, в которых сейчас выполнен вход под вашей учётной записью.",
+    "Браузеры, в которых сейчас выполнен вход под вашей учётной записью.",
   "activeSessions.signOutOthers": "Завершить другие сессии",
   "activeSessions.signOutOthersConfirmTitle": "Завершить все остальные сессии?",
   "activeSessions.signOutOthersConfirmBody":
-    "Это немедленно завершит сессии во всех браузерах и на всех устройствах, кроме того, которым вы пользуетесь сейчас.",
+    "Это немедленно завершит сессии во всех браузерах, кроме того, которым вы пользуетесь сейчас. Ваши агенты, bex CLI и приложения bex для компьютера и телефона сохранят доступ; прекратить его можно в разделе «Подключённые агенты».",
   "activeSessions.signOutOthersSuccess": "Другие сессии завершены",
   "activeSessions.signOutOthersError": "Не удалось завершить другие сессии",
   "activeSessions.colDevice": "Устройство",

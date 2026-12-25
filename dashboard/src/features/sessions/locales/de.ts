@@ -1,12 +1,11 @@
 const de: Record<string, string> = {
   "activeSessions.title": "Aktive Sitzungen",
-  "activeSessions.description":
-    "Browser und Geräte, die aktuell als du angemeldet sind.",
+  "activeSessions.description": "Browser, die aktuell als du angemeldet sind.",
   "activeSessions.signOutOthers": "Andere Sitzungen abmelden",
   "activeSessions.signOutOthersConfirmTitle":
     "Alle anderen Sitzungen abmelden?",
   "activeSessions.signOutOthersConfirmBody":
-    "Dadurch werden sofort alle Browser und Geräte abgemeldet, außer dem, das du gerade verwendest.",
+    "Dadurch werden sofort alle Browser abgemeldet, außer dem, den du gerade verwendest. Deine Agents, die bex CLI sowie die Desktop- und die mobile App von bex behalten ihren Zugriff; beende ihn unter „Verbundene Agents“.",
   "activeSessions.signOutOthersSuccess": "Andere Sitzungen abgemeldet",
   "activeSessions.signOutOthersError":
     "Andere Sitzungen konnten nicht abgemeldet werden",

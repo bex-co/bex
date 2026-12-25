@@ -6,7 +6,7 @@ const en: Record<string, TranslationEntry> = {
     description: "Active Sessions settings card title",
   },
   "activeSessions.description": {
-    message: "Browsers and devices currently signed in as you.",
+    message: "Browsers currently signed in as you.",
     description: "Active Sessions settings card description",
   },
   "activeSessions.signOutOthers": {
@@ -19,7 +19,7 @@ const en: Record<string, TranslationEntry> = {
   },
   "activeSessions.signOutOthersConfirmBody": {
     message:
-      "This immediately signs out every browser and device except the one you're using right now.",
+      "This immediately signs out every browser except the one you're using right now. Your agents, the bex CLI and the bex desktop and mobile apps keep their access; end it under Connected agents.",
     description: "Active Sessions sign-out-others confirmation dialog body",
   },
   "activeSessions.signOutOthersSuccess": {

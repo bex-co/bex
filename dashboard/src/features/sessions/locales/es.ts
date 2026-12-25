@@ -1,12 +1,12 @@
 const es: Record<string, string> = {
   "activeSessions.title": "Sesiones activas",
   "activeSessions.description":
-    "Navegadores y dispositivos que tienen la sesión iniciada con tu cuenta.",
+    "Navegadores que tienen la sesión iniciada con tu cuenta.",
   "activeSessions.signOutOthers": "Cerrar las demás sesiones",
   "activeSessions.signOutOthersConfirmTitle":
     "¿Cerrar todas las demás sesiones?",
   "activeSessions.signOutOthersConfirmBody":
-    "Esto cierra de inmediato la sesión de todos los navegadores y dispositivos excepto el que estás usando ahora.",
+    "Esto cierra de inmediato la sesión de todos los navegadores excepto el que estás usando ahora. Tus agentes, la CLI de bex y las apps de escritorio y móvil de bex conservan el acceso; puedes quitárselo en “Agentes conectados”.",
   "activeSessions.signOutOthersSuccess": "Se cerraron las demás sesiones",
   "activeSessions.signOutOthersError":
     "No se pudieron cerrar las demás sesiones",

@@ -1,12 +1,12 @@
 const ja: Record<string, string> = {
   "activeSessions.title": "アクティブなセッション",
   "activeSessions.description":
-    "現在あなたとしてログインしているブラウザーとデバイスです。",
+    "現在あなたとしてログインしているブラウザーです。",
   "activeSessions.signOutOthers": "他のセッションをログアウト",
   "activeSessions.signOutOthersConfirmTitle":
     "他のすべてのセッションをログアウトしますか？",
   "activeSessions.signOutOthersConfirmBody":
-    "現在使用中のブラウザーとデバイスを除くすべてのブラウザーとデバイスを、ただちにログアウトします。",
+    "現在使用中のブラウザーを除くすべてのブラウザーを、ただちにログアウトします。エージェント、bex CLI、bex のデスクトップアプリとモバイルアプリのアクセスはそのまま残ります。終了するには「接続済みのエージェント」を使ってください。",
   "activeSessions.signOutOthersSuccess": "他のセッションをログアウトしました",
   "activeSessions.signOutOthersError":
     "他のセッションをログアウトできませんでした",

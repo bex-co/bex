@@ -1,10 +1,10 @@
 const zh: Record<string, string> = {
   "activeSessions.title": "活跃会话",
-  "activeSessions.description": "当前以你的身份登录的浏览器和设备。",
+  "activeSessions.description": "当前以你的身份登录的浏览器。",
   "activeSessions.signOutOthers": "退出其他会话",
   "activeSessions.signOutOthersConfirmTitle": "退出所有其他会话？",
   "activeSessions.signOutOthersConfirmBody":
-    "此操作将立即退出除当前正在使用的浏览器或设备之外的所有会话。",
+    "此操作将立即退出除当前浏览器之外的所有浏览器。你的代理、bex CLI 以及 bex 桌面应用和移动应用仍可访问你的账户；如需终止，请前往「已连接的代理」。",
   "activeSessions.signOutOthersSuccess": "已退出其他会话",
   "activeSessions.signOutOthersError": "无法退出其他会话",
   "activeSessions.colDevice": "设备",
