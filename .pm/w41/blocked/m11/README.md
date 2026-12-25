@@ -1,6 +1,6 @@
 # w41 · m11 — A build command can use git: native and static builds run in a depth-1 checkout, as on Render
 
-**Worker:** worker41 **Goal:** a repository whose build reads its commit from git builds on bex as it does on Render. **Status:** todo (t001 to t008 done)
+**Worker:** worker41 **Goal:** a repository whose build reads its commit from git builds on bex as it does on Render. **Status:** blocked (t001 to t008 done in `1b19df6d9b`; t009 waits for production to carry it)
 
 ## Tasks (in order)
 
@@ -34,7 +34,7 @@ Total: **10 tasks, about 6h40m**.
 - **Source:** `/pm-brainstorm one aspect of render parity to w41` (2026-12-24, item 1), then checked by an independent agent the same day at `37ea2a58c5`, which changed the scope as noted here.
 - **Render:** [a user's build log](https://feedback.render.com/features/p/build-with-full-git-history-unshallow-clone) (2022-10-31, a static-site build) prints `true` for `git rev-parse --is-shallow-repository`, and `git fetch --unshallow` changes nothing. [A community reply](https://community.render.com/t/disable-shallow-clone/25973) (2024-10-14, read as an archived copy) says it is "not possible to disable shallow clone". The evidence is good for static sites, indirect for native services and absent for Docker builds.
 - **bex:** the clone step removes `.git` (`lego/operator/internal/build/build.go`:2688) and native builds ignore it (`native.go:892`). It arrived with `147b3a09ea` without a stated reason, and it is not a signed divergence. In the pinned clone image, `git rev-parse HEAD` exits 128 after the removal.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)).
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)).
 - **Expected outcome:** a build that stamps its commit works unchanged after a move from Render. A tool that derives a version from tags gets what a depth-1 clone gives, not the real version.
 - **Why now:** the failure comes from the tenant's own command, so nothing tells them the platform removed `.git`. Of the checkout gaps this reaches the most repositories.
 - **Render parity:** included. Build behavior and the build log are customer-facing.
