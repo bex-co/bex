@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { foldTimeline } from "@/features/sandbox-group-pages/lib/sandbox-timeline";
+import {
+  cardHolds,
+  foldTimeline,
+} from "@/features/sandbox-group-pages/lib/sandbox-timeline";
 
 // The rows of Render's fold (docs/render-artifacts/sandbox-groups.md
 // § Lifecycle events: the fold) that bex's events do not reach today, so no
@@ -36,6 +39,25 @@ describe("foldTimeline (w8-routine/m994)", () => {
         event("c", "CREATED", 0),
       ]).map((card) => card.id),
     ).toEqual(["c", "s", "x"]);
+  });
+
+  // w8-routine/520: a link to an event focuses the card it folds into.
+  it("has each card hold its own event and the events it folds in", () => {
+    const cards = foldTimeline(
+      [
+        event("x", "TERMINATED", 9),
+        event("s", "SUSPENDED", 6),
+        event("g", "SUSPENDING", 5),
+        event("ready", "READY", 2),
+        event("c", "CREATED", 0),
+      ],
+      "2026-12-25T10:00:00Z",
+    );
+    const holding = (id: string) =>
+      cards.findIndex((card) => cardHolds(card, id));
+    expect(["c", "ready", "g", "s", "x", "gone"].map(holding)).toEqual([
+      0, 0, 1, 1, 2, -1,
+    ]);
   });
 
   it("reads a resume that is the newest event as Resuming", () => {

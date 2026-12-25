@@ -239,6 +239,7 @@ const zh: Record<string, string> = {
   "sandboxGroupPages.snapshotFailureSourceErrored": "源沙箱在捕获完成前出错。",
   "sandboxGroupPages.snapshotFailedHelp":
     "请创建新快照重试。新沙箱无法从此快照启动。",
+  "sandboxGroupPages.viewInTimeline": "在时间线中查看",
   "sandboxGroupPages.noMatchingSnapshots": "没有匹配的快照",
   "sandboxGroupPages.firstSnapshotTitle": "创建你的第一个快照",
   "sandboxGroupPages.firstSnapshotDescription":

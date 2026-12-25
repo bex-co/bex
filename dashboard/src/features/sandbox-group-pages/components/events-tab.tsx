@@ -20,7 +20,10 @@ import type {
   SandboxRow,
 } from "@/features/sandbox-group-pages/hooks/use-group-pages";
 import { useSandboxGroupDetail } from "@/features/sandbox-group-pages/lib/group-detail";
-import { foldTimeline } from "@/features/sandbox-group-pages/lib/sandbox-timeline";
+import {
+  cardHolds,
+  foldTimeline,
+} from "@/features/sandbox-group-pages/lib/sandbox-timeline";
 import {
   FIRST_LATENCY_MS,
   nextLatency,
@@ -61,6 +64,10 @@ const SPINNER_DELAY_MS = 150;
 const SPINNER_MIN_MS = 200;
 const PAGES_PER_PRESS = 4;
 const PRESSES = ["wheel", "touchstart", "keydown", "pointerdown"] as const;
+// Render's `Ope` and `kpe`: an event the URL focuses that is not loaded
+// pages back 100 events at a time, at most 10 pages for it (w8-routine/520).
+const FOCUS_PAGE_SIZE = 100;
+const FOCUS_PAGES = 10;
 
 interface EventsTabProps {
   sandbox: SandboxRow;
@@ -71,6 +78,9 @@ interface EventsTabProps {
   onToggleEvent: (id: string) => void;
   /** Opens the Logs tab on a command's run; absent without logs access. */
   onViewLogs?: (range: LogRange) => void;
+  /** The event the URL's `?event=` focuses, a failed snapshot's View in
+   *  timeline (w8-routine/520). */
+  focusedEventId?: string;
 }
 
 /**
@@ -78,7 +88,9 @@ interface EventsTabProps {
  * as Render's drawer draws them, in a panel of the tab's own (the tab panel
  * itself, a keyboard stop named by its tab) that opens at its end, so the
  * newest card is at the bottom where the reader lands, and loads the page
- * before the oldest card when it is scrolled to its top.
+ * before the oldest card when it is scrolled to its top. An event the URL
+ * focuses is paged back for and scrolled to the panel's middle once loaded
+ * (w8-routine/520).
  */
 export function EventsTab(props: EventsTabProps) {
   const { t } = useTranslations();
@@ -115,6 +127,7 @@ function EventCards({
   openEvents,
   onToggleEvent,
   onViewLogs,
+  focusedEventId,
 }: EventsTabProps) {
   const { t } = useTranslations();
   const hydrated = useIsHydrated();
@@ -142,6 +155,12 @@ function EventCards({
     },
     events,
     placeRef,
+    focusedEventId
+      ? {
+          id: focusedEventId,
+          at: cards.findIndex((card) => cardHolds(card, focusedEventId)),
+        }
+      : undefined,
   );
   return (
     <div ref={bodyRef}>
@@ -217,6 +236,13 @@ interface PanelCards {
   days: number;
 }
 
+/** The event the URL focuses, and the index of the card that holds it, -1
+ *  while no loaded card does. */
+interface PanelFocus {
+  id: string;
+  at: number;
+}
+
 /**
  * The Events panel's scrolling, as Render's: it opens at its end, or where
  * the reader left it; a newer card keeps a reader at the end there; an
@@ -224,13 +250,16 @@ interface PanelCards {
  * fill the panel, and ahead of a reader scrolling toward the top, sized to
  * how fast they go. Any other change at either end, a page landing above
  * or the oldest cards cut as newer ones land (w8-routine/519), leaves the
- * cards in view where they are. The panel is the element around
- * `bodyRef`'s, read as the cards mount.
+ * cards in view where they are. An event the URL focuses pages back until
+ * it is loaded, and its card then scrolls to the panel's middle
+ * (w8-routine/520). The panel is the element around `bodyRef`'s, read as
+ * the cards mount.
  */
 function useEventsPanel(
   { first: firstKey, last: lastKey, days }: PanelCards,
   events: SandboxEvents,
   placeRef: RefObject<EventsPanelPlace | undefined>,
+  focus: PanelFocus | undefined,
 ) {
   const bodyRef = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLElement | null>(null);
@@ -296,6 +325,20 @@ function useEventsPanel(
     }
     placed(el);
   }, [days, firstKey, lastKey, placed]);
+  // Render's `eV`: once a card holds the event the URL focuses, the panel
+  // scrolls it to its middle, once for each event focused.
+  const focusedId = focus?.id;
+  const focusedAt = focus?.at ?? -1;
+  const scrolledToFocus = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    const el = panel.current;
+    if (!el || !focusedId || scrolledToFocus.current === focusedId) return;
+    const card = cardTops(bodyRef.current?.querySelector("ol"))[focusedAt];
+    if (!card) return;
+    scrolledToFocus.current = focusedId;
+    el.scrollTop = card.top - (el.clientHeight - card.card.offsetHeight) / 2;
+    setAwayFromEnd(!placed(el));
+  }, [focusedAt, focusedId, placed]);
   useLayoutEffect(() => {
     laidOut.current = cardTops(bodyRef.current?.querySelector("ol"));
   });
@@ -306,6 +349,31 @@ function useEventsPanel(
   // loads at a time, as large as the reader's scrolling asks.
   const { hasMore, loadingEarlier, loadEarlier } = events;
   const oldest = events.events.at(-1)?.id;
+  /** Asks for the `size` events before the oldest loaded one (Render's
+   *  `L`), timing the page and noting the oldest event one failed under. */
+  const ask = useCallback(
+    (size: number) => {
+      const now = performance.now();
+      asking.current = true;
+      void (async () => {
+        try {
+          const landed = await loadEarlier(size);
+          if (landed) {
+            failedUnder.current = undefined;
+            latency.current = nextLatency(
+              latency.current,
+              performance.now() - now,
+            );
+          } else if (landed === false) {
+            failedUnder.current = oldest;
+          }
+        } finally {
+          asking.current = false;
+        }
+      })();
+    },
+    [loadEarlier, oldest],
+  );
   const readAhead = useCallback(() => {
     const el = panel.current;
     if (!el || !hasMore || loadingEarlier || asking.current) return;
@@ -318,24 +386,24 @@ function useEventsPanel(
         return;
     }
     pagesSincePress.current += 1;
-    asking.current = true;
-    void (async () => {
-      try {
-        const landed = await loadEarlier(sizer.pageSize(top / ROW_PX, now));
-        if (landed) {
-          failedUnder.current = undefined;
-          latency.current = nextLatency(
-            latency.current,
-            performance.now() - now,
-          );
-        } else if (landed === false) {
-          failedUnder.current = oldest;
-        }
-      } finally {
-        asking.current = false;
-      }
-    })();
-  }, [hasMore, loadEarlier, loadingEarlier, oldest, sizer]);
+    ask(sizer.pageSize(top / ROW_PX, now));
+  }, [ask, hasMore, loadingEarlier, sizer]);
+
+  // The focused event's pages (FOCUS_PAGE_SIZE, FOCUS_PAGES) are no
+  // reader's: they count toward no press, as Render's `Ope` pages do not.
+  const focusPaging = useRef<{ id?: string; pages: number }>({ pages: 0 });
+  const focusLoaded = focusedId
+    ? events.events.some((event) => event.id === focusedId)
+    : true;
+  useEffect(() => {
+    if (!focusedId || focusLoaded || !hasMore) return;
+    if (loadingEarlier || asking.current) return;
+    if (focusPaging.current.id !== focusedId)
+      focusPaging.current = { id: focusedId, pages: 0 };
+    if (focusPaging.current.pages >= FOCUS_PAGES) return;
+    focusPaging.current.pages += 1;
+    ask(FOCUS_PAGE_SIZE);
+  }, [ask, focusLoaded, focusedId, hasMore, loadingEarlier, oldest]);
 
   // As a page lands, the panel asks again while its cards do not fill it or
   // the reader is reading ahead; not for the oldest event a page failed

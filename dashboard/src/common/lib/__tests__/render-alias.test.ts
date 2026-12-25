@@ -386,6 +386,17 @@ describe("sandboxGroupAliasPath", () => {
       "2026-12-03@12:00:00~2026-12-03@12:05:00",
     ]);
   });
+
+  // w8-routine/520: a failed snapshot's View in timeline links its source
+  // sandbox's Events tab with the snapshot's event, which the redirect keeps.
+  it("keeps a View in timeline link's event", () => {
+    const path = sandboxGroupAliasPath(["sbg-x", "sandboxes", "sbx-y"]);
+    const landing = preserveSuffix(
+      path!,
+      "/sandbox-group/sbg-x/sandboxes/sbx-y?event=snp-z",
+    );
+    expect(landing).toBe(`${base}?sandbox=sbx-y&event=snp-z`);
+  });
 });
 
 describe("organizationAliasPath", () => {

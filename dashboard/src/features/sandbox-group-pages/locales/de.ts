@@ -280,6 +280,7 @@ const de: Record<string, string> = {
     "Bei der Quell-Sandbox ist ein Fehler aufgetreten, bevor die Erstellung abgeschlossen war.",
   "sandboxGroupPages.snapshotFailedHelp":
     "Erstelle einen neuen Snapshot, um es erneut zu versuchen. Neue Sandboxes können nicht aus diesem starten.",
+  "sandboxGroupPages.viewInTimeline": "In der Zeitleiste anzeigen",
   "sandboxGroupPages.noMatchingSnapshots": "Keine passenden Snapshots",
   "sandboxGroupPages.firstSnapshotTitle": "Erstelle deinen ersten Snapshot",
   "sandboxGroupPages.firstSnapshotDescription":

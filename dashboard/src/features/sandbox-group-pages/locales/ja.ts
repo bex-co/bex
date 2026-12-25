@@ -265,6 +265,7 @@ const ja: Record<string, string> = {
     "取得が完了する前に、元のサンドボックスでエラーが発生しました。",
   "sandboxGroupPages.snapshotFailedHelp":
     "再試行するには新しいスナップショットを作成してください。このスナップショットから新しいサンドボックスは起動できません。",
+  "sandboxGroupPages.viewInTimeline": "タイムラインで表示",
   "sandboxGroupPages.noMatchingSnapshots":
     "一致するスナップショットはありません",
   "sandboxGroupPages.firstSnapshotTitle": "最初のスナップショットを作成",

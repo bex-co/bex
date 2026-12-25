@@ -43,6 +43,9 @@ export interface LifecycleCard {
   outcome: string;
   /** Before Source on a created card, after By and API key on any other. */
   rows: TimelineRow[];
+  /** The events the card folds in, which a link to any of them focuses
+   *  (Render's `foldedIds`, w8-routine/520). */
+  foldedIds?: readonly string[];
 }
 
 /** One card of the timeline; `lifecycle` is set on a lifecycle event's. */
@@ -174,7 +177,10 @@ function foldRuns(lifecycle: readonly TimelineEvent[]) {
     card: LifecycleCard,
   ) => {
     for (const event of folded) hidden.add(event.id);
-    folds.set(head.id, card);
+    folds.set(head.id, {
+      ...card,
+      foldedIds: folded.map((event) => event.id),
+    });
   };
   const suspend = (at: number) => {
     const head = lifecycle[at];
@@ -304,6 +310,12 @@ export function foldTimeline<E extends TimelineEvent>(
     });
   }
   return cards;
+}
+
+/** Whether a link to the event `id` focuses the card: the card's own event
+ *  or one it folds in, as Render's list finds it (`eV`, w8-routine/520). */
+export function cardHolds(card: TimelineCard<TimelineEvent>, id: string) {
+  return card.event.id === id || !!card.lifecycle?.foldedIds?.includes(id);
 }
 
 /** A title or a row's value in the reader's language. */

@@ -93,6 +93,9 @@ export interface SandboxesPageProps {
   /** The sandbox whose drawer is open, from the URL. */
   openSandboxId: string | undefined;
   openTab: SandboxDrawerTab;
+  /** The event the open drawer's Events tab focuses, from the URL
+   *  (w8-routine/520). */
+  openEvent?: string;
   onOpen: (sandboxId: string, tab?: SandboxDrawerTab) => void;
   onClose: () => void;
   /** The open drawer's Logs tab state, from the URL (w1/m757). */
@@ -109,6 +112,7 @@ export interface SandboxesPageProps {
 export function SandboxesPage({
   openSandboxId,
   openTab,
+  openEvent,
   onOpen,
   onClose,
   logs,
@@ -431,6 +435,7 @@ export function SandboxesPage({
           key={openSandboxId}
           sandboxId={openSandboxId}
           tab={openTab}
+          focusedEventId={openEvent}
           onTabChange={(tab) => onOpen(openSandboxId, tab)}
           onClose={onClose}
           onChanged={() => void list.refetch()}

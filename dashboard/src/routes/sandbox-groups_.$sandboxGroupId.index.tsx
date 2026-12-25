@@ -21,6 +21,9 @@ export interface SandboxesSearch extends DatastoreLogSearch {
   sandbox?: string;
   /** The drawer's tab; Events when absent or unknown. */
   tab?: SandboxDrawerTab;
+  /** The event the drawer's Events tab focuses, Render's `?event=`, which a
+   *  failed snapshot's View in timeline links to (w8-routine/520). */
+  event?: string;
 }
 
 /** The Logs tab's keys, cleared: a newly opened sandbox starts on its own. */
@@ -29,9 +32,11 @@ const NO_LOG_SEARCH: DatastoreLogSearch = parseDatastoreLogSearch({});
 /**
  * A sandbox group's index is its Sandboxes list, as Render's
  * `/sandbox-group/<id>` is (w1/m658); `?sandbox=<sbx-…>&tab=<tab>` opens a
- * sandbox's drawer on a tab, as Render's `sandboxes/<id>/<tab>` does. The
- * Logs tab keeps its range, search and level in the log keys the datastore
- * Logs pages use, Render's `r`, `l` and `q` read as aliases (w1/m757).
+ * sandbox's drawer on a tab, as Render's `sandboxes/<id>/<tab>` does, and
+ * `&event=<id>` its Events tab on that event; another tab, another sandbox
+ * or closing the drawer drops it, as Render's do. The Logs tab keeps its
+ * range, search and level in the log keys the datastore Logs pages use,
+ * Render's `r`, `l` and `q` read as aliases (w1/m757).
  */
 export const Route = createFileRoute("/sandbox-groups_/$sandboxGroupId/")({
   head: sandboxGroupPageHead("sandboxGroupPages.navSandboxes"),
@@ -54,6 +59,10 @@ export const Route = createFileRoute("/sandbox-groups_/$sandboxGroupId/")({
         ? search.sandbox
         : undefined,
     tab: isSandboxDrawerTab(search.tab) ? search.tab : undefined,
+    event:
+      typeof search.event === "string" && search.event !== ""
+        ? search.event
+        : undefined,
   }),
 });
 
@@ -65,19 +74,30 @@ function RouteComponent() {
     <SandboxesPage
       openSandboxId={search.sandbox}
       openTab={search.tab ?? "events"}
+      openEvent={search.event}
       // Another sandbox starts on its own range; a tab of the open one keeps
       // the Logs tab's.
       onOpen={(sandbox, tab) =>
         void navigate({
           search: (prev) =>
             prev.sandbox === sandbox
-              ? { ...prev, tab: tabKey(tab) }
-              : { ...NO_LOG_SEARCH, sandbox, tab: tabKey(tab) },
+              ? { ...prev, tab: tabKey(tab), event: undefined }
+              : {
+                  ...NO_LOG_SEARCH,
+                  sandbox,
+                  tab: tabKey(tab),
+                  event: undefined,
+                },
         })
       }
       onClose={() =>
         void navigate({
-          search: { ...NO_LOG_SEARCH, sandbox: undefined, tab: undefined },
+          search: {
+            ...NO_LOG_SEARCH,
+            sandbox: undefined,
+            tab: undefined,
+            event: undefined,
+          },
         })
       }
       logs={{
@@ -92,6 +112,7 @@ function RouteComponent() {
               ...logRangeToSearch(range),
               contextLine: undefined,
               tab: "logs",
+              event: undefined,
             }),
           }),
       }}

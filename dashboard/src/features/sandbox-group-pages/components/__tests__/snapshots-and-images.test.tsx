@@ -224,6 +224,47 @@ describe("SnapshotsPage (w1/m658)", () => {
     expect(toasts.success).toHaveBeenCalledWith("Deleted snapshot snap-a");
   });
 
+  // w8-routine/520: Render's banner under a failed snapshot's title, with
+  // View in timeline (`Y_e`).
+  it("links a failed snapshot to its event on its source sandbox's Events tab", () => {
+    render(
+      wrap(
+        <SnapshotsPage
+          openSnapshotId="snp-0000000000000000000b"
+          onOpen={vi.fn()}
+          onClose={vi.fn()}
+        />,
+      ),
+    );
+    const drawer = screen.getByRole("dialog");
+    expect(within(drawer).getByRole("alert")).toHaveTextContent(
+      "This capture timed out. Create a new snapshot to try again. New sandboxes can't start from it.",
+    );
+    expect(
+      within(drawer).getByRole("link", { name: "View in timeline" }),
+    ).toHaveAttribute(
+      "href",
+      "/sandbox-groups/$sandboxGroupId?sandbox=sbx-0000000000000000000a&event=snp-0000000000000000000b",
+    );
+  });
+
+  it("offers no View in timeline on a snapshot that did not fail", () => {
+    render(
+      wrap(
+        <SnapshotsPage
+          openSnapshotId="snp-0000000000000000000a"
+          onOpen={vi.fn()}
+          onClose={vi.fn()}
+        />,
+      ),
+    );
+    const drawer = screen.getByRole("dialog");
+    expect(within(drawer).queryByRole("alert")).toBeNull();
+    expect(
+      within(drawer).queryByRole("link", { name: "View in timeline" }),
+    ).toBeNull();
+  });
+
   it("shows bex-api's refusal of a capture still running", async () => {
     state.remove = vi.fn().mockRejectedValue(
       new CombinedGraphQLErrors({

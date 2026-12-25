@@ -290,6 +290,7 @@ const pt: Record<string, string> = {
     "O sandbox de origem apresentou erro antes de a captura terminar.",
   "sandboxGroupPages.snapshotFailedHelp":
     "Crie um novo snapshot para tentar novamente. Novos sandboxes não podem ser iniciados a partir dele.",
+  "sandboxGroupPages.viewInTimeline": "Ver na linha do tempo",
   "sandboxGroupPages.noMatchingSnapshots": "Nenhum snapshot correspondente",
   "sandboxGroupPages.firstSnapshotTitle": "Crie seu primeiro snapshot",
   "sandboxGroupPages.firstSnapshotDescription":

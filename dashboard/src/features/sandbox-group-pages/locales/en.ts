@@ -951,6 +951,11 @@ const en: Record<string, TranslationEntry> = {
       "Create a new snapshot to try again. New sandboxes can't start from it.",
     description: "After a snapshot failure",
   },
+  "sandboxGroupPages.viewInTimeline": {
+    message: "View in timeline",
+    description:
+      "Failed snapshot's action: open its source sandbox's Events tab on the snapshot's event, Render's words",
+  },
   "sandboxGroupPages.noMatchingSnapshots": {
     message: "No matching snapshots",
     description: "Empty state with filters",

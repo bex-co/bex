@@ -78,11 +78,14 @@ export interface SandboxLogsState {
  * status, Suspend sandbox (while it runs, w3/m749) and Terminate sandbox in
  * its menu, and Render's tabs in its order: Events, Logs (w1/m757), Shell
  * (w8-routine/m991), which an ended sandbox does not show, and Details. A
- * snapshot opens from the event that took it, as on Render (w8-routine/503).
+ * snapshot opens from the event that took it, as on Render (w8-routine/503),
+ * and the Events tab opens on the event a link focuses, a failed snapshot's
+ * View in timeline (w8-routine/520).
  */
 export function SandboxDrawer({
   sandboxId,
   tab,
+  focusedEventId,
   onTabChange,
   onClose,
   onChanged,
@@ -90,6 +93,8 @@ export function SandboxDrawer({
 }: {
   sandboxId: string;
   tab: SandboxDrawerTab;
+  /** The URL's `?event=`, which the Events tab alone reads, as Render's. */
+  focusedEventId?: string;
   onTabChange: (tab: SandboxDrawerTab) => void;
   onClose: () => void;
   /** The sandbox was suspended or terminated from here: the list re-reads. */
@@ -146,6 +151,14 @@ export function SandboxDrawer({
       if (!next.delete(id)) next.add(id);
       return next;
     });
+  // The event a link focuses opens, once for each event, as Render's drawer
+  // adds it to the expanded ones (`qfe`).
+  const focused = shownTab === "events" ? focusedEventId : undefined;
+  const [openedFocus, setOpenedFocus] = useState<string>();
+  if (focused && focused !== openedFocus) {
+    setOpenedFocus(focused);
+    setOpenEvents((prev) => new Set(prev).add(focused));
+  }
   // The events, read beside the sandbox as Render's drawer reads them, and
   // where the reader left the Events panel: both are kept while another tab
   // shows (w8-routine/m996).
@@ -257,6 +270,7 @@ export function SandboxDrawer({
                 openEvents={openEvents}
                 onToggleEvent={toggleEvent}
                 onViewLogs={logsDenied ? undefined : logs.onView}
+                focusedEventId={focused}
               />
               <TabsContent value="logs" className="p-4">
                 <LogsTab sandbox={sandbox} logs={logs} />

@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { toast } from "sonner";
+import { TriangleAlert } from "lucide-react";
+import { Alert, AlertDescription } from "@/common/components/ui/alert";
 import { Button } from "@/common/components/ui/button";
 import {
   Sheet,
@@ -297,6 +299,36 @@ function SnapshotTable({
   );
 }
 
+/**
+ * A failed snapshot's line under its drawer's title, Render's critical
+ * banner: why it failed, what to do, and View in timeline, its source
+ * sandbox's Events tab on the snapshot's event (w8-routine/520).
+ */
+function SnapshotFailure({ snapshot }: { snapshot: SnapshotRow }) {
+  const { t } = useTranslations();
+  const { group } = useSandboxGroupDetail();
+  return (
+    <Alert variant="destructive" className="mt-2">
+      <TriangleAlert aria-hidden="true" />
+      <AlertDescription className="gap-2">
+        <p>
+          {t(snapshotFailureKey(snapshot.failureCode))}{" "}
+          {t("sandboxGroupPages.snapshotFailedHelp")}
+        </p>
+        <Button asChild variant="outline" size="sm">
+          <Link
+            to="/sandbox-groups/$sandboxGroupId"
+            params={{ sandboxGroupId: group.id }}
+            search={{ sandbox: snapshot.sourceSandboxId, event: snapshot.id }}
+          >
+            {t("sandboxGroupPages.viewInTimeline")}
+          </Link>
+        </Button>
+      </AlertDescription>
+    </Alert>
+  );
+}
+
 function SnapshotDrawer({
   snapshotId,
   rows,
@@ -389,14 +421,11 @@ function SnapshotDrawer({
                   />
                 </div>
               </SheetDescription>
+              {snapshot.status === "failed" ? (
+                <SnapshotFailure snapshot={snapshot} />
+              ) : null}
             </SheetHeader>
             <div className="space-y-6 p-4">
-              {snapshot.status === "failed" ? (
-                <p className="text-sm">
-                  {t(snapshotFailureKey(snapshot.failureCode))}{" "}
-                  {t("sandboxGroupPages.snapshotFailedHelp")}
-                </p>
-              ) : null}
               <section className="space-y-2">
                 <h3 className="text-sm font-semibold">
                   {t("sandboxGroupPages.tabDetails")}

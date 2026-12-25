@@ -256,6 +256,7 @@ const ko: Record<string, string> = {
     "캡처가 끝나기 전에 원본 샌드박스에서 오류가 발생했습니다.",
   "sandboxGroupPages.snapshotFailedHelp":
     "다시 시도하려면 새 스냅샷을 만드세요. 이 스냅샷에서는 새 샌드박스를 시작할 수 없습니다.",
+  "sandboxGroupPages.viewInTimeline": "타임라인에서 보기",
   "sandboxGroupPages.noMatchingSnapshots": "일치하는 스냅샷이 없습니다",
   "sandboxGroupPages.firstSnapshotTitle": "첫 스냅샷 만들기",
   "sandboxGroupPages.firstSnapshotDescription":

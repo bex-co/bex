@@ -252,8 +252,8 @@ function renderDrawer(tab: SandboxDrawerTab = "events") {
 /**
  * jsdom lays nothing out (w8-routine/m996): the Events panel, the tab
  * panel, reads as `clientHeight` tall over `rowHeight` per list row (a card
- * or a day divider), each row `rowHeight` below the one before it, and
- * scrolls as a browser's does, clamped to its content. Returns the undo.
+ * or a day divider), each row `rowHeight` tall and below the one before it,
+ * and scrolls as a browser's does, clamped to its content. Returns the undo.
  */
 function layOutPanel(view = { clientHeight: 200, rowHeight: 40 }) {
   const tops = new WeakMap<Element, number>();
@@ -297,6 +297,14 @@ function layOutPanel(view = { clientHeight: 200, rowHeight: 40 }) {
         return rows.indexOf(this as HTMLLIElement) * view.rowHeight;
       },
     },
+    offsetHeight: {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.tagName === "LI" && this.closest("[role=tabpanel]")
+          ? view.rowHeight
+          : 0;
+      },
+    },
   });
   return () => {
     for (const key of [
@@ -304,6 +312,7 @@ function layOutPanel(view = { clientHeight: 200, rowHeight: 40 }) {
       "clientHeight",
       "scrollTop",
       "offsetTop",
+      "offsetHeight",
     ])
       delete (HTMLElement.prototype as unknown as Record<string, unknown>)[key];
   };
@@ -2230,6 +2239,90 @@ describe("SandboxDrawer's Events panel (w8-routine/m996)", () => {
     showEvents(commands(5));
     rerender(drawer("events"));
     expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  // w8-routine/520: Render's `?event=`, which a failed snapshot's View in
+  // timeline links to.
+  it("opens on the event a link focuses, its card open in the panel's middle", () => {
+    showEvents(commands(10, 5));
+    render(drawer("events", { focusedEventId: "exe-8" }));
+    // echo 8's card is the fourth, 120 px down: 80 px above it, the panel's
+    // 200 px centre its 40.
+    expect(panel().scrollTop).toBe(40);
+    expect(screen.getByRole("button", { name: "Ran echo 8" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(returnButton()).toBeInTheDocument();
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  it("pages back 100 events at a time for a focused event not yet loaded, then scrolls to it", async () => {
+    showEvents(commands(10, 50));
+    load.mockResolvedValue(true);
+    const { rerender } = render(drawer("events", { focusedEventId: "exe-8" }));
+    // Not loaded: the panel stays at its end and asks for the page before.
+    expect(panel().scrollTop).toBe(200);
+    expect(asked()).toEqual([100]);
+    await settle();
+
+    showEvents(commands(20, 40));
+    rerender(drawer("events", { focusedEventId: "exe-8" }));
+    expect(asked()).toEqual([100, 100]);
+    await settle();
+
+    showEvents(commands(60), { hasMore: false });
+    rerender(drawer("events", { focusedEventId: "exe-8" }));
+    expect(asked()).toEqual([100, 100]);
+    // echo 8's card is the ninth, 320 px down, centred at 240.
+    expect(panel().scrollTop).toBe(240);
+    expect(screen.getByRole("button", { name: "Ran echo 8" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+  });
+
+  it("asks at most ten pages for a focused event it does not find", async () => {
+    showEvents(commands(10, 50));
+    load.mockResolvedValue(true);
+    const { rerender } = render(drawer("events", { focusedEventId: "exe-0" }));
+    for (let page = 0; page < 12; page++) {
+      await settle();
+      state.events = { ...state.events, loadingEarlier: true };
+      rerender(drawer("events", { focusedEventId: "exe-0" }));
+      state.events = { ...state.events, loadingEarlier: false };
+      rerender(drawer("events", { focusedEventId: "exe-0" }));
+    }
+    expect(asked()).toEqual(Array(10).fill(100));
+  });
+
+  it("focuses the card an event folds into", () => {
+    showEvents([
+      ...commands(10, 5),
+      {
+        ...EVENTS[2],
+        id: "ready",
+        lifecycleType: "READY",
+        label: "Ready",
+        timestamp: "2026-11-26T10:00:02Z",
+      },
+      { ...EVENTS[2], timestamp: "2026-11-26T10:00:01Z" },
+    ]);
+    render(drawer("events", { focusedEventId: "ready" }));
+    // The Created card, the first, holds the Ready: the panel's top.
+    expect(rowText(0)).toContain("Created");
+    expect(panel().scrollTop).toBe(0);
+  });
+
+  it("reads a focused event on the Events tab alone", () => {
+    showEvents(commands(10, 5));
+    const { rerender } = render(drawer("details", { focusedEventId: "exe-8" }));
+    rerender(drawer("events"));
+    expect(panel().scrollTop).toBe(200);
+    expect(screen.getByRole("button", { name: "Ran echo 8" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
   });
 
   it("keeps the reader's place while another tab shows, and the end for a reader who was there", () => {

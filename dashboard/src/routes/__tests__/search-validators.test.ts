@@ -921,6 +921,7 @@ describe.each([
       ...parseDatastoreLogSearch({}),
       sandbox: "sbx-dc44tha9086ovmjtv6c0",
       tab: "details",
+      event: undefined,
     },
   ],
   // w8-routine/503: Render's drawer has no Snapshots tab, so an old
@@ -933,13 +934,43 @@ describe.each([
       ...parseDatastoreLogSearch({}),
       sandbox: "sbx-dc44tha9086ovmjtv6c0",
       tab: undefined,
+      event: undefined,
+    },
+  ],
+  // w8-routine/520: the event the drawer's Events tab focuses, Render's
+  // `?event=`; an empty or non-string one is dropped.
+  [
+    "/sandbox-groups/$sandboxGroupId/",
+    SandboxGroupIndexRoute,
+    { sandbox: "sbx-dc44tha9086ovmjtv6c0", event: "snp-dc44tha9086ovmjtv6c0" },
+    {
+      ...parseDatastoreLogSearch({}),
+      sandbox: "sbx-dc44tha9086ovmjtv6c0",
+      tab: undefined,
+      event: "snp-dc44tha9086ovmjtv6c0",
+    },
+  ],
+  [
+    "/sandbox-groups/$sandboxGroupId/",
+    SandboxGroupIndexRoute,
+    { sandbox: "sbx-dc44tha9086ovmjtv6c0", event: "" },
+    {
+      ...parseDatastoreLogSearch({}),
+      sandbox: "sbx-dc44tha9086ovmjtv6c0",
+      tab: undefined,
+      event: undefined,
     },
   ],
   [
     "/sandbox-groups/$sandboxGroupId/",
     SandboxGroupIndexRoute,
     { sandbox: "srv-123", tab: "terminal" },
-    { ...parseDatastoreLogSearch({}), sandbox: undefined, tab: undefined },
+    {
+      ...parseDatastoreLogSearch({}),
+      sandbox: undefined,
+      tab: undefined,
+      event: undefined,
+    },
   ],
   [
     "/sandbox-groups/$sandboxGroupId/",
@@ -949,6 +980,7 @@ describe.each([
       ...parseDatastoreLogSearch({}),
       sandbox: "sbx-dc44tha9086ovmjtv6c0",
       tab: "shell",
+      event: undefined,
     },
   ],
   [
@@ -964,6 +996,7 @@ describe.each([
       ...parseDatastoreLogSearch({ range: "live", level: "error" }),
       sandbox: "sbx-dc44tha9086ovmjtv6c0",
       tab: "logs",
+      event: undefined,
     },
   ],
   [

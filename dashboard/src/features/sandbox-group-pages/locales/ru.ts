@@ -299,6 +299,7 @@ const ru: Record<string, string> = {
     "В исходной песочнице произошла ошибка до окончания создания снимка.",
   "sandboxGroupPages.snapshotFailedHelp":
     "Чтобы повторить попытку, создайте новый снимок. Из этого снимка нельзя запускать новые песочницы.",
+  "sandboxGroupPages.viewInTimeline": "Открыть в хронологии",
   "sandboxGroupPages.noMatchingSnapshots": "Нет подходящих снимков",
   "sandboxGroupPages.firstSnapshotTitle": "Создайте первый снимок",
   "sandboxGroupPages.firstSnapshotDescription":
