@@ -52,7 +52,7 @@ const deCapabilities: Record<string, string> = {
   "capabilities.blockedPaidPlanRequired":
     "Shell-Zugriff erfordert einen kostenpflichtigen Compute-Plan. Kostenlose Services haben kein SSH und keine Shell.",
   "capabilities.blockedNoRunningInstance":
-    "Der Service hat noch keine laufende Instanz. Warte, bis das aktuelle Deployment live ist.",
+    "Dieser Service hat noch kein Live-Deployment. Deploye ihn zuerst oder warte, bis ein laufendes Deployment live ist.",
   "capabilities.blockedNoSuccessfulBuild":
     "Noch kein erfolgreicher Build erkannt. Warte, bis das erste Deployment live ist.",
   "capabilities.blockedUnavailable":

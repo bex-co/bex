@@ -52,7 +52,7 @@ const esCapabilities: Record<string, string> = {
   "capabilities.blockedPaidPlanRequired":
     "El acceso Shell requiere un plan de cómputo de pago. Los servicios gratuitos no tienen SSH ni shell.",
   "capabilities.blockedNoRunningInstance":
-    "El servicio aún no tiene ninguna instancia en ejecución. Espera a que el despliegue actual se publique.",
+    "Este servicio aún no tiene ningún despliegue publicado. Despliégalo primero o espera a que se publique un despliegue en curso.",
   "capabilities.blockedNoSuccessfulBuild":
     "Aún no se detectó ninguna compilación exitosa. Espera a que el primer despliegue se publique.",
   "capabilities.blockedUnavailable":

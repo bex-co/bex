@@ -53,7 +53,10 @@ export function PermissionTooltip({
           </span>
         )}
       </TooltipTrigger>
-      <TooltipContent>{reason}</TooltipContent>
+      {/* On a phone's width a long reason wraps instead of leaving the screen. */}
+      <TooltipContent className="max-w-(--radix-tooltip-content-available-width)">
+        {reason}
+      </TooltipContent>
     </Tooltip>
   );
 }

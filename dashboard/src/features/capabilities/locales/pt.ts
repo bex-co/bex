@@ -51,7 +51,7 @@ const ptCapabilities: Record<string, string> = {
   "capabilities.blockedPaidPlanRequired":
     "O acesso ao shell exige um plano de computação pago. Serviços gratuitos não têm SSH nem shell.",
   "capabilities.blockedNoRunningInstance":
-    "O serviço ainda não tem nenhuma instância em execução. Aguarde a publicação do deploy atual.",
+    "Este serviço ainda não tem nenhum deploy no ar. Faça um deploy primeiro ou aguarde até que um deploy em andamento entre no ar.",
   "capabilities.blockedNoSuccessfulBuild":
     "Nenhum build bem-sucedido foi detectado ainda. Aguarde a publicação do primeiro deploy.",
   "capabilities.blockedUnavailable":

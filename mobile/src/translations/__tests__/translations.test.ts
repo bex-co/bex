@@ -14,6 +14,30 @@ function leaves(value: unknown, prefix = ""): [string, unknown][] {
 const placeholders = (message: string) =>
   [...new Set(message.match(/%\{[A-Za-z0-9_]+\}/g) ?? [])].sort().join();
 
+// One message of a dashboard catalog. `en.ts` holds `{ message, description }`,
+// every other language the message alone.
+function dashboardMessage(file: string, key: string): string {
+  const [, message] =
+    fs
+      .readFileSync(file, "utf8")
+      .match(new RegExp(`"${key}":\\s*(?:\\{\\s*message:\\s*)?"([^"]+)"`)) ??
+    [];
+  if (!message) throw new Error(`${file} has no ${key} message`);
+  return message;
+}
+
+// "device" as each catalog writes it.
+const DEVICE = {
+  en: "device",
+  zh: "设备",
+  ko: "기기",
+  ja: "デバイス",
+  es: "dispositivo",
+  pt: "dispositivo",
+  ru: "устройств",
+  de: "Gerät",
+};
+
 const english = new Map(leaves(en) as [string, string][]);
 
 describe("translations", () => {
@@ -60,18 +84,35 @@ describe("translations", () => {
     });
 
     it(`calls a sleeping service what the dashboard does in ${language}`, () => {
-      const file = `../dashboard/src/features/services/locales/${language}.ts`;
-      // `en.ts` holds `{ message, description }`, every other language the
-      // message alone.
-      const sleeping = fs
-        .readFileSync(file, "utf8")
-        .match(
-          /"services\.statusSleeping":\s*(?:\{\s*message:\s*)?"([^"]+)"/,
-        )?.[1];
-      if (!sleeping) {
-        throw new Error(`${file} has no services.statusSleeping message`);
-      }
-      expect(catalog.vocabulary.status.hibernated).toBe(sleeping);
+      expect(catalog.vocabulary.status.hibernated).toBe(
+        dashboardMessage(
+          `../dashboard/src/features/services/locales/${language}.ts`,
+          "services.statusSleeping",
+        ),
+      );
+    });
+
+    // The server sends one reason whether a first deploy runs or has failed.
+    it(`says why a service without a live deploy cannot restart as the dashboard does in ${language}`, () => {
+      expect(catalog.resourceActions.blocked.noRunningInstance).toBe(
+        dashboardMessage(
+          `../dashboard/src/features/capabilities/locales/${language}.ts`,
+          "capabilities.blockedNoRunningInstance",
+        ),
+      );
+    });
+
+    // The server keeps them, for every phone of the account.
+    it(`does not say that alerts belong to one phone in ${language}`, () => {
+      const { body, empty } = catalog.notifications;
+      expect(`${body} ${empty}`).not.toContain(DEVICE[language]);
+    });
+
+    // Status shows the two side by side: "Current · Updated 10:42".
+    it(`says that data is current in another word than when it was updated in ${language}`, () => {
+      const { current } = catalog.freshness;
+      expect(catalog.resources.updatedAt.split(" ")).not.toContain(current);
+      expect(catalog.postgresInsights.state.current).toBe(current);
     });
 
     // `not_suspended` is also the answer for a service that failed, sleeps or

@@ -26,7 +26,7 @@ export const zh = {
     emptyTitle: "暂无提醒",
 
     title: "提醒",
-    body: "此设备上保存的近期运维提醒。",
+    body: "此工作区的近期运维提醒。",
     settings: "推送通知",
     permissionExplanation:
       "只有在你点按“启用”后，bex 才会请求通知权限。你之后可在系统设置中更改权限。",
@@ -34,7 +34,7 @@ export const zh = {
     disable: "停用",
     recent: "最近通知（%{count}）",
     markAllRead: "全部标为已读",
-    empty: "此设备收到的服务和部署动态将显示在这里。",
+    empty: "开启推送通知后，服务和部署动态将显示在这里。",
     open: "打开通知：%{title}",
     states: {
       checking: "正在检查权限…",
@@ -499,7 +499,8 @@ export const zh = {
         "此免费 Web 服务向公共互联网发送了异常大量的流量，因此保持暂停状态。升级其计算套餐即可运行。",
       paidPlanRequired:
         "Shell 访问需要付费计算套餐。免费服务没有 SSH 或 Shell。",
-      noRunningInstance: "该服务尚无正在运行的实例。请等待当前部署上线。",
+      noRunningInstance:
+        "该服务尚无已上线的部署。请先部署，或等待进行中的部署上线。",
       noSuccessfulBuild: "尚未检测到成功的构建。请等待首次部署上线。",
       unavailable: "服务器暂时无法确认该操作，请重试。",
       generic: "服务器当前不允许该操作，请重试。",

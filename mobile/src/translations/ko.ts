@@ -26,7 +26,7 @@ export const ko = {
     benefit: "중요한 서비스 및 배포 소식을 휴대폰에서 받아 보세요.",
     emptyTitle: "아직 알림이 없습니다",
     title: "알림",
-    body: "이 기기에 저장된 최근 운영 알림입니다.",
+    body: "이 워크스페이스의 최근 운영 알림입니다.",
     settings: "푸시 알림",
     permissionExplanation:
       "bex는 사용을 탭할 때만 알림 권한을 요청합니다. 권한은 나중에 시스템 설정에서 변경할 수 있습니다.",
@@ -34,7 +34,7 @@ export const ko = {
     disable: "사용 안 함",
     recent: "최근 (%{count})",
     markAllRead: "모두 읽음으로 표시",
-    empty: "이 기기에서 서비스 및 배포 소식을 받으면 여기에 표시됩니다.",
+    empty: "푸시 알림을 사용하면 서비스 및 배포 소식이 여기에 표시됩니다.",
     open: "알림 열기: %{title}",
     states: {
       checking: "권한 확인 중…",
@@ -514,7 +514,7 @@ export const ko = {
       paidPlanRequired:
         "셸에 접근하려면 유료 컴퓨트 플랜이 필요합니다. 무료 서비스에서는 SSH와 셸을 사용할 수 없습니다.",
       noRunningInstance:
-        "이 서비스에는 아직 실행 중인 인스턴스가 없습니다. 현재 배포가 라이브 상태가 될 때까지 기다리세요.",
+        "이 서비스에는 아직 라이브 상태인 배포가 없습니다. 먼저 배포하거나, 진행 중인 배포가 라이브 상태가 될 때까지 기다리세요.",
       noSuccessfulBuild:
         "아직 성공한 빌드가 감지되지 않았습니다. 첫 번째 배포가 라이브 상태가 될 때까지 기다리세요.",
       unavailable:

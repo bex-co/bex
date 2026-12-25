@@ -39,7 +39,7 @@
 - [x] [027](done/027.md) — The Python and Go tests that start containers still ask the keychain when run by hand
 - [x] [028](done/028.md) — Mobile: with the phone on its side, the notch covers names in the menu
 - [x] [029](done/029.md) — Mobile: a swipe across a row in Settings selects that row
-- [ ] [030](030.md) — Mobile: three small texts that say the wrong thing, one of them in the dashboard too
+- [x] [030](done/030.md) — Mobile: three small texts that say the wrong thing, one of them in the dashboard too
 - [ ] [031](031.md) — Mobile QA tooling: `type` says "typed" while the Simulator shows no window
 - [ ] [032](032.md) — Loop tooling: a worker whose cleanup needs a person's approval waits for hours
 - [ ] [033](033.md) — Mobile: at the largest text size, the account row cuts the name, the email and the initials

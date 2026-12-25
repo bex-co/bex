@@ -44,7 +44,7 @@ const zhCapabilities: Record<string, string> = {
   "capabilities.blockedPaidPlanRequired":
     "Shell 访问需要付费计算套餐。免费服务没有 SSH 或 Shell。",
   "capabilities.blockedNoRunningInstance":
-    "该服务尚无正在运行的实例。请等待当前部署上线。",
+    "该服务尚无已上线的部署。请先部署，或等待进行中的部署上线。",
   "capabilities.blockedNoSuccessfulBuild":
     "尚未检测到成功的构建。请等待首次部署上线。",
   "capabilities.blockedUnavailable": "服务器暂时无法确认此操作。请稍后重试。",

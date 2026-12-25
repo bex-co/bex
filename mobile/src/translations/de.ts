@@ -30,7 +30,7 @@ export const de = {
       "Erhalte wichtige Service- und Deployment-Updates auf deinem Handy.",
     emptyTitle: "Noch keine Warnungen",
     title: "Warnungen",
-    body: "Aktuelle Betriebswarnungen, die auf diesem Gerät gespeichert sind.",
+    body: "Aktuelle Betriebswarnungen für diesen Workspace.",
     settings: "Push-Benachrichtigungen",
     permissionExplanation:
       "bex fragt die Benachrichtigungsberechtigung nur an, wenn du auf Aktivieren tippst. Du kannst die Berechtigung später in den Systemeinstellungen ändern.",
@@ -39,7 +39,7 @@ export const de = {
     recent: "Aktuell (%{count})",
     markAllRead: "Alle als gelesen markieren",
     empty:
-      "Service- und Deployment-Updates erscheinen hier, sobald sie auf diesem Gerät eingehen.",
+      "Bei aktivierten Push-Benachrichtigungen erscheinen Service- und Deployment-Updates hier.",
     open: "Benachrichtigung öffnen: %{title}",
     states: {
       checking: "Berechtigung wird geprüft…",
@@ -531,7 +531,7 @@ export const de = {
       paidPlanRequired:
         "Shell-Zugriff erfordert einen kostenpflichtigen Compute-Plan. Kostenlose Services haben kein SSH und keine Shell.",
       noRunningInstance:
-        "Der Service hat noch keine laufende Instanz. Warte, bis das aktuelle Deployment live ist.",
+        "Dieser Service hat noch kein Live-Deployment. Deploye ihn zuerst oder warte, bis ein laufendes Deployment live ist.",
       noSuccessfulBuild:
         "Noch kein erfolgreicher Build erkannt. Warte, bis das erste Deployment live ist.",
       unavailable:

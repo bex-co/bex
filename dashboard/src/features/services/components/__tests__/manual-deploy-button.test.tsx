@@ -426,8 +426,13 @@ describe("ManualDeployButton permission freshness", () => {
     const item = screen.getByRole("menuitem", { name: "Restart service" });
     expect(item).toHaveAttribute("aria-disabled", "true");
     await user.hover(item);
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "The service has no running instance yet",
+    const tooltip = await screen.findByRole("tooltip");
+    expect(tooltip).toHaveTextContent(
+      "This service has no live deploy yet. Deploy it first, or wait for a running deploy to go live.",
+    );
+    // Too long for a phone's width on one line.
+    expect(tooltip.closest('[data-slot="tooltip-content"]')).toHaveClass(
+      "max-w-(--radix-tooltip-content-available-width)",
     );
     await user.click(item);
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();

@@ -50,7 +50,7 @@ const koCapabilities: Record<string, string> = {
   "capabilities.blockedPaidPlanRequired":
     "셸에 접근하려면 유료 컴퓨트 플랜이 필요합니다. 무료 서비스에서는 SSH와 셸을 사용할 수 없습니다.",
   "capabilities.blockedNoRunningInstance":
-    "이 서비스에는 아직 실행 중인 인스턴스가 없습니다. 현재 배포가 라이브 상태가 될 때까지 기다리세요.",
+    "이 서비스에는 아직 라이브 상태인 배포가 없습니다. 먼저 배포하거나, 진행 중인 배포가 라이브 상태가 될 때까지 기다리세요.",
   "capabilities.blockedNoSuccessfulBuild":
     "아직 성공한 빌드가 감지되지 않았습니다. 첫 번째 배포가 라이브 상태가 될 때까지 기다리세요.",
   "capabilities.blockedUnavailable":

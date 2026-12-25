@@ -53,7 +53,7 @@ const ruCapabilities: Record<string, string> = {
   "capabilities.blockedPaidPlanRequired":
     "Для доступа к консоли нужен платный вычислительный план. На бесплатных сервисах нет SSH и консоли.",
   "capabilities.blockedNoRunningInstance":
-    "У сервиса пока нет запущенного инстанса. Дождитесь, пока текущий деплой станет активным.",
+    "У этого сервиса ещё нет работающего деплоя. Сначала разверните сервис или дождитесь, пока выполняющийся деплой заработает.",
   "capabilities.blockedNoSuccessfulBuild":
     "Успешная сборка ещё не обнаружена. Дождитесь, пока первый деплой станет активным.",
   "capabilities.blockedUnavailable":

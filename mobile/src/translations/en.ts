@@ -26,7 +26,7 @@ export const en = {
     emptyTitle: "No alerts yet",
 
     title: "Alerts",
-    body: "Recent operational alerts stored on this device.",
+    body: "Recent operational alerts for this workspace.",
     settings: "Push notifications",
     permissionExplanation:
       "bex asks for notification permission only when you tap Enable. You can change permission later in system settings.",
@@ -35,7 +35,7 @@ export const en = {
     recent: "Recent (%{count})",
     markAllRead: "Mark all read",
     empty:
-      "Service and deployment updates will appear here when received on this device.",
+      "With push notifications on, service and deployment updates appear here.",
     open: "Open notification: %{title}",
     states: {
       checking: "Checking permission…",
@@ -522,7 +522,7 @@ export const en = {
       paidPlanRequired:
         "Shell access needs a paid compute plan. Free services have no SSH or shell.",
       noRunningInstance:
-        "The service has no running instance yet. Wait for the current deploy to go live.",
+        "This service has no live deploy yet. Deploy it first, or wait for a running deploy to go live.",
       noSuccessfulBuild:
         "No successful build detected yet. Wait for the first deploy to go live.",
       unavailable:

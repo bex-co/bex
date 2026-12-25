@@ -140,7 +140,7 @@ const enCapabilities: Record<string, TranslationEntry> = {
   },
   "capabilities.blockedNoRunningInstance": {
     message:
-      "The service has no running instance yet. Wait for the current deploy to go live.",
+      "This service has no live deploy yet. Deploy it first, or wait for a running deploy to go live.",
     description: "Blocked reason for no_running_instance precondition",
   },
   "capabilities.blockedNoSuccessfulBuild": {

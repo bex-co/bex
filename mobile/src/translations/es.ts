@@ -1,7 +1,7 @@
 export const es = {
   freshness: {
     notLoaded: "Esperando la primera actualización",
-    current: "Actualizado",
+    current: "Al día",
     stale: "Desactualizado",
   },
   access: {
@@ -27,7 +27,7 @@ export const es = {
       "Recibe en tu teléfono las actualizaciones importantes de servicios y despliegues.",
     emptyTitle: "Aún no hay alertas",
     title: "Alertas",
-    body: "Alertas operativas recientes guardadas en este dispositivo.",
+    body: "Alertas operativas recientes de este espacio de trabajo.",
     settings: "Notificaciones push",
     permissionExplanation:
       "bex solo solicita permiso de notificaciones cuando tocas Activar. Puedes cambiar el permiso más tarde en la configuración del sistema.",
@@ -36,7 +36,7 @@ export const es = {
     recent: "Recientes (%{count})",
     markAllRead: "Marcar todo como leído",
     empty:
-      "Las actualizaciones de servicios y despliegues aparecerán aquí cuando se reciban en este dispositivo.",
+      "Con las notificaciones push activadas, las actualizaciones de servicios y despliegues aparecen aquí.",
     open: "Abrir notificación: %{title}",
     states: {
       checking: "Comprobando permiso…",
@@ -415,7 +415,7 @@ export const es = {
     state: {
       loading: "Comprobando",
       empty: "Sin observaciones",
-      current: "Actualizado",
+      current: "Al día",
       stale: "Desactualizado",
       degraded: "Parcial",
       suspended: "Suspendida",
@@ -536,7 +536,7 @@ export const es = {
       paidPlanRequired:
         "El acceso Shell requiere un plan de cómputo de pago. Los servicios gratuitos no tienen SSH ni shell.",
       noRunningInstance:
-        "El servicio aún no tiene ninguna instancia en ejecución. Espera a que el despliegue actual se publique.",
+        "Este servicio aún no tiene ningún despliegue publicado. Despliégalo primero o espera a que se publique un despliegue en curso.",
       noSuccessfulBuild:
         "Aún no se detectó ninguna compilación exitosa. Espera a que el primer despliegue se publique.",
       unavailable:

@@ -52,7 +52,7 @@ const jaCapabilities: Record<string, string> = {
   "capabilities.blockedPaidPlanRequired":
     "シェルを利用するには有料のコンピュートプランが必要です。無料のサービスではSSHもシェルも使えません。",
   "capabilities.blockedNoRunningInstance":
-    "このサービスにはまだ実行中のインスタンスがありません。現在のデプロイが公開されるまでお待ちください。",
+    "このサービスにはまだ公開中のデプロイがありません。先にデプロイするか、実行中のデプロイが公開されるまでお待ちください。",
   "capabilities.blockedNoSuccessfulBuild":
     "まだ成功したビルドが検出されていません。最初のデプロイが公開されるまでお待ちください。",
   "capabilities.blockedUnavailable":
