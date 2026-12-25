@@ -3379,6 +3379,8 @@ func (s *Service) createNamed(ctx context.Context, req CreateRequest, desired ap
 			preview.Labels = map[string]string{core.LabelTenant: tenantID}
 		}
 		stampEnvironmentMembership(preview, environment)
+		// As the create's own answer reports it (materializeNewApp).
+		preview.Status.EnvPort = provisionalEnvPort(a, seed)
 		return s.view(preview), nil
 	}
 	v, err := s.materializeNewApp(ctx, req, a, tenantID, environment, seed)

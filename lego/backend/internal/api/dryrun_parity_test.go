@@ -18,12 +18,16 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -408,6 +412,83 @@ func TestDryRunThatPassesWritesNothing(t *testing.T) {
 	if err := f.kv.Client.Get(ctx, client.ObjectKey{Namespace: "tea-a", Name: "red-parity"}, &kv); err != nil || kv.Spec.Name != "cache" {
 		t.Fatalf("Key Value after dry-runs = %q (%v), want it untouched", kv.Spec.Name, err)
 	}
+}
+
+// TestCreateDryRunShowsThePortTheCreateAnswers (w34-routine/615): the preview
+// of a create names the port its PORT selects, as the create's own answer does.
+// The PORT is read from the store seed when the secret store is wired and from
+// the spec when it is not.
+func TestCreateDryRunShowsThePortTheCreateAnswers(t *testing.T) {
+	// The answer's fields that follow the port; REST and MCP publish the first three.
+	fields := []string{"port", "openPorts", "internalAddress", "configuredPort", "portConfigured", "portDetected"}
+	for _, wiring := range []struct {
+		name string
+		deps Deps
+	}{{"secret store", Deps{Secrets: newFakeRCSecretKV()}}, {"no secret store", Deps{}}} {
+		h, srv := serverWith(t, &core.Base{Client: fakeClient(), Namespace: "default"}, wiring.deps)
+		cs := mcpSessionAs(t, srv, "dana")
+		surfaces := map[string]func(t *testing.T, name, kind, env string, dry bool) map[string]any{
+			"rest": func(t *testing.T, name, kind, env string, dry bool) map[string]any {
+				rec := do(t, h, http.MethodPost, "/v1/services", testToken, fmt.Sprintf(
+					`{"name":%q,"type":%q,"ownerId":"tea-a","image":{"ownerId":"tea-a","imagePath":"nginx"},"envVars":%s,"dryRun":%t}`, name, kind, env, dry))
+				if rec.Code != http.StatusCreated && rec.Code != http.StatusOK {
+					t.Fatalf("REST create => %d %s", rec.Code, rec.Body)
+				}
+				return createdDetails(jsonObject(rec.Body.Bytes()))
+			},
+			"graphql": func(t *testing.T, name, kind, env string, dry bool) map[string]any {
+				env = strings.NewReplacer(`"key"`, "key", `"value"`, "value").Replace(env)
+				service, _ := gql(t, h, fmt.Sprintf(
+					`mutation { createService(name: %q, type: %q, image: "nginx", envVars: %s, dryRun: %t) { port openPorts { port protocol } internalAddress configuredPort portConfigured portDetected } }`,
+					name, kind, env, dry))["createService"].(map[string]any)
+				return service
+			},
+			"mcp": func(t *testing.T, name, kind, env string, dry bool) map[string]any {
+				res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "create_web_service", Arguments: map[string]any{
+					"name": name, "type": kind, "image": "nginx", "runtime": "image", "envVars": json.RawMessage(env), "dryRun": dry,
+				}})
+				if err != nil || res.IsError {
+					t.Fatalf("MCP create_web_service = %s, %v", fmtMCP(res), err)
+				}
+				return createdDetails(jsonObject(mustJSON(t, res.StructuredContent)))
+			},
+		}
+		for surface, create := range surfaces {
+			for _, kind := range []string{"web_service", "private_service"} {
+				for _, tc := range []struct {
+					name, env string
+					port      float64
+				}{
+					{"port", `[{"key":"PORT","value":"8080"}]`, 8080},
+					{"plain", `[]`, float64(appv1alpha1.DefaultPort)},
+				} {
+					t.Run(strings.Join([]string{wiring.name, surface, kind, tc.name}, "/"), func(t *testing.T) {
+						name := strings.ReplaceAll(strings.Join([]string{surface, kind, tc.name}, "-"), "_", "-")
+						preview := create(t, name, kind, tc.env, true)
+						created := create(t, name, kind, tc.env, false)
+						for _, field := range fields {
+							if !reflect.DeepEqual(preview[field], created[field]) {
+								t.Errorf("%s: the dry run shows %v and the create answers %v", field, preview[field], created[field])
+							}
+						}
+						if created["port"] != tc.port || created["internalAddress"] != fmt.Sprintf("%s:%v", name, tc.port) {
+							t.Errorf("the create answers port %v at %v, want %v", created["port"], created["internalAddress"], tc.port)
+						}
+					})
+				}
+			}
+		}
+	}
+}
+
+// createdDetails is the serviceDetails of a REST or MCP create's answer: the
+// create's {service, deployId}, or the bare service REST previews.
+func createdDetails(answer map[string]any) map[string]any {
+	if service, ok := answer["service"].(map[string]any); ok {
+		answer = service
+	}
+	details, _ := answer["serviceDetails"].(map[string]any)
+	return details
 }
 
 // TestDryRunShowsBillingOnlyToACallerWhoMayPerformTheCall: a viewer still gets
