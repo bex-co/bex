@@ -5,9 +5,13 @@ import type {
   NotificationNativeAdapter,
   PermissionState,
 } from "./registration-controller";
+import { withinTimeLimit } from "@/common/time-limit";
 import { notificationPermissionState } from "./permission-state";
 
 export const notificationChannelId = "bex-alerts";
+
+/** The last read of an Expo token: it outlives the wait for it. */
+let tokenRead: Promise<unknown> = Promise.resolve();
 
 /**
  * Makes the phone itself stop receiving. expo-notifications registers the
@@ -17,6 +21,7 @@ export const notificationChannelId = "bex-alerts";
  * Android asks Firebase to delete the token, which fails without a network.
  */
 export async function dropPushToken(): Promise<void> {
+  await withinTimeLimit(() => tokenRead).catch(() => undefined);
   // The package's call also aborts an upload in flight, so it goes first.
   await Notifications.setAutoServerRegistrationEnabledAsync(false).catch(
     turnOffAutoRegistration,
@@ -64,6 +69,8 @@ export class ExpoNotificationAdapter implements NotificationNativeAdapter {
   }
 
   async expoToken(projectId: string): Promise<string> {
-    return (await Notifications.getExpoPushTokenAsync({ projectId })).data;
+    const read = Notifications.getExpoPushTokenAsync({ projectId });
+    tokenRead = read.catch(() => undefined);
+    return (await withinTimeLimit(() => read)).data;
   }
 }

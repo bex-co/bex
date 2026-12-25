@@ -10,6 +10,7 @@ import {
   type TokenResponse,
 } from "expo-auth-session";
 import { getRandomBytes } from "expo-crypto";
+import { RequestTimeoutError, withinTimeLimit } from "@/common/time-limit";
 import { AuthFailure, authFailureCode } from "./errors";
 import { mobileConfig, type MobileConfig } from "./config";
 import {
@@ -31,6 +32,7 @@ import type {
 } from "./types";
 
 const AUTHORIZATION_MAX_AGE_MS = 10 * 60 * 1000;
+const REVOKE_LIMIT_MS = 8_000;
 
 // OAuth scopes requested at authorize + refresh. `openid`/`offline_access` cover
 // identity and refresh; `bex.read`/`bex.write` are the granular API capabilities
@@ -127,11 +129,33 @@ const TOKEN_ERRORS = new Set([
   "invalid_scope",
 ]);
 
+/**
+ * Waits for a token request up to the limit. Its tokens are real whenever they
+ * come, so an answer after the limit goes to `onLate`.
+ */
+async function answeredInTime(
+  request: Promise<TokenResponse>,
+  onLate: (token: TokenResponse) => void,
+): Promise<TokenResponse> {
+  try {
+    return await withinTimeLimit(() => request);
+  } catch (error) {
+    if (error instanceof RequestTimeoutError)
+      request.then(
+        (token) => token.accessToken && onLate(token),
+        () => undefined,
+      );
+    throw error;
+  }
+}
+
 export class ExpoOAuthTransport implements OAuthTransport {
   /** The document the issuer served to this process, never the stored one. */
   private fetched?: Promise<DiscoveryDocument>;
   /** A rotation whose subject UserInfo has not confirmed yet. */
   private unconfirmed?: { replaces: string; token: TokenResponse };
+  /** The refresh token whose replacement the session still waits for. */
+  private replacing?: string;
   /** Session ends so far. A rotation from before the last one is not kept. */
   private resets = 0;
   /** Log outs so far. An authorization begun before the last one is not opened. */
@@ -149,7 +173,9 @@ export class ExpoOAuthTransport implements OAuthTransport {
   ) {}
 
   private fetchDiscovery(): Promise<DiscoveryDocument> {
-    const request = fetchDiscoveryAsync(this.config.oauthIssuer)
+    const request = withinTimeLimit(() =>
+      fetchDiscoveryAsync(this.config.oauthIssuer),
+    )
       .then((value) => {
         validateDiscovery(value, this.config);
         void this.discoveryStorage.save(value).catch(() => undefined);
@@ -197,7 +223,9 @@ export class ExpoOAuthTransport implements OAuthTransport {
     response: Pick<TokenResponse, "accessToken">,
     discovery: DiscoveryDocument,
   ): Promise<string> {
-    const userInfo = await fetchUserInfoAsync(response, discovery);
+    const userInfo = await withinTimeLimit(() =>
+      fetchUserInfoAsync(response, discovery),
+    );
     if (typeof userInfo.sub !== "string" || userInfo.sub.length === 0) {
       throw new AuthFailure("invalid_response");
     }
@@ -365,14 +393,18 @@ export class ExpoOAuthTransport implements OAuthTransport {
     await this.pendingStorage.clear().catch(() => undefined);
     let token: TokenResponse;
     try {
-      token = await exchangeCodeAsync(
-        {
-          clientId: this.config.oauthClientId,
-          code,
-          redirectUri: this.config.oauthRedirectUri,
-          extraParams: { code_verifier: pending.codeVerifier },
-        },
-        discovery,
+      token = await answeredInTime(
+        exchangeCodeAsync(
+          {
+            clientId: this.config.oauthClientId,
+            code,
+            redirectUri: this.config.oauthRedirectUri,
+            extraParams: { code_verifier: pending.codeVerifier },
+          },
+          discovery,
+        ),
+        // The sign-in has failed by then.
+        (late) => this.discard(late),
       );
     } catch (error) {
       throw new AuthFailure(
@@ -403,18 +435,20 @@ export class ExpoOAuthTransport implements OAuthTransport {
 
   async refresh(refreshToken: string): Promise<OAuthTokenSet> {
     const resets = this.resets;
+    this.replacing = refreshToken;
     const discovery = await this.knownDiscovery();
     if (this.resets !== resets) throw new AuthFailure("unavailable");
     const token = await this.rotate(refreshToken, discovery);
     if (this.resets !== resets) {
-      // The session ended meanwhile, and nothing else knows this token.
+      // The session ended meanwhile.
       if (this.unconfirmed?.token === token) this.unconfirmed = undefined;
-      void this.revoke(token.accessToken).catch(() => undefined);
+      this.discard(token);
       throw new AuthFailure("unavailable");
     }
     const subject = await this.confirmSubject(token, discovery);
     const tokens = normalizeTokenResponse(token, subject, refreshToken);
     if (this.unconfirmed?.token === token) this.unconfirmed = undefined;
+    if (this.replacing === refreshToken) this.replacing = undefined;
     return tokens;
   }
 
@@ -438,11 +472,22 @@ export class ExpoOAuthTransport implements OAuthTransport {
       return held;
     }
     const newest = held?.refreshToken ?? refreshToken;
-    let token = await this.requestRotation(newest, discovery);
+    const { resets, unconfirmed } = this;
+    // It has replaced the refresh token all the same, so the next attempt takes
+    // it up, unless another one was answered meanwhile.
+    const keepLate = (late: TokenResponse) => {
+      if (this.resets !== resets) this.discard(late);
+      else if (
+        this.replacing === refreshToken &&
+        this.unconfirmed === unconfirmed
+      )
+        this.unconfirmed = { replaces: refreshToken, token: late };
+    };
+    let token = await this.requestRotation(newest, discovery, keepLate);
     if (!token) {
       const newer = await this.newerDiscovery(discovery);
       if (newer.tokenEndpoint !== discovery.tokenEndpoint) {
-        token = await this.requestRotation(newest, newer);
+        token = await this.requestRotation(newest, newer, keepLate);
       }
     }
     if (!token) throw new AuthFailure("offline");
@@ -454,18 +499,25 @@ export class ExpoOAuthTransport implements OAuthTransport {
   private async requestRotation(
     refreshToken: string,
     discovery: DiscoveryDocument,
+    onLate: (token: TokenResponse) => void,
   ): Promise<TokenResponse | null> {
     try {
-      const token = await refreshAsync(
-        {
-          clientId: this.config.oauthClientId,
-          refreshToken,
-          scopes: OAUTH_SCOPES,
-        },
-        discovery,
+      const token = await answeredInTime(
+        refreshAsync(
+          {
+            clientId: this.config.oauthClientId,
+            refreshToken,
+            scopes: OAUTH_SCOPES,
+          },
+          discovery,
+        ),
+        onLate,
       );
       return token.accessToken ? token : null;
     } catch (error) {
+      // Silence says nothing about the document: a newer one is no help.
+      if (error instanceof RequestTimeoutError)
+        throw new AuthFailure("offline");
       const code = oauthErrorCode(error);
       if (!code || !TOKEN_ERRORS.has(code)) return null;
       throw new AuthFailure(
@@ -480,7 +532,9 @@ export class ExpoOAuthTransport implements OAuthTransport {
   ): Promise<string> {
     try {
       return await this.subjectFor(token, discovery);
-    } catch {
+    } catch (error) {
+      if (error instanceof RequestTimeoutError)
+        throw new AuthFailure("offline");
       try {
         return await this.subjectFor(
           token,
@@ -494,22 +548,24 @@ export class ExpoOAuthTransport implements OAuthTransport {
   }
 
   async revoke(accessToken: string): Promise<void> {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 8_000);
-    try {
-      const response = await fetch(`${this.config.apiOrigin}/v1/oauth/revoke`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${accessToken}` },
-        signal: controller.signal,
-      });
-      if (response.status !== 204 && response.status !== 401) {
-        throw new AuthFailure("unavailable");
-      }
-    } catch (error) {
-      if (error instanceof AuthFailure) throw error;
+    const response = await withinTimeLimit(
+      (signal) =>
+        fetch(`${this.config.apiOrigin}/v1/oauth/revoke`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${accessToken}` },
+          signal,
+        }),
+      { limitMs: REVOKE_LIMIT_MS },
+    ).catch(() => {
       throw new AuthFailure("offline");
-    } finally {
-      clearTimeout(timeout);
+    });
+    if (response.status !== 204 && response.status !== 401) {
+      throw new AuthFailure("unavailable");
     }
+  }
+
+  /** Ends a token that nothing else knows. */
+  private discard({ accessToken }: TokenResponse): void {
+    void this.revoke(accessToken).catch(() => undefined);
   }
 }

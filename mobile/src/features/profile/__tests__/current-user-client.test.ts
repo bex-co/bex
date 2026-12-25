@@ -1,3 +1,5 @@
+import { mock } from "node:test";
+
 import { CurrentUserClient, CurrentUserError } from "../current-user-client";
 
 // Fixtures deliberately carry no real personal data, tokens, or OAuth subjects.
@@ -71,6 +73,28 @@ describe("CurrentUserClient", () => {
     const error = await capture(() => impl.fetch(new AbortController().signal));
     expect(error instanceof CurrentUserError).toBe(true);
     expect((error as CurrentUserError).code).toBe("network");
+  });
+
+  it("gives up on an answer that never comes, as on a lost connection", async () => {
+    mock.timers.enable({ apis: ["setTimeout"] });
+    try {
+      const { impl } = client([new Response(new ReadableStream())]);
+      let error: unknown;
+      void capture(() => impl.fetch(new AbortController().signal)).then(
+        (caught) => (error = caught),
+      );
+      const after = async (ms: number) => {
+        mock.timers.tick(ms);
+        await new Promise((resolve) => setImmediate(resolve));
+        return error;
+      };
+      expect(await after(19_999)).toBe(undefined);
+      expect(((await after(1)) as CurrentUserError | undefined)?.code).toBe(
+        "network",
+      );
+    } finally {
+      mock.timers.reset();
+    }
   });
 
   it("reports a 503 as unavailable and a persistent 403 as auth", async () => {

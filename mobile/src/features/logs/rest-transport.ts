@@ -1,5 +1,6 @@
 import { buildLogQuery } from "./query";
 import { assertCurrentAccess } from "../../common/apollo/access-link";
+import { RequestTimeoutError, withinTimeLimit } from "../../common/time-limit";
 import { classifyLogError, SSEParser } from "./sse-parser";
 import type {
   LogFilters,
@@ -45,6 +46,10 @@ function responseMessage(body: unknown, fallback: string): string {
 // old one, and its responseText, become garbage).
 export const defaultMaxStreamBytes = 32 * 1024 * 1024;
 
+// A search reads the log store for up to 18 s, and bex-api answers every REST
+// request within 28 s. The live stream has no limit: it may stay silent.
+const HISTORY_LIMIT_MS = 30_000;
+
 export class RestLogTransport implements LogTransport {
   constructor(
     private readonly apiOrigin: string,
@@ -55,6 +60,22 @@ export class RestLogTransport implements LogTransport {
   ) {}
 
   async history(
+    filters: LogFilters,
+    signal: AbortSignal,
+  ): Promise<LogHistoryPage> {
+    try {
+      return await withinTimeLimit(
+        (limited) => this.readHistory(filters, limited),
+        { signal, limitMs: HISTORY_LIMIT_MS },
+      );
+    } catch (error) {
+      if (error instanceof RequestTimeoutError)
+        throw new LogApiError("network", error.message);
+      throw error;
+    }
+  }
+
+  private async readHistory(
     filters: LogFilters,
     signal: AbortSignal,
   ): Promise<LogHistoryPage> {

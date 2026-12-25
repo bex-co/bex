@@ -73,7 +73,7 @@ function ServiceLogs({
     errorPolicy: "all",
     notifyOnNetworkStatusChange: true,
   });
-  const owned = useWorkspaceItem({
+  const { owned } = useWorkspaceItem({
     typename: "Service",
     id: serviceId,
     item: query.data?.service,

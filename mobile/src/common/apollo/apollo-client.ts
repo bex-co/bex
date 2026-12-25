@@ -12,6 +12,7 @@ import { createAccessLink } from "./access-link";
 import { createAuthLinks } from "./auth-links";
 import { dataBoundary } from "./data-boundary";
 import { isRetryableNetworkError } from "./error-policy";
+import { createTimeLimitLink } from "./time-limit-link";
 
 const { authLink, refreshLink } = createAuthLinks({
   getAccessToken: () => authManager.getAccessToken(),
@@ -35,6 +36,7 @@ export const apolloClient = new ApolloClient({
   }),
   link: ApolloLink.from([
     createBoundaryLink(),
+    createTimeLimitLink(),
     refreshLink,
     retryLink,
     authLink,

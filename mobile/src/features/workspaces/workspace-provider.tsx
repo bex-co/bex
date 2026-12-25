@@ -242,6 +242,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   );
 
   const retry = useCallback(async () => {
+    // As at launch: on a silent network the answer takes its whole time limit.
+    setStatus((shown) => (shown === "error" ? "loading" : shown));
     await refreshMembership();
   }, [refreshMembership]);
   const value = useMemo(

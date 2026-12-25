@@ -93,7 +93,7 @@ function SessionDetail({
     pollInterval: useForegroundPollInterval(everyMs),
   });
   const { data, loading, error, refetch } = query;
-  const owned = useWorkspaceItem({
+  const { shown: session } = useWorkspaceItem({
     typename: "AgentSession",
     id: sessionId,
     item: data?.agentSession,
@@ -128,7 +128,6 @@ function SessionDetail({
 
   const [cancelSession] = useMutation(MobileCancelAgentSessionDocument);
 
-  const session = (owned && data?.agentSession) || null;
   const phase = sessionPhaseView(session?.phase);
   const refreshFailed = Boolean(error && session);
   const staleCached =
@@ -184,7 +183,7 @@ function SessionDetail({
             )}
           </Text>
         ) : null}
-        {loading && !data ? null : !session ? (
+        {loading && !session ? null : !session ? (
           <DashboardCard>
             <Text
               accessibilityRole="alert"

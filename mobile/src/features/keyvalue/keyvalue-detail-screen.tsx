@@ -80,14 +80,13 @@ function KeyValueDetail({
     notifyOnNetworkStatusChange: true,
     pollInterval: useForegroundPollInterval(),
   });
-  const owned = useWorkspaceItem({
+  const { owned, shown: keyValue } = useWorkspaceItem({
     typename: "KeyValue",
     id: keyValueId,
     item: query.data?.keyValue,
     error: query.error,
     onMissing,
   });
-  const keyValue = owned ? query.data?.keyValue : undefined;
   // Authoritative lifecycle eligibility (keyValueActions) — same shared
   // semantics as Postgres: server preconditions replace the local
   // status/suspended presentation predicates.

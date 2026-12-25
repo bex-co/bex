@@ -272,6 +272,7 @@ const {
 const { createBoundaryLink } = require("../src/common/apollo/boundary-link");
 const { dataBoundary } = require("../src/common/apollo/data-boundary");
 const { createAccessLink } = require("../src/common/apollo/access-link");
+const { createTimeLimitLink } = require("../src/common/apollo/time-limit-link");
 const { MobileResourceStatusDocument } = require("../src/generated-graphql");
 translations = {
   en: require("../src/translations/en").en,
@@ -419,6 +420,7 @@ function newClient() {
     cache: new InMemoryCache(),
     link: ApolloLink.from([
       createBoundaryLink(),
+      createTimeLimitLink(),
       createAccessLink(),
       new ApolloLink(
         (operation) =>
@@ -5172,6 +5174,148 @@ test("a task confirmed again after a timeout is the same create, and a changed o
     assert.deepEqual(routes, ["/sessions/ags-first"]);
   } finally {
     await app.close();
+  }
+});
+
+test("an action nobody answers says that it may have been accepted, whatever becomes of access meanwhile", async (t) => {
+  const unknown = translate("safeActions.feedback.timeoutUnknown");
+  const pending = translate("safeActions.pending");
+  const pass = (ms) => React.act(async () => t.mock.timers.tick(ms));
+  /** The next access check is due `seconds` after this. */
+  const untilCheck = async (app, seconds) => {
+    const checks = () => pendingReads(app.f, "MobileViewerCapabilities").length;
+    while (!checks()) await pass(500);
+    await app.run(25 - seconds);
+  };
+  for (const [action_, name, open, confirm] of [
+    [
+      "a new session",
+      "MobileCreateAgentSession",
+      async (app) => {
+        await openComposer(app);
+        await React.act(async () =>
+          taskInput(app.f).props.onChangeText("fix it"),
+        );
+      },
+      (app) => confirmSession(app.f),
+    ],
+    [
+      "a restart",
+      "MobileRestartService",
+      async (app) => {
+        await app.push("service");
+        await app.run(1);
+      },
+      async ({ f }) => {
+        await press(f, translate("safeActions.actions.restartService"));
+        await press(f, translate("safeActions.confirm"));
+      },
+    ],
+  ]) {
+    // Access expires 5 s after a check that is not answered: during the wait,
+    // or after it.
+    for (const seconds of [24, 5]) {
+      const app = await openApp(t);
+      const { f } = app;
+      const label = `${action_}, ${seconds} s before the check`;
+      try {
+        await open(app);
+        await untilCheck(app, seconds);
+        await confirm(app);
+        await pass(19_500);
+        assert.ok(action(f, pending), label);
+        assert.equal(
+          f.observed.access.allows("can_operate"),
+          seconds === 24,
+          label,
+        );
+        await pass(1_000);
+        assert.equal(action(f, pending), undefined, label);
+        assert.ok(treeText(f.root).includes(unknown), label);
+        assert.equal(pendingReads(f, name).length, 1, `${label}: sent once`);
+      } finally {
+        await app.close();
+      }
+    }
+  }
+});
+
+test("a page keeps its item and the result of an action when it cannot be read again", async (t) => {
+  const timeoutUnknown = translate("safeActions.feedback.timeoutUnknown");
+  for (const [page, name, action_, mutation, notice] of [
+    [
+      "service",
+      "MobileServiceSupervision",
+      label("restartService"),
+      "MobileRestartService",
+      "service.partialError",
+    ],
+    [
+      "database",
+      "MobilePostgresLifecycle",
+      label("suspendDatabase"),
+      "MobileSuspendPostgres",
+      "datastores.loadError",
+    ],
+    [
+      "keyValue",
+      "MobileKeyValueLifecycle",
+      label("suspendKeyValue"),
+      "MobileSuspendKeyValue",
+      "datastores.loadError",
+    ],
+    [
+      "session",
+      "MobileAgentSession",
+      translate("agentSessions.detail.cancel"),
+      "MobileCancelAgentSession",
+      "agentSessions.detail.refreshError",
+    ],
+  ]) {
+    const session = itemRow("AgentSession", "ags-a", "tea-a");
+    const app = await openApp(t, {
+      changes: {
+        ...datastoreAnswers(),
+        MobileAgentSession: () => ({
+          agentSession: { ...session, phase: "running", repo: "acme/web" },
+        }),
+        [mutation]: timedOut,
+      },
+    });
+    const { f, answers } = app;
+    const read = answers[name];
+    const ofItem = page === "session" ? "acme/web" : "fsn1";
+    const shown = () => ({
+      item: treeText(f.root).includes(ofItem),
+      result: treeText(f.root).includes(timeoutUnknown),
+      notice: treeText(f.root).includes(translate(notice)),
+    });
+    try {
+      await app.push(page);
+      await app.run(1);
+      await press(f, action_);
+      await press(f, translate("safeActions.confirm"));
+      await app.answer();
+      const answered = { item: true, result: true, notice: false };
+      assert.deepEqual(shown(), answered, page);
+
+      answers[name] = () => new TypeError("Network request failed");
+      await app.run(31);
+      assert.deepEqual(shown(), { ...answered, notice: true }, page);
+      // The next read has no answer yet.
+      for (let i = 0; !pendingReads(f, name).length; i += 1) {
+        assert.ok(i < 120, `${page} is read again`);
+        if (pendingReads(f, "MobileViewerCapabilities").length)
+          await replyNotification(f, "MobileViewerCapabilities", everyGrant());
+        await React.act(async () => t.mock.timers.tick(500));
+      }
+      assert.deepEqual(shown(), answered, `${page}: reading`);
+      answers[name] = read;
+      await app.answer();
+      assert.deepEqual(shown(), answered, page);
+    } finally {
+      await app.close();
+    }
   }
 });
 

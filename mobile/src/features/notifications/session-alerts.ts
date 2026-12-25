@@ -1,3 +1,4 @@
+import { withinTimeLimit } from "../../common/time-limit";
 import type { KeyValueStorage } from "./inbox-store";
 
 /** Set while an ended session may still reach this phone. */
@@ -111,22 +112,10 @@ export class SessionAlerts {
 
   private inTurn(work: () => Promise<void>): Promise<void> {
     const previous = this.turn;
-    const run = settledWithin(previous, TURN_LIMIT_MS).then(work);
+    const run = withinTimeLimit(() => previous, { limitMs: TURN_LIMIT_MS })
+      .catch(() => undefined)
+      .then(work);
     this.turn = run.catch(() => undefined);
     return run;
   }
-}
-
-async function settledWithin(
-  promise: Promise<unknown>,
-  ms: number,
-): Promise<void> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  await Promise.race([
-    promise,
-    new Promise((resolve) => {
-      timer = setTimeout(resolve, ms);
-    }),
-  ]);
-  clearTimeout(timer);
 }

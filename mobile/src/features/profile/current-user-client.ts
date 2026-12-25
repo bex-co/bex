@@ -1,3 +1,4 @@
+import { RequestTimeoutError, withinTimeLimit } from "../../common/time-limit";
 import { parseCurrentUser, type CurrentUser } from "./current-user";
 
 /**
@@ -39,6 +40,16 @@ export class CurrentUserClient {
   ) {}
 
   async fetch(signal: AbortSignal): Promise<CurrentUser> {
+    try {
+      return await withinTimeLimit((limited) => this.read(limited), { signal });
+    } catch (error) {
+      if (error instanceof RequestTimeoutError)
+        throw new CurrentUserError("network", error.message);
+      throw error;
+    }
+  }
+
+  private async read(signal: AbortSignal): Promise<CurrentUser> {
     let response = await this.request(signal);
     if (response.status === 401) {
       await this.credentials.forceRefresh();

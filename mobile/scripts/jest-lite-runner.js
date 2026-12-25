@@ -176,6 +176,11 @@ async function runWorker() {
   setupGlobals(context);
   loadTestFiles(context, collectedFiles, projectRoot);
 
+  // A test that waits for nothing ends the process, which would read as a pass.
+  process.once("beforeExit", () => {
+    console.error(`A test never ended in ${targetEnv}`);
+    process.exit(1);
+  });
   let unexpectedError = null;
   try {
     await runTests(context);

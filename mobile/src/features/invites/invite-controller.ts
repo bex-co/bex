@@ -49,6 +49,9 @@ export type InviteAcceptanceClient = {
   ): Promise<AcceptedMembership>;
 };
 
+/** How long one acceptance waits for its answer; it is never sent again. */
+export const ACCEPT_LIMIT_MS = 15_000;
+
 export class InviteFlowController {
   private state: InviteFlowState = { status: "loading" };
   private pending: StoredInvite | null = null;
@@ -63,7 +66,7 @@ export class InviteFlowController {
     private readonly client: InviteAcceptanceClient,
     private readonly refreshWorkspaces: () => Promise<void>,
     private readonly onState: (state: InviteFlowState) => void = () => {},
-    private readonly timeoutMs = 15_000,
+    private readonly timeoutMs = ACCEPT_LIMIT_MS,
   ) {}
 
   getState(): InviteFlowState {
@@ -266,20 +269,6 @@ export function inviteFailureKey(
   return retryableFailures.includes(failure)
     ? `invite.retryable.${failure}`
     : `invite.failures.${failure}`;
-}
-
-/** Run one acceptance to an answer or a timeout, never to a silent replay. */
-export async function acceptWithDeadline<T>(
-  accept: (signal: AbortSignal) => Promise<T>,
-  timeoutMs = 15_000,
-): Promise<T> {
-  const abort = new AbortController();
-  const timer = setTimeout(() => abort.abort(), timeoutMs);
-  try {
-    return await abortable(accept(abort.signal), abort.signal);
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 export function classifyInviteAcceptanceError(

@@ -1,5 +1,6 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -125,7 +126,13 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
         snapshotIsFresh(previousEligibility.state.snapshot);
       if (reason !== "poll" || !fresh) {
         eligibility.current = { state: checkingCapabilities, generation: -1 };
-        setState(checkingCapabilities);
+        // A check that repeats by itself can take its whole time limit: until
+        // it is answered, the last failure and its Try again stay on screen.
+        setState((shown) =>
+          reason === "poll" && shown.status === "unavailable"
+            ? shown
+            : checkingCapabilities,
+        );
       }
       const lease = dataBoundary.begin();
       const current = () =>
@@ -244,6 +251,15 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
     return recovery.cancel;
   }, [workspaceId, recovery.cancel, recovery.poll]);
 
+  const { manualRetry } = recovery;
+  const retry = useCallback(() => {
+    // It may join a check already running, which shows nothing by itself.
+    setState((shown) =>
+      shown.status === "unavailable" ? checkingCapabilities : shown,
+    );
+    return manualRetry();
+  }, [manualRetry]);
+
   const left =
     environment.appState !== "active" || environment.connectivity === "offline";
   useEffect(() => {
@@ -299,7 +315,7 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
       rechecking,
       opening,
       offline: environment.connectivity !== "online",
-      retry: recovery.manualRetry,
+      retry,
       shows,
       retains: (action) =>
         shows(action) && navigationGeneration === dataBoundary.getGeneration(),
@@ -320,7 +336,7 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
     opening,
     generation,
     environment.connectivity,
-    recovery.manualRetry,
+    retry,
   ]);
 
   useLayoutEffect(() => installAccessCheck(value.allows), [value]);

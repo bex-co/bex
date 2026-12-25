@@ -9,6 +9,7 @@ import {
   useScreenRecovery,
 } from "@/common/hooks/use-recovery";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { withinTimeLimit } from "@/common/time-limit";
 import { fontSizes, fontWeights, space, useTheme } from "@/common/theme";
 import {
   refreshMountedWorkspaces,
@@ -21,7 +22,7 @@ import {
   type ReceivedInvite,
 } from "./graphql-client";
 import {
-  acceptWithDeadline,
+  ACCEPT_LIMIT_MS,
   classifyInviteAcceptanceError,
   inviteFailureKey,
   type AcceptedMembership,
@@ -67,8 +68,9 @@ export function ReceivedInvites() {
     setFailure(null);
     try {
       setJoined(
-        await acceptWithDeadline((signal) =>
-          client.acceptReceived(invite, signal),
+        await withinTimeLimit(
+          (signal) => client.acceptReceived(invite, signal),
+          { limitMs: ACCEPT_LIMIT_MS },
         ),
       );
     } catch (error) {

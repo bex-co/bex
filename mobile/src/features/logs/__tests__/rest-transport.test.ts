@@ -1,4 +1,5 @@
 import { getEventListeners } from "node:events";
+import { mock } from "node:test";
 
 import { RestLogTransport } from "../rest-transport";
 import { LogApiError } from "../types";
@@ -203,6 +204,82 @@ describe("RestLogTransport history", () => {
   });
 });
 
+describe("RestLogTransport on a network that passes nothing", () => {
+  beforeEach(() => mock.timers.enable({ apis: ["setTimeout"] }));
+  afterEach(() => mock.timers.reset());
+
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  /** Reads history over `fetchImpl`, and tells how that has ended so far. */
+  async function read(fetchImpl: typeof fetch, signal: AbortSignal) {
+    let result: unknown;
+    const transport = new RestLogTransport(
+      "https://api.bex.co",
+      "tea-a",
+      {
+        getAccessToken: async () => "synthetic-token",
+        forceRefresh: async () => undefined,
+      },
+      fetchImpl,
+    );
+    void transport.history({ resource: "srv-1" }, signal).then(
+      (page) => (result = page),
+      (error) => (result = error),
+    );
+    await settle();
+    return async (ms: number) => {
+      mock.timers.tick(ms);
+      await settle();
+      return result;
+    };
+  }
+
+  it("ends a read that gets no answer, or no end of one, as a lost connection", async () => {
+    for (const body of [undefined, new ReadableStream()]) {
+      const caller = new AbortController();
+      let sent: AbortSignal | null | undefined;
+      const after = await read((_input, init) => {
+        sent = init?.signal;
+        return body
+          ? Promise.resolve(new Response(body))
+          : new Promise(() => undefined);
+      }, caller.signal);
+      // A search may take bex-api 18 s, and it answers all within 28 s.
+      expect(await after(28_000)).toBe(undefined);
+      const error = await after(2_000);
+      expect(error instanceof LogApiError).toBe(true);
+      expect((error as LogApiError).code).toBe("network");
+      expect(sent?.aborted).toBe(true);
+      expect(getEventListeners(caller.signal, "abort").length).toBe(0);
+    }
+  });
+
+  it("counts a slow answer, and still ends with its caller", async () => {
+    let answer!: (response: Response) => void;
+    const slow = await read(
+      () => new Promise((resolve) => (answer = resolve)),
+      new AbortController().signal,
+    );
+    expect(await slow(28_000)).toBe(undefined);
+    answer(new Response(JSON.stringify(emptyPage)));
+    expect(await slow(0)).toEqual(emptyPage);
+
+    const caller = new AbortController();
+    const canceled = await read(
+      (_input, init) =>
+        new Promise((_, reject) =>
+          init?.signal?.addEventListener("abort", () =>
+            reject(new Error("aborted")),
+          ),
+        ),
+      caller.signal,
+    );
+    caller.abort();
+    const error = await canceled(0);
+    expect(error instanceof LogApiError).toBe(false);
+    expect((error as Error).message).toBe("aborted");
+  });
+});
+
 describe("RestLogTransport live tail bounds (round-9 #11)", () => {
   beforeEach(() => {
     FakeXHR.last = undefined;
@@ -211,11 +288,9 @@ describe("RestLogTransport live tail bounds (round-9 #11)", () => {
   });
 
   it("sends the request with React Native's AbortSignal, which has no throwIfAborted", async () => {
-    const signal = {
-      aborted: false,
-      addEventListener: () => undefined,
-      removeEventListener: () => undefined,
-    } as unknown as AbortSignal;
+    const signals = AbortSignal.prototype as { throwIfAborted?: () => void };
+    const { throwIfAborted } = signals;
+    delete signals.throwIfAborted;
     let requests = 0;
     const transport = new RestLogTransport(
       "https://api.bex.co",
@@ -229,7 +304,12 @@ describe("RestLogTransport live tail bounds (round-9 #11)", () => {
         return new Response(JSON.stringify({ logs: [], hasMore: false }));
       },
     );
-    await transport.history({ resource: "srv-1" }, signal);
+    try {
+      const { signal } = new AbortController();
+      await transport.history({ resource: "srv-1" }, signal);
+    } finally {
+      signals.throwIfAborted = throwIfAborted;
+    }
     expect(requests).toBe(1);
   });
 

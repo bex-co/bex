@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { gql } from "@apollo/client";
 import { useApolloClient } from "@apollo/client/react";
 import { isUnavailableItemError } from "@/common/apollo/error-code";
@@ -39,12 +39,17 @@ export function MissingResourceBoundary({
 }
 
 /**
- * Whether the item is known to belong to the workspace on screen. Nothing of it
+ * `owned`: the item is known to belong to the workspace on screen. Nothing of it
  * may be shown, read or acted on before. bex-api answers an id from any
  * workspace the caller belongs to, so another workspace's item is reported
  * missing here, exactly as one that does not exist.
+ *
+ * `shown`: the item as it was last read. A read that failed has no data, and
+ * must not take the page away, nor the result of an action on it.
  */
-export function useWorkspaceItem({
+export function useWorkspaceItem<
+  Item extends { id: string | null; ownerId: string | null },
+>({
   typename,
   id,
   item,
@@ -54,10 +59,10 @@ export function useWorkspaceItem({
   typename: "Service" | "Database" | "KeyValue" | "AgentSession";
   id: string;
   /** The page's own read: undefined before its answer, null for no item. */
-  item: { ownerId: string | null } | null | undefined;
+  item: Item | null | undefined;
   error: unknown;
   onMissing: OnMissing;
-}): boolean {
+}): { owned: boolean; shown: Item | undefined } {
   const workspaceId = useWorkspace().selected?.id;
   const { cache } = useApolloClient();
   // The list that led here named the owner already: no wait for the item.
@@ -74,5 +79,11 @@ export function useWorkspaceItem({
   useLayoutEffect(() => {
     if (missing) onMissing(id);
   }, [missing, onMissing, id]);
-  return !missing && owner !== undefined && owner === workspaceId;
+  const last = useRef<Item | undefined>(undefined);
+  if (item) last.current = item;
+  const owned = !missing && owner !== undefined && owner === workspaceId;
+  return {
+    owned,
+    shown: owned && last.current?.id === id ? last.current : undefined,
+  };
 }

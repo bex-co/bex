@@ -82,14 +82,13 @@ function PostgresDetail({
     notifyOnNetworkStatusChange: true,
     pollInterval: useForegroundPollInterval(),
   });
-  const owned = useWorkspaceItem({
+  const { owned, shown: database } = useWorkspaceItem({
     typename: "Database",
     id: databaseId,
     item: query.data?.database,
     error: query.error,
     onMissing,
   });
-  const database = owned ? query.data?.database : undefined;
   // Authoritative lifecycle eligibility (databaseActions): the server's
   // protected-environment and billing preconditions replace the local
   // status/suspended presentation predicates.

@@ -7,6 +7,7 @@ import {
 } from "expo-crypto";
 import * as Notifications from "expo-notifications";
 import { print } from "graphql";
+import { withinTimeLimit } from "@/common/time-limit";
 import { clearRepoFrequency } from "@/features/agent-sessions/composer/repo-frequency";
 import { mobileConfig } from "@/features/auth/config";
 import type { SessionCleanup } from "@/features/auth/types";
@@ -18,7 +19,7 @@ import { NotificationInstallationStore } from "./installation-store";
 import { NotificationPreferences } from "./preferences";
 import { SessionAlerts } from "./session-alerts";
 
-const REVOKE_TIMEOUT_MS = 8_000;
+const REVOKE_LIMIT_MS = 8_000;
 
 export const installation = new NotificationInstallationStore(
   SecureStore,
@@ -44,32 +45,31 @@ async function revokeDeviceSession(
   sessionId: string,
   accessToken: string,
 ): Promise<void> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), REVOKE_TIMEOUT_MS);
-  try {
-    const response = await fetch(mobileConfig.graphqlUrl, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        operationName: "MobileRevokeNotificationDeviceSession",
-        query: print(MobileRevokeNotificationDeviceSessionDocument),
-        variables: { deviceId, sessionId },
-      }),
-      signal: controller.signal,
-    });
-    const body = (await response.json()) as {
-      data?: { revokeNotificationDeviceSession?: unknown } | null;
-    };
-    // 0 when this phone is registered under another id or session, if at all.
-    const revoked = body.data?.revokeNotificationDeviceSession;
-    if (typeof revoked !== "number" || revoked < 1)
-      throw new Error("device session was not revoked");
-  } finally {
-    clearTimeout(timeout);
-  }
+  const response = await withinTimeLimit(
+    async (signal) => {
+      const answer = await fetch(mobileConfig.graphqlUrl, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          operationName: "MobileRevokeNotificationDeviceSession",
+          query: print(MobileRevokeNotificationDeviceSessionDocument),
+          variables: { deviceId, sessionId },
+        }),
+        signal,
+      });
+      return (await answer.json()) as {
+        data?: { revokeNotificationDeviceSession?: unknown } | null;
+      };
+    },
+    { limitMs: REVOKE_LIMIT_MS },
+  );
+  // 0 when this phone is registered under another id or session, if at all.
+  const revoked = response.data?.revokeNotificationDeviceSession;
+  if (typeof revoked !== "number" || revoked < 1)
+    throw new Error("device session was not revoked");
 }
 
 /** Device preferences such as color scheme and language stay. */

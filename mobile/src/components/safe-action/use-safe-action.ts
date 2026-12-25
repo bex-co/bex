@@ -58,11 +58,13 @@ export function useSafeAction<Data>(
   );
   useEffect(() => () => executor.cancelAll(), [executor]);
   useEffect(() => {
-    if (
-      !intent ||
-      (binding.current && access.isCurrent(binding.current, intent.actionId))
-    )
-      return;
+    if (!intent) return;
+    // Once sent, the action keeps its result, as in SafeActionPanel: access can
+    // expire before a slow answer.
+    const stays = executor.isPending(intent)
+      ? access.isBound
+      : access.isCurrent;
+    if (binding.current && stays(binding.current, intent.actionId)) return;
     executor.cancelAll();
     binding.current = null;
     setIntent(null);
@@ -103,8 +105,7 @@ export function useSafeAction<Data>(
           throw new Error("mobile access is not currently verified");
         return optionsRef.current.operation(context);
       });
-      if (!accessRef.current.isCurrent(confirmedBinding, next.actionId))
-        return null;
+      if (!accessRef.current.isBound(confirmedBinding)) return null;
       // The answer ends the confirmation: the dialog closes over the result,
       // and a tap still on its way finds nothing to send again.
       intentRef.current = null;

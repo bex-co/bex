@@ -92,7 +92,7 @@ function ServiceDetail({
     notifyOnNetworkStatusChange: true,
     pollInterval,
   });
-  const owned = useWorkspaceItem({
+  const { owned, shown: service } = useWorkspaceItem({
     typename: "Service",
     id: serviceId,
     item: serviceQuery.data?.service,
@@ -117,7 +117,6 @@ function ServiceDetail({
     },
   });
   const { timeline } = activity;
-  const service = owned ? serviceQuery.data?.service : undefined;
   const serviceName = service?.displayName || service?.name;
   const initialLoading =
     (serviceQuery.loading || activity.loading) &&

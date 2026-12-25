@@ -103,6 +103,13 @@ The 2026-08-02 implementation directive deliberately fires the native trigger ea
 
 This is a real native API client, not a WebView wrapper. It uses the system browser for authentication and typed bex-api calls for product data. The existing dashboard keeps its Kratos HttpOnly-cookie architecture and remains the desktop/configuration surface. A responsive/installable PWA and web push remain valid complementary work, especially for self-hosters who do not distribute a custom binary, but they no longer gate the native supervision milestones. **Web push shipped in w2/m76** (VAPID, dashboard service worker, same ADR052 policy as Expo; runbook [runbooks/web-push.md](runbooks/web-push.md)). App-store release automation, Live Activities, and widgets stay trigger-gated; building the client does not assert that those distribution investments are already justified.
 
+**Every request ends (2026-12-25).** The platform's `fetch` has no time limit, so on a network that is connected but passes nothing a request would wait forever.
+
+- **20 seconds** for each GraphQL operation (`createTimeLimitLink`), its wait for a token and the retries of a lost connection included, and for each request to the OAuth issuer, `GET /v1/users` and the Expo push token (`withinTimeLimit`). In the week to 2026-12-25 no operation of the app took bex-api over 10 seconds, which leaves as much again for a slow network, and 20 is less than the 30 between two polls.
+- **30 seconds** for log history, because a search may take bex-api 18 and any REST request 28. The live log stream has no limit: it may stay silent. Accepting an invite and the cron actions keep their own 15, and the two calls of a sign-out their 8.
+- **A query that runs out is a lost connection**: the screen says so and can be tried again. Its limit covers the retries, so nothing sends it once more by itself.
+- **A mutation that runs out may have been committed.** It reaches the safe-action executor as `timeout-unknown` and is not sent again. The result stays on the page, also when access expires or the page cannot be read again meanwhile.
+
 ### D7 — Global side drawer: workspace switcher, personal status, logout
 
 w11/m9 makes workspace and account context reachable from every authenticated tab, and from a nested detail route by going back to one, through one branded side drawer, replacing the Status-page-only `WorkspaceSwitcher` and the single logout icon. This is a **native navigation treatment, not a Render-API-parity requirement**: Render ships no official mobile app (D1), so drawer placement and gestures cannot be a parity obligation. The data the drawer consumes stays on the existing, already-reviewed platform contracts:
