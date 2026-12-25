@@ -103,6 +103,13 @@ export type ConsentView = {
    * accepted with no page. False for a client whose identity is not assured,
    * which asks every time. */
   remembered: boolean;
+  /** Whose access is granted: the account this browser is signed in with. */
+  account: { email?: string; name?: string };
+  /** Where another account takes over this authorization, once the browser is
+   * signed out (switchAccountURL). Missing when it cannot be restarted. */
+  switchAccountUrl?: string;
+  /** The client asked for a choice of account (SELECT_ACCOUNT_HINT). */
+  chooseAccount: boolean;
 };
 
 /** Recoverable consent failures (w10/m8 t002): each renders inside
@@ -220,6 +227,15 @@ function consentRedirectOrigin(
   return parsed.origin === "null"
     ? `${parsed.protocol}${parsed.host ? `//${parsed.host}` : ""}`
     : parsed.origin;
+}
+
+/** The email and name of the session's account. Kratos types `traits` as any. */
+function accountOf(session: Session): ConsentView["account"] {
+  const traits = session.identity?.traits as
+    { email?: unknown; name?: unknown } | undefined;
+  const text = (value: unknown) =>
+    typeof value === "string" && value !== "" ? value : undefined;
+  return { email: text(traits?.email), name: text(traits?.name) };
 }
 
 /** What Kratos says about this request's cookies: the session, or why not. */
@@ -533,6 +549,36 @@ function askAgain(consent: OAuth2ConsentRequest): Response {
   const authorize = new URL(consent.request_url ?? "");
   authorize.searchParams.set("prompt", "consent");
   return Response.redirect(authorize.toString(), 302);
+}
+
+/** What a client adds to its authorize request to be asked which account goes
+ * on: the mobile app does, on the first sign-in after its Log out. A hint for
+ * the page, which grants nothing. OIDC's own `prompt=select_account` cannot be
+ * used: Hydra v26.2.0 refuses it as an unknown value. */
+const SELECT_ACCOUNT_HINT = { name: "screen_hint", value: "select_account" };
+
+/**
+ * The same authorization, restarted for whoever signs in next. `prompt=login`,
+ * because Hydra remembers the browser apart from its Kratos session and would
+ * go on as the account that just signed out. Undefined for a device login,
+ * whose request is not an authorize URL, and for a request that names its
+ * person or whose parameters the URL does not show.
+ */
+function switchAccountURL(consent: OAuth2ConsentRequest): string | undefined {
+  const authorize = authorizeURL(consent);
+  if (!authorize || authorize.pathname === DEVICE_VERIFY_PATH) return undefined;
+  const params = authorize.searchParams;
+  if (["request", "request_uri", "id_token_hint"].some((p) => params.has(p))) {
+    return undefined;
+  }
+  const kept = params
+    .getAll("prompt")
+    .flatMap((p) => p.split(" "))
+    .filter((p) => p === "consent");
+  params.set("prompt", ["login", ...new Set(kept)].join(" "));
+  // The switch is the choice.
+  params.delete(SELECT_ACCOUNT_HINT.name);
+  return authorize.toString();
 }
 
 /** A consent accepted with no page: trusted, and to a client whose identity is
@@ -1139,6 +1185,11 @@ export async function handleConsent(
     csrfToken: consentCsrfToken(consentChallenge, session.id),
     retryAfterFailure: url.searchParams.has(RETRY_PARAM),
     remembered: clientIdentityAssured(consent),
+    account: accountOf(session),
+    switchAccountUrl: switchAccountURL(consent),
+    chooseAccount:
+      authorizeURL(consent)?.searchParams.get(SELECT_ACCOUNT_HINT.name) ===
+      SELECT_ACCOUNT_HINT.value,
   };
 }
 

@@ -126,6 +126,11 @@ const zhAuth: Record<string, string> = {
     "此应用请求了 API 访问权限，但未指定所需的具体权限。它必须请求以下至少一项：{scopes}。",
   "auth.consentUnavailableTitle": "授权暂不可用",
   "auth.consentUnavailableSubtitle": "这通常很快就能恢复——请稍后重试。",
+  "auth.consentSwitchAccount": "退出登录并使用其他账户",
+  "auth.consentChooseAccountTitle": "选择账户",
+  "auth.consentChooseAccountSubtitle": "{client} 将获得你所选账户的访问权限。",
+  "auth.consentContinueAs": "以 {email} 继续",
+  "auth.consentUseAnotherAccount": "使用其他账户",
   "auth.consentWrongUserTitle": "登录账户不匹配",
   "auth.consentWrongUserSubtitle":
     "此浏览器的会话所属账户与发起此授权的账户不同。请退出登录后重试。",

@@ -7,6 +7,7 @@ import {
   parseStoredSession,
 } from "./session-validation";
 import type {
+  AccountChoice,
   AuthStorage,
   DiscoveryStorage,
   PendingOAuthAuthorization,
@@ -17,6 +18,7 @@ import type {
 const STORAGE_KEY = "bex.mobile.oauth.v1";
 const PENDING_STORAGE_KEY = "bex.mobile.oauth.pending.v1";
 const DISCOVERY_STORAGE_KEY = "bex.mobile.oauth.discovery.v1";
+const ACCOUNT_CHOICE_KEY = "bex.mobile.oauth.choose-account.v1";
 const OPTIONS: SecureStore.SecureStoreOptions = {
   keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
   keychainService: "co.bex.mobile.oauth",
@@ -109,6 +111,29 @@ export class SecurePendingOAuthStorage implements PendingOAuthStorage {
     await SecureStore.deleteItemAsync(PENDING_STORAGE_KEY, OPTIONS);
   }
 }
+
+/** Kept until a sign-in completes, so an abandoned one asks again. */
+export const secureAccountChoice: AccountChoice = {
+  needed: async () => {
+    try {
+      return (
+        (await SecureStore.getItemAsync(ACCOUNT_CHOICE_KEY, OPTIONS)) === "1"
+      );
+    } catch {
+      return false;
+    }
+  },
+  mark: async () => {
+    await SecureStore.setItemAsync(ACCOUNT_CHOICE_KEY, "1", OPTIONS).catch(
+      () => undefined,
+    );
+  },
+  clear: async () => {
+    await SecureStore.deleteItemAsync(ACCOUNT_CHOICE_KEY, OPTIONS).catch(
+      () => undefined,
+    );
+  },
+};
 
 /**
  * The endpoints a refresh needs, so a launch does not wait for discovery.

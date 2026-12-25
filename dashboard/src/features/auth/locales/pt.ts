@@ -149,6 +149,12 @@ const ptAuth: Record<string, string> = {
   "auth.consentUnavailableTitle": "Autorização indisponível",
   "auth.consentUnavailableSubtitle":
     "Isso deve se resolver em breve — tente novamente daqui a pouco.",
+  "auth.consentSwitchAccount": "Sair e usar outra conta",
+  "auth.consentChooseAccountTitle": "Escolha uma conta",
+  "auth.consentChooseAccountSubtitle":
+    "{client} terá acesso à conta que você escolher.",
+  "auth.consentContinueAs": "Continuar como {email}",
+  "auth.consentUseAnotherAccount": "Usar outra conta",
   "auth.consentWrongUserTitle": "Conectado com a conta errada",
   "auth.consentWrongUserSubtitle":
     "A sessão deste navegador pertence a uma conta diferente da que iniciou esta autorização. Saia e tente novamente.",

@@ -1,6 +1,7 @@
 import { AuthFailure } from "../errors";
 import { SessionManager } from "../session-manager";
 import type {
+  AccountChoice,
   AuthStorage,
   OAuthTokenSet,
   OAuthTransport,
@@ -58,7 +59,12 @@ class FakeTransport implements OAuthTransport {
   refreshCalls = 0;
   revokeCalls = 0;
   resets = 0;
-  async authorize() {
+  authorizeError?: Error;
+  /** What each sign-in asked the browser for. */
+  chooseAccount: (boolean | undefined)[] = [];
+  async authorize(options?: { chooseAccount?: boolean }) {
+    this.chooseAccount.push(options?.chooseAccount);
+    if (this.authorizeError) throw this.authorizeError;
     return this.authorizeResult;
   }
   async completeAuthorization() {
@@ -95,6 +101,7 @@ function manager(
   now: () => number,
   onBoundaryReset: () => Promise<void> = async () => {},
   cleanup?: SessionCleanup,
+  accountChoice?: AccountChoice,
 ) {
   return new SessionManager(
     storage,
@@ -104,7 +111,17 @@ function manager(
     () => "session-123456789",
     onBoundaryReset,
     cleanup,
+    accountChoice,
   );
+}
+
+function memoryAccountChoice() {
+  let marked = false;
+  return {
+    needed: async () => marked,
+    mark: async () => void (marked = true),
+    clear: async () => void (marked = false),
+  };
 }
 
 describe("SessionManager", () => {
@@ -124,6 +141,33 @@ describe("SessionManager", () => {
     expect(second).toBe("access-b");
     expect(transport.refreshCalls).toBe(1);
     expect(storage.value?.accessToken).toBe("access-b");
+  });
+
+  it("asks for an account after a Log out until a sign-in completes", async () => {
+    const storage = new MemoryStorage();
+    const transport = new FakeTransport();
+    const subject = manager(
+      storage,
+      transport,
+      () => 0,
+      undefined,
+      undefined,
+      memoryAccountChoice(),
+    );
+    await subject.signIn();
+    await subject.signOut();
+    transport.authorizeError = new AuthFailure("cancelled");
+    await subject.signIn().catch(() => undefined);
+    transport.authorizeError = undefined;
+    await subject.signIn();
+    // Signed in again, and the session is then refused: nobody logged out.
+    transport.refreshError = new AuthFailure("invalid_grant");
+    await subject.forceRefresh().catch(() => undefined);
+    expect(subject.getState().status).toBe("signedOut");
+    await subject.signIn();
+
+    // First sign-in, abandoned one, completed one, one after a refusal.
+    expect(transport.chooseAccount).toEqual([false, true, true, false]);
   });
 
   it("establishes a session from a native OAuth callback", async () => {

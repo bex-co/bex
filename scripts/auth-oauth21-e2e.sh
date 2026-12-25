@@ -60,6 +60,11 @@
 # bex-desktop and bex-mobile and a remembered claude approval included, and
 # prompt=none is answered consent_required (docs/ADR012-auth.md §7).
 #
+# Leg extra/switch: a signed-in browser hands an authorization to another
+# account. A client that asks (`screen_hint=select_account`, the mobile app's
+# first sign-in after its Log out) gets a choice before Approve; the restarted request
+# reaches an empty sign-in form and finishes at the client's own callback.
+#
 # Leg extra/wider: a remembered approval skips the page only for what it covers;
 # anything wider is asked again, is listed under Connected Agents, and stays
 # listed for as long as its tokens refresh (docs/ADR012-auth.md §7).
@@ -815,6 +820,63 @@ expect_at "$REMEMBERED_REDIRECT" "$final" "prompt=none did not come back to the 
 [ "$(qparam "$final" error)" = "consent_required" ] && [ -z "$(qparam "$final" code)" ] ||
   { echo "error: prompt=none was not answered consent_required: $final" >&2; exit 1; }
 echo "  ✓ bex-desktop (127.0.0.1, localhost), bex-mobile and a remembered claude show the consent page; approve -> token -> refresh; prompt=none -> consent_required"
+
+echo "-> extra/switch another account takes over an authorization..."
+# The page signs the browser out and restarts the request at the URL it was
+# given, with prompt=login: Hydra remembers the browser apart from Kratos and
+# would go on as the first account. Signing out first is what makes the form
+# empty: over a live session Kratos fixes the email and hides its field.
+OTHER_EMAIL=other-user@bex.co
+OTHER_ID="$(curl -sf -X POST -H 'Content-Type: application/json' -d '{
+  "schema_id": "default",
+  "traits": { "email": "'"$OTHER_EMAIL"'" },
+  "credentials": { "password": { "config": { "password": "'"$USER_PASSWORD"'" } } }
+}' "$KRATOS_ADM/admin/identities" | python3 -c 'import sys,json; print(json.load(sys.stdin)["id"])')"
+switch_url() { # the consent page's restart URL, from its loader data in $TMP/page.html
+  python3 -c "
+import json, re
+m = re.search(r'switchAccountUrl:(\"(?:[^\"\\\\]|\\\\.)*\")', open('$TMP/page.html').read())
+print(json.loads(m.group(1).replace('\\\\x', '\\\\u00')) if m else '')
+"
+}
+email_field() { # url jar -> the type of the login form's email field and its value
+  curl -s -c "$2" -b "$2" -H 'Accept: application/json' \
+    "$KRATOS_PUB/self-service/login/browser?login_challenge=$(qparam "$1" login_challenge)&return_to=$DASH/" | python3 -c '
+import sys, json
+a = next(n["attributes"] for n in json.load(sys.stdin)["ui"]["nodes"] if n["attributes"].get("name") == "identifier")
+print(a["type"], a.get("value") or "")
+'
+}
+JAR_SWITCH="$TMP/switch.jar"
+MOBILE_REDIRECT=co.bex.mobile:/oauth2redirect
+dashboard_sign_in "$JAR_SWITCH"
+final="$(agent_authorize bex-mobile "$MOBILE_REDIRECT" "openid+offline_access+bex.read" state-switch "$JAR_SWITCH" "&audience=$RESOURCE&screen_hint=select_account")"
+expect_at "$DASH/auth/consent" "$final" "screen_hint=select_account did not stop at the consent page"
+grep -q "Continue as $USER_EMAIL" "$TMP/page.html" && [ -z "$(form_field csrf_token)" ] ||
+  { echo "error: screen_hint=select_account did not ask which account goes on" >&2; exit 1; }
+SWITCH_URL="$(switch_url)"
+[ "$(qparam "$SWITCH_URL" prompt)" = "login" ] || { echo "error: no restart URL on the consent page: '$SWITCH_URL'" >&2; exit 1; }
+final="$(follow "$SWITCH_URL" "$JAR_SWITCH" "$MOBILE_REDIRECT")"
+[ "$(email_field "$final" "$JAR_SWITCH")" = "hidden $USER_EMAIL" ] ||
+  { echo "error: over a live session the email field is '$(email_field "$final" "$JAR_SWITCH")', want it hidden: the page may no longer need to sign out first" >&2; exit 1; }
+LOGOUT_URL="$(curl -sf -b "$JAR_SWITCH" -c "$JAR_SWITCH" -H 'Accept: application/json' "$KRATOS_PUB/self-service/logout/browser" | python3 -c 'import sys,json; print(json.load(sys.stdin)["logout_url"])')"
+curl -s -o /dev/null -b "$JAR_SWITCH" -c "$JAR_SWITCH" "$LOGOUT_URL"
+final="$(follow "$SWITCH_URL" "$JAR_SWITCH" "$MOBILE_REDIRECT")"
+expect_at "$DASH/auth/login" "$final" "the restarted authorization did not ask for a sign-in"
+[ "$(email_field "$final" "$JAR_SWITCH")" = "text " ] ||
+  { echo "error: signed out, the email field is '$(email_field "$final" "$JAR_SWITCH")', want an empty one" >&2; exit 1; }
+final="$(USER_EMAIL="$OTHER_EMAIL" login_if_asked "$final" "$JAR_SWITCH" "$MOBILE_REDIRECT")"
+expect_at "$DASH/auth/consent" "$final" "the second account did not reach the consent page"
+grep -q "$OTHER_EMAIL" "$TMP/page.html" && ! grep -q "$USER_EMAIL" "$TMP/page.html" ||
+  { echo "error: the consent page does not name the second account alone" >&2; exit 1; }
+final="$(consent_decide approve "$JAR_SWITCH" "$MOBILE_REDIRECT")"
+expect_at "$MOBILE_REDIRECT" "$final" "approve did not reach the app's callback"
+[ "$(qparam "$final" state)" = "state-switch" ] || { echo "error: the callback lost the app's state: $final" >&2; exit 1; }
+agent_token "$final" bex-mobile "$MOBILE_REDIRECT"
+curl -sf -X POST --data-urlencode "token=$(token_field access_token)" "$HYDRA_ADM/admin/oauth2/introspect" |
+  python3 -c "import sys,json; t=json.load(sys.stdin); assert t['active'] and t['sub'] == '$OTHER_ID', t" ||
+  { echo "error: the token is not the second account's" >&2; exit 1; }
+echo "  ✓ a choice before Approve; signed out, an empty form; the second account's token at the app's callback with its state"
 
 echo "-> extra/wider a remembered approval answers only for what it covers..."
 JAR_WIDER="$TMP/wider.jar"

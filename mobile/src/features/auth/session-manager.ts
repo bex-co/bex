@@ -1,6 +1,7 @@
 import { AuthFailure, authFailureCode } from "./errors";
 import type { MobileConfig } from "./config";
 import type {
+  AccountChoice,
   AuthState,
   AuthStorage,
   OAuthTokenSet,
@@ -15,6 +16,12 @@ type SessionClearHook = (session: StoredSession | null) => Promise<void> | void;
 const noCleanup: SessionCleanup = {
   clearLocal: async () => {},
   release: async () => {},
+};
+
+const noAccountChoice: AccountChoice = {
+  needed: async () => false,
+  mark: async () => {},
+  clear: async () => {},
 };
 
 export class SessionManager {
@@ -43,6 +50,7 @@ export class SessionManager {
     private readonly newSessionId: () => string,
     private readonly onBoundaryReset: () => Promise<void> = async () => {},
     private readonly cleanup: SessionCleanup = noCleanup,
+    private readonly accountChoice: AccountChoice = noAccountChoice,
   ) {}
 
   subscribe(listener: Listener): () => void {
@@ -113,7 +121,8 @@ export class SessionManager {
   }
 
   async signIn(): Promise<void> {
-    const tokens = await this.transport.authorize();
+    const chooseAccount = await this.accountChoice.needed();
+    const tokens = await this.transport.authorize({ chooseAccount });
     await this.establishSession(tokens);
   }
 
@@ -154,6 +163,8 @@ export class SessionManager {
     }
     await this.onBoundaryReset();
     this.current = session;
+    // Before the sign-in shows, so a Log out after it marks the next one again.
+    void this.accountChoice.clear();
     this.setState({ status: "signedIn", session });
     if (previous)
       void this.releaseSession(previous, previous.accessToken, [
@@ -240,10 +251,13 @@ export class SessionManager {
   }
 
   async signOut(): Promise<void> {
+    // The person's own Log out only: after a refused session, the next sign-in
+    // is most likely the same person's.
+    const marked = this.accountChoice.mark();
     const { cleared, released } = this.endSession(
       this.current?.accessToken ?? null,
     );
-    await Promise.all([cleared, released]);
+    await Promise.all([marked, cleared, released]);
   }
 
   /**

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { renderToString } from "react-dom/server";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import type {
   ConsentErrorCode,
   ConsentView,
@@ -26,7 +27,12 @@ vi.mock("@tanstack/react-router", async (orig) => ({
   }),
 }));
 
+const endBrowserSession = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("@/common/lib/ory/logout", () => ({ endBrowserSession }));
+
 import ConsentPage from "@/features/auth/pages/consent-page";
+
+const SWITCH_URL = "https://oauth.bex.co/oauth2/auth?state=s&prompt=login";
 
 const view = (overrides: Partial<ConsentView> = {}): ConsentView => ({
   challenge: "challenge-1",
@@ -38,11 +44,15 @@ const view = (overrides: Partial<ConsentView> = {}): ConsentView => ({
   csrfToken: "csrf-token-1",
   retryAfterFailure: false,
   remembered: true,
+  account: { email: "ada@example.com", name: "Ada" },
+  switchAccountUrl: SWITCH_URL,
+  chooseAccount: false,
   ...overrides,
 });
 
 const replace = vi.fn();
 const reload = vi.fn();
+const assign = vi.fn();
 
 beforeEach(() => {
   routeData.consent = null;
@@ -51,10 +61,13 @@ beforeEach(() => {
   routeData.challenge = undefined;
   replace.mockClear();
   reload.mockClear();
+  assign.mockClear();
+  endBrowserSession.mockReset();
   vi.stubGlobal("location", {
     href: "https://dashboard.bex.co/auth/consent?consent_challenge=challenge-1",
     replace,
     reload,
+    assign,
   });
 });
 
@@ -257,5 +270,99 @@ describe("ConsentPage", () => {
 
     expect(replace).not.toHaveBeenCalled();
     expect(screen.getByRole("link")).toHaveAttribute("href", "/");
+  });
+
+  describe("the account that grants the access", () => {
+    const switchButton = () =>
+      screen.queryByRole("button", {
+        name: "Sign out and use a different account",
+      });
+
+    it("shows it, and signs the browser out before another account takes over", async () => {
+      routeData.consent = view();
+      let signedOut = () => {};
+      endBrowserSession.mockImplementation(
+        () => new Promise<void>((resolve) => (signedOut = resolve)),
+      );
+      render(<ConsentPage />);
+      expect(screen.getByText("Ada")).toBeInTheDocument();
+      expect(screen.getByText("ada@example.com")).toBeInTheDocument();
+
+      fireEvent.click(switchButton()!);
+      expect(endBrowserSession).toHaveBeenCalledOnce();
+      expect(assign).not.toHaveBeenCalled();
+      signedOut();
+      await waitFor(() => expect(assign).toHaveBeenCalledWith(SWITCH_URL));
+    });
+
+    it("stays on the page when the sign-out fails", async () => {
+      routeData.consent = view();
+      endBrowserSession.mockRejectedValue(new Error("kratos is down"));
+      const logged = vi.spyOn(console, "error").mockReturnValue();
+      render(<ConsentPage />);
+
+      fireEvent.click(switchButton()!);
+      await waitFor(() => expect(logged).toHaveBeenCalled());
+      await waitFor(() => expect(switchButton()).toBeEnabled());
+      expect(assign).not.toHaveBeenCalled();
+      logged.mockRestore();
+    });
+
+    it("offers no switch for an authorization that cannot be restarted", () => {
+      routeData.consent = view({
+        switchAccountUrl: undefined,
+        chooseAccount: true,
+      });
+      render(<ConsentPage />);
+      expect(screen.getByText("ada@example.com")).toBeInTheDocument();
+      expect(switchButton()).not.toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Approve" }),
+      ).toBeInTheDocument();
+    });
+  });
+
+  describe("a client that asked for a choice of account", () => {
+    const approve = () => screen.queryByRole("button", { name: "Approve" });
+
+    it("asks before it offers Approve", () => {
+      routeData.consent = view({ chooseAccount: true });
+      render(<ConsentPage />);
+      expect(approve()).not.toBeInTheDocument();
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "Continue as ada@example.com" }),
+      );
+      expect(approve()).toBeInTheDocument();
+      expect(endBrowserSession).not.toHaveBeenCalled();
+    });
+
+    it("offers no button that does nothing before the page's script runs", () => {
+      routeData.consent = view({ chooseAccount: true });
+      const html = renderToString(<ConsentPage />);
+      const buttons = html.match(/<button[^>]*>/g) ?? [];
+      const own = buttons.filter((b) => !b.includes("aria-haspopup"));
+      expect(own).toHaveLength(2);
+      for (const button of own) expect(button).toContain("disabled");
+    });
+
+    it("signs the browser out for another account", async () => {
+      routeData.consent = view({ chooseAccount: true });
+      render(<ConsentPage />);
+      fireEvent.click(
+        screen.getByRole("button", { name: "Use another account" }),
+      );
+      await waitFor(() => expect(assign).toHaveBeenCalledWith(SWITCH_URL));
+      expect(endBrowserSession).toHaveBeenCalledOnce();
+    });
+
+    it("does not ask again after a decision that failed", () => {
+      routeData.consent = view({
+        chooseAccount: true,
+        retryAfterFailure: true,
+      });
+      render(<ConsentPage />);
+      expect(approve()).toBeInTheDocument();
+    });
   });
 });

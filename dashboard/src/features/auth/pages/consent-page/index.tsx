@@ -1,6 +1,13 @@
 import { useEffect, useState } from "react";
 import { getRouteApi } from "@tanstack/react-router";
-import { AlertTriangle, KeyRound, ShieldCheck } from "lucide-react";
+import {
+  AlertTriangle,
+  KeyRound,
+  Loader2,
+  LogOut,
+  ShieldCheck,
+} from "lucide-react";
+import { EmailText } from "@/common/components/email-address";
 import { Alert, AlertDescription } from "@/common/components/ui/alert";
 import { Button } from "@/common/components/ui/button";
 import {
@@ -11,16 +18,27 @@ import {
   CardHeader,
   CardTitle,
 } from "@/common/components/ui/card";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/common/components/ui/tooltip";
+import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
+import { useSignOutTo } from "@/common/hooks/use-sign-out";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { cn } from "@/common/lib/utils/utils.ts";
 import { AuthPageShell } from "@/features/auth/components/auth-page-shell";
+import { UserAvatar } from "@/features/avatars/components/avatar";
 import {
   SCOPE_DESCRIPTION_KEYS,
   SCOPE_SENSITIVE,
   SCOPE_CLOUD_AGENTS,
   SCOPE_WRITE,
 } from "@/common/lib/oauth-scopes";
-import type { ConsentErrorCode } from "@/common/server-fn/hydra-consent";
+import type {
+  ConsentErrorCode,
+  ConsentView,
+} from "@/common/server-fn/hydra-consent";
 
 const route = getRouteApi("/auth/consent");
 
@@ -68,6 +86,119 @@ function consentErrorCopy(
   }
 }
 
+/** useSignOutTo for the buttons here, which need the page's script, unlike the
+ * decision's form: until it runs they are disabled, so that no tap is lost. */
+function useSwitchAccount(url: string | undefined) {
+  const { signOut, signingOut } = useSignOutTo(url);
+  const hydrated = useIsHydrated();
+  return { signOut, signingOut, disabled: signingOut || !hydrated };
+}
+
+/**
+ * The account that grants the access, as Render's consent page shows it, with
+ * its "Sign out and use a different account" button beside it.
+ */
+function ConsentAccount({
+  account,
+  switchAccountUrl,
+}: Pick<ConsentView, "account" | "switchAccountUrl">) {
+  const { t } = useTranslations();
+  const { signOut, signingOut, disabled } = useSwitchAccount(switchAccountUrl);
+  const label = t("auth.consentSwitchAccount");
+  return (
+    <div className="flex items-center justify-between gap-3 rounded-lg border p-3">
+      <div className="flex min-w-0 items-center gap-3">
+        <UserAvatar email={account.email} />
+        <div className="min-w-0 text-sm">
+          {account.name && (
+            <p className="truncate font-medium">
+              <EmailText>{account.name}</EmailText>
+            </p>
+          )}
+          <p
+            className={cn(
+              "break-all",
+              account.name ? "text-muted-foreground" : "font-medium",
+            )}
+          >
+            <EmailText>{account.email ?? ""}</EmailText>
+          </p>
+        </div>
+      </div>
+      {switchAccountUrl && (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={label}
+              aria-busy={signingOut}
+              disabled={disabled}
+              onClick={signOut}
+            >
+              {signingOut ? <Loader2 className="animate-spin" /> : <LogOut />}
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>{label}</TooltipContent>
+        </Tooltip>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Which account goes on, for a client that asked (`screen_hint=select_account`).
+ * The mobile app asks on the first sign-in after its Log out: that ends the
+ * app's own session and leaves the browser's, which would otherwise offer the
+ * previous account's Approve at once.
+ */
+function ChooseAccount({
+  consent,
+  onContinue,
+}: {
+  consent: ConsentView;
+  onContinue: () => void;
+}) {
+  const { t } = useTranslations();
+  const { signOut, signingOut, disabled } = useSwitchAccount(
+    consent.switchAccountUrl,
+  );
+  return (
+    <AuthPageShell
+      title={t("auth.consentChooseAccountTitle")}
+      subtitle={t("auth.consentChooseAccountSubtitle", {
+        client: consent.clientName,
+      })}
+    >
+      <div className="grid gap-3">
+        <Button
+          type="button"
+          className="h-auto min-h-9 whitespace-normal break-all"
+          disabled={disabled}
+          onClick={onContinue}
+        >
+          <EmailText>
+            {t("auth.consentContinueAs", {
+              email: consent.account.email ?? "",
+            })}
+          </EmailText>
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          aria-busy={signingOut}
+          disabled={disabled}
+          onClick={signOut}
+        >
+          {signingOut && <Loader2 className="animate-spin" />}
+          {t("auth.consentUseAnotherAccount")}
+        </Button>
+      </div>
+    </AuthPageShell>
+  );
+}
+
 /**
  * OAuth2 consent screen (docs/ADR012-auth.md §7, w4/m16). Reached only when the
  * route's GET handler decided a third-party client needs a human: it hands the
@@ -82,6 +213,7 @@ export default function ConsentPage() {
   const { consent_challenge: challenge } = route.useSearch();
   const { t } = useTranslations();
   const [submitting, setSubmitting] = useState(false);
+  const [accountChosen, setAccountChosen] = useState(false);
 
   // Only a document request runs the server handler that produces `consent`.
   // Landing here by client-side navigation — which is how the login-first bounce
@@ -117,6 +249,22 @@ export default function ConsentPage() {
           </div>
         )}
       </AuthPageShell>
+    );
+  }
+
+  // A page that comes back after a failed decision was past this step.
+  if (
+    consent.chooseAccount &&
+    !accountChosen &&
+    !consent.retryAfterFailure &&
+    consent.account.email &&
+    consent.switchAccountUrl
+  ) {
+    return (
+      <ChooseAccount
+        consent={consent}
+        onContinue={() => setAccountChosen(true)}
+      />
     );
   }
 
@@ -159,6 +307,13 @@ export default function ConsentPage() {
         </CardHeader>
 
         <CardContent className="space-y-4">
+          {consent.account.email && (
+            <ConsentAccount
+              account={consent.account}
+              switchAccountUrl={consent.switchAccountUrl}
+            />
+          )}
+
           {consent.retryAfterFailure && (
             <Alert variant="destructive">
               <AlertTriangle />

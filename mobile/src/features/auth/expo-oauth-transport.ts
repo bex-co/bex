@@ -200,7 +200,9 @@ export class ExpoOAuthTransport implements OAuthTransport {
     return userInfo.sub;
   }
 
-  async authorize(): Promise<OAuthTokenSet> {
+  async authorize({
+    chooseAccount = false,
+  }: { chooseAccount?: boolean } = {}): Promise<OAuthTokenSet> {
     const discovery = await this.fetchDiscovery();
     const nonce = randomHex();
     const state = randomHex();
@@ -212,7 +214,14 @@ export class ExpoOAuthTransport implements OAuthTransport {
       usePKCE: true,
       codeChallengeMethod: CodeChallengeMethod.S256,
       state,
-      extraParams: { nonce, audience: this.config.oauthAudience },
+      extraParams: {
+        nonce,
+        audience: this.config.oauthAudience,
+        // Read by the consent page, which offers the choice and signs the
+        // browser out for another account. Not OIDC's prompt=select_account:
+        // Hydra refuses that value, and ignores a parameter it does not know.
+        ...(chooseAccount ? { screen_hint: "select_account" } : {}),
+      },
     });
     const authorizationUrl = await request.makeAuthUrlAsync(discovery);
     if (!request.codeVerifier) throw new AuthFailure("unavailable");

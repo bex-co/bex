@@ -10,7 +10,7 @@ import {
 import * as WebBrowser from "expo-web-browser";
 import { randomUUID } from "expo-crypto";
 import { ExpoOAuthTransport } from "./expo-oauth-transport";
-import { SecureAuthStorage } from "./secure-storage";
+import { SecureAuthStorage, secureAccountChoice } from "./secure-storage";
 import { SessionManager } from "./session-manager";
 import { mobileConfig } from "./config";
 import type { AuthState } from "./types";
@@ -31,6 +31,7 @@ export const authManager = new SessionManager(
   randomUUID,
   resetIdentityBoundary,
   sessionCleanup,
+  secureAccountChoice,
 );
 
 type AuthContextValue = {

@@ -499,6 +499,31 @@ const enAuth: Record<string, TranslationEntry> = {
     description:
       "Consent page subtext when the authorization provider is unreachable, misconfigured, or a headless accept failed",
   },
+  "auth.consentSwitchAccount": {
+    message: "Sign out and use a different account",
+    description:
+      "Render's consent page: the button beside the signed-in account",
+  },
+  "auth.consentChooseAccountTitle": {
+    message: "Choose an account",
+    description:
+      "Consent page step: heading when the client asked for a choice of account",
+  },
+  "auth.consentChooseAccountSubtitle": {
+    message: "{client} gets access to the account you choose.",
+    description:
+      "Consent page step: who gets access to the chosen account; {client} is the app",
+  },
+  "auth.consentContinueAs": {
+    message: "Continue as {email}",
+    description:
+      "Consent page step: keep the account this browser is signed in with; {email} is that account",
+  },
+  "auth.consentUseAnotherAccount": {
+    message: "Use another account",
+    description:
+      "Consent page step: sign the browser out and sign in with another account",
+  },
   "auth.consentWrongUserTitle": {
     message: "Signed in as the wrong account",
     description:

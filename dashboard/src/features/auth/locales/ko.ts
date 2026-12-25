@@ -142,6 +142,12 @@ const koAuth: Record<string, string> = {
   "auth.consentUnavailableTitle": "승인을 진행할 수 없습니다",
   "auth.consentUnavailableSubtitle":
     "곧 해결될 것입니다. 잠시 후 다시 시도하세요.",
+  "auth.consentSwitchAccount": "로그아웃하고 다른 계정 사용",
+  "auth.consentChooseAccountTitle": "계정 선택",
+  "auth.consentChooseAccountSubtitle":
+    "{client}이(가) 선택한 계정에 액세스할 수 있게 됩니다.",
+  "auth.consentContinueAs": "{email}(으)로 계속",
+  "auth.consentUseAnotherAccount": "다른 계정 사용",
   "auth.consentWrongUserTitle": "잘못된 계정으로 로그인되어 있습니다",
   "auth.consentWrongUserSubtitle":
     "이 브라우저의 세션이 이 승인을 시작한 계정과 다른 계정에 속해 있습니다. 로그아웃한 후 다시 시도하세요.",

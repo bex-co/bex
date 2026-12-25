@@ -149,6 +149,12 @@ const deAuth: Record<string, string> = {
   "auth.consentUnavailableTitle": "Autorisierung nicht verfügbar",
   "auth.consentUnavailableSubtitle":
     "Das sollte sich bald beheben — versuche es gleich noch einmal.",
+  "auth.consentSwitchAccount": "Abmelden und ein anderes Konto verwenden",
+  "auth.consentChooseAccountTitle": "Konto auswählen",
+  "auth.consentChooseAccountSubtitle":
+    "{client} erhält Zugriff auf das Konto, das du auswählst.",
+  "auth.consentContinueAs": "Als {email} fortfahren",
+  "auth.consentUseAnotherAccount": "Anderes Konto verwenden",
   "auth.consentWrongUserTitle": "Mit dem falschen Konto angemeldet",
   "auth.consentWrongUserSubtitle":
     "Die Sitzung dieses Browsers gehört zu einem anderen Konto als dem, das diese Autorisierung gestartet hat. Melde dich ab und versuche es erneut.",

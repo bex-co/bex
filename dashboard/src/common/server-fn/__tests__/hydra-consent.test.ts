@@ -6,6 +6,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   handleConsent,
   handleConsentDecision,
+  type ConsentView,
 } from "@/common/server-fn/hydra-consent";
 import { localLocation } from "@/test/local-redirect";
 
@@ -300,6 +301,69 @@ describe("handleConsent (GET)", () => {
     const res = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
     expect((res as Response).status).toBe(302);
     expect(accepts(calls)).toHaveLength(1);
+  });
+
+  describe("the account, and another one taking over", () => {
+    const AUTHORIZE =
+      "https://oauth.bex.co/oauth2/auth?response_type=code&client_id=bex-mobile&state=s1&nonce=n1&code_challenge=abc&code_challenge_method=S256&redirect_uri=co.bex.mobile%3A%2Foauth2redirect";
+    const viewOf = async (requestURL: string) => {
+      mockUpstreams({
+        lookupBody: consentRequest({
+          client: {
+            client_id: "bex-mobile",
+            skip_consent: true,
+            token_endpoint_auth_method: "none",
+          },
+          request_url: requestURL,
+        }),
+        sessionBody: {
+          ...session(),
+          identity: {
+            id: SUBJECT,
+            schema_id: "default",
+            traits: { email: "ada@example.com", name: "Ada" },
+          },
+        },
+      });
+      const view = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
+      expect(view).not.toBeInstanceOf(Response);
+      return view as ConsentView;
+    };
+
+    it("names the session's account and restarts the same authorization with a fresh login", async () => {
+      const view = await viewOf(AUTHORIZE);
+      expect(view.account).toEqual({ email: "ada@example.com", name: "Ada" });
+      expect(view.chooseAccount).toBe(false);
+
+      const restarted = new URL(view.switchAccountUrl!);
+      expect(restarted.searchParams.get("prompt")).toBe("login");
+      // Everything the client checks its callback against is unchanged.
+      restarted.searchParams.delete("prompt");
+      expect(restarted.toString()).toBe(new URL(AUTHORIZE).toString());
+    });
+
+    it("asks for a choice only when the client did, and not again after the switch", async () => {
+      const view = await viewOf(`${AUTHORIZE}&screen_hint=select_account`);
+      expect(view.chooseAccount).toBe(true);
+      expect(view.switchAccountUrl).not.toContain("screen_hint");
+      const again = await viewOf(view.switchAccountUrl!);
+      expect(again.chooseAccount).toBe(false);
+    });
+
+    it("keeps a client's prompt=consent", async () => {
+      const view = await viewOf(`${AUTHORIZE}&prompt=consent`);
+      expect(new URL(view.switchAccountUrl!).searchParams.get("prompt")).toBe(
+        "login consent",
+      );
+    });
+
+    it.each(["id_token_hint=x", "request=x", "request_uri=x"])(
+      "offers no switch when the request carries %s",
+      async (param) => {
+        const view = await viewOf(`${AUTHORIZE}&${param}`);
+        expect(view.switchAccountUrl).toBeUndefined();
+      },
+    );
   });
 
   describe("headless only when the code's recipient identifies the client (RFC 8252 §8.6)", () => {

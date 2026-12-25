@@ -147,6 +147,12 @@ const jaAuth: Record<string, string> = {
   "auth.consentUnavailableTitle": "認可を利用できません",
   "auth.consentUnavailableSubtitle":
     "まもなく解消されるはずです。しばらくしてから、もう一度お試しください。",
+  "auth.consentSwitchAccount": "ログアウトして別のアカウントを使用",
+  "auth.consentChooseAccountTitle": "アカウントを選択",
+  "auth.consentChooseAccountSubtitle":
+    "{client} は、選択したアカウントにアクセスできるようになります。",
+  "auth.consentContinueAs": "{email} として続行",
+  "auth.consentUseAnotherAccount": "別のアカウントを使用",
   "auth.consentWrongUserTitle": "別のアカウントでログインしています",
   "auth.consentWrongUserSubtitle":
     "このブラウザーのセッションは、この認可を開始したアカウントとは別のアカウントのものです。ログアウトして、もう一度お試しください。",

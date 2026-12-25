@@ -150,6 +150,12 @@ const esAuth: Record<string, string> = {
   "auth.consentUnavailableTitle": "Autorización no disponible",
   "auth.consentUnavailableSubtitle":
     "Esto debería resolverse en breve; inténtalo de nuevo en un momento.",
+  "auth.consentSwitchAccount": "Cerrar sesión y usar otra cuenta",
+  "auth.consentChooseAccountTitle": "Elige una cuenta",
+  "auth.consentChooseAccountSubtitle":
+    "{client} tendrá acceso a la cuenta que elijas.",
+  "auth.consentContinueAs": "Continuar como {email}",
+  "auth.consentUseAnotherAccount": "Usar otra cuenta",
   "auth.consentWrongUserTitle": "Sesión iniciada con la cuenta equivocada",
   "auth.consentWrongUserSubtitle":
     "La sesión de este navegador pertenece a una cuenta distinta de la que inició esta autorización. Cierra sesión e inténtalo de nuevo.",

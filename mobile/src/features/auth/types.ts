@@ -60,8 +60,21 @@ export interface DiscoveryStorage {
   save(value: DiscoveryDocument): Promise<void>;
 }
 
+/**
+ * Whether the next sign-in asks which account to use. Log out ends the app's
+ * own session and leaves the browser's, so the sign-in after it would offer the
+ * previous account's Approve at once. No method rejects: a mark that cannot be
+ * kept must not stop a sign-in or a sign-out.
+ */
+export interface AccountChoice {
+  needed(): Promise<boolean>;
+  mark(): Promise<void>;
+  clear(): Promise<void>;
+}
+
 export interface OAuthTransport {
-  authorize(): Promise<OAuthTokenSet>;
+  /** `chooseAccount` asks the browser for a choice of account first. */
+  authorize(options?: { chooseAccount?: boolean }): Promise<OAuthTokenSet>;
   completeAuthorization(redirectUrl: string): Promise<OAuthTokenSet>;
   refresh(refreshToken: string): Promise<OAuthTokenSet>;
   revoke(accessToken: string): Promise<void>;

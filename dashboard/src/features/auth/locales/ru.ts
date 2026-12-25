@@ -148,6 +148,12 @@ const ruAuth: Record<string, string> = {
   "auth.consentUnavailableTitle": "Авторизация недоступна",
   "auth.consentUnavailableSubtitle":
     "Скоро это должно решиться — повторите попытку чуть позже.",
+  "auth.consentSwitchAccount": "Выйти и использовать другой аккаунт",
+  "auth.consentChooseAccountTitle": "Выберите аккаунт",
+  "auth.consentChooseAccountSubtitle":
+    "{client} получит доступ к выбранному аккаунту.",
+  "auth.consentContinueAs": "Продолжить как {email}",
+  "auth.consentUseAnotherAccount": "Использовать другой аккаунт",
   "auth.consentWrongUserTitle": "Выполнен вход не в тот аккаунт",
   "auth.consentWrongUserSubtitle":
     "Сессия этого браузера относится к другому аккаунту, не к тому, который начал эту авторизацию. Выйдите и повторите попытку.",

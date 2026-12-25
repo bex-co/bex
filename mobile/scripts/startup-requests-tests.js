@@ -51,6 +51,7 @@ class AuthRequest {
   constructor(config) {
     this.state = config.state;
     server.nonce = config.extraParams.nonce;
+    server.screenHint = config.extraParams.screen_hint;
   }
   makeAuthUrlAsync = async (discovery) => {
     server.authorizedAt = discovery.authorizationEndpoint;
@@ -913,6 +914,29 @@ test("sign-out ends the phone's alerts in every workspace before it revokes the 
       sessionId: "session-0000000001",
     });
     assert.deepEqual(native, [], "the server's answer is enough");
+  });
+});
+
+test("the first sign-in after a sign-out asks which account to use, after a restart too", async () => {
+  seed({ workspace: null });
+  secure.delete(SESSION_KEY);
+  const signIn = async (a) => {
+    await React.act(async () => void auth.signIn());
+    assert.equal(await a.finish(), "status of tea-a loaded");
+    return server.screenHint;
+  };
+  await launched(async (a) => {
+    await a.finish();
+    assert.equal(await signIn(a), undefined, "a first sign-in");
+    await signOut();
+    await a.finish();
+  });
+  await launched(async (a) => {
+    await a.finish();
+    assert.equal(await signIn(a), "select_account");
+    await signOut();
+    await a.finish();
+    assert.equal(await signIn(a), "select_account");
   });
 });
 
