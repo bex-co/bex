@@ -108,11 +108,12 @@ var restCreateRules = map[string]wireRule{
 	// The guard pairs generateValue with a literal value, so toggling it
 	// answers the oneOf 400; acceptance on its own is covered by
 	// TestEnvVarInputGenerateValue (w4/m242).
-	"envVars[].generateValue":                refused(false, true),
-	"secretFiles[].name":                     to("SecretFiles"),
-	"secretFiles[].content":                  to("SecretFiles"),
-	"serviceDetails.plan":                    to("Plan"),
-	"serviceDetails.region":                  to("Region"),
+	"envVars[].generateValue": refused(false, true),
+	"secretFiles[].name":      to("SecretFiles"),
+	"secretFiles[].content":   to("SecretFiles"),
+	"serviceDetails.plan":     to("Plan"),
+	// Judged as it is decoded, as Render's create judges it (w6/400).
+	"serviceDetails.region":                  to("Region").given("oregon", "frankfurt"),
 	"serviceDetails.numInstances":            to("Replicas"),
 	"serviceDetails.healthCheckPath":         to("HealthCheckPath"),
 	"serviceDetails.maxShutdownDelaySeconds": to("MaxShutdownDelaySeconds").given(30, 45),

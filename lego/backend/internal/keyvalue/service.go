@@ -240,6 +240,9 @@ type CreateKeyValueRequest struct {
 	// invalid is a blank environmentId from GraphQL or MCP, refused once the
 	// caller is authorized (core.BlankEnvironment).
 	invalid error
+	// regionSent is REST's: the body named a region, so a blank one is
+	// refused rather than read as none (resourcemeta.CheckSentRegion).
+	regionSent bool
 }
 
 // validMaxmemoryPolicies / validPersistenceModes are the KeyValue CRD's enum
@@ -781,7 +784,12 @@ func (s *Service) CreateKeyValue(ctx context.Context, req CreateKeyValueRequest)
 	if err := core.CheckDatastoreName(req.Name); err != nil {
 		return KeyValueView{}, err
 	}
-	if err := resourcemeta.CheckRequestedRegion(req.Region); err != nil {
+	// Render's create judges the allow list, then the region (read live
+	// 2026-12-25, w6/400).
+	if err := core.ValidateAllowList(req.IPAllowList); err != nil {
+		return KeyValueView{}, err
+	}
+	if err := resourcemeta.CheckSentRegion(req.Region, req.regionSent); err != nil {
 		return KeyValueView{}, err
 	}
 	req.Plan = tiers.Valkey.CanonicalID(req.Plan)
@@ -801,9 +809,6 @@ func (s *Service) CreateKeyValue(ctx context.Context, req CreateKeyValueRequest)
 		return KeyValueView{}, err
 	}
 	if err := CheckStorage(req.Plan, req.StorageGB); err != nil {
-		return KeyValueView{}, err
-	}
-	if err := core.ValidateAllowList(req.IPAllowList); err != nil {
 		return KeyValueView{}, err
 	}
 	maxmemoryPolicy := renderToCRD(req.MaxmemoryPolicy)

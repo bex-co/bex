@@ -317,7 +317,8 @@ func TestBlueprintApplyReadsBackTheDeclaredRegion(t *testing.T) {
 // One policy on every create surface: a Render region is accepted and placed
 // in BEX_REGION, an absent one is fine, and anything else, BEX_REGION's own
 // spelling included, is a 400 listing Render's regions and nothing of bex's
-// placement (w8/415). The create's answer and every later read report the
+// placement (w8/415), on REST in the words of Render's own create (w6/400).
+// The create's answer and every later read report the
 // Render region the service was created with, as Render's do (w9/105), and
 // frankfurt for an omitted region (ADR128, w10/m1020); every create records
 // the data center fsn1, which GraphQL serves.
@@ -434,6 +435,11 @@ func TestCreateServiceRegionPolicyAcrossSurfaces(t *testing.T) {
 						// MCP enforces Render's region enum at the JSON Schema boundary (w5/m600).
 						if !strings.Contains(got.err, "[frankfurt ohio oregon singapore virginia]") || (tc.region != "fsn1" && strings.Contains(got.err, "fsn1")) {
 							t.Errorf("region %q: error = %q, want MCP schema enum refusal listing Render's regions and no placement", tc.region, got.err)
+						}
+					} else if surface == "REST" {
+						// Render's own create's words (w6/400).
+						if !strings.Contains(got.err, "valid regions are: [oregon, frankfurt, ohio, singapore, virginia]") {
+							t.Errorf("region %q: error = %q, want Render's create refusal listing its regions", tc.region, got.err)
 						}
 					} else if !strings.Contains(got.err, "region must be one of: frankfurt, ohio, oregon, singapore, virginia") || strings.Contains(got.err, "fsn1") {
 						t.Errorf("region %q: error = %q, want the shared region message and no placement", tc.region, got.err)

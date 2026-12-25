@@ -1183,6 +1183,19 @@ func applyRenderSchemaCompatibility(operationID string, schema *openapi3.Schema)
 			schema.Properties["version"] = withExtendedEnum(version, postgres.SupportedVersions())
 		}
 	}
+	if operationID == "create-postgres" || operationID == "create-key-value" {
+		// Render's datastore creates judge the region after the plan, the
+		// version and maxmemoryPolicy, in their own words (read live
+		// 2026-12-25, w6/400), so the handler judges it
+		// (resourcemeta.RESTCreateRegion), where the document's enum would
+		// refuse it in alphabetical turn. Re-declared on a copy: the
+		// datastore responses share the component.
+		if region := schema.Properties["region"]; region != nil && region.Value != nil {
+			open := *region.Value
+			open.Enum = nil
+			schema.Properties["region"] = &openapi3.SchemaRef{Value: &open}
+		}
+	}
 	if operationID == "create-key-value" || operationID == "update-key-value" {
 		// Render's pinned keyValuePlan has no 3g, pro_max, pro_ultra or 50g.
 		// GraphQL and MCP accept every tier, so REST does too, and the Service
@@ -1612,13 +1625,6 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		}
 		if override, ok := renderOperationRefusals[operationID][field]; ok && (override.constraint == "" || override.constraint == constraint) {
 			core.WriteErr(w, override.refuse(message, value))
-			return
-		}
-		if field == "region" && constraint == "enum" {
-			// A Postgres or Key Value create's region outside Render's enum:
-			// the refusal a service create, GraphQL and MCP give, which lists
-			// Render's regions where the gate names only the field (w8/415).
-			core.WriteErr(w, resourcemeta.UnknownRegionError())
 			return
 		}
 		if field == "ownerId" && (constraint == "required" || constraint == "minLength") {

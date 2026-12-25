@@ -18,6 +18,7 @@ package apps
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -34,6 +35,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -390,8 +392,9 @@ type serviceDetailsReq struct {
 	// Region is emitted by the official CLI on service creation. bex is a
 	// single-region platform: Create checks it against the shared policy
 	// (resourcemeta.CheckRequestedRegion) and normalizes it to the configured
-	// placement, as Blueprints do (w8/152).
-	Region                  string        `json:"region"`
+	// placement, as Blueprints do (w8/152). A pointer, because Render refuses
+	// one sent blank where it reads one left out as its default (w6/400).
+	Region                  *string       `json:"region"`
 	NumInstances            *int32        `json:"numInstances"`
 	HealthCheckPath         string        `json:"healthCheckPath"`
 	MaxShutdownDelaySeconds optionalInt32 `json:"maxShutdownDelaySeconds"`
@@ -816,7 +819,9 @@ func (r createServiceRequest) toCreateRequest(ctx context.Context, defaultOwnerI
 		if r.ServiceDetails.Plan != "" {
 			plan = r.ServiceDetails.Plan
 		}
-		region = r.ServiceDetails.Region
+		if r.ServiceDetails.Region != nil {
+			region = *r.ServiceDetails.Region
+		}
 		health = r.ServiceDetails.HealthCheckPath
 		runtime = r.ServiceDetails.Runtime
 		if runtime == "" {
@@ -1601,6 +1606,9 @@ func (s *Service) decodeCreateService(r *http.Request) (CreateRequest, error) {
 	}); err != nil {
 		return CreateRequest{}, err
 	}
+	if err := req.judgeRegion(); err != nil {
+		return CreateRequest{}, err
+	}
 	if field := req.unsupportedField(); field != "" {
 		return CreateRequest{}, fmt.Errorf("%w: services %s is not supported by this platform", core.ErrBadRequest, field)
 	}
@@ -1622,6 +1630,30 @@ func (s *Service) decodeCreateService(r *http.Request) (CreateRequest, error) {
 	req.DryRun = core.DryRunRequested(r, req.DryRun)
 	defaultOwnerID, _ := s.Tenant(r.Context())
 	return req.toCreateRequest(r.Context(), defaultOwnerID)
+}
+
+// judgeRegion is Render's service create's answer to a serviceDetails.region
+// it does not know, a blank one included, in its words
+// (resourcemeta.ServiceCreateRegionError) and place: once the type, the owner
+// and the plan are judged, and before the runtime, a blank name, the
+// environment, the env vars, numInstances and a missing repo or image (read
+// live 2026-12-25, w6/400). A static site's plan keeps its own place, and the
+// request gate still refuses a name left out first (w6/416). GraphQL and MCP
+// answer Create's CheckRequestedRegion.
+func (r createServiceRequest) judgeRegion() error {
+	if r.ServiceDetails == nil || r.ServiceDetails.Region == nil {
+		return nil
+	}
+	refusal := resourcemeta.ServiceCreateRegionError(*r.ServiceDetails.Region)
+	if refusal == nil {
+		return nil
+	}
+	if svcType, err := normalizeType(r.Type); err == nil && svcType != appv1alpha1.TypeStaticSite {
+		if _, err := resolveTierForType(svcType, cmp.Or(r.ServiceDetails.Plan, r.Plan)); err != nil {
+			return err
+		}
+	}
+	return refusal
 }
 
 // registerCronRunRoutes mounts the cron-job run routes, under both Render's

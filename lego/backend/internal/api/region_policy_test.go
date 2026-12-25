@@ -42,14 +42,25 @@ import (
 // resource in BEX_REGION and the read back reports the region it was created
 // with, as Render's does (w9/105), while a value outside Render's enum, the
 // placement's own fsn1 included, is a 400 before any write that lists Render's
-// regions and names no bex placement (w8/415).
+// regions and names no bex placement (w8/415), in the words of Render's own
+// create (w6/400).
 func TestCreateRegionPolicyThroughComposedServer(t *testing.T) {
+	serviceRefusal := func(region string) string {
+		return "invalid region" + core.RepeatedID(": ", region) + ". valid regions are: [oregon, frankfurt, ohio, singapore, virginia]"
+	}
+	datastoreRefusal := func(region string) string {
+		if !core.IDCharacters.MatchString(region) {
+			region = "region"
+		}
+		return region + " must be one of [frankfurt, ohio, oregon, singapore, virginia]"
+	}
 	routes := []struct {
 		name, path, body, idPath string
+		refusal                  func(region string) string
 	}{
-		{"services", "/v1/services", `{"name":"web-%s","ownerId":"tea-cli","type":"web_service","image":{"imagePath":"nginx:alpine","ownerId":""},"serviceDetails":{"plan":"starter","region":%q,"runtime":"image"}}`, "service"},
-		{"postgres", "/v1/postgres", `{"name":"db-%s","ownerId":"tea-cli","plan":"free","region":%q}`, ""},
-		{"key-value", "/v1/key-value", `{"name":"kv-%s","ownerId":"tea-cli","plan":"free","region":%q}`, ""},
+		{"services", "/v1/services", `{"name":"web-%s","ownerId":"tea-cli","type":"web_service","image":{"imagePath":"nginx:alpine","ownerId":""},"serviceDetails":{"plan":"starter","region":%q,"runtime":"image"}}`, "service", serviceRefusal},
+		{"postgres", "/v1/postgres", `{"name":"db-%s","ownerId":"tea-cli","plan":"free","region":%q}`, "", datastoreRefusal},
+		{"key-value", "/v1/key-value", `{"name":"kv-%s","ownerId":"tea-cli","plan":"free","region":%q}`, "", datastoreRefusal},
 	}
 	for _, route := range routes {
 		t.Run(route.name, func(t *testing.T) {
@@ -75,9 +86,8 @@ func TestCreateRegionPolicyThroughComposedServer(t *testing.T) {
 				if tc.want != http.StatusCreated {
 					var refused struct{ ID, Message string }
 					if err := json.Unmarshal(w.Body.Bytes(), &refused); err != nil || refused.ID != "bad_request" ||
-						refused.Message != "bad request: region must be one of: frankfurt, ohio, oregon, singapore, virginia" ||
-						strings.Contains(w.Body.String(), "fsn1") {
-						t.Errorf("region %q: POST %s body = %s, want the pinned Render CLI's region message", tc.region, route.path, w.Body.String())
+						refused.Message != route.refusal(tc.region) {
+						t.Errorf("region %q: POST %s body = %s, want %q", tc.region, route.path, w.Body.String(), route.refusal(tc.region))
 					}
 					continue
 				}

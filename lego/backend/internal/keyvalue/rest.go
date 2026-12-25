@@ -22,6 +22,8 @@ import (
 	"net/http"
 	"slices"
 
+	"k8s.io/utils/ptr"
+
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
@@ -373,12 +375,16 @@ func (s *Service) handleCreateKeyValue(w http.ResponseWriter, r *http.Request) {
 	var wire struct {
 		CreateKeyValueRequest
 		Public *bool `json:"public"`
+		// Region shadows the request's, so a region sent blank, which Render
+		// refuses, is told from one left out (w6/400).
+		Region *string `json:"region"`
 	}
 	if err := core.DecodeJSON(r, &wire); err != nil {
 		writeBadRequestBody(w, err)
 		return
 	}
 	req := wire.CreateKeyValueRequest
+	req.Region, req.regionSent = ptr.Deref(wire.Region, ""), wire.Region != nil
 	req.Public = CreateExposure(wire.Public, req.IPAllowList)
 	req.DryRun = core.DryRunRequested(r, req.DryRun)
 	status := http.StatusCreated // Render: create => 201
@@ -386,7 +392,7 @@ func (s *Service) handleCreateKeyValue(w http.ResponseWriter, r *http.Request) {
 		status = http.StatusOK // dry-run: 200 (nothing created, w2/m29)
 	}
 	kv, err := s.CreateKeyValue(r.Context(), req)
-	s.respondKeyValue(w, r, status, kv, err)
+	s.respondKeyValue(w, r, status, kv, resourcemeta.RESTDatastoreRegion(err))
 }
 
 // handleSetIPAllowList is PUT /v1/key-value/{id}/ip-allow-list. The body stays

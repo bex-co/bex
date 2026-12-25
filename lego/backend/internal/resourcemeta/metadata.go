@@ -22,6 +22,7 @@ package resourcemeta
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"path"
@@ -232,8 +233,9 @@ func CheckRequestedRegion(region string) error {
 }
 
 // UnknownRegion is CheckRequestedRegion's refusal: UnknownRegionError, with
-// the region the request named kept for the reads that answer it in Render's
-// own words (savedsearch.RESTUnknownRegion, w6/370).
+// the region the request named kept for the reads and creates that answer it
+// in Render's own words (savedsearch.RESTUnknownRegion, w6/370;
+// RESTDatastoreRegion, w6/400).
 type UnknownRegion struct{ Region string }
 
 func (e *UnknownRegion) Error() string { return UnknownRegionError().Error() }
@@ -244,6 +246,53 @@ func (e *UnknownRegion) Unwrap() error { return core.ErrBadRequest }
 // it lists Render's regions and nothing of bex's placement (w8/415).
 func UnknownRegionError() error {
 	return fmt.Errorf("%w: region must be one of: %s", core.ErrBadRequest, strings.Join(RenderRegions, ", "))
+}
+
+// renderCreateRegionOrder is the order Render's service create lists its
+// regions in, the same on every read (read live 2026-12-25, w6/400), where
+// its service list's order changes from one read to the next.
+var renderCreateRegionOrder = []string{"oregon", "frankfurt", "ohio", "singapore", "virginia"}
+
+// ServiceCreateRegionError is Render's REST service create's answer to a
+// serviceDetails.region it does not know, a blank one included: 400 `invalid
+// region: <r>. valid regions are: [oregon, frankfurt, ohio, singapore,
+// virginia]`, nil for one of Render's (read live 2026-12-25, w6/400). It
+// repeats the region only when it is made of an id's characters
+// (core.IDCharacters, ADR006), where Render repeats any value.
+func ServiceCreateRegionError(region string) error {
+	if slices.Contains(RenderRegions, region) {
+		return nil
+	}
+	return core.BadRequestSentence(withListedRegion("invalid region", region) + ". valid regions are: [" + strings.Join(renderCreateRegionOrder, ", ") + "]")
+}
+
+// CheckSentRegion is CheckRequestedRegion for a create that tells a region
+// sent blank from one left out: sent blank, it is refused, as Render's REST
+// Postgres and Key Value creates refuse it (read live 2026-12-25, w6/400).
+func CheckSentRegion(region string, sent bool) error {
+	if sent && region == "" {
+		return &UnknownRegion{}
+	}
+	return CheckRequestedRegion(region)
+}
+
+// RESTDatastoreRegion is err with CheckSentRegion's refusal in the words of
+// Render's REST Postgres and Key Value creates, any other err as it is: 400
+// `<r> must be one of [...]`, a blank region included, the five in an order
+// that changes from one read to the next, which bex lists in its own fixed
+// order (read live 2026-12-25, w6/400). A region not made of an id's
+// characters (core.IDCharacters, ADR006) is named by its field, `region must
+// be one of [...]`, where Render repeats any value.
+func RESTDatastoreRegion(err error) error {
+	var unknown *UnknownRegion
+	if !errors.As(err, &unknown) {
+		return err
+	}
+	subject := "region"
+	if core.IDCharacters.MatchString(unknown.Region) {
+		subject = unknown.Region
+	}
+	return core.BadRequestSentence(subject + " must be one of [" + strings.Join(RenderRegions, ", ") + "]")
 }
 
 // ListedRegions is a REST list's region filter as Render's lists read it
