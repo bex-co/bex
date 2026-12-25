@@ -17,6 +17,9 @@ export const CARD_INSET = 4 * gutter;
  */
 export const HEADER_SCALE = 2;
 
+/** How far initials grow: they repeat a name, and must fit their circle. */
+export const INITIALS_SCALE = 1.3;
+
 /**
  * How a resource's name is cut when two lines do not hold it. Names often
  * differ only at the end, so the middle goes; Android can only do that on a

@@ -9,8 +9,12 @@ import {
   View,
 } from "react-native";
 import { Modal } from "@/components/modal";
+import { INITIALS_SCALE, Label } from "@/components/label";
 import { Text } from "@/components/text";
-import { SafeAreaView } from "react-native-safe-area-context";
+import {
+  SafeAreaView,
+  useSafeAreaInsets,
+} from "react-native-safe-area-context";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import Constants from "expo-constants";
 import {
@@ -20,6 +24,7 @@ import {
   space,
   useTheme,
 } from "@/common/theme";
+import { useLargeText } from "@/common/hooks/window-fit";
 import { useThemeStyle } from "@/common/hooks/use-theme-style";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useThemeMode } from "@/common/providers/theme-provider";
@@ -62,6 +67,8 @@ const LANGUAGE_OPTIONS = SUPPORTED_LANGUAGES.map((value) => ({
   label: LANGUAGE_NAMES[value],
 }));
 
+const AVATAR = 52;
+
 const getStyles = (theme: ColorTheme) =>
   StyleSheet.create({
     safe: { flex: 1, backgroundColor: theme.background },
@@ -80,9 +87,9 @@ const getStyles = (theme: ColorTheme) =>
       paddingVertical: space.lg,
     },
     avatar: {
-      width: 52,
-      height: 52,
-      borderRadius: 26,
+      width: AVATAR,
+      height: AVATAR,
+      borderRadius: AVATAR / 2,
       alignItems: "center",
       justifyContent: "center",
       backgroundColor: theme.primaryMuted,
@@ -176,6 +183,11 @@ export function SettingsModal({
   const { mode, setMode } = useThemeMode();
   const { signOut } = useAuth();
   const current = useCurrentUserState();
+  const { left, right } = useSafeAreaInsets();
+  const accountText = {
+    inset: left + right + 2 * gutter + (AVATAR + space.md),
+    numberOfLines: useLargeText() ? undefined : 1,
+  };
   const [pending, setPending] = useState(false);
 
   const mounted = useRef(true);
@@ -261,19 +273,21 @@ export function SettingsModal({
           <View style={styles.account}>
             <View style={styles.avatar}>
               {display.initials ? (
-                <Text style={styles.avatarText}>{display.initials}</Text>
+                <Label maxScale={INITIALS_SCALE} style={styles.avatarText}>
+                  {display.initials}
+                </Label>
               ) : (
                 <Ionicons name="person" size={26} color={theme.primary} />
               )}
             </View>
             <View style={styles.accountCopy}>
-              <Text style={styles.accountPrimary} numberOfLines={1}>
+              <Label {...accountText} style={styles.accountPrimary}>
                 {display.primary}
-              </Text>
+              </Label>
               {display.secondary ? (
-                <Text style={styles.accountSecondary} numberOfLines={1}>
+                <Label {...accountText} style={styles.accountSecondary}>
                   {display.secondary}
-                </Text>
+                </Label>
               ) : null}
             </View>
           </View>

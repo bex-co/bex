@@ -2,8 +2,9 @@
 // labels, which are Russian, come to 0.6.
 const LETTER_WIDTH = 0.62;
 // A line can break after a hyphen, but not between one and a digit. Chinese,
-// Japanese and Korean break anywhere.
-const BREAKS = /[^\w.À-ӿ-]+|-(?!\d)/;
+// Japanese and Korean break anywhere, and so may an email address: whole on one
+// line, a long one would stay small.
+const BREAKS = /\S+@\S+|[^\w.À-ӿ-]+|-(?!\d)/;
 
 /** The largest text scale at which every word of `text` fits on a line. */
 export function wordScale(

@@ -34,6 +34,13 @@ describe("wordScale", () => {
     );
   });
 
+  it("lets an email address break anywhere, and keeps the words beside it whole", () => {
+    const scale = wordScale("Snapshot", 16, 326);
+    const address = "wilhelmina.worthington-featherstonehaugh@example.com";
+    expect(wordScale(`Snapshot ${address}`, 16, 326)).toBe(scale);
+    expect(wordScale(address, 16, 326)).toBe(wordScale("a", 16, 326));
+  });
+
   it("never makes a text smaller than its own size", () => {
     expect(wordScale("averyveryverylongservicename", 18, 150)).toBe(1);
   });

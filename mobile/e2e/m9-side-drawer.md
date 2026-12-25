@@ -30,7 +30,7 @@ Run this release gate against a disposable, non-production workspace on one phys
 
 ## Personal status, settings, and logout
 
-- Confirm the footer shows the signed-in name with email beneath (or email-only / an honest "Signed in" when the server returns a partial identity), pinned below the scrolling workspace list (on a turned phone at large text sizes it is the end of the list), with a chevron indicating it opens Settings.
+- Confirm the footer shows the signed-in name with email beneath (or email-only / an honest "Signed in" when the server returns a partial identity), pinned below the scrolling workspace list (on a turned phone at large text sizes it is the end of the list), with a chevron indicating it opens Settings. At the largest text size the name, the email and the offline message are whole there, on as many lines as they need, the initials fit their circle, and Settings shows the same name and email larger.
 - Force the current-user read offline/unavailable and confirm the footer shows the distinct offline/unavailable status with an explicit retry (a separate row, not nested in the Settings target), while workspace supervision stays usable.
 - Tap the identity row: confirm the full-screen Settings sheet opens with the signed-in identity, a Color scheme selector (System/Light/Dark), a Language selector (English/中文), Log out, and the app version. Close it and confirm the drawer is still open behind.
 - Change the color scheme and language: confirm both apply immediately and survive an app relaunch (persisted on device only; never in the auth store). Color scheme "System" tracks the OS setting.

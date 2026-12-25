@@ -19,6 +19,8 @@ const networkListeners = new Set();
 let connectivity = "online";
 let locale = "en";
 let chooseLanguage = () => undefined;
+const ADA = { status: "ready", user: { name: "Ada", email: "" } };
+let account = ADA;
 let fontScale = 1;
 /** The window, and how much of its left side a notch covers. */
 const UPRIGHT = { width: 390, height: 844, left: 0 };
@@ -5689,7 +5691,7 @@ async function openDrawerLayout(changes = {}) {
   adapters["@/assets/images/logo.png"] = 1;
   adapters["@/features/profile/current-user-provider"] = {
     CurrentUserProvider: ({ children }) => children,
-    useCurrentUserState: () => ({ status: "ready", user: { name: "Ada" } }),
+    useCurrentUserState: () => account,
   };
   const {
     AppDrawerProvider,
@@ -5963,6 +5965,88 @@ test("at the largest text size the menu shows a workspace's name in two lines, a
   }
 });
 
+test("at the largest text size the menu and Settings show the whole name and email, and initials that fit their circle", async (t) => {
+  t.after(() => {
+    account = ADA;
+    fontScale = 1;
+    phone = UPRIGHT;
+  });
+  const name = "Wilhelmina Worthington-Featherstonehaugh";
+  const email = "wilhelmina.worthington-featherstonehaugh@example.com";
+  account = { status: "ready", user: { name, email } };
+  // Sizes of the name, the email and the initials, and how far the email grows.
+  const menu = { at: [16, 13, 14], grows: 2 };
+  const settings = { at: [18, 13, 18], grows: 3.571 };
+  const check = (place, room, { at, grows }, about) => {
+    const shown = [name, email, "WW"].map((text) => drawn(place, text));
+    const [first, second, initials] = shown;
+    const lines = fontScale === 1 ? 1 : undefined;
+    assert.deepEqual([first.lines, second.lines], [lines, lines], about);
+    if (fontScale === 1) {
+      const sizes = shown.map(({ size }) => size);
+      assert.deepEqual(sizes, at, about);
+      return;
+    }
+    // The name keeps its words whole. The email may break anywhere.
+    assert.ok(first.longest <= room, `${about}: ${first.longest}`);
+    assert.ok(Math.abs(second.size - at[1] * grows) < 0.01, about);
+    // A W is 0.92 of the font size wide and 0.7 high.
+    const [circle] = place.queryAll((node) =>
+      node.children.some(
+        (child) => child.type === "Text" && child.children.join("") === "WW",
+      ),
+    );
+    const across = Math.hypot(2 * 0.92, 0.7) * initials.size;
+    assert.ok(across <= styleOf(circle).width, `${about}: ${across}`);
+  };
+  for (const scale of [1, 3.571]) {
+    fontScale = scale;
+    const app = await openDrawerLayout();
+    try {
+      await app.openDrawer();
+      // Beside the picture and the arrow the menu's 299.5 points leave 215.5.
+      check(app.row("Signed in as W"), 215.5, menu, `menu ${scale}`);
+      await app.pressRow("Signed in as W");
+      const [modal] = app.root.container.queryAll(
+        (node) => node.type === "Modal",
+      );
+      check(modal, 294, settings, `Settings ${scale}`);
+    } finally {
+      await app.close();
+    }
+  }
+});
+
+test("at the largest text size the menu says in whole words that the account could not be loaded", async (t) => {
+  t.after(() => {
+    account = ADA;
+    fontScale = 1;
+  });
+  fontScale = 3.571;
+  for (const [language, status, key] of [
+    ["en", "offline", "drawer.identityOffline"],
+    ["de", "unavailable", "drawer.identityUnavailable"],
+    ["ru", "offline", "drawer.identityOffline"],
+  ]) {
+    account = { status, retry: () => undefined };
+    const app = await openDrawerLayout();
+    try {
+      locale = language;
+      await app.openDrawer();
+      const [menu] = app.root.container.queryAll(
+        (node) => node.props.accessibilityViewIsModal,
+      );
+      for (const text of ["drawer.signedIn", key, "drawer.identityRetry"]) {
+        const { lines, longest } = drawn(menu, translate(text));
+        assert.equal(lines, undefined, translate(text));
+        assert.ok(longest <= 215.5, `${translate(text)}: ${longest}`);
+      }
+    } finally {
+      await app.close();
+    }
+  }
+});
+
 test("a swipe left that starts on the menu closes it, and presses nothing", async () => {
   const app = await openDrawerLayout();
   const shown = () =>
@@ -6195,6 +6279,31 @@ test("on a turned phone the menu's rows start beside the notch and keep their wi
       await app.close();
       phone = UPRIGHT;
     }
+  }
+});
+
+test("on a turned phone a long name in Settings keeps clear of the notch", async (t) => {
+  const name = "Donaudampfschifffahrtsgesellschaft";
+  t.after(() => {
+    account = ADA;
+    fontScale = 1;
+    phone = UPRIGHT;
+  });
+  account = { status: "ready", user: { name, email: "" } };
+  fontScale = 3.571;
+  const app = await openDrawerLayout();
+  try {
+    await app.openDrawer();
+    await app.pressRow("Signed in as D");
+    await turn(TURNED);
+    const [modal] = app.root.container.queryAll(
+      (node) => node.type === "Modal",
+    );
+    // Of 844 points the notch takes 47, the picture and the margins 96.
+    const { longest } = drawn(modal, name);
+    assert.ok(longest <= 701, `${longest}`);
+  } finally {
+    await app.close();
   }
 });
 

@@ -1,14 +1,19 @@
 import { useMemo } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
-import { Text } from "@/components/text";
+import { HEADER_SCALE, INITIALS_SCALE, Label } from "@/components/label";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useTheme } from "@/common/theme";
 import { fontSizes, fontWeights, gutter, space } from "@/common/theme";
+import { useLargeText } from "@/common/hooks/window-fit";
 import { useThemeStyle } from "@/common/hooks/use-theme-style";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { identityDisplay } from "@/features/profile/current-user";
 import { useCurrentUserState } from "@/features/profile/current-user-provider";
 import type { ColorTheme } from "@/types/theme-props";
+import { useMenuInset } from "./use-menu-inset";
+
+const AVATAR = 40;
+const CHEVRON = 20;
 
 const getStyles = (theme: ColorTheme) =>
   StyleSheet.create({
@@ -27,9 +32,9 @@ const getStyles = (theme: ColorTheme) =>
     },
     identityPressed: { backgroundColor: theme.primaryMuted },
     avatar: {
-      width: 40,
-      height: 40,
-      borderRadius: 20,
+      width: AVATAR,
+      height: AVATAR,
+      borderRadius: AVATAR / 2,
       alignItems: "center",
       justifyContent: "center",
       backgroundColor: theme.primaryMuted,
@@ -53,7 +58,7 @@ const getStyles = (theme: ColorTheme) =>
     // Retry is its own row (not nested in the settings pressable) so a tap
     // targets exactly one action; padded to line up under the identity text.
     retryRow: {
-      paddingLeft: gutter + 40 + space.md,
+      paddingLeft: gutter + AVATAR + space.md,
       paddingRight: gutter,
       paddingBottom: space.md,
     },
@@ -76,6 +81,13 @@ export function PersonalFooter({ onPress }: { onPress: () => void }) {
   const theme = useTheme().colorTheme;
   const { t } = useTranslations();
   const current = useCurrentUserState();
+  // The row stays on screen below the workspaces and must leave them room, so
+  // its texts only double. Settings shows them at their full size.
+  const text = {
+    inset: useMenuInset() + (AVATAR + space.md) + (CHEVRON + space.md),
+    maxScale: HEADER_SCALE,
+    numberOfLines: useLargeText() ? undefined : 1,
+  };
 
   const display = useMemo(
     () =>
@@ -115,24 +127,26 @@ export function PersonalFooter({ onPress }: { onPress: () => void }) {
       >
         <View style={styles.avatar}>
           {display.initials ? (
-            <Text style={styles.avatarText}>{display.initials}</Text>
+            <Label maxScale={INITIALS_SCALE} style={styles.avatarText}>
+              {display.initials}
+            </Label>
           ) : (
             <Ionicons name="person" size={20} color={theme.primary} />
           )}
         </View>
         <View style={styles.identityCopy}>
-          <Text style={styles.identityPrimary} numberOfLines={1}>
+          <Label {...text} style={styles.identityPrimary}>
             {display.primary}
-          </Text>
+          </Label>
           {statusLine ? (
-            <Text style={styles.identitySecondary} numberOfLines={1}>
+            <Label {...text} style={styles.identitySecondary}>
               {statusLine}
-            </Text>
+            </Label>
           ) : null}
         </View>
         <Ionicons
           name="chevron-forward"
-          size={20}
+          size={CHEVRON}
           color={theme.mutedForeground}
         />
       </Pressable>
@@ -145,7 +159,9 @@ export function PersonalFooter({ onPress }: { onPress: () => void }) {
           onPress={() => current.retry()}
           style={styles.retryRow}
         >
-          <Text style={styles.retryText}>{t("drawer.identityRetry")}</Text>
+          <Label {...text} style={styles.retryText}>
+            {t("drawer.identityRetry")}
+          </Label>
         </Pressable>
       ) : null}
     </View>

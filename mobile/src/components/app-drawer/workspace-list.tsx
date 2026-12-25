@@ -12,10 +12,8 @@ import {
   RefreshControl,
   ScrollView,
   StyleSheet,
-  useWindowDimensions,
   View,
 } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Label, NAME_LINES } from "@/components/label";
 import { Text } from "@/components/text";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -28,7 +26,7 @@ import { useWorkspace } from "@/features/workspaces/workspace-provider";
 import { workspaceStatusLabel } from "@/features/workspaces/workspace-status";
 import type { ColorTheme } from "@/types/theme-props";
 import type { MobileWorkspace } from "@/features/workspaces/workspace-selection";
-import { drawerWidthFor } from "./app-drawer-gestures";
+import { useMenuInset } from "./use-menu-inset";
 
 const CHECK_ICON = 22;
 
@@ -120,9 +118,7 @@ export function WorkspaceList({
     retry,
   } = useWorkspace();
   const [refreshing, setRefreshing] = useState(false);
-  const { width } = useWindowDimensions();
-  const { left } = useSafeAreaInsets();
-  const inset = width - (drawerWidthFor(width, left) - left) + 2 * gutter;
+  const inset = useMenuInset();
   const largeText = useLargeText();
 
   const handleRefresh = useCallback(async () => {
