@@ -188,8 +188,7 @@ type App struct {
 	EnvironmentID        string    `json:"environmentId,omitempty"`
 	CreatedAt            time.Time `json:"createdAt"`
 	// DisplayName is the read projection of the CR's mutable spec.displayName
-	// (SetAppDisplayName). Empty means never renamed; readers fall back to
-	// Name. CreateApp writes it only for a build source carrier.
+	// (CreateApp, SetAppDisplayName). Empty means the app is shown as Name.
 	DisplayName string `json:"displayName,omitempty"`
 	// BuildSourceID links the service to a build_source carrier row (Render's
 	// buildSourceId, w2/m254); BuildSourceImage is the carrier build it
@@ -1682,10 +1681,10 @@ func ServiceIDKind(serviceType string) ids.Kind {
 // collision (the caller's own workspace already has this name) is a real
 // conflict and is never retried — it classifies straight to ErrConflict.
 //
-// A build source carrier must arrive with its bds- id already minted (the CR
-// and the API name it before the row exists, ADR097) and its display name,
-// both written here so the create is one transaction; every other row gets a
-// new crn- (cron_job) or srv- id and no display name, whatever the caller
+// The display name is written with the row, so a create under a free-form name
+// is one transaction. A build source carrier must arrive with its bds- id
+// already minted (the CR and the API name it before the row exists, ADR097);
+// every other row gets a new crn- (cron_job) or srv- id, whatever the caller
 // passed.
 func (s *PGStore) CreateApp(ctx context.Context, a App) (App, error) {
 	if a.Type == TypeBuildSource {
@@ -1693,7 +1692,7 @@ func (s *PGStore) CreateApp(ctx context.Context, a App) (App, error) {
 			return App{}, fmt.Errorf("app: a build source carrier needs its minted bds- id, got %q", a.ID)
 		}
 	} else {
-		a.ID, a.DisplayName = ids.New(ServiceIDKind(a.Type)), ""
+		a.ID = ids.New(ServiceIDKind(a.Type))
 	}
 	a.Slug = a.Name
 	// A re-created service's new subdomain sits beside its predecessor's App,
@@ -1721,6 +1720,12 @@ func (s *PGStore) CreateApp(ctx context.Context, a App) (App, error) {
 			}
 			if a.Type == TypeBuildSource {
 				if err := refuseTakenBuildSourceName(ctx, tx, a.TenantID, a.ID, a.DisplayName); err != nil {
+					return err
+				}
+			} else if a.DisplayName != "" {
+				if err := refuseTakenServiceName(ctx, tx, a.TenantID, a.ID, a.DisplayName); errors.Is(err, ErrConflict) {
+					return ErrServiceLabelTaken
+				} else if err != nil {
 					return err
 				}
 			}
@@ -3119,6 +3124,11 @@ func refuseTakenServiceName(ctx context.Context, tx pgx.Tx, tenantID, selfID, na
 	}
 	return nil
 }
+
+// ErrServiceLabelTaken is CreateApp's refusal of a new service's display name
+// another service is shown as, apart from a refusal of its Name. It wraps
+// ErrConflict.
+var ErrServiceLabelTaken = fmt.Errorf("service display name: %w", ErrConflict)
 
 // ErrBuildSourceNameTaken refuses a build source name another build source in
 // the workspace already has. Render's Blueprint schema makes a build source's

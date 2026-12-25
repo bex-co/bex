@@ -2058,6 +2058,9 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 		links := splitGroupLinks(svc.groupLinks, leaving)
 		created := appsByName[svc.req.Name] == nil
 		if created { // its first deploy starts as it is written
+			// A free-form Blueprint name becomes the new service's label
+			// (w5/m150), once: a later rename in the dashboard sticks.
+			svc.req.label = svc.displayName
 			err := s.takeAddedCopies(ctx, st, svc, firstEnv, appsByName, serviceApps, pending)
 			if err == nil {
 				err = s.moveGroupsForRelease(ctx, nil, links)
@@ -2099,17 +2102,6 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 			return nil, err
 		}
 		verbCtx, ref := stackServiceTarget(ctx, app)
-		// A free-form Blueprint name becomes the new service's label (w5/m150),
-		// once: a later rename in the dashboard sticks. A label the service
-		// cannot take (already used by another service) leaves the resource
-		// name showing, never a half-applied sync.
-		if created && svc.displayName != "" && app != nil {
-			if labeled, err := s.labelNewService(verbCtx, ref, svc.displayName); err == nil {
-				v, app.Spec.DisplayName = labeled, svc.displayName
-			} else {
-				log.Printf("blueprint: service %s keeps its resource name as its label: %v", ref, err)
-			}
-		}
 		refs[svc.req.Name] = ref
 		serviceApps[svc.req.Name] = app
 		waits := held[svc.req.Name] != nil
@@ -5825,8 +5817,21 @@ func (s *Service) currentStackService(ctx context.Context, listed *appv1alpha1.A
 // plan, then the interactive create's write tail — the store row and first
 // deploy record when the store is on, a clone secret for a private repo, and
 // the CR — so the stack path creates services identically to the interactive
-// create (w1/m24).
+// create (w1/m24). A label another service is shown as leaves the resource name
+// showing, never a half-applied sync.
 func (s *Service) createFromStack(ctx context.Context, req CreateRequest, desired appv1alpha1.AppSpec) (AppView, *appv1alpha1.App, error) {
+	v, app, err := s.createStackApp(ctx, req, *desired.DeepCopy())
+	if req.label != "" && refusesServiceName(err, req.label) {
+		log.Printf("blueprint: service %s keeps its resource name as its label: %v", req.Name, err)
+		req.label, desired.DisplayName = "", ""
+		return s.createStackApp(ctx, req, desired)
+	}
+	return v, app, err
+}
+
+// createStackApp is one attempt of createFromStack, refused when req.label is
+// taken.
+func (s *Service) createStackApp(ctx context.Context, req CreateRequest, desired appv1alpha1.AppSpec) (AppView, *appv1alpha1.App, error) {
 	// Per create, as an interactive create's: the host index is the apply's
 	// (withHostClaimScope).
 	ctx = core.WithRequestMemo(ctx)

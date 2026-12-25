@@ -66,13 +66,6 @@ func (b *buildSourceCreate) rowID() string {
 	return b.id
 }
 
-func (b *buildSourceCreate) displayName() string {
-	if b == nil {
-		return ""
-	}
-	return b.name
-}
-
 func (b *buildSourceCreate) scope() string {
 	if b == nil {
 		return ""

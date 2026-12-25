@@ -93,8 +93,24 @@ func TestCreateRefusesALabelAnotherServiceShowsBeforeWriting(t *testing.T) {
 		t.Fatalf("create web once it is free: %v", err)
 	}
 	if len(rec.appCreates) != 1 || !strings.HasPrefix(rec.appCreates[0].Name, "web-") ||
-		len(rec.displayNameCalls) != 1 || rec.displayNameCalls[0].displayName != "web" {
-		t.Fatalf("rows = %+v, labels = %+v; want one web-xxxx row labelled web", rec.appCreates, rec.displayNameCalls)
+		rec.appCreates[0].DisplayName != "web" || len(rec.displayNameCalls) != 0 {
+		t.Fatalf("rows = %+v, later labels = %+v; want one web-xxxx row written labelled web", rec.appCreates, rec.displayNameCalls)
+	}
+}
+
+// w34-routine/602: a label another service takes between the create's plan and
+// its row refuses the create by that name and leaves no service behind. It was
+// written after the service, so the refusal answered for one that existed.
+func TestCreateRefusedForItsLabelLeavesNoService(t *testing.T) {
+	rec := &recordingStore{takenMeanwhile: map[string]bool{"My API": true}}
+	svc, cl, _, ctx := managedStackService(t, rec)
+	_, err := svc.Create(ctx, CreateRequest{Name: "My API", Image: "nginx:1"})
+	if err == nil || err.Error() != errServiceNameInUse("My API").Error() {
+		t.Fatalf("create while another takes its label = %v, want %v", err, errServiceNameInUse("My API"))
+	}
+	var left appv1alpha1.AppList
+	if err := cl.List(ctx, &left); err != nil || len(left.Items) != 0 || len(rec.appCreates) != 0 {
+		t.Fatalf("the refused create left %d Apps and rows %+v, %v; want none", len(left.Items), rec.appCreates, err)
 	}
 }
 

@@ -110,10 +110,10 @@ func capResourceSlug(name, slug string, hashEmpty bool) string {
 	return slug
 }
 
-// serviceNameLabel is the label a service keeps when its free-form name is
-// not itself a resource name, "" when it is. A name that is no valid label is
-// refused with the label rule's own error, and an empty or blank one as a
-// missing name, never with the resource-name rule it was never held to
+// serviceNameLabel is the label a service keeps when its free-form name,
+// trimmed, is not itself its resource name, "" when it is. A name that is no
+// valid label is refused with the label rule's own error, and an empty or blank
+// one as a missing name, never with the resource-name rule it was never held to
 // (w4/417).
 func serviceNameLabel(name string) (string, error) {
 	if slugKeepsName(name) {
@@ -126,7 +126,10 @@ func serviceNameLabel(name string) (string, error) {
 	if label == "" {
 		return "", core.NameRequiredError()
 	}
-	return name, nil
+	if label == blueprintResourceSlug(name) {
+		return "", nil
+	}
+	return label, nil
 }
 
 // slugRefNames maps a reference to a service onto the resource name its

@@ -66,6 +66,14 @@ func TestBlueprintResourceSlugIsStableValidAndKeepsResourceNames(t *testing.T) {
 	if label, _ := serviceNameLabel("pgAdmin"); label != "pgAdmin" {
 		t.Error("only a name that is not already a resource name keeps a display name")
 	}
+	// The label is stored trimmed, so a name that differs from its resource
+	// name by edge spaces alone has none.
+	if label, _ := serviceNameLabel(" My API "); label != "My API" {
+		t.Errorf("label of a padded free-form name = %q, want My API", label)
+	}
+	if label, _ := serviceNameLabel(" api "); label != "" {
+		t.Errorf("label of a padded resource name = %q, want none", label)
+	}
 }
 
 // Render's pgadmin template names its service "pgAdmin" and a sibling can
@@ -111,6 +119,36 @@ services:
 	}
 	if len(apps.Items) != 2 {
 		t.Errorf("a re-sync created duplicates: %d Apps, want 2", len(apps.Items))
+	}
+}
+
+// A label another service is shown as, by the time of the create's plan or only
+// by its row, leaves the new service showing its resource name; the apply still
+// succeeds and answers the deploy it opened (w34-routine/602).
+func TestDeployStackKeepsTheResourceNameWhenTheLabelIsTaken(t *testing.T) {
+	const manifest = `services:
+  - {name: My API, type: web, runtime: image, image: {url: nginx}, envVars: [{key: PORT, value: "8085"}]}
+`
+	taken := map[string]bool{"My API": true}
+	for when, rec := range map[string]*recordingStore{
+		"at the plan": {takenDisplayNames: taken}, "at the row": {takenMeanwhile: taken},
+	} {
+		t.Run(when, func(t *testing.T) {
+			svc, cl, _, ctx := managedStackService(t, rec)
+			res, err := svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: manifest})
+			if err != nil {
+				t.Fatalf("DeployStack: %v", err)
+			}
+			if label := getTenantApp(t, cl, "tea-a", "my-api").Spec.DisplayName; label != "" {
+				t.Errorf("App labelled %q, want none", label)
+			}
+			if len(rec.appCreates) != 1 || rec.appCreates[0].DisplayName != "" {
+				t.Errorf("rows = %+v, want one with no label", rec.appCreates)
+			}
+			if got := res.Services[0]; got.Port != 8085 || got.LatestDeployID == "" {
+				t.Errorf("the apply answers port %d and latestDeployId %q, want 8085 and the first deploy", got.Port, got.LatestDeployID)
+			}
+		})
 	}
 }
 

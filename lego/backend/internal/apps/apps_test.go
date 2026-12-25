@@ -850,8 +850,9 @@ type recordingStore struct {
 	// own default for an App outside any environment.
 	protectedStatus map[string]string
 	// takenDisplayNames are names SetAppDisplayName refuses as already in use,
-	// and a create's plan finds taken (ServiceNameTaken).
-	takenDisplayNames map[string]bool
+	// and a create's plan finds taken (ServiceNameTaken). takenMeanwhile are
+	// labels taken only once the plan has passed: CreateApp refuses them.
+	takenDisplayNames, takenMeanwhile map[string]bool
 	// claimedHosts are hosts another service already claims, verified or
 	// pending: DomainHostsClaimed reports them, and ReplaceDomains refuses
 	// them as the unique domains.host constraint does.
@@ -909,6 +910,9 @@ func (r *recordingStore) GetAppProtectedStatus(_ context.Context, id string) (st
 func (r *recordingStore) CreateApp(_ context.Context, a store.App) (store.App, error) {
 	if r.err != nil {
 		return store.App{}, r.err
+	}
+	if r.takenMeanwhile[a.DisplayName] {
+		return store.App{}, store.ErrServiceLabelTaken
 	}
 	a.ID = store.ServiceIDKind(a.Type).Prefix() + "-test"
 	a.FirstDeployID = "dep-test"

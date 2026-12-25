@@ -2777,9 +2777,10 @@ type CreateRequest struct {
 	// grants it, read by Create's repository check (w10/m490): the row and the
 	// App carry it from the start, so the first push already matches by it.
 	githubRepoID int64
-	// label is the name Create labels the new service with when it is not
-	// Name: a free-form name, or a name whose resource name another service
-	// keeps (w8/367). The create's plan refuses it as it refuses Name.
+	// label is the name the new service is shown as when it is not Name: a
+	// free-form name, or a name whose resource name another service keeps
+	// (w8/367). The create's plan refuses it as it refuses Name, and its first
+	// App and row carry it.
 	label string
 	// adminApp links the new service to the database whose admin app it is
 	// (DeployPostgresAdminApp, w4/m551); never decoded from public input.
@@ -3114,9 +3115,7 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (AppView, error
 	if err != nil {
 		return AppView{}, err
 	}
-	if label != "" {
-		req.Name = blueprintResourceSlug(label)
-	}
+	req.Name = blueprintResourceSlug(req.Name)
 	// Uniqueness holds the names services are shown as (w8/367): a renamed
 	// service's creation name is free, as on Render, though it stays that
 	// service's resource name. A create under it takes a suffixed resource
@@ -3129,7 +3128,7 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (AppView, error
 	}
 	req.label = label
 	v, err := s.create(ctx, req)
-	if err != nil && label != "" && err.Error() == errServiceNameInUse(req.Name).Error() {
+	if label != "" && refusesServiceName(err, req.Name) {
 		// Name what the user typed as well as the resource name it maps to.
 		return v, core.NewConflictError("CONFLICT", fmt.Sprintf("name %q maps to resource name %q, which is already in use", label, req.Name), nil)
 	}
@@ -3140,14 +3139,7 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (AppView, error
 		s.RecordAllowedWrite(ctx, createVerb(v.Type), core.RelCanCreate, s.WorkspaceOrDefault(ctx),
 			core.ServiceTarget(cmp.Or(v.ID, v.Name)), cmp.Or(label, req.Name))
 	}
-	if label == "" {
-		return v, nil
-	}
-	if req.DryRun {
-		v.DisplayName = label
-		return v, nil
-	}
-	return s.labelNewService(ctx, cmp.Or(v.ID, v.Name), label)
+	return v, nil
 }
 
 // requireCreateKeyGrants enforces scoped API-key grants for composite create
@@ -3456,8 +3448,6 @@ func suffixedObjectName(objectName, tenantID, name string) string {
 func (s *Service) planNewApp(ctx context.Context, req CreateRequest, a *appv1alpha1.App, tenantID string, seed createSeed) error {
 	managed := s.Store != nil && tenantID != ""
 	if managed {
-		// The label too: it is written right after the create, and refused
-		// then would leave the service behind under its resource name.
 		for _, name := range []string{req.Name, req.label} {
 			if name == "" {
 				continue
@@ -3828,7 +3818,7 @@ func (s *Service) provisionAppIdentity(ctx context.Context, req CreateRequest, a
 		}
 		row, err := s.Store.CreateApp(createCtx, store.App{
 			ID:               req.buildSource.rowID(),
-			DisplayName:      req.buildSource.displayName(),
+			DisplayName:      a.Spec.DisplayName,
 			ScopeProjectID:   req.buildSource.scope(),
 			BuildSourceID:    cmp.Or(core.BuildSourceIDOf(a), req.BuildSourceID),
 			BuildSourceImage: buildSourceLinkImage(a.Spec.BuildSource),
@@ -3867,6 +3857,9 @@ func (s *Service) provisionAppIdentity(ctx context.Context, req CreateRequest, a
 			// createBuildSourceCarrier's refusal (w9/m180 t004).
 			if errors.Is(err, store.ErrBuildSourceNameTaken) {
 				return "", "", err
+			}
+			if errors.Is(err, store.ErrServiceLabelTaken) {
+				return "", "", errServiceNameInUse(req.label)
 			}
 			if errors.Is(err, store.ErrConflict) {
 				return "", "", errServiceNameInUse(req.Name)
@@ -4211,6 +4204,12 @@ func (s *Service) stampManagedOIDC(ctx context.Context, a *appv1alpha1.App, tena
 // plan, its store write and a rename, so a dry-run answers what the call does.
 func errServiceNameInUse(name string) error {
 	return core.NewConflictError("CONFLICT", fmt.Sprintf("name %q is already in use", name), nil)
+}
+
+// refusesServiceName reports whether err is errServiceNameInUse for name: a
+// create is refused for its resource name or for its label.
+func refusesServiceName(err error, name string) bool {
+	return err != nil && err.Error() == errServiceNameInUse(name).Error()
 }
 
 // errClaimServiceDomains wraps a failure to claim a new service's hosts; a
@@ -4726,6 +4725,7 @@ func specFromCreate(req CreateRequest) (appv1alpha1.AppSpec, error) {
 	}
 	spec := appv1alpha1.AppSpec{
 		Type:            svcType,
+		DisplayName:     req.label,
 		Repo:            req.Repo,
 		Image:           req.Image,
 		Branch:          branch,
@@ -7608,17 +7608,6 @@ func (s *Service) setMaintenanceMode(ctx context.Context, name string, in Mainte
 // every webhook and push notification for a renamed service reports the
 // immutable creation-time name.
 func (s *Service) SetDisplayName(ctx context.Context, name, displayName string) (AppView, error) {
-	return s.setDisplayName(ctx, name, displayName, true)
-}
-
-// labelNewService gives a service just created from a free-form name that
-// name as its label. It records no rename: the owner chose the label, never
-// the resource name it maps to, and Render records none on a create.
-func (s *Service) labelNewService(ctx context.Context, name, label string) (AppView, error) {
-	return s.setDisplayName(ctx, name, label, false)
-}
-
-func (s *Service) setDisplayName(ctx context.Context, name, displayName string, recordRename bool) (AppView, error) {
 	a, err := s.AuthorizeApp(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, name)
 	if err != nil {
 		return AppView{}, err
@@ -7644,7 +7633,7 @@ func (s *Service) setDisplayName(ctx context.Context, name, displayName string, 
 	if err != nil {
 		return AppView{}, err
 	}
-	if to := core.DisplayedAppName(a); recordRename && from != to {
+	if to := core.DisplayedAppName(a); from != to {
 		s.RecordDisplayNameChanged(ctx, a, from, to)
 	}
 	return view, nil

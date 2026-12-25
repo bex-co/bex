@@ -459,21 +459,31 @@ func TestBlueprintDeployAnswersTheEnvGroupsItLinks(t *testing.T) {
 
 // The operator has not run when a create answers, so the answer names the port
 // a literal PORT selects and the deploy the create opened. Neither is on the
-// App an apply reads back.
+// App an apply reads back. A free-form name's label is written with the service,
+// so it costs neither (w34-routine/602), nor a write after it.
 func TestBlueprintDeployAnswersWhatOnlyTheCreateKnows(t *testing.T) {
-	svc, _, _, ctx := managedStackService(t, &recordingStore{})
-	res, err := svc.DeployStack(ctx, DeployRequest{Manifest: `services:
-  - name: web
+	for _, name := range []string{"web", "My Web"} {
+		t.Run(name, func(t *testing.T) {
+			rec := &recordingStore{}
+			svc, _, _, ctx := managedStackService(t, rec)
+			res, err := svc.DeployStack(ctx, DeployRequest{Manifest: `services:
+  - name: ` + name + `
     type: web
     runtime: docker
     repo: https://github.com/acme/web
     envVars:
       - {key: PORT, value: "8085"}
 `})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if web := res.Services[0]; web.Port != 8085 || web.LatestDeployID == "" {
-		t.Errorf("the deploy answers port %d and latestDeployId %q, want 8085 and the first deploy", web.Port, web.LatestDeployID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			web := res.Services[0]
+			if web.Port != 8085 || web.LatestDeployID == "" {
+				t.Errorf("the deploy answers port %d and latestDeployId %q, want 8085 and the first deploy", web.Port, web.LatestDeployID)
+			}
+			if renderServiceName(web) != name || len(rec.displayNameCalls) != 0 {
+				t.Errorf("the deploy answers name %q after %d label writes, want %q and none", renderServiceName(web), len(rec.displayNameCalls), name)
+			}
+		})
 	}
 }

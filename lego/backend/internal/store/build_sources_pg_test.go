@@ -73,8 +73,8 @@ func TestBuildSourceCarrierRowsPG(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(svc.ID, "srv-") || svc.DisplayName != "" {
-		t.Fatalf("service row id %q display name %q; want a fresh srv- id and no display name, whatever the caller passed", svc.ID, svc.DisplayName)
+	if !strings.HasPrefix(svc.ID, "srv-") {
+		t.Fatalf("service row id %q; want a fresh srv- id, whatever the caller passed", svc.ID)
 	}
 	if err := st.DeleteApp(ctx, svc.ID); err != nil {
 		t.Fatal(err)

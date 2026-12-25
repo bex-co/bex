@@ -148,3 +148,41 @@ func TestARenamedServicesCreationNameIsFreeToShow(t *testing.T) {
 		t.Fatalf("rename a third service to api once the newcomer is gone: %v", err)
 	}
 }
+
+// w34-routine/602: a service created under a label is shown and billed under it
+// from its first row, and the label is held to the rule a rename is: one another
+// service shows refuses the create, writing nothing, by a refusal of its own.
+func TestCreateAppWritesItsLabelWithTheRow(t *testing.T) {
+	st := newReplayTestStore(t)
+	ctx := context.Background()
+	tenant, err := st.CreateTenant(ctx, "labelled-"+uniqueMachineRun(), PlanHobby)
+	if err != nil {
+		t.Fatal(err)
+	}
+	create := func(name, label string) (App, error) {
+		return st.CreateApp(ctx, App{TenantID: tenant.ID, Name: name, DisplayName: label, Type: "web_service", Image: "test/image", Branch: "main", Port: 8080, Replicas: 1, Tier: "free"})
+	}
+	labelled, err := create("my-api", "My API")
+	if err != nil || labelled.FirstDeployID == "" {
+		t.Fatalf("create My API = %+v, %v; want a row with its first deploy", labelled, err)
+	}
+	if row, err := st.GetApp(ctx, labelled.ID); err != nil || row.DisplayName != "My API" || row.Name != "my-api" {
+		t.Fatalf("row = %+v, %v; want my-api labelled My API", row, err)
+	}
+	var retained string
+	if err := st.Pool.QueryRow(ctx, `SELECT display_name FROM resource_display_names WHERE tenant_id = $1 AND resource_id = $2`,
+		tenant.ID, labelled.ID).Scan(&retained); err != nil || retained != "My API" {
+		t.Fatalf("retained name = %q, %v; want My API", retained, err)
+	}
+	if _, err := create("my-api-x7k2", "My API"); !errors.Is(err, ErrServiceLabelTaken) || !errors.Is(err, ErrConflict) {
+		t.Errorf("a second service labelled My API = %v, want ErrServiceLabelTaken, a conflict", err)
+	}
+	// The label freed the resource name to show, which the unique index keeps.
+	if _, err := create("my-api", "Other"); !errors.Is(err, ErrConflict) || errors.Is(err, ErrServiceLabelTaken) {
+		t.Errorf("a second my-api = %v, want the plain ErrConflict of its resource name", err)
+	}
+	var rows int
+	if err := st.Pool.QueryRow(ctx, `SELECT count(*) FROM apps WHERE tenant_id = $1`, tenant.ID).Scan(&rows); err != nil || rows != 1 {
+		t.Errorf("rows after two refusals = %d, %v; want the first alone", rows, err)
+	}
+}
