@@ -228,7 +228,7 @@ var KeyActions = []KeyActionInfo{
 	{KeySandboxesSnapshots, "Create and delete snapshots", false},
 	{KeySandboxesExec, "Run commands in sandboxes", false},
 	{KeySandboxesFiles, "Upload and download files", false},
-	{KeySandboxesCredentials, "Create, update, and delete credentials", false},
+	{KeySandboxesCredentials, "Create, update, delete, and restore brokered credentials", false},
 
 	{KeySharedFilesystemsView, "List shared filesystems", false},
 	{KeySharedFilesystemsCreate, "Create shared filesystems", false},
@@ -317,11 +317,12 @@ var KeyActions = []KeyActionInfo{
 //     associated workspace" (sandboxes-sdk-typescript, sandboxes-sdk-python;
 //     w2/143).
 //   - Manage sandbox credentials (sandbox_credentials: write) needs only a
-//     Developer's can_create: Render's table offers one Write level while
-//     Render's cli-reference and sandboxes-sdk-python split routing updates
-//     (injection, methods, paths, enabled -> Developer, can_create) from
-//     secret custody (Create, Delete, Restore, and domain/value updates ->
-//     Admin, can_manage; w36/m1044).
+//     Developer's can_create: Render's table offers one Write level, and its
+//     footnote (re-read 2026-12-25, w2/144) keeps changing a credential's
+//     secret value or destination hostname, deleting it and restoring a
+//     version to an Admin (can_manage), while a create and every routing
+//     update (injection, methods, paths, enabled) is a Developer's or an
+//     Admin's (can_create; ADR122 D4, w36/m1044, w6/332).
 //   - Workspaces Read needs only can_view (Viewer / Billing), while listing
 //     pending workspace invites stays Admin-only (can_manage) and reading
 //     workspace usage / billing details stays Developer / Admin / Billing

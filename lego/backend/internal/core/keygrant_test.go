@@ -50,8 +50,9 @@ var rendersTables = []struct {
 	{"Sandboxes", "Sandbox execution and file transfer", map[KeyLevel][]string{
 		KeyLevelExecute: {"Run commands in sandboxes", "Upload and download files"},
 	}},
+	// Renamed on Render's page around 2026-12-22, re-read 2026-12-25 (w2/144).
 	{"Sandboxes", "Manage sandbox credentials", map[KeyLevel][]string{
-		KeyLevelWrite: {"Create, update, and delete credentials"},
+		KeyLevelWrite: {"Create, update, delete, and restore brokered credentials"},
 	}},
 	// Added on Render's page by 2026-12-09 (w6/m888), after Sandboxes.
 	{"Shared filesystems", "Shared filesystems", map[KeyLevel][]string{
