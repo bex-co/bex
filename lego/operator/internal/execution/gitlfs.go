@@ -38,7 +38,9 @@ import (
 // The timer's sleep writes nowhere. The stop a fast command sends it can land
 // before the forked shell has become sleep, which then loses it and runs out
 // the whole limit; holding the output's pipe, it kept the pipeline, and so
-// the clone, waiting that long for a checkout that had already finished.
+// the clone, waiting that long for a checkout that had already finished. A stop
+// that lands before the timer has set its trap ends the timer itself, and the
+// shell reports "Terminated" as it waits for it: that report goes nowhere too.
 //
 // The output leaves out each URL's credentials and query: a failed LFS
 // download names the signed link it was given, and a repository URL can carry
@@ -71,7 +73,7 @@ bex_within() {
     bex_within_status=0
     wait "$bex_within_pid" || bex_within_status=$?
     kill -TERM "$bex_within_watch" 2>/dev/null || :
-    wait "$bex_within_watch" || :
+    wait "$bex_within_watch" 2>/dev/null || :
     [ -s /tmp/bex-within-rc ] || echo "$bex_within_status" > /tmp/bex-within-rc
   } 2>&1 | sed -e 's|//[^/@[:space:]]*@|//|g' -e 's|\(https\{0,1\}://[^?[:space:]"'"'"']*\)?[^[:space:]"'"'"']*|\1|g'
   return "$(cat /tmp/bex-within-rc)"

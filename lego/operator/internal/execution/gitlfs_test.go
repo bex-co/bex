@@ -80,8 +80,14 @@ func TestGitHubCredentialHelperAnswersHTTPSForGitHubUntilRefused(t *testing.T) {
 // the test's own, and returns its output and status.
 func within(t *testing.T, limit, script string, env ...string) (string, int) {
 	t.Helper()
+	return withinAs(t, execution.GitWithin, limit, script, env...)
+}
+
+// withinAs is within for another definition of bex_within.
+func withinAs(t *testing.T, define, limit, script string, env ...string) (string, int) {
+	t.Helper()
 	dir := t.TempDir()
-	cmd := exec.Command("sh", "-eu", "-c", strings.ReplaceAll(execution.GitWithin, "/tmp/bex-", filepath.Join(dir, "bex-"))+
+	cmd := exec.Command("sh", "-eu", "-c", strings.ReplaceAll(define, "/tmp/bex-", filepath.Join(dir, "bex-"))+
 		`bex_within `+limit+` sh -c "$1"`, "sh", script)
 	cmd.Env = append(os.Environ(), env...)
 	out, err := cmd.CombinedOutput()
@@ -141,5 +147,18 @@ func TestBexWithinReturnsWhenTheCommandEndsThoughItsTimerOutlivesTheStop(t *test
 		"PATH="+stubs+string(os.PathListSeparator)+os.Getenv("PATH"), "BEX_TIMER_STARTED="+started, "BEX_SLEEP="+sleep)
 	if took := time.Since(start); code != 0 || out != "done\n" || took > 15*time.Second {
 		t.Errorf("exit %d, output %q after %s; want 0, done, once the command ended", code, out, took)
+	}
+}
+
+// The stop can land before the timer has set its trap, and then ends the timer
+// itself. The shell's "Terminated" about that is no part of the command's
+// output. A timer with no trap stands in for the early stop.
+func TestBexWithinSaysNothingOfATimerStoppedBeforeItsTrap(t *testing.T) {
+	const trap = `trap 'kill "$bex_within_sleep" 2>/dev/null; exit 0' TERM`
+	if !strings.Contains(execution.GitWithin, trap) {
+		t.Fatalf("GitWithin has no %q to take out", trap)
+	}
+	if out, code := withinAs(t, strings.Replace(execution.GitWithin, trap, ":", 1), "5", "echo done"); code != 0 || out != "done\n" {
+		t.Errorf("exit %d, output %q; want 0, done", code, out)
 	}
 }
