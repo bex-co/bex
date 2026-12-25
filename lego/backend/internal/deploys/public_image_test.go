@@ -68,6 +68,8 @@ func TestGitBackedDeployViewHasNoImage(t *testing.T) {
 		{"rollback row of a repo service without a commit", repo, store.Deploy{ID: "dep-r", Image: built, ImageSHA: "sha256:1", Trigger: "rollback"}, false},
 		{"rollback row of a service on a build source without a commit", linked, store.Deploy{ID: "dep-l", Image: built, ImageSHA: "sha256:1", Trigger: "rollback"}, false},
 		{"restart of a service on an image build source", linked, store.Deploy{ID: "dep-li", Image: "docker.io/traefik/whoami@sha256:2", ImageSHA: "sha256:2", Trigger: "restart"}, true},
+		{"deploy of a service on an image build source", linked, store.Deploy{ID: "dep-lb", BuildID: "bld-1", BuildImage: "docker.io/traefik/whoami:v1.10", ImageSHA: "sha256:2"}, true},
+		{"deploy of a service on a Git build source, no commit on the row", linked, store.Deploy{ID: "dep-lg", BuildID: "bld-1", ImageSHA: "sha256:1"}, false},
 		{"image service deploy", image, store.Deploy{ID: "dep-i", Image: "docker.io/traefik/whoami:v1.10", ImageSHA: "sha256:2"}, true},
 		{"historical image deploy after service switched to git", repo, store.Deploy{ID: "dep-img-hist", Image: "traefik/whoami:v1.10", ImageSHA: "sha256:1699"}, true},
 		{"recorded git repo deploy after service switched to image", image, store.Deploy{ID: "dep-git-hist", Repo: "https://github.com/bex-co/bex", Image: "docker.io/traefik/whoami:v1.10"}, false},
@@ -79,6 +81,26 @@ func TestGitBackedDeployViewHasNoImage(t *testing.T) {
 		}
 		if has := toRenderDeploy(got).Image != nil; has != c.wantImage {
 			t.Errorf("%s: REST image present = %v, want %v", c.name, has, c.wantImage)
+		}
+	}
+}
+
+// w34-routine/640: a deploy of a service on an image build source names the
+// image of the build it ships and the credential that pulls it. A Restart
+// keeps the digest it selected, pulled with the same credential.
+func TestLinkedDeployViewNamesItsBuildsImage(t *testing.T) {
+	const tag, pinned = "docker.io/acme/web:v1", "docker.io/acme/web@sha256:2"
+	linked := &appv1alpha1.App{Spec: appv1alpha1.AppSpec{BuildSource: &appv1alpha1.BuildSourceLink{Name: "bds-1", Image: tag}}}
+	row := store.Deploy{ID: "dep-1", BuildID: "bld-1", BuildImage: tag, BuildCredentialName: "acme-hub", ImageSHA: "sha256:2"}
+	restart := row
+	restart.Image = pinned
+	for _, c := range []struct {
+		row store.Deploy
+		ref string
+	}{{row, tag}, {restart, pinned}} {
+		want := renderDeployImage{Ref: c.ref, Sha: "sha256:2", RegistryCredential: "acme-hub"}
+		if got := toRenderDeploy(view(linked, c.row)).Image; got == nil || *got != want {
+			t.Errorf("image of %+v = %+v, want %+v", c.row, got, want)
 		}
 	}
 }

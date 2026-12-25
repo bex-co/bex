@@ -891,10 +891,11 @@ func (s *PGStore) attachDeployEnds(ctx context.Context, rows []ServiceEventRow) 
 	found, err := s.Pool.Query(ctx,
 		`SELECT d.id, d.end_exit_code, d.end_oom_killed, d.end_timed_out_seconds, d.end_eviction_reason,
 		        d.pre_deploy_exit_code, COALESCE(d.pre_deploy_oom_killed, false), d.failure_reason,
-		        COALESCE(d.build_id, ''), d.repo, d.canceled_by, d.canceled_with_api_key,
+		        COALESCE(d.build_id, ''), COALESCE(src.image, ''), d.repo, d.canceled_by, d.canceled_with_api_key,
 		        d.triggered_with_api_key, d.trigger_user_agent, d.updated_property, d.plan, d.image_sha,
 		        b.exit_code, COALESCE(b.reason_code, ''), COALESCE(b.message, '')
 		 FROM deploys d
+		 LEFT JOIN deploys src ON src.id = 'dep-' || substr(d.build_id, 5)
 		 LEFT JOIN service_event_facts b
 		   ON d.status = $3 AND b.source_key = 'deploy:' || d.id || ':build_ended' AND b.status = $2
 		 WHERE d.id = ANY($1)`, ids, EventStatusFailed, DeployBuildFailed)
@@ -903,7 +904,7 @@ func (s *PGStore) attachDeployEnds(ctx context.Context, rows []ServiceEventRow) 
 	}
 	defer found.Close()
 	for found.Next() {
-		var id, failureReason, buildID, repo, userAgent, updatedProperty, plan, imageSHA string
+		var id, failureReason, buildID, buildImage, repo, userAgent, updatedProperty, plan, imageSHA string
 		var buildReason, buildMessage string
 		var end, preDeployEnd, buildEnd DeployEnd
 		var by DeployCanceler
@@ -911,7 +912,7 @@ func (s *PGStore) attachDeployEnds(ctx context.Context, rows []ServiceEventRow) 
 		if err := found.Scan(
 			&id, &end.ExitCode, &end.OOMKilled, &end.TimedOutSeconds, &end.EvictionReason,
 			&preDeployEnd.ExitCode, &preDeployEnd.OOMKilled, &failureReason,
-			&buildID, &repo, &by.Subject, &by.APIKey, &withAPIKey, &userAgent, &updatedProperty, &plan, &imageSHA,
+			&buildID, &buildImage, &repo, &by.Subject, &by.APIKey, &withAPIKey, &userAgent, &updatedProperty, &plan, &imageSHA,
 			&buildEnd.ExitCode, &buildReason, &buildMessage,
 		); err != nil {
 			return fmt.Errorf("read deploy end reasons: %w", err)
@@ -941,6 +942,9 @@ func (s *PGStore) attachDeployEnds(ctx context.Context, rows []ServiceEventRow) 
 					}
 				}
 				row.DeployBuildID = buildID
+				// The image source build a linked service's deploy ships
+				// (Deploy.BuildImage, w34-routine/640).
+				row.Image = cmp.Or(row.Image, buildImage)
 				row.DeployRepo = repo
 				row.ImageSHA = imageSHA
 			case row.isFailedPreDeployFact():

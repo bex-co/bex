@@ -86,7 +86,7 @@ func (f *fakeDeployStore) CreateDeploy(ctx context.Context, appID, trigger, imag
 	}
 	d := store.Deploy{
 		ID: "dep-recorded", AppID: appID, Trigger: trigger, Image: image, Generation: generation,
-		Commit: commit.Hash, CommitMessage: commit.Message, CommitAuthorAt: commit.AuthorAt, TriggeredBy: triggeredBy,
+		Commit: commit.Hash, CommitMessage: commit.Message, CommitAuthorAt: commit.AuthorAt, BuildID: commit.BuildID, TriggeredBy: triggeredBy,
 	}
 	f.created = append(f.created, d)
 	return d, nil
@@ -121,6 +121,62 @@ func TestOpenCarriesPriorCommit(t *testing.T) {
 	}
 	if got.Trigger != store.TriggerConfigChange {
 		t.Errorf("trigger = %q, want %q", got.Trigger, store.TriggerConfigChange)
+	}
+}
+
+// linkedStore is a liveStore whose build source recorded builds, by image.
+type linkedStore struct {
+	liveStore
+	builds map[string]store.CommitInfo
+}
+
+func (s *linkedStore) LinkedBuild(_ context.Context, _, carrierID, image string) (store.CommitInfo, error) {
+	if carrierID != "bds-src" {
+		return store.CommitInfo{}, fmt.Errorf("build source %q, want bds-src", carrierID)
+	}
+	return s.builds[image], nil
+}
+
+// w34-routine/640: the row of a linked service's release names the build whose
+// image the release runs, never the newest deploy's commit: the live deploy's
+// build for an artifact that deploy runs, else the one that made the image the
+// release selects, or the link when it selects none.
+func TestOpenNamesTheBuildALinkedReleaseShips(t *testing.T) {
+	const linkImage, served = "zot/ws/bds-src@sha256:2", "zot/ws/web@sha256:1"
+	first := store.CommitInfo{Hash: "aaa", BuildID: "bld-1"}
+	second := store.CommitInfo{Hash: "bbb", BuildID: "bld-2"}
+	builds := map[string]store.CommitInfo{served: first, linkImage: second}
+	for _, tc := range []struct {
+		name     string
+		selected string
+		live     store.Deploy
+		builds   map[string]store.CommitInfo
+		want     store.CommitInfo
+	}{
+		{name: "the link's image", live: store.Deploy{ResolvedImage: served, Commit: "aaa", BuildID: "bld-1"}, builds: builds, want: second},
+		{name: "the live build, rerun", selected: served, live: store.Deploy{ResolvedImage: served, Commit: "aaa", BuildID: "bld-1"}, want: first},
+		{name: "a live image source build, rerun", selected: served, live: store.Deploy{ResolvedImage: served, BuildID: "bld-3"}, builds: builds, want: store.CommitInfo{BuildID: "bld-3"}},
+		{name: "a live build its row does not name, rerun", selected: served, live: store.Deploy{ResolvedImage: served, Commit: "aaa"}, builds: builds, want: first},
+		{name: "the service's own build from before the link, rerun", selected: served, live: store.Deploy{ResolvedImage: served, Commit: "aaa"}, want: store.CommitInfo{Hash: "aaa"}},
+		{name: "an image no build recorded", live: store.Deploy{ResolvedImage: served, Commit: "aaa", BuildID: "bld-1"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.live.Status = store.DeployLive
+			ds := &linkedStore{liveStore: liveStore{fakeDeployStore: fakeDeployStore{prior: store.CommitInfo{Hash: "newest"}}, live: []store.Deploy{tc.live}}, builds: tc.builds}
+			a := imageApp()
+			a.Generation, a.Labels[core.LabelTenant] = 6, "tea-1"
+			a.Spec.Image, a.Spec.BuildSource = "", &appv1alpha1.BuildSourceLink{Name: "tea-1-bds-src", Image: linkImage}
+			if tc.selected != "" {
+				a.Spec.ReleaseConfig = &appv1alpha1.ReleaseConfigReference{Generation: 6, Image: tc.selected}
+			}
+			(&Tracker{Store: ds}).Open(context.Background(), Snapshot{appID: "srv-web", generation: 5, rolls: true}, a, store.TriggerConfigChange)
+			if len(ds.created) != 1 {
+				t.Fatalf("deploy rows = %+v, want one", ds.created)
+			}
+			if got := (store.CommitInfo{Hash: ds.created[0].Commit, BuildID: ds.created[0].BuildID}); got != tc.want {
+				t.Fatalf("the row names %+v, want %+v", got, tc.want)
+			}
+		})
 	}
 }
 

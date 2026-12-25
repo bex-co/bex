@@ -613,6 +613,13 @@ type Deploy struct {
 	// "" for an anonymous pull, for a deploy that has not opened its release
 	// and for rows written before it was recorded.
 	RegistryCredentialName string `json:"-"`
+	// BuildImage is the image of the build source build the deploy ships, ""
+	// for a Git build, and BuildCredentialName the build's registry credential.
+	// They are read from that build's row and not kept on this one: Image stays
+	// what the deploy itself selected, which a cancel and a rollback decide by
+	// (w34-routine/640).
+	BuildImage          string `json:"-"`
+	BuildCredentialName string `json:"-"`
 }
 
 type blueprintSyncKey struct{}
@@ -3378,9 +3385,9 @@ func insertDeploy(ctx context.Context, tx pgx.Tx, d *Deploy, replacedReason stri
 	return tx.QueryRow(ctx,
 		`INSERT INTO deploys (id, app_id, trigger, image, repo, branch, runtime, generation, commit, commit_message, commit_author_at, triggered_by, status, overlap_pending, finished_at, cancel_reason, clear_cache, build_id, build_deploy_scope, blueprint_id, blueprint_sync_id, free_plan_transition, triggered_with_api_key, trigger_user_agent, updated_property, plan, registry_credential_name)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, CASE WHEN $13 = $15 THEN clock_timestamp() END, $16, $17, NULLIF($18, ''), $19, NULLIF($20, ''), NULLIF($21, ''), $22, $23, $24, $25, $26, $27)
-		 RETURNING created_at, updated_at, finished_at`,
+		 RETURNING created_at, updated_at, finished_at, `+deployBuildColumns,
 		d.ID, d.AppID, d.Trigger, d.Image, d.Repo, d.Branch, d.Runtime, d.Generation, d.Commit, d.CommitMessage, d.CommitAuthorAt, d.TriggeredBy, d.Status, d.OverlapPending, DeployCanceled, d.CancelReason, d.ClearCache, d.BuildID, d.BuildDeployScope, d.BlueprintID, d.BlueprintSyncID, d.FreePlanTransition, d.TriggeredWithAPIKey, d.TriggerUserAgent, updatedProperty, d.Plan, d.RegistryCredentialName,
-	).Scan(&d.CreatedAt, &d.UpdatedAt, &d.FinishedAt)
+	).Scan(&d.CreatedAt, &d.UpdatedAt, &d.FinishedAt, &d.BuildImage, &d.BuildCredentialName)
 }
 
 // stampTriggerOrigin records on d, a row about to open, whether the request in
@@ -4498,7 +4505,12 @@ func pageKeyset(query string, args []any, table, sortCol, scopeWhere, cursor str
 	return query, args
 }
 
-const deployColumns = `id, app_id, trigger, image, resolved_image, repo, branch, runtime, image_sha, rollback_of, generation, commit, commit_message, commit_author_at, triggered_by, clear_cache, status, overlap_pending, created_at, updated_at, started_at, finished_at, pre_deploy_status, failure_reason, cancel_reason, stall_reason, port_scan_since, port_scan_until, COALESCE(port_scan_found, ''), port_scan_found_at, detected_http_port, COALESCE(build_id, ''), restart_deferred, build_deploy_scope, awaiting_build, end_exit_code, end_oom_killed, end_timed_out_seconds, end_eviction_reason, rollout_started_at, app_started_at, COALESCE(rollout_command, ''), COALESCE(rollout_web_concurrency, 0), COALESCE(rollout_instance_announces, false), rollout_first_exit_at, rollout_first_exit_code, app_restarted_at, app_restart_instances, app_restart_observed_at, live_urls, pre_deploy_started_at, pre_deploy_container_started_at, pre_deploy_finished_at, COALESCE(pre_deploy_command, ''), COALESCE(pre_deploy_native, false), pre_deploy_exit_code, COALESCE(pre_deploy_oom_killed, false), COALESCE(blueprint_id, ''), COALESCE(blueprint_sync_id, ''), free_plan_transition, canceled_by, canceled_with_api_key, COALESCE(clone_lines, ''), clone_access_lost, clone_started_at, clone_checked_out_at, rollback_runtime_note, triggered_with_api_key, trigger_user_agent, plan, registry_credential_name, queued_waits, unpublished_files`
+const deployColumns = `id, app_id, trigger, image, resolved_image, repo, branch, runtime, image_sha, rollback_of, generation, commit, commit_message, commit_author_at, triggered_by, clear_cache, status, overlap_pending, created_at, updated_at, started_at, finished_at, pre_deploy_status, failure_reason, cancel_reason, stall_reason, port_scan_since, port_scan_until, COALESCE(port_scan_found, ''), port_scan_found_at, detected_http_port, COALESCE(build_id, ''), restart_deferred, build_deploy_scope, awaiting_build, end_exit_code, end_oom_killed, end_timed_out_seconds, end_eviction_reason, rollout_started_at, app_started_at, COALESCE(rollout_command, ''), COALESCE(rollout_web_concurrency, 0), COALESCE(rollout_instance_announces, false), rollout_first_exit_at, rollout_first_exit_code, app_restarted_at, app_restart_instances, app_restart_observed_at, live_urls, pre_deploy_started_at, pre_deploy_container_started_at, pre_deploy_finished_at, COALESCE(pre_deploy_command, ''), COALESCE(pre_deploy_native, false), pre_deploy_exit_code, COALESCE(pre_deploy_oom_killed, false), COALESCE(blueprint_id, ''), COALESCE(blueprint_sync_id, ''), free_plan_transition, canceled_by, canceled_with_api_key, COALESCE(clone_lines, ''), clone_access_lost, clone_started_at, clone_checked_out_at, rollback_runtime_note, triggered_with_api_key, trigger_user_agent, plan, registry_credential_name, queued_waits, unpublished_files, ` + deployBuildColumns
+
+// deployBuildColumns are Deploy.BuildImage and Deploy.BuildCredentialName,
+// from the build's own row: its id under the deploy's kind (DeployBuildID).
+const deployBuildColumns = `COALESCE((SELECT b.image FROM deploys b WHERE b.id = 'dep-' || substr(deploys.build_id, 5)), ''),
+	COALESCE((SELECT b.registry_credential_name FROM deploys b WHERE b.id = 'dep-' || substr(deploys.build_id, 5)), '')`
 
 // scanDeploy scans deployColumns, then any extra columns a query appends.
 func scanDeploy(row pgx.Row, extra ...any) (Deploy, error) {
@@ -4509,7 +4521,7 @@ func scanDeploy(row pgx.Row, extra ...any) (Deploy, error) {
 	err := row.Scan(append([]any{&d.ID, &d.AppID, &d.Trigger, &d.Image, &d.ResolvedImage, &d.Repo, &d.Branch, &d.Runtime, &d.ImageSHA, &d.RollbackOf, &d.Generation, &d.Commit, &d.CommitMessage, &d.CommitAuthorAt, &d.TriggeredBy, &d.ClearCache, &d.Status, &d.OverlapPending, &d.CreatedAt, &d.UpdatedAt, &d.StartedAt, &d.FinishedAt, &d.PreDeployStatus, &d.FailureReason, &d.CancelReason, &d.StallReason, &d.PortScanSince, &d.PortScanUntil, &d.PortScanFound, &d.PortScanFoundAt, &d.DetectedHTTPPort, &d.BuildID, &d.Deferred, &d.BuildDeployScope, &d.AwaitingBuild, &d.End.ExitCode, &d.End.OOMKilled, &d.End.TimedOutSeconds, &d.End.EvictionReason,
 		&d.Rollout.StartedAt, &d.Rollout.AppStarts, &d.Rollout.Command, &d.Rollout.WebConcurrency, &d.Rollout.InstanceAnnounces, &d.Rollout.FirstExitAt, &d.Rollout.FirstExitCode, &restartedAt, &restartInstances, &restartObservedAt, &d.LiveURLs,
 		&d.PreDeployRun.StartedAt, &d.PreDeployRun.ContainerStartedAt, &d.PreDeployRun.FinishedAt, &d.PreDeployRun.Command, &d.PreDeployRun.Native,
-		&d.PreDeployRun.ExitCode, &d.PreDeployRun.OOMKilled, &d.BlueprintID, &d.BlueprintSyncID, &d.FreePlanTransition, &d.CanceledBy.Subject, &d.CanceledBy.APIKey, &d.CloneLines, &d.CloneAccessLost, &d.CloneStartedAt, &d.CloneCheckedOutAt, &d.RollbackRuntimeNote, &d.TriggeredWithAPIKey, &d.TriggerUserAgent, &d.Plan, &d.RegistryCredentialName, &d.QueuedWaits, &d.Unpublished}, extra...)...)
+		&d.PreDeployRun.ExitCode, &d.PreDeployRun.OOMKilled, &d.BlueprintID, &d.BlueprintSyncID, &d.FreePlanTransition, &d.CanceledBy.Subject, &d.CanceledBy.APIKey, &d.CloneLines, &d.CloneAccessLost, &d.CloneStartedAt, &d.CloneCheckedOutAt, &d.RollbackRuntimeNote, &d.TriggeredWithAPIKey, &d.TriggerUserAgent, &d.Plan, &d.RegistryCredentialName, &d.QueuedWaits, &d.Unpublished, &d.BuildImage, &d.BuildCredentialName}, extra...)...)
 	for i := range min(len(restartedAt), len(restartInstances)) {
 		var observed time.Time
 		if i < len(restartObservedAt) && restartObservedAt[i] != nil {

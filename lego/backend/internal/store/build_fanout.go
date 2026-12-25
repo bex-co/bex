@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
@@ -386,6 +387,40 @@ func (s *PGStore) ListBuildDeploys(ctx context.Context, tenantID string, buildID
 		out = append(out, d)
 	}
 	return out, rows.Err()
+}
+
+// LinkedBuild is the build of build source carrierID that made image, and its
+// commit: what a release of linked service appID that runs image ships
+// (w34-routine/640). A source saved back to an earlier image, or two builds of
+// one digest, leave several: the one appID deployed last is the one it runs,
+// else the newest. image is the source's own reference, or a digest of it,
+// which names the service's copy of a Git build too. The zero CommitInfo when
+// no build of the source recorded image.
+func (s *PGStore) LinkedBuild(ctx context.Context, appID, carrierID, image string) (CommitInfo, error) {
+	if image == "" {
+		return CommitInfo{}, nil
+	}
+	_, digest, _ := strings.Cut(image, "@")
+	var c CommitInfo
+	var deployID string
+	err := s.Pool.QueryRow(ctx,
+		`SELECT b.id, b.commit, b.commit_message, b.commit_author_at
+		 FROM deploys b
+		 WHERE b.app_id = $2
+		   AND ($3 IN (b.image, b.resolved_image) OR ($4 <> '' AND split_part(b.resolved_image, '@', 2) = $4))
+		 ORDER BY (SELECT max(d.created_at) FROM deploys d
+		           WHERE d.build_id = 'bld-' || substr(b.id, 5) AND d.app_id = $1) DESC NULLS LAST,
+		          b.created_at DESC, b.id DESC
+		 LIMIT 1`, appID, carrierID, image, digest,
+	).Scan(&deployID, &c.Hash, &c.Message, &c.AuthorAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return CommitInfo{}, nil
+	}
+	if err != nil {
+		return CommitInfo{}, classify("deploy", err)
+	}
+	c.BuildID = DeployBuildID(deployID)
+	return c, nil
 }
 
 // CancelAwaitingBuildDeploy closes a single awaiting-build deploy row as

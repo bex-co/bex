@@ -246,12 +246,16 @@ type DeployView struct {
 }
 
 func view(a *appv1alpha1.App, d store.Deploy) DeployView {
-	image, sha, credential := store.PublicImageRef(d.Image), d.ImageSHA, d.RegistryCredentialName
+	// A linked service's deploy names the image, and its credential, of the
+	// image source build it ships (w34-routine/640): Render leaves a deploy's
+	// image out for Git-backed deploys only.
+	ref := cmp.Or(d.Image, d.BuildImage)
+	image, sha, credential := store.PublicImageRef(ref), d.ImageSHA, cmp.Or(d.RegistryCredentialName, d.BuildCredentialName)
 	// Including a config-change or rollback deploy that reuses a built image;
 	// the stored ref stays, because rollback runs it. Classify from the row's
 	// recorded provenance so switching an image service to Git never strips
 	// historical image.{ref,sha} (w36/m834 t004).
-	if store.DeployGitBacked(d.Repo, d.Commit, d.Runtime, d.Image, core.DeploysBuilds(a)) {
+	if store.DeployGitBacked(d.Repo, d.Commit, d.Runtime, ref, core.DeploysBuilds(a)) {
 		image = ""
 	}
 	// A built image has a digest and may have been built with a credential, but

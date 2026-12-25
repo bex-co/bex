@@ -6560,15 +6560,19 @@ func equalDiskFields(a, b *appv1alpha1.DiskSpec) bool {
 }
 
 // recordRelease records the deploy row of the release a Blueprint sync or an
-// image source's edit stamped on a, building commit; a nil Store or an
-// unmanaged App records nothing. A failed insert is logged, not returned, as
-// after any App write that rolls a release (rollout.Tracker.Open): the change
-// is live by then, and a caller told it failed would find nothing left to
-// retry.
+// image source's edit stamped on a: building commit, or for a service linked
+// to a build source, shipping the build whose image its link names
+// (w34-routine/640). A nil Store or an unmanaged App records nothing. A failed
+// insert is logged, not returned, as after any App write that rolls a release
+// (rollout.Tracker.Open): the change is live by then, and a caller told it
+// failed would find nothing left to retry.
 func (s *Service) recordRelease(ctx context.Context, a *appv1alpha1.App, trigger string, release int64, commit store.CommitInfo, triggeredBy string) {
 	id := s.blueprintIntentRow(a)
 	if id == "" {
 		return
+	}
+	if link := a.Spec.BuildSource; link != nil {
+		commit = rollout.LinkedBuild(ctx, s.Store, id, a, link.Image)
 	}
 	// a carries the written spec, and the status its instances run.
 	rowCtx := store.WithReleasePlan(store.WithAdoptedRelease(ctx, a), a)

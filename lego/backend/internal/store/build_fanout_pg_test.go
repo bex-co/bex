@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -508,6 +509,91 @@ func TestPGListBuildDeploys(t *testing.T) {
 	}
 	if none, err := s.ListBuildDeploys(ctx, tenant.ID, nil); err != nil || none != nil {
 		t.Fatalf("no builds' deploys = %+v, %v; want none", none, err)
+	}
+}
+
+// w34-routine/640: an image names the build of the source that made it, by the
+// source's own reference or by the digest the service's copy keeps. Several
+// builds of one image leave the one the service deployed last, else the
+// newest. A deploy of an image source's build reads that build's image and
+// credential.
+func TestPGLinkedBuildIsTheBuildTheServiceRuns(t *testing.T) {
+	s, pool, tenant := agentSessionPGStore(t, "linked-build")
+	ctx := context.Background()
+	digest := func(c string) string { return "@sha256:" + strings.Repeat(c, 64) }
+	app := func(a App) App {
+		t.Helper()
+		a.TenantID, a.Image, a.Branch, a.Port, a.Replicas, a.Tier = tenant.ID, "docker.io/acme/web:v1", "main", 80, 1, "free"
+		a, err := s.CreateApp(ctx, a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	carrierID, otherID := ids.New(ids.BuildSource), ids.New(ids.BuildSource)
+	carrier := app(App{ID: carrierID, Name: carrierID, DisplayName: "src", Type: TypeBuildSource})
+	other := app(App{ID: otherID, Name: otherID, DisplayName: "other", Type: TypeBuildSource})
+	web := app(App{Name: "web-linked-build", Type: "web_service"})
+	generation := int64(1)
+	build := func(source App, image, resolved, commit string) string {
+		t.Helper()
+		generation++
+		d, err := s.CreateDeploy(ctx, source.ID, TriggerAPI, image, generation, CommitInfo{Hash: commit, Message: "m-" + commit}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `UPDATE deploys SET status = $2, overlap_pending = false, resolved_image = $3, registry_credential_name = $4, finished_at = now() WHERE id = $1`,
+			d.ID, DeployLive, resolved, "hub"); err != nil {
+			t.Fatal(err)
+		}
+		return DeployBuildID(d.ID)
+	}
+	ships := func(buildID string) Deploy {
+		t.Helper()
+		generation++
+		d, err := s.CreateDeploy(ctx, web.ID, TriggerAPI, "", generation, CommitInfo{BuildID: buildID}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	check := func(what, image, wantBuild, wantCommit string) {
+		t.Helper()
+		got, err := s.LinkedBuild(ctx, web.ID, carrier.ID, image)
+		if err != nil || got.BuildID != wantBuild || got.Hash != wantCommit || (wantCommit != "" && got.Message != "m-"+wantCommit) {
+			t.Errorf("%s = %+v, %v; want build %q at %q", what, got, err, wantBuild, wantCommit)
+		}
+	}
+
+	gitImage := "zot.svc:5000/ws/src"
+	a1 := build(carrier, "", gitImage+digest("a"), "aaa")
+	b1 := build(carrier, "", gitImage+digest("b"), "bbb")
+	a2 := build(carrier, "", gitImage+digest("a"), "ccc") // the same content again
+	build(other, "", gitImage+digest("d"), "ddd")
+	check("an image two builds made, never deployed", gitImage+digest("a"), a2, "ccc")
+	ships(a1)
+	ships(b1)
+	check("an image two builds made", gitImage+digest("a"), a1, "aaa")
+	check("the service's own copy", "zot.svc:5000/ws/web"+digest("b"), b1, "bbb")
+	check("another source's build", gitImage+digest("d"), "", "")
+	check("no image", "", "", "")
+
+	v1 := build(carrier, "docker.io/acme/web:v5", "docker.io/acme/web:v5", "")
+	v2 := build(carrier, "docker.io/acme/web:v6", "docker.io/acme/web:v6", "")
+	check("an image source's older image", "docker.io/acme/web:v5", v1, "")
+	check("an image source's image", "docker.io/acme/web:v6", v2, "")
+	opened := ships(v1)
+	read, err := s.GetDeploy(ctx, web.ID, opened.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []Deploy{opened, read} {
+		if d.Image != "" || d.BuildImage != "docker.io/acme/web:v5" || d.BuildCredentialName != "hub" {
+			t.Errorf("deploy of an image source's build = image %q, build image %q with %q", d.Image, d.BuildImage, d.BuildCredentialName)
+		}
+	}
+	if git, err := s.GetDeploy(ctx, web.ID, ships(b1).ID); err != nil || git.BuildImage != "" {
+		t.Errorf("deploy of a Git build names image %q, %v; want none", git.BuildImage, err)
 	}
 }
 

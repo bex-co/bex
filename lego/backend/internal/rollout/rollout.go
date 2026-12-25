@@ -560,26 +560,13 @@ func (t *Tracker) Open(ctx context.Context, snapshot Snapshot, a *appv1alpha1.Ap
 	// metadata.generation on the patch; the fake client used off-cluster and in
 	// tests has not (deploys.patchedGeneration, the same monotonic fallback).
 	generation := max(a.Generation, snapshot.generation+1)
-	// Carry the prior release's commit onto config_change (and any other
-	// Tracker-opened) rows so history still answers "what code is live?".
-	// Read here — not inside CreateDeploy — so callers that pass empty
-	// intentionally keep "none". Image-backed apps with no prior commit stay
-	// empty; never synthesize one.
-	commit := store.CommitInfo{}
-	if prior, err := t.Store.LatestDeployCommit(ctx, snapshot.appID); err != nil {
-		log.Printf("rollout: prior commit for %s: %v", a.Name, err)
-	} else if prior.Hash != "" {
-		commit = prior
-	}
 	// A release selecting an existing artifact (w4/m180) records that image, so
-	// history shows no build, and the commit the artifact was built from.
-	image := a.Spec.Image
+	// history shows no build.
+	image, selected := a.Spec.Image, ""
 	if ref := a.Spec.ReleaseConfig; ref != nil && ref.Generation == generation && ref.Image != "" {
-		image = ref.Image
-		if live, err := t.ServedRelease(ctx, a); err == nil && live != nil && live.ResolvedImage == ref.Image && live.Commit != "" {
-			commit = live.CommitInfo()
-		}
+		image, selected = ref.Image, ref.Image
 	}
+	commit := t.releaseSource(ctx, snapshot.appID, a, selected)
 	// The plan the release runs, and whether it moves the service off the
 	// paid plan its instances ran: the deploy page's "Updated to a free
 	// compute plan" (w1/m659, w5/m930).
@@ -597,6 +584,61 @@ func (t *Tracker) Open(ctx context.Context, snapshot Snapshot, a *appv1alpha1.Ap
 	if opened, ok := ctx.Value(openedDeployKey{}).(*string); ok {
 		*opened = d.ID
 	}
+}
+
+// releaseSource is what the release a's patch opens was built from, so history
+// still answers "what code is live?": its commit, and for a service linked to a
+// build source the build it ships. selected is the existing artifact the
+// release reruns, "" for the image a's spec names. Open reads it, not
+// CreateDeploy, so callers that pass an empty commit intentionally keep "none".
+//
+// An artifact the live deploy runs was built from what that deploy names. A
+// linked service otherwise ships the build whose image its spec names, which
+// is neither always the source's current build nor, after a rollback, the
+// newest deploy's (w34-routine/640). Any other release carries the newest
+// commit; an image-backed App with none stays empty, never synthesized.
+func (t *Tracker) releaseSource(ctx context.Context, appID string, a *appv1alpha1.App, selected string) store.CommitInfo {
+	link := a.Spec.BuildSource
+	var commit store.CommitInfo
+	if selected != "" {
+		if live, err := t.ServedRelease(ctx, a); err == nil && live != nil && live.ResolvedImage == selected {
+			commit = live.CommitInfo()
+			commit.BuildID = live.BuildID
+		}
+		if commit.BuildID != "" || (commit.Hash != "" && link == nil) {
+			return commit
+		}
+	}
+	if link != nil {
+		if build := LinkedBuild(ctx, t.Store, appID, a, cmp.Or(selected, link.Image)); build.BuildID != "" {
+			return build
+		}
+		return commit
+	}
+	prior, err := t.Store.LatestDeployCommit(ctx, appID)
+	if err != nil {
+		log.Printf("rollout: prior commit for %s: %v", a.Name, err)
+	}
+	return prior
+}
+
+// LinkedBuild is the build source build, with its commit, that a release of
+// linked service a running image ships, for its deploy row to name. st is the
+// control-plane store. The zero CommitInfo when no build recorded image, or st
+// keeps none; a failed read is logged, since a row that names no build is
+// better than no row.
+func LinkedBuild(ctx context.Context, st any, appID string, a *appv1alpha1.App, image string) store.CommitInfo {
+	builds, ok := st.(interface {
+		LinkedBuild(ctx context.Context, appID, carrierID, image string) (store.CommitInfo, error)
+	})
+	if !ok {
+		return store.CommitInfo{}
+	}
+	build, err := builds.LinkedBuild(ctx, appID, core.BuildSourceIDOf(a), image)
+	if err != nil {
+		log.Printf("rollout: build source build of %s: %v", a.Name, err)
+	}
+	return build
 }
 
 // updatedProperty compares only the user-facing settings that can open this
