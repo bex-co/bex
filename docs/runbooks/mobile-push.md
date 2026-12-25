@@ -113,7 +113,7 @@ Logout clears local inbox and badge state first and never waits for the network.
 
 Revoking the mobile app under Settings → Connected agents (or everything, with **Disconnect all**), or with `/api revoke-oauth-grant` ([runbook](oauth-grant-cutoff.md)), revokes the push registrations of all the member's phones on the server. This is the path for a lost phone: it needs nothing from the phone.
 
-Opting in again obtains a token and registers as usual. A sign-in during the cleanup registers after it.
+Opting in again obtains a token and registers as usual. A sign-in during the cleanup registers after it. Registering again after a sign-out or a workspace switch restarts the registration's `createdAt`, and an event from before that is not sent to the phone.
 
 ## 4. Delivery and receipt operations
 

@@ -68,6 +68,10 @@ type DevicePushSubscription struct {
 // token digest lock serializes account-switch races for the same provider
 // capability. A token moved to another member/device revokes its old row before
 // activation.
+//
+// created_at starts the stretch the device may be alerted for, as in
+// UpsertWebPushSubscription: registering a revoked device again restarts it,
+// and refreshing an active one, with a rotated token too, keeps it.
 func (s *PGStore) UpsertDevicePushSubscription(ctx context.Context, sub DevicePushSubscription) (DevicePushSubscription, error) {
 	digest := pushTokenDigest(sub.Provider, sub.Token)
 	tx, err := s.Pool.Begin(ctx)
@@ -132,6 +136,8 @@ func (s *PGStore) UpsertDevicePushSubscription(ctx context.Context, sub DevicePu
 			token = EXCLUDED.token,
 			token_digest = EXCLUDED.token_digest,
 			preference_id = EXCLUDED.preference_id,
+			created_at = CASE WHEN device_push_subscriptions.revoked_at IS NULL
+				THEN device_push_subscriptions.created_at ELSE now() END,
 			revoked_at = NULL,
 			updated_at = now(),
 			last_registered_at = now()

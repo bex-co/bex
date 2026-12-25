@@ -246,3 +246,57 @@ func TestPGStoreDevicePushSubscriptions(t *testing.T) {
 		t.Fatalf("quota race errors = %v, want exactly one subject-limit refusal", errs)
 	}
 }
+
+// Alerts are for what happens while the phone is registered: registering it
+// again after a sign-out or a workspace switch starts a new stretch, and a
+// refresh, with a rotated token too, keeps the one it has.
+func TestPGStoreDevicePushRegistrationStretch(t *testing.T) {
+	st, _ := byIDRoutingStore(t)
+	ctx := context.Background()
+	stamp := fmt.Sprintf("%d", time.Now().UnixNano())
+	alice := "push-stretch-" + stamp
+	var workspaces []string
+	for _, name := range []string{"a", "b"} {
+		tenant, err := st.CreateWorkspace(ctx, "push-stretch-"+name+"-"+stamp, PlanHobby, alice)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = st.DeleteTenant(context.Background(), tenant.ID) })
+		workspaces = append(workspaces, tenant.ID)
+	}
+	register := func(workspace, token string) DevicePushSubscription {
+		t.Helper()
+		sub, err := st.UpsertDevicePushSubscription(ctx, DevicePushSubscription{
+			TenantID: workspace, Subject: alice, DeviceID: "phone", SessionID: "session",
+			Provider: "expo", Platform: "ios", Token: "ExponentPushToken[" + token + "-" + stamp + "]",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sub
+	}
+	restarted := func(after string, again, before DevicePushSubscription) {
+		t.Helper()
+		if !again.CreatedAt.After(before.CreatedAt) || !again.CreatedAt.Equal(again.LastRegisteredAt) {
+			t.Errorf("registering again after %s: created_at = %v, before %v, registered %v",
+				after, again.CreatedAt, before.CreatedAt, again.LastRegisteredAt)
+		}
+	}
+
+	first := register(workspaces[0], "one")
+	for _, token := range []string{"one", "rotated"} {
+		if refreshed := register(workspaces[0], token); !refreshed.CreatedAt.Equal(first.CreatedAt) {
+			t.Errorf("a refresh with token %q moved created_at from %v to %v", token, first.CreatedAt, refreshed.CreatedAt)
+		}
+	}
+
+	if ended, err := st.RevokeDevicePushSession(ctx, alice, "phone", "session"); err != nil || len(ended) != 1 {
+		t.Fatalf("sign-out revoked %v, %v", ended, err)
+	}
+	signedIn := register(workspaces[0], "rotated")
+	restarted("a sign-out", signedIn, first)
+
+	// One phone has one token, so the other workspace's registration takes it.
+	register(workspaces[1], "rotated")
+	restarted("a workspace switch", register(workspaces[0], "rotated"), signedIn)
+}
