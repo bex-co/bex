@@ -46,6 +46,8 @@ RECORDER = r'''#!/usr/bin/env python3
 import json, os, pathlib, sys
 name = pathlib.Path(sys.argv[0]).name
 here = pathlib.Path(os.environ["FAKE"])
+if name == "osascript" and "-l" not in sys.argv:
+    sys.exit(print((here / "front").read_text()))
 stdin = sys.stdin.read() if name == "osascript" else ""
 (here / (name + ".json")).write_text(json.dumps({"argv": sys.argv[1:], "stdin": stdin}))
 if name == "osascript" and "FAKE_MEANWHILE" in os.environ:
@@ -68,6 +70,7 @@ import os, pathlib, sys
 assert sys.argv[1:] == ["-o", "comm=", "-p", "99994"], sys.argv
 print((pathlib.Path(os.environ["FAKE"]) / "holder").read_text())
 '''
+HOLDER, OTHER = "99994", "1"
 SECURITY_AGENT = "/System/Library/Security.framework/SecurityAgent.bundle/Contents/MacOS/SecurityAgent"
 XCODEBUILD = r'''#!/usr/bin/env python3
 import json, os, pathlib, sys
@@ -264,27 +267,33 @@ class QAMobileTest(unittest.TestCase):
             self.assertEqual(self.helper(*command).returncode, 0, command)
 
     def test_a_password_dialog_is_named_and_gets_no_events(self):
-        (self.root / "holder").write_text(SECURITY_AGENT)
-        for command in (("unlocked",), ("type", "x"), ("key", "return")):
-            result = self.helper(*command)
-            self.assertEqual(result.returncode, 1, command)
-            self.assertIn("SecurityAgent shows a macOS password dialog", result.stderr)
-            self.assertIn("the user must answer or close its dialog", result.stderr)
-        self.assertFalse((self.root / "osascript.json").exists())
-        self.assertEqual(self.helper("tap", "1", "2").returncode, 0)
+        for holder, front in ((SECURITY_AGENT, OTHER), (SECURITY_AGENT, HOLDER), ("/usr/bin/osascript", OTHER)):
+            (self.root / "holder").write_text(holder)
+            (self.root / "front").write_text(front)
+            for command in (("unlocked",), ("type", "x"), ("key", "return")):
+                result = self.helper(*command)
+                self.assertEqual(result.returncode, 1, (holder, command))
+                self.assertIn(f"{Path(holder).name} shows a password dialog", result.stderr)
+                self.assertIn("the user must answer or close the dialog", result.stderr)
+            self.assertFalse((self.root / "osascript.json").exists())
+            self.assertEqual(self.helper("tap", "1", "2").returncode, 0)
         (self.root / "holder").unlink()
         for command in (("unlocked",), ("type", "x"), ("key", "return")):
             self.assertEqual(self.helper(*command).returncode, 0, command)
 
-    def test_secure_entry_that_is_not_known_to_stop_the_keys_is_not_refused(self):
-        # The Simulator may take it for a password field inside it. An empty name is a process that has just ended.
-        for holder in ("/Applications/Xcode.app/Contents/Developer/Applications/Simulator.app/Contents/MacOS/Simulator",
-                       "/Applications/iTerm.app/Contents/MacOS/iTerm2", ""):
-            (self.root / "holder").write_text(holder)
-            self.assertEqual(self.helper("unlocked").returncode, 0, holder)
-            self.assertEqual(self.helper("type", "x").returncode, 0, holder)
+    def test_the_app_in_front_is_refused_only_if_it_keeps_secure_entry_behind_the_simulator(self):
+        terminal = "/Applications/iTerm.app/Contents/MacOS/iTerm2"
+        for meanwhile, code in (("holder=", 0), (f"front={OTHER}", 1)):
+            (self.root / "holder").write_text(terminal)
+            (self.root / "front").write_text(HOLDER)
+            self.assertEqual(self.helper("unlocked").returncode, 0)
+            result = self.helper("type", "x", FAKE_MEANWHILE=meanwhile)
+            self.assertEqual(result.returncode, code, meanwhile)
+            self.assertEqual("iTerm2 shows a password dialog or has secure" in result.stderr, bool(code))
+            self.assertEqual("typed" in result.stdout, not code)
 
     def test_a_lock_or_a_dialog_that_comes_while_typing_is_named(self):
+        (self.root / "front").write_text(OTHER)
         another = "Error: QA: another app took the front"
         for meanwhile, reason in (("locked=", "screen is locked"), (f"holder={SECURITY_AGENT}", "password dialog")):
             for error in ({"FAKE_ERROR": another}, {}):  # the Simulator can stay in front behind a dialog

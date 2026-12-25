@@ -25,7 +25,7 @@ Arguments: `wN` (target workstream, default `w6`), journey names from § 3, a de
 
 Sync and record as the CLI skill's § 0 does, plus the deployed pin as `../qa-find-bugs-mcp/SKILL.md` § 0 does.
 
-1. **Screen lock and password dialogs.** Run `python3 scripts/qa-mobile.py unlocked` before building anything. Exit 1 means that the Mac is locked, or that macOS shows a password dialog, such as another program's keychain request (`SecurityAgent`). `type` and `key` cannot work then, while `tap`, `drag`, `screenshot` and `xcrun simctl` still do. Never unlock the Mac or keep it awake, and never answer, close or type into the dialog; ask the user if they are there. Until then cover what needs no typing:
+1. **Screen lock and password dialogs.** Run `python3 scripts/qa-mobile.py unlocked` before building anything. Exit 1 means that the Mac is locked, or that a password dialog is open on it: a keychain request (`SecurityAgent`), or another program's own, which the message names. `type` and `key` cannot work then, while `tap`, `drag`, `screenshot` and `xcrun simctl` still do. Never unlock the Mac or keep it awake, and never answer, close or type into the dialog; ask the user if they are there. Until then cover what needs no typing:
 
    - signed out: the sign-in screen, canceling its alert, the sheet opening, invites and links, large text and dark mode;
    - signed in: only when the app already holds a session, the parts of each journey that taps, scrolling and links reach.
@@ -63,7 +63,7 @@ Keep screenshots, named `qa-<yyyymmdd>-<nonce>-<journey>-<n>.png`, under the git
 
 The app's own OAuth flow is the first journey. Never copy a keychain, inject a session or stub the API to get past it: a fake session is not evidence.
 
-1. Tap **Continue securely**, then **Continue** on the system alert. The dashboard login opens in the browser sheet with Email focused. To cancel the alert instead, tap **Cancel**: the app returns to its sign-in screen.
+1. Tap **Continue securely**, then **Continue** on the system alert. The dashboard login opens in the browser sheet with Email focused. To cancel the alert instead, tap **Cancel**: the app returns to its sign-in screen. The app refuses a sign-in approved more than ten minutes after this step, so do any waiting before it.
 2. `bash scripts/qa-login.sh --type-field email`, tap the Password field, and check in a screenshot that Password has the focus and Email holds the email.
 3. Note the time (`date -u +%Y-%m-%dT%H:%M:%SZ`) for § 5. Then `bash scripts/qa-login.sh --type-field password` and `python3 scripts/qa-mobile.py key return`, with no screenshot between them. Each command replaces the focused field's content, so a password typed into Email would be on screen: if step 2's focus was wrong, run `--type-field email` there again before any screenshot.
 4. Take a screenshot. If iOS asks **Save Password?**, tap **Not Now**, never **Save**: a saved password stays in the simulator and fills itself in next time. On **Authorize access**, drag up until **Approve** is clear of the browser's toolbar and tap it. Control then returns to the app on its own. Relaunch it (`xcrun simctl terminate` and `launch`) and check that it is still signed in.
