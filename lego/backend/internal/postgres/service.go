@@ -771,7 +771,7 @@ func storageFullRecorded(d *appv1alpha1.Database) bool {
 	return false
 }
 
-// storageFullDownStatus is pgView's unhealthy-full predicate, shared with
+// storageFullDownStatus is ServedStatus's unhealthy-full predicate, shared with
 // requireQueryable so the SQL refusal names exactly the served state: a
 // running database the operator found full that is down serves unavailable
 // with the storage-full reason (w6/m730 t005), whether its raw status is a
@@ -812,6 +812,29 @@ func dbStatus(d *appv1alpha1.Database) string {
 		}
 		return core.DatastoreNotReadyStatus(d.Status.Provisioned)
 	}
+}
+
+// ServedStatus is the databaseStatus every read of d answers: dbStatus under
+// what outranks it. A Blueprint apply answers it too, so a caller can compare
+// its answer with get_postgres's (w34-routine/608).
+func ServedStatus(d *appv1alpha1.Database) string {
+	if !d.DeletionTimestamp.IsZero() {
+		return "deleting"
+	}
+	status := dbStatus(d)
+	// Suspension outranks readiness so status matches Render's databaseStatus
+	// enum (the pinned CLI prints Status and omits Suspended in text mode —
+	// w5/061). A terminal recovery failure still wins.
+	if d.Spec.Suspended && status != core.DatastoreRecoveryFailed {
+		return "suspended"
+	}
+	// A running database the operator found full that is down is unhealthy,
+	// not restarting (w6/m730 t005): CloudNativePG restarts a PostgreSQL that
+	// has no WAL space in a loop.
+	if storageFullDownStatus(d, status) {
+		return "unavailable"
+	}
+	return status
 }
 
 // recoveryReason reports a recovery that has never served whose Ready
@@ -872,25 +895,9 @@ func pgView(d *appv1alpha1.Database) PostgresView {
 	if version == "" {
 		version = d.Spec.Version
 	}
-	status := dbStatus(d)
-	// Suspension outranks readiness so status matches Render's databaseStatus
-	// enum (the pinned CLI prints Status and omits Suspended in text mode —
-	// w5/061). A terminal recovery failure and deleting still win.
-	if d.Spec.Suspended && status != core.DatastoreRecoveryFailed {
-		status = "suspended"
-	}
-	if !d.DeletionTimestamp.IsZero() {
-		status = "deleting"
-	}
-	// A running database the operator found full that is down is unhealthy,
-	// not restarting (w6/m730 t005): CloudNativePG restarts a PostgreSQL that
-	// has no WAL space in a loop.
-	storageFullDown := storageFullDownStatus(d, status)
-	if storageFullDown {
-		status = "unavailable"
-	}
+	status := ServedStatus(d)
 	var reason, reasonCode string
-	if storageFullDown {
+	if storageFullDownStatus(d, status) {
 		reason, reasonCode = storageFullUnavailableReason, reasonCodeStorageFullUnavailable
 	} else if status == "unavailable" || status == core.DatastoreRecoveryFailed {
 		reason, reasonCode = core.DatastoreStatusReason(d.Status.Conditions, "database", unavailableReasons)

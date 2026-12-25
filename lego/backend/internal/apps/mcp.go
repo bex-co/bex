@@ -755,8 +755,8 @@ type deployArgs struct {
 // groups one call converged (env groups and databases applied first, then
 // services — dependents reference them via fromGroup/fromDatabase). A
 // single-service render.yaml returns a one-element services list and nothing
-// else. Poll each service to a live URL via get_service; poll databases via
-// get_postgres.
+// else. Poll each service to a live URL via get_service, databases via
+// get_postgres and key values via get_key_value.
 type renderStack struct {
 	Services  []renderService     `json:"services"`
 	Databases []StackDatabaseView `json:"databases,omitempty"`
@@ -1282,7 +1282,7 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "deploy",
 		Title:       "Deploy Blueprint stack",
-		Description: "Deploy a project from a git repo and render.yaml content in one call. A Blueprint may declare a whole stack — several services (web/worker/cron) plus managed databases, wired by fromDatabase env references — and one call converges all of it, databases first. Validation is all-or-nothing: one invalid entry rejects the whole deploy. Re-applying unchanged content is an idempotent no-op (changed services redeploy, unchanged ones don't). Returns the services (poll each to a live url via get_service) and databases (poll via get_postgres). In a protectedStatus=protected Environment only a workspace Admin may create or move a resource, or change environment variables, maintenance mode or inbound IP rules (PROTECTED_ENVIRONMENT_ADMIN_REQUIRED); other changes to an existing service need no Admin, and no confirm phrase is needed.",
+		Description: "Deploy a project from a git repo and render.yaml content in one call. A Blueprint may declare a whole stack — several services (web/worker/cron) plus managed databases, wired by fromDatabase env references — and one call converges all of it, databases first. Validation is all-or-nothing: one invalid entry rejects the whole deploy. Re-applying unchanged content is an idempotent no-op (changed services redeploy, unchanged ones don't). Returns the services (poll each to a live url via get_service), databases (poll via get_postgres) and keyValues (poll via get_key_value); a database's or key value's status is the one its tool answers. In a protectedStatus=protected Environment only a workspace Admin may create or move a resource, or change environment variables, maintenance mode or inbound IP rules (PROTECTED_ENVIRONMENT_ADMIN_REQUIRED); other changes to an existing service need no Admin, and no confirm phrase is needed.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in deployArgs) (*mcp.CallToolResult, renderStack, error) {
 		res, err := s.DeployStack(ctx, DeployRequest{Repo: in.Repo, Branch: in.Branch, Manifest: in.BexYAML, Confirm: in.Confirm})
 		if err != nil {
@@ -1722,7 +1722,7 @@ func (s *Service) registerBlueprintTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "sync_blueprint",
 		Title:       "Sync Blueprint",
-		Description: "Re-apply a Blueprint by pulling render.yaml from its Git repo (or from the stored manifest if no repo). Pass commitId+path from a prior preview_blueprint to pin the reviewed revision (branch moves cannot silently apply unreviewed bytes); omit commitId to resolve the current branch HEAD. Records a sync run. Returns {blueprint, stack: {services, databases?, keyValues?, envGroups?, buildSources?}, detachedResources: [{id, name, type}]}: services are the objects get_service returns, a kind the file does not declare is left out, and detachedResources are the resources this sync stopped managing, which keep running.",
+		Description: "Re-apply a Blueprint by pulling render.yaml from its Git repo (or from the stored manifest if no repo). Pass commitId+path from a prior preview_blueprint to pin the reviewed revision (branch moves cannot silently apply unreviewed bytes); omit commitId to resolve the current branch HEAD. Records a sync run. Returns {blueprint, stack: {services, databases?, keyValues?, envGroups?, buildSources?}, detachedResources: [{id, name, type}]}: services are the objects get_service returns, the status of a database or key value is the one get_postgres or get_key_value answers, a kind the file does not declare is left out, and detachedResources are the resources this sync stopped managing, which keep running.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in syncBlueprintArgs) (*mcp.CallToolResult, renderBlueprintSync, error) {
 		res, err := s.syncBlueprintAsSent(ctx, in.ID, core.NamedWorkspace(ctx), sentBlueprintSync{
 			BexYAML: in.BexYAML, CommitID: in.CommitID, Path: in.Path, Repo: in.Repo, Confirm: in.Confirm})

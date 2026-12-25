@@ -282,8 +282,8 @@ type EnvironmentAssigner interface {
 // StackResult is the set of resources one stack deploy created (or converged):
 // env groups first (fromGroup links need them), then databases (dependents
 // reference them via fromDatabase), then services. Datastores and services are
-// individually pollable to Ready via their status. Every resource kind the
-// validation plan can act on is reported back (w6/064) — envGroups is a bex
+// individually pollable via their status. Every resource kind the validation
+// plan can act on is reported back (w6/064) — envGroups is a bex
 // name choice: Render's public API declares no blueprint apply-result shape
 // (its sync object carries only id/commit/state), so the field follows the
 // GET /v1/env-groups vocabulary. REST and MCP answer it as renderStack, whose
@@ -299,13 +299,13 @@ type StackResult struct {
 }
 
 // StackDatabaseView is the minimal managed-Postgres projection a stack deploy
-// returns — enough for an agent to poll (stable id + name + phase). The full Render-shaped
+// returns — enough for an agent to poll (stable id + name + status). The full Render-shaped
 // postgres object (connection info, replicas) is the postgres feature's
 // get_postgres / GET /v1/postgres/{id} surface; a stack deploy does not duplicate it.
 type StackDatabaseView struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
-	Status string `json:"status"` // Database phase (Pending|Provisioning|Ready|Failed)
+	Status string `json:"status"` // postgres.ServedStatus, as get_postgres answers it
 
 	ref databaseRef
 }
@@ -325,7 +325,7 @@ func databaseRefOf(d *appv1alpha1.Database) databaseRef {
 type StackKeyValueView struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
-	Status string `json:"status"`
+	Status string `json:"status"` // keyvalue.ServedStatus, as get_key_value answers it
 }
 
 // StackEnvGroupView is the minimal env-group projection a stack deploy returns
@@ -6999,9 +6999,9 @@ func settleBlueprintKeyValue(live *appv1alpha1.KeyValue, next *appv1alpha1.KeyVa
 }
 
 func stackKeyValueView(kv *appv1alpha1.KeyValue) StackKeyValueView {
-	return StackKeyValueView{ID: kv.Name, Name: kv.Spec.Name, Status: string(kv.Status.Phase)}
+	return StackKeyValueView{ID: kv.Name, Name: kv.Spec.Name, Status: keyvalue.ServedStatus(kv)}
 }
 
 func stackDatabaseView(d *appv1alpha1.Database) StackDatabaseView {
-	return StackDatabaseView{ID: d.Name, Name: d.Spec.Name, Status: string(d.Status.Phase), ref: databaseRefOf(d)}
+	return StackDatabaseView{ID: d.Name, Name: d.Spec.Name, Status: postgres.ServedStatus(d), ref: databaseRefOf(d)}
 }

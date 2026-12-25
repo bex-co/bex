@@ -18,6 +18,7 @@ package apps
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -30,9 +31,13 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/envgroups"
 	"github.com/bex-co/bex/lego/backend/internal/envgroups/envgroupstest"
 	"github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/keyvalue"
+	"github.com/bex-co/bex/lego/backend/internal/postgres"
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 const detachReplacementManifest = `services:
@@ -42,7 +47,7 @@ const detachReplacementManifest = `services:
     image: {url: nginx:1}
 `
 
-func detachSurfaceMCP(t *testing.T, svc *Service) func(string, map[string]any) (map[string]any, bool) {
+func detachSurfaceMCP(t *testing.T, svc interface{ RegisterMCP(*mcp.Server) }) func(string, map[string]any) (map[string]any, bool) {
 	t.Helper()
 	server := mcp.NewServer(&mcp.Implementation{Name: "detach-test", Version: "0"}, nil)
 	svc.RegisterMCP(server)
@@ -365,6 +370,116 @@ func TestBlueprintDeployAnswersTheServiceObjectReadsAnswer(t *testing.T) {
 			svc, _ := connectionService(t)
 			assertStackAnswersReads(t, svc, surface, deployBlueprintOnSurface(t, svc, surface, serviceObjectManifest))
 		})
+	}
+}
+
+// datastoreStatusManifest declares one database and one Key Value per name.
+func datastoreStatusManifest(names ...string) string {
+	databases, stores := "databases:\n", "services:\n"
+	for _, name := range names {
+		databases += "  - {name: db-" + name + ", plan: 0.5c-1g, ipAllowList: []}\n"
+		stores += "  - {name: kv-" + name + ", type: keyvalue, plan: starter, ipAllowList: []}\n"
+	}
+	return databases + stores
+}
+
+// readDatastoreStatus is the status the surface's own read answers for a
+// database (dpg-) or a Key Value (red-).
+func readDatastoreStatus(t *testing.T, svc *Service, surface, id string) any {
+	t.Helper()
+	var reads interface {
+		RegisterREST(*http.ServeMux)
+		RegisterMCP(*mcp.Server)
+	} = &postgres.Service{Base: svc.Base}
+	path, tool, arg := "/v1/postgres/", "get_postgres", "postgresId"
+	if strings.HasPrefix(id, "red-") {
+		reads, path, tool, arg = &keyvalue.Service{Base: svc.Base}, "/v1/key-value/", "get_key_value", "keyValueId"
+	}
+	if surface == "MCP" {
+		got, refused := detachSurfaceMCP(t, reads)(tool, map[string]any{arg: id})
+		if refused {
+			t.Fatalf("%s %s refused: %v", tool, id, got)
+		}
+		return got["status"]
+	}
+	mux := http.NewServeMux()
+	reads.RegisterREST(mux)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path+id, nil).WithContext(ownershipCtx()))
+	var got map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("GET %s%s: %d %s", path, id, rec.Code, rec.Body)
+	}
+	return got["status"]
+}
+
+// serveDatastores reports every datastore as the operator does once it serves,
+// and suspends the ones named *-suspended, which stay Ready.
+func serveDatastores(t *testing.T, svc *Service) {
+	t.Helper()
+	ctx := ownershipCtx()
+	conditions := func(suspended bool) []metav1.Condition {
+		reason := "Ready"
+		if suspended {
+			reason = appv1alpha1.ReasonSuspended
+		}
+		return []metav1.Condition{{Type: appv1alpha1.ConditionReady, Status: metav1.ConditionTrue, Reason: reason}}
+	}
+	var databases appv1alpha1.DatabaseList
+	var stores appv1alpha1.KeyValueList
+	if err := errors.Join(svc.Client.List(ctx, &databases), svc.Client.List(ctx, &stores)); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range databases.Items {
+		d.Spec.Suspended = strings.HasSuffix(d.Spec.Name, "-suspended")
+		d.Status.Phase, d.Status.Provisioned, d.Status.Conditions = appv1alpha1.DBPhaseReady, true, conditions(d.Spec.Suspended)
+		if err := svc.Client.Update(ctx, &d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, kv := range stores.Items {
+		kv.Spec.Suspended = strings.HasSuffix(kv.Spec.Name, "-suspended")
+		kv.Status.Phase, kv.Status.Conditions = appv1alpha1.KVPhaseReady, conditions(kv.Spec.Suspended)
+		if err := svc.Client.Update(ctx, &kv); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// w34-routine/608: an apply answers a datastore's status in the words its reads
+// use, never the resource's own phase ("" or Ready).
+func TestBlueprintApplyAnswersTheDatastoreStatusReadsAnswer(t *testing.T) {
+	want := map[string]string{"new": "creating", "serving": "available", "suspended": "suspended"}
+	for _, verb := range []string{"deploy", "sync"} {
+		for _, surface := range []string{"REST", "MCP"} {
+			t.Run(verb+"/"+surface, func(t *testing.T) {
+				svc, _, bp := detachSurfaceFixture(t)
+				apply := func(manifest string) map[string]any {
+					if verb == "deploy" {
+						return deployBlueprintOnSurface(t, svc, surface, manifest)
+					}
+					return syncBlueprintOnSurface(t, svc, surface, bp.ID, manifest)["stack"].(map[string]any)
+				}
+				apply(datastoreStatusManifest("serving", "suspended"))
+				serveDatastores(t, svc)
+				stack := apply(datastoreStatusManifest("serving", "suspended", "new"))
+				for _, kind := range []string{"databases", "keyValues"} {
+					rows, _ := stack[kind].([]any)
+					if len(rows) != len(want) {
+						t.Fatalf("%s = %v, want %d", kind, stack[kind], len(want))
+					}
+					for _, row := range rows {
+						applied := row.(map[string]any)
+						name := applied["name"].(string)
+						state := want[name[len("db-"):]]
+						read := readDatastoreStatus(t, svc, surface, applied["id"].(string))
+						if applied["status"] != read || read != state {
+							t.Errorf("%s: the apply answers status %q, the read %q, want %q", name, applied["status"], read, state)
+						}
+					}
+				}
+			})
+		}
 	}
 }
 

@@ -334,6 +334,22 @@ func kvStatus(kv *appv1alpha1.KeyValue) string {
 	}
 }
 
+// ServedStatus is the status every read of kv answers: kvStatus under what
+// outranks it. A Blueprint apply answers it too, so a caller can compare its
+// answer with get_key_value's (w34-routine/608).
+func ServedStatus(kv *appv1alpha1.KeyValue) string {
+	if !kv.DeletionTimestamp.IsZero() {
+		return "deleting"
+	}
+	// Suspension outranks readiness so status matches Render's databaseStatus
+	// enum (which Key Value reuses): the pinned CLI projects Status but drops
+	// the separate Suspended field (w5/061).
+	if kv.Spec.Suspended {
+		return "suspended"
+	}
+	return kvStatus(kv)
+}
+
 // annotationRestartFreeGeneration names the generation a restart-free write
 // (a rename, an eviction-policy change, or an external-access change with the
 // TLS listener already running) lands at, so the status does not read
@@ -381,16 +397,7 @@ func kvView(kv *appv1alpha1.KeyValue) KeyValueView {
 	if at := core.CreatedAt(kv); !at.IsZero() {
 		created = at.UTC().Format(time.RFC3339)
 	}
-	status := kvStatus(kv)
-	// Suspension outranks readiness so status matches Render's databaseStatus
-	// enum (which Key Value reuses): the pinned CLI projects Status but drops
-	// the separate Suspended field (w5/061). Deleting still wins.
-	if kv.Spec.Suspended {
-		status = "suspended"
-	}
-	if !kv.DeletionTimestamp.IsZero() {
-		status = "deleting"
-	}
+	status := ServedStatus(kv)
 	var reason, reasonCode string
 	if status == "unavailable" {
 		reason, reasonCode = core.DatastoreStatusReason(kv.Status.Conditions, "Key Value", unavailableReasons)
