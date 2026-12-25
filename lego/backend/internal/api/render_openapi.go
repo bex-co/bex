@@ -683,11 +683,54 @@ func judgeStatusCodeFirst(operationID string, r *http.Request) error {
 	return metrics.CheckRESTStatusCode(r.URL.Query())
 }
 
+// judgeMetricWindow answers a /metrics read's startTime and endTime as
+// Render's live reads do, all 26 that take a window alike (read 2026-12-25,
+// w6/407; metrics.CheckRESTWindow): one RFC 3339 time each, refused in
+// Render's sentences when one comes twice or does not parse, a blank one
+// included, where the document's date-time format answered
+// core.TimeRefusalSentence. The gate writes its refusal before the document
+// is validated: after a statusCode and an undeclared parameter, and before a
+// quantile or step that does not parse, an aggregateBy and everything the
+// read judges itself. Render judges these in about the order the query names
+// them, so bex keeps one of its orders. It leaves both out of the validation
+// clone. The handler reads the original request.
+func judgeMetricWindow(route *routers.Route, validationRequest *http.Request) error {
+	if !strings.HasPrefix(route.Path, "/metrics/") {
+		return nil
+	}
+	query := validationRequest.URL.Query()
+	if !query.Has("startTime") && !query.Has("endTime") {
+		return nil
+	}
+	validationRequest.URL.RawQuery = withoutQueryNames(validationRequest.URL.RawQuery, []string{"startTime", "endTime"})
+	return metrics.CheckRESTWindow(query)
+}
+
+// judgeQuantile refuses http-latency's quantile that does not parse in
+// Render's sentence (read live 2026-12-22, w6/342;
+// metrics.CheckRESTQuantilesParse), after the window and before the document
+// is validated, where an aggregateBy gives way to it (judgeAggregateBy). The
+// document's number would refuse Inf, -Inf and infinity, which Render refuses
+// as out of range, and 0x1p-1, which it reads (w6/407), so it leaves quantile
+// out of the validation clone, and the read judges the range. The handler
+// reads the original request.
+func judgeQuantile(operationID string, validationRequest *http.Request) error {
+	if operationID != "get-http-latency" {
+		return nil
+	}
+	query := validationRequest.URL.Query()
+	if !query.Has("quantile") {
+		return nil
+	}
+	validationRequest.URL.RawQuery = withoutQueryNames(validationRequest.URL.RawQuery, []string{"quantile"})
+	return metrics.CheckRESTQuantilesParse(query)
+}
+
 // judgeAggregateBy refuses http-requests' and http-latency's aggregateBy as
 // Render's live reads do (read 2026-12-24, w6/358, w6/388;
 // metrics.CheckRESTGroupBy): each value, repeated or comma-separated, judged
-// after a startTime, endTime or resolutionSeconds that does not parse and
-// http-latency's quantile, and before resolutionSeconds under 30
+// after a window (judgeMetricWindow) or resolutionSeconds that does not parse
+// and http-latency's quantile, and before resolutionSeconds under 30
 // (judgeResolutionSeconds). It leaves aggregateBy out of the validation
 // clone, whose one-value enum on http-requests would refuse a breakdown by
 // status code and host. The handler reads the original request.
@@ -702,7 +745,7 @@ func judgeAggregateBy(operationID string, validationRequest *http.Request) error
 	refusal := metrics.CheckRESTGroupBy(query)
 	query.Del("aggregateBy")
 	validationRequest.URL.RawQuery = query.Encode()
-	if refusal == nil || !metricQueryConverts(query) || metrics.CheckRESTQuantiles(query) != nil {
+	if refusal == nil || !metrics.RESTResolutionParses(query) || metrics.CheckRESTQuantiles(query) != nil {
 		return nil
 	}
 	return refusal
@@ -816,14 +859,6 @@ func logQueryConverts(operationID string, query url.Values) bool {
 		}
 	}
 	return true
-}
-
-// metricQueryConverts reports whether a /metrics read's window converts as
-// Render decodes it before it judges an aggregateBy: startTime and endTime
-// as RFC 3339, and resolutionSeconds as one integer (read live 2026-12-24,
-// w6/358, w6/388).
-func metricQueryConverts(query url.Values) bool {
-	return queryTimesConvert(query) && metrics.RESTResolutionParses(query)
 }
 
 // queryTimesConvert reports whether startTime and endTime, where present,
@@ -1653,7 +1688,15 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		core.WriteErr(w, err)
 		return
 	}
+	if err := judgeMetricWindow(route, validationRequest); err != nil {
+		core.WriteErr(w, err)
+		return
+	}
 	if err := judgeAggregateBy(operationID, validationRequest); err != nil {
+		core.WriteErr(w, err)
+		return
+	}
+	if err := judgeQuantile(operationID, validationRequest); err != nil {
 		core.WriteErr(w, err)
 		return
 	}
@@ -2030,12 +2073,6 @@ var renderOperationRefusals = map[string]map[string]renderOperationRefusal{
 		"clearCache": refuseUnknownString(deploys.UnknownClearCacheError),
 	},
 	"trigger-build-source-build": {"clearCache": refuseUnknownString(deploys.UnknownClearCacheError)},
-	// A quantile that is not a number, an empty one included, is Render's
-	// live sentence (read 2026-12-22, w6/342).
-	"get-http-latency": {"quantile": {refuse: func(_ string, value any) error {
-		text, _ := value.(string)
-		return metrics.UnparsedInput("quantile", text)
-	}}},
 }
 
 var invalidPortRefusal = map[string]renderOperationRefusal{

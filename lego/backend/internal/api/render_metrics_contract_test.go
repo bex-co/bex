@@ -1202,7 +1202,7 @@ func TestRenderMetricsReadsAnswerWhatRendersLiveReadAnswers(t *testing.T) {
 		"bandwidth?resource=red-c185th5c2rvvnhbfiltg":      "not found: red-c185th5c2rvvnhbfiltg",
 		"cpu?resource=" + url.QueryEscape("Not An Id"):     "not found",
 		"filters/application?resource=" + missing + past:   "end time must be after start time",
-		"http-latency?resource=" + missing + "&quantile=2": "quantile must be a number between 0 and 1",
+		"http-latency?resource=" + missing + "&quantile=2": "quantile must be between 0 and 1",
 	} {
 		status, msg, body := read(query)
 		wantStatus := http.StatusNotFound

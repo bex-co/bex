@@ -494,12 +494,12 @@ func TestMCPGetMetricsRenderRefusalSentences(t *testing.T) {
 	svc.RegisterREST(mux)
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/metrics/http-latency?resource=srv-own&quantile=1.5", nil).WithContext(ctx))
-	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "quantile must be a number between 0 and 1") {
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"message":"quantile must be between 0 and 1"`) {
 		t.Errorf("authorized REST quantile=1.5 = %d %s, want REST 400 text", rec.Code, rec.Body)
 	}
 	rec = httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/metrics/http-latency?resource=srv-foreign&quantile=1.5", nil).WithContext(ctx))
-	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "quantile must be a number between 0 and 1") {
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"message":"quantile must be between 0 and 1"`) {
 		t.Errorf("foreign REST quantile=1.5 = %d %s, want REST 400 text", rec.Code, rec.Body)
 	}
 }

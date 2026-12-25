@@ -24,6 +24,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/getkin/kin-openapi/openapi3"
+
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -42,76 +44,18 @@ import (
 // filters/path still takes none.
 func TestRenderMetricsResolutionSecondsAnswersRendersLiveRead(t *testing.T) {
 	const (
-		ws        = "tea-cli"
-		noPrj     = "prj-c185th5c2rvvnhbfiltj"
 		under30   = "resolutionSeconds must be >= 30"
 		oneValue  = "field resolutionSeconds only accepts one value"
 		unparsed  = "invalid filter parameter: could not parse input for field resolutionSeconds"
 		parsedAbc = "invalid filter parameter: could not parse input abc for field resolutionSeconds"
 	)
-	now := currentHour()
-	start := now.Add(-time.Hour).Format(time.RFC3339)
-	end := now.Format(time.RFC3339)
-	inverted := "&startTime=" + end + "&endTime=" + start
-	emptyWindow := "&startTime=" + end + "&endTime=" + end
-	prjA := ids.New(ids.Project)
-	webA := ids.New(ids.Service)
-	app := conformApp("web-a", webA)
-	app.Namespace = ws
-	app.Labels[core.LabelTenant] = ws
-	app.Spec.Type = appv1alpha1.TypeWebService
-	app.Spec.Tier = "starter"
-	app.Annotations = map[string]string{appv1alpha1.AnnotationRegion: "oregon"}
-	h, _ := serverWith(t, &core.Base{
-		Client:    fakeClient(app),
-		Namespace: "default", Workspace: fakeWorkspace{"client-1": ws},
-		Clock: func() time.Time { return now }, Plans: proPlan(),
-	}, Deps{
-		APIKeys: newFakeKeyStore(),
-		ProjectsStore: w6369Projects{
-			projects: []store.Project{{ID: prjA, TenantID: ws, Name: "shop"}},
-			services: map[string][]store.ProjectService{prjA: {{ID: webA, Name: "web-a", Type: appv1alpha1.TypeWebService}}},
-		},
-	})
-	read := func(target string) (int, string, string) {
-		t.Helper()
-		req := httptest.NewRequest(http.MethodGet, target, nil)
-		req.Header.Set("Authorization", "Bearer "+testToken)
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		var body struct {
-			Message string `json:"message"`
-		}
-		_ = json.Unmarshal(rec.Body.Bytes(), &body)
-		return rec.Code, body.Message, strings.TrimSpace(rec.Body.String())
-	}
-	refuses := func(target string, status int, want string) {
-		t.Helper()
-		if got, msg, body := read(target); got != status || msg != want {
-			t.Errorf("GET %s = %d %s, want %d %q", target, got, body, status, want)
-		}
-	}
-	// answersFirst fails unless the read answers another parameter's 400.
-	answersFirst := func(target, want string) {
-		t.Helper()
-		if got, msg, body := read(target); got != http.StatusBadRequest || msg == want {
-			t.Errorf("GET %s = %d %s, want the other parameter's 400 before %q", target, got, body, want)
-		}
-	}
+	m := newRenderMetricsArgumentServer(t)
+	webA, prjA, noPrj := m.web, m.project, renderMetricsNoProject
+	inverted, emptyWindow := m.inverted, m.emptyWindow
+	refuses, answersFirst := m.refuses, m.answersFirst
 
-	contract, err := renderContractOnce()
-	if err != nil {
-		t.Fatal(err)
-	}
 	walked := 0
-	for path := range contract.document.Paths.Map() {
-		item := contract.document.Paths.Find(path)
-		if !strings.HasPrefix(path, "/metrics/") || item.Get == nil {
-			continue
-		}
-		if _, omitted := renderOperationOmissions[item.Get.OperationID]; omitted {
-			continue
-		}
+	for path, item := range renderMetricsReads(t) {
 		declared := item.Get.Parameters.GetByInAndName("query", "resolutionSeconds") != nil || item.Parameters.GetByInAndName("query", "resolutionSeconds") != nil
 		if path == "/metrics/filters/path" {
 			refuses("/v1"+path+"?service="+webA+"&resolutionSeconds=60", http.StatusBadRequest, "invalid filter parameter: resolutionSeconds is not a valid field")
@@ -221,4 +165,102 @@ func TestRenderMetricsResolutionSecondsAnswersRendersLiveRead(t *testing.T) {
 	refuses("/v1/metrics/http-latency?resource="+webA+"&quantile=abc&resolutionSeconds=abc", http.StatusBadRequest, "invalid filter parameter: could not parse input abc for field quantile")
 	// A missing quantile answers after it.
 	refuses("/v1/metrics/http-latency?resource="+webA+"&resolutionSeconds=10", http.StatusBadRequest, under30)
+}
+
+// renderMetricsNoProject is a project id that names no project.
+const renderMetricsNoProject = "prj-c185th5c2rvvnhbfiltj"
+
+// renderMetricsArgumentServer is the composed server with one project holding
+// one Starter web service in oregon, the shape of what the w6/388 and w6/407
+// reads read on Render, and the checks those tests make of its answers.
+type renderMetricsArgumentServer struct {
+	t                     *testing.T
+	h                     http.Handler
+	project, web          string
+	start, end            time.Time // the last hour, by the server's clock
+	inverted, emptyWindow string
+}
+
+func newRenderMetricsArgumentServer(t *testing.T) renderMetricsArgumentServer {
+	t.Helper()
+	const ws = "tea-cli"
+	now := currentHour()
+	start := now.Add(-time.Hour).Format(time.RFC3339)
+	end := now.Format(time.RFC3339)
+	prjA := ids.New(ids.Project)
+	webA := ids.New(ids.Service)
+	app := conformApp("web-a", webA)
+	app.Namespace = ws
+	app.Labels[core.LabelTenant] = ws
+	app.Spec.Type = appv1alpha1.TypeWebService
+	app.Spec.Tier = "starter"
+	app.Annotations = map[string]string{appv1alpha1.AnnotationRegion: "oregon"}
+	h, _ := serverWith(t, &core.Base{
+		Client:    fakeClient(app),
+		Namespace: "default", Workspace: fakeWorkspace{"client-1": ws},
+		Clock: func() time.Time { return now }, Plans: proPlan(),
+	}, Deps{
+		APIKeys: newFakeKeyStore(),
+		ProjectsStore: w6369Projects{
+			projects: []store.Project{{ID: prjA, TenantID: ws, Name: "shop"}},
+			services: map[string][]store.ProjectService{prjA: {{ID: webA, Name: "web-a", Type: appv1alpha1.TypeWebService}}},
+		},
+	})
+	return renderMetricsArgumentServer{
+		t: t, h: h, project: prjA, web: webA,
+		start: now.Add(-time.Hour), end: now,
+		inverted:    "&startTime=" + end + "&endTime=" + start,
+		emptyWindow: "&startTime=" + end + "&endTime=" + end,
+	}
+}
+
+// read answers a GET's status, message and body.
+func (m renderMetricsArgumentServer) read(target string) (int, string, string) {
+	m.t.Helper()
+	req := httptest.NewRequest(http.MethodGet, target, nil)
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	rec := httptest.NewRecorder()
+	m.h.ServeHTTP(rec, req)
+	var body struct {
+		Message string `json:"message"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &body)
+	return rec.Code, body.Message, strings.TrimSpace(rec.Body.String())
+}
+
+func (m renderMetricsArgumentServer) refuses(target string, status int, want string) {
+	m.t.Helper()
+	if got, msg, body := m.read(target); got != status || msg != want {
+		m.t.Errorf("GET %s = %d %s, want %d %q", target, got, body, status, want)
+	}
+}
+
+// answersFirst fails unless the read answers another parameter's 400.
+func (m renderMetricsArgumentServer) answersFirst(target, want string) {
+	m.t.Helper()
+	if got, msg, body := m.read(target); got != http.StatusBadRequest || msg == want {
+		m.t.Errorf("GET %s = %d %s, want the other parameter's 400 before %q", target, got, body, want)
+	}
+}
+
+// renderMetricsReads are the /metrics reads of the pinned document bex
+// serves, by path.
+func renderMetricsReads(t *testing.T) map[string]*openapi3.PathItem {
+	t.Helper()
+	contract, err := renderContractOnce()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reads := map[string]*openapi3.PathItem{}
+	for path := range contract.document.Paths.Map() {
+		item := contract.document.Paths.Find(path)
+		if !strings.HasPrefix(path, "/metrics/") || item.Get == nil {
+			continue
+		}
+		if _, omitted := renderOperationOmissions[item.Get.OperationID]; omitted {
+			continue
+		}
+		reads[path] = item
+	}
+	return reads
 }

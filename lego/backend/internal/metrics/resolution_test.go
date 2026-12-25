@@ -129,8 +129,8 @@ func TestRESTMetricsResolutionSecondsTakesRendersInteger(t *testing.T) {
 
 	for bad, want := range map[string]string{
 		"abc": "invalid filter parameter: could not parse input abc for field quantile",
-		"NaN": "quantile must be a number between 0 and 1",
-		"1.5": "quantile must be a number between 0 and 1",
+		"NaN": "quantile must be between 0 and 1",
+		"1.5": "quantile must be between 0 and 1",
 	} {
 		rec := serveREST(svc, "/v1/metrics/http-latency?resource=web&quantile="+bad)
 		if body := rec.Body.String(); rec.Code != http.StatusBadRequest || !strings.Contains(body, want) || strings.Contains(body, "strconv") {

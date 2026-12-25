@@ -282,9 +282,6 @@ func (s *Service) restFilterValues(r *http.Request, httpOnly bool, q MetricsFilt
 	v := r.URL.Query()
 	scopeReq := instanceScope(metricScopeFromQuery(v), q.Instances)
 	start, end, _, parseErr := parseTimeWindow(v)
-	if parseErr != nil {
-		parseErr = core.BadRequestSentence(parseErr.Error())
-	}
 	q.Start, q.End = start, end
 	read := metricRead{
 		scope:        scopeReq,
@@ -521,10 +518,7 @@ func (s *Service) serveDatastoreResources(r *http.Request, keep func(savedsearch
 // shared by every metrics REST endpoint (App-scoped and datastore-scoped
 // alike) into a MetricQuery's window fields.
 func parseTimeWindow(v url.Values) (start, end time.Time, resolution time.Duration, err error) {
-	if start, err = core.QueryTime(v, "startTime"); err != nil {
-		return time.Time{}, time.Time{}, 0, err
-	}
-	if end, err = core.QueryTime(v, "endTime"); err != nil {
+	if start, end, err = parseRESTWindow(v); err != nil {
 		return time.Time{}, time.Time{}, 0, err
 	}
 	if resolution, err = parseRESTResolution(v); err != nil {
@@ -533,19 +527,64 @@ func parseTimeWindow(v url.Values) (start, end time.Time, resolution time.Durati
 	return start, end, resolution, nil
 }
 
-// Render's REST refusals of a resolutionSeconds sent twice and of one under
-// 30 (read live 2026-12-24, w6/388).
-var (
-	errResolutionOneValue = core.BadRequestSentence("field resolutionSeconds only accepts one value")
-	errResolutionUnder30  = core.BadRequestSentence("resolutionSeconds must be >= 30")
-)
+// parseRESTWindow reads startTime and endTime as Render's live /metrics reads
+// do, every one of the 26 that take a window alike (read 2026-12-25, w6/407):
+// one value each (restSingleValue), and an RFC 3339 time as Go's time.Parse reads it, so a
+// blank one, a date alone, a time with no zone or a day the month does not
+// have does not parse (UnparsedInput). An absent bound is open.
+func parseRESTWindow(v url.Values) (start, end time.Time, err error) {
+	if start, err = parseRESTTime(v, "startTime"); err != nil {
+		return time.Time{}, time.Time{}, err
+	}
+	if end, err = parseRESTTime(v, "endTime"); err != nil {
+		return time.Time{}, time.Time{}, err
+	}
+	return start, end, nil
+}
+
+func parseRESTTime(v url.Values, field string) (time.Time, error) {
+	value, ok, err := restSingleValue(v, field)
+	if !ok || err != nil {
+		return time.Time{}, err
+	}
+	t, err := time.Parse(time.RFC3339, value)
+	if err != nil {
+		return time.Time{}, UnparsedInput(field, value)
+	}
+	return t, nil
+}
+
+// CheckRESTWindow refuses the startTime and endTime of a REST /metrics read
+// as parseRESTWindow does, which the REST gate judges in Render's place.
+func CheckRESTWindow(v url.Values) error {
+	_, _, err := parseRESTWindow(v)
+	return err
+}
+
+// restSingleValue is the one value a REST /metrics read takes of field; ok is
+// false when the read names none. Render refuses one sent more than once,
+// repeated or comma-separated, as `field <name> only accepts one value` (read
+// live 2026-12-22 to 2026-12-25, w6/342, w6/388, w6/407).
+func restSingleValue(v url.Values, field string) (value string, ok bool, err error) {
+	values, ok := v[field]
+	switch {
+	case !ok:
+		return "", false, nil
+	case len(values) > 1 || strings.Contains(values[0], ","):
+		return "", true, core.BadRequestSentence("field " + field + " only accepts one value")
+	}
+	return values[0], true, nil
+}
+
+// Render's REST refusal of a resolutionSeconds under 30 (read live
+// 2026-12-24, w6/388).
+var errResolutionUnder30 = core.BadRequestSentence("resolutionSeconds must be >= 30")
 
 // parseRESTResolution reads resolutionSeconds as Render's live /metrics reads
 // do, bandwidth's and bandwidth-sources' included (read 2026-12-24, w6/388):
-// one value, so a repeated or comma-separated one is refused
-// (errResolutionOneValue), and a base-10 integer of 64 bits with no `+`, so a
-// blank one, a decimal point (60.0), an exponent (1e2) or a space does not
-// parse (UnparsedInput). Render makes the step a 64-bit count of nanoseconds,
+// one value (restSingleValue), and a base-10 integer of 64 bits with no `+`,
+// so a blank one, a decimal point (60.0), an exponent (1e2) or a space does
+// not parse (UnparsedInput). Render makes the step a 64-bit count of nanoseconds,
 // which wraps past about 292 years, and refuses one under 30 seconds
 // (errResolutionUnder30): -1 and 9223372036854775807 alike, while
 // 18446744104 wraps to 30.29 seconds and reads. Go's multiplication wraps as
@@ -553,16 +592,13 @@ var (
 // whole seconds (stepSeconds). It answers 0, the read's default, when the
 // read names none.
 func parseRESTResolution(v url.Values) (time.Duration, error) {
-	values, ok := v["resolutionSeconds"]
-	switch {
-	case !ok:
-		return 0, nil
-	case len(values) > 1 || strings.Contains(values[0], ","):
-		return 0, errResolutionOneValue
+	value, ok, err := restSingleValue(v, "resolutionSeconds")
+	if !ok || err != nil {
+		return 0, err
 	}
-	n, err := strconv.ParseInt(values[0], 10, 64)
-	if err != nil || strings.HasPrefix(values[0], "+") {
-		return 0, UnparsedInput("resolutionSeconds", values[0])
+	n, err := strconv.ParseInt(value, 10, 64)
+	if err != nil || strings.HasPrefix(value, "+") {
+		return 0, UnparsedInput("resolutionSeconds", value)
 	}
 	step := time.Duration(n) * time.Second
 	if step < minResolutionSeconds*time.Second {
@@ -648,10 +684,6 @@ func nonEmptyValues(values []string) []string {
 	return out
 }
 
-// errStatusCodeOneValue is Render's REST refusal of more than one statusCode,
-// repeated or comma-separated (read live 2026-12-22, w6/342).
-var errStatusCodeOneValue = core.BadRequestSentence("field statusCode only accepts one value")
-
 // errQuantileRequired is Render's REST http-latency refusal of a read with no
 // quantile (read live 2026-12-22, w6/342). MCP get_metrics reads 0.95 when its
 // httpLatencyQuantile is omitted, as Render's MCP server sends it
@@ -674,16 +706,13 @@ func UnparsedInput(field, value string) error {
 // integer, which Render judges before any other parameter. A code outside
 // 100-599, which no response carries, matches nothing (none).
 func parseRESTStatusCode(v url.Values) (codes []string, none bool, err error) {
-	values, ok := v["statusCode"]
-	if !ok {
-		return nil, false, nil
+	value, ok, err := restSingleValue(v, "statusCode")
+	if !ok || err != nil {
+		return nil, false, err
 	}
-	if len(values) > 1 || strings.Contains(values[0], ",") {
-		return nil, false, errStatusCodeOneValue
-	}
-	code, parseErr := strconv.ParseInt(values[0], 10, 64)
-	if parseErr != nil || strings.HasPrefix(values[0], "+") {
-		return nil, false, UnparsedInput("statusCode", values[0])
+	code, parseErr := strconv.ParseInt(value, 10, 64)
+	if parseErr != nil || strings.HasPrefix(value, "+") {
+		return nil, false, UnparsedInput("statusCode", value)
 	}
 	if code < 100 || code > 599 {
 		return nil, true, nil
@@ -753,22 +782,40 @@ func CheckRESTGroupBy(v url.Values) error {
 // parseRESTQuantiles reads http-latency's `quantile`, which may repeat: one
 // value is the ordinary percentile pick, several are the percentile "All"
 // overlay (w5/m56), answered as one series per quantile, each carrying a
-// `quantile` label. A value that does not parse, an empty one included, is
-// refused in Render's sentence (w6/342), and one outside 0 to 1 too.
+// `quantile` label. A value strconv.ParseFloat does not parse, an empty one
+// included, is refused in Render's sentence (w6/342), before one outside 0 to
+// 1, both included, which Render refuses in its own (read live 2026-12-25,
+// w6/407): Inf, -Inf and infinity among them, while -0 and 0x1p-1 read. The
+// negated range also refuses NaN, which Render's read takes (w6/419).
 func parseRESTQuantiles(v url.Values) ([]float64, error) {
+	if err := CheckRESTQuantilesParse(v); err != nil {
+		return nil, err
+	}
 	var quantiles []float64
 	for _, ql := range v["quantile"] {
-		f, err := strconv.ParseFloat(ql, 64)
-		if err != nil {
-			return nil, UnparsedInput("quantile", ql)
-		}
-		// The negated range also refuses NaN.
+		f, _ := strconv.ParseFloat(ql, 64)
 		if !(f >= 0 && f <= 1) {
-			return nil, fmt.Errorf("%w: quantile must be a number between 0 and 1", core.ErrBadRequest)
+			return nil, errQuantileOutOfRange
 		}
 		quantiles = append(quantiles, f)
 	}
 	return quantiles, nil
+}
+
+// errQuantileOutOfRange answers before the scope, the resources' 404, the
+// instance, the aggregationMethod and the window's order, as Render's does.
+var errQuantileOutOfRange = core.BadRequestSentence("quantile must be between 0 and 1")
+
+// CheckRESTQuantilesParse refuses a REST http-latency quantile that does not
+// parse, as parseRESTQuantiles does, and leaves its range to the read: the
+// REST gate judges it in the document's place, after the window.
+func CheckRESTQuantilesParse(v url.Values) error {
+	for _, ql := range v["quantile"] {
+		if _, err := strconv.ParseFloat(ql, 64); err != nil {
+			return UnparsedInput("quantile", ql)
+		}
+	}
+	return nil
 }
 
 // CheckRESTQuantiles refuses the quantile of a REST http-latency read as
