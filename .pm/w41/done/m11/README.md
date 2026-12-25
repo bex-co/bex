@@ -1,6 +1,6 @@
 # w41 · m11 — A build command can use git: native and static builds run in a depth-1 checkout, as on Render
 
-**Worker:** worker41 **Goal:** a repository whose build reads its commit from git builds on bex as it does on Render. **Status:** blocked (t001 to t008 done in `1b19df6d9b`; t009 waits for production to carry it)
+**Worker:** worker41 **Goal:** a repository whose build reads its commit from git builds on bex as it does on Render. **Status:** done
 
 ## Tasks (in order)
 
@@ -14,8 +14,8 @@
 | [t006](done/t006.md) | Render parity — **DONE** | 30m | t005 |
 | [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
 | [t008](done/t008.md) | Test coverage — **DONE** | 45m | t006 |
-| [t009](t009.md) | Production walk in `bex-canary` | 45m | t007, t008 |
-| [t010](t010.md) | Closeout | 10m | t009 |
+| [t009](done/t009.md) | Production walk in `bex-canary` — **DONE** | 45m | t007, t008 |
+| [t010](done/t010.md) | Closeout — **DONE** | 10m | t009 |
 
 Total: **10 tasks, about 6h40m**.
 
@@ -38,3 +38,10 @@ Total: **10 tasks, about 6h40m**.
 - **Expected outcome:** a build that stamps its commit works unchanged after a move from Render. A tool that derives a version from tags gets what a depth-1 clone gives, not the real version.
 - **Why now:** the failure comes from the tenant's own command, so nothing tells them the platform removed `.git`. Of the checkout gaps this reaches the most repositories.
 - **Render parity:** included. Build behavior and the build log are customer-facing.
+
+## Unblock 2026-12-25: production's pin carries `1b19df6d9b`
+
+- **Affects:** [t009](done/t009.md), then [t010](done/t010.md).
+- **Source:** verified finding, no user decision. The newest `chore(deploy): pin platform images to <sha>` on `origin/main` is `53562fa34a`, pinning `bcce2314e232`, and `git merge-base --is-ancestor 1b19df6d9b bcce2314e232` exits 0. `bex-api` and `bex-controller-manager` ran that pin's `ghcr.io/bex-co/bex-operator@sha256:c52a65dd769e…`. The pin also carries the two later fixes to the clone step's timer, `2a46c2c4c4` and `b2212b37c1` (`git merge-base --is-ancestor` exits 0 for each).
+- **Chosen behavior:** none changes. The gate cleared by itself, so the milestone leaves `blocked/` with nothing else open.
+- **Next:** t009 walks a Node, a Python and a Go service and a static site in `bex-canary` and deletes every fixture. t010 closes the milestone once its definition of done holds.
