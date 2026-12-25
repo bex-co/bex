@@ -43,3 +43,4 @@
 - [ ] [031](031.md) — Mobile QA tooling: `type` says "typed" while the Simulator shows no window
 - [ ] [032](032.md) — Loop tooling: a worker whose cleanup needs a person's approval waits for hours
 - [ ] [033](033.md) — Mobile: at the largest text size, the account row cuts the name, the email and the initials
+- [ ] [034](034.md) — API: a shell refused after a failed deploy says to wait for a deploy that is not running
