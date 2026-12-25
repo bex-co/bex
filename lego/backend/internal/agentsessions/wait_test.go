@@ -1,6 +1,7 @@
 package agentsessions
 
 import (
+	"context"
 	"encoding/json"
 	"sync"
 	"testing"
@@ -117,6 +118,26 @@ func TestWaitAnyVersusAll(t *testing.T) {
 	}
 	if all.Sessions[1].State != StateWorking {
 		t.Fatalf("the working session reads %q", all.Sessions[1].State)
+	}
+}
+
+// A wait asked to outlast its request ends while there is still time to answer
+// timedOut; one whose request is nearly over reads the sessions once
+// (w34-routine/613).
+func TestWaitEndsBeforeItsRequestDoes(t *testing.T) {
+	svc, _, ids := waitFixture(t, PhaseCompleted, PhaseRunning)
+	for _, left := range []time.Duration{waitAnswerMargin + 200*time.Millisecond, waitAnswerMargin / 2} {
+		ctx, cancel := context.WithTimeout(caller("alice"), left)
+		start := time.Now()
+		got, err := svc.Wait(ctx, WaitRequest{IDs: ids}, nil)
+		took := time.Since(start)
+		cancel()
+		if err != nil || !got.TimedOut || len(got.Settled) != 1 {
+			t.Errorf("wait with %s left of its request = %+v err=%v, want timedOut with one settled", left, got, err)
+		}
+		if longest := max(0, left-waitAnswerMargin) + waitAnswerMargin/2; took > longest {
+			t.Errorf("wait with %s left of its request took %s, want at most %s", left, took, longest)
+		}
 	}
 }
 

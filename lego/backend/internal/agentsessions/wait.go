@@ -23,8 +23,11 @@ const (
 	maxWaitSeconds     = agentsession.MaxSpawnWaitSeconds
 	defaultWaitSeconds = agentsession.MaxSpawnWaitSeconds
 	defaultWaitPoll    = 2 * time.Second
-	waitUntilAny       = "any"
-	waitUntilAll       = "all"
+	// waitAnswerMargin is what a wait leaves of its request to read the settled
+	// sessions' outcomes and answer.
+	waitAnswerMargin = time.Second
+	waitUntilAny     = "any"
+	waitUntilAll     = "all"
 )
 
 // WaitRequest is wait_agent_sessions' input.
@@ -134,6 +137,12 @@ func (s *Service) Wait(ctx context.Context, req WaitRequest, progress func(line 
 	rows, err := s.waitSnapshot(ctx, ids)
 	if err != nil {
 		return WaitResult{}, err
+	}
+	// The gates and reads above spent some of the request. The wait gives that
+	// up, so it still answers timedOut before the request runs out of time
+	// (core.MCPCallBudget).
+	if ends, ok := ctx.Deadline(); ok {
+		timeout = min(timeout, time.Until(ends)-waitAnswerMargin)
 	}
 	wake, unsubscribe := s.bus().subscribe()
 	defer unsubscribe()

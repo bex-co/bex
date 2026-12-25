@@ -647,8 +647,8 @@ func graphqlOutcome(err error) string {
 func mcpMetricsMiddleware(m *OriginMetrics) mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
-			call, ok := req.(*mcp.CallToolRequest)
-			if method != mcpCallToolMethod || !ok || call.Params == nil || !registeredMCPTool(call.Params.Name) {
+			tool := calledMCPTool(req)
+			if method != mcpCallToolMethod || tool == "" {
 				return next(ctx, method, req)
 			}
 			outcome := &toolOutcomeRecorder{}
@@ -659,7 +659,7 @@ func mcpMetricsMiddleware(m *OriginMetrics) mcp.Middleware {
 			// Deferred, so a call that panics past its tool's own recovery is an
 			// error here too, as one whose tool panicked is.
 			defer func() {
-				m.observeMCPTool(call.Params.Name, outcome.classify(result, err), time.Since(start))
+				m.observeMCPTool(tool, outcome.classify(result, err), time.Since(start))
 			}()
 			result, err = next(ctx, method, req)
 			return result, err
@@ -690,13 +690,8 @@ func mcpRecoverPanics(next mcp.MethodHandler) mcp.MethodHandler {
 			if p == nil {
 				return
 			}
-			where := method
-			call, isCall := req.(*mcp.CallToolRequest)
-			if isCall && call.Params != nil && registeredMCPTool(call.Params.Name) {
-				where = call.Params.Name // never a name the caller made up
-			}
-			panics.Record(surfaceMCP, where, p)
-			if isCall {
+			panics.Record(surfaceMCP, cmp.Or(calledMCPTool(req), method), p)
+			if _, isCall := req.(*mcp.CallToolRequest); isCall {
 				result, err = mcpCallError(ctx, errMCPPanicked), nil
 			} else {
 				result, err = nil, &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: errMCPPanicked.Error()}
@@ -707,6 +702,16 @@ func mcpRecoverPanics(next mcp.MethodHandler) mcp.MethodHandler {
 }
 
 const mcpCallToolMethod = "tools/call"
+
+// calledMCPTool is the registered tool req calls, or "": for another method,
+// and for a name the caller made up, which no metric or log line repeats.
+func calledMCPTool(req mcp.Request) string {
+	call, ok := req.(*mcp.CallToolRequest)
+	if !ok || call.Params == nil || !registeredMCPTool(call.Params.Name) {
+		return ""
+	}
+	return call.Params.Name
+}
 
 // registeredMCPTool reports whether name is a tool bex-api actually registers.
 // apiActions, which TestEveryOperationHasAnAction holds to the live registry, is

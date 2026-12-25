@@ -26,7 +26,10 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
@@ -73,8 +76,8 @@ func budgetExempt(r *http.Request) bool {
 // (REQUEST_TIMEOUT on REST, QUERY_TIMEOUT on GraphQL, the gate's own 503)
 // instead of a 502 whose work keeps running. It sits in front of the auth gate
 // on REST, GraphQL and MCP, so the gate's store and onboarding calls share the
-// budget too (w3/176); GraphQL's execution budget and each MCP tool call's
-// budget nest inside it. A request that runs out of time is logged by
+// budget too (w3/176); GraphQL's execution budget and each MCP call's budget
+// (mcpCallBudget) nest inside it. A request that runs out of time is logged by
 // logOutOfTime.
 func (s *Server) withRequestBudget(next http.Handler) http.Handler {
 	budget := s.requestBudget
@@ -89,7 +92,7 @@ func (s *Server) withRequestBudget(next http.Handler) http.Handler {
 		start := time.Now()
 		ctx, cancel := context.WithTimeout(r.Context(), budget)
 		defer cancel()
-		report := &outOfTimeReport{}
+		report := &outOfTimeReport{requestEnds: start.Add(budget)}
 		r = r.WithContext(context.WithValue(ctx, outOfTimeKey{}, report))
 		var body *watchedBody
 		if r.Body != nil && r.Body != http.NoBody {
@@ -101,24 +104,73 @@ func (s *Server) withRequestBudget(next http.Handler) http.Handler {
 	})
 }
 
-// outOfTimeReport carries what only an inner handler knows about a request
-// that ran out of time: the GraphQL operation whose execution budget ended.
-type outOfTimeReport struct{ operation string }
+// outOfTimeReport travels with a request on its context. It carries when the
+// request's budget ends to an MCP call, whose context has no deadline, and
+// brings back what only an inner handler knows about a request that ran out of
+// time: the GraphQL operation or MCP call whose own budget ended, and which
+// budget that was.
+type outOfTimeReport struct {
+	requestEnds time.Time
+
+	mu               sync.Mutex // an MCP batch runs its calls at once
+	operation, cause string
+}
 
 type outOfTimeKey struct{}
 
-// noteGraphQLOutOfTime records the first GraphQL document of the request that
-// ran out of its execution budget: its type and root field (the bounded
-// telemetry name) and the operation name the client sent.
-func noteGraphQLOutOfTime(ctx context.Context, opType, operation, operationName string) {
+func outOfTimeReportFrom(ctx context.Context) *outOfTimeReport {
 	report, _ := ctx.Value(outOfTimeKey{}).(*outOfTimeReport)
-	if report == nil || report.operation != "" {
+	return report
+}
+
+// note records the first operation of the request that ran out of its budget.
+func (p *outOfTimeReport) note(operation, cause string) {
+	if p == nil {
 		return
 	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.operation == "" {
+		p.operation, p.cause = operation, cause
+	}
+}
+
+func (p *outOfTimeReport) noted() (operation, cause string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.operation, p.cause
+}
+
+// noteGraphQLOutOfTime notes a GraphQL document that ran out of its execution
+// budget: its type and root field (the bounded telemetry name) and the
+// operation name the client sent.
+func noteGraphQLOutOfTime(ctx context.Context, opType, operation, operationName string) {
 	if len(operationName) > 64 {
 		operationName = operationName[:64]
 	}
-	report.operation = fmt.Sprintf("%s %s operationName=%q", opType, operation, operationName)
+	outOfTimeReportFrom(ctx).note(fmt.Sprintf("%s %s operationName=%q", opType, operation, operationName), "its GraphQL execution budget ran out")
+}
+
+// mcpCallBudget ends an MCP call, the gates in front of its tool included,
+// while its answer can still be sent: as much sooner than the HTTP request that
+// carried it as core.MCPCallBudget is shorter than core.RequestBudget. The
+// go-sdk runs a call on a context that keeps the request's values and drops its
+// deadline, so the time comes from outOfTimeReport. A stdio call carries none
+// and has the budget mcputil.AddTool gives its tool.
+func mcpCallBudget(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		report := outOfTimeReportFrom(ctx)
+		if report == nil {
+			return next(ctx, method, req)
+		}
+		ctx, cancel := context.WithDeadline(ctx, report.requestEnds.Add(core.MCPCallBudget-core.RequestBudget))
+		defer cancel()
+		result, err := next(ctx, method, req)
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			report.note(strings.TrimSpace(method+" "+calledMCPTool(req)), "its MCP call budget ran out")
+		}
+		return result, err
+	}
 }
 
 // watchedBody counts a request body's bytes and notes a read that failed on
@@ -139,24 +191,21 @@ func (b *watchedBody) Read(p []byte) (int, error) {
 }
 
 // logOutOfTime writes one line for a request that ran out of time, naming the
-// route, the GraphQL operation when one ran out, and the edge's request id
-// (Rndr-Id), so a slow or stalled request can be traced from the edge log to
-// its cause. A request that finished in time writes nothing.
+// route, the GraphQL operation or MCP tool when one ran out, and the edge's
+// request id (Rndr-Id), so a slow or stalled request can be traced from the
+// edge log to its cause. A request that finished in time writes nothing.
 func logOutOfTime(r *http.Request, took, budget time.Duration, ctxErr error, body *watchedBody, report *outOfTimeReport) {
-	var cause string
+	operation, cause := report.noted()
 	switch {
 	case body != nil && body.timedOut:
 		cause = fmt.Sprintf("its body stopped arriving after %d bytes", body.read)
 	case errors.Is(ctxErr, context.DeadlineExceeded):
 		cause = fmt.Sprintf("it used its %s budget", budget)
-	case report.operation != "":
-		cause = "its GraphQL execution budget ran out"
-	default:
+	case operation == "":
 		return
 	}
-	operation := ""
-	if report.operation != "" {
-		operation = " (" + report.operation + ")"
+	if operation != "" {
+		operation = " (" + operation + ")"
 	}
 	log.Printf("bex-api: out of time: rndr-id=%q %s %s%s after %s: %s", edgeRequestID(r), r.Method, r.URL.Path, operation, took.Round(time.Millisecond), cause)
 }

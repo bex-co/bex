@@ -25,6 +25,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bex-co/bex/lego/backend/internal/agentsession"
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
@@ -107,10 +108,30 @@ func TestRequestBudgetExemptsStreamingRoutes(t *testing.T) {
 	}
 }
 
-// The budget must end before the write timeout (or the answer is a 502) and
-// after wait_agent_sessions' 25 s wait (or its timedOut answer is lost).
-func TestRequestBudgetSitsInsideTheWriteTimeout(t *testing.T) {
-	if core.RequestBudget >= HTTPWriteTimeout || core.RequestBudget <= 25*time.Second {
-		t.Fatalf("RequestBudget = %s, want between 25s and HTTPWriteTimeout %s", core.RequestBudget, HTTPWriteTimeout)
+// The budget must end before the write timeout, or the answer is a 502. An MCP
+// call must end before its request, or its answer is an empty 200
+// (w34-routine/613), and after wait_agent_sessions' longest wait. sandbox_exec
+// tells an agent how long its command may take.
+func TestRequestAndMCPCallBudgetsNest(t *testing.T) {
+	if core.RequestBudget >= HTTPWriteTimeout {
+		t.Errorf("RequestBudget = %s, want it under HTTPWriteTimeout %s", core.RequestBudget, HTTPWriteTimeout)
 	}
+	if longest := agentsession.MaxSpawnWaitSeconds * time.Second; core.MCPCallBudget > core.RequestBudget-time.Second || core.MCPCallBudget <= longest {
+		t.Errorf("MCPCallBudget = %s, want over the %s wait and at least 1s under RequestBudget %s", core.MCPCallBudget, longest, core.RequestBudget)
+	}
+	want := fmt.Sprintf("waits at most %d seconds", int(core.MCPCallBudget.Seconds()))
+	for _, tool := range listBexTools(t, fullyWiredServer()).Tools {
+		if tool.Name != "sandbox_exec" {
+			continue
+		}
+		schema, err := json.Marshal(tool.InputSchema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(schema), want) {
+			t.Errorf("sandbox_exec's arguments %s do not say it %s", schema, want)
+		}
+		return
+	}
+	t.Error("no sandbox_exec tool")
 }

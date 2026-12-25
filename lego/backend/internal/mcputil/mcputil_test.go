@@ -22,6 +22,7 @@ import (
 	"math"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -164,18 +165,19 @@ func TestAddToolDoesNotDoubleWrap(t *testing.T) {
 	}
 }
 
-// w5/m286: every tool call runs under core.RequestBudget, and a call that runs
-// out of it answers REQUEST_TIMEOUT.
-func TestAddToolBoundsTheCallWithTheRequestBudget(t *testing.T) {
-	var deadline bool
+// w5/m286: every tool call runs under core.MCPCallBudget, over stdio too, and a
+// call that runs out of it answers REQUEST_TIMEOUT.
+func TestAddToolBoundsTheCallWithTheMCPCallBudget(t *testing.T) {
+	var left time.Duration
 	got := callTool(t, func(s *mcp.Server, tool *mcp.Tool, _ mcp.ToolHandlerFor[args, any]) {
 		mcputil.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, _ args) (*mcp.CallToolResult, any, error) {
-			_, deadline = ctx.Deadline()
+			ends, _ := ctx.Deadline()
+			left = time.Until(ends)
 			return nil, nil, context.DeadlineExceeded
 		})
 	}, nil)
-	if !deadline {
-		t.Error("the tool handler ran without a deadline")
+	if left <= core.MCPCallBudget-5*time.Second || left > core.MCPCallBudget {
+		t.Errorf("the tool handler has %s, want core.MCPCallBudget %s", left, core.MCPCallBudget)
 	}
 	if !strings.HasPrefix(got, core.RequestTimeoutCode+": ") {
 		t.Fatalf("timed-out tool answered %q, want REQUEST_TIMEOUT", got)

@@ -324,16 +324,24 @@ func emptyArray(body any) any {
 
 var jsonMarshalerType = reflect.TypeFor[json.Marshaler]()
 
-// RequestBudget bounds a REST request's or MCP tool call's handler work
-// (w5/m286), as gqlExecTimeout bounds a GraphQL document. It sits inside
-// bex-api's 30 s HTTP write timeout (api.HTTPWriteTimeout, which a test holds
-// it under), so a request past it is answered with REQUEST_TIMEOUT rather than
-// cut into a CORS-less 502 while its work runs on; and above
-// wait_agent_sessions' 25 s wait, which answers timedOut itself.
+// RequestBudget bounds a request's work (w5/m286). It sits inside bex-api's
+// 30 s HTTP write timeout (api.HTTPWriteTimeout, which a test holds it under),
+// so a request past it is answered with REQUEST_TIMEOUT rather than cut into a
+// CORS-less 502 while its work runs on. A GraphQL document (gqlExecTimeout)
+// and an MCP call (MCPCallBudget) end sooner, inside it.
 const RequestBudget = 28 * time.Second
 
+// MCPCallBudget bounds an MCP call. It is shorter than RequestBudget because
+// the go-sdk stops waiting for a call's answer the moment its HTTP request's
+// context ends, so a call that lasted as long as its request was answered 200
+// with an empty body (w34-routine/613). Over HTTP the call ends this much
+// sooner than its request, however late in it the call started
+// (api.mcpCallBudget); over stdio it starts with the tool. It is above
+// wait_agent_sessions' 25 s wait, which answers timedOut itself.
+const MCPCallBudget = RequestBudget - 2*time.Second
+
 // RequestTimeoutCode is the error code of a request that ran out of
-// RequestBudget (or whose dependency call timed out).
+// RequestBudget or MCPCallBudget (or whose dependency call timed out).
 const RequestTimeoutCode = "REQUEST_TIMEOUT"
 
 // RequestTimedOutMessage says what a timed-out caller can rely on: the work

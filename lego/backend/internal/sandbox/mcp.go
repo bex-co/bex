@@ -96,7 +96,7 @@ type stopExecutionArgs struct {
 // sandbox and return its collected output + exit code.
 type execSandboxArgs struct {
 	ID      string `json:"id" jsonschema:"the sandbox's id (sbx-…, from list_sandboxes)"`
-	Command string `json:"command" jsonschema:"the command line, run in a new shell (bash where the sandbox has it, else /bin/sh). The call waits at most 28 seconds for it (REQUEST_TIMEOUT) and returns at most 2 MiB of output (truncated)"`
+	Command string `json:"command" jsonschema:"the command line, run in a new shell (bash where the sandbox has it, else /bin/sh). The call waits at most 26 seconds for it (REQUEST_TIMEOUT) and returns at most 2 MiB of output (truncated)"`
 	OwnerID string `json:"ownerId,omitempty"`
 }
 

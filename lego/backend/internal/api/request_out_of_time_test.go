@@ -37,6 +37,8 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
 // w3/176: a browser's POST /graphql whose body stopped arriving reached the
@@ -362,6 +364,130 @@ func TestAResolverBlockedOnADependencyIsCancelledAndAnsweredInTime(t *testing.T)
 				}
 			}
 		})
+	}
+}
+
+// stalledSessionStore lists agent sessions only when its context ends.
+type stalledSessionStore struct{ *apiFakeAgentSessionStore }
+
+func (stalledSessionStore) ListAgentSessions(ctx context.Context, _ string, _ store.AgentSessionListQuery) ([]store.AgentSession, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// stalledSelection reads an MCP session's selected workspace only when its
+// context ends.
+type stalledSelection struct{ MCPSessionStore }
+
+func (stalledSelection) MCPSessionWorkspace(ctx context.Context, _, _ string, _ time.Time) (string, error) {
+	<-ctx.Done()
+	return "", ctx.Err()
+}
+
+// An MCP call that stalls, in its tool or in the workspace gate in front of
+// it, is answered with the REQUEST_TIMEOUT tool result on both endpoints, as
+// one JSON body and as an event stream, and logged with its tool's name. The
+// go-sdk stops waiting for a call's answer when the HTTP request's context
+// ends, so a call with as long as its request was answered 200 with an empty
+// body (w34-routine/613).
+func TestAStalledMCPCallIsAnsweredBeforeItsRequestEnds(t *testing.T) {
+	logged := captureLog(t)
+	stalledApps := fake.NewClientBuilder().WithScheme(testScheme()).WithInterceptorFuncs(interceptor.Funcs{
+		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+			if _, apps := list.(*appv1alpha1.AppList); !apps {
+				return c.List(ctx, list, opts...)
+			}
+			<-ctx.Done()
+			return ctx.Err()
+		},
+	}).Build()
+	// The call gets half a second, and its answer the rest of the budget.
+	const callTime = 500 * time.Millisecond
+	budget := core.RequestBudget - core.MCPCallBudget + callTime
+	serve := func(selections MCPSessionStore) *httptest.Server {
+		srv := NewServer(&core.Base{
+			Client: stalledApps, Namespace: "default", Authz: allowAllChecker{}, Workspace: coretest.Workspaces{"tea-stalled"},
+		}, Deps{
+			MCPSessions:              selections,
+			AgentSessionStore:        stalledSessionStore{newAPIFakeAgentSessionStore()},
+			AgentSessionTuples:       apiNoopSessionTuples{},
+			AgentSessionTicketSecret: []byte("01234567890123456789012345678901"),
+			AgentSessionGatewayURL:   "https://gateway.example.test",
+			AgentModelProxyURL:       "http://proxy.internal:8080",
+		})
+		srv.AgentSessions.Sandbox = apiNoopSessionLifecycle{}
+		srv.HydraAdminURL = fakeHydraURL(t)
+		srv.requestBudget = budget
+		ts := httptest.NewServer(buildHandler(t, srv))
+		t.Cleanup(ts.Close)
+		return ts
+	}
+	tool, gate := serve(nil), serve(stalledSelection{})
+
+	// The group ends before the log is read.
+	t.Run("calls", func(t *testing.T) {
+		for _, at := range []struct {
+			stalls string
+			ts     *httptest.Server
+		}{{"tool", tool}, {"workspace gate", gate}} {
+			for path, name := range map[string]string{"/mcp": "list_services", cloudAgentsMountPath: "list_agent_sessions"} {
+				for contentType, meta := range map[string]string{"application/json": "", "text/event-stream": `,"_meta":{"progressToken":"p1"}`} {
+					t.Run(at.stalls+" "+path+" "+contentType, func(t *testing.T) {
+						t.Parallel()
+						ctx, cancel := context.WithTimeout(context.Background(), budget+5*time.Second)
+						defer cancel()
+						req, err := http.NewRequestWithContext(ctx, http.MethodPost, at.ts.URL+path, strings.NewReader(
+							`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"`+name+`","arguments":{}`+meta+`}}`))
+						if err != nil {
+							t.Fatal(err)
+						}
+						for header, value := range map[string]string{
+							"Authorization": "Bearer " + testToken, "Content-Type": "application/json", "Accept": "application/json, text/event-stream",
+							"Mcp-Protocol-Version": "2025-06-18", mcpSessionHeader: newMCPSessionID(),
+						} {
+							req.Header.Set(header, value)
+						}
+						start := time.Now()
+						resp, err := at.ts.Client().Do(req)
+						if err != nil {
+							t.Fatal(err)
+						}
+						defer func() { _ = resp.Body.Close() }()
+						body, err := io.ReadAll(resp.Body)
+						took := time.Since(start)
+						if err != nil || resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != contentType {
+							t.Fatalf("answer %d %q (%v)", resp.StatusCode, resp.Header.Get("Content-Type"), err)
+						}
+						if contentType == "text/event-stream" {
+							_, data, _ := strings.Cut(string(body), "data: ")
+							body = []byte(data)
+						}
+						var answer struct {
+							ID     int
+							Result struct {
+								IsError bool
+								Content []struct{ Text string }
+							}
+						}
+						if err := json.Unmarshal(body, &answer); err != nil {
+							t.Fatalf("body %q after %s: %v, want the tool's result", body, took, err)
+						}
+						if answer.ID != 7 || !answer.Result.IsError || len(answer.Result.Content) != 1 ||
+							!strings.Contains(answer.Result.Content[0].Text, core.RequestTimeoutCode+": "+core.RequestTimedOutMessage) {
+							t.Errorf("answer %s, want the %s tool result", body, core.RequestTimeoutCode)
+						}
+						if took < callTime || took >= budget {
+							t.Errorf("answered after %s, want the call to have %s and its answer to go out inside the %s budget", took, callTime, budget)
+						}
+					})
+				}
+			}
+		}
+	})
+	for _, line := range []string{"POST /mcp (tools/call list_services) after ", "POST /mcp/cloud-agents (tools/call list_agent_sessions) after "} {
+		if got := strings.Count(logged.String(), line); got != 4 {
+			t.Errorf("log has %d lines with %q, want one per call:\n%s", got, line, logged)
+		}
 	}
 }
 

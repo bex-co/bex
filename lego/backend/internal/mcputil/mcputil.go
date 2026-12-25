@@ -85,7 +85,7 @@ func AddTool[In, Out any](s *mcp.Server, t *mcp.Tool, h mcp.ToolHandlerFor[In, O
 			}
 			return nil, out, refusal
 		}
-		ctx, cancel := context.WithTimeout(ctx, core.RequestBudget)
+		ctx, cancel := context.WithTimeout(ctx, core.MCPCallBudget)
 		defer cancel()
 		res, out, err = h(ctx, req, in)
 		return res, out, core.MCPError(err)
