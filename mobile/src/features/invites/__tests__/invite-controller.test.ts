@@ -91,14 +91,14 @@ function setup(timeoutMs = 15_000) {
 function setupWith<S extends InviteStore>(store: S, timeoutMs = 15_000) {
   const client = new Client();
   let refreshes = 0;
-  let refreshError: Error | null = null;
+  let refresh = () => Promise.resolve();
   const states: InviteFlowState[] = [];
   const controller = new InviteFlowController(
     store,
     client,
     async () => {
       refreshes += 1;
-      if (refreshError) throw refreshError;
+      await refresh();
     },
     (state) => states.push(state),
     timeoutMs,
@@ -110,7 +110,19 @@ function setupWith<S extends InviteStore>(store: S, timeoutMs = 15_000) {
     states,
     refreshes: () => refreshes,
     failRefresh: () => {
-      refreshError = new Error("offline");
+      refresh = () => Promise.reject(new Error("offline"));
+    },
+    /** The refresh answers only when told, with the error if there is one. */
+    holdRefresh: () => {
+      let answer = (_error?: Error) => {};
+      const held = new Promise<void>((resolve, reject) => {
+        answer = (error) => (error ? reject(error) : resolve());
+      });
+      refresh = () => held;
+      return async (error?: Error) => {
+        answer(error);
+        await settled();
+      };
     },
   };
 }
@@ -248,6 +260,10 @@ describe("native invite flow", () => {
       membership: accepted,
       refreshFailed: false,
     });
+
+    // Used up: the same person signing in again is not offered it.
+    await controller.bootstrap("identity-a");
+    expect(controller.getState().status).toBe("accepted");
   });
 
   it("redeems an organization invite as an organization", async () => {
@@ -346,6 +362,26 @@ describe("native invite flow", () => {
       membership: accepted,
       refreshFailed: true,
     });
+  });
+
+  it("shows an accepted invite only in the session that accepted it", async () => {
+    // Ending a session also aborts the refresh, so it may fail as well.
+    for (const error of [undefined, new Error("aborted")]) {
+      const { controller, store, states, refreshes, holdRefresh } = setup();
+      const answerRefresh = holdRefresh();
+      await controller.bootstrap("identity-a");
+      await controller.capture(link, "identity-a");
+      const accepting = controller.accept("identity-a");
+      await settled();
+      expect(refreshes()).toBe(1);
+
+      await controller.endSession();
+      await answerRefresh(error);
+      await accepting;
+      expect(store.value).toBe(null);
+      expect(controller.getState()).toEqual({ status: "empty" });
+      expect(states.some((state) => state.status === "accepted")).toBe(false);
+    }
   });
 
   it("keeps an unbound invite when a stale session ends, and drops a bound one", async () => {
@@ -453,6 +489,63 @@ describe("an invite whose store answers late", () => {
     void controller.accept("identity-a");
     await store.answerAll();
     expect(client.received).toEqual([newer]);
+  });
+
+  it("a link captured around an accepted answer stays ready", async () => {
+    for (const captured of ["before", "during the clear", "after"] as const) {
+      for (const savedBeforeRefresh of [true, false]) {
+        const { controller, store, client, refreshes, holdRefresh } =
+          setupLate(bound);
+        const answerRefresh = holdRefresh();
+        let answer = (_value: AcceptedMembership) => {};
+        client.result = new Promise<AcceptedMembership>((resolve) => {
+          answer = resolve;
+        });
+        let capturing = Promise.resolve(false);
+        const capture = async () => {
+          capturing = controller.capture(newer, "identity-a");
+          await settled();
+        };
+        const accepting = controller.accept("identity-a");
+        await store.answerNext();
+        expect(client.received).toEqual([link]);
+
+        if (captured === "before") await capture();
+        if (captured === "during the clear") {
+          const clear = store.clear.bind(store);
+          store.clear = async () => {
+            store.clear = clear;
+            await clear();
+            await capture();
+          };
+        }
+        answer(accepted);
+        await settled();
+        // Once more, for the capture inside the clear.
+        await settled();
+        expect(refreshes()).toBe(1);
+        if (captured === "after") await capture();
+
+        if (savedBeforeRefresh) await store.answerAll();
+        await answerRefresh();
+        await store.answerAll();
+        await accepting;
+        expect(await capturing).toBe(true);
+        expect(store.value).toEqual({
+          version: 2,
+          ...newer,
+          subject: "identity-a",
+        });
+        expect(controller.getState()).toEqual({
+          status: "ready",
+          kind: "organization",
+        });
+
+        void controller.accept("identity-a");
+        await store.answerAll();
+        expect(client.received).toEqual([link, newer]);
+      }
+    }
   });
 
   it("an invite being bound stays with its first subject", async () => {

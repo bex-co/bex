@@ -206,15 +206,19 @@ export class InviteFlowController {
         abort.signal,
       );
       if (!this.isCurrent(generation, abort)) return;
-      await this.store.clear();
-      this.pending = null;
-      this.generation += 1;
+      // A newer invite, even one still being saved, is not this one's to clear.
+      if (this.pending === pending) {
+        this.pending = null;
+        await this.store.clear();
+      }
       let refreshFailed = false;
       try {
         await this.refreshWorkspaces();
       } catch {
         refreshFailed = true;
       }
+      // A session that ended, or a newer invite, decides what shows now.
+      if (!this.isCurrent(generation, abort)) return;
       this.setState({ status: "accepted", membership, refreshFailed });
     } catch (error) {
       if (!this.isCurrent(generation, abort)) return;
