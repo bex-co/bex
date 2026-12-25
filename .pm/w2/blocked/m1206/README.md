@@ -1,6 +1,6 @@
 # w2 · m1206 — A push whose file list GitHub cut, or a force push that drops commits, still deploys and syncs what it changed
 
-**Worker:** worker2 **Goal:** Root Directory, Build Filters and Blueprint auto-sync judge what a push really changed, not only the files its payload lists. **Status:** todo (t001–t007 done; t008 waits for production to carry the fix)
+**Worker:** worker2 **Goal:** Root Directory, Build Filters and Blueprint auto-sync judge what a push really changed, not only the files its payload lists. **Status:** blocked (t001–t007 done; t008 waits for production to carry `59d83bc7e9`)
 
 ## Tasks (in order)
 
@@ -33,7 +33,7 @@ Total: **8 tasks, ~1h30m**. `est` is a `/loopx` worker's own execution time, wit
 - **Render, documented:** [monorepo support](https://render.com/docs/monorepo-support): "Render only triggers an autodeploy if your changes affect files anywhere under that directory"; [Blueprints](https://render.com/docs/infrastructure-as-code): each push to the linked branch that modifies the Blueprint file triggers a sync.
 - **Render, inferred:** that both rules cover dropped commits and very large pushes. Nothing was found on how Render works out the changed files, on force pushes or on limits.
 - **GitHub, documented:** the push schema in [rest-api-description](https://github.com/github/rest-api-description) says "A maximum of 3000 changed files will be reported per commit" and "The array includes a maximum of 2048 commits"; [compare](https://docs.github.com/en/rest/commits/commits) returns "up to 300 changed files for the entire comparison".
-- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first); the Build Filters row of [ADR018 services](../../../docs/ADR018/services-lifecycle.md) and the Blueprint row of [ADR018 deployment sources](../../../docs/ADR018/deployment-sources-iac.md).
+- **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first); the Build Filters row of [ADR018 services](../../../../docs/ADR018/services-lifecycle.md) and the Blueprint row of [ADR018 deployment sources](../../../../docs/ADR018/deployment-sources-iac.md).
 - **Expected outcome:** a wide refactor or a reset of the branch reaches every service it changes, and the Events page stops naming a false reason.
 - **Why now:** both cases are reachable today. A 3,000-file commit is about 240 KB of payload, under the webhook's 1 MiB cap, and a force push is any size. Only the 2,048-commit case also needs w2/m1207.
 - **Reproduced on 2026-12-25** at `d0e1caa77c`: a 3,000-file commit and a force push were both recorded as `commit_ignored/root_directory`, with no Blueprint sync.
