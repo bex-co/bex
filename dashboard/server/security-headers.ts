@@ -35,6 +35,10 @@ export function withScriptNonce(policy: string, nonce: string): string {
 // pinned by scripts/gitops-validate.sh); override with VITE_SHELL_WS_URL.
 export const DEFAULT_SHELL_WS_URL = "wss://ssh.bex.co/shell";
 
+/** `CLIENT_ERRORS_PATH`, whose module the config cannot load; a test keeps the
+ * two equal. */
+export const CSP_REPORT_PATH = "/api/client-errors";
+
 const GOOGLE_TAG_MANAGER = "https://*.googletagmanager.com";
 
 // A person's default avatar is their Gravatar, fetched by the browser from
@@ -182,6 +186,9 @@ export function buildSecurityHeaders(
       // decisions redirect to an OAuth client's own callback.
       "base-uri 'self'",
       "object-src 'none'",
+      // A refusal is logged (src/common/server-fn/client-errors.ts): the
+      // policy is enforced, so what it blocks is broken for that person.
+      `report-uri ${CSP_REPORT_PATH}`,
     ].join("; "),
   };
   // HSTS only in production (NODE_ENV=production) — the dashboard runs over

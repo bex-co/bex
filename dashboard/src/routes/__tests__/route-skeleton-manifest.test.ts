@@ -82,7 +82,8 @@ describe("route skeleton manifest (w5/m79)", () => {
     // 116 before them: + /build-sources/$buildSourceId detail layout, Builds index,
     // Build Detail, Services, Environment, and Settings routes (w2/m614).
     // 110 before them: + /build-sources and /build-sources/new (w2/m613).
-    expect(classified).toHaveLength(208);
+    // 209: + `/api/client-errors`, a server route.
+    expect(classified).toHaveLength(209);
   });
 
   it("points every classification at a real route owner", () => {

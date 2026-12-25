@@ -286,6 +286,7 @@ describe("the enforced connect-src", () => {
       "frame-ancestors 'none'",
       "base-uri 'self'",
       "object-src 'none'",
+      "report-uri /api/client-errors",
     ]);
   });
 

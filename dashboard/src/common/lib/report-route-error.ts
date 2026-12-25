@@ -1,4 +1,5 @@
 import { createIsomorphicFn } from "@tanstack/react-start";
+import { reportRouteCrash } from "@/common/lib/client-errors";
 import { logServerError } from "@/common/lib/server-log";
 
 function errorMessage(error: unknown): string {
@@ -8,9 +9,9 @@ function errorMessage(error: unknown): string {
 }
 
 /**
- * Report a route/SSR failure to the pod log stream. Server-only: the client
- * branch is a no-op so ErrorPage can call this unconditionally without
- * bundling `getRequest` into the browser.
+ * Report a route/SSR failure to the pod log stream: directly on the server, and
+ * from the browser as a bounded report (`client-errors.ts`). An outage (503) is
+ * the server's to log, so the browser says nothing about it.
  */
 export const reportRouteError = createIsomorphicFn()
   .server(async (error: unknown, status = 500) => {
@@ -27,8 +28,8 @@ export const reportRouteError = createIsomorphicFn()
       status,
     });
   })
-  .client(() => {
-    // Client-side error UI stays silent on the pod stream.
+  .client(async (error: unknown, status = 500) => {
+    if (status !== 503) reportRouteCrash(error);
   });
 
 /** Run `fn`; on throw, emit a server error line then rethrow. */

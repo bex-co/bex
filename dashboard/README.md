@@ -72,6 +72,13 @@ yarn test            # vitest run
 
 Auth (login/registration/recovery/settings/logout) is real, deployed, and verified end-to-end against Ory Kratos. The home route (`/`) and the metrics pages are **live** GraphQL clients of bex-api: `/` lists the operator's real Apps (Render-shaped `services` query) with working suspend/resume/restart row actions (w5/m4).
 
+## Errors in production
+
+The pod's log is where to look. A failed render or bex-api read logs `level: error`. The browser reports its own (`src/common/lib/client-errors.ts`, `POST /api/client-errors`) as `level: warn`, at most 30 lines a minute per pod:
+
+- `client_error route|chunk|script <class> at <asset>:<line>:<column>` with the route template in `path`: an error screen, a file of the build that would not load, or another uncaught error. `React418` is React's minified code. No message, id or person is recorded.
+- `csp_refused <directive> <origin or keyword>`: the content security policy blocked something, which is therefore broken for that visitor.
+
 ## Environment variables
 
 See `.env.example`. `VITE_API_URL`/`VITE_KRATOS_PUBLIC_URL` are the browser-facing bex-api/Kratos endpoints (defaults: local dev instances). `VITE_SSR_API_URL`/`VITE_KRATOS_SSR_URL` are the in-cluster equivalents the SSR server uses instead, once deployed (see Deployment above) — all four are Vite **build-time** values, baked into the image; changing them means rebuilding.

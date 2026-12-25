@@ -32,7 +32,7 @@ export default function ErrorPage({ error, reset }: ErrorComponentProps) {
   const router = useRouter();
 
   // w4/m88: SSR document failures must reach the pod stream (k9s/Loki). The
-  // isomorphic helper no-ops in the browser so client navigations stay quiet.
+  // browser sends a bounded report instead, once per error.
   const unavailable = isUnavailableError(error);
   if (unavailable) setDocumentStatus(503);
   void reportRouteError(error, unavailable ? 503 : 500);

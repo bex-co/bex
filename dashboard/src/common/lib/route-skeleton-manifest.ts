@@ -275,6 +275,7 @@ export const ROUTE_SKELETON_MANIFEST = {
     kind: "server",
     owner: "routes/api.connected-agents.tsx",
   },
+  "/api/client-errors": { kind: "server", owner: "routes/api.sessions.tsx" },
   "/api/sessions": { kind: "server", owner: "routes/api.sessions.tsx" },
   "/auth/consent": {
     kind: "render",

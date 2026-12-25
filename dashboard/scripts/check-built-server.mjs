@@ -296,6 +296,31 @@ test("the server words a cron schedule in every dashboard language", async () =>
   }
 });
 
+// Browser crashes and policy refusals land in the pod's log: the policy names an
+// endpoint that takes them, signed out too, and refuses a body past its cap.
+test("the script policy reports to an endpoint that answers", async () => {
+  const page = await head("/auth/error");
+  assert.match(
+    page.headers.get("content-security-policy"),
+    /; report-uri \/api\/client-errors$/,
+  );
+  const post = (body, type) =>
+    fetch(`${origin}/api/client-errors`, {
+      method: "POST",
+      headers: { "Content-Type": type },
+      body: JSON.stringify(body),
+    });
+  const refusal = {
+    "csp-report": {
+      "effective-directive": "script-src",
+      "blocked-uri": "eval",
+    },
+  };
+  assert.equal((await post(refusal, "application/csp-report")).status, 204);
+  const big = { kind: "route", name: "x".repeat(9_000), route: "/" };
+  assert.equal((await post(big, "application/json")).status, 413);
+});
+
 // The client's initial download (w36/m1146): the entry chunk and its static
 // imports stay within gzip-6 budgets, Ory's locale catalog stays behind the
 // Ory routes, and lazy-only libraries, stylesheets and most GraphQL documents

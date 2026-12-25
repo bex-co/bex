@@ -230,7 +230,12 @@ export const ROUTE_HEAD_INVENTORY: Record<
     "webhook.new.tsx",
     "worker.$.tsx",
   ],
-  "non-html": ["api.connected-agents.tsx", "api.sessions.tsx", "healthz.tsx"],
+  "non-html": [
+    "api.client-errors.tsx",
+    "api.connected-agents.tsx",
+    "api.sessions.tsx",
+    "healthz.tsx",
+  ],
   fallback: ["__root.tsx"],
 };
 

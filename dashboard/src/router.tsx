@@ -8,6 +8,7 @@ import { pendingInvitationDestination } from "@/features/invites/redirect-pendin
 import RoutePending from "@/common/root-route/route-pending";
 import { parseSearchWithExactText } from "@/common/lib/search-params/exact-text";
 import { installPreloadErrorReload } from "@/common/lib/preload-error-reload";
+import { installClientErrorReports } from "@/common/lib/client-errors";
 import { installRouterTelemetry } from "@/common/lib/telemetry-router";
 import { installPageScrollReset } from "@/common/lib/scroll-reset";
 import { preloadAgentPage } from "@/features/agent-sessions/lib/client-chunks";
@@ -112,6 +113,7 @@ export function getRouter() {
   if (typeof window !== "undefined" && !preloadErrorReloadInstalled) {
     preloadErrorReloadInstalled = true;
     installPreloadErrorReload(router);
+    installClientErrorReports(router);
   }
   installRouterTelemetry(router);
   installPageScrollReset(router);
