@@ -147,14 +147,15 @@ image:
   # release with Go's net/http patched, so a request target Go cannot parse
   # and "*" get Render's answers, every HTTP/1.1 status line carries
   # Cloudflare's reason phrase, every HTTP/1.x answer reads HTTP/1.1 and
-  # names its connection, and plain HTTP sent to websecure's port gets
-  # Cloudflare's page for it (docs/ADR022-tenant-isolation.md § The tenant
-  # edge's own Traefik build). traefik-image.yml published this index as
-  # traefik-3.7.17-bex.5-0985c592e16e. The chart uses the version before `@`
+  # names its connection, plain HTTP sent to websecure's port gets
+  # Cloudflare's page for it, and no app's interim (1xx) answer reaches the
+  # client (docs/ADR022-tenant-isolation.md § The tenant edge's own Traefik
+  # build). traefik-image.yml published this index as
+  # traefik-3.7.17-bex.6-cd0b01707b23. The chart uses the version before `@`
   # for its version checks and the digest for the pull.
   registry: ghcr.io
   repository: bex-co/bex-operator
-  tag: v3.7.17@sha256:f0c4fcdf7c704c485acc07647017a694c480da4e8e77ea5af1fb6504831abeb6
+  tag: v3.7.17@sha256:348ebcc54435f049ecb9eb1ec692f4956e0b1ac055673d0a3b1b505ec5b9ae09
 # Access logs — the backend for bex-api's REQUEST logs (GET /v1/logs?type=request,
 # docs/ADR010-observability.md). JSON format so the log-shipper (log-shipper.yaml)
 # can parse each line into labels: ServiceName gives App attribution
