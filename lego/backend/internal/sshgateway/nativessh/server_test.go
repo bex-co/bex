@@ -28,9 +28,11 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"golang.org/x/crypto/ssh"
 	"k8s.io/client-go/tools/remotecommand"
 
@@ -970,22 +972,52 @@ func holdExec(t *testing.T, client *ssh.Client, executor *gatewaytest.FakeExecut
 // A service shell has no time limit, as on Render (w6/174): it runs past
 // SessionTimeout, which bounds only the wait for it, and a client answering
 // the gateway's keepalives keeps it. It ends when the client leaves.
+//
+// The test waits on the events it means, not on wall-clock margins (w6/402):
+// the timeout passing, then keepalives the client answered and revalidation
+// ticks the gateway ran after it. The gateway's clocks are set wide enough
+// that a loaded host's scheduling cannot decide the result: an answer gets
+// keepaliveMisses intervals to arrive, and the first channel sessionTimeout.
 func TestServiceShellOutlivesTheSessionTimeout(t *testing.T) {
+	const sessionTimeout = 100 * time.Millisecond
 	clientSigner := signer(t)
 	st := &gatewaytest.FakeStore{}
+	registry := prometheus.NewRegistry()
 	executor := &gatewaytest.FakeExecutor{Block: true, Started: make(chan struct{}, 1), Stopped: make(chan error, 1)}
 	addr, stop := startGatewayConfigured(t, st, &gatewaytest.FakeResolver{}, executor, clientSigner, func(server *Server) {
-		server.SessionTimeout = 30 * time.Millisecond
-		server.KeepaliveInterval = 10 * time.Millisecond
+		server.Metrics = sshgateway.NewMetrics(registry)
+		server.SessionTimeout = sessionTimeout
+		server.KeepaliveInterval = 100 * time.Millisecond
 		server.RevalidateInterval = 10 * time.Millisecond
 	})
 	defer stop()
-	client := startHeldExec(t, addr, "srv-abcdeabcdeabcdeabcde", clientSigner, executor)
+	client, keepalives := dialAnsweringKeepalives(t, addr, "srv-abcdeabcdeabcdeabcde", clientSigner)
+	holdExec(t, client, executor)
+	revalidations := func() float64 {
+		return gatewaytest.MetricValue(t, registry, "bex_ssh_gateway_channel_reauthorizations_total", map[string]string{"result": "accepted"})
+	}
 
-	select {
-	case err := <-executor.Stopped:
-		t.Fatalf("the service shell ended at the session timeout (%v), want it running", err)
-	case <-time.After(300 * time.Millisecond):
+	// The gateway set the session's deadline before it started the exec, so
+	// the deadline has passed once sessionTimeout has from here. Past it, the
+	// gateway asks the client twice more and revalidates twice more while the
+	// shell runs: it asks again only once the client answered, so its second
+	// ask means the first was answered after the deadline.
+	timedOut := time.After(sessionTimeout)
+	past, asked, revalidated := false, int64(0), float64(0)
+	poll := time.NewTicker(5 * time.Millisecond)
+	defer poll.Stop()
+	giveUp := time.After(10 * time.Second)
+	for !past || keepalives.Load() < asked+2 || revalidations() < revalidated+2 {
+		select {
+		case err := <-executor.Stopped:
+			t.Fatalf("the service shell ended (%v), want it running past the session timeout", err)
+		case <-timedOut:
+			past, asked, revalidated = true, keepalives.Load(), revalidations()
+		case <-poll.C:
+		case <-giveUp:
+			t.Fatalf("past the session timeout the gateway asked %d keepalives and ran %v revalidations, want 2 of each",
+				keepalives.Load()-asked, revalidations()-revalidated)
+		}
 	}
 	if ended := st.EndedSessions(); len(ended) != 0 {
 		t.Fatalf("session audit ended = %v while the shell runs", ended)
@@ -994,9 +1026,42 @@ func TestServiceShellOutlivesTheSessionTimeout(t *testing.T) {
 	_ = client.Close()
 	select {
 	case <-executor.Stopped:
-	case <-time.After(time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("closing the connection did not end the shell")
 	}
+}
+
+// dialAnsweringKeepalives connects as user with a client that answers the
+// gateway's keepalives with a failure, as OpenSSH does, and counts the ones
+// it was asked.
+func dialAnsweringKeepalives(t *testing.T, addr, user string, clientSigner ssh.Signer) (*ssh.Client, *atomic.Int64) {
+	t.Helper()
+	raw, err := net.DialTimeout("tcp", addr, 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, channels, requests, err := ssh.NewClientConn(raw, addr, &ssh.ClientConfig{
+		User: user, Auth: []ssh.AuthMethod{ssh.PublicKeys(clientSigner)},
+		HostKeyCallback: ssh.InsecureIgnoreHostKey(), Timeout: 2 * time.Second,
+	})
+	if err != nil {
+		_ = raw.Close()
+		t.Fatal(err)
+	}
+	var asked atomic.Int64
+	go func() {
+		for request := range requests {
+			if request.Type == keepaliveRequest {
+				asked.Add(1)
+			}
+			if request.WantReply {
+				_ = request.Reply(false, nil)
+			}
+		}
+	}()
+	client := ssh.NewClient(conn, channels, nil)
+	t.Cleanup(func() { _ = client.Close() })
+	return client, &asked
 }
 
 // A client that stops answering the gateway's keepalives (one that vanished
