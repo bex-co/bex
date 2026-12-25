@@ -766,9 +766,12 @@ func (s *Service) Recover(ctx context.Context, name string, req RecoverRequest) 
 			slog.WarnContext(ctx, "patch ownerReference on recovered postgres credential Secret", "database", newDB.Name, "secret", recoveredSecret.Name, "err", err)
 		}
 	}
+	if err := s.SettleNewMember(ctx, s.Environments, newDB, newDB.Spec.EnvironmentIPAllowList); err != nil {
+		return PostgresView{}, err
+	}
 	// As on create: the key's Secret is owned by the new database.
 	if err := s.writeDatadogAPIKey(ctx, newDB, datadog); err != nil {
-		return PostgresView{}, s.rollbackCreate(ctx, newDB, err)
+		return PostgresView{}, s.RollbackCreate(ctx, newDB, err)
 	}
 	s.RecordDatabaseEffect(ctx, newDB, core.DatabaseCreated)
 	return s.view(newDB), nil

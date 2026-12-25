@@ -20,7 +20,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -488,4 +490,48 @@ func TestCreatePostgresAndRecoverExplicitEnvironmentRequireProjectsMove(t *testi
 			t.Fatalf("Recover with explicit environmentId on postgres+projects:read_write: %v", err)
 		}
 	})
+}
+
+// settlingEnvironment is an environment whose access settings a new member is
+// settled to, or cannot be.
+type settlingEnvironment struct {
+	fixedCreateEnvironment
+	settleErr error
+	settled   []string
+}
+
+func (r *settlingEnvironment) SettleMember(_ context.Context, environmentID string, isolated bool, ipLayer []string) error {
+	r.settled = append(r.settled, fmt.Sprintf("%s isolated=%v %v", environmentID, isolated, ipLayer))
+	return r.settleErr
+}
+
+// A recovery is settled to its environment's access settings with the ones it
+// was created with. One that cannot be leaves no database, so the same request
+// can be sent again (w34-routine/635).
+func TestARecoveryThatCannotBeSettledInItsEnvironmentLeavesNoDatabase(t *testing.T) {
+	svc, _ := backedUpSource(t, "basic-256mb")
+	env := &settlingEnvironment{settleErr: core.ErrConflict, fixedCreateEnvironment: fixedCreateEnvironment{assignment: core.EnvironmentAssignment{
+		ID: "env-prod", ProjectID: "prj-shop", WorkspaceID: "tea-a", NetworkIsolationEnabled: true,
+		IPAllowList: []core.IPAllowListEntry{{CIDRBlock: "203.0.113.1/32"}},
+	}}}
+	svc.Environments = env
+	for _, want := range []struct {
+		err       error
+		databases int // the source among them
+	}{{core.ErrConflict, 1}, {nil, 2}} {
+		env.settleErr = want.err
+		if _, err := svc.Recover(ctxAs("user-a"), "dpg-src", RecoverRequest{Name: "restored", EnvironmentID: "env-prod"}); !errors.Is(err, want.err) {
+			t.Fatalf("recovery = %v, want %v", err, want.err)
+		}
+		var databases appv1alpha1.DatabaseList
+		if err := svc.Client.List(t.Context(), &databases); err != nil {
+			t.Fatal(err)
+		}
+		if len(databases.Items) != want.databases {
+			t.Errorf("the recovery that answered %v left %d databases, want %d", want.err, len(databases.Items), want.databases)
+		}
+	}
+	if want := "env-prod isolated=true [203.0.113.1/32]"; !slices.Equal(env.settled, []string{want, want}) {
+		t.Errorf("settled %v, want %q for each recovery", env.settled, want)
+	}
 }

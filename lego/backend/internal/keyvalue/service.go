@@ -904,6 +904,9 @@ func (s *Service) CreateKeyValue(ctx context.Context, req CreateKeyValueRequest)
 	if err := core.WithFreeSlotLock(ctx, s.Workspace, tenantID, req.Plan == core.FreePlanID, create); err != nil {
 		return KeyValueView{}, err
 	}
+	if err := s.SettleNewMember(ctx, s.Environments, kv, kv.Spec.EnvironmentIPAllowList); err != nil {
+		return KeyValueView{}, err
+	}
 	s.RecordKeyValueEffect(ctx, kv, core.KeyValueCreated)
 	return s.view(kv), nil
 }

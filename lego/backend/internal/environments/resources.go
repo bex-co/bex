@@ -416,25 +416,38 @@ func (s *Service) applyMembership(ctx context.Context, writes ...membershipWrite
 		k memberKind
 	}
 	var done []applied
+	reverse := func(w membershipWrite, failed string, cause error) error {
+		var kept []string
+		for _, d := range slices.Backward(done) {
+			kept = append(kept, s.reverseKind(d.w.ctx, d.k, d.w.e.ID)...)
+		}
+		return membershipInterrupted(w.e.ID, kept, failed, cause)
+	}
 	changedWrite := make([]bool, len(writes))
 	for wi, w := range writes {
+		var stamped []memberRules
 		for _, k := range w.kinds {
 			if len(k.requested) == 0 {
 				continue
 			}
+			var e store.Environment
 			var failed string
 			var err error
-			k.changed, failed, err = s.changeKind(w.ctx, k, w.id, k.requested, w.add)
+			e, k.changed, failed, err = s.changeKind(w.ctx, k, w.id, k.requested, w.add)
 			done = append(done, applied{w, k})
 			if !k.services && len(k.changed) > 0 {
 				changedWrite[wi] = true
 			}
 			if err != nil {
-				var kept []string
-				for _, d := range slices.Backward(done) {
-					kept = append(kept, s.reverseKind(d.w.ctx, d.k, d.w.e.ID)...)
-				}
-				return membershipInterrupted(w.e.ID, kept, failed, err)
+				return reverse(w, failed, err)
+			}
+			if _, layered := k.idx.(layeredIndex); w.add && (k.services || layered) {
+				stamped = append(stamped, rulesOf(e))
+			}
+		}
+		if len(stamped) > 0 {
+			if err := s.settle(w.ctx, w.e.ID, stamped...); err != nil {
+				return reverse(w, "", err)
 			}
 		}
 	}
@@ -488,18 +501,19 @@ func changedIDs(changes []memberChange) []string {
 // changeKind adds (add) or removes only memberIDs of k's kind, leaving every
 // other member as it is. It returns the members it changed — on failure too,
 // with the member it stopped at when one member's change failed — which a
-// reversal returns to where they were.
-func (s *Service) changeKind(ctx context.Context, k memberKind, id string, memberIDs []string, add bool) ([]memberChange, string, error) {
+// reversal returns to where they were, and the environment whose rules it gave
+// the arrivals, for settle.
+func (s *Service) changeKind(ctx context.Context, k memberKind, id string, memberIDs []string, add bool) (store.Environment, []memberChange, string, error) {
 	if k.services {
-		changed, err := s.changeServices(ctx, id, memberIDs, add)
-		return changed, "", err
+		e, changed, err := s.changeServices(ctx, id, memberIDs, add)
+		return e, changed, "", err
 	}
 	mode := removeMembers
 	if add {
 		mode = addMembers
 	}
-	_, _, changed, failed, err := s.changeMembers(ctx, k.idx, id, memberIDs, mode)
-	return changed, failed, err
+	_, e, changed, failed, err := s.changeMembers(ctx, k.idx, id, memberIDs, mode)
+	return e, changed, failed, err
 }
 
 // reverseKind returns each member k changed in environment envID to where it

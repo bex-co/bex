@@ -5548,10 +5548,10 @@ func (s *Service) applyStackService(ctx context.Context, req CreateRequest, fiel
 		}
 		return s.createFromStack(ctx, req, desired)
 	}
+	var v AppView
 	if autoscalingOn(desired.Autoscaling) {
-		var v AppView
 		tenantID := existing.Labels[core.LabelTenant]
-		err := core.WithTenantAdvisoryLock(ctx, s.Workspace, tenantID, func() error {
+		err = core.WithTenantAdvisoryLock(ctx, s.Workspace, tenantID, func() error {
 			if err := core.RereadApp(ctx, s.Client, existing); err != nil {
 				return err
 			}
@@ -5565,9 +5565,14 @@ func (s *Service) applyStackService(ctx context.Context, req CreateRequest, fiel
 			v, err = s.updateStackService(ctx, req, fields, desired, existing)
 			return err
 		})
-		return v, existing, err
+	} else {
+		v, err = s.updateStackService(ctx, req, fields, desired, existing)
 	}
-	v, err := s.updateStackService(ctx, req, fields, desired, existing)
+	if err == nil {
+		// Out of the lock above, since this may wait. Also when the sync changed
+		// nothing: the one before may have moved the service and failed here.
+		err = core.SettleEnvironmentMember(ctx, s.Environments, existing, existing.Spec.EnvironmentIPAllowList)
+	}
 	return v, existing, err
 }
 
@@ -6804,8 +6809,16 @@ func (s *Service) applyDatabase(ctx context.Context, db parsedDatabase, assignme
 		}
 		groupingSpecified := db.grouping != "" || db.ungrouped
 		groupingChanged := groupingSpecified && diffPlacement(existing.Labels, assignment).moved()
-		if !specChanged && !groupingChanged {
+		// Also when the sync changed nothing: the one before may have moved the
+		// database and failed here.
+		settled := func() (StackDatabaseView, error) {
+			if err := core.SettleEnvironmentMember(ctx, s.Environments, existing, existing.Spec.EnvironmentIPAllowList); err != nil {
+				return StackDatabaseView{}, err
+			}
 			return stackDatabaseView(existing), nil
+		}
+		if !specChanged && !groupingChanged {
+			return settled()
 		}
 		if err := postgres.RefuseRecoveryFailed(existing); err != nil {
 			return StackDatabaseView{}, err
@@ -6850,7 +6863,7 @@ func (s *Service) applyDatabase(ctx context.Context, db parsedDatabase, assignme
 		}); err != nil {
 			return StackDatabaseView{}, err
 		}
-		return stackDatabaseView(existing), nil
+		return settled()
 	}
 	d, err := s.planStackDatabase(ctx, db, assignment)
 	if err != nil {
@@ -6859,6 +6872,9 @@ func (s *Service) applyDatabase(ctx context.Context, db parsedDatabase, assignme
 	if err := core.WithFreeSlotLock(ctx, s.Workspace, tenantID, d.Spec.Plan == core.FreePlanID, func() error {
 		return postgres.CreateResource(ctx, s.Base, tenantID, d)
 	}); err != nil {
+		return StackDatabaseView{}, err
+	}
+	if err := s.SettleNewMember(ctx, s.Environments, d, d.Spec.EnvironmentIPAllowList); err != nil {
 		return StackDatabaseView{}, err
 	}
 	// Same successful-create effect hook as interactive CreatePostgres so
@@ -6901,8 +6917,16 @@ func (s *Service) applyKeyValue(ctx context.Context, kv parsedKeyValue, assignme
 		specChanged := blueprintKeyValueSpecChanged(existing.Spec, kv.spec, kv.fields)
 		groupingSpecified := kv.grouping != "" || kv.ungrouped
 		groupingChanged := groupingSpecified && diffPlacement(existing.Labels, assignment).moved()
-		if !specChanged && !groupingChanged {
+		// Also when the sync changed nothing: the one before may have moved the
+		// store and failed here.
+		settled := func() (StackKeyValueView, error) {
+			if err := core.SettleEnvironmentMember(ctx, s.Environments, existing, existing.Spec.EnvironmentIPAllowList); err != nil {
+				return StackKeyValueView{}, err
+			}
 			return stackKeyValueView(existing), nil
+		}
+		if !specChanged && !groupingChanged {
+			return settled()
 		}
 		var next appv1alpha1.KeyValueSpec
 		if specChanged {
@@ -6959,7 +6983,7 @@ func (s *Service) applyKeyValue(ctx context.Context, kv parsedKeyValue, assignme
 		}); err != nil {
 			return StackKeyValueView{}, err
 		}
-		return stackKeyValueView(existing), nil
+		return settled()
 	}
 	resource, err := s.planStackKeyValue(ctx, kv, assignment)
 	if err != nil {
@@ -6968,6 +6992,9 @@ func (s *Service) applyKeyValue(ctx context.Context, kv parsedKeyValue, assignme
 	if err := core.WithFreeSlotLock(ctx, s.Workspace, tenantID, resource.Spec.Plan == core.FreePlanID, func() error {
 		return keyvalue.CreateResource(ctx, s.Base, tenantID, resource)
 	}); err != nil {
+		return StackKeyValueView{}, err
+	}
+	if err := s.SettleNewMember(ctx, s.Environments, resource, resource.Spec.EnvironmentIPAllowList); err != nil {
 		return StackKeyValueView{}, err
 	}
 	// Same successful-create effect hook as interactive CreateKeyValue so

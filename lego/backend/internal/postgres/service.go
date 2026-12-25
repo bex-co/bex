@@ -138,16 +138,6 @@ type Service struct {
 	LogStreamOverrides core.LogStreamOverrideRemover
 }
 
-// rollbackCreate deletes a database created a moment ago whose Datadog API
-// key could not be stored, and answers cause: without its key the agent
-// cannot start, so no such database is left behind.
-func (s *Service) rollbackCreate(ctx context.Context, d *appv1alpha1.Database, cause error) error {
-	if err := s.Client.Delete(ctx, d); err != nil {
-		log.Printf("postgres %s: roll back after datadog failure: %v", d.Name, err)
-	}
-	return cause
-}
-
 // removeLogStreamOverrides drops the log stream overrides of d's resources
 // named by ids (d's own id or its replicas'), which are gone. A failure is
 // logged, not returned: the delete or update it follows has happened.
@@ -1401,10 +1391,14 @@ func (s *Service) CreatePostgres(ctx context.Context, req CreatePostgresRequest)
 	if err := core.WithFreeSlotLock(ctx, s.Workspace, tenantID, req.Plan == core.FreePlanID, create); err != nil {
 		return PostgresView{}, err
 	}
+	if err := s.SettleNewMember(ctx, s.Environments, d, d.Spec.EnvironmentIPAllowList); err != nil {
+		return PostgresView{}, err
+	}
 	// The key's Secret is owned by the database, so it is written once the
-	// database exists.
+	// database exists. Without its key the agent cannot start, so a database
+	// whose key could not be stored is not left behind.
 	if err := s.writeDatadogAPIKey(ctx, d, datadog); err != nil {
-		return PostgresView{}, s.rollbackCreate(ctx, d, err)
+		return PostgresView{}, s.RollbackCreate(ctx, d, err)
 	}
 	s.RecordDatabaseEffect(ctx, d, core.DatabaseCreated)
 	return s.view(d), nil

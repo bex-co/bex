@@ -18,6 +18,8 @@ package core
 
 import (
 	"context"
+	"log"
+	"time"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -177,6 +179,52 @@ func ResolveEnvironmentMembership(ctx context.Context, resolver EnvironmentResol
 		return EnvironmentAssignment{}, ErrWorkspacesUnavailable
 	}
 	return resolver.ResolveForCreate(ctx, environmentID, workspaceID)
+}
+
+// EnvironmentSettler is the optional half of an EnvironmentResolver that keeps
+// a member in step with its environment's access settings. Whoever places a
+// resource stamps it with the settings it read before, and a change saved in
+// between reaches only the members it finds (w34-routine/635).
+type EnvironmentSettler interface {
+	// SettleMember applies the environment's access settings to its members,
+	// unless they still are the ones a member was just stamped with: its
+	// isolation and its inbound-IP layer.
+	SettleMember(ctx context.Context, environmentID string, isolated bool, ipLayer []string) error
+}
+
+// SettleEnvironmentMember makes member enforce what its environment has saved
+// by now. Its writer calls it after the write that placed member, with the
+// labels and the inbound-IP layer that write carried: a change saved later
+// finds the member itself. It may wait for others to apply the environment's
+// settings, so call it holding none of the store's request locks.
+func SettleEnvironmentMember(ctx context.Context, resolver EnvironmentResolver, member client.Object, ipLayer []string) error {
+	labels := member.GetLabels()
+	settler, ok := resolver.(EnvironmentSettler)
+	if !ok || labels[LabelEnvironment] == "" {
+		return nil
+	}
+	return settler.SettleMember(ctx, labels[LabelEnvironment], HasNetworkIsolation(labels), ipLayer)
+}
+
+// SettleNewMember is SettleEnvironmentMember for a resource created a moment
+// ago. One that cannot be given its environment's settings is deleted again, so
+// that the refused create can be sent again.
+func (b *Base) SettleNewMember(ctx context.Context, resolver EnvironmentResolver, member client.Object, ipLayer []string) error {
+	if err := SettleEnvironmentMember(ctx, resolver, member, ipLayer); err != nil {
+		return b.RollbackCreate(ctx, member, err)
+	}
+	return nil
+}
+
+// RollbackCreate deletes a resource created a moment ago whose create could not
+// be finished, also once ctx has ended, and answers cause.
+func (b *Base) RollbackCreate(ctx context.Context, obj client.Object, cause error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	if err := client.IgnoreNotFound(b.Client.Delete(ctx, obj)); err != nil {
+		log.Printf("core: rolling back the create of %s: %v", obj.GetName(), err)
+	}
+	return cause
 }
 
 // BlankEnvironment refuses an environmentId that was sent and is blank; leftOut
