@@ -1,4 +1,4 @@
-import type { OAuth2ConsentSession } from "@ory/client-fetch";
+import type { OAuth2Api, OAuth2ConsentSession } from "@ory/client-fetch";
 import {
   hydraAdmin,
   listConsentSessions,
@@ -18,7 +18,7 @@ import {
 } from "@/common/server-fn/bounded-body";
 import { safeHttpHref } from "@/common/lib/external-url";
 
-// The revoke body is a tiny { clientId } object — bound it before buffering
+// The revoke body is a tiny RevokeRequest object — bound it before buffering
 // (codex-security #11): request.json() has no ceiling and Content-Length can be
 // omitted on a chunked/HTTP-2 body.
 const AGENTS_BODY_MAX = 1 << 14; // 16 KiB
@@ -125,10 +125,44 @@ export async function listConnectedAgents(request: Request): Promise<Response> {
   }
 }
 
+/** What a revoke asks for: one client's access, or every client's. */
+export type RevokeRequest = { clientId: string } | { allClients: true };
+
+/** The request a body makes, or null when it names neither or both. */
+function revokeRequest(body: {
+  clientId?: string;
+  allClients?: boolean;
+}): RevokeRequest | null {
+  const allClients = body.allClients === true;
+  if (allClients === Boolean(body.clientId)) return null;
+  return body.clientId ? { clientId: body.clientId } : { allClients: true };
+}
+
+/** How long Disconnect all waits for the names of what it is about to end. */
+const LISTING_TIMEOUT_MS = 3000;
+
+/**
+ * Ends every client's access at once: Hydra deletes all of the subject's
+ * consent sessions, the ones it does not list included. Answers the clients it
+ * did list, for bex-api to record by name. A listing that fails or stalls only
+ * leaves them unnamed: it must not keep the access alive.
+ */
+async function revokeAllClients(
+  hydra: OAuth2Api,
+  subject: string,
+): Promise<string[]> {
+  const listed = await listConsentSessions(hydra, subject, {
+    signal: AbortSignal.timeout(LISTING_TIMEOUT_MS),
+  }).catch(() => []);
+  await hydra.revokeOAuth2ConsentSessions({ subject, all: true });
+  return mergeByClient(listed).map((agent) => agent.clientId);
+}
+
 /**
  * Revokes every consent session the subject granted a given client —
  * invalidating all of that client's outstanding access tokens (Hydra's own
- * semantics for `revokeOAuth2ConsentSessions` with `subject` + `client`).
+ * semantics for `revokeOAuth2ConsentSessions` with `subject` + `client`) — or,
+ * for `{ allClients: true }`, every client's.
  */
 export async function revokeConnectedAgent(
   request: Request,
@@ -143,17 +177,15 @@ export async function revokeConnectedAgent(
   const { subject } = caller;
   if (!subject) return new Response("no session", { status: 401 });
 
-  let clientId: string;
+  let asked: RevokeRequest | null;
   try {
-    const body = await readBoundedJson<{ clientId?: string }>(
-      request,
-      AGENTS_BODY_MAX,
-    );
-    clientId = body.clientId ?? "";
+    asked = revokeRequest(await readBoundedJson(request, AGENTS_BODY_MAX));
   } catch (err) {
     return boundedJsonErrorResponse(err);
   }
-  if (!clientId) return new Response("missing clientId", { status: 400 });
+  if (!asked) {
+    return new Response("name one clientId, or allClients", { status: 400 });
+  }
 
   const hydra = hydraAdmin();
   if (!hydra) {
@@ -161,7 +193,14 @@ export async function revokeConnectedAgent(
   }
 
   try {
-    await hydra.revokeOAuth2ConsentSessions({ subject, client: clientId });
+    let report: RevokeRequest & { clientIds?: string[] } = asked;
+    if ("allClients" in asked) {
+      const clientIds = await revokeAllClients(hydra, subject);
+      report = { ...asked, clientIds };
+    } else {
+      const client = asked.clientId;
+      await hydra.revokeOAuth2ConsentSessions({ subject, client });
+    }
     // Advances every replica's revocation marker and records Render's
     // RevokeOAuthAccessEvent in each of the member's workspaces (w4/m454),
     // with the member's cookie and where they are, as an SSR query sends.
@@ -173,7 +212,7 @@ export async function revokeConnectedAgent(
           (name) => request.headers.get(name) ?? undefined,
         ),
       },
-      body: JSON.stringify({ clientId }),
+      body: JSON.stringify(report),
     });
     if (!marker.ok) {
       return new Response("revoke propagation failed", { status: 502 });

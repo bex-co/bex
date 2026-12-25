@@ -256,3 +256,49 @@ func TestRecordRevokeStillRecordsWhenHydraCannotNameTheClient(t *testing.T) {
 		t.Fatalf("rows = %+v, want both workspaces recorded without the name", rows.rows)
 	}
 }
+
+// Ending everything names each client Hydra listed, never one it does not
+// know, and adds one row for the whole, the only one when it listed none.
+func TestRecordRevokeAllNamesTheListedClientsAndTheWhole(t *testing.T) {
+	hydra := &accessHydra{clients: map[string]string{"dcr-claude": "Claude Code", "bex-mobile": "bex mobile"}}
+	for name, tc := range map[string]struct {
+		clients []string
+		want    [][2]string
+	}{
+		"listed": {[]string{"dcr-claude", "never-registered"}, [][2]string{{"oauth-client:dcr-claude", "Claude Code"}, {"oauth-clients:all", ""}}},
+		"none":   {nil, [][2]string{{"oauth-clients:all", ""}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rows := &trail{}
+			if err := newAccess(hydra.server(t), rows).RecordRevokeAll(context.Background(), "human-1", tc.clients); err != nil {
+				t.Fatal(err)
+			}
+			var want []string
+			for _, workspace := range []string{"tea-a", "tea-b"} {
+				for _, row := range tc.want {
+					want = append(want, core.WorkspaceObject(workspace)+" "+row[0]+" "+row[1])
+				}
+			}
+			var got []string
+			for _, ev := range rows.rows {
+				if ev.Verb != core.AuditVerbRevokeOAuthAccess || ev.Caller != "human-1" || ev.CallerMethod != "session" || !ev.At.Equal(accessNow) {
+					t.Errorf("row = %+v", ev)
+				}
+				got = append(got, ev.Resource+" "+ev.Target+" "+ev.TargetName)
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("rows = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestRecordRevokeAllStillRecordsWhenHydraCannotNameTheClients(t *testing.T) {
+	rows := &trail{}
+	if err := newAccess((&accessHydra{}).server(t), rows).RecordRevokeAll(context.Background(), "human-1", []string{"dcr-claude"}); err == nil {
+		t.Fatal("want the lookup failure reported for the log")
+	}
+	if len(rows.rows) != 4 || rows.rows[0].Target != "oauth-client:dcr-claude" || rows.rows[1].Target != core.OAuthAllClientsTarget {
+		t.Fatalf("rows = %+v, want the client and the whole in both workspaces", rows.rows)
+	}
+}

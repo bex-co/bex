@@ -824,6 +824,15 @@ const OAuthGrantTargetKind = "oauth-grant"
 // OAuthGrantTarget is the audit target of the operator's revocation.
 func OAuthGrantTarget(clientID string) string { return OAuthGrantTargetKind + ":" + clientID }
 
+// OAuthAllClientsTargetKind is the target kind of a revocation that ended
+// every OAuth client's access at once. It names no client, since the
+// revocation covers more than Hydra lists; the operator's has the member whose
+// grants they were as the row's TargetName.
+const OAuthAllClientsTargetKind = "oauth-clients"
+
+// OAuthAllClientsTarget is the audit target of that revocation.
+const OAuthAllClientsTarget = OAuthAllClientsTargetKind + ":all"
+
 // WebhookAttemptTarget identifies a manual delivery action in the workspace
 // audit trail. Endpoint and attempt IDs are opaque, non-secret identifiers;
 // joining both prevents an attempt ID from losing its endpoint scope without

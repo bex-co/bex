@@ -26,6 +26,10 @@ limitations under the License.
 // revokes every access and refresh token of that grant, then advance the
 // marker for the same pair, then record the action in the audit trail.
 //
+// Hydra's listing is not the whole of what it holds, so a revocation of every
+// client is one delete of all the subject's consent sessions, never one per
+// listed client.
+//
 // It runs inside the bex-api pod (cmd/api's revoke-oauth-grant command, run by
 // `kubectl exec`), where Hydra's admin API, the control-plane database and the
 // ops workspace id are already in the environment, so the operator needs no
@@ -112,9 +116,11 @@ const (
 
 // Revocation is what one applied revocation did.
 type Revocation struct {
-	ClientID string `json:"clientId"`
-	// Hydra is "deleted" when Hydra held a consent session for the pair and
-	// removed it (with every token of the grant), "none" when it held none.
+	// ClientID is empty for Result.All.
+	ClientID string `json:"clientId,omitempty"`
+	// Hydra is "deleted" when Hydra accepted the delete of the consent
+	// sessions (with every token of the grant), "none" when it said it held
+	// none.
 	Hydra string `json:"hydra"`
 	// Marker is true once the shared marker was advanced.
 	Marker bool `json:"marker"`
@@ -126,12 +132,18 @@ type Revocation struct {
 type Result struct {
 	Subject string `json:"subject"`
 	Applied bool   `json:"applied"`
-	// Grants are the consent sessions Hydra holds for the subject right now.
+	// Grants are the consent sessions Hydra lists for the subject right now.
 	Grants []Grant `json:"grants"`
 	// Targets are the clients the request revokes, applied or not.
 	Targets []string `json:"targets"`
 	// Revoked is what an applied run did, one entry per target reached.
 	Revoked []Revocation `json:"revoked,omitempty"`
+	// All is what an applied AllClients run did for the grants as a whole, the
+	// ones Hydra does not list included. Its marker is the mobile app's, whose
+	// alerts outlive its tokens; an unlisted client has none to advance, so a
+	// replica that has just seen its token refuses it once the introspection
+	// entry expires.
+	All *Revocation `json:"all,omitempty"`
 }
 
 // Run lists the subject's grants, picks the targets and, with Apply, revokes
@@ -158,12 +170,14 @@ func (r *Revoker) Run(ctx context.Context, req Request) (Result, error) {
 		return res, nil
 	}
 	res.Applied = true
-	for _, client := range res.Targets {
-		rev, err := r.revoke(ctx, req.Subject, client)
-		res.Revoked = append(res.Revoked, rev)
-		if err != nil {
-			return res, fmt.Errorf("revoking %s: %w", client, err)
-		}
+	if req.AllClients {
+		err := r.revokeAll(ctx, &res)
+		return res, err
+	}
+	rev, err := r.revoke(ctx, req.Subject, req.ClientID)
+	res.Revoked = append(res.Revoked, rev)
+	if err != nil {
+		return res, fmt.Errorf("revoking %s: %w", req.ClientID, err)
 	}
 	return res, nil
 }
@@ -185,21 +199,53 @@ func validate(req Request) error {
 	return nil
 }
 
-// revoke removes one grant at Hydra, then advances its marker, then audits.
+// revoke removes one grant at Hydra, then records it. If Hydra fails, nothing
+// else is written: a marker without the Hydra revocation only costs a refetch.
+func (r *Revoker) revoke(ctx context.Context, subject, client string) (Revocation, error) {
+	held, err := r.hydra().deleteConsentSessions(ctx, subject, url.Values{"client": {client}})
+	if err != nil {
+		return Revocation{ClientID: client}, err
+	}
+	rev, err := r.record(ctx, held, subject, client, core.OAuthGrantTarget(client))
+	rev.ClientID = client
+	return rev, err
+}
+
+// revokeAll removes every grant of the subject at Hydra in one delete, which
+// reaches the ones Hydra does not list, then records it for each listed client
+// and for the whole. Access has ended by then, so a record that fails does not
+// stop the ones after it.
+func (r *Revoker) revokeAll(ctx context.Context, res *Result) error {
+	held, err := r.hydra().deleteConsentSessions(ctx, res.Subject, url.Values{"all": {"true"}})
+	if err != nil {
+		return fmt.Errorf("no grant was revoked, listed or not: %w", err)
+	}
+	var errs []error
+	for _, client := range res.Targets {
+		rev, err := r.record(ctx, held, res.Subject, client, core.OAuthGrantTarget(client))
+		rev.ClientID = client
+		res.Revoked = append(res.Revoked, rev)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("revoking %s: %w", client, err))
+		}
+	}
+	all, err := r.record(ctx, held, res.Subject, core.MobileClientID, core.OAuthAllClientsTarget)
+	res.All = &all
+	if err != nil {
+		errs = append(errs, fmt.Errorf("revoking every client: %w", err))
+	}
+	return errors.Join(errs...)
+}
+
+// record advances client's marker and audits target, after Hydra's revocation.
 //
 // The order is the point. Hydra goes first so that a replica which re-fetches
 // the token after the marker moves hears "inactive". A marker written first
 // would let a replica evict the entry, ask Hydra, hear "active" for the grant
 // Hydra has not removed yet and cache that answer newer than the marker, where
-// nothing would evict it again for the cache window. If Hydra fails, nothing
-// else is written: a marker without the Hydra revocation only costs a refetch.
-func (r *Revoker) revoke(ctx context.Context, subject, client string) (Revocation, error) {
-	rev := Revocation{ClientID: client}
-	held, err := r.hydra().deleteConsentSessions(ctx, subject, client)
-	if err != nil {
-		return rev, err
-	}
-	rev.Hydra = hydraNone
+// nothing would evict it again for the cache window.
+func (r *Revoker) record(ctx context.Context, held bool, subject, client, target string) (Revocation, error) {
+	rev := Revocation{Hydra: hydraNone}
 	if held {
 		rev.Hydra = hydraDeleted
 	}
@@ -211,7 +257,7 @@ func (r *Revoker) revoke(ctx context.Context, subject, client string) (Revocatio
 	}
 	rev.Marker = true
 	if r.Audit != nil {
-		if err := r.Audit.Record(ctx, r.auditEvent(subject, client)); err != nil {
+		if err := r.Audit.Record(ctx, r.auditEvent(subject, target)); err != nil {
 			return rev, fmt.Errorf("the grant is revoked everywhere but its audit row was not written: %w", err)
 		}
 		rev.Audited = true
@@ -219,7 +265,7 @@ func (r *Revoker) revoke(ctx context.Context, subject, client string) (Revocatio
 	return rev, nil
 }
 
-func (r *Revoker) auditEvent(subject, client string) core.AuditEvent {
+func (r *Revoker) auditEvent(subject, target string) core.AuditEvent {
 	workspace := r.AuditWorkspace
 	if workspace == "" {
 		workspace = defaultAuditWorkspace
@@ -236,9 +282,9 @@ func (r *Revoker) auditEvent(subject, client string) core.AuditEvent {
 		// no service method for the verb to be derived from.
 		Verb:     core.AuditVerbRevokeOAuthAccess,
 		Resource: core.WorkspaceObject(workspace),
-		// The grant's client is the target; the subject it belongs to is the
-		// target's name, an opaque Kratos identity id and no secret.
-		Target:     core.OAuthGrantTarget(client),
+		// The subject whose grant it was is the target's name, an opaque Kratos
+		// identity id and no secret.
+		Target:     target,
 		TargetName: subject,
 		Outcome:    core.AuditAllowed,
 		At:         now(),
@@ -268,13 +314,14 @@ func (h hydraAdmin) consentSessionsURL(query url.Values) string {
 	return h.url + "/admin/oauth2/auth/sessions/consent?" + query.Encode()
 }
 
-// deleteConsentSessions revokes the (subject, client) consent sessions, which
-// Hydra answers by revoking every access and refresh token issued under them.
-// It reports false for a pair Hydra holds no session for (404); the marker is
-// still advanced.
-func (h hydraAdmin) deleteConsentSessions(ctx context.Context, subject, client string) (bool, error) {
+// deleteConsentSessions revokes subject's consent sessions with one client
+// (client=<id>) or with every client (all=true), listed or not. Hydra answers
+// by revoking every access and refresh token issued under them. It reports
+// false when Hydra says it holds none (404); the marker is still advanced.
+func (h hydraAdmin) deleteConsentSessions(ctx context.Context, subject string, which url.Values) (bool, error) {
+	which.Set("subject", subject)
 	err := core.DoJSON(ctx, h.client, http.MethodDelete,
-		h.consentSessionsURL(url.Values{"subject": {subject}, "client": {client}}), "", nil, http.StatusNoContent, nil)
+		h.consentSessionsURL(which), "", nil, http.StatusNoContent, nil)
 	var status *core.HTTPStatusError
 	if errors.As(err, &status) && status.Code == http.StatusNotFound {
 		return false, nil

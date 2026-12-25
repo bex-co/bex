@@ -793,6 +793,16 @@ func TestOAuthAccessEventsNameTheClient(t *testing.T) {
 			t.Errorf("operator row (%s) = %+v, want RevokeOAuthAccessEvent by system with %v", verb, operator, want)
 		}
 	}
+	// Ending every client's access is the same event, and names no client.
+	for subject, want := range map[string]map[string]string{
+		"":        {"oauth-clients": "all"},
+		"human-1": {"oauth-clients": "all", "subject": "human-1"},
+	} {
+		all := toRenderAuditLog(Event{Verb: core.AuditVerbRevokeOAuthAccess, Target: core.OAuthAllClientsTarget, TargetName: subject})
+		if all.Event != "RevokeOAuthAccessEvent" || !reflect.DeepEqual(all.Metadata, want) {
+			t.Errorf("every client's revocation = %+v, want RevokeOAuthAccessEvent with %v", all, want)
+		}
+	}
 }
 
 // w22/m402: a workspace admin turning "require two-factor authentication" on or

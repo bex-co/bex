@@ -3,7 +3,10 @@ import { toast } from "sonner";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { mutationErrorMessage } from "@/common/lib/graphql-error";
 import { useFetchedList } from "@/common/hooks/use-fetched-list";
-import type { ConnectedAgentView } from "@/features/connected-agents/types";
+import type {
+  ConnectedAgentView,
+  RevokeRequest,
+} from "@/features/connected-agents/types";
 
 export interface UseConnectedAgentsResult {
   agents: ConnectedAgentView[];
@@ -13,7 +16,19 @@ export interface UseConnectedAgentsResult {
   revoke: (clientId: string, clientName: string) => Promise<boolean>;
   /** The clientId currently being revoked, or null (disables that row's control). */
   revoking: string | null;
+  /** Ends every client's access, listed or not (toasted either way). */
+  disconnectAll: () => Promise<void>;
+  disconnectingAll: boolean;
   refetch: () => void;
+}
+
+async function postRevoke(body: RevokeRequest) {
+  const res = await fetch("/api/connected-agents", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error("revoke failed");
 }
 
 /**
@@ -35,17 +50,13 @@ export function useConnectedAgents(): UseConnectedAgentsResult {
     refetch,
   } = useFetchedList<ConnectedAgentView>("/api/connected-agents");
   const [revoking, setRevoking] = useState<string | null>(null);
+  const [disconnectingAll, setDisconnectingAll] = useState(false);
 
   const revoke = useCallback(
     async (clientId: string, clientName: string) => {
       setRevoking(clientId);
       try {
-        const res = await fetch("/api/connected-agents", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ clientId }),
-        });
-        if (!res.ok) throw new Error("revoke failed");
+        await postRevoke({ clientId });
         setAgents((prev) => prev.filter((a) => a.clientId !== clientId));
         toast.success(t("connectedAgents.revokeSuccess", { name: clientName }));
         return true;
@@ -64,5 +75,31 @@ export function useConnectedAgents(): UseConnectedAgentsResult {
     [setAgents, t],
   );
 
-  return { agents, loading, error, revoke, revoking, refetch };
+  const disconnectAll = useCallback(async () => {
+    setDisconnectingAll(true);
+    try {
+      await postRevoke({ allClients: true });
+      // Not setAgents([]): the button also serves a list that is still loading
+      // or failed to load.
+      refetch();
+      toast.success(t("connectedAgents.disconnectAllSuccess"));
+    } catch (err) {
+      toast.error(
+        mutationErrorMessage(err, t("connectedAgents.disconnectAllError")),
+      );
+    } finally {
+      setDisconnectingAll(false);
+    }
+  }, [refetch, t]);
+
+  return {
+    agents,
+    loading,
+    error,
+    revoke,
+    revoking,
+    disconnectAll,
+    disconnectingAll,
+    refetch,
+  };
 }

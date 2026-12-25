@@ -1,12 +1,15 @@
-import { AlertTriangle, Bot } from "lucide-react";
+import { AlertTriangle, Bot, Loader2 } from "lucide-react";
 import {
   Card,
   CardHeader,
   CardTitle,
   CardDescription,
+  CardAction,
   CardContent,
 } from "@/common/components/ui/card";
+import { Button } from "@/common/components/ui/button";
 import { Table, TableBody } from "@/common/components/ui/table";
+import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import {
   PanelCenteredState,
   PanelTableHeader,
@@ -28,10 +31,22 @@ import { connectedAgentsColumns } from "@/features/connected-agents/lib/connecte
  * `#cli-tokens` is where the CLI's logout warning sends a token it could not
  * revoke (`<dashboard>/settings#cli-tokens`, upstream `cmd/logout.go`): the
  * bex CLI's grant is listed and revoked here (w32/054).
+ *
+ * "Disconnect all" is offered whatever the list shows, an empty one or one that
+ * did not load included: it also ends approvals Hydra does not list, which the
+ * description says exist.
  */
 export function ConnectedAgentsPanel() {
   const { t } = useTranslations();
-  const { agents, loading, error, revoke, revoking } = useConnectedAgents();
+  const {
+    agents,
+    loading,
+    error,
+    revoke,
+    revoking,
+    disconnectAll,
+    disconnectingAll,
+  } = useConnectedAgents();
   const columns = connectedAgentsColumns(t);
 
   return (
@@ -39,6 +54,21 @@ export function ConnectedAgentsPanel() {
       <CardHeader>
         <CardTitle as="h3">{t("connectedAgents.title")}</CardTitle>
         <CardDescription>{t("connectedAgents.description")}</CardDescription>
+        <CardAction>
+          <ConfirmDialog
+            trigger={
+              <Button variant="outline" size="sm" disabled={disconnectingAll}>
+                {disconnectingAll ? <Loader2 className="animate-spin" /> : null}
+                {t("connectedAgents.disconnectAll")}
+              </Button>
+            }
+            title={t("connectedAgents.disconnectAllConfirmTitle")}
+            description={t("connectedAgents.disconnectAllConfirmBody")}
+            cancelLabel={t("connectedAgents.revokeCancel")}
+            confirmLabel={t("connectedAgents.disconnectAll")}
+            onConfirm={() => void disconnectAll()}
+          />
+        </CardAction>
       </CardHeader>
       <CardContent>
         {error ? (

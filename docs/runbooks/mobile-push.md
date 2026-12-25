@@ -111,7 +111,7 @@ Logout clears local inbox and badge state first and never waits for the network.
 2. If that call fails, times out after 8 seconds, or cannot be made because the session was refused at start-up, the phone drops its native push token, and the provider then answers `DeviceNotRegistered` (§4). The app first turns off the Expo SDK's automatic token upload, which would otherwise register the phone again at the next launch.
 3. iOS drops the token without a network. Android has to reach Firebase, so an offline attempt fails; the app remembers it and tries again when it is next online, or at its next start. Until then an alert can still arrive on that Android phone.
 
-Revoking the mobile app under Settings → Connected agents, or with `/api revoke-oauth-grant` ([runbook](oauth-grant-cutoff.md)), revokes the push registrations of all the member's phones on the server. This is the path for a lost phone: it needs nothing from the phone.
+Revoking the mobile app under Settings → Connected agents (or everything, with **Disconnect all**), or with `/api revoke-oauth-grant` ([runbook](oauth-grant-cutoff.md)), revokes the push registrations of all the member's phones on the server. This is the path for a lost phone: it needs nothing from the phone.
 
 Opting in again obtains a token and registers as usual. A sign-in during the cleanup registers after it.
 

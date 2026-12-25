@@ -37,8 +37,10 @@ import (
 // access and refresh token of that grant, then advances the shared
 // oauth_revocations marker for the same pair so every bex-api replica refuses
 // the token at its next request instead of when its introspection cache entry
-// expires, and records the action in the ops workspace's audit trail. Without
-// --apply it prints the subject's grants and the plan and writes nothing.
+// expires, and records the action in the ops workspace's audit trail.
+// --all-clients ends every grant Hydra holds for the subject, listed or not.
+// Without --apply it prints the subject's grants and the plan and writes
+// nothing.
 const revokeOAuthGrantCommand = "revoke-oauth-grant"
 
 const revokeOAuthGrantUsage = "usage: " + revokeOAuthGrantCommand + " <subject> (<client-id> | --all-clients) [--apply]"
@@ -92,7 +94,7 @@ func runRevokeOAuthGrant(ctx context.Context, cfg *Config, args []string, out, e
 		AuditWorkspace: cfg.OpsWorkspace,
 	}
 	res, runErr := revoker.Run(ctx, req)
-	if runErr != nil && len(res.Targets) == 0 {
+	if runErr != nil && !res.Applied {
 		// Refused or failed before there was anything to report.
 		fmt.Fprintln(errOut, runErr)
 		return 1
@@ -103,6 +105,9 @@ func runRevokeOAuthGrant(ctx context.Context, cfg *Config, args []string, out, e
 	if runErr != nil {
 		fmt.Fprintln(errOut, runErr)
 		return 1
+	}
+	if req.AllClients && !req.Apply {
+		fmt.Fprintln(errOut, "Hydra may hold more grants than it lists: --apply ends those too, even when targets is empty")
 	}
 	return 0
 }

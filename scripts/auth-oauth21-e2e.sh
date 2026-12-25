@@ -64,6 +64,11 @@
 # anything wider is asked again, is listed under Connected Agents, and stays
 # listed for as long as its tokens refresh (docs/ADR012-auth.md §7).
 #
+# Leg extra/all: "Disconnect all" under Connected Agents, and the operator's
+# `revoke-oauth-grant --all-clients`, end an approval Hydra no longer lists as
+# well as the listed ones, and leave browser sessions and API keys alone
+# (docs/ADR012-auth.md §7).
+#
 # Leg extra/aal2: a client with no consent page waits for the second factor the
 # browser's session owes.
 #
@@ -301,12 +306,14 @@ else
   # BEX_OAUTH_REQUIRE_AUDIENCE=1 and the platform registry are production's
   # (lego/operator/config/api/deployment.yaml): a human token without the
   # resource as its audience passes only for the official Render CLI.
-  launch "$TMP/bexapi.log" lego/backend env BEX_HYDRA_ADMIN_URL="$HYDRA_ADM" BEX_KRATOS_URL="$KRATOS_PUB" \
-    BEX_OAUTH_ISSUER="$ISSUER" BEX_OAUTH_RESOURCE="$RESOURCE" BEX_REQUIRE_VERIFIED_EMAIL=0 \
-    BEX_OAUTH_REQUIRE_AUDIENCE=1 BEX_OAUTH_PLATFORM_CLIENTS=429024F5E608930E2A65EF92591A25CC \
-    BEX_CP_DB_URI="postgres://postgres:pw@127.0.0.1:$DB_PORT/postgres?sslmode=disable" \
-    BEX_CP_ADDR=":$CP_PORT" BEX_CP_TOKEN="e2e-cp-$(python3 -c 'import secrets; print(secrets.token_hex(16))')" \
-    BEX_ALLOW_INSECURE_AUTHZ=1 BEX_API_ADDR=":$API_PORT" "$TMP/bex-api"
+  # Kept for extra/all, which runs an operator command as in this pod.
+  API_ENV=(BEX_HYDRA_ADMIN_URL="$HYDRA_ADM" BEX_KRATOS_URL="$KRATOS_PUB"
+    BEX_OAUTH_ISSUER="$ISSUER" BEX_OAUTH_RESOURCE="$RESOURCE" BEX_REQUIRE_VERIFIED_EMAIL=0
+    BEX_OAUTH_REQUIRE_AUDIENCE=1 BEX_OAUTH_PLATFORM_CLIENTS=429024F5E608930E2A65EF92591A25CC
+    BEX_CP_DB_URI="postgres://postgres:pw@127.0.0.1:$DB_PORT/postgres?sslmode=disable"
+    BEX_CP_ADDR=":$CP_PORT" BEX_CP_TOKEN="e2e-cp-$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
+    BEX_ALLOW_INSECURE_AUTHZ=1 BEX_API_ADDR=":$API_PORT")
+  launch "$TMP/bexapi.log" lego/backend env "${API_ENV[@]}" "$TMP/bex-api"
   API_PGID="$LAUNCHED"
   wait_http "http://localhost:$API_PORT/healthz" 60
 fi
@@ -685,6 +692,11 @@ agent_refresh() {
   mv "$TMP/agent-refresh.json" "$TMP/agent-token.json"
 }
 
+refresh_stopped() { # client what
+  agent_refresh "$1" 2>/dev/null && { echo "error: $2 still refreshes" >&2; return 1; }
+  return 0
+}
+
 assert_active() { # access_token what
   curl -sf -X POST --data-urlencode "token=$1" "$HYDRA_ADM/admin/oauth2/introspect" |
     python3 -c "import sys,json; assert json.load(sys.stdin).get('active')" ||
@@ -811,10 +823,14 @@ connected_scopes() { # client_id -> its scopes under Connected Agents, sorted ("
   curl -sf -b "$JAR_WIDER" "$DASH/api/connected-agents" |
     python3 -c "import sys,json; print(' '.join(sorted(s for a in json.load(sys.stdin) if a['clientId'] == '$1' for s in a['scopes'])))"
 }
+revoke_access() { # jar body: a revoke under Connected Agents, as the page posts it
+  local status
+  status="$(curl -s -o "$TMP/revoke.out" -w '%{http_code}' -X POST -H "Origin: $DASH" -H 'Content-Type: application/json' \
+    -b "$1" -d "$2" "$DASH/api/connected-agents")"
+  [ "$status" = "204" ] || { echo "error: revoking $2 returned $status: $(cat "$TMP/revoke.out")" >&2; return 1; }
+}
 dashboard_sign_in "$JAR_WIDER"
-status="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Origin: $DASH" -H 'Content-Type: application/json' \
-  -b "$JAR_WIDER" -d '{"clientId":"claude"}' "$DASH/api/connected-agents")"
-[ "$status" = "204" ] || { echo "error: dropping claude's earlier approvals returned $status" >&2; exit 1; }
+revoke_access "$JAR_WIDER" '{"clientId":"claude"}'
 final="$(agent_authorize claude "$CLAUDE_REDIRECT" "bex.read" state-narrow "$JAR_WIDER" "&resource=$RESOURCE")"
 expect_at "$DASH/auth/consent" "$final" "claude's first authorization did not reach the consent page"
 final="$(consent_decide approve "$JAR_WIDER" "$CLAUDE_REDIRECT")"
@@ -858,12 +874,80 @@ import sys, json
 s = json.load(sys.stdin)
 assert s and all(c.get('remember') and not c.get('remember_for') for c in s), s
 " || { echo "error: a consent would drop off Connected Agents while its tokens still refresh" >&2; exit 1; }
-status="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Origin: $DASH" -H 'Content-Type: application/json' \
-  -b "$JAR_WIDER" -d '{"clientId":"claude"}' "$DASH/api/connected-agents")"
-[ "$status" = "204" ] || { echo "error: revoking claude returned $status" >&2; exit 1; }
-agent_refresh claude 2>/dev/null && { echo "error: a revoked claude still refreshes" >&2; exit 1; }
+revoke_access "$JAR_WIDER" '{"clientId":"claude"}'
+refresh_stopped claude "a revoked claude"
 [ -z "$(connected_scopes claude)" ] || { echo "error: a revoked claude is still listed" >&2; exit 1; }
 echo "  ✓ the same scope skips the page; a wider grant is asked once, listed, audited and then remembered; revoking it stops its refresh token"
+
+echo "-> extra/all ending every client's access reaches an approval Hydra does not list..."
+disconnect_all() { revoke_access "$1" '{"allClients":true}'; } # jar
+# Approve claude at Hydra with a remember_for of one second and wait it out: the
+# approval leaves Hydra's list and its refresh token keeps working. Leaves the
+# token in $TMP/agent-token.json.
+unlisted_approval() {
+  local final
+  final="$(agent_authorize claude "$CLAUDE_WEB" "bex.read+offline_access" state-unlisted "$JAR_WIDER" "&resource=$RESOURCE")"
+  expect_at "$DASH/auth/consent" "$final" "claude's authorization did not reach the consent page"
+  final="$(python3 - "$HYDRA_ADM/admin/oauth2/auth/requests/consent" "$(qparam "$final" consent_challenge)" <<'PY'
+import json, sys, urllib.parse, urllib.request
+base, challenge = sys.argv[1:]
+query = "?" + urllib.parse.urlencode({"consent_challenge": challenge})
+asked = json.load(urllib.request.urlopen(base + query))
+body = {"grant_scope": asked["requested_scope"], "grant_access_token_audience": asked["requested_access_token_audience"],
+        "remember": True, "remember_for": 1}
+accept = urllib.request.Request(base + "/accept" + query, json.dumps(body).encode(), {"Content-Type": "application/json"}, method="PUT")
+print(json.load(urllib.request.urlopen(accept))["redirect_to"])
+PY
+)"
+  final="$(follow "$final" "$JAR_WIDER" "$CLAUDE_WEB")"
+  expect_at "$CLAUDE_WEB" "$final" "the approval did not reach claude's callback"
+  agent_token "$final" claude "$CLAUDE_WEB"
+  sleep 2
+  [ -z "$(connected_scopes claude)" ] || { echo "error: Hydra still lists the approval, so the leg proves nothing" >&2; return 1; }
+  agent_refresh claude
+  assert_active "$(token_field access_token)" "the unlisted approval's refreshed token"
+}
+unlisted_approval
+cp "$TMP/agent-token.json" "$TMP/unlisted-token.json"
+# One the page does list, beside it.
+final="$(agent_authorize codex "$CODEX_REDIRECT" "offline_access+openid" state-listed "$JAR_WIDER" "&resource=$RESOURCE")"
+final="$(consent_decide approve "$JAR_WIDER" "$CODEX_REDIRECT")"
+expect_at "$CODEX_REDIRECT" "$final" "approve did not reach Codex's callback"
+agent_token "$final" codex "$CODEX_REDIRECT"
+[ -n "$(connected_scopes codex)" ] || { echo "error: codex is not listed under Connected Agents" >&2; exit 1; }
+disconnect_all "$JAR_WIDER"
+refresh_stopped codex "a listed approval, after Disconnect all,"
+cp "$TMP/unlisted-token.json" "$TMP/agent-token.json"
+refresh_stopped claude "an unlisted approval, after Disconnect all,"
+[ "$(curl -sf -b "$JAR_WIDER" "$DASH/api/connected-agents")" = "[]" ] || { echo "error: Connected Agents still lists a client" >&2; exit 1; }
+echo "  ✓ Disconnect all ends the listed and the unlisted approval; the browser stays signed in"
+if [ -n "$API_PGID" ]; then
+  audit_targets() { # caller -> the revocation targets it recorded, one line each
+    docker exec "$DB" psql -U postgres -At -c "SELECT DISTINCT target FROM audit_events WHERE verb = 'oauth.RevokeAccess' AND caller = '$1' ORDER BY target"
+  }
+  audit_targets "$subject" | grep -qx 'oauth-clients:all' || { echo "error: Disconnect all is not in the audit log: $(audit_targets "$subject")" >&2; exit 1; }
+  # The operator's command, on an approval the listing is empty of.
+  revoke_grants() { # the command's arguments after the subject -> its JSON in $TMP/revoke.json
+    env "${API_ENV[@]}" "$TMP/bex-api" revoke-oauth-grant "$subject" "$@" >"$TMP/revoke.json" 2>"$TMP/revoke.log" ||
+      { echo "error: revoke-oauth-grant $* failed: $(tail -3 "$TMP/revoke.log")" >&2; return 1; }
+  }
+  unlisted_approval
+  revoke_grants --all-clients
+  agent_refresh claude || { echo "error: a dry run ended the approval" >&2; exit 1; }
+  revoke_grants --all-clients --apply
+  python3 -c "
+import json
+r = json.load(open('$TMP/revoke.json'))
+assert r['grants'] == [] and not r.get('revoked') and r['all'] == {'hydra': 'deleted', 'marker': True, 'audited': True}, r
+"
+  refresh_stopped claude "an unlisted approval, after revoke-oauth-grant --all-clients,"
+  [ "$(audit_targets operator)" = "oauth-clients:all" ] || { echo "error: the operator's audit rows name a client nobody listed: $(audit_targets operator)" >&2; exit 1; }
+  echo "  ✓ revoke-oauth-grant --all-clients ends an unlisted approval; its dry run ends nothing"
+  unlisted_approval
+  revoke_grants claude --apply
+  refresh_stopped claude "an unlisted approval, after revoke-oauth-grant claude,"
+  echo "  ✓ naming its client ends an unlisted approval too"
+fi
 
 echo "-> extra/w7-m426 an API key is a bearer token: mint -> REST, GraphQL, MCP -> wrong key -> exchange -> revoke..."
 API="http://localhost:$API_PORT"
@@ -950,6 +1034,11 @@ EXCHANGED="$(curl -s -X POST -d grant_type=client_credentials --data-urlencode "
 [ -n "$EXCHANGED" ] && [ "$(with_bearer exchanged "$EXCHANGED" "$API/v1/api-keys")" = "200" ] ||
   { echo "error: the client_credentials exchange with the key's id and secret no longer works" >&2; exit 1; }
 echo "  ✓ the key's id and secret still exchange for a working access token"
+
+disconnect_all "$JAR_WIDER"
+got="$(surfaces "$API_KEY")"
+[ "$got" = "REST=200 GraphQL=200 MCP=200" ] || { echo "error: Disconnect all reached an API key: $got" >&2; exit 1; }
+echo "  ✓ Disconnect all under Connected Agents leaves the key working"
 
 # Revoked, the key is refused on every surface within the latency ADR012 §8d
 # states. With the control-plane store the shared tombstone refuses it at the
@@ -1076,12 +1165,7 @@ assert any(a['clientId'] == '$CONSENT_CLIENT' for a in agents), agents
 print('  ✓ the authorized client is listed under Connected Agents')
 "
 
-status="$(curl -s -o "$TMP/revoke.out" -w '%{http_code}' -X POST \
-  -H "Origin: $DASH" -H 'Content-Type: application/json' \
-  -b "$JAR_USER" \
-  -d "{\"clientId\":\"$CONSENT_CLIENT\"}" \
-  "$DASH/api/connected-agents")"
-[ "$status" = "204" ] || { echo "error: revoke returned $status: $(cat "$TMP/revoke.out")" >&2; exit 1; }
+revoke_access "$JAR_USER" "{\"clientId\":\"$CONSENT_CLIENT\"}"
 echo "  ✓ revoke succeeded"
 
 status="$(curl -s -m 5 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $ACCESS" "$RESOURCE" || true)"
@@ -1174,6 +1258,7 @@ python3 -c "import json,sys; t=json.load(open('$TMP/agent-token.json')); sys.exi
 assert_bearer_works "$(token_field access_token)"
 agent_refresh "$CLI_CLIENT"
 assert_bearer_works "$(token_field access_token)"
+cp "$TMP/agent-token.json" "$TMP/cli-token.json"
 echo "  ✓ device page -> Authorize -> no password -> success page -> the CLI's token works, before and after a refresh"
 
 echo "-> extra/aal2 a client with no consent page still waits for the second factor the session owes..."
@@ -1220,6 +1305,14 @@ final="$(follow "$DASH$next" "$JAR_DASH")"
 expect_at "$CALLBACK" "$final" "the second factor did not finish the sign-in"
 assert_bearer_works "$(exchange "$final" "$TRUSTED_CLIENT")"
 echo "  ✓ step-up first, then the sign-in finishes with no page; prompt=none -> login_required"
+
+# After extra/aal2, whose prompt=none needs the consents this ends.
+echo "-> extra/all Disconnect all signs bex login out too..."
+cp "$TMP/cli-token.json" "$TMP/agent-token.json"
+agent_refresh "$CLI_CLIENT"
+disconnect_all "$JAR_DASH"
+refresh_stopped "$CLI_CLIENT" "the CLI, after Disconnect all,"
+echo "  ✓ the CLI's refresh token stops working"
 
 if [ -n "${HOLD:-}" ]; then
   echo

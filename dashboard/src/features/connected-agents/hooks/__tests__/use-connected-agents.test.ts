@@ -3,6 +3,9 @@ import { renderHook, waitFor, act } from "@testing-library/react";
 import { useConnectedAgents } from "@/features/connected-agents/hooks/use-connected-agents";
 import type { ConnectedAgentView } from "@/features/connected-agents/types";
 
+const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+vi.mock("sonner", () => ({ toast: toasts }));
+
 const AGENT: ConnectedAgentView = {
   clientId: "agent-1",
   clientName: "Claude Code",
@@ -19,6 +22,8 @@ function stubFetch(impl: (url: string, init?: RequestInit) => Response) {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  toasts.success.mockReset();
+  toasts.error.mockReset();
 });
 
 describe("useConnectedAgents", () => {
@@ -77,5 +82,52 @@ describe("useConnectedAgents", () => {
       ok = await result.current.revoke("agent-1", "Claude Code");
     });
     expect(ok).toBe(false);
+  });
+
+  it.each([
+    ["a loaded list", () => Response.json([AGENT])],
+    ["a list that failed to load", () => new Response("", { status: 502 })],
+  ])(
+    "disconnectAll asks for every client, then reads the list again, from %s",
+    async (_, firstList) => {
+      const bodies: unknown[] = [];
+      stubFetch((_url, init) => {
+        if (init?.method === "POST") {
+          bodies.push(JSON.parse(init.body as string));
+          return new Response(null, { status: 204 });
+        }
+        return bodies.length ? Response.json([]) : firstList();
+      });
+      const { result } = renderHook(() => useConnectedAgents());
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      await act(() => result.current.disconnectAll());
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      expect(bodies).toEqual([{ allClients: true }]);
+      expect(result.current.agents).toEqual([]);
+      expect(result.current.error).toBe(false);
+      expect(result.current.disconnectingAll).toBe(false);
+      expect(toasts.success).toHaveBeenCalledWith(
+        "Disconnected every agent and app",
+      );
+      expect(toasts.error).not.toHaveBeenCalled();
+    },
+  );
+
+  it("a failed disconnectAll shows the failure, keeps the list and claims nothing", async () => {
+    stubFetch((_, init) =>
+      init?.method === "POST"
+        ? new Response("revoke failed", { status: 502 })
+        : Response.json([AGENT]),
+    );
+    const { result } = renderHook(() => useConnectedAgents());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    await act(() => result.current.disconnectAll());
+    expect(result.current.agents).toEqual([AGENT]);
+    expect(toasts.error).toHaveBeenCalledWith(
+      "Couldn't disconnect everything. Try again.",
+    );
+    expect(toasts.success).not.toHaveBeenCalled();
   });
 });

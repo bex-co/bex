@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -76,6 +77,13 @@ const listBody = `[
 // DELETE returns; link is a Link header on the list.
 func hydraStub(t *testing.T, j *journal, deleteStatus int, link string) *httptest.Server {
 	t.Helper()
+	return hydraListing(t, j, listBody, deleteStatus, link)
+}
+
+// hydraListing is hydraStub with its own listing. It logs a delete of every
+// client's sessions as "*".
+func hydraListing(t *testing.T, j *journal, list string, deleteStatus int, link string) *httptest.Server {
+	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/admin/oauth2/auth/sessions/consent" {
 			http.NotFound(w, r)
@@ -88,9 +96,13 @@ func hydraStub(t *testing.T, j *journal, deleteStatus int, link string) *httptes
 			if link != "" {
 				w.Header().Set("Link", link)
 			}
-			_, _ = w.Write([]byte(listBody))
+			_, _ = w.Write([]byte(list))
 		case http.MethodDelete:
-			j.add("hydra delete " + q.Get("subject") + " " + q.Get("client"))
+			client := q.Get("client")
+			if client == "" && q.Get("all") == "true" {
+				client = "*"
+			}
+			j.add("hydra delete " + q.Get("subject") + " " + client)
 			w.WriteHeader(deleteStatus)
 		default:
 			http.Error(w, "unexpected", http.StatusMethodNotAllowed)
@@ -181,14 +193,85 @@ func TestAllClientsRevokesEveryGrantTheSubjectHolds(t *testing.T) {
 	}
 	want := []string{
 		"hydra list human-1",
-		"hydra delete human-1 cli", "marker human-1 cli", "audit oauth-grant:cli",
-		"hydra delete human-1 mobile", "marker human-1 mobile", "audit oauth-grant:mobile",
+		"hydra delete human-1 *",
+		"marker human-1 cli", "audit oauth-grant:cli",
+		"marker human-1 mobile", "audit oauth-grant:mobile",
+		"marker human-1 bex-mobile", "audit oauth-clients:all",
 	}
 	if got := j.log(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("writes = %v, want %v", got, want)
 	}
-	if len(res.Revoked) != 2 {
-		t.Fatalf("revoked = %+v", res.Revoked)
+	if len(res.Revoked) != 2 || !reflect.DeepEqual(res.All, &Revocation{Hydra: "deleted", Marker: true, Audited: true}) {
+		t.Fatalf("revoked = %+v, all = %+v", res.Revoked, res.All)
+	}
+	if ev := j.audit[2]; ev.TargetName != "human-1" || ev.Caller != "operator" || ev.Resource != "workspace:tea-ops" {
+		t.Fatalf("audit event = %+v", ev)
+	}
+}
+
+// An empty listing is no proof that nothing has access: the delete of every
+// consent session is still sent, and only the row that names no client written.
+func TestAllClientsEndsEveryGrantWhenHydraListsNone(t *testing.T) {
+	j := &journal{}
+	hydra := hydraListing(t, j, `[]`, http.StatusNoContent, "")
+	res, err := newRevoker(hydra, j).Run(context.Background(), Request{Subject: "human-1", AllClients: true, Apply: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"hydra list human-1", "hydra delete human-1 *", "marker human-1 bex-mobile", "audit oauth-clients:all"}
+	if got := j.log(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("writes = %v, want %v", got, want)
+	}
+	if len(res.Revoked) != 0 || res.All == nil || !res.All.Marker {
+		t.Fatalf("result = %+v", res)
+	}
+}
+
+func TestOneClientLeavesTheOthersAlone(t *testing.T) {
+	j := &journal{}
+	res, err := newRevoker(hydraStub(t, j, http.StatusNoContent, ""), j).Run(context.Background(),
+		Request{Subject: "human-1", ClientID: "cli", Apply: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := j.log(); res.All != nil || slices.Contains(got, "hydra delete human-1 *") {
+		t.Fatalf("one client's revocation reached further: %v, all %+v", got, res.All)
+	}
+}
+
+func TestAllClientsWritesNothingWhenHydraRefuses(t *testing.T) {
+	j := &journal{}
+	res, err := newRevoker(hydraStub(t, j, http.StatusInternalServerError, ""), j).Run(context.Background(),
+		Request{Subject: "human-1", AllClients: true, Apply: true})
+	if err == nil || !strings.Contains(err.Error(), "no grant was revoked, listed or not") || !strings.Contains(err.Error(), "500") {
+		t.Fatalf("error = %v, want what was not revoked and Hydra's 500", err)
+	}
+	if got := j.log(); !reflect.DeepEqual(got, []string{"hydra list human-1", "hydra delete human-1 *"}) {
+		t.Fatalf("writes after a Hydra failure = %v", got)
+	}
+	if len(res.Revoked) != 0 || res.All != nil {
+		t.Fatalf("result = %+v", res)
+	}
+}
+
+// Hydra has already ended every grant, so one marker or audit row that is not
+// written keeps none of the others from it.
+func TestAllClientsRecordsWhatItCanAndReportsTheRest(t *testing.T) {
+	j := &journal{}
+	r := newRevoker(hydraStub(t, j, http.StatusNoContent, ""), j)
+	r.Audit = failingAudit{}
+	res, err := r.Run(context.Background(), Request{Subject: "human-1", AllClients: true, Apply: true})
+	for _, part := range []string{"revoking cli: ", "revoking mobile: ", "revoking every client: "} {
+		if err == nil || !strings.Contains(err.Error(), part) {
+			t.Errorf("error = %v, want it to say %q", err, part)
+		}
+	}
+	want := []string{"hydra list human-1", "hydra delete human-1 *", "marker human-1 cli", "marker human-1 mobile", "marker human-1 bex-mobile"}
+	if got := j.log(); !reflect.DeepEqual(got, want) {
+		t.Errorf("writes = %v, want %v", got, want)
+	}
+	if len(res.Revoked) != 2 || !res.Revoked[0].Marker || res.Revoked[0].Audited || res.All == nil || !res.All.Marker {
+		t.Errorf("result = %+v", res)
 	}
 }
 

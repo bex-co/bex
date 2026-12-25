@@ -7,8 +7,9 @@ const en: Record<string, TranslationEntry> = {
   },
   "connectedAgents.description": {
     message:
-      "OAuth clients you've authorized to act on your behalf. Revoking one immediately invalidates its access tokens.",
-    description: "Connected Agents settings card description",
+      'OAuth clients you\'ve authorized to act on your behalf. Revoking one immediately invalidates its access tokens. Approvals from December 24, 2026 or earlier may not be listed here; "Disconnect all" ends those too.',
+    description:
+      "Connected Agents settings card description. Hydra does not list some approvals from that date or earlier; Disconnect all is connectedAgents.disconnectAll",
   },
   "connectedAgents.colClient": {
     message: "Client",
@@ -23,11 +24,12 @@ const en: Record<string, TranslationEntry> = {
     description: "Connected Agents table column: grant date",
   },
   "connectedAgents.emptyTitle": {
-    message: "No connected agents",
-    description: "Connected Agents empty state title",
+    message: "No agents listed",
+    description:
+      "Connected Agents empty state title: the list is empty, which does not mean nothing has access",
   },
   "connectedAgents.emptyBody": {
-    message: "You haven't authorized any OAuth clients yet.",
+    message: "Agents and apps you authorize appear here.",
     description: "Connected Agents empty state body",
   },
   "connectedAgents.errorTitle": {
@@ -67,6 +69,28 @@ const en: Record<string, TranslationEntry> = {
   "connectedAgents.revokeError": {
     message: 'Couldn\'t revoke access for "{name}"',
     description: "Connected Agents revoke failure toast",
+  },
+  "connectedAgents.disconnectAll": {
+    message: "Disconnect all",
+    description:
+      "Connected Agents button, and its confirmation button, that ends every OAuth client's access at once",
+  },
+  "connectedAgents.disconnectAllConfirmTitle": {
+    message: "Disconnect every agent and app?",
+    description: "Connected Agents disconnect-all confirmation dialog title",
+  },
+  "connectedAgents.disconnectAllConfirmBody": {
+    message:
+      "Every agent and app you've authorized immediately loses access to your account, including any not listed here. This also signs you out of the bex CLI and the bex desktop and mobile apps on every device. Your API keys and browser sessions keep working.",
+    description: "Connected Agents disconnect-all confirmation dialog body",
+  },
+  "connectedAgents.disconnectAllSuccess": {
+    message: "Disconnected every agent and app",
+    description: "Connected Agents disconnect-all success toast",
+  },
+  "connectedAgents.disconnectAllError": {
+    message: "Couldn't disconnect everything. Try again.",
+    description: "Connected Agents disconnect-all failure toast",
   },
 };
 

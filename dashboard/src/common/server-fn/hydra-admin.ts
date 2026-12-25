@@ -50,20 +50,20 @@ function nextPageToken(link: string | null): string | undefined {
  * Every consent a person gave and has not revoked, across all of Hydra's pages.
  * Hydra leaves out one it accepted on the strength of an earlier one (`skip`).
  * Throws when any page cannot be read: a short list is never passed off as the
- * whole one.
+ * whole one. `init.signal` bounds all the pages together.
  */
 export async function listConsentSessions(
   hydra: OAuth2Api,
   subject: string,
+  init?: Pick<RequestInit, "signal">,
 ): Promise<OAuth2ConsentSession[]> {
   const sessions: OAuth2ConsentSession[] = [];
   let pageToken: string | undefined;
   do {
-    const page = await hydra.listOAuth2ConsentSessionsRaw({
-      subject,
-      pageSize: CONSENT_PAGE_SIZE,
-      pageToken,
-    });
+    const page = await hydra.listOAuth2ConsentSessionsRaw(
+      { subject, pageSize: CONSENT_PAGE_SIZE, pageToken },
+      init,
+    );
     sessions.push(...(await page.value()));
     pageToken = nextPageToken(page.raw.headers.get("link"));
   } while (pageToken);

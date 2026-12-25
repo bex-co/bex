@@ -135,6 +135,8 @@ func renderMetadata(e Event) map[string]string {
 			if kind == core.OAuthGrantTargetKind {
 				targetNameKey = "subject"
 			}
+		case core.OAuthAllClientsTargetKind:
+			targetNameKey = "subject"
 		}
 	}
 	// Target display name (generic across all target kinds).

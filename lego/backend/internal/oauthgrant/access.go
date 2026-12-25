@@ -109,7 +109,7 @@ func (a *Access) RecordGrant(ctx context.Context, subject, clientID, consentRequ
 	handledAt := consent.HandledAt.UTC()
 	evs := make([]core.AuditEvent, 0, len(workspaces))
 	for _, workspace := range workspaces {
-		ev := accessEvent(core.AuditVerbGrantOAuthAccess, subject, clientID, consent.ConsentRequest.Client.ClientName, workspace, handledAt)
+		ev := accessEvent(core.AuditVerbGrantOAuthAccess, subject, core.OAuthClientTarget(clientID), consent.ConsentRequest.Client.ClientName, workspace, handledAt)
 		ev.ID = id.Derive(id.Audit, core.AuditVerbGrantOAuthAccess, subject, clientID, handledAt.Format(time.RFC3339Nano), workspace)
 		ev.OAuthGrantScopes = consent.GrantScope
 		evs = append(evs, ev)
@@ -126,10 +126,39 @@ func (a *Access) RecordGrant(ctx context.Context, subject, clientID, consentRequ
 // is still recorded, without its name, because the revocation happened; the
 // lookup's failure is then returned for the log.
 func (a *Access) RecordRevoke(ctx context.Context, subject, clientID string) error {
+	return a.recordRevoked(ctx, subject, []string{clientID})
+}
+
+// RecordRevokeAll records that subject ended every OAuth client's access at
+// once: a row for each of clientIDs, the ones Hydra listed, as RecordRevoke
+// writes it, and one naming no client, which stands for everything the
+// revocation reached and is the only row when Hydra listed none.
+func (a *Access) RecordRevokeAll(ctx context.Context, subject string, clientIDs []string) error {
+	return a.recordRevoked(ctx, subject, clientIDs, revokedTarget{target: core.OAuthAllClientsTarget})
+}
+
+// revokedTarget is what a revocation row names.
+type revokedTarget struct{ target, name string }
+
+// recordRevoked writes one row in each of subject's workspaces for each of
+// clientIDs that Hydra knows, and for each of targets. The lookups share one
+// clientLookupTimeout, which leaves the clients after it without their names.
+func (a *Access) recordRevoked(ctx context.Context, subject string, clientIDs []string, targets ...revokedTarget) error {
 	lookupCtx, cancel := context.WithTimeout(ctx, clientLookupTimeout)
-	name, known, lookupErr := a.hydra().clientName(lookupCtx, clientID)
-	cancel()
-	if lookupErr == nil && !known {
+	defer cancel()
+	var lookupErr error
+	revoked := make([]revokedTarget, 0, len(clientIDs)+len(targets))
+	for _, clientID := range clientIDs {
+		name, known, err := a.hydra().clientName(lookupCtx, clientID)
+		if err != nil {
+			lookupErr = err
+		} else if !known {
+			continue
+		}
+		revoked = append(revoked, revokedTarget{core.OAuthClientTarget(clientID), name})
+	}
+	revoked = append(revoked, targets...)
+	if len(revoked) == 0 {
 		return nil
 	}
 	workspaces, err := a.Workspaces.SubjectWorkspaceIDs(ctx, subject)
@@ -137,9 +166,11 @@ func (a *Access) RecordRevoke(ctx context.Context, subject, clientID string) err
 		return err
 	}
 	at := a.now().UTC()
-	evs := make([]core.AuditEvent, 0, len(workspaces))
+	evs := make([]core.AuditEvent, 0, len(workspaces)*len(revoked))
 	for _, workspace := range workspaces {
-		evs = append(evs, accessEvent(core.AuditVerbRevokeOAuthAccess, subject, clientID, name, workspace, at))
+		for _, r := range revoked {
+			evs = append(evs, accessEvent(core.AuditVerbRevokeOAuthAccess, subject, r.target, r.name, workspace, at))
+		}
 	}
 	core.RecordAuditEvents(context.WithoutCancel(ctx), a.Audit, evs...)
 	if lookupErr != nil {
@@ -148,14 +179,14 @@ func (a *Access) RecordRevoke(ctx context.Context, subject, clientID string) err
 	return nil
 }
 
-func accessEvent(verb, subject, clientID, clientName, workspace string, at time.Time) core.AuditEvent {
+func accessEvent(verb, subject, target, targetName, workspace string, at time.Time) core.AuditEvent {
 	return core.AuditEvent{
 		Caller:       subject,
 		CallerMethod: core.MethodSession,
 		Verb:         verb,
 		Resource:     core.WorkspaceObject(workspace),
-		Target:       core.OAuthClientTarget(clientID),
-		TargetName:   clientName,
+		Target:       target,
+		TargetName:   targetName,
 		Outcome:      core.AuditAllowed,
 		At:           at,
 	}

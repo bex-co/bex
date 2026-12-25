@@ -43,6 +43,8 @@ function mockUpstreams(opts: {
   lastPageStatus?: number;
   listOk?: boolean;
   revokeOk?: boolean;
+  /** Whether bex-api takes the report of the revocation. */
+  reportOk?: boolean;
 }) {
   const calls: { url: string; init?: RequestInit }[] = [];
   vi.stubGlobal(
@@ -86,7 +88,9 @@ function mockUpstreams(opts: {
         });
       }
       if (url.includes("/v1/oauth/revocations")) {
-        return new Response(null, { status: 204 });
+        return new Response(null, {
+          status: opts.reportOk === false ? 503 : 204,
+        });
       }
       return new Response("{}", { status: 404 });
     }),
@@ -352,4 +356,125 @@ describe("revokeConnectedAgent", () => {
     );
     expect(res.status).toBe(502);
   });
+});
+
+describe("revokeConnectedAgent for every client", () => {
+  /** What was sent to Hydra's delete and to bex-api, in order. */
+  const writes = (calls: { url: string; init?: RequestInit }[]) =>
+    calls
+      .filter(({ init }) => (init?.method ?? "GET") !== "GET")
+      .map(({ url, init }) =>
+        url.includes("/v1/oauth/revocations")
+          ? JSON.parse(init!.body as string)
+          : Object.fromEntries(new URL(url).searchParams),
+      );
+
+  it("deletes all of the subject's consent sessions, then reports the listed clients", async () => {
+    const named = (id: string) =>
+      consentSession({ consent_request: { client: { client_id: id } } });
+    const calls = mockUpstreams({
+      consentSessions: [named("claude"), named("codex")],
+      nextPages: [[named("claude"), named("bex-mobile")]],
+    });
+    const res = await revokeConnectedAgent(postReq({ allClients: true }));
+    expect(res.status).toBe(204);
+    const [deletion, report, ...rest] = writes(calls);
+    expect(deletion).toEqual({ subject: SUBJECT, all: "true" });
+    expect(report.allClients).toBe(true);
+    expect(report.clientIds.sort()).toEqual(["bex-mobile", "claude", "codex"]);
+    expect(rest).toEqual([]);
+  });
+
+  it.each([
+    ["Hydra lists no client", { consentSessions: [] }],
+    ["the listing fails", { listOk: false }],
+  ])("still ends all access when %s", async (_, upstreams) => {
+    const calls = mockUpstreams(upstreams);
+    const res = await revokeConnectedAgent(postReq({ allClients: true }));
+    expect(res.status).toBe(204);
+    expect(writes(calls)).toEqual([
+      { subject: SUBJECT, all: "true" },
+      { allClients: true, clientIds: [] },
+    ]);
+  });
+
+  it("does not wait on a listing that stalls", async () => {
+    vi.useFakeTimers();
+    try {
+      const calls = mockUpstreams({});
+      const answer = globalThis.fetch;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn((url: string, init?: RequestInit) =>
+          url.includes("page_size")
+            ? new Promise((_, reject) => {
+                init!.signal!.addEventListener("abort", () =>
+                  reject(init!.signal!.reason),
+                );
+              })
+            : answer(url, init),
+        ),
+      );
+      const timeout = new AbortController();
+      vi.spyOn(AbortSignal, "timeout").mockReturnValue(timeout.signal);
+      const res = revokeConnectedAgent(postReq({ allClients: true }));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(writes(calls)).toEqual([]);
+      timeout.abort();
+      expect((await res).status).toBe(204);
+      expect(writes(calls)).toEqual([
+        { subject: SUBJECT, all: "true" },
+        { allClients: true, clientIds: [] },
+      ]);
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("answers 502 and reports nothing when Hydra refuses the delete", async () => {
+    const calls = mockUpstreams({ revokeOk: false });
+    const res = await revokeConnectedAgent(postReq({ allClients: true }));
+    expect(res.status).toBe(502);
+    expect(calls.some((c) => c.url.includes("/v1/oauth/revocations"))).toBe(
+      false,
+    );
+  });
+
+  it("answers 502 when bex-api does not take the report", async () => {
+    mockUpstreams({ reportOk: false });
+    const res = await revokeConnectedAgent(postReq({ allClients: true }));
+    expect(res.status).toBe(502);
+  });
+
+  it.each([
+    ["a cross-site request", 403, { origin: "https://evil.example" }, {}],
+    ["a request with no origin", 403, { origin: null }, {}],
+    ["a signed-out request", 401, { cookie: null }, { sessionOk: false }],
+    ["an unreadable session", 503, {}, { sessionStatus: 500 }],
+  ])(
+    "refuses %s with %i and ends nothing",
+    async (_, status, from, upstreams) => {
+      const calls = mockUpstreams(upstreams);
+      const res = await revokeConnectedAgent(
+        postReq({ allClients: true }, from),
+      );
+      expect(res.status).toBe(status);
+      expect(writes(calls)).toEqual([]);
+    },
+  );
+
+  it.each([
+    [{}],
+    [{ allClients: false }],
+    [{ allClients: "true" }],
+    [{ clientId: "claude", allClients: true }],
+  ])(
+    "refuses the ambiguous body %j with 400 and ends nothing",
+    async (body) => {
+      const calls = mockUpstreams({});
+      expect((await revokeConnectedAgent(postReq(body))).status).toBe(400);
+      expect(writes(calls)).toEqual([]);
+    },
+  );
 });
