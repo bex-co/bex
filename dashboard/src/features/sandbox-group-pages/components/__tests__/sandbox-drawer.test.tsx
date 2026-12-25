@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -1876,10 +1877,23 @@ describe("SandboxDrawer's Events panel (w8-routine/m996)", () => {
     panel().querySelectorAll("li")[index]?.textContent;
   const returnButton = () =>
     screen.queryByRole("button", { name: "Return to Bottom" });
+  /** The page sizes the panel asked for, in order. */
+  const asked = () => load.mock.calls.map(([size]) => size as number);
+  // The panel reads the reader's speed from performance.now(): the tests
+  // move this clock by hand.
+  let clock = 0;
+  /** The reader scrolls the panel to `top`, `ms` after their last move. */
+  const scrollAt = (top: number, ms: number) => {
+    clock += ms;
+    scrollPanel(top);
+  };
+  /** Lets a page the panel asked for resolve. */
+  const settle = () => act(async () => {});
   let restore = () => {};
 
   beforeEach(() => {
     vi.clearAllMocks();
+    load.mockReset();
     api = suspendApi();
     state.details = {
       sandbox: SANDBOX,
@@ -1889,10 +1903,15 @@ describe("SandboxDrawer's Events panel (w8-routine/m996)", () => {
       refetch: vi.fn(),
     };
     state.suspendCause = { events: [], loading: false, error: undefined };
+    clock = 100_000;
+    vi.spyOn(performance, "now").mockImplementation(() => clock);
     // 200 px tall, 40 px a card: ten cards scroll 200 px.
     restore = layOutPanel();
   });
-  afterEach(() => restore());
+  afterEach(() => {
+    restore();
+    vi.mocked(performance.now).mockRestore();
+  });
 
   it("opens at its end, the newest card at the bottom, and keeps a reader there as a newer card arrives", () => {
     showEvents(commands(10, 5));
@@ -1930,21 +1949,150 @@ describe("SandboxDrawer's Events panel (w8-routine/m996)", () => {
     expect(returnButton()).toBeNull();
   });
 
-  it("loads earlier events within 20 px of the top, once while a page loads, and not further down", () => {
-    showEvents(commands(10, 5));
+  // w8-routine/514: Render's panel reads ahead of the reader (`Qv`).
+  it("loads earlier events within one panel height of the top at rest and two while the reader moves toward it, once while a page loads, and not further down", async () => {
+    // Twenty cards: the end is 600 px from the top.
+    showEvents(commands(20, 5));
     const { rerender } = render(drawer("events"));
-    scrollPanel(21);
     expect(load).not.toHaveBeenCalled();
-    scrollPanel(20);
+    scrollAt(201, 1000);
+    expect(load).not.toHaveBeenCalled();
+    scrollAt(380, 1000);
+    expect(load).not.toHaveBeenCalled();
+    // 20 px up in 100 ms: within two panel heights.
+    scrollAt(360, 100);
+    expect(asked()).toEqual([50]);
+    // The page is still being asked for.
+    scrollAt(340, 10);
     expect(load).toHaveBeenCalledTimes(1);
+    await settle();
 
     state.events = { ...state.events, loadingEarlier: true };
     rerender(drawer("events"));
-    scrollPanel(5);
+    scrollAt(5, 100);
     expect(load).toHaveBeenCalledTimes(1);
     expect(
       screen.queryByRole("button", { name: "Load earlier events" }),
     ).toBeNull();
+  });
+
+  it("loads earlier events as far ahead as a reader scrolling toward the top goes in twice the last page's latency", async () => {
+    // A hundred cards: the end is 3,800 px from the top.
+    showEvents(commands(100));
+    load.mockImplementation(async () => {
+      clock += 1500;
+      return true;
+    });
+    render(drawer("events"));
+    scrollAt(3700, 1000);
+    // 4 px a ms, smoothed: 1.6, 2.56, then 3.136 px a ms, which reaches the
+    // top in twice 500 ms from 3,136 px.
+    scrollAt(3300, 100);
+    scrollAt(2900, 100);
+    expect(load).not.toHaveBeenCalled();
+    scrollAt(2500, 100);
+    expect(load).toHaveBeenCalledTimes(1);
+    await settle();
+
+    // That page took 1.5 s: the same speed now reads ahead from 4,800 px.
+    fireEvent.wheel(panel());
+    scrollAt(3800, 1000);
+    scrollAt(3700, 1000);
+    scrollAt(3300, 100);
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    { reader: "still moves toward the top", pageMs: 0, pages: 2 },
+    { reader: "stopped 600 ms ago", pageMs: 600, pages: 1 },
+  ])(
+    "reads ahead again as a page lands while the reader $reader: $pages page(s)",
+    async ({ pageMs, pages }) => {
+      showEvents(commands(20, 5));
+      load.mockImplementation(async () => {
+        clock += pageMs;
+        return true;
+      });
+      const { rerender } = render(drawer("events"));
+      scrollAt(500, 1000);
+      // 2 px a ms, smoothed to 0.8: within 800 px.
+      scrollAt(300, 100);
+      expect(load).toHaveBeenCalledTimes(1);
+      await settle();
+
+      // Five cards land above: 500 px from the top, within the reach of a
+      // reader who has not slowed down, and not of one at rest.
+      showEvents(commands(25, 0));
+      rerender(drawer("events"));
+      expect(panel().scrollTop).toBe(500);
+      expect(load).toHaveBeenCalledTimes(pages);
+    },
+  );
+
+  it("counts no move of the reader's in a page that lands above the cards in view", async () => {
+    showEvents(commands(20, 5));
+    load.mockResolvedValue(true);
+    const { rerender } = render(drawer("events"));
+    scrollAt(500, 1000);
+    scrollAt(300, 100);
+    await settle();
+    fireEvent.wheel(panel());
+
+    // The page moves the view 200 px down, which the reader did not do:
+    // 50 px up in 50 ms more still reads ahead.
+    showEvents(commands(25, 0));
+    rerender(drawer("events"));
+    expect(load).toHaveBeenCalledTimes(1);
+    scrollAt(450, 50);
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks at most four pages away from the top between two presses, and any number at the top", async () => {
+    showEvents(commands(100));
+    load.mockResolvedValue(true);
+    render(drawer("events"));
+    for (const top of [150, 160, 150, 160]) {
+      scrollAt(top, 1000);
+      await settle();
+    }
+    expect(load).toHaveBeenCalledTimes(4);
+    scrollAt(150, 1000);
+    expect(load).toHaveBeenCalledTimes(4);
+    scrollAt(10, 1000);
+    expect(load).toHaveBeenCalledTimes(5);
+    await settle();
+
+    fireEvent.pointerDown(panel());
+    scrollAt(150, 1000);
+    expect(load).toHaveBeenCalledTimes(6);
+  });
+
+  it("asks larger pages of a reader who keeps scrolling toward the top, and 50 events again after a turn", async () => {
+    // Thirty cards of 400 px: the end is 11,800 px from the top.
+    restore();
+    restore = layOutPanel({ clientHeight: 200, rowHeight: 400 });
+    showEvents(commands(30));
+    load.mockResolvedValue(true);
+    render(drawer("events"));
+    // Render reckons 44 px a row: 41 rows up in 100 ms grow the page to 100.
+    scrollAt(11000, 1000);
+    scrollAt(10000, 100);
+    scrollAt(9000, 100);
+    scrollAt(8000, 100);
+    scrollAt(7000, 100);
+    expect(load).not.toHaveBeenCalled();
+    // 80 more rows grow it to 150, asked only within 100 rows of the top.
+    scrollAt(6500, 50);
+    await settle();
+    scrollAt(5500, 100);
+    await settle();
+    scrollAt(4000, 100);
+    await settle();
+    expect(asked()).toEqual([100, 100, 150]);
+
+    scrollAt(4100, 100);
+    scrollAt(150, 1000);
+    expect(asked()).toEqual([100, 100, 150, 50]);
   });
 
   it("keeps the cards in view where they were as an earlier page lands above them, an open card open", async () => {
@@ -1988,10 +2136,12 @@ describe("SandboxDrawer's Events panel (w8-routine/m996)", () => {
     await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
   });
 
-  it("loads the next page at once while the cards do not fill the panel, and after a failed page only on a scroll to the top", () => {
+  it("loads the next page at once while the cards do not fill the panel, and after a failed page only on a scroll to the top", async () => {
     showEvents(commands(3));
+    load.mockResolvedValue(false);
     const { rerender } = render(drawer("events"));
-    expect(load).toHaveBeenCalledTimes(1);
+    expect(asked()).toEqual([50]);
+    await settle();
 
     // The page failed: the cards are the same, and Render's panel shows no
     // line and waits for the reader.
@@ -2002,6 +2152,18 @@ describe("SandboxDrawer's Events panel (w8-routine/m996)", () => {
     expect(load).toHaveBeenCalledTimes(1);
     expect(screen.queryByText(/Couldn't load events/)).toBeNull();
     scrollPanel(0);
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it("loads the next page at once as a page lands and the cards still do not fill the panel", async () => {
+    showEvents(commands(3, 2));
+    load.mockResolvedValue(true);
+    const { rerender } = render(drawer("events"));
+    expect(load).toHaveBeenCalledTimes(1);
+    await settle();
+
+    showEvents(commands(5));
+    rerender(drawer("events"));
     expect(load).toHaveBeenCalledTimes(2);
   });
 

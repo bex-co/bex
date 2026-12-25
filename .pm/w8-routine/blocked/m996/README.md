@@ -40,7 +40,7 @@ Total: **10 tasks, about 6h45m**.
 
 - t001 to t005, t008 and t009 are done: the ledger re-read, the order and the panel's end, the load near the top, the dividers and the frame, the Time row in eight locales, `/simplify` and the tests with twenty mutation spot-checks. DoD 2 to 5 hold on `main`; DoD 2's "error line" reads as Render's panel has none (t001).
 - Beyond the plan, as Render's panel does (t001): Return to Bottom away from the end, the reader's place kept across tabs, every card opening (a command with no full command on its summary), and the summary's tooltip as the log explorer's timestamp card with From previous. The earlier pages now stay under a newer event (`lib/event-pages.ts`), which the polled newest page used to drop.
-- Drift filed: [w8-routine/514](../../514.md) (Render's read-ahead and page sizes) and [w8-routine/515](../../515.md) (Render's three-row loading state).
+- Drift filed: [w8-routine/514](../../done/514.md) (Render's read-ahead and page sizes) and [w8-routine/515](../../515.md) (Render's three-row loading state).
 
 ## Parked again (2026-12-25)
 

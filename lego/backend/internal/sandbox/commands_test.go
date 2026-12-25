@@ -486,6 +486,33 @@ func TestTheEventsReadAsksTheRegistryAboutACommandWhoseStreamEndedBeforeItsExit(
 	}
 }
 
+// The drawer's Events panel asks pages of 50, 100 or 150 events, as Render's
+// does while reading ahead (w8-routine/514): a page holds as many as it asks
+// for, up to 150, and 50 when it names none.
+func TestAnEventsPageHoldsAsManyAsItAsksUpTo150(t *testing.T) {
+	f := newIdleFixture(t)
+	f.os.add("os-1", "Running", f.now.Add(-time.Hour), "300", nil)
+	zero := 0
+	var rows []store.SandboxExecution
+	for i := range 200 {
+		started := f.now.Add(-time.Duration(200-i) * time.Second)
+		rows = append(rows, store.SandboxExecution{
+			ID: fmt.Sprintf("exe-%03d", i), WorkspaceID: "tea-a", SandboxID: "os-1", Type: ExecutionTypeRuns,
+			Operation: ConnectOperationStream, Command: "true", StartedAt: started, StoppedAt: &started, ExitCode: &zero,
+		})
+	}
+	f.svc.Executions = &fakeExecutions{rows: rows}
+	for _, c := range []struct{ limit, want int }{{0, 50}, {100, 100}, {150, 150}, {151, 150}, {1000, 150}} {
+		page, err := f.svc.ListEvents(callerCtx(), "os-1", nil, "", c.limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page.Events) != c.want || !page.HasMore {
+			t.Errorf("a page of %d holds %d events (more %v), want %d and more", c.limit, len(page.Events), page.HasMore, c.want)
+		}
+	}
+}
+
 // A suspended sandbox's registry is not asked: its commands died with the
 // pause, so their records end at their last refresh, as before.
 func TestASuspendedSandboxsStaleRecordsEndAtTheirLastRefresh(t *testing.T) {

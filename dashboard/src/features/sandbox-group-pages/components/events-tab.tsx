@@ -21,6 +21,16 @@ import type {
 } from "@/features/sandbox-group-pages/hooks/use-group-pages";
 import { useSandboxGroupDetail } from "@/features/sandbox-group-pages/lib/group-detail";
 import { foldTimeline } from "@/features/sandbox-group-pages/lib/sandbox-timeline";
+import {
+  FIRST_LATENCY_MS,
+  nextLatency,
+  pageSizer,
+  readAheadPx,
+  ROW_PX,
+  scrolledTo,
+  velocityAt,
+  type ScrollMotion,
+} from "@/features/sandbox-group-pages/lib/read-ahead";
 import { timelineDayStarts } from "@/features/sandbox-group-pages/lib/sandbox-view";
 import { EventsFrame } from "./drawer-frames";
 import { TIMELINE_LIST, TimelineDateDivider } from "./event-row";
@@ -41,12 +51,16 @@ export interface EventsPanelPlace {
 // docs/render-artifacts/sandbox-groups.md § Lifecycle events: the fold): a
 // reader within 20 px of its end is at the end, earlier events load within
 // 20 px of its top, and while they load a spinner shows within 50 px of it,
-// after 150 ms and for 200 ms at least.
+// after 150 ms and for 200 ms at least. Further down they load ahead of the
+// reader (lib/read-ahead.ts), at most 4 pages between two presses of a key,
+// a button or the screen (`Dpe`, `BV`).
 const AT_END_PX = 20;
 const LOAD_EARLIER_PX = 20;
 const NEAR_TOP_PX = 50;
 const SPINNER_DELAY_MS = 150;
 const SPINNER_MIN_MS = 200;
+const PAGES_PER_PRESS = 4;
+const PRESSES = ["wheel", "touchstart", "keydown", "pointerdown"] as const;
 
 interface EventsTabProps {
   sandbox: SandboxRow;
@@ -208,7 +222,8 @@ interface PanelCards {
  * the reader left it; a newer card keeps a reader at the end there and
  * leaves every other reader's cards where they are; an earlier page loads
  * within 20 px of the top, or while the cards do not fill the panel, and
- * lands above the cards in view without moving them. The panel is the
+ * ahead of a reader scrolling toward the top, sized to how fast they go,
+ * and lands above the cards in view without moving them. The panel is the
  * element around `bodyRef`'s, read as the cards mount.
  */
 function useEventsPanel(
@@ -222,10 +237,17 @@ function useEventsPanel(
   const [nearTop, setNearTop] = useState(false);
   const atEnd = useRef(true);
   // The panel's height when it last laid out, so that a page landing above
-  // keeps the cards' distance from the end; the cards it last asked for an
-  // earlier page under.
+  // keeps the cards' distance from the end.
   const height = useRef(0);
-  const askedUnder = useRef<string | undefined>(undefined);
+  // How the reader scrolls, which sizes the pages; the last page's latency;
+  // the pages asked since the reader last pressed; whether one is being
+  // asked; and the oldest event a page failed under.
+  const motion = useRef<ScrollMotion>({ top: 0, time: 0, velocity: 0 });
+  const [sizer] = useState(pageSizer);
+  const latency = useRef(FIRST_LATENCY_MS);
+  const pagesSincePress = useRef(0);
+  const asking = useRef(false);
+  const failedUnder = useRef<string | undefined>(undefined);
   const note = useCallback(
     (el: HTMLElement) => {
       atEnd.current = fromBottom(el) <= AT_END_PX;
@@ -233,6 +255,14 @@ function useEventsPanel(
       return atEnd.current;
     },
     [placeRef],
+  );
+  /** `note`, after the panel scrolled itself: no move of the reader's. */
+  const placed = useCallback(
+    (el: HTMLElement) => {
+      motion.current = { ...motion.current, top: el.scrollTop };
+      return note(el);
+    },
+    [note],
   );
 
   // Where the panel opens: at its end, or where the reader left it.
@@ -242,8 +272,8 @@ function useEventsPanel(
     if (!el) return;
     const left = placeRef.current;
     el.scrollTop = left && !left.atEnd ? left.top : el.scrollHeight;
-    setAwayFromEnd(!note(el));
-  }, [note, placeRef]);
+    setAwayFromEnd(!placed(el));
+  }, [placed, placeRef]);
 
   // A newer card, or the dividers the reader's zone draws once hydrated,
   // keep a reader at the end there; a page that lands above leaves the
@@ -259,26 +289,60 @@ function useEventsPanel(
     } else if (before.first !== firstKey) {
       el.scrollTop += el.scrollHeight - height.current;
     }
-    note(el);
-  }, [days, firstKey, lastKey, note]);
+    placed(el);
+  }, [days, firstKey, lastKey, placed]);
   useLayoutEffect(() => {
     const el = panel.current;
     if (el) height.current = el.scrollHeight;
   });
 
-  // Cards that do not fill the panel leave nothing to scroll: the next page
-  // loads at once, once for each set of cards, so a page that failed is read
-  // again only on a scroll to the top, as on Render.
+  // Render's `z`: the page before the oldest event loads within 20 px of the
+  // top or while the cards do not fill the panel, and further down once the
+  // reader is within `readAheadPx` of the top, a few pages a press. One page
+  // loads at a time, as large as the reader's scrolling asks.
   const { hasMore, loadingEarlier, loadEarlier } = events;
+  const oldest = events.events.at(-1)?.id;
+  const readAhead = useCallback(() => {
+    const el = panel.current;
+    if (!el || !hasMore || loadingEarlier || asking.current) return;
+    const now = performance.now();
+    const top = el.scrollTop;
+    if (top > LOAD_EARLIER_PX && el.scrollHeight > el.clientHeight) {
+      if (pagesSincePress.current >= PAGES_PER_PRESS) return;
+      const towardTop = Math.max(0, -velocityAt(motion.current, now));
+      if (top > readAheadPx(towardTop, latency.current, el.clientHeight))
+        return;
+    }
+    pagesSincePress.current += 1;
+    asking.current = true;
+    void (async () => {
+      try {
+        const landed = await loadEarlier(sizer.pageSize(top / ROW_PX, now));
+        if (landed) {
+          failedUnder.current = undefined;
+          latency.current = nextLatency(
+            latency.current,
+            performance.now() - now,
+          );
+        } else if (landed === false) {
+          failedUnder.current = oldest;
+        }
+      } finally {
+        asking.current = false;
+      }
+    })();
+  }, [hasMore, loadEarlier, loadingEarlier, oldest, sizer]);
+
+  // As a page lands, the panel asks again while its cards do not fill it or
+  // the reader is reading ahead; not for the oldest event a page failed
+  // under, which the next scroll near the top reads again, as on Render.
   useEffect(() => {
     const el = panel.current;
-    const cards = `${firstKey} ${lastKey}`;
-    if (!el || !hasMore || loadingEarlier || askedUnder.current === cards)
+    if (!el || loadingEarlier || failedUnder.current === oldest) return;
+    if (el.scrollHeight > el.clientHeight && pagesSincePress.current === 0)
       return;
-    if (el.scrollHeight > el.clientHeight) return;
-    askedUnder.current = cards;
-    void loadEarlier();
-  }, [firstKey, hasMore, lastKey, loadEarlier, loadingEarlier]);
+    readAhead();
+  }, [loadingEarlier, oldest, readAhead]);
 
   useEffect(() => {
     const el = panel.current;
@@ -286,18 +350,31 @@ function useEventsPanel(
     const onScroll = () => {
       setAwayFromEnd(!note(el));
       setNearTop(el.scrollTop <= NEAR_TOP_PX);
-      if (el.scrollTop <= LOAD_EARLIER_PX && hasMore && !loadingEarlier)
-        void loadEarlier();
+      const now = performance.now();
+      const was = motion.current;
+      if (el.scrollTop !== was.top) {
+        motion.current = scrolledTo(was, el.scrollTop, now);
+        sizer.noteScroll((el.scrollTop - was.top) / ROW_PX, now);
+      }
+      readAhead();
+    };
+    const onPress = () => {
+      pagesSincePress.current = 0;
     };
     el.addEventListener("scroll", onScroll, { passive: true });
-    return () => el.removeEventListener("scroll", onScroll);
-  }, [hasMore, loadEarlier, loadingEarlier, note]);
+    for (const press of PRESSES)
+      el.addEventListener(press, onPress, { passive: true });
+    return () => {
+      el.removeEventListener("scroll", onScroll);
+      for (const press of PRESSES) el.removeEventListener(press, onPress);
+    };
+  }, [note, readAhead, sizer]);
 
   const toEnd = () => {
     const el = panel.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
-    note(el);
+    placed(el);
     setAwayFromEnd(false);
   };
 

@@ -364,10 +364,12 @@ type EventPage struct {
 	Events  []Event
 }
 
-// Render's default and largest page of events.
+// Render's default and largest page of events: its drawer's Events panel
+// asks 50, and up to 150 of a reader scrolling fast toward its top (the
+// page sizer `Gv`, bundle of 2026-12-25, w8-routine/514).
 const (
 	defaultEventPage = 50
-	maxEventPage     = 100
+	maxEventPage     = 150
 )
 
 // newestEventFirst orders a timeline as Render's drawer does: newest first,

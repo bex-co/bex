@@ -96,11 +96,14 @@ describe("useSandboxEvents (w1/m658 t009)", () => {
     );
     await waitFor(() => expect(result.current.hasMore).toBe(true));
 
+    let landed: (boolean | undefined)[] = [];
     await act(async () => {
       const first = result.current.loadEarlier();
-      await result.current.loadEarlier();
-      await first;
+      const second = await result.current.loadEarlier();
+      landed = [await first, second];
     });
+    // The second was not asked: the first was loading.
+    expect(landed).toEqual([true, undefined]);
     expect(query).toHaveBeenCalledTimes(1);
     expect(result.current.events.map((e) => e.id)).toEqual([
       "evt-3",
@@ -119,5 +122,54 @@ describe("useSandboxEvents (w1/m658 t009)", () => {
         "evt-1",
       ]),
     );
+  });
+
+  // w8-routine/514: the panel sizes its pages as Render's does, and learns
+  // from a failed one not to ask again on its own.
+  it("reads as many earlier events as the panel asks for, and says when the read failed", async () => {
+    const at = (n: number) =>
+      lifecycle(`evt-${n}`, "READY", `2026-11-26T10:00:0${n}Z`);
+    const earlier = {
+      ...VARIABLES,
+      before: at(2).timestamp,
+      beforeId: "evt-2",
+      limit: 150,
+    } as typeof VARIABLES;
+    const client = new ApolloClient({
+      cache: new InMemoryCache(),
+      link: new MockLink([
+        answer([at(3), at(2)], true),
+        {
+          request: { query: SandboxEventsDocument, variables: earlier },
+          error: new Error("down"),
+        },
+        answer([at(1)], false, earlier),
+      ]),
+    });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <ApolloProvider client={client}>{children}</ApolloProvider>
+    );
+    const { result } = renderHook(
+      () => useSandboxEvents(SANDBOX, OWNER, "terminated"),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.hasMore).toBe(true));
+
+    let landed: boolean | undefined;
+    await act(async () => {
+      landed = await result.current.loadEarlier(150);
+    });
+    expect(landed).toBe(false);
+    expect(result.current.events.map((e) => e.id)).toEqual(["evt-3", "evt-2"]);
+
+    await act(async () => {
+      landed = await result.current.loadEarlier(150);
+    });
+    expect(landed).toBe(true);
+    expect(result.current.events.map((e) => e.id)).toEqual([
+      "evt-3",
+      "evt-2",
+      "evt-1",
+    ]);
   });
 });

@@ -240,11 +240,11 @@ const EVENT_PAGE = 50;
 /**
  * A sandbox's events, newest first: the newest page polled while the
  * sandbox is active, and the earlier pages the drawer's Events panel reads
- * on reaching its top, one at a time (w8-routine/m996), kept under a newer
- * event as Render's drawer keeps them (lib/event-pages.ts). A change of
- * `status` reads the newest page once more: polling stops when the sandbox
- * ends, and the event that ended it (Terminated, Errored, Suspended) would
- * otherwise wait for a reload.
+ * near its top, one at a time and as large as it asks (w8-routine/m996,
+ * w8-routine/514), kept under a newer event as Render's drawer keeps them
+ * (lib/event-pages.ts). A change of `status` reads the newest page once
+ * more: polling stops when the sandbox ends, and the event that ended it
+ * (Terminated, Errored, Suspended) would otherwise wait for a reload.
  */
 export function useSandboxEvents(
   sandboxId: string,
@@ -280,34 +280,42 @@ export function useSandboxEvents(
     [earlier, head.data, sandboxId],
   );
 
-  const loadEarlier = useCallback(async () => {
-    const { rows, hasMore } = joined;
-    const last = rows.at(-1);
-    if (!hasMore || !last || loading.current) return;
-    loading.current = true;
-    setLoadingEarlier(true);
-    try {
-      const { data, error } = await client.query({
-        query: SandboxEventsDocument,
-        variables: {
-          sandboxId,
-          ownerId,
-          before: last.timestamp,
-          beforeId: last.id,
-          limit: EVENT_PAGE,
-        },
-        fetchPolicy: "network-only",
-      });
-      if (error || !data) throw error ?? new Error("no events");
-      setEarlier(withEarlierPage(rows, data.sandboxEvents, sandboxId));
-    } catch {
-      // Render's panel shows no line for a failed page: the next scroll to
-      // its top reads it again.
-    } finally {
-      loading.current = false;
-      setLoadingEarlier(false);
-    }
-  }, [client, joined, ownerId, sandboxId]);
+  /** Reads the `limit` events before the oldest loaded one. Resolves true
+   *  once they landed, false when the read failed, and undefined when none
+   *  was asked for: a page is loading, or there is none. */
+  const loadEarlier = useCallback(
+    async (limit = EVENT_PAGE): Promise<boolean | undefined> => {
+      const { rows, hasMore } = joined;
+      const last = rows.at(-1);
+      if (!hasMore || !last || loading.current) return undefined;
+      loading.current = true;
+      setLoadingEarlier(true);
+      try {
+        const { data, error } = await client.query({
+          query: SandboxEventsDocument,
+          variables: {
+            sandboxId,
+            ownerId,
+            before: last.timestamp,
+            beforeId: last.id,
+            limit,
+          },
+          fetchPolicy: "network-only",
+        });
+        if (error || !data) throw error ?? new Error("no events");
+        setEarlier(withEarlierPage(rows, data.sandboxEvents, sandboxId));
+        return true;
+      } catch {
+        // Render's panel shows no line for a failed page: the next scroll
+        // near its top reads it again.
+        return false;
+      } finally {
+        loading.current = false;
+        setLoadingEarlier(false);
+      }
+    },
+    [client, joined, ownerId, sandboxId],
+  );
 
   return {
     events: joined.rows,
