@@ -82,7 +82,7 @@ On production:
 | Comments on issues and on closed or merged pull requests are ignored | the same | matches, live |
 | The commenter needs write or admin, a linked account, and permission to use sessions | the same | tested; the live half is t005's open part |
 | `/devin` alone is answered with usage instructions | the same, since `5d13ca01c5`; before it, bex started a session told to finish the pull request | matches, [live](#a-bare-bex-rechecked-t006-production-2026-12-25-utc) |
-| `/devin review` starts a Devin Review | a session with the task "review" | gap, filed as [w9-routine/167](../../167.md) |
+| `/devin review` starts a Devin Review | a session with the task "review" | gap, filed as [w9-routine/167](../167.md) |
 | Fork pull requests | documented by neither page; bex replies why it cannot push | recorded in [ADR047 D11](../../../../docs/ADR047-cloud-coding-agent-sessions.md) |
 
 ### A bare `/bex`, rechecked (t006, production, 2026-12-25 UTC)
