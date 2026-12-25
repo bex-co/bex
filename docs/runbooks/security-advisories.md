@@ -1,6 +1,8 @@
-# Runbook: publish a bex security advisory and notify affected workspaces
+# Runbook: publish a bex security advisory or breach notice and notify affected workspaces
 
 **What it is:** When a platform, base-image, CA-store, or native-runtime vulnerability needs customers to act — redeploying a service, bumping a pinned language version, or updating a Dockerfile or prebuilt image — bex publishes a security advisory on `bex.co/docs` and emails the admins of affected workspaces. This matches Render's security advisory practice (the four October–November 2026 advisories — `advisory-emudhra`, `advisory-php2shell`, `advisory-ruby2shell`, `advisory-upload2shell` — and Render's shared responsibility model, [render-artifacts/docs-pages.md](../render-artifacts/docs-pages.md#advisories)). Board: `w4/749`.
+
+A breach of bex's own systems is a different case with its own promise: [§6](#6-tell-customers-about-a-breach-of-bexs-own-systems).
 
 `status.bex.co` covers operational availability only. Security advisories live on `bex.co/docs/advisory-<slug>` (built from `docs/advisory-<slug>.md` in the private site repository `bex-co/eden-cms-v2`), and mandatory customer emails go through the [ADR052](../ADR052-notifications.md) notification path.
 
@@ -86,3 +88,15 @@ After publishing (and emailing, when applicable):
 1. Update the relevant runtime or package row in [ADR060](../ADR060-build-worker-reliability-and-performance.md) with the fixed version, advisory ID, and production cutoff.
 2. Update the matching row in [docs/render-artifacts/docs-pages.md](../render-artifacts/docs-pages.md#advisories).
 3. Record the outcome (using only first-party names or `public_log.py` hashes) in the tracking board item.
+
+## 6. Tell customers about a breach of bex's own systems
+
+The [shared responsibility model](https://bex.co/docs/shared-responsibility-model) promises customers transparency about any security breach. The practice behind it (user decision 2026-12-23, `w4/748`):
+
+> When bex confirms that someone gained unauthorized access to customer data or to the systems that hold it, bex emails the admins of every affected workspace without undue delay, says what happened, which data was involved and what to do, and publishes the notice on bex.co/docs.
+
+- **It starts when the access is confirmed**, whether or not customers have anything to do. The tests in §1 decide vulnerability advisories, not this.
+- **The email does not wait for the page.** §3's order (page first, then email) is for advisories.
+- **The approval gate above still applies** to the wording, the recipients and the push. Ask for it as soon as the access is confirmed.
+- **Recipients and delivery** are §4's: the human admins of each affected workspace, whatever their notification preferences, each told only about their own workspace. §4 also says which sending tool is still missing.
+- **Keep the investigation out of this public repository**: no affected workspace, person or attack detail in `.pm/`, `docs/` or a commit message.
