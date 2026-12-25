@@ -793,7 +793,7 @@ func (s *Service) followDynamicScope(ctx context.Context, q LogQuery, initial []
 	// A resource a rescope adds may be back after its earlier follower here
 	// ended, so it does not replay that one's request lines, and it begins
 	// when it joins rather than where the tail's backlog ended.
-	q.noReplay, q.liveFrom = true, time.Time{}
+	q.noReplay, q.requestsFrom, q.liveFrom = true, time.Time{}, time.Time{}
 	rescope := time.NewTicker(s.projectRescopeInterval())
 	defer rescope.Stop()
 	// A scope with no resource has no follower to keep the stream alive.

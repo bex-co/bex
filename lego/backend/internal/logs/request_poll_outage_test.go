@@ -362,7 +362,8 @@ func TestRequestTailWithoutAReplayBeginsAMinuteBack(t *testing.T) {
 }
 
 // The dashboard's URL, which asks for no replay, still resumes from the
-// Last-Event-ID the browser adds when its stream drops.
+// Last-Event-ID the browser adds when its stream drops, and from the time it
+// names itself when it opens a new one.
 func TestRequestTailResumesFromTheLastEventID(t *testing.T) {
 	now := time.Now().UTC()
 	store := &outageStore{}
@@ -376,17 +377,25 @@ func TestRequestTailResumesFromTheLastEventID(t *testing.T) {
 	svc.RegisterREST(mux)
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
-	path := "/v1/logs/subscribe?ownerId=tea-a&resource=web&type=request&replayRequests=false&startTime=" +
-		url.QueryEscape(now.Add(-30*time.Minute).Format(time.RFC3339Nano))
+	path := func(replay string) string {
+		return "/v1/logs/subscribe?ownerId=tea-a&resource=web&type=request&replayRequests=" + url.QueryEscape(replay) +
+			"&startTime=" + url.QueryEscape(now.Add(-30*time.Minute).Format(time.RFC3339Nano))
+	}
+	back := func(d time.Duration) string { return now.Add(-d).Format(time.RFC3339Nano) }
 
 	for _, tc := range []struct {
-		name, lastEventID string
-		want              []string
+		name, replay, lastEventID string
+		want                      []string
 	}{
-		{"first connect", "", []string{"ten seconds back"}},
-		{"reconnect", now.Add(-15 * time.Minute).Format(time.RFC3339Nano), []string{"ten minutes back", "ten seconds back"}},
+		{"first connect", "false", "", []string{"ten seconds back"}},
+		{"reconnect", "false", back(15 * time.Minute), []string{"ten minutes back", "ten seconds back"}},
+		// A stream the dashboard opens anew for the same view (w4/872).
+		{"reopened", back(15 * time.Minute), "", []string{"ten minutes back", "ten seconds back"}},
+		{"reopened from before its window", back(3 * time.Hour), "", []string{"sent before the drop", "ten minutes back", "ten seconds back"}},
+		{"reopened by a clock running fast", back(-time.Hour), "", []string{"ten seconds back"}},
+		{"reopened, then reconnected", back(25 * time.Minute), back(5 * time.Minute), []string{"ten seconds back"}},
 	} {
-		got, _ := subscribeCollect(t, srv.URL, "sse", path, tc.lastEventID, len(tc.want), 80*time.Millisecond)
+		got, _ := subscribeCollect(t, srv.URL, "sse", path(tc.replay), tc.lastEventID, len(tc.want), 80*time.Millisecond)
 		if _, msgs := renderLogIDsAndMessages(got); !slices.Equal(msgs, tc.want) {
 			t.Errorf("%s sent %v, want %v", tc.name, msgs, tc.want)
 		}

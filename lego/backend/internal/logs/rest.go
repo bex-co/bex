@@ -621,11 +621,19 @@ type tailFollow func(ctx context.Context, emit func(LogEntry) error, heartbeat f
 // resumeTail lowers q's bound to where this client's previous connection
 // stopped (the SSE Last-Event-ID), never below the caller's own window. A
 // reconnect replays request lines from there even for a client that asked for
-// none (replayRequests=false): its history read is from before the drop.
+// none (replayRequests=false): its history read is from before the drop. One
+// that opens a new stream for the same view names where its request lines
+// stopped instead (replayRequests=<RFC 3339 time>), since it has no
+// Last-Event-ID and its app lines still start at the window's edge (w4/872).
 func resumeTail(r *http.Request, q *LogQuery) {
 	resume, ok := resumeFrom(r.Header.Get("Last-Event-ID"))
-	q.noReplay = !ok && r.URL.Query().Get("replayRequests") == "false"
-	if ok && resume.After(q.Since) {
+	if !ok {
+		replay := r.URL.Query().Get("replayRequests")
+		from, named := resumeFrom(replay)
+		q.noReplay, q.requestsFrom = named || replay == "false", from
+		return
+	}
+	if resume.After(q.Since) {
 		q.Since = resume
 	}
 }

@@ -59,6 +59,7 @@ func TestRenderListLogsAdmitsTheCLIPageLimit(t *testing.T) {
 		// Render's project/environment/region scope is admitted on all three
 		// log endpoints (w4/m596), and w3/m505's filterDocument stays admitted on tail.
 		{"/v1/logs/subscribe?ownerId=tea-a&resource=srv-x&replayRequests=false", ""},
+		{"/v1/logs/subscribe?ownerId=tea-a&resource=srv-x&replayRequests=2026-12-25T10%3A00%3A00.000Z", ""},
 		{"/v1/logs/subscribe?ownerId=tea-a&project=prj-x&type=app&filterDocument=%7B%22filters%22%3A%5B%5D%2C%22version%22%3A1%7D", ""},
 		{"/v1/logs?ownerId=tea-a&project=prj-x&resource=srv-x", ""},
 		{"/v1/logs?ownerId=tea-a&project=prj-x&environment=evm-x&region=oregon", ""},

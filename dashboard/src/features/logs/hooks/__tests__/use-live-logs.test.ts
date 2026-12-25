@@ -391,6 +391,78 @@ describe("useLiveLogs", () => {
     expect(params(last!.url).get("replayRequests")).toBe("false");
   });
 
+  // w4/872: a new EventSource has no Last-Event-ID, so the reopened stream
+  // names where the reader's request lines stopped.
+  describe("reopened for the same reader", () => {
+    const START = "2026-12-25T10:00:00.000Z";
+    const replayed = () => params(last!.url).get("replayRequests");
+    const at = (seconds: number) =>
+      new Date(Date.parse(START) + seconds * 1000).toISOString();
+    const requestLine = (seconds: number) => ({
+      ...renderLog(`GET /${seconds}`, "", at(seconds)),
+      labels: [{ name: "type", value: "request" }],
+    });
+
+    beforeEach(() => vi.setSystemTime(START));
+
+    it("asks again from a minute before the last request line", () => {
+      const { rerender } = renderHook((props) => useLiveLogs(props), {
+        initialProps: baseOpts(),
+      });
+      act(() => {
+        last!.frame(requestLine(100));
+        // Another instance's late line, and an app line, move nothing.
+        last!.frame(requestLine(95));
+        last!.frame(renderLog("app", "bv1", at(200)));
+      });
+      rerender(baseOpts({ enabled: false }));
+      rerender(baseOpts());
+      expect(replayed()).toBe(at(40));
+    });
+
+    it("asks again from its first opening while no request line came", () => {
+      const { rerender } = renderHook((props) => useLiveLogs(props), {
+        initialProps: baseOpts(),
+      });
+      rerender(baseOpts({ enabled: false }));
+      act(() => vi.advanceTimersByTime(600_000));
+      rerender(baseOpts());
+      expect(replayed()).toBe(at(-60));
+    });
+
+    it("fills the gap of a stream that ended on an error, each line once", () => {
+      const { result } = renderHook(() =>
+        useLiveLogs(baseOpts({ type: "request", retryDelayMs: 180_000 })),
+      );
+      act(() => last!.frame(requestLine(1)));
+      act(() => last!.terminate("the log store is unavailable"));
+      act(() => vi.advanceTimersByTime(180_000));
+      expect(replayed()).toBe(at(-59));
+      act(() => {
+        for (const seconds of [1, 60, 120, 180])
+          last!.frame(requestLine(seconds));
+      });
+      flush();
+      expect(result.current.lines.map((l) => l.message)).toEqual([
+        "GET /1",
+        "GET /60",
+        "GET /120",
+        "GET /180",
+      ]);
+    });
+
+    it("starts fresh for a changed filter, and for one changed back", () => {
+      const { rerender } = renderHook((props) => useLiveLogs(props), {
+        initialProps: baseOpts(),
+      });
+      act(() => last!.frame(requestLine(1)));
+      rerender(baseOpts({ text: "boom" }));
+      expect(replayed()).toBe("false");
+      rerender(baseOpts());
+      expect(replayed()).toBe("false");
+    });
+  });
+
   it("sends an opted-in display textMode only alongside text (w4/m189)", () => {
     renderHook(() =>
       useLiveLogs(

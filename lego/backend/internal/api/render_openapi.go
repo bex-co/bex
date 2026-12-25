@@ -506,8 +506,9 @@ var renderQueryExtensions = map[string]map[string]struct{}{
 	// filterDocument tails a project's saved log view (w3/m505): Render's
 	// public API pins project/environment/region (round 9, w4/m596) while its
 	// dashboard's saved-search filter document stays private GraphQL.
-	// replayRequests=false is the dashboard's: it reads history beside its tail
-	// (w4/868).
+	// replayRequests is the dashboard's: it reads history beside its tail
+	// (false, w4/868), and names where the request lines of a view it reopens
+	// stopped (a time, w4/872).
 	"subscribe-logs": {"textMode": {}, "filterDocument": {}, "replayRequests": {}},
 
 	// Render's disk-capacity series covers only its own service disks, so its

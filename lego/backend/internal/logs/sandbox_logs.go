@@ -481,13 +481,18 @@ func newStoreTailState(q LogQuery, sources ...string) *storeTailState {
 }
 
 // newRequestTailState is a tail of q's request lines, opened at now. Without a
-// start to replay from it begins storeTailOverlap back.
+// start to replay from it begins storeTailOverlap back, or at its requestsFrom
+// when that is earlier.
 func newRequestTailState(q LogQuery, now time.Time) *storeTailState {
 	st := newStoreTailState(q)
 	st.byInstance, st.start = true, st.scanFrom
 	from := st.start
 	if q.Since.IsZero() || q.noReplay {
-		from = later(from, now.Add(-storeTailOverlap))
+		back := now.Add(-storeTailOverlap)
+		if !q.requestsFrom.IsZero() {
+			back = earlier(back, q.requestsFrom)
+		}
+		from = later(from, back)
 	}
 	st.skipTo(from)
 	return st

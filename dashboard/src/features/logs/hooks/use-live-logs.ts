@@ -9,6 +9,7 @@ import {
 } from "../lib/map";
 import {
   LOG_TYPE_ALL,
+  LOG_TYPE_REQUEST,
   type LogFilters,
   type LogLine,
   type LogTextMode,
@@ -71,6 +72,8 @@ export function subscribeUrl(opts: {
   textMode: LogTextMode | undefined;
   instance: string;
   startTime: string;
+  /** Where the request lines of this reader's earlier stream stopped (ISO). */
+  requestsFrom?: string;
   requestFilters: RequestLogFilters;
 }): string {
   const {
@@ -84,6 +87,7 @@ export function subscribeUrl(opts: {
     textMode,
     instance,
     startTime,
+    requestsFrom,
     requestFilters,
   } = opts;
   const params = new URLSearchParams(
@@ -117,8 +121,10 @@ export function subscribeUrl(opts: {
   if (startTime) params.set("startTime", startTime);
   // Every view with a tail reads the window's history itself, so the first
   // connect does not ask for its request lines again. The browser's own
-  // reconnects still get the ones they missed, by Last-Event-ID (w4/868).
-  params.set("replayRequests", "false");
+  // reconnects still get the ones they missed, by Last-Event-ID (w4/868), and a
+  // stream reopened for the same reader asks for them from where it stopped:
+  // the history read again beside it holds only the newest page (w4/872).
+  params.set("replayRequests", requestsFrom || "false");
   return `${config.apiBaseUrl}/v1/logs/subscribe?${params.toString()}`;
 }
 
@@ -208,6 +214,11 @@ const DEFAULT_MAX_LINES = 5000;
 // ~1k-row list per line, so frames batch on a short timer — at most one
 // re-render per FLUSH_MS no matter how fast the stream speaks.
 const FLUSH_MS = 100;
+
+// How far before the last request line received a reopened stream asks again:
+// the log shippers may have stored another instance's earlier lines since
+// (bex-api's own tail rereads as much, storeTailOverlap). Dedupe drops the rest.
+const REQUEST_OVERLAP_MS = 60 * 1000;
 
 /**
  * Subscribes to bex-api's SSE log stream for one App and accumulates new lines
@@ -301,10 +312,16 @@ export function useLiveLogs({
   // reader round trip (A → B → A) reproduces the same subKey string while the
   // buffer was reset in between, and the set must reset with it. A pause
   // keeps the epoch, so the resumed replay dedupes against retained rows.
-  const keysRef = useRef<{ epoch: number; set: LogIdentity }>({
-    epoch: 0,
-    set: new LogIdentity(),
-  });
+  // `openedAt` is when the reader's first stream opened and `newestRequest`
+  // the newest request line its streams have sent (ms): a reopened stream asks
+  // for request lines from the latter, whose stamp is bex-api's clock, or from
+  // the former while none has come.
+  const readerRef = useRef<{
+    epoch: number;
+    set: LogIdentity;
+    openedAt?: number;
+    newestRequest?: number;
+  }>({ epoch: 0, set: new LogIdentity() });
   // Bumped after every reader-identity change (a retry bumps `attempt` and a
   // pause flips `enabled`, neither touches subKey, so both keep the set).
   const epochRef = useRef(0);
@@ -331,6 +348,16 @@ export function useLiveLogs({
     // retryTimer below) batches a burst of frames into one state update.
     let pending: LogLine[] = [];
     let flushTimer: ReturnType<typeof setTimeout> | undefined;
+    if (readerRef.current.epoch !== epochRef.current) {
+      readerRef.current = { epoch: epochRef.current, set: new LogIdentity() };
+    }
+    const reader = readerRef.current;
+    const stoppedAt = reader.newestRequest ?? reader.openedAt;
+    const requestsFrom =
+      stoppedAt === undefined
+        ? undefined
+        : new Date(stoppedAt - REQUEST_OVERLAP_MS).toISOString();
+    reader.openedAt ??= Date.now();
     const es = createEventSource(
       subscribeUrl({
         ownerId: currentWorkspaceId,
@@ -343,6 +370,7 @@ export function useLiveLogs({
         textMode,
         instance,
         startTime: startTimeRef.current,
+        requestsFrom,
         requestFilters: {
           level: filterLevel,
           method: filterMethod,
@@ -358,10 +386,7 @@ export function useLiveLogs({
     // pre-batch per-frame updater did, once per batch instead of per frame.
     const flushPending = () => {
       if (pending.length === 0) return;
-      if (keysRef.current.epoch !== epochRef.current) {
-        keysRef.current = { epoch: epochRef.current, set: new LogIdentity() };
-      }
-      const keys = keysRef.current.set;
+      const keys = reader.set;
       const batch = pending.filter((line) => keys.admit(line));
       pending = [];
       if (batch.length === 0) return;
@@ -398,6 +423,10 @@ export function useLiveLogs({
         line = fromRenderLog(JSON.parse(ev.data) as RenderLog);
       } catch {
         return; // a malformed frame shouldn't tear down a long-lived tail
+      }
+      if (line.type === LOG_TYPE_REQUEST) {
+        const at = Date.parse(line.timestamp);
+        if (at > (reader.newestRequest ?? 0)) reader.newestRequest = at;
       }
       pending.push(line);
       scheduleFlush();
@@ -460,7 +489,7 @@ export function useLiveLogs({
  *  structured filters, shared by an explorer's tail and its paused watch. */
 export type LogSubscription = Omit<
   Parameters<typeof subscribeUrl>[0],
-  "startTime" | "ownerId"
+  "startTime" | "requestsFrom" | "ownerId"
 >;
 
 export interface UseNewLogsWatchOptions {

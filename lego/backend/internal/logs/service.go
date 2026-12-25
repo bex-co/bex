@@ -570,6 +570,10 @@ type LogQuery struct {
 	// dashboard's stream asks for it (replayRequests=false), and a Last-Event-ID
 	// overrides it.
 	noReplay bool
+	// requestsFrom begins a noReplay tail's request lines further back than
+	// that: where the dashboard's earlier stream of the same view stopped
+	// (replayRequests=<time>, w4/872). Zero for a view just opened.
+	requestsFrom time.Time
 	// pace is a scoped tail follower's share of the tail's polling
 	// (tailPace). Set by followDynamicScope, never by a caller; the zero
 	// value polls on every tick.
