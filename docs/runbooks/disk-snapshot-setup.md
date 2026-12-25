@@ -13,7 +13,7 @@ That inertness is deliberate — a disk snapshot is a full copy of a tenant file
 | IAM user `bex-disk-snapshot-read` | **bex-api**: LIST/GET only. bex-api's S3 credential can never write or delete a tenant's backups. Its Kubernetes token is a different matter: see _What a stolen bex-api token can read_ below. |
 | Secret `bex-system/bex-disk-snapshot` | Operator's credential + the age **recipient** (public) key it encrypts to. |
 | Secret `bex-system/bex-disk-snapshot-read` | bex-api's read-only credential. |
-| Secret `bex-system/bex-disk-snapshot-age` | The age **private** key, which only the restore Job mounts. The seeding script installs it in `bex-system`, the apps namespace and every `tea-*` namespace, and the operator copies it into each disk-bearing App's namespace, since a Job can mount only a Secret of its own namespace. |
+| Secret `bex-system/bex-disk-snapshot-age` | The age **private** key, which only the restore Job mounts. The seeding script installs it in `bex-system`, the apps namespace and every workspace's hosting namespace (`tea-*`, never `<ws>-sandbox`), and the operator copies it into each disk-bearing App's namespace, since a Job can mount only a Secret of its own namespace. |
 
 The age keypair is **dedicated to disks**, deliberately not ADR050's `AGE_BACKUP_*` platform key: a restore has to decrypt _inside_ the cluster, and ADR050 exists precisely to keep the platform key out of it.
 

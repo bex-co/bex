@@ -62,7 +62,9 @@ func sandboxPodAdmission() client.Client {
 		}
 		Expect(admin.Create(ctx, object)).To(Succeed())
 	}
-	Expect(admin.Create(ctx, &nodev1.RuntimeClass{ObjectMeta: metav1.ObjectMeta{Name: "gvisor"}, Handler: "runsc"})).To(Succeed())
+	for class, handler := range map[string]string{"gvisor": "runsc", "gvisor-docker": "runsc-docker"} {
+		Expect(admin.Create(ctx, &nodev1.RuntimeClass{ObjectMeta: metav1.ObjectMeta{Name: class}, Handler: handler})).To(Succeed())
+	}
 	Expect(admin.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: sandboxAdmissionNamespace, Labels: map[string]string{
 		"app.bex.co/regime": "sandbox",
 	}}})).To(Succeed())
@@ -208,6 +210,103 @@ var _ = Describe("Sandbox Pod admission labels", func() {
 			annotated := live.DeepCopy()
 			annotated.Annotations = map[string]string{"bex.co/matrix": "probe"}
 			Expect(admin.Update(ctx, annotated, client.DryRunAll)).To(Succeed(), "an annotation on a Pod with %s=%q", key, change.from)
+		}
+	})
+})
+
+// bex-sandbox-pods keeps Secrets out of a sandbox Pod's volumes and out of the
+// environment of its containers, init and ephemeral ones included. The
+// kubelet's imagePullSecrets and every source that is not a Secret stay.
+var _ = Describe("Sandbox Pod admission Secrets", func() {
+	It("admits the Pods sandboxes and agent sessions run as, and no Secret in a volume or a container's environment", func() {
+		admin := sandboxPodAdmission()
+		offer := func(p *corev1.Pod) error { return admin.Create(ctx, p, client.DryRunAll) }
+		settings := corev1.LocalObjectReference{Name: "settings"}
+		secret := corev1.LocalObjectReference{Name: "a-secret"}
+		tokenSource := corev1.VolumeProjection{ServiceAccountToken: &corev1.ServiceAccountTokenProjection{Path: "token"}}
+
+		// A Pod with every source a sandbox may use, in each of its containers.
+		sandboxPod := func(class string) *corev1.Pod {
+			volumes := []corev1.Volume{
+				{Name: "settings", VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: settings}}},
+				{Name: "projected", VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{Sources: []corev1.VolumeProjection{
+					tokenSource, {ConfigMap: &corev1.ConfigMapProjection{LocalObjectReference: settings}},
+				}}}},
+				{Name: "sfs", VolumeSource: corev1.VolumeSource{
+					PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "shared-filesystems"},
+				}},
+			}
+			p := admissionSandboxPod(volumes,
+				[]corev1.VolumeMount{{Name: "sfs", MountPath: "/data", SubPath: "sfs-cph1rs3idesc73a2b2mg"}, {Name: "projected", MountPath: "/projected"}},
+				[]corev1.VolumeMount{{Name: "opensandbox-bin", MountPath: "/opt/opensandbox"}})
+			p.Spec.RuntimeClassName = &class
+			p.Spec.ImagePullSecrets = []corev1.LocalObjectReference{secret}
+			p.Spec.ServiceAccountName = "default" // a token source needs one
+			for _, c := range []*corev1.Container{&p.Spec.InitContainers[0], &p.Spec.Containers[0]} {
+				c.EnvFrom = []corev1.EnvFromSource{{ConfigMapRef: &corev1.ConfigMapEnvSource{LocalObjectReference: settings}}}
+				c.Env = []corev1.EnvVar{
+					{Name: "PLAIN", Value: "value"},
+					{Name: "SETTING", ValueFrom: &corev1.EnvVarSource{ConfigMapKeyRef: &corev1.ConfigMapKeySelector{LocalObjectReference: settings, Key: "key"}}},
+				}
+			}
+			return p
+		}
+		secretVolumes := map[string]corev1.VolumeSource{
+			"a Secret volume": {Secret: &corev1.SecretVolumeSource{SecretName: secret.Name}},
+			"a projected Secret": {Projected: &corev1.ProjectedVolumeSource{Sources: []corev1.VolumeProjection{
+				tokenSource, {Secret: &corev1.SecretProjection{LocalObjectReference: secret}},
+			}}},
+		}
+		secretEnvironments := map[string]func(*corev1.Container){
+			"envFrom a Secret": func(c *corev1.Container) {
+				c.EnvFrom = append(c.EnvFrom, corev1.EnvFromSource{SecretRef: &corev1.SecretEnvSource{LocalObjectReference: secret}})
+			},
+			"a variable from a Secret's key": func(c *corev1.Container) {
+				c.Env = append(c.Env, corev1.EnvVar{Name: "VALUE", ValueFrom: &corev1.EnvVarSource{
+					SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: secret, Key: "key"},
+				}})
+			},
+		}
+
+		for _, class := range []string{"gvisor", "gvisor-docker"} {
+			Expect(offer(sandboxPod(class))).To(Succeed(), "a sandbox on %s", class)
+			session := sandboxPod(class)
+			session.Labels[appv1alpha1.LabelAgentSession] = "ags-cph1rs3idesc73a2b2mg"
+			Expect(offer(session)).To(Succeed(), "an agent session on %s", class)
+
+			// A volume belongs to the Pod: refused there, no container mounts it.
+			for name, source := range secretVolumes {
+				p := sandboxPod(class)
+				p.Spec.Volumes = append(p.Spec.Volumes, corev1.Volume{Name: "extra", VolumeSource: source})
+				Expect(deniedBySandboxPods(offer(p))).To(BeTrue(), "%s on %s", name, class)
+			}
+
+			live := sandboxPod(class)
+			Expect(admin.Create(ctx, live)).To(Succeed())
+			debug := func(c corev1.Container) error {
+				p := live.DeepCopy()
+				p.Spec.EphemeralContainers = []corev1.EphemeralContainer{{EphemeralContainerCommon: corev1.EphemeralContainerCommon(c)}}
+				return admin.SubResource("ephemeralcontainers").Update(ctx, p, client.DryRunAll)
+			}
+			ephemeral := func() corev1.Container {
+				c := *live.Spec.Containers[0].DeepCopy()
+				c.Name, c.VolumeMounts = "debug", nil
+				return c
+			}
+			Expect(debug(ephemeral())).To(Succeed(), "an ephemeral container without a Secret on %s", class)
+			for name, add := range secretEnvironments {
+				p := sandboxPod(class)
+				add(&p.Spec.Containers[0])
+				Expect(deniedBySandboxPods(offer(p))).To(BeTrue(), "%s in the sandbox container on %s", name, class)
+
+				p = sandboxPod(class)
+				add(&p.Spec.InitContainers[0])
+				Expect(deniedBySandboxPods(offer(p))).To(BeTrue(), "%s in an init container on %s", name, class)
+
+				c := ephemeral()
+				add(&c)
+				Expect(deniedBySandboxPods(debug(c))).To(BeTrue(), "%s in an ephemeral container on %s", name, class)
+			}
 		}
 	})
 })

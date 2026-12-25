@@ -65,6 +65,11 @@ spec:
         object.spec.containers.filter(c, has(c.securityContext)).map(c, c.securityContext) +
         object.spec.?initContainers.orValue([]).filter(c, has(c.securityContext)).map(c, c.securityContext) +
         object.spec.?ephemeralContainers.orValue([]).filter(c, has(c.securityContext)).map(c, c.securityContext)
+    # Every container: containers, init and ephemeral. dyn() joins their types.
+    - name: containers
+      expression: >-
+        dyn(object.spec.containers) + dyn(object.spec.?initContainers.orValue([])) +
+        dyn(object.spec.?ephemeralContainers.orValue([]))
   validations:
     - expression: >-
         object.metadata.?labels['app.bex.co/regime'].orValue('') == 'sandbox' &&
@@ -148,10 +153,19 @@ spec:
     # Pod can name another workspace's store, whoever creates it.
     - expression: >-
         object.spec.?volumes.orValue([]).all(v,
-          has(v.emptyDir) || has(v.configMap) || has(v.secret) || has(v.projected) || has(v.downwardAPI) ||
+          has(v.emptyDir) || has(v.configMap) || has(v.downwardAPI) ||
+          (has(v.projected) && v.projected.?sources.orValue([]).all(s, !has(s.secret))) ||
           (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'shared-filesystems'))
       reason: Forbidden
-      message: sandbox Pods may mount only emptyDir, configMap, secret, projected and downwardAPI volumes and their namespace's shared-filesystems claim; never a host path, another claim, or an inline network or CSI volume
+      message: sandbox Pods may mount only emptyDir, configMap, downwardAPI and Secret-free projected volumes and their namespace's shared-filesystems claim; never a host path, a Secret, another claim, or an inline network or CSI volume
+    # The rule above keeps Secrets out of a sandbox Pod's volumes, and this one
+    # out of its environment. imagePullSecrets stays: only the kubelet reads it.
+    - expression: >-
+        variables.containers.all(c,
+          c.?envFrom.orValue([]).all(e, !has(e.secretRef)) &&
+          c.?env.orValue([]).all(e, !e.?valueFrom.?secretKeyRef.hasValue()))
+      reason: Forbidden
+      message: sandbox containers may not take environment variables from a Secret
     - expression: >-
         object.spec.containers.all(c, c.?volumeMounts.orValue([]).all(m,
           !object.spec.?volumes.orValue([]).exists(v, v.name == m.name && has(v.persistentVolumeClaim)) ||

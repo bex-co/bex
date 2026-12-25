@@ -143,9 +143,25 @@ credential_s3() {
 
 # tenant_namespaces lists the workspace namespaces an App can live in. A disk's
 # backup Job runs beside its App (ADR043 D8), so its credential has to be there.
+# A workspace's `<ws>-sandbox` namespace holds no App and no disk, so it gets
+# neither Secret.
 tenant_namespaces() {
   "${KUBE[@]}" get ns -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null \
-    | grep -E '^tea-' || true
+    | grep -E '^tea-' | grep -v -- '-sandbox$' || true
+}
+
+# report_sandbox_copies prints how many sandbox namespaces hold either Secret,
+# and changes nothing. kubectl's own table asks the API server for names only.
+report_sandbox_copies() {
+  local name secrets namespaces=""
+  for name in "$write_secret_name" "$age_secret_name"; do
+    secrets="$("${KUBE[@]}" get secrets -A --no-headers --field-selector "metadata.name=$name" 2>/dev/null)" || {
+      echo "note: could not list $name across namespaces, so sandbox copies are not counted" >&2
+      return 0
+    }
+    namespaces+="$(awk '$1 ~ /^tea-.*-sandbox$/ {print $1}' <<<"$secrets")"$'\n'
+  done
+  echo "sandbox namespaces holding a copy, which none needs: $(sort -u <<<"$namespaces" | grep -c . || true)"
 }
 
 ensure_bucket() {
@@ -346,6 +362,7 @@ install_secrets() {
     --from-env-file="$env_file" \
     --dry-run=client -o yaml | "${KUBE[@]}" apply -f - >/dev/null
   echo "installed $namespace/$read_secret_name (bex-api: list only)"
+  report_sandbox_copies
 
   rm -f "$env_file"
   trap - EXIT

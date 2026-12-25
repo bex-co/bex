@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Guards for scripts/disk-snapshot-secret.sh (ADR082 D5, w1/m87).
 #
-# These test the refusals, not the happy path: provisioning needs real Wasabi
-# and a real cluster, but every guard below is a place where getting it wrong
-# would put a full copy of tenant filesystems somewhere it must never be, or
-# hand bex-api authority it must never have. Those are checkable offline.
+# These test the refusals and where the Secrets land, not Wasabi or a cluster:
+# every guard below is a place where getting it wrong would put a full copy of
+# tenant filesystems somewhere it must never be, or hand bex-api authority it
+# must never have. Those are checkable offline.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -124,11 +124,79 @@ fi
 #    operator's reconcile-time projection source — w2/033: without a seeded
 #    source, a workspace namespace minted after this script ran never got the
 #    credential and its backups died in CreateContainerConfigError), and every
-#    existing tenant namespace (immediate coverage + rotation repair).
-if [ "$(grep -c 'for ns in "\$namespace" "\$apps_namespace" \$(tenant_namespaces)' "$SCRIPT")" -ge 2 ]; then
-  pass "operator Secret and age Secret reach bex-system, the apps namespace, and every tenant namespace"
+#    existing hosting namespace `tea-*` (immediate coverage + rotation repair).
+#    A `<ws>-sandbox` namespace runs no Job and gets neither Secret. The script
+#    runs from a copy, because provision writes .env beside it, with kubectl,
+#    docker and age-keygen stubbed.
+STUBS="$(mktemp -d)"
+trap 'rm -rf "$STUBS"' EXIT
+mkdir -p "$STUBS/bin" "$STUBS/repo/scripts"
+cp "$SCRIPT" "$STUBS/repo/scripts/"
+cat >"$STUBS/bin/kubectl" <<'EOF_STUB'
+#!/usr/bin/env bash
+case "$*" in
+  "get namespace "*) ;;
+  "get ns "*) printf '%s\n' bex-system default kube-system tea-a tea-a-sandbox tea-b tea-b-sandbox ;;
+  *" get secret bex-disk-snapshot-age "*) exit 1 ;;
+  "get secrets -A "*metadata.name=bex-disk-snapshot) [ -z "${STUB_NO_LIST:-}" ] || exit 1
+    printf '%s bex-disk-snapshot Opaque 3 9d\n' default tea-a tea-a-sandbox ;;
+  "get secrets -A "*metadata.name=bex-disk-snapshot-age) printf '%s bex-disk-snapshot-age Opaque 1 9d\n' tea-b tea-a-sandbox tea-b-sandbox ;;
+  "-n "*" create secret generic "*) echo "$2/$6" ;;
+  "apply -f -") cat >>"$STUB_APPLIED" ;;
+  *) echo "stub kubectl: unexpected call: $*" >&2; exit 99 ;;
+esac
+EOF_STUB
+cat >"$STUBS/bin/docker" <<'EOF_STUB'
+#!/usr/bin/env bash
+case "$*" in
+  *" create-access-key "*) echo '{"AccessKey":{"AccessKeyId":"stub-id","SecretAccessKey":"stub-value"}}' ;;
+  *" get-bucket-encryption "*) echo '{"ServerSideEncryptionConfiguration":{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}}' ;;
+  *) echo '{"PolicyNames":[],"AttachedPolicies":[],"Groups":[],"AccessKeyMetadata":[]}' ;;
+esac
+EOF_STUB
+cat >"$STUBS/bin/age-keygen" <<'EOF_STUB'
+#!/usr/bin/env bash
+printf '# public key: age1stub\nAGE-SECRET-KEY-1STUB\n' >"$2"
+EOF_STUB
+chmod +x "$STUBS"/bin/*
+
+# seed <command> [ENV=VALUE ...]: sets $out, $rc and $applied, the
+# namespace/name of every Secret applied.
+seed() {
+  local command="$1"
+  shift
+  : >"$STUBS/applied"
+  rc=0
+  out="$(env -i PATH="$STUBS/bin:$PATH" HOME="$HOME" BEX_ENV_FILE=/dev/null STUB_APPLIED="$STUBS/applied" "$@" \
+    bash "$STUBS/repo/scripts/disk-snapshot-secret.sh" "$command" 2>&1)" || rc=$?
+  applied="$(LC_ALL=C sort "$STUBS/applied" | paste -sd ' ' -)"
+}
+write_copies="bex-system/bex-disk-snapshot bex-system/bex-disk-snapshot-read default/bex-disk-snapshot tea-a/bex-disk-snapshot tea-b/bex-disk-snapshot"
+all_copies="bex-system/bex-disk-snapshot bex-system/bex-disk-snapshot-age bex-system/bex-disk-snapshot-read default/bex-disk-snapshot default/bex-disk-snapshot-age tea-a/bex-disk-snapshot tea-a/bex-disk-snapshot-age tea-b/bex-disk-snapshot tea-b/bex-disk-snapshot-age"
+pair=(BEX_DISK_SNAPSHOT_ACCESS_KEY=a BEX_DISK_SNAPSHOT_SECRET_KEY=b BEX_DISK_SNAPSHOT_READ_ACCESS_KEY=c
+  BEX_DISK_SNAPSHOT_READ_SECRET_KEY=d BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY=age1test)
+
+seed provision AWS_ACCESS_KEY_ID=a AWS_SECRET_ACCESS_KEY=b \
+  BEX_DISK_SNAPSHOT_ENDPOINT=https://s3.example.test BEX_DISK_SNAPSHOT_REGION=r
+if [ "$rc" = 0 ] && [ "$applied" = "$all_copies" ]; then
+  pass "provision installs both Secrets in bex-system, the apps namespace and every hosting namespace only"
 else
-  fail "operator Secret must reach bex-system (manager secretKeyRef), the apps namespace (projection source), and every tenant namespace"
+  fail "provision (exit $rc) applied '$applied', want '$all_copies': $out"
+fi
+seed install "${pair[@]}"
+if [ "$rc" = 0 ] && [ "$applied" = "$write_copies" ]; then
+  pass "install rotates the operator Secret in the same namespaces"
+else
+  fail "install (exit $rc) applied '$applied', want '$write_copies': $out"
+fi
+grep -q 'sandbox namespaces holding a copy, which none needs: 2$' <<<"$out" \
+  && pass "install counts the sandbox namespaces that hold either Secret" \
+  || fail "install should count 2 sandbox namespaces holding a copy: $out"
+seed install "${pair[@]}" STUB_NO_LIST=1
+if [ "$rc" = 0 ] && [ "$applied" = "$write_copies" ] && grep -q 'sandbox copies are not counted' <<<"$out"; then
+  pass "install succeeds, and says so, when it cannot count them"
+else
+  fail "install (exit $rc) should only note an uncounted sandbox copy: $out"
 fi
 
 # 2b. The write Secret must carry the age RECIPIENT beside the AWS pair — the
