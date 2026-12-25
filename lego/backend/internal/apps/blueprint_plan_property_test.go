@@ -155,6 +155,15 @@ var blueprintPlanPropertyManifests = map[string]string{
       mountPath: /var/lib/data
       sizeGB: 20
 `,
+	"service-disk-without-size": `services:
+  - name: api
+    type: web
+    runtime: image
+    image: {url: nginx:1.27}
+    disk:
+      name: data
+      mountPath: /var/lib/data
+`,
 	"service-domains": `services:
   - name: api
     type: web

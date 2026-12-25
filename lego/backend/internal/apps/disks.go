@@ -904,7 +904,8 @@ func diskResult(d DiskView, err error) (*mcp.CallToolResult, DiskView, error) {
 }
 
 // blueprintDisk converts render.yaml's `disk` block into the neutral view the
-// create path takes, applying Render's documented default of 10 GB.
+// create path takes, applying Render's documented default of 10 GB. An existing
+// disk does not take that default (blueprintOmitsDiskSize).
 func blueprintDisk(d *bexDisk) *ServiceDiskView {
 	if d == nil {
 		return nil

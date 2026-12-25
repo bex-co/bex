@@ -189,3 +189,125 @@ func TestAnExistingDiskKeepsItsSize(t *testing.T) {
 		t.Fatalf("after a remount the row is %d GB and spec.disk %+v, want both at 10 GB", row.SizeGB, spec)
 	}
 }
+
+// A Blueprint disk that names no size leaves the size of the disk the service
+// has, whichever side of the 10 GB default it is on, in the plan, the price and
+// the apply (w34-routine/623). 1500 GB is a disk support raised past the cap.
+func TestABlueprintThatNamesNoDiskSizeKeepsTheDisksSize(t *testing.T) {
+	remounted := strings.Replace(diskManifest(""), "/var/lib/prometheus", "/prometheus", 1)
+	for _, size := range []int32{1, 5, 10, 25, 1500} {
+		t.Run(fmt.Sprintf("%d GB", size), func(t *testing.T) {
+			st := &recordingStore{}
+			svc, ctx := ownSourceService(newFakeBlueprintStore(), st)
+			if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: diskManifest("1")}); err != nil {
+				t.Fatalf("create: %v", err)
+			}
+			growRecordedDisk(t, svc, st, size, true)
+			for _, step := range []struct {
+				name, manifest, mountPath string
+				changes                   int
+			}{
+				{"the same disk", diskManifest(""), "/var/lib/prometheus", 0},
+				{"a new mount path", remounted, "/prometheus", 1},
+			} {
+				v, err := svc.ValidateBlueprint(ctx, connOwner, step.manifest, "")
+				if err != nil || !v.Valid || v.Plan == nil || len(v.Plan.Actions) != 1 || len(v.EstimatedPricing.Lines) != 1 {
+					t.Fatalf("%s: validate = %+v, %v; want valid", step.name, v, err)
+				}
+				if changed := v.Plan.Actions[0].ChangedFields; len(changed) != step.changes {
+					t.Errorf("%s: the plan changes %v, want %d fields", step.name, changed, step.changes)
+				}
+				if priced := v.EstimatedPricing.Lines[0].StorageGB; priced != size {
+					t.Errorf("%s: priced at %d GB, want %d", step.name, priced, size)
+				}
+				if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: step.manifest}); err != nil {
+					t.Fatalf("%s: apply: %v", step.name, err)
+				}
+				requireRecordedDisk(t, svc, st, size, step.mountPath)
+			}
+		})
+	}
+}
+
+// The row is what is billed, and the App can lag it: a disk just attached, or
+// grown while the App's write failed. A sync that names no size leaves the row's
+// and brings the App up to it.
+func TestABlueprintThatNamesNoDiskSizeKeepsTheRowsSize(t *testing.T) {
+	remounted := strings.Replace(diskManifest(""), "/var/lib/prometheus", "/prometheus", 1)
+	for name, lag := range map[string]func(*appv1alpha1.App){
+		"the App shows no disk yet":      func(a *appv1alpha1.App) { a.Spec.Disk = nil },
+		"the App shows the smaller size": func(*appv1alpha1.App) {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st := &recordingStore{}
+			svc, ctx := ownSourceService(newFakeBlueprintStore(), st)
+			if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: diskManifest("1")}); err != nil {
+				t.Fatalf("create: %v", err)
+			}
+			growRecordedDisk(t, svc, st, 5, false)
+			app := onlyApp(t, svc)
+			lag(app)
+			if err := svc.Client.Update(ctx, app); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: remounted}); err != nil {
+				t.Fatalf("apply: %v", err)
+			}
+			requireRecordedDisk(t, svc, st, 5, "/prometheus")
+		})
+	}
+}
+
+// A size the file names is still what the sync asks for: a larger one grows the
+// disk, and a smaller one is refused with nothing written.
+func TestABlueprintThatNamesADiskSizeStillAppliesIt(t *testing.T) {
+	st := &recordingStore{}
+	svc, ctx := ownSourceService(newFakeBlueprintStore(), st)
+	for _, size := range []string{"5", "25"} {
+		if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: diskManifest(size)}); err != nil {
+			t.Fatalf("apply %s GB: %v", size, err)
+		}
+	}
+	requireRecordedDisk(t, svc, st, 25, "/var/lib/prometheus")
+	if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: diskManifest("10")}); err == nil || !strings.Contains(err.Error(), "disk.sizeGB") {
+		t.Fatalf("apply 10 GB over 25 = %v, want a disk.sizeGB refusal", err)
+	}
+	requireRecordedDisk(t, svc, st, 25, "/var/lib/prometheus")
+}
+
+func onlyApp(t *testing.T, svc *Service) *appv1alpha1.App {
+	t.Helper()
+	var apps appv1alpha1.AppList
+	if err := svc.Client.List(context.Background(), &apps); err != nil || len(apps.Items) != 1 {
+		t.Fatalf("apps = %d, %v; want one", len(apps.Items), err)
+	}
+	return &apps.Items[0]
+}
+
+// growRecordedDisk gives the one disk row size GB, outside any Blueprint, and
+// the App too when onApp.
+func growRecordedDisk(t *testing.T, svc *Service, st *recordingStore, size int32, onApp bool) {
+	t.Helper()
+	for id := range st.disks {
+		if _, err := st.UpdateDisk(context.Background(), id, nil, nil, &size); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if onApp {
+		app := onlyApp(t, svc)
+		app.Spec.Disk.SizeGB = size
+		if err := svc.Client.Update(context.Background(), app); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func requireRecordedDisk(t *testing.T, svc *Service, st *recordingStore, size int32, mountPath string) {
+	t.Helper()
+	if billed := billedSizes(st); len(billed) != 1 || billed[0] != size {
+		t.Errorf("billed disks of %v GB, want one of %d GB", billed, size)
+	}
+	if spec := onlyApp(t, svc).Spec.Disk; spec == nil || spec.SizeGB != size || spec.MountPath != mountPath {
+		t.Errorf("spec.disk = %+v, want %d GB at %s", spec, size, mountPath)
+	}
+}

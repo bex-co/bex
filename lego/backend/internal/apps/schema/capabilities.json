@@ -355,7 +355,7 @@
       "state": "translated",
       "handler": "parseService",
       "fixture": "internal/apps/blueprint_disk_test.go:TestBlueprintDiskSemantics",
-      "reason": "provisioned capacity, default 10 and grow-only — a sync that would shrink a disk fails before any write"
+      "reason": "provisioned capacity, grow-only — a new disk defaults to 10, an existing one keeps its size when the file names none, and a sync that would shrink a disk fails before any write"
     },
     "#/definitions/envVarFromDatabase/properties/fromDatabase": {
       "state": "translated",

@@ -531,6 +531,8 @@ func TestManagedBlueprintDiskChangesRecordDiskEvents(t *testing.T) {
 		{"grow", imageService + "    disk: {name: data, mountPath: /var/data, sizeGB: 25}\n", []string{"apps.UpdateDisk 10GB->25GB by id-a"}},
 		{"remount", imageService + "    disk: {name: data, mountPath: /srv/data, sizeGB: 25}\n", []string{"apps.UpdateDisk 25GB->25GB by id-a"}},
 		{"keep", imageService + "    disk: {name: data, mountPath: /srv/data, sizeGB: 25}\n", nil},
+		{"keep, naming no size", imageService + "    disk: {name: data, mountPath: /srv/data}\n", nil},
+		{"remount, naming no size", imageService + "    disk: {name: data, mountPath: /var/data}\n", []string{"apps.UpdateDisk 25GB->25GB by id-a"}},
 	} {
 		sink.events = nil
 		if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: step.manifest}); err != nil {

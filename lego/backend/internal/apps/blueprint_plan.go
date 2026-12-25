@@ -405,6 +405,11 @@ func ApplyBlueprintServiceSpec(dst *appv1alpha1.AppSpec, want appv1alpha1.AppSpe
 func probeBlueprintServiceSpec(dst *appv1alpha1.AppSpec, want appv1alpha1.AppSpec, fields map[string]BlueprintField, only string) (bool, error) {
 	before := *dst.DeepCopy()
 	p := blueprintServiceProbe{fields: fields, only: only}
+	if want.Disk != nil && dst.Disk != nil && blueprintOmitsDiskSize(fields) {
+		kept := *want.Disk
+		kept.SizeGB = dst.Disk.SizeGB
+		want.Disk = &kept
+	}
 	if err := p.refuseOverBudget(dst, want); err != nil {
 		return false, err
 	}
@@ -437,6 +442,16 @@ func probeBlueprintServiceSpec(dst *appv1alpha1.AppSpec, want appv1alpha1.AppSpe
 	}
 
 	return !reflect.DeepEqual(before, *dst), nil
+}
+
+// blueprintOmitsDiskSize reports a `disk` block that names no sizeGB. Render's
+// default of 10 GB is then the size of a disk the sync creates; a disk the
+// service already has keeps its own. It can only grow, so a size the file does
+// not name could be undone only by deleting the disk and its data
+// (w34-routine/623).
+func blueprintOmitsDiskSize(fields map[string]BlueprintField) bool {
+	disk, declared := fields["disk"].Value.(map[string]any)
+	return declared && disk["sizeGB"] == nil
 }
 
 // blueprintServiceProbe is the fields one Blueprint entry declares and, for

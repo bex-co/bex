@@ -43,7 +43,7 @@ DOM evidence: headings `["Recent Metrics", "Disk Usage", "Disk Configuration", "
 | Concern | Render behavior | Evidence |
 | --- | --- | --- |
 | Eligible services | Paid web services, private services, background workers. No cron jobs, static sites, or free instance types. | render.com/docs/disks, docs/free |
-| Blueprint schema | `disk: {name (required), mountPath (required), sizeGB (optional, default 10)}` on web/pserv/worker; `name`/`mountPath` mutable; `sizeGB` grow-only on sync; "You can't scale a service with an attached persistent disk." | render.com/docs/blueprint-spec |
+| Blueprint schema | `disk: {name (required), mountPath (required), sizeGB (optional, default 10)}` on web/pserv/worker; `name`/`mountPath` mutable; `sizeGB` grow-only on sync (a declared shrink answers `services[0].disk.sizeGB`: "cannot decrease disk size from 50 to 10", quoted in public `render.yaml` fixes, read 2026-12-25; what an omitted `sizeGB` does to an existing disk is not documented); "You can't scale a service with an attached persistent disk." | render.com/docs/blueprint-spec |
 | Mount-path denylist | Exact paths refused (subdirectories allowed): `/`, `/opt`, `/opt/render`, `/opt/render/project`, `/opt/render/project/src`, `/home`, `/home/render`, `/etc`, `/etc/secrets`. | render.com/docs/disks |
 | Deploy semantics | Adding a disk triggers a deploy; thereafter deploys stop the old instance before starting the new one ("a few seconds, during which your service is unavailable"). | render.com/docs/disks |
 | Build/pre-deploy | Disk not accessible during build or pre-deploy commands (separate compute), nor from one-off jobs. | render.com/docs/disks |

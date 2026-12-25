@@ -105,7 +105,7 @@ func blueprintEstimatedPricing(st parsedStack) *pricing.MonthlyEstimate {
 
 // stackAtKeptSettings is st with each entry that names an existing resource on
 // that resource's own billed settings where the entry omits them: the plan
-// (w33/006), a service's disk, instance count and autoscaling, and a
+// (w33/006), a service's disk or its size, instance count and autoscaling, and a
 // Postgres's storage, standby and read replicas (w34-routine/339). The parse
 // writes each kind's create default, or nothing, into an omitted field, but a
 // sync or adopt keeps an existing resource's value, as Render "retains the
@@ -146,6 +146,10 @@ func (s *Service) stackAtKeptSettings(ctx context.Context, st parsedStack, snap 
 			}
 			if omits(svc.fields, "disk") {
 				svc.req.Disk = serviceDiskView(live.Spec.Disk)
+			} else if svc.req.Disk != nil && live.Spec.Disk != nil && blueprintOmitsDiskSize(svc.fields) {
+				kept := *svc.req.Disk
+				kept.SizeGB = live.Spec.Disk.SizeGB
+				svc.req.Disk = &kept
 			}
 			// numInstances leaves autoscaling as it is, and is not applied
 			// beside a scaling block (probeBlueprintServiceSpec).

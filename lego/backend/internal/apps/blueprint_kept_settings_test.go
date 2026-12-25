@@ -63,6 +63,11 @@ func TestAnExistingServiceIsPricedWithTheSettingsItsEntryOmits(t *testing.T) {
 		{name: "declared larger disk", live: func(s *appv1alpha1.AppSpec) {
 			s.Disk = &appv1alpha1.DiskSpec{Name: "data", MountPath: "/data", SizeGB: 10}
 		}, declared: "    disk: {name: data, mountPath: /data, sizeGB: 20}\n", total: "8.40", storage: 20},
+		{name: "declared disk without a size", live: func(s *appv1alpha1.AppSpec) {
+			s.Disk = &appv1alpha1.DiskSpec{Name: "data", MountPath: "/data", SizeGB: 5}
+		}, declared: "    disk: {name: data, mountPath: /data}\n", total: "5.78", storage: 5},
+		{name: "declared new disk without a size", live: func(*appv1alpha1.AppSpec) {},
+			declared: "    disk: {name: data, mountPath: /data}\n", total: "6.65", storage: 10},
 		{name: "instances", live: func(s *appv1alpha1.AppSpec) { s.Replicas = 3 }, total: "4.90", variable: pricing.VariableMultiInstance},
 		{name: "declared one instance", live: func(s *appv1alpha1.AppSpec) { s.Replicas = 3 },
 			declared: "    numInstances: 1\n", total: "4.90"},

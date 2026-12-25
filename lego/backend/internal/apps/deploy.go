@@ -473,7 +473,8 @@ type bexService struct {
 type bexDisk struct {
 	Name      string `json:"name"`
 	MountPath string `json:"mountPath"`
-	// SizeGB is optional in Render's schema and defaults to 10.
+	// SizeGB is optional in Render's schema and defaults to 10 for a new disk;
+	// an existing one keeps its size (blueprintOmitsDiskSize).
 	SizeGB *int32 `json:"sizeGB"`
 }
 
@@ -5733,6 +5734,7 @@ func (s *Service) updateStackServiceIntent(ctx context.Context, req CreateReques
 		initialHookChanged: initialHookChanged,
 		assignment:         assignment,
 		domainsChanged:     domainsChanged,
+		keepsDiskSize:      blueprintOmitsDiskSize(fields),
 		domainClaims:       domainClaims,
 	})
 }
@@ -5990,6 +5992,8 @@ type stackChanges struct {
 	initialHookChanged bool
 	assignment         core.EnvironmentAssignment
 	domainsChanged     bool
+	// keepsDiskSize says the entry's disk names no size (blueprintOmitsDiskSize).
+	keepsDiskSize bool
 	// domainClaims are a managed App's domain claims as the probe read them,
 	// the hosts a domain replacement changes from.
 	domainClaims []store.Domain
@@ -6087,7 +6091,7 @@ func (s *Service) patchChangedStackService(ctx context.Context, req CreateReques
 				return AppView{}, err
 			}
 		}
-		if err := s.persistBlueprintIntent(ctx, existing, final); err != nil {
+		if err := s.persistBlueprintIntent(ctx, existing, final, changes.keepsDiskSize); err != nil {
 			return AppView{}, fmt.Errorf("update source of truth: %w", err)
 		}
 	}
@@ -6355,8 +6359,9 @@ func (s *Service) leaveFormerRepo(ctx context.Context, existing, final *appv1alp
 // source_changed (and branch_changed), plan_changed, instance_count_changed,
 // disk_created or disk_updated. A write the row already held records nothing,
 // so an apply retried after a failed patch, before a resync copied the rows
-// onto the CR, does not record the change twice.
-func (s *Service) persistBlueprintIntent(ctx context.Context, a, final *appv1alpha1.App) error {
+// onto the CR, does not record the change twice. keepDiskSize is
+// persistBlueprintDisk's keepSize.
+func (s *Service) persistBlueprintIntent(ctx context.Context, a, final *appv1alpha1.App, keepDiskSize bool) error {
 	id := s.blueprintIntentRow(a)
 	if id == "" {
 		return nil
@@ -6420,7 +6425,7 @@ func (s *Service) persistBlueprintIntent(ctx context.Context, a, final *appv1alp
 		}
 	}
 	if want.Disk != nil && !equalDiskFields(cur.Disk, want.Disk) {
-		return s.persistBlueprintDisk(ctx, a, id, *want.Disk)
+		return s.persistBlueprintDisk(ctx, a, id, final.Spec.Disk, keepDiskSize)
 	}
 	return nil
 }
@@ -6447,8 +6452,10 @@ func (s *Service) recordStackPlanChange(ctx context.Context, a *appv1alpha1.App,
 // Blueprint never detaches a disk (omission preserves), and a shrink was
 // refused before any write. The row's change is recorded as AddDisk and
 // UpdateDisk record theirs (w9/092); a row that already held the disk records
-// nothing.
-func (s *Service) persistBlueprintDisk(ctx context.Context, a *appv1alpha1.App, appID string, disk appv1alpha1.DiskSpec) error {
+// nothing. keepSize leaves the row's size, which is what is billed, as it is and
+// sets disk to it: the App can lag its row, and one that shows no disk yet reads
+// as a new one, sized at the default.
+func (s *Service) persistBlueprintDisk(ctx context.Context, a *appv1alpha1.App, appID string, disk *appv1alpha1.DiskSpec, keepSize bool) error {
 	tenantID := a.Labels[core.LabelTenant]
 	rows, err := s.Store.ListDisks(ctx, tenantID, appID)
 	if err != nil {
@@ -6463,10 +6470,15 @@ func (s *Service) persistBlueprintDisk(ctx context.Context, a *appv1alpha1.App, 
 		return nil
 	}
 	before := rows[0]
-	updated, err := s.Store.UpdateDisk(ctx, before.ID, &disk.Name, &disk.MountPath, &disk.SizeGB)
+	size := &disk.SizeGB
+	if keepSize {
+		size = nil
+	}
+	updated, err := s.Store.UpdateDisk(ctx, before.ID, &disk.Name, &disk.MountPath, size)
 	if err != nil {
 		return err
 	}
+	disk.SizeGB = updated.SizeGB
 	if updated.Name != before.Name || updated.MountPath != before.MountPath || updated.SizeGB != before.SizeGB {
 		s.RecordDiskChanged(ctx, a, core.AuditVerbUpdateDisk, updated.ID, &before.SizeGB, &updated.SizeGB)
 	}
