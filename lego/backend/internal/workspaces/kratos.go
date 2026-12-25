@@ -95,8 +95,20 @@ type kratosIdentity struct {
 				Provider       string `json:"provider"`
 				InitialIDToken string `json:"initial_id_token"`
 			} `json:"providers"`
+			// PasswordSet is whether a password credential holds a password;
+			// present only when the password credential is included.
+			PasswordSet isSet `json:"hashed_password"`
 		} `json:"config"`
 	} `json:"credentials"`
+}
+
+// isSet decodes a JSON string into whether it holds anything, so a password's
+// hash in Kratos' answer is never kept.
+type isSet bool
+
+func (s *isSet) UnmarshalJSON(b []byte) error {
+	*s = isSet(string(b) != "null" && string(b) != `""`)
+	return nil
 }
 
 // Lookup fetches one identity's email + name + MFA state. ok=false on any failure

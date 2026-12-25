@@ -140,14 +140,14 @@ func (k *KratosIdentities) MFAEnrolled(ctx context.Context, subject string) (enr
 
 // LoginStatus reads what subject's account holds to sign in with, for an Org
 // Owner's View details on a member (w1/m657, Render's orgUserAuthStatus): a
-// password credential, a linked Google or GitHub account (an oidc identifier
-// "<provider>:<subject>"), and an enrolled second factor (attrs' rule). One
-// admin read, with only the webauthn credential's config included, as
-// MFAEnrolled. human=false for a subject that is not a Kratos identity; an
+// password (hasPassword's rule), a linked Google or GitHub account (an oidc
+// identifier "<provider>:<subject>"), and an enrolled second factor (attrs'
+// rule). One admin read, with only the webauthn and password credentials'
+// configs included. human=false for a subject that is not a Kratos identity; an
 // error when Kratos could not answer, which the caller must not read as "not
 // signed in".
 func (k *KratosIdentities) LoginStatus(ctx context.Context, subject string) (status core.LoginStatus, human bool, err error) {
-	id, human, err := k.humanIdentity(ctx, subject, "?include_credential=webauthn")
+	id, human, err := k.humanIdentity(ctx, subject, "?include_credential=webauthn&include_credential=password")
 	if err != nil || !human {
 		return core.LoginStatus{}, human, err
 	}
@@ -160,9 +160,13 @@ func (k *KratosIdentities) LoginStatus(ctx context.Context, subject string) (sta
 	}, true, nil
 }
 
-// hasPassword reports whether the identity holds a password credential.
+// hasPassword reports whether the account has a password to sign in with. The
+// credential's presence does not say so: Kratos (v26.2.0) lists one, with the
+// email as its identifier, for every account, one that signs in only with
+// GitHub included. Only a chosen password gives it a hash, and only a read that
+// includes the password credential shows that.
 func (id kratosIdentity) hasPassword() bool {
-	return len(id.Credentials["password"].Identifiers) > 0
+	return bool(id.Credentials["password"].Config.PasswordSet)
 }
 
 // oidcLinked reports whether the identity has linked provider: an oidc
@@ -192,12 +196,12 @@ func (k *KratosIdentities) GoogleAccountMatches(ctx context.Context, subject str
 }
 
 // HasPassword answers the login gate's "pwd" question for background work
-// (w1/m792, docs/ADR012-auth.md §9c): does this Kratos identity hold a
-// password credential? The credential's identifiers are listed without
-// including its config. Like GoogleAccountMatches it keeps "not a Kratos
-// identity" (human=false) apart from "Kratos could not answer" (an error).
+// (w1/m792, docs/ADR012-auth.md §9c): does this Kratos identity have a
+// password? Kratos' answer carries the hash, of which only its presence is
+// kept (isSet). Like GoogleAccountMatches it keeps "not a Kratos identity"
+// (human=false) apart from "Kratos could not answer" (an error).
 func (k *KratosIdentities) HasPassword(ctx context.Context, subject string) (has, human bool, err error) {
-	id, human, err := k.humanIdentity(ctx, subject, "")
+	id, human, err := k.humanIdentity(ctx, subject, "?include_credential=password")
 	return human && id.hasPassword(), human, err
 }
 

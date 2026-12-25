@@ -388,6 +388,13 @@ payload = tokens[0].split('.')[1]
 claims = json.loads(base64.urlsafe_b64decode(payload + '=' * (-len(payload) % 4)))
 assert claims.get('email') == email, 'stored ID token email = %r' % claims.get('email')
 print('  ✓ 4e the linked Google account stored its ID token, email', claims['email'])
+# The account chose no password, though Kratos lists a password credential with
+# its email. bex-api tells the two apart by the hash (KratosIdentities.HasPassword).
+with urllib.request.urlopen(f'{kratos_adm}/admin/identities/{ident}?include_credential=password') as r:
+    pw = json.loads(r.read().decode())['credentials']['password']
+assert pw.get('identifiers') == [email] and not pw.get('config', {}).get('hashed_password'), \
+    f"the password credential of a provider-only account: identifiers {pw.get('identifiers')}, config keys {sorted(pw.get('config', {}))}"
+print('  ✓ 4e a provider-only account lists a password credential that holds no password')
 
 # (6) Sign back in from a fresh browser: the same identity, not a second one.
 def stand_in_login(op, url, who):

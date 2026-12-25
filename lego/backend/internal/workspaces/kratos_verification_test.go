@@ -21,8 +21,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -345,8 +348,8 @@ func TestKratosSettingsFacts(t *testing.T) {
 }
 
 // TestKratosLoginStatus pins what an Org Owner's View details reads for a
-// member (w1/m657, Render's orgUserAuthStatus): a password credential with an
-// identifier, each linked oidc provider from its "<provider>:<subject>"
+// member (w1/m657, Render's orgUserAuthStatus): a password only once one is
+// chosen, each linked oidc provider from its "<provider>:<subject>"
 // identifier, and a second factor by the 2FA gate's rule, from one admin read
 // that loads no TOTP secret. A Kratos 404 is "not human" and an upstream
 // failure an error, never an account with nothing to sign in with.
@@ -358,20 +361,21 @@ func TestKratosLoginStatus(t *testing.T) {
 		broken     = "44444444-4444-4444-8444-444444444444"
 	)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if got := r.URL.Query()["include_credential"]; len(got) != 1 || got[0] != "webauthn" {
-			t.Errorf("%s includes %v, want only webauthn", r.URL, got)
+		if got := r.URL.Query()["include_credential"]; !slices.Equal(got, []string{"webauthn", "password"}) {
+			t.Errorf("%s includes %v, want only webauthn and password", r.URL, got)
 		}
 		switch r.URL.Path {
 		case "/admin/identities/" + everything:
 			_, _ = w.Write([]byte(`{"credentials":{
-				"password":{"type":"password","identifiers":["ada@example.com"]},
+				"password":{"type":"password","identifiers":["ada@example.com"],"config":{"hashed_password":"$2a$12$hash"}},
 				"oidc":{"type":"oidc","identifiers":["google:1093","github:4242"]},
 				"totp":{"type":"totp"}}}`))
 		case "/admin/identities/" + oauthOnly:
-			// A webauthn stub with no key is not a second factor, and a
-			// password credential with no identifier is no password.
+			// A webauthn stub with no key is not a second factor, and the
+			// password credential Kratos lists for every account is no
+			// password until one is chosen.
 			_, _ = w.Write([]byte(`{"credentials":{
-				"password":{"type":"password","identifiers":[]},
+				"password":{"type":"password","identifiers":["bob@example.com"],"config":{}},
 				"oidc":{"type":"oidc","identifiers":["github:7"]},
 				"webauthn":{"type":"webauthn","config":{"credentials":[]}}}}`))
 		case "/admin/identities/" + broken:
@@ -396,5 +400,57 @@ func TestKratosLoginStatus(t *testing.T) {
 		if status != want.status || human != want.human || (err != nil) != want.err {
 			t.Errorf("%s: %+v human=%v err=%v, want %+v", subject, status, human, err, want)
 		}
+	}
+}
+
+// TestKratosHasPassword pins the login gate's "pwd" answer to Kratos v26.2.0's
+// real shapes: every account has a password credential with its email as the
+// identifier, and only a chosen password gives that credential a hash. The hash
+// itself is not kept.
+func TestKratosHasPassword(t *testing.T) {
+	const (
+		chosen    = "11111111-1111-4111-8111-111111111111"
+		neverSet  = "22222222-2222-4222-8222-222222222222"
+		emptyHash = "33333333-3333-4333-8333-333333333333"
+		missing   = "44444444-4444-4444-8444-444444444444"
+		broken    = "55555555-5555-4555-8555-555555555555"
+		hash      = "$2a$12$notkept"
+	)
+	configs := map[string]string{chosen: `{"hashed_password":"` + hash + `"}`, neverSet: `{}`, emptyHash: `{"hashed_password":""}`}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.URL.Query()["include_credential"]; !slices.Equal(got, []string{"password"}) {
+			t.Errorf("%s includes %v, want only password", r.URL, got)
+		}
+		subject := strings.TrimPrefix(r.URL.Path, "/admin/identities/")
+		config, ok := configs[subject]
+		switch {
+		case ok:
+			_, _ = w.Write([]byte(`{"credentials":{
+				"password":{"type":"password","identifiers":["a@example.com"],"config":` + config + `},
+				"oidc":{"type":"oidc","identifiers":["github:7"]}}}`))
+		case subject == broken:
+			http.Error(w, "boom", http.StatusBadGateway)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	k := NewKratosIdentities(srv.URL)
+	for subject, want := range map[string]struct{ has, human, err bool }{
+		chosen:          {has: true, human: true},
+		neverSet:        {human: true},
+		emptyHash:       {human: true},
+		missing:         {},
+		"bex-bootstrap": {},
+		broken:          {err: true},
+	} {
+		has, human, err := k.HasPassword(context.Background(), subject)
+		if has != want.has || human != want.human || (err != nil) != want.err {
+			t.Errorf("%s: has=%v human=%v err=%v, want %+v", subject, has, human, err, want)
+		}
+	}
+	id, _, err := k.adminIdentity(context.Background(), chosen, "?include_credential=password")
+	if err != nil || strings.Contains(fmt.Sprintf("%+v", id), hash) {
+		t.Errorf("the decoded identity keeps the hash (err %v)", err)
 	}
 }
