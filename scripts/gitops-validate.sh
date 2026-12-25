@@ -63,6 +63,7 @@ scalar() {
 . scripts/gitops-checks/production-edge-workflow-validation-after.sh
 . scripts/gitops-checks/edge-listeners-traefik-entrypoints-agree.sh
 . scripts/gitops-checks/kratos-self-service-submits-budgeted-per.sh
+. scripts/gitops-checks/kratos-return-urls-allow-only-accepted-localhost.sh
 . scripts/gitops-checks/datastore-proxy-protocol-rollout-ordering.sh
 . scripts/gitops-checks/dex-bitbucket-oidc-bridge-off-git-pinned.sh
 . scripts/gitops-checks/production-onbex-co-wildcard-default-tls.sh
