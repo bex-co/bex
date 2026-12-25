@@ -54,11 +54,19 @@ export function browserSupportsPush(): boolean {
   );
 }
 
+const pushRegistration = () =>
+  navigator.serviceWorker.getRegistration("/push-sw.js");
+
 /** This browser's own push subscription, whichever account turned it on. */
 export async function browserPushSubscription(): Promise<PushSubscription | null> {
-  const registration =
-    await navigator.serviceWorker.getRegistration("/push-sw.js");
+  const registration = await pushRegistration();
   return (await registration?.pushManager.getSubscription()) ?? null;
+}
+
+async function closeShownAlerts(): Promise<void> {
+  const registration = await pushRegistration();
+  const shown = (await registration?.getNotifications()) ?? [];
+  for (const alert of shown) alert.close();
 }
 
 function readLocal(key: string): string | null {
@@ -395,11 +403,11 @@ export function releaseBrowserPush(): string | null {
 }
 
 /**
- * Drop this browser's push subscription at a sign-out, so it shows no more of
- * the account's alerts. It needs no session, so it works however the session
- * ended: where the sign-out's report did not unregister the browser, the push
- * service refuses the endpoint and bex-api prunes its row at the next delivery
- * (docs/runbooks/web-push.md §4).
+ * Drop this browser's push subscription at a sign-out and close the alerts
+ * already shown, so it shows none of the account's. It needs no session, so it
+ * works however the session ended: where the sign-out's report did not
+ * unregister the browser, the push service refuses the endpoint and bex-api
+ * prunes its row at the next delivery (docs/runbooks/web-push.md §4).
  *
  * Best effort: it never throws and never holds a sign-out past
  * `DROP_BROWSER_PUSH_TIMEOUT_MS`.
@@ -409,16 +417,14 @@ export async function dropBrowserPush(): Promise<void> {
   if (!browserSupportsPush()) return;
   forgetHolder();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    await Promise.race([
+  await Promise.race([
+    Promise.allSettled([
       browserPushSubscription().then((sub) => sub?.unsubscribe()),
-      new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, DROP_BROWSER_PUSH_TIMEOUT_MS);
-      }),
-    ]);
-  } catch {
-    // The sign-out goes ahead.
-  } finally {
-    clearTimeout(timer);
-  }
+      closeShownAlerts(),
+    ]),
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, DROP_BROWSER_PUSH_TIMEOUT_MS);
+    }),
+  ]);
+  clearTimeout(timer);
 }

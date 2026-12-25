@@ -153,6 +153,24 @@ func TestPGStoreDevicePushSubscriptions(t *testing.T) {
 		t.Fatalf("revoked device workspaces = %v err=%v, want none", got, err)
 	}
 
+	// A phone that registers under a new device id is alerted once: its token
+	// moves to the new row.
+	for _, deviceID := range []string{"phone-earlier-id", "phone-new-id"} {
+		if _, err := st.UpsertDevicePushSubscription(ctx, DevicePushSubscription{
+			TenantID: tenant.ID, Subject: bob, DeviceID: deviceID, SessionID: "session-bob",
+			Provider: "expo", Platform: "ios", Token: "ExponentPushToken[renamed-" + stamp + "]",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bobOwn, err = st.ListOwnDevicePushSubscriptions(ctx, tenant.ID, bob)
+	if err != nil || len(bobOwn) != 1 || bobOwn[0].DeviceID != "phone-new-id" {
+		t.Fatalf("a new device id left %+v err=%v, want only its own row", bobOwn, err)
+	}
+	if _, err := st.RevokeDevicePushSubscription(ctx, tenant.ID, bob, "phone-new-id"); err != nil {
+		t.Fatal(err)
+	}
+
 	if _, err := st.UpsertDevicePushSubscription(ctx, DevicePushSubscription{
 		TenantID: tenant.ID, Subject: bob, DeviceID: "bob-a", SessionID: "session-bob",
 		Provider: "expo", Platform: "android", Token: "ExponentPushToken[all-a-" + stamp + "]",

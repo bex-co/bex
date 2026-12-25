@@ -150,6 +150,7 @@ const adapters = {
     CryptoDigestAlgorithm: { SHA256: "SHA-256" },
     digestStringAsync: async (_, value) => `digest-of-${value}`,
   },
+  expo: { requireOptionalNativeModule: () => null },
   "expo-notifications": {
     setNotificationHandler: () => undefined,
     setBadgeCountAsync: async (count) => {
@@ -4427,7 +4428,6 @@ const {
 const { getStateFromPath } = require("expo-router/build/fork/getStateFromPath");
 // The app's own Stack and router. Only what draws them is replaced.
 Object.assign(adapters, {
-  expo: { requireOptionalNativeModule: () => null },
   "expo-constants": { __esModule: true, default: {} },
   "./Toast": {},
   "./views/Try": {},

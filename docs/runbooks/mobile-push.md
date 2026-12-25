@@ -105,13 +105,15 @@ Remote notifications require a native development or release build after adding 
 
 Denial is normal. A denied device remains usable, shows the disabled state, and can open OS settings later. The choice belongs to the account: the same person keeps alerts after signing back in, and another account on the same phone starts with them off.
 
-Logout clears local inbox and badge state first and never waits for the network. Then it stops the alerts, before the token is revoked:
+Logout clears the local inbox, the badge and the alerts the phone still shows first, and never waits for the network. A session refused at start-up clears the same. Then it stops the alerts, before the token is revoked:
 
 1. The app calls `revokeNotificationDeviceSession(deviceId, sessionId)` (REST `DELETE /v1/notification-device-subscriptions/{deviceId}/sessions/{id}`), which revokes what this installation registered during this login session in every workspace. A registration by a newer session of the same phone stays.
-2. If that call fails, times out after 8 seconds, or cannot be made because the session was refused at start-up, the phone drops its native push token, and the provider then answers `DeviceNotRegistered` (§4). The app first turns off the Expo SDK's automatic token upload, which would otherwise register the phone again at the next launch.
+2. If that call fails, revokes nothing, times out after 8 seconds, or cannot be made because the session was refused at start-up, the phone drops its native push token, and the provider then answers `DeviceNotRegistered` (§4). The app first turns off the Expo SDK's automatic registration, which would otherwise register the phone again at the next launch, signed in or not.
 3. iOS drops the token without a network. Android has to reach Firebase, so an offline attempt fails; the app remembers it and tries again when it is next online, or at its next start. Until then an alert can still arrive on that Android phone.
 
 Revoking the mobile app under Settings → Connected agents (or everything, with **Disconnect all**), or with `/api revoke-oauth-grant` ([runbook](oauth-grant-cutoff.md)), revokes the push registrations of all the member's phones on the server. This is the path for a lost phone: it needs nothing from the phone.
+
+Each phone has its own installation id, which stays out of the phone's backups: a phone restored from another one's backup registers under an id of its own. An app updated from a version that did back it up takes a new id at its next registration, and the push token moves to it, so the phone is alerted once.
 
 Opting in again obtains a token and registers as usual. A sign-in during the cleanup registers after it. Registering again after a sign-out or a workspace switch restarts the registration's `createdAt`, and an event from before that is not sent to the phone.
 

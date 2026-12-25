@@ -61,8 +61,9 @@ describe("endBrowserSession", () => {
   });
 
   // The next person at this browser must not see this account's alerts.
-  it("drops the browser's push subscription, also when the session is already gone", async () => {
+  it("drops the browser's push subscription and closes its alerts, also when the session is already gone", async () => {
     const unsubscribe = vi.fn().mockResolvedValue(true);
+    const close = vi.fn();
     vi.stubGlobal("PushManager", function PushManager() {});
     vi.stubGlobal("Notification", {});
     Object.defineProperty(navigator, "serviceWorker", {
@@ -70,6 +71,7 @@ describe("endBrowserSession", () => {
       value: {
         getRegistration: async () => ({
           pushManager: { getSubscription: async () => ({ unsubscribe }) },
+          getNotifications: async () => [{ close }],
         }),
       },
     });
@@ -79,11 +81,13 @@ describe("endBrowserSession", () => {
       });
       await endBrowserSession();
       expect(unsubscribe).toHaveBeenCalledOnce();
+      expect(close).toHaveBeenCalledOnce();
 
       // A sign-out that failed leaves the account, and its alerts, in place.
       createBrowserLogoutFlow.mockRejectedValue(new TypeError("offline"));
       await expect(endBrowserSession()).rejects.toThrow("offline");
       expect(unsubscribe).toHaveBeenCalledOnce();
+      expect(close).toHaveBeenCalledOnce();
     } finally {
       Reflect.deleteProperty(navigator, "serviceWorker");
       vi.unstubAllGlobals();

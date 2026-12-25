@@ -5,6 +5,7 @@ import {
   digestStringAsync,
   randomUUID,
 } from "expo-crypto";
+import * as Notifications from "expo-notifications";
 import { print } from "graphql";
 import { clearRepoFrequency } from "@/features/agent-sessions/composer/repo-frequency";
 import { mobileConfig } from "@/features/auth/config";
@@ -62,7 +63,9 @@ async function revokeDeviceSession(
     const body = (await response.json()) as {
       data?: { revokeNotificationDeviceSession?: unknown } | null;
     };
-    if (typeof body.data?.revokeNotificationDeviceSession !== "number")
+    // 0 when this phone is registered under another id or session, if at all.
+    const revoked = body.data?.revokeNotificationDeviceSession;
+    if (typeof revoked !== "number" || revoked < 1)
       throw new Error("device session was not revoked");
   } finally {
     clearTimeout(timeout);
@@ -85,6 +88,8 @@ async function clearWorkspaceData(): Promise<void> {
 
 export const sessionCleanup: SessionCleanup = {
   clearLocal: async (session) => {
+    // Not awaited: the next sign-in waits for this cleanup.
+    void Notifications.dismissAllNotificationsAsync().catch(() => undefined);
     await Promise.all([
       preferences.settlePhoneFlag(session?.subject ?? null),
       clearWorkspaceData(),

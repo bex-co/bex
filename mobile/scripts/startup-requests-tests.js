@@ -29,6 +29,10 @@ let auth;
 let uuids = 0;
 /** What the phone itself was told about push. */
 let native;
+/** What the phone keeps about push, through a relaunch too. */
+let push;
+/** Shown alerts, removed. */
+let dismissals;
 let withNotifications = false;
 const AppState = {
   currentState: "active",
@@ -37,6 +41,44 @@ const AppState = {
     return { remove: () => appListeners.delete(listener) };
   },
 };
+const Platform = {
+  OS: "ios",
+  select: (values) => values[Platform.OS] ?? values.default,
+};
+/** The native modules behind push, with the argument types they declare. */
+const nativeModules = {
+  NotificationsServerRegistrationModule: {
+    getInstallationIdAsync: async () => "installation",
+    getRegistrationInfoAsync: async () => push.info,
+    setRegistrationInfoAsync: async (info) => {
+      // `String` in Swift, `String?` in Kotlin.
+      if (Platform.OS === "ios" && typeof info !== "string")
+        throw new Error("The 1st argument cannot be cast to type String");
+      push.info = info;
+      native.push(`upload ${Boolean(info && JSON.parse(info).isEnabled)}`);
+    },
+  },
+  ExpoPushTokenManager: {
+    addListener: () => ({ remove: () => undefined }),
+    getDevicePushTokenAsync: async () => {
+      push.registered = true;
+      native.push("register");
+      return "device-token";
+    },
+    unregisterForNotificationsAsync: async () => {
+      if (Platform.OS === "android" && connectivity === "offline")
+        throw new Error("no network");
+      push.registered = false;
+      native.push("unregister");
+    },
+  },
+};
+const requireNativeModule = (name) => {
+  assert.ok(nativeModules[name], `no native module ${name}`);
+  return nativeModules[name];
+};
+const expoNotifications = (file) =>
+  require(`expo-notifications/build/${file}.js`);
 const passThrough = ({ children }) => children;
 let translations;
 const translate = (key) =>
@@ -73,7 +115,7 @@ const router = { push: () => undefined };
 let linkingURL = null;
 const adapters = {
   "react-native": {
-    Platform: { OS: "ios", select: (values) => values.ios ?? values.default },
+    Platform,
     Appearance: { getColorScheme: () => "light" },
     StyleSheet: {
       create: (styles) => styles,
@@ -127,6 +169,14 @@ const adapters = {
         this.code = code;
       }
     },
+    UnavailabilityError: Error,
+    Platform,
+    requireNativeModule,
+  },
+  expo: { isRunningInExpoGo: () => false, requireNativeModule },
+  "expo-application": {
+    applicationId: "co.bex.mobile",
+    getIosPushNotificationServiceEnvironmentAsync: async () => "production",
   },
   // The real network code of the package, without its native browser parts.
   get "expo-auth-session"() {
@@ -138,28 +188,35 @@ const adapters = {
       AuthRequest,
     });
   },
-  "expo-notifications": {
-    AndroidImportance: { HIGH: 4 },
-    setNotificationHandler: () => undefined,
-    setBadgeCountAsync: async () => undefined,
-    getLastNotificationResponse: () => null,
-    addNotificationReceivedListener: () => ({ remove: () => undefined }),
-    addNotificationResponseReceivedListener: () => ({
-      remove: () => undefined,
-    }),
-    addPushTokenListener: () => ({ remove: () => undefined }),
-    getPermissionsAsync: async () => ({ status: "granted" }),
-    requestPermissionsAsync: async () => ({ status: "granted" }),
-    getExpoPushTokenAsync: async () => {
-      native.push("token");
-      return { data: "ExponentPushToken[synthetic]" };
-    },
-    setAutoServerRegistrationEnabledAsync: async (enabled) =>
-      void native.push(`upload ${enabled}`),
-    unregisterForNotificationsAsync: async () => {
-      if (connectivity === "offline") throw new Error("no network");
-      native.push("unregister");
-    },
+  // The package's own code decides at every launch whether the phone registers.
+  get "expo-notifications"() {
+    const automatic = expoNotifications("DevicePushTokenAutoRegistration.fx");
+    return {
+      ...automatic,
+      ...expoNotifications("unregisterForNotificationsAsync"),
+      AndroidImportance: { HIGH: 4 },
+      setNotificationHandler: () => undefined,
+      setNotificationChannelAsync: async () => undefined,
+      setBadgeCountAsync: async () => undefined,
+      dismissAllNotificationsAsync: () => {
+        dismissals += 1;
+        return server.dismissed ?? Promise.resolve();
+      },
+      getLastNotificationResponse: () => null,
+      addNotificationReceivedListener: () => ({ remove: () => undefined }),
+      addNotificationResponseReceivedListener: () => ({
+        remove: () => undefined,
+      }),
+      addPushTokenListener: () => ({ remove: () => undefined }),
+      getPermissionsAsync: async () => ({ status: "granted" }),
+      requestPermissionsAsync: async () => ({ status: "granted" }),
+      getExpoPushTokenAsync: async () => {
+        await automatic.setAutoServerRegistrationEnabledAsync(true);
+        push.registered = true;
+        native.push("token");
+        return { data: "ExponentPushToken[synthetic]" };
+      },
+    };
   },
   "@react-native-async-storage/async-storage": {
     getAllKeys: async () => [...preferences.keys()],
@@ -204,12 +261,19 @@ adapters["@/features/auth/config"] = adapters["./config"] = {
   },
 };
 loadAppWith(adapters);
-// The package ships ES modules with extensionless imports.
+// The packages ship ES modules with extensionless imports.
 const loadJs = require.extensions[".js"];
+const notificationsBuild = path.join("expo-notifications", "build");
 require.extensions[".js"] = (module, filename) => {
-  if (!filename.includes(path.join("expo-auth-session", "build")))
+  if (
+    !filename.includes(path.join("expo-auth-session", "build")) &&
+    !filename.includes(notificationsBuild)
+  )
     return loadJs(module, filename);
-  const { outputText } = ts.transpileModule(fs.readFileSync(filename, "utf8"), {
+  // As Metro does, take a phone's own version of a file first.
+  const forPhone = filename.replace(/\.js$/, ".native.js");
+  const source = fs.existsSync(forPhone) ? forPhone : filename;
+  const { outputText } = ts.transpileModule(fs.readFileSync(source, "utf8"), {
     compilerOptions: {
       module: ts.ModuleKind.CommonJS,
       esModuleInterop: true,
@@ -373,6 +437,8 @@ function newServer() {
 let inFlight = [];
 globalThis.fetch = (input, init = {}) => {
   const url = new URL(input);
+  // Expo's own upload of the phone's token.
+  if (url.host === "exp.host") return Promise.resolve(json({}));
   const body = url.pathname === "/graphql" ? JSON.parse(init.body) : null;
   return new Promise((resolve, reject) => {
     inFlight.push({
@@ -405,7 +471,11 @@ async function launch() {
   const source = path.resolve(__dirname, "../src") + path.sep;
   const routes = path.resolve(__dirname, "../app") + path.sep;
   for (const file of Object.keys(require.cache))
-    if (file.startsWith(source) || file.startsWith(routes))
+    if (
+      file.startsWith(source) ||
+      file.startsWith(routes) ||
+      file.includes(notificationsBuild)
+    )
       delete require.cache[file];
   inFlight = [];
   AppState.currentState = "active";
@@ -505,6 +575,9 @@ function seed({ workspace = "tea-b", document = storedDiscovery() } = {}) {
   secure.clear();
   preferences.clear();
   native = [];
+  push = { info: null, registered: false };
+  dismissals = 0;
+  Platform.OS = "ios";
   withNotifications = false;
   secure.set(
     SESSION_KEY,
@@ -870,7 +943,8 @@ test("another subject from UserInfo ends the session before anything protected",
   });
 });
 
-const INSTALLATION_KEY = "bex.notification.installation.v1";
+const INSTALLATION_KEY = "bex.notification.installation.v2";
+const EARLIER_INSTALLATION_KEY = "bex.notification.installation.v1";
 const PHONE = "11111111-1111-4111-8111-111111111111";
 const names = (a) => a.requests.map(({ name }) => name);
 const ended = (a) =>
@@ -891,30 +965,32 @@ async function signInAs(a, subject) {
 }
 
 test("sign-out ends the phone's alerts in every workspace before it revokes the token", async () => {
-  seed();
-  secure.set(INSTALLATION_KEY, PHONE);
-  await launched(async (a) => {
-    await a.finish();
-    a.requests.length = 0;
-    await signOut();
-    // Sign-in is there before the network answered anything.
-    assert.equal(a.screen(), "redirect /sign-in");
-    assert.equal(storedSession(), null);
-    assert.deepEqual(
-      inFlight.map(({ name }) => name),
-      ["MobileRevokeNotificationDeviceSession"],
-    );
-    await a.finish();
-    assert.deepEqual(ended(a), [
-      "MobileRevokeNotificationDeviceSession Bearer access-2",
-      "/v1/oauth/revoke Bearer access-2",
-    ]);
-    assert.deepEqual(a.requests[0].variables, {
-      deviceId: PHONE,
-      sessionId: "session-0000000001",
+  for (const key of [INSTALLATION_KEY, EARLIER_INSTALLATION_KEY]) {
+    seed();
+    secure.set(key, PHONE);
+    await launched(async (a) => {
+      await a.finish();
+      a.requests.length = 0;
+      await signOut();
+      // Sign-in is there before the network answered anything.
+      assert.equal(a.screen(), "redirect /sign-in");
+      assert.equal(storedSession(), null);
+      assert.deepEqual(
+        inFlight.map(({ name }) => name),
+        ["MobileRevokeNotificationDeviceSession"],
+      );
+      await a.finish();
+      assert.deepEqual(ended(a), [
+        "MobileRevokeNotificationDeviceSession Bearer access-2",
+        "/v1/oauth/revoke Bearer access-2",
+      ]);
+      assert.deepEqual(a.requests[0].variables, {
+        deviceId: PHONE,
+        sessionId: "session-0000000001",
+      });
+      assert.deepEqual(native, [], "the server's answer is enough");
     });
-    assert.deepEqual(native, [], "the server's answer is enough");
-  });
+  }
 });
 
 test("the first sign-in after a sign-out asks which account to use, after a restart too", async () => {
@@ -957,29 +1033,89 @@ test("sign-out from the workspace error screen ends alerts too", async () => {
   });
 });
 
-test("sign-out without a network still tries the revoke, and the phone drops its token once online", async () => {
+test("signed out without a network, the phone stops receiving and a relaunch does not undo it", async () => {
+  for (const os of ["ios", "android"]) {
+    seed();
+    Platform.OS = os;
+    withNotifications = true;
+    await launched(async (a) => {
+      await a.finish();
+      await React.act(async () => void alerts.enable());
+      await settle();
+      await a.finish();
+      assert.equal(alerts.state, "enabled");
+      assert.ok(push.registered);
+    });
+    // Android has to reach Firebase.
+    const waits = os === "android";
+    await launched(async (a) => {
+      await a.finish();
+      assert.ok(native.includes("register"), "the package's own launch code");
+      a.requests.length = 0;
+      server.MobileRevokeNotificationDeviceSession = lost;
+      server["/v1/oauth/revoke"] = lost;
+      await network("offline");
+      await signOut();
+      assert.equal(a.screen(), "redirect /sign-in");
+      await a.finish();
+      assert.deepEqual(names(a), [
+        "MobileRevokeNotificationDeviceSession",
+        "/v1/oauth/revoke",
+      ]);
+      assert.equal(push.registered, waits, os);
+    });
+    native.length = 0;
+    await launched(async (a) => {
+      await a.finish();
+      assert.ok(!native.includes("register"), os);
+      assert.equal(push.registered, waits, os);
+      await network("online");
+      assert.equal(push.registered, false, os);
+      native.length = 0;
+      await network("offline");
+      await network("online");
+      assert.deepEqual(native, [], "once is enough");
+    });
+    await launched(async (a) => {
+      await a.finish();
+      assert.deepEqual(native, [], os);
+      await signInAs(a, "user");
+      assert.equal(alerts.state, "enabled", os);
+      assert.ok(push.registered, os);
+    });
+    native.length = 0;
+    await launched((a) => a.finish());
+    assert.ok(native.includes("register"), `${os}: on again at a launch`);
+  }
+});
+
+test("shown alerts go when a session ends, and stay at a launch and a workspace switch", async () => {
+  // The phone never answers: nothing waits for it.
+  const dismissed = new Promise(() => undefined);
   seed();
-  secure.set(INSTALLATION_KEY, PHONE);
+  server.dismissed = dismissed;
+  withNotifications = true;
   await launched(async (a) => {
     await a.finish();
-    a.requests.length = 0;
-    server.MobileRevokeNotificationDeviceSession = lost;
-    server["/v1/oauth/revoke"] = lost;
-    await network("offline");
+    await React.act(async () => void workspace.switchWorkspace("tea-a"));
+    await settle();
+    assert.equal(await a.finish(), "status of tea-a loaded");
+    assert.equal(dismissals, 0);
     await signOut();
     assert.equal(a.screen(), "redirect /sign-in");
+    assert.equal(dismissals, 1);
     await a.finish();
-    assert.deepEqual(names(a), [
-      "MobileRevokeNotificationDeviceSession",
-      "/v1/oauth/revoke",
-    ]);
-    assert.ok(!native.includes("unregister"));
-    await network("online");
-    assert.deepEqual(native.slice(-2), ["upload false", "unregister"]);
-    native.length = 0;
-    await network("offline");
-    await network("online");
-    assert.deepEqual(native, [], "once is enough");
+    await signInAs(a, "user");
+    assert.equal(dismissals, 1);
+  });
+  seed();
+  server.dismissed = dismissed;
+  server["/token"] = () => json({ error: "invalid_grant" }, 400);
+  await launched(async (a) => {
+    assert.equal(await a.finish(), "redirect /sign-in");
+    assert.equal(dismissals, 1);
+    server["/token"] = newServer()["/token"];
+    await signInAs(a, "user");
   });
 });
 
@@ -988,6 +1124,7 @@ test("an answer that is not a revoke drops the phone's token", async () => {
     () => json({ errors: [{ message: "Cannot query field" }] }, 400),
     () => html(502),
     () => json({}, 401),
+    () => json({ data: { revokeNotificationDeviceSession: 0 } }),
   ]) {
     seed();
     secure.set(INSTALLATION_KEY, PHONE);
@@ -1023,12 +1160,20 @@ test("a session refused at start-up stops alerts on the phone and leaves nothing
 test("alerts come back with the same account and stay off for another", async () => {
   seed();
   withNotifications = true;
-  // The flag of the version before: one for the whole phone.
+  // The flag of the version before, one for the whole phone, and its id.
   preferences.set("bex.notifications.enabled.v1", "1");
+  secure.set(EARLIER_INSTALLATION_KEY, PHONE);
   await launched(async (a) => {
     await a.finish();
     assert.equal(alerts.state, "enabled", "the upgrade keeps them on");
     assert.ok(!preferences.has("bex.notifications.enabled.v1"));
+    const [registered, ...more] = a.requests.filter(
+      ({ name }) => name === "MobileRegisterNotificationDeviceSubscription",
+    );
+    assert.deepEqual(more, []);
+    assert.notEqual(registered.variables.deviceId, PHONE);
+    assert.equal(secure.get(INSTALLATION_KEY), registered.variables.deviceId);
+    assert.ok(!secure.has(EARLIER_INSTALLATION_KEY));
     await React.act(async () => void workspace.switchWorkspace("tea-a"));
     await settle();
     await a.finish();
@@ -1071,7 +1216,12 @@ test("a sign-in during the cleanup registers after it and keeps its alerts", asy
     await React.act(async () => revoke.reject(new TypeError("lost")));
     await settle();
     await a.finish();
-    assert.deepEqual(native, ["upload false", "unregister", "token"]);
+    assert.deepEqual(native, [
+      "upload false",
+      "unregister",
+      "upload true",
+      "token",
+    ]);
     assert.equal(alerts.state, "enabled");
   });
 });
@@ -1090,7 +1240,12 @@ test("opting in again after a refused start obtains a token and registers", asyn
     await settle();
     await a.finish();
     assert.equal(alerts.state, "enabled");
-    assert.deepEqual(native, ["upload false", "unregister", "token"]);
+    assert.deepEqual(native, [
+      "upload false",
+      "unregister",
+      "upload true",
+      "token",
+    ]);
     assert.equal(a.count("MobileRegisterNotificationDeviceSubscription"), 1);
   });
 });
