@@ -354,8 +354,10 @@ func publicCommand(d deps) *cobra.Command {
 		Long: "`enable` serves the bucket read-only at https://pub-<id>.<hosting domain>/<key>,\n" +
 			"with no credential: anyone on the internet can read every object in it. `disable`\n" +
 			"stops serving it (within about 30 seconds); `status` shows whether it is public.\n" +
-			"Publishing needs the workspace's admin role and your own login: an S3 access key\n" +
-			"cannot publish a bucket, and there is no S3 bucket policy for it.\n\n" +
+			"`enable` and `disable` need the workspace's admin role: an admin's login, or an\n" +
+			"admin's API key (BEX_API_KEY) with Read & write on both Object storage and\n" +
+			"Workspaces. An S3 access key cannot publish a bucket, and there is no S3 bucket\n" +
+			"policy for it.\n\n" +
 			"Public reads count against the egress bex shares across all workspaces and are\n" +
 			"rate limited; the host is not a CDN.",
 		Example: "  bex s3 public photos enable\n  bex s3 public photos status",
@@ -548,7 +550,7 @@ func bucketError(owner, bucket string, publishing bool, err error) error {
 	case apiErr.Status == http.StatusNotFound && apiErr.Code == "BUCKET_NOT_FOUND":
 		return fmt.Errorf("no bucket %s in workspace %s (`bex s3 ls` lists them): %w", bucket, owner, err)
 	case apiErr.Status == http.StatusForbidden && publishing:
-		return fmt.Errorf("publishing a bucket needs the workspace's admin role and your own login (an API key or an S3 access key cannot): %w", err)
+		return fmt.Errorf("publishing a bucket needs the workspace's admin role: an admin's login, or an admin's API key with Read & write on both Object storage and Workspaces (an S3 access key cannot): %w", err)
 	}
 	return fmt.Errorf("bucket %s in %s: %w", bucket, owner, err)
 }

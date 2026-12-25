@@ -572,14 +572,43 @@ func TestPublicRefusalForANonAdminSaysWhoMayPublish(t *testing.T) {
 	f.status["PUT /v1/object-storage/"+testWorkspace+"/buckets/photos/public"] = answer{http.StatusForbidden, `{"code":"FORBIDDEN","message":"forbidden"}`}
 	d, _ := testDeps(t, f)
 	_, _, err := bex(t, d, "s3", "public", "photos", "enable")
-	if err == nil || !strings.Contains(err.Error(), "admin role") || !strings.Contains(err.Error(), "403") {
-		t.Errorf("err = %v, want the admin-role refusal with the server's status", err)
+	if err == nil || !strings.Contains(err.Error(), "403") {
+		t.Fatalf("err = %v, want a refusal with the server's status", err)
 	}
+	saysWhoMayPublish(t, "the refusal", err.Error())
 	// Reading the status is not publishing: a 403 there is not about the admin role.
 	f.status["GET /v1/object-storage/"+testWorkspace+"/buckets/photos/public"] = f.status["PUT /v1/object-storage/"+testWorkspace+"/buckets/photos/public"]
 	_, _, err = bex(t, d, "s3", "public", "photos", "status")
 	if err == nil || strings.Contains(err.Error(), "admin role") {
 		t.Errorf("status err = %v, want a plain refusal", err)
+	}
+}
+
+func TestPublicHelpSaysWhoMayPublish(t *testing.T) {
+	f := newFakeAPI(t)
+	d, _ := testDeps(t, f)
+	stdout, _, err := bex(t, d, "s3", "public", "--help")
+	if err != nil {
+		t.Fatal(err)
+	}
+	saysWhoMayPublish(t, "the help", stdout)
+}
+
+// saysWhoMayPublish holds a text to what the route asks for, the "REST PUT
+// …/public" row of lego/backend/internal/api/testdata/token_reach.txt: an
+// admin, whose API key needs objects:read_write and workspaces:read_write. An
+// S3 access key never publishes (ADR112 D3, D4).
+func saysWhoMayPublish(t *testing.T, what, text string) {
+	t.Helper()
+	text = strings.Join(strings.Fields(text), " ")
+	for _, want := range []string{
+		"admin role: an admin's login, or an admin's API key",
+		"with Read & write on both Object storage and Workspaces",
+		"S3 access key cannot",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("%s does not say %q: %s", what, want, text)
+		}
 	}
 }
 
