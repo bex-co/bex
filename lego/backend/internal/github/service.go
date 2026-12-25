@@ -91,7 +91,7 @@ type APIClient interface {
 	GetBranch(ctx context.Context, token, owner, repo, branch string) (string, error)
 	MintChecksToken(ctx context.Context, installationID int64) (InstallationToken, bool, error)
 	ListCheckRuns(ctx context.Context, token, owner, repo, sha string) ([]CheckRun, error)
-	CompareCommits(ctx context.Context, token, owner, repo, base, head string) (string, error)
+	Compare(ctx context.Context, token, owner, repo, base, head string) (Comparison, error)
 }
 
 // InstallationVerifier proves the user completing a browser flow actually
@@ -1677,17 +1677,54 @@ func (s *Service) commitContains(ctx context.Context, workspaceID, repoURL, comm
 	if err != nil {
 		return false, err
 	}
-	status, err := s.GitHub.CompareCommits(ctx, tok.Token, owner, repo, ancestor, commit)
+	cmp, err := s.GitHub.Compare(ctx, tok.Token, owner, repo, ancestor, commit)
 	if err != nil {
 		return false, err
 	}
-	switch status {
+	switch cmp.Status {
 	case "ahead", "identical":
 		return true, nil
 	case "behind", "diverged":
 		return false, nil
 	}
-	return false, fmt.Errorf("github: compare answered status %q", status)
+	return false, fmt.Errorf("github: compare answered status %q", cmp.Status)
+}
+
+// pushFiles adapts Service to apps.PushFileLister (w2/m1206). Like
+// installationResolver it is a separate type, not a Service verb: the git push
+// webhook's signature, not an Authorize call, authorizes the read, which goes
+// through the installation the signed delivery names.
+type pushFiles struct{ s *Service }
+
+// PushFiles returns the git push webhook's changed-files seam (w2/m1206).
+func (s *Service) PushFiles() pushFiles { return pushFiles{s} }
+
+// ChangedFiles lists the files that differ from the merge base of base and
+// head to head in repoURL, a renamed file under both its names: GitHub's
+// compare of base...head, both SHAs, read through installationID. An error
+// means bex cannot list them all: GitHub unconfigured, a repository off
+// GitHub, a commit GitHub does not show, a failed request, or a list GitHub
+// may have cut at its 300-file limit.
+func (t pushFiles) ChangedFiles(ctx context.Context, installationID int64, repoURL, base, head string) ([]string, error) {
+	if t.s.GitHub == nil {
+		return nil, core.ErrGitHubUnavailable
+	}
+	owner, repo, ok := githubOwnerRepo(repoURL)
+	if !ok {
+		return nil, fmt.Errorf("github: %s is not a GitHub repository", repoURL)
+	}
+	tok, err := t.s.GitHub.MintInstallationToken(ctx, installationID)
+	if err != nil {
+		return nil, err
+	}
+	cmp, err := t.s.GitHub.Compare(ctx, tok.Token, owner, repo, base, head)
+	if err != nil {
+		return nil, err
+	}
+	if cmp.FilesCut {
+		return nil, errors.New("github: compare listed as many files as it lists at most")
+	}
+	return cmp.Files, nil
 }
 
 // connectionToken mints an installation token from workspaceID's connection

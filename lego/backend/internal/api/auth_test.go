@@ -233,8 +233,8 @@ func (callbackGitHubClient) MintChecksToken(context.Context, int64) (github.Inst
 func (callbackGitHubClient) ListCheckRuns(context.Context, string, string, string, string) ([]github.CheckRun, error) {
 	return nil, nil
 }
-func (callbackGitHubClient) CompareCommits(context.Context, string, string, string, string, string) (string, error) {
-	return "", nil
+func (callbackGitHubClient) Compare(context.Context, string, string, string, string, string) (github.Comparison, error) {
+	return github.Comparison{}, nil
 }
 func (callbackGitHubClient) VerifyInstallationAdmin(context.Context, string, int64) (bool, error) {
 	return true, nil

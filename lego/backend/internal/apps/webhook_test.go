@@ -995,9 +995,10 @@ func (h *GitWebhook) redeployMatching(ctx context.Context, ev pushEvent, branch,
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := h.prepareCheckedPush(ctx, ev, branch, candidates); err != nil {
+	changes := newPushChanges(ev, keyManual, h.PushFiles)
+	if err := h.prepareCheckedPush(ctx, ev, changes, branch, candidates); err != nil {
 		return nil, nil, err
 	}
-	redeployed, tenants, err = h.redeployCandidates(ctx, ev, branch, candidates)
+	redeployed, tenants, err = h.redeployCandidates(ctx, ev, changes, branch, candidates)
 	return redeployed, tenants, err
 }

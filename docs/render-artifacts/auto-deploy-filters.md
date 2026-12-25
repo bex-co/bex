@@ -9,6 +9,8 @@ Captured 2026-11-16 for `w7/m428` from Render's public documentation. No live Re
 | [render.com/docs/deploys](https://render.com/docs/deploys) § Skipping an auto-deploy | 2026-11-16 | The six skip phrases |
 | [render.com/docs/monorepo-support](https://render.com/docs/monorepo-support) | 2026-11-16 | Root Directory, included and ignored paths, their precedence, previews |
 | [render.com/docs/blueprint-spec](https://render.com/docs/blueprint-spec) (`rootDir`, `buildFilter`) | 2026-11-16 | The same rules for a Blueprint-declared service |
+| [render.com/docs/infrastructure-as-code](https://render.com/docs/infrastructure-as-code) | 2026-12-25 | A push that modifies the Blueprint file syncs it |
+| GitHub's push schema in [rest-api-description](https://github.com/github/rest-api-description) and [compare two commits](https://docs.github.com/en/rest/commits/commits#compare-two-commits) | 2026-12-25 | What a push payload and a compare list at most (w2/m1206) |
 
 ## Render's sentences
 
@@ -51,6 +53,19 @@ When the push does not deploy, the `commit_ignored` event's reason is:
 
 The code is `pathsIgnoredReason` in `lego/backend/internal/apps/webhook.go`, and `TestPathsIgnoredReason` walks every cell below.
 
+## When the payload does not list every changed file (w2/m1206)
+
+Render says which changes trigger a deploy ("Render only triggers an autodeploy if your changes affect files anywhere under that directory") and that "Each push to the linked branch that modifies your Blueprint file triggers a deploy" of the Blueprint ([infrastructure-as-code](https://render.com/docs/infrastructure-as-code)). Neither page says how Render works out a push's changed files, or what it does with a force push or a very large push; both were re-read on 2026-12-25. That both rules cover the two cases below is **inferred**. bex judges a push by every file it changed, where its payload may leave some out:
+
+| Case | When | A service the listed files leave alone | A Blueprint whose file the push does not list |
+| --- | --- | --- | --- |
+| **Cut lists** | A commit lists 3,000 files or more (added, removed and modified together), or the push carries 2,048 commits or more. GitHub's push schema: "A maximum of 3000 changed files will be reported per commit" and "The array includes a maximum of 2048 commits". | Deploys: a `root_directory` or `build_filter` verdict cannot stand on a list that may be cut. No GitHub request. | Reads the file at `before` and at `after`. |
+| **Force push** | `forced` is true and `before` is not all zeros (a new branch keeps the rule above). Its `commits` are only the ones it added. | Judged with the files of the commits it dropped too: one [compare](https://docs.github.com/en/rest/commits/commits#compare-two-commits) of `after...before` for the delivery, through the GitHub App installation that sent it, a rename counted under both names. An amended docs-only commit is still ignored. Deploys when the compare fails, lists 300 files ("up to 300 changed files for the entire comparison"), or cannot be made (a manual webhook, no installation). | Reads the file at `before` and at `after`. |
+
+A Blueprint read this way syncs when its file differs between the two commits, when it is missing at only one of them, or when either read fails; missing at both is no change. A file the push lists syncs as before, without a read. An ordinary push makes no request and reads no file, and a skip phrase still skips every push.
+
+The code is `pushChanges` in `lego/backend/internal/apps/push_changes.go`; `TestCutFileListNeverIgnoresAPush`, `TestForcePushCountsTheFilesItDropped` and `TestBlueprintSyncsWhenItsFileChangedUnlisted` hold each case. Not covered: an empty file list, which GitHub's schema allows for very large commits and which deploys anyway (there is nothing to filter on).
+
 ## Decision table
 
 "Under root" means under the service's Root Directory; with no Root Directory set, every file is under it. "Included" means the file matches an included path; with no included paths set, every file counts as not included. Ignored means it matches an ignored path. Each cell is a push whose changed files all fall in its column; "n/a" marks a column no file can fall in for that row.
@@ -85,6 +100,6 @@ Until w7/m428, bex required both tests to pass: some changed file under the Root
 
 ## Out of scope
 
-- Skip phrases and filters gate auto-deploys only. A manual deploy, a deploy hook or a settings change deploys whatever the files (M1), and a Blueprint sync is not filtered (B1); bex's Blueprint auto-sync keeps its own path gate.
+- Skip phrases and filters gate auto-deploys only. A manual deploy, a deploy hook or a settings change deploys whatever the files (M1), and a Blueprint sync is not filtered (B1); bex's Blueprint auto-sync keeps its own path gate, which reads the file itself when the payload's lists cannot be trusted (above).
 - What the build reads. When this record was written, Render said files outside the Root Directory "are not available to the service at build time or at runtime". On 2026-11-25 its page says "Docker-based services can't access files in your repo outside their root directory" and native ones "_can_ access files outside their root directory, but changes to those files don't trigger an autodeploy". A native build reads the whole repository since w4/m650 ([ADR018](../ADR018/services-lifecycle.md), Runtime, build strategy + Root Directory row). The decisions above are unchanged.
 - Preview environments are a recorded non-goal.

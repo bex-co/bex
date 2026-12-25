@@ -489,8 +489,8 @@ func (c *fakeClient) ListCheckRuns(_ context.Context, token, owner, repo, sha st
 	c.gotChecksFor = []string{token, owner, repo, sha}
 	return c.checkRuns, nil
 }
-func (c *fakeClient) CompareCommits(context.Context, string, string, string, string, string) (string, error) {
-	return "", errors.New("fakeClient: CompareCommits not modelled")
+func (c *fakeClient) Compare(context.Context, string, string, string, string, string) (Comparison, error) {
+	return Comparison{}, errors.New("fakeClient: Compare not modelled")
 }
 
 // allowChecker allows exactly the relations in its set.

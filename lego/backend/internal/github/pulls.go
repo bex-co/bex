@@ -220,13 +220,17 @@ func (c *Client) doPull(ctx context.Context, token, method, url string, payload 
 type comparison struct {
 	AheadBy int    `json:"ahead_by"`
 	Status  string `json:"status"`
+	Files   []struct {
+		Filename         string `json:"filename"`
+		PreviousFilename string `json:"previous_filename"`
+	} `json:"files"`
 }
 
 // compare reads GET /repos/{owner}/{repo}/compare/{base}...{head}. The head is
 // addressed by its commit SHA so a branch name containing "/" never has to be
 // escaped into the compare path. per_page=1 keeps the commit list to one
 // entry: ahead_by and status cover the whole comparison regardless of the
-// page size.
+// page size, and the first page lists its changed files.
 func (c *Client) compare(ctx context.Context, token, owner, repo, base, headSHA string) (comparison, error) {
 	url := fmt.Sprintf("%s/repos/%s/%s/compare/%s...%s?per_page=1", c.baseURL, owner, repo, neturl.PathEscape(base), neturl.PathEscape(headSHA))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -240,8 +244,8 @@ func (c *Client) compare(ctx context.Context, token, owner, repo, base, headSHA 
 		return comparison{}, fmt.Errorf("github: compare: %w", err)
 	}
 	defer resp.Body.Close()
-	// The first compare page still carries the changed-files list; only the
-	// summary is read, so the decode is bounded rather than fully buffered.
+	// The first compare page carries the changed-files list with each file's
+	// patch, so the decode is bounded rather than fully buffered.
 	if resp.StatusCode != http.StatusOK {
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		return comparison{}, newAPIError(resp, raw)
@@ -253,12 +257,37 @@ func (c *Client) compare(ctx context.Context, token, owner, repo, base, headSHA 
 	return out, nil
 }
 
-// CompareCommits answers how head relates to base, both commit SHAs, as
-// GitHub's compare status: "ahead" or "identical" when head contains base,
-// "behind" or "diverged" when it does not (w2/m1205).
-func (c *Client) CompareCommits(ctx context.Context, token, owner, repo, base, head string) (string, error) {
-	relation, err := c.compare(ctx, token, owner, repo, base, head)
-	return relation.Status, err
+// Comparison is GitHub's compare of two commits, base...head. Status says
+// how head relates to base: "ahead" or "identical" when head contains base,
+// "behind" or "diverged" when it does not (w2/m1205). Files names each file
+// that differs from their merge base to head, a renamed file under its new
+// and its previous name (w2/m1206). FilesCut is set when GitHub listed as
+// many files as it lists at most, so the list may leave some out.
+type Comparison struct {
+	Status   string
+	Files    []string
+	FilesCut bool
+}
+
+// compareFileLimit is how many changed files GitHub's compare lists at most:
+// "up to 300 changed files for the entire comparison"
+// (docs.github.com/en/rest/commits/commits#compare-two-commits).
+const compareFileLimit = 300
+
+// Compare reads GitHub's compare of base...head, both commit SHAs.
+func (c *Client) Compare(ctx context.Context, token, owner, repo, base, head string) (Comparison, error) {
+	got, err := c.compare(ctx, token, owner, repo, base, head)
+	if err != nil {
+		return Comparison{}, err
+	}
+	out := Comparison{Status: got.Status, FilesCut: len(got.Files) >= compareFileLimit}
+	for _, f := range got.Files {
+		out.Files = append(out.Files, f.Filename)
+		if f.PreviousFilename != "" {
+			out.Files = append(out.Files, f.PreviousFilename)
+		}
+	}
+	return out, nil
 }
 
 // findOpenPull returns the open PR for owner:head, if any (Number 0 when none).

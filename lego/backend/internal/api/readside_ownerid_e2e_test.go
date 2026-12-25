@@ -332,6 +332,6 @@ func (f *fakeGitHubAPIClient) MintChecksToken(context.Context, int64) (github.In
 func (f *fakeGitHubAPIClient) ListCheckRuns(context.Context, string, string, string, string) ([]github.CheckRun, error) {
 	return nil, nil
 }
-func (f *fakeGitHubAPIClient) CompareCommits(context.Context, string, string, string, string, string) (string, error) {
-	return "", nil
+func (f *fakeGitHubAPIClient) Compare(context.Context, string, string, string, string, string) (github.Comparison, error) {
+	return github.Comparison{}, nil
 }

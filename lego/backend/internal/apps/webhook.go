@@ -100,6 +100,11 @@ type GitWebhook struct {
 	inbox GitWebhookInbox
 	// wake nudges this replica's RunInbox right after an enqueue.
 	wake chan struct{}
+	// PushFiles lists the files of the commits a force push dropped, so the
+	// Root Directory and Build Filters judge what it really changed
+	// (w2/m1206). Nil, or a delivery the GitHub App did not sign, deploys a
+	// force push its listed files alone would ignore.
+	PushFiles PushFileLister
 }
 
 // PRStateSink applies one GitHub App pull_request delivery to the sessions in
@@ -253,8 +258,13 @@ func (r gitRepository) tracks(storedRepo string, storedID int64, byID bool) bool
 }
 
 type pushEvent struct {
-	Ref         string `json:"ref"` // e.g. refs/heads/main
-	After       string `json:"after"`
+	Ref   string `json:"ref"` // e.g. refs/heads/main
+	After string `json:"after"`
+	// Before is the branch's commit before the push, all zeros for a new
+	// branch; Forced marks a force push, whose commits leave out the ones it
+	// dropped (w2/m1206).
+	Before      string `json:"before"`
+	Forced      bool   `json:"forced"`
 	Deleted     bool   `json:"deleted"`  // true when this push deleted the branch (git push --delete)
 	RefType     string `json:"ref_type"` // push payloads never carry one; its presence marks a delete/create-shaped body
 	DeliveryKey string `json:"-"`
@@ -634,6 +644,7 @@ func (h *GitWebhook) servePush(ctx context.Context, w http.ResponseWriter, body 
 	// Blueprint discovery/enqueue entirely (w8/m38).
 	branchDeleted := ev.Deleted || isZeroSHA(ev.After)
 
+	changes := newPushChanges(ev, key, h.PushFiles)
 	claims := &deliveryClaims{h: h}
 	redeployed, deleted := []string{}, []string{}
 	anyFresh, anyWork := false, false
@@ -651,7 +662,7 @@ func (h *GitWebhook) servePush(ctx context.Context, w http.ResponseWriter, body 
 		if branchDeleted {
 			candidates = branchCandidates(candidates, branch)
 		} else {
-			blueprintTargets, err = h.blueprintAutoSyncTargets(ctx, branch, scope, ev.Repository, byID, ev.changedPaths())
+			blueprintTargets, err = h.blueprintAutoSyncTargets(ctx, branch, scope, ev.Repository, byID, changes)
 			trace.mark("blueprintTargets")
 			if err != nil {
 				claims.release(ctx)
@@ -697,7 +708,7 @@ func (h *GitWebhook) servePush(ctx context.Context, w http.ResponseWriter, body 
 		// Check acceptance can fail on a storage or authoritative-source read.
 		// Fail before any ordinary redeploy in this scope, and release its replay
 		// claim so the sender can redeliver the failed request safely.
-		err = h.prepareCheckedPush(ctx, ev, branch, candidates)
+		err = h.prepareCheckedPush(ctx, ev, changes, branch, candidates)
 		trace.mark("checkedPush")
 		if err != nil {
 			log.Printf("webhook: accept checked push: %v", err)
@@ -715,7 +726,7 @@ func (h *GitWebhook) servePush(ctx context.Context, w http.ResponseWriter, body 
 			core.WriteErrStatus(w, http.StatusInternalServerError, "failed to persist blueprint auto-sync intent")
 			return
 		}
-		scopeRedeployed, _, err := h.redeployCandidates(ctx, ev, branch, candidates)
+		scopeRedeployed, _, err := h.redeployCandidates(ctx, ev, changes, branch, candidates)
 		trace.mark(fmt.Sprintf("redeploy(%d)", len(candidates)))
 		redeployed = append(redeployed, scopeRedeployed...)
 		if err != nil {
@@ -975,8 +986,9 @@ func isPushShapedBody(ev *pushEvent) bool {
 
 // blueprintAutoSyncTargets discovers connected Blueprints independently of
 // App candidates (w8/m38): auto_sync + branch + installation scope, then the
-// repository match (gitRepository.tracks), then path gate against changedPaths.
-func (h *GitWebhook) blueprintAutoSyncTargets(ctx context.Context, branch, scope string, repo gitRepository, byID bool, changed []string) ([]store.Blueprint, error) {
+// repository match (gitRepository.tracks), then whether the push changed the
+// Blueprint's file (pushChanges.blueprintChanged).
+func (h *GitWebhook) blueprintAutoSyncTargets(ctx context.Context, branch, scope string, repo gitRepository, byID bool, changes *pushChanges) ([]store.Blueprint, error) {
 	if h.Svc == nil || h.Svc.Blueprints == nil {
 		return nil, nil
 	}
@@ -989,7 +1001,7 @@ func (h *GitWebhook) blueprintAutoSyncTargets(ctx context.Context, branch, scope
 		if !repo.tracks(b.Repo, b.GitHubRepoID, byID) {
 			continue
 		}
-		if !blueprintManifestPathChanged(b.Path, changed) {
+		if !changes.blueprintChanged(ctx, h.Svc.GitFetcher, b) {
 			continue
 		}
 		out = append(out, b)
@@ -1004,16 +1016,22 @@ func blueprintManifestPathChanged(bpPath string, changed []string) bool {
 	if len(changed) == 0 {
 		return true
 	}
-	if bpPath == "" {
-		bpPath = CanonicalBlueprintFilename
-	}
-	want := path.Clean(bpPath)
+	want := path.Clean(autoSyncPath(bpPath))
 	for _, p := range changed {
 		if path.Clean(p) == want {
 			return true
 		}
 	}
 	return false
+}
+
+// autoSyncPath is the file a Blueprint auto-syncs from: its stored path, or
+// render.yaml when it stores none.
+func autoSyncPath(bpPath string) string {
+	if bpPath == "" {
+		return CanonicalBlueprintFilename
+	}
+	return bpPath
 }
 
 // enqueueBlueprintAutoSyncIntents persists one intent per selected Blueprint
@@ -1025,16 +1043,12 @@ func (h *GitWebhook) enqueueBlueprintAutoSyncIntents(ctx context.Context, key ve
 	}
 	digest := replayDigest(key, body)
 	for _, b := range targets {
-		bpPath := b.Path
-		if bpPath == "" {
-			bpPath = CanonicalBlueprintFilename
-		}
 		_, err := h.Svc.Blueprints.EnqueueBlueprintAutoSyncIntent(ctx, store.BlueprintAutoSyncIntent{
 			TenantID:       b.TenantID,
 			BlueprintID:    b.ID,
 			DeliveryDigest: digest,
 			CommitSHA:      commitSHA,
-			Path:           bpPath,
+			Path:           autoSyncPath(b.Path),
 		})
 		if err != nil {
 			return err
@@ -1147,11 +1161,10 @@ func (h *GitWebhook) disableAutoDeploy(ctx context.Context, app *appv1alpha1.App
 
 // prepareCheckedPush persists every eligible checked acceptance before this
 // workspace's ordinary deployment mutations. Failed intake is not acknowledged.
-func (h *GitWebhook) prepareCheckedPush(ctx context.Context, ev pushEvent, branch string, candidates []appv1alpha1.App) error {
-	paths := ev.changedPaths()
+func (h *GitWebhook) prepareCheckedPush(ctx context.Context, ev pushEvent, changes *pushChanges, branch string, candidates []appv1alpha1.App) error {
 	for i := range candidates {
 		a := &candidates[i]
-		if !checksGated(a.Spec) || !branchMatches(a.Spec.Branch, branch) || commitIgnoredReason(&a.Spec, ev.HeadCommit.Message, paths) != "" {
+		if !checksGated(a.Spec) || !branchMatches(a.Spec.Branch, branch) || changes.ignoredReason(ctx, &a.Spec, ev.HeadCommit.Message) != "" {
 			continue
 		}
 		if err := h.Svc.RequireBillingMutation(ctx, a.Labels[core.LabelTenant]); err != nil {
@@ -1169,8 +1182,7 @@ func (h *GitWebhook) prepareCheckedPush(ctx context.Context, ev pushEvent, branc
 // It reads/writes through the raw client (not the authorized List/verbs): the
 // HMAC signature already authorized this call. It also returns a set of tenant
 // IDs whose Apps share this repo (used for blueprint auto-sync post-response).
-func (h *GitWebhook) redeployCandidates(ctx context.Context, ev pushEvent, branch string, candidates []appv1alpha1.App) (redeployed []string, tenants map[string]struct{}, err error) {
-	paths := ev.changedPaths()
+func (h *GitWebhook) redeployCandidates(ctx context.Context, ev pushEvent, changes *pushChanges, branch string, candidates []appv1alpha1.App) (redeployed []string, tenants map[string]struct{}, err error) {
 	redeployed = []string{}
 	tenants = map[string]struct{}{}
 	for i := range candidates {
@@ -1204,7 +1216,7 @@ func (h *GitWebhook) redeployCandidates(ctx context.Context, ev pushEvent, branc
 		if h.inbox != nil && ev.After != "" && a.Spec.Image == "" && a.Spec.BuildCommit == ev.After {
 			continue
 		}
-		if reason := commitIgnoredReason(&a.Spec, ev.HeadCommit.Message, paths); reason != "" {
+		if reason := changes.ignoredReason(ctx, &a.Spec, ev.HeadCommit.Message); reason != "" {
 			h.recordCommitIgnored(ctx, a, ev, reason)
 			continue
 		}

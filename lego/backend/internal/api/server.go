@@ -2129,6 +2129,7 @@ func (s *Server) composedMuxes() (serverMuxes, error) {
 		// assigning a nil *github.Service would trap a typed-nil in the interface.
 		if s.GitHub != nil {
 			wh.Installations = s.GitHub.InstallationResolver()
+			wh.PushFiles = s.GitHub.PushFiles()
 		}
 		if s.PRStates != nil {
 			wh.PRStates = s.PRStates
