@@ -5693,17 +5693,19 @@ test("the drawer stays open while a workspace is switched, and while its screens
   }
 });
 
-// --- A swipe that starts on the menu (w42-routine/019) ---
+// --- A swipe on the menu (w42-routine/019) and on the page (w42-routine/023) ---
+/** A finger put on `node` at the left edge of the window. */
+const swipe = (node, ...places) => swipeFrom(0, node, ...places);
 /**
- * A finger put on `node`, moved to each of `places` from there and lifted. It
- * offers the touch as React Native's renderer does: the innermost taker gets
- * it, its parents are asked about every move, and one of them that takes it
- * ends the press.
+ * A finger put on `node`, `startX` points from the left edge of the window,
+ * moved to each of `places` from there and lifted. It offers the touch as React
+ * Native's renderer does: the innermost taker gets it, its parents are asked
+ * about every move, and one of them that takes it ends the press.
  */
-async function swipe(node, ...places) {
+async function swipeFrom(startX, node, ...places) {
   const chain = [];
   for (let at = node; at; at = at.parent) chain.push(at);
-  const track = { touchActive: true, currentPageX: 0, currentPageY: 0 };
+  const track = { touchActive: true, currentPageX: startX, currentPageY: 0 };
   const touchHistory = {
     touchBank: [track],
     numberActiveTouches: 1,
@@ -5737,7 +5739,7 @@ async function swipe(node, ...places) {
     for (const [x, y] of places) {
       track.previousPageX = track.currentPageX;
       track.previousPageY = track.currentPageY;
-      track.currentPageX = x;
+      track.currentPageX = startX + x;
       track.currentPageY = y;
       track.currentTimeStamp = touchHistory.mostRecentTimeStamp += 100;
       const asked = chain.slice(chain.indexOf(owner) + 1);
@@ -5758,6 +5760,7 @@ const LEFT = [
   [-60, 4],
   [-150, 6],
 ];
+const RIGHT = LEFT.map(([x, y]) => [-x, y]);
 
 test("at the largest text size the menu shows a workspace's name in two lines, and its whole role and plan", async (t) => {
   t.after(() => (fontScale = 1));
@@ -5869,6 +5872,59 @@ test("a swipe on the menu that is given up leaves it open, and presses nothing",
   }
 });
 
+test("a swipe to the right on a page opens the menu from the left edge, and not from the middle", async () => {
+  const app = await openDrawerLayout();
+  const drawn = (text) =>
+    app.root.container.queryAll(
+      (node) => node.type === "Text" && treeText({ container: node }) === text,
+    )[0];
+  try {
+    for (const [path, text] of [
+      ["/", "Tabs"],
+      ["/services/srv-a", "Page of srv-a"],
+    ]) {
+      await app.link(path);
+      await app.answer();
+      for (const [startX, opens] of [
+        [4, true],
+        [32, true],
+        [33, false],
+        [195, false],
+        [320, false],
+      ]) {
+        await swipeFrom(startX, drawn(text), ...RIGHT);
+        assert.equal(app.drawer(), opens, `${path} from ${startX}`);
+        if (opens) await app.pressRow(translate("drawer.closeBackdrop"));
+        assert.equal(app.drawer(), false);
+      }
+    }
+  } finally {
+    await app.close();
+  }
+});
+
+test("a swipe across a row of the page presses nothing, and a tap that slipped still does", async () => {
+  tabs = () => h(ResourceStatusScreen);
+  const app = await openDrawerLayout({
+    MobileResourceStatus: () => statusAnswer("api"),
+  });
+  const page = () => app.text().includes("Page of srv-a");
+  try {
+    await app.answer();
+    for (const places of [LEFT, RIGHT]) {
+      await swipeFrom(195, app.row("api, "), ...places);
+      await app.answer();
+      assert.ok(!page() && !app.drawer(), `${places}`);
+    }
+    await swipeFrom(195, app.row("api, "), [12, 2]);
+    await app.answer();
+    assert.ok(page());
+  } finally {
+    tabs = plainTabs;
+    await app.close();
+  }
+});
+
 test("a swipe in a modal stays in it: Settings stays open, and no menu opens behind a dialog", async () => {
   const app = await openDrawerLayout();
   try {
@@ -5893,7 +5949,7 @@ test("a swipe in a modal stays in it: Settings stays open, and no menu opens beh
     );
     const message = dialog.queryAll((node) => node.type === "Text")[0];
     for (const start of [dialog.children[0], message]) {
-      await swipe(start, [20, 0], [60, 0], [150, 0]);
+      await swipe(start, ...RIGHT);
       assert.equal(app.drawer(), false);
       assert.equal(modals(app), 1);
     }

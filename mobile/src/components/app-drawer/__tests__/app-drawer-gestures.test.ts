@@ -2,63 +2,65 @@ import {
   animationDuration,
   clamp,
   CLOSE_DURATION_MS,
+  dragToCapture,
   drawerWidthFor,
   EDGE_HIT_WIDTH,
   MAX_DRAWER_WIDTH,
+  PAGE_SWIPE_DISTANCE,
   resolveRelease,
-  shouldCaptureGesture,
 } from "../app-drawer-gestures";
 
-const gesture = (
-  over: Partial<Parameters<typeof shouldCaptureGesture>[1]>,
-) => ({
+const gesture = (over: Partial<Parameters<typeof dragToCapture>[1]>) => ({
   dx: 0,
   dy: 0,
-  x0: 0,
+  moveX: 0,
   vx: 0,
   ...over,
 });
+/** A drag on the page that began at `startX`. */
+const from = (startX: number, dx: number, dy: number) =>
+  gesture({ moveX: startX + dx, dx, dy });
 
 describe("drawer gesture capture", () => {
   it("opens only from a horizontal drag that begins in the left edge strip", () => {
-    expect(
-      shouldCaptureGesture(false, gesture({ x0: 4, dx: 20, dy: 2 }), false),
-    ).toBe(true);
-    // Started past the edge strip → not a drawer open (a carousel/chip swipe).
-    expect(
-      shouldCaptureGesture(
-        false,
-        gesture({ x0: EDGE_HIT_WIDTH + 5, dx: 20, dy: 2 }),
-        false,
-      ),
-    ).toBe(false);
+    expect(dragToCapture(false, from(EDGE_HIT_WIDTH, 9, 2), false)).toBe(
+      "drawer",
+    );
+    expect(dragToCapture(false, from(EDGE_HIT_WIDTH + 1, 100, 2), false)).toBe(
+      "nothing",
+    );
+  });
+
+  it("takes a swipe on the page either way, and leaves a tap that slipped", () => {
+    for (const way of [1, -1]) {
+      expect(
+        dragToCapture(false, from(200, way * PAGE_SWIPE_DISTANCE, 2), false),
+      ).toBe(null);
+      expect(
+        dragToCapture(
+          false,
+          from(200, way * (PAGE_SWIPE_DISTANCE + 1), 2),
+          false,
+        ),
+      ).toBe("nothing");
+    }
   });
 
   it("defers to an active horizontal-swipe owner even at the edge", () => {
-    expect(
-      shouldCaptureGesture(false, gesture({ x0: 2, dx: 30, dy: 1 }), true),
-    ).toBe(false);
+    expect(dragToCapture(false, from(2, 30, 1), true)).toBe(null);
+    expect(dragToCapture(false, from(200, -100, 1), true)).toBe(null);
   });
 
   it("ignores vertical scrolls and taps in both states", () => {
-    expect(
-      shouldCaptureGesture(false, gesture({ x0: 2, dx: 10, dy: 40 }), false),
-    ).toBe(false);
-    expect(shouldCaptureGesture(true, gesture({ dx: -4, dy: 40 }), false)).toBe(
-      false,
-    );
+    expect(dragToCapture(false, from(2, 10, 40), false)).toBe(null);
+    expect(dragToCapture(false, from(200, 40, 40), false)).toBe(null);
+    expect(dragToCapture(true, from(200, -4, 40), false)).toBe(null);
   });
 
   it("takes a decisive sideways drag either way when open", () => {
-    expect(shouldCaptureGesture(true, gesture({ dx: -20, dy: 2 }), false)).toBe(
-      true,
-    );
-    expect(shouldCaptureGesture(true, gesture({ dx: 20, dy: 2 }), false)).toBe(
-      true,
-    );
-    expect(shouldCaptureGesture(true, gesture({ dx: -6, dy: 0 }), false)).toBe(
-      false,
-    );
+    expect(dragToCapture(true, from(200, -20, 2), false)).toBe("drawer");
+    expect(dragToCapture(true, from(200, 20, 2), false)).toBe("drawer");
+    expect(dragToCapture(true, from(200, -6, 0), false)).toBe(null);
   });
 });
 

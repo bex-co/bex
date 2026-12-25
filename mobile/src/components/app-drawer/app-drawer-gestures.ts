@@ -16,6 +16,11 @@ export const SNAP_BACK_DURATION_MS = 150;
  * content's left edge, so horizontal carousels, chips and pagers keep working.
  */
 export const EDGE_HIT_WIDTH = 32;
+/**
+ * A sideways drag on the page longer than this is a swipe, not a tap that
+ * slipped. A list takes its touch to scroll well before.
+ */
+export const PAGE_SWIPE_DISTANCE = 24;
 /** Upper bound for the menu width on wide/rotated screens. */
 export const MAX_DRAWER_WIDTH = 340;
 /** Fraction of the window the menu occupies below the upper bound. */
@@ -39,29 +44,38 @@ export type DrawerGesture = {
   dx: number;
   /** Total vertical travel from the touch origin. */
   dy: number;
-  /** Touch origin x, in content coordinates. */
-  x0: number;
+  /** Where the finger is now, across the window. */
+  moveX: number;
   /** Release horizontal velocity. */
   vx: number;
 };
 
 /**
- * Decide whether the drawer should claim a move gesture as the pan responder.
- * Vertical scrolls and taps never qualify. When open, every sideways drag does,
- * also one to the right that leaves the drawer open: a row left with the touch
- * would count it as a press. When closed, only a rightward drag that starts in
- * the edge strip and does not belong to a horizontal-swipe owner opens.
+ * What a drag is taken for: to move the drawer, or only to keep the row it
+ * started on from counting it as a press.
  */
-export function shouldCaptureGesture(
+export type DrawerDrag = "drawer" | "nothing";
+
+/**
+ * Decide whether the drawer takes a drag as the pan responder, and what for.
+ * Vertical scrolls and taps are never taken. When open, every sideways drag
+ * moves the drawer, also one to the right that leaves it open. When closed,
+ * only a rightward drag that starts in the edge strip does; any other swipe on
+ * the page does nothing. A horizontal-swipe owner keeps its own.
+ */
+export function dragToCapture(
   open: boolean,
   gesture: DrawerGesture,
   hasOwnerTouch: boolean,
-): boolean {
-  const isHorizontal = Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.5;
-  if (!isHorizontal) return false;
-  if (open) return Math.abs(gesture.dx) > 8;
-  if (hasOwnerTouch) return false;
-  return gesture.x0 <= EDGE_HIT_WIDTH && gesture.dx > 8;
+): DrawerDrag | null {
+  const distance = Math.abs(gesture.dx);
+  if (distance <= 8 || distance <= Math.abs(gesture.dy) * 1.5) return null;
+  if (open) return "drawer";
+  if (hasOwnerTouch) return null;
+  // PanResponder's own `x0` stays 0 until the drawer has the touch.
+  const startX = gesture.moveX - gesture.dx;
+  if (gesture.dx > 0 && startX <= EDGE_HIT_WIDTH) return "drawer";
+  return distance > PAGE_SWIPE_DISTANCE ? "nothing" : null;
 }
 
 export type ReleaseOutcome = "open" | "close" | "snap-open" | "snap-closed";

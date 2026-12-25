@@ -11,6 +11,7 @@ Run this release gate against a disposable, non-production workspace on one phys
 ## Open, reach, and dismiss
 
 - From Status, Activity, Sessions, and Alerts, open the drawer with the header menu button, and again with a swipe from the left edge. Confirm the same single drawer instance appears everywhere and tabs/deep links keep their route and scroll state.
+- On the same four screens, swipe right from the middle: the drawer stays closed. Swipe left and right across a row on Status: nothing opens. A tap on the row still opens it, and the page still scrolls from it.
 - Swipe from the left edge of a service, database, key-value, session and log page. On the iPhone it goes back and the drawer stays closed. On Android with three-button navigation it opens the drawer. On Android with gesture navigation the system goes back, on tab screens too. Wherever it goes back, confirm that going back leads to a tab screen whose menu button opens the drawer.
 - Close via: tapping the visible content sliver (backdrop), a leftward swipe, the header button target again after reopening, and Android hardware back. Confirm back closes the drawer before it would navigate away, and no invisible catcher keeps eating taps after an interrupted close.
 - Swipe left from another workspace's row, from the account row, from the empty part of the menu and from the content sliver: each closes the drawer, the workspace stays, and Settings does not open. Give the swipe up on a row (a short slow one, one moved back, one to the right): the drawer stays open and nothing is selected. A tap on a row still selects, and a list longer than the screen still scrolls from a row.
@@ -43,6 +44,6 @@ Run this release gate against a disposable, non-production workspace on one phys
 
 ## Gesture ownership and negative scope
 
-- On a screen with a horizontal chart/pager, swipe horizontally inside it: confirm the chart/pager keeps the gesture and the drawer does not open. Confirm vertical scrolls and tab presses are never captured as a drawer drag, and the drawer remains fully usable by button alone.
+- On a log page at the largest text size, swipe the filters left and then right: confirm they scroll both ways and the drawer does not open. Confirm vertical scrolls and tab presses are never captured as a drawer drag, and the drawer remains fully usable by button alone.
 - Verify the drawer adds no route or control for service creation, desktop/service configuration, billing, deletion, or any other destructive surface. The only surfaces are workspace switching, the identity read, and the personal Settings sheet (device-local color scheme, language, and logout) — Settings is a Modal, not a new `app/` route. Confirm the old Status-page workspace picker and logout icon are gone.
 - Verify dashboard workspace names/plans/roles and the account name/email match what the phone shows for the same caller.

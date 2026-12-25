@@ -30,11 +30,12 @@ import {
   animationDuration,
   clamp,
   CLOSE_DURATION_MS,
+  dragToCapture,
   drawerWidthFor,
   OPEN_DURATION_MS,
   resolveRelease,
-  shouldCaptureGesture,
   SNAP_BACK_DURATION_MS,
+  type DrawerDrag,
 } from "./app-drawer-gestures";
 import { PersonalFooter } from "./personal-footer";
 import { WorkspaceList } from "./workspace-list";
@@ -177,20 +178,25 @@ export function AppDrawer({ open, onOpen, onClose, children }: AppDrawerProps) {
 
   // Bidirectional drag, on the content and on the menu. Closed: rightward drags
   // from the left-edge strip pull the drawer open. Open: leftward drags anywhere
-  // push it shut. A row it started on loses the touch, so it is not pressed.
+  // push it shut. A row it started on loses the touch, so it is not pressed; a
+  // swipe elsewhere on the page is taken for that alone and moves nothing.
   // Taps, vertical scrolls, and horizontal-swipe owners never become a drag.
+  const dragRef = useRef<DrawerDrag | null>(null);
   const dragStartRef = useRef(1);
   const panResponder = useMemo(
     () =>
       PanResponder.create({
-        onMoveShouldSetPanResponder: (_evt, gesture) =>
-          shouldCaptureGesture(
+        onMoveShouldSetPanResponder: (_evt, gesture) => {
+          dragRef.current = dragToCapture(
             openRef.current,
             gesture,
             hasActiveHorizontalSwipeOwnerTouch(),
-          ),
+          );
+          return dragRef.current !== null;
+        },
         onPanResponderTerminationRequest: () => false,
         onPanResponderGrant: () => {
+          if (dragRef.current === "nothing") return;
           if (!openRef.current) {
             generationRef.current += 1;
             setVisible(true);
@@ -200,11 +206,13 @@ export function AppDrawer({ open, onOpen, onClose, children }: AppDrawerProps) {
           });
         },
         onPanResponderMove: (_evt, gesture) => {
+          if (dragRef.current === "nothing") return;
           progress.setValue(
             clamp(dragStartRef.current + gesture.dx / drawerWidth, 0, 1),
           );
         },
         onPanResponderRelease: (_evt, gesture) => {
+          if (dragRef.current === "nothing") return;
           const outcome = resolveRelease(openRef.current, gesture, drawerWidth);
           if (outcome === "close") return requestClose();
           if (outcome === "open") return onOpen();
@@ -222,6 +230,7 @@ export function AppDrawer({ open, onOpen, onClose, children }: AppDrawerProps) {
           });
         },
         onPanResponderTerminate: () => {
+          if (dragRef.current === "nothing") return;
           if (openRef.current) {
             Animated.timing(progress, {
               toValue: 1,

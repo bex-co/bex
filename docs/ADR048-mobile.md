@@ -125,7 +125,9 @@ w11/m9 makes workspace and account context reachable from every authenticated ta
 | Android, three-button navigation | opens the drawer | opens the drawer |
 | Android, gesture navigation | goes back: the system owns the edge | goes back: the system owns the edge |
 
-The menu button on every tab screen opens the drawer without a swipe. The Android rows are read from the code (`app-drawer.tsx`; the app reserves no edge from the system), not seen on a device.
+The edge is the first 32 points. From iOS 26 on, the iPhone goes back from anywhere on a page that has a Back button. The menu button on every tab screen opens the drawer without a swipe, and with Android's gesture navigation it is the only way. The Android rows are read from the code (`app-drawer.tsx`; the app reserves no edge from the system), not seen on a device.
+
+**Any other sideways swipe on a page** does nothing (w42-routine/023): it does not open the drawer, and it does not open the row or press the button it crosses. A list that scrolls sideways, such as the log filters, keeps its swipes. Up to 24 points is still a tap.
 
 **A sideways swipe on the open menu** belongs to the drawer wherever it starts, a row included: to the left it closes the menu, and to the right, or given up, it leaves it open. It never selects the row (w42-routine/019). A swipe in Settings, a confirmation or any other modal stays there and does not move the drawer behind it.
 
