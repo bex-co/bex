@@ -850,6 +850,20 @@ func (s *conformProjectEnvStore) ListEnvironmentServices(_ context.Context, envi
 	return slices.Clone(s.envSvcs[ids.EnvironmentStorageID(environmentID)]), nil
 }
 
+func (s *conformProjectEnvStore) ServiceEnvironments(_ context.Context, serviceIDs []string) (map[string]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make(map[string]string, len(serviceIDs))
+	for _, id := range serviceIDs {
+		for environmentID, services := range s.envSvcs {
+			if slices.Contains(services, id) {
+				out[id] = environmentID
+			}
+		}
+	}
+	return out, nil
+}
+
 func (s *conformProjectEnvStore) ListWorkspaceEnvironmentServices(_ context.Context, _ string) (map[string][]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

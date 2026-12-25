@@ -517,6 +517,12 @@ func EnvironmentLayerCIDRs(entries []IPAllowListEntry) []string {
 	return out
 }
 
+// SameIPLayer reports whether two projected inbound-IP layers admit the same
+// sources: the same CIDRs, or every source both, as no layer does too.
+func SameIPLayer(a, b []string) bool {
+	return slices.Equal(a, b) || !AllowListRestricts(AllowListFromCIDRs(a)) && !AllowListRestricts(AllowListFromCIDRs(b))
+}
+
 // ValidateAllowList is ValidateCIDRs over entry CIDRs — descriptions are never
 // validated (free text) and never influence enforcement.
 func ValidateAllowList(entries []IPAllowListEntry) error {

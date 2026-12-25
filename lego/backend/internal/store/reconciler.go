@@ -1139,6 +1139,7 @@ func (r *Reconciler) ReconcileOnce(ctx context.Context) error {
 	var errs []error
 	seen := make(map[string]bool, len(desired))
 	workspaceLayers := map[string][]string{}
+	strays := strayMembers{}
 	for _, d := range desired {
 		d.ReadAt, d.StatusReadAt = specReadAt, statusReadAt
 		seen[d.ID] = true
@@ -1149,8 +1150,13 @@ func (r *Reconciler) ReconcileOnce(ctx context.Context) error {
 		open := openByApp[d.ID]
 		cur, ok := byID[d.ID]
 		if !ok {
-			if err := r.createApp(ctx, d, workspaceLayers); err != nil {
+			app, err := r.createApp(ctx, d, workspaceLayers)
+			if err != nil {
 				errs = append(errs, fmt.Errorf("create App %s/%s: %w", d.TenantName, d.Name, err))
+			} else {
+				// Its rules are from the start of the pass, and a change since
+				// found no App to give the new ones.
+				strays.add(d.EnvironmentID, app)
 			}
 			// The CR is missing from this pass's List: no rollout record to honor.
 			r.settleAbandonedDeploys(ctx, d, open, nil)
@@ -1178,6 +1184,19 @@ func (r *Reconciler) ReconcileOnce(ctx context.Context) error {
 			if _, err := r.Store.BackfillAppType(ctx, d.ID, cur.Spec.Type); err != nil {
 				log.Printf("controlplane: backfill type for %s: %v", cur.Name, err)
 			}
+		}
+		// The row was read before the App, so a move in between shows on the App
+		// alone. Its label is the network identity of the service's pods, and
+		// is not taken back to where the service was.
+		if cur.Labels[core.LabelEnvironment] != d.EnvironmentID {
+			row, err := r.Store.GetApp(ctx, d.ID)
+			if err != nil {
+				if !errors.Is(err, ErrNotFound) {
+					errs = append(errs, fmt.Errorf("read the environment of App %s: %w", cur.Name, err))
+				}
+				row.ProjectID, row.EnvironmentID = cur.Labels[core.LabelProject], cur.Labels[core.LabelEnvironment]
+			}
+			d.ProjectID, d.EnvironmentID = row.ProjectID, row.EnvironmentID
 		}
 		// Project desired spec only; observed status (phase/url) is read from
 		// the CR by bex-api, never copied back into Postgres. Labels are
@@ -1215,6 +1234,9 @@ func (r *Reconciler) ReconcileOnce(ctx context.Context) error {
 				r.settleAbandonedDeploys(ctx, d, open, cur)
 				continue
 			}
+		}
+		if !d.EnvironmentRules.enforcedBy(cur, d.EnvironmentID) {
+			strays.add(d.EnvironmentID, cur)
 		}
 		r.refreshOpenDeployCloneSecret(ctx, d, cur, open, specReadAt)
 		r.recordObservations(ctx, d, cur, open)
@@ -1278,7 +1300,10 @@ func (r *Reconciler) ReconcileOnce(ctx context.Context) error {
 	}
 	// Datastores have no desired row here. Their sibling pass records observed
 	// state and repairs only provably stale project/environment references.
-	if err := r.reconcileDatastores(ctx); err != nil {
+	if err := r.reconcileDatastores(ctx, strays); err != nil {
+		errs = append(errs, err)
+	}
+	if err := r.repairRules(ctx, strays); err != nil {
 		errs = append(errs, err)
 	}
 	// Product sampling gets one shared pass budget AFTER deployment/lifecycle
@@ -4018,12 +4043,12 @@ func ManagedOIDCLabel(issuer bool, plan string) string {
 // and the row has a Repo, it mints the clone Secret so the first build from a
 // private repo authenticates without a separate API trigger. Minting errors are
 // soft (logged, CR still created) so a GitHub outage never blocks projection.
-// createApp creates the CR of a row that has none. A web service or static
-// site is born with its workspace's inbound-IP layer (w9/m388), read once per
-// workspace per pass (layers) and only on this path: like the environment
-// layer, later changes belong to the workspace fan-out, not the resync. A
-// failed read creates nothing this pass rather than a CR outside the rules.
-func (r *Reconciler) createApp(ctx context.Context, d DesiredApp, layers map[string][]string) error {
+// createApp creates the CR of a row that has none, and returns it. A web
+// service or static site is born with its workspace's inbound-IP layer
+// (w9/m388), read once per workspace per pass (layers) and only on this path:
+// later changes belong to the workspace fan-out, not the resync. A failed read
+// creates nothing this pass rather than a CR outside the rules.
+func (r *Reconciler) createApp(ctx context.Context, d DesiredApp, layers map[string][]string) (*appv1alpha1.App, error) {
 	app := r.projectApp(ctx, d)
 	if app.Spec.PubliclyRoutable() {
 		layer, ok := layers[d.TenantID]
@@ -4031,13 +4056,13 @@ func (r *Reconciler) createApp(ctx context.Context, d DesiredApp, layers map[str
 			rules, _ := r.Store.(core.WorkspaceIPRulesReader)
 			var err error
 			if layer, err = core.ReadWorkspaceIPLayer(ctx, rules, d.TenantID); err != nil {
-				return err
+				return nil, err
 			}
 			layers[d.TenantID] = layer
 		}
 		app.Spec.WorkspaceIPAllowList = slices.Clone(layer)
 	}
-	return r.Client.Create(ctx, app)
+	return app, r.Client.Create(ctx, app)
 }
 
 func (r *Reconciler) projectApp(ctx context.Context, d DesiredApp) *appv1alpha1.App {
@@ -4050,6 +4075,9 @@ func (r *Reconciler) projectApp(ctx context.Context, d DesiredApp) *appv1alpha1.
 		Spec: projectSpec(d),
 	}
 	stampLabels(a, d, r.identity(), r.ManagedOIDC)
+	// Born with its environment's rules, so a member created again never
+	// rejoins without enforcement (w4/m28).
+	d.EnvironmentRules.Stamp(a, d.EnvironmentID)
 	// The row holds no region, so the CR records the one it would read back.
 	resourcemeta.StampRegion(a, resourcemeta.LegacyRegion)
 	if r.CloneSecrets != nil && d.Repo != "" {
@@ -4098,11 +4126,6 @@ func projectSpec(d DesiredApp) appv1alpha1.AppSpec {
 	s.Host = d.PrimaryHost
 	s.Hosts = slices.Clone(d.Hosts)
 	s.HostRedirects = maps.Clone(d.HostRedirects)
-	// The environment inbound-IP layer (w4/m28): stamped on CREATE so a
-	// projector-recreated member CR never rejoins its environment without
-	// enforcement; deliberately absent from applyOwnedSpec (updates belong to
-	// the environments fan-out, which also handles the deny-all projection).
-	s.EnvironmentIPAllowList = slices.Clone(d.EnvironmentIPAllowList)
 	if d.RegistryCredentialID != nil && *d.RegistryCredentialID != "" {
 		// Explicit credentials materialize to a deterministic Secret name, one
 		// per credential (w8/m529). Keep this in the desired spec (not only

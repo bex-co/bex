@@ -274,6 +274,21 @@ func (f *fakeStore) ListEnvironmentServices(_ context.Context, environmentID, _ 
 	return out, nil
 }
 
+func (f *fakeStore) ServiceEnvironments(_ context.Context, serviceIDs []string) (map[string]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := map[string]string{}
+	for _, id := range serviceIDs {
+		out[id] = ""
+		for environmentID, services := range f.assign {
+			if services[id] {
+				out[id] = environmentID
+			}
+		}
+	}
+	return out, nil
+}
+
 func (f *fakeStore) ListWorkspaceEnvironmentServices(_ context.Context, tenantID string) (map[string][]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

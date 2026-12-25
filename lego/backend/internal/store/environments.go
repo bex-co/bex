@@ -493,6 +493,22 @@ func (s *PGStore) ListEnvironmentServices(ctx context.Context, environmentID, pr
 	return out, rows.Err()
 }
 
+// ServiceEnvironments is the environment each of the named services is in now,
+// "" for none. A service that is gone is left out.
+func (s *PGStore) ServiceEnvironments(ctx context.Context, serviceIDs []string) (map[string]string, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT id, COALESCE(environment_id, '') FROM apps WHERE id = ANY($1)`, serviceIDs)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(serviceIDs))
+	var id, environmentID string
+	_, err = pgx.ForEachRow(rows, []any{&id, &environmentID}, func() error {
+		out[id] = environmentID
+		return nil
+	})
+	return out, err
+}
+
 // ListWorkspaceEnvironmentServices batches the service-membership half of the
 // workspace scope index. Joining environments preserves the same project-id
 // consistency check as ListEnvironmentServices, so stale app rows are omitted.

@@ -22,6 +22,8 @@ import (
 	"time"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // EnvironmentAssignment is the non-secret environment state a resource create
@@ -188,8 +190,12 @@ func ResolveEnvironmentMembership(ctx context.Context, resolver EnvironmentResol
 type EnvironmentSettler interface {
 	// SettleMember applies the environment's access settings to its members,
 	// unless they still are the ones a member was just stamped with: its
-	// isolation and its inbound-IP layer.
-	SettleMember(ctx context.Context, environmentID string, isolated bool, ipLayer []string) error
+	// isolation and its inbound-IP layer. serviceID names a member that is a
+	// service with a row, "" any other. The row is a service's membership, so
+	// one that another call has moved on gets the settings of where it is now
+	// (w34-routine/636), also when it was just taken out of its environment and
+	// environmentID is "".
+	SettleMember(ctx context.Context, serviceID, environmentID string, isolated bool, ipLayer []string) error
 }
 
 // SettleEnvironmentMember makes member enforce what its environment has saved
@@ -198,12 +204,19 @@ type EnvironmentSettler interface {
 // finds the member itself. It may wait for others to apply the environment's
 // settings, so call it holding none of the store's request locks.
 func SettleEnvironmentMember(ctx context.Context, resolver EnvironmentResolver, member client.Object, ipLayer []string) error {
-	labels := member.GetLabels()
 	settler, ok := resolver.(EnvironmentSettler)
-	if !ok || labels[LabelEnvironment] == "" {
+	if !ok {
 		return nil
 	}
-	return settler.SettleMember(ctx, labels[LabelEnvironment], HasNetworkIsolation(labels), ipLayer)
+	labels := member.GetLabels()
+	serviceID := ""
+	if labels[appv1alpha1.ManagedAppLabel] == appv1alpha1.ManagedAppLabelValue {
+		serviceID = labels[LabelAppID]
+	}
+	if serviceID == "" && labels[LabelEnvironment] == "" {
+		return nil
+	}
+	return settler.SettleMember(ctx, serviceID, labels[LabelEnvironment], HasNetworkIsolation(labels), ipLayer)
 }
 
 // SettleNewMember is SettleEnvironmentMember for a resource created a moment
@@ -264,6 +277,25 @@ func ApplyGrouping(obj client.Object, assignment EnvironmentAssignment) []string
 	}
 	obj.SetLabels(labels)
 	return EnvironmentLayerCIDRs(assignment.IPAllowList)
+}
+
+// SetLabel gives obj the label key, or takes it away when value is "", and
+// reports whether that changed it.
+func SetLabel(obj client.Object, key, value string) bool {
+	labels := obj.GetLabels()
+	if labels[key] == value {
+		return false
+	}
+	if value == "" {
+		delete(labels, key)
+	} else {
+		if labels == nil {
+			labels = map[string]string{}
+		}
+		labels[key] = value
+	}
+	obj.SetLabels(labels)
+	return true
 }
 
 // TenantLabels is the dual stamp every tenant-owned CR carries: the tenant

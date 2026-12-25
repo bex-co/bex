@@ -301,7 +301,7 @@ func TestRecordDatastoreObservationsSkipsUnownedCRs(t *testing.T) {
 			t.Fatalf("create Database: %v", err)
 		}
 	}
-	if err := rec.reconcileDatastores(context.Background()); err != nil {
+	if err := rec.reconcileDatastores(context.Background(), strayMembers{}); err != nil {
 		t.Fatalf("record datastore observations: %v", err)
 	}
 

@@ -102,7 +102,7 @@ type ServiceRegionIndex interface {
 type EnvironmentIndex interface {
 	// ClearServiceEnvironmentLayer clears the environment-projected fields on
 	// every named App CR, independent of any specific environment row.
-	ClearServiceEnvironmentLayer(ctx context.Context, serviceNames []string) error
+	ClearServiceEnvironmentLayer(ctx context.Context, serviceIDs []string) error
 	// ClearMembersForProject clears the environment-projected layer from every
 	// member of every environment under projectID — called BEFORE the project
 	// row is deleted, while the environment rows this needs to enumerate still
@@ -1203,7 +1203,7 @@ func (s *Service) SetServices(ctx context.Context, id string, serviceIDs []strin
 	var departedWithEnv []string
 	for _, mv := range moves {
 		if mv.EnvironmentFrom != nil && mv.EnvironmentTo == nil {
-			departedWithEnv = append(departedWithEnv, mv.ServiceName)
+			departedWithEnv = append(departedWithEnv, mv.ServiceID)
 		}
 	}
 	if len(departedWithEnv) > 0 && s.Environments != nil {

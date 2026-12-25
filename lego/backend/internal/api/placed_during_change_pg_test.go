@@ -70,6 +70,10 @@ func (s *callSteps) cluster(cl client.Client) client.Client {
 			s.step()
 			return cl.Create(ctx, obj, opts...)
 		},
+		Update: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+			s.step()
+			return cl.Update(ctx, obj, opts...)
+		},
 		Patch: func(ctx context.Context, cl client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
 			s.step()
 			return cl.Patch(ctx, obj, patch, opts...)
@@ -196,7 +200,7 @@ func (f *duringChange) caller(t *testing.T) context.Context {
 }
 
 // deploy applies a Blueprint of one resource of kind, called name, in
-// environment, one of the project's environments listed.
+// environment, one of the project's environments listed, or "" for none.
 func (f *duringChange) deploy(t *testing.T, kind, name, environment string, listed ...string) error {
 	t.Helper()
 	entry := map[string]string{
@@ -210,6 +214,9 @@ func (f *duringChange) deploy(t *testing.T, kind, name, environment string, list
 		if e == environment {
 			manifest += fmt.Sprintf(entry, name)
 		}
+	}
+	if environment == "" {
+		manifest += "ungrouped:\n" + fmt.Sprintf(entry, name)
 	}
 	_, err := f.services.Apps.DeployStack(f.caller(t), apps.DeployRequest{OwnerID: f.project.TenantID, Manifest: manifest})
 	return err
@@ -260,16 +267,7 @@ func (f *duringChange) assertEnforced(t *testing.T, kind string, e store.Environ
 // does when the call failed at its next look at the environment and was sent
 // again.
 func TestAMemberPlacedDuringAChangeEnforcesWhatItsEnvironmentReadsPG(t *testing.T) {
-	ctx, pool, st := ownerGuardPG(t)
-	owner, err := st.CreateWorkspace(ctx, "during-"+ids.New(ids.Workspace), store.PlanScale, "client-1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.DeleteTenant(context.Background(), owner.ID) })
-	project, err := st.CreateProject(ctx, owner.ID, "shop")
-	if err != nil {
-		t.Fatal(err)
-	}
+	pool, project := interruptible(t)
 	changes := []struct {
 		what, body string
 		breaks     bool
@@ -326,8 +324,8 @@ func TestAMemberPlacedDuringAChangeEnforcesWhatItsEnvironmentReadsPG(t *testing.
 		for _, kind := range []string{"service", "Postgres", "Key Value"} {
 			name := how + " " + kind
 			t.Run(name, func(t *testing.T) {
-				t.Parallel()
 				f := newDuringChange(t, pool, project, strings.ToLower(strings.ReplaceAll(name, " ", "-")))
+				t.Parallel()
 				for _, change := range changes {
 					for at, last := 0, 0; at <= last; at++ {
 						*f.steps = callSteps{}

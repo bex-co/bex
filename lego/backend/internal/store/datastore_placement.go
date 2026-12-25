@@ -58,7 +58,7 @@ func newDatastorePlacementRepair(r *Reconciler) *datastorePlacementRepair {
 	return &datastorePlacementRepair{reconciler: r, store: st, projects: map[string]placementLookup[Project]{}, environments: map[string]placementLookup[Environment]{}, workspaceErrors: map[string]error{}, projectEnvironmentLists: map[string]placementLookup[[]Environment]{}}
 }
 
-func (r *Reconciler) repairDatastorePlacements(ctx context.Context, databases []appv1alpha1.Database, keyValues []appv1alpha1.KeyValue) error {
+func (r *Reconciler) repairDatastorePlacements(ctx context.Context, databases []appv1alpha1.Database, keyValues []appv1alpha1.KeyValue, strays strayMembers) error {
 	repair := newDatastorePlacementRepair(r)
 	total := len(databases) + len(keyValues)
 	if repair == nil || total == 0 {
@@ -81,7 +81,7 @@ func (r *Reconciler) repairDatastorePlacements(ctx context.Context, databases []
 		} else {
 			obj = &keyValues[index-len(databases)]
 		}
-		if err := repair.repair(bounded, obj); err != nil {
+		if err := repair.repair(bounded, obj, strays); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -143,19 +143,14 @@ func (p *datastorePlacementRepair) owned(ctx context.Context, obj client.Object)
 	return workspace, nil
 }
 
-func (p *datastorePlacementRepair) repair(ctx context.Context, obj client.Object) error {
+// repair clears the project and environment obj names when they are provably
+// gone. One that is rightly in an environment whose rules it does not enforce
+// is added to strays.
+func (p *datastorePlacementRepair) repair(ctx context.Context, obj client.Object, strays strayMembers) error {
 	if p == nil || obj.GetDeletionTimestamp() != nil {
 		return nil
 	}
-	var layer *[]string
-	switch resource := obj.(type) {
-	case *appv1alpha1.Database:
-		layer = &resource.Spec.EnvironmentIPAllowList
-	case *appv1alpha1.KeyValue:
-		layer = &resource.Spec.EnvironmentIPAllowList
-	default:
-		return fmt.Errorf("unsupported datastore placement resource %T", obj)
-	}
+	layer := environmentLayer(obj)
 	labels := obj.GetLabels()
 	projectID, environmentID := labels[core.LabelProject], labels[core.LabelEnvironment]
 	if projectID == "" && environmentID == "" && len(*layer) == 0 && !core.HasNetworkIsolation(labels) {
@@ -197,6 +192,8 @@ func (p *datastorePlacementRepair) repair(ctx context.Context, obj client.Object
 			}
 			if errors.Is(err, ErrNotFound) || environment.ProjectID != projectID {
 				clearEnvironment = true
+			} else if !environment.MemberRules().enforcedBy(obj, environmentID) {
+				strays.add(environmentID, obj)
 			}
 		}
 		// A resource is in a project only through one of its environments

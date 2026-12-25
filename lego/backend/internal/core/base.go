@@ -252,7 +252,7 @@ const LabelProject = "app.bex.co/project-id"
 // It is also every member pod's network identity (w4/m342): the operator
 // carries it onto App, Postgres and Key Value pods, and an isolated
 // environment's boundary selects pods by it. Membership writes stamp it on the
-// App CR synchronously (environments.Service.applyAppEnvironmentLabels, the
+// App CR synchronously (environments.Service.stampServices, the
 // create and Blueprint paths) as well as through the projector.
 const LabelEnvironment = appv1alpha1.LabelEnvironment
 

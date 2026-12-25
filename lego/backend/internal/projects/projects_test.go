@@ -206,7 +206,7 @@ func (f *fakeProjectStore) SetProjectServices(_ context.Context, projectID, _ st
 			env := "env-" + n
 			mv.EnvironmentFrom = &env
 		}
-		changes = append(changes, core.ServicePlacementChange{ServiceID: n, ServiceName: n, ServiceMove: mv})
+		changes = append(changes, core.ServicePlacementChange{ServiceID: n, ServiceName: "name-of-" + n, ServiceMove: mv})
 	}
 	for _, n := range serviceNames {
 		if !slices.Contains(f.services[projectID], n) {
@@ -220,7 +220,7 @@ func (f *fakeProjectStore) SetProjectServices(_ context.Context, projectID, _ st
 			}
 			changes = append(changes, core.ServicePlacementChange{
 				ServiceID:   n,
-				ServiceName: n,
+				ServiceName: "name-of-" + n,
 				ServiceMove: mv,
 			})
 		}
@@ -714,8 +714,8 @@ type recordingEnvironmentIndex struct {
 	err             error
 }
 
-func (r *recordingEnvironmentIndex) ClearServiceEnvironmentLayer(_ context.Context, serviceNames []string) error {
-	r.clearedServices = append(r.clearedServices, serviceNames...)
+func (r *recordingEnvironmentIndex) ClearServiceEnvironmentLayer(_ context.Context, serviceIDs []string) error {
+	r.clearedServices = append(r.clearedServices, serviceIDs...)
 	return r.err
 }
 

@@ -29,6 +29,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -74,6 +75,9 @@ type EnvironmentStore interface {
 	// UpdateEnvironmentACL changes the access settings (w6/m19) patch names, and
 	// returns the environment as the write found and left it.
 	UpdateEnvironmentACL(ctx context.Context, id string, patch store.EnvironmentACLPatch) (before, after store.Environment, err error)
+	// ServiceEnvironments is the environment each of the named services is in
+	// now, "" for none. One that is gone is left out.
+	ServiceEnvironments(ctx context.Context, serviceIDs []string) (map[string]string, error)
 	// WithEnvironmentLock runs fn under the lock for applying the environment's
 	// access settings, or answers store.ErrEnvironmentLocked at once while
 	// another call holds it.
@@ -266,8 +270,14 @@ func (r createResolver) RequirePlacement(ctx context.Context, assignment core.En
 
 // SettleMember implements core.EnvironmentSettler for the creates and the
 // Blueprint moves that place through this resolver.
-func (r createResolver) SettleMember(ctx context.Context, environmentID string, isolated bool, ipLayer []string) error {
-	return r.service.settle(ctx, environmentID, memberRules{isolated: isolated, ipLayer: ipLayer})
+func (r createResolver) SettleMember(ctx context.Context, serviceID, environmentID string, isolated bool, ipLayer []string) error {
+	if serviceID != "" {
+		r.service.followMoves(ctx, map[string]string{serviceID: environmentID}, time.Now().Add(moveTurnWait))
+	}
+	if environmentID == "" {
+		return nil
+	}
+	return r.service.settle(ctx, environmentID, store.MemberRules{Isolated: isolated, IPLayer: ipLayer})
 }
 
 // NewCreateResolver returns the shared resource-create assignment seam. Its
@@ -431,29 +441,13 @@ type layeredIndex interface {
 	setIsolation(ctx context.Context, id, expectedEnvironmentID string, isolated bool) error
 }
 
-// memberRules is what a member carries of its environment's access settings:
-// its network isolation, and its IP rules as members carry them
-// (core.EnvironmentLayerCIDRs; nil for none).
-type memberRules struct {
-	isolated bool
-	ipLayer  []string
-}
-
-func rulesOf(e store.Environment) memberRules {
-	return memberRules{isolated: e.NetworkIsolationEnabled, ipLayer: core.EnvironmentLayerCIDRs(e.IPAllowList)}
-}
-
-func (r memberRules) equal(other memberRules) bool {
-	return r.isolated == other.isolated && slices.Equal(r.ipLayer, other.ipLayer)
-}
-
 // stampRules gives member id of environment environmentID the rules. A member
 // that already has them is not written, and one that has left is left alone.
-func stampRules(ctx context.Context, idx layeredIndex, id, environmentID string, rules memberRules) error {
-	if err := idx.setIPLayer(ctx, id, environmentID, rules.ipLayer); err != nil {
+func stampRules(ctx context.Context, idx layeredIndex, id, environmentID string, rules store.MemberRules) error {
+	if err := idx.setIPLayer(ctx, id, environmentID, rules.IPLayer); err != nil {
 		return err
 	}
-	return idx.setIsolation(ctx, id, environmentID, rules.isolated)
+	return idx.setIsolation(ctx, id, environmentID, rules.Isolated)
 }
 
 type databaseResources struct{ DatabaseIndex }
@@ -484,7 +478,7 @@ func (d databaseResources) join(ctx context.Context, e store.Environment, id, ob
 	if err := d.SetEnvironmentID(ctx, id, observedEnvironmentID, e.ID); err != nil {
 		return err
 	}
-	return stampRules(ctx, d, id, e.ID, rulesOf(e))
+	return stampRules(ctx, d, id, e.ID, e.MemberRules())
 }
 
 // leave drops the environment label and the environment's inbound-IP layer,
@@ -540,7 +534,7 @@ func (k keyValueResources) join(ctx context.Context, e store.Environment, id, ob
 	if err := k.SetEnvironmentID(ctx, id, observedEnvironmentID, e.ID); err != nil {
 		return err
 	}
-	return stampRules(ctx, k, id, e.ID, rulesOf(e))
+	return stampRules(ctx, k, id, e.ID, e.MemberRules())
 }
 
 func (k keyValueResources) leave(ctx context.Context, id, expectedEnvironmentID string) error {
@@ -1265,15 +1259,8 @@ type ProjectMemberClearer struct{ *Service }
 // the already-existing k8s CR after that raw write, and environments' own
 // verbs never see the departure (the app already dropped out of
 // ListEnvironmentServices by the time this runs).
-func (c *ProjectMemberClearer) ClearServiceEnvironmentLayer(ctx context.Context, serviceNames []string) error {
-	return c.clearServiceEnvironmentLayer(ctx, serviceNames)
-}
-
-func (s *Service) clearServiceEnvironmentLayer(ctx context.Context, serviceNames []string) error {
-	if err := s.applyAppEnvironmentLabels(ctx, serviceNames, "", false); err != nil {
-		return err
-	}
-	return s.applyAppAllowLists(ctx, serviceNames, nil)
+func (c *ProjectMemberClearer) ClearServiceEnvironmentLayer(ctx context.Context, serviceIDs []string) error {
+	return c.syncServiceLayers(ctx, store.Environment{}, serviceIDs, nil)
 }
 
 // ClearMembersForProject clears the environment-projected layer from every
@@ -1742,10 +1729,8 @@ func (s *Service) clearEnvironmentMembers(ctx context.Context, e store.Environme
 	if err != nil {
 		return err
 	}
-	if err := s.applyAppEnvironmentLabels(ctx, names, "", false); err != nil {
-		return err
-	}
-	if err := s.applyAppAllowLists(ctx, names, nil); err != nil {
+	// Their rows name e until it is deleted, so nothing is followed here.
+	if err := s.stampServices(ctx, names, "", store.MemberRules{}); err != nil {
 		return err
 	}
 	for _, idx := range []resourceIndex{s.databases(), s.keyValues()} {
@@ -1813,7 +1798,7 @@ func (s *Service) SetServices(ctx context.Context, id string, serviceIDs []strin
 	if err := s.syncServiceLayers(ctx, e, servicesLeaving(moves, e.ID), sids); err != nil {
 		return EnvironmentView{}, err
 	}
-	if err := s.settle(ctx, e.ID, rulesOf(e)); err != nil {
+	if err := s.settle(ctx, e.ID, e.MemberRules()); err != nil {
 		return EnvironmentView{}, err
 	}
 	return s.view(ctx, e, sids)
@@ -1873,7 +1858,7 @@ func (s *Service) returnServices(ctx context.Context, fromID, toID string, servi
 	if err := s.syncServiceLayers(ctx, to, nil, arriving); err != nil {
 		return err
 	}
-	return s.settle(ctx, to.ID, rulesOf(to))
+	return s.settle(ctx, to.ID, to.MemberRules())
 }
 
 // releaseServices takes the named services that are still in environment id
@@ -1954,20 +1939,19 @@ func servicesLeaving(moves []core.ServicePlacementChange, environmentID string) 
 	return leaving
 }
 
-// syncServiceLayers projects e's environment rules onto its services: leaving
-// loses the isolation label and the inbound-IP layer (w4/m28), members carry
-// e's current ones.
+// syncServiceLayers projects environment rules onto the services a write has
+// just placed: leaving, now in none, lose the isolation label and the
+// inbound-IP layer (w4/m28), and members carry e's current ones. It follows any
+// that another call has moved on.
 func (s *Service) syncServiceLayers(ctx context.Context, e store.Environment, leaving, members []string) error {
-	if err := s.applyAppEnvironmentLabels(ctx, leaving, "", false); err != nil {
-		return err
+	err := s.stampServices(ctx, leaving, "", store.MemberRules{})
+	if err == nil {
+		err = s.stampServices(ctx, members, e.ID, e.MemberRules())
 	}
-	if err := s.applyAppEnvironmentLabels(ctx, members, e.ID, e.NetworkIsolationEnabled); err != nil {
-		return err
-	}
-	if err := s.applyAppAllowLists(ctx, leaving, nil); err != nil {
-		return err
-	}
-	return s.applyAppAllowLists(ctx, members, core.EnvironmentLayerCIDRs(e.IPAllowList))
+	stamped := stampedAs(leaving, "")
+	maps.Copy(stamped, stampedAs(members, e.ID))
+	s.followMoves(ctx, stamped, time.Now().Add(moveTurnWait))
+	return err
 }
 
 // SetDatabases replaces the full list of managed Postgres databases in an
@@ -2007,7 +1991,7 @@ func (s *Service) SetEnvGroups(ctx context.Context, id string, envGroupIDs []str
 func (s *Service) setResourceMembers(ctx context.Context, verb string, idx resourceIndex, id string, wantIDs []string) (EnvironmentView, error) {
 	writeCtx, e, changed, failed, err := s.changeMembers(ctx, idx, id, wantIDs, replaceMembers)
 	if _, layered := idx.(layeredIndex); layered && err == nil {
-		err = s.settle(writeCtx, e.ID, rulesOf(e))
+		err = s.settle(writeCtx, e.ID, e.MemberRules())
 	}
 	if err != nil {
 		return EnvironmentView{}, membershipInterrupted(e.ID, changedIDs(changed), failed, err)
@@ -2183,7 +2167,7 @@ func (s *Service) changeMembers(ctx context.Context, idx resourceIndex, id strin
 			// A replacement stamps the members it keeps too, as SetServices
 			// does: the one before may have placed them and then failed.
 			if layered, ok := idx.(layeredIndex); ok && mode == replaceMembers && named[r.id] {
-				if err := stampRules(ctx, layered, r.id, e.ID, rulesOf(e)); err != nil {
+				if err := stampRules(ctx, layered, r.id, e.ID, e.MemberRules()); err != nil {
 					return ctx, e, changed, r.id, err
 				}
 			}
@@ -2221,7 +2205,7 @@ func (s *Service) returnMembers(ctx context.Context, idx resourceIndex, fromID, 
 	if _, layered := idx.(layeredIndex); !layered {
 		return nil
 	}
-	return s.settle(ctx, to.ID, rulesOf(to))
+	return s.settle(ctx, to.ID, to.MemberRules())
 }
 
 // releaseMembers takes idx members memberIDs that are still in environment id
@@ -2514,11 +2498,19 @@ func (s *Service) enforceACL(ctx context.Context, e store.Environment, isolation
 const aclTurnWait = 18 * time.Second
 
 // projectACL applies environment id's access settings to its services and
-// datastores, and returns the environment and the services. Calls take turns,
-// across replicas too, and each applies the row as it finds it in its turn: one
-// that applied the row it saved could put back, on a member, what a later call
-// had already replaced. The wait for a turn ends at until.
+// datastores, and returns the environment and the services. The wait for its
+// turn ends at until.
 func (s *Service) projectACL(ctx context.Context, id string, until time.Time) (e store.Environment, sids []string, err error) {
+	e, sids, err = s.applyInTurn(ctx, id, until)
+	s.followMoves(ctx, stampedAs(sids, id), until)
+	return e, sids, err
+}
+
+// applyInTurn is projectACL without a look back at the services it stamped.
+// Calls take turns, across replicas too, and each applies the row as it finds
+// it in its turn: one that applied the row it saved could put back, on a
+// member, what a later call had already replaced.
+func (s *Service) applyInTurn(ctx context.Context, id string, until time.Time) (e store.Environment, sids []string, err error) {
 	// The turn runs a closure, which names no verb.
 	ctx = core.WithAuditVerb(ctx, core.CurrentVerb(ctx))
 	apply := func() (err error) {
@@ -2528,17 +2520,74 @@ func (s *Service) projectACL(ctx context.Context, id string, until time.Time) (e
 		if sids, err = s.Store.ListEnvironmentServices(ctx, e.ID, e.ProjectID); err != nil {
 			return err
 		}
-		// Always resync the labels: applyAppEnvironmentLabels is a no-op patch
-		// for an App already in the target state.
-		if err := s.applyAppEnvironmentLabels(ctx, sids, e.ID, e.NetworkIsolationEnabled); err != nil {
-			return err
-		}
-		return s.propagateEnvironmentLayer(ctx, e.TenantID, e.ID, sids, rulesOf(e))
+		return s.propagateEnvironmentLayer(core.WithWorkspace(ctx, e.TenantID), e, sids)
 	}
 	err = s.aclTurns.Take(ctx, id, until, store.ErrEnvironmentLocked, errSettingsNotApplied, func() error {
 		return s.Store.WithEnvironmentLock(ctx, id, apply)
 	})
 	return e, sids, store.MapError(err)
+}
+
+// stampedAs is the services a call has stamped as members of environmentID, for
+// followMoves.
+func stampedAs(serviceIDs []string, environmentID string) map[string]string {
+	stamped := make(map[string]string, len(serviceIDs))
+	for _, sid := range serviceIDs {
+		stamped[sid] = environmentID
+	}
+	return stamped
+}
+
+// moveTurnWait is how long a placement waits for its turn to stamp a service
+// that another call has moved on.
+const moveTurnWait = 5 * time.Second
+
+// followMoves looks back at the services a call has stamped, each as a member
+// of the environment stamped names ("" for none). A call reads where a service
+// is and then stamps it, so its stamp may land over that of a call that moved
+// the service in between: the environment it is in reads one set of rules, and
+// it enforces another's, or none (w34-routine/636). It gets the rules of where
+// it is now, in that environment's turn, and is looked at again. Every call that
+// stamps services ends here, so the last stamp a service gets is its own
+// environment's.
+//
+// The call's own members are right without this, so a service that cannot be
+// followed is no failure of the call: the projector's next pass repairs it
+// (store.Reconciler).
+func (s *Service) followMoves(ctx context.Context, stamped map[string]string, until time.Time) {
+	if s.Store == nil || s.Client == nil {
+		return
+	}
+	// The call that moved a service is that action's record.
+	ctx = core.WithDeferredAllowedWriteAudit(ctx)
+	for len(stamped) > 0 {
+		now, err := s.Store.ServiceEnvironments(ctx, slices.Collect(maps.Keys(stamped)))
+		if err != nil {
+			log.Printf("environments: look back at %d services: %v", len(stamped), err)
+			return
+		}
+		moved := map[string][]string{}
+		for sid, environmentID := range now {
+			if environmentID != stamped[sid] {
+				moved[environmentID] = append(moved[environmentID], sid)
+			}
+		}
+		stamped = map[string]string{}
+		for environmentID, sids := range moved {
+			if environmentID == "" {
+				err = s.stampServices(ctx, sids, "", store.MemberRules{})
+			} else {
+				var members []string
+				_, members, err = s.applyInTurn(ctx, environmentID, until)
+				sids = append(sids, members...)
+			}
+			if err != nil && !errors.Is(err, core.ErrNotFound) {
+				log.Printf("environments: %d services moved to %q while they were stamped, and do not enforce its rules yet: %v", len(moved[environmentID]), environmentID, err)
+				continue
+			}
+			maps.Copy(stamped, stampedAs(sids, environmentID))
+		}
+	}
 }
 
 // errSettingsNotApplied answers a change of an environment's access settings
@@ -2555,7 +2604,7 @@ var errPlacedDuringChange = fmt.Errorf("%w: other changes to the environment's a
 // listed the new ones, or a stamp may have landed over it. A change saved after
 // the read here lists the new members itself (w34-routine/635). An environment
 // deleted meanwhile has no members left to settle.
-func (s *Service) settle(ctx context.Context, id string, stamped ...memberRules) error {
+func (s *Service) settle(ctx context.Context, id string, stamped ...store.MemberRules) error {
 	e, err := s.Store.GetEnvironment(ctx, id)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil
@@ -2563,13 +2612,12 @@ func (s *Service) settle(ctx context.Context, id string, stamped ...memberRules)
 	if err != nil {
 		return store.MapError(err)
 	}
-	saved := rulesOf(e)
-	if !slices.ContainsFunc(stamped, func(r memberRules) bool { return !r.equal(saved) }) {
+	saved := e.MemberRules()
+	if !slices.ContainsFunc(stamped, func(r store.MemberRules) bool { return !r.Equal(saved) }) {
 		return nil
 	}
 	// The write that placed the members is the action's record.
-	ctx = core.WithDeferredAllowedWriteAudit(core.WithWorkspace(ctx, e.TenantID))
-	_, _, err = s.projectACL(ctx, id, time.Now().Add(aclTurnWait))
+	_, _, err = s.projectACL(core.WithDeferredAllowedWriteAudit(ctx), id, time.Now().Add(aclTurnWait))
 	if errors.Is(err, errSettingsNotApplied) {
 		return errPlacedDuringChange
 	}
@@ -2808,15 +2856,20 @@ func toView(e store.Environment, serviceIDs, databaseIDs, keyValueIDs, envGroupI
 	}
 }
 
-// patchApps applies mutate to every named App CR, one merge-patch each. Every
-// App is fetched via AuthorizeApp — the same authorize-and-audit seam
+// stampServices gives every named App CR environment environmentID's label and
+// rules, one merge-patch each, or with "" takes both away: a service leaving
+// its environment, or the environment itself being deleted. The environment
+// label is the pod identity the isolation boundary selects (w4/m342), so a move
+// stamps it at once rather than at the next projector resync. An App already in
+// the wanted state is not patched.
+//
+// Every App is fetched via AuthorizeApp — the same authorize-and-audit seam
 // apps.Service itself uses — so each fan-out write is individually authorized
 // (and its target individually audited), not just once at the environment
-// level. mutate reports whether it actually changed anything; an App already in
-// the wanted state is not patched. Client nil (no k8s cluster wired — unit
-// tests, or a DB-less deploy) is a no-op: the same degrade every other
-// CR-touching feature uses, never a panic on a nil client.
-func (s *Service) patchApps(ctx context.Context, names []string, mutate func(a *appv1alpha1.App) bool) error {
+// level. Client nil (no k8s cluster wired — unit tests, or a DB-less deploy) is
+// a no-op: the same degrade every other CR-touching feature uses, never a panic
+// on a nil client.
+func (s *Service) stampServices(ctx context.Context, names []string, environmentID string, rules store.MemberRules) error {
 	if s.Client == nil {
 		return nil
 	}
@@ -2835,7 +2888,8 @@ func (s *Service) patchApps(ctx context.Context, names []string, mutate func(a *
 			return err
 		}
 		before := a.DeepCopy()
-		if !mutate(a) {
+		moved := core.SetLabel(a, core.LabelEnvironment, environmentID)
+		if !rules.Stamp(a, environmentID) && !moved {
 			continue
 		}
 		if err := s.Client.Patch(ctx, a, client.MergeFrom(before)); err != nil {
@@ -2845,53 +2899,15 @@ func (s *Service) patchApps(ctx context.Context, names []string, mutate func(a *
 	return nil
 }
 
-// applyAppEnvironmentLabels reconciles the environment labels on every named
-// App CR: core.LabelEnvironment to envID (absent for none), and
-// core.LabelNetworkIsolation present (= envID) when isolated, absent
-// otherwise. Callers pass ("", false) to clear unconditionally — a service
-// leaving its environment (SetServices) or the environment itself being
-// deleted (Delete) — or (e.ID, e.NetworkIsolationEnabled) to sync to an
-// environment's current state (SetServices' new members, SetACL's toggle).
-// The environment label is the pod identity the isolation boundary selects
-// (w4/m342), so a move stamps it at once rather than at the next projector
-// resync.
-func (s *Service) applyAppEnvironmentLabels(ctx context.Context, names []string, envID string, isolated bool) error {
-	want := map[string]string{
-		core.LabelEnvironment:      envID,
-		core.LabelNetworkIsolation: core.WithNetworkIsolation(envID, isolated),
-	}
-	return s.patchApps(ctx, names, func(a *appv1alpha1.App) bool {
-		changed := false
-		for key, value := range want {
-			if a.Labels[key] == value {
-				continue
-			}
-			changed = true
-			if value == "" {
-				delete(a.Labels, key)
-				continue
-			}
-			if a.Labels == nil {
-				a.Labels = map[string]string{}
-			}
-			a.Labels[key] = value
-		}
-		return changed
-	})
-}
-
-// propagateEnvironmentLayer fans an environment's inbound-IP layer out to every
-// member: Databases/KeyValues whose core.LabelEnvironment (w6/m20) names this
-// environment, and (w4/m28) the member Apps' spec.environmentIPAllowList —
-// each member keeps its OWN spec.ipAllowList untouched (pre-m28 this verb
-// full-replaced the datastores' own lists, clobbering service-level rules);
-// the operator chains one middleware per layer so a source must pass both.
-// rules is what the members then carry, its layer core.EnvironmentLayerCIDRs'
-// (allow-list, or the deny-all placeholder for an explicitly empty rule set).
-// serviceNames are the member Apps. Databases/KeyValues nil (unwired) => datastore half no-ops,
-// matching internal/projects' own degrade.
-func (s *Service) propagateEnvironmentLayer(ctx context.Context, tenantID, environmentID string, serviceNames []string, rules memberRules) error {
-	if err := s.applyAppAllowLists(ctx, serviceNames, rules.ipLayer); err != nil {
+// propagateEnvironmentLayer gives every member of e the rules e has saved: the
+// Apps of its services serviceIDs, and the Databases and KeyValues whose
+// core.LabelEnvironment (w6/m20) names it. Each member keeps its OWN
+// spec.ipAllowList untouched (before w4/m28 this verb full-replaced the
+// datastores' own lists, clobbering service-level rules); the operator chains
+// one middleware per layer so a source must pass both. Databases/KeyValues nil
+// (unwired) => datastore half no-ops, matching internal/projects' own degrade.
+func (s *Service) propagateEnvironmentLayer(ctx context.Context, e store.Environment, serviceIDs []string) error {
+	if err := s.stampServices(ctx, serviceIDs, e.ID, e.MemberRules()); err != nil {
 		return err
 	}
 	// Only the kinds with a network surface of their own carry the layer —
@@ -2900,32 +2916,11 @@ func (s *Service) propagateEnvironmentLayer(ctx context.Context, tenantID, envir
 		if idx == nil {
 			continue
 		}
-		members, err := idx.list(ctx, tenantID)
-		if err != nil {
+		if err := forEachMember(ctx, idx, e, func(ctx context.Context, id string) error {
+			return stampRules(ctx, idx, id, e.ID, e.MemberRules())
+		}); err != nil {
 			return err
-		}
-		for _, m := range members {
-			if m.environmentID != environmentID {
-				continue
-			}
-			if err := stampRules(ctx, idx, m.id, environmentID, rules); err != nil {
-				return err
-			}
 		}
 	}
 	return nil
-}
-
-// applyAppAllowLists fans one projected layer over a set of member Apps —
-// applyAppEnvironmentLabels' inbound-IP sibling (w4/m28), patching
-// spec.environmentIPAllowList to the projected layer (nil clears it). Shared by
-// SetServices and propagateEnvironmentLayer so the per-App loop exists once.
-func (s *Service) applyAppAllowLists(ctx context.Context, names []string, cidrs []string) error {
-	return s.patchApps(ctx, names, func(a *appv1alpha1.App) bool {
-		if slices.Equal(a.Spec.EnvironmentIPAllowList, cidrs) {
-			return false
-		}
-		a.Spec.EnvironmentIPAllowList = cidrs
-		return true
-	})
 }

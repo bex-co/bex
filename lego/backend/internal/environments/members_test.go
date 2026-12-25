@@ -480,7 +480,8 @@ func TestProjectMemberClearer_IsTheSeamProjectsCalls(t *testing.T) {
 	clearer := &ProjectMemberClearer{Service: svc}
 
 	// The departing-service seam (projects.Service.SetServices): only the
-	// named service is cleared.
+	// named service, whose row has left, is cleared.
+	delete(st.assign[id.EnvironmentStorageID(e.ID)], "web")
 	if err := clearer.ClearServiceEnvironmentLayer(ctxAs("user-a"), []string{"web"}); err != nil {
 		t.Fatalf("ClearServiceEnvironmentLayer: %v", err)
 	}

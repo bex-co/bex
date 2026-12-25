@@ -789,12 +789,12 @@ type DesiredApp struct {
 	PrimaryHost   string
 	Hosts         []string
 	HostRedirects map[string]string
-	// EnvironmentIPAllowList is the member's environment inbound-IP layer
-	// (w4/m28), projected from the environments row at read time (the
-	// EnvironmentLayerCIDRs shape member CRs carry) so a projector-created CR
-	// starts consistent with the environments fan-out. Update-path syncs stay
-	// fan-out-owned: this field is deliberately NOT in applyOwnedSpec.
-	EnvironmentIPAllowList []string
+	// EnvironmentRules is what the service's environment has its members
+	// enforce, zero when it is in none. A CR the projector creates starts with
+	// them. One that exists is written by the calls that place it or change
+	// the settings, so they are deliberately not in applyOwnedSpec; the pass
+	// repairs one that enforces others (repairRules).
+	EnvironmentRules MemberRules
 	// ChangedAt is when the service last changed: its row's last write or its
 	// newest deploy, whichever is later. The projector gives it to an App that
 	// records no update time of its own (stampLabels).
@@ -2548,12 +2548,11 @@ func (s *PGStore) ReplaceDomains(ctx context.Context, appID, primary string, hos
 }
 
 func (s *PGStore) ListDesiredApps(ctx context.Context) ([]DesiredApp, error) {
-	// LEFT JOIN environments so a member row carries its environment's rule
-	// list (w4/m28): projectSpec projects the inbound-IP layer onto a CR the
-	// projector (re)creates, keeping the fallback-create path consistent with
-	// the environments fan-out.
+	// LEFT JOIN environments so a member row carries its environment's rules
+	// (w4/m28), which a CR the projector (re)creates is born with and every
+	// other is compared with (DesiredApp.EnvironmentRules).
 	rows, err := s.Pool.Query(ctx,
-		`SELECT `+appColumns+`, t.name, e.ip_allow_list, a.source_revision, t.overlapping_deploy_policy, t.plan,
+		`SELECT `+appColumns+`, t.name, e.ip_allow_list, COALESCE(e.network_isolation_enabled, false), a.source_revision, t.overlapping_deploy_policy, t.plan,
 		        GREATEST(a.updated_at, (SELECT max(d.created_at) FROM deploys d WHERE d.app_id = a.id))
 		 FROM apps a JOIN tenants t ON t.id = a.tenant_id
 		 LEFT JOIN environments e ON e.id = a.environment_id ORDER BY a.created_at`)
@@ -2566,10 +2565,11 @@ func (s *PGStore) ListDesiredApps(ctx context.Context) ([]DesiredApp, error) {
 	for rows.Next() {
 		var d DesiredApp
 		var envRules []byte
+		var isolated bool
 		err := rows.Scan(&d.ID, &d.TenantID, &d.Name, &d.Slug, &d.Type, &d.Repo, &d.Image,
 			&d.RegistryCredentialID, &d.Branch, &d.Port, &d.Replicas, &d.Tier, &d.IdleTTLSeconds, &d.Suspended,
 			&d.ProjectID, &d.EnvironmentID, &d.CreatedAt, &d.ContainerPolicy, &d.PortMode, &d.CreationPending, &d.DisplayName,
-			&d.BuildSourceID, &d.BuildSourceImage, &d.ScopeProjectID, &d.ObjectName, &d.GitHubRepoID, &d.TenantName, &envRules, &d.SourceRevision, &d.OverlappingDeployPolicy, &d.TenantPlan, &d.ChangedAt)
+			&d.BuildSourceID, &d.BuildSourceImage, &d.ScopeProjectID, &d.ObjectName, &d.GitHubRepoID, &d.TenantName, &envRules, &isolated, &d.SourceRevision, &d.OverlappingDeployPolicy, &d.TenantPlan, &d.ChangedAt)
 		if err != nil {
 			return nil, err
 		}
@@ -2578,7 +2578,7 @@ func (s *PGStore) ListDesiredApps(ctx context.Context) ([]DesiredApp, error) {
 			if err := json.Unmarshal(envRules, &entries); err != nil {
 				return nil, err
 			}
-			d.EnvironmentIPAllowList = core.EnvironmentLayerCIDRs(entries)
+			d.EnvironmentRules = Environment{NetworkIsolationEnabled: isolated, IPAllowList: entries}.MemberRules()
 		}
 		index[d.ID] = len(out)
 		out = append(out, d)

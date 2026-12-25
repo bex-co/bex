@@ -500,7 +500,7 @@ type settlingEnvironment struct {
 	settled   []string
 }
 
-func (r *settlingEnvironment) SettleMember(_ context.Context, environmentID string, isolated bool, ipLayer []string) error {
+func (r *settlingEnvironment) SettleMember(_ context.Context, _, environmentID string, isolated bool, ipLayer []string) error {
 	r.settled = append(r.settled, fmt.Sprintf("%s isolated=%v %v", environmentID, isolated, ipLayer))
 	return r.settleErr
 }

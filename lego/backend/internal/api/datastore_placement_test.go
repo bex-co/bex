@@ -107,6 +107,10 @@ func (*datastorePlacementStore) ListEnvironmentServices(context.Context, string,
 	return nil, nil
 }
 
+func (*datastorePlacementStore) ServiceEnvironments(context.Context, []string) (map[string]string, error) {
+	return nil, errors.New("unexpected ServiceEnvironments")
+}
+
 func (*datastorePlacementStore) ListWorkspaceEnvironmentServices(context.Context, string) (map[string][]string, error) {
 	return nil, nil
 }

@@ -576,7 +576,8 @@ func TestClearServiceEnvironmentLayer_ClearsLabelAndAllowList(t *testing.T) {
 		t.Fatalf("precondition: web should carry the environment layer, got labels=%v spec=%v", got.Labels, got.Spec.EnvironmentIPAllowList)
 	}
 
-	if err := svc.clearServiceEnvironmentLayer(ctxAs("user-a"), []string{"web"}); err != nil {
+	delete(st.assign[id.EnvironmentStorageID(e.ID)], "web")
+	if err := (&ProjectMemberClearer{svc}).ClearServiceEnvironmentLayer(ctxAs("user-a"), []string{"web"}); err != nil {
 		t.Fatalf("ClearServiceEnvironmentLayer: %v", err)
 	}
 	got := getApp(t, cl, "web")

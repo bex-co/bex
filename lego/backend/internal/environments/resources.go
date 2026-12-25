@@ -414,7 +414,7 @@ func (s *Service) applyMembership(ctx context.Context, writes ...membershipWrite
 	var done []appliedKind
 	changedWrite := make([]bool, len(writes))
 	for wi, w := range writes {
-		var stamped []memberRules
+		var stamped []store.MemberRules
 		for _, k := range w.kinds {
 			if len(k.requested) == 0 {
 				continue
@@ -431,7 +431,7 @@ func (s *Service) applyMembership(ctx context.Context, writes ...membershipWrite
 				return s.reverseMembership(done, w.e.ID, failed, err)
 			}
 			if _, layered := k.idx.(layeredIndex); w.add && (k.services || layered) {
-				stamped = append(stamped, rulesOf(e))
+				stamped = append(stamped, e.MemberRules())
 			}
 		}
 		if len(stamped) > 0 {

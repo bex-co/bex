@@ -312,3 +312,26 @@ func TestServiceAllowListInputsAndRestriction(t *testing.T) {
 		}
 	}
 }
+
+func TestSameIPLayer(t *testing.T) {
+	office, open := []string{"203.0.113.1/32"}, []string{"0.0.0.0/0", "::/0"}
+	for _, tc := range []struct {
+		a, b []string
+		want bool
+	}{
+		{office, office, true},
+		{open, nil, true},
+		{open, []string{"0.0.0.0/0"}, true},
+		{office, nil, false},
+		{office, open, false},
+		{[]string{DenyAllCIDR}, nil, false},
+		{[]string{"::/0"}, open, false},
+	} {
+		if got := SameIPLayer(tc.a, tc.b); got != tc.want {
+			t.Errorf("SameIPLayer(%v, %v) = %v, want %v", tc.a, tc.b, got, tc.want)
+		}
+		if got := SameIPLayer(tc.b, tc.a); got != tc.want {
+			t.Errorf("SameIPLayer(%v, %v) = %v, want %v", tc.b, tc.a, got, tc.want)
+		}
+	}
+}
