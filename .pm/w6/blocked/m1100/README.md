@@ -6,7 +6,7 @@
 - the log explorer's end-of-retention line, which bex lacks entirely;
 - the Metrics pages' banner and footer, "Want to stream your metrics to another observability tool?".
 
-**Status:** blocked (t001–t004, t006 and t007 done in `1a577480fa`; t005 compared Render's bundle, filed w6/302 and w6/306, and walked production on 2026-12-21; the end-of-retention line waits for production's logs to reach a plan's floor, then t008 closes out)
+**Status:** blocked (t001–t004, t006 and t007 done in `1a577480fa`; t005 compared Render's bundle, filed w6/302 and w6/306, and walked production on 2026-12-21; on 2026-12-25 the floor was reached but `tianpan-v4-web` logs too much to page back to it, so the end-of-retention line waits for a quiet week, then t008 closes out)
 
 ## Tasks (in order)
 
@@ -63,3 +63,11 @@
 - **Gate cleared:** `pin must carry 1a577480fa`. No gate remains.
 - **Next:** t005 step 2, the production walk as the QA user in `bex-canary` at 1440 px and 390 px, then t008 closes out.
 - **Parked again (2026-12-20):** t005's walk passed everything but the end-of-retention line, which needs a resource whose lines reach its plan's floor. Production's log store starts about 2026-12-18 09:48Z, so the first such floor is Hobby's on 2026-12-25. Remaining gate: `date gate: 2026-12-25T12:00Z`, then t005 pages `tian-personal`'s `tianpan-v4-web` back to the floor and t008 closes out.
+
+## Unblock record (2026-12-25)
+
+- **Affected:** w6/m1100 t005, then t008.
+- **Source:** verified evidence. The newest `chore(deploy): pin platform images to 46118435a76a` (`5f3c450fdf`) carries `1a577480fa` (`git merge-base --is-ancestor 1a577480fa 46118435a76a` succeeds), and the date gate 2026-12-25T12:00Z has passed (checked at 12:24Z).
+- **Gate cleared:** `date gate: 2026-12-25T12:00Z`. No gate remains.
+- **Next:** t005's last walk step. As the QA user, page `tian-personal`'s `tianpan-v4-web` (Hobby, 7 days, read only) back over Last 7 days to the floor at 1440 px and 390 px, and record the end-of-retention line. Use log type All logs: since w6/302, a web service's opening Application logs ends with "All N matching logs loaded" instead. Then t008 closes out.
+- **Parked again (2026-12-25):** the read window and bex-api's oldest line now reach Hobby's floor. Since about 2026-12-24 05:00Z, though, `tianpan-v4-web` logs about 28,000 lines an hour, so its 7-day window holds on the order of a million lines, more than 10,000 Load older pages (t005, Production walk 2026-12-25). Remaining gate: `date gate: 2027-01-01T13:00Z`. Then count its last 7 days with `GET /v1/logs`: under about 30,000 lines, t005 pages it back to the floor and t008 closes out; otherwise park again 7 days after its last loud hour.
