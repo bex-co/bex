@@ -81,7 +81,7 @@ var renderMetricsParamVerdicts = map[string]map[string]string{
 	"/metrics/cpu": {
 		"startTime": metricsParamServed, "endTime": metricsParamServed, "resolutionSeconds": metricsParamServed, "resource": metricsParamServed, "service": metricsParamServed,
 		"project": metricsParamServed, "environment": metricsParamServed, "region": metricsParamServed,
-		"instance": metricsParamServed, "aggregationMethod": "served: AVG; MAX/MIN refused with a 400 (metrics-server snapshots)",
+		"instance": metricsParamServed, "aggregationMethod": "served: NONE, AVG, MIN and MAX; AVG, MIN and MAX answer one series with no labels (w6/m1168)",
 	},
 	"/metrics/cpu-limit": {"startTime": metricsParamServed, "endTime": metricsParamServed, "resolutionSeconds": metricsParamServed, "resource": metricsParamServed, "service": metricsParamServed, "project": metricsParamServed, "environment": metricsParamServed, "region": metricsParamServed, "instance": metricsParamServed},
 	"/metrics/cpu-target": {

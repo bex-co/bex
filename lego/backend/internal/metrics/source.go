@@ -340,7 +340,7 @@ func promResourceQueryFor(req ResourceMetricsRangeRequest) string {
 	own := func(perPod string) string { return excludePodsBefore(perPod, req.Namespace, req.NotBefore) }
 	switch req.Metric {
 	case MetricMemory, MetricCPU:
-		return own(resourceUsageQuery(req.Metric, containers, req.Resolution, req.CPUAggregation))
+		return own(resourceUsageQuery(req.Metric, containers, req.Resolution))
 	case MetricInstanceCount:
 		matchers := egressquery.PodNameMatcher(req.Namespace, req.App)
 		// The inner `sum by (pod)` already reduces a pod's (possibly duplicated)
@@ -368,7 +368,7 @@ func promResourceQueryFor(req ResourceMetricsRangeRequest) string {
 		}
 		return live
 	}
-	return own(resourceUsageQuery(MetricCPU, containers, req.Resolution, req.CPUAggregation))
+	return own(resourceUsageQuery(MetricCPU, containers, req.Resolution))
 }
 
 // serviceContainers selects a service's own containers: its pods
@@ -399,13 +399,11 @@ func excludePodsBefore(perPod, namespace string, notBefore time.Time) string {
 // cAdvisor for pods matched by matchers — a service's (promResourceQueryFor)
 // or a datastore's (promDatastoreResourceQuery). memory is the working set; a
 // datastore's memory_rss and memory_cache read the same way from cAdvisor's
-// resident set and page cache (memoryGauges, w6/m871).
-//
-// cpuAgg ("" | MAX | MIN) is Render's interval aggregation (MetricQuery.
-// CPUAggregation): a minRateLookback rate is sampled every
-// scrapeSubstep across each resolution step and the step reports its
-// max or min. "" keeps the plain rate, whose value averages the step.
-func resourceUsageQuery(metric, matchers string, resolution time.Duration, cpuAgg string) string {
+// resident set and page cache (memoryGauges, w6/m871). cpu is the plain rate,
+// whose value averages its lookback: Render's aggregationMethod combines the
+// series a read answers, not the samples within each step (restAggregation,
+// w6/m1168).
+func resourceUsageQuery(metric, matchers string, resolution time.Duration) string {
 	if gauge, ok := memoryGauges[metric]; ok {
 		// `max by (pod, container)` before the sum collapses cAdvisor's DUPLICATE
 		// series for one container across a restart: while a container is being
@@ -432,16 +430,8 @@ func resourceUsageQuery(metric, matchers string, resolution time.Duration, cpuAg
 	// cpu. Same cAdvisor restart double-count guard as memory: dedupe a
 	// container's overlapping instances before summing across containers
 	// (w4/050).
-	const usage = `sum by (pod) (max by (pod, container) (rate(container_cpu_usage_seconds_total{%s}[%ds])))`
-	fn := cpuAggregationFunc(cpuAgg)
-	if fn == "" {
-		return fmt.Sprintf(usage, matchers, rateLookbackSeconds(resolution))
-	}
-	// The inner rate keeps the shortest lookback, not the step: a rate
-	// already averaged over the whole step has no peak left to find, and
-	// the subquery's cost would grow with step × step instead of linearly.
-	return fmt.Sprintf(`%s((`+usage+`)[%ds:%ds])`, fn, matchers, minRateLookback,
-		max(stepSeconds(resolution), scrapeSubstep), scrapeSubstep)
+	return fmt.Sprintf(`sum by (pod) (max by (pod, container) (rate(container_cpu_usage_seconds_total{%s}[%ds])))`,
+		matchers, rateLookbackSeconds(resolution))
 }
 
 // memoryGauges is the cAdvisor gauge each memory metric reads: Render's three
@@ -453,22 +443,10 @@ var memoryGauges = map[string]string{
 	MetricMemoryCache: "container_memory_cache",
 }
 
-// scrapeSubstep is the subquery resolution of a MAX/MIN cpu read and a coarse
-// instance-count read: the cAdvisor scrape interval
-// (deploy/gitops/base/prometheus.yaml), the finest grain a sample can change at.
+// scrapeSubstep is the subquery resolution of a coarse instance-count read:
+// the cAdvisor scrape interval (deploy/gitops/base/prometheus.yaml), the
+// finest grain a sample can change at.
 const scrapeSubstep = 15
-
-// cpuAggregationFunc maps a CPUAggregation onto its PromQL range function.
-func cpuAggregationFunc(agg string) string {
-	switch agg {
-	case cpuAggregationMax:
-		return "max_over_time"
-	case cpuAggregationMin:
-		return "min_over_time"
-	default:
-		return ""
-	}
-}
 
 // ResourceLimitRangeRequest is the backend-neutral per-instance limit-history
 // ask handed to a ResourceLimitRangeSource — the limit sibling of
@@ -885,7 +863,7 @@ func promDatastoreResourceQuery(req DatastoreResourceRequest) string {
 	case MetricMemoryLimit:
 		return resourceLimitQuery(matchers, "memory")
 	default:
-		return resourceUsageQuery(req.Metric, matchers, req.Resolution, req.CPUAggregation)
+		return resourceUsageQuery(req.Metric, matchers, req.Resolution)
 	}
 }
 

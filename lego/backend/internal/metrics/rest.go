@@ -98,7 +98,8 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		}))
 	}
 	for seg, metric := range metricPaths {
-		read := func(r *http.Request) (any, error) { return s.metricQuery(r, metric) }
+		agg := restAggregations[seg]
+		read := func(r *http.Request) (any, error) { return s.metricQuery(r, metric, agg) }
 		if metric == MetricBandwidth {
 			// Render's hourly MiB (w6/317, bandwidth_sources.go).
 			read = s.bandwidth
@@ -113,13 +114,17 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		case serviceHasNoSeriesOf(metric):
 			instance = instanceRefused
 		}
-		handle(seg, func(r *http.Request) (any, error) { return s.datastoreMetricQuery(r, metric, instance) })
+		// bex's own paths take no aggregationMethod (the zero restAggregation).
+		agg := restAggregations[seg]
+		handle(seg, func(r *http.Request) (any, error) { return s.datastoreMetricQuery(r, metric, instance, agg) })
 	}
 	// Render's own datastore paths (w1/m155). Render's query has no `kind`, so
 	// the resource id's prefix names it (datastoreKindFor).
-	handle("disk-usage", func(r *http.Request) (any, error) { return s.datastoreMetricQuery(r, MetricDisk, instanceTaken) })
+	handle("disk-usage", func(r *http.Request) (any, error) {
+		return s.datastoreMetricQuery(r, MetricDisk, instanceTaken, restAggregations["disk-usage"])
+	})
 	handle("active-connections", func(r *http.Request) (any, error) {
-		return s.serveDatastoreResources(r, keepActiveConnectionsResource, activeConnectionsMetric, instanceTaken)
+		return s.serveDatastoreResources(r, keepActiveConnectionsResource, activeConnectionsMetric, instanceTaken, restAggregations["active-connections"])
 	})
 	handle("filters/application", s.applicationFilters)
 	handle("filters/http", s.httpFilters)
@@ -337,10 +342,11 @@ func (s *Service) pathFilters(r *http.Request) (any, error) {
 	}, scopeReq, resolved)
 }
 
-// metricQuery serves one Render metrics endpoint but bandwidth's. Render's
-// `resource` (or `project`/`environment`/`region`) resolves to a bounded set
-// of resources; bex merges each resource's series into one response.
-func (s *Service) metricQuery(r *http.Request, metric string) (any, error) {
+// metricQuery serves one Render metrics endpoint but bandwidth's, whose
+// aggregationMethod agg names. Render's `resource` (or
+// `project`/`environment`/`region`) resolves to a bounded set of resources;
+// bex merges each resource's series into one response.
+func (s *Service) metricQuery(r *http.Request, metric string, agg restAggregation) (any, error) {
 	// The scope resolves (and authorizes) first, so a denied caller leaves
 	// its denied row, and a resource it cannot read then gives way to the
 	// arguments' refusal, as Render's does (argumentsBeforeResource).
@@ -355,7 +361,7 @@ func (s *Service) metricQuery(r *http.Request, metric string) (any, error) {
 		named:        s.namedResources,
 		arguments:    instanceArguments(parseErr, instanceFilterSupported(metric), v, scopeReq),
 		judge: func() error {
-			if err := checkRESTMetricArgs(q, scopeReq.Resources); err != nil {
+			if err := checkRESTMetricArgs(q, agg, scopeReq.Resources); err != nil {
 				return err
 			}
 			return s.checkMetricNonPlanArgs(q)
@@ -364,7 +370,7 @@ func (s *Service) metricQuery(r *http.Request, metric string) (any, error) {
 	if err != nil {
 		return nil, restNotFound(err)
 	}
-	series, err := s.metricSeries(r.Context(), q, scopeReq, resolved)
+	series, err := s.metricSeries(r.Context(), q, agg, scopeReq, resolved)
 	if err != nil {
 		return nil, err
 	}
@@ -374,14 +380,14 @@ func (s *Service) metricQuery(r *http.Request, metric string) (any, error) {
 // datastoreMetricQuery serves one datastore-metric endpoint (disk-usage/
 // disk-capacity/replication-lag/db-connections/...), honoring repeatable
 // `resource` (and `service`) and Render's `project`/`environment`/`region`
-// query parameters (w34/m589, w4/m596).
-func (s *Service) datastoreMetricQuery(r *http.Request, metric string, instance datastoreInstance) (any, error) {
+// query parameters (w34/m589, w4/m596), and aggregationMethod as agg names it.
+func (s *Service) datastoreMetricQuery(r *http.Request, metric string, instance datastoreInstance, agg restAggregation) (any, error) {
 	return s.serveDatastoreResources(r, keepMetricResource(metric), func(kind, _ string) (string, error) {
 		if kind == DatastoreService && serviceHasNoSeriesOf(metric) {
 			return "", nil
 		}
 		return metric, nil
-	}, instance)
+	}, instance, agg)
 }
 
 // datastoreInstance is how a REST datastore read answers `instance`, which
@@ -420,7 +426,7 @@ func emptyDatastoreRead(base DatastoreMetricQuery, metricFor func(kind, resource
 	return base
 }
 
-func (s *Service) serveDatastoreResources(r *http.Request, keep func(savedsearch.Resource) bool, metricFor func(kind, resource string) (string, error), instance datastoreInstance) (any, error) {
+func (s *Service) serveDatastoreResources(r *http.Request, keep func(savedsearch.Resource) bool, metricFor func(kind, resource string) (string, error), instance datastoreInstance, agg restAggregation) (any, error) {
 	// The scope resolves (and authorizes) first, and a resource the caller
 	// cannot read gives way to the arguments' refusal, like metricQuery.
 	// Render's document asks for one Postgres at a time on the gauges whose
@@ -428,7 +434,7 @@ func (s *Service) serveDatastoreResources(r *http.Request, keep func(savedsearch
 	// take several and answer each one's series (read 2026-12-23, w6/348).
 	v := r.URL.Query()
 	scopeReq := metricScopeFromQuery(v)
-	_, base, parseErr := parseDatastoreMetricParams(r)
+	_, base, parseErr := parseDatastoreMetricParams(r, agg)
 	var instances []string
 	if instance == instanceTaken {
 		instances = v["instance"]
@@ -439,7 +445,12 @@ func (s *Service) serveDatastoreResources(r *http.Request, keep func(savedsearch
 		keep:         keep,
 		named:        s.namedDatastores(v.Get("kind")),
 		parseErr:     parseErr,
-		judge:        func() error { return s.checkEmptyDatastoreRead(emptyDatastoreRead(base, metricFor)) },
+		judge: func() error {
+			if err := agg.refuse(base.AggregationMethod); err != nil {
+				return err
+			}
+			return s.checkEmptyDatastoreRead(emptyDatastoreRead(base, metricFor))
+		},
 	}
 	if instance != instanceUnread {
 		read.arguments = instanceArguments(parseErr, instance == instanceTaken, v, scopeReq)
@@ -448,7 +459,7 @@ func (s *Service) serveDatastoreResources(r *http.Request, keep func(savedsearch
 	if err != nil {
 		return nil, restNotFound(err)
 	}
-	series, err := s.datastoreSeries(r.Context(), base, scopeReq, resolved, metricFor, instances)
+	series, err := s.datastoreSeries(r.Context(), base, agg, scopeReq, resolved, metricFor, instances)
 	if err != nil {
 		return nil, err
 	}
@@ -504,20 +515,26 @@ const (
 )
 
 // parseDatastoreMetricParams maps a datastore-metric query string onto a
-// ScopeRequest plus a base DatastoreMetricQuery. `kind` is a bex extension;
-// when empty, each resource's id prefix decides (datastoreKindFor) so mixed
-// resource lists work on Render's disk-usage, disk-capacity, and
-// active-connections endpoints (w34/m589, w4/m596).
-func parseDatastoreMetricParams(r *http.Request) (savedsearch.ScopeRequest, DatastoreMetricQuery, error) {
+// ScopeRequest plus a base DatastoreMetricQuery, reading aggregationMethod as
+// agg does once the window parses. `kind` is a bex extension; when empty,
+// each resource's id prefix decides (datastoreKindFor) so mixed resource
+// lists work on Render's disk-usage, disk-capacity, and active-connections
+// endpoints (w34/m589, w4/m596).
+func parseDatastoreMetricParams(r *http.Request, agg restAggregation) (savedsearch.ScopeRequest, DatastoreMetricQuery, error) {
 	v := r.URL.Query()
 	start, end, resolution, err := parseTimeWindow(v)
+	if err != nil {
+		return savedsearch.ScopeRequest{}, DatastoreMetricQuery{}, err
+	}
+	method, err := agg.parse(v)
 	if err != nil {
 		return savedsearch.ScopeRequest{}, DatastoreMetricQuery{}, err
 	}
 	return metricScopeFromQuery(v), DatastoreMetricQuery{
 		Kind:  v.Get("kind"),
 		Start: start, End: end, Resolution: resolution,
-		Percentage: v.Get("percentage") == "true",
+		Percentage:        v.Get("percentage") == "true",
+		AggregationMethod: method,
 	}, nil
 }
 
@@ -682,15 +699,19 @@ func instanceArguments(parseErr error, takes bool, v url.Values, scope savedsear
 
 // checkRESTMetricArgs refuses what Render's REST read judges once its
 // parameters parse and before its window (read live 2026-12-22, w6/342): an
-// instance id of no instance's shape, on a read that takes instances, and an
-// http-latency read with no quantile. A read naming resources alone judges
-// them before the resources' 404, and one naming a project or environment
-// after the scope's (argumentsBeforeResource).
-func checkRESTMetricArgs(q MetricQuery, resources []string) error {
+// instance id of no instance's shape, on a read that takes instances, an
+// aggregationMethod the read does not take (agg, read live 2026-12-24,
+// w6/m1168), and an http-latency read with no quantile. A read naming
+// resources alone judges them before the resources' 404, and one naming a
+// project or environment after the scope's (argumentsBeforeResource).
+func checkRESTMetricArgs(q MetricQuery, agg restAggregation, resources []string) error {
 	if instanceFilterSupported(q.Metric) {
 		if err := checkInstanceIDs(q.Instances, resources); err != nil {
 			return err
 		}
+	}
+	if err := agg.refuse(q.AggregationMethod); err != nil {
+		return err
 	}
 	if q.Metric == MetricHTTPLatency && len(q.Quantiles) == 0 {
 		return errQuantileRequired
@@ -773,13 +794,8 @@ func parseMetricParams(r *http.Request) (savedsearch.ScopeRequest, MetricQuery, 
 	if err != nil {
 		return savedsearch.ScopeRequest{}, MetricQuery{}, err
 	}
-	cpuAgg, err := parseCPUAggregation("aggregationMethod", v.Get("aggregationMethod"))
-	if err != nil {
-		return savedsearch.ScopeRequest{}, MetricQuery{}, err
-	}
 
 	q := MetricQuery{
-		CPUAggregation:        cpuAgg,
 		StatusCodes:           statusCodes,
 		statusCodeMatchesNone: statusNone,
 		// host/path are parsed only so Metrics can refuse them (see MetricQuery.Hosts).
@@ -794,6 +810,11 @@ func parseMetricParams(r *http.Request) (savedsearch.ScopeRequest, MetricQuery, 
 		return savedsearch.ScopeRequest{}, MetricQuery{}, err
 	}
 	q.Start, q.End, q.Resolution = start, end, resolution
+	// Once the window parses, as Render's reads judge it (read live
+	// 2026-12-24, w6/m1168).
+	if q.AggregationMethod, err = parseAggregationMethod(v); err != nil {
+		return savedsearch.ScopeRequest{}, MetricQuery{}, err
+	}
 
 	// `quantile` may repeat: one value is the ordinary percentile pick, several
 	// are the percentile "All" overlay (w5/m56) — returned as one series per

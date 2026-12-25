@@ -422,17 +422,24 @@ func TestRESTAggregateByHostNeedsTheRequestLogStore(t *testing.T) {
 	}
 }
 
-func TestRESTCPUAggregationOnTheSnapshotSourceIsRefused(t *testing.T) {
+// The metrics-server snapshot's one current point per instance collapses as a
+// ranged read's points do (w6/m1168): Render's aggregationMethod combines the
+// series a read answers, not the samples within a step.
+func TestRESTAggregationMethodCollapsesTheSnapshotSource(t *testing.T) {
 	svc := newService(staticResourceMetrics(map[string]PodResourceUsage{
 		webInst: {CPUCores: 0.5, MemoryBytes: 512 << 20},
-	}), nil, sampleApp("web"), podWithLimits(webInst))
+		"web-2": {CPUCores: 0.25, MemoryBytes: 256 << 20},
+	}), nil, sampleApp("web"), podWithLimits(webInst), podWithLimits("web-2"))
 
-	if rec := serveREST(svc, "/v1/metrics/cpu?resource=web&aggregationMethod=AVG"); rec.Code != http.StatusOK {
-		t.Errorf("aggregationMethod=AVG = %d %s, want 200", rec.Code, rec.Body)
-	}
-	if rec := serveREST(svc, "/v1/metrics/cpu?resource=web&aggregationMethod=MAX"); rec.Code != http.StatusBadRequest ||
-		!strings.Contains(rec.Body.String(), "metrics-server snapshot") {
-		t.Errorf("aggregationMethod=MAX on the snapshot source = %d %s, want a coded 400", rec.Code, rec.Body)
+	for method, want := range map[string]float64{"AVG": 0.375, "MAX": 0.5, "MIN": 0.25} {
+		rec := serveREST(svc, "/v1/metrics/cpu?resource=web&aggregationMethod="+method)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("aggregationMethod=%s = %d %s, want 200", method, rec.Code, rec.Body)
+		}
+		series := seriesFrom(t, rec.Body.Bytes())
+		if len(series) != 1 || len(series[0].Labels) != 0 || len(series[0].Values) != 1 || series[0].Values[0].Value != want {
+			t.Errorf("aggregationMethod=%s on the snapshot source = %+v, want one series with no labels reading %v", method, series, want)
+		}
 	}
 }
 

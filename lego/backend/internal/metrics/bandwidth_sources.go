@@ -191,18 +191,24 @@ func (s *Service) bandwidthSources(r *http.Request) (any, error) {
 	// refused as one before the floor is judged (read live 2026-12-22, w6/316).
 	now := s.Now()
 	q = q.normalized(now)
+	agg := restAggregations["bandwidth-sources"]
 	resolved, err := s.openMetricRead(r.Context(), metricRead{
 		scope:        scopeReq,
 		maxResources: maxBandwidthSourceResources,
 		keep:         keepMetricResource(MetricBandwidth),
 		named:        s.namedResources,
 		arguments:    instanceArguments(parseErr, false, v, scopeReq),
-		judge:        func() error { return core.ValidateQueryRange(q.Start, q.End) },
+		judge: func() error {
+			if err := agg.refuse(q.AggregationMethod); err != nil {
+				return err
+			}
+			return core.ValidateQueryRange(q.Start, q.End)
+		},
 	})
 	if err != nil {
 		return nil, restNotFound(err)
 	}
-	return s.bandwidthSourceSeries(r.Context(), q, now, scopeReq, resolved)
+	return s.bandwidthSourceSeries(r.Context(), q, agg, now, scopeReq, resolved)
 }
 
 // hourlyRead is the stepped read under Render's hourly points (w8/414). It
@@ -267,6 +273,7 @@ func (s *Service) bandwidth(r *http.Request) (any, error) {
 	v := r.URL.Query()
 	scopeReq := metricScopeFromQuery(v)
 	_, q, parseErr := parseMetricParams(r)
+	agg := restAggregations["bandwidth"]
 	resolved, err := s.openMetricRead(r.Context(), metricRead{
 		scope:        scopeReq,
 		maxResources: maxMetricResources,
@@ -274,6 +281,9 @@ func (s *Service) bandwidth(r *http.Request) (any, error) {
 		named:        s.namedResources,
 		arguments:    instanceArguments(parseErr, false, v, scopeReq),
 		judge: func() error {
+			if err := agg.refuse(q.AggregationMethod); err != nil {
+				return err
+			}
 			read, _, err := s.bandwidthHours(q, s.Now())
 			if err != nil {
 				return err
@@ -284,7 +294,7 @@ func (s *Service) bandwidth(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, restNotFound(err)
 	}
-	return s.bandwidthSeries(r.Context(), q, scopeReq, resolved)
+	return s.bandwidthSeries(r.Context(), q, agg, scopeReq, resolved)
 }
 
 // bandwidthNotAService is Render's /metrics/bandwidth answer to a resource the

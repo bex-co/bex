@@ -1,20 +1,20 @@
 # w6 · m1168 — A REST metrics read's `aggregationMethod` is Render's: one value, each metric's own methods, `<METRIC> does not support aggregation method <V>` in Render's place, and an accepted method collapses the series
 
-**Worker:** worker6 **Goal:** every REST `/v1/metrics/*` read takes `aggregationMethod` as Render's live API does: the methods each metric takes, refused in Render's words after the scope and the instance and before the window, and an accepted `AVG`, `MIN` or `MAX` answering one series with no labels, as Render's does, instead of bex's interval peak on `cpu` alone. **Status:** todo
+**Worker:** worker6 **Goal:** every REST `/v1/metrics/*` read takes `aggregationMethod` as Render's live API does: the methods each metric takes, refused in Render's words after the scope and the instance and before the window, and an accepted `AVG`, `MIN` or `MAX` answering one series with no labels, as Render's does, instead of bex's interval peak on `cpu` alone. **Status:** done
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | The REST gate leaves `aggregationMethod` to every `/metrics` read but the filter reads, and one value only is a parameter that does not parse | 45m | — |
-| [t002](t002.md) | Each read takes its own methods and refuses any other with `<METRIC> does not support aggregation method <V>` in Render's place | 1h15m | t001 |
-| [t003](t003.md) | An accepted `AVG`, `MIN` or `MAX` on `cpu` and `memory` answers one series with no labels; `cpu`'s interval peak goes, on REST and MCP | 1h30m | t002 |
-| [t004](t004.md) | The datastore reads, `replication-lag`, `http-requests` and `http-latency` take their methods as Render's do | 1h | t002 |
-| [t005](t005.md) | ADR018 § Metrics records the read and amends w5/m140's interval record | 20m | t003, t004 |
-| [t006](t006.md) | Render parity | 30m | t005 |
-| [t007](t007.md) | Simplify | 15m | t006 |
-| [t008](t008.md) | Test coverage | 30m | t006 |
-| [t009](t009.md) | Closeout | 10m | t007, t008 |
+| [t001](done/t001.md) | The REST gate leaves `aggregationMethod` to every `/metrics` read but the filter reads, and one value only is a parameter that does not parse — **DONE** | 45m | — |
+| [t002](done/t002.md) | Each read takes its own methods and refuses any other with `<METRIC> does not support aggregation method <V>` in Render's place — **DONE** | 1h15m | t001 |
+| [t003](done/t003.md) | An accepted `AVG`, `MIN` or `MAX` on `cpu` and `memory` answers one series with no labels; `cpu`'s interval peak goes, on REST and MCP — **DONE** | 1h30m | t002 |
+| [t004](done/t004.md) | The datastore reads, `replication-lag`, `http-requests` and `http-latency` take their methods as Render's do — **DONE** | 1h | t002 |
+| [t005](done/t005.md) | ADR018 § Metrics records the read and amends w5/m140's interval record — **DONE** | 20m | t003, t004 |
+| [t006](done/t006.md) | Render parity — **DONE** | 30m | t005 |
+| [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
+| [t008](done/t008.md) | Test coverage — **DONE** | 30m | t006 |
+| [t009](done/t009.md) | Closeout — **DONE** | 10m | t007, t008 |
 
 ## Definition of done
 
@@ -29,7 +29,7 @@
 
 ## Source + Goal linkage
 
-- **Source:** promoted from [w6/386](../done/386.md) by `/loopx w6` on 2026-12-24, filed by the w6/370 worker. The note asked for Render's refusal sentence and place; the live read below found that every `/metrics` read takes the parameter with methods of its own, and that an accepted method collapses the series rather than taking each step's peak, so the fix spans the gate, five read families, MCP and the ADR.
+- **Source:** promoted from [w6/386](../386.md) by `/loopx w6` on 2026-12-24, filed by the w6/370 worker. The note asked for Render's refusal sentence and place; the live read below found that every `/metrics` read takes the parameter with methods of its own, and that an accepted method collapses the series rather than taking each step's peak, so the fix spans the gate, five read families, MCP and the ADR.
 - **Render** (live, read-only, the reference account's Render CLI login, 2026-12-24 about 22:35 to 23:45 UTC, on its two running web services, a project holding one of them and a Postgres, and that project's running Postgres):
   - **Which methods each read takes.** `cpu`, `memory`, `disk-usage`, `disk-capacity` and `postgres-database-size` take `NONE`, `AVG`, `MIN` and `MAX`; `replication-lag` takes `NONE` and `AVG`; `http-requests` takes `SUM` alone; `cpu-limit`, `cpu-target`, `memory-limit`, `memory-target`, `bandwidth`, `bandwidth-sources`, `instance-count`, `active-connections`, `postgres-load` and the six other Postgres gauges take `NONE` alone. `http-latency` reads one value of any kind, `bogus` included, as none. `task-runs-queued` and `task-runs-completed` take `SUM` alone (bex serves neither, Workflows being a non-goal).
   - **The refusal.** Any other value answers 400 `{"message":"<METRIC> does not support aggregation method <V>"}`, the value upper-cased as sent: `max` reads as `MAX`, `a b` answers `A B`, ` max` answers ` MAX` (padded, not trimmed), `<x>` answers `<X>`, `srv-abc_1` answers `SRV-ABC_1`. `<METRIC>` is `CPU`, `CPU_LIMIT`, `CPU_TARGET`, `MEMORY`, `MEMORY_LIMIT`, `MEMORY_TARGET`, `HTTP_REQUESTS`, `BANDWIDTH`, `BANDWIDTH_SOURCES`, `DISK_USAGE`, `DISK_CAPACITY`, `INSTANCES` (instance-count), `ACTIVE_CONNECTIONS`, `DATABASE_LOAD` (postgres-load), `REPLICATION_LAG`, `DATABASE_REPLICATION_SLOT_LAG`, `DATABASE_REPLICATION_SLOT_RETAINED_WAL`, `DATABASE_REPLICATION_SLOT_ACTIVE`, `DATABASE_SIZE`, `DATABASE_TRANSACTION_EXHAUSTION` and `DATABASE_TRANSACTION_EXHAUSTION_LIMIT`.
@@ -38,6 +38,6 @@
   - **The filter reads.** `filters/application`, `filters/http` (with `service`) and `filters/path` answer any value, `MAX` included, with `invalid filter parameter: aggregationMethod is not a valid field`, as a parameter they do not take.
   - **What an accepted method does.** On `cpu`, `AVG`, `MIN` and `MAX` answer one series with labels `[]`: over two services, `MAX` read the greater service's values and `MIN` the lesser's at each timestamp, `AVG` their mean; over a project holding a service and a Postgres, `AVG` read the mean of the two. With one instance, all three read the per-instance values exactly, so it is not a peak within each step. `memory` `MAX` over two services read the greater's values with labels `[]`, and `postgres-database-size` `AVG`, `MIN` and `MAX` answered its one database's values with labels `[]`. `disk-usage` and `disk-capacity` answered one Postgres's series with its `resource` label kept under `AVG` and `MAX`; no second disk was there to read. `NONE` and a blank value answer every series with its labels; `http-requests` `SUM` answers its series unchanged.
 - **bex** (`origin/main` at `0beb9fa2bf`): the gate refuses `cpu`'s bad value with 400 `aggregationMethod must be one of AVG|MAX|MIN`, the pinned document's enum, before the scope; on every other path it answers `invalid filter parameter: aggregationMethod is not a valid field`, since only `cpu` declares it (`lego/backend/internal/api/render_openapi.go`). `cpu`'s handler reads `MAX` and `MIN` as each step's per-instance peak (`metrics.parseCPUAggregation`, `resourceUsageQuery`'s `max_over_time`/`min_over_time`, w5/m140), labels kept, and refuses any metric but `cpu` (`checkCPUAggregation`). MCP `get_metrics` reads `cpuUsageAggregationMethod` the same way. GraphQL's `aggregationMethod` is the dashboard's, a replica aggregate per resource (`ReplicaAggregate`, w2/m852), and stays so.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)): a Render API client or the Render MCP server that sends `aggregationMethod` gets the series and the refusals Render gives.
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)): a Render API client or the Render MCP server that sends `aggregationMethod` gets the series and the refusals Render gives.
 - **Expected outcome:** `GET /v1/metrics/memory?resource=<srv>&aggregationMethod=MAX` answers one series with no labels, `cpu-limit` `AVG` answers `CPU_LIMIT does not support aggregation method AVG`, and `cpu` `MAX` reads the greatest instance at each timestamp, as on Render.
 - **Why now:** w6/370 filed it beside w6/384 and w6/385, which shipped the region's answers; the order the read's other refusals keep is recorded in ADR018 § Metrics now and the place of this one is the last gap in it. Render parity is included as t006 because the change touches REST and MCP.

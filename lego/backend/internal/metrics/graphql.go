@@ -1060,8 +1060,9 @@ const (
 
 // gqlAggregation applies Render's dashboard aggregationMethod to q: how a
 // resource's instances combine (its Aggregation control's None, Min, Average
-// and Max, and SUM for request counts), not REST's CPU interval aggregation,
-// which REST's aggregationMethod and MCP's cpuUsageAggregationMethod keep.
+// and Max, and SUM for request counts), not REST's collapse of a read's
+// series into one (restAggregation), which MCP's cpuUsageAggregationMethod
+// keeps.
 // A method aggregateAllMethod contradicts is refused by both names.
 func gqlAggregation(method string, q *MetricQuery) error {
 	switch m := strings.ToUpper(strings.TrimSpace(method)); m {

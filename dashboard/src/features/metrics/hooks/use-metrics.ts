@@ -52,7 +52,8 @@ export interface UseMetricsOptions {
   /**
    * Replica aggregate across selected instances at each timestamp (w5/m89):
    * MIN | MAX | AVG. Distinct from aggregateMax (latest-point limit collapse)
-   * and from MCP cpuUsageAggregationMethod (interval aggregation).
+   * and from REST aggregationMethod and MCP cpuUsageAggregationMethod, which
+   * collapse every resource's series into one (w6/m1168).
    */
   aggregateMethod?: "MIN" | "MAX" | "AVG";
   /** Public instance ids (m87) to keep; omit for all instances (w5/m89). */

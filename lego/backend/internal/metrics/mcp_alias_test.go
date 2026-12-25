@@ -62,14 +62,16 @@ func TestGetMetricsArgsAliasPolicy(t *testing.T) {
 	}
 }
 
-func TestParseCPUAggregation(t *testing.T) {
-	for in, want := range map[string]string{"": "", "AVG": "", "avg": "", "MAX": "MAX", " min ": "MIN"} {
-		got, err := parseCPUAggregation("cpuUsageAggregationMethod", in)
+func TestParseMCPCPUAggregation(t *testing.T) {
+	// AVG is a method, which collapses the series as REST's does; empty is
+	// none, as Render's MCP server then sends REST none.
+	for in, want := range map[string]string{"": "", "AVG": "AVG", "avg": "AVG", "MAX": "MAX", " min ": "MIN"} {
+		got, err := parseMCPCPUAggregation(in)
 		if err != nil || got != want {
 			t.Errorf("%q = %q, %v; want %q", in, got, err, want)
 		}
 	}
-	_, err := parseCPUAggregation("cpuUsageAggregationMethod", "p99")
+	_, err := parseMCPCPUAggregation("p99")
 	if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "cpuUsageAggregationMethod") {
 		t.Errorf("p99: %v, want ErrBadRequest naming the parameter", err)
 	}
@@ -182,16 +184,12 @@ func TestMCPGetMetricsRenderSpellings(t *testing.T) {
 			"cpuUsageAggregationMethod": "MAX",
 		},
 	})
-	// This fixture serves cpu from the metrics-server snapshot only: one current
-	// point, nothing to aggregate, so MAX is a named refusal here.
-	if err == nil && !result.IsError {
-		t.Fatal("cpuUsageAggregationMethod=MAX on the snapshot source should fail")
-	}
-	if result != nil && result.IsError {
-		msg, _ := json.Marshal(result.Content)
-		if !strings.Contains(string(msg), "metrics-server") {
-			t.Errorf("MAX error should name the snapshot source, got %s", msg)
-		}
+	// This fixture serves cpu from the metrics-server snapshot only, which is
+	// no refusal: its points collapse as a ranged read's do
+	// (TestRESTAggregationMethodCollapsesTheSnapshotSource).
+	if err != nil || result.IsError {
+		raw, _ := json.Marshal(result)
+		t.Fatalf("cpuUsageAggregationMethod=MAX on the snapshot source: err=%v result=%s", err, raw)
 	}
 
 	result, err = cs.CallTool(ctx, &mcp.CallToolParams{

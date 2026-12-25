@@ -484,41 +484,46 @@ var renderQueryExtensions = map[string]map[string]struct{}{
 	// Render's live disk-capacity, disk-usage and active-connections take
 	// `instance`, which their document does not declare, as cpu takes it
 	// (read 2026-12-24, w6/358; metrics.instanceTaken).
-	"get-disk-capacity":      {"kind": {}, "instance": {}},
-	"get-disk-usage":         {"instance": {}},
-	"get-active-connections": {"instance": {}},
+	//
+	// Every /metrics read of Render's but the three filter reads takes
+	// `aggregationMethod`, which only cpu's document declares, with methods
+	// of its own (read live 2026-12-24, w6/m1168; metrics.restAggregations).
+	"get-disk-capacity":      {"kind": {}, "instance": {}, "aggregationMethod": {}},
+	"get-disk-usage":         {"instance": {}, "aggregationMethod": {}},
+	"get-active-connections": {"instance": {}, "aggregationMethod": {}},
 
 	// Bex's replica-percentage surface (w5/m89's aggregateAllMethod +
 	// w5/m90's percentage) on the eight App-metrics operations sharing
-	// metrics.parseMetricParams. Render's pinned schema only names its own
-	// interval aggregationMethod, so without these entries the strict-query
-	// gate 400s the exact DoD call
+	// metrics.parseMetricParams. Render's pinned schema names neither, so
+	// without these entries the strict-query gate 400s the exact DoD call
 	// (?percentage=true&aggregateAllMethod=AVG) while GraphQL and MCP serve
 	// it — found by the w5/m90 t008 live walkthrough driving the real
 	// composed server (bare-mux tests never see the gate, the same shape as
 	// the w6/m96 blueprint ownerId miss above).
 	"get-cpu":           {"percentage": {}, "aggregateAllMethod": {}},
-	"get-memory":        {"percentage": {}, "aggregateAllMethod": {}},
-	"get-cpu-target":    {"percentage": {}, "aggregateAllMethod": {}},
-	"get-memory-target": {"percentage": {}, "aggregateAllMethod": {}},
+	"get-memory":        {"percentage": {}, "aggregateAllMethod": {}, "aggregationMethod": {}},
+	"get-cpu-target":    {"percentage": {}, "aggregateAllMethod": {}, "aggregationMethod": {}},
+	"get-memory-target": {"percentage": {}, "aggregateAllMethod": {}, "aggregationMethod": {}},
+	"get-cpu-limit":     {"aggregationMethod": {}},
+	"get-memory-limit":  {"aggregationMethod": {}},
 	// Render's live instance-count, http-requests and http-latency take
 	// `instance`, which their document does not declare, to refuse it as
 	// cpu-target and memory-target do: `invalid filter for query name` (read
 	// 2026-12-23, w6/351; metrics.instanceRefusal).
-	"get-instance-count": {"percentage": {}, "aggregateAllMethod": {}, "instance": {}},
+	"get-instance-count": {"percentage": {}, "aggregateAllMethod": {}, "instance": {}, "aggregationMethod": {}},
 	// Render's live http-requests and http-latency take `statusCode`, which
 	// its document does not declare: one integer, the requests answered with
 	// it (read 2026-12-22, w6/342; metrics.parseRESTStatusCode). Render's
 	// http-latency also takes `aggregateBy`, a breakdown by host or status
 	// code as http-requests declares it (read 2026-12-23, w6/351).
-	"get-http-requests": {"percentage": {}, "aggregateAllMethod": {}, "statusCode": {}, "instance": {}},
-	"get-http-latency":  {"percentage": {}, "aggregateAllMethod": {}, "statusCode": {}, "instance": {}, "aggregateBy": {}},
+	"get-http-requests": {"percentage": {}, "aggregateAllMethod": {}, "statusCode": {}, "instance": {}, "aggregationMethod": {}},
+	"get-http-latency":  {"percentage": {}, "aggregateAllMethod": {}, "statusCode": {}, "instance": {}, "aggregateBy": {}, "aggregationMethod": {}},
 	// Render's live bandwidth, bandwidth-sources and replication-lag take
 	// `instance`, which their document does not declare, to refuse it as
 	// instance-count does (read 2026-12-24, w6/358).
-	"get-bandwidth":         {"percentage": {}, "aggregateAllMethod": {}, "instance": {}},
-	"get-bandwidth-sources": {"instance": {}},
-	"get-replication-lag":   {"instance": {}},
+	"get-bandwidth":         {"percentage": {}, "aggregateAllMethod": {}, "instance": {}, "aggregationMethod": {}},
+	"get-bandwidth-sources": {"instance": {}, "aggregationMethod": {}},
+	"get-replication-lag":   {"instance": {}, "aggregationMethod": {}},
 	// Render's live filters/application takes `instance`, which its document
 	// does not declare, and lists only the instances it names (read
 	// 2026-12-22, w6/336).
@@ -527,7 +532,8 @@ var renderQueryExtensions = map[string]map[string]struct{}{
 	// /metrics read declares, which their document does not (read 2026-12-23,
 	// w6/348): a project's or environment's Postgres, `service` as an alias of
 	// `resource`, and a region beside a project or environment. They take
-	// `instance` to refuse it (read 2026-12-24, w6/358).
+	// `instance` to refuse it (read 2026-12-24, w6/358), and
+	// `aggregationMethod` (w6/m1168).
 	"get-postgres-load":                            postgresGaugeQuery,
 	"get-postgres-database-size":                   postgresGaugeQuery,
 	"get-postgres-replication-slot-active":         postgresGaugeQuery,
@@ -549,7 +555,7 @@ var renderQueryExtensions = map[string]map[string]struct{}{
 
 // postgresGaugeQuery is what Render's live Postgres gauge reads take beyond
 // `resource` (renderQueryExtensions).
-var postgresGaugeQuery = map[string]struct{}{"project": {}, "environment": {}, "service": {}, "region": {}, "instance": {}}
+var postgresGaugeQuery = map[string]struct{}{"project": {}, "environment": {}, "service": {}, "region": {}, "instance": {}, "aggregationMethod": {}}
 
 // admitBexEventTypes lets list-events' `type` name bex's own event types when
 // includeBexEvents=true opts into them (w22/m984): it drops `type` from the
@@ -592,6 +598,19 @@ var renderRegionLists = map[string]bool{"list-services": true, "list-postgres": 
 func admitListRegion(operationID string, validationRequest *http.Request) {
 	if renderRegionLists[operationID] {
 		validationRequest.URL.RawQuery = withoutQueryNames(validationRequest.URL.RawQuery, []string{"region"})
+	}
+}
+
+// admitAggregationMethod leaves cpu's aggregationMethod to its handler, as
+// every other /metrics read's is (renderQueryExtensions): the document's enum
+// would answer `aggregationMethod must be one of AVG|MAX|MIN` before the
+// scope, where Render's read takes NONE too, refuses another value after the
+// scope, the region and the instance in a sentence of its own, and more than
+// one once the window parses (read live 2026-12-24, w6/m1168;
+// metrics.restAggregations).
+func admitAggregationMethod(operationID string, validationRequest *http.Request) {
+	if operationID == "get-cpu" {
+		validationRequest.URL.RawQuery = withoutQueryNames(validationRequest.URL.RawQuery, []string{"aggregationMethod"})
 	}
 }
 
@@ -1536,6 +1555,7 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 	v.contract.joinExplodeFalseQuery(route, validationRequest)
 	admitBexEventTypes(operationID, validationRequest)
 	admitListRegion(operationID, validationRequest)
+	admitAggregationMethod(operationID, validationRequest)
 	if err := judgeLogLabel(operationID, validationRequest); err != nil {
 		core.WriteErr(w, err)
 		return

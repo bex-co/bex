@@ -43,9 +43,10 @@ func unreadable(err error) bool {
 }
 
 // metricSeries reads q.Metric of each resource in resolved, merged into one
-// answer, as Render's REST metric reads answer them.
-func (s *Service) metricSeries(ctx context.Context, q MetricQuery, scope savedsearch.ScopeRequest, resolved savedsearch.ResolvedScope) ([]MetricSeries, error) {
-	if err := checkRESTMetricArgs(q, slices.Concat(scope.Resources, resolved.IDs)); err != nil {
+// answer and collapsed as its aggregationMethod asks (agg), as Render's REST
+// metric reads answer them.
+func (s *Service) metricSeries(ctx context.Context, q MetricQuery, agg restAggregation, scope savedsearch.ScopeRequest, resolved savedsearch.ResolvedScope) ([]MetricSeries, error) {
+	if err := checkRESTMetricArgs(q, agg, slices.Concat(scope.Resources, resolved.IDs)); err != nil {
 		return nil, err
 	}
 	// Render looks up the resource an instance id names once the window
@@ -94,23 +95,27 @@ func (s *Service) metricSeries(ctx context.Context, q MetricQuery, scope savedse
 			all = append(all, restStatusCode(ser.MetricSeries, q.GroupBy))
 		}
 	}
-	return all, nil
+	return agg.answer(q.AggregationMethod, all), nil
 }
 
 // datastoreSeries reads base of each datastore in resolved, merged into one
-// answer, of each only the series of instances when it names any
-// (instanceTaken). metricFor names the metric a resource of a kind reads.
-func (s *Service) datastoreSeries(ctx context.Context, base DatastoreMetricQuery, scope savedsearch.ScopeRequest, resolved savedsearch.ResolvedScope, metricFor func(kind, resource string) (string, error), instances []string) ([]MetricSeries, error) {
+// answer and collapsed as its aggregationMethod asks (agg), of each only the
+// series of instances when it names any (instanceTaken). metricFor names the
+// metric a resource of a kind reads.
+func (s *Service) datastoreSeries(ctx context.Context, base DatastoreMetricQuery, agg restAggregation, scope savedsearch.ScopeRequest, resolved savedsearch.ResolvedScope, metricFor func(kind, resource string) (string, error), instances []string) ([]MetricSeries, error) {
 	if err := checkFanOut(len(resolved.IDs), 1, 1); err != nil {
 		return nil, err
 	}
-	// As on cpu (metricSeries): an id of no instance's shape before the
-	// window, and the resource each names once the window holds (read live
-	// 2026-12-24, w6/358).
+	// As on cpu (metricSeries): an id of no instance's shape and the
+	// aggregationMethod before the window, and the resource each instance
+	// names once the window holds (read live 2026-12-24, w6/358, w6/m1168).
+	if err := checkInstanceIDs(instances, slices.Concat(scope.Resources, resolved.IDs)); err != nil {
+		return nil, err
+	}
+	if err := agg.refuse(base.AggregationMethod); err != nil {
+		return nil, err
+	}
 	if len(instances) > 0 {
-		if err := checkInstanceIDs(instances, slices.Concat(scope.Resources, resolved.IDs)); err != nil {
-			return nil, err
-		}
 		if err := s.checkEmptyDatastoreRead(emptyDatastoreRead(base, metricFor)); err != nil {
 			return nil, err
 		}
@@ -183,7 +188,7 @@ func (s *Service) datastoreSeries(ctx context.Context, base DatastoreMetricQuery
 		projectPublicReplicaLagLabels(q.Metric, series)
 		all = append(all, series...)
 	}
-	return all, nil
+	return agg.answer(base.AggregationMethod, all), nil
 }
 
 // filterValues reads the filter fields q asks for of the resources in
@@ -231,9 +236,13 @@ func (s *Service) pathFilterValues(ctx context.Context, q PathFilterSuggestionsQ
 }
 
 // bandwidthSeries is each service's hours of bandwidth in resolved
-// (bandwidthHours), `[]` when none.
-func (s *Service) bandwidthSeries(ctx context.Context, q MetricQuery, scope savedsearch.ScopeRequest, resolved savedsearch.ResolvedScope) ([]renderMetricSeries, error) {
+// (bandwidthHours), `[]` when none. Its aggregationMethod is judged before
+// its window (agg).
+func (s *Service) bandwidthSeries(ctx context.Context, q MetricQuery, agg restAggregation, scope savedsearch.ScopeRequest, resolved savedsearch.ResolvedScope) ([]renderMetricSeries, error) {
 	if err := checkFanOut(max(len(scope.Resources), len(resolved.IDs)), 1, 1); err != nil {
+		return nil, err
+	}
+	if err := agg.refuse(q.AggregationMethod); err != nil {
 		return nil, err
 	}
 	read, last, err := s.bandwidthHours(q, s.Now())
@@ -272,8 +281,11 @@ var errBandwidthSourcesFloor = core.BadRequestSentence("bandwidth sources data i
 
 // bandwidthSourceSeries is each service's hours of bandwidth in resolved by
 // traffic source, in MiB, a series per source that sent any. q is normalized
-// at now.
-func (s *Service) bandwidthSourceSeries(ctx context.Context, q MetricQuery, now time.Time, scope savedsearch.ScopeRequest, resolved savedsearch.ResolvedScope) ([]renderMetricSeries, error) {
+// at now. Its aggregationMethod is judged before its window (agg).
+func (s *Service) bandwidthSourceSeries(ctx context.Context, q MetricQuery, agg restAggregation, now time.Time, scope savedsearch.ScopeRequest, resolved savedsearch.ResolvedScope) ([]renderMetricSeries, error) {
+	if err := agg.refuse(q.AggregationMethod); err != nil {
+		return nil, err
+	}
 	if err := core.ValidateQueryRange(q.Start, q.End); err != nil {
 		return nil, err
 	}

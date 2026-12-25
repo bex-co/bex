@@ -97,25 +97,24 @@ func TestServiceResourceQueriesLeaveTheEdgeCacheOutOnPrometheus(t *testing.T) {
 }
 
 // Every per-container read of a service leaves the sidecar out, whatever its
-// resolution or CPU aggregation: usage, the limit history, and disk activity
+// resolution: usage, the limit history, and disk activity
 // on a service's persistent disk. Total Instances counts pods, not
 // containers, so it keeps the matcher the usage meter bills instance-seconds
 // by (egressquery.PodNameMatcher), which must select the same pods.
 func TestEveryServiceContainerReadLeavesTheEdgeCacheOut(t *testing.T) {
 	const sidecar = `container!="edge-cache"`
-	usage := func(metric string, res time.Duration, agg string) string {
-		return promResourceQueryFor(ResourceMetricsRangeRequest{Namespace: "ns", App: "web", Metric: metric, Resolution: res, CPUAggregation: agg})
+	usage := func(metric string, res time.Duration) string {
+		return promResourceQueryFor(ResourceMetricsRangeRequest{Namespace: "ns", App: "web", Metric: metric, Resolution: res})
 	}
 	disk := func(metric string) string {
 		q, _ := promDatastoreActivityQuery(DatastoreActivityRequest{Kind: DatastoreService, Namespace: "ns", Resource: "web", Metric: metric, Resolution: time.Minute})
 		return q
 	}
 	reads := map[string]string{
-		"cpu":               usage(MetricCPU, time.Minute, ""),
-		"cpu MAX":           usage(MetricCPU, 5*time.Minute, cpuAggregationMax),
-		"cpu MIN":           usage(MetricCPU, 5*time.Minute, cpuAggregationMin),
-		"memory":            usage(MetricMemory, time.Minute, ""),
-		"memory, coarse":    usage(MetricMemory, time.Hour, ""),
+		"cpu":               usage(MetricCPU, time.Minute),
+		"cpu, coarse":       usage(MetricCPU, 5*time.Minute),
+		"memory":            usage(MetricMemory, time.Minute),
+		"memory, coarse":    usage(MetricMemory, time.Hour),
 		"cpu limit":         promLimitQueryFor(ResourceLimitRangeRequest{Namespace: "ns", App: "web", Metric: MetricCPU}),
 		"memory limit":      promLimitQueryFor(ResourceLimitRangeRequest{Namespace: "ns", App: "web", Metric: MetricMemory}),
 		"disk activity":     disk(MetricDiskActivity),
@@ -129,7 +128,7 @@ func TestEveryServiceContainerReadLeavesTheEdgeCacheOut(t *testing.T) {
 		}
 	}
 	for _, res := range []time.Duration{time.Minute, time.Hour} {
-		if q := usage(MetricInstanceCount, res, ""); strings.Contains(q, sidecar) {
+		if q := usage(MetricInstanceCount, res); strings.Contains(q, sidecar) {
 			t.Errorf("instance count at %s counts pods by the billing meter's matcher, got %s", res, q)
 		}
 	}

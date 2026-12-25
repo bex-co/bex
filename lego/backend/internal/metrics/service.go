@@ -210,13 +210,13 @@ type MetricQuery struct {
 	// per-instance series. Distinct from
 	// AggregateMax (legacy latest-point collapse used by limit callers).
 	ReplicaAggregate string
-	// CPUAggregation is Render's interval aggregation for CPU usage (REST
-	// aggregationMethod, MCP cpuUsageAggregationMethod): "" (AVG, the
-	// default) or MAX/MIN of the per-instance usage within each resolution
-	// step. Only cpu honors it; any other metric refuses it
-	// (checkCPUAggregation). GraphQL's aggregationMethod is Render's
-	// dashboard's instead, a ReplicaAggregate (w2/m852).
-	CPUAggregation string
+	// AggregationMethod is REST's aggregationMethod as sent (MCP's
+	// cpuUsageAggregationMethod on a cpu read): what a REST read refuses and
+	// collapses its merged series by (restAggregation), after every resource
+	// is read. The per-resource reads leave it to their adapter. GraphQL's
+	// aggregationMethod is Render's dashboard's instead, a ReplicaAggregate
+	// (w2/m852).
+	AggregationMethod string
 	// AggregateMax collapses a per-instance series (cpu_limit/memory_limit) down
 	// to one series holding the max value across instances — Render's dashboard
 	// GraphQL requests this via aggregateAllMethod:"MAX" (captured live).
@@ -335,8 +335,6 @@ type ResourceMetricsRangeRequest struct {
 	Metric     string // cpu | memory | instance_count
 	Start, End time.Time
 	Resolution time.Duration
-	// CPUAggregation is MetricQuery.CPUAggregation, set only for cpu.
-	CPUAggregation string
 }
 
 // ResourceMetricsRangeSource returns stepped resource time-series for an App over
@@ -895,9 +893,6 @@ func checkMetricFilters(q MetricQuery) (MetricQuery, error) {
 			return q, err
 		}
 	}
-	if err := checkCPUAggregation(q.Metric, q.CPUAggregation); err != nil {
-		return q, err
-	}
 	if err := checkGroupBy(q.Metric, q.GroupBy); err != nil {
 		return q, err
 	}
@@ -1114,9 +1109,6 @@ func (s *Service) resourceMetric(ctx context.Context, q MetricQuery, app *appv1a
 	if s.ResourceMetrics == nil {
 		return nil, core.ErrMetricsUnavailable
 	}
-	if q.CPUAggregation != "" {
-		return nil, fmt.Errorf("%w: cpu aggregation %s needs the Prometheus metrics source; this installation serves cpu from a metrics-server snapshot (one current point, nothing to aggregate)", core.ErrBadRequest, q.CPUAggregation)
-	}
 	pods, err := s.OwnAppPods(ctx, app)
 	if err != nil {
 		return nil, err
@@ -1320,8 +1312,6 @@ func (s *Service) rangedResourceSeries(ctx context.Context, q MetricQuery, app *
 		Start:      q.Start,
 		End:        q.End,
 		Resolution: q.Resolution,
-		// A source-boundary guard: only a cpu read may carry it.
-		CPUAggregation: cpuAggregationFor(metric, q.CPUAggregation),
 	})
 	if err != nil {
 		return nil, err

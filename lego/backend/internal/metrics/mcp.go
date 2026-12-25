@@ -61,11 +61,13 @@ type getMetricsArgs struct {
 	Host     string `json:"host,omitempty" jsonschema:"legacy bex alias of httpHost; ignored when httpHost is also set"`
 	HTTPPath string `json:"httpPath,omitempty" jsonschema:"filter http_requests/http_latency to one request Path (supports * wildcards such as /api/*) — Render's MCP spelling; read from the request logs. Other metric types in the same call are read unfiltered"`
 	Path     string `json:"path,omitempty" jsonschema:"legacy bex alias of httpPath; ignored when httpPath is also set"`
-	// CPUUsageAggregationMethod is Render's interval aggregation for CPU usage,
-	// passed through to REST aggregationMethod as Render's own MCP server does
-	// (render-mcp-server pkg/metrics/repo.go). It applies to the cpu metric type
-	// only; other types in the same call are read unaggregated.
-	CPUUsageAggregationMethod string `json:"cpuUsageAggregationMethod,omitempty" jsonschema:"Method for aggregating CPU usage over each resolution interval: AVG (default), MAX or MIN. Only applies to the cpu metric type."`
+	// CPUUsageAggregationMethod is REST's aggregationMethod on the cpu read,
+	// which Render's own MCP server sends it to when the call names one
+	// (render-mcp-server pkg/metrics/repo.go getCpuUsage): AVG, MAX or MIN
+	// collapse the cpu series into one with no labels, as REST's does
+	// (restAggregation, w6/m1168). Other types in the same call are read
+	// unaggregated.
+	CPUUsageAggregationMethod string `json:"cpuUsageAggregationMethod,omitempty" jsonschema:"AVG, MAX or MIN: answer the cpu series of the resource's instances as one series with no labels, their mean, greatest or least value at each timestamp; omit for one series per instance. Only applies to the cpu metric type."`
 	// AggregateHTTPRequestCountsBy groups http_requests by statusCode or by
 	// request host (the host breakdown reads the request-log store). Like the
 	// cpu aggregation, it reaches that one read only (mcpReadScope).
@@ -78,7 +80,7 @@ type getMetricsArgs struct {
 	Instance []string `json:"instance,omitempty" jsonschema:"public service or Key Value instance ids to keep (srv-…-<slug>, crn-…-<slug> or red-…-<slug>); a Postgres's instance is refused, as its series name none; omit for all"`
 	// AggregateAllMethod is a bex extension mirroring Render GraphQL
 	// aggregateAllMethod: MIN|MAX|AVG across selected replicas at each timestamp.
-	AggregateAllMethod string `json:"aggregateAllMethod,omitempty" jsonschema:"MIN|MAX|AVG across selected replicas at each timestamp (distinct from cpuUsageAggregationMethod interval aggregation)"`
+	AggregateAllMethod string `json:"aggregateAllMethod,omitempty" jsonschema:"MIN|MAX|AVG across selected replicas at each timestamp, on every per-instance metric type, keeping the resource label (cpuUsageAggregationMethod collapses the cpu series alone, with no labels)"`
 }
 
 // renderMetricsResponse is Render's MCP get_metrics answer
@@ -235,7 +237,10 @@ type mcpReadScope struct {
 // forMetric is q with the arguments that reach metric's read.
 func (sc mcpReadScope) forMetric(q MetricQuery, metric string) MetricQuery {
 	q.Metric = metric
-	q.CPUAggregation = cpuAggregationFor(metric, sc.cpuAggregation)
+	q.AggregationMethod = ""
+	if metric == MetricCPU {
+		q.AggregationMethod = sc.cpuAggregation
+	}
 	q.Percentage = q.Percentage && (metric == MetricCPU || metric == MetricMemory)
 	q.GroupBy, q.Hosts, q.Paths = "", nil, nil
 	switch metric {
@@ -401,7 +406,7 @@ func (a getMetricsArgs) checkBeforeWorkspace() error {
 // read is the query and filters get_metrics reads each metric with, or the
 // first argument that does not parse.
 func (a getMetricsArgs) read() (mcpReadScope, MetricQuery, error) {
-	cpuAgg, err := parseCPUAggregation("cpuUsageAggregationMethod", a.CPUUsageAggregationMethod)
+	cpuAgg, err := parseMCPCPUAggregation(a.CPUUsageAggregationMethod)
 	if err != nil {
 		return mcpReadScope{}, MetricQuery{}, err
 	}
@@ -468,7 +473,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Description: "Get resource (cpu/memory/instance_count) and request (http_requests/http_latency/bandwidth) metrics for a service, Postgres or Key Value resource. Returns Render's answer: {resourceId, timeRange, metrics: [{type, data}]}, one metrics entry per requested type, each data being the REST time-series array (labels [{field, value}], unit, values). With the legacy multi-id resource array, a JSON array of those objects, one per resource. Prefer Render's resourceId/resolution/httpLatencyQuantile/httpHost/httpPath; legacy resource/resolutionSeconds/quantile/host/path aliases still work (Render spelling wins when both are set).",
 		InputSchema: mcputil.InputSchema[getMetricsArgs](
 			mcputil.PropEnum("aggregateHttpRequestCountsBy", "host", "statusCode"),
-			mcputil.PropEnum("cpuUsageAggregationMethod", "AVG", cpuAggregationMax, cpuAggregationMin),
+			mcputil.PropEnum("cpuUsageAggregationMethod", replicaAggregateAvg, replicaAggregateMax, replicaAggregateMin),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in getMetricsArgs) (*mcp.CallToolResult, any, error) {
 		// The read authorizes each service it names, then reads its series,
@@ -611,7 +616,9 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 					return nil, nil, mcpMetricsError(err, metricType)
 				}
 				if data == nil {
-					data = toRenderMetrics(series)
+					// Only a cpu read carries a method (forMetric), which
+					// collapses its series as REST's cpu read does.
+					data = toRenderMetrics(restAggregations["cpu"].answer(read.AggregationMethod, series))
 				}
 				// The entry's type is the caller's own spelling, as Render echoes it.
 				resp.Metrics = append(resp.Metrics, renderMetricData{Type: metricType, Data: data})

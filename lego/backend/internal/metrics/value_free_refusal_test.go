@@ -47,7 +47,12 @@ func TestMetricsRefusalsNeverEchoTheValue(t *testing.T) {
 		name string
 		call func() error
 	}{
-		{"cpuUsageAggregationMethod", func() error { _, err := parseCPUAggregation("cpuUsageAggregationMethod", m); return err }},
+		{"cpuUsageAggregationMethod", func() error { _, err := parseMCPCPUAggregation(m); return err }},
+		// Render's `<METRIC> does not support aggregation method <V>` repeats
+		// the value upper-cased only when it is made of an id's characters in
+		// one case (w6/m1168).
+		{"REST aggregationMethod", func() error { return restAggregations["cpu"].refuse(m) }},
+		{"REST aggregationMethod upper-cased", func() error { return restAggregations["cpu-limit"].refuse(strings.ToLower(m) + "_x") }},
 		{"aggregateHttpRequestCountsBy", func() error { _, err := requestGroupBy("aggregateHttpRequestCountsBy", m); return err }},
 		{"checkGroupBy", func() error { return checkGroupBy(MetricHTTPRequests, m) }},
 		{"active connections on an unknown kind", func() error { _, err := activeConnectionsMetric(m, m); return err }},
@@ -110,7 +115,7 @@ func TestMetricsRefusalsNeverEchoTheValue(t *testing.T) {
 			if !errors.Is(err, core.ErrBadRequest) {
 				t.Fatalf("err = %v, want ErrBadRequest", err)
 			}
-			if strings.Contains(err.Error(), m) {
+			if strings.Contains(strings.ToLower(err.Error()), strings.ToLower(m)) {
 				t.Errorf("err = %q repeats the value sent", err)
 			}
 			var coded *core.CodedError

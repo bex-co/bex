@@ -201,8 +201,6 @@ type DatastoreResourceRequest struct {
 	Metric     string // cpu | memory | cpu_limit | memory_limit
 	Start, End time.Time
 	Resolution time.Duration
-	// CPUAggregation is MetricQuery.CPUAggregation, set only for cpu.
-	CPUAggregation string
 }
 
 // DatastoreResourceSource returns per-instance resource series for a datastore
@@ -230,9 +228,10 @@ type DatastoreMetricQuery struct {
 	Metric     string
 	Start, End time.Time
 	Resolution time.Duration
-	// CPUAggregation is Render's cpu interval aggregation (MetricQuery.
-	// CPUAggregation) on Render's own App-metric paths for a datastore id.
-	CPUAggregation string
+	// AggregationMethod is REST's aggregationMethod on one of Render's
+	// datastore paths, as sent (MetricQuery.AggregationMethod), which only
+	// the REST adapter reads (restAggregation).
+	AggregationMethod string
 	// Percentage reports cpu/memory (including Key Value's kv_memory and the
 	// memory_rss/memory_cache split, w6/m871) as 0..100 of each instance's own
 	// trustworthy limit from DatastoreResource over the same window
@@ -940,7 +939,6 @@ func (s *Service) readDatastoreSeries(ctx context.Context, q DatastoreMetricQuer
 		return s.readDatastoreResource(ctx, DatastoreResourceRequest{
 			Kind: q.Kind, Namespace: t.namespace, Resource: t.resource, Container: t.container, Metric: q.Metric,
 			Start: q.Start, End: q.End, Resolution: q.Resolution,
-			CPUAggregation: cpuAggregationFor(q.Metric, q.CPUAggregation),
 		})
 	}
 	return nil, nil
@@ -1145,9 +1143,6 @@ func (s *Service) datastoreAppMetricRead(ctx context.Context, q MetricQuery, res
 	if len(q.Hosts) > 0 || len(q.Paths) > 0 {
 		return nil, fmt.Errorf("%w: host/path filters apply only to http_requests and http_latency", core.ErrBadRequest)
 	}
-	if err := checkCPUAggregation(q.Metric, q.CPUAggregation); err != nil {
-		return nil, err
-	}
 	if err := checkGroupBy(q.Metric, q.GroupBy); err != nil {
 		return nil, err
 	}
@@ -1157,8 +1152,7 @@ func (s *Service) datastoreAppMetricRead(ctx context.Context, q MetricQuery, res
 	series, err := s.datastoreMetricsInWindow(ctx, DatastoreMetricQuery{
 		Kind: kind, Resource: resource, Metric: q.Metric,
 		Start: q.Start, End: q.End, Resolution: q.Resolution,
-		CPUAggregation: q.CPUAggregation,
-		Percentage:     q.Percentage,
+		Percentage: q.Percentage,
 	})
 	if err != nil {
 		return nil, err
