@@ -17,6 +17,12 @@ kind: DaemonSet
 metadata:
   name: seccomp-profiles
   namespace: kube-system
+  annotations:
+    # The root app's last wave: in an earlier one, a node that cannot start
+    # this Pod holds back every change to the app (w27/013).
+    # No wave can put a profile on a node before the pods that name it: the
+    # operator that creates them is an Application of its own.
+    argocd.argoproj.io/sync-wave: "10"
   labels:
     app.kubernetes.io/name: seccomp-profiles
     app.kubernetes.io/part-of: bex

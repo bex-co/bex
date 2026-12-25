@@ -7,7 +7,8 @@ echo "==> tenant rollout headroom stays preemptible, pool-scoped, and tier-sized
 # render stays green, and the only symptom is the original outage coming back
 # (a rollout mints a node, the autoscaler reclaims it, the single replica is
 # evicted mid-flight). See deploy/gitops/base/tenant-headroom.yaml for the
-# 2026-09-12 production timeline this reconstructs.
+# 2026-09-12 production timeline this reconstructs. That no sync waits for the
+# placeholder is daemonsets-sync-in-last-wave.sh's to check.
 headroom_yaml=deploy/gitops/base/tenant-headroom.yaml
 headroom_priority="$(yq -N 'select(.kind=="PriorityClass" and .metadata.name=="bex-tenant-headroom") | .value' "$headroom_yaml")"
 headroom_preemption="$(yq -N 'select(.kind=="PriorityClass" and .metadata.name=="bex-tenant-headroom") | .preemptionPolicy' "$headroom_yaml")"
@@ -41,11 +42,7 @@ headroom_pool="$(yq -N "$headroom_pod | .nodeSelector.\"bex.co/pool\"" "$headroo
 # 2026-09-12 onward -- it never passed once. Keep the `ea` form, and if you change
 # it, test against BOTH yq versions before trusting a local green.
 headroom_build_tol="$(yq -N ea "[$headroom_pod | .tolerations[]? | select(.key==\"bex.co/build-only\" or .key==\"bex.co/serving-pool\")] | length" "$headroom_yaml")"
-# The Pending-by-design placeholder must be the prod root app's LAST sync wave,
-# or a full tenant pool stalls every sync behind it (see tenant-headroom.yaml).
-headroom_wave="$(yq -N "$headroom_deploy | .metadata.annotations.\"argocd.argoproj.io/sync-wave\"" "$tmp/prod-apps.yaml")"
-other_max_wave="$(yq -N ea '[select((.kind == "Deployment" and .metadata.name == "tenant-headroom") | not) | (.metadata.annotations."argocd.argoproj.io/sync-wave" // "0") | to_number] | max' "$tmp/prod-apps.yaml")"
-for captured in headroom_priority headroom_preemption headroom_class headroom_grace headroom_pool headroom_build_tol headroom_wave other_max_wave; do
+for captured in headroom_priority headroom_preemption headroom_class headroom_grace headroom_pool headroom_build_tol; do
   scalar "$captured" "${!captured}" || fail=1
 done
 if [ "$headroom_class" != bex-tenant-headroom ]; then
@@ -62,10 +59,6 @@ if [ "$headroom_pool" != tenant ]; then
 fi
 if [ "$headroom_build_tol" != 0 ]; then
   echo "FAIL: tenant-headroom tolerates bex.co/build-only or bex.co/serving-pool — that holds an elastic BUILD node (ADR060 D8) or a dedicated serving-pool node (w2/m250) warm for rollouts that may not schedule there" >&2
-  fail=1
-fi
-if ! [ "$headroom_wave" -gt "$other_max_wave" ] 2>/dev/null; then
-  echo "FAIL: tenant-headroom sync-wave is '$headroom_wave' but the prod root app has a resource at wave $other_max_wave — the Pending-by-design placeholder must be the LAST wave, or a full tenant pool stalls every sync (w2/048)" >&2
   fail=1
 fi
 # Drift guard against the tier catalog: the reservation must be the shape of the

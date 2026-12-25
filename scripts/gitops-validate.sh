@@ -153,6 +153,7 @@ independent bash scripts/gitops-checks/datastore-proxies-trust-fixed-terraform-l
 independent bash scripts/gitops-checks/sni-proxy-daemonsets-surge-drain-within.sh
 independent bash scripts/gitops-checks/key-value-regional-multi-san-tls-certificate.sh
 independent bash scripts/gitops-checks/agent-session-hibernation-stays-retired.sh
+independent bash scripts/gitops-checks/daemonsets-sync-in-last-wave.sh
 for i in "${!independent_pids[@]}"; do
   rc=0
   wait "${independent_pids[$i]}" || rc=$?

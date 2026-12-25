@@ -68,7 +68,8 @@ metadata:
     # before applying the next, and this Deployment is meant to sit Pending while
     # the tenant pool is full — in an earlier wave it froze every production sync
     # behind it (2026-10-20). Last, nothing waits on it, and it still reserves a
-    # slot as soon as one frees. scripts/gitops-validate.sh keeps it last.
+    # slot as soon as one frees. scripts/gitops-checks/daemonsets-sync-in-last-wave.sh
+    # keeps it there.
     argocd.argoproj.io/sync-wave: "10"
   labels:
     app: tenant-headroom

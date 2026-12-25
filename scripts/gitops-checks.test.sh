@@ -9,6 +9,7 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/good" "$tmp/bad" "$tmp/empty"
 kubectl kustomize lego/operator/config/prod >"$tmp/good/bex-operator-prod.yaml"
+kubectl kustomize deploy/gitops/overlays/prod >"$tmp/good/prod-apps.yaml"
 
 fail() {
   echo "FAIL: $*" >&2
@@ -16,14 +17,16 @@ fail() {
 }
 
 tested=" "
-# refuses CHECK MESSAGE YQ_EDIT: CHECK passes on the good render and, on one
-# YQ_EDIT changed, exits non-zero saying MESSAGE.
+# refuses CHECK MESSAGE YQ_EDIT [RENDER]: CHECK passes on the good renders and,
+# with RENDER (bex-operator-prod) changed by YQ_EDIT, exits non-zero saying
+# MESSAGE.
 refuses() {
-  local check="scripts/gitops-checks/$1.sh" message="$2" edit="$3"
+  local check="scripts/gitops-checks/$1.sh" message="$2" edit="$3" render="${4:-bex-operator-prod}"
   tested+="$check "
   GITOPS_RENDERS="$tmp/good" bash "$check" >"$tmp/out" 2>&1 || fail "$check refuses production's render: $(cat "$tmp/out")"
-  yq "$edit" "$tmp/good/bex-operator-prod.yaml" >"$tmp/bad/bex-operator-prod.yaml"
-  ! cmp -s <(yq . "$tmp/good/bex-operator-prod.yaml") "$tmp/bad/bex-operator-prod.yaml" || fail "the edit for $check changed nothing: $edit"
+  cp "$tmp/good/"*.yaml "$tmp/bad/"
+  yq "$edit" "$tmp/good/$render.yaml" >"$tmp/bad/$render.yaml"
+  ! cmp -s <(yq . "$tmp/good/$render.yaml") "$tmp/bad/$render.yaml" || fail "the edit for $check changed nothing: $edit"
   if GITOPS_RENDERS="$tmp/bad" bash "$check" >"$tmp/out" 2>&1; then fail "$check passes a render with: $edit"; fi
   grep -qF "$message" "$tmp/out" || fail "$check did not say '$message': $(cat "$tmp/out")"
 }
@@ -47,6 +50,17 @@ refuses $tls "issuer/secret" "($cert | .spec.issuerRef.name) = \"selfsigned\""
 refuses $tls "regional-tls mount" "($kv | .spec.template.spec.volumes[] | select(.name == \"regional-tls\") | .secret.optional) = false"
 refuses agent-session-hibernation-stays-retired "retired agent-snapshot env: BEX_AGENT_SNAPSHOT_X" \
   "($api | .spec.template.spec.containers[] | select(.name == \"api\") | .env) += [{\"name\": \"BEX_AGENT_SNAPSHOT_X\", \"value\": \"1\"}]"
+waves=daemonsets-sync-in-last-wave
+wave='.metadata.annotations."argocd.argoproj.io/sync-wave"'
+refuses $waves "DaemonSet bex-system/bex-kv-sni-proxy is in sync wave 0 of bex-operator-prod, whose last is 1" "del($kv | $wave)"
+refuses $waves "DaemonSet bex-system/bex-egress-meter is in sync wave 1 of bex-operator-prod, whose last is 2" "($api | $wave) = \"2\""
+refuses $waves "DaemonSet kube-system/seccomp-profiles is in sync wave 0 of prod-apps, whose last is 10" \
+  "(select(.kind == \"DaemonSet\" and .metadata.name == \"seccomp-profiles\") | $wave) = \"0\"" prod-apps
+refuses $waves "Deployment bex-system/tenant-headroom is in sync wave 3 of prod-apps, whose last is 10" \
+  "(select(.kind == \"Deployment\" and .metadata.name == \"tenant-headroom\") | $wave) = \"3\"" prod-apps
+refuses $waves "lists DaemonSet bex-system/bex-agent-image-prewarm as early" \
+  "(select(.kind == \"DaemonSet\" and .metadata.name == \"bex-agent-image-prewarm\") | $wave) = \"1\""
+refuses $waves "prod-apps renders no DaemonSet" 'select(.kind != "DaemonSet")' prod-apps
 
 while read -r check; do
   [[ "$tested" == *" $check "* ]] || fail "$check has no manifest it must refuse; add one here"

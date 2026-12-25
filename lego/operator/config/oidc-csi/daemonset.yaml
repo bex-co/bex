@@ -29,6 +29,12 @@ kind: DaemonSet
 metadata:
   name: oidc-csi
   namespace: system
+  annotations:
+    # This app's last wave, bex-api's: in an earlier one, a node that cannot
+    # start this Pod holds back every change to the app (w27/013).
+    # The driver calls bex-api, never the reverse, and the kubelet retries a
+    # mount until the driver runs on the node.
+    argocd.argoproj.io/sync-wave: "1"
 spec:
   selector:
     matchLabels:

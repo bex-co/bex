@@ -31,6 +31,7 @@ gitops_render() {
   local source out
   case "$1" in
     bex-operator-prod) source=lego/operator/config/prod ;;
+    prod-apps) source=deploy/gitops/overlays/prod ;;
     *) echo "FAIL: gitops_render knows no render named $1" >&2; return 1 ;;
   esac
   if [ -n "${GITOPS_RENDERS:-}" ]; then

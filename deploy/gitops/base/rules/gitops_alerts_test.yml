@@ -222,6 +222,50 @@ tests:
           exp_alerts: [],
         }
 
+  # w27/013: only the page is asserted here, so the other apps are left out.
+  - name: a change that is not in production after an hour pages, whatever one scrape misses
+    interval: 1m
+    input_series:
+      # The scrape fails at 30m. The sync ends at 90m.
+      - series: 'argocd_app_info{job="argocd-applications",namespace="argocd",name="bex-operator",sync_status="OutOfSync",health_status="Progressing"}'
+        values: "1x29 stale 1x58 stale"
+      - series: 'argocd_app_info{job="argocd-applications",namespace="argocd",name="bex-operator",sync_status="Synced",health_status="Healthy"}'
+        values: "_x90 1x29"
+      # Synced once, at 40m, between two changes: the hour starts again.
+      - series: 'argocd_app_info{job="argocd-applications",namespace="argocd",name="bex-platform-prod",sync_status="OutOfSync",health_status="Progressing"}'
+        values: "1x39 stale 1x78"
+      - series: 'argocd_app_info{job="argocd-applications",namespace="argocd",name="bex-platform-prod",sync_status="Synced",health_status="Healthy"}'
+        values: "_x40 1 stale"
+      # Unhealthy but Synced, as with a DaemonSet that misses a Pod: no change waits.
+      - series: 'argocd_app_info{job="argocd-applications",namespace="argocd",name="log-shipper",sync_status="Synced",health_status="Progressing"}'
+        values: "1x119"
+      # Not in the platform inventory.
+      - series: 'argocd_app_info{job="argocd-applications",namespace="argocd",name="tenant-example",sync_status="OutOfSync",health_status="Degraded"}'
+        values: "1x119"
+    alert_rule_test:
+      - { eval_time: 59m, alertname: PlatformGitOpsStalled, exp_alerts: [] }
+      - eval_time: 60m
+        alertname: PlatformGitOpsStalled
+        exp_alerts: &operator_stalled_alert
+          - exp_labels:
+              { severity: critical, namespace: argocd, name: bex-operator }
+            exp_annotations:
+              summary: "Changes to platform Application argocd/bex-operator have not reached production for an hour"
+              description: "Argo has not reported Synced for this required Application for 1h, so production still runs older manifests or images. status.operationState.message of kubectl -n argocd get applications.argoproj.io bex-operator -o yaml names what the sync waits for; repair that resource or its node. Runbook: docs/ADR010-observability.md#platform-gitops-delivery"
+      - eval_time: 89m
+        alertname: PlatformGitOpsStalled
+        exp_alerts: *operator_stalled_alert
+      - { eval_time: 90m, alertname: PlatformGitOpsStalled, exp_alerts: [] }
+      - { eval_time: 100m, alertname: PlatformGitOpsStalled, exp_alerts: [] }
+      - eval_time: 101m
+        alertname: PlatformGitOpsStalled
+        exp_alerts:
+          - exp_labels:
+              { severity: critical, namespace: argocd, name: bex-platform-prod }
+            exp_annotations:
+              summary: "Changes to platform Application argocd/bex-platform-prod have not reached production for an hour"
+              description: "Argo has not reported Synced for this required Application for 1h, so production still runs older manifests or images. status.operationState.message of kubectl -n argocd get applications.argoproj.io bex-platform-prod -o yaml names what the sync waits for; repair that resource or its node. Runbook: docs/ADR010-observability.md#platform-gitops-delivery"
+
   - name: short child rollout recovers before the grace interval
     interval: 1m
     input_series:

@@ -28,6 +28,23 @@ groups:
           summary: "Platform Application {{ $labels.namespace }}/{{ $labels.name }} is out of sync"
           description: "Argo has not reported Synced for this required Application for 15m. Inspect kubectl -n {{ $labels.namespace }} get applications.argoproj.io {{ $labels.name }} -o yaml, its failed resource and root sync wave; do not force sync or prune blindly. Runbook: docs/ADR010-observability.md#platform-gitops-delivery"
 
+      # Argo starts no newer sync of an Application while one runs, so one
+      # resource that never turns healthy holds back every later change. The
+      # warning above waits for the morning digest, so this pages (w27/013).
+      # last_over_time bridges a missed scrape, a few a day, which would start
+      # the hour again; `unless` ends it at the first Synced sample.
+      - alert: PlatformGitOpsStalled
+        expr: |
+          (max by (namespace, name) (last_over_time(argocd_app_info{job="argocd-applications",sync_status!="Synced",sync_status!=""}[3m])) == 1)
+          and on (namespace, name) bex:platform_gitops_expected
+          unless on (namespace, name) argocd_app_info{job="argocd-applications",sync_status="Synced"}
+        for: 1h
+        labels:
+          severity: critical
+        annotations:
+          summary: "Changes to platform Application {{ $labels.namespace }}/{{ $labels.name }} have not reached production for an hour"
+          description: "Argo has not reported Synced for this required Application for 1h, so production still runs older manifests or images. status.operationState.message of kubectl -n {{ $labels.namespace }} get applications.argoproj.io {{ $labels.name }} -o yaml names what the sync waits for; repair that resource or its node. Runbook: docs/ADR010-observability.md#platform-gitops-delivery"
+
       - alert: PlatformGitOpsUnhealthy
         expr: |
           (max by (namespace, name) (argocd_app_info{job="argocd-applications",health_status!="Healthy",health_status!=""}) == 1)

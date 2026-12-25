@@ -8,10 +8,10 @@
 
 ## Inbox
 
-- [ ] **013** — [One node that cannot start a platform DaemonSet's Pod keeps new bex-api, operator and dashboard images from production](013.md) (~1h) ← found by w27/m1140/t007 on production, 2026-12-25
 
 ## Closed
 
+- [x] **013** — [One node that cannot start a platform DaemonSet's Pod keeps new bex-api, operator and dashboard images from production](done/013.md) (~1h) ← found by w27/m1140/t007 on production, 2026-12-25 — **DONE 2026-12-25**: every DaemonSet but the agent image pre-pull is in its app's last sync wave, which Argo does not wait for, a check keeps them there, and an app out of sync for an hour pages; proved on kind with one node that cannot pull. A sync that is already stuck still ends only with its node
 - [x] **012** — [A Key Value's Metrics charts move down when the page becomes ready](done/012.md) (~25m) ← found by w27/011, 2026-12-25 — **DONE 2026-12-25**: at 390px and 1440px no chart moves when the page becomes ready, for an instance with a disk and an in-memory Free one; the page and its frame draw one list, and a test fails when they differ
 - [x] **011** — [A Postgres's Metrics page draws its charts at full width while loading, then opens the event timeline beside them](done/011.md) (~45m) ← found by w27/m1141, 2026-12-25 — **DONE 2026-12-25**: the frame has the timeline and the two toolbar buttons, and at 390px and 1440px no chart moves when the page becomes ready; the page and its frame draw one list, and a test fails when they differ
 - [x] **010** — [`TestAServicesHistoryIsListedOnce` fails when the Docker VM's clock is tens of milliseconds off the host's](done/010.md) (~45m) ← found shipping w27/m1139, 2026-12-24 — **DONE 2026-12-25**: the test waits out the difference between the two clocks before each step, and passes 10 of 10 with the VM's clock 90 ms ahead and 10 of 10 with it 90 ms behind; production's clocks agree to about a millisecond, too close to misorder a service's Events page

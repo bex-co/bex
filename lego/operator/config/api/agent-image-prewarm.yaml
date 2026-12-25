@@ -13,6 +13,11 @@
 # and its image, in place, which keeps the kubelet's image garbage collection
 # off the image until the next deploy replaces it.
 #
+# It is the one DaemonSet before the app's last sync wave, so that bex-api moves
+# to an image only once every sandbox node holds it. A sandbox node that cannot
+# pull therefore holds back bex-api
+# (scripts/gitops-checks/daemonsets-sync-in-last-wave.sh, w27/013).
+#
 # A node's new pod pulls the new image while its old pod keeps the previous
 # one (maxUnavailable 0) until it holds the new one. The agent image
 # shares all but its last few megabytes of layers from one deploy to the next

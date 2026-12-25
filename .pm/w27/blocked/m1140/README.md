@@ -62,4 +62,4 @@ The pin is in git, but production has not rolled, so t007 was not judged.
 - **It is not this milestone's doing.** The node joined at 08:12 UTC and the images with `53700fc778` have never run on production. No App's Pod was failing.
 - **Since the 06:15 UTC baseline** (web services 22 Running, private services 4 Running, the rest as above) customers created one web service and one private service, both Running.
 - **What is needed:** whoever works w41/030, or a person with production access, cordons and replaces that node. Argo should then finish the old operation and sync the pin. The date gate only makes `/loopx` look again. If the images are still the old ones then, park it again with a later time.
-- **Filed:** [w27/013](../../013.md), so that one such node no longer holds these images back.
+- **Filed:** [w27/013](../../done/013.md), so that one such node no longer holds these images back.

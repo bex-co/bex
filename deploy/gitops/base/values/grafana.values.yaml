@@ -3476,7 +3476,7 @@ dashboards:
              "id": 18,
              "type": "state-timeline",
              "title": "GitOps application sync history",
-             "description": "PlatformGitOpsOutOfSync warns after 15m outside Synced. Each expected Application has one stable row: green = Synced, red = a reported non-Synced state, UNKNOWN (-1) = missing/incomplete native data or no successful scrape. The current-state table names the native state. The 15m interval is a chosen maintenance allowance, not a measured rollout guarantee.",
+             "description": "PlatformGitOpsOutOfSync warns after 15m outside Synced, and PlatformGitOpsStalled pages after 1h. Each expected Application has one stable row: green = Synced, red = a reported non-Synced state, UNKNOWN (-1) = missing/incomplete native data or no successful scrape. The current-state table names the native state. The 15m interval is a chosen maintenance allowance, not a measured rollout guarantee.",
              "gridPos": {
               "h": 24,
               "w": 12,

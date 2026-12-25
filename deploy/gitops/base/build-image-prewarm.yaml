@@ -22,6 +22,10 @@ kind: DaemonSet
 metadata:
   name: build-image-prewarm
   namespace: bex-system
+  annotations:
+    # The root app's last wave: in an earlier one, a node that cannot start
+    # this Pod holds back every change to the app (w27/013).
+    argocd.argoproj.io/sync-wave: "10"
   labels:
     app: build-image-prewarm
 spec:

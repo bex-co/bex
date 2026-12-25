@@ -16,6 +16,10 @@ kind: DaemonSet
 metadata:
   name: listener-reader
   namespace: system
+  annotations:
+    # This app's last wave, bex-api's: in an earlier one, a node that cannot
+    # start this Pod holds back every change to the app (w27/013).
+    argocd.argoproj.io/sync-wave: "1"
 spec:
   selector:
     matchLabels:
