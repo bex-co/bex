@@ -134,15 +134,24 @@ func (s *PGStore) GetTenantMember(ctx context.Context, tenantID, subject string)
 	return m, nil
 }
 
-// CountTenantAdmins counts a workspace's admin members — the guard the
-// role-change/remove verbs consult so the last admin can't demote or remove
-// itself, leaving a workspace nobody can administer.
-func (s *PGStore) CountTenantAdmins(ctx context.Context, tenantID string) (int, error) {
-	var n int
-	err := s.Pool.QueryRow(ctx,
-		`SELECT count(*) FROM tenant_members WHERE tenant_id = $1 AND role = 'admin' AND kind = 'user'`,
-		tenantID).Scan(&n)
-	return n, err
+// OtherAdminRemains reports whether the workspace keeps an Admin once subject is
+// gone or demoted: the guard the role-change, remove and leave verbs consult
+// before they tear anything down, so a workspace always has someone who can
+// administer it. An API key's binding is no Admin (w5/m103), and someone whose
+// account deletion is accepted is leaving too: they leave only a workspace that
+// keeps another Admin (RemoveAccountMember), so they do not count.
+func (s *PGStore) OtherAdminRemains(ctx context.Context, tenantID, subject string) (bool, error) {
+	return otherAdminRemains(ctx, s.Pool, tenantID, subject)
+}
+
+func otherAdminRemains(ctx context.Context, q queryRower, tenantID, subject string) (bool, error) {
+	var remains bool
+	err := q.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM tenant_members m
+		WHERE m.tenant_id = $1 AND m.role = 'admin' AND m.kind = 'user' AND m.subject <> $2
+		  AND NOT EXISTS (SELECT 1 FROM account_deletions d WHERE d.subject = m.subject))`,
+		tenantID, subject).Scan(&remains)
+	return remains, err
 }
 
 // SubjectIsWorkspaceAdmin reports whether subject currently holds the admin
@@ -176,12 +185,12 @@ func (s *PGStore) SubjectIsWorkspaceAdmin(ctx context.Context, tenantID, subject
 func (s *PGStore) UpdateMemberRole(ctx context.Context, tenantID, subject, role string) error {
 	var affected int64
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, tenantID); err != nil {
+		if err := lockTenant(ctx, tx, tenantID); err != nil {
 			return err
 		}
-		// A workspace whose delete has started re-roles no one (w9/121): the
-		// new role would be granted again on a workspace whose members' tuples
-		// the delete revoked. It answers as a missing member does.
+		// A workspace that is being deleted re-roles no one (w9/121): the new
+		// role would be granted again on a workspace whose members' tuples the
+		// delete revokes. It answers as a missing member does.
 		if deleting, err := tenantDeleteStarted(ctx, tx, tenantID); err != nil || deleting {
 			return err
 		}
@@ -196,14 +205,8 @@ func (s *PGStore) UpdateMemberRole(ctx context.Context, tenantID, subject, role 
 			return err
 		}
 		if currentRole == "admin" && role != "admin" {
-			var admins int
-			if err := tx.QueryRow(ctx,
-				`SELECT count(*) FROM tenant_members WHERE tenant_id = $1 AND role = 'admin' AND kind = 'user'`,
-				tenantID).Scan(&admins); err != nil {
+			if err := refuseLastAdmin(ctx, tx, tenantID, subject); err != nil {
 				return err
-			}
-			if admins <= 1 {
-				return ErrLastAdmin
 			}
 		}
 		if role != "admin" {
@@ -235,6 +238,19 @@ func (s *PGStore) UpdateMemberRole(ctx context.Context, tenantID, subject, role 
 	return nil
 }
 
+// refuseLastAdmin is OtherAdminRemains inside the write's own transaction, under
+// the workspace's lock: the backstop for a race the service's guard lost.
+func refuseLastAdmin(ctx context.Context, tx pgx.Tx, tenantID, subject string) error {
+	remains, err := otherAdminRemains(ctx, tx, tenantID, subject)
+	if err != nil {
+		return err
+	}
+	if !remains {
+		return ErrLastAdmin
+	}
+	return nil
+}
+
 // RemoveMember deletes a membership row (ErrNotFound when absent). The FGA tuple
 // removal is the caller's separate, best-effort step (members.Service.Remove).
 //
@@ -244,7 +260,7 @@ func (s *PGStore) UpdateMemberRole(ctx context.Context, tenantID, subject, role 
 func (s *PGStore) RemoveMember(ctx context.Context, tenantID, subject string) error {
 	var affected int64
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, tenantID); err != nil {
+		if err := lockTenant(ctx, tx, tenantID); err != nil {
 			return err
 		}
 		var currentRole string
@@ -258,14 +274,8 @@ func (s *PGStore) RemoveMember(ctx context.Context, tenantID, subject string) er
 			return err
 		}
 		if currentRole == "admin" {
-			var admins int
-			if err := tx.QueryRow(ctx,
-				`SELECT count(*) FROM tenant_members WHERE tenant_id = $1 AND role = 'admin' AND kind = 'user'`,
-				tenantID).Scan(&admins); err != nil {
+			if err := refuseLastAdmin(ctx, tx, tenantID, subject); err != nil {
 				return err
-			}
-			if admins <= 1 {
-				return ErrLastAdmin
 			}
 		}
 		if err := detachOwnerTx(ctx, tx, tenantID, subject); err != nil {
@@ -575,21 +585,32 @@ func (s *PGStore) AcceptInvite(ctx context.Context, ref InviteRef, subject, emai
 		if err := refuseDeletingSubject(ctx, tx, subject); err != nil {
 			return err
 		}
-		inv, err := scanInvite(tx.QueryRow(ctx,
-			`SELECT `+inviteColumns+` FROM tenant_invites WHERE `+where+` FOR UPDATE`, key))
+		// The invite is read twice: first so that only its addressee waits for
+		// the workspace, then again under the workspace's lock, which comes
+		// before the invite's row as in BeginAccountDeletion. An invite never
+		// moves to another workspace.
+		read := func(lock string) (Invite, error) {
+			inv, err := scanInvite(tx.QueryRow(ctx, `SELECT `+inviteColumns+` FROM tenant_invites WHERE `+where+lock, key))
+			switch {
+			case err != nil:
+				return inv, err // pgx.ErrNoRows → classify's ErrNotFound below
+			case inv.AcceptedAt != nil:
+				return inv, ErrInviteAlreadyAccepted
+			case time.Now().After(inv.ExpiresAt):
+				return inv, ErrInviteExpired
+			case !strings.EqualFold(inv.Email, email):
+				return inv, ErrInviteEmailMismatch
+			}
+			return inv, nil
+		}
+		inv, err := read("")
 		if err != nil {
-			return err // pgx.ErrNoRows → classify's ErrNotFound below
+			return err
 		}
-		switch {
-		case inv.AcceptedAt != nil:
-			return ErrInviteAlreadyAccepted
-		case time.Now().After(inv.ExpiresAt):
-			return ErrInviteExpired
-		case !strings.EqualFold(inv.Email, email):
-			return ErrInviteEmailMismatch
+		if err := admitToTenant(ctx, tx, inv.TenantID); err != nil {
+			return err
 		}
-		// A link into a workspace being deleted answers as an unknown one does.
-		if err := refuseDeletingTenant(ctx, tx, inv.TenantID); err != nil {
+		if inv, err = read(" FOR UPDATE"); err != nil {
 			return err
 		}
 		ok, err := s.planAllowsJoin(ctx, tx, inv, subject)

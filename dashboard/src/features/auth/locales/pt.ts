@@ -59,6 +59,11 @@ const ptAuth: Record<string, string> = {
   "auth.deleteAccountBlockedDescription":
     "Cada workspace abaixo tem outros membros, mas nenhum outro administrador. Promova outro membro, remova os outros membros ou exclua o workspace antes de excluir sua conta.",
   "auth.deleteAccountBlockedAction": "Abrir configurações",
+  "auth.deleteAccountBlockedOrganizationPrimary":
+    "Cada workspace abaixo é o principal de uma organização que outras pessoas ainda usam. Torne outro membro dele administrador, ou peça a outro proprietário da organização para entrar nele como administrador, antes de excluir sua conta. Se você for o único proprietário, torne outra pessoa proprietária primeiro.",
+  "auth.deleteAccountBlockedLastOrganizationOwner":
+    "A organização de cada workspace abaixo não tem outro proprietário além de você. Torne outra pessoa proprietária da organização antes de excluir sua conta.",
+  "auth.deleteAccountBlockedOrganizationAction": "Abrir membros da organização",
   "auth.deleteAccountConfirmLabel": "Digite {phrase} abaixo para confirmar.",
   "auth.deleteAccountSubmit": "Excluir minha conta",
   "auth.deleteAccountErrorTitle":

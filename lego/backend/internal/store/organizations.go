@@ -332,6 +332,25 @@ func lockOrganization(ctx context.Context, tx pgx.Tx, orgID string) (Organizatio
 	return scanOrganization(tx.QueryRow(ctx, `SELECT `+organizationColumns+organizationFrom+` WHERE o.id = $1`, orgID))
 }
 
+// subjectOrganizations selects the orgs subject $1 is in, or has a workspace
+// in.
+const subjectOrganizations = `SELECT organization_id FROM organization_members WHERE subject = $1
+	UNION SELECT t.organization_id FROM tenants t JOIN tenant_members m ON m.tenant_id = t.id
+	WHERE m.subject = $1 AND m.kind = 'user' AND t.organization_id IS NOT NULL`
+
+// lockSubjectOrganizations is lockOrganization for each of subject's orgs, in
+// id order.
+func lockSubjectOrganizations(ctx context.Context, tx pgx.Tx, subject string) error {
+	_, err := tx.Exec(ctx, `SELECT 1 FROM organizations WHERE id IN (`+subjectOrganizations+`) ORDER BY id FOR UPDATE`, subject)
+	return err
+}
+
+// remainingOwners selects the Owners org o keeps once subject $1 is gone. One
+// whose own account deletion is accepted is leaving too.
+const remainingOwners = `SELECT 1 FROM organization_members owners
+	WHERE owners.organization_id = o.id AND owners.role = 'owner' AND owners.subject <> $1
+	  AND NOT EXISTS (SELECT 1 FROM account_deletions d WHERE d.subject = owners.subject)`
+
 // UpgradeToOrganization moves a standalone workspace onto plan (Scale or
 // Enterprise) and makes it the primary of a new org in one transaction
 // (ADR115 D2). owners become Owners; every other person in the workspace
@@ -517,13 +536,17 @@ func (s *PGStore) CreateOrganizationWorkspace(ctx context.Context, orgID, name, 
 // becomes a member of your org"). Its plan becomes the org's and its privacy
 // Invite-only; each of its people not yet in the org becomes a Member, and
 // their subjects are returned. A workspace already in an org (including a
-// primary) is ErrInOrganization.
+// primary) is ErrInOrganization, and an org whose primary goes with an accepted
+// account deletion is ending: ErrWorkspaceDeleting.
 func (s *PGStore) AttachWorkspaceToOrganization(ctx context.Context, workspaceID, orgID string) (Tenant, []string, error) {
 	var t Tenant
 	var added []string
 	err := s.withTx(ctx, func(tx pgx.Tx) error {
 		o, err := lockOrganization(ctx, tx, orgID)
 		if err != nil {
+			return err
+		}
+		if err := refuseDeletingTenant(ctx, tx, o.PrimaryWorkspaceID); err != nil {
 			return err
 		}
 		var current *string
@@ -647,7 +670,7 @@ func (s *PGStore) SetOrganizationMemberRole(ctx context.Context, orgID, subject,
 			return nil
 		}
 		if old == OrgRoleOwner {
-			if err := refuseLastOwner(ctx, tx, orgID); err != nil {
+			if err := refuseLastOwner(ctx, tx, orgID, subject); err != nil {
 				return err
 			}
 		}
@@ -670,12 +693,25 @@ func (s *PGStore) SetOrganizationMemberRole(ctx context.Context, orgID, subject,
 	return old, nil
 }
 
-func refuseLastOwner(ctx context.Context, tx pgx.Tx, orgID string) error {
-	var owners int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM organization_members WHERE organization_id = $1 AND role = 'owner'`, orgID).Scan(&owners); err != nil {
+// OtherOwnerRemains reports whether the org keeps an Owner once subject is gone
+// or demoted (remainingOwners).
+func (s *PGStore) OtherOwnerRemains(ctx context.Context, orgID, subject string) (bool, error) {
+	return otherOwnerRemains(ctx, s.Pool, orgID, subject)
+}
+
+func otherOwnerRemains(ctx context.Context, q queryRower, orgID, subject string) (bool, error) {
+	var remains bool
+	err := q.QueryRow(ctx, `SELECT EXISTS (`+remainingOwners+`) FROM organizations o WHERE o.id = $2`, subject, orgID).Scan(&remains)
+	return remains, err
+}
+
+// refuseLastOwner is OtherOwnerRemains inside the write's own transaction.
+func refuseLastOwner(ctx context.Context, tx pgx.Tx, orgID, subject string) error {
+	remains, err := otherOwnerRemains(ctx, tx, orgID, subject)
+	if err != nil {
 		return err
 	}
-	if owners <= 1 {
+	if !remains {
 		return ErrLastOwner
 	}
 	return nil
@@ -694,7 +730,7 @@ func (s *PGStore) RemoveOrganizationMember(ctx context.Context, orgID, subject s
 			return err
 		}
 		if role == OrgRoleOwner {
-			if err := refuseLastOwner(ctx, tx, orgID); err != nil {
+			if err := refuseLastOwner(ctx, tx, orgID, subject); err != nil {
 				return err
 			}
 		}
@@ -825,9 +861,11 @@ func (s *PGStore) GetOrganizationInviteByToken(ctx context.Context, token string
 // emailed token or by its id, when email, the caller's verified address, is
 // the one invited, as AcceptInvite does a workspace invite (w10/m1104). An
 // unknown token or id is ErrNotFound, a used one ErrInviteAlreadyAccepted, a
-// lapsed one ErrInviteExpired, another address ErrInviteEmailMismatch.
-// Someone already in the org keeps their role; the returned invite carries the
-// role they hold, and joined says whether they are new.
+// lapsed one ErrInviteExpired, another address ErrInviteEmailMismatch. An org
+// whose primary goes with an accepted account deletion is ending and seats no
+// one (ErrWorkspaceDeleting). Someone already in the org keeps their role; the
+// returned invite carries the role they hold, and joined says whether they are
+// new.
 func (s *PGStore) AcceptOrganizationInvite(ctx context.Context, ref InviteRef, subject, email string) (inv OrganizationInvite, joined bool, err error) {
 	where, key := ref.where()
 	err = s.withTx(ctx, func(tx pgx.Tx) error {
@@ -835,6 +873,15 @@ func (s *PGStore) AcceptOrganizationInvite(ctx context.Context, ref InviteRef, s
 			return err
 		}
 		if err := refuseDeletingSubject(ctx, tx, subject); err != nil {
+			return err
+		}
+		// The org's row comes before its invite's: the org's end deletes both.
+		var orgID string
+		if err := tx.QueryRow(ctx, `SELECT organization_id FROM organization_invites WHERE `+where, key).Scan(&orgID); err != nil {
+			return err
+		}
+		o, err := lockOrganization(ctx, tx, orgID)
+		if err != nil {
 			return err
 		}
 		if inv, err = scanOrganizationInvite(tx.QueryRow(ctx, `SELECT `+organizationInviteColumns+` FROM organization_invites
@@ -848,6 +895,9 @@ func (s *PGStore) AcceptOrganizationInvite(ctx context.Context, ref InviteRef, s
 			return ErrInviteExpired
 		case !strings.EqualFold(inv.Email, email):
 			return ErrInviteEmailMismatch
+		}
+		if err := refuseDeletingTenant(ctx, tx, o.PrimaryWorkspaceID); err != nil {
+			return err
 		}
 		tag, err := tx.Exec(ctx, `INSERT INTO organization_members (organization_id, subject, role) VALUES ($1, $2, $3)
 			ON CONFLICT (organization_id, subject) DO NOTHING`, inv.OrganizationID, subject, inv.Role)
@@ -912,7 +962,7 @@ func (s *PGStore) JoinOrganizationWorkspace(ctx context.Context, workspaceID, su
 		if err := refuseDeletingSubject(ctx, tx, subject); err != nil {
 			return err
 		}
-		if err := refuseDeletingTenant(ctx, tx, workspaceID); err != nil {
+		if err := admitToTenant(ctx, tx, workspaceID); err != nil {
 			return err
 		}
 		tag, err := tx.Exec(ctx, `INSERT INTO tenant_members (tenant_id, subject, role) VALUES ($1, $2, $3)

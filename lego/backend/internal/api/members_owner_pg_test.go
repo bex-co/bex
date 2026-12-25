@@ -165,8 +165,8 @@ func TestConcurrentRemovalsCannotStripTheLastAdmin(t *testing.T) {
 	go func() { defer wg.Done(); _ = st.RemoveMember(ctx, tenant.ID, second) }()
 	wg.Wait()
 
-	admins, err := st.CountTenantAdmins(ctx, tenant.ID)
-	if err != nil {
+	var admins int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM tenant_members WHERE tenant_id = $1 AND role = 'admin'`, tenant.ID).Scan(&admins); err != nil {
 		t.Fatalf("count admins: %v", err)
 	}
 	if admins != 1 {

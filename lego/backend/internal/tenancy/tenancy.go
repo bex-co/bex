@@ -78,7 +78,7 @@ type accountDeletionReader interface {
 	AccountDeletionTombstoned(context.Context, string) (bool, error)
 }
 
-// tenantDeleteReader answers whether a delete of a workspace has started
+// tenantDeleteReader answers whether a workspace is being deleted
 // (w9/121); *store.PGStore implements it. A store without it has no such mark.
 type tenantDeleteReader interface {
 	TenantDeleteStarted(ctx context.Context, tenantID string) (bool, error)
@@ -372,7 +372,7 @@ func (t *Service) ensureGranted(ctx context.Context, tenantID, identityID string
 			log.Printf("tenancy: admin check of %s on workspace %s failed, so the grant is written again: %v", identityID, tenantID, err)
 		}
 	}
-	// A personal workspace whose delete has started is granted nothing again
+	// A personal workspace that is being deleted is granted nothing again
 	// (w9/121). The delete revoked its owner's tuple so that nobody creates a
 	// resource or mints a key while its teardown runs, and the owner's next
 	// request would otherwise hand it straight back. They still resolve to the

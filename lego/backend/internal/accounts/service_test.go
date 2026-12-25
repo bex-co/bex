@@ -19,6 +19,8 @@ package accounts
 import (
 	"context"
 	"errors"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -222,13 +224,60 @@ func TestRequestRequiresExactConfirmationAndDirectSession(t *testing.T) {
 	}
 }
 
+// A blocked request names each blocking workspace and why it blocks, and its
+// message says what to do about every reason present, once each.
 func TestRequestReturnsTypedBlockersAndWritesNoIntent(t *testing.T) {
-	st := &fakeStore{preview: []store.AccountWorkspaceDisposition{{ID: "tea-blocked", Name: "team", Action: "blocked"}}}
-	svc := newService(st, &recorder{})
-	_, err := svc.Request(accountContext("session", true), Confirmation)
-	var coded *core.CodedError
-	if !errors.As(err, &coded) || coded.Code != CodeBlocked {
-		t.Fatalf("blocked request = %v, want %s", err, CodeBlocked)
+	const (
+		promoteAdmin = "Promote another workspace member to admin"
+		joinPrimary  = "promote another member of it to admin or have another Organization Owner join it as an admin first"
+		makeOwner    = "make someone else an Organization Owner first"
+	)
+	blocked := func(id, reason, org string) store.AccountWorkspaceDisposition {
+		return store.AccountWorkspaceDisposition{ID: id, Name: id, Action: store.AccountWorkspaceBlocked, Reason: reason, OrganizationID: org}
+	}
+	lastAdmin := blocked("tea-team", store.AccountBlockedLastAdmin, "")
+	primary := blocked("tea-primary", store.AccountBlockedOrganizationPrimary, "org-a")
+	onlyOwner := blocked("tea-owned", store.AccountBlockedLastOrganizationOwner, "org-b")
+	var (
+		lastAdminParams = map[string]string{"id": "tea-team", "name": "tea-team", "reason": "last_admin"}
+		primaryParams   = map[string]string{"id": "tea-primary", "name": "tea-primary", "reason": "organization_primary", "organizationId": "org-a"}
+		onlyOwnerParams = map[string]string{"id": "tea-owned", "name": "tea-owned", "reason": "last_organization_owner", "organizationId": "org-b"}
+	)
+	for _, tc := range []struct {
+		name   string
+		rows   []store.AccountWorkspaceDisposition
+		advice []string
+		params []map[string]string
+	}{
+		{"last admin", []store.AccountWorkspaceDisposition{lastAdmin}, []string{promoteAdmin}, []map[string]string{lastAdminParams}},
+		{"an organization's primary", []store.AccountWorkspaceDisposition{primary}, []string{joinPrimary}, []map[string]string{primaryParams}},
+		{"an organization's only Owner", []store.AccountWorkspaceDisposition{onlyOwner}, []string{makeOwner}, []map[string]string{onlyOwnerParams}},
+		{"every reason", []store.AccountWorkspaceDisposition{lastAdmin, lastAdmin, primary, onlyOwner}, []string{promoteAdmin, joinPrimary, makeOwner},
+			[]map[string]string{lastAdminParams, lastAdminParams, primaryParams, onlyOwnerParams}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := &fakeStore{preview: tc.rows}
+			_, err := newService(st, &recorder{}).Request(accountContext("session", true), Confirmation)
+			var coded *core.CodedError
+			if !errors.As(err, &coded) || coded.Code != CodeBlocked {
+				t.Fatalf("blocked request = %v, want %s", err, CodeBlocked)
+			}
+			for _, sentence := range []string{promoteAdmin, joinPrimary, makeOwner} {
+				want := 0
+				if slices.Contains(tc.advice, sentence) {
+					want = 1
+				}
+				if got := strings.Count(coded.Error(), sentence); got != want {
+					t.Errorf("message says %q %d times, want %d: %s", sentence, got, want, coded.Error())
+				}
+			}
+			if got := coded.Params["workspaces"]; !reflect.DeepEqual(got, tc.params) {
+				t.Errorf("params name %v, want %v", got, tc.params)
+			}
+			if st.beginCalls != 0 {
+				t.Errorf("a blocked request wrote %d intent(s)", st.beginCalls)
+			}
+		})
 	}
 }
 

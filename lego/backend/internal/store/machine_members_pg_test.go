@@ -64,22 +64,15 @@ func TestMachineBindingsAreNotMembers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	adminsBefore, err := st.CountTenantAdmins(ctx, tenant.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
 
 	// Bind an API key — the same call CreateAPIKey makes.
 	if err := st.BindClient(ctx, client, tenant.ID); err != nil {
 		t.Fatalf("bind client: %v", err)
 	}
 
-	// 1. The counts that charge and that guard must not move.
+	// 1. The count that charges must not move.
 	if got, err := st.CountTenantMembers(ctx, tenant.ID); err != nil || got != membersBefore {
 		t.Errorf("seat count = %d (err %v), want %d — a key must not consume a seat", got, err, membersBefore)
-	}
-	if got, err := st.CountTenantAdmins(ctx, tenant.ID); err != nil || got != adminsBefore {
-		t.Errorf("admin count = %d (err %v), want %d", got, err, adminsBefore)
 	}
 
 	// 2. The key is not a member of the list the Team surface renders.
@@ -116,7 +109,21 @@ func TestMachineBindingsAreNotMembers(t *testing.T) {
 		t.Errorf("TenantForIdentity = %+v (err %v), want %s", got, err, tenant.ID)
 	}
 
-	// 4. Unbinding removes it, as before.
+	// 4. A key at its creator's admin role is no Admin who stays.
+	if remains, err := st.OtherAdminRemains(ctx, tenant.ID, human); err != nil || !remains {
+		t.Errorf("another person is an admin: OtherAdminRemains = %v (err %v), want true", remains, err)
+	}
+	if err := st.RemoveMember(ctx, tenant.ID, second); err != nil {
+		t.Fatalf("remove the second admin: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE tenant_members SET role = 'admin' WHERE subject = $1`, client); err != nil {
+		t.Fatal(err)
+	}
+	if remains, err := st.OtherAdminRemains(ctx, tenant.ID, human); err != nil || remains {
+		t.Errorf("only a key is left: OtherAdminRemains = %v (err %v), want false", remains, err)
+	}
+
+	// 5. Unbinding removes it, as before.
 	if err := st.UnbindClient(ctx, client); err != nil {
 		t.Fatalf("unbind: %v", err)
 	}

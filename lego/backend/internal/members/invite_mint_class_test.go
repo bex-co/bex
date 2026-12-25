@@ -121,6 +121,15 @@ func (f *fakeOrgInviteStore) SetOrganizationMemberRole(_ context.Context, _, _, 
 	return "", store.ErrNotFound
 }
 
+func (f *fakeOrgInviteStore) OtherOwnerRemains(_ context.Context, _, subject string) (bool, error) {
+	for s, m := range f.orgMembers {
+		if s != subject && m.Role == store.OrgRoleOwner {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (f *fakeOrgInviteStore) RemoveOrganizationMember(_ context.Context, _, _ string) error {
 	return store.ErrNotFound
 }

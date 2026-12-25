@@ -51,6 +51,8 @@ type AccountWorkspaceDisposition {
   action: String!
   id: String!
   name: String!
+  organizationId: String
+  reason: String
 }
 
 type ActionDecision {

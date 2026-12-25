@@ -33,6 +33,13 @@ func lockSubjectMembership(ctx context.Context, tx pgx.Tx, subject string) error
 	return err
 }
 
+// lockTenant takes the workspace's admission lock, the one
+// WithTenantAdvisoryLock holds, for the rest of the transaction.
+func lockTenant(ctx context.Context, tx pgx.Tx, tenantID string) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, tenantID)
+	return err
+}
+
 // lockAgentRepoEnvironments serializes a workspace's repository environment
 // writes, so the repository cap is checked against a count no concurrent
 // write moves.

@@ -59,6 +59,12 @@ const esAuth: Record<string, string> = {
   "auth.deleteAccountBlockedDescription":
     "Cada espacio de trabajo de abajo tiene otros miembros pero ningún otro administrador. Promueve a otro miembro, quita a los demás miembros o elimina el espacio de trabajo antes de eliminar tu cuenta.",
   "auth.deleteAccountBlockedAction": "Abrir configuración",
+  "auth.deleteAccountBlockedOrganizationPrimary":
+    "Cada espacio de trabajo de abajo es el principal de una organización que otras personas siguen usando. Haz administrador a otro de sus miembros, o pide a otro propietario de la organización que se una a él como administrador, antes de eliminar tu cuenta. Si eres el único propietario, primero haz propietario a otra persona.",
+  "auth.deleteAccountBlockedLastOrganizationOwner":
+    "La organización de cada espacio de trabajo de abajo no tiene otro propietario que tú. Haz propietario de la organización a otra persona antes de eliminar tu cuenta.",
+  "auth.deleteAccountBlockedOrganizationAction":
+    "Abrir miembros de la organización",
   "auth.deleteAccountConfirmLabel": "Escribe {phrase} abajo para confirmar.",
   "auth.deleteAccountSubmit": "Eliminar mi cuenta",
   "auth.deleteAccountErrorTitle":

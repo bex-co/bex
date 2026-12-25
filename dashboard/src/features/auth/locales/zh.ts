@@ -50,6 +50,11 @@ const zhAuth: Record<string, string> = {
   "auth.deleteAccountBlockedDescription":
     "以下工作区有其他成员，但没有其他管理员。请先将其他成员提升为管理员、移除其他成员，或删除该工作区。",
   "auth.deleteAccountBlockedAction": "打开设置",
+  "auth.deleteAccountBlockedOrganizationPrimary":
+    "以下工作区是其他人仍在使用的组织的主工作区。删除账户前，请先将该工作区的其他成员提升为管理员，或让另一位组织所有者以管理员身份加入该工作区。如果你是唯一的所有者，请先将其他人设为所有者。",
+  "auth.deleteAccountBlockedLastOrganizationOwner":
+    "以下工作区所属的组织除你之外没有其他所有者。请先将其他人设为组织所有者，再删除账户。",
+  "auth.deleteAccountBlockedOrganizationAction": "打开组织成员",
   "auth.deleteAccountConfirmLabel": "请在下方输入 {phrase} 以确认。",
   "auth.deleteAccountSubmit": "删除我的账户",
   "auth.deleteAccountErrorTitle": "无法开始删除账户",

@@ -3145,9 +3145,9 @@ func TestMembersAndInvites(t *testing.T) {
 		t.Fatalf("create workspace: %v", err)
 	}
 
-	// Role change + last-admin counter.
-	if n, err := s.CountTenantAdmins(ctx, ten.ID); err != nil || n != 1 {
-		t.Fatalf("admins = %d (%v), want 1", n, err)
+	// Role change + last-admin rule.
+	if remains, err := s.OtherAdminRemains(ctx, ten.ID, "admin-1"); err != nil || remains {
+		t.Fatalf("another admin remains = %v (%v), want false", remains, err)
 	}
 	if err := s.AddMember(ctx, "bob", ten.ID, "viewer"); err != nil {
 		t.Fatalf("add member: %v", err)

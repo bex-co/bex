@@ -38,12 +38,29 @@ const (
 	AccountWorkspaceDelete  = "delete"
 	AccountWorkspaceLeave   = "leave"
 	AccountWorkspaceBlocked = "blocked"
+
+	// Why a workspace blocks the deletion of an account (ADR086).
+	//
+	// AccountBlockedLastAdmin: the workspace stays, and no other Admin would be
+	// left in it.
+	AccountBlockedLastAdmin = "last_admin"
+	// AccountBlockedOrganizationPrimary: the same, for the primary workspace of
+	// an org that stays.
+	AccountBlockedOrganizationPrimary = "organization_primary"
+	// AccountBlockedLastOrganizationOwner: the account is the only Owner of an
+	// org that stays. The row is the org's primary workspace.
+	AccountBlockedLastOrganizationOwner = "last_organization_owner"
 )
 
+// AccountWorkspaceDisposition is what deleting an account does to one
+// workspace. Reason says why a blocked one blocks, and OrganizationID names
+// the org when the reason is about one; both are empty on any other row.
 type AccountWorkspaceDisposition struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Action string `json:"action"`
+	ID             string `json:"id"`
+	Name           string `json:"name"`
+	Action         string `json:"action"`
+	Reason         string `json:"reason,omitempty"`
+	OrganizationID string `json:"organizationId,omitempty"`
 }
 
 // deletedSubjectPrefix leads the marker account deletion writes over a deleted
@@ -85,9 +102,13 @@ func (s *PGStore) AccountDeletionTombstoned(ctx context.Context, subject string)
 	return pending, err
 }
 
-func accountDispositionWithoutMachines(ctx context.Context, q interface {
-	Query(context.Context, string, ...any) (pgx.Rows, error)
-}, subject string, machineSubjects []string, opsWorkspaceID string) ([]AccountWorkspaceDisposition, error) {
+// accountDispositionWithoutMachines is the one rule Preview and Begin share:
+// each workspace of subject's, then what their orgs need (keepOrganizations).
+// Someone whose own account deletion is accepted is leaving too, so they are
+// never the Admin or Owner who stays behind. An org's primary comes last: its
+// row takes the org with it, so a teardown in this order deletes the org's
+// other workspaces while they are still in it.
+func accountDispositionWithoutMachines(ctx context.Context, q accountQuerier, subject string, machineSubjects []string, opsWorkspaceID string) ([]AccountWorkspaceDisposition, error) {
 	// COALESCE: a nil machineSubjects slice arrives as SQL NULL, and
 	// `NOT (x = ANY(NULL))` is NULL — silently filtering out every member and
 	// misclassifying each workspace as blocked. nil must mean "no machines".
@@ -99,11 +120,12 @@ func accountDispositionWithoutMachines(ctx context.Context, q interface {
 		       (SELECT count(*) FROM tenant_members admins
 		        WHERE admins.tenant_id = t.id AND admins.role = 'admin' AND admins.kind = 'user'
 		          AND admins.subject != $1
-		          AND NOT (admins.subject = ANY(COALESCE($2::text[], '{}'))))
+		          AND NOT (admins.subject = ANY(COALESCE($2::text[], '{}')))
+		          AND NOT EXISTS (SELECT 1 FROM account_deletions d WHERE d.subject = admins.subject))
 		FROM tenants t
 		JOIN tenant_members mine ON mine.tenant_id = t.id
 		WHERE mine.subject = $1
-		ORDER BY t.id`, subject, machineSubjects)
+		ORDER BY EXISTS (SELECT 1 FROM organizations o WHERE o.primary_workspace_id = t.id), t.id`, subject, machineSubjects)
 	if err != nil {
 		return nil, err
 	}
@@ -121,17 +143,76 @@ func accountDispositionWithoutMachines(ctx context.Context, q interface {
 		// of the observability UI. Classify it blocked (the request refuses up
 		// front, like a shared workspace with no other admin) instead of delete.
 		case members == 1 && opsWorkspaceID != "" && d.ID == opsWorkspaceID:
-			d.Action = AccountWorkspaceBlocked
+			d.Action, d.Reason = AccountWorkspaceBlocked, AccountBlockedLastAdmin
 		case members == 1:
 			d.Action = AccountWorkspaceDelete
 		case otherAdmins > 0:
 			d.Action = AccountWorkspaceLeave
 		default:
-			d.Action = AccountWorkspaceBlocked
+			d.Action, d.Reason = AccountWorkspaceBlocked, AccountBlockedLastAdmin
 		}
 		out = append(out, d)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return keepOrganizations(ctx, q, subject, out)
+}
+
+type accountQuerier interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}
+
+// keepOrganizations blocks a plan that would end an org other people still
+// use, or leave one without an Owner (ADR115 D4). An org whose every workspace
+// goes with the account, and which has no other Owner, goes with it. Any other
+// org stays: its primary may not be deleted, and an Owner may not be its last.
+func keepOrganizations(ctx context.Context, q accountQuerier, subject string, plan []AccountWorkspaceDisposition) ([]AccountWorkspaceDisposition, error) {
+	var deletes []string
+	for _, d := range plan {
+		if d.Action == AccountWorkspaceDelete {
+			deletes = append(deletes, d.ID)
+		}
+	}
+	rows, err := q.Query(ctx, `
+		SELECT o.id, p.id, COALESCE(NULLIF(p.display_name, ''), p.name),
+		       EXISTS (SELECT 1 FROM organization_members me
+		               WHERE me.organization_id = o.id AND me.subject = $1 AND me.role = 'owner'),
+		       EXISTS (`+remainingOwners+`),
+		       EXISTS (SELECT 1 FROM tenants w WHERE w.organization_id = o.id AND NOT (w.id = ANY(COALESCE($2::text[], '{}'))))
+		FROM organizations o
+		JOIN tenants p ON p.id = o.primary_workspace_id
+		WHERE o.id IN (`+subjectOrganizations+`)
+		ORDER BY o.id`, subject, deletes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		primary := AccountWorkspaceDisposition{Action: AccountWorkspaceBlocked}
+		var owner, otherOwner, workspaceStays bool
+		if err := rows.Scan(&primary.OrganizationID, &primary.ID, &primary.Name, &owner, &otherOwner, &workspaceStays); err != nil {
+			return nil, err
+		}
+		if !workspaceStays && !otherOwner {
+			continue
+		}
+		at := slices.IndexFunc(plan, func(d AccountWorkspaceDisposition) bool { return d.ID == primary.ID })
+		switch {
+		case at >= 0 && plan[at].Action != AccountWorkspaceLeave:
+			primary.Reason = AccountBlockedOrganizationPrimary
+		case owner && !otherOwner:
+			primary.Reason = AccountBlockedLastOrganizationOwner
+		default:
+			continue
+		}
+		if at < 0 {
+			plan = append(plan, primary)
+		} else {
+			plan[at] = primary
+		}
+	}
+	return plan, rows.Err()
 }
 
 func (s *PGStore) PreviewAccountDeletion(ctx context.Context, subject string, machineSubjects []string) ([]AccountWorkspaceDisposition, error) {
@@ -139,8 +220,9 @@ func (s *PGStore) PreviewAccountDeletion(ctx context.Context, subject string, ma
 }
 
 // BeginAccountDeletion serializes against membership mutations with the same
-// per-workspace advisory locks they use, rechecks disposition, and writes the
-// tombstone plus immutable workspace plan in one transaction.
+// per-workspace advisory locks they use, and against org changes with the org
+// rows' locks, rechecks disposition, and writes the tombstone plus immutable
+// workspace plan in one transaction.
 func (s *PGStore) BeginAccountDeletion(ctx context.Context, subject, email string, machineSubjects []string) (AccountDeletion, error) {
 	existing, err := scanAccountDeletion(s.Pool.QueryRow(ctx, `
 		SELECT subject, deleted_marker, state, workspace_plan, attempts, claimed_until,
@@ -226,6 +308,10 @@ func (s *PGStore) BeginAccountDeletion(ctx context.Context, subject, email strin
 		}
 		if !slices.Equal(ids, lockedIDs) {
 			return fmt.Errorf("account memberships changed during deletion preflight: %w", ErrConflict)
+		}
+		// Workspaces before orgs, the order an invite's redemption takes them in.
+		if err := lockSubjectOrganizations(ctx, tx, subject); err != nil {
+			return err
 		}
 		plan, err := accountDispositionWithoutMachines(ctx, tx, subject, machineSubjects, s.OpsWorkspaceID)
 		if err != nil {
@@ -357,7 +443,7 @@ func (s *PGStore) FailAccountDeletion(ctx context.Context, subject, message stri
 // another human admin remains, whatever the departing member's role.
 func (s *PGStore) RemoveAccountMember(ctx context.Context, tenantID, subject string) error {
 	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, tenantID); err != nil {
+		if err := lockTenant(ctx, tx, tenantID); err != nil {
 			return err
 		}
 		var otherAdmins int

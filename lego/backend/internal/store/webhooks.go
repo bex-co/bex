@@ -183,7 +183,7 @@ func (s *PGStore) CreateWebhookEndpoint(ctx context.Context, tenantID, name, url
 		// insert, overflowing the cap. The advisory lock has a stable target
 		// (hashtext of the tenant id) that exists even with zero rows, so the
 		// second create blocks until the first commits and re-reads the true count.
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, tenantID); err != nil {
+		if err := lockTenant(ctx, tx, tenantID); err != nil {
 			return err
 		}
 		var n int

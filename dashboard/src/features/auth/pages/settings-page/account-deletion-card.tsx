@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery } from "@apollo/client/react";
 import { Loader2, RefreshCw } from "lucide-react";
 import {
@@ -35,20 +35,41 @@ import { sudoCommandMatches } from "@/common/lib/sudo-command";
 import {
   AccountDeletionPreviewDocument,
   DeleteAccountDocument,
-  type AccountWorkspaceDisposition,
+  type AccountDeletionPreviewQuery,
 } from "@/graphql/definitions";
 import { AccountDeletionCardSkeleton } from "@/features/auth/pages/settings-page/account-deletion-card-skeleton";
 import { accountDeletionConfirmation } from "@/features/auth/lib/account-deletion";
 
-function WorkspaceList({
-  rows,
-  linkToSettings = false,
-}: {
-  rows: AccountWorkspaceDisposition[];
-  linkToSettings?: boolean;
-}) {
-  const { t } = useTranslations();
+type BlockedWorkspace = NonNullable<
+  AccountDeletionPreviewQuery["accountDeletionPreview"]
+>["blocked"][number];
 
+// Why a workspace blocks the deletion and what to do about it, in the order
+// shown. A row with no reason, or one not listed, reads as the first.
+const blockedReasons = [
+  { reason: "last_admin", advice: "auth.deleteAccountBlockedDescription" },
+  {
+    reason: "organization_primary",
+    advice: "auth.deleteAccountBlockedOrganizationPrimary",
+  },
+  {
+    reason: "last_organization_owner",
+    advice: "auth.deleteAccountBlockedLastOrganizationOwner",
+  },
+] as const;
+
+function adviceFor(workspace: BlockedWorkspace) {
+  const why = blockedReasons.find(({ reason }) => reason === workspace.reason);
+  return (why ?? blockedReasons[0]).advice;
+}
+
+function WorkspaceList<Workspace extends { id: string; name: string }>({
+  rows,
+  action,
+}: {
+  rows: Workspace[];
+  action?: (workspace: Workspace) => ReactNode;
+}) {
   return (
     <ul className="list-disc space-y-1 pl-5 text-sm">
       {rows.map((workspace) => (
@@ -57,18 +78,52 @@ function WorkspaceList({
           <span className="ml-2 font-mono text-xs text-muted-foreground">
             {workspace.id}
           </span>
-          {linkToSettings ? (
-            <a
-              href={`/w/${encodeURIComponent(workspace.id)}/settings`}
-              className="ml-2 font-medium text-primary underline-offset-4 hover:underline"
-            >
-              {t("auth.deleteAccountBlockedAction")}
-            </a>
-          ) : null}
+          {action?.(workspace)}
         </li>
       ))}
     </ul>
   );
+}
+
+// Where the blocker is resolved: the organization's members, or the
+// workspace's settings.
+function BlockerLink({ workspace }: { workspace: BlockedWorkspace }) {
+  const { t } = useTranslations();
+  const { id, organizationId } = workspace;
+
+  return (
+    <a
+      href={
+        organizationId
+          ? `/org/${encodeURIComponent(organizationId)}/members`
+          : `/w/${encodeURIComponent(id)}/settings`
+      }
+      className="ml-2 font-medium text-primary underline-offset-4 hover:underline"
+    >
+      {t(
+        organizationId
+          ? "auth.deleteAccountBlockedOrganizationAction"
+          : "auth.deleteAccountBlockedAction",
+      )}
+    </a>
+  );
+}
+
+function BlockedWorkspaces({ rows }: { rows: BlockedWorkspace[] }) {
+  const { t } = useTranslations();
+
+  return blockedReasons.map(({ advice }) => {
+    const blocking = rows.filter((row) => adviceFor(row) === advice);
+    return blocking.length > 0 ? (
+      <div key={advice} className="space-y-2">
+        <p>{t(advice)}</p>
+        <WorkspaceList
+          rows={blocking}
+          action={(workspace) => <BlockerLink workspace={workspace} />}
+        />
+      </div>
+    ) : null;
+  });
 }
 
 export function AccountDeletionCard() {
@@ -195,9 +250,8 @@ export function AccountDeletionCard() {
         {blocked ? (
           <Alert variant="destructive">
             <AlertTitle>{t("auth.deleteAccountBlockedTitle")}</AlertTitle>
-            <AlertDescription className="space-y-2">
-              <p>{t("auth.deleteAccountBlockedDescription")}</p>
-              <WorkspaceList rows={preview.blocked} linkToSettings />
+            <AlertDescription className="space-y-4">
+              <BlockedWorkspaces rows={preview.blocked} />
             </AlertDescription>
           </Alert>
         ) : null}

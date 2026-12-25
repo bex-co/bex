@@ -465,6 +465,11 @@ func timeOrZero(t *time.Time) time.Time {
 // ErrNotFound when the id doesn't exist.
 func (s *PGStore) DeleteTenant(ctx context.Context, id string) error {
 	err := s.withTx(ctx, func(tx pgx.Tx) error {
+		// A primary's row takes its org's with it. The org comes first, as
+		// everywhere both are locked.
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM organizations WHERE primary_workspace_id = $1 FOR UPDATE`, id); err != nil {
+			return err
+		}
 		// Agent attachments have no tenant FK: retiring them here leaves the
 		// sweep a row for every object to purge (ADR095).
 		if err := retireWorkspaceAttachments(ctx, tx, id); err != nil {
@@ -494,7 +499,7 @@ func (s *PGStore) DeleteTenant(ctx context.Context, id string) error {
 // StartTenantDelete records that a delete of the workspace got past its settle
 // (w9/121). The delete calls it before it revokes the members' OpenFGA tuples,
 // so from then on DeletingTenantAdmin lets the workspace's recorded admins
-// retry the delete, and no path seats anyone in it again (tenantDeleteStarted).
+// retry the delete, and no path seats anyone in it again (refuseDeletingTenant).
 // A retry keeps the first start's time. ErrNotFound when the id doesn't exist.
 func (s *PGStore) StartTenantDelete(ctx context.Context, id string) error {
 	tag, err := s.Pool.Exec(ctx,
@@ -508,8 +513,9 @@ func (s *PGStore) StartTenantDelete(ctx context.Context, id string) error {
 	return nil
 }
 
-// TenantDeleteStarted reports whether a delete of the workspace has started. A
-// workspace that does not exist has none.
+// TenantDeleteStarted reports whether the workspace is being deleted: a delete
+// of it has started, or it goes with an account whose deletion is accepted. A
+// workspace that does not exist is not.
 func (s *PGStore) TenantDeleteStarted(ctx context.Context, id string) (bool, error) {
 	return tenantDeleteStarted(ctx, s.Pool, id)
 }
@@ -532,24 +538,54 @@ func (s *PGStore) DeletingTenantAdmin(ctx context.Context, tenantID, subject str
 }
 
 // tenantDeleteStarted is TenantDeleteStarted inside a membership write's own
-// transaction: a workspace whose delete has started seats no one (w9/121).
+// transaction: a workspace that is being deleted seats no one (w9/121). An
+// accepted account deletion cannot be cancelled, and its teardown may wait for
+// an unpaid balance, so its plan counts before the teardown reaches the
+// workspace.
 func tenantDeleteStarted(ctx context.Context, q queryRower, tenantID string) (bool, error) {
 	var started bool
-	err := q.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM tenants WHERE id = $1 AND delete_started_at IS NOT NULL)`,
+	err := q.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM tenants WHERE id = $1 AND delete_started_at IS NOT NULL)
+		    OR EXISTS (SELECT 1 FROM account_deletions WHERE state != 'done'
+		               AND workspace_plan @> jsonb_build_array(jsonb_build_object('id', $1::text, 'action', 'delete')))`,
 		tenantID).Scan(&started)
 	return started, err
 }
 
+// WorkspaceBusyCode is the retryable 503 of a join that waited admissionLockWait
+// for a change to the workspace to finish.
+const WorkspaceBusyCode = "WORKSPACE_BUSY"
+
+var admissionLockWait = 5 * time.Second
+
+// admitToTenant is asked before a transaction seats someone in the workspace.
+// It takes the workspace's advisory lock, which BeginAccountDeletion holds
+// while it reads who is there, and then refuses a workspace that is being
+// deleted: either the deletion sees the new member, or the member is refused.
+//
+// The wait is bounded: a waiter holds one of the pool's connections, and
+// whoever holds the lock (WithTenantAdvisoryLock) needs the pool for its work.
+func admitToTenant(ctx context.Context, tx pgx.Tx, tenantID string) error {
+	if _, err := tx.Exec(ctx, fmt.Sprintf(`SET LOCAL lock_timeout = %d`, admissionLockWait.Milliseconds())); err != nil {
+		return err
+	}
+	if err := lockTenant(ctx, tx, tenantID); sqlState(err) == "55P03" { // lock_not_available
+		return core.NewUnavailableError(WorkspaceBusyCode, "this workspace is being changed; try again in a moment", nil)
+	} else if err != nil {
+		return err
+	}
+	return refuseDeletingTenant(ctx, tx, tenantID)
+}
+
 // refuseDeletingTenant is refuseDeletingSubject's twin for the workspace: one
-// whose delete has started seats no one, and answers as a missing one.
+// that is being deleted seats no one, and answers as a missing one.
 func refuseDeletingTenant(ctx context.Context, tx pgx.Tx, tenantID string) error {
 	deleting, err := tenantDeleteStarted(ctx, tx, tenantID)
 	if err != nil {
 		return err
 	}
 	if deleting {
-		return fmt.Errorf("workspace %s is being deleted: %w", tenantID, pgx.ErrNoRows)
+		return ErrWorkspaceDeleting
 	}
 	return nil
 }

@@ -4,6 +4,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -39,7 +40,13 @@ const refetch = vi.fn();
 function preview(overrides?: {
   delete?: { id: string; name: string; action: string }[];
   leave?: { id: string; name: string; action: string }[];
-  blocked?: { id: string; name: string; action: string }[];
+  blocked?: {
+    id: string;
+    name: string;
+    action: string;
+    reason?: string | null;
+    organizationId?: string | null;
+  }[];
 }) {
   vi.mocked(useQuery).mockReturnValue({
     data: {
@@ -116,6 +123,63 @@ describe("AccountDeletionCard", () => {
     expect(
       screen.getByRole("button", { name: "Delete my account" }),
     ).toBeDisabled();
+  });
+
+  it("groups blocked workspaces by reason and links where each is resolved", async () => {
+    const blocked = (
+      name: string,
+      reason?: string,
+      organizationId?: string,
+    ) => ({
+      id: `tea-${name}`,
+      name,
+      action: "blocked",
+      reason: reason ?? null,
+      organizationId: organizationId ?? null,
+    });
+    preview({
+      blocked: [
+        blocked("handover", "organization_primary", "org-a"),
+        blocked("team", "last_admin"),
+        blocked("unexplained"),
+        blocked("later", "a_reason_from_a_newer_api"),
+        blocked("owned", "last_organization_owner", "org-b"),
+      ],
+    });
+    render(<AccountDeletionCard />);
+
+    const groups = screen.getAllByRole("list").map((list) => ({
+      advice: list.previousElementSibling?.textContent,
+      rows: within(list)
+        .getAllByRole("link")
+        .map((link) => [
+          link.closest("li")?.firstElementChild?.textContent,
+          link.textContent,
+          link.getAttribute("href"),
+        ]),
+    }));
+    expect(groups).toEqual([
+      {
+        advice: expect.stringContaining("no other administrator"),
+        rows: [
+          ["team", "Open settings", "/w/tea-team/settings"],
+          ["unexplained", "Open settings", "/w/tea-unexplained/settings"],
+          ["later", "Open settings", "/w/tea-later/settings"],
+        ],
+      },
+      {
+        advice: expect.stringContaining(
+          "have another organization Owner join it as an admin",
+        ),
+        rows: [["handover", "Open organization members", "/org/org-a/members"]],
+      },
+      {
+        advice: expect.stringContaining(
+          "Make someone else an organization Owner",
+        ),
+        rows: [["owned", "Open organization members", "/org/org-b/members"]],
+      },
+    ]);
   });
 
   it("clears local account state and reaches the terminal page after acceptance", async () => {

@@ -27,7 +27,13 @@ Every verb begins with the normal `can_view` Core authorization check. It then r
 | `ACCOUNT_DELETION_UNAVAILABLE` | 503 | a required deletion dependency is unavailable |
 | `BILLING_BALANCE_DUE` | 409 | charging a workspace's unbilled usage failed; see § Settle before delete |
 
-`ACCOUNT_DELETION_BLOCKED` includes workspace ids and display names, never Kratos identity ids. Its guidance is to promote another member, remove the other members, or delete the workspace first.
+`ACCOUNT_DELETION_BLOCKED` includes workspace ids and display names, never Kratos identity ids. Each blocked row, in the preview and in the refusal's `workspaces`, carries a `reason`, and `organizationId` when the reason is about the workspace's organization (added 2026-12-24; both are nullable on GraphQL and absent from REST rows that do not block). The message and the dashboard say what to do about each reason present:
+
+| `reason` | what unblocks it |
+| --- | --- |
+| `last_admin` | promote another member, remove the other members, or delete the workspace |
+| `organization_primary` | promote another member of the primary, or another organization Owner joins it as admin; the only Owner makes someone else an Owner first |
+| `last_organization_owner` | make someone else an organization Owner |
 
 ### Workspace disposition
 
@@ -38,6 +44,18 @@ Preview and the intent transaction apply the same matrix. The transaction locks 
 | caller is the only member | `delete` | invoke existing `workspaces.Service` teardown, including external purgers |
 | another admin remains | `leave` | revoke OpenFGA membership, remove the member row and member-cascaded data; clear `tenants.owner_identity_id` if it names the caller |
 | other members remain, but none is another admin | `blocked` | write nothing destructive; return `ACCOUNT_DELETION_BLOCKED` with actionable workspace details |
+
+An organization ([ADR115](ADR115-organizations.md)) other people use outlives the account and keeps an Owner (added 2026-12-24). After the matrix, for each organization the caller belongs to:
+
+| organization state | effect on the plan |
+| --- | --- |
+| every workspace in it goes with this account, and it has no other Owner | none: the organization goes with the account, its primary last |
+| otherwise, and the primary would be deleted or is blocked | the primary is `blocked`, `organization_primary` |
+| otherwise, and the caller is its only Owner | the primary is `blocked`, `last_organization_owner`, listed even when the caller is not in it |
+
+The one who stays has to stay: an admin or Owner whose own account deletion is accepted counts neither here nor when another admin or Owner is demoted, removed or leaves. The transaction takes each organization's lock after the workspace locks, so of two Owners who delete at the same moment one is accepted and the other is blocked.
+
+From the moment a deletion is accepted, its `delete` workspaces take no one in: accepting an invite, joining through the organization, a role change and a transfer into an organization that ends with it are refused as `404`; an invite answers `INVITE_INVALID`, "the workspace this invite is for is being deleted" (or "the organization"). A join that commits first is seen by the transaction, which then blocks. A join waits at most 5 seconds for another change to the workspace, then answers the retryable `503 WORKSPACE_BUSY`. So the plan stays true while the worker carries it out, and the worker never refuses a workspace on organization grounds. Its teardown removes the organization's OpenFGA tuples and audit-log keys with a primary, and records a deleted secondary in the surviving organization's log; plans stored in another order finish the same way.
 
 This is deletion-specific offboarding, not general workspace ownership transfer. A surviving workspace is administered by its remaining admin; an owner-identity binding is an onboarding uniqueness key and is cleared rather than reassigned.
 

@@ -65,6 +65,10 @@ var (
 	// ErrAccountDeletionPending is returned by membership writers after they
 	// serialize with a newly committed account-deletion intent.
 	ErrAccountDeletionPending = errors.New("account deletion pending")
+	// ErrWorkspaceDeleting refuses seating someone in a workspace that is being
+	// deleted (refuseDeletingTenant). It is an ErrNotFound, as a workspace that
+	// is already gone answers.
+	ErrWorkspaceDeleting = fmt.Errorf("workspace is being deleted: %w", ErrNotFound)
 	// ErrWorkspaceGone reports that a write lost a race with the workspace's own
 	// deletion: the row it would have referenced is already gone. It is narrower
 	// than ErrNotFound on purpose — callers acknowledge it as a no-op instead of
@@ -1349,6 +1353,9 @@ func (s *PGStore) AddMember(ctx context.Context, subject, tenantID, role string)
 			return err
 		}
 		if err := refuseDeletingSubject(ctx, tx, subject); err != nil {
+			return err
+		}
+		if err := admitToTenant(ctx, tx, tenantID); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `

@@ -26,9 +26,11 @@ import (
 var dispositionType = graphql.NewObject(graphql.ObjectConfig{
 	Name: "AccountWorkspaceDisposition",
 	Fields: graphql.Fields{
-		"id":     gqlutil.ReqStrField(func(v store.AccountWorkspaceDisposition) any { return v.ID }),
-		"name":   gqlutil.ReqStrField(func(v store.AccountWorkspaceDisposition) any { return v.Name }),
-		"action": gqlutil.ReqStrField(func(v store.AccountWorkspaceDisposition) any { return v.Action }),
+		"id":             gqlutil.ReqStrField(func(v store.AccountWorkspaceDisposition) any { return v.ID }),
+		"name":           gqlutil.ReqStrField(func(v store.AccountWorkspaceDisposition) any { return v.Name }),
+		"action":         gqlutil.ReqStrField(func(v store.AccountWorkspaceDisposition) any { return v.Action }),
+		"reason":         gqlutil.OptionalStrField(func(v store.AccountWorkspaceDisposition) any { return v.Reason }),
+		"organizationId": gqlutil.OptionalStrField(func(v store.AccountWorkspaceDisposition) any { return v.OrganizationID }),
 	},
 })
 

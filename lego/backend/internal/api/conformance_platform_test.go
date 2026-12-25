@@ -109,19 +109,15 @@ func (s *conformMembersStore) CountTenantMembers(_ context.Context, tenantID str
 	return len(s.members), nil
 }
 
-func (s *conformMembersStore) CountTenantAdmins(_ context.Context, tenantID string) (int, error) {
+func (s *conformMembersStore) OtherAdminRemains(_ context.Context, tenantID, subject string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if tenantID != s.ws.ID {
-		return 0, nil
-	}
-	n := 0
-	for _, m := range s.members {
-		if m.Role == "admin" {
-			n++
+	for id, m := range s.members {
+		if tenantID == s.ws.ID && id != subject && m.Role == "admin" {
+			return true, nil
 		}
 	}
-	return n, nil
+	return false, nil
 }
 
 func (s *conformMembersStore) TenantOwnerSubject(context.Context, string) (string, error) {

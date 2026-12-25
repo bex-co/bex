@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"html"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -202,14 +203,33 @@ func (s *Service) previewForSubject(ctx context.Context, subject string) (Previe
 	return out, machineSubjects, nil
 }
 
+// blockedAdvice is what to do about each reason a workspace blocks, in the
+// order the message gives them.
+var blockedAdvice = []struct{ reason, advice string }{
+	{store.AccountBlockedLastAdmin,
+		"Promote another workspace member to admin, remove the other members, or delete the blocking workspace first."},
+	{store.AccountBlockedOrganizationPrimary,
+		"An organization's primary workspace stays with the organization: promote another member of it to admin or have another Organization Owner join it as an admin first, and make someone else an Owner if you are the only one."},
+	{store.AccountBlockedLastOrganizationOwner,
+		"You are an organization's only Owner: make someone else an Organization Owner first."},
+}
+
 func blockedError(rows []store.AccountWorkspaceDisposition) error {
+	var advice []string
+	for _, a := range blockedAdvice {
+		if slices.ContainsFunc(rows, func(row store.AccountWorkspaceDisposition) bool { return row.Reason == a.reason }) {
+			advice = append(advice, a.advice)
+		}
+	}
 	workspaces := make([]map[string]string, 0, len(rows))
 	for _, row := range rows {
-		workspaces = append(workspaces, map[string]string{"id": row.ID, "name": row.Name})
+		workspace := map[string]string{"id": row.ID, "name": row.Name, "reason": row.Reason}
+		if row.OrganizationID != "" {
+			workspace["organizationId"] = row.OrganizationID
+		}
+		workspaces = append(workspaces, workspace)
 	}
-	return core.NewConflictError(CodeBlocked,
-		"Promote another workspace member to admin, remove the other members, or delete the blocking workspace first.",
-		map[string]any{"workspaces": workspaces})
+	return core.NewConflictError(CodeBlocked, strings.Join(advice, " "), map[string]any{"workspaces": workspaces})
 }
 
 func (s *Service) Request(ctx context.Context, confirmation string) (DeletionView, error) {

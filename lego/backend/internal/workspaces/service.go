@@ -2012,22 +2012,17 @@ func (s *Service) Delete(ctx context.Context, id, confirmName string) error {
 }
 
 // deleteConfirmed is Delete once its caller is admitted: the confirmation, the
-// organization guard, the teardown, and the organization's record of it. The
-// operators' verb (OperatorDeleteHandler) shares it, so the two cannot drift;
+// organization guard and the teardown. The operators' verb
+// (OperatorDeleteHandler) shares it, so the two cannot drift;
 // only Delete refuses a primary that is alone (refusePrimaryDelete).
 func (s *Service) deleteConfirmed(ctx context.Context, t store.Tenant, confirmName string) error {
 	if want := DeleteConfirmation(t.Label()); confirmName != want {
 		return fmt.Errorf("%w: confirmation must be %q", core.ErrBadRequest, want)
 	}
-	org, err := s.guardOrganizationDelete(ctx, t)
-	if err != nil {
+	if err := s.guardOrganizationDelete(ctx, t); err != nil {
 		return err
 	}
-	if err := s.deleteWorkspace(ctx, t.ID); err != nil {
-		return err
-	}
-	s.recordOrganizationDelete(ctx, org, t)
-	return nil
+	return s.deleteWorkspace(ctx, t.ID)
 }
 
 // deletingAdmin is Delete's decision once OpenFGA has refused the caller: is
@@ -2044,6 +2039,9 @@ func (s *Service) deletingAdmin(ctx context.Context, workspaceID, subject string
 // workspace teardown used by the public Delete verb. It intentionally is not a
 // Service verb: only the accounts worker receives it from the composition root,
 // and public callers must still pass Delete's authorization and confirmation.
+// It asks no organization guard: the deletion was accepted with one
+// (store.BeginAccountDeletion), and a refusal here would leave a person who can
+// neither sign in nor cancel.
 type AccountTeardown struct{ Service *Service }
 
 func (a AccountTeardown) Delete(ctx context.Context, id string) error {
@@ -2113,9 +2111,14 @@ func (s *Service) deleteWorkspace(ctx context.Context, id string) error {
 	if err := runPurgers(ctx, s.PreCascadePurgers, id); err != nil {
 		return err
 	}
+	org, err := s.leaveOrganization(ctx, id)
+	if err != nil {
+		return err
+	}
 	if err := s.Store.DeleteTenant(ctx, id); err != nil {
 		return mapStoreErr(err)
 	}
+	s.recordOrganizationDelete(ctx, org)
 	if s.Kick != nil {
 		s.Kick()
 	}

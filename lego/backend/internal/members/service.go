@@ -202,7 +202,7 @@ type MembersStore interface {
 	ListTenantMembers(ctx context.Context, tenantID string) ([]store.TenantMember, error)
 	GetTenantMember(ctx context.Context, tenantID, subject string) (store.TenantMember, error)
 	CountTenantMembers(ctx context.Context, tenantID string) (int, error)
-	CountTenantAdmins(ctx context.Context, tenantID string) (int, error)
+	OtherAdminRemains(ctx context.Context, tenantID, subject string) (bool, error)
 	// TenantOwnerSubject is the workspace's onboarding owner binding, "" when
 	// unset (every workspace minted through CreateWorkspace rather than first
 	// login, or one whose creator was removed, demoted or left). The member
@@ -1237,6 +1237,8 @@ func inviteRef(ref InviteRef) (InviteRef, error) {
 
 func mapAcceptInviteErr(err error) error {
 	switch {
+	case errors.Is(err, store.ErrWorkspaceDeleting):
+		return core.NewNotFoundError(InviteErrorInvalid, "the workspace this invite is for is being deleted", nil)
 	case errors.Is(err, store.ErrNotFound):
 		return core.NewNotFoundError(InviteErrorInvalid, "invite is invalid", nil)
 	case errors.Is(err, store.ErrInviteEmailMismatch):
@@ -1393,7 +1395,7 @@ func (s *Service) ChangeRole(ctx context.Context, workspaceID, member, role stri
 			return MemberView{}, err
 		}
 	}
-	if err := s.guardLastAdmin(ctx, workspaceID, m.Role, role, lastAdminRoleChange); err != nil {
+	if err := s.guardLastAdmin(ctx, workspaceID, subject, m.Role, role, lastAdminRoleChange); err != nil {
 		return MemberView{}, err
 	}
 	if err := s.Store.UpdateMemberRole(ctx, workspaceID, subject, role); err != nil {
@@ -1585,7 +1587,7 @@ func (s *Service) Remove(ctx context.Context, workspaceID, member string) error 
 	if err := guardKeyCreatorRole(creatorRole, m.Role, m.Role); err != nil {
 		return err
 	}
-	if err := s.guardLastAdmin(ctx, workspaceID, m.Role, "", lastAdminRemove); err != nil {
+	if err := s.guardLastAdmin(ctx, workspaceID, subject, m.Role, "", lastAdminRemove); err != nil {
 		return err
 	}
 	revokedKeys, err := s.endMembership(ctx, workspaceID, subject, m.Role, lastAdminRemove)
@@ -1698,7 +1700,7 @@ func (s *Service) LeaveWorkspace(ctx context.Context, workspaceID string) error 
 	if err := guardMachine(m); err != nil {
 		return err
 	}
-	if err := s.guardLastAdmin(ctx, workspaceID, m.Role, "", lastAdminLeave); err != nil {
+	if err := s.guardLastAdmin(ctx, workspaceID, id.Subject, m.Role, "", lastAdminLeave); err != nil {
 		return err
 	}
 	revokedKeys, err := s.endMembership(ctx, workspaceID, id.Subject, m.Role, lastAdminLeave)
@@ -1996,23 +1998,25 @@ func errLastAdmin(msg string) error {
 
 // guardLastAdmin refuses a change that would leave a workspace with zero admins:
 // demoting (newRole != "admin") or removing (newRole == "") its only admin,
-// with msg. A change that keeps or adds an admin is always allowed.
-func (s *Service) guardLastAdmin(ctx context.Context, workspaceID, currentRole, newRole, msg string) error {
+// with msg. A change that keeps or adds an admin is always allowed. It asks the
+// store's own rule, so what it lets through the store refuses only when a race
+// was lost.
+func (s *Service) guardLastAdmin(ctx context.Context, workspaceID, subject, currentRole, newRole, msg string) error {
 	if currentRole != "admin" || newRole == "admin" {
 		return nil
 	}
-	admins, err := s.Store.CountTenantAdmins(ctx, workspaceID)
+	remains, err := s.Store.OtherAdminRemains(ctx, workspaceID, subject)
 	if err != nil {
 		return err
 	}
-	if admins <= 1 {
+	if !remains {
 		return errLastAdmin(msg)
 	}
 	return nil
 }
 
 // mapLastAdminErr is mapStoreErr for a write the store refuses as the last
-// admin's (its in-transaction count, the backstop for a race the service guard
+// admin's (its in-transaction check, the backstop for a race the service guard
 // lost), answering with the verb's msg as guardLastAdmin does.
 func mapLastAdminErr(err error, msg string) error {
 	if errors.Is(err, store.ErrLastAdmin) {
@@ -2164,6 +2168,8 @@ func (s *Service) newInviteToken() (string, error) {
 // adapters map to status codes — the same mapping the workspaces feature uses.
 func mapStoreErr(err error) error {
 	switch {
+	case errors.Is(err, store.ErrWorkspaceDeleting):
+		return core.NewNotFoundError(core.NotFoundCode, "this workspace is being deleted", nil)
 	case errors.Is(err, store.ErrNotFound):
 		return store.MapError(err)
 	case errors.Is(err, store.ErrLastAdmin):

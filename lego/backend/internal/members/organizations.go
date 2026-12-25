@@ -46,6 +46,7 @@ type OrganizationStore interface {
 	SubjectOrganizationWorkspaces(ctx context.Context, orgID, subject string) ([]string, error)
 	OrganizationMemberWorkspaces(ctx context.Context, orgID string) (map[string][]store.OrganizationMemberWorkspace, error)
 	SetOrganizationMemberRole(ctx context.Context, orgID, subject, role string) (string, error)
+	OtherOwnerRemains(ctx context.Context, orgID, subject string) (bool, error)
 	RemoveOrganizationMember(ctx context.Context, orgID, subject string) error
 	GetOrganization(ctx context.Context, id string) (store.Organization, error)
 	CreateOrganizationInvite(ctx context.Context, orgID, email, role, token, invitedBy string, expiresAt time.Time) (store.OrganizationInvite, error)
@@ -581,6 +582,9 @@ func (s *Service) AcceptOrganizationInvite(ctx context.Context, ref InviteRef) (
 	}
 	inv, joined, err := orgs.AcceptOrganizationInvite(ctx, ref, id.Subject, email)
 	if err != nil {
+		if errors.Is(err, store.ErrWorkspaceDeleting) {
+			return AcceptedOrganizationInviteView{}, core.NewNotFoundError(InviteErrorInvalid, "the organization this invite is for is being deleted", nil)
+		}
 		return AcceptedOrganizationInviteView{}, mapAcceptInviteErr(err)
 	}
 	if joined {
@@ -787,17 +791,11 @@ func (s *Service) RemoveFromOrganization(ctx context.Context, orgID, member stri
 		return mapStoreErr(err)
 	}
 	if m.Role == core.OrgRoleOwner {
-		owners := 0
-		members, err := orgs.ListOrganizationMembers(ctx, orgID)
+		remains, err := orgs.OtherOwnerRemains(ctx, orgID, subject)
 		if err != nil {
 			return err
 		}
-		for _, om := range members {
-			if om.Role == core.OrgRoleOwner {
-				owners++
-			}
-		}
-		if owners <= 1 {
+		if !remains {
 			return mapOrganizationErr(store.ErrLastOwner, orgID, subject)
 		}
 	}
@@ -812,7 +810,7 @@ func (s *Service) RemoveFromOrganization(ctx context.Context, orgID, member stri
 		if err != nil {
 			return mapStoreErr(err)
 		}
-		if err := s.guardLastAdmin(ctx, ws, wm.Role, "", lastAdminRemove); err != nil {
+		if err := s.guardLastAdmin(ctx, ws, subject, wm.Role, "", lastAdminRemove); err != nil {
 			return core.NewConflictError(core.CodeOrganizationMemberLastAdmin,
 				"they are the last admin of an organization workspace; make someone else its admin first",
 				map[string]any{"organizationId": orgID, "workspaceId": ws})

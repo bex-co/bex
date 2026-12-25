@@ -211,16 +211,15 @@ func (f *fakeStore) TenantOwnerSubject(_ context.Context, _ string) (string, err
 	return f.ownerSubject, nil
 }
 
-// CountTenantAdmins counts people, as PGStore's `kind = 'user'` does: an API
+// OtherAdminRemains asks for a person, as PGStore's `kind = 'user'` does: an API
 // key's admin binding is no admin who could administer the workspace.
-func (f *fakeStore) CountTenantAdmins(_ context.Context, _ string) (int, error) {
-	n := 0
-	for _, m := range f.members {
-		if m.Role == "admin" && m.Kind != store.MemberKindMachine {
-			n++
+func (f *fakeStore) OtherAdminRemains(_ context.Context, _, subject string) (bool, error) {
+	for s, m := range f.members {
+		if s != subject && m.Role == "admin" && m.Kind != store.MemberKindMachine {
+			return true, nil
 		}
 	}
-	return n, nil
+	return false, nil
 }
 
 func (f *fakeStore) UpdateMemberRole(_ context.Context, _, subject, role string) error {

@@ -55,6 +55,11 @@ const koAuth: Record<string, string> = {
   "auth.deleteAccountBlockedDescription":
     "아래 워크스페이스에는 다른 멤버가 있지만 다른 관리자는 없습니다. 계정을 삭제하기 전에 다른 멤버를 관리자로 승격하거나, 다른 멤버를 제거하거나, 워크스페이스를 삭제하세요.",
   "auth.deleteAccountBlockedAction": "설정 열기",
+  "auth.deleteAccountBlockedOrganizationPrimary":
+    "아래 워크스페이스는 다른 사람이 아직 사용하는 조직의 기본 워크스페이스입니다. 계정을 삭제하기 전에 그 워크스페이스의 다른 멤버를 관리자로 승격하거나, 조직의 다른 소유자가 해당 워크스페이스에 관리자로 참여하게 하세요. 소유자가 나뿐이라면 먼저 다른 사람을 소유자로 지정하세요.",
+  "auth.deleteAccountBlockedLastOrganizationOwner":
+    "아래 워크스페이스의 조직에는 나 외에 다른 소유자가 없습니다. 계정을 삭제하기 전에 다른 사람을 조직 소유자로 지정하세요.",
+  "auth.deleteAccountBlockedOrganizationAction": "조직 멤버 열기",
   "auth.deleteAccountConfirmLabel": "확인하려면 아래에 {phrase} 를 입력하세요.",
   "auth.deleteAccountSubmit": "내 계정 삭제",
   "auth.deleteAccountErrorTitle": "계정 삭제를 시작하지 못했습니다",

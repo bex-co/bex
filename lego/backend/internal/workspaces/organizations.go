@@ -557,6 +557,18 @@ func (s *Service) ownedOrganization(ctx context.Context, orgID string) (Organiza
 	return orgs, o, err
 }
 
+// dropLoginSettings drops this replica's cached login settings of the org and of
+// these workspaces of it.
+func (s *Service) dropLoginSettings(orgID string, workspaces []store.Tenant) {
+	if s.TwoFactorChanged == nil {
+		return
+	}
+	s.TwoFactorChanged(core.OrganizationObject(orgID))
+	for _, w := range workspaces {
+		s.TwoFactorChanged(w.ID)
+	}
+}
+
 // organizationLoginChanged drops this replica's cached login settings of the
 // org and of each of its workspaces (other replicas within the gate's TTL).
 // The setting is saved by now, so workspaces that cannot be listed wait for the
@@ -565,14 +577,11 @@ func (s *Service) organizationLoginChanged(ctx context.Context, orgs Organizatio
 	if s.TwoFactorChanged == nil {
 		return
 	}
-	s.TwoFactorChanged(core.OrganizationObject(orgID))
 	workspaces, err := orgs.ListOrganizationWorkspaces(ctx, orgID)
 	if err != nil {
 		log.Printf("workspaces: list the workspaces of %s after a login setting changed: %v", orgID, err)
 	}
-	for _, t := range workspaces {
-		s.TwoFactorChanged(t.ID)
-	}
+	s.dropLoginSettings(orgID, workspaces)
 }
 
 // planChangeOrganization is the org whose plan workspace t's plan is, for a
@@ -680,30 +689,25 @@ func (s *Service) changeOrganizationPlan(ctx context.Context, orgs OrganizationS
 		}
 		return WorkspaceView{}, mapStoreErr(err)
 	}
-	if s.TwoFactorChanged != nil {
-		s.TwoFactorChanged(core.OrganizationObject(o.ID))
-		s.TwoFactorChanged(nt.ID)
-		for _, w := range workspaces {
-			if w.ID != nt.ID {
-				s.TwoFactorChanged(w.ID)
-			}
-		}
+	s.dropLoginSettings(o.ID, workspaces)
+	// The keys already read nothing: their reads need the org. So a failure is
+	// not returned over a downgrade that happened.
+	if err := s.purgeOrganizationKeys(ctx, o.ID); err != nil {
+		log.Printf("workspaces: after a downgrade: %v", err)
 	}
-	s.purgeOrganizationKeys(ctx, o.ID)
 	return view(nt, "admin"), nil
 }
 
-// purgeOrganizationKeys revokes the audit-log keys of an org that just ended
-// (w1/m657, ADR115 D11). They already read nothing: their reads need the org.
-// So a failure is logged, not returned over a downgrade or delete that
-// happened.
-func (s *Service) purgeOrganizationKeys(ctx context.Context, orgID string) {
+// purgeOrganizationKeys revokes the audit-log keys of an org that is ending
+// (w1/m657, ADR115 D11).
+func (s *Service) purgeOrganizationKeys(ctx context.Context, orgID string) error {
 	if s.OrganizationKeys == nil {
-		return
+		return nil
 	}
 	if err := s.OrganizationKeys.PurgeOrganization(ctx, orgID); err != nil {
-		log.Printf("workspaces: revoking the API keys of ended organization %s: %v", orgID, err)
+		return fmt.Errorf("organization %s: revoking its API keys: %w", orgID, err)
 	}
+	return nil
 }
 
 // downgradePreconditions lists Render's preconditions for downgrading the
@@ -971,11 +975,13 @@ func (x OrganizationTransfer) Move(ctx context.Context, workspaceID, orgID strin
 	return plan, nil
 }
 
-// organizationDelete is what deleting an org workspace changes in its org:
-// the org it leaves, and the tuples that go with it.
+// organizationDelete is what deleting a workspace changed in its org: the
+// workspace that left it and, when that was the primary, the org's other
+// workspaces, which outlive it. A standalone workspace's is the zero value.
 type organizationDelete struct {
-	org     store.Organization
-	deletes []core.Tuple
+	org       store.Organization
+	workspace store.Tenant
+	orphans   []store.Tenant
 }
 
 // refusePrimaryDelete is Delete's rule for an org's primary, which ends the org
@@ -994,52 +1000,91 @@ func (s *Service) refusePrimaryDelete(ctx context.Context, t store.Tenant) error
 	return nil
 }
 
-// guardOrganizationDelete reads what a delete changes in the workspace's org.
-// Only the operators' delete brings it a primary (refusePrimaryDelete): one
-// with secondaries is refused (ADR115 D3), and one that is alone takes its org
-// with it (the rows cascade), so the members' org tuples are read here, before
-// they are gone. A standalone workspace answers a zero value.
-func (s *Service) guardOrganizationDelete(ctx context.Context, t store.Tenant) (organizationDelete, error) {
+// guardOrganizationDelete refuses deleting a primary whose org still has other
+// workspaces (ADR115 D3). Only the operators' delete brings it a primary
+// (refusePrimaryDelete).
+func (s *Service) guardOrganizationDelete(ctx context.Context, t store.Tenant) error {
 	orgs, ok := s.organizations()
 	if !ok || t.OrganizationID == "" {
+		return nil
+	}
+	o, err := orgs.GetOrganization(ctx, t.OrganizationID)
+	if err != nil {
+		return mapStoreErr(err)
+	}
+	if t.ID != o.PrimaryWorkspaceID {
+		return nil
+	}
+	workspaces, err := orgs.ListOrganizationWorkspaces(ctx, o.ID)
+	if err != nil {
+		return err
+	}
+	if len(workspaces) > 1 {
+		return core.NewConflictError(core.CodeOrganizationPrimaryHasWorkspaces,
+			"delete the organization's other workspaces before its primary workspace",
+			map[string]any{"organizationId": o.ID, "workspaces": len(workspaces) - 1})
+	}
+	return nil
+}
+
+// leaveOrganization takes a workspace out of its org just before its row goes:
+// the workspace's org tuples and, for a primary, everything the org's end
+// leaves behind, since the org's rows cascade with it: every org tuple and the
+// org's audit-log keys. Both come before the rows, which name them, so a
+// failure is retried with the rest of the teardown. A primary may still have
+// other workspaces here: the stored plan of an account deletion may list it
+// first.
+func (s *Service) leaveOrganization(ctx context.Context, id string) (organizationDelete, error) {
+	orgs, ok := s.organizations()
+	if !ok {
+		return organizationDelete{}, nil
+	}
+	t, err := s.Store.GetTenant(ctx, id)
+	if err != nil {
+		return organizationDelete{}, mapStoreErr(err)
+	}
+	if t.OrganizationID == "" {
 		return organizationDelete{}, nil
 	}
 	o, err := orgs.GetOrganization(ctx, t.OrganizationID)
 	if err != nil {
 		return organizationDelete{}, mapStoreErr(err)
 	}
-	d := organizationDelete{org: o, deletes: []core.Tuple{core.OrgWorkspaceTuple(o.ID, t.ID), core.OrgPublicTuple(o.ID, t.ID)}}
-	if t.ID != o.PrimaryWorkspaceID {
-		return d, nil
+	d := organizationDelete{org: o, workspace: t}
+	tuples := []core.Tuple{core.OrgWorkspaceTuple(o.ID, t.ID), core.OrgPublicTuple(o.ID, t.ID)}
+	ends := t.ID == o.PrimaryWorkspaceID
+	if ends {
+		members, err := orgs.ListOrganizationMembers(ctx, o.ID)
+		if err != nil {
+			return organizationDelete{}, err
+		}
+		workspaces, err := orgs.ListOrganizationWorkspaces(ctx, o.ID)
+		if err != nil {
+			return organizationDelete{}, err
+		}
+		d.orphans = slices.DeleteFunc(workspaces, func(w store.Tenant) bool { return w.ID == t.ID })
+		tuples = append(tuples, organizationTuples(store.OrganizationTuples{Organization: o, Members: members, Workspaces: d.orphans})...)
 	}
-	workspaces, err := orgs.ListOrganizationWorkspaces(ctx, o.ID)
-	if err != nil {
-		return organizationDelete{}, err
+	if err := core.WriteOrgTuples(ctx, s.OrgTuples, nil, tuples); err != nil {
+		return organizationDelete{}, fmt.Errorf("organization %s: removing the grants of workspace %s: %w", o.ID, t.ID, err)
 	}
-	if len(workspaces) > 1 {
-		return organizationDelete{}, core.NewConflictError(core.CodeOrganizationPrimaryHasWorkspaces,
-			"delete the organization's other workspaces before its primary workspace",
-			map[string]any{"organizationId": o.ID, "workspaces": len(workspaces) - 1})
-	}
-	members, err := orgs.ListOrganizationMembers(ctx, o.ID)
-	if err != nil {
-		return organizationDelete{}, err
-	}
-	for _, m := range members {
-		d.deletes = append(d.deletes, core.OrgRoleTuple(o.ID, m.Subject, m.Role))
+	if ends {
+		if err := s.purgeOrganizationKeys(ctx, o.ID); err != nil {
+			return organizationDelete{}, err
+		}
 	}
 	return d, nil
 }
 
 // recordOrganizationDelete records Render's DeleteWorkspaceEvent in the org's
-// log and drops the deleted workspace's org tuples.
-func (s *Service) recordOrganizationDelete(ctx context.Context, d organizationDelete, t store.Tenant) {
+// log and, once a primary took its org with it, drops this replica's cached
+// login settings of the org and of the workspaces it no longer rules.
+func (s *Service) recordOrganizationDelete(ctx context.Context, d organizationDelete) {
 	if d.org.ID == "" {
 		return
 	}
-	s.RecordOrganizationEvent(ctx, core.AuditVerbOrgWorkspaceDeleted, d.org.ID, core.OrganizationAudit{Target: core.WorkspaceObject(t.ID), TargetName: t.Label()})
-	s.writeOrgTuples(ctx, nil, d.deletes)
-	if t.ID == d.org.PrimaryWorkspaceID {
-		s.purgeOrganizationKeys(ctx, d.org.ID) // the org's rows cascaded with its primary
+	s.RecordOrganizationEvent(ctx, core.AuditVerbOrgWorkspaceDeleted, d.org.ID, core.OrganizationAudit{Target: core.WorkspaceObject(d.workspace.ID), TargetName: d.workspace.Label()})
+	if d.workspace.ID == d.org.PrimaryWorkspaceID {
+		s.dropLoginSettings(d.org.ID, d.orphans)
 	}
 }

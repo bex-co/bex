@@ -213,6 +213,23 @@ const enAuth: Record<string, TranslationEntry> = {
     message: "Open settings",
     description: "Link to resolve an account deletion workspace blocker",
   },
+  "auth.deleteAccountBlockedOrganizationPrimary": {
+    message:
+      "Each workspace below is the primary workspace of an organization others still use. Promote another member of it to admin, or have another organization Owner join it as an admin, before deleting your account. If you are the only Owner, make someone else an Owner first.",
+    description:
+      "Account deletion blocker guidance: the workspace holds an organization other people use",
+  },
+  "auth.deleteAccountBlockedLastOrganizationOwner": {
+    message:
+      "The organization of each workspace below has no Owner but you. Make someone else an organization Owner before deleting your account.",
+    description:
+      "Account deletion blocker guidance: the organization would be left without an Owner",
+  },
+  "auth.deleteAccountBlockedOrganizationAction": {
+    message: "Open organization members",
+    description:
+      "Link to the organization's Members page, where its Owners are chosen",
+  },
   "auth.deleteAccountConfirmLabel": {
     message: "Type {phrase} below to confirm.",
     description: "Exact account deletion confirmation prompt",

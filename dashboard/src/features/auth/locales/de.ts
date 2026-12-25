@@ -58,6 +58,12 @@ const deAuth: Record<string, string> = {
   "auth.deleteAccountBlockedDescription":
     "Jeder Workspace unten hat weitere Mitglieder, aber keinen weiteren Admin. Befördere ein anderes Mitglied, entferne die anderen Mitglieder oder lösche den Workspace, bevor du dein Konto löschst.",
   "auth.deleteAccountBlockedAction": "Einstellungen öffnen",
+  "auth.deleteAccountBlockedOrganizationPrimary":
+    "Jeder Workspace unten ist der primäre Workspace einer Organisation, die andere noch nutzen. Mach ein anderes Mitglied dort zum Admin oder lass einen anderen Inhaber der Organisation dem Workspace als Admin beitreten, bevor du dein Konto löschst. Bist du der einzige Inhaber, mach zuerst jemand anderen zum Inhaber.",
+  "auth.deleteAccountBlockedLastOrganizationOwner":
+    "Die Organisation jedes Workspace unten hat außer dir keinen Inhaber. Mach jemand anderen zum Inhaber der Organisation, bevor du dein Konto löschst.",
+  "auth.deleteAccountBlockedOrganizationAction":
+    "Mitglieder der Organisation öffnen",
   "auth.deleteAccountConfirmLabel": "Gib unten {phrase} zur Bestätigung ein.",
   "auth.deleteAccountSubmit": "Mein Konto löschen",
   "auth.deleteAccountErrorTitle":

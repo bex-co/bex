@@ -57,6 +57,11 @@ const jaAuth: Record<string, string> = {
   "auth.deleteAccountBlockedDescription":
     "以下の各ワークスペースには他のメンバーがいますが、他の管理者がいません。アカウントを削除する前に、別のメンバーを昇格するか、他のメンバーを削除するか、ワークスペースを削除してください。",
   "auth.deleteAccountBlockedAction": "設定を開く",
+  "auth.deleteAccountBlockedOrganizationPrimary":
+    "以下の各ワークスペースは、他の人がまだ使っている組織のプライマリワークスペースです。アカウントを削除する前に、そのワークスペースの別のメンバーを管理者に昇格するか、組織の別のオーナーに、そのワークスペースへ管理者として参加してもらってください。オーナーがあなただけの場合は、先に別の人をオーナーにしてください。",
+  "auth.deleteAccountBlockedLastOrganizationOwner":
+    "以下の各ワークスペースの組織には、あなた以外のオーナーがいません。アカウントを削除する前に、別の人を組織オーナーにしてください。",
+  "auth.deleteAccountBlockedOrganizationAction": "組織のメンバーを開く",
   "auth.deleteAccountConfirmLabel":
     "確認するには、下に {phrase} と入力してください。",
   "auth.deleteAccountSubmit": "アカウントを削除する",
