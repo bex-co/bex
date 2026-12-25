@@ -411,18 +411,7 @@ func (s *Service) planMembership(ctx context.Context, id string, resourceIDs []s
 // where it was, newest first, and only those: the others may have been placed
 // by a concurrent request since.
 func (s *Service) applyMembership(ctx context.Context, writes ...membershipWrite) error {
-	type applied struct {
-		w membershipWrite
-		k memberKind
-	}
-	var done []applied
-	reverse := func(w membershipWrite, failed string, cause error) error {
-		var kept []string
-		for _, d := range slices.Backward(done) {
-			kept = append(kept, s.reverseKind(d.w.ctx, d.k, d.w.e.ID)...)
-		}
-		return membershipInterrupted(w.e.ID, kept, failed, cause)
-	}
+	var done []appliedKind
 	changedWrite := make([]bool, len(writes))
 	for wi, w := range writes {
 		var stamped []memberRules
@@ -434,12 +423,12 @@ func (s *Service) applyMembership(ctx context.Context, writes ...membershipWrite
 			var failed string
 			var err error
 			e, k.changed, failed, err = s.changeKind(w.ctx, k, w.id, k.requested, w.add)
-			done = append(done, applied{w, k})
+			done = append(done, appliedKind{w, k})
 			if !k.services && len(k.changed) > 0 {
 				changedWrite[wi] = true
 			}
 			if err != nil {
-				return reverse(w, failed, err)
+				return s.reverseMembership(done, w.e.ID, failed, err)
 			}
 			if _, layered := k.idx.(layeredIndex); w.add && (k.services || layered) {
 				stamped = append(stamped, rulesOf(e))
@@ -447,7 +436,7 @@ func (s *Service) applyMembership(ctx context.Context, writes ...membershipWrite
 		}
 		if len(stamped) > 0 {
 			if err := s.settle(w.ctx, w.e.ID, stamped...); err != nil {
-				return reverse(w, "", err)
+				return s.reverseMembership(done, w.e.ID, "", err)
 			}
 		}
 	}
@@ -457,6 +446,25 @@ func (s *Service) applyMembership(ctx context.Context, writes ...membershipWrite
 		}
 	}
 	return nil
+}
+
+// appliedKind is one kind of a write that applyMembership has applied, at least
+// in part.
+type appliedKind struct {
+	w membershipWrite
+	k memberKind
+}
+
+// reverseMembership undoes what a request has applied, newest first, once its
+// write on environment environmentID met cause, at member failed when one
+// member's change did. It answers cause, or names the members it could not
+// return.
+func (s *Service) reverseMembership(done []appliedKind, environmentID, failed string, cause error) error {
+	var kept []string
+	for _, d := range slices.Backward(done) {
+		kept = append(kept, s.reverseKind(d.w.ctx, d.k, d.w.e.ID)...)
+	}
+	return membershipInterrupted(environmentID, kept, failed, cause)
 }
 
 // memberKind is one member kind of a ChangeResources request: the ids it names

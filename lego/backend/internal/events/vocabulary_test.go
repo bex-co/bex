@@ -117,6 +117,10 @@ func TestEveryTargetedVerbIsNamedOrExcused(t *testing.T) {
 		"environments.DeleteIfEmpty":   "Delete's REST twin (w8/188): the same fan-out, after an occupancy check",
 		"environments.SetServices":     "fans AuthorizeApp out over member Apps to sync core.LabelNetworkIsolation; not itself a per-App verb",
 		"environments.ChangeResources": "Render's add/remove resources route (w8/188): the same fan-out as SetServices over the services it moves, whose moves record their own service_moved rows",
+		"environments.SetDatabases":    "may fan AuthorizeApp out over the environment's Apps when its settings changed meanwhile (w34-routine/635); not itself a per-App verb",
+		"environments.SetKeyValues":    "SetDatabases' Key Value counterpart",
+		"environments.SetEnvGroups":    "shares SetDatabases' body, and reaches no App: groups carry none of the environment's settings",
+		"environments.SettleMember":    "a create's or a Blueprint's step (core.EnvironmentSettler) that may fan AuthorizeApp out as SetDatabases does; the call it is part of records its own event",
 		"environments.SetACL":          "fans AuthorizeApp out over member Apps to sync core.LabelNetworkIsolation; not itself a per-App verb",
 		// w4/m28: the environment inbound-IP fan-out's member write paths —
 		// projection plumbing for an environment-level action (like the
