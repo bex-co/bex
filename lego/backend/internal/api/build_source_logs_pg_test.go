@@ -416,18 +416,26 @@ func TestBuildSourceLogsPGAndOpenFGAE2E(t *testing.T) {
 	}
 
 	// 2. Both a workspace viewer (lacking can_view_logs in OpenFGA) and a foreign
-	// workspace outsider are refused on REST, GraphQL, and MCP.
+	// workspace outsider are refused on REST, GraphQL, and MCP. REST reads the
+	// build source in its own workspace whatever ownerId names, so to the
+	// outsider it is one that exists nowhere: a bds- id it cannot find is
+	// Render's 400 for an id of a kind its log reads do not read (w6/382,
+	// w6/398).
 	for _, denied := range []struct {
-		name string
-		id   core.Identity
+		name       string
+		id         core.Identity
+		restStatus int
 	}{
-		{"viewer", viewerID},
-		{"outsider", outsiderID},
+		{"viewer", viewerID, http.StatusForbidden},
+		{"outsider", outsiderID, http.StatusBadRequest},
 	} {
 		outREST := httptest.NewRecorder()
 		restMux.ServeHTTP(outREST, httptest.NewRequest(http.MethodGet, restPath, nil).WithContext(core.WithIdentity(ctx, denied.id)))
-		if outREST.Code != http.StatusForbidden {
-			t.Fatalf("%s REST status = %d, want 403: %s", denied.name, outREST.Code, outREST.Body.String())
+		if outREST.Code != denied.restStatus {
+			t.Fatalf("%s REST status = %d, want %d: %s", denied.name, outREST.Code, denied.restStatus, outREST.Body.String())
+		}
+		if denied.restStatus == http.StatusBadRequest && !strings.Contains(outREST.Body.String(), "unknown resource type for logs: "+bdsID) {
+			t.Fatalf("%s REST = %s, want the refusal of a build source that exists nowhere", denied.name, outREST.Body.String())
 		}
 		outGQL := graphqlDo(t, srv, denied.id, fmt.Sprintf(`{ logs(resource: %q) { logs { message } } }`, bdsID))
 		if errs, _ := outGQL["errors"].([]any); len(errs) == 0 {
