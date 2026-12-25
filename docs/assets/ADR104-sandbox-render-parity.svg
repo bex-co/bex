@@ -14,7 +14,7 @@
 rect.b{stroke-width:1.5;rx:8}
 </style></defs>
 <text x="20" y="34" font-size="20" font-weight="700">ADR104 — bex sandbox: how Render's contract is implemented</text>
-<text x="20" y="56" class="s">Render-shaped REST in bex-api → OpenSandbox on Kubernetes → gVisor pods under Cilium policy. State as of 2026-11-10; the tables in the ADR are authoritative (legend, bottom right).</text>
+<text x="20" y="56" class="s">Render-shaped REST in bex-api → OpenSandbox on Kubernetes → gVisor pods under Cilium policy. State as of 2026-11-10 (idle tracker: 2026-12-25); the tables in the ADR are authoritative (legend, bottom right).</text>
 <rect x="10" y="72" width="1420" height="86" fill="#f6fbff" rx="10"/>
 <text x="22" y="90" text-anchor="start" class="lane">1 · CLIENTS — all call bex-api on Render's /v1/sandboxes* paths</text>
 <rect class="b ok" x="30" y="92" width="250" height="56"/>
@@ -47,8 +47,8 @@ rect.b{stroke-width:1.5;rx:8}
 <text class="t" x="270" y="238">Exec and files</text>
 <text class="s" x="270" y="256">HMAC connect token (≤60 s,</text>
 <text class="s" x="270" y="272">single use) → SSE; 256 MiB files</text>
-<rect class="b pend" x="485" y="218" width="200" height="70"/>
-<text class="t" x="495" y="238">🚧 Idle tracker</text>
+<rect class="b ok" x="485" y="218" width="200" height="70"/>
+<text class="t" x="495" y="238">✅ Idle tracker</text>
 <text class="s" x="495" y="256">no exec/file for idleTimeout</text>
 <text class="s" x="495" y="272">(900 s) → suspend; wake on use</text>
 <rect class="b ok" x="700" y="218" width="195" height="70"/>
