@@ -244,7 +244,7 @@ export const en = {
       update_in_progress: "Update in progress",
       canceled: "Canceled",
       deactivated: "Deactivated",
-      hibernated: "Hibernated",
+      hibernated: "Sleeping",
     },
     serviceType: {
       web_service: "Web service",
@@ -508,7 +508,7 @@ export const en = {
       billingBlocked:
         "Billing needs attention before this action can run. Resolve it on the dashboard.",
       notSuspended:
-        "This resource is already running, so there is nothing to resume.",
+        "This resource is not suspended, so there is nothing to resume.",
       expired:
         "The free plan expired, so this resource stays suspended. Upgrade to a paid plan to resume it.",
       recoveryFailed:

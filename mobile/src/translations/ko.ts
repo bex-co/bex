@@ -499,7 +499,8 @@ export const ko = {
       noEligibleRollbackTarget: "롤백 대상이 될 수 있는 이전 배포가 없습니다.",
       billingBlocked:
         "이 작업을 실행하기 전에 결제 문제를 해결해야 합니다. 대시보드에서 해결하세요.",
-      notSuspended: "이 리소스는 이미 실행 중이므로 재개할 항목이 없습니다.",
+      notSuspended:
+        "이 리소스는 일시 중지되어 있지 않으므로 재개할 항목이 없습니다.",
       expired:
         "무료 플랜이 만료되어 이 리소스는 일시 중단된 상태로 유지됩니다. 다시 시작하려면 유료 플랜으로 업그레이드하세요.",
       recoveryFailed:

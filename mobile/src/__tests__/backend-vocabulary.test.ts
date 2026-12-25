@@ -112,7 +112,8 @@ describe("backend vocabulary", () => {
   it("keeps English words the readable form of the token", () => {
     for (const words of Object.values(en.vocabulary))
       for (const [token, word] of Object.entries(words))
-        expect(word).toBe(humanizeToken(token));
+        // The dashboard's word: translations.test.ts holds it.
+        if (token !== "hibernated") expect(word).toBe(humanizeToken(token));
   });
 
   it("names every usage meter", () => {

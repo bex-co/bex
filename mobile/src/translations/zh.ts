@@ -486,7 +486,7 @@ export const zh = {
       noActiveRun: "当前没有可取消的进行中任务。",
       noEligibleRollbackTarget: "没有符合条件的历史部署可供回滚。",
       billingBlocked: "请先处理账单问题，再执行该操作（请前往网页端）。",
-      notSuspended: "该资源正在运行中，无需恢复。",
+      notSuspended: "该资源未暂停，无需恢复。",
       expired:
         "免费套餐已过期，因此该资源保持暂停状态。请升级到付费套餐以恢复它。",
       recoveryFailed:

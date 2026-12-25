@@ -1,8 +1,8 @@
 import { useRef } from "react";
 import { NetworkStatus } from "@apollo/client";
 import { useQuery } from "@apollo/client/react";
-import { ActivityIndicator, StyleSheet, View } from "react-native";
-import { CARD_INSET, Label } from "@/components/label";
+import { ActivityIndicator, Platform, StyleSheet, View } from "react-native";
+import { CARD_INSET, Label, NAME_LINES } from "@/components/label";
 import { Text } from "@/components/text";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -391,8 +391,10 @@ function TimelineRow({ item }: { item: TimelineItem }) {
           </Text>
         ) : null}
         {image ? (
+          // The tag, at the end, is what tells two deploys apart: it stays
+          // whole where the middle cannot be cut or two lines hold too little.
           <Text
-            numberOfLines={1}
+            {...(Platform.OS === "ios" && !largeText && NAME_LINES)}
             style={[styles.timelineMono, { color: theme.mutedForeground }]}
           >
             {image}

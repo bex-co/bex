@@ -4,6 +4,7 @@ import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 import { AuthStateScreen } from "@/features/auth/auth-screen";
 import { useAuth } from "@/features/auth/auth-provider";
 import { mobileConfig } from "@/features/auth/config";
+import { authFailureCode } from "@/features/auth/errors";
 
 const CALLBACK_KEYS = [
   "code",
@@ -49,11 +50,15 @@ export default function OAuthRedirect() {
     if (handled.current === redirectUrl) return;
     handled.current = redirectUrl;
     setFailed(false);
-    completeSignIn(redirectUrl).catch(() => {
+    completeSignIn(redirectUrl).catch((error) => {
       // A refused address must not hide the callback that came after it.
-      if (handled.current === redirectUrl) setFailed(true);
+      if (handled.current !== redirectUrl) return;
+      if (authFailureCode(error) !== "cancelled") return setFailed(true);
+      // Back to the screen that asked, which may be an invitation.
+      if (router.canGoBack()) router.back();
+      else router.replace("/sign-in");
     });
-  }, [completeSignIn, redirectUrl, state.status]);
+  }, [completeSignIn, redirectUrl, router, state.status]);
 
   if (state.status === "signedIn") return <Redirect href="/(app)" />;
   if (failed) {

@@ -517,7 +517,7 @@ export const de = {
       billingBlocked:
         "Die Abrechnung braucht Aufmerksamkeit, bevor diese Aktion ausgeführt werden kann. Löse das im Dashboard.",
       notSuspended:
-        "Diese Ressource läuft bereits, es gibt also nichts fortzusetzen.",
+        "Diese Ressource ist nicht pausiert, es gibt also nichts fortzusetzen.",
       expired:
         "Der kostenlose Plan ist abgelaufen, daher bleibt diese Ressource pausiert. Wechsle zu einem kostenpflichtigen Plan, um sie fortzusetzen.",
       recoveryFailed:

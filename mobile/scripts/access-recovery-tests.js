@@ -5456,6 +5456,44 @@ test("a long name keeps its end in the lists and above its page", async (t) => {
   }
 });
 
+test("two deploys of one long image can be told apart by their tag", async (t) => {
+  const { Platform } = adapters["react-native"];
+  t.after(() => {
+    fontScale = 1;
+    Platform.OS = "ios";
+  });
+  const path = "registry.example/a-team/a-project/a-service-with-a-long-name";
+  const images = [`${path}:v1.25.2-alpine`, `${path}:v1.25.1-alpine`];
+  // Only iOS cuts the middle of two lines. Large text leaves too little of
+  // the tag there, so nothing is cut.
+  for (const [os, scale, lines, ellipsis] of [
+    ["ios", 1, 2, "middle"],
+    ["ios", 3.571, undefined, undefined],
+    ["android", 1, undefined, undefined],
+  ]) {
+    fontScale = scale;
+    Platform.OS = os;
+    const app = await openApp(t);
+    try {
+      app.answers.MobileDeployHistory = () => ({
+        deploys: images.map((image, index) => ({
+          ...deployRow(20 - index),
+          image,
+        })),
+      });
+      await app.push("service");
+      await app.run(1);
+      for (const image of images) {
+        const shown = drawn(app.f.root.container, image);
+        assert.equal(shown.lines, lines, `${os} ${scale}`);
+        assert.equal(shown.ellipsis, ellipsis, `${os} ${scale}`);
+      }
+    } finally {
+      await app.close();
+    }
+  }
+});
+
 test("a dialog turns with the phone, and its safe area is its own", async () => {
   const f = await openService();
   try {

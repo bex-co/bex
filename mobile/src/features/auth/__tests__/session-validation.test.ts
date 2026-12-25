@@ -1,8 +1,10 @@
+import fs from "fs";
 import {
   authResponseFailure,
   isExactAuthRedirect,
   parsePendingOAuthAuthorization,
   parseStoredSession,
+  USER_DENIED_DESCRIPTION,
   validateIdTokenCorrelation,
   validatePendingOAuthCallback,
 } from "../session-validation";
@@ -21,6 +23,16 @@ describe("native auth response validation", () => {
     clientId: "bex-mobile",
     nonce: "nonce-a",
     now: 100,
+  };
+  const pending = {
+    version: 1 as const,
+    issuer: expected.issuer,
+    clientId: expected.clientId,
+    redirectUri: "co.bex.mobile:/oauth2redirect",
+    state: "state-1234567890",
+    codeVerifier: "v".repeat(43),
+    nonce: "nonce-1234567890",
+    createdAt: 100,
   };
 
   it("binds issuer, audience, nonce, and expiration", () => {
@@ -67,9 +79,54 @@ describe("native auth response validation", () => {
   });
 
   it("classifies state mismatch as replay instead of a retryable error", () => {
-    expect(authResponseFailure("error", "state_mismatch")).toBe("replay");
+    expect(authResponseFailure("error", { code: "state_mismatch" })).toBe(
+      "replay",
+    );
     expect(authResponseFailure("cancel")).toBe("cancelled");
     expect(authResponseFailure("success")).toBe(null);
+  });
+
+  // The two refusals differ only in their text, so it is read from the page
+  // that sends it. An app that is already installed knows the text of its own
+  // release: with a new one, Deny shows it the connection message again.
+  it("takes only the person's own Deny for a cancel", () => {
+    const consent = fs.readFileSync(
+      "../dashboard/src/common/server-fn/hydra-consent.ts",
+      "utf8",
+    );
+    const sent = (name: string) =>
+      consent.match(new RegExp(`const ${name} =\\s*"([^"]+)"`))?.[1];
+    expect(sent("USER_DENIED_DESCRIPTION")).toBe(USER_DENIED_DESCRIPTION);
+    const unverified = sent("UNVERIFIED_EMAIL_DESCRIPTION");
+    expect(typeof unverified).toBe("string");
+
+    for (const [error, description, failure] of [
+      ["access_denied", USER_DENIED_DESCRIPTION, "cancelled"],
+      ["access_denied", unverified, "unavailable"],
+      ["access_denied", "Something new", "unavailable"],
+      ["access_denied", undefined, "unavailable"],
+      ["server_error", USER_DENIED_DESCRIPTION, "unavailable"],
+    ] as const) {
+      expect(authResponseFailure("error", { code: error, description })).toBe(
+        failure,
+      );
+      // As Hydra writes it: a space is a plus.
+      const query = new URLSearchParams({ error, state: pending.state });
+      if (description) query.set("error_description", description);
+      const callback = `${pending.redirectUri}?${query}`;
+      expect(
+        validatePendingOAuthCallback(callback, pending, 200, 1_000),
+      ).toEqual({ ok: false, failure, consumePending: true });
+      // Nobody else can end the sign-in that is waiting.
+      expect(
+        validatePendingOAuthCallback(
+          callback.replace(pending.state, "state-of-another"),
+          pending,
+          200,
+          1_000,
+        ),
+      ).toEqual({ ok: false, failure: "replay", consumePending: false });
+    }
   });
 
   it("accepts only the byte-exact registered callback base", () => {
@@ -110,16 +167,6 @@ describe("native auth response validation", () => {
   });
 
   it("accepts only bound, well-formed pending PKCE state", () => {
-    const pending = {
-      version: 1 as const,
-      issuer: expected.issuer,
-      clientId: expected.clientId,
-      redirectUri: "co.bex.mobile:/oauth2redirect",
-      state: "state-1234567890",
-      codeVerifier: "v".repeat(43),
-      nonce: "nonce-1234567890",
-      createdAt: 100,
-    };
     const binding = {
       issuer: expected.issuer,
       clientId: expected.clientId,
@@ -141,16 +188,6 @@ describe("native auth response validation", () => {
   });
 
   it("accepts one fresh, exactly bound native authorization callback", () => {
-    const pending = {
-      version: 1 as const,
-      issuer: expected.issuer,
-      clientId: expected.clientId,
-      redirectUri: "co.bex.mobile:/oauth2redirect",
-      state: "state-1234567890",
-      codeVerifier: "v".repeat(43),
-      nonce: "nonce-1234567890",
-      createdAt: 100,
-    };
     expect(
       validatePendingOAuthCallback(
         `${pending.redirectUri}?code=one-time&state=${pending.state}`,

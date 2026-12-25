@@ -522,7 +522,7 @@ export const es = {
       billingBlocked:
         "La facturación requiere atención antes de poder ejecutar esta acción. Resuélvelo en el panel.",
       notSuspended:
-        "Este recurso ya está en ejecución, así que no hay nada que reanudar.",
+        "Este recurso no está suspendido, así que no hay nada que reanudar.",
       expired:
         "El plan gratuito venció, por lo que este recurso sigue suspendido. Cambia a un plan de pago para reanudarlo.",
       recoveryFailed:

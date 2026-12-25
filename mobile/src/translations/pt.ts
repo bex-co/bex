@@ -515,7 +515,7 @@ export const pt = {
       billingBlocked:
         "O faturamento precisa de atenção antes que esta ação possa ser executada. Resolva no painel.",
       notSuspended:
-        "Este recurso já está em execução, então não há nada para retomar.",
+        "Este recurso não está suspenso, então não há nada para retomar.",
       expired:
         "O plano gratuito expirou, por isso este recurso permanece suspenso. Mude para um plano pago para retomá-lo.",
       recoveryFailed:

@@ -47,14 +47,31 @@ export function validateIdTokenCorrelation(
   }
 }
 
+/** What the dashboard answers with when the person taps Deny. */
+export const USER_DENIED_DESCRIPTION = "The user denied the request";
+
+/**
+ * Only the person's own Deny is a cancel. bex refuses with the same code for
+ * other reasons, such as an email that is not verified, and those need a
+ * message: so does a refusal that does not say why.
+ */
+function refusal(
+  error: string | undefined,
+  description: string | null | undefined,
+): "cancelled" | "unavailable" {
+  return error === "access_denied" && description === USER_DENIED_DESCRIPTION
+    ? "cancelled"
+    : "unavailable";
+}
+
 export function authResponseFailure(
   type: string,
-  errorCode?: string,
+  error?: { code?: string; description?: string } | null,
 ): "cancelled" | "replay" | "unavailable" | null {
   if (type === "success") return null;
   if (type === "cancel" || type === "dismiss") return "cancelled";
-  if (errorCode === "state_mismatch") return "replay";
-  return "unavailable";
+  if (error?.code === "state_mismatch") return "replay";
+  return refusal(error?.code, error?.description);
 }
 
 export function parseStoredSession(
@@ -146,7 +163,10 @@ export function validatePendingOAuthCallback(
   if (oauthError) {
     return {
       ok: false,
-      failure: oauthError === "access_denied" ? "cancelled" : "unavailable",
+      failure: refusal(
+        oauthError,
+        callback.searchParams.get("error_description"),
+      ),
       consumePending: true,
     };
   }

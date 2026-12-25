@@ -42,7 +42,10 @@ let translations;
 const translate = (key) =>
   key.split(".").reduce((value, part) => value?.[part], translations) ?? key;
 
-/** The person approves in the browser; the code comes back to the app. */
+/**
+ * The person approves in the browser and the code comes back to the app, or
+ * `server.refusal` does. The package itself reads the address.
+ */
 class AuthRequest {
   codeVerifier = "v".repeat(43);
   constructor(config) {
@@ -54,14 +57,19 @@ class AuthRequest {
     return discovery.authorizationEndpoint;
   };
   promptAsync = async () => {
-    server.callback = `co.bex.mobile:/oauth2redirect?code=c&state=${this.state}`;
+    const answer = server.refusal ?? "code=c";
+    server.callback = `co.bex.mobile:/oauth2redirect?${answer}&state=${this.state}`;
     await server.prompt?.();
-    return { type: "success", url: server.callback };
+    const {
+      AuthRequest: Real,
+    } = require("expo-auth-session/build/AuthRequest");
+    return Real.prototype.parseReturnUrl.call(this, server.callback);
   };
 }
 
 let authSession;
 const router = { push: () => undefined };
+let linkingURL = null;
 const adapters = {
   "react-native": {
     Platform: { OS: "ios", select: (values) => values.ios ?? values.default },
@@ -88,12 +96,14 @@ const adapters = {
   "expo-router": {
     router: { replace: () => undefined },
     useRouter: () => router,
+    useLocalSearchParams: () => ({}),
     Redirect: ({ href }) => h("Text", null, `redirect ${href}`),
     Stack: Object.assign(Screens, { Screen: () => null }),
   },
   "expo-router/build/react-navigation/bottom-tabs": {
     BottomTabBarHeightContext: React.createContext(undefined),
   },
+  "expo-linking": { useLinkingURL: () => linkingURL },
   "expo-secure-store": {
     isAvailableAsync: async () => true,
     getItemAsync: async (key) => secure.get(key) ?? null,
@@ -238,9 +248,10 @@ function Resources() {
   app.useRecovery({ attempt: async () => void (await refetch()) });
   return h("Text", null, `status of ${selected.id}${data ? " loaded" : ""}`);
 }
+let Screen;
 function Shell() {
   auth = app.useAuth();
-  return h(app.AppLayout);
+  return h(Screen ?? app.AppLayout);
 }
 
 const discovery = (changes = {}) => ({
@@ -1181,6 +1192,105 @@ test("one callback seen by two observers redeems its code once, whatever else it
       assert.equal(failures.length, 2);
     });
   }
+});
+
+test("Deny returns to the plain sign-in screen, and every other refusal still says that sign-in failed", async (t) => {
+  t.after(() => {
+    Screen = undefined;
+    linkingURL = null;
+    delete router.replace;
+    delete router.canGoBack;
+    delete router.back;
+  });
+  const refusal = (error, description) =>
+    `${new URLSearchParams({ error, error_description: description })}`;
+  const deny = refusal("access_denied", "The user denied the request");
+  const { signInTitle, signInBody, signInError, signInAction, retry } =
+    translations.auth;
+  const plain = `${signInTitle} ${signInBody} ${signInAction}`;
+  const failed = `${signInTitle} ${signInError} ${signInAction}`;
+  const cases = [
+    [deny, plain],
+    [
+      refusal(
+        "access_denied",
+        "Verify your email address before signing in to other apps",
+      ),
+      failed,
+    ],
+    ["error=access_denied", failed],
+    [refusal("server_error", "The user denied the request"), failed],
+  ];
+
+  // The sheet hands the answer to the screen that asked.
+  seed({ workspace: null });
+  secure.delete(SESSION_KEY);
+  await launched(async (a) => {
+    Screen = require("../app/sign-in").default;
+    await React.act(async () => auth.retryRestore());
+    for (const [answer, screen] of cases) {
+      server.refusal = answer;
+      await a.press(signInAction);
+      assert.equal(await a.finish(), screen, answer);
+      assert.equal(secure.size, 1, "only the discovery document is kept");
+    }
+    // The same Deny with the state of another sign-in is not this person's.
+    server.prompt = () =>
+      void (server.callback = server.callback.replace(/state=.*/, "state=x"));
+    server.refusal = deny;
+    await a.press(signInAction);
+    assert.equal(await a.finish(), failed);
+    assert.equal(a.count("/token"), 0);
+  });
+
+  // On Android the address also opens the callback's own screen, before or
+  // after the sheet's answer, or in a new process.
+  const routes = [];
+  router.replace = (to) => routes.push(to);
+  router.back = () => routes.push("back");
+  for (const [answer, screen] of cases)
+    for (const order of ["sheet first", "link first", "new process"]) {
+      const name = `${answer}, ${order}`;
+      Screen = undefined;
+      seed({ workspace: null });
+      secure.delete(SESSION_KEY);
+      server.refusal = answer;
+      router.canGoBack = () => order !== "new process";
+      let asked;
+      const ask = async (a) => {
+        await React.act(async () => {
+          asked = auth.signIn().catch((error) => error.code);
+        });
+        await a.finish();
+      };
+      const open = async (a) => {
+        linkingURL = server.callback;
+        Screen = require("../app/oauth2redirect").default;
+        await React.act(async () => auth.retryRestore());
+        await a.finish();
+      };
+      let closeSheet = () => undefined;
+      if (order !== "sheet first")
+        server.prompt = () => new Promise((resolve) => (closeSheet = resolve));
+      if (order === "new process") await launched(ask);
+      await launched(async (a) => {
+        if (order !== "new process") await ask(a);
+        await open(a);
+        closeSheet();
+        await settle();
+        const denied = screen === plain;
+        if (order !== "new process")
+          assert.equal((await asked) === "cancelled", denied, name);
+        assert.equal(a.screen().includes(signInError), !denied, name);
+        assert.deepEqual(
+          routes.splice(0),
+          !denied ? [] : order === "new process" ? ["/sign-in"] : ["back"],
+          name,
+        );
+        if (!denied) assert.ok(a.screen().endsWith(retry), name);
+        assert.equal(a.count("/token"), 0);
+      });
+    }
 });
 
 test("a callback at another address is refused unredeemed, and one that failed can be tried again", async () => {

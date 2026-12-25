@@ -10,7 +10,7 @@ import {
   type TokenResponse,
 } from "expo-auth-session";
 import { getRandomBytes } from "expo-crypto";
-import { AuthFailure } from "./errors";
+import { AuthFailure, authFailureCode } from "./errors";
 import { mobileConfig, type MobileConfig } from "./config";
 import {
   SecureDiscoveryStorage,
@@ -238,11 +238,16 @@ export class ExpoOAuthTransport implements OAuthTransport {
     }
     const resultFailure = authResponseFailure(
       result.type,
-      "error" in result ? result.error?.code : undefined,
+      "error" in result ? result.error : undefined,
     );
     if (resultFailure) {
-      await this.clearPendingIfStateMatches(request.state);
-      throw new AuthFailure(resultFailure);
+      const refuse = async () => {
+        await this.clearPendingIfStateMatches(request.state);
+        throw new AuthFailure(resultFailure);
+      };
+      return "url" in result && resultFailure === "cancelled"
+        ? this.converge(result.url, refuse)
+        : refuse();
     }
     if (result.type !== "success") {
       await this.clearPendingIfStateMatches(request.state);
@@ -258,7 +263,8 @@ export class ExpoOAuthTransport implements OAuthTransport {
    * the tokens of a code it sees twice. They are one callback when state and
    * code agree: the observers may differ in other parameters and their order.
    * A failed attempt leaves the memo, and an unrelated callback has an entry of
-   * its own, so neither replaces an exchange in progress. The memo is
+   * its own, so neither replaces an exchange in progress. The person's own Deny
+   * stays: both observers must report it, not a replay. The memo is
    * authorization-scoped, NOT session-scoped: authorize() clears it at the
    * start of a new login and reset() clears it at every terminal session
    * boundary (sign-out, forced clear), so a replayed deep link after logout
@@ -270,16 +276,26 @@ export class ExpoOAuthTransport implements OAuthTransport {
     if (!isExactAuthRedirect(redirectUrl, this.config.oauthRedirectUri)) {
       return Promise.reject(new AuthFailure("invalid_redirect"));
     }
+    return this.converge(redirectUrl, () => this.exchangeRedirect(redirectUrl));
+  }
+
+  private converge(
+    redirectUrl: string,
+    complete: () => Promise<OAuthTokenSet>,
+  ): Promise<OAuthTokenSet> {
     const query = new URL(redirectUrl).searchParams;
     const callback = JSON.stringify(
       ["state", "code", "error"].map((name) => query.get(name)),
     );
     const known = this.completions.get(callback);
     if (known) return known;
-    const result = this.exchangeRedirect(redirectUrl);
+    const result = complete();
     this.completions.set(callback, result);
-    result.catch(() => {
-      if (this.completions.get(callback) === result)
+    result.catch((error: unknown) => {
+      if (
+        authFailureCode(error) !== "cancelled" &&
+        this.completions.get(callback) === result
+      )
         this.completions.delete(callback);
     });
     return result;

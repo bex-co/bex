@@ -1,3 +1,4 @@
+import fs from "fs";
 import { SUPPORTED_LANGUAGES } from "../../common/preferences/preferences";
 import { en } from "../en";
 import { CATALOGS } from "./translator";
@@ -56,6 +57,30 @@ describe("translations", () => {
         )
         .map(([key]) => key);
       expect(bare).toEqual([]);
+    });
+
+    it(`calls a sleeping service what the dashboard does in ${language}`, () => {
+      const dashboard = fs.readFileSync(
+        `../dashboard/src/features/services/locales/${language}.ts`,
+        "utf8",
+      );
+      expect(catalog.vocabulary.status.hibernated).toBe(
+        dashboard.match(
+          /"services\.statusSleeping": \{\s*message:\s*"([^"]+)"/,
+        )?.[1] ?? "no such message",
+      );
+    });
+
+    // `not_suspended` is also the answer for a service that failed, sleeps or
+    // is still deploying.
+    it(`does not call a resource running because it is not suspended in ${language}`, () => {
+      const reason = catalog.resourceActions.blocked.notSuspended.toLowerCase();
+      const running = leaves(catalog).filter(
+        ([key, word]) =>
+          key.endsWith(".running") &&
+          reason.includes(String(word).toLowerCase()),
+      );
+      expect(running).toEqual([]);
     });
   }
 });
