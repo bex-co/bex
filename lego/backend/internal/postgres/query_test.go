@@ -469,6 +469,25 @@ func TestQueryConnectErrorsClassifyOnlyKnownCauses(t *testing.T) {
 	}
 }
 
+// A host can resolve to an address nothing listens on beside the server's, as
+// localhost does where only 127.0.0.1 is published. pgx joins both errors, and
+// the server's answer is the one the caller can act on, in either order.
+func TestQueryConnectErrorReadsTheServersAnswerBeforeARefusedSocket(t *testing.T) {
+	refused := &net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}
+	for _, tc := range []struct{ code, want string }{
+		{pgerrcode.CannotConnectNow, "starting up"},
+		{pgerrcode.TooManyConnections, "no free connection"},
+		{pgerrcode.InvalidAuthorizationSpecification, "no longer signs in"},
+	} {
+		answered := &pgconn.PgError{Code: tc.code}
+		for _, err := range []error{errors.Join(refused, answered), errors.Join(answered, refused)} {
+			if got := mapQueryConnectError(err); !errors.Is(got, core.ErrUnavailable) || !strings.Contains(got.Error(), tc.want) {
+				t.Errorf("SQLSTATE %s joined with a refused socket = %v, want %q", tc.code, got, tc.want)
+			}
+		}
+	}
+}
+
 // --- Live-Postgres integration (hermetic-by-default) ---------------------------
 
 // BEX_TEST_DB_URI points at a throwaway database that serves TLS, as

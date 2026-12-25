@@ -493,10 +493,10 @@ func queryFrontend(maxBodyLen int) pgconn.BuildFrontendFunc {
 // mapQueryConnectError answers in fixed words the causes the caller can wait
 // out or clear, and redacts the rest, since a driver error can carry
 // connection details. These failures happened before any SQL ran.
+//
+// pgx tries every address the host resolves to and joins their errors, so what
+// PostgreSQL answered on one is read before another's refused socket.
 func mapQueryConnectError(err error) error {
-	if errors.Is(err, syscall.ECONNREFUSED) {
-		return core.Unavailable("database connection was refused; retry the query")
-	}
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
 		switch pgErr.Code {
@@ -510,6 +510,9 @@ func mapQueryConnectError(err error) error {
 		case pgerrcode.InvalidPassword, pgerrcode.InvalidAuthorizationSpecification:
 			return core.Unavailable("the stored credential no longer signs in to the database: its password or login was changed outside bex; change it back or create a new default credential")
 		}
+	}
+	if errors.Is(err, syscall.ECONNREFUSED) {
+		return core.Unavailable("database connection was refused; retry the query")
 	}
 	return errQueryConnClose
 }
