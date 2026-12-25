@@ -46,4 +46,4 @@
 - [x] [034](done/034.md) — API: a shell refused after a failed deploy says to wait for a deploy that is not running
 - [x] [035](done/035.md) — Mobile QA: a signed-in look at what 028, 029, 030 and 033 changed
 - [x] [036](done/036.md) — Dashboard: look at the new grey Restart sentence on production
-- [ ] [037](037.md) — Mobile QA tooling: `tap` and `drag` can fail every time, with no reason, until the simulator's test daemon restarts
+- [x] [037](done/037.md) — Mobile QA tooling: `tap` and `drag` can fail every time, with no reason, until the simulator's test daemon restarts

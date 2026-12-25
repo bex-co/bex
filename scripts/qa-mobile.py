@@ -30,7 +30,9 @@ simulator and names it; none or several booted is an error, as in expo-mcp.
 tap and drag touch whatever is in front at that point of the screenshot, system
 alerts and sheets included, whichever way the device is turned. They run a UI
 test of our own, built once per version of Xcode and of this script into
-~/Library/Caches/bex-qa-mobile. tools and call run the expo-mcp locked in
+~/Library/Caches/bex-qa-mobile. When that test does not start, which touches
+nothing, they restart the simulator's test daemon and try once more, unless
+another test is using the daemon. tools and call run the expo-mcp locked in
 tools/expo-mcp (`npm ci --prefix tools/expo-mcp --ignore-scripts`). type and key
 post events through macOS, which needs the terminal's Accessibility permission.
 They bring the device's window and Simulator.app to the front, stop as soon as
@@ -50,6 +52,7 @@ import pathlib
 import platform
 import plistlib
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -178,6 +181,10 @@ TOUCH = r"""
 
 class Failure(Exception):
     pass
+
+
+class NeverBegan(Failure):
+    """The touch test ended before it began, so nothing was touched."""
 
 
 def run(*argv, **kwargs):
@@ -341,8 +348,34 @@ def touch_test():
     return built / "touch.xctestrun"
 
 
+def restart_test_daemon(device):
+    """End this device's testmanagerd, unless it serves another test; the system starts a new one for the next test."""
+    services = simctl("spawn", device["udid"], "launchctl", "list").decode().splitlines()
+    pid = next((line.split()[0] for line in services if line.endswith("\tcom.apple.testmanagerd")), "-")
+    if pid == "-":
+        return True
+    # It holds the socket it listens on, and more for each test. Our own test is over by now.
+    sockets = run("lsof", "-a", "-U", "-p", pid, "-F", "f").stdout.decode().splitlines()
+    if sum(line.startswith("f") for line in sockets) != 1:
+        return False
+    os.kill(int(pid), signal.SIGTERM)
+    return True
+
+
 def touch(device, **sent):
     """Run TOUCH on the simulator, with sent as its environment."""
+    try:
+        run_touch(device, sent)
+    except NeverBegan as failure:
+        # The device's test daemon can get stuck, and then every test ends like this until the daemon is restarted.
+        if not restart_test_daemon(device):
+            raise Failure(f"{failure}; the simulator's test daemon may be stuck, but another test is using it: "
+                          "try again when that test has ended") from None
+        print("the touch test did not start; restarted the simulator's test daemon to try once more")
+        run_touch(device, sent)
+
+
+def run_touch(device, sent):
     with tempfile.TemporaryDirectory() as scratch:
         result = run(
             "xcodebuild", "test-without-building", "-xctestrun", str(touch_test()),
@@ -350,9 +383,12 @@ def touch(device, **sent):
             "-parallel-testing-enabled", "NO", "-collect-test-diagnostics", "never", timeout=180,
             env={**os.environ, **{f"TEST_RUNNER_{name}": str(value) for name, value in sent.items()}})
     if result.returncode:
-        output = (result.stdout + result.stderr).decode(errors="replace")
-        error = next((line for line in output.splitlines() if "error:" in line), "")
-        raise Failure("the touch failed: " + error.rpartition("failed - ")[2][:300])
+        lines = (result.stdout + result.stderr).decode(errors="replace").splitlines()
+        error = next((line for sign in ("error:", "encountered an error") for line in lines if sign in line),
+                     f"xcodebuild exited {result.returncode} and gave no reason")
+        began = any("testTouch]' started" in line for line in lines)
+        never = "operation never finished bootstrapping" in error and not began
+        raise (NeverBegan if never else Failure)("the touch failed: " + error.rpartition("failed - ")[2].strip()[:300])
 
 
 class ExpoMcp:

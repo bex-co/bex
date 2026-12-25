@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import plistlib
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -35,6 +36,12 @@ elif args[:2] == ["list", "devices"]:
     print((here / "devices.json").read_text())
 elif args[:2] == ["list", "devicetypes"]:
     print(json.dumps({"devicetypes": [{"identifier": "type-1", "bundlePath": str(here / "type")}]}))
+elif args[0] == "spawn":
+    assert args[1:] == ["UDID-1", "launchctl", "list"], args
+    # Each listing shows the next daemon, as launchd starts a new one for the one that ended.
+    pid, *later = (here / "daemons").read_text().split()
+    (here / "daemons").write_text(" ".join(later))
+    print(f"PID\tStatus\tLabel\n1\t0\tcom.apple.SpringBoard\n{pid}\t0\tcom.apple.testmanagerd")
 elif args[0] == "io":
     # The test's directory stands for the external volume simctl cannot write to.
     if pathlib.Path(args[3]).resolve().is_relative_to(here.resolve()):
@@ -70,6 +77,11 @@ import os, pathlib, sys
 assert sys.argv[1:] == ["-o", "comm=", "-p", "99994"], sys.argv
 print((pathlib.Path(os.environ["FAKE"]) / "holder").read_text())
 '''
+LSOF = r'''#!/usr/bin/env python3
+import os, sys
+assert sys.argv[1:4] == ["-a", "-U", "-p"], sys.argv
+print(f"p{sys.argv[4]}\n" + os.environ.get("FAKE_SOCKETS", "f3"))
+'''
 HOLDER, OTHER = "99994", "1"
 SECURITY_AGENT = "/System/Library/Security.framework/SecurityAgent.bundle/Contents/MacOS/SecurityAgent"
 XCODEBUILD = r'''#!/usr/bin/env python3
@@ -78,6 +90,21 @@ if sys.argv[1:] == ["-version"]:
     sys.exit(print(os.environ.get("FAKE_XCODE", "Xcode 1.0")))
 sent = {name[12:]: value for name, value in os.environ.items() if name.startswith("TEST_RUNNER_")}
 (pathlib.Path(os.environ["FAKE"]) / "xcodebuild.json").write_text(json.dumps({"argv": sys.argv[1:], "sent": sent}))
+with open(pathlib.Path(os.environ["FAKE"]) / "touches", "a+") as touches:
+    touches.write("touch\n")
+    touches.seek(0)
+    count = len(touches.readlines())
+if "FAKE_OUTPUT" in os.environ:
+    print(os.environ["FAKE_OUTPUT"])
+if count <= int(os.environ.get("FAKE_NEVER_BEGINS", 0)):
+    sys.exit("""Failed to initialize for UI testing: (null)
+Testing failed:
+	Runner (56564) encountered an error (Early unexpected exit, operation never finished bootstrapping - no restart will \
+be attempted. (Underlying Error: Test crashed with signal kill while preparing to run tests.))
+
+** TEST EXECUTE FAILED **""")
+if os.environ.get("FAKE_TEST_FAILS") == "silently":
+    sys.exit(65)
 if os.environ.get("FAKE_TEST_FAILS"):
     sys.exit("Testing failed:\nTouch.m:9: error: -[Touch testTouch] : ((view) is true) failed - no such view")
 '''
@@ -141,7 +168,7 @@ class QAMobileTest(unittest.TestCase):
         (self.root / "type/Contents/Resources/profile.plist").write_text(
             '<?xml version="1.0"?><plist version="1.0"><dict><key>mainScreenScale</key><real>3</real></dict></plist>')
         for name, body in {"xcrun": XCRUN, "osascript": RECORDER, "sips": RECORDER, "node": NODE,
-                           "ioreg": IOREG, "ps": PS, "xcodebuild": XCODEBUILD}.items():
+                           "ioreg": IOREG, "ps": PS, "lsof": LSOF, "xcodebuild": XCODEBUILD}.items():
             stub = self.root / "bin" / name
             stub.write_text(body)
             stub.chmod(0o755)
@@ -278,6 +305,50 @@ class QAMobileTest(unittest.TestCase):
         failed = self.helper("drag", "1", "2", "3", "4", FAKE_TEST_FAILS="1")
         self.assertEqual(failed.returncode, 1)
         self.assertIn("the touch failed: no such view", failed.stderr)
+        silent = self.helper("drag", "1", "2", "3", "4", FAKE_TEST_FAILS="silently")
+        self.assertEqual(silent.returncode, 1)
+        self.assertIn("the touch failed: xcodebuild exited 65 and gave no reason", silent.stderr)
+
+    def touch_with_daemons(self, **env):
+        """A tap, how often it ran the touch test, and how each of two test daemons in a row ended (None: it runs)."""
+        daemons = [subprocess.Popen(["sleep", "60"]) for _ in range(2)]
+        try:
+            (self.root / "daemons").write_text(" ".join(str(daemon.pid) for daemon in daemons))
+            (self.root / "touches").unlink(missing_ok=True)
+            result = self.helper("tap", "1", "2", **env)
+            ends = []
+            for daemon in daemons:
+                try:
+                    ends.append(daemon.wait(0.5))
+                except subprocess.TimeoutExpired:
+                    ends.append(None)
+            return result, len((self.root / "touches").read_text().splitlines()), ends
+        finally:
+            for daemon in daemons:
+                daemon.kill()
+                daemon.wait()
+
+    def test_a_touch_that_never_began_is_tried_once_more_with_a_new_test_daemon(self):
+        again, touches, daemons = self.touch_with_daemons(FAKE_NEVER_BEGINS="1")
+        self.assertEqual((again.returncode, touches, daemons), (0, 2, [-signal.SIGTERM, None]), again.stderr)
+        self.assertIn("restarted the simulator's test daemon", again.stdout)
+        self.assertTrue(again.stdout.endswith("\ntapped\n"), again.stdout)
+        failed, touches, daemons = self.touch_with_daemons(FAKE_NEVER_BEGINS="2")
+        self.assertEqual((failed.returncode, touches, daemons), (1, 2, [-signal.SIGTERM, None]))
+        self.assertIn("the touch failed: Runner (56564) encountered an error (Early unexpected exit", failed.stderr)
+        self.assertNotIn("tapped", failed.stdout)
+
+    def test_a_touch_is_not_repeated_if_it_may_have_been_sent_or_the_daemon_serves_another_test(self):
+        never = "operation never finished bootstrapping"
+        for env, reason in (
+                ({"FAKE_TEST_FAILS": "1"}, "no such view"),
+                ({"FAKE_NEVER_BEGINS": "1", "FAKE_OUTPUT": "Test Case '-[Touch testTouch]' started."}, never),
+                ({"FAKE_NEVER_BEGINS": "1", "FAKE_SOCKETS": "f3\nf4\nf6"}, "another test is using it")):
+            result, touches, daemons = self.touch_with_daemons(**env)
+            self.assertEqual((result.returncode, touches, daemons), (1, 1, [None, None]), env)
+            self.assertIn(reason, result.stderr)
+            self.assertNotIn("tapped", result.stdout)
+        self.assertIn(never, result.stderr)
 
     def test_a_locked_mac_is_named_and_gets_no_events(self):
         self.assertEqual(self.helper("unlocked").returncode, 0)
