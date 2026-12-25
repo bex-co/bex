@@ -13,9 +13,6 @@ import {
 } from "@/features/services/lib/service-type";
 import { platformLocked } from "@/features/services/lib/status";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
-import { useServerActions } from "@/features/capabilities/hooks/use-resource-actions";
-import { projectionReason } from "@/features/capabilities/lib/resource-actions";
-import { useWorkspace } from "@/features/workspaces/context/hooks";
 import { cn } from "@/common/lib/utils/utils";
 import { ResumeServiceButton } from "@/features/services/components/resume-service-button";
 import {
@@ -78,21 +75,13 @@ function SuspendServiceButton({
   label,
 }: ServiceLifecycleControlProps & { label: string }) {
   const { t } = useTranslations();
-  const { currentWorkspaceId } = useWorkspace();
-  const serverActions = useServerActions(service.id, service.suspended);
-  const permissionReason = projectionReason(
-    serverActions,
-    currentWorkspaceId,
-    service.id,
-    "suspend",
-    t,
-  );
-  const { busy, openDialog, dialog } = useSuspendServiceDialog({
+  const { reason, busy, openDialog, dialog } = useSuspendServiceDialog({
     service,
     pending,
     onRun,
-    permissionReason,
+    asking: true,
   });
+  const permissionReason = reason("suspend");
 
   const button = (
     <Button

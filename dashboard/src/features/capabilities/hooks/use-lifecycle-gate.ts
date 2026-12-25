@@ -17,7 +17,8 @@ export type LifecycleVerb = "suspend" | "resume";
 /**
  * `suspended` is the resource's state as rendered, so a change re-asks the
  * projection. A surface that offers neither verb passes `enabled: false` and
- * asks nothing.
+ * asks nothing, and a list row passes whether its menu is open (w22/135).
+ * `dispatch` rechecks fresh either way.
  */
 export function useLifecycleGate(
   kind: "database" | "keyValue",

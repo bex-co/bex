@@ -45,8 +45,15 @@ export function KeyValueRowActions({
   const { t } = useTranslations();
   const internalLifecycle = useKeyValueLifecycle();
   const lifecycle = externalLifecycle ?? internalLifecycle;
-  const gate = useLifecycleGate("keyValue", keyValue.id, keyValue.suspended);
   const [menuOpen, setMenuOpen] = useState(false);
+  // Asked only while the menu is open (w22/135): the Suspend dialog and
+  // Resume dispatch through the gate's own fresh check.
+  const gate = useLifecycleGate(
+    "keyValue",
+    keyValue.id,
+    keyValue.suspended,
+    menuOpen,
+  );
   const move = useResourceMoveController({
     onClosePanel: () => setMenuOpen(false),
   });

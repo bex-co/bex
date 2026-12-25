@@ -16,6 +16,9 @@ import {
   useBoundActionConfirm,
   type ActionConfirmBinding,
 } from "@/features/capabilities/hooks/use-bound-action-confirm";
+import { useServerActions } from "@/features/capabilities/hooks/use-resource-actions";
+import { projectionReason } from "@/features/capabilities/lib/resource-actions";
+import { useWorkspace } from "@/features/workspaces/context/hooks";
 import { NamedToast } from "@/features/services/components/named-toast";
 
 export interface ServiceLifecycleControlProps {
@@ -29,15 +32,19 @@ export interface ServiceLifecycleControlProps {
 }
 
 export interface SuspendServiceDialogOptions extends ServiceLifecycleControlProps {
-  /** Why Suspend cannot run now. The caller's own serverActions answer, so a
-   *  row asks the projection once for both its verbs. */
-  permissionReason: string | undefined;
+  /** Whether the caller's own controls need the service's serverActions while
+   *  the dialog is closed: Settings' button always, a row only while its menu
+   *  is open (w22/135). The open dialog asks either way. */
+  asking: boolean;
   /** Where focus returns on close, when the control that opened the dialog is
    *  gone by then (a menu item). */
   returnFocusRef?: RefObject<HTMLElement | null>;
 }
 
 export interface SuspendServiceDialog {
+  /** Why `verb` cannot run now, from the one serverActions answer the dialog
+   *  and the caller's controls share; "Checking…" while nothing asks. */
+  reason: (verb: "suspend" | "resume") => string | undefined;
   /** The permission recheck or the suspend itself is in flight. */
   busy: boolean;
   openDialog: () => void;
@@ -51,15 +58,20 @@ export interface SuspendServiceDialog {
  * <name>". A protected environment's server-issued phrase replaces Render's in
  * the same dialog when the server asks. The confirmation follows serverActions
  * (w6/m143) and is rechecked before it dispatches (w4/m159).
+ *
+ * The dialog asks serverActions while it is open, and while `asking` says the
+ * caller's controls need it: a row's menu closes as its Suspend opens this
+ * dialog, and the confirm waits on the answer (w22/135).
  */
 export function useSuspendServiceDialog({
   service,
   pending,
   onRun,
-  permissionReason,
+  asking,
   returnFocusRef,
 }: SuspendServiceDialogOptions): SuspendServiceDialog {
   const { t } = useTranslations();
+  const { currentWorkspaceId } = useWorkspace();
   const {
     pending: confirmBinding,
     blockedReason,
@@ -68,6 +80,16 @@ export function useSuspendServiceDialog({
     recheckBeforeDispatch,
     isIntentCurrent,
   } = useBoundActionConfirm({ resourceId: service.id });
+  const open = confirmBinding?.action === "suspend";
+  const actions = useServerActions(
+    asking || open ? service.id : null,
+    service.suspended,
+  );
+  const reason = (verb: "suspend" | "resume") =>
+    projectionReason(actions, currentWorkspaceId, service.id, verb, t);
+  // Not the caller's current verb: an open Suspend dialog outlives the row's
+  // item turning into Resume when someone else suspends the service.
+  const permissionReason = reason("suspend");
   const [typed, setTyped] = useState("");
   const phraseField = useRef<HTMLInputElement>(null);
   // The phrase a protected environment issued for the open confirmation; it
@@ -126,6 +148,7 @@ export function useSuspendServiceDialog({
   }
 
   return {
+    reason,
     busy,
     openDialog: () => {
       if (busy || permissionReason) return;
@@ -133,7 +156,7 @@ export function useSuspendServiceDialog({
     },
     dialog: (
       <ConfirmDialog
-        open={confirmBinding?.action === "suspend"}
+        open={open}
         onOpenChange={(open) => !open && closeConfirm()}
         title={label}
         description={

@@ -49,8 +49,10 @@ export function DatabaseRowActions({
   const internalLifecycle = useDatabaseLifecycle({ refetch: noop });
   const lifecycle = externalLifecycle ?? internalLifecycle;
   const suspended = isSuspended(database);
-  const gate = useLifecycleGate("database", database.id, suspended);
   const [menuOpen, setMenuOpen] = useState(false);
+  // Asked only while the menu is open (w22/135): the Suspend dialog and
+  // Resume dispatch through the gate's own fresh check.
+  const gate = useLifecycleGate("database", database.id, suspended, menuOpen);
   const move = useResourceMoveController({
     onClosePanel: () => setMenuOpen(false),
   });
@@ -60,7 +62,8 @@ export function DatabaseRowActions({
     confirmation: string;
   } | null>(null);
 
-  const busy = lifecycle.pending?.id === database.id || gate.checking || move.busy;
+  const busy =
+    lifecycle.pending?.id === database.id || gate.checking || move.busy;
   const verb: LifecycleVerb = suspended ? "resume" : "suspend";
   const permissionReason = gate.reason(verb);
 

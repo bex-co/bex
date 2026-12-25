@@ -7,6 +7,7 @@ import {
 } from "@/features/services/lib/service-type";
 import { ServiceDetailLayout } from "@/features/services/components/service-detail-layout";
 import { loadServiceDetail } from "@/features/services/lib/service-detail-loader";
+import { usePrefetchServiceSettings } from "@/features/services/hooks/use-prefetch-service-settings";
 import { SERVICE_STATE_TITLE_OPTIONS } from "@/features/services/lib/service-tab-head";
 import { routeJoinHint } from "@/common/lib/resource-read-state";
 import {
@@ -75,6 +76,7 @@ function RouteComponent() {
   const { serviceId } = Route.useParams();
   const loaderData = Route.useLoaderData();
   useLoaderErrorRetry(loaderData, serviceId);
+  usePrefetchServiceSettings(loaderData?.state === "ready" ? serviceId : null);
   return (
     <ServiceDetailLayout
       serviceId={serviceId}

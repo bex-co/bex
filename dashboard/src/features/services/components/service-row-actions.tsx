@@ -23,13 +23,10 @@ import {
 } from "@/features/services/hooks/use-suspend-service-dialog";
 import { PermissionMenuItem } from "@/features/capabilities/components/permission-menu-item";
 import { ConfirmGateStatus } from "@/features/capabilities/components/confirm-gate-status";
-import { useServerActions } from "@/features/capabilities/hooks/use-resource-actions";
 import {
   useBoundActionConfirm,
   type ActionConfirmBinding,
 } from "@/features/capabilities/hooks/use-bound-action-confirm";
-import { useWorkspace } from "@/features/workspaces/context/hooks";
-import { projectionReason } from "@/features/capabilities/lib/resource-actions";
 
 type RowLifecycleAction = Extract<LifecycleAction, "suspend" | "resume">;
 
@@ -51,6 +48,9 @@ const ACTION_LABEL: Record<RowLifecycleAction, keyof typeof en> = {
  *
  * Suspend opens Settings' "Suspend <Type>" dialog with its sudo phrase, and
  * Resume resumes on the click, as Render's row does (w1/292).
+ *
+ * The row asks serverActions only while its menu or that dialog is open, so an
+ * idle list spends none of the workspace's rate limit on it (w22/135).
  */
 export function ServiceRowActions({
   service,
@@ -58,8 +58,6 @@ export function ServiceRowActions({
   onRun,
 }: ServiceLifecycleControlProps) {
   const { t } = useTranslations();
-  const { currentWorkspaceId } = useWorkspace();
-  const serverActions = useServerActions(service.id, service.suspended);
   const {
     pending: confirmBinding,
     blockedReason,
@@ -87,18 +85,14 @@ export function ServiceRowActions({
     ? "resume"
     : "suspend";
   const locked = platformLocked(service);
-  const reasonFor = (action: RowLifecycleAction) =>
-    projectionReason(serverActions, currentWorkspaceId, service.id, action, t);
-  const lifecycleReason = reasonFor(lifecycleAction);
   const suspend = useSuspendServiceDialog({
     service,
     pending,
     onRun,
-    // Not lifecycleReason: an open Suspend dialog outlives the item turning
-    // into Resume when someone else suspends the service.
-    permissionReason: reasonFor("suspend"),
+    asking: menuOpen,
     returnFocusRef: menuTrigger,
   });
+  const lifecycleReason = suspend.reason(lifecycleAction);
   const busy = suspend.busy || checking || move.busy;
 
   function handleSelect() {
