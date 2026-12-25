@@ -845,6 +845,7 @@ class RemoteTest(RemoteFixture):
 
     def test_wait_keeps_its_sessions_mark_past_the_sweep_and_an_untouched_one_ages_out(self) -> None:
         directory = self.repo / ".git" / "loopx"
+        (self.repo / ".pm" / "w5").mkdir()
         self.assertEqual(self.run_guard("start", "w2", session=A).returncode, 0)
         self.assertEqual(self.run_guard("start", "w5", session=B).returncode, 0)
         before = self.mark(A)
@@ -1679,7 +1680,9 @@ class BoardTest(RemoteFixture):
         self.assertNotIn("limits", everything)
 
     def test_limits_apply_to_their_own_workstream_only(self) -> None:
+        (self.repo / ".pm" / "w5").mkdir()
         self.run_guard("start", "w5", "--from", "500", session=A)
+        self.assertEqual(self.mark(A)["from"], 500)
         self.assertEqual(self.board(A)["ready"], ["m4", "010.md"])
 
     def test_lists_ready_and_waiting_items_and_the_default_next(self) -> None:
@@ -2782,6 +2785,82 @@ class PrivateBoardTest(RemoteFixture):
         for bad in (".internal/../w2", ".internal/a/b/w2", ".internal/w2/", "internal/w2", ".pm/w2"):
             with self.subTest(bad=bad):
                 self.assertEqual(self.run_guard("board", bad).returncode, 2)
+
+
+class MissingBoardTest(RemoteFixture):
+    """A mistyped workstream is refused: a board that does not exist reads like a drained one."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.write(".gitignore", "/.internal/\n")
+        self.push("ignore private boards")
+        self.pull()
+
+    def reading_modes(self, workstream: str) -> list[tuple[str, ...]]:
+        return [
+            ("start", workstream),
+            ("board", workstream),
+            ("wait", workstream, *FAST, "--chunk", "0.1"),
+            ("outcome", workstream, "001"),
+            ("routine-due", workstream),
+            ("routine-done", workstream, "sweep", "found"),
+        ]
+
+    def add_board(self, root: pathlib.Path) -> None:
+        """A note and a routine, and no README."""
+        (root / "routine").mkdir(parents=True)
+        (root / "020.md").write_text("a note\n")
+        (root / "routine" / "README.md").write_text(
+            "| name | command | every |\n| --- | --- | --- |\n| sweep | `/simplify` | 1d |\n"
+        )
+
+    def assert_accepted(self, calls: list[tuple[str, ...]]) -> None:
+        for args in calls:
+            with self.subTest(args=args):
+                result = self.run_guard(*args, session=A)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def assert_refused(self, workstream: str, message: str) -> None:
+        for args in self.reading_modes(workstream):
+            with self.subTest(args=args):
+                result = self.run_guard(*args, session=A)
+                self.assertEqual((result.returncode, result.stdout), (2, ""), result.stderr)
+                self.assertIn(message, result.stderr)
+
+    def test_every_mode_that_reads_a_board_refuses_one_that_does_not_exist(self) -> None:
+        self.add_board(self.repo / ".internal" / ".pm" / "w6")
+        self.assert_refused("w9", "no board .pm/w9 in")
+        self.assert_refused("w2-routine", "no board .pm/w2-routine in")  # w2 exists
+        self.assert_refused(".internal/w6", "no board .internal/w6 in")  # it is one directory deeper
+        # A public board of the same name does not stand in for a private one.
+        self.assert_refused(".internal/w2", "no board .internal/w2 in")
+        self.assertFalse((self.repo / ".git" / "loopx").exists())  # no state left behind
+
+    def test_a_private_board_is_accepted_without_a_readme(self) -> None:
+        self.add_board(self.repo / ".internal" / "w6")
+        self.assert_accepted(self.reading_modes(".internal/w6"))
+
+    def test_a_public_board_only_on_origin_main_is_accepted_once_fetched(self) -> None:
+        self.add_board(self.other / ".pm" / "w9")
+        self.push("a new board")
+        self.assertEqual(self.run_guard("board", "w9").returncode, 2)  # not fetched yet
+        self.git(self.repo, "fetch", "-q", "origin", "main")
+        self.assert_accepted(self.reading_modes("w9"))
+        self.assertFalse((self.repo / ".pm" / "w9").exists())
+
+    def test_a_public_board_not_pushed_yet_is_accepted(self) -> None:
+        self.add_board(self.repo / ".pm" / "w9")
+        self.assert_accepted(self.reading_modes("w9")[:-1])  # routine-done reads the list on origin/main
+
+    def test_a_loop_whose_board_is_gone_can_still_stop_and_end(self) -> None:
+        self.run_guard("start", "w2", session=A)
+        self.git(self.other, "rm", "-q", "-r", ".pm/w2")
+        self.push("the board is renamed away")
+        self.pull()
+        self.assertEqual(self.run_guard("board", "w2", session=A).returncode, 2)
+        self.assertIn("is not listening", self.stop(A)["reason"])  # `stop` asserts exit 0
+        self.assert_accepted([("dispatch", "w2/001"), ("settle",), ("end",)])
+        self.assertFalse((self.repo / ".git" / "loopx" / f"{A}.json").exists())
 
 
 if __name__ == "__main__":

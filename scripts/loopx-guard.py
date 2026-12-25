@@ -124,6 +124,12 @@ on a private board `.internal/w2` resolves on that board as well as on
 a `.internal/` path or an item that exists only on a private board in this
 checkout: the repository is public, and the board is private for a reason.
 
+A mistyped workstream would read as a drained one, so `start`, `board`, `wait`,
+`outcome`, `routine-due` and `routine-done` exit 2, before they write any
+state, when the workstream has no board: no directory in this checkout nor, for
+a public board, on origin/main as last fetched. The Stop hook and the other
+modes never ask, so a loop whose board is gone can still stop and end.
+
 Modes:
 
     loopx-guard.py start <wN> [--no-listen] [--from N] [--no-routines]
@@ -180,7 +186,8 @@ Modes:
                                 board work, 5 routine due, 6 own CI
                                 failure, 3 idle limit, 4 fetch failing,
                                 10 chunk elapsed (call again), 11 another
-                                listener is already running
+                                listener is already running, 2 no such board
+                                or a bad argument
     loopx-guard.py              Stop hook: reads the hook payload on stdin and
                                 blocks the stop while this session's loop has work
     loopx-guard.py forget       SessionEnd hook: drop the ending session's mark
@@ -1575,7 +1582,20 @@ def read_payload() -> dict:
     return payload if isinstance(payload, dict) else {}
 
 
+def board_exists(workstream: str) -> bool:
+    """Whether the workstream has a directory in this checkout or, for a public board, on origin/main."""
+    root = board_root(workstream)
+    if (project_dir() / root).is_dir():
+        return True
+    return not is_private(workstream) and bool(git("ls-tree", "-d", REMOTE_REF, "--", root).stdout)
+
+
 def check_workstream(workstream: str) -> None:
+    """Exit 2 unless WORKSTREAM names a board: one that is not there reads like a drained one.
+
+    For the modes a loop calls with a name, before they write any state. The
+    Stop hook never calls it, because exit 2 there would block the stop.
+    """
     if not WORKSTREAM.fullmatch(workstream):
         print(f"loopx guard: {workstream!r} is not a workstream id like w2 or .internal/w2", file=sys.stderr)
         sys.exit(2)
@@ -1583,6 +1603,14 @@ def check_workstream(workstream: str) -> None:
         print(
             f"loopx guard: {workstream} is not ignored by git, so it is not private: "
             "a private board's moves would be committed to a public repository",
+            file=sys.stderr,
+        )
+        sys.exit(2)
+    if not board_exists(workstream):
+        where = "" if is_private(workstream) else f" or on {REMOTE_REF} as last fetched"
+        print(
+            f"loopx guard: there is no board {board_root(workstream)} in {project_dir()}{where}; "
+            "check the workstream's name, and run this from the repository root",
             file=sys.stderr,
         )
         sys.exit(2)
