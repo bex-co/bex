@@ -124,7 +124,8 @@ func TestRenderMetricsRefuseAPostgresInstanceAsRendersLiveRead(t *testing.T) {
 		"filters/application", "disk-usage", "disk-capacity", "active-connections",
 	} {
 		// Whichever resource the read names, the Postgres, another or its
-		// project. A read that names only the instance is w6/387's.
+		// project. A read that names only the instance is refused alike
+		// (TestRenderMetricsReadThatNamesOnlyAnInstanceReadsItsResource, w6/387).
 		for _, scope := range []string{"resource=" + pg + "&", "resource=" + webID + "&", "project=" + prj + "&"} {
 			expect(path+"?"+scope+"instance="+ours, http.StatusBadRequest, refusal)
 		}

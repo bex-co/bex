@@ -152,6 +152,31 @@ func metricScopeFromQuery(v url.Values) savedsearch.ScopeRequest {
 	return scope
 }
 
+// instanceScope is scope as a REST read that takes `instance` reads it: one
+// that names no resource, project or environment reads the resources its
+// instances name, as if it named each, since Render takes an instance id as
+// naming its resource (read live 2026-12-24, w6/387). Every answer is then
+// the named read's, its 404 and region-alone refusal in their places. An id
+// of no instance's shape names none and is refused as before
+// (instanceArgument), and a Postgres's once its Postgres is found
+// (checkInstanceResources). More instances than bex takes name nothing, so
+// they are refused as beside a resource (checkInstanceIDs).
+func instanceScope(scope savedsearch.ScopeRequest, instances []string) savedsearch.ScopeRequest {
+	if len(scope.Resources) > 0 || scope.Project != "" || scope.Environment != "" || len(instances) > maxSelectedInstances {
+		return scope
+	}
+	var named []string
+	for _, id := range instances {
+		if resource, ok := instanceIDResource(id, nil); ok {
+			named = append(named, resource)
+		}
+	}
+	if len(named) > 0 {
+		scope.Resources = savedsearch.Distinct(named)
+	}
+	return scope
+}
+
 // Render's REST /metrics refusals of a region filter that names no one
 // region (read live 2026-12-24, w6/384).
 var (
@@ -240,13 +265,13 @@ func renderFilters(values []MetricsFilterValues, names ...string) []renderFilter
 // arguments' refusal, like metricQuery.
 func (s *Service) restFilterValues(r *http.Request, httpOnly bool, q MetricsFiltersQuery) ([]MetricsFilterValues, error) {
 	v := r.URL.Query()
-	scopeReq := metricScopeFromQuery(v)
+	scopeReq := instanceScope(metricScopeFromQuery(v), q.Instances)
 	start, end, _, parseErr := parseTimeWindow(v)
 	if parseErr != nil {
 		parseErr = core.BadRequestSentence(parseErr.Error())
 	}
 	q.Start, q.End = start, end
-	resolved, err := s.openMetricRead(r.Context(), metricRead{
+	read := metricRead{
 		scope:        scopeReq,
 		maxResources: maxMetricResources,
 		keep:         keepFilterResource(httpOnly),
@@ -257,7 +282,14 @@ func (s *Service) restFilterValues(r *http.Request, httpOnly bool, q MetricsFilt
 			named.Resources = scopeReq.Resources
 			return s.checkEmptyMetricsFilters(named)
 		},
-	})
+	}
+	if !httpOnly {
+		// filters/application judges its instances where cpu does, so an id
+		// of no instance's shape on a read that names nothing else is
+		// refused as one (read live 2026-12-24, w6/387).
+		read.arguments = instanceArguments(parseErr, true, v, scopeReq)
+	}
+	resolved, err := s.openMetricRead(r.Context(), read)
 	if err != nil {
 		return nil, restNotFound(err)
 	}
@@ -352,6 +384,9 @@ func (s *Service) metricQuery(r *http.Request, metric string, agg restAggregatio
 	// arguments' refusal, as Render's does (argumentsBeforeResource).
 	v := r.URL.Query()
 	scopeReq := metricScopeFromQuery(v)
+	if instanceFilterSupported(metric) {
+		scopeReq = instanceScope(scopeReq, v["instance"])
+	}
 	_, q, parseErr := parseMetricParams(r)
 	q.Metric = metric
 	resolved, err := s.openMetricRead(r.Context(), metricRead{
@@ -438,6 +473,7 @@ func (s *Service) serveDatastoreResources(r *http.Request, keep func(savedsearch
 	var instances []string
 	if instance == instanceTaken {
 		instances = v["instance"]
+		scopeReq = instanceScope(scopeReq, instances)
 	}
 	read := metricRead{
 		scope:        scopeReq,
