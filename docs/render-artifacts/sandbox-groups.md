@@ -119,7 +119,7 @@ Render's bundle of 2026-12-25 is the one of 2026-12-24 (entry `index-D8BgFBVb.js
   - **The list** is every loaded card, not a virtual list, and a page that lands keeps the panel's distance from its end. Invisible at 50 events a page.
   - **Read-ahead:** bex asks for an earlier page only near the top, 50 events at a time: [w8-routine/514](../../.pm/w8-routine/514.md).
   - **The loading frame** is a fresh sandbox's one Created card, where Render's is three skeleton rows: [w8-routine/515](../../.pm/w8-routine/515.md).
-  - On production once the pin carries w8-routine/m996: [w8-routine/m996/t006](../../.pm/w8-routine/m996/t006.md) walks it.
+  - On production once the pin carries w8-routine/m996: [w8-routine/m996/t006](../../.pm/w8-routine/blocked/m996/t006.md) walks it.
 
 ### Credentials (bundle read 2026-12-23, w6/m1161)
 

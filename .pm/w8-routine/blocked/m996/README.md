@@ -1,6 +1,6 @@
 # w8-routine · m996 — The sandbox drawer's Events tab lists its cards oldest first, opened at its end, loads earlier events on reaching the top, and ends every card with Time, as Render's does
 
-**Worker:** worker8 **Goal:** the drawer's Events tab reads a sandbox's timeline in Render's order. The folded cards run oldest first in a panel opened at its end, so the newest card is at the bottom. Scrolling within 20 px of the top loads earlier events, with "Loading earlier events" while they load and no button, and the cards in view hold their place as a page lands. Day dividers are drawn only when the cards span more than one day, and every card ends with a Time row (`MMM D h:mm:ss A z`), in eight locales. The loading frame follows. **Status:** todo (t001–t005, t008 and t009 done; t006 waits for production's pin to carry them, then t007 and t010)
+**Worker:** worker8 **Goal:** the drawer's Events tab reads a sandbox's timeline in Render's order. The folded cards run oldest first in a panel opened at its end, so the newest card is at the bottom. Scrolling within 20 px of the top loads earlier events, with "Loading earlier events" while they load and no button, and the cards in view hold their place as a page lands. Day dividers are drawn only when the cards span more than one day, and every card ends with a Time row (`MMM D h:mm:ss A z`), in eight locales. The loading frame follows. **Status:** blocked (t001–t005, t008 and t009 done, shipped in `87b3ecc412`; t006, t007 and t010 wait for production's pin to carry it)
 
 ## Tasks (in order)
 
@@ -29,8 +29,8 @@ Total: **10 tasks, about 6h45m**.
 
 ## Source + Goal linkage
 
-- **Source:** promoted from [w8-routine/511](../done/511.md) on 2026-12-25 by `/loopx w8-routine`. w8-routine/m994/t006 filed that note from Render's dashboard bundle `index-D8BgFBVb.js` (chunk `index-C1TLYQNg.js`, the events hook `Ape`, the divider rule `$B`, the time format `kV`), read 2026-12-25 by w8-routine/m994/t001.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)) for the sandbox drawer's Events tab ([sandbox-groups.md](../../../docs/render-artifacts/sandbox-groups.md)), in every workspace.
+- **Source:** promoted from [w8-routine/511](../../done/511.md) on 2026-12-25 by `/loopx w8-routine`. w8-routine/m994/t006 filed that note from Render's dashboard bundle `index-D8BgFBVb.js` (chunk `index-C1TLYQNg.js`, the events hook `Ape`, the divider rule `$B`, the time format `kV`), read 2026-12-25 by w8-routine/m994/t001.
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)) for the sandbox drawer's Events tab ([sandbox-groups.md](../../../../docs/render-artifacts/sandbox-groups.md)), in every workspace.
 - **Expected outcome:** a user moving between Render and bex reads a sandbox's timeline in the same direction: the create at the top, the newest event at the bottom where the panel opens, earlier events by scrolling up, and each card's exact time in its own row instead of only in a tooltip.
 - **Why now:** w8-routine/m994 made the cards Render's folded cards, so their order, their paging and their last row are what is left between bex's Events tab and Render's. w8-routine/m994 built the fold oldest first (`oldestFirst`) and reverses it for today's newest-first list, so this milestone builds on that code as it is on `main`, before production carries it (w8-routine/m994 is parked until the pin carries `b10b3c353a`).
 - **Render parity is included** because the change alters the dashboard's Events tab in every workspace. No REST, MCP or CLI surface answers lifecycle events, on Render or on bex (w8-routine/m992/t006), and `sandboxEvents` keeps its newest-first answer: the order is the drawer's.
@@ -40,4 +40,4 @@ Total: **10 tasks, about 6h45m**.
 
 - t001 to t005, t008 and t009 are done: the ledger re-read, the order and the panel's end, the load near the top, the dividers and the frame, the Time row in eight locales, `/simplify` and the tests with twenty mutation spot-checks. DoD 2 to 5 hold on `main`; DoD 2's "error line" reads as Render's panel has none (t001).
 - Beyond the plan, as Render's panel does (t001): Return to Bottom away from the end, the reader's place kept across tabs, every card opening (a command with no full command on its summary), and the summary's tooltip as the log explorer's timestamp card with From previous. The earlier pages now stay under a newer event (`lib/event-pages.ts`), which the polled newest page used to drop.
-- Drift filed: [w8-routine/514](../514.md) (Render's read-ahead and page sizes) and [w8-routine/515](../515.md) (Render's three-row loading state).
+- Drift filed: [w8-routine/514](../../514.md) (Render's read-ahead and page sizes) and [w8-routine/515](../../515.md) (Render's three-row loading state).
