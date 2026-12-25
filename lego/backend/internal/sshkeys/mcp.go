@@ -31,7 +31,7 @@ type createSSHKeyArgs struct {
 }
 
 type deleteSSHKeyArgs struct {
-	ID string `json:"id" jsonschema:"SSH key id returned by list_ssh_keys"`
+	ID string `json:"id" jsonschema:"the SSH key id (ssk-…), as returned by list_ssh_keys"`
 }
 
 type listSSHKeysResult struct {

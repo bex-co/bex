@@ -59,7 +59,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_workspace_limits",
 		Title:       "Get workspace limits",
-		Description: "Get the resource usage and limits for a workspace (services, Postgres, key-value). Used is the current count and gates creates (it includes any resource still finishing deletion, which keeps holding quota); terminating is how many of used are mid-deletion; limit 0 means unlimited. pipelineMinutesExceeded is true while the workspace's builds are stopped for the month: it used its plan's included pipeline minutes and cannot buy more (no payment method, or its pipeline spend limit reached), so a new build or pre-deploy command is refused until then.",
+		Description: "Get the resource usage and limits for a workspace (services, Postgres, key-value). Used is the current count and gates creates (it includes any resource still finishing deletion, which keeps holding quota); terminating is how many of used are mid-deletion; limit 0 means unlimited. freeUsed and freeLimit count Free Postgres and Free Key Value datastores, of which a workspace may hold one each on any plan; on services both always read 0, even with Free services running. pipelineMinutesExceeded is true while the workspace's builds are stopped for the month: it used its plan's included pipeline minutes and cannot buy more (no payment method, or its pipeline spend limit reached), so a new build or pre-deploy command is refused until then.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, ResourceLimitsView, error) {
 		limits, err := s.ResourceLimits(ctx, core.NamedWorkspace(ctx))
 		if err != nil {

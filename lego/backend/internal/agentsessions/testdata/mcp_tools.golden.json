@@ -33,7 +33,7 @@
               "type": "string"
             },
             "githubCli": {
-              "description": "this session's gh binding, which only a workspace admin may name (AGENT_SESSION_GITHUB_CLI_LOCKED, reason admin_required): omit to inherit the workspace's GitHub CLI setting; false turns gh off for this session; true turns it on against an inherited off, which nobody may while the workspace's gh off is mandatory (reason mandatory). A child session can only turn gh off. A workspace admin changes it later with update_agent_session",
+              "description": "this session's gh binding, which only a workspace admin may name (AGENT_SESSION_GITHUB_CLI_LOCKED, reason admin_required): omit to inherit the workspace's GitHub CLI setting; false turns gh off for this session; true turns it on against an inherited off, which nobody may while the workspace's gh off is mandatory (reason mandatory). A child session can only turn gh off. A workspace admin changes it later with update_agent_session on /mcp",
               "type": [
                 "null",
                 "boolean"
@@ -696,7 +696,7 @@
               "type": "string"
             },
             "githubCli": {
-              "description": "this session's gh binding, which only a workspace admin may name (AGENT_SESSION_GITHUB_CLI_LOCKED, reason admin_required): omit to inherit the workspace's GitHub CLI setting; false turns gh off for this session; true turns it on against an inherited off, which nobody may while the workspace's gh off is mandatory (reason mandatory). A child session can only turn gh off. A workspace admin changes it later with update_agent_session",
+              "description": "this session's gh binding, which only a workspace admin may name (AGENT_SESSION_GITHUB_CLI_LOCKED, reason admin_required): omit to inherit the workspace's GitHub CLI setting; false turns gh off for this session; true turns it on against an inherited off, which nobody may while the workspace's gh off is mandatory (reason mandatory). A child session can only turn gh off. A workspace admin changes it later with update_agent_session on /mcp",
               "type": [
                 "null",
                 "boolean"
@@ -1478,7 +1478,7 @@
               "type": "string"
             },
             "githubCli": {
-              "description": "this session's gh binding, which only a workspace admin may name (AGENT_SESSION_GITHUB_CLI_LOCKED, reason admin_required): omit to inherit the workspace's GitHub CLI setting; false turns gh off for this session; true turns it on against an inherited off, which nobody may while the workspace's gh off is mandatory (reason mandatory). A child session can only turn gh off. A workspace admin changes it later with update_agent_session",
+              "description": "this session's gh binding, which only a workspace admin may name (AGENT_SESSION_GITHUB_CLI_LOCKED, reason admin_required): omit to inherit the workspace's GitHub CLI setting; false turns gh off for this session; true turns it on against an inherited off, which nobody may while the workspace's gh off is mandatory (reason mandatory). A child session can only turn gh off. A workspace admin changes it later with update_agent_session on /mcp",
               "type": [
                 "null",
                 "boolean"
@@ -2115,10 +2115,6 @@
           "description": "default true on create; resume a paused automation with resume, not enabled",
           "type": "boolean"
         },
-        "ifVersion": {
-          "description": "update only: refuse with AGENT_AUTOMATION_CONFLICT unless the automation is still at this version",
-          "type": "integer"
-        },
         "name": {
           "description": "lowercase letters, digits and single hyphens, at most 64",
           "type": "string"
@@ -2183,7 +2179,7 @@
               "type": "string"
             },
             "egressAllowlist": {
-              "description": "hosts to reach besides the ones the workspace's network tier allows (get_agent_environment): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included",
+              "description": "hosts to reach besides the ones the workspace's network tier allows (get_agent_environment on /mcp reads the tier): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included",
               "items": {
                 "type": "string"
               },
@@ -2423,7 +2419,7 @@
               "type": "string"
             },
             "egressAllowlist": {
-              "description": "hosts to reach besides the ones the workspace's network tier allows (get_agent_environment): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included",
+              "description": "hosts to reach besides the ones the workspace's network tier allows (get_agent_environment on /mcp reads the tier): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included",
               "items": {
                 "type": "string"
               },
@@ -2629,7 +2625,7 @@
       "readOnlyHint": false,
       "title": "Create agent session"
     },
-    "description": "Start a cloud coding-agent session on a repository. Returns the new session in phase creating; it does not return an attach ticket (call attach_agent_session for one). Pass outputSchema (a JSON Schema) to get a machine-readable result: the agent submits one that validates against it and outcome.result carries it, or the turn fails with failureReasonCode STRUCTURED_OUTPUT_MISSING. Pass secretNames (workspace agent secrets) and secrets (inline, this session only) to give the agent API keys as env vars; values are redacted from the transcript. Pass skills to make the turn follow workspace skills (list_agent_skills). agentConfig.model picks the model: on the platform model route one of the agent's models in get_agent_session_capabilities (else AGENT_SESSION_MODEL_NOT_OFFERED); omitted runs the agent's model there. agentConfig.template picks the sandbox's size: one of the capabilities' templates (else AGENT_SESSION_INPUT_INVALID); omitted runs the workspace's defaultTemplate, and the session's agentConfig.template reports the one it runs on. agentConfig.githubCli binds this session's gh: omitted inherits the workspace's GitHub CLI setting, false turns gh off for it, true (workspace admins only, never under a mandatory off: AGENT_SESSION_GITHUB_CLI_LOCKED) turns it on.",
+    "description": "Start a cloud coding-agent session on a repository. Returns the new session in phase creating; it does not return an attach ticket (attach_agent_session on /mcp mints one). Pass outputSchema (a JSON Schema) to get a machine-readable result: the agent submits one that validates against it and outcome.result carries it, or the turn fails with failureReasonCode STRUCTURED_OUTPUT_MISSING. Pass secretNames (workspace agent secrets) and secrets (inline, this session only) to give the agent API keys as env vars; values are redacted from the transcript. Pass skills to make the turn follow workspace skills (list_agent_skills). agentConfig.model picks the model: on the platform model route one of the agent's models in get_agent_session_capabilities (else AGENT_SESSION_MODEL_NOT_OFFERED); omitted runs the agent's model there. agentConfig.template picks the sandbox's size: one of the capabilities' templates (else AGENT_SESSION_INPUT_INVALID); omitted runs the workspace's defaultTemplate, and the session's agentConfig.template reports the one it runs on. agentConfig.githubCli binds this session's gh: omitted inherits the workspace's GitHub CLI setting, false turns gh off for it, true (workspace admins only, never under a mandatory off: AGENT_SESSION_GITHUB_CLI_LOCKED) turns it on.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -2642,7 +2638,7 @@
               "type": "string"
             },
             "githubCli": {
-              "description": "this session's gh binding, which only a workspace admin may name (AGENT_SESSION_GITHUB_CLI_LOCKED, reason admin_required): omit to inherit the workspace's GitHub CLI setting; false turns gh off for this session; true turns it on against an inherited off, which nobody may while the workspace's gh off is mandatory (reason mandatory). A child session can only turn gh off. A workspace admin changes it later with update_agent_session",
+              "description": "this session's gh binding, which only a workspace admin may name (AGENT_SESSION_GITHUB_CLI_LOCKED, reason admin_required): omit to inherit the workspace's GitHub CLI setting; false turns gh off for this session; true turns it on against an inherited off, which nobody may while the workspace's gh off is mandatory (reason mandatory). A child session can only turn gh off. A workspace admin changes it later with update_agent_session on /mcp",
               "type": "boolean"
             },
             "model": {
@@ -2680,7 +2676,7 @@
           "type": "string"
         },
         "egressAllowlist": {
-          "description": "hosts to reach besides the ones the workspace's network tier allows (get_agent_environment): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included. A follow-up message names its own",
+          "description": "hosts to reach besides the ones the workspace's network tier allows (get_agent_environment on /mcp reads the tier): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included. A follow-up message names its own",
           "items": {
             "type": "string"
           },
@@ -2715,7 +2711,7 @@
           "type": "string"
         },
         "resumeSessionId": {
-          "description": "wake this session (ags-…) as resume_agent_session does instead of creating one; the rest of the request is then ignored",
+          "description": "wake this session (ags-…) instead of creating one: a sandbox that closed starts again, and no agent turn runs; the rest of the request is then ignored",
           "type": "string"
         },
         "secretNames": {
@@ -2794,7 +2790,7 @@
               "type": "string"
             },
             "githubCli": {
-              "description": "this session's gh binding, which only a workspace admin may name (AGENT_SESSION_GITHUB_CLI_LOCKED, reason admin_required): omit to inherit the workspace's GitHub CLI setting; false turns gh off for this session; true turns it on against an inherited off, which nobody may while the workspace's gh off is mandatory (reason mandatory). A child session can only turn gh off. A workspace admin changes it later with update_agent_session",
+              "description": "this session's gh binding, which only a workspace admin may name (AGENT_SESSION_GITHUB_CLI_LOCKED, reason admin_required): omit to inherit the workspace's GitHub CLI setting; false turns gh off for this session; true turns it on against an inherited off, which nobody may while the workspace's gh off is mandatory (reason mandatory). A child session can only turn gh off. A workspace admin changes it later with update_agent_session on /mcp",
               "type": [
                 "null",
                 "boolean"
@@ -3443,10 +3439,6 @@
           "description": "default true; a disabled skill is not delivered to sessions",
           "type": "boolean"
         },
-        "ifVersion": {
-          "description": "update only: refuse with AGENT_SKILL_CONFLICT unless the skill is still at this version",
-          "type": "integer"
-        },
         "name": {
           "description": "lowercase letters, digits and single hyphens, at most 64 (the Agent Skills name)",
           "type": "string"
@@ -3538,7 +3530,7 @@
       "additionalProperties": false,
       "properties": {
         "id": {
-          "description": "the agent session's id (ags-…, from list_agent_sessions)",
+          "description": "the attachment's id (att-…, from upload_agent_attachment or list_agent_session_attachments), not a session's",
           "type": "string"
         }
       },
@@ -3727,7 +3719,7 @@
       "additionalProperties": false,
       "properties": {
         "id": {
-          "description": "the agent session id",
+          "description": "the agent session's id (ags-…, from list_agent_sessions)",
           "type": "string"
         },
         "messageId": {
@@ -3807,7 +3799,7 @@
       "additionalProperties": false,
       "properties": {
         "id": {
-          "description": "the agent session id",
+          "description": "the agent session's id (ags-…, from list_agent_sessions)",
           "type": "string"
         },
         "messageId": {
@@ -3946,7 +3938,7 @@
       "additionalProperties": false,
       "properties": {
         "id": {
-          "description": "the agent session's id (ags-…, from list_agent_sessions)",
+          "description": "the attachment's id (att-…, from upload_agent_attachment or list_agent_session_attachments), not a session's",
           "type": "string"
         }
       },
@@ -4134,7 +4126,7 @@
               "type": "string"
             },
             "egressAllowlist": {
-              "description": "hosts to reach besides the ones the workspace's network tier allows (get_agent_environment): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included",
+              "description": "hosts to reach besides the ones the workspace's network tier allows (get_agent_environment on /mcp reads the tier): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included",
               "items": {
                 "type": "string"
               },
@@ -4805,7 +4797,7 @@
       "readOnlyHint": true,
       "title": "Get agent session"
     },
-    "description": "Read one cloud coding-agent session: its state (working, succeeded, failed or canceled) and phase, its branch, head commit and pull request, its settings and tags, the messages queued behind its running turn, and, once a turn has ended, outcome: the agent's final answer, the files it shared, any structured result, and why it failed. It does not carry the conversation (get_agent_session_transcript) or the model cost (get_agent_session_model_cost). To wait for a session to finish, use wait_agent_sessions.",
+    "description": "Read one cloud coding-agent session: its state (working, succeeded, failed or canceled) and phase, its branch, head commit and pull request, its settings and tags, the messages queued behind its running turn, and, once a turn has ended, outcome: the agent's final answer, the files it shared, any structured result, and why it failed. It does not carry the conversation (get_agent_session_transcript) or the model cost (get_agent_session_model_cost on /mcp). To wait for a session to finish, use wait_agent_sessions.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -4831,7 +4823,7 @@
               "type": "string"
             },
             "githubCli": {
-              "description": "this session's gh binding, which only a workspace admin may name (AGENT_SESSION_GITHUB_CLI_LOCKED, reason admin_required): omit to inherit the workspace's GitHub CLI setting; false turns gh off for this session; true turns it on against an inherited off, which nobody may while the workspace's gh off is mandatory (reason mandatory). A child session can only turn gh off. A workspace admin changes it later with update_agent_session",
+              "description": "this session's gh binding, which only a workspace admin may name (AGENT_SESSION_GITHUB_CLI_LOCKED, reason admin_required): omit to inherit the workspace's GitHub CLI setting; false turns gh off for this session; true turns it on against an inherited off, which nobody may while the workspace's gh off is mandatory (reason mandatory). A child session can only turn gh off. A workspace admin changes it later with update_agent_session on /mcp",
               "type": [
                 "null",
                 "boolean"
@@ -5460,7 +5452,7 @@
       "readOnlyHint": true,
       "title": "Get agent session capabilities"
     },
-    "description": "Report a workspace's selectable agent profiles and GitHub/model-key readiness for composing a cloud coding-agent session: each agent's model (what a session that names none runs) and models (what agentConfig.model or a message's model may name: on the platform model route the catalog models the workspace's admins left on; empty means any model the workspace's own provider serves), and the agent sandbox templates agentConfig.template may name (templates: name, cpu cores and memoryGb, smallest first) with defaultTemplate, the one a session that names none runs on. sshEnabled says sessions can be opened in an editor over SSH: every session that is neither canceled nor archived has an sshAddress, and connecting to it starts a sandbox that closed, as resume_agent_session does. terminalEnabled says a session's page in the dashboard can open a shell in its sandbox from the browser, which also starts a sandbox that closed. Never returns model endpoints, template images, egress, or credentials.",
+    "description": "Report a workspace's selectable agent profiles and GitHub/model-key readiness for composing a cloud coding-agent session: each agent's model (what a session that names none runs) and models (what agentConfig.model or a message's model may name: on the platform model route the catalog models the workspace's admins left on; empty means any model the workspace's own provider serves), and the agent sandbox templates agentConfig.template may name (templates: name, cpu cores and memoryGb, smallest first) with defaultTemplate, the one a session that names none runs on. sshEnabled says sessions can be opened in an editor over SSH: every session that is neither canceled nor archived has an sshAddress, and connecting to it starts a sandbox that closed. terminalEnabled says a session's page in the dashboard can open a shell in its sandbox from the browser, which also starts a sandbox that closed. Never returns model endpoints, template images, egress, or credentials.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -6073,7 +6065,7 @@
                     "type": "string"
                   },
                   "githubCli": {
-                    "description": "this session's gh binding, which only a workspace admin may name (AGENT_SESSION_GITHUB_CLI_LOCKED, reason admin_required): omit to inherit the workspace's GitHub CLI setting; false turns gh off for this session; true turns it on against an inherited off, which nobody may while the workspace's gh off is mandatory (reason mandatory). A child session can only turn gh off. A workspace admin changes it later with update_agent_session",
+                    "description": "this session's gh binding, which only a workspace admin may name (AGENT_SESSION_GITHUB_CLI_LOCKED, reason admin_required): omit to inherit the workspace's GitHub CLI setting; false turns gh off for this session; true turns it on against an inherited off, which nobody may while the workspace's gh off is mandatory (reason mandatory). A child session can only turn gh off. A workspace admin changes it later with update_agent_session on /mcp",
                     "type": [
                       "null",
                       "boolean"
@@ -6906,7 +6898,7 @@
               "type": "string"
             },
             "githubCli": {
-              "description": "this session's gh binding, which only a workspace admin may name (AGENT_SESSION_GITHUB_CLI_LOCKED, reason admin_required): omit to inherit the workspace's GitHub CLI setting; false turns gh off for this session; true turns it on against an inherited off, which nobody may while the workspace's gh off is mandatory (reason mandatory). A child session can only turn gh off. A workspace admin changes it later with update_agent_session",
+              "description": "this session's gh binding, which only a workspace admin may name (AGENT_SESSION_GITHUB_CLI_LOCKED, reason admin_required): omit to inherit the workspace's GitHub CLI setting; false turns gh off for this session; true turns it on against an inherited off, which nobody may while the workspace's gh off is mandatory (reason mandatory). A child session can only turn gh off. A workspace admin changes it later with update_agent_session on /mcp",
               "type": [
                 "null",
                 "boolean"
@@ -7789,7 +7781,7 @@
                     "type": "string"
                   },
                   "egressAllowlist": {
-                    "description": "hosts to reach besides the ones the workspace's network tier allows (get_agent_environment): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included",
+                    "description": "hosts to reach besides the ones the workspace's network tier allows (get_agent_environment on /mcp reads the tier): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included",
                     "items": {
                       "type": "string"
                     },
@@ -8449,7 +8441,7 @@
           "type": "string"
         },
         "id": {
-          "description": "the agent session id",
+          "description": "the agent session's id (ags-…, from list_agent_sessions)",
           "type": "string"
         },
         "limit": {
@@ -8729,7 +8721,7 @@
           "type": "string"
         },
         "parentSessionId": {
-          "description": "only the direct children of this session (ags-…); read the whole tree with get_agent_session_tree",
+          "description": "only the direct children of this session (ags-…); get_agent_session_tree on /mcp reads the whole tree",
           "type": "string"
         },
         "phases": {
@@ -8780,7 +8772,7 @@
                     "type": "string"
                   },
                   "githubCli": {
-                    "description": "this session's gh binding, which only a workspace admin may name (AGENT_SESSION_GITHUB_CLI_LOCKED, reason admin_required): omit to inherit the workspace's GitHub CLI setting; false turns gh off for this session; true turns it on against an inherited off, which nobody may while the workspace's gh off is mandatory (reason mandatory). A child session can only turn gh off. A workspace admin changes it later with update_agent_session",
+                    "description": "this session's gh binding, which only a workspace admin may name (AGENT_SESSION_GITHUB_CLI_LOCKED, reason admin_required): omit to inherit the workspace's GitHub CLI setting; false turns gh off for this session; true turns it on against an inherited off, which nobody may while the workspace's gh off is mandatory (reason mandatory). A child session can only turn gh off. A workspace admin changes it later with update_agent_session on /mcp",
                     "type": [
                       "null",
                       "boolean"
@@ -9635,7 +9627,7 @@
       "additionalProperties": false,
       "properties": {
         "id": {
-          "description": "the agent session id",
+          "description": "the agent session's id (ags-…, from list_agent_sessions)",
           "type": "string"
         },
         "messageId": {
@@ -9902,7 +9894,7 @@
               "type": "string"
             },
             "egressAllowlist": {
-              "description": "hosts to reach besides the ones the workspace's network tier allows (get_agent_environment): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included",
+              "description": "hosts to reach besides the ones the workspace's network tier allows (get_agent_environment on /mcp reads the tier): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included",
               "items": {
                 "type": "string"
               },
@@ -10226,7 +10218,7 @@
               "type": "string"
             },
             "egressAllowlist": {
-              "description": "hosts to reach besides the ones the workspace's network tier allows (get_agent_environment): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included",
+              "description": "hosts to reach besides the ones the workspace's network tier allows (get_agent_environment on /mcp reads the tier): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included",
               "items": {
                 "type": "string"
               },
@@ -10458,7 +10450,7 @@
               "type": "string"
             },
             "githubCli": {
-              "description": "this session's gh binding, which only a workspace admin may name (AGENT_SESSION_GITHUB_CLI_LOCKED, reason admin_required): omit to inherit the workspace's GitHub CLI setting; false turns gh off for this session; true turns it on against an inherited off, which nobody may while the workspace's gh off is mandatory (reason mandatory). A child session can only turn gh off. A workspace admin changes it later with update_agent_session",
+              "description": "this session's gh binding, which only a workspace admin may name (AGENT_SESSION_GITHUB_CLI_LOCKED, reason admin_required): omit to inherit the workspace's GitHub CLI setting; false turns gh off for this session; true turns it on against an inherited off, which nobody may while the workspace's gh off is mandatory (reason mandatory). A child session can only turn gh off. A workspace admin changes it later with update_agent_session on /mcp",
               "type": [
                 "null",
                 "boolean"
@@ -11196,7 +11188,7 @@
           "type": "array"
         },
         "egressAllowlist": {
-          "description": "hosts to reach besides the ones the workspace's network tier allows (get_agent_environment): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included. Each message names its own: an earlier turn's are not kept",
+          "description": "hosts to reach besides the ones the workspace's network tier allows (get_agent_environment on /mcp reads the tier): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included. Each message names its own: an earlier turn's are not kept",
           "items": {
             "type": "string"
           },
@@ -11296,7 +11288,7 @@
               "type": "string"
             },
             "githubCli": {
-              "description": "this session's gh binding, which only a workspace admin may name (AGENT_SESSION_GITHUB_CLI_LOCKED, reason admin_required): omit to inherit the workspace's GitHub CLI setting; false turns gh off for this session; true turns it on against an inherited off, which nobody may while the workspace's gh off is mandatory (reason mandatory). A child session can only turn gh off. A workspace admin changes it later with update_agent_session",
+              "description": "this session's gh binding, which only a workspace admin may name (AGENT_SESSION_GITHUB_CLI_LOCKED, reason admin_required): omit to inherit the workspace's GitHub CLI setting; false turns gh off for this session; true turns it on against an inherited off, which nobody may while the workspace's gh off is mandatory (reason mandatory). A child session can only turn gh off. A workspace admin changes it later with update_agent_session on /mcp",
               "type": [
                 "null",
                 "boolean"
@@ -12266,7 +12258,7 @@
               "type": "string"
             },
             "githubCli": {
-              "description": "this session's gh binding, which only a workspace admin may name (AGENT_SESSION_GITHUB_CLI_LOCKED, reason admin_required): omit to inherit the workspace's GitHub CLI setting; false turns gh off for this session; true turns it on against an inherited off, which nobody may while the workspace's gh off is mandatory (reason mandatory). A child session can only turn gh off. A workspace admin changes it later with update_agent_session",
+              "description": "this session's gh binding, which only a workspace admin may name (AGENT_SESSION_GITHUB_CLI_LOCKED, reason admin_required): omit to inherit the workspace's GitHub CLI setting; false turns gh off for this session; true turns it on against an inherited off, which nobody may while the workspace's gh off is mandatory (reason mandatory). A child session can only turn gh off. A workspace admin changes it later with update_agent_session on /mcp",
               "type": [
                 "null",
                 "boolean"
@@ -12908,7 +12900,7 @@
               "type": "string"
             },
             "githubCli": {
-              "description": "this session's gh binding, which only a workspace admin may name (AGENT_SESSION_GITHUB_CLI_LOCKED, reason admin_required): omit to inherit the workspace's GitHub CLI setting; false turns gh off for this session; true turns it on against an inherited off, which nobody may while the workspace's gh off is mandatory (reason mandatory). A child session can only turn gh off. A workspace admin changes it later with update_agent_session",
+              "description": "this session's gh binding, which only a workspace admin may name (AGENT_SESSION_GITHUB_CLI_LOCKED, reason admin_required): omit to inherit the workspace's GitHub CLI setting; false turns gh off for this session; true turns it on against an inherited off, which nobody may while the workspace's gh off is mandatory (reason mandatory). A child session can only turn gh off. A workspace admin changes it later with update_agent_session on /mcp",
               "type": "boolean"
             },
             "model": {
@@ -12946,7 +12938,7 @@
           "type": "string"
         },
         "egressAllowlist": {
-          "description": "hosts to reach besides the ones the workspace's network tier allows (get_agent_environment): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included. A follow-up message names its own",
+          "description": "hosts to reach besides the ones the workspace's network tier allows (get_agent_environment on /mcp reads the tier): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included. A follow-up message names its own",
           "items": {
             "type": "string"
           },
@@ -12981,7 +12973,7 @@
           "type": "string"
         },
         "resumeSessionId": {
-          "description": "wake this session (ags-…) as resume_agent_session does instead of creating one; the rest of the request is then ignored",
+          "description": "wake this session (ags-…) instead of creating one: a sandbox that closed starts again, and no agent turn runs; the rest of the request is then ignored",
           "type": "string"
         },
         "secretNames": {
@@ -13060,7 +13052,7 @@
               "type": "string"
             },
             "githubCli": {
-              "description": "this session's gh binding, which only a workspace admin may name (AGENT_SESSION_GITHUB_CLI_LOCKED, reason admin_required): omit to inherit the workspace's GitHub CLI setting; false turns gh off for this session; true turns it on against an inherited off, which nobody may while the workspace's gh off is mandatory (reason mandatory). A child session can only turn gh off. A workspace admin changes it later with update_agent_session",
+              "description": "this session's gh binding, which only a workspace admin may name (AGENT_SESSION_GITHUB_CLI_LOCKED, reason admin_required): omit to inherit the workspace's GitHub CLI setting; false turns gh off for this session; true turns it on against an inherited off, which nobody may while the workspace's gh off is mandatory (reason mandatory). A child session can only turn gh off. A workspace admin changes it later with update_agent_session on /mcp",
               "type": [
                 "null",
                 "boolean"
@@ -13701,7 +13693,7 @@
           "type": "array"
         },
         "egressAllowlist": {
-          "description": "hosts to reach besides the ones the workspace's network tier allows (get_agent_environment): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included. Each message names its own: an earlier turn's are not kept",
+          "description": "hosts to reach besides the ones the workspace's network tier allows (get_agent_environment on /mcp reads the tier): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included. Each message names its own: an earlier turn's are not kept",
           "items": {
             "type": "string"
           },
@@ -13801,7 +13793,7 @@
               "type": "string"
             },
             "githubCli": {
-              "description": "this session's gh binding, which only a workspace admin may name (AGENT_SESSION_GITHUB_CLI_LOCKED, reason admin_required): omit to inherit the workspace's GitHub CLI setting; false turns gh off for this session; true turns it on against an inherited off, which nobody may while the workspace's gh off is mandatory (reason mandatory). A child session can only turn gh off. A workspace admin changes it later with update_agent_session",
+              "description": "this session's gh binding, which only a workspace admin may name (AGENT_SESSION_GITHUB_CLI_LOCKED, reason admin_required): omit to inherit the workspace's GitHub CLI setting; false turns gh off for this session; true turns it on against an inherited off, which nobody may while the workspace's gh off is mandatory (reason mandatory). A child session can only turn gh off. A workspace admin changes it later with update_agent_session on /mcp",
               "type": [
                 "null",
                 "boolean"
@@ -14548,7 +14540,7 @@
               "type": "string"
             },
             "egressAllowlist": {
-              "description": "hosts to reach besides the ones the workspace's network tier allows (get_agent_environment): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included",
+              "description": "hosts to reach besides the ones the workspace's network tier allows (get_agent_environment on /mcp reads the tier): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included",
               "items": {
                 "type": "string"
               },
@@ -14780,7 +14772,7 @@
               "type": "string"
             },
             "githubCli": {
-              "description": "this session's gh binding, which only a workspace admin may name (AGENT_SESSION_GITHUB_CLI_LOCKED, reason admin_required): omit to inherit the workspace's GitHub CLI setting; false turns gh off for this session; true turns it on against an inherited off, which nobody may while the workspace's gh off is mandatory (reason mandatory). A child session can only turn gh off. A workspace admin changes it later with update_agent_session",
+              "description": "this session's gh binding, which only a workspace admin may name (AGENT_SESSION_GITHUB_CLI_LOCKED, reason admin_required): omit to inherit the workspace's GitHub CLI setting; false turns gh off for this session; true turns it on against an inherited off, which nobody may while the workspace's gh off is mandatory (reason mandatory). A child session can only turn gh off. A workspace admin changes it later with update_agent_session on /mcp",
               "type": [
                 "null",
                 "boolean"
@@ -15489,7 +15481,7 @@
               "type": "string"
             },
             "egressAllowlist": {
-              "description": "hosts to reach besides the ones the workspace's network tier allows (get_agent_environment): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included",
+              "description": "hosts to reach besides the ones the workspace's network tier allows (get_agent_environment on /mcp reads the tier): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included",
               "items": {
                 "type": "string"
               },
@@ -15732,7 +15724,7 @@
               "type": "string"
             },
             "egressAllowlist": {
-              "description": "hosts to reach besides the ones the workspace's network tier allows (get_agent_environment): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included",
+              "description": "hosts to reach besides the ones the workspace's network tier allows (get_agent_environment on /mcp reads the tier): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included",
               "items": {
                 "type": "string"
               },
@@ -16413,7 +16405,7 @@
               "type": "string"
             },
             "githubCli": {
-              "description": "this session's gh binding, which only a workspace admin may name (AGENT_SESSION_GITHUB_CLI_LOCKED, reason admin_required): omit to inherit the workspace's GitHub CLI setting; false turns gh off for this session; true turns it on against an inherited off, which nobody may while the workspace's gh off is mandatory (reason mandatory). A child session can only turn gh off. A workspace admin changes it later with update_agent_session",
+              "description": "this session's gh binding, which only a workspace admin may name (AGENT_SESSION_GITHUB_CLI_LOCKED, reason admin_required): omit to inherit the workspace's GitHub CLI setting; false turns gh off for this session; true turns it on against an inherited off, which nobody may while the workspace's gh off is mandatory (reason mandatory). A child session can only turn gh off. A workspace admin changes it later with update_agent_session on /mcp",
               "type": [
                 "null",
                 "boolean"

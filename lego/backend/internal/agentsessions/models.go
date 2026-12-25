@@ -120,7 +120,7 @@ type AgentConfig struct {
 	ModelEndpoint string `json:"modelEndpoint,omitempty" jsonschema:"omit it: each agent has one registered model endpoint, and any other is refused"`
 	Task          string `json:"task" jsonschema:"what the agent is to do, as its first prompt: at most 100,000 bytes"`
 	Template      string `json:"template,omitempty" jsonschema:"the sandbox template to run on, one of templates in get_agent_session_capabilities (agent, with 2 CPUs and 4 GB, or a larger one); default the workspace's defaultTemplate"`
-	GitHubCLI     *bool  `json:"githubCli,omitempty" jsonschema:"this session's gh binding, which only a workspace admin may name (AGENT_SESSION_GITHUB_CLI_LOCKED, reason admin_required): omit to inherit the workspace's GitHub CLI setting; false turns gh off for this session; true turns it on against an inherited off, which nobody may while the workspace's gh off is mandatory (reason mandatory). A child session can only turn gh off. A workspace admin changes it later with update_agent_session"`
+	GitHubCLI     *bool  `json:"githubCli,omitempty" jsonschema:"this session's gh binding, which only a workspace admin may name (AGENT_SESSION_GITHUB_CLI_LOCKED, reason admin_required): omit to inherit the workspace's GitHub CLI setting; false turns gh off for this session; true turns it on against an inherited off, which nobody may while the workspace's gh off is mandatory (reason mandatory). A child session can only turn gh off. A workspace admin changes it later with update_agent_session on /mcp"`
 }
 
 // AgentProfile is a selectable, secret-free agent option for the phone composer
@@ -203,11 +203,11 @@ func agentProfiles() []AgentProfile {
 
 type CreateRequest struct {
 	OwnerID         string      `json:"ownerId,omitempty"`
-	ResumeSessionID string      `json:"resumeSessionId,omitempty" jsonschema:"wake this session (ags-…) as resume_agent_session does instead of creating one; the rest of the request is then ignored"`
+	ResumeSessionID string      `json:"resumeSessionId,omitempty" jsonschema:"wake this session (ags-…) instead of creating one: a sandbox that closed starts again, and no agent turn runs; the rest of the request is then ignored"`
 	Repo            string      `json:"repo,omitempty" jsonschema:"the GitHub repository to work on, as owner/name; omit it for a session with no repository, branch or pull request"`
 	Branch          string      `json:"branch,omitempty" jsonschema:"the branch to push to, which must start with bex-agent/ and have at most 255 characters; default bex-agent/<the session's id>. Ignored without repo"`
 	AgentConfig     AgentConfig `json:"agentConfig,omitempty" jsonschema:"which agent runs, its task, and optionally its model and sandbox; required unless resumeSessionId is sent"`
-	EgressAllowlist []string    `json:"egressAllowlist,omitempty" jsonschema:"hosts to reach besides the ones the workspace's network tier allows (get_agent_environment): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included. A follow-up message names its own"`
+	EgressAllowlist []string    `json:"egressAllowlist,omitempty" jsonschema:"hosts to reach besides the ones the workspace's network tier allows (get_agent_environment on /mcp reads the tier): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included. A follow-up message names its own"`
 	// IdempotencyKey makes a create safe to retry (ADR094 D4): the same key and
 	// request within 24 h returns the first session (created=false); the same key
 	// with a different request is a 409. 1-128 printable ASCII.

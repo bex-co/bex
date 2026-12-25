@@ -40,7 +40,7 @@ type listCredentialsResult struct {
 }
 
 type getCredentialArgs struct {
-	ID string `json:"id" jsonschema:"the registry credential id, as returned by list_registry_credentials"`
+	ID string `json:"id" jsonschema:"the registry credential id (rgc-…), as returned by list_registry_credentials"`
 }
 
 type createCredentialArgs struct {
@@ -53,7 +53,7 @@ type createCredentialArgs struct {
 }
 
 type updateCredentialArgs struct {
-	ID   string  `json:"id" jsonschema:"the registry credential id, as returned by list_registry_credentials"`
+	ID   string  `json:"id" jsonschema:"the registry credential id (rgc-…), as returned by list_registry_credentials"`
 	Name *string `json:"name,omitempty" jsonschema:"new display label; omit to leave unchanged"`
 	// Username/AuthToken/ExpiresAt use the MCP go-sdk's own omission handling
 	// (an absent optional field decodes as nil) — the same nil-means-unchanged
@@ -64,7 +64,7 @@ type updateCredentialArgs struct {
 }
 
 type deleteCredentialArgs struct {
-	ID string `json:"id" jsonschema:"the registry credential id, as returned by list_registry_credentials"`
+	ID string `json:"id" jsonschema:"the registry credential id (rgc-…), as returned by list_registry_credentials"`
 }
 
 type deletedResult struct {

@@ -102,6 +102,8 @@ The toolset has nine tools. Each one has its own name, so `readOnlyHint`/`destru
 
 **Left off `/mcp/cloud-agents`:** `attach_agent_session` (a ticket for an SSE stream an MCP client cannot read), `resume_agent_session` (a message already re-dispatches), archive, unarchive, delete, and the admin-only environment tools and `update_agent_session` (w10/m599). All of them remain on `/mcp`.
 
+**A text names only tools its endpoint serves (w34-routine/607, 2026-12-25).** Both endpoints serve one text per tool, so a text that `/mcp/cloud-agents` serves says what happens without naming a tool left off it, or names it as `<tool> on /mcp`. `TestMCPTextsNameOnlyToolsTheirEndpointServes` checks every title, description and schema on both.
+
 **Description fixes ship first and alone.** `spawn_` and `resume_` stop claiming to return tickets. A new golden test pins every agent tool's name, description, input schema and annotations, so any later edit has to change the golden file and the docs together (Devin's drift is the lesson).
 
 ### D3 — `create_agent_session` input

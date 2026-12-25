@@ -69,6 +69,32 @@ func TestOnlyAttachMentionsTickets(t *testing.T) {
 	}
 }
 
+// TestOnlyUpdatesTakeIfVersion: a create refuses ifVersion whatever it holds,
+// so the create tools do not offer it (w34-routine/607).
+func TestOnlyUpdatesTakeIfVersion(t *testing.T) {
+	want := map[string]bool{
+		"create_agent_skill": false, "update_agent_skill": true,
+		"create_agent_automation": false, "update_agent_automation": true,
+	}
+	for _, tool := range listAgentTools(t) {
+		takes, ok := want[tool.Name]
+		if !ok {
+			continue
+		}
+		delete(want, tool.Name)
+		schema, err := json.Marshal(tool.InputSchema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(string(schema), `"ifVersion"`); got != takes {
+			t.Errorf("%s takes ifVersion = %v, want %v", tool.Name, got, takes)
+		}
+	}
+	if len(want) > 0 {
+		t.Errorf("not listed: %v", want)
+	}
+}
+
 // TestCanonicalAndAliasToolsShareOneContract: ADR094 D2 renames the create and
 // follow-up tools; the old names must stay callable with identical input
 // schemas, so a client written against either spelling keeps working.

@@ -83,7 +83,7 @@ type listArgs struct {
 	Tag             string   `json:"tag,omitempty" jsonschema:"only sessions with this tag"`
 	Repo            string   `json:"repo,omitempty" jsonschema:"only sessions on this repository, as a session's repo reads: owner/name in lower case"`
 	AutomationID    string   `json:"automationId,omitempty" jsonschema:"only the sessions this agent automation (aut-…) started"`
-	ParentSessionID string   `json:"parentSessionId,omitempty" jsonschema:"only the direct children of this session (ags-…); read the whole tree with get_agent_session_tree"`
+	ParentSessionID string   `json:"parentSessionId,omitempty" jsonschema:"only the direct children of this session (ags-…); get_agent_session_tree on /mcp reads the whole tree"`
 	Mine            bool     `json:"mine,omitempty" jsonschema:"only the sessions you started"`
 	CreatedBy       []string `json:"createdBy,omitempty" jsonschema:"only the sessions these members started, by usr- id as a session's createdBy reads (a raw subject still works); at most 20"`
 	PRStates        []string `json:"prStates,omitempty" jsonschema:"only the sessions whose pull request is in one of these states: open, merged, closed"`
@@ -142,6 +142,10 @@ type idArgs struct {
 	ID string `json:"id" jsonschema:"the agent session's id (ags-…, from list_agent_sessions)"`
 }
 
+type attachmentArgs struct {
+	ID string `json:"id" jsonschema:"the attachment's id (att-…, from upload_agent_attachment or list_agent_session_attachments), not a session's"`
+}
+
 type setTagsArgs struct {
 	ID   string   `json:"id" jsonschema:"the agent session's id (ags-…, from list_agent_sessions)"`
 	Tags []string `json:"tags" jsonschema:"the session's new tags, replacing all current ones: at most 20, each [a-z0-9:_-]{1,64}; [] clears them"`
@@ -172,7 +176,7 @@ type steerArgs struct {
 	ID              string   `json:"id" jsonschema:"the agent session's id (ags-…, from list_agent_sessions)"`
 	Prompt          string   `json:"prompt" jsonschema:"the message, at most 100,000 bytes"`
 	IdempotencyKey  string   `json:"idempotencyKey,omitempty" jsonschema:"makes a retried send harmless: the same key and message return what the first attempt did, the turn it started or the message it queued. 1-128 printable ASCII characters"`
-	EgressAllowlist []string `json:"egressAllowlist,omitempty" jsonschema:"hosts to reach besides the ones the workspace's network tier allows (get_agent_environment): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included. Each message names its own: an earlier turn's are not kept"`
+	EgressAllowlist []string `json:"egressAllowlist,omitempty" jsonschema:"hosts to reach besides the ones the workspace's network tier allows (get_agent_environment on /mcp reads the tier): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included. Each message names its own: an earlier turn's are not kept"`
 	AttachmentIDs   []string `json:"attachmentIds,omitempty" jsonschema:"files to give the turn, by attachment id (att-…, from upload_agent_attachment): at most 10, each once"`
 	// OutputSchema and OutputRequired: this turn's structured-output contract (ADR094 D5).
 	OutputSchema   map[string]any `json:"outputSchema,omitempty" jsonschema:"a JSON Schema object (at most 64 KiB, no external $ref) the turn's result must satisfy, read as Draft 7 unless its $schema or a 2020-12-only keyword makes it 2020-12; read the result from outcome.result"`
@@ -246,7 +250,7 @@ type uploadAttachmentArgs struct {
 }
 
 type listAttachmentsArgs struct {
-	ID        string `json:"id" jsonschema:"the agent session id"`
+	ID        string `json:"id" jsonschema:"the agent session's id (ags-…, from list_agent_sessions)"`
 	Direction string `json:"direction,omitempty" jsonschema:"input (uploaded by users) or output (shared by the agent); omit for both"`
 	Turn      *int   `json:"turn,omitempty" jsonschema:"only the files of this turn"`
 	Cursor    string `json:"cursor,omitempty" jsonschema:"the previous page's last attachment id"`
@@ -274,7 +278,7 @@ func (s *Service) RegisterMCP(server *mcp.Server) {
 		out, err := s.Create(ctx, in)
 		return nil, out, err
 	}
-	mcputil.AddTool(server, &mcp.Tool{Name: "create_agent_session", Title: "Create agent session", Description: "Start a cloud coding-agent session on a repository. Returns the new session in phase creating; it does not return an attach ticket (call attach_agent_session for one). Pass outputSchema (a JSON Schema) to get a machine-readable result: the agent submits one that validates against it and outcome.result carries it, or the turn fails with failureReasonCode STRUCTURED_OUTPUT_MISSING. Pass secretNames (workspace agent secrets) and secrets (inline, this session only) to give the agent API keys as env vars; values are redacted from the transcript. Pass skills to make the turn follow workspace skills (list_agent_skills). agentConfig.model picks the model: on the platform model route one of the agent's models in get_agent_session_capabilities (else AGENT_SESSION_MODEL_NOT_OFFERED); omitted runs the agent's model there. agentConfig.template picks the sandbox's size: one of the capabilities' templates (else AGENT_SESSION_INPUT_INVALID); omitted runs the workspace's defaultTemplate, and the session's agentConfig.template reports the one it runs on. agentConfig.githubCli binds this session's gh: omitted inherits the workspace's GitHub CLI setting, false turns gh off for it, true (workspace admins only, never under a mandatory off: AGENT_SESSION_GITHUB_CLI_LOCKED) turns it on."}, createSession)
+	mcputil.AddTool(server, &mcp.Tool{Name: "create_agent_session", Title: "Create agent session", Description: "Start a cloud coding-agent session on a repository. Returns the new session in phase creating; it does not return an attach ticket (attach_agent_session on /mcp mints one). Pass outputSchema (a JSON Schema) to get a machine-readable result: the agent submits one that validates against it and outcome.result carries it, or the turn fails with failureReasonCode STRUCTURED_OUTPUT_MISSING. Pass secretNames (workspace agent secrets) and secrets (inline, this session only) to give the agent API keys as env vars; values are redacted from the transcript. Pass skills to make the turn follow workspace skills (list_agent_skills). agentConfig.model picks the model: on the platform model route one of the agent's models in get_agent_session_capabilities (else AGENT_SESSION_MODEL_NOT_OFFERED); omitted runs the agent's model there. agentConfig.template picks the sandbox's size: one of the capabilities' templates (else AGENT_SESSION_INPUT_INVALID); omitted runs the workspace's defaultTemplate, and the session's agentConfig.template reports the one it runs on. agentConfig.githubCli binds this session's gh: omitted inherits the workspace's GitHub CLI setting, false turns gh off for it, true (workspace admins only, never under a mandatory off: AGENT_SESSION_GITHUB_CLI_LOCKED) turns it on."}, createSession)
 	mcputil.AddTool(server, &mcp.Tool{Name: "spawn_agent_session", Title: "Spawn agent session", Description: "Alias of create_agent_session. Start a cloud coding-agent session on a repository; it does not return an attach ticket (call attach_agent_session for one)."}, createSession)
 	s.registerWaitMCP(server)
 	mcputil.AddTool(server, &mcp.Tool{
@@ -312,7 +316,7 @@ func (s *Service) RegisterMCP(server *mcp.Server) {
 			})
 			return nil, listResult{AgentSessions: out, NextCursor: next}, err
 		})
-	mcputil.AddTool(server, &mcp.Tool{Name: "get_agent_session", Title: "Get agent session", Description: "Read one cloud coding-agent session: its state (working, succeeded, failed or canceled) and phase, its branch, head commit and pull request, its settings and tags, the messages queued behind its running turn, and, once a turn has ended, outcome: the agent's final answer, the files it shared, any structured result, and why it failed. It does not carry the conversation (get_agent_session_transcript) or the model cost (get_agent_session_model_cost). To wait for a session to finish, use wait_agent_sessions."},
+	mcputil.AddTool(server, &mcp.Tool{Name: "get_agent_session", Title: "Get agent session", Description: "Read one cloud coding-agent session: its state (working, succeeded, failed or canceled) and phase, its branch, head commit and pull request, its settings and tags, the messages queued behind its running turn, and, once a turn has ended, outcome: the agent's final answer, the files it shared, any structured result, and why it failed. It does not carry the conversation (get_agent_session_transcript) or the model cost (get_agent_session_model_cost on /mcp). To wait for a session to finish, use wait_agent_sessions."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in idArgs) (*mcp.CallToolResult, View, error) {
 			out, err := s.Get(ctx, in.ID)
 			if err == nil {
@@ -330,7 +334,7 @@ func (s *Service) RegisterMCP(server *mcp.Server) {
 			out, err := s.ModelCost(ctx, in.ID)
 			return nil, out, err
 		})
-	mcputil.AddTool(server, &mcp.Tool{Name: "get_agent_session_capabilities", Title: "Get agent session capabilities", Description: "Report a workspace's selectable agent profiles and GitHub/model-key readiness for composing a cloud coding-agent session: each agent's model (what a session that names none runs) and models (what agentConfig.model or a message's model may name: on the platform model route the catalog models the workspace's admins left on; empty means any model the workspace's own provider serves), and the agent sandbox templates agentConfig.template may name (templates: name, cpu cores and memoryGb, smallest first) with defaultTemplate, the one a session that names none runs on. sshEnabled says sessions can be opened in an editor over SSH: every session that is neither canceled nor archived has an sshAddress, and connecting to it starts a sandbox that closed, as resume_agent_session does. terminalEnabled says a session's page in the dashboard can open a shell in its sandbox from the browser, which also starts a sandbox that closed. Never returns model endpoints, template images, egress, or credentials."},
+	mcputil.AddTool(server, &mcp.Tool{Name: "get_agent_session_capabilities", Title: "Get agent session capabilities", Description: "Report a workspace's selectable agent profiles and GitHub/model-key readiness for composing a cloud coding-agent session: each agent's model (what a session that names none runs) and models (what agentConfig.model or a message's model may name: on the platform model route the catalog models the workspace's admins left on; empty means any model the workspace's own provider serves), and the agent sandbox templates agentConfig.template may name (templates: name, cpu cores and memoryGb, smallest first) with defaultTemplate, the one a session that names none runs on. sshEnabled says sessions can be opened in an editor over SSH: every session that is neither canceled nor archived has an sshAddress, and connecting to it starts a sandbox that closed. terminalEnabled says a session's page in the dashboard can open a shell in its sandbox from the browser, which also starts a sandbox that closed. Never returns model endpoints, template images, egress, or credentials."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in capabilitiesArgs) (*mcp.CallToolResult, Capabilities, error) {
 			out, err := s.Capabilities(ctx, in.OwnerID)
 			return nil, out, err
@@ -474,7 +478,7 @@ func (s *Service) registerSkillMCP(server *mcp.Server) {
 			out, err := s.AgentSkillVersion(ctx, in.OwnerID, in.Skill, in.Version)
 			return nil, out, err
 		})
-	mcputil.AddTool(server, &mcp.Tool{Name: "create_agent_skill", Title: "Create agent skill", Description: "Add a workspace skill (workspace admins only): name, description and body, or a whole SKILL.md as content. Skills are instructions, not secrets: workspace developers and admins can read them. triggers [\"user\"] applies it only when invoked. At most 100 per workspace; enabled skills total at most 1 MiB."},
+	mcputil.AddTool(server, &mcp.Tool{Name: "create_agent_skill", Title: "Create agent skill", Description: "Add a workspace skill (workspace admins only): name, description and body, or a whole SKILL.md as content. Skills are instructions, not secrets: workspace developers and admins can read them. triggers [\"user\"] applies it only when invoked. At most 100 per workspace; enabled skills total at most 1 MiB.", InputSchema: mcputil.InputSchema[createAgentSkillArgs](mcputil.OmitProps("ifVersion"))},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in createAgentSkillArgs) (*mcp.CallToolResult, AgentSkill, error) {
 			out, err := s.CreateAgentSkill(ctx, in.OwnerID, in.AgentSkillInput)
 			return nil, out, err
@@ -579,7 +583,7 @@ func (s *Service) registerAttachmentMCP(server *mcp.Server) {
 		Name:        "get_agent_attachment",
 		Title:       "Get agent attachment",
 		Description: "Read one agent attachment: its metadata and a downloadUrl valid for 15 minutes. A PNG, JPEG, GIF or WebP image up to 5 MiB is also returned as an image, and a text, JSON, YAML or CSV file up to 256 KiB as text, so you can look at it directly.",
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in idArgs) (*mcp.CallToolResult, Attachment, error) {
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in attachmentArgs) (*mcp.CallToolResult, Attachment, error) {
 		out, data, err := s.AttachmentInline(ctx, in.ID)
 		if err != nil || data == nil {
 			return nil, out, err
@@ -607,7 +611,7 @@ func (s *Service) registerAttachmentMCP(server *mcp.Server) {
 		Name:        "delete_agent_attachment",
 		Title:       "Delete agent attachment",
 		Description: "Delete one of your unattached uploads. A file attached to a session cannot be deleted on its own; it is deleted with its session.",
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in idArgs) (*mcp.CallToolResult, deleteResult, error) {
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in attachmentArgs) (*mcp.CallToolResult, deleteResult, error) {
 		if err := s.DeleteAttachment(ctx, in.ID); err != nil {
 			return nil, deleteResult{}, err
 		}

@@ -55,8 +55,8 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Description: "List the GitHub repositories the workspace's connected GitHub App installations can deploy (private repos included; " +
 			"each repo carries the accountLogin of the GitHub account it belongs to). " +
 			"Use this to answer \"which of my repos can you deploy?\" before creating a service from a repo. " +
-			"An empty list means no connected account grants a repo; a 503 means the GitHub App is not configured on this bex deployment. " +
-			"Call list_git_connections to tell which.",
+			"An empty list means GitHub is not connected, or no connected account grants a repo: list_git_connections on /mcp, or github.connected " +
+			"in get_agent_session_capabilities, tells which. A 503 means the GitHub App is not configured on this bex deployment.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, listReposResult, error) {
 		repos, err := s.ListRepos(ctx, core.NamedWorkspace(ctx))
 		return nil, listReposResult{Repos: repos}, err

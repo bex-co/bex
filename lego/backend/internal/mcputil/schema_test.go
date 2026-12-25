@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -107,6 +108,17 @@ func TestMergeEnums(t *testing.T) {
 	}
 }
 
+func TestOmitPropsLeavesAnArgumentOut(t *testing.T) {
+	sch := mcputil.InputSchema[sampleSchemaArgs](mcputil.OmitProps("optFlag"))
+	raw, err := json.Marshal(sch)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if strings.Contains(string(raw), `"optFlag"`) || !strings.Contains(string(raw), `"optMode"`) {
+		t.Errorf("schema = %s, want optMode and no optFlag", raw)
+	}
+}
+
 func TestInputSchemaPanicsOnBadConfig(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -119,6 +131,7 @@ func TestInputSchemaPanicsOnBadConfig(t *testing.T) {
 		{"unknown item enum array", func() { mcputil.InputSchema[sampleSchemaArgs](mcputil.PropItemEnum("missing", "kind", "a")) }},
 		{"item enum on non-array", func() { mcputil.InputSchema[sampleSchemaArgs](mcputil.PropItemEnum("mode", "kind", "a")) }},
 		{"unknown item enum field", func() { mcputil.InputSchema[sampleSchemaArgs](mcputil.PropItemEnum("items", "missing", "a")) }},
+		{"unknown omitted property", func() { mcputil.InputSchema[sampleSchemaArgs](mcputil.OmitProps("missing")) }},
 		{"empty item enum", func() { mcputil.InputSchema[sampleSchemaArgs](mcputil.PropItemEnum("items", "kind")) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -40,8 +40,8 @@ import (
 type getMetricsArgs struct {
 	// ResourceID is Render's single-id spelling. Resource is the legacy bex
 	// multi-id array; when ResourceID is set it wins as a one-element list.
-	ResourceID  string   `json:"resourceId,omitempty" jsonschema:"service id (srv-... or crn-...) to read metrics for — Render's MCP spelling"`
-	Resource    []string `json:"resource,omitempty" jsonschema:"legacy bex alias of resourceId as a list of service ids/names; ignored when resourceId is also set"`
+	ResourceID  string   `json:"resourceId,omitempty" jsonschema:"id of the resource to read metrics for: a service (srv-... or crn-...), a Postgres (dpg-...) or a Key Value (red-...) — Render's MCP spelling"`
+	Resource    []string `json:"resource,omitempty" jsonschema:"legacy bex alias of resourceId as a list of resource ids or service names; ignored when resourceId is also set"`
 	Project     string   `json:"project,omitempty" jsonschema:"bex extension (Render REST parity) — project id (prj-...) whose readable resources to read metrics for"`
 	Environment string   `json:"environment,omitempty" jsonschema:"bex extension (Render REST parity) — environment id (evm-...) whose readable resources to read metrics for"`
 	Region      string   `json:"region,omitempty" jsonschema:"bex extension (Render REST parity) — Render region filter (frankfurt|ohio|oregon|singapore|virginia); requires project or environment"`

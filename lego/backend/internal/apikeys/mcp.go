@@ -107,7 +107,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_api_keys",
 		Title:       "List API keys",
-		Description: "List the API keys you created in the workspace, each with its id, name, permissions, createdBy and lastUsedAt; secrets are never included. A workspace Admin may set allMembers to list every member's keys.",
+		Description: "List the API keys you created in the workspace, each with its id, name, permissions, createdBy and lastUsedAt; secrets are never included. A workspace Admin may set allMembers to list every member's keys. An API key has created none, so a call made with one answers an empty list unless allMembers is set.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listAPIKeysArgs) (*mcp.CallToolResult, listAPIKeysResult, error) {
 		keys, err := s.ListAPIKeys(ctx, core.NamedWorkspace(ctx), in.AllMembers)
 		return nil, listAPIKeysResult{APIKeys: keys}, err

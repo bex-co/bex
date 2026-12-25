@@ -45,7 +45,12 @@ import (
 // this fails a tool that reaches the byte-array shape some other way.
 func walkBexToolSchemas(t *testing.T, check func(tool, side string, tree any)) {
 	t.Helper()
-	for _, tool := range listBexTools(t, fullyWiredServer()).Tools {
+	walkToolSchemas(t, listBexTools(t, fullyWiredServer()).Tools, check)
+}
+
+func walkToolSchemas(t *testing.T, tools []*mcp.Tool, check func(tool, side string, tree any)) {
+	t.Helper()
+	for _, tool := range tools {
 		for side, schema := range map[string]any{"input": tool.InputSchema, "output": tool.OutputSchema} {
 			if schema == nil {
 				continue
@@ -191,15 +196,21 @@ func TestMCPToolsAskForNoPhraseInAProtectedEnvironment(t *testing.T) {
 	})
 }
 
-// walkBexToolTexts visits what tools/list says of every tool in words: its
-// title, its description and every description in its two schemas.
+// walkBexToolTexts visits what tools/list on /mcp says of every tool in words.
 func walkBexToolTexts(t *testing.T, visit func(tool, where, text string)) {
 	t.Helper()
-	for _, tool := range listBexTools(t, fullyWiredServer()).Tools {
+	walkToolTexts(t, listBexTools(t, fullyWiredServer()).Tools, visit)
+}
+
+// walkToolTexts visits each tool's title, its description and every
+// description in its two schemas.
+func walkToolTexts(t *testing.T, tools []*mcp.Tool, visit func(tool, where, text string)) {
+	t.Helper()
+	for _, tool := range tools {
 		visit(tool.Name, "title", tool.Title)
 		visit(tool.Name, "description", tool.Description)
 	}
-	walkBexToolSchemas(t, func(tool, side string, tree any) {
+	walkToolSchemas(t, tools, func(tool, side string, tree any) {
 		walkDescriptions(tree, side, func(path, desc string) { visit(tool, path, desc) })
 	})
 }
@@ -374,15 +385,7 @@ var declaredNullableTools = map[string]string{
 // store). approve_blueprint.manualEnvVars must also advertise required non-null
 // value and the serviceType enum.
 func TestMCPSchemasHaveNoUndeclaredNullableProperties(t *testing.T) {
-	srv := fullyWiredServer()
-	cloudAgents, err := toolsetSession(t, srv, ToolsetCloudAgents).ListTools(context.Background(), nil)
-	if err != nil {
-		t.Fatalf("list cloud-agents tools: %v", err)
-	}
-	for endpoint, tools := range map[string][]*mcp.Tool{
-		"/mcp":              listBexTools(t, srv).Tools,
-		"/mcp/cloud-agents": cloudAgents.Tools,
-	} {
+	for endpoint, tools := range listedTools(t) {
 		for _, tool := range tools {
 			raw, err := json.Marshal(tool.InputSchema)
 			if err != nil {
@@ -506,19 +509,26 @@ func TestMCPSchemasHaveNoUntypedInputProperties(t *testing.T) {
 	}
 }
 
-// walkListedInputSchemas visits the input schema of every tool the composed
-// server lists on each of its MCP endpoints.
-func walkListedInputSchemas(t *testing.T, visit func(endpoint, tool string, schema map[string]any)) {
+// listedTools is what tools/list answers on each of the composed server's MCP
+// endpoints.
+func listedTools(t *testing.T) map[string][]*mcp.Tool {
 	t.Helper()
 	srv := fullyWiredServer()
 	cloudAgents, err := toolsetSession(t, srv, ToolsetCloudAgents).ListTools(context.Background(), nil)
 	if err != nil {
 		t.Fatalf("list cloud-agents tools: %v", err)
 	}
-	for endpoint, tools := range map[string][]*mcp.Tool{
-		"/mcp":              listBexTools(t, srv).Tools,
-		"/mcp/cloud-agents": cloudAgents.Tools,
-	} {
+	return map[string][]*mcp.Tool{
+		"/mcp":               listBexTools(t, srv).Tools,
+		cloudAgentsMountPath: cloudAgents.Tools,
+	}
+}
+
+// walkListedInputSchemas visits the input schema of every tool the composed
+// server lists on each of its MCP endpoints.
+func walkListedInputSchemas(t *testing.T, visit func(endpoint, tool string, schema map[string]any)) {
+	t.Helper()
+	for endpoint, tools := range listedTools(t) {
 		for _, tool := range tools {
 			raw, err := json.Marshal(tool.InputSchema)
 			if err != nil {
@@ -647,6 +657,18 @@ func TestMCPArgumentsStateWhatTheyReach(t *testing.T) {
 		"update_environment":      {"ipAllowList": rules},
 		"create_webhook_endpoint": {"eventTypes": events},
 		"update_webhook_endpoint": {"eventTypes": events},
+		"get_metrics":             {"resourceId": {"srv-", "crn-", "dpg-", "red-"}},
+	})
+}
+
+// TestMCPReadsStateWhatTheirAnswerLeavesOut: called with an API key,
+// list_api_keys reads empty in a workspace full of keys, and
+// get_workspace_limits counts no Free service. An agent that is not told so
+// reports there are none (w34-routine/607).
+func TestMCPReadsStateWhatTheirAnswerLeavesOut(t *testing.T) {
+	requireDescriptionsState(t, map[string][]string{
+		"list_api_keys":        {"a call made with one answers an empty list unless allMembers is set"},
+		"get_workspace_limits": {"freeUsed and freeLimit count Free Postgres and Free Key Value datastores", "on services both always read 0"},
 	})
 }
 
@@ -655,7 +677,7 @@ func TestMCPArgumentsStateWhatTheyReach(t *testing.T) {
 // store, which has none (w34-routine/597). Both tools say what each persistence
 // mode keeps, as the dashboard's suspend dialog does.
 func TestMCPKeyValueSuspensionStatesWhatItKeeps(t *testing.T) {
-	want := map[string][]string{
+	requireDescriptionsState(t, map[string][]string{
 		"suspend_keyvalue": {
 			"journal_snapshot keeps writes up to about the last second",
 			"snapshot keeps data up to the last snapshot",
@@ -666,7 +688,13 @@ func TestMCPKeyValueSuspensionStatesWhatItKeeps(t *testing.T) {
 			"with snapshot, data up to the last snapshot",
 			"with off, which a free store in memory (inMemory on the answer) always is, no keys at all",
 		},
-	}
+	})
+}
+
+// requireDescriptionsState fails unless every /mcp tool in want is listed with
+// a description containing each of its strings. It empties want as it goes.
+func requireDescriptionsState(t *testing.T, want map[string][]string) {
+	t.Helper()
 	for _, tool := range listBexTools(t, fullyWiredServer()).Tools {
 		for _, stated := range want[tool.Name] {
 			if !strings.Contains(tool.Description, stated) {

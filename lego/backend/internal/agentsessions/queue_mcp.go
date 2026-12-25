@@ -25,7 +25,7 @@ import (
 )
 
 type queuedMessageArgs struct {
-	ID        string `json:"id" jsonschema:"the agent session id"`
+	ID        string `json:"id" jsonschema:"the agent session's id (ags-…, from list_agent_sessions)"`
 	MessageID string `json:"messageId" jsonschema:"the queued message's id (aqm-…), from the queuedMessage a send returned or list_agent_session_queued_messages"`
 }
 

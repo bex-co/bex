@@ -135,6 +135,18 @@ func PropItemEnum(arrayProp, itemProp string, values ...string) SchemaOption {
 	}
 }
 
+// OmitProps leaves optional top-level properties out of the schema: an
+// argument its struct shares with another tool and this one always refuses. A
+// closed schema then refuses it like any argument the tool does not have.
+func OmitProps(names ...string) SchemaOption {
+	return func(s *jsonschema.Schema) {
+		for _, name := range names {
+			mustProperty(s, name)
+			delete(s.Properties, name)
+		}
+	}
+}
+
 func setStringEnum(prop *jsonschema.Schema, values []string) {
 	enum := make([]any, len(values))
 	for i, v := range values {

@@ -100,7 +100,7 @@ type AutomationTemplate struct {
 	Skills          []SkillInvocation     `json:"skills,omitempty" jsonschema:"workspace skills (list_agent_skills) each run must follow, at most 5"`
 	OutputSchema    map[string]any        `json:"outputSchema,omitempty" jsonschema:"a JSON Schema object (at most 64 KiB, no external $ref) each run's result must satisfy; read the result from the session's outcome.result"`
 	OutputRequired  *bool                 `json:"outputRequired,omitempty" jsonschema:"default true when outputSchema is set: a run that ends without a valid result fails STRUCTURED_OUTPUT_MISSING"`
-	EgressAllowlist []string              `json:"egressAllowlist,omitempty" jsonschema:"hosts to reach besides the ones the workspace's network tier allows (get_agent_environment): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included"`
+	EgressAllowlist []string              `json:"egressAllowlist,omitempty" jsonschema:"hosts to reach besides the ones the workspace's network tier allows (get_agent_environment on /mcp reads the tier): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included"`
 }
 
 // UnmarshalJSON refuses any field a template does not define, with the named
