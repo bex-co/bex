@@ -4,7 +4,11 @@
 
 ## Milestones
 
-- [ ] **m1140** — [The finished data migrations are deleted from bex-api and the operator](blocked/m1140/README.md) (7 tasks, ~5h10m) — everything but the closeout done (`53700fc778`: the finished passes, the operator's dual-read and `registry-migrate` are gone, and a new one-time pass must name the open item that deletes it); **BLOCKED (production's pin must carry `53700fc778`, then the closeout, w27/m1140/t007, checks that every service still runs and no Pod fails to pull its image, and closes the milestone: pin must carry `53700fc778`)** ← from `/pm-brainstorm biggest opportunities for simplification`, 2026-12-24, item 4; production has nothing left for them to change, and one of them can stop bex-api from starting
+- [ ] **m1140** — [The finished data migrations are deleted from bex-api and the operator](blocked/m1140/README.md) (7 tasks, ~5h10m) — everything but the closeout done (`53700fc778`: the finished passes, the operator's dual-read and `registry-migrate` are gone, and a new one-time pass must name the open item that deletes it); **BLOCKED (the pin in git already has `53700fc778`, but bex-api and the operator still run the images before it: since 08:43 UTC on 2026-12-25 Argo waits for DaemonSets on the tenant node of [w41/030](../w41/030.md), which can pull no image. Whoever works w41/030, or a person with production access, replaces that node; then the closeout, w27/m1140/t007, checks that every service still runs and no Pod fails to pull its image, and closes the milestone. Look again: date gate: 2026-12-25T19:00Z)** ← from `/pm-brainstorm biggest opportunities for simplification`, 2026-12-24, item 4; production has nothing left for them to change, and one of them can stop bex-api from starting
+
+## Inbox
+
+- [ ] **013** — [One node that cannot start a platform DaemonSet's Pod keeps new bex-api, operator and dashboard images from production](013.md) (~1h) ← found by w27/m1140/t007 on production, 2026-12-25
 
 ## Closed
 

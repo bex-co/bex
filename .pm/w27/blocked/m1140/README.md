@@ -1,6 +1,6 @@
 # w27 · m1140 — The finished data migrations are deleted from bex-api and the operator
 
-**Worker:** worker27 **Goal:** code that converted old data and has nothing left to convert is gone, bex-api starts with fewer outside dependencies, and the next one-time migration names the board item that removes it. **Status:** blocked (t001–t006 done; t007 waits for production)
+**Worker:** worker27 **Goal:** code that converted old data and has nothing left to convert is gone, bex-api starts with fewer outside dependencies, and the next one-time migration names the board item that removes it. **Status:** blocked (t001–t006 done; t007 waits for production to run the pinned images)
 
 ## Tasks (in order)
 
@@ -45,10 +45,21 @@ Total: **7 tasks, ~5h10m**.
 
 ## What is left (t007)
 
-The code is on `main` since `53700fc778`. Once production's pin carries it:
+The code is on `main` since `53700fc778`, and production's pin carries it since 2026-12-25 14:19 UTC (`8bd4b04b0a`, images of `e62bf451d981`). First check that `bex-api` and `bex-controller-manager` in `bex-system` run the image `sha256:ee58f35d…` or a later pin's. While they run `sha256:1ae91faf…`, nothing below can be judged. Then:
 
-- Compare the Apps by type and phase with the baseline of 2026-12-25 06:15 UTC: web services 22 Running, 8 Hibernated, 3 Failed; private services 4 Running; Apps with no type 3 Running. A difference counts only when it is not a customer's own suspend, deploy or delete.
-- No Pod waits in `ImagePullBackOff` or `ErrImagePull` with an image of bex's registry.
+- Compare the Apps by type and phase with the last baseline before the roll, 2026-12-25 14:21 UTC: web services 23 Running, 8 Hibernated, 3 Failed; private services 5 Running; Apps with no type 3 Running. A difference counts only when it is not a customer's own suspend, deploy or delete.
+- No Pod waits in `ImagePullBackOff` or `ErrImagePull` with an image of bex's registry. The Pods on the broken node below fail on public registries, and did so before the roll.
 - Both bex-api replicas start without `retrying next start` in their log.
 
 Then close the milestone.
+
+## The gate, checked 2026-12-25 14:20 to 14:30 UTC (read only)
+
+The pin is in git, but production has not rolled, so t007 was not judged.
+
+- **Argo is stuck on an older sync.** The `bex-operator` operation started at 08:43 UTC for `9872556811` and still waits for `DaemonSet/bex-egress-meter` and 2 more. The `bex-platform-prod` operation started at 08:45 UTC and waits for `DaemonSet/build-image-prewarm` and 1 more. While an operation runs, Argo starts no newer one for that Application. Their last finished syncs were at 07:57 and 07:55 UTC. Other Applications still sync.
+- **Those Pods cannot start on one node.** `bex-tenant-0-gk6gs-2rmhl` is `Ready`, but its containerd cannot reach the image pull proxy ([w41/030](../../../w41/030.md)). Its Machine is healthy to every MachineHealthCheck and nobody has cordoned it, so nothing replaces it by itself.
+- **It is not this milestone's doing.** The node joined at 08:12 UTC and the images with `53700fc778` have never run on production. No App's Pod was failing.
+- **Since the 06:15 UTC baseline** (web services 22 Running, private services 4 Running, the rest as above) customers created one web service and one private service, both Running.
+- **What is needed:** whoever works w41/030, or a person with production access, cordons and replaces that node. Argo should then finish the old operation and sync the pin. The date gate only makes `/loopx` look again. If the images are still the old ones then, park it again with a later time.
+- **Filed:** [w27/013](../../013.md), so that one such node no longer holds these images back.
