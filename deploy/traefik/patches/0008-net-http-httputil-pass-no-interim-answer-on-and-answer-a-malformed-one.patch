@@ -1,0 +1,641 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Fri, 25 Dec 2026 06:45:00 -0800
+Subject: [PATCH 8/8] net/http/httputil: pass no interim answer on, and answer
+ a malformed one as Render's edge does
+
+Every Render host sits behind Cloudflare, which passes no interim
+answer on: an app that writes 102 or 103 and then 200 reaches the
+client as its 200 alone, over HTTP/1.1 and HTTP/2. An app whose final
+answer is a 1xx gets Cloudflare's own 520, "error code: 520", with no
+header of Render's proxy or the app, when its server is gunicorn,
+whose 1xx carries Connection: keep-alive. Cloudflare reads Render's
+proxy, a Go server, over HTTP/2 (a cut-short escape over HTTPS gets
+the 520 of a reset stream), and HTTP/2 forbids that field, so the
+interim is a malformed answer there. bex's tenant edge runs this
+proxy (Traefik), which passed every interim on with the app's header
+and cleared the header the handlers had set. Over HTTP/2 the client
+refused the interim's Connection field and the stream ended with
+PROTOCOL_ERROR; over HTTP/1.1 the transport read the app's chunked
+body as its next answer and Traefik answered 500 (bex w8-routine/513,
+docs/render-artifacts/edge-headers.md).
+
+ReverseProxy now passes no 1xx response on and leaves the header map
+alone, so the final answer carries what the handlers set. A 1xx
+response holding Connection, Keep-Alive, Proxy-Connection,
+Transfer-Encoding, Upgrade or a TE other than "trailers" ends the
+round trip and gets Cloudflare's 520 at once. The server gives every
+request a context value through which the proxy says so, and writes
+that answer's own header when the handlers write theirs, whatever
+they added, with the request's CF-Ray, over HTTP/1 and HTTP/2. Any
+other failure after an interim keeps the ErrorHandler's answer.
+---
+ src/net/http/edgerefusal.go                   |  27 +-
+ src/net/http/edgestatus_test.go               |   5 +-
+ src/net/http/http2.go                         |  18 +-
+ src/net/http/httputil/edgeinterim_test.go     | 244 ++++++++++++++++++
+ src/net/http/httputil/reverseproxy.go         |  86 ++++--
+ src/net/http/httputil/reverseproxy_test.go    |  17 +-
+ .../http/internal/httpcommon/edgeanswer.go    |  25 ++
+ src/net/http/server.go                        |  10 +
+ 8 files changed, 392 insertions(+), 40 deletions(-)
+ create mode 100644 src/net/http/httputil/edgeinterim_test.go
+ create mode 100644 src/net/http/internal/httpcommon/edgeanswer.go
+
+diff --git a/src/net/http/edgerefusal.go b/src/net/http/edgerefusal.go
+index 51bd214..7181e68 100644
+--- a/src/net/http/edgerefusal.go
++++ b/src/net/http/edgerefusal.go
+@@ -37,8 +37,9 @@ const (
+ 	edgeNotAllowedPage = "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n" +
+ 		"<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>cloudflare</center>\r\n</body>\r\n</html>\r\n"
+ 	// edgeOriginErrorBody is Cloudflare's answer, error 520, when Render's
+-	// proxy resets an HTTPS request it cannot parse.
+-	edgeOriginErrorBody = "error code: 520\n"
++	// proxy resets an HTTPS request it cannot parse, or sends an answer
++	// Cloudflare cannot read.
++	edgeOriginErrorBody = httpcommon.EdgeOriginErrorBody
+ 	// edgeLoopBody is Cloudflare's answer, error 1000, to a request whose
+ 	// CDN-Loop counts more than edgeMaxLoops of its hops.
+ 	edgeLoopBody = "error code: 1000\n"
+@@ -92,7 +93,7 @@ func edgeRefuse(w ResponseWriter, r *Request, refusal httpcommon.EdgeRefusal) {
+ 		body = ""
+ 		h.Set("Cache-Control", "private, no-store")
+ 	case r.TLS != nil:
+-		code, body = 520, edgeOriginErrorBody
++		code, body = httpcommon.EdgeOriginErrorCode, edgeOriginErrorBody
+ 		edgeCodedRefusal(h, "text/plain; charset=UTF-8")
+ 	default:
+ 		body = edgeOriginBadRequest
+@@ -113,6 +114,26 @@ func edgeRefuse(w ResponseWriter, r *Request, refusal httpcommon.EdgeRefusal) {
+ 	io.WriteString(w, body)
+ }
+ 
++// edgeOriginError replaces h, the header the handlers set for an answer
++// the proxy gave in place of the backend's (httpcommon.EdgeAnswer), with
++// Cloudflare's error 520's, and returns its code. Cloudflare answers it
++// itself, so it carries no header Render's proxy or the app would set: no
++// Rndr-Id, no X-Render-Origin-Server, no Cf-Cache-Status. It keeps the ray
++// the handlers set, the request's, and mints one when there is none
++// (bex w8-routine/513).
++func edgeOriginError(h Header) int {
++	ray := h.Get("Cf-Ray")
++	if ray == "" {
++		ray = edgeRay()
++	}
++	clear(h)
++	h.Set("Server", "cloudflare")
++	edgeCodedRefusal(h, "text/plain; charset=UTF-8")
++	h.Set("Cf-Ray", ray)
++	h.Set("Content-Length", strconv.Itoa(len(edgeOriginErrorBody)))
++	return httpcommon.EdgeOriginErrorCode
++}
++
+ // edgeCodedRefusal sets the headers Cloudflare's coded refusals carry, its
+ // errors 1000 and 520 and its answer to PURGE, with contentType.
+ func edgeCodedRefusal(h Header, contentType string) {
+diff --git a/src/net/http/edgestatus_test.go b/src/net/http/edgestatus_test.go
+index cc8bbea..5652a6e 100644
+--- a/src/net/http/edgestatus_test.go
++++ b/src/net/http/edgestatus_test.go
+@@ -17,8 +17,9 @@ import (
+ // HTTP/1.1 status line, read on 2026-12-25 for every code from 200 to 599
+ // that a Render web service answered with (bex w8-routine/502,
+ // docs/render-artifacts/edge-headers.md), and Render's "100 Continue". Every
+-// other code read "<none>". Render's proxy answered the other 1xx and every
+-// code past 599 with its own 502, so those are not Cloudflare's to read.
++// other code read "<none>", every code past 599 too, as Cloudflare passes
++// such a code on (bex w8-routine/510). No other 1xx reaches the client
++// (bex w8-routine/513).
+ var edgeStatusTexts = map[int]string{
+ 	100: "Continue",
+ 	200: "OK", 201: "Created", 202: "Accepted", 203: "Non Authoritative Information",
+diff --git a/src/net/http/http2.go b/src/net/http/http2.go
+index ced84f9..72888e7 100644
+--- a/src/net/http/http2.go
++++ b/src/net/http/http2.go
+@@ -14,6 +14,7 @@ import (
+ 	"log"
+ 	"net"
+ 	"net/http/internal/http2"
++	"net/http/internal/httpcommon"
+ 	"time"
+ 
+ 	_ "unsafe" // for go:linkname
+@@ -135,8 +136,9 @@ type http2Handler struct {
+ }
+ 
+ func (h http2Handler) ServeHTTP(w *http2.ResponseWriter, req *http2.ServerRequest) {
+-	h.h.ServeHTTP(http2ResponseWriter{w}, &Request{
+-		ctx:           req.Context,
++	edge := new(httpcommon.EdgeAnswer)
++	h.h.ServeHTTP(http2ResponseWriter{w, edge}, &Request{
++		ctx:           context.WithValue(req.Context, httpcommon.EdgeAnswerKey{}, edge),
+ 		Proto:         "HTTP/2.0",
+ 		ProtoMajor:    2,
+ 		ProtoMinor:    0,
+@@ -157,6 +159,18 @@ func (h http2Handler) ServeHTTP(w *http2.ResponseWriter, req *http2.ServerReques
+ 
+ type http2ResponseWriter struct {
+ 	*http2.ResponseWriter
++	// edge is the request's httpcommon.EdgeAnswer, in its context (bex,
++	// w8-routine/513).
++	edge *httpcommon.EdgeAnswer
++}
++
++// WriteHeader writes Cloudflare's error 520 in place of the handlers'
++// answer when the edge answers the request itself (httpcommon.EdgeAnswer).
++func (w http2ResponseWriter) WriteHeader(code int) {
++	if w.edge != nil && w.edge.OriginError {
++		code = edgeOriginError(w.Header())
++	}
++	w.ResponseWriter.WriteHeader(code)
+ }
+ 
+ // Optional http.ResponseWriter interfaces implemented.
+diff --git a/src/net/http/httputil/edgeinterim_test.go b/src/net/http/httputil/edgeinterim_test.go
+new file mode 100644
+index 0000000..59d3b5b
+--- /dev/null
++++ b/src/net/http/httputil/edgeinterim_test.go
+@@ -0,0 +1,244 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package httputil
++
++import (
++	"bufio"
++	"context"
++	"io"
++	"log"
++	"maps"
++	"net"
++	"net/http"
++	"net/http/httptest"
++	"net/http/httptrace"
++	"net/textproto"
++	"net/url"
++	"slices"
++	"strings"
++	"testing"
++	"time"
++)
++
++// The answers bex's tenant edge gives a backend's interim answers, as
++// Render's hosts gave them (bex docs/render-artifacts/edge-headers.md,
++// w8-routine/513).
++
++// edgeInterimFrontend serves the proxy to backend behind two handlers that
++// stand for bex's edge: the first sets a header on every answer before the
++// proxy runs and sets the request's ray, the second adds a header to the
++// answer the proxy writes. With h2 the frontend speaks HTTP/2 over TLS.
++func edgeInterimFrontend(t *testing.T, backend string, h2 bool) *httptest.Server {
++	t.Helper()
++	u, err := url.Parse(backend)
++	if err != nil {
++		t.Fatal(err)
++	}
++	proxy := NewSingleHostReverseProxy(u)
++	proxy.ErrorLog = log.New(io.Discard, "", 0)
++	frontend := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		r.Header.Set("Cf-Ray", "0123456789abcdef-FRA")
++		w.Header().Set("Rndr-Id", "1234abcd-5678-9abc")
++		proxy.ServeHTTP(&edgeHeaderWriter{ResponseWriter: w}, r)
++	}))
++	if h2 {
++		frontend.EnableHTTP2 = true
++		frontend.StartTLS()
++	} else {
++		frontend.Start()
++	}
++	t.Cleanup(frontend.Close)
++	return frontend
++}
++
++// edgeHeaderWriter adds the headers Render's proxy adds to an app's answer.
++type edgeHeaderWriter struct{ http.ResponseWriter }
++
++func (w *edgeHeaderWriter) WriteHeader(code int) {
++	if code >= 200 {
++		w.Header().Set("X-Render-Origin-Server", "Render")
++		w.Header().Set("Cf-Cache-Status", "DYNAMIC")
++	}
++	w.ResponseWriter.WriteHeader(code)
++}
++
++// rawBackend answers every request on a connection with answer, then
++// holds the connection open until the test ends.
++func rawBackend(t *testing.T, answer string) string {
++	t.Helper()
++	ln, err := net.Listen("tcp", "127.0.0.1:0")
++	if err != nil {
++		t.Fatal(err)
++	}
++	done := make(chan struct{})
++	t.Cleanup(func() {
++		close(done)
++		ln.Close()
++	})
++	go func() {
++		for {
++			c, err := ln.Accept()
++			if err != nil {
++				return
++			}
++			go func() {
++				defer c.Close()
++				tp := textproto.NewReader(bufio.NewReader(c))
++				if _, err := tp.ReadLine(); err != nil {
++					return
++				}
++				if _, err := tp.ReadMIMEHeader(); err != nil {
++					return
++				}
++				io.WriteString(c, answer)
++				<-done
++			}()
++		}
++	}()
++	return "http://" + ln.Addr().String()
++}
++
++// edgeGet gets the frontend's root, failing on any interim answer.
++func edgeGet(t *testing.T, frontend *httptest.Server) (*http.Response, string) {
++	t.Helper()
++	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
++	defer cancel()
++	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
++		Got1xxResponse: func(code int, _ textproto.MIMEHeader) error {
++			t.Errorf("the client got an interim %d", code)
++			return nil
++		},
++	})
++	req, _ := http.NewRequestWithContext(ctx, "GET", frontend.URL, nil)
++	res, err := frontend.Client().Do(req)
++	if err != nil {
++		t.Fatalf("GET: %v", err)
++	}
++	defer res.Body.Close()
++	body, err := io.ReadAll(res.Body)
++	if err != nil {
++		t.Fatalf("reading the body: %v", err)
++	}
++	return res, string(body)
++}
++
++func forEachProtocol(t *testing.T, f func(t *testing.T, h2 bool)) {
++	t.Run("HTTP/1.1", func(t *testing.T) { f(t, false) })
++	t.Run("HTTP/2", func(t *testing.T) { f(t, true) })
++}
++
++// TestReverseProxyPassesNoInterim: a backend's interim answers stop at the
++// proxy, and the client reads the final answer alone, with every header
++// the handlers set before the proxy ran, as go-httpbin's on Render.
++func TestReverseProxyPassesNoInterim(t *testing.T) {
++	forEachProtocol(t, func(t *testing.T, h2 bool) {
++		backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++			w.Header().Set("Link", "</style.css>; rel=preload; as=style")
++			for _, code := range []int{http.StatusContinue, http.StatusProcessing, http.StatusEarlyHints, 199} {
++				w.WriteHeader(code)
++			}
++			io.WriteString(w, "Hello")
++		}))
++		defer backend.Close()
++		res, body := edgeGet(t, edgeInterimFrontend(t, backend.URL, h2))
++		if res.StatusCode != http.StatusOK || body != "Hello" {
++			t.Errorf("got %d %q, want 200 %q", res.StatusCode, body, "Hello")
++		}
++		for k, want := range map[string]string{
++			"Link":                   "</style.css>; rel=preload; as=style",
++			"Rndr-Id":                "1234abcd-5678-9abc",
++			"X-Render-Origin-Server": "Render",
++		} {
++			if got := res.Header.Get(k); got != want {
++				t.Errorf("%s = %q, want %q", k, got, want)
++			}
++		}
++	})
++}
++
++// TestReverseProxyAnswersMalformedInterim: an interim answer carrying a
++// field HTTP/2 forbids, here gunicorn's answer to an app that returns 102,
++// gets Cloudflare's 520 at once, whatever follows it, with Cloudflare's
++// header alone: nothing the handlers set before or after the proxy, but
++// the request's ray.
++func TestReverseProxyAnswersMalformedInterim(t *testing.T) {
++	const gunicorn = "HTTP/1.1 102 PROCESSING\r\nServer: gunicorn/19.9.0\r\nDate: Fri, 25 Dec 2026 10:38:00 GMT\r\n" +
++		"Connection: keep-alive\r\nTransfer-Encoding: chunked\r\nContent-Type: text/html; charset=utf-8\r\n\r\n"
++	for name, answer := range map[string]string{"then its chunked body": gunicorn + "0\r\n\r\n", "then nothing": gunicorn} {
++		t.Run(name, func(t *testing.T) { testReverseProxyAnswersMalformedInterim(t, answer) })
++	}
++}
++
++func testReverseProxyAnswersMalformedInterim(t *testing.T, answer string) {
++	forEachProtocol(t, func(t *testing.T, h2 bool) {
++		res, body := edgeGet(t, edgeInterimFrontend(t, rawBackend(t, answer), h2))
++		if res.StatusCode != 520 || body != "error code: 520\n" {
++			t.Errorf("got %d %q, want 520 %q", res.StatusCode, body, "error code: 520\n")
++		}
++		if !h2 && res.Status != "520 <none>" {
++			t.Errorf("status line %q, want %q", res.Status, "520 <none>")
++		}
++		want := map[string]string{
++			"Cache-Control":   "private, max-age=0, no-store, no-cache, must-revalidate, post-check=0, pre-check=0",
++			"Cf-Ray":          "0123456789abcdef-FRA",
++			"Content-Length":  "16",
++			"Content-Type":    "text/plain; charset=UTF-8",
++			"Expires":         "Thu, 01 Jan 1970 00:00:01 GMT",
++			"Referrer-Policy": "same-origin",
++			"Server":          "cloudflare",
++			"X-Frame-Options": "SAMEORIGIN",
++		}
++		if !h2 {
++			want["Connection"] = "keep-alive"
++		}
++		for k, v := range want {
++			if got := res.Header.Values(k); len(got) != 1 || got[0] != v {
++				t.Errorf("%s = %q, want %q", k, got, v)
++			}
++		}
++		for k := range res.Header {
++			if _, ok := want[k]; !ok && k != "Date" {
++				t.Errorf("unexpected header %s: %q", k, res.Header.Values(k))
++			}
++		}
++	})
++}
++
++// TestReverseProxyCleanInterimThenNoAnswer: an interim HTTP/2 accepts,
++// followed by bytes that are no answer, gets the proxy's own error answer,
++// as Render's proxy's 502, and no interim.
++func TestReverseProxyCleanInterimThenNoAnswer(t *testing.T) {
++	forEachProtocol(t, func(t *testing.T, h2 bool) {
++		res, _ := edgeGet(t, edgeInterimFrontend(t, rawBackend(t, "HTTP/1.1 102 Processing\r\nServer: uvicorn\r\n\r\n0\r\n\r\n"), h2))
++		if res.StatusCode != http.StatusBadGateway {
++			t.Errorf("got %d, want 502", res.StatusCode)
++		}
++		if got := res.Header.Get("Rndr-Id"); got != "1234abcd-5678-9abc" {
++			t.Errorf("Rndr-Id = %q, want the handlers' own", got)
++		}
++	})
++}
++
++func TestForbiddenInHTTP2(t *testing.T) {
++	for _, tc := range []struct {
++		header textproto.MIMEHeader
++		want   bool
++	}{
++		{textproto.MIMEHeader{}, false},
++		{textproto.MIMEHeader{"Link": {"</a.css>; rel=preload"}, "Server": {"gunicorn"}, "Content-Type": {"text/html"}}, false},
++		{textproto.MIMEHeader{"Te": {"trailers"}}, false},
++		{textproto.MIMEHeader{"Connection": {"keep-alive"}}, true},
++		{textproto.MIMEHeader{"Keep-Alive": {"timeout=5"}}, true},
++		{textproto.MIMEHeader{"Proxy-Connection": {"keep-alive"}}, true},
++		{textproto.MIMEHeader{"Transfer-Encoding": {"chunked"}}, true},
++		{textproto.MIMEHeader{"Upgrade": {"h2c"}}, true},
++		{textproto.MIMEHeader{"Te": {"gzip"}}, true},
++		{textproto.MIMEHeader{"Te": {"trailers", "trailers"}}, true},
++	} {
++		if got := forbiddenInHTTP2(tc.header); got != tc.want {
++			t.Errorf("forbiddenInHTTP2(%s) = %v, want %v", strings.Join(slices.Sorted(maps.Keys(tc.header)), ", "), got, tc.want)
++		}
++	}
++}
+diff --git a/src/net/http/httputil/reverseproxy.go b/src/net/http/httputil/reverseproxy.go
+index cc5bb7b..6b3d1df 100644
+--- a/src/net/http/httputil/reverseproxy.go
++++ b/src/net/http/httputil/reverseproxy.go
+@@ -18,10 +18,13 @@ import (
+ 	"net/http"
+ 	"net/http/httptrace"
+ 	"net/http/internal/ascii"
++	"net/http/internal/httpcommon"
+ 	"net/textproto"
+ 	"net/url"
++	"strconv"
+ 	"strings"
+ 	"sync"
++	"sync/atomic"
+ 	"time"
+ 
+ 	"golang.org/x/net/http/httpguts"
+@@ -101,8 +104,10 @@ func (r *ProxyRequest) SetXForwarded() {
+ // sends it to another server, proxying the response back to the
+ // client.
+ //
+-// 1xx responses are forwarded to the client if the underlying
+-// transport supports ClientTrace.Got1xxResponse.
++// In bex's build, 1xx responses are not forwarded to the client: the
++// client receives the final response alone, as from Render's hosts. A 1xx
++// response carrying a field HTTP/2 forbids, such as Connection, is answered
++// with Cloudflare's error 520 (bex w8-routine/513).
+ //
+ // Hop-by-hop headers (see RFC 9110, section 7.6.1), including
+ // Connection, Proxy-Connection, Keep-Alive, Proxy-Authenticate,
+@@ -539,34 +544,36 @@ func (p *ReverseProxy) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
+ 		outreq.Header.Set("User-Agent", "")
+ 	}
+ 
+-	var (
+-		roundTripMutex sync.Mutex
+-		roundTripDone  bool
+-	)
++	// bex (w8-routine/513): no interim answer reaches the client, as on
++	// Render's hosts. Their Cloudflare reads each interim Render's proxy
++	// passes on over HTTP/2 and passes none on itself, so the client gets
++	// the backend's final answer alone, with the header the handlers set.
++	// An interim that carries a header HTTP/2 forbids, such as the
++	// Connection a Python server sends with every answer, is a malformed
++	// answer there: Cloudflare answers its own 520, at once, whatever the
++	// backend sends next.
++	var malformedInterim atomic.Bool
+ 	trace := &httptrace.ClientTrace{
+ 		Got1xxResponse: func(code int, header textproto.MIMEHeader) error {
+-			roundTripMutex.Lock()
+-			defer roundTripMutex.Unlock()
+-			if roundTripDone {
+-				// If RoundTrip has returned, don't try to further modify
+-				// the ResponseWriter's header map.
++			if !forbiddenInHTTP2(header) {
+ 				return nil
+ 			}
+-			h := rw.Header()
+-			copyHeader(h, http.Header(header))
+-			rw.WriteHeader(code)
+-
+-			// Clear headers, it's not automatically done by ResponseWriter.WriteHeader() for 1xx responses
+-			clear(h)
+-			return nil
++			malformedInterim.Store(true)
++			return errMalformedInterim
+ 		},
+ 	}
+ 	outreq = outreq.WithContext(httptrace.WithClientTrace(outreq.Context(), trace))
+ 
+ 	res, err := transport.RoundTrip(outreq)
+-	roundTripMutex.Lock()
+-	roundTripDone = true
+-	roundTripMutex.Unlock()
++	// A hook an earlier ClientTrace composed with this one decides what
++	// the transport is told, so the answer goes by the flag.
++	if malformedInterim.Load() && ctx.Err() == nil {
++		if err == nil {
++			res.Body.Close()
++		}
++		answerOriginError(rw, req)
++		return
++	}
+ 	if err != nil {
+ 		p.getErrorHandler()(rw, outreq, err)
+ 		return
+@@ -636,6 +643,43 @@ func (p *ReverseProxy) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
+ 	}
+ }
+ 
++// errMalformedInterim ends a round trip whose backend sent an interim
++// answer HTTP/2 refuses.
++var errMalformedInterim = errors.New("httputil: backend sent an interim response with a connection-specific header")
++
++// forbiddenInHTTP2 reports whether an interim answer's header holds a field
++// an HTTP/2 message must not carry (RFC 9113, Section 8.2.2): Connection,
++// Keep-Alive, Proxy-Connection, Transfer-Encoding, Upgrade, or a TE other
++// than "trailers".
++func forbiddenInHTTP2(h textproto.MIMEHeader) bool {
++	for _, k := range [...]string{"Connection", "Keep-Alive", "Proxy-Connection", "Transfer-Encoding", "Upgrade"} {
++		if _, ok := h[k]; ok {
++			return true
++		}
++	}
++	te := h["Te"]
++	return len(te) > 1 || len(te) == 1 && te[0] != "trailers"
++}
++
++// answerOriginError answers req as Render's hosts answer a backend whose
++// answer Cloudflare cannot read: Cloudflare's error 520, with the request's
++// ray. The server writes that answer's own header in place of what the
++// handlers between it and the proxy add (httpcommon.EdgeAnswer).
++func answerOriginError(rw http.ResponseWriter, req *http.Request) {
++	if a, ok := req.Context().Value(httpcommon.EdgeAnswerKey{}).(*httpcommon.EdgeAnswer); ok {
++		a.OriginError = true
++	}
++	h := rw.Header()
++	clear(h)
++	h.Set("Content-Type", "text/plain; charset=UTF-8")
++	h.Set("Content-Length", strconv.Itoa(len(httpcommon.EdgeOriginErrorBody)))
++	if ray := req.Header.Get("Cf-Ray"); ray != "" {
++		h.Set("Cf-Ray", ray)
++	}
++	rw.WriteHeader(httpcommon.EdgeOriginErrorCode)
++	io.WriteString(rw, httpcommon.EdgeOriginErrorBody)
++}
++
+ var inOurTests bool // whether we're in our own tests
+ 
+ // shouldPanicOnCopyError reports whether the reverse proxy should
+diff --git a/src/net/http/httputil/reverseproxy_test.go b/src/net/http/httputil/reverseproxy_test.go
+index 18f2576..7f1b679 100644
+--- a/src/net/http/httputil/reverseproxy_test.go
++++ b/src/net/http/httputil/reverseproxy_test.go
+@@ -1976,20 +1976,13 @@ func Test1xxResponses(t *testing.T) {
+ 		}
+ 	}
+ 
++	// bex: no 1xx response reaches the client, as from Render's hosts;
++	// the final response carries every Link header (w8-routine/513).
+ 	var respCounter uint8
+ 	trace := &httptrace.ClientTrace{
+ 		Got1xxResponse: func(code int, header textproto.MIMEHeader) error {
+-			switch code {
+-			case http.StatusEarlyHints:
+-				checkLinkHeaders(t, []string{"</style.css>; rel=preload; as=style", "</script.js>; rel=preload; as=script"}, header["Link"])
+-			case http.StatusProcessing:
+-				checkLinkHeaders(t, []string{"</style.css>; rel=preload; as=style", "</script.js>; rel=preload; as=script", "</foo.js>; rel=preload; as=script"}, header["Link"])
+-			default:
+-				t.Error("Unexpected 1xx response")
+-			}
+-
++			t.Errorf("Unexpected 1xx response %d", code)
+ 			respCounter++
+-
+ 			return nil
+ 		},
+ 	}
+@@ -2002,8 +1995,8 @@ func Test1xxResponses(t *testing.T) {
+ 
+ 	defer res.Body.Close()
+ 
+-	if respCounter != 2 {
+-		t.Errorf("Expected 2 1xx responses; got %d", respCounter)
++	if respCounter != 0 {
++		t.Errorf("Expected no 1xx responses; got %d", respCounter)
+ 	}
+ 	checkLinkHeaders(t, []string{"</style.css>; rel=preload; as=style", "</script.js>; rel=preload; as=script", "</foo.js>; rel=preload; as=script"}, res.Header["Link"])
+ 
+diff --git a/src/net/http/internal/httpcommon/edgeanswer.go b/src/net/http/internal/httpcommon/edgeanswer.go
+new file mode 100644
+index 0000000..5524ed1
+--- /dev/null
++++ b/src/net/http/internal/httpcommon/edgeanswer.go
+@@ -0,0 +1,25 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package httpcommon
++
++// EdgeAnswerKey is the context key of the *EdgeAnswer the server gives
++// every request it serves (bex deploy/traefik, w8-routine/513).
++type EdgeAnswerKey struct{}
++
++// EdgeAnswer records that bex's tenant edge answers a request itself, in
++// place of whatever the handlers between the server and the proxy write.
++type EdgeAnswer struct {
++	// OriginError: the proxy could not pass the backend's answer on, and
++	// Render's hosts answer Cloudflare's 520. The server writes that
++	// answer's own header when the handlers write theirs.
++	OriginError bool
++}
++
++// EdgeOriginErrorCode and EdgeOriginErrorBody are Cloudflare's error 520:
++// the answer it gives when it cannot read what Render's proxy sent.
++const (
++	EdgeOriginErrorCode = 520
++	EdgeOriginErrorBody = "error code: 520\n"
++)
+diff --git a/src/net/http/server.go b/src/net/http/server.go
+index 3a7f11e..c3884c5 100644
+--- a/src/net/http/server.go
++++ b/src/net/http/server.go
+@@ -440,6 +440,11 @@ type response struct {
+ 	wantsClose  bool               // HTTP request has Connection "close"
+ 	ecReader    *expectContinueReader
+ 
++	// edge is the request's httpcommon.EdgeAnswer, in its context: an
++	// answer the edge gives in place of what the handlers write (bex,
++	// w8-routine/513).
++	edge httpcommon.EdgeAnswer
++
+ 	// canWriteContinue is an atomic boolean that says whether or
+ 	// not a 100 Continue header can be written to the
+ 	// connection.
+@@ -1124,6 +1129,7 @@ func (c *conn) readRequest(ctx context.Context) (w *response, err error) {
+ 	if isH2Upgrade {
+ 		w.closeAfterReply = true
+ 	}
++	req.ctx = context.WithValue(req.ctx, httpcommon.EdgeAnswerKey{}, &w.edge)
+ 	w.cw.res = w
+ 	w.w = newBufioWriterSize(&w.cw, bufferBeforeChunkingSize)
+ 	return w, nil
+@@ -1240,6 +1246,10 @@ func (w *response) WriteHeader(code int) {
+ 		return
+ 	}
+ 
++	if w.edge.OriginError {
++		code = edgeOriginError(w.handlerHeader)
++	}
++
+ 	w.wroteHeader = true
+ 	w.status = code
+ 

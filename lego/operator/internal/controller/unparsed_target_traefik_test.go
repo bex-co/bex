@@ -66,13 +66,7 @@ func TestUnparsedTargetsOnTheDeployedTraefik(t *testing.T) {
 	// Cloudflare's answer when Render's proxy resets an HTTPS request it
 	// cannot parse, and the proxy's own plain-text 400 Cloudflare passes on
 	// over plain HTTP.
-	noStore := "private, max-age=0, no-store, no-cache, must-revalidate, post-check=0, pre-check=0"
-	originError := edgeRefusalCase{code: 520, body: "error code: 520\n", want: map[string]string{
-		"Content-Type": "text/plain; charset=UTF-8", "Content-Length": "16", "Cf-Ray": "ray",
-		"Cache-Control":   noStore,
-		"Expires":         "Thu, 01 Jan 1970 00:00:01 GMT",
-		"Referrer-Policy": "same-origin", "X-Frame-Options": "SAMEORIGIN",
-	}}
+	originError := edgeOriginErrorCase
 	originBadRequest := edgeRefusalCase{code: http.StatusBadRequest, body: "400 Bad Request", want: map[string]string{
 		"Content-Type": "text/plain; charset=utf-8", "Content-Length": "15", "Cf-Ray": "ray", "Cf-Cache-Status": "DYNAMIC",
 	}}
@@ -81,11 +75,11 @@ func TestUnparsedTargetsOnTheDeployedTraefik(t *testing.T) {
 	notAllowed := edgeRefusalCase{code: http.StatusMethodNotAllowed, body: notAllowedPage, want: cloudflareFront}
 	purge := edgeRefusalCase{code: http.StatusBadRequest, body: badRequestPage, want: map[string]string{
 		"Content-Type": "text/html; charset=UTF-8", "Content-Length": "155", "Cf-Ray": "ray",
-		"Cache-Control": noStore, "X-Frame-Options": "SAMEORIGIN",
+		"Cache-Control": edgeNoStore, "X-Frame-Options": "SAMEORIGIN",
 	}}
 	loop := edgeRefusalCase{code: http.StatusForbidden, body: "error code: 1000\n", want: map[string]string{
 		"Content-Type": "text/plain; charset=UTF-8", "Content-Length": "17", "Cf-Ray": "ray",
-		"Cache-Control": noStore, "X-Frame-Options": "SAMEORIGIN",
+		"Cache-Control": edgeNoStore, "X-Frame-Options": "SAMEORIGIN",
 	}}
 	tooMany := edgeRefusalCase{code: http.StatusBadRequest, want: map[string]string{
 		"Content-Length": "0", "Cache-Control": "private, no-store", "Cf-Ray": "ray",
@@ -173,6 +167,18 @@ func TestUnparsedTargetsOnTheDeployedTraefik(t *testing.T) {
 		t.Errorf("connections reused %v, want %v: a refused stream must leave the connection open", reused, want)
 	}
 }
+
+// edgeNoStore is the Cache-Control of Cloudflare's coded refusals.
+const edgeNoStore = "private, max-age=0, no-store, no-cache, must-revalidate, post-check=0, pre-check=0"
+
+// edgeOriginErrorCase is Cloudflare's 520, its answer when it cannot read
+// what Render's proxy sent.
+var edgeOriginErrorCase = edgeRefusalCase{code: 520, body: "error code: 520\n", want: map[string]string{
+	"Content-Type": "text/plain; charset=UTF-8", "Content-Length": "16", "Cf-Ray": "ray",
+	"Cache-Control":   edgeNoStore,
+	"Expires":         "Thu, 01 Jan 1970 00:00:01 GMT",
+	"Referrer-Policy": "same-origin", "X-Frame-Options": "SAMEORIGIN",
+}}
 
 // edgeTargetRoundTrip sends method with the raw request target target and
 // header to base through rt, as sendToEdge does. trace, when set, follows

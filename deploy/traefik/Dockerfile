@@ -49,6 +49,13 @@
 # the connection closed (w8-routine/512). websecure's TLS connections and the
 # other entrypoints are served as before.
 #
+# patches/0008-net-http-httputil-pass-no-interim-answer-on-and-answer-a-malformed-one.patch
+# has Traefik's proxy pass no interim (1xx) answer on, as Render's
+# Cloudflare passes none, so the client reads an app's final answer alone,
+# and answers an interim that carries a field HTTP/2 forbids, such as
+# gunicorn's Connection on an app's final 1xx, with Cloudflare's 520 and
+# its header alone, as Render's hosts do (w8-routine/513).
+#
 # Each patch comes out once Go or Traefik lets a server give these answers
 # itself.
 #
