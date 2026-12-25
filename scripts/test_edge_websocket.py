@@ -92,9 +92,10 @@ http:
 
 
 def pinned_image():
-    tag = subprocess.check_output(
-        ["yq", "-r", ".image.tag", "deploy/gitops/base/values/traefik.values.yaml"], cwd=ROOT, text=True).strip()
-    return os.environ.get("BEX_TRAEFIK_IMAGE", "docker.io/traefik:" + tag)
+    image = subprocess.check_output(
+        ["yq", "-r", '.image.registry + "/" + .image.repository + ":" + .image.tag',
+         "deploy/gitops/base/values/traefik.values.yaml"], cwd=ROOT, text=True).strip()
+    return os.environ.get("BEX_TRAEFIK_IMAGE", image)
 
 
 def frame(op, data, mask):

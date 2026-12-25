@@ -176,6 +176,12 @@ bex's entrypoint plugin answers each row in the same order (`edgeRefusal` in `cl
 
 **Controls.** `/?q=%zz` and `/?q=50%` reach the service, and so does a well-formed escape (`/%41nything`); `/%25zz` is an ordinary miss with an `rndr-id`.
 
+**bex answers** every row the same way since the tenant edge runs bex's own Traefik build ([ADR022 § The tenant edge's own Traefik build](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24), w8-routine/m993). The patched Go server answers before any Traefik handler, so no row reaches the service, its request log or another entrypoint's backend. The `400` page comes with `server: cloudflare`, `cf-ray: -` and, over HTTP/1.1, `Connection: close`. A cut-short escape gets the `520` with Cloudflare's body and cache headers and a minted `cf-ray` (16 hex, `-FRA`) over HTTPS, with the connection kept open, and the plain-text `400` with a minted `cf-ray` and `cf-cache-status: DYNAMIC` over plain HTTP. Each comes ahead of the `301`, and the next HTTP/2 stream is served. Four differences stay:
+
+- A cut-short escape is answered ahead of the other refusals, where Render answers them first (`TRACE /%e`, `PURGE /%e`, `get /%e`, `/%00%e`, `/../%e`, a `CDN-Loop` past 16, 257 header fields). A static site's plain-HTTP answer to one reads `DYNAMIC` with no `vary`. Both are [w8-routine/501](../../.pm/w8-routine/501.md).
+- The HTTP/1.1 status line of the `520` reads Go's `520 status code 520`, not Cloudflare's `520 <none>` ([w8-routine/502](../../.pm/w8-routine/502.md)).
+- The plain-HTTP `400` carries a `content-length` where Render's is chunked, and no answer carries `alt-svc` ([ADR018 deploys](../ADR018/deploys.md), w8-routine/211).
+
 ## Left for later decisions
 
 - `server: cloudflare` names a vendor bex's edge is not. w4/m687 sends it, as the parity rule asks (ADR018, Services & lifecycle, "Edge headers a web service receives").

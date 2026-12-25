@@ -87,15 +87,19 @@ func TestWebServiceEdgeCompressionProjection(t *testing.T) {
 }
 
 // The actual-proxy gate runs the Traefik production runs: its image is the
-// base values' `image.tag` pin (w8/m145), so a Traefik bump cannot leave the
-// gate measuring the previous release.
+// base values' `image` pin (w8/m145), so a Traefik bump cannot leave the
+// gate measuring the previous release or build.
 func TestEdgeTraefikImageIsTheDeployedPin(t *testing.T) {
 	values, err := os.ReadFile("../../../../deploy/gitops/base/values/traefik.values.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(values), "\n  tag: "+strings.TrimPrefix(edgeTraefikImage, "traefik:")+"\n") {
-		t.Fatalf("edgeTraefikImage %q is not the image.tag pinned in traefik.values.yaml", edgeTraefikImage)
+	registry, rest, _ := strings.Cut(edgeTraefikImage, "/")
+	repository, tag, _ := strings.Cut(rest, ":")
+	for _, line := range []string{"  registry: " + registry, "  repository: " + repository, "  tag: " + tag} {
+		if !strings.Contains(string(values), "\n"+line+"\n") {
+			t.Fatalf("edgeTraefikImage %q is not the image pinned in traefik.values.yaml: no %q", edgeTraefikImage, line)
+		}
 	}
 }
 
