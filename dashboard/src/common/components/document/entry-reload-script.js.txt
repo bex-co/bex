@@ -1,0 +1,25 @@
+(function () {
+  addEventListener(
+    "error",
+    function (event) {
+      var script = event.target;
+      if (
+        !script ||
+        script.tagName !== "SCRIPT" ||
+        script.type !== "module" ||
+        script.src.indexOf(location.origin + "/_assets/") !== 0
+      ) {
+        return;
+      }
+      try {
+        var key = "bex:entry-error-reload:" + script.src;
+        if (sessionStorage.getItem(key)) return;
+        sessionStorage.setItem(key, "1");
+      } catch {
+        return;
+      }
+      location.reload();
+    },
+    true,
+  );
+})();

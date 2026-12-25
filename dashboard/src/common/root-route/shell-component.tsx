@@ -1,5 +1,6 @@
 import { Scripts } from "@tanstack/react-router";
 import { I18nextProvider } from "react-i18next";
+import { EntryReloadScript } from "@/common/components/document/entry-reload-script";
 import { GoogleAnalytics } from "@/common/components/document/google-analytics";
 import { ThemeScript } from "@/common/components/document/theme-script";
 import { useRootContext } from "@/common/hooks/use-root-context";
@@ -30,6 +31,7 @@ export function ShellComponent({
     <I18nextProvider i18n={getActiveI18n()}>
       <html lang={shellLanguage} suppressHydrationWarning>
         <head>
+          <EntryReloadScript />
           <ThemeScript />
           <DashboardHeadContent />
           <GoogleAnalytics />
