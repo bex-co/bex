@@ -561,8 +561,10 @@ func (t *Service) UnbindKey(ctx context.Context, clientID string) error {
 	// Resolve the tenant while its binding still exists, then revoke the FGA
 	// tuple, then drop the local row.
 	tenant, foundErr := t.store.TenantForIdentity(ctx, clientID)
+	tenantID := ""
 	switch {
 	case foundErr == nil:
+		tenantID = tenant.ID
 		if t.granter != nil {
 			if err := t.revokeKeyRoles(ctx, tenant.ID, "user:"+clientID); err != nil {
 				return fmt.Errorf("revoke key membership: %w", err)
@@ -579,6 +581,15 @@ func (t *Service) UnbindKey(ctx context.Context, clientID string) error {
 	}
 	if err := t.store.UnbindClient(ctx, clientID); err != nil {
 		return err
+	}
+	// The key's membership just ended, so evict both resolution caches as
+	// every other membership exit does (members' invalidateResolution):
+	// TenantForKey/Tenant and IsMember must re-resolve against the store
+	// instead of answering from positives cached before the unbind for the
+	// rest of core.PositiveTTL.
+	t.InvalidateTenant(clientID)
+	if tenantID != "" {
+		t.InvalidateMembership(clientID, tenantID)
 	}
 	return nil
 }

@@ -1818,8 +1818,14 @@ func (a AccountOffboarder) Remove(ctx context.Context, workspaceID, subject stri
 	if err := a.Store.RemoveAccountMember(ctx, workspaceID, subject); err != nil {
 		return mapStoreErr(err)
 	}
+	// Both caches, as invalidateResolution evicts on every other exit: the
+	// tenant resolution and the positive membership entry, or IsMember
+	// keeps answering true for this workspace for the rest of the TTL.
 	if inv, ok := a.Workspace.(interface{ InvalidateTenant(string) }); ok {
 		inv.InvalidateTenant(subject)
+	}
+	if inv, ok := a.Workspace.(interface{ InvalidateMembership(string, string) }); ok {
+		inv.InvalidateMembership(subject, workspaceID)
 	}
 	return nil
 }
