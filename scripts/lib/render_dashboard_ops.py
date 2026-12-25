@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Inventory Render's public dashboard bundle: every GraphQL operation and
-every feature-flag gate (w1/m645), and every dashboard URL (w3/m704).
+every feature-flag gate (w1/m645), every dashboard URL (w3/m704), and every
+named fragment and string enum (w8-routine/m995).
 
 The changelog ledger (render-changelog-drift.sh) sees only what Render
 announces. A feature Render ships in its dashboard alone, or keeps behind a
@@ -11,14 +12,17 @@ whole bundle and lists them:
 
   render_dashboard_ops.py list  <dashboard URL>
       the inventory as JSON: entry chunk, chunk count, operations (kind, name,
-      root fields, chunk families), flags (name, chunk families), URLs
-      (pattern, sources, chunk families, query parameters) and the URL
-      expressions it could not read
+      root fields, chunk families), fragments (name, type condition,
+      selection on one line, field paths, chunk families), enums (values,
+      chunk families), flags (name, chunk families), URLs (pattern, sources,
+      chunk families, query parameters) and the URL expressions it could not
+      read
   render_dashboard_ops.py check <dashboard URL> <ledger.md> <routes.md>
       compare with docs/render-artifacts/dashboard-operations.md and the URL
       table of docs/render-artifacts/dashboard-routes.md, and fail on an
-      operation, flag or URL with no row, or a row whose operation, flag or
-      URL is gone from the bundle
+      operation, flag or URL with no row, a row whose operation, flag or URL
+      is gone from the bundle, a fragment bex mirrors that gained or lost a
+      field or left, or an enum bex mirrors whose values no enum has exactly
 
 The crawl starts at the dashboard page's module script (`assets/index-*.js`)
 and follows every static import, dynamic import and preload reference to
@@ -63,6 +67,14 @@ descendant `<Routes>` it cannot follow are stable from week to week, but it is
 never dropped silently. The URL chunk missing, no builder or no route table
 read fails like the rest.
 
+A fragment is read as its field paths (`user.avatarDownload.url`), so field
+order and whitespace never count. GraphQL codegen's enums lose their type name
+to minification (function(e){return e.API=`API`,…,e}({})), so an enum is its
+set of values, and the ledger keys each one by the fragment field that reads
+it. Only the fragments and enums the ledger lists are compared: Render adding,
+changing or dropping one bex does not mirror fails nothing. No fragment or no
+enum read, or one fragment name with two shapes, fails like the rest.
+
 Exit 0 when the ledger matches, 1 on drift or an unreadable bundle, 2 on bad
 usage.
 """
@@ -93,11 +105,11 @@ IMPORT_MAP = re.compile(r"<script\b[^>]*\btype=[\"']importmap[\"'][^>]*>(.*?)</s
 # The name must be followed by its variables, directives, or selection set,
 # so prose such as "a `next` query param" is not an operation.
 OPERATION = re.compile(r"(?<![\w$.])(query|mutation|subscription)\s+([A-Za-z_]\w*)\s*(?=[(@{])")
-# Named GraphQL fragments: their bodies can hold fields named `query`,
-# `mutation`, or `subscription` (e.g. `fragment F on Account { subscription { id } }`)
-# which must be excluded from anonymous-operation detection just like fields
-# inside named operations.
-FRAGMENT = re.compile(r"(?<![\w$.])fragment\s+[A-Za-z_]\w*\s+on\s+[A-Za-z_]\w*\s*(?=[@{])")
+# Named GraphQL fragments, by name and type condition. Their bodies can hold
+# fields named `query`, `mutation`, or `subscription` (e.g.
+# `fragment F on Account { subscription { id } }`) which must be excluded from
+# anonymous-operation detection just like fields inside named operations.
+FRAGMENT = re.compile(r"(?<![\w$.])fragment\s+([A-Za-z_]\w*)\s+on\s+([A-Za-z_]\w*)\s*(?=[@{])")
 # An operation without a name (query { … }, query @client { … },
 # subscription($x: …) { … }): GraphQL allows them, the ledger cannot row them
 # (rows are keyed by name), and the named pattern above cannot see them, so
@@ -284,57 +296,103 @@ def _skip_directives(src: str, i: int) -> int:
     return i
 
 
-def root_fields(src: str, i: int) -> tuple[list[str], int]:
-    """Parse the operation whose variables or selection set start at src[i].
+def _inline(segment: str) -> bool:
+    """A field path's segment for an inline fragment: `... on Type`, or `...`
+    when it has no type condition."""
+    return segment == "..." or segment.startswith("... on ")
 
-    Return its root fields and the index of its closing brace, so callers can
-    tell a nested field shaped like an operation from a top-level one.
+
+def _selection(src: str, i: int, prefix: tuple, paths: list) -> int:
+    """Read the selection set opening at src[i] into paths, in document order,
+    and return the index of its closing brace.
+
+    A field's path is its parent's plus its own name (`user`, `user.id`); an
+    alias reads as its field, and arguments and directives are skipped. A
+    fragment spread is a `...name` segment, an inline fragment's fields sit
+    under its `... on Type` segment, and a selection chosen at run time is
+    `${...}`.
     """
-    i = _skip_space(src, i)
-    if src.startswith("(", i):
-        i = _skip_space(src, _skip_group(src, i, ")"))
-    i = _skip_directives(src, i)
-    if not src.startswith("{", i):
-        raise ValueError("no selection set")
-    fields: list[str] = []
     i += 1
+    start = len(paths)
     while True:
         i = _skip_space(src, i)
         if src.startswith("}", i):
-            return fields, i
-        if src.startswith("${", i):  # root fields chosen at run time
-            fields.append("${...}")
+            if len(paths) == start:
+                raise ValueError("an empty selection set")
+            return i
+        if src.startswith("${", i):
+            paths.append(prefix + ("${...}",))
             i = _skip_interpolation(src, i)
             continue
         if src.startswith("...", i):
             i = _skip_space(src, i + 3)
             match = NAME.match(src, i)
             if match and match.group() != "on":  # a fragment spread
-                fields.append("..." + match.group())
+                paths.append(prefix + ("..." + match.group(),))
                 i = _skip_directives(src, _skip_space(src, match.end()))
                 continue
+            segment = "..."
             if match:  # an inline fragment's type condition
-                i = _skip_space(src, NAME.match(src, _skip_space(src, match.end())).end())
-            i = _skip_directives(src, i)
-            sub, _ = root_fields(src, i)  # its fields are root fields too
-            fields.extend(sub)
-            i = _skip_group(src, i, "}")
-            continue
-        match = NAME.match(src, i)
-        if not match:
-            raise ValueError(f"unexpected {src[i:i + 20]!r}")
-        name, i = match.group(), _skip_space(src, match.end())
-        if src.startswith(":", i):  # an alias
-            match = NAME.match(src, _skip_space(src, i + 1))
+                kind = NAME.match(src, _skip_space(src, match.end()))
+                if not kind:
+                    raise ValueError("an inline fragment's `on` without a type")
+                segment, i = f"... on {kind.group()}", _skip_space(src, kind.end())
+        else:
+            match = NAME.match(src, i)
             if not match:
-                raise ValueError("alias without a field")
-            name, i = match.group(), _skip_space(src, match.end())
-        fields.append(name)
-        if src.startswith("(", i):
-            i = _skip_space(src, _skip_group(src, i, ")"))
+                raise ValueError(f"unexpected {src[i:i + 20]!r}")
+            segment, i = match.group(), _skip_space(src, match.end())
+            if src.startswith(":", i):  # an alias
+                match = NAME.match(src, _skip_space(src, i + 1))
+                if not match:
+                    raise ValueError("alias without a field")
+                segment, i = match.group(), _skip_space(src, match.end())
+            if src.startswith("(", i):
+                i = _skip_space(src, _skip_group(src, i, ")"))
         i = _skip_directives(src, i)
+        paths.append(prefix + (segment,))
         if src.startswith("{", i):
-            i = _skip_group(src, i, "}")
+            i = _selection(src, i, prefix + (segment,), paths) + 1
+        elif _inline(segment):
+            raise ValueError("an inline fragment without a selection set")
+
+
+def selection_paths(src: str, i: int) -> tuple[list[tuple[str, ...]], int]:
+    """Parse the operation or fragment whose variables, directives or
+    selection set start at src[i]: its field paths (`_selection`) and the
+    index of its closing brace, so callers can tell a nested field shaped like
+    an operation from a top-level one."""
+    i = _skip_space(src, i)
+    if src.startswith("(", i):
+        i = _skip_space(src, _skip_group(src, i, ")"))
+    i = _skip_directives(src, i)
+    if not src.startswith("{", i):
+        raise ValueError("no selection set")
+    paths: list[tuple[str, ...]] = []
+    return paths, _selection(src, i, (), paths)
+
+
+def root_fields(src: str, i: int) -> tuple[list[str], int]:
+    """An operation's root fields: the first segment of each field path, an
+    inline fragment's fields counting as root fields too."""
+    paths, end = selection_paths(src, i)
+    roots = [next((s for s in path if not _inline(s)), None) for path in paths]
+    return list(dict.fromkeys(root for root in roots if root)), end
+
+
+def selection_text(paths: list[tuple[str, ...]]) -> str:
+    """The selection set the paths make, on one line, as a ledger row holds it:
+    `{ lifecycleType user { id } }`. `_selection` reads it back to the paths."""
+    tree: dict = {}
+    for path in paths:
+        node = tree
+        for segment in path:
+            node = node.setdefault(segment, {})
+
+    def render(node: dict) -> str:
+        return "{ " + " ".join(seg + (" " + render(kids) if kids else "") for seg, kids in node.items()) + " }"
+
+    return render(tree)
 
 
 def flag_chunk_exports(chunks: dict[str, str], hooks: str, marker: str) -> tuple[str, list[str]]:
@@ -456,11 +514,17 @@ EXPORT = re.compile(r"\bexport\s*\{([^}]*)\}")
 # A TypeScript string enum: function(e){return e.web=`web`,…,e}({}).
 ENUM_BODY = re.compile(r"\{\s*return\s*((?:[\w$]+\.[\w$]+\s*=\s*(?:`[^`$\\]*`|\"[^\"\\]*\"),\s*)+)[\w$]+\s*\}")
 ENUM_MEMBER = re.compile(r"[\w$]+\.([\w$]+)\s*=\s*(?:`([^`]*)`|\"([^\"]*)\")")
+
 # Globals whose value a URL can carry only at run time (`?next=${window.location.pathname}`).
 RUNTIME_GLOBALS = frozenset({"window", "location", "document", "globalThis"})
 IDENTITY_GLOBALS = frozenset({"encodeURIComponent", "encodeURI", "String"})
 ASSET_SEGMENT = re.compile(r"\.[A-Za-z0-9]{1,5}$")
 NOT_PAGES = ("assets", "api", "graphql")
+
+
+def enum_members(body: str) -> dict[str, str]:
+    """An ENUM_BODY match's members, key -> value."""
+    return {m.group(1): m.group(2) if m.group(2) is not None else m.group(3) for m in ENUM_MEMBER.finditer(body)}
 
 
 class Token(NamedTuple):
@@ -810,7 +874,7 @@ class Bundle:
         if fn.block:
             enum = ENUM_BODY.match(fn.module.src, fn.body)
             if enum:
-                return {m.group(1): (m.group(2) if m.group(2) is not None else m.group(3),) for m in ENUM_MEMBER.finditer(enum.group(1))}
+                return {key: (value,) for key, value in enum_members(enum.group(1)).items()}
         start = fn.returns()
         if start is None:
             return RUNTIME  # a helper with statements computes its value at run time (a query string)
@@ -1334,6 +1398,8 @@ def dashboard_urls(chunks: dict[str, str]) -> tuple[list[dict], list[dict]]:
 def inventory(page_url: str) -> dict:
     entry, chunks = crawl(page_url)
     operations: dict[tuple[str, str], dict] = {}
+    fragments: dict[str, dict] = {}
+    enums: dict[tuple[str, ...], set[str]] = {}
     anonymous: list[tuple[str, str, list[str]]] = []
     for name, text in sorted(chunks.items()):
         spans: list[tuple[int, int]] = []
@@ -1341,21 +1407,39 @@ def inventory(page_url: str) -> dict:
             key = (match.group(1), match.group(2))
             try:
                 fields, end = root_fields(text, match.end())
-            except (ValueError, AttributeError) as err:
+            except ValueError as err:
                 raise BundleError(
                     "Render dashboard operation unreadable",
-                    f"{key[0]} {key[1]} in {family(name)}: {err}; update root_fields",
+                    f"{key[0]} {key[1]} in {family(name)}: {err}; update selection_paths",
                 ) from None
             spans.append((match.start(), end))
             op = operations.setdefault(key, {"kind": key[0], "name": key[1], "fields": [], "families": set()})
             op["fields"] = sorted(set(op["fields"]) | set(fields))
             op["families"].add(family(name))
         for match in FRAGMENT.finditer(text):
+            fragment, kind = match.groups()
             try:
-                _, end = root_fields(text, match.end())
-            except (ValueError, AttributeError):
-                continue
+                paths, end = selection_paths(text, match.end())
+            except ValueError as err:
+                raise BundleError(
+                    "Render dashboard fragment unreadable",
+                    f"fragment {fragment} in {family(name)}: {err}; update selection_paths",
+                ) from None
             spans.append((match.start(), end))
+            paths = list(dict.fromkeys(paths))
+            shape = {"type": kind, "selection": selection_text(paths), "paths": [".".join(p) for p in paths]}
+            seen = fragments.setdefault(fragment, {"name": fragment, **shape, "families": set()})
+            if (seen["type"], set(seen["paths"])) != (kind, set(shape["paths"])):
+                raise BundleError(
+                    "Render dashboard fragment defined twice",
+                    f"fragment {fragment} is `on {seen['type']} {seen['selection']}` in {', '.join(sorted(seen['families']))} "
+                    f"and `on {kind} {shape['selection']}` in {family(name)}; the ledger rows fragments by name, so "
+                    "a name with two shapes cannot take one: update this parser to tell them apart",
+                )
+            seen["families"].add(family(name))
+        for match in ENUM_BODY.finditer(text):
+            values = tuple(sorted(set(enum_members(match.group(1)).values())))
+            enums.setdefault(values, set()).add(family(name))
         for match in ANONYMOUS_OPERATION.finditer(text):
             if any(start <= match.start() < end for start, end in spans):
                 continue  # a nested field of a named operation or fragment, not an operation
@@ -1364,7 +1448,7 @@ def inventory(page_url: str) -> dict:
                 continue  # a JS method/call like `query() { return }` or `mutation(x) { foo }`
             try:
                 fields, _ = root_fields(text, match.end())
-            except (ValueError, AttributeError):
+            except ValueError:
                 continue  # a JS call or prose shaped like one; named ops carry the inventory
             anonymous.append((match.group(1), family(name), fields))
     if anonymous:
@@ -1382,6 +1466,16 @@ def inventory(page_url: str) -> dict:
             "Render dashboard operations not found",
             f"found no GraphQL operations in {len(chunks)} chunks; the bundle format changed, so update OPERATION",
         )
+    if not fragments:
+        raise BundleError(
+            "Render dashboard fragments not found",
+            f"found no named GraphQL fragment in {len(chunks)} chunks; the bundle format changed, so update FRAGMENT",
+        )
+    if not enums:
+        raise BundleError(
+            "Render dashboard enums not found",
+            f"found no TypeScript string enum in {len(chunks)} chunks; the enums' shape changed, so update ENUM_BODY",
+        )
     flags = flag_calls(chunks)
     urls, unresolved_urls = dashboard_urls(chunks)
     return {
@@ -1390,6 +1484,8 @@ def inventory(page_url: str) -> dict:
         "operations": [
             {**op, "families": sorted(op["families"])} for _, op in sorted(operations.items(), key=lambda kv: kv[0][::-1])
         ],
+        "fragments": [{**fragment, "families": sorted(fragment["families"])} for _, fragment in sorted(fragments.items())],
+        "enums": [{"values": list(values), "families": sorted(families)} for values, families in sorted(enums.items())],
         "flags": [
             {"name": flag, "hooks": sorted(found["hooks"]), "families": sorted(found["families"])}
             for flag, found in sorted(flags.items())
@@ -1406,16 +1502,31 @@ def _table_cells(line: str) -> list[str] | None:
     return [cell.strip() for cell in re.split(r"(?<!\\)\|", line.strip("|"))]
 
 
-def read_ledger(path: str) -> tuple[dict, dict, list[str]]:
-    """Rows keyed by `kind name` (operations) and by flag name, plus problems.
+class Ledger(NamedTuple):
+    operations: dict  # `kind name` -> (line, disposition, pointer)
+    flags: dict  # flag -> (line, disposition, pointer, called from)
+    fragments: dict  # fragment -> (line, field paths, pointer)
+    enums: dict  # `fragment.field` -> (line, values, pointer)
+    problems: list
+
+
+# Each table's header names its first column, and its rows have this many cells.
+LEDGER_TABLES = {"Operation": 4, "Flag": 4, "Fragment": 3, "Enum": 3}
+
+
+def read_ledger(path: str) -> Ledger:
+    """The ledger's rows, plus problems.
 
     An operation row is `| Operation | Kind | Disposition | Pointer |`, a flag
-    row `| Flag | Called from | Disposition | Pointer |`; the header row says
-    which table a row belongs to.
+    row `| Flag | Called from | Disposition | Pointer |`, a fragment row
+    `| Fragment | Selection | Pointer |` and an enum row
+    `| Enum | Values | Pointer |`, keyed `fragment.field` by the field of a
+    listed fragment that reads it; the header row says which table a row
+    belongs to. A fragment or enum row is mirrored by bex by definition, so it
+    has no disposition, and its pointer names the bex item that mirrors it.
     """
-    operations: dict[str, tuple[int, str, str]] = {}
-    flags: dict[str, tuple[int, str, str, str]] = {}
-    problems: list[str] = []
+    ledger = Ledger({}, {}, {}, {}, [])
+    problems = ledger.problems
     table = None
     with open(path, encoding="utf-8") as handle:
         for number, line in enumerate(handle, 1):
@@ -1426,34 +1537,73 @@ def read_ledger(path: str) -> tuple[dict, dict, list[str]]:
             cells = _table_cells(line)
             if cells is None:
                 continue
-            if cells[0] in ("Operation", "Flag"):
+            if cells[0] in LEDGER_TABLES:
                 table = cells[0]
                 continue
             where = f"{path}:{number}"
             if table is None:
-                problems.append(f"{where}: a row outside an Operation or Flag table")
+                problems.append(f"{where}: a row outside an Operation, Flag, Fragment or Enum table")
                 continue
-            if len(cells) != 4:
-                problems.append(f"{where}: {len(cells)} cells, want 4")
+            if len(cells) != LEDGER_TABLES[table]:
+                problems.append(f"{where}: {len(cells)} cells, want {LEDGER_TABLES[table]}")
                 continue
-            key_cell, second, disposition, pointer = cells
-            key = key_cell.strip("`")
+            key, *rest = cells
+            key = label = key.strip("`")
             if table == "Operation":
-                if second not in ("query", "mutation", "subscription") or not NAME.fullmatch(key):
+                if rest[0] not in ("query", "mutation", "subscription") or not NAME.fullmatch(key):
                     problems.append(f"{where}: want `name` | query, mutation or subscription")
                     continue
-                key = f"{second} {key}"
-                seen = operations
-            else:
+                key = label = f"{rest[0]} {key}"
+                seen, row = ledger.operations, (number, rest[1], rest[2])
+            elif table == "Flag":
                 if not FLAG.fullmatch(key):
                     problems.append(f"{where}: flag {key!r} is not a flag name")
                     continue
-                seen = flags
+                seen, row = ledger.flags, (number, rest[1], rest[2], rest[0])
+            else:
+                try:
+                    row = _mirrored_row(table, key, *rest)
+                except ValueError as err:
+                    problems.append(f"{where}: {err}")
+                    continue
+                label = f"{table.lower()} {key}"
+                seen, row = ledger.fragments if table == "Fragment" else ledger.enums, (number,) + row
             if key in seen:
-                problems.append(f"{where}: second row for {key} (first at line {seen[key][0]})")
+                problems.append(f"{where}: second row for {label} (first at line {seen[key][0]})")
                 continue
-            seen[key] = (number, disposition, pointer) + ((second,) if table == "Flag" else ())
-    return operations, flags, problems
+            seen[key] = row
+    for key, (number, _, _) in list(ledger.enums.items()):
+        fragment, _, field = key.partition(".")
+        if fragment not in ledger.fragments or field not in ledger.fragments[fragment][1]:
+            problems.append(f"{path}:{number}: enum {key} reads no field of a fragment in the Fragment table")
+            del ledger.enums[key]
+    return ledger
+
+
+def _mirrored_row(table: str, key: str, cell: str, pointer: str) -> tuple:
+    """A fragment row's (field paths, pointer) or an enum row's (values,
+    pointer); ValueError names what is wrong with it."""
+    if table == "Enum":
+        fragment, _, field = key.partition(".")
+        if not NAME.fullmatch(fragment) or not field:
+            raise ValueError(f"enum {key!r} is not `fragment.field`")
+        found = frozenset(cell.replace("`", " ").split())
+        if not found:
+            raise ValueError(f"enum {key} has no values")
+    else:
+        if not NAME.fullmatch(key):
+            raise ValueError(f"fragment {key!r} is not a fragment name")
+        text = cell[1:-1] if len(cell) > 2 and cell[0] == cell[-1] == "`" else ""
+        try:
+            paths, end = selection_paths(text, 0)
+            if text[end + 1 :].strip():
+                raise ValueError(f"{text[end + 1 :].strip()!r} after it")
+        except ValueError as err:
+            raise ValueError(f"fragment {key}'s selection {cell} is not a `{{ … }}` selection set ({err})") from None
+        found = frozenset(".".join(p) for p in paths)
+    if not (BOARD_ITEM.search(pointer) or "ADR018" in pointer):  # a placeholder names neither
+        raise ValueError(f"{table.lower()} row names no board item (wN/mN or wN/NNN) or ADR018 row that mirrors it")
+    return found, pointer
 
 
 URL_HEADER = ["Render URL", "bex", "Disposition", "Pointer"]
@@ -1515,9 +1665,50 @@ def check_row(where: str, disposition: str, pointer: str, flags: dict) -> str | 
     return None
 
 
+def mirrored_drift(found: dict, rows: Ledger, ledger: str) -> list[str]:
+    """Each Fragment row whose fragment gained or lost a field path or left the
+    bundle, and each Enum row whose values no enum in the bundle has exactly.
+
+    An enum carries no type name in the bundle, so a row holds only on an exact
+    value set: the enum that shares the most values is named as a hint, never
+    compared, because a changed enum can share more with another (w8-routine/m995).
+    """
+    drift: list[str] = []
+    fragments = {fragment["name"]: fragment for fragment in found["fragments"]}
+    for name, (number, paths, pointer) in rows.fragments.items():
+        where = f"{ledger}:{number}: fragment {name}"
+        if name not in fragments:
+            drift.append(f"{where} is no longer in Render's dashboard bundle; reopen {pointer}")
+            continue
+        now = set(fragments[name]["paths"])
+        if now != paths:
+            drift.append(
+                f"{where} changed in {', '.join(fragments[name]['families'])}: gained {', '.join(sorted(now - paths)) or 'none'}; "
+                f"lost {', '.join(sorted(paths - now)) or 'none'}; now `{fragments[name]['selection']}`; reopen {pointer}"
+            )
+    value_sets = {frozenset(enum["values"]) for enum in found["enums"]}
+    for key, (number, values, pointer) in rows.enums.items():
+        if values in value_sets:
+            continue
+        closest = max(found["enums"], key=lambda enum: (len(values & set(enum["values"])), -len(values ^ set(enum["values"]))))
+        near = set(closest["values"])
+        hint = (
+            f"the closest, in {', '.join(closest['families'])}, is {' '.join(closest['values'])}: "
+            f"gained {' '.join(sorted(near - values)) or 'none'}, lost {' '.join(sorted(values - near)) or 'none'} (a hint only)"
+            if near & values
+            else "no enum shares a value with it"
+        )
+        drift.append(
+            f"{ledger}:{number}: enum {key}: no enum in Render's dashboard bundle has exactly "
+            f"{' '.join(sorted(values))}; {hint}; reopen {pointer}"
+        )
+    return drift
+
+
 def check(page_url: str, ledger: str, routes_ledger: str) -> int:
     found = inventory(page_url)
-    operations, flags, malformed = read_ledger(ledger)
+    rows = read_ledger(ledger)
+    operations, flags, malformed = rows.operations, rows.flags, rows.problems
     if not operations or not flags:
         raise BundleError("Render dashboard ledger unreadable", f"found no Operation or no Flag rows in {ledger}")
     urls, url_problems = read_url_ledger(routes_ledger)
@@ -1588,19 +1779,25 @@ def check(page_url: str, ledger: str, routes_ledger: str) -> int:
             f"{item['expression']} ({item['missing']}); `list` prints every one"
         )
 
+    changed = mirrored_drift(found, rows, ledger)
+
     summary = (
-        f"{len(found['operations'])} operations, {len(found['flags'])} flags and {len(found['urls'])} URLs "
-        f"in {found['chunks']} chunks (entry {found['entry']})"
+        f"{len(found['operations'])} operations, {len(found['flags'])} flags, {len(found['urls'])} URLs, "
+        f"{len(found['fragments'])} fragments and {len(found['enums'])} enums in {found['chunks']} chunks "
+        f"(entry {found['entry']})"
     )
-    if not (missing or gone or malformed):
-        print(f"Render dashboard: every operation, flag and URL has a row: {summary}")
+    if not (missing or gone or changed or malformed):
+        print(
+            f"Render dashboard: every operation, flag and URL has a row, and the {len(rows.fragments)} fragments and "
+            f"{len(rows.enums)} enums bex mirrors match: {summary}"
+        )
         return 0
     print(
         f"::error title=Render dashboard drift::{len(missing)} without a row, {len(gone)} gone from the bundle, "
-        f"{len(malformed)} malformed rows ({summary})",
+        f"{len(changed)} mirrored fragments or enums changed, {len(malformed)} malformed rows ({summary})",
         file=sys.stderr,
     )
-    for problem in missing + gone + malformed:
+    for problem in missing + gone + changed + malformed:
         print("  " + problem, file=sys.stderr)
     print(
         f"""
@@ -1615,8 +1812,11 @@ and each new URL one row in {routes_ledger}'s URL table:
 Delete the row of an operation or URL that is gone. A flag gate that is gone
 means Render made the feature GA or dropped it: reopen what its row names
 first. A URL's matched or partial row also names the bex route in its bex cell.
-`scripts/render-dashboard-ops.sh list` prints each operation's root fields and
-where each URL comes from.
+A fragment or enum row that fails is a shape bex mirrors that Render changed:
+reopen what its pointer names, and once bex mirrors the new shape, copy the
+bundle's selection or values into the row.
+`scripts/render-dashboard-ops.sh list` prints each operation's root fields,
+each fragment's selection, each enum's values and where each URL comes from.
 This job never writes the ledger.""",
         file=sys.stderr,
     )

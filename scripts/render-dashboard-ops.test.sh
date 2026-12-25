@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Unit tests for render-dashboard-ops.sh (w1/m645, w3/m704). Network-free: the
-# dashboard page is a file:// URL to a synthetic bundle shaped like Render's
-# (scripts/fixtures/render-dashboard-ops/), so what is under test is the
-# script's own logic: the crawl through the page's import map, the operation,
-# flag and URL parsers, the ledgers' rules, and that a bundle it cannot read
-# fails with a message instead of passing. The last checks run the committed
-# ledgers through the same rules.
+# Unit tests for render-dashboard-ops.sh (w1/m645, w3/m704, w8-routine/m995).
+# Network-free: the dashboard page is a file:// URL to a synthetic bundle shaped
+# like Render's (scripts/fixtures/render-dashboard-ops/), so what is under test
+# is the script's own logic: the crawl through the page's import map, the
+# operation, fragment, enum, flag and URL parsers, the ledgers' rules, and that
+# a bundle it cannot read fails with a message instead of passing. The last
+# checks run the committed ledgers through the same rules.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -69,7 +69,8 @@ page="$fixtures/index.html"
 ledger="$fixtures/ledger.md"
 
 check "the fixture bundle matches its ledgers" 0 \
-  "8 operations, 6 flags and 16 URLs in 9 chunks (entry index-Ent1y-_A.js)" run "$page" "$ledger"
+  "the 3 fragments and 4 enums bex mirrors match: 8 operations, 6 flags, 16 URLs, 4 fragments and 5 enums in 10 chunks (entry index-Ent1y-_A.js)" \
+  run "$page" "$ledger"
 
 # The crawl: a chunk reached only through two dynamic imports (entry ->
 # Settings -> Rollback) and one named only in a preload list (Billing).
@@ -80,7 +81,7 @@ check "a chunk named only in a preload list is crawled" 0 '"name": "addPromotion
 # Render's page maps the names its chunks import by to the files it serves
 # (w1/256): the fixture's import map renames Rollback, git and the entry, which
 # Billing imports by its mapped name, and the other chunks are fetched by the
-# name they are imported by. The first check's "9 chunks (entry
+# name they are imported by. The first check's "10 chunks (entry
 # index-Ent1y-_A.js)" is the entry read once and reported by the file the page
 # loads, and the rollbackComparison check above is a renamed chunk crawled.
 check "a page without its import map fails on the first renamed chunk" 1 \
@@ -96,6 +97,35 @@ check "an aliased root field is read by its field name" 0 "['deploy', 'updateSer
 check "an inline fragment's root fields count" 0 "['currentLiveDeploy', 'deploy', 'serverPlans']" fields rollbackComparison
 check "root fields chosen at run time are marked" 0 "['\${...}', '__typename']" fields statusQuery
 
+# Fragments and enums (w8-routine/m995). The deploy chunk holds Render's
+# sandbox event fragments as gql literals, each interpolating what it spreads
+# after its closing brace; the git chunk holds codegen's enums, whose keys equal
+# their values and whose type names minification dropped.
+fragment() { python3 -I -c 'import json,sys; print([(f["type"], " ".join(f["paths"]), f["families"]) for f in json.load(sys.stdin)["fragments"] if f["name"]==sys.argv[1]])' "$1" <<<"${2:-$inventory}"; }
+selection() { python3 -I -c 'import json,sys; print([f["selection"] for f in json.load(sys.stdin)["fragments"] if f["name"]==sys.argv[1]])' "$1" <<<"$inventory"; }
+enums() { python3 -I -c 'import json,sys; print([(" ".join(e["values"]), e["families"]) for e in json.load(sys.stdin)["enums"]])' <<<"$inventory"; }
+check "a fragment's nested fields are read as paths" 0 \
+  "[('SandboxLifecycleEvent', 'lifecycleType trigger source user user.id user.email user.avatarDownload user.avatarDownload.url', ['deploy'])]" \
+  fragment sandboxLifecycleEventFields
+check "a fragment's spreads are read, and the fragments interpolated after it are not" 0 \
+  "[('SandboxEvent', '...sandboxEventFields ...sandboxLifecycleEventFields', ['deploy'])]" fragment allSandboxEvents
+check "a fragment's selection is printed on one line, as a ledger row holds it" 0 \
+  "['{ lifecycleType trigger source user { id email avatarDownload { url } } }']" selection sandboxLifecycleEventFields
+check "a fragment in a string inside an interpolation is read" 0 "[('Server', 'id', ['hooks'])]" fragment serverFields
+check "each enum's values are read, sorted" 0 "('API CLI DASHBOARD SDK SSH', ['git'])" enums
+check "an enum the URL builders read is listed too" 0 "('cron static web', ['git'])" enums
+# A selection's aliases, arguments and directives read as the field they are
+# on; an inline fragment's fields sit under it.
+deploy=assets/deploy-D3pl0yEv.js
+check "an aliased, argument-bearing or directed field is the field it names" 0 \
+  "[('SandboxLifecycleEvent', 'lifecycleType trigger source user user.id user.email user.avatarDownload user.avatarDownload.url', ['deploy'])]" \
+  fragment sandboxLifecycleEventFields "$(run "$(bundle_with selection-forms "$deploy" 's#^    trigger$#    cause: trigger @include(if: true)#; s#avatarDownload {#avatarDownload(size: 64) {#')" "$ledger" list)"
+check "an inline fragment's fields sit under it" 0 \
+  "user user.id user.... on Member user.... on Member.email user.avatarDownload" \
+  fragment sandboxLifecycleEventFields "$(run "$(bundle_with inline-fragment "$deploy" 's#^      email$#      ... on Member { email }#')" "$ledger" list)"
+check "the same fragment in two chunks, reordered, is one fragment" 0 "['Billing', 'deploy']" \
+  fragment sandboxEventFields "$(run "$(bundle_with same-twice assets/Billing-B1ll-ng0.js 's#^export{A};#var F=V`fragment sandboxEventFields on SandboxEvent { label, outcome timestamp id __typename }`;export{A};#')" "$ledger" list)"
+
 # The four drift failures the job exists for.
 check "a new operation fails and is named" 1 "no row: mutation brandNewThing (root fields thing; in Billing)" \
   run "$(bundle_with new-op assets/Billing-B1ll-ng0.js 's#^export{A};#var B=new Qe(V`mutation brandNewThing { thing }`);export{A,B};#')" "$ledger"
@@ -106,6 +136,52 @@ check "a new flag gate fails and is named" 1 "no row: flag brand-new-experiment 
 check "a removed flag gate fails and names the item to reopen" 1 \
   "flag gate postgres-parameter-overrides is gone from Render's dashboard bundle: Render made the feature GA or dropped it; reopen Reopen \`w2/066\` D2=A" \
   run "$(bundle_with removed-flag assets/index-Ent1y-_A.js 's#jx(`postgres-parameter-overrides`)#!0#')" "$ledger"
+
+# The mirrored shapes' drift (w8-routine/m995): a listed fragment that gains or
+# loses a field path or leaves, and a listed enum whose values no enum in the
+# bundle has exactly. Each failure quotes its row's line and pointer.
+row_line() { grep -n "^| \`$1\` |" "$ledger" | cut -d: -f1; }
+lifecycle_row="$ledger:$(row_line sandboxLifecycleEventFields)"
+check "a listed fragment that gains a field fails, naming its row and pointer" 1 \
+  "$lifecycle_row: fragment sandboxLifecycleEventFields changed in deploy: gained apiKeyName; lost none; now \`{ lifecycleType trigger source apiKeyName user { id email avatarDownload { url } } }\`; reopen Trigger and source (\`w8-routine/m992\`)" \
+  run "$(bundle_with fragment-gained "$deploy" 's#^    source$#    source\n    apiKeyName#')" "$ledger"
+check "a listed fragment that loses a nested field fails" 1 \
+  "$lifecycle_row: fragment sandboxLifecycleEventFields changed in deploy: gained none; lost user.avatarDownload, user.avatarDownload.url;" \
+  run "$(bundle_with fragment-lost "$deploy" '/^      avatarDownload {$/,/^      }$/d')" "$ledger"
+check "a listed fragment that leaves the bundle fails" 1 \
+  "$ledger:$(row_line sandboxEventFields): fragment sandboxEventFields is no longer in Render's dashboard bundle; reopen The Events tab (\`w1/m658\`)" \
+  run "$(bundle_with fragment-gone "$deploy" 's#fragment sandboxEventFields on#fragment sandboxEventFieldsV2 on#')" "$ledger"
+check "a listed fragment's reordered, reformatted selection is no change" 0 "every operation, flag and URL has a row" \
+  run "$(bundle_with fragment-reordered "$deploy" '/^    trigger$/{N;s|\(.*\)\n\(.*\)|\2, # comment\n\1|;}; s#^      id$#      id,#')" "$ledger"
+check "a fragment or an enum the ledger does not list is no change" 0 "every operation, flag and URL has a row" \
+  run "$(bundle_with unlisted "$deploy" 's#^export{J};#var Z=e`fragment brandNewFields on Thing { a b { c } }`,Y=function(e){return e.NEW=`NEW`,e}({});export{J};#')" "$ledger"
+source_row="$ledger:$(row_line sandboxLifecycleEventFields.source)"
+check "a listed enum that gains a value fails, naming the closest enum as a hint" 1 \
+  "$source_row: enum sandboxLifecycleEventFields.source: no enum in Render's dashboard bundle has exactly API CLI DASHBOARD SDK SSH; the closest, in git, is API CLI DASHBOARD MCP SDK SSH: gained MCP, lost none (a hint only); reopen Trigger and source (\`w8-routine/m992\`)" \
+  run "$(bundle_with enum-gained assets/git-Hq7mZ3cV.js 's#e.SSH=`SSH`,#e.SSH=`SSH`,e.MCP=`MCP`,#')" "$ledger"
+check "a listed enum that loses a value fails" 1 \
+  "$source_row: enum sandboxLifecycleEventFields.source: no enum in Render's dashboard bundle has exactly API CLI DASHBOARD SDK SSH; the closest, in git, is API CLI DASHBOARD SDK: gained none, lost SSH (a hint only)" \
+  run "$(bundle_with enum-lost assets/git-Hq7mZ3cV.js 's#e.SSH=`SSH`,##')" "$ledger"
+check "a listed enum that shares no value with any enum says so" 1 \
+  "enum sandboxEventFields.outcome: no enum in Render's dashboard bundle has exactly ERROR IN_PROGRESS SUCCESS; no enum shares a value with it" \
+  run "$(bundle_with enum-unshared assets/git-Hq7mZ3cV.js 's#e.ERROR=`ERROR`,e.IN_PROGRESS=`IN_PROGRESS`,e.SUCCESS=`SUCCESS`#e.FAILED=`FAILED`#')" "$ledger"
+check "a listed enum's reordered members are no change" 0 "every operation, flag and URL has a row" \
+  run "$(bundle_with enum-reordered assets/git-Hq7mZ3cV.js 's#e.API=`API`,e.CLI=`CLI`,#e.CLI=`CLI`,e.API=`API`,#')" "$ledger"
+
+# The change that motivated w8-routine/m995, replayed: the 2026-11-26 rows
+# (no source, the old trigger enum) against a bundle shaped like 2026-12-24's.
+# The trigger row fails on its own values although the source enum shares four
+# of them and today's trigger enum two: a row holds only on an exact match.
+replay_ledger="$(ledger_with replay-2026-11-26 's#trigger source user#trigger user#; /sandboxLifecycleEventFields.source/d; s#`CONNECTION GROUP_SUSPENDED IDLE_TIMEOUT MANUAL SYSTEM WORKSPACE_SUSPENDED`#`API CLI DASHBOARD IDLE_TIMEOUT SDK SYSTEM`#')"
+replay="$(run "$page" "$replay_ledger" 2>&1)" && replay_exit=0 || replay_exit=$?
+check "the 2026-11-26 ledger fails on today's bundle" 0 "exit 1" echo "exit $replay_exit"
+check "the 2026-11-26 ledger fails on the gained source field" 0 \
+  "fragment sandboxLifecycleEventFields changed in deploy: gained source; lost none;" echo "$replay"
+check "the 2026-11-26 ledger fails on the trigger enum, the source enum only a hint" 0 \
+  "enum sandboxLifecycleEventFields.trigger: no enum in Render's dashboard bundle has exactly API CLI DASHBOARD IDLE_TIMEOUT SDK SYSTEM; the closest, in git, is API CLI DASHBOARD SDK SSH: gained SSH, lost IDLE_TIMEOUT SYSTEM (a hint only)" \
+  echo "$replay"
+check "the 2026-11-26 ledger has exactly those two failures" 0 "0 without a row, 0 gone from the bundle, 2 mirrored fragments or enums changed, 0 malformed rows" \
+  echo "$replay"
 
 # A flag whose call sites moved to another chunk family is a notice, not a
 # failure: Rollup re-splits chunks between Render deploys.
@@ -188,6 +264,16 @@ check "a JS call shaped like an operation is not one" 0 "every operation, flag a
   run "$(bundle_with js-call assets/Billing-B1ll-ng0.js 's#^export{A};#var q=query({a:1});export{A};#')" "$ledger"
 check "a JS method named query or mutation is not an anonymous operation" 0 "every operation, flag and URL has a row" \
   run "$(bundle_with js-method assets/Billing-B1ll-ng0.js 's#^export{A};#class X{query(){return}mutation(x){foo}}export{A};#')" "$ledger"
+check "no fragment at all fails closed" 1 "found no named GraphQL fragment in 10 chunks" \
+  run "$(cp -R "$fixtures" "$sandbox/no-fragments" && sed -E -i.bak 's#fragment ([A-Za-z])#fragmnt \1#g' "$sandbox"/no-fragments/assets/*.js &&
+    echo "$sandbox/no-fragments/index.html")" "$ledger"
+check "no enum at all fails closed" 1 "found no TypeScript string enum in 10 chunks" \
+  run "$(bundle_with no-enums assets/git-Hq7mZ3cV.js 's#{return e\.#{return(e).#g')" "$ledger"
+check "a fragment name with two shapes fails, naming both chunks" 1 \
+  "fragment sandboxEventFields is \`on SandboxEvent { id }\` in Billing and \`on SandboxEvent { id timestamp outcome label __typename }\` in deploy; the ledger rows fragments by name" \
+  run "$(bundle_with two-shapes assets/Billing-B1ll-ng0.js 's#^export{A};#var F=V`fragment sandboxEventFields on SandboxEvent { id }`;export{A};#')" "$ledger"
+check "a fragment whose selection does not parse fails" 1 "fragment sandboxEventFields in deploy: an empty selection set" \
+  run "$(bundle_with bad-fragment "$deploy" '/^  fragment sandboxEventFields/,/^  }$/{/^    /d;}')" "$ledger"
 check "an operation whose selection set does not parse fails" 1 "query server in index: no selection set" \
   run "$(bundle_with bad-op assets/index-Ent1y-_A.js 's#query server($id: String!) {#query server($id: String!) [#')" "$ledger"
 check "a selection set that ends early fails" 1 "query server in index: unexpected" \
@@ -219,6 +305,43 @@ check "a row with a missing cell fails" 1 "3 cells, want 4" \
   run "$page" "$(ledger_with short-row 's#| `server` | query | matched |#| `server` | matched |#')"
 check "a ledger with no Flag table fails" 1 "found no Operation or no Flag rows" \
   run "$page" "$(grep -v '^| `[a-z0-9_-]*` | `' "$ledger" >"$sandbox/no-flags.md"; echo "$sandbox/no-flags.md")"
+check "a row outside any table fails" 1 "a row outside an Operation, Flag, Fragment or Enum table" \
+  run "$page" "$(ledger_with stray-row '/^## Operations$/i\
+| `stray` | `{ x }` | `w1/m658` |
+')"
+# The Fragment and Enum tables' rules (w8-routine/m995).
+check "a fragment row whose key is no fragment name fails" 1 "fragment 'sandbox-event-fields' is not a fragment name" \
+  run "$page" "$(ledger_with fragment-key 's#^| `sandboxEventFields` |#| `sandbox-event-fields` |#')"
+check "a fragment row whose selection does not parse fails" 1 \
+  "fragment sandboxEventFields's selection \`{ id timestamp outcome label __typename\` is not a \`{ … }\` selection set" \
+  run "$page" "$(ledger_with fragment-unparsed 's#`{ id timestamp outcome label __typename }`#`{ id timestamp outcome label __typename`#')"
+check "a fragment row with text after its selection fails" 1 "('id' after it)" \
+  run "$page" "$(ledger_with fragment-trailing 's#`{ id timestamp outcome label __typename }`#`{ id timestamp outcome label __typename } id`#')"
+check "a fragment row whose selection is not code fails" 1 "is not a \`{ … }\` selection set" \
+  run "$page" "$(ledger_with fragment-ticks 's#`{ id timestamp outcome label __typename }`#{ id timestamp outcome label __typename }#')"
+check "a second row for a fragment fails" 1 "second row for fragment sandboxEventFields (first at line" \
+  run "$page" "$(ledger_with fragment-twice 's#^| `sandboxEventFields` |\(.*\)$#| `sandboxEventFields` |\1\
+| `sandboxEventFields` |\1#')"
+check "a fragment row with a placeholder pointer fails" 1 \
+  "fragment row names no board item (wN/mN or wN/NNN) or ADR018 row that mirrors it" \
+  run "$page" "$(ledger_with fragment-tbd 's#^\(| `sandboxEventFields` | `[^`]*`\) | .* |$#\1 | TBD |#')"
+check "a fragment row with a missing cell fails" 1 "2 cells, want 3" \
+  run "$page" "$(ledger_with fragment-short 's#^| `sandboxEventFields` | `[^`]*` |#| `sandboxEventFields` |#')"
+check "an enum row whose key names no field fails" 1 "enum 'sandboxEventFields' is not \`fragment.field\`" \
+  run "$page" "$(ledger_with enum-key 's#^| `sandboxEventFields.outcome` |#| `sandboxEventFields` |#')"
+check "an enum row naming no listed fragment's field fails" 1 \
+  "enum sandboxEventFields.result reads no field of a fragment in the Fragment table" \
+  run "$page" "$(ledger_with enum-field 's#^| `sandboxEventFields.outcome` |#| `sandboxEventFields.result` |#')"
+check "an enum row naming an unlisted fragment fails" 1 \
+  "enum serverFields.id reads no field of a fragment in the Fragment table" \
+  run "$page" "$(ledger_with enum-fragment 's#^| `sandboxEventFields.outcome` |#| `serverFields.id` |#')"
+check "an enum row with no values fails" 1 "enum sandboxEventFields.outcome has no values" \
+  run "$page" "$(ledger_with enum-empty 's#| `ERROR IN_PROGRESS SUCCESS` |#|  |#')"
+check "a second row for an enum fails" 1 "second row for enum sandboxLifecycleEventFields.source (first at line" \
+  run "$page" "$(ledger_with enum-twice 's#^| `sandboxLifecycleEventFields.source` |\(.*\)$#| `sandboxLifecycleEventFields.source` |\1\
+| `sandboxLifecycleEventFields.source` |\1#')"
+check "an enum row with a placeholder pointer fails" 1 "enum row names no board item (wN/mN or wN/NNN) or ADR018 row that mirrors it" \
+  run "$page" "$(ledger_with enum-tbd 's#^\(| `sandboxLifecycleEventFields.source` | `[^`]*`\) | .* |$#\1 | unknown |#')"
 RENDER_DASHBOARD_OPS_LEDGER="$sandbox/absent.md" check "a missing ledger fails" 1 "does not exist" "$script"
 
 # Dashboard URLs (w3/m704). Each source: the urls chunk's builders (a
@@ -294,9 +417,10 @@ RENDER_DASHBOARD_ROUTES_LEDGER="$sandbox/absent-routes.md" check "a missing URL 
 
 # The committed ledgers themselves, offline: every row is well formed, and a
 # bundle built from their rows (each operation in the entry chunk, each flag
-# called there through both flag chunks' hooks, each URL a builder of the urls
-# chunk) reads back as all dispositioned. The live comparison is the weekly
-# job's; this catches a bad row on the push that adds it.
+# called there through both flag chunks' hooks, each fragment and enum bex
+# mirrors as its row has it, each URL a builder of the urls chunk) reads back
+# as all dispositioned and matching. The live comparison is the weekly job's;
+# this catches a bad row on the push that adds it.
 committed="$sandbox/committed"
 mkdir -p "$committed/assets"
 cp "$fixtures/index.html" "$committed/index.html"
@@ -313,13 +437,23 @@ awk '/^\| Render URL \| bex \| Disposition \| Pointer \|$/ { table = 1; next } !
 {
   echo 'import{n as Qe,y as V}from"./hooks-HooK5x9Q.js";import{t as Mx}from"./featureflags-F1agsAbC.js";import{o as So}from"./frontendFlag-Fr0ntF1g.js";import{u1 as Ux}from"./urls-Ur1s_bCd.js";'
   echo "var Rt0={app:Ux,routes:[{path:\`$(head -1 "$sandbox/committed-urls.txt")\`,Component:Ux}]};"
-  awk -F'|' '/^\| `[A-Za-z_][A-Za-z0-9_]*` \| (query|mutation|subscription) \|/ {
-    gsub(/[` ]/, "", $2); gsub(/ /, "", $3)
-    printf "new Qe(V`\n  %s %s {\n    x\n  }\n`);\n", $3, $2
-  }' "$committed_ledger"
-  awk -F'|' '/^\| `[a-z0-9_-]+` \| `/ { gsub(/[` ]/, "", $2); printf "Mx(`%s`,e);So(`%s`);\n", $2, $2 }' "$committed_ledger"
+  # Each row by the table its header names: an operation selecting a field, a
+  # flag read through both flag chunks' hooks, a fragment with its row's
+  # selection, and an enum with its row's values.
+  awk -F'|' '!/^\|/ { table = ""; next } /^\|[ :|-]+\|$/ { next }
+    { key = $2; gsub(/[` ]/, "", key) }
+    key ~ /^(Operation|Flag|Fragment|Enum)$/ { table = key; next }
+    table == "Operation" { kind = $3; gsub(/ /, "", kind); printf "new Qe(V`\n  %s %s {\n    x\n  }\n`);\n", kind, key }
+    table == "Flag" { printf "Mx(`%s`,e);So(`%s`);\n", key, key }
+    table == "Fragment" { selection = $3; gsub(/^ *`|` *$/, "", selection); printf "V`\n  fragment %s on Mirrored %s\n`;\n", key, selection }
+    table == "Enum" {
+      count = split($3, values, /[` ]+/); printf "var e%d=function(e){return ", NR
+      for (i = 1; i <= count; i++) if (values[i] != "") printf "e.v%d=`%s`,", i, values[i]
+      print "e}({});"
+    }' "$committed_ledger"
 } >"$committed/assets/index-Ent1y-_A.js"
-check "the committed ledgers are well formed" 0 "every operation, flag and URL has a row" \
+check "the committed ledgers are well formed" 0 \
+  "every operation, flag and URL has a row, and the $(grep -c '^| `[A-Za-z_][A-Za-z0-9_]*` | `{' "$committed_ledger") fragments and" \
   run "$committed/index.html" "$committed_ledger" check "$committed_routes"
 
 if [[ "$failures" -gt 0 ]]; then

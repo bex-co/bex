@@ -16,7 +16,11 @@
 # means Render made the feature GA or dropped it: its row names what to reopen.
 # Render-shaped links are a contract too (Render's API returns them as
 # dashboardUrl, its CLI builds them, people paste them), so a URL Render adds
-# or drops fails the same way, instead of turning up as a user's 404.
+# or drops fails the same way, instead of turning up as a user's 404. And the
+# GraphQL fragments and enums bex copies field by field and value by value
+# (the ledger's § Fragments and enums bex mirrors) fail when Render changes
+# one, naming the bex item to reopen (w8-routine/m995): bex answered Render's
+# old sandboxEvents shape for a month because nothing compared them.
 #
 #   render-dashboard-ops.sh [check]   compare the bundle with the ledger
 #   render-dashboard-ops.sh list      print the bundle's inventory as JSON

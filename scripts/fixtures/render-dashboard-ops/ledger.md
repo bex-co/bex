@@ -11,6 +11,21 @@ A fixture shaped like `docs/render-artifacts/dashboard-operations.md`.
 | `share-postgres` | `index` | flagged | Legacy sharing; nothing to reopen (ADR018 § Identity, workspaces & account: Workspace members & roles) |
 | `skip-banner` | `index` | flagged | Compare bex's banner (ADR018 § Billing & invoicing: Unpaid invoice, suspension and recovery) |
 
+## Fragments and enums bex mirrors
+
+| Fragment | Selection | Pointer |
+| --- | --- | --- |
+| `allSandboxEvents` | `{ ...sandboxEventFields ...sandboxLifecycleEventFields }` | The Events tab (`w1/m658`) |
+| `sandboxEventFields` | `{ id timestamp outcome label __typename }` | The Events tab (`w1/m658`) |
+| `sandboxLifecycleEventFields` | `{ lifecycleType trigger source user { id email avatarDownload { url } } }` | Trigger and source (`w8-routine/m992`) |
+
+| Enum | Values | Pointer |
+| --- | --- | --- |
+| `sandboxEventFields.outcome` | `ERROR IN_PROGRESS SUCCESS` | The Events tab (`w1/m658`) |
+| `sandboxLifecycleEventFields.lifecycleType` | `CREATED ERRORED READY RESUMING SUSPENDED SUSPENDING TERMINATED` | The fold (`w8-routine/m994`) |
+| `sandboxLifecycleEventFields.source` | `API CLI DASHBOARD SDK SSH` | Trigger and source (`w8-routine/m992`) |
+| `sandboxLifecycleEventFields.trigger` | `CONNECTION GROUP_SUSPENDED IDLE_TIMEOUT MANUAL SYSTEM WORKSPACE_SUSPENDED` | Trigger and source (`w8-routine/m992`) |
+
 ## Operations
 
 ### Services
