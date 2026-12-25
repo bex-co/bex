@@ -71,7 +71,8 @@ func TestGraphQLCreateServiceAttachesADisk(t *testing.T) {
 }
 
 // sizeGB is optional, as in Render's serviceDisk and REST's
-// serviceDetails.disk: the create fills Render's default.
+// serviceDetails.disk: the create fills the 10 GB Render's create form starts
+// at.
 func TestGraphQLCreateServiceDiskDefaultsItsSize(t *testing.T) {
 	svc, _, ctx := newDiskStoreService()
 	res := graphql.Do(graphql.Params{Schema: mustSchema(t, svc), Context: ctx, RequestString: `mutation {
@@ -81,7 +82,7 @@ func TestGraphQLCreateServiceDiskDefaultsItsSize(t *testing.T) {
 		t.Fatalf("createService(disk:) without sizeGB: %v", res.Errors)
 	}
 	if got := res.Data.(map[string]any)["createService"].(map[string]any)["disk"].(map[string]any)["sizeGB"]; got != int(diskDefaultSizeGB) {
-		t.Fatalf("omitted sizeGB => %v, want Render's default %d", got, diskDefaultSizeGB)
+		t.Fatalf("omitted sizeGB => %v, want %d", got, diskDefaultSizeGB)
 	}
 }
 

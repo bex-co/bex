@@ -22,6 +22,8 @@ import (
 	"strings"
 	"testing"
 
+	"k8s.io/utils/ptr"
+
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -49,7 +51,7 @@ func TestBlueprintDiskSemantics(t *testing.T) {
 	})
 
 	t.Run("an explicit size is carried through", func(t *testing.T) {
-		view := blueprintDisk(&bexDisk{Name: " data ", MountPath: " /var/data ", SizeGB: 50})
+		view := blueprintDisk(&bexDisk{Name: " data ", MountPath: " /var/data ", SizeGB: ptr.To(int32(50))})
 		if view.SizeGB != 50 || view.MountPath != "/var/data" || view.Name != "data" {
 			t.Fatalf("disk = %+v, want the declared size and trimmed paths", view)
 		}
@@ -138,14 +140,13 @@ func TestBlueprintDiskRefusesIneligibleServices(t *testing.T) {
 		})
 	}
 
-	// The eligible shape is accepted and defaults applied.
-	spec, err := validateCreateDisk(appv1alpha1.TypeWebService, "starter", 1, false,
-		&ServiceDiskView{Name: "data", MountPath: "/var/data"}, 0)
+	// The eligible shape is accepted as declared.
+	spec, err := validateCreateDisk(appv1alpha1.TypeWebService, "starter", 1, false, disk, 0)
 	if err != nil {
 		t.Fatalf("eligible service refused: %v", err)
 	}
-	if spec == nil || spec.SizeGB != diskDefaultSizeGB {
-		t.Fatalf("spec = %+v, want the 10GB default", spec)
+	if spec == nil || spec.SizeGB != 10 {
+		t.Fatalf("spec = %+v, want the declared 10 GB", spec)
 	}
 }
 

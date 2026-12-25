@@ -48,10 +48,19 @@ import (
 // the one rule stricter than the CRD: the CRD admits Hetzner's 10 000 GB, the
 // ceiling support may raise a disk to, while bex-api stops at Render's 1 TB.
 
-// diskDefaultSizeGB is Render's Blueprint default; diskMinSizeGB and
-// diskMaxSizeGB bound the sizes a user may ask for.
+// diskDefaultSizeGB and diskRESTCreateDefaultSizeGB are the sizes a request
+// that names none gets; diskMinSizeGB and diskMaxSizeGB bound the sizes a user
+// may ask for. Each surface applies its default where it decodes the request,
+// so a 0 that was sent is refused, not read as a size left out: a disk only
+// grows, and a size nobody asked for could be undone only by deleting the disk
+// (w34-routine/620).
 const (
+	// diskDefaultSizeGB is Render's Blueprint default and what both of its
+	// dashboard's disk forms start at. GraphQL and MCP take it too.
 	diskDefaultSizeGB = 10
+	// diskRESTCreateDefaultSizeGB is the default Render's API documents for
+	// serviceDetails.disk on POST /v1/services (`serviceDisk`: "Defaults to 1").
+	diskRESTCreateDefaultSizeGB = 1
 	// diskMinSizeGB is Render's smallest disk, 1 GB (w8/215). Hetzner's
 	// smallest Cloud Volume is 10 GB, so a 1-9 GB disk sits on a 10 GB volume
 	// (the CSI driver rounds the claim up). bex absorbs the difference: every
@@ -406,13 +415,11 @@ func diskShapeRefusals(spec appv1alpha1.AppSpec) []diskShapeRefusal {
 
 // validateDisk applies the eligibility rules the CRD enforces in CEL, so every
 // surface refuses the same disk for the same stated reason instead of leaving
-// it to the API server's less legible message. currentGB is the size of the
+// it to the API server's less legible message. sizeGB is the size asked for or
+// the surface's default, never 0 for "none named". currentGB is the size of the
 // disk the request re-declares, 0 for a new one (validateDiskSize).
 func validateDisk(a *appv1alpha1.App, name, mountPath string, sizeGB, currentGB int32) (string, string, int32, error) {
 	name, mountPath = strings.TrimSpace(name), strings.TrimSpace(mountPath)
-	if sizeGB == 0 {
-		sizeGB = diskDefaultSizeGB
-	}
 	serviceType := a.Spec.Type
 	if serviceType == "" {
 		serviceType = appv1alpha1.TypeWebService
@@ -620,6 +627,8 @@ func (s *Service) registerDiskRoutes(mux *http.ServeMux) {
 	}))
 }
 
+// addDiskRequest is Render's add-disk body, which requires sizeGB: a size left
+// out has no default here and is refused like a 0.
 type addDiskRequest struct {
 	ServiceID string `json:"serviceId"`
 	Name      string `json:"name"`
@@ -689,8 +698,8 @@ var serviceDiskGQLType = graphql.NewObject(graphql.ObjectConfig{
 })
 
 // serviceDiskInputType is createService's disk: Render's create-time
-// serviceDisk, where name and mountPath are required and sizeGB defaults, as
-// on REST's serviceDetails.disk (w4/m652).
+// serviceDisk, where name and mountPath are required and sizeGB defaults
+// (w4/m652), to the 10 GB Render's create form starts at.
 var serviceDiskInputType = graphql.NewInputObject(graphql.InputObjectConfig{
 	Name: "ServiceDiskInput",
 	Fields: graphql.InputObjectConfigFieldMap{
@@ -707,7 +716,12 @@ func gqlServiceDiskInput(args map[string]any, key string) *ServiceDiskView {
 	if !ok {
 		return nil
 	}
-	return &ServiceDiskView{Name: gqlutil.Str(d, "name"), MountPath: gqlutil.Str(d, "mountPath"), SizeGB: int32(gqlutil.Int(d, "sizeGB"))}
+	return &ServiceDiskView{Name: gqlutil.Str(d, "name"), MountPath: gqlutil.Str(d, "mountPath"), SizeGB: gqlDiskSizeGB(d)}
+}
+
+// gqlDiskSizeGB reads a new disk's optional sizeGB argument.
+func gqlDiskSizeGB(args map[string]any) int32 {
+	return int32(ptr.Deref(gqlutil.IntPtr(args, "sizeGB"), diskDefaultSizeGB))
 }
 
 // diskGQLFields are merged into the root query/mutation by graphql.go.
@@ -759,9 +773,8 @@ func (s *Service) diskGQLMutationFields() graphql.Fields {
 				"sizeGB":    &graphql.ArgumentConfig{Type: graphql.Int},
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				sizeGB, _ := p.Args["sizeGB"].(int)
 				return s.AddDisk(p.Context, p.Args["serviceId"].(string),
-					p.Args["name"].(string), p.Args["mountPath"].(string), int32(sizeGB))
+					p.Args["name"].(string), p.Args["mountPath"].(string), gqlDiskSizeGB(p.Args))
 			},
 		},
 		"updateDisk": &graphql.Field{
@@ -825,7 +838,7 @@ type addDiskArgs struct {
 	ServiceID string `json:"serviceId" jsonschema:"the service to attach the disk to"`
 	Name      string `json:"name" jsonschema:"a label for the disk"`
 	MountPath string `json:"mountPath" jsonschema:"absolute path the disk is mounted at"`
-	SizeGB    int32  `json:"sizeGB,omitempty" jsonschema:"size in GB (default 10, grow-only afterwards)"`
+	SizeGB    *int32 `json:"sizeGB,omitempty" jsonschema:"size in GB, at least 1 (default 10, grow-only afterwards)"`
 }
 
 type updateDiskArgs struct {
@@ -861,7 +874,7 @@ func (s *Service) registerDiskTools(srv *mcp.Server) {
 			"The service is redeployed, loses zero-downtime deploys, and can no longer run more than one instance. " +
 			"A custom maxShutdownDelaySeconds returns to the default 30, which a service with a disk keeps, as on Render.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in addDiskArgs) (*mcp.CallToolResult, DiskView, error) {
-		return diskResult(s.AddDisk(ctx, in.ServiceID, in.Name, in.MountPath, in.SizeGB))
+		return diskResult(s.AddDisk(ctx, in.ServiceID, in.Name, in.MountPath, ptr.Deref(in.SizeGB, diskDefaultSizeGB)))
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "update_disk",
@@ -896,14 +909,10 @@ func blueprintDisk(d *bexDisk) *ServiceDiskView {
 	if d == nil {
 		return nil
 	}
-	size := d.SizeGB
-	if size == 0 {
-		size = diskDefaultSizeGB
-	}
 	return &ServiceDiskView{
 		Name:      strings.TrimSpace(d.Name),
 		MountPath: strings.TrimSpace(d.MountPath),
-		SizeGB:    size,
+		SizeGB:    ptr.Deref(d.SizeGB, diskDefaultSizeGB),
 	}
 }
 
@@ -944,9 +953,6 @@ func validateCreateDisk(svcType, tier string, replicas int32, autoscaling bool, 
 func blueprintDiskSizeGB(disk *ServiceDiskView) int32 {
 	if disk == nil {
 		return 0
-	}
-	if disk.SizeGB == 0 {
-		return diskDefaultSizeGB
 	}
 	return disk.SizeGB
 }

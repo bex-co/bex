@@ -84,18 +84,6 @@ func TestAddDiskWritesTheRowAndProjectsTheSpec(t *testing.T) {
 	}
 }
 
-func TestAddDiskDefaultsToRendersTenGB(t *testing.T) {
-	svc, _, _ := newDiskService(diskEligibleApp("web"))
-
-	view, err := svc.AddDisk(context.Background(), "web", "data", "/var/data", 0)
-	if err != nil {
-		t.Fatalf("AddDisk: %v", err)
-	}
-	if view.SizeGB != diskDefaultSizeGB {
-		t.Fatalf("sizeGB = %d, want Render's %d default", view.SizeGB, diskDefaultSizeGB)
-	}
-}
-
 func TestAddDiskRefusesASecondDisk(t *testing.T) {
 	svc, _, _ := newDiskService(diskEligibleApp("web"))
 	if _, err := svc.AddDisk(context.Background(), "web", "data", "/var/data", 10); err != nil {
@@ -555,9 +543,9 @@ func TestCreateServiceAcceptsRendersServiceDetailsDisk(t *testing.T) {
 }
 
 // Render's serviceDisk requires only name + mountPath at create — sizeGB is
-// optional there, while the standalone POST /v1/disks requires it. That
-// asymmetry is Render's; bex reproduces it rather than smoothing it out, so the
-// create path must fill the default instead of refusing.
+// optional there ("Defaults to 1"), while the standalone POST /v1/disks requires
+// it. That asymmetry is Render's; bex reproduces it rather than smoothing it
+// out, so the create path must fill the default instead of refusing.
 func TestCreateServiceDiskDefaultsSizeWhenOmitted(t *testing.T) {
 	svc, _ := newService(nil)
 	mux := diskRESTMux(t, svc)
@@ -578,8 +566,8 @@ func TestCreateServiceDiskDefaultsSizeWhenOmitted(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if out.Service.ServiceDetails.Disk == nil || out.Service.ServiceDetails.Disk.SizeGB != diskDefaultSizeGB {
-		t.Fatalf("omitted sizeGB => default %d, got %+v", diskDefaultSizeGB, out.Service.ServiceDetails.Disk)
+	if out.Service.ServiceDetails.Disk == nil || out.Service.ServiceDetails.Disk.SizeGB != 1 {
+		t.Fatalf("omitted sizeGB => Render's documented 1 GB, got %+v", out.Service.ServiceDetails.Disk)
 	}
 }
 

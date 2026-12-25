@@ -30,6 +30,8 @@ import (
 	"strconv"
 	"strings"
 
+	"k8s.io/utils/ptr"
+
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -427,7 +429,7 @@ type serviceDetailsReq struct {
 	// failed with `unknown field "disk"` rather than being honored or ignored.
 	//
 	// Render requires only name + mountPath here (sizeGB is optional and
-	// defaults), which is why the standalone POST /v1/disks still requires
+	// defaults to 1), which is why the standalone POST /v1/disks still requires
 	// sizeGB while this path does not — that asymmetry is Render's, and bex
 	// reproduces it rather than smoothing it out.
 	Disk *serviceDiskReq `json:"disk"`
@@ -469,7 +471,7 @@ func internalRoutingRefusal(value json.RawMessage) error {
 type serviceDiskReq struct {
 	Name      string `json:"name"`
 	MountPath string `json:"mountPath"`
-	SizeGB    int32  `json:"sizeGB"`
+	SizeGB    *int32 `json:"sizeGB"`
 }
 
 // staticRoutePostReq is Render's `routePost` schema: a redirect/rewrite rule
@@ -887,7 +889,7 @@ func (r createServiceRequest) toCreateRequest(ctx context.Context, defaultOwnerI
 			// specFromCreate runs this through the same validateCreateDisk the
 			// Blueprint path uses, so eligibility, tier, replica count and the
 			// mount-path denylist cannot drift between the two ways in.
-			disk = &ServiceDiskView{Name: d.Name, MountPath: d.MountPath, SizeGB: d.SizeGB}
+			disk = &ServiceDiskView{Name: d.Name, MountPath: d.MountPath, SizeGB: ptr.Deref(d.SizeGB, diskRESTCreateDefaultSizeGB)}
 		}
 	}
 	routes, err := orderRESTCreateRoutes(rawRoutes)

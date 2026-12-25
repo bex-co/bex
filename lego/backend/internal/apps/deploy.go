@@ -474,7 +474,7 @@ type bexDisk struct {
 	Name      string `json:"name"`
 	MountPath string `json:"mountPath"`
 	// SizeGB is optional in Render's schema and defaults to 10.
-	SizeGB int32 `json:"sizeGB"`
+	SizeGB *int32 `json:"sizeGB"`
 }
 
 type bexMaintenanceMode struct {
