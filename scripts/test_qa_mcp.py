@@ -368,9 +368,23 @@ class QAMCPTest(LoopbackTest):
 
 
 class StaleFixturesTest(LoopbackTest):
+    def setUp(self):
+        super().setUp()
+        self.repo = self.tmp / "repo"
+        self.repo.mkdir()
+
+    def board(self, **files):
+        """A checkout whose board holds `files`, by path under .pm with __ for /."""
+        for name, text in files.items():
+            path = self.repo / ".pm" / (name.replace("__", "/") + ".md")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
+        subprocess.run(["git", "-C", str(self.repo), "add", "-A"], check=True)
+
     def list_fixtures(self, answer):
         self.server.routes[("POST", "/graphql")] = lambda h, b: as_json(200, answer)
-        return self.run_helper("stale-fixtures", "--jar", str(self.jar), key=False)
+        return self.run_helper("stale-fixtures", "--jar", str(self.jar), "--repo", str(self.repo), key=False)
 
     @staticmethod
     def item(name, hours, plan="free"):
@@ -394,6 +408,26 @@ class StaleFixturesTest(LoopbackTest):
         self.assertNotIn("mutation", body["query"])
         allowlist = SCRIPT.with_name("lib") / "first_party_workspaces.txt"
         self.assertIn(f"{body['variables']['owner']} # bex-canary ", allowlist.read_text())
+
+    def test_says_which_board_items_name_one_and_which_keeps_it(self):
+        # The Key Value w34-routine/207 keeps was once taken for a leftover.
+        self.board(
+            w1__done__207="# 207\n\n## Standing fixture\n\n`qa-kv` (`id-qa-kv`) stays, owned by this note.\n",
+            w1__done__m5__done__t001="read `id-qa-kv`\n",
+            w1__README="- [x] 207 names `qa-kv`\n",
+            w2__blocked__m357__README="control: `qa-kv`\n",
+            w3__012="needs `id-qa-kv`\n",
+            w3__013="another standing fixture, `qa-kv-2`\n",
+        )
+        result = self.list_fixtures({"data": {
+            "services": [self.item("qa-old", 3)], "databases": [], "keyValues": [self.item("qa-kv", 50, "starter")],
+        }})
+        self.assertEqual(result.stdout.splitlines()[1:], [
+            "  qa-kv (key value id-qa-kv, plan starter, 2 days old)",
+            "    kept as a standing fixture by w1/207 (done)",
+            "    named by w3/012 (open), w2/m357 (blocked) and 2 done items",
+            "  qa-old (service id-qa-old, plan free, 3 hours old)",
+        ], result.stderr)
 
     def test_prints_nothing_when_none_are_left(self):
         result = self.list_fixtures({"data": {"services": [self.item("qa-new", 1)], "databases": [], "keyValues": []}})

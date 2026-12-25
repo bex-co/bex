@@ -41,8 +41,9 @@ The workspace notification setting (w10/m1182), with the bearer
 Fixtures a run left behind
   stale-fixtures --jar JAR [--owner-id ID]
       List the services, databases and key values named qa-… that are over
-      2 hours old in the workspace (default bex-canary), with their plans.
-      Reads only. `scripts/qa-login.sh --logout` runs it.
+      2 hours old in the workspace (default bex-canary), with their plans and
+      the board items that name them. Reads only. `scripts/qa-login.sh
+      --logout` runs it.
 
 MCP (POST URL, default https://api.bex.co/mcp; the bearer is FILE's key)
   initialize [--protocol-version V]   tools-list   call TOOL [JSON-ARGS]
@@ -78,6 +79,7 @@ import re
 import secrets
 import socket
 import stat
+import subprocess
 import sys
 import time
 import urllib.error
@@ -602,6 +604,42 @@ QA_WORKSPACE = "tea-daif693dqjvc73e7as3g"
 FIXTURE_LIFETIME = datetime.timedelta(hours=2)
 FIXTURE_LIMIT = 100
 FIXTURE_LISTS = {"services": "service", "databases": "database", "keyValues": "key value"}
+REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+# `.pm/<wN>/[done/|blocked/]<item>`. A workstream's README and done/closed-K.md
+# only index items, so they do not match as one.
+BOARD_ITEM = re.compile(r"\.pm/(w[^/]+)/(?:(done|blocked)/)?(m\d+|\d{3})[/.]")
+STANDING = re.compile(r"\bstanding\b[^.\n]{0,20}\bfixture", re.IGNORECASE)
+
+
+def board_notes(repo, item):
+    """What the board says about a fixture: who keeps it, and who names it."""
+    names = re.compile(r"(?<![\w-])(?:" + "|".join(map(re.escape, (item["id"], item["name"]))) + r")(?![\w-])")
+    found = subprocess.run(
+        ["git", "-C", repo, "grep", "-lF", "-e", item["id"], "-e", item["name"], "--", ".pm"], capture_output=True, text=True
+    )
+    named, kept = {}, set()
+    for path in found.stdout.splitlines():
+        match = BOARD_ITEM.match(path)
+        if not match:
+            continue
+        with open(os.path.join(repo, path), encoding="utf-8") as handle:
+            text = handle.read()
+        if not names.search(text):
+            continue
+        label = f"{match[1]}/{match[3]}"
+        named[label] = match[2] or "open"
+        if STANDING.search(text):
+            kept.add(label)
+    notes = []
+    if kept:
+        notes.append("kept as a standing fixture by " + ", ".join(f"{label} ({named[label]})" for label in sorted(kept)))
+    live = [f"{label} ({state})" for state in ("open", "blocked") for label in sorted(named) if named[label] == state]
+    done = sum(state == "done" for state in named.values())
+    if done:
+        live.append(f"{done} done item{'s' if done > 1 else ''}")
+    if live:
+        notes.append("named by " + (" and ".join([", ".join(live[:-1]), live[-1]]) if len(live) > 1 else live[0]))
+    return notes
 
 
 def cmd_stale_fixtures(args):
@@ -628,10 +666,12 @@ def cmd_stale_fixtures(args):
                 stale.append((age, kind, item))
     if not stale:
         return
-    out(f"qa- fixtures over 2 hours old in {args.owner_id}: {len(stale)}. Delete the ones this run made; report the rest, which are not yours to delete:")
+    out(f"qa- fixtures over 2 hours old in {args.owner_id}: {len(stale)}. Delete the ones this run made. The rest are not yours to delete: read the items that name one before you call it a leftover.")
     for age, kind, item in sorted(stale, key=lambda entry: entry[0], reverse=True):
         lived = f"{age.days} days" if age.days else f"{age.seconds // 3600} hours"
         out(f"  {item['name']} ({kind} {item['id']}, plan {item['plan'] or 'none'}, {lived} old)")
+        for note in board_notes(args.repo, item):
+            out(f"    {note}")
 
 
 # The QA workspace's notification setting is None (w10/m1182), so the
@@ -770,6 +810,7 @@ def parser():
     stale = sub.add_parser("stale-fixtures")
     stale.add_argument("--jar", required=True)
     stale.add_argument("--owner-id", default=QA_WORKSPACE)
+    stale.add_argument("--repo", default=REPO, help="the checkout whose .pm board is read")
     stale.set_defaults(run=cmd_stale_fixtures)
 
     save = sub.add_parser("save-owner-notifications")
