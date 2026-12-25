@@ -71,7 +71,7 @@ fi
   bash "$0" --disposable-host --overlay "$overlay"
 
 tmp="$(mktemp -d)"
-pids=() pod=""
+pids=() pod="" wg_keys=/etc/wireguard/bex-check
 cleanup() {
   set +e
   [ -z "$pod" ] || crictl rmp -f "$pod" >/dev/null 2>&1
@@ -85,7 +85,7 @@ cleanup() {
   ip link delete bexwg0 2>/dev/null
   ip link delete bexwire0 2>/dev/null
   ip link delete bexown0 2>/dev/null
-  rm -rf "$tmp"
+  rm -rf "$tmp" "$wg_keys.host" "$wg_keys.node"
 }
 trap cleanup EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -177,10 +177,11 @@ ip link set bexown0 up
 # and its VXLAN endpoint, 10.10.1.2, is inside that tunnel. Each device is made
 # in its own namespace, since WireGuard's socket stays where it was made. The
 # far end comes up first and learns this host's endpoint from its handshake:
-# two ends that both start one collide and retry seconds later.
+# two ends that both start one collide and retry seconds later. Ubuntu's
+# AppArmor profile lets `wg` read its keys from /etc/wireguard only.
 ip netns add bexnode
 ip link add bexwire0 type veth peer name eth0 netns bexnode
-(umask 077; wg genkey >"$tmp/wg.host"; wg genkey >"$tmp/wg.node")
+(umask 077; wg genkey >"$wg_keys.host"; wg genkey >"$wg_keys.node")
 tunnel_end() { # NAMESPACE_PID WIRE KEY PEER_KEY OWN PEER VXLAN_ADDRESS [ENDPOINT]
   nsenter -t "$1" -n bash -euo pipefail -s "${@:2}" <<'S'
 ip address add "10.10.0.$4/24" dev "$1"
@@ -198,8 +199,8 @@ S
 ip netns exec bexnode sleep infinity & pids+=($!)
 node_pid=$!
 until [ "$(readlink "/proc/$node_pid/ns/net")" != "$(readlink /proc/$$/ns/net)" ]; do sleep 0.1; done
-tunnel_end "$node_pid" eth0 "$tmp/wg.node" "$tmp/wg.host" 2 1 10.244.2.5
-tunnel_end $$ bexwire0 "$tmp/wg.host" "$tmp/wg.node" 1 2 10.244.2.1 10.10.0.2:51871
+tunnel_end "$node_pid" eth0 "$wg_keys.node" "$wg_keys.host" 2 1 10.244.2.5
+tunnel_end $$ bexwire0 "$wg_keys.host" "$wg_keys.node" 1 2 10.244.2.1 10.10.0.2:51871
 sysctl -qw net.ipv4.conf.bexvxlan0.route_localnet=1
 nft -f - <<'N'
 # As Cilium's CILIUM_OUTPUT_raw and CILIUM_PRE_raw do.
