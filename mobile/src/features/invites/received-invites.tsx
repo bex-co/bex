@@ -10,7 +10,10 @@ import {
 } from "@/common/hooks/use-recovery";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { fontSizes, fontWeights, space, useTheme } from "@/common/theme";
-import { useWorkspace } from "@/features/workspaces/workspace-provider";
+import {
+  refreshMountedWorkspaces,
+  useWorkspace,
+} from "@/features/workspaces/workspace-provider";
 import { MobileReceivedInvitesDocument } from "@/generated-graphql";
 import {
   ApolloInviteAcceptanceClient,
@@ -38,8 +41,7 @@ export function ReceivedInvites() {
     () => new ApolloInviteAcceptanceClient(apollo),
     [apollo],
   );
-  const { workspaces, selected, switchWorkspace, refreshMembership } =
-    useWorkspace();
+  const { workspaces, selected, switchWorkspace } = useWorkspace();
   const query = useQuery(MobileReceivedInvitesDocument, {
     fetchPolicy: "no-cache",
     pollInterval: useForegroundPollInterval(INVITES_POLL_MS),
@@ -76,7 +78,7 @@ export function ReceivedInvites() {
       });
     } finally {
       // An ambiguous outcome is settled by what the server now reports.
-      await Promise.allSettled([refetch(), refreshMembership()]);
+      await Promise.allSettled([refetch(), refreshMountedWorkspaces()]);
       joiningRef.current = false;
       setJoining(null);
     }

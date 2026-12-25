@@ -10,14 +10,12 @@ import {
 } from "react";
 import { useApolloClient } from "@apollo/client/react";
 import { authManager, useAuth } from "@/features/auth/auth-provider";
+import { refreshMountedWorkspaces } from "@/features/workspaces/workspace-provider";
 import {
   InviteFlowController,
   type InviteFlowState,
 } from "./invite-controller";
-import {
-  ApolloInviteAcceptanceClient,
-  refreshInviteWorkspaces,
-} from "./graphql-client";
+import { ApolloInviteAcceptanceClient } from "./graphql-client";
 import { createExpoInviteStore } from "./expo-invite-storage";
 
 type InviteContextValue = {
@@ -37,7 +35,7 @@ export function InviteProvider({ children }: { children: ReactNode }) {
     controllerRef.current = new InviteFlowController(
       createExpoInviteStore(),
       new ApolloInviteAcceptanceClient(apollo),
-      () => refreshInviteWorkspaces(apollo),
+      refreshMountedWorkspaces,
       setState,
     );
   }

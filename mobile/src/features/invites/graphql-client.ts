@@ -2,7 +2,6 @@ import type { ApolloClient } from "@apollo/client";
 import {
   MobileAcceptOrganizationInviteDocument,
   MobileAcceptWorkspaceInviteDocument,
-  MobileWorkspacesDocument,
   type MobileReceivedInvitesQuery,
 } from "@/generated-graphql";
 import type {
@@ -96,13 +95,4 @@ export function receivedInvites(
       inviter: invite.inviterName || invite.inviterEmail || null,
     })),
   ];
-}
-
-export async function refreshInviteWorkspaces(
-  client: ApolloClient,
-): Promise<void> {
-  await client.query({
-    query: MobileWorkspacesDocument,
-    fetchPolicy: "network-only",
-  });
 }

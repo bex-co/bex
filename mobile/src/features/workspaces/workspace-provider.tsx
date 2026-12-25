@@ -88,6 +88,16 @@ async function readMembership(client: ApolloClient, expected: string | null) {
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
 
+const mountedRefreshes = new Set<() => Promise<void>>();
+
+/**
+ * After a join: every mounted app keeps a list of its own, also the one behind
+ * the invite screen. An app that mounts later reads the list itself.
+ */
+export async function refreshMountedWorkspaces(): Promise<void> {
+  await Promise.all([...mountedRefreshes].map((refresh) => refresh()));
+}
+
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const { state: auth } = useAuth();
   const network = useNetworkState();
@@ -150,12 +160,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           await AsyncStorage.removeItem(key).catch(() => undefined);
         return next;
       } catch (error) {
-        if (current()) {
-          // A failed re-check is not a lost membership: the workspace stays
-          // selected, and CapabilitiesProvider stops all work in it.
-          if (selectedRef.current === null) setStatus("error");
-          setSwitching(false);
-        }
+        if (!current()) return null;
+        // A failed re-check is not a lost membership: the workspace stays
+        // selected, and CapabilitiesProvider stops all work in it.
+        if (selectedRef.current === null) setStatus("error");
+        setSwitching(false);
         throw error;
       }
     };
@@ -180,6 +189,22 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     };
   }, [refreshMembership]);
 
+  useEffect(() => {
+    const refresh = async () => {
+      let version: number;
+      do {
+        // A read that began before the join may not have the workspace.
+        await flight.current?.catch(() => undefined);
+        if (!mountedRefreshes.has(refresh)) return;
+        version = revision.current;
+        await refreshMembership();
+        // A workspace switch drops the read it overtakes.
+      } while (version !== revision.current);
+    };
+    mountedRefreshes.add(refresh);
+    return () => void mountedRefreshes.delete(refresh);
+  }, [refreshMembership]);
+
   const takeAccess = useCallback((workspaceId: string) => {
     const taken = access.current;
     access.current = null;
@@ -196,12 +221,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       if (!next) return;
       const version = ++revision.current;
       flight.current = null;
+      // Before the reset: a read that starts during it is for this workspace.
+      selectedRef.current = next;
+      selectionRequired.current = false;
       setSwitching(true);
       try {
         await resetWorkspaceBoundary(next.id);
         if (version !== revision.current) return;
-        selectedRef.current = next;
-        selectionRequired.current = false;
         setSelected(next);
         setStatus("ready");
         await AsyncStorage.setItem(

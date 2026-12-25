@@ -40,6 +40,7 @@ let push;
 /** Shown alerts, removed. */
 let dismissals;
 let withNotifications = false;
+let withReceivedInvites = false;
 const AppState = {
   currentState: "active",
   addEventListener: (_, listener) => {
@@ -118,6 +119,7 @@ class AuthRequest {
 
 let authSession;
 const router = { push: () => undefined };
+const navigation = { setParams: () => undefined };
 let linkingURL = null;
 const adapters = {
   "react-native": {
@@ -146,6 +148,8 @@ const adapters = {
     router: { replace: () => undefined },
     useRouter: () => router,
     useLocalSearchParams: () => ({}),
+    useNavigation: () => navigation,
+    useIsFocused: () => true,
     Redirect: ({ href }) => h("Text", null, `redirect ${href}`),
     Stack: Object.assign(Screens, { Screen: () => null }),
   },
@@ -247,7 +251,9 @@ const adapters = {
   // Beside the way to the first screen, with requests of their own.
   "@/components/app-drawer": { AppDrawerProvider: passThrough },
   "@/components/app-drawer/workspace-list": { WorkspaceList: () => null },
-  "@/features/invites/received-invites": { ReceivedInvites: () => null },
+  "@/features/invites/received-invites": {
+    ReceivedInvites: () => withReceivedInvites && h(app.ReceivedInvites),
+  },
   "@/features/notifications/notifications-provider": {
     NotificationsProvider: ({ children }) =>
       h(withNotifications ? app.NotificationsProvider : React.Fragment, {
@@ -493,6 +499,8 @@ async function launch() {
   app = {
     useAuth,
     AppLayout: require("../app/(app)/_layout").default,
+    InviteScreen: require("../app/invite").default,
+    ...require("../src/features/invites/received-invites"),
     ...require("../src/features/capabilities/access-required-screen"),
     ...require("../src/features/workspaces/workspace-provider"),
     useRecovery: require("../src/common/hooks/use-recovery").useRecovery,
@@ -501,6 +509,7 @@ async function launch() {
     useQuery: require("@apollo/client/react").useQuery,
     ...require("../src/features/notifications/notifications-provider"),
   };
+  const { InviteProvider } = require("../src/features/invites/invite-provider");
   const { apolloClient } = require("../src/common/apollo/apollo-client");
   const root = createRoot();
   const waves = [];
@@ -523,7 +532,7 @@ async function launch() {
         h(
           ApolloProvider,
           { client: apolloClient },
-          h(AuthProvider, null, h(Shell)),
+          h(AuthProvider, null, h(InviteProvider, null, h(Shell))),
         ),
       ),
     ),
@@ -1718,4 +1727,202 @@ test("a sign-in over a session with an unconfirmed rotation revokes that too", a
       assert.equal(await late.result, "signed in");
     });
   }
+});
+
+let redraw;
+/** The invite screen opens over the app, which stays mounted behind it. */
+function AppBehindInvite() {
+  [, redraw] = React.useReducer((count) => count + 1, 0);
+  return h(
+    React.Fragment,
+    null,
+    h(app.AppLayout),
+    linkingURL && h(app.InviteScreen),
+  );
+}
+const inviteLink = (digit) =>
+  `https://dashboard.bex.co/team-invite/${digit.repeat(32)}`;
+/** Opens an invite link over the app, or goes back to the app with null. */
+async function openLink(url) {
+  linkingURL = url;
+  await React.act(async () => redraw());
+  await settle();
+}
+/** Accepting adds the workspace to every list the server is asked for later. */
+function joinable(before) {
+  let ids = before;
+  Object.assign(server, {
+    MobileAcceptWorkspaceInvite: () => {
+      ids = [...before, "tea-new"];
+      return json({
+        data: {
+          acceptWorkspaceInvite: {
+            __typename: "AcceptWorkspaceInviteResult",
+            workspaceId: "tea-new",
+            workspaceName: "New",
+            role: "Member",
+          },
+        },
+      });
+    },
+    MobileWorkspaces: () => json({ data: workspaces(...ids) }),
+    MobileWorkspaceAccess: () =>
+      json({ data: { ...workspaces(...ids), ...access() } }),
+  });
+}
+const listed = () => workspace.workspaces.map(({ id }) => id);
+
+/** Launches with these workspaces, and accepts the first link over the app. */
+async function acceptOverApp(before, run) {
+  Screen = AppBehindInvite;
+  seed();
+  joinable(before);
+  await launched(async (a) => {
+    await a.finish();
+    await openLink(inviteLink("1"));
+    await run(a, () => a.press(translations.invite.accept));
+  });
+}
+/** Takes the one request in flight, to answer it later. */
+const hold = (name) => {
+  const held = inFlight.splice(0);
+  assert.deepEqual(
+    held.map((request) => request.name),
+    [name],
+  );
+  return held[0];
+};
+
+test("a workspace joined from a link is in the app behind the invite screen", async (t) => {
+  t.after(resetRoute);
+  await acceptOverApp(["tea-a", "tea-b"], async (a, accept) => {
+    await accept();
+    const { acceptedTitle, refreshFailed } = translations.invite;
+    const shown = await a.finish();
+    assert.ok(shown.includes(acceptedTitle));
+    assert.ok(!shown.includes(refreshFailed));
+    await openLink(null);
+    assert.equal(a.screen(), "status of tea-b loaded");
+    assert.deepEqual(listed(), ["tea-a", "tea-b", "tea-new"]);
+  });
+});
+
+test("the first workspace, joined from a link, opens in the app behind the invite screen", async (t) => {
+  t.after(resetRoute);
+  await acceptOverApp([], async (a, accept) => {
+    assert.ok(a.screen().startsWith(translations.workspace.emptyTitle));
+    await accept();
+    await a.finish();
+    await openLink(null);
+    assert.equal(a.screen(), "status of tea-new loaded");
+  });
+});
+
+test("a joined workspace is listed when a newer link has replaced its invite", async (t) => {
+  t.after(resetRoute);
+  await acceptOverApp(["tea-b"], async (a, accept) => {
+    await accept();
+    await openLink(inviteLink("2"));
+    const shown = await a.finish();
+    assert.ok(shown.endsWith(translations.invite.accept), shown);
+    assert.equal(a.count("MobileAcceptWorkspaceInvite"), 1);
+    assert.deepEqual(listed(), ["tea-b", "tea-new"]);
+  });
+});
+
+test("a list that cannot be read after a join says so and keeps what it had", async (t) => {
+  t.after(resetRoute);
+  await acceptOverApp(["tea-b"], async (a, accept) => {
+    server.MobileWorkspaceAccess = () =>
+      json({ data: null, errors: [{ message: "down" }] });
+    await accept();
+    assert.ok((await a.finish()).includes(translations.invite.refreshFailed));
+    await openLink(null);
+    assert.equal(a.screen(), "status of tea-b loaded");
+    assert.deepEqual(listed(), ["tea-b"]);
+  });
+});
+
+test("a list read that began before the join is not taken for one after it", async (t) => {
+  t.after(resetRoute);
+  await acceptOverApp(["tea-b"], async (a, accept) => {
+    await appState("inactive", "background", "active");
+    const early = hold("MobileWorkspaceAccess");
+    const before = server.MobileWorkspaceAccess();
+    await accept();
+    await a.answer();
+    early.resolve(before);
+    await settle();
+    await a.finish();
+    assert.deepEqual(listed(), ["tea-b", "tea-new"]);
+  });
+});
+
+test("a workspace switch during the read after a join does not lose the joined one", async (t) => {
+  t.after(resetRoute);
+  await acceptOverApp(["tea-a", "tea-b"], async (a, accept) => {
+    await accept();
+    await a.answer();
+    assert.deepEqual(
+      inFlight.map(({ name }) => name),
+      ["MobileWorkspaceAccess"],
+    );
+    await React.act(async () => void workspace.switchWorkspace("tea-a"));
+    await settle();
+    const shown = await a.finish();
+    assert.ok(!shown.includes(translations.invite.refreshFailed), shown);
+    await openLink(null);
+    assert.equal(a.screen(), "status of tea-a loaded");
+    assert.deepEqual(listed(), ["tea-a", "tea-b", "tea-new"]);
+  });
+});
+
+test("signing out during the read after a join asks for no list again", async (t) => {
+  t.after(resetRoute);
+  await acceptOverApp(["tea-b"], async (a, accept) => {
+    await accept();
+    await a.answer();
+    hold("MobileWorkspaceAccess");
+    const { apolloClient } = require("../src/common/apollo/apollo-client");
+    // Without a token no request leaves the phone, whoever asks.
+    const query = t.mock.method(apolloClient, "query");
+    await signOut();
+    await a.finish();
+    assert.equal(query.mock.callCount(), 0);
+  });
+});
+
+test("an invite accepted in the app does not settle for a read that began before it", async (t) => {
+  t.after(() => (withReceivedInvites = false));
+  withReceivedInvites = true;
+  seed({ workspace: null });
+  joinable([]);
+  server.MobileReceivedInvites = () =>
+    json({
+      data: {
+        viewerWorkspaceInvites: [
+          {
+            __typename: "ViewerWorkspaceInvite",
+            id: "inv-a",
+            workspaceId: "tea-new",
+            workspaceName: "New",
+            inviterEmail: null,
+            inviterName: null,
+          },
+        ],
+        viewerOrganizationInvites: [],
+      },
+    });
+  await launched(async (a) => {
+    await a.finish();
+    await appState("inactive", "background", "active");
+    const at = inFlight.findIndex(({ name }) => name === "MobileWorkspaces");
+    const [early] = inFlight.splice(at, 1);
+    const before = server.MobileWorkspaces();
+    await a.press(translations.invite.accept);
+    await a.answer();
+    early.resolve(before);
+    await settle();
+    assert.equal(await a.finish(), "status of tea-new loaded");
+  });
 });
