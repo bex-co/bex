@@ -150,6 +150,21 @@ func boundPod(principalWorkspace, sandboxID, workspace, podName, podUID string) 
 	return principalWorkspace == workspace && sandboxID != "" && podUID != "" && podName == sandboxID+"-0"
 }
 
+// sessionRepository is the one repository session acts on, once req names it
+// and the session's own branch. The durable record is the authority: the Pod
+// labels the gateway checked must name the very same two.
+func sessionRepository(session store.AgentSession, req MintRequest) (string, error) {
+	if err := ValidateBranch(req.Branch); err != nil {
+		return "", err
+	}
+	repository, err := NormalizeRepository(session.Repo)
+	requested, reqErr := NormalizeRepository(req.Repository)
+	if err != nil || reqErr != nil || requested != repository || req.Branch != session.Branch {
+		return "", ErrForbidden
+	}
+	return repository, nil
+}
+
 // Minter is bex-api's internal-only credential verb. It trusts only a request
 // authenticated by Handler's HMAC and still rechecks branch/repository policy.
 type Minter struct {
@@ -292,7 +307,7 @@ func (m *Minter) mint(ctx context.Context, req MintRequest, kind mintKind) (resp
 	if !admitted {
 		return MintResponse{}, ErrForbidden
 	}
-	if err := ValidateBranch(req.Branch); err != nil {
+	if _, err := sessionRepository(session, req); err != nil {
 		return MintResponse{}, err
 	}
 	if kind != mintGit {

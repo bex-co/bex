@@ -58,9 +58,22 @@ func (f fakeSessions) GetAgentSession(_ context.Context, id string) (store.Agent
 }
 
 // activeSession is the durable record for the valid mint request: still running,
-// in tea-a, holding a live sandbox.
+// in tea-a, holding a live sandbox, on the request's repository and branch.
 func activeSession() store.AgentSession {
-	return store.AgentSession{ID: "ags-one", WorkspaceID: "tea-a", SandboxID: "sbx-1", Phase: "running"}
+	return store.AgentSession{ID: "ags-one", WorkspaceID: "tea-a", SandboxID: "sbx-1", Phase: "running",
+		Repo: "octo/repo", Branch: "bex-agent/task-1"}
+}
+
+// sessionWith is activeSession after change.
+func sessionWith(change func(*store.AgentSession)) store.AgentSession {
+	session := activeSession()
+	change(&session)
+	return session
+}
+
+// inPhase is activeSession once it reached phase.
+func inPhase(phase string) store.AgentSession {
+	return sessionWith(func(s *store.AgentSession) { s.Phase = phase })
 }
 
 // noEnvironment is a workspace that never saved its agent environment.
@@ -137,16 +150,21 @@ func TestMinterScopesRepoWritesAndAudits(t *testing.T) {
 	}
 }
 
-// githubAPIMints are the gh route's two verbs (w10/m513 reads, w10/m522
-// writes): the Minter method, the token the fake mints, its audit verb and
-// which fake counter that mint advances.
-var githubAPIMints = []struct {
+// mintVerb is one of the Minter's verbs: its method, the token the fake mints,
+// its audit verb and which fake counter that mint advances.
+type mintVerb struct {
 	name   string
 	mint   func(*Minter, context.Context, MintRequest) (MintResponse, error)
 	token  string
 	verb   string
 	minted func(*fakeSessionGitHub) int
-}{
+}
+
+var gitMint = mintVerb{"git", (*Minter).Mint, "ghs_scoped", AuditVerbMintCredential, func(f *fakeSessionGitHub) int { return f.calls }}
+
+// githubAPIMints are the gh route's two verbs (w10/m513 reads, w10/m522
+// writes).
+var githubAPIMints = []mintVerb{
 	{"read", (*Minter).MintGitHubRead, "ghs_api_read", AuditVerbMintGitHubReadCredential, func(f *fakeSessionGitHub) int { return f.apiCalls }},
 	{"write", (*Minter).MintGitHubWrite, "ghs_api_write", AuditVerbMintGitHubWriteCredential, func(f *fakeSessionGitHub) int { return f.apiWriteCalls }},
 }
@@ -175,8 +193,8 @@ func TestMintGitHubAPICredentialsAreScopedAndAudited(t *testing.T) {
 		}
 
 		for name, sessions := range map[string]fakeSessions{
-			"completed": {session: store.AgentSession{ID: "ags-one", WorkspaceID: "tea-a", SandboxID: "sbx-1", Phase: "completed"}},
-			"stale":     {session: store.AgentSession{ID: "ags-one", WorkspaceID: "tea-a", SandboxID: "sbx-2", Phase: "running"}},
+			"completed": {session: inPhase("completed")},
+			"stale":     {session: sessionWith(func(s *store.AgentSession) { s.SandboxID = "sbx-2" })},
 			"missing":   {err: store.ErrNotFound},
 		} {
 			gh, audit := &fakeSessionGitHub{}, &auditRecorder{}
@@ -189,20 +207,13 @@ func TestMintGitHubAPICredentialsAreScopedAndAudited(t *testing.T) {
 			}
 		}
 
-		// Another Pod than the session's sandbox, another branch, another
-		// account's repository.
-		for name, mutate := range map[string]func(*MintRequest){
-			"pod":     func(r *MintRequest) { r.PodName = "sbx-9-0" },
-			"branch":  func(r *MintRequest) { r.Branch = "main" },
-			"account": func(r *MintRequest) { r.Repository = "other/repo" },
-		} {
-			gh := &fakeSessionGitHub{}
-			m := &Minter{GitHub: gh, Connections: fakeConnections{row: store.GitConnection{InstallationID: 42, AccountLogin: "octo"}}, Sessions: fakeSessions{session: activeSession()}, Environments: noEnvironment, Audit: &auditRecorder{}}
-			req := validMintRequest()
-			mutate(&req)
-			if _, err := kind.mint(m, context.Background(), req); err == nil || gh.apiCalls+gh.apiWriteCalls != 0 {
-				t.Fatalf("%s, another %s: err=%v fake=%+v", kind.name, name, err, gh)
-			}
+		// Another Pod than the session's sandbox.
+		gh = &fakeSessionGitHub{}
+		m = &Minter{GitHub: gh, Connections: fakeConnections{row: store.GitConnection{InstallationID: 42, AccountLogin: "octo"}}, Sessions: fakeSessions{session: activeSession()}, Environments: noEnvironment, Audit: &auditRecorder{}}
+		req := validMintRequest()
+		req.PodName = "sbx-9-0"
+		if _, err := kind.mint(m, context.Background(), req); err == nil || gh.apiCalls+gh.apiWriteCalls != 0 {
+			t.Fatalf("%s, another pod: err=%v fake=%+v", kind.name, err, gh)
 		}
 
 		// A running build's own builder, which Mint would give its clone token.
@@ -327,25 +338,59 @@ func TestGitHubCLIOffRefusalSurvivesTheInternalHop(t *testing.T) {
 	}
 }
 
-func TestMinterRefusesWrongBranchOrInstallationOwner(t *testing.T) {
-	for _, mutate := range []func(*MintRequest){
-		func(r *MintRequest) { r.Branch = "main" },
-		func(r *MintRequest) { r.Repository = "other/repo" },
-	} {
-		gh := &fakeSessionGitHub{}
-		audit := &auditRecorder{}
-		m := &Minter{GitHub: gh, Connections: fakeConnections{row: store.GitConnection{InstallationID: 42, AccountLogin: "octo"}}, Sessions: fakeSessions{session: activeSession()}, Audit: audit}
-		req := validMintRequest()
-		mutate(&req)
-		_, err := m.Mint(context.Background(), req)
-		if !errors.Is(err, ErrForbidden) {
-			t.Fatalf("Mint error = %v, want forbidden", err)
+// Every mint serves the repository and branch the session's durable record
+// holds, however the record spells the repository, from an installation the
+// workspace has on its account. Any other request is refused before GitHub is
+// asked, and audited as denied.
+func TestMintsServeOnlyTheSessionsOwnRepositoryAndBranch(t *testing.T) {
+	for _, kind := range append(githubAPIMints, gitMint) {
+		mint := func(session store.AgentSession, req MintRequest) (*fakeSessionGitHub, *auditRecorder, MintResponse, error) {
+			gh, audit := &fakeSessionGitHub{}, &auditRecorder{}
+			m := &Minter{GitHub: gh, Connections: fakeConnections{row: store.GitConnection{InstallationID: 42, AccountLogin: "octo"}},
+				Sessions: fakeSessions{session: session}, Environments: noEnvironment, Audit: audit}
+			got, err := kind.mint(m, context.Background(), req)
+			return gh, audit, got, err
 		}
-		if gh.calls != 0 {
-			t.Fatal("refused mint reached GitHub")
+		for _, spelling := range []string{"octo/repo", "Octo/Repo", "octo/repo.git"} {
+			session := sessionWith(func(s *store.AgentSession) { s.Repo = spelling })
+			if gh, _, got, err := mint(session, validMintRequest()); err != nil || got.Token != kind.token || kind.minted(gh) != 1 || gh.repository != "repo" {
+				t.Fatalf("%s, a session on %s: response=%+v err=%v fake=%+v", kind.name, spelling, got, err, gh)
+			}
 		}
-		if len(audit.events) != 1 || audit.events[0].Outcome != core.AuditDenied {
-			t.Fatalf("denied audit = %+v", audit.events)
+
+		for name, c := range map[string]struct {
+			session func(*store.AgentSession)
+			req     func(*MintRequest)
+		}{
+			"another repository of the account": {req: func(r *MintRequest) { r.Repository = "octo/other" }},
+			"another account's repository":      {req: func(r *MintRequest) { r.Repository = "other/repo" }},
+			"another session's branch":          {req: func(r *MintRequest) { r.Branch = "bex-agent/task-2" }},
+			"the branch in another case":        {req: func(r *MintRequest) { r.Branch = "bex-agent/Task-1" }},
+			"a branch outside bex-agent/":       {req: func(r *MintRequest) { r.Branch = "main" }},
+			"a session without a repository":    {session: func(s *store.AgentSession) { s.Repo, s.Branch = "", "" }},
+			"a session recorded outside bex-agent/": {
+				session: func(s *store.AgentSession) { s.Branch = "main" },
+				req:     func(r *MintRequest) { r.Branch = "main" },
+			},
+			"a session on an account the workspace has not connected": {
+				session: func(s *store.AgentSession) { s.Repo = "other/repo" },
+				req:     func(r *MintRequest) { r.Repository = "other/repo" },
+			},
+		} {
+			session, req := activeSession(), validMintRequest()
+			if c.session != nil {
+				c.session(&session)
+			}
+			if c.req != nil {
+				c.req(&req)
+			}
+			gh, audit, _, err := mint(session, req)
+			if !errors.Is(err, ErrForbidden) || *gh != (fakeSessionGitHub{}) {
+				t.Fatalf("%s, %s: err=%v fake=%+v, want forbidden and no token", kind.name, name, err, gh)
+			}
+			if len(audit.events) != 1 || audit.events[0].Verb != kind.verb || audit.events[0].Outcome != core.AuditDenied {
+				t.Fatalf("%s, %s audit = %+v", kind.name, name, audit.events)
+			}
 		}
 	}
 }
@@ -355,16 +400,16 @@ func TestMinterRefusesTerminalOrForeignSession(t *testing.T) {
 	// must not mint a fresh repository write token, even though its pod identity
 	// is otherwise intact.
 	cases := map[string]fakeSessions{
-		"completed": {session: store.AgentSession{ID: "ags-one", WorkspaceID: "tea-a", SandboxID: "sbx-1", Phase: "completed"}},
-		"failed":    {session: store.AgentSession{ID: "ags-one", WorkspaceID: "tea-a", SandboxID: "sbx-1", Phase: "failed"}},
-		"canceled":  {session: store.AgentSession{ID: "ags-one", WorkspaceID: "tea-a", SandboxID: "sbx-1", Phase: "canceled"}},
+		"completed": {session: inPhase("completed")},
+		"failed":    {session: inPhase("failed")},
+		"canceled":  {session: inPhase("canceled")},
 		// round-5 finding 10: Cancel persists "canceling" before external teardown
 		// and leaves it on a teardown failure, so a still-live sandbox must not mint.
-		"canceling":         {session: store.AgentSession{ID: "ags-one", WorkspaceID: "tea-a", SandboxID: "sbx-1", Phase: "canceling"}},
-		"unknown phase":     {session: store.AgentSession{ID: "ags-one", WorkspaceID: "tea-a", SandboxID: "sbx-1", Phase: "future-phase"}},
-		"sandbox cleared":   {session: store.AgentSession{ID: "ags-one", WorkspaceID: "tea-a", SandboxID: "", Phase: "running"}},
-		"foreign workspace": {session: store.AgentSession{ID: "ags-one", WorkspaceID: "tea-b", SandboxID: "sbx-1", Phase: "running"}},
-		"stale generation":  {session: store.AgentSession{ID: "ags-one", WorkspaceID: "tea-a", SandboxID: "sbx-2", Phase: "running"}},
+		"canceling":         {session: inPhase("canceling")},
+		"unknown phase":     {session: inPhase("future-phase")},
+		"sandbox cleared":   {session: sessionWith(func(s *store.AgentSession) { s.SandboxID = "" })},
+		"foreign workspace": {session: sessionWith(func(s *store.AgentSession) { s.WorkspaceID = "tea-b" })},
+		"stale generation":  {session: sessionWith(func(s *store.AgentSession) { s.SandboxID = "sbx-2" })},
 		"absent session":    {err: store.ErrNotFound},
 	}
 	for name, sessions := range cases {
@@ -389,7 +434,7 @@ func TestMinterRefusesTerminalOrForeignSession(t *testing.T) {
 // editorSession is a finished session whose sandbox resume started for a
 // person's editor (ADR054 D8): the sandbox validMintRequest's Pod names.
 func editorSession(phase string) store.AgentSession {
-	return store.AgentSession{ID: "ags-one", WorkspaceID: "tea-a", SandboxID: "sbx-1", EditorSandboxID: "sbx-1", Phase: phase}
+	return sessionWith(func(s *store.AgentSession) { s.Phase, s.EditorSandboxID = phase, s.SandboxID })
 }
 
 // w6/168: once an editor's start settles the session is finished again, and
@@ -428,9 +473,9 @@ func TestMinterAdmitsGitOnlyToAFinishedSessionsEditorSandbox(t *testing.T) {
 		session store.AgentSession
 		req     func(*MintRequest)
 	}{
-		"a finished turn's own sandbox": {store.AgentSession{ID: "ags-one", WorkspaceID: "tea-a", SandboxID: "sbx-1", Phase: "completed"}, nil},
-		"a superseded editor sandbox":   {store.AgentSession{ID: "ags-one", WorkspaceID: "tea-a", SandboxID: "sbx-1", EditorSandboxID: "sbx-0", Phase: "completed"}, nil},
-		"the editor's sandbox ended":    {store.AgentSession{ID: "ags-one", WorkspaceID: "tea-a", EditorSandboxID: "sbx-1", Phase: "completed"}, nil},
+		"a finished turn's own sandbox": {inPhase("completed"), nil},
+		"a superseded editor sandbox":   {func() store.AgentSession { s := editorSession("completed"); s.EditorSandboxID = "sbx-0"; return s }(), nil},
+		"the editor's sandbox ended":    {func() store.AgentSession { s := editorSession("completed"); s.SandboxID = ""; return s }(), nil},
 		"archived":                      {archived, nil},
 		"canceling":                     {editorSession("canceling"), nil},
 		"canceled":                      {editorSession("canceled"), nil},
@@ -438,7 +483,8 @@ func TestMinterAdmitsGitOnlyToAFinishedSessionsEditorSandbox(t *testing.T) {
 		"foreign workspace":             {func() store.AgentSession { s := editorSession("completed"); s.WorkspaceID = "tea-b"; return s }(), nil},
 		"another Pod":                   {editorSession("completed"), func(r *MintRequest) { r.PodName = "sbx-9-0" }},
 		"no Pod UID":                    {editorSession("completed"), func(r *MintRequest) { r.PodUID = "" }},
-		"another branch":                {editorSession("completed"), func(r *MintRequest) { r.Branch = "main" }},
+		"another repository":            {editorSession("completed"), func(r *MintRequest) { r.Repository = "octo/other" }},
+		"another branch":                {editorSession("completed"), func(r *MintRequest) { r.Branch = "bex-agent/task-2" }},
 	} {
 		m, gh, audit := minter(c.session)
 		req := validMintRequest()
@@ -478,9 +524,6 @@ func (f *fakeLogins) AgentSessionSSHActivity(_ context.Context, id string, fresh
 // mints nothing.
 func TestMinterAdmitsGitToAFinishedTurnsSandboxWhileAnSSHLoginIsOpen(t *testing.T) {
 	now := time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC)
-	turn := func(phase string) store.AgentSession {
-		return store.AgentSession{ID: "ags-one", WorkspaceID: "tea-a", SandboxID: "sbx-1", Phase: phase}
-	}
 	minter := func(session store.AgentSession, logins *fakeLogins) (*Minter, *fakeSessionGitHub, *auditRecorder) {
 		gh, audit := &fakeSessionGitHub{}, &auditRecorder{}
 		m := &Minter{
@@ -494,7 +537,7 @@ func TestMinterAdmitsGitToAFinishedTurnsSandboxWhileAnSSHLoginIsOpen(t *testing.
 	}
 	for _, phase := range []string{"completed", "failed"} {
 		logins := &fakeLogins{open: true}
-		m, gh, audit := minter(turn(phase), logins)
+		m, gh, audit := minter(inPhase(phase), logins)
 		got, err := m.Mint(context.Background(), validMintRequest())
 		if err != nil || got.Token != "ghs_scoped" || gh.calls != 1 || gh.repository != "repo" {
 			t.Fatalf("%s turn's sandbox with a login open: response=%+v err=%v fake=%+v", phase, got, err, gh)
@@ -507,7 +550,7 @@ func TestMinterAdmitsGitToAFinishedTurnsSandboxWhileAnSSHLoginIsOpen(t *testing.
 		}
 		for _, kind := range githubAPIMints {
 			logins := &fakeLogins{open: true}
-			m, gh, _ := minter(turn(phase), logins)
+			m, gh, _ := minter(inPhase(phase), logins)
 			if _, err := kind.mint(m, context.Background(), validMintRequest()); !errors.Is(err, ErrForbidden) || gh.apiCalls+gh.apiWriteCalls != 0 || logins.calls != 0 {
 				t.Fatalf("%s turn's sandbox with a login open, gh %s: err=%v fake=%+v logins=%+v", phase, kind.name, err, gh, logins)
 			}
@@ -516,30 +559,31 @@ func TestMinterAdmitsGitToAFinishedTurnsSandboxWhileAnSSHLoginIsOpen(t *testing.
 
 	// A turn that runs mints as always, without reading logins.
 	logins := &fakeLogins{}
-	m, _, _ := minter(turn("running"), logins)
+	m, _, _ := minter(inPhase("running"), logins)
 	if _, err := m.Mint(context.Background(), validMintRequest()); err != nil || logins.calls != 0 {
 		t.Fatalf("running turn: err=%v login reads=%d", err, logins.calls)
 	}
 
-	archived := turn("completed")
+	archived := inPhase("completed")
 	archived.ArchivedAt = new(now)
 	for name, c := range map[string]struct {
 		session store.AgentSession
 		logins  *fakeLogins
 		req     func(*MintRequest)
 	}{
-		"no login open":         {turn("completed"), &fakeLogins{}, nil},
-		"logins unwired":        {turn("completed"), nil, nil},
+		"no login open":         {inPhase("completed"), &fakeLogins{}, nil},
+		"logins unwired":        {inPhase("completed"), nil, nil},
 		"archived":              {archived, &fakeLogins{open: true}, nil},
-		"canceling":             {turn("canceling"), &fakeLogins{open: true}, nil},
-		"canceled":              {turn("canceled"), &fakeLogins{open: true}, nil},
-		"unknown phase":         {turn("future-phase"), &fakeLogins{open: true}, nil},
-		"the sandbox ended":     {store.AgentSession{ID: "ags-one", WorkspaceID: "tea-a", Phase: "completed"}, &fakeLogins{open: true}, nil},
-		"foreign workspace":     {func() store.AgentSession { s := turn("completed"); s.WorkspaceID = "tea-b"; return s }(), &fakeLogins{open: true}, nil},
-		"another Pod":           {turn("completed"), &fakeLogins{open: true}, func(r *MintRequest) { r.PodName = "sbx-9-0" }},
-		"no Pod UID":            {turn("completed"), &fakeLogins{open: true}, func(r *MintRequest) { r.PodUID = "" }},
-		"another branch":        {turn("completed"), &fakeLogins{open: true}, func(r *MintRequest) { r.Branch = "main" }},
-		"the login read failed": {turn("completed"), &fakeLogins{open: true, err: errors.New("database unavailable")}, nil},
+		"canceling":             {inPhase("canceling"), &fakeLogins{open: true}, nil},
+		"canceled":              {inPhase("canceled"), &fakeLogins{open: true}, nil},
+		"unknown phase":         {inPhase("future-phase"), &fakeLogins{open: true}, nil},
+		"the sandbox ended":     {func() store.AgentSession { s := inPhase("completed"); s.SandboxID = ""; return s }(), &fakeLogins{open: true}, nil},
+		"foreign workspace":     {func() store.AgentSession { s := inPhase("completed"); s.WorkspaceID = "tea-b"; return s }(), &fakeLogins{open: true}, nil},
+		"another Pod":           {inPhase("completed"), &fakeLogins{open: true}, func(r *MintRequest) { r.PodName = "sbx-9-0" }},
+		"no Pod UID":            {inPhase("completed"), &fakeLogins{open: true}, func(r *MintRequest) { r.PodUID = "" }},
+		"another repository":    {inPhase("completed"), &fakeLogins{open: true}, func(r *MintRequest) { r.Repository = "octo/other" }},
+		"another branch":        {inPhase("completed"), &fakeLogins{open: true}, func(r *MintRequest) { r.Branch = "bex-agent/task-2" }},
+		"the login read failed": {inPhase("completed"), &fakeLogins{open: true, err: errors.New("database unavailable")}, nil},
 	} {
 		m, gh, audit := minter(c.session, c.logins)
 		req := validMintRequest()

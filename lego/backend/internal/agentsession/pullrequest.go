@@ -408,11 +408,8 @@ func (p *PullRequester) liveTarget(ctx context.Context, req MintRequest, refuse 
 	if !CurrentSandboxCaller(session, req.Workspace, req.PodName, req.PodUID) {
 		return pullRequestTarget{}, refuse(PullRequestForbidden, "this sandbox is not the session's live sandbox")
 	}
-	// The durable record is the authority; the Pod-label digests the gateway
-	// checked must name the very same repository and branch.
-	repository, normErr := NormalizeRepository(session.Repo)
-	requested, reqErr := NormalizeRepository(req.Repository)
-	if normErr != nil || reqErr != nil || repository != requested || session.Branch != req.Branch || ValidateBranch(session.Branch) != nil {
+	repository, err := sessionRepository(session, req)
+	if err != nil {
 		return pullRequestTarget{}, refuse(PullRequestForbidden, "the pull request must be for the session's own repository and branch")
 	}
 	owner, name, _ := strings.Cut(repository, "/")

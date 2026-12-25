@@ -19,6 +19,7 @@ package controller
 import (
 	"bytes"
 	"io"
+	"maps"
 	"os"
 	"strings"
 	"time"
@@ -210,6 +211,42 @@ var _ = Describe("Sandbox Pod admission labels", func() {
 			annotated := live.DeepCopy()
 			annotated.Annotations = map[string]string{"bex.co/matrix": "probe"}
 			Expect(admin.Update(ctx, annotated, client.DryRunAll)).To(Succeed(), "an annotation on a Pod with %s=%q", key, change.from)
+		}
+	})
+
+	// bex-api stamps an agent session's repository and branch digests as it
+	// creates the sandbox (agentsession.BindingLabels), none for a session
+	// without a repository, and the Pod keeps them for life.
+	It("keeps the repository and branch labels an agent session's Pod was created with", func() {
+		admin := sandboxPodAdmission()
+		keys := []string{"bex.co/agent-repository", "bex.co/agent-branch"}
+		sessionPod := func(labels map[string]string) *corev1.Pod {
+			p := admissionSandboxPod(nil, nil, nil)
+			p.Labels[appv1alpha1.LabelAgentSession] = "ags-cph1rs3idesc73a2b2mg"
+			maps.Copy(p.Labels, labels)
+			Expect(admin.Create(ctx, p)).To(Succeed(), "an agent session's Pod with %v", labels)
+			return p
+		}
+		bound := sessionPod(map[string]string{keys[0]: "repository-digest", keys[1]: "branch-digest"})
+		unbound := sessionPod(nil)
+		for _, key := range keys {
+			for name, c := range map[string]struct {
+				live   *corev1.Pod
+				change func(map[string]string)
+			}{
+				"changed": {bound, func(labels map[string]string) { labels[key] = "another-digest" }},
+				"removed": {bound, func(labels map[string]string) { delete(labels, key) }},
+				"added":   {unbound, func(labels map[string]string) { labels[key] = "another-digest" }},
+			} {
+				p := c.live.DeepCopy()
+				c.change(p.Labels)
+				Expect(deniedBySandboxPods(admin.Update(ctx, p, client.DryRunAll))).To(BeTrue(), "%s %s", key, name)
+			}
+		}
+		for _, live := range []*corev1.Pod{bound, unbound} {
+			p := live.DeepCopy()
+			p.Annotations = map[string]string{"bex.co/matrix": "probe"}
+			Expect(admin.Update(ctx, p, client.DryRunAll)).To(Succeed(), "an annotation on a Pod labelled %v", live.Labels)
 		}
 	})
 })

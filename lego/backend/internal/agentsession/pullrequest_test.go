@@ -447,7 +447,6 @@ func (s *prSessions) RecordAgentSessionPullRequest(_ context.Context, id, prURL 
 
 func prSession() store.AgentSession {
 	session := activeSession()
-	session.Repo, session.Branch = "octo/repo", "bex-agent/task-1"
 	session.AgentConfig = []byte(`{"agent":"claude","task":"t"}`)
 	return session
 }
