@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -1077,6 +1078,31 @@ services:
 	}
 	if got := seededByRef[stackServiceRef(serviceApp)]; got["SHARED_SECRET"] != "from-service" || got["BUILD_ONLY_SECRET"] != "" {
 		t.Fatalf("service seeded literals = %v, want service-only SHARED_SECRET=from-service", got)
+	}
+
+	// A direct deploy's manualEnvVars tell the two apart too, and its result
+	// names what neither was given (w34-routine/634).
+	partSvc, _, partCtx := newBuildSourceService(t)
+	partSeeder := &fakeSeeder{}
+	partSvc.EnvSeeder = partSeeder
+	fromPart := "from-manual-env-vars"
+	part, err := partSvc.DeployStack(partCtx, DeployRequest{OwnerID: "tea-a", Manifest: manifest, ManualEnvVars: []ManualEnvVar{
+		{ServiceType: "buildSource", ServiceName: "shared", Key: "SHARED_SECRET", Value: &fromPart},
+	}})
+	if err != nil {
+		t.Fatalf("DeployStack(manualEnvVars): %v", err)
+	}
+	if want := wantRequired[1:]; !slices.Equal(part.RequiredManualEnvVars, want) {
+		t.Errorf("RequiredManualEnvVars = %+v, want %+v", part.RequiredManualEnvVars, want)
+	}
+	partCarrier := stackServiceRef(getTenantApp(t, partSvc.Client, "tea-a", part.BuildSources[0].ID))
+	for _, seed := range partSeeder.seeds {
+		if want := (map[string]string{"SHARED_SECRET": fromPart}); seed.service != partCarrier || !maps.Equal(seed.literals, want) {
+			t.Errorf("seeded %s with %v, want only the build source %s with %v", seed.service, seed.literals, partCarrier, want)
+		}
+	}
+	if len(partSeeder.seeds) == 0 {
+		t.Error("the build source was seeded with nothing")
 	}
 
 	// 3. CreatePlannedBlueprint -> ApproveBlueprint round-trip with same-named

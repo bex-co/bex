@@ -793,6 +793,8 @@ type deployArgs struct {
 	Branch  *string `json:"branch,omitempty" jsonschema:"branch to deploy (overrides the branch in bexYaml, if any); an empty value is refused"`
 	BexYAML string  `json:"bexYaml" jsonschema:"the project's render.yaml Blueprint manifest. May declare a whole stack: services: (web/worker/cron) + databases:, wired by fromDatabase env references. One call converges all of it; validation is all-or-nothing; re-applying an unchanged file is a no-op"`
 	Confirm string  `json:"confirm,omitempty" jsonschema:"accepted for compatibility and ignored: no phrase is needed in a protected environment"`
+
+	ManualEnvVars []suppliedManualEnvVar `json:"manualEnvVars,omitempty" jsonschema:"values the user provided for variables bexYaml declares with sync: false and no value: {serviceType, serviceName, key, value}, named as validate_bex_yml's plan.requiredManualEnvVars names them. A variable the service already has keeps its value"`
 }
 
 // renderStack is a deploy's result, and a sync's stack, on MCP and REST for a
@@ -810,12 +812,15 @@ type renderStack struct {
 	// BuildSources are the build sources the file declares (ADR097 §
 	// Blueprints), applied before the services that link them.
 	BuildSources []StackBuildSourceView `json:"buildSources,omitempty"`
+	// RequiredManualEnvVars are the variables a direct deploy left unset
+	// (StackResult.RequiredManualEnvVars); a sync's stack never has them.
+	RequiredManualEnvVars []ManualEnvVar `json:"requiredManualEnvVars,omitempty"`
 }
 
 // toRenderStack maps a StackResult onto the deploy result shape. services are
 // res.Services as the calling surface projects them (mcpServices, restServices).
 func toRenderStack(res StackResult, services []renderService) renderStack {
-	return renderStack{Services: services, Databases: res.Databases, KeyValues: res.KeyValues, EnvGroups: res.EnvGroups, BuildSources: res.BuildSources}
+	return renderStack{Services: services, Databases: res.Databases, KeyValues: res.KeyValues, EnvGroups: res.EnvGroups, BuildSources: res.BuildSources, RequiredManualEnvVars: res.RequiredManualEnvVars}
 }
 
 // renderBlueprintSync is a sync's result on MCP and REST: its services are the
@@ -1328,11 +1333,17 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{
-		Name:        "deploy",
-		Title:       "Deploy Blueprint stack",
-		Description: "Deploy a project from a git repo and render.yaml content in one call. A Blueprint may declare a whole stack — several services (web/worker/cron) plus managed databases, wired by fromDatabase env references — and one call converges all of it, databases first. Validation is all-or-nothing: one invalid entry rejects the whole deploy. Re-applying unchanged content is an idempotent no-op (changed services redeploy, unchanged ones don't). Returns the services (poll each to a live url via get_service), databases (poll via get_postgres) and keyValues (poll via get_key_value); a database's or key value's status is the one its tool answers. In a protectedStatus=protected Environment only a workspace Admin may create or move a resource, or change environment variables, maintenance mode or inbound IP rules (PROTECTED_ENVIRONMENT_ADMIN_REQUIRED); other changes to an existing service need no Admin, and no confirm phrase is needed.",
+		Name:  "deploy",
+		Title: "Deploy Blueprint stack",
+		Description: "Deploy a project from a git repo and render.yaml content in one call. A Blueprint may declare a whole stack — several services (web/worker/cron) plus managed databases, wired by fromDatabase env references — and one call converges all of it, databases first. Validation is all-or-nothing: one invalid entry rejects the whole deploy. Re-applying unchanged content is an idempotent no-op (changed services redeploy, unchanged ones don't). Returns the services (poll each to a live url via get_service), databases (poll via get_postgres) and keyValues (poll via get_key_value); a database's or key value's status is the one its tool answers. " +
+			"A variable declared with sync: false and no value is one the file asks the user for: pass the values the user provides in manualEnvVars, and never invent one. " +
+			"A missing value does not stop the deploy. requiredManualEnvVars in the result lists each one left unset on a service or build source this call created: tell the user which they are, and set them with update_environment_variables, which deploys (for a build source, pass its id as serviceId). " +
+			"In a protectedStatus=protected Environment only a workspace Admin may create or move a resource, or change environment variables, maintenance mode or inbound IP rules (PROTECTED_ENVIRONMENT_ADMIN_REQUIRED); other changes to an existing service need no Admin, and no confirm phrase is needed.",
+		InputSchema: mcputil.InputSchema[deployArgs](
+			mcputil.PropItemEnum("manualEnvVars", "serviceType", ManualEnvVarServiceTypes...),
+		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in deployArgs) (*mcp.CallToolResult, renderStack, error) {
-		res, err := s.DeployStack(ctx, DeployRequest{Manifest: in.BexYAML, Confirm: in.Confirm}.of(in.Repo, in.Branch))
+		res, err := s.DeployStack(ctx, DeployRequest{Manifest: in.BexYAML, Confirm: in.Confirm, ManualEnvVars: toManualEnvVars(in.ManualEnvVars)}.of(in.Repo, in.Branch))
 		if err != nil {
 			return nil, renderStack{}, err
 		}

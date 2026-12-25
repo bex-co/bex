@@ -747,46 +747,15 @@ func planErrorSummary(p store.PlannedBlueprintSync) string {
 
 // approvalEnvVarValues checks the supplied manual env vars against the plan's
 // required ones — every required value present, nothing unknown — and keys
-// them per service resource slug for the apply. A plan recorded before w6/193
-// stored the slug directly; blueprintResourceSlug is idempotent, so those
-// in-flight plans still approve.
+// them for the apply.
 func approvalEnvVarValues(required, supplied []ManualEnvVar) (map[string]string, error) {
-	id := func(v ManualEnvVar) string { return v.ServiceType + "\x00" + v.ServiceName + "\x00" + v.Key }
-	want := map[string]ManualEnvVar{}
-	for _, r := range required {
-		want[id(r)] = r
+	if err := refuseUnknownManualEnvVars(required, supplied, "an environment variable this sync requires"); err != nil {
+		return nil, err
 	}
-	values := map[string]string{}
-	seen := map[string]int{}
-	provided := map[string]bool{}
-	// A refusal names the entry by its index: a caller's string is never
-	// repeated back, as a value misplaced into serviceName or key may be a
-	// secret (w34-routine/439).
-	for i, v := range supplied {
-		k := id(v)
-		if _, ok := want[k]; !ok {
-			return nil, core.NewBadRequestError("BLUEPRINT_MANUAL_ENV_VAR_UNKNOWN",
-				fmt.Sprintf("manualEnvVars[%d] is not an environment variable this sync requires", i), nil)
-		}
-		if j, ok := seen[k]; ok {
-			return nil, fmt.Errorf("%w: manualEnvVars[%d] duplicates manualEnvVars[%d] for the same resource and key", core.ErrBadRequest, i, j)
-		}
-		seen[k] = i
-		if v.Value == nil {
-			continue
-		}
-		provided[k] = true
-		if v.ServiceType == "buildSource" {
-			values[BlueprintBuildSourceEnvVarValueKey(v.ServiceName, v.Key)] = *v.Value
-		} else {
-			values[BlueprintServiceEnvVarValueKey(blueprintResourceSlug(v.ServiceName), v.Key)] = *v.Value
-		}
-	}
+	values := manualEnvVarValues(supplied)
 	var missing []string
-	for k, r := range want {
-		if !provided[k] {
-			missing = append(missing, fmt.Sprintf("%s %q key %q", r.ServiceType, r.ServiceName, r.Key))
-		}
+	for _, r := range unansweredManualEnvVars(required, values) {
+		missing = append(missing, fmt.Sprintf("%s %q key %q", r.ServiceType, r.ServiceName, r.Key))
 	}
 	if len(missing) > 0 {
 		slices.Sort(missing)
@@ -794,6 +763,63 @@ func approvalEnvVarValues(required, supplied []ManualEnvVar) (map[string]string,
 			"approving this sync requires values for: "+strings.Join(missing, ", "), map[string]any{"missing": missing})
 	}
 	return values, nil
+}
+
+// refuseUnknownManualEnvVars refuses a supplied manual env var that is not one
+// of required, which known describes, or that repeats an earlier one. It names
+// the entry by its index: a caller's string is never repeated back, as a value
+// misplaced into serviceName or key may be a secret (w34-routine/439).
+func refuseUnknownManualEnvVars(required, supplied []ManualEnvVar, known string) error {
+	id := func(v ManualEnvVar) [3]string { return [3]string{v.ServiceType, v.ServiceName, v.Key} }
+	want := map[[3]string]bool{}
+	for _, r := range required {
+		want[id(r)] = true
+	}
+	seen := map[[3]string]int{}
+	for i, v := range supplied {
+		k := id(v)
+		if !want[k] {
+			return core.NewBadRequestError("BLUEPRINT_MANUAL_ENV_VAR_UNKNOWN",
+				fmt.Sprintf("manualEnvVars[%d] is not %s", i, known), nil)
+		}
+		if j, ok := seen[k]; ok {
+			return fmt.Errorf("%w: manualEnvVars[%d] duplicates manualEnvVars[%d] for the same resource and key", core.ErrBadRequest, i, j)
+		}
+		seen[k] = i
+	}
+	return nil
+}
+
+// manualEnvVarValueKey is v's DeployRequest.EnvVarValues key. A service is
+// keyed by its resource slug: a plan recorded before w6/193 stored the slug
+// directly, and blueprintResourceSlug is idempotent, so those in-flight plans
+// still approve.
+func manualEnvVarValueKey(v ManualEnvVar) string {
+	if v.ServiceType == "buildSource" {
+		return BlueprintBuildSourceEnvVarValueKey(v.ServiceName, v.Key)
+	}
+	return BlueprintServiceEnvVarValueKey(blueprintResourceSlug(v.ServiceName), v.Key)
+}
+
+// manualEnvVarValues keys the supplied values as DeployRequest.EnvVarValues
+// takes them. An entry without a value supplies none.
+func manualEnvVarValues(supplied []ManualEnvVar) map[string]string {
+	values := map[string]string{}
+	for _, v := range supplied {
+		if v.Value != nil {
+			values[manualEnvVarValueKey(v)] = *v.Value
+		}
+	}
+	return values
+}
+
+// unansweredManualEnvVars are the entries of required that values, keyed by
+// manualEnvVarValueKey, has no value for. An empty string is a value.
+func unansweredManualEnvVars(required []ManualEnvVar, values map[string]string) []ManualEnvVar {
+	return core.Filter(required, func(v ManualEnvVar) bool {
+		_, answered := values[manualEnvVarValueKey(v)]
+		return !answered
+	})
 }
 
 var blueprintNoticeGQLType = graphql.NewObject(graphql.ObjectConfig{
@@ -1072,27 +1098,29 @@ type approveBlueprintArgs struct {
 // entry, through; Render's handler refuses them before it calls the API
 // (w34-routine/528).
 func (in approveBlueprintArgs) supplied() ([]ManualEnvVar, error) {
-	if len(in.ManualEnvVars) == 0 {
-		return nil, nil
+	supplied := toManualEnvVars(in.ManualEnvVars)
+	return supplied, checkManualEnvVars(supplied)
+}
+
+// toManualEnvVars is a tool's manualEnvVars argument as the service takes it.
+func toManualEnvVars(in []suppliedManualEnvVar) []ManualEnvVar {
+	supplied := make([]ManualEnvVar, len(in))
+	for i, v := range in {
+		supplied[i] = ManualEnvVar{ServiceType: v.ServiceType, ServiceName: v.ServiceName, Key: v.Key, Value: &v.Value}
 	}
-	raw, err := json.Marshal(in.ManualEnvVars)
+	return supplied
+}
+
+// checkManualEnvVars refuses supplied entries in ManualEnvVarsRefusal's words.
+func checkManualEnvVars(supplied []ManualEnvVar) error {
+	raw, err := json.Marshal(supplied)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if sentence, refused := ManualEnvVarsRefusal(raw); refused {
-		return nil, core.BadRequestSentence(sentence)
+		return core.BadRequestSentence(sentence)
 	}
-	supplied := make([]ManualEnvVar, len(in.ManualEnvVars))
-	for i, v := range in.ManualEnvVars {
-		val := v.Value
-		supplied[i] = ManualEnvVar{
-			ServiceType: v.ServiceType,
-			ServiceName: v.ServiceName,
-			Key:         v.Key,
-			Value:       &val,
-		}
-	}
-	return supplied, nil
+	return nil
 }
 
 type updateBlueprintArgs struct {

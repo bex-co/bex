@@ -161,6 +161,10 @@ type DeployRequest struct {
 	// Blueprint create flow. They are never included in a validation plan or an
 	// App spec; apply seeds them once into the mutable env store.
 	EnvVarValues map[string]string
+	// ManualEnvVars are a direct deploy's values for the sync: false variables
+	// Manifest leaves without one, as an approval takes them. DeployStack keys
+	// them into EnvVarValues (w34-routine/634).
+	ManualEnvVars []ManualEnvVar
 	// resourceSuffix is the create_new suffix of the Blueprint the manifest
 	// belongs to (w2/m261); empty for adopt and for direct deploys.
 	resourceSuffix string
@@ -310,6 +314,10 @@ type StackResult struct {
 	// BuildSources are the build sources the Blueprint declares (ADR097 §
 	// Blueprints).
 	BuildSources []StackBuildSourceView
+	// RequiredManualEnvVars are the sync: false variables of the services and
+	// build sources a direct deploy created that it was given no value for, as
+	// the plan lists them. They are unset (w34-routine/634).
+	RequiredManualEnvVars []ManualEnvVar
 }
 
 // StackDatabaseView is the minimal managed-Postgres projection a stack deploy
@@ -1013,6 +1021,12 @@ func (s *Service) DeployStack(ctx context.Context, req DeployRequest) (StackResu
 	if req.invalid != nil {
 		return StackResult{}, req.invalid
 	}
+	if len(req.ManualEnvVars) > 0 {
+		if err := checkManualEnvVars(req.ManualEnvVars); err != nil {
+			return StackResult{}, err
+		}
+		req.EnvVarValues = manualEnvVarValues(req.ManualEnvVars)
+	}
 	req.Repo = strings.TrimSpace(req.Repo)
 	if req.Repo != "" && !store.ValidRepo(req.Repo) {
 		return StackResult{}, fmt.Errorf("%w: %s", core.ErrBadRequest, store.RepoRule)
@@ -1036,7 +1050,9 @@ func (s *Service) deployStack(ctx context.Context, req DeployRequest) (StackResu
 		return StackResult{}, err
 	}
 	req.currentActions = plan.Actions
-	return s.deployParsedStack(ctx, req, st, snap)
+	res, err := s.deployParsedStack(ctx, req, st, snap)
+	res.RequiredManualEnvVars = unansweredManualEnvVars(requiredManualEnvVarsFromStack(st, plan.Actions), req.EnvVarValues)
+	return res, err
 }
 
 // listWorkspaceDatabases fetches the workspace-scoped Database snapshot the
@@ -3775,6 +3791,9 @@ func compileStack(req DeployRequest) (parsedStack, BlueprintIR, error) {
 		envVarValues: req.EnvVarValues, declaredServiceNames: declaredNames, blueprintUpdate: req.blueprintUpdate,
 	}, source, ir)
 	if err != nil {
+		return parsedStack{}, BlueprintIR{}, err
+	}
+	if err := refuseUnknownManualEnvVars(requiredManualEnvVarsFromStack(st, nil), req.ManualEnvVars, "a sync: false variable that bexYaml leaves without a value"); err != nil {
 		return parsedStack{}, BlueprintIR{}, err
 	}
 	if err := validateBlueprintEnvVarValues(st, req.EnvVarValues, declaredNames); err != nil {

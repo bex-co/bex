@@ -2129,12 +2129,15 @@ func (s *Service) registerBlueprintRoutes(mux *http.ServeMux) {
 			Branch  *string `json:"branch"`
 			BexYAML string  `json:"bexYaml"`
 			Confirm string  `json:"confirm"`
+			// ManualEnvVars are values for the file's sync: false variables,
+			// as POST /v1/blueprints/{id}/approve takes them.
+			ManualEnvVars []ManualEnvVar `json:"manualEnvVars"`
 		}
 		if err := core.DecodeJSON(r, &body); err != nil {
 			return nil, fmt.Errorf("%w: %v", core.ErrBadRequest, err)
 		}
 		res, err := s.DeployStack(r.Context(), DeployRequest{
-			OwnerID: body.OwnerID, Manifest: body.BexYAML, Confirm: body.Confirm,
+			OwnerID: body.OwnerID, Manifest: body.BexYAML, Confirm: body.Confirm, ManualEnvVars: body.ManualEnvVars,
 		}.of(body.Repo, body.Branch))
 		if err != nil {
 			return nil, err
