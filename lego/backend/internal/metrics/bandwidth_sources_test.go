@@ -373,7 +373,8 @@ func TestBandwidthSourcesRefusals(t *testing.T) {
 		{"an end alone on an empty project", "project=prj-x&endTime=2025-03-08T12:00:00Z", `"message":"end time must be after start time"`, ""},
 		{"an inverted window before the data begins", "resource=web&startTime=2025-03-08T14:00:00Z&endTime=2025-03-08T12:00:00Z", `"message":"end time must be after start time"`, ""},
 		{"an empty window", "resource=web&startTime=2026-11-23T01:00:00Z&endTime=2026-11-23T01:00:00Z", `"message":"end time must be after start time"`, ""},
-		{"too many resources", strings.Join(many, "&"), "at most 30 resources", TooManyResourcesCode},
+		// One service named 31 times is 31, as Render counts it (w6/418).
+		{"too many resources", strings.Join(many, "&"), `"message":"too many resources requested (max 30, got 31)"`, TooManyResourcesCode},
 		{"no resource", "startTime=2026-10-10T15:00:00Z", `"message":"must specify at least one required filter"`, ""},
 	} {
 		rr := httptest.NewRecorder()

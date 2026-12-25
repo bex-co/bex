@@ -675,7 +675,8 @@ func TestWildcardPathCrossSurfaceParity(t *testing.T) {
 // too_many_resources cap and deduplication as REST GET /v1/metrics/filters/path.
 func TestGraphQLMetricsPathFilterSuggestionsResourceCap(t *testing.T) {
 	var reads int
-	svc := newService(nil, nil, sampleApp("web"))
+	names, apps := distinctApps(maxMetricResources + 1)
+	svc := newService(nil, nil, append(apps, sampleApp("web"))...)
 	svc.PathFilterSuggestionsSource = func(_ context.Context, _ PathFilterSuggestionsRequest) ([]string, error) {
 		reads++
 		return []string{"/healthz"}, nil
@@ -698,9 +699,10 @@ func TestGraphQLMetricsPathFilterSuggestionsResourceCap(t *testing.T) {
 		t.Errorf("duplicate serviceIDs executed %d reads, want 1", reads)
 	}
 
-	// 51 serviceIDs fail with too_many_resources and zero Loki reads.
+	// 51 serviceIDs, each counted once, fail with too_many_resources and
+	// zero Loki reads (w6/418).
 	reads = 0
-	over := strings.Repeat(`"web",`, maxMetricResources) + `"web"`
+	over := `"` + strings.Join(names, `","`) + `"`
 	res = graphql.Do(graphql.Params{
 		Schema:        schema,
 		Context:       context.Background(),

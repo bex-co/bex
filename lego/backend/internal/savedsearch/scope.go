@@ -22,8 +22,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-
-	"golang.org/x/sync/errgroup"
+	"sync"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
@@ -156,7 +155,8 @@ type ScopePolicy struct {
 	// ErrMetricsScopeMissing, and their region refusals).
 	RequireProjectForEnvironment bool
 	// MaxResources caps the resolved resource count with 400 `too_many_resources`
-	// (100 for logs, 50 for metrics, 30 for bandwidth-sources).
+	// (100 for logs). The metrics reads cap nothing here: they count once each
+	// resource named is found (metrics.checkResourceCount, w6/418).
 	MaxResources int
 	// Keep filters project/environment resources to the kinds applicable to
 	// the operation when no explicit `resource` list was provided. Nil keeps all.
@@ -359,27 +359,30 @@ const maxConcurrentNamedReads = 8
 // Each resource is answered once, by its id, in the order first named
 // (w37/m923): a service named by its id and by its name is one resource, so
 // its lines and series are read once and a `limit` holds. A refusal is the
-// answer, the first in names' order as a read's is.
+// answer, the first in names' order as a read's is. A name named twice is
+// looked up once, and names are looked up maxConcurrentNamedReads at a time,
+// in order, so none past the window of the first refused is looked up,
+// however long the list (w6/418).
 //
 // They are read whatever regions they name: every resource runs in bex's one
 // data center, so a region partitions nothing (ADR128, w10/m1020), where
 // Render's logs read "all resources must be in the same region" and its
 // metrics answer 400 `multiple_regions` (w8/428).
 func ResolveNamed(ctx context.Context, names []string, resolve func(context.Context, string) (string, error)) ([]string, error) {
+	names = Distinct(names)
 	ids := make([]string, len(names))
-	errs := make([]error, len(names))
-	var g errgroup.Group
-	g.SetLimit(maxConcurrentNamedReads)
-	for i, name := range names {
-		g.Go(func() error {
-			ids[i], errs[i] = resolve(ctx, name)
-			return nil
-		})
-	}
-	_ = g.Wait() // each resource keeps its own error
-	for _, err := range errs {
-		if err != nil {
-			return nil, err
+	for start := 0; start < len(names); start += maxConcurrentNamedReads {
+		window := names[start:min(start+maxConcurrentNamedReads, len(names))]
+		errs := make([]error, len(window))
+		var wg sync.WaitGroup
+		for i, name := range window {
+			wg.Go(func() { ids[start+i], errs[i] = resolve(ctx, name) })
+		}
+		wg.Wait()
+		for _, err := range errs {
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	return Distinct(ids), nil

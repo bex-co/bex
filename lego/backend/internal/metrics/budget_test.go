@@ -26,6 +26,7 @@ import (
 
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/rendertest"
@@ -64,7 +65,7 @@ func TestCheckPointBudget(t *testing.T) {
 
 // budgetService builds a Service whose sources fail the test if any backend
 // read happens — every case below must be refused before backend work.
-func budgetService(t *testing.T) *Service {
+func budgetService(t *testing.T, objs ...client.Object) *Service {
 	t.Helper()
 	svc := newService(
 		func(_ context.Context, _, _ string) ([]PodResourceUsage, error) {
@@ -75,7 +76,7 @@ func budgetService(t *testing.T) *Service {
 			t.Error("request source consulted for an over-budget request")
 			return nil, nil
 		},
-		sampleApp("web"), sampleDatabase("db", false))
+		append([]client.Object{sampleApp("web"), sampleDatabase("db", false)}, objs...)...)
 	svc.DiskUsage = func(_ context.Context, _ DiskUsageRequest) ([]MetricSeries, error) {
 		t.Error("disk source consulted for an over-budget request")
 		return nil, nil
@@ -148,13 +149,12 @@ func TestInvertedWindowRefusedAcrossAllAdapters(t *testing.T) {
 }
 
 func TestMetricsFanOutBudget(t *testing.T) {
-	svc := budgetService(t)
+	// 51 services, each found and counted once, one past Render's cap of 50.
+	overCap, apps := distinctApps(maxMetricResources + 1)
+	svc := budgetService(t, apps...)
 
 	// REST: > 50 resources hits Render's too_many_resources cap (50).
-	v := url.Values{}
-	for i := 0; i < maxMetricResources+1; i++ {
-		v.Add("resource", "web")
-	}
+	v := url.Values{"resource": overCap}
 	rec := serveREST(svc, "/v1/metrics/cpu?"+v.Encode())
 	if rec.Code != 400 || !strings.Contains(rec.Body.String(), TooManyResourcesCode) {
 		t.Errorf("REST >50 resources = %d %q, want 400 %s", rec.Code, rec.Body.String(), TooManyResourcesCode)
@@ -179,7 +179,7 @@ func TestMetricsFanOutBudget(t *testing.T) {
 	if err != nil {
 		t.Fatalf("schema: %v", err)
 	}
-	overCapValues := strings.Repeat(`"web",`, maxMetricResources) + `"web"`
+	overCapValues := `"` + strings.Join(overCap, `","`) + `"`
 	res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(),
 		RequestString: `{ metrics(query: {filters: [{field: "RESOURCE", values: [` + overCapValues + `]}], name: "CPU"}) { series { unit } } }`})
 	if len(res.Errors) == 0 || res.Errors[0].Extensions["code"] != TooManyResourcesCode {
@@ -194,10 +194,6 @@ func TestMetricsFanOutBudget(t *testing.T) {
 
 	// MCP: > 50 resources hits too_many_resources; 11 resources × 10 metricTypes hits fan-out.
 	cs := mcpSession(t, svc)
-	overCap := make([]string, maxMetricResources+1)
-	for i := range overCap {
-		overCap[i] = "web"
-	}
 	result, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_metrics", Arguments: map[string]any{
 		"resource":    overCap,
 		"metricTypes": []string{MetricCPU},

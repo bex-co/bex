@@ -370,8 +370,8 @@ func TestResolveNamed(t *testing.T) {
 		if err != nil || !slices.Equal(got, tc.want) {
 			t.Errorf("ResolveNamed(%v) = %v, %v; want %v", tc.names, got, err, tc.want)
 		}
-		if len(read) != len(tc.names) {
-			t.Errorf("ResolveNamed(%v) authorized %v, want every name", tc.names, read)
+		if len(read) != len(Distinct(tc.names)) {
+			t.Errorf("ResolveNamed(%v) authorized %v, want every name once", tc.names, read)
 		}
 	}
 
@@ -387,6 +387,19 @@ func TestResolveNamed(t *testing.T) {
 		if _, err := resolveNamed(tc.ids...); !errors.Is(err, tc.want) {
 			t.Errorf("%v = %v, want the first refusal %v", tc.ids, err, tc.want)
 		}
+	}
+
+	// A long list is looked up no further than its first refusal, and a
+	// name repeated is looked up once (w6/418).
+	long := []string{"srv-hidden"}
+	for i := range 1000 {
+		long = append(long, fmt.Sprintf("srv-%04d", i), "srv-hidden")
+	}
+	if _, err := resolveNamed(long...); !errors.Is(err, core.ErrNotFound) || len(read) > maxConcurrentNamedReads {
+		t.Errorf("1,001 names after a refused one = %v after %d lookups, want ErrNotFound after at most %d", err, len(read), maxConcurrentNamedReads)
+	}
+	if got, err := resolveNamed(slices.Repeat([]string{"web-ore", "srv-ore"}, 500)...); err != nil || !slices.Equal(got, []string{"srv-ore"}) || len(read) != 2 {
+		t.Errorf("one service named 1,000 times = %v, %v after %v, want srv-ore after 2 lookups", got, err, read)
 	}
 }
 

@@ -19,6 +19,7 @@ package metrics
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -41,8 +42,12 @@ type metricRead struct {
 	// view reads a project's Service Metrics view: every resource its
 	// project lists for one (loadProjectMetricsResources), which the read
 	// filters itself.
-	view         bool
+	view bool
+	// maxResources caps the resources the read reads (checkResourceCount).
 	maxResources int
+	// countRepeats counts a resource named alone twice twice, as Render's
+	// bandwidth-sources does.
+	countRepeats bool
 	// keep is what a read of a whole project or environment reads of it.
 	keep func(savedsearch.Resource) bool
 	// named authorizes the resources a read names alone and answers the ids
@@ -73,6 +78,9 @@ func (s *Service) openMetricRead(ctx context.Context, read metricRead) (savedsea
 	resolved, err := s.loadMetricScope(ctx, read)
 	if err == nil && !resolved.Scoped && read.named != nil {
 		resolved.IDs, err = read.named(ctx, resolved)
+	}
+	if err == nil && !resolved.Scoped {
+		err = read.checkResourceCount(resolved.IDs, read.scope.Resources, false)
 	}
 	if read.scopeFirst {
 		if err != nil {
@@ -173,7 +181,11 @@ func (read metricRead) filter(resolved savedsearch.ResolvedScope) (savedsearch.R
 	case read.view:
 		return resolved, nil
 	case resolved.Scoped:
-		return savedsearch.FilterScope(resolved.WorkspaceID, resolved.Resources, req, read.policy())
+		scoped, err := savedsearch.FilterScope(resolved.WorkspaceID, resolved.Resources, req, read.policy())
+		if err != nil {
+			return scoped, err
+		}
+		return scoped, read.checkResourceCount(scoped.IDs, req.Resources, true)
 	case read.scopeFirst && req.Region != "":
 		return savedsearch.ResolvedScope{}, savedsearch.ErrMetricsRegionAlone
 	case !slices.Equal(req.Resources, read.scope.Resources):
@@ -182,8 +194,38 @@ func (read metricRead) filter(resolved savedsearch.ResolvedScope) (savedsearch.R
 	return resolved, nil
 }
 
+// policy is how savedsearch resolves the read's scope. It caps nothing:
+// Render looks up every resource a read names before it counts them
+// (checkResourceCount).
 func (read metricRead) policy() savedsearch.ScopePolicy {
-	return savedsearch.ScopePolicy{MaxResources: read.maxResources, Keep: read.keep}
+	return savedsearch.ScopePolicy{Keep: read.keep}
+}
+
+// checkResourceCount refuses a read of more than maxResources resources,
+// called once every resource it names is found, so a missing one answers its
+// 404 whatever their number, as Render's do (read live 2026-12-25, w6/418).
+// ids are the resources read and named the values sent. A project or
+// environment counts every value named beside it, repeats included, else
+// every resource it keeps, in Render's `too many resources in scope (max 50,
+// got 51)`; resources named alone count once each (countRepeats aside), in
+// bandwidth-sources' `too many resources requested (max 30, got 31)`.
+func (read metricRead) checkResourceCount(ids, named []string, scoped bool) error {
+	count := len(ids)
+	if (scoped || read.countRepeats) && len(named) > 0 {
+		count = len(named)
+	}
+	if read.maxResources <= 0 || count <= read.maxResources {
+		return nil
+	}
+	where := "requested"
+	if scoped && !read.countRepeats {
+		where = "in scope"
+	}
+	return core.NewBadRequestError(
+		savedsearch.TooManyResourcesCode,
+		fmt.Sprintf("too many resources %s (max %d, got %d)", where, read.maxResources, count),
+		map[string]any{"resources": count, "maxResources": read.maxResources},
+	)
 }
 
 func (read metricRead) argumentsErr(scopeErr error) error {

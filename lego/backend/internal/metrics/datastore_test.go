@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -721,17 +722,25 @@ func TestRESTMultiResourceDatastoreMetrics(t *testing.T) {
 		t.Errorf("empty replication-lag = %d %q, want 200 []", rec.Code, rec.Body.String())
 	}
 
-	// Over-cap resource array (> 50) fails with 400 too_many_resources.
-	var over strings.Builder
+	// One Postgres named 51 times is read once, as Render reads it; 51
+	// Postgres, each found and counted once, fail with 400
+	// too_many_resources (w6/418).
+	repeated := url.Values{"resource": slices.Repeat([]string{pgA}, maxMetricResources+1)}
+	distinct := url.Values{}
+	overObjs := []client.Object{}
 	for i := 0; i <= maxMetricResources; i++ {
-		if i > 0 {
-			over.WriteByte('&')
-		}
-		over.WriteString("resource=" + pgA)
+		id := fmt.Sprintf("dpg-%020d", i)
+		distinct.Add("resource", id)
+		overObjs = append(overObjs, sampleDatabase(id, true))
 	}
+	overSvc := newService(nil, nil, overObjs...)
 	for _, path := range []string{"disk-usage", "disk-capacity", "active-connections", "replication-lag"} {
-		rec := serveREST(svc, "/v1/metrics/"+path+"?"+over.String())
-		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), TooManyResourcesCode) {
+		once := serveREST(svc, "/v1/metrics/"+path+"?resource="+pgA)
+		if rec := serveREST(svc, "/v1/metrics/"+path+"?"+repeated.Encode()); rec.Code != http.StatusOK || rec.Body.String() != once.Body.String() {
+			t.Errorf("%s of one Postgres named 51 times = %d %s, want 200 %s", path, rec.Code, rec.Body, once.Body)
+		}
+		rec := serveREST(overSvc, "/v1/metrics/"+path+"?"+distinct.Encode())
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"message":"too many resources requested (max 50, got 51)"`) {
 			t.Errorf("over-cap %s = %d %s, want 400 %s", path, rec.Code, rec.Body, TooManyResourcesCode)
 		}
 	}

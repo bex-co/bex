@@ -220,7 +220,8 @@ func TestMCPGetMetricsUnscopedDedupeAndCap(t *testing.T) {
 		reads++
 		return []PodResourceUsage{{Pod: app + "-0", CPUCores: 0.2, MemoryBytes: 1024}}, nil
 	}
-	svc := newService(resourceSrc, nil, sampleApp("web"))
+	over, apps := distinctApps(maxMetricResources + 1)
+	svc := newService(resourceSrc, nil, append(apps, sampleApp("web"))...)
 	cs := mcpSession(t, svc)
 	ctx := context.Background()
 
@@ -244,12 +245,9 @@ func TestMCPGetMetricsUnscopedDedupeAndCap(t *testing.T) {
 		t.Errorf("duplicate [web, web] decoded = %+v, want single web cpu_usage response", one)
 	}
 
-	// 51 resources refuse with too_many_resources before any backend read.
+	// 51 resources, each found and counted once, refuse with
+	// too_many_resources before any backend read (w6/418).
 	reads = 0
-	over := make([]string, maxMetricResources+1)
-	for i := range over {
-		over[i] = "web"
-	}
 	res, err = cs.CallTool(ctx, &mcp.CallToolParams{
 		Name: "get_metrics",
 		Arguments: map[string]any{

@@ -56,8 +56,8 @@ type ProjectResources interface {
 
 // maxMetricResources is Render's per-request resource cap on every /metrics/*
 // endpoint except bandwidth-sources (which caps at 30), enforced with 400
-// `too_many_resources` whether named via `resource` or expanded from
-// `project`/`environment` (w4/m596).
+// `too_many_resources` once every resource named is found (w4/m596, w6/418,
+// checkResourceCount).
 const maxMetricResources = 50
 
 // keepMetricResource reports whether a resource of r's kind applies to metric

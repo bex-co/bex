@@ -77,6 +77,18 @@ func sampleApp(name string) *appv1alpha1.App {
 	}
 }
 
+// distinctApps is n services named web-00, web-01, …: a read of more
+// resources than a cap takes, each found and counted once (w6/418).
+func distinctApps(n int) ([]string, []client.Object) {
+	names := make([]string, n)
+	objs := make([]client.Object, n)
+	for i := range names {
+		names[i] = fmt.Sprintf("web-%02d", i)
+		objs[i] = sampleApp(names[i])
+	}
+	return names, objs
+}
+
 func podFor(app, name string) *corev1.Pod {
 	return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
 		Name: name, Namespace: "default", Labels: map[string]string{core.PodLabelApp: app},

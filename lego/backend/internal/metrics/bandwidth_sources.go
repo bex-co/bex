@@ -70,7 +70,8 @@ const LabelService = "service"
 // window is a 400, as Render's spec says.
 var bandwidthSourcesSince = time.Date(2025, time.March, 9, 0, 0, 0, 0, time.UTC)
 
-// maxBandwidthSourceResources is Render's cap (error code too_many_resources).
+// maxBandwidthSourceResources is Render's cap, a resource named twice counted
+// twice (error code too_many_resources, w6/418).
 const maxBandwidthSourceResources = 30
 
 // TooManyResourcesCode is Render's errorCode when a metrics read exceeds its
@@ -195,6 +196,7 @@ func (s *Service) bandwidthSources(r *http.Request) (any, error) {
 	resolved, err := s.openMetricRead(r.Context(), metricRead{
 		scope:        scopeReq,
 		maxResources: maxBandwidthSourceResources,
+		countRepeats: true,
 		keep:         keepMetricResource(MetricBandwidth),
 		named:        s.namedResources,
 		arguments:    instanceArguments(parseErr, false, v, scopeReq),
