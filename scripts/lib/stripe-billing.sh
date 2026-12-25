@@ -5,7 +5,7 @@
 # bex_stripe_require_key_for MODE KEY — MODE is "read-only", "mutating" or
 # "repair". Test keys always pass. Live keys pass only for read-only callers
 # carrying the explicit BEX_STRIPE_ALLOW_LIVE=1 go-live decision (w4/m81 t005),
-# so post-cutover drift is observable, and for a bulk repair carrying its own
+# so post-cutover drift is observable, and for a bulk retry carrying its own
 # BEX_STRIPE_ALLOW_LIVE_REPAIR=1 decision (w9/m1191); other mutating tooling
 # refuses live keys unconditionally (a misfired mutation bills real money).
 bex_stripe_require_key_for() {

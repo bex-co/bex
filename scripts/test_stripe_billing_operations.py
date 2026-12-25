@@ -242,7 +242,7 @@ class RepairAllTest(unittest.TestCase):
             self.plane.resolved[0][1],
         )
         # What is left of the class is exactly the rows to acknowledge.
-        result = self.repair_all("acknowledge", APPLY="1", BEX_STRIPE_SECRET_KEY="rk_test_offline")
+        result = self.repair_all("acknowledge", APPLY="1")
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertIn("applied: acknowledge 10 issues", result.stdout)
         self.assertEqual({f"tx{n:05d}" for n in range(240, 250)}, {r[0] for r in self.plane.resolved[240:]})
@@ -269,6 +269,25 @@ class RepairAllTest(unittest.TestCase):
         allowed = self.repair_all(APPLY="1", BEX_STRIPE_SECRET_KEY="rk_live_offline", BEX_STRIPE_ALLOW_LIVE_REPAIR="1")
         self.assertEqual(0, allowed.returncode, allowed.stderr)
         self.assertEqual(240, len(self.plane.resolved))
+
+    def test_an_acknowledgement_needs_no_stripe_key(self):
+        # It closes the issue in bex-api and sends nothing to Stripe, so
+        # neither the key nor the live-repair switch of a retry applies.
+        dry = self.repair_all("acknowledge")
+        self.assertEqual(0, dry.returncode, dry.stderr)
+        self.assertIn("DRY RUN: would acknowledge 250 issues", dry.stdout)
+        self.assertEqual([], self.plane.resolved)
+        applied = self.repair_all("acknowledge", APPLY="1")
+        self.assertEqual(0, applied.returncode, applied.stderr)
+        self.assertIn("applied: acknowledge 250 issues", applied.stdout)
+        body = {"action": "acknowledge", "actor": "ops", "reason": "values fitted to 15 digits"}
+        self.assertEqual([body] * 250, [r[1] for r in self.plane.resolved])
+        self.assertNotIn("tx00250", {r[0] for r in self.plane.resolved})
+
+    def test_a_live_key_in_the_shell_does_not_block_an_acknowledgement(self):
+        result = self.repair_all("acknowledge", APPLY="1", BEX_STRIPE_SECRET_KEY="rk_live_offline")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual({"acknowledge"}, {r[1]["action"] for r in self.plane.resolved})
 
     def test_stops_at_the_first_unexpected_answer(self):
         self.plane.fail_with[self.retryable[2]["transactionId"]] = 409

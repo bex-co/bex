@@ -285,12 +285,12 @@ APPLY=1 scripts/stripe-billing-reconcile.sh repair TRANSACTION_ID mark_repaired 
 ```bash
 scripts/stripe-billing-reconcile.sh repair-all permanent_reject invalid_request_error retry OPERATOR "values fitted to 15 digits" sandbox_cpu_seconds,sandbox_memory_gb_seconds
 APPLY=1 BEX_STRIPE_SECRET_KEY=rk_test_... scripts/stripe-billing-reconcile.sh repair-all permanent_reject invalid_request_error retry OPERATOR "values fitted to 15 digits"
-scripts/stripe-billing-reconcile.sh repair-all permanent_reject invalid_request_error acknowledge OPERATOR "past the 34-day horizon"
+APPLY=1 scripts/stripe-billing-reconcile.sh repair-all permanent_reject invalid_request_error acknowledge OPERATOR "past the 34-day horizon"
 ```
 
 - It works oldest hour first, prints counts and the oldest and newest window (never a workspace id), and stops at the first answer it did not expect.
 - `retry` skips every row whose hour is within an hour of the 34-day horizon, since an hourly emitter run could no longer pick it up. It lists those rows for `acknowledge`. Once the retry has run, the class's remaining open rows are exactly those, so `repair-all … acknowledge` closes them.
-- It is a dry run unless `APPLY=1`. Applying needs `BEX_STRIPE_SECRET_KEY`, the key of the account the target bex-api bills, so a live repair is told from a test one. A live key also needs `BEX_STRIPE_ALLOW_LIVE_REPAIR=1`, the go-ahead for that one repair: a misfired re-emission bills real money.
+- It is a dry run unless `APPLY=1`. Applying a `retry` needs `BEX_STRIPE_SECRET_KEY`, the key of the account the target bex-api bills, so a live repair is told from a test one. A live key also needs `BEX_STRIPE_ALLOW_LIVE_REPAIR=1`, the go-ahead for that one repair: a misfired re-emission bills real money. Applying an `acknowledge` needs no Stripe key, because it only closes the issues in bex-api.
 
 ### When `BillingPermanentRejectGrowing` pages
 

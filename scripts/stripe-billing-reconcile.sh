@@ -4,9 +4,11 @@
 # explicit BEX_STRIPE_ALLOW_LIVE=1 go-live decision (w4/m81 t005). `repair` is
 # dry-run unless APPLY=1 and refuses live keys unconditionally — a misfired
 # re-emission bills real money. `repair-all` works one class of open issues
-# oldest first and is dry-run unless APPLY=1; applying it needs the key of the
-# account the target bex-api bills, and a live one also needs the separate
-# BEX_STRIPE_ALLOW_LIVE_REPAIR=1 decision (w9/m1191).
+# oldest first and is dry-run unless APPLY=1. Applying a `retry` needs the key
+# of the account the target bex-api bills, and a live one also needs the
+# separate BEX_STRIPE_ALLOW_LIVE_REPAIR=1 decision (w9/m1191). Applying an
+# `acknowledge` needs no key: it only closes the issue in bex-api and sends
+# nothing to Stripe.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=scripts/lib/stripe-billing.sh
@@ -148,10 +150,12 @@ case "$command_name" in
       echo "DRY RUN: would $action $(wc -l <"$tmp_dir/act.jsonl" | tr -d ' ') issues as actor=$actor; set APPLY=1 to apply"
       exit 0
     fi
-    # The key of the account the target bex-api bills says whether this
-    # repair is live; repair-all does not run blind.
-    [ -n "${BEX_STRIPE_SECRET_KEY:-}" ] || { echo "error: APPLY=1 needs BEX_STRIPE_SECRET_KEY, the key of the account the target bex-api bills, to tell a live repair from a test one" >&2; exit 2; }
-    bex_stripe_require_key_for repair "$BEX_STRIPE_SECRET_KEY" || exit 2
+    # A retry sends the rows to Stripe again, and the key of the account the
+    # target bex-api bills says whether that is live, so it does not run blind.
+    if [ "$action" = retry ]; then
+      [ -n "${BEX_STRIPE_SECRET_KEY:-}" ] || { echo "error: APPLY=1 retry needs BEX_STRIPE_SECRET_KEY, the key of the account the target bex-api bills, to tell a live repair from a test one" >&2; exit 2; }
+      bex_stripe_require_key_for repair "$BEX_STRIPE_SECRET_KEY" || exit 2
+    fi
     body="$(jq -cn --arg action "$action" --arg actor "$actor" --arg reason "$reason" '{action:$action,actor:$actor,reason:$reason}')"
     done_count=0
     while IFS= read -r transaction_id; do
