@@ -181,7 +181,8 @@ var errRelayedForbidden = core.ForbiddenSentence("forbidden")
 // it forwards the call, so it answers before any 400 of the read. A refusal
 // the read answers in Render's REST sentence (core.IsBadRequestSentence) is
 // relayed: the window's, a scope that names nothing or a region without a
-// project (savedsearch.IsScopeMissing), a region none of the scope's
+// project (savedsearch.IsScopeMissing), resources of two workspaces
+// (errResourcesOfTwoWorkspaces, w6/413), a region none of the scope's
 // resources are in, an instance id. bex's own words, a refusal with a code of
 // its own (a key's grant, a missing sandbox) and the CLI's sentence for a
 // region outside Render's keep their text.
@@ -272,18 +273,23 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		}
 		// The scope resolves (and authorizes) before the filters are judged,
 		// so an unauthorized caller reads the scope's refusal instead of an
-		// argument's 400.
+		// argument's 400. Render's handler forwards the call to /v1/logs with
+		// the workspace it names or selects as ownerId, which reads a
+		// resource named by its id in its own workspace, so a resource of
+		// another of the caller's workspaces reads, and resources of two
+		// answer the read's 400, relayed (read live 2026-12-25, w6/413).
 		ctx = core.WithRequestMemo(core.WithAuditVerb(ctx, AuditVerbQueryLogs))
 		own, ownErr := in.query()
 		resolved, q, err := s.openLogRead(ctx, logRead{
-			scope:     in.scope(),
-			filters:   in.scopeQuery(),
-			arguments: s.mcpArguments(own, ownErr),
+			scope:          in.scope(),
+			filters:        in.scopeQuery(),
+			arguments:      s.mcpArguments(own, ownErr),
+			byOwnWorkspace: true,
 		})
 		if err != nil {
 			return nil, renderLogList{}, relayedRefusal(err, ownErr)
 		}
-		page, err := s.readLogPage(ctx, resolved.IDs, q)
+		page, err := s.readLogPage(inResourcesWorkspace(ctx, resolved), resolved.IDs, q)
 		if err != nil {
 			return nil, renderLogList{}, relayedRefusal(err, nil)
 		}
@@ -318,17 +324,19 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			return nil, nil, relayedRefusal(err, ownErr)
 		}
 		// The scope resolves (and authorizes) before the filters are judged,
-		// as in list_logs.
+		// and a resource named by its id reads in its own workspace, as in
+		// list_logs.
 		ctx = core.WithRequestMemo(core.WithAuditVerb(ctx, AuditVerbLogLabelValues))
 		resolved, q, err := s.openLogRead(ctx, logRead{
-			scope:     in.scope(),
-			filters:   in.scopeQuery(),
-			arguments: s.mcpArguments(own, ownErr),
+			scope:          in.scope(),
+			filters:        in.scopeQuery(),
+			arguments:      s.mcpArguments(own, ownErr),
+			byOwnWorkspace: true,
 		})
 		if err != nil {
 			return nil, nil, relayedRefusal(err, ownErr)
 		}
-		all, err := s.queryLogLabelValues(ctx, resolved, in.Label, q)
+		all, err := s.queryLogLabelValues(inResourcesWorkspace(ctx, resolved), resolved, in.Label, q)
 		if err != nil {
 			return nil, nil, relayedRefusal(err, nil)
 		}

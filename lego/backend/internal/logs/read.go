@@ -19,6 +19,7 @@ package logs
 import (
 	"context"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/savedsearch"
 )
 
@@ -44,7 +45,8 @@ type logRead struct {
 	// byOwnWorkspace reads each resource named by its id with no project in
 	// its own workspace, whatever workspace ctx names, and refuses resources
 	// of two workspaces, as Render's REST reads do (resolveNamedResources,
-	// w6/398). The scope's WorkspaceID is then theirs, which the read names
+	// w6/398), and its MCP logs tools, which forward a call to them (w6/413).
+	// The scope's WorkspaceID is then theirs, which the read names
 	// (inResourcesWorkspace).
 	byOwnWorkspace bool
 	// arguments judges the read's arguments once its scope holds and answers
@@ -91,4 +93,18 @@ func (s *Service) openLogRead(ctx context.Context, read logRead) (savedsearch.Re
 		q.mixedResources, q.projectScope = scoped.mixedResources, scoped.projectScope
 	}
 	return resolved, q, nil
+}
+
+// inResourcesWorkspace is ctx naming the workspace the resources a read
+// names with no project are in (logRead.byOwnWorkspace), so the read runs
+// there as if the call had named it: REST's ownerId, or the workspace an MCP
+// call names or selects. A project's or environment's read, one whose
+// resources are in no workspace, and one whose ctx names none keep ctx: with
+// none named (an MCP caller of one workspace, an API key) each resource is
+// read where it was authorized already.
+func inResourcesWorkspace(ctx context.Context, resolved savedsearch.ResolvedScope) context.Context {
+	if _, named := core.WorkspaceFrom(ctx); resolved.Scoped || !named {
+		return ctx
+	}
+	return core.WithWorkspace(ctx, resolved.WorkspaceID)
 }

@@ -338,17 +338,6 @@ func restNamedRefusal(resource string) error {
 	return core.BadRequestSentence("unknown resource type for logs" + core.RepeatedID(": ", resource))
 }
 
-// inResourcesWorkspace is ctx naming the workspace the resources a read
-// names with no project are in (logRead.byOwnWorkspace), so the read runs
-// there as if ownerId had named it; a project's or environment's read, and
-// one whose resources are in no workspace, keep ctx.
-func inResourcesWorkspace(ctx context.Context, resolved savedsearch.ResolvedScope) context.Context {
-	if resolved.Scoped {
-		return ctx
-	}
-	return core.WithWorkspace(ctx, resolved.WorkspaceID)
-}
-
 // logsQuery serves GET /v1/logs — a historical query across App, managed
 // Postgres, Key Value, or a whole project/environment, matching Render's
 // resource/project/environment/region contract.
