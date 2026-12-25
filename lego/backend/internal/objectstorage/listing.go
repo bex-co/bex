@@ -161,6 +161,26 @@ func (s *Service) ListS3(ctx context.Context, workspaceID string, b store.Object
 	if err != nil {
 		return ListResult{}, fmt.Errorf("list objects: %w", err)
 	}
+	// readPages accumulates every fetch below for the egress accounting.
+	readPages := []DelimitedPage{page}
+	// A page resuming past a common prefix can end on that same prefix again,
+	// folded from a key sorting after "<prefix><maxRune>": that entry is the
+	// page's only one (entries after it would sort later and be Last), the
+	// skip filter drops it, and a token minted from it resumes behind it —
+	// the listing repeats the prefix forever. Fetch once wider so the entry
+	// after the prefix is on the page and Last moves past it. One wider
+	// fetch always suffices (the folded prefix is one entry), and at
+	// ListMaxLimit a store that fills its pages cannot return the lone
+	// folded prefix truncated, so the loop stops there.
+	for skip != "" && page.Truncated && strings.TrimPrefix(page.Last, base) == skip &&
+		slices.Contains(page.CommonPrefixes, page.Last) && maxKeys < ListMaxLimit {
+		maxKeys++
+		page, err = st.ListDelimited(ctx, base+req.Prefix, req.Delimiter, after, maxKeys)
+		if err != nil {
+			return ListResult{}, fmt.Errorf("list objects: %w", err)
+		}
+		readPages = append(readPages, page)
+	}
 	out := ListResult{Truncated: page.Truncated, Objects: make([]ObjectItem, 0, len(page.Objects))}
 	for _, o := range page.Objects {
 		key := strings.TrimPrefix(o.Key, base)
@@ -176,12 +196,19 @@ func (s *Service) ListS3(ctx context.Context, workspaceID string, b store.Object
 	}
 	if page.Truncated && page.Last != "" {
 		last := strings.TrimPrefix(page.Last, base)
-		out.NextToken, out.NextMarker = EncodeListToken(slices.Contains(out.CommonPrefixes, last), last), last
+		// The token's kind names the page's last entry as Wasabi returned it,
+		// not as the skip filter left it, so a filtered common prefix still
+		// tokens as a prefix (past "<prefix><maxRune>"), never as a key
+		// behind it.
+		out.NextToken, out.NextMarker = EncodeListToken(slices.Contains(page.CommonPrefixes, page.Last), last), last
 	}
-	// What the listing read is Wasabi's egress, listed or not.
-	wasabiObjects := page.Objects
-	for _, p := range page.CommonPrefixes {
-		wasabiObjects = append(wasabiObjects, ObjectInfo{Key: p})
+	// What the listing read is Wasabi's egress, listed or not: every fetch.
+	var wasabiObjects []ObjectInfo
+	for _, read := range readPages {
+		wasabiObjects = append(wasabiObjects, read.Objects...)
+		for _, p := range read.CommonPrefixes {
+			wasabiObjects = append(wasabiObjects, ObjectInfo{Key: p})
+		}
 	}
 	s.RecordEgress(ctx, workspaceID, listResponseBytes(base+req.Prefix, wasabiObjects))
 	return out, nil
