@@ -432,6 +432,10 @@ const zhWorkspaces: Record<string, string> = {
   "workspaces.planBlockerWorkspacesTitle": "工作区过多。",
   "workspaces.planBlockerWorkspaces": "{plan} 不支持多个工作区。",
   "workspaces.planBlockerUpdateWorkspaces": "更新工作区",
+  "workspaces.planBlockerOwnerTitle": "只有所有者可以更改组织的套餐。",
+  "workspaces.planBlockerOwner":
+    "此工作区的套餐就是组织的套餐。请联系组织所有者进行更改。",
+  "workspaces.planBlockerViewOrgMembers": "查看组织成员",
   "workspaces.planBlockerRolesTitle": "使用不可用角色时无法降级",
   "workspaces.planBlockerRolesOne":
     "{plan} 不支持 {roles} 角色。要降级工作区，请先将受影响的团队成员和待处理邀请改为 Developer 或 Admin。",

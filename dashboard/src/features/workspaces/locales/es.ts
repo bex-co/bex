@@ -563,6 +563,11 @@ const esWorkspaces: Record<string, string> = {
   "workspaces.planBlockerWorkspacesTitle": "Demasiados workspaces.",
   "workspaces.planBlockerWorkspaces": "{plan} no admite más de un workspace.",
   "workspaces.planBlockerUpdateWorkspaces": "Actualizar workspaces",
+  "workspaces.planBlockerOwnerTitle":
+    "Solo los propietarios pueden cambiar el plan de la organización.",
+  "workspaces.planBlockerOwner":
+    "El plan de este espacio de trabajo es el de la organización. Pide a un propietario de la organización que lo cambie.",
+  "workspaces.planBlockerViewOrgMembers": "Ver los miembros de la organización",
   "workspaces.planBlockerRolesTitle":
     "No se puede cambiar a un plan inferior mientras se usan roles no disponibles",
   "workspaces.planBlockerRolesOne":

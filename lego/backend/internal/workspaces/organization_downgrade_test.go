@@ -19,7 +19,9 @@ package workspaces
 import (
 	"context"
 	"errors"
+	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -28,6 +30,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/bex-co/bex/lego/backend/internal/twofactor"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -246,6 +249,7 @@ func seedOrgForDowngrade(t *testing.T, st *downgradeOrgFakeStore, svc *Service, 
 	ten.Plan = plan
 	ten.OrganizationID = o.ID
 	st.tenants[primary.ID] = ten
+	st.orgMembers[o.ID] = []store.OrganizationMember{{OrganizationID: o.ID, Subject: "user-a", Role: store.OrgRoleOwner}}
 
 	var secondaries []WorkspaceView
 	for _, name := range extraSecondaries {
@@ -260,6 +264,141 @@ func seedOrgForDowngrade(t *testing.T, st *downgradeOrgFakeStore, svc *Service, 
 		secondaries = append(secondaries, sec)
 	}
 	return o, primary, secondaries
+}
+
+// An org's plan is its Owners' to change, whichever way it moves and whatever
+// credential asks: an Admin of the primary who is an org Member is refused, by
+// session, bex CLI and API key, nothing changes, and the plan page is given that
+// one reason. An Owner's credentials pass, and in an org with no Owner the
+// primary's Admin's do.
+func TestChangeOrganizationPlan_IsItsOwners(t *testing.T) {
+	changes := []struct{ from, to string }{
+		{store.PlanEnterprise, store.PlanScale},
+		{store.PlanScale, store.PlanEnterprise},
+		{store.PlanScale, store.PlanPro},
+	}
+	credentials := map[string]func(subject string) context.Context{
+		"session": ctxAs,
+		"bex CLI": asPlatformClient,
+		"API key": func(subject string) context.Context { return ctxAsMachine("key-" + subject) },
+	}
+	fixture := func(t *testing.T, from string, owners ...string) (*downgradeOrgFakeStore, *Service, store.Organization, string) {
+		t.Helper()
+		st := newDowngradeOrgFakeStore()
+		svc := allowSvc(st, &fakeGranter{}, nil, nil)
+		svc.Base.PlatformClients = coretest.PlatformClients{"bex-cli": true}
+		svc.EnterpriseEntitlement = &subjectEntitlement{allowedSubjects: map[string]bool{"user-a": true, "user-b": true}}
+		o, primary, _ := seedOrgForDowngrade(t, st, svc, from)
+		st.members[primary.ID] = append(st.members[primary.ID], store.TenantMember{TenantID: primary.ID, Subject: "user-b", Role: "admin"})
+		st.orgMembers[o.ID] = nil
+		for _, subject := range []string{"user-a", "user-b"} {
+			bindAPIKey(svc.Base, st.fakeStore, primary.ID, "key-"+subject, subject)
+			role := store.OrgRoleMember
+			if slices.Contains(owners, subject) {
+				role = store.OrgRoleOwner
+			}
+			st.orgMembers[o.ID] = append(st.orgMembers[o.ID], store.OrganizationMember{OrganizationID: o.ID, Subject: subject, Role: role})
+		}
+		return st, svc, o, primary.ID
+	}
+	for _, change := range changes {
+		for credential, as := range credentials {
+			t.Run(change.from+" to "+change.to+" by "+credential, func(t *testing.T) {
+				st, svc, o, primary := fixture(t, change.from, "user-a")
+				members := len(st.orgMembers[o.ID])
+
+				if _, err := svc.ChangePlan(as("user-b"), primary, change.to); !isCoded(err, core.ErrForbidden, core.CodeOrganizationPlanOwnerRequired) {
+					t.Fatalf("a Member's change = %v, want %s", err, core.CodeOrganizationPlanOwnerRequired)
+				}
+				if got, ok := st.orgs[o.ID]; !ok || got != o || len(st.orgMembers[o.ID]) != members || st.tenants[primary].Plan != change.from {
+					t.Fatalf("a refused change left the org at %+v (there: %v), its primary on %s", got, ok, st.tenants[primary].Plan)
+				}
+				blockers, err := svc.PlanChangeBlockers(as("user-b"), primary, change.to)
+				if err != nil || len(blockers) != 1 || blockers[0].Kind != core.PreconditionOrganizationOwner || blockers[0].Items == nil {
+					t.Fatalf("a Member's blockers = %+v, %v, want %s alone", blockers, err, core.PreconditionOrganizationOwner)
+				}
+
+				if blockers, err := svc.PlanChangeBlockers(as("user-a"), primary, change.to); err != nil || len(blockers) != 0 {
+					t.Fatalf("the Owner's blockers = %+v, %v, want none", blockers, err)
+				}
+				if got, err := svc.ChangePlan(as("user-a"), primary, change.to); err != nil || got.Plan != change.to {
+					t.Fatalf("the Owner's change = %q, %v, want %s", got.Plan, err, change.to)
+				}
+			})
+			t.Run(change.from+" to "+change.to+" with no Owner by "+credential, func(t *testing.T) {
+				_, svc, _, primary := fixture(t, change.from)
+				if blockers, err := svc.PlanChangeBlockers(as("user-b"), primary, change.to); err != nil || len(blockers) != 0 {
+					t.Fatalf("the Admin's blockers = %+v, %v, want none", blockers, err)
+				}
+				if got, err := svc.ChangePlan(as("user-b"), primary, change.to); err != nil || got.Plan != change.to {
+					t.Fatalf("the Admin's change = %q, %v, want %s", got.Plan, err, change.to)
+				}
+			})
+		}
+	}
+}
+
+// An org's primary is downgraded, never deleted, by any person: alone or with
+// secondaries, the answer says to downgrade first and the org stands. The
+// operators' delete still takes a lone one down, and a deleted account's own
+// workspace still goes with it.
+func TestDelete_RefusesAnOrganizationsPrimary(t *testing.T) {
+	fixture := func(t *testing.T, secondaries ...string) (*downgradeOrgFakeStore, *Service, store.Organization, []WorkspaceView) {
+		t.Helper()
+		st := newDowngradeOrgFakeStore()
+		svc := allowSvc(st, &fakeGranter{}, &fakeRevoker{}, nil)
+		o, primary, extra := seedOrgForDowngrade(t, st, svc, store.PlanScale, secondaries...)
+		return st, svc, o, append([]WorkspaceView{primary}, extra...)
+	}
+	for name, secondaries := range map[string][]string{"alone": nil, "with a secondary": {"beta"}} {
+		t.Run(name, func(t *testing.T) {
+			st, svc, o, ws := fixture(t, secondaries...)
+			err := svc.Delete(ctxAs("user-a"), ws[0].ID, DeleteConfirmation("acme"))
+			if !isCoded(err, core.ErrConflict, core.CodeOrganizationPrimaryDelete) || !strings.Contains(err.Error(), "downgrade it to Pro or Hobby first") {
+				t.Fatalf("deleting the primary = %v, want %s naming the downgrade", err, core.CodeOrganizationPrimaryDelete)
+			}
+			if got, ok := st.orgs[o.ID]; !ok || got != o || len(st.tenants) != len(ws) || len(svc.Revoker.(*fakeRevoker).revoked) != 0 {
+				t.Fatalf("a refused delete left the org at %+v (there: %v) and %d workspaces, revoked %v", got, ok, len(st.tenants), svc.Revoker.(*fakeRevoker).revoked)
+			}
+		})
+	}
+	t.Run("a secondary is still deleted", func(t *testing.T) {
+		st, svc, _, ws := fixture(t, "beta")
+		if err := svc.Delete(ctxAs("user-a"), ws[1].ID, DeleteConfirmation("beta")); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := st.tenants[ws[1].ID]; ok {
+			t.Fatal("the secondary survived its delete")
+		}
+	})
+	operatorDelete := func(svc *Service, primary string) int {
+		body := `{"workspace":"` + primary + `","confirmation":"` + DeleteConfirmation("acme") + `"}`
+		return postOperatorDelete(OperatorDeleteHandler(svc, "cp-token"), "cp-token", body)
+	}
+	t.Run("the operators' delete", func(t *testing.T) {
+		st, svc, _, ws := fixture(t)
+		if got := operatorDelete(svc, ws[0].ID); got != http.StatusNoContent {
+			t.Fatalf("status %d, want 204", got)
+		}
+		if _, ok := st.tenants[ws[0].ID]; ok {
+			t.Fatal("the primary survived the operators' delete")
+		}
+	})
+	t.Run("the operators' delete with a secondary", func(t *testing.T) {
+		st, svc, _, ws := fixture(t, "beta")
+		if got := operatorDelete(svc, ws[0].ID); got != http.StatusConflict || len(st.tenants) != len(ws) {
+			t.Fatalf("status %d with %d workspaces left, want 409 and both", got, len(st.tenants))
+		}
+	})
+	t.Run("a deleted account's own workspace", func(t *testing.T) {
+		st, svc, _, ws := fixture(t)
+		if err := (AccountTeardown{Service: svc}).Delete(context.Background(), ws[0].ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := st.tenants[ws[0].ID]; ok {
+			t.Fatal("the workspace survived its only person's account deletion")
+		}
+	})
 }
 
 func TestChangeOrganizationPlan_EnterpriseToScaleSkipsBillingAndPaymentGates(t *testing.T) {

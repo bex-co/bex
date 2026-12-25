@@ -21,6 +21,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 )
 
 // changeWorkspacePlan is GraphQL-only by design (workspaces/graphql.go: Render's
@@ -36,6 +38,7 @@ import (
 func changePlanErr(t *testing.T, st *fakeWSStore, tenantID, plan string) string {
 	t.Helper()
 	base := serverBase(t, st)
+	base.KeyCreators = coretest.KeyCreators{"client-1": "client-1"} // the export class asks who a key acts for
 	h, _ := serverWith(t, base, Deps{WorkspaceStore: st})
 
 	q := fmt.Sprintf(`mutation { changeWorkspacePlan(id: %q, plan: %q) { id plan } }`, tenantID, plan)

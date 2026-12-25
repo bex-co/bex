@@ -397,7 +397,7 @@ func TestOrganizationsE2E(t *testing.T) {
 	}
 
 	// The downgrade is refused, naming each unmet precondition; the primary
-	// cannot be deleted before its secondaries.
+	// is downgraded, never deleted.
 	out := e.gql(alice, fmt.Sprintf(`mutation { changeWorkspacePlan(id: %q, plan: "pro") { id } }`, acme.ID))
 	if graphqlCode(out) != core.CodeOrganizationDowngradeBlocked {
 		t.Fatalf("downgrade with preconditions = %v", out)
@@ -406,7 +406,7 @@ func TestOrganizationsE2E(t *testing.T) {
 	if !slices.Equal(kinds, []string{"secondary_workspaces", "member_roles"}) {
 		t.Fatalf("downgrade preconditions = %v, want the secondaries and bob's Billing role", kinds)
 	}
-	e.refused(alice, fmt.Sprintf(`mutation { deleteWorkspace(id: %q, confirmation: %q) }`, acme.ID, workspaces.DeleteConfirmation(acme.Label())), core.CodeOrganizationPrimaryHasWorkspaces)
+	e.refused(alice, fmt.Sprintf(`mutation { deleteWorkspace(id: %q, confirmation: %q) }`, acme.ID, workspaces.DeleteConfirmation(acme.Label())), core.CodeOrganizationPrimaryDelete)
 
 	// The org log is the Owner's: it lists the org's events, and no
 	// workspace log carries them. REST asked for bex's own events too and
@@ -493,6 +493,149 @@ func TestOrganizationsE2E(t *testing.T) {
 	}
 	if ms, _ := e.st.ListTenantMembers(ctx, acme.ID); len(ms) != 2 {
 		t.Fatalf("acme's members after the downgrade = %+v", ms)
+	}
+}
+
+// through is id signed in through an OAuth client, holding every capability a
+// connected agent is granted.
+func through(id core.Identity, clientID string, platform bool) core.Identity {
+	id.Method, id.ClientID, id.PlatformClient = core.MethodOAuth2, clientID, platform
+	id.CanonicalScopes = connectedAgent().CanonicalScopes
+	return id
+}
+
+// TestOrganizationPlanIsItsOwnersE2E walks who may change an org's plan, on a
+// real Postgres and OpenFGA: the Owner, by session and by API key; no connected
+// app; not an Admin of the primary who is an org Member, by session, bex CLI or
+// API key; and, in an org with no Owner, that Admin. Nobody deletes the primary.
+// Whatever is refused leaves the org, its members and every sign-in rule as
+// they were.
+func TestOrganizationPlanIsItsOwnersE2E(t *testing.T) {
+	keys := &creatorKeys{run: uniqueRunSuffix(), keys: map[string]apikeys.APIKey{}}
+	e := newOrgE2E(t, func(base *core.Base, deps *Deps) {
+		base.KeyCreators = keys
+		base.KeyGrants = base.Workspace.(core.KeyGrantResolver)
+		base.PlatformClients = coretest.PlatformClients{"bex-cli": true}
+		deps.APIKeys = keys
+		deps.KeyBinder = base.Workspace.(apikeys.KeyBinder)
+	})
+	ctx := context.Background()
+	alice, bob := e.person("alice"), e.person("bob")
+
+	changePlan := func(workspaceID, plan string) string {
+		return fmt.Sprintf(`mutation { changeWorkspacePlan(id: %q, plan: %q) { plan organization { id } } }`, workspaceID, plan)
+	}
+	// newOrg is an Enterprise org alice owns with every sign-in rule on, whose
+	// primary bob is an Admin of and an org Member; and a key each made there.
+	newOrg := func(name string) (primary store.Tenant, orgID string, keys map[string]core.Identity) {
+		t.Helper()
+		primary, err := e.st.CreateWorkspace(ctx, name+"-"+e.stamp, store.PlanPro, alice.Subject)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = e.st.DeleteTenant(context.Background(), primary.ID) })
+		if err := e.fga.(workspaces.WorkspaceGranter).GrantWorkspaceAdmin(ctx, primary.ID, "user:"+alice.Subject); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.st.AddMember(ctx, bob.Subject, primary.ID, "admin"); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.fga.(members.RoleGranter).GrantWorkspaceRole(ctx, primary.ID, "user:"+bob.Subject, "admin"); err != nil {
+			t.Fatal(err)
+		}
+		keys = map[string]core.Identity{}
+		for _, who := range []core.Identity{alice, bob} {
+			created := e.ok(who, fmt.Sprintf(`mutation { createApiKey(name: "plan", ownerId: %q, permissions: {grants: [{permission: "workspaces", level: "read_write"}]}) { id } }`, primary.ID))
+			id := created["createApiKey"].(map[string]any)["id"].(string)
+			keys[who.Subject] = keyOf(id)
+		}
+		up := e.ok(alice, changePlan(primary.ID, store.PlanEnterprise))["changeWorkspacePlan"].(map[string]any)
+		orgID = up["organization"].(map[string]any)["id"].(string)
+		if _, err := e.st.SetOrganizationRequireTwoFactor(ctx, orgID, true); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.st.Pool.Exec(ctx, `UPDATE tenants SET require_two_factor = true, require_google_login = true, billing_email = 'bills@example.com' WHERE id = $1`, primary.ID); err != nil {
+			t.Fatal(err)
+		}
+		return primary, orgID, keys
+	}
+	// state is what a plan change could take away.
+	state := func(workspaceID, orgID string) string {
+		t.Helper()
+		var out string
+		if err := e.st.Pool.QueryRow(ctx, `SELECT concat_ws(' ', t.plan, t.organization_id, t.require_two_factor, t.require_google_login, t.billing_email,
+				o.require_two_factor, (SELECT string_agg(m.subject || '=' || m.role, ',' ORDER BY m.subject) FROM organization_members m WHERE m.organization_id = o.id))
+			FROM tenants t LEFT JOIN organizations o ON o.id = $2 WHERE t.id = $1`, workspaceID, orgID).Scan(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	acme, orgID, orgKeys := newOrg("owned")
+	before := state(acme.ID, orgID)
+	kept := func(what string) {
+		t.Helper()
+		if got := state(acme.ID, orgID); got != before {
+			t.Fatalf("%s left %q, want %q", what, got, before)
+		}
+	}
+	bobKey, aliceKey := orgKeys[bob.Subject], orgKeys[alice.Subject]
+
+	// A connected app changes no plan, up or down.
+	for _, plan := range []string{store.PlanScale, store.PlanPro, store.PlanHobby} {
+		e.refused(through(alice, "claude", false), changePlan(acme.ID, plan), "FORBIDDEN")
+	}
+	kept("a connected app's downgrade")
+	standalone, err := e.st.CreateWorkspace(ctx, "standalone-"+e.stamp, store.PlanPro, alice.Subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = e.st.DeleteTenant(context.Background(), standalone.ID) })
+	if err := e.fga.(workspaces.WorkspaceGranter).GrantWorkspaceAdmin(ctx, standalone.ID, "user:"+alice.Subject); err != nil {
+		t.Fatal(err)
+	}
+	e.refused(through(alice, "claude", false), changePlan(standalone.ID, store.PlanScale), "FORBIDDEN")
+	if got, err := e.st.GetTenant(ctx, standalone.ID); err != nil || got.Plan != store.PlanPro || got.OrganizationID != "" {
+		t.Fatalf("a connected app's upgrade left %+v, %v", got, err)
+	}
+
+	// The primary's Admin who is no Owner: refused whichever credential asks,
+	// and told why before asking. A primary is downgraded, never deleted.
+	for credential, id := range map[string]core.Identity{"session": bob, "bex CLI": through(bob, "bex-cli", true), "API key": bobKey} {
+		for _, plan := range []string{store.PlanScale, store.PlanPro} {
+			e.refused(id, changePlan(acme.ID, plan), core.CodeOrganizationPlanOwnerRequired)
+			if got := e.blockerItems(id, acme.ID, plan); len(got) != 1 || got[core.PreconditionOrganizationOwner] == nil {
+				t.Errorf("%s: blockers to %s = %v, want %s alone", credential, plan, got, core.PreconditionOrganizationOwner)
+			}
+		}
+		kept("a Member's plan change by " + credential)
+	}
+	deletePrimary := fmt.Sprintf(`mutation { deleteWorkspace(id: %q, confirmation: %q) }`, acme.ID, workspaces.DeleteConfirmation(acme.Label()))
+	e.refused(bob, deletePrimary, core.CodeOrganizationPrimaryDelete)
+	e.refused(alice, deletePrimary, core.CodeOrganizationPrimaryDelete)
+	kept("deleting the primary")
+
+	// The Owner: by API key within the org's plans, by session out of them.
+	if got := e.blockerItems(alice, acme.ID, store.PlanScale); len(got) != 0 {
+		t.Fatalf("the Owner's blockers = %v, want none", got)
+	}
+	if got := e.ok(aliceKey, changePlan(acme.ID, store.PlanScale))["changeWorkspacePlan"].(map[string]any); got["plan"] != store.PlanScale || got["organization"] == nil {
+		t.Fatalf("the Owner's key to Scale = %v", got)
+	}
+	if got := e.ok(alice, changePlan(acme.ID, store.PlanPro))["changeWorkspacePlan"].(map[string]any); got["plan"] != store.PlanPro || got["organization"] != nil {
+		t.Fatalf("the Owner's session to Pro = %v", got)
+	}
+
+	// An org left with no Owner is still its primary's Admin's to downgrade.
+	ownerless, orgID, _ := newOrg("ownerless")
+	if _, err := e.st.Pool.Exec(ctx, `DELETE FROM organization_members WHERE organization_id = $1 AND role = 'owner'`, orgID); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.blockerItems(bob, ownerless.ID, store.PlanPro); len(got) != 0 {
+		t.Fatalf("the ownerless org's blockers = %v, want none", got)
+	}
+	if got := e.ok(bob, changePlan(ownerless.ID, store.PlanPro))["changeWorkspacePlan"].(map[string]any); got["plan"] != store.PlanPro || got["organization"] != nil {
+		t.Fatalf("the ownerless org's Admin to Pro = %v", got)
 	}
 }
 
@@ -1038,11 +1181,6 @@ func TestOrganizationsMCPWorkspaceToolsE2E(t *testing.T) {
 	open := e.ok(alice, fmt.Sprintf(`mutation { createOrganizationWorkspace(organizationId: %q, name: "open-%s", privacy: "public") { id } }`, orgID, e.stamp))["createOrganizationWorkspace"].(map[string]any)
 	openID := open["id"].(string)
 	t.Cleanup(func() { _ = e.st.DeleteTenant(context.Background(), openID) })
-	through := func(id core.Identity, clientID string, platform bool) core.Identity {
-		id.Method, id.ClientID, id.PlatformClient = core.MethodOAuth2, clientID, platform
-		id.CanonicalScopes = connectedAgent().CanonicalScopes
-		return id
-	}
 	const connectedApp = "apps connected with OAuth cannot do this"
 	for _, c := range []struct {
 		person         core.Identity

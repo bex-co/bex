@@ -575,18 +575,60 @@ func (s *Service) organizationLoginChanged(ctx context.Context, orgs Organizatio
 	}
 }
 
+// planChangeOrganization is the org whose plan workspace t's plan is, for a
+// change of it and its previews: only the primary's plan is the org's to change.
+func planChangeOrganization(ctx context.Context, orgs OrganizationStore, t store.Tenant) (store.Organization, error) {
+	o, err := orgs.GetOrganization(ctx, t.OrganizationID)
+	if err != nil {
+		return store.Organization{}, mapStoreErr(err)
+	}
+	if t.ID != o.PrimaryWorkspaceID {
+		return store.Organization{}, core.NewOrganizationPlanOnPrimaryError(o.ID, o.PrimaryWorkspaceID)
+	}
+	return o, nil
+}
+
+// mayChangeOrganizationPlan reports whether caller may change the org's plan:
+// "An Org Owner can downgrade from Scale to Pro or Hobby from the org's primary
+// workspace" (render.com/docs/organizations). In an org with no Owner the
+// primary's Admin still may, or nobody ever could; the caller of this has
+// already checked they are one. caller is who acts (planCallerSubject), so an
+// API key has its creator's role. One read answers both questions, so they
+// cannot disagree about who the Owners are.
+func mayChangeOrganizationPlan(ctx context.Context, orgs OrganizationStore, orgID, caller string) (bool, error) {
+	members, err := orgs.ListOrganizationMembers(ctx, orgID)
+	if err != nil {
+		return false, err
+	}
+	owned := false
+	for _, m := range members {
+		if m.Role != core.OrgRoleOwner {
+			continue
+		}
+		if m.Subject == caller {
+			return true, nil
+		}
+		owned = true
+	}
+	return !owned, nil
+}
+
 // changeOrganizationPlan is ChangePlan for a workspace in an org (ADR115 D2,
 // D6). A secondary's plan is its org's, changed on the primary. On the primary
 // a change between Scale and Enterprise moves every org workspace; a change
 // below Scale is refused until Render's preconditions hold, and then deletes
-// the org.
+// the org. Either is an Org Owner's (mayChangeOrganizationPlan).
 func (s *Service) changeOrganizationPlan(ctx context.Context, orgs OrganizationStore, t store.Tenant, plan, caller string) (WorkspaceView, error) {
-	o, err := orgs.GetOrganization(ctx, t.OrganizationID)
+	o, err := planChangeOrganization(ctx, orgs, t)
 	if err != nil {
-		return WorkspaceView{}, mapStoreErr(err)
+		return WorkspaceView{}, err
 	}
-	if t.ID != o.PrimaryWorkspaceID {
-		return WorkspaceView{}, core.NewOrganizationPlanOnPrimaryError(o.ID, o.PrimaryWorkspaceID)
+	allowed, err := mayChangeOrganizationPlan(ctx, orgs, o.ID, caller)
+	if err != nil {
+		return WorkspaceView{}, err
+	}
+	if !allowed {
+		return WorkspaceView{}, core.NewOrganizationPlanOwnerRequiredError(o.ID)
 	}
 	if core.OrganizationPlan(plan) {
 		if !core.PlanDowngrade(t.Plan, plan) {
@@ -936,11 +978,27 @@ type organizationDelete struct {
 	deletes []core.Tuple
 }
 
-// guardOrganizationDelete refuses deleting an org's primary while it has
-// secondaries (ADR115 D3): the primary holds the org's plan, and Render's
-// downgrade deletes the secondaries first. Deleting a primary that is alone
-// deletes the org (the rows cascade), so its members' org tuples are read
-// here, before they are gone. A standalone workspace answers a zero value.
+// refusePrimaryDelete is Delete's rule for an org's primary, which ends the org
+// only by an Owner's downgrade: "You can't delete your primary organization
+// workspace. Please downgrade first."
+// (docs/render-artifacts/workspace-lifecycle.md). The operators' delete does not
+// ask it (ADR115 D3).
+func (s *Service) refusePrimaryDelete(ctx context.Context, t store.Tenant) error {
+	o, err := s.workspaceOrganization(ctx, view(t, ""))
+	if err != nil {
+		return err
+	}
+	if o != nil && o.PrimaryWorkspaceID == t.ID {
+		return core.NewOrganizationPrimaryDeleteError(o.ID)
+	}
+	return nil
+}
+
+// guardOrganizationDelete reads what a delete changes in the workspace's org.
+// Only the operators' delete brings it a primary (refusePrimaryDelete): one
+// with secondaries is refused (ADR115 D3), and one that is alone takes its org
+// with it (the rows cascade), so the members' org tuples are read here, before
+// they are gone. A standalone workspace answers a zero value.
 func (s *Service) guardOrganizationDelete(ctx context.Context, t store.Tenant) (organizationDelete, error) {
 	orgs, ok := s.organizations()
 	if !ok || t.OrganizationID == "" {

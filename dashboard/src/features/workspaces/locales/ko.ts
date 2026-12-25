@@ -480,6 +480,11 @@ const koWorkspaces: Record<string, string> = {
   "workspaces.planBlockerWorkspaces":
     "{plan}은(는) 워크스페이스를 2개 이상 지원하지 않습니다.",
   "workspaces.planBlockerUpdateWorkspaces": "워크스페이스 업데이트",
+  "workspaces.planBlockerOwnerTitle":
+    "소유자만 조직의 요금제를 변경할 수 있습니다.",
+  "workspaces.planBlockerOwner":
+    "이 워크스페이스의 요금제는 조직의 요금제입니다. 조직 소유자에게 변경을 요청하세요.",
+  "workspaces.planBlockerViewOrgMembers": "조직 멤버 보기",
   "workspaces.planBlockerRolesTitle":
     "사용할 수 없는 역할을 쓰는 동안에는 다운그레이드할 수 없습니다",
   "workspaces.planBlockerRolesOne":

@@ -96,6 +96,49 @@ func TestDelete_TakesTheMintClass(t *testing.T) {
 	}
 }
 
+// A plan change takes the export class, up and down: a connected agent and a
+// key with no recorded creator change no plan, so the sign-in rules and billing
+// email a downgrade clears stay as they are; the person, the bex CLI and their
+// attributed key still change it.
+func TestChangePlan_TakesTheExportClass(t *testing.T) {
+	f := newTwoFactorFixture(t)
+	f.svc.Base.PlatformClients = coretest.PlatformClients{"bex-cli": true}
+	f.bindKeys(coretest.KeyCreators{"key-admin": "admin-1", "orphan-key": ""})
+	f.svc.Base.Authz = roleChecker{"admin-1": "admin", "key-admin": "admin", "orphan-key": "admin"}
+	before := store.Tenant{ID: f.workspace, Name: "acme", Plan: store.PlanPro, RequireTwoFactor: true, RequireGoogleLogin: true}
+	f.store.tenants[f.workspace] = before
+
+	for who, ctx := range map[string]context.Context{
+		"connected agent":  asConnectedAgent("admin-1"),
+		"unattributed key": ctxAsAPIKey("orphan-key"),
+	} {
+		for _, plan := range []string{store.PlanHobby, store.PlanScale} {
+			if _, err := f.svc.ChangePlan(ctx, f.workspace, plan); !errors.Is(err, core.ErrForbidden) {
+				t.Errorf("a %s to %s = %v, want ErrForbidden", who, plan, err)
+			}
+		}
+	}
+	if got, _ := f.store.GetTenant(context.Background(), f.workspace); got != before {
+		t.Fatalf("a refused caller changed the workspace: %+v, want %+v", got, before)
+	}
+	f.audit.mu.Lock()
+	for _, e := range f.audit.events {
+		t.Errorf("a class refusal recorded %s; it is not a workspace decision", e.Verb)
+	}
+	f.audit.mu.Unlock()
+
+	for _, who := range []struct {
+		name string
+		ctx  context.Context
+	}{{"session", ctxAs("admin-1")}, {"bex CLI", asPlatformClient("admin-1")}, {"attributed key", ctxAsAPIKey("key-admin")}} {
+		for _, plan := range []string{store.PlanScale, store.PlanPro} {
+			if got, err := f.svc.ChangePlan(who.ctx, f.workspace, plan); err != nil || got.Plan != plan {
+				t.Errorf("%s to %s = %q, %v", who.name, plan, got.Plan, err)
+			}
+		}
+	}
+}
+
 // A workspace's name and sign-in rules take the export class: a connected
 // agent changes none of them, an attributed key acting for an Admin and the
 // Admin's own session change each, and a key with no recorded creator acts

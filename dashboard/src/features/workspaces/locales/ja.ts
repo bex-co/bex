@@ -496,6 +496,11 @@ const jaWorkspaces: Record<string, string> = {
   "workspaces.planBlockerWorkspaces":
     "{plan} では複数のワークスペースを利用できません。",
   "workspaces.planBlockerUpdateWorkspaces": "ワークスペースを更新",
+  "workspaces.planBlockerOwnerTitle":
+    "組織のプランを変更できるのはオーナーだけです。",
+  "workspaces.planBlockerOwner":
+    "このワークスペースのプランは組織のプランです。変更は組織オーナーに依頼してください。",
+  "workspaces.planBlockerViewOrgMembers": "組織のメンバーを表示",
   "workspaces.planBlockerRolesTitle":
     "利用できないロールを使用中のためダウングレードできません",
   "workspaces.planBlockerRolesOne":

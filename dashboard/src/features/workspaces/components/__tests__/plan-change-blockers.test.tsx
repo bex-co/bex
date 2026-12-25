@@ -90,6 +90,20 @@ describe("PlanChangeBlockers", () => {
     ]);
   });
 
+  it("says who changes an organization's plan, and links to its members", () => {
+    renderBlockers([{ kind: "organization_owner", items: [], limit: null }]);
+    expect(notices()).toEqual([
+      {
+        lines: [
+          "Only Owners can change the organization’s plan.",
+          "This workspace’s plan is the organization’s plan. Ask an organization Owner to change it.",
+        ],
+        link: ["View organization members", "/org/org-1/members"],
+        newTab: "_blank",
+      },
+    ]);
+  });
+
   it("says a several-seat cap in Render's plural", () => {
     renderBlockers([{ kind: "member_limit", items: [], limit: 10 }], "Pro");
     expect(
@@ -161,10 +175,7 @@ describe("PlanChangeBlockers", () => {
       "Remove all IP allow list configurations from your workspace, environments, and services before changing your plan.",
     );
     expect(notice.lines[2]).toMatch(/production/);
-    expect(notice.link).toEqual([
-      "Update inbound IP rules",
-      "/network-access",
-    ]);
+    expect(notice.link).toEqual(["Update inbound IP rules", "/network-access"]);
   });
 
   it("still holds a refusal kind this dashboard has no copy for", () => {

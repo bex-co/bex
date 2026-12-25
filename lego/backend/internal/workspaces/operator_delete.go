@@ -17,6 +17,7 @@ limitations under the License.
 package workspaces
 
 import (
+	"context"
 	"crypto/subtle"
 	"fmt"
 	"log"
@@ -66,7 +67,7 @@ func OperatorDeleteHandler(s *Service, token string) http.Handler {
 			err = fmt.Errorf("%w: workspace is required", core.ErrBadRequest)
 		}
 		if err == nil {
-			err = s.deleteConfirmed(r.Context(), req.Workspace, req.Confirmation)
+			err = s.operatorDelete(r.Context(), req)
 		}
 		if err != nil {
 			core.WriteErr(w, err)
@@ -75,4 +76,12 @@ func OperatorDeleteHandler(s *Service, token string) http.Handler {
 		log.Printf("workspaces: operators deleted workspace %s", req.Workspace)
 		w.WriteHeader(http.StatusNoContent)
 	})
+}
+
+func (s *Service) operatorDelete(ctx context.Context, req OperatorDeleteRequest) error {
+	t, err := s.Store.GetTenant(ctx, req.Workspace)
+	if err != nil {
+		return mapStoreErr(err)
+	}
+	return s.deleteConfirmed(ctx, t, req.Confirmation)
 }

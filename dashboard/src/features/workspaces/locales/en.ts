@@ -1727,6 +1727,22 @@ const enWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Render's plan rule on its plan page (w3/m708): link to the organization's workspaces",
   },
+  "workspaces.planBlockerOwnerTitle": {
+    message: "Only Owners can change the organization’s plan.",
+    description:
+      "Plan page rule: title when an Admin of the organization's primary workspace who is not an organization Owner picks another plan",
+  },
+  "workspaces.planBlockerOwner": {
+    message:
+      "This workspace’s plan is the organization’s plan. Ask an organization Owner to change it.",
+    description:
+      "Plan page rule: line under planBlockerOwnerTitle, saying who can make the change",
+  },
+  "workspaces.planBlockerViewOrgMembers": {
+    message: "View organization members",
+    description:
+      "Plan page rule: link under planBlockerOwner to the organization's Members page, which names its Owners",
+  },
   "workspaces.planBlockerRolesTitle": {
     message: "Cannot downgrade while using unavailable roles",
     description:

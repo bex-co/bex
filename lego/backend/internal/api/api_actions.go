@@ -1212,14 +1212,14 @@ var apiActions = []apiAction{
 		"GQL Mutation.cancelWorkspaceCreation", "GQL Mutation.createWorkspace", "GQL Mutation.finalizeWorkspaceCreation",
 		"GQL Mutation.prepareWorkspaceCreation", "GQL Query.workspaceCreationAttempt", "GQL Query.workspaceCreationPolicy",
 	}},
-	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyWorkspaceSettingsManage}, ops: []string{"GQL Mutation.changeWorkspacePlan"}},
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyWorkspaceSettingsManage}, ops: []string{"GQL Mutation.deleteAvatar"}},
 	// Verbs whose effect outlives a delegated client's consent where the person would not
 	// see it are mint (ADR012 § 7, w33/m975). Each takes its class gate at the verb, and
 	// classGateCensus pins the pair: deleting a workspace, and an org's sign-in rules,
 	// name and audit-log key revocation, the mint gate; a workspace's sign-in rules, name,
-	// IP rules, billing email and privacy, the export gate, so an attributed key with
+	// IP rules, billing email, privacy and plan, the export gate, so an attributed key with
 	// workspace.settings.manage keeps them.
+	{class: core.OpClassMint, key: []core.KeyAction{core.KeyWorkspaceSettingsManage}, ops: []string{"GQL Mutation.changeWorkspacePlan"}},
 	{class: core.OpClassMint, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"GQL Mutation.deleteWorkspace"}},
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeyWorkspaceSettings}, ops: []string{"GQL Query.firstServiceCreationCompleted"}},
 	// Selecting a workspace for an MCP session writes only the session's own state, and

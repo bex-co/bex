@@ -54,6 +54,7 @@ Captured for w7/m464 t001 from Render's own pages, fetched as markdown (`curl ht
 
 - organizations: "Downgrading removes your organization and access to org-level features." "When you downgrade from _Scale_, Render deletes the org and its configuration, including SSO, SCIM, and domain capture."
 - organizations, "Before you can downgrade, you must": "Delete all secondary workspaces (only the primary workspace can remain)." "Reassign all team members and pending invites with the _Billing_, _Viewer_, or _Contributor_ role to _Developer_ or _Admin_." "Delete any inbound IP rules for services, environments, and workspaces. Rules for managed datastores are not affected."
+- dashboard bundle, Workspace Settings: "You can’t delete your primary organization workspace. Please downgrade first.", whether or not the org has other workspaces ([workspace-lifecycle.md](workspace-lifecycle.md)).
 - organizations: "Your _primary workspace_ continues as a standalone workspace on the new plan." "An Org Owner can downgrade from _Scale_ to _Pro_ or _Hobby_ from the org's primary workspace": the org's Workspaces page, "the _•••_ menu next to the workspace labeled _Primary_", "_Workspace settings_, then go to _Billing_", "Select a new plan".
 
 ## Org audit logs
@@ -115,7 +116,7 @@ Read 2026-11-26 for w1/m657 from Render's public dashboard bundle (the `Settings
 | How an Owner invites someone to the org itself, without SSO. | An org invite by email, redeemed by token like a workspace invite (`InviteToOrgEvent`, `AcceptOrgInviteEvent`). It makes a Member, as Render's dashboard bundle later showed its `inviteUsersToOrg(emails, orgId)` does: it takes no role ([team-invite-dialog-2026-12-13.md](team-invite-dialog-2026-12-13.md), w10/072). |
 | Whether a new org workspace needs its own payment method. | No payment step at creation, as Render's org create flow asks for none. Each workspace keeps its own billing, usage and payment method, so its paid usage follows the workspace's existing payment gate. |
 | The privacy of the primary workspace when an upgrade creates the org. | Invite-only, Render's default for new workspaces. |
-| Whether the primary can be deleted while secondaries exist. | Refused (`ORGANIZATION_PRIMARY_HAS_WORKSPACES`): the primary holds the org's plan, and Render's downgrade requires deleting the secondaries first. Deleting a primary with no secondaries deletes the org. |
+| Who may downgrade an org that has no Owner. | An Admin of its primary workspace, or nobody could. Every other org's plan is its Owners' to change, as Render says. |
 | Who becomes Owner when an existing Scale or Enterprise workspace predates organizations. | Every current admin of the workspace (bex never recorded who upgraded it, and an admin already controls the workspace); every other member becomes a Member. |
 | Whether removing a member from the org removes their workspace memberships. | Yes. A former org member keeps no access to org workspaces, as a Guest's access ends with the org's. |
 | Whether the org can be renamed. | Yes, by an Owner, recording `ChangeOrgNameEvent` (in the pinned enum). |

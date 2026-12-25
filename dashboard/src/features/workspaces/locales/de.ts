@@ -530,6 +530,11 @@ const deWorkspaces: Record<string, string> = {
   "workspaces.planBlockerWorkspaces":
     "{plan} unterstützt nicht mehr als einen Workspace.",
   "workspaces.planBlockerUpdateWorkspaces": "Workspaces bearbeiten",
+  "workspaces.planBlockerOwnerTitle":
+    "Nur Inhaber können den Tarif der Organisation ändern.",
+  "workspaces.planBlockerOwner":
+    "Der Tarif dieses Workspace ist der Tarif der Organisation. Bitte einen Inhaber der Organisation, ihn zu ändern.",
+  "workspaces.planBlockerViewOrgMembers": "Mitglieder der Organisation ansehen",
   "workspaces.planBlockerRolesTitle":
     "Downgrade nicht möglich, solange nicht verfügbare Rollen verwendet werden",
   "workspaces.planBlockerRolesOne":

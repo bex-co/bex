@@ -82,7 +82,7 @@ export interface PlanChangeBlockersProps {
   blockers: readonly PlanChangeBlocker[];
   /** The selected plan's name ("Hobby"), as Render's copy names it. */
   planName: string;
-  /** The org whose workspaces "Update workspaces" opens. */
+  /** The org whose workspaces or members a fix link opens. */
   organizationId: string | null;
 }
 
@@ -92,7 +92,9 @@ export interface PlanChangeBlockersProps {
  * opens where to fix it in a new tab, as Render's does, so the choice stays
  * here. bex names who and what is in the way, from bex-api's own refusal; the
  * inbound IP rules blocker is bex's (Render warns of it only on its
- * confirmation), worded with Render's words for it.
+ * confirmation), worded with Render's words for it, and so is the one for an
+ * organization's plan, which only its Owners change (Render states that rule in
+ * its docs).
  */
 export function PlanChangeBlockers({
   blockers,
@@ -146,6 +148,17 @@ function blockerCopy(
   };
   const limit = blocker.limit ?? 0;
   switch (blocker.kind) {
+    case "organization_owner":
+      return {
+        title: t("workspaces.planBlockerOwnerTitle"),
+        message: t("workspaces.planBlockerOwner"),
+        action: organizationId
+          ? {
+              label: t("workspaces.planBlockerViewOrgMembers"),
+              href: `/org/${organizationId}/members`,
+            }
+          : null,
+      };
     case "member_limit":
       return {
         title: t("workspaces.planBlockerMemberLimitTitle"),

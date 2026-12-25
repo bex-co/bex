@@ -584,6 +584,11 @@ const ruWorkspaces: Record<string, string> = {
   "workspaces.planBlockerWorkspaces":
     "{plan} не поддерживает больше одного рабочего пространства.",
   "workspaces.planBlockerUpdateWorkspaces": "Изменить рабочие пространства",
+  "workspaces.planBlockerOwnerTitle":
+    "Изменить тариф организации могут только владельцы.",
+  "workspaces.planBlockerOwner":
+    "Тариф этого рабочего пространства — тариф организации. Попросите владельца организации изменить его.",
+  "workspaces.planBlockerViewOrgMembers": "Посмотреть участников организации",
   "workspaces.planBlockerRolesTitle":
     "Нельзя понизить тариф, пока используются недоступные роли",
   "workspaces.planBlockerRolesOne":

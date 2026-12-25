@@ -402,6 +402,21 @@ describe("/billing/update-plan", () => {
     expect(selectPlan()).toBeEnabled();
   });
 
+  it("holds Select plan for an Admin who is not an organization Owner, and says who can change it", async () => {
+    workspaceState.current = { ...workspace, plan: "scale" };
+    blockerState.value = [
+      { kind: "organization_owner", items: [], limit: null },
+    ];
+    await renderAt("/billing/update-plan?plan=pro");
+
+    expect(
+      await screen.findByText(
+        "This workspace’s plan is the organization’s plan. Ask an organization Owner to change it.",
+      ),
+    ).toBeVisible();
+    expect(selectPlan()).toBeDisabled();
+  });
+
   it("applies an upgrade here, as Render's does, and returns to next", async () => {
     const user = userEvent.setup();
     const router = await renderAt(
@@ -684,6 +699,21 @@ describe("/billing/update-plan-confirm", () => {
 
     await user.click(await screen.findByRole("button", { name: /^Confirm$/ }));
     expect(await screen.findByText("Too many workspaces.")).toBeInTheDocument();
+  });
+
+  it("says who can change an organization's plan when the change is refused", async () => {
+    mutate.mockRejectedValue(
+      codedGraphQLError("ORGANIZATION_PLAN_OWNER_REQUIRED"),
+    );
+    const user = userEvent.setup();
+    await renderAt("/billing/update-plan-confirm?plan=organization");
+
+    await user.click(await screen.findByRole("button", { name: /^Confirm$/ }));
+    expect(
+      await screen.findByText(
+        "Only Owners can change the organization’s plan.",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("relays the server's own reason", async () => {

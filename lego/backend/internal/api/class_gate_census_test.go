@@ -145,7 +145,8 @@ var classGateCensus = map[string]classGate{
 		"GQL Mutation.cancelWorkspaceCreation", "GQL Query.workspaceCreationAttempt"}},
 	"workspaces.Service.CreateOrganizationWorkspace": {gate: mintGate, ops: []string{
 		"GQL Mutation.createOrganizationWorkspace", "MCP create_organization_workspace"}},
-	"workspaces.Service.Delete": {gate: mintGate, ops: []string{"GQL Mutation.deleteWorkspace"}},
+	"workspaces.Service.ChangePlan": {gate: exportGate, ops: []string{"GQL Mutation.changeWorkspacePlan"}},
+	"workspaces.Service.Delete":     {gate: mintGate, ops: []string{"GQL Mutation.deleteWorkspace"}},
 	"workspaces.Service.RenameOrganization": {gate: mintGate, ops: []string{
 		"GQL Mutation.renameOrganization"}},
 	"workspaces.Service.ownedOrganization": {gate: mintGate, ops: []string{
@@ -514,7 +515,7 @@ func TestClassGateCensusReportsEachDrift(t *testing.T) {
 	}
 	// A gate added without its entry, or swapped for the other one.
 	added := maps.Clone(sites)
-	added["workspaces.Service.ChangePlan"] = []string{mintGate}
+	added["workspaces.Service.PlanChangeBlockers"] = []string{mintGate}
 	added["workspaces.Service.SetBillingEmail"] = []string{mintGate}
 	if p := censusSiteProblems(classGateCensus, added); len(p) != 2 {
 		t.Errorf("an unlisted and a swapped gate report %v", p)

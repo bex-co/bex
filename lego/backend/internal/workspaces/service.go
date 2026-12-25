@@ -1621,7 +1621,15 @@ func (s *Service) actorSignedInWith(ctx context.Context, methods core.LoginMetho
 // invitee's Join is refused) until someone upgrades again.
 // Refusing here instead means the admin learns what to revoke while they still
 // remember sending it.
+//
+// The export class comes first (ADR012 §7): a plan decides which sign-in rules
+// a workspace and its organization keep, and those are not a connected app's to
+// change. A session, bex's own clients and an attributed API key pass. An
+// organization's plan is also its Owners' (changeOrganizationPlan).
 func (s *Service) ChangePlan(ctx context.Context, id, plan string) (WorkspaceView, error) {
+	if err := s.AuthorizeExportClass(ctx); err != nil {
+		return WorkspaceView{}, err
+	}
 	id, err := s.AuthorizeWorkspace(ctx, core.RelCanManage, id)
 	if err != nil {
 		return WorkspaceView{}, err
@@ -1685,12 +1693,11 @@ func (s *Service) planChangeTenant(ctx context.Context, id, plan string) (store.
 	return t, plan, nil
 }
 
-// planCallerSubject resolves the subject acting on ChangePlan. For a human
-// session or delegated OAuth token it is id.Subject; for an attributed bex API
-// key it is the human who minted the key via s.KeyCreator(ctx), failing closed
-// when the key registry cannot answer or when a bex API key has no recorded
-// creator. An operator-provisioned machine client (isKey == false) keeps
-// id.Subject.
+// planCallerSubject is who a plan change, or the preview of one, acts for: a
+// bex API key's creator, else the caller's own subject. It fails closed when
+// the key registry cannot answer or the key has no recorded creator. An
+// operator-provisioned machine client reaches it only from PlanChangeBlockers;
+// ChangePlan's export class has already refused one.
 func (s *Service) planCallerSubject(ctx context.Context) (string, error) {
 	id, ok := core.IdentityFrom(ctx)
 	if !ok {
@@ -1994,17 +2001,21 @@ func (s *Service) Delete(ctx context.Context, id, confirmName string) error {
 	if s.Store == nil {
 		return core.ErrWorkspacesUnavailable
 	}
-	return s.deleteConfirmed(ctx, id, confirmName)
-}
-
-// deleteConfirmed is Delete once its caller is admitted: the confirmation, the
-// organization guard, the teardown, and the organization's record of it. The
-// operators' verb (OperatorDeleteHandler) shares it, so the two cannot drift.
-func (s *Service) deleteConfirmed(ctx context.Context, id, confirmName string) error {
 	t, err := s.Store.GetTenant(ctx, id)
 	if err != nil {
 		return mapStoreErr(err)
 	}
+	if err := s.refusePrimaryDelete(ctx, t); err != nil {
+		return err
+	}
+	return s.deleteConfirmed(ctx, t, confirmName)
+}
+
+// deleteConfirmed is Delete once its caller is admitted: the confirmation, the
+// organization guard, the teardown, and the organization's record of it. The
+// operators' verb (OperatorDeleteHandler) shares it, so the two cannot drift;
+// only Delete refuses a primary that is alone (refusePrimaryDelete).
+func (s *Service) deleteConfirmed(ctx context.Context, t store.Tenant, confirmName string) error {
 	if want := DeleteConfirmation(t.Label()); confirmName != want {
 		return fmt.Errorf("%w: confirmation must be %q", core.ErrBadRequest, want)
 	}
@@ -2012,7 +2023,7 @@ func (s *Service) deleteConfirmed(ctx context.Context, id, confirmName string) e
 	if err != nil {
 		return err
 	}
-	if err := s.deleteWorkspace(ctx, id); err != nil {
+	if err := s.deleteWorkspace(ctx, t.ID); err != nil {
 		return err
 	}
 	s.recordOrganizationDelete(ctx, org, t)

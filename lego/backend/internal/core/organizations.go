@@ -180,8 +180,10 @@ func JoinedOrganization(ctx context.Context, w OrganizationTupleWriter, sink Aud
 const (
 	CodeOrganizationNotFound             = "ORGANIZATION_NOT_FOUND"
 	CodeOrganizationPlanOnPrimary        = "ORGANIZATION_PLAN_ON_PRIMARY"
+	CodeOrganizationPlanOwnerRequired    = "ORGANIZATION_PLAN_OWNER_REQUIRED"
 	CodeOrganizationDowngradeBlocked     = "ORGANIZATION_DOWNGRADE_BLOCKED"
 	CodeOrganizationPrimaryHasWorkspaces = "ORGANIZATION_PRIMARY_HAS_WORKSPACES"
+	CodeOrganizationPrimaryDelete        = "ORGANIZATION_PRIMARY_DELETE"
 	CodeOrganizationLastOwner            = "ORGANIZATION_LAST_OWNER"
 	CodeOrganizationMemberLastAdmin      = "ORGANIZATION_MEMBER_LAST_ADMIN"
 	CodeOrganizationGuestSingleWorkspace = "ORGANIZATION_GUEST_SINGLE_WORKSPACE"
@@ -230,8 +232,28 @@ func NewOrganizationPlanOnPrimaryError(orgID, primaryID string) *CodedError {
 		map[string]any{"organizationId": orgID, "primaryWorkspaceId": primaryID})
 }
 
+// NewOrganizationPlanOwnerRequiredError refuses an org's plan change to anyone
+// but its Owners.
+func NewOrganizationPlanOwnerRequiredError(orgID string) *CodedError {
+	return NewForbiddenError(CodeOrganizationPlanOwnerRequired,
+		"only an Owner of this organization can change its plan; ask one of them to make the change",
+		map[string]any{"organizationId": orgID})
+}
+
+// NewOrganizationPrimaryDeleteError refuses deleting an org's primary
+// workspace: the plan change below Scale ends the org, not a delete.
+func NewOrganizationPrimaryDeleteError(orgID string) *CodedError {
+	return NewConflictError(CodeOrganizationPrimaryDelete,
+		"you can't delete an organization's primary workspace; downgrade it to Pro or Hobby first",
+		map[string]any{"organizationId": orgID})
+}
+
 // The kinds of DowngradePrecondition.
 const (
+	// PreconditionOrganizationOwner is the plan page's blocker for a caller
+	// who is not an Owner of the org whose plan it is. It stands alone: the
+	// other kinds are for whoever can make the change.
+	PreconditionOrganizationOwner   = "organization_owner"
 	PreconditionSecondaryWorkspaces = "secondary_workspaces"
 	PreconditionMemberRoles         = "member_roles"
 	PreconditionInviteRoles         = "invite_roles"

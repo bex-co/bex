@@ -553,6 +553,11 @@ const ptWorkspaces: Record<string, string> = {
   "workspaces.planBlockerWorkspaces":
     "{plan} não oferece suporte a mais de um workspace.",
   "workspaces.planBlockerUpdateWorkspaces": "Atualizar workspaces",
+  "workspaces.planBlockerOwnerTitle":
+    "Só proprietários podem alterar o plano da organização.",
+  "workspaces.planBlockerOwner":
+    "O plano deste workspace é o plano da organização. Peça a um proprietário da organização para alterá-lo.",
+  "workspaces.planBlockerViewOrgMembers": "Ver membros da organização",
   "workspaces.planBlockerRolesTitle":
     "Não é possível fazer downgrade enquanto funções indisponíveis estiverem em uso",
   "workspaces.planBlockerRolesOne":

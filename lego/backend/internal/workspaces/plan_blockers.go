@@ -32,18 +32,22 @@ import (
 // (BillingUpdatePlan, docs/render-artifacts/workspace-plan-change.md) names
 // each blocker under "Plan selection errors" with its fix link and keeps
 // Select plan disabled until none is left. Every answer is one of
-// ChangePlan's refusals, decided by its own predicates (downgradePreconditions,
-// seatsExceeded, perUserCapReached, rolesOutsidePlan); the tests hold the two
-// to the same verdicts.
+// ChangePlan's refusals, decided by its own predicates
+// (mayChangeOrganizationPlan, downgradePreconditions, seatsExceeded,
+// perUserCapReached, rolesOutsidePlan); the tests hold the two to the same
+// verdicts.
 
 // PlanChangeBlockers lists the refusals ChangePlan would give workspace id
 // for plan, all at once: on an org's primary, the org's downgrade
-// preconditions and then the plan's capacity, each kind once. Empty when the
-// change would go through those checks: an upgrade, the same plan, an org
-// plan on an org's primary. Billing (a payment method, dunning) and the
-// Enterprise entitlement are not listed: the plan page reads the payment
-// method itself, and Enterprise is Render's Get in touch, never selected.
-// Admin only, as ChangePlan is.
+// preconditions and then the plan's capacity, each kind once. A caller who is
+// not an Owner of the org is told that alone, for every plan: the rest is for
+// whoever can make the change. Empty when the change would go through those
+// checks: an upgrade, the same plan, an Owner's org plan on an org's primary.
+// Billing (a payment method, dunning) and the Enterprise entitlement are not
+// listed: the plan page reads the payment method itself, and Enterprise is
+// Render's Get in touch, never selected. Nor is the export class: a connected
+// app may read this but not make the change (ADR012 §7). Admin only, as
+// ChangePlan is.
 func (s *Service) PlanChangeBlockers(ctx context.Context, id, plan string) ([]core.DowngradePrecondition, error) {
 	id, err := s.AuthorizeWorkspace(ctx, core.RelCanManage, id)
 	if err != nil {
@@ -62,12 +66,16 @@ func (s *Service) PlanChangeBlockers(ctx context.Context, id, plan string) ([]co
 		return nil, err
 	}
 	if orgs, ok := s.organizations(); ok && t.OrganizationID != "" {
-		o, err := orgs.GetOrganization(ctx, t.OrganizationID)
+		o, err := planChangeOrganization(ctx, orgs, t)
 		if err != nil {
-			return nil, mapStoreErr(err)
+			return nil, err
 		}
-		if t.ID != o.PrimaryWorkspaceID {
-			return nil, core.NewOrganizationPlanOnPrimaryError(o.ID, o.PrimaryWorkspaceID)
+		allowed, err := mayChangeOrganizationPlan(ctx, orgs, o.ID, caller)
+		if err != nil {
+			return nil, err
+		}
+		if !allowed {
+			return []core.DowngradePrecondition{{Kind: core.PreconditionOrganizationOwner, Items: []string{}}}, nil
 		}
 		if core.OrganizationPlan(plan) {
 			return blockers, nil

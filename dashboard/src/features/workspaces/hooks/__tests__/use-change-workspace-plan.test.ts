@@ -140,6 +140,25 @@ describe("useChangeWorkspacePlan (w3/m708)", () => {
     ]);
   });
 
+  it("returns the Owner rule of an organization's plan as its one blocker", async () => {
+    mockUseMutation.mockReturnValue([
+      vi
+        .fn()
+        .mockRejectedValue(
+          codedGraphQLError("ORGANIZATION_PLAN_OWNER_REQUIRED"),
+        ),
+    ]);
+    const { result } = hook();
+
+    expect(await changeTo(result, "pro")).toBe(false);
+    expect(result.current.error).toBe(
+      "There are some errors in your selection. Please review and fix them to continue.",
+    );
+    expect(result.current.preconditions).toEqual([
+      { kind: "organization_owner", items: [], limit: null },
+    ]);
+  });
+
   it("says a secondary's plan is changed on its primary", async () => {
     mockUseMutation.mockReturnValue([
       vi

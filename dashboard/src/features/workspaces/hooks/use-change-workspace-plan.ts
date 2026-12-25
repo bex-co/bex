@@ -39,10 +39,21 @@ function refusedPreconditions(
   });
 }
 
+/** A refusal the plan page draws as blockers: an org primary's unmet downgrade
+ *  preconditions, or that the org's plan is its Owners' to change. Null for any
+ *  other refusal. */
+function refusedBlockers(err: unknown): PlanChangeBlocker[] | null {
+  if (hasGraphQLErrorCode(err, "ORGANIZATION_PLAN_OWNER_REQUIRED")) {
+    return [{ kind: "organization_owner", items: [], limit: null }];
+  }
+  const blocked = graphQLErrorExtensions(err, "ORGANIZATION_DOWNGRADE_BLOCKED");
+  return blocked ? refusedPreconditions(blocked) : null;
+}
+
 interface PlanChangeRefusal {
   /** The refusal in words, null after a success or before a try. */
   error: string | null;
-  /** An org primary's unmet downgrade preconditions, drawn as blockers. */
+  /** The refusal's reasons drawn as blockers (`refusedBlockers`). */
   preconditions: PlanChangeBlocker[];
 }
 
@@ -58,10 +69,11 @@ export interface UseChangeWorkspacePlanResult extends PlanChangeRefusal {
  * The plan pages' `changeWorkspacePlan` (w6/m12, w3/m708; admin only). It
  * relays what bex-api decides, as Render's pages relay theirs: a missing card
  * is Render's "Add a valid card to upgrade to a paid plan.", an org primary's
- * unmet preconditions come back as blockers, and anything else is the
- * server's reason or the page's own fallback (`fallback`: Render's plan page
- * says "Server error during submission. Please try again", its confirmation
- * "Error updating plan."). Success is Render's plan-updated toast.
+ * unmet preconditions and the rule that only an Owner changes the org's plan
+ * come back as blockers, and anything else is the server's reason or the page's
+ * own fallback (`fallback`: Render's plan page says "Server error during
+ * submission. Please try again", its confirmation "Error updating plan.").
+ * Success is Render's plan-updated toast.
  */
 export function useChangeWorkspacePlan(
   fallback: string,
@@ -87,15 +99,12 @@ export function useChangeWorkspacePlan(
         );
         return true;
       } catch (err) {
-        const blocked = graphQLErrorExtensions(
-          err,
-          "ORGANIZATION_DOWNGRADE_BLOCKED",
-        );
+        const blockers = refusedBlockers(err);
         setRefusal(
-          blocked
+          blockers
             ? {
                 error: t("workspaces.updatePlanErrorsSummary"),
-                preconditions: refusedPreconditions(blocked),
+                preconditions: blockers,
               }
             : {
                 error: isPaymentRequiredError(err)

@@ -48,29 +48,10 @@ func (failingKeyCreators) APIKeyCreator(context.Context, string) (string, bool, 
 	return "", false, errors.New("hydra unavailable")
 }
 
-// fakeOrgPlanStore wraps fakeStore with the OrganizationStore slice exercised
-// by ChangePlan (upgradeToOrganization and downgradePreconditions).
+// fakeOrgPlanStore is downgradeOrgFakeStore with the upgrade that makes the org.
 type fakeOrgPlanStore struct {
-	*fakeStore
-	OrganizationStore
-	org           store.Organization
-	orgWorkspaces []store.Tenant
+	*downgradeOrgFakeStore
 	upgradeOwners []string
-}
-
-func (f *fakeOrgPlanStore) GetOrganization(_ context.Context, id string) (store.Organization, error) {
-	if f.org.ID != id {
-		return store.Organization{}, store.ErrNotFound
-	}
-	return f.org, nil
-}
-
-func (f *fakeOrgPlanStore) ListOrganizationWorkspaces(_ context.Context, _ string) ([]store.Tenant, error) {
-	return f.orgWorkspaces, nil
-}
-
-func (f *fakeOrgPlanStore) ListWorkspaceEnvironments(_ context.Context, _ string) ([]store.Environment, error) {
-	return nil, nil
 }
 
 func (f *fakeOrgPlanStore) UpgradeToOrganization(_ context.Context, workspaceID, plan string, owners []string, _ time.Time) (store.Tenant, store.Organization, []store.OrganizationMember, error) {
@@ -82,9 +63,15 @@ func (f *fakeOrgPlanStore) UpgradeToOrganization(_ context.Context, workspaceID,
 	o := store.Organization{ID: "org-test1", Name: t.Name, Plan: plan, PrimaryWorkspaceID: workspaceID}
 	t.OrganizationID = o.ID
 	f.tenants[workspaceID] = t
-	f.org = o
-	f.orgWorkspaces = []store.Tenant{t}
-	return t, o, nil, nil
+	f.orgs[o.ID] = o
+	for _, m := range f.members[workspaceID] {
+		role := store.OrgRoleMember
+		if slices.Contains(owners, m.Subject) {
+			role = store.OrgRoleOwner
+		}
+		f.orgMembers[o.ID] = append(f.orgMembers[o.ID], store.OrganizationMember{OrganizationID: o.ID, Subject: m.Subject, Role: role})
+	}
+	return t, o, f.orgMembers[o.ID], nil
 }
 
 func TestChangePlan_APIKeyAttributesEnterpriseEntitlementToCreator(t *testing.T) {
@@ -148,8 +135,7 @@ func TestChangePlan_APIKeyEnforcesCreatorsPerUserHobbyCap(t *testing.T) {
 }
 
 func TestChangePlan_APIKeyAttributesUpgradeAndDowngradePreconditionsToCreator(t *testing.T) {
-	baseStore := newFakeStore()
-	st := &fakeOrgPlanStore{fakeStore: baseStore}
+	st := &fakeOrgPlanStore{downgradeOrgFakeStore: newDowngradeOrgFakeStore()}
 	svc := allowSvc(st, &fakeGranter{}, nil, nil)
 
 	w, err := svc.Create(ctxAs("alice"), "acme", store.PlanPro)
@@ -199,7 +185,7 @@ func TestChangePlan_APIKeyAttributesUpgradeAndDowngradePreconditionsToCreator(t 
 	}
 }
 
-func TestChangePlan_APIKeyAttributionFailsClosedAndKeepsNonKeyClient(t *testing.T) {
+func TestChangePlan_APIKeyAttributionFailsClosed(t *testing.T) {
 	st := newFakeStore()
 	svc := allowSvc(st, &fakeGranter{}, nil, nil)
 	w, err := svc.Create(ctxAs("alice"), "acme", store.PlanPro)
@@ -230,14 +216,14 @@ func TestChangePlan_APIKeyAttributionFailsClosedAndKeepsNonKeyClient(t *testing.
 		t.Fatalf("unattributed key changed plan to %q", row.Plan)
 	}
 
-	// Operator-provisioned machine client (not in KeyCreators => isKey=false)
-	// keeps its own id.Subject.
+	// A machine client no person stands behind (not in KeyCreators) is refused
+	// like a key with no creator, before the entitlement is asked.
 	ent := &subjectEntitlement{allowedSubjects: map[string]bool{"operator-client": true}}
 	svc.EnterpriseEntitlement = ent
-	if _, err := svc.ChangePlan(ctxAsMachine("operator-client"), w.ID, store.PlanEnterprise); err != nil {
-		t.Fatalf("operator client: %v", err)
+	if _, err := svc.ChangePlan(ctxAsMachine("operator-client"), w.ID, store.PlanEnterprise); !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("operator client: err = %v, want ErrForbidden", err)
 	}
-	if !slices.Equal(ent.seenSubjects, []string{"operator-client"}) {
-		t.Fatalf("operator client entitlement subject = %v, want [operator-client]", ent.seenSubjects)
+	if row, _ := st.GetTenant(context.Background(), w.ID); row.Plan != store.PlanPro || len(ent.seenSubjects) != 0 {
+		t.Fatalf("operator client: plan = %q, entitlement asked for %v", row.Plan, ent.seenSubjects)
 	}
 }

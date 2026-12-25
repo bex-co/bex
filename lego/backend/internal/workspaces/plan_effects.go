@@ -111,12 +111,9 @@ func (s *Service) PlanChangeEffects(ctx context.Context, id, plan string) ([]Pla
 	var orgs OrganizationStore
 	var org *store.Organization
 	if orgStore, ok := s.organizations(); ok && t.OrganizationID != "" {
-		o, err := orgStore.GetOrganization(ctx, t.OrganizationID)
+		o, err := planChangeOrganization(ctx, orgStore, t)
 		if err != nil {
-			return nil, mapStoreErr(err)
-		}
-		if t.ID != o.PrimaryWorkspaceID {
-			return nil, core.NewOrganizationPlanOnPrimaryError(o.ID, o.PrimaryWorkspaceID)
+			return nil, err
 		}
 		orgs, org = orgStore, &o
 	}
