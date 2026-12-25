@@ -244,13 +244,21 @@ func (c *Client) compare(ctx context.Context, token, owner, repo, base, headSHA 
 	// summary is read, so the decode is bounded rather than fully buffered.
 	if resp.StatusCode != http.StatusOK {
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		return comparison{}, &APIError{Status: resp.StatusCode, Body: string(raw)}
+		return comparison{}, newAPIError(resp, raw)
 	}
 	var out comparison
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&out); err != nil {
 		return comparison{}, fmt.Errorf("github: decode compare response: %w", err)
 	}
 	return out, nil
+}
+
+// CompareCommits answers how head relates to base, both commit SHAs, as
+// GitHub's compare status: "ahead" or "identical" when head contains base,
+// "behind" or "diverged" when it does not (w2/m1205).
+func (c *Client) CompareCommits(ctx context.Context, token, owner, repo, base, head string) (string, error) {
+	relation, err := c.compare(ctx, token, owner, repo, base, head)
+	return relation.Status, err
 }
 
 // findOpenPull returns the open PR for owner:head, if any (Number 0 when none).

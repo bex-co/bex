@@ -194,21 +194,29 @@ func (c *changingChecks) CommitCheckRuns(context.Context, string, string, string
 	return []github.CheckRun{run("completed", "success")}, nil
 }
 
+// The branch went A then B, and B is running. A's late result never rolls B
+// back, and a force push back to A deploys A (w2/m1205: real ancestry).
 func TestCheckedWorkerRejectsDelayedOldPushAndAcceptsForcePush(t *testing.T) {
-	for _, head := range []string{shaA, shaB} {
-		t.Run(head[:1], func(t *testing.T) {
-			svc, cl := newService(nil, checksApp("api", checksRepo, shaA))
+	for _, forcedBack := range []bool{false, true} {
+		t.Run(map[bool]string{false: "delayed old push", true: "force push back to it"}[forcedBack], func(t *testing.T) {
+			a := checksApp("api", checksRepo, shaA)
+			a.Spec.BuildCommit = shaB
+			svc, cl := newService(nil, a)
 			svc.Checks = &fakeChecks{permitted: true, runs: []github.CheckRun{run("completed", "success")}}
-			svc.Commits = commitsAt(head)
+			history := newHistory(shaBase, shaA, shaB)
+			if forcedBack {
+				history.forcePush(shaA)
+			}
+			withHistory(svc, history)
 			w := &CheckedDeployWorker{Svc: svc}
 			if err := w.tick(context.Background()); err != nil {
 				t.Fatal(err)
 			}
 			got := getApp(t, cl, "api")
-			if head == shaB && got.Spec.BuildCommit != "" {
+			if !forcedBack && (got.Spec.BuildCommit != shaB || got.Spec.RestartedAt != "") {
 				t.Fatal("delayed old push rolled back the branch")
 			}
-			if head == shaA && got.Spec.BuildCommit != shaA {
+			if forcedBack && (got.Spec.BuildCommit != shaA || got.Spec.RestartedAt == "") {
 				t.Fatal("authoritative force-pushed branch was not deployed")
 			}
 			if got.Annotations[annotChecksPendingCommit] != "" {
@@ -281,7 +289,8 @@ func TestCheckedAcceptanceSurvivesPredecessorConsumption(t *testing.T) {
 
 func TestCheckedAcceptanceDoesNotReplaceBranchTipWithDelayedPush(t *testing.T) {
 	svc, cl := newService(nil, checksApp("api", checksRepo, shaB))
-	svc.Commits = commitsAt(shaB)
+	history := newHistory(shaBase, shaA, shaB)
+	withHistory(svc, history)
 	h := &GitWebhook{Svc: svc}
 	if err := h.awaitChecks(context.Background(), getApp(t, cl, "api"), store.CommitInfo{Hash: shaA}); err != nil {
 		t.Fatal(err)
@@ -289,8 +298,8 @@ func TestCheckedAcceptanceDoesNotReplaceBranchTipWithDelayedPush(t *testing.T) {
 	if got := getApp(t, cl, "api"); got.Annotations[annotChecksPendingCommit] != shaB {
 		t.Fatal("delayed old arrival replaced the actual branch tip")
 	}
-	// An ancestry-independent force push is accepted in either SHA direction.
-	svc.Commits = commitsAt(shaA)
+	// A force push is accepted in either ancestry direction.
+	history.forcePush(shaA)
 	if err := h.awaitChecks(context.Background(), getApp(t, cl, "api"), store.CommitInfo{Hash: shaA}); err != nil {
 		t.Fatal(err)
 	}

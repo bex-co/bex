@@ -39,6 +39,17 @@ type CommitResolver interface {
 	ResolveCommit(ctx context.Context, workspaceID, repoURL, ref string) (store.CommitInfo, bool, error)
 }
 
+// CommitAncestry answers how two commits of a repository relate (w2/m1205):
+// github.Service's DeployCommitSource satisfies it. nil on the Service ⇒ a
+// checksPass service orders rival commits by the branch tip alone.
+type CommitAncestry interface {
+	// CommitContains reports whether commit is ancestor or has it in its
+	// history, both named by SHA, in workspaceID's view of repoURL. A non-nil
+	// error means it cannot say: no connection, a commit the host does not
+	// show, a rate limit or a timeout.
+	CommitContains(ctx context.Context, workspaceID, repoURL, commit, ancestor string) (bool, error)
+}
+
 // resolveDeployCommit resolves repo@ref for a deploy row this package is
 // about to open — best-effort by design (w9/001): a missing resolver, an
 // image-backed app, or any resolution failure returns the zero CommitInfo

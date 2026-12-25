@@ -91,6 +91,7 @@ type APIClient interface {
 	GetBranch(ctx context.Context, token, owner, repo, branch string) (string, error)
 	MintChecksToken(ctx context.Context, installationID int64) (InstallationToken, bool, error)
 	ListCheckRuns(ctx context.Context, token, owner, repo, sha string) ([]CheckRun, error)
+	CompareCommits(ctx context.Context, token, owner, repo, base, head string) (string, error)
 }
 
 // InstallationVerifier proves the user completing a browser flow actually
@@ -1551,6 +1552,11 @@ func (t commitSource) ResolveCommit(ctx context.Context, workspaceID, repoURL, r
 	return t.s.resolveCommit(ctx, workspaceID, repoURL, ref)
 }
 
+// CommitContains satisfies apps.CommitAncestry (w2/m1205).
+func (t commitSource) CommitContains(ctx context.Context, workspaceID, repoURL, commit, ancestor string) (bool, error) {
+	return t.s.commitContains(ctx, workspaceID, repoURL, commit, ancestor)
+}
+
 // RepoEmpty satisfies deploys' and apps' repository-emptiness seam (w4/m995).
 func (t commitSource) RepoEmpty(ctx context.Context, workspaceID, repoURL string) (bool, error) {
 	return t.s.repoEmpty(ctx, workspaceID, repoURL)
@@ -1645,6 +1651,43 @@ func (s *Service) repoEmpty(ctx context.Context, workspaceID, repoURL string) (b
 	}
 	key := strings.Join([]string{workspaceID, strings.ToLower(owner + "/" + repo)}, "\x00")
 	return s.repoEmptyCache.Load(ctx, key, ttl, read)
+}
+
+// commitContains reports whether commit is ancestor or has it in its history
+// (w2/m1205). Both are SHAs, so the answer cannot change under the caller as
+// a branch would. GitHub's compare of ancestor...commit, read through the
+// workspace's connection for the repository's account, answers "ahead" or
+// "identical" when it does and "behind" or "diverged" when it does not. Any
+// other outcome is an error, meaning bex cannot say: GitHub unconfigured, a
+// repository off GitHub or with no connection, a commit GitHub does not show
+// (404), a rate limit or a timeout.
+func (s *Service) commitContains(ctx context.Context, workspaceID, repoURL, commit, ancestor string) (bool, error) {
+	if !s.configured() {
+		return false, core.ErrGitHubUnavailable
+	}
+	owner, repo, ok := githubOwnerRepo(repoURL)
+	if !ok {
+		return false, fmt.Errorf("github: %s is not a GitHub repository", repoURL)
+	}
+	row, err := s.Store.GetGitConnectionByOwner(ctx, workspaceID, owner)
+	if err != nil {
+		return false, fmt.Errorf("github: connection for %s: %w", owner, err)
+	}
+	tok, err := s.GitHub.MintInstallationToken(ctx, row.InstallationID)
+	if err != nil {
+		return false, err
+	}
+	status, err := s.GitHub.CompareCommits(ctx, tok.Token, owner, repo, ancestor, commit)
+	if err != nil {
+		return false, err
+	}
+	switch status {
+	case "ahead", "identical":
+		return true, nil
+	case "behind", "diverged":
+		return false, nil
+	}
+	return false, fmt.Errorf("github: compare answered status %q", status)
 }
 
 // connectionToken mints an installation token from workspaceID's connection

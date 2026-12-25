@@ -153,7 +153,8 @@ func checksGated(spec appv1alpha1.AppSpec) bool {
 
 // awaitChecks persists source-bound acceptance before any remote check reads.
 // A consumed predecessor does not supersede a newer push. Rival pending commits
-// are ordered by the authoritative branch tip rather than event arrival order.
+// are ordered by the authoritative branch tip rather than event arrival order
+// (checkedCommitReplaces).
 func (h *GitWebhook) awaitChecks(ctx context.Context, a *appv1alpha1.App, commit store.CommitInfo) error {
 	source := checkedSource{Repo: a.Spec.Repo, Branch: a.Spec.Branch, Commit: commit}
 	// Kubernetes annotations have a shared size budget; history keeps a bounded
@@ -179,19 +180,11 @@ func (h *GitWebhook) awaitChecks(ctx context.Context, a *appv1alpha1.App, commit
 		}
 		if pending != "" && pending != commit.Hash {
 			if h.Svc.Commits != nil {
-				branch := source.Branch
-				if branch == "" {
-					branch = appv1alpha1.DefaultBranch
-				}
-				head, ok, err := h.Svc.Commits.ResolveCommit(ctx, h.Svc.AppWorkspace(ctx, live), source.Repo, branch)
-				// A branch GitHub says does not exist is "unavailable" below.
-				if err != nil && !errors.Is(err, store.ErrCommitNotFound) {
+				replaces, err := h.Svc.checkedCommitReplaces(ctx, live, source, pending)
+				if err != nil {
 					return err
 				}
-				if !ok {
-					return fmt.Errorf("checked source branch is unavailable")
-				}
-				if head.Hash != commit.Hash {
+				if !replaces {
 					return errCheckedSuperseded
 				}
 			} else if pending != previous {
@@ -209,6 +202,122 @@ func (h *GitWebhook) awaitChecks(ctx context.Context, a *appv1alpha1.App, commit
 		return nil
 	}
 	return err
+}
+
+// checkedBranchHead resolves the tracked branch's tip, the authority on Git
+// order that delivery order is not. A branch GitHub says does not exist is
+// unavailable.
+func (s *Service) checkedBranchHead(ctx context.Context, a *appv1alpha1.App, source checkedSource) (string, error) {
+	branch := source.Branch
+	if branch == "" {
+		branch = appv1alpha1.DefaultBranch
+	}
+	head, ok, err := s.Commits.ResolveCommit(ctx, s.AppWorkspace(ctx, a), source.Repo, branch)
+	if err != nil && !errors.Is(err, store.ErrCommitNotFound) {
+		return "", err
+	}
+	if !ok {
+		return "", fmt.Errorf("checked source branch is unavailable")
+	}
+	return head.Hash, nil
+}
+
+// checkedContains asks the ancestry source whether commit is ancestor or holds
+// it in source's repository.
+func (s *Service) checkedContains(ctx context.Context, a *appv1alpha1.App, source checkedSource, commit, ancestor string) (bool, error) {
+	return s.Ancestry.CommitContains(ctx, s.AppWorkspace(ctx, a), source.Repo, commit, ancestor)
+}
+
+// checkedCommitReplaces reports whether source's commit, a push that passed
+// the service's filters, replaces pending as the commit awaiting checks. The
+// branch tip decides, never delivery order: the tip itself always replaces.
+// Behind the tip (w2/m1205), a push the service's filters ignored may be the
+// tip, so the push replaces pending when the branch holds it and either it
+// holds pending or the branch no longer does (a force push). A pending commit
+// whose recorded source is no longer the service's is replaced too. An older
+// push delivered late never replaces a newer one, and a push the branch no
+// longer holds never waits. Without an ancestry source only the tip replaces.
+// An error means GitHub cannot say, and the delivery is retried.
+func (s *Service) checkedCommitReplaces(ctx context.Context, a *appv1alpha1.App, source checkedSource, pending string) (bool, error) {
+	head, err := s.checkedBranchHead(ctx, a, source)
+	if err != nil {
+		return false, err
+	}
+	incoming := source.Commit.Hash
+	if head == incoming {
+		return true, nil
+	}
+	if s.Ancestry == nil {
+		return false, nil
+	}
+	if previous, err := checkedPendingSource(a, store.CommitInfo{Hash: pending}); err != nil || !checkedSourceMatches(a, previous) {
+		return true, nil
+	}
+	if held, err := s.checkedContains(ctx, a, source, head, incoming); err != nil || !held {
+		return false, err
+	}
+	if newer, err := s.checkedContains(ctx, a, source, incoming, pending); err != nil || newer {
+		return newer, err
+	}
+	held, err := s.checkedContains(ctx, a, source, head, pending)
+	if err != nil {
+		return false, err
+	}
+	return !held, nil
+}
+
+// checkedCommitDeployable reports whether source's commit, whose checks
+// passed, may deploy now. The branch tip decides: the tip itself deploys.
+// Behind the tip (w2/m1205), the pushes after it may have been ignored by the
+// service's filters, so the commit still deploys when the branch holds it and
+// nothing the service requests now, or has executing or waiting, is it or
+// holds it: a late result never rolls a service back past a newer commit,
+// whoever deployed that one. false settles the commit without a deploy.
+// Without an ancestry source only the tip deploys. An error means GitHub
+// cannot say yet, and the commit keeps waiting for the next pass.
+func (s *Service) checkedCommitDeployable(ctx context.Context, a *appv1alpha1.App, source checkedSource) (bool, error) {
+	head, err := s.checkedBranchHead(ctx, a, source)
+	if err != nil {
+		return false, err
+	}
+	sha := source.Commit.Hash
+	if head == sha {
+		return true, nil
+	}
+	if s.Ancestry == nil {
+		return false, nil
+	}
+	if held, err := s.checkedContains(ctx, a, source, head, sha); err != nil || !held {
+		return false, err
+	}
+	commits := []string{a.Spec.BuildCommit}
+	lister, _ := s.Store.(rollout.DeployLister)
+	if appID := a.Labels[store.LabelAppID]; lister != nil && appID != "" {
+		open, err := lister.ListDeploys(ctx, appID, store.DeployFilter{Statuses: store.OpenDeployStatuses()})
+		if err != nil {
+			return false, err
+		}
+		for _, d := range open {
+			if d.Repo == "" || d.Repo == source.Repo {
+				commits = append(commits, d.Commit)
+			}
+		}
+	}
+	// The tip holds sha, so the tip and sha itself are known to be past it.
+	past := map[string]bool{"": false, sha: true, head: true}
+	for _, commit := range commits {
+		known, ok := past[commit]
+		if !ok {
+			if known, err = s.checkedContains(ctx, a, source, commit, sha); err != nil {
+				return false, err
+			}
+			past[commit] = known
+		}
+		if known {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 func checkedPendingSource(a *appv1alpha1.App, commit store.CommitInfo) (checkedSource, error) {
@@ -363,19 +472,11 @@ func (s *Service) dispatchCheckedCommit(ctx context.Context, a *appv1alpha1.App,
 	// Arrival order cannot establish Git order. Re-read the actual branch tip;
 	// a legitimate force push may move it in either ancestry direction.
 	if s.Commits != nil {
-		branch := source.Branch
-		if branch == "" {
-			branch = appv1alpha1.DefaultBranch
-		}
-		head, ok, err := s.Commits.ResolveCommit(ctx, s.AppWorkspace(ctx, a), source.Repo, branch)
-		// A branch GitHub says does not exist is "unavailable" below.
-		if err != nil && !errors.Is(err, store.ErrCommitNotFound) {
+		deployable, err := s.checkedCommitDeployable(ctx, a, source)
+		if err != nil {
 			return false, err
 		}
-		if !ok {
-			return false, fmt.Errorf("checked source branch is unavailable")
-		}
-		if head.Hash != sha {
+		if !deployable {
 			return false, s.discardCheckedPending(ctx, a, sha, binding)
 		}
 	}

@@ -235,6 +235,10 @@ type Service struct {
 	// same seam deploys.Service.Commits wires. nil => the deploy rows this
 	// package opens carry no commit metadata.
 	Commits CommitResolver
+	// Ancestry relates two commits of a repository, so a checksPass commit
+	// behind its branch tip still deploys once its checks pass (w2/m1205),
+	// the same github seam as Commits.
+	Ancestry CommitAncestry
 	// CommitList lists a branch's newest commits for Render's Deploy a
 	// specific commit picker (w2/m861), the same github seam as Commits. nil
 	// => RepoCommits answers core.ErrRepoCommitsUnlistable.
