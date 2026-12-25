@@ -1,6 +1,6 @@
 # Runbook: workspace-scoped registry and static-prefix identity migration
 
-**Status:** finished; there is nothing left to run. Written 2026-08-18 (`w2/m75`), its last phase ran on production on 2026-10-29 ([ADR055](../ADR055-security-review-round4.md) F2/F3), and the tool and the operator code it used were deleted on 2026-12-25 (`w27/m1140`).
+**Status:** finished; there is nothing left to run. Written 2026-08-18 (`w2/m75`), its last phase ran on production on 2026-10-29 ([ADR055](../ADR055-security-review-round4.md) F2/F3), and the tool and the operator code it used were deleted on 2026-12-25 (`w27/m1140`, commit `53700fc778`).
 
 It moved Apps whose Zot repository, htpasswd user, pull Secret or static-site prefix was still named by the bare `metadata.name` onto the workspace-scoped names of [ADR074](../ADR074-workspace-scoped-artifact-identity.md), in four phases: inventory; copy, verify and tombstone; redeploy; delete the old repositories and objects.
 

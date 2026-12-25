@@ -1,6 +1,6 @@
 # ADR074: workspace-scoped registry and static-prefix identity
 
-**Status:** Accepted (w2/m75); the migration of existing artifacts finished on 2026-10-29 and its code was deleted on 2026-12-25 (w27/m1140) · **Date:** 2026-08-18
+**Status:** Accepted (w2/m75); the migration of existing artifacts finished on 2026-10-29 and its code was deleted on 2026-12-25 (w27/m1140, commit `53700fc778`) · **Date:** 2026-08-18
 
 Numbered ADR074 to resolve the collision with [ADR073-security-review-round15](ADR073-security-review-round15.md), which landed on `main` while this was in flight.
 

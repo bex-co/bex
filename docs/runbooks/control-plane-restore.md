@@ -167,7 +167,7 @@ Example, 2026-12-18: the database came back as of 2026-12-15 09:24 UTC, the old 
 
 ## A backup, or an installation, older than 2026-12-14
 
-bex-api once moved old data to its current shape in passes that ran at every start. The finished ones were deleted by `w27/m1140` when production had nothing left for them, and the backups `bex-db` keeps (7 days) are all newer. Two cases still need them: restoring a database backup taken before 2026-12-14, and upgrading a self-hosted bex that last ran a build older than that.
+bex-api once moved old data to its current shape in passes that ran at every start. The finished ones were deleted by `w27/m1140` (commit `53700fc778`) when production had nothing left for them, and the backups `bex-db` keeps (7 days) are all newer. Two cases still need them: restoring a database backup taken before 2026-12-14, and upgrading a self-hosted bex that last ran a build older than that.
 
 Run the bex-api built from commit `1528a8dd18`, which still has every pass, against that database and cluster first. One start is enough: the passes finish within minutes, and one that fails logs `retrying next start`, so read the log (`kubectl -n bex-system logs deploy/bex-api | grep -iE 'backfill|compaction|spin-down window|retrying next start'`) and restart it until none does. Then deploy the current build.
 
