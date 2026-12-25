@@ -1148,6 +1148,7 @@ published_port_from_outside() {
   local ip out
   ip="$(docker_cmd inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$SANDBOX")"
   [ -n "$ip" ] || { echo "no address for $SANDBOX"; return 1; }
+  docker_cmd pull -q busybox:1.36 >/dev/null || return 1 # its progress must not mix with the answer
   out="$(docker_cmd run --rm busybox:1.36 wget -q -T 5 -O- "http://$ip:8083/" 2>&1)"; local rc=$?
   sbx "docker rm -f outside-web >/dev/null 2>&1" || true
   [ $rc -eq 0 ] && [ "$out" = hello-outside ] && return 0
