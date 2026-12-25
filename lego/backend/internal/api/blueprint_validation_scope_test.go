@@ -336,7 +336,7 @@ func TestBlueprintValidatePreviewPlanScopedKeyGrantsAcrossSurfaces(t *testing.T)
 			t.Fatalf("GQL preview with grants errors = %v", out)
 		}
 		res := mcpCall(t, srv, key, "preview_blueprint", map[string]any{
-			"repo": "https://github.com/bex-co/bex", "branch": "main", "path": "render.yaml",
+			"repo": "https://github.com/bex-co/bex", "branch": "main", "path": "render.yaml", "existingResources": "adopt",
 		})
 		if res.IsError || !strings.Contains(mcpText(res), srvID) {
 			t.Fatalf("MCP preview with grants = isError=%v %s", res.IsError, mcpText(res))

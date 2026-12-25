@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -219,6 +220,41 @@ func TestMCPDescriptionsNameNoBexInternals(t *testing.T) {
 			t.Errorf("%s: %s names %q, which means nothing to a customer: %q", tool, where, hit, text)
 		}
 	})
+}
+
+// w34-routine/600: a service keeps the name the user gave it, and only its
+// hostname and resource name are slugged from it. The create tools said "a DNS
+// label, 1-30 chars", so an agent changed the user's name before sending it.
+func TestMCPCreateToolsTakeTheServiceNameTheyDescribe(t *testing.T) {
+	nameTexts := map[string]string{}
+	walkBexToolTexts(t, func(tool, where, text string) {
+		if where == "input/properties/name" {
+			nameTexts[tool] = text
+		}
+	})
+	srv := NewServer(&core.Base{Client: fakeClient(), Namespace: "default"}, Deps{})
+	cs := mcpSessionAs(t, srv, "user-1")
+	for tool, args := range map[string]map[string]any{
+		"create_web_service": {"image": "nginx:1"},
+		"create_cron_job":    {"image": "busybox:1.36", "schedule": "0 * * * *"},
+		"create_static_site": {"repo": "https://github.com/acme/app", "buildCommand": ""},
+	} {
+		limit := fmt.Sprintf("at most %d characters", core.MaxLabelLength)
+		if text := nameTexts[tool]; strings.Contains(text, "DNS label") || !strings.Contains(text, limit) {
+			t.Errorf("%s says of name: %q, want %q and no DNS label", tool, text, limit)
+		}
+		for name, taken := range map[string]bool{
+			"Bad_Name qa":                              true,
+			strings.Repeat("n", core.MaxLabelLength):   true,
+			strings.Repeat("n", core.MaxLabelLength+1): false,
+		} {
+			call := maps.Clone(args)
+			call["name"], call["dryRun"] = name, true
+			if refused, text := callResult(t, cs, tool, call); refused == taken {
+				t.Errorf("%s with name %q: refused = %v, want %v: %s", tool, name, refused, !taken, text)
+			}
+		}
+	}
 }
 
 // TestGraphQLDescriptionsNameNoBexInternals is the same guard for the

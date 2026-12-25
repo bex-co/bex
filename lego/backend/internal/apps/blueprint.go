@@ -805,8 +805,14 @@ type blueprintPreviewOptions struct {
 	// dialog), with that Blueprint's own mode and suffix.
 	ForBlueprintID string
 	// ExistingResources is the mode a not-yet-created Blueprint is reviewed
-	// in: adopt (the default) or create_new (w8/m153).
+	// in: adopt or create_new (w8/m153). Empty is adopt, or create_new for
+	// PlannedCreate.
 	ExistingResources string
+	// PlannedCreate reviews what MCP's create_blueprint would plan, not the
+	// one-step create: create_new unless ExistingResources says adopt, and
+	// always a new Blueprint, never the retry of a failed one-step create
+	// (w34-routine/600). It changes nothing for an existing Blueprint.
+	PlannedCreate bool
 	// Name is the name the caller's create would send, when that is not the
 	// repository's (a form that proposes its own default); SuggestedName is
 	// worked out against it (w8/250).
@@ -1455,8 +1461,9 @@ func (s *Service) PreviewBlueprint(ctx context.Context, ownerID, repo, branch, f
 // workspace" and "appends a suffix to the name of each new resource to prevent
 // collisions": a caller that sees matches reviews again with
 // existingResources create_new, which validates and plans under a suffix
-// minted here and returns it for the create to pass back. The default stays
-// adopt, the review of managing the resources the file names.
+// minted here and returns it for the create to pass back. The default is the
+// mode of the create under review: adopt, the review of managing the resources
+// the file names, for the one-step create, and create_new for PlannedCreate.
 func (s *Service) previewBlueprintWith(ctx context.Context, ownerID, repo, branch, filePath string, opts blueprintPreviewOptions) (BlueprintPreview, error) {
 	// The three adapters reach this from a closure, so the authorizations deeper in
 	// the preview (a build source's, say) name the preview too (w21/093).
@@ -1492,6 +1499,9 @@ func (s *Service) previewBlueprintWith(ctx context.Context, ownerID, repo, branc
 	mode, err := blueprintExistingResourcesMode(opts.ExistingResources)
 	if err != nil {
 		return BlueprintPreview{}, err
+	}
+	if opts.PlannedCreate && opts.ExistingResources == "" {
+		mode = store.BlueprintExistingCreateNew
 	}
 	repo = strings.TrimSpace(repo)
 	if repo != "" && !store.ValidRepo(repo) {
@@ -1544,11 +1554,12 @@ func (s *Service) previewBlueprintWith(ctx context.Context, ownerID, repo, branc
 		preview.ExistingResources = mode
 		autoSync := !s.repoPushesUnreachable(ctx, tenantID, repo)
 		preview.AutoSync = &autoSync
-		// Review what the create would do. A create that would continue a
-		// failed one (BlueprintCreateRetry) is reviewed as that Blueprint,
-		// with its suffix and with its own resources not in conflict with it.
+		// Review what the create would do. A one-step create that would
+		// continue a failed one (BlueprintCreateRetry) is reviewed as that
+		// Blueprint, with its suffix and with its own resources not in
+		// conflict with it.
 		selfID := ""
-		if s.Blueprints != nil {
+		if s.Blueprints != nil && !opts.PlannedCreate {
 			switch retry, lookupErr := s.Blueprints.BlueprintCreateRetry(ctx, tenantID, repo, branch, discoveredPath, mode); {
 			case lookupErr == nil:
 				selfID, preview.ResourceSuffix = retry.ID, retry.ResourceSuffix

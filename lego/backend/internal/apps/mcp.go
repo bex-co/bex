@@ -240,7 +240,7 @@ func (a *maintenanceModeArg) toView() *MaintenanceModeView {
 // (w8/152, ADR128).
 type createWebServiceArgs struct {
 	EnvironmentID        string          `json:"environmentId,omitempty" jsonschema:"an environment id (evm-...) in the target workspace; assignment also joins its project"`
-	Name                 string          `json:"name" jsonschema:"the service name (a DNS label, 1-30 chars)"`
+	Name                 string          `json:"name" jsonschema:"A unique name for your service, at most 100 characters. This will be used to generate the service's URL if it is public."`
 	Type                 string          `json:"type,omitempty" jsonschema:"service type: web_service (default), private_service, or background_worker. Use create_cron_job for a cron_job"`
 	Repo                 string          `json:"repo,omitempty" jsonschema:"git repository URL to build from (build-from-git); omit if using image or buildSourceId"`
 	Image                string          `json:"image,omitempty" jsonschema:"a prebuilt OCI image to run directly; omit if using repo or buildSourceId"`
@@ -640,7 +640,7 @@ func (a createWebServiceArgs) toCreateRequest() CreateRequest {
 // (a cron runs its command to completion on the schedule, not as a server).
 type createCronJobArgs struct {
 	EnvironmentID        string  `json:"environmentId,omitempty" jsonschema:"an environment id (evm-...) in the target workspace; assignment also joins its project"`
-	Name                 string  `json:"name" jsonschema:"the cron job name (a DNS label, 1-30 chars)"`
+	Name                 string  `json:"name" jsonschema:"A unique name for your cron job, at most 100 characters."`
 	Schedule             string  `json:"schedule" jsonschema:"the cron schedule (standard 5-field crontab, e.g. '0 * * * *')"`
 	Command              string  `json:"command,omitempty" jsonschema:"overrides the image's default entrypoint for each run under /bin/sh, e.g. 'npm run report'; omit to run the image's own command. A native runtime runs startCommand in Bash instead"`
 	Repo                 string  `json:"repo,omitempty" jsonschema:"git repository URL to build from (build-from-git); omit if using image or buildSourceId"`
@@ -818,7 +818,7 @@ type previewBlueprintArgs struct {
 	// blueprintId previews on behalf of an existing blueprint, in its own mode.
 	BlueprintID string `json:"blueprintId,omitempty" jsonschema:"preview on behalf of this existing blueprint (exs-…, or the legacy blp-…); omit when previewing before a create"`
 	// existingResources is the mode a not-yet-created Blueprint is reviewed in (w8/m153).
-	ExistingResources string `json:"existingResources,omitempty" jsonschema:"review a not-yet-created Blueprint as adopt (the default: manage the resources the file names) or create_new (a separate set whose names carry a suffix; the review shows one as resourceSuffix, and create_blueprint assigns its own)"`
+	ExistingResources string `json:"existingResources,omitempty" jsonschema:"review a not-yet-created Blueprint as create_new (the default, as in create_blueprint: a separate set of resources whose names carry a suffix; the review shows one as resourceSuffix, and create_blueprint assigns its own) or adopt (manage and update the existing resources the file names). Pass create_blueprint the same value; omit it with blueprintId"`
 	// commitId pins the file read to an exact Git commit SHA instead of branch HEAD (w3/m719).
 	CommitID string `json:"commitId,omitempty" jsonschema:"optional Git commit SHA to read the Blueprint file at instead of resolving branch HEAD; a branch named with it must exist"`
 }
@@ -905,7 +905,7 @@ type staticHeaderArg struct {
 // upstream args (w2/m91).
 type createStaticSiteArgs struct {
 	EnvironmentID      string                  `json:"environmentId,omitempty" jsonschema:"an environment id (evm-...) in the target workspace; assignment also joins its project"`
-	Name               string                  `json:"name" jsonschema:"the static site name (a DNS label, 1-30 chars)"`
+	Name               string                  `json:"name" jsonschema:"A unique name for your service, at most 100 characters. This will be used to generate the service's URL if it is public."`
 	Repo               string                  `json:"repo,omitempty" jsonschema:"git repository URL to build from"`
 	Branch             string                  `json:"branch,omitempty" jsonschema:"branch to track (default: the repository's default branch)"`
 	RootDir            *string                 `json:"rootDir,omitempty" jsonschema:"subdirectory of the repo to build from, for monorepos, relative to the repository root and not starting with / (omit for the repo root)"`
@@ -1637,17 +1637,17 @@ func (s *Service) registerBlueprintTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "preview_blueprint",
 		Title:       "Preview Blueprint file",
-		Description: "Fetch a repo's render.yaml and dry-run validate it WITHOUT creating anything — the pre-flight for create_blueprint. Empty path discovers render.yaml first, then the legacy bex.yml alias (with a warning); both files require an explicit path. Returns {found, manifest?, commitId?, warning?, error?, existingResources?, resourceSuffix?, matchedResources?: [{kind, name}], validation?: {valid, errors, plan, estimatedPricing?}}; matchedResources are the declared resources whose names already exist in the workspace: adopt (the default) would manage those, and existingResources create_new reviews a separate set under an example resourceSuffix instead (create_blueprint assigns the real one); estimatedPricing is the always-on monthly cost projection on bex's price sheet. A missing file reports found=false with the fetch error instead of failing.",
+		Description: "Fetch a repo's render.yaml and dry-run validate it WITHOUT creating anything — the pre-flight for create_blueprint. Empty path discovers render.yaml first, then the legacy bex.yml alias (with a warning); both files require an explicit path. Returns {found, manifest?, commitId?, warning?, error?, existingResources?, resourceSuffix?, matchedResources?: [{kind, name}], validation?: {valid, errors, plan, estimatedPricing?}}. matchedResources are the declared resources whose names already exist in the workspace. By default (create_new), as in create_blueprint, the plan leaves those alone and creates a separate set under an example resourceSuffix; create_blueprint assigns the real one. existingResources adopt reviews managing and updating them instead: send create_blueprint adopt too. estimatedPricing is the always-on monthly cost projection on bex's price sheet. A missing file reports found=false with the fetch error instead of failing.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in previewBlueprintArgs) (*mcp.CallToolResult, BlueprintPreview, error) {
 		p, err := s.previewBlueprintWith(ctx, core.NamedWorkspace(ctx), in.Repo, in.Branch, in.Path,
-			blueprintPreviewOptions{ForBlueprintID: in.BlueprintID, ExistingResources: in.ExistingResources, CommitID: in.CommitID})
+			blueprintPreviewOptions{ForBlueprintID: in.BlueprintID, ExistingResources: in.ExistingResources, PlannedCreate: true, CommitID: in.CommitID})
 		return nil, p, err
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "generate_blueprint",
 		Title:       "Generate Blueprint file",
-		Description: "Export selected existing resources (services, Postgres, Key Value, environment groups) as a render.yaml Blueprint manifest — Render's dashboard-only Generate Blueprint as an API. Every service env var is named with sync:false and no value, as Render's generated Blueprints are (no variable value is ever included); selected env groups emit root envVarGroups (keys as generateValue) and per-service fromGroup links (unselected linked groups degrade to sync:false keys). The manifest is self-validated against bex's own Blueprint contract before it is returned, and creating it as a blueprint against a repo adopts the same resources by name. Returns {filename, manifest}.",
+		Description: "Export selected existing resources (services, Postgres, Key Value, environment groups) as a render.yaml Blueprint manifest — Render's dashboard-only Generate Blueprint as an API. Every service env var is named with sync:false and no value, as Render's generated Blueprints are (no variable value is ever included); selected env groups emit root envVarGroups (keys as generateValue) and per-service fromGroup links (unselected linked groups degrade to sync:false keys). The manifest is self-validated against bex's own Blueprint contract before it is returned, and create_blueprint on a repo that holds it manages these same resources, matched by name, only with existingResources adopt: its default, create_new, creates a separate copy of them. Returns {filename, manifest}.",
 		Annotations: mcputil.ReadOnlyAnnotations(),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in generateBlueprintArgs) (*mcp.CallToolResult, GenerateBlueprintResult, error) {
 		out, err := s.GenerateBlueprint(ctx, GenerateBlueprintRequest{

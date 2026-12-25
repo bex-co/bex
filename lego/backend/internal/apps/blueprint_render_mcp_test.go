@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -631,4 +632,109 @@ func TestUpdateBlueprintAnswersTheBlueprintItsPlanSettled(t *testing.T) {
 			}
 		})
 	}
+}
+
+// w34-routine/600: preview_blueprint is the check an agent makes before
+// create_blueprint, so the same arguments plan the same operations. The
+// preview used to review a bare call as adopt, the one-step create's default,
+// and showed an update of the user's service where the create planned a copy.
+func TestMCPPreviewBlueprintPlansWhatCreateBlueprintPlans(t *testing.T) {
+	const repo = "https://github.com/a/app"
+	for _, tc := range []struct{ mode, wantMode, wantOperation string }{
+		{"", store.BlueprintExistingCreateNew, "create"},
+		{store.BlueprintExistingCreateNew, store.BlueprintExistingCreateNew, "create"},
+		{store.BlueprintExistingAdopt, store.BlueprintExistingAdopt, "update"},
+	} {
+		t.Run("existingResources="+tc.mode, func(t *testing.T) {
+			svc, _, ctx := newOnboardingService(t, onboardingManifest)
+			if _, err := svc.Create(ctx, CreateRequest{Name: "api", Image: "docker.io/library/nginx:1.26"}); err != nil {
+				t.Fatal(err)
+			}
+			session := blueprintMCPSession(t, svc, ctx)
+			previewArgs, createArgs := map[string]any{"repo": repo, "branch": "main"}, map[string]any{"repoUrl": repo, "branch": "main"}
+			if tc.mode != "" {
+				previewArgs["existingResources"], createArgs["existingResources"] = tc.mode, tc.mode
+			}
+
+			var preview BlueprintPreview
+			callMCP(t, session, "preview_blueprint", previewArgs, &preview)
+			if preview.ExistingResources != tc.wantMode || preview.Validation == nil || !preview.Validation.Valid {
+				t.Fatalf("preview = mode %q validation %+v, want a valid %s review", preview.ExistingResources, preview.Validation, tc.wantMode)
+			}
+			if want := []BlueprintResourceRef{{Kind: string(BlueprintResourceService), Name: "api"}}; !slices.Equal(preview.MatchedResources, want) {
+				t.Errorf("matchedResources = %+v, want %+v in either mode", preview.MatchedResources, want)
+			}
+			reviewed := declaredActions(preview.Validation.Plan.Actions, preview.ResourceSuffix)
+			if want := []string{tc.wantOperation + " api"}; !slices.Equal(reviewed, want) {
+				t.Fatalf("preview plans %v, want %v", reviewed, want)
+			}
+
+			var created BlueprintPlanResult
+			callMCP(t, session, "create_blueprint", createArgs, &created)
+			if created.PlanningOutcome != PlanningPlanned || created.Sync == nil {
+				t.Fatalf("create_blueprint = %+v, want a planned first sync", created)
+			}
+			row, err := svc.Blueprints.GetBlueprint(ctx, ids.BlueprintStorageID(created.Blueprint.ID), "tea-a")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if planned := declaredActions(decodeRawPlanActions(t, created.Sync.RawPlan), row.ResourceSuffix); !slices.Equal(planned, reviewed) {
+				t.Errorf("create_blueprint plans %v, but its preview showed %v", planned, reviewed)
+			}
+		})
+	}
+}
+
+// A one-step create continues the Blueprint a failed one left; create_blueprint
+// never does, so its preview does not show that Blueprint's suffix.
+func TestMCPPreviewBlueprintIsNotTheRetryOfAFailedOneStepCreate(t *testing.T) {
+	svc, _ := connectionService(t)
+	failing := &atomic.Bool{}
+	svc.Client = failingAppWrites{Client: svc.Client, failing: failing}
+	failing.Store(true)
+	if _, err := svc.CreateBlueprint(ownershipCtx(), connOwner, CreateBlueprintRequest{Repo: repoBex, Branch: "main", Path: pathSite,
+		ExistingResources: store.BlueprintExistingCreateNew, ResourceSuffix: "f1rs"}); err == nil {
+		t.Fatal("the one-step create should fail while the API server refuses writes")
+	}
+	failing.Store(false)
+
+	var preview BlueprintPreview
+	callMCP(t, blueprintMCPSession(t, svc, ownershipCtx()), "preview_blueprint",
+		map[string]any{"repo": repoBex, "branch": "main", "path": pathSite}, &preview)
+	if !store.ValidBlueprintResourceSuffix(preview.ResourceSuffix) || preview.ResourceSuffix == "f1rs" {
+		t.Errorf("preview suffix = %q, want a new one: create_blueprint makes a new Blueprint", preview.ResourceSuffix)
+	}
+}
+
+// callMCP calls a tool, which must not refuse, and decodes its answer into out.
+func callMCP(t *testing.T, session *mcp.ClientSession, tool string, args map[string]any, out any) {
+	t.Helper()
+	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: tool, Arguments: args})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.IsError {
+		t.Fatalf("%s %v: %s", tool, args, mcpResultText(res))
+	}
+	raw, err := json.Marshal(res.StructuredContent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, out); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// declaredActions is a plan as "operation name", with the names the file
+// declares: each create_new plan has a suffix of its own.
+func declaredActions(actions []BlueprintPlanAction, suffix string) []string {
+	out := make([]string, 0, len(actions))
+	for _, action := range actions {
+		name := action.Name
+		if suffix != "" {
+			name = strings.TrimSuffix(name, "-"+suffix)
+		}
+		out = append(out, string(action.Operation)+" "+name)
+	}
+	return out
 }
