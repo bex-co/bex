@@ -230,7 +230,7 @@ const (
 
 // ReadSignals derives a finished build's queue/push/retry facts from its Job and
 // pods. Errors are returned rather than swallowed so the caller can log them;
-// a build with no pods (kpack, or a Job reaped before observation) yields a
+// a build with no pods (a Job reaped before observation) yields a
 // zero Signals and no error, which the metric recorders skip.
 func ReadSignals(ctx context.Context, cl client.Client, namespace, jobName string) (Signals, error) {
 	var job batchv1.Job

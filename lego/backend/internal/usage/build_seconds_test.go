@@ -245,6 +245,35 @@ func TestBuildSecondsCountsBuildpackBuilds(t *testing.T) {
 	}
 }
 
+// A buildpack build runs as a source Job, the build clone and the push of its
+// checkout, under the release's build Job name, then as the kpack Build that
+// builds from it (w41/m14). The build is metered once: the source Job's run
+// and the kpack Build's, each from its own pod's start, and a platform-opened
+// release's neither.
+func TestBuildSecondsCountsABuildpackBuildsSourceJobAndKpackBuildOnce(t *testing.T) {
+	source := meterJob("bld-web-gen-1", "bex-build", buildLabels("gen-1"), 0, 2, false)
+	source.Annotations = map[string]string{appv1alpha1.AnnotationBuildPlacedAt: meterTime(1).UTC().Format(time.RFC3339)}
+	sourcePod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "bld-web-gen-1-x7k2p", Namespace: "bex-build",
+		Labels: buildLabels("gen-1")}}
+	sourcePod.Status.StartTime = meterTime(1)
+	kpack := kpackBuild("bld-web-gen-1-abc-build-1", "gen-1", meterTime(3).Time, "True", meterTime(9).Time)
+	_ = unstructured.SetNestedField(kpack.Object, "bld-web-gen-1-abc-build-1-build-pod", "status", "podName")
+	kpackPod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "bld-web-gen-1-abc-build-1-build-pod", Namespace: "bex-build",
+		Labels: buildLabels("gen-1")}}
+	kpackPod.Status.StartTime = meterTime(4)
+	rebuiltSource := meterJob("bld-web-gen-2", "bex-build", buildLabels("gen-2"), 20, 22, false)
+	rebuilt := kpackBuild("bld-web-gen-2-def-build-1", "gen-2", meterTime(23).Time, "True", meterTime(30).Time)
+
+	svc := meterService(t, source, sourcePod, kpack, kpackPod, rebuiltSource, rebuilt)
+	secs, ok := svc.queryBuildSeconds(context.Background(), "web", "tea-a", meterWindow, meterWindow.Add(time.Hour), map[string]bool{"gen-2": true})
+	if !ok {
+		t.Fatal("listing failed")
+	}
+	if want := int64((1 + 5) * 60); secs != want {
+		t.Errorf("build_seconds = %d, want %d: the source Job's minute from placement and the kpack Build's five from its pod's start, once each", secs, want)
+	}
+}
+
 func TestBuildSecondsWithoutKpackInstalled(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = batchv1.AddToScheme(scheme)

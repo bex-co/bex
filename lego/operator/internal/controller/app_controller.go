@@ -1804,8 +1804,10 @@ func legacyReadyBuildVerdict(app *appv1alpha1.App) bool {
 // one finished build, and logs the export's seconds with the Job's name.
 //
 // Failure to read is logged, never fatal: these are observability series, and
-// the kpack path legitimately has no build Job at all (the Get 404s), so a
-// missing signal is an expected outcome rather than an error worth surfacing.
+// a Job its TTL reaped legitimately 404s, so a missing signal is an expected
+// outcome rather than an error worth surfacing. A buildpack build's Job is its
+// source Job (w41/m14): its signals are the clone's and the source upload's,
+// and its kpack Build has no Job to read.
 func (r *AppReconciler) meterBuildSignals(ctx context.Context, app *appv1alpha1.App, buildNs string, obs build.Observation) {
 	jobName := build.JobName(app.Name, releaseBuildRevision(app))
 	sig, err := build.ReadSignals(ctx, r.buildPlaneClient(), buildNs, jobName)

@@ -66,12 +66,12 @@ func TestKpackImageReleaseLabelsCrossModuleContract(t *testing.T) {
 	release := opts()
 	release.Revision = appv1alpha1.BuildRevision(3)
 	selector := labels.SelectorFromSet(appv1alpha1.ReleaseBuildLabels(release.Name, release.AppUID, release.Revision))
-	if image := KpackImage(release); !selector.Matches(labels.Set(image.GetLabels())) {
+	if image := KpackImage(release, testSourceDigest); !selector.Matches(labels.Set(image.GetLabels())) {
 		t.Fatalf("release 3's Image %s has labels %v, which its cancel selector %v misses", image.GetName(), image.GetLabels(), selector)
 	}
 	later := release
 	later.Revision = appv1alpha1.BuildRevision(4)
-	if selector.Matches(labels.Set(KpackImage(later).GetLabels())) {
+	if selector.Matches(labels.Set(KpackImage(later, testSourceDigest).GetLabels())) {
 		t.Fatal("release 3's cancel selector matches release 4's Image")
 	}
 }

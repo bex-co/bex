@@ -689,6 +689,7 @@ zot_seed_config() {
                  gcDelay: "3h", gcInterval: "3h",
                  retention: {dryRun: false, policies: [{repositories: ["**"], deleteUntagged: true,
                    keepTags: [{patterns: ["^live-.*"], mostRecentlyPushedCount: 10},
+                              {patterns: ["^source-.*"], mostRecentlyPushedCount: 2},
                               {patterns: [".*"], mostRecentlyPushedCount: 5}]}]}},
        http: {address: "0.0.0.0", port: "5000", compat: ["docker2s2"],
               readTimeout: "60s", writeTimeout: "60s",

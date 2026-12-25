@@ -1162,12 +1162,13 @@ type Observation struct {
 	// adopting one an earlier reconcile already dispatched. It is what makes the
 	// admission gate's re-count-after-create honest (docs/ADR060 D6): the caller
 	// re-counts only on the pass that actually added a build, so the correction
-	// costs nothing on the many observation passes that follow. False on the
-	// kpack path, which dispatches an Image rather than a Job.
+	// costs nothing on the many observation passes that follow. A buildpack
+	// build's Job is its source Job (kpackSourceJob, w41/m14).
 	Created bool
 	// CloneLines reports that the build Job's clone step writes Render's
 	// `==> Cloning from` and `==> Checking out commit` lines (w6/m771). False
-	// for a Job an older operator made and on the kpack path.
+	// for a Job an older operator made, and on a buildpack build's passes that
+	// see only its kpack Image.
 	CloneLines bool
 	// CloneNarrated reports that the build Job was dispatched with
 	// Options.CloneNarrated: its clone writes no `==> Cloning from`.
@@ -1577,6 +1578,8 @@ var buildStepNames = map[string]string{
 	pushContainer:          "image push",
 	signContainer:          "image signing",
 	cacheSavePhase:         "build cache save",
+	sourcePackPhase:        "source upload",
+	sourcePushPhase:        "source upload",
 }
 
 // A native build's buildkit phase is named for what failed in it: the tenant's
@@ -2745,10 +2748,14 @@ var cloneFail = `bex_fail() {
 //     rebuild of a commit keeps the source copy's cached layer. The first
 //     git status hashes the files once.
 //
+// A buildpack build's source image keeps the same .git (kpackSourceJob,
+// w41/m14): kpack's own go-git checkout left one, which Paketo's git
+// buildpack reads the commit from.
+//
 // Every other build removes .git as before: a Dockerfile build's context
 // keeps what it held.
 func checkoutGit(o Options) string {
-	if o.Builder != BuilderNative {
+	if o.Builder != BuilderNative && o.Builder != BuilderBuildpack {
 		return "rm -rf .git\n"
 	}
 	return `git remote set-url origin "$` + cloneURLEnv + `"
@@ -2905,7 +2912,34 @@ fi
 // The API server refuses a rule naming a container the pod does not have, so
 // the cache-save rule rides only with the phase; every build pod has buildkit.
 func buildPodFailurePolicy(cacheSave bool) *batchv1.PodFailurePolicy {
-	policy := &batchv1.PodFailurePolicy{
+	policy := clonePodFailurePolicy()
+	policy.Rules = append(policy.Rules, batchv1.PodFailurePolicyRule{
+		Action: batchv1.PodFailurePolicyActionFailJob,
+		OnExitCodes: &batchv1.PodFailurePolicyOnExitCodesRequirement{
+			ContainerName: new(buildkitPhase),
+			Operator:      batchv1.PodFailurePolicyOnExitCodesOpIn,
+			Values:        []int32{exitKilled},
+		},
+	})
+	if cacheSave {
+		policy.Rules = append(policy.Rules, batchv1.PodFailurePolicyRule{
+			Action: batchv1.PodFailurePolicyActionFailJob,
+			OnExitCodes: &batchv1.PodFailurePolicyOnExitCodesRequirement{
+				ContainerName: new(cacheSavePhase),
+				Operator:      batchv1.PodFailurePolicyOnExitCodesOpNotIn,
+				Values:        []int32{0},
+			},
+		})
+	}
+	return policy
+}
+
+// clonePodFailurePolicy is the part of buildPodFailurePolicy that holds for
+// every pod the build clone runs in, a buildpack build's source Job's
+// (kpackSourceJob) as well: a disruption is not an attempt, and a tenant
+// refusal fails the Job at once.
+func clonePodFailurePolicy() *batchv1.PodFailurePolicy {
+	return &batchv1.PodFailurePolicy{
 		Rules: []batchv1.PodFailurePolicyRule{
 			{
 				Action: batchv1.PodFailurePolicyActionIgnore,
@@ -2920,27 +2954,8 @@ func buildPodFailurePolicy(cacheSave bool) *batchv1.PodFailurePolicy {
 					Values:   []int32{ExitTenantError},
 				},
 			},
-			{
-				Action: batchv1.PodFailurePolicyActionFailJob,
-				OnExitCodes: &batchv1.PodFailurePolicyOnExitCodesRequirement{
-					ContainerName: new(buildkitPhase),
-					Operator:      batchv1.PodFailurePolicyOnExitCodesOpIn,
-					Values:        []int32{exitKilled},
-				},
-			},
 		},
 	}
-	if cacheSave {
-		policy.Rules = append(policy.Rules, batchv1.PodFailurePolicyRule{
-			Action: batchv1.PodFailurePolicyActionFailJob,
-			OnExitCodes: &batchv1.PodFailurePolicyOnExitCodesRequirement{
-				ContainerName: new(cacheSavePhase),
-				Operator:      batchv1.PodFailurePolicyOnExitCodesOpNotIn,
-				Values:        []int32{0},
-			},
-		})
-	}
-	return policy
 }
 
 // captureFailureTail sets terminationMessagePolicy on every build phase so a

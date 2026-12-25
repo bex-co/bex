@@ -324,7 +324,7 @@ func TestForecastCountsWhatRetentionKeeps(t *testing.T) {
 	}
 	src := keptApp("tea-a", "src", "30")
 	src.Spec.Type = appv1alpha1.TypeBuildSource
-	if got, want := f.keptBuilds(src), catchAll[1].MostRecentlyPushedCount; got != want {
+	if got, want := f.keptBuilds(src), catchAll[len(catchAll)-1].MostRecentlyPushedCount; got != want {
 		t.Errorf("Build Source: the forecast counts %d builds, the pushed window keeps %d", got, want)
 	}
 }

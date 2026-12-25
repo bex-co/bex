@@ -72,7 +72,7 @@ func TestProjectBuildpackBuildEnvCarriesServiceBPKeysOnly(t *testing.T) {
 	image := build.KpackImage(build.Options{
 		Name: "web", AppUID: "uid-web", Namespace: "bex-build", Revision: "gen-1",
 		Repo: "https://github.com/bex-co/bex", Registry: "zot.bex-registry.svc:5000", BuildEnv: got,
-	})
+	}, testSourceDigest)
 	env, _, _ := unstructured.NestedSlice(image.Object, "spec", "build", "env")
 	if !slices.ContainsFunc(env, func(item any) bool {
 		m, _ := item.(map[string]any)

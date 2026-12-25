@@ -295,8 +295,8 @@ func recordBuildInfraFailure(workspace string) {
 // counter, so a level-triggered re-reconcile of an already-finished build cannot
 // re-observe the same queue wait.
 //
-// UNMEASURED values are skipped rather than metered: a kpack build has no Job
-// pods at all, and observing its absent queue wait as 0s would drag the
+// UNMEASURED values are skipped rather than metered: a build whose pods were
+// reaped has none to read, and observing its absent queue wait as 0s would drag the
 // platform's capacity percentile toward zero with data that was never taken. A
 // genuinely-zero measurement is a different thing and IS recorded — see
 // build.Signals.QueueMeasured.

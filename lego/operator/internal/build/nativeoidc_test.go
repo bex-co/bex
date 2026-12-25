@@ -279,7 +279,7 @@ func TestBuildSourceAndBuildpackIgnoreManagedOIDC(t *testing.T) {
 	}
 	kp := oidcBuildOptions()
 	kp.Builder = BuilderBuildpack
-	if blob := mustJSON(t, KpackImage(kp)); strings.Contains(blob, "oidc") || strings.Contains(blob, "WEB_IDENTITY") {
+	if blob := mustJSON(t, KpackImage(kp, testSourceDigest)); strings.Contains(blob, "oidc") || strings.Contains(blob, "WEB_IDENTITY") {
 		t.Fatalf("buildpack Image carries Managed OIDC: %s", blob)
 	}
 }

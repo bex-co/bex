@@ -499,7 +499,7 @@ func TestBaseZotConfigBuilderAdminPolicy(t *testing.T) {
 // config, so this is the one place a field rename or an omitempty change would
 // otherwise slip through to a running registry unnoticed.
 func TestBaseZotConfigIsByteStable(t *testing.T) {
-	const want = `{"distSpecVersion":"1.1.0","storage":{"rootDirectory":"/var/lib/registry","dedupe":true,"gc":true,"gcDelay":"3h","gcInterval":"3h","retention":{"dryRun":false,"policies":[{"repositories":["**"],"deleteUntagged":true,"keepTags":[{"patterns":["^live-.*"],"mostRecentlyPushedCount":10},{"patterns":[".*"],"mostRecentlyPushedCount":5}]}]}},"http":{"address":"0.0.0.0","port":"5000","compat":["docker2s2"],"readTimeout":"10m","writeTimeout":"10m","auth":{"htpasswd":{"path":"/secret/htpasswd"}},"accessControl":{"repositories":{"**":{"policies":[{"users":["bex-builder"],"actions":["read","create","update","delete"]}]},"bex-cnb-builder":{"policies":null,"defaultPolicy":["read"]}},"adminPolicy":{"users":["bex-builder"],"actions":["read","create","update","delete"]}}},"log":{"level":"info"},"extensions":{"scrub":{"enable":true,"interval":"24h"}}}`
+	const want = `{"distSpecVersion":"1.1.0","storage":{"rootDirectory":"/var/lib/registry","dedupe":true,"gc":true,"gcDelay":"3h","gcInterval":"3h","retention":{"dryRun":false,"policies":[{"repositories":["**"],"deleteUntagged":true,"keepTags":[{"patterns":["^live-.*"],"mostRecentlyPushedCount":10},{"patterns":["^source-.*"],"mostRecentlyPushedCount":2},{"patterns":[".*"],"mostRecentlyPushedCount":5}]}]}},"http":{"address":"0.0.0.0","port":"5000","compat":["docker2s2"],"readTimeout":"10m","writeTimeout":"10m","auth":{"htpasswd":{"path":"/secret/htpasswd"}},"accessControl":{"repositories":{"**":{"policies":[{"users":["bex-builder"],"actions":["read","create","update","delete"]}]},"bex-cnb-builder":{"policies":null,"defaultPolicy":["read"]}},"adminPolicy":{"users":["bex-builder"],"actions":["read","create","update","delete"]}}},"log":{"level":"info"},"extensions":{"scrub":{"enable":true,"interval":"24h"}}}`
 	if got := string((&Creds{}).baseZotConfig()); got != want {
 		t.Errorf("canonical zot config drifted.\n got: %s\nwant: %s", got, want)
 	}
@@ -669,12 +669,12 @@ func TestZotLiveTagRuleComesBeforeTheCatchAll(t *testing.T) {
 	}
 	data := mustDecode(t, c.baseZotConfig())
 	tags := keepTags(data)
-	if len(tags) != 2 || pattern(tags[0]) != "^"+LiveTagPrefix+".*" || pattern(tags[1]) != ".*" {
-		t.Fatalf("keepTags = %v, want the ^%s.* rule first and the catch-all second", tags, LiveTagPrefix)
+	if len(tags) != 3 || pattern(tags[0]) != "^"+LiveTagPrefix+".*" || pattern(tags[1]) != "^"+SourceTagPrefix+".*" || pattern(tags[2]) != ".*" {
+		t.Fatalf("keepTags = %v, want the ^%s.* rule first, the ^%s.* rule second and the catch-all last", tags, LiveTagPrefix, SourceTagPrefix)
 	}
 
-	// What production carried until this fix: both rules, catch-all first.
-	tags[0], tags[1] = tags[1], tags[0]
+	// What production carried until w8/m156: both rules, catch-all first.
+	tags[0], tags[2] = tags[2], tags[0]
 	if !setZotStorage(data, c.canonicalStorage()) {
 		t.Fatal("a config with the catch-all rule first was left as it was")
 	}

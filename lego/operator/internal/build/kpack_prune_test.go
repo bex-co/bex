@@ -60,7 +60,7 @@ func TestPruneKpackRevisions(t *testing.T) {
 	spent := slices.Concat(
 		finished(at(uid, "gen-3")),
 		artifacts(rebuilding, kpackImageWithCondition(rebuilding, corev1.ConditionUnknown, "", "", "zot/web@sha256:gen-2")),
-		artifacts(firstBuild, KpackImage(firstBuild)),
+		artifacts(firstBuild, KpackImage(firstBuild, testSourceDigest)),
 	)
 	kept := finished(at(uid, "gen-4"))
 	namesake := finished(at("uid-namesake", "gen-3"))
@@ -123,7 +123,7 @@ func TestStopRevision(t *testing.T) {
 		"a namesake's running Job": {BuildJob(at("uid-namesake", "gen-3"), "zot/hello:gen-3"), false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			canceled, later, namesakes := KpackImage(at(uid, "gen-3")), KpackImage(at(uid, "gen-4")), KpackImage(at("uid-namesake", "gen-3"))
+			canceled, later, namesakes := KpackImage(at(uid, "gen-3"), testSourceDigest), KpackImage(at(uid, "gen-4"), testSourceDigest), KpackImage(at("uid-namesake", "gen-3"), testSourceDigest)
 			cl := fakeClient(tc.job, canceled, later, namesakes)
 			if err := StopRevision(ctx, cl, opts().Namespace, execution.ArtifactIdentity{Name: opts().Name, UID: uid}, "gen-3"); err != nil {
 				t.Fatalf("stop: %v", err)

@@ -141,10 +141,10 @@ func TestEachPlanCountIsAPolicyAheadOfTheCatchAll(t *testing.T) {
 	// carrier shares its workspace's glob, and a workspace whose only App is
 	// being deleted has none.
 	want := []string{
-		"tea-hobby/* ^live-.*=6 .*=5",
-		"tea-pro/* ^live-.*=16 .*=5",
-		"tea-ent/*,tea-scale/* ^live-.*=31 .*=5",
-		"** ^live-.*=10 .*=5",
+		"tea-hobby/* ^live-.*=6 ^source-.*=2 .*=5",
+		"tea-pro/* ^live-.*=16 ^source-.*=2 .*=5",
+		"tea-ent/*,tea-scale/* ^live-.*=31 ^source-.*=2 .*=5",
+		"** ^live-.*=10 ^source-.*=2 .*=5",
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("retention policies =\n  %s\nwant\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
@@ -193,7 +193,7 @@ func TestTheRegistryKeepsWhatEachPlanKeepsAndADeletedWorkspaceLeaves(t *testing.
 	if err := c.EnsureCredsFor(ctx, identity.ForApp("web", "tea-a"), "tea-a"); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"tea-a/* ^live-.*=6 .*=5", "tea-b/* ^live-.*=31 .*=5", "** ^live-.*=10 .*=5"}
+	want := []string{"tea-a/* ^live-.*=6 ^source-.*=2 .*=5", "tea-b/* ^live-.*=31 ^source-.*=2 .*=5", "** ^live-.*=10 ^source-.*=2 .*=5"}
 	if got := shapes(); !slices.Equal(got, want) {
 		t.Fatalf("stored policies = %v, want %v", got, want)
 	}
@@ -213,7 +213,7 @@ func TestTheRegistryKeepsWhatEachPlanKeepsAndADeletedWorkspaceLeaves(t *testing.
 	if err := c.EnsureCredsFor(ctx, identity.ForApp("web", "tea-a"), "tea-a"); err != nil {
 		t.Fatal(err)
 	}
-	want = []string{"tea-a/* ^live-.*=6 .*=5", "** ^live-.*=10 .*=5"}
+	want = []string{"tea-a/* ^live-.*=6 ^source-.*=2 .*=5", "** ^live-.*=10 ^source-.*=2 .*=5"}
 	if got := shapes(); !slices.Equal(got, want) {
 		t.Fatalf("after the Scale workspace's deletion: stored policies = %v, want %v", got, want)
 	}
@@ -226,7 +226,7 @@ func TestTheRegistryKeepsWhatEachPlanKeepsAndADeletedWorkspaceLeaves(t *testing.
 	if err := c.RevokeCredsFor(ctx, identity.ForApp("web", "tea-a")); err != nil {
 		t.Fatal(err)
 	}
-	if got := shapes(); !slices.Equal(got, []string{"** ^live-.*=10 .*=5"}) {
+	if got := shapes(); !slices.Equal(got, []string{"** ^live-.*=10 ^source-.*=2 .*=5"}) {
 		t.Fatalf("after the last App's revoke: stored policies = %v, want the catch-all alone", got)
 	}
 }
@@ -304,14 +304,14 @@ func TestAWorkspacesFirstAppAddsItsGlobWhenItsCountArrives(t *testing.T) {
 		}
 		return out
 	}
-	if got, want := shapes(), []string{"tea-a/* ^live-.*=6 .*=5", "** ^live-.*=10 .*=5"}; !slices.Equal(got, want) {
+	if got, want := shapes(), []string{"tea-a/* ^live-.*=6 ^source-.*=2 .*=5", "** ^live-.*=10 ^source-.*=2 .*=5"}; !slices.Equal(got, want) {
 		t.Fatalf("before the first App's count: policies = %v, want %v", got, want)
 	}
 	first.Labels[appv1alpha1.LabelKeptBuilds] = "15"
 	if err := c.Client.Update(ctx, first); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"tea-a/* ^live-.*=6 .*=5", "tea-new/* ^live-.*=16 .*=5", "** ^live-.*=10 .*=5"}
+	want := []string{"tea-a/* ^live-.*=6 ^source-.*=2 .*=5", "tea-new/* ^live-.*=16 ^source-.*=2 .*=5", "** ^live-.*=10 ^source-.*=2 .*=5"}
 	if got := shapes(); !slices.Equal(got, want) {
 		t.Fatalf("after the first App's count: policies = %v, want %v", got, want)
 	}

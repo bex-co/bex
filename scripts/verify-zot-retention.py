@@ -17,6 +17,7 @@ Runs only disposable Docker containers.
   python3 scripts/verify-zot-retention.py --legacy      # catch-all first: reproduces the loss
   python3 scripts/verify-zot-retention.py --kept-builds # a plan's count ahead of the catch-all
   python3 scripts/verify-zot-retention.py --rollback    # a rollback drops the older live- tag
+  python3 scripts/verify-zot-retention.py --source      # buildpack builds' source- tags
 
 With --legacy it passes when the old order loses every build that went live,
 which is the defect; any other outcome fails.
@@ -43,6 +44,14 @@ build's gen- tag out. It asserts that deleting one tag keeps the manifest
 another tag names, and that after retention the first repository holds the
 serving build under live-13 alone and the five it replaced, Render's "5 +
 current live build", while the second holds one fewer.
+
+With --source (w41/m14) every build is a buildpack build: before its gen-
+tag, its source image, the build clone's checkout kpack builds from, is
+pushed as source-gen-<n>. The source- rule sits between the live- rule and
+the catch-all, so the same builds stay as without source tags, and only the
+newest source images. With --source-unruled the source tags are pushed
+without their rule, and the catch-all's five then hold source images in place
+of builds: it passes when that loss is reproduced.
 """
 
 import hashlib
@@ -67,6 +76,8 @@ IMAGE = os.environ.get("BEX_ZOT_IMAGE") or zot_image.production()
 # liveRetentionCount, in the order buildBaseZotConfig renders them.
 LIVE = {"patterns": ["^live-.*"], "mostRecentlyPushedCount": 10}
 PUSHED = {"patterns": [".*"], "mostRecentlyPushedCount": 5}
+# zotconfig.go: SourceTagPrefix and sourceRetentionCount.
+SOURCE = {"patterns": ["^source-.*"], "mostRecentlyPushedCount": 2}
 LIVE_BUILDS, LATER_BUILDS = 12, 6
 REPO = "tea-fixture/web"
 # --kept-builds: REPO and SIBLING are Hobby services of one workspace, whose
@@ -91,8 +102,12 @@ def main():
     legacy = "--legacy" in sys.argv[1:]
     kept_builds = "--kept-builds" in sys.argv[1:]
     rollback = "--rollback" in sys.argv[1:]
-    assert legacy + kept_builds + rollback <= 1, "--legacy, --kept-builds and --rollback are separate runs"
+    unruled = "--source-unruled" in sys.argv[1:]
+    sourced = unruled or "--source" in sys.argv[1:]
+    assert legacy + kept_builds + rollback + sourced <= 1, "--legacy, --kept-builds, --rollback and --source are separate runs"
     keep_tags = [PUSHED, LIVE] if legacy else [LIVE, PUSHED]
+    if sourced and not unruled:
+        keep_tags = [LIVE, SOURCE, PUSHED]
     policies = [{"repositories": ["**"], "deleteUntagged": True, "keepTags": keep_tags}]
     live_kept = {REPO: LIVE["mostRecentlyPushedCount"]}
     if rollback:
@@ -173,9 +188,30 @@ def main():
                 assert code == 201, ("finish blob upload", code)
                 return {"digest": digest, "size": len(data)}
 
+            source_digests = {}
+
             def build(number, live):
                 """Push build <number> to every repository as gen-<n>, and as
-                live-<n> when it went live. The manifest is the same in each."""
+                live-<n> when it went live. The manifest is the same in each.
+                With --source its source image goes first, as source-gen-<n>."""
+                if sourced:
+                    for repo in repos:
+                        source = json.dumps({
+                            "schemaVersion": 2,
+                            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                            "config": {**blob(repo, b"{}"), "mediaType": "application/vnd.oci.image.config.v1+json"},
+                            "layers": [{
+                                **blob(repo, f"checkout {number}".encode()),
+                                "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+                            }],
+                        }).encode()
+                        code, _, _ = request(
+                            f"/v2/{repo}/manifests/source-gen-{number}", "PUT", source,
+                            "application/vnd.oci.image.manifest.v1+json",
+                        )
+                        assert code == 201, ("source push", repo, number, code)
+                    source_digests[number] = "sha256:" + hashlib.sha256(source).hexdigest()
+                    time.sleep(1.1)
                 for repo in repos:
                     manifest = json.dumps({
                         "schemaVersion": 2,
@@ -253,6 +289,10 @@ def main():
             # The old order keeps the five newest pushes of any kind.
             legacy_kept = pushed_kept
             settled = {REPO: legacy_kept} if legacy else want
+            # Without their rule, source tags share the catch-all's five with
+            # the gen- tags: the newest pushes alternate source, gen.
+            if unruled:
+                settled = {REPO: set(live_order[REPO][-LIVE["mostRecentlyPushedCount"]:]) | set(range(last - 2, last + 1))}
 
             # Retention has run once nothing it should drop is left; then wait
             # two more GC cycles, in which nothing else may go.
@@ -296,6 +336,17 @@ def main():
                 )
                 return
             print(f"{order}: builds stored after retention: {sorted(kept)}")
+            if sourced:
+                sources = {number for number, digest in source_digests.items()
+                           if request(f"/v2/{REPO}/manifests/{digest}")[0] == 200}
+                print(f"source images stored after retention: {sorted(sources)}")
+                if unruled:
+                    lost = sorted(want_kept - kept)
+                    assert lost, f"without the source- rule every build stayed: {sorted(kept)}"
+                    print(f"REPRODUCED: without the source- rule, builds {lost} gave their place to source images {sorted(sources)}")
+                    return
+                newest = set(sorted(source_digests)[-SOURCE["mostRecentlyPushedCount"]:])
+                assert sources == newest, f"source images {sorted(sources)} stored, want the newest {sorted(newest)}"
             if legacy:
                 assert kept == legacy_kept, (
                     f"{order}: expected the old order to keep only {sorted(legacy_kept)}, got {sorted(kept)}"

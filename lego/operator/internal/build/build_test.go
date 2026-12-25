@@ -94,7 +94,6 @@ func TestKpackNamesBindUIDRevisionAndPurpose(t *testing.T) {
 		kpackImageName(otherUID),
 		kpackServiceAccountName(o),
 		kpackArtifactName(o, "bld-"+o.Name+"-kpack-registry", kpackRegistrySecretPurpose),
-		kpackArtifactName(o, "bld-"+o.Name+"-kpack-git", kpackGitSecretPurpose),
 	}
 	seen := map[string]bool{}
 	for _, name := range names {
@@ -119,7 +118,7 @@ func TestKpackNamesBindUIDRevisionAndPurpose(t *testing.T) {
 func TestKpackReleasesShareTheirAppsCache(t *testing.T) {
 	cacheTag := func(o Options) string {
 		t.Helper()
-		tag, _, err := unstructured.NestedString(KpackImage(o).Object, "spec", "cache", "registry", "tag")
+		tag, _, err := unstructured.NestedString(KpackImage(o, testSourceDigest).Object, "spec", "cache", "registry", "tag")
 		if err != nil || tag == "" {
 			t.Fatalf("release %s configures no registry cache: %v", o.Revision, err)
 		}
@@ -397,7 +396,7 @@ func fakeClient(objs ...client.Object) client.Client {
 }
 
 func kpackImageWithCondition(o Options, status corev1.ConditionStatus, reason, message, latest string) *unstructured.Unstructured {
-	image := KpackImage(o)
+	image := KpackImage(o, testSourceDigest)
 	condition := map[string]any{
 		"type": kpackReadyCondition, "status": string(status), "reason": reason, "message": message,
 	}
@@ -926,15 +925,17 @@ func TestBuildpackImageShapeAndSuccess(t *testing.T) {
 		{Name: "BP_GO_TARGETS", Value: "./cmd/api"},
 		{Name: "IGNORED_SECRET", ValueFrom: &corev1.EnvVarSource{}},
 	}
-	image := KpackImage(o)
+	image := KpackImage(o, testSourceDigest)
 	if got, _, _ := unstructured.NestedString(image.Object, "spec", "tag"); got != "zot.local:5000/hello:gen-7" {
 		t.Errorf("tag = %q", got)
 	}
-	if got, _, _ := unstructured.NestedString(image.Object, "spec", "source", "git", "url"); got != o.Repo {
-		t.Errorf("repo = %q", got)
+	// kpack builds the source image the build clone pushed, by digest, on
+	// the alias it reads the registry through, and reads no Git (w41/m14).
+	if got, _, _ := unstructured.NestedString(image.Object, "spec", "source", "registry", "image"); got != "zot.local:5000/hello@"+testSourceDigest {
+		t.Errorf("source image = %q", got)
 	}
-	if got, _, _ := unstructured.NestedString(image.Object, "spec", "source", "git", "revision"); got != "main" {
-		t.Errorf("revision = %q", got)
+	if _, found, _ := unstructured.NestedMap(image.Object, "spec", "source", "git"); found {
+		t.Errorf("the kpack Image still names a Git source: %v", image.Object["spec"].(map[string]any)["source"])
 	}
 	if got, _, _ := unstructured.NestedString(image.Object, "spec", "source", "subPath"); got != "services/api" {
 		t.Errorf("subPath = %q", got)
@@ -1026,9 +1027,9 @@ func TestBuildpackFailureUsesBuildCondition(t *testing.T) {
 	}
 }
 
-func TestBuildpackCreatesImageWhenAbsentAndReportsNonTerminal(t *testing.T) {
-	// EnsureBuild creates the kpack Image and returns immediately (ADR060 §D1
-	// non-blocking); a fresh Image has no Ready condition, so it reports building.
+func TestBuildpackStartsWithItsSourceJobAndReportsNonTerminal(t *testing.T) {
+	// EnsureBuild dispatches the source Job and returns immediately (ADR060
+	// §D1 non-blocking); the kpack Image waits for the source image (w41/m14).
 	o := opts()
 	o.Builder = BuilderBuildpack
 	o.Client = fakeClient()
@@ -1036,13 +1037,29 @@ func TestBuildpackCreatesImageWhenAbsentAndReportsNonTerminal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnsureBuild: %v", err)
 	}
-	if obs.Phase != PhaseBuilding {
-		t.Fatalf("phase = %v, want PhaseBuilding for a just-created kpack Image", obs.Phase)
+	if obs.Phase != PhaseBuilding && obs.Phase != PhaseWaiting {
+		t.Fatalf("phase = %v, want a running build for a just-created source Job", obs.Phase)
+	}
+	if !obs.Created || !obs.CloneLines {
+		t.Errorf("Created=%v CloneLines=%v, want the source Job reported as dispatched, writing Render's clone lines", obs.Created, obs.CloneLines)
+	}
+	var job batchv1.Job
+	if err := o.Client.Get(context.Background(), client.ObjectKey{Namespace: o.Namespace, Name: JobName(o.Name, o.Revision)}, &job); err != nil {
+		t.Fatalf("EnsureBuild did not create the source Job: %v", err)
 	}
 	image := newKpackImage()
 	key := client.ObjectKey{Namespace: o.Namespace, Name: kpackImageName(o)}
-	if err := o.Client.Get(context.Background(), key, image); err != nil {
-		t.Fatalf("EnsureBuild did not create the kpack Image: %v", err)
+	if err := o.Client.Get(context.Background(), key, image); !apierrors.IsNotFound(err) {
+		t.Fatalf("the kpack Image exists before its source image (%v)", err)
+	}
+	// The next pass for the same release adopts the source Job it dispatched.
+	again, err := EnsureBuild(context.Background(), o)
+	if err != nil || again.Created {
+		t.Fatalf("second pass: Created=%v err=%v, want the existing source Job adopted", again.Created, err)
+	}
+	var jobs batchv1.JobList
+	if err := o.Client.List(context.Background(), &jobs); err != nil || len(jobs.Items) != 1 {
+		t.Fatalf("%d Jobs after two passes (%v), want one", len(jobs.Items), err)
 	}
 }
 
@@ -1068,14 +1085,6 @@ func TestKpackCredentialAdaptation(t *testing.T) {
 	if registry.Type != corev1.SecretTypeDockerConfigJson || !strings.Contains(string(registry.Data[corev1.DockerConfigJsonKey]), "zot.local:5000") {
 		t.Errorf("adapted registry secret = type %s data %s", registry.Type, registry.Data[corev1.DockerConfigJsonKey])
 	}
-	var git corev1.Secret
-	gitName := kpackArtifactName(o, "bld-"+o.Name+"-kpack-git", kpackGitSecretPurpose)
-	if err := o.Client.Get(context.Background(), client.ObjectKey{Namespace: o.Namespace, Name: gitName}, &git); err != nil {
-		t.Fatal(err)
-	}
-	if git.Type != corev1.SecretTypeBasicAuth || git.Annotations["kpack.io/git"] != "https://github.com" || string(git.Data[corev1.BasicAuthPasswordKey]) != "redacted-token" {
-		t.Errorf("adapted git secret = %#v", git)
-	}
 	var sa corev1.ServiceAccount
 	if err := o.Client.Get(context.Background(), client.ObjectKey{Namespace: o.Namespace, Name: kpackServiceAccountName(o)}, &sa); err != nil {
 		t.Fatal(err)
@@ -1084,9 +1093,12 @@ func TestKpackCredentialAdaptation(t *testing.T) {
 	for i := range sa.Secrets {
 		gotSecrets[i] = sa.Secrets[i].Name
 	}
-	if got := strings.Join(gotSecrets, ","); got != registryName+","+gitName+",cosign-key" {
+	// kpack reads no Git (w41/m14): its service account holds the registry
+	// credential and the signing key, and no copy of the clone token.
+	if got := strings.Join(gotSecrets, ","); got != registryName+",cosign-key" {
 		t.Errorf("service account secrets = %s", got)
 	}
+	assertNoSecretHolds(t, o.Client, o.Namespace, []byte("redacted-token"), o.CloneSecret)
 	if sa.AutomountServiceAccountToken == nil || *sa.AutomountServiceAccountToken {
 		t.Error("kpack ServiceAccount must disable token automount")
 	}
@@ -1099,7 +1111,7 @@ func TestKpackCredentialObjectsRejectMismatchedIdentity(t *testing.T) {
 	}{
 		{name: "uid", mutate: func(labels map[string]string) { labels["app.bex.co/app-uid"] = "uid-other" }},
 		{name: "revision", mutate: func(labels map[string]string) { labels[appv1alpha1.LabelBuildRevision] = "gen-other" }},
-		{name: "purpose", mutate: func(labels map[string]string) { labels[kpackPurposeLabel] = kpackGitSecretPurpose }},
+		{name: "purpose", mutate: func(labels map[string]string) { labels[kpackPurposeLabel] = kpackRegistrySecretPurpose }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			o := opts()
@@ -1193,7 +1205,7 @@ func TestObservingAppBuild(t *testing.T) {
 		ko := o
 		ko.Revision = revision
 		if status == "" {
-			return KpackImage(ko) // running: no Ready verdict yet
+			return KpackImage(ko, testSourceDigest) // running: no Ready verdict yet
 		}
 		return kpackImageWithCondition(ko, status, "Build", "", "")
 	}

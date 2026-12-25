@@ -108,3 +108,9 @@ jobs:
       - name: Zot keeps the plan's count after a rollback
         if: ${{ !cancelled() }}
         run: python3 -B scripts/verify-zot-retention.py --rollback
+      - name: A buildpack build's source image takes no build's place
+        if: ${{ !cancelled() }}
+        run: python3 -B scripts/verify-zot-retention.py --source
+      - name: Without their rule, source images would take builds' places
+        if: ${{ !cancelled() }}
+        run: python3 -B scripts/verify-zot-retention.py --source-unruled

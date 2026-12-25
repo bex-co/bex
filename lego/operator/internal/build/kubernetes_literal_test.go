@@ -142,7 +142,7 @@ func TestKpackBuildEnvSurvivesItsPreparePodsExpansion(t *testing.T) {
 	literal := "a$$b $(HOME) $$(PLATFORM_ENV_MARK)\n"
 	o := opts()
 	o.BuildEnv = []corev1.EnvVar{{Name: "BP_MARK", Value: literal}}
-	image := KpackImage(o)
+	image := KpackImage(o, testSourceDigest)
 	env, found, err := unstructured.NestedSlice(image.Object, "spec", "build", "env")
 	if err != nil || !found || len(env) != 1 {
 		t.Fatalf("kpack env=%v found=%v err=%v", env, found, err)

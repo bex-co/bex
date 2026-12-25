@@ -68,6 +68,16 @@ const (
 	LiveTagPrefix      = "live-"
 	liveRetentionCount = 10
 
+	// SourceTagPrefix marks a buildpack build's source image, the build
+	// clone's checkout that kpack builds from (w41/m14). Its keepTags entry
+	// also comes before the catch-all, so source tags count in a group of
+	// their own and never take the place of a build a rollback reaches. The
+	// newest sourceRetentionCount stay: the serving release's and one newer,
+	// since kpack reads the serving release's source again when it rebuilds
+	// its Image for a new builder.
+	SourceTagPrefix      = "source-"
+	sourceRetentionCount = 2
+
 	// ZotGCDelay is how long an untagged/dangling blob survives before garbage
 	// collection may remove it. It MUST stay above the worst-case push duration
 	// or GC can delete blobs belonging to a push that is still in flight
@@ -375,14 +385,18 @@ func setZotPlatformBuilderPolicy(data map[string]any) {
 	}
 }
 
-// zotKeepTags is a repository's retention: the newest live live- tags, then
-// the newest retentionCount of every other tag. The order is the rule (see
-// LiveTagPrefix). Both counts must be positive: Zot reads a zero count as no
-// count rule at all and keeps every tag the pattern matches.
+// zotKeepTags is a repository's retention: the newest live live- tags, the
+// newest sourceRetentionCount source- tags, then the newest retentionCount of
+// every other tag. The order is the rule (see LiveTagPrefix). Every count
+// must be positive: Zot reads a zero count as no count rule at all and keeps
+// every tag the pattern matches.
 func zotKeepTags(live, retentionCount int) []zotKeepTag {
 	return []zotKeepTag{{
 		Patterns:                []string{"^" + LiveTagPrefix + ".*"},
 		MostRecentlyPushedCount: live,
+	}, {
+		Patterns:                []string{"^" + SourceTagPrefix + ".*"},
+		MostRecentlyPushedCount: sourceRetentionCount,
 	}, {
 		Patterns:                []string{".*"},
 		MostRecentlyPushedCount: retentionCount,

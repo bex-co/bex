@@ -22,6 +22,9 @@ import (
 	"strings"
 	"testing"
 
+	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -108,21 +111,44 @@ func TestAClearStartsABuildpackCacheTheNextReleaseKeeps(t *testing.T) {
 	}
 }
 
+// testSourceDigest is the source image a release's source Job pushed.
+const testSourceDigest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
 // releaseKpackImage is the kpack Image the operator builds nn's release
 // generation with, for an App whose UID is "uid-web".
 func releaseKpackImage(r *AppReconciler, nn types.NamespacedName, generation int64) *unstructured.Unstructured {
 	return build.KpackImage(build.Options{
 		Name: nn.Name, AppUID: "uid-web", Namespace: r.buildNamespace(nn.Namespace), Revision: appv1alpha1.BuildRevision(generation),
 		Repo: "https://example.invalid/repo.git",
-	})
+	}, testSourceDigest)
 }
 
 // dispatchedKpackImage reads back the kpack Image the operator dispatched for
-// nn's release generation.
+// nn's release generation, once the release's source Job has pushed its
+// source image (w41/m14) and the next pass has seen it.
 func dispatchedKpackImage(t *testing.T, r *AppReconciler, cl client.Client, nn types.NamespacedName, generation int64) *unstructured.Unstructured {
 	t.Helper()
+	ctx := context.Background()
 	image := releaseKpackImage(r, nn, generation)
-	if err := cl.Get(context.Background(), client.ObjectKeyFromObject(image), image); err != nil {
+	if err := cl.Get(ctx, client.ObjectKeyFromObject(image), image); err == nil {
+		return image
+	}
+	job := &batchv1.Job{}
+	key := client.ObjectKey{Namespace: r.buildNamespace(nn.Namespace), Name: build.JobName(nn.Name, appv1alpha1.BuildRevision(generation))}
+	if err := cl.Get(ctx, key, job); err != nil {
+		t.Fatalf("release %d's source Job was never dispatched: %v", generation, err)
+	}
+	writeBuildPod(t, cl, job, corev1.PodStatus{Phase: corev1.PodSucceeded, ContainerStatuses: []corev1.ContainerStatus{{
+		Name:  "source-push",
+		State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 0, Message: testSourceDigest, FinishedAt: metav1.Now()}},
+	}}})
+	job.Status.Conditions = append(job.Status.Conditions, batchv1.JobCondition{Type: batchv1.JobComplete, Status: corev1.ConditionTrue, LastTransitionTime: metav1.Now()})
+	job.Status.CompletionTime = new(metav1.Now())
+	if err := cl.Status().Update(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	reconcileOnce(t, r, nn)
+	if err := cl.Get(ctx, client.ObjectKeyFromObject(image), image); err != nil {
 		t.Fatalf("release %d's kpack Image was never dispatched: %v", generation, err)
 	}
 	return image
