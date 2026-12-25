@@ -76,13 +76,14 @@ func TestGitHubCredentialHelperAnswersHTTPSForGitHubUntilRefused(t *testing.T) {
 	}
 }
 
-// within runs `bex_within limit script` under sh and returns its output and
-// status.
-func within(t *testing.T, limit, script string) (string, int) {
+// within runs `bex_within limit script` under sh, with env (NAME=value) over
+// the test's own, and returns its output and status.
+func within(t *testing.T, limit, script string, env ...string) (string, int) {
 	t.Helper()
 	dir := t.TempDir()
 	cmd := exec.Command("sh", "-eu", "-c", strings.ReplaceAll(execution.GitWithin, "/tmp/bex-", filepath.Join(dir, "bex-"))+
 		`bex_within `+limit+` sh -c "$1"`, "sh", script)
+	cmd.Env = append(os.Environ(), env...)
 	out, err := cmd.CombinedOutput()
 	code := 0
 	if exit, ok := err.(*exec.ExitError); ok {
@@ -118,5 +119,27 @@ func TestBexWithinStopsTheCommandsTreeAtItsLimit(t *testing.T) {
 	}
 	if !strings.Contains(out, "operation timed out") || strings.Contains(out, "child finished") {
 		t.Errorf("output %q; want the time limit's line, and the child stopped", out)
+	}
+}
+
+// bex_within returns once its command ends, not at the limit, when its timer
+// outlives the stop: a TERM that lands before the forked shell has become
+// sleep is lost. A sleep that ignores TERM stands in for the lost stop, and
+// the command ends once that timer runs.
+func TestBexWithinReturnsWhenTheCommandEndsThoughItsTimerOutlivesTheStop(t *testing.T) {
+	sleep, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stubs, started := t.TempDir(), filepath.Join(t.TempDir(), "timer-started")
+	stub := "#!/bin/sh\ntrap '' TERM\n: > \"$BEX_TIMER_STARTED\"\nexec " + sleep + " \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(stubs, "sleep"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	out, code := within(t, "30", `while [ ! -e "$BEX_TIMER_STARTED" ]; do "$BEX_SLEEP" 0.05; done; echo done`,
+		"PATH="+stubs+string(os.PathListSeparator)+os.Getenv("PATH"), "BEX_TIMER_STARTED="+started, "BEX_SLEEP="+sleep)
+	if took := time.Since(start); code != 0 || out != "done\n" || took > 15*time.Second {
+		t.Errorf("exit %d, output %q after %s; want 0, done, once the command ended", code, out, took)
 	}
 }

@@ -35,6 +35,11 @@ import (
 // its LFS filter to finish before it exits on a signal, so the filter is
 // stopped first (pgrep -P, in the clone image's busybox and on any host).
 //
+// The timer's sleep writes nowhere. The stop a fast command sends it can land
+// before the forked shell has become sleep, which then loses it and runs out
+// the whole limit; holding the output's pipe, it kept the pipeline, and so
+// the clone, waiting that long for a checkout that had already finished.
+//
 // The output leaves out each URL's credentials and query: a failed LFS
 // download names the signed link it was given, and a repository URL can carry
 // a token, so neither reaches a build log or a failure reason. The exit
@@ -55,7 +60,7 @@ bex_within() {
     (
       bex_within_sleep=
       trap 'kill "$bex_within_sleep" 2>/dev/null; exit 0' TERM
-      sleep "$bex_within_limit" &
+      sleep "$bex_within_limit" >/dev/null 2>&1 &
       bex_within_sleep=$!
       wait "$bex_within_sleep" || exit 0
       echo 124 > /tmp/bex-within-rc
