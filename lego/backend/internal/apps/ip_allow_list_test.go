@@ -181,7 +181,7 @@ func TestRESTCreateWithIPAllowListAndReadBack(t *testing.T) {
 	// response AND a subsequent GET (no create-vs-get divergence), and NEVER at
 	// the JSON root (webServiceDetails owns ipAllowList; the top-level service
 	// schema has no such property — w6/m106).
-	body := `{"name":"web","image":{"imagePath":"nginx:v1"},"serviceDetails":{"ipAllowList":[{"cidrBlock":"203.0.113.0/24","description":"office"}]}}`
+	body := `{"type":"web_service","name":"web","image":{"imagePath":"nginx:v1"},"serviceDetails":{"ipAllowList":[{"cidrBlock":"203.0.113.0/24","description":"office"}]}}`
 	rec := httptest.NewRecorder()
 	validated(t, mux).ServeHTTP(rec, httptest.NewRequest("POST", "/v1/services", strings.NewReader(body)))
 	if rec.Code != http.StatusCreated {
@@ -244,7 +244,7 @@ func TestRESTCreateWithInvalidIPAllowListReturns400(t *testing.T) {
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
 
-	body := `{"name":"web","image":{"imagePath":"nginx:v1"},"serviceDetails":{"ipAllowList":[{"cidrBlock":"not-a-cidr","description":"bad"}]}}`
+	body := `{"type":"web_service","name":"web","image":{"imagePath":"nginx:v1"},"serviceDetails":{"ipAllowList":[{"cidrBlock":"not-a-cidr","description":"bad"}]}}`
 	rec := httptest.NewRecorder()
 	validated(t, mux).ServeHTTP(rec, httptest.NewRequest("POST", "/v1/services", strings.NewReader(body)))
 	if rec.Code != http.StatusBadRequest {

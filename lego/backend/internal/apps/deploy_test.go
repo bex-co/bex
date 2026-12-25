@@ -280,7 +280,7 @@ func TestRESTCreateService(t *testing.T) {
 
 	// Render's create shape: image is an object {imagePath}; plan and numInstances
 	// nest under serviceDetails; envVars is [{key,value}].
-	body := `{"name":"web","image":{"imagePath":"nginx:1"},"serviceDetails":{"plan":"standard","numInstances":3},"envVars":[{"key":"K","value":"V"}]}`
+	body := `{"type":"web_service","name":"web","image":{"imagePath":"nginx:1"},"serviceDetails":{"plan":"standard","numInstances":3},"envVars":[{"key":"K","value":"V"}]}`
 	rec := httptest.NewRecorder()
 	validated(t, mux).ServeHTTP(rec, httptest.NewRequest("POST", "/v1/services", strings.NewReader(body)))
 	if rec.Code != http.StatusCreated {

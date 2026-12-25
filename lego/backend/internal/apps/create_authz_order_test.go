@@ -116,8 +116,8 @@ func TestServiceCreatesAuthorizeBeforeJudgingArguments(t *testing.T) {
 	t.Run("REST POST /v1/services: authz beats unsupported previews and numInstances", func(t *testing.T) {
 		ctx := listAuthzIdentityCtx()
 		bodies := []string{
-			`{"name":"x","type":"web_service","serviceDetails":{"pullRequestPreviewsEnabled":true}}`,
-			`{"name":"x","type":"web_service","serviceDetails":{"numInstances":-1}}`,
+			`{"name":"x","type":"web_service","image":{"imagePath":"nginx"},"serviceDetails":{"pullRequestPreviewsEnabled":true}}`,
+			`{"name":"x","type":"web_service","image":{"imagePath":"nginx"},"serviceDetails":{"numInstances":-1}}`,
 		}
 		denySvc, sinkDeny := newCreateSvc(denyAllAppsLists{})
 		muxDeny := http.NewServeMux()

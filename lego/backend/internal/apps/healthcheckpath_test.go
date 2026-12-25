@@ -40,7 +40,7 @@ func TestRESTCreateThreadsHealthCheckPathAndReadsItBack(t *testing.T) {
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
 
-	body := `{"name":"web","image":{"imagePath":"nginx:v1"},"serviceDetails":{"healthCheckPath":"/healthz"}}`
+	body := `{"type":"web_service","name":"web","image":{"imagePath":"nginx:v1"},"serviceDetails":{"healthCheckPath":"/healthz"}}`
 	rec := httptest.NewRecorder()
 	validated(t, mux).ServeHTTP(rec, httptest.NewRequest("POST", "/v1/services", strings.NewReader(body)))
 	if rec.Code != http.StatusCreated {
@@ -279,7 +279,7 @@ func TestCreateRejectsNonSlashHealthCheckPathBeforePersisting(t *testing.T) {
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
 
-	body := `{"name":"web","image":{"imagePath":"nginx:v1"},"serviceDetails":{"healthCheckPath":"missing-slash"}}`
+	body := `{"type":"web_service","name":"web","image":{"imagePath":"nginx:v1"},"serviceDetails":{"healthCheckPath":"missing-slash"}}`
 	rec := httptest.NewRecorder()
 	validated(t, mux).ServeHTTP(rec, httptest.NewRequest("POST", "/v1/services", strings.NewReader(body)))
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "healthCheckPath must start with /") {

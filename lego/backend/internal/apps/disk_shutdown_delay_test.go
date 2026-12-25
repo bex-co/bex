@@ -181,7 +181,7 @@ func TestCreateWithADiskRefusesACustomShutdownDelay(t *testing.T) {
 		t.Helper()
 		svc, _ := newService(nil)
 		rec := httptest.NewRecorder()
-		body := `{"name":"web","type":"web_service","repo":"https://github.com/o/r","serviceDetails":{"plan":"starter",` +
+		body := `{"name":"web","type":"web_service","repo":"https://github.com/o/r","serviceDetails":{"runtime":"docker","plan":"starter",` +
 			`"maxShutdownDelaySeconds":` + delay + `,"disk":{"name":"data","mountPath":"/var/data","sizeGB":10}}}`
 		validated(t, diskRESTMux(t, svc)).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/services", strings.NewReader(body)))
 		return rec, svc

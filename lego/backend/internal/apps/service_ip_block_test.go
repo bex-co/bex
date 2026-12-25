@@ -128,7 +128,7 @@ func TestRESTCreateReadsTheThreeIPAllowListStates(t *testing.T) {
 			raw := http.NewServeMux()
 			svc.RegisterREST(raw)
 			mux := validated(t, raw)
-			restOK(t, mux, "POST", "/v1/services", `{"name":"web","image":{"imagePath":"nginx:v1"},"serviceDetails":`+tc.details+`}`)
+			restOK(t, mux, "POST", "/v1/services", `{"type":"web_service","name":"web","image":{"imagePath":"nginx:v1"},"serviceDetails":`+tc.details+`}`)
 			if got := getApp(t, cl, "web").Spec.EffectiveIPAllowListCIDRs(); !slices.Equal(got, tc.enforced) {
 				t.Errorf("enforced CIDRs = %v, want %v", got, tc.enforced)
 			}

@@ -133,7 +133,7 @@ func TestRESTMaxShutdownDelayRejectsRangeAndWrongTypesWithNamed400(t *testing.T)
 			svc, _ := newService(nil)
 			mux := http.NewServeMux()
 			svc.RegisterREST(mux)
-			body := fmt.Sprintf(`{"name":"web","image":{"imagePath":"nginx:v1"},"serviceDetails":{"maxShutdownDelaySeconds":%s}}`, value)
+			body := fmt.Sprintf(`{"type":"web_service","name":"web","image":{"imagePath":"nginx:v1"},"serviceDetails":{"maxShutdownDelaySeconds":%s}}`, value)
 			rec := httptest.NewRecorder()
 			validated(t, mux).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/services", strings.NewReader(body)))
 			if rec.Code != http.StatusBadRequest {

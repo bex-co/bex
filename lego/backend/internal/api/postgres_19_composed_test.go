@@ -70,13 +70,13 @@ func TestPostgres19ThroughTheComposedServer(t *testing.T) {
 		t.Fatalf("list = %d %s, want the one database on version 19", w.Code, w.Body.String())
 	}
 
-	// A version bex does not offer is refused by the service, by name, with
-	// the list ending at 19; the gate's enum never answers for it.
+	// A version bex does not offer is refused in the words of Render's REST
+	// create (w6/m1169); the gate's enum never answers for it.
 	w = do(t, h, http.MethodPost, "/v1/postgres", testToken, `{"name":"pg20","ownerId":"tea-cli","plan":"free","version":"20"}`)
 	var refused map[string]any
 	_ = json.Unmarshal(w.Body.Bytes(), &refused)
-	if w.Code != http.StatusBadRequest || refused["message"] != postgres.UnsupportedVersionMessage("20") {
-		t.Fatalf("create on 20 = %d %s, want 400 %q", w.Code, w.Body.String(), postgres.UnsupportedVersionMessage("20"))
+	if w.Code != http.StatusBadRequest || refused["message"] != "invalid Postgres major version: 20" {
+		t.Fatalf("create on 20 = %d %s, want 400 %q", w.Code, w.Body.String(), "invalid Postgres major version: 20")
 	}
 
 	// An existing database is not upgraded to 19 in place: the gate lets the

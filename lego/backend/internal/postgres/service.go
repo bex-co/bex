@@ -75,6 +75,13 @@ func maxPostgresUpgradeTarget() int {
 	return major
 }
 
+// postgresPlanKnown reports whether plan names a Postgres tier, in its id or
+// a Render alias for it.
+func postgresPlanKnown(plan string) bool {
+	_, ok := tiers.Postgres.ByID(tiers.Postgres.CanonicalID(plan))
+	return ok
+}
+
 func postgresVersionKnown(version string) bool {
 	for _, supported := range supportedPostgresVersions {
 		if version == supported {
@@ -86,11 +93,6 @@ func postgresVersionKnown(version string) bool {
 
 func supportedPostgresVersionText() string {
 	return strings.Join(supportedPostgresVersions, "|")
-}
-
-// SupportedVersions are the majors a new database may name, oldest first.
-func SupportedVersions() []string {
-	return slices.Clone(supportedPostgresVersions)
 }
 
 // Service exposes managed Postgres as Render's "postgres" shape.
@@ -1270,6 +1272,11 @@ func (s *Service) CreatePostgres(ctx context.Context, req CreatePostgresRequest)
 			return PostgresView{}, UnknownVersionError()
 		}
 		requestedVersion = *req.Version
+	}
+	// Render judges the plan after the version and before the region (read
+	// live 2026-12-25, w6/m1169).
+	if req.Plan != "" && !postgresPlanKnown(req.Plan) {
+		return PostgresView{}, UnsupportedPlanError()
 	}
 	if err := resourcemeta.CheckSentRegion(req.Region, req.regionSent); err != nil {
 		return PostgresView{}, err

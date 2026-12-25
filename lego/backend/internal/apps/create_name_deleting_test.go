@@ -87,8 +87,8 @@ func TestREST_CreateUnderADeletedNameSucceedsAtOnce(t *testing.T) {
 		body string
 		want int
 	}{
-		{`{"name":"web","image":{"imagePath":"nginx"},"dryRun":true}`, http.StatusOK},
-		{`{"name":"web","image":{"imagePath":"nginx"}}`, http.StatusCreated},
+		{`{"type":"web_service","name":"web","image":{"imagePath":"nginx"},"dryRun":true}`, http.StatusOK},
+		{`{"type":"web_service","name":"web","image":{"imagePath":"nginx"}}`, http.StatusCreated},
 	} {
 		rec := httptest.NewRecorder()
 		validated(t, mux).ServeHTTP(rec, httptest.NewRequest("POST", "/v1/services", strings.NewReader(step.body)))

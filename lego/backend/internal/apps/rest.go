@@ -36,6 +36,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
+	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -1596,24 +1597,29 @@ func (s *Service) createService(w http.ResponseWriter, r *http.Request) {
 func (s *Service) decodeCreateService(r *http.Request) (CreateRequest, error) {
 	var req createServiceRequest
 	if err := core.DecodeJSON(r, &req); err != nil {
+		var mistyped *core.JSONTypeError
+		if errors.As(err, &mistyped) {
+			return CreateRequest{}, resourcemeta.InvalidJSON()
+		}
 		return CreateRequest{}, fmt.Errorf("%w: %v", core.ErrBadRequest, err)
 	}
 	// Authorize before judging any field below: an unauthorized caller
 	// reads the authz refusal, not the body's 400. The head changes no
 	// behavior for an authorized caller (Create re-runs it on the
-	// resolved request).
-	buildSourceID := ""
-	if req.ServiceDetails != nil && req.ServiceDetails.BuildSourceID != nil {
-		buildSourceID = *req.ServiceDetails.BuildSourceID
-	}
-	if _, err := s.authorizeCreate(r.Context(), req.OwnerID, req.Type, createKeyGrantNeeds{
+	// resolved request). A workspace the caller cannot reach is Render's
+	// owner refusal, which reads the same for one that does not exist.
+	ctx, err := s.authorizeCreate(r.Context(), req.OwnerID, req.Type, createKeyGrantNeeds{
 		envOrSecrets: len(req.EnvVars) > 0 || len(req.SecretFiles) > 0,
-		buildSource:  strings.TrimSpace(buildSourceID) != "",
+		buildSource:  req.buildSourceID() != "",
 		environment:  strings.TrimSpace(req.EnvironmentID) != "",
-	}); err != nil {
+	})
+	if err != nil {
+		if errors.Is(s.ValidateNamedWorkspace(ctx), core.ErrForbidden) {
+			return CreateRequest{}, resourcemeta.ServiceCreateOwnerError(req.OwnerID)
+		}
 		return CreateRequest{}, err
 	}
-	if err := req.judgeRegion(); err != nil {
+	if err := req.judgeInRendersOrder(); err != nil {
 		return CreateRequest{}, err
 	}
 	if field := req.unsupportedField(); field != "" {
@@ -1636,7 +1642,62 @@ func (s *Service) decodeCreateService(r *http.Request) (CreateRequest, error) {
 	}
 	req.DryRun = core.DryRunRequested(r, req.DryRun)
 	defaultOwnerID, _ := s.Tenant(r.Context())
-	return req.toCreateRequest(r.Context(), defaultOwnerID)
+	created, err := req.toCreateRequest(r.Context(), defaultOwnerID)
+	if err != nil {
+		return CreateRequest{}, err
+	}
+	if err := s.judgeName(ctx, req); err != nil {
+		return CreateRequest{}, err
+	}
+	return created, nil
+}
+
+// judgeInRendersOrder judges the fields Render's service create refuses
+// first, in its order and words (read live 2026-12-25, w6/400 and w6/m1169):
+// the plan, autoDeploy, the type, the region, the runtime and a missing repo
+// or image. bex's own stand-ins for a runtime (an image, a builder, a
+// build source) keep standing in for one, and a plan or a runtime keeps
+// bex's spellings (a tier id, "pro plus", "Node"). GraphQL and MCP keep
+// Create's own answers.
+func (r createServiceRequest) judgeInRendersOrder() error {
+	details := ptr.Deref(r.ServiceDetails, serviceDetailsReq{})
+	plan := cmp.Or(details.Plan, r.Plan)
+	if plan != "" && r.Type != appv1alpha1.TypeStaticSite {
+		if _, err := normalizeTierOrPlan(plan); err != nil {
+			return resourcemeta.ServiceCreatePlanError(plan, takesPaidPlan)
+		}
+	}
+	if r.AutoDeploy != "" && r.AutoDeploy != "yes" && r.AutoDeploy != "no" {
+		return resourcemeta.ServiceCreateAutoDeployError(r.AutoDeploy)
+	}
+	if !takesServiceType(r.Type) {
+		return resourcemeta.ServiceCreateTypeError(r.Type, takesServiceType)
+	}
+	if err := r.judgeRegion(); err != nil {
+		return err
+	}
+	if r.Type == appv1alpha1.TypeStaticSite {
+		if r.Repo == "" && r.buildSourceID() == "" {
+			return resourcemeta.ServiceCreateRepoRequired("service type: " + r.Type)
+		}
+		return nil
+	}
+	sent := cmp.Or(details.Runtime, details.Env)
+	runtime := strings.ToLower(strings.TrimSpace(sent))
+	standIn := r.Builder != "" || r.buildSourceID() != "" || r.imagePath() != ""
+	if (runtime == "" && !standIn) || (runtime != "" && !takesRuntime(runtime)) {
+		return resourcemeta.ServiceCreateRuntimeError(sent, takesRuntime)
+	}
+	if r.buildSourceID() != "" {
+		return nil
+	}
+	if (runtime == "docker" || blueprintNativeRuntime(runtime)) && r.Repo == "" {
+		return resourcemeta.ServiceCreateRepoRequired("runtime: " + runtime)
+	}
+	if runtime == "image" && r.imagePath() == "" {
+		return resourcemeta.ServiceCreateImageRequired()
+	}
+	return nil
 }
 
 // judgeRegion is Render's service create's answer to a serviceDetails.region
@@ -1644,9 +1705,9 @@ func (s *Service) decodeCreateService(r *http.Request) (CreateRequest, error) {
 // (resourcemeta.ServiceCreateRegionError) and place: once the type, the owner
 // and the plan are judged, and before the runtime, a blank name, the
 // environment, the env vars, numInstances and a missing repo or image (read
-// live 2026-12-25, w6/400). A static site's plan keeps its own place, and the
-// request gate still refuses a name left out first (w6/416). GraphQL and MCP
-// answer Create's CheckRequestedRegion.
+// live 2026-12-25, w6/400). A paid-only type's free plan, and a static site's
+// plan, keep their own places. GraphQL and MCP answer Create's
+// CheckRequestedRegion.
 func (r createServiceRequest) judgeRegion() error {
 	if r.ServiceDetails == nil || r.ServiceDetails.Region == nil {
 		return nil
@@ -1655,12 +1716,61 @@ func (r createServiceRequest) judgeRegion() error {
 	if refusal == nil {
 		return nil
 	}
-	if svcType, err := normalizeType(r.Type); err == nil && svcType != appv1alpha1.TypeStaticSite {
-		if _, err := resolveTierForType(svcType, cmp.Or(r.ServiceDetails.Plan, r.Plan)); err != nil {
+	if r.Type != appv1alpha1.TypeStaticSite {
+		if _, err := resolveTierForType(r.Type, cmp.Or(r.ServiceDetails.Plan, r.Plan)); err != nil {
 			return err
 		}
 	}
 	return refusal
+}
+
+// judgeName is Render's service create's answer to a name left out or sent
+// empty, which it judges after a missing repo, the environment, the env vars
+// and numInstances (read live 2026-12-25, w6/m1169): an environment that
+// names nothing answers first. A name of spaces passes it, and Create refuses
+// it in bex's words.
+func (s *Service) judgeName(ctx context.Context, r createServiceRequest) error {
+	if r.Name != "" {
+		return nil
+	}
+	tenantID, _ := s.Tenant(ctx)
+	if _, err := core.ResolveEnvironmentForCreate(ctx, s.Environments, r.EnvironmentID, tenantID); err != nil {
+		return err
+	}
+	return resourcemeta.ServiceCreateNameRequired()
+}
+
+func (r createServiceRequest) buildSourceID() string {
+	if r.ServiceDetails == nil || r.ServiceDetails.BuildSourceID == nil {
+		return ""
+	}
+	return strings.TrimSpace(*r.ServiceDetails.BuildSourceID)
+}
+
+func (r createServiceRequest) imagePath() string {
+	if r.Image == nil {
+		return ""
+	}
+	return strings.TrimSpace(r.Image.ImagePath)
+}
+
+// takesPaidPlan reports whether a create takes plan, one of Render's
+// PaidPlans, for a service type that runs an instance.
+func takesPaidPlan(plan string) bool {
+	tier, ok := tiers.Compute.ByRenderPlan(plan)
+	return ok && !tier.Paused && core.PaidPlan(tier.ID)
+}
+
+// takesServiceType reports whether a create takes serviceType, one left out
+// not included.
+func takesServiceType(serviceType string) bool {
+	_, err := normalizeType(serviceType)
+	return serviceType != "" && err == nil
+}
+
+// takesRuntime reports whether a create takes runtime, already lower-cased.
+func takesRuntime(runtime string) bool {
+	return runtime == "docker" || runtime == "image" || blueprintNativeRuntime(runtime)
 }
 
 // registerCronRunRoutes mounts the cron-job run routes, under both Render's

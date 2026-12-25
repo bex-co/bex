@@ -519,7 +519,7 @@ func TestCreateServiceAcceptsRendersServiceDetailsDisk(t *testing.T) {
 	svc, _ := newService(nil)
 	mux := diskRESTMux(t, svc)
 
-	body := `{"name":"web","type":"web_service","repo":"https://github.com/o/r","serviceDetails":{"plan":"starter","disk":{"name":"data","mountPath":"/var/data","sizeGB":25}}}`
+	body := `{"name":"web","type":"web_service","repo":"https://github.com/o/r","serviceDetails":{"runtime":"docker","plan":"starter","disk":{"name":"data","mountPath":"/var/data","sizeGB":25}}}`
 	rec := httptest.NewRecorder()
 	validated(t, mux).ServeHTTP(rec, httptest.NewRequest("POST", "/v1/services", strings.NewReader(body)))
 	if rec.Code != http.StatusCreated {
@@ -550,7 +550,7 @@ func TestCreateServiceDiskDefaultsSizeWhenOmitted(t *testing.T) {
 	svc, _ := newService(nil)
 	mux := diskRESTMux(t, svc)
 
-	body := `{"name":"web","type":"web_service","repo":"https://github.com/o/r","serviceDetails":{"plan":"starter","disk":{"name":"data","mountPath":"/var/data"}}}`
+	body := `{"name":"web","type":"web_service","repo":"https://github.com/o/r","serviceDetails":{"runtime":"docker","plan":"starter","disk":{"name":"data","mountPath":"/var/data"}}}`
 	rec := httptest.NewRecorder()
 	validated(t, mux).ServeHTTP(rec, httptest.NewRequest("POST", "/v1/services", strings.NewReader(body)))
 	if rec.Code != http.StatusCreated {
@@ -665,7 +665,7 @@ func TestRESTAcceptsAOneGBDisk(t *testing.T) {
 	creator, _ := newService(nil)
 	rec = httptest.NewRecorder()
 	diskRESTMux(t, creator).ServeHTTP(rec, httptest.NewRequest("POST", "/v1/services", strings.NewReader(
-		`{"name":"web","type":"web_service","repo":"https://github.com/o/r","serviceDetails":{"plan":"starter","disk":{"name":"data","mountPath":"/var/data","sizeGB":1}}}`)))
+		`{"name":"web","type":"web_service","repo":"https://github.com/o/r","serviceDetails":{"runtime":"docker","plan":"starter","disk":{"name":"data","mountPath":"/var/data","sizeGB":1}}}`)))
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("service create with a 1 GB disk => %d: %s", rec.Code, rec.Body)
 	}
@@ -737,7 +737,7 @@ func TestServiceDetailsDiskCarriesItsID(t *testing.T) {
 	st := &recordingStore{}
 	svc, _ := newService(st)
 	mux := diskRESTMux(t, svc)
-	body := `{"name":"web","type":"web_service","repo":"https://github.com/o/r","serviceDetails":{"plan":"starter","disk":{"name":"data","mountPath":"/var/data","sizeGB":25}}}`
+	body := `{"name":"web","type":"web_service","repo":"https://github.com/o/r","serviceDetails":{"runtime":"docker","plan":"starter","disk":{"name":"data","mountPath":"/var/data","sizeGB":25}}}`
 	rec := httptest.NewRecorder()
 	validated(t, mux).ServeHTTP(rec, httptest.NewRequest("POST", "/v1/services", strings.NewReader(body)))
 	if rec.Code != http.StatusCreated {
@@ -1284,7 +1284,7 @@ func TestAddDiskRespectsRunningTierForSaveOnlyPlans(t *testing.T) {
 	t.Run("initial paid create with inline disk succeeds across REST dryRun GraphQL and Blueprint", func(t *testing.T) {
 		svc, _ := newService(&recordingStore{disks: map[string]store.Disk{}})
 		mux := diskRESTMux(t, svc)
-		body := `{"name":"web-new","type":"web_service","repo":"https://github.com/o/r","serviceDetails":{"plan":"starter","disk":{"name":"data","mountPath":"/var/data","sizeGB":10}}}`
+		body := `{"name":"web-new","type":"web_service","repo":"https://github.com/o/r","serviceDetails":{"runtime":"docker","plan":"starter","disk":{"name":"data","mountPath":"/var/data","sizeGB":10}}}`
 
 		recDry := httptest.NewRecorder()
 		mux.ServeHTTP(recDry, httptest.NewRequest("POST", "/v1/services?dryRun=true", strings.NewReader(body)))

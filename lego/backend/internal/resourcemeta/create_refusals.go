@@ -1,0 +1,218 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package resourcemeta
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
+)
+
+// The refusals below are Render's REST creates' answers to the fields they
+// judge beside the region, in Render's words (read live 2026-12-25 with the
+// reference account's Render CLI login, on bodies Render refuses before it
+// writes, w6/m1169). Each repeats the value sent only when it is made of an
+// id's characters (core.IDCharacters, ADR006), where Render repeats any
+// value, and otherwise reads with the field's name alone. A list of values a
+// field takes is Render's, in Render's order, less the values bex does not
+// take, which the caller's takes reports.
+
+// InvalidJSON is Render's service create's answer to a body field of the
+// wrong JSON type (`name: 7`, a region that is no string), judged before
+// every other field.
+func InvalidJSON() error { return core.BadRequestSentence("invalid JSON") }
+
+// ServiceCreateOwnerRequired is Render's service create's answer to a body
+// with no ownerId, or a blank one, judged before every field but a mistyped
+// one.
+func ServiceCreateOwnerRequired() error {
+	return core.BadRequestSentence("ownerID is a required field")
+}
+
+// ServiceCreateOwnerError is Render's service create's answer to an ownerId it
+// cannot find, judged before the plan: 400 `invalid ownerID: <id>. valid owner
+// IDs can be found using the /v1/owners API.`
+func ServiceCreateOwnerError(ownerID string) error {
+	return core.BadRequestSentence(withListedValue("invalid ownerID", ownerID) + ". valid owner IDs can be found using the /v1/owners API.")
+}
+
+// renderServicePaidPlans is Render's service create's PaidPlans list. free,
+// which Render's web service takes, is not in it.
+var renderServicePaidPlans = []string{
+	"starter", "standard", "pro", "pro_plus", "pro_max", "pro_ultra",
+	"0.5c-512mb", "1c-2g", "2c-4g", "2c-8g", "2c-16g", "4c-8g", "4c-16g", "4c-32g",
+	"8c-16g", "8c-32g", "8c-64g", "12c-24g", "12c-48g", "12c-96g",
+}
+
+// ServiceCreatePlanError is Render's service create's answer to a plan it does
+// not know, judged after the owner and before autoDeploy and the type: 400
+// `invalid plan: <p>. valid PaidPlans are [...]`.
+func ServiceCreatePlanError(plan string, takes func(string) bool) error {
+	return core.BadRequestSentence(withListedValue("invalid plan", plan) + ". valid PaidPlans are [" + taken(renderServicePaidPlans, takes) + "]")
+}
+
+// ServiceCreateAutoDeployError is Render's service create's answer to an
+// autoDeploy other than yes or no, judged after the plan and before the type.
+func ServiceCreateAutoDeployError(value string) error {
+	return core.BadRequestSentence(withListedValue("invalid autoDeploy", value) + ". Valid values are: [yes, no]")
+}
+
+// renderServiceTypes is Render's service create's service types.
+var renderServiceTypes = []string{"static_site", "web_service", "private_service", "background_worker", "cron_job", "workflow"}
+
+// ServiceCreateTypeError is Render's service create's answer to a type it does
+// not know, one left out or blank included (`invalid service type: . …`),
+// judged after autoDeploy and before the region.
+func ServiceCreateTypeError(serviceType string, takes func(string) bool) error {
+	return core.BadRequestSentence(withListedValue("invalid service type", serviceType) + ". valid service types are: [" + taken(renderServiceTypes, takes) + "]")
+}
+
+// renderServiceRuntimes is Render's service create's runtimes.
+var renderServiceRuntimes = []string{"docker", "elixir", "go", "node", "python", "ruby", "rust", "image"}
+
+// ServiceCreateRuntimeError is Render's service create's answer to a runtime
+// it does not know, one left out included (`invalid runtime: . …`), judged
+// after the region and before a missing repo.
+func ServiceCreateRuntimeError(runtime string, takes func(string) bool) error {
+	return core.BadRequestSentence(withListedValue("invalid runtime", runtime) + ". valid runtimes are: [" + taken(renderServiceRuntimes, takes) + "]")
+}
+
+// ServiceCreateRepoRequired is Render's service create's answer to a native
+// or Docker runtime or a static site with no repo: `repo is required when
+// using runtime: node`, `repo is required when using service type:
+// static_site`. using names a value bex already took.
+func ServiceCreateRepoRequired(using string) error {
+	return core.BadRequestSentence("repo is required when using " + using)
+}
+
+// ServiceCreateImageRequired is Render's service create's answer to the image
+// runtime with no image.
+func ServiceCreateImageRequired() error {
+	return core.BadRequestSentence("image is required when using the image runtime")
+}
+
+// ServiceCreateNameRequired is Render's service create's answer to a name
+// left out or sent empty, judged after the environment, the env vars and
+// numInstances and before a disk. A name of spaces passes it.
+func ServiceCreateNameRequired() error { return core.BadRequestSentence("Name must not be empty") }
+
+// DatastoreOwnerNotFound is Render's Postgres and Key Value creates' answer
+// to an ownerId they cannot find: 404 `not found`. The Postgres create answers
+// one left out or blank so too, before every field; the Key Value create
+// judges one it cannot find after persistenceMode.
+func DatastoreOwnerNotFound() error { return core.NotFoundSentence("not found") }
+
+// KeyValueCreateOwnerRequired is Render's Key Value create's answer to a body
+// with no ownerId, or a blank one, judged after the name and before the plan.
+func KeyValueCreateOwnerRequired() error { return core.BadRequestSentence("ownerId is required") }
+
+// DatastoreNameRequired is Render's Postgres and Key Value creates' answer to
+// a name left out or sent empty.
+func DatastoreNameRequired() error { return core.BadRequestSentence("name is required") }
+
+// RESTDatastoreAllowList is core.ValidateAllowList with its refusal of an
+// entry whose cidrBlock does not parse in the words of Render's REST Postgres
+// and Key Value creates: 400 `invalid ip allow list ("<cidr>" is an invalid
+// CIDR)`, or, for a value not made of an id's characters, the entry's field,
+// `invalid ip allow list (ipAllowList[0].cidrBlock is an invalid CIDR)`. A
+// list too long keeps bex's refusal.
+func RESTDatastoreAllowList(entries []core.IPAllowListEntry) error {
+	err := core.ValidateAllowList(entries)
+	index, ok := core.RefusedAllowListEntry(err)
+	if !ok {
+		return err
+	}
+	subject := fmt.Sprintf("ipAllowList[%d].cidrBlock", index)
+	if cidr := entries[index].CIDRBlock; core.IDCharacters.MatchString(cidr) {
+		subject = `"` + cidr + `"`
+	}
+	return core.BadRequestSentence("invalid ip allow list (" + subject + " is an invalid CIDR)")
+}
+
+// PostgresVersionError is Render's Postgres create's answer to a version it
+// does not take, judged after the allow list and before the plan.
+func PostgresVersionError(version string) error {
+	return core.BadRequestSentence(withListedValue("invalid Postgres major version", version))
+}
+
+// renderPostgresPlans is Render's Postgres create's PostgresPlans list.
+var renderPostgresPlans = []string{
+	"free", "starter", "standard", "pro", "pro_plus", "custom",
+	"basic_256mb", "basic_1gb", "basic_4gb",
+	"pro_4gb", "pro_8gb", "pro_16gb", "pro_32gb", "pro_64gb", "pro_128gb", "pro_192gb", "pro_256gb", "pro_384gb", "pro_512gb",
+	"accelerated_16gb", "accelerated_32gb", "accelerated_64gb", "accelerated_128gb", "accelerated_256gb",
+	"accelerated_384gb", "accelerated_512gb", "accelerated_768gb", "accelerated_1024gb",
+	"0.1c-256mb", "0.5c-1g", "1c-2g", "1c-4g", "2c-4g", "2c-8g", "2c-16g", "4c-16g", "4c-32g",
+	"8c-32g", "8c-64g", "16c-64g", "16c-128g", "32c-128g", "32c-256g", "48c-192g", "48c-384g",
+	"64c-256g", "64c-512g", "96c-384g", "96c-768g", "128c-512g", "128c-1024g",
+}
+
+// PostgresPlanError is Render's Postgres create's answer to a plan it does not
+// know, judged after the version and before the region: 400 `unknown plan
+// "<p>". valid PostgresPlans are [...]`.
+func PostgresPlanError(plan string, takes func(string) bool) error {
+	return datastorePlanError(plan, "PostgresPlans", renderPostgresPlans, takes)
+}
+
+// renderKeyValuePlans is Render's Key Value create's RedisPlans list.
+var renderKeyValuePlans = []string{"free", "starter", "standard", "pro", "pro_plus", "custom", "256mb", "1g", "5g", "10g", "20g", "40g"}
+
+// KeyValuePlanError is Render's Key Value create's answer to a plan it does
+// not know, judged after the name and before the allow list: 400 `unknown
+// plan "<p>". valid RedisPlans are [...]`.
+func KeyValuePlanError(plan string, takes func(string) bool) error {
+	return datastorePlanError(plan, "RedisPlans", renderKeyValuePlans, takes)
+}
+
+func datastorePlanError(plan, list string, plans []string, takes func(string) bool) error {
+	return core.BadRequestSentence(quotedValue("unknown plan", plan) + ". valid " + list + " are [" + taken(plans, takes) + "]")
+}
+
+// KeyValueMaxmemoryPolicyError is Render's Key Value create's answer to a
+// maxmemoryPolicy it does not know, judged after the allow list and before
+// persistenceMode: 400 `invalid max memory policy "<v>"`.
+func KeyValueMaxmemoryPolicyError(policy string) error {
+	return core.BadRequestSentence(quotedValue("invalid max memory policy", policy))
+}
+
+// KeyValuePersistenceModeError is Render's Key Value create's answer to a
+// persistenceMode it does not know, judged after maxmemoryPolicy and before
+// the region: 400 `invalid persistence mode "<v>"`.
+func KeyValuePersistenceModeError(mode string) error {
+	return core.BadRequestSentence(quotedValue("invalid persistence mode", mode))
+}
+
+// quotedValue is withListedValue for a sentence that quotes the value:
+// `<sentence> "<value>"`.
+func quotedValue(sentence, value string) string {
+	if core.IDCharacters.MatchString(value) {
+		return sentence + ` "` + value + `"`
+	}
+	return sentence
+}
+
+// taken is the values takes reports, joined as Render lists them.
+func taken(values []string, takes func(string) bool) string {
+	kept := make([]string, 0, len(values))
+	for _, value := range values {
+		if takes(value) {
+			kept = append(kept, value)
+		}
+	}
+	return strings.Join(kept, ", ")
+}

@@ -212,7 +212,7 @@ func TestTheDashboardsRefusalsAreCodedOnEverySurface(t *testing.T) {
 		tool:  "create_key_value", args: map[string]any{"name": "cache", "plan": "free"},
 	}, {
 		name: "workspace at its service cap", overQuota: true,
-		method: http.MethodPost, path: "/v1/services", body: `{"name":"web2","ownerId":"default","image":{"ownerId":"default","imagePath":"nginx"}}`,
+		method: http.MethodPost, path: "/v1/services", body: `{"type":"web_service","name":"web2","ownerId":"default","image":{"ownerId":"default","imagePath":"nginx"}}`,
 		want: codedRefusal{
 			status: http.StatusBadRequest, code: "WORKSPACE_RESOURCE_LIMIT",
 			msg: "workspace is limited to 25 services; delete an existing service to create another", params: map[string]any{"limit": float64(25)},

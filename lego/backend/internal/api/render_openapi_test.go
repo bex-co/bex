@@ -336,7 +336,7 @@ func TestRenderRequestValidatorRejectsBeforeSideEffects(t *testing.T) {
 	}{
 		{name: "required", method: http.MethodPost, target: "/v1/services", body: `{}`},
 		{name: "body type", method: http.MethodPost, target: "/v1/services", body: `{"ownerId":"tea-a","name":{"private":"secret-type-marker"}}`, secret: "secret-type-marker"},
-		{name: "enum", method: http.MethodPost, target: "/v1/services", body: `{"name":"web","ownerId":"tea-a","type":"secret-enum-marker"}`, secret: "secret-enum-marker"},
+		{name: "enum", method: http.MethodPost, target: "/v1/services", body: `{"name":"web","ownerId":"tea-a","type":"web_service","autoDeployTrigger":"secret-enum-marker"}`, secret: "secret-enum-marker"},
 		{name: "format", method: http.MethodGet, target: "/v1/services?createdAfter=secret-format-marker", secret: "secret-format-marker"},
 		{name: "range", method: http.MethodGet, target: "/v1/services?limit=9999", secret: "9999"},
 		{name: "path pattern", method: http.MethodDelete, target: "/v1/webhooks/secret-pattern-marker", secret: "secret-pattern-marker"},
@@ -738,13 +738,16 @@ func TestRenderRequestValidatorAdmitsRefreshedPlanSpellings(t *testing.T) {
 			t.Fatalf("%s %s: status=%d reached=%d body=%s", tt.target, tt.body, w.Code, reached, w.Body.String())
 		}
 	}
+	// A create's plan bex does not know is its handler's to judge, in Render's
+	// turn (TestRenderPostgresCreateAnswersItsRefusalsInRendersWordsAndOrder,
+	// w6/m1169).
 	for _, tt := range []struct{ target, body string }{
 		{"/v1/postgres", `{"name":"db","ownerId":"tea-a","plan":"secret-plan-marker"}`},
 		{"/v1/key-value", `{"name":"kv","ownerId":"tea-a","plan":"secret-plan-marker"}`},
 	} {
 		w := requestOpenAPITest(t, h, http.MethodPost, tt.target, "", tt.body)
-		if w.Code != http.StatusBadRequest || reached != len(admitted) || strings.Contains(w.Body.String(), "secret-plan-marker") {
-			t.Fatalf("%s unknown plan: status=%d reached=%d body=%s", tt.target, w.Code, reached, w.Body.String())
+		if w.Code != http.StatusNoContent {
+			t.Fatalf("%s unknown plan: status=%d body=%s, want it past the gate", tt.target, w.Code, w.Body.String())
 		}
 	}
 }
@@ -1037,13 +1040,14 @@ func TestRegistryCredentialCreateWithoutOwnerWritesNothing(t *testing.T) {
 // Every create Render's pinned schema requires ownerId on is refused without
 // one, or with a blank one, before its handler runs; webhooks refuse in their
 // own handler (WEBHOOK_OWNER_REQUIRED). Render answers no create in a workspace
-// the client did not name (w8/355).
+// the client did not name (w8/355). The service and Postgres creates answer in
+// Render's words (createOwnerRequired), and the Key Value create's handler
+// refuses it in Render's turn, after the name
+// (TestRenderKeyValueCreateAnswersItsRefusalsInRendersWordsAndOrder, w6/m1169).
 func TestRenderCreatesRequireANamedOwner(t *testing.T) {
 	creates := map[string]string{
 		"/v1/services":            `{"name":"web","type":"web_service"%s}`,
 		"/v1/postgres":            `{"name":"db"%s}`,
-		"/v1/key-value":           `{"name":"kv"%s}`,
-		"/v1/redis":               `{"name":"kv","plan":"starter"%s}`,
 		"/v1/env-groups":          `{"name":"shared"%s}`,
 		"/v1/build-sources":       `{"name":"src"%s}`,
 		"/v1/registrycredentials": `{"name":"x","registry":"DOCKER","username":"u","authToken":"t"%s}`,
@@ -1069,7 +1073,14 @@ func TestRenderCreatesRequireANamedOwner(t *testing.T) {
 			if reached != 0 {
 				t.Fatalf("POST %s %s reached its handler", path, fmt.Sprintf(body, owner))
 			}
-			assertOwnerRequired(t, w)
+			switch path {
+			case "/v1/services":
+				assertRefused(t, w, http.StatusBadRequest, "ownerID is a required field")
+			case "/v1/postgres":
+				assertRefused(t, w, http.StatusNotFound, "not found")
+			default:
+				assertOwnerRequired(t, w)
+			}
 		}
 		if w := requestOpenAPITest(t, h, http.MethodPost, path, "application/json", fmt.Sprintf(body, `,"ownerId":"tea-a"`)); w.Code != http.StatusNoContent {
 			t.Fatalf("POST %s naming its owner = %d %s, want it to reach the handler", path, w.Code, w.Body.String())
@@ -1095,6 +1106,16 @@ func TestRenderCreatesRequireANamedOwner(t *testing.T) {
 				t.Errorf("%s requires ownerId but admits a blank one", operation.OperationID)
 			}
 		}
+	}
+}
+
+// assertRefused checks a refusal in one of Render's sentences, which carries
+// no code.
+func assertRefused(t *testing.T, w *httptest.ResponseRecorder, status int, message string) {
+	t.Helper()
+	var refusal struct{ Code, Message string }
+	if err := json.Unmarshal(w.Body.Bytes(), &refusal); w.Code != status || err != nil || refusal.Code != "" || refusal.Message != message {
+		t.Fatalf("= %d %s, want %d %q", w.Code, w.Body.String(), status, message)
 	}
 }
 

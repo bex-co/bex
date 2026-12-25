@@ -265,11 +265,21 @@ func SafeJSONDecodeError(err error) error {
 		return errors.New("request body contains an unknown field")
 	}
 	var typeError *json.UnmarshalTypeError
-	if errors.As(err, &typeError) && safeJSONField.MatchString(typeError.Field) {
-		return fmt.Errorf("request body contains an invalid value for field %q", typeError.Field)
+	if errors.As(err, &typeError) {
+		if safeJSONField.MatchString(typeError.Field) {
+			return &JSONTypeError{message: fmt.Sprintf("request body contains an invalid value for field %q", typeError.Field)}
+		}
+		return &JSONTypeError{message: "invalid JSON request body"}
 	}
 	return errors.New("invalid JSON request body")
 }
+
+// JSONTypeError is SafeJSONDecodeError's refusal of a JSON value of the wrong
+// type for its field, which Render's service create answers `invalid JSON`
+// (resourcemeta.InvalidJSON, w6/m1169).
+type JSONTypeError struct{ message string }
+
+func (e *JSONTypeError) Error() string { return e.message }
 
 // WriteJSON writes body as a JSON response with the given status.
 //

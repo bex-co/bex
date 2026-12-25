@@ -112,7 +112,7 @@ func TestSettleFreeSpec(t *testing.T) {
 // anything is written, the dry run included.
 func TestRESTFreeKeyValueCreateIsInMemory(t *testing.T) {
 	svc, cl := newService()
-	w := serveREST(svc, http.MethodPost, "/v1/key-value", `{"name":"free-cache","plan":"free"}`)
+	w := serveREST(svc, http.MethodPost, "/v1/key-value", `{"ownerId":"tea-test","name":"free-cache","plan":"free"}`)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("create => %d: %s", w.Code, w.Body.String())
 	}
@@ -125,8 +125,8 @@ func TestRESTFreeKeyValueCreateIsInMemory(t *testing.T) {
 		t.Fatalf("spec persistenceMode = %q, want off", got)
 	}
 	for _, body := range []string{
-		`{"name":"durable","plan":"free","persistenceMode":"journal_snapshot"}`,
-		`{"name":"durable","persistenceMode":"snapshot"}`,
+		`{"ownerId":"tea-test","name":"durable","plan":"free","persistenceMode":"journal_snapshot"}`,
+		`{"ownerId":"tea-test","name":"durable","persistenceMode":"snapshot"}`,
 	} {
 		for _, path := range []string{"/v1/key-value", "/v1/key-value?dryRun=true"} {
 			w := serveREST(svc, http.MethodPost, path, body)
@@ -139,7 +139,7 @@ func TestRESTFreeKeyValueCreateIsInMemory(t *testing.T) {
 		t.Fatalf("stores = %d, want only the in-memory one", got)
 	}
 	// A paid store keeps Render's paid default.
-	if w := serveREST(svc, http.MethodPost, "/v1/key-value", `{"name":"paid","plan":"starter","persistenceMode":"snapshot"}`); w.Code != http.StatusCreated {
+	if w := serveREST(svc, http.MethodPost, "/v1/key-value", `{"ownerId":"tea-test","name":"paid","plan":"starter","persistenceMode":"snapshot"}`); w.Code != http.StatusCreated {
 		t.Fatalf("paid create => %d: %s", w.Code, w.Body.String())
 	}
 }
@@ -150,7 +150,7 @@ func TestRESTFreeKeyValueCreateIsInMemory(t *testing.T) {
 // in-memory Free store takes any policy at create and update.
 func TestInMemoryFreeKeyValueTakesAnyMaxmemoryPolicy(t *testing.T) {
 	svc, cl := newService()
-	w := serveREST(svc, http.MethodPost, "/v1/key-value", `{"name":"free-queue","plan":"free","maxmemoryPolicy":"noeviction"}`)
+	w := serveREST(svc, http.MethodPost, "/v1/key-value", `{"ownerId":"tea-test","name":"free-queue","plan":"free","maxmemoryPolicy":"noeviction"}`)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("create => %d: %s", w.Code, w.Body.String())
 	}

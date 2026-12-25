@@ -147,7 +147,7 @@ func TestRESTKeyValueCRUD(t *testing.T) {
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
 	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/v1/key-value", strings.NewReader(`{"name":"cache-1","plan":"starter","public":true,"environmentId":"env-staging"}`))
+	req := httptest.NewRequest(http.MethodPost, "/v1/key-value", strings.NewReader(`{"ownerId":"tea-a","name":"cache-1","plan":"starter","public":true,"environmentId":"env-staging"}`))
 	mux.ServeHTTP(w, req.WithContext(ctxAs("user-a")))
 	if w.Code != 201 {
 		t.Fatalf("create => 201, got %d: %s", w.Code, w.Body.String())
@@ -198,11 +198,11 @@ func TestRESTKeyValuePublicIntentFollowsExternalAllowList(t *testing.T) {
 		body       string
 		wantPublic bool
 	}{
-		{"omitted allowlist stays private", `{"name":"kv-private"}`, false},
-		{"CLI allowlist enables public", `{"name":"kv-cli","ipAllowList":[{"cidrBlock":"203.0.113.7/32"}]}`, true},
-		{"empty allowlist stays private", `{"name":"kv-empty","ipAllowList":[]}`, false},
-		{"explicit private wins", `{"name":"kv-explicit-private","public":false,"ipAllowList":[{"cidrBlock":"203.0.113.7/32"}]}`, false},
-		{"explicit public remains available", `{"name":"kv-explicit-public","public":true}`, true},
+		{"omitted allowlist stays private", `{"ownerId":"tea-test","name":"kv-private"}`, false},
+		{"CLI allowlist enables public", `{"ownerId":"tea-test","name":"kv-cli","ipAllowList":[{"cidrBlock":"203.0.113.7/32"}]}`, true},
+		{"empty allowlist stays private", `{"ownerId":"tea-test","name":"kv-empty","ipAllowList":[]}`, false},
+		{"explicit private wins", `{"ownerId":"tea-test","name":"kv-explicit-private","public":false,"ipAllowList":[{"cidrBlock":"203.0.113.7/32"}]}`, false},
+		{"explicit public remains available", `{"ownerId":"tea-test","name":"kv-explicit-public","public":true}`, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -338,7 +338,7 @@ func TestKeyValueListPaginationAcrossRESTAndGraphQL(t *testing.T) {
 func TestRESTKeyValueCreateValidation(t *testing.T) {
 	svc, _ := newService()
 	// unknown plan => 400 (not silently accepted).
-	if w := serveREST(svc, "POST", "/v1/key-value", `{"name":"x","plan":"basic-1gb"}`); w.Code != 400 {
+	if w := serveREST(svc, "POST", "/v1/key-value", `{"ownerId":"tea-test","name":"x","plan":"basic-1gb"}`); w.Code != 400 {
 		t.Errorf("unknown plan => 400, got %d: %s", w.Code, w.Body.String())
 	}
 	// empty name => 400.
@@ -346,7 +346,7 @@ func TestRESTKeyValueCreateValidation(t *testing.T) {
 		t.Errorf("empty name => 400, got %d", w.Code)
 	}
 	// a valid plan still creates.
-	if w := serveREST(svc, "POST", "/v1/key-value", `{"name":"ok","plan":"standard"}`); w.Code != 201 {
+	if w := serveREST(svc, "POST", "/v1/key-value", `{"ownerId":"tea-test","name":"ok","plan":"standard"}`); w.Code != 201 {
 		t.Errorf("valid plan => 201, got %d: %s", w.Code, w.Body.String())
 	}
 }
@@ -360,7 +360,7 @@ func TestKeyValueMaxmemoryPersistence(t *testing.T) {
 
 	// REST create with both settings => spec seeded + view echoes them.
 	w := serveREST(svc, "POST", "/v1/key-value",
-		`{"name":"cache-mm","plan":"starter","maxmemoryPolicy":"volatile-ttl","persistenceMode":"off"}`)
+		`{"ownerId":"tea-test","name":"cache-mm","plan":"starter","maxmemoryPolicy":"volatile-ttl","persistenceMode":"off"}`)
 	if w.Code != 201 {
 		t.Fatalf("create => 201, got %d: %s", w.Code, w.Body.String())
 	}
@@ -384,10 +384,10 @@ func TestKeyValueMaxmemoryPersistence(t *testing.T) {
 	}
 
 	// Bad values => 400 (named), not a create.
-	if w := serveREST(svc, "POST", "/v1/key-value", `{"name":"bad-mm","maxmemoryPolicy":"evict-everything"}`); w.Code != 400 {
+	if w := serveREST(svc, "POST", "/v1/key-value", `{"ownerId":"tea-test","name":"bad-mm","maxmemoryPolicy":"evict-everything"}`); w.Code != 400 {
 		t.Errorf("bad maxmemoryPolicy => 400, got %d: %s", w.Code, w.Body.String())
 	}
-	if w := serveREST(svc, "POST", "/v1/key-value", `{"name":"bad-pm","persistenceMode":"maybe"}`); w.Code != 400 {
+	if w := serveREST(svc, "POST", "/v1/key-value", `{"ownerId":"tea-test","name":"bad-pm","persistenceMode":"maybe"}`); w.Code != 400 {
 		t.Errorf("bad persistenceMode => 400, got %d: %s", w.Code, w.Body.String())
 	}
 
@@ -432,7 +432,7 @@ func TestKeyValueMaxmemoryPersistence(t *testing.T) {
 func TestKeyValueUpdateMemoryPolicyAndAllowList(t *testing.T) {
 	svc, cl := newService()
 
-	w := serveREST(svc, "POST", "/v1/key-value", `{"name":"mut-kv","plan":"starter"}`)
+	w := serveREST(svc, "POST", "/v1/key-value", `{"ownerId":"tea-test","name":"mut-kv","plan":"starter"}`)
 	if w.Code != 201 {
 		t.Fatalf("create => 201, got %d: %s", w.Code, w.Body.String())
 	}
@@ -539,7 +539,7 @@ func TestKeyValueUpdatePersistenceMode(t *testing.T) {
 	// Seed exactly the state the old free-plan form produced: a free store on off.
 	// A paid store with persistence off; a Free one has no disk to persist
 	// to (w4/m726, free_in_memory_test.go).
-	w := serveREST(svc, "POST", "/v1/key-value", `{"name":"persist-kv","plan":"starter","persistenceMode":"off"}`)
+	w := serveREST(svc, "POST", "/v1/key-value", `{"ownerId":"tea-test","name":"persist-kv","plan":"starter","persistenceMode":"off"}`)
 	if w.Code != 201 {
 		t.Fatalf("create => 201, got %d: %s", w.Code, w.Body.String())
 	}
@@ -1210,7 +1210,7 @@ func TestRESTIPAllowList(t *testing.T) {
 
 	// create with an allowlist seed — Render's real wire shape is
 	// {cidrBlock,description} objects, not bare CIDR strings.
-	w := serveREST(svc, "POST", "/v1/key-value", `{"name":"acl-rest","region":"oregon","public":true,"ipAllowList":[{"cidrBlock":"203.0.113.0/24","description":"office"}]}`)
+	w := serveREST(svc, "POST", "/v1/key-value", `{"ownerId":"tea-test","name":"acl-rest","region":"oregon","public":true,"ipAllowList":[{"cidrBlock":"203.0.113.0/24","description":"office"}]}`)
 	if w.Code != 201 {
 		t.Fatalf("create => 201, got %d: %s", w.Code, w.Body.String())
 	}
@@ -1257,7 +1257,7 @@ func TestRESTIPAllowList(t *testing.T) {
 	}
 
 	// create validates the seed too — same gate, no CR written
-	w = serveREST(svc, "POST", "/v1/key-value", `{"name":"acl-bad","ipAllowList":[{"cidrBlock":"not-a-cidr"}]}`)
+	w = serveREST(svc, "POST", "/v1/key-value", `{"ownerId":"tea-test","name":"acl-bad","ipAllowList":[{"cidrBlock":"not-a-cidr"}]}`)
 	if w.Code != 400 {
 		t.Fatalf("create with bad CIDR => 400, got %d: %s", w.Code, w.Body.String())
 	}
@@ -1600,7 +1600,7 @@ func TestMCPSetKeyValuePlan(t *testing.T) {
 // createKVForRename creates a store through REST and returns its minted id.
 func createKVForRename(t *testing.T, svc *Service, name string) string {
 	t.Helper()
-	w := serveREST(svc, "POST", "/v1/key-value", `{"name":"`+name+`","plan":"starter"}`)
+	w := serveREST(svc, "POST", "/v1/key-value", `{"ownerId":"tea-test","name":"`+name+`","plan":"starter"}`)
 	if w.Code != 201 {
 		t.Fatalf("create %q => 201, got %d: %s", name, w.Code, w.Body.String())
 	}

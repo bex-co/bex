@@ -181,7 +181,7 @@ func TestCreateScaleAndEnvironmentRefusalsNameTheArgument(t *testing.T) {
 
 		{"create_static_site repo", tool("create_static_site", m{"name": "new", "buildCommand": "", "dryRun": true}), "repo is required"},
 		{"createService static repo", gql(`mutation { createService(ownerId:"tea-cli", name:"new", type:"static_site", publishPath:"dist", dryRun:true) { id } }`, nil), "repo is required"},
-		{"POST /v1/services static repo", rest("POST", restCreate, m{"type": "static_site", "name": "new", "ownerId": "tea-cli", "serviceDetails": m{"publishPath": "dist"}}), "repo is required"},
+		{"POST /v1/services static repo", rest("POST", restCreate, m{"type": "static_site", "name": "new", "ownerId": "tea-cli", "serviceDetails": m{"publishPath": "dist"}}), "repo is required when using service type: static_site"},
 
 		{"update_service ipAllowListCidrs", tool("update_service", m{"serviceId": "nightly", "ipAllowListCidrs": office}), "ipAllowListCidrs" + listWant},
 		{"update_service ipAllowListCidrs dry run", tool("update_service", m{"serviceId": "nightly", "ipAllowListCidrs": office, "dryRun": true}), "ipAllowListCidrs" + listWant},

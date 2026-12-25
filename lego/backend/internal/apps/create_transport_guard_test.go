@@ -87,8 +87,16 @@ var createWireRuleTables = map[string]map[string]wireRule{
 
 // restCreateRules is what each POST /v1/services field does.
 var restCreateRules = map[string]wireRule{
-	"ownerId":         to("OwnerID"),
-	"type":            to("Type"),
+	"ownerId": to("OwnerID"),
+	// The type, the plan and the runtime are judged as they are decoded, in
+	// Render's turn (w6/m1169): a static site that turns into another type
+	// names no runtime.
+	"type": {values: []any{"web_service", "private_service"}, want: func(s createShape) wireOutcome {
+		if s.static {
+			return wireOutcome{refused: true}
+		}
+		return wireOutcome{fields: []string{"Type"}}
+	}},
 	"schedule":        to("Schedule"),
 	"command":         to("Command"),
 	"name":            to("Name"),
@@ -111,14 +119,14 @@ var restCreateRules = map[string]wireRule{
 	"envVars[].generateValue": refused(false, true),
 	"secretFiles[].name":      to("SecretFiles"),
 	"secretFiles[].content":   to("SecretFiles"),
-	"serviceDetails.plan":     to("Plan"),
+	"serviceDetails.plan":     to("Plan").given("starter", "standard"),
 	// Judged as it is decoded, as Render's create judges it (w6/400).
 	"serviceDetails.region":                  to("Region").given("oregon", "frankfurt"),
 	"serviceDetails.numInstances":            to("Replicas"),
 	"serviceDetails.healthCheckPath":         to("HealthCheckPath"),
 	"serviceDetails.maxShutdownDelaySeconds": to("MaxShutdownDelaySeconds").given(30, 45),
-	"serviceDetails.runtime":                 to("Runtime"),
-	"serviceDetails.env": {want: func(s createShape) wireOutcome {
+	"serviceDetails.runtime":                 {valuesFor: sourceRuntimes, want: func(createShape) wireOutcome { return wireOutcome{fields: []string{"Runtime"}} }},
+	"serviceDetails.env": {valuesFor: sourceRuntimes, want: func(s createShape) wireOutcome {
 		if s.namesRuntime() {
 			return wireOutcome{inert: "Render's deprecated spelling of runtime, which wins when both are sent"}
 		}
@@ -183,7 +191,7 @@ var restCreateRules = map[string]wireRule{
 	"buildFilter.ignoredPaths":                  to("BuildFilter"),
 	"port":                                      refused(0, 8080), // PORT sets it (w1/m1203)
 	"serviceDetails.port":                       refused(10000, 8080),
-	"plan":                                      to("Plan"),
+	"plan":                                      to("Plan").given("starter", "standard"),
 	"domains":                                   to("Hosts"),
 	"publishPath":                               to("PublishPath"),
 	"preDeployCommand":                          to("PreDeployCommand"),
@@ -482,9 +490,11 @@ func (k wireKind) filler() any {
 // wireRule is what one field must do to the CreateRequest on a shape.
 type wireRule struct {
 	// values are the field's baseline (first) and variants (every later one);
-	// nil means its kind's sentinels.
-	values []any
-	want   func(createShape) wireOutcome
+	// nil means its kind's sentinels. valuesFor, when set, gives them per
+	// shape instead.
+	values    []any
+	valuesFor func(createShape) []any
+	want      func(createShape) wireOutcome
 }
 
 type wireOutcome struct {
@@ -549,6 +559,9 @@ func (tr createTransport) check(t *testing.T) {
 func (tr createTransport) checkLeaf(t *testing.T, shape createShape, leaf wireLeaf, rule wireRule) {
 	t.Helper()
 	values := rule.values
+	if rule.valuesFor != nil {
+		values = rule.valuesFor(shape)
+	}
 	if values == nil {
 		values = leaf.kind.sentinels()
 	}
@@ -614,11 +627,24 @@ func changedFields[T any](a, b T) []string {
 // decodeCreateService, strict decoding included.
 func restCreateTransport(svc *Service, shapes []createShape) createTransport {
 	leaves := withEnvVarPair(jsonWireLeaves(reflect.TypeFor[createServiceRequest](), "", false))
+	// Render's create takes no service with no type, nor one that names
+	// neither a runtime nor a stand-in for one (w6/m1169): REST spells the
+	// type out and maps no "auto" build.
+	var taken []createShape
+	for _, shape := range spellShapes(shapes, leaves, restSpelling) {
+		if shape.build == "auto" && !shape.static {
+			continue
+		}
+		if _, ok := shape.in["type"]; !ok {
+			shape.in["type"] = "web_service"
+		}
+		taken = append(taken, shape)
+	}
 	return createTransport{
 		name:   "REST POST /v1/services",
 		table:  "restCreateRules",
 		leaves: leaves,
-		shapes: spellShapes(shapes, leaves, restSpelling),
+		shapes: taken,
 		decode: func(in map[string]any) (CreateRequest, error) {
 			body, err := json.Marshal(in)
 			if err != nil {
@@ -754,6 +780,16 @@ var createBuildInputs = []struct {
 	{"dockerfile", map[string]any{"repo": shapeRepo, "runtime": "", "builder": "dockerfile"}},
 	{"buildpack", map[string]any{"repo": shapeRepo, "runtime": "", "builder": "buildpack"}},
 	{"auto", map[string]any{"repo": shapeRepo, "runtime": ""}},
+}
+
+// sourceRuntimes are two runtimes a REST create's source takes, which Render
+// judges against it (w6/m1169): the image runtime, sent or left out, beside an
+// image, and two native ones beside a repo, which build alike.
+func sourceRuntimes(s createShape) []any {
+	if _, image := s.in["image"]; image {
+		return []any{"image", ""}
+	}
+	return []any{"node", "python"}
 }
 
 // createShapes is every create shape, flat: web and cron × each build, and a

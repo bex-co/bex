@@ -68,7 +68,7 @@ func TestCreatingUnderAJustDeletedNameSucceedsOnEverySurface(t *testing.T) {
 	}
 	t.Run("REST", func(t *testing.T) {
 		h, _, cl := setup(t)
-		res := do(t, h, http.MethodPost, "/v1/services", testToken, `{"name":"gone","ownerId":"default","image":{"ownerId":"default","imagePath":"nginx"}}`)
+		res := do(t, h, http.MethodPost, "/v1/services", testToken, `{"type":"web_service","name":"gone","ownerId":"default","image":{"ownerId":"default","imagePath":"nginx"}}`)
 		if res.Code != http.StatusCreated {
 			t.Fatalf("POST /v1/services = %d %s, want 201", res.Code, res.Body)
 		}

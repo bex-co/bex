@@ -106,8 +106,12 @@ func TestHARefusedBelowOneCPU(t *testing.T) {
 	const want = "high availability requires a Postgres plan with at least 1 CPU"
 	for _, plan := range []string{"", "free", "basic-256mb", "basic-1gb", "0.5c-1g"} {
 		svc, cl := newService()
+		planField := "" // left out: the default plan
+		if plan != "" {
+			planField = `"plan":"` + plan + `",`
+		}
 		w := serveREST(svc, "POST", "/v1/postgres",
-			`{"name":"ha-db","plan":"`+plan+`","enableHighAvailability":true}`)
+			`{"name":"ha-db",`+planField+`"enableHighAvailability":true}`)
 		if w.Code != 400 || !strings.Contains(w.Body.String(), want) || !strings.Contains(w.Body.String(), "POSTGRES_HA_PLAN_UNSUPPORTED") {
 			t.Errorf("create plan %q + HA => want 400 %q, got %d: %s", plan, want, w.Code, w.Body.String())
 		}

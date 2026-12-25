@@ -171,7 +171,7 @@ func TestMultiWorkspaceTargetingE2E(t *testing.T) {
 
 	// (1) A create NAMING bravo lands in bravo — not in alpha, which is what the
 	// implicit resolution would have picked.
-	rec := call(dana, "POST", "/v1/services", `{"name":"`+bravoWeb+`","image":{"imagePath":"nginx"},"ownerId":"`+wsB.ID+`"}`)
+	rec := call(dana, "POST", "/v1/services", `{"type":"web_service","name":"`+bravoWeb+`","image":{"imagePath":"nginx"},"ownerId":"`+wsB.ID+`"}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("POST /v1/services ownerId=bravo: %d %s", rec.Code, rec.Body.String())
 	}
@@ -201,9 +201,10 @@ func TestMultiWorkspaceTargetingE2E(t *testing.T) {
 
 	// (3) A create naming a workspace dana does NOT belong to is refused — and
 	// crucially, refused rather than silently redirected into one of her own.
-	rec = call(dana, "POST", "/v1/services", `{"name":"`+stolen+`","image":{"imagePath":"nginx"},"ownerId":"`+wsE.ID+`"}`)
-	if rec.Code != http.StatusForbidden {
-		t.Errorf("POST ownerId=echo (not dana's): %d %s, want 403", rec.Code, rec.Body.String())
+	// It reads as Render's owner it cannot find (w6/m1169).
+	rec = call(dana, "POST", "/v1/services", `{"type":"web_service","name":"`+stolen+`","image":{"imagePath":"nginx"},"ownerId":"`+wsE.ID+`"}`)
+	if want := "invalid ownerID: " + wsE.ID + ". valid owner IDs can be found using the /v1/owners API."; rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), want) {
+		t.Errorf("POST ownerId=echo (not dana's): %d %s, want 400 %q", rec.Code, rec.Body.String(), want)
 	}
 	var stray appv1alpha1.App
 	if err := cl.Get(ctx, k8sKey(wsE.ID, stolen), &stray); err == nil {

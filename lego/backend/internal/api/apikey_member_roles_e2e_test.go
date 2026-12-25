@@ -163,7 +163,7 @@ func TestBelowDeveloperAPIKeysE2E(t *testing.T) {
 	sorted := func(ids ...string) []string { slices.Sort(ids); return ids }
 
 	// A service to act on, created by the Admin.
-	rec := rest(session(admin), http.MethodPost, "/v1/services", `{"name":"web-`+run+`","image":{"imagePath":"nginx"},"ownerId":"`+ws.ID+`"}`)
+	rec := rest(session(admin), http.MethodPost, "/v1/services", `{"type":"web_service","name":"web-`+run+`","image":{"imagePath":"nginx"},"ownerId":"`+ws.ID+`"}`)
 	var created struct{ Service struct{ ID string } }
 	if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &created) != nil || created.Service.ID == "" {
 		t.Fatalf("Admin creates a service: %d %s", rec.Code, rec.Body)
@@ -195,7 +195,7 @@ func TestBelowDeveloperAPIKeysE2E(t *testing.T) {
 		{"list services", http.MethodGet, "/v1/services?ownerId=" + ws.ID, ""},
 		{"service logs", http.MethodGet, "/v1/logs?ownerId=" + ws.ID + "&resource=" + service, ""},
 		{"restart", http.MethodPost, "/v1/services/" + service + "/restart", ""},
-		{"create service", http.MethodPost, "/v1/services", `{"name":"x-` + run + `","image":{"imagePath":"nginx"},"ownerId":"` + ws.ID + `"}`},
+		{"create service", http.MethodPost, "/v1/services", `{"type":"web_service","name":"x-` + run + `","image":{"imagePath":"nginx"},"ownerId":"` + ws.ID + `"}`},
 		{"env var read", http.MethodGet, "/v1/services/" + service + "/env-vars", ""},
 		{"deploy", http.MethodPost, "/v1/services/" + service + "/deploys", `{}`},
 	}
@@ -370,7 +370,7 @@ func TestBelowDeveloperAPIKeysE2E(t *testing.T) {
 		}
 	}
 	createAs := func(id core.Identity, name string) int {
-		return rest(id, http.MethodPost, "/v1/services", `{"name":"`+name+`-`+run+`","image":{"imagePath":"nginx"},"ownerId":"`+ws.ID+`"}`).Code
+		return rest(id, http.MethodPost, "/v1/services", `{"type":"web_service","name":"`+name+`-`+run+`","image":{"imagePath":"nginx"},"ownerId":"`+ws.ID+`"}`).Code
 	}
 	role(viewer, "DEVELOPER")
 	if code := createAs(vk, "promoted"); code != http.StatusCreated {

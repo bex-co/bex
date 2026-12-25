@@ -45,7 +45,7 @@ func TestCreateKeyValueRegionPolicyAcrossSurfaces(t *testing.T) {
 	type outcome struct{ id, region, err string }
 	surfaces := map[string]func(t *testing.T, svc *Service, name, region string) outcome{
 		"REST": func(t *testing.T, svc *Service, name, region string) outcome {
-			body := map[string]any{"name": name, "plan": "free"}
+			body := map[string]any{"ownerId": "tea-test", "name": name, "plan": "free"}
 			if region != "" {
 				body["region"] = region
 			}

@@ -134,7 +134,7 @@ func TestRESTServiceMetadataParity_Present(t *testing.T) {
 
 	createRec := httptest.NewRecorder()
 	createReq := httptest.NewRequest(http.MethodPost, "/v1/services", strings.NewReader(
-		`{"name":"web-meta","image":{"imagePath":"nginx"},"ownerId":"tea-2"}`))
+		`{"type":"web_service","name":"web-meta","image":{"imagePath":"nginx"},"ownerId":"tea-2"}`))
 	validated(t, mux).ServeHTTP(createRec, createReq.WithContext(ctxAs("dana")))
 	if createRec.Code != http.StatusCreated {
 		t.Fatalf("create => %d: %s", createRec.Code, createRec.Body.String())
@@ -222,7 +222,7 @@ func TestRESTServiceMetadataParity_OmittedWhenUnresolved(t *testing.T) {
 
 	createRec := httptest.NewRecorder()
 	createReq := httptest.NewRequest(http.MethodPost, "/v1/services", strings.NewReader(
-		`{"name":"web-bare","image":{"imagePath":"nginx"}}`))
+		`{"type":"web_service","name":"web-bare","image":{"imagePath":"nginx"}}`))
 	validated(t, mux).ServeHTTP(createRec, createReq.WithContext(ctxAs("dana")))
 	if createRec.Code != http.StatusCreated {
 		t.Fatalf("create => %d: %s", createRec.Code, createRec.Body.String())
@@ -306,7 +306,7 @@ func TestGraphQLServiceListMetadata(t *testing.T) {
 			svc.RegisterREST(mux)
 			createRec := httptest.NewRecorder()
 			createReq := httptest.NewRequest(http.MethodPost, "/v1/services", strings.NewReader(
-				`{"name":"web-meta","repo":"https://github.com/acme/web","serviceDetails":{"runtime":"node"`+tc.region+`,"envSpecificDetails":{"buildCommand":"npm install","startCommand":"npm start"}}}`))
+				`{"type":"web_service","name":"web-meta","repo":"https://github.com/acme/web","serviceDetails":{"runtime":"node"`+tc.region+`,"envSpecificDetails":{"buildCommand":"npm install","startCommand":"npm start"}}}`))
 			validated(t, mux).ServeHTTP(createRec, createReq.WithContext(ctxAs("dana")))
 			if createRec.Code != http.StatusCreated {
 				t.Fatalf("create => %d: %s", createRec.Code, createRec.Body.String())

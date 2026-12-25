@@ -166,12 +166,12 @@ func TestCreateKeyValueStorageValidationAcrossSurfaces(t *testing.T) {
 					body     string
 					wantCode string
 				}{
-					{`{"name":"kv-neg-free","plan":"free","storageGB":-1}`, storageInvalidCode},
-					{`{"name":"kv-neg-paid","plan":"starter","storageGB":-1}`, storageInvalidCode},
-					{`{"name":"kv-one-free","plan":"free","storageGB":1}`, freeInMemoryCode},
-					{`{"name":"kv-big-free","plan":"free","storageGB":999999}`, freeInMemoryCode},
-					{fmt.Sprintf(`{"name":"kv-over-paid","plan":"starter","storageGB":%d}`, maxGB+1), storageLimitExceededCode},
-					{`{"name":"kv-big-paid","plan":"starter","storageGB":999999}`, storageLimitExceededCode},
+					{`{"ownerId":"tea-test","name":"kv-neg-free","plan":"free","storageGB":-1}`, storageInvalidCode},
+					{`{"ownerId":"tea-test","name":"kv-neg-paid","plan":"starter","storageGB":-1}`, storageInvalidCode},
+					{`{"ownerId":"tea-test","name":"kv-one-free","plan":"free","storageGB":1}`, freeInMemoryCode},
+					{`{"ownerId":"tea-test","name":"kv-big-free","plan":"free","storageGB":999999}`, freeInMemoryCode},
+					{fmt.Sprintf(`{"ownerId":"tea-test","name":"kv-over-paid","plan":"starter","storageGB":%d}`, maxGB+1), storageLimitExceededCode},
+					{`{"ownerId":"tea-test","name":"kv-big-paid","plan":"starter","storageGB":999999}`, storageLimitExceededCode},
 				} {
 					w := serveREST(svc, http.MethodPost, path, tc.body)
 					if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), tc.wantCode) {
@@ -183,10 +183,10 @@ func TestCreateKeyValueStorageValidationAcrossSurfaces(t *testing.T) {
 		if got := countKeyValues(t, cl); got != 0 {
 			t.Fatalf("invalid REST creates wrote %d KeyValues, want 0", got)
 		}
-		if w := serveREST(svc, http.MethodPost, "/v1/key-value?dryRun=true", `{"name":"kv-ok-free","plan":"free","storageGB":0}`); w.Code != http.StatusOK {
+		if w := serveREST(svc, http.MethodPost, "/v1/key-value?dryRun=true", `{"ownerId":"tea-test","name":"kv-ok-free","plan":"free","storageGB":0}`); w.Code != http.StatusOK {
 			t.Fatalf("POST /v1/key-value?dryRun=true storageGB=0 => %d %s", w.Code, w.Body.String())
 		}
-		if w := serveREST(svc, http.MethodPost, "/v1/key-value?dryRun=true", fmt.Sprintf(`{"name":"kv-ok-paid","plan":"starter","storageGB":%d}`, maxGB)); w.Code != http.StatusOK {
+		if w := serveREST(svc, http.MethodPost, "/v1/key-value?dryRun=true", fmt.Sprintf(`{"ownerId":"tea-test","name":"kv-ok-paid","plan":"starter","storageGB":%d}`, maxGB)); w.Code != http.StatusOK {
 			t.Fatalf("POST /v1/key-value?dryRun=true storageGB=%d => %d %s", maxGB, w.Code, w.Body.String())
 		}
 	})

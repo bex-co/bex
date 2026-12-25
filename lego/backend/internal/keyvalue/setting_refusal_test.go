@@ -32,18 +32,20 @@ import (
 // update whose maxmemoryPolicy or persistenceMode neither spelling names answers
 // 400 listing Render's spellings, the values Render's API and the pinned Render
 // CLI accept, never the CRD's hyphenated ones (`journal-snapshot`), nor the
-// value sent (w22/m1214). REST and GraphQL answer the same sentence; MCP's
-// create and update schemas refuse the value first (w34-routine/432). REST's
-// schema gate, which refuses the value first on the composed stack, is pinned
-// in internal/api.
+// value sent (w22/m1214). REST's PATCH and GraphQL answer the same sentence;
+// MCP's create and update schemas refuse the value first (w34-routine/432).
+// REST's create answers in the words of Render's REST create, `invalid max
+// memory policy "<v>"` and `invalid persistence mode "<v>"` (w6/m1169). REST's
+// schema gate, which refuses an update's value first on the composed stack,
+// is pinned in internal/api.
 func TestUnknownKeyValueSettingsListRenderSpellings(t *testing.T) {
 	const (
 		policies = "noeviction|allkeys_lru|allkeys_lfu|volatile_lru|volatile_lfu|allkeys_random|volatile_random|volatile_ttl"
 		modes    = "journal_snapshot|snapshot|off"
 	)
-	settings := []struct{ field, value, want string }{
-		{"persistenceMode", "aof", "persistenceMode must be one of " + modes},
-		{"maxmemoryPolicy", "lru", "maxmemoryPolicy must be one of " + policies},
+	settings := []struct{ field, value, want, restCreate string }{
+		{"persistenceMode", "aof", "persistenceMode must be one of " + modes, `invalid persistence mode "aof"`},
+		{"maxmemoryPolicy", "lru", "maxmemoryPolicy must be one of " + policies, `invalid max memory policy "lru"`},
 	}
 	restRefusal := func(t *testing.T, method, path string, body map[string]string) string {
 		t.Helper()
@@ -88,7 +90,7 @@ func TestUnknownKeyValueSettingsListRenderSpellings(t *testing.T) {
 	}
 	writers := map[string]func(t *testing.T, field, value string) string{
 		"REST create": func(t *testing.T, field, value string) string {
-			return restRefusal(t, http.MethodPost, "/v1/key-value", map[string]string{"name": "kv-new", "plan": "free", field: value})
+			return restRefusal(t, http.MethodPost, "/v1/key-value", map[string]string{"ownerId": "tea-test", "name": "kv-new", "plan": "free", field: value})
 		},
 		"REST PATCH": func(t *testing.T, field, value string) string {
 			return restRefusal(t, http.MethodPatch, "/v1/key-value/red-cache", map[string]string{field: value})
@@ -127,6 +129,10 @@ func TestUnknownKeyValueSettingsListRenderSpellings(t *testing.T) {
 						if !strings.Contains(got, v) {
 							t.Errorf("refusal = %q, missing Render spelling %q", got, v)
 						}
+					}
+				} else if surface == "REST create" {
+					if got != setting.restCreate {
+						t.Errorf("refusal = %q, want %q", got, setting.restCreate)
 					}
 				} else if !strings.Contains(got, setting.want) {
 					t.Errorf("refusal = %q, want it to contain %q", got, setting.want)

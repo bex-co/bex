@@ -111,15 +111,18 @@ var renderContractOnce = sync.OnceValues(loadRenderOpenAPIContract)
 // makes each compatibility concession visible and testable instead of
 // weakening shared component schemas indiscriminately.
 //
-// `ownerId` is never relaxed on a create: Render requires it, and a create
-// without it landed in the caller's default workspace, one the client never
-// named (w8/355). The webhook create's own handler refuses it as
-// WEBHOOK_OWNER_REQUIRED, so only that relaxation stays.
+// `ownerId` is never relaxed on a create without its handler refusing it:
+// Render requires it, and a create without it landed in the caller's default
+// workspace, one the client never named (w8/355). The webhook create's own
+// handler refuses it as WEBHOOK_OWNER_REQUIRED, and the Key Value create's in
+// Render's turn, after the name (w6/m1169).
 var renderRequiredCompatibility = map[string][]string{
 	"create-env-group": {"envVars"},
-	"create-key-value": {"plan"},
-	"create-postgres":  {"plan", "version"},
-	"create-service":   {"type"},
+	// Render's creates judge a name left out in their own turn (w6/m1169):
+	// the handlers refuse it, as they refuse one sent blank.
+	"create-key-value": {"plan", "name", "ownerId"},
+	"create-postgres":  {"plan", "version", "name"},
+	"create-service":   {"type", "name"},
 	"create-webhook":   {"ownerId", "enabled", "eventFilter"},
 	// bex names a registry by `host`, not Render's `registry` enum
 	// (registrycreds/rest.go), and its PATCH is per-field partial. Requiring
@@ -929,6 +932,37 @@ func ownerRequiredError() error {
 	return core.NewBadRequestError("OWNER_REQUIRED", "ownerId is required", map[string]any{"field": "ownerId"})
 }
 
+// mistypedBodyField reports whether err refuses a body field for its JSON
+// type: a value of the wrong type, or an object of branches (serviceDetails)
+// sent as anything but an object, which the schema refuses as matching none
+// of them.
+func mistypedBodyField(err error, constraint string) bool {
+	if constraint == "type" {
+		return true
+	}
+	var schemaError *openapi3.SchemaError
+	if !errors.As(err, &schemaError) || schemaError.Schema == nil || len(schemaError.Schema.AnyOf) == 0 {
+		return false
+	}
+	_, object := schemaError.Value.(map[string]any)
+	return !object
+}
+
+// createOwnerRequired is a create's refusal of a body that names no
+// workspace, or a blank one, in the words of Render's create where it has its
+// own (read live 2026-12-25, w6/m1169): the service create's 400 `ownerID is
+// a required field` and the Postgres create's 404 `not found`, each before
+// every field but a mistyped one.
+func createOwnerRequired(operationID string) error {
+	switch operationID {
+	case "create-service":
+		return resourcemeta.ServiceCreateOwnerRequired()
+	case "create-postgres":
+		return resourcemeta.DatastoreOwnerNotFound()
+	}
+	return ownerRequiredError()
+}
+
 // logQueryConverts reports whether a log read's typed parameters convert as
 // Render decodes them before it judges anything else: startTime and endTime
 // as RFC 3339, a blank one included (read live 2026-12-23, w6/348), and limit
@@ -1369,33 +1403,15 @@ func withParameterSchema(p *openapi3.Parameter, edit func(*openapi3.Schema)) *op
 }
 
 func applyRenderSchemaCompatibility(operationID string, schema *openapi3.Schema) {
-	if operationID == "create-postgres" || operationID == "update-postgres" {
+	if operationID == "update-postgres" {
 		extendSchemaEnum(schema.Properties["plan"], tiers.Postgres.IDs())
 	}
-	if operationID == "create-postgres" {
-		// Render's pinned postgresVersion enum ends at 18, behind its own
-		// changelog, docs and Blueprint schema, which offer 19 for new
-		// databases since 2026-12-02 (w3/m748). The create accepts every
-		// major bex provisions; the property is re-declared on a copy, so the
-		// pinned component the responses share keeps Render's list.
-		if version := schema.Properties["version"]; version != nil && version.Value != nil {
-			schema.Properties["version"] = withExtendedEnum(version, postgres.SupportedVersions())
-		}
-	}
-	if operationID == "create-postgres" || operationID == "create-key-value" {
-		// Render's datastore creates judge the region after the plan, the
-		// version and maxmemoryPolicy, in their own words (read live
-		// 2026-12-25, w6/400), so the handler judges it
-		// (resourcemeta.RESTCreateRegion), where the document's enum would
-		// refuse it in alphabetical turn. Re-declared on a copy: the
-		// datastore responses share the component.
-		if region := schema.Properties["region"]; region != nil && region.Value != nil {
-			open := *region.Value
-			open.Enum = nil
-			schema.Properties["region"] = &openapi3.SchemaRef{Value: &open}
-		}
-	}
-	if operationID == "create-key-value" || operationID == "update-key-value" {
+	// Render's creates judge these fields in their own order and words (read
+	// live 2026-12-25, w6/400 and w6/m1169), so the handlers judge them
+	// (resourcemeta), where the document's enum would refuse them in
+	// alphabetical turn and in its words.
+	openEnums(schema, renderCreateOpenEnums[operationID]...)
+	if operationID == "update-key-value" {
 		// Render's pinned keyValuePlan has no 3g, pro_max, pro_ultra or 50g.
 		// GraphQL and MCP accept every tier, so REST does too, and the Service
 		// refuses a paused one by name (w32/124). The Service also accepts
@@ -1551,6 +1567,26 @@ func withExtendedEnum(ref *openapi3.SchemaRef, values []string) *openapi3.Schema
 	clone := &openapi3.SchemaRef{Value: &widened}
 	extendSchemaEnum(clone, values)
 	return clone
+}
+
+// renderCreateOpenEnums are the enum fields a create's handler judges in
+// Render's turn and words (applyRenderSchemaCompatibility).
+var renderCreateOpenEnums = map[string][]string{
+	"create-service":   {"type", "autoDeploy"},
+	"create-postgres":  {"region", "plan", "version"},
+	"create-key-value": {"region", "plan", "maxmemoryPolicy", "persistenceMode"},
+}
+
+// openEnums takes the enum off each named property of a request schema, on
+// a copy: the responses share the component.
+func openEnums(schema *openapi3.Schema, names ...string) {
+	for _, name := range names {
+		if ref := schema.Properties[name]; ref != nil && ref.Value != nil {
+			open := *ref.Value
+			open.Enum = nil
+			schema.Properties[name] = &openapi3.SchemaRef{Value: &open}
+		}
+	}
 }
 
 // valkeySpacePlans is every Valkey tier id's Render Blueprint spelling —
@@ -1843,9 +1879,15 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 			core.WriteErr(w, override.refuse(message, value))
 			return
 		}
+		if operationID == "create-service" && mistypedBodyField(err, constraint) {
+			// Render's service create decodes its body before it judges a
+			// field (w6/m1169).
+			core.WriteErr(w, resourcemeta.InvalidJSON())
+			return
+		}
 		if field == "ownerId" && (constraint == "required" || constraint == "minLength") {
 			// An absent or blank body ownerId on a create (w8/355).
-			core.WriteErr(w, ownerRequiredError())
+			core.WriteErr(w, createOwnerRequired(operationID))
 			return
 		}
 		if code := renderValidationErrorCodes[field]; code != "" {
@@ -2140,10 +2182,12 @@ type renderOperationRefusal struct {
 // meaning differs by operation: the Service's own refusal, so REST answers
 // what GraphQL and MCP do (w8/312). The gate refuses create-sandbox's
 // over-long name and malformed exposedPorts and a snapshot capture's
-// malformed fields before the Service, a Key Value's maxmemoryPolicy or
-// persistenceMode outside the enum, a Postgres or Key Value plan outside it,
-// which the Service answers with the plans to choose from (w32/121), and a
-// deploy's deployMode or clearCache outside theirs (w37/m978).
+// malformed fields before the Service, a Key Value update's maxmemoryPolicy
+// or persistenceMode outside the enum, a Postgres or Key Value update's plan
+// outside it, which the Service answers with the plans to choose from
+// (w32/121), and a deploy's deployMode or clearCache outside theirs
+// (w37/m978). The creates' handlers judge those fields in Render's turn and
+// words (renderCreateOpenEnums, w6/m1169).
 var renderOperationRefusals = map[string]map[string]renderOperationRefusal{
 	"create-sandbox": {
 		"name":         {constraint: "maxLength", refuse: func(string, any) error { return sandbox.InvalidSandboxNameError() }},
@@ -2163,15 +2207,8 @@ var renderOperationRefusals = map[string]map[string]renderOperationRefusal{
 	"retrieve-sandbox-port": invalidPortRefusal,
 	"expose-sandbox-port":   invalidPortRefusal,
 	"hide-sandbox-port":     invalidPortRefusal,
-	"create-key-value":      keyValueEnumRefusals,
 	"update-key-value":      keyValueEnumRefusals,
-	"create-postgres": {
-		"plan": refuseUnknownString(postgres.UnsupportedPlanError),
-		// A version outside the enum is the Service's refusal, which lists
-		// the majors to choose from, as GraphQL and MCP answer it (w3/m748).
-		"version": refuseUnknownString(postgres.UnknownVersionError),
-	},
-	"update-postgres": {"plan": refuseUnknownString(postgres.UnknownPlanError)},
+	"update-postgres":       {"plan": refuseUnknownString(postgres.UnknownPlanError)},
 	"create-deploy": {
 		"deployMode": refuseUnknownString(deploys.UnknownDeployModeError),
 		"clearCache": refuseUnknownString(deploys.UnknownClearCacheError),
@@ -2183,11 +2220,11 @@ var invalidPortRefusal = map[string]renderOperationRefusal{
 	"port": {refuse: func(_ string, value any) error { return sandbox.InvalidPortError(value) }},
 }
 
-// keyValueEnumRefusals answer a maxmemoryPolicy or persistenceMode outside
-// the enum with the Service's refusal, which lists Render's spellings, where the
-// gate names only the field (w32/051). A value that is not a string keeps the
-// gate's message. A plan outside the enum is the Service's refusal, which lists
-// the selectable plans (w32/121).
+// keyValueEnumRefusals answer an update's maxmemoryPolicy or persistenceMode
+// outside the enum with the Service's refusal, which lists Render's
+// spellings, where the gate names only the field (w32/051). A value that is
+// not a string keeps the gate's message. A plan outside the enum is the
+// Service's refusal, which lists the selectable plans (w32/121).
 var keyValueEnumRefusals = map[string]renderOperationRefusal{
 	"maxmemoryPolicy": refuseUnknownString(keyvalue.UnknownMaxmemoryPolicyError),
 	"persistenceMode": refuseUnknownString(keyvalue.UnknownPersistenceModeError),

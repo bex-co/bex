@@ -71,7 +71,7 @@ func TestRESTDryRunCreateKeyValue(t *testing.T) {
 	svc.RegisterREST(mux)
 
 	// dryRun in request body => 200, no CR created.
-	body := `{"name":"preview-kv","plan":"starter","dryRun":true}`
+	body := `{"ownerId":"tea-test","name":"preview-kv","plan":"starter","dryRun":true}`
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/key-value", strings.NewReader(body)))
 	if rec.Code != http.StatusOK {
@@ -95,7 +95,7 @@ func TestRESTDryRunCreateKeyValueQueryParam(t *testing.T) {
 	svc.RegisterREST(mux)
 
 	// dryRun via query param => 200, no CR created.
-	body := `{"name":"preview-qp","plan":"free"}`
+	body := `{"ownerId":"tea-test","name":"preview-qp","plan":"free"}`
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/key-value?dryRun=true", strings.NewReader(body)))
 	if rec.Code != http.StatusOK {
@@ -436,7 +436,7 @@ func TestOmittedPlanAndOptionsDefaultsAcrossSurfaces(t *testing.T) {
 		svc, cl := newService()
 
 		for _, path := range []string{"/v1/key-value?dryRun=true", "/v1/redis?dryRun=true"} {
-			rec := serveREST(svc, http.MethodPost, path, `{"name":"rest-paid-dry","plan":"starter"}`)
+			rec := serveREST(svc, http.MethodPost, path, `{"ownerId":"tea-test","name":"rest-paid-dry","plan":"starter"}`)
 			if rec.Code != http.StatusOK {
 				t.Fatalf("POST %s => %d: %s", path, rec.Code, rec.Body.String())
 			}
@@ -495,7 +495,7 @@ func TestOmittedPlanAndOptionsDefaultsAcrossSurfaces(t *testing.T) {
 	t.Run("omitted plan dryRun and real create default to free, allkeys_lru, and off across surfaces", func(t *testing.T) {
 		svc, cl := newService()
 
-		rec := serveREST(svc, http.MethodPost, "/v1/key-value?dryRun=true", `{"name":"rest-noplan-dry"}`)
+		rec := serveREST(svc, http.MethodPost, "/v1/key-value?dryRun=true", `{"ownerId":"tea-test","name":"rest-noplan-dry"}`)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("REST dryRun => %d: %s", rec.Code, rec.Body.String())
 		}
@@ -566,9 +566,9 @@ func TestOmittedPlanAndOptionsDefaultsAcrossSurfaces(t *testing.T) {
 			path string
 			body string
 		}{
-			{"REST key-value dryRun", "/v1/key-value?dryRun=true", `{"name":"rest-noplan-dry"}`},
-			{"REST key-value real", "/v1/key-value", `{"name":"rest-noplan-real"}`},
-			{"REST redis dryRun", "/v1/redis?dryRun=true", `{"name":"redis-noplan-dry"}`},
+			{"REST key-value dryRun", "/v1/key-value?dryRun=true", `{"ownerId":"tea-test","name":"rest-noplan-dry"}`},
+			{"REST key-value real", "/v1/key-value", `{"ownerId":"tea-test","name":"rest-noplan-real"}`},
+			{"REST redis dryRun", "/v1/redis?dryRun=true", `{"ownerId":"tea-test","name":"redis-noplan-dry"}`},
 		} {
 			rec := serveREST(svc, http.MethodPost, tc.path, tc.body)
 			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), core.FreeInstanceLimitCode) {

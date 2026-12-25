@@ -122,7 +122,7 @@ func TestRESTKeyValueMetadataParity_Present(t *testing.T) {
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
 	createRec := httptest.NewRecorder()
-	createReq := httptest.NewRequest(http.MethodPost, "/v1/key-value", strings.NewReader(`{"name":"kv-meta","plan":"free"}`))
+	createReq := httptest.NewRequest(http.MethodPost, "/v1/key-value", strings.NewReader(`{"ownerId":"tea-a","name":"kv-meta","plan":"free"}`))
 	mux.ServeHTTP(createRec, createReq.WithContext(ctxAs("user-a")))
 	if createRec.Code != http.StatusCreated {
 		t.Fatalf("create => %d: %s", createRec.Code, createRec.Body.String())
@@ -184,7 +184,7 @@ func TestRESTKeyValueMetadataParity_OmittedWhenUnresolved(t *testing.T) {
 		assertNonEmptyString(t, step, body, "updatedAt")
 	}
 
-	createRec := serveREST(svc, "POST", "/v1/key-value", `{"name":"kv-bare","plan":"free"}`)
+	createRec := serveREST(svc, "POST", "/v1/key-value", `{"ownerId":"tea-test","name":"kv-bare","plan":"free"}`)
 	if createRec.Code != http.StatusCreated {
 		t.Fatalf("create => %d: %s", createRec.Code, createRec.Body.String())
 	}

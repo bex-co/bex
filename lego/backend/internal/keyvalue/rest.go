@@ -18,6 +18,7 @@ package keyvalue
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -27,6 +28,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
+	"github.com/bex-co/bex/lego/types/tiers"
 )
 
 // keyValueOwner is components.schemas.owner's resource wire subset.
@@ -376,8 +378,13 @@ func (s *Service) handleCreateKeyValue(w http.ResponseWriter, r *http.Request) {
 		CreateKeyValueRequest
 		Public *bool `json:"public"`
 		// Region shadows the request's, so a region sent blank, which Render
-		// refuses, is told from one left out (w6/400).
-		Region *string `json:"region"`
+		// refuses, is told from one left out (w6/400), and so do the plan,
+		// maxmemoryPolicy and persistenceMode, which Render refuses sent
+		// blank too.
+		Region          *string `json:"region"`
+		Plan            *string `json:"plan"`
+		MaxmemoryPolicy *string `json:"maxmemoryPolicy"`
+		PersistenceMode *string `json:"persistenceMode"`
 	}
 	if err := core.DecodeJSON(r, &wire); err != nil {
 		writeBadRequestBody(w, err)
@@ -385,6 +392,12 @@ func (s *Service) handleCreateKeyValue(w http.ResponseWriter, r *http.Request) {
 	}
 	req := wire.CreateKeyValueRequest
 	req.Region, req.regionSent = ptr.Deref(wire.Region, ""), wire.Region != nil
+	req.Plan = ptr.Deref(wire.Plan, "")
+	req.MaxmemoryPolicy, req.PersistenceMode = ptr.Deref(wire.MaxmemoryPolicy, ""), ptr.Deref(wire.PersistenceMode, "")
+	if err := s.judgeRESTCreate(r.Context(), req, wire.Plan, wire.MaxmemoryPolicy, wire.PersistenceMode); err != nil {
+		core.WriteErr(w, err)
+		return
+	}
 	req.Public = CreateExposure(wire.Public, req.IPAllowList)
 	req.DryRun = core.DryRunRequested(r, req.DryRun)
 	status := http.StatusCreated // Render: create => 201
@@ -393,6 +406,56 @@ func (s *Service) handleCreateKeyValue(w http.ResponseWriter, r *http.Request) {
 	}
 	kv, err := s.CreateKeyValue(r.Context(), req)
 	s.respondKeyValue(w, r, status, kv, resourcemeta.RESTDatastoreRegion(err))
+}
+
+// judgeRESTCreate judges what Render's REST Key Value create refuses before
+// the region, in its order and words (read live 2026-12-25, w6/400 and
+// w6/m1169): the name, an ownerId left out or blank, the plan, the allow
+// list, maxmemoryPolicy, persistenceMode and then an ownerId it cannot find,
+// which a workspace the caller cannot reach reads as. Every other refusal of
+// the caller answers first. CreateKeyValue judges each field again in bex's
+// words for GraphQL and MCP. plan, policy and mode are what the body sent,
+// nil for a field it left out.
+func (s *Service) judgeRESTCreate(ctx context.Context, req CreateKeyValueRequest, plan, policy, mode *string) error {
+	_, err := s.authorizeCreateKeyValue(ctx, req)
+	unreachable := err != nil && errors.Is(s.ValidateNamedWorkspace(core.WithWorkspace(ctx, req.OwnerID)), core.ErrForbidden)
+	if err != nil && !unreachable {
+		return err
+	}
+	if req.Name == "" {
+		return resourcemeta.DatastoreNameRequired()
+	}
+	if req.OwnerID == "" {
+		return resourcemeta.KeyValueCreateOwnerRequired()
+	}
+	if plan != nil && !keyValuePlanKnown(*plan) {
+		return resourcemeta.KeyValuePlanError(*plan, keyValuePlanSelectable)
+	}
+	if err := resourcemeta.RESTDatastoreAllowList(req.IPAllowList); err != nil {
+		return err
+	}
+	if policy != nil && !maxmemoryPolicyKnown(*policy) {
+		return resourcemeta.KeyValueMaxmemoryPolicyError(*policy)
+	}
+	if mode != nil && !persistenceModeKnown(*mode) {
+		return resourcemeta.KeyValuePersistenceModeError(*mode)
+	}
+	if unreachable {
+		return resourcemeta.DatastoreOwnerNotFound()
+	}
+	return nil
+}
+
+// keyValuePlanKnown reports whether plan names a Key Value tier, in its id,
+// its Blueprint spelling or a Render alias for it; keyValuePlanSelectable,
+// whether that tier is one a create may choose.
+func keyValuePlanKnown(plan string) bool {
+	_, ok := tiers.Valkey.ByID(tiers.Valkey.CanonicalID(plan))
+	return ok
+}
+
+func keyValuePlanSelectable(plan string) bool {
+	return keyValuePlanKnown(plan) && !tiers.Valkey.Paused(tiers.Valkey.CanonicalID(plan))
 }
 
 // handleSetIPAllowList is PUT /v1/key-value/{id}/ip-allow-list. The body stays

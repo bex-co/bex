@@ -40,7 +40,7 @@ func TestRESTCreateThreadsRootDirAndReadsItBack(t *testing.T) {
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
 
-	body := `{"name":"web","repo":"https://github.com/x/mono","rootDir":"services/api"}`
+	body := `{"type":"web_service","name":"web","repo":"https://github.com/x/mono","rootDir":"services/api","serviceDetails":{"runtime":"docker"}}`
 	rec := httptest.NewRecorder()
 	validated(t, mux).ServeHTTP(rec, httptest.NewRequest("POST", "/v1/services", strings.NewReader(body)))
 	if rec.Code != http.StatusCreated {

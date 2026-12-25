@@ -70,7 +70,7 @@ func TestRESTDryRunCreateService(t *testing.T) {
 
 	// dryRun in request body => 200, no CR created.
 	// Image is Render's nested object: {"imagePath": "..."}.
-	body := `{"name":"preview-svc","image":{"imagePath":"img:v1"},"dryRun":true}`
+	body := `{"type":"web_service","name":"preview-svc","image":{"imagePath":"img:v1"},"dryRun":true}`
 	rec := httptest.NewRecorder()
 	validated(t, mux).ServeHTTP(rec, httptest.NewRequest("POST", "/v1/services", strings.NewReader(body)))
 	if rec.Code != http.StatusOK {
@@ -92,7 +92,7 @@ func TestRESTDryRunCreateServiceQueryParam(t *testing.T) {
 	svc.RegisterREST(mux)
 
 	// dryRun via query param => 200, no CR created.
-	body := `{"name":"preview-qp","image":{"imagePath":"img:v1"}}`
+	body := `{"type":"web_service","name":"preview-qp","image":{"imagePath":"img:v1"}}`
 	rec := httptest.NewRecorder()
 	validated(t, mux).ServeHTTP(rec, httptest.NewRequest("POST", "/v1/services?dryRun=true", strings.NewReader(body)))
 	if rec.Code != http.StatusOK {

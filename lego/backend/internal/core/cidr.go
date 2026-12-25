@@ -74,6 +74,16 @@ func (e *allowListError) Error() string {
 
 func (e *allowListError) Unwrap() error { return ErrBadRequest }
 
+// RefusedAllowListEntry is the index of the entry ValidateCIDRs refused as no
+// CIDR block, and false for any other error.
+func RefusedAllowListEntry(err error) (int, bool) {
+	var bad *allowListError
+	if errors.As(err, &bad) && bad.tooMany == 0 && bad.rule == "" {
+		return bad.index, true
+	}
+	return 0, false
+}
+
 // AllowListNotApplicable refuses a list sent for a resource that takes none.
 // rule follows the argument's name ("applies only to …"), which
 // AllowListArgs.Refusal restates as it does a bad entry's.

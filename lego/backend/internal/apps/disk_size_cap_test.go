@@ -103,7 +103,7 @@ func TestCreatingAServiceWithADiskAboveOneTBIsRefused(t *testing.T) {
 	restSvc, restStore, restCtx := newDiskStoreService()
 	rec := httptest.NewRecorder()
 	validated(t, diskRESTMux(t, restSvc)).ServeHTTP(rec, httptest.NewRequest("POST", "/v1/services", strings.NewReader(
-		`{"name":"web","type":"web_service","repo":"https://github.com/o/r","serviceDetails":{"plan":"starter","disk":{"name":"data","mountPath":"/var/data","sizeGB":1001}}}`,
+		`{"name":"web","type":"web_service","repo":"https://github.com/o/r","serviceDetails":{"runtime":"docker","plan":"starter","disk":{"name":"data","mountPath":"/var/data","sizeGB":1001}}}`,
 	)).WithContext(restCtx))
 	var body struct {
 		Message string `json:"message"`

@@ -125,7 +125,7 @@ func TestW6013_InvitedViewerRestartsOwnWorkspaceServiceE2E(t *testing.T) {
 
 	// (1) bob creates "mine-web" NAMING his own workspace (mine) — the create
 	// path already worked before this milestone (w6/m14).
-	rec := call(bob, "POST", "/v1/services", `{"name":"`+mineWeb+`","image":{"imagePath":"nginx"},"ownerId":"`+mineWS.ID+`"}`)
+	rec := call(bob, "POST", "/v1/services", `{"type":"web_service","name":"`+mineWeb+`","image":{"imagePath":"nginx"},"ownerId":"`+mineWS.ID+`"}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("POST /v1/services ownerId=mine: %d %s", rec.Code, rec.Body.String())
 	}

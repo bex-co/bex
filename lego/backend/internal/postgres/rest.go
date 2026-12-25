@@ -18,6 +18,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -250,14 +251,21 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			CreatePostgresRequest
 			Public *bool `json:"public"`
 			// Region shadows the request's, so a region sent blank, which
-			// Render refuses, is told from one left out (w6/400).
+			// Render refuses, is told from one left out (w6/400), and Plan
+			// so a plan sent blank is refused as Render refuses it.
 			Region *string `json:"region"`
+			Plan   *string `json:"plan"`
 		}
 		if !decodeOr400(w, r, &wire) {
 			return
 		}
 		req := wire.CreatePostgresRequest
 		req.Region, req.regionSent = ptr.Deref(wire.Region, ""), wire.Region != nil
+		req.Plan = ptr.Deref(wire.Plan, "")
+		if err := s.judgeRESTCreate(r.Context(), req, wire.Plan); err != nil {
+			core.WriteErr(w, err)
+			return
+		}
 		req.Public, req.IPAllowList = CreateExposure(wire.Public, req.IPAllowList)
 		req.DryRun = core.DryRunRequested(r, req.DryRun)
 		pg, err := s.CreatePostgres(r.Context(), req)
@@ -483,6 +491,34 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 	// parameterOverrides was retired (w2/066): whatever a database already
 	// declares keeps applying, and nothing can change it through the API.
 	mux.HandleFunc("GET "+base+"/{id}/parameters", core.HandleByID(s.ParameterSpec))
+}
+
+// judgeRESTCreate judges what Render's REST Postgres create refuses before
+// the region, in its order and words (read live 2026-12-25, w6/m1169): the
+// owner, a workspace the caller cannot reach reading as one that does not
+// exist (404 `not found`), then the name, the allow list, the version and the
+// plan. CreatePostgres judges each again in bex's words for GraphQL and MCP.
+// plan is the plan the body sent, nil when it sent none.
+func (s *Service) judgeRESTCreate(ctx context.Context, req CreatePostgresRequest, plan *string) error {
+	if _, err := s.authorizeCreatePostgres(ctx, req); err != nil {
+		if errors.Is(s.ValidateNamedWorkspace(core.WithWorkspace(ctx, req.OwnerID)), core.ErrForbidden) {
+			return resourcemeta.DatastoreOwnerNotFound()
+		}
+		return err
+	}
+	if req.Name == "" {
+		return resourcemeta.DatastoreNameRequired()
+	}
+	if err := resourcemeta.RESTDatastoreAllowList(req.IPAllowList); err != nil {
+		return err
+	}
+	if req.Version != nil && !postgresVersionKnown(*req.Version) {
+		return resourcemeta.PostgresVersionError(*req.Version)
+	}
+	if plan != nil && !postgresPlanKnown(*plan) {
+		return resourcemeta.PostgresPlanError(*plan, postgresPlanKnown)
+	}
+	return nil
 }
 
 // handleUpdatePostgres is PATCH /v1/postgres/{id} —

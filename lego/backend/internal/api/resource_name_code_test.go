@@ -49,7 +49,7 @@ func TestAFreeFormNameIsAcceptedOnEverySurface(t *testing.T) {
 		kind, path, body, mutation, tool string
 		args                             map[string]any
 	}{{
-		kind: "service", path: "/v1/services", body: `{"name":"My API","ownerId":"tea-a","image":{"ownerId":"tea-a","imagePath":"nginx"}}`,
+		kind: "service", path: "/v1/services", body: `{"type":"web_service","name":"My API","ownerId":"tea-a","image":{"ownerId":"tea-a","imagePath":"nginx"}}`,
 		mutation: `mutation { createService(name: "My Gql API", image: "nginx") { id displayName } }`,
 		tool:     "create_web_service", args: map[string]any{"name": "My Mcp API", "image": "nginx", "runtime": "image"},
 	}, {

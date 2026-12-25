@@ -224,16 +224,17 @@ func TestKeyValueEnumsAcceptBothSeparatorsOverREST(t *testing.T) {
 	}
 	// A value neither spelling names is refused with the Service's own 400,
 	// which lists Render's spellings (w32/051) and not the value sent
-	// (w22/m1214): the gate named only the field.
+	// (w22/m1214): the gate named only the field. A create answers in the
+	// words of Render's REST create (w6/m1169).
 	const (
 		policies = "maxmemoryPolicy must be one of noeviction|allkeys_lru|allkeys_lfu|volatile_lru|volatile_lfu|allkeys_random|volatile_random|volatile_ttl"
 		modes    = "persistenceMode must be one of journal_snapshot|snapshot|off"
 	)
 	for _, tc := range []struct{ method, path, body, want string }{
 		{http.MethodPost, "/v1/key-value", `{"name":"kvb","ownerId":"default","plan":"free","maxmemoryPolicy":"bogus-w8-139"}`,
-			"bad request: " + policies},
+			`invalid max memory policy "bogus-w8-139"`},
 		{http.MethodPost, "/v1/key-value", `{"name":"kvb","ownerId":"default","plan":"free","persistenceMode":"journal-bogus"}`,
-			"bad request: " + modes},
+			`invalid persistence mode "journal-bogus"`},
 		{http.MethodPatch, "/v1/key-value/" + created.ID, `{"persistenceMode":"aof"}`,
 			"bad request: " + modes},
 		{http.MethodPatch, "/v1/key-value/" + created.ID, `{"maxmemoryPolicy":"lru"}`,
@@ -243,6 +244,8 @@ func TestKeyValueEnumsAcceptBothSeparatorsOverREST(t *testing.T) {
 			"bad request: " + modes},
 		// A value that is not a string keeps the gate's pointer.
 		{http.MethodPost, "/v1/key-value", `{"name":"kvb","ownerId":"default","plan":"free","persistenceMode":5}`,
+			`invalid request body at /persistenceMode`},
+		{http.MethodPatch, "/v1/key-value/" + created.ID, `{"persistenceMode":5}`,
 			`bad request: invalid request body at /persistenceMode`},
 	} {
 		w := do(t, h, tc.method, tc.path, testToken, tc.body)
@@ -253,11 +256,13 @@ func TestKeyValueEnumsAcceptBothSeparatorsOverREST(t *testing.T) {
 	}
 }
 
-// A Postgres or Key Value plan in neither Render's enum nor bex's tier ids is
-// refused with the Service's own 400, which lists the plans to choose from,
-// where the gate named only the field (w32/121). It is the answer a plan in
-// Render's enum that bex does not offer gets from the Service past the gate,
-// less the refused plan, which the gate never echoes.
+// A Postgres or Key Value update's plan in neither Render's enum nor bex's
+// tier ids is refused with the Service's own 400, which lists the plans to
+// choose from, where the gate named only the field (w32/121). It is the answer
+// a plan in Render's enum that bex does not offer gets from the Service past
+// the gate, less the refused plan, which the gate never echoes. A create
+// answers in the words of Render's REST create
+// (TestRenderPostgresCreateAnswersItsRefusalsInRendersWordsAndOrder, w6/m1169).
 func TestDatastorePlanRefusalsListThePlansOverREST(t *testing.T) {
 	h, _ := serverWith(t, &core.Base{Client: fakeClient(), Namespace: "default"}, Deps{})
 	create := func(path, body string) string {
@@ -290,12 +295,9 @@ func TestDatastorePlanRefusalsListThePlansOverREST(t *testing.T) {
 		want               string
 		offered            string // in Render's enum, not a bex tier: passes the gate
 	}{
-		{http.MethodPost, "/v1/postgres", `{"name":"pgx","ownerId":"default","plan":%q}`, postgresPlans, "pro_8gb"},
 		{http.MethodPatch, "/v1/postgres/" + dpg, `{"plan":%q}`, "bad request: " + postgresPlans, "pro_8gb"},
-		{http.MethodPost, "/v1/key-value", `{"name":"kvx","ownerId":"default","plan":%q}`, keyValuePlans, "custom"},
 		{http.MethodPatch, "/v1/key-value/" + red, `{"plan":%q}`, keyValuePlans, "custom"},
 		// Render's legacy /v1/redis routes validate as the key-value operations.
-		{http.MethodPost, "/v1/redis", `{"name":"kvx","ownerId":"default","plan":%q}`, keyValuePlans, "custom"},
 		{http.MethodPatch, "/v1/redis/" + red, `{"plan":%q}`, keyValuePlans, "custom"},
 	} {
 		served := refusal(tc.method, tc.path, fmt.Sprintf(tc.body, tc.offered))
@@ -330,7 +332,7 @@ func TestDatastorePlanRefusalsListThePlansOverREST(t *testing.T) {
 		{http.MethodPatch, "/v1/redis/" + red + "?dryRun=true", `{"plan":%q}`},
 	} {
 		for _, plan := range named {
-			if w := do(t, h, route.method, route.path, testToken, fmt.Sprintf(route.body, plan)); strings.Contains(w.Body.String(), "plan must be one of") {
+			if w := do(t, h, route.method, route.path, testToken, fmt.Sprintf(route.body, plan)); strings.Contains(w.Body.String(), "plan must be one of") || strings.Contains(w.Body.String(), "unknown plan") {
 				t.Errorf("%s %s plan %q = %d %s, want it past the plan check", route.method, route.path, plan, w.Code, w.Body.String())
 			}
 		}

@@ -139,7 +139,8 @@ func TestExplicitEmptyVersionAndConnectionPoolRejectedAcrossSurfaces(t *testing.
 		for _, tc := range []struct {
 			method, path, body, wantCode string
 		}{
-			{http.MethodPost, "/v1/postgres?dryRun=true", `{"name":"rest-v-empty","plan":"basic-256mb","version":""}`, "POSTGRES_VERSION_UNKNOWN"},
+			// A create answers in the words of Render's REST create (w6/m1169).
+			{http.MethodPost, "/v1/postgres?dryRun=true", `{"name":"rest-v-empty","plan":"basic-256mb","version":""}`, `"invalid Postgres major version: "`},
 			{http.MethodPost, "/v1/postgres?dryRun=true", `{"name":"rest-cp-empty","plan":"basic-256mb","connectionPool":""}`, "POSTGRES_CONNECTION_POOL_UNKNOWN"},
 			{http.MethodPost, "/v1/postgres?dryRun=true", `{"name":"rest-cp-both","plan":"basic-256mb","pooler":true,"connectionPool":""}`, "POSTGRES_CONNECTION_POOL_UNKNOWN"},
 			{http.MethodPatch, "/v1/postgres/dpg-empty-upd?dryRun=true", `{"version":""}`, "POSTGRES_VERSION_UNKNOWN"},

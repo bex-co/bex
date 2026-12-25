@@ -172,7 +172,7 @@ func TestEnvGroupReadSideOwnerIDTargetingE2E(t *testing.T) {
 	// --- link: alpha's own service may link alpha's own group, but not
 	// bravo's — a write-side variant of the read leak (t004). ---
 
-	if resp := call(dana, "POST", "/v1/services", `{"name":"web-`+run+`","image":{"imagePath":"nginx:latest"}}`); resp.StatusCode != http.StatusCreated {
+	if resp := call(dana, "POST", "/v1/services", `{"type":"web_service","name":"web-`+run+`","image":{"imagePath":"nginx:latest"}}`); resp.StatusCode != http.StatusCreated {
 		t.Fatalf("create web service: %d", resp.StatusCode)
 	}
 	svcName := "web-" + run

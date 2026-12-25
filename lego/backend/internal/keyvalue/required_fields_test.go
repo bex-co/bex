@@ -60,7 +60,7 @@ func requireEmptyAllowList(t *testing.T, step string, body map[string]any) {
 func TestKeyValueRequiredAllowListPresentWhenEmpty(t *testing.T) {
 	svc, _ := newService()
 
-	w := serveREST(svc, http.MethodPost, "/v1/key-value", `{"name":"req-empty-kv","plan":"free"}`)
+	w := serveREST(svc, http.MethodPost, "/v1/key-value", `{"ownerId":"tea-test","name":"req-empty-kv","plan":"free"}`)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("create => %d: %s", w.Code, w.Body.String())
 	}
@@ -135,7 +135,7 @@ func TestKeyValueAllowListRoundTripNonEmpty(t *testing.T) {
 	svc, _ := newService()
 
 	// A durable store, so turning access on needs no data-loss confirmation.
-	w := serveREST(svc, http.MethodPost, "/v1/key-value", `{"name":"req-full-kv","plan":"starter"}`)
+	w := serveREST(svc, http.MethodPost, "/v1/key-value", `{"ownerId":"tea-test","name":"req-full-kv","plan":"starter"}`)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("create => %d: %s", w.Code, w.Body.String())
 	}

@@ -757,7 +757,9 @@ func CreateExposure(public *bool, allowList []core.IPAllowListEntry) bool {
 
 // CreateKeyValue provisions a managed key-value store (a KeyValue CR the operator
 // projects to a single-instance Valkey StatefulSet + Service + Secret).
-func (s *Service) CreateKeyValue(ctx context.Context, req CreateKeyValueRequest) (KeyValueView, error) {
+// authorizeCreateKeyValue is CreateKeyValue's authorize head, which REST's
+// create runs before it judges a field (judgeRESTCreate).
+func (s *Service) authorizeCreateKeyValue(ctx context.Context, req CreateKeyValueRequest) (context.Context, error) {
 	ctx = core.WithWorkspace(ctx, req.OwnerID)
 	// Defer the allowed-write row to after the CR actually lands, exactly as
 	// CreatePostgres does. Auditing at authorize time recorded a successful
@@ -765,15 +767,20 @@ func (s *Service) CreateKeyValue(ctx context.Context, req CreateKeyValueRequest)
 	// billing gate, the namespace quota cap, or the API-server write — an audit
 	// log claiming a store exists that never did (w6/031). Denials still record
 	// either way.
-	ctx = core.WithDeferredAllowedWriteAudit(ctx)
+	ctx = core.WithAuditVerb(core.WithDeferredAllowedWriteAudit(ctx), core.AuditVerbKeyValueCreated)
 	if err := s.Authorize(ctx, core.RelCanCreate); err != nil {
-		return KeyValueView{}, err
+		return ctx, err
 	}
 	needed := []core.KeyAction{core.KeyKeyValueManage}
 	if strings.TrimSpace(req.EnvironmentID) != "" {
 		needed = append(needed, core.KeyProjectsMove)
 	}
-	if err := s.RequireMissingKeyGrants(ctx, needed...); err != nil {
+	return ctx, s.RequireMissingKeyGrants(ctx, needed...)
+}
+
+func (s *Service) CreateKeyValue(ctx context.Context, req CreateKeyValueRequest) (KeyValueView, error) {
+	ctx, err := s.authorizeCreateKeyValue(ctx, req)
+	if err != nil {
 		return KeyValueView{}, err
 	}
 	if req.invalid != nil {
@@ -782,14 +789,9 @@ func (s *Service) CreateKeyValue(ctx context.Context, req CreateKeyValueRequest)
 	if err := core.CheckDatastoreName(req.Name); err != nil {
 		return KeyValueView{}, err
 	}
-	// Render's create judges the allow list, then the region (read live
-	// 2026-12-25, w6/400).
-	if err := core.ValidateAllowList(req.IPAllowList); err != nil {
-		return KeyValueView{}, err
-	}
-	if err := resourcemeta.CheckSentRegion(req.Region, req.regionSent); err != nil {
-		return KeyValueView{}, err
-	}
+	// Render's create judges the plan, the allow list, maxmemoryPolicy,
+	// persistenceMode and then the region (read live 2026-12-25, w6/400 and
+	// w6/m1169).
 	req.Plan = tiers.Valkey.CanonicalID(req.Plan)
 	if req.Plan == "" {
 		// An omitted plan is the catalog default (free): spell it out before
@@ -806,7 +808,7 @@ func (s *Service) CreateKeyValue(ctx context.Context, req CreateKeyValueRequest)
 	if err := ErrPausedPlan(req.Plan, ""); err != nil {
 		return KeyValueView{}, err
 	}
-	if err := CheckStorage(req.Plan, req.StorageGB); err != nil {
+	if err := core.ValidateAllowList(req.IPAllowList); err != nil {
 		return KeyValueView{}, err
 	}
 	maxmemoryPolicy := renderToCRD(req.MaxmemoryPolicy)
@@ -823,6 +825,12 @@ func (s *Service) CreateKeyValue(ctx context.Context, req CreateKeyValueRequest)
 	persistenceMode := renderToCRD(req.PersistenceMode)
 	if req.PersistenceMode != "" && !persistenceModeKnown(req.PersistenceMode) {
 		return KeyValueView{}, UnknownPersistenceModeError()
+	}
+	if err := resourcemeta.CheckSentRegion(req.Region, req.regionSent); err != nil {
+		return KeyValueView{}, err
+	}
+	if err := CheckStorage(req.Plan, req.StorageGB); err != nil {
+		return KeyValueView{}, err
 	}
 	tenantID, tenantOK := s.Tenant(ctx)
 	if err := s.ensureKeyValueNameAvailable(ctx, tenantID, req.Name, ""); err != nil {

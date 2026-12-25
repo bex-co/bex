@@ -43,7 +43,7 @@ func TestRESTCreateThreadsPreDeployCommandAndReadsItBack(t *testing.T) {
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
 
-	body := `{"name":"web","repo":"https://github.com/x/mono","preDeployCommand":"npm run migrate"}`
+	body := `{"type":"web_service","name":"web","repo":"https://github.com/x/mono","preDeployCommand":"npm run migrate","serviceDetails":{"runtime":"docker"}}`
 	rec := httptest.NewRecorder()
 	validated(t, mux).ServeHTTP(rec, httptest.NewRequest("POST", "/v1/services", strings.NewReader(body)))
 	if rec.Code != http.StatusCreated {
@@ -72,7 +72,7 @@ func TestRESTCreateAcceptsPreDeployUnderServiceDetails(t *testing.T) {
 	svc.RegisterREST(mux)
 
 	// Render-faithful nesting; top-level absent, so the nested value wins.
-	body := `{"name":"web","repo":"https://github.com/x/mono","serviceDetails":{"preDeployCommand":"rails db:migrate"}}`
+	body := `{"type":"web_service","name":"web","repo":"https://github.com/x/mono","serviceDetails":{"runtime":"docker","preDeployCommand":"rails db:migrate"}}`
 	rec := httptest.NewRecorder()
 	validated(t, mux).ServeHTTP(rec, httptest.NewRequest("POST", "/v1/services", strings.NewReader(body)))
 	if rec.Code != http.StatusCreated {

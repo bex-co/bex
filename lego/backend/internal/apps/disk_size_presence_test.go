@@ -69,7 +69,7 @@ func TestOnlyALeftOutDiskSizeTakesADefault(t *testing.T) {
 	restCreate := func(svcType string) diskSizeCall {
 		return func(t *testing.T, size string) ([]int32, string) {
 			svc, st, ctx := newDiskStoreService()
-			body := `{"name":"web","type":"` + svcType + `","repo":"https://github.com/o/r","serviceDetails":{"plan":"starter","disk":{"name":"data","mountPath":"/var/data"` +
+			body := `{"name":"web","type":"` + svcType + `","repo":"https://github.com/o/r","serviceDetails":{"runtime":"docker","plan":"starter","disk":{"name":"data","mountPath":"/var/data"` +
 				sizeMember(`,"sizeGB":%s`, size) + `}}}`
 			rec := httptest.NewRecorder()
 			validated(t, diskRESTMux(t, svc)).ServeHTTP(rec, httptest.NewRequest("POST", "/v1/services", strings.NewReader(body)).WithContext(ctx))

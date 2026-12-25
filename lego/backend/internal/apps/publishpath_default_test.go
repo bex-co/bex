@@ -34,7 +34,7 @@ func TestRESTCreateDefaultsStaticPublishPath(t *testing.T) {
 		{"omitted", `{"name":"s","type":"static_site","repo":"https://github.com/x/y"}`, "public"},
 		{"blank", `{"name":"s","type":"static_site","repo":"https://github.com/x/y","serviceDetails":{"publishPath":"  "}}`, "public"},
 		{"explicit", `{"name":"s","type":"static_site","repo":"https://github.com/x/y","serviceDetails":{"publishPath":"dist"}}`, "dist"},
-		{"web service", `{"name":"s","type":"web_service","repo":"https://github.com/x/y"}`, ""},
+		{"web service", `{"name":"s","type":"web_service","repo":"https://github.com/x/y","serviceDetails":{"runtime":"docker"}}`, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := httptest.NewRequestWithContext(core.WithStrictJSONDecoding(t.Context()), http.MethodPost, "/v1/services", strings.NewReader(tc.body))

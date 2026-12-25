@@ -100,17 +100,17 @@ func TestGraphQLCreateServiceRefusesADiskAsRESTDoes(t *testing.T) {
 		want: "a static_site cannot have a disk",
 	}, {
 		name: "cron job",
-		rest: `{"name":"job","type":"cron_job","repo":"https://github.com/o/r","serviceDetails":{"plan":"starter","schedule":"0 * * * *","disk":` + disk + `}}`,
+		rest: `{"name":"job","type":"cron_job","repo":"https://github.com/o/r","serviceDetails":{"runtime":"docker","plan":"starter","schedule":"0 * * * *","disk":` + disk + `}}`,
 		gql:  `name: "job", type: "cron_job", repo: "https://github.com/o/r", plan: "starter", schedule: "0 * * * *"`,
 		want: "a cron_job cannot have a disk",
 	}, {
 		name: "free plan",
-		rest: `{"name":"web","type":"web_service","repo":"https://github.com/o/r","serviceDetails":{"plan":"free","disk":` + disk + `}}`,
+		rest: `{"name":"web","type":"web_service","repo":"https://github.com/o/r","serviceDetails":{"runtime":"docker","plan":"free","disk":` + disk + `}}`,
 		gql:  `name: "web", type: "web_service", repo: "https://github.com/o/r", plan: "free"`,
 		want: diskPaidPlanRefusal,
 	}, {
 		name: "two instances",
-		rest: `{"name":"web","type":"web_service","repo":"https://github.com/o/r","serviceDetails":{"plan":"starter","numInstances":2,"disk":` + disk + `}}`,
+		rest: `{"name":"web","type":"web_service","repo":"https://github.com/o/r","serviceDetails":{"runtime":"docker","plan":"starter","numInstances":2,"disk":` + disk + `}}`,
 		gql:  `name: "web", type: "web_service", repo: "https://github.com/o/r", plan: "starter", replicas: 2`,
 		want: diskInstancesRefusal(2),
 	}}

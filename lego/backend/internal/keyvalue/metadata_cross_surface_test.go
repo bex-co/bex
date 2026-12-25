@@ -43,7 +43,7 @@ func TestGraphQLKeyValueMetadataParity(t *testing.T) {
 	svc, _ := newService()
 	svc.Metadata = resourcemeta.Config{DashboardBaseURL: "https://dashboard.bex.co"}
 
-	restW := serveREST(svc, http.MethodPost, "/v1/key-value", `{"name":"gql-meta-kv","plan":"free"}`)
+	restW := serveREST(svc, http.MethodPost, "/v1/key-value", `{"ownerId":"tea-test","name":"gql-meta-kv","plan":"free"}`)
 	if restW.Code != http.StatusCreated {
 		t.Fatalf("create => %d: %s", restW.Code, restW.Body.String())
 	}
@@ -101,7 +101,7 @@ func TestMCPKeyValueMetadataParity(t *testing.T) {
 	svc, _ := newService()
 	svc.Metadata = resourcemeta.Config{DashboardBaseURL: "https://dashboard.bex.co"}
 
-	restW := serveREST(svc, http.MethodPost, "/v1/key-value", `{"name":"mcp-meta-kv","plan":"free"}`)
+	restW := serveREST(svc, http.MethodPost, "/v1/key-value", `{"ownerId":"tea-test","name":"mcp-meta-kv","plan":"free"}`)
 	if restW.Code != http.StatusCreated {
 		t.Fatalf("create => %d: %s", restW.Code, restW.Body.String())
 	}
@@ -140,7 +140,7 @@ func TestMCPKeyValueMetadataParity(t *testing.T) {
 func TestGraphQLAndMCPKeyValueMetadataAbsentWhenUnconfigured(t *testing.T) {
 	svc, _ := newService() // no Metadata
 
-	restW := serveREST(svc, http.MethodPost, "/v1/key-value", `{"name":"bare-meta-kv","plan":"free"}`)
+	restW := serveREST(svc, http.MethodPost, "/v1/key-value", `{"ownerId":"tea-test","name":"bare-meta-kv","plan":"free"}`)
 	if restW.Code != http.StatusCreated {
 		t.Fatalf("create => %d: %s", restW.Code, restW.Body.String())
 	}

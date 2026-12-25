@@ -383,7 +383,7 @@ func TestAPIKeyActsWithItsCreatorsRoleE2E(t *testing.T) {
 	create := func(name, owner string) (id string) {
 		t.Helper()
 		rec := rest(session(admin), http.MethodPost, "/v1/services",
-			fmt.Sprintf(`{"name":%q,"image":{"imagePath":"nginx"},"ownerId":%q}`, name, owner))
+			fmt.Sprintf(`{"type":"web_service","name":%q,"image":{"imagePath":"nginx"},"ownerId":%q}`, name, owner))
 		var created struct{ Service struct{ ID string } }
 		if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &created) != nil {
 			t.Fatalf("create %s: %d %s", name, rec.Code, rec.Body)

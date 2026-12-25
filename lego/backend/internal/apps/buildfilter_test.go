@@ -65,7 +65,7 @@ func TestRESTCreateThreadsBuildFilterAndReadsItBack(t *testing.T) {
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
 
-	body := `{"name":"web","repo":"https://github.com/x/mono","buildFilter":{"paths":["src/**"],"ignoredPaths":["docs/**"]}}`
+	body := `{"type":"web_service","name":"web","repo":"https://github.com/x/mono","buildFilter":{"paths":["src/**"],"ignoredPaths":["docs/**"]},"serviceDetails":{"runtime":"docker"}}`
 	rec := httptest.NewRecorder()
 	validated(t, mux).ServeHTTP(rec, httptest.NewRequest("POST", "/v1/services", strings.NewReader(body)))
 	if rec.Code != http.StatusCreated {
@@ -104,7 +104,7 @@ func TestRESTBuildFilterMarshalsArraysNotNull(t *testing.T) {
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
 
-	body := `{"name":"web","repo":"https://github.com/x/mono","buildFilter":{"paths":["src/**"]}}`
+	body := `{"type":"web_service","name":"web","repo":"https://github.com/x/mono","buildFilter":{"paths":["src/**"]},"serviceDetails":{"runtime":"docker"}}`
 	rec := httptest.NewRecorder()
 	validated(t, mux).ServeHTTP(rec, httptest.NewRequest("POST", "/v1/services", strings.NewReader(body)))
 	if rec.Code != http.StatusCreated {
@@ -328,7 +328,7 @@ func TestRESTOneSidedBuildFilterUpdateReplacesWholeFilter(t *testing.T) {
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
 
-	create := `{"name":"web","repo":"https://github.com/x/mono","buildFilter":{"paths":["src/**"],"ignoredPaths":["docs/**"]}}`
+	create := `{"type":"web_service","name":"web","repo":"https://github.com/x/mono","buildFilter":{"paths":["src/**"],"ignoredPaths":["docs/**"]},"serviceDetails":{"runtime":"docker"}}`
 	rec := httptest.NewRecorder()
 	validated(t, mux).ServeHTTP(rec, httptest.NewRequest("POST", "/v1/services", strings.NewReader(create)))
 	if rec.Code != http.StatusCreated {

@@ -104,7 +104,7 @@ func TestProtectedEnvironmentPlacementNeedsAnAdminOnEverySurfacePG(t *testing.T)
 		return decodeObject(t, rec.Body.Bytes())
 	}
 	serviceBody := func(name, environmentID string) string {
-		return fmt.Sprintf(`{"name":%q,"ownerId":%q,"environmentId":%q,"image":{"ownerId":%q,"imagePath":"nginx"}}`, name, owner.ID, environmentID, owner.ID)
+		return fmt.Sprintf(`{"type":"web_service","name":%q,"ownerId":%q,"environmentId":%q,"image":{"ownerId":%q,"imagePath":"nginx"}}`, name, owner.ID, environmentID, owner.ID)
 	}
 
 	// A Developer cannot create any kind in the protected environment.

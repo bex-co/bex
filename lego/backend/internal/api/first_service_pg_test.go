@@ -83,7 +83,7 @@ func TestFirstServiceCreationCompletedOnEverySurfacePG(t *testing.T) {
 	}
 
 	for name, create := range map[string]func(*testing.T, string){
-		"service over REST":        rest("/v1/services", `{"name":"first","ownerId":%[1]q,"image":{"ownerId":%[1]q,"imagePath":"nginx"}}`),
+		"service over REST":        rest("/v1/services", `{"type":"web_service","name":"first","ownerId":%[1]q,"image":{"ownerId":%[1]q,"imagePath":"nginx"}}`),
 		"service over GraphQL":     graphql(`mutation { createService(name: "first", image: "nginx", ownerId: %q) { id } }`),
 		"service over MCP":         tool("create_web_service", map[string]any{"name": "first", "image": "nginx", "runtime": "image"}),
 		"service in a Blueprint":   blueprint("services:\n  - type: web\n    name: first\n    runtime: image\n    image:\n      url: docker.io/library/nginx:alpine\n"),

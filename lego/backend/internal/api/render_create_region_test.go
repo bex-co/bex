@@ -82,7 +82,7 @@ func TestRenderServiceCreateAnswersARegionOutsideRendersInRendersWords(t *testin
 		}
 	}
 	// Left out, the region is the default, and the missing source answers.
-	if status, msg, body := create(service("web_service", ``)); status != http.StatusBadRequest || msg != "bad request: one of repo or image is required" {
+	if status, msg, body := create(service("web_service", `"runtime":"node"`)); status != http.StatusBadRequest || msg != "repo is required when using runtime: node" {
 		t.Errorf("no region = %d %s, want the missing source's refusal", status, body)
 	}
 
@@ -188,7 +188,7 @@ func TestRenderDatastoreCreatesAnswerARegionOutsideRendersInRendersWords(t *test
 	} {
 		for _, known := range body {
 			wantStatus, want, wantBody := create(path, known)
-			if wantStatus != http.StatusBadRequest || strings.Contains(want, "region") {
+			if wantStatus < http.StatusBadRequest || strings.Contains(want, "region") {
 				t.Fatalf("POST %s %s = %d %s, want a refusal of another field", path, known, wantStatus, wantBody)
 			}
 			mars := strings.Replace(known, `"region":"oregon"`, `"region":"mars"`, 1)

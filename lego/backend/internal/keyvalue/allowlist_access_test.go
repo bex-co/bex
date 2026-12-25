@@ -351,7 +351,7 @@ func TestCreateExposureMatrixAcrossSurfaces(t *testing.T) {
 			name:      "REST",
 			keepsDesc: true,
 			run: func(t *testing.T, svc *Service, _ graphql.Schema, _ func(string, map[string]any) map[string]any, tc matrixCase, dryRun bool) (string, bool, []string, string) {
-				body := map[string]any{"name": "kv-rest", "plan": "free", "dryRun": dryRun}
+				body := map[string]any{"ownerId": "tea-test", "name": "kv-rest", "plan": "free", "dryRun": dryRun}
 				if tc.public != nil {
 					body["public"] = *tc.public
 				}

@@ -42,7 +42,7 @@ func TestREST_CreateDuplicateNameIs409(t *testing.T) {
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
 
-	body := `{"name":"web","image":{"imagePath":"nginx"}}`
+	body := `{"type":"web_service","name":"web","image":{"imagePath":"nginx"}}`
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest("POST", "/v1/services", strings.NewReader(body))
 	validated(t, mux).ServeHTTP(rec, req)

@@ -182,7 +182,7 @@ func TestREST_CreateHonorsOwnerIDInTheBody(t *testing.T) {
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
 
-	body := `{"name":"web","image":{"imagePath":"nginx"},"ownerId":"tea-2"}`
+	body := `{"type":"web_service","name":"web","image":{"imagePath":"nginx"},"ownerId":"tea-2"}`
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest("POST", "/v1/services", strings.NewReader(body))
 	validated(t, mux).ServeHTTP(rec, req.WithContext(ctxAs("dana")))
@@ -232,9 +232,11 @@ func TestREST_CreateAcceptsOfficialCLIImageOwnerID(t *testing.T) {
 			wantStatus: http.StatusBadRequest,
 		},
 		{
-			name:       "nested non-member owner is forbidden",
+			// A workspace the caller cannot reach reads as one Render cannot
+			// find (w6/m1169).
+			name:       "nested non-member owner is refused",
 			body:       `{"name":"web","ownerId":"tea-stranger","type":"web_service","image":{"imagePath":"nginx:alpine","ownerId":"tea-stranger"}}`,
-			wantStatus: http.StatusForbidden,
+			wantStatus: http.StatusBadRequest,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -256,7 +258,7 @@ func TestREST_CreateAcceptsOfficialCLIImageOwnerID(t *testing.T) {
 				if len(list.Items) != 0 {
 					t.Fatalf("rejected request wrote %d App(s)", len(list.Items))
 				}
-				if tc.wantStatus == http.StatusBadRequest && !strings.Contains(rec.Body.String(), "image.ownerId") {
+				if tc.wantStatus == http.StatusBadRequest && !strings.Contains(rec.Body.String(), "image.ownerId") && !strings.Contains(rec.Body.String(), "invalid ownerID: tea-stranger.") {
 					t.Fatalf("conflict response does not name image.ownerId: %s", rec.Body.String())
 				}
 				return
@@ -268,18 +270,21 @@ func TestREST_CreateAcceptsOfficialCLIImageOwnerID(t *testing.T) {
 	}
 }
 
-func TestREST_CreateWithANonMemberOwnerIDIs403(t *testing.T) {
+// A workspace the caller is no member of reads as Render's owner it cannot
+// find, the same answer as for one that does not exist (w6/m1169).
+func TestREST_CreateWithANonMemberOwnerIDIsRendersOwnerRefusal(t *testing.T) {
 	svc := danaService()
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
 
-	body := `{"name":"web","image":{"imagePath":"nginx"},"ownerId":"tea-stranger"}`
+	body := `{"type":"web_service","name":"web","image":{"imagePath":"nginx"},"ownerId":"tea-stranger"}`
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest("POST", "/v1/services", strings.NewReader(body))
 	validated(t, mux).ServeHTTP(rec, req.WithContext(ctxAs("dana")))
 
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("POST /v1/services with a non-member ownerId: %d body=%s, want 403", rec.Code, rec.Body.String())
+	const want = "invalid ownerID: tea-stranger. valid owner IDs can be found using the /v1/owners API."
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), want) {
+		t.Fatalf("POST /v1/services with a non-member ownerId: %d body=%s, want 400 %q", rec.Code, rec.Body.String(), want)
 	}
 }
 
@@ -292,7 +297,7 @@ func TestREST_CreateResponseContainsDeployIDWhenStoreActive(t *testing.T) {
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
 
-	body := `{"name":"web","image":{"imagePath":"nginx"}}`
+	body := `{"type":"web_service","name":"web","image":{"imagePath":"nginx"}}`
 	rr := httptest.NewRecorder()
 	req := httptest.NewRequest("POST", "/v1/services", strings.NewReader(body))
 	validated(t, mux).ServeHTTP(rr, req.WithContext(core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: "session"})))

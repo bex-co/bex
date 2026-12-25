@@ -360,9 +360,9 @@ func TestMaintenanceModeCreateRESTRequiresBothKeys(t *testing.T) {
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
 	for _, body := range []string{
-		`{"name":"missing-uri","image":{"imagePath":"nginx:1"},"serviceDetails":{"plan":"starter","maintenanceMode":{"enabled":true}}}`,
-		`{"name":"missing-enabled","image":{"imagePath":"nginx:1"},"serviceDetails":{"plan":"starter","maintenanceMode":{"uri":""}}}`,
-		`{"name":"null-mode","image":{"imagePath":"nginx:1"},"serviceDetails":{"plan":"starter","maintenanceMode":null}}`,
+		`{"type":"web_service","name":"missing-uri","image":{"imagePath":"nginx:1"},"serviceDetails":{"plan":"starter","maintenanceMode":{"enabled":true}}}`,
+		`{"type":"web_service","name":"missing-enabled","image":{"imagePath":"nginx:1"},"serviceDetails":{"plan":"starter","maintenanceMode":{"uri":""}}}`,
+		`{"type":"web_service","name":"null-mode","image":{"imagePath":"nginx:1"},"serviceDetails":{"plan":"starter","maintenanceMode":null}}`,
 	} {
 		rr := httptest.NewRecorder()
 		validated(t, mux).ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/v1/services", strings.NewReader(body)))
@@ -378,7 +378,7 @@ func TestMaintenanceModeCreateRESTRequiresBothKeys(t *testing.T) {
 		t.Fatalf("invalid REST create wrote Apps: %+v", before.Items)
 	}
 
-	body := []byte(`{"name":"web","image":{"imagePath":"nginx:1"},"serviceDetails":{"plan":"starter","maintenanceMode":{"enabled":true,"uri":""}}}`)
+	body := []byte(`{"type":"web_service","name":"web","image":{"imagePath":"nginx:1"},"serviceDetails":{"plan":"starter","maintenanceMode":{"enabled":true,"uri":""}}}`)
 	rr := httptest.NewRecorder()
 	validated(t, mux).ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/v1/services", bytes.NewReader(body)))
 	if rr.Code != http.StatusCreated {

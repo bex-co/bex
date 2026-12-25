@@ -37,7 +37,7 @@ import (
 // MCP omitted).
 func TestStatusReasonCodeParityAcrossSurfaces(t *testing.T) {
 	svc, cl := newService()
-	created := serveREST(svc, http.MethodPost, "/v1/key-value", `{"name":"reason-kv","plan":"free"}`)
+	created := serveREST(svc, http.MethodPost, "/v1/key-value", `{"ownerId":"tea-test","name":"reason-kv","plan":"free"}`)
 	if created.Code != http.StatusCreated {
 		t.Fatalf("create => %d: %s", created.Code, created.Body.String())
 	}

@@ -210,8 +210,8 @@ func TestAutoDeployBothFieldsRefusedOnEverySurface(t *testing.T) {
 		svc, cl := newService(nil)
 		const both = `"autoDeploy":"no","autoDeployTrigger":"commit"`
 		for _, body := range []string{
-			`{"name":"web","repo":"https://github.com/x/app",` + both + `}`,
-			`{"name":"web","repo":"https://github.com/x/app",` + both + `,"dryRun":true}`,
+			`{"type":"web_service","name":"web","repo":"https://github.com/x/app","serviceDetails":{"runtime":"docker"},` + both + `}`,
+			`{"type":"web_service","name":"web","repo":"https://github.com/x/app","serviceDetails":{"runtime":"docker"},` + both + `,"dryRun":true}`,
 		} {
 			refusedBoth(t, serveRESTStrict(t, svc, http.MethodPost, "/v1/services", body))
 		}
@@ -223,7 +223,7 @@ func TestAutoDeployBothFieldsRefusedOnEverySurface(t *testing.T) {
 			name, field string
 			want        bool
 		}{{"legacy", `"autoDeploy":"no"`, false}, {"trigger", `"autoDeployTrigger":"off"`, false}, {"commit", `"autoDeployTrigger":"commit"`, true}} {
-			body := `{"name":"` + c.name + `","repo":"https://github.com/x/app",` + c.field + `}`
+			body := `{"type":"web_service","name":"` + c.name + `","repo":"https://github.com/x/app","serviceDetails":{"runtime":"docker"},` + c.field + `}`
 			if rec := serveRESTStrict(t, svc, http.MethodPost, "/v1/services", body); rec.Code != http.StatusCreated {
 				t.Fatalf("create %s => 201, got %d: %s", c.field, rec.Code, rec.Body)
 			}
