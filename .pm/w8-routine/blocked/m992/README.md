@@ -71,7 +71,7 @@ On production, in `bex-canary` as the QA user, with one disposable default-plan 
 **Not tasked here.**
 
 - `GROUP_SUSPENDED` and `WORKSPACE_SUSPENDED`. bex has no suspended group, and a workspace suspension is ADR046's. The note leaves this undecided, and bex records neither value.
-- The `SSH` source. An SSH login's resume is [w8-routine/m991](../../m991/README.md)'s. w8-routine/m991/t001 recorded Render's "Requested via SSH", and w8-routine/m991/t007 files what differs. This milestone adds the `source` field that w8-routine/m991 then fills.
+- The `SSH` source. An SSH login's resume is [w8-routine/m991](../../done/m991/README.md)'s. w8-routine/m991/t001 recorded Render's "Requested via SSH", and w8-routine/m991/t007 files what differs. This milestone adds the `source` field that w8-routine/m991 then fills.
 - The weekly `render-dashboard-ops` job compares operations and flags only, so it did not see the enum change. t006 files a note if comparing the enums of the fragments bex mirrors is worth a job change.
 
 ## Source + Goal linkage

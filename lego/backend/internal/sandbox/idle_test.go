@@ -1047,13 +1047,13 @@ func TestOpenExecStreamHeartbeatsActivity(t *testing.T) {
 }
 
 // An open stream re-touches its sandbox every activityHeartbeat, and a touch
-// can take activityTouchTimeout to land, so a sweep can find its newest touch
+// can take sshgateway.ActivityTouchTimeout to land, so a sweep can find its newest touch
 // that old. That must stay inside the shortest window a create accepts, or a
 // sandbox created with --idle-timeout 60 would be suspended under a long file
 // transfer, which no command record keeps awake (w8/m783 lowered the floor
 // from 300 to 60, where a one-minute heartbeat no longer fit).
 func TestHeartbeatKeepsAnOpenStreamInsideTheShortestIdleWindow(t *testing.T) {
-	stalest := activityHeartbeat + activityTouchTimeout
+	stalest := activityHeartbeat + sshgateway.ActivityTouchTimeout
 	if shortest := time.Duration(minIdleTimeout) * time.Second; stalest >= shortest {
 		t.Fatalf("an open stream's touch can be %s old at a sweep, not under the %s minimum idle timeout", stalest, shortest)
 	}

@@ -129,9 +129,9 @@ func (s *Server) awaitResume(ctx context.Context, connUser string) (apps.SSHInst
 }
 
 // sandboxWakeTimeout bounds a held sbx- login's wait: WakeTimeout, at most
-// the 10 minutes a REST exec waits for a resume (sandbox.LongResumeWait).
+// as long as a REST exec waits for a resume.
 func (s *Server) sandboxWakeTimeout() time.Duration {
-	return min(s.WakeTimeout, 10*time.Minute)
+	return min(s.WakeTimeout, sshgateway.LongResumeWait)
 }
 
 // sandboxWaitReason is why a held login's wait ended without its sandbox.

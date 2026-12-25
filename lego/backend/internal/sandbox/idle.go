@@ -59,8 +59,6 @@ const (
 	// The gateway's SSH shells into a sandbox beat at the same cadence
 	// (w8-routine/m991), so the two are one constant.
 	activityHeartbeat = sshgateway.ActivityHeartbeat
-	// activityTouchTimeout bounds one heartbeat or closing touch.
-	activityTouchTimeout = sshgateway.ActivityTouchTimeout
 	// suspendClaimGrace is how long an exec that finds a fresh sweeper claim
 	// on a still-running sandbox waits for the claimed pause to show up. A
 	// claim older than this belongs to a sweeper that died before pausing.
@@ -82,7 +80,7 @@ const (
 	// and schedule a new pod. A save that takes longer, up to the controller's
 	// 20m, outlasts this wait: the request answers SANDBOX_RESUMING and the
 	// resume goes on.
-	LongResumeWait = 10 * time.Minute
+	LongResumeWait = sshgateway.LongResumeWait
 )
 
 // ActivityStore is the durable activity record behind idle suspension.

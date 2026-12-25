@@ -114,6 +114,14 @@ func TestSandboxResolverRefusals(t *testing.T) {
 	if !errors.As(err, &refusal) || refusal.Reason != SandboxRefusalNotAnID || !strings.Contains(refusal.Message, "use the sandbox's ID, "+sbx) {
 		t.Fatalf("a pod name as the username = %v, want it told to use the sandbox's ID", err)
 	}
+	// An id's shape whose xid does not decode names no sandbox: it is not
+	// found, as an unknown id is, rather than advised back to the caller.
+	for _, username := range []string{"sbx-aaaaaaaaaaaaaaaaaaaa", "sbx-aaaaaaaaaaaaaaaaaaaa-0"} {
+		_, err := r.ResolveSSHSession(callerCtx("SHA256:k"), username)
+		if !errors.As(err, &refusal) || refusal.Reason != SandboxRefusalNotFound || refusal.Message != "sandbox "+username+" not found" {
+			t.Fatalf("%s = %v, want not found", username, err)
+		}
+	}
 	if _, err := r.ResolveSSHSession(context.Background(), sbx); !errors.Is(err, core.ErrForbidden) {
 		t.Fatalf("no caller = %v, want forbidden", err)
 	}

@@ -185,11 +185,16 @@ func TestSSHIntoASandboxThatCannotOpenSaysWhy(t *testing.T) {
 		Message: "sandbox " + ended + " was terminated at 2026-12-24T10:00:00Z"})
 	asker.Set(denied, agentsession.SandboxSSHResponse{SandboxID: denied, Refusal: agentsession.SandboxSSHForbidden})
 	g := startSandboxGateway(t, asker, nil)
+	// The shape of an id whose xid does not decode (its last character
+	// carries one bit): it names no sandbox, so it reads as an unknown one.
+	const notXID = "sbx-aaaaaaaaaaaaaaaaaaaa"
 	for username, want := range map[string]string{
 		unknown:        "bex: sandbox " + unknown + " not found.\n",
 		ended:          "bex: sandbox " + ended + " was terminated at 2026-12-24T10:00:00Z.\n",
 		denied:         "bex: you don't have permission to open a shell in sandbox " + denied + ".\n",
 		unknown + "-0": "bex: " + unknown + "-0 is not a sandbox ID; use the sandbox's ID, " + unknown + ", as the SSH username.\n",
+		notXID:         "bex: sandbox " + notXID + " not found.\n",
+		notXID + "-0":  "bex: sandbox " + notXID + "-0 not found.\n",
 	} {
 		if got := g.refused(t, username); got != want {
 			t.Errorf("ssh %s@: banner %q, want %q", username, got, want)

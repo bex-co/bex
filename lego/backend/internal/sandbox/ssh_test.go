@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -207,5 +208,90 @@ func TestHoldSSHKeepsAnOpenShellsSandboxActivePG(t *testing.T) {
 	f.now = f.now.Add(2 * time.Second)
 	if n := f.sweeper.Sweep(context.Background()); n != 1 {
 		t.Fatalf("the sweeper claimed %d sandboxes one idle window after the last touch, want 1", n)
+	}
+}
+
+// A login and an exec that wake one suspended sandbox at once resume it
+// once: both resumes reach OpenSandbox before either is answered, it
+// accepts one, and bex reads the other's 409 as another request resuming
+// it. Both callers then reach the running sandbox.
+func TestALoginAndAnExecWakingOneSandboxResumeItOnce(t *testing.T) {
+	f, sbx := newSSHFixture(t, "Paused", "900")
+	arrived, release := f.os.holdResumes()
+	defer release()
+	waitArrival := func(who string) {
+		t.Helper()
+		select {
+		case <-arrived:
+		case <-time.After(10 * time.Second):
+			release()
+			t.Fatalf("the %s's resume never reached OpenSandbox", who)
+		}
+	}
+	var wg sync.WaitGroup
+	var target agentsession.SandboxSSHTarget
+	var loginErr, execErr error
+	wg.Go(func() { target, loginErr = f.svc.ResolveSSH(callerCtx(), "", sbx, true) })
+	waitArrival("login")
+	wg.Go(func() { _, _, execErr = f.svc.authorizeExecTarget(callerCtx(), "", sbx, nil) })
+	waitArrival("exec")
+	release()
+	wg.Wait()
+	if loginErr != nil || target.Resuming || target.SubstrateID != "os-1" {
+		t.Fatalf("the login = %+v, %v; want it to reach the resumed sandbox", target, loginErr)
+	}
+	if execErr != nil {
+		t.Fatalf("the exec = %v, want it to reach the resumed sandbox", execErr)
+	}
+	f.os.mu.Lock()
+	accepted := f.os.resumesAccepted
+	f.os.mu.Unlock()
+	if accepted != 1 {
+		t.Fatalf("OpenSandbox accepted %d resumes, want 1", accepted)
+	}
+}
+
+// A login answers what `sandboxes exec` answers in every state a sandbox can
+// be in, since its gate is exec's. A settled sandbox gets exec's answer: a
+// running or suspended one is reached (the suspended one resumed), and an
+// ended one (terminated or errored) is refused with exec's code. One still
+// pausing or resuming past the wait is held as resuming, where an exec
+// answers SANDBOX_RESUMING. A revalidation (no wake) reaches only a running
+// sandbox and drives nothing.
+func TestResolveSSHAnswersExecsAnswerInEveryState(t *testing.T) {
+	saved := sshLoginResumeWait
+	sshLoginResumeWait = 30 * time.Millisecond
+	t.Cleanup(func() { sshLoginResumeWait = saved })
+	fixture := func(t *testing.T, state string) (*idleFixture, string) {
+		f, sbx := newSSHFixture(t, state, "900")
+		f.svc.Base.Clock = nil // real time, so an in-flight state's wait ends
+		return f, sbx
+	}
+	for _, state := range []string{"Running", "Paused", "Pausing", "Resuming", "Terminated", "Failed"} {
+		t.Run(state, func(t *testing.T) {
+			login, sbx := fixture(t, state)
+			target, loginErr := login.svc.ResolveSSH(callerCtx(), "", sbx, true)
+			exec, execSbx := fixture(t, state)
+			_, _, execErr := exec.svc.authorizeExecTarget(withResumeWait(callerCtx(), 30*time.Millisecond), "", execSbx, nil)
+			switch state {
+			case "Pausing", "Resuming":
+				if loginErr != nil || !target.Resuming || codeOf(execErr) != CodeSandboxResuming {
+					t.Fatalf("a login = %+v, %v and an exec = %v; want the login held as resuming and the exec told SANDBOX_RESUMING", target, loginErr, execErr)
+				}
+			default:
+				ended := state == "Terminated" || state == "Failed"
+				if ended != (loginErr != nil) || (loginErr == nil) != (execErr == nil) || codeOf(loginErr) != codeOf(execErr) || target.Resuming {
+					t.Fatalf("a login answered %+v, %v and an exec %v; want the same answer, a refusal only for an ended sandbox", target, loginErr, execErr)
+				}
+			}
+			check, checkSbx := fixture(t, state)
+			_, err := check.svc.ResolveSSH(callerCtx(), "", checkSbx, false)
+			if (state == "Running") != (err == nil) {
+				t.Fatalf("a revalidation of a %s sandbox = %v", state, err)
+			}
+			if calls := check.os.lifecycleCalls(); len(calls) != 0 {
+				t.Fatalf("a revalidation drove the lifecycle: %v", calls)
+			}
+		})
 	}
 }

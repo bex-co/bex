@@ -50,10 +50,12 @@ var SandboxShellKeyActions = []core.KeyAction{core.KeySandboxesExec}
 // stream in bex-api or a shell here, touches its activity: a third of the
 // shortest idle timeout Render takes (60 s), so a sweep never finds an open
 // one's last touch a whole window old. ActivityTouchTimeout bounds one
-// touch, the closing one included.
+// touch, the closing one included. LongResumeWait is the longest a resume
+// is waited for: a REST exec's in bex-api, and a held sbx- login's here.
 const (
 	ActivityHeartbeat    = 20 * time.Second
 	ActivityTouchTimeout = 10 * time.Second
+	LongResumeWait       = 10 * time.Minute
 )
 
 // HoldActive runs touch every interval until the returned stop runs, and
@@ -165,7 +167,6 @@ const (
 // ErrConflict or ErrUnavailable. Each is an authoritative answer.
 type SandboxRefusal struct {
 	Reason  string
-	Code    string
 	Message string
 	class   error
 }
@@ -192,9 +193,15 @@ var errSandboxUnavailable = &SandboxRefusal{Reason: SandboxRefusalUnavailable,
 // gave no answer.
 func (r *SandboxResolver) ResolveSSHSession(ctx context.Context, username string) (apps.SSHInstanceTarget, error) {
 	if !ids.Is(ids.Sandbox, username) {
-		id := idPrefix(username)
-		return apps.SSHInstanceTarget{}, &SandboxRefusal{Reason: SandboxRefusalNotAnID, class: core.ErrNotFound,
-			Message: fmt.Sprintf("%s is not a sandbox ID; use the sandbox's ID, %s, as the SSH username", BannerText(username), id)}
+		// The pod's name (sbx-…-0) is pointed at its sandbox's id. A head
+		// that is no id itself (its xid does not decode) names no sandbox,
+		// so it reads as an unknown id does, never as advice to type it.
+		if id := idPrefix(username); ids.Is(ids.Sandbox, id) {
+			return apps.SSHInstanceTarget{}, &SandboxRefusal{Reason: SandboxRefusalNotAnID, class: core.ErrNotFound,
+				Message: fmt.Sprintf("%s is not a sandbox ID; use the sandbox's ID, %s, as the SSH username", BannerText(username), id)}
+		}
+		return apps.SSHInstanceTarget{}, &SandboxRefusal{Reason: SandboxRefusalNotFound, class: core.ErrNotFound,
+			Message: "sandbox " + BannerText(username) + " not found"}
 	}
 	if r == nil || r.Asker == nil {
 		return apps.SSHInstanceTarget{}, errSandboxUnavailable
@@ -223,7 +230,7 @@ func (r *SandboxResolver) ResolveSSHSession(ctx context.Context, username string
 	case agentsession.SandboxSSHUnavailable:
 		return apps.SSHInstanceTarget{}, errSandboxUnavailable
 	default:
-		return apps.SSHInstanceTarget{}, &SandboxRefusal{Reason: SandboxRefusalRefused, Code: out.Code, class: core.ErrConflict,
+		return apps.SSHInstanceTarget{}, &SandboxRefusal{Reason: SandboxRefusalRefused, class: core.ErrConflict,
 			Message: BannerText(out.Message)}
 	}
 	if out.Resuming {
@@ -237,7 +244,7 @@ func (r *SandboxResolver) ResolveSSHSession(ctx context.Context, username string
 }
 
 // Hold keeps target's sandbox active while a shell on it is open: a touch
-// every SandboxHoldInterval through bex-api's hold verb, as the caller ctx
+// every ActivityHeartbeat through bex-api's hold verb, as the caller ctx
 // carries, and one more when the returned stop runs, on a context the
 // connection's end does not cancel, so the idle window runs from the end of
 // the shell. A failed touch is logged and never ends the shell; a gateway
@@ -250,7 +257,7 @@ func (r *SandboxResolver) Hold(ctx context.Context, target apps.SSHInstanceTarge
 		return func() {}
 	}
 	return holdSandbox(ctx, r.Asker, ActivityHeartbeat, agentsession.SandboxSSHHoldRequest{
-		SandboxID: target.ID, WorkspaceID: target.OwnerID, SubstrateID: strings.TrimSuffix(target.PodName, "-0"),
+		SandboxID: target.ID, WorkspaceID: target.OwnerID, SubstrateID: sandboxexec.SubstrateIDOfPod(target.PodName),
 		SandboxSSHCaller: caller.SandboxSSHCaller,
 	})
 }

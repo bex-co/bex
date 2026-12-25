@@ -375,11 +375,12 @@ func (s *Server) config(ctx context.Context) (*ssh.ServerConfig, error) {
 	// the accepted key; PublicKeyCallback may be invoked as a key query.
 	config.VerifiedPublicKeyCallback = func(conn ssh.ConnMetadata, key ssh.PublicKey, permissions *ssh.Permissions, _ string) (*ssh.Permissions, error) {
 		subject := permissions.Extensions[permissionSubject]
+		fingerprint := ssh.FingerprintSHA256(key)
 		// PublicKeyCallback can run before the client proves possession. Re-read
 		// after signature verification so deleting a key while that handshake is
 		// in flight revokes it before target authorization or channel creation.
 		lookupCtx, lookupCancel := context.WithTimeout(ctx, s.HandshakeTimeout)
-		registered, lookupErr := s.Store.SSHKeyByFingerprint(lookupCtx, ssh.FingerprintSHA256(key))
+		registered, lookupErr := s.Store.SSHKeyByFingerprint(lookupCtx, fingerprint)
 		lookupCancel()
 		if lookupErr != nil || registered.Subject == "" || registered.Subject != subject {
 			s.Metrics.Authentication("rejected_key")
@@ -392,7 +393,7 @@ func (s *Server) config(ctx context.Context) (*ssh.ServerConfig, error) {
 		// The origin rides the authorization, so a refusal's denied row (the
 		// audit log's StartShellEvent error) says where the caller connected from.
 		authCtx := core.WithIdentity(core.WithRequestOrigin(ctx, core.RequestOrigin{SourceIP: sourceIP(conn.RemoteAddr())}), keyIdentity(registered))
-		authCtx = sandboxCaller(authCtx, subject, ssh.FingerprintSHA256(key), "")
+		authCtx = sandboxCaller(authCtx, subject, fingerprint, "")
 		authCtx, cancel := context.WithTimeout(authCtx, s.HandshakeTimeout)
 		defer cancel()
 		tell := func(r refusal) (*ssh.Permissions, error) {
@@ -445,7 +446,7 @@ func (s *Server) config(ctx context.Context) (*ssh.ServerConfig, error) {
 		// The fingerprint rides the transport so every later channel can re-read
 		// the key (deleting it mid-connection must stop new channels, codex
 		// round-8 #5).
-		permissions.Extensions[permissionFingerprint] = ssh.FingerprintSHA256(key)
+		permissions.Extensions[permissionFingerprint] = fingerprint
 		permissions.Extensions[permissionTarget] = encodeTarget(target)
 		return permissions, nil
 	}

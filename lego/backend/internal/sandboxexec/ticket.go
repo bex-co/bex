@@ -147,7 +147,13 @@ func (c Claims) NonceExpiry() time.Time { return hmacticket.NonceExpiry(c.Expire
 
 // PodName is the sandbox's pod name: OpenSandbox names the workload pod
 // `<sandbox-id>-0` (validated live, w3/m32).
-func (c Claims) PodName() string { return c.SandboxID + "-0" }
+func (c Claims) PodName() string { return c.SandboxID + podSuffix }
+
+// SubstrateIDOfPod is the OpenSandbox id whose pod PodName names.
+func SubstrateIDOfPod(pod string) string { return strings.TrimSuffix(pod, podSuffix) }
+
+// podSuffix is the ordinal of a sandbox's single pod.
+const podSuffix = "-0"
 
 // KeepAliveInterval is Render's sandbox SSE keep-alive. The Render SDK sets
 // its read timeout to three of these (45 s), so both the gateway and
