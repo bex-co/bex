@@ -37,11 +37,8 @@ spec:
         # adds; so does this floor.
         resources: ["pods", "pods/ephemeralcontainers"]
   variables:
-    # The RuntimeClass a Docker-capable sandbox runs on (w9/m1116). No sandbox
-    # uses it yet, and production has no RuntimeClass by this name, so the API
-    # server refuses any pod naming it; w9/m1116 t003 picks the route (a runsc
-    # handler with --net-raw, or w6/m331's Kata `sandbox` class) and renames it
-    # here when it differs.
+    # The RuntimeClass a Docker-capable sandbox runs on
+    # (deploy/opensandbox/gvisor-runtimeclass.yaml, w9/m1116).
     - name: dockerRuntimeClass
       expression: "'gvisor-docker'"
     - name: docker

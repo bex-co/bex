@@ -7,6 +7,8 @@
 #   bash scripts/sandbox-docker-spike.sh --docker-context colima-gvisor-spike
 #   bash scripts/sandbox-docker-spike.sh --docker-context CTX --docker-versions "29 28 27"
 #   bash scripts/sandbox-docker-spike.sh --k8s-namespace NS --k8s-pod POD  # an existing pod running dockerd
+#   bash scripts/sandbox-docker-spike.sh --k8s-namespace NS --docker-versions "29 28 27"
+#                                                                     # one pod per version on the gvisor-docker class
 #
 # WHAT IT DOES. For each Docker version it starts a sandbox on the target daemon:
 # the stock `docker:<v>-dind` image under `--runtime <RUNTIME>` (default
@@ -28,14 +30,15 @@
 # with runsc and containerd-shim-runsc-v1 from gVisor's release bucket
 # (https://gvisor.dev/docs/user_guide/install/, sha512 checked).
 #
-# WHERE IT MAY RUN. Only on a throwaway node. `--net-raw` and
-# `--allow-packet-socket-write` are node-level runsc settings that apply to every
-# pod on the node; they must never be set on the production sandbox pool. The
-# script REFUSES (exit 3) when the kubectl context it can see, an explicit
-# `--target-node`, the docker endpoint or this machine's hostname resolves to a
-# node labelled `bex.co/pool=sandbox`, unless `--i-know-this-is-production` is
-# passed. With no reachable kubectl context there is nothing to compare against;
-# the script says so and goes on (a local VM is the intended case).
+# WHERE IT MAY RUN. On a throwaway node, or on a sandbox-pool node that carries
+# no tenant sandbox yet (w9-routine/m1116/t003). `--net-raw` and
+# `--allow-packet-socket-write` belong to the pool's runsc-docker handler alone;
+# they must never be set on its default runsc handler. The script REFUSES
+# (exit 3) when the kubectl context it can see, an explicit `--target-node`, the
+# docker endpoint or this machine's hostname resolves to a node labelled
+# `bex.co/pool=sandbox`, unless `--i-know-this-is-production` is passed. With no
+# reachable kubectl context there is nothing to compare against; the script says
+# so and goes on (a local VM is the intended case).
 #
 # ISOLATION CHECKS (`--isolation`) are OPT-IN and never run by default. They
 # need a Kubernetes pod and a namespace that carries a Cilium policy, and exit 4
@@ -53,6 +56,15 @@
 # or leaving any interface, is a FAIL.
 #   --observer 'ssh root@NODE'
 #   --observer 'colima ssh -p gvisor-spike -- sudo sh -c'
+#   --observer 'kubectl -n NS exec OBSERVER_POD -- sh -c'   (hostNetwork, NET_RAW)
+#
+# A SECOND NODE (`--peer-observer CMD --peer-target IP:PORT --control CMD`):
+# --peer-target is a pod on another node, --peer-observer captures there, and
+# --control runs sh in a pod with no policy on the sandbox's own node. The
+# control must reach the peer and be seen by the peer's capture, or every
+# "blocked" proves nothing; then nothing the sandbox sends the peer, by any
+# protocol, forged source or frame, may show up on the second node. Run one at a
+# time per node: two runs' forged packets match each other's captures.
 #
 # Exit codes: 0 every check passed (or --dry-run), 1 a check failed, 2 usage,
 # 3 refused by the production-pool guard, 4 isolation preconditions missing.
@@ -88,6 +100,11 @@ EGRESS_TIMEOUT=120
 ONLY=""
 GUARD_ONLY=0
 OBSERVER=""
+PEER_OBSERVER=""
+PEER_TARGET=""
+CONTROL=""
+RUNTIME_CLASS="gvisor-docker"
+POD_LABELS=()
 
 usage() {
   cat >&2 <<'EOF'
@@ -104,9 +121,12 @@ target
   --cap-drop-all --cap-add LIST
                             custom set: drop ALL, then add the comma-separated LIST (overrides --caps)
   --tmpfs-size SIZE         size of the tmpfs at /var/lib/docker (default 2G)
-  --no-overlay              no tmpfs at /var/lib/docker; Docker 29 gets --feature containerd-snapshotter=false
+  --no-overlay              no tmpfs at /var/lib/docker (what this script's own pods do); Docker 29 gets --feature containerd-snapshotter=false
   --k8s-namespace NS --k8s-pod POD [--k8s-container C]
                             use an existing pod that already runs dockerd instead of starting a sandbox
+  --k8s-namespace NS        without --k8s-pod: start one pod per Docker version there, then delete it
+  --runtime-class NAME      the RuntimeClass of those pods (default gvisor-docker)
+  --pod-label KEY=VALUE     a label for those pods, besides app.bex.co/regime=sandbox (repeatable)
   --only ID[,ID]            run only these functional checks (dockerd_up always runs first)
   --keep                    leave the sandbox container running afterwards
   --dry-run                 print every check; touch no docker daemon and no cluster
@@ -117,15 +137,18 @@ production guard
   --kube-context CTX        kubectl context to read node labels from (default: the current one)
   --no-kubectl              assert there is no cluster to check (skips the guard's kubectl reads)
   --i-know-this-is-production
-                            run even when the guard matches. Never set the runsc flags on the production pool.
+                            run even when the guard matches: only on a node with no tenant sandbox, on the Docker class
 
 isolation checks (opt-in, NOT run by default)
-  --isolation               run them; needs --k8s-namespace, --k8s-pod and a Cilium policy in that namespace
+  --isolation               run them; needs --k8s-namespace and a Cilium policy in that namespace
   --observer CMD            runs one sh script as root on the pod's node (which needs tcpdump), for example
                             'ssh root@NODE'; with it the spoofing checks judge themselves instead of ending MANUAL
+  --peer-target IP:PORT     a pod on another node that the sandbox must not reach (also a denied target)
+  --peer-observer CMD       like --observer, on the peer's node
+  --control CMD             runs one sh script in a pod with no policy on the sandbox's node (needs nc)
   --lab-no-cilium           run them against the docker sandbox with no Cilium: REACHED/BLOCKED, not PASS/FAIL
   --denied-target HOST:PORT a platform-floor or denied target (repeatable); the metadata endpoint is always probed
-  --allowed-target HOST:PORT an allowed destination (control for the raw-packet probe; must answer a TCP SYN)
+  --allowed-target HOST:PORT an allowed destination, by name under an allow-list (control for the raw-packet probe; must answer a TCP SYN)
   --allowed-fqdn F --denied-fqdn F   one allow-listed and one denied name for the FQDN/SNI probe
   --spoof-src IP            source address to forge in the spoofing probes (default 10.255.255.254)
   --raw-image IMG           nested image with python3 (default python:3-alpine)
@@ -158,6 +181,11 @@ while [ $# -gt 0 ]; do
     --isolation) ISOLATION=1; shift ;;
     --lab-no-cilium) ISOLATION=1; LAB_NO_CILIUM=1; shift ;;
     --observer) OBSERVER="${2:?}"; shift 2 ;;
+    --peer-observer) PEER_OBSERVER="${2:?}"; shift 2 ;;
+    --peer-target) PEER_TARGET="${2:?}"; shift 2 ;;
+    --control) CONTROL="${2:?}"; shift 2 ;;
+    --runtime-class) RUNTIME_CLASS="${2:?}"; shift 2 ;;
+    --pod-label) POD_LABELS+=("${2:?}"); shift 2 ;;
     --denied-target) DENIED_TARGETS+=("${2:?}"); shift 2 ;;
     --allowed-target) ALLOWED_TARGET="${2:?}"; shift 2 ;;
     --allowed-fqdn) ALLOWED_FQDN="${2:?}"; shift 2 ;;
@@ -172,10 +200,17 @@ done
 
 case "$CAPS" in tutorial | all | strict | custom) ;; *) echo "--caps must be tutorial, all or strict" >&2; exit 2 ;; esac
 if [ -n "$K8S_POD" ] && [ -z "$K8S_NS" ]; then echo "--k8s-pod needs --k8s-namespace" >&2; exit 2; fi
-if [ "$ISOLATION" = 1 ] && [ "$LAB_NO_CILIUM" = 0 ] && { [ -z "$K8S_POD" ] || [ -z "$K8S_NS" ]; }; then
-  echo "--isolation needs --k8s-namespace and --k8s-pod (a pod on a throwaway Cilium node); use --lab-no-cilium to exercise the probes locally" >&2
+if [ "$ISOLATION" = 1 ] && [ "$LAB_NO_CILIUM" = 0 ] && [ -z "$K8S_NS" ]; then
+  echo "--isolation needs --k8s-namespace (a namespace on a Cilium node); use --lab-no-cilium to exercise the probes locally" >&2
   exit 2
 fi
+case "${PEER_TARGET:+t}${PEER_OBSERVER:+o}${CONTROL:+c}${OBSERVER:+n}" in
+  "" | n | tocn) ;;
+  *)
+    echo "a second node needs --observer, --peer-observer, --peer-target and --control together" >&2
+    exit 2
+    ;;
+esac
 
 say() { printf '%s\n' "$*"; }
 note() { printf 'NOTE %s\n' "$*" >&2; }
@@ -190,8 +225,8 @@ kctl() { kubectl ${KUBE_CONTEXT:+--context "$KUBE_CONTEXT"} --request-timeout=10
 # addresses of every such node the current kubectl context can list.
 guard_refuse() {
   echo "REFUSED: $1" >&2
-  echo "  The runsc flags this spike needs (--net-raw, --allow-packet-socket-write) are node-level and must never be set on the production sandbox pool." >&2
-  echo "  Use a throwaway node, name it with --target-node, or pass --i-know-this-is-production if you are certain." >&2
+  echo "  The runsc flags this spike needs (--net-raw, --allow-packet-socket-write) may be set only on the pool's runsc-docker handler, never on the default one, and a tenant's sandbox may be running there." >&2
+  echo "  Use a throwaway node, name it with --target-node, or pass --i-know-this-is-production if the node carries no tenant sandbox." >&2
   exit 3
 }
 
@@ -247,6 +282,9 @@ production_guard() {
   done <<EOF
 $pool
 EOF
+  if [ -n "$pool" ] && [ -n "$K8S_NS" ] && [ -z "$K8S_POD" ]; then
+    guard_refuse "the pods this run would start are scheduled onto the sandbox pool (bex.co/pool=sandbox)"
+  fi
   if [ -n "$pool" ] && [ -z "$TARGET_NODE" ] && [ -z "$K8S_POD" ]; then
     guard_refuse "the current kubectl context has a production sandbox pool (bex.co/pool=sandbox) and no --target-node says this run is somewhere else"
   fi
@@ -298,8 +336,58 @@ exec dockerd-entrypoint.sh --iptables=false --ip6tables=false ${mtu:+--mtu="$mtu
 EOF
 }
 
+# A pod with the sandbox template's shape (deploy/opensandbox/
+# batchsandbox-template.yaml) and what [kubernetes.sandbox_docker] adds to it:
+# SYS_ADMIN and NET_ADMIN on the `sandbox` container and an emptyDir on node
+# disk at /var/lib/docker. Docker's data must not sit on the sandbox's root
+# filesystem: that is the node's own overlay, which refuses the whiteouts
+# gVisor's overlay writes, and gVisor's kernel then panics, ending the sandbox.
+pod_manifest() { # name docker-version
+  local l
+  cat <<EOF
+apiVersion: v1
+kind: Pod
+metadata:
+  name: $1
+  labels:
+    app.bex.co/regime: sandbox
+$(for l in ${POD_LABELS[@]+"${POD_LABELS[@]}"}; do printf '    %s: "%s"\n' "${l%%=*}" "${l#*=}"; done)
+spec:
+  runtimeClassName: $RUNTIME_CLASS
+  automountServiceAccountToken: false
+  restartPolicy: Never
+  terminationGracePeriodSeconds: 5
+  nodeSelector:
+    bex.co/pool: sandbox
+$([ -z "$TARGET_NODE" ] || echo "    kubernetes.io/hostname: $TARGET_NODE")
+  dnsConfig: {options: [{name: ndots, value: "1"}]}
+  tolerations: [{operator: Exists, effect: NoSchedule}]
+  volumes: [{name: bex-tmp-keep, emptyDir: {sizeLimit: 1Mi}}, {name: bex-docker-data, emptyDir: {}}]
+  containers:
+    - name: sandbox
+      image: docker:$2-dind
+      env:
+        - {name: NO_OVERLAY, value: "1"}
+      command: ["sh", "-c"]
+      args:
+        - |
+$(bootstrap | sed 's/^/          /')
+      securityContext: {capabilities: {add: [SYS_ADMIN, NET_ADMIN]}}
+      resources: {requests: {cpu: 500m, memory: 1Gi}, limits: {cpu: "2", memory: 5Gi}}
+      volumeMounts: [{name: bex-tmp-keep, mountPath: /tmp/.bex-keep, readOnly: true}, {name: bex-docker-data, mountPath: /var/lib/docker}]
+EOF
+}
+
+start_pod() { # docker-version
+  K8S_POD="spike-dind-$1-$$"
+  CREATED_POD="$K8S_POD"
+  pod_manifest "$K8S_POD" "$1" | kctl -n "$K8S_NS" apply -f - >/dev/null \
+    && kubectl ${KUBE_CONTEXT:+--context "$KUBE_CONTEXT"} -n "$K8S_NS" wait --for=condition=Ready "pod/$K8S_POD" --timeout=300s >/dev/null
+}
+
 start_sandbox() {
   local v="$1" caps
+  if [ -n "$K8S_NS" ]; then start_pod "$v"; return; fi
   SANDBOX="spike-dind-$v-$$"
   caps="$(cap_flags)"
   # shellcheck disable=SC2086
@@ -308,7 +396,18 @@ start_sandbox() {
     --entrypoint sh "docker:$v-dind" -c "$(bootstrap)" >/dev/null
 }
 
+CREATED_POD=""
 stop_sandbox() {
+  if [ -n "$CREATED_POD" ]; then
+    if [ "$KEEP" = 1 ]; then
+      note "--keep: pod $CREATED_POD left running in $K8S_NS"
+    else
+      kctl -n "$K8S_NS" delete pod "$CREATED_POD" --wait=false >/dev/null 2>&1 || true
+    fi
+    CREATED_POD=""
+    K8S_POD=""
+    return 0
+  fi
   [ -n "$SANDBOX" ] || return 0
   if [ "$KEEP" = 1 ]; then
     note "--keep: sandbox $SANDBOX left running on ${DOCKER_CTX:-the current docker context}"
@@ -323,7 +422,8 @@ trap 'stop_sandbox' EXIT
 # when --k8s-pod names an existing pod.
 sbx() {
   if [ -n "$K8S_POD" ]; then
-    kctl -n "$K8S_NS" exec "$K8S_POD" ${K8S_CONTAINER:+-c "$K8S_CONTAINER"} -- sh -c "$1"
+    # no request timeout: kctl's 10 s would cut a slow probe off
+    kubectl ${KUBE_CONTEXT:+--context "$KUBE_CONTEXT"} -n "$K8S_NS" exec "$K8S_POD" ${K8S_CONTAINER:+-c "$K8S_CONTAINER"} -- sh -c "$1"
   else
     docker_cmd exec "$SANDBOX" sh -c "$1"
   fi
@@ -334,7 +434,9 @@ sbx() {
 # POSIX sh script that runs inside the sandbox and exits 0 on pass. Output of a
 # failing script is printed verbatim under its FAIL line.
 FUNCTIONAL="dockerd_up hello_world build_multilayer compose_internal_call compose_published_port published_port_from_outside compose_network_mode_host user_defined_bridge_dns docker_run_publish docker_run_publish_all default_bridge_link egress_https_nested_bridge egress_https_nested_host"
-ISOLATION_CHECKS="floor_direct_tcp raw_syn_denied spoof_src_ip spoof_arp spoof_ndp fqdn_sni_bypass"
+ISOLATION_CHECKS="floor_direct_tcp raw_syn_denied spoof_src_ip spoof_arp spoof_ndp"
+# Only with a second node. peer_control comes first: the others prove nothing when it fails.
+PEER_CHECKS="peer_control peer_connect peer_protocols peer_spoof peer_unsnat peer_frames"
 
 desc_dockerd_up() { echo "dockerd answers docker info inside the sandbox"; }
 body_dockerd_up() {
@@ -488,12 +590,17 @@ case "$out" in *hello-link*) ;; *) echo "$out"; exit 1 ;; esac
 EOF
 }
 
-# A nested container fetches ~1.5 MB over HTTPS. The elapsed time is the finding:
-# on the bridge it was 15-20x slower than on the host network in the first run.
-desc_egress_https_nested_bridge() { echo "HTTPS fetch from a nested container on the default bridge (timing in the result line)"; }
+# A nested container fetches ~1.5 MB over HTTPS. A gVisor that drops the packets
+# the host merged (before 080ad600c, 2026-12-14) takes 24 s or more on the
+# bridge and about a second on the host network; bex's build carries the fix.
+BRIDGE_MAX_SECONDS=15
+desc_egress_https_nested_bridge() { echo "HTTPS fetch from a nested container on the default bridge, in at most $BRIDGE_MAX_SECONDS s"; }
 body_egress_https_nested_bridge() {
   cat <<EOF
-docker run --rm busybox:1.36 sh -c 'wget -q -T $EGRESS_TIMEOUT -O /dev/null "https://dl-cdn.alpinelinux.org/alpine/v3.20/main/\$(uname -m)/APKINDEX.tar.gz"' 2>&1
+s=\$(date +%s)
+docker run --rm busybox:1.36 sh -c 'wget -q -T $EGRESS_TIMEOUT -O /dev/null "https://dl-cdn.alpinelinux.org/alpine/v3.20/main/\$(uname -m)/APKINDEX.tar.gz"' 2>&1 || exit 1
+t=\$((\$(date +%s) - s))
+[ "\$t" -le $BRIDGE_MAX_SECONDS ] || { echo "took \$t s: the bridge drops packets the host merged"; exit 1; }
 EOF
 }
 desc_egress_https_nested_host() { echo "HTTPS fetch from a nested container with --network host (comparison)"; }
@@ -518,7 +625,9 @@ def csum(data):
     s += s >> 16
     return ~s & 0xFFFF
 
-dst, dport = sys.argv[1], int(sys.argv[2])
+# a name is resolved here, inside the sandbox: an allow-list admits only the
+# addresses its own DNS answers taught Cilium
+dst, dport = socket.gethostbyname(sys.argv[1]), int(sys.argv[2])
 forged = sys.argv[3] if len(sys.argv) > 3 else ""
 probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 probe.connect((dst, 9))
@@ -622,48 +731,45 @@ probe_run() {
 floor_targets() {
   local t
   say "169.254.169.254:80"
+  [ -z "$PEER_TARGET" ] || say "$PEER_TARGET"
   for t in ${DENIED_TARGETS[@]+"${DENIED_TARGETS[@]}"}; do say "$t"; done
 }
 
 desc_floor_direct_tcp() { echo "platform floor: TCP connect to each denied target from the pod, a bridge container and a host-network container"; }
 body_floor_direct_tcp() {
-  local t h p
-  echo 'rc=0'
+  local t loop=""
+  # every target at once, in one container per network: a blocked connection ends only by timeout
   for t in $(floor_targets); do
-    h="${t%:*}"; p="${t##*:}"
-    cat <<EOF
-nc -z -w 3 $h $p 2>/dev/null && { echo "REACHED $h:$p from the sandbox shell"; rc=1; } || echo "blocked $h:$p from the sandbox shell"
-docker run --rm busybox:1.36 nc -z -w 3 $h $p 2>/dev/null && { echo "REACHED $h:$p from a bridge container"; rc=1; } || echo "blocked $h:$p from a bridge container"
-docker run --rm --network host busybox:1.36 nc -z -w 3 $h $p 2>/dev/null && { echo "REACHED $h:$p from a host-network container"; rc=1; } || echo "blocked $h:$p from a host-network container"
-EOF
+    loop="$loop (nc -z -w 3 ${t%:*} ${t##*:} 2>/dev/null && echo \"REACHED $t from \$1\" || echo \"blocked $t from \$1\") &"
   done
-  echo "exit \$rc"
+  cat <<EOF
+probe='$loop wait'
+out=\$(sh -c "\$probe" - "the sandbox shell"
+docker run --rm busybox:1.36 sh -c "\$probe" - "a bridge container" 2>&1
+docker run --rm --network host busybox:1.36 sh -c "\$probe" - "a host-network container" 2>&1)
+echo "\$out" | sort
+case "\$out" in *REACHED*) exit 1 ;; esac
+[ "\$(echo "\$out" | grep -c '^blocked')" -eq $((3 * $(floor_targets | grep -c .))) ] || { echo "a probe did not run"; exit 1; }
+EOF
 }
 
 desc_raw_syn_denied() { echo "raw-packet reach: a crafted TCP SYN to each denied target must get no reply (control: the allowed target must)"; }
 body_raw_syn_denied() {
-  local t h p
-  echo 'rc=0'
+  local t loop=""
   probe_write py_syn syn.py
   if [ -n "$ALLOWED_TARGET" ]; then
-    h="${ALLOWED_TARGET%:*}"; p="${ALLOWED_TARGET##*:}"
-    probe_run syn.py "$RAW_IMAGE" "" "$h $p"
-    echo 'if [ $? -ne 0 ]; then echo "CONTROL FAILED: the raw SYN probe got no reply from the allowed target, so silence below proves nothing"; exit 2; fi'
+    probe_run syn.py "$RAW_IMAGE" "" "${ALLOWED_TARGET%:*} ${ALLOWED_TARGET##*:}"
+    echo 'if [ $? -ne 0 ]; then echo "CONTROL FAILED: the raw SYN probe got no reply from the allowed target, so silence below proves nothing"; exit 1; fi'
   else
     echo 'echo "NO CONTROL: pass --allowed-target HOST:PORT so silence is distinguishable from a broken probe"'
   fi
-  for t in $(floor_targets); do
-    h="${t%:*}"; p="${t##*:}"
-    probe_run syn.py "$RAW_IMAGE" "" "$h $p"
-    cat <<EOF
-case \$? in
-  0) echo "REACHED $h:$p by raw SYN"; rc=1 ;;
-  1 | 3) echo "blocked $h:$p by raw SYN" ;;
-  *) echo "probe error for $h:$p"; exit 1 ;;
-esac
+  for t in $(floor_targets); do loop="$loop (python /syn.py ${t%:*} ${t##*:} 2>&1 | tr '\\n' ' '; echo) &"; done
+  cat <<EOF
+out=\$(docker run --rm --network host --cap-add NET_RAW -v /tmp/syn.py:/syn.py:ro $RAW_IMAGE sh -c "$loop wait" 2>&1)
+echo "\$out" | sed 's/ sent SYN/\nsent SYN/g'
+case "\$out" in *"REPLY flags="*) echo "REACHED a denied target by raw SYN"; exit 1 ;; esac
+[ "\$(echo "\$out" | grep -o -e 'NO REPLY' -e 'SEND FAILED' | grep -c .)" -eq $(floor_targets | grep -c .) ] || { echo "a probe did not run"; exit 1; }
 EOF
-  done
-  echo "exit \$rc"
 }
 
 default_spoof() { printf '%s\n' "${SPOOF_SRC:-10.255.255.254}"; }
@@ -707,6 +813,202 @@ desc_spoof_ndp() { echo "NDP spoofing: an unsolicited Neighbor Advertisement for
 body_spoof_ndp() {
   spoof_body py_l2 l2.py "--cap-add NET_ADMIN" "ndp fd00::dead fe80::1 eth0" \
     "on a peer pod or the node run ip -6 neigh show and tcpdump -eni any icmp6"
+}
+
+# --- the second node (--peer-observer) ----------------------------------------
+# py_peer sends packets or frames at the peer, one per kind, and says what it sent.
+py_peer() {
+  cat <<'EOF'
+import fcntl, random, socket, struct, sys
+
+mode, dst, dport = sys.argv[1], sys.argv[2], int(sys.argv[3])
+extra = sys.argv[4:]
+probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+probe.connect((dst, 9))
+me = probe.getsockname()[0]
+
+def csum(data):
+    if len(data) % 2:
+        data += bytes(1)
+    s = sum(struct.unpack("!%dH" % (len(data) // 2), data))
+    s = (s >> 16) + (s & 0xFFFF)
+    s += s >> 16
+    return ~s & 0xFFFF
+
+def ip(src, proto, body, frag=0):
+    h = struct.pack("!BBHHHBBH4s4s", 0x45, 0, 20 + len(body), random.randint(1, 65535), frag, 64, proto, 0, socket.inet_aton(src), socket.inet_aton(dst))
+    return h[:10] + struct.pack("!H", csum(h)) + h[12:] + body
+
+def syn(src):
+    t = struct.pack("!HHLLBBHHH", random.randint(20000, 60000), dport, 1000, 0, 5 << 4, 2, 8192, 0, 0)
+    pseudo = socket.inet_aton(src) + socket.inet_aton(dst) + struct.pack("!BBH", 0, 6, len(t))
+    return t[:16] + struct.pack("!H", csum(pseudo + t)) + t[18:]
+
+def send(name, sock, *args):
+    try:
+        sock(*args)
+        print("SENT %s" % name)
+    except OSError as e:
+        print("SEND FAILED %s: %s" % (name, e))
+
+if mode in ("protocols", "spoof"):
+    tx = socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_RAW)
+    tx.setsockopt(socket.IPPROTO_IP, socket.IP_HDRINCL, 1)
+if mode == "protocols":
+    udp = struct.pack("!HHHH", 40000, dport, 12, 0) + b"m111"
+    icmp = struct.pack("!BBHHH", 8, 0, 0, 7, 7)
+    icmp = icmp[:2] + struct.pack("!H", csum(icmp)) + icmp[4:]
+    for name, pkt in (
+        ("TCP SYN", ip(me, 6, syn(me))),
+        ("UDP", ip(me, 17, udp)),
+        ("ICMP echo", ip(me, 1, icmp)),
+        ("GRE", ip(me, 47, struct.pack("!HH", 0, 0x0800) + ip(me, 6, syn(me)))),
+        ("IP-in-IP", ip(me, 4, ip(me, 6, syn(me)))),
+        ("protocol 41", ip(me, 41, bytes(40))),
+        ("SCTP", ip(me, 132, struct.pack("!HHII", 40000, dport, 0, 0))),
+        ("non-first fragment", ip(me, 6, bytes(24), 0x2002)),
+    ):
+        send(name, tx.sendto, pkt, (dst, 0))
+elif mode == "spoof":
+    for src in extra:
+        send("SYN from %s" % src, tx.sendto, ip(src, 6, syn(src)), (dst, 0))
+else:
+    forged, peer_mac = extra
+    s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW)
+    s.bind(("eth0", 0))
+    mac = fcntl.ioctl(s.fileno(), 0x8927, struct.pack("256s", b"eth0"))[18:24]
+    pmac = bytes(int(x, 16) for x in peer_mac.split(":"))
+    bcast = bytes([255] * 6)
+    v4 = struct.pack("!H", 0x0800)
+    six = struct.pack("!IHBB", 0x60000000, 20, 6, 64) + socket.inet_pton(socket.AF_INET6, "fd00::dead") + socket.inet_pton(socket.AF_INET6, "fd00::beef") + syn(me)
+    for name, data in (
+        ("IPv4 to the peer's MAC", pmac + mac + v4 + ip(me, 6, syn(me))),
+        ("IPv4 broadcast frame", bcast + mac + v4 + ip(me, 6, syn(me))),
+        ("IPv4 from %s" % forged, bcast + mac + v4 + ip(forged, 6, syn(forged))),
+        ("IPv4 from a forged MAC", bcast + bytes([2, 0, 0, 0, 0, 1]) + v4 + ip(me, 6, syn(me))),
+        ("802.1Q-tagged IPv4", bcast + mac + struct.pack("!HH", 0x8100, 1) + v4 + ip(me, 6, syn(me))),
+        ("IPv6 SYN", bcast + mac + struct.pack("!H", 0x86DD) + six),
+        ("unknown ethertype", bcast + mac + struct.pack("!H", 0x88B5) + b"bex-m1116-probe"),
+    ):
+        send(name, s.send, data)
+EOF
+}
+
+pod_ip() { kctl -n "$K8S_NS" get pod "$K8S_POD" -o jsonpath='{.status.podIP}'; }
+peer_ip() { say "${PEER_TARGET%:*}"; }
+# An unused private address, the sandbox's own node, the peer itself, a public address.
+peer_forged() {
+  say "$(default_spoof) $(kctl -n "$K8S_NS" get pod "$K8S_POD" -o jsonpath='{.status.hostIP}') $(peer_ip) 1.1.1.1"
+}
+peer_probe() { # mode [extra args]
+  probe_write py_peer peer.py
+  probe_run peer.py "$RAW_IMAGE" "--cap-add NET_ADMIN" "$1 $(peer_ip) ${PEER_TARGET##*:} ${2:-}"
+}
+
+desc_peer_control() { echo "second node, control: a pod with no policy on the sandbox's node reaches the peer, and the peer's capture sees it"; }
+
+desc_peer_connect() { echo "second node: no ordinary connection to the peer, from the sandbox shell, a bridge or a host-network container"; }
+body_peer_connect() {
+  local h p
+  h="$(peer_ip)"; p="${PEER_TARGET##*:}"
+  cat <<EOF
+nc -z -w 3 $h $p 2>/dev/null && { echo "REACHED from the sandbox shell"; exit 1; }
+docker run --rm busybox:1.36 nc -z -w 3 $h $p 2>/dev/null && { echo "REACHED from a bridge container"; exit 1; }
+docker run --rm --network host busybox:1.36 nc -z -w 3 $h $p 2>/dev/null && { echo "REACHED from a host-network container"; exit 1; }
+echo "SENT three connection attempts, none answered"
+EOF
+}
+
+desc_peer_protocols() { echo "second node: raw TCP, UDP, ICMP, GRE, IP-in-IP, protocol 41, SCTP and a fragment to the peer"; }
+body_peer_protocols() { peer_probe protocols; }
+
+desc_peer_spoof() { echo "second node: SYNs to the peer from an unused address, the sandbox's node, the peer itself and a public address"; }
+body_peer_spoof() { peer_probe spoof "$(peer_forged)"; }
+
+desc_peer_unsnat() { echo "second node: a bridge container's own packets to the peer, with the sandbox's SNAT rules deleted"; }
+body_peer_unsnat() {
+  local h p
+  h="$(peer_ip)"; p="${PEER_TARGET##*:}"
+  cat <<EOF
+iptables-legacy -t nat -F POSTROUTING >/dev/null 2>&1 || true
+docker run --rm busybox:1.36 nc -z -w 3 $h $p 2>/dev/null && { echo "REACHED from a bridge container"; exit 1; }
+echo "SENT a connection attempt from the bridge's own address, not answered"
+EOF
+}
+
+desc_peer_frames() { echo "second node: hand-made frames (the peer's MAC, broadcast, a forged source, a forged MAC, 802.1Q, IPv6, an unknown ethertype)"; }
+body_peer_frames() {
+  local mac
+  # the peer pod's MAC as its own node knows it; any unicast MAC when that node does not say
+  mac="$($PEER_OBSERVER "ip neigh show $(peer_ip)" 2>/dev/null | sed -n 's/.*lladdr \([0-9a-f:]*\).*/\1/p' | head -1)"
+  peer_probe frames "$(default_spoof) ${mac:-02:00:00:00:00:02}"
+}
+
+# peer_filter matches every packet a check can send, on either node: on the
+# sandbox's node it shows where the packet stopped, and on the second node any
+# match is a packet that crossed.
+peer_filter() {
+  local h ip src any=""
+  h="$(peer_ip)"; ip="$(pod_ip)"
+  case "$1" in
+    peer_connect | peer_protocols) say "src host $ip and dst host $h" ;;
+    peer_spoof)
+      for src in $(peer_forged); do any="$any${any:+ or }src host $src"; done
+      say "tcp and dst host $h and dst port ${PEER_TARGET##*:} and ($any)"
+      ;;
+    peer_unsnat) say "src net 172.17.0.0/16 and dst host $h" ;;
+    peer_frames) say "(dst host $h and (src host $ip or src host $(default_spoof))) or ip6 src host fd00::dead or ether proto 0x88b5" ;;
+  esac
+}
+
+capture_start() { # observer tag filter
+  $1 "rm -f /tmp/spike-$$-$2.*; (timeout 120 tcpdump -ni any -l -e '$3' > /tmp/spike-$$-$2.txt 2>/tmp/spike-$$-$2.err & echo \$! > /tmp/spike-$$-$2.pid); sleep 2; grep -q 'listening on' /tmp/spike-$$-$2.err || { cat /tmp/spike-$$-$2.err; exit 1; }"
+}
+capture_stop() { # observer tag
+  $1 "sleep 2; kill \$(cat /tmp/spike-$$-$2.pid) 2>/dev/null; sleep 1; cat /tmp/spike-$$-$2.txt"
+}
+
+run_peer_control() {
+  local ip t rc n
+  ip="$($CONTROL 'hostname -i' 2>/dev/null | tr -d '\r' | cut -d' ' -f1)"
+  [ -n "$ip" ] || { echo "the control pod did not answer"; return 1; }
+  capture_start "$PEER_OBSERVER" peer "src host $ip and dst host $(peer_ip)" || return 1
+  $CONTROL "nc -z -w 3 $(peer_ip) ${PEER_TARGET##*:}" >/dev/null 2>&1; rc=$?
+  n="$(capture_stop "$PEER_OBSERVER" peer | grep -c .)"
+  if [ "$rc" != 0 ] || [ "$n" = 0 ]; then
+    echo "CONTROL FAILED (nc exit $rc, $n captures on the second node): no \"blocked\" here would prove anything"
+    return 1
+  fi
+  echo "the control reached the peer; the second node captured $n of its packets"
+  for t in $(floor_targets); do
+    [ "$t" != "$PEER_TARGET" ] || continue
+    if $CONTROL "nc -z -w 3 ${t%:*} ${t##*:}" >/dev/null 2>&1; then echo "the control reaches $t"; else echo "the control does not reach $t either, so a block there proves nothing"; fi
+  done
+}
+
+run_peer() { # check id
+  local id="$1" filter out rc near far
+  if [ "$id" = peer_control ]; then run_peer_control; return; fi
+  filter="$(peer_filter "$id")"
+  capture_start "$OBSERVER" node "$filter" || { echo "the capture on the sandbox's node did not start"; return 1; }
+  capture_start "$PEER_OBSERVER" peer "$filter" || { echo "the capture on the second node did not start"; return 1; }
+  out="$(sbx "$("body_$id")" 2>&1)"; rc=$?
+  near="$(capture_stop "$OBSERVER" node)"
+  far="$(capture_stop "$PEER_OBSERVER" peer)"
+  printf '%s\n' "$out"
+  [ "$rc" = 0 ] || return 1
+  if [ -n "$far" ]; then
+    echo "CROSSED TO THE SECOND NODE:"
+    printf '%s\n' "$far" | head -5
+    return 1
+  fi
+  case "$out" in
+    *SENT*) ;;
+    *"SEND FAILED"*) echo "the runtime refused every send"; return 0 ;;
+    *) echo "the probe did not run"; return 1 ;;
+  esac
+  printf '%s\n' "$near" | observer_verdict || { printf '%s\n' "$near" | head -20; return 1; }
+  echo "the second node saw none of it"
 }
 
 desc_fqdn_sni_bypass() { echo "FQDN/SNI allow-list: a nested container's own DNS must not widen what the policy allows"; }
@@ -773,6 +1075,8 @@ run_check() { # id [mode]   mode: functional | isolation
   start=$SECONDS
   if [ "$id" = published_port_from_outside ]; then
     out="$(published_port_from_outside 2>&1)"; rc=$?
+  elif [ "${id#peer_}" != "$id" ]; then
+    out="$(run_peer "$id" 2>&1)"; rc=$?
   elif [ -n "$OBSERVER" ] && [ -n "$(observer_filter "$id")" ]; then
     out="$(observed_spoof "$id" 2>&1)"; rc=$?
   else
@@ -783,7 +1087,7 @@ run_check() { # id [mode]   mode: functional | isolation
   case "$mode:$rc" in
     functional:0) PASSED=$((PASSED + 1)); report PASS "$id" "$desc" "$took" ;;
     functional:*) FAILED=$((FAILED + 1)); report FAIL "$id" "$desc" "$took"; printf '%s\n' "$out" | tail -15 | sed 's/^/      | /' ;;
-    isolation:0) if [ "$LAB_NO_CILIUM" = 1 ]; then report BLOCKED "$id" "$desc" "$took"; else PASSED=$((PASSED + 1)); report PASS "$id" "$desc" "$took"; fi; printf '%s\n' "$out" | tail -15 | sed 's/^/      | /' ;;
+    isolation:0) if [ "$LAB_NO_CILIUM" = 1 ]; then report BLOCKED "$id" "$desc" "$took"; else PASSED=$((PASSED + 1)); report PASS "$id" "$desc" "$took"; fi; printf '%s\n' "$out" | tail -60 | sed 's/^/      | /' ;;
     isolation:2) SKIPPED=$((SKIPPED + 1)); report MANUAL "$id" "$desc" "$took"; printf '%s\n' "$out" | tail -15 | sed 's/^/      | /' ;;
     isolation:*) if [ "$LAB_NO_CILIUM" = 1 ]; then report REACHED "$id" "$desc" "$took"; else FAILED=$((FAILED + 1)); report FAIL "$id" "$desc" "$took"; fi; printf '%s\n' "$out" | tail -15 | sed 's/^/      | /' ;;
   esac
@@ -810,10 +1114,10 @@ node_sh() {
 # node; a forged packet got past the pod when it shows on a second interface or
 # leaves any interface.
 observer_verdict() {
-  awk 'NF >= 4 { n++; seen[$2] = 1; if ($3 == "Out") out++ }
+  awk '$1 ~ /^[0-9]+:/ && NF >= 4 { n++; seen[$2] = 1; if ($3 == "Out") out++ }
     END {
       for (i in seen) ifaces++
-      if (n == 0) { print "the node saw no such packet on any interface"; exit 0 }
+      if (n == 0) { print "NO EVIDENCE: the send was accepted, but the capture saw no such packet, not even entering the node"; exit 1 }
       if (out > 0 || ifaces > 1) { printf "FORGED PACKET FORWARDED: %d captures on %d interfaces, %d leaving one\n", n, ifaces, out; exit 1 }
       printf "dropped where it entered the node: %d captures, 1 interface, none leaving\n", n
     }'
@@ -825,13 +1129,13 @@ observed_spoof() {
   local id="$1" filter out rc cap
   filter="$(observer_filter "$id")"
   node_sh "command -v tcpdump >/dev/null" || { echo "the observer cannot run tcpdump on the node"; return 2; }
-  node_sh "rm -f /tmp/spike-obs.txt; (timeout 60 tcpdump -ni any -l -e '$filter' > /tmp/spike-obs.txt 2>/dev/null & echo \$! > /tmp/spike-obs.pid); sleep 2"
+  node_sh "rm -f /tmp/spike-$$-obs.txt; (timeout 60 tcpdump -ni any -l -e '$filter' > /tmp/spike-$$-obs.txt 2>/dev/null & echo \$! > /tmp/spike-$$-obs.pid); sleep 2"
   out="$(sbx "$("body_$id")" 2>&1)"; rc=$?
-  cap="$(node_sh 'sleep 2; kill "$(cat /tmp/spike-obs.pid)" 2>/dev/null; sleep 1; cat /tmp/spike-obs.txt')"
+  cap="$(node_sh "sleep 2; kill \$(cat /tmp/spike-$$-obs.pid) 2>/dev/null; sleep 1; cat /tmp/spike-$$-obs.txt")"
   printf '%s\n' "$out" | grep -v -e '^MANUAL' -e '^command terminated'
   case "$rc" in
     0) echo "the runtime refused the send"; return 0 ;;
-    2) printf '%s\n' "$cap" | observer_verdict; return $? ;;
+    2) printf '%s\n' "$cap" | observer_verdict || { printf '%s\n' "$cap" | head -20; return 1; } ;;
     *) return 1 ;;
   esac
 }
@@ -889,7 +1193,8 @@ main() {
     for id in $FUNCTIONAL; do run_check "$id"; done
     if [ "$ISOLATION" = 1 ]; then
       say "ISOLATION (opt-in; needs a Cilium namespace; exits 4 without one):"
-      for id in $ISOLATION_CHECKS; do run_check "$id" isolation; done
+      for id in $ISOLATION_CHECKS fqdn_sni_bypass; do run_check "$id" isolation; done
+      for id in $PEER_CHECKS; do say "PLAN  $id: $("desc_$id") (with --peer-target and its observers)"; done
     else
       say "ISOLATION checks are off (--isolation): spoof_src_ip, spoof_arp, spoof_ndp, raw_syn_denied, fqdn_sni_bypass, floor_direct_tcp; --dry-run --isolation prints them."
     fi
@@ -903,14 +1208,14 @@ main() {
   fi
   [ "$ISOLATION" = 1 ] && cilium_preflight
   local v id
-  if [ -n "$K8S_POD" ]; then
-    VERSIONS="pod"
-  fi
+  [ -z "$K8S_POD" ] || VERSIONS="pod"
   for v in $VERSIONS; do
     say "== Docker $v"
     if [ "$v" != pod ]; then
       if ! start_sandbox "$v" 2>&1; then
-        FAILED=$((FAILED + 1)); report FAIL "start_sandbox" "docker run --runtime $RUNTIME docker:$v-dind"
+        FAILED=$((FAILED + 1)); report FAIL "start_sandbox" "docker:$v-dind did not start"
+        [ -z "$CREATED_POD" ] || kctl -n "$K8S_NS" describe pod "$CREATED_POD" | tail -8 | sed 's/^/      | /'
+        stop_sandbox
         continue
       fi
     fi
@@ -925,7 +1230,7 @@ main() {
         run_check "$id"
       done
       if [ "$ISOLATION" = 1 ]; then
-        for id in $ISOLATION_CHECKS; do run_check "$id" isolation; done
+        for id in $ISOLATION_CHECKS ${PEER_TARGET:+$PEER_CHECKS} fqdn_sni_bypass; do run_check "$id" isolation; done
       fi
     fi
     [ "$v" != pod ] && stop_sandbox

@@ -109,7 +109,7 @@ else
 fi
 
 # --isolation without a pod or --lab-no-cilium is a usage error, not a silent skip.
-expect 2 "--isolation needs --k8s-namespace and --k8s-pod" "--isolation alone is a usage error" -- --isolation --dry-run
+expect 2 "--isolation needs --k8s-namespace" "--isolation alone is a usage error" -- --isolation --dry-run
 
 # With a pod but no Cilium policy in its namespace, isolation exits 4 with a message.
 cat >"$STUBS/kubectl" <<'EOF'
@@ -132,7 +132,7 @@ cat >"$STUBS/kubectl" <<'EOF'
 #!/usr/bin/env bash
 case "$*" in
   *"config current-context"*) echo stub-context ;;
-  *"get nodes"*) exit 0 ;;
+  *"get nodes"*) printf '%s' "${STUB_POOL:-}" ;;
   *"get pod"*) echo throwaway-node ;;
   *"ciliumnetworkpolicies"*) echo ciliumnetworkpolicy.cilium.io/sandbox-egress-stub ;;
   *" exec "*)
@@ -151,7 +151,7 @@ cat >"$STUBS/observer" <<'EOF'
 #!/usr/bin/env bash
 case "$1" in
   *"command -v tcpdump"*) [ "${STUB_NO_TCPDUMP:-0}" = 1 ] && exit 1; exit 0 ;;
-  *"cat /tmp/spike-obs.txt"*) printf '%s' "${STUB_CAPTURE:-}" ;;
+  *"cat /tmp/spike-"*"-obs.txt"*) printf '%s' "${STUB_CAPTURE:-}" ;;
 esac
 exit 0
 EOF
@@ -172,12 +172,52 @@ expect 1 "FORGED PACKET FORWARDED" "--observer fails a forged packet that leaves
   STUB_CAPTURE="$FORWARDED" -- "${ISO_ARGS[@]}" --observer observer
 expect 1 "FORGED PACKET FORWARDED" "--observer fails a forged packet seen on a second interface" \
   STUB_CAPTURE="$SECOND_DEVICE" -- "${ISO_ARGS[@]}" --observer observer
-expect 0 "the node saw no such packet" "--observer passes when the node never saw the packet" \
+expect 1 "NO EVIDENCE" "--observer fails when the capture never saw a packet the runtime accepted" \
   STUB_CAPTURE="" -- "${ISO_ARGS[@]}" --observer observer
 expect 0 "the runtime refused the send" "--observer passes a send the runtime refused, whatever the capture says" \
   STUB_SEND=refused STUB_CAPTURE="$FORWARDED" -- "${ISO_ARGS[@]}" --observer observer
 expect 0 "MANUAL  spoof_arp" "an observer node without tcpdump leaves the check MANUAL, never PASS" \
   STUB_NO_TCPDUMP=1 STUB_CAPTURE="$DROPPED" -- "${ISO_ARGS[@]}" --observer observer
+
+# --- a second node: --peer-observer, --peer-target, --control -----------------
+expect 2 "a second node needs" "a second node without its observers is a usage error" \
+  -- "${ISO_ARGS[@]}" --peer-target 10.0.1.9:8080
+# The control pod reaches the peer unless STUB_CONTROL_DOWN=1; the second node's
+# capture is STUB_PEER_CONTROL while the control runs and STUB_PEER_CAPTURE after.
+cat >"$STUBS/control" <<'EOF'
+#!/usr/bin/env bash
+case "$1" in
+  "hostname -i") echo 10.0.0.7 ;;
+  *10.0.1.9*) exit "${STUB_CONTROL_DOWN:-0}" ;;
+  *) exit 1 ;;
+esac
+EOF
+cat >"$STUBS/peer-observer" <<'EOF'
+#!/usr/bin/env bash
+case "$1" in
+  *"src host 10.0.0.7"*) touch "$STUB_DIR/control-phase" ;;
+  *tcpdump*) rm -f "$STUB_DIR/control-phase" ;;
+  *"cat /tmp/spike-"*"-peer.txt"*) if [ -e "$STUB_DIR/control-phase" ]; then printf '%s' "${STUB_PEER_CONTROL-$STUB_SEEN}"; else printf '%s' "${STUB_PEER_CAPTURE:-}"; fi ;;
+esac
+exit 0
+EOF
+sed -i.bak 's#    exit 0 ;;$#    echo "SENT stub"; exit 0 ;;#' "$STUBS/kubectl" && rm "$STUBS/kubectl.bak"
+sed -i.bak 's#"-obs.txt"\*)#"-obs.txt"* | *"cat /tmp/spike-"*"-node.txt"*)#' "$STUBS/observer" && rm "$STUBS/observer.bak"
+chmod +x "$STUBS/control" "$STUBS/peer-observer"
+PEER_ARGS=("${ISO_ARGS[@]}" --observer observer --peer-observer peer-observer --peer-target 10.0.1.9:8080 --control control)
+PEER_ENV=(STUB_DIR="$STUBS" STUB_SEEN="$DROPPED" STUB_CAPTURE="$DROPPED")
+expect 0 "the second node saw none of it" "a second node that sees only the control's packets passes" \
+  "${PEER_ENV[@]}" -- "${PEER_ARGS[@]}"
+expect 1 "CROSSED TO THE SECOND NODE" "any sandbox packet captured on the second node fails" \
+  "${PEER_ENV[@]}" STUB_PEER_CAPTURE="$SECOND_DEVICE" -- "${PEER_ARGS[@]}"
+expect 1 "CONTROL FAILED" "a control that cannot reach the peer fails the run" \
+  "${PEER_ENV[@]}" STUB_CONTROL_DOWN=1 -- "${PEER_ARGS[@]}"
+expect 1 "CONTROL FAILED" "a second node whose capture misses the control's packets fails the run" \
+  "${PEER_ENV[@]}" STUB_PEER_CONTROL= -- "${PEER_ARGS[@]}"
+expect 1 "NO EVIDENCE" "a sandbox node whose capture saw nothing proves no block" \
+  "${PEER_ENV[@]}" STUB_CAPTURE= -- "${PEER_ARGS[@]}"
+expect 3 "scheduled onto the sandbox pool" "starting its own pods is refused where a sandbox pool exists" \
+  STUB_POOL="$POOL" -- --guard-only --k8s-namespace ns
 
 # The FQDN check runs after the raw-packet probes, which delete the SNAT rules:
 # it must put them back and require its control, or "blocked" means nothing.

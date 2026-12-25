@@ -78,6 +78,7 @@ cleanup() {
   $sudo umount -l "$nfs" 2>/dev/null
   [ "$no_nfs" = 1 ] || $sudo exportfs -u "127.0.0.1:$store" 2>/dev/null
   $sudo umount -l "$store" 2>/dev/null
+  $sudo umount -l "$state/null-netns" 2>/dev/null # runsc's empty network namespace
   $sudo rm -rf "$tmp"
 }
 trap cleanup EXIT

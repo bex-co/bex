@@ -237,8 +237,8 @@ spec:
       # digests pinned in THIS repository — never against checksum files
       # co-fetched from the same origin (a compromised release bucket/publisher
       # would replace binary + checksum together).
-      # w4/m545 and w4/m574: the pool runs gVisor release-20260622.0 plus
-      # bex's line discipline fixes, so that a PTY handles typed input as
+      # w4/m545, w4/m574 and w4/m598: the pool runs gVisor release-20261102.0
+      # plus bex's line discipline fixes, so that a PTY handles typed input as
       # Linux does: Ctrl-C echoes "^C" and throws away the typed line, Ctrl-U
       # erases it, Ctrl-V, Ctrl-R, ECHONL and Ctrl-S/Ctrl-Q work, and a
       # disabled control character matches no input (stock gVisor did none of
@@ -247,36 +247,37 @@ spec:
       # sandboxes sharing a filesystem exclude each other with flock(2) and
       # fcntl(2) as Render's shared filesystems do (stock gVisor keeps every
       # lock inside one sandbox; ADR104 § Shared filesystems).
-      # Source: github.com/bex-co/gvisor branch
-      # bex/release-20260622.0-host-file-locks at 7f6f50dad92f, which is
-      # bex.3's tree (bex/release-20260622.0-echo-signal-chars at e90ac895d)
-      # plus the lock change. runsc was built with `go build` from the
-      # go-branch tree of that source (GitHub had disabled Actions on the
-      # fork), as the release notes of release-20260622.0-bex.4 say
-      # (runsc --version: 7f6f50dad92f). The shim is release-20260622.0-bex.1's,
-      # built by the fork's CI (run 44955648773).
-      # .github/workflows/sandbox-runsc-pty.yml runs a PTY probe and
-      # sandbox-runsc-sfs.yml a shared-filesystem probe under the binary this
+      # w9-routine/m1116: 20261102.0 is the release that runs Docker 29 in a
+      # sandbox (20260622.0 does not; ADR104 D6). Upstream 080ad600c
+      # (2026-12-14) is backported onto it: without it a container on Docker's
+      # bridge downloads at a few KB/s, because gVisor drops the packets the
+      # node's network card merged.
+      # Source: github.com/bex-co/gvisor branch bex/release-20261102.0 (the
+      # tag plus the changes above); the binaries are built with `go build`
+      # from that source's go-branch tree, as the notes of
+      # release-20261102.0-bex.1 say, and two clean builds gave these bytes.
+      # A release is eight files since 2026-11: runsc runs its sentry and other
+      # helpers from gvisor-bin/ beside it. They ship as one archive, so one
+      # pinned digest covers all of them; gvisor-bin/SHA512SUMS inside it is
+      # what the gate below checks the installed files against.
+      # .github/workflows/sandbox-runsc-pty.yml runs a PTY probe,
+      # sandbox-runsc-sfs.yml a shared-filesystem probe and
+      # sandbox-runsc-docker.yml Docker 27, 28 and 29 under the binaries this
       # item installs, so a gVisor change that loses any of these turns red
-      # before the pool rolls onto it. Return to a stock release,
-      # from https://storage.googleapis.com/gvisor/releases/release/<version>/${ARCH},
-      # once one carries the fixes.
+      # before the pool rolls onto it.
       # x86_64 is the only architecture this pool runs (cpx and cx). The
       # download retries a few times; the gate after the containerd config
       # below is what makes a wrong arch, a failed download or a digest
       # mismatch fatal (w9/074).
-      # When changing the gVisor build, verify the new binaries (upstream's
-      # versioned .sha512 files for a stock release, the fork's build log for
-      # a bex build) and update the two pinned digests in the same commit.
-      - ARCH=$(uname -m); GVURL="https://github.com/bex-co/gvisor/releases/download/release-20260622.0-bex.4";
-        RUNSC_SHA512=61f3b07cd3c4fbf1f6e98479f1faba40878ea584b1ca4b4d575f28ee0566620cd86b2c7fa061505cd9cc41e5865f247c162994e6ce8bd540b7b012b47b41f1bd;
-        SHIM_SHA512=6670b23959486010b727143678d6c3d915b00c83efa4bd5642600efcbc071072747e4bd2d6bd8dedce279c871be4233f427d7f855d1c94f3770616cc92d4049a;
-        for attempt in 1 2 3 4 5; do cd /tmp && rm -f runsc containerd-shim-runsc-v1 &&
-        wget -q -T 60 "${GVURL}/runsc" "${GVURL}/containerd-shim-runsc-v1" && break;
+      # When changing the gVisor build, take the archive's digest from the
+      # build, never from the release page, and update it here in one commit.
+      - ARCH=$(uname -m); GVURL="https://github.com/bex-co/gvisor/releases/download/release-20261102.0-bex.1";
+        GVISOR_SHA512=3f3681e5ef3ad3cd4195fccc6608c2e4ab19311f489e74c1f65b39a9f21d054768a4bfc842c229ecfd476379340062ec41ed9a9163a84e172917f8d5283cd3d3;
+        for attempt in 1 2 3 4 5; do cd /tmp && rm -f gvisor-x86_64.tar.gz &&
+        wget -q -T 60 "${GVURL}/gvisor-x86_64.tar.gz" && break;
         sleep $((attempt * 10)); done;
-        test "$ARCH" = x86_64 && echo "$RUNSC_SHA512  runsc" | sha512sum -c - &&
-        echo "$SHIM_SHA512  containerd-shim-runsc-v1" | sha512sum -c - &&
-        chmod a+rx runsc containerd-shim-runsc-v1 && cp runsc containerd-shim-runsc-v1 /usr/local/bin/
+        test "$ARCH" = x86_64 && echo "$GVISOR_SHA512  gvisor-x86_64.tar.gz" | sha512sum -c - &&
+        tar -xzf gvisor-x86_64.tar.gz -C /usr/local/bin/
       # w3/m42 (ADR042 D5): disable runsc's default memory-backed rootfs
       # overlay. With the overlay on, tenant filesystem writes live only inside
       # the gVisor sandbox and never reach the host containerd rw layer, so the
@@ -284,22 +285,34 @@ spec:
       # all work. overlay2=none writes through the gofer to the real rw layer —
       # slower FS I/O, correct hibernation.
       - printf '[runsc_config]\n  overlay2 = "none"\n' > /etc/containerd/runsc.toml
+      # w9-routine/m1116 (ADR104 D6): the Docker sandbox class. A nested dockerd
+      # needs raw sockets (net-raw) and, for Docker 28, writes to packet sockets
+      # (allow-packet-socket-write). Both widen only what a sandbox may send;
+      # Cilium drops what it forges at the pod's own device. They belong to this
+      # handler alone: the runsc handler above keeps refusing every raw socket.
+      - printf '[runsc_config]\n  overlay2 = "none"\n  net-raw = "true"\n  allow-packet-socket-write = "true"\n' > /etc/containerd/runsc-docker.toml
       - printf '\n[plugins.'"'"'io.containerd.cri.v1.runtime'"'"'.containerd.runtimes.runsc]\n  runtime_type
         = '"'"'io.containerd.runsc.v1'"'"'\n[plugins.'"'"'io.containerd.cri.v1.runtime'"'"'.containerd.runtimes.runsc.options]\n  TypeUrl
         = '"'"'io.containerd.runsc.v1.options'"'"'\n  ConfigPath = '"'"'/etc/containerd/runsc.toml'"'"'\n'
+        >> /etc/containerd/config.toml
+      - printf '\n[plugins.'"'"'io.containerd.cri.v1.runtime'"'"'.containerd.runtimes.runsc-docker]\n  runtime_type
+        = '"'"'io.containerd.runsc.v1'"'"'\n[plugins.'"'"'io.containerd.cri.v1.runtime'"'"'.containerd.runtimes.runsc-docker.options]\n  TypeUrl
+        = '"'"'io.containerd.runsc.v1.options'"'"'\n  ConfigPath = '"'"'/etc/containerd/runsc-docker.toml'"'"'\n'
         >> /etc/containerd/config.toml
       # w9/074 gVisor gate. cloud-init runs every runcmd item from one /bin/sh
       # script without -e, and CAPI appends `kubeadm join` as the next item
       # (bootstrap/kubeadm/pkg/cloudinit/node.go), so a failing check above
       # does NOT stop the join: a node once joined with no runsc and every
       # agent sandbox failed (2026-11-04). This item exits the script before
-      # the join unless both binaries are installed with their pinned digests
-      # and containerd is configured for them; the bex-sandbox
+      # the join unless every gVisor file is the pinned archive's and containerd
+      # is configured for both handlers; the bex-sandbox
       # MachineHealthCheck then replaces the machine.
-      - test -x /usr/local/bin/runsc && test -x /usr/local/bin/containerd-shim-runsc-v1 &&
-        echo "$RUNSC_SHA512  /usr/local/bin/runsc" | sha512sum -c - &&
-        echo "$SHIM_SHA512  /usr/local/bin/containerd-shim-runsc-v1" | sha512sum -c - &&
-        grep -q runtimes.runsc /etc/containerd/config.toml && grep -q runsc.toml /etc/containerd/config.toml ||
+      - echo "$GVISOR_SHA512  /tmp/gvisor-x86_64.tar.gz" | sha512sum -c - &&
+        tar -xzOf /tmp/gvisor-x86_64.tar.gz gvisor-bin/SHA512SUMS | (cd /usr/local/bin/ && sha512sum -c -) &&
+        test -x /usr/local/bin/runsc && test -x /usr/local/bin/containerd-shim-runsc-v1 &&
+        grep -q 'runtimes.runsc]' /etc/containerd/config.toml && grep -q /runsc.toml /etc/containerd/config.toml &&
+        grep -q 'runtimes.runsc-docker]' /etc/containerd/config.toml && grep -q /runsc-docker.toml /etc/containerd/config.toml &&
+        grep -q net-raw /etc/containerd/runsc-docker.toml && ! grep -q -e net-raw -e packet-socket /etc/containerd/runsc.toml ||
         { echo "bex gVisor bootstrap gate failed, not joining the cluster" >&2; exit 1; }
       - mkdir -p /etc/containerd/certs.d/zot.bex-registry.svc:5000 /etc/containerd/certs.d/zot.local:5000
       - printf 'server = "http://127.0.0.1:30500"\n[host."http://127.0.0.1:30500"]\n  skip_verify

@@ -4,15 +4,14 @@ name: sandbox runsc (shared filesystems)
 # filesystem must see each other's files, exclude each other with flock(2) and
 # fcntl(2) locks as Render documents ("file locks coordinate access across
 # sandboxes"), hit ENOSPC at the quota, and leave the data behind them. Stock
-# gVisor keeps file locks inside one sandbox, so this needs bex's runsc
-# (release-20260622.0-bex.4 on). This runs two sandboxes under the exact runsc
-# the sandbox pool installs (URL + pinned digests from sandbox-pool.yaml) over
-# the production path (an XFS store with project quotas, exported by the
-# kernel's NFS server, NFS-mounted on the host, bind-mounted into each
-# sandbox), so a
-# gVisor bump or a runsc_config change that loses any of it turns red before
-# the pool rolls onto it. A manual run can try a candidate runsc before it is
-# pinned. The pool's runsc is x86_64 only, hence ubuntu-latest.
+# gVisor keeps file locks inside one sandbox, so this needs bex's runsc. This
+# runs two sandboxes under the exact runsc the sandbox pool installs (URL +
+# pinned digest from sandbox-pool.yaml) over the production path (an XFS store
+# with project quotas, exported by the kernel's NFS server, NFS-mounted on the
+# host, bind-mounted into each sandbox), so a gVisor bump or a runsc_config
+# change that loses any of it turns red before the pool rolls onto it. A manual
+# run can try a candidate archive before it is pinned. The pool's runsc is
+# x86_64 only, hence ubuntu-latest.
 # Run locally on Linux x86_64 with: bash scripts/sandbox-runsc-sfs-check.sh
 on:
   pull_request:
@@ -30,12 +29,12 @@ on:
       - ".github/workflows/sandbox-runsc-sfs.yml"
   workflow_dispatch:
     inputs:
-      runsc_url:
-        description: "A candidate runsc to check instead of the pool's (x86_64); empty for the pool's"
+      gvisor_url:
+        description: "A candidate gVisor archive to check instead of the pool's (x86_64 .tar.gz with runsc and gvisor-bin/); empty for the pool's"
         required: false
         default: ""
-      runsc_sha512:
-        description: "The candidate's SHA-512 (required with runsc_url)"
+      gvisor_sha512:
+        description: "The candidate's SHA-512 (required with gvisor_url)"
         required: false
         default: ""
 
@@ -66,15 +65,15 @@ jobs:
             nfs-kernel-server nfs-common xfsprogs
       - name: the pool's runsc shares a filesystem between sandboxes with locks, quota and lasting data
         env:
-          RUNSC_URL: ${{ inputs.runsc_url }}
-          RUNSC_SHA512: ${{ inputs.runsc_sha512 }}
+          GVISOR_URL: ${{ inputs.gvisor_url }}
+          GVISOR_SHA512: ${{ inputs.gvisor_sha512 }}
         run: |
           args=()
-          if [ -n "${RUNSC_URL:-}" ]; then
-            [ -n "${RUNSC_SHA512:-}" ] || { echo "runsc_sha512 is required with runsc_url" >&2; exit 2; }
-            wget -q -T 60 -O "$RUNNER_TEMP/runsc" "$RUNSC_URL"
-            echo "$RUNSC_SHA512  $RUNNER_TEMP/runsc" | sha512sum -c -
-            chmod a+rx "$RUNNER_TEMP/runsc"
-            args=(--runsc "$RUNNER_TEMP/runsc")
+          if [ -n "${GVISOR_URL:-}" ]; then
+            [ -n "${GVISOR_SHA512:-}" ] || { echo "gvisor_sha512 is required with gvisor_url" >&2; exit 2; }
+            wget -q -T 60 -O "$RUNNER_TEMP/gvisor.tar.gz" "$GVISOR_URL"
+            echo "$GVISOR_SHA512  $RUNNER_TEMP/gvisor.tar.gz" | sha512sum -c -
+            mkdir "$RUNNER_TEMP/gvisor" && tar -xzf "$RUNNER_TEMP/gvisor.tar.gz" -C "$RUNNER_TEMP/gvisor"
+            args=(--runsc "$RUNNER_TEMP/gvisor/runsc")
           fi
           bash scripts/sandbox-runsc-sfs-check.sh "${args[@]}"

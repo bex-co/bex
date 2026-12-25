@@ -69,6 +69,7 @@
   - Kata adds nothing to the server's speed, only the microVM boundary.
 - **Cost meanwhile.** The AX42-1 bills by the hour, at up to $119 a month, until it is cancelled.
 - **Next, on continue:**
+  - **First, before a host is provisioned from `sandbox-metal.yaml`:** copy the Cloud pool's gVisor install item, `runsc-docker` handler and gate into it. w9-routine/m1116 moved the Cloud pool to `release-20261102.0-bex.1` with a Docker class, and left the metal template on `release-20260622.0-bex.4`, which `scripts/clusterapi-validate.sh` allows only until then (`metal_waiting`).
   - Apply the MTU choice, then re-run the full-size do-not-fragment ping both ways and close t004.
   - t007 maps the `bex-sandbox` handler to Cloud Hypervisor on the AX42-1 and to runsc on the Cloud node. Its RuntimeClass overhead must be at least 1 GiB (t006).
   - The Cloud node's bootstrap change needs a surge-first roll of `bex-sandbox`. That `cpx42` surge needs 8 of the project's 80 shared vCPUs (w5/m988).

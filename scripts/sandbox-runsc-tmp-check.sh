@@ -52,7 +52,8 @@ done
 sudo=""
 [ "$(id -u)" = 0 ] || sudo=sudo
 tmp="$(mktemp -d)"
-trap '$sudo rm -rf "$tmp"' EXIT
+# runsc bind-mounts an empty network namespace in its state directory
+trap '$sudo umount -l "$tmp/state/null-netns" 2>/dev/null || true; $sudo rm -rf "$tmp"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 # shellcheck source=scripts/lib/sandbox-pool-runsc.sh

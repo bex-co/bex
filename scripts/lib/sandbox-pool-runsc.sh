@@ -6,10 +6,14 @@
 #
 # install_pool_runsc MANIFEST DIR — runs the pool's own gVisor install item
 # with its destination redirected into DIR, so the download URL and the pinned
-# SHA-512 digests are exactly the pool's; leaves DIR/bin/runsc.
+# SHA-512 digest are exactly the pool's; leaves DIR/bin/runsc with its helpers
+# in DIR/bin/gvisor-bin.
 #
 # pool_runsc_overlay2 MANIFEST — prints the overlay2 value the pool writes to
-# its runsc_config.
+# its default handler's runsc_config.
+#
+# pool_runsc_flags MANIFEST HANDLER — prints that handler's whole runsc_config
+# as runsc flags, one per line (HANDLER is runsc or runsc-docker).
 install_pool_runsc() {
   local manifest="$1" dir="$2"
   mkdir -p "$dir/bin" "$dir/download"
@@ -26,7 +30,9 @@ install_pool_runsc() {
   fi
 }
 
-pool_runsc_overlay2() { _pool_runsc "$1" overlay2; }
+pool_runsc_flags() { _pool_runsc "$1" "$2"; }
+
+pool_runsc_overlay2() { pool_runsc_flags "$1" runsc | sed -n 's/^--overlay2=//p' | grep .; }
 
 _pool_runsc() {
   python3 - "$1" "$2" <<'PY'
@@ -37,7 +43,11 @@ cmds = next(d for d in docs if d["kind"] == "KubeadmConfigTemplate")["spec"]["te
 if mode == "install":
     found = [c for c in cmds if "GVURL=" in c]
 else:
-    found = [v for c in cmds if "[runsc_config]" in c for v in re.findall(r'overlay2 = "([^"]*)"', c)]
+    found = [
+        "\n".join(f"--{k}={v}" for k, v in re.findall(r'([a-z0-9-]+) = "([^"]*)"', c))
+        for c in cmds
+        if "[runsc_config]" in c and c.rstrip().endswith(f"> /etc/containerd/{mode}.toml")
+    ]
 if len(found) != 1:
     sys.exit(f"FAIL: the pool's preKubeadmCommands have {len(found)} {mode} entries, not one")
 print(found[0])

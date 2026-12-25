@@ -1091,13 +1091,13 @@ if ! grep -Fq 'test "$ARCH" = x86_64' <<<"$sandbox_prek"; then
   echo "FAIL: sandbox bootstrap must fail closed on a non-x86_64 architecture (the pin only covers the pool's cpx32/cx33 shape)" >&2
   fail=1
 fi
-if [ "$(echo "$sandbox_prek" | grep -c 'sha512sum -c')" -lt 1 ]; then
-  echo "FAIL: sandbox bootstrap must verify runsc + containerd-shim-runsc-v1 with sha512sum -c against the pinned digests" >&2
+if [ "$(echo "$sandbox_prek" | grep -c 'gvisor-x86_64.tar.gz" | sha512sum -c')" -lt 2 ]; then
+  echo "FAIL: sandbox bootstrap must verify the gVisor archive with sha512sum -c against the pinned digest, at the install and again in the gate before the join" >&2
   fail=1
 fi
 gvisor_pins="$(echo "$sandbox_prek" | grep -oE '\b[0-9a-f]{128}\b' | sort -u || true)"
-if [ "$(printf '%s\n' "$gvisor_pins" | grep -c .)" -ne 2 ]; then
-  echo "FAIL: sandbox bootstrap must pin exactly two gVisor SHA-512 digests (runsc + containerd-shim-runsc-v1), got:" >&2
+if [ "$(printf '%s\n' "$gvisor_pins" | grep -c .)" -ne 1 ]; then
+  echo "FAIL: sandbox bootstrap must pin exactly one gVisor SHA-512 digest (the archive's), got:" >&2
   printf '%s\n' "$gvisor_pins" | sed 's/^/    /' >&2
   fail=1
 fi
@@ -1107,6 +1107,21 @@ gvisor_release="$(echo "$sandbox_prek" | grep -oE 'gvisor/releases/release/[0-9]
 if [ "$(printf '%s\n' "$gvisor_release" | grep -c .)" -ne 1 ]; then
   echo "FAIL: sandbox bootstrap must download gVisor from exactly one versioned URL, upstream's releases/release/<version> or a bex-co/gvisor release-<version>-bex.<n> tag (never latest), got:" >&2
   printf '%s\n' "$gvisor_release" | sed 's/^/    /' >&2
+  fail=1
+fi
+# w9-routine/m1116 (ADR104 D6): raw sockets are the Docker handler's alone. The
+# default handler keeps refusing them, and both keep the host rootfs overlay
+# that pause and snapshots commit (ADR042 D5).
+default_runsc="$(grep -F '> /etc/containerd/runsc.toml' <<<"$sandbox_prek" || true)"
+docker_runsc="$(grep -F '> /etc/containerd/runsc-docker.toml' <<<"$sandbox_prek" || true)"
+if [ "$(grep -c . <<<"$default_runsc")" -ne 1 ] || ! grep -Fq 'overlay2 = "none"' <<<"$default_runsc" \
+  || grep -Eq 'net-raw|packet-socket' <<<"$default_runsc"; then
+  echo "FAIL: the sandbox pool's default runsc handler must write overlay2 = \"none\" and no raw or packet socket flag" >&2
+  fail=1
+fi
+if [ "$(grep -c . <<<"$docker_runsc")" -ne 1 ] || ! grep -Fq 'overlay2 = "none"' <<<"$docker_runsc" \
+  || ! grep -Fq 'net-raw = "true"' <<<"$docker_runsc" || ! grep -Fq 'allow-packet-socket-write = "true"' <<<"$docker_runsc"; then
+  echo "FAIL: the sandbox pool's runsc-docker handler must write overlay2 = \"none\", net-raw and allow-packet-socket-write" >&2
   fail=1
 fi
 
@@ -1279,8 +1294,9 @@ done
 # w6/m331: the bare-metal sandbox pool cannot boot the Cloud snapshot, so its
 # installimage post-install script installs what the packer bake does. Every
 # pin there, and every pin its bootstrap gate checks, must equal the bake's;
-# its runsc digests must equal the Cloud sandbox pool's, and Kata must be
-# pinned by a repository SHA-256 from one versioned release URL.
+# its runsc digests must equal the Cloud sandbox pool's (or, until w6/m331
+# provisions a host, stay the pair below), and Kata must be pinned by a
+# repository SHA-256 from one versioned release URL.
 METAL_OVERLAY="${METAL_OVERLAY_FILE:-infra/clusterapi/overlays/hetzner-caph/sandbox-metal.yaml}"
 if [ -f "$METAL_OVERLAY" ]; then
   echo "==> $METAL_OVERLAY installs the packer bake's pins and gates the join on them"
@@ -1326,8 +1342,13 @@ if [ -f "$METAL_OVERLAY" ]; then
   fi
   cloud_gvisor="$(echo "$sandbox_prek" | grep -oE '\b[0-9a-f]{128}\b' | sort -u | tr '\n' ' ')"
   metal_gvisor="$(echo "$metal_prek" | grep -oE '\b[0-9a-f]{128}\b' | sort -u | tr '\n' ' ')"
-  if [ -z "$metal_gvisor" ] || [ "$metal_gvisor" != "$cloud_gvisor" ]; then
-    echo "FAIL: $METAL_OVERLAY must pin the same runsc and shim SHA-512 digests as $SANDBOX_OVERLAY" >&2
+  # w9-routine/m1116 moved the Cloud pool to release-20261102.0-bex.1; the
+  # metal template runs nowhere and waits for w6/m331's own decision, so it
+  # keeps this one older release until then. w6/m331 copies the pool's install
+  # item, Docker handler and gate before it provisions a host, and deletes this.
+  metal_waiting="github.com/bex-co/gvisor/releases/download/release-20260622.0-bex.4"
+  if [ -z "$metal_gvisor" ] || { [ "$metal_gvisor" != "$cloud_gvisor" ] && ! grep -Fq "$metal_waiting\"" <<<"$metal_prek"; }; then
+    echo "FAIL: $METAL_OVERLAY must pin the same gVisor SHA-512 digests as $SANDBOX_OVERLAY" >&2
     fail=1
   fi
   kata_url="$(echo "$metal_prek" | grep -oE 'github\.com/kata-containers/kata-containers/releases/download/[0-9]+\.[0-9]+\.[0-9]+/kata-static-[0-9.]+-amd64\.tar\.zst' | sort -u || true)"

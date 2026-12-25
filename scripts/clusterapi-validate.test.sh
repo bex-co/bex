@@ -21,6 +21,7 @@ require_bash 4
 
 OVERLAY_SRC="$root/infra/clusterapi/overlays/hetzner-caph/cluster.yaml"
 SANDBOX_SRC="$root/infra/clusterapi/overlays/hetzner-caph/sandbox-pool.yaml"
+METAL_SRC="$root/infra/clusterapi/overlays/hetzner-caph/sandbox-metal.yaml"
 GITOPS_SRC="$root/deploy/gitops/base"
 PACKER_SRC="$root/infra/packer/bex-worker.pkr.hcl"
 TIERS_SRC="$root/lego/types/tiers/tiers.yaml"
@@ -62,6 +63,7 @@ fixture() {
   mkdir -p "$dir/gitops"
   cp "$OVERLAY_SRC" "$dir/cluster.yaml"
   cp "$SANDBOX_SRC" "$dir/sandbox-pool.yaml"
+  cp "$METAL_SRC" "$dir/sandbox-metal.yaml"
   cp "$GITOPS_SRC/build-image-prewarm.yaml" "$GITOPS_SRC/log-shipper.yaml" "$dir/gitops/"
   cp "$PACKER_SRC" "$dir/bex-worker.pkr.hcl"
   cp "$TIERS_SRC" "$dir/tiers.yaml"
@@ -88,7 +90,7 @@ assert() {
 check_case() {
   local label="$1" want="$2" dir="$3" needle="${4:-}" err got
   set +e
-  err="$(OVERLAY_FILE="$dir/cluster.yaml" SANDBOX_OVERLAY_FILE="$dir/sandbox-pool.yaml" GITOPS_BASE_DIR="$dir/gitops" PACKER_FILE="$dir/bex-worker.pkr.hcl" TIERS_FILE="$dir/tiers.yaml" \
+  err="$(OVERLAY_FILE="$dir/cluster.yaml" SANDBOX_OVERLAY_FILE="$dir/sandbox-pool.yaml" METAL_OVERLAY_FILE="$dir/sandbox-metal.yaml" GITOPS_BASE_DIR="$dir/gitops" PACKER_FILE="$dir/bex-worker.pkr.hcl" TIERS_FILE="$dir/tiers.yaml" \
     SNAPSHOT_RELEASE_FILE="$dir/release.conf" FRAMING_DIR="$dir/framing" AUTOSCALER_APP_FILE="$dir/autoscaler.yaml" "$SCRIPT" 2>&1 >/dev/null)"
   got=$?
   set -e
@@ -334,12 +336,28 @@ assert "a pool in a placement group the cluster does not declare" 1 "$d" "uses p
 # runsc is the kernel boundary for hostile tenant sandboxes. These cases prove
 # the guard turns red on every path back to trusting the release origin.
 d="$(fixture gvisor-cofetch)"
-sed -i.bak 's|"${GVURL}/runsc" "${GVURL}/containerd-shim-runsc-v1"|"${GVURL}/runsc" "${GVURL}/runsc.sha512" "${GVURL}/containerd-shim-runsc-v1"|' "$d/sandbox-pool.yaml" && rm "$d/sandbox-pool.yaml.bak"
+sed -i.bak 's|"${GVURL}/gvisor-x86_64.tar.gz"|"${GVURL}/gvisor-x86_64.tar.gz" "${GVURL}/gvisor-x86_64.tar.gz.sha512"|' "$d/sandbox-pool.yaml" && rm "$d/sandbox-pool.yaml.bak"
 assert "gVisor checksum co-fetched from the release origin" 1 "$d" "must not co-fetch gVisor checksum"
 
 d="$(fixture gvisor-unpinned)"
-sed -i.bak 's|RUNSC_SHA512=[0-9a-f]\{128\};|RUNSC_SHA512=;|' "$d/sandbox-pool.yaml" && rm "$d/sandbox-pool.yaml.bak"
-assert "gVisor pinned digest removed" 1 "$d" "must pin exactly two gVisor SHA-512 digests"
+sed -i.bak 's|GVISOR_SHA512=[0-9a-f]\{128\};|GVISOR_SHA512=;|' "$d/sandbox-pool.yaml" && rm "$d/sandbox-pool.yaml.bak"
+assert "gVisor pinned digest removed" 1 "$d" "must pin exactly one gVisor SHA-512 digest"
+
+d="$(fixture gvisor-gate-unverified)"
+sed -i.bak 's#echo "$GVISOR_SHA512  /tmp/gvisor-x86_64.tar.gz" | sha512sum -c - &&#true \&\&#' "$d/sandbox-pool.yaml" && rm "$d/sandbox-pool.yaml.bak"
+assert "the gate no longer verifies the gVisor archive before the join" 1 "$d" "again in the gate before the join"
+
+d="$(fixture gvisor-default-raw-sockets)"
+yq -i '(select(.kind=="KubeadmConfigTemplate" and .metadata.name=="bex-sandbox") | .spec.template.spec.preKubeadmCommands[] | select(test("> /etc/containerd/runsc.toml"))) |= sub("overlay2 = .none.", "overlay2 = \"none\"\n  net-raw = \"true\"")' "$d/sandbox-pool.yaml"
+assert "raw sockets on the default runsc handler" 1 "$d" "default runsc handler must write"
+
+d="$(fixture gvisor-docker-flag-lost)"
+sed -i.bak 's|allow-packet-socket-write = "true"|allow-packet-socket-write = "false"|' "$d/sandbox-pool.yaml" && rm "$d/sandbox-pool.yaml.bak"
+assert "the Docker handler without packet-socket writes (Docker 28)" 1 "$d" "runsc-docker handler must write"
+
+d="$(fixture gvisor-metal-other-release)"
+sed -i.bak 's|release-20260622.0-bex.4"|release-20260622.0-bex.3"|' "$d/sandbox-metal.yaml" && rm "$d/sandbox-metal.yaml.bak"
+assert "the metal template on a gVisor that is neither the pool's nor the one it waits on" 1 "$d" "must pin the same gVisor SHA-512 digests"
 
 d="$(fixture gvisor-arch-fail-open)"
 sed -i.bak 's|test "$ARCH" = x86_64 \&\& ||' "$d/sandbox-pool.yaml" && rm "$d/sandbox-pool.yaml.bak"
@@ -359,11 +377,13 @@ assert "gVisor downloaded from upstream's mutable latest channel" 1 "$d" "exactl
 # bytes from a fake origin; a stub uname makes the x86_64 gate portable.
 d="$tmp/bootstrap-tamper"
 mkdir -p "$d/bin" "$d/www" "$d/work"
-printf 'tampered-by-compromised-origin' > "$d/www/runsc"
-printf 'tampered-shim' > "$d/www/containerd-shim-runsc-v1"
+mkdir -p "$d/tree/gvisor-bin"
+printf 'tampered-by-compromised-origin' > "$d/tree/runsc"
+printf 'tampered-shim' > "$d/tree/containerd-shim-runsc-v1"
+tar -czf "$d/www/gvisor-x86_64.tar.gz" -C "$d/tree" runsc containerd-shim-runsc-v1 gvisor-bin
 # The compromised origin serves checksums matching its own tampered bytes —
 # this pair is exactly what the retired same-origin verification accepted.
-( cd "$d/www" && sha256sum runsc | awk '{print $1"  runsc"}' > runsc.sha256 )
+( cd "$d/www" && sha256sum gvisor-x86_64.tar.gz > gvisor-x86_64.tar.gz.sha256 )
 # It takes the flags the command passes: before -T, the stub copied nothing,
 # the command slept through its five retries (150 s) and failed for want of a
 # file, not for its digest (w37/m1143).
@@ -384,16 +404,17 @@ cat > "$d/bin/uname" <<'EOF'
 EOF
 chmod +x "$d/bin/wget" "$d/bin/uname"
 gvisor_cmd="$(yq -N 'select(.kind=="KubeadmConfigTemplate" and .metadata.name=="bex-sandbox") | .spec.template.spec.preKubeadmCommands[]' "$SANDBOX_SRC" | grep '^ARCH=')"
-gvisor_cmd="$(printf '%s' "$gvisor_cmd" | sed "s|cd /tmp|cd '$d/work'|")"
+mkdir -p "$d/installed"
+gvisor_cmd="$(printf '%s' "$gvisor_cmd" | sed -e "s|cd /tmp|cd '$d/work'|" -e "s|/usr/local/bin/|'$d/installed/'|")"
 set +e
 ( PATH="$d/bin:$PATH" BEX_FAKE_ORIGIN="$d/www" bash -c "$gvisor_cmd" ) >/dev/null 2>&1
 tamper_rc=$?
 set -e
-if [ "$tamper_rc" -eq 0 ]; then
+if [ "$tamper_rc" -eq 0 ] || [ -e "$d/installed/runsc" ]; then
   echo "FAIL: tampered gVisor binaries passed the repository-pinned digest check" >&2
   fails=$((fails + 1))
-elif [ "$(cat "$d/work/runsc" 2>/dev/null)" != tampered-by-compromised-origin ]; then
-  echo "FAIL: the bootstrap command never fetched the tampered runsc, so its digest check went unexercised (exit $tamper_rc)" >&2
+elif ! cmp -s "$d/work/gvisor-x86_64.tar.gz" "$d/www/gvisor-x86_64.tar.gz"; then
+  echo "FAIL: the bootstrap command never fetched the tampered archive, so its digest check went unexercised (exit $tamper_rc)" >&2
   fails=$((fails + 1))
 else
   echo "ok: tampered gVisor binaries + tampered same-origin checksum fail against the pinned digests (exit $tamper_rc)"
@@ -401,7 +422,7 @@ fi
 # Control: the tampered pair MUST satisfy the retired same-origin comparison —
 # otherwise this case proves nothing about the hole being closed. (Runs in the
 # fake origin itself, which is what a compromised bucket would serve.)
-if ( cd "$d/www" && test "$(sha256sum runsc | awk '{print $1}')" = "$(awk '{print $1}' runsc.sha256)" ); then
+if ( cd "$d/www" && test "$(sha256sum gvisor-x86_64.tar.gz | awk '{print $1}')" = "$(awk '{print $1}' gvisor-x86_64.tar.gz.sha256)" ); then
   echo "ok: control — the same-origin checksum comparison accepts the tampered pair (the hole being closed)"
 else
   echo "FAIL: control — tampered bytes must match their own tampered checksum" >&2

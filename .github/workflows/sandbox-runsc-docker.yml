@@ -1,0 +1,55 @@
+name: sandbox runsc (docker)
+
+# w9-routine/m1116 (ADR104 D6): dockerd, docker build and Compose must run in a
+# bex sandbox, on the Docker versions a customer may install. This runs the
+# functional matrix of scripts/sandbox-docker-spike.sh for Docker 27, 28 and 29
+# under the exact gVisor the sandbox pool installs and its runsc-docker
+# handler's flags (URL, pinned digest and runsc_config from sandbox-pool.yaml),
+# so a gVisor bump or a flag change that breaks one of them turns red before
+# the pool rolls onto it. The isolation checks need Cilium and two nodes and
+# run on a real node instead (docs/ADR104-sandbox-render-parity.md D6). The
+# pool's gVisor is x86_64 only, hence ubuntu-latest.
+on:
+  pull_request:
+    paths:
+      - "infra/clusterapi/overlays/hetzner-caph/sandbox-pool.yaml"
+      - "scripts/lib/sandbox-pool-runsc.sh"
+      - "scripts/sandbox-docker-spike.sh"
+      - "scripts/sandbox-runsc-docker-check.sh"
+      - ".github/workflows/sandbox-runsc-docker.yml"
+  push:
+    branches: [main]
+    paths:
+      - "infra/clusterapi/overlays/hetzner-caph/sandbox-pool.yaml"
+      - "scripts/lib/sandbox-pool-runsc.sh"
+      - "scripts/sandbox-docker-spike.sh"
+      - "scripts/sandbox-runsc-docker-check.sh"
+      - ".github/workflows/sandbox-runsc-docker.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sandbox-runsc-docker-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  docker:
+    # Public-repo safety (github-actions-validate.sh rule 7): fork PR heads never run this job.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        docker: ["27", "28", "29"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          filter: blob:none
+          sparse-checkout: |
+            infra/clusterapi/overlays/hetzner-caph
+            scripts
+      - name: Docker ${{ matrix.docker }} runs under the pool's gVisor
+        run: bash scripts/sandbox-runsc-docker-check.sh "${{ matrix.docker }}"

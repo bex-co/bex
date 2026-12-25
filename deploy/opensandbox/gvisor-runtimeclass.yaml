@@ -30,3 +30,23 @@ scheduling:
       operator: Equal
       value: "true"
       effect: NoSchedule
+---
+# The Docker sandbox class (ADR104 D6, w9-routine/m1116): the same gVisor on the
+# same pool, under the containerd handler whose runsc_config also sets net-raw
+# and allow-packet-socket-write, which a nested dockerd needs
+# (/etc/containerd/runsc-docker.toml, sandbox-pool.yaml). The `runsc` handler
+# above keeps refusing every raw socket. bex-sandbox-pods admits SYS_ADMIN and
+# NET_ADMIN only on this class, and only on the `sandbox` container.
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: gvisor-docker
+handler: runsc-docker
+scheduling:
+  nodeSelector:
+    bex.co/pool: sandbox
+  tolerations:
+    - key: bex.co/sandbox
+      operator: Equal
+      value: "true"
+      effect: NoSchedule
