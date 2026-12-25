@@ -19,10 +19,14 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-containerregistry/pkg/name"
+	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/mutate"
 	"github.com/google/go-containerregistry/pkg/v1/random"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 
@@ -114,9 +118,9 @@ func TestRetainAgentSessionSandboxRefusalsBeforeThePauseLeaveItRunning(t *testin
 	t.Run("a file that cannot be removed", func(t *testing.T) {
 		f := newRetainFixture(t)
 		f.rmExit = 1
-		_, err := f.retain()
-		if err == nil || errors.Is(err, ErrAgentImageStorageLimit) || errors.Is(err, ErrAgentSandboxPaused) {
-			t.Fatalf("retain = %v", err)
+		commit, err := f.retain()
+		if err == nil || errors.Is(err, ErrAgentImageStorageLimit) || commit.SandboxEnded {
+			t.Fatalf("retain = %+v, %v", commit, err)
 		}
 		if len(f.calls) != 1 {
 			t.Fatalf("calls = %v, want no pause and no end", f.calls)
@@ -125,7 +129,7 @@ func TestRetainAgentSessionSandboxRefusalsBeforeThePauseLeaveItRunning(t *testin
 	t.Run("at the cap", func(t *testing.T) {
 		f := newRetainFixture(t)
 		f.svc.Storage, f.svc.MaxStorageBytes = &fakeStorageUsage{bytes: 100}, 100
-		if _, err := f.retain(); !errors.Is(err, ErrAgentImageStorageLimit) || errors.Is(err, ErrAgentSandboxPaused) {
+		if commit, err := f.retain(); !errors.Is(err, ErrAgentImageStorageLimit) || commit.SandboxEnded {
 			t.Fatalf("retain at the cap = %v", err)
 		}
 		if len(f.calls) != 1 {
@@ -154,14 +158,14 @@ func TestRetainAgentSessionSandboxRefusalsBeforeThePauseLeaveItRunning(t *testin
 	})
 }
 
-// A failure after the pause ends the sandbox, which cannot run its turn
-// again, writes no image, and says so.
+// A saved disk that no storage limit has room for ends the sandbox, since no
+// later attempt would fit either, writes no image, and says so.
 func TestRetainAgentSessionSandboxRefusalsAfterThePauseEndTheSandbox(t *testing.T) {
 	t.Run("past the room left under the cap", func(t *testing.T) {
 		f := newRetainFixture(t)
 		f.svc.Storage, f.svc.MaxStorageBytes = &fakeStorageUsage{bytes: 100}, 110
-		_, err := f.retain()
-		if !errors.Is(err, ErrAgentImageStorageLimit) || !errors.Is(err, ErrAgentSandboxPaused) {
+		commit, err := f.retain()
+		if !errors.Is(err, ErrAgentImageStorageLimit) || !commit.SandboxEnded {
 			t.Fatalf("retain past the room = %v", err)
 		}
 		if got := f.calls[len(f.calls)-1]; got != "terminate" {
@@ -174,7 +178,7 @@ func TestRetainAgentSessionSandboxRefusalsAfterThePauseEndTheSandbox(t *testing.
 	t.Run("past the image cap", func(t *testing.T) {
 		f := newRetainFixture(t)
 		f.svc.Images.MaxAgentImageBytes = 10
-		if _, err := f.retain(); !errors.Is(err, ErrAgentImageStorageLimit) || !errors.Is(err, ErrAgentSandboxPaused) {
+		if commit, err := f.retain(); !errors.Is(err, ErrAgentImageStorageLimit) || !commit.SandboxEnded {
 			t.Fatalf("retain past the image cap = %v", err)
 		}
 	})
@@ -256,5 +260,79 @@ func TestAgentSessionSandboxBootsFromARetainedImage(t *testing.T) {
 	}
 	if _, err := lifecycle.CreateAgentSessionSandbox(callerCtx(), spec(AgentImage{ID: ids.New(ids.AgentSession), Digest: testAgentDigest})); !errors.Is(err, core.ErrBadRequest) {
 		t.Fatalf("a session id as an image = %v", err)
+	}
+}
+
+// A save that fails leaves the sandbox running with its disk, so nothing is
+// ended, the caller hears why at once, and the next call saves it.
+func TestRetainAgentSessionSandboxKeepsTheSandboxWhenTheSaveFails(t *testing.T) {
+	f := newRetainFixture(t)
+	// Nothing of this sandbox has reached the registry.
+	for _, tag := range []string{"snap-gen1", "snap-gen2"} {
+		if err := remote.Delete(f.ref("builder-1-sandbox:" + tag)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.saveFails = 1
+	commit, err := f.retain()
+	if err == nil || commit.SandboxEnded || !strings.Contains(err.Error(), "Job was active longer than specified deadline") {
+		t.Fatalf("retain = %+v, %v, want the controller's reason and the sandbox standing", commit, err)
+	}
+	if slices.Contains(f.calls, "terminate") {
+		t.Fatalf("calls = %v: the sandbox with the only copy of the work was ended", f.calls)
+	}
+	f.failedAt = time.Now().Add(-time.Minute) // the earlier attempt's, by now
+	img, err := random.Image(512, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := remote.Write(f.ref("builder-1-sandbox:snap-gen3"), img); err != nil {
+		t.Fatal(err)
+	}
+	if commit, err = f.retain(); err != nil || !commit.SandboxEnded {
+		t.Fatalf("the next save = %+v, %v", commit, err)
+	}
+}
+
+// A sandbox an earlier attempt left paused is neither prepared nor paused
+// again: its commit is taken up.
+func TestRetainAgentSessionSandboxTakesUpAPausedSandbox(t *testing.T) {
+	f := newRetainFixture(t)
+	f.state = "Paused"
+	commit, err := f.retain()
+	if err != nil || commit.Digest != f.snapshot {
+		t.Fatalf("retain = %+v, %v", commit, err)
+	}
+	if len(f.calls) != 1 || f.calls[0] != "terminate" {
+		t.Fatalf("calls = %v, want only the end of the saved sandbox", f.calls)
+	}
+}
+
+// An image from before the pause is an earlier attempt's, not this one's.
+func TestCommittedBefore(t *testing.T) {
+	img, err := random.Image(16, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now()
+	stamped, err := mutate.CreatedAt(img, v1.Time{Time: at})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name   string
+		img    v1.Image
+		paused time.Time
+		want   bool
+	}{
+		{"an earlier pause's", stamped, at.Add(time.Minute), true},
+		{"this pause's", stamped, at.Add(-time.Second), false},
+		{"this pause's, by a clock that runs behind", stamped, at.Add(2 * time.Second), false},
+		{"a pause taken up", stamped, time.Time{}, false},
+		{"undated", img, at.Add(time.Minute), false},
+	} {
+		if got := committedBefore(tc.img, tc.paused); got != tc.want {
+			t.Errorf("%s: committedBefore = %t, want %t", tc.name, got, tc.want)
+		}
 	}
 }

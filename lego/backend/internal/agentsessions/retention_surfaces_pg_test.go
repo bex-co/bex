@@ -174,20 +174,21 @@ func TestAStoppedTurnsRetentionIsTheSameOnEverySurface(t *testing.T) {
 		{
 			name: "lost because the save failed",
 			arrange: func(t *testing.T, e *retainEnv) {
-				e.rs.retainErr = fmt.Errorf("%w: the commit did not finish", sandbox.ErrAgentSandboxPaused)
+				e.rs.retainErr, e.rs.gone = errors.New("the sandbox is gone"), true
 				e.stop(t)
 				e.settle(t)
 			},
 			want: want{turn: 1, stopped: true, retention: RetentionLost, reason: RetentionLostReasonSaveFailed},
 		},
 		{
-			name: "lost because the transcript could not be read",
+			name: "nothing is lost while a save that failed leaves the disk in its sandbox",
 			arrange: func(t *testing.T, e *retainEnv) {
-				e.lc.transcriptErr = errors.New("the pod did not answer")
+				shortSaves(t)
+				e.rs.retainErr = errors.New("the registry did not answer")
 				e.stop(t)
 				e.settle(t)
 			},
-			want: want{turn: 1, stopped: true, retention: RetentionLost, reason: RetentionLostReasonSaveFailed},
+			want: want{turn: 1, stopped: true, retention: RetentionNone},
 		},
 		{
 			name: "lost because an editor was open",

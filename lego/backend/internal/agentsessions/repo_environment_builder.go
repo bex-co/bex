@@ -67,7 +67,11 @@ const (
 	repoEnvironmentRefreshSpread = 2 * time.Hour
 	buildRefreshSlot             = 20 * time.Minute
 	buildImageSettle             = time.Hour
-	buildInternalRetryAfter      = 15 * time.Minute
+	// The first retry of a build bex failed, doubled for each failure in a
+	// row up to buildInternalRetryMax: a repository whose image cannot be
+	// saved held a frozen builder for 10 minutes in every 15 (w38/m1064).
+	buildInternalRetryAfter = 15 * time.Minute
+	buildInternalRetryMax   = 4 * time.Hour
 	// A clone-only build is re-based onto the agent image a replica runs as
 	// soon as the replica runs it (ADR111 D4): each replica looks every
 	// buildRebaseEvery, at most buildRebaseBatch builds a pass, each bounded
@@ -202,25 +206,35 @@ func (w *RepoEnvironmentBuilder) refresh(ctx context.Context) error {
 }
 
 // refreshDue reports whether a repository needs a build: it never built, its
-// newest build is of another version (a save whose build was refused), its
-// newest success of setup steps ran on an older agent image (a clone-only
-// one is re-based instead, ADR111 D4), bex itself failed its newest build a
-// while ago, or its newest build is about a day old.
+// newest build is of another version (a save whose build was refused), bex
+// itself failed its newest build a while ago (internalRetryAfter), its newest
+// success of setup steps ran on an older agent image (a clone-only one is
+// re-based instead, ADR111 D4), or its newest build is about a day old.
 func refreshDue(r store.AgentRepoEnvironmentRefresh, base string, now time.Time) bool {
 	b := r.Newest
 	switch {
 	case b == nil:
 		return true
-	case b.Status == store.AgentRepoEnvironmentBuildFailed && b.FailureCode == buildFailedInternalError:
-		return b.FinishedAt == nil || now.Sub(*b.FinishedAt) >= buildInternalRetryAfter
 	case b.Version != r.Version:
 		return true
+	case b.Status == store.AgentRepoEnvironmentBuildFailed && b.FailureCode == buildFailedInternalError:
+		return b.FinishedAt == nil || now.Sub(*b.FinishedAt) >= internalRetryAfter(r.InternalFailures)
 	case b.Status == store.AgentRepoEnvironmentBuildSuccess && base != "" && b.BaseImage != base &&
 		b.Version != store.AgentRepoEnvironmentCloneOnlyVersion &&
 		now.Sub(b.CreatedAt) >= buildImageSettle && inRefreshSlot(r.WorkspaceID, r.Repo, now):
 		return true
 	}
 	return now.Sub(b.CreatedAt) >= repoEnvironmentRefreshAge-refreshJitter(r.WorkspaceID, r.Repo)
+}
+
+// internalRetryAfter is how long after the last of failures in a row that were
+// bex's own a repository is built again.
+func internalRetryAfter(failures int) time.Duration {
+	wait := buildInternalRetryAfter
+	for ; failures > 1 && wait < buildInternalRetryMax; failures-- {
+		wait *= 2
+	}
+	return min(wait, buildInternalRetryMax)
 }
 
 // refreshJitter is a repository's fixed share of the refresh spread.

@@ -144,6 +144,7 @@ spec:
             - ^kube_pod_container_status_restarts_total$
             - ^kube_pod_container_status_waiting_reason$
             - ^kube_pod_created$
+            - ^kube_pod_deletion_timestamp$
             - ^kube_pod_info$
             - ^kube_pod_labels$
             - ^kube_pod_owner$

@@ -145,6 +145,11 @@ type commitFixture struct {
 	mu        sync.Mutex
 	calls     []string
 	rmExit    int
+	// state is the sandbox's, and saveFails how many pauses end as a save that
+	// failed does: running again, with PAUSE_FAILED.
+	state     string
+	saveFails int
+	failedAt  time.Time
 }
 
 func newCommitFixture(t *testing.T) *commitFixture {
@@ -179,26 +184,35 @@ func newCommitFixture(t *testing.T) *commitFixture {
 	digest, _ := img.Digest()
 	f.snapshot = digest.String()
 
-	state, reads := "Running", 0
+	f.state = "Running"
+	reads := 0
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/sandboxes/builder-1":
-			if state == "Pausing" {
+			switch {
+			case f.state == "Pausing":
 				if reads++; reads > 1 {
-					state = "Paused"
+					f.state = "Paused"
 				}
+			case f.state == "Paused" && f.saveFails > 0:
+				f.saveFails--
+				f.state, f.failedAt = "Running", time.Now().Add(time.Second)
 			}
 			sb := osSandbox{ID: "builder-1", Metadata: map[string]string{
 				metadataOwner: "system", metadataWorkspace: "tea-a", metadataRegime: metadataSandboxRegime,
 				metadataNetworkPolicy: string(NetworkPolicyDenyAll), agentsession.LabelSession: f.build,
 			}}
-			sb.Status.State = state
+			sb.Status.State = f.state
+			if f.state == "Running" && !f.failedAt.IsZero() {
+				sb.Status.Reason, sb.Status.Message = osReasonPauseFailed, "Job was active longer than specified deadline"
+				sb.Status.LastTransitionAt = f.failedAt.UTC().Format(time.RFC3339Nano)
+			}
 			_ = json.NewEncoder(w).Encode(sb)
 		case r.Method == http.MethodPost && r.URL.Path == "/sandboxes/builder-1/pause":
 			f.calls = append(f.calls, "pause")
-			state = "Pausing"
+			f.state, reads = "Pausing", 0
 			w.WriteHeader(http.StatusAccepted)
 		case r.Method == http.MethodDelete && r.URL.Path == "/sandboxes/builder-1":
 			f.calls = append(f.calls, "terminate")
@@ -508,8 +522,8 @@ func TestCommitAgentBuildFailsFastWhenFreezeFirstPushFails(t *testing.T) {
 		return ""
 	})
 	_, err := lifecycle.CommitAgentBuildSandbox(context.Background(), "tea-a", buildID, "builder-ff-fail")
-	if !errors.Is(err, ErrAgentSandboxPaused) || !strings.Contains(err.Error(), "errored") {
-		t.Fatalf("expected ErrAgentSandboxPaused naming errored sandbox, got %v", err)
+	if !errors.Is(err, errAgentSandboxGone) || !strings.Contains(err.Error(), "errored") {
+		t.Fatalf("expected errAgentSandboxGone naming errored sandbox, got %v", err)
 	}
 }
 
@@ -597,8 +611,8 @@ func TestCommitAgentBuildFailsFastOnDefinitiveRegistryError(t *testing.T) {
 
 	lifecycle, buildID := newFreezeFirstCommitFixture(t, "builder-ff-403", sink.URL, nil)
 	_, err := lifecycle.CommitAgentBuildSandbox(context.Background(), "tea-a", buildID, "builder-ff-403")
-	if !errors.Is(err, ErrAgentSandboxPaused) || !strings.Contains(err.Error(), "status 403") {
-		t.Fatalf("expected ErrAgentSandboxPaused wrapping status 403, got %v", err)
+	if err == nil || errors.Is(err, errAgentSandboxGone) || !strings.Contains(err.Error(), "status 403") {
+		t.Fatalf("expected an error that leaves the sandbox standing and wraps status 403, got %v", err)
 	}
 	mu.Lock()
 	reads := tagReads

@@ -168,6 +168,27 @@ func TestRefreshDue(t *testing.T) {
 			t.Errorf("%s: due = %v, want %v", tc.name, got, tc.due)
 		}
 	}
+	// Each failure of bex's in a row waits longer for the next build.
+	var waits []time.Duration
+	for failures := 1; failures <= 20; failures++ {
+		r := store.AgentRepoEnvironmentRefresh{WorkspaceID: "tea-a", Repo: "acme/api", Version: "v1", InternalFailures: failures}
+		wait := time.Duration(0)
+		for ; ; wait += time.Minute {
+			failed := now.Add(-wait)
+			r.Newest = build("failed", "internal_error", "v1", "agent:1", failed.Add(-time.Minute))
+			if refreshDue(r, "agent:1", now) {
+				break
+			}
+		}
+		waits = append(waits, wait)
+	}
+	if want := []time.Duration{15 * time.Minute, 30 * time.Minute, time.Hour, 2 * time.Hour, 4 * time.Hour, 4 * time.Hour}; !slices.Equal(waits[:6], want) || waits[19] != 4*time.Hour {
+		t.Fatalf("waits after failures in a row = %v, want %v and no longer", waits, want)
+	}
+	// A changed environment does not wait for it.
+	if r := (store.AgentRepoEnvironmentRefresh{WorkspaceID: "tea-a", Repo: "acme/api", Version: "v2", InternalFailures: 9, Newest: build("failed", "internal_error", "v1", "agent:1", now)}); !refreshDue(r, "agent:1", now) {
+		t.Fatal("a changed environment waited for the retry of the old one")
+	}
 	if j := refreshJitter("tea-a", "acme/api"); j < 0 || j >= repoEnvironmentRefreshSpread || j != refreshJitter("tea-a", "acme/api") {
 		t.Fatalf("jitter = %s, want a fixed share of the spread", j)
 	}

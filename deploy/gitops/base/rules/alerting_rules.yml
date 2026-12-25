@@ -2367,6 +2367,36 @@ groups:
           summary: "{{ $value }} orphaned live sandbox(es) still running"
           description: "Inventory reconcile found sandboxes whose agent session is terminal or absent. Check bex_sandbox_live{class} and Completer logs for terminate failures (bex_sandbox_teardown_failures_total). Prefer the reconcile reclaiming them; a stuck substrate may need kubectl -n <ws>-sandbox. Runbook: docs/ADR014-sandboxes.md"
 
+      # w38/m1064 — a sandbox Pod whose container was left paused cannot
+      # end: one stood for 5 h 44 min on 2026-12-22 and another for 13 h on
+      # 2026-12-24, both found by hand. The deletion timestamp already
+      # includes the Pod's grace period.
+      - alert: SandboxPodOutlivesDeletion
+        expr: |
+          time() - max by (namespace, pod) (kube_pod_deletion_timestamp{namespace=~".+-sandbox"}) > 600
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Sandbox Pod {{ $labels.pod }} is still there {{ $value | humanizeDuration }} after its deletion"
+          description: "The Pod's deletion began more than 10 minutes ago and its container has not ended, so the Pod holds its node's room. The usual cause is a container left paused by the save of its disk (docs/ADR042-sandbox-cluster-substrate.md, When a save fails): gVisor cannot signal it. The controller runs a stop Job until the container ends, so first read why it did not: Loki {service=\"sandbox-save\"} and {service=\"opensandbox\"}, and kubectl -n opensandbox-snapshot get jobs. When no Job is left, run the committer's stop command for the Pod's containers yourself, in a Job in opensandbox-snapshot pinned to the Pod's node: it thaws and ends the container, so whatever the Pod held unsaved goes with it. Read what it holds before that if its sandbox was not deleted by its owner. Do not force-delete the Pod: the container stays on the node without it."
+
+      # The Job that settles a container after its save is retried until it
+      # succeeds, so one failure is nothing; three of one snapshot's are.
+      - alert: SandboxContainerNotSettled
+        expr: |
+          count by (snapshot) (
+            label_replace(
+              max_over_time(kube_pod_status_phase{namespace="opensandbox-snapshot",phase="Failed",pod=~".+-unpause-.+"}[30m]) == 1,
+              "snapshot", "$1", "pod", "(.+)-unpause-.+"
+            )
+          ) >= 3
+        labels:
+          severity: warning
+        annotations:
+          summary: "The container of sandbox snapshot {{ $labels.snapshot }} may still be paused"
+          description: "A sandbox's disk could not be saved, and the Job that thaws its container has failed at least three times in 30 minutes. Until one succeeds the sandbox reads suspended or resuming with its container paused, and its newest files are only in that container: do not delete the Pod or the sandbox. Read why the Job fails in Loki {service=\"sandbox-save\"}, and check containerd on the Pod's node. Runbook: docs/ADR042-sandbox-cluster-substrate.md, When a save fails"
+
       # long_lived is an EA sandbox on a paid workspace whose owner chose a
       # lifetime past 24h (up to 30 days, or none — w2/m263 D3=A, as on
       # Render); every other class keeps the 86400s bound.

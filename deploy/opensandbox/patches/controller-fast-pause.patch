@@ -27,6 +27,9 @@
 #      `continueResume` waits in Resuming until Succeed, deletes the frozen
 #      source Pod first, and then rewrites `spec.template` to the committed
 #      snapshot image.
+#   What happens when the commit fails is replaced by
+#   controller-save-failure.patch (w38/m1064): the container is thawed and the
+#   sandbox runs on.
 # Tracking: .pm/w3/m807 (docs/ADR042-sandbox-cluster-substrate.md § D5).
 #
 # git apply runs from the upstream repo root (paths are kubernetes/...).

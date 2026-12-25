@@ -234,6 +234,10 @@ func (f *fakeStore) ClearPreviousSandboxTeardown(_ context.Context, sessionID st
 	return nil
 }
 
+func (f *fakeStore) HoldAgentSessionSandbox(context.Context, string, int, string, store.AgentSessionFailure, time.Time) (store.TerminalTurnFact, error) {
+	return store.TerminalTurnFact{}, store.ErrNotFound
+}
+
 func (f *fakeStore) DeferPreviousSandboxTeardown(_ context.Context, sessionID string, turn int, next time.Time) error {
 	key := dispatchKey(sessionID, turn)
 	intent := f.dispatches[key]
@@ -875,6 +879,13 @@ func (f *fakeStore) SetAgentSessionAppliedSecrets(_ context.Context, id string, 
 	row.AppliedSecrets = applied
 	f.rows[id] = row
 	return nil
+}
+
+// startTurn stamps a turn's start, as binding its dispatch does.
+func (f *fakeStore) startTurn(id string, turn int) {
+	row, at := f.turns[id][turn], time.Now()
+	row.StartedAt = &at
+	f.turns[id][turn] = row
 }
 
 func (f *fakeStore) RecordAgentSessionDispatch(_ context.Context, id, sandboxID, phase, status, deliveryMode string, turn int) (store.AgentSession, error) {

@@ -656,6 +656,21 @@ func TestPGAgentRepoEnvironmentRefreshes(t *testing.T) {
 	f.env("acme/checks", `[]`)
 	f.env("acme/done", buildSetup)
 	done := f.succeed("acme/done")
+	// Two builds bex failed after a success, then one it failed before.
+	f.env("acme/failing", buildSetup)
+	for _, code := range []string{"internal_error", "", "internal_error", "internal_error"} {
+		if code == "" {
+			f.succeed("acme/failing")
+			continue
+		}
+		b := f.queue("acme/failing")
+		if claimed, ok := f.claim(AgentRepoEnvironmentBuildLimits{}); !ok || claimed.ID != b.ID {
+			t.Fatalf("claim = %+v %v, want %s", claimed, ok, b.ID)
+		}
+		if ok, err := f.s.FailAgentRepoEnvironmentBuild(ctx, b.ID, code, "the build's image could not be saved", nil); err != nil || !ok {
+			t.Fatalf("fail the build = %t, %v", ok, err)
+		}
+	}
 	f.env("acme/busy", buildSetup)
 	f.queue("acme/busy")
 	session := func(repo string, age time.Duration) {
@@ -686,8 +701,13 @@ func TestPGAgentRepoEnvironmentRefreshes(t *testing.T) {
 			got[r.Repo] = r
 		}
 	}
-	if len(got) != 5 {
-		t.Fatalf("refreshes = %+v, want acme/new, acme/checks, acme/done, acme/used and acme/nightly", got)
+	if len(got) != 6 {
+		t.Fatalf("refreshes = %+v, want acme/new, acme/checks, acme/done, acme/failing, acme/used and acme/nightly", got)
+	}
+	for repo, want := range map[string]int{"acme/failing": 2, "acme/done": 0, "acme/new": 0} {
+		if n := got[repo].InternalFailures; n != want {
+			t.Errorf("%s: %d failures of bex's in a row, want %d", repo, n, want)
+		}
 	}
 	for _, repo := range []string{"acme/checks", "acme/used", "acme/nightly"} {
 		if r, ok := got[repo]; !ok || r.Version != AgentRepoEnvironmentCloneOnlyVersion || r.Newest != nil {

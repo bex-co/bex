@@ -51,7 +51,7 @@ A failed build carries a `failureCode` and a reason:
 - `step_timeout` and `build_timeout`: a step, or the whole build, passed its limit (D5).
 - `checkout_failed`: the clone of the default branch failed.
 - `storage_limit_reached`: the image would pass the workspace's storage cap (D9).
-- `internal_error`: bex's own side failed (the sandbox, the commit, the copy, or the driver's own scrub). A build that fails this way is retried after 15 minutes.
+- `internal_error`: bex's own side failed (the sandbox, the commit, the copy, or the driver's own scrub). A build that fails this way is retried after 15 minutes, doubled for each such failure in a row up to 4 hours (w38/m1064); a changed environment does not wait.
 
 `cancelled` marks a queued build that a newer trigger replaced, a queued or running build of setup steps whose environment was deleted or lost its last setup step, and a queued build of a repository that no longer keeps a snapshot (D12).
 

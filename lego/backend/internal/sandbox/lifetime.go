@@ -163,8 +163,12 @@ func lifetimeDeadline(raw osSandbox) (time.Time, bool) {
 	if start != nil && start.IsZero() {
 		start = nil
 	}
-	if resumed := metadataTime(raw.Metadata[metadataResumedAt]); resumed != nil && (start == nil || resumed.After(*start)) {
-		start = resumed
+	// A suspension that could not be saved ends as a resume does, whether or
+	// not its return is stamped yet (settleFailedSuspension).
+	for _, back := range []*time.Time{metadataTime(raw.Metadata[metadataResumedAt]), failedSuspension(raw)} {
+		if back != nil && (start == nil || back.After(*start)) {
+			start = back
+		}
 	}
 	if start == nil {
 		return time.Time{}, false
@@ -262,6 +266,12 @@ func (s *Service) afterResume(ctx context.Context, key string, raw osSandbox) {
 	if !idleTracked(raw) || mapOpenSandboxStatus(raw.Status.State) != StatusSuspended {
 		return
 	}
+	s.restartLifetime(ctx, key, raw)
+}
+
+// restartLifetime starts raw's runtime timeout from now, in its record and as
+// OpenSandbox's expiry.
+func (s *Service) restartLifetime(ctx context.Context, key string, raw osSandbox) {
 	lifetime := timeoutFromMetadata(raw.Metadata[metadataTimeout])
 	if lifetime == 0 {
 		s.recordExpiry(ctx, raw, nil)
@@ -270,6 +280,6 @@ func (s *Service) afterResume(ctx context.Context, key string, raw osSandbox) {
 	at := s.Now().Add(time.Duration(lifetime) * time.Second).UTC()
 	s.recordExpiry(ctx, raw, &at)
 	if err := s.Client.RenewExpiration(ctx, key, raw.ID, at); err != nil && !errors.Is(err, errOpenSandboxConflict) {
-		log.Printf("sandbox lifetime: renew expiry on resume sandbox=%s: %v", raw.ID, err)
+		log.Printf("sandbox lifetime: restart expiry sandbox=%s: %v", raw.ID, err)
 	}
 }

@@ -399,11 +399,14 @@ func (s *Service) imageNames(ctx context.Context, ws string, boxes []Sandbox) (m
 // sandboxDetails are the parts of a sandbox only the dashboard's drawer reads
 // (w1/m658), on no REST or MCP shape.
 type sandboxDetails struct {
-	startedAt       *time.Time
-	timeoutAt       *time.Time
-	trigger         string
-	createdBy       string
-	sourceBuildName string
+	// lostInSuspension is an errored sandbox whose files went with its machine
+	// while a suspension was being saved.
+	lostInSuspension bool
+	startedAt        *time.Time
+	timeoutAt        *time.Time
+	trigger          string
+	createdBy        string
+	sourceBuildName  string
 	// cost is what the sandbox has cost so far (costFor, w1/m759), on the
 	// single read that asks for it; nil on every list.
 	cost *string

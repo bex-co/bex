@@ -605,12 +605,14 @@ const agentRepoSnapshotSetSQL = `SELECT workspace_id, repo FROM agent_repo_envir
 // no build queued or running, with its environment's version (the clone-only
 // version without one) and its newest build if it has one: a candidate for
 // the daily refresh. Newest carries its status, failure code, version, agent
-// image and times.
+// image and times, and InternalFailures is how many of its latest builds, the
+// newest included, bex itself failed in a row, among the ones still recorded.
 type AgentRepoEnvironmentRefresh struct {
-	WorkspaceID string
-	Repo        string
-	Version     string
-	Newest      *AgentRepoEnvironmentBuild
+	WorkspaceID      string
+	Repo             string
+	Version          string
+	Newest           *AgentRepoEnvironmentBuild
+	InternalFailures int
 }
 
 // AgentRepoEnvironmentRefreshes lists every refresh candidate among the
@@ -618,7 +620,11 @@ type AgentRepoEnvironmentRefresh struct {
 func (s *PGStore) AgentRepoEnvironmentRefreshes(ctx context.Context, window time.Duration) ([]AgentRepoEnvironmentRefresh, error) {
 	rows, err := s.Pool.Query(ctx, `WITH used AS (`+agentRepoSnapshotSetSQL+`)
 		SELECT u.workspace_id, u.repo, coalesce(e.version, `+cloneOnlyVersionSQL+`),
-		       b.status, coalesce(b.failure_code, ''), b.version, coalesce(b.base_image, ''), b.created_at, b.finished_at
+		       b.status, coalesce(b.failure_code, ''), b.version, coalesce(b.base_image, ''), b.created_at, b.finished_at,
+		       (SELECT count(*) FROM (SELECT bool_and(f.status = '`+AgentRepoEnvironmentBuildFailed+`' AND coalesce(f.failure_code, '') = 'internal_error')
+		                                     OVER (ORDER BY f.created_at DESC, f.id DESC) AS internal
+		                              FROM agent_repo_environment_builds f
+		                              WHERE f.workspace_id = u.workspace_id AND f.repo = u.repo) f WHERE f.internal)
 		FROM used u
 		LEFT JOIN agent_repo_environments e ON e.workspace_id = u.workspace_id AND e.repo = u.repo
 		LEFT JOIN LATERAL (SELECT status, failure_code, version, base_image, created_at, finished_at
@@ -635,7 +641,7 @@ func (s *PGStore) AgentRepoEnvironmentRefreshes(ctx context.Context, window time
 		var status, code, version, base *string
 		var created *time.Time
 		var finished *time.Time
-		if err := row.Scan(&r.WorkspaceID, &r.Repo, &r.Version, &status, &code, &version, &base, &created, &finished); err != nil {
+		if err := row.Scan(&r.WorkspaceID, &r.Repo, &r.Version, &status, &code, &version, &base, &created, &finished, &r.InternalFailures); err != nil {
 			return r, err
 		}
 		if status != nil {

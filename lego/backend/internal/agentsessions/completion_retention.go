@@ -56,7 +56,7 @@ func (c *Completer) finalizeRetaining(ctx context.Context, record store.AgentSes
 }
 
 // newRetainedImage is the retention to begin for the session's sandbox: a new
-// handle, the template image the disk runs on and the save's deadline. false
+// handle, the template image the disk runs on and the save's first lease. false
 // when the session's config cannot be read, which keeps nothing.
 func (c *Completer) newRetainedImage(record store.AgentSession) (store.NewAgentRetainedImage, bool) {
 	config, err := decodeAgentConfig(record)
@@ -67,7 +67,7 @@ func (c *Completer) newRetainedImage(record store.AgentSession) (store.NewAgentR
 	return store.NewAgentRetainedImage{
 		ID:           id.New(id.AgentRetainedImage),
 		BaseImage:    c.Retention.Sandboxes.AgentTemplateImage(strings.TrimSpace(config.Template)),
-		SaveDeadline: c.now().Add(retentionSaveWindow()),
+		SaveDeadline: c.now().Add(retentionSaveLease),
 	}, true
 }
 
@@ -89,13 +89,17 @@ func (c *Completer) runRetention(fn func()) {
 // running pod, then pauses the sandbox, copies its disk to the retained image
 // and ends the sandbox, then records the image as kept. record is the session
 // as of the turn whose disk it is (its Turns and SandboxID). Whatever fails,
-// the turn stays as it settled: the loss is recorded, the retention released
-// and the user is not shown an error. A save made because the sandbox was
-// being closed (closing) ends the sandbox when it fails, as the close would
-// have; a stopped turn's leaves it to the idle grace. All of it, the cleanup
-// included, ends within retentionSaveWindow of its start, before any Steer may
-// start fresh.
-func (c *Completer) saveRetention(ctx context.Context, record store.AgentSession, img store.AgentRetainedImage, closing bool) {
+// the turn stays as it settled.
+//
+// The disk is the only copy of the turn's undelivered work, so a save that
+// fails is tried again within retentionSaveTimeout, and one that still has not
+// succeeded is held: saveRetention returns true, nothing is recorded as lost,
+// and the sandbox stays with its disk for a later save (ADR042 § D5). The disk
+// is lost, and the loss recorded, only when the sandbox is gone or the
+// workspace's storage has no room for it; the sandbox is then ended when it is
+// being closed (closing), as the close would have, and a stopped turn's is
+// left to the idle grace.
+func (c *Completer) saveRetention(ctx context.Context, record store.AgentSession, img store.AgentRetainedImage, closing bool) (held bool) {
 	r := c.Retention
 	// The records written once the save has ended get a context of their own,
 	// started then: the save may have used all of its time.
@@ -116,33 +120,47 @@ func (c *Completer) saveRetention(ctx context.Context, record store.AgentSession
 			c.terminate(settleCtx, record)
 		}
 	}
+	// hold keeps the sandbox for a later save, which a closing one's next
+	// reap makes, with the reap's own backoff.
+	hold := func(why error) bool {
+		settleCtx, done := settle()
+		defer done()
+		log.Printf("agent-session retention: the disk is not saved yet; its sandbox is kept (session=%s turn=%d): %v", record.ID, record.Turns, why)
+		c.Metrics.retention(retentionHeld)
+		r.release(settleCtx, c.now, img.ID, store.RetainedReleaseHeld)
+		if err := c.Store.ScheduleAgentSessionSandboxReap(settleCtx, record.ID, c.now()); err != nil {
+			log.Printf("agent-session retention: schedule the next save failed (session=%s): %v", record.ID, err)
+		}
+		return true
+	}
 	saveCtx, cancel := context.WithTimeout(ctx, retentionSaveTimeout)
 	defer cancel()
+	// The save is this replica's until it returns. One that is released
+	// meanwhile stops.
+	owned, disown := context.WithCancel(context.WithoutCancel(ctx))
+	defer disown()
+	go core.Heartbeat(owned, "agent-session retention "+img.ID, retentionSaveLease/3, cancel, func(ctx context.Context) (bool, error) {
+		return r.Store.ExtendAgentSessionRetention(ctx, img.ID, c.now().Add(retentionSaveLease))
+	})
 	select {
 	case r.saveSlots() <- struct{}{}:
 		defer func() { <-r.saveSlots() }()
 	case <-saveCtx.Done():
-		log.Printf("agent-session retention: no save slot before the deadline (session=%s)", record.ID)
-		lose(store.RetainedReleaseSaveFailed, retentionFailed, false)
-		return
+		return hold(errors.New("no save slot before the deadline"))
 	}
-	// The reply the agent streamed must reach the transcript before the pod
-	// stops, and the next turn's continuity reads it from there.
-	if !c.captureTranscript(saveCtx, record) {
-		log.Printf("agent-session retention: the transcript could not be read; the disk is not kept (session=%s)", record.ID)
-		lose(store.RetainedReleaseSaveFailed, retentionFailed, false)
-		return
-	}
-	commit, err := r.Sandboxes.RetainAgentSessionSandbox(saveCtx, record.WorkspaceID, record.ID, record.SandboxID, img.ID)
-	if err != nil {
-		reason, result := store.RetainedReleaseSaveFailed, retentionFailed
-		if errors.Is(err, sandbox.ErrAgentImageStorageLimit) {
-			reason, result = store.RetainedReleaseStorageFull, retentionStorageFull
-		}
-		log.Printf("agent-session retention: the disk was not kept (session=%s turn=%d reason=%s): %v", record.ID, record.Turns, reason, err)
-		// A sandbox the pause reached was ended: it holds nothing to reap.
-		lose(reason, result, errors.Is(err, sandbox.ErrAgentSandboxPaused))
-		return
+	commit, err := c.saveDisk(saveCtx, record, img)
+	switch {
+	case err == nil:
+	case errors.Is(err, sandbox.ErrAgentImageStorageLimit):
+		log.Printf("agent-session retention: the disk was not kept (session=%s turn=%d reason=%s): %v", record.ID, record.Turns, store.RetainedReleaseStorageFull, err)
+		lose(store.RetainedReleaseStorageFull, retentionStorageFull, commit.SandboxEnded)
+		return false
+	case commit.SandboxEnded:
+		log.Printf("agent-session retention: the disk was not kept (session=%s turn=%d reason=%s): %v", record.ID, record.Turns, store.RetainedReleaseSaveFailed, err)
+		lose(store.RetainedReleaseSaveFailed, retentionFailed, true)
+		return false
+	default:
+		return hold(err)
 	}
 	settleCtx, done := settle()
 	if commit.SandboxEnded {
@@ -154,7 +172,7 @@ func (c *Completer) saveRetention(ctx context.Context, record store.AgentSession
 	if err == nil && kept {
 		c.Metrics.retention(retentionKept)
 		log.Printf("agent-session retention: kept session=%s turn=%d bytes=%d until=%s", record.ID, record.Turns, commit.SizeBytes, until.Format(time.RFC3339))
-		return
+		return false
 	}
 	// The retention was released while the copy ran (a cancel, an archive, a
 	// delete, a turn that started fresh), or its record could not be written:
@@ -173,6 +191,37 @@ func (c *Completer) saveRetention(ctx context.Context, record store.AgentSession
 	defer cancelDelete()
 	if err := r.Sandboxes.DeleteAgentRetainedImage(deleteCtx, record.WorkspaceID, img.ID); err != nil {
 		log.Printf("agent-session retention: delete the unrecorded image %s failed: %v", img.ID, err)
+	}
+	return false
+}
+
+// saveDisk reads the transcript and saves the sandbox's disk, and tries again
+// after a failure that leaves the sandbox its disk, until ctx ends: the save's
+// time is up, or a cancel, an archive or a delete released it.
+func (c *Completer) saveDisk(ctx context.Context, record store.AgentSession, img store.AgentRetainedImage) (sandbox.RetainedCommit, error) {
+	r := c.Retention
+	// The reply the agent streamed must reach the transcript before the pod
+	// stops, and the next turn's continuity reads it from there. A log that
+	// still cannot be read after a few tries does not cost the turn its files:
+	// its transcript is marked incomplete.
+	for try := 1; !c.captureTranscript(ctx, record) && try < retentionTranscriptTries; try++ {
+		select {
+		case <-ctx.Done():
+			return sandbox.RetainedCommit{}, ctx.Err()
+		case <-time.After(retentionSaveRetry):
+		}
+	}
+	for {
+		commit, err := r.Sandboxes.RetainAgentSessionSandbox(ctx, record.WorkspaceID, record.ID, record.SandboxID, img.ID)
+		if err == nil || commit.SandboxEnded || errors.Is(err, sandbox.ErrAgentImageStorageLimit) {
+			return commit, err
+		}
+		log.Printf("agent-session retention: a save failed; trying again (session=%s turn=%d): %v", record.ID, record.Turns, err)
+		select {
+		case <-ctx.Done():
+			return commit, err
+		case <-time.After(retentionSaveRetry):
+		}
 	}
 }
 
@@ -200,7 +249,11 @@ func (c *Completer) retainOnClose(ctx context.Context, record store.AgentSession
 	if !ok || !checkout.Undelivered() {
 		return false
 	}
-	if img := c.beginRetention(ctx, record, cause, checkout); img != nil {
+	img, err := c.beginRetention(ctx, record, cause, checkout)
+	if err != nil {
+		return true // the next tick begins it; nothing is ended meanwhile
+	}
+	if img != nil {
 		c.runRetention(func() { c.saveRetention(ctx, record, *img, true) })
 		return true
 	}
@@ -221,43 +274,86 @@ func (c *Completer) retainOnClose(ctx context.Context, record store.AgentSession
 // and the loss is recorded, as for a Stop (a close never meets an open
 // editor: teardown waits for it). A save already running for the sandbox
 // (the Completer's close of it) is the dispatch's to wait for.
-func (c *Completer) retainReplaced(ctx context.Context, prev store.AgentSession) {
+func (c *Completer) retainReplaced(ctx context.Context, prev store.AgentSession) replacedDisk {
 	if !c.Retention.retains() || prev.SandboxID == "" || prev.Turns < 1 {
-		return
+		return replacedDiskSettled
 	}
 	checkout, editorOpen, ok := c.undelivered(ctx, prev)
 	switch {
 	case !ok || !checkout.Undelivered():
-		return
+		return replacedDiskSettled
 	case editorOpen:
 		if err := c.Retention.Store.LoseAgentSessionTurnRetention(ctx, prev.ID, prev.Turns, store.TurnRetentionCauseReplaced, store.RetainedNotSavedEditorOpen, &checkout); err != nil {
 			log.Printf("agent-session retention: record the loss failed (session=%s turn=%d): %v", prev.ID, prev.Turns, err)
 		}
-		return
+		return replacedDiskSettled
 	}
-	if img := c.beginRetention(ctx, prev, store.TurnRetentionCauseReplaced, checkout); img != nil {
-		c.saveRetention(ctx, prev, *img, false)
+	img, err := c.beginRetention(ctx, prev, store.TurnRetentionCauseReplaced, checkout)
+	switch {
+	case err != nil:
+		return replacedDiskHeld
+	case img != nil:
+		if c.saveRetention(ctx, prev, *img, false) {
+			return replacedDiskHeld
+		}
+		return replacedDiskSettled
+	case c.savingRetention(ctx, []store.AgentSession{prev})[prev.ID]:
+		return replacedDiskSaving
 	}
+	return replacedDiskSettled
+}
+
+// replacedDisk is what became of the disk of the turn a message replaces.
+type replacedDisk int
+
+const (
+	// replacedDiskSettled: the disk is kept, or nothing of it was owed, or it
+	// is lost for good and the loss recorded.
+	replacedDiskSettled replacedDisk = iota
+	// replacedDiskSaving: another save of it is running.
+	replacedDiskSaving
+	// replacedDiskHeld: it could not be saved, and only the previous sandbox
+	// holds it.
+	replacedDiskHeld
+)
+
+// continueFrom readies what the message replacing prev continues from: prev's
+// disk, saved now or by a save already running, which it waits for. held says
+// that the disk is still only in prev's sandbox, so the message must not
+// replace it.
+func (c *Completer) continueFrom(ctx context.Context, prev store.AgentSession, template string) (img *store.AgentRetainedImage, held bool) {
+	for range 2 {
+		disk := c.retainReplaced(ctx, prev)
+		if img := c.Retention.claim(ctx, c.now, prev.ID, template); img != nil {
+			return img, false
+		}
+		if disk != replacedDiskSaving {
+			return nil, disk == replacedDiskHeld
+		}
+		// The save it waited for left no image: the disk is lost, or that
+		// save gave up and left it to the next one, which is this message's.
+	}
+	return nil, true
 }
 
 // beginRetention begins keeping the disk of the turn record is on
 // (record.Turns), whose checkout holds the undelivered work given, with
 // cause: the saving row, which is the claim on pausing the sandbox. nil when
-// the session moved on, a save already exists or the write failed.
-func (c *Completer) beginRetention(ctx context.Context, record store.AgentSession, cause string, checkout store.TurnCheckout) *store.AgentRetainedImage {
+// the session moved on or a save already exists.
+func (c *Completer) beginRetention(ctx context.Context, record store.AgentSession, cause string, checkout store.TurnCheckout) (*store.AgentRetainedImage, error) {
 	in, ok := c.newRetainedImage(record)
 	if !ok {
-		return nil
+		return nil, nil
 	}
 	img, err := c.Retention.Store.BeginAgentSessionRetention(ctx, record.ID, record.Turns, record.SandboxID, cause, checkout, in)
 	if err != nil {
 		log.Printf("agent-session retention: begin the save failed (session=%s turn=%d cause=%s): %v", record.ID, record.Turns, cause, err)
-		return nil
+		return nil, err
 	}
 	if img != nil {
 		log.Printf("agent-session retention: keeping the disk (session=%s turn=%d cause=%s dirty=%t unpushed=%d)", record.ID, record.Turns, cause, checkout.Dirty, checkout.UnpushedCommits)
 	}
-	return img
+	return img, nil
 }
 
 // undelivered reads what the turn record is on left undelivered in its
@@ -265,8 +361,9 @@ func (c *Completer) beginRetention(ctx context.Context, record store.AgentSessio
 // facts the turn recorded when it ended are believed unless they are unknown,
 // an editor has connected since, which may have changed the checkout, or the
 // sandbox is one resume started for an editor, whose checkout is not the
-// turn's (ADR054 D8): then the checkout is read in the sandbox. ok is false
-// when it cannot be told.
+// turn's (ADR054 D8): then the checkout is read in the sandbox. A sandbox that
+// stands but cannot be read, as one an earlier save left paused, is believed to
+// hold what was last recorded. ok is false when it cannot be told.
 func (c *Completer) undelivered(ctx context.Context, record store.AgentSession) (checkout store.TurnCheckout, editorOpen, ok bool) {
 	turn, found, err := c.currentTurn(ctx, record)
 	if err != nil || !found {
@@ -288,6 +385,9 @@ func (c *Completer) undelivered(ctx context.Context, record store.AgentSession) 
 	if err != nil {
 		if !errors.Is(err, core.ErrNotFound) {
 			log.Printf("agent-session retention: read the checkout failed (session=%s sandbox=%s): %v", record.ID, record.SandboxID, err)
+			if known {
+				return recorded, open, true
+			}
 		}
 		return store.TurnCheckout{}, open, false
 	}

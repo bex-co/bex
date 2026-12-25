@@ -1190,6 +1190,12 @@ func (c *Completer) captureTranscript(ctx context.Context, record store.AgentSes
 		// carries on from was harvested when it ended (ADR054 D8).
 		return true
 	}
+	if turn, found, err := c.currentTurn(ctx, record); err == nil && found && turn.StartedAt == nil {
+		// An earlier turn's sandbox, kept for its disk: the turn the session is
+		// on never started in it (HoldAgentSessionSandbox), and the driver's
+		// log there is the earlier turn's.
+		return true
+	}
 	reason, ok := c.harvestTranscript(ctx, record, false)
 	if !ok {
 		c.markTurnHarvestFailed(ctx, record, reason)

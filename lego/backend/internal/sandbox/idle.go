@@ -77,9 +77,11 @@ const (
 	// and wait LongResumeWait instead (allowLongResume).
 	defaultResumeWait = 20 * time.Second
 	// LongResumeWait is the REST routes' bound: a rootfs-snapshot resume may
-	// wait for an in-flight freeze-first pause commit/push to finish (up to
-	// opensandbox-controller's 10m commit job timeout for a 10 GiB sandbox,
-	// w3/m807) and then pull the snapshot image and schedule a new pod.
+	// wait for an in-flight freeze-first pause commit/push to finish (about
+	// 6 minutes for a 10 GiB sandbox, w3/m807) and then pull the snapshot image
+	// and schedule a new pod. A save that takes longer, up to the controller's
+	// 20m, outlasts this wait: the request answers SANDBOX_RESUMING and the
+	// resume goes on.
 	LongResumeWait = 10 * time.Minute
 )
 
@@ -286,6 +288,9 @@ func (s *Service) ensureRunning(ctx context.Context, key, ws string, raw osSandb
 		case StatusSuspending, StatusResuming:
 			// In flight; poll until it settles.
 		case StatusErrored:
+			if lostInSuspension(raw) {
+				return raw, sandboxEndedError(s.sandboxView(raw))
+			}
 			if resumed {
 				return raw, sandboxResumeFailedError(canonicalID(raw))
 			}
@@ -467,6 +472,13 @@ func (w *IdleSuspender) sweepWorkspace(ctx context.Context, key store.SandboxTen
 			continue
 		}
 		live = append(live, raw.ID)
+		if unsettledFailedSuspension(raw) != nil && validOwnedSandbox(raw, key.WorkspaceID) {
+			s.settleFailedSuspension(ctx, key.APIKey, key.WorkspaceID, raw)
+			continue
+		}
+		if lostInSuspension(raw) && validOwnedSandbox(raw, key.WorkspaceID) {
+			s.recordLostInSuspension(ctx, key.WorkspaceID, raw)
+		}
 		if w.suspendIfIdle(ctx, key, raw) {
 			suspended++
 			continue

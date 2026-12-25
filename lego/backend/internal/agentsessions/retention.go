@@ -75,9 +75,21 @@ func ClampRetentionTTL(ttl time.Duration) (time.Duration, bool) {
 
 // Bounds of the retention flow. Vars so tests run quickly.
 var (
-	// retentionSaveTimeout bounds one save, and so how long the next turn
-	// waits for it before it starts from a fresh sandbox.
-	retentionSaveTimeout = 5 * time.Minute
+	// retentionSaveTimeout bounds the save of one disk, its retries included,
+	// and so how long the next message waits for it. It is longer than the
+	// controller's bound on one save (--pause-commit-job-timeout, 20 minutes),
+	// so the controller has settled the sandbox, saved or running again,
+	// before this gives up on it.
+	retentionSaveTimeout = 22 * time.Minute
+	// retentionSaveLease is how long a save counts as running after its owner
+	// last said so, every third of it: a save whose replica stopped holds the
+	// next message up no longer than that.
+	retentionSaveLease = 3 * time.Minute
+	// retentionSaveRetry spaces the attempts of one save.
+	retentionSaveRetry = 15 * time.Second
+	// retentionIntentLease is how far ahead a dispatch that waits for a save
+	// keeps its intent from dispatch recovery, renewed every third of it.
+	retentionIntentLease = 15 * time.Minute
 	// retentionClaimLease is how long a dispatch may hold a kept image while
 	// it boots the sandbox from it; a lapsed claim is let go by the sweep.
 	retentionClaimLease = 15 * time.Minute
@@ -85,16 +97,6 @@ var (
 	// for.
 	retentionWaitPoll = time.Second
 )
-
-// retentionSaveWindow is how long after a turn settles its save may take, the
-// cleanup it does afterwards included: the pause and the copy
-// (retentionSaveTimeout), the end of the paused sandbox
-// (sandbox.RetainEndTimeout), the keep and a possible release (each gets
-// retentionSettleTimeout), and deleting an unrecorded image. The next turn
-// waits at most this long for a saving row before it starts fresh.
-func retentionSaveWindow() time.Duration {
-	return retentionSaveTimeout + sandbox.RetainEndTimeout + 2*retentionSettleTimeout + retentionPurgeTimeout
-}
 
 // retentionPurgeTimeout bounds one purge, which runs on the Completer's one
 // loop and inside Cancel and archive: a registry that hangs leaves the handle
@@ -109,6 +111,9 @@ const (
 	retentionPurgeBackoff    = time.Minute
 	retentionPurgeMaxBackoff = time.Hour
 	retentionPurgeBatch      = 5
+	// retentionTranscriptTries bounds how often a save reads the transcript
+	// before it goes on without it.
+	retentionTranscriptTries = 3
 	// maxRetentionSaves bounds the saves one replica runs at once.
 	maxRetentionSaves = 4
 )
@@ -118,6 +123,7 @@ const (
 type RetainedImageStore interface {
 	FinalizeAgentSessionRetaining(ctx context.Context, id, headSHA, deliveryNote string, in store.NewAgentRetainedImage) (store.AgentSession, store.TerminalTurnFact, *store.AgentRetainedImage, error)
 	KeepAgentSessionRetainedImage(ctx context.Context, id, digest string, until time.Time) (bool, error)
+	ExtendAgentSessionRetention(ctx context.Context, id string, until time.Time) (bool, error)
 	AgentSessionRetainedImage(ctx context.Context, sessionID string) (store.AgentRetainedImage, error)
 	AgentSessionRetainedImages(ctx context.Context, sessionID string) ([]store.AgentRetainedImage, error)
 	ClaimAgentSessionRetainedImage(ctx context.Context, sessionID string, now time.Time, lease time.Duration) (store.AgentRetainedImage, error)
@@ -182,7 +188,8 @@ func (r *Retention) saveSlots() chan struct{} {
 }
 
 // claim readies the image a session's next turn continues from: it waits for
-// a save in progress, up to the save's deadline, and then claims the kept image
+// a save in progress, for as long as its owner extends it (at most
+// retentionSaveTimeout and the save's cleanup), and then claims the kept image
 // in one compare-and-set that also reads its time. It returns nil, so the turn
 // starts from a fresh sandbox, when there is nothing to continue from: no
 // image, one that expired, one still being saved at its deadline, or one saved

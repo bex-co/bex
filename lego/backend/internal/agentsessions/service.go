@@ -117,6 +117,7 @@ type Store interface {
 	ListPreviousSandboxTeardownsDue(ctx context.Context, now time.Time) ([]store.AgentDispatch, error)
 	ClearPreviousSandboxTeardown(ctx context.Context, sessionID string, turn int) error
 	DeferPreviousSandboxTeardown(ctx context.Context, sessionID string, turn int, next time.Time) error
+	HoldAgentSessionSandbox(ctx context.Context, sessionID string, turn int, sandboxID string, failure store.AgentSessionFailure, now time.Time) (store.TerminalTurnFact, error)
 	// ListSandboxTenantKeys enumerates workspaces that have an OpenSandbox
 	// tenant key so inventory reconcile can list every live sandbox (w5/m99).
 	ListSandboxTenantKeys(ctx context.Context) ([]store.SandboxTenantKey, error)
@@ -2472,16 +2473,26 @@ func (s *Service) runSteerDispatch(ctx context.Context, record store.AgentSessio
 	// The previous sandbox still stands: when its checkout holds work the turn
 	// did not deliver, save its disk before it is torn down (ADR047 D12,
 	// w10/m491). The session reads redispatching meanwhile.
-	if s.Completer != nil && spec.previousSandboxID != "" && spec.turn > 1 {
-		prev := record
-		prev.Turns, prev.SandboxID = spec.turn-1, spec.previousSandboxID
-		s.Completer.retainReplaced(ctx, prev)
-	}
+	//
 	// A turn kept its disk (ADR047 D12): wait for its save, which also reads
 	// the transcript the continuity below primes the agent from, and claim the
 	// image to boot from. This comes before the previous sandbox is torn
-	// down, since the save is pausing that very sandbox.
-	spec.retained = s.Retention.claim(ctx, s.Now, record.ID, spec.template)
+	// down, since the save is pausing that very sandbox. A disk that could not
+	// be saved stays in that sandbox, and this turn does not start: a fresh
+	// one would end the only copy of the work.
+	if s.Completer != nil && spec.previousSandboxID != "" && spec.turn > 1 {
+		prev := record
+		prev.Turns, prev.SandboxID = spec.turn-1, spec.previousSandboxID
+		stop := s.keepDispatchIntent(ctx, record.ID, spec.turn)
+		var held bool
+		spec.retained, held = s.Completer.continueFrom(ctx, prev, spec.template)
+		stop()
+		if held && s.holdDispatch(ctx, record, spec) {
+			return
+		}
+	} else {
+		spec.retained = s.Retention.claim(ctx, s.Now, record.ID, spec.template)
+	}
 	// Tell the agent where its checkout comes from, and, when the previous
 	// turn's undelivered work was lost, the user too (the turn's start note).
 	if note := s.checkoutNote(ctx, record.ID, spec); note != "" {
@@ -2510,6 +2521,43 @@ func (s *Service) runSteerDispatch(ctx context.Context, record store.AgentSessio
 		}
 	}
 	s.runDispatch(ctx, record, spec)
+}
+
+// keepDispatchIntent keeps a dispatch that waits for the previous turn's save
+// from being taken for one whose replica died, which recovery abandons
+// (Completer.recoverDispatches), until the returned stop is called.
+func (s *Service) keepDispatchIntent(ctx context.Context, sessionID string, turn int) (stop func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	go core.Heartbeat(ctx, "agent-session dispatch "+sessionID, retentionIntentLease/3, cancel, func(ctx context.Context) (bool, error) {
+		return true, s.Store.DeferPreviousSandboxTeardown(ctx, sessionID, turn, time.Now().Add(retentionIntentLease))
+	})
+	return cancel
+}
+
+// holdDispatch settles a turn that did not start because the previous turn's
+// work is still only in its sandbox: the turn fails, saying so, and the
+// session keeps that sandbox, whose disk the Completer goes on trying to save
+// and the next message starts from. It returns false when the session moved on
+// (a cancel, an archive), whose own path ends the dispatch.
+func (s *Service) holdDispatch(ctx context.Context, record store.AgentSession, spec dispatchSpec) bool {
+	fact, err := s.Store.HoldAgentSessionSandbox(ctx, record.ID, spec.turn, spec.previousSandboxID, heldSandboxFailure, s.Now())
+	if errors.Is(err, store.ErrNotFound) {
+		return false
+	}
+	if err != nil {
+		// The intent stands, so recovery holds the turn in a while; the
+		// previous sandbox must not be ended here.
+		log.Printf("agent-session dispatch: hold the previous sandbox failed (session=%s turn=%d): %v", record.ID, spec.turn, err)
+		return true
+	}
+	s.Metrics.observeDispatchFailed(fact)
+	return true
+}
+
+// heldSandboxFailure is what a turn that did not start says when the work
+// before it could not be saved yet.
+var heldSandboxFailure = store.AgentSessionFailure{
+	Reason: "The previous turn's changes could not be saved yet, so this message was not started. They are safe in that turn's sandbox, and saving them is tried again. Send the message again in a few minutes.",
 }
 
 // AttachTicket mints a fresh attach ticket for an already-started session

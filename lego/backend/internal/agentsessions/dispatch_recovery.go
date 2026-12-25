@@ -18,6 +18,7 @@ package agentsessions
 
 import (
 	"context"
+	"errors"
 	"log"
 	"time"
 
@@ -59,6 +60,9 @@ func (c *Completer) recoverDispatches(ctx context.Context) {
 		if d.Waiting && !d.SessionDeleted && c.Waits != nil && c.Waits.resumeWait(ctx, d) {
 			continue
 		}
+		if c.holdInterrupted(ctx, d) {
+			continue
+		}
 		fact, err := c.Store.AbandonAgentDispatch(ctx, d, c.now(), store.AgentSessionFailure{Reason: interruptedDispatchReason})
 		if err != nil {
 			continue
@@ -84,4 +88,33 @@ func (c *Completer) recoverDispatches(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// holdInterrupted keeps the previous turn's sandbox of a dispatch whose
+// replica stopped while it was saving that sandbox's disk: abandoning the
+// dispatch would end the only copy of the work. A disk that was saved needs no
+// sandbox, and the next message starts from it.
+func (c *Completer) holdInterrupted(ctx context.Context, d store.AgentDispatch) bool {
+	if !c.Retention.retains() || d.PreviousSandboxID == "" || d.SessionDeleted || d.Turn < 2 {
+		return false
+	}
+	if _, err := c.Retention.Store.AgentSessionRetainedImage(ctx, d.SessionID); !errors.Is(err, store.ErrNotFound) {
+		return false
+	}
+	prev, found, err := c.currentTurn(ctx, store.AgentSession{ID: d.SessionID, Turns: d.Turn - 1})
+	if err != nil || !found {
+		return false
+	}
+	if checkout, known := prev.Checkout(); !known || !checkout.Undelivered() {
+		return false
+	}
+	fact, err := c.Store.HoldAgentSessionSandbox(ctx, d.SessionID, d.Turn, d.PreviousSandboxID, heldSandboxFailure, c.now())
+	if err != nil {
+		if !errors.Is(err, store.ErrNotFound) {
+			log.Printf("agent-session dispatch recovery: hold the previous sandbox failed (session=%s turn=%d): %v", d.SessionID, d.Turn, err)
+		}
+		return false
+	}
+	c.Metrics.observeDispatchFailed(fact)
+	return true
 }

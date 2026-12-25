@@ -154,11 +154,12 @@ type agentCommit struct {
 	reserve func(ctx context.Context, size int64) error
 }
 
-// ErrAgentSandboxPaused marks a commit that failed after the sandbox was
-// paused: it can no longer run its turn, so a caller that wants to keep it
-// has nothing to keep. A commit that fails before the pause leaves the
-// sandbox running.
-var ErrAgentSandboxPaused = errors.New("the sandbox was paused")
+// errAgentSandboxGone marks a commit whose sandbox has nothing left to commit:
+// it ended, or its machine was lost during the pause. Any other failure leaves
+// the sandbox, and its disk, where they are: running, since a pause that
+// cannot be saved is undone (ADR042 § D5), or paused with its commit saved or
+// still being saved. The commit can then be tried again.
+var errAgentSandboxGone = errors.New("the sandbox is gone")
 
 func (s *Service) commitAgentSandbox(ctx context.Context, c agentCommit) (AgentImageCommit, error) {
 	if s.Images == nil {
@@ -170,8 +171,49 @@ func (s *Service) commitAgentSandbox(ctx context.Context, c agentCommit) (AgentI
 	}
 	raw, err := s.agentSessionSandbox(ctx, key, c.workspaceID, c.principal, c.sandboxID)
 	if err != nil {
+		if errors.Is(err, core.ErrNotFound) {
+			err = fmt.Errorf("%w: %w", errAgentSandboxGone, err)
+		}
 		return AgentImageCommit{}, err
 	}
+	// A sandbox that is paused, or pausing, already was by an earlier attempt,
+	// which prepared it: this one takes up the commit where that one left it.
+	var pausedAt time.Time
+	if status := mapOpenSandboxStatus(raw.Status.State); status != StatusSuspending && status != StatusSuspended {
+		if pausedAt, err = s.pauseAgentSandbox(ctx, key, raw, c); err != nil {
+			return AgentImageCommit{}, err
+		}
+	}
+	if err := s.awaitSuspended(ctx, key, c.sandboxID, pausedAt); err != nil {
+		return AgentImageCommit{}, err
+	}
+	img, size, err := s.awaitSnapshotImage(ctx, key, c.workspaceID, c.sandboxID, pausedAt)
+	if err != nil {
+		return AgentImageCommit{}, err
+	}
+	if limit := s.Images.maxAgentImageBytes(); size > limit {
+		return AgentImageCommit{}, fmt.Errorf("%w: %w: the image is %s, over the %s an image may hold", errSavedImageRefused, ErrAgentImageStorageLimit, formatGB(size), formatGB(limit))
+	}
+	if err := c.reserve(ctx, size); err != nil {
+		if errors.Is(err, ErrAgentImageStorageLimit) {
+			err = fmt.Errorf("%w: %w", errSavedImageRefused, err)
+		}
+		return AgentImageCommit{}, err
+	}
+	digest, err := s.Images.pushAgentImage(ctx, c.workspaceID, c.imageID, img)
+	if err != nil {
+		return AgentImageCommit{}, err
+	}
+	return AgentImageCommit{Digest: digest, SizeBytes: size}, nil
+}
+
+// errSavedImageRefused marks a commit that was saved and then refused for its
+// size: the sandbox stands paused, and no later attempt would fit either.
+var errSavedImageRefused = errors.New("the saved image was refused")
+
+// pauseAgentSandbox prepares a running agent sandbox for its commit and pauses
+// it, and returns when it asked. A failure leaves the sandbox running.
+func (s *Service) pauseAgentSandbox(ctx context.Context, key string, raw osSandbox, c agentCommit) (time.Time, error) {
 	// rm -f succeeds on a missing file, so the test is what proves each is gone.
 	command := "rm -f " + strings.Join(c.stale, " ")
 	for _, path := range c.stale {
@@ -182,36 +224,39 @@ func (s *Service) commitAgentSandbox(ctx context.Context, c agentCommit) (AgentI
 		err = fmt.Errorf("exit %d", res.ExitCode)
 	}
 	if err != nil {
-		return AgentImageCommit{}, fmt.Errorf("remove the driver's status files: %w", err)
+		return time.Time{}, fmt.Errorf("remove the driver's status files: %w", err)
 	}
 	if err := s.checkStorageCap(ctx, raw, c.verb); err != nil {
-		return AgentImageCommit{}, fmt.Errorf("%w: %w", ErrAgentImageStorageLimit, err)
+		return time.Time{}, fmt.Errorf("%w: %w", ErrAgentImageStorageLimit, err)
 	}
 	s.Meter.Observe(ctx, raw)
+	asked := s.Now()
 	if err := s.Client.Suspend(ctx, key, c.sandboxID); err != nil {
-		return AgentImageCommit{}, fmt.Errorf("pause the sandbox: %w", err)
+		return time.Time{}, fmt.Errorf("pause the sandbox: %w", err)
 	}
 	raw.Status.State = string(StatusSuspending)
 	s.Meter.Observe(ctx, raw)
-	paused := func(err error) error { return fmt.Errorf("%w: %w", ErrAgentSandboxPaused, err) }
-	if err := s.awaitSuspended(ctx, key, c.sandboxID); err != nil {
-		return AgentImageCommit{}, paused(err)
+	return asked, nil
+}
+
+// pauseNotSaved is the error for a sandbox that runs again because its pause,
+// asked for at pausedAt (zero for an earlier attempt's), could not be saved,
+// or nil when nothing says so. An earlier pause's failure stands until the
+// controller begins this one.
+func pauseNotSaved(raw osSandbox, pausedAt time.Time) error {
+	if raw.Status.Reason != osReasonPauseFailed {
+		return nil
 	}
-	img, size, err := s.awaitSnapshotImage(ctx, key, c.workspaceID, c.sandboxID)
-	if err != nil {
-		return AgentImageCommit{}, paused(err)
+	if at := raw.transitionAt(); at != nil && at.Unix() <= pausedAt.Unix() {
+		return nil
 	}
-	if limit := s.Images.maxAgentImageBytes(); size > limit {
-		return AgentImageCommit{}, paused(fmt.Errorf("%w: the image is %s, over the %s an image may hold", ErrAgentImageStorageLimit, formatGB(size), formatGB(limit)))
-	}
-	if err := c.reserve(ctx, size); err != nil {
-		return AgentImageCommit{}, paused(err)
-	}
-	digest, err := s.Images.pushAgentImage(ctx, c.workspaceID, c.imageID, img)
-	if err != nil {
-		return AgentImageCommit{}, paused(err)
-	}
-	return AgentImageCommit{Digest: digest, SizeBytes: size}, nil
+	return fmt.Errorf("the sandbox's disk could not be saved, and it runs on: %s", raw.Status.Message)
+}
+
+// commitWaitErr says how long a wait for a commit really lasted: the caller's
+// own deadline often ends it before agentBuildCommitTimeout does.
+func (s *Service) commitWaitErr(what string, started time.Time) error {
+	return fmt.Errorf("%s within %s", what, s.Now().Sub(started).Round(time.Second))
 }
 
 // reserveAgentImage counts a build image's bytes against the workspace's
@@ -239,15 +284,19 @@ func (s *Service) reserveImageBytes(size int64, reserve func(limit int64) error)
 	return err
 }
 
-// awaitSuspended waits until a paused sandbox's commit has finished.
-func (s *Service) awaitSuspended(ctx context.Context, key, sandboxID string) error {
+// awaitSuspended waits until a sandbox asked to pause at pausedAt (zero for an
+// earlier attempt's) reads paused.
+func (s *Service) awaitSuspended(ctx context.Context, key, sandboxID string, pausedAt time.Time) error {
 	ctx, cancel := context.WithTimeout(ctx, agentBuildCommitTimeout)
 	defer cancel()
-	paused := s.Now()
+	started := s.Now()
 	tick := time.NewTicker(agentBuildCommitPoll)
 	defer tick.Stop()
 	for {
 		raw, err := s.Client.Get(ctx, key, sandboxID)
+		if errors.Is(err, errOpenSandboxNotFound) {
+			return fmt.Errorf("%w: it ended while it was pausing", errAgentSandboxGone)
+		}
 		if err != nil {
 			return fmt.Errorf("read the pausing builder: %w", err)
 		}
@@ -255,15 +304,18 @@ func (s *Service) awaitSuspended(ctx context.Context, key, sandboxID string) err
 		case StatusSuspended:
 			return nil
 		case StatusErrored, StatusTerminated:
-			return fmt.Errorf("the builder's pause ended %s", status)
+			return fmt.Errorf("%w: the builder's pause ended %s", errAgentSandboxGone, status)
 		case StatusRunning:
-			if s.Now().Sub(paused) > agentBuildPauseStart {
+			if err := pauseNotSaved(raw, pausedAt); err != nil {
+				return err
+			}
+			if s.Now().Sub(started) > agentBuildPauseStart {
 				return errors.New("the builder kept running: its pause did not commit")
 			}
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("the builder's commit did not finish within %s", agentBuildCommitTimeout)
+			return s.commitWaitErr("the builder did not pause", started)
 		case <-tick.C:
 		}
 	}
@@ -273,32 +325,57 @@ func (s *Service) awaitSuspended(ctx context.Context, key, sandboxID string) err
 // land in Zot. Under freeze-first pause (w3/m807) the sandbox reports Paused
 // as soon as its container is frozen while the commit Job still pushes in the
 // background; polling until the snapshot appears (or the sandbox errors) keeps
-// builder and retained-turn commits working without racing a 404.
-func (s *Service) awaitSnapshotImage(ctx context.Context, key, workspaceID, sandboxID string) (v1.Image, int64, error) {
+// builder and retained-turn commits working without racing a 404. An image
+// committed before pausedAt is an earlier attempt's, and this pause's is still
+// to come. A sandbox that runs again means the save failed.
+func (s *Service) awaitSnapshotImage(ctx context.Context, key, workspaceID, sandboxID string, pausedAt time.Time) (v1.Image, int64, error) {
 	ctx, cancel := context.WithTimeout(ctx, agentBuildCommitTimeout)
 	defer cancel()
+	started := s.Now()
 	tick := time.NewTicker(agentBuildCommitPoll)
 	defer tick.Stop()
 	for {
 		img, size, err := s.Images.snapshotImage(ctx, workspaceID, sandboxID)
 		if err == nil {
-			return img, size, nil
+			if !committedBefore(img, pausedAt) {
+				return img, size, nil
+			}
+			err = errSnapshotNotReady
 		}
 		if !isSnapshotPending(err) {
 			return nil, 0, err
 		}
 		raw, getErr := s.Client.Get(ctx, key, sandboxID)
+		if errors.Is(getErr, errOpenSandboxNotFound) {
+			return nil, 0, fmt.Errorf("%w: it ended while it was saved", errAgentSandboxGone)
+		}
 		if getErr == nil {
-			if status, _ := openSandboxStatus(raw.Status.State); status == StatusErrored || status == StatusTerminated {
-				return nil, 0, fmt.Errorf("the builder's pause ended %s", status)
+			switch status, _ := openSandboxStatus(raw.Status.State); status {
+			case StatusErrored, StatusTerminated:
+				return nil, 0, fmt.Errorf("%w: the builder's pause ended %s", errAgentSandboxGone, status)
+			case StatusRunning:
+				return nil, 0, cmp.Or(pauseNotSaved(raw, pausedAt), errors.New("the sandbox's disk could not be saved, and it runs on"))
 			}
 		}
 		select {
 		case <-ctx.Done():
-			return nil, 0, fmt.Errorf("the builder's snapshot did not reach the registry within %s: %w", agentBuildCommitTimeout, err)
+			return nil, 0, fmt.Errorf("%w: %w", s.commitWaitErr("the builder's snapshot did not reach the registry", started), err)
 		case <-tick.C:
 		}
 	}
+}
+
+// commitClockSkew is how far a sandbox node's clock may run behind bex-api's.
+const commitClockSkew = 5 * time.Second
+
+// committedBefore reports whether img was committed before pausedAt. One that
+// does not say when it was is taken for this pause's.
+func committedBefore(img v1.Image, pausedAt time.Time) bool {
+	if pausedAt.IsZero() {
+		return false
+	}
+	config, err := img.ConfigFile()
+	return err == nil && config != nil && !config.Created.IsZero() && config.Created.Time.Before(pausedAt.Add(-commitClockSkew))
 }
 
 // TerminateAgentBuildSandbox ends a builder, its egress policy and its pause
@@ -344,8 +421,10 @@ const RetainEndTimeout = 30 * time.Second
 // RetainedCommit is a stopped turn's disk, saved as an image.
 type RetainedCommit struct {
 	AgentImageCommit
-	// SandboxEnded says the paused sandbox and its pause images are gone. When
-	// it is false the sandbox still stands, paused, and the idle reaper ends it.
+	// SandboxEnded says the sandbox and its pause images are gone. When it is
+	// false after a save, the sandbox still stands, paused, and the idle reaper
+	// ends it; when it is false after a failure, the sandbox still holds its
+	// disk, and the save can be tried again.
 	SandboxEnded bool
 }
 
@@ -362,9 +441,11 @@ type RetainedCommit struct {
 // authorization and has already read the transcript, which needs a running
 // pod.
 //
-// A failure before the pause leaves the sandbox running and untouched. One
-// after it ends the sandbox, since a paused sandbox can no longer be used, and
-// is marked ErrAgentSandboxPaused.
+// A failure keeps the sandbox, whose disk is then the only copy of the turn's
+// work, so that the caller can try again: a call for a sandbox an earlier one
+// left paused takes up that commit. Only two failures end it, and say so in
+// SandboxEnded: the sandbox was gone already, or its saved image is over a
+// storage limit, which no later attempt changes.
 func (l *AgentSessionLifecycle) RetainAgentSessionSandbox(ctx context.Context, workspaceID, sessionID, sandboxID, imageID string) (RetainedCommit, error) {
 	s := l.service
 	if !agentsession.IsRetainedImage(imageID) {
@@ -384,12 +465,13 @@ func (l *AgentSessionLifecycle) RetainAgentSessionSandbox(ctx context.Context, w
 	settle, done := context.WithTimeout(context.WithoutCancel(ctx), RetainEndTimeout)
 	defer done()
 	if err != nil {
-		if errors.Is(err, ErrAgentSandboxPaused) {
+		ended := errors.Is(err, errAgentSandboxGone) || errors.Is(err, errSavedImageRefused)
+		if ended {
 			if endErr := s.endPausedAgentSandbox(settle, workspaceID, sessionID, sandboxID, false); endErr != nil {
 				log.Printf("sandbox: end the paused sandbox %s after a failed retention: %v", sandboxID, endErr)
 			}
 		}
-		return RetainedCommit{}, err
+		return RetainedCommit{SandboxEnded: ended}, err
 	}
 	out := RetainedCommit{AgentImageCommit: commit}
 	if endErr := s.endPausedAgentSandbox(settle, workspaceID, sessionID, sandboxID, false); endErr != nil {

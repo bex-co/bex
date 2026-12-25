@@ -68,6 +68,9 @@ const (
 	RetainedReleaseUnusable    = "unusable"
 	RetainedReleaseAbandoned   = "abandoned"
 	RetainedReleaseNewAgent    = "agent_image_changed"
+	// RetainedReleaseHeld is a save that gave up while the sandbox still has
+	// the disk: nothing is lost, and the next save begins anew.
+	RetainedReleaseHeld = "held"
 	// RetainedNotSavedEditorOpen is recorded on a turn as the reason it kept
 	// nothing: an editor was open on its sandbox, which a Stop must not end,
 	// or which a message replaced, so no image was ever begun
@@ -127,9 +130,59 @@ type NewAgentRetainedImage struct {
 	ID string
 	// BaseImage is the agent template image the sandbox runs on.
 	BaseImage string
-	// SaveDeadline is when the save lapses: past it the next turn stops
-	// waiting for the copy and starts fresh.
+	// SaveDeadline is when the save lapses unless its owner extends it
+	// (ExtendAgentSessionRetention): past it the save has no owner any more,
+	// and nobody waits for it.
 	SaveDeadline time.Time
+}
+
+// ExtendAgentSessionRetention moves a saving retention's deadline to until, for
+// as long as its owner is still saving. false when it is no longer saving: a
+// cancel, an archive, a delete or the sweep released it.
+func (s *PGStore) ExtendAgentSessionRetention(ctx context.Context, id string, until time.Time) (bool, error) {
+	tag, err := s.Pool.Exec(ctx, `UPDATE agent_session_retained_images SET save_deadline = $2
+		WHERE id = $1 AND state = 'saving'`, id, until)
+	return tag.RowsAffected() > 0, err
+}
+
+// heldSandboxReapAfter is when the Completer first tries again to save the disk
+// of a sandbox a session holds.
+const heldSandboxReapAfter = 2 * time.Minute
+
+// HoldAgentSessionSandbox settles turn, which did not start because the turn
+// before it left work that exists only in sandboxID, as failed, and gives the
+// session that sandbox back, in one transaction: the dispatch's intent to end
+// it goes, and turn takes over what the checkout holds undelivered, so the
+// next save and the next message treat the sandbox as turn's own. ErrNotFound
+// when the session is no longer provisioning turn.
+func (s *PGStore) HoldAgentSessionSandbox(ctx context.Context, sessionID string, turn int, sandboxID string, failure AgentSessionFailure, now time.Time) (TerminalTurnFact, error) {
+	fact := TerminalTurnFact{Turn: turn, TerminalAt: now}
+	err := s.withTx(ctx, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE agent_sessions
+			SET sandbox_id = $3, phase = 'failed', status = 'failed', failure_reason = $4, failure_reason_code = $5, failure_cause = $6,
+			    sandbox_wait_since = NULL, sandbox_reap_after = $8, updated_at = $7
+			WHERE id = $1 AND turns = $2 AND sandbox_id = '' AND phase = 'redispatching' AND archived_at IS NULL`,
+			sessionID, turn, sandboxID, failure.Reason, failure.Code, failure.Cause, now, now.Add(heldSandboxReapAfter))
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM agent_session_dispatches WHERE session_id = $1 AND turn = $2`, sessionID, turn); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `UPDATE agent_session_turns t
+			SET completed_at = COALESCE(t.completed_at, $3), transcript_complete = false, truncation_reason = $4,
+			    checkout_dirty = p.checkout_dirty, unpushed_commits = p.unpushed_commits
+			FROM agent_session_turns p
+			WHERE t.session_id = $1 AND t.turn = $2 AND p.session_id = $1 AND p.turn = $2 - 1
+			RETURNING t.created_at, t.started_at`, sessionID, turn, now, failure.Reason).Scan(&fact.AcceptedAt, &fact.StartedAt)
+	})
+	if err != nil {
+		return TerminalTurnFact{}, classify("agent session", err)
+	}
+	return fact, nil
 }
 
 // FinalizeAgentSessionRetaining is FinalizeAgentSession for a turn a person
@@ -420,8 +473,8 @@ func (s *PGStore) ReleaseAgentSessionRetainedImages(ctx context.Context, session
 
 // releaseRetainedImagesTx releases the live retained images matching where,
 // whose own placeholders are $1 to $len(args), and records the outcome on
-// their turns: continued for a continuation, lost, with the reason, for every
-// other. A turn that already continued stays so.
+// their turns: continued for a continuation, undecided again for a save that
+// left the disk in its sandbox, lost, with the reason, for every other. A turn that already continued stays so.
 func releaseRetainedImagesTx(ctx context.Context, tx pgx.Tx, where, reason string, now time.Time, args ...any) error {
 	_, err := releaseRetainedImagesCount(ctx, tx, where, reason, now, args...)
 	return err
@@ -431,8 +484,11 @@ func releaseRetainedImagesTx(ctx context.Context, tx pgx.Tx, where, reason strin
 // images it released.
 func releaseRetainedImagesCount(ctx context.Context, tx pgx.Tx, where, reason string, now time.Time, args ...any) (int64, error) {
 	outcome, lostReason := TurnRetentionLost, reason
-	if reason == RetainedReleaseContinued {
+	switch reason {
+	case RetainedReleaseContinued:
 		outcome, lostReason = TurnRetentionContinued, ""
+	case RetainedReleaseHeld:
+		outcome, lostReason = "", ""
 	}
 	n := len(args)
 	sql := fmt.Sprintf(`

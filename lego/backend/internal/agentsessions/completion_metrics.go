@@ -107,6 +107,9 @@ const (
 	retentionKept        retentionResult = "kept"
 	retentionFailed      retentionResult = "failed"
 	retentionStorageFull retentionResult = "storage_limit"
+	// retentionHeld is a save that gave up and left the disk in its sandbox,
+	// where the next save finds it.
+	retentionHeld retentionResult = "held"
 	// retentionSuperseded is a save whose retention was released while it
 	// ran: a cancel, an archive, a delete or a turn that started fresh.
 	retentionSuperseded retentionResult = "superseded"

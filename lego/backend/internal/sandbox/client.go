@@ -163,6 +163,10 @@ type osSandbox struct {
 	Image    osImageSpec       `json:"image,omitempty"`
 	Status   struct {
 		State string `json:"state"`
+		// Reason and Message explain State. bex reads them for a pause that
+		// could not be saved (osReasonPauseFailed).
+		Reason  string `json:"reason,omitempty"`
+		Message string `json:"message,omitempty"`
 		// LastTransitionAt is when the sandbox reached State. Upstream's
 		// BatchSandbox provider answers its creation time whatever the state;
 		// bex's carried server patch (deploy/opensandbox/patches/

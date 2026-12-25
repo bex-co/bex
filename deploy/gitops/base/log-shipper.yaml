@@ -172,6 +172,16 @@
 # beside the ~3 GB every other stream keeps.
 # The SSH gateway and opensandbox-system ship with the other platform pods.
 #
+# SANDBOX SAVES (w38/m1064): the snapshot_job_pods pipeline tails the Jobs in
+# opensandbox-snapshot that save a sandbox's disk (commit, push) and settle its
+# container afterwards (stop, unpause), as type=platform, service=sandbox-save.
+# Why a save was slow or failed is in that log alone, and the controller
+# deletes the Job within seconds of its end, so it is read from the node's
+# file, which stays readable once opened: the API tailer behind platform_pods
+# misses a container that ends within a second. A save writes about 30 lines.
+# They name the sandbox's namespace and Pod, as the controller's own log
+# (service=opensandbox) does, and no credential.
+#
 # DRAIN-GUARD (w9/m1194), service=drain-guard in bex-system: what each node roll
 # held, handed over and left to its drain.
 #
@@ -1529,6 +1539,67 @@ spec:
                   values = {
                     type    = "sandbox",
                     service = "agent-sandbox",
+                  }
+                }
+                forward_to = [loki.write.default.receiver]
+              }
+
+              // --- type=platform: a sandbox's save and settle Jobs ---
+              //
+              // See SANDBOX SAVES at the top of this file.
+
+              discovery.relabel "snapshot_job_pods" {
+                targets = discovery.kubernetes.pods.targets
+
+                rule {
+                  source_labels = ["__meta_kubernetes_namespace"]
+                  regex         = "opensandbox-snapshot"
+                  action        = "keep"
+                }
+                rule {
+                  source_labels = ["__meta_kubernetes_namespace"]
+                  target_label  = "namespace"
+                }
+                rule {
+                  source_labels = ["__meta_kubernetes_pod_name"]
+                  target_label  = "pod"
+                }
+                rule {
+                  source_labels = ["__meta_kubernetes_pod_container_name"]
+                  target_label  = "container"
+                }
+                rule {
+                  source_labels = ["__meta_kubernetes_namespace", "__meta_kubernetes_pod_name", "__meta_kubernetes_pod_uid", "__meta_kubernetes_pod_container_name"]
+                  separator     = "/"
+                  regex         = "([^/]+)/([^/]+)/([^/]+)/([^/]+)"
+                  target_label  = "__path__"
+                  replacement   = "/var/log/pods/${1}_${2}_${3}/${4}/*.log"
+                }
+              }
+
+              local.file_match "snapshot_job_pods" {
+                path_targets = discovery.relabel.snapshot_job_pods.output
+                sync_period  = "250ms" // see DISCOVERY SWEEP at the top of this file
+              }
+
+              loki.source.file "snapshot_job_pods" {
+                targets    = local.file_match.snapshot_job_pods.targets
+                forward_to = [loki.process.snapshot_job_logs.receiver]
+              }
+
+              loki.process "snapshot_job_logs" {
+                stage.cri {
+                  max_partial_line_size          = 16384
+                  max_partial_line_size_truncate = true
+                }
+                stage.label_drop {
+                  values = ["filename", "stream"]
+                }
+                stage.static_labels {
+                  values = {
+                    type    = "platform",
+                    service = "sandbox-save",
+                    level   = "info",
                   }
                 }
                 forward_to = [loki.write.default.receiver]

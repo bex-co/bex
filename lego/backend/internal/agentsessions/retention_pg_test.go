@@ -66,6 +66,11 @@ type fakeRetainers struct {
 	checkout      store.TurnCheckout
 	checkoutErr   error
 	checkoutReads int
+	// gone is a retainErr that ended the sandbox. Without it a failed save
+	// leaves the sandbox its disk; retainFails, when set, is how many saves
+	// fail so before one succeeds.
+	gone        bool
+	retainFails int
 }
 
 func (f *fakeRetainers) ReadSessionCheckout(context.Context, string, string, string) (store.TurnCheckout, error) {
@@ -94,13 +99,18 @@ func (f *fakeRetainers) RetainAgentSessionSandbox(_ context.Context, ws, session
 	f.mu.Lock()
 	f.retained = append(f.retained, call)
 	f.events = append(f.events, "save:"+imageID)
-	hook, err, commit := f.onRetain, f.retainErr, f.commit
+	hook, err, commit, gone := f.onRetain, f.retainErr, f.commit, f.gone
+	if f.retainFails > 0 {
+		if f.retainFails--; f.retainFails == 0 {
+			f.retainErr = nil
+		}
+	}
 	f.mu.Unlock()
 	if hook != nil {
 		hook(call)
 	}
 	if err != nil {
-		return sandbox.RetainedCommit{}, err
+		return sandbox.RetainedCommit{SandboxEnded: gone}, err
 	}
 	if commit.Digest == "" {
 		commit = sandbox.RetainedCommit{AgentImageCommit: sandbox.AgentImageCommit{Digest: testImageDigest, SizeBytes: 4096}, SandboxEnded: true}
@@ -197,9 +207,9 @@ const retentionTTL = 24 * time.Hour
 
 func newRetainEnv(t *testing.T) *retainEnv {
 	t.Helper()
-	prevPoll := retentionWaitPoll
-	retentionWaitPoll = time.Millisecond
-	t.Cleanup(func() { retentionWaitPoll = prevPoll })
+	prevPoll, prevRetry := retentionWaitPoll, retentionSaveRetry
+	retentionWaitPoll, retentionSaveRetry = time.Millisecond, time.Millisecond
+	t.Cleanup(func() { retentionWaitPoll, retentionSaveRetry = prevPoll, prevRetry })
 	e := &retainEnv{queueEnv: newQueueEnv(t)}
 	e.clock = &schedClock{t: time.Now().UTC().Truncate(time.Millisecond)}
 	e.svc.Clock = e.clock.Now
@@ -450,11 +460,19 @@ func TestAFullStorageCapDegradesToTodaysBehavior(t *testing.T) {
 	}
 }
 
-// A pause that fails after it began ends the sandbox, which cannot run its
-// turn again, and records the loss; the turn itself is unaffected.
-func TestAFailedPauseEndsTheSandboxAndRecordsTheLoss(t *testing.T) {
+// shortSaves bounds each save closely, for the ones that never succeed.
+func shortSaves(t *testing.T) {
+	t.Helper()
+	prev := retentionSaveTimeout
+	retentionSaveTimeout = 500 * time.Millisecond
+	t.Cleanup(func() { retentionSaveTimeout = prev })
+}
+
+// A sandbox lost during its save has no disk left: the loss is recorded and
+// the turn itself is unaffected.
+func TestASandboxLostDuringItsSaveRecordsTheLoss(t *testing.T) {
 	e := newRetainEnv(t)
-	e.rs.retainErr = fmt.Errorf("%w: the commit did not finish", sandbox.ErrAgentSandboxPaused)
+	e.rs.retainErr, e.rs.gone = errors.New("the sandbox is gone"), true
 	e.stop(t)
 	e.settle(t)
 	row := e.session(t)
@@ -470,22 +488,18 @@ func TestAFailedPauseEndsTheSandboxAndRecordsTheLoss(t *testing.T) {
 	}
 }
 
-// A transcript that cannot be read keeps nothing: the pod is about to go, and
-// the reply is in no other place.
-func TestATranscriptThatCannotBeReadKeepsNothing(t *testing.T) {
+// A transcript that cannot be read is tried again, and then does not cost the
+// turn its files: the disk is kept and the transcript says it is incomplete.
+func TestATranscriptThatCannotBeReadDoesNotCostTheFiles(t *testing.T) {
 	e := newRetainEnv(t)
 	e.lc.transcriptErr = errors.New("the pod did not answer")
 	e.stop(t)
 	e.settle(t)
-	if len(e.rs.retained) != 0 {
-		t.Fatalf("the sandbox was paused without its transcript: %+v", e.rs.retained)
+	if len(e.rs.retained) != 1 || e.rs.retained[0].transcriptReads != retentionTranscriptTries {
+		t.Fatalf("saves = %+v, want one after %d reads", e.rs.retained, retentionTranscriptTries)
 	}
-	e.noImage(t)
-	if turn := e.turn(t, 1); turn.Retention != store.TurnRetentionLost {
-		t.Fatalf("turn = %+v", turn)
-	}
-	if e.lc.canceled != 0 {
-		t.Fatalf("canceled = %d: the sandbox is left to the idle reaper", e.lc.canceled)
+	if turn := e.turn(t, 1); turn.Retention != store.TurnRetentionKept || turn.TranscriptComplete {
+		t.Fatalf("turn = %+v, want its disk kept and its transcript incomplete", turn)
 	}
 }
 
@@ -691,7 +705,7 @@ func TestAMessageSentWhileTheDiskIsSavedWaitsForItAndContinuesFromIt(t *testing.
 	}
 }
 
-// A save that does not finish by its deadline is not waited for: the next turn
+// A save whose owner stopped extending it is not waited for: the next turn
 // starts fresh. The save, when it does end, touches nothing of that turn: its
 // image is superseded and deleted, the new turn's sandbox id is not blanked
 // and its egress policy is not deleted with the sandbox the save ended.
@@ -703,7 +717,7 @@ func TestAMessageDoesNotWaitForeverForASave(t *testing.T) {
 	<-entered
 	saving := e.live(t)
 	// The deadline passes with the save still running.
-	e.clock.Advance(retentionSaveWindow() + time.Second)
+	e.clock.Advance(retentionSaveLease + time.Second)
 	e.send(t, "alice", "continue")
 	if e.lc.image != (sandbox.AgentImage{}) || e.phase(t, e.id) != PhaseRunning {
 		t.Fatalf("the next turn booted from %+v, want a fresh sandbox", e.lc.image)
@@ -738,22 +752,25 @@ func TestAMessageDoesNotWaitForeverForASave(t *testing.T) {
 	}
 }
 
-// The next turn stops waiting only after the save and everything it does once
-// it has ended: the pause and the copy, the end of the sandbox, and the
-// records written afterwards. A deadline any shorter lets a Steer start fresh
-// while the save is still cleaning up the session it left.
-func TestTheSaveDeadlineOutlastsTheSaveAndItsCleanup(t *testing.T) {
+// A save extends its lease for as long as it runs, so a message waits for one
+// that takes long and not for one whose replica stopped.
+func TestARunningSaveExtendsItsLease(t *testing.T) {
+	prev := retentionSaveLease
+	retentionSaveLease = 3 * time.Second // the heartbeat's floor is a second
+	t.Cleanup(func() { retentionSaveLease = prev })
 	e := newRetainEnv(t)
 	e.stop(t)
 	entered, finish := e.holdSave()
 	e.settle(t)
 	<-entered
-	img := e.live(t)
-	finish()
-	want := retentionSaveTimeout + sandbox.RetainEndTimeout + 2*retentionSettleTimeout + retentionPurgeTimeout
-	if got := img.SaveDeadline.Sub(img.CreatedAt); got < want-time.Second || retentionSaveWindow() != want {
-		t.Fatalf("the save deadline is %v after it began, window %v, want %v", got, retentionSaveWindow(), want)
+	began := e.live(t).SaveDeadline
+	e.clock.Advance(time.Minute)
+	for deadline := time.Now().Add(30 * time.Second); !e.live(t).SaveDeadline.After(began.Add(30 * time.Second)); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the running save's deadline is still %s", e.live(t).SaveDeadline)
+		}
 	}
+	finish()
 }
 
 // A stopped session's egress policy is deleted with its sandbox when no newer

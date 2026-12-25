@@ -344,6 +344,7 @@ func TestCompleterHarvestConcatenatesTurns(t *testing.T) {
 	row.Turns = 2
 	st.rows[id] = row
 	st.recordTurn(id, 2, "turn two", DeliveryRedispatch)
+	st.startTurn(id, 2)
 	lc.transcriptLog = `{"part":{"type":"text","text":"t2"}}`
 	c.Reconcile(context.Background())
 
@@ -399,6 +400,7 @@ func TestCompleterHarvestRespectsCumulativeQuota(t *testing.T) {
 	row.Turns = 2
 	st.rows[id] = row
 	st.recordTurn(id, 2, "turn two", DeliveryRedispatch)
+	st.startTurn(id, 2)
 	// The harvested part (~56 bytes with its JSON envelope) exceeds the 20
 	// bytes left under the cap, so nothing is appended.
 	lc.transcriptLog = `{"part":{"type":"text","text":"` + strings.Repeat("y", 30) + `"}}`

@@ -68,6 +68,9 @@ const recordWriteTimeout = 5 * time.Second
 func sandboxEndedError(box Sandbox) error {
 	details := map[string]any{"id": box.ID, "status": string(box.Status)}
 	message := fmt.Sprintf("sandbox %s errored", box.ID)
+	if box.details.lostInSuspension {
+		message += lostInSuspensionNote
+	}
 	if box.Status == StatusTerminated {
 		message = fmt.Sprintf("sandbox %s was terminated", box.ID)
 		if box.TerminatedAt != nil {

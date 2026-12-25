@@ -301,18 +301,24 @@ func TestAFailedTurnKeepsItsUndeliveredWork(t *testing.T) {
 	})
 }
 
-// A save on a close that fails keeps nothing, records the loss, and ends the
-// sandbox as the close would have: the reaper does not try again every tick.
-func TestAFailedSaveOnACloseEndsTheSandbox(t *testing.T) {
-	for name, err := range map[string]error{
-		"storage full": fmt.Errorf("%w: full", sandbox.ErrAgentImageStorageLimit),
-		"save failed":  errors.New("pause failed"),
+// A save on a close that can never succeed keeps nothing, records the loss, and
+// ends the sandbox as the close would have: the reaper does not try again
+// every tick.
+func TestALostSaveOnACloseEndsTheSandbox(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err  error
+		gone bool
+		// ended is how often the close ended the sandbox itself.
+		ended int
+	}{
+		"storage full": {err: fmt.Errorf("%w: full", sandbox.ErrAgentImageStorageLimit), ended: 1},
+		"sandbox gone": {err: errors.New("the sandbox is gone"), gone: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newRetainEnv(t)
-			e.rs.retainErr = err
+			e.rs.retainErr, e.rs.gone = tc.err, tc.gone
 			e.finished(t, failedStatus(&undeliveredGit))
-			if e.lc.canceled != 1 || e.session(t).SandboxID != "" {
+			if e.lc.canceled != tc.ended || e.session(t).SandboxID != "" {
 				t.Fatalf("canceled %d sandbox %q, want the sandbox ended", e.lc.canceled, e.session(t).SandboxID)
 			}
 			if turn := e.turn(t, 1); turn.Retention != store.TurnRetentionLost || turn.RetentionCause != store.TurnRetentionCauseFailed {
@@ -389,5 +395,123 @@ func TestNoTurnEndKeepsAnythingWithRetentionOff(t *testing.T) {
 	e.finished(t, failedStatus(&undeliveredGit))
 	if len(e.rs.retained) != 0 || e.handles(t) != 0 || e.rs.checkoutReads != 0 {
 		t.Fatalf("saves %+v handles %d reads %d, want nothing", e.rs.retained, e.handles(t), e.rs.checkoutReads)
+	}
+}
+
+// A save that fails and leaves the sandbox its disk is tried again: the next
+// message continues from the work, which was never at risk.
+func TestASaveThatFailsIsTriedAgain(t *testing.T) {
+	e := newRetainEnv(t)
+	e.c.IdleTTL = time.Hour
+	e.finished(t, gitStatus(undeliveredGit))
+	e.rs.retainErr, e.rs.retainFails = errors.New("the sandbox's disk could not be saved, and it runs on"), 2
+	e.send(t, "alice", "carry on")
+	if len(e.rs.retained) != 3 {
+		t.Fatalf("saves = %d, want two that fail and one that works", len(e.rs.retained))
+	}
+	e.assertContinuedFrom(t, store.AgentRetainedImage{ID: e.rs.retained[2].image}, store.TurnRetentionCauseReplaced)
+}
+
+// When no save works in time, the message does not start: the previous sandbox
+// holds the only copy of the work, so it stays the session's, the turn says
+// why, and the message after it continues from the work.
+func TestAMessageNeverReplacesASandboxWhoseDiskIsNotSaved(t *testing.T) {
+	shortSaves(t)
+	e := newRetainEnv(t)
+	e.c.IdleTTL = time.Hour
+	before := e.session(t)
+	e.finished(t, gitStatus(undeliveredGit))
+	e.rs.retainErr = errors.New("the registry did not answer")
+	created, canceled := e.lc.created, e.lc.canceled
+	if _, err := e.svc.Steer(caller("alice"), SteerRequest{SessionID: e.id, Prompt: "carry on"}); err != nil {
+		t.Fatal(err)
+	}
+	row := e.session(t)
+	if row.Phase != PhaseFailed || row.FailureReason != heldSandboxFailure.Reason || row.SandboxID != before.SandboxID || row.Turns != 2 {
+		t.Fatalf("session = %s %q sandbox %q turn %d, want the message failed and the sandbox %q held", row.Phase, row.FailureReason, row.SandboxID, row.Turns, before.SandboxID)
+	}
+	if e.lc.created != created || e.lc.canceled != canceled {
+		t.Fatalf("created %d canceled %d, want no sandbox started or ended", e.lc.created-created, e.lc.canceled-canceled)
+	}
+	e.noImage(t)
+	if turn := e.turn(t, 1); turn.Retention != "" {
+		t.Fatalf("turn 1 = %q (%s), want nothing recorded as lost", turn.Retention, turn.RetentionReason)
+	}
+	turn := e.turn(t, 2)
+	if c, known := turn.Checkout(); !known || !c.Undelivered() || turn.CompletedAt == nil {
+		t.Fatalf("turn 2 = %+v, want it settled with the work the sandbox holds", turn)
+	}
+	due, err := e.pg.ListAgentDispatchesDue(context.Background(), time.Now().Add(24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range due {
+		if d.SessionID == e.id {
+			t.Fatalf("a dispatch that would end the held sandbox is still due: %+v", d)
+		}
+	}
+
+	// The Completer goes on trying on its own, after a pause, and never reads
+	// the earlier turn's log as this turn's.
+	reads := e.lc.readTranscript
+	saves := len(e.rs.retained)
+	e.c.reapIdleSandboxes(context.Background())
+	if len(e.rs.retained) != saves {
+		t.Fatal("the next save began at once")
+	}
+	e.rs.retainErr = nil
+	e.clock.Advance(3 * time.Minute)
+	e.c.reapIdleSandboxes(context.Background())
+	img := e.live(t)
+	if img.State != store.RetainedImageKept || img.Turn != 2 || e.lc.readTranscript != reads {
+		t.Fatalf("image %+v after %d transcript reads, want the disk kept for turn 2", img, e.lc.readTranscript-reads)
+	}
+	e.send(t, "alice", "carry on")
+	if e.lc.image.ID != img.ID || e.phase(t, e.id) != PhaseRunning {
+		t.Fatalf("the next message booted %+v in phase %s, want the kept disk", e.lc.image, e.phase(t, e.id))
+	}
+}
+
+// A close whose save fails keeps the sandbox and backs off.
+func TestACloseWhoseSaveFailsKeepsTheSandbox(t *testing.T) {
+	shortSaves(t)
+	e := newRetainEnv(t)
+	e.rs.retainErr = errors.New("the registry did not answer")
+	e.finished(t, failedStatus(&undeliveredGit))
+	if row := e.session(t); row.SandboxID == "" || e.lc.canceled != 0 {
+		t.Fatalf("sandbox %q canceled %d, want the sandbox kept", row.SandboxID, e.lc.canceled)
+	}
+	if e.results(retentionHeld) != 1 {
+		t.Fatalf("held saves counted %v", e.results(retentionHeld))
+	}
+	saves := len(e.rs.retained)
+	e.c.reapIdleSandboxes(context.Background())
+	if len(e.rs.retained) != saves {
+		t.Fatal("the next save began without a pause")
+	}
+	e.rs.retainErr = nil
+	e.clock.Advance(2 * time.Minute)
+	e.c.reapIdleSandboxes(context.Background())
+	if turn := e.turn(t, 1); turn.Retention != store.TurnRetentionKept {
+		t.Fatalf("turn = %+v, want its disk kept in the end", turn)
+	}
+}
+
+// A replica that stops while its message waits for the save does not cost the
+// work either: recovery holds the sandbox instead of ending it with the
+// abandoned dispatch.
+func TestRecoveryHoldsTheSandboxOfAnInterruptedSave(t *testing.T) {
+	e := newRetainEnv(t)
+	e.c.IdleTTL = time.Hour
+	before := e.session(t)
+	e.finished(t, gitStatus(undeliveredGit))
+	ctx := context.Background()
+	if _, err := e.pg.BeginAgentSessionTurn(ctx, e.id, "carry on", DeliveryRedispatch, PhaseRedispatching, "redispatching", store.AgentAttachmentBinding{}, store.AgentTurnOutput{}, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	e.clock.Advance(time.Hour)
+	e.c.recoverDispatches(ctx)
+	if row := e.session(t); row.Phase != PhaseFailed || row.SandboxID != before.SandboxID || row.FailureReason != heldSandboxFailure.Reason {
+		t.Fatalf("session = %+v, want the previous sandbox held", row)
 	}
 }

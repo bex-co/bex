@@ -59,6 +59,8 @@ type fakeBox struct {
 	// reads it off the BatchSandbox's condition; nil answers the creation
 	// time, as upstream's server does for every state.
 	transitioned *time.Time
+	// reason is why it is in that state, as the server words it.
+	reason string
 }
 
 // fakeOpenSandbox is a stateful OpenSandbox lifecycle server for the idle
@@ -215,7 +217,7 @@ func (f *fakeOpenSandbox) view(id string, b *fakeBox) osSandbox {
 	// The real server answers each sandbox's image, as created (w3/m367's
 	// image_in_use check reads it from the list).
 	out.Image.URI = b.image
-	out.Status.State = b.state
+	out.Status.State, out.Status.Reason = b.state, b.reason
 	out.Status.LastTransitionAt = created.Format(time.RFC3339Nano)
 	if b.transitioned != nil {
 		out.Status.LastTransitionAt = b.transitioned.Format(time.RFC3339Nano)

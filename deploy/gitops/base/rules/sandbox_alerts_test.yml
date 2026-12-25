@@ -167,3 +167,53 @@ tests:
       - eval_time: 16m
         alertname: SandboxOldestOverBound
         exp_alerts: []
+
+  # w38/m1064 — a Pod stuck behind a paused container, and not one that takes
+  # its grace period to end.
+  - name: a sandbox Pod that outlives its deletion pages after 10 minutes
+    interval: 1m
+    input_series:
+      # Deleted at minute 5.
+      - series: 'kube_pod_deletion_timestamp{namespace="tea-a-sandbox",pod="stuck-0"}'
+        values: "_x4 300x40"
+      - series: 'kube_pod_deletion_timestamp{namespace="tea-a-sandbox",pod="ends-0"}'
+        values: "_x4 300x1 stale"
+      - series: 'kube_pod_deletion_timestamp{namespace="tea-a",pod="service-0"}'
+        values: "_x4 300x40"
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: SandboxPodOutlivesDeletion
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: SandboxPodOutlivesDeletion
+        exp_alerts:
+          - exp_labels: { severity: warning, namespace: tea-a-sandbox, pod: stuck-0 }
+            exp_annotations:
+              summary: "Sandbox Pod stuck-0 is still there 15m 0s after its deletion"
+              description: "The Pod's deletion began more than 10 minutes ago and its container has not ended, so the Pod holds its node's room. The usual cause is a container left paused by the save of its disk (docs/ADR042-sandbox-cluster-substrate.md, When a save fails): gVisor cannot signal it. The controller runs a stop Job until the container ends, so first read why it did not: Loki {service=\"sandbox-save\"} and {service=\"opensandbox\"}, and kubectl -n opensandbox-snapshot get jobs. When no Job is left, run the committer's stop command for the Pod's containers yourself, in a Job in opensandbox-snapshot pinned to the Pod's node: it thaws and ends the container, so whatever the Pod held unsaved goes with it. Read what it holds before that if its sandbox was not deleted by its owner. Do not force-delete the Pod: the container stays on the node without it."
+
+  - name: a container that cannot be settled pages, and one failed try does not
+    interval: 1m
+    input_series:
+      - series: 'kube_pod_status_phase{namespace="opensandbox-snapshot",phase="Failed",pod="a-pause-unpause-0a1b2c3d-aaaaa"}'
+        values: "0 1x3 stale"
+      - series: 'kube_pod_status_phase{namespace="opensandbox-snapshot",phase="Failed",pod="a-pause-unpause-0a1b2c3d-bbbbb"}'
+        values: "_x5 1x3 stale"
+      - series: 'kube_pod_status_phase{namespace="opensandbox-snapshot",phase="Failed",pod="a-pause-unpause-0a1b2c3d-ccccc"}'
+        values: "_x10 1x3 stale"
+      - series: 'kube_pod_status_phase{namespace="opensandbox-snapshot",phase="Failed",pod="b-pause-unpause-0a1b2c3d-ddddd"}'
+        values: "0 1x3 stale"
+      # A failed commit attempt is not a failed settle.
+      - series: 'kube_pod_status_phase{namespace="opensandbox-snapshot",phase="Failed",pod="c-pause-commit-0a1b2c3d-eeeee"}'
+        values: "1x20"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: SandboxContainerNotSettled
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: SandboxContainerNotSettled
+        exp_alerts:
+          - exp_labels: { severity: warning, snapshot: a-pause }
+            exp_annotations:
+              summary: "The container of sandbox snapshot a-pause may still be paused"
+              description: "A sandbox's disk could not be saved, and the Job that thaws its container has failed at least three times in 30 minutes. Until one succeeds the sandbox reads suspended or resuming with its container paused, and its newest files are only in that container: do not delete the Pod or the sandbox. Read why the Job fails in Loki {service=\"sandbox-save\"}, and check containerd on the Pod's node. Runbook: docs/ADR042-sandbox-cluster-substrate.md, When a save fails"

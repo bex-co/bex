@@ -984,7 +984,7 @@ func sandboxFromOpenSandbox(raw osSandbox) Sandbox {
 	if policy.Default == "" {
 		policy = nil
 	}
-	var details sandboxDetails
+	details := sandboxDetails{lostInSuspension: lostInSuspension(raw)}
 	switch mapOpenSandboxStatus(raw.Status.State) {
 	case StatusCreating, StatusRunning, StatusResuming:
 		// Render's timeoutAt: when the running sandbox's timeout ends it.

@@ -527,6 +527,7 @@ class FileDiscoveryTest(unittest.TestCase):
         "render_sandbox_pods": ("tea-d98210cbbpdc73dcrkvg-sandbox", "os-render-1-0", "sandbox",
                                 {"bex_co_sandbox_id": "sbx-d4b2c0j5lhkc73a1b2e0",
                                  "__meta_kubernetes_pod_container_init": "false"}),
+        "snapshot_job_pods": ("opensandbox-snapshot", "os-1-pause-unpause-0a1b2c3d-x7k2p", "commit", {}),
     }
 
     def test_every_file_pipeline_ships_a_file_that_lives_1_second(self):
@@ -840,6 +841,30 @@ class SandboxLogsTest(unittest.TestCase):
 
 
 RENDER_SANDBOX_TARGET = 'namespace = "tea-d98210cbbpdc73dcrkvg-sandbox", sandbox = "sbx-d4b2c0j5lhkc73a1b2e0"'
+
+
+class SandboxSaveLogsTest(unittest.TestCase):
+    """The Jobs that save a sandbox's disk ship as platform logs (w38/m1064):
+    the controller deletes each within seconds of its end, and why a save was
+    slow or failed is written nowhere else."""
+
+    def test_collects_the_snapshot_jobs_only(self):
+        def pod(ns, name, container):
+            return {"__meta_kubernetes_namespace": ns, "__meta_kubernetes_pod_name": name,
+                    "__meta_kubernetes_pod_container_name": container, "__meta_kubernetes_pod_uid": "uid-" + name}
+        pods = [
+            (pod("opensandbox-snapshot", "os-1-pause-commit-0a1b2c3d-x7k2p", "commit"),
+             "2026-12-24T13:06:00.000000001Z stdout F === Step 6: Push all images ==="),
+            (pod("tea-d98210cbbpdc73dcrkvg-sandbox", "os-1-0", "sandbox"),
+             "2026-12-24T13:06:00.000000001Z stdout F a sandbox's own output is another pipeline's"),
+        ]
+        actual, output = run_pipeline(self, "snapshot_job_logs", [line for _, line in pods], "platform",
+                                      relabel=("snapshot_job_pods", [meta for meta, _ in pods]), expect=1)
+        self.assertEqual(set(actual), {"=== Step 6: Push all images ==="}, f"unexpected lines:\n{output}")
+        got = next(iter(actual.values()))
+        self.assertEqual({k: got.get(k) for k in ("type", "service", "namespace", "pod", "container", "level")},
+                         {"type": "platform", "service": "sandbox-save", "namespace": "opensandbox-snapshot",
+                          "pod": "os-1-pause-commit-0a1b2c3d-x7k2p", "container": "commit", "level": "info"})
 
 
 class RenderSandboxLogsTest(unittest.TestCase):
