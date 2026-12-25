@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Deploy the Go sample app: create a local git repo from examples/hello-go and
-# apply a Service CR. Requires `scripts/up.sh` + a running control plane.
+# apply a Service CR. Requires the dev-env cluster (`bash scripts/dev-env.sh`)
+# with a running control plane.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export GIT_AUTHOR_NAME=bex GIT_AUTHOR_EMAIL=demo@bex.local \

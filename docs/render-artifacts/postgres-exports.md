@@ -54,6 +54,6 @@ The intentional product difference is plan eligibility: bex exposes exports when
 
 ## Reproducible verification
 
-Run `bash scripts/postgres-export-verify.sh`. The Docker-only check seeds a vanilla PostgreSQL 16 source, runs the same directory-format dump and tar command as the operator, uploads the artifact to a private MinIO bucket with the operator's pinned AWS CLI, asserts an unsigned object request gets `403`, downloads through a 15-minute signed URL, and restores into a separate vanilla PostgreSQL 16 target. It succeeds only when the restored row is `1:portable`.
+To prove the signed download against a real S3-compatible store, seed an object with the operator's directory-format dump and tar command, then run `go test ./internal/postgres -run TestS3ExportSignerDownloadsFromS3CompatibleStore` in `lego/backend` with `BEX_TEST_EXPORT_S3_ENDPOINT`, `BEX_TEST_EXPORT_S3_OBJECT`, `BEX_TEST_EXPORT_ACCESS_KEY` and `BEX_TEST_EXPORT_SECRET_KEY` pointing at that store; the test is skipped while any of them is unset. (The former Docker-only harness, `scripts/postgres-export-verify.sh`, was deleted when its pinned MinIO image left Docker Hub.)
 
 The Go suites separately prove the Kubernetes Job shape and lifecycle (including failure and retention cleanup), `can_view_sensitive` denial, signed-URL expiry, and REST/GraphQL/MCP create/list parity. The dashboard test covers available-download, failed-reason, and in-progress disabled states.
