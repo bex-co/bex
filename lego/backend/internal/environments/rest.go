@@ -36,7 +36,7 @@ func filterEnvironmentList(environments []EnvironmentView, u *url.URL) ([]Enviro
 	if err != nil {
 		return nil, err
 	}
-	names := core.QueryNameList(u, "name")
+	names := core.QueryList(q, "name")
 	owners := core.QueryList(q, "ownerId")
 	environmentIDs := core.QueryList(q, "environmentId")
 	for i := range environmentIDs {

@@ -323,7 +323,7 @@ func (s *Service) handleListKeyValues(w http.ResponseWriter, r *http.Request, d 
 	// documented "Filter by name" — the official CLI resolves a bare
 	// name/id argument to a key-value id by calling this with ?name=, and
 	// requires it to narrow to exactly one match).
-	names := core.QueryNameList(r.URL, "name")
+	names := core.QueryList(q, "name")
 	regions := core.QueryList(q, "region")
 	// suspended reads as GET /v1/postgres reads it, where Render declares it an
 	// array: repeated and comma-joined values are OR'd, and each must be one of
@@ -348,7 +348,7 @@ func (s *Service) handleListKeyValues(w http.ResponseWriter, r *http.Request, d 
 	}
 	// A region outside Render's is Render's 404, after the workspace and every
 	// filter that does not parse (w6/385).
-	if err := resourcemeta.DatastoreListRegionError(resourcemeta.ListedValues(q, "region")); err != nil {
+	if err := resourcemeta.DatastoreListRegionError(core.ListedValues(q, "region")); err != nil {
 		core.WriteErr(w, err)
 		return
 	}

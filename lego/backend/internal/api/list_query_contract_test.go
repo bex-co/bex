@@ -230,25 +230,18 @@ func listQueryReadErrors(opID string, admitted map[string]struct{}, declared map
 			problems = append(problems, fmt.Sprintf("%s admits %q but its REST handler never reads it; implement it or document a deliberate omission in ADR018", opID, param))
 			continue
 		}
-		// Every explode=false array parameter must be parsed with a
-		// comma-splitting/multi-value helper (core.QueryList or
-		// core.QueryNameList), and explode=false `name` arrays must use
-		// core.QueryNameList so percent-encoded literal commas survive
-		// (w8/m55).
-		if isExplodeFalseArray(declared[param]) {
-			if !got.commaListReads[param] {
-				problems = append(problems, fmt.Sprintf("%s declares %q as an explode=false array, but its REST handler does not parse it with core.QueryList or core.QueryNameList", opID, param))
-			}
-			if param == "name" && !got.nameListReads[param] {
-				problems = append(problems, fmt.Sprintf("%s declares %q as an explode=false name array, but its REST handler does not parse it with core.QueryNameList (needed for literal commas, w8/m55)", opID, param))
-			}
+		// Every explode=false array parameter, `name` included, must be
+		// parsed with Render's comma-splitting reading (core.QueryList or
+		// core.ListedValues), which splits an encoded `%2C` too (w6/414).
+		if isExplodeFalseArray(declared[param]) && !got.commaListReads[param] {
+			problems = append(problems, fmt.Sprintf("%s declares %q as an explode=false array, but its REST handler does not parse it with core.QueryList or core.ListedValues", opID, param))
 		}
 		// A bex extension is held to the arity of Render's same-named list
 		// filter: a single read drops a repeated value and refuses a comma
 		// pair (w34-routine/207).
 		_, extension := renderQueryExtensions[compatOperationID(opID)][param]
 		if extension && declared[param] == nil && listArrays[param] && !got.commaListReads[param] && listExtensionSingles[opID][param] == "" {
-			problems = append(problems, fmt.Sprintf("%s admits %q as a bex extension, and a Render list declares %q as an explode=false array, but its REST handler does not parse it with core.QueryList or core.QueryNameList", opID, param, param))
+			problems = append(problems, fmt.Sprintf("%s admits %q as a bex extension, and a Render list declares %q as an explode=false array, but its REST handler does not parse it with core.QueryList or core.ListedValues", opID, param, param))
 		}
 	}
 	return problems
@@ -260,13 +253,13 @@ func listQueryReadErrors(opID string, admitted map[string]struct{}, declared map
 func TestListCensusHoldsExtensionsToRenderListArity(t *testing.T) {
 	admitted := map[string]struct{}{"suspended": {}}
 	listArrays := map[string]bool{"suspended": true, "status": true}
-	single := queryReadSummary{reads: map[string]bool{"suspended": true, "status": true}, commaListReads: map[string]bool{}, nameListReads: map[string]bool{}}
+	single := queryReadSummary{reads: map[string]bool{"suspended": true, "status": true}, commaListReads: map[string]bool{}}
 	for _, op := range []string{"list-key-value", "list-redis"} {
 		if got := listQueryReadErrors(op, admitted, nil, listArrays, single); len(got) != 1 || !strings.Contains(got[0], `admits "suspended" as a bex extension`) {
 			t.Errorf("%s with suspended read singly = %q, want one finding naming it", op, got)
 		}
 	}
-	asList := queryReadSummary{reads: map[string]bool{"suspended": true}, commaListReads: map[string]bool{"suspended": true}, nameListReads: map[string]bool{}}
+	asList := queryReadSummary{reads: map[string]bool{"suspended": true}, commaListReads: map[string]bool{"suspended": true}}
 	if got := listQueryReadErrors("list-key-value", admitted, nil, listArrays, asList); len(got) != 0 {
 		t.Errorf("suspended read as a list = %q, want no finding", got)
 	}
@@ -278,7 +271,6 @@ func TestListCensusHoldsExtensionsToRenderListArity(t *testing.T) {
 type queryReadSummary struct {
 	reads          map[string]bool
 	commaListReads map[string]bool
-	nameListReads  map[string]bool
 }
 
 type parsedPkg struct {
@@ -459,7 +451,6 @@ func listHandlerQueryReads(t *testing.T, cache map[string]*parsedPkg, root listH
 	summary := queryReadSummary{
 		reads:          map[string]bool{},
 		commaListReads: map[string]bool{},
-		nameListReads:  map[string]bool{},
 	}
 	visited := map[string]bool{}
 	addLiteral := func(target map[string]bool, e ast.Expr) {
@@ -586,16 +577,12 @@ func listHandlerQueryReads(t *testing.T, cache map[string]*parsedPkg, root listH
 						summary.reads["limit"] = true
 					case "IncludeBexEvents":
 						summary.reads["includeBexEvents"] = true
-					case "QueryList":
+					case "QueryList", "ListedValues", "QueryListNamesNothing":
+						// Render's comma-split reading of a filter (w6/385,
+						// w6/401, w6/414).
 						for _, arg := range call.Args[1:] {
 							addLiteral(summary.reads, arg)
 							addLiteral(summary.commaListReads, arg)
-						}
-					case "QueryNameList":
-						for _, arg := range call.Args[1:] {
-							addLiteral(summary.reads, arg)
-							addLiteral(summary.commaListReads, arg)
-							addLiteral(summary.nameListReads, arg)
 						}
 					case "QueryTime", "QueryTimeWindow", "QueryLimit64", "QueryArg":
 						for _, arg := range call.Args[1:] {
@@ -606,10 +593,6 @@ func listHandlerQueryReads(t *testing.T, cache map[string]*parsedPkg, root listH
 							addLiteral(summary.reads, call.Args[1])
 						}
 					}
-				} else if owner != nil && owner.Name == "resourcemeta" && callee.Sel.Name == "ListedValues" && len(call.Args) == 2 {
-					// Render's comma-split reading of a filter (w6/385, w6/401).
-					addLiteral(summary.reads, call.Args[1])
-					addLiteral(summary.commaListReads, call.Args[1])
 				} else if callee.Sel.Name == "Get" || callee.Sel.Name == "Has" {
 					if len(call.Args) == 1 {
 						addLiteral(summary.reads, call.Args[0])

@@ -102,7 +102,12 @@ func judgeSandboxListFilters(operationID string, r, validationRequest *http.Requ
 	if !query.Has("status") {
 		return r, nil
 	}
-	statuses := core.QueryList(query, "status")
+	// Render's sandbox lists read each status trimmed, where its resource
+	// lists take a piece as sent (core.QueryList, w6/414).
+	var statuses []string
+	for _, status := range core.ListedValues(query, "status") {
+		statuses = core.AppendListValue(statuses, status)
+	}
 	if err := checkStatuses(statuses); err != nil {
 		return r, err
 	}

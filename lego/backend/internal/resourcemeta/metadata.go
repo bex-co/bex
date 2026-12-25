@@ -295,20 +295,8 @@ func RESTDatastoreRegion(err error) error {
 	return core.BadRequestSentence(subject + " must be one of [" + strings.Join(RenderRegions, ", ") + "]")
 }
 
-// ListedValues is a REST list filter's values as Render's lists read them
-// (read live 2026-12-24, w6/385, and 2026-12-25, w6/401): the repeated and
-// comma-joined values split at commas, in the order sent, each piece as sent,
-// untrimmed. A filter sent bare or blank is one blank piece.
-func ListedValues(query url.Values, name string) []string {
-	var values []string
-	for _, raw := range query[name] {
-		values = append(values, strings.Split(raw, ",")...)
-	}
-	return values
-}
-
 // ServiceListRegionError and DatastoreListRegionError are Render's lists'
-// answers to the first of regions it does not know (ListedValues). GET
+// answers to the first of regions it does not know (core.ListedValues). GET
 // /services refuses a blank one too, with 400 `invalid region: <r>. valid
 // regions are [...]`, which it lists in an order that changes from one read
 // to the next. GET /postgres, /key-value and /redis drop a blank one and
@@ -374,7 +362,7 @@ func ServiceListFilterError(rawQuery string) error {
 			continue
 		}
 		delete(checks, name)
-		if err := check(ListedValues(query, name)); err != nil {
+		if err := check(core.ListedValues(query, name)); err != nil {
 			return err
 		}
 	}

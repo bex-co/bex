@@ -606,7 +606,9 @@ func validateBuildSourceFilter(f BuildSourceFilter) error {
 // returning each by its Render name (projectId, createdBefore, …) as nil when
 // omitted, so a bound sent empty is refused like any other malformed one.
 func parseBuildSourceFilter(names []string, get func(string) *string) (BuildSourceFilter, error) {
-	f := BuildSourceFilter{Names: names}
+	// A blank name is dropped and the others are taken as sent, as REST reads
+	// its pieces on every surface (core.ListValues, w6/414).
+	f := BuildSourceFilter{Names: core.ListValues(names)}
 	if p := get("projectId"); p != nil {
 		f.ProjectID = *p
 	}
@@ -1326,7 +1328,7 @@ func (s *Service) registerBuildSourceRoutes(mux *http.ServeMux) {
 	}))
 	mux.HandleFunc("GET /v1/build-sources", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		q := r.URL.Query()
-		names := core.QueryNameList(r.URL, "name")
+		names := core.QueryList(q, "name")
 		views, err := core.ListForCaller(r.Context(), s.Base, core.QueryList(q, "ownerId"), func(ctx context.Context, owner string) ([]BuildSourceView, error) {
 			return s.listBuildSourcesRaw(ctx, owner, names, func(k string) *string { return core.QueryArg(q, k) })
 		})

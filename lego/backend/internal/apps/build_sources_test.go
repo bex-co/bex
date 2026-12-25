@@ -981,9 +981,10 @@ func TestCreateBuildSourceDoesNotStampManagedOIDC(t *testing.T) {
 	}
 }
 
-// w5/m580 t001: GET /v1/build-sources parses name with core.QueryNameList so
-// explode=false comma lists, repeated keys, and literal percent-encoded commas
-// all match Render's wire contract (w8/m55).
+// w5/m580 t001: GET /v1/build-sources parses name with core.QueryList, which
+// reads explode=false comma lists, repeated keys and an encoded `%2C` as
+// Render's lists do: split at every comma once decoded, each piece untrimmed
+// (w6/414, superseding w8/m55's literal comma).
 func TestBuildSourceListNameFilterParsing(t *testing.T) {
 	svc, _, ctx := newBuildSourceService(t)
 	for _, name := range []string{"alpha", "beta", "gamma,delta"} {
@@ -1024,10 +1025,12 @@ func TestBuildSourceListNameFilterParsing(t *testing.T) {
 		want  []string
 	}{
 		{"name=alpha,beta", []string{"alpha", "beta"}},
-		{"name=alpha,+beta,", []string{"alpha", "beta"}},
+		{"name=alpha,beta,", []string{"alpha", "beta"}},
+		{"name=alpha,+beta", []string{"alpha"}},
 		{"name=alpha&name=beta", []string{"alpha", "beta"}},
-		{"name=gamma%2Cdelta", []string{"gamma,delta"}},
-		{"name=alpha,gamma%2Cdelta", []string{"alpha", "gamma,delta"}},
+		{"name=gamma%2Cdelta", []string{}},
+		{"name=alpha,gamma%2Cdelta", []string{"alpha"}},
+		{"name=alpha%2Cbeta", []string{"alpha", "beta"}},
 	} {
 		got := listNames(tc.query)
 		slices.Sort(got)

@@ -108,7 +108,7 @@ const IncludeReplicasRefusal = `could not parse filter parameters: schema: error
 // strconv.ParseBool's spellings (`1`, `t`, `TRUE`, `False`, ...). A piece
 // that does not convert, a padded one included, is IncludeReplicasRefusal.
 func ParseIncludeReplicas(q url.Values) (bool, error) {
-	pieces := resourcemeta.ListedValues(q, "includeReplicas")
+	pieces := core.ListedValues(q, "includeReplicas")
 	if len(pieces) == 0 || pieces[len(pieces)-1] == "" {
 		return true, nil
 	}
@@ -135,7 +135,7 @@ func postgresListFilter(u *url.URL) (func(PostgresView) bool, error) {
 	// documented "Filter by name" — the official CLI resolves a bare name/id
 	// argument to a database id by calling this with ?name=, and requires it to
 	// narrow to exactly one match).
-	names := core.QueryNameList(u, "name")
+	names := core.QueryList(q, "name")
 	envIDs := environmentPublicIDs(q)
 	regions := core.QueryList(q, "region")
 	// Time-window filters (w2/m53): RFC3339, named 400 on malformed, empty
@@ -150,13 +150,13 @@ func postgresListFilter(u *url.URL) (func(PostgresView) bool, error) {
 	}
 	// suspended= is Render's string enum (w2/m53) declared as an array, yet
 	// Render's list takes exactly one value (resourcemeta.PostgresListSuspended).
-	suspended, err := resourcemeta.PostgresListSuspended(resourcemeta.ListedValues(q, "suspended"))
+	suspended, err := resourcemeta.PostgresListSuspended(core.ListedValues(q, "suspended"))
 	if err != nil {
 		return nil, err
 	}
 	// A region outside Render's is Render's 404, after the workspace and every
 	// filter that does not parse (w6/385).
-	if err := resourcemeta.DatastoreListRegionError(resourcemeta.ListedValues(q, "region")); err != nil {
+	if err := resourcemeta.DatastoreListRegionError(core.ListedValues(q, "region")); err != nil {
 		return nil, err
 	}
 	return func(p PostgresView) bool {

@@ -205,7 +205,8 @@ func TestRESTListPostgresNameFilterAcceptsCommaAndRepeatedForms(t *testing.T) {
 	for _, query := range []string{
 		"?name=pg-alpha,pg-bravo",
 		"?name=pg-alpha&name=pg-bravo",
-		"?name=%20pg-alpha%20,pg-bravo",
+		"?name=pg-alpha%2Cpg-bravo",
+		"?name=pg-alpha,pg-bravo,",
 	} {
 		got := listPGNames(t, mux, query)
 		slices.Sort(got)

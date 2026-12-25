@@ -244,9 +244,12 @@ func TestListBuildSourcesNameFilterComposed(t *testing.T) {
 	}{
 		{"name=alpha,beta", []string{"alpha", "beta"}},
 		{"name=alpha&name=beta", []string{"alpha", "beta"}},
-		{"name=gamma%2Cdelta", []string{"gamma,delta"}},
-		{"name=alpha,gamma%2Cdelta", []string{"alpha", "gamma,delta"}},
-		{"ownerId=tea-aaaaaaaaaaaaaaaaaaaa,tea-bbbbbbbbbbbbbbbbbbbb&name=beta,gamma%2Cdelta", []string{"beta", "gamma,delta"}},
+		// Render decodes before it splits, so an encoded comma splits a name
+		// too and a name holding one cannot be listed by name (w6/414).
+		{"name=gamma%2Cdelta", nil},
+		{"name=alpha%2Cbeta", []string{"alpha", "beta"}},
+		{"name=alpha,gamma%2Cdelta", []string{"alpha"}},
+		{"ownerId=tea-aaaaaaaaaaaaaaaaaaaa,tea-bbbbbbbbbbbbbbbbbbbb&name=beta,gamma%2Cdelta", []string{"beta"}},
 	} {
 		t.Run(tc.query, func(t *testing.T) {
 			if got := listNames(tc.query); !slices.Equal(got, tc.want) {
@@ -564,8 +567,8 @@ func TestRepeatedExplodeFalseEnumQueriesRejectedComposed(t *testing.T) {
 		}
 	}
 
-	// Literal percent-encoded commas in `name` remain intact, both standalone
-	// and alongside repeated non-`name` explode=false parameters.
+	// An encoded comma in `name` splits it as Render's list does (w6/414),
+	// standalone and alongside repeated non-`name` explode=false parameters.
 	for _, query := range []string{
 		"name=a%2Cb",
 		"name=a%2Cb&region=frankfurt&region=oregon",
@@ -583,28 +586,29 @@ func TestRepeatedExplodeFalseEnumQueriesRejectedComposed(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &rows); err != nil {
 			t.Fatal(err)
 		}
-		if len(rows) != 1 || rows[0].Service.ID != "srv-aaaaaaaaaaaaaaaaaaaa" || rows[0].Service.Name != "a,b" {
-			t.Errorf("GET /v1/services?%s = %+v, want only srv-aaaaaaaaaaaaaaaaaaaa (a,b)", query, rows)
+		got := []string{}
+		for _, row := range rows {
+			got = append(got, row.Service.ID)
+		}
+		if slices.Sort(got); !slices.Equal(got, []string{"srv-bbbbbbbbbbbbbbbbbbbb", "srv-cccccccccccccccccccc"}) {
+			t.Errorf("GET /v1/services?%s = %+v, want the services named a and b, not a,b", query, rows)
 		}
 	}
 }
 
-func TestExplodeFalseQueryIndexExcludesName(t *testing.T) {
+func TestExplodeFalseQueryIndexJoinsEveryArray(t *testing.T) {
 	contract, err := renderContractOnce()
 	if err != nil {
 		t.Fatal(err)
 	}
 	byOpID := map[string][]string{}
 	for op, names := range contract.explodeFalseQuery {
-		if slices.Contains(names, "name") {
-			t.Errorf("operation %s included \"name\" in explodeFalseQuery: %v", op.OperationID, names)
-		}
 		if op.OperationID != "" {
 			byOpID[op.OperationID] = names
 		}
 	}
 	for opID, want := range map[string][]string{
-		"list-services":             {"env", "region", "suspended", "type"},
+		"list-services":             {"env", "name", "region", "suspended", "type"},
 		"list-postgres":             {"region", "suspended"},
 		"list-key-value":            {"region"},
 		"list-redis":                {"region"},

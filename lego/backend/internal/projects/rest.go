@@ -128,7 +128,9 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		if err != nil {
 			return nil, err
 		}
-		names := core.QueryNameList(r.URL, "name")
+		// A blank name is one no project holds, so a name sent with blank
+		// pieces alone lists none (read live 2026-12-25, w6/414).
+		names, none := core.QueryList(q, "name"), core.QueryListNamesNothing(q, "name")
 		created, err := core.QueryTimeWindow(q, "createdBefore", "createdAfter")
 		if err != nil {
 			return nil, err
@@ -138,7 +140,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			return nil, err
 		}
 		ps = core.Filter(ps, func(p ProjectView) bool {
-			return (len(names) == 0 || slices.Contains(names, p.Name)) &&
+			return !none && (len(names) == 0 || slices.Contains(names, p.Name)) &&
 				created.ContainsTime(p.CreatedAt) && updated.ContainsTime(p.UpdatedAt)
 		})
 		after, limit := core.ZeroEveryRow.PageParams(q)

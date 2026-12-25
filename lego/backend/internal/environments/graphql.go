@@ -68,7 +68,7 @@ func environmentFilterOf(args map[string]any) (func([]EnvironmentView) []Environ
 		return nil, err
 	}
 	var wanted []string
-	for _, id := range gqlutil.StringList(args["environmentId"]) {
+	for _, id := range core.ListValues(gqlutil.StringList(args["environmentId"])) {
 		wanted = append(wanted, ids.EnvironmentPublicID(id))
 	}
 	return func(in []EnvironmentView) []EnvironmentView {

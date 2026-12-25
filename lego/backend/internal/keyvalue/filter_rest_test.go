@@ -243,7 +243,8 @@ func TestRESTListKeyValueNameFilterAcceptsCommaAndRepeatedForms(t *testing.T) {
 	for _, query := range []string{
 		"?name=kv-alpha,kv-bravo",
 		"?name=kv-alpha&name=kv-bravo",
-		"?name=%20kv-alpha%20,kv-bravo",
+		"?name=kv-alpha%2Ckv-bravo",
+		"?name=kv-alpha,kv-bravo,",
 	} {
 		got := listKVNames(t, mux, query)
 		slices.Sort(got)

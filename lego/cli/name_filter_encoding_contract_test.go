@@ -9,9 +9,10 @@ import (
 // TestServiceNameFilterRawEncoding pins the bytes the pinned client's generated
 // NewListServicesRequest puts on the wire for `services update|create --from
 // <name>`: raw commas separate array elements, while a comma inside a name is
-// percent-encoded. bex-api's core.QueryNameList splits on exactly this
-// distinction, and lego/backend/internal/apps/name_filter_comma_test.go replays
-// these raw queries against the composed list endpoint (w8/m55). A pin bump
+// percent-encoded. Render's list decodes the query before it splits, so the
+// encoded comma splits a name too, and bex-api's core.QueryList reads it the
+// same way; lego/backend/internal/apps/name_filter_comma_test.go replays these
+// raw queries against the composed list endpoint (w8/m55, w6/414). A pin bump
 // that changes this encoding fails here first.
 func TestServiceNameFilterRawEncoding(t *testing.T) {
 	for _, tc := range []struct {

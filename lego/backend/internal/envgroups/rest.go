@@ -30,7 +30,7 @@ import (
 func envGroupListFilter(u *url.URL) (EnvGroupListFilter, error) {
 	q := u.Query()
 	filter := EnvGroupListFilter{
-		Names: core.QueryNameList(u, "name"), OwnerIDs: core.QueryList(q, "ownerId"),
+		Names: core.QueryList(q, "name"), OwnerIDs: core.QueryList(q, "ownerId"),
 		EnvironmentIDs: core.QueryList(q, "environmentId"),
 	}
 	created, err := core.QueryTimeWindow(q, "createdBefore", "createdAfter")

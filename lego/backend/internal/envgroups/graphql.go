@@ -287,7 +287,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				filter.Names, filter.EnvironmentIDs = rows.Names, gqlutil.StringList(p.Args["environmentId"])
+				filter.Names, filter.EnvironmentIDs = rows.Names, core.ListValues(gqlutil.StringList(p.Args["environmentId"]))
 				// Match on the storage spelling, as REST's head does: the public
 				// evm- alias every view answers with names the same environment
 				// as its env- key.

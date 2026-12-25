@@ -844,12 +844,20 @@ var validCases = map[string][]validCase{
 		{"one row", map[string][]string{"limit": {"1"}}, 1},
 		{"one name", map[string][]string{"name": {"api"}}, 1},
 		{"a name no service has", map[string][]string{"name": {"missing"}}, 0},
+		// Render takes a piece as sent and reads a blank one as a name no
+		// service holds (w6/414).
+		{"a padded name", map[string][]string{"name": {" api"}}, 0},
+		{"a blank name", map[string][]string{"name": {""}}, 0},
+		{"a name beside a blank one", map[string][]string{"name": {"api", ""}}, 1},
+		{"a blank environment", map[string][]string{"environmentId": {""}}, 0},
 		{"a window that excludes every row", map[string][]string{"createdBefore": {"2000-01-01T00:00:00Z"}}, 0},
 		{"a region no service has", map[string][]string{"region": {"singapore"}}, 0},
 	},
 	"list-build-sources": {
 		{"names comma or repeated", map[string][]string{"name": {"alpha", "beta"}}, 2},
 		{"one name", map[string][]string{"name": {"gamma"}}, 1},
+		{"a padded name", map[string][]string{"name": {" gamma"}}, 0},
+		{"a blank name", map[string][]string{"name": {""}}, 3},
 		{"a name and a page of one", map[string][]string{"name": {"alpha", "beta"}, "limit": {"1"}}, 1},
 		{"a window open at the top", map[string][]string{"createdAfter": {"2000-01-01T00:00:00Z"}}, 3},
 		{"a window that excludes every row", map[string][]string{"createdBefore": {"2000-01-01T00:00:00Z"}}, 0},
@@ -858,12 +866,19 @@ var validCases = map[string][]validCase{
 	"list-projects": {
 		{"one name", map[string][]string{"name": {"alpha"}}, 1},
 		{"a name no project has", map[string][]string{"name": {"missing"}}, 0},
+		{"a padded name", map[string][]string{"name": {" alpha"}}, 0},
+		{"a blank name", map[string][]string{"name": {""}}, 0},
+		{"a name beside a blank one", map[string][]string{"name": {"alpha", ""}}, 1},
 		{"a window open at the top", map[string][]string{"createdAfter": {"2000-01-01T00:00:00Z"}}, 1},
 		{"a window that excludes every row", map[string][]string{"createdBefore": {"2000-01-01T00:00:00Z"}}, 0},
 	},
 	"list-environments": {
 		{"one name", map[string][]string{"name": {"prod"}}, 1},
 		{"a name no environment has", map[string][]string{"name": {"missing"}}, 0},
+		// Render drops a blank piece here (w6/414).
+		{"a padded name", map[string][]string{"name": {" prod"}}, 0},
+		{"a blank name", map[string][]string{"name": {""}}, 1},
+		{"a blank environment", map[string][]string{"environmentId": {""}}, 1},
 		{"a window open at the top", map[string][]string{"createdAfter": {"2000-01-01T00:00:00Z"}}, 1},
 		{"a window that excludes every row", map[string][]string{"updatedBefore": {"2000-01-01T00:00:00Z"}}, 0},
 	},
@@ -905,6 +920,8 @@ var validCases = map[string][]validCase{
 		{"one name", map[string][]string{"name": {"data"}}, 1},
 		{"names comma or repeated", map[string][]string{"name": {"data", "cache"}}, 2},
 		{"a name no disk has", map[string][]string{"name": {"missing"}}, 0},
+		{"a padded name", map[string][]string{"name": {" data"}}, 0},
+		{"a blank name", map[string][]string{"name": {""}}, 2},
 		{"a page of one", map[string][]string{"limit": {"1"}}, 1},
 		{"a window open at the top", map[string][]string{"createdAfter": {"2000-01-01T00:00:00Z"}}, 2},
 		{"created after the first", map[string][]string{"createdAfter": {"2026-07-02T00:00:00Z"}}, 1},
@@ -915,6 +932,9 @@ var validCases = map[string][]validCase{
 	"list-registry-credentials": {
 		{"one name", map[string][]string{"name": {"hub"}}, 1},
 		{"a name no credential has", map[string][]string{"name": {"missing"}}, 0},
+		{"a padded name", map[string][]string{"name": {" hub"}}, 0},
+		{"a blank name", map[string][]string{"name": {""}}, 2},
+		{"a padded username", map[string][]string{"username": {"alice", " bob"}}, 1},
 		{"one registry", map[string][]string{"type": {"GITHUB"}}, 1},
 		{"a registry no credential uses", map[string][]string{"type": {"GITLAB"}}, 0},
 		{"one username", map[string][]string{"username": {"alice"}}, 1},
@@ -930,6 +950,9 @@ var validCases = map[string][]validCase{
 	"list-env-groups": {
 		{"one name", map[string][]string{"name": {"shared"}}, 1},
 		{"a name no group has", map[string][]string{"name": {"missing"}}, 0},
+		{"a padded name", map[string][]string{"name": {" shared"}}, 0},
+		{"a blank name", map[string][]string{"name": {""}}, 2},
+		{"a blank environment", map[string][]string{"environmentId": {""}}, 2},
 		{"the environment's group", map[string][]string{"environmentId": {"evm-1"}}, 1},
 		{"a page of one", map[string][]string{"limit": {"1"}}, 1},
 		{"a window open at the top", map[string][]string{"createdAfter": {"2000-01-01T00:00:00Z"}}, 2},
@@ -941,6 +964,11 @@ var validCases = map[string][]validCase{
 	"list-key-value": {
 		{"one name", map[string][]string{"name": {"cache"}}, 1},
 		{"a name no store has", map[string][]string{"name": {"missing"}}, 0},
+		// Render drops a blank piece here and takes the others as sent (w6/414).
+		{"a padded name", map[string][]string{"name": {" cache"}}, 0},
+		{"a blank name", map[string][]string{"name": {""}}, 2},
+		{"a name beside a blank one", map[string][]string{"name": {"cache", ""}}, 1},
+		{"a blank environment", map[string][]string{"environmentId": {""}}, 2},
 		{"a page of one", map[string][]string{"limit": {"1"}}, 1},
 		{"a window open at the top", map[string][]string{"createdAfter": {"2000-01-01T00:00:00Z"}}, 2},
 		{"created after the first", map[string][]string{"createdAfter": {"2026-07-02T00:00:00Z"}}, 1},
@@ -950,6 +978,10 @@ var validCases = map[string][]validCase{
 	"list-postgres": {
 		{"one name", map[string][]string{"name": {"cache"}}, 1},
 		{"a name no database has", map[string][]string{"name": {"missing"}}, 0},
+		{"a padded name", map[string][]string{"name": {" cache"}}, 0},
+		{"a blank name", map[string][]string{"name": {""}}, 2},
+		{"a name beside a blank one", map[string][]string{"name": {"cache", ""}}, 1},
+		{"a blank environment", map[string][]string{"environmentId": {""}}, 2},
 		{"a page of one", map[string][]string{"limit": {"1"}}, 1},
 		{"a window open at the top", map[string][]string{"createdAfter": {"2000-01-01T00:00:00Z"}}, 2},
 		{"created after the first", map[string][]string{"createdAfter": {"2026-07-02T00:00:00Z"}}, 1},

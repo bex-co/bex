@@ -119,14 +119,14 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		// Every filter Render's pinned spec declares passes the request
 		// validator, so one this handler ignored would return an unfiltered
 		// list the caller believes is filtered (w5/163).
-		types := core.QueryNameList(r.URL, "type")
+		types := core.QueryList(q, "type")
 		for _, registry := range types {
 			if err := checkRenderRegistry("type", registry); err != nil {
 				return nil, err
 			}
 		}
-		names := core.QueryNameList(r.URL, "name")
-		usernames := core.QueryNameList(r.URL, "username")
+		names := core.QueryList(q, "name")
+		usernames := core.QueryList(q, "username")
 		created, err := core.QueryTimeWindow(q, "createdBefore", "createdAfter")
 		if err != nil {
 			return nil, err

@@ -1116,9 +1116,13 @@ func (s *Service) registerServiceRoutes(mux *http.ServeMux) {
 		// creation name no longer finds it (w8/367), so a newcomer shown under
 		// that name is the one match. environmentId and Render's serviceType
 		// enum (type=, w2/m52) OR the same way, a type Render does not know
-		// dropped (resourcemeta.ServiceListTypeFilter, w6/401).
-		names := core.QueryNameList(r.URL, "name")
-		keepType := resourcemeta.ServiceListTypeFilter(resourcemeta.ListedValues(q, "type"))
+		// dropped (resourcemeta.ServiceListTypeFilter, w6/401). A blank piece of
+		// name, ownerId or environmentId is a value no service holds, so one
+		// sent with blank pieces alone lists none (read live 2026-12-25, w6/414).
+		names := core.QueryList(q, "name")
+		none := core.QueryListNamesNothing(q, "name") || core.QueryListNamesNothing(q, "ownerId") ||
+			core.QueryListNamesNothing(q, "environmentId")
+		keepType := resourcemeta.ServiceListTypeFilter(core.ListedValues(q, "type"))
 		// Render ORs repeated suspension, runtime (deprecated env alias), and
 		// region values. Region is compared literally with platform metadata.
 		suspended := core.QueryList(q, "suspended")
@@ -1141,7 +1145,7 @@ func (s *Service) registerServiceRoutes(mux *http.ServeMux) {
 			return nil, err
 		}
 		apps = core.Filter(apps, func(a AppView) bool {
-			return (len(names) == 0 || slices.Contains(names, renderServiceName(a))) &&
+			return !none && (len(names) == 0 || slices.Contains(names, renderServiceName(a))) &&
 				(len(environmentIDs) == 0 || slices.Contains(environmentIDs, a.EnvironmentID)) &&
 				keepType(effectiveType(a.Type)) &&
 				(len(suspended) == 0 || slices.Contains(suspended, core.SuspendedEnum(a.Suspended))) &&
@@ -1720,7 +1724,7 @@ func (s *Service) registerDomainRoutes(mux *http.ServeMux) {
 		}
 		q := r.URL.Query()
 		domains, err = filterDomains(domains, domainFilter{
-			Names:              core.QueryNameList(r.URL, "name"),
+			Names:              core.QueryList(q, "name"),
 			VerificationStatus: q.Get("verificationStatus"), DomainType: q.Get("domainType"),
 			CreatedBefore: core.QueryArg(q, "createdBefore"), CreatedAfter: core.QueryArg(q, "createdAfter"),
 		})
@@ -1868,7 +1872,7 @@ func (s *Service) registerDomainRoutes(mux *http.ServeMux) {
 			return nil, err
 		}
 		q := r.URL.Query()
-		paths, names, values := core.QueryList(q, "path"), core.QueryNameList(r.URL, "name"), core.QueryList(q, "value")
+		paths, names, values := core.QueryList(q, "path"), core.QueryList(q, "name"), core.QueryList(q, "value")
 		headers := core.Filter(toRenderHeaderObjects(serviceID, views), func(h renderHeader) bool {
 			return matchesAny(paths, h.Path) && matchesAnyFold(names, h.Name) && matchesAny(values, h.Value)
 		})

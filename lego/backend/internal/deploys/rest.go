@@ -208,8 +208,10 @@ func filterFromQuery(q url.Values) (ListFilter, error) {
 			cursor, after = "", keyset
 		}
 	}
+	// Render splits each status at its commas, and refuses a blank piece as
+	// a status it does not know (read live 2026-12-25, w6/414).
 	f, err := FilterOf(
-		q["status"],
+		core.ListedValues(q, "status"),
 		core.QueryArg(q, "createdBefore"), core.QueryArg(q, "createdAfter"),
 		core.QueryArg(q, "updatedBefore"), core.QueryArg(q, "updatedAfter"),
 		core.QueryArg(q, "finishedBefore"), core.QueryArg(q, "finishedAfter"),

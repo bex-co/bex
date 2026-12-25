@@ -1634,8 +1634,12 @@ func gqlServiceFilter(args map[string]any) (func(AppView) bool, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A blank name or environment is one no service holds, as on REST
+	// (w6/414).
+	environments := gqlutil.StringList(args["environmentId"])
+	none := f.NamesNothing || core.ListNamesNothing(environments)
 	var environmentIDs []string
-	for _, e := range gqlutil.StringList(args["environmentId"]) {
+	for _, e := range core.ListValues(environments) {
 		environmentIDs = append(environmentIDs, ids.EnvironmentPublicID(e))
 	}
 	runtimes, regions := gqlutil.StringList(args["env"]), gqlutil.StringList(args["region"])
@@ -1651,7 +1655,7 @@ func gqlServiceFilter(args map[string]any) (func(AppView) bool, error) {
 	}
 	keepType := resourcemeta.ServiceListTypeFilter(gqlutil.StringList(args["type"]))
 	return func(a AppView) bool {
-		return (len(f.Names) == 0 || f.HasName(renderServiceName(a))) &&
+		return !none && (len(f.Names) == 0 || f.HasName(renderServiceName(a))) &&
 			(len(environmentIDs) == 0 || slices.Contains(environmentIDs, a.EnvironmentID)) &&
 			keepType(effectiveType(a.Type)) &&
 			(len(suspended) == 0 || slices.Contains(suspended, core.SuspendedEnum(a.Suspended))) &&

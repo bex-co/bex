@@ -110,7 +110,8 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 					return nil, err
 				}
 				return s.listProjectsFetched(p.Context, workspaceID, func(ps []ProjectView) []ProjectView {
-					ps = core.Filter(ps, func(p ProjectView) bool { return keep.Keep(p.Name, p.CreatedAt, p.UpdatedAt) })
+					// A blank name is one no project holds, as on REST (w6/414).
+					ps = core.Filter(ps, func(p ProjectView) bool { return !keep.NamesNothing && keep.Keep(p.Name, p.CreatedAt, p.UpdatedAt) })
 					// The cursor and the limit were judged above, so PageByID
 					// cannot refuse them. PageByID, like REST: an unpaged list is id order,
 					// not the store's creation order (w2/121).

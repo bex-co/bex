@@ -529,7 +529,7 @@ func (s *Service) registerDiskRoutes(mux *http.ServeMux) {
 		// (internal/keyvalue/rest.go) — one pattern for the estate, not two.
 		serviceIDs := core.QueryList(q, "serviceId")
 		diskIDs := core.QueryList(q, "diskId")
-		names := core.QueryNameList(r.URL, "name")
+		names := core.QueryList(q, "name")
 
 		// serviceId stays in the verb rather than becoming a post-hoc predicate:
 		// it is an authorization boundary — ListDisks resolves the App and

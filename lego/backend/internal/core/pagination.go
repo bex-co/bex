@@ -29,17 +29,57 @@ import (
 	"time"
 )
 
-// QueryList parses Render's form/explode-false list filters while also
-// accepting repeated query keys. Values are trimmed and deduplicated in first
-// occurrence order, giving OR alternatives within one filter dimension.
+// QueryList is a REST list filter's values as Render's lists read them
+// (read live 2026-12-25, w6/414): every value, repeated keys included, is
+// decoded and then split at each comma, an encoded `%2C` too, and each piece
+// is kept as sent, untrimmed, so ` a` names nothing. A blank piece is dropped
+// and a repeated one kept once, in first occurrence order, giving OR
+// alternatives within one filter dimension (ListValues). Where a Render list
+// reads a blank piece as a value no row holds, its handler asks
+// QueryListNamesNothing.
 func QueryList(q url.Values, key string) []string {
+	return ListValues(ListedValues(q, key))
+}
+
+// QueryListNamesNothing reports whether a list filter was sent with blank
+// pieces alone (ListNamesNothing).
+func QueryListNamesNothing(q url.Values, key string) bool {
+	return ListNamesNothing(ListedValues(q, key))
+}
+
+// ListedValues is every piece of a REST query filter as Render reads it: the
+// repeated and comma-joined values split at each comma, in the order sent,
+// each piece as sent, untrimmed. A filter sent bare or blank is one blank
+// piece (w6/385, w6/401, w6/414).
+func ListedValues(query url.Values, name string) []string {
+	var values []string
+	for _, raw := range query[name] {
+		values = append(values, strings.Split(raw, ",")...)
+	}
+	return values
+}
+
+// ListValues is the values a list filter's pieces name, as QueryList keeps
+// them: each as sent, a blank one dropped and a repeated one kept once. A
+// GraphQL or MCP list argument that means what a REST filter means reads its
+// elements through it too.
+func ListValues(pieces []string) []string {
 	var out []string
-	for _, raw := range q[key] {
-		for value := range strings.SplitSeq(raw, ",") {
-			out = AppendListValue(out, value)
+	for _, piece := range pieces {
+		if piece != "" && !slices.Contains(out, piece) {
+			out = append(out, piece)
 		}
 	}
 	return out
+}
+
+// ListNamesNothing reports whether a list filter holds blank pieces alone.
+// GET /services' name, ownerId and environmentId and GET /projects' name read
+// a blank piece as a value no row holds, so such a filter reads no row, where
+// the Postgres, Key Value and environment lists drop it as though it were
+// absent (read live 2026-12-25, w6/414).
+func ListNamesNothing(pieces []string) bool {
+	return len(pieces) > 0 && len(ListValues(pieces)) == 0
 }
 
 // IncludeBexEvents reads bex's includeBexEvents query flag on a Render list
@@ -58,44 +98,14 @@ func IncludeBexEvents(q url.Values) (bool, error) {
 	}
 }
 
-// AppendListValue is the list filters' shared normalization: trimmed, non-empty,
-// first occurrence wins.
+// AppendListValue is the agent-session list filters' normalization: trimmed,
+// non-empty, first occurrence wins.
 func AppendListValue(out []string, value string) []string {
 	value = strings.TrimSpace(value)
 	if value == "" || slices.Contains(out, value) {
 		return out
 	}
 	return append(out, value)
-}
-
-// QueryNameList is QueryList for Render's form/explode-false `name` arrays,
-// whose elements are free-form display names that may themselves contain
-// commas. It splits each raw value on unescaped commas before decoding, so the
-// pinned CLI's `name=a,b` stays two names while `name=a%2Cb` stays the single
-// name "a,b" (and `%252C` the literal "%2C"); QueryList decodes first and would
-// cut that name in two (w8/m55). Repeated keys, trimming, and deduplication
-// match QueryList. An element that fails to decode is kept raw, so it matches
-// nothing rather than silently dropping out and widening the filter.
-func QueryNameList(u *url.URL, key string) []string {
-	var out []string
-	for pair := range strings.SplitSeq(u.RawQuery, "&") {
-		// url.ParseQuery rejects semicolon pairs; skip them the same way.
-		if strings.Contains(pair, ";") {
-			continue
-		}
-		rawKey, rawValue, _ := strings.Cut(pair, "=")
-		if k, err := url.QueryUnescape(rawKey); err != nil || k != key {
-			continue
-		}
-		for element := range strings.SplitSeq(rawValue, ",") {
-			value, err := url.QueryUnescape(element)
-			if err != nil {
-				value = element
-			}
-			out = AppendListValue(out, value)
-		}
-	}
-	return out
 }
 
 // EnvironmentOwners is the owner list for a list endpoint that filters by

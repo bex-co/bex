@@ -26,14 +26,15 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// TestListNameFilterKeepsEncodedCommas replays the raw queries the pinned CLI's
-// generated NewListServicesRequest emits (pinned in
+// TestListNameFilterSplitsEncodedCommasAsRendersDo replays the raw queries
+// the pinned CLI's generated NewListServicesRequest emits (pinned in
 // lego/cli/name_filter_encoding_contract_test.go) against the composed list
-// endpoint. The CLI resolves `services update <name>` and `services create
-// --from <name>` through this list and keeps only exact-name matches, so a
-// comma name that the server split into fragments was "No service named …"
-// (w8/m55). Fragment-named decoys prove the split never matches by accident.
-func TestListNameFilterKeepsEncodedCommas(t *testing.T) {
+// endpoint. Render's GET /services decodes the query before it splits a name
+// at its commas, so the CLI's encoded `%2C` inside one name splits it too and
+// a name holding a comma cannot be listed by name (read live 2026-12-25,
+// w6/414, which supersedes w8/m55's literal comma). A piece is taken as sent,
+// untrimmed, and a blank one names no service.
+func TestListNameFilterSplitsEncodedCommasAsRendersDo(t *testing.T) {
 	svc, _ := newService(nil,
 		renamedApp("comma", appv1alpha1.TypeStaticSite, "qa-literal,雪%+&="),
 		renamedApp("frag-a", appv1alpha1.TypeStaticSite, "qa-literal"),
@@ -49,12 +50,17 @@ func TestListNameFilterKeepsEncodedCommas(t *testing.T) {
 		query string
 		want  []string // immutable names, list order
 	}{
-		{"name=qa-literal%2C%E9%9B%AA%25%2B%26%3D", []string{"comma"}},
+		{"name=qa-literal%2C%E9%9B%AA%25%2B%26%3D", []string{"frag-a", "frag-b"}},
 		{"name=qa-first,qa-second", []string{"first", "second"}},
-		{"name=qa-first,qa-literal%2C%E9%9B%AA%25%2B%26%3D", []string{"comma", "first"}},
+		{"name=qa-first,qa-literal%2C%E9%9B%AA%25%2B%26%3D", []string{"first", "frag-a", "frag-b"}},
 		{"name=qa-literal%252C", []string{"pct"}},
 		{"name=qa-first&name=qa-second&name=qa-first", []string{"first", "second"}},
 		{"name=qa-first,qa-second&type=static_site", []string{"second"}},
+		{"name=qa-first,%20qa-second", []string{"first"}},
+		{"name=%20qa-first", nil},
+		{"name=qa-first,", []string{"first"}},
+		{"name=,", nil},
+		{"name=", nil},
 		{"name=no-such-name", nil},
 	} {
 		rec := httptest.NewRecorder()

@@ -42,14 +42,21 @@ func ListFilterArgs(args graphql.FieldConfigArgument) graphql.FieldConfigArgumen
 
 // ListFilter is the row predicate ListFilterArgs' arguments describe.
 type ListFilter struct {
-	Names            []string
+	// Names are the name argument's elements as REST reads its pieces: each
+	// as sent, a blank one dropped (core.ListValues).
+	Names []string
+	// NamesNothing is a name argument of blank elements alone, which the
+	// services and projects lists read as a name no row holds
+	// (core.ListNamesNothing, w6/414).
+	NamesNothing     bool
 	Created, Updated core.TimeWindow
 }
 
 // ListFilterOf reads ListFilterArgs' arguments, refusing a time REST would
 // refuse with the same sentence.
 func ListFilterOf(args map[string]any) (ListFilter, error) {
-	f := ListFilter{Names: StringList(args["name"])}
+	names := StringList(args["name"])
+	f := ListFilter{Names: core.ListValues(names), NamesNothing: core.ListNamesNothing(names)}
 	for i, field := range []string{"created", "updated"} {
 		before, err := core.ParseTimeArg(field+"Before", StrPtr(args, field+"Before"))
 		if err != nil {
@@ -116,7 +123,7 @@ func DatastoreFilterOf(args map[string]any, readSuspended func([]string) ([]stri
 		return nil, err
 	}
 	var envIDs []string
-	for _, e := range StringList(args["environmentId"]) {
+	for _, e := range core.ListValues(StringList(args["environmentId"])) {
 		envIDs = append(envIDs, id.EnvironmentPublicID(e))
 	}
 	regions := StringList(args["region"])

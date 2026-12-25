@@ -814,8 +814,10 @@ func (s *Service) authorizeListOwners(ctx context.Context, ownerIDs []string) ([
 	}
 	ownerSet := make(map[string]bool, len(ownerIDs))
 	normalizedOwners := make([]string, 0, len(ownerIDs))
+	// An owner id is taken as sent: Render's list does not trim one, and
+	// looks ` tea-…` up as a workspace of its own (read live 2026-12-25,
+	// w6/414).
 	for _, ownerID := range ownerIDs {
-		ownerID = strings.TrimSpace(ownerID)
 		if ownerSet[ownerID] {
 			continue
 		}

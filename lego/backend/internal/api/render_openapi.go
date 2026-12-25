@@ -93,8 +93,7 @@ type renderOpenAPIContract struct {
 	// operations the upstream document leaves unnamed cannot collide on "".
 	allowedQuery map[*openapi3.Operation]map[string]struct{}
 	// explodeFalseQuery is the per-operation list of form/explode=false array
-	// query parameter names (excluding "name", whose raw percent-encoded commas
-	// stay untouched per w8/m55), resolved once at load time after
+	// query parameter names, resolved once at load time after
 	// applyRenderCompatibility.
 	explodeFalseQuery map[*openapi3.Operation][]string
 	// undeclaredQuery is each operation's undeclaredQueryAnswerFor, resolved
@@ -173,11 +172,30 @@ var renderOpenQueryCompatibility = map[string][]string{
 // the lines that name no instance (logs.namesNoInstance), `build=` those that
 // name no build, `type=` none, a blank `resource` is dropped from the scope,
 // and every other filter's blank reads as though it were absent
-// (logs.LogQuery.withBlankValuesRead).
+// (logs.LogQuery.withBlankValuesRead). Render's resource lists take a blank
+// value of each filter below too (read live 2026-12-25, w6/414): GET
+// /services and /projects read it as a value no row holds
+// (core.QueryListNamesNothing) and the others as though it were absent
+// (core.QueryList), or hold no row the reference account could read it on.
+// The two lists that look a blank ownerId up as a workspace (GET /projects
+// and /blueprints, 404 `not found: owners `) and GET /environments'
+// projectId (400 `at least one projectID is required`) still meet the
+// document.
 var renderEmptyQueryCompatibility = map[string][]string{
-	"list-logs":        logs.RenderListFilters,
-	"list-logs-values": logs.RenderListFilters,
-	"subscribe-logs":   logs.RenderListFilters,
+	"list-logs":                 logs.RenderListFilters,
+	"list-logs-values":          logs.RenderListFilters,
+	"subscribe-logs":            logs.RenderListFilters,
+	"list-services":             {"name", "ownerId", "environmentId"},
+	"list-postgres":             {"name", "ownerId", "environmentId"},
+	"list-key-value":            {"name", "ownerId", "environmentId"},
+	"list-redis":                {"name", "ownerId", "environmentId"},
+	"list-projects":             {"name"},
+	"list-environments":         {"name", "ownerId", "environmentId"},
+	"list-env-groups":           {"name", "ownerId", "environmentId"},
+	"list-disks":                {"name", "ownerId", "serviceId", "diskId"},
+	"list-webhooks":             {"ownerId"},
+	"list-registry-credentials": {"name", "username", "type", "ownerId"},
+	"list-build-sources":        {"name", "ownerId"},
 }
 
 // renderLiveQueryRefusals names query parameters the pinned document declares
@@ -626,6 +644,48 @@ var renderListFilters = map[string][]string{
 	"list-postgres":  {"region", "suspended", "includeReplicas"},
 	"list-key-value": {"region"},
 	"list-redis":     {"region"},
+}
+
+// renderExplodedCommaLists are the repeated-key (explode) array filters a
+// Render list splits at commas as well, an encoded `%2C` too (read live
+// 2026-12-25, w6/414): GET /services/{id}/deploys reads `status=live,canceled`
+// as the two statuses `status=live&status=canceled` names, GET
+// /logs/streams/resource reads `setting=send,drop` as both settings, and GET
+// /disks takes `diskId=a,b`. The document's decoder keeps the comma in one
+// value, whose enum or pattern then refuses it. Each filter maps to whether
+// Render refuses a blank piece, as the deploy list refuses `status=live,`,
+// rather than dropping it, as the log stream list drops `setting=send,`.
+var renderExplodedCommaLists = map[string]map[string]bool{
+	"list-deploys":              {"status": true},
+	"list-disks":                {"diskId": false, "serviceId": false},
+	"list-resource-log-streams": {"logStreamId": false, "resourceId": false, "setting": false},
+}
+
+// splitExplodedCommaLists sends each piece of a renderExplodedCommaLists
+// filter to the validation clone as a value of its own, so the document
+// judges each piece as Render does. The handler reads the pieces of the
+// original request itself (core.ListedValues, core.QueryList).
+func splitExplodedCommaLists(operationID string, validationRequest *http.Request) {
+	filters := renderExplodedCommaLists[operationID]
+	if filters == nil || validationRequest.URL.RawQuery == "" {
+		return
+	}
+	query := validationRequest.URL.Query()
+	changed := false
+	for name, blankRefused := range filters {
+		if !slices.ContainsFunc(query[name], func(v string) bool { return strings.Contains(v, ",") }) {
+			continue
+		}
+		if blankRefused {
+			query[name] = core.ListedValues(query, name)
+		} else {
+			query[name] = core.QueryList(query, name)
+		}
+		changed = true
+	}
+	if changed {
+		validationRequest.URL.RawQuery = query.Encode()
+	}
 }
 
 // admitListFilters drops a list's renderListFilters from the validation clone.
@@ -1084,8 +1144,7 @@ func isExplodeFalseArray(p *openapi3.Parameter) bool {
 }
 
 // buildExplodeFalseQueryNames resolves every operation's form/explode=false
-// array query parameters (excluding "name", whose percent-encoded literal
-// commas stay raw per w8/m55) once at load time, after applyRenderCompatibility
+// array query parameters once at load time, after applyRenderCompatibility
 // has rewritten comma-list compatibility parameters such as list-events' `type`.
 func buildExplodeFalseQueryNames(doc *openapi3.T) map[*openapi3.Operation][]string {
 	index := map[*openapi3.Operation][]string{}
@@ -1101,7 +1160,7 @@ func buildExplodeFalseQueryNames(doc *openapi3.T) map[*openapi3.Operation][]stri
 			}
 			var names []string
 			for name, param := range byName {
-				if name != "name" && isExplodeFalseArray(param) {
+				if isExplodeFalseArray(param) {
 					names = append(names, name)
 				}
 			}
@@ -1712,7 +1771,7 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 	case "list-services":
 		filterRefusal = resourcemeta.ServiceListFilterError(r.URL.RawQuery)
 	case "list-postgres":
-		_, suspendedRefusal = resourcemeta.PostgresListSuspended(resourcemeta.ListedValues(r.URL.Query(), "suspended"))
+		_, suspendedRefusal = resourcemeta.PostgresListSuspended(core.ListedValues(r.URL.Query(), "suspended"))
 	}
 	if filterRefusal != nil && renderTimeFiltersParse(route, r.URL.Query()) {
 		core.WriteErr(w, filterRefusal)
@@ -1724,6 +1783,7 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	v.contract.joinExplodeFalseQuery(route, validationRequest)
+	splitExplodedCommaLists(operationID, validationRequest)
 	admitBexEventTypes(operationID, validationRequest)
 	admitListFilters(operationID, validationRequest)
 	admitAggregationMethod(operationID, validationRequest)
