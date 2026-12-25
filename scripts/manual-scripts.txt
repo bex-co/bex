@@ -30,6 +30,7 @@
 2027-04-30 scripts/oidc-issuer-verify.sh After a Managed OIDC issuer or key change
 2027-04-30 scripts/ssh-verify.sh After an SSH gateway or edge change
 2027-04-30 scripts/verify-build-isolation.sh After a change to the untrusted build boundary
+2027-04-30 scripts/verify-elastic.sh After an autoscaler or scheduler change
 2027-04-30 scripts/verify-per-app-registry-isolation.sh After a registry auth or pull-policy change
 2027-04-30 scripts/verify-registry-auth.sh After a Zot auth, credential or network-policy change
 2027-04-30 scripts/verify-sandbox-pause-resume-live.sh After an OpenSandbox controller, runsc or snapshot change
