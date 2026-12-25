@@ -397,7 +397,7 @@ func mcpRefusal(t *testing.T, cs *mcp.ClientSession, tool string, args map[strin
 }
 
 // relayLead is how Render's MCP handler leads a refusal of the REST read it
-// forwards a call to (renderRelayedRefusal).
+// forwards a call to (mcputil.RelayedRefusal).
 const relayLead = "received response code 400: "
 
 // mcpRelayedRefusal is a logs tool's refusal of a call the read refused,

@@ -87,7 +87,7 @@ type createKeyValueArgs struct {
 	EnvironmentID *string  `json:"environmentId,omitempty" jsonschema:"an environment id (evm-...; legacy env-... accepted) in the target workspace; assignment also joins its project; an empty value is refused"`
 	Name          string   `json:"name" jsonschema:"the key-value store name"`
 	Plan          string   `json:"plan,omitempty" jsonschema:"the instance plan, e.g. free, starter, standard, 3g, pro, pro_plus, pro_max (Render's size ids 256mb, 1g, 5g, 10g, 20g also work; pro_ultra/40g and 50g are temporarily unavailable: INSTANCE_TYPE_UNAVAILABLE)"`
-	Region        string   `json:"region,omitempty" jsonschema:"Render region (frankfurt, ohio, oregon, singapore, virginia); defaults to frankfurt. Accepted for Render compatibility; bex runs every resource in its data center in Falkenstein, Germany. The resource reads back the region it was created in; a region partitions nothing, so it reaches and is reached over the private network by every resource of its environment, whatever region each names. Any other value is refused"`
+	Region        *string  `json:"region,omitempty" jsonschema:"Render region (frankfurt, ohio, oregon, singapore, virginia); defaults to frankfurt. Accepted for Render compatibility; bex runs every resource in its data center in Falkenstein, Germany. The resource reads back the region it was created in; a region partitions nothing, so it reaches and is reached over the private network by every resource of its environment, whatever region each names. Any other value is refused"`
 	StorageGB     int32    `json:"storageGB,omitempty" jsonschema:"disk size in GB, up to 100 (omit for the plan default); a paid plan only, since a free store has no disk"`
 	Public        *bool    `json:"public,omitempty" jsonschema:"expose an external TLS endpoint; omitted, a non-empty ipAllowList/ipAllowListEntries enables external access while an omitted or empty allowlist stays private; an explicit public value always wins"`
 	IPAllowList   []string `json:"ipAllowList,omitempty" jsonschema:"CIDR restriction for the external endpoint; a non-empty list enables external access when public is omitted; empty or omitted stays private unless public:true"`
@@ -165,7 +165,9 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			mcputil.PropEnum("maxmemoryPolicy", mcpMaxmemoryPolicies...),
 			mcputil.PropEnum("persistenceMode", mcpPersistenceModes...),
 			mcputil.PropEnum("plan", mcpKeyValuePlans...),
-			mcputil.PropEnum("region", resourcemeta.RenderRegions...),
+			// region declares no enum: Render's tool forwards it to the
+			// REST create, whose refusal the tool relays
+			// (resourcemeta.MCPDatastoreRegion, api.mcpForwardedEnums).
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createKeyValueArgs) (*mcp.CallToolResult, renderKeyValue, error) {
 		allowList := core.AllowListOrCIDRs(in.IPAllowListEntries, in.IPAllowList)
@@ -175,7 +177,8 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			invalid:         core.BlankEnvironment(in.EnvironmentID, core.CreateInNoEnvironment),
 			Name:            in.Name,
 			Plan:            in.Plan,
-			Region:          in.Region,
+			Region:          ptr.Deref(in.Region, ""),
+			regionSent:      in.Region != nil,
 			StorageGB:       in.StorageGB,
 			Public:          CreateExposure(in.Public, allowList),
 			IPAllowList:     allowList,
@@ -183,7 +186,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			PersistenceMode: in.PersistenceMode,
 			DryRun:          in.DryRun,
 		})
-		return s.mcpKeyValue(ctx, v, core.FieldAllowListArgs.Refusal(err, in.IPAllowListEntries))
+		return s.mcpKeyValue(ctx, v, resourcemeta.MCPDatastoreRegion(core.FieldAllowListArgs.Refusal(err, in.IPAllowListEntries)))
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{

@@ -154,18 +154,6 @@ var mcpLogDirections = []string{DirectionBackward, DirectionForward}
 // scope.
 var errNoLogResource = core.BadRequestSentence("required parameter not present: resource")
 
-// renderRelayedRefusal is a refusal of the REST read Render's MCP handler
-// forwards a call to, as the handler relays it: client.ErrorFromResponse's
-// `received response code <status>: <message>`, 404 for a scope the read
-// cannot find and 400 for any other (render-mcp-server pkg/client/client.go
-// at the pin; read live 2026-12-24 and 2026-12-25, w6/368, w6/381, w6/397).
-func renderRelayedRefusal(err error) error {
-	if errors.Is(err, core.ErrNotFound) {
-		return core.NotFoundSentence("received response code 404: " + err.Error())
-	}
-	return core.BadRequestSentence("received response code 400: " + err.Error())
-}
-
 // errRelayedForbidden is client.ErrForbidden, what Render's MCP handler
 // relays for any 403 of its read: `forbidden`, with no code.
 var errRelayedForbidden = core.ForbiddenSentence("forbidden")
@@ -188,7 +176,7 @@ var errRelayedForbidden = core.ForbiddenSentence("forbidden")
 // region outside Render's keep their text.
 func relayedRefusal(err, own error) error {
 	if notFound := restScopeNotFound(err); notFound != nil {
-		return renderRelayedRefusal(notFound)
+		return mcputil.RelayedRefusal(notFound)
 	}
 	switch {
 	case errors.Is(err, core.ErrForbidden) && err.Error() == core.ErrForbidden.Error():
@@ -196,7 +184,7 @@ func relayedRefusal(err, own error) error {
 	case own != nil && errors.Is(err, core.ErrBadRequest):
 		return own
 	case core.IsBadRequestSentence(err):
-		return renderRelayedRefusal(err)
+		return mcputil.RelayedRefusal(err)
 	}
 	return err
 }

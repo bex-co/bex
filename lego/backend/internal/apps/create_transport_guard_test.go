@@ -354,12 +354,14 @@ var mcpCreateRules = map[string]wireRule{
 		}
 		return wireOutcome{fields: []string{"StartCommand"}}
 	}},
-	"dockerfilePath":  dockerfileBuildOnly("DockerfilePath"),
-	"dockerContext":   dockerfileBuildOnly("DockerContext"),
-	"dockerCommand":   dockerCommandWireRule,
-	"builder":         to("Builder"),
-	"plan":            to("Plan"),
-	"region":          to("Region"),
+	"dockerfilePath": dockerfileBuildOnly("DockerfilePath"),
+	"dockerContext":  dockerfileBuildOnly("DockerContext"),
+	"dockerCommand":  dockerCommandWireRule,
+	"builder":        to("Builder"),
+	"plan":           to("Plan"),
+	// Judged in createRequest, after rootDir, as Render's create tools relay
+	// their REST create's refusal (w6/415).
+	"region":          to("Region").given("oregon", "frankfurt"),
 	"envVars[].key":   to("Env"),
 	"envVars[].value": to("Env"),
 	// See restCreateRules: paired with a literal value by the guard, the

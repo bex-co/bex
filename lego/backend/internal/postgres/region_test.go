@@ -127,9 +127,9 @@ func TestCreatePostgresRegionPolicyAcrossSurfaces(t *testing.T) {
 				}
 				if !tc.ok {
 					if surface == "MCP" {
-						// MCP enforces Render's region enum at the JSON Schema boundary (w5/m600).
-						if !strings.Contains(got.err, "[frankfurt ohio oregon singapore virginia]") || (tc.region != "fsn1" && strings.Contains(got.err, "fsn1")) {
-							t.Errorf("region %q: error = %q, want MCP schema enum refusal listing Render's regions and no placement", tc.region, got.err)
+						// Render's create tool relays its REST create's refusal (w6/415).
+						if !strings.HasPrefix(got.err, "received response code 400: ") || !strings.HasSuffix(got.err, " must be one of [frankfurt, ohio, oregon, singapore, virginia]") {
+							t.Errorf("region %q: error = %q, want Render's create refusal relayed", tc.region, got.err)
 						}
 						continue
 					}

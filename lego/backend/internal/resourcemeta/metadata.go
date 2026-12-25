@@ -34,6 +34,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/mcputil"
 	"github.com/bex-co/bex/lego/types/datacenters"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -293,6 +294,19 @@ func RESTDatastoreRegion(err error) error {
 		subject = unknown.Region
 	}
 	return core.BadRequestSentence(subject + " must be one of [" + strings.Join(RenderRegions, ", ") + "]")
+}
+
+// MCPDatastoreRegion is err with CheckSentRegion's refusal as Render's MCP
+// create_postgres and create_key_value answer it, any other err as it is:
+// their handlers forward the region to the REST create unchecked and relay its
+// RESTDatastoreRegion sentence as `received response code 400: <r> must be
+// one of [...]`, a blank region included (read live 2026-12-25, w6/415).
+func MCPDatastoreRegion(err error) error {
+	var unknown *UnknownRegion
+	if !errors.As(err, &unknown) {
+		return err
+	}
+	return mcputil.RelayedRefusal(RESTDatastoreRegion(err))
 }
 
 // ServiceListRegionError and DatastoreListRegionError are Render's lists'

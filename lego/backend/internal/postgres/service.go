@@ -1261,10 +1261,17 @@ func (s *Service) CreatePostgres(ctx context.Context, req CreatePostgresRequest)
 	if err := core.CheckDatastoreName(req.Name); err != nil {
 		return PostgresView{}, err
 	}
-	// Render's create judges the allow list, then the region (read live
-	// 2026-12-25, w6/400).
+	// Render's create judges the allow list, the version, then the region
+	// (read live 2026-12-25, w6/400; through its MCP create_postgres, w6/415).
 	if err := core.ValidateAllowList(req.IPAllowList); err != nil {
 		return PostgresView{}, err
+	}
+	var requestedVersion string
+	if req.Version != nil {
+		if !postgresVersionKnown(*req.Version) {
+			return PostgresView{}, UnknownVersionError()
+		}
+		requestedVersion = *req.Version
 	}
 	if err := resourcemeta.CheckSentRegion(req.Region, req.regionSent); err != nil {
 		return PostgresView{}, err
@@ -1292,13 +1299,6 @@ func (s *Service) CreatePostgres(ctx context.Context, req CreatePostgresRequest)
 	tenantID, tenantOK := s.Tenant(ctx)
 	if err := s.ensureDatabaseNameAvailable(ctx, tenantID, req.Name, ""); err != nil {
 		return PostgresView{}, err
-	}
-	var requestedVersion string
-	if req.Version != nil {
-		if !postgresVersionKnown(*req.Version) {
-			return PostgresView{}, UnknownVersionError()
-		}
-		requestedVersion = *req.Version
 	}
 	if req.EnableHighAvailability {
 		if err := CheckHighAvailabilityPlan(req.Plan); err != nil {

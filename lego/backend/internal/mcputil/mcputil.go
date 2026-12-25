@@ -131,6 +131,18 @@ func ResourceNotFound(resourceID string) error {
 	return core.NotFoundSentence(fmt.Sprintf("resource %s was not found", resourceID))
 }
 
+// RelayedRefusal is a refusal of the REST call Render's MCP handler forwards a
+// call to, as the handler relays it: client.ErrorFromResponse's `received
+// response code <status>: <message>`, 404 for one the read cannot find and 400
+// for any other (render-mcp-server pkg/client/client.go at the pin; read live
+// 2026-12-24 and 2026-12-25, w6/368, w6/381, w6/397, w6/415).
+func RelayedRefusal(err error) error {
+	if errors.Is(err, core.ErrNotFound) {
+		return core.NotFoundSentence("received response code 404: " + err.Error())
+	}
+	return core.BadRequestSentence("received response code 400: " + err.Error())
+}
+
 var metricsResourceKinds = [...]ids.Kind{ids.Service, ids.CronJob, ids.Postgres, ids.KeyValue}
 
 // MetricsResourcePrefixKind reports the typed resource kind Render's

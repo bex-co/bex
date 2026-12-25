@@ -432,9 +432,9 @@ func TestCreateServiceRegionPolicyAcrossSurfaces(t *testing.T) {
 				}
 				if !tc.ok {
 					if surface == "MCP" {
-						// MCP enforces Render's region enum at the JSON Schema boundary (w5/m600).
-						if !strings.Contains(got.err, "[frankfurt ohio oregon singapore virginia]") || (tc.region != "fsn1" && strings.Contains(got.err, "fsn1")) {
-							t.Errorf("region %q: error = %q, want MCP schema enum refusal listing Render's regions and no placement", tc.region, got.err)
+						// Render's create tool relays its REST create's refusal (w6/415).
+						if !strings.HasPrefix(got.err, "received response code 400: invalid region") || !strings.HasSuffix(got.err, ". valid regions are: [oregon, frankfurt, ohio, singapore, virginia]") {
+							t.Errorf("region %q: error = %q, want Render's create refusal relayed", tc.region, got.err)
 						}
 					} else if surface == "REST" {
 						// Render's own create's words (w6/400).

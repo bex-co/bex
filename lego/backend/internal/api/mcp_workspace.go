@@ -1208,12 +1208,19 @@ func listedInputSchema(tool *mcp.Tool) any {
 
 // mcpForwardedEnums names, per tool sharing Render's name, the arguments
 // Render's server advertises an enum for and forwards to its REST API
-// unchecked, which takes more values than the enum lists. bex's tool takes
-// what that API takes, so the schema the SDK checks a call against declares
-// no enum for them, and tools/list shows the pin's, as Render's does:
-// list_log_label_values' label reaches /logs/values, which takes thirteen
-// labels (w6/368).
-var mcpForwardedEnums = map[string][]string{"list_log_label_values": {"label"}}
+// unchecked. bex's tool takes what reaches that API, so the schema the SDK
+// checks a call against declares no enum for them, and tools/list shows the
+// pin's, as Render's does. list_log_label_values' label reaches /logs/values,
+// which takes thirteen labels (w6/368). The create tools' region reaches the
+// REST create, whose refusal of a region it does not know each tool relays in
+// that create's place (w6/415).
+var mcpForwardedEnums = map[string][]string{
+	"list_log_label_values": {"label"},
+	"create_web_service":    {"region"},
+	"create_cron_job":       {"region"},
+	"create_postgres":       {"region"},
+	"create_key_value":      {"region"},
+}
 
 // withForwardedEnums is tool's input schema with the pin's enum on each of
 // its mcpForwardedEnums arguments.

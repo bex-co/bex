@@ -46,8 +46,8 @@ import (
 //     host and the log filters.
 //
 // Render repeats any value; bex repeats one only when it is made of an id's
-// characters (ADR006). GraphQL and MCP keep the sentence the creates answer,
-// the pinned Render CLI's.
+// characters (ADR006). GraphQL and MCP keep the pinned Render CLI's
+// sentence, which GraphQL's creates answer too.
 func TestRenderMetricsAndLogReadsAnswerAnUnknownRegionInRendersWords(t *testing.T) {
 	const (
 		ws    = "tea-cli"

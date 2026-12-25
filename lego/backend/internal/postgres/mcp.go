@@ -85,7 +85,7 @@ type createPostgresArgs struct {
 	DatabaseName  string  `json:"databaseName,omitempty" jsonschema:"optional physical PostgreSQL database name; lowercase letters, digits, and underscores"`
 	DatabaseUser  string  `json:"databaseUser,omitempty" jsonschema:"optional physical PostgreSQL owner role; lowercase letters, digits, and underscores"`
 	Plan          string  `json:"plan,omitempty" jsonschema:"the instance plan, e.g. free, basic-256mb, basic-1gb, 1c-2g, pro-4gb, basic-4gb (high availability needs at least 1 CPU: 1c-2g, pro-4gb or basic-4gb)"`
-	Region        string  `json:"region,omitempty" jsonschema:"Render region (frankfurt, ohio, oregon, singapore, virginia); defaults to frankfurt. Accepted for Render compatibility; bex runs every resource in its data center in Falkenstein, Germany. The resource reads back the region it was created in; a region partitions nothing, so it reaches and is reached over the private network by every resource of its environment, whatever region each names. Any other value is refused"`
+	Region        *string `json:"region,omitempty" jsonschema:"Render region (frankfurt, ohio, oregon, singapore, virginia); defaults to frankfurt. Accepted for Render compatibility; bex runs every resource in its data center in Falkenstein, Germany. The resource reads back the region it was created in; a region partitions nothing, so it reaches and is reached over the private network by every resource of its environment, whatever region each names. Any other value is refused"`
 	// Version is a number on Render's MCP server (w5/m145); bex also keeps
 	// accepting the string form.
 	Version any `json:"version,omitempty" jsonschema:"the PostgreSQL major version, e.g. 16 (a number, as Render's MCP server sends; \"16\" also accepted). Omit for the default."`
@@ -194,7 +194,9 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Description: "Create a managed Postgres database. name is required; databaseName, databaseUser, plan, region, version, diskSizeGb (legacy alias diskSizeGB), public, ipAllowList/ipAllowListEntries, enableHighAvailability, readReplicas and connectionPool are optional. Free storage is fixed at 1 GB; autoscaling and connection pooling require paid plans. Pass dryRun:true to preview the resolved spec without any writes.",
 		InputSchema: mcputil.InputSchema[createPostgresArgs](
 			mcputil.PropEnum("plan", mcpPostgresPlans...),
-			mcputil.PropEnum("region", resourcemeta.RenderRegions...),
+			// region declares no enum: Render's tool forwards it to the
+			// REST create, whose refusal the tool relays
+			// (resourcemeta.MCPDatastoreRegion, api.mcpForwardedEnums).
 			mcputil.PropTypes("version", "number", "string"),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createPostgresArgs) (*mcp.CallToolResult, renderPostgres, error) {
@@ -236,7 +238,8 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			DatabaseName:           in.DatabaseName,
 			DatabaseUser:           in.DatabaseUser,
 			Plan:                   in.Plan,
-			Region:                 in.Region,
+			Region:                 ptr.Deref(in.Region, ""),
+			regionSent:             in.Region != nil,
 			Version:                versionPtr,
 			DiskSizeGB:             in.diskSizeGBValue(),
 			EnableDiskAutoscaling:  in.EnableDiskAutoscaling,
@@ -250,7 +253,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			DryRun:                 in.DryRun,
 		})
 		if err != nil {
-			return nil, renderPostgres{}, core.FieldAllowListArgs.Refusal(err, in.IPAllowListEntries)
+			return nil, renderPostgres{}, resourcemeta.MCPDatastoreRegion(core.FieldAllowListArgs.Refusal(err, in.IPAllowListEntries))
 		}
 		return nil, s.renderOnePostgres(ctx, v), nil
 	})

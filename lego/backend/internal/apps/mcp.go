@@ -57,7 +57,9 @@ var (
 	mcpComputeCreateSchemaOpts = []mcputil.SchemaOption{
 		mcputil.PropEnum("autoDeploy", mcpAutoDeployValues...),
 		mcputil.PropEnum("plan", mcpComputePlans...),
-		mcputil.PropEnum("region", resourcemeta.RenderRegions...),
+		// region declares no enum here: Render's create tools forward it to
+		// the REST create, whose refusal checkMCPRegion relays, and
+		// tools/list shows the pin's (api.mcpForwardedEnums, w6/415).
 		mcputil.PropEnum("runtime", mcpCreateRuntimes...),
 		mcputil.NullableProps("envVars"),
 		mcputil.NullableEnvVarValue("envVars"),
@@ -273,7 +275,7 @@ type createWebServiceArgs struct {
 	DockerContext           string                  `json:"dockerContext,omitempty" jsonschema:"Docker build context directory, relative to rootDir, for a Dockerfile build: runtime docker, or no runtime with builder auto or dockerfile; ignored for a native runtime, as on Render (default: rootDir itself)"`
 	DockerCommand           string                  `json:"dockerCommand,omitempty" jsonschema:"overrides the image's startup command; omitted or empty uses the image's ENTRYPOINT and CMD. Applies when runtime is 'docker' or 'image', or to a Dockerfile builder; ignored for a native runtime or buildpacks. Do not combine with startCommand, except with runtime docker, which ignores startCommand"`
 	Builder                 string                  `json:"builder,omitempty" jsonschema:"repo build strategy: auto (default), buildpack, or dockerfile"`
-	Region                  string                  `json:"region,omitempty" jsonschema:"Render region (frankfurt, ohio, oregon, singapore, virginia); defaults to frankfurt. Accepted for Render compatibility; bex runs every resource in its data center in Falkenstein, Germany. The service reads back the region it was created in; a region partitions nothing, so it reaches and is reached over the private network by every resource of its environment, whatever region each names. Any other value is refused"`
+	Region                  *string                 `json:"region,omitempty" jsonschema:"Render region (frankfurt, ohio, oregon, singapore, virginia); defaults to frankfurt. Accepted for Render compatibility; bex runs every resource in its data center in Falkenstein, Germany. The service reads back the region it was created in; a region partitions nothing, so it reaches and is reached over the private network by every resource of its environment, whatever region each names. Any other value is refused"`
 	Plan                    string                  `json:"plan,omitempty" jsonschema:"instance plan, e.g. free, starter, standard, pro, pro_plus, pro_max (pro_ultra is temporarily unavailable: INSTANCE_TYPE_UNAVAILABLE; defaults to free for web_service matching Render's MCP tool; a background_worker or private_service is paid-only, defaults to starter, and rejects free)"`
 	EnvVars                 []envVarInput           `json:"envVars,omitempty" jsonschema:"literal (non-secret) environment variables to set on the service"`
 	SecretFiles             []secretFileInput       `json:"secretFiles,omitempty" jsonschema:"secret files mounted under /etc/secrets from first boot"`
@@ -537,6 +539,26 @@ func checkMCPRootDir(rootDir *string) error {
 	return nil
 }
 
+// checkMCPRegion is the refusal Render's create_web_service and
+// create_cron_job relay for a region the call sent and Render does not know, a
+// blank one included: their handler forwards it to POST /services unchecked,
+// whose `invalid region: <r>. valid regions are: [...]`
+// (resourcemeta.ServiceCreateRegionError) they answer as `received response
+// code 400: …` (read live 2026-12-25, w6/415). It answers after every argument
+// the handler checks itself, rootDir last, and after autoDeploy, which the
+// REST create judges first; and before what that create judges after it: the
+// runtime, a missing repo or image, the environment and the instance count. A
+// region left out is the default.
+func checkMCPRegion(region *string) error {
+	if region == nil {
+		return nil
+	}
+	if err := resourcemeta.ServiceCreateRegionError(*region); err != nil {
+		return mcputil.RelayedRefusal(err)
+	}
+	return nil
+}
+
 func (a createCronJobArgs) checkRuntime() error {
 	return checkRuntimeOrStandIn(a.Runtime, a.BuildSourceID, a.Image, a.Builder)
 }
@@ -570,6 +592,9 @@ func (a createWebServiceArgs) createRequest(ctx context.Context) (CreateRequest,
 		return CreateRequest{}, err
 	}
 	if err := checkMCPRootDir(a.RootDir); err != nil {
+		return CreateRequest{}, err
+	}
+	if err := checkMCPRegion(a.Region); err != nil {
 		return CreateRequest{}, err
 	}
 	if err := core.BlankEnvironment(a.EnvironmentID, core.CreateInNoEnvironment); err != nil {
@@ -636,7 +661,7 @@ func (a createWebServiceArgs) toCreateRequest() CreateRequest {
 		DockerContext:           dockerContext,
 		Builder:                 a.Builder,
 		Plan:                    plan,
-		Region:                  a.Region,
+		Region:                  derefString(a.Region),
 		SecretFiles:             toSecretFiles(a.SecretFiles),
 		AutoDeploy:              parseYesNo(a.AutoDeploy),
 		NotifyOnFail:            a.NotifyOnFail,
@@ -672,7 +697,7 @@ type createCronJobArgs struct {
 	DockerContext  string            `json:"dockerContext,omitempty" jsonschema:"Docker build context directory, relative to rootDir, for a Dockerfile build: runtime docker, or no runtime with builder auto or dockerfile; ignored for a native runtime, as on Render (default: rootDir itself)"`
 	DockerCommand  string            `json:"dockerCommand,omitempty" jsonschema:"overrides the image's command for each run; omitted or empty uses the image's ENTRYPOINT and CMD. Applies when runtime is 'docker' or 'image', or to a Dockerfile builder; ignored for a native runtime or buildpacks. Do not combine with command, or with startCommand except with runtime docker, which ignores startCommand"`
 	Builder        string            `json:"builder,omitempty" jsonschema:"repo build strategy: auto (default), buildpack, or dockerfile"`
-	Region         string            `json:"region,omitempty" jsonschema:"Render region (frankfurt, ohio, oregon, singapore, virginia); defaults to frankfurt. Accepted for Render compatibility; bex runs every resource in its data center in Falkenstein, Germany. The service reads back the region it was created in; a region partitions nothing, so it reaches and is reached over the private network by every resource of its environment, whatever region each names. Any other value is refused"`
+	Region         *string           `json:"region,omitempty" jsonschema:"Render region (frankfurt, ohio, oregon, singapore, virginia); defaults to frankfurt. Accepted for Render compatibility; bex runs every resource in its data center in Falkenstein, Germany. The service reads back the region it was created in; a region partitions nothing, so it reaches and is reached over the private network by every resource of its environment, whatever region each names. Any other value is refused"`
 	Plan           string            `json:"plan,omitempty" jsonschema:"paid instance plan, e.g. starter, standard, pro (default starter, Render's 0.5c-512mb); a cron job cannot use free"`
 	EnvVars        []envVarInput     `json:"envVars,omitempty" jsonschema:"literal (non-secret) environment variables to set on the job"`
 	SecretFiles    []secretFileInput `json:"secretFiles,omitempty" jsonschema:"secret files mounted under /etc/secrets from first boot"`
@@ -697,6 +722,9 @@ func (a createCronJobArgs) createRequest(ctx context.Context) (CreateRequest, er
 		return CreateRequest{}, err
 	}
 	if err := checkMCPRootDir(a.RootDir); err != nil {
+		return CreateRequest{}, err
+	}
+	if err := checkMCPRegion(a.Region); err != nil {
 		return CreateRequest{}, err
 	}
 	if err := core.BlankEnvironment(a.EnvironmentID, core.CreateInNoEnvironment); err != nil {
@@ -748,7 +776,7 @@ func (a createCronJobArgs) toCreateRequest() CreateRequest {
 		DockerContext:        dockerContext,
 		Builder:              a.Builder,
 		Plan:                 a.Plan,
-		Region:               a.Region,
+		Region:               derefString(a.Region),
 		SecretFiles:          toSecretFiles(a.SecretFiles),
 		AutoDeploy:           parseYesNo(a.AutoDeploy),
 		NotifyOnFail:         a.NotifyOnFail,
