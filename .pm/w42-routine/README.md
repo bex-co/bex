@@ -41,3 +41,5 @@
 - [ ] [029](029.md) — Mobile: a swipe across a row in Settings selects that row
 - [ ] [030](030.md) — Mobile: three small texts that say the wrong thing, one of them in the dashboard too
 - [ ] [031](031.md) — Mobile QA tooling: `type` says "typed" while the Simulator shows no window
+- [ ] [032](032.md) — Loop tooling: a worker whose cleanup needs a person's approval waits for hours
+- [ ] [033](033.md) — Mobile: at the largest text size, the account row cuts the name, the email and the initials
