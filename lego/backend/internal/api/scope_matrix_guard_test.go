@@ -330,7 +330,7 @@ var otherMints = map[string][]string{
 	},
 	"it changes a workspace, an organization or a setting": {
 		"workspaces.Service.Create", "workspaces.Service.WorkspaceCreationPolicy", "workspaces.Service.authorizeWorkspaceCreation",
-		"workspaces.Service.CreateOrganizationWorkspace", "workspaces.Service.Delete",
+		"workspaces.Service.CreateOrganizationWorkspace", "workspaces.Service.Delete", "workspaces.Service.ChangePlan",
 		"workspaces.Service.RenameOrganization", "workspaces.Service.ownedOrganization",
 		"workspaces.Service.Rename", "workspaces.Service.SetEmail", "workspaces.Service.SetBillingEmail",
 		"workspaces.Service.SetRequireTwoFactor", "workspaces.Service.SetRequireGoogleLogin",
