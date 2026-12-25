@@ -970,6 +970,11 @@ var apiActions = []apiAction{
 		"GQL Query.sandbox", "GQL Query.sandboxEvents", "GQL Query.sandboxGroupRuns", "GQL Query.sandboxes", "GQL Query.sandboxesForGroup",
 		"MCP list_sandboxes",
 	}},
+	// A create that mounts a shared filesystem (REST sharedFilesystems, the only
+	// surface that takes mounts) also asks Shared filesystems Read & write
+	// (core.KeySharedFilesystemsCreate), as Render's create() does, "Only
+	// required if you provide sharedFilesystems" (w2/142, ADR104 § Shared
+	// filesystems): sandbox.Service.create asks it, since it depends on the body.
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeySandboxesManage}, ops: []string{"REST POST /v1/sandboxes", "GQL Mutation.createSandbox", "MCP spawn_sandbox"}},
 	// Command execution, file transfer, stopping an execution and capturing a snapshot are
 	// arbitrary code, file access and the root filesystem: sensitive, as a shell ticket

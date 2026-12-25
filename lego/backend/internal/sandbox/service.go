@@ -1070,6 +1070,16 @@ func (s *Service) create(ctx context.Context, req CreateRequest, started time.Ti
 	if err := s.Authorize(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate); err != nil {
 		return Sandbox{}, err
 	}
+	// A mount, read-only included, can create the filesystem it names, so an
+	// API key also needs Shared filesystems Read & write, as Render's create()
+	// asks: "Only required if you provide sharedFilesystems" (w2/142). It is
+	// asked before the mounts are judged, as a route's grant is asked before
+	// its body is read.
+	if len(req.SharedFilesystems) > 0 {
+		if err := s.RequireKeyGrant(ctx, core.KeySharedFilesystemsCreate); err != nil {
+			return Sandbox{}, err
+		}
+	}
 	if req.invalid != nil {
 		return Sandbox{}, req.invalid
 	}

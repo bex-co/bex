@@ -256,13 +256,12 @@ func (s *Service) requireSharedFilesystemMounts() error {
 // asks for it. A read-only mount of a name the workspace does not have
 // creates the filesystem, as a read-write one does.
 //
-// Permission: the caller has can_create on ws, which a sandbox create
-// already checked, and that is all a mount needs, the creation of a missing
-// filesystem included. Render names no other permission for it: "The first
-// sandbox to use a name creates the filesystem" (pinned CLI
-// SandboxSharedFilesystem.name; render.com/docs/shared-filesystems), so an API
-// key that may create sandboxes but not shared filesystems still creates one
-// by mounting it. A filesystem made this way is the one
+// Permission: the caller has can_create on ws and, on an API key, Shared
+// filesystems Read & write (sharedfilesystems.create), both of which the
+// sandbox create already checked (w2/142). That is all a mount needs, the
+// creation of a missing filesystem included: "The first sandbox to use a name
+// creates the filesystem" (pinned CLI SandboxSharedFilesystem.name;
+// render.com/docs/shared-filesystems). A filesystem made this way is the one
 // POST /v1/shared-filesystems makes (ensureSharedFilesystem), and lists with
 // it.
 func (s *Service) resolveSharedFilesystemMounts(ctx context.Context, ws string, mounts []SandboxSharedFilesystem) ([]store.SandboxSharedFilesystemMount, []osVolume, error) {

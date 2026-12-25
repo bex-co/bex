@@ -31,6 +31,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -206,8 +208,12 @@ func newMountFixture(t *testing.T) *mountFixture {
 }
 
 func (f *mountFixture) serve(method, path, body string) *httptest.ResponseRecorder {
+	return f.serveAs(callerCtx(), method, path, body)
+}
+
+func (f *mountFixture) serveAs(ctx context.Context, method, path, body string) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
-	f.mux.ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader(body)).WithContext(callerCtx()))
+	f.mux.ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader(body)).WithContext(ctx))
 	return rec
 }
 
@@ -215,11 +221,16 @@ func (f *mountFixture) serve(method, path, body string) *httptest.ResponseRecord
 // none) and waits for a create that answered to settle.
 func (f *mountFixture) create(t *testing.T, mounts string) *httptest.ResponseRecorder {
 	t.Helper()
+	return f.createAs(callerCtx(), mounts)
+}
+
+// createAs is create as the caller ctx names.
+func (f *mountFixture) createAs(ctx context.Context, mounts string) *httptest.ResponseRecorder {
 	body := `{"ownerId":"tea-a"}`
 	if mounts != "" {
 		body = `{"ownerId":"tea-a","sharedFilesystems":` + mounts + `}`
 	}
-	rec := f.serve(http.MethodPost, "/v1/sandboxes", body)
+	rec := f.serveAs(ctx, http.MethodPost, "/v1/sandboxes", body)
 	f.settleCreates()
 	return rec
 }
@@ -367,6 +378,60 @@ func TestSandboxWithoutSharedFilesystemsMountsNothing(t *testing.T) {
 	f.suspendAndResume(t, created.ID)
 	if calls, _ := f.agent.recorded(); len(calls) != 0 {
 		t.Fatalf("store agent calls = %v, want none", calls)
+	}
+}
+
+// w2/142: a create that mounts a shared filesystem also asks an API key for
+// Shared filesystems Read & write, as Render's create() does ("Only required
+// if you provide sharedFilesystems"). A key with Sandbox lifecycle and
+// snapshots Read & write alone, or with Shared filesystems Read beside it,
+// gets the key-permission 403 naming sharedfilesystems.create for a mount,
+// read-only or not, valid or not, and the refusal creates nothing: no
+// filesystem, no store call, no sandbox. The same key still creates a sandbox
+// that mounts nothing, and with Shared filesystems Read & write as well it
+// mounts, creating the filesystem.
+func TestSandboxCreateThatMountsAsksTheKeyForSharedFilesystems(t *testing.T) {
+	f := newMountFixture(t)
+	f.svc.Base.Workspace = fakeWorkspace{"key-sbx": "tea-a", "key-sbx-sfs-read": "tea-a", "key-sbx-sfs": "tea-a"}
+	f.svc.Base.KeyGrants = coretest.KeyGrants{
+		"key-sbx":          core.KeyGrantFromEntries([]string{"sandboxes:read_write"}),
+		"key-sbx-sfs-read": core.KeyGrantFromEntries([]string{"sandboxes:read_write", "shared_filesystems:read"}),
+		"key-sbx-sfs":      core.KeyGrantFromEntries([]string{"sandboxes:read_write", "shared_filesystems:read_write"}),
+	}
+	createAs := func(key, mounts string) *httptest.ResponseRecorder { return f.createAs(keyIdentityCtx(key), mounts) }
+	const mount = `[{"name":"agent-data","mountPath":"/data"}]`
+	for _, c := range []struct{ key, mounts string }{
+		{"key-sbx", mount},
+		{"key-sbx", `[{"name":"agent-data","mountPath":"/data","readOnly":true}]`},
+		{"key-sbx", `[{"name":"Agent-Data","mountPath":"/"}]`},
+		{"key-sbx-sfs-read", mount},
+	} {
+		rec := createAs(c.key, c.mounts)
+		var got struct {
+			Code   string `json:"code"`
+			Params struct {
+				Required []string `json:"required"`
+			} `json:"params"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &got)
+		if rec.Code != http.StatusForbidden || got.Code != core.KeyPermissionDeniedCode ||
+			!slices.Equal(got.Params.Required, []string{string(core.KeySharedFilesystemsCreate)}) {
+			t.Fatalf("%s mounting %s = %d %s, want 403 %s requiring %s", c.key, c.mounts, rec.Code, rec.Body, core.KeyPermissionDeniedCode, core.KeySharedFilesystemsCreate)
+		}
+	}
+	if calls, _ := f.agent.recorded(); len(f.fs.rows) != 0 || len(calls) != 0 || f.os.creates() != 0 {
+		t.Fatalf("refused mounts left %d filesystems, store calls %v and %d sandboxes, want none", len(f.fs.rows), calls, f.os.creates())
+	}
+
+	if rec := createAs("key-sbx", ""); rec.Code != http.StatusCreated {
+		t.Fatalf("key-sbx creating without a mount = %d %s, want 201", rec.Code, rec.Body)
+	}
+	rec := createAs("key-sbx-sfs", mount)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("key-sbx-sfs mounting = %d %s, want 201", rec.Code, rec.Body)
+	}
+	if got, _ := mountsOf(t, rec.Body.Bytes()); len(got) != 1 || got[0].Name != "agent-data" || len(f.fs.rows) != 1 {
+		t.Fatalf("key-sbx-sfs's create mounts %+v with %d filesystems, want agent-data, created", got, len(f.fs.rows))
 	}
 }
 
