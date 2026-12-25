@@ -121,7 +121,7 @@ Render's bundle of 2026-12-25 is the one of 2026-12-24 (entry `index-D8BgFBVb.js
   - **A newer event** comes by polling the newest page every 5 s while the sandbox is active, as bex answers no `sandboxEventsSubscription`, and the earlier pages stay under it as long as the newest page reaches them (`lib/event-pages.ts`); more than a page of events between two polls drops them, and the panel loads them again from its top. A newest page that brings a new or changed event is Render's live event: the list keeps Render's count, from the page the panel opened on and each page that lands, and drops its oldest events past it ([w8-routine/519](../../.pm/w8-routine/done/519.md)).
   - **The list** is every loaded card, not a virtual list. As either end changes it keeps the card at the reader's top where it was, the same card by its id, as Render's does. Invisible at pages of 50 to 150 events.
   - **A focused event:** the drawer reads no `event` from its URL, and a failed snapshot's drawer has no View in timeline: [w8-routine/520](../../.pm/w8-routine/520.md).
-  - On production once the pin carries w8-routine/m996: [w8-routine/m996/t006](../../.pm/w8-routine/blocked/m996/t006.md) walks it.
+  - On production once the pin carries w8-routine/m996: [w8-routine/m996/t006](../../.pm/w8-routine/m996/t006.md) walks it.
 
 ### Credentials (bundle read 2026-12-23, w6/m1161)
 
