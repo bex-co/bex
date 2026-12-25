@@ -126,7 +126,7 @@ func TestADemotedAdminCannotChangeSecretsOrRepoEnvironments(t *testing.T) {
 	setup := func(run string) RepoEnvironmentInput {
 		return RepoEnvironmentInput{Setup: []RepoStep{{Name: "deps", Run: run}}}
 	}
-	if _, err := svc.SetAgentSecret(admin, "tea-a", "STRIPE_KEY", AgentSecretInput{Value: stripeValue, Scope: ptr(store.AgentSecretScopeExplicit)}); err != nil {
+	if _, err := svc.SetAgentSecret(admin, "tea-a", "STRIPE_KEY", AgentSecretInput{Value: new(stripeValue), Scope: ptr(store.AgentSecretScopeExplicit)}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.SetRepoEnvironment(admin, "tea-a", repo, setup("npm ci")); err != nil {

@@ -400,9 +400,9 @@ func (s *Service) registerSecretREST(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("PUT /v1/agent-secrets/{name}", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			Value string  `json:"value"`
+			Value *string `json:"value"`
 			Scope *string `json:"scope"`
-			Repo  string  `json:"repo"`
+			Repo  *string `json:"repo"`
 		}
 		r = r.WithContext(core.WithStrictJSONDecoding(r.Context()))
 		if err := core.DecodeJSON(r, &body); err != nil {

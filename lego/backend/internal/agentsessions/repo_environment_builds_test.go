@@ -274,19 +274,19 @@ func TestRepoSecretRescopeAndDeleteTriggerBuilds(t *testing.T) {
 	admin := caller("admin")
 
 	// Control: creating a repo secret triggers secret_changed on its repo.
-	if _, err := svc.SetAgentSecret(admin, "tea-a", "REPO_SEC", AgentSecretInput{Value: "v1", Scope: scopePtr("repo"), Repo: "acme/a"}); err != nil {
+	if _, err := svc.SetAgentSecret(admin, "tea-a", "REPO_SEC", AgentSecretInput{Value: new("v1"), Scope: scopePtr("repo"), Repo: new("acme/a")}); err != nil {
 		t.Fatal(err)
 	}
 	assertSecretChangedBuilds(t, "create repo secret", builds.drain(), "acme/a")
 
 	// No-op rescope (same repo after normalization, empty value) triggers nothing.
-	if _, err := svc.SetAgentSecret(admin, "tea-a", "REPO_SEC", AgentSecretInput{Scope: scopePtr("repo"), Repo: "Acme/A.git"}); err != nil {
+	if _, err := svc.SetAgentSecret(admin, "tea-a", "REPO_SEC", AgentSecretInput{Scope: scopePtr("repo"), Repo: new("Acme/A.git")}); err != nil {
 		t.Fatal(err)
 	}
 	assertSecretChangedBuilds(t, "no-op rescope", builds.drain())
 
 	// Rotating value on the same repo (scope omitted) triggers once on acme/a.
-	if _, err := svc.SetAgentSecret(admin, "tea-a", "REPO_SEC", AgentSecretInput{Value: "v2"}); err != nil {
+	if _, err := svc.SetAgentSecret(admin, "tea-a", "REPO_SEC", AgentSecretInput{Value: new("v2")}); err != nil {
 		t.Fatal(err)
 	}
 	assertSecretChangedBuilds(t, "rotate repo secret", builds.drain(), "acme/a")
@@ -298,7 +298,7 @@ func TestRepoSecretRescopeAndDeleteTriggerBuilds(t *testing.T) {
 	assertSecretChangedBuilds(t, "rescope repo -> explicit", builds.drain(), "acme/a")
 
 	// Rescoping explicit -> repo A triggers secret_changed on repo A.
-	if _, err := svc.SetAgentSecret(admin, "tea-a", "REPO_SEC", AgentSecretInput{Scope: scopePtr("repo"), Repo: "acme/a"}); err != nil {
+	if _, err := svc.SetAgentSecret(admin, "tea-a", "REPO_SEC", AgentSecretInput{Scope: scopePtr("repo"), Repo: new("acme/a")}); err != nil {
 		t.Fatal(err)
 	}
 	assertSecretChangedBuilds(t, "rescope explicit -> repo", builds.drain(), "acme/a")
@@ -310,19 +310,19 @@ func TestRepoSecretRescopeAndDeleteTriggerBuilds(t *testing.T) {
 	assertSecretChangedBuilds(t, "rescope repo -> workspace", builds.drain(), "acme/a")
 
 	// Rescoping workspace -> repo A triggers secret_changed on repo A.
-	if _, err := svc.SetAgentSecret(admin, "tea-a", "REPO_SEC", AgentSecretInput{Scope: scopePtr("repo"), Repo: "acme/a"}); err != nil {
+	if _, err := svc.SetAgentSecret(admin, "tea-a", "REPO_SEC", AgentSecretInput{Scope: scopePtr("repo"), Repo: new("acme/a")}); err != nil {
 		t.Fatal(err)
 	}
 	assertSecretChangedBuilds(t, "rescope workspace -> repo", builds.drain(), "acme/a")
 
 	// Rescoping repo A -> repo B triggers secret_changed on both A and B.
-	if _, err := svc.SetAgentSecret(admin, "tea-a", "REPO_SEC", AgentSecretInput{Scope: scopePtr("repo"), Repo: "acme/b"}); err != nil {
+	if _, err := svc.SetAgentSecret(admin, "tea-a", "REPO_SEC", AgentSecretInput{Scope: scopePtr("repo"), Repo: new("acme/b")}); err != nil {
 		t.Fatal(err)
 	}
 	assertSecretChangedBuilds(t, "rescope repo A -> repo B", builds.drain(), "acme/a", "acme/b")
 
 	// Rescoping repo B -> repo C while rotating value triggers both B and C once.
-	if _, err := svc.SetAgentSecret(admin, "tea-a", "REPO_SEC", AgentSecretInput{Value: "v3", Scope: scopePtr("repo"), Repo: "acme/c"}); err != nil {
+	if _, err := svc.SetAgentSecret(admin, "tea-a", "REPO_SEC", AgentSecretInput{Value: new("v3"), Scope: scopePtr("repo"), Repo: new("acme/c")}); err != nil {
 		t.Fatal(err)
 	}
 	assertSecretChangedBuilds(t, "rescope+rotate repo B -> repo C", builds.drain(), "acme/b", "acme/c")
@@ -360,7 +360,7 @@ func TestRepoSecretRescopeAndDeleteTriggerBuilds(t *testing.T) {
 	assertSecretChangedBuilds(t, "delete missing secret", builds.drain())
 
 	// A scope-store read blip must not block revoking a secret from OpenBao.
-	if _, err := svc.SetAgentSecret(admin, "tea-a", "REVOKE_ME", AgentSecretInput{Value: "v1", Scope: scopePtr("repo"), Repo: "acme/d"}); err != nil {
+	if _, err := svc.SetAgentSecret(admin, "tea-a", "REVOKE_ME", AgentSecretInput{Value: new("v1"), Scope: scopePtr("repo"), Repo: new("acme/d")}); err != nil {
 		t.Fatal(err)
 	}
 	builds.drain()
@@ -377,10 +377,10 @@ func TestRepoSecretRescopeAndDeleteTriggerBuilds(t *testing.T) {
 	// Workspace, explicit, and legacy (no scope row) secrets trigger no builds
 	// on create, rotate, rescope between each other, or delete.
 	keys.data[workspaceSecretPath("tea-a", "LEGACY_SEC")] = map[string]string{agentSecretValueField: "legacy"}
-	if _, err := svc.SetAgentSecret(admin, "tea-a", "WS_SEC", AgentSecretInput{Value: "w1", Scope: scopePtr("workspace")}); err != nil {
+	if _, err := svc.SetAgentSecret(admin, "tea-a", "WS_SEC", AgentSecretInput{Value: new("w1"), Scope: scopePtr("workspace")}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.SetAgentSecret(admin, "tea-a", "WS_SEC", AgentSecretInput{Value: "w2"}); err != nil {
+	if _, err := svc.SetAgentSecret(admin, "tea-a", "WS_SEC", AgentSecretInput{Value: new("w2")}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.SetAgentSecret(admin, "tea-a", "WS_SEC", AgentSecretInput{Scope: scopePtr("explicit")}); err != nil {
@@ -392,7 +392,7 @@ func TestRepoSecretRescopeAndDeleteTriggerBuilds(t *testing.T) {
 	if err := svc.DeleteAgentSecret(admin, "tea-a", "WS_SEC"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.SetAgentSecret(admin, "tea-a", "EXP_SEC", AgentSecretInput{Value: "e1", Scope: scopePtr("explicit")}); err != nil {
+	if _, err := svc.SetAgentSecret(admin, "tea-a", "EXP_SEC", AgentSecretInput{Value: new("e1"), Scope: scopePtr("explicit")}); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.DeleteAgentSecret(admin, "tea-a", "EXP_SEC"); err != nil {

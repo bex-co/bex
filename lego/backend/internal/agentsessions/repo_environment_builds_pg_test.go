@@ -246,7 +246,7 @@ func TestRepoEnvironmentBuildToPrebuiltSession(t *testing.T) {
 		repo  string
 	}{{"WS_TOKEN", store.AgentSecretScopeWorkspace, ""}, {"NPM_TOKEN", store.AgentSecretScopeRepo, "acme/api"}, {"OTHER_TOKEN", store.AgentSecretScopeRepo, "acme/other"}, {"NAMED_TOKEN", store.AgentSecretScopeExplicit, ""}} {
 		scope := secret.scope
-		if _, err := e.svc.SetAgentSecret(ctx, e.ws, secret.name, AgentSecretInput{Value: "value-of-" + secret.name, Scope: &scope, Repo: secret.repo}); err != nil {
+		if _, err := e.svc.SetAgentSecret(ctx, e.ws, secret.name, AgentSecretInput{Value: new("value-of-" + secret.name), Scope: &scope, Repo: new(secret.repo)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -615,7 +615,7 @@ func TestRepoEnvironmentBuildTriggers(t *testing.T) {
 		t.Fatalf("Build now of a checks-only environment = %+v / %v", cloneOnly, err)
 	}
 	repoScope := store.AgentSecretScopeRepo
-	if _, err := e.svc.SetAgentSecret(root, e.ws, "CHECKS_TOKEN", AgentSecretInput{Value: "c", Scope: &repoScope, Repo: "acme/checks"}); err != nil {
+	if _, err := e.svc.SetAgentSecret(root, e.ws, "CHECKS_TOKEN", AgentSecretInput{Value: new("c"), Scope: &repoScope, Repo: new("acme/checks")}); err != nil {
 		t.Fatal(err)
 	}
 	if latest := e.builds("acme/checks")[0]; latest.ID != cloneOnly.ID {
@@ -633,13 +633,13 @@ func TestRepoEnvironmentBuildTriggers(t *testing.T) {
 		t.Fatalf("the save's queued build after Build now = %+v", replaced)
 	}
 	workspace := store.AgentSecretScopeWorkspace
-	if _, err := e.svc.SetAgentSecret(root, e.ws, "WS_TOKEN", AgentSecretInput{Value: "w", Scope: &workspace}); err != nil {
+	if _, err := e.svc.SetAgentSecret(root, e.ws, "WS_TOKEN", AgentSecretInput{Value: new("w"), Scope: &workspace}); err != nil {
 		t.Fatal(err)
 	}
 	if latest := e.builds("acme/api")[0]; latest.ID != manual.ID {
 		t.Fatalf("a workspace secret queued %+v", latest)
 	}
-	if _, err := e.svc.SetAgentSecret(root, e.ws, "NPM_TOKEN", AgentSecretInput{Value: "n", Scope: &repoScope, Repo: "acme/api"}); err != nil {
+	if _, err := e.svc.SetAgentSecret(root, e.ws, "NPM_TOKEN", AgentSecretInput{Value: new("n"), Scope: &repoScope, Repo: new("acme/api")}); err != nil {
 		t.Fatal(err)
 	}
 	if latest := e.builds("acme/api")[0]; latest.Trigger != buildTriggerSecretChanged || latest.Status != store.AgentRepoEnvironmentBuildQueued {
@@ -718,7 +718,7 @@ func TestRepoEnvironmentBuildTriggersOnSecretRescopeAndDelete(t *testing.T) {
 	apiPrev := e.builds("acme/api")[0].ID
 	webPrev := e.builds("acme/web")[0].ID
 
-	if _, err := e.svc.SetAgentSecret(root, e.ws, "NPM_TOKEN", AgentSecretInput{Value: "tok-1", Scope: &repoScope, Repo: "acme/api"}); err != nil {
+	if _, err := e.svc.SetAgentSecret(root, e.ws, "NPM_TOKEN", AgentSecretInput{Value: new("tok-1"), Scope: &repoScope, Repo: new("acme/api")}); err != nil {
 		t.Fatal(err)
 	}
 	apiPrev = assertReplaced("set repo secret", "acme/api", apiPrev)
@@ -730,11 +730,11 @@ func TestRepoEnvironmentBuildTriggersOnSecretRescopeAndDelete(t *testing.T) {
 	apiPrev = assertReplaced("rescope repo -> explicit", "acme/api", apiPrev)
 
 	// Re-attach to acme/api, then move to acme/web: both repos rebuild.
-	if _, err := e.svc.SetAgentSecret(root, e.ws, "NPM_TOKEN", AgentSecretInput{Scope: &repoScope, Repo: "acme/api"}); err != nil {
+	if _, err := e.svc.SetAgentSecret(root, e.ws, "NPM_TOKEN", AgentSecretInput{Scope: &repoScope, Repo: new("acme/api")}); err != nil {
 		t.Fatal(err)
 	}
 	apiPrev = assertReplaced("reattach to acme/api", "acme/api", apiPrev)
-	if _, err := e.svc.SetAgentSecret(root, e.ws, "NPM_TOKEN", AgentSecretInput{Scope: &repoScope, Repo: "acme/web"}); err != nil {
+	if _, err := e.svc.SetAgentSecret(root, e.ws, "NPM_TOKEN", AgentSecretInput{Scope: &repoScope, Repo: new("acme/web")}); err != nil {
 		t.Fatal(err)
 	}
 	apiPrev = assertReplaced("move api -> web (old repo)", "acme/api", apiPrev)
@@ -750,7 +750,7 @@ func TestRepoEnvironmentBuildTriggersOnSecretRescopeAndDelete(t *testing.T) {
 	}
 
 	// Re-attach to acme/web and delete: queues a replacement secret_changed build.
-	if _, err := e.svc.SetAgentSecret(root, e.ws, "NPM_TOKEN", AgentSecretInput{Scope: &repoScope, Repo: "acme/web"}); err != nil {
+	if _, err := e.svc.SetAgentSecret(root, e.ws, "NPM_TOKEN", AgentSecretInput{Scope: &repoScope, Repo: new("acme/web")}); err != nil {
 		t.Fatal(err)
 	}
 	webPrev = assertReplaced("reattach to acme/web", "acme/web", webPrev)
@@ -786,7 +786,7 @@ func TestRepoEnvironmentBuildTriggersOnSecretRescopeAndDelete(t *testing.T) {
 		name, scope string
 	}{{"WS_ONLY", workspaceScope}, {"EXP_ONLY", explicitScope}} {
 		s := tc.scope
-		if _, err := e.svc.SetAgentSecret(root, e.ws, tc.name, AgentSecretInput{Value: "v", Scope: &s}); err != nil {
+		if _, err := e.svc.SetAgentSecret(root, e.ws, tc.name, AgentSecretInput{Value: new("v"), Scope: &s}); err != nil {
 			t.Fatal(err)
 		}
 		if err := e.svc.DeleteAgentSecret(root, e.ws, tc.name); err != nil {
@@ -1086,7 +1086,7 @@ func TestRepoEnvironmentBuildsStopUnderBillingEnforcement(t *testing.T) {
 	}
 	e.setEnvironment("acme/api", append([]RepoStep{{Name: "tools", Run: "make tools"}}, depsStep...), nil)
 	repoScope := store.AgentSecretScopeRepo
-	if _, err := e.svc.SetAgentSecret(root, e.ws, "NPM_TOKEN", AgentSecretInput{Value: "n", Scope: &repoScope, Repo: "acme/api"}); err != nil {
+	if _, err := e.svc.SetAgentSecret(root, e.ws, "NPM_TOKEN", AgentSecretInput{Value: new("n"), Scope: &repoScope, Repo: new("acme/api")}); err != nil {
 		t.Fatalf("a repository secret under enforcement = %v, want it saved", err)
 	}
 	if builds := e.builds("acme/api"); len(builds) != 1 || builds[0].ID != saved.ID {

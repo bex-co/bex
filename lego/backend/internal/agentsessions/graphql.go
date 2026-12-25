@@ -1183,7 +1183,7 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				return s.SetAgentSecret(p.Context, gqlutil.Str(p.Args, "ownerId"), gqlutil.Str(p.Args, "name"),
-					AgentSecretInput{Value: gqlutil.Str(p.Args, "value"), Scope: gqlutil.StrPtr(p.Args, "scope"), Repo: gqlutil.Str(p.Args, "repo")})
+					AgentSecretInput{Value: gqlutil.StrPtr(p.Args, "value"), Scope: gqlutil.StrPtr(p.Args, "scope"), Repo: gqlutil.StrPtr(p.Args, "repo")})
 			},
 		},
 		"deleteAgentSecret": &graphql.Field{

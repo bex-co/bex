@@ -205,9 +205,9 @@ type agentSecretArgs struct {
 type setAgentSecretArgs struct {
 	OwnerID string  `json:"ownerId,omitempty"`
 	Name    string  `json:"name" jsonschema:"the env var name the agent reads: [A-Za-z_][A-Za-z0-9_]* (at most 128), not a platform-reserved name such as BEX_* or PATH"`
-	Value   string  `json:"value,omitempty" jsonschema:"the secret value, 1 B to 32 KiB; write-only, never returned. Required for a new secret; omit it to change only an existing secret's scope"`
+	Value   *string `json:"value,omitempty" jsonschema:"the secret value, 1 B to 32 KiB; write-only, never returned. Required for a new secret; omit it to change only an existing secret's scope"`
 	Scope   *string `json:"scope,omitempty" jsonschema:"which sessions receive it without naming it: workspace (every session; the default for a new secret), repo (sessions on repo) or explicit (only sessions that name it in secretNames). Omit to keep an existing secret's scope"`
-	Repo    string  `json:"repo,omitempty" jsonschema:"owner/name, required with scope repo"`
+	Repo    *string `json:"repo,omitempty" jsonschema:"owner/name, required with scope repo"`
 }
 
 type agentSkillArgs struct {

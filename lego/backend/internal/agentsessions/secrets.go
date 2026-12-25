@@ -83,13 +83,15 @@ type AgentSecret struct {
 }
 
 // AgentSecretInput is a create, rotate or rescope of one workspace agent
-// secret. An empty Value keeps the stored value (a scope-only update of an
-// existing secret); a nil Scope keeps the stored scope, or gives a new secret
-// workspace scope (Devin's organization secrets).
+// secret, each field nil when the caller left it out. A nil Value keeps the
+// stored value (a scope-only update of an existing secret); a nil Scope keeps
+// the stored scope, or gives a new secret workspace scope (Devin's
+// organization secrets). A field sent empty is judged like any other value
+// (w34-routine/605).
 type AgentSecretInput struct {
-	Value string
+	Value *string
 	Scope *string
-	Repo  string
+	Repo  *string
 }
 
 // SecretScopeStore persists workspace agent secret scopes (ADR098 D9).
@@ -149,22 +151,28 @@ func errSecretScopeInvalid(field, msg string) error {
 
 // requestedSecretScope validates the scope a write asks for; nil when it asks
 // for none. A repo scope names its repository as owner/name, lowercased like
-// a session's repo so the two compare equal; no other scope names one.
-func requestedSecretScope(name string, scope *string, repo string) (*store.AgentSecretScope, error) {
+// a session's repo so the two compare equal; no other scope names one. A repo
+// sent with no scope is refused even when blank: it would be ignored, and a
+// new secret meant for one repository would reach every session.
+func requestedSecretScope(name string, scope, repo *string) (*store.AgentSecretScope, error) {
 	if scope == nil {
-		if strings.TrimSpace(repo) != "" {
+		if repo != nil {
 			return nil, errSecretScopeInvalid("repo", "only a repo scope names a repository")
 		}
 		return nil, nil
 	}
+	named := ""
+	if repo != nil {
+		named = *repo
+	}
 	switch *scope {
 	case store.AgentSecretScopeWorkspace, store.AgentSecretScopeExplicit:
-		if strings.TrimSpace(repo) != "" {
+		if strings.TrimSpace(named) != "" {
 			return nil, errSecretScopeInvalid("repo", "only a repo scope names a repository")
 		}
 		return &store.AgentSecretScope{Name: name, Scope: *scope}, nil
 	case store.AgentSecretScopeRepo:
-		normalized, err := agentsession.NormalizeRepository(repo)
+		normalized, err := agentsession.NormalizeRepository(named)
 		if err != nil {
 			return nil, errSecretScopeInvalid("repo", "a repo scope names its repository as owner/name")
 		}
@@ -263,8 +271,8 @@ func (s *Service) SetAgentSecret(ctx context.Context, ownerID, name string, in A
 	if err := validateSecretName("name", name); err != nil {
 		return AgentSecret{}, err
 	}
-	if in.Value != "" {
-		if err := validateSecretValue("value", in.Value); err != nil {
+	if in.Value != nil {
+		if err := validateSecretValue("value", *in.Value); err != nil {
 			return AgentSecret{}, err
 		}
 	}
@@ -282,13 +290,13 @@ func (s *Service) SetAgentSecret(ctx context.Context, ownerID, name string, in A
 	exists := slices.Contains(names, name)
 	// A scope with no value rescopes an existing secret (ADR098 D9), so a
 	// name the workspace has no secret for is not found, as delete says.
-	if !exists && in.Value == "" && in.Scope != nil {
+	if !exists && in.Value == nil && in.Scope != nil {
 		return AgentSecret{}, errSecretNotFound()
 	}
 	if !exists && len(names) >= maxWorkspaceAgentSecrets {
 		return AgentSecret{}, secretLimitError(fmt.Sprintf("a workspace holds at most %d agent secrets", maxWorkspaceAgentSecrets), maxWorkspaceAgentSecrets)
 	}
-	if !exists && in.Value == "" {
+	if !exists && in.Value == nil {
 		return AgentSecret{}, validateSecretValue("value", "")
 	}
 	scopes, err := s.secretScopes(ctx, workspaceID)
@@ -312,13 +320,13 @@ func (s *Service) SetAgentSecret(ctx context.Context, ownerID, name string, in A
 	case !exists:
 		next = store.AgentSecretScope{Name: name, Scope: store.AgentSecretScopeWorkspace}
 	}
-	if in.Value != "" || !exists || widens(stored, next) {
+	if in.Value != nil || !exists || widens(stored, next) {
 		if err := s.checkScopedTotal(ctx, workspaceID, scopes, next, in.Value); err != nil {
 			return AgentSecret{}, err
 		}
 	}
-	if in.Value != "" {
-		if err := s.ModelKeys.Put(ctx, workspaceSecretPath(workspaceID, name), map[string]string{agentSecretValueField: in.Value}); err != nil {
+	if in.Value != nil {
+		if err := s.ModelKeys.Put(ctx, workspaceSecretPath(workspaceID, name), map[string]string{agentSecretValueField: *in.Value}); err != nil {
 			return AgentSecret{}, secretStoreFailure("write", workspaceID, err)
 		}
 	}
@@ -336,7 +344,7 @@ func (s *Service) SetAgentSecret(ctx context.Context, ownerID, name string, in A
 		(next.Scope != store.AgentSecretScopeRepo || next.Repo != stored.Repo) {
 		s.triggerBuild(ctx, workspaceID, stored.Repo, buildTriggerSecretChanged)
 	}
-	if next.Scope == store.AgentSecretScopeRepo && (in.Value != "" || next != stored) {
+	if next.Scope == store.AgentSecretScopeRepo && (in.Value != nil || next != stored) {
 		s.triggerBuild(ctx, workspaceID, next.Repo, buildTriggerSecretChanged)
 	}
 	return AgentSecret{Name: name, Scope: next.Scope, Repo: next.Repo}, nil
@@ -359,10 +367,10 @@ func widens(from, to store.AgentSecretScope) bool {
 // checkScopedTotal refuses a scope that would push the secrets some session
 // receives without naming them past the session total (ADR098 D3): the
 // workspace-scoped values plus one repository's repo-scoped values, with
-// next's value replacing its stored one. Only the totals next can change are
-// read: a repo scope bounds its own repository; a workspace scope bounds the
-// largest one.
-func (s *Service) checkScopedTotal(ctx context.Context, workspaceID string, scopes map[string]store.AgentSecretScope, next store.AgentSecretScope, value string) error {
+// next's stored value replaced by value unless that is nil. Only the totals
+// next can change are read: a repo scope bounds its own repository; a
+// workspace scope bounds the largest one.
+func (s *Service) checkScopedTotal(ctx context.Context, workspaceID string, scopes map[string]store.AgentSecretScope, next store.AgentSecretScope, value *string) error {
 	if next.Scope == store.AgentSecretScopeExplicit {
 		return nil
 	}
@@ -374,7 +382,7 @@ func (s *Service) checkScopedTotal(ctx context.Context, workspaceID string, scop
 	}
 	var names []string
 	for name, row := range rows {
-		if counts(row) && (name != next.Name || value == "") {
+		if counts(row) && (name != next.Name || value == nil) {
 			names = append(names, name)
 		}
 	}
@@ -382,8 +390,8 @@ func (s *Service) checkScopedTotal(ctx context.Context, workspaceID string, scop
 	if err != nil {
 		return err
 	}
-	if value != "" {
-		values[next.Name] = value
+	if value != nil {
+		values[next.Name] = *value
 	}
 	workspaceTotal, repoTotals := 0, map[string]int{}
 	for name, row := range rows {

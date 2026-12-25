@@ -108,7 +108,7 @@ func TestAgentSecretScopesOnEverySurface(t *testing.T) {
 		t.Fatalf("REST repo secret = %d %s", rec.Code, rec.Body.String())
 	}
 	// Rotating the legacy secret without a scope keeps it explicit.
-	if out, err := svc.SetAgentSecret(caller("admin"), "tea-a", "LEGACY", AgentSecretInput{Value: "rotated"}); err != nil || out.Scope != store.AgentSecretScopeExplicit {
+	if out, err := svc.SetAgentSecret(caller("admin"), "tea-a", "LEGACY", AgentSecretInput{Value: new("rotated")}); err != nil || out.Scope != store.AgentSecretScopeExplicit {
 		t.Fatalf("rotate legacy = %+v %v", out, err)
 	}
 	// A scope-only update keeps the value.
@@ -164,7 +164,7 @@ func TestAgentSecretScopesOnEverySurface(t *testing.T) {
 	}
 	// A new secret of a deleted name starts from the default, not the old row.
 	scopes.put("tea-a", "REPO_TOKEN", "repo", "bex-co/old")
-	if out, err := svc.SetAgentSecret(caller("admin"), "tea-a", "REPO_TOKEN", AgentSecretInput{Value: "again"}); err != nil || out.Scope != "workspace" || out.Repo != "" {
+	if out, err := svc.SetAgentSecret(caller("admin"), "tea-a", "REPO_TOKEN", AgentSecretInput{Value: new("again")}); err != nil || out.Scope != "workspace" || out.Repo != "" {
 		t.Fatalf("recreated secret = %+v %v", out, err)
 	}
 }
@@ -177,11 +177,11 @@ func TestAgentSecretScopeRefusals(t *testing.T) {
 		in   AgentSecretInput
 		code string
 	}{
-		{"unknown scope", AgentSecretInput{Value: "v", Scope: scopePtr("team")}, "AGENT_SECRET_SCOPE_INVALID"},
-		{"repo scope without a repo", AgentSecretInput{Value: "v", Scope: scopePtr("repo")}, "AGENT_SECRET_SCOPE_INVALID"},
-		{"repo scope with a URL", AgentSecretInput{Value: "v", Scope: scopePtr("repo"), Repo: "https://github.com/a/b"}, "AGENT_SECRET_SCOPE_INVALID"},
-		{"workspace scope naming a repo", AgentSecretInput{Value: "v", Scope: scopePtr("workspace"), Repo: "a/b"}, "AGENT_SECRET_SCOPE_INVALID"},
-		{"a repo without a scope", AgentSecretInput{Value: "v", Repo: "a/b"}, "AGENT_SECRET_SCOPE_INVALID"},
+		{"unknown scope", AgentSecretInput{Value: new("v"), Scope: scopePtr("team")}, "AGENT_SECRET_SCOPE_INVALID"},
+		{"repo scope without a repo", AgentSecretInput{Value: new("v"), Scope: scopePtr("repo")}, "AGENT_SECRET_SCOPE_INVALID"},
+		{"repo scope with a URL", AgentSecretInput{Value: new("v"), Scope: scopePtr("repo"), Repo: new("https://github.com/a/b")}, "AGENT_SECRET_SCOPE_INVALID"},
+		{"workspace scope naming a repo", AgentSecretInput{Value: new("v"), Scope: scopePtr("workspace"), Repo: new("a/b")}, "AGENT_SECRET_SCOPE_INVALID"},
+		{"a repo without a scope", AgentSecretInput{Value: new("v"), Repo: new("a/b")}, "AGENT_SECRET_SCOPE_INVALID"},
 		{"a new secret with neither a value nor a scope", AgentSecretInput{}, "AGENT_SECRET_VALUE_INVALID"},
 		{"a rescope of a name with no secret", AgentSecretInput{Scope: scopePtr("workspace")}, "AGENT_SECRET_NOT_FOUND"},
 	} {
@@ -189,7 +189,7 @@ func TestAgentSecretScopeRefusals(t *testing.T) {
 			t.Errorf("%s: err = %v, want %s", tc.name, err, tc.code)
 		}
 	}
-	if _, err := svc.SetAgentSecret(caller("dev"), "tea-a", "NEW_ONE", AgentSecretInput{Value: "v", Scope: scopePtr("workspace")}); err == nil {
+	if _, err := svc.SetAgentSecret(caller("dev"), "tea-a", "NEW_ONE", AgentSecretInput{Value: new("v"), Scope: scopePtr("workspace")}); err == nil {
 		t.Fatal("a developer scoped a secret")
 	}
 }
@@ -222,7 +222,7 @@ func TestRescopingAMissingSecretIsNotFound(t *testing.T) {
 		}
 	}
 	for i := range maxWorkspaceAgentSecrets {
-		if _, err := svc.SetAgentSecret(caller("admin"), "tea-a", "S"+strings.Repeat("A", i), AgentSecretInput{Value: "value"}); err != nil {
+		if _, err := svc.SetAgentSecret(caller("admin"), "tea-a", "S"+strings.Repeat("A", i), AgentSecretInput{Value: new("value")}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -235,6 +235,121 @@ func TestRescopingAMissingSecretIsNotFound(t *testing.T) {
 	}
 }
 
+// storedRepoSecretFixture holds one secret, REPO_SEC, with the value "stored"
+// (at the returned path) and scoped to acme/a.
+func storedRepoSecretFixture() (*Service, *deleteErrModelKeys, *fakeSecretScopes, *recordingRepoBuilds, string) {
+	svc, keys, scopes, builds := secretBuildTriggerFixture()
+	path := workspaceSecretPath("tea-a", "REPO_SEC")
+	keys.data = map[string]map[string]string{path: {agentSecretValueField: "stored"}}
+	scopes.put("tea-a", "REPO_SEC", store.AgentSecretScopeRepo, "acme/a")
+	return svc, keys, scopes, builds, path
+}
+
+// setSecretOn sends one secret write on surface as who, body's keys as sent,
+// and returns the refusal's text, "" when it was saved.
+func setSecretOn(t *testing.T, svc *Service, surface, name string, body map[string]any, who string) string {
+	t.Helper()
+	a := newModelSurfaces(t, svc).a
+	switch surface {
+	case "REST":
+		if status, _, text := restRefusal(a, http.MethodPut, "/v1/agent-secrets/"+name+"?ownerId=tea-a", body, who); status != http.StatusOK {
+			return text
+		}
+		return ""
+	case "GraphQL":
+		result := graphql.Do(graphql.Params{Schema: environmentSchema(t, svc), Context: caller(who), VariableValues: body,
+			RequestString: `mutation($value: String, $scope: String, $repo: String) { setAgentSecret(ownerId: "tea-a", name: "` + name + `", value: $value, scope: $scope, repo: $repo) { name } }`})
+		if len(result.Errors) == 0 {
+			return ""
+		}
+		text, _ := json.Marshal(result.Errors)
+		return string(text)
+	default:
+		args := withOwner(body)
+		args["name"] = name
+		_, text := a.mcp("set_agent_secret", args, who)
+		return text
+	}
+}
+
+// w34-routine/605: a caller whose variable is empty sends value "". Read as
+// left out, a rotation was answered as saved and sessions kept the old secret.
+// A repo sent without a scope is refused however blank it is: it would leave a
+// new secret workspace-wide.
+func TestASecretValueOrRepoSentEmptyIsRefused(t *testing.T) {
+	const (
+		badValue = "a secret value must be 1 B to 32 KiB with no NUL byte"
+		badRepo  = "only a repo scope names a repository"
+	)
+	for _, surface := range []string{"REST", "GraphQL", "MCP"} {
+		for _, tc := range []struct {
+			label, secret string
+			body          map[string]any
+			code, says    string
+		}{
+			{"an empty rotation", "REPO_SEC", map[string]any{"value": ""}, "AGENT_SECRET_VALUE_INVALID", badValue},
+			{"an empty rotation with a scope", "REPO_SEC", map[string]any{"value": "", "scope": "workspace"}, "AGENT_SECRET_VALUE_INVALID", badValue},
+			{"an empty new secret with a scope", "NEW_SEC", map[string]any{"value": "", "scope": "workspace"}, "AGENT_SECRET_VALUE_INVALID", badValue},
+			{"an empty repo", "REPO_SEC", map[string]any{"repo": ""}, "AGENT_SECRET_SCOPE_INVALID", badRepo},
+			{"a new secret with a blank repo", "NEW_SEC", map[string]any{"value": "new", "repo": "  "}, "AGENT_SECRET_SCOPE_INVALID", badRepo},
+			{"a rotation with a repo and no scope", "REPO_SEC", map[string]any{"value": "new", "repo": "acme/b"}, "AGENT_SECRET_SCOPE_INVALID", badRepo},
+		} {
+			t.Run(surface+"/"+tc.label, func(t *testing.T) {
+				svc, keys, scopes, builds, path := storedRepoSecretFixture()
+				writes := scopes.upserts
+
+				text := setSecretOn(t, svc, surface, tc.secret, tc.body, "admin")
+				if !strings.Contains(text, tc.code) || !strings.Contains(text, tc.says) {
+					t.Errorf("answer = %q, want %s: %s", text, tc.code, tc.says)
+				}
+				if len(keys.data) != 1 || keys.data[path][agentSecretValueField] != "stored" || scopes.upserts != writes {
+					t.Errorf("a refused write left values %v and wrote %d scope rows", keys.data, scopes.upserts-writes)
+				}
+				assertSecretChangedBuilds(t, "a refused write", builds.drain())
+
+				// A caller without access reads the access refusal, as for a
+				// value that would be saved.
+				denied := setSecretOn(t, svc, surface, tc.secret, map[string]any{"value": "good"}, "dev")
+				if got := setSecretOn(t, svc, surface, tc.secret, tc.body, "dev"); denied == "" || got != denied {
+					t.Errorf("a developer reads %q, want the access refusal %q", got, denied)
+				}
+			})
+		}
+	}
+}
+
+// Leaving the value out, or null on REST and GraphQL, still changes the scope
+// alone (MCP's input schema refuses a null), and leaving the scope out still
+// rotates the value alone.
+func TestASecretFieldLeftOutKeepsWhatIsStored(t *testing.T) {
+	for _, surface := range []string{"REST", "GraphQL", "MCP"} {
+		for _, tc := range []struct {
+			label              string
+			body               map[string]any
+			value, scope, repo string
+		}{
+			{"scope alone", map[string]any{"scope": "explicit"}, "stored", "explicit", ""},
+			{"null value and repo", map[string]any{"value": nil, "scope": "explicit", "repo": nil}, "stored", "explicit", ""},
+			{"workspace scope with an empty repo", map[string]any{"scope": "workspace", "repo": ""}, "stored", "workspace", ""},
+			{"value alone", map[string]any{"value": "rotated"}, "rotated", "repo", "acme/a"},
+		} {
+			if surface == "MCP" && tc.label == "null value and repo" {
+				continue
+			}
+			t.Run(surface+"/"+tc.label, func(t *testing.T) {
+				svc, keys, scopes, _, path := storedRepoSecretFixture()
+				if text := setSecretOn(t, svc, surface, "REPO_SEC", tc.body, "admin"); text != "" {
+					t.Fatalf("refused: %s", text)
+				}
+				want := store.AgentSecretScope{Name: "REPO_SEC", Scope: tc.scope, Repo: tc.repo}
+				if got := scopes.rows["tea-a"]["REPO_SEC"]; got != want || keys.data[path][agentSecretValueField] != tc.value {
+					t.Errorf("stored %v with scope %+v, want %q with %+v", keys.data[path], got, tc.value, want)
+				}
+			})
+		}
+	}
+}
+
 // The secrets a session receives by scope stay within the session total: the
 // workspace-scoped values plus the largest one repository's repo-scoped ones.
 func TestScopedSecretsStayWithinTheSessionTotal(t *testing.T) {
@@ -242,25 +357,25 @@ func TestScopedSecretsStayWithinTheSessionTotal(t *testing.T) {
 	svc.SecretScopes = newFakeSecretScopes()
 	big := strings.Repeat("x", maxSecretValueBytes) // 32 KiB; four fill 128 KiB
 	for i, name := range []string{"W1", "W2", "W3"} {
-		if _, err := svc.SetAgentSecret(caller("admin"), "tea-a", name, AgentSecretInput{Value: big}); err != nil {
+		if _, err := svc.SetAgentSecret(caller("admin"), "tea-a", name, AgentSecretInput{Value: new(big)}); err != nil {
 			t.Fatalf("workspace secret %d = %v", i, err)
 		}
 	}
 	// Repo-scoped secrets of different repositories never reach one session
 	// together, so each repository has its own room.
 	for _, repo := range []string{"a/one", "a/two"} {
-		if _, err := svc.SetAgentSecret(caller("admin"), "tea-a", "R_"+strings.ReplaceAll(repo, "/", "_"), AgentSecretInput{Value: big, Scope: scopePtr("repo"), Repo: repo}); err != nil {
+		if _, err := svc.SetAgentSecret(caller("admin"), "tea-a", "R_"+strings.ReplaceAll(repo, "/", "_"), AgentSecretInput{Value: new(big), Scope: scopePtr("repo"), Repo: new(repo)}); err != nil {
 			t.Fatalf("repo secret for %s = %v", repo, err)
 		}
 	}
-	if _, err := svc.SetAgentSecret(caller("admin"), "tea-a", "R_MORE", AgentSecretInput{Value: "y", Scope: scopePtr("repo"), Repo: "a/one"}); codeOf(err) != "AGENT_SECRET_LIMIT_EXCEEDED" {
+	if _, err := svc.SetAgentSecret(caller("admin"), "tea-a", "R_MORE", AgentSecretInput{Value: new("y"), Scope: scopePtr("repo"), Repo: new("a/one")}); codeOf(err) != "AGENT_SECRET_LIMIT_EXCEEDED" {
 		t.Fatalf("a repository past the total = %v", err)
 	}
-	if _, err := svc.SetAgentSecret(caller("admin"), "tea-a", "W4", AgentSecretInput{Value: "y"}); codeOf(err) != "AGENT_SECRET_LIMIT_EXCEEDED" {
+	if _, err := svc.SetAgentSecret(caller("admin"), "tea-a", "W4", AgentSecretInput{Value: new("y")}); codeOf(err) != "AGENT_SECRET_LIMIT_EXCEEDED" {
 		t.Fatalf("a workspace secret past the total = %v", err)
 	}
 	// Explicit secrets never count: only sessions that name them receive them.
-	if _, err := svc.SetAgentSecret(caller("admin"), "tea-a", "E1", AgentSecretInput{Value: big, Scope: scopePtr("explicit")}); err != nil {
+	if _, err := svc.SetAgentSecret(caller("admin"), "tea-a", "E1", AgentSecretInput{Value: new(big), Scope: scopePtr("explicit")}); err != nil {
 		t.Fatalf("explicit secret = %v", err)
 	}
 }
