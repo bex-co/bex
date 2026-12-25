@@ -1,0 +1,40 @@
+# w2 · m1205 — An awaited commit still deploys when its checks pass after a newer push the service ignored
+
+**Worker:** worker2 **Goal:** on a service set to After CI Checks Pass, a commit that passed the service's filters and its checks deploys, whatever ignored push came after it; and no late result deploys an older commit over a newer one. **Status:** todo
+
+## Tasks (in order)
+
+| id | title | est | depends_on |
+| --- | --- | --- | --- |
+| t001 | [The GitHub client says how two commits of a repository relate](t001.md) | 10m | — |
+| t002 | [Checks pass on a commit behind the branch head: deploy it, never over a newer one](t002.md) | 20m | t001 |
+| t003 | [A newer push is accepted even when an ignored one is already the head](t003.md) | 10m | t001 |
+| t004 | [The CI-checks artifact and the ledger state the new rule](t004.md) | 5m | t002, t003 |
+| t005 | [Render parity](t005.md) | 10m | t004 |
+| t006 | [Simplify](t006.md) | 10m | t005 |
+| t007 | [Test coverage](t007.md) | 15m | t005 |
+| t008 | [Closeout](t008.md) | 10m | t006, t007 |
+
+Total: **8 tasks, ~1h30m**. `est` is a `/loopx` worker's own execution time, with focused test runs. It leaves out CI, the production pin and the waits for them.
+
+## Definition of done
+
+1. Push A passes the filters and waits. Push B is ignored (Build Filters, Root Directory or a skip phrase) and becomes the head. When A's checks pass, A's own SHA deploys. The webhook path and the recovery worker both do so, and so does a failed check re-run to success (tests).
+2. A does not deploy when a force push removed it from the branch, or when the commit the service already runs, or has queued, is A or contains A. A manual deploy of B followed by A's passing checks leaves B (tests).
+3. With A waiting, a deployable push C is accepted when an ignored push D is already the head, and a late delivery of an older push still never replaces a newer one (tests).
+4. When GitHub cannot say how two commits relate, A stays pending and the recovery worker tries again (test).
+5. On production, a bex-owned fixture repository with GitHub Actions runs the first line once: code push, docs-only push, checks pass, code push deployed.
+6. `auto-deploy-checks-pass.md` and `docs/ADR018/services-lifecycle.md` state the rule and mark what is inferred; `go test ./...` passes in `lego/backend`.
+
+## Source + Goal linkage
+
+- **Source:** `/pm-brainstorm one aspect of render parity for w2` (2026-12-24), item 1. Verified against Render and bex by an independent agent on 2026-12-25 and filed by `/pm to w2`.
+- **Render, documented:** [deploys](https://render.com/docs/deploys): "If _all_ checks pass, Render proceeds with the deploy." It does not describe overlapping commits.
+- **Render, observed (2026-12-25, public GitHub deployment records of repositories that deploy on Render):** a commit whose checks passed at 18:48:48 while a docs-only commit was the head got a Render deploy at 18:48:52, before the head's checks finished. Five more cases agree, so Render does not drop the commit.
+- **Render, inferred:** that the deploy builds the commit that passed, not the head. The records name only the branch head, and one public issue claims the opposite. bex deploys the commit that passed: the head's checks may be failing or missing, and a skip phrase asks not to ship it.
+- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first); the Build Filters row of [ADR018 services](../../../docs/ADR018/services-lifecycle.md).
+- **Expected outcome:** in a monorepo, a docs commit pushed while CI runs no longer costs the code commit before it its deploy.
+- **Why now:** the loss is silent. The only event is `commit_ignored` for the later push, and the service keeps running the old version until someone pushes again.
+- **Reproduced on 2026-12-25** at `d0e1caa77c`: Build Filters, Root Directory, `[skip render]`, failed-then-re-run and the recovery worker all ended with no pending commit and no deploy.
+- **Render parity task included** (t005): a tenant-facing fix, with no new field.
+- **Not here, for the user to decide:** whether a newer _deployable_ push should still replace the waiting one. bex keeps only the newest, so when the newest fails CI neither deploys; public records show Render opening a deploy for each of three overlapping commits. Nor the redelivery pass, which gives up on a failed push once its branch has moved, even when the later push was ignored (`webhook_redelivery.go`, `superseded`).
