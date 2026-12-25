@@ -21,6 +21,12 @@
 # "*" target, OPTIONS * among them, with the 400 page, where Go answered
 # OPTIONS * with an empty 200.
 #
+# patches/0004-net-http-answer-a-cut-short-escape-after-cloudflare-s-other-refusals.patch
+# answers a cut-short escape only after the refusals Render's Cloudflare
+# makes before it passes a request on, each as Cloudflare answers it: a
+# method it cannot read, a NUL, a climb above the root, TRACE, PURGE, a
+# CDN-Loop past 16 and more than 256 header fields (w8-routine/501).
+#
 # None of these requests reaches Traefik's handlers, on any entrypoint. Each
 # patch comes out once Go or Traefik lets a server give these answers itself.
 #

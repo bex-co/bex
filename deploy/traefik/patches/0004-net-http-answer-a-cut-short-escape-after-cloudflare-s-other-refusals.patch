@@ -1,0 +1,391 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Fri, 25 Dec 2026 01:40:00 -0800
+Subject: [PATCH 4/4] net/http: answer a cut-short escape after Cloudflare's
+ other refusals, as Render's edge does
+
+Render's Cloudflare passes a target whose one fault is an escape its
+end cuts short (/100%, /%e) on to Render's proxy only after its own
+refusals. So Render's hosts answer TRACE /%e with Cloudflare's 405
+page, get /%e, /%00%e and /../%e with its 400 page, PURGE /%e with
+PURGE's 400, /%e with "CDN-Loop: cloudflare; loops=16" with error
+1000, and /%e with 257 header fields with an empty 400 (bex
+w8-routine/501, docs/render-artifacts/edge-headers.md). The server
+answered every one of them with the cut-short escape's 520, or with
+its plain-text 400 over plain HTTP.
+
+edgeRefuse now makes those refusals first, in Render's order. From
+Cloudflare's front, with a CF-Ray of "-": a method holding anything
+but A-Z, "_" and "-", and a path that, read without the cut-short
+escape and decoded, holds a NUL or climbs above the root; then TRACE.
+Then, with a minted ray: PURGE, a CDN-Loop count of 16 or more, and
+more than 256 header fields. A method Cloudflare does not pass, such
+as FOO, still gets the cut-short escape's answer, as on Render. A bad
+escape anywhere else keeps the 400 page ahead of all of them, and no
+Handler sees any of these requests.
+---
+ src/net/http/edgerefusal.go      | 149 ++++++++++++++++++++++++++++---
+ src/net/http/edgerefusal_test.go | 126 ++++++++++++++++++++++++++
+ 2 files changed, 262 insertions(+), 13 deletions(-)
+
+diff --git a/src/net/http/edgerefusal.go b/src/net/http/edgerefusal.go
+index 6866f24e..62fd318f 100644
+--- a/src/net/http/edgerefusal.go
++++ b/src/net/http/edgerefusal.go
+@@ -8,8 +8,12 @@ import (
+ 	"crypto/rand"
+ 	"encoding/hex"
+ 	"io"
++	"net/http/internal/ascii"
+ 	"net/http/internal/httpcommon"
++	"net/textproto"
++	"net/url"
+ 	"strconv"
++	"strings"
+ )
+ 
+ // The answers bex's tenant edge gives a request whose target the server
+@@ -20,9 +24,24 @@ const (
+ 	// line ending in CRLF.
+ 	edgeBadRequestPage = "<html>\r\n<head><title>400 Bad Request</title></head>\r\n<body>\r\n" +
+ 		"<center><h1>400 Bad Request</h1></center>\r\n<hr><center>cloudflare</center>\r\n</body>\r\n</html>\r\n"
++	// edgeNotAllowedPage is Cloudflare's own 405 page, its answer to
++	// TRACE: 155 bytes, each line ending in CRLF.
++	edgeNotAllowedPage = "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n" +
++		"<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>cloudflare</center>\r\n</body>\r\n</html>\r\n"
+ 	// edgeOriginErrorBody is Cloudflare's answer, error 520, when Render's
+ 	// proxy resets an HTTPS request it cannot parse.
+ 	edgeOriginErrorBody = "error code: 520\n"
++	// edgeLoopBody is Cloudflare's answer, error 1000, to a request whose
++	// CDN-Loop counts more than edgeMaxLoops of its hops.
++	edgeLoopBody = "error code: 1000\n"
++	// edgeNoStore is the Cache-Control of Cloudflare's coded refusals.
++	edgeNoStore = "private, max-age=0, no-store, no-cache, must-revalidate, post-check=0, pre-check=0"
++	// edgeMaxLoops is the most Cloudflare hops, its own counted, Render's
++	// edge let a request make, and edgeMaxFields the most header fields it
++	// passed to a web service, Host counted and each line of a repeated
++	// name too.
++	edgeMaxLoops  = 16
++	edgeMaxFields = 256
+ 	// edgeOriginBadRequest is what Render's proxy, a Go server, answers
+ 	// such a request over plain HTTP, and Cloudflare passes on.
+ 	edgeOriginBadRequest = "400 Bad Request"
+@@ -32,39 +51,143 @@ const (
+ )
+ 
+ // edgeRefuse answers r as Render's hosts answer a request target of
+-// refusal's kind. Cloudflare's 400 page carries a CF-Ray of "-" and closes
+-// an HTTP/1 connection; the answers Cloudflare passes on from Render's
+-// proxy carry a ray of the shape bex's edge mints.
++// refusal's kind. Cloudflare's front answers a bad target with its 400 page,
++// a CF-Ray of "-" and an HTTP/1 connection closed. It passes a cut-short
++// escape on to Render's proxy, whose answer comes back with a ray of the
++// shape bex's edge mints, but only after Cloudflare's own refusals, which
++// come first in the order Render's hosts gave them (bex w8-routine/501):
++// from its front, a method it cannot read, a path that decodes to a NUL or
++// climbs above the root, then TRACE; then, with a ray, PURGE, a CDN-Loop
++// past edgeMaxLoops and more than edgeMaxFields header fields. A method
++// Cloudflare does not pass, such as FOO, gets the cut-short escape's answer:
++// Render's hosts give it ahead of that method's 405.
+ func edgeRefuse(w ResponseWriter, r *Request, refusal httpcommon.EdgeRefusal) {
+ 	h := w.Header()
+ 	h.Set("Server", "cloudflare")
+ 	code, body := StatusBadRequest, edgeBadRequestPage
++	front := refusal != httpcommon.CutEscape || edgeFrontRefuses(r)
+ 	switch {
+-	case refusal == httpcommon.CutEscape && r.TLS != nil:
++	case front:
++	case r.Method == "TRACE":
++		code, body, front = StatusMethodNotAllowed, edgeNotAllowedPage, true
++	case r.Method == "PURGE":
++		edgeCodedRefusal(h, "text/html; charset=UTF-8")
++	case edgeLooped(r.Header.Values("CDN-Loop")):
++		code, body = StatusForbidden, edgeLoopBody
++		edgeCodedRefusal(h, "text/plain; charset=UTF-8")
++	case edgeFields(r) > edgeMaxFields:
++		body = ""
++		h.Set("Cache-Control", "private, no-store")
++	case r.TLS != nil:
+ 		code, body = 520, edgeOriginErrorBody
+-		h.Set("Content-Type", "text/plain; charset=UTF-8")
+-		h.Set("Cache-Control", "private, max-age=0, no-store, no-cache, must-revalidate, post-check=0, pre-check=0")
+-		h.Set("Expires", "Thu, 01 Jan 1970 00:00:01 GMT")
+-		h.Set("Referrer-Policy", "same-origin")
+-		h.Set("X-Frame-Options", "SAMEORIGIN")
+-		h.Set("Cf-Ray", edgeRay())
+-	case refusal == httpcommon.CutEscape:
++		edgeCodedRefusal(h, "text/plain; charset=UTF-8")
++	default:
+ 		body = edgeOriginBadRequest
+ 		h.Set("Content-Type", "text/plain; charset=utf-8")
+ 		h.Set("Cf-Cache-Status", "DYNAMIC")
+-		h.Set("Cf-Ray", edgeRay())
+-	default:
++	}
++	if front {
+ 		h.Set("Content-Type", "text/html")
+ 		h.Set("Cf-Ray", "-")
+ 		if r.ProtoMajor == 1 {
+ 			h.Set("Connection", "close")
+ 		}
++	} else {
++		h.Set("Cf-Ray", edgeRay())
+ 	}
+ 	h.Set("Content-Length", strconv.Itoa(len(body)))
+ 	w.WriteHeader(code)
+ 	io.WriteString(w, body)
+ }
+ 
++// edgeCodedRefusal sets the headers Cloudflare's coded refusals carry, its
++// errors 1000 and 520 and its answer to PURGE, with contentType.
++func edgeCodedRefusal(h Header, contentType string) {
++	h.Set("Content-Type", contentType)
++	h.Set("Cache-Control", edgeNoStore)
++	h.Set("Expires", "Thu, 01 Jan 1970 00:00:01 GMT")
++	h.Set("Referrer-Policy", "same-origin")
++	h.Set("X-Frame-Options", "SAMEORIGIN")
++}
++
++// edgeFrontRefuses reports whether Cloudflare's front refuses r, whose
++// target ends in a cut-short escape, before it would pass it on: its method
++// holds anything but A-Z, "_" and "-", or its path, read without that
++// escape and decoded, holds a NUL or climbs above the root.
++func edgeFrontRefuses(r *Request) bool {
++	for i := 0; i < len(r.Method); i++ {
++		if c := r.Method[i]; (c < 'A' || c > 'Z') && c != '_' && c != '-' {
++			return true
++		}
++	}
++	target := r.RequestURI[:strings.LastIndexByte(r.RequestURI, '%')]
++	u, err := url.ParseRequestURI(target)
++	return err == nil && (strings.IndexByte(u.Path, 0) >= 0 || edgeClimbs(u.Path))
++}
++
++// edgeClimbs reports whether the decoded path climbs above the root through
++// a ".." segment a "/" follows, repeated slashes merged, as Cloudflare's
++// front reads it: Render's hosts refused /../, /a/../../b, /%2e%2e/, /..%2f
++// and //../, and served /.., /a/.. and /a/../.. as the root.
++func edgeClimbs(path string) bool {
++	segments := strings.Split(path, "/")
++	depth := 0
++	for i, segment := range segments {
++		switch segment {
++		case "", ".":
++		case "..":
++			if i == len(segments)-1 {
++				return false
++			}
++			if depth == 0 {
++				return true
++			}
++			depth--
++		default:
++			depth++
++		}
++	}
++	return false
++}
++
++// edgeLooped reports whether a "cloudflare" member of CDN-Loop (RFC 8586)
++// already counts edgeMaxLoops hops, so that Cloudflare's own would be one
++// too many: Render's edge passed a caller's loops=15 on as loops=16 and
++// refused loops=16 with error 1000. A missing or unreadable count reads as
++// none. Every peer's count is read, a Cloudflare peer's too, which the
++// bex-client-ip-headers sanitizer passes on as sent.
++func edgeLooped(values []string) bool {
++	for _, member := range strings.Split(strings.Join(values, ","), ",") {
++		params := strings.Split(member, ";")
++		if !ascii.EqualFold(textproto.TrimString(params[0]), "cloudflare") {
++			continue
++		}
++		for _, p := range params[1:] {
++			if name, count, ok := strings.Cut(p, "="); ok && ascii.EqualFold(textproto.TrimString(name), "loops") {
++				if n, _ := strconv.Atoi(textproto.TrimString(count)); n >= edgeMaxLoops {
++					return true
++				}
++				break
++			}
++		}
++	}
++	return false
++}
++
++// edgeFields counts r's header fields as Cloudflare counts them: Host, and
++// each line of every other, Transfer-Encoding too, which the server takes
++// out of Header.
++func edgeFields(r *Request) int {
++	n := len(r.TransferEncoding)
++	if r.Host != "" {
++		n++
++	}
++	for _, values := range r.Header {
++		n += len(values)
++	}
++	return n
++}
++
+ // edgeRay is a CF-Ray as bex's edge mints one: 16 lowercase hex digits,
+ // "-", the colo.
+ func edgeRay() string {
+diff --git a/src/net/http/edgerefusal_test.go b/src/net/http/edgerefusal_test.go
+index 97616581..0557923d 100644
+--- a/src/net/http/edgerefusal_test.go
++++ b/src/net/http/edgerefusal_test.go
+@@ -13,6 +13,7 @@ import (
+ 	"net/url"
+ 	"regexp"
+ 	"slices"
++	"strconv"
+ 	"strings"
+ 	"sync/atomic"
+ 	"testing"
+@@ -25,6 +26,10 @@ import (
+ const edgeBadRequestPage = "<html>\r\n<head><title>400 Bad Request</title></head>\r\n<body>\r\n" +
+ 	"<center><h1>400 Bad Request</h1></center>\r\n<hr><center>cloudflare</center>\r\n</body>\r\n</html>\r\n"
+ 
++// edgeNotAllowedPage is Cloudflare's own 405 page, its answer to TRACE.
++const edgeNotAllowedPage = "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n" +
++	"<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>cloudflare</center>\r\n</body>\r\n</html>\r\n"
++
+ var edgeRayShape = regexp.MustCompile(`^[0-9a-f]{16}-FRA$`)
+ 
+ // edgeUnparsedTargets are targets url.ParseRequestURI refuses. cut marks
+@@ -89,6 +94,12 @@ func testEdgeUnparsedTargets(t *testing.T, mode testMode) {
+ // edgeDo sends method with the raw request target target through cst's
+ // client and reads the answer. trace, when set, follows the connection.
+ func edgeDo(t *testing.T, cst *clientServerTest, method, target string, trace *httptrace.ClientTrace) (*Response, string) {
++	t.Helper()
++	return edgeSend(t, cst, method, target, nil, trace)
++}
++
++// edgeSend is edgeDo with header, when set, as the request's header.
++func edgeSend(t *testing.T, cst *clientServerTest, method, target string, header Header, trace *httptrace.ClientTrace) (*Response, string) {
+ 	t.Helper()
+ 	u, err := url.Parse(cst.ts.URL)
+ 	if err != nil {
+@@ -96,6 +107,9 @@ func edgeDo(t *testing.T, cst *clientServerTest, method, target string, trace *h
+ 	}
+ 	u.Opaque = target
+ 	req := &Request{Method: method, URL: u, Header: Header{}, Host: u.Host}
++	if header != nil {
++		req.Header = header.Clone()
++	}
+ 	if method == "POST" {
+ 		req.Body = io.NopCloser(strings.NewReader("a=1"))
+ 		req.ContentLength = 3
+@@ -265,3 +279,115 @@ func testEdgeAnswersAsteriskTarget(t *testing.T, mode testMode) {
+ 		t.Errorf("with DisableGeneralOptionsHandler, the Handler served %d \"*\" targets, want 2", n)
+ 	}
+ }
++
++// A cut-short escape gets Cloudflare's other refusals first, in the order
++// Render's hosts answer them, and a bad target's 400 page comes ahead of
++// them all (bex docs/render-artifacts/edge-headers.md, w8-routine/501).
++func TestEdgeAnswersCutEscapeAfterOtherRefusals(t *testing.T) {
++	run(t, testEdgeAnswersCutEscapeAfterOtherRefusals, []testMode{http1Mode, https1Mode, http2Mode})
++}
++func testEdgeAnswersCutEscapeAfterOtherRefusals(t *testing.T, mode testMode) {
++	var served atomic.Int32
++	cst := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) { served.Add(1) }))
++	type answer struct {
++		code   int
++		body   string
++		front  bool // cf-ray "-", and an HTTP/1 connection closed
++		header map[string]string
++	}
++	coded := func(contentType string) map[string]string {
++		return map[string]string{
++			"Content-Type":    contentType,
++			"Cache-Control":   "private, max-age=0, no-store, no-cache, must-revalidate, post-check=0, pre-check=0",
++			"Expires":         "Thu, 01 Jan 1970 00:00:01 GMT",
++			"Referrer-Policy": "same-origin",
++			"X-Frame-Options": "SAMEORIGIN",
++		}
++	}
++	var (
++		badRequest = &answer{400, edgeBadRequestPage, true, map[string]string{"Content-Type": "text/html"}}
++		notAllowed = &answer{405, edgeNotAllowedPage, true, map[string]string{"Content-Type": "text/html"}}
++		purge      = &answer{400, edgeBadRequestPage, false, coded("text/html; charset=UTF-8")}
++		loop       = &answer{403, "error code: 1000\n", false, coded("text/plain; charset=UTF-8")}
++		tooMany    = &answer{400, "", false, map[string]string{"Cache-Control": "private, no-store", "Content-Type": ""}}
++	)
++	looped := Header{"Cdn-Loop": {"cloudflare; loops=16"}}
++	loopedFields := edgeHeaderFields(257)
++	loopedFields["Cdn-Loop"] = looped["Cdn-Loop"]
++	for _, tt := range []struct {
++		method, target string
++		header         Header
++		want           *answer // nil: the cut-short escape's own answer
++	}{
++		{"TRACE", "/%zz", nil, badRequest},
++		{"PURGE", "/%zz", looped, badRequest},
++		{"get", "/%e", nil, badRequest},
++		{"Get", "/100%", looped, badRequest},
++		{"GET", "/%00%e", nil, badRequest},
++		{"GET", "/a%00/b%2", nil, badRequest},
++		{"GET", "/../%e", nil, badRequest},
++		{"GET", "/%2e%2e/%e", nil, badRequest},
++		{"GET", "/a/..%2f..%2f%e", nil, badRequest},
++		{"GET", "/a//../../%e", nil, badRequest},
++		{"TRACE", "/../%e", nil, badRequest},
++		{"TRACE", "/%e", looped, notAllowed},
++		{"PURGE", "/%e", looped, purge},
++		{"GET", "/%e", looped, loop},
++		{"GET", "/100%", Header{"Cdn-Loop": {"fastly, Cloudflare ; loops = 20"}}, loop},
++		{"GET", "/%e", Header{"Cdn-Loop": {"fastly", "cloudflare; loops=16"}}, loop},
++		{"GET", "/%e", loopedFields, loop},
++		{"GET", "/%e", edgeHeaderFields(257), tooMany},
++		{"GET", "/%e", edgeHeaderFields(256), nil},
++		{"GET", "/%e", Header{"Cdn-Loop": {"cloudflare; loops=15"}}, nil},
++		{"GET", "/%e", Header{"Cdn-Loop": {"cloudflare"}}, nil},
++		{"GET", "/%e", Header{"Cdn-Loop": {"cloudflare; loops=x"}}, nil},
++		{"GET", "/%e", Header{"Cdn-Loop": {"fastly; loops=99"}}, nil},
++		{"FOO", "/%e", nil, nil},
++		{"POST", "/a/../%e", nil, nil},
++		{"GET", "/a/..%", nil, nil},
++		{"GET", "/%2e%2e%", nil, nil},
++		{"GET", "/%41%e", nil, nil},
++	} {
++		what := tt.method + " " + tt.target
++		res, body := edgeSend(t, cst, tt.method, tt.target, tt.header, nil)
++		if tt.want == nil {
++			wantEdgeAnswer(t, mode, what, res, body, true, false)
++			continue
++		}
++		if res.StatusCode != tt.want.code || body != tt.want.body || res.ContentLength != int64(len(tt.want.body)) {
++			t.Errorf("%s: %d %q (Content-Length %d), want %d %q", what, res.StatusCode, body, res.ContentLength, tt.want.code, tt.want.body)
++		}
++		want := map[string]string{"Server": "cloudflare", "Cf-Ray": "-"}
++		for name, value := range tt.want.header {
++			want[name] = value
++		}
++		if !tt.want.front {
++			delete(want, "Cf-Ray")
++			if !edgeRayShape.MatchString(res.Header.Get("Cf-Ray")) {
++				t.Errorf("%s: Cf-Ray %q, want a minted ray", what, res.Header.Get("Cf-Ray"))
++			}
++		}
++		for name, value := range want {
++			got := res.Header.Values(name)
++			if value == "" && len(got) != 0 || value != "" && (len(got) != 1 || got[0] != value) {
++				t.Errorf("%s: %s = %q, want %q", what, name, got, value)
++			}
++		}
++		if closes := tt.want.front && res.ProtoMajor == 1; res.Close != closes {
++			t.Errorf("%s: %s answer closes the connection: %v, want %v", what, res.Proto, res.Close, closes)
++		}
++	}
++	if n := served.Load(); n != 0 {
++		t.Errorf("the Handler served %d requests whose target does not parse", n)
++	}
++}
++
++// edgeHeaderFields is a request header that, with Host, makes n header
++// fields, the User-Agent and Accept-Encoding a client would add among them.
++func edgeHeaderFields(n int) Header {
++	h := Header{"User-Agent": {"probe"}, "Accept-Encoding": {"identity"}}
++	for i := len(h); i < n-1; i++ {
++		h["X-H"+strconv.Itoa(i)] = []string{"v"}
++	}
++	return h
++}
