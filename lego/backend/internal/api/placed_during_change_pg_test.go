@@ -36,12 +36,14 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/environments"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	"github.com/bex-co/bex/lego/backend/internal/workspaces"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// callSteps counts what a bex-api asks of the cluster and of its environments
-// table, and runs change once, at the step named. With breaks, the next read of
-// an environment then fails.
+// callSteps counts what a bex-api asks of the cluster, of its environments
+// table and of its workspaces' IP rules, and runs change once, at the step
+// named. With breaks, the next read of an environment or of a workspace's rules
+// then fails.
 type callSteps struct {
 	taken, at int
 	change    func()
@@ -54,6 +56,16 @@ func (s *callSteps) step() {
 		s.change()
 		s.broken = s.breaks
 	}
+}
+
+// read takes a step before a read, or fails it.
+func (s *callSteps) read() error {
+	s.step()
+	if s.broken {
+		s.broken = false
+		return errors.New("connection reset")
+	}
+	return nil
 }
 
 func (s *callSteps) cluster(cl client.Client) client.Client {
@@ -89,11 +101,9 @@ type steppedEnvironments struct {
 }
 
 func (s steppedEnvironments) GetEnvironment(ctx context.Context, id string) (store.Environment, error) {
-	s.steps.step()
 	defer s.steps.step()
-	if s.steps.broken {
-		s.steps.broken = false
-		return store.Environment{}, errors.New("connection reset")
+	if err := s.steps.read(); err != nil {
+		return store.Environment{}, err
 	}
 	return s.PGStore.GetEnvironment(ctx, id)
 }
@@ -110,6 +120,27 @@ func (s steppedEnvironments) ChangeEnvironmentServices(ctx context.Context, envi
 	return s.PGStore.ChangeEnvironmentServices(ctx, environmentID, projectID, tenantID, serviceIDs, add, exit)
 }
 
+// steppedRules is the workspaces' IP rules, with a step around each read and
+// each save.
+type steppedRules struct {
+	*store.PGStore
+	steps *callSteps
+}
+
+func (s steppedRules) WorkspaceIPAllowList(ctx context.Context, id string) ([]core.IPAllowListEntry, bool, error) {
+	defer s.steps.step()
+	if err := s.steps.read(); err != nil {
+		return nil, false, err
+	}
+	return s.PGStore.WorkspaceIPAllowList(ctx, id)
+}
+
+func (s steppedRules) SetWorkspaceIPAllowList(ctx context.Context, id string, entries []core.IPAllowListEntry) error {
+	s.steps.step()
+	defer s.steps.step()
+	return s.PGStore.SetWorkspaceIPAllowList(ctx, id, entries)
+}
+
 // duringChange is a workspace served by two bex-api replicas: placing, whose
 // every step can be interrupted, and other. Its cluster is its own.
 type duringChange struct {
@@ -119,6 +150,7 @@ type duringChange struct {
 	prefix         string // of its fixtures' names
 	placing, other http.Handler
 	services       *Server // placing's
+	otherServices  *Server
 	steps          *callSteps
 	fixtures       int
 }
@@ -126,18 +158,23 @@ type duringChange struct {
 func newDuringChange(t *testing.T, pool *pgxpool.Pool, project store.Project, prefix string) *duringChange {
 	t.Helper()
 	f := &duringChange{st: store.NewPGStore(pool), cl: fakeClient(), project: project, prefix: prefix, steps: &callSteps{}}
-	replica := func(cl client.Client, own *store.PGStore, envs environments.EnvironmentStore) (http.Handler, *Server) {
+	type rulesStore interface {
+		workspaces.WorkspaceStore
+		core.WorkspaceIPRulesReader
+	}
+	replica := func(cl client.Client, own *store.PGStore, envs environments.EnvironmentStore, rules rulesStore) (http.Handler, *Server) {
 		base := serverBase(t, own)
 		base.Client = cl
 		base.Authz = &placementRoleChecker{admin: true}
 		base.KeyCreators = coretest.KeyCreators{"client-1": "identity-1"}
+		base.WorkspaceIPRules = rules
 		return serverWith(t, base, Deps{
-			WorkspaceStore: own, Store: own, ProjectsStore: own, EnvironmentsStore: envs, AppPlacements: own, BlueprintsStore: own,
+			WorkspaceStore: rules, Store: own, ProjectsStore: own, EnvironmentsStore: envs, AppPlacements: own, BlueprintsStore: own,
 		})
 	}
 	own := store.NewPGStore(pool)
-	f.placing, f.services = replica(f.steps.cluster(f.cl), own, steppedEnvironments{own, f.steps})
-	f.other, _ = replica(f.cl, f.st, f.st)
+	f.placing, f.services = replica(f.steps.cluster(f.cl), own, steppedEnvironments{own, f.steps}, steppedRules{own, f.steps})
+	f.other, f.otherServices = replica(f.cl, f.st, f.st, f.st)
 	return f
 }
 

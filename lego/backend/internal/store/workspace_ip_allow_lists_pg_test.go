@@ -73,6 +73,10 @@ func TestPGWorkspaceIPAllowList(t *testing.T) {
 	if _, ok := lists["tea-absent"]; ok || len(lists) != 2 {
 		t.Fatalf("batch read = %v, want exactly the two saved workspaces", lists)
 	}
+	all, err := st.AllWorkspaceIPAllowLists(ctx)
+	if deny, ok := all[other.ID]; err != nil || !slices.Equal(all[ws.ID], vpn) || !ok || len(deny) != 0 {
+		t.Fatalf("every workspace's = %v, %v; want the two saved ones among them", all, err)
+	}
 	if err := st.SetWorkspaceIPAllowList(ctx, ws.ID, []core.IPAllowListEntry{{Description: "no cidr"}}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("an entry without a CIDR: want ErrInvalid, got %v", err)
 	}

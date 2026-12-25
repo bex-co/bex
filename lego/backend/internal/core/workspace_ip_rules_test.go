@@ -19,8 +19,14 @@ package core
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"testing"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 type fakeWorkspaceRules struct {
@@ -116,5 +122,107 @@ func TestRequireWorkspaceInboundIPRules(t *testing.T) {
 		if err := b.RequireWorkspaceInboundIPRules(ctx, ws, stored, stored); err != nil {
 			t.Errorf("%s re-sending the stored list: %v", ws, err)
 		}
+	}
+}
+
+// w34-routine/637: a resource stamped with rules read before enforces the ones
+// saved by the time the call returns, also when they change again while it is
+// written, or another call writes it.
+func TestSettleWorkspaceIPLayer(t *testing.T) {
+	office, vpn := []IPAllowListEntry{{CIDRBlock: "203.0.113.0/24"}}, []IPAllowListEntry{{CIDRBlock: "198.51.100.0/24"}}
+	// Another call writes the App just before this one does.
+	other := func(change func(a *appv1alpha1.App)) func(*testing.T, client.Client, client.ObjectKey, *fakeWorkspaceRules) {
+		return func(t *testing.T, cl client.Client, key client.ObjectKey, _ *fakeWorkspaceRules) {
+			var a appv1alpha1.App
+			if err := cl.Get(t.Context(), key, &a); err != nil {
+				t.Fatal(err)
+			}
+			change(&a)
+			if err := cl.Update(t.Context(), &a); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for name, tc := range map[string]struct {
+		app            appv1alpha1.AppSpec
+		rules          []IPAllowListEntry
+		onPatch        func(*testing.T, client.Client, client.ObjectKey, *fakeWorkspaceRules)
+		want           []string
+		changed        bool
+		reads, patches int
+	}{
+		"with the saved rules": {
+			app: appv1alpha1.AppSpec{WorkspaceIPAllowList: []string{"203.0.113.0/24"}}, rules: office,
+			want: []string{"203.0.113.0/24"}, reads: 1,
+		},
+		"with none where everyone is admitted": {rules: DefaultEnvironmentAllowList(), reads: 1},
+		"with older ones": {
+			app: appv1alpha1.AppSpec{WorkspaceIPAllowList: []string{"203.0.113.0/24"}}, rules: vpn,
+			want: []string{"198.51.100.0/24"}, changed: true, reads: 2, patches: 1,
+		},
+		"with none": {rules: vpn, want: []string{"198.51.100.0/24"}, changed: true, reads: 2, patches: 1},
+		"saved again while it is written": {
+			rules: vpn,
+			onPatch: func(_ *testing.T, _ client.Client, _ client.ObjectKey, rules *fakeWorkspaceRules) {
+				rules.rows["tea-a"] = office
+			},
+			want: []string{"203.0.113.0/24"}, changed: true, reads: 3, patches: 3,
+		},
+		"scaled by another call": {
+			rules: vpn, onPatch: other(func(a *appv1alpha1.App) { a.Spec.Replicas = 3 }),
+			want: []string{"198.51.100.0/24"}, changed: true, reads: 2, patches: 2,
+		},
+		"given them by another call": {
+			rules: vpn, onPatch: other(func(a *appv1alpha1.App) { a.Spec.WorkspaceIPAllowList = []string{"198.51.100.0/24"} }),
+			want: []string{"198.51.100.0/24"}, reads: 2, patches: 1,
+		},
+		"of a private service": {app: appv1alpha1.AppSpec{Type: appv1alpha1.TypePrivateService}, rules: vpn},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rules := &fakeWorkspaceRules{rows: map[string][]IPAllowListEntry{"tea-a": tc.rules}}
+			a := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "tea-a", Labels: TenantLabels("tea-a")}, Spec: tc.app}
+			key := client.ObjectKeyFromObject(a)
+			plain := fakeAppClient(a)
+			cl := &countingClient{Client: plain, beforeFirstPatch: map[string]func(){"web": func() {
+				if tc.onPatch != nil {
+					tc.onPatch(t, plain, key, rules)
+				}
+			}}}
+			if err := plain.Get(t.Context(), key, a); err != nil {
+				t.Fatal(err)
+			}
+			before := a.DeepCopy()
+			changed, err := SettleWorkspaceIPLayer(t.Context(), cl, rules, a)
+			if err != nil || changed != tc.changed {
+				t.Errorf("changed = %v, %v; want %v", changed, err, tc.changed)
+			}
+			if !reflect.DeepEqual(a, before) {
+				t.Errorf("the caller's App became %+v", a)
+			}
+			var got appv1alpha1.App
+			if err := plain.Get(t.Context(), key, &got); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(got.Spec.WorkspaceIPAllowList, tc.want) {
+				t.Errorf("enforces %v, want %v", got.Spec.WorkspaceIPAllowList, tc.want)
+			}
+			if patches := int(cl.patches.Load()); rules.reads != tc.reads || patches != tc.patches {
+				t.Errorf("read the rules %d times and patched %d times, want %d and %d", rules.reads, patches, tc.reads, tc.patches)
+			}
+		})
+	}
+}
+
+// One deleted meanwhile has nothing to enforce, and rules that cannot be read
+// are the caller's to answer for.
+func TestSettleWorkspaceIPLayerOfAResourceThatIsGone(t *testing.T) {
+	rules := &fakeWorkspaceRules{rows: map[string][]IPAllowListEntry{"tea-a": {}}}
+	gone := &appv1alpha1.KeyValue{ObjectMeta: metav1.ObjectMeta{Name: "red-gone", Namespace: "tea-a", Labels: TenantLabels("tea-a"), ResourceVersion: "1"}}
+	if _, err := SettleWorkspaceIPLayer(t.Context(), fakeAppClient(), rules, gone); err != nil {
+		t.Error(err)
+	}
+	gone.Labels = TenantLabels("tea-broken")
+	if _, err := SettleWorkspaceIPLayer(t.Context(), fakeAppClient(), rules, gone); err == nil {
+		t.Error("a failed read was not answered")
 	}
 }

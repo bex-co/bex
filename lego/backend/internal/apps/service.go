@@ -4300,10 +4300,10 @@ func (s *Service) writeInitialApp(ctx context.Context, req CreateRequest, a *app
 		return cause
 	}
 	// The row was written withheld from the projector (provisionAppIdentity):
-	// it is released once the App below exists and enforces what its environment
-	// has saved by then.
+	// it is released once the App below exists and enforces what its workspace
+	// and its environment have saved by then.
 	complete := func() error {
-		if err := core.SettleEnvironmentMember(ctx, s.Environments, a, a.Spec.EnvironmentIPAllowList); err != nil {
+		if err := s.SettleNew(ctx, s.Environments, a, a.Spec.EnvironmentIPAllowList); err != nil {
 			return err
 		}
 		if rowID == "" {

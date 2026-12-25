@@ -29,8 +29,9 @@ import (
 )
 
 // reconcileDatastores repairs provably stale grouping references, adds to
-// strays the datastores that enforce other rules than their environment's, and
-// runs the App observation path over managed Database and KeyValue CRs.
+// strays the datastores that enforce other rules than their environment's and
+// to rules those that enforce other rules than their workspace's, and runs the
+// App observation path over managed Database and KeyValue CRs.
 //
 // Unlike Apps, datastore CRs are NOT projected by this reconciler — bex-api's
 // postgres/keyvalue features create them directly — so they carry no
@@ -38,7 +39,7 @@ import (
 // tenant stamp, which is both the ownership proof and the workspace an
 // observed fact is scoped to; a CR without it is hand-applied and has no
 // workspace to attribute an event to, so it is skipped.
-func (r *Reconciler) reconcileDatastores(ctx context.Context, strays strayMembers) error {
+func (r *Reconciler) reconcileDatastores(ctx context.Context, strays strayMembers, rules *workspaceRules) error {
 	var databases appv1alpha1.DatabaseList
 	if err := r.Client.List(ctx, &databases); err != nil {
 		return fmt.Errorf("list Database CRs: %w", err)
@@ -49,7 +50,7 @@ func (r *Reconciler) reconcileDatastores(ctx context.Context, strays strayMember
 	}
 
 	// Observation queries do not spend the separate placement-repair budget.
-	repairErr := r.repairDatastorePlacements(ctx, databases.Items, keyValues.Items, strays)
+	repairErr := r.repairDatastorePlacements(ctx, databases.Items, keyValues.Items, strays, rules)
 	seen := make(map[string]bool, len(databases.Items)+len(keyValues.Items))
 	for i := range databases.Items {
 		obs, ok := observedDatabaseStateFor(&databases.Items[i])

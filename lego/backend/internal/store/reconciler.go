@@ -1138,7 +1138,10 @@ func (r *Reconciler) ReconcileOnce(ctx context.Context) error {
 
 	var errs []error
 	seen := make(map[string]bool, len(desired))
-	workspaceLayers := map[string][]string{}
+	rules := r.readWorkspaceRules(ctx)
+	if rules.err != nil {
+		errs = append(errs, rules.err)
+	}
 	strays := strayMembers{}
 	for _, d := range desired {
 		d.ReadAt, d.StatusReadAt = specReadAt, statusReadAt
@@ -1150,13 +1153,14 @@ func (r *Reconciler) ReconcileOnce(ctx context.Context) error {
 		open := openByApp[d.ID]
 		cur, ok := byID[d.ID]
 		if !ok {
-			app, err := r.createApp(ctx, d, workspaceLayers)
+			app, err := r.createApp(ctx, d, rules)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("create App %s/%s: %w", d.TenantName, d.Name, err))
 			} else {
 				// Its rules are from the start of the pass, and a change since
 				// found no App to give the new ones.
 				strays.add(d.EnvironmentID, app)
+				rules.strays = append(rules.strays, app)
 			}
 			// The CR is missing from this pass's List: no rollout record to honor.
 			r.settleAbandonedDeploys(ctx, d, open, nil)
@@ -1238,6 +1242,9 @@ func (r *Reconciler) ReconcileOnce(ctx context.Context) error {
 		if !d.EnvironmentRules.enforcedBy(cur, d.EnvironmentID) {
 			strays.add(d.EnvironmentID, cur)
 		}
+		if !rules.enforcedBy(cur) {
+			rules.strays = append(rules.strays, cur)
+		}
 		r.refreshOpenDeployCloneSecret(ctx, d, cur, open, specReadAt)
 		r.recordObservations(ctx, d, cur, open)
 	}
@@ -1300,7 +1307,10 @@ func (r *Reconciler) ReconcileOnce(ctx context.Context) error {
 	}
 	// Datastores have no desired row here. Their sibling pass records observed
 	// state and repairs only provably stale project/environment references.
-	if err := r.reconcileDatastores(ctx, strays); err != nil {
+	if err := r.reconcileDatastores(ctx, strays, rules); err != nil {
+		errs = append(errs, err)
+	}
+	if err := r.repairWorkspaceRules(ctx, rules.strays); err != nil {
 		errs = append(errs, err)
 	}
 	if err := r.repairRules(ctx, strays); err != nil {
@@ -4045,22 +4055,15 @@ func ManagedOIDCLabel(issuer bool, plan string) string {
 // soft (logged, CR still created) so a GitHub outage never blocks projection.
 // createApp creates the CR of a row that has none, and returns it. A web
 // service or static site is born with its workspace's inbound-IP layer
-// (w9/m388), read once per workspace per pass (layers) and only on this path:
-// later changes belong to the workspace fan-out, not the resync. A failed read
-// creates nothing this pass rather than a CR outside the rules.
-func (r *Reconciler) createApp(ctx context.Context, d DesiredApp, layers map[string][]string) (*appv1alpha1.App, error) {
+// (w9/m388). When the pass could not read the rules it creates none, rather
+// than an App outside them.
+func (r *Reconciler) createApp(ctx context.Context, d DesiredApp, rules *workspaceRules) (*appv1alpha1.App, error) {
 	app := r.projectApp(ctx, d)
 	if app.Spec.PubliclyRoutable() {
-		layer, ok := layers[d.TenantID]
-		if !ok {
-			rules, _ := r.Store.(core.WorkspaceIPRulesReader)
-			var err error
-			if layer, err = core.ReadWorkspaceIPLayer(ctx, rules, d.TenantID); err != nil {
-				return nil, err
-			}
-			layers[d.TenantID] = layer
+		if rules.err != nil {
+			return nil, errors.New("its workspace's inbound IP rules are unknown")
 		}
-		app.Spec.WorkspaceIPAllowList = slices.Clone(layer)
+		core.StampWorkspaceIPLayer(app, rules.layers[d.TenantID])
 	}
 	return app, r.Client.Create(ctx, app)
 }

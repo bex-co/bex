@@ -26,38 +26,42 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// rulesMemStore is memStore plus the workspace rules read, counted.
+// rulesMemStore is memStore plus the workspaces' rules. A pass reads them all at
+// its start, and one workspace's again for each resource it has given rules.
 type rulesMemStore struct {
 	*memStore
 	rules  map[string][]core.IPAllowListEntry
-	broken map[string]bool
-	reads  map[string]int
+	broken bool
+	reads  int // of all of them
+	again  int // of one workspace's
+}
+
+func (s *rulesMemStore) AllWorkspaceIPAllowLists(context.Context) (map[string][]core.IPAllowListEntry, error) {
+	s.reads++
+	if s.broken {
+		return nil, errors.New("db down")
+	}
+	return s.rules, nil
 }
 
 func (s *rulesMemStore) WorkspaceIPAllowList(_ context.Context, id string) ([]core.IPAllowListEntry, bool, error) {
-	s.reads[id]++
-	if s.broken[id] {
-		return nil, false, errors.New("db down")
-	}
+	s.again++
 	entries, ok := s.rules[id]
 	return entries, ok, nil
 }
 
 // w9/m388: the projector stamps a CR it creates with its workspace's layer —
 // web services and static sites only, the saved CIDRs or nothing for a
-// workspace that never saved rules — reading each workspace's rules once per
-// pass and only when it creates. A failed read creates nothing that pass
-// rather than a CR outside the rules; the next pass creates it.
+// workspace that never saved rules. A pass that could not read the rules
+// creates no such CR rather than one outside them; the next pass creates it.
 func TestProjectorCreatesAppsInsideTheirWorkspaceLayer(t *testing.T) {
 	ctx := context.Background()
 	rec, mem, cl := newTestReconciler(t)
-	st := &rulesMemStore{memStore: mem, reads: map[string]int{}, broken: map[string]bool{}}
+	st := &rulesMemStore{memStore: mem, broken: true}
 	rec.Store = st
 	ruled, _ := mem.CreateTenant(ctx, "ruled", "scale")
 	open, _ := mem.CreateTenant(ctx, "open", "scale")
-	flaky, _ := mem.CreateTenant(ctx, "flaky", "scale")
 	st.rules = map[string][]core.IPAllowListEntry{ruled.ID: {{CIDRBlock: "203.0.113.0/24"}}}
-	st.broken[flaky.ID] = true
 	create := func(tenant, name, typ string) App {
 		t.Helper()
 		row, err := mem.CreateApp(ctx, App{TenantID: tenant, Name: name, Type: typ, Image: "traefik/whoami", Port: 80, Replicas: 1, Tier: "starter"})
@@ -70,11 +74,6 @@ func TestProjectorCreatesAppsInsideTheirWorkspaceLayer(t *testing.T) {
 	site := create(ruled.ID, "site", appv1alpha1.TypeStaticSite)
 	private := create(ruled.ID, "private", appv1alpha1.TypePrivateService)
 	unruled := create(open.ID, "web", appv1alpha1.TypeWebService)
-	stranded := create(flaky.ID, "web", appv1alpha1.TypeWebService)
-
-	if err := rec.ReconcileOnce(ctx); err == nil {
-		t.Fatal("a failed rules read was not reported")
-	}
 	layers := func() map[string][]string {
 		t.Helper()
 		var apps appv1alpha1.AppList
@@ -87,33 +86,34 @@ func TestProjectorCreatesAppsInsideTheirWorkspaceLayer(t *testing.T) {
 		}
 		return out
 	}
+
+	if err := rec.ReconcileOnce(ctx); err == nil {
+		t.Fatal("a failed rules read was not reported")
+	}
 	got := layers()
+	if layer, ok := got[private.ID]; len(got) != 1 || !ok || layer != nil {
+		t.Errorf("with the rules unknown, created %v; want the private service alone, with no layer", got)
+	}
+
+	st.broken = false
+	if err := rec.ReconcileOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got = layers()
 	want := []string{"203.0.113.0/24"}
 	if !slices.Equal(got[web.ID], want) || !slices.Equal(got[site.ID], want) {
 		t.Errorf("web %v / static %v, want %v", got[web.ID], got[site.ID], want)
 	}
-	if layer, ok := got[private.ID]; !ok || layer != nil {
-		t.Errorf("private service: created=%v layer=%v; want created with no layer", ok, layer)
-	}
 	if layer, ok := got[unruled.ID]; !ok || layer != nil {
 		t.Errorf("unruled workspace: created=%v layer=%v; want created with no layer", ok, layer)
 	}
-	if _, ok := got[stranded.ID]; ok {
-		t.Error("a CR was created although its workspace's rules could not be read")
-	}
-	if st.reads[ruled.ID] != 1 || st.reads[open.ID] != 1 {
-		t.Errorf("rule reads = %v, want one per workspace", st.reads)
-	}
-	// Later passes read nothing for workspaces whose CRs exist, and create
-	// the stranded CR once its rules can be read.
-	st.broken[flaky.ID] = false
+
+	// Once every CR enforces its rules, a pass reads them once, for all.
+	st.reads, st.again = 0, 0
 	if err := rec.ReconcileOnce(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if st.reads[ruled.ID] != 1 || st.reads[open.ID] != 1 {
-		t.Errorf("a resync read the rules again: %v", st.reads)
-	}
-	if layer, ok := layers()[stranded.ID]; !ok || layer != nil {
-		t.Errorf("stranded CR: created=%v layer=%v", ok, layer)
+	if st.reads != 1 || st.again != 0 {
+		t.Errorf("a resync read all rules %d times and one workspace's %d times, want once and never", st.reads, st.again)
 	}
 }

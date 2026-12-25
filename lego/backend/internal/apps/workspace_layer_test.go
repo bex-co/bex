@@ -106,9 +106,10 @@ services:
 	if _, err := svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: manifest}); err != nil {
 		t.Fatalf("DeployStack: %v", err)
 	}
-	// Four creates, one read of the workspace's rules.
-	if rules.reads != 1 {
-		t.Errorf("the stack read the workspace rules %d times, want once", rules.reads)
+	// One read of the workspace's rules for the four creates, and one after each
+	// of the three that have a layer.
+	if rules.reads != 4 {
+		t.Errorf("the stack read the workspace rules %d times, want 4", rules.reads)
 	}
 	want := []string{"203.0.113.0/24"}
 	if got := getTenantApp(t, cl, "tea-a", "layer-web").Spec.WorkspaceIPAllowList; !slices.Equal(got, want) {

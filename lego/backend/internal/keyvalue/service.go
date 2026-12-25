@@ -1193,12 +1193,9 @@ func (s *Service) SetWorkspaceIPAllowList(ctx context.Context, workspaceID strin
 		return fmt.Errorf("listing Key Value for the workspace inbound IP rules: %w", err)
 	}
 	err = core.PatchEach(ctx, s.Client, core.Pointers(list.Items), func(kv *appv1alpha1.KeyValue) bool {
-		if slices.Equal(kv.Spec.WorkspaceIPAllowList, cidrs) {
+		if !core.StampWorkspaceIPLayer(kv, cidrs) {
 			return false
 		}
-		before := kv.DeepCopy()
-		kv.Spec.WorkspaceIPAllowList = slices.Clone(cidrs)
-		markRestartFree(before, kv)
 		resourcemeta.Touch(kv, s.Now())
 		return true
 	})

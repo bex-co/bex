@@ -3187,12 +3187,9 @@ func (s *Service) SetWorkspaceIPAllowList(ctx context.Context, workspaceID strin
 		return fmt.Errorf("listing Postgres for the workspace inbound IP rules: %w", err)
 	}
 	err = core.PatchEach(ctx, s.Client, core.Pointers(list.Items), func(d *appv1alpha1.Database) bool {
-		if slices.Equal(d.Spec.WorkspaceIPAllowList, cidrs) {
+		if !core.StampWorkspaceIPLayer(d, cidrs) {
 			return false
 		}
-		before := d.DeepCopy()
-		d.Spec.WorkspaceIPAllowList = slices.Clone(cidrs)
-		markRestartFree(before, d)
 		resourcemeta.Touch(d, s.Now())
 		return true
 	})

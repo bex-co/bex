@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -55,6 +56,9 @@ type ipStore struct {
 	// afterWrite, when set, replaces the stored list after the next write: a
 	// second Admin's save landing during the first one's projection.
 	afterWrite []core.IPAllowListEntry
+	// beforeRead replaces it before each read of a stored list, one after the
+	// other: a save during each of the projection's passes.
+	beforeRead [][]core.IPAllowListEntry
 }
 
 func newIPStore() *ipStore {
@@ -74,6 +78,10 @@ func (s *ipStore) WorkspaceIPAllowLists(_ context.Context, ids []string) (map[st
 	out := map[string][]core.IPAllowListEntry{}
 	for _, id := range ids {
 		if l, ok := s.lists[id]; ok {
+			if len(s.beforeRead) > 0 {
+				l, s.beforeRead = s.beforeRead[0], s.beforeRead[1:]
+				s.lists[id] = l
+			}
 			out[id] = slices.Clone(l)
 		}
 	}
@@ -363,6 +371,27 @@ func TestSetIPAllowList_ConvergesOnTheLatestSave(t *testing.T) {
 	}
 	if got := f.databases.set[f.ws]; !slices.Equal(got, []string{"198.51.100.0/24"}) {
 		t.Fatalf("postgres layer = %v, want the later save", got)
+	}
+}
+
+// However many saves land during one projection, it ends with the last of them.
+func TestSetIPAllowList_ConvergesHoweverManySavesOverlap(t *testing.T) {
+	f := newIPFixture(t, "scale")
+	for i := range 5 {
+		f.st.beforeRead = append(f.st.beforeRead, []core.IPAllowListEntry{{CIDRBlock: fmt.Sprintf("198.51.100.%d/32", i)}})
+	}
+	last := f.st.beforeRead[4]
+	v, err := f.svc.SetIPAllowList(ctxAs("admin"), f.ws, office)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(v.IPAllowList, last) {
+		t.Errorf("view = %v, want the last save %v", v.IPAllowList, last)
+	}
+	for kind, got := range map[string][]string{"web": f.appLayer(t, f.ws, "web"), "Postgres": f.databases.set[f.ws], "Key Value": f.keyValues.set[f.ws]} {
+		if !slices.Equal(got, core.AllowListCIDRs(last)) {
+			t.Errorf("%s layer = %v, want the last save", kind, got)
+		}
 	}
 }
 

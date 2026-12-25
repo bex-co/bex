@@ -38,7 +38,14 @@ import (
 // are interrupted at each step.
 func interruptible(t *testing.T) (*pgxpool.Pool, store.Project) {
 	t.Helper()
-	ctx, pool, st := ownerGuardPG(t)
+	_, pool, st := ownerGuardPG(t)
+	return pool, projectOfItsOwn(t, st)
+}
+
+// projectOfItsOwn is a project in a new workspace.
+func projectOfItsOwn(t *testing.T, st *store.PGStore) store.Project {
+	t.Helper()
+	ctx := context.Background()
 	owner, err := st.CreateWorkspace(ctx, "during-"+ids.New(ids.Workspace), store.PlanScale, "client-1")
 	if err != nil {
 		t.Fatal(err)
@@ -48,7 +55,7 @@ func interruptible(t *testing.T) (*pgxpool.Pool, store.Project) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return pool, project
+	return project
 }
 
 // patch changes environment e's settings on replica h, or answers why not.
@@ -324,6 +331,18 @@ func (s steppedProjector) GetEnvironment(ctx context.Context, id string) (store.
 	s.steps.step()
 	defer s.steps.step()
 	return s.PGStore.GetEnvironment(ctx, id)
+}
+
+func (s steppedProjector) AllWorkspaceIPAllowLists(ctx context.Context) (map[string][]core.IPAllowListEntry, error) {
+	s.steps.step()
+	defer s.steps.step()
+	return s.PGStore.AllWorkspaceIPAllowLists(ctx)
+}
+
+func (s steppedProjector) WorkspaceIPAllowList(ctx context.Context, id string) ([]core.IPAllowListEntry, bool, error) {
+	s.steps.step()
+	defer s.steps.step()
+	return s.PGStore.WorkspaceIPAllowList(ctx, id)
 }
 
 // w34-routine/636: a member whose environment saved its rules without giving

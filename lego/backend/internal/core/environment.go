@@ -219,11 +219,21 @@ func SettleEnvironmentMember(ctx context.Context, resolver EnvironmentResolver, 
 	return settler.SettleMember(ctx, serviceID, labels[LabelEnvironment], HasNetworkIsolation(labels), ipLayer)
 }
 
-// SettleNewMember is SettleEnvironmentMember for a resource created a moment
-// ago. One that cannot be given its environment's settings is deleted again, so
-// that the refused create can be sent again.
+// SettleNew makes a resource created a moment ago enforce what its workspace
+// (SettleWorkspaceIPLayer) and its environment (SettleEnvironmentMember) have
+// saved by now. ipLayer is the environment's inbound-IP layer it was created
+// with.
+func (b *Base) SettleNew(ctx context.Context, resolver EnvironmentResolver, created client.Object, ipLayer []string) error {
+	if _, err := SettleWorkspaceIPLayer(ctx, b.Client, b.WorkspaceIPRules, created); err != nil {
+		return err
+	}
+	return SettleEnvironmentMember(ctx, resolver, created, ipLayer)
+}
+
+// SettleNewMember is SettleNew for a datastore. One that cannot be given those
+// settings is deleted again, so that the refused create can be sent again.
 func (b *Base) SettleNewMember(ctx context.Context, resolver EnvironmentResolver, member client.Object, ipLayer []string) error {
-	if err := SettleEnvironmentMember(ctx, resolver, member, ipLayer); err != nil {
+	if err := b.SettleNew(ctx, resolver, member, ipLayer); err != nil {
 		return b.RollbackCreate(ctx, member, err)
 	}
 	return nil

@@ -19,6 +19,12 @@ package core
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strconv"
+
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // The workspace inbound-IP layer (w9/m388, docs/ADR032-environments.md §
@@ -95,4 +101,81 @@ func (b *Base) WithWorkspaceIPLayer(ctx context.Context, workspaceID string) (co
 		return ctx, err
 	}
 	return context.WithValue(ctx, workspaceIPLayerKey{}, workspaceIPLayerMemo{workspaceID: workspaceID, layer: layer}), nil
+}
+
+// workspaceIPLayer is resource's workspace inbound-IP layer, or nil for one
+// that has none: only web services, static sites, Postgres and Key Value do.
+func workspaceIPLayer(resource client.Object) *[]string {
+	switch r := resource.(type) {
+	case *appv1alpha1.App:
+		if r.Spec.PubliclyRoutable() {
+			return &r.Spec.WorkspaceIPAllowList
+		}
+	case *appv1alpha1.Database:
+		return &r.Spec.WorkspaceIPAllowList
+	case *appv1alpha1.KeyValue:
+		return &r.Spec.WorkspaceIPAllowList
+	}
+	return nil
+}
+
+// EnforcesWorkspaceIPLayer reports whether resource admits what its workspace's
+// layer admits. One that has no layer enforces every workspace's.
+func EnforcesWorkspaceIPLayer(resource client.Object, layer []string) bool {
+	carried := workspaceIPLayer(resource)
+	return carried == nil || SameIPLayer(*carried, layer)
+}
+
+// StampWorkspaceIPLayer gives resource its workspace's layer, and reports
+// whether that changed it. The write restarts nothing, and says so on a
+// datastore, whose status would read config_restart until its operator has seen
+// it.
+func StampWorkspaceIPLayer(resource client.Object, layer []string) bool {
+	carried := workspaceIPLayer(resource)
+	if carried == nil || slices.Equal(*carried, layer) {
+		return false
+	}
+	*carried = slices.Clone(layer)
+	if _, ok := resource.(*appv1alpha1.App); !ok {
+		annotations := resource.GetAnnotations()
+		if annotations == nil {
+			annotations = map[string]string{}
+		}
+		annotations[AnnotationRestartFreeGeneration] = strconv.FormatInt(resource.GetGeneration()+1, 10)
+		resource.SetAnnotations(annotations)
+	}
+	return true
+}
+
+// SettleWorkspaceIPLayer makes resource enforce the inbound IP rules its
+// workspace has saved by now, and reports whether it enforced others. Whoever
+// stamps a resource with rules read before calls it after that write: a change
+// saved in between reaches only the resources it finds (w34-routine/637), and
+// one saved later finds this one.
+//
+// The change itself looks at the saved rules again too, once it has stamped
+// what it found (workspaces.Service.SetIPAllowList). So a write of rules that
+// are no longer the saved ones is always followed by another, and no caller
+// waits for one that is stamping the same resource.
+func SettleWorkspaceIPLayer(ctx context.Context, cl client.Client, rules WorkspaceIPRulesReader, resource client.Object) (changed bool, err error) {
+	carried := workspaceIPLayer(resource)
+	if carried == nil {
+		return false, nil
+	}
+	for given := *carried; ; {
+		saved, err := ReadWorkspaceIPLayer(ctx, rules, resource.GetLabels()[LabelTenant])
+		if err != nil || SameIPLayer(given, saved) {
+			return changed, err
+		}
+		// On a copy: one that is gone by now comes back empty.
+		wrote := false
+		err = PatchEach(ctx, cl, []client.Object{resource.DeepCopyObject().(client.Object)}, func(now client.Object) bool {
+			wrote = StampWorkspaceIPLayer(now, saved)
+			return wrote
+		})
+		if err != nil {
+			return changed, fmt.Errorf("applying the workspace inbound IP rules: %w", err)
+		}
+		changed, given = changed || wrote, saved
+	}
 }

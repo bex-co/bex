@@ -116,12 +116,12 @@ func (s *Service) SetIPAllowList(ctx context.Context, ownerID string, entries []
 
 // projectIPLayer writes the workspace layer of entries onto every eligible
 // resource in the workspace, then re-reads the stored rules: when another
-// Admin saved different rules meanwhile, it projects those instead, so two
+// Admin saved different rules meanwhile, it projects those instead, so
 // overlapping saves converge on the one stored last rather than leaving
-// resources split between them. It returns the rules it converged on.
+// resources split between them (core.SettleWorkspaceIPLayer). It returns the
+// rules it converged on.
 func (s *Service) projectIPLayer(ctx context.Context, st ipRulesStore, workspaceID string, entries []core.IPAllowListEntry) ([]core.IPAllowListEntry, error) {
-	const maxPasses = 3
-	for range maxPasses {
+	for {
 		cidrs := core.EnvironmentLayerCIDRs(entries)
 		if err := s.projectIPLayerOnce(ctx, workspaceID, cidrs); err != nil {
 			return nil, err
@@ -135,7 +135,6 @@ func (s *Service) projectIPLayer(ctx context.Context, st ipRulesStore, workspace
 		}
 		entries = latest
 	}
-	return entries, nil
 }
 
 // projectIPLayerOnce is one pass of projectIPLayer: the workspace's web
@@ -170,11 +169,7 @@ func (s *Service) projectAppIPLayer(ctx context.Context, workspaceID string, cid
 		return !a.Spec.PubliclyRoutable()
 	})
 	err := core.PatchEach(ctx, s.Client, apps, func(a *appv1alpha1.App) bool {
-		if slices.Equal(a.Spec.WorkspaceIPAllowList, cidrs) {
-			return false
-		}
-		a.Spec.WorkspaceIPAllowList = slices.Clone(cidrs)
-		return true
+		return core.StampWorkspaceIPLayer(a, cidrs)
 	})
 	if err != nil {
 		return fmt.Errorf("applying the workspace inbound IP rules to its services: %w", err)

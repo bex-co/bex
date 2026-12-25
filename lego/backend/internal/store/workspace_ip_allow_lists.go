@@ -47,12 +47,21 @@ func (s *PGStore) WorkspaceIPAllowList(ctx context.Context, workspaceID string) 
 // A present workspace's list is never nil, so a saved empty list stays
 // distinct from no row.
 func (s *PGStore) WorkspaceIPAllowLists(ctx context.Context, workspaceIDs []string) (map[string][]core.IPAllowListEntry, error) {
-	out := map[string][]core.IPAllowListEntry{}
 	if len(workspaceIDs) == 0 {
-		return out, nil
+		return map[string][]core.IPAllowListEntry{}, nil
 	}
-	rows, err := s.Pool.Query(ctx,
-		`SELECT tenant_id, ip_allow_list FROM workspace_ip_allow_lists WHERE tenant_id = ANY($1)`, workspaceIDs)
+	return s.workspaceIPAllowLists(ctx, `WHERE tenant_id = ANY($1)`, workspaceIDs)
+}
+
+// AllWorkspaceIPAllowLists is WorkspaceIPAllowLists for every workspace that
+// saved rules: what a projector pass compares each resource with.
+func (s *PGStore) AllWorkspaceIPAllowLists(ctx context.Context) (map[string][]core.IPAllowListEntry, error) {
+	return s.workspaceIPAllowLists(ctx, "")
+}
+
+func (s *PGStore) workspaceIPAllowLists(ctx context.Context, where string, args ...any) (map[string][]core.IPAllowListEntry, error) {
+	out := map[string][]core.IPAllowListEntry{}
+	rows, err := s.Pool.Query(ctx, `SELECT tenant_id, ip_allow_list FROM workspace_ip_allow_lists `+where, args...)
 	if err != nil {
 		return nil, classify("workspace ip allow list", err)
 	}
