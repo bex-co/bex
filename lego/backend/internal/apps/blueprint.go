@@ -1150,7 +1150,8 @@ func blueprintInertPreviewWarnings(source *BlueprintSource) []BlueprintValidatio
 func blueprintResourceValidationErrors(source *BlueprintSource, ir BlueprintIR, refused blueprintResourceErrors) []BlueprintValidationError {
 	out := make([]BlueprintValidationError, 0, len(refused))
 	for _, problem := range refused {
-		msg := blueprintManifestCreateMessage(blueprintValidationMessage(problem.err))
+		// Located by the reason alone: the resource's name could read as a field.
+		msg, sentence := problem.reason(), problem.sentence()
 		var entry BlueprintValidationError
 		if resource, ok := blueprintIRResource(ir, problem.kind, problem.name); ok {
 			pointer := resource.SourcePath + strings.ReplaceAll(blueprintErrorField(msg), ".", "/")
@@ -1167,9 +1168,9 @@ func blueprintResourceValidationErrors(source *BlueprintSource, ir BlueprintIR, 
 			} else if field, ok := blueprintConflictField(problem.err, resource); ok {
 				pointer = resource.SourcePath + "/" + field
 			}
-			entry = blueprintLocatedError(source, msg, pointer)
+			entry = blueprintLocatedError(source, sentence, pointer)
 		} else {
-			entry = blueprintValidationError(ir, msg)
+			entry = blueprintValidationError(ir, sentence)
 		}
 		entry.Code = blueprintRefusalCode(problem.err)
 		out = append(out, entry)
@@ -3382,6 +3383,10 @@ func blueprintErrorField(message string) string {
 	}
 	if strings.Contains(message, scaleTypeRefusal) {
 		return ".numInstances"
+	}
+	// "The Scale plan" is the workspace's, not the service's plan field.
+	if strings.Contains(message, core.InboundIPRulesMessage) {
+		return ".ipAllowList"
 	}
 	// Workspace build-source ceiling ("the limit for its plan") belongs to the
 	// build source entry itself, not a nonexistent .plan field.

@@ -392,12 +392,12 @@ func blueprintResourceFromMap(source *BlueprintSource, kind BlueprintResourceKin
 // retaining the no-secret plan invariant while field-specific handlers decide
 // actual patch semantics later.
 //
-// A resource's refusal (blueprintResourceErrors) does not stop the others'
-// plans: every refusal is returned together, as Render's validation lists "a
-// list of validation errors" (w36/m952). The list reads and unwraps as its
-// first, under the first refused resource's name, so an apply reports what it
-// did when this stopped at the first. Any other error stops the plan, and a
-// refusal found before it stands in its place, as it did then.
+// A resource's refusal (blueprintResourceErrors, or any error the manifest can
+// fix) does not stop the others' plans: every refusal is returned together, as
+// Render's validation lists "a list of validation errors" (w36/m952). The list
+// reads and unwraps as its first, so an apply reports what it did when this
+// stopped at the first. Any other error stops the plan, and a refusal found
+// before it stands in its place, as it did then.
 func PlanBlueprintIR(ctx context.Context, ir BlueprintIR, resolver BlueprintStateResolver) (BlueprintPlan, error) {
 	if resolver == nil {
 		return BlueprintPlan{}, fmt.Errorf("Blueprint current-state resolver is required")
@@ -406,15 +406,11 @@ func PlanBlueprintIR(ctx context.Context, ir BlueprintIR, resolver BlueprintStat
 	sort.SliceStable(resources, func(i, j int) bool { return blueprintResourceOrder(resources[i], resources[j]) })
 	plan := BlueprintPlan{Actions: make([]BlueprintPlanAction, 0, len(resources))}
 	var refused blueprintResourceErrors
-	var firstRefused BlueprintResourceIR
-	refusal := func() error {
-		return fmt.Errorf("plan %s %q: %w", firstRefused.Kind, firstRefused.Name, refused)
-	}
 	for _, resource := range resources {
 		current, exists, err := resolver.ResolveBlueprintResource(ctx, resource.Kind, resource.Name)
 		if err != nil {
 			if len(refused) > 0 {
-				return BlueprintPlan{}, refusal()
+				return BlueprintPlan{}, refused
 			}
 			return BlueprintPlan{}, fmt.Errorf("resolve %s %q: %w", resource.Kind, resource.Name, err)
 		}
@@ -423,13 +419,13 @@ func PlanBlueprintIR(ctx context.Context, ir BlueprintIR, resolver BlueprintStat
 			var more blueprintResourceErrors
 			switch {
 			case errors.As(err, &more):
-				if len(refused) == 0 {
-					firstRefused = resource
-				}
 				refused = append(refused, more...)
 				continue
+			case blueprintManifestProblem(err):
+				refused = append(refused, blueprintResourceError{kind: resource.Kind, name: resource.Name, err: err})
+				continue
 			case err != nil && len(refused) > 0:
-				return BlueprintPlan{}, refusal()
+				return BlueprintPlan{}, refused
 			case err != nil:
 				return BlueprintPlan{}, fmt.Errorf("plan %s %q: %w", resource.Kind, resource.Name, err)
 			}
@@ -461,7 +457,7 @@ func PlanBlueprintIR(ctx context.Context, ir BlueprintIR, resolver BlueprintStat
 		plan.Actions = append(plan.Actions, action)
 	}
 	if len(refused) > 0 {
-		return BlueprintPlan{}, refusal()
+		return BlueprintPlan{}, refused
 	}
 	return plan, nil
 }

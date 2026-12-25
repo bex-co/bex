@@ -253,7 +253,7 @@ func blueprintOwnershipError(c blueprintOwnershipConflict) error {
 	public := ids.BlueprintPublicID(c.owner)
 	kind := blueprintClaimResourceKind(c.kind)
 	return core.NewConflictError("BLUEPRINT_RESOURCE_CONFLICT",
-		fmt.Sprintf("%s %q is managed by blueprint %s; retry with confirm=%q to transfer ownership to this blueprint", blueprintOwnershipWording(kind), c.name, public, phrase),
+		fmt.Sprintf("%s %q is managed by blueprint %s; retry with confirm=%q to transfer ownership to this blueprint", blueprintKindNoun(kind), c.name, public, phrase),
 		map[string]any{"resource": c.name, "kind": string(kind), "owningBlueprintId": public, "confirm": phrase})
 }
 
@@ -772,14 +772,13 @@ func (s *Service) plannedOwnershipNotice(ctx context.Context, c blueprintOwnersh
 		}
 		owners[c.owner] = owner
 	}
-	wording := blueprintOwnershipWording(blueprintClaimResourceKind(c.kind))
+	wording := blueprintKindNoun(blueprintClaimResourceKind(c.kind))
 	return fmt.Sprintf("%s %q is managed by blueprint %s, and a resource has one managing Blueprint. For a separate copy, create a new Blueprint with existingResources \"create_new\". To manage this %s here, remove it from that Blueprint's file and sync that Blueprint first, which releases it.",
 		wording, c.name, owner, wording)
 }
 
-// blueprintOwnershipWording is the word a conflict's message uses for a
-// resource of kind.
-func blueprintOwnershipWording(kind BlueprintResourceKind) string {
+// blueprintKindNoun is the word a refusal uses for a resource of kind.
+func blueprintKindNoun(kind BlueprintResourceKind) string {
 	switch kind {
 	case BlueprintResourcePostgres:
 		return "database"
@@ -827,7 +826,7 @@ func (s *Service) validateWorkspaceReferences(ctx context.Context, source *Bluep
 		// One located entry per referencing envVars entry (w8/051): two
 		// services naming the same missing database each get their own.
 		for _, problem := range refused {
-			msg := blueprintReferenceMessage(problem.err)
+			msg := problem.sentence()
 			var pointers []string
 			switch problem.kind {
 			case BlueprintResourcePostgres:
@@ -914,18 +913,6 @@ func existingHostTargetError(service string, ref hostRef, target *appv1alpha1.Ap
 		return serviceRefUnaddressable(service, ref.key, ref.property, ref.target)
 	}
 	return nil
-}
-
-// blueprintReferenceMessage is a resolver refusal without its transport
-// sentinel prefix, as validation reports it.
-func blueprintReferenceMessage(err error) string {
-	msg := err.Error()
-	for _, prefix := range []string{"bad request: ", "conflict: "} {
-		if after, ok := strings.CutPrefix(msg, prefix); ok {
-			return after
-		}
-	}
-	return msg
 }
 
 // blueprintEnvRefPointers is every service envVars entry whose reference

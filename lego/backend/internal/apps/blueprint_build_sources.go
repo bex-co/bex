@@ -388,7 +388,7 @@ func (s *Service) applyStackBuildSources(ctx context.Context, st parsedStack, as
 		}
 		carrier, err := s.applyStackBuildSource(ctx, b, projectID, existing[b.name], leaving, groupLinks)
 		if err != nil {
-			err = fmt.Errorf("build source %q: %w", b.name, err)
+			err = blueprintResourceError{kind: BlueprintResourceBuildSource, name: b.name, err: err}
 			tracker.fail(ctx, BlueprintResourceBuildSource, b.name, err)
 			return nil, err
 		}
@@ -701,7 +701,7 @@ func (s *Service) validateBlueprintBuildSources(ctx context.Context, st parsedSt
 			err = resourcemeta.CheckRequestedRegion(b.region)
 		}
 		if err != nil {
-			problems = append(problems, blueprintResourceError{kind: BlueprintResourceBuildSource, name: b.name, err: fmt.Errorf("build source %q: %w", b.name, err)})
+			problems = append(problems, blueprintResourceError{kind: BlueprintResourceBuildSource, name: b.name, err: err})
 		}
 	}
 	var carriers map[string]*appv1alpha1.App

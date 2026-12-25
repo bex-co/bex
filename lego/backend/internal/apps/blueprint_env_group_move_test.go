@@ -212,7 +212,7 @@ func TestValidateBlueprintRefusesServiceMoveLeavingItsLinkedGroup(t *testing.T) 
 			if got.Code != core.CodeServiceMoveLinkedEnvGroups || !strings.Contains(derefPath(got.Path), "services[0]") {
 				t.Fatalf("refusal = %+v at %v, want %s located on the service", got, derefPath(got.Path), core.CodeServiceMoveLinkedEnvGroups)
 			}
-			if !strings.HasPrefix(got.Error, "cannot move service out of environment with linked env groups") ||
+			if !strings.HasPrefix(got.Error, `service "web": cannot move service out of environment with linked env groups`) ||
 				!strings.Contains(got.Error, `"cfg"`) || !strings.Contains(got.Error, "shop / staging") {
 				t.Fatalf("refusal says %q, want Render's words naming the group and where it stays", got.Error)
 			}

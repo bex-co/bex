@@ -639,9 +639,24 @@ func refusedBy(refusal string, err error) bool {
 	return strings.Contains(err.Error(), refusal)
 }
 
+// refusalText is how an apply's refusal err reads when it says sentence: alone
+// when a code classes it, else behind its class.
+func refusalText(err error, sentence string) string {
+	var coded *core.CodedError
+	switch {
+	case errors.As(err, &coded):
+		return sentence
+	case errors.Is(err, core.ErrConflict):
+		return "conflict: " + sentence
+	default:
+		return "bad request: " + sentence
+	}
+}
+
 func TestEveryBlueprintApplyRefusesWhatValidateRefusesBeforeItWrites(t *testing.T) {
 	for _, tc := range refusedApplyCases() {
 		t.Run(tc.name, func(t *testing.T) {
+			var sentence string // validate's, which every apply repeats
 			// The file applies to the workspace it was written for.
 			t.Run("validate", func(t *testing.T) {
 				w := newRefusedApplyWorkspace(t)
@@ -660,6 +675,7 @@ func TestEveryBlueprintApplyRefusesWhatValidateRefusesBeforeItWrites(t *testing.
 				if (got.Code != tc.refusal && !strings.Contains(got.Error, tc.refusal)) || got.Path == nil || *got.Path != tc.path || got.Line == nil {
 					t.Fatalf("refusal = %q (%s) at %s, want %q at %s", got.Error, got.Code, derefPath(got.Path), tc.refusal, tc.path)
 				}
+				sentence = got.Error
 				// REST POST /v1/blueprints/validate, GraphQL validateBlueprint
 				// and MCP validate_bex_yml answer the same located refusal.
 				direct, surfaces := validationSurfaces(t, w.svc)(t, tc.manifest)
@@ -715,8 +731,12 @@ func TestEveryBlueprintApplyRefusesWhatValidateRefusesBeforeItWrites(t *testing.
 			} {
 				t.Run(apply.name, func(t *testing.T) {
 					w := newRefusedApplyWorkspace(t)
-					if err := apply.run(t, w); !refusedBy(tc.refusal, err) {
+					err := apply.run(t, w)
+					if !refusedBy(tc.refusal, err) {
 						t.Fatalf("%s = %v, want refused with %q", apply.name, err, tc.refusal)
+					}
+					if want := refusalText(err, sentence); sentence != "" && err.Error() != want {
+						t.Errorf("%s says %q, want validate's sentence %q", apply.name, err, want)
 					}
 				})
 			}

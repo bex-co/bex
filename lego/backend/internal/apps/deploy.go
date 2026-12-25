@@ -1156,7 +1156,7 @@ func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st p
 		return StackResult{}, err
 	}
 	if refused := hostReferenceProblems(st, existingServices); len(refused) > 0 {
-		return StackResult{}, refused[0].err
+		return StackResult{}, refused
 	}
 	// Pre-flight the env-groups + env-vars seams BEFORE any write (all-or-nothing):
 	// a manifest that uses envVarGroups/fromGroup or sync:false/generateValue but
@@ -1170,7 +1170,7 @@ func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st p
 	if refused, err := s.liveCopyProblems(ctx, st, existingServices, true); err != nil {
 		return StackResult{}, err
 	} else if len(refused) > 0 {
-		return StackResult{}, refused[0].err
+		return StackResult{}, refused
 	}
 	// A group this Blueprint applied and someone renamed since is the one the
 	// apply renames back and updates, never a second copy (w8/382). A taken
@@ -1654,7 +1654,7 @@ func (s *Service) applyStackEnvGroups(ctx context.Context, envGroups []parsedEnv
 		}
 		roll, err := s.EnvGroups.ApplyEnvGroup(ctx, g.name, g.literals, g.generates)
 		if err != nil {
-			err = fmt.Errorf("env group %q: %w", g.name, err)
+			err = blueprintResourceError{kind: BlueprintResourceEnvVarGroup, name: g.name, err: err}
 			tracker.fail(ctx, BlueprintResourceEnvVarGroup, g.name, err)
 			return rolls, moves, err
 		}
@@ -3040,7 +3040,7 @@ func (s *Service) validateBlueprintServices(ctx context.Context, st parsedStack,
 		// A host another site already serves is a manifest problem too (w8/055);
 		// the aggregate unwraps to its first error, so apply keeps the 409.
 		if !blueprintManifestProblem(err) {
-			return err // not a manifest problem; nothing to aggregate
+			return fmt.Errorf("service %q: %w", svc.req.Name, err) // not a manifest problem; nothing to aggregate
 		}
 		problems = append(problems, blueprintResourceError{kind: BlueprintResourceService, name: svc.req.Name, err: err})
 	}
@@ -3105,7 +3105,7 @@ func (s *Service) stackDomainQuotaProblem(ctx context.Context, st parsedStack, a
 			return nil, nil
 		}
 		return blueprintResourceErrors{{kind: BlueprintResourceService, name: svc.req.Name,
-			err: fmt.Errorf("service %q: %w", svc.req.Name, errCustomDomainLimit("this workspace", count, s.MaxCustomDomainsPerWorkspace))}}, nil
+			err: errCustomDomainLimit("this workspace", count, s.MaxCustomDomainsPerWorkspace)}}, nil
 	}
 	return nil, nil
 }
@@ -3238,7 +3238,7 @@ func liveStateCopy(consumer *parsedService, c stateCopy) error {
 
 func (s *Service) validateBlueprintService(ctx context.Context, svc parsedService, appsByName map[string]*appv1alpha1.App) error {
 	if current := appsByName[svc.req.Name]; current != nil {
-		if err := refuseServiceTypeChange(svc.req.Name, current.Spec.Type, svc.req.Type); err != nil {
+		if err := refuseServiceTypeChange(current.Spec.Type, svc.req.Type); err != nil {
 			return err
 		}
 	}
@@ -3248,21 +3248,18 @@ func (s *Service) validateBlueprintService(ctx context.Context, svc parsedServic
 		if errors.As(err, &free) {
 			err = fmt.Errorf("%w: %s", core.ErrBadRequest, blueprintFreePlanMessage(free.svcType))
 		}
-		return fmt.Errorf("service %q: %w", svc.req.Name, err)
+		return err
 	}
 	if err := s.validateNewSpecMaintenanceMode(ctx, svc.req.Name, desired); err != nil {
-		return fmt.Errorf("service %q: %w", svc.req.Name, err)
+		return err
 	}
 	if err := s.checkBlueprintServicePlanGates(ctx, desired, appsByName[svc.req.Name], svc.fields); err != nil {
-		return fmt.Errorf("service %q: %w", svc.req.Name, err)
+		return err
 	}
 	if err := s.previewBlueprintHosts(ctx, svc.req.Name, desired, appsByName[svc.req.Name], svc.fields); err != nil {
-		return fmt.Errorf("service %q: %w", svc.req.Name, err)
+		return err
 	}
-	if err := s.previewBlueprintChecksPass(ctx, svc, desired, appsByName[svc.req.Name]); err != nil {
-		return fmt.Errorf("service %q: %w", svc.req.Name, err)
-	}
-	return nil
+	return s.previewBlueprintChecksPass(ctx, svc, desired, appsByName[svc.req.Name])
 }
 
 // previewBlueprintChecksPass runs, read-only, the checksPass gate the sync
@@ -3369,15 +3366,45 @@ func (s *Service) checkPendingDomainClaims(ctx context.Context, probe *appv1alph
 }
 
 // blueprintResourceError ties a semantic-stage refusal to the declaration that
-// caused it, so validation can report a located entry per resource.
+// caused it, so validation can report a located entry per resource. It is the
+// one place a refusal is worded, for validation and every apply alike: err may
+// leave the resource unnamed and carry its class at any depth
+// (w34-routine/630).
 type blueprintResourceError struct {
 	kind BlueprintResourceKind
 	name string
 	err  error
 }
 
-func (e blueprintResourceError) Error() string { return e.err.Error() }
+// Error is the refusal's sentence behind its class, which a coded refusal
+// leaves to its code (ADR006).
+func (e blueprintResourceError) Error() string {
+	if blueprintRefusalCode(e.err) == "" {
+		for _, class := range []error{core.ErrBadRequest, core.ErrConflict} {
+			if errors.Is(e.err, class) {
+				return class.Error() + ": " + e.sentence()
+			}
+		}
+	}
+	return e.sentence()
+}
+
 func (e blueprintResourceError) Unwrap() error { return e.err }
+
+// sentence is the refusal as validation answers it: the resource named once,
+// and no class.
+func (e blueprintResourceError) sentence() string {
+	reason := e.reason()
+	if e.name == "" || strings.Contains(reason, strconv.Quote(e.name)) {
+		return reason
+	}
+	return fmt.Sprintf("%s %q: %s", blueprintKindNoun(e.kind), e.name, reason)
+}
+
+// reason is what err says, in the manifest's field names.
+func (e blueprintResourceError) reason() string {
+	return blueprintManifestCreateMessage(blueprintValidationMessage(e.err))
+}
 
 // blueprintResourceErrors is every independent per-resource refusal, in
 // parse order. As an error it reads and unwraps as the first, so apply
@@ -5066,21 +5093,21 @@ func classifyServiceEnv(overrides blueprintParseOverrides, a bexService) ([]appv
 	for i, e := range a.EnvVars {
 		if e.FromGroup != "" {
 			if err := validateGroupLink(e); err != nil {
-				return nil, serviceEnv{}, atEnvEntry(i, fmt.Errorf("%w: %s: %v", core.ErrBadRequest, a.Name, err))
+				return nil, serviceEnv{}, atEnvEntry(i, fmt.Errorf("%w: %v", core.ErrBadRequest, err))
 			}
 			se.groupLinks = append(se.groupLinks, e.FromGroup)
 			continue
 		}
 		if err := validateKeyedEnv(e); err != nil {
-			return nil, serviceEnv{}, atEnvEntry(i, fmt.Errorf("%w: %s envVars[%q]: %v", core.ErrBadRequest, a.Name, e.Key, err))
+			return nil, serviceEnv{}, atEnvEntry(i, fmt.Errorf("%w: envVars[%q]: %v", core.ErrBadRequest, e.Key, err))
 		}
 		// A malformed key is refused here, before any seed or CR write. The
 		// message carries the location the way every neighbouring Blueprint
 		// parse error does — the validation surface renders the error string,
 		// not a code.
 		if !core.ValidEnvKey(e.Key) {
-			return nil, serviceEnv{}, atEnvEntry(i, fmt.Errorf("%w: %s envVars[%q]: invalid environment variable name (%s)",
-				core.ErrBadRequest, a.Name, e.Key, core.EnvKeyRule))
+			return nil, serviceEnv{}, atEnvEntry(i, fmt.Errorf("%w: envVars[%q]: invalid environment variable name (%s)",
+				core.ErrBadRequest, e.Key, core.EnvKeyRule))
 		}
 		// Render ignores manual entries on updates. Exclude them before
 		// resolving seeds and sibling copies, including on new resources.
@@ -5096,14 +5123,14 @@ func classifyServiceEnv(overrides blueprintParseOverrides, a bexService) ([]appv
 			value, _ = overrides.envVarValue(a.Name, e.Key)
 		}
 		if !core.ValidEnvValue(value) {
-			return nil, serviceEnv{}, atEnvEntry(i, fmt.Errorf("%w: %s envVars[%q]: %s",
-				core.ErrBadRequest, a.Name, e.Key, core.EnvValueSentence(e.Key)))
+			return nil, serviceEnv{}, atEnvEntry(i, fmt.Errorf("%w: envVars[%q]: %s",
+				core.ErrBadRequest, e.Key, core.EnvValueSentence(e.Key)))
 		}
 		// A sync:false key without an answer yet is checked when the prompt is
 		// answered; only a value in hand is judged here.
 		if value != "" {
 			if err := core.CheckEnvValue(e.Key, value); err != nil {
-				return nil, serviceEnv{}, atEnvEntry(i, fmt.Errorf("%w: %s envVars[%q]: %s", core.ErrBadRequest, a.Name, e.Key, err))
+				return nil, serviceEnv{}, atEnvEntry(i, fmt.Errorf("%w: envVars[%q]: %s", core.ErrBadRequest, e.Key, err))
 			}
 		}
 		switch {
@@ -5663,8 +5690,8 @@ func (s *Service) updateStackServiceIntent(ctx context.Context, req CreateReques
 	// Per update, not per stack: a protection answer must not outlive a move
 	// this apply makes. The host index is the apply's (withHostClaimScope).
 	ctx = core.WithRequestMemo(ctx)
-	if err := refuseServiceTypeChange(req.Name, existing.Spec.Type, desired.Type); err != nil {
-		return AppView{}, err
+	if err := refuseServiceTypeChange(existing.Spec.Type, desired.Type); err != nil {
+		return AppView{}, blueprintResourceError{kind: BlueprintResourceService, name: req.Name, err: err}
 	}
 	if err := s.resolveBlueprintSwitchBranch(ctx, req, fields, existing, &desired); err != nil {
 		return AppView{}, err
@@ -5676,7 +5703,7 @@ func (s *Service) updateStackServiceIntent(ctx context.Context, req CreateReques
 	final := existing.DeepCopy()
 	specChanged, err := applyBlueprintServiceSpec(&final.Spec, desired, fields)
 	if err != nil {
-		return AppView{}, fmt.Errorf("%w: service %q %w", core.ErrBadRequest, req.Name, err)
+		return AppView{}, blueprintServiceResourceError(BlueprintResourceIR{Kind: BlueprintResourceService, Name: req.Name}, err)
 	}
 	if final.Spec.AutoDeploy != existing.Spec.AutoDeploy || final.Spec.AutoDeployTrigger != existing.Spec.AutoDeployTrigger {
 		// A Blueprint that changes auto-deploy by hand ends a rollback's switch-off.

@@ -384,7 +384,7 @@ func (r *stackReach) protected(ctx context.Context, res reachedResource) (bool, 
 }
 
 func (r *stackReach) refusal(ctx context.Context, res reachedResource) error {
-	what := fmt.Sprintf("%s %q in %s", blueprintOwnershipWording(res.kind), res.name, r.environmentName(ctx, res.environmentID))
+	what := fmt.Sprintf("%s %q in %s", blueprintKindNoun(res.kind), res.name, r.environmentName(ctx, res.environmentID))
 	var msg string
 	switch {
 	case !r.push:

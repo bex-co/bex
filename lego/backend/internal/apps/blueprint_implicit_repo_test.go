@@ -194,7 +194,7 @@ func TestImplicitRepositoryStaysRequiredToApply(t *testing.T) {
 	for kind, want := range map[string]string{
 		"docker": "one of repo or image is required",
 		"node":   "one of repo or image is required",
-		"static": "bad request: repo is required", // it takes no image
+		"static": `bad request: service "qa318-static": repo is required`, // it takes no image
 	} {
 		for _, nested := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/nested=%v", kind, nested), func(t *testing.T) {

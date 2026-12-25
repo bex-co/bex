@@ -19,7 +19,6 @@ package apps
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -149,7 +148,7 @@ func (s *Service) requireBlueprintPlacement(ctx context.Context, st parsedStack,
 	if err != nil || len(refused) == 0 {
 		return ctx, err
 	}
-	return ctx, fmt.Errorf("%s %q: %w", refused[0].kind, refused[0].name, refused[0].err)
+	return ctx, refused
 }
 
 // placementOf is a declared resource's current placement: whether it exists,

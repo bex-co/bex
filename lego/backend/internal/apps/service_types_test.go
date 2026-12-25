@@ -411,7 +411,7 @@ func TestBlueprintPlanRefusesEveryServiceTypeChange(t *testing.T) {
 		"static": `{name: w1, type: web, runtime: static, repo: https://github.com/acme/site, branch: main, buildCommand: make, staticPublishPath: dist}`,
 	}
 	const path = "services[1].type"
-	const want = `service "w1" type: ` + serviceTypeChangeRefusal
+	const want = `service "w1": type: ` + serviceTypeChangeRefusal
 	for source, live := range declared {
 		for target, entry := range declared {
 			t.Run(source+" to "+target, func(t *testing.T) {

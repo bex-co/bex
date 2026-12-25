@@ -214,7 +214,7 @@ func (f refusingActionResolver) PlanBlueprintResource(_ context.Context, resourc
 }
 
 // w36/m952 t004: each resource's refusal is returned together, reading as
-// the first under its resource's name, as the apply reported it; an error
+// the first under its resource's name, as the apply reports it; an error
 // that is no refusal stops the plan, behind any refusal found before it.
 func TestPlanBlueprintIRReturnsEveryRefusal(t *testing.T) {
 	ir := BlueprintIR{Resources: []BlueprintResourceIR{
@@ -229,7 +229,7 @@ func TestPlanBlueprintIRReturnsEveryRefusal(t *testing.T) {
 	if !errors.As(err, &refused) || len(refused) != 2 || refused[0].name != "db" || refused[1].name != "web" {
 		t.Fatalf("PlanBlueprintIR = %v (%+v), want db's and web's refusals", err, refused)
 	}
-	if want := `plan postgres "db": db refused`; err.Error() != want || !errors.Is(err, dbErr) {
+	if want := `database "db": db refused`; err.Error() != want || !errors.Is(err, dbErr) {
 		t.Fatalf("error reads %q, want %q unwrapping to the first refusal", err, want)
 	}
 

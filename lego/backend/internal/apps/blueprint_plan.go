@@ -810,17 +810,17 @@ func (e *BlueprintFieldConflictError) Error() string {
 
 const serviceTypeChangeRefusal = "a service's type cannot be changed after it is created; delete the service and create it again to change its type"
 
-// refuseServiceTypeChange refuses a file that declares another type for the
-// existing service name. Render's Blueprint spec: "You can't modify this value
+// refuseServiceTypeChange refuses a file that declares another type for an
+// existing service. Render's Blueprint spec: "You can't modify this value
 // after creation." Said in product words, not the App rule's (w8/279).
 // Validation and the plan ask first, since their other checks judge the service
 // as the type declared (w34-routine/627); the service's own write asks again,
 // for one made since the plan.
-func refuseServiceTypeChange(name, current, declared string) error {
+func refuseServiceTypeChange(current, declared string) error {
 	if effectiveType(current) == effectiveType(declared) {
 		return nil
 	}
-	return fmt.Errorf("%w: service %q %w", core.ErrBadRequest, name, &BlueprintFieldConflictError{Path: "type", Message: serviceTypeChangeRefusal})
+	return fmt.Errorf("%w: %w", core.ErrBadRequest, &BlueprintFieldConflictError{Path: "type", Message: serviceTypeChangeRefusal})
 }
 
 // ApplyBlueprintDatabaseSpec applies only declared database fields. Its
@@ -958,17 +958,17 @@ func blueprintDatabaseAdmissionConflict(err error, fields map[string]BlueprintFi
 	return &BlueprintFieldConflictError{Path: field, Message: err.Error()}
 }
 
-// blueprintServiceResourceError is a service's field conflict as a refusal
-// of the file: a bad request naming the service, which keeps the conflict's
-// field path reachable. Unclassified, it would answer 500 (w8/279).
+// blueprintServiceResourceError is the field conflict of a service, or of a
+// build source, as a refusal of the file: a bad request that keeps the
+// conflict's field path reachable. Unclassified, it would answer 500 (w8/279).
 func blueprintServiceResourceError(resource BlueprintResourceIR, err error) blueprintResourceErrors {
 	return blueprintResourceErrors{{kind: resource.Kind, name: resource.Name,
-		err: fmt.Errorf("%w: service %q %w", core.ErrBadRequest, resource.Name, err)}}
+		err: fmt.Errorf("%w: %w", core.ErrBadRequest, err)}}
 }
 
 func blueprintDatabaseResourceError(name string, err error) blueprintResourceErrors {
 	return blueprintResourceErrors{{kind: BlueprintResourcePostgres, name: name,
-		err: fmt.Errorf("%w: database %q %s", core.ErrBadRequest, name, err)}}
+		err: fmt.Errorf("%w: %s", core.ErrBadRequest, err)}}
 }
 
 // The stateless plan fallback still validates creation capacity. Stateful plans
