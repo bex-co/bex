@@ -8,11 +8,11 @@
 
 ## Inbox
 
-- [ ] **010** — [`TestAServicesHistoryIsListedOnce` fails when the Docker VM's clock is tens of milliseconds off the host's](010.md) (~45m) ← found shipping w27/m1139, 2026-12-24; it can fail the ship gate of any backend push made on a Mac
 - [ ] **011** — [A Postgres's Metrics page draws its charts at full width while loading, then opens the event timeline beside them](011.md) (~45m) ← found by w27/m1141, 2026-12-25; its frame lacks the timeline and two toolbar buttons
 
 ## Closed
 
+- [x] **010** — [`TestAServicesHistoryIsListedOnce` fails when the Docker VM's clock is tens of milliseconds off the host's](done/010.md) (~45m) ← found shipping w27/m1139, 2026-12-24 — **DONE 2026-12-25**: the test waits out the difference between the two clocks before each step, and passes 10 of 10 with the VM's clock 90 ms ahead and 10 of 10 with it 90 ms behind; production's clocks agree to about a millisecond, too close to misorder a service's Events page
 - [x] **m1141** — [Eight dashboard pages and their loading frames draw from one layout](done/m1141/README.md) (9 tasks) ← from `/pm-brainstorm biggest opportunities for simplification`, 2026-12-24, item 5 — **DONE 2026-12-25**: a section added to a page's list is in its loading frame, one written beside the list fails a test, and `route-skeletons.tsx` went from 5,071 to 3,869 lines with a limit
 - [x] **m1138** — [The dashboard's generated GraphQL code is built, not committed](done/m1138/README.md) (6 tasks) ← from `/pm-brainstorm biggest opportunities for simplification`, 2026-12-24, item 2 — **DONE 2026-12-25** (`bf0961c7c3`): git holds only the tests of `dashboard/src/graphql/`, and every command and the image build generate the rest from the backend's schema; production serves an image built that way, and its signed-in pages load their data without an error
 - [x] **m1139** — [An API action's OAuth scope and key permission are declared once, for REST, GraphQL and MCP](done/m1139/README.md) (8 tasks) ← from `/pm-brainstorm biggest opportunities for simplification`, 2026-12-24, item 3 — **DONE 2026-12-24**: the 1,256 operations are 428 rows of one table, each action with its three surfaces side by side, and every caller is answered as before; an operation without a row, and surfaces that differ without a reason, fail a test that names them

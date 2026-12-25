@@ -152,8 +152,24 @@ func TestAServicesHistoryIsListedOnce(t *testing.T) {
 	}
 	go srv.GitWebhook().RunInbox(ctx)
 
+	// Postgres dates a deploy's events and bex-api the rest, and the feed is
+	// ordered by those dates. A Docker VM's clock can be further off the host's
+	// than a step takes, so gap waits out the difference: whichever clock dates
+	// them, the next step's events are newer than the last one's (w27/010).
+	gap := func() {
+		t.Helper()
+		var db time.Time
+		asked := time.Now()
+		if err := pool.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&db); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(max(db.Sub(asked), time.Since(db)) + time.Millisecond)
+	}
 	call := func(method, path, body string, want int, into any) string {
 		t.Helper()
+		if method != http.MethodGet {
+			gap()
+		}
 		req := httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer token")
 		req.Header.Set("Content-Type", "application/json")
@@ -191,6 +207,7 @@ func TestAServicesHistoryIsListedOnce(t *testing.T) {
 		if err := cl.List(ctx, &apps, client.MatchingLabels{store.LabelAppID: created.Service.ID}); err != nil || len(apps.Items) != 1 {
 			t.Fatalf("%d Apps, %v", len(apps.Items), err)
 		}
+		gap()
 		status(&apps.Items[0])
 		if err := cl.Status().Update(ctx, &apps.Items[0]); err != nil {
 			t.Fatal(err)
@@ -259,6 +276,7 @@ func TestAServicesHistoryIsListedOnce(t *testing.T) {
 		`"head_commit":{"id":"` + commit + `","url":"https://github.com/acme/history-fixture/commit/` + commit + `","message":"docs [skip render]"},"commits":[]}`
 	mac := hmac.New(sha256.New, []byte(pushKey))
 	mac.Write([]byte(push))
+	gap()
 	for range 2 {
 		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/webhooks/git", strings.NewReader(push))
 		req.Header.Set("X-Hub-Signature-256", "sha256="+hex.EncodeToString(mac.Sum(nil)))
