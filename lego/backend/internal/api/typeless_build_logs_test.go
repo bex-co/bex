@@ -165,7 +165,7 @@ func (s stubLoki) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func TestATypelessLogReadCarriesTheDeploysBuildLinesAsRendersDoes(t *testing.T) {
-	at := currentHour().Add(-30 * time.Minute)
+	at := settledHour()
 	ws, srvID, depID := "tea-a", ids.New(ids.Service), ids.New(ids.Deploy)
 	buildID, _ := ids.Rekind(ids.Build, depID) // the deploy's build (w6/m1167)
 	app := &appv1alpha1.App{

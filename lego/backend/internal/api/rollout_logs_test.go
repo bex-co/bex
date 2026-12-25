@@ -48,7 +48,7 @@ import (
 // instance=` lists none of them. This drives it through NewServer, Render's
 // OpenAPI validator, the Loki query builders, GraphQL and MCP.
 func TestARolloutsAndACronJobsPlatformLinesReadAsRendersDo(t *testing.T) {
-	at := currentHour().Add(-30 * time.Minute)
+	at := settledHour()
 	ws, srvID, crnID, depID := "tea-a", ids.New(ids.Service), ids.New(ids.CronJob), ids.New(ids.Deploy)
 	buildID, _ := ids.Rekind(ids.Build, depID) // the deploy's build (w6/m1167)
 	web := &appv1alpha1.App{
