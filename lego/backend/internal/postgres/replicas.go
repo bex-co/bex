@@ -144,9 +144,7 @@ func (s *Service) renameReadReplica(ctx context.Context, id, name string, dryRun
 		if renamed = cur.Spec.ReadReplicas[i].Name != name; !renamed {
 			return false, nil
 		}
-		before := cur.DeepCopy()
 		cur.Spec.ReadReplicas[i].Key, cur.Spec.ReadReplicas[i].Name = key, name
-		markRestartFree(before, cur)
 		return true, nil
 	})
 	if err != nil {

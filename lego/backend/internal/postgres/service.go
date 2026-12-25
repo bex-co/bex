@@ -718,20 +718,18 @@ func joinIdentifier(stem, suffix string, limit int, prefix bool) string {
 const annotationRestartFreeGeneration = core.AnnotationRestartFreeGeneration
 
 // restartFreePending reports a Ready database whose only unobserved
-// generation is one bex-api wrote as restart-free.
+// generations are ones bex-api wrote as restart-free.
 func restartFreePending(d *appv1alpha1.Database) bool {
-	marked, ok := d.Annotations[annotationRestartFreeGeneration]
-	return ok && marked == strconv.FormatInt(d.Generation, 10) && d.Status.Phase == appv1alpha1.DBPhaseReady &&
-		core.DatastoreReadyStatus(d.Status.Conditions, d.Generation-1) == core.DatastoreAvailable
+	return d.Status.Phase == appv1alpha1.DBPhaseReady && core.RestartFreePending(d, d.Status.Conditions)
 }
 
-// markRestartFree records, on the write itself, whether the generation it
+// MarkRestartFree records, on the write itself, whether the generation it
 // lands at restarts nothing: only the display name, the three allow-list
 // layers (own, environment, workspace) or external access change. Anything
 // else — plan, version, storage, parameters, HA, pooler, users, suspend, a
 // restart stamp — keeps config_restart until served (w4/m137). A write that
 // leaves the spec alone bumps no generation, so it marks nothing.
-func markRestartFree(before, after *appv1alpha1.Database) {
+func MarkRestartFree(before, after *appv1alpha1.Database) {
 	if apiequality.Semantic.DeepEqual(after.Spec, before.Spec) {
 		return
 	}
@@ -747,7 +745,7 @@ func markRestartFree(before, after *appv1alpha1.Database) {
 		delete(after.Annotations, annotationRestartFreeGeneration)
 		return
 	}
-	metav1.SetMetaDataAnnotation(&after.ObjectMeta, annotationRestartFreeGeneration, strconv.FormatInt(before.Generation+1, 10))
+	core.MarkRestartFree(after)
 }
 
 // storageFullRecorded reports a database the operator has a full-storage
@@ -2971,7 +2969,7 @@ func (s *Service) patchDatabaseObj(ctx context.Context, d *appv1alpha1.Database,
 		// a plain merge patch, not KV's optimistic-locked one: a write that
 		// raced in between makes the mark name a stale generation, which
 		// restartFreePending then simply does not match — the safe direction.
-		markRestartFree(before, d)
+		MarkRestartFree(before, d)
 		resourcemeta.Touch(d, s.Now())
 	}
 	if err := s.PatchObject(ctx, d, patch, dryRun); err != nil {
@@ -3033,6 +3031,7 @@ func (s *Service) retryDatabaseOptimisticPatch(
 			*d = *cur
 			return nil
 		}
+		MarkRestartFree(before, cur)
 		if touch {
 			resourcemeta.Touch(cur, s.Now())
 		}
@@ -3141,13 +3140,14 @@ func applyProjectID(d *appv1alpha1.Database, projectID string) bool {
 }
 
 func (s *Service) setProjectID(ctx context.Context, d *appv1alpha1.Database, projectID string) error {
-	patch := client.MergeFromWithOptions(d.DeepCopy(), client.MergeFromWithOptimisticLock{})
+	before := d.DeepCopy()
 	if !applyProjectID(d, projectID) {
 		return nil
 	}
-	// A concurrent assignment must conflict, never lose its environment or rules.
+	MarkRestartFree(before, d)
 	resourcemeta.Touch(d, s.Now())
-	return s.Client.Patch(ctx, d, patch)
+	// A concurrent assignment must conflict, never lose its environment or rules.
+	return s.Client.Patch(ctx, d, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}))
 }
 
 // SetEnvironmentIPAllowList projects (or, with nil, clears) the environment
@@ -3297,10 +3297,11 @@ func applyEnvironmentID(d *appv1alpha1.Database, environmentID string) bool {
 }
 
 func (s *Service) setEnvironmentID(ctx context.Context, d *appv1alpha1.Database, environmentID string) error {
-	patch := client.MergeFromWithOptions(d.DeepCopy(), client.MergeFromWithOptimisticLock{})
+	before := d.DeepCopy()
 	if !applyEnvironmentID(d, environmentID) {
 		return nil
 	}
+	MarkRestartFree(before, d)
 	resourcemeta.Touch(d, s.Now())
-	return s.Client.Patch(ctx, d, patch)
+	return s.Client.Patch(ctx, d, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}))
 }

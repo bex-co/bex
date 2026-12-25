@@ -238,7 +238,7 @@ func TestARestartFreeChangeReadsAvailable(t *testing.T) {
 		tc.before.Generation = 7
 		after := tc.before.DeepCopy()
 		tc.patch.apply(after)
-		markRestartFree(tc.before, after)
+		MarkRestartFree(tc.before, after)
 		if got := after.Annotations[annotationRestartFreeGeneration] == "8"; got != tc.marked {
 			t.Errorf("%s: marked %v, want %v (%v)", name, got, tc.marked, after.Annotations)
 		}
@@ -254,7 +254,7 @@ func TestARestartFreeChangeReadsAvailable(t *testing.T) {
 	same.Generation = 7
 	after := same.DeepCopy()
 	KeyValuePatch{IPAllowList: &[]core.IPAllowListEntry{{CIDRBlock: "203.0.113.7/32"}}}.apply(after)
-	markRestartFree(same, after)
+	MarkRestartFree(same, after)
 	if marked, ok := after.Annotations[annotationRestartFreeGeneration]; ok {
 		t.Errorf("an unchanged save marked generation %s restart-free", marked)
 	}

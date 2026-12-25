@@ -20,7 +20,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strconv"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -136,14 +135,7 @@ func StampWorkspaceIPLayer(resource client.Object, layer []string) bool {
 		return false
 	}
 	*carried = slices.Clone(layer)
-	if _, ok := resource.(*appv1alpha1.App); !ok {
-		annotations := resource.GetAnnotations()
-		if annotations == nil {
-			annotations = map[string]string{}
-		}
-		annotations[AnnotationRestartFreeGeneration] = strconv.FormatInt(resource.GetGeneration()+1, 10)
-		resource.SetAnnotations(annotations)
-	}
+	MarkRestartFree(resource)
 	return true
 }
 

@@ -126,10 +126,9 @@ func TestDatastoreMembershipAuthorizedEmptyReplacementClears(t *testing.T) {
 					annotations = map[string]string{}
 				}
 				annotations[resourcemeta.UpdatedAtAnnotation] = got[i].GetAnnotations()[resourcemeta.UpdatedAtAnnotation]
-				if _, kv := want.(*appv1alpha1.KeyValue); kv {
-					// Dropping the environment's rules restarts no Key Value (w4/451).
-					annotations["app.bex.co/restart-free-generation"] = strconv.FormatInt(previous.GetGeneration()+1, 10)
-				}
+				// Dropping the environment's rules restarts neither kind (w4/451,
+				// w34-routine/638).
+				annotations[core.AnnotationRestartFreeGeneration] = strconv.FormatInt(previous.GetGeneration()+1, 10)
 				want.SetAnnotations(annotations)
 				if !reflect.DeepEqual(got[i], want) {
 					t.Errorf("empty replacement failed to clear membership while preserving own rules: got=%+v want=%+v", got[i], want)

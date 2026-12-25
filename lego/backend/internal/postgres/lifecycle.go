@@ -182,9 +182,7 @@ func (s *Service) Restart(ctx context.Context, name string) (PostgresView, error
 			if idx < 0 {
 				return false, core.NotFound("Postgres")
 			}
-			before := cur.DeepCopy()
 			cur.Spec.ReadReplicas[idx].RestartedAt = monotonicTimestamp(s.Now(), cur.Spec.ReadReplicas[idx].RestartedAt)
-			markRestartFree(before, cur)
 			return true, nil
 		})
 		if err == nil {

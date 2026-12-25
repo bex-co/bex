@@ -219,7 +219,10 @@ func (p *datastorePlacementRepair) repair(ctx context.Context, obj client.Object
 	if clearEnvironment {
 		delete(labels, core.LabelEnvironment)
 		delete(labels, core.LabelNetworkIsolation)
-		*layer = nil
+		if len(*layer) > 0 {
+			*layer = nil
+			core.MarkRestartFree(obj)
+		}
 	}
 	// Comparing resourceVersion makes a concurrent valid reassignment win.
 	// The next pass re-reads both labels and groupings before trying again.

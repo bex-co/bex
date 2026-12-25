@@ -50,11 +50,13 @@ func (r MemberRules) Equal(other MemberRules) bool {
 }
 
 // Stamp gives member, a service, Postgres or Key Value of environment
-// environmentID, the rules, and reports whether that changed it.
+// environmentID, the rules, and reports whether that changed it. The write
+// restarts nothing, and says so on a datastore whose IP rules it changes.
 func (r MemberRules) Stamp(member client.Object, environmentID string) bool {
 	changed := core.SetLabel(member, core.LabelNetworkIsolation, core.WithNetworkIsolation(environmentID, r.Isolated))
 	if layer := environmentLayer(member); !slices.Equal(*layer, r.IPLayer) {
 		*layer = slices.Clone(r.IPLayer)
+		core.MarkRestartFree(member)
 		return true
 	}
 	return changed

@@ -6858,20 +6858,21 @@ func (s *Service) applyDatabase(ctx context.Context, db parsedDatabase, assignme
 		if err != nil {
 			return StackDatabaseView{}, err
 		}
-		fromPlan := existing.Spec.Plan
+		before := existing.DeepCopy()
 		if specChanged {
 			existing.Spec = next.Spec
 			existing.Annotations = next.Annotations
-			postgres.SyncFreeClock(fromPlan, existing, s.Now())
+			postgres.SyncFreeClock(before.Spec.Plan, existing, s.Now())
 		}
 		if groupingChanged {
 			existing.Spec.EnvironmentIPAllowList = core.ApplyGrouping(existing, assignment)
 		}
+		postgres.MarkRestartFree(before, existing)
 		resourcemeta.Touch(existing, s.Now())
 		// A move onto the free plan is checked here as SetPlan checks it, under
 		// the tenant lock with the write: the plan judged the whole file, and
 		// this catches a free database another writer made since.
-		claimsFree := existing.Spec.Plan == core.FreePlanID && fromPlan != core.FreePlanID
+		claimsFree := existing.Spec.Plan == core.FreePlanID && before.Spec.Plan != core.FreePlanID
 		if err := core.WithFreeSlotLock(ctx, s.Workspace, tenantID, claimsFree, func() error {
 			if claimsFree {
 				if err := postgres.CheckFreeLimit(ctx, s.Base, tenantID, existing.Name, core.FreePlanID); err != nil {
@@ -6980,12 +6981,14 @@ func (s *Service) applyKeyValue(ctx context.Context, kv parsedKeyValue, assignme
 		if err != nil {
 			return StackKeyValueView{}, err
 		}
+		before := existing.DeepCopy()
 		if specChanged {
 			existing.Spec = next
 		}
 		if groupingChanged {
 			existing.Spec.EnvironmentIPAllowList = core.ApplyGrouping(existing, assignment)
 		}
+		keyvalue.MarkRestartFree(before, existing)
 		resourcemeta.Touch(existing, s.Now())
 		// A move onto the free plan is checked here as the patch plan change
 		// checks it, under the tenant lock with the write: the plan judged

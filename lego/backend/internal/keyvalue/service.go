@@ -364,23 +364,21 @@ func ServedStatus(kv *appv1alpha1.KeyValue) string {
 // with the postgres service.
 const annotationRestartFreeGeneration = core.AnnotationRestartFreeGeneration
 
-// restartFreePending reports a Ready store whose only unobserved generation is
-// one bex-api wrote as restart-free. The operator keeps a serving store Ready
-// while it rewrites the connection Secret for an access flip, so that pass
-// reads available too.
+// restartFreePending reports a Ready store whose only unobserved generations
+// are ones bex-api wrote as restart-free. The operator keeps a serving store
+// Ready while it rewrites the connection Secret for an access flip, so that
+// pass reads available too.
 func restartFreePending(kv *appv1alpha1.KeyValue) bool {
-	marked, ok := kv.Annotations[annotationRestartFreeGeneration]
-	return ok && marked == strconv.FormatInt(kv.Generation, 10) && kv.Status.Phase == appv1alpha1.KVPhaseReady &&
-		core.DatastoreReadyStatus(kv.Status.Conditions, kv.Generation-1) == core.DatastoreAvailable
+	return kv.Status.Phase == appv1alpha1.KVPhaseReady && core.RestartFreePending(kv, kv.Status.Conditions)
 }
 
-// markRestartFree records, on the write itself, whether the generation it
+// MarkRestartFree records, on the write itself, whether the generation it
 // lands at restarts nothing: only the name, the allow-list, the environment's
 // and the workspace's allow-list layers (the SNI proxy's, w4/451, w9/m388),
 // the eviction policy (applied at runtime, w4/m330) or external access
 // change, and turning access on does not add the listener. A write that
 // leaves the spec alone bumps no generation, so it marks nothing.
-func markRestartFree(before, after *appv1alpha1.KeyValue) {
+func MarkRestartFree(before, after *appv1alpha1.KeyValue) {
 	if apiequality.Semantic.DeepEqual(after.Spec, before.Spec) {
 		return
 	}
@@ -395,7 +393,7 @@ func markRestartFree(before, after *appv1alpha1.KeyValue) {
 		delete(after.Annotations, annotationRestartFreeGeneration)
 		return
 	}
-	metav1.SetMetaDataAnnotation(&after.ObjectMeta, annotationRestartFreeGeneration, strconv.FormatInt(before.Generation+1, 10))
+	core.MarkRestartFree(after)
 }
 
 func kvView(kv *appv1alpha1.KeyValue) KeyValueView {
@@ -1147,7 +1145,7 @@ func (s *Service) setProjectID(ctx context.Context, kv *appv1alpha1.KeyValue, pr
 	if !applyProjectID(kv, projectID) {
 		return nil
 	}
-	markRestartFree(before, kv)
+	MarkRestartFree(before, kv)
 	resourcemeta.Touch(kv, s.Now())
 	return s.Client.Patch(ctx, kv, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}))
 }
@@ -1311,7 +1309,7 @@ func (s *Service) setEnvironmentID(ctx context.Context, kv *appv1alpha1.KeyValue
 	if !applyEnvironmentID(kv, environmentID) {
 		return nil
 	}
-	markRestartFree(before, kv)
+	MarkRestartFree(before, kv)
 	resourcemeta.Touch(kv, s.Now())
 	return s.Client.Patch(ctx, kv, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}))
 }
@@ -1782,7 +1780,7 @@ func (s *Service) patchKeyValueRetrying(ctx context.Context, kv *appv1alpha1.Key
 			return false, err
 		}
 		if !dryRun {
-			markRestartFree(before, kv)
+			MarkRestartFree(before, kv)
 			resourcemeta.Touch(kv, s.Now())
 		}
 		err = s.PatchObject(ctx, kv, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}), dryRun)

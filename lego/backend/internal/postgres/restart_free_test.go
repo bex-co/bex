@@ -89,7 +89,7 @@ func TestARestartFreePostgresChangeReadsAvailable(t *testing.T) {
 		before.Spec.IPAllowList = core.AllowListToSpec(rules)
 		after := before.DeepCopy()
 		tc.patch.apply(after)
-		markRestartFree(before, after)
+		MarkRestartFree(before, after)
 		if got := after.Annotations[annotationRestartFreeGeneration] == "8"; got != tc.marked {
 			t.Errorf("%s: marked %v, want %v (%v)", name, got, tc.marked, after.Annotations)
 		}
@@ -102,7 +102,7 @@ func TestARestartFreePostgresChangeReadsAvailable(t *testing.T) {
 	same.Spec.IPAllowList = core.AllowListToSpec(rules)
 	after := same.DeepCopy()
 	PostgresPatch{IPAllowList: &rules}.apply(after)
-	markRestartFree(same, after)
+	MarkRestartFree(same, after)
 	if marked, ok := after.Annotations[annotationRestartFreeGeneration]; ok {
 		t.Errorf("an unchanged save marked generation %s restart-free", marked)
 	}
@@ -132,6 +132,37 @@ func TestUpdatePostgresMarksRestartFreeWrites(t *testing.T) {
 		}
 		if got := stored.Annotations[annotationRestartFreeGeneration] == "4"; got != tc.marked {
 			t.Errorf("%s: stored marked %v, want %v (%v)", name, got, tc.marked, stored.Annotations)
+		}
+	}
+}
+
+// w34-routine/638: every write of a placement that takes an environment's IP
+// rules along marks its generation, as the Key Value's do (w4/451). One that
+// changes labels alone adds no generation, and marks none.
+func TestAPlacementThatDropsRulesIsRestartFree(t *testing.T) {
+	ctx := ctxAs("user-a")
+	for name, write := range map[string]func(svc *Service, id string) error{
+		"project":            func(svc *Service, id string) error { return svc.SetProjectID(ctx, id, "env-a", "prj-b") },
+		"project cleared":    func(svc *Service, id string) error { return svc.ClearProjectID(ctx, id, "prj-a") },
+		"environment":        func(svc *Service, id string) error { return svc.SetEnvironmentID(ctx, id, "env-a", "env-b") },
+		"environment left":   func(svc *Service, id string) error { return svc.ClearEnvironmentID(ctx, id, "env-a") },
+		"ungrouped":          func(svc *Service, id string) error { return svc.Ungroup(ctx, id, "env-a") },
+		"environment's rule": func(svc *Service, id string) error { return svc.SetEnvironmentIPAllowList(ctx, id, "env-a", nil) },
+	} {
+		for _, layer := range [][]string{{"198.51.100.0/24"}, nil} {
+			d := placementResource()
+			d.Generation, d.Spec.EnvironmentIPAllowList = 4, layer
+			svc, cl := newService(d)
+			if err := write(svc, d.Name); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			want := ""
+			if layer != nil {
+				want = "5"
+			}
+			if got := readPlacement(t, cl).Annotations[annotationRestartFreeGeneration]; got != want {
+				t.Errorf("%s, carrying %v: marked generation %q, want %q", name, layer, got, want)
+			}
 		}
 	}
 }

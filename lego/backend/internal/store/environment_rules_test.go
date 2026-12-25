@@ -19,6 +19,7 @@ package store
 import (
 	"context"
 	"slices"
+	"strconv"
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -150,6 +151,16 @@ func TestAPassRepairsOnlyMembersThatEnforceOtherRules(t *testing.T) {
 				}
 				if written := after.GetResourceVersion() != before.GetResourceVersion(); written != tc.repaired {
 					t.Errorf("written = %v, want %v", written, tc.repaired)
+				}
+				// New rules restart nothing, and a datastore says so
+				// (w34-routine/638). A change of labels alone adds no
+				// generation, and a mark on it would hide the next restart.
+				mark := ""
+				if kind != "service" && !slices.Equal(layer, tc.layer) {
+					mark = strconv.FormatInt(before.GetGeneration()+1, 10)
+				}
+				if got := after.GetAnnotations()[core.AnnotationRestartFreeGeneration]; got != mark {
+					t.Errorf("marks generation %q as restarting nothing, want %q", got, mark)
 				}
 				if again := passed(t, r, cl, after); again.GetResourceVersion() != after.GetResourceVersion() {
 					t.Error("the next pass wrote it again")

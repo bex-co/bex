@@ -173,6 +173,10 @@ func TestReconcileDatastorePlacement(t *testing.T) {
 				if len(own) != 1 || own[0].CIDR != "203.0.113.0/24" || own[0].Description != "resource-owned" {
 					t.Fatalf("own layer changed: %v", own)
 				}
+				// Losing the environment's rules restarts nothing (w34-routine/638).
+				if marked := obj.GetAnnotations()[core.AnnotationRestartFreeGeneration] != ""; marked != tc.clearLayer {
+					t.Errorf("marked restart-free = %v, want %v", marked, tc.clearLayer)
+				}
 				rv := obj.GetResourceVersion()
 				_ = r.ReconcileOnce(t.Context())
 				if err := cl.Get(t.Context(), client.ObjectKeyFromObject(obj), obj); err != nil {

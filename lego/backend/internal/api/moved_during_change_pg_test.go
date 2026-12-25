@@ -18,6 +18,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
@@ -27,9 +28,11 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/rendertest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -306,6 +309,59 @@ func (f *duringChange) placedIn(t *testing.T, kind, id string) string {
 	return ""
 }
 
+// datastore is the Postgres or Key Value id of kind, nil for a service.
+func (f *duringChange) datastore(t *testing.T, kind, id string) client.Object {
+	t.Helper()
+	var obj client.Object
+	switch kind {
+	case "Postgres":
+		obj = &appv1alpha1.Database{}
+	case "Key Value":
+		obj = &appv1alpha1.KeyValue{}
+	default:
+		return nil
+	}
+	if err := f.cl.Get(t.Context(), client.ObjectKey{Namespace: f.project.TenantID, Name: id}, obj); err != nil {
+		t.Fatal(err)
+	}
+	return obj
+}
+
+// served makes datastore id of kind Ready, its operator having seen all of it.
+func (f *duringChange) served(t *testing.T, kind, id string) {
+	t.Helper()
+	obj := f.datastore(t, kind, id)
+	if obj == nil {
+		return
+	}
+	rendertest.DatastoreServes(obj)
+	if err := f.cl.Update(t.Context(), obj); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// assertAvailable checks that datastore id of kind, which served saw before its
+// last write, still reads available after it (w34-routine/638).
+func (f *duringChange) assertAvailable(t *testing.T, kind, id string) {
+	t.Helper()
+	obj := f.datastore(t, kind, id)
+	if obj == nil {
+		return
+	}
+	path := "/v1/postgres/"
+	if kind == "Key Value" {
+		path = "/v1/key-value/"
+	}
+	rec := do(t, f.other, http.MethodGet, path+id, testToken, "")
+	var read struct{ Status string }
+	if err := json.Unmarshal(rec.Body.Bytes(), &read); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("%s = %d %s", path+id, rec.Code, rec.Body)
+	}
+	if read.Status != core.DatastoreAvailable || obj.GetGeneration() == 0 {
+		t.Errorf("the %s reads %s at generation %d, last seen at 0; want available at a later one", kind, read.Status, obj.GetGeneration())
+	}
+}
+
 // steppedProjector is the projector's store, which knows one service and takes
 // a step around each read that a move or a change of settings could make stale.
 type steppedProjector struct {
@@ -408,7 +464,9 @@ func TestAPassGivesAMemberItsEnvironmentsRulesPG(t *testing.T) {
 						case <-time.After(300 * time.Millisecond):
 						}
 					}}
-					pass := store.NewReconciler(f.steps.cluster(f.cl), steppedProjector{store.NewPGStore(pool), f.steps, id})
+					f.served(t, kind, id)
+					cl := interceptor.NewClient(f.cl.(client.WithWatch), rendertest.DatastorePatches())
+					pass := store.NewReconciler(f.steps.cluster(cl), steppedProjector{store.NewPGStore(pool), f.steps, id})
 					err = pass.ReconcileOnce(t.Context())
 					when := fmt.Sprintf("%s at step %d of %d", what, at, last)
 					if at == 0 { // undisturbed
@@ -416,6 +474,7 @@ func TestAPassGivesAMemberItsEnvironmentsRulesPG(t *testing.T) {
 						if err != nil {
 							t.Fatal(err)
 						}
+						f.assertAvailable(t, kind, id)
 					} else if err := <-interrupted; err != nil {
 						t.Fatalf("%s: %v", when, err)
 					}
