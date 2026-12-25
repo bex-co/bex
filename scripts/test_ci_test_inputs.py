@@ -219,6 +219,20 @@ class Repo(Throwaway):
         self.write(WORKFLOW, workflow(["dashboard/**", "lego/backend/pricing.yaml", ".github/**"]))
         self.assertEqual(self.run_check({"lego/backend/fixture.go": "x"}), [], "a glob lists the workflow too")
 
+    def test_a_listed_file_that_is_gone_fails(self):
+        self.write(WORKFLOW, workflow(["dashboard/**", "lego/backend/*.yaml", "none/*.md", "!none/gone.md",
+                                       "lego/backend/gone.go", WORKFLOW]))
+        problems = self.run_check({"lego/backend/fixture.go": "a sample path"})
+        self.assertEqual([p.split("paths list ")[1].split(",")[0] for p in problems],
+                         ["!none/gone.md", "lego/backend/gone.go"], "a glob may match nothing yet")
+        # The push that removes it is the one to check.
+        out = io.StringIO()
+        with mock.patch.dict(cti.SUITES, {WORKFLOW: cti.Suite(("dashboard",))}, clear=True), \
+                mock.patch("sys.stdin", io.StringIO("lego/backend/gone.go\nlego/backend/other.go\n")), \
+                contextlib.redirect_stdout(out):
+            self.assertEqual(cti.main(["--repo", str(self.repo), "--affected"]), 0)
+        self.assertEqual(out.getvalue().split(), ["lego/backend/gone.go"])
+
     def test_only_a_filtered_event_can_miss_a_read(self):
         ignored = {"lego/backend/fixture.go": "a sample path"}
         listed = '    paths:\n      - "dashboard/**"\n      - "' + WORKFLOW + '"\n'

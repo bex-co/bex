@@ -77,12 +77,13 @@
 # Leg extra/aal2: a client with no consent page waits for the second factor the
 # browser's session owes.
 #
-# Hydra runs with production's two client settings (hydra.values.yaml): the
-# public registration endpoint is off and outgoing calls reach public addresses
+# Hydra and Kratos run production's images. Hydra's settings are
+# hydra.values.yaml's but for the URLs, the database and the secrets; Kratos's
+# identity schema, sign-in methods, login hooks and session policy are
+# kratos.values.yaml's. So a change to either file is tested here. Production's
+# Hydra has the public registration endpoint off and reaches public addresses
 # only. Leg 6 checks both, and the script's own test clients are created through
-# the admin API, as the operator creates every OAuth client. Hydra also has
-# production's refresh grace period: VS Code refreshes once per request it has in
-# flight.
+# the admin API, as the operator creates every OAuth client.
 #
 # Since w7/m426: a leg after the test user exists proves an API key is a bearer
 # token against a real Hydra (docs/ADR012-auth.md §8e). A signed-in person mints
@@ -97,26 +98,29 @@
 # internal RPC serialization to reverse-engineer.
 #
 # Self-contained: Hydra + Kratos run as throwaway Docker containers (in-memory
-# DSNs); the dashboard dev server and bex-api are started if not already up.
-# bex-api runs on a throwaway control-plane Postgres, as in production: leg 14's
-# revoke records its marker there, and the dashboard refuses a revoke it cannot
-# propagate (w7/065), so a DB-free bex-api can never pass it.
-# Requires: docker, curl, python3, go, yarn, and a kubectl context for bex-api's
-# kube client carrying the bex CRDs (no auth stack needed on it). The store
-# provisions a namespace for the test user's workspace there, so prefer a
-# throwaway cluster: `kind create cluster --name bexoauth-e2e` and
-# `kubectl apply -f lego/operator/config/crd/bases`.
-# Optional: BEX_BIN=<path to a built bex CLI> adds the CLI to the API-key leg.
+# DSNs); a production build of the dashboard and bex-api are started if not
+# already up. bex-api runs on a throwaway control-plane Postgres, as in
+# production: leg 14's revoke records its marker there, and the dashboard refuses
+# a revoke it cannot propagate (w7/065), so a DB-free bex-api can never pass it.
+# Its Kubernetes API is an etcd and a kube-apiserver of the operator suite's
+# envtest, which run no Pod: it needs the bex CRDs and a namespace for the test
+# user's workspace.
+# Requires: docker, curl, python3, openssl, make, yq (mikefarah v4), go, node
+# with yarn. No cluster and no kubeconfig.
+# Optional: BEX_KUBE_CONTEXT=<context> uses that cluster of your kubeconfig, with
+# the bex CRDs on it, instead of the script's own; the workspace's namespace
+# stays there. BEX_BIN=<path to a built bex CLI> adds the CLI to the API-key leg.
 #
-# Usage: scripts/auth-oauth21-e2e.sh
+# Usage: scripts/auth-oauth21-e2e.sh        # exits 0 on pass
+#
+# .github/workflows/sign-in-acceptance.yml runs it when sign-in changes.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=scripts/lib/mcp-session.sh
 source scripts/lib/mcp-session.sh
-# Pulls ask no credential store: on a Mac that opens a password dialog.
-# shellcheck source=scripts/lib/helm-isolated.sh
-. scripts/lib/helm-isolated.sh
-isolate_docker
+# Production's Kratos image and settings, and pulls that ask no credential store.
+# shellcheck source=scripts/lib/kratos-e2e.sh
+. scripts/lib/kratos-e2e.sh
 # shellcheck source=scripts/lib/wait-server.sh
 . scripts/lib/wait-server.sh
 
@@ -125,7 +129,8 @@ NET=bexoauth-e2e
 # HYDRA_IMAGE=oryd/hydra:v26.2.0 runs the stock release, whose loopback
 # matching refuses Claude Code's localhost callback (agent/claude then fails at
 # authorize).
-HYDRA_IMAGE=${HYDRA_IMAGE:-ghcr.io/bex-co/bex-operator:hydra-26.2.0-bex.1-3acf471395cfadc0467932fbef47e9b326800fe5@sha256:1192c4716e185266d23065615cb0ffb65b347b00516bcf3746c0b93c1695bcee}
+HYDRA_VALUES=deploy/gitops/base/values/hydra.values.yaml
+HYDRA_IMAGE=${HYDRA_IMAGE:-$(yq -e '.image | .registry + "/" + .repository + ":" + .tag' "$HYDRA_VALUES")}
 HYDRA=bexoauth-e2e-hydra
 KRATOS=bexoauth-e2e-kratos
 DB=bexoauth-e2e-db
@@ -148,24 +153,26 @@ CALLBACK=https://agent.example.test/cb
 USER_EMAIL=agent-user@bex.co
 USER_PASSWORD='e2e-password-123!'
 TMP="$(mktemp -d)"
-# Kratos mounts its config from here and runs as its own non-root user, which
-# cannot read mktemp's 0700 directory under a rootful Docker. Nothing in it is
-# secret beyond this run's throwaway values.
+# Kratos and Hydra mount their config from here and run as their own non-root
+# user, which cannot read mktemp's 0700 directory under a rootful Docker. Nothing
+# in it is secret beyond this run's throwaway values.
 chmod 755 "$TMP"
-DASH_PGID=""
-API_PGID=""
+API_PGID="" # set once this run has started bex-api
+# What the consent route shows bex-api when it asks whether an address is
+# verified. Name a reused bex-api's own.
+OPS_TOKEN=${BEX_OPS_ROLE_TOKEN:-$(openssl rand -hex 32)}
 
 # Start a server as its own process group (job control on for the launch), so
-# cleanup stops the whole tree, yarn's node, vite and esbuild children included,
-# and no stale bex-api is left for the next run to test (w7/065). Sets LAUNCHED
-# to the group's id, its leader's PID.
+# cleanup stops its whole tree and no stale bex-api is left for the next run to
+# test (w7/065). Sets LAUNCHED to the group's id, its leader's PID.
 launch() { # log dir command...
   local log="$1" dir="$2"
   shift 2
   set -m
-  (cd "$dir" && exec "$@") </dev/null >"$log" 2>&1 &
+  (cd "$dir" && exec "$@") </dev/null >"$log" 2>&1 9>&- &
   LAUNCHED=$!
   set +m
+  echo "$LAUNCHED" >>"$TMP/launched"
 }
 
 # TERM the group, TERM it again (bex-api drains for ~15s on the first, still
@@ -181,70 +188,113 @@ stop_group() { # pgid
   done
 }
 
+server_logs() { # the end of each server's log: after a failure in CI, all there is to read
+  local name
+  for name in "$HYDRA" "$KRATOS"; do
+    echo "--- $name"
+    docker logs --tail 20 "$name" 2>&1 || true
+  done
+  for name in bex-api dashboard; do
+    [ -f "$TMP/$name.log" ] || continue
+    echo "--- $name"
+    tail -n 20 "$TMP/$name.log"
+  done
+}
+
 cleanup() {
+  local pgid
   docker rm -f "$HYDRA" "$KRATOS" "$DB" >/dev/null 2>&1 || true
   docker network rm "$NET" >/dev/null 2>&1 || true
-  if [ -n "$DASH_PGID" ]; then stop_group "$DASH_PGID"; fi
-  if [ -n "$API_PGID" ]; then stop_group "$API_PGID"; fi
+  # The last started first: kube-apiserver does not stop without its etcd.
+  for pgid in $(awk '{ all = $0 " " all } END { print all }' "$TMP/launched"); do stop_group "$pgid"; done
   rm -rf "$TMP"
 }
-trap cleanup EXIT
 
-wait_http() { # url [attempts]
-  for _ in $(seq 1 "${2:-45}"); do
-    curl -sf -m 30 -o /dev/null "$1" && return 0
-    sleep 1
-  done
-  echo "error: $1 never became ready" >&2
-  return 1
+# The cleanup is a process of its own, which waits for this script to end, by
+# SIGKILL too: the pipe closes once the script and the command it was running
+# (a `docker run`, say) are gone. Servers do not hold it (launch).
+: >"$TMP/launched"
+mkfifo "$TMP/alive"
+set -m
+(cat "$TMP/alive" && cleanup) </dev/null &
+CLEANER=$!
+set +m
+exec 9>"$TMP/alive"
+finish() {
+  [ $? = 0 ] || server_logs >&2
+  exec 9>&-
+  wait "$CLEANER"
 }
+trap finish EXIT
+
+# start_kube_api: a Kubernetes API holding the bex CRDs, for bex-api's client.
+# Leaves its admin kubeconfig in $TMP/kube/config.
+start_kube_api() {
+  local bin etcd api token
+  bin="$(ENVTEST_ASSETS_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/bex-envtest" make -s -C lego/operator setup-envtest | tail -n 1)"
+  [ -x "$bin/kube-apiserver" ] || { echo "error: make setup-envtest named no envtest directory: '$bin'" >&2; return 1; }
+  # Free ports, picked while both are held so that they differ.
+  read -r etcd api < <(python3 -c '
+import socket
+held = [socket.create_server(("127.0.0.1", 0)) for _ in range(2)]
+print(*(s.getsockname()[1] for s in held))')
+  token="$(openssl rand -hex 16)"
+  echo "$token,admin,admin,system:masters" >"$TMP/kube/tokens"
+  openssl genrsa -out "$TMP/kube/sa.key" 2048 2>/dev/null
+  launch "$TMP/etcd.log" "$TMP/kube" "$bin/etcd" --data-dir etcd --unsafe-no-fsync \
+    --listen-client-urls "http://127.0.0.1:$etcd" --advertise-client-urls "http://127.0.0.1:$etcd" \
+    --listen-peer-urls http://127.0.0.1:0
+  wait_server "http://127.0.0.1:$etcd/health" 60 "$LAUNCHED" "$TMP/etcd.log"
+  launch "$TMP/kube-apiserver.log" "$TMP/kube" "$bin/kube-apiserver" --etcd-servers "http://127.0.0.1:$etcd" \
+    --bind-address 127.0.0.1 --secure-port "$api" --cert-dir certs \
+    --service-cluster-ip-range 10.0.0.0/24 --authorization-mode RBAC --token-auth-file tokens \
+    --service-account-issuer https://kubernetes.default.svc --service-account-key-file sa.key \
+    --service-account-signing-key-file sa.key --disable-admission-plugins ServiceAccount
+  cat >"$TMP/kube/config" <<YAML
+apiVersion: v1
+kind: Config
+current-context: e2e
+contexts: [{ name: e2e, context: { cluster: e2e, user: e2e } }]
+clusters: [{ name: e2e, cluster: { server: "https://127.0.0.1:$api", certificate-authority: certs/apiserver.crt } }]
+users: [{ name: e2e, user: { token: "$token" } }]
+YAML
+  CURL_CA_BUNDLE="$TMP/kube/certs/apiserver.crt" wait_server "https://127.0.0.1:$api/readyz" 90 "$LAUNCHED" "$TMP/kube-apiserver.log"
+  "$bin/kubectl" --kubeconfig "$TMP/kube/config" create -f lego/operator/config/crd/bases >/dev/null
+  "$bin/kubectl" --kubeconfig "$TMP/kube/config" wait --for condition=Established --timeout 60s crd --all >/dev/null
+}
+
+for image in "$HYDRA_IMAGE" "$KRATOS_IMAGE" "$DB_IMAGE"; do
+  docker image inspect "$image" >/dev/null 2>&1 || pull_images "$image"
+done
 
 echo "-> 1/14 hydra (in-memory, production's client settings, login/consent -> dashboard :$DASH_PORT)..."
 # Production's Hydra, bex's build of v26.2.0 (ADR012 §8d). Not v2.2.0, the earlier pin
 # (w7/065): its in-memory store answers a read or write that overlaps another
 # with 400 "Unable to serialize access due to a concurrent update", which
 # reached bex-api's key list as a 500 in about one run in three.
+mkdir "$TMP/hydra"
+yq -e .hydra.config "$HYDRA_VALUES" >"$TMP/hydra/hydra.yaml"
 docker network create "$NET" >/dev/null 2>&1 || true
 docker rm -f "$HYDRA" >/dev/null 2>&1 || true
 docker run -d --name "$HYDRA" --network "$NET" --network-alias hydra \
   -p 4444:4444 -p 4445:4445 \
+  -v "$TMP/hydra:/etc/config/hydra" \
   -e DSN=memory \
   -e URLS_SELF_ISSUER=$ISSUER \
   -e URLS_LOGIN=$DASH/auth/login \
   -e URLS_CONSENT=$DASH/auth/consent \
   -e URLS_DEVICE_VERIFICATION=$DASH/auth/device \
   -e URLS_DEVICE_SUCCESS=$DASH/auth/device/success \
-  -e OIDC_DYNAMIC_CLIENT_REGISTRATION_ENABLED=false \
-  -e CLIENTS_HTTP_DISALLOW_PRIVATE_IP_RANGES=true \
-  -e OAUTH2_GRANT_REFRESH_TOKEN_ROTATION_GRACE_PERIOD=60s \
   -e SECRETS_SYSTEM=e2e-only-system-secret-32-chars-x \
-  "$HYDRA_IMAGE" serve all --dev >/dev/null
+  -e OIDC_SUBJECT_IDENTIFIERS_PAIRWISE_SALT=e2e-only-pairwise-salt \
+  "$HYDRA_IMAGE" serve all --dev -c /etc/config/hydra/hydra.yaml >/dev/null
 wait_http "$HYDRA_ADM/health/ready"
 
 echo "-> 2/14 kratos (in-memory, native oauth2_provider -> hydra admin)..."
-cat >"$TMP/identity.schema.json" <<'JSON'
-{
-  "$id": "https://schemas.bex.co/e2e.schema.json",
-  "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "Person",
-  "type": "object",
-  "properties": {
-    "traits": {
-      "type": "object",
-      "properties": {
-        "email": {
-          "type": "string",
-          "format": "email",
-          "ory.sh/kratos": { "credentials": { "password": { "identifier": true } } }
-        }
-      },
-      "required": ["email"],
-      "additionalProperties": false
-    }
-  }
-}
-JSON
-cat >"$TMP/kratos.yaml" <<YAML
+mkdir "$TMP/kratos"
+yq -e '.kratos.identitySchemas["identity.schema.json"]' deploy/gitops/base/values/kratos.values.yaml \
+  >"$TMP/kratos/identity.schema.json"
+cat >"$TMP/kratos/kratos.yaml" <<YAML
 dsn: memory
 serve:
   public:
@@ -258,45 +308,39 @@ serve:
 # The whole point of w4/m9: Kratos itself accepts Hydra login challenges.
 oauth2_provider:
   url: http://hydra:4445
-  override_return_to: true
+  override_return_to: $(production oauth2_provider.override_return_to)
 selfservice:
   default_browser_return_url: $DASH/
   allowed_return_urls: [$DASH, $ISSUER]
-  methods:
-    password: { enabled: true }
-    totp: { enabled: true }
+  methods: $(production selfservice.methods)
   flows:
     login:
       ui_url: $DASH/auth/login
+      after: $(production selfservice.flows.login.after)
     settings:
       ui_url: $DASH/settings
     registration:
       enabled: true
       ui_url: $DASH/auth/sign-up
-      after:
-        password:
-          hooks: [{ hook: session }]
     error:
       ui_url: $DASH/auth/error
 identity:
   default_schema_id: default
   schemas: [{ id: default, url: file:///etc/config/kratos/identity.schema.json }]
-# As in production: a session owes the second factor its account has.
+# A session owes the second factor its account has.
 session:
-  whoami:
-    required_aal: highest_available
+  whoami: $(production session.whoami)
 secrets:
   cookie: [e2e-only-cookie-secret-32-chars-xx]
   cipher: [e2e-only-cipher-secret-32-chars!]
 YAML
-# Production's Kratos, v26.2.0 (deploy/gitops/base/values/kratos.values.yaml,
-# chart 0.62.1). It answers leg 13's signed-in shortcut differently from
-# v1.3.1, the earlier pin (see kratos_login, w7/073).
+# Production's Kratos, v26.2.0. It answers leg 13's signed-in shortcut
+# differently from v1.3.1, the earlier pin (see kratos_login, w7/073).
 docker rm -f "$KRATOS" >/dev/null 2>&1 || true
 docker run -d --name "$KRATOS" --network "$NET" --network-alias kratos \
   -p 4433:4433 -p 4434:4434 \
-  -v "$TMP:/etc/config/kratos" \
-  oryd/kratos:v26.2.0 serve -c /etc/config/kratos/kratos.yaml --dev --watch-courier=false >/dev/null
+  -v "$TMP/kratos:/etc/config/kratos" \
+  "$KRATOS_IMAGE" serve -c /etc/config/kratos/kratos.yaml --dev --watch-courier=false >/dev/null
 wait_http "$KRATOS_PUB/health/ready"
 
 echo "-> 3/14 bex-api (issuer + resource configured)..."
@@ -305,45 +349,56 @@ if curl -sf -o /dev/null "http://localhost:$API_PORT/healthz"; then
   # say) is the one under test. Say so, since nothing here configured it.
   echo "  ! reusing the bex-api already listening on :$API_PORT (not started by this run)"
 else
+  mkdir -m 700 "$TMP/kube"
+  if [ -n "${BEX_KUBE_CONTEXT:-}" ]; then
+    kubectl config view --raw --minify --flatten --context "$BEX_KUBE_CONTEXT" >"$TMP/kube/config"
+    kubectl --kubeconfig "$TMP/kube/config" get crd apps.app.bex.co >/dev/null
+  else
+    start_kube_api
+  fi
   docker rm -f "$DB" >/dev/null 2>&1 || true
   docker run -d --name "$DB" -e POSTGRES_PASSWORD=pw -p "$DB_PORT:5432" "$DB_IMAGE" >/dev/null
   # Built meanwhile, so the readiness wait below times the start, not a compile.
   (cd lego/backend && go build -o "$TMP/bex-api" ./cmd/api)
   for _ in $(seq 1 30); do docker exec "$DB" pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1 && break; sleep 1; done
-  # BEX_REQUIRE_VERIFIED_EMAIL=0: this Kratos has no courier, so the test user's
-  # address is never verified, and the gate would refuse every human caller.
   # BEX_ALLOW_INSECURE_AUTHZ=1: no OpenFGA here, and the store refuses to start
   # without it otherwise; the one test user is its workspace's only member.
   # BEX_OAUTH_REQUIRE_AUDIENCE=1 and the platform registry are production's
   # (lego/operator/config/api/deployment.yaml): a human token without the
   # resource as its audience passes only for the official Render CLI.
   # Kept for extra/all, which runs an operator command as in this pod.
-  API_ENV=(BEX_HYDRA_ADMIN_URL="$HYDRA_ADM" BEX_KRATOS_URL="$KRATOS_PUB"
-    BEX_OAUTH_ISSUER="$ISSUER" BEX_OAUTH_RESOURCE="$RESOURCE" BEX_REQUIRE_VERIFIED_EMAIL=0
+  API_ENV=(KUBECONFIG="$TMP/kube/config" BEX_HYDRA_ADMIN_URL="$HYDRA_ADM" BEX_KRATOS_URL="$KRATOS_PUB"
+    BEX_KRATOS_ADMIN_URL="$KRATOS_ADM" BEX_OAUTH_ISSUER="$ISSUER" BEX_OAUTH_RESOURCE="$RESOURCE"
     BEX_OAUTH_REQUIRE_AUDIENCE=1 BEX_OAUTH_PLATFORM_CLIENTS=429024F5E608930E2A65EF92591A25CC
     BEX_CP_DB_URI="postgres://postgres:pw@127.0.0.1:$DB_PORT/postgres?sslmode=disable"
-    BEX_CP_ADDR=":$CP_PORT" BEX_CP_TOKEN="e2e-cp-$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
+    BEX_CP_ADDR=":$CP_PORT" BEX_CP_TOKEN="e2e-cp-$(openssl rand -hex 16)" BEX_OPS_ROLE_TOKEN="$OPS_TOKEN"
     BEX_ALLOW_INSECURE_AUTHZ=1 BEX_API_ADDR=":$API_PORT")
-  launch "$TMP/bexapi.log" lego/backend env "${API_ENV[@]}" "$TMP/bex-api"
+  launch "$TMP/bex-api.log" lego/backend env "${API_ENV[@]}" "$TMP/bex-api"
   API_PGID="$LAUNCHED"
   wait_http "http://localhost:$API_PORT/healthz" 60
 fi
 
-echo "-> 4/14 dashboard dev server (consent route) on :$DASH_PORT..."
+echo "-> 4/14 dashboard, a production build (consent route) on :$DASH_PORT..."
 if curl -sf -o /dev/null "$DASH/"; then
   echo "  ! reusing the dashboard already serving $DASH (not started by this run)"
 else
-  # BEX_REQUIRE_VERIFIED_EMAIL=0 for the same unverified user: the consent
-  # route runs the same gate before any accept, trusted clients included, and
-  # answers it with error=access_denied on the agent's callback (w7/065).
+  # Not the dev server: production serves a build, which also needs none of the
+  # host's inotify instances. Every VITE_ URL is set, so none comes from a
+  # dashboard/.env.
+  [ -d dashboard/node_modules ] || (cd dashboard && yarn install --immutable)
+  (cd dashboard && env VITE_KRATOS_PUBLIC_URL="$KRATOS_PUB" VITE_KRATOS_SSR_URL="$KRATOS_PUB" \
+    VITE_API_URL="http://localhost:$API_PORT/graphql" VITE_SSR_API_URL="http://localhost:$API_PORT/graphql" \
+    VITE_OAUTH_ISSUER="$ISSUER" DASHBOARD_OUTPUT_DIR="$TMP/dashboard" yarn build) >"$TMP/build.log" 2>&1 ||
+    { echo "error: the dashboard does not build:" >&2; tail -n 40 "$TMP/build.log" >&2; exit 1; }
+  # As in production, the consent route asks bex-api whether the address is
+  # verified before any accept, trusted clients included.
   # OAUTH_PLATFORM_CLIENTS names bex's own apps for the consent page, as in
   # dashboard/deploy/deployment.yaml.
-  launch "$TMP/dash.log" dashboard env VITE_KRATOS_PUBLIC_URL="$KRATOS_PUB" \
-    VITE_API_URL="http://localhost:$API_PORT/graphql" HYDRA_ADMIN_URL="$HYDRA_ADM" \
-    HYDRA_PUBLIC_URL="$ISSUER" OAUTH_PLATFORM_CLIENTS=bex-mobile,bex-desktop \
-    BEX_REQUIRE_VERIFIED_EMAIL=0 yarn dev --port "$DASH_PORT"
-  DASH_PGID="$LAUNCHED"
-  wait_server "$DASH/auth/consent" 90 "$DASH_PGID" "$TMP/dash.log"
+  launch "$TMP/dashboard.log" "$TMP/dashboard" env NODE_ENV=production PORT="$DASH_PORT" \
+    HYDRA_ADMIN_URL="$HYDRA_ADM" HYDRA_PUBLIC_URL="$ISSUER" OAUTH_PLATFORM_CLIENTS=bex-mobile,bex-desktop \
+    BEX_IDENTITY_CLAIMS_URL="http://localhost:$CP_PORT/internal/identity-claims" BEX_OPS_ROLE_TOKEN="$OPS_TOKEN" \
+    node server/index.mjs
+  wait_server "$DASH/auth/consent" 90 "$LAUNCHED" "$TMP/dashboard.log"
 fi
 
 echo "-> 5/14 RFC 9728 discovery on bex-api..."
@@ -624,11 +679,15 @@ echo "-> 7/14 operator blesses ONE client (skip_consent) + creates the test user
 curl -sf -X PATCH -H 'Content-Type: application/json' \
   -d '[{"op":"replace","path":"/skip_consent","value":true}]' \
   "$HYDRA_ADM/admin/clients/$TRUSTED_CLIENT" >/dev/null
-curl -sf -X POST -H 'Content-Type: application/json' -d '{
-  "schema_id": "default",
-  "traits": { "email": "'"$USER_EMAIL"'" },
-  "credentials": { "password": { "config": { "password": "'"$USER_PASSWORD"'" } } }
-}' "$KRATOS_ADM/admin/identities" >/dev/null
+create_identity() { # email -> the id of a person with $USER_PASSWORD, whose address is verified
+  curl -sf -X POST -H 'Content-Type: application/json' -d '{
+    "schema_id": "default",
+    "traits": { "email": "'"$1"'" },
+    "credentials": { "password": { "config": { "password": "'"$USER_PASSWORD"'" } } },
+    "verifiable_addresses": [{ "value": "'"$1"'", "verified": true, "via": "email", "status": "completed" }]
+  }' "$KRATOS_ADM/admin/identities" | python3 -c 'import sys,json; print(json.load(sys.stdin)["id"])'
+}
+create_identity "$USER_EMAIL" >/dev/null
 echo "  ✓ $TRUSTED_CLIENT trusted, identity created"
 
 echo "-> agent/seed the agents' client ids via scripts/ops/auth-bootstrap-client.sh (w4/m743 t002, w4/m629)..."
@@ -806,17 +865,26 @@ JAR_NATIVE="$TMP/native.jar"
 dashboard_sign_in "$JAR_NATIVE"
 DESKTOP_REDIRECT="http://127.0.0.1:$(loopback_port)/callback"
 MOBILE_REDIRECT=co.bex.mobile:/oauth2redirect
-for target in "bex-desktop $DESKTOP_REDIRECT" "bex-desktop http://localhost:$(loopback_port)/callback" \
-  "bex-mobile $MOBILE_REDIRECT &audience=$RESOURCE"; do
-  read -r client redirect extra <<<"$target"
-  final="$(agent_authorize "$client" "$redirect" "openid+offline_access+bex.read" state-native "$JAR_NATIVE" "${extra:-}")"
+# What the app asks for, from the file its own request is built from
+# (expo-oauth-transport.ts): a parameter Hydra refuses fails here.
+MOBILE_REQUEST=mobile/src/features/auth/authorize-request.json
+read -r MOBILE_SCOPE MOBILE_CHOOSE < <(python3 -c '
+import json, sys, urllib.parse
+r = json.load(open(sys.argv[1]))
+print("+".join(r["scopes"]), "&" + urllib.parse.urlencode(r["chooseAccount"]))' "$MOBILE_REQUEST")
+DESKTOP_SCOPE=openid+offline_access+bex.read
+for target in "bex-desktop $DESKTOP_REDIRECT $DESKTOP_SCOPE" \
+  "bex-desktop http://localhost:$(loopback_port)/callback $DESKTOP_SCOPE" \
+  "bex-mobile $MOBILE_REDIRECT $MOBILE_SCOPE &audience=$RESOURCE"; do
+  read -r client redirect scope extra <<<"$target"
+  final="$(agent_authorize "$client" "$redirect" "$scope" state-native "$JAR_NATIVE" "${extra:-}")"
   expect_at "$DASH/auth/consent" "$final" "$client's authorization to $redirect did not stop at the consent page"
   grep -q 'only if you just started signing in' "$TMP/page.html" && ! grep -q 'not owned or operated' "$TMP/page.html" ||
     { echo "error: the consent page does not present $client as bex's own app" >&2; exit 1; }
 done
-for target in "bex-desktop $DESKTOP_REDIRECT" "bex-mobile $MOBILE_REDIRECT &audience=$RESOURCE"; do
-  read -r client redirect extra <<<"$target"
-  final="$(agent_authorize "$client" "$redirect" "openid+offline_access+bex.read" state-native "$JAR_NATIVE" "${extra:-}")"
+for target in "bex-desktop $DESKTOP_REDIRECT $DESKTOP_SCOPE" "bex-mobile $MOBILE_REDIRECT $MOBILE_SCOPE &audience=$RESOURCE"; do
+  read -r client redirect scope extra <<<"$target"
+  final="$(agent_authorize "$client" "$redirect" "$scope" state-native "$JAR_NATIVE" "${extra:-}")"
   final="$(consent_decide approve "$JAR_NATIVE" "$redirect")"
   expect_at "$redirect" "$final" "approve did not reach $client's callback"
   agent_token "$final" "$client" "$redirect"
@@ -836,14 +904,10 @@ echo "  ✓ bex-desktop (127.0.0.1, localhost), bex-mobile and a remembered clau
 echo "-> extra/switch another account takes over an authorization..."
 # The page signs the browser out and restarts the request at the URL it was
 # given, with prompt=login: Hydra remembers the browser apart from Kratos and
-# would go on as the first account. Signing out first is what makes the form
-# empty: over a live session Kratos fixes the email and hides its field.
+# would go on as the first account. Signing out first is what makes it a plain
+# sign-in: over a live session Kratos asks that person to confirm it is them.
 OTHER_EMAIL=other-user@bex.co
-OTHER_ID="$(curl -sf -X POST -H 'Content-Type: application/json' -d '{
-  "schema_id": "default",
-  "traits": { "email": "'"$OTHER_EMAIL"'" },
-  "credentials": { "password": { "config": { "password": "'"$USER_PASSWORD"'" } } }
-}' "$KRATOS_ADM/admin/identities" | python3 -c 'import sys,json; print(json.load(sys.stdin)["id"])')"
+OTHER_ID="$(create_identity "$OTHER_EMAIL")"
 switch_url() { # the consent page's restart URL, from its loader data in $TMP/page.html
   python3 -c "
 import json, re
@@ -851,31 +915,33 @@ m = re.search(r'switchAccountUrl:(\"(?:[^\"\\\\]|\\\\.)*\")', open('$TMP/page.ht
 print(json.loads(m.group(1).replace('\\\\x', '\\\\u00')) if m else '')
 "
 }
-email_field() { # url jar -> the type of the login form's email field and its value
+login_form() { # url jar -> whether the form re-authenticates (True or False), its email field's type and value
   curl -s -c "$2" -b "$2" -H 'Accept: application/json' \
     "$KRATOS_PUB/self-service/login/browser?login_challenge=$(qparam "$1" login_challenge)&return_to=$DASH/" | python3 -c '
 import sys, json
-a = next(n["attributes"] for n in json.load(sys.stdin)["ui"]["nodes"] if n["attributes"].get("name") == "identifier")
-print(a["type"], a.get("value") or "")
+f = json.load(sys.stdin)
+a = next(n["attributes"] for n in f["ui"]["nodes"] if n["attributes"].get("name") == "identifier")
+print(bool(f.get("refresh")), a["type"], a.get("value") or "")
 '
 }
 JAR_SWITCH="$TMP/switch.jar"
 dashboard_sign_in "$JAR_SWITCH"
-final="$(agent_authorize bex-mobile "$MOBILE_REDIRECT" "openid+offline_access+bex.read" state-switch "$JAR_SWITCH" "&audience=$RESOURCE&screen_hint=select_account")"
-expect_at "$DASH/auth/consent" "$final" "screen_hint=select_account did not stop at the consent page"
+final="$(agent_authorize bex-mobile "$MOBILE_REDIRECT" "$MOBILE_SCOPE" state-switch "$JAR_SWITCH" "&audience=$RESOURCE$MOBILE_CHOOSE")"
+expect_at "$DASH/auth/consent" "$final" "the app's first sign-in after a Log out ($MOBILE_CHOOSE) did not stop at the consent page"
 grep -q "Continue as $USER_EMAIL" "$TMP/page.html" && [ -z "$(form_field csrf_token)" ] ||
-  { echo "error: screen_hint=select_account did not ask which account goes on" >&2; exit 1; }
+  { echo "error: the app's $MOBILE_CHOOSE did not ask which account goes on" >&2; exit 1; }
 SWITCH_URL="$(switch_url)"
 [ "$(qparam "$SWITCH_URL" prompt)" = "login" ] || { echo "error: no restart URL on the consent page: '$SWITCH_URL'" >&2; exit 1; }
 final="$(follow "$SWITCH_URL" "$JAR_SWITCH" "$MOBILE_REDIRECT")"
-[ "$(email_field "$final" "$JAR_SWITCH")" = "hidden $USER_EMAIL" ] ||
-  { echo "error: over a live session the email field is '$(email_field "$final" "$JAR_SWITCH")', want it hidden: the page may no longer need to sign out first" >&2; exit 1; }
+form="$(login_form "$final" "$JAR_SWITCH")"
+[ "${form%% *}" = "True" ] ||
+  { echo "error: over a live session the sign-in form is '$form', want one that re-authenticates: the page may no longer need to sign out first" >&2; exit 1; }
 LOGOUT_URL="$(curl -sf -b "$JAR_SWITCH" -c "$JAR_SWITCH" -H 'Accept: application/json' "$KRATOS_PUB/self-service/logout/browser" | python3 -c 'import sys,json; print(json.load(sys.stdin)["logout_url"])')"
 curl -s -o /dev/null -b "$JAR_SWITCH" -c "$JAR_SWITCH" "$LOGOUT_URL"
 final="$(follow "$SWITCH_URL" "$JAR_SWITCH" "$MOBILE_REDIRECT")"
 expect_at "$DASH/auth/login" "$final" "the restarted authorization did not ask for a sign-in"
-[ "$(email_field "$final" "$JAR_SWITCH")" = "text " ] ||
-  { echo "error: signed out, the email field is '$(email_field "$final" "$JAR_SWITCH")', want an empty one" >&2; exit 1; }
+form="$(login_form "$final" "$JAR_SWITCH")"
+[ "$form" = "False text " ] || { echo "error: signed out, the sign-in form is '$form', want a plain one with an empty email" >&2; exit 1; }
 final="$(USER_EMAIL="$OTHER_EMAIL" login_if_asked "$final" "$JAR_SWITCH" "$MOBILE_REDIRECT")"
 expect_at "$DASH/auth/consent" "$final" "the second account did not reach the consent page"
 grep -q "$OTHER_EMAIL" "$TMP/page.html" && ! grep -q "$USER_EMAIL" "$TMP/page.html" ||

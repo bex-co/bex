@@ -29,7 +29,8 @@ pull_request paths miss one, or when the two lists differ. A reference to a
 file the test never reads (a path inside a fixture) goes in the suite's
 `ignored` map with the reason; an ignored entry nothing references any more
 fails too, and so does one the paths already cover, so the list only holds
-live exceptions. An event without `paths` runs on every change and an absent
+live exceptions. A listed file that is gone fails: nothing runs the suite on
+what replaced it. An event without `paths` runs on every change and an absent
 one never runs the suite, so only a filtered event is checked (references.yml
 filters neither; s3-contract.yml has no pull_request). Directory reads and
 paths composed at run time are not resolved: list those by hand (deploy.yml's
@@ -149,6 +150,8 @@ SUITES = {
         "mobile/.prettierrc": "written into ship-gates.test.sh's throwaway repository (gate 16's nested config)",
         "mobile/README.md": "written into ship-gates.test.sh's throwaway repository (gate 16's nested config)",
         "mobile/app.json": "written into test_qa_mobile.py's throwaway checkout",
+        "mobile/src/features/auth/authorize-request.json": "read by auth-oauth21-e2e.sh, which sign-in-acceptance.yml "
+                                                           "runs",
         "mobile/src/generated-graphql/index.ts": "written into ship-gates.test.sh's throwaway repository (gate 27)",
         "package.json": "a marker name in rt-pre-pr-check.sh's nearest-package lookup (the root, with no eslint, is "
                         "skipped) and a word in github-actions-validate.test.sh's message about tools/eas/package.json",
@@ -157,6 +160,9 @@ SUITES = {
         ("infra/clusterapi/overlays/hetzner-caph", "infra/packer"), (), {}, runs=True),
     ".github/workflows/acceptance.yml": Suite((), (), {
         "lego/operator/internal/registry/kept_builds.go": "named in verify-zot-retention.py's docstring as the code it models",
+    }, runs=True),
+    ".github/workflows/sign-in-acceptance.yml": Suite((), (), {
+        "docs/ADR079-security-review-round18.md": "named in env-file.sh's permission error",
     }, runs=True),
     ".github/workflows/docs.yml": Suite((), (), {}, runs=True, board=True),
     ".github/workflows/cli-test.yml": Suite(
@@ -532,6 +538,9 @@ def check(repo: pathlib.Path, workflow: str, tracked: set[str]) -> list[str]:
                 problems.append(f"{workflow}: paths miss the suite's own tree {root}/**")
         if not covered(workflow, patterns):
             problems.append(f"{workflow}: paths miss the workflow file itself")
+        for pattern in patterns:
+            if not set("*[") & set(pattern) and pattern.lstrip("!") not in tracked:
+                problems.append(f"{workflow}: paths list {pattern}, which is no tracked file; name what replaced it")
         for path in sorted(found):
             if path in suite.ignored:
                 continue
@@ -547,10 +556,11 @@ def check(repo: pathlib.Path, workflow: str, tracked: set[str]) -> list[str]:
     return problems
 
 
-def affected(paths: list[str], scripts: set[str] | frozenset[str] = frozenset()) -> list[str]:
-    """The changed paths that could open a gap: test sources, the scripts a
-    suite's steps run, suite workflows, this checker."""
-    return [p for p in paths if p in SUITES or p in scripts or p == CHECKER
+def affected(paths: list[str], also: set[str] | frozenset[str] = frozenset()) -> list[str]:
+    """The changed paths that could open a gap: test sources, suite workflows,
+    this checker, and `also`: the scripts a suite's steps run and the listed
+    files that are gone."""
+    return [p for p in paths if p in SUITES or p in also or p == CHECKER
             or any(suite.is_test(p) for suite in SUITES.values())]
 
 
@@ -588,10 +598,12 @@ def main(argv: list[str]) -> int:
             tracked = _tracked(repo)
             scripts = {path for workflow, suite in SUITES.items() if suite.runs and workflow in tracked
                        for path in run_references(repo, workflow, suite, tracked)[1]}
+            listed = {pattern for workflow in SUITES if workflow in tracked
+                      for patterns in path_filters((repo / workflow).read_text()).values() for pattern in patterns or ()}
         except (OSError, ValueError, subprocess.CalledProcessError) as exc:
             print(f"ci-test-inputs: unusable: {exc}", file=sys.stderr)
             return 2
-        print("\n".join(affected(paths, scripts)))
+        print("\n".join(affected(paths, scripts | (listed - tracked))))
         return 0
     if args.suites:
         print("\n".join(os.path.basename(w) for w in sorted(SUITES)))

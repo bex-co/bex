@@ -11,6 +11,7 @@ import {
 } from "expo-auth-session";
 import { getRandomBytes } from "expo-crypto";
 import { RequestTimeoutError, withinTimeLimit } from "@/common/time-limit";
+import authorizeRequest from "./authorize-request.json";
 import { AuthFailure, authFailureCode } from "./errors";
 import { mobileConfig, type MobileConfig } from "./config";
 import {
@@ -34,6 +35,10 @@ import type {
 const AUTHORIZATION_MAX_AGE_MS = 10 * 60 * 1000;
 const REVOKE_LIMIT_MS = 8_000;
 
+// authorize-request.json holds what the app asks Hydra for beyond the protocol's
+// own parameters. scripts/auth-oauth21-e2e.sh sends the same file's request to a
+// real Hydra, so a parameter Hydra refuses fails there and not on a phone.
+//
 // OAuth scopes requested at authorize + refresh. `openid`/`offline_access` cover
 // identity and refresh; `bex.read`/`bex.write` are the granular API capabilities
 // bex-api mandates for every human OAuth token (docs/ADR012 §7, closed vocab
@@ -42,7 +47,7 @@ const REVOKE_LIMIT_MS = 8_000;
 // which surfaces as the "Workspace unavailable" screen. The bex-mobile Hydra
 // client is provisioned to grant exactly these (scripts/ops/auth-bootstrap-client.sh).
 // Supervision is read + operate only; bex.sensitive is intentionally not requested.
-const OAUTH_SCOPES = ["openid", "offline_access", "bex.read", "bex.write"];
+const OAUTH_SCOPES = authorizeRequest.scopes;
 
 function randomHex(bytes = 24): string {
   return Array.from(getRandomBytes(bytes), (value) =>
@@ -250,10 +255,11 @@ export class ExpoOAuthTransport implements OAuthTransport {
       extraParams: {
         nonce,
         audience: this.config.oauthAudience,
-        // Read by the consent page, which offers the choice and signs the
-        // browser out for another account. Not OIDC's prompt=select_account:
-        // Hydra refuses that value, and ignores a parameter it does not know.
-        ...(chooseAccount ? { screen_hint: "select_account" } : {}),
+        // screen_hint is read by the consent page, which offers the choice and
+        // signs the browser out for another account. Not OIDC's
+        // prompt=select_account: Hydra refuses that value, and ignores a
+        // parameter it does not know.
+        ...(chooseAccount ? authorizeRequest.chooseAccount : {}),
       },
     });
     const authorizationUrl = await request.makeAuthUrlAsync(discovery);

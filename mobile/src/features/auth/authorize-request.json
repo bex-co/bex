@@ -1,0 +1,4 @@
+{
+  "scopes": ["openid", "offline_access", "bex.read", "bex.write"],
+  "chooseAccount": { "screen_hint": "select_account" }
+}

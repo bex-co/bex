@@ -11,6 +11,7 @@ const React = require("react");
 const { createRoot } = require("test-renderer");
 const { ApolloProvider } = require("@apollo/client/react");
 const { loadAppWith } = require("./load-app");
+const authorizeRequest = require("../src/features/auth/authorize-request.json");
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const h = React.createElement;
 
@@ -101,6 +102,7 @@ class AuthRequest {
     this.state = config.state;
     server.nonce = config.extraParams.nonce;
     server.screenHint = config.extraParams.screen_hint;
+    server.request = config;
   }
   makeAuthUrlAsync = async (discovery) => {
     server.authorizedAt = discovery.authorizationEndpoint;
@@ -1035,6 +1037,33 @@ test("the first sign-in after a sign-out asks which account to use, after a rest
     await signOut();
     await a.finish();
     assert.equal(await signIn(a), "select_account");
+  });
+});
+
+test("a sign-in asks Hydra for what authorize-request.json lists and nothing else", async () => {
+  // scripts/auth-oauth21-e2e.sh sends that file's request to a real Hydra.
+  seed({ workspace: null });
+  secure.delete(SESSION_KEY);
+  await launched(async (a) => {
+    await a.finish();
+    for (const chosen of [{}, authorizeRequest.chooseAccount]) {
+      await React.act(async () => void auth.signIn());
+      await a.finish();
+      const { state, extraParams, ...request } = server.request;
+      const { nonce, audience, ...extra } = extraParams;
+      assert.ok(state && nonce && audience);
+      assert.deepEqual(extra, chosen);
+      assert.deepEqual(request, {
+        clientId: "bex-mobile",
+        redirectUri: "co.bex.mobile:/oauth2redirect",
+        responseType: "code",
+        scopes: authorizeRequest.scopes,
+        usePKCE: true,
+        codeChallengeMethod: "S256",
+      });
+      await signOut();
+      await a.finish();
+    }
   });
 });
 

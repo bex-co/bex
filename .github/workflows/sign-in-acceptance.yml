@@ -1,0 +1,176 @@
+name: acceptance (sign-in)
+
+# scripts/auth-oauth21-e2e.sh on every change to what it covers: signing in
+# through bex's OAuth provider as the agents, the bex CLI, bex Desktop and the
+# phone app do, on production's Hydra and Kratos, a production build of the
+# dashboard and the real bex-api. Until 2026-12-25 people ran it by hand, and a
+# request Hydra refuses had passed every unit test. No cluster and no
+# credentials. The images are pinned, so nothing is scheduled. Locally, run the
+# command of the last step.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      # The dashboard's login, consent, device and Connected agents routes, the
+      # server code behind them, and what serves and builds them.
+      - "dashboard/src/routes/auth.*.tsx"
+      - "dashboard/src/routes/api.connected-agents.tsx"
+      - "dashboard/src/common/server-fn/*.ts"
+      - "dashboard/src/common/lib/oauth-scopes.ts"
+      - "dashboard/src/common/lib/ory/errors.ts"
+      - "dashboard/src/common/lib/ory/frontend.ts"
+      - "dashboard/src/features/auth/pages/consent-page/index.tsx"
+      - "dashboard/src/features/auth/pages/device-confirm-page/index.tsx"
+      - "dashboard/src/features/auth/pages/login-page/index.tsx"
+      - "dashboard/src/features/onboarding/lib/email-verification.ts"
+      - "dashboard/src/features/onboarding/lib/password-setup.ts"
+      - "dashboard/server/**"
+      - "dashboard/vite.config.ts"
+      - "dashboard/yarn.lock"
+      # bex-api's bearer tokens, API keys, revocations and device login.
+      - "lego/backend/cmd/api/revoke_oauth_grant.go"
+      - "lego/backend/internal/api/auth.go"
+      - "lego/backend/internal/api/auth_apikey.go"
+      - "lego/backend/internal/api/authadmission.go"
+      - "lego/backend/internal/apikeys/bearerkey.go"
+      - "lego/backend/internal/cliauth/*.go"
+      - "lego/backend/internal/core/scope.go"
+      - "lego/backend/internal/identityclaims/*.go"
+      - "lego/backend/internal/oauthgrant/*.go"
+      - "lego/backend/go.mod"
+      - "lego/backend/go.sum"
+      - "lego/types/go.sum"
+      # What the phone app asks Hydra for.
+      - "mobile/src/features/auth/authorize-request.json"
+      - "mobile/src/features/auth/expo-oauth-transport.ts"
+      # Production's Hydra and Kratos, and the clients every deploy seeds.
+      - "deploy/gitops/base/values/hydra.values.yaml"
+      - "deploy/gitops/base/values/kratos.values.yaml"
+      - "deploy/helm-artifacts.lock"
+      - "scripts/ops/auth-bootstrap-client.sh"
+      - "scripts/ops/lib/env-file.sh"
+      # The check itself.
+      - "scripts/auth-oauth21-e2e.sh"
+      - "scripts/ci-fetch-verified.sh"
+      - "scripts/ci_test_inputs.py"
+      - "scripts/lib/helm-isolated.sh"
+      - "scripts/lib/kratos-e2e.sh"
+      - "scripts/lib/mcp-session.sh"
+      - "scripts/lib/wait-server.sh"
+      - "lego/operator/go.mod"
+      - ".github/workflows/sign-in-acceptance.yml"
+  push:
+    branches: [main]
+    paths:
+      - "dashboard/src/routes/auth.*.tsx"
+      - "dashboard/src/routes/api.connected-agents.tsx"
+      - "dashboard/src/common/server-fn/*.ts"
+      - "dashboard/src/common/lib/oauth-scopes.ts"
+      - "dashboard/src/common/lib/ory/errors.ts"
+      - "dashboard/src/common/lib/ory/frontend.ts"
+      - "dashboard/src/features/auth/pages/consent-page/index.tsx"
+      - "dashboard/src/features/auth/pages/device-confirm-page/index.tsx"
+      - "dashboard/src/features/auth/pages/login-page/index.tsx"
+      - "dashboard/src/features/onboarding/lib/email-verification.ts"
+      - "dashboard/src/features/onboarding/lib/password-setup.ts"
+      - "dashboard/server/**"
+      - "dashboard/vite.config.ts"
+      - "dashboard/yarn.lock"
+      - "lego/backend/cmd/api/revoke_oauth_grant.go"
+      - "lego/backend/internal/api/auth.go"
+      - "lego/backend/internal/api/auth_apikey.go"
+      - "lego/backend/internal/api/authadmission.go"
+      - "lego/backend/internal/apikeys/bearerkey.go"
+      - "lego/backend/internal/cliauth/*.go"
+      - "lego/backend/internal/core/scope.go"
+      - "lego/backend/internal/identityclaims/*.go"
+      - "lego/backend/internal/oauthgrant/*.go"
+      - "lego/backend/go.mod"
+      - "lego/backend/go.sum"
+      - "lego/types/go.sum"
+      - "mobile/src/features/auth/authorize-request.json"
+      - "mobile/src/features/auth/expo-oauth-transport.ts"
+      - "deploy/gitops/base/values/hydra.values.yaml"
+      - "deploy/gitops/base/values/kratos.values.yaml"
+      - "deploy/helm-artifacts.lock"
+      - "scripts/ops/auth-bootstrap-client.sh"
+      - "scripts/ops/lib/env-file.sh"
+      - "scripts/auth-oauth21-e2e.sh"
+      - "scripts/ci-fetch-verified.sh"
+      - "scripts/ci_test_inputs.py"
+      - "scripts/lib/helm-isolated.sh"
+      - "scripts/lib/kratos-e2e.sh"
+      - "scripts/lib/mcp-session.sh"
+      - "scripts/lib/wait-server.sh"
+      - "lego/operator/go.mod"
+      - ".github/workflows/sign-in-acceptance.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sign-in-acceptance-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  # Only PRs cancel a running check: each push to main keeps its own verdict.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  sign-in:
+    # Public-repo safety (github-actions-validate.sh rule 7): fork PR heads never run this job.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    env:
+      # GOWORK=off, as in backend-test.yml: setup-go installs the backend's Go
+      # line, and lego/go.work names the CLI's newer one.
+      GOWORK: "off"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # w6/m157: .pm is 93% of the tree (board evidence); skip it.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.pm/
+      # The trigger paths above must cover every file the script names; the
+      # check fails on one they miss.
+      - name: trigger paths cover the files the steps read
+        run: python3 -B scripts/ci_test_inputs.py .github/workflows/sign-in-acceptance.yml
+      - name: install yq # pinned and checksum-verified, as in gitops.yml
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          YQ_VERSION=4.44.6
+          YQ_LINUX_ARM64_SHA256=9477ac3cc447b6c083986129e35af8122eb2b938fe55c9c3e40436fb966e5813
+          mkdir -p "$RUNNER_TEMP/bin"
+          bash scripts/ci-fetch-verified.sh \
+            "https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/yq_linux_arm64" \
+            "$YQ_LINUX_ARM64_SHA256" "$RUNNER_TEMP/bin/yq"
+          chmod +x "$RUNNER_TEMP/bin/yq"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: lego/backend/go.mod
+          cache-dependency-path: |
+            lego/backend/go.sum
+            lego/types/go.sum
+      # The etcd and kube-apiserver of the operator suite, from its cache.
+      - name: restore envtest binaries
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/bex-envtest
+          key: bex-envtest-operator-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lego/operator/go.mod') }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      # The script installs the dashboard's dependencies, from this cache.
+      - name: enable corepack (yarn 4.17.0 per packageManager)
+        run: corepack enable
+      - name: cache yarn
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: dashboard/.yarn/cache
+          key: yarn-${{ runner.os }}-${{ hashFiles('dashboard/yarn.lock') }}
+          restore-keys: yarn-${{ runner.os }}-
+      - name: sign in as every client does
+        run: bash scripts/auth-oauth21-e2e.sh

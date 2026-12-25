@@ -319,6 +319,9 @@ export default defineConfig(({ mode }) => {
       }),
       viteReact(),
       nitro({
+        // `scripts/auth-oauth21-e2e.sh` builds for its own stack, and leaves
+        // the checkout's `.output/` as it is.
+        output: { dir: process.env.DASHBOARD_OUTPUT_DIR },
         plugins: [
           "./server/plugins/mobile-association-content-type.ts",
           "./server/plugins/html-never-public.ts",
