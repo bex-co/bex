@@ -101,7 +101,7 @@ var serverShutdownEvent = sandboxexec.NewErrorEvent(http.StatusServiceUnavailabl
 // string the Render CLI sends (run by bash, execArgv).
 // ExecKeyAction and FileKeyAction are what a bex API key's exec and file
 // transfer tickets name (w9/125): the actions their mints need (the api
-// package's keyPermissionOps), which the gateway then holds the stream to for
+// package's apiActions), which the gateway then holds the stream to for
 // as long as it runs.
 const (
 	ExecKeyAction = core.KeySandboxesExec

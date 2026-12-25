@@ -87,7 +87,7 @@ var (
 // GraphQL selection reads it. A credential with no recorded creator, one an
 // API key created (its client is no person), one whose creator's account is
 // gone, a failed lookup, and a scoped API key without View workspace members,
-// the permission that reads people's emails (keyPermissionOps), read null;
+// the permission that reads people's emails (core.KeyWorkspaceMembers), read null;
 // the read itself never fails on it. A former member's credential still names
 // them, as Render's does.
 func (s *Service) withCreatorEmails(p graphql.ResolveParams, views []CredentialView) []CredentialView {

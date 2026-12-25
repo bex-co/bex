@@ -35,7 +35,7 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// blueprintApplyGrants are the eight grants keyPermissionOps lists for a
+// blueprintApplyGrants are the eight grants apiActions lists for a
 // Blueprint apply, with no read of a value or a credential.
 var blueprintApplyGrants = []string{
 	"blueprints:read_write", "services:read_write", "services_env:write", "postgres:read_write",

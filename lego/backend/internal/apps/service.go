@@ -2480,7 +2480,7 @@ func uniqueSSHTarget(targets []SSHInstanceTarget, match func(*SSHInstanceTarget)
 const shellTicketTTL = 90 * time.Second
 
 // ShellKeyActions are what a bex API key's shell ticket names (w9/125): the
-// actions its mint needs (the api package's keyPermissionOps), which the
+// actions its mint needs (the api package's apiActions), which the
 // gateway then holds the shell to for as long as it runs. A shell reads
 // every environment variable and secret file (printenv, /etc/secrets), so
 // Services Read & write is not enough: it also needs Render's "View

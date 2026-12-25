@@ -17,6 +17,7 @@ limitations under the License.
 package api
 
 import (
+	"maps"
 	"net/http"
 	"slices"
 	"testing"
@@ -88,36 +89,10 @@ func TestStreamSettingsReadsAcceptMonitoringOrWorkspacesRead(t *testing.T) {
 	}
 }
 
-// An alternative is checked like its entry: a base entry exists, its actions
-// are known, and a write never gains a Read-only way in.
-func TestKeyPermissionAlternativesAreWellFormed(t *testing.T) {
-	reads := readLevelActions()
-	for op, alts := range keyPermissionAlternatives {
-		if _, ok := keyPermissionOps[op]; !ok {
-			t.Errorf("alternative for %q has no base entry", op)
-		}
-		class := classifiedOps[op]
-		isWrite := (class == core.OpClassWrite || class == core.OpClassMint) && !writesThatOnlyRead[op]
-		for _, set := range alts {
-			if len(set) == 0 {
-				t.Errorf("%s: empty alternative", op)
-			}
-			for _, a := range set {
-				if !core.KnownKeyAction(a) {
-					t.Errorf("%s: unknown action %q", op, a)
-				}
-			}
-			if isWrite && !slices.ContainsFunc(set, func(a core.KeyAction) bool { return !reads[a] }) {
-				t.Errorf("%s is a %s operation but alternative %v holds only Read actions", op, class, set)
-			}
-		}
-	}
-}
-
 // Every action in the catalog is required by some operation, alone or as an
 // alternative: an action no operation requires grants nothing.
 func TestEveryCatalogActionIsRequiredByAnOperation(t *testing.T) {
-	required := requiredKeyActions()
+	required := requiredKeyActions(actionsByOp)
 	var orphans []string
 	for _, info := range core.KeyActions {
 		if !required[info.ID] {
@@ -126,33 +101,25 @@ func TestEveryCatalogActionIsRequiredByAnOperation(t *testing.T) {
 	}
 	if len(orphans) > 0 {
 		t.Fatalf("catalog actions no operation requires (a key granted only these passes nothing): %v\n"+
-			"Add the action to an operation's keyPermissionOps entry or keyPermissionAlternatives, or drop it from core.KeyPermissionCatalog.", orphans)
+			"Add the action to a row of apiActions (key or orKey), or drop it from core.KeyPermissionCatalog.", orphans)
 	}
 	// The census has teeth: without the stream alternatives, Monitoring's
 	// stream action is orphaned.
-	saved := keyPermissionAlternatives
-	keyPermissionAlternatives = nil
-	defer func() { keyPermissionAlternatives = saved }()
-	if requiredKeyActions()[core.KeyMonitoringStreams] {
+	without := maps.Clone(actionsByOp)
+	for op, action := range without {
+		action.orKey = nil
+		without[op] = action
+	}
+	if requiredKeyActions(without)[core.KeyMonitoringStreams] {
 		t.Errorf("monitoring.streams reported required with no alternatives")
 	}
 }
 
-func requiredKeyActions() map[core.KeyAction]bool {
+func requiredKeyActions(actions map[string]apiAction) map[core.KeyAction]bool {
 	out := map[core.KeyAction]bool{}
-	add := func(set []core.KeyAction) {
-		for _, a := range set {
+	for _, action := range actions {
+		for _, a := range slices.Concat(action.keySets()...) {
 			out[a] = true
-		}
-	}
-	for _, t := range []map[string][]core.KeyAction{keyPermissionOps, buildSourceKeyPermissionOps, keyGrantPseudoOps} {
-		for _, set := range t {
-			add(set)
-		}
-	}
-	for _, alts := range keyPermissionAlternatives {
-		for _, set := range alts {
-			add(set)
 		}
 	}
 	return out

@@ -92,7 +92,7 @@ The chunks that render the `Avatar` component: `CancelReasonText` (who canceled 
 - **The 2FA and Google login member lists** (`WorkspaceSettings`, w1/217): the members dialog and the confirmation, GraphQL `workspaceNonCompliantMembers { avatarDownload { url } }` and `workspaceLoginRequirementImpact { members { avatarDownload { url } } }`, each row the avatar at `small` and the email; the confirmation keeps bex's badge and keys, and the org Security card's confirmation draws the same row.
 - **A webhook's header** (`page-templates`): "Created by", the avatar at `small` and the email, then "on \<date>".
 - **API Keys' every-member view**, which Render does not have: the creator line carries the avatar at `mini` (16 px), the line's height.
-- A scoped API key reads the canceler, the trigger's person and a credential's creator only with View workspace members (`lego/backend/internal/api/key_permission_ops.go`).
+- A scoped API key reads the canceler, the trigger's person and a credential's creator only with View workspace members (`lego/backend/internal/api/api_actions.go`).
 
 ## REST and MCP
 

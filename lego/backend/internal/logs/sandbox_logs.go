@@ -308,7 +308,7 @@ func checkSandboxCountLimit(n int) error {
 }
 
 // requireSandboxLogsGrant is a scoped key's part of a sandbox group read: View
-// service logs and View execution history, both (key_permission_ops.go).
+// service logs and View execution history, both (the api package's apiActions).
 func (s *Service) requireSandboxLogsGrant(ctx context.Context) error {
 	return s.RequireKeyGrant(ctx, core.KeyMonitoringLogs, core.KeySandboxesHistory)
 }

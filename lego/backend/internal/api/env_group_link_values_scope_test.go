@@ -43,43 +43,6 @@ import (
 // scoped API keys must hold core.KeyEnvGroupsValues (env_group_values: read),
 // while unlinking continues to work without env_group_values: read.
 func TestEnvGroupLinkRequiresValuesViewAcrossSurfaces(t *testing.T) {
-	// 1. Static permission table verification (both keyPermissionOps and buildSourceKeyPermissionOps).
-	wantSvcLink := []core.KeyAction{core.KeyEnvGroupsManage, core.KeyEnvGroupsValues, core.KeyServicesManage}
-	for _, op := range []string{
-		"GQL Mutation.linkEnvGroup",
-		"MCP link_env_group",
-		"REST POST /v1/env-groups/{id}/services/{serviceId}",
-	} {
-		if got := keyPermissionOps[op]; !equalKeyActions(got, wantSvcLink) {
-			t.Errorf("keyPermissionOps[%q] = %v, want %v", op, got, wantSvcLink)
-		}
-	}
-	wantBDSLink := []core.KeyAction{core.KeyBuildSourcesManage, core.KeyEnvGroupsManage, core.KeyEnvGroupsValues}
-	if got := keyPermissionOps["REST POST /v1/build-sources/{buildSourceId}/env-groups/{envGroupId}"]; !equalKeyActions(got, wantBDSLink) {
-		t.Errorf("REST build-source link keyPermissionOps = %v, want %v", got, wantBDSLink)
-	}
-	for _, op := range []string{"MCP link_env_group", "GQL Mutation.linkEnvGroup"} {
-		if got := buildSourceKeyPermissionOps[op]; !equalKeyActions(got, wantBDSLink) {
-			t.Errorf("buildSourceKeyPermissionOps[%q] = %v, want %v", op, got, wantBDSLink)
-		}
-	}
-	// Unlink operations do not reveal values and must NOT require KeyEnvGroupsValues.
-	for _, op := range []string{
-		"GQL Mutation.unlinkEnvGroup",
-		"MCP unlink_env_group",
-		"REST DELETE /v1/env-groups/{id}/services/{serviceId}",
-		"REST DELETE /v1/build-sources/{buildSourceId}/env-groups/{envGroupId}",
-	} {
-		if slices.Contains(keyPermissionOps[op], core.KeyEnvGroupsValues) {
-			t.Errorf("keyPermissionOps[%q] unexpectedly requires KeyEnvGroupsValues: %v", op, keyPermissionOps[op])
-		}
-	}
-	for _, op := range []string{"MCP unlink_env_group", "GQL Mutation.unlinkEnvGroup"} {
-		if slices.Contains(buildSourceKeyPermissionOps[op], core.KeyEnvGroupsValues) {
-			t.Errorf("buildSourceKeyPermissionOps[%q] unexpectedly requires KeyEnvGroupsValues: %v", op, buildSourceKeyPermissionOps[op])
-		}
-	}
-
 	// Build harness with a web service (AutoDeploy on + off), a git build source,
 	// a seeded secret env group, real envgroups + secrets + deploys wiring.
 	autoSrvID := ids.New(ids.Service)

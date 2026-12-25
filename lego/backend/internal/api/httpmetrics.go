@@ -55,8 +55,8 @@ import (
 //     "other" (a client may send any valid token).
 //   - status: the response code as written, and 500 for a request whose handler
 //     panicked, whatever it had written.
-//   - GraphQL operation: the document's first top-level field, and only when the
-//     scope-matrix table (classifiedOps — CI-generated from the schema) knows it;
+//   - GraphQL operation: the document's first top-level field, and only when
+//     apiActions (api_actions.go) lists it;
 //     everything else, including an anonymous or unparseable document, is
 //     "other". type is query/mutation/subscription, outcome the closed
 //     classification below. Each member of a batch is one observation of its
@@ -709,12 +709,11 @@ func mcpRecoverPanics(next mcp.MethodHandler) mcp.MethodHandler {
 const mcpCallToolMethod = "tools/call"
 
 // registeredMCPTool reports whether name is a tool bex-api actually registers.
-// classifiedOps is the scope matrix — regenerated from the live registry and
-// swept by TestScopeMatrixCoversLiveOperations — so it is the one closed list of
-// tool names that cannot drift from what is mounted.
+// apiActions, which TestEveryOperationHasAnAction holds to the live registry, is
+// the one closed list of tool names that cannot drift from what is mounted.
 func registeredMCPTool(name string) bool {
-	_, ok := lookupScopeClass("MCP " + name)
-	return ok
+	_, listed := actionOf("MCP " + name)
+	return listed
 }
 
 // toolOutcomeRecorder lets the gates INSIDE the tool-call chain hand their

@@ -46,7 +46,7 @@ func TestStreamTicketMintsNeedTheActionTheGatewayHoldsThemTo(t *testing.T) {
 		"GQL Mutation.attachAgentSession":                      agentsessions.AttachKeyAction,
 		"MCP attach_agent_session":                             agentsessions.AttachKeyAction,
 	} {
-		if needed := keyPermissionOps[op]; !slices.Contains(needed, held) {
+		if needed := actionsByOp[op].key; !slices.Contains(needed, held) {
 			t.Errorf("%s needs %v, but the gateway holds the stream it opens to %q", op, needed, held)
 		}
 	}
@@ -58,7 +58,7 @@ func TestStreamTicketMintsNeedTheActionTheGatewayHoldsThemTo(t *testing.T) {
 		"GQL Mutation.createAgentSessionShellSession":    agentsessions.ShellKeyActions,
 		"GQL Mutation.createSandboxShellSession":         sshgateway.SandboxShellKeyActions,
 	} {
-		needed := slices.Sorted(slices.Values(keyPermissionOps[op]))
+		needed := slices.Sorted(slices.Values(actionsByOp[op].key))
 		if want := slices.Sorted(slices.Values(held)); !slices.Equal(needed, want) {
 			t.Errorf("%s needs %v, but the gateway holds the shell it opens to %v", op, needed, want)
 		}

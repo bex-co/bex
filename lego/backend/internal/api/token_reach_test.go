@@ -31,7 +31,7 @@ import (
 
 // tokenReachFile records what reaches each operation today: the OAuth scopes
 // (w36/019), the relations its verb asks a role for and the actions an API key
-// needs (w36/031). A class change shows in classifiedOps and a gate change in
+// needs (w36/031). A class change shows in apiActions and a gate change in
 // classGateCensus; a verb that asks for a weaker relation, a scope checked
 // another way or a key permission that covers more shows only here.
 const tokenReachFile = "testdata/token_reach.txt"
@@ -183,8 +183,8 @@ func parseReachTable(text string) (reachTable, error) {
 // measureReach is the table as the API is now.
 func measureReach(t *testing.T) reachTable {
 	t.Helper()
-	out := reachTable{make(map[string]opReach, len(classifiedOps)), keyLevels()}
-	for op := range classifiedOps {
+	out := reachTable{make(map[string]opReach, len(actionsByOp)), keyLevels()}
+	for op := range actionsByOp {
 		out.ops[op] = opReach{}
 	}
 	f := newAuthzFirstFixture(t, sweepIdentity)
@@ -194,8 +194,8 @@ func measureReach(t *testing.T) reachTable {
 	f.measureScopes(t, refusedApps, bexClient(), reachClient, reachClientEvery)
 	f.measureRelations(t, out.ops)
 	for op, reach := range out.ops {
-		reach.set(reachKey, keyNeeds(op, false))
-		reach.set(reachKeyBuild, keyNeeds(op, true))
+		reach.set(reachKey, keyNeeds(op, ""))
+		reach.set(reachKeyBuild, keyNeeds(op, sweptBuildSource))
 	}
 	return out
 }
@@ -370,15 +370,15 @@ func leastSets(n needs) needs {
 // keyWithAll is what only an API key with All permissions holds.
 const keyWithAll = "All permissions"
 
-// keyNeeds is the permission actions a scoped API key needs for op, or for op
-// on a build source.
-func keyNeeds(op string, buildSource bool) needs {
-	if refusesEveryKey(op) {
+// keyNeeds is the permission actions a scoped API key needs for op on serviceID,
+// which "" leaves out.
+func keyNeeds(op, serviceID string) needs {
+	check := newKeyGrantCheck(op, serviceID)
+	if check.action.refusesEveryKey() {
 		return nil
 	}
-	check := newKeyGrantCheck(op, buildSource)
 	var out needs
-	for _, actions := range append([][]core.KeyAction{check.need}, check.alt...) {
+	for _, actions := range append([][]core.KeyAction{check.action.key}, check.action.orKey...) {
 		switch {
 		case slices.Contains(actions, core.KeyAnyGrant):
 			out = append(out, nil)

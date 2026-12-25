@@ -37,39 +37,7 @@ import (
 // environment"). REST PATCH /v1/env-groups/{id}/environment is the exception
 // that proves the shape: it moves the group (MoveEnvGroup), so it keeps the
 // move grant.
-func TestCoherentSaveGrantsAreEnvSetOnEverySurface(t *testing.T) {
-	for _, tc := range []struct {
-		op   string
-		want []core.KeyAction
-	}{
-		{"REST PATCH /v1/services/{id}/environment", []core.KeyAction{core.KeyServicesEnvSet}},
-		{"GQL Mutation.patchServiceEnvironment", []core.KeyAction{core.KeyServicesEnvSet}},
-		{"MCP patch_service_environment", []core.KeyAction{core.KeyServicesEnvSet}},
-		{"REST PATCH /v1/build-sources/{buildSourceId}/environment", []core.KeyAction{core.KeyBuildSourcesEnvSet}},
-		{"REST PATCH /v1/env-groups/{id}/contents", []core.KeyAction{core.KeyEnvGroupsValuesSet}},
-		{"GQL Mutation.patchEnvGroupEnvironment", []core.KeyAction{core.KeyEnvGroupsValuesSet}},
-		{"MCP patch_env_group_environment", []core.KeyAction{core.KeyEnvGroupsValuesSet}},
-		// The move op keeps its move grant.
-		{"REST PATCH /v1/env-groups/{id}/environment", []core.KeyAction{core.KeyProjectsMove}},
-	} {
-		if got := keyPermissionOps[tc.op]; !equalKeyActions(got, tc.want) {
-			t.Errorf("%s: gate grant = %v, want %v", tc.op, got, tc.want)
-		}
-	}
-}
-
-func equalKeyActions(a, b []core.KeyAction) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
-}
-
+//
 // Both directions of the same invariant, through the live gate (authorization
 // is off in this harness, so the grant is the only thing that can refuse): a
 // key scoped to exactly the env-set grant is served on every projection of

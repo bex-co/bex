@@ -2647,7 +2647,7 @@ func (s *Service) AttachTicket(ctx context.Context, sessionID, action string) (V
 }
 
 // AttachKeyAction is what a bex API key's attach ticket names (w9/125): the
-// action every attach-ticket mint needs (the api package's keyPermissionOps),
+// action every attach-ticket mint needs (the api package's apiActions),
 // which the gateway then holds the attach to for as long as it streams.
 const AttachKeyAction = core.KeyAgentsManage
 

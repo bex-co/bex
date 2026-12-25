@@ -438,6 +438,9 @@ func (s *Service) listEventsFetched(ctx context.Context, box Sandbox, live *osSa
 	return page, nil
 }
 
+// resolveLifecyclePeople fills in who caused each event. A scoped API key without
+// View workspace members, or whose grant cannot be read, gets no user, userEmail
+// or apiKeyId (w1/m874).
 func (s *Service) resolveLifecyclePeople(ctx context.Context, events []Event) {
 	if !slices.ContainsFunc(events, func(e Event) bool {
 		return e.User != nil || e.UserEmail != "" || e.APIKeyID != ""

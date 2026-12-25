@@ -44,7 +44,7 @@ func driveClassified(t *testing.T, scope string, allow bool, class string) map[s
 	// A handler panic on a nil feature dependency comes after its gate, which is
 	// what these tests ask about.
 	call := func(op string, f func() string) {
-		if gateScopeClass(op) != class {
+		if actionsByOp[op].class != class {
 			return
 		}
 		defer func() { _ = recover() }()
@@ -105,7 +105,7 @@ func driveClassified(t *testing.T, scope string, allow bool, class string) map[s
 // lets a bex.read token call an operation it classifies as a read, so the verb
 // behind it must not then ask for bex.write because its role relation is one
 // that also gates writes. Either the verb is a read (core's readVerbs) or the
-// operation is not (scopeClassOverrides).
+// operation is not (apiActions).
 func TestReadTokenPassesEveryReadOperation(t *testing.T) {
 	answers := driveClassified(t, core.ScopeRead, true, core.OpClassRead)
 	for op, answer := range answers {

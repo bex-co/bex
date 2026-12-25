@@ -188,16 +188,16 @@ func adminLevelActions() map[core.KeyAction]bool {
 }
 
 // adminOnlyBelowAdmin is the guard's comparison: the operations among ops
-// whose entry in table is neither KeyNoGrant nor holds an Admin-level
+// whose row in actions is neither KeyNoGrant nor holds an Admin-level
 // action, less Render's own rows (adminOnlyOnRendersRow).
-func adminOnlyBelowAdmin(ops []string, table map[string][]core.KeyAction) []string {
+func adminOnlyBelowAdmin(ops []string, actions map[string]apiAction) []string {
 	admin := adminLevelActions()
 	var out []string
 	for _, op := range ops {
 		if _, ok := adminOnlyOnRendersRow[op]; ok {
 			continue
 		}
-		if !slices.ContainsFunc(table[op], func(a core.KeyAction) bool { return admin[a] || a == core.KeyNoGrant }) {
+		if !slices.ContainsFunc(actions[op].key, func(a core.KeyAction) bool { return admin[a] || a == core.KeyNoGrant }) {
 			out = append(out, op)
 		}
 	}
@@ -209,20 +209,20 @@ func adminOnlyBelowAdmin(ops []string, table map[string][]core.KeyAction) []stri
 func TestKeyPermissionAdminOnlyOperationsNeedAnAdminLevelAction(t *testing.T) {
 	ops := adminOnlyOperations()
 	for _, op := range ops {
-		if _, ok := keyPermissionOps[op]; !ok {
+		if _, listed := actionOf(op); !listed {
 			t.Errorf("%s is listed as Admin-only but is no operation (remove it)", op)
 		}
 	}
-	for _, op := range adminOnlyBelowAdmin(ops, keyPermissionOps) {
+	for _, op := range adminOnlyBelowAdmin(ops, actionsByOp) {
 		t.Errorf("%s is Admin-only but needs only %v: add the Admin-level action of its area (Workspaces Read & write's, "+
-			"Audit logs', Git Read & write's), or core.KeyNoGrant", op, keyPermissionOps[op])
+			"Audit logs', Git Read & write's), or core.KeyNoGrant", op, actionsByOp[op].key)
 	}
 	admin := adminLevelActions()
 	for op := range adminOnlyOnRendersRow {
 		if !slices.Contains(ops, op) {
 			t.Errorf("adminOnlyOnRendersRow[%q] is not a listed Admin-only operation (remove it)", op)
 		}
-		if slices.ContainsFunc(keyPermissionOps[op], func(a core.KeyAction) bool { return admin[a] || a == core.KeyNoGrant }) {
+		if slices.ContainsFunc(actionsByOp[op].key, func(a core.KeyAction) bool { return admin[a] || a == core.KeyNoGrant }) {
 			t.Errorf("adminOnlyOnRendersRow[%q] needs an Admin-level action already (remove it)", op)
 		}
 	}
@@ -243,12 +243,12 @@ func TestKeyPermissionAdminOnlyOperationsNeedAnAdminLevelAction(t *testing.T) {
 
 // The guard has teeth: the mappings w33/m974 replaced are each reported.
 func TestKeyPermissionAdminGuardReportsADeveloperLevelEntry(t *testing.T) {
-	table := maps.Clone(keyPermissionOps)
-	table["GQL Mutation.createAgentSkill"] = []core.KeyAction{core.KeyAgentsManage}
-	table["REST PUT /v1/object-storage/{ownerId}/buckets/{bucket}/public"] = []core.KeyAction{core.KeyObjectsManage}
-	table["GQL Query.workspacePlanChangeEffects"] = []core.KeyAction{core.KeyWorkspaceSettings}
-	table["GQL Query.workspaceNonCompliantMembers"] = []core.KeyAction{core.KeyWorkspaceSettings}
-	got := adminOnlyBelowAdmin(adminOnlyOperations(), table)
+	actions := maps.Clone(actionsByOp)
+	setKey(actions, "GQL Mutation.createAgentSkill", core.KeyAgentsManage)
+	setKey(actions, "REST PUT /v1/object-storage/{ownerId}/buckets/{bucket}/public", core.KeyObjectsManage)
+	setKey(actions, "GQL Query.workspacePlanChangeEffects", core.KeyWorkspaceSettings)
+	setKey(actions, "GQL Query.workspaceNonCompliantMembers", core.KeyWorkspaceSettings)
+	got := adminOnlyBelowAdmin(adminOnlyOperations(), actions)
 	want := []string{
 		"GQL Mutation.createAgentSkill",
 		"GQL Query.workspaceNonCompliantMembers",

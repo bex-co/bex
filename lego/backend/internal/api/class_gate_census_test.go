@@ -367,7 +367,7 @@ func censusSiteProblems(census map[string]classGate, sites map[string][]string) 
 // censusClassProblems checks the census against the operation classes: a
 // whole-verb gate's operations are mint (or a gatedRead), a branch gate names
 // no operations, and every mint operation reaches a whole-verb gate.
-func censusClassProblems(census map[string]classGate, classes map[string]string) []string {
+func censusClassProblems(census map[string]classGate, actions map[string]apiAction) []string {
 	var out []string
 	for site, g := range census {
 		if g.gate != mintGate && g.gate != exportGate {
@@ -377,7 +377,7 @@ func censusClassProblems(census map[string]classGate, classes map[string]string)
 			out = append(out, fmt.Sprintf("%s: give either its operations or its branch", site))
 		}
 		for _, op := range g.ops {
-			class, live := classes[op]
+			action, live := actions[op]
 			want := core.OpClassMint
 			if gatedReads[op] {
 				want = core.OpClassRead
@@ -385,14 +385,14 @@ func censusClassProblems(census map[string]classGate, classes map[string]string)
 			switch {
 			case !live:
 				out = append(out, fmt.Sprintf("%s: %s is not a live operation", site, op))
-			case class != want:
-				out = append(out, fmt.Sprintf("%s reaches %s, so %s must be %s, not %s", op, site, op, want, class))
+			case action.class != want:
+				out = append(out, fmt.Sprintf("%s reaches %s, so %s must be %s, not %s", op, site, op, want, action.class))
 			}
 		}
 	}
 	censused := classGateCensusOps(census)
-	for op, class := range classes {
-		if class == core.OpClassMint && !censused[op] {
+	for op, action := range actions {
+		if action.class == core.OpClassMint && !censused[op] {
 			out = append(out, fmt.Sprintf("%s is mint but reaches no gate in classGateCensus: gate its verb or reclassify it", op))
 		}
 	}
@@ -424,26 +424,20 @@ func exportOnlyOps(census map[string]classGate) map[string]bool {
 	return export
 }
 
-// censusKeyProblems ties the census to the key-permission table: an
-// operation only the export gate reaches is in exportClassMintOps (the catalog
-// action an attributed key needs), and an operation a mint gate reaches is
-// KeyNoGrant, since no key passes it.
-func censusKeyProblems(census map[string]classGate, exportOps map[string][]core.KeyAction, keyOps map[string][]core.KeyAction) []string {
+// censusKeyProblems ties the census to what a key needs: a catalog action for an
+// operation only the export gate reaches, since an attributed key passes it, and
+// KeyNoGrant for one a mint gate reaches, since no key does. A key told to ask
+// for a permission would still be refused there (w34-routine/043).
+func censusKeyProblems(census map[string]classGate, actions map[string]apiAction) []string {
 	var out []string
 	exportOnly := exportOnlyOps(census)
-	for op := range exportOnly {
-		if _, ok := exportOps[op]; !ok {
-			out = append(out, fmt.Sprintf("%s takes only the export gate but is not in exportClassMintOps", op))
-		}
-	}
-	for op := range exportOps {
-		if !exportOnly[op] {
-			out = append(out, fmt.Sprintf("exportClassMintOps lists %s, which no export gate alone reaches", op))
-		}
-	}
 	for op := range classGateCensusOps(census) {
-		if !exportOnly[op] && !slices.Equal(keyOps[op], []core.KeyAction{core.KeyNoGrant}) {
-			out = append(out, fmt.Sprintf("%s takes the mint gate, so no key passes it, but it needs %v", op, keyOps[op]))
+		noGrant := slices.Equal(actions[op].key, []core.KeyAction{core.KeyNoGrant})
+		switch {
+		case exportOnly[op] && noGrant:
+			out = append(out, fmt.Sprintf("%s takes only the export gate, which a key passes, but no permission covers it", op))
+		case !exportOnly[op] && !noGrant:
+			out = append(out, fmt.Sprintf("%s takes the mint gate, so no key passes it, but it needs %v", op, actions[op].key))
 		}
 	}
 	slices.Sort(out)
@@ -461,13 +455,13 @@ func TestClassGateCensusMatchesTheCode(t *testing.T) {
 }
 
 func TestClassGateCensusPinsEachOperationsClass(t *testing.T) {
-	for _, p := range censusClassProblems(classGateCensus, classifiedOps) {
+	for _, p := range censusClassProblems(classGateCensus, actionsByOp) {
 		t.Error(p)
 	}
 }
 
 func TestClassGateCensusAgreesWithKeyPermissions(t *testing.T) {
-	for _, p := range censusKeyProblems(classGateCensus, exportClassMintOps, keyPermissionOps) {
+	for _, p := range censusKeyProblems(classGateCensus, actionsByOp) {
 		t.Error(p)
 	}
 }
@@ -485,15 +479,15 @@ func TestMintClassMCPToolsAreNotReadOnly(t *testing.T) {
 	for _, tool := range tools.Tools {
 		readOnly["MCP "+tool.Name] = tool.Annotations != nil && tool.Annotations.ReadOnlyHint
 	}
-	for _, p := range readOnlyMintTools(classifiedOps, readOnly) {
+	for _, p := range readOnlyMintTools(actionsByOp, readOnly) {
 		t.Error(p)
 	}
 }
 
-func readOnlyMintTools(classes map[string]string, readOnly map[string]bool) []string {
+func readOnlyMintTools(actions map[string]apiAction, readOnly map[string]bool) []string {
 	var out []string
 	for op, ro := range readOnly {
-		if ro && classes[op] == core.OpClassMint {
+		if ro && actions[op].class == core.OpClassMint {
 			out = append(out, fmt.Sprintf("%s is mint but advertises readOnlyHint", op))
 		}
 	}
@@ -527,37 +521,36 @@ func TestClassGateCensusReportsEachDrift(t *testing.T) {
 	}
 
 	// A gated operation reclassified as a plain write (t003's org 2FA).
-	classes := maps.Clone(classifiedOps)
-	classes["GQL Mutation.setOrganizationRequireTwoFactor"] = core.OpClassWrite
-	if p := censusClassProblems(classGateCensus, classes); len(p) != 1 || !strings.Contains(p[0], "setOrganizationRequireTwoFactor") {
+	actions := maps.Clone(actionsByOp)
+	setClass(actions, "GQL Mutation.setOrganizationRequireTwoFactor", core.OpClassWrite)
+	if p := censusClassProblems(classGateCensus, actions); len(p) != 1 || !strings.Contains(p[0], "setOrganizationRequireTwoFactor") {
 		t.Errorf("a downgraded gated operation reports %v", p)
 	}
 	// A mint operation whose verb takes no gate (t008's router key, before).
 	census := maps.Clone(classGateCensus)
 	delete(census, "router.Service.Create")
-	if p := censusClassProblems(census, classifiedOps); len(p) != 1 || !strings.Contains(p[0], "createRouterKey") {
+	if p := censusClassProblems(census, actionsByOp); len(p) != 1 || !strings.Contains(p[0], "createRouterKey") {
 		t.Errorf("an ungated mint operation reports %v", p)
 	}
 	// A gated read promoted, or a branch entry that names operations.
-	classes = maps.Clone(classifiedOps)
-	classes["MCP preview_workspace_invite"] = core.OpClassMint
+	actions = maps.Clone(actionsByOp)
+	setClass(actions, "MCP preview_workspace_invite", core.OpClassMint)
 	census = maps.Clone(classGateCensus)
 	census["sandbox.Service.UpdateGroupCredential"] = classGate{gate: exportGate, branch: "x", ops: []string{"MCP update_sandbox_group_credential"}}
-	if p := censusClassProblems(census, classes); len(p) != 3 {
+	if p := censusClassProblems(census, actions); len(p) != 3 {
 		t.Errorf("a promoted gated read and a branch with operations report %v", p)
 	}
 
 	// An export-gated operation whose key needs nothing, or a mint-gated one a key could pass.
-	exportOps := maps.Clone(exportClassMintOps)
-	delete(exportOps, "GQL Mutation.setWorkspaceRequireTwoFactor")
-	keyOps := maps.Clone(keyPermissionOps)
-	keyOps["GQL Mutation.deleteWorkspace"] = []core.KeyAction{core.KeyWorkspaceSettingsManage}
-	if p := censusKeyProblems(classGateCensus, exportOps, keyOps); len(p) != 2 {
-		t.Errorf("a missing export entry and a grantable mint operation report %v", p)
+	actions = maps.Clone(actionsByOp)
+	setKey(actions, "GQL Mutation.setWorkspaceRequireTwoFactor", core.KeyNoGrant)
+	setKey(actions, "GQL Mutation.deleteWorkspace", core.KeyWorkspaceSettingsManage)
+	if p := censusKeyProblems(classGateCensus, actions); len(p) != 2 {
+		t.Errorf("an export-gated operation no key can use and a grantable mint operation report %v", p)
 	}
 
 	// A mint tool that says it is read-only (w34-routine/136's get_deploy_hook).
-	if p := readOnlyMintTools(classifiedOps, map[string]bool{"MCP get_deploy_hook": true, "MCP list_services": true}); len(p) != 1 {
+	if p := readOnlyMintTools(actionsByOp, map[string]bool{"MCP get_deploy_hook": true, "MCP list_services": true}); len(p) != 1 {
 		t.Errorf("a read-only mint tool reports %v", p)
 	}
 }

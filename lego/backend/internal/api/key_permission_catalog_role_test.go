@@ -86,7 +86,7 @@ var catalogRoleExceptions = map[catalogRoleExceptionKey]string{
 	{"build_sources:read", "*deploys.Service.ListBuilds"}: "Billing can grant Build sources Read (can_view) for build-source names while builds gate on can_view_activity (w9/m621)",
 
 	// Create-form name availability probe checks can_create (Developer+) while
-	// keyPermissionOps places the non-mutating GraphQL query under KeyServicesView.
+	// apiActions places the non-mutating GraphQL query under KeyServicesView.
 	{"services:read", "*apps.Service.NameAvailable"}: "GraphQL serviceNameAvailable is a create-form probe checking can_create under KeyServicesView",
 }
 
@@ -211,7 +211,7 @@ func extractMCPToolName(node ast.Node, evalStr func(ast.Expr) (string, bool)) st
 }
 
 // extractOpVerbs walks lego/backend/internal/ to map each REST, GraphQL, and
-// MCP operation in keyPermissionOps to the swept *pkg.Service.Method verbs its
+// MCP operation in apiActions to the swept *pkg.Service.Method verbs its
 // adapter invokes (directly, through intra-package adapter helpers, through
 // Authorize*As verb names, or through an unexported authorizing helper whose
 // swept callers share one relation set).
@@ -263,7 +263,7 @@ func extractOpVerbs(t *testing.T, verbRels map[string][]string) map[string][]str
 
 	opVerbs := map[string]map[string]bool{}
 	addOpVerb := func(op, verb string) {
-		if _, ok := keyPermissionOps[op]; !ok {
+		if _, listed := actionOf(op); !listed {
 			return
 		}
 		if opVerbs[op] == nil {
@@ -636,13 +636,13 @@ func extractOpVerbs(t *testing.T, verbRels map[string][]string) map[string][]str
 						for i := 0; i+1 < len(x.Args); i++ {
 							if pat, ok := evalStr(x.Args[i]); ok {
 								op := "REST " + pat
-								if _, exists := keyPermissionOps[op]; exists {
+								if _, listed := actionOf(op); listed {
 									recordHandlerVerbs(op, resolveLocal(x.Args[i+1]), recvName, isServer)
 								}
 							}
 							if toolName := extractMCPToolName(resolveLocal(x.Args[i]), evalStr); toolName != "" {
 								op := "MCP " + toolName
-								if _, exists := keyPermissionOps[op]; exists {
+								if _, listed := actionOf(op); listed {
 									recordHandlerVerbs(op, resolveLocal(x.Args[i+1]), recvName, isServer)
 								}
 							}
@@ -685,34 +685,17 @@ func extractOpVerbs(t *testing.T, verbRels map[string][]string) map[string][]str
 	return out
 }
 
-// coveredOpsForLevel returns every sorted operation in keyPermissionOps
-// (including keyPermissionAlternatives) and buildSourceKeyPermissionOps
-// reachable with a key holding only permission:level.
+// coveredOpsForLevel returns every operation, sorted, that a key holding only
+// permission:level can call on a service or a build source, less those any key
+// can call.
 func coveredOpsForLevel(permID string, level core.KeyLevel) []string {
 	g := core.KeyGrant{Grants: []core.KeyGrantEntry{{Permission: permID, Level: level}}}
-	opSet := map[string]bool{}
-	for _, table := range []map[string][]core.KeyAction{keyPermissionOps, buildSourceKeyPermissionOps} {
-		for op, need := range table {
-			if slices.Contains(need, core.KeyAnyGrant) || slices.Contains(need, core.KeyNoGrant) {
-				continue
-			}
-			covered := g.Allows(need...)
-			if !covered {
-				for _, alt := range keyPermissionAlternatives[op] {
-					if g.Allows(alt...) {
-						covered = true
-						break
-					}
-				}
-			}
-			if covered {
-				opSet[op] = true
-			}
+	var ops []string
+	for op, action := range actionsByOp {
+		if !slices.Contains(action.key, core.KeyAnyGrant) &&
+			(newKeyGrantCheck(op, "").allows(g) || newKeyGrantCheck(op, sweptBuildSource).allows(g)) {
+			ops = append(ops, op)
 		}
-	}
-	ops := make([]string, 0, len(opSet))
-	for op := range opSet {
-		ops = append(ops, op)
 	}
 	slices.Sort(ops)
 	return ops

@@ -120,17 +120,6 @@ func (f *apiFakeAgentSpendStore) AgentSpendInputs(_ context.Context, ws string, 
 // MCP, and must additionally hold agents.secrets.set (agent_secrets:write)
 // whenever setting or clearing the BYOK modelApiKey (w34-routine/063).
 func TestUpdateAgentEnvironmentScopedKeyPermissionsAcrossSurfaces(t *testing.T) {
-	wantStatic := []core.KeyAction{core.KeyWorkspaceSettingsManage}
-	for _, op := range []string{
-		"GQL Mutation.updateAgentEnvironment",
-		"MCP update_agent_environment",
-		"REST PATCH /v1/agent-environment",
-	} {
-		if got := keyPermissionOps[op]; !slices.Equal(got, wantStatic) {
-			t.Errorf("keyPermissionOps[%q] = %v, want %v", op, got, wantStatic)
-		}
-	}
-
 	const (
 		ws               = "tea-a"
 		adminUser        = "admin-user"

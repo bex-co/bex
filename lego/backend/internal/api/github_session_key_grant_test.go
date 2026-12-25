@@ -32,7 +32,7 @@ import (
 )
 
 // TestGitHubBrowserCeremonyKeyGrantsAndSessionEnforcement pins w34-routine/191
-// end-to-end across keyPermissionOps, REST, GraphQL, MCP, and HeldWrites:
+// end-to-end across apiActions, REST, GraphQL, MCP, and HeldWrites:
 //   - All 9 browser-only GitHub connect/claim/selection/callback operations map
 //     to {core.KeyNoGrant} while the 3 disconnect operations stay on
 //     {core.KeyGitManage} ("Disconnect Git providers").
@@ -47,31 +47,6 @@ import (
 //   - A signed-in browser session still succeeds on connect, claim, selection
 //     read, and selection select.
 func TestGitHubBrowserCeremonyKeyGrantsAndSessionEnforcement(t *testing.T) {
-	browserOnlyOps := []string{
-		"GQL Mutation.claimGit",
-		"GQL Mutation.connectGit",
-		"GQL Mutation.selectGitClaim",
-		"GQL Query.gitClaimSelection",
-		"REST GET /v1/git/callback",
-		"REST GET /v1/git/claim/selections/{id}",
-		"REST POST /v1/git/claim",
-		"REST POST /v1/git/claim/selections/{id}",
-		"REST POST /v1/git/connect",
-	}
-	for _, op := range browserOnlyOps {
-		if got := keyPermissionOps[op]; !slices.Equal(got, []core.KeyAction{core.KeyNoGrant}) {
-			t.Errorf("keyPermissionOps[%q] = %v, want [%s]", op, got, core.KeyNoGrant)
-		}
-	}
-	for _, op := range []string{
-		"GQL Mutation.disconnectGit",
-		"REST DELETE /v1/git/connection",
-		"REST DELETE /v1/git/connections/{installationId}",
-	} {
-		if got := keyPermissionOps[op]; !slices.Equal(got, []core.KeyAction{core.KeyGitManage}) {
-			t.Errorf("keyPermissionOps[%q] = %v, want [%s]", op, got, core.KeyGitManage)
-		}
-	}
 	if got := core.KeyActionName(core.KeyGitManage); got != "Disconnect Git providers" {
 		t.Errorf("KeyActionName(KeyGitManage) = %q, want %q", got, "Disconnect Git providers")
 	}

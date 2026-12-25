@@ -217,17 +217,6 @@ func (h *envGroupDeleteScopeHarness) assertGroupGone(t *testing.T, gid string) {
 //   - Granting the required permissions succeeds across all three surfaces, and
 //     All keys and human sessions remain unaffected.
 func TestDeleteEnvGroupScopedKeyGrantsAcrossSurfaces(t *testing.T) {
-	wantStatic := []core.KeyAction{core.KeyEnvGroupsManage}
-	for _, op := range []string{
-		"REST DELETE /v1/env-groups/{id}",
-		"GQL Mutation.deleteEnvGroup",
-		"MCP delete_env_group",
-	} {
-		if got := keyPermissionOps[op]; !equalKeyActions(got, wantStatic) {
-			t.Errorf("%s: keyPermissionOps = %v, want %v", op, got, wantStatic)
-		}
-	}
-
 	h := newEnvGroupDeleteScopeHarness(t)
 
 	evgOnly := keyOf("key-del-evg-only")

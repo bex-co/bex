@@ -27,88 +27,6 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 )
 
-// keyPermissionDrift is the guard's comparison: live operations with no entry
-// in table, and entries naming no live operation.
-func keyPermissionDrift(live []string, table map[string][]core.KeyAction) (missing, stale []string) {
-	liveSet := map[string]bool{}
-	for _, op := range live {
-		liveSet[op] = true
-		if _, ok := table[op]; !ok {
-			missing = append(missing, op)
-		}
-	}
-	for op := range table {
-		if !liveSet[op] {
-			stale = append(stale, op)
-		}
-	}
-	slices.Sort(stale)
-	return missing, stale
-}
-
-// Every live REST, GraphQL and MCP operation names what a scoped key needs to
-// call it (w9/m496 t004, I7), and every entry names a live operation.
-func TestKeyPermissionsCoverLiveOperations(t *testing.T) {
-	missing, stale := keyPermissionDrift(liveScopeOperations(t), keyPermissionOps)
-	if len(missing) > 0 || len(stale) > 0 {
-		t.Fatalf("keyPermissionOps drifted from the live operations\nmissing (%d): %s\nstale (%d): %s\n"+
-			"For a NEW operation, add a deliberate entry: the catalog action(s) a scoped API key must be granted "+
-			"to call it, core.KeyAnyGrant, or core.KeyNoGrant (see the table's header and ADR024 § An API key "+
-			"carries a chosen set of permissions). A missing entry refuses every scoped key at runtime.",
-			len(missing), strings.Join(missing, ", "), len(stale), strings.Join(stale, ", "))
-	}
-}
-
-// The guard has teeth: an operation added without an entry is reported, and
-// so is an entry whose operation was removed.
-func TestKeyPermissionDriftReportsAnUnmappedOperation(t *testing.T) {
-	live := append(slices.Clone(liveScopeOperations(t)), "REST POST /v1/services/{id}/brand-new")
-	missing, stale := keyPermissionDrift(live, keyPermissionOps)
-	if !slices.Equal(missing, []string{"REST POST /v1/services/{id}/brand-new"}) || len(stale) != 0 {
-		t.Fatalf("missing = %v, stale = %v; want only the new operation missing", missing, stale)
-	}
-	table := map[string][]core.KeyAction{"REST GET /v1/gone": {core.KeyServicesView}}
-	for op, need := range keyPermissionOps {
-		table[op] = need
-	}
-	if _, stale := keyPermissionDrift(live[:len(live)-1], table); !slices.Equal(stale, []string{"REST GET /v1/gone"}) {
-		t.Fatalf("stale = %v; want the removed operation", stale)
-	}
-}
-
-// Every entry names catalog actions, or exactly one marker.
-func TestKeyPermissionEntriesAreWellFormed(t *testing.T) {
-	for op, need := range keyPermissionOps {
-		if len(need) == 0 {
-			t.Errorf("%s: no actions", op)
-			continue
-		}
-		for _, a := range need {
-			marker := a == core.KeyAnyGrant || a == core.KeyNoGrant
-			if marker && len(need) != 1 {
-				t.Errorf("%s: marker %q mixed with actions %v", op, a, need)
-			}
-			if !marker && !core.KnownKeyAction(a) {
-				t.Errorf("%s: unknown action %q", op, a)
-			}
-		}
-	}
-	for op, need := range buildSourceKeyPermissionOps {
-		if _, ok := keyPermissionOps[op]; !ok {
-			t.Errorf("buildSourceKeyPermissionOps[%q] has no base entry in keyPermissionOps", op)
-		}
-		if len(need) == 0 {
-			t.Errorf("buildSourceKeyPermissionOps[%q]: no actions", op)
-			continue
-		}
-		for _, a := range need {
-			if !core.KnownKeyAction(a) {
-				t.Errorf("buildSourceKeyPermissionOps[%q]: unknown action %q", op, a)
-			}
-		}
-	}
-}
-
 // readLevelActions are the actions some permission grants at its Read level:
 // what Render's "Read only" preset can give a key.
 func readLevelActions() map[core.KeyAction]bool {
@@ -148,23 +66,24 @@ var writesThatOnlyRead = map[string]bool{
 // few that change nothing (writesThatOnlyRead).
 func TestKeyPermissionWritesNeedAWriteAction(t *testing.T) {
 	reads := readLevelActions()
-	for op, class := range classifiedOps {
-		if class != core.OpClassWrite && class != core.OpClassMint {
+	for op, action := range actionsByOp {
+		if action.class != core.OpClassWrite && action.class != core.OpClassMint {
 			continue
 		}
-		need := keyPermissionOps[op]
-		if slices.Contains(need, core.KeyNoGrant) {
-			continue
-		}
-		writes := slices.ContainsFunc(need, func(a core.KeyAction) bool { return a != core.KeyAnyGrant && !reads[a] })
-		switch {
-		case writesThatOnlyRead[op] && writes:
-			t.Errorf("%s is listed as reading only but needs %v", op, need)
-		case !writesThatOnlyRead[op] && !writes:
-			if slices.Contains(need, core.KeyAnyGrant) && anyKeyWrites[op] {
+		for _, need := range action.keySets() {
+			if slices.Contains(need, core.KeyNoGrant) {
 				continue
 			}
-			t.Errorf("%s is a %s operation but a Read only key holds everything it needs (%v)", op, class, need)
+			writes := slices.ContainsFunc(need, func(a core.KeyAction) bool { return a != core.KeyAnyGrant && !reads[a] })
+			switch {
+			case writesThatOnlyRead[op] && writes:
+				t.Errorf("%s is listed as reading only but needs %v", op, need)
+			case !writesThatOnlyRead[op] && !writes:
+				if slices.Contains(need, core.KeyAnyGrant) && anyKeyWrites[op] {
+					continue
+				}
+				t.Errorf("%s is a %s operation but a Read only key holds everything it needs (%v)", op, action.class, need)
+			}
 		}
 	}
 }
@@ -202,16 +121,15 @@ var sensitiveWithoutASecretView = map[string]string{
 }
 
 // sensitiveLackingASecretView is the guard's comparison: the sensitive
-// operations in classes whose entry in table needs no secret view, is not
-// KeyNoGrant (which no scoped key reaches) and is not a named exception.
-func sensitiveLackingASecretView(classes map[string]string, table map[string][]core.KeyAction) []string {
+// operations in actions whose row needs no secret view, is not KeyNoGrant
+// (which no scoped key reaches) and is not a named exception.
+func sensitiveLackingASecretView(actions map[string]apiAction) []string {
 	var out []string
-	for op, class := range classes {
-		if class != core.OpClassSensitive {
+	for op, action := range actions {
+		if action.class != core.OpClassSensitive {
 			continue
 		}
-		need := table[op]
-		if slices.ContainsFunc(need, func(a core.KeyAction) bool { return secretViews[a] || a == core.KeyNoGrant }) {
+		if slices.ContainsFunc(action.key, func(a core.KeyAction) bool { return secretViews[a] || a == core.KeyNoGrant }) {
 			continue
 		}
 		if _, ok := sensitiveWithoutASecretView[op]; ok {
@@ -227,14 +145,14 @@ func sensitiveLackingASecretView(classes map[string]string, table map[string][]c
 // that also reads it: every sensitive operation needs a secret view, unless
 // it is a named exception.
 func TestKeyPermissionSensitiveReadsNeedASecretView(t *testing.T) {
-	for _, op := range sensitiveLackingASecretView(classifiedOps, keyPermissionOps) {
-		t.Errorf("%s reveals a secret but needs only %v", op, keyPermissionOps[op])
+	for _, op := range sensitiveLackingASecretView(actionsByOp) {
+		t.Errorf("%s reveals a secret but needs only %v", op, actionsByOp[op].key)
 	}
 	for op := range sensitiveWithoutASecretView {
-		if classifiedOps[op] != core.OpClassSensitive {
+		if actionsByOp[op].class != core.OpClassSensitive {
 			t.Errorf("sensitiveWithoutASecretView[%q] is not a sensitive operation (remove it)", op)
 		}
-		if slices.ContainsFunc(keyPermissionOps[op], func(a core.KeyAction) bool { return secretViews[a] }) {
+		if slices.ContainsFunc(actionsByOp[op].key, func(a core.KeyAction) bool { return secretViews[a] }) {
 			t.Errorf("sensitiveWithoutASecretView[%q] needs a secret view already (remove it)", op)
 		}
 	}
@@ -244,100 +162,17 @@ func TestKeyPermissionSensitiveReadsNeedASecretView(t *testing.T) {
 // alone, the mapping w33/m974 and w38/m1051 replaced, is reported on every
 // surface.
 func TestKeyPermissionSensitiveGuardReportsTheShellOnAWriteAlone(t *testing.T) {
-	table := maps.Clone(keyPermissionOps)
-	table["REST POST /v1/services/{id}/ephemeral-shell"] = []core.KeyAction{core.KeyServicesJobs}
-	table["REST POST /v1/services/{id}/shell-ticket"] = []core.KeyAction{core.KeyServicesJobs}
-	table["GQL Mutation.createShellSession"] = []core.KeyAction{core.KeyServicesJobs}
+	actions := maps.Clone(actionsByOp)
+	setKey(actions, "REST POST /v1/services/{id}/ephemeral-shell", core.KeyServicesJobs)
+	setKey(actions, "REST POST /v1/services/{id}/shell-ticket", core.KeyServicesJobs)
+	setKey(actions, "GQL Mutation.createShellSession", core.KeyServicesJobs)
 	want := []string{
 		"GQL Mutation.createShellSession",
 		"REST POST /v1/services/{id}/ephemeral-shell",
 		"REST POST /v1/services/{id}/shell-ticket",
 	}
-	if got := sensitiveLackingASecretView(classifiedOps, table); !slices.Equal(got, want) {
+	if got := sensitiveLackingASecretView(actions); !slices.Equal(got, want) {
 		t.Fatalf("reported = %v, want %v", got, want)
-	}
-}
-
-// exportClassMintOps are the core.OpClassMint operations whose service verbs
-// call AuthorizeExportClass rather than AuthorizeMintClass, so an attributed
-// bex API key holding the documented catalog action can legitimately call them
-// (w9/m481 webhooks create, w9/117 Postgres user create, w9/116 workspace
-// member role change, w31/276 environment ACL, w33/m975 a workspace's sign-in
-// rules, name, IP rules and billing email, its privacy, and its log and
-// metrics streams). Every other OpClassMint operation
-// calls AuthorizeMintClass and refuses every API key, so it must map to
-// {core.KeyNoGrant} (w34-routine/043). classGateCensus keeps this list equal
-// to the operations only an export gate reaches.
-var exportClassMintOps = map[string][]core.KeyAction{
-	"REST POST /v1/webhooks":                                   {core.KeyWorkspaceWebhooksManage},
-	"GQL Mutation.createWebhookEndpoint":                       {core.KeyWorkspaceWebhooksManage},
-	"MCP create_webhook_endpoint":                              {core.KeyWorkspaceWebhooksManage},
-	"REST POST /v1/postgres/{id}/users":                        {core.KeyPostgresCredentialsManage, core.KeyPostgresCredentials},
-	"GQL Mutation.createDatabaseUser":                          {core.KeyPostgresCredentialsManage, core.KeyPostgresCredentials},
-	"MCP create_postgres_user":                                 {core.KeyPostgresCredentialsManage, core.KeyPostgresCredentials},
-	"REST POST /v1/postgres/{id}/credentials":                  {core.KeyPostgresCredentialsManage},
-	"REST DELETE /v1/postgres/{id}/users/{user}":               {core.KeyPostgresCredentialsManage},
-	"REST DELETE /v1/postgres/{id}/credentials/{user}":         {core.KeyPostgresCredentialsManage},
-	"GQL Mutation.createDatabaseCredential":                    {core.KeyPostgresCredentialsManage},
-	"GQL Mutation.deleteDatabaseUser":                          {core.KeyPostgresCredentialsManage},
-	"GQL Mutation.deleteDatabaseCredential":                    {core.KeyPostgresCredentialsManage},
-	"MCP create_postgres_credential":                           {core.KeyPostgresCredentialsManage},
-	"MCP delete_postgres_user":                                 {core.KeyPostgresCredentialsManage},
-	"MCP delete_postgres_credential":                           {core.KeyPostgresCredentialsManage},
-	"REST PATCH /v1/owners/{ownerId}/members/{userId}":         {core.KeyWorkspaceMembersManage},
-	"REST PATCH /v1/workspaces/{workspaceId}/members/{userId}": {core.KeyWorkspaceMembersManage},
-	"GQL Mutation.changeWorkspaceMemberRole":                   {core.KeyWorkspaceMembersManage},
-	"MCP change_workspace_member_role":                         {core.KeyWorkspaceMembersManage},
-	"REST PATCH /v1/environments/{id}/acl":                     {core.KeyProjectsProtect},
-	"GQL Mutation.setEnvironmentACL":                           {core.KeyProjectsProtect},
-	"GQL Mutation.renameWorkspace":                             {core.KeyWorkspaceSettingsManage},
-	"GQL Mutation.setWorkspaceEmail":                           {core.KeyWorkspaceSettingsManage},
-	"GQL Mutation.setWorkspaceRequireTwoFactor":                {core.KeyWorkspaceSettingsManage},
-	"GQL Mutation.setWorkspaceRequireGoogleLogin":              {core.KeyWorkspaceSettingsManage},
-	"GQL Mutation.setWorkspaceIPAllowList":                     {core.KeyWorkspaceSettingsManage},
-	"GQL Mutation.setWorkspaceBillingEmail":                    {core.KeyWorkspaceSettingsManage},
-	"MCP update_billing_email":                                 {core.KeyWorkspaceSettingsManage},
-	"REST PUT /v1/workspaces/{workspaceId}/billing/email":      {core.KeyWorkspaceSettingsManage},
-	"REST PUT /v1/logs/streams/owner/{ownerId}":                {core.KeyWorkspaceStreamsManage},
-	"REST DELETE /v1/logs/streams/owner/{ownerId}":             {core.KeyWorkspaceStreamsManage},
-	"REST PUT /v1/logs/streams/resource/{resourceId}":          {core.KeyWorkspaceStreamsManage},
-	"REST DELETE /v1/logs/streams/resource/{resourceId}":       {core.KeyWorkspaceStreamsManage},
-	"GQL Mutation.updateLogStream":                             {core.KeyWorkspaceStreamsManage},
-	"GQL Mutation.deleteLogStreamSetting":                      {core.KeyWorkspaceStreamsManage},
-	"REST PUT /v1/metrics-stream/{ownerId}":                    {core.KeyWorkspaceStreamsManage},
-	"REST DELETE /v1/metrics-stream/{ownerId}":                 {core.KeyWorkspaceStreamsManage},
-	"GQL Mutation.createOtelIntegration":                       {core.KeyWorkspaceStreamsManage},
-	"GQL Mutation.updateOtelIntegration":                       {core.KeyWorkspaceStreamsManage},
-	"GQL Mutation.deleteOtelIntegration":                       {core.KeyWorkspaceStreamsManage},
-	"GQL Mutation.setWorkspacePrivacy":                         {core.KeyWorkspaceSettingsManage},
-	"MCP set_workspace_privacy":                                {core.KeyWorkspaceSettingsManage},
-}
-
-// Every OpClassMint operation outside the documented AuthorizeExportClass set
-// is human-only (AuthorizeMintClass) and must map to {core.KeyNoGrant} so a
-// scoped API key is never told to grant a catalog permission that still fails
-// with 403 FORBIDDEN (w34-routine/043).
-func TestKeyPermissionMintOpsMatchCredentialClass(t *testing.T) {
-	for op, class := range classifiedOps {
-		if class != core.OpClassMint {
-			continue
-		}
-		need := keyPermissionOps[op]
-		if want, ok := exportClassMintOps[op]; ok {
-			if !slices.Equal(need, want) {
-				t.Errorf("%s is an AuthorizeExportClass mint op with %v, want %v", op, need, want)
-			}
-			continue
-		}
-		if !slices.Equal(need, []core.KeyAction{core.KeyNoGrant}) {
-			t.Errorf("%s is an AuthorizeMintClass op mapped to %v, want [%s] (human-only; never tell scoped keys to grant a catalog permission)",
-				op, need, core.KeyNoGrant)
-		}
-	}
-	for op := range exportClassMintOps {
-		if classifiedOps[op] != core.OpClassMint {
-			t.Errorf("exportClassMintOps[%q] has class %q, want %q (remove stale entry)", op, classifiedOps[op], core.OpClassMint)
-		}
 	}
 }
 
@@ -345,20 +180,6 @@ func TestKeyPermissionMintOpsMatchCredentialClass(t *testing.T) {
 // REST, GraphQL, and MCP so all three surfaces enforce and report the same
 // required permission (w34-routine/062).
 func TestKeyPermissionSandboxImageSurfaceParity(t *testing.T) {
-	want := []core.KeyAction{core.KeySandboxesGroups}
-	for _, op := range []string{
-		"REST POST /v1/sandbox-groups/{sandboxGroupId}/builds",
-		"GQL Mutation.importSandboxImage",
-		"MCP import_sandbox_image",
-		"REST DELETE /v1/sandbox-groups/{sandboxGroupId}/builds/{buildId}",
-		"GQL Mutation.deleteSandboxImage",
-		"MCP delete_sandbox_image",
-	} {
-		if got := keyPermissionOps[op]; !slices.Equal(got, want) {
-			t.Errorf("keyPermissionOps[%q] = %v, want %v", op, got, want)
-		}
-	}
-
 	grants := &grantStore{grants: map[string]core.KeyGrant{}}
 	base := &core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default", KeyGrants: grants}
 	srv := NewServer(base, Deps{SandboxClient: sandbox.NewClient("http://127.0.0.1:1")})

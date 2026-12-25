@@ -55,7 +55,7 @@ var personTriggers = map[string]bool{
 // with a recorded creator (a key with no recorded creator, a revoked key, any
 // other client), when the person has no email (an account since deleted),
 // when a lookup fails, and for a scoped API key without View workspace
-// members, the permission that reads people's emails (keyPermissionOps). The
+// members, the permission that reads people's emails (core.KeyWorkspaceMembers). The
 // deploy read itself never fails on it.
 func (s *Service) withPeople(ctx context.Context, views []DeployView) {
 	type ask struct {

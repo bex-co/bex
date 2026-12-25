@@ -16,7 +16,7 @@ Render added seven sandbox-group credential operations to its Public OpenAPI spe
 
 Previously, [ADR104 § Out of scope](ADR104-sandbox-render-parity.md#out-of-scope) deferred credential brokering because `render.com/sandboxes` marked it early access, and `lego/backend/internal/sandbox/notoffered.go` answered all seven routes with `404 SANDBOX_CREDENTIALS_UNSUPPORTED`. Under [ADR008 § Render parity first](ADR008-vision.md#render-parity-first), closing these seven operations closes the last non-excluded omitted operation family in Render's 264-operation Public API.
 
-Sandboxes already ship groups (`w22/m311`, `w2/m359`), images (`w2/m358`), snapshots (`w32/m285`), network policies (`w32/m283`), and scoped API key permission mappings (`w9-routine/m496`: `KeySandboxesHistory` and `KeySandboxesCredentials` already map all seven REST routes in `lego/backend/internal/api/key_permission_ops.go`).
+Sandboxes already ship groups (`w22/m311`, `w2/m359`), images (`w2/m358`), snapshots (`w32/m285`), network policies (`w32/m283`), and scoped API key permission mappings (`w9-routine/m496`: `KeySandboxesHistory` and `KeySandboxesCredentials` already map all seven REST routes in `lego/backend/internal/api/api_actions.go`).
 
 ## Decision
 

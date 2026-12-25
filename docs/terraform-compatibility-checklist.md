@@ -43,7 +43,7 @@ Legend: `[x]` passes against bex · `[~]` passes in part · `[ ]` fails, with th
 **What each package needs (w22/m1043).** Each package's least key is read from two sources:
 
 - the calls its tests make, in the cassettes at the pinned commit and in bex's re-recordings;
-- the permission each call needs by Render's [api-keys](https://render.com/docs/api-keys) table (re-read 2026-12-13), and on bex by `keyPermissionOps` (`lego/backend/internal/api/key_permission_ops.go`).
+- the permission each call needs by Render's [api-keys](https://render.com/docs/api-keys) table (re-read 2026-12-13), and on bex by `apiActions` (`lego/backend/internal/api/api_actions.go`).
 
 Grants are written as `POST /v1/api-keys` takes them: `permission: level`.
 

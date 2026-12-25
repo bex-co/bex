@@ -480,9 +480,9 @@ var notTools = map[string][]string{
 // which no server has. Every word in the pack that begins with the verb of a
 // tool bex serves is such a tool, or is in notTools.
 func TestPackNamesOnlyServedTools(t *testing.T) {
-	// classifiedOps holds every tool bex-api registers: its own guard,
-	// TestScopeMatrixCoversLiveOperations, fails on a missing or a stale row.
-	table, err := os.ReadFile("../../../../backend/internal/api/scope_matrix_ops.go")
+	// apiActions lists every tool bex-api registers: its own guard,
+	// TestEveryOperationHasAnAction, fails on a missing or a stale one.
+	table, err := os.ReadFile("../../../../backend/internal/api/api_actions.go")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -494,7 +494,7 @@ func TestPackNamesOnlyServedTools(t *testing.T) {
 		}
 	}
 	if !served["list_postgres_instances"] || !served["query_render_postgres"] {
-		t.Fatalf("scope_matrix_ops.go lists %d MCP tools without the two Postgres reads: has the table moved?", len(served))
+		t.Fatalf("api_actions.go lists %d MCP tools without the two Postgres reads: has the table moved?", len(served))
 	}
 
 	named, met := 0, map[string]bool{}

@@ -35,7 +35,7 @@ import (
 // (ADR112 D3, D4): the S3 access keys, a bucket's facts that S3 cannot answer,
 // and publishing a bucket. None of it is in Render's OpenAPI, so Render's strict
 // request gate does not cover it; each route validates its own input and has an
-// entry in classifiedOps. The work is in objectstorage.Service and AccessKeys;
+// row in apiActions. The work is in objectstorage.Service and AccessKeys;
 // this is the thin adapter ADR006 asks for, REST here and GraphQL beside it.
 type objectStorageAdmin struct {
 	base       *core.Base

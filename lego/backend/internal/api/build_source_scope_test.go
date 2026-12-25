@@ -445,8 +445,8 @@ func TestLinkBuildSourceAndTriggerBuildScopedKeyGrants(t *testing.T) {
 // OAuth token is refused at the scope gate with insufficient_scope.
 func TestBuildSourceEnvGroupLinkIsSensitiveOpClass(t *testing.T) {
 	const op = "REST POST /v1/build-sources/{buildSourceId}/env-groups/{envGroupId}"
-	if got := classifiedOps[op]; got != core.OpClassSensitive {
-		t.Fatalf("classifiedOps[%q] = %q, want %q", op, got, core.OpClassSensitive)
+	if got := actionsByOp[op].class; got != core.OpClassSensitive {
+		t.Fatalf("class of %q = %q, want %q", op, got, core.OpClassSensitive)
 	}
 	srv, _, bdsID, _ := buildSourceScopeTestServer(t)
 	writeOnly := core.Identity{

@@ -29,35 +29,13 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
-// Operation ids are stable, checked-in names:
-//
-//	REST <ServeMux pattern>     e.g. "REST GET /v1/services/{id}"
-//	GQL Query.<field> / GQL Mutation.<field>
-//	MCP <tool name>
-//
-// classifiedOps (scope_matrix_ops.go) is the exhaustive table. An unclassified
-// live operation fails the guard test; at runtime it fails closed as write.
+// The gates the three surfaces hold a caller to before a handler runs. What each
+// operation requires is apiActions (api_actions.go), read through actionOf.
 
 const (
 	maxScopeAuditOpLen = 256
 	scopeAuditUnscoped = "workspace:unscoped"
 )
-
-// lookupScopeClass returns the classified class for op. ok is false when the
-// operation is missing from the table — callers must fail closed.
-func lookupScopeClass(op string) (string, bool) {
-	class, ok := classifiedOps[op]
-	return class, ok
-}
-
-// gateScopeClass is the class the dispatch gate enforces for op: its
-// classified entry, or write when op is missing from the table (fail closed).
-func gateScopeClass(op string) string {
-	if class, ok := lookupScopeClass(op); ok {
-		return class
-	}
-	return core.OpClassWrite
-}
 
 // requireScopeClass is the one shared checker the three surfaces call. An API
 // key is held to its grant (requireKeyGrant); other exempt identities
@@ -80,13 +58,13 @@ func (s *Server) requireScopeClass(ctx context.Context, op string) error {
 	if id.CapabilityExempt() {
 		return nil
 	}
-	class := gateScopeClass(op)
-	err := id.RequireOpClass(class)
+	action, _ := actionOf(op)
+	err := id.RequireOpClass(action.class)
 	if err != nil && cloudAgentsScopeCovers(id, op) {
 		err = nil
 	}
 	if err != nil {
-		s.recordScopeClassDenial(ctx, op, class)
+		s.recordScopeClassDenial(ctx, op, action.class)
 		return err
 	}
 	return nil
@@ -95,36 +73,24 @@ func (s *Server) requireScopeClass(ctx context.Context, op string) error {
 // keyGrantDenialClass is the class an audited grant refusal names.
 const keyGrantDenialClass = "api_key_permission"
 
-// keyGrantPseudoOps are the checks a scoped key's GraphQL document can need
-// beyond its root fields, which are not live operations: a nested secret
-// field (graphQLSensitiveNestedFields, a service's or build source's envVar
-// or secretFile), and a nested repository read (graphQLGitNestedFields).
-var keyGrantPseudoOps = map[string][]core.KeyAction{
-	graphQLSensitiveNestedOp:            {core.KeyServicesEnv},
-	graphQLBuildSourceSensitiveNestedOp: {core.KeyBuildSourcesEnv},
-	graphQLGitNestedOp:                  {core.KeyGitView},
-}
-
-// keyGrantCheck is one operation's grant check: a key passes when it holds
-// every action of need, or every action of one of the alternatives.
+// keyGrantCheck is one operation's grant check, on what it requires of the
+// call's target.
 type keyGrantCheck struct {
-	op   string
-	need []core.KeyAction
-	alt  [][]core.KeyAction
+	op     string
+	action apiAction
 }
 
-// allows reports whether grant satisfies need or any alternative set.
+// allows reports whether grant holds every action of key, or every action of
+// one of the alternatives.
 func (c keyGrantCheck) allows(grant core.KeyGrant) bool {
-	if grant.Allows(c.need...) {
-		return true
-	}
-	return slices.ContainsFunc(c.alt, func(set []core.KeyAction) bool { return grant.Allows(set...) })
+	return grant.Allows(c.action.key...) ||
+		slices.ContainsFunc(c.action.orKey, func(set []core.KeyAction) bool { return grant.Allows(set...) })
 }
 
-// required is what a refusal names: need, then every alternative's actions.
+// required is what a refusal names: key, then every alternative's actions.
 func (c keyGrantCheck) required() []core.KeyAction {
-	out := slices.Clone(c.need)
-	for _, set := range c.alt {
+	out := slices.Clone(c.action.key)
+	for _, set := range c.action.orKey {
 		for _, a := range set {
 			if !slices.Contains(out, a) {
 				out = append(out, a)
@@ -134,31 +100,30 @@ func (c keyGrantCheck) required() []core.KeyAction {
 	return out
 }
 
-func newKeyGrantCheck(op string, buildSource bool) keyGrantCheck {
-	return keyGrantCheck{op: op, need: keyGrantActionsForOp(op, buildSource), alt: keyPermissionAlternatives[op]}
+// newKeyGrantCheck is op's check. serviceID is the call's serviceId argument,
+// "" when it has none: GraphQL and MCP name a build source by one too.
+func newKeyGrantCheck(op, serviceID string) keyGrantCheck {
+	action, _ := actionOf(op)
+	action.key = action.keyFor(isBuildSourceTargetID(serviceID))
+	return keyGrantCheck{op: op, action: action}
 }
 
-func keyGrantActionsForOp(op string, buildSource bool) []core.KeyAction {
-	if buildSource {
-		if need, ok := buildSourceKeyPermissionOps[op]; ok {
-			return need
-		}
-	}
-	if need, ok := keyPermissionOps[op]; ok {
-		return need
-	}
-	if need, ok := keyGrantPseudoOps[op]; ok {
-		return need
-	}
-	return []core.KeyAction{core.KeyNoGrant}
-}
+// The checks a scoped key's GraphQL document can need beyond its root fields,
+// which are not live operations: a nested secret of a service or of a build
+// source (graphQLSensitiveNestedFields), and a nested repository read
+// (graphQLGitNestedFields).
+var (
+	serviceSecretCheck     = keyGrantCheck{op: graphQLSensitiveNestedOp, action: apiAction{key: []core.KeyAction{core.KeyServicesEnv}}}
+	buildSourceSecretCheck = keyGrantCheck{op: graphQLBuildSourceSensitiveNestedOp, action: apiAction{key: []core.KeyAction{core.KeyBuildSourcesEnv}}}
+	repositoryReadCheck    = keyGrantCheck{op: graphQLGitNestedOp, action: apiAction{key: []core.KeyAction{core.KeyGitView}}}
+)
 
 func isBuildSourceTargetID(raw string) bool {
 	return strings.HasPrefix(strings.TrimSpace(raw), "bds-")
 }
 
 // requireKeyGrant holds an API key to its grant (w9/m496, I6, I7): every op
-// must be covered, an op missing from keyPermissionOps is refused, and a
+// must be covered, an op no row of apiActions lists is refused, and a
 // grant that cannot be read refuses the request (503) rather than falling
 // back to the creator's role. A key whose grant is All passes untouched; its
 // own tuples and its creator ceiling (core keyCeiling) decide the rest, as
@@ -166,7 +131,7 @@ func isBuildSourceTargetID(raw string) bool {
 func (s *Server) requireKeyGrant(ctx context.Context, ops ...string) error {
 	checks := make([]keyGrantCheck, len(ops))
 	for i, op := range ops {
-		checks[i] = newKeyGrantCheck(op, false)
+		checks[i] = newKeyGrantCheck(op, "")
 	}
 	return s.requireKeyGrantChecks(ctx, checks)
 }
@@ -180,7 +145,7 @@ func (s *Server) requireKeyGrantChecks(ctx context.Context, checks []keyGrantChe
 		return nil
 	}
 	for _, c := range checks {
-		if grant.Organization != "" && organizationKeyOps[c.op] {
+		if grant.Organization != "" && c.action.organizationKey {
 			continue
 		}
 		if !c.allows(grant) {
@@ -188,7 +153,7 @@ func (s *Server) requireKeyGrantChecks(ctx context.Context, checks []keyGrantChe
 			if grant.Organization != "" {
 				return organizationKeyRefusal(c.required())
 			}
-			if refusesEveryKey(c.op) {
+			if c.action.refusesEveryKey() {
 				return core.ErrAPIKeyRefused
 			}
 			return core.NewKeyPermissionDeniedError(c.required())
@@ -197,9 +162,14 @@ func (s *Server) requireKeyGrantChecks(ctx context.Context, checks []keyGrantChe
 	return nil
 }
 
+// refusesEveryKey reports whether no API key may use a, one with All included.
+func (a apiAction) refusesEveryKey() bool {
+	return slices.Contains(a.key, core.KeyNoGrant) && !a.keyWithAll
+}
+
 // organizationKeyRefusalMessage is what an organization's audit-log key is
-// told on any operation outside organizationKeyOps (w1/169): what the key can
-// do, in Render's words for it (render.com/docs/api-keys), instead of a
+// told on any operation without apiAction.organizationKey (w1/169): what the
+// key can do, in Render's words for it (render.com/docs/api-keys), instead of a
 // catalog permission no org key can hold ("none" where any workspace key
 // passes).
 const organizationKeyRefusalMessage = "this audit log API key can only read audit logs for its organization and its workspaces: " +
@@ -210,18 +180,6 @@ const organizationKeyRefusalMessage = "this audit log API key can only read audi
 func organizationKeyRefusal(need []core.KeyAction) error {
 	denied := core.NewKeyPermissionDeniedError(need)
 	return core.NewForbiddenError(denied.Code, organizationKeyRefusalMessage, denied.Params)
-}
-
-// organizationKeyOps is every operation an organization's audit-log key may
-// call (w1/m657, ADR115 D11): Render's two audit-log reads, "read-only access
-// to audit logs for your organization and all of its workspaces". It is the
-// whole list, not a grant: the key's grant covers no catalog action, so every
-// other operation, a new one included, refuses it as an out-of-grant call,
-// and the two verbs decide it by its org (core.Base.AuthorizeOrganizationAuditLog,
-// AuthorizeWorkspaceAuditLog).
-var organizationKeyOps = map[string]bool{
-	"REST GET /v1/organizations/{orgId}/audit-logs": true,
-	"REST GET /v1/owners/{ownerId}/audit-logs":      true,
 }
 
 func (s *Server) recordScopeClassDenial(ctx context.Context, op, class string) {
@@ -306,7 +264,7 @@ func selectedGraphQLOperations(ops []*ast.OperationDefinition, operationName str
 }
 
 // graphQLOperationKind maps an AST operation to the GQL Query./Mutation. prefix
-// used by classifiedOps.
+// of an operation id.
 func graphQLOperationKind(op *ast.OperationDefinition) string {
 	if op != nil && op.Operation == gqlTypeMutation {
 		return "Mutation"
@@ -343,7 +301,7 @@ func graphqlOperationDimsFrom(fragments map[string]*ast.FragmentDefinition, ops 
 	var fields []string
 	collectGraphQLTopLevel(op.SelectionSet, fragments, graphQLOperationKind(op), map[string]bool{}, &fields)
 	for _, field := range fields {
-		if _, known := lookupScopeClass(field); known {
+		if _, known := actionOf(field); known {
 			_, name, _ := strings.Cut(field, ".")
 			return name, opType
 		}
@@ -391,7 +349,7 @@ var graphQLGitNestedFields = map[string]struct{}{
 const graphQLGitNestedOp = "GQL Nested.gitSelection"
 
 // graphQLSensitiveNestedOp is the audit target when a nested sensitive
-// selection escalates the document. It is not a live classifiedOps key —
+// selection escalates the document. It is not a live operation —
 // RequireOpClass is called directly for OpClassSensitive.
 const (
 	graphQLSensitiveNestedOp            = "GQL Nested.sensitiveSelection"
@@ -487,13 +445,7 @@ func graphqlKeyGrantChecksFrom(fragments map[string]*ast.FragmentDefinition, ops
 		collectGraphQLTopLevelFields(op.SelectionSet, fragments, map[string]bool{}, &fields)
 		for _, f := range fields {
 			opName := "GQL " + kind + "." + f.Name.Value
-			targetBDS := false
-			if _, multiplexed := buildSourceKeyPermissionOps[opName]; multiplexed {
-				if sid, ok := graphqlFieldStringArg(f, "serviceId", variables, defaults); ok && isBuildSourceTargetID(sid) {
-					targetBDS = true
-				}
-			}
-			checks = append(checks, newKeyGrantCheck(opName, targetBDS))
+			checks = append(checks, newKeyGrantCheck(opName, graphqlFieldStringArg(f, "serviceId", variables, defaults)))
 			// envVars/secretFiles return {envVar}/{secretFile} envelope wrappers
 			// whose root op already enforces the target-kind env-view grant;
 			// skip nested escalation so a bds- target is not also charged services.env.view.
@@ -508,13 +460,13 @@ func graphqlKeyGrantChecksFrom(fragments map[string]*ast.FragmentDefinition, ops
 		}
 	}
 	if needsServiceNested {
-		checks = append(checks, newKeyGrantCheck(graphQLSensitiveNestedOp, false))
+		checks = append(checks, serviceSecretCheck)
 	}
 	if needsBuildSourceNested {
-		checks = append(checks, newKeyGrantCheck(graphQLBuildSourceSensitiveNestedOp, false))
+		checks = append(checks, buildSourceSecretCheck)
 	}
 	if needsGitNested {
-		checks = append(checks, newKeyGrantCheck(graphQLGitNestedOp, false))
+		checks = append(checks, repositoryReadCheck)
 	}
 	return checks
 }
@@ -562,28 +514,26 @@ func graphqlVarDefaultStrings(op *ast.OperationDefinition) map[string]string {
 	return out
 }
 
-func graphqlFieldStringArg(f *ast.Field, argName string, variables map[string]any, defaults map[string]string) (string, bool) {
+func graphqlFieldStringArg(f *ast.Field, argName string, variables map[string]any, defaults map[string]string) string {
 	for _, arg := range f.Arguments {
 		if arg == nil || arg.Name == nil || arg.Name.Value != argName {
 			continue
 		}
 		switch v := arg.Value.(type) {
 		case *ast.StringValue:
-			return v.Value, true
+			return v.Value
 		case *ast.Variable:
 			if v.Name == nil {
-				return "", false
+				return ""
 			}
 			if raw, ok := variables[v.Name.Value]; ok {
-				s, ok := raw.(string)
-				return s, ok
+				s, _ := raw.(string)
+				return s
 			}
-			if def, ok := defaults[v.Name.Value]; ok {
-				return def, true
-			}
+			return defaults[v.Name.Value]
 		}
 	}
-	return "", false
+	return ""
 }
 
 // graphQLSelectsSensitiveNested reports whether any selected operation's
@@ -665,11 +615,11 @@ func (s *Server) requireMCPScope(ctx context.Context, tool string, args json.Raw
 	}
 	op := "MCP " + tool
 	if id, ok := core.IdentityFrom(ctx); ok && id.IsAPIKey() {
-		targetBDS := false
-		if _, multiplexed := buildSourceKeyPermissionOps[op]; multiplexed {
-			targetBDS = isBuildSourceTargetID(mcpServiceIDArg(args))
+		serviceID := ""
+		if action, _ := actionOf(op); action.buildSourceKey != nil { // args can be megabytes
+			serviceID = mcpServiceIDArg(args)
 		}
-		return s.requireKeyGrantChecks(ctx, []keyGrantCheck{{op: op, need: keyGrantActionsForOp(op, targetBDS)}})
+		return s.requireKeyGrantChecks(ctx, []keyGrantCheck{newKeyGrantCheck(op, serviceID)})
 	}
 	return s.requireScopeClass(ctx, op)
 }
@@ -693,7 +643,7 @@ func mcpServiceIDArg(args json.RawMessage) string {
 // not a grant: OpenFGA still decides every verb, and a sensitive or mint
 // operation never rides this scope.
 func cloudAgentsScopeCovers(id core.Identity, op string) bool {
-	if class := gateScopeClass(op); class != core.OpClassRead && class != core.OpClassWrite {
+	if action, _ := actionOf(op); action.class != core.OpClassRead && action.class != core.OpClassWrite {
 		return false
 	}
 	if !core.ContainsScope(id.CanonicalScopes, core.ScopeCloudAgents) {

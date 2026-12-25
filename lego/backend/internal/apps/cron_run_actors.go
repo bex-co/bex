@@ -68,7 +68,7 @@ func (s *Service) recordCronRunCancel(ctx context.Context, appID, runID string) 
 // leaves the runs as they were rather than failing the read. A scoped API key
 // without View workspace members (core.KeyWorkspaceMembers) — or whose grant
 // cannot be read — leaves both fields empty without querying CronRunActors or
-// ActorEmails (w33/m1049, keyPermissionOps).
+// ActorEmails (w33/m1049).
 func (s *Service) withCronRunActors(ctx context.Context, appID string, runs []CronRunView) []CronRunView {
 	if s.CronRunActors == nil || appID == "" || len(runs) == 0 {
 		return runs

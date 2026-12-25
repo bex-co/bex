@@ -579,17 +579,6 @@ func TestBlueprintValidateReadTokenAllSurfaces(t *testing.T) {
 // so every surface must hold a read-scoped token: a Write class on any one of
 // them refuses a reader for the same bytes its twins serve (w6/m732 sibling).
 func TestRecoveryInfoIsReadOnEverySurface(t *testing.T) {
-	for _, op := range []string{
-		"REST GET /v1/postgres/{id}/recovery",
-		"REST POST /v1/postgres/{id}/recovery-info",
-		"GQL Query.databaseRecoveryInfo",
-		"MCP get_postgres_recovery_info",
-	} {
-		if got := gateScopeClass(op); got != core.OpClassRead {
-			t.Errorf("%s: scope class = %q, want read", op, got)
-		}
-	}
-
 	h, _, _ := scopedAPI(t, "identity-1", "dcr-client", "openid "+core.ScopeRead,
 		[]string{bexResource}, map[string]bool{"dcr-client": false})
 	probes := []struct{ method, path, body string }{
@@ -616,16 +605,6 @@ func TestRecoveryInfoIsReadOnEverySurface(t *testing.T) {
 // refused it there, after probing resource existence) instead of getting the
 // dispatch insufficient_scope its twins answer.
 func TestExecuteDatabaseQueryIsSensitiveOnEverySurface(t *testing.T) {
-	for _, op := range []string{
-		"REST POST /v1/postgres/{id}/query",
-		"GQL Mutation.executeDatabaseQuery",
-		"MCP query_render_postgres",
-	} {
-		if got := gateScopeClass(op); got != core.OpClassSensitive {
-			t.Errorf("%s: scope class = %q, want sensitive", op, got)
-		}
-	}
-
 	queryServer := func(t *testing.T, scope string) http.Handler {
 		t.Helper()
 		sink := &fakeAuditSink{}

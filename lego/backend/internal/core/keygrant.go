@@ -35,7 +35,7 @@ import (
 // The catalog below is Render's permission tables: each area lists
 // permissions, each permission offers some of Render's levels, and each level
 // grants a set of actions. An operation needs actions (the api package's
-// keyPermissionOps table); a key may call it only when its grant covers every
+// apiActions table); a key may call it only when its grant covers every
 // one of them AND its creator may do it (keyCeiling, I6). The grant can only
 // refuse.
 
@@ -151,7 +151,7 @@ const (
 	// a key whose grant is All may call it, and then only as far as its own
 	// gates allow. Most of them refuse every key (an account's own settings,
 	// credential mints, member verbs about the caller: I4, I5), so the api
-	// package's allKeyOps lists the ones a key with All passes.
+	// package marks the ones a key with All passes (apiAction.keyWithAll).
 	KeyNoGrant KeyAction = "-"
 )
 

@@ -47,8 +47,8 @@ func (r subjectRoles) CheckFresh(ctx context.Context, subject, relation, object 
 func TestKeyDecisionIsItsGrantAndItsCreator(t *testing.T) {
 	rng := rand.New(rand.NewPCG(496, 2026))
 	var ops []string
-	for op, need := range keyPermissionOps {
-		if !slices.Contains(need, core.KeyNoGrant) {
+	for op, action := range actionsByOp {
+		if !slices.Contains(action.key, core.KeyNoGrant) {
 			ops = append(ops, op)
 		}
 	}
@@ -100,7 +100,7 @@ func TestKeyDecisionIsItsGrantAndItsCreator(t *testing.T) {
 		grantCovers := grant.All
 		if !grant.All {
 			grantCovers = true
-			for _, a := range keyPermissionOps[op] {
+			for _, a := range actionsByOp[op].key {
 				if a != core.KeyAnyGrant && !covered[a] {
 					grantCovers = false
 				}

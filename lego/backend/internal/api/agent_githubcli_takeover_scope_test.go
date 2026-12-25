@@ -248,20 +248,6 @@ func (a sessionAwareRoles) CheckFresh(ctx context.Context, subject, relation, ob
 // update_agent_automation), or cross-owner automation management across REST,
 // GraphQL, and MCP (w34-routine/069).
 func TestAgentGitHubCLIAndTakeOverScopedKeyPermissionsAcrossSurfaces(t *testing.T) {
-	wantBoth := []core.KeyAction{core.KeyAgentsManage, core.KeyWorkspaceSettingsManage}
-	for _, op := range []string{
-		"GQL Mutation.updateAgentSession",
-		"MCP update_agent_session",
-		"REST PATCH /v1/agent-sessions/{id}",
-		"GQL Mutation.takeOverAgentAutomation",
-		"MCP take_over_agent_automation",
-		"REST POST /v1/agent-automations/{id}/take-over",
-	} {
-		if got := keyPermissionOps[op]; !slices.Equal(got, wantBoth) {
-			t.Errorf("keyPermissionOps[%q] = %v, want %v", op, got, wantBoth)
-		}
-	}
-
 	const (
 		ws               = "tea-a"
 		adminUser        = "admin-user"

@@ -17,10 +17,7 @@ limitations under the License.
 package api
 
 import (
-	"bytes"
 	"context"
-	"fmt"
-	"go/format"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -105,59 +102,9 @@ func liveScopeOperations(t *testing.T) []string {
 	return out
 }
 
-func TestScopeMatrixCoversLiveOperations(t *testing.T) {
-	live := liveScopeOperations(t)
-	missing := make([]string, 0)
-	for _, op := range live {
-		if _, ok := classifiedOps[op]; !ok {
-			missing = append(missing, op)
-		}
-	}
-	liveSet := make(map[string]struct{}, len(live))
-	for _, op := range live {
-		liveSet[op] = struct{}{}
-	}
-	extra := make([]string, 0)
-	for op := range classifiedOps {
-		if _, ok := liveSet[op]; !ok {
-			extra = append(extra, op)
-		}
-	}
-	if len(missing) > 0 || len(extra) > 0 {
-		t.Fatalf("classification table drifted from live operations\nmissing (%d): %s\nstale (%d): %s\n"+
-			"For a NEW op: pick its class deliberately in scopeClassOverrides (or accept the default), then regenerate.\n"+
-			"Do not regenerate alone — that bakes defaultScopeClass and can silently downgrade Sensitive/Mint (w4/082).\n"+
-			"GENERATE_SCOPE_MATRIX=1 go test ./internal/api -run TestGenerateScopeMatrix\n"+
-			"TestTokenReach then prints the op's row for "+tokenReachFile+".",
-			len(missing), strings.Join(missing, ", "), len(extra), strings.Join(extra, ", "))
-	}
-	for _, op := range live {
-		got := classifiedOps[op]
-		want := classifiedClass(op)
-		if got != want {
-			t.Errorf("%s: classified %q, classifiedClass %q", op, got, want)
-		}
-	}
-}
-
-func TestScopeClassOverridesAreLive(t *testing.T) {
-	live := liveScopeOperations(t)
-	liveSet := make(map[string]struct{}, len(live))
-	for _, op := range live {
-		liveSet[op] = struct{}{}
-	}
-	for op := range scopeClassOverrides {
-		if _, ok := liveSet[op]; !ok {
-			t.Errorf("override %q is not a live operation (rename or delete it)", op)
-		}
-	}
-}
-
 // heuristicRequiredClass returns the Sensitive/Mint class a live op must hold
 // when its name matches a known credential-family pattern across REST, GraphQL,
 // and MCP spellings. ok=false means no family matched (ordinary read/write).
-// Keep every scopeClassOverrides Sensitive/Mint entry reachable from here —
-// TestSensitiveMintOverridesAreHeuristicallyPinned fails closed otherwise (w4/082).
 func heuristicRequiredClass(op string) (want string, ok bool) {
 	switch {
 	case (strings.Contains(op, "deploy-hook") && !strings.Contains(op, "deploy-hooks")) ||
@@ -273,43 +220,10 @@ func heuristicRequiredClass(op string) (want string, ok bool) {
 }
 
 func TestMintAndSensitiveHeuristics(t *testing.T) {
-	for op, class := range classifiedOps {
-		want, matched := heuristicRequiredClass(op)
-		if !matched {
-			continue
+	for op, action := range actionsByOp {
+		if want, matched := heuristicRequiredClass(op); matched && action.class != want {
+			t.Errorf("%s: must be %s, got %s", op, want, action.class)
 		}
-		if class != want {
-			t.Errorf("%s: must be %s, got %s", op, want, class)
-		}
-	}
-}
-
-// TestSensitiveMintOverridesAreHeuristicallyPinned is the w4/082 net: every
-// Sensitive/Mint override must match heuristicRequiredClass so deleting the
-// override + regenerating the matrix fails the suite instead of silently
-// downgrading to defaultScopeClass (Read/Write). Invite-preview Read overrides
-// are intentionally omitted — Write→Read is the safe direction. A Mint
-// override that classGateCensus pins needs no heuristic: the census fails on
-// its downgrade (w33/m975).
-func TestSensitiveMintOverridesAreHeuristicallyPinned(t *testing.T) {
-	censused := classGateCensusOps(classGateCensus)
-	var unprotected []string
-	for op, want := range scopeClassOverrides {
-		if want != core.OpClassSensitive && want != core.OpClassMint {
-			continue
-		}
-		if want == core.OpClassMint && censused[op] {
-			continue
-		}
-		got, matched := heuristicRequiredClass(op)
-		if !matched || got != want {
-			unprotected = append(unprotected, fmt.Sprintf("%s (override %s, heuristic %q)", op, want, got))
-		}
-	}
-	slices.Sort(unprotected)
-	if len(unprotected) != 0 {
-		t.Fatalf("Sensitive/Mint overrides without a fail-closed heuristic (%d):\n  %s",
-			len(unprotected), strings.Join(unprotected, "\n  "))
 	}
 }
 
@@ -373,69 +287,5 @@ func TestGraphQLSensitiveNestedFieldsPinned(t *testing.T) {
 	}
 	if len(graphQLSensitiveNestedFields) != 2 {
 		t.Errorf("graphQLSensitiveNestedFields has %d entries, want 2 — expand the pin when adding a nested secret field", len(graphQLSensitiveNestedFields))
-	}
-}
-
-func TestGenerateScopeMatrix(t *testing.T) {
-	if os.Getenv("GENERATE_SCOPE_MATRIX") != "1" {
-		t.Skip("set GENERATE_SCOPE_MATRIX=1 to rewrite scope_matrix_ops.go")
-	}
-	live := liveScopeOperations(t)
-	var b bytes.Buffer
-	b.WriteString(`/*
-Copyright 2026.
-
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
-*/
-
-package api
-
-import "github.com/bex-co/bex/lego/backend/internal/core"
-
-// classifiedOps is the exhaustive operation-class table. Regenerated by
-// GENERATE_SCOPE_MATRIX=1 go test ./internal/api -run TestGenerateScopeMatrix.
-var classifiedOps = map[string]string{
-`)
-	for _, op := range live {
-		fmt.Fprintf(&b, "\t%q: %s,\n", op, opClassConst(classifiedClass(op)))
-	}
-	b.WriteString("}\n")
-	formatted, err := format.Source(b.Bytes())
-	if err != nil {
-		t.Fatalf("gofmt: %v\n%s", err, b.String())
-	}
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller")
-	}
-	path := filepath.Join(filepath.Dir(thisFile), "scope_matrix_ops.go")
-	if err := os.WriteFile(path, formatted, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("wrote %s (%d operations)", path, len(live))
-}
-
-func opClassConst(class string) string {
-	switch class {
-	case core.OpClassRead:
-		return "core.OpClassRead"
-	case core.OpClassWrite:
-		return "core.OpClassWrite"
-	case core.OpClassSensitive:
-		return "core.OpClassSensitive"
-	case core.OpClassMint:
-		return "core.OpClassMint"
-	default:
-		return fmt.Sprintf("%q", class)
 	}
 }

@@ -301,17 +301,6 @@ func TestCreateEnvGroupScopedKeyGrantsAcrossSurfaces(t *testing.T) {
 // envgroups.values.set}, and additionally require projects.move when
 // environmentId is set.
 func TestCloneEnvGroupScopedKeyGrantsAcrossSurfaces(t *testing.T) {
-	wantStatic := []core.KeyAction{core.KeyEnvGroupsManage, core.KeyEnvGroupsValues, core.KeyEnvGroupsValuesSet}
-	for _, op := range []string{
-		"REST POST /v1/env-groups/{id}/clone",
-		"GQL Mutation.cloneEnvGroup",
-		"MCP clone_env_group",
-	} {
-		if got := keyPermissionOps[op]; !equalKeyActions(got, wantStatic) {
-			t.Errorf("%s: keyPermissionOps = %v, want %v", op, got, wantStatic)
-		}
-	}
-
 	h := newEnvGroupScopeHarness(t)
 
 	evgOnly := keyOf("key-clone-evg-only")

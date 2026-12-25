@@ -125,7 +125,7 @@ func (w *keyWalk) call(t *testing.T, key core.Identity, op string) keyAnswer {
 // w34-routine/555: every operation no permission covers is called as a scoped
 // key and as one with All. Where the mint gate refuses both, both read the one
 // sentence that says no API key may; a scoped key is told to create a key with
-// All only where such a key gets an answer (allKeyOps); and no refusal sends
+// All only where such a key gets an answer (apiAction.keyWithAll); and no refusal sends
 // the internal marker "-" as a permission.
 func TestNoKeyIsSentToAnAllKeyThatIsRefusedToo(t *testing.T) {
 	w, grants := newKeyWalk(t)
@@ -135,23 +135,23 @@ func TestNoKeyIsSentToAnAllKeyThatIsRefusedToo(t *testing.T) {
 	gated := classGateCensusOps(classGateCensus) // a KeyNoGrant operation's gate is the mint one (censusKeyProblems)
 
 	mintOps := 0
-	for _, op := range slices.Sorted(maps.Keys(keyPermissionOps)) {
-		if !slices.Contains(keyPermissionOps[op], core.KeyNoGrant) {
+	for _, op := range slices.Sorted(maps.Keys(actionsByOp)) {
+		if !slices.Contains(actionsByOp[op].key, core.KeyNoGrant) {
 			continue
 		}
-		if classifiedOps[op] == core.OpClassMint {
+		if actionsByOp[op].class == core.OpClassMint {
 			mintOps++
 		}
 		asScoped, asAll := w.call(t, scoped, op), w.call(t, all, op)
 		if slices.Contains(asScoped.required, string(core.KeyNoGrant)) {
 			t.Errorf("%s sends a scoped key the internal marker: %v", op, asScoped.required)
 		}
-		if allKeyOps[op] {
+		if actionsByOp[op].keyWithAll {
 			if asScoped.code != core.KeyPermissionDeniedCode || !strings.Contains(asScoped.message, "create a key with All") {
 				t.Errorf("%s as a scoped key = %+v, want %s saying to create a key with All", op, asScoped, core.KeyPermissionDeniedCode)
 			}
 			if asAll.isError() {
-				t.Errorf("allKeyOps lists %s, which refuses a key with All: %+v", op, asAll)
+				t.Errorf("%s has keyWithAll but refuses a key with All: %+v", op, asAll)
 			}
 			continue
 		}
@@ -162,16 +162,11 @@ func TestNoKeyIsSentToAnAllKeyThatIsRefusedToo(t *testing.T) {
 			t.Errorf("%s as a key with All = %+v, want %q", op, asAll, core.ErrAPIKeyRefused)
 		}
 		if !asAll.isError() {
-			t.Errorf("%s answers a key with All: list it in allKeyOps", op)
+			t.Errorf("%s answers a key with All: set keyWithAll in its row", op)
 		}
 	}
 	if mintOps < 71 {
 		t.Errorf("walked %d mint operations no permission covers, want at least the 71 of w34-routine/555", mintOps)
-	}
-	for op := range allKeyOps {
-		if !slices.Contains(keyPermissionOps[op], core.KeyNoGrant) {
-			t.Errorf("allKeyOps lists %s, which is not a KeyNoGrant operation", op)
-		}
 	}
 }
 
@@ -190,7 +185,7 @@ func TestMCPToolsNoKeyMayCallSaySo(t *testing.T) {
 		if !special {
 			want = note
 		}
-		if refuses := refusesEveryKey("MCP " + name); refuses != strings.Contains(description, want) {
+		if refuses := actionsByOp["MCP "+name].refusesEveryKey(); refuses != strings.Contains(description, want) {
 			t.Errorf("%s refuses every key: %v, but its description reads %q", name, refuses, description)
 		}
 	}

@@ -44,7 +44,7 @@ import (
 )
 
 // The authorize-first sweep (w22/m1212, reads since w22/125) calls every
-// operation classifiedOps lists, on REST, GraphQL and MCP, as a caller every
+// operation apiActions lists, on REST, GraphQL and MCP, as a caller every
 // authorization refuses. Such a caller must read the refusal (a denied audit
 // row, 403, or 404 for a target it cannot see), never an answer about its
 // arguments: a 400 tells it how to shape a request it may not make, and
@@ -162,6 +162,7 @@ type sweptAuthzCall struct {
 	op, sent string
 	args     []string
 	denied   bool
+	verbs    []string // that wrote a denied audit row
 	asked    []string
 	answer   answerKind
 	text     string
@@ -293,11 +294,14 @@ func (f *authzFirstFixture) as(t *testing.T, caller core.Identity) {
 	f.mcp = mcpSessionIdentity(t, f.srv, caller)
 }
 
-// settle completes call with what it left behind: a denied audit row, and the
-// relations it asked for.
+// settle completes call with what it left behind: its denied audit rows, and
+// the relations it asked for.
 func (f *authzFirstFixture) settle(call sweptAuthzCall) sweptAuthzCall {
 	for _, ev := range f.sink.take() {
-		call.denied = call.denied || ev.Outcome == core.AuditDenied
+		if ev.Outcome == core.AuditDenied {
+			call.denied = true
+			call.verbs = append(call.verbs, ev.Verb)
+		}
 	}
 	call.asked = f.authz.takeAsked()
 	return call
@@ -362,15 +366,15 @@ func (f *authzFirstFixture) callMCP(op, tool string, args map[string]any) sweptA
 	return f.settle(call)
 }
 
-// sweep makes every call to the operations of classifiedOps want names: each
+// sweep makes every call to the operations of apiActions want names: each
 // GET with its query parameters (restReadCalls), each other route with an
 // empty object (and, when that does not decode, an empty list) for a body,
 // each GraphQL field and MCP tool with its required arguments, then each
 // optional one added, then every one.
 func (f *authzFirstFixture) sweep(want func(op string) bool) []sweptAuthzCall {
 	swept := func(op string) bool {
-		_, ok := classifiedOps[op]
-		return ok && want(op)
+		_, listed := actionOf(op)
+		return listed && want(op)
 	}
 	var out []sweptAuthzCall
 	for _, pattern := range serveMuxPatterns(f.rest) {
@@ -703,7 +707,7 @@ func gqlEveryLiteral(t graphql.Type) string {
 // non-read operation is refused before its arguments are judged, or listed in
 // notRefusedFirst with the reason.
 func TestEveryWriteRefusesACallerWithNoAccessFirst(t *testing.T) {
-	swept := newAuthzFirstFixture(t, sweepIdentity).sweep(func(op string) bool { return classifiedOps[op] != core.OpClassRead })
+	swept := newAuthzFirstFixture(t, sweepIdentity).sweep(func(op string) bool { return actionsByOp[op].class != core.OpClassRead })
 	checkRefusedFirst(t, swept, false, authorizeFirstSweptWrites)
 }
 
@@ -711,7 +715,7 @@ func TestEveryWriteRefusesACallerWithNoAccessFirst(t *testing.T) {
 // (w22/125): every read that names a resource is refused before its
 // arguments are judged, or listed in notRefusedFirst with the reason.
 func TestEveryReadRefusesACallerWithNoAccessFirst(t *testing.T) {
-	swept := newAuthzFirstFixture(t, sweepIdentity).sweep(func(op string) bool { return classifiedOps[op] == core.OpClassRead })
+	swept := newAuthzFirstFixture(t, sweepIdentity).sweep(func(op string) bool { return actionsByOp[op].class == core.OpClassRead })
 	checkRefusedFirst(t, swept, true, authorizeFirstSweptReads)
 }
 
@@ -726,8 +730,8 @@ func checkRefusedFirst(t *testing.T, swept []sweptAuthzCall, reads bool, recorde
 		byOp[c.op] = append(byOp[c.op], c)
 	}
 	refused := 0
-	for _, op := range slices.Sorted(maps.Keys(classifiedOps)) {
-		if (classifiedOps[op] == core.OpClassRead) != reads {
+	for _, op := range slices.Sorted(maps.Keys(actionsByOp)) {
+		if (actionsByOp[op].class == core.OpClassRead) != reads {
 			continue
 		}
 		calls := byOp[op]
@@ -764,13 +768,13 @@ func checkRefusedFirst(t *testing.T, swept []sweptAuthzCall, reads bool, recorde
 		}
 	}
 	for op := range notRefusedFirst {
-		if _, ok := classifiedOps[op]; !ok {
-			t.Errorf("notRefusedFirst lists %s, which classifiedOps does not", op)
+		if _, listed := actionOf(op); !listed {
+			t.Errorf("notRefusedFirst lists %s, which apiActions does not", op)
 		}
 	}
 	for op := range judgesArgumentsFirst {
-		if _, ok := classifiedOps[op]; !ok {
-			t.Errorf("judgesArgumentsFirst lists %s, which classifiedOps does not", op)
+		if _, listed := actionOf(op); !listed {
+			t.Errorf("judgesArgumentsFirst lists %s, which apiActions does not", op)
 		}
 	}
 	if refused < recorded {

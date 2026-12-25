@@ -22,7 +22,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -210,28 +209,10 @@ func TestSlackDestinationOnEverySurface(t *testing.T) {
 // by the verb with nothing recorded, keys still disconnect, and both OAuth
 // callbacks are writes, which a bex.read token does not reach.
 func TestSlackConnectIsBrowserOnlyAndCallbacksAreWrites(t *testing.T) {
-	for _, op := range []string{
-		"GQL Mutation.slackAuth",
-		"REST POST /v1/notification-settings/owners/{ownerId}/slack",
-		"REST GET /v1/notification-settings/slack/callback",
-	} {
-		if got := keyPermissionOps[op]; !slices.Equal(got, []core.KeyAction{core.KeyNoGrant}) {
-			t.Errorf("keyPermissionOps[%q] = %v, want [%s]", op, got, core.KeyNoGrant)
-		}
-	}
-	for _, op := range []string{
-		"GQL Mutation.removeSlackAuth",
-		"REST DELETE /v1/notification-settings/owners/{ownerId}/slack",
-		"MCP disconnect_slack_notifications",
-	} {
-		if got := keyPermissionOps[op]; !slices.Equal(got, []core.KeyAction{core.KeyWorkspaceNotificationsManage}) {
-			t.Errorf("keyPermissionOps[%q] = %v, want [%s]", op, got, core.KeyWorkspaceNotificationsManage)
-		}
-	}
 	callbacks := []string{"REST GET /v1/git/callback", "REST GET /v1/notification-settings/slack/callback"}
 	for _, op := range callbacks {
-		if classifiedOps[op] != core.OpClassWrite || scopeClassOverrides[op] != core.OpClassWrite {
-			t.Errorf("%s is classified %q (override %q), want %q", op, classifiedOps[op], scopeClassOverrides[op], core.OpClassWrite)
+		if got := actionsByOp[op].class; got != core.OpClassWrite {
+			t.Errorf("%s is classified %q, want %q", op, got, core.OpClassWrite)
 		}
 	}
 

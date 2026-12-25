@@ -19,7 +19,6 @@ package api
 import (
 	"context"
 	"errors"
-	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -57,7 +56,7 @@ func TestOrganizationKeyPassesOnlyTheAuditLogReads(t *testing.T) {
 		}
 	}
 	slices.Sort(passed)
-	want := slices.Sorted(maps.Keys(organizationKeyOps))
+	want := organizationKeyOperations()
 	if !slices.Equal(passed, want) {
 		t.Fatalf("the org key passed %v, want exactly %v", passed, want)
 	}
@@ -101,6 +100,19 @@ func TestOrganizationKeyGrantAllowsNothing(t *testing.T) {
 	}
 }
 
+// organizationKeyOperations is every operation an organization's audit-log key
+// may call, sorted.
+func organizationKeyOperations() []string {
+	var out []string
+	for op, action := range actionsByOp {
+		if action.organizationKey {
+			out = append(out, op)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // The refusal an org key meets says what the key can do (w1/169): on REST
 // GET /v1/users, GraphQL workspaces and MCP list_workspaces, which every
 // workspace key may call, it named "none" before. The status, the code and
@@ -113,7 +125,7 @@ func TestOrganizationKeyRefusalSaysWhatTheKeyCanDo(t *testing.T) {
 	clearAll := keyOf("key-clear-all") // Render's "Clear all": no permission
 	grants.set(clearAll.Subject, grantOf())
 
-	for route := range organizationKeyOps {
+	for _, route := range organizationKeyOperations() {
 		if !strings.Contains(organizationKeyRefusalMessage, strings.TrimPrefix(route, "REST ")) {
 			t.Errorf("the org key's refusal does not name %s: %q", route, organizationKeyRefusalMessage)
 		}
@@ -134,7 +146,7 @@ func TestOrganizationKeyRefusalSaysWhatTheKeyCanDo(t *testing.T) {
 		if status, body := restAs(t, srv, clearAll, http.MethodGet, "/v1/users", ""); grantRefused(status, body) {
 			t.Errorf("a Clear all workspace key was refused GET /v1/users: %v", body)
 		}
-		want := core.NewKeyPermissionDeniedError(keyPermissionOps["REST GET /v1/services"]).Error()
+		want := core.NewKeyPermissionDeniedError(actionsByOp["REST GET /v1/services"].key).Error()
 		if status, body := restAs(t, srv, clearAll, http.MethodGet, "/v1/services", ""); !grantRefused(status, body) || body["message"] != want {
 			t.Errorf("GET /v1/services with a Clear all workspace key = %d %v, want 403 with %q", status, body, want)
 		}
@@ -148,7 +160,7 @@ func TestOrganizationKeyRefusalSaysWhatTheKeyCanDo(t *testing.T) {
 		if out := graphqlDo(t, srv, clearAll, `{ workspaces { id } }`); graphqlCode(out) == core.KeyPermissionDeniedCode {
 			t.Errorf("a Clear all workspace key was refused workspaces: %v", out)
 		}
-		want := core.NewKeyPermissionDeniedError(keyPermissionOps["GQL Query.services"]).Error()
+		want := core.NewKeyPermissionDeniedError(actionsByOp["GQL Query.services"].key).Error()
 		if out := graphqlDo(t, srv, clearAll, `{ services { id } }`); graphqlCode(out) != core.KeyPermissionDeniedCode || graphqlMessage(out) != want {
 			t.Errorf("services with a Clear all workspace key = %v, want %q", out, want)
 		}
@@ -162,7 +174,7 @@ func TestOrganizationKeyRefusalSaysWhatTheKeyCanDo(t *testing.T) {
 		if res := mcpCall(t, srv, clearAll, "list_workspaces", map[string]any{}); strings.Contains(mcpText(res), "not granted") {
 			t.Errorf("a Clear all workspace key was refused list_workspaces: %s", mcpText(res))
 		}
-		want := core.NewKeyPermissionDeniedError(keyPermissionOps["MCP list_services"]).Error()
+		want := core.NewKeyPermissionDeniedError(actionsByOp["MCP list_services"].key).Error()
 		if res := mcpCall(t, srv, clearAll, "list_services", map[string]any{}); !res.IsError || !strings.Contains(mcpText(res), want) {
 			t.Errorf("list_services with a Clear all workspace key = %s, want %q", mcpText(res), want)
 		}
@@ -181,12 +193,13 @@ func TestWorkspaceKeyRefusalNamesWhatTheOperationNeeds(t *testing.T) {
 		if err == nil {
 			continue
 		}
-		if _, mapped := keyPermissionOps[op]; !mapped {
-			t.Errorf("%s is not in keyPermissionOps", op)
+		action, listed := actionOf(op)
+		if !listed {
+			t.Errorf("no row of apiActions lists %s", op)
 			continue
 		}
-		want := core.NewKeyPermissionDeniedError(newKeyGrantCheck(op, false).required()).Error()
-		if refusesEveryKey(op) {
+		want := core.NewKeyPermissionDeniedError(newKeyGrantCheck(op, "").required()).Error()
+		if action.refusesEveryKey() {
 			want = core.ErrAPIKeyRefused.Error()
 		}
 		if err.Error() != want {
