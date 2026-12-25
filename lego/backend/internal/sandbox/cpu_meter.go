@@ -62,9 +62,10 @@ const (
 	// cpuUnsampledWindow is the longest window that may hold no sample without
 	// anything being wrong: the pod ran for less than three scrapes of it.
 	cpuUnsampledWindow = 45 * time.Second
-	// cpuGiveUpAfter is how long a window with no reading is retried. It ends
-	// inside the 48 h after which billing exports the hour, so a late reading
-	// is still billed; past it Prometheus will not produce one.
+	// cpuGiveUpAfter is how long a window with no reading is retried. While it
+	// is retried its hour is not settled, so the export waits for it (w2/m1204),
+	// and it ends inside the export's 48 h ceiling, so a late reading is still
+	// billed; past it Prometheus will not produce one.
 	cpuGiveUpAfter = 36 * time.Hour
 	// cpuReadBudget bounds the time one poll spends on Prometheus, and
 	// cpuReadFailures how many consecutive failures end it early: a hung

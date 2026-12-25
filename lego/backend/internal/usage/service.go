@@ -37,6 +37,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -81,8 +82,11 @@ type UsageStore interface {
 	RecordUsageSourceHealth(ctx context.Context, records []store.UsageSourceRecord) error
 	ReconcileUsageSourceStreams(ctx context.Context, active []store.UsageResourceRef, through time.Time) error
 	CurrentUsageCoverage(ctx context.Context, workspaceID string, now time.Time) (store.UsageCoverage, error)
-	// Every coverage stream's oldest unmetered hour, fleet-wide (w6/m334).
-	UnmeteredUsageHoles(ctx context.Context, now time.Time) ([]store.UsageHole, error)
+	// Every coverage stream with its oldest unmetered hour, fleet-wide
+	// (w6/m334), which the settled watermarks are written from (w2/m1204).
+	UsageCoverageFrontiers(ctx context.Context, now time.Time) ([]store.UsageHole, error)
+	ReplaceUsageSettledWatermarks(ctx context.Context, kinds []string, marks []store.UsageSettledWatermark) error
+	UsageSettledWatermarks(ctx context.Context) ([]store.UsageSettledWatermark, error)
 	// UsageLateWriteRecords counts the writes the database kept off exported rows.
 	UsageLateWriteRecords(ctx context.Context) (int64, error)
 	LatestUsageWindow(ctx context.Context, resourceKind, serviceID, kind string) (time.Time, error)
@@ -155,6 +159,9 @@ type Service struct {
 	// means the operator co-locates them with the App (app_controller.go's
 	// buildNamespace()), so the meter falls back to the App's own namespace.
 	BuildNamespace string
+	// passUntraced is set when the pass running now meets a failure that left
+	// no coverage trace (untraced), so it writes no rollup watermark.
+	passUntraced atomic.Bool
 }
 
 // billingCacheTTL is how long billingCache serves one Stripe read. Keep it below
@@ -804,11 +811,11 @@ const DefaultRetentionMonths = 3
 // good (w4/496).
 const catchupLimit = store.UsageCatchupWindow
 
-// CatchupWindow exports catchupLimit so the billing seal horizon can be clamped
-// to never fall inside the rollup's rewrite window (w7/m57): a usage_hourly row
-// is rewritable for up to CatchupWindow, so the Stripe seal horizon must be at
-// least this long, else an already-exported row could be silently rewritten and
-// never re-emitted (under/over-billing). The two constants lived in separate
+// CatchupWindow exports catchupLimit so the billing export ceiling can be
+// clamped to never fall inside the rollup's catch-up window (w7/m57): a
+// usage_hourly row may still be written for up to CatchupWindow, so the
+// ceiling, which ships rows whether or not they settled, must be at least
+// this long (w2/m1204). The two constants lived in separate
 // packages coupled only by the coincidence 48h == 48h; this makes the coupling
 // explicit (billing.ClampSealHours reads it, main.go enforces it).
 const CatchupWindow = catchupLimit
@@ -1105,7 +1112,7 @@ func (s *Service) processDatastoreMeterWindow(ctx context.Context, ds datastoreE
 		Kind: kind, Tier: tier, WindowStart: window, Quantity: quantity,
 		SourceHealth: health,
 	}); err != nil {
-		log.Printf("usage: upsert %s datastore %s: %v", kind, ds.ID, err)
+		s.untraced(fmt.Sprintf("upsert %s datastore %s", kind, ds.ID), err)
 		return false
 	}
 	return true
@@ -1129,7 +1136,7 @@ func (s *Service) catchUpDatastoreThrough(ctx context.Context, ds datastoreEntry
 func (s *Service) catchUpDatastoreMeterThrough(ctx context.Context, ds datastoreEntry, kind string, last time.Time) {
 	latest, err := s.Store.LatestUsageWindow(ctx, ds.Kind, ds.ID, kind)
 	if err != nil {
-		log.Printf("usage: catch-up: latest %s window for datastore %s: %v", kind, ds.ID, err)
+		s.untraced(fmt.Sprintf("catch-up: latest %s window for datastore %s", kind, ds.ID), err)
 		return
 	}
 	floor := last.Add(time.Hour - catchupLimit)
@@ -1161,62 +1168,50 @@ func (ds datastoreEntry) meterThrough(last time.Time) time.Time {
 // catchUp finds the latest recorded window per service and fills any gap since
 // then (bounded to catchupLimit so a long-dead service doesn't sweep months).
 func (s *Service) catchUp(ctx context.Context) {
-	now := time.Now().UTC()
-	last := now.Truncate(time.Hour).Add(-time.Hour)
-	s.catchUpDisksThrough(ctx, last)
-	s.catchUpCustomDomainsThrough(ctx, last)
-	s.chargeCronMinimums(ctx, now)
-	if s.PromBase == "" {
-		return
-	}
-	apps, err := s.Store.ListApps(ctx)
-	if err != nil {
-		log.Printf("usage: catch-up: list apps: %v", err)
-		return
-	}
-	for _, app := range apps {
-		s.catchUpAppThrough(ctx, app, last)
-	}
-	carriers := s.meterBuildSourcesThrough(ctx, last)
-	datastores, err := s.listDatastores(ctx)
-	if err != nil {
-		log.Printf("usage: catch-up: list datastores: %v", err)
-		return
-	}
-	s.meterDatastoresThrough(ctx, datastores, last)
-	s.meterRetiredThrough(ctx, apps, last)
-	// Carriers are metered resources too: their streams stay open.
-	s.reconcileSourceInventory(ctx, append(apps, carriers...), datastores, last.Add(time.Hour))
+	s.meterPass(ctx, time.Now().UTC(), "catch-up")
 }
 
 // rollup processes the window that just closed (the hour ending at t).
 func (s *Service) rollup(ctx context.Context, t time.Time) {
-	window := t.UTC().Truncate(time.Hour).Add(-time.Hour)
-	s.catchUpDisksThrough(ctx, window)
-	s.catchUpCustomDomainsThrough(ctx, window)
-	s.chargeCronMinimums(ctx, t)
+	if apps, datastores, ok := s.meterPass(ctx, t, "rollup"); ok {
+		log.Printf("usage: rolled up window %s for %d services + %d datastores",
+			t.UTC().Truncate(time.Hour).Add(-time.Hour).Format(time.RFC3339), apps, datastores)
+	}
+}
+
+// meterPass meters every resource through the hour before the one holding
+// now, each meter from its own cursor, then writes the settled watermarks the
+// pass can vouch for (writeSettledWatermarks). It reports how many Apps and
+// datastores it metered, and whether its Prometheus meters ran to the end.
+func (s *Service) meterPass(ctx context.Context, now time.Time, label string) (apps, datastores int, complete bool) {
+	last := now.UTC().Truncate(time.Hour).Add(-time.Hour)
+	s.passUntraced.Store(false)
+	defer func() { s.writeSettledWatermarks(ctx, last, complete && !s.passUntraced.Load()) }()
+	s.catchUpDisksThrough(ctx, last)
+	s.catchUpCustomDomainsThrough(ctx, last)
+	s.chargeCronMinimums(ctx, now)
 	if s.PromBase == "" {
-		return
+		return 0, 0, false
 	}
-	apps, err := s.Store.ListApps(ctx)
+	live, err := s.Store.ListApps(ctx)
 	if err != nil {
-		log.Printf("usage: rollup: list apps: %v", err)
-		return
+		log.Printf("usage: %s: list apps: %v", label, err)
+		return 0, 0, false
 	}
-	for _, app := range apps {
-		s.catchUpAppThrough(ctx, app, window)
+	for _, app := range live {
+		s.catchUpAppThrough(ctx, app, last)
 	}
-	carriers := s.meterBuildSourcesThrough(ctx, window)
-	datastores, err := s.listDatastores(ctx)
+	carriers := s.meterBuildSourcesThrough(ctx, last)
+	entries, err := s.listDatastores(ctx)
 	if err != nil {
-		log.Printf("usage: rollup: list datastores: %v", err)
-		return
+		log.Printf("usage: %s: list datastores: %v", label, err)
+		return len(live), 0, false
 	}
-	s.meterDatastoresThrough(ctx, datastores, window)
-	s.meterRetiredThrough(ctx, apps, window)
-	s.reconcileSourceInventory(ctx, append(apps, carriers...), datastores, window.Add(time.Hour))
-	log.Printf("usage: rolled up window %s for %d services + %d datastores",
-		window.Format(time.RFC3339), len(apps), len(datastores))
+	s.meterDatastoresThrough(ctx, entries, last)
+	s.meterRetiredThrough(ctx, live, last)
+	// Carriers are metered resources too: their streams stay open.
+	s.reconcileSourceInventory(ctx, append(live, carriers...), entries, last.Add(time.Hour))
+	return len(live), len(entries), true
 }
 
 // meterBuildSourcesThrough bills build source builds (w2/m254, ADR097) as
@@ -1226,7 +1221,7 @@ func (s *Service) rollup(ctx context.Context, t time.Time) {
 func (s *Service) meterBuildSourcesThrough(ctx context.Context, last time.Time) []store.App {
 	carriers, err := s.Store.ListBuildSourceCarriers(ctx)
 	if err != nil {
-		log.Printf("usage: list build sources: %v", err)
+		s.untraced("list build sources", err)
 		return nil
 	}
 	for _, carrier := range carriers {
@@ -1271,7 +1266,7 @@ func (s *Service) meterDatastoresThrough(ctx context.Context, datastores []datas
 		}
 		if len(health) > 0 {
 			if err := s.Store.RecordUsageSourceHealth(ctx, health); err != nil {
-				log.Printf("usage: record unavailable datastore health for workspace %s: %v", tenant, err)
+				s.untraced("record unavailable datastore health for workspace "+tenant, err)
 			}
 		}
 	}
@@ -1290,7 +1285,7 @@ func (s *Service) meterRetiredThrough(ctx context.Context, live []store.App, las
 	floor := last.Add(time.Hour - catchupLimit)
 	retired, err := s.Store.ListRetiredUsageResources(ctx, floor)
 	if err != nil {
-		log.Printf("usage: list retired resources: %v", err)
+		s.untraced("list retired resources", err)
 		return
 	}
 	var datastores []datastoreEntry
@@ -1396,7 +1391,7 @@ func (s *Service) catchUpAppMeterThrough(ctx context.Context, app store.App, kin
 func (s *Service) catchUpAppMeter(ctx context.Context, app store.App, kind string, floor, last time.Time) {
 	latest, err := s.Store.LatestUsageWindow(ctx, store.ResourceKindService, app.ID, kind)
 	if err != nil {
-		log.Printf("usage: catch-up: latest %s window for %s: %v", kind, app.ID, err)
+		s.untraced(fmt.Sprintf("catch-up: latest %s window for %s", kind, app.ID), err)
 		return
 	}
 	// A cron job writes instance_seconds before pricing.Default.CronBilledFrom()
@@ -1406,7 +1401,7 @@ func (s *Service) catchUpAppMeter(ctx context.Context, app store.App, kind strin
 	if kind == store.UsageKindInstanceSeconds && app.Type == appv1alpha1.TypeCronJob {
 		latestCron, err := s.Store.LatestUsageWindow(ctx, store.ResourceKindService, app.ID, store.UsageKindCronInstanceSeconds)
 		if err != nil {
-			log.Printf("usage: catch-up: latest %s window for %s: %v", store.UsageKindCronInstanceSeconds, app.ID, err)
+			s.untraced(fmt.Sprintf("catch-up: latest %s window for %s", store.UsageKindCronInstanceSeconds, app.ID), err)
 			return
 		}
 		if latestCron.After(latest) {
@@ -1516,7 +1511,7 @@ func (s *Service) processAppMeterWindowResult(ctx context.Context, app store.App
 		var err error
 		quantity, health, ok, err = s.queryEgressBytesEvidence(ctx, app, window, end)
 		if err != nil {
-			log.Printf("usage: egress_bytes %v", err)
+			s.untraced("egress_bytes", err)
 			return appMeterWindowStoreFailure
 		}
 		for i := range health {
@@ -1559,7 +1554,7 @@ func (s *Service) processAppMeterWindowResult(ctx context.Context, app store.App
 		// commit every tier together, including a zero on the base plan.
 		jobs, err := s.queryJobSeconds(ctx, app, window, end)
 		if err != nil {
-			log.Printf("usage: %s one-off jobs of %s: %v", rowKind, app.ID, err)
+			s.untraced(fmt.Sprintf("%s one-off jobs of %s", rowKind, app.ID), err)
 			return appMeterWindowStoreFailure
 		}
 		rows[0].Quantity += jobs[tier]
@@ -1571,7 +1566,7 @@ func (s *Service) processAppMeterWindowResult(ctx context.Context, app store.App
 		}
 	}
 	if err := s.Store.UpsertUsageRows(ctx, rows); err != nil {
-		log.Printf("usage: upsert %s %s: %v", rowKind, app.ID, err)
+		s.untraced(fmt.Sprintf("upsert %s %s", rowKind, app.ID), err)
 		return appMeterWindowStoreFailure
 	}
 	return appMeterWindowSuccess
@@ -1616,7 +1611,7 @@ func (s *Service) recordSourceHealth(ctx context.Context, workspaceID, resourceK
 		})
 	}
 	if err := s.Store.RecordUsageSourceHealth(ctx, records); err != nil {
-		log.Printf("usage: record %s source health for %s: %v", kind, serviceID, err)
+		s.untraced(fmt.Sprintf("record %s source health for %s", kind, serviceID), err)
 	}
 }
 

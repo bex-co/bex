@@ -2477,6 +2477,33 @@ groups:
           summary: "Stripe billing export backlog is older than 72h"
           description: "A sealed usage row has remained pending for >24h beyond the 48h seal horizon. Inspect without replay: scripts/stripe-billing-reconcile.sh issues. Runbook: docs/runbooks/stripe-billing-setup.md#5-operations-reconciliation-and-repair"
 
+      - alert: BillingEarlyExportBehind
+        # Rows that ship before the 48h ceiling, the fast kinds and, with
+        # BEX_STRIPE_EXPORT_SETTLED=on, every settled row, ship every 5
+        # minutes, so the oldest is normally under 70 minutes old (w2/m1204).
+        # Rows withheld for want of a card are left out. Shared database
+        # state, collapsed with max.
+        expr: |
+          max(bex_billing_enabled) == 1
+          and max(bex_billing_outbox_oldest_early_pending_age_seconds) > (6 * 3600)
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Stripe export of settled usage is more than 6h behind"
+          description: "A usage row that ships minutes after its hour (a fast kind, or a settled row with BEX_STRIPE_EXPORT_SETTLED=on) has been exportable and pending for more than 6 hours. The 5-minute export pass is failing for it: check the emitter log (billing:), Stripe health and the workspace's provisioning. A cycle invoice that finalizes first leaves the row on no invoice. Inspect without replay: scripts/stripe-billing-reconcile.sh issues. Runbook: docs/ADR040-billing-metronome.md section 3"
+
+      - alert: BillingSettledExportMismatch
+        # The shadow (BEX_STRIPE_EXPORT_SETTLED=shadow) counts what settled
+        # export would have sent wrong; on is switched only after a week of 0
+        # (w2/m1204). Counters are summed across replicas.
+        expr: sum by (kind, reason) (increase(bex_billing_settled_export_mismatch_total[1h])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Settled export would have sent {{ $labels.kind }} usage differently ({{ $labels.reason }})"
+          description: "Settled export's shadow found a row it would have exported wrong: reason quantity, the row changed after its kind's settled predicate held; reason order, an allowance meter's row settled after a later row of its workspace's month had, so that row's billed quantity would have left it out. The 48h ceiling still exported the right value. Find the row from the bex-api log line 'settled export shadow', and the predicate or meter that let it settle early, before BEX_STRIPE_EXPORT_SETTLED goes to on. Runbook: docs/ADR040-billing-metronome.md section 3"
+
       - alert: BillingExportBehindSeal
         # A row is sealed 48h after its hour and the emitter drains hourly, so
         # the oldest pending row is normally at most 49h old. Past 50h the
@@ -2558,6 +2585,19 @@ groups:
         annotations:
           summary: "A usage write reached a row already exported to Stripe"
           description: "A meter tried to change a usage_hourly row after its export was attempted (outcome refused), or a write bypassed the Go guards and the usage_hourly_keep_exported trigger kept the row (bex_usage_late_write_records grew). Stripe was sent the original quantity, which stays. Find the writer from the bex-api log line 'usage: write to exported' and the usage_late_writes rows; the missing amount, if any, needs a repair through scripts/stripe-billing-reconcile.sh. Runbook: docs/ADR023-usage-metering.md"
+
+      # The settled watermarks (w2/m1204): per kind, the oldest across
+      # workspaces, normally the start of the current hour. Every replica
+      # reads the shared table, so the gauges agree; collapsed with max.
+      - alert: UsageSettledWatermarkStalled
+        expr: |
+          (time() - max by (kind) (bex_usage_settled_watermark_oldest_timestamp_seconds > 0)) > (7 * 3600)
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.kind }} usage has not settled for over 6 hours"
+          description: "The oldest settled watermark of {{ $labels.kind }} is more than 6 hours behind the last closed hour, so settled export holds that kind's rows of at least one workspace until the 48h ceiling. Usually an hour the rollup cannot meter yet (UsageHourNearlyUnmeterable, bex_usage_oldest_unmetered_hour_timestamp_seconds); for disk and custom domains, the meter's own cursor; with every kind behind, the rollup itself, which writes no watermark after a pass a failure left untraced (bex-api log: usage:). Runbook: docs/ADR040-billing-metronome.md section 3"
 
       - alert: UsageLateAdditionsRedirected
         expr: sum(increase(bex_usage_write_after_export_total{outcome="redirected"}[1h])) > 20

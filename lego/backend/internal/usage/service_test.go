@@ -109,11 +109,17 @@ type memUsageStore struct {
 	routerHistory         func(string, time.Time) ([]string, error)
 	// lateWrites is what UsageLateWriteRecords answers.
 	lateWrites int64
-	// holes is what UnmeteredUsageHoles answers, or holesErr fails it;
-	// closedAtLast captures each CloseUsageSourceStreamsAtLastReading call.
+	// holes and streams are what UsageCoverageFrontiers answers (streams
+	// with no hole, Window zero), or holesErr fails it; closedAtLast
+	// captures each CloseUsageSourceStreamsAtLastReading call.
 	holes        []store.UsageHole
+	streams      []store.UsageHole
 	holesErr     error
 	closedAtLast []store.UsageResourceRef
+	// watermarks is usage_settled_watermarks, written by
+	// ReplaceUsageSettledWatermarks; watermarkWrites counts the writes.
+	watermarks      []store.UsageSettledWatermark
+	watermarkWrites int
 	// domains is the custom domain meter's source (w7/m429), one entry per
 	// counted domain; meterCursors is usage_meter_cursors.
 	domains      []countedDomain
@@ -127,10 +133,25 @@ func (m *memUsageStore) CloseUsageSourceStreamsAtLastReading(_ context.Context, 
 	return nil
 }
 
-func (m *memUsageStore) UnmeteredUsageHoles(_ context.Context, _ time.Time) ([]store.UsageHole, error) {
+func (m *memUsageStore) UsageCoverageFrontiers(_ context.Context, _ time.Time) ([]store.UsageHole, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return slices.Clone(m.holes), m.holesErr
+	return append(slices.Clone(m.holes), m.streams...), m.holesErr
+}
+
+func (m *memUsageStore) ReplaceUsageSettledWatermarks(_ context.Context, kinds []string, marks []store.UsageSettledWatermark) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.watermarks = slices.DeleteFunc(m.watermarks, func(w store.UsageSettledWatermark) bool { return slices.Contains(kinds, w.Kind) })
+	m.watermarks = append(m.watermarks, marks...)
+	m.watermarkWrites++
+	return nil
+}
+
+func (m *memUsageStore) UsageSettledWatermarks(context.Context) ([]store.UsageSettledWatermark, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.watermarks), nil
 }
 
 func (m *memUsageStore) UsageLateWriteRecords(context.Context) (int64, error) {

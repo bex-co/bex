@@ -189,11 +189,12 @@ func (s *PGStore) RecordPaymentMethodRejection(ctx context.Context, workspaceID 
 }
 
 // UsageSeal is the outbox's finality horizon. A row is sealed when
-// window_start < Before (the rollup rewrite horizon, ADR040 §3) or, for a
-// kind in FastKinds, when window_start < FastBefore. A fast kind's hourly row
-// is written only while its hour is open and never rewritten by the rollup
-// (agent_model_cost_microusd, ADR091 D3), so it is final once the hour has
-// closed and needs no 48h wait.
+// window_start < Before (the 48-hour ceiling, ADR040 §3), when its kind is in
+// FastKinds and window_start < FastBefore, or, with SettledBefore set, when
+// window_start < SettledBefore and its kind's settled predicate holds
+// (settledUsage, w2/m1204). A fast kind's hourly row is written only while its
+// hour is open and never rewritten by the rollup (agent_model_cost_microusd,
+// ADR091 D3), so it is final once the hour has closed.
 type UsageSeal struct {
 	Before     time.Time
 	FastKinds  []string
@@ -202,30 +203,44 @@ type UsageSeal struct {
 	// until the kind is released (ADR091 D3: the agent model cost meter waits
 	// for its Stripe catalog Price), so nothing is dropped while held.
 	HoldKinds []string
+	// SettledBefore, when set, admits a row whose kind has settled for its
+	// hour once its window started before it (BEX_STRIPE_EXPORT_SETTLED=on).
+	// Zero leaves settled export out of the statement altogether.
+	SettledBefore time.Time
 }
 
 // SealsAbove reports whether any window at or above floor can be sealed, so
 // the emitter can skip a pass that cannot export anything.
 func (u UsageSeal) SealsAbove(floor time.Time) bool {
-	return floor.Before(u.Before) || (len(u.FastKinds) > 0 && floor.Before(u.FastBefore))
+	return floor.Before(u.Before) || (len(u.FastKinds) > 0 && floor.Before(u.FastBefore)) ||
+		(!u.SettledBefore.IsZero() && floor.Before(u.SettledBefore))
 }
 
 // sealedPendingUsage is the outbox's "sealed, pending, above the floor, not
 // held" predicate over usage_hourly u, shared by the outbox read and its
 // metrics so the two never disagree. Parameters: $1 floor, $2 UsageSeal.Before,
-// $5 FastKinds, $6 FastBefore, $7 HoldKinds. The GREATEST upper bound is
-// implied by the OR below it; it is stated so the window_start index range
-// is bounded on both ends.
-const sealedPendingUsage = `u.billing_export_state = 'pending'
+// $5 FastKinds, $6 FastBefore, $7 HoldKinds, and settled, the placeholder of
+// UsageSeal.SettledBefore, or "" for a statement without settled export. The
+// GREATEST upper bound is implied by the OR below it; it is stated so the
+// window_start index range is bounded on both ends.
+func sealedPendingUsage(settled string) string {
+	upper, branch := "GREATEST($2::timestamptz, $6::timestamptz)", ""
+	if settled != "" {
+		upper = "GREATEST($2::timestamptz, $6::timestamptz, " + settled + "::timestamptz)"
+		branch = `
+		       OR (u.window_start < ` + settled + ` AND ` + settledUsage("u") + `)`
+	}
+	return `u.billing_export_state = 'pending'
 		  AND u.window_start >= $1
-		  AND u.window_start < GREATEST($2::timestamptz, $6::timestamptz)
-		  AND (u.window_start < $2 OR (u.kind = ANY($5) AND u.window_start < $6))
+		  AND u.window_start < ` + upper + `
+		  AND (u.window_start < $2 OR (u.kind = ANY($5) AND u.window_start < $6)` + branch + `)
 		  AND NOT (u.kind = ANY($7))`
+}
 
 // SelectUnemittedUsage returns up to limit sealed usage_hourly rows that have
 // not yet shipped to Stripe — the billing outbox read
-// (docs/ADR040-billing-metronome.md §4). A row qualifies when its window is
-// final (sealed per UsageSeal, i.e. past the rewrite horizon), not below
+// (docs/ADR040-billing-metronome.md §4). A row qualifies when it is sealed
+// (UsageSeal: past the ceiling, a fast kind, or settled), not below
 // the billing floor (window_start >= floor), still un-emitted, and its
 // workspace is not billing_excluded and has not removed its card
 // (RecordPaymentMethodRemoval withholds its rows). Oldest first, so batches ship in order and
@@ -253,22 +268,26 @@ func (s *PGStore) SelectWorkspaceUnemittedUsage(ctx context.Context, workspaceID
 // stamps it emitted without sending it, so no hour of a Postgres reaches Stripe
 // on both storage kinds, and no Key Value storage from the switch.
 func (s *PGStore) selectPendingUsage(ctx context.Context, workspaceID string, floor time.Time, seal UsageSeal, limit int, requirePaymentMethod bool) ([]HourlyRow, error) {
+	args := []any{floor, seal.Before, limit, requirePaymentMethod, nonNil(seal.FastKinds), seal.FastBefore, nonNil(seal.HoldKinds), workspaceID,
+		s.storageCapacityBilledFrom()}
+	settled := ""
+	if !seal.SettledBefore.IsZero() {
+		settled, args = "$10", append(args, seal.SettledBefore)
+	}
 	rows, err := s.Pool.Query(ctx, `
 		SELECT u.workspace_id, u.service_id, u.kind, u.tier, u.resource_kind, u.window_start, u.quantity, u.billing_export_quantity,
 		       (u.unbilled OR `+storageShown("u.kind", "u.window_start", "$9::timestamptz")+`),
-		       `+egressAttackHour("u")+`
+		       `+egressAttackHour("u")+`, u.settled_quantity
 		FROM usage_hourly u
 		JOIN tenants t ON t.id = u.workspace_id
 		LEFT JOIN billing_provider_mappings m ON m.workspace_id = u.workspace_id
-		WHERE `+sealedPendingUsage+`
+		WHERE `+sealedPendingUsage(settled)+`
 		  AND ($8 = '' OR u.workspace_id = $8)
 		  AND t.billing_excluded = false
 		  AND ($4 = false OR t.billing_comped OR m.payment_method_bound_at IS NOT NULL)
 		  AND (t.billing_comped OR m.payment_method_locked_until IS NULL)
 		ORDER BY u.window_start
-		LIMIT $3`,
-		floor, seal.Before, limit, requirePaymentMethod, nonNil(seal.FastKinds), seal.FastBefore, nonNil(seal.HoldKinds), workspaceID,
-		s.storageCapacityBilledFrom())
+		LIMIT $3`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -276,7 +295,7 @@ func (s *PGStore) selectPendingUsage(ctx context.Context, workspaceID string, fl
 	var out []HourlyRow
 	for rows.Next() {
 		var r HourlyRow
-		if err := rows.Scan(&r.WorkspaceID, &r.ServiceID, &r.Kind, &r.Tier, &r.ResourceKind, &r.WindowStart, &r.Quantity, &r.BilledQuantity, &r.Unbilled, &r.AttackHour); err != nil {
+		if err := rows.Scan(&r.WorkspaceID, &r.ServiceID, &r.Kind, &r.Tier, &r.ResourceKind, &r.WindowStart, &r.Quantity, &r.BilledQuantity, &r.Unbilled, &r.AttackHour, &r.SettledQuantity); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -351,12 +370,18 @@ type UsageExportReject struct {
 }
 
 // BillingExportStats is the low-cardinality snapshot exported to Prometheus.
+// PendingRows and both ages count only rows that can ship now, not those
+// withheld for want of a card.
 type BillingExportStats struct {
-	PendingRows        int64
-	OldestPendingAge   time.Duration
-	RejectedRows       int64
-	AmbiguousRows      int64
-	WithheldWorkspaces int64
+	PendingRows      int64
+	OldestPendingAge time.Duration
+	// OldestEarlyPendingAge is OldestPendingAge over the rows that ship before
+	// the ceiling: fast kinds, and settled rows when settled export is on.
+	// They ship every few minutes, so an age of hours is a stalled export.
+	OldestEarlyPendingAge time.Duration
+	RejectedRows          int64
+	AmbiguousRows         int64
+	WithheldWorkspaces    int64
 	// BelowFloorRows are the rows the floor alone keeps from Stripe: non-zero,
 	// not written off (unbilled), and recent enough that Stripe would still
 	// take them. They are never billed unless the floor is lowered in time.
@@ -374,6 +399,7 @@ func (s *PGStore) MarkUsageAttempted(ctx context.Context, attempts []UsageExport
 	transactionIDs := make([]string, len(attempts))
 	eventNames := make([]string, len(attempts))
 	billed := make([]int64, len(attempts)) // -1: sent whole
+	attack := make([]bool, len(attempts))
 	for i, attempt := range attempts {
 		transactionIDs[i] = attempt.TransactionID
 		eventNames[i] = attempt.EventName
@@ -381,22 +407,24 @@ func (s *PGStore) MarkUsageAttempted(ctx context.Context, attempts []UsageExport
 		if attempt.BilledQuantity != nil {
 			billed[i] = *attempt.BilledQuantity
 		}
+		attack[i] = attempt.Row.AttackHour
 	}
 	tag, err := s.Pool.Exec(ctx, `
 		UPDATE usage_hourly u
 		SET billing_export_attempted_at = COALESCE(u.billing_export_attempted_at, $1),
 		    billing_export_transaction_id = k.transaction_id,
 		    billing_export_event_name = k.event_name,
-		    billing_export_quantity = COALESCE(u.billing_export_quantity, NULLIF(k.billed, -1))
-		FROM unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::timestamptz[], $7::text[], $8::text[], $9::bigint[])
-			AS k(resource_kind, service_id, kind, tier, window_start, transaction_id, event_name, billed)
+		    billing_export_quantity = COALESCE(u.billing_export_quantity, NULLIF(k.billed, -1)),
+		    billing_export_attack = CASE WHEN u.billing_export_attempted_at IS NULL THEN k.attack ELSE u.billing_export_attack END
+		FROM unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::timestamptz[], $7::text[], $8::text[], $9::bigint[], $10::boolean[])
+			AS k(resource_kind, service_id, kind, tier, window_start, transaction_id, event_name, billed, attack)
 		WHERE u.resource_kind = k.resource_kind
 		  AND u.service_id = k.service_id
 		  AND u.kind = k.kind
 		  AND u.tier = k.tier
 		  AND u.window_start = k.window_start
 		  AND u.billing_export_state = 'pending'`,
-		at.UTC(), resourceKinds, serviceIDs, kinds, tiers, windows, transactionIDs, eventNames, billed)
+		at.UTC(), resourceKinds, serviceIDs, kinds, tiers, windows, transactionIDs, eventNames, billed, attack)
 	if err != nil {
 		return err
 	}
@@ -555,21 +583,37 @@ const quarantineOldUsageAttemptsSQL = `
 		  issue_kind='stamp_ambiguity', last_seen_at=EXCLUDED.last_seen_at,
 		  resolved_at=NULL, resolution='', actor='', reason=''`
 
-// billingExportStatsSQL reads the outbox metrics through
+// billingExportStatsQuery reads the outbox metrics through
 // usage_hourly_billing_pending_idx: its WHERE is the outbox's own predicate,
 // so the read grows with the pending rows above the floor, not with every row
 // kept (w22/106). It totals them per workspace before it reads the workspace's
 // exclusion and card, once per workspace rather than once per row. Over no
 // such row it still answers one row: zeros beside the open issue counts.
 // BelowFloorRows reads the same index from $8, the oldest hour Stripe still
-// takes, up to the floor (w9-routine/165).
-const billingExportStatsSQL = `
-		SELECT COALESCE(sum(p.pending), 0)::bigint,
-		       COALESCE(EXTRACT(EPOCH FROM ($3 - min(p.oldest))), 0),
+// takes, up to the floor (w9-routine/165). The pending count and both ages
+// leave out workspaces whose rows are withheld for want of a card: they wait
+// for the customer, not for the export (w2/m1204). settled is as for
+// sealedPendingUsage ($9, or "").
+func billingExportStatsQuery(settled string) string {
+	return `
+		WITH s AS (
+		SELECT p.pending, p.oldest, p.oldest_early,
+		       NOT t.billing_comped
+		         AND (($4 AND m.payment_method_bound_at IS NULL) OR m.payment_method_locked_until IS NOT NULL) AS withheld
+		FROM (SELECT u.workspace_id, count(*) AS pending, min(u.window_start) AS oldest,
+		             min(u.window_start) FILTER (WHERE u.window_start >= $2) AS oldest_early
+		      FROM usage_hourly u
+		      WHERE ` + sealedPendingUsage(settled) + `
+		      GROUP BY u.workspace_id) p
+		JOIN tenants t ON t.id=p.workspace_id
+		LEFT JOIN billing_provider_mappings m ON m.workspace_id=p.workspace_id
+		WHERE NOT t.billing_excluded)
+		SELECT COALESCE(sum(s.pending) FILTER (WHERE NOT s.withheld), 0)::bigint,
+		       COALESCE(EXTRACT(EPOCH FROM ($3 - min(s.oldest) FILTER (WHERE NOT s.withheld))), 0),
+		       COALESCE(EXTRACT(EPOCH FROM ($3 - min(s.oldest_early) FILTER (WHERE NOT s.withheld))), 0),
 		       (SELECT count(*) FROM billing_export_issues WHERE resolved_at IS NULL AND issue_kind='permanent_reject'),
 		       (SELECT count(*) FROM billing_export_issues WHERE resolved_at IS NULL AND issue_kind='stamp_ambiguity'),
-		       count(*) FILTER (WHERE NOT t.billing_comped
-		                          AND (($4 AND m.payment_method_bound_at IS NULL) OR m.payment_method_locked_until IS NOT NULL)),
+		       count(*) FILTER (WHERE s.withheld),
 		       (SELECT count(*)
 		        FROM usage_hourly b
 		        JOIN tenants bt ON bt.id=b.workspace_id
@@ -580,22 +624,24 @@ const billingExportStatsSQL = `
 		          AND NOT bt.billing_excluded
 		          AND (NOT $4 OR bt.billing_comped OR bm.payment_method_bound_at IS NOT NULL)
 		          AND (bt.billing_comped OR bm.payment_method_locked_until IS NULL))
-		FROM (SELECT u.workspace_id, count(*) AS pending, min(u.window_start) AS oldest
-		      FROM usage_hourly u
-		      WHERE ` + sealedPendingUsage + `
-		      GROUP BY u.workspace_id) p
-		JOIN tenants t ON t.id=p.workspace_id
-		LEFT JOIN billing_provider_mappings m ON m.workspace_id=p.workspace_id
-		WHERE NOT t.billing_excluded`
+		FROM s`
+}
+
+// billingExportStatsSQL is the outbox metrics read without settled export.
+var billingExportStatsSQL = billingExportStatsQuery("")
 
 func (s *PGStore) BillingExportStats(ctx context.Context, floor time.Time, seal UsageSeal, now time.Time, requirePaymentMethod bool) (BillingExportStats, error) {
 	var stats BillingExportStats
-	var ageSeconds float64
-	err := s.Pool.QueryRow(ctx, billingExportStatsSQL,
-		floor.UTC(), seal.Before.UTC(), now.UTC(), requirePaymentMethod, nonNil(seal.FastKinds), seal.FastBefore.UTC(), nonNil(seal.HoldKinds),
-		now.Add(-billingRepairHorizon).UTC()).Scan(
-		&stats.PendingRows, &ageSeconds, &stats.RejectedRows, &stats.AmbiguousRows, &stats.WithheldWorkspaces, &stats.BelowFloorRows)
+	var ageSeconds, earlySeconds float64
+	query, args := billingExportStatsSQL, []any{floor.UTC(), seal.Before.UTC(), now.UTC(), requirePaymentMethod, nonNil(seal.FastKinds), seal.FastBefore.UTC(), nonNil(seal.HoldKinds),
+		now.Add(-billingRepairHorizon).UTC()}
+	if !seal.SettledBefore.IsZero() {
+		query, args = billingExportStatsQuery("$9"), append(args, seal.SettledBefore.UTC())
+	}
+	err := s.Pool.QueryRow(ctx, query, args...).Scan(
+		&stats.PendingRows, &ageSeconds, &earlySeconds, &stats.RejectedRows, &stats.AmbiguousRows, &stats.WithheldWorkspaces, &stats.BelowFloorRows)
 	stats.OldestPendingAge = time.Duration(ageSeconds * float64(time.Second))
+	stats.OldestEarlyPendingAge = time.Duration(earlySeconds * float64(time.Second))
 	return stats, err
 }
 

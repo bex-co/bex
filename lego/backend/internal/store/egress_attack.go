@@ -284,7 +284,8 @@ func insertEgressAttackChange(ctx context.Context, tx pgx.Tx, windowID, action s
 
 // ExtendEgressAttackWindow widens a live window: startsAt earlier, endsAt
 // later, or both (a zero value keeps that end). It never narrows one; withdraw
-// it and declare the narrower span instead. A withdrawn window is ErrConflict.
+// it and declare the narrower span instead, and the hours left out are debited
+// as a withdrawal's are. A withdrawn window is ErrConflict.
 func (s *PGStore) ExtendEgressAttackWindow(ctx context.Context, workspaceID, windowID string, startsAt, endsAt time.Time, actor, reason string, now time.Time) (EgressAttackWindow, error) {
 	actor, reason, err := normalizeEgressAttackActor(actor, reason)
 	if err != nil {
@@ -330,10 +331,11 @@ func (s *PGStore) ExtendEgressAttackWindow(ctx context.Context, workspaceID, win
 	return s.getEgressAttackWindow(ctx, workspaceID, windowID)
 }
 
-// WithdrawEgressAttackWindow ends a window's effect: its hours not yet sent to
-// Stripe bill again. The row stays, with who withdrew it and why. Hours
-// already sent as 0, and credits already issued, are not reversed. Withdrawing
-// a withdrawn window changes nothing and reports changed false.
+// WithdrawEgressAttackWindow ends a window's effect: its hours bill as if it
+// had never existed. Those not yet sent to Stripe ship whole, and for those
+// already sent as 0 or credited billing.AttackCredits debits the next invoice
+// (w2/m1204). The row stays, with who withdrew it and why. Withdrawing a
+// withdrawn window changes nothing and reports changed false.
 func (s *PGStore) WithdrawEgressAttackWindow(ctx context.Context, workspaceID, windowID, actor, reason string, now time.Time) (EgressAttackWindow, bool, error) {
 	actor, reason, err := normalizeEgressAttackActor(actor, reason)
 	if err != nil {
@@ -496,17 +498,17 @@ type EgressAttackCreditMonth struct {
 	Month       time.Time
 }
 
-// EgressAttackCreditMonths lists the workspace-months a live window covers an
+// EgressAttackCreditMonths lists the workspace-months a window covers an
 // exported egress hour of, for workspaces that are billed (neither excluded
-// nor comped).
+// nor comped). A withdrawn window counts too: the hours it covered bill again,
+// so what was credited or sent as 0 for them is debited (w2/m1204).
 func (s *PGStore) EgressAttackCreditMonths(ctx context.Context) ([]EgressAttackCreditMonth, error) {
 	rows, err := s.Pool.Query(ctx, `
 		SELECT DISTINCT w.workspace_id, (date_trunc('month', u.window_start AT TIME ZONE 'UTC'))::date
 		FROM egress_attack_windows w
 		JOIN tenants t ON t.id = w.workspace_id
 		JOIN usage_hourly u ON u.workspace_id = w.workspace_id AND u.kind = $1
-		WHERE w.withdrawn_at IS NULL
-		  AND NOT t.billing_excluded AND NOT t.billing_comped
+		WHERE NOT t.billing_excluded AND NOT t.billing_comped
 		  AND u.billing_export_state = 'emitted'
 		  AND u.window_start > w.starts_at - interval '1 hour' AND u.window_start < w.ends_at
 		  AND (w.service_ids = '{}' OR u.service_id = ANY (w.service_ids))
@@ -523,14 +525,15 @@ func (s *PGStore) EgressAttackCreditMonths(ctx context.Context) ([]EgressAttackC
 }
 
 // EgressMonthRow is one egress_bytes hour of a workspace-month, as the credit
-// reads it: Billed is what the export sent for it (its frozen billed quantity,
-// or the whole quantity), meaningful only when Emitted.
+// reads it. ExportedAsAttack says a window covered it when it was sent
+// (usage_hourly.billing_export_attack), meaningful only when Emitted;
+// AttackHour says one covers it now.
 type EgressMonthRow struct {
-	WindowStart time.Time
-	Quantity    int64
-	Emitted     bool
-	Billed      int64
-	AttackHour  bool
+	WindowStart      time.Time
+	Quantity         int64
+	Emitted          bool
+	ExportedAsAttack bool
+	AttackHour       bool
 }
 
 // EgressAttackLedger is what the credit needs to know about one
@@ -559,7 +562,7 @@ func (s *PGStore) EgressAttackLedger(ctx context.Context, workspaceID string, mo
 	}
 	rows, err := s.Pool.Query(ctx, `
 		SELECT u.window_start, u.quantity, u.billing_export_state = 'emitted',
-		       COALESCE(u.billing_export_quantity, u.quantity), `+egressAttackHour("u")+`
+		       u.billing_export_attack, `+egressAttackHour("u")+`
 		FROM usage_hourly u
 		WHERE u.workspace_id = $1 AND u.kind = $4 AND u.quantity > 0
 		  AND u.window_start >= $2 AND u.window_start < $3
@@ -570,7 +573,7 @@ func (s *PGStore) EgressAttackLedger(ctx context.Context, workspaceID string, mo
 	}
 	l.Rows, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (EgressMonthRow, error) {
 		var r EgressMonthRow
-		err := row.Scan(&r.WindowStart, &r.Quantity, &r.Emitted, &r.Billed, &r.AttackHour)
+		err := row.Scan(&r.WindowStart, &r.Quantity, &r.Emitted, &r.ExportedAsAttack, &r.AttackHour)
 		return r, err
 	})
 	return l, err

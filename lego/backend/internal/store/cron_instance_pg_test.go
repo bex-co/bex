@@ -147,7 +147,7 @@ func TestCronInstanceRetirementCoverageAndCompactionPG(t *testing.T) {
 	if !cov.Known || !cov.Complete || len(cov.DegradedSources) != 0 || !cov.Through.Equal(now) {
 		t.Fatalf("coverage = %+v, want Known=true Complete=true Through=%s DegradedSources=[]", cov, now)
 	}
-	holes, err := s.UnmeteredUsageHoles(ctx, now)
+	holes, err := unmeteredUsageHoles(ctx, s, now)
 	if err != nil {
 		t.Fatalf("UnmeteredUsageHoles: %v", err)
 	}

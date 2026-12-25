@@ -243,6 +243,9 @@ func TestPGHotStatementsReadThroughTheirIndexes(t *testing.T) {
 		lookups []indexLookup
 		// unsorted statements sort nothing: their caller orders what it needs.
 		unsorted bool
+		// boundedSubplans, when set, says why a subplan run once per row is
+		// bounded in this statement, and lets it pass.
+		boundedSubplans string
 	}{
 		{
 			name: "ceiling_headroom", types: "text, text", sql: agentSessionCeilingHeadroomSQL,
@@ -278,6 +281,15 @@ func TestPGHotStatementsReadThroughTheirIndexes(t *testing.T) {
 			name: "outbox_stats_raised_floor", types: "timestamptz, timestamptz, timestamptz, boolean, text[], timestamptz, text[], timestamptz",
 			sql: billingExportStatsSQL, args: outboxStats(oldestSendable.Add(21 * 24 * time.Hour)),
 			lookups: []indexLookup{{"usage_hourly", "usage_hourly_billing_pending_idx", "window_start"}},
+		},
+		{
+			// Settled export on (w2/m1204): the same index range, with the
+			// settled predicate read per row.
+			name: "outbox_stats_settled", types: "timestamptz, timestamptz, timestamptz, boolean, text[], timestamptz, text[], timestamptz, timestamptz",
+			sql: billingExportStatsQuery("$9"), args: outboxStats(oldestSendable) + ", " + literals(statsNow.Add(-65*time.Minute).Format(time.RFC3339)),
+			lookups: []indexLookup{{"usage_hourly", "usage_hourly_billing_pending_idx", "window_start"}},
+			boundedSubplans: "settledUsage sits in an OR after the ceiling's test, so only pending rows above the 48h ceiling read it: " +
+				"about two days of rows, each one primary-key probe of usage_settled_watermarks or a sandbox meter's workspace index",
 		},
 		{
 			// MAX reads the index backwards from its newest entry, with no
@@ -346,7 +358,7 @@ func TestPGHotStatementsReadThroughTheirIndexes(t *testing.T) {
 						indexed[l] = true
 					}
 				}
-				if n.Parent == "SubPlan" {
+				if n.Parent == "SubPlan" && c.boundedSubplans == "" {
 					t.Errorf("%s under %s runs a subplan once per row:\n%s", c.name, mode, raw)
 				}
 				if c.unsorted && strings.HasSuffix(n.NodeType, "Sort") {

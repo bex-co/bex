@@ -1,0 +1,91 @@
+# promtool unit tests for settled export (w2/m1204): the export of rows that
+# ship before the 48h ceiling, the shadow's mismatches and the settled
+# watermarks.
+# Run: promtool test rules settled_export_alerts_test.yml (alerting_rules.yml alongside).
+rule_files:
+  - alerting_rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: an early row pending for hours raises an alert, on either replica
+    interval: 1m
+    input_series:
+      - series: 'bex_billing_enabled{job="bex-api",instance="a"}'
+        values: "1x60"
+      - series: 'bex_billing_enabled{job="bex-api",instance="b"}'
+        values: "1x60"
+      - series: 'bex_billing_outbox_oldest_early_pending_age_seconds{job="bex-api",instance="a"}'
+        values: "30000x60"
+      - series: 'bex_billing_outbox_oldest_early_pending_age_seconds{job="bex-api",instance="b"}'
+        values: "0x60"
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: BillingEarlyExportBehind
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: BillingEarlyExportBehind
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "Stripe export of settled usage is more than 6h behind"
+              description: "A usage row that ships minutes after its hour (a fast kind, or a settled row with BEX_STRIPE_EXPORT_SETTLED=on) has been exportable and pending for more than 6 hours. The 5-minute export pass is failing for it: check the emitter log (billing:), Stripe health and the workspace's provisioning. A cycle invoice that finalizes first leaves the row on no invoice. Inspect without replay: scripts/stripe-billing-reconcile.sh issues. Runbook: docs/ADR040-billing-metronome.md section 3"
+
+  - name: a normal early export and disabled billing stay quiet
+    interval: 1m
+    input_series:
+      - series: 'bex_billing_enabled{job="bex-api",instance="a"}'
+        values: "1x60"
+      - series: 'bex_billing_outbox_oldest_early_pending_age_seconds{job="bex-api",instance="a"}'
+        values: "4000x60"
+    alert_rule_test:
+      - { eval_time: 50m, alertname: BillingEarlyExportBehind, exp_alerts: [] }
+
+  - name: a shadow mismatch on any replica raises an alert for its kind and reason
+    interval: 1m
+    input_series:
+      - series: 'bex_billing_settled_export_mismatch_total{job="bex-api",instance="a",kind="egress_bytes",reason="order"}'
+        values: "0x10 1x50"
+      - series: 'bex_billing_settled_export_mismatch_total{job="bex-api",instance="b",kind="egress_bytes",reason="order"}'
+        values: "0x60"
+      - series: 'bex_billing_settled_export_mismatch_total{job="bex-api",instance="a",kind="instance_seconds",reason="quantity"}'
+        values: "0x60"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: BillingSettledExportMismatch
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: BillingSettledExportMismatch
+        exp_alerts:
+          - exp_labels: { severity: warning, kind: egress_bytes, reason: order }
+            exp_annotations:
+              summary: "Settled export would have sent egress_bytes usage differently (order)"
+              description: "Settled export's shadow found a row it would have exported wrong: reason quantity, the row changed after its kind's settled predicate held; reason order, an allowance meter's row settled after a later row of its workspace's month had, so that row's billed quantity would have left it out. The 48h ceiling still exported the right value. Find the row from the bex-api log line 'settled export shadow', and the predicate or meter that let it settle early, before BEX_STRIPE_EXPORT_SETTLED goes to on. Runbook: docs/ADR040-billing-metronome.md section 3"
+
+  - name: a watermark more than 6 hours behind raises an alert for its kind
+    interval: 1m
+    input_series:
+      # egress_bytes has not settled since 01:00 on either replica.
+      - series: 'bex_usage_settled_watermark_oldest_timestamp_seconds{job="bex-api",instance="a",kind="egress_bytes"}'
+        values: "3600x520"
+      - series: 'bex_usage_settled_watermark_oldest_timestamp_seconds{job="bex-api",instance="b",kind="egress_bytes"}'
+        values: "3600x520"
+      # instance_seconds is current on the replica that read it last.
+      - series: 'bex_usage_settled_watermark_oldest_timestamp_seconds{job="bex-api",instance="a",kind="instance_seconds"}'
+        values: "3600x520"
+      - series: 'bex_usage_settled_watermark_oldest_timestamp_seconds{job="bex-api",instance="b",kind="instance_seconds"}'
+        values: "3600+60x520"
+      # build_seconds has no watermark at all.
+      - series: 'bex_usage_settled_watermark_oldest_timestamp_seconds{job="bex-api",instance="a",kind="build_seconds"}'
+        values: "0x520"
+    alert_rule_test:
+      - eval_time: 470m
+        alertname: UsageSettledWatermarkStalled
+        exp_alerts: []
+      - eval_time: 500m
+        alertname: UsageSettledWatermarkStalled
+        exp_alerts:
+          - exp_labels: { severity: warning, kind: egress_bytes }
+            exp_annotations:
+              summary: "egress_bytes usage has not settled for over 6 hours"
+              description: "The oldest settled watermark of egress_bytes is more than 6 hours behind the last closed hour, so settled export holds that kind's rows of at least one workspace until the 48h ceiling. Usually an hour the rollup cannot meter yet (UsageHourNearlyUnmeterable, bex_usage_oldest_unmetered_hour_timestamp_seconds); for disk and custom domains, the meter's own cursor; with every kind behind, the rollup itself, which writes no watermark after a pass a failure left untraced (bex-api log: usage:). Runbook: docs/ADR040-billing-metronome.md section 3"

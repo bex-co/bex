@@ -6,23 +6,23 @@
 - the disk and custom-domain meters through their cursors;
 - the sandbox meters through their own observation and accrual state.
 
-The emitter checks every 5 minutes. The switch is first run in shadow mode against today's export until a week shows no mismatch. Then a period's last hour reaches Stripe within minutes of the boundary, and its cycle invoice is whole without relying on Stripe's finalization grace. **Status:** todo
+The emitter checks every 5 minutes. The switch is first run in shadow mode against today's export until a week shows no mismatch. Then a period's last hour reaches Stripe within minutes of the boundary, and its cycle invoice is whole without relying on Stripe's finalization grace. **Status:** todo (t001–t007, t010 and t011 done; t008 waits for the shadow week on production)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [A settled watermark per workspace and kind, written by each rollup pass](t001.md) | 3h | w2/m1203/t001 |
-| t002 | [The sandbox kinds' settled predicates](t002.md) | 2h | — |
-| t003 | [The emitter exports a settled row within 5 minutes, behind `off`, `shadow` and `on`](t003.md) | 2h | t001, t002, w2/m1203/t002, w2/m1203/t003, w2/m1203/t004 |
-| t004 | [Monthly allowances stay exact: build seconds and egress wait for their whole workspace](t004.md) | 2h | t001 |
-| t005 | [An egress attack window declared, narrowed or withdrawn after export bills correctly](t005.md) | 1h30m | — |
-| t006 | [Alerts: the backlog counts exportable rows, and a stalled watermark warns](t006.md) | 1h | t001, t003 |
-| t007 | [ADR040, ADR023, ADR045 and the runbook describe the settled export](t007.md) | 1h30m | t003, t004, t005 |
+| t001 | [A settled watermark per workspace and kind, written by each rollup pass](done/t001.md) — **DONE** | 3h | w2/m1203/t001 |
+| t002 | [The sandbox kinds' settled predicates](done/t002.md) — **DONE** | 2h | — |
+| t003 | [The emitter exports a settled row within 5 minutes, behind `off`, `shadow` and `on`](done/t003.md) — **DONE** | 2h | t001, t002, w2/m1203/t002, w2/m1203/t003, w2/m1203/t004 |
+| t004 | [Monthly allowances stay exact: build seconds and egress wait for their whole workspace](done/t004.md) — **DONE** | 2h | t001 |
+| t005 | [An egress attack window declared, narrowed or withdrawn after export bills correctly](done/t005.md) — **DONE** | 1h30m | — |
+| t006 | [Alerts: the backlog counts exportable rows, and a stalled watermark warns](done/t006.md) — **DONE** | 1h | t001, t003 |
+| t007 | [ADR040, ADR023, ADR045 and the runbook describe the settled export](done/t007.md) — **DONE** | 1h30m | t003, t004, t005 |
 | t008 | [Production shadow: seven days with a rollout and no mismatch](t008.md) | 30m | t003, t004, t006 |
 | t009 | [Switch to `on`, and prove the next cycle invoice carries its period's last hour](t009.md) | 45m | t005, t007, t008 |
-| t010 | [Simplify](t010.md) | 15m | t009 |
-| t011 | [Test coverage](t011.md) | 1h | t009 |
+| t010 | [Simplify](done/t010.md) — **DONE** | 15m | t009 |
+| t011 | [Test coverage](done/t011.md) — **DONE** | 1h | t009 |
 | t012 | [Closeout](t012.md) | 10m | t010, t011 |
 
 Total: **12 tasks, ~15h40m**.
@@ -67,3 +67,22 @@ Total: **12 tasks, ~15h40m**.
 - **Decision state:**
   - Switching to `on` (t009) changes when every customer's usage reaches Stripe, not what it costs. It is gated on the shadow week's evidence, recorded in this README, rather than on a user decision.
   - t005's debit for a withdrawn attack window bills hours a customer was told were free. It follows the window's own rule ([w4/m709](../../w4/done/m709/README.md)): a withdrawn window bills as if it never existed.
+
+## Implementation record (2026-12-25)
+
+- **t001.** `usage_settled_watermarks` (migration `0458`) holds, per workspace and rollup kind, the hour before which the workspace's rows of the kind are settled, and one fleet row (`workspace_id ''`) each for disk and custom domains. `usage.Service.meterPass` (now the one body of the startup catch-up and each hourly rollup) ends with `writeSettledWatermarks`. It runs the fleet coverage walk at the end of the pass's window (`store.UsageCoverageFrontiers`) and drops the holes no meter will fill (`coverageFrontiers`). The unmetered-hour gauge and the disk meter's re-meter read the same function. Each workspace and kind takes the start of its oldest fillable hole, or the end of the window. Disk takes the hour after its cursor or its oldest fillable hole if earlier, and custom domains the hour after `usage_meter_cursors`. A pass whose Prometheus meters did not run to the end, or that met a failure leaving no coverage trace (`untraced`: a list it could not read, a health record or row it could not write), writes no rollup watermark, so a resource with no stream yet cannot go unseen.
+- **t002.** `store.settledUsage` holds the predicates as SQL. Compute and memory wait while a running sandbox was last observed inside the hour (`sandbox_meter_states_active_idx`). CPU waits while an unsettled interval overlapping the hour is not read through it, a deferred window included (new `sandbox_running_intervals_unsettled_idx`). Snapshot storage waits while a sized object retained in the hour has not accrued through it, or an open object is unsized. The cron minimum is always settled. Any other kind, and a watermarked kind with no watermark, waits for the ceiling.
+- **t003.** `BEX_STRIPE_EXPORT_SETTLED` (`off` default, `shadow`, `on`; `billing.ParseSettledMode`, startup fails on anything else). With `on`, `UsageSeal.SettledBefore` (now − 1 h 5 min) adds the settled branch to the outbox predicate on both passes, and the 5-minute pass runs even with no fast kind. It reads only rows above the ceiling, which the hourly pass ships. With `shadow`, each pass stamps `settled_at` and `settled_quantity` (`MarkSettledUsage`), and an export at the ceiling counts `bex_billing_settled_export_mismatch_total{kind, reason="quantity"}` for a row that moved since. `lego/operator/config/api/deployment.yaml` sets `shadow`.
+- **t004.** The rollup kinds already read a workspace-wide watermark, so `build_seconds` and `egress_bytes` export only once every resource of the workspace is settled through the hour. The shadow also counts `reason="order"` when an allowance meter's row settles after a later row of its workspace's month had. `TestSettledExportKeepsAllowancesExactAgainstPostgres` writes rows across resources in random order, with resources starting at different hours, and runs the emitter between arrivals. Billed quantities equal one in-order pass, and the test fails when the allowance kinds settle on the row's own existence.
+- **t005.** A credit record is signed (migration `0458` relaxes the checks). `attackCreditBytes` rates the month's exported hours twice at the current allowance: as the windows stood when each hour shipped (`usage_hourly.billing_export_attack`, recorded at the first attempt and backfilled by the migration) and as they stand now. A plan change moves nothing; a declared window credits; a withdrawn or narrowed one debits what was credited or sent as 0. The debit is a positive invoice item, "Outbound bandwidth no longer treated as a DDoS attack, billed (_Month YYYY_)", keyed like a credit. `EgressAttackCreditMonths` reads withdrawn windows too. `TestAttackWindowsAfterSettledExportAgainstPostgres` runs the four cases; in each the month's billed egress net of credits and debits equals the in-order computation.
+- **t006.** `bex_billing_outbox_pending_rows` and `bex_billing_outbox_oldest_pending_age_seconds` leave out withheld (card-less) workspaces. New: `bex_billing_outbox_oldest_early_pending_age_seconds` (rows that ship before the ceiling) with `BillingEarlyExportBehind` past 6 h, `bex_usage_settled_watermark_oldest_timestamp_seconds{kind}` (every replica reads the shared table) with `UsageSettledWatermarkStalled` past 7 h (6 h behind the last closed hour), and `BillingSettledExportMismatch` on any mismatch. They have promtool cases in `settled_export_alerts_test.yml` and panels on the billing and usage dashboards. `BillingExportBacklog` (72 h) and `BillingExportBehindSeal` (50 h) stay as the ceiling's alerts. `bash scripts/gitops-validate.sh` passes.
+- **t007.** ADR040 §3 (settled export, its predicates, the ceiling, shadow then on, why 48 hours, the config table), ADR023 (the CPU give-up, the outbox row of the attack table, withdrawals and credits), ADR045 finding 2, ADR091's three seal mentions, the runbook (grace rule, a new "Settled export: off, shadow, on" section in §5) and the comments of `cpuGiveUpAfter`, `cronMinimumDelay`, `ClampSealHours` and `CatchupWindow`. The runbook never held a `BEX_STRIPE_SEAL_HOURS=1` step (`git log -S` finds none); the new section says how to test a fixture under settled export instead. [w2/m1178](../blocked/m1178/README.md) t002 records the choice.
+- **t010 (Simplify, run before t008/t009 because neither changes code).** `/simplify`'s three lenses applied: `catchUp` and `rollup` share `meterPass`; the watermarked and allowance kinds are one list each (`store.WatermarkedKinds`, `store.AllowanceKinds`); `MarkSettledUsage` takes its bounds rather than a `UsageSeal`; `cursorWatermark` replaces a local min helper; the dead `EgressMonthRow.Billed` and the test-only `UnmeteredUsageHoles` are gone; the fast pass reads only rows above the ceiling. Declined: making a failed stream reconcile untraced (it only ends streams, so a failure leaves them open, which holds more), a change guard on the watermark replace (every watermark moves each hour), and sharing the disk restart arithmetic with the meter (both read the same frontiers).
+- **t011 (Test coverage, likewise).** Beyond the tests above: `TestSettledPredicatesPG` (each predicate held, then released), `TestMarkSettledUsageFlagsALateEarlierRowPG`, `TestSettledWatermarksFollowTheCoverageWalkPG` (a new App's unmetered creation hour and a deleted App's last hour hold their workspace and kind; a disk hole holds only disk), `TestRollupWritesTheWatermarksItCanVouchFor`, `TestAnUntracedFailureHoldsTheRollupWatermarks`, `TestSettledModesSealAndStamp`, and `TestSettledExportNeverShipsAGrowingSandboxHourAgainstPostgres`. The last observes sandboxes at random times with the emitter running between samples and checks that no addition is ever moved to the open hour. Mutation spot-checks, each caught by a failing test:
+  - allowance kinds settled per row: `TestSettledExportKeepsAllowancesExactAgainstPostgres`;
+  - the sandbox compute and memory predicate dropped: `TestSettledExportNeverShipsAGrowingSandboxHourAgainstPostgres` and `TestSettledPredicatesPG`;
+  - the ceiling dropped: `TestSettledExportAgainstPostgres/shadow` and `TestSettledModesSealAndStamp`;
+  - no debit recorded: `TestAttackWindowsAfterSettledExportAgainstPostgres`;
+  - the credit clamped at 0 (today's rule): `TestAttackCreditBytes`.
+- **Cost of the settled branch.** It sits in an OR after the ceiling's test, so only pending rows above the ceiling (about two days) read its subqueries. EXPLAIN ANALYZE over 20,000 rows across 700 hours ran the watermark probe 1,363 times, for the rows of the last 48 hours, at about 2 µs each. `TestPGHotStatementsReadThroughTheirIndexes` covers the settled stats statement and allows its bounded subplans by name.
+

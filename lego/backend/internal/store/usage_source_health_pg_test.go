@@ -373,7 +373,7 @@ func TestUnmeteredUsageHolesPG(t *testing.T) {
 
 	oldest := func(at time.Time) map[string]time.Time {
 		t.Helper()
-		holes, err := st.UnmeteredUsageHoles(ctx, at)
+		holes, err := unmeteredUsageHoles(ctx, st, at)
 		if err != nil {
 			t.Fatalf("UnmeteredUsageHoles: %v", err)
 		}
@@ -475,7 +475,7 @@ func TestUsageCoverageReadsOneWorkspaceAndHolesEveryWorkspacePG(t *testing.T) {
 		}
 	}
 
-	fleet, err := st.UnmeteredUsageHoles(ctx, now)
+	fleet, err := unmeteredUsageHoles(ctx, st, now)
 	if err != nil {
 		t.Fatalf("UnmeteredUsageHoles: %v", err)
 	}

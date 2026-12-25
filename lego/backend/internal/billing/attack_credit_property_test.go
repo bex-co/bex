@@ -124,9 +124,11 @@ func TestAttackCreditMakesExportedHoursWhole(t *testing.T) {
 			}
 			creditAttack[r] = emitAttack[r] || rng.Intn(100) < 30
 			// Some rows have not shipped yet: the emitter's to zero, not
-			// the credit's.
+			// the credit's. Such a row has no export-time state of its own,
+			// so both ratings read it as it stands now.
 			if rng.Intn(100) < 20 {
 				rows[r].Emitted = false
+				emitAttack[r] = creditAttack[r]
 			}
 		}
 		added := false
@@ -183,7 +185,7 @@ func TestAttackCreditMakesExportedHoursWhole(t *testing.T) {
 			}
 		}
 		for r := range rows {
-			rows[r].Billed = emitBilled[r]
+			rows[r].ExportedAsAttack = rows[r].Emitted && emitAttack[r]
 			rows[r].AttackHour = creditAttack[r]
 		}
 

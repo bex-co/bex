@@ -33,13 +33,15 @@ import (
 
 // Hours Stripe already has come back as a credit (w4/m709 t004, ADR023 §
 // Bandwidth served to a DDoS attack is not billed). The emitter sends an hour
-// 48 hours after it ends, so a window declared within two days of the attack
-// keeps every hour it covers off the bill by itself. A window declared later
-// covers hours Stripe already rated, and Stripe can cancel a meter event only
-// within 24 hours of receiving it. Those hours are credited instead, as a
-// negative invoice item on the workspace's live Subscription, so the credit
-// lands on the next invoice whether the hours' own invoice is still open or
-// already finalized.
+// once it has settled, minutes after it ends (w2/m1204), so a window is
+// nearly always declared after Stripe rated the hours it covers, and Stripe
+// can cancel a meter event only within 24 hours of receiving it. Those hours
+// are credited instead, as a negative invoice item on the workspace's live
+// Subscription, so the credit lands on the next invoice whether the hours' own
+// invoice is still open or already finalized. A window withdrawn or narrowed
+// after its hours shipped bills them as if it had never existed: what was
+// credited for them, or sent as 0 because the window was in place, comes back
+// as a positive invoice item, a debit.
 
 // egressAttackCreditMetadataKey tags each credit's invoice item with its
 // workspace-month and seq.
@@ -68,10 +70,11 @@ type AttackCreditor interface {
 	CreditEgressAttack(ctx context.Context, credit store.EgressAttackCredit) (string, error)
 }
 
-// AttackCredits works out, for every workspace-month a live window covers
-// exported hours of, what those hours billed that they would not have with
-// the window in place, records the part not yet credited, and sends each
-// recorded credit to Stripe. Built only when Stripe is enabled.
+// AttackCredits works out, for every workspace-month a window covers exported
+// hours of, what those hours were billed beyond what they owe with the windows
+// as they stand now, records the part not yet credited (or, after a withdrawal,
+// the part credited too much, as a debit), and sends each record to Stripe.
+// Built only when Stripe is enabled.
 type AttackCredits struct {
 	Store  AttackCreditStore
 	Stripe AttackCreditor
@@ -127,8 +130,12 @@ func (a *AttackCredits) RunOnce(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("mark egress attack credit %s %s/%d sent: %w", credit.WorkspaceID, credit.Month.Format("2006-01"), credit.Seq, err))
 			continue
 		}
-		log.Printf("billing: credited %s %d cents for %d bytes of %s attack bandwidth (credit %d, invoice item %s)",
-			credit.WorkspaceID, credit.AmountCents, credit.Bytes, credit.Month.Format("2006-01"), credit.Seq, itemID)
+		verb := "credited"
+		if credit.AmountCents < 0 {
+			verb = "debited"
+		}
+		log.Printf("billing: %s %s %d cents for %d bytes of %s attack bandwidth (record %d, invoice item %s)",
+			verb, credit.WorkspaceID, credit.AmountCents, credit.Bytes, credit.Month.Format("2006-01"), credit.Seq, itemID)
 	}
 	return errors.Join(errs...)
 }
@@ -156,52 +163,66 @@ func (a *AttackCredits) record(ctx context.Context, m store.EgressAttackCreditMo
 	return err
 }
 
-// owedAttackCredit is the credit the ledger still owes, if any: the bytes and
-// cents attackCreditBytes finds above those already credited. The cents are
-// worked out on the month's whole credit and the earlier credits' cents
-// subtracted, so rounding never drifts across several credits.
+// owedAttackCredit is the credit (positive) or debit (negative) the ledger
+// still owes, if any: the bytes and cents attackCreditBytes finds beyond those
+// already recorded. The cents are worked out on the month's whole credit and
+// the earlier records' cents subtracted, so rounding never drifts across
+// several records; BandwidthCents rounds half away from zero, so a debit
+// rounds as the credit it reverses did. Less than a cent either way waits for
+// more.
 func owedAttackCredit(ledger store.EgressAttackLedger, allowance int64) (store.EgressAttackCredit, bool) {
 	due := attackCreditBytes(ledger.Rows, allowance)
 	bytes := due - ledger.CreditedBytes
 	cents := pricing.Default.BandwidthCents(due) - ledger.CreditedCents
-	if bytes <= 0 || cents <= 0 {
+	if bytes == 0 || cents == 0 || (bytes > 0) != (cents > 0) {
 		return store.EgressAttackCredit{}, false
 	}
 	return store.EgressAttackCredit{Seq: ledger.NextSeq, Bytes: bytes, AmountCents: cents}, true
 }
 
-// attackCreditBytes is what a month's exported egress hours billed beyond what
-// they owe with every live window in place: the export's own arithmetic
-// (owedAbove against the allowance, in UsageBefore's order) run again with
-// the windows' hours owing nothing and using none of the allowance. It covers
-// the hours a window holds and the later hours an attack's bytes pushed above
-// the allowance. Never negative: a window withdrawn after its hours shipped
-// as 0 takes nothing back.
+// attackCreditBytes is what a month's exported egress hours were billed,
+// rated as the windows stood when each was sent, beyond what they owe with the
+// windows as they stand now: the export's own arithmetic (owedAbove against
+// the allowance, in UsageBefore's order) run twice, with a window's hours
+// owing nothing and using none of the allowance. It covers the hours a window
+// holds and the later hours an attack's bytes pushed above the allowance. A
+// window declared after export makes it positive, a credit; one withdrawn or
+// narrowed after export makes it negative, a debit. Both runs use the same
+// allowance, so a plan changed since export moves neither (w2/m1204). An hour
+// not sent yet counts with the windows as they stand now in both runs.
 func attackCreditBytes(rows []store.EgressMonthRow, allowance int64) int64 {
-	var billed, owed, before int64
-	for _, r := range rows {
-		if r.AttackHour {
-			if r.Emitted {
-				billed += r.Billed
-			}
-			continue
-		}
-		o := r.Quantity
+	owes := func(before, quantity int64) int64 {
 		if allowance > 0 {
-			o = owedAbove(before, r.Quantity, allowance)
+			return owedAbove(before, quantity, allowance)
 		}
-		before += r.Quantity
+		return quantity
+	}
+	var billed, owed, beforeThen, beforeNow int64
+	for _, r := range rows {
+		attackThen := r.AttackHour
 		if r.Emitted {
-			billed += r.Billed
-			owed += o
+			attackThen = r.ExportedAsAttack
+		}
+		if !attackThen {
+			if r.Emitted {
+				billed += owes(beforeThen, r.Quantity)
+			}
+			beforeThen += r.Quantity
+		}
+		if !r.AttackHour {
+			if r.Emitted {
+				owed += owes(beforeNow, r.Quantity)
+			}
+			beforeNow += r.Quantity
 		}
 	}
-	return max(billed-owed, 0)
+	return billed - owed
 }
 
 // CreditEgressAttack adds credit, negated, as a pending invoice item on the
-// workspace's live Subscription, so its next invoice carries it. Its
-// idempotency key is fixed per credit, so a retry never credits twice.
+// workspace's live Subscription, so its next invoice carries it: a negative
+// item for a credit, a positive one for a debit. Its idempotency key is fixed
+// per record, so a retry never credits or debits twice.
 func (c *StripeClient) CreditEgressAttack(ctx context.Context, credit store.EgressAttackCredit) (string, error) {
 	customerID, found, err := c.findCustomer(ctx, credit.WorkspaceID)
 	if err != nil {
@@ -244,7 +265,12 @@ func (c *StripeClient) CreditEgressAttack(ctx context.Context, credit store.Egre
 	return item.ID, nil
 }
 
-// attackCreditDescription is the invoice line a credit shows the customer.
+// attackCreditDescription is the invoice line a credit or a debit shows the
+// customer.
 func attackCreditDescription(credit store.EgressAttackCredit) string {
-	return "Outbound bandwidth from a DDoS attack, not billed (" + credit.Month.Format("January 2006") + ")"
+	month := " (" + credit.Month.Format("January 2006") + ")"
+	if credit.AmountCents < 0 {
+		return "Outbound bandwidth no longer treated as a DDoS attack, billed" + month
+	}
+	return "Outbound bandwidth from a DDoS attack, not billed" + month
 }

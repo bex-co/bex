@@ -1489,13 +1489,15 @@ func wireStripeBilling(ctx context.Context, cfg *Config, deps *api.Deps, base *c
 		// docs/ADR030 §13: each plan's included pipeline minutes are free, so
 		// only the build minutes above them reach Stripe.
 		emitter.Plans = base
+		// w2/m1204: a row ships once settled rather than at the ceiling.
+		emitter.Settled = cfg.StripeExportSettled
 		if cfg.StripeSealHoursSet {
 			emitter.SealHours = time.Duration(cfg.StripeSealHours) * time.Hour
 		}
-		// w7/m57: never seal shorter than the usage rollup's catch-up window, or
-		// an exported row could still be rewritten and never re-emitted.
+		// w7/m57: the ceiling, which ships rows settled or not, never falls
+		// inside the usage rollup's catch-up window.
 		if clamped := billing.ClampSealHours(emitter.SealHours, usage.CatchupWindow); clamped != emitter.SealHours {
-			log.Printf("BEX_STRIPE_SEAL_HOURS=%s is below the usage catch-up window; raising the seal horizon to %s so exported rows are final", emitter.SealHours, clamped)
+			log.Printf("BEX_STRIPE_SEAL_HOURS=%s is below the usage catch-up window; raising the export ceiling to %s", emitter.SealHours, clamped)
 			emitter.SealHours = clamped
 		}
 		// ADR091 D10.4: workspace and account deletion settle the workspace's
@@ -1545,7 +1547,7 @@ func wireStripeBilling(ctx context.Context, cfg *Config, deps *api.Deps, base *c
 			})
 			deps.StripeWebhook = handler
 		}
-		log.Printf("bex-api Stripe Billing enabled (seal horizon %s, epoch %s, webhook %t)", emitter.SealHours, billingEpoch.Format(time.RFC3339), deps.StripeWebhook != nil)
+		log.Printf("bex-api Stripe Billing enabled (ceiling %s, settled export %s, epoch %s, webhook %t)", emitter.SealHours, cfg.StripeExportSettled, billingEpoch.Format(time.RFC3339), deps.StripeWebhook != nil)
 		go emitter.Run(ctx)
 		// w4/m709: hours Stripe already rated when an operator declared the
 		// attack window over them are credited on the next invoice.

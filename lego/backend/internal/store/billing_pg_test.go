@@ -863,20 +863,28 @@ func TestPGStoreBillingExportStatsCountOnlyWhatTheOutboxWouldSelect(t *testing.T
 	}
 
 	raised := now.Add(-60 * time.Hour)
+	// The fast-sealed row, 3 hours old, is the oldest that ships before the
+	// ceiling in every case that has pending rows.
+	stats := func(pending int64, oldest time.Duration, withheld, belowFloor int64) BillingExportStats {
+		return BillingExportStats{PendingRows: pending, OldestPendingAge: oldest, OldestEarlyPendingAge: 3 * time.Hour,
+			RejectedRows: 1, AmbiguousRows: 1, WithheldWorkspaces: withheld, BelowFloorRows: belowFloor}
+	}
 	for _, c := range []struct {
 		name                 string
 		floor                time.Time
 		requirePaymentMethod bool
 		want                 BillingExportStats
 	}{
-		{"payment method required", floor, true, BillingExportStats{6, now.Sub(oldest.WindowStart), 1, 1, 2, 0}},
-		{"payment method not required", floor, false, BillingExportStats{6, now.Sub(oldest.WindowStart), 1, 1, 0, 0}},
+		// The two card-less workspaces' rows wait for a card, not for the
+		// export: they are withheld, not pending (w2/m1204).
+		{"payment method required", floor, true, stats(4, now.Sub(oldest.WindowStart), 2, 0)},
+		{"payment method not required", floor, false, stats(6, now.Sub(oldest.WindowStart), 0, 0)},
 		// Below it: every pending row of the bound and the comped workspace that
 		// is under 34 days old and of no held kind, sealed or not.
-		{"nothing pending above the floor", now, true, BillingExportStats{0, 0, 1, 1, 0, 6}},
+		{"nothing pending above the floor", now, true, BillingExportStats{RejectedRows: 1, AmbiguousRows: 1, BelowFloorRows: 6}},
 		// A floor raised past every sealed row but the fast kind's.
-		{"floor raised, payment method required", raised, true, BillingExportStats{1, 3 * time.Hour, 1, 1, 0, 3}},
-		{"floor raised, payment method not required", raised, false, BillingExportStats{1, 3 * time.Hour, 1, 1, 0, 5}},
+		{"floor raised, payment method required", raised, true, stats(1, 3*time.Hour, 0, 3)},
+		{"floor raised, payment method not required", raised, false, stats(1, 3*time.Hour, 0, 5)},
 	} {
 		got, err := s.BillingExportStats(ctx, c.floor, seal, now, c.requirePaymentMethod)
 		if err != nil || got != c.want {

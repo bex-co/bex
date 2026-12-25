@@ -15,7 +15,7 @@
 - **No BYO path.** Customers cannot set their own model key: there is no write path for `ModelKeySecretPath` (`w10/009`). So the platform model is the only way a customer can use agent sessions at all.
 - **Time-of-day prices.** OpenRouter prices `deepseek/deepseek-v4.1-flash-1017` by time of day: $0.15/M prompt, $0.60/M completion and $0.003/M cache read. Prices double on weekdays 01:00–04:00 and 06:00–10:00 UTC. A fixed per-token price either loses money at peak or overcharges off-peak.
 - **Card on file.** Every workspace, Hobby included, already needs a bound card before any usage: [ADR075](ADR075-user-onboarding.md) D7, `BEX_REQUIRE_PAYMENT_METHOD=all`, live.
-- **Billing in arrears.** Metered usage is invoiced monthly in arrears through Stripe Billing ([ADR040](ADR040-billing-metronome.md)). Usage reaches Stripe only after a 48h seal horizon. [ADR086](ADR086-account-deletion.md) account deletion keeps Stripe records, but nothing settles unbilled usage before the account disappears.
+- **Billing in arrears.** Metered usage is invoiced monthly in arrears through Stripe Billing ([ADR040](ADR040-billing-metronome.md)). Usage reaches Stripe only after a 48h seal horizon (since w2/m1204 that is the ceiling, and with settled export on a row ships once its meters have finished with its hour; [ADR040 §3](ADR040-billing-metronome.md#3-seal-emit-then-stamp)). [ADR086](ADR086-account-deletion.md) account deletion keeps Stripe records, but nothing settles unbilled usage before the account disappears.
 
 ## Decision
 
@@ -44,7 +44,7 @@ _Amended 2026-11-19 (w10/m516): a person chooses the model from a platform catal
 
 - **New meter.** One new meter, `agent_model_cost_microusd`, carries the customer price per request in micro-USD, rounded half-up per request and summed in `usage_hourly`.
 - **Stripe.** It maps to **one model-agnostic Stripe meter** priced at $0.000001 per unit through the ADR040 outbox. `scripts/stripe-billing-setup.py` creates that one meter and price.
-- **Near real time, no seal (2026-11-02, amended 2026-11-05).** The 48h seal exists because `usage_hourly` rows can still change during rollup catch-up. The cost meter's hourly row cannot: it is written only at record time, while its hour is open, and the rollup never rewrites it. So this meter skips the seal: the billing outbox exports a cost row 5 to 10 minutes after its hour closes (sealed at `window_start` + 65 minutes, exported by a pass that runs every 5 minutes) instead of after 48h. It keeps the outbox's existing deterministic row identifier, so a resend is deduplicated within Stripe's 24h window. This is what lets D10 charge at a threshold within about an hour rather than days.
+- **Near real time, no seal (2026-11-02, amended 2026-11-05).** The 48h seal exists because `usage_hourly` rows can still change during rollup catch-up (since w2/m1204 it is only the ceiling: with settled export on, every kind ships once its meters have finished with the hour, [ADR040 §3](ADR040-billing-metronome.md#3-seal-emit-then-stamp); this meter stays a fast kind either way). The cost meter's hourly row cannot: it is written only at record time, while its hour is open, and the rollup never rewrites it. So this meter skips the seal: the billing outbox exports a cost row 5 to 10 minutes after its hour closes (sealed at `window_start` + 65 minutes, exported by a pass that runs every 5 minutes) instead of after 48h. It keeps the outbox's existing deterministic row identifier, so a resend is deduplicated within Stripe's 24h window. This is what lets D10 charge at a threshold within about an hour rather than days.
 - **Superseded.** The per-model token Stripe meters from `952b9e8fa` are no longer used for billing. The token meters remain the usage breakdown by model and token kind.
 
 ### D4 — Who pays
@@ -122,7 +122,7 @@ The `muse` profile ([ADR108](ADR108-muse-code-agent.md)) uses Meta's official AP
 
 ### D10 — Non-payment and delete-before-invoice protection
 
-**The risk.** Usage is invoiced monthly in arrears and reaches Stripe only after the 48h seal. Account deletion does not settle unbilled usage. So a workspace can burn model spend and delete itself before the period invoice.
+**The risk.** Usage is invoiced monthly in arrears and, until settled export is on (ADR040 §3), reaches Stripe only after the 48h seal. Account deletion does not settle unbilled usage. So a workspace can burn model spend and delete itself before the period invoice.
 
 **What actually loses money (amended 2026-10-31).** Deleting an account does not cancel a debt. ADR086 keeps the Stripe customer and its payment method, so bex can still charge off-session after deletion, as AWS and GCP do when they bill a closed account's final usage. Money is lost when the charge cannot be collected:
 

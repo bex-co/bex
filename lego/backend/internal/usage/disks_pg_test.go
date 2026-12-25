@@ -112,13 +112,13 @@ func TestDiskMeterFillsAHoleBehindANewerWindowPG(t *testing.T) {
 // gauge reads them.
 func diskHoles(t *testing.T, st *store.PGStore, window time.Time) []store.UsageHole {
 	t.Helper()
-	holes, err := st.UnmeteredUsageHoles(t.Context(), window.Add(time.Hour))
+	frontiers, err := st.UsageCoverageFrontiers(t.Context(), window.Add(time.Hour))
 	if err != nil {
-		t.Fatalf("UnmeteredUsageHoles: %v", err)
+		t.Fatalf("UsageCoverageFrontiers: %v", err)
 	}
 	var disk []store.UsageHole
-	for _, hole := range holes {
-		if hole.Source == store.UsageSourceDisk {
+	for _, hole := range frontiers {
+		if hole.Source == store.UsageSourceDisk && !hole.Window.IsZero() {
 			disk = append(disk, hole)
 		}
 	}

@@ -241,6 +241,7 @@ func TestLoadConfigFatalKnobs(t *testing.T) {
 		{"cp prune paused", cpEnv(map[string]string{"BEX_CP_PRUNE_PAUSED": "yes"}), `BEX_CP_PRUNE_PAUSED: "yes" is not true or false`},
 		{"webhook backoff", cpEnv(map[string]string{"BEX_WEBHOOK_BACKOFF": "bogus"}), ""},
 		{"stripe epoch", cpEnv(map[string]string{"BEX_STRIPE_SECRET_KEY": "sk_test_x", "BEX_STRIPE_EPOCH": "yesterday"}), "bad BEX_STRIPE_EPOCH"},
+		{"stripe settled export", cpEnv(map[string]string{"BEX_STRIPE_SECRET_KEY": "sk_test_x", "BEX_STRIPE_EXPORT_SETTLED": "yes"}), "BEX_STRIPE_EXPORT_SETTLED \"yes\" must be off, shadow or on"},
 		{"stripe grace floor", cpEnv(map[string]string{
 			"BEX_STRIPE_SECRET_KEY":      "sk_test_x",
 			"BEX_STRIPE_DUNNING_ENABLED": "1",

@@ -186,6 +186,10 @@ type HourlyRow struct {
 	// AttackHour, which the outbox read returns, says a live attack window
 	// covers this egress_bytes hour (w4/m709): it bills 0.
 	AttackHour bool
+	// SettledQuantity, which the outbox read returns, is the quantity the row
+	// had when settled export's shadow first found it settled
+	// (usage_hourly.settled_quantity, w2/m1204); nil when it never did.
+	SettledQuantity *int64
 }
 
 // UsageSourceObservation is one source's accounting health for an hourly
@@ -528,6 +532,7 @@ func closeIdleUsageSourceStreams(ctx context.Context, exec usageSourceExecer, ki
 }
 
 type usageCoverageStream struct {
+	WorkspaceID     string
 	ResourceKind    string
 	ServiceID       string
 	Kind            string
@@ -578,7 +583,7 @@ func (s *PGStore) CurrentUsageCoverage(ctx context.Context, workspaceID string, 
 // fleetUsageCoverageStreamsSQL selects every workspace's coverage streams
 // expected anywhere in [$1, $2).
 const fleetUsageCoverageStreamsSQL = `
-		SELECT resource_kind, service_id, kind, source, expected_from, expected_through
+		SELECT workspace_id, resource_kind, service_id, kind, source, expected_from, expected_through
 		FROM usage_source_streams
 		WHERE expected_from < $2
 		  AND (expected_through IS NULL OR expected_through > $1)`
@@ -628,7 +633,7 @@ func (s *PGStore) usageCoverageStreams(ctx context.Context, from, to time.Time, 
 		defer rows.Close()
 		for rows.Next() {
 			stream := &usageCoverageStream{Windows: map[time.Time]string{}}
-			if err := rows.Scan(&stream.ResourceKind, &stream.ServiceID, &stream.Kind, &stream.Source,
+			if err := rows.Scan(&stream.WorkspaceID, &stream.ResourceKind, &stream.ServiceID, &stream.Kind, &stream.Source,
 				&stream.ExpectedFrom, &stream.ExpectedThrough); err != nil {
 				return err
 			}
@@ -662,9 +667,11 @@ func (s *PGStore) usageCoverageStreams(ctx context.Context, from, to time.Time, 
 	return streamByKey, slices.Sorted(maps.Keys(streamByKey)), nil
 }
 
-// UsageHole is one coverage stream's oldest hour still inside the catch-up
-// window with no metered reading: no health row, or an unavailable one.
+// UsageHole is one coverage stream and its oldest hour still inside the
+// catch-up window with no metered reading (no health row, or an unavailable
+// one), Window zero when it has none.
 type UsageHole struct {
+	WorkspaceID  string
 	ResourceKind string
 	ServiceID    string
 	Kind         string
@@ -672,30 +679,33 @@ type UsageHole struct {
 	Window       time.Time
 }
 
-// UnmeteredUsageHoles returns, for every workspace's coverage streams, each
-// stream's oldest hole: the hour its coverage watermark stops at
-// (evaluateStreamCoverage). Once that hour falls past usageSettledBefore it
+// UsageCoverageFrontiers returns every workspace's coverage streams expected
+// inside the catch-up window, each with its oldest hole: the hour its coverage
+// watermark stops at (evaluateStreamCoverage), zero for a stream metered
+// through the last closed hour. Once a hole falls past usageSettledBefore it
 // can never be metered and is skipped for good (w4/496), so its age is what an
-// operator has to act on (w6/m334). Whether a meter can still fill it is the
-// caller's to judge.
-func (s *PGStore) UnmeteredUsageHoles(ctx context.Context, now time.Time) ([]UsageHole, error) {
+// operator has to act on (w6/m334); whether a meter can still fill it is the
+// caller's to judge. The streams without a hole matter too: a workspace and
+// kind with only those is settled through the last closed hour (w2/m1204).
+func (s *PGStore) UsageCoverageFrontiers(ctx context.Context, now time.Time) ([]UsageHole, error) {
 	latestClosed := now.UTC().Truncate(time.Hour)
 	settled := usageSettledBefore(latestClosed)
 	streams, order, err := s.usageCoverageStreams(ctx, settled, latestClosed, "")
 	if err != nil {
 		return nil, err
 	}
-	var holes []UsageHole
+	frontiers := make([]UsageHole, 0, len(order))
 	for _, key := range order {
 		stream := streams[key]
+		f := UsageHole{WorkspaceID: stream.WorkspaceID, ResourceKind: stream.ResourceKind,
+			ServiceID: stream.ServiceID, Kind: stream.Kind, Source: stream.Source}
 		// From settled on, the watermark stops at the first unmetered hour.
-		hole, target, _ := evaluateStreamCoverage(stream, settled, latestClosed, false)
-		if hole.Before(target) {
-			holes = append(holes, UsageHole{ResourceKind: stream.ResourceKind, ServiceID: stream.ServiceID,
-				Kind: stream.Kind, Source: stream.Source, Window: hole})
+		if hole, target, _ := evaluateStreamCoverage(stream, settled, latestClosed, false); hole.Before(target) {
+			f.Window = hole
 		}
+		frontiers = append(frontiers, f)
 	}
-	return holes, nil
+	return frontiers, nil
 }
 
 // maxDegradedSources caps how many degraded source names a coverage answer

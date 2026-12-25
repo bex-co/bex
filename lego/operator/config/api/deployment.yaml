@@ -314,6 +314,11 @@ spec:
             # `python3 scripts/stripe-billing-setup.py --live` run.
             - name: BEX_STRIPE_CUSTOM_DOMAIN_METER
               value: "0"
+            # w2/m1204: usage still ships at the 48h ceiling, but each row
+            # records when it settled and the export counts a mismatch, for the
+            # week of evidence that comes before "on".
+            - name: BEX_STRIPE_EXPORT_SETTLED
+              value: shadow
             # Every `<ws>-sandbox` namespace enforces Pod Security `privileged`, so
             # a sandbox pod may carry Docker's SYS_ADMIN and NET_ADMIN. The
             # bex-sandbox-pods admission policy re-asserts every `baseline` check

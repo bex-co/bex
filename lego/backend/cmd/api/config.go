@@ -237,6 +237,10 @@ type Config struct {
 	StripeCustomDomainMeter bool
 	StripeSealHours         int
 	StripeSealHoursSet      bool
+	// StripeExportSettled (BEX_STRIPE_EXPORT_SETTLED) sends a usage row once
+	// settled, minutes after its hour (on), stamps when it would have (shadow),
+	// or waits for the 48-hour ceiling (off, the default; w2/m1204).
+	StripeExportSettled     billing.SettledMode
 	StripeDunningEnabled    bool
 	StripeGracePeriod       time.Duration
 	StripeReconcileInterval time.Duration
@@ -760,6 +764,8 @@ func (p *parser) controlPlane(cfg *Config, now time.Time) {
 		cfg.StripeAgentModelMeter = getenv("BEX_STRIPE_AGENT_MODEL_METER") == "1"
 		cfg.StripeCustomDomainMeter = getenv("BEX_STRIPE_CUSTOM_DOMAIN_METER") == "1"
 		cfg.StripeSealHours, cfg.StripeSealHoursSet = p.positiveInt("BEX_STRIPE_SEAL_HOURS", billing.DefaultSealHours)
+		cfg.StripeExportSettled, err = billing.ParseSettledMode(getenv("BEX_STRIPE_EXPORT_SETTLED"))
+		p.err(err)
 		// The livemode parameter mirrors billing.NewStripe's derivation; the
 		// gate deliberately ignores it (any mode is supported since w4/m81
 		// t002 — the contract is pinned by TestDunningGate so a reintroduced

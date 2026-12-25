@@ -49,6 +49,9 @@ type fakeEmitterStore struct {
 	stampErr        error
 	quarantineCount int64
 	quarantineErr   error
+	// settledCalls records each MarkSettledUsage, which answers settledStamps.
+	settledCalls  []selCall
+	settledStamps []store.SettledStamp
 }
 
 func (f *fakeEmitterStore) SelectUnemittedUsage(_ context.Context, floor time.Time, seal store.UsageSeal, limit int, requirePaymentMethod bool) ([]store.HourlyRow, error) {
@@ -59,6 +62,11 @@ func (f *fakeEmitterStore) SelectUnemittedUsage(_ context.Context, floor time.Ti
 	rows := f.queue[0]
 	f.queue = f.queue[1:]
 	return rows, nil
+}
+
+func (f *fakeEmitterStore) MarkSettledUsage(_ context.Context, from, before time.Time, holdKinds []string, _ time.Time) ([]store.SettledStamp, error) {
+	f.settledCalls = append(f.settledCalls, selCall{floor: from, seal: store.UsageSeal{SettledBefore: before, HoldKinds: holdKinds}})
+	return f.settledStamps, nil
 }
 
 func (f *fakeEmitterStore) MarkUsageAttempted(_ context.Context, attempts []store.UsageExportAttempt, _ time.Time) error {

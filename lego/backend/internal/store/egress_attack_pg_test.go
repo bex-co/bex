@@ -459,11 +459,13 @@ func TestPGStoreEgressAttackCreditLedger(t *testing.T) {
 	if ledger.NextSeq != 1 || ledger.CreditedBytes != 0 || ledger.Compacted || len(ledger.Rows) != 3 {
 		t.Fatalf("ledger = %+v", ledger)
 	}
-	if r := ledger.Rows[0]; !r.AttackHour || !r.Emitted || r.Billed != billed || r.Quantity != 40*gib {
-		t.Errorf("attack row = %+v, want the frozen 15 GiB billed", r)
+	// Both shipped before the window was declared: neither went out as an
+	// attack hour, and the credit rates them as they were sent.
+	if r := ledger.Rows[0]; !r.AttackHour || !r.Emitted || r.ExportedAsAttack || r.Quantity != 40*gib {
+		t.Errorf("attack row = %+v, want an attack hour now that shipped before its window", r)
 	}
-	if r := ledger.Rows[1]; r.AttackHour || !r.Emitted || r.Billed != 3*gib {
-		t.Errorf("later row = %+v, want its whole quantity billed", r)
+	if r := ledger.Rows[1]; r.AttackHour || !r.Emitted || r.ExportedAsAttack || r.Quantity != 3*gib {
+		t.Errorf("later row = %+v, want an ordinary shipped hour", r)
 	}
 	if r := ledger.Rows[2]; r.Emitted {
 		t.Errorf("pending row = %+v, want not emitted", r)

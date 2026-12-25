@@ -41,14 +41,18 @@ import (
 // service stops Render's billing for it, so a cron job suspended all month
 // owes nothing.
 //
-// When. The month's run time is final once the rollup can no longer rewrite
-// its last hour (CatchupWindow), so a month is charged an hour after that,
-// once, and its own cursor records it (usage_meter_cursors). The row is never
-// rewritten, so a second pass, a second replica or a manual settle charges
-// nothing more.
+// When. A month is charged once no meter can write its last hour any more:
+// the rollup's catch-up window (CatchupWindow) plus an hour, whether or not
+// the month's run time settled sooner for the export (w2/m1204). The wait
+// loses nothing: the export sends the row as a pending invoice item, which
+// the Subscription's next invoice carries whenever it is created. It is
+// charged once, and its own cursor records it (usage_meter_cursors). The row
+// is never rewritten, so a second pass, a second replica or a manual settle
+// charges nothing more.
 
 // cronMinimumDelay is how long after a month ends its cron minimums are
-// charged: past the rollup's rewrite window, so the run time is final.
+// charged: past the rollup's catch-up window, after which no meter writes the
+// month's run time.
 const cronMinimumDelay = catchupLimit + time.Hour
 
 // cronMinimumTopUp is what a cron job whose runs in a month cost run

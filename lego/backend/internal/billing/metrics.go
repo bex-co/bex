@@ -26,13 +26,15 @@ import (
 )
 
 // Metrics contains only account-wide gauges and counters with two bounded
-// labels (operation/result). Workspace, Stripe object, transaction, invoice,
+// labels (operation/result, or for the settled-export shadow's counter the
+// meter kind and a reason). Workspace, Stripe object, transaction, invoice,
 // payment, request, and secret values never become labels.
 type Metrics struct {
 	enabled          prometheus.Gauge
 	operations       *prometheus.CounterVec
 	pendingRows      prometheus.Gauge
 	oldestPendingAge prometheus.Gauge
+	oldestEarlyAge   prometheus.Gauge
 	rejectedRows     prometheus.Gauge
 	ambiguousRows    prometheus.Gauge
 	belowFloorRows   prometheus.Gauge
@@ -41,6 +43,9 @@ type Metrics struct {
 	// agent-model revenue and write-offs (month = current | previous, UTC).
 	agentModelRevenue    *prometheus.GaugeVec
 	agentModelWrittenOff *prometheus.GaugeVec
+	// settledMismatch counts, by kind and reason, what settled export's
+	// shadow found it would have sent wrong (w2/m1204).
+	settledMismatch *prometheus.CounterVec
 
 	// finalizationMargin is the smallest margin among the cycle drafts of the
 	// newest period end this process has seen, and finalizationPeriodEnd that
@@ -52,6 +57,14 @@ type Metrics struct {
 	marginPeriod          time.Time
 	marginMin             time.Duration
 }
+
+// The reasons settled export's shadow counts a mismatch for: a row whose
+// quantity changed after it settled, and an allowance meter's row that settled
+// after a later row of its workspace's month had.
+const (
+	mismatchQuantity = "quantity"
+	mismatchOrder    = "order"
+)
 
 // alertedOperations are, by result, the operations whose series an alert
 // reads through increase() (deploy/gitops/base/rules/alerting_rules.yml).
@@ -86,7 +99,11 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 		}),
 		oldestPendingAge: prometheus.NewGauge(prometheus.GaugeOpts{
 			Namespace: "bex", Subsystem: "billing", Name: "outbox_oldest_pending_age_seconds",
-			Help: "Age of the oldest pending usage row in seconds.",
+			Help: "Age of the oldest exportable pending usage row in seconds; rows withheld for want of a card are left out.",
+		}),
+		oldestEarlyAge: prometheus.NewGauge(prometheus.GaugeOpts{
+			Namespace: "bex", Subsystem: "billing", Name: "outbox_oldest_early_pending_age_seconds",
+			Help: "Age, from its window start, of the oldest exportable pending row that ships before the 48h ceiling (a fast kind, or a settled row with BEX_STRIPE_EXPORT_SETTLED=on); these ship every 5 minutes, so normally under 70 minutes.",
 		}),
 		rejectedRows: prometheus.NewGauge(prometheus.GaugeOpts{
 			Namespace: "bex", Subsystem: "billing", Name: "export_rejected_rows",
@@ -112,6 +129,10 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 			Namespace: "bex", Subsystem: "billing", Name: "agent_model_month_written_off_microusd",
 			Help: "Agent-model amount on invoices marked uncollectible in the calendar month, micro-USD; above 2% of revenue is ADR091 D10's prepaid trigger.",
 		}, []string{"month"}),
+		settledMismatch: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "bex", Subsystem: "billing", Name: "settled_export_mismatch_total",
+			Help: "Rows settled export would have sent differently, found by its shadow (BEX_STRIPE_EXPORT_SETTLED=shadow): reason quantity, the row changed after it settled; reason order, an allowance meter's row settled after a later row of its workspace's month (w2/m1204).",
+		}, []string{"kind", "reason"}),
 	}
 	m.finalizationMargin = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Namespace: "bex", Subsystem: "billing", Name: "finalization_margin_seconds",
@@ -122,9 +143,17 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 		Help: "Period end (unix seconds) of the cycle drafts bex_billing_finalization_margin_seconds measures.",
 	}, []string{"billing_reason"})
 	registerer.MustRegister(m.finalizationMargin, m.finalizationPeriodEnd)
-	registerer.MustRegister(m.enabled, m.operations, m.pendingRows, m.oldestPendingAge, m.rejectedRows, m.ambiguousRows, m.belowFloorRows, m.lastWebhook,
-		m.agentModelRevenue, m.agentModelWrittenOff)
+	registerer.MustRegister(m.enabled, m.operations, m.pendingRows, m.oldestPendingAge, m.oldestEarlyAge, m.rejectedRows, m.ambiguousRows, m.belowFloorRows, m.lastWebhook,
+		m.agentModelRevenue, m.agentModelWrittenOff, m.settledMismatch)
 	m.enabled.Set(0)
+	// At 0 from the start, so the alert's increase() sees the first mismatch
+	// after a deploy (alertedOperations).
+	for _, kind := range store.SettledKinds() {
+		m.settledMismatch.WithLabelValues(kind, mismatchQuantity)
+	}
+	for _, kind := range store.AllowanceKinds {
+		m.settledMismatch.WithLabelValues(kind, mismatchOrder)
+	}
 	for result, operations := range alertedOperations {
 		for _, operation := range operations {
 			m.operations.WithLabelValues(operation, result)
@@ -156,6 +185,7 @@ func (m *Metrics) SetExportStats(stats store.BillingExportStats) {
 	}
 	m.pendingRows.Set(float64(stats.PendingRows))
 	m.oldestPendingAge.Set(stats.OldestPendingAge.Seconds())
+	m.oldestEarlyAge.Set(stats.OldestEarlyPendingAge.Seconds())
 	m.rejectedRows.Set(float64(stats.RejectedRows))
 	m.ambiguousRows.Set(float64(stats.AmbiguousRows))
 	m.belowFloorRows.Set(float64(stats.BelowFloorRows))
@@ -180,6 +210,14 @@ func (m *Metrics) RecordFinalizationMargin(periodEnd time.Time, margin time.Dura
 	}
 	m.finalizationMargin.WithLabelValues("subscription_cycle").Set(m.marginMin.Seconds())
 	m.finalizationPeriodEnd.WithLabelValues("subscription_cycle").Set(float64(m.marginPeriod.Unix()))
+}
+
+// SettledExportMismatch counts one row settled export's shadow found it would
+// have sent wrong, for reason.
+func (m *Metrics) SettledExportMismatch(kind, reason string) {
+	if m != nil {
+		m.settledMismatch.WithLabelValues(kind, reason).Inc()
+	}
 }
 
 func (m *Metrics) WebhookSucceeded(at time.Time) {

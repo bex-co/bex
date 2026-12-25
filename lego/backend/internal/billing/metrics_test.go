@@ -19,6 +19,7 @@ package billing
 import (
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -46,18 +47,29 @@ func TestBillingMetricsAreBoundedAndSecretSafe(t *testing.T) {
 		"bex_billing_enabled": false, "bex_billing_operations_total": false,
 		"bex_billing_outbox_pending_rows": false, "bex_billing_outbox_oldest_pending_age_seconds": false,
 		"bex_billing_export_rejected_rows": false, "bex_billing_export_ambiguous_rows": false,
-		"bex_billing_outbox_below_floor_rows":                false,
-		"bex_billing_webhook_last_success_timestamp_seconds": false,
+		"bex_billing_outbox_below_floor_rows":                 false,
+		"bex_billing_webhook_last_success_timestamp_seconds":  false,
+		"bex_billing_outbox_oldest_early_pending_age_seconds": false,
+		"bex_billing_settled_export_mismatch_total":           false,
+	}
+	// The settled-export shadow's counter is labelled by meter kind and
+	// reason, both from fixed lists.
+	bounded := map[string][]string{
+		"operation": nil, "result": nil,
+		"kind":   store.SettledKinds(),
+		"reason": {mismatchQuantity, mismatchOrder},
 	}
 	for _, family := range families {
 		if _, ok := want[family.GetName()]; !ok {
 			t.Fatalf("unexpected billing metric %q", family.GetName())
 		}
 		want[family.GetName()] = true
+		mismatch := family.GetName() == "bex_billing_settled_export_mismatch_total"
 		for _, metric := range family.Metric {
 			for _, label := range metric.Label {
-				if label.GetName() != "operation" && label.GetName() != "result" {
-					t.Fatalf("unbounded label %q on %s", label.GetName(), family.GetName())
+				values, known := bounded[label.GetName()]
+				if !known || (values == nil) == mismatch || (mismatch && !slices.Contains(values, label.GetValue())) {
+					t.Fatalf("unbounded label %q=%q on %s", label.GetName(), label.GetValue(), family.GetName())
 				}
 			}
 		}

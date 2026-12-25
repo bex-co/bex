@@ -7826,7 +7826,7 @@ dashboards:
              "id": 1,
              "type": "timeseries",
              "title": "Money-path freshness",
-             "description": "Oldest pending outbox row age and time since the last verified Stripe webhook. The red line is BillingExportBacklog's 72h threshold on the outbox series; webhook age has no alert threshold.",
+             "description": "Oldest exportable pending outbox row age, the same for the rows that ship before the 48h ceiling (fast kinds and, with settled export on, settled rows; BillingEarlyExportBehind past 6h), and time since the last verified Stripe webhook. The red line is BillingExportBacklog's 72h threshold on the outbox series; webhook age has no alert threshold.",
              "gridPos": { "h": 9, "w": 12, "x": 0, "y": 0 },
              "datasource": { "type": "prometheus", "uid": "prometheus" },
              "fieldConfig": {
@@ -7854,6 +7854,11 @@ dashboards:
                  "refId": "B",
                  "expr": "time() - max(bex_billing_webhook_last_success_timestamp_seconds)",
                  "legendFormat": "since last verified webhook"
+                },
+                {
+                 "refId": "C",
+                 "expr": "max(bex_billing_outbox_oldest_early_pending_age_seconds)",
+                 "legendFormat": "oldest row shipping before the ceiling"
                 }
               ]
             },
@@ -8183,7 +8188,7 @@ dashboards:
              "id": 11,
              "type": "timeseries",
              "title": "Oldest unmetered usage hour",
-             "description": "Per coverage source, how long ago the oldest hour the rollup can still meter closed without a metered reading (w6/m334). An hour past the 48 h catch-up window is skipped for good. The red line is UsageHourNearlyUnmeterable's 24 h threshold, a day before that happens. No line means every hour inside the window is metered.",
+             "description": "Per coverage source, how long ago the oldest hour the rollup can still meter closed without a metered reading (w6/m334). An hour past the 48 h catch-up window is skipped for good. The red line is UsageHourNearlyUnmeterable's 24 h threshold, a day before that happens. No line means every hour inside the window is metered. The settled lines are, per kind, how far the oldest settled watermark is behind now (w2/m1204): normally under an hour, and UsageSettledWatermarkStalled past 7 h.",
              "gridPos": { "h": 9, "w": 24, "x": 0, "y": 45 },
              "datasource": { "type": "prometheus", "uid": "prometheus" },
              "fieldConfig": {
@@ -8206,6 +8211,11 @@ dashboards:
                  "refId": "A",
                  "expr": "time() - 3600 - min by (source) (bex_usage_oldest_unmetered_hour_timestamp_seconds > 0)",
                  "legendFormat": "{{source}}"
+                },
+                {
+                 "refId": "B",
+                 "expr": "time() - max by (kind) (bex_usage_settled_watermark_oldest_timestamp_seconds > 0)",
+                 "legendFormat": "{{kind}} settled"
                 }
               ]
             },
@@ -8544,7 +8554,7 @@ dashboards:
              "id": 26,
              "type": "timeseries",
              "title": "Usage writes after export",
-             "description": "Usage writes that reached an hour already exported to Stripe, per hour by outcome, and the growth of the rows the usage_hourly_keep_exported trigger kept. Any refusal or trigger growth is UsageWriteReachedExportedRow; more than 20 redirects to the open hour in an hour is UsageLateAdditionsRedirected.",
+             "description": "Usage writes that reached an hour already exported to Stripe, per hour by outcome, and the growth of the rows the usage_hourly_keep_exported trigger kept. Any refusal or trigger growth is UsageWriteReachedExportedRow; more than 20 redirects to the open hour in an hour is UsageLateAdditionsRedirected. The shadow lines are rows settled export would have sent differently (w2/m1204), by kind and reason; any is BillingSettledExportMismatch.",
              "gridPos": { "h": 9, "w": 12, "x": 12, "y": 99 },
              "datasource": { "type": "prometheus", "uid": "prometheus" },
              "fieldConfig": {
@@ -8561,6 +8571,11 @@ dashboards:
                  "refId": "B",
                  "expr": "max(delta(bex_usage_late_write_records[2h]))",
                  "legendFormat": "rows the trigger kept, 2h change"
+                },
+                {
+                 "refId": "C",
+                 "expr": "sum by (kind, reason) (increase(bex_billing_settled_export_mismatch_total[1h]))",
+                 "legendFormat": "settled export shadow: {{kind}} {{reason}}"
                 }
               ]
             }

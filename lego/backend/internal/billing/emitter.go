@@ -20,6 +20,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"log"
 	"slices"
 	"strconv"
@@ -31,12 +32,12 @@ import (
 )
 
 const (
-	// DefaultSealHours is the rewrite horizon before a usage_hourly row is
-	// exported (ADR040 §3), aligned with ADR023's
-	// 48h compaction clamp: past this point an hour's quantity is final, so it
-	// can be shipped after its quantity is final. Overridable via
-	// BEX_STRIPE_SEAL_HOURS, but never below the usage rollup's catch-up window
-	// (ClampSealHours) — see that function for the integrity invariant.
+	// DefaultSealHours is the export ceiling (ADR040 §3): a usage_hourly row
+	// not settled earlier is exported once it is this old, which is when no
+	// meter's catch-up can still write it. Settled export (w2/m1204) sends most
+	// rows minutes after their hour; the ceiling bounds an outage. Overridable
+	// via BEX_STRIPE_SEAL_HOURS, but never below the usage rollup's catch-up
+	// window (ClampSealHours) — see that function for the integrity invariant.
 	DefaultSealHours = 48 * time.Hour
 
 	// BackfillHorizon bounds how far back the emitter ever ships when
@@ -46,9 +47,9 @@ const (
 	// and prevents a first enable from billing unbounded history.
 	BackfillHorizon = 34 * 24 * time.Hour
 
-	// DefaultInterval is how often the emitter drains the outbox. Newly sealed
-	// rows appear continuously; hourly export latency is immaterial against
-	// monthly invoicing.
+	// DefaultInterval is how often the emitter runs its full pass: the rows
+	// the ceiling reaches, the quarantine and the outbox metrics. Rows that
+	// ship sooner ride the FastInterval pass.
 	DefaultInterval = time.Hour
 
 	// DefaultBatchLimit caps rows fetched per outbox pass; emitOnce loops until
@@ -63,8 +64,14 @@ const (
 
 	// DefaultFastInterval is how often the emitter exports fast-kind rows, so
 	// the agent model cost meter reaches Stripe about five minutes after its
-	// hour closes (ADR091 D3/D10.2) rather than after the 48h seal.
+	// hour closes (ADR091 D3/D10.2) rather than after the 48h seal, and with
+	// settled export on, every settled row (w2/m1204).
 	DefaultFastInterval = 5 * time.Minute
+
+	// DefaultSettledAfter is how long after its window starts a row may be
+	// exported as settled: the hour itself plus five minutes, for an in-flight
+	// write to commit and for the sandbox meters' polls to land (w2/m1204).
+	DefaultSettledAfter = time.Hour + 5*time.Minute
 
 	// ProviderDedupWindow is Stripe v1 meter events' documented rolling
 	// identifier uniqueness window. Attempts older than this are quarantined for
@@ -72,13 +79,14 @@ const (
 	ProviderDedupWindow = 24 * time.Hour
 )
 
-// ClampSealHours raises a configured seal horizon to at least catchupWindow — the
-// window during which the usage rollup may still rewrite a usage_hourly row's
-// quantity (usage.CatchupWindow). The emitter exports a row once it is older than
-// SealHours; if that were shorter than catchupWindow, a row could be exported to
-// Stripe and then rewritten by a later catch-up rollup — a silent, unre-emitted
-// over/under-bill (w7/m57). Clamping makes the export and rewrite windows
-// non-overlapping by construction, so an exported row is provably final. The
+// ClampSealHours raises a configured export ceiling to at least catchupWindow —
+// the window during which the usage rollup may still write a usage_hourly row
+// (usage.CatchupWindow). The emitter exports every row, settled or not, once it
+// is older than SealHours; if that were shorter than catchupWindow, a row no
+// meter had finished with could ship and then meet a later catch-up write
+// (w7/m57). Since w2/m1203 such a write is refused or moved to the open hour,
+// so the row would stay as shipped but short; the clamp keeps the ceiling clear
+// of the catch-up, so only a settled row ships early (w2/m1204). The
 // composition root (cmd/api) passes usage.CatchupWindow so the two packages'
 // constants are coupled by code, not by a 48h==48h coincidence.
 func ClampSealHours(configured, catchupWindow time.Duration) time.Duration {
@@ -88,10 +96,37 @@ func ClampSealHours(configured, catchupWindow time.Duration) time.Duration {
 	return configured
 }
 
+// SettledMode is BEX_STRIPE_EXPORT_SETTLED (w2/m1204, ADR040 §3): whether a
+// row is exported once settled, minutes after its hour, or at the ceiling.
+type SettledMode string
+
+const (
+	// SettledOff exports every row but the fast kinds at the ceiling.
+	SettledOff SettledMode = "off"
+	// SettledShadow exports at the ceiling as SettledOff does, but stamps each
+	// row when it settles and counts, at export, a row whose quantity changed
+	// since, or that settled after a later row of its allowance meter.
+	SettledShadow SettledMode = "shadow"
+	// SettledOn exports each row once settled, every FastInterval.
+	SettledOn SettledMode = "on"
+)
+
+// ParseSettledMode reads BEX_STRIPE_EXPORT_SETTLED; blank is SettledOff.
+func ParseSettledMode(v string) (SettledMode, error) {
+	switch mode := SettledMode(v); mode {
+	case "":
+		return SettledOff, nil
+	case SettledOff, SettledShadow, SettledOn:
+		return mode, nil
+	}
+	return SettledOff, fmt.Errorf("BEX_STRIPE_EXPORT_SETTLED %q must be off, shadow or on", v)
+}
+
 // EmitterStore is the slice of internal/store the emitter needs: the billing
 // outbox read + stamp. *store.PGStore satisfies it.
 type EmitterStore interface {
 	SelectUnemittedUsage(ctx context.Context, floor time.Time, seal store.UsageSeal, limit int, requirePaymentMethod bool) ([]store.HourlyRow, error)
+	MarkSettledUsage(ctx context.Context, from, before time.Time, holdKinds []string, now time.Time) ([]store.SettledStamp, error)
 	MarkUsageAttempted(ctx context.Context, attempts []store.UsageExportAttempt, at time.Time) error
 	RecordUsageExportResult(ctx context.Context, accepted []store.UsageExportAttempt, rejected []store.UsageExportReject, at time.Time) error
 	QuarantineOldUsageAttempts(ctx context.Context, before, at time.Time) (int64, error)
@@ -134,6 +169,8 @@ type Emitter struct {
 	// (docs/ADR030 §13): only the part of a month's build minutes above them
 	// is sent to Stripe. Nil sends build_seconds whole.
 	Plans pricing.PlanReader
+	// Settled is BEX_STRIPE_EXPORT_SETTLED; "" is SettledOff.
+	Settled SettledMode
 
 	now       func() time.Time
 	gapOnce   sync.Once
@@ -158,14 +195,16 @@ func NewEmitter(st EmitterStore, client Ingester) *Emitter {
 }
 
 // Run drains the outbox at startup and every Interval until ctx is cancelled;
-// with active fast kinds it also drains just those kinds every FastInterval.
-// Both passes run on this one goroutine, so they never race each other.
+// with active fast kinds or settled export it also runs a fast pass every
+// FastInterval: the fast kinds, and the settled rows (on) or their stamps
+// (shadow). Both passes run on this one goroutine, so they never race each
+// other.
 func (e *Emitter) Run(ctx context.Context) {
 	e.emitOnce(ctx, false)
 	t := time.NewTicker(e.Interval)
 	defer t.Stop()
 	var fast <-chan time.Time
-	if len(e.activeFastKinds()) > 0 && e.FastInterval > 0 {
+	if (len(e.activeFastKinds()) > 0 || e.settledMode() != SettledOff) && e.FastInterval > 0 {
 		ft := time.NewTicker(e.FastInterval)
 		defer ft.Stop()
 		fast = ft.C
@@ -195,6 +234,14 @@ func (e *Emitter) activeFastKinds() []string {
 	return e.fastKinds
 }
 
+// settledMode is Settled, with "" read as SettledOff.
+func (e *Emitter) settledMode() SettledMode {
+	if e.Settled == "" {
+		return SettledOff
+	}
+	return e.Settled
+}
+
 // fastSeal is FastSeal, or DefaultFastSeal when unset.
 func (e *Emitter) fastSeal() time.Duration {
 	if e.FastSeal <= 0 {
@@ -210,21 +257,40 @@ func earlier(a, b time.Time) time.Time {
 	return a
 }
 
+func later(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
+}
+
 // seal is the outbox finality horizon at now. fastOnly leaves Before at the
-// zero time, so only the fast kinds can qualify.
+// zero time, so only the fast kinds and, with settled export on, the settled
+// rows can qualify.
 func (e *Emitter) seal(now time.Time, fastOnly bool) store.UsageSeal {
 	seal := store.UsageSeal{FastKinds: e.activeFastKinds(), HoldKinds: e.HoldKinds}
 	if !fastOnly {
-		// SealHours is a minimum: the seal also stays clear of every hour the
-		// catch-up can still write, which now - 48 h does not (the App
-		// catch-up reaches the hour starting at now - 48 h rounded down, the
-		// disk catch-up one more), so a row's export is final by construction.
-		seal.Before = earlier(now.Add(-e.SealHours), store.UsageSettledBefore(now))
+		seal.Before = e.ceiling(now)
 	}
 	if len(seal.FastKinds) > 0 {
 		seal.FastBefore = now.Add(-e.fastSeal())
 	}
+	if e.settledMode() == SettledOn {
+		seal.SettledBefore = settledBefore(now)
+	}
 	return seal
+}
+
+// settledBefore is the window before which a settled row may ship at now.
+func settledBefore(now time.Time) time.Time { return now.Add(-DefaultSettledAfter) }
+
+// ceiling is the window before which every row is exported, settled or not.
+// SealHours is a minimum: it also stays clear of every hour the catch-up can
+// still write, which now - 48 h does not (the App catch-up reaches the hour
+// starting at now - 48 h rounded down, the disk catch-up one more), so a row's
+// export is final by construction.
+func (e *Emitter) ceiling(now time.Time) time.Time {
+	return earlier(now.Add(-e.SealHours), store.UsageSettledBefore(now))
 }
 
 // floor is the lowest window_start the emitter will ever export:
@@ -252,15 +318,19 @@ func (e *Emitter) emitOnce(ctx context.Context, fastOnly bool) {
 	}
 	seal := e.seal(now, fastOnly)
 	floor := e.floor(now)
+	ceiling := e.ceiling(now)
 	e.gapOnce.Do(func() {
-		if fast := e.activeFastKinds(); len(fast) > 0 {
-			log.Printf("billing: Stripe export active — floor %s (windows before it are never emitted), seal horizon %s; fast kinds %v seal %s after their window starts",
-				floor.Format(time.RFC3339), e.SealHours, fast, e.fastSeal())
-			return
-		}
-		log.Printf("billing: Stripe export active — floor %s (windows before it are never emitted), seal horizon %s",
-			floor.Format(time.RFC3339), e.SealHours)
+		log.Printf("billing: Stripe export active — floor %s (windows before it are never emitted), ceiling %s, settled export %s; fast kinds %v seal %s after their window starts",
+			floor.Format(time.RFC3339), e.SealHours, e.settledMode(), e.activeFastKinds(), e.fastSeal())
 	})
+	if e.settledMode() == SettledShadow {
+		e.markSettled(ctx, now, later(floor, ceiling))
+	}
+	if fastOnly {
+		// The full pass ships every row the ceiling has reached, so a fast
+		// pass reads only the rows above it.
+		floor = later(floor, ceiling)
+	}
 	// With the floor at or after every seal horizon, no row is both sealed
 	// and above the floor — nothing to do until more rows age past one.
 	if !seal.SealsAbove(floor) {
@@ -390,14 +460,39 @@ func (e *Emitter) emitRows(ctx context.Context, rows []store.HourlyRow, now time
 		}
 		e.Metrics.Operation("local_stamp", "success")
 	}
-	for range accepted {
+	for _, attempt := range accepted {
 		e.Metrics.Operation("meter_event", "accepted")
+		// Settled export's shadow: the row changed after it settled, so
+		// exporting it then would have sent another quantity.
+		if q := attempt.Row.SettledQuantity; q != nil && *q != attempt.Row.Quantity {
+			e.Metrics.SettledExportMismatch(attempt.Row.Kind, mismatchQuantity)
+			log.Printf("billing: settled export shadow: %s %s %s at %s settled at %d and shipped %d",
+				attempt.Row.WorkspaceID, attempt.Row.ServiceID, attempt.Row.Kind, attempt.Row.WindowStart.Format(time.RFC3339), *q, attempt.Row.Quantity)
+		}
 	}
 	if transient > 0 {
 		log.Printf("billing: %d meter events remain pending after retryable provider failures", transient)
 		return 0 // stop this pass so retryable rows cannot hot-loop
 	}
 	return len(accepted) + len(rejected)
+}
+
+// markSettled is settled export's shadow pass: it stamps every row from on
+// that has settled since the last pass and counts each that settled after a
+// later row of its workspace's allowance meter had, whose billed quantity
+// settled export would then have frozen without it.
+func (e *Emitter) markSettled(ctx context.Context, now, from time.Time) {
+	stamps, err := e.Store.MarkSettledUsage(ctx, from, settledBefore(now), e.HoldKinds, now)
+	if err != nil {
+		log.Printf("billing: settled export shadow: %v", err)
+		return
+	}
+	for _, st := range stamps {
+		if st.LateBehind {
+			e.Metrics.SettledExportMismatch(st.Kind, mismatchOrder)
+			log.Printf("billing: settled export shadow: a %s row settled after a later row of its workspace's month had", st.Kind)
+		}
+	}
 }
 
 // usageBeforeReader is the store capability billedAboveAllowance needs;

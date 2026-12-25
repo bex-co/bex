@@ -33,6 +33,7 @@ import (
 type Metrics struct {
 	oldestUnmetered *prometheus.GaugeVec
 	lateWrites      prometheus.Gauge
+	oldestSettled   *prometheus.GaugeVec
 }
 
 func NewMetrics(registerer prometheus.Registerer) *Metrics {
@@ -46,8 +47,30 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 		Namespace: "bex", Subsystem: "usage", Name: "late_write_records",
 		Help: "Rows in usage_late_writes: writes the usage_hourly trigger kept off an exported row after they bypassed the Go guards (w2/m1203). It only grows; alert on its increase.",
 	})
-	registerer.MustRegister(m.oldestUnmetered, m.lateWrites)
+	m.oldestSettled = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Namespace: "bex", Subsystem: "usage", Name: "settled_watermark_oldest_timestamp_seconds",
+		Help: "Per kind, the oldest settled watermark across workspaces in Unix seconds: every hour before it is settled and may reach Stripe (w2/m1204). 0 when the kind has none. Normally the start of the current hour; it lags while a hole of that kind waits to be metered or the rollup stops.",
+	}, []string{"kind"})
+	registerer.MustRegister(m.oldestUnmetered, m.lateWrites, m.oldestSettled)
 	return m
+}
+
+// setOldestSettled sets every watermarked kind, so a kind whose watermarks
+// are gone reads 0 rather than its last value.
+func (m *Metrics) setOldestSettled(marks []store.UsageSettledWatermark) {
+	oldest := map[string]time.Time{}
+	for _, w := range marks {
+		if current, seen := oldest[w.Kind]; !seen || w.SettledBefore.Before(current) {
+			oldest[w.Kind] = w.SettledBefore
+		}
+	}
+	for _, kind := range store.WatermarkedKinds {
+		at := 0.0
+		if w, ok := oldest[kind]; ok {
+			at = float64(w.Unix())
+		}
+		m.oldestSettled.WithLabelValues(kind).Set(at)
+	}
 }
 
 // setOldestUnmetered sets every source, so a source whose hole was metered
@@ -81,6 +104,13 @@ func (s *Service) publishUnmeteredHours(ctx context.Context) {
 	} else {
 		s.Metrics.lateWrites.Set(float64(n))
 	}
+	// Every replica reads the shared table, so each publishes the same values
+	// whichever one holds the rollup lock.
+	if marks, err := s.Store.UsageSettledWatermarks(ctx); err != nil {
+		log.Printf("usage: read settled watermarks: %v", err)
+	} else {
+		s.Metrics.setOldestSettled(marks)
+	}
 	oldest, err := s.oldestFillableHoles(ctx, now)
 	if err != nil {
 		log.Printf("usage: read oldest unmetered hours: %v", err)
@@ -90,26 +120,19 @@ func (s *Service) publishUnmeteredHours(ctx context.Context) {
 }
 
 // oldestFillableHoles is, per source, the oldest unmetered hour a meter will
-// still write. A hole store.RetiredUsageDebts.Unfillable names is left out:
-// coverage passes it and reports the stream degraded, the same predicate
-// (w4/637), and no operator can fill it in time.
+// still write (coverageFrontiers).
 func (s *Service) oldestFillableHoles(ctx context.Context, now time.Time) (map[string]time.Time, error) {
-	holes, err := s.Store.UnmeteredUsageHoles(ctx, now)
-	if err != nil || len(holes) == 0 {
-		return nil, err
-	}
-	retired, err := s.Store.ListRetiredUsageResources(ctx, now.Add(-retiredRecordRetention))
+	frontiers, err := s.coverageFrontiers(ctx, now)
 	if err != nil {
 		return nil, err
 	}
-	debts := store.RetiredUsageDebtsOf(retired)
 	oldest := map[string]time.Time{}
-	for _, hole := range holes {
-		if debts.Unfillable(hole.ResourceKind, hole.ServiceID, hole.Kind) {
+	for _, f := range frontiers {
+		if f.Window.IsZero() {
 			continue
 		}
-		if current, seen := oldest[hole.Source]; !seen || hole.Window.Before(current) {
-			oldest[hole.Source] = hole.Window
+		if current, seen := oldest[f.Source]; !seen || f.Window.Before(current) {
+			oldest[f.Source] = f.Window
 		}
 	}
 	return oldest, nil
