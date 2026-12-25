@@ -1,6 +1,6 @@
 # w8-routine · m991 — `ssh <sandbox-id>@ssh.bex.co` opens a shell in the caller's sandbox, and the dashboard's sandbox drawer opens a web shell, as on Render since 2026-12-23
 
-**Worker:** worker8 **Goal:** a user who registered an SSH key logs in to their own `/v1/sandboxes` sandbox with any standard SSH client, using the sandbox's id as the username, as Render's 2026-12-23 changelog says. The login passes the gate `sandboxes exec` passes. It resumes a suspended sandbox, and the sandbox does not idle-suspend while the session is open. The sandbox drawer in the dashboard opens a web shell in the same sandbox. Logins that fail say why in the SSH banner instead of a bare `Permission denied (publickey)`. The `srv-` and `ags-` paths stay byte-identical. **Status:** blocked (t001 to t005 done; t006 waits for a production pin that carries `260878a96a`)
+**Worker:** worker8 **Goal:** a user who registered an SSH key logs in to their own `/v1/sandboxes` sandbox with any standard SSH client, using the sandbox's id as the username, as Render's 2026-12-23 changelog says. The login passes the gate `sandboxes exec` passes. It resumes a suspended sandbox, and the sandbox does not idle-suspend while the session is open. The sandbox drawer in the dashboard opens a web shell in the same sandbox. Logins that fail say why in the SSH banner instead of a bare `Permission denied (publickey)`. The `srv-` and `ags-` paths stay byte-identical. **Status:** todo (t001 to t005 done; t006 is next)
 
 ## Tasks (in order)
 
@@ -54,7 +54,7 @@ On production, in `bex-canary` as the QA user, with disposable sandboxes on the 
 
 **Scope against `.pm/DO_NOT_DO.md` and token reach.**
 
-- The DO_NOT_DO line on one-off jobs and ephemeral shells bars expanding the service SSH and Web Shell milestones (w2/m39, w2/m55) into "hosted sandboxes beyond their own carve-outs". This milestone is not such an expansion. #18 put hosted sandboxes back on the roadmap on 2026-07-27, and Render documents sandbox SSH and a dashboard sandbox shell since 2026-12-23, so [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first) applies. The line's bans still hold for an `sbx-` target: no `-R`, agent, X11 or Unix-socket forwarding, and no second shell on one connection.
+- The DO_NOT_DO line on one-off jobs and ephemeral shells bars expanding the service SSH and Web Shell milestones (w2/m39, w2/m55) into "hosted sandboxes beyond their own carve-outs". This milestone is not such an expansion. #18 put hosted sandboxes back on the roadmap on 2026-07-27, and Render documents sandbox SSH and a dashboard sandbox shell since 2026-12-23, so [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first) applies. The line's bans still hold for an `sbx-` target: no `-R`, agent, X11 or Unix-socket forwarding, and no second shell on one connection.
 - A registered SSH key will reach sandboxes it cannot reach today. Render's changelog settles that widening: "After adding your SSH key to Render, connect using any standard SSH client with your sandbox's ID as the SSH username". The key reaches no more than its owner's `sandboxes exec` already does. A key registered through a bex API key is held to that key's `Sandbox execution` grant (`ExecKeyAction`), as the exec is.
 
 **Choices the worker makes, and reports under `decisions:`.**
@@ -71,7 +71,7 @@ On production, in `bex-canary` as the QA user, with disposable sandboxes on the 
 
 ## Implementation (2026-12-24)
 
-t001 to t005 shipped on `main`: the Render re-read and the ledgers, bex-api's two internal verbs, the gateway's `sbx-` resolver with its hold and told refusals, the web shell's sandbox ticket and the drawer's Shell tab, and the docs ([ADR104 § SSH into a sandbox](../../../../docs/ADR104-sandbox-render-parity.md#ssh-into-a-sandbox-w8-routinem991)). Each task's record says what landed and how it is tested. The § Choices are settled this way:
+t001 to t005 shipped on `main`: the Render re-read and the ledgers, bex-api's two internal verbs, the gateway's `sbx-` resolver with its hold and told refusals, the web shell's sandbox ticket and the drawer's Shell tab, and the docs ([ADR104 § SSH into a sandbox](../../../docs/ADR104-sandbox-render-parity.md#ssh-into-a-sandbox-w8-routinem991)). Each task's record says what landed and how it is tested. The § Choices are settled this way:
 
 - **A login to a suspended sandbox resumes it**, with the `CONNECTION` trigger an exec's resume records. A resume past the handshake's 5 s holds the login, up to 10 minutes, with a banner that says so.
 - **A session is capped at `BEX_SSH_SESSION_TIMEOUT` (4 h)**, as a sandbox exec is. The web shell is capped the same way. A connection that opens no session channel within 30 s ends, so it holds no sandbox awake.
@@ -79,9 +79,15 @@ t001 to t005 shipped on `main`: the Render re-read and the ledgers, bex-api's tw
 - **A session's sandbox reached by its `sbx-` id** passes exec's agent-session gate and gets the hosted sandbox's rules: one shell, no `sftp`, `scp` or `-L`, `/workspace` as its start, and no hold.
 - **The drawer's Shell tab** sits right after Logs, as on Render. bex's tabs keep their order (Events, Details, Snapshots, Logs, Shell), and Render's drawer of 2026-12-24 reads Events, Logs, Shell, Details with no Snapshots tab. t007 files that difference.
 
+## Unblocked (2026-12-25)
+
+- **Affected:** w8-routine/m991/t006 to w8-routine/m991/t010.
+- **Source:** verified evidence. The newest `chore(deploy): pin platform images to <sha>` on `origin/main` is `4ba1b7dc61`, pinning `4bfa55e7c815`, and `git merge-base --is-ancestor 260878a96a 4bfa55e7c815` holds, so production runs t002 to t004's bex-api, gateway and dashboard. It also carries w8-routine/m992's `1202a6b6ba`, whose `source` field t007 reads for a login's resume.
+- **Next:** t006 walks DoD 1 to 5 as written, then t007 to t010 close the milestone. No gate is left.
+
 ## Source + Goal linkage
 
-- **Source:** promoted from [w8-routine/494](../../done/494.md) on 2026-12-24 by `/loopx w8-routine`. Routine `cli-qa` sweep 990b filed it that day, on production pin `9041f9a5e17a` in `bex-canary`. The same changelog entry's URL wake is [w8-routine/m990](../../done/m990/README.md).
-- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)) for sandboxes ([ADR104](../../../../docs/ADR104-sandbox-render-parity.md)) and SSH ([ADR035](../../../../docs/ADR035-ssh.md)). It builds the web shell that [w1/m658](../../../w1/done/m658/README.md) left unbuilt behind Render's `sandbox_shell` flag (README § The shell (not built)).
+- **Source:** promoted from [w8-routine/494](../done/494.md) on 2026-12-24 by `/loopx w8-routine`. Routine `cli-qa` sweep 990b filed it that day, on production pin `9041f9a5e17a` in `bex-canary`. The same changelog entry's URL wake is [w8-routine/m990](../done/m990/README.md).
+- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)) for sandboxes ([ADR104](../../../docs/ADR104-sandbox-render-parity.md)) and SSH ([ADR035](../../../docs/ADR035-ssh.md)). It builds the web shell that [w1/m658](../../w1/done/m658/README.md) left unbuilt behind Render's `sandbox_shell` flag (README § The shell (not built)).
 - **Expected outcome:** a user who follows Render's instructions on bex gets a shell in their sandbox, from a terminal or from the dashboard, instead of a key refusal that sends them to check a key that is fine.
 - **Why now:** Render documents it since 2026-12-23, and the changelog row names this item as the owner of the gap. Render parity is included because the change adds a way into every workspace's sandboxes on native SSH and the dashboard, and new GraphQL operations.

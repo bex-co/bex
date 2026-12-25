@@ -70,7 +70,7 @@ Render's bundle of 2026-12-24 (entry `index-D8BgFBVb.js`, 517 chunks, the same e
 - **`apiKeyName`.** bex does not answer it. Render's drawer shows no key name (above), and a key's name is something a member who cannot list another member's keys is refused today, so answering it waits for the user's decision ([w8-routine/496](../../.pm/w8-routine/blocked/496.md)). The card keeps the key's id, as before.
 - **The suspend line** shows in a tooltip on the Suspended badge of the drawer's header and of each suspended row in the list, which reads ten events when the tooltip opens. It has Render's words, with "bex" where Render names itself: a `SYSTEM` line reads "Suspended by bex", and the `SYSTEM` trigger reads "bex".
 - **Details.** The Trigger row stays and reads `Sandbox.trigger`, the surface that started the sandbox: its created event's source, or `SYSTEM` when none did, labelled as Render's Details row labels it (SDK, CLI, API, Dashboard, and bex for `SYSTEM`). bex fills it where Render's model passes `null`, as it fills User ([ADR018 § A sandbox's Cost in its drawer](../ADR018/bex-ahead-of-render.md)).
-- **Not recorded.** bex has no suspended group, so it records no `GROUP_SUSPENDED`, and a workspace suspension is ADR046's, so it records no `WORKSPACE_SUSPENDED`. The `SSH` source is [w8-routine/m991](../../.pm/w8-routine/blocked/m991/README.md)'s.
+- **Not recorded.** bex has no suspended group, so it records no `GROUP_SUSPENDED`, and a workspace suspension is ADR046's, so it records no `WORKSPACE_SUSPENDED`. The `SSH` source is [w8-routine/m991](../../.pm/w8-routine/m991/README.md)'s.
 
 ### Credentials (bundle read 2026-12-23, w6/m1161)
 
