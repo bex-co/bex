@@ -580,7 +580,7 @@ export const ROUTE_SKELETON_MANIFEST = {
     kind: "render",
     owner: "routes/keyvalue.$keyValueId.metrics.tsx",
     shape: "keyvalue-metrics",
-    regions: ["datastore-metrics"],
+    sections: "features/metrics/lib/datastore-metrics-sections.ts",
   },
   // Render's full-page plan chooser, `/r/<id>/plan` (w3/127).
   "/keyvalue/$keyValueId/plan": {

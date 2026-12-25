@@ -233,6 +233,7 @@ function KeyValueDetailLayout({
               <KeyValuePageSkeleton
                 labelKey={pageLabelKey}
                 planPage={isKeyValuePlanPage(pathname, keyValueId)}
+                inMemoryId={loaded?.inMemory ? keyValueId : undefined}
               />
             )}
           </div>
@@ -264,10 +265,14 @@ function headerHiddenOn(
 function KeyValuePageSkeleton({
   labelKey,
   planPage,
+  inMemoryId,
 }: {
   labelKey: ReturnType<typeof keyValuePageLabelKey>;
   /** The full-page `/plan` chooser, which has no sidebar entry (w3/127). */
   planPage: boolean;
+  /** The instance's id when the cache says it is an in-memory Free one, whose
+   *  Metrics page charts no disk (w27/012). */
+  inMemoryId?: string;
 }) {
   if (planPage) {
     return <KeyValuePlanSkeleton />;
@@ -276,7 +281,9 @@ function KeyValuePageSkeleton({
     case "keyvalue.navLogs":
       return <DatastoreLogsSkeleton />;
     case "keyvalue.navMetrics":
-      return <DatastoreMetricsSkeleton kind="keyvalue" />;
+      return (
+        <DatastoreMetricsSkeleton kind="keyvalue" inMemoryId={inMemoryId} />
+      );
     default:
       return <KeyValueInfoSkeleton />;
   }

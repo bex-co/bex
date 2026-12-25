@@ -31,7 +31,13 @@ export const Route = createFileRoute("/keyvalue/$keyValueId/metrics")({
 });
 
 function KeyValueMetricsSkeleton() {
-  return <DatastoreMetricsSkeleton kind="keyvalue" />;
+  const { keyValue } = useKeyValueDetail();
+  return (
+    <DatastoreMetricsSkeleton
+      kind="keyvalue"
+      inMemoryId={keyValue.inMemory ? keyValue.id : undefined}
+    />
+  );
 }
 
 function RouteComponent() {

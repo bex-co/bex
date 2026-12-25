@@ -16,6 +16,7 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { ActivityGate } from "@/features/capabilities/components/activity-gate";
 import { CHART_FRAME_STYLE } from "@/features/metrics/components/chart-layout";
 import { ChartsRowSkeleton } from "@/features/metrics/components/event-timeline-skeleton";
+import { InMemoryKeyValueDiskSection } from "@/features/metrics/components/in-memory-disk-section";
 import {
   MetricsStreamBannerSkeleton,
   MetricsStreamFooterSkeleton,
@@ -27,14 +28,18 @@ import {
   ReservedSegments,
 } from "@/features/services/components/service-metrics-skeleton";
 
-// DatastoreMetricsPanel's charts, in its order.
+// DatastoreMetricsPanel's charts, in its order. An in-memory Key Value has no
+// disk to chart (w5/m855).
+const IN_MEMORY_CHARTS = [
+  { title: "metrics.datastoreCpuTitle" },
+  { title: "metrics.memoryTitle" },
+  { title: "metrics.connectionsTitle" },
+] as const;
 const CHARTS = {
   keyvalue: [
     { title: "metrics.diskTitle" },
     { title: "metrics.diskActivityTitle" },
-    { title: "metrics.datastoreCpuTitle" },
-    { title: "metrics.memoryTitle" },
-    { title: "metrics.connectionsTitle" },
+    ...IN_MEMORY_CHARTS,
   ],
   database: [
     { title: "metrics.diskTitle" },
@@ -49,6 +54,14 @@ const CHARTS = {
   ],
 } as const;
 
+interface DatastoreMetricsSkeletonProps {
+  kind: "database" | "keyvalue";
+  /** A Key Value's id once it is known to be an in-memory Free one, whose
+   *  Disk Activity is Render's upgrade notice. One with a disk stands in
+   *  until then. */
+  inMemoryId?: string;
+}
+
 /**
  * A Postgres's Metrics page while it loads (w3/m641): its metrics, then
  * Insights, which Render keeps below its charts.
@@ -56,7 +69,7 @@ const CHARTS = {
 export function DatabaseMetricsSkeleton() {
   return (
     <PendingFrame route="database-metrics" className="space-y-6">
-      <DatabaseMetricsSections />
+      <DatastoreMetricsSections kind="database" />
       <Region name="insights">
         <ReservedCardSkeleton height={360} />
       </Region>
@@ -71,42 +84,27 @@ export function DatabaseMetricsSkeleton() {
  * each plot at the populated chart's responsive 600:180 ratio, so nothing
  * moves when the panel and then its series arrive.
  */
-export function DatastoreMetricsSkeleton({
-  kind,
-}: {
-  kind: "database" | "keyvalue";
-}) {
-  if (kind === "database") {
-    return (
-      <PendingFrame
-        route="database-metrics"
-        className="mx-auto w-full max-w-5xl space-y-6"
-      >
-        <DatabaseMetricsSections />
-      </PendingFrame>
-    );
-  }
+export function DatastoreMetricsSkeleton(props: DatastoreMetricsSkeletonProps) {
   return (
-    <PendingFrame route="keyvalue-metrics" className="mx-auto w-full max-w-5xl">
-      <Region name="datastore-metrics" className="space-y-6">
-        <MetricsStreamBannerSkeleton />
-        <DatastoreMetricsCardSkeleton kind="keyvalue" />
-        <NetworkMetricsCardSkeleton />
-      </Region>
+    <PendingFrame
+      route={`${props.kind}-metrics`}
+      className="mx-auto w-full max-w-5xl space-y-6"
+    >
+      <DatastoreMetricsSections {...props} />
     </PendingFrame>
   );
 }
 
 /** The panel's own section list. A member whose role may not view metrics
  *  reads why in both (w9/m621). */
-function DatabaseMetricsSections() {
+function DatastoreMetricsSections(props: DatastoreMetricsSkeletonProps) {
   return (
     <ActivityGate>
       <PageSectionsSkeleton
         sections={DATASTORE_METRICS_SECTIONS}
         draw={{
           "stream-banner": <MetricsStreamBannerSkeleton />,
-          "datastore-metrics": <DatastoreMetricsCardSkeleton kind="database" />,
+          "datastore-metrics": <DatastoreMetricsCardSkeleton {...props} />,
           "network-metrics": <NetworkMetricsCardSkeleton />,
           "stream-footer": <MetricsStreamFooterSkeleton />,
         }}
@@ -117,28 +115,10 @@ function DatabaseMetricsSections() {
 
 function DatastoreMetricsCardSkeleton({
   kind,
-}: {
-  kind: "database" | "keyvalue";
-}) {
+  inMemoryId,
+}: DatastoreMetricsSkeletonProps) {
   const { t } = useTranslations();
   const isDatabase = kind === "database";
-  const charts = CHARTS[kind].map((chart) => (
-    <div key={chart.title}>
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-        <div className="text-sm font-medium text-foreground [overflow-wrap:normal]">
-          {t(chart.title)}
-        </div>
-      </div>
-      {"description" in chart && (
-        <p className="mb-2 text-xs text-muted-foreground">
-          {t(chart.description)}
-        </p>
-      )}
-      {isDatabase && <div className="h-6" />}
-      <Skeleton className="w-full rounded-md" style={CHART_FRAME_STYLE} />
-      {"legend" in chart && <div aria-hidden className="min-h-5" />}
-    </div>
-  ));
   return (
     <Card>
       <CardHeader>
@@ -152,36 +132,54 @@ function DatastoreMetricsCardSkeleton({
           className="flex flex-wrap items-center gap-3"
         >
           <Skeleton className="h-8 w-40" />
-          {isDatabase ? (
-            <DatabaseToolbarSkeleton />
-          ) : (
-            <Skeleton className="h-8 w-44" />
-          )}
+          <ReservedSegments
+            labels={[t("metrics.filterPercentage"), t("metrics.filterTotal")]}
+          />
+          {isDatabase && <DatabaseToolbarSkeleton />}
         </Region>
-        {isDatabase ? (
-          <ChartsRowSkeleton>
-            <Region name="charts" className="space-y-6">
-              {charts}
-            </Region>
-          </ChartsRowSkeleton>
-        ) : (
-          charts
-        )}
+        <ChartsRowSkeleton timeline={isDatabase}>
+          <Region name="charts" className="space-y-6">
+            {/* It needs no data, so the frame draws the section itself,
+                inert: its link waits for the page. */}
+            {inMemoryId && (
+              <div inert>
+                <InMemoryKeyValueDiskSection resource={inMemoryId} />
+              </div>
+            )}
+            {(inMemoryId ? IN_MEMORY_CHARTS : CHARTS[kind]).map((chart) => (
+              <div key={chart.title}>
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                  <div className="text-sm font-medium text-foreground [overflow-wrap:normal]">
+                    {t(chart.title)}
+                  </div>
+                </div>
+                {"description" in chart && (
+                  <p className="mb-2 text-xs text-muted-foreground">
+                    {t(chart.description)}
+                  </p>
+                )}
+                {isDatabase && <div className="h-6" />}
+                <Skeleton
+                  className="w-full rounded-md"
+                  style={CHART_FRAME_STYLE}
+                />
+                {"legend" in chart && <div aria-hidden className="min-h-5" />}
+              </div>
+            ))}
+          </Region>
+        </ChartsRowSkeleton>
       </CardContent>
     </Card>
   );
 }
 
-/** A Postgres's toolbar after its range picker: the Percentage/Total switch
- *  and the chart picker, then at the right the events picker (icon-only on
+/** A Postgres's toolbar after its range picker and Percentage/Total switch:
+ *  the chart picker, then at the right the events picker (icon-only on
  *  phones) and the event timeline's toggle (w37/m1007). */
 function DatabaseToolbarSkeleton() {
   const { t } = useTranslations();
   return (
     <>
-      <ReservedSegments
-        labels={[t("metrics.filterPercentage"), t("metrics.filterTotal")]}
-      />
       <ReservedButton variant="outline" size="sm" className="font-normal">
         {t("metrics.databaseChartPicker")}
         <ChevronDown aria-hidden />

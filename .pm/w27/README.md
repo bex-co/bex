@@ -6,12 +6,9 @@
 
 - [ ] **m1140** — [The finished data migrations are deleted from bex-api and the operator](blocked/m1140/README.md) (7 tasks, ~5h10m) — everything but the closeout done (`53700fc778`: the finished passes, the operator's dual-read and `registry-migrate` are gone, and a new one-time pass must name the open item that deletes it); **BLOCKED (production's pin must carry `53700fc778`, then the closeout, w27/m1140/t007, checks that every service still runs and no Pod fails to pull its image, and closes the milestone: pin must carry `53700fc778`)** ← from `/pm-brainstorm biggest opportunities for simplification`, 2026-12-24, item 4; production has nothing left for them to change, and one of them can stop bex-api from starting
 
-## Inbox
-
-- [ ] **012** — [A Key Value's Metrics charts move down when the page becomes ready](012.md) (~25m) ← found by w27/011, 2026-12-25; its frame's switch slot is shorter than the switch
-
 ## Closed
 
+- [x] **012** — [A Key Value's Metrics charts move down when the page becomes ready](done/012.md) (~25m) ← found by w27/011, 2026-12-25 — **DONE 2026-12-25**: at 390px and 1440px no chart moves when the page becomes ready, for an instance with a disk and an in-memory Free one; the page and its frame draw one list, and a test fails when they differ
 - [x] **011** — [A Postgres's Metrics page draws its charts at full width while loading, then opens the event timeline beside them](done/011.md) (~45m) ← found by w27/m1141, 2026-12-25 — **DONE 2026-12-25**: the frame has the timeline and the two toolbar buttons, and at 390px and 1440px no chart moves when the page becomes ready; the page and its frame draw one list, and a test fails when they differ
 - [x] **010** — [`TestAServicesHistoryIsListedOnce` fails when the Docker VM's clock is tens of milliseconds off the host's](done/010.md) (~45m) ← found shipping w27/m1139, 2026-12-24 — **DONE 2026-12-25**: the test waits out the difference between the two clocks before each step, and passes 10 of 10 with the VM's clock 90 ms ahead and 10 of 10 with it 90 ms behind; production's clocks agree to about a millisecond, too close to misorder a service's Events page
 - [x] **m1141** — [Eight dashboard pages and their loading frames draw from one layout](done/m1141/README.md) (9 tasks) ← from `/pm-brainstorm biggest opportunities for simplification`, 2026-12-24, item 5 — **DONE 2026-12-25**: a section added to a page's list is in its loading frame, one written beside the list fails a test, and `route-skeletons.tsx` went from 5,071 to 3,869 lines with a limit

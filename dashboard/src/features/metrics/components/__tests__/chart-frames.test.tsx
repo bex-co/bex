@@ -82,7 +82,6 @@ describe("Key Value metrics preview", () => {
     expect(
       container.querySelectorAll("[data-skeleton-region=metrics-range] > *"),
     ).toHaveLength(2);
-    expect(container.querySelector(".h-9")).toBeNull(); // no phantom filter controls
   });
 });
 

@@ -1,9 +1,6 @@
 import { useCallback, useMemo, useState, type ReactNode } from "react";
-import { Link } from "@tanstack/react-router";
-import { ArrowUpCircle, PanelRight } from "lucide-react";
-import { PaywallBanner } from "@/common/components/billing-paywall";
+import { PanelRight } from "lucide-react";
 import { PageSections } from "@/common/components/page-sections";
-import { PaidBadge } from "@/common/components/paid-badge";
 import { Button } from "@/common/components/ui/button";
 import {
   Card,
@@ -20,6 +17,7 @@ import {
 } from "@/features/metrics/components/svg-line-chart";
 import { SvgBarChart } from "@/features/metrics/components/svg-bar-chart";
 import { MetricSection } from "@/features/metrics/components/metric-section";
+import { InMemoryKeyValueDiskSection } from "@/features/metrics/components/in-memory-disk-section";
 import { DatabaseChartPicker } from "@/features/metrics/components/database-chart-picker";
 import { DatastoreNetworkMetricsCard } from "@/features/metrics/components/outbound-bandwidth";
 import {
@@ -33,7 +31,6 @@ import {
   useZoomToRange,
 } from "@/features/metrics/hooks/use-chart-zoom";
 import {
-  CHART_FRAME_STYLE,
   LEAD_HUE,
   READ_HUE,
   TOUCH_SEGMENTS_CLASS,
@@ -84,7 +81,6 @@ import {
   type DatabaseChartId,
 } from "@/features/metrics/lib/database-charts";
 import { DATASTORE_METRICS_SECTIONS } from "@/features/metrics/lib/datastore-metrics-sections";
-import { usePaymentMethodRemoved } from "@/features/usage/hooks/use-payment-method-removed";
 
 /** A chart's hue for its i-th series. */
 type SeriesHue = (s: ChartSeries, i: number) => string;
@@ -1205,63 +1201,59 @@ function DatastoreMetrics({
           )}
         </div>
 
-        {isDatabase ? (
-          // The charts beside Render's event timeline: a panel at their
-          // right, or below 768 pixels an overlay at the screen's right.
-          <div ref={measureTimeline} className="flex gap-6">
-            <div
-              data-page-section="charts"
-              className="min-w-0 flex-1 space-y-6"
-            >
-              {charts}
-            </div>
-            {timelineOpen && (
-              <div
-                data-page-section="event-timeline"
-                className={eventTimelineFrameClass(timelineOverlay)}
-              >
-                <EventTimelinePanel
-                  markers={markers ?? []}
-                  loading={eventsLoading}
-                  error={Boolean(eventsError)}
-                  loadedFrom={loadedFrom}
-                  quiet={t(`metrics.eventTimelineQuiet.${range.id}`)}
-                  emptyStateEnd={
-                    pickedTypes.length === 0 ? (
-                      <Button
-                        variant="link"
-                        size="sm"
-                        className="mt-2 h-auto p-0"
-                        onClick={() => pickTypes(DATABASE_EVENT_TYPE_IDS)}
-                      >
-                        {t("metrics.eventTimelineResetFilters")}
-                      </Button>
-                    ) : undefined
-                  }
-                  selectedTime={selectedMarker?.time}
-                  onSelect={selectEvent}
-                  onHover={(marker) => setHoveredTime(marker?.time)}
-                  details={(marker) => {
-                    const event = eventsById.get(marker.id);
-                    return event
-                      ? databaseEventDetails(event, {
-                          t,
-                          language: i18n.language,
-                          viewerEmail,
-                          databaseId: resource,
-                          plan,
-                        })
-                      : {};
-                  }}
-                  overlay={timelineOverlay}
-                  onClose={toggleTimeline}
-                />
-              </div>
-            )}
+        {/* A Postgres's charts are beside Render's event timeline: a panel at
+            their right, or below 768 pixels an overlay at the screen's right. */}
+        <div
+          ref={isDatabase ? measureTimeline : undefined}
+          className="flex gap-6"
+        >
+          <div data-page-section="charts" className="min-w-0 flex-1 space-y-6">
+            {charts}
           </div>
-        ) : (
-          charts
-        )}
+          {isDatabase && timelineOpen && (
+            <div
+              data-page-section="event-timeline"
+              className={eventTimelineFrameClass(timelineOverlay)}
+            >
+              <EventTimelinePanel
+                markers={markers ?? []}
+                loading={eventsLoading}
+                error={Boolean(eventsError)}
+                loadedFrom={loadedFrom}
+                quiet={t(`metrics.eventTimelineQuiet.${range.id}`)}
+                emptyStateEnd={
+                  pickedTypes.length === 0 ? (
+                    <Button
+                      variant="link"
+                      size="sm"
+                      className="mt-2 h-auto p-0"
+                      onClick={() => pickTypes(DATABASE_EVENT_TYPE_IDS)}
+                    >
+                      {t("metrics.eventTimelineResetFilters")}
+                    </Button>
+                  ) : undefined
+                }
+                selectedTime={selectedMarker?.time}
+                onSelect={selectEvent}
+                onHover={(marker) => setHoveredTime(marker?.time)}
+                details={(marker) => {
+                  const event = eventsById.get(marker.id);
+                  return event
+                    ? databaseEventDetails(event, {
+                        t,
+                        language: i18n.language,
+                        viewerEmail,
+                        databaseId: resource,
+                        plan,
+                      })
+                    : {};
+                }}
+                overlay={timelineOverlay}
+                onClose={toggleTimeline}
+              />
+            </div>
+          )}
+        </div>
       </CardContent>
     </Card>
   );
@@ -1291,44 +1283,5 @@ function DatastoreMetrics({
         </div>
       </ChartEventSelectionContext>
     </ChartZoomContext>
-  );
-}
-
-/**
- * Render's Disk Activity section for an in-memory Free Key Value (w5/m855):
- * dimmed title, empty-chart notice and paywall footer linking to `/plan`,
- * which a removed payment method dims and stops, as on Render (w1/295).
- */
-function InMemoryKeyValueDiskSection({ resource }: { resource: string }) {
-  const { t } = useTranslations();
-  const paymentMethodRemoved = usePaymentMethodRemoved();
-  return (
-    <div data-free-metrics="keyvalue-disk" className="space-y-3">
-      <div className="text-sm font-medium text-foreground opacity-50">
-        {t("metrics.diskActivityTitle")}
-      </div>
-      <div
-        className="flex w-full flex-col items-center justify-center gap-2 rounded-md border border-dashed px-4 text-center text-sm text-muted-foreground"
-        style={CHART_FRAME_STYLE}
-      >
-        <ArrowUpCircle className="size-5 shrink-0" aria-hidden="true" />
-        <span>{t("metrics.freeKeyValueNoDisk")}</span>
-      </div>
-      <PaywallBanner
-        disabled={paymentMethodRemoved}
-        badge={<PaidBadge>{t("metrics.freeUpgradeBadge")}</PaidBadge>}
-        message={t("metrics.freeKeyValueDiskUpgradeNotice")}
-        action={
-          <Button asChild size="sm" className="max-lg:h-11 pointer-coarse:h-11">
-            <Link
-              to="/keyvalue/$keyValueId/plan"
-              params={{ keyValueId: resource }}
-            >
-              {t("metrics.freeUpgradeAction")}
-            </Link>
-          </Button>
-        }
-      />
-    </div>
   );
 }
