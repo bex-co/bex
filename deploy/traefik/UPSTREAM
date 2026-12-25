@@ -2,8 +2,9 @@
 # (w8-routine/m993, docs/ADR022-tenant-isolation.md § The tenant edge's own
 # Traefik build). The Dockerfile fetches the tag and checks that it names this
 # commit, takes the web UI the release embeds from its source archive by
-# checksum, applies every patches/*.patch to GO_VERSION's own tree, runs the
-# patched packages' tests, and builds with the release's version ldflags.
+# checksum, applies every patches/*.patch to GO_VERSION's own tree and every
+# traefik-patches/*.patch to this commit, runs the patched packages' tests, and
+# builds with the release's version ldflags.
 #
 # A Traefik bump changes these lines, the Dockerfile's two images and the
 # chart's image in deploy/gitops/base/values/traefik.values.yaml together. It
@@ -16,4 +17,4 @@ TRAEFIK_COMMIT=04e8ccf84ada1dcb450cec06554fe27812903134
 TRAEFIK_CODENAME=langres
 TRAEFIK_SRC_SHA256=9de1ea034a359985bfd948a27d1dc48661ed9cd6c80d266ba6e6f41c3bc10dd9
 GO_VERSION=1.27.3
-BEX_REVISION=7
+BEX_REVISION=8

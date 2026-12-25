@@ -1,6 +1,6 @@
 # Traefik, built from the release UPSTREAM names with bex's reviewed patches
-# to Go's net/http (w8-routine/m993, docs/ADR022-tenant-isolation.md § The
-# tenant edge's own Traefik build).
+# to Go's net/http and to Traefik's proxy (w8-routine/m993,
+# docs/ADR022-tenant-isolation.md § The tenant edge's own Traefik build).
 #
 # Traefik serves every entrypoint with Go's own HTTP server, and three of that
 # server's answers come before Traefik's handlers, where no middleware can
@@ -66,6 +66,15 @@
 # the connection after the front's own answers as nginx does, never waiting
 # on a body they leave unread (w8-routine/516).
 #
+# traefik-patches/ holds bex's patches to Traefik's own source, for an answer
+# Traefik's handlers write, not Go's server:
+#
+# traefik-patches/0001-proxy-httputil-answer-a-failed-round-trip-as-render-s-proxy-does.patch
+# has the proxy's ErrorHandler answer every round trip that fails as Render's
+# proxy, Go's httputil.ReverseProxy with its default, does: an empty 502, in
+# place of Traefik's 500, 502 or 504 with its reason phrase as the body. A
+# client that went away keeps 499 (w8-routine/517).
+#
 # Each patch comes out once Go or Traefik lets a server give these answers
 # itself.
 #
@@ -73,7 +82,8 @@
 # codename and date ldflags, and the web UI the release embeds, taken from its
 # source archive. The toolchain is the Go the release binary reports, with the
 # patches applied to its own tree, which the go command compiles net/http
-# from. The runtime stage is the release image itself, so everything else in
+# from, and Traefik's source is the release's commit with traefik-patches/
+# applied. The runtime stage is the release image itself, so everything else in
 # it (Alpine, the CA certificates, the entrypoint) is the release's own; only
 # /usr/local/bin/traefik is replaced.
 #
@@ -116,6 +126,15 @@ RUN . /bex/UPSTREAM \
 # go mod download retries (3 attempts, backoff): one proxy.golang.org timeout
 # must not fail the build (deploy/opensandbox/controller.Dockerfile).
 RUN n=0; until go mod download; do n=$((n+1)); [ "$n" -ge 3 ] && exit 1; sleep $((n*15)); done
+# bex's patches to Traefik's source: one that no longer applies to the
+# release's commit fails the build, and the patched packages' tests run on
+# the patched Go.
+COPY traefik-patches/ /bex/traefik-patches/
+RUN for patch in /bex/traefik-patches/*.patch; do \
+      git apply --check "$patch" && git apply "$patch" || { echo "$patch does not apply" >&2; exit 1; }; \
+    done
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    go vet ./pkg/proxy/... && go test ./pkg/proxy/...
 ARG TARGETOS TARGETARCH
 RUN --mount=type=cache,target=/root/.cache/go-build . /bex/UPSTREAM \
     && date="$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ "$TRAEFIK_COMMIT")" \

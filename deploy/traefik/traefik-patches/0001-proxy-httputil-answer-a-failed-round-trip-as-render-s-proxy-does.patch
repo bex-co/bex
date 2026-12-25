@@ -1,0 +1,246 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Fri, 25 Dec 2026 10:30:00 -0800
+Subject: [PATCH 1/1] proxy/httputil: answer a failed round trip as Render's
+ proxy does
+
+Every Render host's proxy is a Go server, and an app whose answer it
+cannot pass on reads its empty 502 Bad Gateway, "Content-Length: 0",
+with Render's own header: an app that closes without a byte
+(httpbin.onrender.com's uvicorn for a final 1xx or a code past 599),
+answers a 101 it was not asked for (gunicorn on httpbin-1.onrender.com)
+or follows an interim answer with bytes that are no answer. That is
+the default answer of Go's httputil.ReverseProxy, which writes the
+same empty 502 for every error. bex's tenant edge runs this proxy
+(Traefik), whose ErrorHandler answered 502 for an EOF or a network
+error, 504 for a timeout and 500 for anything else, each with its
+reason phrase as a plain-text body (bex w8-routine/517,
+docs/render-artifacts/edge-headers.md).
+
+ErrorHandlerWithContext now answers every error with the empty 502,
+and the handlers' header passes on as before. A client that went away
+keeps 499 and its text, which only the access log reads. The debug
+log still names the error, and the round trip's metrics and traces
+keep ComputeStatusCode's classes.
+---
+ pkg/proxy/fast/proxy_test.go         |   4 +-
+ pkg/proxy/httputil/edgeerror_test.go | 144 +++++++++++++++++++++++++++
+ pkg/proxy/httputil/proxy.go          |  15 +++
+ pkg/proxy/httputil/proxy_test.go     |   3 +-
+ 4 files changed, 164 insertions(+), 2 deletions(-)
+ create mode 100644 pkg/proxy/httputil/edgeerror_test.go
+
+diff --git a/pkg/proxy/fast/proxy_test.go b/pkg/proxy/fast/proxy_test.go
+index 9f04dfc..d2264e6 100644
+--- a/pkg/proxy/fast/proxy_test.go
++++ b/pkg/proxy/fast/proxy_test.go
+@@ -459,7 +459,9 @@ func TestInvalidStatusCode(t *testing.T) {
+ 
+ 			proxyHandler.ServeHTTP(res, req)
+ 
+-			assert.Equal(t, http.StatusInternalServerError, res.Code)
++			// bex: the empty 502 of Render's proxy (w8-routine/517).
++			assert.Equal(t, http.StatusBadGateway, res.Code)
++			assert.Empty(t, res.Body.String())
+ 		})
+ 	}
+ }
+diff --git a/pkg/proxy/httputil/edgeerror_test.go b/pkg/proxy/httputil/edgeerror_test.go
+new file mode 100644
+index 0000000..8d4cfa7
+--- /dev/null
++++ b/pkg/proxy/httputil/edgeerror_test.go
+@@ -0,0 +1,144 @@
++package httputil
++
++import (
++	"bufio"
++	"context"
++	"errors"
++	"fmt"
++	"io"
++	"net"
++	"net/http"
++	"net/http/httptest"
++	"net/textproto"
++	"net/url"
++	"os"
++	"syscall"
++	"testing"
++
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++)
++
++// The answers bex's tenant edge gives a round trip that fails, as Render's
++// proxy, Go's httputil.ReverseProxy with its default ErrorHandler, gives them
++// (bex w8-routine/517, docs/render-artifacts/edge-headers.md).
++
++// TestErrorHandlerAnswersAsRendersProxy: every error reads an empty 502 with
++// the header the handlers set before the proxy ran, and a client that went
++// away keeps 499.
++func TestErrorHandlerAnswersAsRendersProxy(t *testing.T) {
++	testCases := []struct {
++		desc string
++		err  error
++		code int
++		body string
++	}{
++		{desc: "a connection closed with no byte", err: fmt.Errorf("read: %w", io.EOF), code: http.StatusBadGateway},
++		{desc: "a refused connection", err: &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}, code: http.StatusBadGateway},
++		{desc: "a reset connection", err: &net.OpError{Op: "read", Net: "tcp", Err: os.NewSyscallError("read", syscall.ECONNRESET)}, code: http.StatusBadGateway},
++		{desc: "a timeout", err: &net.OpError{Op: "dial", Net: "tcp", Err: os.ErrDeadlineExceeded}, code: http.StatusBadGateway},
++		{desc: "a 101 not asked for", err: errors.New("internal error: 101 switching protocols response with non-writable body"), code: http.StatusBadGateway},
++		{desc: "bytes that are no answer", err: errors.New(`net/http: HTTP/1.x transport connection broken: malformed HTTP response "0"`), code: http.StatusBadGateway},
++		{desc: "a client that went away", err: fmt.Errorf("round trip: %w", context.Canceled), code: StatusClientClosedRequest, body: StatusClientClosedRequestText},
++	}
++
++	for _, test := range testCases {
++		t.Run(test.desc, func(t *testing.T) {
++			t.Parallel()
++
++			rec := httptest.NewRecorder()
++			rec.Header().Set("Rndr-Id", "1234abcd-5678-9abc")
++			ErrorHandler(rec, httptest.NewRequest(http.MethodGet, "/", http.NoBody), test.err)
++
++			assert.Equal(t, test.code, rec.Code)
++			assert.Equal(t, test.body, rec.Body.String())
++			assert.Equal(t, "1234abcd-5678-9abc", rec.Header().Get("Rndr-Id"))
++		})
++	}
++}
++
++// TestProxyAnswersAFailedRoundTripAsRendersProxy: through the proxy and Go's
++// server, a backend that closes with no byte, answers a final 101 as
++// gunicorn does, answers a status line Go cannot read, or refuses the
++// connection gets Render's proxy's 502: no body, "Content-Length: 0" and no
++// Content-Type.
++func TestProxyAnswersAFailedRoundTripAsRendersProxy(t *testing.T) {
++	const gunicorn101 = "HTTP/1.1 101 SWITCHING PROTOCOLS\r\nServer: gunicorn/19.9.0\r\nDate: Fri, 25 Dec 2026 14:10:00 GMT\r\n" +
++		"Connection: keep-alive\r\nTransfer-Encoding: chunked\r\nContent-Type: text/html; charset=utf-8\r\n\r\n0\r\n\r\n"
++
++	testCases := []struct {
++		desc    string
++		answer  string
++		refused bool
++	}{
++		{desc: "no byte"},
++		{desc: "a final 101", answer: gunicorn101},
++		{desc: "a status line Go cannot read", answer: "HTTP/1.1 99999 X\r\n\r\n"},
++		{desc: "a refused connection", refused: true},
++	}
++
++	for _, test := range testCases {
++		t.Run(test.desc, func(t *testing.T) {
++			t.Parallel()
++
++			ln, err := net.Listen("tcp", "127.0.0.1:0")
++			require.NoError(t, err)
++			backend := "http://" + ln.Addr().String()
++			if test.refused {
++				require.NoError(t, ln.Close())
++			} else {
++				serveRawAnswer(t, ln, test.answer)
++			}
++
++			backendURL, err := url.Parse(backend)
++			require.NoError(t, err)
++
++			proxy := buildSingleHostProxy(backendURL, true, false, 0, http.DefaultTransport, newBufferPool())
++			srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
++				rw.Header().Set("Rndr-Id", "1234abcd-5678-9abc")
++				proxy.ServeHTTP(rw, req)
++			}))
++			t.Cleanup(srv.Close)
++
++			res, err := srv.Client().Get(srv.URL)
++			require.NoError(t, err)
++			t.Cleanup(func() { _ = res.Body.Close() })
++			body, err := io.ReadAll(res.Body)
++			require.NoError(t, err)
++
++			assert.Equal(t, http.StatusBadGateway, res.StatusCode)
++			assert.Empty(t, body)
++			assert.Equal(t, []string{"0"}, res.Header.Values("Content-Length"))
++			assert.Empty(t, res.Header.Values("Content-Type"))
++			assert.Equal(t, "1234abcd-5678-9abc", res.Header.Get("Rndr-Id"))
++		})
++	}
++}
++
++// serveRawAnswer answers every request on ln with answer, then closes the
++// connection.
++func serveRawAnswer(t *testing.T, ln net.Listener, answer string) {
++	t.Helper()
++
++	t.Cleanup(func() { _ = ln.Close() })
++
++	go func() {
++		for {
++			conn, err := ln.Accept()
++			if err != nil {
++				return
++			}
++			go func() {
++				defer func() { _ = conn.Close() }()
++				tp := textproto.NewReader(bufio.NewReader(conn))
++				if _, err := tp.ReadLine(); err != nil {
++					return
++				}
++				if _, err := tp.ReadMIMEHeader(); err != nil {
++					return
++				}
++				_, _ = io.WriteString(conn, answer)
++			}()
++		}
++	}()
++}
+diff --git a/pkg/proxy/httputil/proxy.go b/pkg/proxy/httputil/proxy.go
+index 8cc975d..5c1ed45 100644
+--- a/pkg/proxy/httputil/proxy.go
++++ b/pkg/proxy/httputil/proxy.go
+@@ -187,8 +187,20 @@ func ErrorHandler(w http.ResponseWriter, req *http.Request, err error) {
+ }
+ 
+ // ErrorHandlerWithContext is the http.Handler called when something goes wrong when forwarding the request.
++//
++// In bex's build it answers as Render's proxy does, with the default answer of
++// Go's httputil.ReverseProxy, an empty 502 Bad Gateway, whatever went wrong: a
++// backend that closes without a byte, answers a 101 it was not asked for, or
++// follows an interim answer with bytes that are no answer reads that 502 on
++// Render (bex w8-routine/517, docs/render-artifacts/edge-headers.md), and Go's
++// default gives it to a refused or reset connection, a malformed answer and a
++// timeout too. A client that went away keeps 499, which only the access log
++// reads.
+ func ErrorHandlerWithContext(ctx context.Context, w http.ResponseWriter, err error) {
+ 	statusCode := ComputeStatusCode(err)
++	if statusCode != StatusClientClosedRequest {
++		statusCode = http.StatusBadGateway
++	}
+ 
+ 	logger := log.Ctx(ctx)
+ 
+@@ -200,6 +212,9 @@ func ErrorHandlerWithContext(ctx context.Context, w http.ResponseWriter, err err
+ 	}
+ 
+ 	w.WriteHeader(statusCode)
++	if statusCode == http.StatusBadGateway {
++		return
++	}
+ 	if _, werr := w.Write([]byte(statusText(statusCode))); werr != nil {
+ 		logger.Debug().Err(werr).Msg("Error while writing status code")
+ 	}
+diff --git a/pkg/proxy/httputil/proxy_test.go b/pkg/proxy/httputil/proxy_test.go
+index 398e9bf..c0ac548 100644
+--- a/pkg/proxy/httputil/proxy_test.go
++++ b/pkg/proxy/httputil/proxy_test.go
+@@ -209,7 +209,8 @@ func TestProxy_ConnectRejected(t *testing.T) {
+ 			} else {
+ 				assert.Equal(t, 1, res.ProtoMajor)
+ 			}
+-			assert.Equal(t, http.StatusInternalServerError, res.StatusCode)
++			// bex: the empty 502 of Render's proxy (w8-routine/517).
++			assert.Equal(t, http.StatusBadGateway, res.StatusCode)
+ 			assert.False(t, backendCalled.Load())
+ 		})
+ 	}
