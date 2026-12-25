@@ -434,6 +434,7 @@ fi
 
 bash scripts/repo-artifact-guard.sh "$base"
 bash scripts/secret-argv-validate.sh HEAD
+bash scripts/kind-kubeconfig-validate.sh HEAD
 
 leak_rc=0
 bash scripts/gitleaks.sh "$base..HEAD" || leak_rc=$?

@@ -150,6 +150,10 @@ jobs:
       # CLOUDFLARE_API_TOKEN (scripts/ops/lib/curl-auth.sh).
       - name: Production credential argv guard
         run: bash scripts/secret-argv-validate.sh
+      # A kind cluster's kubeconfig never lands in the user's ~/.kube/config,
+      # whose current-context kind create switches and kind delete clears.
+      - name: kind kubeconfig guard
+        run: bash scripts/kind-kubeconfig-validate.sh
       # w3/042: every scheduled workflow declares a drift window, so a new
       # probe cannot go silently unwatched.
       - name: CI schedule-drift windows
@@ -230,6 +234,7 @@ jobs:
           scripts/ops/fetch-app-kubeconfig.test.sh
           scripts/ops/lib/ssh-hostkey.sh scripts/ops/lib/curl-auth.sh scripts/ops/curl-auth.test.sh scripts/ops/ssh-hostkey.test.sh
           scripts/secret-argv-validate.sh scripts/secret-argv-validate.test.sh
+          scripts/kind-kubeconfig-validate.sh scripts/kind-kubeconfig-validate.test.sh
           scripts/ops/wait-capi-rollout.sh scripts/ops/wait-capi-rollout.test.sh
           scripts/ops/primary-ip-headroom.sh scripts/ops/primary-ip-headroom.test.sh scripts/verify-substrate.sh
           scripts/ops/verify-sandbox-isolation-live.sh scripts/ops/verify-sandbox-isolation-live.test.sh

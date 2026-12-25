@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Self-test for kind-kubeconfig-validate.sh against throwaway repositories.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+validator="$PWD/scripts/kind-kubeconfig-validate.sh"
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+fail() {
+  echo "FAIL: $*"
+  exit 1
+}
+# The fixtures spell the command through printf so this file never matches.
+create=$(printf 'kind %s cluster' create)
+
+repo() {
+  rm -rf "$work/repo"
+  mkdir -p "$work/repo/scripts"
+  git -C "$work/repo" init -q
+  printf '%s\n' "$@" > "$work/repo/scripts/matrix.sh"
+  git -C "$work/repo" add scripts/matrix.sh
+  git -C "$work/repo" -c user.name=t -c user.email=t@example.invalid commit -qm fixture
+}
+check() { KIND_KUBECONFIG_ROOT="$work/repo" bash "$validator" "$@" 2> "$work/err"; }
+
+repo '#!/usr/bin/env bash' "$create --name x --config=- <<'YAML'"
+if check; then fail "a create into the user's kubeconfig passed"; fi
+grep -qF "scripts/matrix.sh:2:" "$work/err" || fail "the hit was not named as file:line"
+
+repo '#!/usr/bin/env bash' "$create --name x --kubeconfig \"\$work/kubeconfig\""
+check || fail "a create with --kubeconfig failed: $(cat "$work/err")"
+
+repo '#!/usr/bin/env bash' 'export KUBECONFIG="$HOME/.cache/bex-kind/x.kubeconfig"' "$create --name x"
+check || fail "a create after export KUBECONFIG failed: $(cat "$work/err")"
+
+repo '#!/usr/bin/env bash' "$create --name x" 'export KUBECONFIG=late'
+if check; then fail "an export after the create passed"; fi
+
+repo '#!/usr/bin/env bash' "# $create --name x"
+check || fail "a comment failed"
+
+repo '#!/usr/bin/env python3' 'run("kind", "create", "cluster", "--name", name)'
+if check; then fail "a Python create into the user's kubeconfig passed"; fi
+
+# A tree-ish reads that commit, not the working tree.
+repo '#!/usr/bin/env bash' "$create --name x --kubeconfig k"
+printf '%s\n' "$create --name x" > "$work/repo/scripts/matrix.sh"
+check HEAD || fail "HEAD's clean file failed on a dirty working tree"
+if check; then fail "the dirty working tree passed"; fi
+
+echo "PASS: kind-kubeconfig-validate refuses a kind create cluster into the user's kubeconfig"

@@ -79,6 +79,10 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 CLUSTER_NAME=${CLUSTER_NAME:-bex-sbx-broker}
 CONTEXT="kind-${CLUSTER_NAME}"
+# The cluster's kubeconfig stays out of the user's ~/.kube/config (why:
+# scripts/kind-kubeconfig-validate.sh); KEEP_CLUSTER and REUSE_CLUSTER find it here.
+export KUBECONFIG="${BEX_KIND_KUBECONFIG:-${XDG_CACHE_HOME:-$HOME/.cache}/bex-kind/${CLUSTER_NAME}.kubeconfig}"
+mkdir -p "$(dirname "$KUBECONFIG")"
 KEEP_CLUSTER=${KEEP_CLUSTER:-0}
 REUSE_CLUSTER=${REUSE_CLUSTER:-0}
 WITHOUT_REDIRECT=${WITHOUT_REDIRECT:-0}
