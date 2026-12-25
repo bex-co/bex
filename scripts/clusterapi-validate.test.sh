@@ -509,11 +509,11 @@ selector() { echo "bex-worker-k8s-$(echo "$1" | cut -d. -f1)-$(echo "$1" | cut -
 set_bake() {
   local dir="$1" v="$2" sel
   sel="$(selector "$v")"
-  sed -i -E "/variable \"kubernetes_version\"/,/}/ s/default[[:space:]]*=[[:space:]]*\"[^\"]+\"/default = \"$v\"/" "$dir/bex-worker.pkr.hcl"
-  sed -i -E "/variable \"kubelet_release_tag\"/,/}/ s#default[[:space:]]*=[[:space:]]*\"[^\"]+\"#default = \"bex-kubelet/v$v-cri-records.1\"#" "$dir/bex-worker.pkr.hcl"
-  sed -i -E "/variable \"image_name\"/,/}/ s/default[[:space:]]*=[[:space:]]*\"[^\"]+\"/default = \"$sel\"/" "$dir/bex-worker.pkr.hcl"
+  sed -i.bak -E "/variable \"kubernetes_version\"/,/}/ s/default[[:space:]]*=[[:space:]]*\"[^\"]+\"/default = \"$v\"/" "$dir/bex-worker.pkr.hcl"
+  sed -i.bak -E "/variable \"kubelet_release_tag\"/,/}/ s#default[[:space:]]*=[[:space:]]*\"[^\"]+\"#default = \"bex-kubelet/v$v-cri-records.1\"#" "$dir/bex-worker.pkr.hcl"
+  sed -i.bak -E "/variable \"image_name\"/,/}/ s/default[[:space:]]*=[[:space:]]*\"[^\"]+\"/default = \"$sel\"/" "$dir/bex-worker.pkr.hcl"
   printf 'KUBERNETES_VERSION=%s\nIMAGE_NAME=%s\n' "$v" "$sel" >"$dir/release.conf"
-  sed -i "s/^ARG KUBERNETES_VERSION=.*/ARG KUBERNETES_VERSION=v$v/" "$dir/framing/Dockerfile"
+  sed -i.bak "s/^ARG KUBERNETES_VERSION=.*/ARG KUBERNETES_VERSION=v$v/" "$dir/framing/Dockerfile"
 }
 # set_stage <dir> <version> <kind> [name] [file]: one workload's version, its
 # template's selector and, for the control plane, its bootstrap assertion.
@@ -580,7 +580,7 @@ printf 'KUBERNETES_VERSION=1.35.12\nIMAGE_NAME=bex-worker-k8s-1-34\n' >"$d/relea
 assert "a bake that would relabel the previous minor's selector" 1 "$d" "is not bex-worker-k8s-1-35"
 d="$(fixture hop-kubelet-behind-bake)"
 set_bake "$d" 1.35.12; set_fleet "$d" 1.34.9; set_autoscaler "$d" v1.34.5
-sed -i -E '/variable "kubelet_release_tag"/,/}/ s#default[[:space:]]*=[[:space:]]*"[^"]+"#default = "bex-kubelet/v1.34.9-cri-records.1"#' "$d/bex-worker.pkr.hcl"
+sed -i.bak -E '/variable "kubelet_release_tag"/,/}/ s#default[[:space:]]*=[[:space:]]*"[^"]+"#default = "bex-kubelet/v1.34.9-cri-records.1"#' "$d/bex-worker.pkr.hcl"
 assert "a bake that keeps the previous minor's patched kubelet" 1 "$d" "release bex-kubelet/v1.34.9-cri-records.1) does not match the baked Kubernetes v1.35.12"
 d="$(fixture hop-bootstrap-behind)"
 set_bake "$d" 1.35.12; set_fleet "$d" 1.34.9; set_autoscaler "$d" v1.34.5

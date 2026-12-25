@@ -6,7 +6,9 @@ name: containerd egress (tenant nodes)
 # this loads it from the tenant bootstrap onto a real containerd, the node
 # image's release, and checks what containerd can and cannot reach, so a change
 # to the chain, the containerd pin or the bootstrap turns red before a new node
-# boots with it. The node image is x86_64, hence ubuntu-latest.
+# boots with it. One of the pods it pulls from is on another node, behind
+# Cilium's VXLAN and WireGuard packets, as in production. The node image is
+# x86_64, hence ubuntu-latest.
 # Run on a throwaway Linux host with:
 #   bash scripts/containerd-egress-check.sh --disposable-host
 on:
@@ -47,9 +49,9 @@ jobs:
           sparse-checkout: |
             infra
             scripts
-      - name: install nftables and PyYAML
+      - name: install nftables, WireGuard's tools and PyYAML
         run: |
           sudo apt-get update -q
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends nftables python3-yaml
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends nftables python3-yaml wireguard-tools
       - name: containerd reaches public addresses and the two registry ports only
         run: bash scripts/containerd-egress-check.sh

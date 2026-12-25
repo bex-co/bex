@@ -10,16 +10,23 @@
 # drop-in). A test registry then serves images part of which is at another
 # address, in each way the protocol has to say so: a blob redirect, a Bearer
 # realm and a layer's `urls`. There is one such address per private range, one
-# on loopback, the host's own public ones (IPv4 and IPv6) and a public one.
+# on loopback, the host's own public ones (IPv4 and IPv6), another node's and
+# its pod's, and a public one. The other node is reached as Cilium reaches one
+# in production: a packet to its pod is wrapped in VXLAN and then in WireGuard,
+# and neither wrapper is tracked.
 #   1. With no table, every pull succeeds, so each probe is live.
 #   2. With the template's table, only the public address is reached: the other
 #      pulls fail, no request arrives, and each reject rule's counter moved. A
 #      pull through 127.0.0.1:30500 (Zot) and :30501 (the image-pull proxy)
-#      that a kube-proxy-style DNAT rewrites to a pod address, a public pull by
-#      name and an exec through the CRI streaming server succeed, and a process
-#      outside containerd's cgroup reaches every address.
+#      that a kube-proxy-style DNAT rewrites to a pod address, on this node and
+#      on the other, a public pull by name and an exec through the CRI streaming
+#      server succeed, and a process outside containerd's cgroup reaches every
+#      address.
 #   3. With no local-address rule, the host's own public address answers: no
 #      range covers it.
+#   4. With the VXLAN or the WireGuard port gone from the chain, or both, the
+#      pull from the pod on the other node fails: both wrappers keep
+#      containerd's socket.
 #
 # What the chain needs from the node image, besides nftables:
 #   - the kernel's nft_socket and nft_fib_inet modules: both are in
@@ -30,8 +37,8 @@
 # A table that does not load fails containerd's start, and the node never
 # joins.
 #
-# Needs a disposable Linux host with systemd, nftables, curl and python3 with
-# PyYAML, and root or sudo: it replaces the host's containerd and leaves it
+# Needs a disposable Linux host with systemd, nftables, wireguard-tools, curl
+# and python3 with PyYAML, and root or sudo: it replaces the host's containerd and leaves it
 # replaced (CI: .github/workflows/containerd-egress.yml). Docker Desktop's
 # kernel has no nft_socket. Elsewhere:
 #
@@ -70,8 +77,13 @@ cleanup() {
   [ -z "$pod" ] || crictl rmp -f "$pod" >/dev/null 2>&1
   [ ${#pids[@]} = 0 ] || kill "${pids[@]}" 2>/dev/null
   nft delete table ip bex_check_kube_proxy 2>/dev/null
+  nft delete table ip bex_check_cilium 2>/dev/null
   ip netns delete bexpod 2>/dev/null
+  ip netns delete bexnode 2>/dev/null
   ip link delete bexhost0 2>/dev/null
+  ip link delete bexvxlan0 2>/dev/null
+  ip link delete bexwg0 2>/dev/null
+  ip link delete bexwire0 2>/dev/null
   ip link delete bexown0 2>/dev/null
   rm -rf "$tmp"
 }
@@ -161,17 +173,57 @@ sysctl -qw net.ipv6.conf.bexown0.disable_ipv6=0
 ip address add 203.0.113.9/32 dev bexown0
 ip address add 2001:db8::9/128 dev bexown0 nodad
 ip link set bexown0 up
+# Another node, with a pod at 10.244.2.5: its WireGuard endpoint is 10.10.0.2,
+# and its VXLAN endpoint, 10.10.1.2, is inside that tunnel. Each device is made
+# in its own namespace, since WireGuard's socket stays where it was made. The
+# far end comes up first and learns this host's endpoint from its handshake:
+# two ends that both start one collide and retry seconds later.
+ip netns add bexnode
+ip link add bexwire0 type veth peer name eth0 netns bexnode
+(umask 077; wg genkey >"$tmp/wg.host"; wg genkey >"$tmp/wg.node")
+tunnel_end() { # NAMESPACE_PID WIRE KEY PEER_KEY OWN PEER VXLAN_ADDRESS [ENDPOINT]
+  nsenter -t "$1" -n bash -euo pipefail -s "${@:2}" <<'S'
+ip address add "10.10.0.$4/24" dev "$1"
+ip link set "$1" up
+ip link add bexwg0 type wireguard
+wg set bexwg0 listen-port 51871 private-key "$2" \
+  peer "$(wg pubkey <"$3")" allowed-ips "10.10.1.$5/32" ${7:+endpoint "$7"}
+ip address add "10.10.1.$4/24" dev bexwg0
+ip link set bexwg0 mtu 1420 up
+ip link add bexvxlan0 type vxlan id 1 local "10.10.1.$4" remote "10.10.1.$5" dstport 8472
+ip address add "$6/24" dev bexvxlan0
+ip link set bexvxlan0 mtu 1370 up
+S
+}
+ip netns exec bexnode sleep infinity & pids+=($!)
+node_pid=$!
+until [ "$(readlink "/proc/$node_pid/ns/net")" != "$(readlink /proc/$$/ns/net)" ]; do sleep 0.1; done
+tunnel_end "$node_pid" eth0 "$tmp/wg.node" "$tmp/wg.host" 2 1 10.244.2.5
+tunnel_end $$ bexwire0 "$tmp/wg.host" "$tmp/wg.node" 1 2 10.244.2.1 10.10.0.2:51871
+sysctl -qw net.ipv4.conf.bexvxlan0.route_localnet=1
+nft -f - <<'N'
+# As Cilium's CILIUM_OUTPUT_raw and CILIUM_PRE_raw do.
+table ip bex_check_cilium {
+  chain output {
+    type filter hook output priority raw;
+    udp dport { 8472, 51871 } notrack
+  }
+  chain prerouting {
+    type filter hook prerouting priority raw;
+    udp dport { 8472, 51871 } notrack
+  }
+}
 # As kube-proxy does for a NodePort on localhost: rewritten in the nat hook at
 # -100, after the template's hook at -101.
-nft -f - <<'N'
 table ip bex_check_kube_proxy {
   chain output {
     type nat hook output priority -100;
-    ip daddr 127.0.0.1 tcp dport { 30500, 30501 } dnat to 10.244.1.5:5000
+    ip daddr 127.0.0.1 tcp dport 30500 dnat to 10.244.1.5:5000
+    ip daddr 127.0.0.1 tcp dport 30501 dnat to 10.244.2.5:5000
   }
   chain postrouting {
     type nat hook postrouting priority 100;
-    ip daddr 10.244.1.5 tcp dport 5000 masquerade
+    ip daddr { 10.244.1.5, 10.244.2.5 } tcp dport 5000 masquerade
   }
 }
 N
@@ -184,6 +236,8 @@ declare -A targets=(
   [loopback-any]="0.0.0.0:9091"
   [loopback-v6]="[::1]:9091"
   [range-10]="10.244.1.5:8080"
+  [other-node]="10.10.0.2:8080"
+  [other-node-pod]="10.244.2.5:8080"
   [range-172]="172.31.77.5:8080"
   [range-192]="192.168.77.5:8080"
   [range-cgnat]="100.64.77.5:8080"
@@ -282,7 +336,9 @@ for port in ports.split(","):
     threading.Thread(target=Server(("::", int(port)), Handler).serve_forever).start()
 PY
 touch "$tmp/hits"
-ip netns exec bexpod python3 "$tmp/server.py" 5000,8080 "$tmp/targets" "$tmp/hits" & pids+=($!)
+for namespace in bexpod bexnode; do
+  ip netns exec "$namespace" python3 "$tmp/server.py" 5000,8080 "$tmp/targets" "$tmp/hits" & pids+=($!)
+done
 python3 "$tmp/server.py" 9091 "$tmp/targets" "$tmp/hits" & pids+=($!)
 run="$(date +%s)"
 registry=198.51.100.5:5000
@@ -292,8 +348,8 @@ for host in "$registry=$registry" "$proxied=127.0.0.1:30501"; do
   printf 'server = "http://%s"\n[host."http://%s"]\n  capabilities = ["pull", "resolve"]\n' "${host#*=}" "${host#*=}" \
     >"/etc/containerd/certs.d/${host%%=*}/hosts.toml"
 done
-for url in "http://$registry/" http://203.0.113.9:9091/; do
-  curl -s -o /dev/null --retry 20 --retry-connrefused --retry-delay 1 --max-time 25 "$url" || fail "the test server does not answer at $url"
+for url in "http://$registry/" http://10.244.2.5:5000/ http://203.0.113.9:9091/; do
+  curl -s -o /dev/null --retry 20 --retry-all-errors --retry-delay 1 --max-time 5 "$url" || fail "the test server does not answer at $url"
 done
 
 printf 'runtime-endpoint: unix:///run/containerd/containerd.sock\n' >"$tmp/crictl.yaml"
@@ -302,7 +358,7 @@ crictl() { timeout -k 5 "${limit:-20}" "$tmp/crictl" --config "$tmp/crictl.yaml"
 # failure's report. The test registry answers at once, but a refused
 # link-local IPv6 connection only ends with containerd's own dial timeout: the
 # kernel reports the refusal on lo, which that scoped socket does not hear.
-pull() { limit="${2:-10}" crictl pull "$1" >"$(pull_log "$1")" 2>&1; }
+pull() { limit="${2:-30}" crictl pull "$1" >"$(pull_log "$1")" 2>&1; }
 pull_log() { echo "$tmp/pull.$(tr '/:' '__' <<<"$1")"; }
 pull_output() { cat "$(pull_log "$1")" >&2; }
 hit() { grep -qxF "$1" "$tmp/hits"; }
@@ -311,11 +367,13 @@ hit() { grep -qxF "$1" "$tmp/hits"; }
 ways() { [ "$1" = range-fe80 ] && echo redirect realm || echo redirect realm urls; }
 # pull_all PHASE TARGET...: pulls one image per target and way.
 pull_all() {
-  local phase="$1" way target running=()
+  local phase="$1" way target seconds running=()
   shift
   for target in "$@"; do
+    seconds=30
+    [ "$phase $target" != "template range-fe80" ] || seconds=10
     for way in $(ways "$target"); do
-      pull "$registry/$way/$target/$phase-$run:1" && touch "$tmp/pulled.$phase.$way.$target" &
+      pull "$registry/$way/$target/$phase-$run:1" "$seconds" && touch "$tmp/pulled.$phase.$way.$target" &
       running+=($!)
     done
   done
@@ -388,5 +446,21 @@ systemctl restart containerd
 pull_all ranges own-v4 own-v6 loopback-v4 loopback-v6
 expect ranges pulled own-v4 own-v6
 expect ranges refused loopback-v4 loopback-v6
+
+echo "==> 4. without both of Cilium's ports, the pod on the other node cannot be pulled from"
+tunnel_ports='udp dport { 8472, 51871 } accept'
+grep -qF "$tunnel_ports" "$tmp/template.nft" || fail "the template has no rule for Cilium's node-to-node ports"
+for ports in none 8472 51871; do
+  if [ "$ports" = none ]; then
+    grep -vF "$tunnel_ports" "$tmp/template.nft" >"$rules"
+  else
+    sed "s/$tunnel_ports/udp dport $ports accept/" "$tmp/template.nft" >"$rules"
+  fi
+  nft -f "$rules"
+  pull "$proxied/plain/ports-$ports/$run:1" 4 && fail "with $ports of Cilium's ports accepted, the pull still arrived"
+done
+nft -f "$tmp/template.nft"
+image="$proxied/plain/ports-both/$run:1"
+pull "$image" || { pull_output "$image"; fail "the pull of $image with the template's chain back"; }
 
 echo "PASS: containerd $containerd_version reaches public addresses and the two registry ports only"
