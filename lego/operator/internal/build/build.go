@@ -234,11 +234,13 @@ const monotonicNowCommand = `if [ -r /proc/uptime ] && read -r bex_up _ < /proc/
 // (nativeStaticInstall), and Render announces the command after the install's
 // output, so there the narration waits for the install's last line,
 // nativeStaticInstallDone, which the log never shows (w8-routine/468); a step
-// that ends or fails first prints it then. Since the log is no longer the
-// transcript, bex_run writes the transcript's tail to the termination
-// message, which the failure reason and the platform-fetch classification read
-// (failureDetail). The command reaches the filter through BEX_BUILD_COMMAND,
-// never the script text.
+// that ends or fails first prints it then. An install that ends the build
+// prints nativeStaticInstallFailed instead, and the log names the install's
+// exit, never the command, which did not run (w41/m13). Since the log is no
+// longer the transcript, bex_run writes the transcript's tail to the
+// termination message, which the failure reason and the platform-fetch
+// classification read (failureDetail). The command reaches the filter through
+// BEX_BUILD_COMMAND, never the script text.
 //
 // An empty build command runs nothing, and the log reads Render's `==> Empty
 // build command; skipping build` where `==> Running build command '…'...`
@@ -413,6 +415,10 @@ bex_display() {
             fflush()
             next
           }
+          if (installing && line == "` + nativeStaticInstallFailed + `") {
+            installfailed = 1
+            next
+          }
           if (index(line, "==> ` + nativePublishMissing + `") == 1) {
             nopublish = 1
             skipped_build()
@@ -427,6 +433,13 @@ bex_display() {
       code = ""
       if (match(line, /exit code: [0-9]+/)) {
         code = substr(line, RSTART + 11, RLENGTH - 11)
+      }
+      if (n == step && installfailed) {
+        # The install ended the build before its command ran (w41/m13).
+        printf "error: ` + nativeStaticInstallVerdict + `\n", code
+        failed = 1
+        fflush()
+        next
       }
       if (n == step) {
         announce()
@@ -1531,6 +1544,7 @@ const (
 	nativeBuildCommandStep     = "build command"
 	nativeBuildEnvironmentStep = "build environment"
 	nativePublishStep          = "publish directory"
+	nativeInstallStep          = "dependency installation"
 )
 
 // failureDetail reads the failing phase and its captured output tail off the
@@ -1675,10 +1689,12 @@ func printedQuote(s string) string {
 // verdict quotes the process with Go %q, so it names the command exactly; the
 // header names it as BuildKit printed it. Any other process (a Dockerfile
 // build's own RUN) is untouched. step names the failing step: the build
-// command, or the publish directory a static site's command did not leave
-// (w8/291), whose message is then Render's sentence alone; "" for another. A
-// build with no command (w6/m782) names none: its verdict reads "the build
-// step exited with code N", the header stays BuildKit's, and step is "".
+// command, a static site's dependency installation that ended the build
+// before it (w41/m13), or the publish directory a static site's command did
+// not leave (w8/291), whose message is then Render's sentence alone; "" for
+// another. A build with no command (w6/m782) names none: its verdict reads
+// "the build step exited with code N", the header stays BuildKit's, and step
+// is "".
 func nativeCommandFailure(msg string) (rewritten, step string) {
 	msg = buildkitNativeRunStep.ReplaceAllStringFunc(msg, func(header string) string {
 		if m := buildkitNativeRunStep.FindStringSubmatch(header); strings.TrimSpace(m[1]) != "" {
@@ -1700,7 +1716,11 @@ func nativeCommandFailure(msg string) (rewritten, step string) {
 		if !ok {
 			return match
 		}
-		command = strings.TrimPrefix(command, nativeStaticInstallStep)
+		command, installs := strings.CutPrefix(command, nativeStaticInstallStep)
+		if installs && nativeStaticInstallFailedLine.MatchString(msg) {
+			step = nativeInstallStep
+			return fmt.Sprintf(nativeStaticInstallVerdict, parts[2])
+		}
 		checked := false
 		if strings.HasPrefix(command, nativePublishCheckVar+"=") {
 			if rest, ok := cutPublishCheck(command); ok {
@@ -1730,6 +1750,10 @@ func nativeCommandFailure(msg string) (rewritten, step string) {
 // nativePublishMissingLine finds the publish check's line in a transcript;
 // group 1 is Render's sentence without the narration arrow.
 var nativePublishMissingLine = regexp.MustCompile(`(?m)==> (` + regexp.QuoteMeta(nativePublishMissing) + `.*` + regexp.QuoteMeta(nativePublishMissingEnd) + `)$`)
+
+// nativeStaticInstallFailedLine finds the install step's failure line in a
+// transcript, in BuildKit's progress (`#23 1.204 …`) or its failure summary.
+var nativeStaticInstallFailedLine = regexp.MustCompile(`(?m)^(?:#[0-9]+ )?[0-9]+\.[0-9]+ ` + nativeStaticInstallFailed + `$`)
 
 // nativeCommandStep is how nativeCommandFailure renames the build command's
 // RUN step, ahead of the command it quotes.
@@ -1768,24 +1792,21 @@ func buildkitFailureSummary(msg string) string {
 		return msg
 	}
 	body := lines[open+1 : closing]
-	command, native := false, false
+	native := false
 	if len(body) > 0 && strings.HasPrefix(strings.TrimSpace(body[0]), "> [") {
-		command = strings.Contains(body[0], "] "+nativeCommandStep)
-		native = command || strings.Contains(body[0], "] "+nativeEnvRunMount)
+		native = strings.Contains(body[0], "] "+nativeCommandStep) || strings.Contains(body[0], "] "+nativeEnvRunMount)
 		body = body[1:]
 	}
-	// A native build command's output as it printed it: `QA84`, not
-	// `2.413 QA84` (w4/m324, a residual of w4/485). A Dockerfile's own step
-	// keeps BuildKit's text.
-	if command {
+	// A native build step's output as it printed it: `QA84`, not `2.413 QA84`
+	// (w4/m324, a residual of w4/485), without the static install's last
+	// line, which is for the log filter (w8-routine/468, w41/m13). A
+	// Dockerfile's own step keeps BuildKit's text.
+	if native {
 		for i, l := range body {
 			body[i] = buildkitElapsed.ReplaceAllString(l, "")
 		}
-	}
-	// The static install's last line is for the log filter (w8-routine/468).
-	if native {
 		body = slices.DeleteFunc(body, func(l string) bool {
-			return buildkitElapsed.ReplaceAllString(l, "") == nativeStaticInstallDone
+			return l == nativeStaticInstallDone || l == nativeStaticInstallFailed
 		})
 	}
 	out := append(append([]string{}, body...), lines[closing+1:]...)

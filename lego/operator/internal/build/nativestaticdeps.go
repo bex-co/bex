@@ -40,9 +40,17 @@ const (
 	// install's output, where Render's log has it (w8-routine/468). The
 	// filter drops it, and so does a failure's summary.
 	nativeStaticInstallDone = "bex-install-deps-done"
+	// nativeStaticInstallFailed is the line the step prints last instead
+	// when an install that ends the build fails, so the filter and the
+	// failure's summary name the install, not the build command, that never
+	// ran (w41/m13). Both drop it.
+	nativeStaticInstallFailed = "bex-install-deps-failed"
 	// nativeStaticInstallEnv tells the filter that the build's command step
 	// carries the install, so it waits for nativeStaticInstallDone.
 	nativeStaticInstallEnv = "BEX_BUILD_INSTALLS_DEPS"
+	// nativeStaticInstallVerdict is the verdict on an install that ended the
+	// build, a format of its exit code, in the log and the failure reason.
+	nativeStaticInstallVerdict = "dependency installation exited with code %s. Set SKIP_INSTALL_DEPS=true to install dependencies in the build command instead"
 )
 
 // nativeStaticInstallScript decides at build time, under the effective
@@ -52,26 +60,31 @@ const (
 // A package.json gets the project of the one package manager its lockfiles
 // and packageManager field name, as Render runs yarn or npm install (w8/m90):
 // an npm project (an npm lockfile, or none) with `npm install --include=dev`,
-// and a Yarn Classic one with `yarn install --production=false`, each keeping
-// a current lockfile's versions and adding the build tools a
-// NODE_ENV=production environment would otherwise omit. A project another
-// manager owns (pnpm or Bun), a Yarn 2+ project (its lockfile, or
-// packageManager naming it, which the installed Yarn 1 refuses), and one whose
-// signals name more than one manager are left to the build command, with a
-// line saying so. A Gemfile gets `bundle install` from the Ruby the resolve
-// phase adds for it (w8/m105), as Render's Jekyll quickstart builds with a bare
-// `bundle exec jekyll build`. A failed install does not fail the build: it is
+// a Yarn Classic one with `yarn install --production=false`, and a pnpm one
+// (w41/m13) with `pnpm install --prod=false`, each keeping a current
+// lockfile's versions and adding the build tools a NODE_ENV=production
+// environment would otherwise omit. pnpm also refuses a stale pnpm-lock.yaml
+// (--frozen-lockfile, given only when there is one) and runs the version
+// packageManager names, which bex's pnpm switches to. A Bun project, a Yarn 2+
+// project (its lockfile, or packageManager naming it, which the installed
+// Yarn 1 refuses), and one whose signals name more than one manager are left
+// to the build command, with a line saying so. A Gemfile gets `bundle
+// install` from the Ruby the resolve phase adds for it (w8/m105), as Render's
+// Jekyll quickstart builds with a bare `bundle exec jekyll build`.
+//
+// A failed pnpm or Yarn install ends the build, as Render's does (w41/m13):
+// its exit status is the step's and its last line nativeStaticInstallFailed.
+// A failed npm or Bundler install, which no Render log yet shows, is
 // announced, and the authored command runs as it did before automatic
-// installs, so a site that installs in its own command (a private registry,
-// custom flags) keeps working. Only this step's processes gain the image's
-// tool directories after the service's PATH; the authored command keeps its
-// PATH exactly.
+// installs. Only this step's processes gain the image's tool directories
+// after the service's PATH; the authored command keeps its PATH exactly.
 //
 // Each install opens with Render's line for its manager (w6/m786):
 // `==> Installing dependencies with npm...` (Anaxagorius/S.I.R.E.#24, 2026),
 // `==> Installing dependencies with Yarn...` and `==> Installing dependencies
-// with bundler...` (Render logs of 2019 and 2022, docs/ADR018/logs.md).
-// However it exits, its last line is nativeStaticInstallDone.
+// with bundler...` (Render logs of 2019 and 2022, docs/ADR018/logs.md), and
+// `==> Installing dependencies with pnpm...` (pnpm/pnpm#14553, 2026). Unless
+// an install ended the build, its last line is nativeStaticInstallDone.
 var nativeStaticInstallScript = `#!/bin/bash
 trap 'echo ` + nativeStaticInstallDone + `' EXIT
 case "${SKIP_INSTALL_DEPS:-}" in
@@ -79,13 +92,18 @@ case "${SKIP_INSTALL_DEPS:-}" in
 esac
 tools="${PATH:+$PATH:}/usr/local/bin:/usr/bin:/bin"
 run_install() {
-  echo "==> Installing dependencies with $1..."
+  local manager=$1
   shift
+  echo "==> Installing dependencies with $manager..."
   PATH=$tools "$@"
   local status=$?
-  if [ "$status" -ne 0 ]; then
-    echo "==> Automatic dependency installation failed (exit $status); running the build command anyway. Set SKIP_INSTALL_DEPS=true to install in the build command instead"
-  fi
+  [ "$status" -eq 0 ] && return
+  case $manager in
+    pnpm | Yarn)
+      trap 'echo ` + nativeStaticInstallFailed + `' EXIT
+      exit "$status" ;;
+  esac
+  echo "==> Automatic dependency installation failed (exit $status); running the build command anyway. Set SKIP_INSTALL_DEPS=true to install in the build command instead"
 }
 javascript() {
   local signals= managers= yarn_declared= manifest head
@@ -123,6 +141,12 @@ javascript() {
         fi
       fi
       run_install Yarn yarn install --production=false --non-interactive ;;
+    " pnpm")
+      if [ -f pnpm-lock.yaml ]; then
+        run_install pnpm pnpm install --frozen-lockfile --prod=false
+      else
+        run_install pnpm pnpm install --prod=false
+      fi ;;
     " "*" "*) skip "more than one package manager is named" ;;
     *) skip "this is a${managers} project" ;;
   esac

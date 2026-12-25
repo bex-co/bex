@@ -1,18 +1,18 @@
 # w41 · m13 — A pnpm static site gets its dependencies installed before its build command, as on Render
 
-**Worker:** worker41 **Goal:** a pnpm static site whose build command is only `pnpm build` deploys on bex as on Render. **Status:** todo
+**Worker:** worker41 **Goal:** a pnpm static site whose build command is only `pnpm build` deploys on bex as on Render. **Status:** todo (t001–t007 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | A pnpm static site installs its dependencies before the build command | 45m | — |
-| [t002](t002.md) | The install runs the pnpm version the repository names | 45m | t001 |
-| [t003](t003.md) | A failed automatic install ends the build, if Render's does | 45m | t001 |
-| [t004](t004.md) | ADR029 and ADR018 describe pnpm, and say where Bun and Yarn 2+ stand | 30m | t002, t003 |
-| [t005](t005.md) | Render parity | 30m | t004 |
-| [t006](t006.md) | Simplify | 15m | t005 |
-| [t007](t007.md) | Test coverage | 45m | t005 |
+| [t001](done/t001.md) | A pnpm static site installs its dependencies before the build command — **DONE** | 45m | — |
+| [t002](done/t002.md) | The install runs the pnpm version the repository names — **DONE** | 45m | t001 |
+| [t003](done/t003.md) | A failed automatic install ends the build, if Render's does — **DONE** | 45m | t001 |
+| [t004](done/t004.md) | ADR029 and ADR018 describe pnpm, and say where Bun and Yarn 2+ stand — **DONE** | 30m | t002, t003 |
+| [t005](done/t005.md) | Render parity — **DONE** | 30m | t004 |
+| [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 45m | t005 |
 | [t008](t008.md) | Production walk in `bex-canary` | 30m | t006, t007 |
 | [t009](t009.md) | Closeout | 10m | t008 |
 

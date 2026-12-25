@@ -223,6 +223,90 @@ fs.mkdirSync("_site", {recursive: true});
 fs.writeFileSync("_site/index.html", "<p>" + process.env.BEX_PROBE + " " + require("cross-spawn/package.json").version + " " + kept + "</p>");
 `
 
+// staticPnpmLock is staticDepsPackage's pnpm lockfile, pinning cross-spawn
+// to 7.0.3 as staticYarnLock does, so a build shows whether the install kept
+// the lockfile's versions (w41/m13).
+const staticPnpmLock = `lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    devDependencies:
+      cross-env:
+        specifier: 7.0.3
+        version: 7.0.3
+
+packages:
+
+  cross-env@7.0.3:
+    resolution: {integrity: sha512-+/HKd6EgcQCJGh2PSjZuUitQBQynKor4wrFbRg4DtAgS1aWO+gU52xpH7M9ScGgXSYmAVS9bIJ8EzuaGw0oNAw==}
+    engines: {node: '>=10.14', npm: '>=6', yarn: '>=1'}
+    hasBin: true
+
+  cross-spawn@7.0.3:
+    resolution: {integrity: sha512-iRDPJKUPVEND7dHPO8rkbOnPpyDygcDFtWjpeWNCgy8WP2rXcxXL8TskReQl6OrB2G7+UJrags1q15Fudc7G6w==}
+    engines: {node: '>= 8'}
+
+  isexe@2.0.0:
+    resolution: {integrity: sha512-RHxMLp9lnKHGHRng9QFhRCMbYAcVpn69smSGcq3f36xjgVVWThj4qqLbTLlq7Ssj8B+fIQ1EuCEGI2lKsyQeIw==}
+
+  path-key@3.1.1:
+    resolution: {integrity: sha512-ojmeN0qd+y0jszEtoY48r0Peq5dwMEkIlCOu6Q5f41lfkswXuKtYrhgoTpLnyIcHm24Uhqx+5Tqm2InSwLhE6Q==}
+    engines: {node: '>=8'}
+
+  shebang-command@2.0.0:
+    resolution: {integrity: sha512-kHxr2zZpYtdmrN1qDjrrX/Z1rR1kG8Dx+gkpK1G4eXmvXswmcE1hTWBWYUzlraYw1/yZp6YuDY77YtvbN0dmDA==}
+    engines: {node: '>=8'}
+
+  shebang-regex@3.0.0:
+    resolution: {integrity: sha512-7++dFhtcx3353uBaq8DDR4NuxBetBzC7ZQOhmTQInHEd6bSrXdiEyzCvG07Z44UYdLShWUyXt5M/yhz8ekcb1A==}
+    engines: {node: '>=8'}
+
+  which@2.0.2:
+    resolution: {integrity: sha512-BLI3Tl1TW3Pvl70l3yq3Y64i+awpwXqsGBYWkkqMtnbXgrMD+yj7rhW0kuEDxzJaYXGjEW5ogapKNMEKNMjibA==}
+    engines: {node: '>= 8'}
+    hasBin: true
+
+snapshots:
+
+  cross-env@7.0.3:
+    dependencies:
+      cross-spawn: 7.0.3
+
+  cross-spawn@7.0.3:
+    dependencies:
+      path-key: 3.1.1
+      shebang-command: 2.0.0
+      which: 2.0.2
+
+  isexe@2.0.0: {}
+
+  path-key@3.1.1: {}
+
+  shebang-command@2.0.0:
+    dependencies:
+      shebang-regex: 3.0.0
+
+  shebang-regex@3.0.0: {}
+
+  which@2.0.2:
+    dependencies:
+      isexe: 2.0.0
+`
+
+// staticPnpmBuild publishes what staticYarnBuild does for a pnpm install,
+// whose cross-spawn only cross-env can resolve.
+const staticPnpmBuild = `const fs = require("fs");
+const spawn = require.resolve("cross-spawn/package.json", {paths: [require.resolve("cross-env")]});
+const kept = fs.readFileSync("pnpm-lock.yaml", "utf8") === fs.readFileSync("committed.lock", "utf8");
+fs.mkdirSync("_site", {recursive: true});
+fs.writeFileSync("_site/index.html", "<p>" + process.env.BEX_PROBE + " " + require(spawn).version + " " + kept + "</p>");
+`
+
 // A native Node static build carries the bex install step between the env
 // loader and the exact authored command; a compute build, and a static build
 // on another runtime, are unchanged (w8/m86).
@@ -258,30 +342,38 @@ func declaringManager(t *testing.T, manager string) string {
 	return pkg
 }
 
-// The install step runs the one manager a project names, Yarn Classic
-// included, and names why it leaves any other project to the build command
-// (w8/m90). It runs the step's own bash, with recording npm and yarn first on
-// PATH, so every decision is checked without a registry or Docker.
+// The install step runs the one manager a project names, Yarn Classic and
+// pnpm included (w8/m90, w41/m13), and names why it leaves any other project
+// to the build command. A failed pnpm or Yarn install ends the step with its
+// own status, and a failed npm or Bundler one does not. It runs the step's
+// own bash, with recording npm, yarn, pnpm and bundle first on PATH, so every
+// decision is checked without a registry or Docker.
 func TestNativeStaticInstallChoosesTheManager(t *testing.T) {
 	if exec.Command("bash", "-c", "type mapfile").Run() != nil {
 		t.Skip("needs bash 4 or later, as every toolchain image has")
 	}
 	stubs, script := t.TempDir(), filepath.Join(t.TempDir(), "install-deps")
-	for _, tool := range []string{"npm", "yarn", "bundle"} {
-		must(t, os.WriteFile(filepath.Join(stubs, tool), []byte("#!/bin/sh\necho "+tool+" \"$*\" >> \"$BEX_RAN\"\n"), 0o755))
+	for _, tool := range []string{"npm", "yarn", "pnpm", "bundle"} {
+		stub := "#!/bin/sh\necho " + tool + " \"$*\" >> \"$BEX_RAN\"\n[ \"$BEX_FAIL\" != " + tool + " ] || exit 3\n"
+		must(t, os.WriteFile(filepath.Join(stubs, tool), []byte(stub), 0o755))
 	}
 	must(t, os.WriteFile(script, []byte(nativeStaticInstallScript), 0o644))
 	const (
-		npm  = "npm install --include=dev"
-		yarn = "yarn install --production=false --non-interactive"
+		npm        = "npm install --include=dev"
+		yarn       = "yarn install --production=false --non-interactive"
+		pnpm       = "pnpm install --frozen-lockfile --prod=false"
+		pnpmNoLock = "pnpm install --prod=false"
+		goesOn     = "==> Automatic dependency installation failed (exit 3); running the build command anyway"
 	)
 	berryLock := "# This file is generated by running \"yarn install\" inside your project.\n# Manual changes might be lost - proceed with caution!\n\n__metadata:\n  version: 8\n  cacheKey: 10\n"
 	for _, tc := range []struct {
 		name  string
 		skip  string // SKIP_INSTALL_DEPS, when set
+		fail  string // the tool that exits 3, when set
 		files map[string]string
 		ran   string // the install command run, or "" for none
 		log   string
+		exit  int // the step's status: 3 when a failed install ends the build
 	}{
 		{name: "no package.json", files: map[string]string{"index.html": ""}},
 		{name: "npm without a lockfile", files: map[string]string{"package.json": "{}"}, ran: npm, log: "==> Installing dependencies with npm...\n"},
@@ -299,13 +391,24 @@ func TestNativeStaticInstallChoosesTheManager(t *testing.T) {
 			log: "more than one package manager is named (package-lock.json yarn.lock)"},
 		{name: "a lockfile another manager declares against", files: map[string]string{"package.json": declaringManager(t, "pnpm@10.34.7"), "package-lock.json": "{}"},
 			log: "more than one package manager is named (package-lock.json packageManager pnpm@10.34.7)"},
-		{name: "pnpm", files: map[string]string{"package.json": "{}", "pnpm-lock.yaml": ""}, log: "this is a pnpm project (pnpm-lock.yaml)"},
+		{name: "a pnpm lockfile", files: map[string]string{"package.json": "{}", "pnpm-lock.yaml": ""}, ran: pnpm, log: "==> Installing dependencies with pnpm...\n"},
+		{name: "pnpm declared and locked", files: map[string]string{"package.json": declaringManager(t, "pnpm@9.15.9"), "pnpm-lock.yaml": ""}, ran: pnpm},
+		{name: "pnpm declared without a lockfile", files: map[string]string{"package.json": declaringManager(t, "pnpm@10.34.9")}, ran: pnpmNoLock},
+		{name: "skip true with pnpm", skip: "true", files: map[string]string{"package.json": "{}", "pnpm-lock.yaml": ""}, log: "Skipping dependency installation"},
+		{name: "pnpm and npm lockfiles", files: map[string]string{"package.json": "{}", "package-lock.json": "{}", "pnpm-lock.yaml": ""},
+			log: "more than one package manager is named (package-lock.json pnpm-lock.yaml)"},
 		{name: "Bun", files: map[string]string{"package.json": "{}", "bun.lock": ""}, log: "this is a bun project (bun.lock)"},
 		{name: "a locked Gemfile", files: map[string]string{"Gemfile": "", "Gemfile.lock": ""}, ran: "bundle install", log: "==> Installing dependencies with bundler...\n"},
-		{name: "a Gemfile beside a skipped manager", files: map[string]string{"Gemfile": "", "package.json": "{}", "pnpm-lock.yaml": ""},
-			ran: "bundle install", log: "this is a pnpm project"},
+		{name: "a Gemfile beside a skipped manager", files: map[string]string{"Gemfile": "", "package.json": "{}", "bun.lock": ""},
+			ran: "bundle install", log: "this is a bun project"},
 		{name: "a Gemfile beside npm", files: map[string]string{"Gemfile": "", "package.json": "{}"}, ran: npm + "\nbundle install", log: "==> Installing dependencies with npm...\n==> Installing dependencies with bundler...\n"},
+		{name: "a Gemfile beside pnpm", files: map[string]string{"Gemfile": "", "package.json": "{}", "pnpm-lock.yaml": ""}, ran: pnpm + "\nbundle install"},
 		{name: "skip true with a Gemfile", skip: "true", files: map[string]string{"Gemfile": "", "package.json": "{}"}, log: "Skipping dependency installation"},
+		{name: "a failed pnpm install ends the build", fail: "pnpm", files: map[string]string{"Gemfile": "", "package.json": "{}", "pnpm-lock.yaml": ""},
+			ran: pnpm, exit: 3},
+		{name: "a failed Yarn install ends the build", fail: "yarn", files: map[string]string{"package.json": "{}", "yarn.lock": staticYarnLock}, ran: yarn, exit: 3},
+		{name: "a failed npm install goes on", fail: "npm", files: map[string]string{"Gemfile": "", "package.json": "{}"}, ran: npm + "\nbundle install", log: goesOn},
+		{name: "a failed Bundler install goes on", fail: "bundle", files: map[string]string{"Gemfile": ""}, ran: "bundle install", log: goesOn},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -314,14 +417,21 @@ func TestNativeStaticInstallChoosesTheManager(t *testing.T) {
 			}
 			ranFile := filepath.Join(t.TempDir(), "ran")
 			cmd := exec.Command("bash", script)
-			cmd.Dir, cmd.Env = dir, []string{"PATH=" + stubs + ":/usr/bin:/bin", "BEX_RAN=" + ranFile}
+			cmd.Dir, cmd.Env = dir, []string{"PATH=" + stubs + ":/usr/bin:/bin", "BEX_RAN=" + ranFile, "BEX_FAIL=" + tc.fail}
 			if tc.skip != "" {
 				cmd.Env = append(cmd.Env, "SKIP_INSTALL_DEPS="+tc.skip)
 			}
-			out, err := cmd.CombinedOutput()
+			out, _ := cmd.CombinedOutput()
 			ran, _ := os.ReadFile(ranFile)
-			if err != nil || strings.TrimSpace(string(ran)) != tc.ran || !strings.Contains(string(out), tc.log) {
-				t.Fatalf("step = %v, ran %q, want %q; log lacks %q:\n%s", err, ran, tc.ran, tc.log, out)
+			if cmd.ProcessState.ExitCode() != tc.exit || strings.TrimSpace(string(ran)) != tc.ran || !strings.Contains(string(out), tc.log) {
+				t.Fatalf("step exited %d, want %d; ran %q, want %q; log lacks %q:\n%s", cmd.ProcessState.ExitCode(), tc.exit, ran, tc.ran, tc.log, out)
+			}
+			last := nativeStaticInstallDone
+			if tc.exit != 0 {
+				last = nativeStaticInstallFailed
+			}
+			if !strings.HasSuffix("\n"+string(out), "\n"+last+"\n") {
+				t.Fatalf("a step that exited %d does not end with %q:\n%s", tc.exit, last, out)
 			}
 		})
 	}
@@ -395,6 +505,55 @@ func TestNativeStaticBuildAnnouncesItsCommandAfterTheInstall(t *testing.T) {
 	log, _, _ := runBuildkit(t, service, nativeRunTranscript(service, []string{"built"}, "DONE"), 0)
 	if want := rendersShellLine("Running build command 'npm run build'...") + "\nbuilt\n" + uploading; log != want {
 		t.Errorf("a service's log:\n%q\nwant:\n%q", log, want)
+	}
+}
+
+// w41/m13: a failed pnpm install ends a static site's build where Render's
+// does, before its command: the log keeps pnpm's own error and names the
+// install's exit and SKIP_INSTALL_DEPS=true, never the command, and the
+// failure reason names the dependency installation step, with pnpm's
+// status as the build's exit. A build with no command reads the same. The
+// install step's real output, run with a stand-in pnpm, goes through the
+// log filter.
+func TestNativeStaticInstallFailureEndsTheBuild(t *testing.T) {
+	if exec.Command("bash", "-c", "type mapfile").Run() != nil {
+		t.Skip("needs bash 4 or later, as every toolchain image has")
+	}
+	const refusal = ` ERR_PNPM_OUTDATED_LOCKFILE  Cannot install with "frozen-lockfile" because pnpm-lock.yaml is not up to date with <ROOT>/package.json`
+	stubs, script, src := t.TempDir(), filepath.Join(t.TempDir(), "install-deps"), t.TempDir()
+	must(t, os.WriteFile(filepath.Join(stubs, "pnpm"), []byte("#!/bin/sh\necho '"+refusal+"'\nexit 1\n"), 0o755))
+	must(t, os.WriteFile(script, []byte(nativeStaticInstallScript), 0o644))
+	must(t, os.WriteFile(filepath.Join(src, "package.json"), []byte("{}"), 0o644))
+	must(t, os.WriteFile(filepath.Join(src, "pnpm-lock.yaml"), nil, 0o644))
+	cmd := exec.Command("bash", script)
+	cmd.Dir, cmd.Env = src, []string{"PATH=" + stubs + ":/usr/bin:/bin"}
+	out, err := cmd.CombinedOutput()
+	if code := cmd.ProcessState.ExitCode(); code != 1 {
+		t.Fatalf("install step = %v, exit %d, want pnpm's 1:\n%s", err, code, out)
+	}
+	output := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
+	verdict := "dependency installation exited with code 1. Set SKIP_INSTALL_DEPS=true to install dependencies in the build command instead"
+	for _, command := range []string{"pnpm build", ""} {
+		o := publishCheckOptions("dist")
+		o.Runtime, o.BuildCommand = "node", command
+		log, message, exit := runBuildkit(t, o, nativeRunTranscript(o, output, "1"), 1)
+		if want := "==> Installing dependencies with pnpm...\n" + refusal + "\nerror: " + verdict + "\n"; exit == 0 || log != want {
+			t.Fatalf("command %q: exit %d, log:\n%q\nwant:\n%q", command, exit, log, want)
+		}
+		obs := failedBuildkit(t, o, exit, message)
+		if obs.FailedStep != nativeInstallStep || obs.Tail != "==> Installing dependencies with pnpm...\n"+refusal+"\nerror: "+verdict ||
+			obs.ExitCode == nil || *obs.ExitCode != 1 {
+			t.Errorf("command %q: FailedStep, Tail, ExitCode = %q, %q, %v; want the install's step, pnpm's output and its status", command, obs.FailedStep, obs.Tail, obs.ExitCode)
+		}
+	}
+	// The command's own failure after an install that went through is still
+	// the command's.
+	o := publishCheckOptions("dist")
+	o.Runtime, o.BuildCommand = "node", "pnpm build"
+	ran := []string{"==> Installing dependencies with pnpm...", "Done in 1s", nativeStaticInstallDone, "boom"}
+	_, message, exit := runBuildkit(t, o, nativeRunTranscript(o, ran, "1"), 1)
+	if obs := failedBuildkit(t, o, exit, message); obs.FailedStep != nativeBuildCommandStep || !strings.HasSuffix(obs.Tail, "boom\nerror: build command 'pnpm build' exited with code 1") {
+		t.Errorf("FailedStep, Tail = %q, %q; want the build command's", obs.FailedStep, obs.Tail)
 	}
 }
 
@@ -561,13 +720,16 @@ func TestNativeStaticInstallReportsAuditAndFunding(t *testing.T) {
 }
 
 // TestNativeStaticBuildRunsTheInstallStep is the static install step's
-// execution gate: the generated static image installs an npm (w8/m86) or Yarn
-// Classic (w8/m90) project's dependencies, devDependencies included whatever
-// NODE_ENV, and a Gemfile project's gems with the Ruby it selects (w8/m105),
-// before the unchanged build command — Render's Jekyll quickstart included;
-// SKIP_INSTALL_DEPS=true leaves installing to the build command; another
-// manager's project and a project with no package.json keep their former
-// behavior. Opt-in: needs Docker and network for npm and RubyGems.
+// execution gate: the generated static image installs an npm (w8/m86), Yarn
+// Classic (w8/m90) or pnpm (w41/m13) project's dependencies, devDependencies
+// included whatever NODE_ENV, and a Gemfile project's gems with the Ruby it
+// selects (w8/m105), before the unchanged build command — Render's Jekyll
+// quickstart included; pnpm runs the version packageManager names and
+// refuses a stale lockfile, and a failed pnpm or Yarn install ends the build
+// before its command; SKIP_INSTALL_DEPS=true leaves installing to the build
+// command; another manager's project and a project with no package.json keep
+// their former behavior. Opt-in: needs Docker and network for npm and
+// RubyGems.
 func TestNativeStaticBuildRunsTheInstallStep(t *testing.T) {
 	if os.Getenv("BEX_BUILDKIT_INTEGRATION") == "" {
 		t.Skip("set BEX_BUILDKIT_INTEGRATION=1 to build the generated image")
@@ -575,10 +737,20 @@ func TestNativeStaticBuildRunsTheInstallStep(t *testing.T) {
 	withLock := map[string]string{"package.json": staticDepsPackage, "package-lock.json": staticDepsLock, "build.js": staticDepsBuild}
 	withYarnLock := map[string]string{"package.json": staticDepsPackage, "yarn.lock": staticYarnLock, "committed.lock": staticYarnLock, "build.js": staticYarnBuild}
 	const yarnBuilt = "<p>built 7.0.3 true</p>"
-	ruby33, _ := nativeToolchains[nativeRubyRuntime].find("3.3")
+	withPnpm := func(manager string) map[string]string {
+		src := map[string]string{"package.json": staticDepsPackage, "pnpm-lock.yaml": staticPnpmLock, "committed.lock": staticPnpmLock, "build.js": staticPnpmBuild}
+		if manager != "" {
+			src["package.json"] = declaringManager(t, manager)
+		}
+		return src
+	}
+	stalePnpm := withPnpm("")
+	stalePnpm["package.json"] = strings.Replace(staticDepsPackage, `"cross-env": "7.0.3"`, `"cross-env": "7.0.3",`+"\n    \"is-number\": \"7.0.0\"", 1)
+	const pnpmBuilt = "<p>built 7.0.3 true</p>"
 	gems := map[string]string{"Gemfile": staticGemfile, "Gemfile.lock": staticGemfileLock, "committed.lock": staticGemfileLock,
 		"build.rb": staticGemBuild, ".ruby-version": "3.3.5\n"}
-	gemsBuilt := "<p>13.2.1 3.1.8 0.3 UTF-8 " + ruby33.version + " true</p>"
+	// The exact release .ruby-version names (w8/m91).
+	gemsBuilt := "<p>13.2.1 3.1.8 0.3 UTF-8 3.3.5 true</p>"
 	rubyDefault, _ := nativeToolchains[nativeRubyRuntime].find(nativeToolchains[nativeRubyRuntime].defaultLine)
 	gemsDefault := maps.Clone(gems)
 	delete(gemsDefault, ".ruby-version")
@@ -593,6 +765,7 @@ func TestNativeStaticBuildRunsTheInstallStep(t *testing.T) {
 		wantIn                 string // instead, a string the published index carries
 		log                    string // a line the build log must carry
 		fails                  string // a failing build's own error, when not cross-env's 127
+		installFails           bool   // the install ended the build before its command
 	}{
 		{name: "locked npm project", command: "npm run build", src: withLock, want: "<p>built</p>", log: "audited 8 packages"},
 		{name: "NODE_ENV production keeps build tools", command: "npm run build", env: map[string]string{"NODE_ENV": "production"}, src: withLock, want: "<p>built</p>"},
@@ -620,11 +793,29 @@ func TestNativeStaticBuildRunsTheInstallStep(t *testing.T) {
 		{name: "a failed install still runs the build command", command: "mkdir -p _site && printf ok > _site/index.html",
 			src:  map[string]string{"package.json": `{"name":"x","version":"1.0.0","dependencies":{"bex-no-such-package-m86":"1.0.0"}}`},
 			want: "ok", log: "Automatic dependency installation failed"},
+		{name: "a failed Yarn install ends the build", command: "mkdir -p _site && printf ok > _site/index.html",
+			src:   map[string]string{"package.json": `{"name":"x","version":"1.0.0","dependencies":{"bex-no-such-package-m86":"1.0.0"}}`, "yarn.lock": "# yarn lockfile v1\n"},
+			fails: "bex-no-such-package-m86", installFails: true},
 		{name: "a root publish path skips the install", command: "npm run build", publish: ".", src: withLock},
-		{name: "a narrow PATH still sees packageManager", command: "/bin/mkdir -p _site && echo skipped > _site/index.html",
+		{name: "locked pnpm project", command: "pnpm build", src: withPnpm(""), want: pnpmBuilt, log: "==> Installing dependencies with pnpm...\n"},
+		{name: "pnpm 9 under NODE_ENV production keeps build tools", command: "pnpm build", env: map[string]string{"NODE_ENV": "production"},
+			src: withPnpm("pnpm@9.15.9"), want: pnpmBuilt, log: "using pnpm v9.15.9"},
+		{name: "pnpm 11 named in packageManager", command: "pnpm build", src: withPnpm("pnpm@11.29.1"), want: pnpmBuilt, log: "using pnpm v11.29.1"},
+		// pnpm 12 records itself in the lockfile it writes, so this site has
+		// none to keep.
+		{name: "a current pnpm 12 named in packageManager", command: "pnpm build",
+			src:  map[string]string{"package.json": declaringManager(t, "pnpm@12.30.1"), "build.js": staticDepsBuild},
+			want: "<p>built</p>", log: "using pnpm v12.30.1"},
+		{name: "pnpm 12.0 refuses Render's flag", command: "pnpm build", src: withPnpm("pnpm@12.0.0"),
+			fails: "unexpected value 'false' for '--prod' found", installFails: true},
+		{name: "a stale pnpm lockfile is refused", command: "pnpm build", src: stalePnpm,
+			fails: `Cannot install with "frozen-lockfile" because pnpm-lock.yaml is not up to date`, installFails: true},
+		{name: "skip leaves pnpm to the build command", command: "pnpm build", env: map[string]string{"SKIP_INSTALL_DEPS": "true"}, src: withPnpm(""),
+			fails: "cross-env: not found"},
+		{name: "a narrow PATH still installs with pnpm", command: "/bin/mkdir -p _site && echo installed > _site/index.html",
 			env:  map[string]string{"PATH": "/nonexistent"},
 			src:  map[string]string{"package.json": `{"name":"x","version":"1.0.0","packageManager":"pnpm@10.34.7"}`},
-			want: "skipped", log: "this is a pnpm project (packageManager pnpm@10.34.7)"},
+			want: "installed", log: "using pnpm v10.34.7"},
 		{name: "a narrow PATH still installs Yarn", command: `/usr/local/bin/node -e 'process.env.BEX_PROBE = "built"; require("./build.js")'`,
 			env: map[string]string{"PATH": "/nonexistent"}, src: withYarnLock, want: yarnBuilt},
 	} {
@@ -640,6 +831,10 @@ func TestNativeStaticBuildRunsTheInstallStep(t *testing.T) {
 			if tc.fails != "" {
 				if err == nil || !strings.Contains(string(out), tc.fails) {
 					t.Fatalf("build = %v, want it to fail with %q:\n%s", err, tc.fails, out)
+				}
+				if _, step := nativeCommandFailure(string(out)); tc.installFails != (step == nativeInstallStep) ||
+					tc.installFails && strings.Contains(string(out), nativeStaticInstallDone) {
+					t.Fatalf("failed step %q, want the install's: %v, and its command never run:\n%s", step, tc.installFails, out)
 				}
 				return
 			}
