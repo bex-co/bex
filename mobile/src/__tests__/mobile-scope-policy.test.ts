@@ -94,7 +94,7 @@ const allowedGraphqlOperations: Record<string, string> = {
   MobileCancelAgentSession:
     "mutation|id|cancelAgentSession,canceledAt,id,phase,status",
   MobileCreateAgentSession:
-    "mutation|agentConfig,branch,ownerId,repo|branch,createAgentSession,createdAt,id,phase,repo,status",
+    "mutation|agentConfig,branch,idempotencyKey,ownerId,repo|branch,createAgentSession,createdAt,id,phase,repo,status",
   MobileDatabaseActions:
     "query|id,ownerId|action,databaseActions,outcome,precondition,reason",
   MobileCancelCronRun:

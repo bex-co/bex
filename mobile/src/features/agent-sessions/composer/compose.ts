@@ -75,6 +75,29 @@ export function buildCreateVariables(
   };
 }
 
+export interface KeyedCreateVariables extends CreateAgentSessionVariables {
+  idempotencyKey: string;
+}
+
+// What a confirmation sends: the last create again while the form still asks
+// for the same session, else `next` under a new key. The server answers a key
+// it has seen with the session it started (ADR094 D4), so a second try after a
+// lost answer starts no second one. The branch stays with its key: one derived
+// from the time would make the second try another request, which is refused.
+export function keyedCreate(
+  last: KeyedCreateVariables | null,
+  next: CreateAgentSessionVariables,
+  newKey: () => string,
+): KeyedCreateVariables {
+  return last && askedFor(last) === askedFor(next)
+    ? last
+    : { ...next, idempotencyKey: newKey() };
+}
+
+function askedFor(create: CreateAgentSessionVariables): string {
+  return JSON.stringify([create.ownerId, create.repo, create.agentConfig]);
+}
+
 // An agent's model offer from the capabilities read (w10/m516): `model` is
 // what a session that names none runs, `models` what it may name — the
 // platform catalog narrowed by the workspace's admins (w10/m527), a fixed

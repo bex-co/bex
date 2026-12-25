@@ -30,7 +30,6 @@ export interface UseSafeActionResult<Data> {
   ) => void;
   dismissConfirmation: () => void;
   confirm: () => Promise<SafeActionOutcome<Data> | null>;
-  retry: () => Promise<SafeActionOutcome<Data> | null>;
   dismissOutcome: () => void;
   cancelInFlight: () => void;
 }
@@ -106,6 +105,10 @@ export function useSafeAction<Data>(
       });
       if (!accessRef.current.isCurrent(confirmedBinding, next.actionId))
         return null;
+      // The answer ends the confirmation: the dialog closes over the result,
+      // and a tap still on its way finds nothing to send again.
+      intentRef.current = null;
+      setIntent(null);
       setOutcome(result);
       return result;
     },
@@ -116,10 +119,6 @@ export function useSafeAction<Data>(
     return current
       ? execute(current.confirmed ? current : confirmSafeAction(current))
       : Promise.resolve(null);
-  }, [execute]);
-  const retry = useCallback(() => {
-    const current = intentRef.current;
-    return current?.confirmed ? execute(current) : Promise.resolve(null);
   }, [execute]);
   const dismissOutcome = useCallback(() => setOutcome(null), []);
   const cancelInFlight = useCallback(() => {
@@ -134,7 +133,6 @@ export function useSafeAction<Data>(
     requestConfirmation,
     dismissConfirmation,
     confirm,
-    retry,
     dismissOutcome,
     cancelInFlight,
   };

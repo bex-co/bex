@@ -1,5 +1,6 @@
 import { ScreenToolbar } from "@/components/screen-toolbar";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { randomUUID } from "expo-crypto";
 import { useMutation, useQuery } from "@apollo/client/react";
 import {
   ActivityIndicator,
@@ -56,12 +57,14 @@ import {
 import {
   buildCreateVariables,
   canSubmit,
+  keyedCreate,
   modelControl,
   sentChoice,
   shortModel,
   templateControl,
   templateLabel,
   type ComposerFields,
+  type KeyedCreateVariables,
 } from "./compose";
 import {
   loadRepoFrequency,
@@ -223,15 +226,19 @@ export function SessionComposer({ onClose }: { onClose: () => void }) {
       t("agentSessions.composer.sandboxOption", parts),
     );
 
+  const lastCreate = useRef<KeyedCreateVariables | null>(null);
   const submit = useSafeAction<{ id: string }>({
     operation: async () => {
-      const result = await createSession({
-        variables: buildCreateVariables(ownerId, {
+      lastCreate.current = keyedCreate(
+        lastCreate.current,
+        buildCreateVariables(ownerId, {
           ...fields,
           model: sentChoice(modelChoice),
           template: sentChoice(sandboxChoice),
         }),
-      });
+        randomUUID,
+      );
+      const result = await createSession({ variables: lastCreate.current });
       const id = result.data?.createAgentSession?.id ?? null;
       if (!id) throw new Error("no session id");
       setCreatedId(id);

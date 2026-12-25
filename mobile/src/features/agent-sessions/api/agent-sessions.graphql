@@ -51,13 +51,17 @@ query MobileAgentRepos($ownerId: String!) {
   }
 }
 
+# The server answers a create whose `idempotencyKey` it has already seen with
+# the session that key started (ADR094 D4).
 mutation MobileCreateAgentSession(
+  $idempotencyKey: String!
   $ownerId: String!
   $repo: String!
   $branch: String!
   $agentConfig: AgentSessionConfigInput!
 ) {
   createAgentSession(
+    idempotencyKey: $idempotencyKey
     ownerId: $ownerId
     repo: $repo
     branch: $branch

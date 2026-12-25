@@ -2452,6 +2452,13 @@ const {
 const restricted = () => translate("access.restrictedTitle");
 const inputs = (f) =>
   f.root.container.queryAll((node) => node.type === "TextInput");
+/** Where the session composer takes the task. */
+const taskInput = (f) =>
+  inputs(f).find(
+    (node) =>
+      node.props.placeholder ===
+      translate("agentSessions.composer.promptPlaceholder"),
+  );
 const operations = (f) =>
   f.requests.map(({ operation }) => operation.operationName);
 /** Leaves the app and returns, up to the re-check's first request. */
@@ -2784,12 +2791,6 @@ test("a check that fails covers the screen, and a later one gives it back", asyn
 
 test("a task typed in the session composer survives leaving the app", async () => {
   const f = await fixture(() => React.createElement(SessionsListScreen));
-  const taskInput = () =>
-    inputs(f).find(
-      (node) =>
-        node.props.placeholder ===
-        translate("agentSessions.composer.promptPlaceholder"),
-    );
   try {
     await f.reply("MobileWorkspaces", workspaceData());
     await f.reply("MobileViewerCapabilities", capabilityData());
@@ -2813,12 +2814,12 @@ test("a task typed in the session composer survives leaving the app", async () =
     });
     await replyNotification(f, "MobileAgentRepos", { repos: [] });
     await React.act(async () =>
-      taskInput().props.onChangeText("fix the flaky test"),
+      taskInput(f).props.onChangeText("fix the flaky test"),
     );
     await leaveAndReturn(f);
-    assert.equal(taskInput().props.value, "fix the flaky test");
+    assert.equal(taskInput(f).props.value, "fix the flaky test");
     await f.reply("MobileWorkspaceAccess", accessData());
-    assert.equal(taskInput().props.value, "fix the flaky test");
+    assert.equal(taskInput(f).props.value, "fix the flaky test");
     assert.deepEqual(operations(f), [
       "MobileAgentSessionCapabilities",
       "MobileAgentRepos",
@@ -4955,17 +4956,8 @@ const agentSetup = () => ({
     defaultTemplate: null,
   },
 });
-test("the composer reads nothing unconfirmed, keeps its form, and reads once when access returns", async (t) => {
-  const app = await openApp(t);
-  const { f } = app;
-  const setup = ["MobileAgentRepos", "MobileAgentSessionCapabilities"];
-  const ofSetup = () => app.asked().filter((name) => setup.includes(name));
-  const task = () =>
-    inputs(f).find(
-      (node) =>
-        node.props.placeholder ===
-        translate("agentSessions.composer.promptPlaceholder"),
-    );
+/** Opens the session composer of a workspace that has one repository. */
+async function openComposer(app) {
   app.answers.MobileAgentSessionCapabilities = agentSetup;
   app.answers.MobileAgentRepos = () => ({
     repos: [
@@ -4977,11 +4969,19 @@ test("the composer reads nothing unconfirmed, keeps its form, and reads once whe
       },
     ],
   });
+  await app.tab("sessions");
+  await app.run(1);
+  await press(app.f, translate("agentSessions.composer.new"));
+  await app.answer();
+}
+test("the composer reads nothing unconfirmed, keeps its form, and reads once when access returns", async (t) => {
+  const app = await openApp(t);
+  const { f } = app;
+  const setup = ["MobileAgentRepos", "MobileAgentSessionCapabilities"];
+  const ofSetup = () => app.asked().filter((name) => setup.includes(name));
+  const task = () => taskInput(f);
   try {
-    await app.tab("sessions");
-    await app.run(1);
-    await press(f, translate("agentSessions.composer.new"));
-    await app.answer();
+    await openComposer(app);
     assert.deepEqual(ofSetup(), setup);
     await React.act(async () => task().props.onChangeText("fix it"));
 
@@ -5015,6 +5015,123 @@ test("the composer reads nothing unconfirmed, keeps its form, and reads once whe
     assert.ok(
       treeText(f.root).includes(`${translate("workspace.current")}: tea-a`),
     );
+  } finally {
+    await app.close();
+  }
+});
+
+/** Confirms the typed task, and hands back the one create that was sent. */
+async function confirmSession(f) {
+  await press(f, translate("agentSessions.composer.submit"));
+  const confirm = action(f, translate("safeActions.confirm")).props.onPress;
+  await React.act(async () => {
+    confirm();
+    confirm();
+  });
+  const creates = pendingReads(f, "MobileCreateAgentSession");
+  assert.equal(creates.length, 1);
+  return { confirm, variables: creates[0].operation.variables };
+}
+const sessionCreated = (id) => ({
+  createAgentSession: {
+    __typename: "AgentSession",
+    id,
+    repo: "acme/web",
+    branch: "bex-agent/fix-it",
+    phase: "pending",
+    status: "pending",
+    createdAt: "2026-12-21T00:00:00Z",
+  },
+});
+const timedOut = () => new TypeError("Network request timed out");
+
+test("the answer to a new session closes its confirmation and shows the result, and one create is sent", async (t) => {
+  const create = "MobileCreateAgentSession";
+  for (const [feedback, answer] of [
+    [
+      "acceptedUnverified",
+      (f) => replyNotification(f, create, sessionCreated("ags-a")),
+    ],
+    [
+      "failed",
+      (f) => refuse(f, create, new TypeError("Network request failed")),
+    ],
+    ["timeoutUnknown", (f) => refuse(f, create, timedOut())],
+  ]) {
+    const app = await openApp(t);
+    const { f } = app;
+    try {
+      await openComposer(app);
+      await React.act(async () => taskInput(f).props.onChangeText("fix it"));
+      const { confirm } = await confirmSession(f);
+      assert.ok(action(f, translate("safeActions.pending")), feedback);
+
+      await React.act(async () => {
+        await answer(f);
+        await new Promise(setImmediate);
+        // A second tap, before the answer is drawn.
+        confirm();
+      });
+      assert.deepEqual(pendingReads(f, create), [], feedback);
+      // The composer itself is the modal that stays.
+      assert.equal(modals(f), 1, feedback);
+      assert.equal(action(f, translate("safeActions.pending")), undefined);
+      assert.equal(action(f, translate("safeActions.confirm")), undefined);
+      const shown = treeText(f.root);
+      assert.ok(
+        shown.includes(translate(`safeActions.feedback.${feedback}`)),
+        feedback,
+      );
+      assert.equal(
+        shown.includes(translate("agentSessions.composer.submitted")),
+        feedback === "acceptedUnverified",
+      );
+    } finally {
+      await app.close();
+    }
+  }
+});
+
+test("a task confirmed again after a timeout is the same create, and a changed one is a new create", async (t) => {
+  let keys = 0;
+  t.mock.method(
+    adapters["expo-crypto"],
+    "randomUUID",
+    () => `key-${(keys += 1)}`,
+  );
+  const app = await openApp(t);
+  const { f } = app;
+  const send = async (task) => {
+    await React.act(async () => taskInput(f).props.onChangeText(task));
+    const { variables } = await confirmSession(f);
+    return variables;
+  };
+  const timeOut = async () => {
+    await refuse(f, "MobileCreateAgentSession", timedOut());
+    // A branch that comes from the time would be another one now.
+    await app.run(2);
+  };
+  try {
+    await openComposer(app);
+    const first = await send("修复登录问题");
+    assert.ok(first.idempotencyKey);
+    assert.match(first.branch, /^bex-agent\/session-/);
+    await timeOut();
+    assert.deepEqual(await send("修复登录问题"), first);
+    await timeOut();
+
+    const changed = await send("修复注册问题");
+    assert.notEqual(changed.idempotencyKey, first.idempotencyKey);
+    assert.notEqual(changed.branch, first.branch);
+    await timeOut();
+    assert.deepEqual(await send("修复注册问题"), changed);
+    await replyNotification(
+      f,
+      "MobileCreateAgentSession",
+      sessionCreated("ags-first"),
+    );
+    await press(f, translate("agentSessions.composer.openSession"));
+    assert.deepEqual(routes, ["/sessions/ags-first"]);
   } finally {
     await app.close();
   }

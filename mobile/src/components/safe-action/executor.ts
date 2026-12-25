@@ -347,9 +347,10 @@ export class SafeActionExecutor {
           feedback,
           retryIdentity: intent.retryIdentity,
           error,
-          // The current GraphQL mutations do not accept an idempotency key.
-          // A timeout may have committed, so reconciliation must precede any
-          // new confirmation instead of blindly replaying the mutation.
+          // Most of these mutations take no idempotency key (the create of an
+          // agent session does). A timeout may have committed, so
+          // reconciliation must precede any new confirmation instead of
+          // blindly replaying the mutation.
           canRetry: false,
         };
       }

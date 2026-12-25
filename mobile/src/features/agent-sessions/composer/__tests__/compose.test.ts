@@ -2,6 +2,7 @@ import {
   buildCreateVariables,
   canSubmit,
   deriveBranch,
+  keyedCreate,
   modelControl,
   sentChoice,
   shortModel,
@@ -121,6 +122,38 @@ describe("agent-session composer", () => {
     expect(deriveBranch("修复登录问题").startsWith("bex-agent/session-")).toBe(
       true,
     );
+  });
+
+  it("repeats the last create, key and branch included, until the form changes", () => {
+    let keys = 0;
+    const newKey = () => `key-${(keys += 1)}`;
+    const task = { ...full, prompt: "修复登录问题" };
+    const first = keyedCreate(
+      null,
+      buildCreateVariables("tea-1", task, 1700000000000),
+      newKey,
+    );
+    expect(first.idempotencyKey).toBe("key-1");
+    const later = 1700000060000;
+    expect(
+      keyedCreate(first, buildCreateVariables("tea-1", task, later), newKey),
+    ).toEqual(first);
+
+    // The server refuses a used key that comes with another request.
+    for (const [ownerId, change] of [
+      ["tea-2", {}],
+      ["tea-1", { repo: "org/api" }],
+      ["tea-1", { prompt: "修复注册问题" }],
+      ["tea-1", { agent: "codex" }],
+      ["tea-1", { model: "anthropic/claude-sonnet-5.5" }],
+      ["tea-1", { template: "agent-4c-8g" }],
+    ] as const) {
+      const next = buildCreateVariables(ownerId, { ...task, ...change }, later);
+      const sent = keyedCreate(first, next, newKey);
+      expect(sent).toEqual({ ...next, idempotencyKey: `key-${keys}` });
+      expect(sent.idempotencyKey === first.idempotencyKey).toBe(false);
+    }
+    expect(keys).toBe(7);
   });
 
   it("offers no model control on the workspace's own key", () => {
