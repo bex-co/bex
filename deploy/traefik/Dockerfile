@@ -56,6 +56,16 @@
 # gunicorn's Connection on an app's final 1xx, with Cloudflare's 520 and
 # its header alone, as Render's hosts do (w8-routine/513).
 #
+# patches/0009-net-http-answer-a-request-the-server-cannot-read-as-render-s-edge-does.patch
+# reads a request as Render's Cloudflare front, nginx, reads it, in place of
+# Go's plain-text answers: Cloudflare's 400, 501 and 505 pages for a request
+# line, Host, Content-Length or transfer coding it cannot read, a page alone
+# for HTTP/0.9, and Cloudflare's empty 400 for a control byte in a value. It
+# passes on what Cloudflare passes, empty lines ahead of a request, the first
+# of several Host fields and a field line it leaves out left out, and ends
+# the connection after the front's own answers as nginx does, never waiting
+# on a body they leave unread (w8-routine/516).
+#
 # Each patch comes out once Go or Traefik lets a server give these answers
 # itself.
 #
