@@ -60,7 +60,7 @@ func TestSettingADatadogKeyTakesTheExportClass(t *testing.T) {
 		},
 		"recover": func(ctx context.Context, key *string) error {
 			name++
-			_, err := svc.Recover(ctx, "src-db", RecoverRequest{Name: "copy-" + string(rune('a'+name)), TargetTime: "2026-07-09T10:00:00Z", DatadogAPIKey: key})
+			_, err := svc.Recover(ctx, "src-db", RecoverRequest{Name: "copy-" + string(rune('a'+name)), TargetTime: new("2026-07-09T10:00:00Z"), DatadogAPIKey: key})
 			return err
 		},
 	}
@@ -82,7 +82,7 @@ func TestSettingADatadogKeyTakesTheExportClass(t *testing.T) {
 	}
 
 	// The source is monitored now: a recovery that sends no key copies it.
-	v, err := svc.Recover(oauth("claude"), "src-db", RecoverRequest{Name: "copied", TargetTime: "2026-07-09T10:00:00Z"})
+	v, err := svc.Recover(oauth("claude"), "src-db", RecoverRequest{Name: "copied", TargetTime: new("2026-07-09T10:00:00Z")})
 	if err != nil {
 		t.Fatalf("a connected app's recovery = %v", err)
 	}

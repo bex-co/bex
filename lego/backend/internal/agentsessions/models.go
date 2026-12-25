@@ -23,6 +23,7 @@ package agentsessions
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"time"
 )
 
@@ -203,7 +204,7 @@ func agentProfiles() []AgentProfile {
 
 type CreateRequest struct {
 	OwnerID         string      `json:"ownerId,omitempty"`
-	ResumeSessionID string      `json:"resumeSessionId,omitempty" jsonschema:"wake this session (ags-…) instead of creating one: a sandbox that closed starts again, and no agent turn runs; the rest of the request is then ignored"`
+	ResumeSessionID *string     `json:"resumeSessionId,omitempty" jsonschema:"wake this session (ags-…) instead of creating one: a sandbox that closed starts again, and no agent turn runs; the rest of the request is then ignored. An empty value is refused"`
 	Repo            string      `json:"repo,omitempty" jsonschema:"the GitHub repository to work on, as owner/name; omit it for a session with no repository, branch or pull request"`
 	Branch          string      `json:"branch,omitempty" jsonschema:"the branch to push to, which must start with bex-agent/ and have at most 255 characters; default bex-agent/<the session's id>. Ignored without repo"`
 	AgentConfig     AgentConfig `json:"agentConfig,omitempty" jsonschema:"which agent runs, its task, and optionally its model and sandbox; required unless resumeSessionId is sent"`
@@ -244,7 +245,7 @@ type CreateRequest struct {
 	// session of the same workspace (ADR102): the caller needs can_operate on
 	// the parent, the child's spend counts against the parent's ceiling, and it
 	// inherits (and may narrow) the parent's secrets.
-	ParentSessionID string   `json:"parentSessionId,omitempty" jsonschema:"start this session as a child of the active session with this id (same workspace; you need to be able to operate it): at most 3 levels deep and 5 live children per parent. The child's spend counts against the parent's maxSpendUSD ceiling and may not exceed what is left of it; the child inherits the parent's secrets, and secretNames may only narrow them (inline secrets are refused)"`
+	ParentSessionID *string  `json:"parentSessionId,omitempty" jsonschema:"start this session as a child of the active session with this id (same workspace; you need to be able to operate it; an empty value is refused): at most 3 levels deep and 5 live children per parent. The child's spend counts against the parent's maxSpendUSD ceiling and may not exceed what is left of it; the child inherits the parent's secrets, and secretNames may only narrow them (inline secrets are refused)"`
 	MaxSpendUSD     *float64 `json:"maxSpendUSD,omitempty" jsonschema:"a ceiling on this session's platform model spend in USD (more than 0, at most 100000); the turn fails AGENT_MODEL_SPEND_CAP_REACHED with scope session once reached. Needs the platform model route; a session on the workspace's own model key is refused AGENT_SESSION_SPEND_LIMIT_UNAVAILABLE"`
 	// Takeover makes the session take over an existing pull request. Only the
 	// PR intake sets it, for a `/bex` comment; no client surface decodes it.
@@ -261,6 +262,14 @@ type CreateRequest struct {
 	// authorized, so a caller with no access reads that refusal
 	// (w34-routine/389).
 	invalid error
+}
+
+// parent is the session to start this one under, "" for none.
+func (req *CreateRequest) parent() string {
+	if req.ParentSessionID == nil {
+		return ""
+	}
+	return strings.TrimSpace(*req.ParentSessionID)
 }
 
 // SteerRequest is a follow-up prompt turn on an existing session (ADR047 D8

@@ -62,7 +62,7 @@ func TestRecoverRotatedDatabasePreservesDefaultAndRetiresNonDefaultUsers(t *test
 		}, true)
 		seedBarmanRecoveryWindow(t, cl, "dpg-src", "2026-12-01T00:00:00Z", "2026-12-11T00:00:00Z")
 
-		v, err := svc.Recover(ctx, "dpg-src", RecoverRequest{Name: "copy", TargetTime: "2026-12-10T00:00:00Z"})
+		v, err := svc.Recover(ctx, "dpg-src", RecoverRequest{Name: "copy", TargetTime: new("2026-12-10T00:00:00Z")})
 		if err != nil {
 			t.Fatalf("Recover: %v", err)
 		}
@@ -91,7 +91,7 @@ func TestRecoverRotatedDatabasePreservesDefaultAndRetiresNonDefaultUsers(t *test
 		}, true)
 		seedBarmanRecoveryWindow(t, cl, "dpg-src", "2026-12-01T00:00:00Z", "2026-12-11T00:00:00Z")
 
-		v, err := svc.Recover(ctx, "dpg-src", RecoverRequest{Name: "copy", TargetTime: "2026-12-10T00:00:00Z"})
+		v, err := svc.Recover(ctx, "dpg-src", RecoverRequest{Name: "copy", TargetTime: new("2026-12-10T00:00:00Z")})
 		if err != nil {
 			t.Fatalf("Recover: %v", err)
 		}
@@ -122,7 +122,7 @@ func TestRecoverRotatedDatabasePreservesDefaultAndRetiresNonDefaultUsers(t *test
 		}, true)
 		seedBarmanRecoveryWindow(t, cl, "dpg-src", "2026-12-01T00:00:00Z", "2026-12-11T00:00:00Z")
 
-		v, err := svc.Recover(ctx, "dpg-src", RecoverRequest{Name: "copy", TargetTime: "2026-12-10T00:00:00Z"})
+		v, err := svc.Recover(ctx, "dpg-src", RecoverRequest{Name: "copy", TargetTime: new("2026-12-10T00:00:00Z")})
 		if err != nil {
 			t.Fatalf("Recover: %v", err)
 		}
@@ -195,7 +195,7 @@ func TestRecoverRotatedDatabasePreservesDefaultAndRetiresNonDefaultUsers(t *test
 		}, true)
 		seedBarmanRecoveryWindow(t, cl, "dpg-src", "2026-12-01T00:00:00Z", "2026-12-11T00:00:00Z")
 
-		v, err := svc.Recover(ctx, "dpg-src", RecoverRequest{Name: "copy", TargetTime: "2026-12-10T00:00:00Z"})
+		v, err := svc.Recover(ctx, "dpg-src", RecoverRequest{Name: "copy", TargetTime: new("2026-12-10T00:00:00Z")})
 		if err != nil {
 			t.Fatalf("Recover: %v", err)
 		}
@@ -233,7 +233,7 @@ func TestRecoverRotatedDatabaseCleansUpSecretOnCreateFailure(t *testing.T) {
 			return cl.Create(ctx, obj, opts...)
 		},
 	})
-	if _, err := svc.Recover(ctx, "dpg-src", RecoverRequest{Name: "copy", TargetTime: "2026-12-10T00:00:00Z"}); err == nil {
+	if _, err := svc.Recover(ctx, "dpg-src", RecoverRequest{Name: "copy", TargetTime: new("2026-12-10T00:00:00Z")}); err == nil {
 		t.Fatal("Recover succeeded despite Database create failure")
 	}
 	var secs corev1.SecretList
@@ -264,7 +264,7 @@ func TestRecoverRotatedDatabaseCleansUpSecretOnCreateFailure(t *testing.T) {
 			return cl.Delete(c, obj, opts...)
 		},
 	})
-	if _, err := svc.Recover(cancelCtx, "dpg-src", RecoverRequest{Name: "copy-cancel", TargetTime: "2026-12-10T00:00:00Z"}); err == nil {
+	if _, err := svc.Recover(cancelCtx, "dpg-src", RecoverRequest{Name: "copy-cancel", TargetTime: new("2026-12-10T00:00:00Z")}); err == nil {
 		t.Fatal("Recover succeeded despite canceled Database create")
 	}
 	secs = corev1.SecretList{}
@@ -293,7 +293,7 @@ func TestRecoverRotatedDatadogDefaultRefusesMonitoringWithoutASecret(t *testing.
 	seedBarmanRecoveryWindow(t, cl, "dpg-src", "2026-12-01T00:00:00Z", "2026-12-11T00:00:00Z")
 
 	key := datadogKey
-	_, err := svc.Recover(ctx, "dpg-src", RecoverRequest{Name: "copy", TargetTime: "2026-12-10T00:00:00Z", DatadogAPIKey: &key})
+	_, err := svc.Recover(ctx, "dpg-src", RecoverRequest{Name: "copy", TargetTime: new("2026-12-10T00:00:00Z"), DatadogAPIKey: &key})
 	if err == nil || !strings.Contains(err.Error(), "datadog") {
 		t.Fatalf("Recover = %v, want POSTGRES_DATADOG_ROLE_TAKEN", err)
 	}
@@ -313,7 +313,7 @@ func TestRecoverRotatedDatadogDefaultRefusesMonitoringWithoutASecret(t *testing.
 
 	// Without monitoring the same recovery goes ahead with the datadog default.
 	empty := ""
-	view, err := svc.Recover(ctx, "dpg-src", RecoverRequest{Name: "copy", TargetTime: "2026-12-10T00:00:00Z", DatadogAPIKey: &empty})
+	view, err := svc.Recover(ctx, "dpg-src", RecoverRequest{Name: "copy", TargetTime: new("2026-12-10T00:00:00Z"), DatadogAPIKey: &empty})
 	if err != nil {
 		t.Fatalf("Recover without Datadog: %v", err)
 	}

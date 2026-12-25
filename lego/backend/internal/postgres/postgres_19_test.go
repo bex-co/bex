@@ -253,7 +253,7 @@ func TestRecoverToNewOfA19DatabaseStaysOn19(t *testing.T) {
 	seedDatabaseSpec(t, cl, "src-19", appv1alpha1.DatabaseSpec{Plan: "basic-1gb", Version: "19"}, true)
 	seedBarmanRecoveryWindow(t, cl, "src-19", "2026-12-01T00:00:00Z", "2026-12-03T00:00:00Z")
 	ctx := context.Background()
-	v, err := svc.Recover(ctx, "src-19", RecoverRequest{Name: "copy-19", TargetTime: "2026-12-02T10:00:00Z"})
+	v, err := svc.Recover(ctx, "src-19", RecoverRequest{Name: "copy-19", TargetTime: new("2026-12-02T10:00:00Z")})
 	if err != nil {
 		t.Fatalf("Recover => %v", err)
 	}

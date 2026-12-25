@@ -316,8 +316,8 @@ type activeCronJobRun struct {
 // cancelCronJobRunArgs is Render's cancel_cron_job_run input, plus bex's
 // optional runId.
 type cancelCronJobRunArgs struct {
-	ServiceID string `json:"serviceId" jsonschema:"the cron job service id (starts with crn-), as returned by list_services"`
-	RunID     string `json:"runId,omitempty" jsonschema:"bex extension: the crr- id of one pending run to cancel, as returned by list_cron_job_runs. Omit it to cancel the run in progress, as on Render"`
+	ServiceID string  `json:"serviceId" jsonschema:"the cron job service id (starts with crn-), as returned by list_services"`
+	RunID     *string `json:"runId,omitempty" jsonschema:"bex extension: the crr- id of one pending run to cancel, as returned by list_cron_job_runs. Omit it to cancel the run in progress, as on Render; an empty value is refused"`
 }
 
 // cancelCronJobRunResult is Render's {serviceId, canceled} answer, plus the
@@ -1268,10 +1268,10 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in cancelCronJobRunArgs) (*mcp.CallToolResult, cancelCronJobRunResult, error) {
 		var run CronRunView
 		var err error
-		if in.RunID == "" {
+		if in.RunID == nil {
 			run, err = s.CancelCurrentCronRun(withMCPCronRules(ctx), in.ServiceID)
 		} else {
-			run, err = s.CancelCronRun(withMCPCronRules(ctx), in.ServiceID, in.RunID)
+			run, err = s.CancelCronRun(withMCPCronRules(ctx), in.ServiceID, *in.RunID)
 		}
 		if err != nil {
 			return nil, cancelCronJobRunResult{}, err

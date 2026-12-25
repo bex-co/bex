@@ -523,7 +523,7 @@ func TestBySessionIDVerbsHonorNamedWorkspace(t *testing.T) {
 			t.Fatal("Resume started a sandbox for tea-b session")
 		}
 		f.audit.take()
-		_, err = f.svc.Create(ctxUnnamed, CreateRequest{OwnerID: "tea-a", ResumeSessionID: f.sessB})
+		_, err = f.svc.Create(ctxUnnamed, CreateRequest{OwnerID: "tea-a", ResumeSessionID: &f.sessB})
 		assertNotInNamedWorkspace(t, "Create(ResumeSessionID)", err)
 		assertAuditDeniedOnA(t, "Create(ResumeSessionID)")
 	})

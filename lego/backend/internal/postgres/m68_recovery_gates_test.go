@@ -167,7 +167,7 @@ func TestPermittedRecoveryStillCreatesTheIntendedInstance(t *testing.T) {
 
 	out, err := svc.Recover(ctxAs("user-a"), "dpg-src", RecoverRequest{
 		Name:       "restored",
-		TargetTime: "2026-08-10T00:00:00Z",
+		TargetTime: new("2026-08-10T00:00:00Z"),
 	})
 	if err != nil {
 		t.Fatalf("permitted recovery => %v", err)

@@ -335,10 +335,11 @@ type CreateRequest struct {
 	// Env is Render's create-time `env`: injected into the sandbox, never
 	// returned by a read.
 	Env map[string]string
-	// envErr is why the caller's surface could not decode Env. Create refuses
-	// with it after authorizing, so a caller with no access never reads it
-	// and the create metrics count both refusals.
-	envErr error
+	// invalid is an argument the caller's surface could not read (an Env that
+	// does not decode, a blank sentSource name). Create refuses with it after
+	// authorizing, so a caller with no access never reads it and the create
+	// metrics count both refusals.
+	invalid error
 	// SandboxGroupID is the group to create in (Render's `sandboxGroupId`); empty
 	// means the workspace's default group.
 	SandboxGroupID string
@@ -360,6 +361,36 @@ type CreateRequest struct {
 	// workspace has none by it. A create from a snapshot mounts only these,
 	// never its source's.
 	SharedFilesystems []SandboxSharedFilesystem
+}
+
+// sentSource is the group a GraphQL or MCP create named and the image or
+// snapshot it starts from, nil where it left one out. REST's request gate
+// refuses a blank one itself.
+type sentSource struct {
+	SandboxGroupID, BuildID, BuildName, SnapshotID, SnapshotName *string
+}
+
+// request is the create the source belongs to. A blank name is refused once
+// the caller is authorized: read as left out, it started a base sandbox, or
+// one in the default group with that group's credentials (w34-routine/619).
+func (in sentSource) request() CreateRequest {
+	var req CreateRequest
+	for _, arg := range []struct {
+		sent, into           *string
+		code, field, refusal string
+	}{
+		{in.SandboxGroupID, &req.SandboxGroupID, CodeInvalidSandboxGroupID, "sandboxGroupId", "sandboxGroupId must name the group to create the sandbox in; leave it out to use the workspace's default group"},
+		{in.BuildID, &req.BuildID, CodeSandboxImageInvalid, "buildId", "buildId must name the image to start from; leave it out to start from the template's"},
+		{in.BuildName, &req.BuildName, CodeSandboxImageInvalid, "buildName", "buildName must name the image to start from; leave it out to start from the template's"},
+		{in.SnapshotID, &req.SnapshotID, CodeInvalidSnapshotID, "snapshotId", "snapshotId must name the snapshot to start from; leave it out to start from an image"},
+		{in.SnapshotName, &req.SnapshotName, CodeInvalidSnapshotName, "snapshotName", "snapshotName must name the snapshot to start from; leave it out to start from an image"},
+	} {
+		if arg.sent != nil {
+			*arg.into = *arg.sent
+			req.invalid = cmp.Or(req.invalid, core.CodedBlankArgument(arg.sent, arg.code, arg.field, arg.refusal))
+		}
+	}
+	return req
 }
 
 func (s *Service) enabled() bool { return s.Client != nil }
@@ -1036,8 +1067,8 @@ func (s *Service) create(ctx context.Context, req CreateRequest, started time.Ti
 	if err := s.Authorize(ctx, core.RelCanCreate); err != nil {
 		return Sandbox{}, err
 	}
-	if req.envErr != nil {
-		return Sandbox{}, req.envErr
+	if req.invalid != nil {
+		return Sandbox{}, req.invalid
 	}
 	ports, err := createPorts(req.ExposedPorts)
 	if err != nil {

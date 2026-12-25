@@ -85,7 +85,7 @@ func idempotencyOf(workspaceID string, req CreateRequest, output store.AgentTurn
 		Takeover int `json:"x,omitempty"`
 		// The pull request a review session reviews; omitted otherwise.
 		Review int `json:"v,omitempty"`
-	}{workspaceID, req.Repo, req.Branch, req.AgentConfig, egress, req.Title, req.Tags, req.AttachmentIDs, output.Schema, output.Required, req.MaxSpendUSD, secretNamesOf(req.SessionSecretsInput), req.Skills, req.ParentSessionID, req.ParentSessionID != "" && req.SecretNames == nil && len(req.Secrets) == 0, req.Takeover.number(), req.Review.number()})
+	}{workspaceID, req.Repo, req.Branch, req.AgentConfig, egress, req.Title, req.Tags, req.AttachmentIDs, output.Schema, output.Required, req.MaxSpendUSD, secretNamesOf(req.SessionSecretsInput), req.Skills, req.parent(), req.parent() != "" && req.SecretNames == nil && len(req.Secrets) == 0, req.Takeover.number(), req.Review.number()})
 	if err != nil {
 		return "", "", err
 	}

@@ -28,6 +28,16 @@ type CloneEnvGroupRequest struct {
 	Name          string `json:"name"`
 	OwnerID       string `json:"ownerId,omitempty"`
 	EnvironmentID string `json:"environmentId,omitempty"`
+	// invalid is an argument the caller sent blank, refused once it may read
+	// the source: read as left out, it copied the source's secrets into a
+	// workspace nobody named (w34-routine/619).
+	invalid error
+}
+
+// blankCloneOwner refuses a blank ownerId on a REST or GraphQL clone. MCP calls
+// the destination targetWorkspaceId.
+func blankCloneOwner(ownerID *string) error {
+	return core.BlankArgument(ownerID, "ownerId must name the workspace to clone into; leave it out to clone into your default workspace")
 }
 
 // CloneEnvGroup copies a consistent source snapshot entirely server-side. It
@@ -53,6 +63,9 @@ func (s *Service) CloneEnvGroup(ctx context.Context, sourceID string, req CloneE
 	// only an Admin reads them (w4/m594).
 	if err := s.authorizeReveal(ctx, source); err != nil {
 		return EnvGroupView{}, err
+	}
+	if req.invalid != nil {
+		return EnvGroupView{}, req.invalid
 	}
 	targetCtx := core.WithWorkspace(ctx, req.OwnerID)
 	if err := s.Authorize(core.WithDeferredAllowedWriteAudit(targetCtx), core.RelCanCreate); err != nil {

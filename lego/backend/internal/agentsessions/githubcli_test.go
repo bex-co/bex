@@ -652,7 +652,7 @@ func TestDispatchResolvesTheGitHubCLIBindingChain(t *testing.T) {
 	row.Phase = PhaseRunning
 	st.rows[parent.ID] = row
 	childIn := input(ptr(true))
-	childIn.ParentSessionID = parent.ID
+	childIn.ParentSessionID = &parent.ID
 	child, err := svc.Create(caller("admin"), childIn)
 	if err != nil {
 		t.Fatal(err)

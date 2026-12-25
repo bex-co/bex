@@ -299,6 +299,15 @@ func BlankArgument(v *string, refusal string) error {
 	return fmt.Errorf("%w: %s", ErrBadRequest, refusal)
 }
 
+// CodedBlankArgument is BlankArgument for a feature whose refusals carry a
+// code and name the field, so a client reads the same ones here.
+func CodedBlankArgument(v *string, code, field, refusal string) error {
+	if BlankArgument(v, refusal) == nil {
+		return nil
+	}
+	return NewBadRequestError(code, refusal, map[string]any{"field": field})
+}
+
 // constErr is a comparable string error for fixed messages (config refusals,
 // upstream "not found" summaries) — like the standard library's errors.New but
 // usable as a package-level constant.

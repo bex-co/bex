@@ -951,7 +951,7 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				return s.Recover(p.Context, p.Args["id"].(string), RecoverRequest{
 					Name:          p.Args["name"].(string),
-					TargetTime:    gqlutil.Str(p.Args, "targetTime"),
+					TargetTime:    gqlutil.StrPtr(p.Args, "targetTime"),
 					Plan:          gqlutil.Str(p.Args, "plan"),
 					Version:       gqlutil.Str(p.Args, "version"),
 					EnvironmentID: gqlutil.Str(p.Args, "environmentId"),

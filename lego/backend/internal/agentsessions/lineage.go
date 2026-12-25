@@ -85,12 +85,13 @@ type childContext struct {
 // secrets the child may take. The store re-checks the first two and the depth
 // and fan-out limits atomically when it inserts the child.
 func (s *Service) resolveParent(ctx context.Context, workspaceID string, req CreateRequest) (*childContext, error) {
-	parent, err := s.Store.GetAgentSession(ctx, req.ParentSessionID)
+	parentID := req.parent()
+	parent, err := s.Store.GetAgentSession(ctx, parentID)
 	if errors.Is(err, store.ErrNotFound) || (err == nil && parent.WorkspaceID != workspaceID) {
-		return nil, parentNotFound(req.ParentSessionID)
+		return nil, parentNotFound(parentID)
 	}
 	if err != nil {
-		return nil, mapStoreError(req.ParentSessionID, err)
+		return nil, mapStoreError(parentID, err)
 	}
 	if !slices.Contains(activeParentPhases, parent.Phase) {
 		return nil, parentNotActive(parent.ID, parent.Phase)

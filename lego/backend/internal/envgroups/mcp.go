@@ -17,10 +17,10 @@ limitations under the License.
 package envgroups
 
 import (
-	"cmp"
 	"context"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"k8s.io/utils/ptr"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/id"
@@ -66,10 +66,10 @@ type moveEnvGroupArgs struct {
 // cloneEnvGroupArgs names the destination apart from workspaceId, which binds
 // the call to the source group's workspace before the handler runs.
 type cloneEnvGroupArgs struct {
-	ID                string `json:"id" jsonschema:"source env group id (evg-...)"`
-	Name              string `json:"name" jsonschema:"new group name"`
-	TargetWorkspaceID string `json:"targetWorkspaceId,omitempty" jsonschema:"optional destination workspace id (tea-...) you can create env groups in; omit to clone into the source group's workspace. workspaceId names the source group's workspace"`
-	EnvironmentID     string `json:"environmentId,omitempty" jsonschema:"optional Environment id in the destination workspace"`
+	ID                string  `json:"id" jsonschema:"source env group id (evg-...)"`
+	Name              string  `json:"name" jsonschema:"new group name"`
+	TargetWorkspaceID *string `json:"targetWorkspaceId,omitempty" jsonschema:"optional destination workspace id (tea-...) you can create env groups in; omit to clone into the source group's workspace; an empty value is refused. workspaceId names the source group's workspace"`
+	EnvironmentID     string  `json:"environmentId,omitempty" jsonschema:"optional Environment id in the destination workspace"`
 }
 
 type setEnvGroupVarsArgs struct {
@@ -257,7 +257,8 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Description: "Clone variables and secret files server-side into a new group in the same workspace, or in targetWorkspaceId, without copying service links or returning values.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in cloneEnvGroupArgs) (*mcp.CallToolResult, mcpEnvGroup, error) {
 		return s.mcpAnswered(ctx)(s.committed(ctx)(s.CloneEnvGroup(ctx, in.ID, CloneEnvGroupRequest{
-			Name: in.Name, OwnerID: cmp.Or(in.TargetWorkspaceID, core.NamedWorkspace(ctx)), EnvironmentID: in.EnvironmentID,
+			Name: in.Name, OwnerID: ptr.Deref(in.TargetWorkspaceID, core.NamedWorkspace(ctx)), EnvironmentID: in.EnvironmentID,
+			invalid: core.BlankArgument(in.TargetWorkspaceID, "targetWorkspaceId must name the workspace to clone into; leave it out to clone into the source group's workspace"),
 		})))
 	})
 

@@ -29,6 +29,7 @@ import (
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -233,7 +234,7 @@ func TestThePlanWindowStartsAtTheNewestBackupAtOrBeforeTheFloor(t *testing.T) {
 			}
 
 			start, _ := time.Parse(time.RFC3339, tc.want)
-			if _, err := svc.Recover(context.Background(), "dpg-src", RecoverRequest{Name: "restored", TargetTime: start.Add(time.Hour).Format(time.RFC3339)}); !errors.Is(err, core.ErrPaymentRequired) {
+			if _, err := svc.Recover(context.Background(), "dpg-src", RecoverRequest{Name: "restored", TargetTime: new(start.Add(time.Hour).Format(time.RFC3339))}); !errors.Is(err, core.ErrPaymentRequired) {
 				t.Errorf("an hour after the start => %v, want it to pass the window and reach the payment gate", err)
 			}
 			if code, params := recoverOnSurface(t, svc, "REST", start.Add(-time.Second).Format(time.RFC3339)); code != "RECOVERY_TARGET_BEFORE_WINDOW" || params["earliestRecoveryTime"] != tc.want {
@@ -270,9 +271,9 @@ func TestRecoveryWithBackupsStoppedBeforeThePlanFloor(t *testing.T) {
 	if len(gate.calls) != 0 || countDatabases(t, cl) != 1 {
 		t.Fatalf("a refused recovery reached the payment gate (%v) or created a database (%d)", gate.calls, countDatabases(t, cl))
 	}
-	for _, target := range []string{pitrAgo(4 * pitrDay), pitrAgo(2 * pitrDay), ""} {
+	for _, target := range []*string{new(pitrAgo(4 * pitrDay)), new(pitrAgo(2 * pitrDay)), nil} {
 		if _, err := svc.Recover(context.Background(), "dpg-src", RecoverRequest{Name: "restored", TargetTime: target}); !errors.Is(err, core.ErrPaymentRequired) {
-			t.Errorf("target %q => %v, want it to pass the window and reach the payment gate", target, err)
+			t.Errorf("target %q => %v, want it to pass the window and reach the payment gate", ptr.Deref(target, ""), err)
 		}
 	}
 
@@ -387,9 +388,9 @@ func TestRecoverRefusesATargetOutsideThePlanWindowOnEverySurface(t *testing.T) {
 	}
 
 	svc, _, gate := pitrSource(t, pitrPlans{plan: "hobby"}, pitrAgo(30*pitrDay), pitrAgo(9*time.Hour))
-	for _, target := range []string{pitrAgo(3 * pitrDay), pitrAgo(2 * pitrDay), pitrAgo(10 * time.Minute), ""} {
+	for _, target := range []*string{new(pitrAgo(3 * pitrDay)), new(pitrAgo(2 * pitrDay)), new(pitrAgo(10 * time.Minute)), nil} {
 		if _, err := svc.Recover(context.Background(), "dpg-src", RecoverRequest{Name: "restored", TargetTime: target}); !errors.Is(err, core.ErrPaymentRequired) {
-			t.Errorf("target %q => %v, want it to pass the window and reach the payment gate", target, err)
+			t.Errorf("target %q => %v, want it to pass the window and reach the payment gate", ptr.Deref(target, ""), err)
 		}
 	}
 	if len(gate.calls) != 4 {

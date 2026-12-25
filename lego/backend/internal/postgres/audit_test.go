@@ -307,7 +307,7 @@ func TestDeferredAllowedWriteAuditRecoverAndDelete(t *testing.T) {
 
 		recovered, err := svc.Recover(ctxAsCaller(), "dpg-rec-ok", RecoverRequest{
 			Name:       "rec-ok-copy",
-			TargetTime: now.Add(-30 * time.Minute).Format(time.RFC3339),
+			TargetTime: new(now.Add(-30 * time.Minute).Format(time.RFC3339)),
 		})
 		if err != nil {
 			t.Fatalf("Recover success case: %v", err)

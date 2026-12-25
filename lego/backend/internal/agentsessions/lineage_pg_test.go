@@ -78,9 +78,13 @@ func newLineageEnv(t *testing.T) lineageEnv {
 	return lineageEnv{svc: svc, fga: fga, lc: lc, keys: keys, pg: pg, ws: ws.ID}
 }
 
+// input is a create under parentID, "" for a session with no parent.
 func (e lineageEnv) input(parentID string) CreateRequest {
 	in := createInput()
-	in.OwnerID, in.ParentSessionID = e.ws, parentID
+	in.OwnerID = e.ws
+	if parentID != "" {
+		in.ParentSessionID = &parentID
+	}
 	in.Branch = "" // each session gets its own bex-agent/<id>
 	return in
 }
@@ -232,12 +236,12 @@ func TestChildCreateIsIdempotentWithAParent(t *testing.T) {
 		t.Fatalf("a replay made %d children, want 1", n)
 	}
 	// The parent is part of the request's identity.
-	in.ParentSessionID = other.ID
+	in.ParentSessionID = &other.ID
 	if _, err := e.svc.Create(caller("alice"), in); codeOf(err) != "AGENT_SESSION_IDEMPOTENCY_KEY_REUSED" {
 		t.Fatalf("same key under another parent = %v, want AGENT_SESSION_IDEMPOTENCY_KEY_REUSED", err)
 	}
 	// A retry after the parent was canceled still returns the first child.
-	in.ParentSessionID = parent.ID
+	in.ParentSessionID = &parent.ID
 	if _, err := e.svc.Cancel(caller("alice"), parent.ID); err != nil {
 		t.Fatal(err)
 	}

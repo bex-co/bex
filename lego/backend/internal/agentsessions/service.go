@@ -683,8 +683,13 @@ func (s *Service) resolveCreateModel(ctx context.Context, workspaceID string, re
 // to yet; the client mints lazily via AttachTicket once a sandbox exists.
 func (s *Service) Create(ctx context.Context, req CreateRequest) (View, error) {
 	ctx = core.WithWorkspace(ctx, req.OwnerID)
-	if req.ResumeSessionID != "" {
-		return s.Resume(ctx, req.ResumeSessionID)
+	// A blank id is refused below, once the caller is authorized. Read as left
+	// out, it started a new session where the caller meant to wake one, or one
+	// outside the ceiling of the parent it meant (w34-routine/619).
+	blankResume := core.CodedBlankArgument(req.ResumeSessionID, "AGENT_SESSION_INPUT_INVALID", "resumeSessionId",
+		"resumeSessionId must name the session to wake; leave it out to start a new one")
+	if req.ResumeSessionID != nil && blankResume == nil {
+		return s.Resume(ctx, *req.ResumeSessionID)
 	}
 	if req.AgentConfig.GitHubCLI != nil {
 		if err := s.RequireMissingKeyGrants(ctx, core.KeyWorkspaceSettingsManage); err != nil {
@@ -698,8 +703,10 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (View, error) {
 	if err := s.Authorize(ctx, core.RelCanCreate); err != nil {
 		return View{}, err
 	}
-	if req.invalid != nil {
-		return View{}, req.invalid
+	if err := cmp.Or(req.invalid, blankResume,
+		core.CodedBlankArgument(req.ParentSessionID, "AGENT_SESSION_INPUT_INVALID", "parentSessionId",
+			"parentSessionId must name the session to start this one under; leave it out to start one with no parent")); err != nil {
+		return View{}, err
 	}
 	if !s.enabled() || !s.modelProxyEnabled() || !s.ticketEnabled() {
 		return View{}, core.ErrAgentSessionsUnavailable
@@ -714,9 +721,9 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (View, error) {
 	}
 	// A child needs can_operate on its parent as well (ADR102 D5), checked
 	// before anything about the parent is read or an idempotent replay returns.
-	req.ParentSessionID = strings.TrimSpace(req.ParentSessionID)
-	if req.ParentSessionID != "" {
-		if err := s.authorizeParent(ctx, req.ParentSessionID); err != nil {
+	parentID := req.parent()
+	if parentID != "" {
+		if err := s.authorizeParent(ctx, parentID); err != nil {
 			return View{}, err
 		}
 	}
@@ -757,7 +764,7 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (View, error) {
 		return View{}, err
 	}
 	var parent *childContext
-	if req.ParentSessionID != "" {
+	if parentID != "" {
 		if parent, err = s.resolveParent(ctx, workspaceID, req); err != nil {
 			return View{}, err
 		}
@@ -781,7 +788,7 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (View, error) {
 	// The first turn's `gh`, resolved as its mints will be (w10/m561): the
 	// session's own binding, its parent's tree and its automation.
 	githubCLIOff, err := s.githubCLIOffLevel(ctx, store.AgentSession{
-		WorkspaceID: workspaceID, Repo: req.Repo, AgentConfig: config, ParentSessionID: req.ParentSessionID, AutomationID: req.AutomationID,
+		WorkspaceID: workspaceID, Repo: req.Repo, AgentConfig: config, ParentSessionID: parentID, AutomationID: req.AutomationID,
 	}, env)
 	if err != nil {
 		return View{}, err
@@ -799,7 +806,7 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (View, error) {
 		Title:         req.Title, Tags: req.Tags,
 		MaxSpendMicroUSD: ceiling, SecretNames: secrets.names,
 		IdempotencyKey: idemKey, IdempotencyHash: idemHash,
-		AutomationID: req.AutomationID, ParentSessionID: req.ParentSessionID,
+		AutomationID: req.AutomationID, ParentSessionID: parentID,
 		CreatedBy: caller,
 		InitialAttachments: store.AgentAttachmentBinding{
 			IDs: req.AttachmentIDs, Caller: caller,
@@ -814,7 +821,7 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (View, error) {
 	if errors.Is(err, store.ErrAgentSessionAdmissionLimit) {
 		return View{}, admission.refusal(admission.limit)
 	}
-	if lineageErr := lineageRefusal(req.ParentSessionID, err); lineageErr != nil {
+	if lineageErr := lineageRefusal(parentID, err); lineageErr != nil {
 		return View{}, lineageErr
 	}
 	if errors.Is(err, store.ErrAgentSessionIdempotencyKey) {

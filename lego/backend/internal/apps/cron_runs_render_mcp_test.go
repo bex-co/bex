@@ -229,6 +229,45 @@ func TestRenderMCPCancelCronJobRunCancelsTheRunInProgress(t *testing.T) {
 	})
 }
 
+// w34-routine/619: a caller whose variable is empty sends runId "". Read as
+// left out, it stopped the run at work instead of the waiting one it meant.
+// GraphQL requires a runId, and a blank one names no run there.
+func TestCancelCronJobRunRefusesABlankRunID(t *testing.T) {
+	for _, blank := range []string{"", "   "} {
+		for surface, cancel := range map[string]func(svc *Service) string{
+			"MCP": func(svc *Service) string {
+				res := callMCPTool(t, svc, "cancel_cron_job_run", map[string]any{"serviceId": "nightly", "runId": blank})
+				if !res.IsError {
+					return ""
+				}
+				return mcpResultText(res)
+			},
+			"GraphQL": func(svc *Service) string {
+				res := graphql.Do(graphql.Params{Schema: gqlSchema(t, svc), Context: context.Background(),
+					RequestString: `mutation { cancelCronJobRun(serviceId: "nightly", runId: "` + blank + `") { id } }`})
+				if len(res.Errors) == 0 {
+					return ""
+				}
+				return res.Errors[0].Message
+			},
+		} {
+			t.Run(surface+"/"+blank, func(t *testing.T) {
+				want := map[string]string{
+					"MCP":     "runId must name the run to cancel; leave it out to cancel the run in progress",
+					"GraphQL": "was not found",
+				}[surface]
+				svc, cl := cronMCPService(cronWithRuns("nightly"))
+				if text := cancel(svc); !strings.Contains(text, want) {
+					t.Errorf("runId %q = %q, want %q", blank, text, want)
+				}
+				if app := getApp(t, cl, "nightly"); cl.patches != 0 || app.Spec.CancelRun != nil {
+					t.Errorf("a refused cancel wrote intent: %d patches, cancelRun %+v", cl.patches, app.Spec.CancelRun)
+				}
+			})
+		}
+	}
+}
+
 // TestRenderMCPCronJobNonCronAndSuspendedRefusals pins w9/m801 (w31/519):
 // both run_cron_job and cancel_cron_job_run (with and without runId) answer
 // pinned render-mcp-server's exact bare getCronJob guidance sentences on

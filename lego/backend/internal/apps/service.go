@@ -5891,7 +5891,10 @@ func (s *Service) CancelCronRun(ctx context.Context, name, runID string) (CronRu
 		return CronRunView{}, err
 	}
 	if isMCPCronRules(ctx) {
-		if err := mcpCronJobRefusal(a); err != nil {
+		// Only MCP lets runId be left out, so only there does a blank one need
+		// telling from that: it would stop the run at work (w34-routine/619).
+		if err := cmp.Or(mcpCronJobRefusal(a),
+			core.BlankArgument(&runID, "runId must name the run to cancel; leave it out to cancel the run in progress")); err != nil {
 			return CronRunView{}, err
 		}
 	}

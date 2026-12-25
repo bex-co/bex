@@ -171,7 +171,7 @@ func TestRecoverReadsBackTheSourcesRegion(t *testing.T) {
 		t.Fatal(err)
 	}
 	seedBarmanRecoveryWindow(t, cl, "src-db", "2026-07-01T00:00:00Z", "2026-07-10T00:00:00Z")
-	v, err := svc.Recover(ctx, "src-db", RecoverRequest{Name: "restored-db", TargetTime: "2026-07-09T10:00:00Z"})
+	v, err := svc.Recover(ctx, "src-db", RecoverRequest{Name: "restored-db", TargetTime: new("2026-07-09T10:00:00Z")})
 	if err != nil {
 		t.Fatalf("Recover: %v", err)
 	}
@@ -189,7 +189,7 @@ func TestRecoverOfAnUnstampedSourceReadsBackOregon(t *testing.T) {
 	svc, cl := newServicePostgresResources()
 	seedDatabaseSpec(t, cl, "legacy-db", appv1alpha1.DatabaseSpec{Plan: "basic-1gb", StorageGB: 10}, true)
 	seedBarmanRecoveryWindow(t, cl, "legacy-db", "2026-07-01T00:00:00Z", "2026-07-10T00:00:00Z")
-	v, err := svc.Recover(ctx, "legacy-db", RecoverRequest{Name: "restored-legacy", TargetTime: "2026-07-09T10:00:00Z"})
+	v, err := svc.Recover(ctx, "legacy-db", RecoverRequest{Name: "restored-legacy", TargetTime: new("2026-07-09T10:00:00Z")})
 	if err != nil {
 		t.Fatalf("Recover: %v", err)
 	}

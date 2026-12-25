@@ -21,6 +21,8 @@ import (
 	"net/http"
 	"net/url"
 
+	"k8s.io/utils/ptr"
+
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
@@ -169,10 +171,15 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		return s.DeleteEnvGroup(r.Context(), r.PathValue("id"))
 	}))
 	mux.HandleFunc("POST /v1/env-groups/{id}/clone", core.HandleJSON(http.StatusCreated, func(r *http.Request) (any, error) {
-		request, err := core.DecodeBody[CloneEnvGroupRequest](r)
+		body, err := core.DecodeBody[struct {
+			CloneEnvGroupRequest
+			OwnerID *string `json:"ownerId"` // a pointer, to tell a blank one from none
+		}](r)
 		if err != nil {
 			return nil, err
 		}
+		request := body.CloneEnvGroupRequest
+		request.OwnerID, request.invalid = ptr.Deref(body.OwnerID, ""), blankCloneOwner(body.OwnerID)
 		return s.committedRevealed(r.Context())(s.CloneEnvGroup(r.Context(), r.PathValue("id"), request))
 	}))
 	mux.HandleFunc("PATCH /v1/env-groups/{id}/contents", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {

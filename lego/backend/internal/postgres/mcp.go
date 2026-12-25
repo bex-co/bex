@@ -382,12 +382,12 @@ func (s *Service) registerLifecycleMCP(srv *mcp.Server) {
 // recoverPostgresArgs is recover_postgres' input: the source id, the new
 // instance name, and an optional PITR target time.
 type recoverPostgresArgs struct {
-	PostgresID    string `json:"postgresId" jsonschema:"the immutable source postgres id (dpg-...) to recover from"`
-	Name          string `json:"name" jsonschema:"the name of the NEW database to restore into (must differ from the source)"`
-	TargetTime    string `json:"targetTime,omitempty" jsonschema:"an RFC3339 point in time to recover to; omit to restore the latest available point"`
-	Plan          string `json:"plan,omitempty" jsonschema:"the new instance's plan, no lower a tier than the source's (get_postgres_recovery_info lists them as recoveryPlans); omit to match the source"`
-	Version       string `json:"version,omitempty" jsonschema:"must match the source database's PostgreSQL major version if supplied (omit to inherit; major-version upgrades are performed on the recovered copy afterward)"`
-	EnvironmentID string `json:"environmentId,omitempty" jsonschema:"an environment id (evm-...; legacy env-... accepted) in the target workspace; omit to default to the source database's environment"`
+	PostgresID    string  `json:"postgresId" jsonschema:"the immutable source postgres id (dpg-...) to recover from"`
+	Name          string  `json:"name" jsonschema:"the name of the NEW database to restore into (must differ from the source)"`
+	TargetTime    *string `json:"targetTime,omitempty" jsonschema:"an RFC3339 point in time to recover to; omit to restore the latest available point; an empty value is refused"`
+	Plan          string  `json:"plan,omitempty" jsonschema:"the new instance's plan, no lower a tier than the source's (get_postgres_recovery_info lists them as recoveryPlans); omit to match the source"`
+	Version       string  `json:"version,omitempty" jsonschema:"must match the source database's PostgreSQL major version if supplied (omit to inherit; major-version upgrades are performed on the recovered copy afterward)"`
+	EnvironmentID string  `json:"environmentId,omitempty" jsonschema:"an environment id (evm-...; legacy env-... accepted) in the target workspace; omit to default to the source database's environment"`
 	// DatadogAPIKey and DatadogSite are REST's recovery fields, spelled as
 	// REST spells them there (w6/m1097).
 	DatadogAPIKey *string `json:"datadogApiKey,omitempty" jsonschema:"the Datadog API key the new database reports with; omit to copy the source's, or send an empty string to copy none"`

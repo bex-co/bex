@@ -72,7 +72,7 @@ func TestRecoveredCopyIsNotEnabled(t *testing.T) {
 			}, true)
 			seedBarmanRecoveryWindow(t, cl, "src-db", "2026-07-01T00:00:00Z", "2026-07-10T00:00:00Z")
 			ctx := context.Background()
-			v, err := svc.Recover(ctx, "src-db", RecoverRequest{Name: "restored-db", TargetTime: "2026-07-09T10:00:00Z"})
+			v, err := svc.Recover(ctx, "src-db", RecoverRequest{Name: "restored-db", TargetTime: new("2026-07-09T10:00:00Z")})
 			if err != nil {
 				t.Fatalf("Recover => %v", err)
 			}

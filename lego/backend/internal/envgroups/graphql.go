@@ -385,6 +385,7 @@ func (s *Service) graphQLMutation() graphql.Fields {
 				return s.shown(p.Context)(s.CloneEnvGroup(p.Context, p.Args["id"].(string), CloneEnvGroupRequest{
 					Name: p.Args["name"].(string), OwnerID: gqlutil.Str(p.Args, "ownerId"),
 					EnvironmentID: gqlutil.Str(p.Args, "environmentId"),
+					invalid:       blankCloneOwner(gqlutil.StrPtr(p.Args, "ownerId")),
 				}))
 			},
 		},

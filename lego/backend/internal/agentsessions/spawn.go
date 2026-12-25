@@ -107,7 +107,7 @@ func (s *Service) SpawnChild(ctx context.Context, parentSessionID string, req Sp
 		OwnerID: parent.WorkspaceID, Repo: repo, Branch: req.Branch,
 		AgentConfig: AgentConfig{Agent: config.Agent, Model: config.Model, Template: config.Template, Task: req.Task},
 		Title:       req.Title, Tags: req.Tags, MaxSpendUSD: req.MaxSpendUSD,
-		ParentSessionID: parent.ID,
+		ParentSessionID: &parent.ID,
 	}
 	if req.SecretNames != nil {
 		create.SecretNames = append([]string{}, *req.SecretNames...)

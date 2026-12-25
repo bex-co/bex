@@ -303,7 +303,7 @@ func TestRecoverRefusesATargetOutsideTheRestoreWindow(t *testing.T) {
 		"before the window": "2026-06-30T23:59:59Z",
 		"in the future":     svc.Now().Add(48 * time.Hour).UTC().Format(time.RFC3339),
 	} {
-		_, err := svc.Recover(ctx, "src-db", RecoverRequest{Name: "r-" + strings.ReplaceAll(name, " ", "-"), TargetTime: target})
+		_, err := svc.Recover(ctx, "src-db", RecoverRequest{Name: "r-" + strings.ReplaceAll(name, " ", "-"), TargetTime: new(target)})
 		if !errors.Is(err, core.ErrBadRequest) {
 			t.Errorf("%s => %v, want a named ErrBadRequest", name, err)
 		}
@@ -317,7 +317,7 @@ func TestRecoverRefusesATargetOutsideTheRestoreWindow(t *testing.T) {
 	}
 
 	// After the last base backup but before now: valid (archived WAL).
-	if _, err := svc.Recover(ctx, "src-db", RecoverRequest{Name: "after-backup", TargetTime: "2026-07-12T00:00:00Z"}); err != nil {
+	if _, err := svc.Recover(ctx, "src-db", RecoverRequest{Name: "after-backup", TargetTime: new("2026-07-12T00:00:00Z")}); err != nil {
 		t.Errorf("a target past the last base backup but before now must recover: %v", err)
 	}
 }
@@ -333,7 +333,7 @@ func TestRecoverCreatesNewInstanceLeavingSourceUntouched(t *testing.T) {
 	seedBarmanRecoveryWindow(t, cl, "src-db", "2026-07-01T00:00:00Z", "2026-07-10T00:00:00Z")
 	ctx := context.Background()
 
-	v, err := svc.Recover(ctx, "src-db", RecoverRequest{Name: "restored-db", TargetTime: "2026-07-09T10:00:00Z"})
+	v, err := svc.Recover(ctx, "src-db", RecoverRequest{Name: "restored-db", TargetTime: new("2026-07-09T10:00:00Z")})
 	if err != nil {
 		t.Fatalf("Recover => %v", err)
 	}
@@ -387,7 +387,7 @@ func TestRecoverRejectsBadInput(t *testing.T) {
 		t.Errorf("recover into the source name should be ErrBadRequest, got %v", err)
 	}
 	// bad targetTime => bad request
-	if _, err := svc.Recover(ctx, "ok-db", RecoverRequest{Name: "y", TargetTime: "not-a-time"}); !errors.Is(err, core.ErrBadRequest) {
+	if _, err := svc.Recover(ctx, "ok-db", RecoverRequest{Name: "y", TargetTime: new("not-a-time")}); !errors.Is(err, core.ErrBadRequest) {
 		t.Errorf("recover with bad targetTime should be ErrBadRequest, got %v", err)
 	}
 }
@@ -1038,7 +1038,7 @@ func TestRecoverStaysInsideTheSourcesBoundary(t *testing.T) {
 			t.Fatal(err)
 		}
 		seedBarmanRecoveryWindow(t, cl, "src-db", "2026-07-01T00:00:00Z", "2026-07-10T00:00:00Z")
-		v, err := svc.Recover(ctx, "src-db", RecoverRequest{Name: "restored-db", TargetTime: "2026-07-09T10:00:00Z"})
+		v, err := svc.Recover(ctx, "src-db", RecoverRequest{Name: "restored-db", TargetTime: new("2026-07-09T10:00:00Z")})
 		if err != nil {
 			return appv1alpha1.Database{}, err
 		}
@@ -1105,7 +1105,7 @@ func TestRecoverCarriesTheSourcesDiskAndParameters(t *testing.T) {
 	}
 	seedBarmanRecoveryWindow(t, cl, "src-db", "2026-07-01T00:00:00Z", "2026-07-10T00:00:00Z")
 
-	v, err := svc.Recover(ctx, "src-db", RecoverRequest{Name: "restored-db", TargetTime: "2026-07-09T10:00:00Z"})
+	v, err := svc.Recover(ctx, "src-db", RecoverRequest{Name: "restored-db", TargetTime: new("2026-07-09T10:00:00Z")})
 	if err != nil {
 		t.Fatalf("Recover: %v", err)
 	}
@@ -1130,7 +1130,7 @@ func TestRecoverKeepsARetiredInheritedPlan(t *testing.T) {
 	svc, cl := newServicePostgresResources()
 	seedDatabaseSpec(t, cl, "src-db", appv1alpha1.DatabaseSpec{Plan: "retired-plan-x"}, true)
 	seedBarmanRecoveryWindow(t, cl, "src-db", "2026-07-01T00:00:00Z", "2026-07-10T00:00:00Z")
-	if _, err := svc.Recover(ctx, "src-db", RecoverRequest{Name: "restored-db", TargetTime: "2026-07-09T10:00:00Z"}); err != nil {
+	if _, err := svc.Recover(ctx, "src-db", RecoverRequest{Name: "restored-db", TargetTime: new("2026-07-09T10:00:00Z")}); err != nil {
 		t.Fatalf("Recover of a source on a retired plan = %v, want it recovered on that plan", err)
 	}
 }

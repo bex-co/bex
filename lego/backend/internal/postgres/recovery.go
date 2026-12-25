@@ -39,6 +39,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
@@ -150,13 +151,14 @@ type ExportURLSigner interface {
 }
 
 // RecoverRequest is the recover body: the new instance's name (required) and the
-// point in time to restore to (empty => the latest available point).
+// point in time to restore to (nil => the latest available point). A blank
+// TargetTime is refused like any other that is no time (w34-routine/619).
 type RecoverRequest struct {
-	Name          string `json:"name"`
-	TargetTime    string `json:"targetTime,omitempty"`
-	Plan          string `json:"plan,omitempty"`
-	Version       string `json:"version,omitempty"`
-	EnvironmentID string `json:"environmentId,omitempty"`
+	Name          string  `json:"name"`
+	TargetTime    *string `json:"targetTime,omitempty"`
+	Plan          string  `json:"plan,omitempty"`
+	Version       string  `json:"version,omitempty"`
+	EnvironmentID string  `json:"environmentId,omitempty"`
 	// DatadogAPIKey and DatadogSite are Render's recovery fields, spelled as
 	// its POST /recovery route spells them: each defaults to the source's, and
 	// an empty key copies none (recoveryDatadog). Judged after the source's
@@ -522,7 +524,7 @@ func (s *Service) Recover(ctx context.Context, name string, req RecoverRequest) 
 	if err != nil {
 		return PostgresView{}, err
 	}
-	target, err := core.ParseTime("targetTime", req.TargetTime)
+	target, err := core.ParseTimeArg("targetTime", req.TargetTime)
 	if err != nil {
 		return PostgresView{}, err
 	}
@@ -649,7 +651,7 @@ func (s *Service) Recover(ctx context.Context, name string, req RecoverRequest) 
 			Recovery: &appv1alpha1.DatabaseRecovery{
 				SourceDatabase:         src.Name,
 				SourceBackupServerName: sourceBackupServerName,
-				TargetTime:             req.TargetTime,
+				TargetTime:             ptr.Deref(req.TargetTime, ""),
 			},
 		},
 	}

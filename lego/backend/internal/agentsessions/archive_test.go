@@ -126,7 +126,7 @@ func TestCreateResumeOfArchivedRefused(t *testing.T) {
 	if _, err := svc.Archive(caller("alice"), id); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Create(caller("alice"), CreateRequest{ResumeSessionID: id}); !isCode(err, "AGENT_SESSION_ARCHIVED") {
+	if _, err := svc.Create(caller("alice"), CreateRequest{ResumeSessionID: &id}); !isCode(err, "AGENT_SESSION_ARCHIVED") {
 		t.Fatalf("create-resume archived = %v, want AGENT_SESSION_ARCHIVED", err)
 	}
 }

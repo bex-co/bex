@@ -336,24 +336,19 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				if raw, ok := p.Args["networkPolicy"].(map[string]any); ok {
 					policy = networkPolicyFromArgs(raw)
 				}
-				box, err := s.Create(p.Context, CreateRequest{
-					OwnerID:            gqlutil.Str(p.Args, "ownerId"),
-					Template:           gqlutil.Str(p.Args, "template"),
-					Plan:               Plan(gqlutil.Str(p.Args, "plan")),
-					Region:             gqlutil.Str(p.Args, "region"),
-					TimeoutSeconds:     gqlutil.IntPtr(p.Args, "timeoutSeconds"),
-					IdleTimeoutSeconds: gqlutil.IntPtr(p.Args, "idleTimeoutSeconds"),
-					Name:               gqlutil.Str(p.Args, "name"),
-					NetworkPolicy:      policy,
-					Env:                env,
-					envErr:             envErr,
-					SandboxGroupID:     gqlutil.Str(p.Args, "sandboxGroupId"),
-					BuildID:            gqlutil.Str(p.Args, "buildId"),
-					BuildName:          gqlutil.Str(p.Args, "buildName"),
-					SnapshotID:         gqlutil.Str(p.Args, "snapshotId"),
-					SnapshotName:       gqlutil.Str(p.Args, "snapshotName"),
-					ExposedPorts:       portsFromArgs(p.Args["exposedPorts"]),
-				})
+				req := sentSource{
+					SandboxGroupID: gqlutil.StrPtr(p.Args, "sandboxGroupId"),
+					BuildID:        gqlutil.StrPtr(p.Args, "buildId"), BuildName: gqlutil.StrPtr(p.Args, "buildName"),
+					SnapshotID: gqlutil.StrPtr(p.Args, "snapshotId"), SnapshotName: gqlutil.StrPtr(p.Args, "snapshotName"),
+				}.request()
+				req.invalid = cmp.Or(envErr, req.invalid)
+				req.OwnerID, req.Template = gqlutil.Str(p.Args, "ownerId"), gqlutil.Str(p.Args, "template")
+				req.Plan, req.Region = Plan(gqlutil.Str(p.Args, "plan")), gqlutil.Str(p.Args, "region")
+				req.TimeoutSeconds = gqlutil.IntPtr(p.Args, "timeoutSeconds")
+				req.IdleTimeoutSeconds = gqlutil.IntPtr(p.Args, "idleTimeoutSeconds")
+				req.NetworkPolicy, req.Name, req.Env = policy, gqlutil.Str(p.Args, "name"), env
+				req.ExposedPorts = portsFromArgs(p.Args["exposedPorts"])
+				box, err := s.Create(p.Context, req)
 				if err != nil {
 					return nil, err
 				}

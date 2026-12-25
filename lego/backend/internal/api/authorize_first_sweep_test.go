@@ -877,6 +877,19 @@ var authorizeFirstRows = []authorizeFirstRow{
 	{op: "MCP trigger_build_source_build", note: "w34-routine/581", call: mcpRow("trigger_build_source_build", `{"buildSourceId": "bds-d0000000000000000000", "commitId": ""}`)},
 	{op: "GQL Query.serviceEvents", note: "w34-routine/581", call: graphQLRow(`query { serviceEvents(serviceId: "web", type: "") { id } }`)},
 	{op: "MCP list_service_events", note: "w34-routine/581", call: mcpRow("list_service_events", `{"serviceId": "web", "type": ""}`)},
+	// w34-routine/619: a blank run, time, image, group, workspace or session is
+	// refused, after the caller's access.
+	{op: "MCP cancel_cron_job_run", note: "w34-routine/619", call: mcpRow("cancel_cron_job_run", `{"serviceId": "web", "runId": ""}`)},
+	{op: "GQL Mutation.recoverDatabase", note: "w34-routine/619", call: graphQLRow(`mutation { recoverDatabase(id: "dpg-d0000000000000000000", name: "copy", targetTime: "") { id } }`)},
+	{op: "MCP recover_postgres", note: "w34-routine/619", call: mcpRow("recover_postgres", `{"postgresId": "dpg-d0000000000000000000", "name": "copy", "targetTime": ""}`)},
+	{op: "GQL Mutation.createSandbox", note: "w34-routine/619", call: graphQLRow(`mutation { createSandbox(snapshotId: "", sandboxGroupId: "") { id } }`)},
+	{op: "MCP spawn_sandbox", note: "w34-routine/619", call: mcpRow("spawn_sandbox", `{"buildId": "", "sandboxGroupId": ""}`)},
+	{op: "REST POST /v1/env-groups/{id}/clone", note: "w34-routine/619", call: restRow(http.MethodPost, "/v1/env-groups/evg-d0000000000000000000/clone", `{"name": "copy", "ownerId": ""}`)},
+	{op: "GQL Mutation.cloneEnvGroup", note: "w34-routine/619", call: graphQLRow(`mutation { cloneEnvGroup(id: "evg-d0000000000000000000", name: "copy", ownerId: "") { id } }`)},
+	{op: "MCP clone_env_group", note: "w34-routine/619", call: mcpRow("clone_env_group", `{"id": "evg-d0000000000000000000", "name": "copy", "targetWorkspaceId": ""}`)},
+	{op: "REST POST /v1/agent-sessions", note: "w34-routine/619", call: restRow(http.MethodPost, "/v1/agent-sessions?ownerId={ws}", `{"resumeSessionId": "", "agentConfig": {"agent": "codex", "task": "x"}}`)},
+	{op: "GQL Mutation.createAgentSession", note: "w34-routine/619", call: graphQLRow(`mutation { createAgentSession(repo: "acme/app", agentConfig: {agent: "codex", task: "x"}, parentSessionId: "") { id } }`)},
+	{op: "MCP create_agent_session", note: "w34-routine/619", call: mcpRow("create_agent_session", `{"resumeSessionId": "", "parentSessionId": ""}`)},
 	// The API-key half of w34-routine/233 needs a deployment that scopes keys:
 	// apikeys' TestPermissionsUpdateFindsTheKeyBeforeJudgingTheGrant.
 

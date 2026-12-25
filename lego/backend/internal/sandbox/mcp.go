@@ -39,11 +39,11 @@ type spawnSandboxArgs struct {
 	NetworkPolicy      *NetworkPolicy    `json:"networkPolicy,omitempty" jsonschema:"what the sandbox can reach; default allow-all, or the source sandbox's policy when starting from a snapshot"`
 	Name               string            `json:"name,omitempty" jsonschema:"a label for the sandbox: at most 64 characters, not starting with sbx-. Names are not unique, so address a sandbox by its id"`
 	Env                map[string]string `json:"env,omitempty" jsonschema:"environment variables to set in the sandbox, as an object of names and string values: at most 100, and 256 KB across names and values. Values are never returned"`
-	SandboxGroupID     string            `json:"sandboxGroupId,omitempty" jsonschema:"the sandbox group to create it in (sbg-…, from list_sandbox_groups); default the workspace's default group"`
-	BuildID            string            `json:"buildId,omitempty" jsonschema:"start from this imported image (sbb-…, from list_sandbox_images) instead of the template's; it must have succeeded and be in the same sandbox group. Not with buildName, snapshotId or snapshotName"`
-	BuildName          string            `json:"buildName,omitempty" jsonschema:"start from the sandbox group's newest succeeded import of this image name. Not with buildId, snapshotId or snapshotName"`
-	SnapshotID         string            `json:"snapshotId,omitempty" jsonschema:"start from this snapshot (snp-…, from list_sandbox_snapshots); it must be available and in the same sandbox group. Not with snapshotName, buildId or buildName"`
-	SnapshotName       string            `json:"snapshotName,omitempty" jsonschema:"start from the sandbox group's newest available snapshot of this name. Not with snapshotId, buildId or buildName"`
+	SandboxGroupID     *string           `json:"sandboxGroupId,omitempty" jsonschema:"the sandbox group to create it in (sbg-…, from list_sandbox_groups); default the workspace's default group"`
+	BuildID            *string           `json:"buildId,omitempty" jsonschema:"start from this imported image (sbb-…, from list_sandbox_images) instead of the template's; it must have succeeded and be in the same sandbox group. Not with buildName, snapshotId or snapshotName"`
+	BuildName          *string           `json:"buildName,omitempty" jsonschema:"start from the sandbox group's newest succeeded import of this image name. Not with buildId, snapshotId or snapshotName"`
+	SnapshotID         *string           `json:"snapshotId,omitempty" jsonschema:"start from this snapshot (snp-…, from list_sandbox_snapshots); it must be available and in the same sandbox group. Not with snapshotName, buildId or buildName"`
+	SnapshotName       *string           `json:"snapshotName,omitempty" jsonschema:"start from the sandbox group's newest available snapshot of this name. Not with snapshotId, buildId or buildName"`
 	ExposedPorts       []PortRequest     `json:"exposedPorts,omitempty" jsonschema:"ports to serve at public https URLs from the start: at most 10, each once; default none, also when starting from a snapshot"`
 }
 
@@ -110,23 +110,15 @@ type execSandboxArgs struct {
 func (s *Service) RegisterMCP(server *mcp.Server) {
 	addTool(s, server, &mcp.Tool{Name: "spawn_sandbox", Title: "Spawn sandbox", Description: fmt.Sprintf("Create a hosted agent sandbox from a registered template and return its id and status. As on Render, the sandbox is returned creating while its image is pulled and it starts; list_sandboxes reads it running once it runs, and sandbox_exec waits for it. A create that fails after that reads errored. networkPolicy is Render's: omitted means allow-all (any public destination); {type:\"deny-all\"} blocks all outbound traffic; {type:\"allow-list\", rules:[{domain}]} allows only HTTPS to the listed hostnames (a leading *. covers one subdomain level). env sets environment variables inside the sandbox (at most %d, %d KB across names and values); values are never returned. sandboxGroupId puts it in one of the workspace's sandbox groups (list_sandbox_groups); omitted, it goes in the default group, which a workspace gets when it first needs one. A group at its concurrencyLimit refuses the create with SANDBOX_GROUP_CONCURRENCY_LIMIT. buildId (an sbb- id) or buildName starts it from an image imported into its group (import_sandbox_image); a name uses that group's newest succeeded import of it. snapshotId (an snp- id) or snapshotName starts it from a snapshot of its group (create_sandbox_snapshot) instead: it has the snapshot's files, and its plan, networkPolicy, timeoutSeconds and idleTimeoutSeconds default to the snapshot's source sandbox's; a name uses the group's newest available snapshot of it. exposedPorts ([{protocol:\"tcp\", port}], at most %d) serves those ports at public https URLs from the start, which the answer lists; expose_sandbox_port and hide_sandbox_port change them later.", maxSandboxEnvVars, maxSandboxEnvBytes/1024, MaxExposedPorts)},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in spawnSandboxArgs) (*mcp.CallToolResult, Sandbox, error) {
-			sb, err := s.Create(ctx, CreateRequest{
-				OwnerID:            in.OwnerID,
-				Template:           in.Template,
-				Plan:               Plan(in.Plan),
-				Region:             in.Region,
-				TimeoutSeconds:     in.TimeoutSeconds,
-				IdleTimeoutSeconds: in.IdleTimeoutSeconds,
-				NetworkPolicy:      in.NetworkPolicy,
-				Name:               in.Name,
-				Env:                in.Env,
-				SandboxGroupID:     in.SandboxGroupID,
-				BuildID:            in.BuildID,
-				BuildName:          in.BuildName,
-				SnapshotID:         in.SnapshotID,
-				SnapshotName:       in.SnapshotName,
-				ExposedPorts:       in.ExposedPorts,
-			})
+			req := sentSource{
+				SandboxGroupID: in.SandboxGroupID,
+				BuildID:        in.BuildID, BuildName: in.BuildName,
+				SnapshotID: in.SnapshotID, SnapshotName: in.SnapshotName,
+			}.request()
+			req.OwnerID, req.Template, req.Plan, req.Region = in.OwnerID, in.Template, Plan(in.Plan), in.Region
+			req.TimeoutSeconds, req.IdleTimeoutSeconds = in.TimeoutSeconds, in.IdleTimeoutSeconds
+			req.NetworkPolicy, req.Name, req.Env, req.ExposedPorts = in.NetworkPolicy, in.Name, in.Env, in.ExposedPorts
+			sb, err := s.Create(ctx, req)
 			return nil, sb, err
 		})
 	addTool(s, server, &mcp.Tool{Name: "list_sandboxes", Title: "List sandboxes", Description: "List the caller's workspace's sandboxes with their statuses. Optional status: a list of Render sandbox statuses to keep; omitted, terminated sandboxes are hidden. Optional sandboxGroupId keeps only that group's sandboxes."},

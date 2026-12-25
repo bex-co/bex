@@ -335,7 +335,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+base+"/{id}/recovery", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			RestoreName   string  `json:"restoreName"`
-			RestoreTime   string  `json:"restoreTime"`
+			RestoreTime   *string `json:"restoreTime"`
 			Plan          string  `json:"plan"`
 			EnvironmentID string  `json:"environmentId"`
 			DatadogAPIKey *string `json:"datadogApiKey"`
