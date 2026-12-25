@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router";
+import { PaywallBanner } from "@/common/components/billing-paywall";
 import { PaidBadge } from "@/common/components/paid-badge";
 import { Button } from "@/common/components/ui/button";
 import {
@@ -16,6 +17,7 @@ import {
   FREE_PLAN_CPU_CORES,
   FREE_PLAN_MEMORY_BYTES,
 } from "@/features/metrics/lib/free-plan";
+import { usePaymentMethodRemoved } from "@/features/usage/hooks/use-payment-method-removed";
 
 /** bex's metrics page, where Render links render.com/docs/service-metrics. */
 export const METRICS_DOCS_URL = "https://bex.co/docs/platform/metrics";
@@ -27,7 +29,9 @@ export const METRICS_DOCS_URL = "https://bex.co/docs/platform/metrics";
  * and CPU usage." and Upgrade to the service's Compute page, then the card's
  * Percentage/Total control and Memory and CPU charts greyed out and inert.
  * The charts draw fixed mock lines and name the Free plan's limits, so the
- * card sends no read, and the page's loading frames draw it as it is.
+ * card reads no metric, and the page's loading frames draw it as it is. A
+ * removed payment method dims the banner and stops Upgrade, as on Render,
+ * whose banner is the same strip as its paid-only Settings footers (w1/295).
  */
 export function FreeApplicationMetricsCard({
   serviceId,
@@ -35,6 +39,7 @@ export function FreeApplicationMetricsCard({
   serviceId: string;
 }) {
   const { t } = useTranslations();
+  const paymentMethodRemoved = usePaymentMethodRemoved();
   const sentence = withNodes(
     {
       link: (
@@ -56,20 +61,22 @@ export function FreeApplicationMetricsCard({
         <CardTitle>{t("metrics.applicationTitle")}</CardTitle>
       </CardHeader>
       <CardContent className="space-y-6">
-        {/* Render's banner: the badge, the sentence and Upgrade on one row,
-            wrapping onto their own rows on a phone. */}
-        <div
-          role="note"
-          className="bg-muted/40 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-md border p-3 text-sm"
-        >
-          <PaidBadge>{t("metrics.freeUpgradeBadge")}</PaidBadge>
-          <p className="min-w-0 flex-1 basis-64">{sentence}</p>
-          <Button asChild size="sm" className="max-lg:h-11 pointer-coarse:h-11">
-            <Link to="/services/$serviceId/compute" params={{ serviceId }}>
-              {t("metrics.freeUpgradeAction")}
-            </Link>
-          </Button>
-        </div>
+        <PaywallBanner
+          disabled={paymentMethodRemoved}
+          badge={<PaidBadge>{t("metrics.freeUpgradeBadge")}</PaidBadge>}
+          message={sentence}
+          action={
+            <Button
+              asChild
+              size="sm"
+              className="max-lg:h-11 pointer-coarse:h-11"
+            >
+              <Link to="/services/$serviceId/compute" params={{ serviceId }}>
+                {t("metrics.freeUpgradeAction")}
+              </Link>
+            </Button>
+          }
+        />
         <div
           inert
           data-free-metrics="mock"

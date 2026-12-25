@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { ArrowUpCircle, PanelRight } from "lucide-react";
+import { PaywallBanner } from "@/common/components/billing-paywall";
 import { PaidBadge } from "@/common/components/paid-badge";
 import { Button } from "@/common/components/ui/button";
 import {
@@ -81,6 +82,7 @@ import {
   DATABASE_CHARTS,
   type DatabaseChartId,
 } from "@/features/metrics/lib/database-charts";
+import { usePaymentMethodRemoved } from "@/features/usage/hooks/use-payment-method-removed";
 
 /** A chart's hue for its i-th series. */
 type SeriesHue = (s: ChartSeries, i: number) => string;
@@ -1274,10 +1276,12 @@ function DatastoreMetrics({
 
 /**
  * Render's Disk Activity section for an in-memory Free Key Value (w5/m855):
- * dimmed title, empty-chart notice and paywall footer linking to `/plan`.
+ * dimmed title, empty-chart notice and paywall footer linking to `/plan`,
+ * which a removed payment method dims and stops, as on Render (w1/295).
  */
 function InMemoryKeyValueDiskSection({ resource }: { resource: string }) {
   const { t } = useTranslations();
+  const paymentMethodRemoved = usePaymentMethodRemoved();
   return (
     <div data-free-metrics="keyvalue-disk" className="space-y-3">
       <div className="text-sm font-medium text-foreground opacity-50">
@@ -1290,23 +1294,21 @@ function InMemoryKeyValueDiskSection({ resource }: { resource: string }) {
         <ArrowUpCircle className="size-5 shrink-0" aria-hidden="true" />
         <span>{t("metrics.freeKeyValueNoDisk")}</span>
       </div>
-      <div
-        role="note"
-        className="bg-muted/40 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-md border p-3 text-sm"
-      >
-        <PaidBadge>{t("metrics.freeUpgradeBadge")}</PaidBadge>
-        <p className="min-w-0 flex-1 basis-64">
-          {t("metrics.freeKeyValueDiskUpgradeNotice")}
-        </p>
-        <Button asChild size="sm" className="max-lg:h-11 pointer-coarse:h-11">
-          <Link
-            to="/keyvalue/$keyValueId/plan"
-            params={{ keyValueId: resource }}
-          >
-            {t("metrics.freeUpgradeAction")}
-          </Link>
-        </Button>
-      </div>
+      <PaywallBanner
+        disabled={paymentMethodRemoved}
+        badge={<PaidBadge>{t("metrics.freeUpgradeBadge")}</PaidBadge>}
+        message={t("metrics.freeKeyValueDiskUpgradeNotice")}
+        action={
+          <Button asChild size="sm" className="max-lg:h-11 pointer-coarse:h-11">
+            <Link
+              to="/keyvalue/$keyValueId/plan"
+              params={{ keyValueId: resource }}
+            >
+              {t("metrics.freeUpgradeAction")}
+            </Link>
+          </Button>
+        }
+      />
     </div>
   );
 }

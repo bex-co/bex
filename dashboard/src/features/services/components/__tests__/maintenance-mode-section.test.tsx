@@ -12,6 +12,8 @@ import {
   MaintenanceModeSection,
   type MaintenanceModeSectionProps,
 } from "@/features/services/components/maintenance-mode-section";
+import { PaidOnlyFooterSkeleton } from "@/features/services/components/paid-only-section";
+import { usePaymentMethodRemoved } from "@/features/usage/hooks/use-payment-method-removed";
 import { toResourceSnapshot } from "@/features/capabilities/lib/resource-actions";
 import type { ResourceActionsState } from "@/features/capabilities/hooks/use-resource-actions";
 
@@ -139,6 +141,40 @@ describe("MaintenanceModeSection", () => {
       ),
     ).toBeInTheDocument();
   });
+
+  // Render dims the strip for PAYMENT_METHOD_REMOVED alone (w1/295).
+  it("dims the paid-only strip and stops Upgrade while the payment method is removed", async () => {
+    vi.mocked(usePaymentMethodRemoved).mockReturnValue(true);
+    await renderFree({ maintenanceMode: { enabled: false, uri: "" } });
+    const footer = screen.getByRole("note");
+    expect(footer).toHaveClass("opacity-50", "pointer-events-none");
+    expect(footer).toHaveTextContent(`Paid${PAID_ONLY}Upgrade`);
+    // Out of the keyboard's reach too, with the sentence still readable.
+    expect(
+      within(footer).getByText("Upgrade").closest("[inert]"),
+    ).not.toBeNull();
+    expect(within(footer).getByText(PAID_ONLY).closest("[inert]")).toBeNull();
+  });
+
+  it("keeps the strip live in every other billing state", async () => {
+    await renderFree({ maintenanceMode: { enabled: false, uri: "" } });
+    const footer = screen.getByRole("note");
+    expect(footer).not.toHaveClass("opacity-50");
+    expect(footer).not.toHaveClass("pointer-events-none");
+    expect(within(footer).getByText("Upgrade").closest("[inert]")).toBeNull();
+  });
+
+  it.each([true, false])(
+    "draws the strip's loading frame as the strip will be (removed: %s)",
+    (removed) => {
+      vi.mocked(usePaymentMethodRemoved).mockReturnValue(removed);
+      const { container } = render(<PaidOnlyFooterSkeleton message="…" />);
+      const frame = container.querySelector(
+        "[data-skeleton-item=paid-only-footer]",
+      )!;
+      expect(frame.classList.contains("opacity-50")).toBe(removed);
+    },
+  );
 
   // An untiered service's plan arrives as "" and bex-api refuses its
   // maintenance mode exactly as Free's (tier "" or "free"): same gate.

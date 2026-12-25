@@ -13,6 +13,7 @@ import {
   FREE_PLAN_MEMORY_BYTES,
   showsFreeMetricsCard,
 } from "@/features/metrics/lib/free-plan";
+import { usePaymentMethodRemoved } from "@/features/usage/hooks/use-payment-method-removed";
 
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-router")>()),
@@ -27,7 +28,7 @@ afterEach(async () => {
 // place of its Application Metrics (its free-tier upgrade banner).
 describe("FreeApplicationMetricsCard (w4/m728)", () => {
   it("is Render's greyed card: the banner, Upgrade to Compute, and mock Memory and CPU", () => {
-    // No ApolloProvider: a query would throw, so the card reads nothing.
+    // No ApolloProvider: a query would throw, so the card reads no metric.
     render(<FreeApplicationMetricsCard serviceId="srv-1" />);
 
     expect(
@@ -39,6 +40,8 @@ describe("FreeApplicationMetricsCard (w4/m728)", () => {
     );
     // Render's Paid badge, the one every paid-only notice draws (w1/285).
     expect(banner.querySelector("[data-paid-badge]")).toHaveTextContent("Paid");
+    // Live unless the workspace's payment method is removed (w1/295).
+    expect(banner).not.toHaveClass("opacity-50");
     const docs = within(banner).getByRole("link", {
       name: "application metrics",
     });
@@ -59,6 +62,21 @@ describe("FreeApplicationMetricsCard (w4/m728)", () => {
     );
     expect(mock.querySelectorAll("svg")).toHaveLength(2);
     expect(mock.querySelectorAll("a")).toHaveLength(0);
+  });
+
+  // Render's banner is its BillingPaywallFooter, which PAYMENT_METHOD_REMOVED
+  // dims (w1/295).
+  it("dims the banner and stops Upgrade while the payment method is removed", async () => {
+    vi.mocked(usePaymentMethodRemoved).mockReturnValue(true);
+    const { container } = render(
+      <FreeApplicationMetricsCard serviceId="srv-1" />,
+    );
+    const banner = screen.getByRole("note");
+    expect(banner).toHaveClass("opacity-50", "pointer-events-none");
+    expect(
+      within(banner).getByText("Upgrade").closest("[inert]"),
+    ).not.toBeNull();
+    expect(await a11yViolations(container)).toEqual([]);
   });
 
   it("passes the accessibility checks", async () => {

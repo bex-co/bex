@@ -11,6 +11,7 @@ import { ReservedButton } from "@/common/components/reserved-skeleton";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { TOUCH_TARGET_HEIGHT } from "@/common/lib/touch-target";
 import { cn } from "@/common/lib/utils/utils";
+import { usePaymentMethodRemoved } from "@/features/usage/hooks/use-payment-method-removed";
 
 /**
  * Render's paid-only Settings section on a Free service (w1/m1126): its
@@ -43,7 +44,11 @@ export function PaidOnlyCardContent({
   );
 }
 
-/** The strip itself: drawn under a gated section's rows, never otherwise. */
+/**
+ * The strip itself: drawn under a gated section's rows, never otherwise. As on
+ * Render, it is live whatever the workspace's billing state, except that a
+ * removed payment method dims it and stops Upgrade (w1/295).
+ */
 export function PaidOnlyFooter({
   serviceId,
   message,
@@ -52,8 +57,10 @@ export function PaidOnlyFooter({
   message: string;
 }) {
   const { t } = useTranslations();
+  const disabled = usePaymentMethodRemoved();
   return (
     <BillingPaywallFooter
+      disabled={disabled}
       data-paid-only="footer"
       badge={<PaidBadge>{t("services.paidOnlyBadge")}</PaidBadge>}
       message={message}
@@ -73,11 +80,14 @@ export function PaidOnlyFooter({
 }
 
 /** PaidOnlyFooter's loading frame: the same strip with its badge, sentence
- *  and button laid out invisibly, so it wraps where the ready one does. */
+ *  and button laid out invisibly, so it wraps where the ready one does, and
+ *  dimmed when that one will be. */
 export function PaidOnlyFooterSkeleton({ message }: { message: string }) {
   const { t } = useTranslations();
+  const disabled = usePaymentMethodRemoved();
   return (
     <BillingPaywallFooterSkeleton
+      disabled={disabled}
       data-skeleton-item="paid-only-footer"
       badge={
         <PaidBadgeSkeleton>{t("services.paidOnlyBadge")}</PaidBadgeSkeleton>

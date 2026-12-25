@@ -41,6 +41,7 @@ import {
   type RangeSelection,
 } from "@/features/metrics/lib/range";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
+import { usePaymentMethodRemoved } from "@/features/usage/hooks/use-payment-method-removed";
 import {
   CHART_PLOT_RIGHT,
   dragAcrossChart,
@@ -1694,6 +1695,27 @@ describe("DatastoreMetricsPanel in-memory Free Key Value (w5/m855)", () => {
       "/keyvalue/red-free123/plan",
     );
   });
+
+  // Render dims its paywall footer for PAYMENT_METHOD_REMOVED (w1/295).
+  it.each([true, false])(
+    "dims the upgrade footer and stops Upgrade only while the payment method is removed (%s)",
+    (removed) => {
+      vi.mocked(usePaymentMethodRemoved).mockReturnValue(removed);
+      mockUseDatastoreMetrics.mockReturnValue(emptyResult());
+      render(
+        <DatastoreMetricsPanel
+          kind="keyvalue"
+          resource="red-free123"
+          inMemory
+        />,
+      );
+      const note = screen.getByRole("note");
+      expect(note.classList.contains("opacity-50")).toBe(removed);
+      expect(
+        within(note).getByText("Upgrade").closest("[inert]") !== null,
+      ).toBe(removed);
+    },
+  );
 
   it("keeps disk charts and queries for a disk-backed Key Value (inMemory=false)", () => {
     mockUseDatastoreMetrics.mockReturnValue(emptyResult());

@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { TeamPanel } from "@/features/team/components/team-panel";
+import { usePaymentMethodRemoved } from "@/features/usage/hooks/use-payment-method-removed";
 import type {
   MemberView,
   InviteView,
@@ -482,6 +483,23 @@ describe("a Hobby workspace's upgrade wall (w10/081)", () => {
       hash: "team",
     });
   });
+
+  // The wall is Render's BillingPaywallFooter too, which PAYMENT_METHOD_REMOVED
+  // dims (w1/295).
+  it.each([true, false])(
+    "dims the wall and stops Upgrade only while the payment method is removed (%s)",
+    (removed) => {
+      vi.mocked(usePaymentMethodRemoved).mockReturnValue(removed);
+      plan = "hobby";
+      teamState.members = [me];
+      render(<TeamPanel />);
+      const wall = screen.getByRole("note");
+      expect(wall.classList.contains("opacity-50")).toBe(removed);
+      expect(
+        within(wall).getByText("Upgrade").closest("[inert]") !== null,
+      ).toBe(removed);
+    },
+  );
 
   it("walls a member who cannot invite too, as Render's tier check does", () => {
     plan = "hobby";

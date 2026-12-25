@@ -34,6 +34,7 @@ import {
   nextSortState,
   type SortState,
 } from "@/features/projects/lib/resource-sort";
+import { usePaymentMethodRemoved } from "@/features/usage/hooks/use-payment-method-removed";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import { UpgradePlanLink } from "@/features/workspaces/components/upgrade-plan-link";
 import { proFeaturesPlan } from "@/features/workspaces/types";
@@ -393,8 +394,10 @@ export function TeamPanel() {
 function TeamHobbyWall() {
   const { t } = useTranslations();
   const pro = t("workspaces.planProName");
+  const disabled = usePaymentMethodRemoved();
   return (
     <BillingPaywallFooter
+      disabled={disabled}
       badge={<Badge variant="paid">{pro}</Badge>}
       message={t("team.hobbyWall", { plan: pro })}
       action={

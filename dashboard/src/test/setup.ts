@@ -93,6 +93,19 @@ afterEach(() => {
   }
 });
 
+// The paid-only strips read the workspace's removed payment method through
+// Apollo (w1/295), so default to "not removed". Tests of the dimmed strip
+// override per file with vi.mocked(usePaymentMethodRemoved).mockReturnValue;
+// the hook's own test unmocks it.
+vi.mock("@/features/usage/hooks/use-payment-method-removed", () => ({
+  usePaymentMethodRemoved: vi.fn(() => false),
+}));
+afterEach(() => {
+  if (vi.isMockFunction(usePaymentMethodRemoved)) {
+    vi.mocked(usePaymentMethodRemoved).mockReset();
+  }
+});
+
 // The protected-environment gates of a datastore's and an environment group's
 // controls (w4/m594) read the resource's action projection through Apollo, so
 // default to "nothing refused", as useCapabilities above grants everything.
@@ -346,6 +359,7 @@ afterEach(() => {
 
 import i18n from "@/i18n/init";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
+import { usePaymentMethodRemoved } from "@/features/usage/hooks/use-payment-method-removed";
 import { useFirstResource } from "@/features/projects/hooks/use-first-resource";
 import {
   useCachedDatabasePlans,

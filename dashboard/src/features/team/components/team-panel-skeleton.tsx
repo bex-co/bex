@@ -33,6 +33,7 @@ import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities"
 import { useOwnIdentity } from "@/features/team/hooks/use-own-identity";
 import { MemberSearchField } from "@/features/team/components/member-controls";
 import { isRole, type Role } from "@/features/team/types";
+import { usePaymentMethodRemoved } from "@/features/usage/hooks/use-payment-method-removed";
 
 /** The caller's own role, as their row names it, from the capabilities'
  *  role once it is one of the team's roles. */
@@ -118,8 +119,10 @@ export function TeamMembersSkeleton({ canManage }: { canManage: boolean }) {
 function TeamHobbyWallSkeleton() {
   const { t } = useTranslations();
   const pro = t("workspaces.planProName");
+  const disabled = usePaymentMethodRemoved();
   return (
     <BillingPaywallFooterSkeleton
+      disabled={disabled}
       aria-hidden
       data-skeleton-item="team-hobby-wall"
       badge={<ReservedBadge variant="paid">{pro}</ReservedBadge>}
