@@ -35,3 +35,4 @@
 - [x] [023](done/023.md) — Mobile: a swipe to the right opens the drawer from the middle of the screen
 - [ ] [024](blocked/024.md) — **BLOCKED (the user answers or closes the keychain password dialog that is open on the Mac; then a worker runs the ten-minute check at the end of the note)** — Mobile QA tooling: `type` says "typed" while a macOS password dialog swallows the keys. The code is done: it now refuses and names the dialog.
 - [ ] [025](blocked/025.md) — **BLOCKED (the user answers or closes the keychain password dialog that is open on the Mac; then a worker does [024](blocked/024.md)'s check and runs the pass)** — Mobile QA: a full signed-in pass once the Mac's password dialog is closed
+- [ ] [026](026.md) — Our own test scripts open the keychain password dialog that stops mobile QA
