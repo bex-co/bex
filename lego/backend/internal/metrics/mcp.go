@@ -589,6 +589,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 				var series []MetricSeries
 				var data []renderMetricSeries
 				read := scope.forMetric(q, metricIDFor(metricType))
+				read.byResource = true
 				if metricType == renderActiveConnections {
 					series, err = s.activeConnections(ctx, read, id)
 				} else if read.Metric == MetricBandwidth {

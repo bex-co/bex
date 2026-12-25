@@ -196,7 +196,9 @@ func TestReadReplicaIDRefusals(t *testing.T) {
 }
 
 // The task's acceptance: GET /v1/metrics/cpu?resource=<replica id> answers
-// 200 with the replica's series, and GraphQL and MCP answer the same.
+// 200 with the replica's series, and GraphQL and MCP answer the same. REST
+// and MCP get_metrics label it with the replica's id alone, as Render labels
+// a Postgres's (w6/389); GraphQL names its instance for the dashboard.
 func TestReadReplicaIDOnRESTGraphQLAndMCP(t *testing.T) {
 	svc, _ := replicaService(t)
 	wantInstance := ids.ServiceInstanceID(replicaID, replicaCluster+"-1")
@@ -206,7 +208,7 @@ func TestReadReplicaIDOnRESTGraphQLAndMCP(t *testing.T) {
 		t.Fatalf("REST cpu for a replica = %d %s", rec.Code, rec.Body)
 	}
 	rest := seriesFrom(t, rec.Body.Bytes())
-	if len(rest) != 1 || labelValue(rest[0].Labels, LabelResource) != replicaID || labelValue(rest[0].Labels, "instance") != wantInstance {
+	if len(rest) != 1 || len(rest[0].Labels) != 1 || labelValue(rest[0].Labels, LabelResource) != replicaID {
 		t.Fatalf("REST cpu for a replica = %+v", rest)
 	}
 	rec = serveREST(svc, "/v1/metrics/replication-lag?resource="+replicaID)
@@ -248,7 +250,7 @@ func TestReadReplicaIDOnRESTGraphQLAndMCP(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := decodeGetMetrics(t, res)
-	if s := got.series(); got.ResourceID != replicaID || len(s) != 1 || s[0].label(LabelResource) != replicaID || s[0].label("instance") != wantInstance {
+	if s := got.series(); got.ResourceID != replicaID || len(s) != 1 || len(s[0].Labels) != 1 || s[0].label(LabelResource) != replicaID {
 		t.Errorf("MCP get_metrics for a replica = %+v", got)
 	}
 	res, err = cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_datastore_metrics", Arguments: map[string]any{

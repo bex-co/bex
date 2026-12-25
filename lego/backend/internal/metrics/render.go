@@ -86,10 +86,16 @@ func restStatusCode(s MetricSeries, groupBy string) MetricSeries {
 	return s
 }
 
+// isReplicationLagMetric reports whether metric is a read replica's replay
+// or apply lag, whose series name the replica rather than an instance.
+func isReplicationLagMetric(metric string) bool {
+	return metric == MetricReplicationLag || metric == MetricReplicationApplyLag
+}
+
 // projectPublicReplicaLagLabels gives REST and MCP the replica's public ID.
 // The datastore query also feeds GraphQL, which uses the name and ID separately.
 func projectPublicReplicaLagLabels(metric string, series []MetricSeries) {
-	if metric != MetricReplicationLag && metric != MetricReplicationApplyLag {
+	if !isReplicationLagMetric(metric) {
 		return
 	}
 	for _, pointSeries := range series {

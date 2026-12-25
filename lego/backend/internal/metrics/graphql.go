@@ -708,7 +708,7 @@ func (s *Service) readGraphQLResource(ctx context.Context, q MetricQuery, res st
 		series, err = s.activeConnections(ctx, q, res)
 	case q.Metric == MetricDisk:
 		series, err = s.diskUsage(ctx, q, res)
-	case q.Metric == MetricReplicationLag || q.Metric == MetricReplicationApplyLag:
+	case isReplicationLagMetric(q.Metric):
 		// Percentage rides along so the read refuses it past authorization,
 		// as every other read with no limit to divide by does.
 		series, err = s.DatastoreMetrics(ctx, DatastoreMetricQuery{
@@ -971,7 +971,7 @@ func metricsQueryInputFromArgs(raw any) (gqlMetricsQuery, error) {
 		return gqlMetricsQuery{}, err
 	}
 
-	if q.Metric == MetricReplicationLag || q.Metric == MetricReplicationApplyLag {
+	if isReplicationLagMetric(q.Metric) {
 		if custom := savedsearch.NonBlank(filters["CUSTOM"]); len(custom) > 0 {
 			// Render's replica Metrics page sends the parent RESOURCE and
 			// "<replica-id>-.*" as CUSTOM. Interpret it as an exact replica

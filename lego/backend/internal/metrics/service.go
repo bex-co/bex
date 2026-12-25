@@ -189,6 +189,10 @@ type MetricQuery struct {
 	// (parseRESTStatusCode, w6/342): the read judges the rest and reads
 	// nothing.
 	statusCodeMatchesNone bool
+	// byResource answers a one-instance Postgres's series by its resource,
+	// as Render's REST reads and MCP get_metrics do
+	// (DatastoreMetricQuery.byResource, w6/389).
+	byResource bool
 	// Host/Path carry Render's host/path request filters. Traefik's Prometheus
 	// counters (service- and router-level) carry no host or path axis — even with
 	// addRoutersLabels the router label is the router NAME, not the matched

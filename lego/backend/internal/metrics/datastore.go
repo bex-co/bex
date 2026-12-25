@@ -237,6 +237,11 @@ type DatastoreMetricQuery struct {
 	// trustworthy limit from DatastoreResource over the same window
 	// (w34/m589).
 	Percentage bool
+	// byResource answers a one-instance Postgres's series by its resource
+	// (byResource), as Render's REST paths and MCP get_metrics do. GraphQL
+	// keeps each Pod's INSTANCE, which names the dashboard's lines, and
+	// bex's own REST paths and get_datastore_metrics agree with it (w6/389).
+	byResource bool
 }
 
 // datastoreLimitMetric returns the DatastoreResource limit metric paired with a
@@ -615,6 +620,10 @@ func (s *Service) datastoreMetrics(ctx context.Context, q DatastoreMetricQuery, 
 	if !unlabeledPostgresGauge(q.Metric) {
 		setLabelOnEach(series, LabelResource, t.resourceID)
 		projectInstanceLabels(t.resourceID, series)
+		// Replication lag names each replica by its host instead.
+		if q.byResource && t.pg.oneInstance() && !isReplicationLagMetric(q.Metric) {
+			series = byResource(series)
+		}
 	}
 	return series, nil
 }
@@ -976,6 +985,67 @@ func (t postgresTarget) lagReplicas() map[string]string {
 	return replicas
 }
 
+// oneInstance reports whether t measures one instance: a read replica's
+// cluster, or a Postgres without high availability. Its Pods over a window
+// follow one another, as a new instance replaces the last. A Postgres with
+// high availability on, as asked or as running, runs a primary and a standby
+// side by side; nil (any other kind) is not a Postgres.
+func (t postgresTarget) oneInstance() bool {
+	switch {
+	case t.db == nil:
+		return false
+	case t.replica != "":
+		return true
+	}
+	return !t.db.Spec.HighAvailability && !t.db.Status.HighAvailabilityEnabled
+}
+
+// byResource is a one-instance Postgres's series as Render's REST and MCP
+// answer a Postgres's (read live 2026-12-24, w6/389): labelled without an
+// instance, one series for each set of the other labels, its resource alone
+// on cpu, memory, disk-usage and active-connections. Pods that follow one
+// another (a replaced instance) make one series, the greatest of their
+// values at a timestamp both have a point.
+func byResource(series []MetricSeries) []MetricSeries {
+	var (
+		keys   []string
+		groups = map[string][]MetricSeries{}
+	)
+	for _, ser := range series {
+		delete(ser.Labels, "instance")
+		key := labelKey(ser.Labels)
+		if _, seen := groups[key]; !seen {
+			keys = append(keys, key)
+		}
+		groups[key] = append(groups[key], ser)
+	}
+	out := make([]MetricSeries, 0, len(keys))
+	for _, key := range keys {
+		group := groups[key]
+		if len(group) == 1 {
+			out = append(out, group[0])
+			continue
+		}
+		merged := aggregateReplicasAtTimestamps("", replicaAggregateMax, group)[0]
+		merged.Labels = group[0].Labels
+		out = append(out, merged)
+	}
+	return out
+}
+
+// labelKey is labels as one comparable string, the same for the same labels
+// in any order.
+func labelKey(labels map[string]string) string {
+	var b strings.Builder
+	for _, k := range slices.Sorted(maps.Keys(labels)) {
+		b.WriteString(k)
+		b.WriteByte(0)
+		b.WriteString(labels[k])
+		b.WriteByte(0)
+	}
+	return b.String()
+}
+
 // postgresName is the Postgres a metrics read of resource authorizes: the
 // one resource names, or whose read replica's id it is. A Postgres owns its
 // replicas, so reading one is reading the Postgres (w6/m871).
@@ -1077,7 +1147,7 @@ func (s *Service) activeConnections(ctx context.Context, q MetricQuery, resource
 	}
 	series, err := s.DatastoreMetrics(ctx, DatastoreMetricQuery{
 		Kind: kind, Resource: resource, Metric: metric,
-		Start: q.Start, End: q.End, Resolution: q.Resolution,
+		Start: q.Start, End: q.End, Resolution: q.Resolution, byResource: q.byResource,
 	})
 	if err != nil {
 		return nil, err
@@ -1152,7 +1222,7 @@ func (s *Service) datastoreAppMetricRead(ctx context.Context, q MetricQuery, res
 	series, err := s.datastoreMetricsInWindow(ctx, DatastoreMetricQuery{
 		Kind: kind, Resource: resource, Metric: q.Metric,
 		Start: q.Start, End: q.End, Resolution: q.Resolution,
-		Percentage: q.Percentage,
+		Percentage: q.Percentage, byResource: q.byResource,
 	})
 	if err != nil {
 		return nil, err
