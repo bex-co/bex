@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -875,4 +876,162 @@ func TestLinkedServiceRequestedReleaseSurvivesHeldSaveAcrossPasses(t *testing.T)
 	if cmd := strings.Join(dep.Spec.Template.Spec.Containers[0].Command, " "); !strings.Contains(cmd, "serve-v2") || strings.Contains(cmd, "serve-v3") {
 		t.Fatalf("pass 2 Deployment command = %q, want requested serve-v2 and not held save serve-v3", cmd)
 	}
+}
+
+// linkedDeploys drives a service linked to a build source through its deploys
+// and reads what the saved-configuration status says after each.
+type linkedDeploys struct {
+	r  *AppReconciler
+	cl client.Client
+	nn types.NamespacedName
+}
+
+// release requests the deploy change describes, as generation, and serves it.
+func (d linkedDeploys) release(t *testing.T, generation int64, change func(*appv1alpha1.App)) {
+	t.Helper()
+	updateApp(t, d.cl, d.nn, func(a *appv1alpha1.App) {
+		a.Generation = generation
+		a.Annotations[appv1alpha1.AnnotationReleaseGeneration] = strconv.FormatInt(generation, 10)
+		a.Spec.RestartedAt = fmt.Sprintf("2026-12-24T00:00:%02dZ", generation)
+		a.Spec.ReleaseConfig = nil
+		change(a)
+	})
+	d.serve(t, generation)
+}
+
+func (d linkedDeploys) serve(t *testing.T, generation int64) {
+	t.Helper()
+	reconcileTwice(t, d.r, d.nn)
+	if liveApp(t, d.cl, d.nn).Spec.Type != appv1alpha1.TypeCronJob {
+		setDeploymentStatus(t, d.cl, d.nn, statusRolledOut)
+		reconcileTwice(t, d.r, d.nn)
+	}
+	if live := liveApp(t, d.cl, d.nn); live.Status.ActiveRevision != fmt.Sprintf("rev-%d", generation) {
+		t.Fatalf("deploy %d never went live: phase %s, active %q, conditions %+v", generation, live.Status.Phase, live.Status.ActiveRevision, live.Status.Conditions)
+	}
+}
+
+// rerun is the selection a Restart or a rollback of generation writes.
+func (d linkedDeploys) rerun(t *testing.T, generation, target int64, image string, restart bool) {
+	t.Helper()
+	d.release(t, generation, func(a *appv1alpha1.App) {
+		a.Spec.ReleaseConfig = &appv1alpha1.ReleaseConfigReference{
+			Generation: generation, SourceGeneration: target, Image: image, PreserveGroupValues: restart,
+		}
+	})
+}
+
+// wants reads the status; an empty reason wants no flag.
+func (d linkedDeploys) wants(t *testing.T, after, reason string) {
+	t.Helper()
+	if _, err := d.r.reconcileSavedConfigurationStatus(t.Context(), reconcile.Request{NamespacedName: d.nn}); err != nil {
+		t.Fatal(err)
+	}
+	if got := liveApp(t, d.cl, d.nn).Status; got.UndeployedChanges != (reason != "") || got.UndeployedChangesReason != reason {
+		t.Fatalf("after %s: undeployedChanges = %v (%q), want reason %q", after, got.UndeployedChanges, got.UndeployedChangesReason, reason)
+	}
+}
+
+// w34-routine/596: a service linked to a build source has no spec.image, so
+// its served image was compared with "" and every deploy read as undeployed.
+// The saved image is the build the link selects, which a Git source's service
+// runs from its own repository and an image source's runs as the digest its
+// tag resolved to.
+func TestLinkedServiceReadsUndeployedOnlyWhenItsBuildDiffers(t *testing.T) {
+	src := appIdentity(carrierApp("")).Repo()
+	manifest := `{"config":{"digest":"` + digestCfg + `"},"layers":[]}`
+	srv := httptest.NewServer(&linkRegistry{manifests: map[string]string{src + "@" + digestA: manifest, src + "@" + digestB: manifest}})
+	defer srv.Close()
+	host := strings.TrimPrefix(srv.URL, "http://")
+
+	git := [2]string{host + "/" + src + ":gen-1@" + digestA, host + "/" + src + ":gen-2@" + digestB}
+	tag := [2]string{"docker.io/traefik/whoami:v1.10", "docker.io/traefik/whoami:v1.11"}
+	for _, tc := range []struct {
+		name, kind, portMode string
+		builds               [2]string
+	}{
+		{"worker on a Git source", appv1alpha1.TypeBackgroundWorker, "", git},
+		{"cron job on a Git source", appv1alpha1.TypeCronJob, "", git},
+		{"web service on an image source", appv1alpha1.TypeWebService, appv1alpha1.PortModeWebImageConfiguredV1, tag},
+		{"private service on an image source", appv1alpha1.TypePrivateService, appv1alpha1.PortModeImageV1, tag},
+		{"worker on an image source", appv1alpha1.TypeBackgroundWorker, "", tag},
+		{"cron job on an image source", appv1alpha1.TypeCronJob, "", tag},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := workerLinkedTo(tc.builds[0])
+			app.Generation = 1
+			app.Annotations[appv1alpha1.AnnotationReleaseGeneration] = "1"
+			app.Spec.Type, app.Spec.PortMode = tc.kind, tc.portMode
+			if tc.kind == appv1alpha1.TypeCronJob {
+				app.Spec.Schedule = "0 0 1 1 *"
+			}
+			external := tc.builds == tag
+			carrier := carrierApp("")
+			if external {
+				carrier = carrierApp(tc.builds[0])
+			}
+			r, cl, nn := buildSourceReconciler(t, app, carrier)
+			r.Registry = host
+			if external {
+				r.HTTPClient = imageConfigRegistry(t, `"8080/tcp":{}`)
+			}
+			d := linkedDeploys{r, cl, nn}
+
+			d.serve(t, 1)
+			first := liveApp(t, cl, nn).Status.Image
+			if first == tc.builds[0] {
+				t.Fatalf("the service runs its link's reference %s as written: the fixture proves nothing", first)
+			}
+			d.wants(t, "the first deploy", "")
+			d.release(t, 2, func(*appv1alpha1.App) {})
+			d.wants(t, "a redeploy", "")
+			d.rerun(t, 3, 2, first, true)
+			d.wants(t, "a Restart", "")
+			d.release(t, 4, func(*appv1alpha1.App) {})
+
+			// The source builds again and the link moves to it, saved only.
+			if external {
+				updateApp(t, cl, types.NamespacedName{Namespace: nn.Namespace, Name: carrier.Name}, func(a *appv1alpha1.App) { a.Spec.Image = tc.builds[1] })
+			}
+			updateApp(t, cl, nn, func(a *appv1alpha1.App) {
+				a.Generation = 5
+				a.Annotations[appv1alpha1.AnnotationPendingSourceGeneration] = "5"
+				a.Spec.BuildSource.Image = tc.builds[1]
+			})
+			reconcileTwice(t, r, nn)
+			d.wants(t, "a link saved without a deploy", appv1alpha1.UndeployedReasonSaved)
+
+			// An environment "Save and deploy" reruns the served build, so the
+			// link still waits, and nothing overrode the image.
+			d.release(t, 6, func(a *appv1alpha1.App) {
+				a.Spec.ReleaseConfig = &appv1alpha1.ReleaseConfigReference{Generation: 6, Image: first}
+			})
+			d.wants(t, "a rerun of the served build", appv1alpha1.UndeployedReasonSaved)
+
+			d.release(t, 7, func(*appv1alpha1.App) {})
+			d.wants(t, "deploying the link", "")
+			d.rerun(t, 8, 1, first, false)
+			d.wants(t, "a rollback to the older build", appv1alpha1.UndeployedReasonHistoricalRelease)
+		})
+	}
+}
+
+// Two sources can hold the same build. Moving a link between them changes no
+// digest, and still waits for a deploy.
+func TestLinkMovedToAnotherSourceOfTheSameDigestReadsUndeployed(t *testing.T) {
+	src := appIdentity(carrierApp("")).Repo()
+	srv := httptest.NewServer(&linkRegistry{manifests: map[string]string{src + "@" + digestA: `{"config":{"digest":"` + digestCfg + `"},"layers":[]}`}})
+	defer srv.Close()
+	host := strings.TrimPrefix(srv.URL, "http://")
+	app := workerLinkedTo(host + "/" + src + "@" + digestA)
+	app.Generation = 1
+	r, cl, nn := buildSourceReconciler(t, app, carrierApp(""))
+	r.Registry = host
+	d := linkedDeploys{r, cl, nn}
+	d.serve(t, 1)
+	d.wants(t, "the first deploy", "")
+	updateApp(t, cl, nn, func(a *appv1alpha1.App) {
+		a.Spec.BuildSource = &appv1alpha1.BuildSourceLink{Name: "other", Image: host + "/tea-bsrc/other@" + digestA}
+	})
+	d.wants(t, "moving the link", appv1alpha1.UndeployedReasonSaved)
 }

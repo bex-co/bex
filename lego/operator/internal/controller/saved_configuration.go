@@ -353,26 +353,44 @@ func (r *AppReconciler) servingConfigurationDiffers(ctx context.Context, app *ap
 		settingsDiffer = !recordedSettingsMatch(rec.spec, app.Spec)
 		different = settingsDiffer
 	}
-	return different, different && imageDiffers && !savedDiffers && !settingsDiffer, nil
+	// A service linked to a build source takes no image override: bex-api
+	// refuses one, so an image that differs is a saved link waiting to deploy.
+	imageOnly = different && imageDiffers && !savedDiffers && !settingsDiffer && app.Spec.BuildSource == nil
+	return different, imageOnly, nil
+}
+
+// savedImage is the image a service that builds nothing itself saved: its own,
+// or the build its build source link selects (ADR097).
+func savedImage(app *appv1alpha1.App) string {
+	if link := app.Spec.BuildSource; link != nil {
+		return link.Image
+	}
+	return app.Spec.Image
 }
 
 // servesSavedImage reports whether a served container image is the saved one.
 // An image-port service runs the digest its saved tag resolved to (w4/m243),
 // which counts as the saved image when the serving network records that
-// digest as resolved from spec.image (w4/m243 t014), however either is spelled
-// (sameExternalImage). An override resolves from another reference and still
-// differs. A tag the registry
-// re-points is not a saved change: Render re-pulls a tag on each deploy.
+// digest as resolved from the saved tag (w4/m243 t014), however either is
+// spelled (sameExternalImage). An override resolves from another reference and
+// still differs. A tag the registry re-points is not a saved change: Render
+// re-pulls a tag on each deploy.
 func servesSavedImage(app *appv1alpha1.App, served, recordedSource string) bool {
-	if sameExternalImage(served, app.Spec.Image) {
+	saved := savedImage(app)
+	if sameExternalImage(served, saved) {
+		return true
+	}
+	// A Git build source's build runs as a copy under the same digest in the
+	// linked service's own repository (verifiedLinkedImage, w34-routine/596).
+	if digest := imageDigestFromRef(saved); app.Spec.BuildSource != nil && digest != "" && digest == imageDigestFromRef(served) {
 		return true
 	}
 	// A rollback or Restart serves a release's digest as written; its record
 	// keeps the tag that digest was resolved from (w4/531).
-	if recordedSource != "" && sameExternalImage(recordedSource, app.Spec.Image) {
+	if recordedSource != "" && sameExternalImage(recordedSource, saved) {
 		return true
 	}
-	if verified := app.Status.VerifiedImage; verified != nil && verified.Image == served && sameExternalImage(verified.Source, app.Spec.Image) {
+	if verified := app.Status.VerifiedImage; verified != nil && verified.Image == served && sameExternalImage(verified.Source, saved) {
 		return true
 	}
 	if !app.Spec.HasImagePorts() {
@@ -384,7 +402,7 @@ func servesSavedImage(app *appv1alpha1.App, served, recordedSource string) bool 
 	// resolved from exactly the saved tag. Without it a new service reported
 	// "saved changes aren't live yet" for that window (w4/456).
 	for _, network := range []*appv1alpha1.ImageNetworkStatus{app.Status.ServingNetwork, app.Status.ImageNetwork} {
-		if network != nil && network.Image == served && sameExternalImage(network.Source, app.Spec.Image) {
+		if network != nil && network.Image == served && sameExternalImage(network.Source, saved) {
 			return true
 		}
 	}
