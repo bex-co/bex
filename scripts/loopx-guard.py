@@ -1187,16 +1187,34 @@ def ci_slug(workflow: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", workflow.lower()).strip("-")[:60] or "workflow"
 
 
+# The environment `gh` runs with: this process's, until a token variable in it
+# is refused. An invalid GH_TOKEN hides gh's own keyring login, and a loop whose
+# shell exported a stale one read no CI at all (ship-gates.sh warns the same).
+_GH_ENV: dict[str, str] | None = None
+GH_TOKEN_VARS = ("GH_TOKEN", "GITHUB_TOKEN")
+
+
 def gh_json(*args: str, why: list[str] | None = None):
     """What `gh ARGS` prints, parsed; None when `gh` is missing or fails, its reason then added to WHY."""
+    global _GH_ENV
     why = [] if why is None else why
     if not shutil.which("gh"):
         why.append("gh is not installed")
         return None
-    try:
-        done = subprocess.run(
-            ["gh", *args], cwd=project_dir(), capture_output=True, text=True, timeout=45, check=False
+
+    def run(env: dict[str, str] | None) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["gh", *args], cwd=project_dir(), env=env, capture_output=True, text=True, timeout=45, check=False
         )
+
+    try:
+        done = run(_GH_ENV)
+        refused = done.returncode != 0 and "HTTP 401" in done.stderr
+        if refused and _GH_ENV is None and any(map(os.environ.get, GH_TOKEN_VARS)):
+            env = {k: v for k, v in os.environ.items() if k not in GH_TOKEN_VARS}
+            retry = run(env)
+            if retry.returncode == 0:
+                _GH_ENV, done = env, retry
         if done.returncode == 0:
             return json.loads(done.stdout)
         why.extend(done.stderr.strip().splitlines()[:1] or [f"gh exited {done.returncode}"])

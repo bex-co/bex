@@ -1718,6 +1718,9 @@ import json, os, pathlib, sys
 args = sys.argv[1:]
 here = pathlib.Path(os.environ["FAKE_GH_DIR"])
 here.joinpath("calls").open("a").write(" ".join(args).replace("\\n", " ") + "\\n")
+if here.joinpath("token-refused").exists() and os.environ.get("GH_TOKEN"):
+    sys.stderr.write("HTTP 401: Bad credentials (https://api.github.com/graphql)\\n")
+    sys.exit(1)
 runs = here / "runs.json"
 if not runs.exists():
     sys.stderr.write("HTTP 502: Bad Gateway\\n")
@@ -2239,6 +2242,17 @@ class CITest(RemoteFixture):
         self.assertFalse(ci["checked"])
         self.assertEqual(ci["reason"], "CI was not checked: HTTP 502: Bad Gateway")
         self.assertEqual(self.gh_calls(), 1)
+
+    def test_a_refused_gh_token_falls_back_to_ghs_own_login(self) -> None:
+        # A stale GH_TOKEN in the loop's shell hid the keyring login, and the
+        # loop read no CI for its pushes until every call unset it by hand.
+        self.extra_env["GH_TOKEN"] = "stale"
+        (self.gh_dir / "token-refused").touch()
+        self.pushed(self.ours)
+        self.gh_says(self.run_on("test (backend)", self.theirs, "success"), self.run_on("test (backend)", self.ours, "failure"))
+        ci = self.ci()
+        self.assertTrue(ci["checked"], ci)
+        self.assertEqual([f["workflow"] for f in ci["own_failures"]], ["test (backend)"])
 
     def test_the_listener_wakes_for_an_own_failure_until_board_has_reported_it(self) -> None:
         self.pushed(self.ours)
