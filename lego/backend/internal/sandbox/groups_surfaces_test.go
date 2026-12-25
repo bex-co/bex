@@ -945,8 +945,9 @@ func TestGroupBehaviorsAgreeAcrossRESTGraphQLAndMCP(t *testing.T) {
 }
 
 // w31/023: MCP set_sandbox_group_environment must accept explicit
-// {"environmentId": null} alongside omitted and "" to ungroup a sandbox group,
+// {"environmentId": null} alongside omitted to ungroup a sandbox group,
 // matching its JSON Schema description and GraphQL setSandboxGroupEnvironment.
+// A blank one is refused (TestSetGroupEnvironmentRefusesABlankOne).
 func TestMCPSetSandboxGroupEnvironmentAcceptsNull(t *testing.T) {
 	f := newGroupFixture(t)
 	client := mcpClient(t, f.svc)
@@ -982,7 +983,6 @@ func TestMCPSetSandboxGroupEnvironmentAcceptsNull(t *testing.T) {
 	}{
 		{"explicit null", map[string]any{"id": g.ID, "environmentId": nil}},
 		{"omitted", map[string]any{"id": g.ID}},
-		{"empty string", map[string]any{"id": g.ID, "environmentId": ""}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			place, err := client.CallTool(context.Background(), &mcp.CallToolParams{
@@ -1011,6 +1011,36 @@ func TestMCPSetSandboxGroupEnvironmentAcceptsNull(t *testing.T) {
 				t.Fatalf("environmentId = %#v, want nil (ungrouped)", decoded["environmentId"])
 			}
 			wantGroupIn(t, f, "mover", "")
+		})
+	}
+}
+
+// w34-routine/618: a caller whose variable is empty sends environmentId "".
+// Read as null, it took the group out of the environment it was in.
+func TestSetGroupEnvironmentRefusesABlankOne(t *testing.T) {
+	f := newGroupFixture(t)
+	envID := f.environment(t, "staging", false)
+	g := f.mustCreateGroupIn(t, "mover", envID)
+	const refusal = "environmentId must name an environment; leave it out to take the group out of its environment"
+	for _, blank := range []string{"", "   "} {
+		t.Run("GraphQL/"+blank, func(t *testing.T) {
+			res := graphql.Do(graphql.Params{Schema: newGQLDriver(t, f.svc).schema, Context: callerCtx(), VariableValues: map[string]any{"id": g.ID, "v": blank},
+				RequestString: `mutation($id: String!, $v: String) { setSandboxGroupEnvironment(id: $id, environmentId: $v) { id } }`})
+			if len(res.Errors) != 1 || !strings.Contains(res.Errors[0].Message, refusal) {
+				t.Errorf("environmentId %q = %v, want %q", blank, res.Errors, refusal)
+			}
+			wantGroupIn(t, f, "mover", envID)
+		})
+		t.Run("MCP/"+blank, func(t *testing.T) {
+			res, err := mcpClient(t, f.svc).CallTool(callerCtx(), &mcp.CallToolParams{
+				Name: "set_sandbox_group_environment", Arguments: map[string]any{"id": g.ID, "environmentId": blank}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if text := res.Content[0].(*mcp.TextContent).Text; !res.IsError || !strings.Contains(text, refusal) {
+				t.Errorf("environmentId %q = %q, want %q", blank, text, refusal)
+			}
+			wantGroupIn(t, f, "mover", envID)
 		})
 	}
 }

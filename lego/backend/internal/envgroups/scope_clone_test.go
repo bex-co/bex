@@ -21,6 +21,7 @@ import (
 	"errors"
 	"testing"
 
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -57,7 +58,7 @@ func TestEnvGroupScopeConstrainsLinksAndMoveIsAtomic(t *testing.T) {
 		t.Fatalf("cross-scope link = %v", err)
 	}
 	// web holds the group in env-a, as on Render (w1/191).
-	if _, err := svc.MoveEnvGroup(ctx, group.ID, "env-b"); !hasCode(err, core.CodeEnvGroupMoveLinkedServices) || !errors.Is(err, core.ErrBadRequest) {
+	if _, err := svc.MoveEnvGroup(ctx, group.ID, ptr.To("env-b")); !hasCode(err, core.CodeEnvGroupMoveLinkedServices) || !errors.Is(err, core.ErrBadRequest) {
 		t.Fatalf("move out of a linked service's environment = %v, want %s", err, core.CodeEnvGroupMoveLinkedServices)
 	}
 	unchanged, _ := svc.GetEnvGroup(ctx, group.ID)
@@ -70,14 +71,14 @@ func TestEnvGroupScopeConstrainsLinksAndMoveIsAtomic(t *testing.T) {
 	if err := svc.Client.Patch(ctx, app, base); err != nil {
 		t.Fatal(err)
 	}
-	moved, err := svc.MoveEnvGroup(ctx, group.ID, "env-b")
+	moved, err := svc.MoveEnvGroup(ctx, group.ID, ptr.To("env-b"))
 	if err != nil || moved.EnvironmentID != "env-b" || len(moved.ServiceLinks) != 1 {
 		t.Fatalf("compatible move = %+v err=%v", moved, err)
 	}
 	// Leaving for workspace scope is leaving the environment too: Render's
 	// refusal names no destination (w1/191). Once web is unlinked, the group
 	// leaves.
-	if _, err := svc.MoveEnvGroup(ctx, group.ID, ""); !hasCode(err, core.CodeEnvGroupMoveLinkedServices) {
+	if _, err := svc.MoveEnvGroup(ctx, group.ID, nil); !hasCode(err, core.CodeEnvGroupMoveLinkedServices) {
 		t.Fatalf("workspace move with web linked in env-b = %v, want %s", err, core.CodeEnvGroupMoveLinkedServices)
 	}
 	if g, _ := svc.GetEnvGroup(ctx, group.ID); g.EnvironmentID != "env-b" {
@@ -86,7 +87,7 @@ func TestEnvGroupScopeConstrainsLinksAndMoveIsAtomic(t *testing.T) {
 	if _, err := svc.UnlinkService(ctx, group.ID, "web", ""); err != nil {
 		t.Fatal(err)
 	}
-	if g, err := svc.MoveEnvGroup(ctx, group.ID, ""); err != nil || g.EnvironmentID != "" {
+	if g, err := svc.MoveEnvGroup(ctx, group.ID, nil); err != nil || g.EnvironmentID != "" {
 		t.Fatalf("workspace move of an unlinked group = %+v, %v", g, err)
 	}
 }
@@ -114,7 +115,7 @@ func TestWorkspaceEnvGroupLinksServicesInAnyEnvironment(t *testing.T) {
 		t.Fatalf("workspace group → environment service = %v", err)
 	}
 	// Scoping the group into an environment still requires every link to be in it.
-	if _, err := svc.MoveEnvGroup(ctx, group.ID, "env-a"); !errors.Is(err, core.ErrConflict) {
+	if _, err := svc.MoveEnvGroup(ctx, group.ID, ptr.To("env-a")); !errors.Is(err, core.ErrConflict) {
 		t.Fatalf("scoping a group with an outside link = %v", err)
 	}
 	scoped, err := svc.CreateEnvGroup(ctx, CreateEnvGroupRequest{Name: "scoped", EnvironmentID: "env-b"})
@@ -222,10 +223,10 @@ func TestEnvironmentAliasesPreserveGroupMetadataLinksAndWorkspace(t *testing.T) 
 					t.Fatalf("filter with %s: %+v, %v", selector, groups, err)
 				}
 			}
-			if moved, err := svc.MoveEnvGroup(tctx(t), group.ID, public); err != nil || moved.EnvironmentID != public {
+			if moved, err := svc.MoveEnvGroup(tctx(t), group.ID, ptr.To(public)); err != nil || moved.EnvironmentID != public {
 				t.Fatalf("move to same environment via alias: %+v, %v", moved, err)
 			}
-			if _, err := svc.MoveEnvGroup(tctx(t), group.ID, otherPublic); !hasCode(err, core.CodeEnvGroupMoveLinkedServices) {
+			if _, err := svc.MoveEnvGroup(tctx(t), group.ID, ptr.To(otherPublic)); !hasCode(err, core.CodeEnvGroupMoveLinkedServices) {
 				t.Fatalf("alias bypassed linked-service placement: %v", err)
 			} else {
 				var coded *core.CodedError
@@ -233,7 +234,7 @@ func TestEnvironmentAliasesPreserveGroupMetadataLinksAndWorkspace(t *testing.T) 
 					t.Fatalf("move refusal did not expose the canonical environment: %v", err)
 				}
 			}
-			if _, err := svc.MoveEnvGroup(tctx(t), group.ID, foreignPublic); !errors.Is(err, core.ErrForbidden) {
+			if _, err := svc.MoveEnvGroup(tctx(t), group.ID, ptr.To(foreignPublic)); !errors.Is(err, core.ErrForbidden) {
 				t.Fatalf("alias bypassed workspace binding: %v", err)
 			}
 			storedGroup, ok = svc.fakeGroups().Row(group.ID)
@@ -244,7 +245,7 @@ func TestEnvironmentAliasesPreserveGroupMetadataLinksAndWorkspace(t *testing.T) 
 			if err != nil || clone.EnvironmentID != public || len(clone.ServiceLinks) != 0 {
 				t.Fatalf("clone into canonical environment: %+v, %v", clone, err)
 			}
-			moved, err := svc.MoveEnvGroup(tctx(t), clone.ID, otherPublic)
+			moved, err := svc.MoveEnvGroup(tctx(t), clone.ID, ptr.To(otherPublic))
 			if err != nil || moved.EnvironmentID != otherPublic {
 				t.Fatalf("move unlinked clone: %+v, %v", moved, err)
 			}

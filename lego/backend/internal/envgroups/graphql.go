@@ -17,6 +17,7 @@ limitations under the License.
 package envgroups
 
 import (
+	"cmp"
 	"context"
 	"errors"
 
@@ -364,14 +365,17 @@ func (s *Service) graphQLMutation() graphql.Fields {
 					EnvVars:       createVarsFromArgs(p.Args["envVars"]),
 					SecretFiles:   createFilesFromArgs(p.Args["secretFiles"]),
 					ServiceIDs:    gqlutil.StringList(p.Args["serviceIds"]),
+					invalid:       core.BlankEnvironment(gqlutil.StrPtr(p.Args, "environmentId"), core.CreateInNoEnvironment),
 				}))
 			},
 		},
 		"renameEnvGroup": gqlutil.ArgMutation(envGroupGQLType, "name", func(ctx context.Context, id, name string) (EnvGroupView, error) {
 			return s.shown(ctx)(s.RenameEnvGroup(ctx, id, name))
 		}),
+		// environmentId is required here, so "" is how a caller, the dashboard
+		// included, takes a group out of its environment.
 		"moveEnvGroup": gqlutil.ArgMutation(envGroupGQLType, "environmentId", func(ctx context.Context, id, environmentID string) (EnvGroupView, error) {
-			return s.shown(ctx)(s.MoveEnvGroup(ctx, id, environmentID))
+			return s.shown(ctx)(s.MoveEnvGroup(ctx, id, orNone(environmentID)))
 		}),
 		"cloneEnvGroup": &graphql.Field{
 			Type: envGroupGQLType,
@@ -385,7 +389,7 @@ func (s *Service) graphQLMutation() graphql.Fields {
 				return s.shown(p.Context)(s.CloneEnvGroup(p.Context, p.Args["id"].(string), CloneEnvGroupRequest{
 					Name: p.Args["name"].(string), OwnerID: gqlutil.Str(p.Args, "ownerId"),
 					EnvironmentID: gqlutil.Str(p.Args, "environmentId"),
-					invalid:       blankCloneOwner(gqlutil.StrPtr(p.Args, "ownerId")),
+					invalid:       cmp.Or(blankCloneOwner(gqlutil.StrPtr(p.Args, "ownerId")), blankCloneEnvironment(gqlutil.StrPtr(p.Args, "environmentId"))),
 				}))
 			},
 		},

@@ -179,6 +179,18 @@ func ResolveEnvironmentMembership(ctx context.Context, resolver EnvironmentResol
 	return resolver.ResolveForCreate(ctx, environmentID, workspaceID)
 }
 
+// BlankEnvironment refuses an environmentId that was sent and is blank; leftOut
+// says what leaving it out does. The resolvers above read "" as unassigned, so
+// each surface refuses a blank one before that: a caller whose variable was
+// empty got a resource outside the environment it meant, and outside that
+// environment's protection, isolation and inbound rules (w34-routine/618).
+func BlankEnvironment(environmentID *string, leftOut string) error {
+	return BlankArgument(environmentID, "environmentId must name an environment; leave it out to "+leftOut)
+}
+
+// CreateInNoEnvironment is BlankEnvironment's leftOut for a create.
+const CreateInNoEnvironment = "create it in none"
+
 // ApplyGrouping stamps (or clears) the project/environment labels on a
 // datastore, with the isolation label an isolated environment's members carry,
 // and returns the environment's projected inbound-IP layer (w4/m28) for the

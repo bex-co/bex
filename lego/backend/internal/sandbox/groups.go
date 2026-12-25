@@ -162,17 +162,20 @@ type GroupEnvelope struct {
 }
 
 // CreateGroupRequest is the caller's group create input, and the body of REST's
-// POST and MCP's create_sandbox_group. OwnerID binds the workspace; Region may
-// be empty, Render's `oregon`, or the platform's (validateGroupRegion).
+// POST. OwnerID binds the workspace; Region may be empty, Render's `oregon`, or
+// the platform's (validateGroupRegion).
 type CreateGroupRequest struct {
 	OwnerID string `json:"ownerId,omitempty"`
-	Name    string `json:"name" jsonschema:"the group's name, unique in the workspace: 1 to 100 characters, with no leading or trailing space"`
-	Region  string `json:"region,omitempty" jsonschema:"omit it, or send oregon (Render's value) or the platform's own region; any other is refused, and the group runs in the platform's region either way"`
+	Name    string `json:"name"`
+	Region  string `json:"region,omitempty"`
 	// EnvironmentID places the group in a project environment of the workspace
 	// (evm-…; the legacy env-… spelling is accepted), as Render's dashboard does
 	// (w22/m412) and Render's SDK v1.10.0 createGroup and CLI v2.38.0
 	// `sandbox-groups create --environment` send it (w22/m603).
-	EnvironmentID string `json:"environmentId,omitempty" jsonschema:"optional environment id (evm-...; legacy env-... accepted) in the target workspace to place the group in; it is returned as environmentId. Membership only: who can see or use the group does not change"`
+	EnvironmentID string `json:"environmentId,omitempty"`
+	// invalid is a blank environmentId from GraphQL or MCP, refused once the
+	// caller is authorized (core.BlankEnvironment).
+	invalid error
 }
 
 // CodeSandboxGroupsUnavailable is the 503 of a deployment with no control-plane
@@ -329,6 +332,9 @@ func (s *Service) CreateGroup(ctx context.Context, req CreateGroupRequest) (Grou
 	}
 	if err := s.RequireMissingKeyGrants(ctx, needed...); err != nil {
 		return Group{}, err
+	}
+	if req.invalid != nil {
+		return Group{}, req.invalid
 	}
 	if err := s.requireGroups(); err != nil {
 		return Group{}, err
@@ -506,16 +512,20 @@ func (s *Service) UpdateGroup(ctx context.Context, id string, update GroupUpdate
 }
 
 // SetGroupEnvironment puts a group in a project environment or moves it to
-// another one, or, with environmentID "", takes it out of the one it is in, as
-// Render's SDK setGroupEnvironment does (w22/m603): an add to the target, or a
-// removal from the environment the group reads. Both go through the
+// another one, or, with a nil environmentID, takes it out of the one it is in,
+// as Render's SDK setGroupEnvironment does (w22/m603); a blank one is refused,
+// since a caller that sends it meant to name one. It is an add to the target,
+// or a removal from the environment the group reads. Both go through the
 // environment-resources verb REST serves (PlaceGroup), so a protected
 // environment on either side needs an Admin and every refusal is REST's.
 // Taking a group in no environment out changes nothing. It returns the group
 // as it now reads.
-func (s *Service) SetGroupEnvironment(ctx context.Context, id, environmentID string) (Group, error) {
+func (s *Service) SetGroupEnvironment(ctx context.Context, id string, environmentID *string) (Group, error) {
 	ctx, origDefer, err := s.writableGroup(ctx, id)
 	if err != nil {
+		return Group{}, err
+	}
+	if err := core.BlankEnvironment(environmentID, "take the group out of its environment"); err != nil {
 		return Group{}, err
 	}
 	if s.PlaceGroup == nil {
@@ -527,8 +537,8 @@ func (s *Service) SetGroupEnvironment(ctx context.Context, id, environmentID str
 	}
 	prevEnv := g.EnvironmentID
 	switch {
-	case environmentID != "":
-		err = s.PlaceGroup(ctx, environmentID, id, true)
+	case environmentID != nil:
+		err = s.PlaceGroup(ctx, *environmentID, id, true)
 	case g.EnvironmentID != "":
 		err = s.PlaceGroup(ctx, g.EnvironmentID, id, false)
 	default:

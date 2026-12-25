@@ -21,6 +21,7 @@ import (
 	"fmt"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"k8s.io/utils/ptr"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/mcputil"
@@ -79,12 +80,12 @@ type failoverPostgresArgs struct {
 // createPostgresArgs mirrors the create body the REST/GraphQL surfaces accept
 // (bex's Render subset). name is required; the rest default.
 type createPostgresArgs struct {
-	EnvironmentID string `json:"environmentId,omitempty" jsonschema:"an environment id (evm-...; legacy env-... accepted) in the target workspace; assignment also joins its project"`
-	Name          string `json:"name" jsonschema:"the database name"`
-	DatabaseName  string `json:"databaseName,omitempty" jsonschema:"optional physical PostgreSQL database name; lowercase letters, digits, and underscores"`
-	DatabaseUser  string `json:"databaseUser,omitempty" jsonschema:"optional physical PostgreSQL owner role; lowercase letters, digits, and underscores"`
-	Plan          string `json:"plan,omitempty" jsonschema:"the instance plan, e.g. free, basic-256mb, basic-1gb, 1c-2g, pro-4gb, basic-4gb (high availability needs at least 1 CPU: 1c-2g, pro-4gb or basic-4gb)"`
-	Region        string `json:"region,omitempty" jsonschema:"Render region (frankfurt, ohio, oregon, singapore, virginia); defaults to frankfurt. Accepted for Render compatibility; bex runs every resource in its data center in Falkenstein, Germany. The resource reads back the region it was created in; a region partitions nothing, so it reaches and is reached over the private network by every resource of its environment, whatever region each names. Any other value is refused"`
+	EnvironmentID *string `json:"environmentId,omitempty" jsonschema:"an environment id (evm-...; legacy env-... accepted) in the target workspace; assignment also joins its project; an empty value is refused"`
+	Name          string  `json:"name" jsonschema:"the database name"`
+	DatabaseName  string  `json:"databaseName,omitempty" jsonschema:"optional physical PostgreSQL database name; lowercase letters, digits, and underscores"`
+	DatabaseUser  string  `json:"databaseUser,omitempty" jsonschema:"optional physical PostgreSQL owner role; lowercase letters, digits, and underscores"`
+	Plan          string  `json:"plan,omitempty" jsonschema:"the instance plan, e.g. free, basic-256mb, basic-1gb, 1c-2g, pro-4gb, basic-4gb (high availability needs at least 1 CPU: 1c-2g, pro-4gb or basic-4gb)"`
+	Region        string  `json:"region,omitempty" jsonschema:"Render region (frankfurt, ohio, oregon, singapore, virginia); defaults to frankfurt. Accepted for Render compatibility; bex runs every resource in its data center in Falkenstein, Germany. The resource reads back the region it was created in; a region partitions nothing, so it reaches and is reached over the private network by every resource of its environment, whatever region each names. Any other value is refused"`
 	// Version is a number on Render's MCP server (w5/m145); bex also keeps
 	// accepting the string form.
 	Version any `json:"version,omitempty" jsonschema:"the PostgreSQL major version, e.g. 16 (a number, as Render's MCP server sends; \"16\" also accepted). Omit for the default."`
@@ -203,7 +204,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		// still records the one row.
 		headCtx, err := s.authorizeCreatePostgres(ctx, CreatePostgresRequest{
 			OwnerID:       core.NamedWorkspace(ctx),
-			EnvironmentID: in.EnvironmentID,
+			EnvironmentID: ptr.Deref(in.EnvironmentID, ""),
 			DatadogAPIKey: in.DatadogAPIKey,
 		})
 		if err != nil {
@@ -229,7 +230,8 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		public, allowList := CreateExposure(in.Public, core.ProvidedAllowListOrCIDRs(in.IPAllowListEntries, in.IPAllowList))
 		v, err := s.CreatePostgres(ctx, CreatePostgresRequest{
 			OwnerID:                core.NamedWorkspace(ctx),
-			EnvironmentID:          in.EnvironmentID,
+			EnvironmentID:          ptr.Deref(in.EnvironmentID, ""),
+			invalid:                core.BlankEnvironment(in.EnvironmentID, core.CreateInNoEnvironment),
 			Name:                   in.Name,
 			DatabaseName:           in.DatabaseName,
 			DatabaseUser:           in.DatabaseUser,
@@ -387,7 +389,7 @@ type recoverPostgresArgs struct {
 	TargetTime    *string `json:"targetTime,omitempty" jsonschema:"an RFC3339 point in time to recover to; omit to restore the latest available point; an empty value is refused"`
 	Plan          string  `json:"plan,omitempty" jsonschema:"the new instance's plan, no lower a tier than the source's (get_postgres_recovery_info lists them as recoveryPlans); omit to match the source"`
 	Version       string  `json:"version,omitempty" jsonschema:"must match the source database's PostgreSQL major version if supplied (omit to inherit; major-version upgrades are performed on the recovered copy afterward)"`
-	EnvironmentID string  `json:"environmentId,omitempty" jsonschema:"an environment id (evm-...; legacy env-... accepted) in the target workspace; omit to default to the source database's environment"`
+	EnvironmentID *string `json:"environmentId,omitempty" jsonschema:"an environment id (evm-...; legacy env-... accepted) in the target workspace; omit to default to the source database's environment; an empty value is refused"`
 	// DatadogAPIKey and DatadogSite are REST's recovery fields, spelled as
 	// REST spells them there (w6/m1097).
 	DatadogAPIKey *string `json:"datadogApiKey,omitempty" jsonschema:"the Datadog API key the new database reports with; omit to copy the source's, or send an empty string to copy none"`
@@ -421,7 +423,8 @@ func (s *Service) registerRecoveryMCP(srv *mcp.Server) {
 			TargetTime:    in.TargetTime,
 			Plan:          in.Plan,
 			Version:       in.Version,
-			EnvironmentID: in.EnvironmentID,
+			EnvironmentID: ptr.Deref(in.EnvironmentID, ""),
+			invalid:       blankRecoveryEnvironment(in.EnvironmentID),
 			DatadogAPIKey: in.DatadogAPIKey,
 			DatadogSite:   in.DatadogSite,
 		})

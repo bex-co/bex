@@ -361,7 +361,7 @@ func TestUpdateGroupExistenceFirstNoOpAuditAndAtomicityPG(t *testing.T) {
 	resetAudit()
 
 	// 6. No-op SetGroupEnvironment (already ungrouped AND assigning to current environment) emits zero audit rows.
-	if _, err := f.svc.SetGroupEnvironment(ctx, alpha.ID, ""); err != nil {
+	if _, err := f.svc.SetGroupEnvironment(ctx, alpha.ID, nil); err != nil {
 		t.Fatalf("no-op ungrouped SetGroupEnvironment: %v", err)
 	}
 	if got := allowedVerbs(); len(got) != 0 {
@@ -376,14 +376,14 @@ func TestUpdateGroupExistenceFirstNoOpAuditAndAtomicityPG(t *testing.T) {
 		t.Fatal(err)
 	}
 	pubEnvID := ids.EnvironmentPublicID(env.ID)
-	if _, err := f.svc.SetGroupEnvironment(ctx, alpha.ID, pubEnvID); err != nil {
+	if _, err := f.svc.SetGroupEnvironment(ctx, alpha.ID, ptr(pubEnvID)); err != nil {
 		t.Fatalf("real SetGroupEnvironment: %v", err)
 	}
 	if got := allowedVerbs(); len(got) == 0 {
 		t.Fatalf("real SetGroupEnvironment recorded zero allowed audit rows")
 	}
 	resetAudit()
-	if _, err := f.svc.SetGroupEnvironment(ctx, alpha.ID, pubEnvID); err != nil {
+	if _, err := f.svc.SetGroupEnvironment(ctx, alpha.ID, ptr(pubEnvID)); err != nil {
 		t.Fatalf("same-env no-op SetGroupEnvironment: %v", err)
 	}
 	if got := allowedVerbs(); len(got) != 0 {

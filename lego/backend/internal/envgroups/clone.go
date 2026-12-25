@@ -30,7 +30,8 @@ type CloneEnvGroupRequest struct {
 	EnvironmentID string `json:"environmentId,omitempty"`
 	// invalid is an argument the caller sent blank, refused once it may read
 	// the source: read as left out, it copied the source's secrets into a
-	// workspace nobody named (w34-routine/619).
+	// workspace nobody named (w34-routine/619), or outside the environment the
+	// caller meant (w34-routine/618).
 	invalid error
 }
 
@@ -38,6 +39,11 @@ type CloneEnvGroupRequest struct {
 // the destination targetWorkspaceId.
 func blankCloneOwner(ownerID *string) error {
 	return core.BlankArgument(ownerID, "ownerId must name the workspace to clone into; leave it out to clone into your default workspace")
+}
+
+// blankCloneEnvironment refuses a blank environmentId on any clone.
+func blankCloneEnvironment(environmentID *string) error {
+	return core.BlankEnvironment(environmentID, "clone into none")
 }
 
 // CloneEnvGroup copies a consistent source snapshot entirely server-side. It

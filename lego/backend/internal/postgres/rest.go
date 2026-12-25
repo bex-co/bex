@@ -24,6 +24,8 @@ import (
 	"slices"
 	"strings"
 
+	"k8s.io/utils/ptr"
+
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
@@ -357,10 +359,15 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 	// Native aliases keep their existing request/response contracts.
 	mux.HandleFunc("POST "+base+"/{id}/recovery-info", core.HandleByID(s.RecoveryInfo))
 	mux.HandleFunc("POST "+base+"/{id}/recover", func(w http.ResponseWriter, r *http.Request) {
-		var req RecoverRequest
-		if !decodeOr400(w, r, &req) {
+		var body struct {
+			RecoverRequest
+			EnvironmentID *string `json:"environmentId"` // a pointer, to tell a blank one from none
+		}
+		if !decodeOr400(w, r, &body) {
 			return
 		}
+		req := body.RecoverRequest
+		req.EnvironmentID, req.invalid = ptr.Deref(body.EnvironmentID, ""), blankRecoveryEnvironment(body.EnvironmentID)
 		pg, err := s.Recover(r.Context(), r.PathValue("id"), req)
 		s.respondPostgres(w, r, http.StatusCreated, pg, err) // a new instance => 201
 	})

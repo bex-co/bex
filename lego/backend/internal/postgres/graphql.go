@@ -757,6 +757,7 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 					Name:                   p.Args["name"].(string),
 					OwnerID:                gqlutil.Str(p.Args, "ownerId"),
 					EnvironmentID:          gqlutil.Str(p.Args, "environmentId"),
+					invalid:                core.BlankEnvironment(gqlutil.StrPtr(p.Args, "environmentId"), core.CreateInNoEnvironment),
 					DatabaseName:           gqlutil.Str(p.Args, "databaseName"),
 					DatabaseUser:           gqlutil.Str(p.Args, "databaseUser"),
 					Plan:                   gqlutil.Str(p.Args, "plan"),
@@ -955,6 +956,7 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 					Plan:          gqlutil.Str(p.Args, "plan"),
 					Version:       gqlutil.Str(p.Args, "version"),
 					EnvironmentID: gqlutil.Str(p.Args, "environmentId"),
+					invalid:       blankRecoveryEnvironment(gqlutil.StrPtr(p.Args, "environmentId")),
 					DatadogAPIKey: cmp.Or(gqlutil.StrPtr(p.Args, "datadogAPIKey"), gqlutil.StrPtr(p.Args, "datadogApiKey")),
 					DatadogSite:   gqlutil.StrPtr(p.Args, "datadogSite"),
 				})

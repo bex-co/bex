@@ -1229,7 +1229,7 @@ func TestGroupMutationsExistenceFirstAndNoOpAudit(t *testing.T) {
 	if _, err := svc.SetDefaultGroup(ctx, alphaID); err != nil {
 		t.Fatalf("no-op SetDefaultGroup: %v", err)
 	}
-	if _, err := svc.SetGroupEnvironment(ctx, alphaID, ""); err != nil {
+	if _, err := svc.SetGroupEnvironment(ctx, alphaID, nil); err != nil {
 		t.Fatalf("no-op ungrouped SetGroupEnvironment: %v", err)
 	}
 	if got := allowed(); len(got) != 0 {
@@ -1257,10 +1257,10 @@ func TestGroupMutationsExistenceFirstAndNoOpAudit(t *testing.T) {
 	if _, err := svc.SetDefaultGroup(ctx, betaID); err != nil {
 		t.Fatalf("real SetDefaultGroup: %v", err)
 	}
-	if _, err := svc.SetGroupEnvironment(ctx, alphaID, "env-1"); err != nil {
+	if _, err := svc.SetGroupEnvironment(ctx, alphaID, ptr("env-1")); err != nil {
 		t.Fatalf("real SetGroupEnvironment: %v", err)
 	}
-	if _, err := svc.SetGroupEnvironment(ctx, alphaID, "env-1"); err != nil {
+	if _, err := svc.SetGroupEnvironment(ctx, alphaID, ptr("env-1")); err != nil {
 		t.Fatalf("same-env no-op SetGroupEnvironment: %v", err)
 	}
 	want := []string{"sandbox.UpdateGroup", "sandbox.SetDefaultGroup", "sandbox.SetGroupEnvironment"}

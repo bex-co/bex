@@ -147,7 +147,7 @@ func TestLinkedServiceAndEnvGroupStayInTheirEnvironmentPG(t *testing.T) {
 	rest(http.MethodDelete, "/v1/environments/"+stagingID+"/resources?resourceIds="+group.ID, "", groupWords)
 	rest(http.MethodPatch, "/v1/env-groups/"+group.ID+"/environment", `{"environmentId":""}`, groupWords)
 	graphQL(fmt.Sprintf(`moveEnvGroup(id: %q, environmentId: %q) { id }`, group.ID, productionID), core.CodeEnvGroupMoveLinkedServices, groupWords)
-	tool("move_env_group", map[string]any{"id": group.ID, "environmentId": ""}, core.CodeEnvGroupMoveLinkedServices, groupWords)
+	tool("move_env_group", map[string]any{"id": group.ID}, core.CodeEnvGroupMoveLinkedServices, groupWords)
 	placed(stagingID, stagingID)
 
 	// Both at once: the service is judged with its group still in staging.

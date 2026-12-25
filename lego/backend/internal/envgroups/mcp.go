@@ -17,6 +17,7 @@ limitations under the License.
 package envgroups
 
 import (
+	"cmp"
 	"context"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -47,7 +48,7 @@ type listEnvGroupsArgs struct {
 
 type createEnvGroupArgs struct {
 	Name          string              `json:"name" jsonschema:"the env group name"`
-	EnvironmentID string              `json:"environmentId,omitempty" jsonschema:"optional environment id (evm-...; legacy env-... accepted) in the same workspace to assign this group to"`
+	EnvironmentID *string             `json:"environmentId,omitempty" jsonschema:"optional environment id (evm-...; legacy env-... accepted) in the same workspace to assign this group to; an empty value is refused"`
 	EnvVars       []CreateEnvVarInput `json:"envVars,omitempty" jsonschema:"optional initial {key,value|generateValue} variables"`
 	SecretFiles   []SecretFileView    `json:"secretFiles,omitempty" jsonschema:"optional initial {name,content} secret files"`
 	ServiceIDs    []string            `json:"serviceIds,omitempty" jsonschema:"optional service ids to link atomically during creation"`
@@ -59,8 +60,8 @@ type renameEnvGroupArgs struct {
 }
 
 type moveEnvGroupArgs struct {
-	ID            string `json:"id" jsonschema:"the env group id (evg-...)"`
-	EnvironmentID string `json:"environmentId,omitempty" jsonschema:"target Environment id; omit to move to workspace scope"`
+	ID            string  `json:"id" jsonschema:"the env group id (evg-...)"`
+	EnvironmentID *string `json:"environmentId,omitempty" jsonschema:"target Environment id; omit to move to workspace scope; an empty value is refused"`
 }
 
 // cloneEnvGroupArgs names the destination apart from workspaceId, which binds
@@ -69,7 +70,7 @@ type cloneEnvGroupArgs struct {
 	ID                string  `json:"id" jsonschema:"source env group id (evg-...)"`
 	Name              string  `json:"name" jsonschema:"new group name"`
 	TargetWorkspaceID *string `json:"targetWorkspaceId,omitempty" jsonschema:"optional destination workspace id (tea-...) you can create env groups in; omit to clone into the source group's workspace; an empty value is refused. workspaceId names the source group's workspace"`
-	EnvironmentID     string  `json:"environmentId,omitempty" jsonschema:"optional Environment id in the destination workspace"`
+	EnvironmentID     *string `json:"environmentId,omitempty" jsonschema:"optional Environment id in the destination workspace; an empty value is refused"`
 }
 
 type setEnvGroupVarsArgs struct {
@@ -219,8 +220,9 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createEnvGroupArgs) (*mcp.CallToolResult, mcpEnvGroup, error) {
 		return s.mcpAnswered(ctx)(s.committed(ctx)(s.CreateEnvGroup(ctx, CreateEnvGroupRequest{
 			Name: in.Name, OwnerID: core.NamedWorkspace(ctx),
-			EnvironmentID: in.EnvironmentID, EnvVars: in.EnvVars,
+			EnvironmentID: ptr.Deref(in.EnvironmentID, ""), EnvVars: in.EnvVars,
 			SecretFiles: in.SecretFiles, ServiceIDs: in.ServiceIDs,
+			invalid: core.BlankEnvironment(in.EnvironmentID, core.CreateInNoEnvironment),
 		})))
 	})
 
@@ -257,8 +259,10 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Description: "Clone variables and secret files server-side into a new group in the same workspace, or in targetWorkspaceId, without copying service links or returning values.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in cloneEnvGroupArgs) (*mcp.CallToolResult, mcpEnvGroup, error) {
 		return s.mcpAnswered(ctx)(s.committed(ctx)(s.CloneEnvGroup(ctx, in.ID, CloneEnvGroupRequest{
-			Name: in.Name, OwnerID: ptr.Deref(in.TargetWorkspaceID, core.NamedWorkspace(ctx)), EnvironmentID: in.EnvironmentID,
-			invalid: core.BlankArgument(in.TargetWorkspaceID, "targetWorkspaceId must name the workspace to clone into; leave it out to clone into the source group's workspace"),
+			Name: in.Name, OwnerID: ptr.Deref(in.TargetWorkspaceID, core.NamedWorkspace(ctx)), EnvironmentID: ptr.Deref(in.EnvironmentID, ""),
+			invalid: cmp.Or(
+				core.BlankArgument(in.TargetWorkspaceID, "targetWorkspaceId must name the workspace to clone into; leave it out to clone into the source group's workspace"),
+				blankCloneEnvironment(in.EnvironmentID)),
 		})))
 	})
 

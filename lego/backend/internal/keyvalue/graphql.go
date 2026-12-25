@@ -243,6 +243,7 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 					Name:            p.Args["name"].(string),
 					OwnerID:         gqlutil.Str(p.Args, "ownerId"),
 					EnvironmentID:   gqlutil.Str(p.Args, "environmentId"),
+					invalid:         core.BlankEnvironment(gqlutil.StrPtr(p.Args, "environmentId"), core.CreateInNoEnvironment),
 					Plan:            gqlutil.Str(p.Args, "plan"),
 					Region:          gqlutil.Str(p.Args, "region"),
 					StorageGB:       int32(gqlutil.Int(p.Args, "storageGB")),

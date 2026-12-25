@@ -94,7 +94,7 @@ func TestEnvGroupMutationsDeferAllowedAuditUntilSuccess(t *testing.T) {
 	if _, err := svc.RenameEnvGroup(ctx, g.ID, "   "); err == nil {
 		t.Fatal("RenameEnvGroup(blank) must fail")
 	}
-	if _, err := svc.MoveEnvGroup(ctx, missing, ""); err == nil {
+	if _, err := svc.MoveEnvGroup(ctx, missing, nil); err == nil {
 		t.Fatal("MoveEnvGroup(missing) must fail")
 	}
 	if err := svc.SetGroupEnvironment(ctx, "no-such-group", ""); err == nil {
@@ -141,7 +141,7 @@ func TestEnvGroupMutationsDeferAllowedAuditUntilSuccess(t *testing.T) {
 	if _, err := svc.RenameEnvGroup(ctx, g.ID, "shared"); err != nil {
 		t.Fatalf("no-op RenameEnvGroup: %v", err)
 	}
-	if _, err := svc.MoveEnvGroup(ctx, g.ID, ""); err != nil {
+	if _, err := svc.MoveEnvGroup(ctx, g.ID, nil); err != nil {
 		t.Fatalf("no-op MoveEnvGroup: %v", err)
 	}
 	if _, err := svc.SetEnvGroupVar(ctx, g.ID, "FOO", "bar"); err != nil {

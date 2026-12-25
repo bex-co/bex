@@ -165,6 +165,14 @@ type RecoverRequest struct {
 	// authorization (w36/m843 t005).
 	DatadogAPIKey *string `json:"datadogApiKey,omitempty"`
 	DatadogSite   *string `json:"datadogSite,omitempty"`
+	// invalid is a blank environmentId, refused once the caller may read the
+	// source (blankRecoveryEnvironment). Render's POST /recovery sets none.
+	invalid error
+}
+
+// blankRecoveryEnvironment refuses a blank environmentId on a recovery.
+func blankRecoveryEnvironment(environmentID *string) error {
+	return core.BlankEnvironment(environmentID, "recover into the source's")
 }
 
 type recoveryWindowBounds struct {
@@ -497,6 +505,9 @@ func (s *Service) Recover(ctx context.Context, name string, req RecoverRequest) 
 	src, err := s.fetchPrimaryOnlyDatabase(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, name)
 	if err != nil {
 		return PostgresView{}, err
+	}
+	if req.invalid != nil {
+		return PostgresView{}, req.invalid
 	}
 	if err := RefuseRecoveryFailed(src); err != nil {
 		return PostgresView{}, err

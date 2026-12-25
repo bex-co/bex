@@ -17,6 +17,7 @@ limitations under the License.
 package envgroups
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"net/url"
@@ -173,13 +174,16 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/env-groups/{id}/clone", core.HandleJSON(http.StatusCreated, func(r *http.Request) (any, error) {
 		body, err := core.DecodeBody[struct {
 			CloneEnvGroupRequest
-			OwnerID *string `json:"ownerId"` // a pointer, to tell a blank one from none
+			// Pointers, to tell a blank one from none.
+			OwnerID       *string `json:"ownerId"`
+			EnvironmentID *string `json:"environmentId"`
 		}](r)
 		if err != nil {
 			return nil, err
 		}
 		request := body.CloneEnvGroupRequest
-		request.OwnerID, request.invalid = ptr.Deref(body.OwnerID, ""), blankCloneOwner(body.OwnerID)
+		request.OwnerID, request.EnvironmentID = ptr.Deref(body.OwnerID, ""), ptr.Deref(body.EnvironmentID, "")
+		request.invalid = cmp.Or(blankCloneOwner(body.OwnerID), blankCloneEnvironment(body.EnvironmentID))
 		return s.committedRevealed(r.Context())(s.CloneEnvGroup(r.Context(), r.PathValue("id"), request))
 	}))
 	mux.HandleFunc("PATCH /v1/env-groups/{id}/contents", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
@@ -196,7 +200,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		if err != nil {
 			return nil, err
 		}
-		return s.committedRevealed(r.Context())(s.MoveEnvGroup(r.Context(), r.PathValue("id"), request.EnvironmentID))
+		return s.committedRevealed(r.Context())(s.MoveEnvGroup(r.Context(), r.PathValue("id"), orNone(request.EnvironmentID)))
 	}))
 
 	// Group env vars: replace-all plus Render's per-key reveal/upsert/delete.

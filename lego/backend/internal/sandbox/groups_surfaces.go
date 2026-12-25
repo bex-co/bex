@@ -285,6 +285,7 @@ func (s *Service) groupMutationFields() graphql.Fields {
 					Name:          p.Args["name"].(string),
 					Region:        gqlutil.Str(p.Args, "region"),
 					EnvironmentID: gqlutil.Str(p.Args, "environmentId"),
+					invalid:       core.BlankEnvironment(gqlutil.StrPtr(p.Args, "environmentId"), core.CreateInNoEnvironment),
 				})
 				if err != nil {
 					return nil, err
@@ -322,7 +323,7 @@ func (s *Service) groupMutationFields() graphql.Fields {
 				"ownerId":       gqlutil.Arg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				g, err := s.SetGroupEnvironment(gqlutil.OwnerScoped(p), p.Args["id"].(string), gqlutil.Str(p.Args, "environmentId"))
+				g, err := s.SetGroupEnvironment(gqlutil.OwnerScoped(p), p.Args["id"].(string), gqlutil.StrPtr(p.Args, "environmentId"))
 				if err != nil {
 					return nil, err
 				}
@@ -379,9 +380,16 @@ type groupIDArgs struct {
 	ID string `json:"id" jsonschema:"the sandbox group's id (sbg-…, from list_sandbox_groups)"`
 }
 
+type createGroupArgs struct {
+	OwnerID       string  `json:"ownerId,omitempty"`
+	Name          string  `json:"name" jsonschema:"the group's name, unique in the workspace: 1 to 100 characters, with no leading or trailing space"`
+	Region        string  `json:"region,omitempty" jsonschema:"omit it, or send oregon (Render's value) or the platform's own region; any other is refused, and the group runs in the platform's region either way"`
+	EnvironmentID *string `json:"environmentId,omitempty" jsonschema:"optional environment id (evm-...; legacy env-... accepted) in the target workspace to place the group in; it is returned as environmentId; an empty value is refused. Membership only: who can see or use the group does not change"`
+}
+
 type setGroupEnvironmentArgs struct {
 	ID            string  `json:"id" jsonschema:"the sandbox group's id (sbg-…, from list_sandbox_groups)"`
-	EnvironmentID *string `json:"environmentId,omitempty" jsonschema:"the environment (evm-...) to put the group in; omit it or pass null to take the group out of its environment"`
+	EnvironmentID *string `json:"environmentId,omitempty" jsonschema:"the environment (evm-...) to put the group in; omit it or pass null to take the group out of its environment; an empty value is refused"`
 }
 
 type updateGroupArgs struct {
@@ -410,8 +418,13 @@ func (s *Service) registerGroupMCP(server *mcp.Server) {
 			return nil, g, err
 		})
 	addTool(s, server, &mcp.Tool{Name: "create_sandbox_group", Title: "Create sandbox group", Description: "Create a sandbox group with a unique name. The first group created outside an environment becomes the workspace's default; a group created with environmentId never does, since the default group can't be in an environment. A workspace may have a limited number of groups. A group and its sandboxes run in the platform's region, which the group reports; region may be omitted, oregon (Render's value) or that region. environmentId optionally places the group in one of the workspace's project environments (list_environments), as Render's clients do; the group returns it as environmentId, null when it is in none, and set_sandbox_group_environment moves it later. Placement is membership only: who can see or use the group does not change. A protected environment needs a workspace Admin, and another workspace's environment is not found."},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in CreateGroupRequest) (*mcp.CallToolResult, Group, error) {
-			g, err := s.CreateGroup(ctx, in)
+		func(ctx context.Context, _ *mcp.CallToolRequest, in createGroupArgs) (*mcp.CallToolResult, Group, error) {
+			req := CreateGroupRequest{OwnerID: in.OwnerID, Name: in.Name, Region: in.Region,
+				invalid: core.BlankEnvironment(in.EnvironmentID, core.CreateInNoEnvironment)}
+			if in.EnvironmentID != nil {
+				req.EnvironmentID = *in.EnvironmentID
+			}
+			g, err := s.CreateGroup(ctx, req)
 			return nil, g, err
 		})
 	addTool(s, server, &mcp.Tool{Name: "set_default_sandbox_group", Title: "Set default sandbox group", Description: "Make a sandbox group the workspace's default: a sandbox create or image import that names no group then uses it. The previous default stays as an ordinary group. A group in an environment can't be the default (default_sandbox_group_not_allowed_in_environment); take it out of its environment first (set_sandbox_group_environment).", Annotations: mcputil.NonDestructiveAnnotations(true, false)},
@@ -428,11 +441,7 @@ func (s *Service) registerGroupMCP(server *mcp.Server) {
 		})
 	addTool(s, server, &mcp.Tool{Name: "set_sandbox_group_environment", Title: "Set sandbox group environment", Description: "Put a sandbox group in one of the workspace's project environments (list_environments), move it to another one, or, with no environmentId, take it out of the environment it is in, as Render's SDK setGroupEnvironment and CLI `sandbox-groups environment set|remove` do. A group is in at most one environment. Moving a group into or out of a protected environment needs a workspace Admin (PROTECTED_ENVIRONMENT_ADMIN_REQUIRED). The workspace's default group can't be put in an environment (default_sandbox_group_not_allowed_in_environment); make another group the default first. Placement is membership only: who can see or use the group does not change. Returns the group with its environmentId.", InputSchema: mcputil.InputSchema[setGroupEnvironmentArgs](mcputil.NullableProps("environmentId"))},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in setGroupEnvironmentArgs) (*mcp.CallToolResult, Group, error) {
-			envID := ""
-			if in.EnvironmentID != nil {
-				envID = *in.EnvironmentID
-			}
-			g, err := s.SetGroupEnvironment(ctx, in.ID, envID)
+			g, err := s.SetGroupEnvironment(ctx, in.ID, in.EnvironmentID)
 			return nil, g, err
 		})
 	addTool(s, server, &mcp.Tool{Name: "update_sandbox_group", Title: "Update sandbox group", Description: "Set a sandbox group's concurrencyLimit, the most active sandboxes it allows (at least 1; a higher value is capped to the workspace's per-group number, 100 on Hobby, 5,000 on Pro and 10,000 on Scale and higher, and the response returns the effective limit). Lowering it stops no running sandbox; the group just admits no new one until its active count is below the limit. Suspended sandboxes do not count."},

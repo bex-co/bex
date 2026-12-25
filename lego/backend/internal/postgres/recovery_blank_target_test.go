@@ -19,6 +19,7 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -29,9 +30,9 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// recoverSurfaces are the calls that start a recovery, with the targetTime
-// each sends: a string, nil for null, or none when the map lacks it. Each
-// answers its refusal, "" for a recovery that started.
+// recoverSurfaces are the calls that start a recovery, with the targetTime and
+// environmentId each sends: a string, nil for null, or none when the map lacks
+// it. Each answers its refusal, "" for a recovery that started.
 var recoverSurfaces = map[string]func(t *testing.T, svc *Service, target map[string]any) string{
 	"REST": func(t *testing.T, svc *Service, target map[string]any) string {
 		return recoverOverREST(t, svc, "/v1/postgres/src-db/recover", "name", "targetTime", target)
@@ -40,7 +41,7 @@ var recoverSurfaces = map[string]func(t *testing.T, svc *Service, target map[str
 		return recoverOverREST(t, svc, "/v1/postgres/src-db/recovery", "restoreName", "restoreTime", target)
 	},
 	"GraphQL": func(t *testing.T, svc *Service, target map[string]any) string {
-		res := datadogGQL(t, svc, `mutation($targetTime: String) { recoverDatabase(id: "src-db", name: "restored", targetTime: $targetTime) { id } }`, target)
+		res := datadogGQL(t, svc, `mutation($targetTime: String, $environmentId: String) { recoverDatabase(id: "src-db", name: "restored", targetTime: $targetTime, environmentId: $environmentId) { id } }`, target)
 		if len(res.Errors) == 0 {
 			return ""
 		}
@@ -48,9 +49,7 @@ var recoverSurfaces = map[string]func(t *testing.T, svc *Service, target map[str
 	},
 	"MCP": func(t *testing.T, svc *Service, target map[string]any) string {
 		args := map[string]any{"postgresId": "src-db", "name": "restored"}
-		if at, sent := target["targetTime"]; sent {
-			args["targetTime"] = at
-		}
+		maps.Copy(args, target)
 		res := datadogMCP(t, svc, "recover_postgres", args)
 		if !res.IsError {
 			return ""
@@ -65,6 +64,9 @@ func recoverOverREST(t *testing.T, svc *Service, path, nameField, timeField stri
 	body := map[string]any{nameField: "restored"}
 	if at, sent := target["targetTime"]; sent {
 		body[timeField] = at
+	}
+	if environment, sent := target["environmentId"]; sent {
+		body["environmentId"] = environment
 	}
 	raw, _ := json.Marshal(body)
 	mux := http.NewServeMux()
@@ -116,7 +118,7 @@ func TestRecoverRefusesABlankTargetTime(t *testing.T) {
 // restores the newest point.
 func TestRecoverWithNoTargetTimeRestoresTheNewestPoint(t *testing.T) {
 	for surface, start := range recoverSurfaces {
-		for name, target := range map[string]map[string]any{"left out": {}, "null": {"targetTime": nil}} {
+		for name, target := range map[string]map[string]any{"left out": {}, "null": {"targetTime": nil, "environmentId": nil}} {
 			if surface == "MCP" && name == "null" {
 				continue
 			}
@@ -133,6 +135,28 @@ func TestRecoverWithNoTargetTimeRestoresTheNewestPoint(t *testing.T) {
 					if d.Name != "src-db" && (d.Spec.Recovery == nil || d.Spec.Recovery.TargetTime != "") {
 						t.Errorf("recovery = %+v, want the newest point", d.Spec.Recovery)
 					}
+				}
+			})
+		}
+	}
+}
+
+// w34-routine/618: an environmentId sent blank was read as left out, which
+// recovers into the source's environment. Render's own route takes no part:
+// what Render answers there is unread (w34-routine/583).
+func TestRecoverRefusesABlankEnvironment(t *testing.T) {
+	for surface, start := range recoverSurfaces {
+		for _, blank := range []string{"", "   "} {
+			if surface == "REST Render route" {
+				continue
+			}
+			t.Run(surface+"/"+blank, func(t *testing.T) {
+				svc, databases := recoverable(t)
+				if text := start(t, svc, map[string]any{"environmentId": blank}); !strings.Contains(text, "environmentId must name an environment; leave it out to recover into the source's") {
+					t.Errorf("environmentId %q = %q, want a refusal naming it", blank, text)
+				}
+				if made := databases(); len(made) != 1 {
+					t.Errorf("a refused recovery left %d databases, want the source alone", len(made))
 				}
 			})
 		}

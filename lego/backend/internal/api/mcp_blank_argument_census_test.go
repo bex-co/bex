@@ -52,25 +52,30 @@ var blankArguments = []struct{ does, why, args string }{
 		cancel_cron_job_run runId
 		change_organization_member_role userId
 		change_workspace_member_role userId
-		clone_env_group targetWorkspaceId
+		clone_env_group environmentId targetWorkspaceId
 		create_agent_automation name overlapPolicy triggers[].schedule.at triggers[].schedule.cron triggers[].schedule.endsAt triggers[].schedule.runAt
 		create_agent_session parentSessionId resumeSessionId
 		create_agent_skill body content description name
 		create_blueprint branch name path
 		create_build_source git.repoUrl git.runtime image.imageUrl
-		create_cron_job rootDir startCommand
-		create_postgres connectionPool version
+		create_cron_job environmentId rootDir startCommand
+		create_env_group environmentId
+		create_key_value environmentId
+		create_postgres connectionPool environmentId version
+		create_sandbox_group environmentId
 		create_sandbox_group_credential injection.name
 		create_sandbox_snapshot expiresAt kind name
-		create_static_site repo rootDir
-		create_web_service healthCheckPath rootDir startCommand
+		create_static_site environmentId repo rootDir
+		create_web_service environmentId healthCheckPath rootDir startCommand
 		link_service_to_build_source startCommand
+		move_env_group environmentId
 		patch_env_group_environment expectedRevision
 		patch_service_environment expectedEnvRevision
-		recover_postgres targetTime
+		recover_postgres environmentId targetTime
 		remove_organization_member userId
 		remove_workspace_member userId
 		set_agent_secret repo scope value
+		set_sandbox_group_environment environmentId
 		spawn_agent_session parentSessionId resumeSessionId
 		spawn_sandbox buildId buildName networkPolicy.default networkPolicy.rules[].protocol networkPolicy.type sandboxGroupId snapshotId snapshotName
 		sync_blueprint bexYaml commitId path repo
@@ -115,19 +120,6 @@ var blankArguments = []struct{ does, why, args string }{
 		update_registry_credential expiresAt
 		update_sandbox_group_credential injection.template
 		update_service branch buildCommand command displayName dockerContext dockerfilePath healthCheckPath maintenanceMode.uri preDeployCommand registryCredentialId rootDir startCommand
-	`},
-	{does: blankLeftOut, why: "open, w34-routine/618: the resource is made in, or moved to, no environment", args: `
-		clone_env_group environmentId
-		create_cron_job environmentId
-		create_env_group environmentId
-		create_key_value environmentId
-		create_postgres environmentId
-		create_sandbox_group environmentId
-		create_static_site environmentId
-		create_web_service environmentId
-		move_env_group environmentId
-		recover_postgres environmentId
-		set_sandbox_group_environment environmentId
 	`},
 	{does: blankLeftOut, why: "open, w34-routine/622: another branch, repository or project, no protection, or no key to make a retry harmless", args: `
 		create_agent_automation template.repo

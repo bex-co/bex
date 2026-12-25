@@ -21,6 +21,7 @@ import (
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"k8s.io/utils/ptr"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/mcputil"
@@ -83,7 +84,7 @@ type suspendKeyValueArgs struct {
 // createKeyValueArgs mirrors the create body the REST/GraphQL surfaces accept
 // (bex's Render subset). name is required; the rest default.
 type createKeyValueArgs struct {
-	EnvironmentID string   `json:"environmentId,omitempty" jsonschema:"an environment id (evm-...; legacy env-... accepted) in the target workspace; assignment also joins its project"`
+	EnvironmentID *string  `json:"environmentId,omitempty" jsonschema:"an environment id (evm-...; legacy env-... accepted) in the target workspace; assignment also joins its project; an empty value is refused"`
 	Name          string   `json:"name" jsonschema:"the key-value store name"`
 	Plan          string   `json:"plan,omitempty" jsonschema:"the instance plan, e.g. free, starter, standard, 3g, pro, pro_plus, pro_max (Render's size ids 256mb, 1g, 5g, 10g, 20g also work; pro_ultra/40g and 50g are temporarily unavailable: INSTANCE_TYPE_UNAVAILABLE)"`
 	Region        string   `json:"region,omitempty" jsonschema:"Render region (frankfurt, ohio, oregon, singapore, virginia); defaults to frankfurt. Accepted for Render compatibility; bex runs every resource in its data center in Falkenstein, Germany. The resource reads back the region it was created in; a region partitions nothing, so it reaches and is reached over the private network by every resource of its environment, whatever region each names. Any other value is refused"`
@@ -170,7 +171,8 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		allowList := core.AllowListOrCIDRs(in.IPAllowListEntries, in.IPAllowList)
 		v, err := s.CreateKeyValue(ctx, CreateKeyValueRequest{
 			OwnerID:         core.NamedWorkspace(ctx),
-			EnvironmentID:   in.EnvironmentID,
+			EnvironmentID:   ptr.Deref(in.EnvironmentID, ""),
+			invalid:         core.BlankEnvironment(in.EnvironmentID, core.CreateInNoEnvironment),
 			Name:            in.Name,
 			Plan:            in.Plan,
 			Region:          in.Region,

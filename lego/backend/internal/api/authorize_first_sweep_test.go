@@ -890,6 +890,26 @@ var authorizeFirstRows = []authorizeFirstRow{
 	{op: "REST POST /v1/agent-sessions", note: "w34-routine/619", call: restRow(http.MethodPost, "/v1/agent-sessions?ownerId={ws}", `{"resumeSessionId": "", "agentConfig": {"agent": "codex", "task": "x"}}`)},
 	{op: "GQL Mutation.createAgentSession", note: "w34-routine/619", call: graphQLRow(`mutation { createAgentSession(repo: "acme/app", agentConfig: {agent: "codex", task: "x"}, parentSessionId: "") { id } }`)},
 	{op: "MCP create_agent_session", note: "w34-routine/619", call: mcpRow("create_agent_session", `{"resumeSessionId": "", "parentSessionId": ""}`)},
+	// w34-routine/618: a blank environment is refused, after the caller's access.
+	{op: "GQL Mutation.createService", note: "w34-routine/618", call: graphQLRow(`mutation { createService(name: "web", type: "web_service", image: "nginx:1.27", environmentId: "") { id } }`)},
+	{op: "MCP create_web_service", note: "w34-routine/618", call: mcpRow("create_web_service", `{"name": "web", "image": "nginx:1.27", "runtime": "image", "environmentId": ""}`)},
+	{op: "MCP create_static_site", note: "w34-routine/618", call: mcpRow("create_static_site", `{"name": "site", "repo": "https://github.com/acme/app", "buildCommand": "", "environmentId": ""}`)},
+	{op: "MCP create_cron_job", note: "w34-routine/618", call: mcpRow("create_cron_job", `{"name": "job", "image": "nginx:1.27", "runtime": "image", "schedule": "0 * * * *", "environmentId": ""}`)},
+	{op: "GQL Mutation.createDatabase", note: "w34-routine/618", call: graphQLRow(`mutation { createDatabase(name: "db", environmentId: "") { id } }`)},
+	{op: "MCP create_postgres", note: "w34-routine/618", call: mcpRow("create_postgres", `{"name": "db", "environmentId": ""}`)},
+	{op: "GQL Mutation.recoverDatabase", note: "w34-routine/618", call: graphQLRow(`mutation { recoverDatabase(id: "dpg-d0000000000000000000", name: "copy", environmentId: "") { id } }`)},
+	{op: "MCP recover_postgres", note: "w34-routine/618", call: mcpRow("recover_postgres", `{"postgresId": "dpg-d0000000000000000000", "name": "copy", "environmentId": ""}`)},
+	{op: "GQL Mutation.createKeyValue", note: "w34-routine/618", call: graphQLRow(`mutation { createKeyValue(name: "kv", environmentId: "") { id } }`)},
+	{op: "MCP create_key_value", note: "w34-routine/618", call: mcpRow("create_key_value", `{"name": "kv", "environmentId": ""}`)},
+	{op: "GQL Mutation.createEnvGroup", note: "w34-routine/618", call: graphQLRow(`mutation { createEnvGroup(name: "group", environmentId: "") { id } }`)},
+	{op: "MCP create_env_group", note: "w34-routine/618", call: mcpRow("create_env_group", `{"name": "group", "environmentId": ""}`)},
+	{op: "GQL Mutation.cloneEnvGroup", note: "w34-routine/618", call: graphQLRow(`mutation { cloneEnvGroup(id: "evg-d0000000000000000000", name: "copy", environmentId: "") { id } }`)},
+	{op: "MCP clone_env_group", note: "w34-routine/618", call: mcpRow("clone_env_group", `{"id": "evg-d0000000000000000000", "name": "copy", "environmentId": ""}`)},
+	{op: "MCP move_env_group", note: "w34-routine/618", call: mcpRow("move_env_group", `{"id": "evg-d0000000000000000000", "environmentId": ""}`)},
+	{op: "GQL Mutation.createSandboxGroup", note: "w34-routine/618", call: graphQLRow(`mutation { createSandboxGroup(name: "group", environmentId: "") { id } }`)},
+	{op: "MCP create_sandbox_group", note: "w34-routine/618", call: mcpRow("create_sandbox_group", `{"name": "group", "environmentId": ""}`)},
+	{op: "GQL Mutation.setSandboxGroupEnvironment", note: "w34-routine/618", call: graphQLRow(`mutation { setSandboxGroupEnvironment(id: "sbg-d0000000000000000000", environmentId: "") { id } }`)},
+	{op: "MCP set_sandbox_group_environment", note: "w34-routine/618", call: mcpRow("set_sandbox_group_environment", `{"id": "sbg-d0000000000000000000", "environmentId": ""}`)},
 	// The API-key half of w34-routine/233 needs a deployment that scopes keys:
 	// apikeys' TestPermissionsUpdateFindsTheKeyBeforeJudgingTheGrant.
 

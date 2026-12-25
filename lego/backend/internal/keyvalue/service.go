@@ -237,6 +237,9 @@ type CreateKeyValueRequest struct {
 	// DryRun, when true, resolves and returns the spec preview without any k8s
 	// write — zero side effects (w2/m29). Validation still runs.
 	DryRun bool `json:"dryRun,omitempty"`
+	// invalid is a blank environmentId from GraphQL or MCP, refused once the
+	// caller is authorized (core.BlankEnvironment).
+	invalid error
 }
 
 // validMaxmemoryPolicies / validPersistenceModes are the KeyValue CRD's enum
@@ -771,6 +774,9 @@ func (s *Service) CreateKeyValue(ctx context.Context, req CreateKeyValueRequest)
 	}
 	if err := s.RequireMissingKeyGrants(ctx, needed...); err != nil {
 		return KeyValueView{}, err
+	}
+	if req.invalid != nil {
+		return KeyValueView{}, req.invalid
 	}
 	if err := core.CheckDatastoreName(req.Name); err != nil {
 		return KeyValueView{}, err

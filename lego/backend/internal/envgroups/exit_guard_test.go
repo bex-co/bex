@@ -22,6 +22,8 @@ import (
 	"slices"
 	"testing"
 
+	"k8s.io/utils/ptr"
+
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
@@ -50,21 +52,21 @@ func TestMoveEnvGroupChecksTheEnvironmentItLeaves(t *testing.T) {
 	}
 
 	// Into the protected environment: only the bare source is checked.
-	if _, err := svc.MoveEnvGroup(ctx, group.ID, "env-prod"); err != nil {
+	if _, err := svc.MoveEnvGroup(ctx, group.ID, ptr.To("env-prod")); err != nil {
 		t.Fatalf("move into prod: %v", err)
 	}
 	if !slices.Equal(exits, []string{"env-dev"}) {
 		t.Fatalf("exits checked = %v, want only env-dev", exits)
 	}
 	// Out of it: refused, and the group stays put.
-	if _, err := svc.MoveEnvGroup(ctx, group.ID, "env-qa"); !errors.Is(err, core.ErrForbidden) {
+	if _, err := svc.MoveEnvGroup(ctx, group.ID, ptr.To("env-qa")); !errors.Is(err, core.ErrForbidden) {
 		t.Fatalf("move out of prod = %v, want ErrForbidden", err)
 	}
 	if got, _ := svc.GetEnvGroup(ctx, group.ID); got.EnvironmentID != "env-prod" {
 		t.Fatalf("a refused move changed the group's environment to %q", got.EnvironmentID)
 	}
 	// Unscoping is leaving too.
-	if _, err := svc.MoveEnvGroup(ctx, group.ID, ""); !errors.Is(err, core.ErrForbidden) {
+	if _, err := svc.MoveEnvGroup(ctx, group.ID, nil); !errors.Is(err, core.ErrForbidden) {
 		t.Fatalf("unscope out of prod = %v, want ErrForbidden", err)
 	}
 	// So is a Blueprint's ungrouped.envVarGroups, which unscopes by name.
@@ -128,7 +130,7 @@ func TestSetEnvironmentIDLeavesAGroupAnotherRequestMoved(t *testing.T) {
 	if err := svc.SetEnvironmentID(ctx, group.ID, "env-dev", "env-prod"); err != nil || placedIn() != "env-prod" {
 		t.Fatalf("a move from where the group is = %v, group in %q; want env-prod", err, placedIn())
 	}
-	if _, err := svc.MoveEnvGroup(ctx, group.ID, "env-qa"); err != nil || placedIn() != "env-qa" {
+	if _, err := svc.MoveEnvGroup(ctx, group.ID, ptr.To("env-qa")); err != nil || placedIn() != "env-qa" {
 		t.Fatalf("MoveEnvGroup = %v, group in %q; want env-qa", err, placedIn())
 	}
 }

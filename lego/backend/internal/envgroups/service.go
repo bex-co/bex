@@ -42,6 +42,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
@@ -232,6 +233,9 @@ type CreateEnvGroupRequest struct {
 	EnvVars       []CreateEnvVarInput `json:"envVars,omitempty"`
 	SecretFiles   []SecretFileView    `json:"secretFiles,omitempty"`
 	ServiceIDs    []string            `json:"serviceIds,omitempty"`
+	// invalid is a blank environmentId from GraphQL or MCP, refused once the
+	// caller is authorized (core.BlankEnvironment).
+	invalid error
 }
 
 // EnvGroupView is the env-group object every surface starts from: REST and MCP
@@ -517,6 +521,9 @@ func (s *Service) CreateEnvGroup(ctx context.Context, req CreateEnvGroupRequest)
 	}
 	if err := s.requireCreateEnvGroupKeyGrants(ctx, req); err != nil {
 		return EnvGroupView{}, err
+	}
+	if req.invalid != nil {
+		return EnvGroupView{}, req.invalid
 	}
 	return s.createEnvGroupRecorded(ctx, "envgroups.CreateEnvGroup", req)
 }
@@ -891,7 +898,7 @@ func (s *Service) persistCreate(
 // group between Environments is a single metadata update. Manage scope.
 func (s *Service) SetEnvironmentID(ctx context.Context, gid, expectedEnvironmentID, environmentID string) error {
 	expected := id.EnvironmentStorageID(expectedEnvironmentID)
-	_, err := s.moveGroup(ctx, "envgroups.SetEnvironmentID", gid, environmentID, &expected)
+	_, err := s.moveGroup(ctx, "envgroups.SetEnvironmentID", gid, orNone(environmentID), &expected)
 	return err
 }
 
@@ -932,19 +939,33 @@ func (s *Service) PreflightEnvironmentMove(ctx context.Context, gid, expectedEnv
 // MoveEnvGroup is the REST/GraphQL/MCP move workflow, from wherever the group
 // is. The group id stays pinned throughout and the metadata write happens only
 // after every linked service has been validated against the *current* link set
-// on each attempt (w4/m97).
-func (s *Service) MoveEnvGroup(ctx context.Context, gid, environmentID string) (EnvGroupView, error) {
+// on each attempt (w4/m97). A nil environmentID takes the group out of its
+// environment and a blank one is refused; orNone is for a surface where ""
+// means none.
+func (s *Service) MoveEnvGroup(ctx context.Context, gid string, environmentID *string) (EnvGroupView, error) {
 	return s.moveGroup(ctx, "envgroups.MoveEnvGroup", gid, environmentID, nil)
 }
 
-// moveGroup moves group gid to environmentID; expected, when set, is the
-// environment the group must still be in, compared in the metadata CAS.
-func (s *Service) moveGroup(ctx context.Context, verb, gid, environmentID string, expected *string) (EnvGroupView, error) {
-	environmentID = id.EnvironmentStorageID(environmentID)
+// orNone reads "" as no environment (nil).
+func orNone(environmentID string) *string {
+	if environmentID == "" {
+		return nil
+	}
+	return &environmentID
+}
+
+// moveGroup moves group gid to the environment target names, or out of its own
+// for nil; expected, when set, is the environment the group must still be in,
+// compared in the metadata CAS.
+func (s *Service) moveGroup(ctx context.Context, verb, gid string, target, expected *string) (EnvGroupView, error) {
 	g, err := s.authorizeGroup(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, gid)
 	if err != nil {
 		return EnvGroupView{}, err
 	}
+	if err := core.BlankEnvironment(target, "take the group out of its environment"); err != nil {
+		return EnvGroupView{}, err
+	}
+	environmentID := id.EnvironmentStorageID(ptr.Deref(target, ""))
 	// Staying put places nothing, so it needs no placement check (w3/m281): a
 	// Blueprint re-apply of a group already in a protected environment stays
 	// open to non-Admins, as Render's Blueprint exception allows.
@@ -1050,7 +1071,7 @@ func (s *Service) SetGroupEnvironment(ctx context.Context, name, environmentID s
 	if !found {
 		return fmt.Errorf("%w: env group %q not found", core.ErrNotFound, name)
 	}
-	_, err = s.moveGroup(ctx, "envgroups.SetGroupEnvironment", g.ID, environmentID, nil)
+	_, err = s.moveGroup(ctx, "envgroups.SetGroupEnvironment", g.ID, orNone(environmentID), nil)
 	return err
 }
 

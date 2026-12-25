@@ -470,6 +470,9 @@ type CreatePostgresRequest struct {
 	// DryRun, when true, resolves and returns the spec preview without any k8s
 	// write — zero side effects (w2/m29). Validation still runs.
 	DryRun bool `json:"dryRun,omitempty"`
+	// invalid is a blank environmentId from GraphQL or MCP, refused once the
+	// caller is authorized (core.BlankEnvironment).
+	invalid error
 }
 
 // CreateExposure resolves a create's external access as Render does: a new
@@ -1258,6 +1261,9 @@ func (s *Service) CreatePostgres(ctx context.Context, req CreatePostgresRequest)
 	ctx, err := s.authorizeCreatePostgres(ctx, req)
 	if err != nil {
 		return PostgresView{}, err
+	}
+	if req.invalid != nil {
+		return PostgresView{}, req.invalid
 	}
 	if err := core.CheckDatastoreName(req.Name); err != nil {
 		return PostgresView{}, err

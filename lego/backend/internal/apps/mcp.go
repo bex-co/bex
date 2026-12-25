@@ -239,7 +239,7 @@ func (a *maintenanceModeArg) toView() *MaintenanceModeView {
 // Render's argument, checked and recorded like every other create surface
 // (w8/152, ADR128).
 type createWebServiceArgs struct {
-	EnvironmentID        string          `json:"environmentId,omitempty" jsonschema:"an environment id (evm-...) in the target workspace; assignment also joins its project"`
+	EnvironmentID        *string         `json:"environmentId,omitempty" jsonschema:"an environment id (evm-...) in the target workspace; assignment also joins its project; an empty value is refused"`
 	Name                 string          `json:"name" jsonschema:"A unique name for your service, at most 100 characters. This will be used to generate the service's URL if it is public."`
 	Type                 string          `json:"type,omitempty" jsonschema:"service type: web_service (default), private_service, or background_worker. Use create_cron_job for a cron_job"`
 	Repo                 string          `json:"repo,omitempty" jsonschema:"git repository URL to build from (build-from-git); omit if using image or buildSourceId"`
@@ -561,6 +561,9 @@ func (a createWebServiceArgs) createRequest(ctx context.Context) (CreateRequest,
 	if err := checkMCPRootDir(a.RootDir); err != nil {
 		return CreateRequest{}, err
 	}
+	if err := core.BlankEnvironment(a.EnvironmentID, core.CreateInNoEnvironment); err != nil {
+		return CreateRequest{}, err
+	}
 	if err := a.dockerDetails().conflict(); err != nil {
 		return CreateRequest{}, err
 	}
@@ -606,7 +609,7 @@ func (a createWebServiceArgs) toCreateRequest() CreateRequest {
 	}
 	return CreateRequest{
 		BuildSourceID:           a.BuildSourceID,
-		EnvironmentID:           a.EnvironmentID,
+		EnvironmentID:           derefString(a.EnvironmentID),
 		Name:                    a.Name,
 		Type:                    a.Type,
 		Repo:                    a.Repo,
@@ -639,7 +642,7 @@ func (a createWebServiceArgs) toCreateRequest() CreateRequest {
 // tracks create_web_service but requires a schedule and has no port/replicas
 // (a cron runs its command to completion on the schedule, not as a server).
 type createCronJobArgs struct {
-	EnvironmentID        string  `json:"environmentId,omitempty" jsonschema:"an environment id (evm-...) in the target workspace; assignment also joins its project"`
+	EnvironmentID        *string `json:"environmentId,omitempty" jsonschema:"an environment id (evm-...) in the target workspace; assignment also joins its project; an empty value is refused"`
 	Name                 string  `json:"name" jsonschema:"A unique name for your cron job, at most 100 characters."`
 	Schedule             string  `json:"schedule" jsonschema:"the cron schedule (standard 5-field crontab, e.g. '0 * * * *')"`
 	Command              string  `json:"command,omitempty" jsonschema:"overrides the image's default entrypoint for each run under /bin/sh, e.g. 'npm run report'; omit to run the image's own command. A native runtime takes startCommand instead and runs it in Bash. Do not combine with dockerCommand, or with startCommand except with runtime docker, which ignores startCommand"`
@@ -685,6 +688,9 @@ func (a createCronJobArgs) createRequest(ctx context.Context) (CreateRequest, er
 	if err := checkMCPRootDir(a.RootDir); err != nil {
 		return CreateRequest{}, err
 	}
+	if err := core.BlankEnvironment(a.EnvironmentID, core.CreateInNoEnvironment); err != nil {
+		return CreateRequest{}, err
+	}
 	if err := a.dockerDetails().conflict(); err != nil {
 		return CreateRequest{}, err
 	}
@@ -714,7 +720,7 @@ func (a createCronJobArgs) toCreateRequest() CreateRequest {
 	}
 	return CreateRequest{
 		BuildSourceID:        a.BuildSourceID,
-		EnvironmentID:        a.EnvironmentID,
+		EnvironmentID:        derefString(a.EnvironmentID),
 		Name:                 a.Name,
 		Type:                 appv1alpha1.TypeCronJob,
 		Schedule:             a.Schedule,
@@ -904,7 +910,7 @@ type staticHeaderArg struct {
 // headers are the optional edge rules. autoDeploy + buildCommand match Render's
 // upstream args (w2/m91).
 type createStaticSiteArgs struct {
-	EnvironmentID      string                  `json:"environmentId,omitempty" jsonschema:"an environment id (evm-...) in the target workspace; assignment also joins its project"`
+	EnvironmentID      *string                 `json:"environmentId,omitempty" jsonschema:"an environment id (evm-...) in the target workspace; assignment also joins its project; an empty value is refused"`
 	Name               string                  `json:"name" jsonschema:"A unique name for your service, at most 100 characters. This will be used to generate the service's URL if it is public."`
 	Repo               string                  `json:"repo,omitempty" jsonschema:"git repository URL to build from"`
 	Branch             string                  `json:"branch,omitempty" jsonschema:"branch to track (default: the repository's default branch)"`
@@ -928,6 +934,9 @@ func (a createStaticSiteArgs) createRequest(ctx context.Context) (CreateRequest,
 		return CreateRequest{}, err
 	}
 	if err := checkMCPRootDir(a.RootDir); err != nil {
+		return CreateRequest{}, err
+	}
+	if err := core.BlankEnvironment(a.EnvironmentID, core.CreateInNoEnvironment); err != nil {
 		return CreateRequest{}, err
 	}
 	allowList, err := serviceAllowListInputs(core.FieldAllowListArgs, a.IPAllowListEntries, a.IPAllowListEntries != nil, a.IPAllowList, a.IPAllowList != nil)
@@ -956,7 +965,7 @@ func (a createStaticSiteArgs) toCreateRequest() CreateRequest {
 		publishPath = "public"
 	}
 	return CreateRequest{
-		EnvironmentID: a.EnvironmentID,
+		EnvironmentID: derefString(a.EnvironmentID),
 		Name:          a.Name,
 		Type:          appv1alpha1.TypeStaticSite,
 		Repo:          a.Repo,
@@ -1136,7 +1145,7 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 		headCtx, err := s.authorizeCreate(ctx, core.NamedWorkspace(ctx), in.Type, createKeyGrantNeeds{
 			envOrSecrets: len(in.EnvVars) > 0 || len(in.SecretFiles) > 0,
 			buildSource:  strings.TrimSpace(in.BuildSourceID) != "",
-			environment:  strings.TrimSpace(in.EnvironmentID) != "",
+			environment:  strings.TrimSpace(derefString(in.EnvironmentID)) != "",
 		})
 		if err != nil {
 			return nil, serviceAndDeploy{}, err
@@ -1159,7 +1168,7 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 		headCtx, err := s.authorizeCreate(ctx, core.NamedWorkspace(ctx), appv1alpha1.TypeCronJob, createKeyGrantNeeds{
 			envOrSecrets: len(in.EnvVars) > 0 || len(in.SecretFiles) > 0,
 			buildSource:  strings.TrimSpace(in.BuildSourceID) != "",
-			environment:  strings.TrimSpace(in.EnvironmentID) != "",
+			environment:  strings.TrimSpace(derefString(in.EnvironmentID)) != "",
 		})
 		if err != nil {
 			return nil, serviceAndDeploy{}, err
@@ -1184,7 +1193,7 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createStaticSiteArgs) (*mcp.CallToolResult, serviceAndDeploy, error) {
 		headCtx, err := s.authorizeCreate(ctx, core.NamedWorkspace(ctx), appv1alpha1.TypeStaticSite, createKeyGrantNeeds{
 			envOrSecrets: len(in.EnvVars) > 0 || len(in.SecretFiles) > 0,
-			environment:  strings.TrimSpace(in.EnvironmentID) != "",
+			environment:  strings.TrimSpace(derefString(in.EnvironmentID)) != "",
 		})
 		if err != nil {
 			return nil, serviceAndDeploy{}, err
