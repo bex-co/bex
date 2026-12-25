@@ -44,6 +44,6 @@
 - [x] [032](done/032.md) — Loop tooling: a worker whose cleanup needs a person's approval waits for hours
 - [x] [033](done/033.md) — Mobile: at the largest text size, the account row cuts the name, the email and the initials
 - [x] [034](done/034.md) — API: a shell refused after a failed deploy says to wait for a deploy that is not running
-- [ ] [035](blocked/035.md) — **BLOCKED (the user unlocks the Mac)** — Mobile QA: a signed-in look at what 028, 029, 030 and 033 changed
+- [x] [035](done/035.md) — Mobile QA: a signed-in look at what 028, 029, 030 and 033 changed
 - [ ] [036](blocked/036.md) — **BLOCKED (pin must carry `1bf80b9361`)** — Dashboard: look at the new grey Restart sentence on production
 - [ ] [037](037.md) — Mobile QA tooling: `tap` and `drag` can fail every time, with no reason, until the simulator's test daemon restarts
