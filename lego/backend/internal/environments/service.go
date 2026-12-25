@@ -2063,6 +2063,11 @@ func (s *Service) preflightMembers(ctx context.Context, idx resourceIndex, e sto
 	for i, mid := range memberIDs {
 		// Removing what is not a member changes nothing, so it refuses nothing.
 		if !known[mid] && mode != removeMembers {
+			if _, ok := idx.(databaseResources); ok {
+				if err := postgres.RefuseReplicaMember(ctx, s.Base, e.TenantID, idx.argument(), i, mid); err != nil {
+					return nil, nil, err
+				}
+			}
 			return nil, nil, &core.WorkspaceMemberError{List: idx.argument(), Index: i, ID: mid, WorkspaceID: e.TenantID}
 		}
 		named[mid] = true

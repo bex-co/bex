@@ -25,6 +25,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/envgroups"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/postgres"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -337,6 +338,11 @@ func (s *Service) planMembership(ctx context.Context, id string, resourceIDs []s
 
 	if len(resourceIDs) == 0 {
 		return membershipWrite{}, fmt.Errorf("%w: %s is required", core.ErrBadRequest, resourceIDsArg)
+	}
+	for i, rid := range resourceIDs {
+		if err := postgres.RefuseReplicaMember(writeCtx, s.Base, e.TenantID, resourceIDsArg, i, rid); err != nil {
+			return membershipWrite{}, err
+		}
 	}
 	want, err := classifyResources(resourceIDs)
 	if err != nil {

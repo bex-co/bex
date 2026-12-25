@@ -415,14 +415,14 @@ func (s *Service) checkBuildSourceCreateLinks(ctx context.Context, targetTenantI
 		seen[id] = true
 		a, err := s.linkableService(ctx, id)
 		if err != nil {
-			return nil, err
+			return nil, core.AtEntry("serviceIds", i, err)
 		}
 		if targetTenantID != "" && a.Labels[core.LabelTenant] != targetTenantID {
 			return nil, fmt.Errorf("%w: serviceIds[%d] does not name a service in this workspace", core.ErrBadRequest, i)
 		}
 		existing := linkStartCommand(a.Spec.Type, a.Spec.StartCommand, a.Spec.Command)
 		if _, err := buildSourceLinkCommand(native, nil, false, existing, "being created"); err != nil {
-			return nil, fmt.Errorf("service %s: %w", id, err)
+			return nil, core.AtEntry("serviceIds", i, err)
 		}
 	}
 	return serviceIDs, nil

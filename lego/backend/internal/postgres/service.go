@@ -1879,7 +1879,7 @@ func (s *Service) fetchToChange(ctx context.Context, name string, dryRun bool) (
 		return ctx, nil, err
 	}
 	if target.isReplica() {
-		return ctx, nil, replicaPrimaryOnlyError(target.db.Name, name)
+		return ctx, nil, ReplicaPrimaryOnlyError(target.db.Name, name)
 	}
 	return ctx, target.db, nil
 }

@@ -198,7 +198,7 @@ func (s *Service) ExecuteQuery(ctx context.Context, dbID, sql string, allowWrite
 		// A replica is a standby: a writable transaction can never land on
 		// it, so it refuses as the other primary-only mutations do, after
 		// authorization, instead of dialing a host that rejects every write.
-		return QueryResult{}, replicaPrimaryOnlyError(db.Name, dbID)
+		return QueryResult{}, ReplicaPrimaryOnlyError(db.Name, dbID)
 	}
 	res, err := s.executeAuthorizedQuery(ctx, db, target.replica, sql, !allowWrites, consoleQueryLimits)
 	if err != nil {

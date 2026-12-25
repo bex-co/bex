@@ -191,11 +191,10 @@ type PostgresAdminAppView struct {
 	Service        *AppView
 }
 
-// adminAppTarget is the database an Apps page administers: a Postgres, or one
-// of its read replicas, which Render's routes give the same Apps page
-// (w6/m1160). A replica's apps are its own, linked by its id and connected to
-// its own instance.
-type adminAppTarget struct {
+// postgresTarget is what a database id names: a Postgres, or one of its read
+// replicas. Render's routes give a replica the same Apps page (w6/m1160); its
+// apps are its own, linked by its id and connected to its own instance.
+type postgresTarget struct {
 	db *appv1alpha1.Database
 	// id is the link the target's apps carry: the Postgres's id or the
 	// replica's.
@@ -204,28 +203,28 @@ type adminAppTarget struct {
 	replica *appv1alpha1.DatabaseReadReplica
 }
 
-// authorizeAdminAppTarget authorizes relation on the Postgres databaseID
+// authorizePostgresTarget authorizes relation on the Postgres databaseID
 // names, or on the Postgres whose read replica's id it is: a Postgres owns
-// its replicas, so administering a replica is authorized as administering its
+// its replicas, so an action on a replica is authorized as one on its
 // Postgres. A deleting Postgres, and a replica it does not declare, are absent
 // (404) after the Postgres's own 403-before-404.
-func (s *Service) authorizeAdminAppTarget(ctx context.Context, relation, databaseID string) (adminAppTarget, error) {
+func (s *Service) authorizePostgresTarget(ctx context.Context, relation, databaseID string) (postgresTarget, error) {
 	primary, key, isReplica := core.SplitReadReplicaID(databaseID)
 	if !isReplica {
 		primary = databaseID
 	}
 	d, err := s.AuthorizeDatabase(ctx, relation, primary)
 	if err != nil {
-		return adminAppTarget{}, err
+		return postgresTarget{}, err
 	}
 	if err := core.NotFoundIfDeleting(d); err != nil {
-		return adminAppTarget{}, err
+		return postgresTarget{}, err
 	}
-	target := adminAppTarget{db: d, id: d.Name}
+	target := postgresTarget{db: d, id: d.Name}
 	if isReplica {
 		replica, ok := core.ReadReplicaByKey(d, key)
 		if !ok {
-			return adminAppTarget{}, core.NotFound("Postgres")
+			return postgresTarget{}, core.NotFound("Postgres")
 		}
 		target.id, target.replica = core.ReadReplicaID(d.Name, key), &replica
 	}
@@ -237,7 +236,7 @@ func (s *Service) authorizeAdminAppTarget(ctx context.Context, relation, databas
 // database's can_view, as its page is. A read replica's page lists the apps
 // deployed for the replica, and its Postgres's lists none of them.
 func (s *Service) PostgresAdminApps(ctx context.Context, databaseID string) ([]PostgresAdminAppView, error) {
-	target, err := s.authorizeAdminAppTarget(ctx, core.RelCanView, databaseID)
+	target, err := s.authorizePostgresTarget(ctx, core.RelCanView, databaseID)
 	if err != nil {
 		return nil, err
 	}
@@ -264,7 +263,7 @@ func (s *Service) PostgresAdminApps(ctx context.Context, databaseID string) ([]P
 // labels, read in its Postgres's own workspace. Two of one kind (a race the
 // refusal below narrows but cannot close) answer the first one listed. A
 // legacy replica id no label can hold has none.
-func (s *Service) postgresAdminAppServices(ctx context.Context, target adminAppTarget) (map[string]AppView, error) {
+func (s *Service) postgresAdminAppServices(ctx context.Context, target postgresTarget) (map[string]AppView, error) {
 	if len(validation.IsValidLabelValue(target.id)) != 0 {
 		return map[string]AppView{}, nil
 	}
@@ -317,7 +316,7 @@ type DeployPostgresAdminAppRequest struct {
 // connection info of the database its page shows, and is linked to the
 // replica (w6/m1160).
 func (s *Service) DeployPostgresAdminApp(ctx context.Context, req DeployPostgresAdminAppRequest) (AppView, error) {
-	target, err := s.authorizeAdminAppTarget(ctx, core.RelCanViewSensitive, req.DatabaseID)
+	target, err := s.authorizePostgresTarget(ctx, core.RelCanViewSensitive, req.DatabaseID)
 	if err != nil {
 		return AppView{}, err
 	}
@@ -396,7 +395,7 @@ func (s *Service) DeployPostgresAdminApp(ctx context.Context, req DeployPostgres
 // the database has no private address or credential yet: a read replica's is
 // its Postgres's credential on the replica's own host, which it has once the
 // operator provisioned it.
-func (s *Service) postgresAdminAppConnection(ctx context.Context, target adminAppTarget) (postgres.InternalConnection, error) {
+func (s *Service) postgresAdminAppConnection(ctx context.Context, target postgresTarget) (postgres.InternalConnection, error) {
 	d := target.db
 	unavailable := fmt.Errorf("%w: database %s is not available yet; deploy an admin app once it is", core.ErrUnavailable, target.id)
 	var replicaHost string

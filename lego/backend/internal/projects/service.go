@@ -1261,6 +1261,11 @@ func (s *Service) preflightResourceMembers(ctx context.Context, idx resourceInde
 	want := make(map[string]bool, len(wantIDs))
 	for i, wid := range wantIDs {
 		if !known[wid] {
+			if _, ok := idx.(databaseResources); ok {
+				if err := postgres.RefuseReplicaMember(ctx, s.Base, p.TenantID, idx.argument(), i, wid); err != nil {
+					return nil, nil, err
+				}
+			}
 			return nil, nil, &core.WorkspaceMemberError{List: idx.argument(), Index: i, ID: wid, WorkspaceID: p.TenantID}
 		}
 		want[wid] = true

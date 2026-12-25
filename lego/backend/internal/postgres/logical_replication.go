@@ -194,7 +194,7 @@ func (s *Service) SetLogicalReplication(ctx context.Context, req LogicalReplicat
 		if !core.HasReadReplica(d, key) {
 			return LogicalReplicationResult{}, core.NotFound("Postgres")
 		}
-		return LogicalReplicationResult{}, replicaPrimaryOnlyError(d.Name, req.Database)
+		return LogicalReplicationResult{}, ReplicaPrimaryOnlyError(d.Name, req.Database)
 	}
 	d, err := s.findDatabaseByID(ctx, req.Database)
 	if err != nil {

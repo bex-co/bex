@@ -723,7 +723,7 @@ func (s *Service) prepareCreateServices(
 		if err != nil {
 			// The entry's index, not the id: whatever was pasted there
 			// would come back in the error (w34-routine/443).
-			return nil, nil, fmt.Errorf("serviceIds[%d]: %w", i, err)
+			return nil, nil, core.AtEntry("serviceIds", i, err)
 		}
 		key := core.AppPublicID(a)
 		if _, ok := seen[key]; ok {

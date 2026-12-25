@@ -91,7 +91,7 @@ func (s *Service) fetchPrimaryOnlyDatabase(ctx context.Context, relation, name s
 		return nil, err
 	}
 	if target.isReplica() {
-		return nil, replicaPrimaryOnlyError(target.db.Name, name)
+		return nil, ReplicaPrimaryOnlyError(target.db.Name, name)
 	}
 	return target.db, nil
 }
@@ -168,7 +168,10 @@ func checkReadReplicaRename(d *appv1alpha1.Database, key, name string) error {
 	return nil
 }
 
-func replicaPrimaryOnlyError(primaryID, replicaID string) error {
+// ReplicaPrimaryOnlyError refuses the read replica replicaID where only its
+// primary, primaryID, can be named. Both ids must be of resources the caller
+// may see: the text repeats them.
+func ReplicaPrimaryOnlyError(primaryID, replicaID string) error {
 	return core.NewBadRequestError(
 		PostgresReplicaPrimaryOnlyCode,
 		fmt.Sprintf("this operation applies to the primary Postgres instance %q, not read replica %q; address primaryPostgresID %q instead", primaryID, replicaID, primaryID),
@@ -177,6 +180,26 @@ func replicaPrimaryOnlyError(primaryID, replicaID string) error {
 			"postgresId":        replicaID,
 		},
 	)
+}
+
+// RefuseReplicaMember refuses id, entry index of list, when it is a read
+// replica of a live Postgres of workspaceID: a replica is in its primary's
+// environment and project, and joins or leaves none by itself. It is nil for
+// any other id, another workspace's replica included, so the caller answers
+// that one as it answers an id that names nothing.
+func RefuseReplicaMember(ctx context.Context, b *core.Base, workspaceID, list string, index int, id string) error {
+	primaryID, _, ok := core.SplitReadReplicaID(id)
+	if !ok {
+		return nil
+	}
+	owner, err := b.DatabaseWorkspace(ctx, id)
+	if err != nil {
+		return err
+	}
+	if owner == "" || owner != workspaceID {
+		return nil
+	}
+	return core.AtEntry(list, index, ReplicaPrimaryOnlyError(primaryID, id))
 }
 
 // replicaStatus derives a read replica's databaseStatus from the primary's

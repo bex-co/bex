@@ -168,27 +168,32 @@ func (s *Service) GenerateBlueprint(ctx context.Context, req GenerateBlueprintRe
 		return first
 	}
 	var databases []*appv1alpha1.Database
-	for _, id := range req.PostgresIDs {
-		d, err := s.AuthorizeDatabase(ctx, core.RelCanViewSensitive, id)
+	for i, id := range req.PostgresIDs {
+		target, err := s.authorizePostgresTarget(ctx, core.RelCanViewSensitive, id)
 		if err != nil {
-			return GenerateBlueprintResult{}, err
+			return GenerateBlueprintResult{}, core.AtEntry("postgresIds", i, err)
 		}
-		// Deleting is absent, as a service is through AuthorizeApp (w8/366).
-		if err := core.NotFoundIfDeleting(d); err != nil {
-			return GenerateBlueprintResult{}, err
+		if target.replica != nil {
+			// A replica has no entry of its own: its primary's readReplicas
+			// declares it, so it exports only beside its primary.
+			if !slices.Contains(req.PostgresIDs, target.db.Name) {
+				return GenerateBlueprintResult{}, core.AtEntry("postgresIds", i, postgres.ReplicaPrimaryOnlyError(target.db.Name, target.id))
+			}
+			continue
 		}
-		if firstSeen(d) {
-			databases = append(databases, d)
+		if firstSeen(target.db) {
+			databases = append(databases, target.db)
 		}
 	}
 	var keyValues []*appv1alpha1.KeyValue
-	for _, id := range req.KeyValueIDs {
+	for i, id := range req.KeyValueIDs {
 		kv, err := s.AuthorizeKeyValue(ctx, core.RelCanViewSensitive, id)
-		if err != nil {
-			return GenerateBlueprintResult{}, err
+		if err == nil {
+			// Deleting is absent, as a service is through AuthorizeApp (w8/366).
+			err = core.NotFoundIfDeleting(kv)
 		}
-		if err := core.NotFoundIfDeleting(kv); err != nil {
-			return GenerateBlueprintResult{}, err
+		if err != nil {
+			return GenerateBlueprintResult{}, core.AtEntry("keyValueIds", i, err)
 		}
 		if firstSeen(kv) {
 			keyValues = append(keyValues, kv)
@@ -200,13 +205,13 @@ func (s *Service) GenerateBlueprint(ctx context.Context, req GenerateBlueprintRe
 	selectedGroups := map[string]exportedEnvGroup{} // gid → export
 	groupCache := map[string]exportedEnvGroup{}     // gid → export (selected + unselected resolve)
 	if s.EnvGroupExport != nil {
-		for _, gid := range req.EnvGroupIDs {
+		for i, gid := range req.EnvGroupIDs {
 			if _, ok := selectedGroups[gid]; ok {
 				continue
 			}
 			eg, err := s.resolveEnvGroupExport(ctx, gid, groupCache)
 			if err != nil {
-				return GenerateBlueprintResult{}, err
+				return GenerateBlueprintResult{}, core.AtEntry("envGroupIds", i, err)
 			}
 			selectedGroups[gid] = eg
 			emitted.envGroups = append(emitted.envGroups, gid)
@@ -219,13 +224,13 @@ func (s *Service) GenerateBlueprint(ctx context.Context, req GenerateBlueprintRe
 	// The build sources the selected services link, exported beside them so
 	// the file is complete (ADR097 § Blueprints).
 	carriers, carriersByID := map[string]*appv1alpha1.App{}, map[string]*appv1alpha1.App{}
-	for _, id := range req.ServiceIDs {
+	for i, id := range req.ServiceIDs {
 		a, err := s.AuthorizeApp(ctx, core.RelCanViewSensitive, id)
-		if err != nil {
-			return GenerateBlueprintResult{}, err
+		if err == nil {
+			err = s.requireUnprotected(ctx, a, core.VerbEnvironmentVariables)
 		}
-		if err := s.requireUnprotected(ctx, a, core.VerbEnvironmentVariables); err != nil {
-			return GenerateBlueprintResult{}, err
+		if err != nil {
+			return GenerateBlueprintResult{}, core.AtEntry("serviceIds", i, err)
 		}
 		if !firstSeen(a) {
 			continue

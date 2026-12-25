@@ -1051,6 +1051,29 @@ func BadEntry(field string, index int, rule string) error {
 	return fmt.Errorf("%w: %s[%d] %s", ErrBadRequest, field, index, rule)
 }
 
+// AtEntry names the entry of the list argument that err refuses, for a check
+// that refuses one id and knows no list: "postgresIds[1]: Postgres not found".
+// A 400's entry follows its "bad request: ", where BadEntry puts it. err keeps
+// its class, code and params.
+func AtEntry(field string, index int, err error) error {
+	return &entryError{entry: fmt.Sprintf("%s[%d]: ", field, index), err: err}
+}
+
+type entryError struct {
+	entry string
+	err   error
+}
+
+func (e *entryError) Error() string {
+	lead := ErrBadRequest.Error() + ": "
+	if rule, ok := strings.CutPrefix(e.err.Error(), lead); ok {
+		return lead + e.entry + rule
+	}
+	return e.entry + e.err.Error()
+}
+
+func (e *entryError) Unwrap() error { return e.err }
+
 // WorkspaceMemberError refuses a project or environment membership write that
 // names a resource id not belonging to WorkspaceID, as `databaseIds[0] does
 // not belong to workspace "tea-…"`: the list and the entry's index

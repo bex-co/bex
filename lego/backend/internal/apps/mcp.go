@@ -832,7 +832,7 @@ type previewBlueprintArgs struct {
 // generateBlueprintArgs is generate_blueprint's input (w8/m22 + w4/040).
 type generateBlueprintArgs struct {
 	ServiceIDs  []string `json:"serviceIds,omitempty" jsonschema:"service ids (srv-… or crn-…) to export"`
-	PostgresIDs []string `json:"postgresIds,omitempty" jsonschema:"Postgres ids (dpg-…) to export"`
+	PostgresIDs []string `json:"postgresIds,omitempty" jsonschema:"Postgres ids (dpg-…) to export; a read replica is exported with its primary, so send its primaryPostgresID"`
 	KeyValueIDs []string `json:"keyValueIds,omitempty" jsonschema:"Key Value ids (red-…) to export"`
 	EnvGroupIDs []string `json:"envGroupIds,omitempty" jsonschema:"Environment group ids (evg-…) to export as root envVarGroups + fromGroup links"`
 }
