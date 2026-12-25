@@ -31,6 +31,18 @@ on:
 permissions:
   contents: read
 
+# One run at a time, the newest commit's last (w41/022). Each run applies its
+# own commit's overlay and add-on flags, so an older push's run that finished
+# after a newer one's would set production back. A run in progress finishes
+# (cancelling one mid-`helm upgrade` would leave a release pending), and a
+# newer run replaces the one still pending. No other workflow joins this
+# group: its run would replace a pending app-cluster run, which nothing else
+# applies (hcloud-csi-rollout.yml writes only the CSI release, which Helm locks
+# while it upgrades). scripts/clusterapi-validate.sh pins both.
+concurrency:
+  group: bex-production-app-cluster
+  cancel-in-progress: false
+
 env:
   CLUSTER_NAME: bex
   POD_CIDR: 10.244.0.0/16 # must match the overlay's clusterNetwork.pods.cidrBlocks

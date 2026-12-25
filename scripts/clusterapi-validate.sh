@@ -30,6 +30,8 @@
 #      below Kubernetes' default (w9/m1192).
 #   9. every worker HCloudMachineTemplate newer than w5/m1151 takes one Hetzner
 #      Primary IP (IPv4 only), and the dual-stack ones it lists stay unedited.
+#  10. .github/workflows/app-cluster.yml runs one at a time in a concurrency
+#      group no other workflow joins, so an older commit never applies last.
 # Run locally before pushing overlay/packer changes; CI runs it via
 # .github/workflows/clusterapi-validate.yml.
 # Requires: yq v4.
@@ -61,6 +63,7 @@ BUILD_SOURCE="${BUILD_SOURCE_FILE:-lego/operator/internal/build/build.go}"
 SANDBOX_OVERLAY="${SANDBOX_OVERLAY_FILE:-infra/clusterapi/overlays/hetzner-caph/sandbox-pool.yaml}"
 PACKER="${PACKER_FILE:-infra/packer/bex-worker.pkr.hcl}"
 APP_CLUSTER_WORKFLOW="${APP_CLUSTER_WORKFLOW_FILE:-.github/workflows/app-cluster.yml}"
+WORKFLOWS="${WORKFLOWS_DIR:-.github/workflows}"
 SNAPSHOT_WORKFLOW=".github/workflows/snapshot.yml"
 SNAPSHOT_RELEASE="${SNAPSHOT_RELEASE_FILE:-infra/packer/release.conf}"
 AUTOSCALER_VALUES="infra/clusterapi/autoscaler-values.yaml"
@@ -1453,5 +1456,25 @@ if [ -n "$node_grace" ]; then
     fail=1
   fi
 fi
+
+# Each app-cluster run applies its own commit's overlay and add-on flags
+# (w41/022). A cancelled run can stop mid-`helm upgrade`; a `queue` runs every
+# older pending run too, each rolling production back before the newest; and
+# another workflow's run in the group would replace a pending app-cluster run.
+echo "==> app-cluster runs one at a time, and a newer run replaces a pending one"
+app_cluster_group=bex-production-app-cluster
+if [ "$(yq '.concurrency.group' "$APP_CLUSTER_WORKFLOW")" != "$app_cluster_group" ] \
+  || [ "$(yq '.concurrency."cancel-in-progress"' "$APP_CLUSTER_WORKFLOW")" != false ] \
+  || [ -n "$(yq '.concurrency.queue // ""' "$APP_CLUSTER_WORKFLOW")" ]; then
+  echo "FAIL: $APP_CLUSTER_WORKFLOW must declare 'concurrency: {group: $app_cluster_group, cancel-in-progress: false}' with no queue, or an older push's run can finish after a newer one's and set production's cluster add-ons back (w41/022)" >&2
+  fail=1
+fi
+for wf in "$WORKFLOWS"/*.yml "$WORKFLOWS"/*.yaml; do
+  [ -f "$wf" ] && [ "${wf##*/}" != app-cluster.yml ] || continue
+  if grep -qE "^[^#]*$app_cluster_group" "$wf"; then
+    echo "FAIL: $wf joins app-cluster's concurrency group $app_cluster_group: its run would replace a pending app-cluster run, and production would miss that commit's overlay and add-ons (w41/022)" >&2
+    fail=1
+  fi
+done
 
 [ "$fail" -eq 0 ] && echo "PASS: CAPH overlay is internally consistent (reviewed snapshot ⟺ no privileged bootstrap downloads)" || { echo "FAIL: see errors above" >&2; exit 1; }

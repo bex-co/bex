@@ -176,6 +176,25 @@ sed -E 's/^( *)--set encryption.type=wireguard/\1--set encryption.type=ipsec/; s
 APP_CLUSTER_WORKFLOW_FILE="$d/app-cluster.yml" assert "Cilium flags that move its node-to-node ports" 1 "$d" \
   "sets Cilium's encryption.type to 'ipsec'" "sets Cilium's tunnelProtocol to 'geneve'"
 
+# Two app-cluster runs at once can leave production on the older commit's
+# add-ons (w41/022): no group, a cancelled run, a queue, or another workflow in
+# the group each turn red.
+group_needle="must declare 'concurrency: {group: bex-production-app-cluster, cancel-in-progress: false}'"
+d="$(fixture app-cluster-no-concurrency)"
+sed '/^concurrency:/,/^  cancel-in-progress:/d' "$root/.github/workflows/app-cluster.yml" >"$d/app-cluster.yml"
+APP_CLUSTER_WORKFLOW_FILE="$d/app-cluster.yml" assert "app-cluster.yml without a concurrency group" 1 "$d" "$group_needle"
+d="$(fixture app-cluster-cancels)"
+sed 's/^  cancel-in-progress: false/  cancel-in-progress: true/' "$root/.github/workflows/app-cluster.yml" >"$d/app-cluster.yml"
+APP_CLUSTER_WORKFLOW_FILE="$d/app-cluster.yml" assert "app-cluster.yml cancelling the run in progress" 1 "$d" "$group_needle"
+d="$(fixture app-cluster-queue)"
+awk '{ print } /^  group: bex-production-app-cluster$/ { print "  queue: max" }' "$root/.github/workflows/app-cluster.yml" >"$d/app-cluster.yml"
+APP_CLUSTER_WORKFLOW_FILE="$d/app-cluster.yml" assert "app-cluster.yml queueing older runs" 1 "$d" "$group_needle"
+d="$(fixture app-cluster-shared-group)"
+mkdir "$d/workflows"
+printf 'on:\n  workflow_dispatch: {}\nconcurrency:\n  group: bex-production-app-cluster\n' >"$d/workflows/peer.yml"
+WORKFLOWS_DIR="$d/workflows" assert "another workflow in app-cluster's group" 1 "$d" \
+  "$d/workflows/peer.yml joins app-cluster's concurrency group"
+
 # A pool is a tenant pool by its node label too, whatever its template's name.
 d="$(fixture containerd-egress-new-pool)"
 yq 'select(.kind=="KubeadmConfigTemplate" and .metadata.name=="bex-platform") | .metadata.name = "bex-new" | .spec.template.spec.joinConfiguration.nodeRegistration.kubeletExtraArgs.node-labels = "bex.co/pool=tenant"' "$OVERLAY_SRC" >"$d/new.yaml"
