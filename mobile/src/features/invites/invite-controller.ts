@@ -116,6 +116,8 @@ export class InviteFlowController {
    * way to the next sign-in, must not lose it.
    */
   async endSession(): Promise<void> {
+    // Until the stored invite is read, there is none to judge.
+    await this.ensureLoaded();
     if (this.pending?.subject === null) return;
     await this.clear();
   }
@@ -159,12 +161,20 @@ export class InviteFlowController {
       return;
     }
     if (this.pending.subject === null) {
-      const bound = { ...this.pending, subject };
+      const bound: StoredInvite = { ...this.pending, subject };
+      // Held before the save, as in capture: a session that ends, or a newer
+      // invite that arrives, meanwhile decides what stays.
+      this.pending = bound;
       try {
         await this.store.save(bound);
-        this.pending = bound;
       } catch {
-        await this.discard({ status: "terminal", failure: "storage" });
+        if (this.pending === bound)
+          await this.discard({ status: "terminal", failure: "storage" });
+        return;
+      }
+      if (this.pending !== bound) {
+        // The clear that dropped it may have run before this save did.
+        if (!this.pending) await this.store.clear();
         return;
       }
     }

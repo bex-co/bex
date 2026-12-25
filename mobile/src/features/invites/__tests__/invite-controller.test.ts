@@ -37,6 +37,42 @@ class MemoryStore implements InviteStore {
   }
 }
 
+/**
+ * Loads and saves answer only when told, in the order asked. A clear overtakes
+ * a waiting save, as in SecureInviteStore, whose save first asks whether the
+ * keychain is available.
+ */
+class LateStore extends MemoryStore {
+  private waiting: Array<() => void> = [];
+  private turn<T>(run: () => Promise<T>): Promise<T> {
+    return new Promise((resolve) => this.waiting.push(() => resolve(run())));
+  }
+  load() {
+    const read = super.load();
+    return this.turn(() => read);
+  }
+  save(value: StoredInvite) {
+    return this.turn(() => super.save(value));
+  }
+  async answerNext() {
+    this.waiting.shift()?.();
+    await settled();
+  }
+  /** Whatever waits is done before the app hears of any of it. */
+  async answerAll() {
+    await settled();
+    while (this.waiting.length > 0) {
+      for (const answer of this.waiting.splice(0)) answer();
+      await settled();
+    }
+  }
+}
+
+/** Runs what is ready to run; nothing here waits for a timer. */
+async function settled() {
+  for (let i = 0; i < 20; i += 1) await Promise.resolve();
+}
+
 class Client implements InviteAcceptanceClient {
   calls = 0;
   received: PendingInvite[] = [];
@@ -49,7 +85,10 @@ class Client implements InviteAcceptanceClient {
 }
 
 function setup(timeoutMs = 15_000) {
-  const store = new MemoryStore();
+  return setupWith(new MemoryStore(), timeoutMs);
+}
+
+function setupWith<S extends InviteStore>(store: S, timeoutMs = 15_000) {
   const client = new Client();
   let refreshes = 0;
   let refreshError: Error | null = null;
@@ -344,6 +383,110 @@ describe("native invite flow", () => {
     await Promise.all([accepting, clearing]);
     expect(store.value).toBe(null);
     expect(controller.getState().status).toBe("empty");
+  });
+});
+
+describe("an invite whose store answers late", () => {
+  const unbound: StoredInvite = { version: 2, ...link, subject: null };
+  const bound: StoredInvite = { ...unbound, subject: "identity-a" };
+  const newer: PendingInvite = { kind: "organization", token: "b".repeat(32) };
+
+  function setupLate(stored: StoredInvite) {
+    const store = new LateStore();
+    store.value = stored;
+    return setupWith(store);
+  }
+
+  /** The stored invite is read, and its binding to identity-a is not saved. */
+  async function setupBinding() {
+    const flow = setupLate(unbound);
+    void flow.controller.bootstrap("identity-a");
+    await flow.store.answerNext();
+    expect(flow.store.value).toBe(unbound);
+    return flow;
+  }
+
+  it("a session that ends during the bind takes the invite", async () => {
+    const { controller, store, client } = await setupBinding();
+    void controller.endSession();
+    await store.answerAll();
+    expect(store.value).toBe(null);
+    expect(controller.getState()).toEqual({ status: "empty" });
+
+    void controller.accept("identity-a");
+    await store.answerAll();
+    expect(client.calls).toBe(0);
+  });
+
+  it("a session that ends during the load takes a bound invite only", async () => {
+    const taken = setupLate(bound);
+    void taken.controller.bootstrap(null);
+    void taken.controller.endSession();
+    await taken.store.answerAll();
+    expect(taken.store.value).toBe(null);
+    expect(taken.controller.getState()).toEqual({ status: "empty" });
+
+    const kept = setupLate(unbound);
+    void kept.controller.bootstrap(null);
+    void kept.controller.endSession();
+    await kept.store.answerAll();
+    expect(kept.store.value).toBe(unbound);
+    void kept.controller.accept("identity-b");
+    await kept.store.answerAll();
+    expect(kept.client.received).toEqual([link]);
+  });
+
+  it("a link captured during the bind wins in memory and in the store", async () => {
+    const { controller, store, client } = await setupBinding();
+    const capturing = controller.capture(newer, "identity-a");
+    await store.answerAll();
+    expect(await capturing).toBe(true);
+    expect(store.value).toEqual({
+      version: 2,
+      ...newer,
+      subject: "identity-a",
+    });
+    expect(controller.getState()).toEqual({
+      status: "ready",
+      kind: "organization",
+    });
+    void controller.accept("identity-a");
+    await store.answerAll();
+    expect(client.received).toEqual([newer]);
+  });
+
+  it("an invite being bound stays with its first subject", async () => {
+    const { controller, store } = await setupBinding();
+    void controller.bootstrap("identity-b");
+    await store.answerAll();
+    expect(store.value).toBe(null);
+    expect(controller.getState()).toEqual({
+      status: "terminal",
+      failure: "subject-changed",
+    });
+  });
+
+  it("a bind that cannot be saved drops its own invite, not a newer one", async () => {
+    const alone = await setupBinding();
+    alone.store.saveError = new Error("keychain");
+    await alone.store.answerAll();
+    expect(alone.store.value).toBe(null);
+    expect(alone.controller.getState()).toEqual({
+      status: "terminal",
+      failure: "storage",
+    });
+
+    const { controller, store, client } = await setupBinding();
+    const capturing = controller.capture(newer, "identity-a");
+    await settled();
+    store.saveError = new Error("keychain");
+    await store.answerNext();
+    store.saveError = undefined;
+    await store.answerAll();
+    expect(await capturing).toBe(true);
+    void controller.accept("identity-a");
+    await store.answerAll();
+    expect(client.received).toEqual([newer]);
   });
 });
 
