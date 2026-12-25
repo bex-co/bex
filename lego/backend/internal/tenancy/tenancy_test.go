@@ -887,6 +887,40 @@ func TestEnsureTenantNamesSignupWorkspaceAfterThePerson(t *testing.T) {
 	}
 }
 
+// A person whose first request carries an OAuth token, which holds neither
+// their name nor their email, gets a workspace named after them too
+// (w34-routine/621).
+func TestEnsureTenantNamesSignupWorkspaceOnAnOAuthToken(t *testing.T) {
+	st := newFakeTenantStore()
+	ts := NewTenantService(st, nil)
+	var asked []string
+	ts.Person = func(_ context.Context, subject string) (name, email string) {
+		asked = append(asked, subject)
+		return "", "tian@example.com"
+	}
+	token := core.WithIdentity(context.Background(), core.Identity{Subject: "identity-tian", Method: core.MethodOAuth2, Human: true})
+	tid, err := ts.EnsureTenant(token, "identity-tian", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := st.tenants[tid].DisplayName; got != "tian's Workspace" {
+		t.Fatalf("display name = %q, want %q", got, "tian's Workspace")
+	}
+
+	// A named workspace, and a session that carries the person, ask nothing.
+	ts.cache.Delete(cacheKey(methodSession, "identity-tian"))
+	if _, err := ts.EnsureTenant(token, "identity-tian", ""); err != nil {
+		t.Fatal(err)
+	}
+	session := core.WithIdentity(context.Background(), core.Identity{Subject: "identity-ada", Method: core.MethodSession, Name: "Ada", Human: true})
+	if _, err := ts.EnsureTenant(session, "identity-ada", "ada@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"identity-tian"}; !slices.Equal(asked, want) {
+		t.Errorf("asked who %v are, want %v once", asked, want)
+	}
+}
+
 func TestSignupWorkspaceName(t *testing.T) {
 	for _, c := range []struct{ name, email, want string }{
 		{"Tian Pan", "tian@example.com", "Tian Pan's Workspace"},

@@ -1375,6 +1375,12 @@ func wireControlPlaneFeatures(cfg *Config, deps *api.Deps, base *core.Base, st *
 		granter = g
 	}
 	tenantSvc := tenancy.NewTenantService(st, granter)
+	if deps.Identities != nil {
+		tenantSvc.Person = func(ctx context.Context, subject string) (name, email string) {
+			attrs, _ := deps.Identities.Lookup(ctx, subject)
+			return attrs.Name, attrs.Email
+		}
+	}
 	base.Workspace = tenantSvc
 	deps.Onboard = tenantSvc
 	deps.KeyBinder = tenantSvc

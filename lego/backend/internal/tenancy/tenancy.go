@@ -115,6 +115,10 @@ type Service struct {
 	// after onboarding last resolved it, so a transient store or OpenFGA fault
 	// on a cache miss serves that workspace instead of a 503 (w32/m446).
 	recent *core.TTLCache[string]
+	// Person reads a person's name and email from the identity provider, for a
+	// first request whose credential carries neither: an OAuth token. Nil, or
+	// an answer with neither, leaves the workspace unnamed for now.
+	Person func(ctx context.Context, subject string) (name, email string)
 }
 
 // NewTenantService wires the store-backed resolver + onboarding mint. granter
@@ -255,7 +259,7 @@ func (t *Service) EnsureTenant(ctx context.Context, identityID, email string) (s
 	if err != nil {
 		return t.servedThroughFault(identityID, tenant, err)
 	}
-	t.nameSignupWorkspace(ctx, tenant, email)
+	t.nameSignupWorkspace(ctx, tenant, identityID, email)
 	now := time.Now()
 	t.cache.Put(key, tenant.ID, now.Add(core.PositiveTTL))
 	t.recent.Put(key, tenant.ID, now.Add(recentTenantTTL))
@@ -707,8 +711,9 @@ func (t *Service) revokeKeyRoles(ctx context.Context, tenantID, subject string) 
 // nameSignupWorkspace names a signup workspace (slug = id, no display name)
 // "<Name>'s Workspace", as Render does (w3/m246). The person's name is only
 // known here, so workspaces created before display names are named on the
-// owner's next sign-in. Best effort: a failure never blocks the caller.
-func (t *Service) nameSignupWorkspace(ctx context.Context, tenant store.Tenant, email string) {
+// owner's next request. Person answers for a credential that names nobody.
+// Best effort: a failure never blocks the caller.
+func (t *Service) nameSignupWorkspace(ctx context.Context, tenant store.Tenant, identityID, email string) {
 	if tenant.DisplayName != "" || tenant.Name != tenant.ID {
 		return
 	}
@@ -717,6 +722,9 @@ func (t *Service) nameSignupWorkspace(ctx context.Context, tenant store.Tenant, 
 		name = id.Name
 	}
 	display := signupWorkspaceName(name, email)
+	if display == "" && t.Person != nil {
+		display = signupWorkspaceName(t.Person(ctx, identityID))
+	}
 	if display == "" {
 		return
 	}

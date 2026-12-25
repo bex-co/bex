@@ -328,3 +328,90 @@ func TestSandboxMemberVisibility(t *testing.T) {
 		})
 	}
 }
+
+// TestDetailsNameThePersonTheEventsName starts a sandbox from the dashboard,
+// from the CLI on a person's OAuth token and with an API key: its details name
+// the person its created event names, though only the browser session carries
+// an email (w34-routine/621).
+func TestDetailsNameThePersonTheEventsName(t *testing.T) {
+	const email = "ada@example.com"
+	f := newIdleFixture(t)
+	f.svc.Workspace = fakeWorkspace{"id-a": "tea-a", "key-1": "tea-a", "key-limited": "tea-a"}
+	f.svc.KeyCreators = coretest.KeyCreators{"key-1": "id-a", "key-limited": "id-a"}
+	f.svc.KeyGrants = staticKeyGrants{grants: map[string]core.KeyGrant{
+		"key-1":       core.AllKeyGrant(),
+		"key-limited": core.KeyGrantFromEntries([]string{"sandboxes:read"}),
+	}}
+	f.svc.UserIDs = fakeUserIDs{"id-a": "own-00000000000000000001"}
+	emails := &countingSandboxEmails{emails: map[string]string{"id-a": email}}
+	f.svc.Emails = emails
+	lifecycle := &startEventsLifecycleStore{spyLifecycleStore: &spyLifecycleStore{}}
+	f.svc.Lifecycle = lifecycle
+	f.svc.Templates = map[string]Template{"base": {Image: "bash:5.3", Entrypoint: []string{"sh"}, CPU: "1", Memory: "2Gi"}}
+	f.svc.DefaultTemplate = "base"
+
+	oauthToken := core.WithRequestOrigin(
+		core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", ClientID: "cli", Method: core.MethodOAuth2, Human: true, CanonicalScopes: core.ScopeRead + " " + core.ScopeWrite}),
+		core.RequestOrigin{Transport: core.TransportREST, UserAgent: "render-cli/2.46.0"})
+	reader := dashboardCtx("id-a", email)
+	var boxes []Sandbox
+	for _, start := range []struct {
+		name string
+		ctx  context.Context
+	}{
+		{"a browser session", reader},
+		{"a person's OAuth token", oauthToken},
+		{"an API key", keyGraphQLCtx("key-1")},
+	} {
+		box, err := f.svc.Create(start.ctx, CreateRequest{})
+		if err != nil {
+			t.Fatalf("%s: %v", start.name, err)
+		}
+		boxes = append(boxes, Sandbox{ID: box.ID})
+		got, err := f.svc.GetDetailed(reader, box.ID, false)
+		if err != nil {
+			t.Fatalf("%s: %v", start.name, err)
+		}
+		page, err := f.svc.ListEvents(reader, box.ID, nil, "", 0)
+		if err != nil {
+			t.Fatalf("%s: %v", start.name, err)
+		}
+		i := slices.IndexFunc(page.Events, func(e Event) bool { return e.LifecycleType == LifecycleCreated })
+		if i < 0 || page.Events[i].User == nil || page.Events[i].User.Email != email {
+			t.Fatalf("%s: events = %+v, want a created event by %s", start.name, page.Events, email)
+		}
+		if got.details.createdBy != email {
+			t.Errorf("%s: the details name %q, and the created event %s", start.name, got.details.createdBy, email)
+		}
+		if limited, err := f.svc.GetDetailed(keyGraphQLCtx("key-limited"), box.ID, false); err != nil || limited.details.createdBy != "" {
+			t.Errorf("%s: a key without View workspace members reads %q, %v; want no one", start.name, limited.details.createdBy, err)
+		}
+	}
+
+	// A page asks once for everyone who started its sandboxes, and an event
+	// that recorded only an email still reads as it did.
+	if err := lifecycle.RecordSandboxLifecycleEvent(context.Background(), store.SandboxLifecycleEvent{
+		ID: "evt-older", WorkspaceID: "tea-a", SandboxID: "os-older", LifecycleType: LifecycleCreated, UserEmail: "bob@example.com", At: f.now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	boxes = append(boxes, Sandbox{ID: "os-older"})
+	emails.calls = 0
+	page, err := f.svc.withDetails(reader, "tea-a", boxes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, b := range page {
+		names = append(names, b.details.createdBy)
+	}
+	if want := []string{email, email, email, "bob@example.com"}; !slices.Equal(names, want) || emails.calls != 1 {
+		t.Errorf("a page names %v in %d lookups, want %v in 1", names, emails.calls, want)
+	}
+
+	// With no answer from the directory, the email a session stored stands.
+	f.svc.Emails = nil
+	if got, err := f.svc.GetDetailed(reader, boxes[0].ID, false); err != nil || got.details.createdBy != email {
+		t.Errorf("with no directory the details name %q, %v; want the stored %s", got.details.createdBy, err, email)
+	}
+}

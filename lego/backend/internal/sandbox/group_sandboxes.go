@@ -311,10 +311,7 @@ func (s *Service) groupRunsFetched(boxes []Sandbox, after, before *time.Time) (G
 
 // withDetails fills what Render's drawer reads about each sandbox and bex
 // keeps beside it: who started it and through which surface, when it first
-// ran, and the name of the image it started from. A scoped API key without
-// View workspace members (core.KeyWorkspaceMembers) — or whose grant cannot
-// be read — receives no creator email (Sandbox.source: null) while keeping
-// trigger, startedAt, and sourceBuildName (w36/010).
+// ran, and the name of the image it started from.
 func (s *Service) withDetails(ctx context.Context, ws string, boxes []Sandbox) ([]Sandbox, error) {
 	if len(boxes) == 0 {
 		return boxes, nil
@@ -328,13 +325,7 @@ func (s *Service) withDetails(ctx context.Context, ws string, boxes []Sandbox) (
 		if err != nil {
 			return nil, err
 		}
-		showEmails := false
-		if slices.ContainsFunc(events, func(e store.SandboxLifecycleEvent) bool {
-			return e.LifecycleType == LifecycleCreated && e.UserEmail != ""
-		}) {
-			granted, err := s.KeyGrantAllows(ctx, core.KeyWorkspaceMembers)
-			showEmails = err == nil && granted
-		}
+		creators := s.creatorEmails(ctx, events)
 		for _, e := range events {
 			i := slices.IndexFunc(boxes, func(b Sandbox) bool { return b.ID == e.SandboxID })
 			if i < 0 {
@@ -346,9 +337,7 @@ func (s *Service) withDetails(ctx context.Context, ws string, boxes []Sandbox) (
 				// their Trigger row, or SYSTEM when no request did.
 				cause := storedCause(e)
 				boxes[i].details.trigger = cmp.Or(cause.source, cause.trigger)
-				if showEmails {
-					boxes[i].details.createdBy = e.UserEmail
-				}
+				boxes[i].details.createdBy = creators[e.SandboxID]
 			case LifecycleReady:
 				if boxes[i].details.startedAt == nil && boxes[i].Status != StatusCreating {
 					at := e.At.UTC()
@@ -370,6 +359,34 @@ func (s *Service) withDetails(ctx context.Context, ws string, boxes []Sandbox) (
 		b.details.sourceBuildName = names[b.sourceBuildID()]
 	}
 	return boxes, nil
+}
+
+// creatorEmails are the emails of the people who started the sandboxes, by
+// sandbox id, from their created events in one lookup: the recorded person's,
+// as the timeline names them (resolveLifecyclePeople), else the one stored
+// with the event, which only a browser session's create has. A scoped API key
+// without View workspace members (core.KeyWorkspaceMembers), or whose grant
+// cannot be read, gets none (w36/010).
+func (s *Service) creatorEmails(ctx context.Context, events []store.SandboxLifecycleEvent) map[string]string {
+	created := core.Filter(events, func(e store.SandboxLifecycleEvent) bool {
+		return e.LifecycleType == LifecycleCreated && (e.ActorSubject != "" || e.UserEmail != "")
+	})
+	if len(created) == 0 {
+		return nil
+	}
+	if granted, err := s.KeyGrantAllows(ctx, core.KeyWorkspaceMembers); err != nil || !granted {
+		return nil
+	}
+	people := make([]*core.UserRef, len(created))
+	for i, e := range created {
+		people[i] = &core.UserRef{ID: e.ActorSubject}
+	}
+	core.ResolveUserRefs(ctx, s.Emails, nil, people)
+	emails := make(map[string]string, len(created))
+	for i, e := range created {
+		emails[e.SandboxID] = cmp.Or(people[i].Email, e.UserEmail)
+	}
+	return emails
 }
 
 // imageNames are the names of the imported images the sandboxes started from,
