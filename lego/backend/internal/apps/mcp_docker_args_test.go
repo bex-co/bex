@@ -240,6 +240,18 @@ func TestMCPCreateDockerArgsRefusals(t *testing.T) {
 		{"image cron dockerCommand with command", "create_cron_job", map[string]any{
 			"name": "job", "schedule": "0 0 * * *", "runtime": "image", "image": "busybox:1.36", "dockerCommand": "bin/a", "command": "bin/b",
 		}, "cannot set both dockerCommand and command"},
+		// A cron's two spellings of its command: one ran and the other was
+		// dropped (w34-routine/603). Runtime docker reads no startCommand
+		// (TestMCPCreateReadsOnlyItsRuntimesArguments).
+		{"image cron startCommand with command", "create_cron_job", map[string]any{
+			"name": "job", "schedule": "0 0 * * *", "runtime": "image", "image": "busybox:1.36", "startCommand": "bin/a", "command": "bin/b",
+		}, "cannot set both startCommand and command"},
+		{"native cron startCommand with command", "create_cron_job", map[string]any{
+			"name": "job", "schedule": "0 0 * * *", "repo": "https://github.com/x/job", "runtime": "node", "buildCommand": "", "startCommand": "bin/a", "command": "bin/b",
+		}, "cannot set both startCommand and command"},
+		{"Dockerfile cron startCommand with command", "create_cron_job", map[string]any{
+			"name": "job", "schedule": "0 0 * * *", "repo": "https://github.com/x/job", "builder": "dockerfile", "startCommand": "bin/a", "command": "bin/b", "dryRun": true,
+		}, "cannot set both startCommand and command"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -19,6 +19,7 @@ package apps
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -225,4 +226,76 @@ func TestCronCommandFallbackPreservedWhereItMust(t *testing.T) {
 	if a := getApp(t, cl, "qa-web"); a.Spec.StartCommand != "" || a.Spec.Command != "" {
 		t.Errorf("web start-command clear: %+v", a.Spec)
 	}
+}
+
+// startCommand and command set the one command a cron job runs, so an update
+// or a GraphQL create that sends both is refused by name and writes nothing:
+// keeping either dropped the caller's other value (w34-routine/603). A blank
+// is a value on an update, where it clears the command.
+func TestCronRefusesCommandBesideStartCommand(t *testing.T) {
+	const refusal = "cannot set both startCommand and command"
+	for kind, app := range map[string]*appv1alpha1.App{
+		"image":      legacyImageCron("qa-cron"),
+		"dockerfile": legacyDockerCron("qa-cron"),
+		"native":     nativeCron("qa-cron"),
+	} {
+		for _, sent := range [][2]string{{"echo START", "echo COMMAND"}, {"", "echo COMMAND"}} {
+			t.Run(fmt.Sprintf("%s/startCommand %q", kind, sent[0]), func(t *testing.T) {
+				svc, cl := newService(nil, app.DeepCopy())
+				before := getApp(t, cl, "qa-cron").ResourceVersion
+				call := dockerArgsMCP(t, svc)
+				for _, dryRun := range []bool{true, false} {
+					if isErr, msg := call("update_service", map[string]any{
+						"serviceId": "qa-cron", "startCommand": sent[0], "command": sent[1], "dryRun": dryRun,
+					}); !isErr || !strings.Contains(msg, refusal) {
+						t.Errorf("update_service(dryRun=%v) = %v %q, want %q", dryRun, isErr, msg, refusal)
+					}
+				}
+				body := fmt.Sprintf(`{"command":%q,"serviceDetails":{"envSpecificDetails":{"startCommand":%q}}}`, sent[1], sent[0])
+				if status, msg := restRefusal(t, svc, http.MethodPatch, "/v1/services/qa-cron", body); status != http.StatusBadRequest || !strings.Contains(msg, refusal) {
+					t.Errorf("PATCH %s = %d %q, want 400 %q", body, status, msg, refusal)
+				}
+				if after := getApp(t, cl, "qa-cron").ResourceVersion; after != before {
+					t.Errorf("a refused write changed the cron: resourceVersion %s -> %s", before, after)
+				}
+			})
+		}
+	}
+
+	t.Run("REST names dockerCommand when that key was sent", func(t *testing.T) {
+		svc, _ := newService(nil, legacyDockerCron("qa-cron"))
+		status, msg := restRefusal(t, svc, http.MethodPatch, "/v1/services/qa-cron",
+			`{"command":"echo A","serviceDetails":{"envSpecificDetails":{"dockerCommand":"echo B"}}}`)
+		if status != http.StatusBadRequest || !strings.Contains(msg, "cannot set both dockerCommand and command") {
+			t.Errorf("PATCH = %d %q, want dockerCommand and command named", status, msg)
+		}
+	})
+
+	// A command on another type stays that type's refusal, which says what to
+	// send instead.
+	t.Run("another type", func(t *testing.T) {
+		svc, cl := newService(nil, sampleApp("web"))
+		if isErr, msg := dockerArgsMCP(t, svc)("update_service", map[string]any{
+			"serviceId": "web", "startCommand": "npm start", "command": "npm run job",
+		}); !isErr || !strings.Contains(msg, "command applies only to a cron job") {
+			t.Errorf("update_service = %v %q, want the cron-only refusal", isErr, msg)
+		}
+		create := func(svcType string) string {
+			res := execGQL(t, sourceSwapSchema(t, svc), `mutation { createService(name: "new", type: "`+svcType+`", schedule: "0 * * * *",
+				image: "busybox:1.36", startCommand: "echo START", command: "echo COMMAND") { id } }`, nil)
+			if len(res.Errors) == 0 {
+				t.Fatalf("createService accepted a %s with both", svcType)
+			}
+			return res.Errors[0].Message
+		}
+		if msg := create(appv1alpha1.TypeCronJob); !strings.Contains(msg, refusal) {
+			t.Errorf("createService cron_job = %q, want %q", msg, refusal)
+		}
+		if msg := create(appv1alpha1.TypePrivateService); !strings.Contains(msg, "command applies only to a cron_job") {
+			t.Errorf("createService private_service = %q, want the cron-only refusal", msg)
+		}
+		if n := countApps(t, cl); n != 1 {
+			t.Errorf("a refused create left %d Apps, want the 1 it started with", n)
+		}
+	})
 }

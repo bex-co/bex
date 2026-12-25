@@ -1379,7 +1379,7 @@ func (req patchServiceRequest) resolveFields(ctx context.Context) (patchFields, 
 			// the service's build does not read (w33/026).
 			switch {
 			case envSpecific.StartCommand != nil && envSpecific.DockerCommand != nil:
-				return patchFields{}, fmt.Errorf("%w: cannot set both dockerCommand and startCommand", core.ErrBadRequest)
+				return patchFields{}, errBothCommands(startCommandKeyDocker, startCommandKeyNative)
 			case envSpecific.DockerCommand != nil:
 				f.startCommand, f.startCommandKey = envSpecific.DockerCommand, startCommandKeyDocker
 			case envSpecific.StartCommand != nil:

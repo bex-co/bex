@@ -1009,22 +1009,26 @@ func gqlCreateRequest(args map[string]any) (CreateRequest, error) {
 	if err := checkCreatePort(int32(gqlutil.Int(args, "port"))); err != nil {
 		return CreateRequest{}, err
 	}
-	svcType := gqlutil.Str(args, "type")
+	svcType, command := gqlutil.Str(args, "type"), gqlutil.Str(args, "command")
 	docker := dockerDetails{
 		runtime:       gqlutil.Str(args, "runtime"),
 		builder:       gqlutil.Str(args, "builder"),
 		image:         gqlutil.Str(args, "image"),
 		startCommand:  gqlutil.Str(args, "startCommand"),
-		command:       gqlutil.Str(args, "command"),
 		dockerCommand: gqlutil.Str(args, "dockerCommand"),
 		dockerContext: gqlutil.Str(args, "dockerContext"),
+	}
+	// Only a cron job runs `command`: on any other type the create refuses it
+	// by name and says what to send instead (errCronFieldNotApplicable).
+	cron := svcType == appv1alpha1.TypeCronJob
+	if cron {
+		docker.command = command
 	}
 	if err := docker.conflict(); err != nil {
 		return CreateRequest{}, err
 	}
 	startCommand, resolvedCommand, _ := docker.resolve()
-	command := gqlutil.Str(args, "command")
-	if svcType == appv1alpha1.TypeCronJob {
+	if cron {
 		command = resolvedCommand
 	}
 	routes, err := gqlRouteInputs(args, "routes", false)
@@ -2350,8 +2354,7 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 					}
 				}
 				if startCommand != nil && command != nil {
-					return nil, s.refuseServicePatch(p.Context, id, false,
-						fmt.Errorf("%w: cannot set both startCommand and command", core.ErrBadRequest))
+					return nil, s.refuseServicePatch(p.Context, id, false, errBothCommands(startCommandKeyNative, "command"))
 				}
 				ctx := core.WithConfirm(p.Context, gqlutil.Str(p.Args, "confirm"))
 				var (

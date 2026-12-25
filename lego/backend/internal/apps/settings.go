@@ -429,8 +429,13 @@ var servicePatchTable = []servicePatchOp{
 				probe.Spec.Schedule = strings.TrimSpace(*p.Schedule)
 			}
 			if p.Command != nil {
+				// Both set a cron's one command, so the later row would drop
+				// this one's value (w34-routine/603).
+				if p.StartCommand != nil {
+					return errBothCommands(cmp.Or(p.StartCommandKey, startCommandKeyNative), "command")
+				}
 				strat := targetBuildStrategy(probe.Spec, patchTargetRuntime(ctx))
-				if p.StartCommand == nil && p.Runtime != nil && nativeBuild(strat) {
+				if p.Runtime != nil && nativeBuild(strat) {
 					setStartCommandForStrategy(&probe.Spec, *p.Command, strat)
 				} else if commandText(*p.Command) != cronCommand(probe.Spec) {
 					setCronCommand(&probe.Spec, *p.Command)
@@ -439,7 +444,7 @@ var servicePatchTable = []servicePatchOp{
 			return nil
 		},
 		apply: func(ctx context.Context, s *Service, id string, p ServicePatch) (AppView, error) {
-			if p.Command != nil && p.StartCommand == nil && p.Runtime != nil && blueprintNativeRuntime(strings.ToLower(strings.TrimSpace(*p.Runtime))) {
+			if p.Command != nil && p.Runtime != nil && blueprintNativeRuntime(strings.ToLower(strings.TrimSpace(*p.Runtime))) {
 				if p.Schedule != nil {
 					if _, err := s.SetCronJob(ctx, id, p.Schedule, nil); err != nil {
 						return AppView{}, err

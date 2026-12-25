@@ -368,25 +368,34 @@ func (d dockerDetails) dockerfileOnly(value string) string {
 	return ""
 }
 
-// conflict refuses a dockerCommand the build reads sent beside another
-// spelling of the same command, as the Blueprint compiler does ("cannot set
-// both dockerCommand and startCommand"). MCP refuses it because its flat
-// startCommand (and a cron's bex `command`) are its own arguments, and
-// silently picking one would drop the caller's other value. REST create
+// conflict refuses a create sent two spellings of the command it runs: a
+// dockerCommand the build reads beside startCommand or a cron's bex `command`,
+// as the Blueprint compiler does ("cannot set both dockerCommand and
+// startCommand"), and startCommand beside `command` on any build
+// (w34-routine/603). MCP and GraphQL take them as flat arguments of their own,
+// and silently picking one would drop the caller's other value. REST create
 // resolves the same collision by precedence instead (dockerCommand wins,
 // w9/m165), because the pinned CLI sends a cron's command as startCommand on
 // every runtime; REST PATCH refuses both keys (w33/026).
 func (d dockerDetails) conflict() error {
-	if !d.commandApplies() || strings.TrimSpace(d.dockerCommand) == "" {
-		return nil
-	}
-	if strings.TrimSpace(d.startCommand) != "" {
-		return fmt.Errorf("%w: cannot set both dockerCommand and startCommand", core.ErrBadRequest)
-	}
-	if strings.TrimSpace(d.command) != "" {
-		return fmt.Errorf("%w: cannot set both dockerCommand and command", core.ErrBadRequest)
+	docker := d.startIsDockerCommand()
+	start := strings.TrimSpace(d.startCommand) != ""
+	command := strings.TrimSpace(d.command) != ""
+	switch {
+	case docker && start:
+		return errBothCommands(startCommandKeyDocker, startCommandKeyNative)
+	case docker && command:
+		return errBothCommands(startCommandKeyDocker, "command")
+	case start && command:
+		return errBothCommands(startCommandKeyNative, "command")
 	}
 	return nil
+}
+
+// errBothCommands refuses two spellings of the one command a service runs,
+// each named as it was sent.
+func errBothCommands(one, other string) error {
+	return fmt.Errorf("%w: cannot set both %s and %s", core.ErrBadRequest, one, other)
 }
 
 // nativeBuild reports whether build is a native toolchain's, which bakes the

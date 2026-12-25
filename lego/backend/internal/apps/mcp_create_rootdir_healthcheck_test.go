@@ -28,7 +28,7 @@ import (
 func TestMCPCreateToolsRefuseRootDirAsRenderDoes(t *testing.T) {
 	create := map[string]map[string]any{
 		"create_web_service": {"name": "web", "repo": "https://github.com/acme/mono", "runtime": "node", "buildCommand": "", "startCommand": "node index.js"},
-		"create_cron_job":    {"name": "cron", "repo": "https://github.com/acme/mono", "runtime": "node", "buildCommand": "", "startCommand": "node job.js", "schedule": "* * * * *", "command": "echo ok"},
+		"create_cron_job":    {"name": "cron", "repo": "https://github.com/acme/mono", "runtime": "node", "buildCommand": "", "startCommand": "node job.js", "schedule": "* * * * *"},
 		"create_static_site": {"name": "site", "repo": "https://github.com/acme/site", "buildCommand": "npm run build"},
 	}
 	refusal := func(got string) string {

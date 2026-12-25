@@ -248,6 +248,16 @@ var dockerCommandWireRule = wireRule{want: func(s createShape) wireOutcome {
 	return wireOutcome{fields: []string{"StartCommand"}}
 }}
 
+// commandWireRule is the shared flat-argument command rule for GraphQL
+// createService and the MCP create tools: a native cron names its startCommand,
+// which cannot be sent beside command (w34-routine/603).
+var commandWireRule = wireRule{want: func(s createShape) wireOutcome {
+	if s.cron && s.build == "native" {
+		return wireOutcome{refused: true}
+	}
+	return wireOutcome{fields: []string{"Command"}}
+}}
+
 // gqlCreateRules is what each createService argument does: GraphQL maps every
 // argument as given and leaves the build rules to the core.
 var gqlCreateRules = map[string]wireRule{
@@ -256,7 +266,7 @@ var gqlCreateRules = map[string]wireRule{
 	"environmentId":            to("EnvironmentID"),
 	"type":                     to("Type"),
 	"schedule":                 to("Schedule").given("*/5 * * * *", "0 * * * *"),
-	"command":                  to("Command"),
+	"command":                  commandWireRule,
 	"repo":                     to("Repo"),
 	"image":                    to("Image"),
 	"buildSourceId":            to("BuildSourceID"),
@@ -316,7 +326,7 @@ var mcpCreateRules = map[string]wireRule{
 	"environmentId":            to("EnvironmentID"),
 	"type":                     to("Type", "Plan").given("web_service", "private_service"),
 	"schedule":                 to("Schedule").given("*/5 * * * *", "0 * * * *"),
-	"command":                  to("Command"),
+	"command":                  commandWireRule,
 	"repo":                     to("Repo"),
 	"image":                    to("Image"),
 	"buildSourceId":            to("BuildSourceID"),
