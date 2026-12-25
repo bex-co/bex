@@ -119,6 +119,16 @@ describe("PaymentSetupGate", () => {
     },
   );
 
+  // Switching away selects the other workspace only once this route mounts.
+  it("lets a refused workspace be switched away from", async () => {
+    query.data = {
+      workspaceBillingReadiness: { paymentMethodOnboardingRequired: true },
+    };
+    const { router } = renderGate("/w/tea-b", { route: "/w/tea-b" });
+    expect(await screen.findByText("App content")).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/w/tea-b");
+  });
+
   it.each([
     ["any other page, after a recovery", "/services", "code_recovery"],
     ["Account Settings, after a password sign-in", "/settings", "password"],

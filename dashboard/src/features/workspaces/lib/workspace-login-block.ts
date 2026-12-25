@@ -2,6 +2,7 @@ import type {
   LoginRefusal,
   LoginRefusalOrganization,
 } from "@/common/apollo/auth-error-link";
+import { isWorkspaceAliasPath } from "@/common/lib/render-alias";
 
 /**
  * What bex-api has refused the caller for want of a login requirement's coded
@@ -124,14 +125,16 @@ const CREATE_WORKSPACE_PATHS = ["/new/workspace", "/new/team"];
 /**
  * Routes a blocked member must still reach, so the dialog that says "Go to
  * settings" can lead somewhere and the block cannot loop: account settings
- * (Kratos's enrollment and connected-accounts flows, ADR012 9) and creating
- * another workspace, at `/new/workspace` or Render's older `/new/team`.
+ * (Kratos's enrollment and connected-accounts flows, ADR012 9), creating
+ * another workspace, at `/new/workspace` or Render's older `/new/team`, and
+ * switching to another one (`/w/<id>`).
  * Signing in with Google needs no route here: it leaves the app for Kratos and
  * Google and comes back with a fresh page.
  */
 export function isLoginRequirementExemptPath(pathname: string): boolean {
   return (
     isAccountSettingsPath(pathname) ||
+    isWorkspaceAliasPath(pathname) ||
     CREATE_WORKSPACE_PATHS.some(
       (path) => pathname === path || pathname.startsWith(`${path}/`),
     )

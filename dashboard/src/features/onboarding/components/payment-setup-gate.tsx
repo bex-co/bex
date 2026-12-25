@@ -15,6 +15,7 @@
 import { useQuery } from "@apollo/client/react";
 import { useLocation } from "@tanstack/react-router";
 import { useRootContext } from "@/common/hooks/use-root-context";
+import { isWorkspaceAliasPath } from "@/common/lib/render-alias";
 import { BillingReadinessDocument } from "@/graphql/definitions";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
@@ -51,8 +52,9 @@ const ACCOUNT_SETTINGS_PATHS = ["/settings", "/auth/reset-password"];
  * checking or unavailable, the page renders, as the gate always fails open.
  *
  * Someone "forgot password" just signed in keeps Account Settings, where they
- * choose the new password (ADR012 §11), with or without a card. Every other
- * page still sends them to the wall.
+ * choose the new password (ADR012 §11), with or without a card. `/w/<id>` is
+ * let through too: it selects another workspace, which this one's missing card
+ * must not prevent. Every other page still sends them to the wall.
  */
 export function PaymentSetupGate({ children }: { children: React.ReactNode }) {
   const { currentWorkspaceId } = useWorkspace();
@@ -61,6 +63,9 @@ export function PaymentSetupGate({ children }: { children: React.ReactNode }) {
     select: ({ pathname }) => ACCOUNT_SETTINGS_PATHS.includes(pathname),
   });
   const choosingPassword = onAccountSettings && signedInByRecovery(session);
+  const switchingWorkspace = useLocation({
+    select: ({ pathname }) => isWorkspaceAliasPath(pathname),
+  });
   const capabilities = useCapabilities();
   const billingForbidden =
     capabilities.loaded && !capabilities.canManageBilling;
@@ -75,6 +80,7 @@ export function PaymentSetupGate({ children }: { children: React.ReactNode }) {
   });
   const blocked =
     !choosingPassword &&
+    !switchingWorkspace &&
     paymentSetupGateBlocks({
       onboardingRequired:
         data?.workspaceBillingReadiness?.paymentMethodOnboardingRequired,

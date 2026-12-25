@@ -57,11 +57,10 @@ describe("useAdoptResourceWorkspace (w6/091)", () => {
     expect(setCurrentWorkspaceId).toHaveBeenCalledExactlyOnceWith(B);
   });
 
-  it("does not undo a deliberate switch made from the same page", () => {
+  it("does not undo a selection made while the page is still mounted", () => {
     const { rerender } = render("srv-1", B);
     state.currentWorkspaceId = B;
     rerender({ r: "srv-1", o: B });
-    // The user picks A in the switcher while the page is still mounted.
     state.currentWorkspaceId = A;
     rerender({ r: "srv-1", o: B });
     expect(setCurrentWorkspaceId).toHaveBeenCalledExactlyOnceWith(B);

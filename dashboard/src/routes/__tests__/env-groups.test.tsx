@@ -834,10 +834,12 @@ describe("EnvGroupDetailPage", () => {
         destination: { kind: "workspace", workspaceName: "Tea Two" },
       },
     );
-    expect(setCurrentWorkspaceId).toHaveBeenCalledWith("tea-2");
     await waitFor(() =>
       expect(router.state.location.pathname).toBe("/env-groups/eg-clone"),
     );
+    // The clone's own page selects its workspace once it opens
+    // (workspace-switch-unsaved.test.tsx); this page never does.
+    expect(setCurrentWorkspaceId).not.toHaveBeenCalled();
   });
 
   it("renders bottom-of-page Delete Env Group and Clone Env Group buttons below Linked Services (w35/007)", async () => {

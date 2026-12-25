@@ -129,6 +129,15 @@ export interface ConfirmDialogProps {
 const FOOTER_BUTTON_WRAPS =
   "max-sm:h-auto max-sm:min-h-9 max-sm:whitespace-normal";
 
+/**
+ * The button of the menu `item` was in. The menu closes as its item opens a
+ * dialog, so the item is gone when the dialog hands focus back.
+ */
+function menuButtonOf(item: HTMLElement | null): HTMLElement | null {
+  const label = item?.closest("[role=menu]")?.getAttribute("aria-labelledby");
+  return label ? document.getElementById(label) : null;
+}
+
 export function ConfirmDialog({
   trigger,
   open,
@@ -158,8 +167,9 @@ export function ConfirmDialog({
   // restores focus only to its own Trigger, so a dialog opened from the
   // caller's own button would drop focus to <body> on close. Remember the
   // opener as the dialog opens and hand focus back to it (or to
-  // returnFocusRef) unless it has left the page — a successful Delete that
-  // navigates away keeps normal navigation focus.
+  // returnFocusRef, or to the button of the menu it was in) unless it has left
+  // the page — a successful Delete that navigates away keeps normal navigation
+  // focus.
   const openerRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (open || trigger !== undefined) return;
@@ -183,6 +193,7 @@ export function ConfirmDialog({
     const target = returnFocusRef?.current ?? openerRef.current;
     openerRef.current = null;
     if (target?.isConnected) target.focus();
+    else menuButtonOf(target)?.focus();
   };
   const handleOpenAutoFocus = (event: Event) => {
     if (!initialFocusRef?.current) return; // Radix focuses Cancel.

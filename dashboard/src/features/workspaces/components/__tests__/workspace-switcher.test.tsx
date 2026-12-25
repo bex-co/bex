@@ -18,10 +18,14 @@ function renderSwitcher() {
 }
 
 const mockNavigate = vi.fn();
-let routeParams: Record<string, string> = {};
+let pathname = "/";
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => mockNavigate,
-  useParams: () => routeParams,
+  useLocation: ({
+    select,
+  }: {
+    select: (location: { pathname: string }) => unknown;
+  }) => select({ pathname }),
 }));
 
 type SwitcherWorkspace = Pick<
@@ -66,7 +70,7 @@ beforeEach(() => {
     organizations: [],
   });
   mockNavigate.mockReset();
-  routeParams = {};
+  pathname = "/";
   setCurrentWorkspaceId.mockReset();
   workspaceState.workspaces = WORKSPACES;
   workspaceState.currentWorkspace = WORKSPACES[0];
@@ -125,18 +129,6 @@ describe("WorkspaceSwitcher", () => {
     ).toHaveAttribute("aria-checked", "false");
   });
 
-  it("lists every workspace and switches on click", async () => {
-    const user = userEvent.setup();
-    renderSwitcher();
-
-    await user.click(screen.getByRole("button", { name: /acme-hq/ }));
-    await user.click(
-      await screen.findByRole("menuitemradio", { name: /acme-staging/ }),
-    );
-
-    expect(setCurrentWorkspaceId).toHaveBeenCalledWith("tea-2");
-  });
-
   // w9/m620: billing details are Admin, Developer and Billing, as on Render;
   // a Contributor's or a Viewer's switcher offers no Billing entry once the
   // capability read confirms the role.
@@ -190,29 +182,19 @@ describe("WorkspaceSwitcher", () => {
     expect(screen.getByText("Pro")).toBeInTheDocument();
   });
 
-  // w4/m165: switching from a page about one of the old workspace's resources
-  // must leave it, or the new workspace's chrome frames the old one's data.
+  // As Render's switcher does, every page lands on the new workspace's
+  // Overview, through the route that selects it on arrival: the selection
+  // never changes under the page being left, which may hold an unsaved edit
+  // (workspace-switch-unsaved.test.tsx).
   it.each([
-    ["project", { projectId: "prj-1" }],
-    ["service", { serviceId: "srv-1" }],
-  ])(
-    "lands on the new workspace's overview when switching from a %s page",
-    async (_kind, params) => {
-      routeParams = params;
-      const user = userEvent.setup();
-      renderSwitcher();
-
-      await user.click(screen.getByRole("button", { name: /acme-hq/ }));
-      await user.click(
-        await screen.findByRole("menuitemradio", { name: /acme-staging/ }),
-      );
-
-      expect(setCurrentWorkspaceId).toHaveBeenCalledWith("tea-2");
-      expect(mockNavigate).toHaveBeenCalledWith({ to: "/" });
-    },
-  );
-
-  it("stays on a workspace-level page such as billing when switching", async () => {
+    ["/project/prj-1", false],
+    ["/services/srv-1/env", false],
+    ["/billing", false],
+    ["/workspace/settings", false],
+    ["/blueprint/generate", false],
+    ["/", true],
+  ])("leaves %s through the new workspace's route", async (from, replace) => {
+    pathname = from;
     const user = userEvent.setup();
     renderSwitcher();
 
@@ -221,7 +203,25 @@ describe("WorkspaceSwitcher", () => {
       await screen.findByRole("menuitemradio", { name: /acme-staging/ }),
     );
 
-    expect(setCurrentWorkspaceId).toHaveBeenCalledWith("tea-2");
+    expect(mockNavigate).toHaveBeenCalledExactlyOnceWith({
+      to: "/w/$",
+      params: { _splat: "tea-2" },
+      replace,
+    });
+    expect(setCurrentWorkspaceId).not.toHaveBeenCalled();
+  });
+
+  it("switches in place on Create Blueprint, whose form carries over", async () => {
+    pathname = "/blueprint/new";
+    const user = userEvent.setup();
+    renderSwitcher();
+
+    await user.click(screen.getByRole("button", { name: /acme-hq/ }));
+    await user.click(
+      await screen.findByRole("menuitemradio", { name: /acme-staging/ }),
+    );
+
+    expect(setCurrentWorkspaceId).toHaveBeenCalledExactlyOnceWith("tea-2");
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 
@@ -373,7 +373,7 @@ describe("WorkspaceSwitcher", () => {
   });
 
   it("does nothing when the current workspace is picked again", async () => {
-    routeParams = { serviceId: "srv-1" };
+    pathname = "/services/srv-1";
     const user = userEvent.setup();
     renderSwitcher();
 

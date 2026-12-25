@@ -166,6 +166,8 @@ describe("isLoginRequirementExemptPath (w22/m402)", () => {
     "/new/workspace",
     "/new/workspace/",
     "/new/team",
+    "/w/tea-b",
+    "/w/tea-b/settings",
   ])("leaves %s open to a blocked member", (path) =>
     expect(isLoginRequirementExemptPath(path)).toBe(true),
   );
@@ -176,6 +178,7 @@ describe("isLoginRequirementExemptPath (w22/m402)", () => {
     "/workspace/settings",
     "/billing",
     "/services/srv-1",
+    "/webhooks",
     "/settingsx",
     "/new/database",
     "/new",

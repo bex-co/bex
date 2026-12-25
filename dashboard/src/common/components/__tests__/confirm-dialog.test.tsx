@@ -4,6 +4,12 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/common/components/ui/dropdown-menu";
 
 // Each behavior is asserted once, here at the primitive. The migrated call
 // sites keep their own tests for their own logic; re-asserting the dialog's
@@ -154,5 +160,41 @@ describe("ConfirmDialog focus return", () => {
     await user.click(screen.getByRole("button", { name: /cancel/i }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(document.activeElement).toBe(opener);
+  });
+
+  // The menu closes as its item opens the dialog, so the item is gone by then.
+  it("returns focus to the menu's button when a menu item opened it", async () => {
+    function MenuHarness() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <DropdownMenu>
+            <DropdownMenuTrigger>Actions</DropdownMenuTrigger>
+            <DropdownMenuContent>
+              <DropdownMenuItem onSelect={() => setOpen(true)}>
+                Suspend
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <ConfirmDialog
+            open={open}
+            onOpenChange={setOpen}
+            title="Suspend service?"
+            description="It stops serving."
+            confirmLabel="Suspend"
+            onConfirm={() => setOpen(false)}
+          />
+        </>
+      );
+    }
+    const user = userEvent.setup();
+    render(<MenuHarness />);
+    const button = screen.getByRole("button", { name: "Actions" });
+    await user.click(button);
+    await user.click(await screen.findByRole("menuitem", { name: "Suspend" }));
+    expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(button).toHaveFocus();
   });
 });

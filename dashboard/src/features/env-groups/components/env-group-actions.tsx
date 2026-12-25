@@ -530,8 +530,7 @@ function CloneDialogContent({
   onClose: () => void;
 }) {
   const { t } = useTranslations();
-  const { workspaces, currentWorkspaceId, setCurrentWorkspaceId } =
-    useWorkspace();
+  const { workspaces, currentWorkspaceId } = useWorkspace();
   const [name, setName] = useState(`${group.name}-copy`);
   const [cloneOwnerId, setCloneOwnerId] = useState(
     currentWorkspaceId ?? group.ownerId ?? "",
@@ -567,9 +566,10 @@ function CloneDialogContent({
     );
     if (id) {
       onClose();
-      if (cloneOwnerId !== currentWorkspaceId) {
-        setCurrentWorkspaceId(cloneOwnerId);
-      }
+      // A clone into another workspace selects it on arrival: the page
+      // `onCloned` opens adopts its own workspace (useAdoptResourceWorkspace).
+      // Selecting it here would take this page, and any unsaved edit on it,
+      // away before the router could ask.
       onCloned(
         id,
         resolveEnvironmentTarget(targetEnvironmentId, cloneEnvironments),

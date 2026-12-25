@@ -93,6 +93,8 @@ Both carry a banner: _"We're updating our pricing on August 1, 2026."_ and an "O
 
 The top-left dropdown is a `listbox` labelled by the current workspace. Contents, in order: **Billing**, **Workspace settings**, a **`Switch Workspace`** group listing the account's other workspaces (each with its plan as a sub-label, e.g. "Tian Pan's Workspace — hobby"), then **New Workspace** (`/new/workspace`). Switching is a direct click on the target workspace; **+ New Workspace** routes to the creation flow.
 
+Where a switch lands, read 2026-12-24 from Render's public dashboard bundle (entry `index-D8BgFBVb.js`, `ShellWorkspaceSwitcher`; not walked live): picking a workspace selects it and opens `/`, from every page except `/blueprint/new`, which stays open for the new workspace. bex lands in the same places. It leaves through `/w/<tea-id>`, which selects the workspace on arrival, so a page with an unsaved edit asks first and Keep editing keeps the workspace as well as the edit.
+
 ## Parity implications for bex (feed into `w6/m5/t002`)
 
 | Render (captured live) | bex today (`w6/m3`) | Verdict |

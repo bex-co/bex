@@ -396,6 +396,15 @@ export function workspaceAliasLanding(
 }
 
 /**
+ * Whether `pathname` is under `/w`, whose route selects the workspace it names
+ * once it mounts. A wall for the workspace being left must let it mount, or
+ * the wall would hold the person in that workspace.
+ */
+export function isWorkspaceAliasPath(pathname: string): boolean {
+  return pathname === "/w" || pathname.startsWith("/w/");
+}
+
+/**
  * The canonical page path a workspace or organization alias opens while
  * `WorkspaceAliasSkeleton` is on screen (`routes/organization.$.tsx`,
  * `routes/w.$.tsx`, w3/169), so the topbar breadcrumb titles the frame as the
@@ -408,7 +417,7 @@ export function workspaceAliasLandingPath(
     const [orgId, page] = splatParts(pathname.slice("/organization/".length));
     return orgId && page === "billing" ? "/billing" : undefined;
   }
-  if (pathname === "/w" || pathname.startsWith("/w/")) {
+  if (isWorkspaceAliasPath(pathname)) {
     const parts = splatParts(pathname.slice("/w".length));
     if (parts.length === 0 || parts[0] === "settings") {
       return "/workspace/settings";

@@ -23,9 +23,9 @@ import {
  * another workspace walls nothing until it is selected.
  *
  * Two exits keep it from becoming a trap. The account pages where a member
- * enrolls or connects Google (and the create-workspace page) are never walled,
- * and closing a dialog goes to account security, as on Render, where the
- * workspace switcher is usable again. And a recorded block is dropped on
+ * enrolls or connects Google (and the create-workspace page, and `/w/<id>`,
+ * which the switcher opens) are never walled, and closing a dialog goes to
+ * account security, as on Render, where the workspace switcher is usable again. And a recorded block is dropped on
  * leaving those pages, since the member may just have enrolled or connected
  * Google: the page's own queries then decide again, and the wall returns only
  * if the server still refuses.

@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { useNavigate, useParams } from "@tanstack/react-router";
+import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
   Building2,
   Check,
@@ -105,8 +105,12 @@ function WorkspaceRadioItem({
 /**
  * The dropdown at the top of the left pane (Render's own placement): Billing,
  * Workspace Settings, the caller's list (name + plan), then + New Workspace.
- * Switching writes through WorkspaceProvider, which every scoped query
- * (services/databases) reads as its ownerId filter.
+ *
+ * As on Render, switching lands on the new workspace's Overview from every
+ * page but Create Blueprint, whose form carries over. It leaves through
+ * `/w/<id>`, which selects the workspace on arrival: a page with an unsaved
+ * edit is still whole when the router asks about it, and Keep editing keeps
+ * the workspace too.
  *
  * Organizations (w7/m464) sit in it as on Render ("open the workspace dropdown
  * at the top of the left pane and select your org"): each org's name opens
@@ -117,11 +121,7 @@ function WorkspaceRadioItem({
 export function WorkspaceSwitcher() {
   const { t } = useTranslations();
   const navigate = useNavigate();
-  // Any path param names one resource (project, service, database, …) of the
-  // workspace being left; staying on it after a switch shows that workspace's
-  // data under the new one's chrome. Workspace-level pages (billing, settings,
-  // the overview) re-render for the new workspace in place.
-  const onResourceRoute = Object.keys(useParams({ strict: false })).length > 0;
+  const pathname = useLocation({ select: (location) => location.pathname });
   const { workspaces, currentWorkspace, setCurrentWorkspaceId, loading } =
     useWorkspace();
   const { organizations } = useOrganizations();
@@ -135,8 +135,16 @@ export function WorkspaceSwitcher() {
 
   const switchTo = (id: string) => {
     if (id === currentWorkspace?.id) return;
-    setCurrentWorkspaceId(id);
-    if (onResourceRoute) void navigate({ to: "/" });
+    if (pathname === "/blueprint/new") {
+      setCurrentWorkspaceId(id);
+      return;
+    }
+    void navigate({
+      to: "/w/$",
+      params: { _splat: id },
+      // From the Overview, Back would only reopen the Overview.
+      replace: pathname === "/",
+    });
   };
   const radioItem = (workspace: WorkspaceView, nested?: boolean) => (
     <WorkspaceRadioItem

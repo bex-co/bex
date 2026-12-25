@@ -10,8 +10,9 @@ import { useWorkspace } from "@/features/workspaces/context/hooks";
  *
  * Membership-checked against the switcher's list, as `/w/$` does: a
  * non-member's selection never changes (their page fails closed as before).
- * Adopts at most once per resource, so a deliberate switch from the page — the
- * switcher then navigates home — is never undone while this page unmounts.
+ * Adopts at most once per resource, so a selection made while the page is still
+ * mounted is never undone. The switcher makes none: it leaves the page first,
+ * and `/w/<id>` selects on arrival.
  */
 export function useAdoptResourceWorkspace(
   resourceId: string,
@@ -36,7 +37,7 @@ export function useAdoptResourceWorkspace(
   ]);
   // Pending while a member's resource from another workspace is not yet the
   // selection, so role-gated UI never renders for the wrong workspace first.
-  // A deliberate switch away navigates home, so this never strands a page.
+  // The switcher leaves the page before it selects, so this never strands one.
   return (
     !!ownerId &&
     ownerId !== currentWorkspaceId &&
