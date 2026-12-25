@@ -340,6 +340,55 @@ func TestUpgradeClearsFreeExpiry(t *testing.T) {
 	}
 }
 
+// A database another platform hold already has suspended still takes the
+// expiry's hold when it expires: the stage is claimed beside that hold, so
+// lifting the earlier hold cannot resume an expired free database. The
+// owner's own mark-less suspension takes no expiry mark (TestUpgradeClearsFreeExpiry).
+func TestFreeExpiryMarksBesideAnotherPlatformHold(t *testing.T) {
+	for _, other := range []string{core.AnnotBillingEnforcement, appv1alpha1.AnnotationStorageFullSuspended} {
+		d := freeDatabase("dpg-a", "free", expiryCreated)
+		d.Spec.Suspended = true
+		d.Annotations = map[string]string{other: "hold"}
+		h := newExpiryHarness(t, d)
+		h.sweepAt(expiryCreated.Add(FreeLifetime))
+		got, err := h.get("dpg-a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !got.Spec.Suspended {
+			t.Errorf("hold %s: database resumed at expiry", other)
+		}
+		if got.Annotations[annotationFreeExpirySuspended] == "" {
+			t.Errorf("hold %s: expiry mark missing beside the earlier hold", other)
+		}
+		if got.Annotations[other] == "" {
+			t.Errorf("hold %s: earlier hold's mark was overwritten", other)
+		}
+	}
+}
+
+// Upgrading a database the expiry and another platform hold both suspend
+// lifts only the expiry's hold: the other hold keeps it suspended, as an
+// App's LiftSuspension keeps a service held by a remaining suspender.
+func TestUpgradeKeepsAnotherPlatformHold(t *testing.T) {
+	for _, other := range []string{core.AnnotBillingEnforcement, appv1alpha1.AnnotationStorageFullSuspended} {
+		d := freeDatabase("dpg-a", "free", expiryCreated)
+		d.Spec.Suspended = true
+		d.Annotations = map[string]string{annotationFreeExpirySuspended: "true", other: "hold"}
+		d.Spec.Plan = "basic-256mb"
+		SyncFreeClock("free", d, expiryCreated)
+		if !d.Spec.Suspended {
+			t.Errorf("hold %s: upgrade resumed a database the other hold still suspends", other)
+		}
+		if d.Annotations[annotationFreeExpirySuspended] != "" {
+			t.Errorf("hold %s: expiry mark survives the upgrade", other)
+		}
+		if d.Annotations[other] == "" {
+			t.Errorf("hold %s: upgrade dropped the other hold's mark", other)
+		}
+	}
+}
+
 // A change back to free starts a new 30-day clock, and the PATCH path does
 // the same as SetPlan.
 func TestDowngradeToFreeStartsANewClock(t *testing.T) {
