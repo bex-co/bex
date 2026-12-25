@@ -165,11 +165,30 @@ export function fromRenderLog(log: RenderLog): LogLine {
   );
 }
 
-// bucketOf is a line's millisecond bucket; an ID-less line's key already is it.
-function bucketOf(line: LogLine): string {
-  return line.key.startsWith(ID_KEY_PREFIX)
-    ? logLineKey(line.timestamp, line.instance, line.message)
-    : line.key;
+// What a merge reads off a line, kept with it: a live tail merges the whole
+// buffer up to ten times a second (use-live-logs.ts), and a line never changes.
+interface LineFacts {
+  /** The line's millisecond bucket; an ID-less line's key already is it. */
+  bucket: string;
+  /** The stamp's instant, NaN when it has none, and its digits below 1 ms. */
+  ms: number;
+  sub: string;
+}
+const factsByLine = new WeakMap<LogLine, LineFacts>();
+
+function factsOf(line: LogLine): LineFacts {
+  let facts = factsByLine.get(line);
+  if (!facts) {
+    facts = {
+      bucket: line.key.startsWith(ID_KEY_PREFIX)
+        ? logLineKey(line.timestamp, line.instance, line.message)
+        : line.key,
+      ms: Date.parse(line.timestamp),
+      sub: subMillis(line.timestamp),
+    };
+    factsByLine.set(line, facts);
+  }
+  return facts;
 }
 
 // LogIdentity decides whether a line is a record already shown. Equal keys are
@@ -190,7 +209,7 @@ export class LogIdentity {
   /** Records `line` and reports whether it is new. */
   admit(line: LogLine): boolean {
     if (this.keys.has(line.key)) return false;
-    const bucket = bucketOf(line);
+    const bucket = factsOf(line).bucket;
     const entry = this.buckets.get(bucket) ?? {
       identified: 0,
       anonymous: 0,
@@ -216,7 +235,7 @@ export class LogIdentity {
     // Idempotent: StrictMode runs the live ring's eviction updater twice, and
     // a second decrement would empty a bucket whose other record is on screen.
     if (!this.keys.delete(line.key)) return;
-    const bucket = bucketOf(line);
+    const bucket = factsOf(line).bucket;
     const entry = this.buckets.get(bucket);
     if (!entry) return;
     if (line.key.startsWith(ID_KEY_PREFIX)) entry.identified--;
@@ -249,6 +268,15 @@ function subMillis(timestamp: string): string {
 
 function compareSubMillis(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function byInstant(
+  a: Pick<LineFacts, "ms" | "sub">,
+  b: Pick<LineFacts, "ms" | "sub">,
+): number {
+  // Two -Infinity (stampless lines at the start) are equal, not NaN.
+  if (a.ms !== b.ms) return a.ms < b.ms ? -1 : 1;
+  return compareSubMillis(a.sub, b.sub);
 }
 
 // compareLogTimestamps orders two RFC 3339 stamps by instant, to the
@@ -284,18 +312,19 @@ export function mergeLogLines(
   notBeforeMs = -Infinity,
   notAfterMs = Infinity,
 ): LogLine[] {
-  let ms = -Infinity;
-  let sub = "";
-  const ranked: { line: LogLine; ms: number; sub: string }[] = [];
+  let last = { ms: -Infinity, sub: "" };
+  let ordered = true;
+  const ranked: { line: LogLine; at: typeof last }[] = [];
   for (const line of dedupeLogLines([...history, ...live])) {
-    const parsed = Date.parse(line.timestamp);
-    if (!Number.isNaN(parsed)) {
-      if (parsed < notBeforeMs || parsed > notAfterMs) continue;
-      ms = parsed;
-      sub = subMillis(line.timestamp);
+    const facts = factsOf(line);
+    if (!Number.isNaN(facts.ms)) {
+      if (facts.ms < notBeforeMs || facts.ms > notAfterMs) continue;
+      if (byInstant(last, facts) > 0) ordered = false;
+      last = facts;
     }
-    ranked.push({ line, ms, sub });
+    ranked.push({ line, at: last });
   }
-  ranked.sort((a, b) => a.ms - b.ms || compareSubMillis(a.sub, b.sub));
+  // A tail usually arrives in order, and then there is nothing to sort.
+  if (!ordered) ranked.sort((a, b) => byInstant(a.at, b.at));
   return ranked.map((r) => r.line);
 }

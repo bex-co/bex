@@ -8,6 +8,7 @@ import {
   mergeLogLines,
   toLogLine,
   toLogLines,
+  type RenderLog,
 } from "../map";
 import type { LogLine } from "../../types";
 
@@ -563,5 +564,51 @@ describe("compareLogTimestamps (w8/m116)", () => {
     expect(
       sorted(["2026-10-18T06:02:33Z", "", "2026-10-18T06:02:31Z", "nope"]),
     ).toEqual(["", "nope", "2026-10-18T06:02:31Z", "2026-10-18T06:02:33Z"]);
+  });
+});
+
+describe("mergeLogLines against its plain definition", () => {
+  // Drops, dedupes and sorts from scratch, reading each stamp every time.
+  function plainMerge(all: LogLine[], from: number, to: number): LogLine[] {
+    let at = "";
+    return dedupeLogLines(all)
+      .filter((line) => {
+        const ms = Date.parse(line.timestamp);
+        return Number.isNaN(ms) || (ms >= from && ms <= to);
+      })
+      .map((line) => {
+        if (!Number.isNaN(Date.parse(line.timestamp))) at = line.timestamp;
+        return { line, at };
+      })
+      .sort((a, b) => compareLogTimestamps(a.at, b.at))
+      .map(({ line }) => line);
+  }
+
+  it("agrees on shuffled, duplicated, stampless and out-of-window lines", () => {
+    let seed = 7;
+    const random = (n: number) =>
+      (seed = (seed * 48271) % 2147483647) % Math.max(n, 1);
+    const start = Date.parse("2026-12-24T00:00:00Z");
+    for (let round = 0; round < 60; round++) {
+      const lines = Array.from({ length: 40 }, (_, i) =>
+        fromRenderLog({
+          id: random(4) ? `r${random(30)}` : "",
+          timestamp: random(8)
+            ? new Date(start + random(20))
+                .toISOString()
+                .replace("Z", `${random(1000)}Z`)
+            : "",
+          message: `m${random(3)}${i % 5}`,
+          labels: [],
+        } as RenderLog),
+      );
+      const cut = random(40);
+      const [history, live] = [lines.slice(0, cut), lines.slice(cut)];
+      const [from, to] = [start + random(5), start + 10 + random(10)];
+      const want = plainMerge(lines, from, to);
+      expect(mergeLogLines(history, live, from, to)).toEqual(want);
+      // Again, now that each line's stamp has been read before.
+      expect(mergeLogLines(history, live, from, to)).toEqual(want);
+    }
   });
 });
