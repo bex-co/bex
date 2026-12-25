@@ -1328,7 +1328,7 @@ func (s *PGStore) CreateTenantWithMember(ctx context.Context, identityID, plan s
 		INSERT INTO tenant_members (tenant_id, subject, role)
 		VALUES ($1, $2, 'admin')
 		ON CONFLICT DO NOTHING`, t.ID, identityID); err != nil {
-			return classify("tenant_member", err)
+			return classify("member", err)
 		}
 		return nil
 	})
@@ -1358,7 +1358,7 @@ func (s *PGStore) AddMember(ctx context.Context, subject, tenantID, role string)
 		return err
 	})
 	if err != nil {
-		return classify("tenant_member", err)
+		return classify("member", err)
 	}
 	return nil
 }
@@ -1382,7 +1382,7 @@ func (s *PGStore) BindClient(ctx context.Context, clientID, tenantID string) err
 		return err
 	})
 	if err != nil {
-		return classify("tenant_member", err)
+		return classify("member", err)
 	}
 	return nil
 }
@@ -1438,7 +1438,7 @@ func (s *PGStore) BindClientForCreator(ctx context.Context, clientID, tenantID, 
 		if errors.Is(err, ErrNotFound) || errors.Is(err, ErrRoleUnsettled) {
 			return "", err
 		}
-		return "", classify("tenant_member", err)
+		return "", classify("member", err)
 	}
 	return role, nil
 }
@@ -1450,7 +1450,7 @@ func (s *PGStore) SetAPIKeyGrant(ctx context.Context, clientID string, g core.Ke
 	tag, err := s.Pool.Exec(ctx,
 		`UPDATE tenant_members SET key_permissions = $2::text[] WHERE subject = $1 AND kind = 'machine'`, clientID, g.Entries())
 	if err != nil {
-		return classify("tenant_member", err)
+		return classify("member", err)
 	}
 	if tag.RowsAffected() == 0 {
 		return fmt.Errorf("api key %s: %w", clientID, ErrNotFound)
@@ -1580,7 +1580,7 @@ func (s *PGStore) UnbindClient(ctx context.Context, clientID string) error {
 		return err
 	})
 	if err != nil {
-		return classify("tenant_member", err)
+		return classify("member", err)
 	}
 	return nil // idempotent — a key that was never bound is not an error
 }

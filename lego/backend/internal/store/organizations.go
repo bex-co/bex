@@ -926,7 +926,7 @@ func (s *PGStore) JoinOrganizationWorkspace(ctx context.Context, workspaceID, su
 		return enqueueRoleReconciliation(ctx, tx, workspaceID, subject, role)
 	})
 	if err != nil {
-		return false, classify("tenant_member", err)
+		return false, classify("member", err)
 	}
 	return joined, nil
 }

@@ -223,7 +223,7 @@ func (s *PGStore) admitBlueprintSyncRun(ctx context.Context, blueprintID, tenant
 		return err
 	})
 	if err != nil {
-		return Blueprint{}, BlueprintSync{}, classify("blueprint_sync", err)
+		return Blueprint{}, BlueprintSync{}, classify("Blueprint sync", err)
 	}
 	return b, out, nil
 }
@@ -325,7 +325,7 @@ func (s *PGStore) AdmitBlueprintCreate(ctx context.Context, b Blueprint, run Blu
 		return err
 	})
 	if err != nil {
-		return Blueprint{}, BlueprintSync{}, classify("blueprint_sync", err)
+		return Blueprint{}, BlueprintSync{}, classify("Blueprint sync", err)
 	}
 	return out, outRun, nil
 }
@@ -458,7 +458,7 @@ func (s *PGStore) CompleteBlueprintSync(ctx context.Context, id, tenantID, runID
 		return nil
 	})
 	if err != nil {
-		return Blueprint{}, classify("blueprint_sync", err)
+		return Blueprint{}, classify("Blueprint sync", err)
 	}
 	return out, nil
 }
@@ -491,7 +491,7 @@ func (s *PGStore) FailAdmittedSync(ctx context.Context, id, tenantID, runID stri
 		return err
 	})
 	if err != nil {
-		return classify("blueprint_sync", err)
+		return classify("Blueprint sync", err)
 	}
 	return nil
 }
@@ -566,7 +566,7 @@ func (s *PGStore) ListAbandonedBlueprintSyncs(ctx context.Context, before time.T
 		ORDER BY bs.started_at LIMIT $2`,
 		before, limit)
 	if err != nil {
-		return nil, classify("blueprint_sync", err)
+		return nil, classify("Blueprint sync", err)
 	}
 	defer rows.Close()
 	var out []AbandonedBlueprintSync
@@ -642,7 +642,7 @@ func (s *PGStore) AbandonBlueprintSync(ctx context.Context, runID string, now ti
 		return nil
 	})
 	if err != nil {
-		return false, classify("blueprint_sync", err)
+		return false, classify("Blueprint sync", err)
 	}
 	return settled, nil
 }

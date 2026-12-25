@@ -384,7 +384,7 @@ describe("BlueprintSyncPage for a plan that is gone", () => {
         data: { blueprintSync: null },
         errors: [
           {
-            message: "blueprint_sync not found",
+            message: "Blueprint sync not found",
             extensions: { code: "NOT_FOUND" },
           },
         ],

@@ -112,7 +112,7 @@ func (f *fakeBlueprintStore) LatestBlueprintPlan(_ context.Context, blueprintID 
 		p.BlueprintSync = run
 		return p, nil
 	}
-	return store.PlannedBlueprintSync{}, fmt.Errorf("blueprint_sync: %w", store.ErrNotFound)
+	return store.PlannedBlueprintSync{}, fmt.Errorf("Blueprint sync: %w", store.ErrNotFound)
 }
 
 // waitingPlanExpired mirrors the store (w32/075): a plan still waiting for
@@ -162,7 +162,7 @@ func (f *fakeBlueprintStore) BlueprintPlannedSync(_ context.Context, blueprintID
 	defer f.mu.Unlock()
 	run, ok := f.syncs[syncID]
 	if !ok || run.BlueprintID != blueprintID {
-		return store.PlannedBlueprintSync{}, fmt.Errorf("blueprint_sync: %w", store.ErrNotFound)
+		return store.PlannedBlueprintSync{}, fmt.Errorf("Blueprint sync: %w", store.ErrNotFound)
 	}
 	p := f.planned[syncID]
 	p.BlueprintSync = run

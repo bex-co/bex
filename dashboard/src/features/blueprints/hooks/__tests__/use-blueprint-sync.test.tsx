@@ -426,7 +426,7 @@ describe("useBlueprintSync", () => {
           result: {
             data: { blueprintSync: null },
             errors: [
-              new GraphQLError("blueprint_sync not found", {
+              new GraphQLError("Blueprint sync not found", {
                 extensions: { code: "NOT_FOUND" },
               }),
             ],
@@ -453,7 +453,7 @@ describe("useBlueprintSync", () => {
         result: {
           data: { blueprintSync: null },
           errors: [
-            new GraphQLError("not found: blueprint_sync", {
+            new GraphQLError("Blueprint sync not found", {
               extensions: { code: "NOT_FOUND" },
             }),
           ],

@@ -246,7 +246,7 @@ func (m *memStore) AddMember(_ context.Context, subject, tenantID, role string) 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.tenants[tenantID]; !ok {
-		return fmt.Errorf("tenant_member reference: %w", ErrNotFound)
+		return fmt.Errorf("member reference: %w", ErrNotFound)
 	}
 	m.members[memberKey{tenantID, subject}] = role
 	return nil
@@ -259,7 +259,7 @@ func (m *memStore) BindClient(_ context.Context, clientID, tenantID string) erro
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.tenants[tenantID]; !ok {
-		return fmt.Errorf("tenant_member reference: %w", ErrNotFound)
+		return fmt.Errorf("member reference: %w", ErrNotFound)
 	}
 	for k := range m.members {
 		if k.subject == clientID {

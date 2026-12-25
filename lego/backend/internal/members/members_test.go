@@ -192,7 +192,7 @@ func (f *fakeStore) ListTenantMembers(_ context.Context, _ string) ([]store.Tena
 func (f *fakeStore) GetTenantMember(_ context.Context, _, subject string) (store.TenantMember, error) {
 	m, ok := f.members[subject]
 	if !ok {
-		return store.TenantMember{}, fmt.Errorf("tenant_member: %w", store.ErrNotFound)
+		return store.TenantMember{}, fmt.Errorf("member: %w", store.ErrNotFound)
 	}
 	return m, nil
 }
@@ -226,7 +226,7 @@ func (f *fakeStore) CountTenantAdmins(_ context.Context, _ string) (int, error) 
 func (f *fakeStore) UpdateMemberRole(_ context.Context, _, subject, role string) error {
 	m, ok := f.members[subject]
 	if !ok {
-		return fmt.Errorf("tenant_member: %w", store.ErrNotFound)
+		return fmt.Errorf("member: %w", store.ErrNotFound)
 	}
 	m.Role = role
 	f.members[subject] = m
@@ -238,7 +238,7 @@ func (f *fakeStore) UpdateMemberRole(_ context.Context, _, subject, role string)
 
 func (f *fakeStore) RemoveMember(_ context.Context, _, subject string) error {
 	if _, ok := f.members[subject]; !ok {
-		return fmt.Errorf("tenant_member: %w", store.ErrNotFound)
+		return fmt.Errorf("member: %w", store.ErrNotFound)
 	}
 	delete(f.members, subject)
 	f.detachOwner(subject)
@@ -1102,11 +1102,11 @@ func TestChangeRoleRefusesDemotingLastAdmin(t *testing.T) {
 type lastAdminRaceStore struct{ *fakeStore }
 
 func (lastAdminRaceStore) UpdateMemberRole(context.Context, string, string, string) error {
-	return fmt.Errorf("tenant_member: %w", store.ErrLastAdmin)
+	return fmt.Errorf("member: %w", store.ErrLastAdmin)
 }
 
 func (lastAdminRaceStore) RemoveMember(context.Context, string, string) error {
-	return fmt.Errorf("tenant_member: %w", store.ErrLastAdmin)
+	return fmt.Errorf("member: %w", store.ErrLastAdmin)
 }
 
 // The store's backstop answers a raced change as the service guard does, with

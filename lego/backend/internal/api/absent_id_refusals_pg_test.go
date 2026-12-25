@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"slices"
 	"strings"
@@ -44,7 +45,7 @@ var idArguments = map[string]ids.Kind{
 	"blueprintId": ids.Blueprint, "resourceId": ids.Service, "buildSourceId": ids.BuildSource,
 	"projectId": ids.Project, "environmentId": ids.Environment, "endpointId": ids.Webhook,
 	"inviteId": ids.Invite, "deployId": ids.Deploy, "buildId": ids.Build, "jobId": ids.Job,
-	"runId": ids.CronRun, "diskId": ids.Disk, "attemptId": ids.WebhookDelivery,
+	"runId": ids.CronRun, "diskId": ids.Disk, "attemptId": ids.WebhookDelivery, "userId": ids.Owner,
 }
 
 // idArgumentKinds is the kind a tool's plain `id` names, by the first of these
@@ -74,7 +75,8 @@ func absentIDServer(t *testing.T, owner string) (srv *Server, own store.Tenant, 
 		t.Cleanup(func() { _ = st.DeleteTenant(ctx, ws.ID) })
 		return ws
 	}
-	own, other := workspace("own", owner), workspace("other", "outsider-"+uniqueRunSuffix())
+	outsider := "outsider-" + uniqueRunSuffix()
+	own, other := workspace("own", owner), workspace("other", outsider)
 
 	elsewhere = map[ids.Kind]string{}
 	for _, kind := range []ids.Kind{ids.Service, ids.Postgres, ids.KeyValue, ids.BuildSource, ids.EnvGroup} {
@@ -107,6 +109,8 @@ func absentIDServer(t *testing.T, owner string) (srv *Server, own store.Tenant, 
 		Branch: "main", Path: "render.yaml", Manifest: "services: []", Status: store.BlueprintStatusInSync,
 	})
 	keep(ids.Blueprint, ids.BlueprintPublicID(blueprint.ID), err)
+	userIDs, err := st.OwnerIDsForSubjects(ctx, []string{outsider})
+	keep(ids.Owner, ids.UserPublicID(userIDs[outsider]), err)
 
 	tenants := tenancy.NewTenantService(st, nil)
 	base := &core.Base{
@@ -164,9 +168,16 @@ func absentIDArgs(t *testing.T, tool *mcp.Tool, named map[ids.Kind]string) (args
 		switch {
 		case isID:
 			args[name] = named[kind]
-			byID = byID || required || slices.Contains(mcpResourceArguments, name)
+			// A member tool's schema leaves userId optional, so that the call
+			// is authorized before a missing one is judged.
+			byID = byID || required || slices.Contains(mcpResourceArguments, name) || name == "userId"
 		case name == "keyId":
 			args[name], byID = absentKeyID, true
+		case name == "role": // judged before the member is looked up
+			args[name] = "DEVELOPER"
+			if strings.Contains(tool.Name, "organization") {
+				args[name] = "MEMBER"
+			}
 		case !required:
 		case len(property.Enum) > 0:
 			args[name] = property.Enum[0]
@@ -199,7 +210,9 @@ func TestMCPAbsentIDNamesItsKind(t *testing.T) {
 	srv, own, elsewhere := absentIDServer(t, owner)
 	cs := mcpSessionIdentity(t, srv, core.Identity{Subject: owner, Method: "session", Human: true})
 
-	absent := map[ids.Kind]string{ids.Blueprint: ids.BlueprintPublicID(ids.New(ids.Blueprint))}
+	absent := map[ids.Kind]string{
+		ids.Blueprint: ids.BlueprintPublicID(ids.New(ids.Blueprint)), ids.Owner: ids.UserPublicID(ids.New(ids.Owner)),
+	}
 	for _, kind := range idArguments {
 		if absent[kind] == "" {
 			absent[kind] = ids.New(kind)
@@ -242,6 +255,7 @@ func TestMCPAbsentIDNamesItsKind(t *testing.T) {
 		"Key Value not found": {"get_key_value", "update_key_value", "suspend_keyvalue", "resume_keyvalue", "enable_keyvalue_internal_auth"},
 		"service not found":   {"get_service", "restart_service", "suspend_service", "trigger_deploy", "cancel_deploy", "run_cron_job", "link_env_group"},
 		"invite not found":    {"revoke_workspace_invite", "resend_workspace_invite"},
+		"member not found":    {"change_workspace_member_role", "remove_workspace_member"},
 		"SSH key not found":   {"delete_ssh_key"},
 		"API key not found":   {"revoke_api_key", "update_api_key_permissions"},
 	} {
@@ -398,6 +412,47 @@ func TestAbsentIDOnRESTAndGraphQL(t *testing.T) {
 			t.Errorf("%s = %s, want NOT_FOUND %q", tc.query, rec.Body, tc.want)
 		}
 	}
+}
+
+// TestAbsentMemberAndSyncOnRESTAndGraphQL (w34-routine/609): the member
+// mutations and a Blueprint's one sync name their kind in words, not the row
+// they read, and a person of another workspace reads as one who does not exist.
+func TestAbsentMemberAndSyncOnRESTAndGraphQL(t *testing.T) {
+	srv, own, elsewhere := absentIDServer(t, "identity-1")
+	srv.HydraAdminURL, srv.KratosURL = fakeHydraURL(t), fakeKratos(t).URL
+	h := buildHandler(t, srv)
+	graphQL := func(query, want string) {
+		t.Helper()
+		// A person asks: an API key with no recorded creator changes no role.
+		_, _, body := gqlSession(t, h, "ory_kratos_session=live", query)
+		if !strings.Contains(body, `"message":"`+want+`"`) || !strings.Contains(body, `"code":"NOT_FOUND"`) {
+			t.Errorf("%s = %s, want NOT_FOUND %q", query, body, want)
+		}
+	}
+	for _, user := range []string{ids.UserPublicID(ids.New(ids.Owner)), elsewhere[ids.Owner]} {
+		graphQL(fmt.Sprintf(`mutation { changeWorkspaceMemberRole(workspaceId: %q, userId: %q, role: "DEVELOPER") { userId } }`, own.ID, user), "member not found")
+		graphQL(fmt.Sprintf(`mutation { removeWorkspaceMember(workspaceId: %q, userId: %q) }`, own.ID, user), "member not found")
+		path := "/v1/owners/" + own.ID + "/members/" + user
+		for method, body := range map[string]string{http.MethodPatch: `{"role":"DEVELOPER"}`, http.MethodDelete: ""} {
+			r, rec := httptest.NewRequest(method, path, strings.NewReader(body)), httptest.NewRecorder()
+			r.Header.Set("Content-Type", "application/json")
+			withSession(r)
+			h.ServeHTTP(rec, r)
+			if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"message":"member not found"`) {
+				t.Errorf("%s %s = %d %s, want 404 member not found", method, path, rec.Code, rec.Body)
+			}
+		}
+	}
+
+	blueprint, err := srv.Apps.Blueprints.(*store.PGStore).UpsertBlueprint(t.Context(), store.Blueprint{
+		TenantID: own.ID, Name: "stack", Repo: "https://github.com/acme/stack-" + uniqueRunSuffix(),
+		Branch: "main", Path: "render.yaml", Manifest: "services: []", Status: store.BlueprintStatusInSync,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	graphQL(fmt.Sprintf(`{ blueprintSync(id: %q, syncId: %q) { id } }`,
+		ids.BlueprintPublicID(blueprint.ID), ids.BlueprintSyncPublicID(ids.New(ids.BlueprintSync))), "Blueprint sync not found")
 }
 
 // renderAnswer is a REST refusal's status and message. In a want, <id> stands

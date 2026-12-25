@@ -397,7 +397,7 @@ func (s *Service) visibleBlueprintSync(ctx context.Context, plans blueprintPlanS
 			return store.PlannedBlueprintSync{}, err
 		}
 		if waiting == nil || waiting.ID != p.ID {
-			return store.PlannedBlueprintSync{}, core.NotFound("blueprint_sync")
+			return store.PlannedBlueprintSync{}, core.NotFound("Blueprint sync")
 		}
 	}
 	return p, nil

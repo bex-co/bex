@@ -167,7 +167,7 @@ func (s *PGStore) InsertPlannedBlueprintSync(ctx context.Context, p PlannedBluep
 		p.Path, nullIfEmpty(p.Branch), required, nullJSON(p.PlanActions), p.Note, p.CommitMessage, nullJSON(p.ErrorNotices), p.FailureReason, p.Regions,
 	).Scan(&p.CreatedAt)
 	if err != nil {
-		return PlannedBlueprintSync{}, classify("blueprint_sync", err)
+		return PlannedBlueprintSync{}, classify("Blueprint sync", err)
 	}
 	p.RequiredManualEnvVars = required
 	return p, nil
@@ -204,7 +204,7 @@ func (s *PGStore) DeleteExpiredBlueprintPlans(ctx context.Context, now time.Time
 			FOR UPDATE SKIP LOCKED)`,
 		now.Add(-BlueprintPlanApprovalWindow), limit)
 	if err != nil {
-		return 0, classify("blueprint_sync", err)
+		return 0, classify("Blueprint sync", err)
 	}
 	return int(tag.RowsAffected()), nil
 }
@@ -267,7 +267,7 @@ func (s *PGStore) scanPlannedSync(ctx context.Context, where string, args ...any
 		&path, &branch, &p.RequiredManualEnvVars, &p.PlanActions, &p.ActionStates, &p.Note, &p.CommitMessage, &p.ErrorNotices, &p.FailureReason,
 		&p.Regions)
 	if err != nil {
-		return PlannedBlueprintSync{}, classify("blueprint_sync", err)
+		return PlannedBlueprintSync{}, classify("Blueprint sync", err)
 	}
 	if path != nil {
 		p.Path = *path

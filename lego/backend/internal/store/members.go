@@ -138,7 +138,7 @@ func (s *PGStore) MarkMachineMemberships(ctx context.Context, clientIDs []string
 		`UPDATE tenant_members SET kind = 'machine'
 		 WHERE subject = ANY($1) AND kind <> 'machine'`, clientIDs)
 	if err != nil {
-		return 0, classify("tenant_member", err)
+		return 0, classify("member", err)
 	}
 	return tag.RowsAffected(), nil
 }
@@ -156,7 +156,7 @@ func (s *PGStore) GetTenantMember(ctx context.Context, tenantID, subject string)
 		 WHERE tenant_id = $1 AND subject = $2`, tenantID, subject,
 	).Scan(&m.TenantID, &m.Subject, &m.Role, &m.CreatedAt, &m.Kind)
 	if err != nil {
-		return TenantMember{}, classify("tenant_member", err)
+		return TenantMember{}, classify("member", err)
 	}
 	return m, nil
 }
@@ -254,7 +254,7 @@ func (s *PGStore) UpdateMemberRole(ctx context.Context, tenantID, subject, role 
 		if errors.Is(err, ErrLastAdmin) {
 			return err
 		}
-		return classify("tenant_member", err)
+		return classify("member", err)
 	}
 	if affected == 0 {
 		return fmt.Errorf("member: %w", ErrNotFound)
@@ -311,7 +311,7 @@ func (s *PGStore) RemoveMember(ctx context.Context, tenantID, subject string) er
 		if errors.Is(err, ErrLastAdmin) {
 			return err
 		}
-		return classify("tenant_member", err)
+		return classify("member", err)
 	}
 	if affected == 0 {
 		return fmt.Errorf("member: %w", ErrNotFound)
@@ -570,7 +570,7 @@ func (s *PGStore) CreatorKeyBindings(ctx context.Context, tenantID, creator stri
 		WHERE tenant_id = $1 AND created_by = $2 AND kind = 'machine'
 		ORDER BY subject`, tenantID, creator)
 	if err != nil {
-		return nil, classify("tenant_member", err)
+		return nil, classify("member", err)
 	}
 	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (TenantMember, error) {
 		var m TenantMember
@@ -578,7 +578,7 @@ func (s *PGStore) CreatorKeyBindings(ctx context.Context, tenantID, creator stri
 		return m, err
 	})
 	if err != nil {
-		return nil, classify("tenant_member", err)
+		return nil, classify("member", err)
 	}
 	return out, nil
 }
@@ -640,7 +640,7 @@ func (s *PGStore) RecordKeyCreators(ctx context.Context, creators map[string]str
 			return upsertRoleIntent(ctx, tx, tenantID, clientID, role)
 		})
 		if err != nil {
-			return seated, classify("tenant_member", err)
+			return seated, classify("member", err)
 		}
 	}
 	return seated, nil

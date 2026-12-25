@@ -339,7 +339,7 @@ func (s *PGStore) InsertBlueprintSync(ctx context.Context, run BlueprintSync) (B
 	).Scan(&out.ID, &out.BlueprintID, &out.CommitID, &out.State,
 		&out.StartedAt, &out.CompletedAt, &out.CreatedAt, &out.ErrorMessage, &out.ExecutionGeneration, &out.Note, &out.CommitMessage, &out.FailureReason)
 	if err != nil {
-		return BlueprintSync{}, classify("blueprint_sync", err)
+		return BlueprintSync{}, classify("Blueprint sync", err)
 	}
 	return out, nil
 }
@@ -356,7 +356,7 @@ func (s *PGStore) UpdateBlueprintSync(ctx context.Context, id, state string, com
 	).Scan(&out.ID, &out.BlueprintID, &out.CommitID, &out.State,
 		&out.StartedAt, &out.CompletedAt, &out.CreatedAt, &out.ErrorMessage)
 	if err != nil {
-		return BlueprintSync{}, classify("blueprint_sync", err)
+		return BlueprintSync{}, classify("Blueprint sync", err)
 	}
 	return out, nil
 }
@@ -383,7 +383,7 @@ func (s *PGStore) ListBlueprintSyncs(ctx context.Context, blueprintID, cursor st
 	query, args := pageKeyset(query, []any{blueprintID}, "blueprint_syncs", "started_at", "blueprint_id = $1", cursor, limit, false)
 	rows, err := s.Pool.Query(ctx, query, args...)
 	if err != nil {
-		return nil, classify("blueprint_sync", err)
+		return nil, classify("Blueprint sync", err)
 	}
 	defer rows.Close()
 	var out []BlueprintSync

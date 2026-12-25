@@ -64,7 +64,7 @@ func TestBlueprintSyncOpensOnlyThePlanApproveWouldApply(t *testing.T) {
 		t.Fatalf("the first plan reads %q, want %q", got, waiting)
 	}
 	gone := read(bpID, ids.BlueprintSyncPublicID(ids.New(ids.BlueprintSync)))
-	if gone != "NOT_FOUND: blueprint_sync not found" {
+	if gone != "NOT_FOUND: Blueprint sync not found" {
 		t.Fatalf("a sync that never existed reads %q", gone)
 	}
 
