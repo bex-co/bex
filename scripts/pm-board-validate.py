@@ -50,6 +50,10 @@ board getting worse.
      roll. The README is shared by every session: a script that rewrote it
      whole once emptied a teammate's uncommitted lines (w6/274). A workstream
      renamed from `wN` to `wN-<name>` is compared under its old name.
+  7. Each one-time startup pass of bex-api (`deletedBy` in STARTUP_PASSES)
+     names an open or blocked milestone or inbox note, the one that deletes it:
+     eight finished ones stayed because nothing said when each could go
+     (w27/m1140).
 
   python3 scripts/pm-board-validate.py [--root DIR] [--base REV] [--head REV]
 
@@ -97,6 +101,9 @@ SCHEME = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
 OPEN_ITEM = re.compile(rf"^\.pm/({WORKSTREAM_RE})/(?:blocked/)?(?:(m\d+)/README|(\d{{3}}))\.md$")
 # Known-failure lists whose every `<…> | <…> | <owner>` line an open item owns.
 OWNED_LISTS = ["scripts/render-sdk-compat/models_known.txt"]
+# bex-api's startup passes, and how a one-time one names the item that deletes it.
+STARTUP_PASSES = "lego/backend/cmd/api/startup_passes.go"
+DELETED_BY = re.compile(r'\bdeletedBy:\s*"([^"]+)"')
 
 # A hand edit (a checkbox, a status line, a few lines dropped) stays under this.
 MAX_README_DELETIONS = 10
@@ -386,19 +393,21 @@ def check_open_milestone_links(root: str, tree: list[str], head: str | None = No
     return problems
 
 
-def check_owned_lists(root: str, tree: list[str], head: str | None = None) -> list[str]:
+def check_owners(root: str, tree: list[str], head: str | None = None) -> list[str]:
+    """The items OWNED_LISTS and STARTUP_PASSES name that are not open."""
     open_items = set()
     for path in tree:
         match = OPEN_ITEM.match(path)
         if match:
             ws, milestone, note = match.groups()
             open_items.add(f"{ws}/{milestone or note}")
+    paths = [*OWNED_LISTS, STARTUP_PASSES]
     if head:
-        missing = missing_tree_paths(root, head, set(OWNED_LISTS))
-        texts = git_read_blobs(root, head, [path for path in OWNED_LISTS if path not in missing])
+        missing = missing_tree_paths(root, head, set(paths))
+        texts = git_read_blobs(root, head, [path for path in paths if path not in missing])
     else:
         texts = {}
-        for path in OWNED_LISTS:
+        for path in paths:
             try:
                 with open(os.path.join(root, path), encoding="utf-8") as handle:
                     texts[path] = handle.read()
@@ -408,6 +417,15 @@ def check_owned_lists(root: str, tree: list[str], head: str | None = None) -> li
     for path, text in sorted(texts.items()):
         for number, line in enumerate(text.splitlines(), 1):
             line = line.strip()
+            if path == STARTUP_PASSES:
+                match = DELETED_BY.search(line)
+                if match and match.group(1) not in open_items:
+                    problems.append(
+                        f"{path}:{number}: deletedBy names {match.group(1)}, which is not an open or blocked milestone "
+                        "or inbox note; delete the pass once its doneWhen holds, or name the open item that deletes it "
+                        "(file one with /pm add)"
+                    )
+                continue
             if not line or line.startswith("#"):
                 continue
             owner = line.rsplit(" | ", 1)[-1].strip()
@@ -509,7 +527,7 @@ def main() -> int:
         task_problems = check_task_ids(root, tree, head=args.head)
         gate_problems = check_gates(root, tree, head=args.head)
         link_problems = check_open_milestone_links(root, tree, head=args.head)
-        owner_problems = check_owned_lists(root, tree, head=args.head)
+        owner_problems = check_owners(root, tree, head=args.head)
         rewrite_problems, rewrite_notes = check_readme_rewrites(root, args.base, tree, head=args.head)
     except RuntimeError as err:
         print(f"pm-board-validate: {err}", file=sys.stderr)

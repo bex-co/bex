@@ -69,10 +69,12 @@
 #      (scripts/secret-argv-validate.sh), where `ps` shows it to every local
 #      user. Blocks: pass it on stdin through scripts/ops/lib/curl-auth.sh instead
 #      (w3/m472).
-#  12. The push changes .pm/ and adds a milestone number its own workstream
-#      already uses or leaves an open/blocked task with an id: differing from
-#      its path (scripts/pm-board-validate.py --head HEAD). Blocks before push
-#      so a rebased .pm filing cannot turn references.yml red on main.
+#  12. The push changes .pm/ or bex-api's startup passes, and adds a milestone
+#      number its own workstream already uses, leaves an open/blocked task with
+#      an id: differing from its path, or leaves a one-time startup pass with no
+#      open item that deletes it (scripts/pm-board-validate.py --head HEAD).
+#      Blocks before push so a rebased .pm filing cannot turn references.yml
+#      red on main.
 #  13. The push adds a workspace id under .pm/ or docs/ that is neither one of
 #      bex's own fixtures (scripts/lib/first_party_workspaces.txt) nor marked
 #      `(disposable)` on its line (scripts/workspace_id_guard.py). A warning,
@@ -460,7 +462,7 @@ fi
 python3 -B scripts/board_ref_guard.py "$base" HEAD
 python3 -B scripts/manifest_flag_guard.py "$base" HEAD
 python3 -B scripts/migration_order_guard.py "$base" HEAD
-if [ -n "$(git diff --name-only "$base"...HEAD -- .pm)" ]; then
+if [ -n "$(git diff --name-only "$base"...HEAD -- .pm lego/backend/cmd/api/startup_passes.go)" ]; then
   python3 -B scripts/pm-board-validate.py --base "$base" --head HEAD >&2
 fi
 # Gate 13 warns only; the guard names each id itself.

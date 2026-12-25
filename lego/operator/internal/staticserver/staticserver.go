@@ -55,7 +55,6 @@ import (
 
 	"golang.org/x/sync/semaphore"
 	"golang.org/x/sync/singleflight"
-	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/bex-co/bex/lego/operator/internal/byterange"
 	"github.com/bex-co/bex/lego/operator/internal/cachepolicy"
@@ -194,7 +193,7 @@ type headOrigin interface {
 
 // Site is the serving config for one static_site App, keyed by request host.
 type Site struct {
-	AppID    string         // first object-key segment (legacy sites)
+	AppID    string         // the App's name, the first key segment when Prefix is empty
 	Revision string         // last key segment (e.g. "rev-7"); immutable per revision
 	Prefix   string         // full object-key prefix including trailing slash when known
 	Routes   []StaticRoute  // ordered redirect/rewrite rules
@@ -263,33 +262,6 @@ func (s Site) cacheKey(reqPath string) string {
 // cacheKeyOf is the cache's key for an object key of s.
 func (s Site) cacheKeyOf(key string) string {
 	return s.Incarnation + "\x00" + key
-}
-
-// legacyServePrefix is the prefix string used for legacy-shape detection /
-// evidence logging. Empty Prefix synthesizes "<app>/<rev>/"; does not force a
-// trailing slash onto an explicit Prefix (status may omit it).
-func legacyServePrefix(s Site) string {
-	if s.Prefix != "" {
-		return s.Prefix
-	}
-	if s.AppID == "" || s.Revision == "" {
-		return ""
-	}
-	return s.AppID + "/" + s.Revision + "/"
-}
-
-// isLegacyStaticPrefix reports whether the Site still serves from the pre-m75
-// "<app>/<rev>/" object-key shape (empty status.staticPrefix dual-read). A
-// workspace-scoped prefix is "<workspace>/<app>/<rev>/" and does not match.
-func isLegacyStaticPrefix(s Site) bool {
-	if s.AppID == "" {
-		return false
-	}
-	prefix := legacyServePrefix(s)
-	if prefix == "" {
-		return false
-	}
-	return strings.HasPrefix(prefix, s.AppID+"/")
 }
 
 // Resolver maps a request host to its Site config.
@@ -444,17 +416,6 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, site Site, ok bo
 	if answersEmptyMiss(requestPath) {
 		serveEmptyMiss(w, r)
 		return
-	}
-
-	// w2/m93: evidence line when this host still dual-reads the legacy
-	// "<app>/<rev>/" prefix. Path/prefix stay line fields (never Loki labels).
-	// Unlabeled sites are legitimate forever; readiness filters by tombstone.
-	if isLegacyStaticPrefix(site) {
-		log.FromContext(r.Context()).Info("static_legacy_origin_get",
-			"app", site.AppID,
-			"prefix", legacyServePrefix(site),
-			"path", requestPath,
-		)
 	}
 
 	// An existing published object, or the page an extensionless path names,

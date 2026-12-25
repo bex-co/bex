@@ -86,7 +86,6 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/pricing"
 	"github.com/bex-co/bex/lego/backend/internal/registrycreds"
 	"github.com/bex-co/bex/lego/backend/internal/registryread"
-	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 	"github.com/bex-co/bex/lego/backend/internal/sandboxdir"
 	"github.com/bex-co/bex/lego/backend/internal/sandboxfiles"
@@ -489,11 +488,7 @@ func main() {
 		if deps.Secrets != nil {
 			modelMinter = &agentsession.ModelMinter{Keys: deps.Secrets, Sessions: st, Audit: st, Spend: st, SessionSpend: st, Charges: thresholdCharges}
 			deps.AgentModelKeyChanged = modelMinter.ForgetSpend
-			go backfillModelKeyFlags(ctx, deps.Secrets, st)
 		}
-
-		go backfillSkillVersionContent(ctx, st)
-		go convertLegacyModelLists(ctx, st)
 
 		// ADR112 D4: the public bucket gateway's two verbs, mounted on :8091 when
 		// BEX_OBJECT_STORAGE_GATEWAY_TOKEN is set.
@@ -732,34 +727,6 @@ func main() {
 		startPprofServer(ctx, cfg.PprofAddr)
 	}
 
-	// Deploy-hook credentials created before the digest index existed must be
-	// indexed before the public HTTP route can serve. This is the sole intentional
-	// cluster-wide migration list; requests thereafter use an exact label query.
-	if err := deploys.BackfillDeployHookTokenDigests(ctx, base.Client); err != nil {
-		log.Fatalf("bex-api: deploy-hook token index backfill: %v", err)
-	}
-
-	// Services, Postgres and Key Value created before w10/m1020 without a region
-	// record none; they are stamped with the region they read back (oregon) and
-	// with their data center, in the background: until it reaches one, a
-	// resource reads back the same region and data center from the fallbacks.
-	go backfillRegionsAndDataCenters(ctx, base.Client)
-
-	// API-key bindings written before w5/m103 added tenant_members.kind default
-	// to 'user', so they still look like members. Hydra is the only registry of
-	// client ids, so the reclassification cannot live in the SQL migration —
-	// reconcile once here, against the live client list.
-	//
-	// Deliberately NOT fatal: the failure mode is cosmetic (a key keeps
-	// appearing on the Team surface and holding a seat, exactly as it did
-	// before), and refusing to serve the API because Hydra was briefly
-	// unreachable would be a far worse trade. It retries on the next start.
-	backfillMachineMemberships(ctx, st, deps.APIKeys)
-
-	// No surface accepts a spin-down window but Render's fixed 15 minutes any
-	// more (w1/m1124), so a service still holding an older one is reset here.
-	resetAppIdleTTLs(ctx, st)
-
 	configureRateLimiters(ctx, srv, cfg, st)
 
 	srv.MaxBodyBytes = cfg.MaxBodyBytes
@@ -938,8 +905,7 @@ func wireSandboxRuntime(ctx context.Context, cfg *Config, srv *api.Server, st *s
 
 // wireStoreServer wires what the server reads from the control-plane store:
 // git webhook replay claims and their inbox, pull request feedback and states,
-// and CLI refreshes. It also starts the replay-epoch maintenance and the
-// transcript backfill.
+// and CLI refreshes. It also starts the replay-epoch maintenance.
 func wireStoreServer(ctx context.Context, cfg *Config, srv *api.Server, st *store.PGStore, ghClient *github.Client) {
 	srv.WebhookReplays = st
 	// w3/m248: verified deliveries are acknowledged once stored and
@@ -967,10 +933,6 @@ func wireStoreServer(ctx context.Context, cfg *Config, srv *api.Server, st *stor
 		log.Fatalf("bex-api: register git webhook replay epochs: %v", err)
 	}
 	go st.RunGitWebhookReplayMaintenance(ctx, epochs)
-	// One-shot ADR051 item-model backfill (w10/m16): rewrite legacy raw-chunk
-	// transcript turns into completed items, in the background so startup
-	// never waits on it. Idempotent; once drained it is one index probe.
-	go compactAgentTranscripts(ctx, st)
 }
 
 // publicRoot is the public listener's mux. /readyz mounts OUTSIDE the product
@@ -1578,7 +1540,9 @@ func wireStripeBilling(ctx context.Context, cfg *Config, deps *api.Deps, base *c
 				handler.OnLifecycle = lifecycle.HandleStripeEvent
 			}
 			handler.OnTrust = trust.HandleStripeEvent
-			go backfillBillingTrust(ctx, st, stripeClient, trust)
+			startPass(ctx, "billing trust backfill", func(ctx context.Context) error {
+				return backfillBillingTrust(ctx, st, stripeClient, trust)
+			})
 			deps.StripeWebhook = handler
 		}
 		log.Printf("bex-api Stripe Billing enabled (seal horizon %s, epoch %s, webhook %t)", emitter.SealHours, billingEpoch.Format(time.RFC3339), deps.StripeWebhook != nil)
@@ -2396,11 +2360,10 @@ func wireReconcilers(ctx context.Context, srv *api.Server, rec *store.Reconciler
 		// w1/m764: every project resource is in one of its environments, as on
 		// Render. Each start settles any service, Postgres or Key Value still in
 		// a project with no environment; it is safe on every replica at once.
-		go func() {
-			if _, err := rec.SettleProjectOnlyResources(ctx); err != nil {
-				log.Printf("bex-api: placement repair: %v", err)
-			}
-		}()
+		startPass(ctx, "placement repair", func(ctx context.Context) error {
+			_, err := rec.SettleProjectOnlyResources(ctx)
+			return err
+		})
 		// The operator's status writes kick the projector (w5/m369): a deploy's
 		// verdict reaches its row, events and webhooks within seconds instead of
 		// on the next resync. Every replica watches, as every replica projects;
@@ -2720,185 +2683,4 @@ func nonceStoreOrNil(st *store.PGStore) sshgateway.NonceStore {
 		return nil
 	}
 	return st
-}
-
-// resetAppIdleTTLs sets every stored spin-down window back to 0, the fixed 15
-// minutes (store.ResetAppIdleTTLs, w1/m1124), with one audit row for each
-// service it changes. It is idempotent, so it runs on every start; a failure
-// leaves the windows as they were, is logged, never fatal, and retried on the
-// next start. A DB-less run (st nil) has no rows.
-func resetAppIdleTTLs(ctx context.Context, st *store.PGStore) {
-	if st == nil {
-		return
-	}
-	reset, err := st.ResetAppIdleTTLs(ctx)
-	if err != nil {
-		log.Printf("bex-api: spin-down window reset: %v (retrying next start)", err)
-		return
-	}
-	if len(reset) > 0 {
-		log.Printf("bex-api: spin-down window reset: %d service(s) back to the fixed 15 minutes", len(reset))
-	}
-}
-
-// backfillMachineMemberships reclassifies the tenant_members rows of existing
-// API keys as kind='machine' — the one-time reconcile w5/m103's migration
-// cannot do in SQL, because Hydra is the only registry that knows which
-// subjects are client ids — and then records each key's creator on its row
-// (w9/m481), for the same reason.
-//
-// Best-effort by design: without it a pre-existing key keeps appearing on the
-// Team surface and holding a seat, which is precisely the pre-m103 behavior, so
-// a failure here degrades to the status quo rather than to anything broken. It
-// is logged, never fatal, and retried on the next start.
-//
-// A DB-less run (st nil) has nothing to reclassify and returns before asking
-// Hydra for the keys. st stays typed: inside an interface a nil *PGStore is not
-// nil (w7/064).
-func backfillMachineMemberships(ctx context.Context, st *store.PGStore, keys apikeys.APIKeyStore) {
-	if st == nil || keys == nil {
-		return
-	}
-	list, err := keys.List(ctx)
-	if err != nil {
-		log.Printf("bex-api: machine-membership backfill: list API keys: %v (retrying next start)", err)
-		return
-	}
-	ids := make([]string, 0, len(list))
-	creators := make(map[string]string, len(list))
-	for _, k := range list {
-		ids = append(ids, k.ID)
-		creators[k.ID] = k.CreatedBy
-	}
-	n, err := st.MarkMachineMemberships(ctx, ids)
-	if err != nil {
-		log.Printf("bex-api: machine-membership backfill: %v (retrying next start)", err)
-		return
-	}
-	if n > 0 {
-		log.Printf("bex-api: machine-membership backfill: reclassified %d API-key binding(s) as machine", n)
-	}
-	// Then each key's creator (w9/m481): a key bound before
-	// tenant_members.created_by existed takes its creator's current role, as
-	// a newly minted one does. Until this runs such a key keeps its Developer
-	// binding, still capped by its creator at request time.
-	seated, err := st.RecordKeyCreators(ctx, creators)
-	if err != nil {
-		log.Printf("bex-api: API key creator backfill: %v (retrying next start)", err)
-	}
-	if seated > 0 {
-		log.Printf("bex-api: API key creator backfill: seated %d API key(s) at their creator's role", seated)
-	}
-}
-
-// compactAgentTranscripts runs the transcript item-model backfill: a dry run
-// first (its counts are the logged plan), then the rewrite. A failure is logged
-// and retried on the next start; the legacy rows it leaves still replay
-// unchanged.
-func compactAgentTranscripts(ctx context.Context, st *store.PGStore) {
-	report := func(phase string, stats store.TranscriptCompactionStats) {
-		log.Printf("bex-api: agent transcript compaction %s: sessions=%d turns=%d skipped_open_turns=%d rows %d→%d bytes %d→%d truncation_flags_cleared=%d",
-			phase, stats.Sessions, stats.Turns, stats.SkippedOpenTurns, stats.RowsBefore, stats.RowsAfter, stats.BytesBefore, stats.BytesAfter, stats.FlagsCleared)
-	}
-	plan, err := st.CompactAgentSessionTranscripts(ctx, store.TranscriptCompactionOptions{DryRun: true})
-	if err != nil {
-		log.Printf("bex-api: agent transcript compaction dry run failed (retrying next start): %v", err)
-		return
-	}
-	if plan.Turns == 0 {
-		return
-	}
-	report("dry run", plan)
-	done, err := st.CompactAgentSessionTranscripts(ctx, store.TranscriptCompactionOptions{Logf: log.Printf})
-	if err != nil {
-		log.Printf("bex-api: agent transcript compaction stopped (retrying next start): %v", err)
-	}
-	report("applied", done)
-}
-
-// backfillRegionsAndDataCenters is the one-shot startup pass that records the
-// region and data center of every resource that records neither
-// (resourcemeta.BackfillRegionsAndDataCenters). It logs counts only; a
-// failure is retried on the next start.
-func backfillRegionsAndDataCenters(ctx context.Context, cl client.Client) {
-	n, err := resourcemeta.BackfillRegionsAndDataCenters(ctx, cl)
-	if err != nil {
-		log.Printf("bex-api: region and data center backfill failed after %d resources (retrying next start): %v", n, err)
-		return
-	}
-	log.Printf("bex-api: region and data center backfill: patched=%d", n)
-}
-
-// backfillModelKeyFlags is the one-shot startup reconcile that records the
-// flag for model keys put in OpenBao by hand before the write-only key field
-// existed (agentsessions.BackfillModelKeyFlags). It runs in the background
-// and logs counts only; a failure is retried on the next start.
-func backfillModelKeyFlags(ctx context.Context, keys core.SecretKV, st *store.PGStore) {
-	r, err := agentsessions.BackfillModelKeyFlags(ctx, keys, st)
-	if err != nil {
-		log.Printf("bex-api: agent model key flag backfill failed (retrying next start): %v", err)
-	}
-	log.Printf("bex-api: agent model key flag backfill: workspaces=%d keys=%d flags_set=%d platform_routed=%d failed=%d", r.Workspaces, r.Keys, r.Marked, r.PlatformRouted, r.Failed)
-}
-
-// convertLegacyModelLists makes the workspace model lists narrowed under
-// migration 0315's opt-out allowlists of this bex-api's platform catalog
-// (agentsessions.ConvertLegacyModelLists, w10/m568), at start and then
-// hourly: a previous-release Pod still serving during the rollout writes the
-// opt-out, and converting it before a later deploy changes the catalog keeps
-// its offer. Off the platform route it stops at once. It logs counts only;
-// a failure is retried on the next pass.
-func convertLegacyModelLists(ctx context.Context, st *store.PGStore) {
-	ticker := time.NewTicker(time.Hour)
-	defer ticker.Stop()
-	for {
-		n, ran, err := agentsessions.ConvertLegacyModelLists(ctx, st)
-		switch {
-		case !ran:
-			return
-		case err != nil:
-			log.Printf("bex-api: agent model list conversion failed (retrying in an hour): %v", err)
-		case n > 0:
-			log.Printf("bex-api: agent model list conversion: converted=%d", n)
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-	}
-}
-
-// backfillBillingTrust is the startup pass that counts the paid invoices the
-// invoice.paid webhook never recorded (billing.Trust.Backfill), on one replica
-// at a time; a failure is retried on the next start.
-func backfillBillingTrust(ctx context.Context, st *store.PGStore, stripeClient *billing.StripeClient, trust *billing.Trust) {
-	_, err := st.RunExclusive(ctx, "billing:trust-backfill", func(ctx context.Context) error {
-		const limit = 500
-		mappings, err := st.ListBillingProviderMappings(ctx, stripeClient.ExpectedLivemode(), limit)
-		if err != nil {
-			return err
-		}
-		if len(mappings) == limit {
-			log.Printf("bex-api: billing trust backfill reads only the first %d billing mappings", limit)
-		}
-		counted, err := trust.Backfill(ctx, mappings, stripeClient)
-		log.Printf("bex-api: billing trust backfill: counted %d paid invoices across %d workspaces", counted, len(mappings))
-		return err
-	})
-	if err != nil {
-		log.Printf("bex-api: billing trust backfill failed (retrying next start): %v", err)
-	}
-}
-
-// backfillSkillVersionContent is the one-shot startup pass that re-renders the
-// skill versions migration 0210 backfilled in SQL with the Go renderer's YAML
-// quoting (agentsessions.BackfillSkillVersionContent). It runs in the
-// background and logs a count; a failure is retried on the next start.
-func backfillSkillVersionContent(ctx context.Context, st *store.PGStore) {
-	n, err := agentsessions.BackfillSkillVersionContent(ctx, st)
-	if err != nil {
-		log.Printf("bex-api: skill version content backfill failed (retrying next start): %v", err)
-	}
-	log.Printf("bex-api: skill version content backfill: rewritten=%d", n)
 }

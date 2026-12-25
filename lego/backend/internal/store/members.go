@@ -116,33 +116,6 @@ func hashInviteToken(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// MarkMachineMemberships reclassifies the tenant_members rows of known API-key
-// client ids as kind='machine' — the one-time reconcile for bindings written
-// before w5/m103 added the column (they defaulted to 'user', since Hydra is the
-// only registry that knows which subjects are clients and SQL cannot consult
-// it). bex-api runs this at startup against the live client list, the same
-// shape as the deploy-hook digest backfill.
-//
-// It is idempotent, and deliberately one-directional: it never demotes a row
-// back to 'user'. A client id that no longer exists in Hydra is not evidence
-// that a human appeared under the same subject — it is a revoked key whose
-// binding UnbindClient should have removed.
-//
-// Returns how many rows it changed, so a startup that fixes nothing is
-// distinguishable from one that quietly did work.
-func (s *PGStore) MarkMachineMemberships(ctx context.Context, clientIDs []string) (int64, error) {
-	if len(clientIDs) == 0 {
-		return 0, nil
-	}
-	tag, err := s.Pool.Exec(ctx,
-		`UPDATE tenant_members SET kind = 'machine'
-		 WHERE subject = ANY($1) AND kind <> 'machine'`, clientIDs)
-	if err != nil {
-		return 0, classify("member", err)
-	}
-	return tag.RowsAffected(), nil
-}
-
 // GetTenantMember reads one membership row (ErrNotFound when the subject is not
 // a member) — the read the role/remove verbs consult to learn the current role
 // (the last-admin guard) before mutating.
@@ -581,69 +554,6 @@ func (s *PGStore) CreatorKeyBindings(ctx context.Context, tenantID, creator stri
 		return nil, classify("member", err)
 	}
 	return out, nil
-}
-
-// RecordKeyCreators is the one-time reconcile for API keys bound before
-// tenant_members.created_by existed (w9/m481): creators maps each key's client
-// id to the creator its Hydra stamp names. A machine row with no creator yet
-// takes that creator, and, when the creator is a person in the key's workspace,
-// that person's role there plus the matching outbox intent, so the key acts
-// with its creator's role from then on. bex-api runs it at startup against the
-// live key list. Idempotent: a row that already names a creator is left alone.
-// Returns how many rows it seated at their creator's role.
-func (s *PGStore) RecordKeyCreators(ctx context.Context, creators map[string]string) (int64, error) {
-	var seated int64
-	for clientID, creator := range creators {
-		if creator == "" {
-			continue
-		}
-		err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-			var tenantID string
-			err := tx.QueryRow(ctx, `
-				SELECT tenant_id FROM tenant_members
-				WHERE subject = $1 AND kind = 'machine' AND created_by IS NULL`, clientID).Scan(&tenantID)
-			if errors.Is(err, pgx.ErrNoRows) {
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-			// The lock UpdateMemberRole and the mint take: a role change
-			// either sees this key's creator or has already committed the role
-			// read below.
-			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, tenantID); err != nil {
-				return err
-			}
-			tag, err := tx.Exec(ctx, `
-				UPDATE tenant_members SET created_by = $3
-				WHERE tenant_id = $1 AND subject = $2 AND kind = 'machine' AND created_by IS NULL`,
-				tenantID, clientID, creator)
-			if err != nil || tag.RowsAffected() == 0 {
-				return err
-			}
-			var role string
-			err = tx.QueryRow(ctx, `
-				UPDATE tenant_members k SET role = m.role
-				FROM tenant_members m
-				WHERE k.tenant_id = $1 AND k.subject = $2
-				  AND m.tenant_id = k.tenant_id AND m.subject = $3 AND m.kind = 'user'
-				RETURNING k.role`, tenantID, clientID, creator).Scan(&role)
-			if errors.Is(err, pgx.ErrNoRows) {
-				// The creator is not a person here any more: the key stays as
-				// it was, and the request-time ceiling refuses it everything.
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-			seated++
-			return upsertRoleIntent(ctx, tx, tenantID, clientID, role)
-		})
-		if err != nil {
-			return seated, classify("member", err)
-		}
-	}
-	return seated, nil
 }
 
 // AcceptInvite redeems ONE invite for subject, named by its emailed token or by

@@ -642,12 +642,6 @@ func setupAppReconciler(
 			// keeps (app.bex.co/kept-builds, w7/m429). Apps are in the manager's
 			// cache, so every config write reads the whole list from memory.
 			Apps: mgr.GetClient(),
-			// Legacy-repository dual-read is off unless an operator opts in for a
-			// supervised registry migration (round-21 finding 4): the compatibility
-			// grant is keyed by the bare App name with no ownership check, so leaving
-			// it always-on lets a scoped App read a same-named legacy repo owned by
-			// another workspace.
-			DualReadEnabled: os.Getenv("BEX_REGISTRY_DUAL_READ") == "1",
 			// The storage meter's users (BEX_SANDBOX_METER_CREDS, below) are on every
 			// per-workspace snapshot pattern too, which Zot matches ahead of
 			// snapshots/**.

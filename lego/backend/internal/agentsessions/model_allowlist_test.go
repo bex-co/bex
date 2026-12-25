@@ -259,43 +259,15 @@ func TestAModelAddedToAWorkspaceThatNeverNarrowedIsOffered(t *testing.T) {
 	}
 }
 
-// DoD 4 (m568's rollout read rule): a bex-api before m568 writes only
-// disabled_models, the catalog less its list, and leaves known_models as it
-// was. Under the catalog both run, the new read of every row it can leave is
-// the opt-out read it makes itself, with no model new. Against a grown
-// catalog a row narrowed under 0315 and not yet converted still reads as the
-// opt-out, while an allowlist leaves the added model off, even one that turns
-// no model off: w10/m592 retired the clause that read it as "allow all",
-// once no Pod before m568 ran.
-func TestTheModelListRolloutReadRule(t *testing.T) {
-	enablePlatformCatalog(t)
-	optOut := func(disabled []string) []string {
-		out := []string{}
-		for i, model := range testCatalog {
-			if i == 0 || !slices.Contains(disabled, model) {
-				out = append(out, model)
-			}
-		}
-		return out
-	}
-	for name, row := range map[string]store.AgentEnvironment{
-		"narrowed under 0315":                   {DisabledModels: []string{catalogOpus}},
-		"narrowing a row that allows all":       {DisabledModels: []string{catalogSonnet, catalogOpus}},
-		"every model on over an allowlist":      {DisabledModels: []string{}, KnownModels: testCatalog},
-		"swapping which model an allowlist has": {DisabledModels: []string{catalogSonnet}, KnownModels: testCatalog},
-	} {
-		on, added := leftOn(testCatalog, row)
-		if want := optOut(row.DisabledModels); !slices.Equal(on, want) || len(added) != 0 {
-			t.Errorf("%s: leftOn = %v new %v, want the opt-out read %v", name, on, added, want)
-		}
-	}
-
+// Against a grown catalog an allowlist leaves the added model off and reads it
+// as new, even one that turns no model off (w10/m592), while "Allow all
+// models" offers it. A model that leaves the catalog drops out of the reads.
+func TestAModelListReadAgainstAChangedCatalog(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		row       store.AgentEnvironment
 		on, added []string
 	}{
-		{"a 0315 row, not yet converted", store.AgentEnvironment{DisabledModels: []string{catalogOpus}}, []string{catalogDefault, catalogSonnet, catalogAdded}, []string{}},
 		{"an allowlist listing every model", store.AgentEnvironment{DisabledModels: []string{}, KnownModels: testCatalog}, testCatalog, []string{catalogAdded}},
 		{"allow all", store.AgentEnvironment{DisabledModels: []string{}}, grownCatalog, []string{}},
 		{"an allowlist", store.AgentEnvironment{DisabledModels: []string{catalogOpus}, KnownModels: testCatalog}, withoutOpus, []string{catalogAdded}},

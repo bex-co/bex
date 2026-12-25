@@ -185,7 +185,6 @@ var (
 	modeAllowlist   = store.AgentEnvironment{DisabledModels: []string{catalogOpus}, KnownModels: testCatalog}
 	modeEveryListed = store.AgentEnvironment{DisabledModels: []string{}, KnownModels: testCatalog}
 	modeFilter      = store.AgentEnvironment{DisabledModels: []string{catalogSonnet, catalogOpus}, KnownModels: testCatalog, EnabledProviders: []string{"deepseek"}}
-	modeLegacy      = store.AgentEnvironment{DisabledModels: []string{catalogOpus}}
 )
 
 // modeWrites are the model writes t001 records, from each starting row, with
@@ -203,7 +202,6 @@ var modeWrites = []struct {
 	{"true from an allowlist", modeAllowlist, EnvironmentInput{AllowAllModels: ptr(true)}, nil, []string{}, nil, true, testCatalog},
 	{"true from an allowlist of every model", modeEveryListed, EnvironmentInput{AllowAllModels: ptr(true)}, nil, []string{}, nil, true, testCatalog},
 	{"true from a filter", modeFilter, EnvironmentInput{AllowAllModels: ptr(true)}, nil, []string{}, nil, true, testCatalog},
-	{"true from a 0315 row", modeLegacy, EnvironmentInput{AllowAllModels: ptr(true)}, nil, []string{}, nil, true, testCatalog},
 	{"true while it allows all", modeAllowAll, EnvironmentInput{AllowAllModels: ptr(true)}, nil, []string{}, nil, true, testCatalog},
 	{"false while it allows all", modeAllowAll, EnvironmentInput{AllowAllModels: ptr(false)}, testCatalog, []string{}, nil, false, testCatalog},
 	{"false on an allowlist", modeAllowlist, EnvironmentInput{AllowAllModels: ptr(false)}, testCatalog, []string{catalogOpus}, nil, false, withoutOpus},
@@ -213,7 +211,6 @@ var modeWrites = []struct {
 	{"every model while it allows all", modeAllowAll, EnvironmentInput{EnabledModels: &testCatalog}, nil, []string{}, nil, true, testCatalog},
 	{"every model on an allowlist", modeAllowlist, EnvironmentInput{EnabledModels: &testCatalog}, testCatalog, []string{}, nil, false, testCatalog},
 	{"every model on a filter", modeFilter, EnvironmentInput{EnabledModels: &testCatalog}, testCatalog, []string{}, nil, false, testCatalog},
-	{"every model on a 0315 row", modeLegacy, EnvironmentInput{EnabledModels: &testCatalog}, testCatalog, []string{}, nil, false, testCatalog},
 	{"a model off while it allows all", modeAllowAll, EnvironmentInput{EnabledModels: &withoutOpus}, testCatalog, []string{catalogOpus}, nil, false, withoutOpus},
 	{"a filter while it allows all", modeAllowAll, EnvironmentInput{EnabledProviders: &[]string{"anthropic", "deepseek"}}, testCatalog, []string{}, []string{"deepseek", "anthropic"}, false, testCatalog},
 }
@@ -368,7 +365,6 @@ func TestTheModeRolloutReadRule(t *testing.T) {
 		"an m568 allowlist":       modeAllowlist,
 		"a filter by provider":    modeFilter,
 		"every provider":          {DisabledModels: []string{}, KnownModels: testCatalog, EnabledProviders: testProviders},
-		"a 0315 row":              modeLegacy,
 		"m568 narrowing a filter": {DisabledModels: []string{catalogOpus}, KnownModels: testCatalog, EnabledProviders: []string{"deepseek"}},
 	} {
 		for _, catalog := range [][]string{testCatalog, grown} {
@@ -376,7 +372,7 @@ func TestTheModeRolloutReadRule(t *testing.T) {
 				t.Errorf("%s, catalog %v: the new read %v, m573's %v", name, catalog, on, m573LeftOn(catalog, row))
 			}
 		}
-		if want := row.KnownModels == nil && len(row.DisabledModels) == 0; allowsAll(row) != want {
+		if want := row.KnownModels == nil; allowsAll(row) != want {
 			t.Errorf("%s: allowAllModels %t, want %t", name, allowsAll(row), want)
 		}
 	}

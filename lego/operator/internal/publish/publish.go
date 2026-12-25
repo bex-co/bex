@@ -247,13 +247,16 @@ func (o Options) destURI() string {
 	return o.Store.uri(o.Prefix())
 }
 
-// ownsPrefix reports whether prefix lies under this App's current or legacy
-// static root (docs/ADR074 dual-read: a migrated App's older revisions may
-// still be recorded under the pre-m75 root).
+// ownsPrefix reports whether prefix lies under this App's static root, or
+// under the bare "<name>/" root, which holds the revisions an App published
+// before it got its workspace label (docs/ADR074).
 func (o Options) ownsPrefix(prefix string) bool {
-	id := identity.ForApp(o.AppID, o.Workspace)
-	return strings.HasPrefix(prefix, id.StaticAppPrefix()+"/rev-") ||
-		strings.HasPrefix(prefix, id.LegacyStaticAppPrefix()+"/rev-")
+	for _, workspace := range []string{o.Workspace, ""} {
+		if strings.HasPrefix(prefix, identity.ForApp(o.AppID, workspace).StaticAppPrefix()+"/rev-") {
+			return true
+		}
+	}
+	return false
 }
 
 // srcDir is the checkout-relative directory a direct publish copies:
@@ -783,8 +786,8 @@ func validate(o Options) error {
 		return fmt.Errorf("publish: exactly one of Image (extract), Repo (direct publish) or SourcePrefix (retained copy) must be set")
 	}
 	if o.SourcePrefix != "" {
-		// A retained copy reads only this App's own earlier revisions: the
-		// current or the pre-ADR074 app root, never another App's objects.
+		// A retained copy reads only this App's own earlier revisions, never
+		// another App's objects.
 		if !appv1alpha1.ValidStaticPublicationPrefix(o.SourcePrefix) || !o.ownsPrefix(o.SourcePrefix) {
 			return fmt.Errorf("publish: retained publication %q is not one of this App's revisions", o.SourcePrefix)
 		}

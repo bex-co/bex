@@ -38,7 +38,6 @@ import (
 // a carrier silently showing up as a service (a list, a count, a quota, a
 // sweep).
 var appEnumerationsThatMayIncludeBuildSources = map[string]string{
-	"deploys/deployhook.go:BackfillDeployHookTokenDigests":      "a carrier has no deploy hook",
 	"deploys/deployhook.go:appForDeployHookToken":               "a carrier has no deploy hook token",
 	"deploys/restart_wait.go:runDeferredDeploy":                 "resolves the one App a deferred deploy row names",
 	"registrycreds/pullsecret.go:appsBoundToCredential":         "credential removal is refused while any App, including a build source, binds it",
@@ -64,7 +63,6 @@ var appEnumerationsThatMayIncludeBuildSources = map[string]string{
 	"store/reconciler.go:ReconcileOnce":                         "every App CR, carriers included, is projected",
 	"store/app_status_watch.go:watchOnce":                       "a carrier's status changes kick the projector that closes its build's rows",
 	"store/product_inventory.go:listResources":                  "product inventory counts build sources as their own type",
-	"resourcemeta/backfill.go:BackfillRegionsAndDataCenters":    "a carrier records its region and data center too",
 	"core/app_lookups.go:listAppsByID":                          "its callers, resolveAuthorizedApp and GetApp, filter with serviceAppsFor",
 	"core/app_lookups.go:readLookups":                           "keeps what listAppsByID found for one read, which its callers filter",
 	"core/app_lookups.go:find":                                  "listAppsByID's List for one read, which its callers filter",

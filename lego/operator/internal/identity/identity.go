@@ -30,34 +30,20 @@ import (
 )
 
 const (
-	// AnnotTombstone on an App means the migration tool has copied+verified
-	// this App's artifacts onto the workspace-scoped scheme and dual-read of
-	// the legacy location is closed. Value is TombstoneValue.
-	AnnotTombstone = "app.bex.co/identity-tombstone"
-	TombstoneValue = "true"
-
-	// TombstoneTag is the marker tag left on a migrated legacy Zot repository.
-	// It points at an already-copied digest so it creates no new blob.
-	TombstoneTag = "bex-tombstone"
-
-	// TombstoneObject is the marker object left at the legacy S3 prefix root.
-	TombstoneObject = ".bex-tombstone"
-
 	maxSecretName = 253
 	hashLength    = 12
 )
 
-// Identity is one App's shared-sink naming inputs. Workspace empty selects
-// the legacy (pre-m75) column. Tombstoned closes dual-read of the legacy
-// location after a verified migration.
+// Identity is one App's shared-sink naming inputs. An App with no workspace
+// label, as an operator without the control plane runs, is named by its bare
+// Name.
 type Identity struct {
-	Name       string
-	Workspace  string
-	Tombstoned bool
+	Name      string
+	Workspace string
 }
 
 // ForApp builds an Identity from metadata.name and the app.bex.co/workspace
-// label value. An empty workspace is the unlabeled/legacy path.
+// label value, "" for an unlabeled App.
 func ForApp(name, workspace string) Identity {
 	return Identity{Name: name, Workspace: workspace}
 }
@@ -82,10 +68,6 @@ func (id Identity) Repo() string {
 	return id.Workspace + "/" + id.Name
 }
 
-// LegacyRepo is the pre-m75 repository (always the bare App name). Dual-read
-// and tombstone target this path.
-func (id Identity) LegacyRepo() string { return id.Name }
-
 // CacheRepo is the w7/m86 build-cache repository: the last path component of
 // Repo() plus "_cache". No Kubernetes name contains "_", so it is never another
 // App's image repository, as PriorCacheRepo is for an App named <name>-cache
@@ -104,17 +86,6 @@ func (id Identity) ZotUsername() string {
 	}
 	return "app-" + id.Workspace + "-" + id.Name
 }
-
-// LegacyCacheRepo is the build cache of the pre-m75 repository. It exists only
-// for teardown: an App that built while unlabeled owns a "<name>_cache" grant,
-// and without this the entry outlives the App in a document shared by the whole
-// estate. Nothing mints it — CacheRepo is the only cache a live App uses.
-func (id Identity) LegacyCacheRepo() string { return id.LegacyRepo() + "_cache" }
-
-// LegacyPriorCacheRepo is LegacyCacheRepo's name before w5/m135, which an
-// unlabeled App named <name>-cache, possibly another tenant's, owns as its
-// image repository.
-func (id Identity) LegacyPriorCacheRepo() string { return id.LegacyRepo() + "-cache" }
 
 // BuildCacheUser is the Wasabi IAM user whose key holds one workspace's build
 // caches, "bc-<workspace>", and so the top-level prefix those caches live
@@ -154,9 +125,6 @@ func (id Identity) LegacyBuildCacheRoot(appUID string) string {
 	return id.Workspace + "/" + appUID + "/"
 }
 
-// LegacyZotUsername is the pre-m75 htpasswd user.
-func (id Identity) LegacyZotUsername() string { return "app-" + id.Name }
-
 // PullSecretName is the kubernetes.io/dockerconfigjson Secret in the App
 // namespace (and its build-namespace mirror). Truncated to 253 with a stable
 // hash suffix when the concatenated name would overflow.
@@ -168,11 +136,6 @@ func (id Identity) PullSecretName() string {
 	return secretName(raw, id.Workspace, id.Name)
 }
 
-// LegacyPullSecretName is the pre-m75 Secret name.
-func (id Identity) LegacyPullSecretName() string {
-	return secretName("reg-pull-"+id.Name, "", id.Name)
-}
-
 // StaticAppPrefix is the object-key prefix root (no revision, no trailing
 // slash) this App publishes under.
 func (id Identity) StaticAppPrefix() string {
@@ -181,9 +144,6 @@ func (id Identity) StaticAppPrefix() string {
 	}
 	return id.Workspace + "/" + id.Name
 }
-
-// LegacyStaticAppPrefix is the pre-m75 prefix root.
-func (id Identity) LegacyStaticAppPrefix() string { return id.Name }
 
 // StaticPrefix is the full object-key prefix a revision publishes under,
 // including the trailing slash: "<app-prefix>/<revision>/".
@@ -219,17 +179,9 @@ func StaticManifestKey(revisionPrefix string) string {
 	return StaticVariantPrefix(revisionPrefix) + StaticManifestName
 }
 
-// LegacyStaticPrefix is the pre-m75 full prefix for revision.
-func (id Identity) LegacyStaticPrefix(revision string) string {
-	if revision == "" {
-		revision = "latest"
-	}
-	return id.LegacyStaticAppPrefix() + "/" + revision + "/"
-}
-
 // ServedStaticPrefix is the object-key prefix a published static revision is
-// served from: the recorded status prefix after a post-m75 publish, else the
-// legacy "<name>/<revision>/" an already-published site still dual-reads
+// served from: the one its publish recorded in status, else the bare
+// "<name>/<revision>/" of a site published before status recorded one
 // (docs/ADR074). Empty when nothing was published.
 func ServedStaticPrefix(statusPrefix, name, activeRevision string) string {
 	if statusPrefix != "" {
@@ -238,14 +190,7 @@ func ServedStaticPrefix(statusPrefix, name, activeRevision string) string {
 	if activeRevision == "" {
 		return ""
 	}
-	return ForApp(name, "").LegacyStaticPrefix(activeRevision)
-}
-
-// DualRead reports whether the operator should still grant the new user
-// read on the legacy repo (labeled, not yet tombstoned, and the two repos
-// actually differ).
-func (id Identity) DualRead() bool {
-	return id.Scoped() && !id.Tombstoned && id.Repo() != id.LegacyRepo()
+	return ForApp(name, "").StaticPrefix(activeRevision)
 }
 
 // AppLevelPrefix strips the trailing revision segment from a full static
@@ -261,10 +206,9 @@ func AppLevelPrefix(revisionPrefix string) string {
 	return p + "/"
 }
 
-// PurgePrefixes are the S3 prefix roots a delete-time purge must remove:
-// the scheme-computed app prefix, the recorded published prefix's app
-// level (so a dual-read site is fully reclaimed), and — only when
-// tombstoned — the legacy prefix this App owned.
+// PurgePrefixes are the S3 prefix roots a delete-time purge must remove: this
+// App's own prefix and the app level of the recorded published prefix, which
+// differs for an App labeled after it was published.
 func (id Identity) PurgePrefixes(publishedPrefix string) []string {
 	seen := map[string]struct{}{}
 	var out []string
@@ -285,9 +229,6 @@ func (id Identity) PurgePrefixes(publishedPrefix string) []string {
 	add(id.StaticAppPrefix() + "/")
 	if publishedPrefix != "" {
 		add(AppLevelPrefix(publishedPrefix))
-	}
-	if id.Tombstoned {
-		add(id.LegacyStaticAppPrefix() + "/")
 	}
 	return out
 }

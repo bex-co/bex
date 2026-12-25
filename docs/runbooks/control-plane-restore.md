@@ -165,6 +165,26 @@ COMMIT;
 
 Example, 2026-12-18: the database came back as of 2026-12-15 09:24 UTC, the old cluster was still serving on 2026-12-17 at 06:33 UTC, and the floor was set to the rebuild, 2026-12-18 08:00 UTC. Of 12,689 rows below it, 592 worth $0.58 in all lay in the open period; the rest were zero, or in a closed period and probably sent already (w9-routine/165).
 
+## A backup, or an installation, older than 2026-12-14
+
+bex-api once moved old data to its current shape in passes that ran at every start. The finished ones were deleted by `w27/m1140` when production had nothing left for them, and the backups `bex-db` keeps (7 days) are all newer. Two cases still need them: restoring a database backup taken before 2026-12-14, and upgrading a self-hosted bex that last ran a build older than that.
+
+Run the bex-api built from commit `1528a8dd18`, which still has every pass, against that database and cluster first. One start is enough: the passes finish within minutes, and one that fails logs `retrying next start`, so read the log (`kubectl -n bex-system logs deploy/bex-api | grep -iE 'backfill|compaction|spin-down window|retrying next start'`) and restart it until none does. Then deploy the current build.
+
+| Data written before | Without its pass |
+| --- | --- |
+| 2026-08-08 | A deploy hook created earlier answers 404 until someone opens it on the service's Settings page |
+| 2026-09-17 | An API key is listed as a workspace member |
+| 2026-10-25 | An agent session's transcript is stored one row per chunk: it replays the same, from many more rows |
+| 2026-11-05 | A workspace's own model key is stored but its agent sessions do not use it |
+| 2026-11-08 | A skill version written by migration 0210 keeps the YAML that SQL rendered |
+| 2026-11-18 | An API key stays a Developer whatever its creator's role is, and never follows it |
+| 2026-11-22 | A workspace that turned models off reads as "Allow all models", and a model added to the catalog later is on there |
+| 2026-12-11 | A resource created without a region records none; it reads back `oregon` either way |
+| 2026-12-14 | A Free web service keeps a spin-down window other than 15 minutes |
+
+The operator's part of the same clean-up is [registry-static-identity-migration](registry-static-identity-migration.md).
+
 ## Protection that does not depend on this runbook
 
 - The `bex-db` Cluster carries `argocd.argoproj.io/sync-options: Delete=false` (`deploy/gitops/charts/bex-postgres/cluster.yaml`, pinned by `scripts/gitops-validate.sh`): Argo CD never deletes it on a prune or with its Application, because a re-created Cluster bootstraps through `initdb`, empty.

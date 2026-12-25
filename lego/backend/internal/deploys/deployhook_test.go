@@ -142,7 +142,11 @@ func TestDeployHookTokenIsStableOpaqueAndRotatable(t *testing.T) {
 	}
 }
 
-func TestDeployHookDigestBackfillIndexesExistingTokens(t *testing.T) {
+// The hook's route finds a token by its digest label alone, so a token whose
+// label is missing resolves to nothing until its service's hook is read, which
+// writes the label and nothing else: the operator pins that this write rolls
+// no running service (lego/operator's inPlaceWrites, w10/m1180).
+func TestReadingADeployHookIndexesATokenWithNoDigest(t *testing.T) {
 	token, err := newDeployHookToken()
 	if err != nil {
 		t.Fatal(err)
@@ -153,30 +157,24 @@ func TestDeployHookDigestBackfillIndexesExistingTokens(t *testing.T) {
 	svc, cl := newService(newFakeStore(), a)
 
 	if _, err := svc.appForDeployHookToken(context.Background(), token); !errors.Is(err, core.ErrNotFound) {
-		t.Fatalf("unindexed token lookup = %v, want ErrNotFound", err)
+		t.Fatalf("lookup of a token with no digest = %v, want ErrNotFound", err)
 	}
-	if err := BackfillDeployHookTokenDigests(context.Background(), svc.Client); err != nil {
-		t.Fatalf("backfill: %v", err)
+	hook, err := svc.GetDeployHook(context.Background(), "web")
+	if err != nil || deployHookTokenFromURL(t, hook.URL) != token {
+		t.Fatalf("GetDeployHook = %q, %v, want the stored token's URL", hook.URL, err)
 	}
 	if _, err := svc.appForDeployHookToken(context.Background(), token); err != nil {
-		t.Fatalf("indexed token lookup: %v", err)
+		t.Fatalf("lookup after the hook was read: %v", err)
 	}
 
 	var got appv1alpha1.App
 	if err := cl.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "web"}, &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Labels[DeployHookTokenDigestLabel] != deployHookTokenDigest(token) {
-		t.Fatalf("backfilled digest label = %q", got.Labels[DeployHookTokenDigestLabel])
-	}
-	// The operator reconciles every service kind before and after exactly
-	// this write and rolls none (lego/operator's
-	// TestEveryAppBackfillIsReconciledBeforeAndAfter): the backfill writes
-	// nothing else on an App (w10/m1180).
 	labels := maps.Clone(got.Labels)
 	delete(labels, DeployHookTokenDigestLabel)
 	if !maps.Equal(labels, was.Labels) || !maps.Equal(got.Annotations, was.Annotations) || !equality.Semantic.DeepEqual(got.Spec, was.Spec) {
-		t.Errorf("the backfill wrote more than the index label: %+v -> %+v", was.ObjectMeta, got.ObjectMeta)
+		t.Errorf("reading the hook wrote more than the digest label: %+v -> %+v", was.ObjectMeta, got.ObjectMeta)
 	}
 }
 

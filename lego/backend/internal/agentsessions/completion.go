@@ -1234,12 +1234,7 @@ func (c *Completer) harvestTranscript(ctx context.Context, record store.AgentSes
 	var res store.TranscriptMergeResult
 	if len(items) > 0 {
 		merge := store.TranscriptItemMerge{Turn: record.Turns, Quota: c.transcriptQuota(),
-			FirstChunk: fold.first, LastChunk: fold.last}
-		if completedOnly {
-			// Never swap a legacy raw-chunk turn for a fold that left items out.
-			merge.FirstChunk, merge.LastChunk = -1, -1
-		}
-		merge.Items = make([]store.AgentSessionTranscriptPart, len(items))
+			Items: make([]store.AgentSessionTranscriptPart, len(items))}
 		for i, it := range items {
 			merge.Items[i] = store.AgentSessionTranscriptPart{Turn: record.Turns, PartIndex: it.Index, Part: it.Part, Item: true, Partial: it.Partial,
 				FullOutputs: it.FullOutputs}
@@ -1265,8 +1260,8 @@ func (c *Completer) harvestTranscript(ctx context.Context, record store.AgentSes
 		reason = reasonDriverTruncated
 	}
 	if res.Inserted+res.Upgraded > 0 {
-		log.Printf("agent-session completer: captured transcript (session=%s turn=%d running=%t chunks=%d items=%d inserted=%d upgraded=%d replaced_legacy=%d)",
-			record.ID, record.Turns, completedOnly, fold.chunks, len(items), res.Inserted, res.Upgraded, res.Replaced)
+		log.Printf("agent-session completer: captured transcript (session=%s turn=%d running=%t chunks=%d items=%d inserted=%d upgraded=%d)",
+			record.ID, record.Turns, completedOnly, fold.chunks, len(items), res.Inserted, res.Upgraded)
 	}
 	return reason, true
 }
@@ -1368,16 +1363,16 @@ type transcriptFold struct {
 	turn      int
 	coalescer *agenttranscript.Coalescer
 	items     []agenttranscript.Item
-	// chunks counts the parts folded; first and last are their lowest and
-	// highest index (-1 before any).
+	// chunks counts the parts folded; last is their highest index (-1
+	// before any).
 	chunks         int
-	first, last    int64
+	last           int64
 	parseTruncated bool
 	wentBack       bool
 }
 
 func newTranscriptFold(turn int) *transcriptFold {
-	return &transcriptFold{turn: turn, coalescer: agenttranscript.NewCoalescer(), first: -1, last: -1}
+	return &transcriptFold{turn: turn, coalescer: agenttranscript.NewCoalescer(), last: -1}
 }
 
 // transcriptRecord is one driver log line. Part is a copy, so it outlives the
@@ -1409,9 +1404,6 @@ func (f *transcriptFold) line(line []byte) {
 	if f.chunks > 0 && index <= f.last {
 		f.wentBack = true
 		return
-	}
-	if f.chunks == 0 {
-		f.first = index
 	}
 	f.last = index
 	f.chunks++

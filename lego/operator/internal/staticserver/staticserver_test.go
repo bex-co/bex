@@ -456,7 +456,7 @@ func TestKeyForPrefersRecordedPrefix(t *testing.T) {
 	}
 }
 
-func TestKeyForLegacyFallback(t *testing.T) {
+func TestKeyForWithoutARecordedPrefix(t *testing.T) {
 	s := Site{AppID: "web", Revision: "rev-1"}
 	if got, want := s.keyFor("/index.html"), "web/rev-1/index.html"; got != want {
 		t.Errorf("keyFor = %q, want %q", got, want)

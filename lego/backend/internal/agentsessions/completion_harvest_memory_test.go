@@ -23,7 +23,6 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/bex-co/bex/lego/backend/internal/agenttranscript"
 	"github.com/bex-co/bex/lego/backend/internal/agenttranscript/uimessagetest"
 )
 
@@ -102,12 +101,12 @@ func TestTranscriptFoldHoldsLessThanTheLog(t *testing.T) {
 }
 
 // The fold is the coalescer over the log's chunks: the same items as
-// agenttranscript.Coalesce and the turn's index range. A part the log repeats
+// uimessagetest.Coalesce and the turn's index range. A part the log repeats
 // is folded once, and the turn reads as driver-truncated.
 func TestTranscriptFoldMatchesCoalesce(t *testing.T) {
 	log := driverLogOf(t, 1<<20)
 	fold := newTranscriptFold(1)
-	var chunks []agenttranscript.Chunk
+	var chunks []uimessagetest.Chunk
 	for line := range bytes.SplitSeq(log, []byte("\n")) {
 		fold.line(line)
 		if len(line) > 0 {
@@ -115,16 +114,16 @@ func TestTranscriptFoldMatchesCoalesce(t *testing.T) {
 			if err := json.Unmarshal(line, &rec); err != nil {
 				t.Fatal(err)
 			}
-			chunks = append(chunks, agenttranscript.Chunk{Index: *rec.PartIndex, Part: rec.Part})
+			chunks = append(chunks, uimessagetest.Chunk{Index: *rec.PartIndex, Part: rec.Part})
 		}
 	}
 	if fold.driverTruncated(int64(len(log))) {
 		t.Fatal("a gapless log under the cap reads as driver-truncated")
 	}
 	fold.line(bytes.SplitN(log, []byte("\n"), 2)[0]) // part 0 again
-	got, want := fold.finish(), agenttranscript.Coalesce(chunks)
-	if len(got) != len(want) || fold.chunks != len(chunks) || fold.first != 0 || fold.last != int64(len(chunks)-1) {
-		t.Fatalf("fold = %d items over %d chunks [%d, %d], want %d items over %d chunks", len(got), fold.chunks, fold.first, fold.last, len(want), len(chunks))
+	got, want := fold.finish(), uimessagetest.Coalesce(chunks)
+	if len(got) != len(want) || fold.chunks != len(chunks) || fold.last != int64(len(chunks)-1) {
+		t.Fatalf("fold = %d items over %d chunks to index %d, want %d items over %d chunks", len(got), fold.chunks, fold.last, len(want), len(chunks))
 	}
 	for i := range got {
 		if got[i].Index != want[i].Index || !bytes.Equal(got[i].Part, want[i].Part) || got[i].Partial != want[i].Partial {

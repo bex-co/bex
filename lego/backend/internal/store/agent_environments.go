@@ -64,9 +64,8 @@ type AgentEnvironment struct {
 	// turned off (w10/m527). KnownModels is the catalog their last narrowing
 	// write saw (w10/m568): the allowlist is KnownModels less DisabledModels,
 	// and a catalog model outside KnownModels is new in the catalog and off,
-	// even when DisabledModels is empty (w10/m592). KnownModels nil allows
-	// every catalog model but DisabledModels: with none, Devin's "Allow all
-	// models"; with some, the opt-out a row written before m568 stores.
+	// even when DisabledModels is empty (w10/m592). KnownModels nil is
+	// Devin's "Allow all models", stored with no DisabledModels.
 	// EnabledProviders is the filter by provider (w10/m573), nil while the
 	// list is by model; it is in force only while DisabledModels is what its
 	// write derived from KnownModels (agentsessions' leftOn).
@@ -255,40 +254,4 @@ func upsertAgentEnvironment(ctx context.Context, q interface {
 		return AgentEnvironment{}, classify("agent environment", err)
 	}
 	return e, nil
-}
-
-// ConvertLegacyModelLists records catalog as the known models of every row
-// narrowed under migration 0315's opt-out (w10/m568): a turned-off list and
-// no known models, which a bex-api before m568 writes. Its offer is
-// unchanged, the catalog less the turned-off models, and a model added to the
-// catalog afterwards is new there and off. It reports how many rows it
-// converted; a second run converts none. updated_at, an admin's last write,
-// is kept.
-func (s *PGStore) ConvertLegacyModelLists(ctx context.Context, catalog []string) (int64, error) {
-	tag, err := s.Pool.Exec(ctx, `
-		UPDATE agent_environments SET known_models = $1::text[]
-		WHERE known_models IS NULL AND cardinality(disabled_models) > 0`, catalog)
-	if err != nil {
-		return 0, classify("agent environment", err)
-	}
-	return tag.RowsAffected(), nil
-}
-
-// MarkAgentModelKeySet records that workspaceID has its own model key when
-// no flag is recorded yet, and never clears one: the startup backfill of keys
-// put in OpenBao by hand before the flag existed. It reports
-// whether it set the flag; a workspace that no longer exists is ErrNotFound.
-func (s *PGStore) MarkAgentModelKeySet(ctx context.Context, workspaceID string) (bool, error) {
-	var set bool
-	err := s.Pool.QueryRow(ctx, `
-		WITH marked AS (
-			INSERT INTO agent_environments (workspace_id, model_key_set_at) VALUES ($1, now())
-			ON CONFLICT (workspace_id) DO UPDATE SET model_key_set_at = now(), updated_at = now()
-				WHERE agent_environments.model_key_set_at IS NULL
-			RETURNING 1)
-		SELECT EXISTS (SELECT 1 FROM marked)`, workspaceID).Scan(&set)
-	if err != nil {
-		return false, classify("agent environment", err)
-	}
-	return set, nil
 }

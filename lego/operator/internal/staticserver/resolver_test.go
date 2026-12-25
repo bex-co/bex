@@ -149,37 +149,19 @@ func TestPublishedSiteSuspendResumeWhileNewerBuildHeld(t *testing.T) {
 	}
 }
 
-func TestStaticServePrefixRecordedThenLegacy(t *testing.T) {
+func TestStaticServePrefixIsTheRecordedOneElseTheBareOne(t *testing.T) {
 	app := &App{ObjectMeta: metav1.ObjectMeta{Name: "web"}}
 	app.Status.ActiveRevision = "rev-1"
 	if got, want := staticServePrefix(app), "web/rev-1/"; got != want {
-		t.Errorf("legacy fallback = %q, want %q", got, want)
+		t.Errorf("no recorded prefix = %q, want %q", got, want)
 	}
 	app.Labels = map[string]string{"app.bex.co/workspace": "tea-aaaaaaaaaaaaaaaaaaaa"}
 	if got, want := staticServePrefix(app), "web/rev-1/"; got != want {
-		t.Errorf("labeled but empty status still dual-reads legacy = %q, want %q", got, want)
+		t.Errorf("labeled, no recorded prefix = %q, want %q", got, want)
 	}
 	app.Status.StaticPrefix = "tea-aaaaaaaaaaaaaaaaaaaa/web/rev-1/"
 	if got, want := staticServePrefix(app), "tea-aaaaaaaaaaaaaaaaaaaa/web/rev-1/"; got != want {
 		t.Errorf("recorded prefix = %q, want %q", got, want)
-	}
-}
-
-func TestIsLegacyStaticPrefix(t *testing.T) {
-	cases := []struct {
-		name string
-		site Site
-		want bool
-	}{
-		{"explicit legacy", Site{AppID: "web", Prefix: "web/rev-1/"}, true},
-		{"empty prefix synthesizes legacy", Site{AppID: "web", Revision: "rev-1"}, true},
-		{"scoped prefix", Site{AppID: "web", Prefix: "tea-aaaaaaaaaaaaaaaaaaaa/web/rev-1/"}, false},
-		{"missing app", Site{Prefix: "web/rev-1/"}, false},
-	}
-	for _, tc := range cases {
-		if got := isLegacyStaticPrefix(tc.site); got != tc.want {
-			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
-		}
 	}
 }
 

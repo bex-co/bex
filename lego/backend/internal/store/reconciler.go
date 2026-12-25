@@ -4045,6 +4045,8 @@ func (r *Reconciler) projectApp(ctx context.Context, d DesiredApp) *appv1alpha1.
 		Spec: projectSpec(d),
 	}
 	stampLabels(a, d, r.identity(), r.ManagedOIDC)
+	// The row holds no region, so the CR records the one it would read back.
+	resourcemeta.StampRegion(a, resourcemeta.LegacyRegion)
 	if r.CloneSecrets != nil && d.Repo != "" {
 		if secretName, err := r.CloneSecrets.EnsureCloneSecret(ctx, ns, a.Name, d.TenantID, d.Repo, d.GitHubRepoID); err != nil {
 			log.Printf("controlplane: clone secret for %s: %v (proceeding without)", a.Name, err)

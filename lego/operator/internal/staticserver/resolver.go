@@ -147,9 +147,7 @@ func (c *CachedResolver) Run(ctx context.Context, interval time.Duration, change
 }
 
 // staticServePrefix is the object-key prefix the current published revision
-// lives under. Status.StaticPrefix is authoritative after a post-m75 publish;
-// empty falls back to the legacy "<name>/<revision>/" so already-published
-// sites keep serving without a republish (docs/ADR074 dual-read).
+// lives under (identity.ServedStaticPrefix).
 func staticServePrefix(app *App) string {
 	return identity.ServedStaticPrefix(app.Status.StaticPrefix, app.Name, app.Status.ActiveRevision)
 }

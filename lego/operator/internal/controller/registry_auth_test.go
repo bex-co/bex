@@ -555,7 +555,9 @@ func TestDeleteOwnedObjectLeavesForeignArtifacts(t *testing.T) {
 	}
 }
 
-func TestRevokeCleansLegacyPullSecretForLabeledApp(t *testing.T) {
+// A labeled App's cleanup takes its own pull Secret and its build-namespace
+// mirror, and leaves those of the unlabeled App of the same name.
+func TestRevokeDeletesOnlyTheLabeledAppsPullSecrets(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = appv1alpha1.AddToScheme(scheme)
@@ -565,21 +567,22 @@ func TestRevokeCleansLegacyPullSecretForLabeledApp(t *testing.T) {
 		Labels: map[string]string{labelWorkspace: ws},
 	}, Spec: appv1alpha1.AppSpec{Repo: "https://example.test/repo.git"}}
 	id := identity.ForApp("web", ws)
+	unlabeled := identity.ForApp("web", "")
 	ownedLabels := map[string]string{labelApp: "web", "app.bex.co/app-uid": "uid-web"}
+	siblingLabels := map[string]string{labelApp: "web", "app.bex.co/app-uid": "uid-sibling"}
 	objects := []client.Object{
 		app,
 		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{
 			Name: id.PullSecretName(), Namespace: "tea-ns", Labels: ownedLabels,
 		}},
 		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{
-			Name: id.LegacyPullSecretName(), Namespace: "tea-ns", Labels: ownedLabels,
+			Name: unlabeled.PullSecretName(), Namespace: "tea-ns", Labels: siblingLabels,
 		}},
 		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{
 			Name: id.PullSecretName(), Namespace: "bex-build", Labels: ownedLabels,
 		}},
 		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{
-			Name: id.LegacyPullSecretName(), Namespace: "bex-build",
-			Labels: map[string]string{labelApp: "web", "app.bex.co/app-uid": "uid-sibling"},
+			Name: unlabeled.PullSecretName(), Namespace: "bex-build", Labels: siblingLabels,
 		}},
 	}
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).Build()
@@ -598,18 +601,16 @@ func TestRevokeCleansLegacyPullSecretForLabeledApp(t *testing.T) {
 	}
 	for _, key := range []client.ObjectKey{
 		{Name: id.PullSecretName(), Namespace: "tea-ns"},
-		{Name: id.LegacyPullSecretName(), Namespace: "tea-ns"},
 		{Name: id.PullSecretName(), Namespace: "bex-build"},
 	} {
 		if err := cl.Get(context.Background(), key, &corev1.Secret{}); !apierrors.IsNotFound(err) {
 			t.Fatalf("%s/%s survived revoke: %v", key.Namespace, key.Name, err)
 		}
 	}
-	var sibling corev1.Secret
-	if err := cl.Get(context.Background(), client.ObjectKey{
-		Name: id.LegacyPullSecretName(), Namespace: "bex-build",
-	}, &sibling); err != nil {
-		t.Fatalf("unlabeled sibling's build-ns leftover was deleted: %v", err)
+	for _, namespace := range []string{"tea-ns", "bex-build"} {
+		if err := cl.Get(context.Background(), client.ObjectKey{Name: unlabeled.PullSecretName(), Namespace: namespace}, &corev1.Secret{}); err != nil {
+			t.Errorf("the unlabeled App's pull Secret in %s: %v", namespace, err)
+		}
 	}
 }
 
@@ -633,41 +634,6 @@ func TestRevokeSkipsCredentialsForExternalPrebuiltApp(t *testing.T) {
 	pending, err := r.revokeAppRegistryCredentials(context.Background(), app, "bex-build", cl, build.Listing{})
 	if err != nil || pending {
 		t.Fatalf("external prebuilt credential cleanup = pending %v err %v, want converged", pending, err)
-	}
-}
-
-func TestRevokeDeletesOwnedLegacyBuildMirror(t *testing.T) {
-	scheme := runtime.NewScheme()
-	_ = clientgoscheme.AddToScheme(scheme)
-	_ = appv1alpha1.AddToScheme(scheme)
-	const ws = "tea-aaaaaaaaaaaaaaaaaaaa"
-	app := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{
-		Name: "web", Namespace: "tea-ns", UID: "uid-web",
-		Labels: map[string]string{labelWorkspace: ws},
-	}, Spec: appv1alpha1.AppSpec{Repo: "https://example.test/repo.git"}}
-	id := identity.ForApp("web", ws)
-	ownedLabels := map[string]string{labelApp: "web", "app.bex.co/app-uid": "uid-web"}
-	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app,
-		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{
-			Name: id.LegacyPullSecretName(), Namespace: "bex-build", Labels: ownedLabels,
-		}},
-	).Build()
-	r := &AppReconciler{Client: cl, PerAppRegistry: &registry.Creds{
-		Client: cl, ZotNamespace: "zot", HTPasswdName: "zot-htpasswd", ConfigName: "zot-config",
-	}}
-	for range 4 {
-		pending, err := r.revokeAppRegistryCredentials(context.Background(), app, "bex-build", cl, build.Listing{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !pending {
-			break
-		}
-	}
-	if err := cl.Get(context.Background(), client.ObjectKey{
-		Name: id.LegacyPullSecretName(), Namespace: "bex-build",
-	}, &corev1.Secret{}); !apierrors.IsNotFound(err) {
-		t.Fatalf("owned legacy build-ns mirror survived: %v", err)
 	}
 }
 

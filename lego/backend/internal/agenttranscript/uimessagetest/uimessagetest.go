@@ -18,7 +18,8 @@ limitations under the License.
 // processUIMessageStream merge (ai@6 dist, `processUIMessageStream`): it folds
 // UI-message chunks into the assistant message's parts the way useChat does, so
 // tests can prove a compacted transcript replays to the same rendered content
-// as the raw chunks. It also loads the recorded production turn fixture.
+// as the raw chunks. It also folds a turn's raw chunks into items in one call
+// and loads the recorded production turn fixture.
 package uimessagetest
 
 import (
@@ -31,10 +32,29 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+
+	"github.com/bex-co/bex/lego/backend/internal/agenttranscript"
 )
 
 // Part is one assembled UIMessage part.
 type Part = map[string]any
+
+// Chunk is one raw UI-message chunk of a turn at its driver ordinal.
+type Chunk struct {
+	Index int64
+	Part  json.RawMessage
+}
+
+// Coalesce folds a turn's chunks, given in index order, into its items.
+func Coalesce(chunks []Chunk) []agenttranscript.Item {
+	c := agenttranscript.NewCoalescer()
+	var out []agenttranscript.Item
+	for _, ch := range chunks {
+		_, released := c.Push(ch.Index, ch.Part)
+		out = append(out, released...)
+	}
+	return append(out, c.Flush()...)
+}
 
 // Merge folds chunks into UIMessage parts. Like the AI SDK it fails on a
 // text/reasoning delta or end without its start and on tool output for an

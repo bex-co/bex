@@ -59,15 +59,15 @@ func TestCompleterPGRecoversTranscriptWithinExactQuota(t *testing.T) {
 	}()
 	payloads := []string{`{"type":"start"}`, `{"type":"text-start","id":"text"}`, `{"type":"text-delta","id":"text","delta":"recovered"}`,
 		`{"type":"data-acp-info","data":{},"transient":true}`, `{"type":"text-end","id":"text"}`, `{"type":"finish"}`}
-	chunks := make([]agenttranscript.Chunk, len(payloads))
+	chunks := make([]uimessagetest.Chunk, len(payloads))
 	var driverLog strings.Builder
 	for i, payload := range payloads {
-		chunks[i] = agenttranscript.Chunk{Index: int64(i), Part: []byte(payload)}
+		chunks[i] = uimessagetest.Chunk{Index: int64(i), Part: []byte(payload)}
 		fmt.Fprintf(&driverLog, "{\"turn\":1,\"partIndex\":%d,\"part\":%s}\n", i, payload)
 	}
 	items := map[int64]string{}
 	var quota int64
-	for _, it := range agenttranscript.Coalesce(chunks) {
+	for _, it := range uimessagetest.Coalesce(chunks) {
 		items[it.Index] = string(it.Part)
 		quota += int64(len(it.Part))
 	}
@@ -76,9 +76,6 @@ func TestCompleterPGRecoversTranscriptWithinExactQuota(t *testing.T) {
 	}
 	partialText := store.AgentSessionTranscriptPart{Turn: 1, PartIndex: 1, Item: true, Partial: true,
 		Part: []byte(`{"type":"text","id":"text","text":"recov","state":"streaming"}`)}
-	legacy := func(index int64) store.AgentSessionTranscriptPart {
-		return store.AgentSessionTranscriptPart{Turn: 1, PartIndex: index, Part: []byte(payloads[index])}
-	}
 	for _, tc := range []struct {
 		name      string
 		stored    []store.AgentSessionTranscriptPart
@@ -94,9 +91,6 @@ func TestCompleterPGRecoversTranscriptWithinExactQuota(t *testing.T) {
 		// Earlier concurrent batch writers could commit a later batch after an
 		// earlier one failed. Recover the hole without renumbering issued cursors.
 		{name: "historical_gap", stored: []store.AgentSessionTranscriptPart{item(0), item(5)}, wantOrder: []int64{0, 5, 1}},
-		// A tee from before the item model stored raw chunks for this turn: the
-		// harvest, which covers the whole turn, supersedes them.
-		{name: "legacy_chunks", stored: []store.AgentSessionTranscriptPart{legacy(0), legacy(1), legacy(2)}, wantOrder: []int64{0, 1, 5}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			session, err := pg.CreateAgentSession(ctx, store.AgentSession{

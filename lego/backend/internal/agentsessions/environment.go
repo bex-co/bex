@@ -1084,10 +1084,9 @@ func inPlatformCatalog(model string) bool {
 // (providerFilter, w10/m573) every model of a listed provider is on, a later
 // one included, and none is new. Otherwise the allowlist is KnownModels, the
 // catalog the narrowing write saw, less DisabledModels, even when that turns
-// none off (w10/m592). A list with no known models ("Allow all models", or
-// narrowed under migration 0315 and not yet converted) allows every catalog
-// model but the turned-off ones, as the opt-out did. The catalog's default
-// is never off, even by a list stored before the catalog's default changed.
+// none off (w10/m592). A list with no known models ("Allow all models")
+// allows every catalog model. The catalog's default is never off, even by a
+// list stored before the catalog's default changed.
 func leftOn(catalog []string, env store.AgentEnvironment) (on, added []string) {
 	providers, byProvider := providerFilter(env)
 	on, added = make([]string, 0, len(catalog)), []string{}
@@ -1110,11 +1109,11 @@ func leftOn(catalog []string, env store.AgentEnvironment) (on, added []string) {
 }
 
 // allowsAll reports whether env is in Devin's "Allow all models" mode
-// (w10/m592): no known models and none turned off, so every catalog model is
-// offered, one added later included. A row narrowed under migration 0315 and
-// not yet converted turns some off and does not.
+// (w10/m592): no known models, so every catalog model is offered, one added
+// later included. Every write that turns a model off records the catalog it
+// saw (modelOfferPatch).
 func allowsAll(env store.AgentEnvironment) bool {
-	return env.KnownModels == nil && len(env.DisabledModels) == 0
+	return env.KnownModels == nil
 }
 
 // modelProvider is a catalog model's provider (w10/m573), Devin's provider
@@ -1169,27 +1168,6 @@ func providerFilter(env store.AgentEnvironment) ([]string, bool) {
 		return nil, false
 	}
 	return env.EnabledProviders, true
-}
-
-// LegacyModelListStore converts the model lists narrowed under migration
-// 0315's opt-out; *store.PGStore satisfies it.
-type LegacyModelListStore interface {
-	ConvertLegacyModelLists(ctx context.Context, catalog []string) (int64, error)
-}
-
-// ConvertLegacyModelLists makes every workspace model list narrowed under
-// the opt-out an allowlist of the platform catalog this bex-api runs
-// (w10/m568), so its offer is unchanged and a model added to the catalog
-// later is off there. It reports how many rows it converted and whether it
-// ran: off the platform route there is no catalog to convert with, and the
-// rows keep reading as the opt-out. A second run converts none.
-func ConvertLegacyModelLists(ctx context.Context, st LegacyModelListStore) (int64, bool, error) {
-	catalog, routed := agentsession.PlatformModels(false)
-	if !routed {
-		return 0, false, nil
-	}
-	n, err := st.ConvertLegacyModelLists(ctx, catalog)
-	return n, true, err
 }
 
 // modelNotOfferedError refuses model in field, listing the models offered.

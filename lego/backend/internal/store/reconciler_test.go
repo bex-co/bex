@@ -917,6 +917,19 @@ func TestProjectAppUsesTenantIDNotMutableTenantName(t *testing.T) {
 	}
 }
 
+// A row holds no region, so a CR the projector makes for one records the region
+// it would read back, and that region's data center.
+func TestProjectAppRecordsTheRegionItReadsBack(t *testing.T) {
+	app := (&Reconciler{}).projectApp(context.Background(), DesiredApp{App: App{TenantID: "tea-stable", Name: "web"}})
+	region, dataCenter := app.Annotations[resourcemeta.AnnotRegion], app.Annotations[resourcemeta.AnnotDataCenter]
+	if region != "oregon" || dataCenter != "fsn1" {
+		t.Fatalf("records region %q in %q, want oregon in fsn1", region, dataCenter)
+	}
+	if read := resourcemeta.ResourceRegion(&appv1alpha1.App{}); read != region {
+		t.Errorf("records %q, but a CR with no region reads back %q", region, read)
+	}
+}
+
 // w2/m365: a service re-created while its predecessor's App still tears down
 // under CRName records its own object name; the projector creates and names
 // everything after it, and its labels keep the public name.

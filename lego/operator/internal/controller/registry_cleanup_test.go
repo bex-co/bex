@@ -207,7 +207,7 @@ func TestRegistryCleanupDeletesThenProvesRepositoryEmpty(t *testing.T) {
 	}
 }
 
-func TestRegistryCleanupLabeledAppDoesNotDeleteLegacyRepo(t *testing.T) {
+func TestRegistryCleanupLabeledAppLeavesTheBareNamesRepo(t *testing.T) {
 	var hits []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits = append(hits, r.Method+" "+r.URL.Path)
@@ -231,7 +231,7 @@ func TestRegistryCleanupLabeledAppDoesNotDeleteLegacyRepo(t *testing.T) {
 		t.Fatalf("labeled App missed scoped repo: %s", joined)
 	}
 	if strings.Contains(joined, "/v2/web/tags/list") {
-		t.Fatalf("labeled non-tombstoned App hit a legacy same-named sibling repo: %s", joined)
+		t.Fatalf("labeled App hit the repository of an unlabeled App of the same name: %s", joined)
 	}
 }
 

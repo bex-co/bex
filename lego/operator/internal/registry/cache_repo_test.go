@@ -83,7 +83,7 @@ func TestCrossWorkspaceCacheAccessIsDenied(t *testing.T) {
 }
 
 func TestUnlabeledAppsGetACacheRepositoryToo(t *testing.T) {
-	// BEX_REGISTRY_NS set but the App unlabeled: the legacy flat column. The
+	// BEX_REGISTRY_NS set but the App unlabeled: the bare-name column. The
 	// cache follows the image into that column rather than being silently
 	// skipped, so the feature behaves the same in both identity schemes.
 	ctx := context.Background()
@@ -150,38 +150,6 @@ func TestCacheACLCostsNoExtraRegistryWrite(t *testing.T) {
 	}
 }
 
-func TestTombstonedAppDropsItsLegacyCacheGrant(t *testing.T) {
-	// zot-config is one document shared by the whole estate, so an entry that
-	// outlives its App grows it forever. An App that built while unlabeled owns a
-	// "<name>-cache" grant; relabelling and tombstoning it must take that with
-	// the legacy image grant rather than leaving an orphan nothing can reach.
-	ctx := context.Background()
-	c := newTestCreds(t, htpasswdSecret(), zotConfigSecret((&Creds{}).baseZotConfig()))
-	legacy := identity.ForApp("hello", "")
-	if err := c.EnsureCredsFor(ctx, legacy, "default"); err != nil {
-		t.Fatalf("EnsureCredsFor(legacy): %v", err)
-	}
-	scoped := identity.Identity{Name: "hello", Workspace: "tea-w1", Tombstoned: true}
-	// and, built before w5/m135, the cache's prior name
-	if _, err := c.ensureZotConfigEntry(ctx, scoped.LegacyZotUsername(), zotReadWriteActions, scoped.LegacyPriorCacheRepo()); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.EnsureCredsFor(ctx, scoped, "default"); err != nil {
-		t.Fatalf("EnsureCredsFor(scoped): %v", err)
-	}
-	if err := c.RevokeCredsFor(ctx, scoped); err != nil {
-		t.Fatalf("RevokeCredsFor: %v", err)
-	}
-	repos := zotRepos(storedConfig(t, c))
-	for _, repo := range []string{
-		scoped.Repo(), scoped.CacheRepo(), scoped.LegacyRepo(), scoped.LegacyCacheRepo(), scoped.LegacyPriorCacheRepo(),
-	} {
-		if _, ok := repos[repo]; ok {
-			t.Errorf("ACL entry for %q survived a tombstoned revocation", repo)
-		}
-	}
-}
-
 // TestASiblingNamedLikeThePriorCacheKeepsItsGrant (w5/m135): the cache used to
 // be <repo>-cache, so App web's exclusive grant on it and App web-cache's grant
 // on its own image repository overwrote each other on every reconcile, and each
@@ -244,7 +212,7 @@ func TestAnAppGivesBackItsPriorCacheGrant(t *testing.T) {
 			if _, err := c.ensureZotConfigEntry(ctx, id.ZotUsername(), zotReadWriteActions, id.Repo(), id.PriorCacheRepo()); err != nil {
 				t.Fatal(err)
 			}
-			// A dual-read grant beside it, as an App named web-cache can hold.
+			// Another user's grant beside it, as an App named web-cache can hold.
 			if _, err := c.grantZotRepoUser(ctx, id.PriorCacheRepo(), "app-reader", zotReadOnlyActions); err != nil {
 				t.Fatal(err)
 			}
@@ -259,26 +227,5 @@ func TestAnAppGivesBackItsPriorCacheGrant(t *testing.T) {
 				t.Errorf("giving back web's claim on %q took another user's grant too", id.PriorCacheRepo())
 			}
 		})
-	}
-}
-
-// TestATombstonedRevocationLeavesALegacySiblingsGrant (w5/m135): an unlabeled
-// App named hello-cache, possibly another tenant's, owns the repository that
-// was hello's legacy cache. Tombstoning hello takes back only hello's claim.
-func TestATombstonedRevocationLeavesALegacySiblingsGrant(t *testing.T) {
-	ctx := context.Background()
-	c := newTestCreds(t, htpasswdSecret(), zotConfigSecret((&Creds{}).baseZotConfig()))
-	sibling := identity.ForApp("hello-cache", "")
-	scoped := identity.Identity{Name: "hello", Workspace: "tea-w1", Tombstoned: true}
-	for _, id := range []identity.Identity{sibling, scoped} {
-		if err := c.EnsureCredsFor(ctx, id, "default"); err != nil {
-			t.Fatalf("EnsureCredsFor(%s): %v", id.Key(), err)
-		}
-	}
-	if err := c.RevokeCredsFor(ctx, scoped); err != nil {
-		t.Fatalf("RevokeCredsFor: %v", err)
-	}
-	if !zotRepoGrantsWith(storedConfig(t, c), sibling.Repo(), sibling.ZotUsername(), zotReadWriteActions, nil) {
-		t.Errorf("tombstoning hello took %s's grant on its own image repository", sibling.Repo())
 	}
 }

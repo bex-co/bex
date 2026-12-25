@@ -30,7 +30,7 @@ import (
 // key_creator_pg_test.go is w9/m481's store half against REAL Postgres: an
 // API key is seated at its creator's role when minted, follows that role in
 // the same transaction as every change to it, and a key bound before the
-// creator column existed takes its creator once at startup.
+// creator column existed names none.
 //
 // Additive: subjects are unique per run, and it never truncates.
 
@@ -193,55 +193,32 @@ func TestRoleChangeReseatsTheCreatorsKeysInTheSameTransaction(t *testing.T) {
 	}
 }
 
-func TestRecordKeyCreatorsSeatsLegacyKeysOnce(t *testing.T) {
+// What holds a key's streams to its creator reads the key's own row; a person,
+// or a subject with no row, is no key, and a person's row carries no creator.
+func TestAPIKeyCreatorReadsTheKeysRow(t *testing.T) {
 	st := keyCreatorStore(t)
 	ctx := context.Background()
 	run := uniqueMachineRun()
-	admin, gone := "admin-"+run, "gone-"+run
-	ws, err := st.CreateWorkspace(ctx, "legacy-"+run, PlanPro, admin)
+	admin := "admin-" + run
+	ws, err := st.CreateWorkspace(ctx, "creator-"+run, PlanPro, admin)
 	if err != nil {
 		t.Fatal(err)
 	}
-	legacy, orphan, unstamped := "legacy-"+run, "orphan-"+run, "unstamped-"+run
-	for _, key := range []string{legacy, orphan, unstamped} {
-		if err := st.BindClient(ctx, key, ws.ID); err != nil {
-			t.Fatal(err)
-		}
+	attributed, unattributed := "attributed-"+run, "unattributed-"+run
+	if _, err := st.BindClientForCreator(ctx, attributed, ws.ID, admin); err != nil {
+		t.Fatal(err)
 	}
-
-	seated, err := st.RecordKeyCreators(ctx, map[string]string{legacy: admin, orphan: gone, unstamped: ""})
-	if err != nil || seated != 1 {
-		t.Fatalf("RecordKeyCreators = %d, %v, want the one key whose creator is here", seated, err)
+	if err := st.BindClient(ctx, unattributed, ws.ID); err != nil {
+		t.Fatal(err)
 	}
-	if role, by := boundRole(t, st, ws.ID, legacy); role != "admin" || by != admin {
-		t.Errorf("legacy key = %s by %q, want admin by its creator", role, by)
-	}
-	if got := queuedRole(t, st, ws.ID, legacy); got != "admin" {
-		t.Errorf("legacy key's queued intent = %q, want admin", got)
-	}
-	// A key whose creator left keeps its binding, now attributed, so the
-	// request-time ceiling refuses it; a key with no stamp stays a Developer.
-	if role, by := boundRole(t, st, ws.ID, orphan); role != "developer" || by != gone {
-		t.Errorf("orphaned key = %s by %q, want developer by its departed creator", role, by)
-	}
-	if role, by := boundRole(t, st, ws.ID, unstamped); role != "developer" || by != "" {
-		t.Errorf("unstamped key = %s by %q, want an unattributed developer", role, by)
-	}
-	// What holds a key's streams to its creator reads the same rows; a
-	// person, or a subject with no row, is no key.
 	for _, tc := range []struct {
 		subject, creator string
 		isKey            bool
-	}{{legacy, admin, true}, {unstamped, "", true}, {admin, "", false}, {"nobody-" + run, "", false}} {
+	}{{attributed, admin, true}, {unattributed, "", true}, {admin, "", false}, {"nobody-" + run, "", false}} {
 		if by, isKey, err := st.APIKeyCreator(ctx, tc.subject); err != nil || by != tc.creator || isKey != tc.isKey {
 			t.Errorf("APIKeyCreator(%s) = %q, %v, %v, want %q, %v", tc.subject, by, isKey, err, tc.creator, tc.isKey)
 		}
 	}
-	// Idempotent: a second start changes nothing.
-	if again, err := st.RecordKeyCreators(ctx, map[string]string{legacy: admin, orphan: gone}); err != nil || again != 0 {
-		t.Errorf("second RecordKeyCreators = %d, %v, want 0", again, err)
-	}
-	// A person's row can never carry a creator.
 	if _, err := st.Pool.Exec(ctx, `UPDATE tenant_members SET created_by = 'x' WHERE tenant_id = $1 AND subject = $2`, ws.ID, admin); err == nil {
 		t.Error("a person's row took a created_by")
 	}

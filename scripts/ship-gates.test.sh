@@ -425,6 +425,14 @@ if gate HEAD~1; then fail "closing a ledger row's last owner passed on top of an
 grep -q "docs-pages.md:3: docs-pages (gap): owners: w9/002 done" "$tmp/err" || fail "the row whose owner closed is not named: $(cat "$tmp/err")"
 if grep -q "nobody builds this" "$tmp/err"; then fail "an inherited error was reported as this push's: $(cat "$tmp/err")"; fi
 git -C "$repo" reset -q --hard HEAD~3
+# Gate 12 also runs for a push that changes only bex-api's startup passes: a
+# one-time pass whose board item is closed blocks (w27/m1140).
+mkdir -p "$repo/lego/backend/cmd/api"
+printf 'package main\n\nvar p = startupPass{deletedBy: "w9/777", doneWhen: "no rows"}\n' >"$repo/lego/backend/cmd/api/startup_passes.go"
+commit unowned-startup-pass
+if gate HEAD~1; then fail "a one-time startup pass with no open board item passed"; fi
+grep -q "startup_passes.go:3: deletedBy names w9/777" "$tmp/err" || fail "the board check did not name the pass: $(cat "$tmp/err")"
+git -C "$repo" reset -q --hard HEAD~1
 # Gates 16-18 each block before any suite runs: markdown prettier would
 # change, a new Go file without the license header, agent prose over budget.
 printf '#  Title\n\n* item\n' >"$repo/docs/b.md"

@@ -81,18 +81,6 @@ type Creds struct {
 	// repository on the catch-all retention policy.
 	Apps client.Reader
 
-	// DualReadEnabled opens the legacy-repository compatibility grant (round-21
-	// finding 4). The legacy repo is keyed by the bare App name with NO workspace
-	// component, and grantZotRepoUser performs no ownership check, so with
-	// dual-read always on any scoped App gets read on a same-named legacy repo it
-	// may never have owned — letting workspace B name a service after workspace
-	// A's pre-migration repo and read A's image. Dual-read is only needed inside a
-	// supervised registry migration window, so it is OFF by default and an
-	// operator opts in (BEX_REGISTRY_DUAL_READ) for the duration of a migration.
-	// Turning it off never removes an existing grant (grantZotRepoUser only adds),
-	// so a migration already in flight keeps its grants; only new grants stop.
-	DualReadEnabled bool
-
 	// SandboxMeterUsers says the storage meter's reader and reaper are minted
 	// (EnsureSandboxMeterCreds), so every per-namespace snapshot pattern grants
 	// them too. Zot applies only the longest matching pattern, so a workspace's
@@ -134,8 +122,8 @@ const (
 	platformBuilderRepository = "bex-cnb-builder"
 )
 
-// EnsureCreds idempotently creates the unlabeled/legacy per-App repository
-// credential. Prefer EnsureCredsFor when the App may carry a workspace label.
+// EnsureCreds idempotently creates an unlabeled App's repository credential.
+// Prefer EnsureCredsFor when the App may carry a workspace label.
 func (c *Creds) EnsureCreds(ctx context.Context, appName, appNS string) error {
 	return c.EnsureCredsFor(ctx, identity.ForApp(appName, ""), appNS)
 }
@@ -144,9 +132,6 @@ func (c *Creds) EnsureCreds(ctx context.Context, appName, appNS string) error {
 //  1. dockerconfigjson Secret id.PullSecretName() in appNS for id.ZotUsername().
 //  2. htpasswd entry for that user.
 //  3. exclusive RW ACL on id.Repo().
-//  4. when c.DualReadEnabled && id.DualRead(), a READ grant for the new user on
-//     the legacy repo (existing policies on that repo are preserved so a sibling
-//     is not stomped). Off by default — see Creds.DualReadEnabled.
 func (c *Creds) EnsureCredsFor(ctx context.Context, id identity.Identity, appNS string) error {
 	zotUser := id.ZotUsername()
 	labels := map[string]string{
@@ -186,17 +171,7 @@ func (c *Creds) EnsureCredsFor(ctx context.Context, id identity.Identity, appNS 
 	// The same write brings the config's storage block (GC, retention) to the
 	// canonical one, and zot applies that block live on the reload the write's
 	// nudge triggers, like the ACL beside it: no restart (w4/649, ADR022).
-	wroteDual := false
-	if c.DualReadEnabled && id.DualRead() {
-		// Only issued inside a supervised migration window (DualReadEnabled).
-		// Off by default so a fresh scoped App never gains read on a same-named
-		// legacy repo owned by another workspace (round-21 finding 4).
-		wroteDual, err = c.grantZotRepoUser(ctx, id.LegacyRepo(), zotUser, zotReadOnlyActions)
-		if err != nil {
-			return fmt.Errorf("zot dual-read grant: %w", err)
-		}
-	}
-	if wroteUser || wroteACL || wroteDual {
+	if wroteUser || wroteACL {
 		// The running zot honors the write once it reloads the projected
 		// Secrets: nudge it, and start the activation clock (verify.go).
 		c.recordWrite(ctx, id.Key())
@@ -217,10 +192,9 @@ func (c *Creds) RevokeCreds(ctx context.Context, appName string) error {
 	return c.RevokeCredsFor(ctx, identity.ForApp(appName, ""))
 }
 
-// RevokeCredsFor removes the credentials id actually used. A scoped App drops
-// its workspace-scoped user/repo and its dual-read grant on the legacy repo;
-// the legacy user/repo themselves are only removed when the App is tombstoned
-// (this App owned them). An unlabeled sibling's exclusive ACL is never deleted.
+// RevokeCredsFor removes id's own user and its grants on its own repositories.
+// Another App's are never touched, the unlabeled App of the same bare name's
+// included.
 func (c *Creds) RevokeCredsFor(ctx context.Context, id identity.Identity) error {
 	c.clearActivation(id.Key())
 	removedUser, err := c.removeHTPasswdEntry(ctx, id.ZotUsername())
@@ -234,28 +208,7 @@ func (c *Creds) RevokeCredsFor(ctx context.Context, id identity.Identity) error 
 	if err != nil {
 		return fmt.Errorf("zot config revoke: %w", err)
 	}
-	removedDual := false
-	if id.Scoped() && id.Repo() != id.LegacyRepo() {
-		removedDual, err = c.revokeZotRepoUser(ctx, id.LegacyRepo(), id.ZotUsername())
-		if err != nil {
-			return fmt.Errorf("zot dual-read revoke: %w", err)
-		}
-	}
-	removedLegacy := false
-	if id.Tombstoned && id.Scoped() {
-		var lu, la bool
-		lu, err = c.removeHTPasswdEntry(ctx, id.LegacyZotUsername())
-		if err != nil {
-			return fmt.Errorf("legacy htpasswd revoke: %w", err)
-		}
-		la, err = c.removeZotConfigEntryReleasing(ctx, id.LegacyZotUsername(),
-			[]string{id.LegacyRepo(), id.LegacyCacheRepo()}, []string{id.LegacyPriorCacheRepo()})
-		if err != nil {
-			return fmt.Errorf("legacy zot config revoke: %w", err)
-		}
-		removedLegacy = lu || la
-	}
-	if removedUser || removedACL || removedDual || removedLegacy {
+	if removedUser || removedACL {
 		c.nudgeZot(ctx)
 	}
 	return nil
@@ -585,8 +538,8 @@ func (c *Creds) removeZotConfigEntryReleasing(ctx context.Context, zotUser strin
 }
 
 // grantZotRepoUser adds user with actions on repo without replacing other
-// policies on that repository (the dual-read grant: a sibling's exclusive
-// RW must survive). The platform-builder repo is never granted to a tenant.
+// policies on that repository. The platform-builder repo is never granted to a
+// tenant.
 func (c *Creds) grantZotRepoUser(ctx context.Context, repo, zotUser string, actions []string) (bool, error) {
 	if repo == platformBuilderRepository {
 		return false, nil
@@ -604,23 +557,6 @@ func (c *Creds) grantZotRepoUser(ctx context.Context, repo, zotUser string, acti
 			next, err := json.Marshal(data)
 			return next, err == nil, err
 		})
-}
-
-// revokeZotRepoUser drops user from repo's policies, leaving other users.
-func (c *Creds) revokeZotRepoUser(ctx context.Context, repo, zotUser string) (bool, error) {
-	removed, err := c.mutateSecretKey(ctx, c.ConfigName, zotConfigKey, nil,
-		func(current []byte) ([]byte, bool, error) {
-			data, err := decodeZotConfig(current)
-			if err != nil {
-				return nil, false, err
-			}
-			if !dropZotRepoUser(data, repo, zotUser) {
-				return nil, false, nil
-			}
-			next, err := json.Marshal(data)
-			return next, err == nil, err
-		})
-	return removed, client.IgnoreNotFound(err)
 }
 
 // decodeZotConfig parses a stored config document. A malformed config is an

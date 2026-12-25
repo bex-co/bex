@@ -187,31 +187,14 @@ func TestModelKeyPG(t *testing.T) {
 	if keys.data[agentsession.ModelKeySecretPath(ws)][agentsession.ModelKeyField] != gqlModelKey || !keySet() {
 		t.Fatal("serialized writes did not leave the last key flagged")
 	}
-
-	// The startup backfill marker sets a missing flag, never clears one, and
-	// skips a workspace that no longer exists.
-	if _, err := svc.UpdateEnvironment(caller("admin"), ws, EnvironmentInput{ClearModelAPIKey: true}); err != nil {
-		t.Fatal(err)
-	}
-	if marked, err := pg.MarkAgentModelKeySet(ctx, ws); err != nil || !marked || !keySet() {
-		t.Fatalf("mark unflagged = %v err=%v", marked, err)
-	}
-	if marked, err := pg.MarkAgentModelKeySet(ctx, ws); err != nil || marked || !keySet() {
-		t.Fatalf("mark flagged = %v err=%v, want unchanged", marked, err)
-	}
-	if _, err := pg.MarkAgentModelKeySet(ctx, "tea-d98210cbbpdc73dcrkv0"); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("mark a missing workspace = %v, want ErrNotFound", err)
-	}
 }
 
-// The 2026-11-06 workspace bex incident against the real store: with the
-// platform route on (it covers every workspace), a workspace still holds a key put in OpenBao by hand before
-// ADR091 D7. The startup backfill must not flag it (the route never read that
-// key), so the next mint is still the platform key on OpenRouter, not the
-// stale vendor key Anthropic rejected — which failed the session as
-// vendor-auth-rejected and denied every later mint. With the route off, the
-// same pass flags every hand-put key.
-func TestModelKeyBackfillKeepsPlatformRoutePG(t *testing.T) {
+// The 2026-11-06 workspace bex incident against the real store: a workspace
+// holds a key put in OpenBao by hand, with no flag (ADR091 D7). The platform
+// route never read that key, so the mint is still the platform key on
+// OpenRouter, not the stale vendor key Anthropic rejected, which failed the
+// session as vendor-auth-rejected and denied every later mint.
+func TestAnUnflaggedModelKeyIsNotMintedPG(t *testing.T) {
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {
 		testenv.Skip(t, "BEX_TEST_DB_URI not set")
@@ -226,65 +209,29 @@ func TestModelKeyBackfillKeepsPlatformRoutePG(t *testing.T) {
 	}
 	defer pool.Close()
 	pg := store.NewPGStore(pool)
-	routed, err := pg.CreateTenant(ctx, "agent-model-key-backfill-routed", store.PlanPro)
+	routed, err := pg.CreateTenant(ctx, "agent-model-key-unflagged", store.PlanPro)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = pg.DeleteTenant(ctx, routed.ID) })
-	other, err := pg.CreateTenant(ctx, "agent-model-key-backfill-other", store.PlanPro)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = pg.DeleteTenant(ctx, other.ID) })
 	enablePlatformRoute(t)
 
 	const stale = "sk-ant-api03-STALE-HAND-PUT"
 	keys := &fakeModelKeys{data: map[string]map[string]string{
 		agentsession.ModelKeySecretPath(routed.ID): {agentsession.ModelKeyField: stale},
-		agentsession.ModelKeySecretPath(other.ID):  {agentsession.ModelKeyField: "sk-ant-api03-OTHER"},
 	}}
-	got, err := BackfillModelKeyFlags(ctx, keys, pg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Keys != 2 || got.Marked != 0 || got.PlatformRouted != 2 || got.Failed != 0 {
-		t.Fatalf("backfill = %+v, want every workspace skipped while the route is on", got)
-	}
-	flagged := func(ws string) bool {
-		row, err := pg.GetAgentEnvironment(ctx, ws)
-		if err != nil && !errors.Is(err, store.ErrNotFound) {
-			t.Fatal(err)
-		}
-		return row.ModelKeySet()
-	}
-	if flagged(routed.ID) || flagged(other.ID) {
-		t.Fatalf("flags: routed=%v other=%v, want neither flagged", flagged(routed.ID), flagged(other.ID))
-	}
-
 	config, _ := json.Marshal(map[string]string{"agent": "claude", "modelEndpoint": "https://openrouter.ai/api"})
 	minter := &agentsession.ModelMinter{
 		Keys: keys, Spend: pg, Audit: pg,
-		Sessions: oneSession{store.AgentSession{ID: "ags-pg-backfill", WorkspaceID: routed.ID, SandboxID: "sbx-1", Phase: PhaseRunning, AgentConfig: config}},
+		Sessions: oneSession{store.AgentSession{ID: "ags-pg-unflagged", WorkspaceID: routed.ID, SandboxID: "sbx-1", Phase: PhaseRunning, AgentConfig: config}},
 	}
-	mint, err := minter.Mint(ctx, agentsession.ModelMintRequest{SessionID: "ags-pg-backfill", Workspace: routed.ID, PodName: "sbx-1-0", PodUID: "uid-one"})
+	mint, err := minter.Mint(ctx, agentsession.ModelMintRequest{SessionID: "ags-pg-unflagged", Workspace: routed.ID, PodName: "sbx-1-0", PodUID: "uid-one"})
 	if err != nil {
-		t.Fatalf("mint after backfill: %v", err)
+		t.Fatalf("mint: %v", err)
 	}
 	if mint.Credential != platformKey || mint.EndpointHost != agentsession.OpenRouterHost {
-		t.Fatalf("mint after backfill = host %q platformKey=%v stale=%v, want the platform key on OpenRouter",
+		t.Fatalf("mint = host %q platformKey=%v stale=%v, want the platform key on OpenRouter",
 			mint.EndpointHost, mint.Credential == platformKey, mint.Credential == stale)
-	}
-
-	_ = agentsession.EnablePlatformModelRoute("", "", "", "")
-	got, err = BackfillModelKeyFlags(ctx, keys, pg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Keys != 2 || got.Marked != 2 || got.PlatformRouted != 0 || got.Failed != 0 {
-		t.Fatalf("backfill without the route = %+v, want both flagged", got)
-	}
-	if !flagged(routed.ID) || !flagged(other.ID) {
-		t.Fatalf("flags without the route: routed=%v other=%v, want both", flagged(routed.ID), flagged(other.ID))
 	}
 }
 

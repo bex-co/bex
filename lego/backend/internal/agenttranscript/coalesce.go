@@ -49,15 +49,8 @@ package agenttranscript
 
 import (
 	"encoding/json"
-	"sort"
 	"strings"
 )
-
-// Chunk is one UI-message chunk with its turn-local emission ordinal.
-type Chunk struct {
-	Index int64
-	Part  json.RawMessage
-}
 
 // Item is one completed (or, at stream end, partial) transcript item. Index is
 // the ordinal of its first chunk. Partial marks an item the stream ended inside
@@ -229,20 +222,6 @@ func (c *Coalescer) Flush() []Item {
 	c.snapshots = map[string]*pending{}
 	c.usage = nil
 	return out
-}
-
-// Coalesce folds a whole chunk sequence (e.g. a parsed driver log) into its
-// items. Chunks are processed in ascending index order.
-func Coalesce(chunks []Chunk) []Item {
-	sorted := append([]Chunk(nil), chunks...)
-	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Index < sorted[j].Index })
-	c := NewCoalescer()
-	var out []Item
-	for _, ch := range sorted {
-		_, released := c.Push(ch.Index, ch.Part)
-		out = append(out, released...)
-	}
-	return append(out, c.Flush()...)
 }
 
 func (c *Coalescer) release() []Item {

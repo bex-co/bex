@@ -165,9 +165,8 @@ func ResolveDigest(ctx context.Context, httpClient *http.Client, registryHost, r
 	return digest, nil
 }
 
-// ListTags returns the tags currently published on repo. A missing repository
-// (404) is an empty list so a dry-run of an App with no legacy images still
-// prints a plan.
+// ListTags returns the tags currently published on repo, none for a missing
+// repository (404).
 func ListTags(ctx context.Context, httpClient *http.Client, registryHost, repo, username, password string) ([]string, error) {
 	requestCtx, cancel := boundedhttp.WithTimeout(ctx)
 	defer cancel()

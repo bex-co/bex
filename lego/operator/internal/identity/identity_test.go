@@ -17,13 +17,14 @@ limitations under the License.
 package identity
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-func TestLegacyByteIdentity(t *testing.T) {
+func TestUnlabeledFormats(t *testing.T) {
 	id := ForApp("hello", "")
 	if id.Scoped() {
 		t.Fatal("unlabeled App must not be scoped")
@@ -42,9 +43,6 @@ func TestLegacyByteIdentity(t *testing.T) {
 	}
 	if got, want := id.CacheRepo(), "hello_cache"; got != want {
 		t.Errorf("CacheRepo = %q, want %q", got, want)
-	}
-	if id.DualRead() {
-		t.Error("unlabeled App must not dual-read")
 	}
 	if got, want := id.Key(), "hello"; got != want {
 		t.Errorf("Key = %q, want %q", got, want)
@@ -72,15 +70,8 @@ func TestWorkspaceScopedFormats(t *testing.T) {
 	if got, want := id.CacheRepo(), ws+"/hello_cache"; got != want {
 		t.Errorf("CacheRepo = %q, want %q — last-component _cache, not a third segment", got, want)
 	}
-	if got, want := id.LegacyRepo(), "hello"; got != want {
-		t.Errorf("LegacyRepo = %q, want %q", got, want)
-	}
-	if !id.DualRead() {
-		t.Error("labeled untombstoned App must dual-read")
-	}
-	id.Tombstoned = true
-	if id.DualRead() {
-		t.Error("tombstoned App must not dual-read")
+	if got, want := id.Key(), ws+"/hello"; got != want {
+		t.Errorf("Key = %q, want %q", got, want)
 	}
 }
 
@@ -125,21 +116,21 @@ func TestAppLevelPrefix(t *testing.T) {
 	}
 }
 
-func TestPurgePrefixesTombstoneAddsLegacy(t *testing.T) {
-	id := ForApp("web", "tea-aaaaaaaaaaaaaaaaaaaa")
-	got := id.PurgePrefixes(id.StaticPrefix("rev-7"))
-	if len(got) != 1 || got[0] != "tea-aaaaaaaaaaaaaaaaaaaa/web/" {
-		t.Errorf("untombstoned purge = %v", got)
-	}
-	id.Tombstoned = true
-	got = id.PurgePrefixes(id.StaticPrefix("rev-7"))
-	want := map[string]bool{"tea-aaaaaaaaaaaaaaaaaaaa/web/": true, "web/": true}
-	if len(got) != 2 {
-		t.Fatalf("tombstoned purge = %v, want 2 prefixes", got)
-	}
-	for _, p := range got {
-		if !want[p] {
-			t.Errorf("unexpected purge prefix %q", p)
+// A purge removes the App's own root, and the bare one only when a revision was
+// published there: another App of the same name may own it.
+func TestPurgePrefixesAreTheAppsOwnRoots(t *testing.T) {
+	const ws = "tea-aaaaaaaaaaaaaaaaaaaa"
+	for _, tc := range []struct {
+		name, workspace, published string
+		want                       []string
+	}{
+		{"labeled", ws, ws + "/web/rev-7/", []string{ws + "/web/"}},
+		{"labeled, nothing published", ws, "", []string{ws + "/web/"}},
+		{"labeled after it was published", ws, "web/rev-7/", []string{ws + "/web/", "web/"}},
+		{"unlabeled", "", "web/rev-7/", []string{"web/"}},
+	} {
+		if got := ForApp("web", tc.workspace).PurgePrefixes(tc.published); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: purge = %v, want %v", tc.name, got, tc.want)
 		}
 	}
 }
@@ -180,7 +171,7 @@ func TestBuildCacheRootIsOneAppLifetime(t *testing.T) {
 		t.Errorf("scoped root = %q", got)
 	}
 	if got := ForApp("web", "").BuildCacheRoot("uid-1"); got != "uid-1/" {
-		t.Errorf("legacy root = %q", got)
+		t.Errorf("unlabeled root = %q", got)
 	}
 	if ForApp("web", "tea-x").BuildCacheRoot("uid-1") == ForApp("web", "tea-x").BuildCacheRoot("uid-2") {
 		t.Error("a recreated App shares its predecessor's cache root")

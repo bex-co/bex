@@ -106,7 +106,7 @@ func TestRetainedCopyValidation(t *testing.T) {
 		})
 	}
 	for name, mutate := range map[string]func(*Options){
-		"own legacy root":  func(o *Options) { o.Workspace = "tea-a" },
+		"own bare root":    func(o *Options) { o.Workspace = "tea-a" },
 		"own scoped root":  func(o *Options) { o.Workspace = "tea-a"; o.SourcePrefix = "tea-a/mysite/rev-1/" },
 		"empty publishDir": func(o *Options) { o.PublishPath = "" },
 	} {

@@ -29,10 +29,10 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/agenttranscript/uimessagetest"
 )
 
-func chunks(parts ...string) []agenttranscript.Chunk {
-	out := make([]agenttranscript.Chunk, len(parts))
+func chunks(parts ...string) []uimessagetest.Chunk {
+	out := make([]uimessagetest.Chunk, len(parts))
 	for i, p := range parts {
-		out[i] = agenttranscript.Chunk{Index: int64(i), Part: json.RawMessage(p)}
+		out[i] = uimessagetest.Chunk{Index: int64(i), Part: json.RawMessage(p)}
 	}
 	return out
 }
@@ -45,7 +45,7 @@ func replay(items []agenttranscript.Item) []json.RawMessage {
 	return out
 }
 
-func raw(cs []agenttranscript.Chunk) []json.RawMessage {
+func raw(cs []uimessagetest.Chunk) []json.RawMessage {
 	out := make([]json.RawMessage, len(cs))
 	for i, c := range cs {
 		out[i] = c.Part
@@ -82,13 +82,13 @@ func TestRecordedTurnCompactsAndReplaysTheSameParts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cs := make([]agenttranscript.Chunk, len(fixture))
+	cs := make([]uimessagetest.Chunk, len(fixture))
 	var rawBytes int
 	for i, p := range fixture {
-		cs[i] = agenttranscript.Chunk{Index: int64(i), Part: p}
+		cs[i] = uimessagetest.Chunk{Index: int64(i), Part: p}
 		rawBytes += len(p)
 	}
-	items := agenttranscript.Coalesce(cs)
+	items := uimessagetest.Coalesce(cs)
 	var itemBytes, fullBytes, fullCount int
 	full := map[string]string{}
 	for _, it := range items {
@@ -150,15 +150,14 @@ func TestRecordedTurnCompactsAndReplaysTheSameParts(t *testing.T) {
 	if texts != 13 || reasonings != 96 || tools < 290 {
 		t.Fatalf("unexpected part census text=%d reasoning=%d tool=%d", texts, reasonings, tools)
 	}
-	// Re-coalescing the replayed chunks of each item is the identity (the
-	// backfill relies on it for rows that are already items).
-	var again []agenttranscript.Chunk
+	// Re-coalescing the replayed chunks of each item is the identity.
+	var again []uimessagetest.Chunk
 	for _, it := range items {
 		for _, c := range agenttranscript.Expand(it.Part) {
-			again = append(again, agenttranscript.Chunk{Index: it.Index, Part: c})
+			again = append(again, uimessagetest.Chunk{Index: it.Index, Part: c})
 		}
 	}
-	recoalesced := agenttranscript.Coalesce(again)
+	recoalesced := uimessagetest.Coalesce(again)
 	if len(recoalesced) != len(items) {
 		t.Fatalf("re-coalesced %d items, want %d", len(recoalesced), len(items))
 	}
@@ -192,7 +191,7 @@ func TestInterleavedTextReasoningAndTools(t *testing.T) {
 		`{"type":"data-acp-usage-update","data":{"used":2},"transient":true}`,
 		`{"type":"finish"}`,
 	)
-	items := agenttranscript.Coalesce(cs)
+	items := uimessagetest.Coalesce(cs)
 	if got, want := fmt.Sprint(indexes(items)), "[0 1 6 8 10 15]"; got != want {
 		t.Fatalf("item indexes = %s, want %s", got, want)
 	}
@@ -281,7 +280,7 @@ func TestSnapshotsKeepTheLatestPerPlanAndPerToolDiff(t *testing.T) {
 		`{"type":"data-acp-terminal","data":{"terminalId":"t1","output":"x","toolCallId":"gone"}}`,
 		`{"type":"finish"}`,
 	)
-	items := agenttranscript.Coalesce(cs)
+	items := uimessagetest.Coalesce(cs)
 	if fmt.Sprint(indexes(items)) != "[0 1 2 6 7]" {
 		t.Fatalf("indexes = %v", indexes(items))
 	}
@@ -304,7 +303,7 @@ func TestToolOutputIsClippedHeadAndTail(t *testing.T) {
 	structured, _ := json.Marshal(map[string]any{"stdout": big, "exitCode": 0})
 	for name, out := range map[string]string{"string": string(output), "structured": string(structured)} {
 		t.Run(name, func(t *testing.T) {
-			items := agenttranscript.Coalesce(chunks(
+			items := uimessagetest.Coalesce(chunks(
 				`{"type":"tool-input-available","toolCallId":"b","toolName":"Bash","input":{},"dynamic":true}`,
 				`{"type":"tool-output-available","toolCallId":"b","output":`+out+`,"dynamic":true}`,
 			))
@@ -385,7 +384,7 @@ func TestToolErrorAfterPreliminaryOutputAndFinish(t *testing.T) {
 	if _, released := c.Push(cs[1].Index, cs[1].Part); len(released) != 0 {
 		t.Fatalf("a preliminary output completed the call: %v", indexes(released))
 	}
-	items := agenttranscript.Coalesce(cs)
+	items := uimessagetest.Coalesce(cs)
 	if fmt.Sprint(indexes(items)) != "[0 2 4]" {
 		t.Fatalf("indexes = %v", indexes(items))
 	}
@@ -418,7 +417,7 @@ func TestFullOutputIsCappedAtOneMiB(t *testing.T) {
 	prefix := strings.Repeat("a", 3)
 	big := prefix + strings.Repeat("é", agenttranscript.MaxFullOutputBytes)
 	output, _ := json.Marshal(big)
-	items := agenttranscript.Coalesce(chunks(
+	items := uimessagetest.Coalesce(chunks(
 		`{"type":"tool-input-available","toolCallId":"c","toolName":"Bash","input":{},"dynamic":true}`,
 		`{"type":"tool-output-available","toolCallId":"c","output":`+string(output)+`,"dynamic":true}`,
 	))
@@ -438,7 +437,7 @@ func TestFullOutputIsCappedAtOneMiB(t *testing.T) {
 	// At the cap exactly, the full copy is stored unmarked.
 	exact := strings.Repeat("b", agenttranscript.MaxFullOutputBytes)
 	output, _ = json.Marshal(exact)
-	items = agenttranscript.Coalesce(chunks(
+	items = uimessagetest.Coalesce(chunks(
 		`{"type":"tool-input-available","toolCallId":"d","toolName":"Bash","input":{},"dynamic":true}`,
 		`{"type":"tool-output-available","toolCallId":"d","output":`+string(output)+`,"dynamic":true}`,
 	))
@@ -456,7 +455,7 @@ func TestFullOutputIsCappedAtOneMiB(t *testing.T) {
 func TestFullOutputDropsNulForStorage(t *testing.T) {
 	big := strings.Repeat("a", 9_000) + "\x00mid\x00" + strings.Repeat("z", 9_000)
 	output, _ := json.Marshal(big)
-	items := agenttranscript.Coalesce(chunks(
+	items := uimessagetest.Coalesce(chunks(
 		`{"type":"tool-input-available","toolCallId":"nul","toolName":"Bash","input":{},"dynamic":true}`,
 		`{"type":"tool-output-available","toolCallId":"nul","output":`+string(output)+`,"dynamic":true}`,
 	))
@@ -472,7 +471,7 @@ func TestFullOutputDropsNulForStorage(t *testing.T) {
 	// is storable and still a prefix of the stripped original.
 	over := strings.Repeat("a", agenttranscript.MaxFullOutputBytes) + "\x00" + strings.Repeat("z", 100)
 	output, _ = json.Marshal(over)
-	items = agenttranscript.Coalesce(chunks(
+	items = uimessagetest.Coalesce(chunks(
 		`{"type":"tool-input-available","toolCallId":"nul2","toolName":"Bash","input":{},"dynamic":true}`,
 		`{"type":"tool-output-available","toolCallId":"nul2","output":`+string(output)+`,"dynamic":true}`,
 	))

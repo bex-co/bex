@@ -253,11 +253,7 @@ const labelWorkspace = appv1alpha1.LabelWorkspace
 
 // appIdentity is the shared-sink identity for app (w2/m75, docs/ADR074).
 func appIdentity(app *appv1alpha1.App) identity.Identity {
-	id := identity.ForApp(app.Name, app.Labels[labelWorkspace])
-	if app.Annotations[identity.AnnotTombstone] == identity.TombstoneValue {
-		id.Tombstoned = true
-	}
-	return id
+	return identity.ForApp(app.Name, app.Labels[labelWorkspace])
 }
 
 // labelNetworkIsolation carries an App's environment id (w6/m19 protected-
@@ -5918,7 +5914,7 @@ func (r *AppReconciler) failPublish(ctx context.Context, app *appv1alpha1.App, e
 
 // recordStaticRevision makes rev the served revision. Only a pass that just
 // published it may write status.staticPrefix: an already-active App with an
-// empty prefix still serves the legacy prefix (ADR074 dual-read).
+// empty prefix serves the bare one (identity.ServedStaticPrefix).
 //
 // It also records the settings rev was released with, which a save after a
 // later failed or canceled release compares with (staticSaveWaits, w32/053).
@@ -5985,9 +5981,9 @@ func (r *AppReconciler) reconcileStaticSite(ctx context.Context, app *appv1alpha
 	// RequeueAfter result (round-13 #6).
 	//
 	// published is the only moment we may write status.staticPrefix. An already-
-	// active labeled App whose prefix is empty still serves from the legacy
-	// A/<rev>/ (ADR074 dual-read). Stamping W/A/<rev>/ here without a publish
-	// or migration would point the static-server at an empty prefix.
+	// active labeled App whose prefix is empty serves from the bare A/<rev>/
+	// (identity.ServedStaticPrefix). Stamping W/A/<rev>/ here without a publish
+	// would point the static-server at an empty prefix.
 	published, firstPublish := false, app.Status.ActiveRevision == ""
 	if app.Status.ActiveRevision != rev {
 		res, err := r.publishStaticRevision(ctx, app, image, rev)
@@ -10160,27 +10156,6 @@ func (r *AppReconciler) revokeAppRegistryCredentials(ctx context.Context, app *a
 			pending = pending || !done
 		}
 	}
-	// A pre-m75 labeled App left reg-pull-<name> (app-ns + build-ns mirror)
-	// behind when minting moved to reg-pull-<ws>-<name>. Delete only objects
-	// this App lifetime owns so a same-named unlabeled sibling keeps its Secret.
-	if legacy := id.LegacyPullSecretName(); legacy != id.PullSecretName() {
-		if namespaceErr == nil && !terminating {
-			done, deleteErr := deleteOwnedObject(ctx, cl, app.Namespace, legacy, &corev1.Secret{}, owned)
-			if deleteErr != nil {
-				errs = append(errs, fmt.Errorf("delete legacy pull Secret: %w", deleteErr))
-			} else {
-				pending = pending || !done
-			}
-		}
-		if namespace != app.Namespace && !listed.LacksSecret(legacy) {
-			done, deleteErr := deleteOwnedObject(ctx, cl, namespace, legacy, &corev1.Secret{}, owned)
-			if deleteErr != nil {
-				errs = append(errs, fmt.Errorf("delete legacy build-namespace registry Secret: %w", deleteErr))
-			} else {
-				pending = pending || !done
-			}
-		}
-	}
 	return pending, errors.Join(errs...)
 }
 
@@ -10195,7 +10170,6 @@ func (r *AppReconciler) knownBuildSecretNames(app *appv1alpha1.App) []string {
 		buildManagedOIDCSecretName(app.Name),
 		app.Spec.ExternalRegistryPullSecret,
 		id.PullSecretName(),
-		id.LegacyPullSecretName(),
 	} {
 		if name != "" {
 			names = append(names, name)
@@ -10400,10 +10374,6 @@ func (r *AppReconciler) deleteRegistryRepo(ctx context.Context, app *appv1alpha1
 	// App's credential pass gave its claim on it back, and an App named
 	// <name>-cache may own it as its image repository.
 	repos := []string{id.Repo(), id.CacheRepo()}
-	if id.Tombstoned && id.LegacyRepo() != id.Repo() {
-		// No legacy cache repository exists: the cache postdates that scheme.
-		repos = append(repos, id.LegacyRepo())
-	}
 	for _, repo := range repos {
 		done, err := r.deleteRegistryRepoNamed(ctx, app, repo)
 		if repo == id.CacheRepo() && errors.Is(err, errRegistryDenied) {

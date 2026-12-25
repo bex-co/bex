@@ -27,8 +27,8 @@ const (
 // reads back. They live here, the one module both sides import, so the stamp
 // and the read can never drift apart: every other spelling (backend core's
 // PodLabel*/Label* constants, the operator's labelApp/labelWorkspace family,
-// the sni-proxy and registry-migrate copies) aliases these. LabelAppUID and
-// its build siblings in jobnames.go are the older members of this family.
+// the sni-proxy's copies) aliases these. LabelAppUID and its build siblings
+// in jobnames.go are the older members of this family.
 const (
 	// LabelApp marks the workloads bex creates for an App.
 	LabelApp = "app.bex.co/app"

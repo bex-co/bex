@@ -150,10 +150,9 @@ const DefaultRegion = "frankfurt"
 
 // LegacyRegion is what a resource that records no region reads back:
 // Render's default, oregon, which every resource created without a region
-// read back before w10/m1020 (w8/m784). The startup backfill
-// (BackfillRegionsAndDataCenters) records it on each of them, so it reads
-// back the same region after the default moved; this fallback covers only a
-// hand-written CR or one an older bex-api replica creates during a rollout.
+// read back before w10/m1020 (w8/m784). Every create records a region now, so
+// this covers a hand-written CR, and what the projector records on the CR it
+// makes for a row that has none.
 const LegacyRegion = datacenters.LegacyRegion
 
 // AnnotRegion records the Render region a service, Postgres or Key Value reads

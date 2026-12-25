@@ -274,7 +274,7 @@ func zotRepoHasUser(data map[string]any, repo, user string) bool {
 }
 
 // addZotRepoUser appends a policy granting user actions on repo. Existing
-// policies (a sibling's exclusive RW, the dual-read counterpart) stay.
+// policies stay.
 func addZotRepoUser(data map[string]any, repo, user string, actions []string) {
 	entry, _ := zotReposFor(data)[repo].(map[string]any)
 	if entry == nil {

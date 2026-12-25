@@ -243,48 +243,6 @@ func (s *Service) writeDeployHookToken(ctx context.Context, a *appv1alpha1.App, 
 	return "", fmt.Errorf("rotate deploy-hook token: too many concurrent App updates")
 }
 
-// BackfillDeployHookTokenDigests migrates pre-index Apps before the public hook
-// route starts serving. It performs the one intentional cluster-wide list at
-// startup, then patches only Apps that already carry a valid hook credential.
-// Conflicts are retried and recompute the digest from the latest token, making
-// concurrent replicas and rotations safe.
-func BackfillDeployHookTokenDigests(ctx context.Context, cl client.Client) error {
-	var list appv1alpha1.AppList
-	if err := cl.List(ctx, &list); err != nil {
-		return fmt.Errorf("list Apps for deploy-hook index backfill: %w", err)
-	}
-	for i := range list.Items {
-		a := list.Items[i].DeepCopy()
-		for range 5 {
-			token := a.Annotations[DeployHookTokenAnnotation]
-			if !validDeployHookToken(token) {
-				break
-			}
-			digest := deployHookTokenDigest(token)
-			if a.Labels[DeployHookTokenDigestLabel] == digest {
-				break
-			}
-			base := client.MergeFromWithOptions(a.DeepCopy(), client.MergeFromWithOptimisticLock{})
-			if a.Labels == nil {
-				a.Labels = map[string]string{}
-			}
-			a.Labels[DeployHookTokenDigestLabel] = digest
-			if err := cl.Patch(ctx, a, base); err == nil {
-				break
-			} else if !apierrors.IsConflict(err) {
-				return fmt.Errorf("backfill deploy-hook index for %s/%s: %w", a.Namespace, a.Name, err)
-			}
-			if err := cl.Get(ctx, client.ObjectKeyFromObject(a), a); err != nil {
-				return fmt.Errorf("refetch App during deploy-hook index backfill: %w", err)
-			}
-		}
-		if token := a.Annotations[DeployHookTokenAnnotation]; validDeployHookToken(token) && a.Labels[DeployHookTokenDigestLabel] != deployHookTokenDigest(token) {
-			return fmt.Errorf("backfill deploy-hook index for %s/%s: too many concurrent updates", a.Namespace, a.Name)
-		}
-	}
-	return nil
-}
-
 // appForDeployHookToken resolves a credential without an identity. Unknown,
 // malformed, and stale tokens intentionally collapse to the same 404.
 func (s *Service) appForDeployHookToken(ctx context.Context, token string) (*appv1alpha1.App, error) {

@@ -374,6 +374,21 @@ class BoardValidateTest(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn(f"{known}:2: its owner w1/m3", out)
 
+    def test_a_one_time_startup_pass_names_the_open_item_that_deletes_it(self):
+        passes = "lego/backend/cmd/api/startup_passes.go"
+        entry = 'var startupPasses = map[string]startupPass{{\n\t"a": {{permanent: "why"}},\n\t"b": {{deletedBy: "{}", doneWhen: "0 rows"}},\n}}\n'
+        board = self.board({".pm/w2/004.md": "# a note\n", passes: entry.format("w2/004")})
+        self.assertGreen(board)
+        for closed in ("w1/m3", "w9/m9"):  # in done/, never filed
+            board.write({passes: entry.format(closed)})
+            self.assertRed(board, f"{passes}:3: deletedBy names {closed}, which is not an open or blocked milestone")
+        board.git("add", "-A")
+        board.git("commit", "-q", "-m", "a closed owner")
+        board.write({passes: entry.format("w1/m5")})
+        code, out = board.run(head="HEAD")  # the committed list, not the working tree's
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"{passes}:3: deletedBy names ", out)
+
     def test_a_workstream_readme_rewritten_as_a_whole_fails_but_line_edits_and_a_roll_pass(self):
         readme = "# w1\n" + "".join(f"- [ ] item {n}\n" for n in range(40))
         board = self.board({".pm/w1/README.md": readme})

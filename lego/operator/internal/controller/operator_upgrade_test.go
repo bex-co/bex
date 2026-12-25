@@ -251,8 +251,8 @@ func containersRunningPerWorkload(templates map[string]corev1.PodTemplateSpec, i
 // inPlaceWrite is a write bex makes to a running service's or Key Value's
 // metadata that its pods take in place, if at all, and so rolls none of them.
 type inPlaceWrite struct {
-	// backfill names the bex-api backfill that makes this write to App CRs,
-	// "" for none (TestEveryAppBackfillIsReconciledBeforeAndAfter).
+	// backfill names the bex-api backfill that makes this write to every App
+	// CR, "" for none (TestEveryAppBackfillIsReconciledBeforeAndAfter).
 	backfill string
 	write    func(metav1.Object)
 	// keyValue is whether bex makes it to a Key Value too.
@@ -263,7 +263,6 @@ type inPlaceWrite struct {
 
 var inPlaceWrites = map[string]inPlaceWrite{
 	"a region stamp": {
-		backfill: "BackfillRegionsAndDataCenters",
 		write: func(obj metav1.Object) {
 			regionAnnotated(obj, "virginia")
 			obj.GetAnnotations()[appv1alpha1.AnnotationDataCenter] = datacenters.ForRegion("virginia").ID
@@ -287,8 +286,7 @@ var inPlaceWrites = map[string]inPlaceWrite{
 	},
 	// deploys.DeployHookTokenDigestLabel, which no pod carries.
 	"a deploy-hook token index": {
-		backfill: "BackfillDeployHookTokenDigests",
-		write:    func(obj metav1.Object) { obj.GetLabels()["bex.co/deploy-hook-token-digest"] = "m1180" },
+		write: func(obj metav1.Object) { obj.GetLabels()["bex.co/deploy-hook-token-digest"] = "m1180" },
 	},
 }
 
@@ -394,9 +392,8 @@ func TestAnInPlaceWriteOverAnOlderOperatorsTemplateRollsNothing(t *testing.T) {
 // than the customer's, so the write must roll no service: the region
 // backfill's did (w10/m1180). Each backfill in bex-api that lists App CRs must
 // name the write it makes in inPlaceWrites, which reconciles every service
-// kind before and after it; bex-api's own test of each backfill pins that it
-// writes no more than that (resourcemeta's TestBackfillRegionsAndDataCenters,
-// deploys' TestDeployHookDigestBackfillIndexesExistingTokens).
+// kind before and after it; bex-api's own test of the backfill pins that it
+// writes no more than that. There is none now (w27/m1140).
 func TestEveryAppBackfillIsReconciledBeforeAndAfter(t *testing.T) {
 	covered := map[string]bool{}
 	for _, c := range inPlaceWrites {
@@ -405,14 +402,19 @@ func TestEveryAppBackfillIsReconciledBeforeAndAfter(t *testing.T) {
 		}
 	}
 	root := filepath.Join("..", "..", "..", "backend")
+	listers := 0 // files that list App CRs
 	found := map[string]bool{}
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 			return err
 		}
 		src, err := os.ReadFile(path)
-		if err != nil || !bytes.Contains(src, []byte("ackfill")) || !bytes.Contains(src, []byte("AppList")) {
+		if err != nil || !bytes.Contains(src, []byte("AppList")) {
 			return err
+		}
+		listers++
+		if !bytes.Contains(src, []byte("ackfill")) {
+			return nil
 		}
 		file, err := parser.ParseFile(token.NewFileSet(), path, src, 0)
 		if err != nil {
@@ -435,8 +437,8 @@ func TestEveryAppBackfillIsReconciledBeforeAndAfter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(found) == 0 {
-		t.Fatalf("found no App backfill under %s: the scan no longer sees bex-api", root)
+	if listers == 0 {
+		t.Fatalf("no file under %s lists App CRs: the scan no longer sees bex-api", root)
 	}
 	for name := range found {
 		if !covered[name] {

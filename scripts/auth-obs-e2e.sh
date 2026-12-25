@@ -172,8 +172,8 @@ wait_status() { # url expected-status [attempts] — for routes with no 2xx prob
 
 # --- preflight -----------------------------------------------------------------
 docker info >/dev/null 2>&1 || { echo "error: docker is not running" >&2; exit 1; }
-# bex-api's startup lists Apps (deploy-hook index backfill), so its kube client
-# needs a LIVE context with the App CRD — any cluster, nothing running on it.
+# bex-api's projector and its services API read Apps, so its kube client needs
+# a LIVE context with the App CRD — any cluster, nothing running on it.
 kubectl get crd apps.app.bex.co >/dev/null 2>&1 || {
   echo "error: no live kubectl context with the App CRD — run scripts/mock-cluster.sh (or refresh a stale kind kubeconfig: kind export kubeconfig --name <cluster>)" >&2
   exit 1

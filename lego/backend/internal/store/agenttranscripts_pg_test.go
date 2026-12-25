@@ -19,7 +19,6 @@ package store
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -85,27 +84,6 @@ func replayedParts(t *testing.T, rows []AgentSessionTranscriptPart) []uimessaget
 		t.Fatal(err)
 	}
 	return parts
-}
-
-// storedFullOutputs reads every full output of one session turn, keyed by
-// uimessagetest.FullKey.
-func storedFullOutputs(t *testing.T, s *PGStore, sessionID string, turn int) map[string]string {
-	t.Helper()
-	rows, err := s.Pool.Query(context.Background(), `
-		SELECT tool_call_id, field, output FROM agent_session_tool_outputs WHERE session_id = $1 AND turn = $2`, sessionID, turn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	out := map[string]string{}
-	for rows.Next() {
-		var id, field, text string
-		if err := rows.Scan(&id, &field, &text); err != nil {
-			t.Fatal(err)
-		}
-		out[uimessagetest.FullKey(id, field)] = text
-	}
-	return out
 }
 
 // A turn keeps its first completion time when its transcript is marked again:
@@ -276,24 +254,17 @@ func TestPGToolFullOutputs(t *testing.T) {
 	}
 }
 
-// The w10/m16 backfill: a legacy raw-chunk turn (the recorded 5,602-chunk
-// production turn) compacts to items that render the same content, keeps its
-// replay order, clears a part-cap truncation flag only when the rows prove the
-// turn complete, leaves a possibly-running turn alone, and re-running is a no-op.
-func TestPGCompactAgentSessionTranscripts(t *testing.T) {
+// A turn stored before w10/m16 is raw UI-message chunks, one row each, and
+// replays as it was stored: production still holds such rows for finished
+// sessions of August 2026 (w27/m1140), and nothing rewrites them.
+func TestPGARawChunkTurnReplaysAsStored(t *testing.T) {
 	s, _, _ := transcriptBatchPGFixture(t)
-	ctx := context.Background()
-	tenant, err := s.CreateTenant(ctx, "transcript-compaction-test", PlanPro)
+	tenant, err := s.CreateTenant(context.Background(), "transcript-raw-chunks-test", PlanPro)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.DeleteTenant(context.Background(), tenant.ID) })
-	fixture, err := uimessagetest.LoadFixture()
-	if err != nil {
-		t.Fatal(err)
-	}
-	recorded := legacySession(t, s, tenant.ID, fixture, true, LegacyPartLimitReason)
-	small := []json.RawMessage{
+	chunks := []json.RawMessage{
 		json.RawMessage(`{"type":"start"}`),
 		json.RawMessage(`{"type":"text-start","id":"t"}`),
 		json.RawMessage(`{"type":"text-delta","id":"t","delta":"all "}`),
@@ -301,134 +272,18 @@ func TestPGCompactAgentSessionTranscripts(t *testing.T) {
 		json.RawMessage(`{"type":"text-end","id":"t"}`),
 		json.RawMessage(`{"type":"finish"}`),
 	}
-	complete := legacySession(t, s, tenant.ID, small, true, LegacyPartLimitReason)
-	running := legacySession(t, s, tenant.ID, small[:3], false, "")
-	want := replayedParts(t, storedTranscript(t, s, recorded))
-
-	plan, err := s.CompactAgentSessionTranscripts(ctx, TranscriptCompactionOptions{DryRun: true, BatchSessions: 2})
-	if err != nil {
-		t.Fatal(err)
+	rows := storedTranscript(t, s, legacySession(t, s, tenant.ID, chunks, true, ""))
+	if len(rows) != len(chunks) {
+		t.Fatalf("read %d rows, want the %d chunks", len(rows), len(chunks))
 	}
-	if plan.Turns < 2 || plan.SkippedOpenTurns < 1 || plan.FlagsCleared < 1 {
-		t.Fatalf("dry run plan = %+v", plan)
-	}
-	if n := len(storedTranscript(t, s, recorded)); n != len(fixture) {
-		t.Fatalf("dry run wrote: %d rows", n)
-	}
-
-	stats, err := s.CompactAgentSessionTranscripts(ctx, TranscriptCompactionOptions{BatchSessions: 2, Logf: t.Logf})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("compaction: %+v", stats)
-	rows := storedTranscript(t, s, recorded)
-	var bytes int
 	for i, row := range rows {
-		bytes += len(row.Part)
-		if !row.Item || (i > 0 && row.PartIndex <= rows[i-1].PartIndex) {
-			t.Fatalf("row %d = %+v: not an item in index order", i, row)
+		if row.Item || row.Partial || row.PartIndex != int64(i) || string(row.Part) != string(chunks[i]) {
+			t.Errorf("row %d = %+v, want raw chunk %s", i, row, chunks[i])
 		}
 	}
-	t.Logf("recorded turn: %d rows → %d rows / %d bytes", len(fixture), len(rows), bytes)
-	if len(rows) > 600 {
-		t.Fatalf("compacted to %d rows, want ≤ 600", len(rows))
-	}
-	got := replayedParts(t, rows)
-	if len(got) != len(want) {
-		t.Fatalf("compacted replay rebuilt %d parts, want %d", len(got), len(want))
-	}
-	full := storedFullOutputs(t, s, recorded, 1)
-	var fullBytes int
-	for _, text := range full {
-		fullBytes += len(text)
-	}
-	t.Logf("recorded turn: %d full outputs / %d bytes out of line", len(full), fullBytes)
-	if len(full) == 0 {
-		t.Fatal("compaction stored no full outputs for the clipped tool outputs")
-	}
-	for i := range want {
-		if want[i]["state"] == "streaming" {
-			got[i]["state"] = "streaming" // the recorded turn ends inside a reasoning block
-		}
-		if _, err := uimessagetest.RestoreFullOutput(got[i], full); err != nil {
-			t.Fatalf("part %d: %v", i, err)
-		}
-		if fmt.Sprint(want[i]) != fmt.Sprint(got[i]) {
-			t.Fatalf("part %d differs after compaction", i)
-		}
-	}
-	turns, _ := s.AgentSessionTurns(ctx, recorded)
-	if !turns[0].TranscriptTruncated || turns[0].TruncationReason != LegacyPartLimitReason {
-		t.Fatalf("recorded turn has no finish, yet its flag changed: %+v", turns[0])
-	}
-	turns, _ = s.AgentSessionTurns(ctx, complete)
-	if turns[0].TranscriptTruncated || !turns[0].TranscriptComplete || turns[0].TruncationReason != "" {
-		t.Fatalf("complete turn still flagged: %+v", turns[0])
-	}
-	if rows := storedTranscript(t, s, complete); len(rows) != 3 || string(rows[1].Part) != `{"type":"text","id":"t","text":"all there","state":"done"}` {
-		t.Fatalf("small turn = %+v", rows)
-	}
-	if rows := storedTranscript(t, s, running); len(rows) != 3 || rows[1].Item {
-		t.Fatalf("an open turn was rewritten: %+v", rows)
-	}
-
-	again, err := s.CompactAgentSessionTranscripts(ctx, TranscriptCompactionOptions{})
-	if err != nil || again.Turns != 0 || again.SkippedOpenTurns < 1 {
-		t.Fatalf("re-run = %+v err=%v, want a no-op", again, err)
-	}
-	if after := storedTranscript(t, s, recorded); fmt.Sprint(after) != fmt.Sprint(rows) {
-		t.Fatal("re-run changed the compacted rows")
-	}
-}
-
-// The part-cap flag is cleared only when the stored rows themselves prove the
-// turn complete. A gap in the chunk ordinals, or a turn that already holds an
-// item row (a tee that spanned the deploy), still compacts but keeps its flag.
-func TestPGCompactionKeepsTheFlagWithoutProofOfCompleteness(t *testing.T) {
-	s, _, _ := transcriptBatchPGFixture(t)
-	ctx := context.Background()
-	tenant, err := s.CreateTenant(ctx, "transcript-compaction-flag-test", PlanPro)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = s.DeleteTenant(context.Background(), tenant.ID) })
-	row := func(index int64, part string, item bool) AgentSessionTranscriptPart {
-		return AgentSessionTranscriptPart{Turn: 1, PartIndex: index, Part: json.RawMessage(part), Item: item}
-	}
-	gap := seedSession(t, s, tenant.ID, []AgentSessionTranscriptPart{
-		row(0, `{"type":"start"}`, false),
-		row(1, `{"type":"text-start","id":"t"}`, false),
-		row(2, `{"type":"text-delta","id":"t","delta":"hi"}`, false),
-		row(3, `{"type":"text-end","id":"t"}`, false),
-		row(5, `{"type":"finish"}`, false),
-	}, true, LegacyPartLimitReason)
-	mixed := seedSession(t, s, tenant.ID, []AgentSessionTranscriptPart{
-		row(0, `{"type":"start"}`, false),
-		row(1, `{"type":"text","id":"t","text":"hi","state":"done"}`, true),
-		row(2, `{"type":"finish"}`, false),
-	}, true, LegacyPartLimitReason)
-
-	stats, err := s.CompactAgentSessionTranscripts(ctx, TranscriptCompactionOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if stats.FlagsCleared != 0 {
-		t.Fatalf("cleared %d flags without proof of completeness: %+v", stats.FlagsCleared, stats)
-	}
-	for name, id := range map[string]string{"gap": gap, "mixed": mixed} {
-		rows := storedTranscript(t, s, id)
-		if len(rows) != 3 || string(rows[1].Part) != `{"type":"text","id":"t","text":"hi","state":"done"}` {
-			t.Fatalf("%s: compacted rows = %+v", name, rows)
-		}
-		for _, r := range rows {
-			if !r.Item || r.Partial {
-				t.Fatalf("%s: row %+v not a complete item", name, r)
-			}
-		}
-		turns, _ := s.AgentSessionTurns(ctx, id)
-		if !turns[0].TranscriptTruncated || turns[0].TruncationReason != LegacyPartLimitReason {
-			t.Fatalf("%s: flag changed: %+v", name, turns[0])
-		}
+	parts := replayedParts(t, rows)
+	if len(parts) != 1 || parts[0]["text"] != "all there" {
+		t.Fatalf("the chunks replay as %v, want one text part \"all there\"", parts)
 	}
 }
 

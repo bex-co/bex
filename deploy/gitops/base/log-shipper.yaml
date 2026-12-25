@@ -550,8 +550,7 @@ spec:
               // w2/m93 also ships Zot (bex-registry) and static-server
               // (bex-system, app.bex.co/component=static-server) under the same
               // type=platform vocabulary with closed service=zot|static-server
-              // labels. Path/prefix stay line-only (cardinality budget, ADR010);
-              // scripts/registry-migration-readiness.sh filters legacy reads.
+              // labels. Path/prefix stay line-only (cardinality budget, ADR010).
 
               discovery.relabel "platform_pods" {
                 targets = discovery.kubernetes.pods.targets
