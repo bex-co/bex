@@ -21,6 +21,12 @@ const OPENING = "Opening bex Restoring your secure session.";
 const DISCOVER = "/.well-known/openid-configuration";
 
 const secure = new Map();
+/** A key the keychain refuses, as it does all of them on a locked phone. */
+let refusedKey;
+const keychain = async (key, use) => {
+  if (key === refusedKey) throw new Error("keychain unavailable");
+  return use();
+};
 const preferences = new Map();
 const appListeners = new Set();
 const networkListeners = new Set();
@@ -149,9 +155,10 @@ const adapters = {
   "expo-linking": { useLinkingURL: () => linkingURL },
   "expo-secure-store": {
     isAvailableAsync: async () => true,
-    getItemAsync: async (key) => secure.get(key) ?? null,
-    setItemAsync: async (key, value) => void secure.set(key, value),
-    deleteItemAsync: async (key) => void secure.delete(key),
+    getItemAsync: (key) => keychain(key, () => secure.get(key) ?? null),
+    setItemAsync: (key, value) =>
+      keychain(key, () => void secure.set(key, value)),
+    deleteItemAsync: (key) => keychain(key, () => void secure.delete(key)),
   },
   "expo-crypto": {
     randomUUID: () =>
@@ -573,6 +580,7 @@ function seed({ workspace = "tea-b", document = storedDiscovery() } = {}) {
   server = newServer();
   connectivity = "online";
   secure.clear();
+  refusedKey = undefined;
   preferences.clear();
   native = [];
   push = { info: null, registered: false };
@@ -1013,6 +1021,25 @@ test("the first sign-in after a sign-out asks which account to use, after a rest
     await signOut();
     await a.finish();
     assert.equal(await signIn(a), "select_account");
+  });
+});
+
+test("a phone that cannot keep the choice of account still signs out and in", async () => {
+  seed({ workspace: null });
+  refusedKey = "bex.mobile.oauth.choose-account.v1";
+  await launched(async (a) => {
+    await a.finish();
+    const failures = [];
+    const press = async (action) => {
+      await React.act(
+        async () => void action().catch((error) => failures.push(error)),
+      );
+      return a.finish();
+    };
+    assert.equal(await press(auth.signOut), "redirect /sign-in");
+    assert.equal(await press(auth.signIn), "status of tea-a loaded");
+    assert.deepEqual(failures, []);
+    assert.equal(server.screenHint, undefined);
   });
 });
 

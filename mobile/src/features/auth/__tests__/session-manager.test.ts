@@ -165,9 +165,17 @@ describe("SessionManager", () => {
     await subject.forceRefresh().catch(() => undefined);
     expect(subject.getState().status).toBe("signedOut");
     await subject.signIn();
+    // A sign-in the app's callback completes ends the choice too.
+    await subject.signOut();
+    await subject.completeSignIn(
+      "co.bex.mobile:/oauth2redirect?code=one-time&state=bound",
+    );
+    await subject.forceRefresh().catch(() => undefined);
+    await subject.signIn();
 
-    // First sign-in, abandoned one, completed one, one after a refusal.
-    expect(transport.chooseAccount).toEqual([false, true, true, false]);
+    // First sign-in, abandoned one, completed one, one after a refusal, one
+    // after the callback's and a refusal.
+    expect(transport.chooseAccount).toEqual([false, true, true, false, false]);
   });
 
   it("establishes a session from a native OAuth callback", async () => {

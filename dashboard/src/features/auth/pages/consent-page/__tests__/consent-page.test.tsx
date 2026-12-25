@@ -343,7 +343,8 @@ describe("ConsentPage", () => {
       const buttons = html.match(/<button[^>]*>/g) ?? [];
       const own = buttons.filter((b) => !b.includes("aria-haspopup"));
       expect(own).toHaveLength(2);
-      for (const button of own) expect(button).toContain("disabled");
+      // The attribute: every button's classes say `disabled:` too.
+      for (const button of own) expect(button).toContain('disabled=""');
     });
 
     it("signs the browser out for another account", async () => {

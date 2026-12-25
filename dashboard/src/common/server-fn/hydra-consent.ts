@@ -571,11 +571,10 @@ function switchAccountURL(consent: OAuth2ConsentRequest): string | undefined {
   if (["request", "request_uri", "id_token_hint"].some((p) => params.has(p))) {
     return undefined;
   }
-  const kept = params
-    .getAll("prompt")
-    .flatMap((p) => p.split(" "))
-    .filter((p) => p === "consent");
-  params.set("prompt", ["login", ...new Set(kept)].join(" "));
+  params.set(
+    "prompt",
+    asksPrompt(consent.request_url, "consent") ? "login consent" : "login",
+  );
   // The switch is the choice.
   params.delete(SELECT_ACCOUNT_HINT.name);
   return authorize.toString();

@@ -306,12 +306,12 @@ describe("handleConsent (GET)", () => {
   describe("the account, and another one taking over", () => {
     const AUTHORIZE =
       "https://oauth.bex.co/oauth2/auth?response_type=code&client_id=bex-mobile&state=s1&nonce=n1&code_challenge=abc&code_challenge_method=S256&redirect_uri=co.bex.mobile%3A%2Foauth2redirect";
-    const viewOf = async (requestURL: string) => {
+    const viewOf = async (requestURL: string, skip_consent = true) => {
       mockUpstreams({
         lookupBody: consentRequest({
           client: {
             client_id: "bex-mobile",
-            skip_consent: true,
+            skip_consent,
             token_endpoint_auth_method: "none",
           },
           request_url: requestURL,
@@ -364,6 +364,15 @@ describe("handleConsent (GET)", () => {
         expect(view.switchAccountUrl).toBeUndefined();
       },
     );
+
+    it("shows a device login's account without a switch", async () => {
+      const view = await viewOf(
+        "https://oauth.bex.co/oauth2/device/verify?device_verifier=v&client_id=bex-mobile",
+        false, // A device login to the platform's own client shows no page.
+      );
+      expect(view.account.email).toBe("ada@example.com");
+      expect(view.switchAccountUrl).toBeUndefined();
+    });
   });
 
   describe("headless only when the code's recipient identifies the client (RFC 8252 §8.6)", () => {

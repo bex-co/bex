@@ -18,10 +18,11 @@ export function hydraAdmin(): OAuth2Api | null {
 }
 
 /** Whether the authorize request at `requestURL` carries this `prompt` value
- * (OIDC Core §3.1.2.1): `login` for a fresh sign-in, `none` for no page. */
+ * (OIDC Core §3.1.2.1): `login` for a fresh sign-in, `consent` for the page
+ * again, `none` for no page. */
 export function asksPrompt(
   requestURL: string | undefined,
-  value: "login" | "none",
+  value: "login" | "consent" | "none",
 ): boolean {
   if (!requestURL || !URL.canParse(requestURL)) return false;
   return new URL(requestURL).searchParams

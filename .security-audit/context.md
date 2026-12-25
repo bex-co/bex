@@ -2,9 +2,9 @@
 
 <!--
 The organisation context file of the vendored security-audit skill (.claude/skills/security-audit/ORG-CONTEXT-TEMPLATE.md).
-Each topic is a posture the owners accepted and recorded in .pm/DO_NOT_DO.md under its anchor: a finding whose only
-fix reverses it is an accepted residual, not open work. A packet gets at most 2 KB of topics, chosen by the words of
-its Signals: line, so keep each topic short.
+Each topic is a posture the owners accepted and recorded in .pm/DO_NOT_DO.md under its anchor, or in the ADR section
+it names: a finding whose only fix reverses it is an accepted residual, not open work. A packet gets at most 2 KB of
+topics, chosen by the words of its Signals: line, so keep each topic short.
 -->
 
 ## onbex.co is not on the Public Suffix List (#PSL)
@@ -37,3 +37,10 @@ Signals: kratos, openfga, oauth, consent, challenge
 Signals: password, privileged, cliauth, logout
 
 - Accepted divergences from Render (`.pm/DO_NOT_DO.md` `#AUTH-DECLINED`, ADR018 identity, workspaces and account): an email change applies at once and leaves the new address unverified; a password change asks for no current password (Kratos's privileged session is the step-up); the dashboard lists no per-login CLI tokens. Is the finding one of these, or a defect beside them?
+
+## The mobile app's sign-in shares the browser's session (ADR012 §8b)
+
+Signals: account_choice, select_account, screen_hint, auth_session, oauth2redirect
+
+- Accepted: Log out ends the app's session and leaves the system browser's, so whoever holds the unlocked phone can continue as the previous account without a password. The next sign-in asks which account goes on (ADR012 §8b, 2026-12-24). A `prompt=login`, a private browser session and ending the browser's session were not chosen.
+- Accepted: the callback is a private-use scheme, `co.bex.mobile:/oauth2redirect`, not an https link (ADR012 §8b). The consent page shows on every authorization (`clientIdentityAssured`). Can an app get a code without that page, or redeem one without the verifier of its own request?

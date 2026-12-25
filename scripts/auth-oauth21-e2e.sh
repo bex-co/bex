@@ -800,13 +800,14 @@ echo "-> extra/native a public client's loopback or private-use callback asks th
 JAR_NATIVE="$TMP/native.jar"
 dashboard_sign_in "$JAR_NATIVE"
 DESKTOP_REDIRECT="http://127.0.0.1:$(loopback_port)/callback"
+MOBILE_REDIRECT=co.bex.mobile:/oauth2redirect
 for target in "bex-desktop $DESKTOP_REDIRECT" "bex-desktop http://localhost:$(loopback_port)/callback" \
-  "bex-mobile co.bex.mobile:/oauth2redirect &audience=$RESOURCE"; do
+  "bex-mobile $MOBILE_REDIRECT &audience=$RESOURCE"; do
   read -r client redirect extra <<<"$target"
   final="$(agent_authorize "$client" "$redirect" "openid+offline_access+bex.read" state-native "$JAR_NATIVE" "${extra:-}")"
   expect_at "$DASH/auth/consent" "$final" "$client's authorization to $redirect did not stop at the consent page"
 done
-for target in "bex-desktop $DESKTOP_REDIRECT" "bex-mobile co.bex.mobile:/oauth2redirect &audience=$RESOURCE"; do
+for target in "bex-desktop $DESKTOP_REDIRECT" "bex-mobile $MOBILE_REDIRECT &audience=$RESOURCE"; do
   read -r client redirect extra <<<"$target"
   final="$(agent_authorize "$client" "$redirect" "openid+offline_access+bex.read" state-native "$JAR_NATIVE" "${extra:-}")"
   final="$(consent_decide approve "$JAR_NATIVE" "$redirect")"
@@ -852,7 +853,6 @@ print(a["type"], a.get("value") or "")
 '
 }
 JAR_SWITCH="$TMP/switch.jar"
-MOBILE_REDIRECT=co.bex.mobile:/oauth2redirect
 dashboard_sign_in "$JAR_SWITCH"
 final="$(agent_authorize bex-mobile "$MOBILE_REDIRECT" "openid+offline_access+bex.read" state-switch "$JAR_SWITCH" "&audience=$RESOURCE&screen_hint=select_account")"
 expect_at "$DASH/auth/consent" "$final" "screen_hint=select_account did not stop at the consent page"

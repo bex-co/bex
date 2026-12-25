@@ -75,7 +75,7 @@ Each narrows the gate; none reopens F1 or F2.
 - RFC 8628 phishing: a member who clicks Authorize on a device page someone else started grants that party a CLI token. Render's `render login` page has the same property; the device page shows the code to compare.
 - `CONSENT_CSRF_SECRET` is optional in the deployment. Without it, the CSRF token is a plain hash of the challenge and the Kratos session id, and a token computed for another session passes the CSRF check; the same-origin check and the subject check still refuse the decision. Defense in depth only.
 - The consent page labels every client "Unverified third-party app", bex's own included. That is accurate about verification and odd for bex's own apps; the screens are the owner's decision ([ADR110](ADR110-security-review-round25.md)).
-- The mobile app can sign in without the page again only through a claimed https redirect, which needs ADR012 §8b's steps (a)–(c).
+- The mobile app can sign in without the page again only through a claimed https redirect that keeps the code. The one [ADR012 §8b](ADR012-auth.md#8b-first-party-native-mobile-client-w11m2) describes bridges to the private-use scheme, so it keeps the page.
 
 ## Render parity
 
