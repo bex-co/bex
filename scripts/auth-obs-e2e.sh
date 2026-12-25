@@ -56,6 +56,8 @@ cd "$(dirname "$0")/.."
 # shellcheck source=scripts/lib/helm-isolated.sh
 . scripts/lib/helm-isolated.sh
 isolate_docker
+# shellcheck source=scripts/lib/wait-server.sh
+. scripts/lib/wait-server.sh
 
 NET=bexobs-e2e
 HYDRA=bexobs-e2e-hydra
@@ -380,7 +382,7 @@ launch "$TMP/dash.log" dashboard env VITE_KRATOS_PUBLIC_URL="$KRATOS_PUB" \
   BEX_REQUIRE_VERIFIED_EMAIL=1 BEX_IDENTITY_CLAIMS_URL="$CLAIMS_VERB" \
   yarn dev --port "$DASH_PORT"
 DASH_PGID="$LAUNCHED"
-wait_http "$DASH/auth/consent" 120 # 302-to-home counts: the route compiled
+wait_server "$DASH/auth/consent" 120 "$DASH_PGID" "$TMP/dash.log" # 302-to-home counts: the route compiled
 
 echo "-> 7/13 identities: ops operator (A) + customer (B), both verified; unverified ops admin (C)..."
 create_identity() { # email name verified(true|false) -> identity id on stdout

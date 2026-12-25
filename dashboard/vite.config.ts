@@ -16,6 +16,7 @@ import {
   buildSecurityHeaders,
 } from "./server/security-headers";
 import { graphqlCodegen } from "./server/graphql-codegen";
+import { watchLimit } from "./server/watch-limit";
 import { gaMeasurementId } from "./src/common/lib/google-analytics";
 import { SUPPORTED_LANGUAGES } from "./src/i18n/config";
 import {
@@ -280,6 +281,7 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [
+      watchLimit(),
       // First: the app imports src/graphql/, which only exists once generated.
       graphqlCodegen(),
       // Reads the client entry's static graph for the `index` chunk group.

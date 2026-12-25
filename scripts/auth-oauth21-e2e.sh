@@ -117,6 +117,8 @@ source scripts/lib/mcp-session.sh
 # shellcheck source=scripts/lib/helm-isolated.sh
 . scripts/lib/helm-isolated.sh
 isolate_docker
+# shellcheck source=scripts/lib/wait-server.sh
+. scripts/lib/wait-server.sh
 
 NET=bexoauth-e2e
 # bex's patched Hydra build (deploy/hydra, w4/m743): production's image.
@@ -338,7 +340,7 @@ else
     VITE_API_URL="http://localhost:$API_PORT/graphql" HYDRA_ADMIN_URL="$HYDRA_ADM" \
     HYDRA_PUBLIC_URL="$ISSUER" BEX_REQUIRE_VERIFIED_EMAIL=0 yarn dev --port "$DASH_PORT"
   DASH_PGID="$LAUNCHED"
-  wait_http "$DASH/auth/consent" 90 || true
+  wait_server "$DASH/auth/consent" 90 "$DASH_PGID" "$TMP/dash.log"
 fi
 
 echo "-> 5/14 RFC 9728 discovery on bex-api..."
