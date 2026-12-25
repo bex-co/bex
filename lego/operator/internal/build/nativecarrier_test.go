@@ -188,6 +188,9 @@ func TestTheCarrierStagesASocketAsAFIFO(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash unavailable")
 	}
+	if !cpCopiesSockets(t) {
+		t.Skip("this host's cp -a leaves a socket out, as macOS's does; the extract runs GNU cp, which copies it")
+	}
 	o := carrierOptions("pub")
 	end, carried := nativeStaticCarrier(o)
 	if !carried {
@@ -243,6 +246,20 @@ func bindSocket(t *testing.T, path string) {
 	must(t, syscall.Bind(fd, &syscall.SockaddrUnix{Name: short}))
 	must(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	must(t, os.Rename(short, path))
+}
+
+// cpCopiesSockets reports whether this host's cp -a copies a socket, as GNU
+// cp on the Linux the extract runs on does; macOS's cp leaves it out, so
+// the whole image's extract this test compares against holds none there.
+func cpCopiesSockets(t *testing.T) bool {
+	t.Helper()
+	dir := t.TempDir()
+	bindSocket(t, filepath.Join(dir, "in", "s"))
+	out := filepath.Join(dir, "out")
+	must(t, os.Mkdir(out, 0o755))
+	_ = exec.Command("cp", "-a", filepath.Join(dir, "in")+"/.", out+"/").Run()
+	info, err := os.Lstat(filepath.Join(out, "s"))
+	return err == nil && info.Mode()&os.ModeSocket != 0
 }
 
 // stagingScript is the shell the carrier's exec-form staging step runs.
