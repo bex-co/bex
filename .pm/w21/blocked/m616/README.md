@@ -24,6 +24,7 @@
 3. Losing the gateway node restores egress from the same set without an operator, and the connections it carried are reset rather than left hanging.
 4. Free-plan SMTP egress stays denied, and the egress meter still bills each service's outbound bytes.
 5. ADR018's Service outbound IPs row and the 2025-09-24 changelog row describe what bex does, with the evidence.
+6. bex.co's [outbound IP addresses page](https://bex.co/docs/platform/outbound-ip-addresses) describes the fixed set in all 8 of its languages. Today it describes the node addresses (w4/760). It lives in the private website repository, so pushing it needs the user's permission.
 
 ## Source + Goal linkage
 
