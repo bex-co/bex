@@ -18,16 +18,20 @@ reason phrase as a plain-text body (bex w8-routine/517,
 docs/render-artifacts/edge-headers.md).
 
 ErrorHandlerWithContext now answers every error with the empty 502,
-and the handlers' header passes on as before. A client that went away
+and the handlers' header passes on as before. It sets
+"Content-Length: 0" itself, as a handler between that flushes the
+header as it is written, which bex's edge plugin does for an answer of
+no stated length, would otherwise have the server send an empty
+chunked body. A client that went away
 keeps 499 and its text, which only the access log reads. The debug
 log still names the error, and the round trip's metrics and traces
 keep ComputeStatusCode's classes.
 ---
  pkg/proxy/fast/proxy_test.go         |   4 +-
- pkg/proxy/httputil/edgeerror_test.go | 144 +++++++++++++++++++++++++++
- pkg/proxy/httputil/proxy.go          |  15 +++
+ pkg/proxy/httputil/edgeerror_test.go | 156 +++++++++++++++++++++++++++
+ pkg/proxy/httputil/proxy.go          |  21 ++++
  pkg/proxy/httputil/proxy_test.go     |   3 +-
- 4 files changed, 164 insertions(+), 2 deletions(-)
+ 4 files changed, 182 insertions(+), 2 deletions(-)
  create mode 100644 pkg/proxy/httputil/edgeerror_test.go
 
 diff --git a/pkg/proxy/fast/proxy_test.go b/pkg/proxy/fast/proxy_test.go
@@ -47,10 +51,10 @@ index 9f04dfc..d2264e6 100644
  }
 diff --git a/pkg/proxy/httputil/edgeerror_test.go b/pkg/proxy/httputil/edgeerror_test.go
 new file mode 100644
-index 0000000..8d4cfa7
+index 0000000..f5d1d09
 --- /dev/null
 +++ b/pkg/proxy/httputil/edgeerror_test.go
-@@ -0,0 +1,144 @@
+@@ -0,0 +1,156 @@
 +package httputil
 +
 +import (
@@ -106,6 +110,9 @@ index 0000000..8d4cfa7
 +			assert.Equal(t, test.code, rec.Code)
 +			assert.Equal(t, test.body, rec.Body.String())
 +			assert.Equal(t, "1234abcd-5678-9abc", rec.Header().Get("Rndr-Id"))
++			if test.code == http.StatusBadGateway {
++				assert.Equal(t, "0", rec.Header().Get("Content-Length"))
++			}
 +		})
 +	}
 +}
@@ -114,7 +121,8 @@ index 0000000..8d4cfa7
 +// server, a backend that closes with no byte, answers a final 101 as
 +// gunicorn does, answers a status line Go cannot read, or refuses the
 +// connection gets Render's proxy's 502: no body, "Content-Length: 0" and no
-+// Content-Type.
++// Content-Type, behind a handler that flushes the header as it is written,
++// as bex's edge plugin does for an answer of no stated length.
 +func TestProxyAnswersAFailedRoundTripAsRendersProxy(t *testing.T) {
 +	const gunicorn101 = "HTTP/1.1 101 SWITCHING PROTOCOLS\r\nServer: gunicorn/19.9.0\r\nDate: Fri, 25 Dec 2026 14:10:00 GMT\r\n" +
 +		"Connection: keep-alive\r\nTransfer-Encoding: chunked\r\nContent-Type: text/html; charset=utf-8\r\n\r\n0\r\n\r\n"
@@ -149,7 +157,7 @@ index 0000000..8d4cfa7
 +			proxy := buildSingleHostProxy(backendURL, true, false, 0, http.DefaultTransport, newBufferPool())
 +			srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
 +				rw.Header().Set("Rndr-Id", "1234abcd-5678-9abc")
-+				proxy.ServeHTTP(rw, req)
++				proxy.ServeHTTP(flushingWriter{rw}, req)
 +			}))
 +			t.Cleanup(srv.Close)
 +
@@ -166,6 +174,14 @@ index 0000000..8d4cfa7
 +			assert.Equal(t, "1234abcd-5678-9abc", res.Header.Get("Rndr-Id"))
 +		})
 +	}
++}
++
++// flushingWriter flushes the header as soon as it is written.
++type flushingWriter struct{ http.ResponseWriter }
++
++func (w flushingWriter) WriteHeader(code int) {
++	w.ResponseWriter.WriteHeader(code)
++	_ = http.NewResponseController(w.ResponseWriter).Flush()
 +}
 +
 +// serveRawAnswer answers every request on ln with answer, then closes the
@@ -196,7 +212,7 @@ index 0000000..8d4cfa7
 +	}()
 +}
 diff --git a/pkg/proxy/httputil/proxy.go b/pkg/proxy/httputil/proxy.go
-index 8cc975d..5c1ed45 100644
+index 8cc975d..a56960b 100644
 --- a/pkg/proxy/httputil/proxy.go
 +++ b/pkg/proxy/httputil/proxy.go
 @@ -187,8 +187,20 @@ func ErrorHandler(w http.ResponseWriter, req *http.Request, err error) {
@@ -210,8 +226,8 @@ index 8cc975d..5c1ed45 100644
 +// follows an interim answer with bytes that are no answer reads that 502 on
 +// Render (bex w8-routine/517, docs/render-artifacts/edge-headers.md), and Go's
 +// default gives it to a refused or reset connection, a malformed answer and a
-+// timeout too. A client that went away keeps 499, which only the access log
-+// reads.
++// timeout too, with "Content-Length: 0". A client that went away keeps 499,
++// which only the access log reads.
  func ErrorHandlerWithContext(ctx context.Context, w http.ResponseWriter, err error) {
  	statusCode := ComputeStatusCode(err)
 +	if statusCode != StatusClientClosedRequest {
@@ -220,16 +236,22 @@ index 8cc975d..5c1ed45 100644
  
  	logger := log.Ctx(ctx)
  
-@@ -200,6 +212,9 @@ func ErrorHandlerWithContext(ctx context.Context, w http.ResponseWriter, err err
+@@ -199,6 +211,15 @@ func ErrorHandlerWithContext(ctx context.Context, w http.ResponseWriter, err err
+ 		logger.Debug().Err(err).Msgf("%d %s", statusCode, statusText(statusCode))
  	}
  
- 	w.WriteHeader(statusCode)
 +	if statusCode == http.StatusBadGateway {
++		// Set, not left to the server: a handler between that flushes the
++		// header as it is written, as one that streams does, would have the
++		// server send an empty chunked body.
++		w.Header().Set("Content-Length", "0")
++		w.WriteHeader(statusCode)
 +		return
 +	}
++
+ 	w.WriteHeader(statusCode)
  	if _, werr := w.Write([]byte(statusText(statusCode))); werr != nil {
  		logger.Debug().Err(werr).Msg("Error while writing status code")
- 	}
 diff --git a/pkg/proxy/httputil/proxy_test.go b/pkg/proxy/httputil/proxy_test.go
 index 398e9bf..c0ac548 100644
 --- a/pkg/proxy/httputil/proxy_test.go

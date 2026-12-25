@@ -55,9 +55,11 @@ var renderProxyErrorHeader = []string{"Date", "Content-Length", "Connection", "R
 // no byte, as uvicorn under h11 does for a final 1xx, gunicorn's final 101,
 // asked for no upgrade, uvicorn under httptools's final 102, and an app that
 // refuses the connection (docs/render-artifacts/edge-headers.md § An app's
-// interim answers). The bex.7 build fails it: Traefik's 502 "Bad Gateway"
-// and 500 "Internal Server Error", each with its phrase as the body.
-// Opt-in: needs Docker.
+// interim answers), with and without Accept-Encoding: gzip. The bex.7 build
+// fails it: Traefik's 502 "Bad Gateway" and 500 "Internal Server Error",
+// each with its phrase as the body. bex.8 fails it without an encoding: the
+// edge plugin flushes the header of an answer of no stated length, and the
+// server sent the empty 502 chunked. Opt-in: needs Docker.
 func TestFailedRoundTripsOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to read the failed round trips of the deployed Traefik build")
@@ -107,15 +109,28 @@ func TestFailedRoundTripsOnTheDeployedTraefik(t *testing.T) {
 	cfg.label, cfg.readyStatus = "refused", http.StatusBadGateway
 	refusedBase, refusedTLSBase := runEdgeTraefik(t, freePort(t), cfg)
 
-	insecure := &tls.Config{InsecureSkipVerify: true}
-	for _, ep := range []struct {
+	// A config of its own for each transport: an HTTP/2 transport adds "h2"
+	// to the NextProtos of the config it is given.
+	insecure := func() *tls.Config { return &tls.Config{InsecureSkipVerify: true} }
+	type endpoint struct {
 		name, base, refusedBase string
 		rt                      *http.Transport
-	}{
-		{"HTTPS over HTTP/1.1", tlsBase, refusedTLSBase, &http.Transport{TLSClientConfig: insecure}},
-		{"HTTPS over HTTP/2", tlsBase, refusedTLSBase, &http.Transport{TLSClientConfig: insecure, ForceAttemptHTTP2: true}},
-		{"plain HTTP", base, refusedBase, &http.Transport{}},
-	} {
+	}
+	endpoints := make([]endpoint, 0, 6)
+	// Go's client asks for gzip unless DisableCompression; curl asks for no
+	// encoding, and the compress middleware then passes the answer through
+	// unbuffered.
+	for _, gzip := range []bool{true, false} {
+		suffix := ", Accept-Encoding: gzip"
+		if !gzip {
+			suffix = ", no Accept-Encoding"
+		}
+		endpoints = append(endpoints,
+			endpoint{"HTTPS over HTTP/1.1" + suffix, tlsBase, refusedTLSBase, &http.Transport{TLSClientConfig: insecure(), DisableCompression: !gzip}},
+			endpoint{"HTTPS over HTTP/2" + suffix, tlsBase, refusedTLSBase, &http.Transport{TLSClientConfig: insecure(), ForceAttemptHTTP2: true, DisableCompression: !gzip}},
+			endpoint{"plain HTTP" + suffix, base, refusedBase, &http.Transport{DisableCompression: !gzip}})
+	}
+	for _, ep := range endpoints {
 		t.Cleanup(ep.rt.CloseIdleConnections)
 		t.Run(ep.name, func(t *testing.T) {
 			for _, probe := range []struct{ name, base, target string }{
@@ -142,6 +157,9 @@ func TestFailedRoundTripsOnTheDeployedTraefik(t *testing.T) {
 					if resp.Header.Get(name) == "" {
 						t.Errorf("%s: no %s: %v", probe.name, name, resp.Header)
 					}
+				}
+				if ep.rt.DisableCompression && resp.Header.Get("Vary") != "" {
+					t.Errorf("%s: Vary %q on a request that names no encoding", probe.name, resp.Header.Values("Vary"))
 				}
 				for name := range resp.Header {
 					if !slices.Contains(renderProxyErrorHeader, name) {
