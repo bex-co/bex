@@ -185,8 +185,8 @@ func TestARuntimeSwitchOffDockerTakesAClearInTheSamePatch(t *testing.T) {
 		{"both cleared", `"dockerfilePath":"","dockerContext":""`, ""},
 		{"path cleared", `"dockerfilePath":""`, ""},
 		{"context cleared", `"dockerContext":""`, ""},
-		{"a path kept", `"dockerfilePath":"Dockerfile"`, "dockerfile path only applies to a Dockerfile-built service"},
-		{"a context kept", `"dockerContext":"examples"`, "docker context only applies to a Dockerfile-built service"},
+		{"a path kept", `"dockerfilePath":"Dockerfile"`, "dockerfilePath only applies to a Dockerfile-built service"},
+		{"a context kept", `"dockerContext":"examples"`, "dockerContext only applies to a Dockerfile-built service"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, dryRun := range []string{"?dryRun=true", ""} {

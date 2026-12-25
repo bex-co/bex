@@ -17,6 +17,7 @@ limitations under the License.
 package apps
 
 import (
+	"cmp"
 	"context"
 	"log"
 	"strings"
@@ -60,8 +61,14 @@ import (
 // difference; it only exists so the table row has a field to own.
 type ServicePatch struct {
 	DisplayName *string
+	// DisplayNameKey is the name DisplayName was sent under where that is not
+	// displayName: Render's REST PATCH calls it name. A refusal repeats it.
+	DisplayNameKey string
 	// CacheProfile is Render's serviceDetails.cache.profile (w5/m151).
 	CacheProfile *string
+	// CacheProfileKey is DisplayNameKey for CacheProfile: cache.profile on REST,
+	// "" where the write calls it cacheProfile.
+	CacheProfileKey string
 	// Runtime is Render's serviceDetails.runtime (w5/m152).
 	Runtime *string
 	// ImageOwnerID is REST-only; Repo/Image/Branch are shared with MCP.
@@ -194,10 +201,10 @@ type servicePatchOp struct {
 // a multi-field patch does on BOTH surfaces at once.
 var servicePatchTable = []servicePatchOp{
 	{
-		fields:  []string{"DisplayName"},
+		fields:  []string{"DisplayName", "DisplayNameKey"},
 		present: func(p ServicePatch) bool { return p.DisplayName != nil },
 		check: func(ctx context.Context, s *Service, probe *appv1alpha1.App, _ string, p ServicePatch) error {
-			trimmed, err := checkDisplayName(probe, *p.DisplayName)
+			trimmed, err := checkDisplayName(probe, cmp.Or(p.DisplayNameKey, displayNameField), *p.DisplayName)
 			if err != nil {
 				return err
 			}
@@ -332,10 +339,10 @@ var servicePatchTable = []servicePatchOp{
 		},
 	},
 	{
-		fields:  []string{"CacheProfile"},
+		fields:  []string{"CacheProfile", "CacheProfileKey"},
 		present: func(p ServicePatch) bool { return p.CacheProfile != nil },
 		check: func(ctx context.Context, s *Service, probe *appv1alpha1.App, _ string, p ServicePatch) error {
-			profile, err := checkCacheProfile(probe, *p.CacheProfile)
+			profile, err := checkCacheProfile(probe, cmp.Or(p.CacheProfileKey, cacheProfileField), *p.CacheProfile)
 			if err != nil {
 				return err
 			}
@@ -633,7 +640,7 @@ var servicePatchTable = []servicePatchOp{
 			}
 			normalized, err := s.checkSubdomainPolicy(ctx, probe, *p.RenderSubdomainPolicy)
 			if err != nil {
-				return err
+				return nameSubdomainPolicy(err)
 			}
 			if effectiveSubdomainPolicy(probe.Spec.SubdomainPolicy) == normalized {
 				return nil

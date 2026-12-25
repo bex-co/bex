@@ -35,7 +35,7 @@ import (
 func TestLabelCorpus(t *testing.T) {
 	t.Parallel()
 	validationcorpus.Check(t, "label", func(c validationcorpus.Case) error {
-		label, err := CheckLabel(validationcorpus.FormTrim(c.Text()))
+		label, err := CheckLabel("name", validationcorpus.FormTrim(c.Text()))
 		if err == nil && label == "" {
 			return errors.New("blank")
 		}

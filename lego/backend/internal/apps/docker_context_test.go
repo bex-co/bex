@@ -179,8 +179,8 @@ func TestRESTPatchDockerContext(t *testing.T) {
 
 	for _, tc := range []struct{ name, body, want string }{
 		{"web", `{"serviceDetails":{"envSpecificDetails":{"dockerContext":"../x"}}}`, "must not contain a '..' component"},
-		{"native", `{"serviceDetails":{"envSpecificDetails":{"dockerContext":"ctx"}}}`, "docker context"},
-		{"image", `{"serviceDetails":{"envSpecificDetails":{"dockerContext":"ctx"}}}`, "docker context"},
+		{"native", `{"serviceDetails":{"envSpecificDetails":{"dockerContext":"ctx"}}}`, "dockerContext only applies to"},
+		{"image", `{"serviceDetails":{"envSpecificDetails":{"dockerContext":"ctx"}}}`, "dockerContext only applies to"},
 	} {
 		rec := serveRESTStrict(t, svc, http.MethodPatch, "/v1/services/"+tc.name, tc.body)
 		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), tc.want) {

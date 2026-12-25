@@ -288,6 +288,22 @@ describe("refusalReason", () => {
     );
   });
 
+  // w34-routine/599: "HealthCheckPath" is no field, on the form or on the API.
+  it.each([
+    [
+      "bad request: healthCheckPath must start with /",
+      "healthCheckPath must start with /",
+    ],
+    ["bad request: cidrs[0] is null", "cidrs[0] is null"],
+    [
+      "shop.example.com is already in use by another service",
+      "Shop.example.com is already in use by another service",
+    ],
+    ["bad request: schedule is required", "Schedule is required"],
+  ])("keeps a field name's spelling: %s", (message, shown) => {
+    expect(refusalReason(uncodedGraphQLError(message))).toBe(shown);
+  });
+
   it("reads the first error of a combined GraphQL response", () => {
     const err = new CombinedGraphQLErrors(
       { data: null, errors: [{ message: "boss@x.com is already a member" }] },

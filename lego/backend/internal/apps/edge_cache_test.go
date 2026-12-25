@@ -86,13 +86,13 @@ func TestRESTCacheProfileRefusesWhatRenderRefuses(t *testing.T) {
 		name, tier, typ, profile, want string
 		mcpSchemaEnumRefusal           bool
 	}{
-		{"a free web service", "free", "", appv1alpha1.CacheProfileStatic, "not available for free web services", false},
+		{"a free web service", "free", "", appv1alpha1.CacheProfileStatic, "must be no-cache: edge caching is not available for free web services", false},
 		{"a background worker (origin-controlled)", "standard", appv1alpha1.TypeBackgroundWorker, appv1alpha1.CacheProfileStatic, "only for web services", false},
 		{"a static site (no-cache)", "free", appv1alpha1.TypeStaticSite, appv1alpha1.CacheProfileNone, "only for web services", false},
 		{"a private service (no-cache)", "standard", appv1alpha1.TypePrivateService, appv1alpha1.CacheProfileNone, "only for web services", false},
 		{"a background worker (no-cache)", "standard", appv1alpha1.TypeBackgroundWorker, appv1alpha1.CacheProfileNone, "only for web services", false},
 		{"a cron job (no-cache)", "standard", appv1alpha1.TypeCronJob, appv1alpha1.CacheProfileNone, "only for web services", false},
-		{"an unknown profile", "standard", "", "aggressive", "cache.profile must be one of", true},
+		{"an unknown profile", "standard", "", "aggressive", "must be one of", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			app := cacheApp("web", tc.tier, tc.typ)

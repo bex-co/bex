@@ -121,7 +121,7 @@ func TestRESTPatchRejectsBeforeApplyingAnyField(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("PATCH = %d, want 400: %s", rec.Code, rec.Body)
 	}
-	if !strings.Contains(rec.Body.String(), "health check path must start with /") {
+	if !strings.Contains(rec.Body.String(), "healthCheckPath must start with /") {
 		t.Errorf("body = %s, want the existing health-path message", rec.Body)
 	}
 	after := getApp(t, cl, "web")
@@ -143,7 +143,7 @@ func TestMCPUpdateServiceRejectsBeforeApplyingAnyField(t *testing.T) {
 		"serviceId": "web", "displayName": "Renamed", "healthCheckPath": "not-a-path",
 	})
 
-	if !strings.Contains(msg, "health check path must start with /") {
+	if !strings.Contains(msg, "healthCheckPath must start with /") {
 		t.Errorf("error = %q, want the health-path refusal", msg)
 	}
 	if got := getApp(t, svc.Client, "web").Spec.DisplayName; got != before {

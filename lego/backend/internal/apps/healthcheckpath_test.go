@@ -282,7 +282,7 @@ func TestCreateRejectsNonSlashHealthCheckPathBeforePersisting(t *testing.T) {
 	body := `{"name":"web","image":{"imagePath":"nginx:v1"},"serviceDetails":{"healthCheckPath":"missing-slash"}}`
 	rec := httptest.NewRecorder()
 	validated(t, mux).ServeHTTP(rec, httptest.NewRequest("POST", "/v1/services", strings.NewReader(body)))
-	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "health check path must start with /") {
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "healthCheckPath must start with /") {
 		t.Fatalf("create => 400 naming the path rule, got %d: %s", rec.Code, rec.Body)
 	}
 	var apps appv1alpha1.AppList
@@ -328,7 +328,7 @@ func TestValidateBlueprintLocatesNonSlashHealthCheckPath(t *testing.T) {
 	if e.Line == nil || *e.Line != 8 || e.Column == nil || *e.Column != 22 {
 		t.Errorf("location = %v:%v, want 8:22", e.Line, e.Column)
 	}
-	if !strings.Contains(e.Error, "health check path must start with /") || strings.Contains(e.Error, "bad request") {
+	if !strings.Contains(e.Error, "healthCheckPath must start with /") || strings.Contains(e.Error, "bad request") {
 		t.Errorf("error = %q", e.Error)
 	}
 }

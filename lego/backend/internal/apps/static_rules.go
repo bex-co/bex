@@ -74,30 +74,36 @@ func orderCreateRoutes(in []prioritizedRoute) ([]StaticRouteView, error) {
 // recomputing the ids of the list it is applied to: the fresh one inside the
 // patch, so a concurrent edit is never overwritten.
 
+// What requireStaticSite says of a route or header write on another type.
+const (
+	routesStaticOnly  = "routes apply only to a static site"
+	headersStaticOnly = "headers apply only to a static site"
+)
+
 // authorizeStaticSiteEdit authorizes a static-site rule write under deferred
 // allowed-write audit and verifies the target is a static_site.
-func (s *Service) authorizeStaticSiteEdit(ctx context.Context, name string) (*appv1alpha1.App, error) {
+func (s *Service) authorizeStaticSiteEdit(ctx context.Context, name, rule string) (*appv1alpha1.App, error) {
 	// Routes and headers are content/security mutations (round-5 finding 11).
 	a, err := s.AuthorizeApp(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, name)
 	if err != nil {
 		return nil, err
 	}
-	return requireStaticSiteApp(a, name)
+	return requireStaticSiteApp(a, name, rule)
 }
 
 // authorizeStaticSiteEditAs is authorizeStaticSiteEdit with the audit verb
 // named by the caller, for an adapter head that reaches the seam through a
 // closure (see authorizeMoveRoute).
-func (s *Service) authorizeStaticSiteEditAs(ctx context.Context, verb, name string) (*appv1alpha1.App, error) {
+func (s *Service) authorizeStaticSiteEditAs(ctx context.Context, verb, name, rule string) (*appv1alpha1.App, error) {
 	a, err := s.AuthorizeAppAs(core.WithDeferredAllowedWriteAudit(ctx), verb, core.RelCanCreate, name)
 	if err != nil {
 		return nil, err
 	}
-	return requireStaticSiteApp(a, name)
+	return requireStaticSiteApp(a, name, rule)
 }
 
-func requireStaticSiteApp(a *appv1alpha1.App, name string) (*appv1alpha1.App, error) {
-	if err := requireStaticSite(a, name); err != nil {
+func requireStaticSiteApp(a *appv1alpha1.App, name, rule string) (*appv1alpha1.App, error) {
+	if err := requireStaticSite(a, name, rule); err != nil {
 		return nil, err
 	}
 	return a, nil
@@ -110,7 +116,7 @@ func requireStaticSiteApp(a *appv1alpha1.App, name string) (*appv1alpha1.App, er
 // authorized caller. The verb is explicit so the denial audits as the
 // MoveRoute call recorded.
 func (s *Service) authorizeMoveRoute(ctx context.Context, name string) error {
-	_, err := s.authorizeStaticSiteEditAs(ctx, "apps.MoveRoute", name)
+	_, err := s.authorizeStaticSiteEditAs(ctx, "apps.MoveRoute", name, routesStaticOnly)
 	return err
 }
 
@@ -120,7 +126,11 @@ func (s *Service) authorizeMoveRoute(ctx context.Context, name string) error {
 // each other, bypass list limits, or emit an allowed audit row on a refused or
 // no-op retry.
 func (s *Service) editStaticRules(ctx context.Context, name, verb string, mutate func(*appv1alpha1.App) error) error {
-	a, err := s.authorizeStaticSiteEdit(ctx, name)
+	rule := routesStaticOnly
+	if verb == core.AuditVerbSetHeaders {
+		rule = headersStaticOnly
+	}
+	a, err := s.authorizeStaticSiteEdit(ctx, name, rule)
 	if err != nil {
 		return err
 	}

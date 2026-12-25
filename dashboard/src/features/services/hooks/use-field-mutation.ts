@@ -26,7 +26,7 @@ import {
  * which is longer than the code it replaces.
  *
  * `keys.error` is the fallback, not the message: when the server refused with a
- * reason of its own ("health check path must start with /") that reason is what
+ * reason of its own ("healthCheckPath must start with /") that reason is what
  * the user sees, since it is the only thing that says what to fix (w6/037; see
  * `mutationErrorMessage` for when the generic copy applies).
  */

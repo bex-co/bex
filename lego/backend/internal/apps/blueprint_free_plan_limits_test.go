@@ -58,7 +58,7 @@ var freePlanLimitCells = []struct {
 }{
 	{"numInstances", "    numInstances: 2\n", "the free plan is limited to 1"},
 	{"scaling", "    scaling:\n      minInstances: 1\n      maxInstances: 3\n      targetCPUPercent: 70\n", "autoscaling requires a paid compute plan"},
-	{"preDeployCommand", "    preDeployCommand: ./migrate\n", "pre-deploy command is available only for paid"},
+	{"preDeployCommand", "    preDeployCommand: ./migrate\n", "preDeployCommand is available only for paid"},
 	{"maintenanceMode on", "    maintenanceMode:\n      enabled: true\n", "maintenanceMode requires a paid web service plan"},
 	{"maintenance page URL", "    maintenanceMode:\n      enabled: false\n      uri: " + maintenancePage + "\n", "maintenanceMode requires a paid web service plan"},
 }

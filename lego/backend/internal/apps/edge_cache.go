@@ -60,27 +60,33 @@ func viewSavedCacheProfile(a *appv1alpha1.App, svcType string) string {
 	return cacheProfileForTier(svcType, a.Spec.Tier, a.Spec.CacheProfile)
 }
 
+// cacheProfileField is the profile's name on MCP, and on GraphQL's Service.
+// REST nests it as cache.profile (ServicePatch.CacheProfileKey).
+const cacheProfileField = "cacheProfile"
+
 func freeTier(tier string) bool { return tier == "" || tier == "free" }
 
 // checkCacheProfile normalizes profile (Render's default no-cache is stored as
 // unset, so setting it is no change) and refuses what Render refuses: an
 // unknown profile, caching on a type other than a web service, and caching on
 // a free web service ("Edge caching is not available for free web services").
-func checkCacheProfile(a *appv1alpha1.App, profile string) (string, error) {
+// field is the name the write sent the profile as, for the refusal.
+func checkCacheProfile(a *appv1alpha1.App, field, profile string) (string, error) {
 	switch profile {
 	case appv1alpha1.CacheProfileNone, appv1alpha1.CacheProfileStatic, appv1alpha1.CacheProfileAll:
 	default:
-		return "", fmt.Errorf("%w: cache.profile must be one of %s, %s, %s", core.ErrBadRequest,
+		return "", fmt.Errorf("%w: %s must be one of %s, %s, %s", core.ErrBadRequest, field,
 			appv1alpha1.CacheProfileNone, appv1alpha1.CacheProfileStatic, appv1alpha1.CacheProfileAll)
 	}
 	if t := a.Spec.Type; t != "" && t != appv1alpha1.TypeWebService {
-		return "", fmt.Errorf("%w: edge caching is available only for web services", core.ErrBadRequest)
+		return "", fmt.Errorf("%w: %s is available only for web services", core.ErrBadRequest, field)
 	}
 	if profile == appv1alpha1.CacheProfileNone {
 		return "", nil
 	}
 	if freeTier(a.Spec.Tier) {
-		return "", fmt.Errorf("%w: edge caching is not available for free web services; choose a paid plan first", core.ErrBadRequest)
+		return "", fmt.Errorf("%w: %s must be %s: edge caching is not available for free web services; choose a paid plan first",
+			core.ErrBadRequest, field, appv1alpha1.CacheProfileNone)
 	}
 	return profile, nil
 }
@@ -106,7 +112,7 @@ func (s *Service) SetCacheProfile(ctx context.Context, name, profile string) (Ap
 	if err != nil {
 		return AppView{}, err
 	}
-	profile, err = checkCacheProfile(a, profile)
+	profile, err = checkCacheProfile(a, cacheProfileField, profile)
 	if err != nil {
 		return AppView{}, err
 	}

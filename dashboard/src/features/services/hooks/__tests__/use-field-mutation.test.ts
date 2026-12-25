@@ -78,15 +78,21 @@ describe("useFieldMutation", () => {
   });
 
   // w6/037: the backend answers a bad Health Check Path with "bad request:
-  // health check path must start with /" — the only text that says what to
+  // healthCheckPath must start with /" — the only text that says what to
   // fix. Every one of these hooks used to discard it for its own generic copy.
   it("shows the server's own reason when the server refused", async () => {
-    const mutate = vi.fn().mockRejectedValue(
-      new CombinedGraphQLErrors(
-        { errors: [{ message: "bad request: health check path must start with /" }] },
-        [{ message: "bad request: health check path must start with /" }],
-      ),
-    );
+    const mutate = vi
+      .fn()
+      .mockRejectedValue(
+        new CombinedGraphQLErrors(
+          {
+            errors: [
+              { message: "bad request: healthCheckPath must start with /" },
+            ],
+          },
+          [{ message: "bad request: healthCheckPath must start with /" }],
+        ),
+      );
     const { result } = setup(mutate);
 
     await act(async () => {
@@ -94,7 +100,7 @@ describe("useFieldMutation", () => {
     });
 
     expect(toastError).toHaveBeenCalledWith(
-      "Health check path must start with /",
+      "healthCheckPath must start with /",
     );
   });
 

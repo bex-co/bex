@@ -95,7 +95,7 @@ func TestGraphQLUpdateSourceStaticSiteValidationRefusals(t *testing.T) {
 		{
 			name:  "startCommand refused on static site",
 			query: `mutation { setRepo(id: "site", repo: "https://github.com/acme/docs", branch: "main", startCommand: "npm start", publishPath: "dist", deploy: true) { id } }`,
-			want:  "start command is not applicable",
+			want:  "startCommand is not applicable",
 		},
 		{
 			name:  "empty publishPath refused",
@@ -105,7 +105,7 @@ func TestGraphQLUpdateSourceStaticSiteValidationRefusals(t *testing.T) {
 		{
 			name:  "command refused on static site",
 			query: `mutation { setRepo(id: "site", repo: "https://github.com/acme/docs", branch: "main", command: "echo hi", deploy: true) { id } }`,
-			want:  "not a cron_job",
+			want:  "command applies only to a cron job",
 		},
 	}
 	for _, tc := range cases {
@@ -322,7 +322,7 @@ func TestGraphQLUpdateSourceValidationRejectsConflictingOrInvalidFields(t *testi
 	}{
 		{"unknown runtime", `mutation { setRepo(id: "web", repo: "https://github.com/acme/a", runtime: "cobol", deploy: true) { id } }`, "runtime must be one of"},
 		{"native missing commands", `mutation { setRepo(id: "web", repo: "https://github.com/acme/a", runtime: "node", deploy: true) { id } }`, "requires startCommand"},
-		{"publishPath on web", `mutation { setRepo(id: "web", repo: "https://github.com/acme/a", publishPath: "dist", deploy: true) { id } }`, "static_site"},
+		{"publishPath on web", `mutation { setRepo(id: "web", repo: "https://github.com/acme/a", publishPath: "dist", deploy: true) { id } }`, "publishPath applies only to a static site"},
 		{"both startCommand and command", `mutation { setRepo(id: "web", repo: "https://github.com/acme/a", startCommand: "a", command: "b", deploy: true) { id } }`, "cannot set both startCommand and command"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

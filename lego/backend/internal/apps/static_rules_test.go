@@ -151,7 +151,7 @@ func TestStaticHeaderSingleRuleOperations(t *testing.T) {
 
 // Render documents list-routes and list-headers for "a particular service",
 // with no 400 among their answers, and Render's SDK walks both for every
-// service. A non-static service answered 400 "is not a static_site" (w22/075);
+// service. A non-static service answered them 400 (w22/075);
 // it now lists no rules on REST and MCP, even with rules left on its spec,
 // which apply only to a static_site. The writes stay refused.
 func TestNonStaticServiceListsNoEdgeRules(t *testing.T) {
@@ -185,7 +185,7 @@ func TestNonStaticServiceListsNoEdgeRules(t *testing.T) {
 				if write[0] == http.MethodPut {
 					body = "[" + body + "]"
 				}
-				if rec := do(write[0], write[1], body); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "is not a static_site") {
+				if rec := do(write[0], write[1], body); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), strings.TrimPrefix(write[1], "/")+" apply only to a static site") {
 					t.Errorf("%s %s = %d %s, want the 400 refusal", write[0], write[1], rec.Code, rec.Body.String())
 				}
 			}
@@ -1308,8 +1308,16 @@ func TestStaticWriteRequiresStaticSiteBeforePayloadValidation(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			assertStaticOnly := func(label string, msg string) {
 				t.Helper()
-				if !strings.Contains(msg, "static_site") {
-					t.Errorf("%s error = %q, want static_site-only error before payload validation", label, msg)
+				// The refusal names what the write sent (w34-routine/599).
+				want := "routes apply only to a static site"
+				switch lower := strings.ToLower(label); {
+				case strings.Contains(lower, "headers"):
+					want = "headers apply only to a static site"
+				case strings.Contains(lower, "publishpath"):
+					want = "publishPath applies only to a static site"
+				}
+				if !strings.Contains(msg, want) {
+					t.Errorf("%s error = %q, want %q before payload validation", label, msg, want)
 				}
 			}
 

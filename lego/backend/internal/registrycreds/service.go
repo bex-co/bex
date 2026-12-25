@@ -331,7 +331,7 @@ func normalizeCreateCredential(req CreateRequest) (CreateRequest, error) {
 	}
 	if req.Name == "" {
 		req.Name = scope.name()
-	} else if req.Name, err = core.CheckLabel(req.Name); err != nil { // a supplied name only; the fallback is not capped (w4/483)
+	} else if req.Name, err = core.CheckLabel("name", req.Name); err != nil { // a supplied name only; the fallback is not capped (w4/483)
 		return CreateRequest{}, err
 	}
 	if err := validateCredentialFields(req.Host, req.Username, req.Secret); err != nil {
@@ -402,7 +402,7 @@ func (s *Service) Update(ctx context.Context, id string, req UpdateRequest) (Cre
 			return CredentialView{}, fmt.Errorf("%w: name cannot be empty", core.ErrBadRequest)
 		}
 		var err error
-		if name, err = core.CheckLabel(name); err != nil {
+		if name, err = core.CheckLabel("name", name); err != nil {
 			return CredentialView{}, err
 		}
 	}

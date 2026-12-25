@@ -17,7 +17,9 @@ limitations under the License.
 package apps
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/url"
@@ -54,7 +56,7 @@ import (
 // its CLI refuses --health-check-path on every type but web_service (w8/406). A
 // Blueprint drops the path instead (blueprintDropsHealthCheckPath).
 func errHealthCheckPathNotApplicable(svcType string) error {
-	return fmt.Errorf("%w: health check path is not applicable to a %s; only a web_service has an HTTP health check", core.ErrBadRequest, svcType)
+	return fmt.Errorf("%w: healthCheckPath is not applicable to a %s; only a web_service has an HTTP health check", core.ErrBadRequest, svcType)
 }
 
 // preDeployCommandApplies: cron jobs and static sites run no pre-deploy phase.
@@ -63,13 +65,13 @@ func preDeployCommandApplies(svcType string) bool {
 }
 
 func errPreDeployCommandNotApplicable(svcType string) error {
-	return fmt.Errorf("%w: a pre-deploy command does not apply to a %s", core.ErrBadRequest, svcType)
+	return fmt.Errorf("%w: preDeployCommand does not apply to a %s", core.ErrBadRequest, svcType)
 }
 
 // errPreDeployCommandFreePlan is Render's rule: "The pre-deploy command is
 // available for paid web services, private services, and background workers"
 // (render.com/docs/deploys; w8/m131).
-var errPreDeployCommandFreePlan = fmt.Errorf("%w: pre-deploy command is available only for paid web services, private services, and background workers; choose a paid plan first", core.ErrBadRequest)
+var errPreDeployCommandFreePlan = fmt.Errorf("%w: preDeployCommand is available only for paid web services, private services, and background workers; choose a paid plan first", core.ErrBadRequest)
 
 // checkPreDeployPlan refuses a non-empty pre-deploy command on the free tier.
 // An empty command clears the step and is allowed on any plan, so a free
@@ -108,8 +110,18 @@ func errCronFieldNotApplicable(field, svcType string) error {
 	return core.NewBadRequestError("FIELD_NOT_APPLICABLE", msg, map[string]any{"field": field})
 }
 
-func errStartCommandNotApplicable(svcType string) error {
-	return fmt.Errorf("%w: start command is not applicable to a %s", core.ErrBadRequest, svcType)
+// startCommandField is the name req's start command was sent under.
+func (req CreateRequest) startCommandField() string {
+	if req.startIsDockerCommand {
+		return startCommandKeyDocker
+	}
+	return startCommandKeyNative
+}
+
+// errStartCommandNotApplicable names the start command as the write sent it
+// (field): startCommand, or a Docker or image build's dockerCommand.
+func errStartCommandNotApplicable(field, svcType string) error {
+	return fmt.Errorf("%w: %s is not applicable to a %s", core.ErrBadRequest, field, svcType)
 }
 
 // The platform subdomain and the inbound IP allowlist (a Traefik middleware on
@@ -203,33 +215,33 @@ const maxHealthCheckPathLen = 2048
 // HTTP origin-form request target rooted at "/".
 func normalizeHealthCheckPath(path string) (string, error) {
 	if strings.ContainsFunc(path, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
-		return "", fmt.Errorf("%w: health check path must not contain control characters", core.ErrBadRequest)
+		return "", fmt.Errorf("%w: healthCheckPath must not contain control characters", core.ErrBadRequest)
 	}
 	trimmed := strings.TrimSpace(path)
 	if trimmed == "" {
 		return "", nil
 	}
 	if !strings.HasPrefix(trimmed, "/") {
-		return "", fmt.Errorf("%w: health check path must start with /", core.ErrBadRequest)
+		return "", fmt.Errorf("%w: healthCheckPath must start with /", core.ErrBadRequest)
 	}
 	if strings.HasPrefix(trimmed, "//") {
-		return "", fmt.Errorf("%w: health check path must be a relative path, not a scheme-relative URL", core.ErrBadRequest)
+		return "", fmt.Errorf("%w: healthCheckPath must be a relative path, not a scheme-relative URL", core.ErrBadRequest)
 	}
 	if len(trimmed) > maxHealthCheckPathLen {
-		return "", fmt.Errorf("%w: health check path must not exceed %d bytes", core.ErrBadRequest, maxHealthCheckPathLen)
+		return "", fmt.Errorf("%w: healthCheckPath must not exceed %d bytes", core.ErrBadRequest, maxHealthCheckPathLen)
 	}
 	if strings.ContainsFunc(trimmed, func(r rune) bool { return r <= 0x20 || r == 0x7f || unicode.IsSpace(r) }) {
-		return "", fmt.Errorf("%w: health check path must not contain whitespace or control characters", core.ErrBadRequest)
+		return "", fmt.Errorf("%w: healthCheckPath must not contain whitespace or control characters", core.ErrBadRequest)
 	}
 	if strings.Contains(trimmed, "#") {
-		return "", fmt.Errorf("%w: health check path must not contain a # fragment", core.ErrBadRequest)
+		return "", fmt.Errorf("%w: healthCheckPath must not contain a # fragment", core.ErrBadRequest)
 	}
 	u, err := url.ParseRequestURI(trimmed)
 	if err != nil || u.Scheme != "" || u.Host != "" || u.User != nil || u.Opaque != "" {
-		return "", fmt.Errorf("%w: health check path must be a valid URL path", core.ErrBadRequest)
+		return "", fmt.Errorf("%w: healthCheckPath must be a valid URL path", core.ErrBadRequest)
 	}
 	if _, err := url.QueryUnescape(u.RawQuery); err != nil {
-		return "", fmt.Errorf("%w: health check path must have a valid query string", core.ErrBadRequest)
+		return "", fmt.Errorf("%w: healthCheckPath must have a valid query string", core.ErrBadRequest)
 	}
 	return trimmed, nil
 }
@@ -271,7 +283,7 @@ func (s *Service) checkRootDir(ctx context.Context, a *appv1alpha1.App, name, ro
 	if rootDir == viewRootDir(a.Spec) {
 		return false, nil
 	}
-	if err := requireRepoBacked(a, name, "root directory only applies to build-from-git"); err != nil {
+	if err := requireRepoBacked(a, name, "rootDir only applies to build-from-git"); err != nil {
 		return false, err
 	}
 	if problem := store.RootDirProblem(rootDir); problem != "" {
@@ -334,7 +346,7 @@ func (s *Service) checkDockerfilePath(ctx context.Context, a *appv1alpha1.App, n
 	if sameDockerfilePath(a.Spec, dockerfilePath) {
 		return a.Spec.DockerfilePath, false, nil
 	}
-	if err := s.checkDockerBuildSetting(ctx, a, name, "dockerfile path"); err != nil {
+	if err := s.checkDockerBuildSetting(ctx, a, name, "dockerfilePath"); err != nil {
 		return "", false, err
 	}
 	if err := checkRepoPath("dockerfilePath", dockerfilePath); err != nil {
@@ -398,7 +410,7 @@ func (s *Service) checkDockerContext(ctx context.Context, a *appv1alpha1.App, na
 	} else if storedDockerContext(a.Spec.RootDir, dockerContext) == a.Spec.DockerContext {
 		return dockerContext, false, nil
 	}
-	if err := s.checkDockerBuildSetting(ctx, a, name, "docker context"); err != nil {
+	if err := s.checkDockerBuildSetting(ctx, a, name, "dockerContext"); err != nil {
 		return "", false, err
 	}
 	if err := checkDockerContextPath("dockerContext", dockerContext); err != nil {
@@ -436,7 +448,7 @@ func checkBuildFilter(a *appv1alpha1.App, name string, filter *BuildFilterView) 
 	if prebuiltImageSource(a.Spec) && buildFilterInputIsEmpty(filter) {
 		return nil, false, nil
 	}
-	if err := requireRepoBacked(a, name, "build filters only apply to build-from-git"); err != nil {
+	if err := requireRepoBacked(a, name, "buildFilter only applies to build-from-git"); err != nil {
 		return nil, false, err
 	}
 	bf, err := normalizeBuildFilter(filter)
@@ -483,7 +495,7 @@ func (s *Service) checkCommands(ctx context.Context, a *appv1alpha1.App, buildCo
 		return err
 	}
 	if startCommand != nil && !startCommandApplies(a.Spec.Type) {
-		return errStartCommandNotApplicable(a.Spec.Type)
+		return errStartCommandNotApplicable(cmp.Or(startKey, startCommandKeyNative), a.Spec.Type)
 	}
 	if a.Spec.BuildSource != nil {
 		if buildCommand != nil && strings.TrimSpace(*buildCommand) != "" {
@@ -593,7 +605,7 @@ func errStaticSiteDockerSetting(setting string) error {
 }
 
 func checkPublishPath(a *appv1alpha1.App, name, publishPath string) error {
-	if err := requireStaticSite(a, name); err != nil {
+	if err := requireStaticSite(a, name, "publishPath applies only to a static site"); err != nil {
 		return err
 	}
 	return validatePublishPath(publishPath)
@@ -702,9 +714,20 @@ func (s *Service) hasCustomDomain(ctx context.Context, a *appv1alpha1.App) (bool
 }
 
 // errSubdomainNeedsCustomDomain refuses turning the platform subdomain off on
-// a service with no custom domain, in the words of Render's switch.
-func errSubdomainNeedsCustomDomain() error {
-	return fmt.Errorf("%w: add a custom domain before disabling the platform subdomain", core.ErrBadRequest)
+// a service with no custom domain, in the words of Render's switch. It names no
+// field: GraphQL setSubdomainPolicy takes the value as policy, and the
+// dashboard shows the sentence under its switch (w4/142).
+var errSubdomainNeedsCustomDomain = fmt.Errorf("%w: %s", core.ErrBadRequest, subdomainNeedsCustomDomain)
+
+const subdomainNeedsCustomDomain = "add a custom domain before disabling the platform subdomain"
+
+// nameSubdomainPolicy is err for a write that carries the policy under its own
+// name, renderSubdomainPolicy: a REST or MCP update, a create, a Blueprint.
+func nameSubdomainPolicy(err error) error {
+	if errors.Is(err, errSubdomainNeedsCustomDomain) {
+		return fmt.Errorf("%w: renderSubdomainPolicy cannot be disabled yet: %s", core.ErrBadRequest, subdomainNeedsCustomDomain)
+	}
+	return err
 }
 
 // checkSubdomainPolicy validates policy for a service as stored.
@@ -734,7 +757,7 @@ func checkSubdomainPolicyWith(a *appv1alpha1.App, policy string, hasCustomDomain
 			return "", err
 		}
 		if !has {
-			return "", errSubdomainNeedsCustomDomain()
+			return "", errSubdomainNeedsCustomDomain
 		}
 	}
 	return normalized, nil
@@ -745,7 +768,7 @@ func checkSubdomainPolicyWith(a *appv1alpha1.App, policy string, hasCustomDomain
 func (s *Service) checkServingDomain(ctx context.Context, a *appv1alpha1.App) error {
 	if a.Spec.SubdomainPolicy == appv1alpha1.SubdomainPolicyDisabled {
 		_, err := s.checkSubdomainPolicy(ctx, a, a.Spec.SubdomainPolicy)
-		return err
+		return nameSubdomainPolicy(err)
 	}
 	return nil
 }
@@ -758,9 +781,20 @@ func (s *Service) checkDeclaredServingDomain(a *appv1alpha1.App) error {
 		_, err := checkSubdomainPolicyWith(a, a.Spec.SubdomainPolicy, func() (bool, error) {
 			return s.specHasCustomDomain(a), nil
 		})
-		return err
+		return nameSubdomainPolicy(err)
 	}
 	return nil
+}
+
+// cronOnlyRule names whichever of a cron job's two settings a write sent.
+func cronOnlyRule(schedule, command *string) string {
+	switch {
+	case schedule != nil && command != nil:
+		return "schedule and command apply only to a cron job"
+	case command != nil:
+		return "command applies only to a cron job"
+	}
+	return "schedule applies only to a cron job"
 }
 
 func (s *Service) checkCronJob(ctx context.Context, a *appv1alpha1.App, name string, schedule, command *string) error {
@@ -781,7 +815,7 @@ func (s *Service) checkCronJob(ctx context.Context, a *appv1alpha1.App, name str
 		}
 	}
 	if a.Spec.Type != appv1alpha1.TypeCronJob {
-		return fmt.Errorf("%w: service %q is not a cron_job", core.ErrBadRequest, name)
+		return errOtherServiceType(a, name, cronOnlyRule(schedule, command))
 	}
 	if command != nil && a.Spec.BuildSource != nil {
 		return s.checkLinkedStart(ctx, a, *command, "")

@@ -1896,7 +1896,7 @@ func (s *Service) newBlueprintName(ctx context.Context, tenantID, name, repo, su
 		raw := repoName(repo)
 		base := fitBlueprintLabel(raw, "")
 		if base == "" {
-			if _, err := core.CheckLabel(raw); err != nil {
+			if _, err := core.CheckLabel("name", raw); err != nil {
 				return "", err
 			}
 			return "", errBlueprintNameTaken(raw)
@@ -3358,10 +3358,10 @@ func blueprintErrorField(message string) string {
 	if strings.Contains(message, "autoDeployTrigger") {
 		return ".autoDeployTrigger"
 	}
-	if strings.Contains(message, "health check path") {
+	if strings.Contains(message, "healthCheckPath") {
 		return ".healthCheckPath"
 	}
-	if strings.Contains(message, "pre-deploy command") {
+	if strings.Contains(message, "preDeployCommand") {
 		return ".preDeployCommand"
 	}
 	if strings.Contains(message, diskShutdownDelayRefusal) {

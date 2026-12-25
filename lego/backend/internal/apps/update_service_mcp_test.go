@@ -384,7 +384,7 @@ func TestUpdateServiceMatchesRESTPatchFieldForField(t *testing.T) {
 		{name: "runtime image on a repo", mcpArgs: map[string]any{"runtime": "image"},
 			restBody: `{"serviceDetails":{"runtime":"image"}}`, refusal: "runtime image requires image and no repo"},
 		{name: "runtime with a Dockerfile path", mcpArgs: map[string]any{"runtime": "node", "dockerfilePath": "Dockerfile"},
-			restBody: `{"serviceDetails":{"runtime":"node","envSpecificDetails":{"dockerfilePath":"Dockerfile"}}}`, refusal: "dockerfile path only applies to a Dockerfile-built service"},
+			restBody: `{"serviceDetails":{"runtime":"node","envSpecificDetails":{"dockerfilePath":"Dockerfile"}}}`, refusal: "dockerfilePath only applies to a Dockerfile-built service"},
 	}
 
 	for _, tc := range tests {

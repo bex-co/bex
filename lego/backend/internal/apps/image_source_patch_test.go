@@ -366,7 +366,7 @@ func TestSwitchedImageServiceHidesGitBuildFieldsAcrossSurfacesAndClones(t *testi
 					t.Errorf("PATCH rootDir \"\" cleared retained spec.RootDir: %q", got)
 				}
 				badRec := serveRESTStrict(t, svc, http.MethodPatch, "/v1/services/svc", `{"rootDir":"examples/hello-node"}`)
-				if badRec.Code != http.StatusBadRequest || !strings.Contains(badRec.Body.String(), "root directory only applies to build-from-git") {
+				if badRec.Code != http.StatusBadRequest || !strings.Contains(badRec.Body.String(), "rootDir only applies to build-from-git") {
 					t.Fatalf("PATCH retained rootDir on switched image service = %d: %s", badRec.Code, badRec.Body.String())
 				}
 
@@ -601,9 +601,9 @@ func TestSwitchedImageServiceEchoesSiblingBuildSettings(t *testing.T) {
 			patch ServicePatch
 			want  string
 		}{
-			{"dockerfilePath", ServicePatch{DockerfilePath: &otherPath}, "dockerfile path only applies to"},
-			{"dockerContext", ServicePatch{DockerContext: &otherCtx}, "docker context only applies to"},
-			{"buildFilter", ServicePatch{BuildFilter: &BuildFilterView{Paths: []string{"docs/**"}}}, "build filters only apply to"},
+			{"dockerfilePath", ServicePatch{DockerfilePath: &otherPath}, "dockerfilePath only applies to"},
+			{"dockerContext", ServicePatch{DockerContext: &otherCtx}, "dockerContext only applies to"},
+			{"buildFilter", ServicePatch{BuildFilter: &BuildFilterView{Paths: []string{"docs/**"}}}, "buildFilter only applies to"},
 			{"buildCommand", ServicePatch{BuildCommand: &makeCmd}, "prebuilt image services cannot declare buildCommand"},
 			{"runtime", ServicePatch{Runtime: &rtDocker}, "runtime docker requires repo and no image"},
 		} {

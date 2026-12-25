@@ -517,29 +517,37 @@ const MaxLabelLength = 100
 // w5/m153): no control characters or line separators, at most 100 code
 // points once trimmed. It returns the trimmed label. A label shaped like a
 // resource ID is accepted, as on Render (w5/m118 reversed w8/049): a lookup
-// matches an id before a name, so the label cannot shadow one.
-func CheckLabel(value string) (string, error) {
+// matches an id before a name, so the label cannot shadow one. field is the
+// name the caller sent the label as, which a refusal repeats (ADR006 § "A
+// refusal names the field").
+func CheckLabel(field, value string) (string, error) {
 	for _, c := range value {
 		if unicode.IsControl(c) || c == '\u2028' || c == '\u2029' {
-			return "", NewBadRequestError("DISPLAY_NAME_CONTROL_CHARACTER", "display name must not contain control characters or line separators", nil)
+			return "", NewBadRequestError("DISPLAY_NAME_CONTROL_CHARACTER", field+" must not contain control characters or line separators", nil)
 		}
 	}
 	value = strings.TrimSpace(value)
 	if utf8.RuneCountInString(value) > MaxLabelLength {
-		return "", NewBadRequestError("DISPLAY_NAME_TOO_LONG", fmt.Sprintf("display name must be at most %d Unicode code points", MaxLabelLength), map[string]any{"maxLength": MaxLabelLength})
+		return "", NewBadRequestError("DISPLAY_NAME_TOO_LONG", fmt.Sprintf("%s must be at most %d Unicode code points", field, MaxLabelLength), map[string]any{"maxLength": MaxLabelLength})
 	}
 	return value, nil
 }
 
 // TrimmedLabel trims value and holds what remains to CheckLabel, so a
 // whitespace-only name stays the caller's own "required" refusal rather than
-// a control-character one (w4/419). Blank returns "".
+// a control-character one (w4/419). Blank returns "". A refusal says "name",
+// what a call sends such a label as; TrimmedLabelAs takes another field's name.
 func TrimmedLabel(value string) (string, error) {
+	return TrimmedLabelAs("name", value)
+}
+
+// TrimmedLabelAs is TrimmedLabel for a label the caller sent as field.
+func TrimmedLabelAs(field, value string) (string, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
 		return "", nil
 	}
-	return CheckLabel(value)
+	return CheckLabel(field, value)
 }
 
 // CheckDatastoreName is the one check a Postgres or Key Value name passes on
@@ -547,7 +555,7 @@ func TrimmedLabel(value string) (string, error) {
 // resource's mutable label (its dpg-/red- id is the identity): it follows
 // CheckLabel and must not be empty or padded.
 func CheckDatastoreName(name string) error {
-	label, err := CheckLabel(name)
+	label, err := CheckLabel("name", name)
 	if err != nil {
 		return err
 	}

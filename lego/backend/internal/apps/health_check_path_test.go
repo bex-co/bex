@@ -69,22 +69,22 @@ func TestNormalizeHealthCheckPathValidation(t *testing.T) {
 			in   string
 			want string
 		}{
-			{"missing leading slash", "healthz", "health check path must start with /"},
-			{"absolute URL", "http://evil.com/health", "health check path must start with /"},
-			{"invalid percent escape in path", "/health%ZZ", "health check path"},
-			{"truncated percent escape", "/health%2", "health check path"},
-			{"invalid percent escape in query", "/health?q=%ZZ", "health check path"},
-			{"CRLF header injection", "/health\r\nBad: 1", "health check path"},
-			{"trailing CRLF", "/health\r\n", "health check path"},
-			{"NUL byte", "/health\x00", "health check path"},
-			{"DEL byte", "/health\x7f", "health check path"},
-			{"tab character", "/health\tcheck", "health check path"},
-			{"internal space", "/health with space", "health check path"},
-			{"unicode whitespace", "/health\u00a0check", "health check path"},
-			{"scheme-relative URL", "//evil.com/health", "health check path"},
-			{"bare double slash", "//", "health check path"},
-			{"fragment", "/health#frag", "health check path"},
-			{"over length cap", "/" + strings.Repeat("a", maxHealthCheckPathLen), "health check path"},
+			{"missing leading slash", "healthz", "healthCheckPath must start with /"},
+			{"absolute URL", "http://evil.com/health", "healthCheckPath must start with /"},
+			{"invalid percent escape in path", "/health%ZZ", "healthCheckPath must "},
+			{"truncated percent escape", "/health%2", "healthCheckPath must "},
+			{"invalid percent escape in query", "/health?q=%ZZ", "healthCheckPath must "},
+			{"CRLF header injection", "/health\r\nBad: 1", "healthCheckPath must "},
+			{"trailing CRLF", "/health\r\n", "healthCheckPath must "},
+			{"NUL byte", "/health\x00", "healthCheckPath must "},
+			{"DEL byte", "/health\x7f", "healthCheckPath must "},
+			{"tab character", "/health\tcheck", "healthCheckPath must "},
+			{"internal space", "/health with space", "healthCheckPath must "},
+			{"unicode whitespace", "/health\u00a0check", "healthCheckPath must "},
+			{"scheme-relative URL", "//evil.com/health", "healthCheckPath must "},
+			{"bare double slash", "//", "healthCheckPath must "},
+			{"fragment", "/health#frag", "healthCheckPath must "},
+			{"over length cap", "/" + strings.Repeat("a", maxHealthCheckPathLen), "healthCheckPath must "},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				got, err := normalizeHealthCheckPath(tc.in)
@@ -150,13 +150,13 @@ func TestMalformedHealthCheckPathRejectedAcrossSurfaces(t *testing.T) {
 
 			// REST POST /v1/services (create)
 			createBody := `{"name":"new-web","type":"web_service","image":{"imagePath":"nginx:1"},"serviceDetails":{"healthCheckPath":` + string(encoded) + `}}`
-			if rec := rest("POST", "/v1/services", createBody); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "health check path") {
+			if rec := rest("POST", "/v1/services", createBody); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "healthCheckPath must ") {
 				t.Errorf("REST POST create(%q) = %d %s", bad, rec.Code, rec.Body)
 			}
 
 			// REST PATCH /v1/services/{id}
 			patchBody := `{"serviceDetails":{"healthCheckPath":` + string(encoded) + `}}`
-			if rec := rest("PATCH", "/v1/services/web", patchBody); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "health check path") {
+			if rec := rest("PATCH", "/v1/services/web", patchBody); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "healthCheckPath must ") {
 				t.Errorf("REST PATCH(%q) = %d %s", bad, rec.Code, rec.Body)
 			}
 
@@ -169,7 +169,7 @@ func TestMalformedHealthCheckPathRejectedAcrossSurfaces(t *testing.T) {
 					"p": bad,
 				},
 			})
-			if len(gqlCreate.Errors) != 1 || !strings.Contains(gqlCreate.Errors[0].Message, "health check path") {
+			if len(gqlCreate.Errors) != 1 || !strings.Contains(gqlCreate.Errors[0].Message, "healthCheckPath must ") {
 				t.Errorf("GraphQL createService(%q) errors = %v", bad, gqlCreate.Errors)
 			}
 
@@ -182,7 +182,7 @@ func TestMalformedHealthCheckPathRejectedAcrossSurfaces(t *testing.T) {
 					"p": bad,
 				},
 			})
-			if len(gqlSet.Errors) != 1 || !strings.Contains(gqlSet.Errors[0].Message, "health check path") {
+			if len(gqlSet.Errors) != 1 || !strings.Contains(gqlSet.Errors[0].Message, "healthCheckPath must ") {
 				t.Errorf("GraphQL setHealthCheckPath(%q) errors = %v", bad, gqlSet.Errors)
 			}
 
@@ -202,7 +202,7 @@ func TestMalformedHealthCheckPathRejectedAcrossSurfaces(t *testing.T) {
 				t.Fatal(err)
 			}
 			body, _ := json.Marshal(res.Content)
-			if !res.IsError || !strings.Contains(string(body), "health check path") {
+			if !res.IsError || !strings.Contains(string(body), "healthCheckPath must ") {
 				t.Errorf("MCP create_web_service(%q) = %s", bad, body)
 			}
 
@@ -218,7 +218,7 @@ func TestMalformedHealthCheckPathRejectedAcrossSurfaces(t *testing.T) {
 				t.Fatal(err)
 			}
 			body, _ = json.Marshal(res.Content)
-			if !res.IsError || !strings.Contains(string(body), "health check path") {
+			if !res.IsError || !strings.Contains(string(body), "healthCheckPath must ") {
 				t.Errorf("MCP update_service(%q) = %s", bad, body)
 			}
 
@@ -233,7 +233,7 @@ func TestMalformedHealthCheckPathRejectedAcrossSurfaces(t *testing.T) {
 			} else {
 				found := false
 				for _, e := range v.Errors {
-					if strings.Contains(e.Error, "health check path") {
+					if strings.Contains(e.Error, "healthCheckPath must ") {
 						found = true
 						if e.Path == nil || !strings.HasSuffix(*e.Path, ".healthCheckPath") {
 							t.Errorf("ValidateBlueprint(%q) error path = %v, want *.healthCheckPath", bad, e.Path)
@@ -241,7 +241,7 @@ func TestMalformedHealthCheckPathRejectedAcrossSurfaces(t *testing.T) {
 					}
 				}
 				if !found {
-					t.Errorf("ValidateBlueprint(%q) errors = %+v, want health check path error", bad, v.Errors)
+					t.Errorf("ValidateBlueprint(%q) errors = %+v, want a healthCheckPath error", bad, v.Errors)
 				}
 			}
 		})

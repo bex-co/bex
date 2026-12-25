@@ -202,8 +202,8 @@ func TestAStaticSiteRefusesDockerSettingsAndStillExports(t *testing.T) {
 				if _, err := svc.Create(ctx, base); err != nil {
 					t.Fatalf("create: %v", err)
 				}
-				for field, setting := range map[string]string{"dockerContext": "docker context", "dockerfilePath": "dockerfile path"} {
-					want := setting + " is not applicable to a static_site"
+				for _, field := range []string{"dockerContext", "dockerfilePath"} {
+					want := field + " is not applicable to a static_site"
 					if msg := surface.write(t, svc, field, "sub"); !strings.Contains(msg, want) {
 						t.Fatalf("%s => %q, want the refusal %q", field, msg, want)
 					}

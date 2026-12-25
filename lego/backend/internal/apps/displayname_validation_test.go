@@ -37,8 +37,8 @@ func TestDisplayNameValidationRefusesAcrossSurfacesWithoutMutation(t *testing.T)
 	const control = "DISPLAY_NAME_CONTROL_CHARACTER"
 	const tooLong = "DISPLAY_NAME_TOO_LONG"
 	messages := map[string]string{
-		control: "display name must not contain control characters or line separators",
-		tooLong: "display name must be at most 100 Unicode code points",
+		control: " must not contain control characters or line separators",
+		tooLong: " must be at most 100 Unicode code points",
 	}
 	for _, surface := range []string{"service", "REST name", "REST displayName", "GraphQL", "MCP"} {
 		t.Run(surface, func(t *testing.T) {
@@ -48,6 +48,11 @@ func TestDisplayNameValidationRefusesAcrossSurfacesWithoutMutation(t *testing.T)
 			svc.Audit = sink
 			before := getApp(t, cl, "web")
 			call := displayNameRejectionCall(t, svc, surface)
+			// The label under the name the call sent (w34-routine/599).
+			field := "displayName"
+			if surface == "REST name" {
+				field = "name"
+			}
 			for _, tc := range []struct{ name, value, code string }{
 				{"interior newline", "first\nsecond", control},
 				{"edge newline", "\nlabel\n", control},
@@ -66,7 +71,7 @@ func TestDisplayNameValidationRefusesAcrossSurfacesWithoutMutation(t *testing.T)
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					code, message := call(t, tc.value)
-					want := messages[tc.code]
+					want := field + messages[tc.code]
 					if code != tc.code || message != want {
 						t.Fatalf("error = %q/%q, want %q/%q", code, message, tc.code, want)
 					}

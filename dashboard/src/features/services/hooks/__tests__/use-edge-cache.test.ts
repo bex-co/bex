@@ -59,7 +59,7 @@ describe("useEdgeCache", () => {
           errors: [
             {
               message:
-                "edge caching is not available for free web services; choose a paid plan first",
+                "cacheProfile must be no-cache: edge caching is not available for free web services; choose a paid plan first",
             },
           ],
         } as never),

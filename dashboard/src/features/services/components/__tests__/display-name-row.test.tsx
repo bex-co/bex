@@ -52,6 +52,31 @@ describe("DisplayNameRow", () => {
     ).toBeInTheDocument();
   });
 
+  it("refuses a label over 100 characters in the row, before the server does (w34-routine/599)", async () => {
+    const user = userEvent.setup();
+    render(
+      <DisplayNameRow serviceId="srv-1" displayName={null} name="docs-site" />,
+    );
+    await user.click(screen.getByRole("button", { name: "Edit service name" }));
+    const input = screen.getByRole("textbox", { name: "Service Name" });
+    await user.clear(input);
+    await user.click(input);
+    await user.paste("a".repeat(101));
+
+    expect(
+      screen.getByText(
+        "Enter a name of up to 100 characters, without line breaks or control characters.",
+      ),
+    ).toBeInTheDocument();
+    await user.keyboard("{Enter}");
+    expect(setDisplayName).not.toHaveBeenCalled();
+
+    await user.clear(input);
+    await user.paste("a".repeat(100));
+    await user.keyboard("{Enter}");
+    expect(setDisplayName).toHaveBeenCalledWith("srv-1", "a".repeat(100));
+  });
+
   it("clearing an already-empty label back to the id fallback is not a change", async () => {
     const user = userEvent.setup();
     render(

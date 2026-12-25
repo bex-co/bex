@@ -2769,8 +2769,9 @@ type CreateRequest struct {
 	blueprintBuildSource string
 	// startIsDockerCommand reports that StartCommand (a cron's Command) was
 	// given as Render's dockerCommand, the container command, rather than
-	// startCommand. Only a build source link reads it: a Docker or image
-	// source takes that spelling and a native one refuses it (w3/069).
+	// startCommand. A build source link reads it: a Docker or image source
+	// takes that spelling and a native one refuses it (w3/069). So does a
+	// refusal, to name the one that was sent (startCommandField).
 	startIsDockerCommand bool
 	// githubRepoID is GitHub's id for Repo when the workspace's installation
 	// grants it, read by Create's repository check (w10/m490): the row and the
@@ -4682,9 +4683,9 @@ func specFromCreate(req CreateRequest) (appv1alpha1.AppSpec, error) {
 	if refuse := dockerBuildSettingRefusal(svcType, build); refuse != nil {
 		switch {
 		case strings.TrimSpace(req.DockerfilePath) != "":
-			return appv1alpha1.AppSpec{}, refuse("dockerfile path")
+			return appv1alpha1.AppSpec{}, refuse("dockerfilePath")
 		case strings.TrimSpace(req.DockerContext) != "":
-			return appv1alpha1.AppSpec{}, refuse("docker context")
+			return appv1alpha1.AppSpec{}, refuse("dockerContext")
 		}
 	}
 	// A build command only a native build runs, refused as update refuses it
@@ -4848,7 +4849,7 @@ func validateTypeSpecificCreate(svcType string, req CreateRequest) error {
 	case len(req.IPAllowList) > 0 && !appv1alpha1.TypePubliclyRoutable(svcType):
 		return errIPAllowListNotApplicable(svcType)
 	case strings.TrimSpace(req.StartCommand) != "" && !startCommandApplies(svcType):
-		return errStartCommandNotApplicable(svcType)
+		return errStartCommandNotApplicable(req.startCommandField(), svcType)
 	// A cron job's command and schedule mean nothing to any other type, and
 	// were dropped without a word: a web service sent `command` as its Docker
 	// Command then crash-looped on the image's default (w4/424).
@@ -6971,7 +6972,7 @@ func resolveSourcePatch(a *appv1alpha1.App, patch sourcePatch) (sourceFields, er
 			if next.image != "" {
 				return sourceFields{}, errPrebuiltImageField("branch")
 			}
-			return sourceFields{}, fmt.Errorf("%w: service %q has no repo to build (branch only applies to build-from-git)", core.ErrBadRequest, a.Name)
+			return sourceFields{}, errNoRepoToBuild(a.Name, "branch only applies to build-from-git")
 		}
 	} else {
 		if patch.Branch != nil {
@@ -7622,7 +7623,7 @@ func (s *Service) setDisplayName(ctx context.Context, name, displayName string, 
 	if err != nil {
 		return AppView{}, err
 	}
-	trimmed, err := checkDisplayName(a, displayName)
+	trimmed, err := checkDisplayName(a, displayNameField, displayName)
 	if err != nil {
 		return AppView{}, err
 	}
@@ -7649,14 +7650,19 @@ func (s *Service) setDisplayName(ctx context.Context, name, displayName string, 
 	return view, nil
 }
 
+// displayNameField is the label's name on GraphQL and MCP, and bex's own on REST
+// (ServicePatch.DisplayNameKey).
+const displayNameField = "displayName"
+
 // checkDisplayName is the label a stores for value. A value that shows the
 // name a already shows is no rename and keeps a's own label, "" included: a
 // PATCH may repeat the name it read of a service that has none.
-func checkDisplayName(a *appv1alpha1.App, value string) (string, error) {
+// field is the name the write sent it as, for the refusal.
+func checkDisplayName(a *appv1alpha1.App, field, value string) (string, error) {
 	if err := core.NotFoundIfDeleting(a); err != nil {
 		return "", err
 	}
-	label, err := core.CheckLabel(value)
+	label, err := core.CheckLabel(field, value)
 	if err == nil && store.ShownServiceName(label, core.AppPublicName(a)) == core.DisplayedAppName(a) {
 		label = a.Spec.DisplayName
 	}
@@ -8550,21 +8556,33 @@ func validatePublishPath(publishPath string) error {
 	return nil
 }
 
-// requireRepoBacked refuses a build-settings verb on a service with no repo,
-// naming which setting does not apply — the sibling of requireStaticSite.
-func requireRepoBacked(a *appv1alpha1.App, name, detail string) error {
+// requireRepoBacked refuses a build-settings verb on a service with no repo.
+// rule names the setting and what it applies to — the sibling of
+// requireStaticSite.
+func requireRepoBacked(a *appv1alpha1.App, name, rule string) error {
 	if a.Spec.Repo == "" {
-		return fmt.Errorf("%w: service %q has no repo to build (%s)", core.ErrBadRequest, name, detail)
+		return errNoRepoToBuild(name, rule)
 	}
 	return nil
 }
 
+func errNoRepoToBuild(name, rule string) error {
+	return fmt.Errorf("%w: %s; service %q has no repo to build", core.ErrBadRequest, rule, name)
+}
+
+// errOtherServiceType refuses a setting on a service of a type it does not
+// apply to. rule comes first and names the setting, so a call that sent several
+// can tell which one was wrong (w34-routine/599).
+func errOtherServiceType(a *appv1alpha1.App, name, rule string) error {
+	return fmt.Errorf("%w: %s; service %q is a %s", core.ErrBadRequest, rule, name, effectiveType(a.Spec.Type))
+}
+
 // requireStaticSite returns ErrBadRequest unless a is a static_site — the edge
 // writes (routes/headers/publishPath) apply only to that type. The route and
-// header lists answer every service (w22/075).
-func requireStaticSite(a *appv1alpha1.App, name string) error {
+// header lists answer every service (w22/075). rule is errOtherServiceType's.
+func requireStaticSite(a *appv1alpha1.App, name, rule string) error {
 	if a.Spec.Type != appv1alpha1.TypeStaticSite {
-		return fmt.Errorf("%w: service %q is not a static_site", core.ErrBadRequest, name)
+		return errOtherServiceType(a, name, rule)
 	}
 	return nil
 }
@@ -8593,7 +8611,7 @@ func (s *Service) SetRoutes(ctx context.Context, name string, routes []StaticRou
 	// round-5 finding 11: routes change what the public origin serves (redirects
 	// can be off-site), so this is a content/security mutation — can_create
 	// (developer), not the can_operate a lifecycle-only contributor holds.
-	a, err := s.authorizeStaticSiteEdit(ctx, name)
+	a, err := s.authorizeStaticSiteEdit(ctx, name, routesStaticOnly)
 	if err != nil {
 		return AppView{}, err
 	}
@@ -8629,7 +8647,7 @@ func (s *Service) SetHeaders(ctx context.Context, name string, headers []StaticH
 	// round-5 finding 11: response headers are a security control (CSP, HSTS,
 	// framing) the public server emits, so require can_create (developer), not
 	// the can_operate a lifecycle-only contributor holds.
-	a, err := s.authorizeStaticSiteEdit(ctx, name)
+	a, err := s.authorizeStaticSiteEdit(ctx, name, headersStaticOnly)
 	if err != nil {
 		return AppView{}, err
 	}

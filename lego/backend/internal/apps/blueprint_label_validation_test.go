@@ -356,7 +356,7 @@ func TestDefaultBlueprintNameStaysWithinCheckLabelBounds(t *testing.T) {
 		if got == "" {
 			t.Fatalf("%s = empty, want non-empty valid label", label)
 		}
-		checked, err := core.CheckLabel(got)
+		checked, err := core.CheckLabel("name", got)
 		if err != nil {
 			t.Fatalf("%s = %q failed core.CheckLabel: %v", label, got, err)
 		}

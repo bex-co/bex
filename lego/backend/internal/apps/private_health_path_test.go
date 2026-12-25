@@ -35,7 +35,7 @@ import (
 // healthCheckPath, and its CLI refuses --health-check-path on every type but
 // web_service. A Health Check Path is a web-service setting.
 
-const notApplicableToPrivate = "health check path is not applicable to a private_service"
+const notApplicableToPrivate = "healthCheckPath is not applicable to a private_service"
 
 func privateApp(name, path string) *appv1alpha1.App {
 	app := sampleApp(name)

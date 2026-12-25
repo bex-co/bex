@@ -254,12 +254,12 @@ describe("useRecovery plan window", () => {
     [
       "RECOVERY_TARGET_BEFORE_WINDOW",
       "targetTime is before the earliest restore point (2026-11-13T12:00:00Z)",
-      "TargetTime is before the earliest restore point (2026-11-13T12:00:00Z)",
+      "targetTime is before the earliest restore point (2026-11-13T12:00:00Z)",
     ],
     [
       "RECOVERY_TARGET_TOO_RECENT",
       "targetTime is within ten minutes of now; choose a time no later than 2026-11-16T11:50:00Z",
-      "TargetTime is within ten minutes of now; choose a time no later than 2026-11-16T11:50:00Z",
+      "targetTime is within ten minutes of now; choose a time no later than 2026-11-16T11:50:00Z",
     ],
   ])("shows a %s refusal's own message", async (code, message, shown) => {
     recoverMutation.mockRejectedValue(

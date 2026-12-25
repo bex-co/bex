@@ -621,7 +621,7 @@ func TestPatchKeepsTheServicesOwnRootDir(t *testing.T) {
 		svc, cl := newService(nil, paidWebApp("web"))
 		body := strings.Replace(terraformImageUpdate, `"rootDir":""`, `"rootDir":"api"`, 1)
 		rec := patch(t, svc, body)
-		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "root directory only applies to build-from-git") {
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "rootDir only applies to build-from-git") {
 			t.Fatalf("PATCH rootDir api = %d %s, want 400 naming the root directory", rec.Code, rec.Body.String())
 		}
 		if a := getApp(t, cl, "web"); a.Spec.Image != "web:v1" || a.Spec.RootDir != "" {
@@ -653,7 +653,7 @@ func TestPatchKeepsTheServicesOwnRootDir(t *testing.T) {
 			t.Errorf("MCP update_service rootDir \"\": %s", mcpResultText(res))
 		}
 		res := callMCPTool(t, svc, "update_service", map[string]any{"serviceId": "web", "rootDir": "api"})
-		if !res.IsError || !strings.Contains(mcpResultText(res), "root directory only applies to build-from-git") {
+		if !res.IsError || !strings.Contains(mcpResultText(res), "rootDir only applies to build-from-git") {
 			t.Errorf("MCP update_service rootDir api = %s, want the refusal", mcpResultText(res))
 		}
 		if a := getApp(t, cl, "web"); a.Spec.RootDir != "" || a.Spec.RestartedAt != "" {

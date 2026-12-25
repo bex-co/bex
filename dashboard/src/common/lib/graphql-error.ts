@@ -37,7 +37,8 @@ function graphQLErrorMessage(err: unknown): string | null {
  * The server's own explanation for a refused mutation, shaped for display next
  * to the field that caused it: the transport prefixes are stripped ("bad
  * request:" and "conflict:" name an HTTP class, not anything the user can act
- * on) and the first letter is capitalized so it reads as a sentence.
+ * on) and the first letter is capitalized so it reads as a sentence, unless the
+ * reason opens with a field's name, which keeps its spelling (`refusalSentence`).
  *
  * Returns "" when there is no usable message — a transport failure, or the
  * redacted "internal error" — which is a caller's signal to fall back to its
@@ -51,11 +52,20 @@ export function refusalReason(err: unknown): string {
 }
 
 /**
+ * A field's name as bex-api spells it: camelCase or a list entry
+ * (`healthCheckPath`, `cidrs[0]`). "HealthCheckPath" is no field anywhere
+ * (w4/142, w34-routine/599). A dotted word is not taken for one: a hostname
+ * opens a refusal too.
+ */
+const OPENS_WITH_FIELD_NAME = /^[a-z]+(?:[A-Z]|\[\d)/;
+
+/**
  * refusalReason for a refusal that arrived as data rather than as an error:
  * a rollout error beside a write that stood (w4/777).
  */
 export function refusalSentence(message: string): string {
   const detail = message.replace(/^(?:bad request|conflict):\s*/i, "").trim();
+  if (OPENS_WITH_FIELD_NAME.test(detail)) return detail;
   return detail ? detail.charAt(0).toUpperCase() + detail.slice(1) : "";
 }
 

@@ -130,7 +130,7 @@ func (s *Service) ProvisionOrganizationAuditLogToken(ctx context.Context, orgID,
 	if err != nil {
 		return "", err
 	}
-	label, err = core.TrimmedLabel(label)
+	label, err = core.TrimmedLabelAs("label", label)
 	if err != nil {
 		return "", err
 	}

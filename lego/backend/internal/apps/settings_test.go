@@ -41,14 +41,14 @@ import (
 // adapters rely on (w1/m78/t001).
 func TestServicePatchTableOrderIsRESTApplicationOrder(t *testing.T) {
 	want := [][]string{
-		{"DisplayName"},
+		{"DisplayName", "DisplayNameKey"},
 		{"Repo", "Image", "ImageOwnerID", "Branch", "RegistryCredentialID"},
 		{"MaintenanceBeforeFreeDowngrade"}, // early maintenance on a free-downgrade (both surfaces)
 		{"PreDeployBeforeFreeDowngrade"},   // early pre-deploy clear on a free-downgrade (w8/m131)
 		{"Plan"},
 		{"IdleTTLSeconds"},
 		{"MaxShutdownDelaySeconds"},
-		{"CacheProfile"}, // w5/m151 — after Plan, so a paid plan in the same PATCH admits it
+		{"CacheProfile", "CacheProfileKey"}, // w5/m151 — after Plan, so a paid plan in the same PATCH admits it
 		{"RootDir"},
 		{"BuildFilter"},
 		{"AutoDeploy", "AutoDeployChecksPass"},

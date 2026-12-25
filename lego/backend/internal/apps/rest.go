@@ -1287,6 +1287,9 @@ type patchFields struct {
 	// startCommandKey is the envSpecificDetails key startCommand arrived
 	// under (ServicePatch.StartCommandKey).
 	startCommandKey string
+	// displayNameKey is "name" when displayName arrived as Render's name
+	// (ServicePatch.DisplayNameKey).
+	displayNameKey string
 }
 
 // resolveFields decodes and coalesces the wire fields into patchFields.
@@ -1407,7 +1410,7 @@ func (req patchServiceRequest) resolveFields(ctx context.Context) (patchFields, 
 	}
 	f.autoDeploy, f.autoDeployChecksPass = autoDeploy, checksPass
 	if req.Name != nil {
-		f.displayName = req.Name
+		f.displayName, f.displayNameKey = req.Name, "name"
 	}
 	return f, nil
 }
@@ -1497,7 +1500,8 @@ func (req patchServiceRequest) servicePatch(ctx context.Context) (ServicePatch, 
 // MaintenanceBeforeFreeDowngrade is armed here AND in applyServicePatch.
 func (req patchServiceRequest) toServicePatch(f patchFields, maintenanceMode *MaintenanceModeView) ServicePatch {
 	p := ServicePatch{
-		DisplayName: f.displayName,
+		DisplayName:    f.displayName,
+		DisplayNameKey: f.displayNameKey,
 		// REST-only (divergence): Render's PATCH source object. MCP's
 		// update_service carries branch/registryCredentialId but has no
 		// repo/image/imageOwnerId argument.
@@ -1532,6 +1536,7 @@ func (req patchServiceRequest) toServicePatch(f patchFields, maintenanceMode *Ma
 		RenderSubdomainPolicy:          f.renderSubdomainPolicy,
 		IPAllowList:                    f.ipAllowList,
 		CacheProfile:                   f.cacheProfile,
+		CacheProfileKey:                "cache.profile",
 		Runtime:                        f.runtime,
 		// MCP-only (divergence): NotificationsToSend,
 		// PreviewNotificationsEnabled and Autoscaling stay nil — Render's

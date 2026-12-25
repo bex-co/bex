@@ -1,4 +1,5 @@
 import { useTranslations } from "@/common/hooks/use-translations";
+import { isInvalidLabel } from "@/common/lib/utils/resource-label";
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
 import { useDisplayName } from "@/features/services/hooks/use-display-name";
 import { EditableFieldRow } from "@/features/services/components/editable-field-row";
@@ -45,6 +46,11 @@ export function DisplayNameRow({
       // Clearing an already-empty label back to the immutable-id fallback is
       // not a change; anything else that differs from the visible value is.
       dirty={(value) => value !== visible && !(value === "" && current === "")}
+      // Said here in the owner's language: the server's refusal names the API's
+      // field, displayName (w34-routine/599).
+      validate={(draft) =>
+        isInvalidLabel(draft) ? t("common.labelInvalid") : null
+      }
       // The hook publishes the saved label to every view before resolving.
       onSave={(value) => setDisplayName(serviceId, value)}
     />

@@ -119,7 +119,7 @@ func serviceNameLabel(name string) (string, error) {
 	if slugKeepsName(name) {
 		return "", nil
 	}
-	label, err := core.CheckLabel(name)
+	label, err := core.CheckLabel("name", name)
 	if err != nil {
 		return "", err
 	}

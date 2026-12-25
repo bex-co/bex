@@ -210,7 +210,7 @@ func TestRESTPatchServicePreDeployCommand(t *testing.T) {
 // free (in the same PATCH too), and a legacy free service that already carries
 // a command keeps accepting unrelated writes.
 func TestPreDeployCommandIsAPaidPlanFeature(t *testing.T) {
-	const refused = "pre-deploy command is available only for paid web services, private services, and background workers"
+	const refused = "preDeployCommand is available only for paid web services, private services, and background workers"
 	ctx := context.Background()
 	freeApp := func() *appv1alpha1.App {
 		a := repoApp("web", "https://github.com/x/mono", "main")
