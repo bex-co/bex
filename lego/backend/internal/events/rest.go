@@ -18,6 +18,7 @@ package events
 
 import (
 	"cmp"
+	"errors"
 	"net/http"
 	"net/url"
 	"time"
@@ -754,6 +755,23 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		// a non-default workspace cannot silently fall back to the caller's oldest
 		// membership. Authorization still validates membership in Service.Get.
 		ctx := core.WithWorkspace(r.Context(), r.URL.Query().Get("ownerId"))
-		return s.Get(ctx, r.PathValue("eventId"))
+		event, err := s.Get(ctx, r.PathValue("eventId"))
+		return event, restEventErr(err)
 	}, toRenderEvent))
+}
+
+// errRESTEventNotFound is REST's not-found of an event, which the composed
+// server answers in Render's words, `not found: event: <id>` (renderNotFound
+// in package api).
+var errRESTEventNotFound = core.NotFound("event")
+
+// restEventErr is Get's err on REST, where Render answers an id that is not an
+// event's as one no event has (read live 2026-12-25, w6/409): either reads as
+// errRESTEventNotFound. GraphQL and MCP keep Get's own refusals.
+func restEventErr(err error) error {
+	var coded *core.CodedError
+	if errors.As(err, &coded) && (coded.Code == EventIDInvalidCode || coded.Code == EventNotFoundCode) {
+		return errRESTEventNotFound
+	}
+	return err
 }

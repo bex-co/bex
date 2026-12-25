@@ -46,13 +46,14 @@ type notFoundAnswers map[string]func(at pathValue) (status int, msg string)
 
 // renderNotFound is what Render's REST answers when a route cannot find the
 // resource it names, read live with the reference account's Render CLI login
-// (2026-12-25, w6/390). Each id is repeated only when it is made of an id's
-// characters (core.RepeatedID, ADR006), where Render repeats any value. A key
-// with a method holds for that route; one without, for every route at or
-// under its path that the keys with a method do not answer. Render's writes
-// were not read: they take the kind's sentence. The answer reads only the
-// path, so an id another workspace holds, where a route answers it as not
-// found, reads as one nothing holds.
+// (2026-12-25, w6/390, w6/409), an id of any shape included (renderAnyIDReads).
+// Each id is repeated only when it is made of an id's characters
+// (core.RepeatedID, ADR006), where Render repeats any value. A key with a
+// method holds for that route; one without, for every route at or under its
+// path that the keys with a method do not answer. Render's writes were not
+// read: they take the kind's sentence. The answer reads only the path, so an
+// id another workspace holds, where a route answers it as not found, reads as
+// one nothing holds.
 var renderNotFound = map[string]notFoundAnswers{
 	"/v1/services/{id}": {"service": serviceNotFound},
 	"/v1/notification-settings/overrides/services/{id}": {"service": serviceNotFound},
@@ -108,6 +109,7 @@ var renderNotFound = map[string]notFoundAnswers{
 	"/v1/projects/{id}":                 {"project": kindNotFound("project", "id")},
 	"/v1/environments/{id}":             {"environment": kindNotFound("environment", "id")},
 	"/v1/disks/{diskId}":                {"disk": plainNotFound},
+	"/v1/events/{eventId}":              {"event": kindNotFound("event", "eventId")},
 }
 
 // serviceNotFound is Render's `not found: service: <id>`.

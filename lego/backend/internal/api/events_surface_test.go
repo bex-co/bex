@@ -551,11 +551,16 @@ func TestEventsAuthMatrix(t *testing.T) {
 		}
 	})
 
-	t.Run("malformed event id => 400", func(t *testing.T) {
+	// Render looks any id up and answers one that is not an event's as an
+	// event not found (w6/409).
+	t.Run("malformed event id => 404", func(t *testing.T) {
 		base := &core.Base{Client: fakeClient(eventsApp()), Namespace: "default", Authz: &fakeChecker{allow: true}}
 		h, _ := serverWith(t, base, Deps{EventStore: eventFixture(at)})
-		if code := do(t, h, "GET", "/v1/events/not-an-event", testToken, "").Code; code != http.StatusBadRequest {
-			t.Errorf("malformed event id => 400, got %d", code)
+		for id, want := range map[string]string{"not-an-event": "not found: event: not-an-event", "EVT_X": "not found: event"} {
+			res := do(t, h, "GET", "/v1/events/"+id, testToken, "")
+			if res.Code != http.StatusNotFound || !strings.Contains(res.Body.String(), `"message":"`+want+`"`) {
+				t.Errorf("malformed event id %q => %d %s, want 404 %q", id, res.Code, res.Body, want)
+			}
 		}
 	})
 

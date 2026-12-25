@@ -356,6 +356,24 @@ var renderPathParameterPatternCompatibility = map[string]map[string]string{
 	"remove-workspace-member": {"userId": renderUserIDPattern},
 }
 
+// renderAnyIDReads are the reads whose id path parameter Render's REST looks
+// up whatever its shape, keyed operationId → parameter name. Render's document
+// pins each id to its prefix, yet an id of another shape (`nonexistent`,
+// `whk-short`, `DSK_X`) reads Render's 404 for the route (renderNotFound), not
+// a refusal of its shape: read live with the reference account's Render CLI
+// login (2026-12-25, w6/409). Each read takes an operation-level copy of the
+// path item's parameter with no pattern (anyIDParameter); the path's writes,
+// whose answers were not read, keep the shared one and its pattern.
+var renderAnyIDReads = map[string]string{
+	"retrieve-webhook":     "webhookId",
+	"list-webhook-events":  "webhookId",
+	"retrieve-disk":        "diskId",
+	"retrieve-blueprint":   "blueprintId",
+	"list-blueprint-syncs": "blueprintId",
+	"retrieve-job":         "jobId",
+	"retrieve-event":       "eventId",
+}
+
 // renderQueryMaximumCompatibility raises a query parameter's declared maximum
 // for one operation, keyed operationId → parameter name → new maximum. Like the
 // maps above it may only widen: every entry must raise the pinned maximum
@@ -1177,6 +1195,10 @@ func applyRenderCompatibility(doc *openapi3.T) {
 				}
 			}
 
+			if name, ok := renderAnyIDReads[operationID]; ok {
+				anyIDParameter(item, operation, name)
+			}
+
 			remove := renderRequiredCompatibility[operationID]
 			if body, ok := renderRequestBodyExtensions[operationID]; ok && (operation.RequestBody == nil || operation.RequestBody.Value == nil) {
 				operation.RequestBody = &openapi3.RequestBodyRef{Value: openapi3.NewRequestBody().WithJSONSchema(body())}
@@ -1215,6 +1237,19 @@ func applyRenderCompatibility(doc *openapi3.T) {
 			applyRenderSchemaCompatibility(operationID, media.Schema.Value)
 		}
 	}
+}
+
+// anyIDParameter gives operation its own copy of the path item's path
+// parameter name with no pattern (renderAnyIDReads). The validator takes an
+// operation's parameter over the path item's of the same name, and the path's
+// other operations keep sharing the path item's.
+func anyIDParameter(item *openapi3.PathItem, operation *openapi3.Operation, name string) {
+	shared := item.Parameters.GetByInAndName(openapi3.ParameterInPath, name)
+	if shared == nil {
+		return
+	}
+	own := withParameterSchema(shared, func(s *openapi3.Schema) { s.Pattern = "" })
+	operation.Parameters = append(slices.Clone(operation.Parameters), &openapi3.ParameterRef{Value: own})
 }
 
 // requireNamedOwner refuses a blank `ownerId` wherever the body requires one.

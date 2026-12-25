@@ -209,10 +209,15 @@ func TestEventTypesRouteSurvivesTheRenderValidator(t *testing.T) {
 		}
 	})
 
-	t.Run("a malformed webhook id is still a validator 400", func(t *testing.T) {
-		w := requestOpenAPITest(t, h, http.MethodGet, "/v1/webhooks/not-an-id", "", "")
-		if w.Code != http.StatusBadRequest {
+	// A read looks any id up, as Render does (renderAnyIDReads, w6/409); a
+	// write's id keeps the document's pattern.
+	t.Run("a malformed webhook id is still a validator 400 on a write", func(t *testing.T) {
+		w := requestOpenAPITest(t, h, http.MethodDelete, "/v1/webhooks/not-an-id", "", "")
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `invalid path parameter \"webhookId\"`) {
 			t.Fatalf("malformed id status=%d, want the validator's 400: %s", w.Code, w.Body.String())
+		}
+		if w := requestOpenAPITest(t, h, http.MethodGet, "/v1/webhooks/not-an-id", "", ""); w.Code == http.StatusBadRequest {
+			t.Fatalf("a read of a malformed id was refused by the validator: %s", w.Body.String())
 		}
 	})
 }

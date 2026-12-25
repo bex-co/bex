@@ -340,7 +340,9 @@ func TestRenderRequestValidatorRejectsBeforeSideEffects(t *testing.T) {
 		{name: "format", method: http.MethodGet, target: "/v1/services?createdAfter=secret-format-marker", secret: "secret-format-marker"},
 		{name: "range", method: http.MethodGet, target: "/v1/services?limit=9999", secret: "9999"},
 		{name: "path pattern", method: http.MethodDelete, target: "/v1/webhooks/secret-pattern-marker", secret: "secret-pattern-marker"},
-		{name: "event path pattern", method: http.MethodGet, target: "/v1/events/secret-event-marker", secret: "secret-event-marker"},
+		// A read looks any id up, as Render does (renderAnyIDReads); a write's
+		// id keeps the document's pattern.
+		{name: "write path pattern", method: http.MethodPatch, target: "/v1/webhooks/secret-write-marker", contentType: "application/json", body: `{"name":"hook"}`, secret: "secret-write-marker"},
 		{name: "media type", method: http.MethodPost, target: "/v1/services", contentType: "text/plain", body: `{"name":"secret-media-marker"}`, secret: "secret-media-marker"},
 		{name: "unknown query", method: http.MethodGet, target: "/v1/services?secret_query=secret-query-marker", secret: "secret-query-marker"},
 		{name: "unknown body", method: http.MethodPost, target: "/v1/services", body: `{"name":"web","ownerId":"tea-a","mystery":"secret-body-marker"}`, secret: "secret-body-marker"},

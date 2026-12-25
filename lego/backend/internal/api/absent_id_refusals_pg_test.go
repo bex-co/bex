@@ -470,12 +470,13 @@ func (a renderAnswer) naming(id string) renderAnswer {
 	return renderAnswer{a.status, regexp.MustCompile(`(: | )<id>`).ReplaceAllString(a.msg, "")}
 }
 
-// TestRESTAnswersAnAbsentIDInRendersWords (w6/390): every GET Render's REST
-// was read on (live, read-only, 2026-12-25) answers a resource it cannot find
-// in Render's sentence for that route, for a well-formed id nothing holds, for
-// ids of other shapes, and for an id another workspace holds where the route
-// answers it as not found; a write takes its kind's sentence. GraphQL and MCP
-// keep the kind's name (TestAbsentIDOnRESTAndGraphQL, TestMCPAbsentIDNamesItsKind).
+// TestRESTAnswersAnAbsentIDInRendersWords (w6/390, w6/409): every GET Render's
+// REST was read on (live, read-only, 2026-12-25) answers a resource it cannot
+// find in Render's sentence for that route, for a well-formed id nothing holds,
+// for ids of other shapes, and for an id another workspace holds where the
+// route answers it as not found; a write takes its kind's sentence. GraphQL and
+// MCP keep the kind's name (TestAbsentIDOnRESTAndGraphQL,
+// TestMCPAbsentIDNamesItsKind).
 func TestRESTAnswersAnAbsentIDInRendersWords(t *testing.T) {
 	srv, own, elsewhere := absentIDServer(t, "client-1")
 	srv.HydraAdminURL = fakeHydraURL(t)
@@ -550,6 +551,7 @@ func TestRESTAnswersAnAbsentIDInRendersWords(t *testing.T) {
 		for path, want := range map[string]renderAnswer{
 			"/deploys/" + deploy:        nf("not found: deploy " + deploy + " for service " + firstServiceID),
 			"/jobs/" + job:              nf("not found: job: " + job),
+			"/jobs/nonexistent":         nf("not found: job: nonexistent"),
 			"/custom-domains/" + domain: nf("not found: custom domain: " + domain),
 			"/custom-domains/shop":      nf("not found: customdomains: shop"),
 			"/env-vars/nope":            nf("not found: nope"),
@@ -567,8 +569,9 @@ func TestRESTAnswersAnAbsentIDInRendersWords(t *testing.T) {
 			kind  ids.Kind
 			paths []string // %s is the id
 			want  renderAnswer
-			// shapes are ids of other shapes the route reads; a route whose
-			// path parameter Render's document constrains refuses them first.
+			// shapes are ids of other shapes the route reads, which Render
+			// looks up all the same, even where its document pins the id's
+			// prefix (w6/409).
 			shapes []string
 		}{
 			{ids.Postgres, []string{
@@ -582,8 +585,10 @@ func TestRESTAnswersAnAbsentIDInRendersWords(t *testing.T) {
 			{ids.EnvGroup, []string{"/v1/env-groups/%s", "/v1/env-groups/%s/env-vars/FOO", "/v1/env-groups/%s/secret-files/foo.txt"},
 				nf("not found: env group: <id>"), []string{"nonexistent", "EVG_Upper"}},
 			{ids.RegistryCredential, []string{"/v1/registrycredentials/%s"}, nf("not found"), []string{"nonexistent"}},
-			{ids.Webhook, []string{"/v1/webhooks/%s", "/v1/webhooks/%s/events"}, nf("not found: webhook: <id>"), nil},
-			{ids.Blueprint, []string{"/v1/blueprints/%s", "/v1/blueprints/%s/syncs"}, nf("not found: <id>"), nil},
+			{ids.Webhook, []string{"/v1/webhooks/%s", "/v1/webhooks/%s/events"}, nf("not found: webhook: <id>"),
+				[]string{"nonexistent", "whk-short", "WHK_X"}},
+			{ids.Blueprint, []string{"/v1/blueprints/%s", "/v1/blueprints/%s/syncs"}, nf("not found: <id>"),
+				[]string{"nonexistent", "exs-short", ids.New(ids.Blueprint)}},
 			{ids.BuildSource, []string{
 				"/v1/build-sources/%s", "/v1/build-sources/%s/builds", "/v1/build-sources/%s/builds/" + ids.New(ids.Build),
 				"/v1/build-sources/%s/env-vars", "/v1/build-sources/%s/env-vars/FOO", "/v1/build-sources/%s/secret-files",
@@ -591,8 +596,9 @@ func TestRESTAnswersAnAbsentIDInRendersWords(t *testing.T) {
 			}, nf("not found"), []string{"nonexistent"}},
 			{ids.Project, []string{"/v1/projects/%s"}, nf("not found: project: <id>"), []string{"nonexistent", "PRJ_Upper"}},
 			{ids.Environment, []string{"/v1/environments/%s"}, nf("not found: environment: <id>"), []string{"nonexistent", "EVM_Upper"}},
-			{ids.Disk, []string{"/v1/disks/%s"}, nf("not found"), nil},
+			{ids.Disk, []string{"/v1/disks/%s"}, nf("not found"), []string{"dsk-short", "DSK_X"}},
 			{ids.Disk, []string{"/v1/disks/%s/snapshots"}, nf("not found"), []string{"nonexistent"}},
+			{ids.Event, []string{"/v1/events/%s"}, nf("not found: event: <id>"), []string{"nonexistent", "EVT_X"}},
 		} {
 			absent := ids.New(tc.kind)
 			if tc.kind == ids.Blueprint {

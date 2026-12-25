@@ -433,22 +433,29 @@ func TestBlueprintIDRoutesPassTheRenderOpenAPIGate(t *testing.T) {
 		}
 	})
 
-	// The widened pattern must still be a pattern: garbage is rejected at the
-	// gate exactly as before, so this fix loosened the id shape rather than
-	// disabling path-parameter validation for these routes.
-	t.Run("garbage in the id position is still rejected by the validator", func(t *testing.T) {
+	// Render looks a Blueprint up whatever its id's shape, so a read reaches the
+	// store and 404s (renderAnyIDReads, w6/409; the composed server's text is
+	// TestRESTAnswersAnAbsentIDInRendersWords'). A write, whose answer was not
+	// read, keeps the gate: its widened pattern is still a pattern.
+	t.Run("garbage in the id position reads as not found and a write still refuses it", func(t *testing.T) {
 		for _, bad := range []string{"not-an-id", "blp-TOOSHORT", "srv-" + strings.Repeat("a", 20)} {
-			rec := blueprintRequest(t, h, http.MethodGet, "/v1/blueprints/"+bad+"?ownerId=tea-a", "")
-			if rec.Code != http.StatusBadRequest {
-				t.Errorf("GET /v1/blueprints/%s = %d, want 400 — the parameter must still be validated", bad, rec.Code)
-				continue
+			for _, path := range []string{"/v1/blueprints/" + bad, "/v1/blueprints/" + bad + "/syncs"} {
+				if rec := blueprintRequest(t, h, http.MethodGet, path+"?ownerId=tea-a", ""); rec.Code != http.StatusNotFound {
+					t.Errorf("GET %s = %d %s, want 404 as on Render", path, rec.Code, rec.Body)
+				}
 			}
-			// Asserted on the reason, not just the status: these requests also
-			// carry ownerId, so a regression that re-broke the query extension
-			// would produce a 400 for an unrelated cause and pass a bare
-			// status check.
-			if !strings.Contains(rec.Body.String(), "invalid path parameter") {
-				t.Errorf("GET /v1/blueprints/%s rejected with %s, want the path-parameter reason", bad, rec.Body)
+			for _, write := range []struct{ method, target, body string }{
+				{http.MethodPatch, "/v1/blueprints/" + bad, `{"name":"renamed","ownerId":"tea-a"}`},
+				{http.MethodDelete, "/v1/blueprints/" + bad + "?ownerId=tea-a", ""},
+			} {
+				rec := blueprintRequest(t, h, write.method, write.target, write.body)
+				// Asserted on the reason, not just the status: these requests
+				// also carry ownerId, so a regression that re-broke the query
+				// extension would produce a 400 for an unrelated cause and pass
+				// a bare status check.
+				if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `invalid path parameter \"blueprintId\"`) {
+					t.Errorf("%s %s = %d %s, want 400 invalid path parameter \"blueprintId\"", write.method, write.target, rec.Code, rec.Body)
+				}
 			}
 		}
 	})
