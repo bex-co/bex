@@ -37,6 +37,27 @@ A kubelet that renews its Lease is alive, whatever the node's status says, so th
 
 The fence never covers the control plane (etcd quorum recovers on its own path) or `bex-sandbox`, whose sandboxes ride out a 300 s node stall on purpose.
 
+## A Ready node that cannot pull images
+
+A node can stay `Ready` while its containerd pulls nothing. The fence and the MachineHealthChecks look only at `Ready`, so nothing replaces it. On 2026-12-25 `bex-tenant-0-gk6gs-2rmhl` ran 12 hours this way (w41/030). Its containerd egress chain refused the VXLAN packet around each pull, which 91d0af6df2 fixed in the tenant templates. Every DaemonSet pod on it waited in `ErrImagePull`: the egress meter, `hcloud-csi-node`, the log shipper. A tenant instance placed there could not have started. Argo's syncs wait for those DaemonSets, so no deploy rolled either.
+
+**`NodeCannotPullImages`** (critical) fires when two or more platform containers on one node have waited on a pull for 10 minutes, and another pod has pulled each of those images. Confirm it:
+
+```bash
+kubectl get pods -A -o wide --field-selector spec.nodeName=<node>   # ErrImagePull / ImagePullBackOff
+kubectl -n <namespace> describe pod <pod>                            # containerd's error, e.g. proxyconnect tcp: dial tcp 127.0.0.1:30501: i/o timeout
+ssh root@<node-ip> nft list table inet bex_containerd_egress         # tenant pools: a reject counter that keeps growing is the chain refusing containerd
+```
+
+To replace it, list its pods first. With only DaemonSet pods and `tenant-headroom` there, cordon it and delete its Machine:
+
+```bash
+kubectl cordon <node>
+kubectl -n bex-capi delete machine <machine> --wait=false   # the Machine is named like its node
+```
+
+drain-guard releases its hook at once when no App runs on the node. If one does, it moves the App first ([drain-guard](drain-guard.md)). The MachineSet then creates a replacement from the pool's current `KubeadmConfigTemplate` (on 2026-12-25 it was `Ready` with every DaemonSet pod running about two minutes after the delete). When the template itself is the cause, a replacement comes up the same way: fix the template, and let `app-cluster.yml` apply it, before you replace the node.
+
 ## If the fence is down
 
 Nothing is tainted and no Machine is stamped. A failed node's stateless services still move after 45 s. Its stateful ones wait for CAPI to replace the Machine, as before m779. A Machine created while the fence is down stays on the 10-minute joining check, which is the safe default. Restore it first:

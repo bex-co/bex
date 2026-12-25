@@ -80,9 +80,9 @@ groups:
           description: "The Argo application metrics scrape is absent or failing for 5m. Application health is unknown. Check the argocd-metrics Service/endpoints and Prometheus target argocd-applications. Runbook: docs/ADR010-observability.md#platform-gitops-delivery"
 
       # NB: the platform-namespace allowlist is repeated verbatim in the
-      # next rule (PromQL has no variables) and, negated, in
-      # TenantRegistryImagePullFailing — keep the `namespace` lists in
-      # sync when a platform namespace is added.
+      # next rule and NodeCannotPullImages (PromQL has no variables) and,
+      # negated, in TenantRegistryImagePullFailing — keep the `namespace`
+      # lists in sync when a platform namespace is added.
       - alert: PlatformPodCrashLooping
         expr: |
           max by (namespace, pod, container) (
@@ -163,6 +163,36 @@ groups:
         annotations:
           summary: "Node {{ $labels.node }} is NotReady"
           description: "A worker node has been NotReady for >5m. Debug: kubectl describe node {{ $labels.node }}; kubectl get pods -A --field-selector spec.nodeName={{ $labels.node }}"
+
+      # A node can stay Ready while its containerd pulls nothing, so
+      # NodeNotReady never fires for it (w41/030: 12 hours on 2026-12-25).
+      # The node is at fault, not the image, when another pod pulled the same
+      # image_spec (its image_id is set). Two containers, so one slow pull
+      # does not page.
+      - alert: NodeCannotPullImages
+        expr: |
+          count by (node) (
+            (
+              max by (namespace, pod, container) (
+                kube_pod_container_status_waiting_reason{
+                  reason=~"ErrImagePull|ImagePullBackOff",
+                  namespace=~"bex-system|argocd|traefik|auth|secrets|monitoring|cert-manager|cnpg-system|kube-system|bex-registry|opensandbox-system|dashboard"
+                }
+              )
+              * on (namespace, pod, container) group_left (image_spec)
+                max by (namespace, pod, container, image_spec) (kube_pod_container_info)
+              * on (namespace, pod) group_left (node)
+                max by (namespace, pod, node) (kube_pod_info{node!=""})
+            )
+            and on (image_spec)
+              count by (image_spec) (kube_pod_container_info{image_id!=""})
+          ) >= 2
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Node {{ $labels.node }} cannot pull images other nodes pulled"
+          description: "{{ $value }} platform containers on this Ready node have waited on an image pull for >10m, and each image runs elsewhere, so the node is at fault, not the image. A tenant instance placed there cannot start, and a disk cannot attach (hcloud-csi-node). Debug: kubectl get pods -A --field-selector spec.nodeName={{ $labels.node }}, then kubectl describe on one of them for containerd's error. If no tenant instance runs there, cordon it and delete its Machine so CAPI replaces it. Runbook: docs/runbooks/node-fence.md#a-ready-node-that-cannot-pull-images"
 
       # The node fence (w10/m779, docs/runbooks/node-fence.md) moves a dead
       # node's stateful services only once Hetzner confirms its server off.

@@ -1,0 +1,107 @@
+# promtool unit tests for NodeCannotPullImages (w41/030).
+# Run: promtool test rules node_image_pull_alerts_test.yml (alerting_rules.yml alongside).
+rule_files:
+  - alerting_rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  # Production's 2026-12-25 shape: on node-a two DaemonSet containers wait on
+  # images that node-b's pods pulled. It fires after 10m, and again after the
+  # kubelet flips a reason from ErrImagePull to ImagePullBackOff.
+  - name: a node that cannot pull images other nodes pulled fires after 10m
+    interval: 1m
+    input_series:
+      - series: 'kube_pod_container_status_waiting_reason{namespace="bex-system", pod="meter-a", container="egress-meter", reason="ErrImagePull"}'
+        values: "1x4 _x30"
+      - series: 'kube_pod_container_status_waiting_reason{namespace="bex-system", pod="meter-a", container="egress-meter", reason="ImagePullBackOff"}'
+        values: "_x4 1x30"
+      - series: 'kube_pod_container_status_waiting_reason{namespace="kube-system", pod="csi-a", container="hcloud-csi-driver", reason="ImagePullBackOff"}'
+        values: "1x34"
+      - series: 'kube_pod_container_info{namespace="bex-system", pod="meter-a", container="egress-meter", image_spec="ghcr.io/bex-co/bex-operator@sha256:aa", image_id=""}'
+        values: "1x34"
+      - series: 'kube_pod_container_info{namespace="kube-system", pod="csi-a", container="hcloud-csi-driver", image_spec="docker.io/hetznercloud/hcloud-csi-driver:v2", image_id=""}'
+        values: "1x34"
+      - series: 'kube_pod_info{namespace="bex-system", pod="meter-a", node="node-a", created_by_kind="DaemonSet"}'
+        values: "1x34"
+      - series: 'kube_pod_info{namespace="kube-system", pod="csi-a", node="node-a", created_by_kind="DaemonSet"}'
+        values: "1x34"
+      # node-b pulled both images.
+      - series: 'kube_pod_container_info{namespace="bex-system", pod="meter-b", container="egress-meter", image_spec="ghcr.io/bex-co/bex-operator@sha256:aa", image_id="ghcr.io/bex-co/bex-operator@sha256:aa"}'
+        values: "1x34"
+      - series: 'kube_pod_container_info{namespace="kube-system", pod="csi-b", container="hcloud-csi-driver", image_spec="docker.io/hetznercloud/hcloud-csi-driver:v2", image_id="docker.io/hetznercloud/hcloud-csi-driver@sha256:bb"}'
+        values: "1x34"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: NodeCannotPullImages
+        exp_alerts: [] # pending
+      - eval_time: 12m
+        alertname: NodeCannotPullImages
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              node: node-a
+            exp_annotations:
+              summary: "Node node-a cannot pull images other nodes pulled"
+              description: "2 platform containers on this Ready node have waited on an image pull for >10m, and each image runs elsewhere, so the node is at fault, not the image. A tenant instance placed there cannot start, and a disk cannot attach (hcloud-csi-node). Debug: kubectl get pods -A --field-selector spec.nodeName=node-a, then kubectl describe on one of them for containerd's error. If no tenant instance runs there, cordon it and delete its Machine so CAPI replaces it. Runbook: docs/runbooks/node-fence.md#a-ready-node-that-cannot-pull-images"
+
+  # An image no node can pull (a digest never pushed) is the image's fault:
+  # PlatformDeploymentNotReady and the rollout name it, not this alert.
+  - name: an image no node pulled does not blame the node
+    interval: 1m
+    input_series:
+      - series: 'kube_pod_container_status_waiting_reason{namespace="bex-system", pod="meter-a", container="egress-meter", reason="ImagePullBackOff"}'
+        values: "1x30"
+      - series: 'kube_pod_container_status_waiting_reason{namespace="bex-system", pod="reader-a", container="listener-reader", reason="ImagePullBackOff"}'
+        values: "1x30"
+      - series: 'kube_pod_container_info{namespace="bex-system", pod="meter-a", container="egress-meter", image_spec="ghcr.io/bex-co/bex-operator@sha256:missing", image_id=""}'
+        values: "1x30"
+      - series: 'kube_pod_container_info{namespace="bex-system", pod="reader-a", container="listener-reader", image_spec="ghcr.io/bex-co/bex-operator@sha256:missing", image_id=""}'
+        values: "1x30"
+      - series: 'kube_pod_info{namespace="bex-system", pod="meter-a", node="node-a", created_by_kind="DaemonSet"}'
+        values: "1x30"
+      - series: 'kube_pod_info{namespace="bex-system", pod="reader-a", node="node-a", created_by_kind="DaemonSet"}'
+        values: "1x30"
+      # node-b fails the same image.
+      - series: 'kube_pod_container_status_waiting_reason{namespace="bex-system", pod="meter-b", container="egress-meter", reason="ImagePullBackOff"}'
+        values: "1x30"
+      - series: 'kube_pod_container_info{namespace="bex-system", pod="meter-b", container="egress-meter", image_spec="ghcr.io/bex-co/bex-operator@sha256:missing", image_id=""}'
+        values: "1x30"
+      - series: 'kube_pod_info{namespace="bex-system", pod="meter-b", node="node-b", created_by_kind="DaemonSet"}'
+        values: "1x30"
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: NodeCannotPullImages
+        exp_alerts: []
+
+  # One stuck container is not enough (a single rate-limited or slow pull),
+  # and a tenant namespace's pull failure is the tenant's image.
+  - name: one platform container, or tenant containers, do not fire
+    interval: 1m
+    input_series:
+      - series: 'kube_pod_container_status_waiting_reason{namespace="bex-system", pod="meter-a", container="egress-meter", reason="ImagePullBackOff"}'
+        values: "1x30"
+      - series: 'kube_pod_container_status_waiting_reason{namespace="tea-x", pod="web-a", container="web", reason="ImagePullBackOff"}'
+        values: "1x30"
+      - series: 'kube_pod_container_status_waiting_reason{namespace="tea-x", pod="worker-a", container="worker", reason="ErrImagePull"}'
+        values: "1x30"
+      - series: 'kube_pod_container_info{namespace="bex-system", pod="meter-a", container="egress-meter", image_spec="ghcr.io/bex-co/bex-operator@sha256:aa", image_id=""}'
+        values: "1x30"
+      - series: 'kube_pod_container_info{namespace="tea-x", pod="web-a", container="web", image_spec="docker.io/library/nginx:1", image_id=""}'
+        values: "1x30"
+      - series: 'kube_pod_container_info{namespace="tea-x", pod="worker-a", container="worker", image_spec="docker.io/library/nginx:1", image_id=""}'
+        values: "1x30"
+      - series: 'kube_pod_info{namespace="bex-system", pod="meter-a", node="node-a", created_by_kind="DaemonSet"}'
+        values: "1x30"
+      - series: 'kube_pod_info{namespace="tea-x", pod="web-a", node="node-a", created_by_kind="ReplicaSet"}'
+        values: "1x30"
+      - series: 'kube_pod_info{namespace="tea-x", pod="worker-a", node="node-a", created_by_kind="ReplicaSet"}'
+        values: "1x30"
+      - series: 'kube_pod_container_info{namespace="bex-system", pod="meter-b", container="egress-meter", image_spec="ghcr.io/bex-co/bex-operator@sha256:aa", image_id="ghcr.io/bex-co/bex-operator@sha256:aa"}'
+        values: "1x30"
+      - series: 'kube_pod_container_info{namespace="tea-x", pod="web-b", container="web", image_spec="docker.io/library/nginx:1", image_id="docker.io/library/nginx@sha256:cc"}'
+        values: "1x30"
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: NodeCannotPullImages
+        exp_alerts: []
