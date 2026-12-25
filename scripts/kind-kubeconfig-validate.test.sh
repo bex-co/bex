@@ -38,7 +38,13 @@ if check; then fail "an export after the create passed"; fi
 repo '#!/usr/bin/env bash' "# $create --name x"
 check || fail "a comment failed"
 
-repo '#!/usr/bin/env python3' 'run("kind", "create", "cluster", "--name", name)'
+repo '#!/usr/bin/env bash' "echo \"PASS: no $create into the user's file\""
+check || fail "a message that mentions the command failed: $(cat "$work/err")"
+
+repo '#!/usr/bin/env bash' "if ! $create --name x; then exit 1; fi"
+if check; then fail "a create after if ! passed"; fi
+
+repo '#!/usr/bin/env python3' "$(printf 'run("kind", "%s", "cluster", "--name", name)' create)"
 if check; then fail "a Python create into the user's kubeconfig passed"; fi
 
 # A tree-ish reads that commit, not the working tree.
@@ -47,4 +53,4 @@ printf '%s\n' "$create --name x" > "$work/repo/scripts/matrix.sh"
 check HEAD || fail "HEAD's clean file failed on a dirty working tree"
 if check; then fail "the dirty working tree passed"; fi
 
-echo "PASS: kind-kubeconfig-validate refuses a kind create cluster into the user's kubeconfig"
+echo "PASS: kind-kubeconfig-validate refuses a kind cluster created into the user's kubeconfig"

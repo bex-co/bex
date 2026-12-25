@@ -9,9 +9,10 @@
 # kubeconfig moved under ~/.cache/bex-kind/.
 #
 # This gate fails when a tracked *.sh or *.py under scripts/ runs `kind create
-# cluster` with no --kubeconfig on that line and no `export KUBECONFIG=` on an
-# earlier line of the same file, and names each as file:line. Comment lines are
-# skipped. `kind delete cluster` is not checked: it only touches the file the
+# cluster` (as a command, or Python's "kind", "create", "cluster") with no
+# --kubeconfig on that line and no `export KUBECONFIG=` on an earlier line of
+# the same file, and names each as file:line. Comment lines, and text that only
+# mentions the command, are skipped. `kind delete cluster` is not checked: it only touches the file the
 # create wrote to.
 #
 # Usage: bash scripts/kind-kubeconfig-validate.sh [<tree-ish>]
@@ -36,7 +37,7 @@ while IFS= read -r file; do
   hits=$(content "$file" | awk -v file="$file" '
     /^[[:space:]]*#/ { next }
     /^[[:space:]]*export KUBECONFIG=/ { exported = 1 }
-    /kind create cluster|"kind", *"create", *"cluster"/ && !/--kubeconfig/ && !exported { print file ":" NR ": " $0 }
+    /(^|[;&|(!]|then|do|else)[[:space:]]*kind create cluster|"kind", *"create", *"cluster"/ && !/--kubeconfig/ && !exported { print file ":" NR ": " $0 }
   ')
   if [ -n "$hits" ]; then
     printf '%s\n' "$hits" >&2
