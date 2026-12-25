@@ -682,24 +682,51 @@ func TestDayQueriesReadEachDayOnce(t *testing.T) {
 	}
 }
 
-// A day that is over is read from Loki's index alone: its read ends before
-// the ingesters' window, which would list today's streams on yesterday.
-func TestYesterdaysReadAvoidsTheIngesters(t *testing.T) {
-	yesterday := orderDay(1)
-	for _, tc := range []struct {
-		name       string
-		start, now time.Time
-		want       time.Time
-	}{
-		{"yesterday, an hour after midnight", yesterday, orderDay(2).Add(time.Hour), orderDay(2).Add(time.Hour - lokiIngesterWindow)},
-		{"yesterday, four hours after midnight", yesterday, orderDay(2).Add(4 * time.Hour), dayEnd(yesterday)},
-		{"today", orderDay(2), orderDay(2).Add(time.Hour), dayEnd(orderDay(2))},
-		{"a day made late yesterday", yesterday.Add(23 * time.Hour), orderDay(2).Add(time.Hour), dayEnd(yesterday)},
-	} {
-		end := dayEnd(utcDay(tc.start))
-		if got := lokiIndexOnlyEnd(tc.start, end, tc.now); !got.Equal(tc.want) {
-			t.Errorf("%s: end %s, want %s", tc.name, got, tc.want)
+// A day's read lists the streams with a line on that day whatever the hour
+// it runs at (w6/m1162), the clock injected: the ingesters' window reaches
+// back over yesterday until 03:00 UTC, and the ingesters hold both
+// yesterday's late streams no index lists yet and today's. Cutting
+// yesterday's read to the index alone missed the late ones (CI run
+// 51689683865, 00:05 UTC).
+func TestADaysReadListsItsOwnStreamsAtEveryHour(t *testing.T) {
+	yesterday, today := orderDay(1), orderDay(2)
+	early := podStream("web-early", yesterday.Add(10*time.Hour).UnixNano())
+	late := podStream("web-late", yesterday.Add(23*time.Hour+50*time.Minute).UnixNano())
+	late.indexedAt = yesterday.Add(25*time.Hour + 50*time.Minute) // max_chunk_age after its line
+	fresh := podStream("web-today", today.Add(time.Minute).UnixNano())
+	fresh.indexedAt = today.Add(2*time.Hour + time.Minute)
+	f := newFrontendLoki(t, early, late, fresh)
+	read := func(since, now time.Time, day int) []string {
+		t.Helper()
+		f.mu.Lock()
+		f.now = now
+		f.mu.Unlock()
+		reads := dayQueries(LogQuery{App: "web", Since: since, End: dayEnd(today)}, now)
+		got, err := lokiLabelValues(context.Background(), f.srv.Client(), f.srv.URL, nil, "default", LabelInstance, reads[day], now)
+		if err != nil {
+			t.Fatal(err)
 		}
+		return got
+	}
+	for _, tc := range []struct {
+		name  string
+		since time.Time
+		now   time.Time
+		want  []string
+	}{
+		{"five minutes after midnight", yesterday, today.Add(5 * time.Minute), []string{"web-early", "web-late"}},
+		{"an hour after midnight", yesterday, today.Add(time.Hour), []string{"web-early", "web-late"}},
+		{"a minute before 03:00", yesterday, today.Add(3*time.Hour - time.Minute), []string{"web-early", "web-late"}},
+		{"a minute after 03:00", yesterday, today.Add(3*time.Hour + time.Minute), []string{"web-early", "web-late"}},
+		{"midday", yesterday, today.Add(12 * time.Hour), []string{"web-early", "web-late"}},
+		{"an App made late yesterday", yesterday.Add(23 * time.Hour), today.Add(5 * time.Minute), []string{"web-late"}},
+	} {
+		if got := read(tc.since, tc.now, 0); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: yesterday lists %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	if got := read(yesterday, today.Add(5*time.Minute), 1); !slices.Contains(got, "web-today") {
+		t.Errorf("five minutes after midnight, today lists %v, want web-today among them", got)
 	}
 }
 

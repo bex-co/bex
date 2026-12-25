@@ -62,13 +62,15 @@ type frontendLoki struct {
 	seriesCalls []url.Values
 	onRange     func()      // runs when a query_range arrives
 	rangeCode   map[int]int // the status the n-th query_range (from 1) fails with
+	now         time.Time   // the clock its ingesters' window counts back from (lists)
 }
 
 type fakeStream struct {
-	labels map[string]string
-	stamps []int64               // ascending
-	marked map[int64]bool        // stamps whose line reads "MATCH ..."
-	text   func(ns int64) string // the line at ns, when set
+	labels    map[string]string
+	stamps    []int64               // ascending
+	marked    map[int64]bool        // stamps whose line reads "MATCH ..."
+	text      func(ns int64) string // the line at ns, when set
+	indexedAt time.Time             // when the index lists it; before, only the ingesters hold it
 }
 
 // lokiLabelMatcher is one LogQL label matcher: a name, its operator and the
@@ -201,7 +203,7 @@ func (f *frontendLoki) handle(w http.ResponseWriter, r *http.Request) {
 				seen := map[string]struct{}{}
 				data := []string{}
 				for _, s := range f.streams {
-					if !s.onIndexDays(start, end) || !s.matches(q) {
+					if !f.lists(s, start, end) || !s.matches(q) {
 						continue
 					}
 					if val := s.labels[labelName]; val != "" {
@@ -345,6 +347,18 @@ func (s fakeStream) within(start, end int64) []int64 {
 		}
 	}
 	return out
+}
+
+// lists reports whether a label read of [start, end) lists s. The index
+// lists a stream it holds when the stream has a line on a day the read
+// touches (onIndexDays); until then only the ingesters hold it, and they list
+// it to every read ending within lokiIngesterWindow of now, whatever the
+// read's window (w6/m1162).
+func (f *frontendLoki) lists(s fakeStream, start, end int64) bool {
+	if s.indexedAt.After(f.now) {
+		return time.Unix(0, end).After(f.now.Add(-lokiIngesterWindow))
+	}
+	return s.onIndexDays(start, end)
 }
 
 // onIndexDays reports whether the stream has a line on a UTC day [start, end)

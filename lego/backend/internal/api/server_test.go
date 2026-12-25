@@ -220,12 +220,12 @@ func buildHandler(t *testing.T, srv *Server) http.Handler {
 func currentHour() time.Time { return time.Now().UTC().Truncate(time.Hour) }
 
 // settledHour is the start of an hour at least four hours back, for a test
-// whose stub Loki answers /logs/values. That discovery reads a UTC day that is
-// over only up to three hours before now (lokiIngesterWindow in
-// logs.lokiIndexOnlyEnd): Loki's index lists the day's every stream for any
-// part of it, but the stub lists only streams with a line inside the read. So
-// lines half an hour before the current hour went unlisted on every run from
-// 00:00 to 01:00 UTC, when that half hour is yesterday's.
+// whose stub Loki answers /logs/values. Its lines fall before the three hours
+// Loki's ingesters answer for (lokiIngesterWindow), so the discovery reads
+// them the same way at every hour of the day. Inside those hours a finished
+// day's read also checks the values only the ingesters list
+// (logs.lokiDayValues), which logs' TestADaysReadListsItsOwnStreamsAtEveryHour
+// pins with an injected clock.
 func settledHour() time.Time { return time.Now().UTC().Add(-4 * time.Hour).Truncate(time.Hour) }
 
 func do(t *testing.T, h http.Handler, method, path, token, body string) *httptest.ResponseRecorder {

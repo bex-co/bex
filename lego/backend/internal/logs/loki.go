@@ -335,38 +335,49 @@ func NewLokiLabelValuesSource(base string, hc *http.Client) LogLabelValuesSource
 	base = strings.TrimRight(base, "/")
 	history := NewLokiSource(base, hc)
 	return func(ctx context.Context, namespace, label string, q LogQuery) ([]string, error) {
-		now := time.Now()
-		start, end := lokiRange(q, now)
-		if start.After(end) {
-			return nil, nil
-		}
-		if field, ok := requestFields[label]; ok && len(q.Search) == 0 {
-			return lokiRequestFieldValues(ctx, hc, base, namespace, field, q, start, end)
-		}
-		if lokiScansLines(q) {
-			return lokiLineValues(ctx, history, namespace, label, q)
-		}
-		if q.dayRead {
-			end = lokiIndexOnlyEnd(start, end, now)
-		}
-		u := fmt.Sprintf("%s/loki/api/v1/label/%s/values?%s", base, url.PathEscape(lokiLabelFor(label)), url.Values{
-			"query": {lokiSelectorFor(namespace, q)},
-			"start": {strconv.FormatInt(start.UnixNano(), 10)},
-			"end":   {lokiEndParam(q, end)},
-		}.Encode())
-
-		var lv lokiLabelValuesResponse
-		if err := lokiGet(ctx, hc, u, &lv); err != nil {
-			return nil, err
-		}
-		if lv.Status != "" && lv.Status != "success" {
-			return nil, fmt.Errorf("loki status %q", lv.Status)
-		}
-		if label == LabelStatusCode {
-			return lokiValuesInWindow(ctx, hc, base, namespace, label, q, start, end, lv.Data)
-		}
-		return lv.Data, nil
+		return lokiLabelValues(ctx, hc, base, history, namespace, label, q, time.Now())
 	}
+}
+
+// lokiLabelValues is NewLokiLabelValuesSource's answer when the clock reads
+// now.
+func lokiLabelValues(ctx context.Context, hc *http.Client, base string, history LogHistorySource, namespace, label string, q LogQuery, now time.Time) ([]string, error) {
+	start, end := lokiRange(q, now)
+	if start.After(end) {
+		return nil, nil
+	}
+	if field, ok := requestFields[label]; ok && len(q.Search) == 0 {
+		return lokiRequestFieldValues(ctx, hc, base, namespace, field, q, start, end)
+	}
+	if lokiScansLines(q) {
+		return lokiLineValues(ctx, history, namespace, label, q)
+	}
+	if q.dayRead {
+		return lokiDayValues(ctx, hc, base, namespace, label, q, start, end, now)
+	}
+	listed, err := lokiListedValues(ctx, hc, base, namespace, label, q, start, end)
+	if err != nil || label != LabelStatusCode {
+		return listed, err
+	}
+	return lokiValuesInWindow(ctx, hc, base, namespace, label, q, start, end, listed)
+}
+
+// lokiListedValues is what Loki's label-values API lists under label for q's
+// streams over [start, end].
+func lokiListedValues(ctx context.Context, hc *http.Client, base, namespace, label string, q LogQuery, start, end time.Time) ([]string, error) {
+	u := fmt.Sprintf("%s/loki/api/v1/label/%s/values?%s", base, url.PathEscape(lokiLabelFor(label)), url.Values{
+		"query": {lokiSelectorFor(namespace, q)},
+		"start": {strconv.FormatInt(start.UnixNano(), 10)},
+		"end":   {lokiEndParam(q, end)},
+	}.Encode())
+	var lv lokiLabelValuesResponse
+	if err := lokiGet(ctx, hc, u, &lv); err != nil {
+		return nil, err
+	}
+	if lv.Status != "" && lv.Status != "success" {
+		return nil, fmt.Errorf("loki status %q", lv.Status)
+	}
+	return lv.Data, nil
 }
 
 // maxConcurrentValueChecks bounds how many of one discovery's values
@@ -483,21 +494,50 @@ type lokiVectorResponse struct {
 // minutes before for a window that ended an hour before it, w6/m1162).
 const lokiIngesterWindow = 3 * time.Hour
 
-// lokiIndexOnlyEnd is where a day-ordered discovery's read of one UTC day
-// (dayRead) ends. A day that is over is read up to lokiIngesterWindow before
-// now at the latest, inside the day, so Loki answers it from the day's index
-// alone: that index lists the day's every stream whatever part of the day a
-// read covers (its period is 24 hours), while the ingesters would add the
-// streams of today they hold, shortly after midnight UTC. Today's read keeps
-// its end, and so does a day whose read starts too late to end before the
-// window (an App made in it). A stream whose index Loki has not yet shipped
-// when yesterday is read, at most minutes after midnight, is listed on today.
-func lokiIndexOnlyEnd(start, end, now time.Time) time.Time {
+// lokiDayValues is a day-ordered discovery's read of one UTC day (dayRead):
+// the values of the streams with a line on that day. Loki lists them from the
+// day's index, which lists the day's every stream whatever part of the day a
+// read covers (its period is 24 hours), and, for a read ending within
+// lokiIngesterWindow of now, from its ingesters too, which list every stream
+// they hold. Those are today's streams as well as the day's own that no index
+// lists yet: a stream is indexed only once its first chunk is flushed, up to
+// max_chunk_age (Loki's default 2 hours) after its first line. So a day that
+// is over and whose read reaches that window, yesterday until 03:00 UTC, is
+// read from the index alone up to the window's edge, and whole; a value only
+// the whole read lists is kept when a line on the day carries it
+// (lokiValuesInWindow). Today's read, and a read that ends before the window,
+// list as Loki does.
+func lokiDayValues(ctx context.Context, hc *http.Client, base, namespace, label string, q LogQuery, start, end, now time.Time) ([]string, error) {
 	cut := now.Add(-lokiIngesterWindow)
-	if utcDay(start).Add(dayLength).After(now) || !cut.After(start) {
-		return end
+	if utcDay(start).Add(dayLength).After(now) || !end.After(cut) {
+		return lokiListedValues(ctx, hc, base, namespace, label, q, start, end)
 	}
-	return earlier(end, cut)
+	var listed, indexed []string
+	g, gctx := errgroup.WithContext(ctx)
+	g.Go(func() (err error) {
+		listed, err = lokiListedValues(gctx, hc, base, namespace, label, q, start, end)
+		return err
+	})
+	if cut.After(start) {
+		g.Go(func() (err error) {
+			indexed, err = lokiListedValues(gctx, hc, base, namespace, label, q, start, cut)
+			return err
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return nil, err
+	}
+	inIndex := make(map[string]bool, len(indexed))
+	for _, v := range indexed {
+		inIndex[v] = true
+	}
+	kept, err := lokiValuesInWindow(ctx, hc, base, namespace, label, q, start, end, slices.DeleteFunc(listed, func(v string) bool { return inIndex[v] }))
+	if err != nil {
+		return nil, err
+	}
+	values := append(indexed, kept...)
+	slices.Sort(values)
+	return values, nil
 }
 
 // lokiGet performs a Loki GET and decodes the JSON body into out. Shared by the

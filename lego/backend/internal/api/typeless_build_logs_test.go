@@ -124,8 +124,9 @@ func (s stubLoki) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		label = strings.TrimSuffix(label, "/values")
 		// Loki answers label values from its index, whose period is a UTC
 		// day: a read lists every stream of each day its window touches,
-		// whatever part of the day it covers, which logs.lokiIndexOnlyEnd
-		// relies on when it ends yesterday's read 3 hours before now.
+		// whatever part of the day it covers, which logs.lokiDayValues
+		// relies on when it reads yesterday up to 3 hours before now from
+		// the index alone. The stub has no ingesters.
 		day := func(ns int64) int64 { return time.Unix(0, ns).UTC().Truncate(24 * time.Hour).UnixNano() }
 		onReadDay := func(l stubLine) bool {
 			d := day(l.at.UnixNano())
