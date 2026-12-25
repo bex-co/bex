@@ -19,6 +19,24 @@ const networkListeners = new Set();
 let connectivity = "online";
 let locale = "en";
 let fontScale = 1;
+/** The window, and how much of its left side a notch covers. */
+const UPRIGHT = { width: 390, height: 844, left: 0 };
+const TURNED = { width: 844, height: 390, left: 47 };
+let phone = UPRIGHT;
+const phoneListeners = new Set();
+const usePhone = () =>
+  React.useSyncExternalStore(
+    (listener) => {
+      phoneListeners.add(listener);
+      return () => phoneListeners.delete(listener);
+    },
+    () => phone,
+  );
+const turn = (next) =>
+  React.act(async () => {
+    phone = next;
+    for (const listener of phoneListeners) listener();
+  });
 let auth = {};
 const readyInvite = { status: "ready", kind: "workspace" };
 let inviteState = readyInvite;
@@ -75,7 +93,10 @@ const adapters = {
     RefreshControl: "RefreshControl",
     KeyboardAvoidingView: "KeyboardAvoidingView",
     Linking: { openURL: async () => undefined },
-    useWindowDimensions: () => ({ width: 390, height: 844, fontScale }),
+    useWindowDimensions: () => {
+      const { width, height } = usePhone();
+      return { width, height, fontScale };
+    },
     // React Native's own takes each touch that nothing in it wants.
     Modal: ({ visible = true, ...props }) =>
       visible
@@ -89,6 +110,7 @@ const adapters = {
       React.createElement(
         "FlatList",
         props,
+        props.ListHeaderComponent,
         data.map((item, index) =>
           React.createElement(
             React.Fragment,
@@ -96,6 +118,7 @@ const adapters = {
             renderItem({ item, index }),
           ),
         ),
+        props.ListFooterComponent,
       ),
     AppState,
     AccessibilityInfo: {
@@ -122,7 +145,12 @@ const adapters = {
   "react-native-safe-area-context": {
     SafeAreaView: "SafeAreaView",
     SafeAreaProvider: "SafeAreaProvider",
-    useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+    useSafeAreaInsets: () => ({
+      top: 0,
+      right: 0,
+      bottom: 0,
+      left: usePhone().left,
+    }),
   },
   // Draws with Animated, which has no part in what these tests check.
   "@/components/picker": { Picker: () => null },
@@ -5629,11 +5657,13 @@ test("a dialog turns with the phone, and its safe area is its own", async () => 
 compileReactNative(/react-native\/Libraries\/Interaction/);
 /**
  * The real layout inside the real drawer. Its animations never end, so the menu
- * stays mounted and Settings has to close by itself.
+ * stays mounted and Settings has to close by itself. `moved` holds the places
+ * the page was set to without one: 0 in its own, 1 beside the menu.
  */
 async function openDrawerLayout(changes = {}) {
   const native = adapters["react-native"];
   const listen = () => ({ remove: () => undefined });
+  const moved = [];
   Object.assign(native, {
     Image: "Image",
     BackHandler: { addEventListener: listen },
@@ -5642,7 +5672,7 @@ async function openDrawerLayout(changes = {}) {
     Animated: {
       Value: class {
         interpolate = () => 0;
-        setValue = () => undefined;
+        setValue = (value) => moved.push(value);
         stopAnimation = (done) => done(1);
       },
       View: "View",
@@ -5683,6 +5713,7 @@ async function openDrawerLayout(changes = {}) {
   const f = {
     ...app,
     row,
+    moved,
     drawer: () =>
       app.root.container.queryAll((node) => node.props.accessibilityViewIsModal)
         .length === 1,
@@ -6072,6 +6103,120 @@ test("a swipe in a modal stays in it: Settings stays open, and no menu opens beh
     }
   } finally {
     await app.close();
+  }
+});
+
+// --- A turned phone (w42-routine/028) ---
+test("on a turned phone the menu's rows start beside the notch and keep their width", async (t) => {
+  t.after(() => {
+    fontScale = 1;
+    phone = UPRIGHT;
+  });
+  for (const [scale, language, role] of [
+    [1, "en", "Admin · Free"],
+    [3.571, "ru", "Администратор · Free"],
+  ]) {
+    fontScale = scale;
+    const app = await openDrawerLayout();
+    try {
+      locale = language;
+      await app.openDrawer();
+      await turn(TURNED);
+      const menu = styleOf(app.row(translate("drawer.menuLabel")));
+      assert.deepEqual([menu.paddingLeft, menu.width], [47, 340 + 47]);
+      // Of the 340 points a name beside the check has 274.
+      for (const text of ["tea-a", role]) {
+        const { longest } = drawn(app.row("tea-a, "), text);
+        assert.ok(longest <= 274, `${text}: ${longest}`);
+      }
+    } finally {
+      await app.close();
+      phone = UPRIGHT;
+    }
+  }
+});
+
+test("a phone turned with the menu open moves the page to the menu's new edge", async (t) => {
+  t.after(() => (phone = UPRIGHT));
+  const app = await openDrawerLayout();
+  try {
+    await turn(TURNED);
+    await turn(UPRIGHT);
+    assert.deepEqual(app.moved, []);
+    await app.openDrawer();
+    await turn(TURNED);
+    assert.deepEqual(app.moved, [1]);
+    await turn(UPRIGHT);
+    assert.deepEqual(app.moved, [1, 1]);
+  } finally {
+    await app.close();
+  }
+});
+
+test("the page's frame changes when the menu has closed, so that iOS measures the notch again", async () => {
+  const app = await openDrawerLayout();
+  // The app's own drawer is the only view that is moved.
+  const frame = () => {
+    const [page] = app.root.container.queryAll(
+      (node) => styleOf(node).transform,
+    );
+    return Object.entries(styleOf(page)).filter(([name]) =>
+      /^margin/.test(name),
+    );
+  };
+  try {
+    const closed = frame();
+    await app.openDrawer();
+    assert.notDeepEqual(frame(), closed);
+    // Not before the page is back in its place.
+    await app.pressRow(translate("drawer.closeBackdrop"));
+    assert.notDeepEqual(frame(), closed);
+
+    adapters["react-native"].Animated.timing = () => ({
+      start: (done) => done?.(),
+    });
+    await app.openDrawer();
+    await app.pressRow(translate("drawer.closeBackdrop"));
+    assert.deepEqual(frame(), closed);
+  } finally {
+    await app.close();
+  }
+});
+
+test("at large text sizes on a turned phone the whole menu scrolls, and Settings stays open while it turns", async (t) => {
+  t.after(() => {
+    fontScale = 1;
+    phone = UPRIGHT;
+  });
+  const scrolling = (app) => {
+    const [list] = app.root.container.queryAll(
+      (node) => node.type === "FlatList",
+    );
+    return ["bex", "Ada"].map((text) =>
+      treeText({ container: list }).includes(text),
+    );
+  };
+  for (const [scale, whole] of [
+    [1, false],
+    [3.571, true],
+  ]) {
+    fontScale = scale;
+    const app = await openDrawerLayout();
+    try {
+      await app.openDrawer();
+      assert.deepEqual(scrolling(app), [false, false], `${scale}`);
+      await turn(TURNED);
+      assert.deepEqual(scrolling(app), [whole, whole], `${scale}`);
+      await app.pressRow("Signed in as Ada");
+      assert.ok(app.settings());
+      await turn(UPRIGHT);
+      assert.ok(app.settings(), `${scale}`);
+      await turn(TURNED);
+      assert.ok(app.settings(), `${scale}`);
+    } finally {
+      await app.close();
+      phone = UPRIGHT;
+    }
   }
 });
 

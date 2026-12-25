@@ -99,8 +99,12 @@ describe("drawer release resolution", () => {
 
 describe("drawer width and motion", () => {
   it("caps the width on wide/rotated screens and scales on narrow ones", () => {
-    expect(drawerWidthFor(1200)).toBe(MAX_DRAWER_WIDTH);
-    expect(drawerWidthFor(300)).toBeCloseTo(255);
+    expect(drawerWidthFor(1200, 0)).toBe(MAX_DRAWER_WIDTH);
+    expect(drawerWidthFor(300, 0)).toBeCloseTo(255);
+  });
+  it("adds the notch of a turned phone, and always leaves some page", () => {
+    expect(drawerWidthFor(844, 47)).toBe(MAX_DRAWER_WIDTH + 47);
+    expect(drawerWidthFor(300, 47)).toBeCloseTo(262.05);
   });
   it("collapses animation to instant under reduced motion", () => {
     expect(animationDuration(CLOSE_DURATION_MS, true)).toBe(0);

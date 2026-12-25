@@ -21,7 +21,7 @@ export const EDGE_HIT_WIDTH = 32;
  * slipped. A list takes its touch to scroll well before.
  */
 export const PAGE_SWIPE_DISTANCE = 24;
-/** Upper bound for the menu width on wide/rotated screens. */
+/** Upper bound for the width of the menu's rows on wide/rotated screens. */
 export const MAX_DRAWER_WIDTH = 340;
 /** Fraction of the window the menu occupies below the upper bound. */
 export const DRAWER_WIDTH_FRACTION = 0.85;
@@ -31,11 +31,17 @@ export const clamp = (value: number, min: number, max: number): number =>
 
 /**
  * Responsive menu width: a fraction of the window, capped so it never spans a
- * tablet/landscape screen. Recomputed on rotation by passing the live window
- * width.
+ * tablet/landscape screen, and beside that the notch of a turned phone, which
+ * the rows start after. Recomputed on rotation by passing the live values.
  */
-export function drawerWidthFor(windowWidth: number): number {
-  return Math.min(MAX_DRAWER_WIDTH, windowWidth * DRAWER_WIDTH_FRACTION);
+export function drawerWidthFor(windowWidth: number, leftInset: number): number {
+  return (
+    leftInset +
+    Math.min(
+      MAX_DRAWER_WIDTH,
+      (windowWidth - leftInset) * DRAWER_WIDTH_FRACTION,
+    )
+  );
 }
 
 /** A pan gesture, reduced to the fields the drawer negotiates on. */

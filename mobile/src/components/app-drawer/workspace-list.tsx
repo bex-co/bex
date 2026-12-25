@@ -1,13 +1,21 @@
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useMemo,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import {
   ActivityIndicator,
   FlatList,
   Pressable,
   RefreshControl,
+  ScrollView,
   StyleSheet,
   useWindowDimensions,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Label, NAME_LINES } from "@/components/label";
 import { Text } from "@/components/text";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -87,9 +95,18 @@ const getStyles = (theme: ColorTheme) =>
  * API order, the current one marked, switching routed only through the reviewed
  * `switchWorkspace` boundary. Selecting closes the drawer at a safe terminal
  * point (a no-op tap immediately; a real switch only after the boundary reset
- * resolves) so a switch never flashes prior-workspace data.
+ * resolves) so a switch never flashes prior-workspace data. `above` and `below`
+ * scroll with the list.
  */
-export function WorkspaceList({ onSelected }: { onSelected: () => void }) {
+export function WorkspaceList({
+  onSelected,
+  above,
+  below,
+}: {
+  onSelected: () => void;
+  above?: ReactElement | null;
+  below?: ReactElement | null;
+}) {
   const styles = useThemeStyle(getStyles);
   const theme = useTheme().colorTheme;
   const { t } = useTranslations();
@@ -104,7 +121,8 @@ export function WorkspaceList({ onSelected }: { onSelected: () => void }) {
   } = useWorkspace();
   const [refreshing, setRefreshing] = useState(false);
   const { width } = useWindowDimensions();
-  const inset = width - drawerWidthFor(width) + 2 * gutter;
+  const { left } = useSafeAreaInsets();
+  const inset = width - (drawerWidthFor(width, left) - left) + 2 * gutter;
   const largeText = useLargeText();
 
   const handleRefresh = useCallback(async () => {
@@ -143,6 +161,7 @@ export function WorkspaceList({ onSelected }: { onSelected: () => void }) {
   const header = useMemo(
     () => (
       <>
+        {above}
         <Label inset={inset} style={styles.sectionLabel}>
           {t("drawer.workspaces")}
         </Label>
@@ -153,7 +172,7 @@ export function WorkspaceList({ onSelected }: { onSelected: () => void }) {
         ) : null}
       </>
     ),
-    [inset, offline, styles, t],
+    [above, inset, offline, styles, t],
   );
 
   const renderItem = useCallback(
@@ -255,10 +274,11 @@ export function WorkspaceList({ onSelected }: { onSelected: () => void }) {
 
   if (stateContent) {
     return (
-      <View style={styles.listArea}>
+      <ScrollView style={styles.listArea}>
         {header}
         <View style={styles.state}>{stateContent}</View>
-      </View>
+        {below}
+      </ScrollView>
     );
   }
 
@@ -269,6 +289,7 @@ export function WorkspaceList({ onSelected }: { onSelected: () => void }) {
       data={workspaces}
       keyExtractor={(workspace) => workspace.id}
       ListHeaderComponent={header}
+      ListFooterComponent={below}
       refreshControl={
         <RefreshControl
           refreshing={refreshing}

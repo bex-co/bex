@@ -30,7 +30,7 @@ Run this release gate against a disposable, non-production workspace on one phys
 
 ## Personal status, settings, and logout
 
-- Confirm the footer shows the signed-in name with email beneath (or email-only / an honest "Signed in" when the server returns a partial identity), pinned below the scrolling workspace list, with a chevron indicating it opens Settings.
+- Confirm the footer shows the signed-in name with email beneath (or email-only / an honest "Signed in" when the server returns a partial identity), pinned below the scrolling workspace list (on a turned phone at large text sizes it is the end of the list), with a chevron indicating it opens Settings.
 - Force the current-user read offline/unavailable and confirm the footer shows the distinct offline/unavailable status with an explicit retry (a separate row, not nested in the Settings target), while workspace supervision stays usable.
 - Tap the identity row: confirm the full-screen Settings sheet opens with the signed-in identity, a Color scheme selector (System/Light/Dark), a Language selector (English/中文), Log out, and the app version. Close it and confirm the drawer is still open behind.
 - Change the color scheme and language: confirm both apply immediately and survive an app relaunch (persisted on device only; never in the auth store). Color scheme "System" tracks the OS setting.
@@ -40,6 +40,7 @@ Run this release gate against a disposable, non-production workspace on one phys
 ## Accessibility, safe areas, and responsiveness
 
 - With a screen reader on, open the drawer: confirm one named menu surface, the selected workspace announced as selected, focus moved into the menu, obscured app content not traversable, and focus returning logically on close.
+- With the drawer open, turn the phone both ways and upright again: every workspace's name and role is whole beside the notch, and the content sliver starts at the menu's edge. Close the drawer while the phone is turned: the page has its margin beside the notch. Do the same with Settings open over the drawer: it stays open. Repeat at the largest text size: the whole menu scrolls, the logo and the account row included.
 - Verify safe-area insets (notch/home indicator), rotation (width recomputes and stays capped), large Dynamic Type / font scaling (no clipped or untappable rows), light and dark themes, and reduced-motion (open/close is instant, no slide).
 
 ## Gesture ownership and negative scope

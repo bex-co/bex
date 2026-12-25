@@ -21,10 +21,13 @@ import {
 import { Text } from "@/components/text";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { fontSizes, gutter, space } from "@/common/theme";
+import { usePageOpened } from "@/common/hooks/use-page-opened";
 import { useThemeStyle } from "@/common/hooks/use-theme-style";
 import { useReducedMotion } from "@/common/hooks/use-reduced-motion";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { useLargeText, useShortWindow } from "@/common/hooks/window-fit";
 import { hasActiveHorizontalSwipeOwnerTouch } from "@/common/horizontal-swipe-owner";
+import { SettingsModal } from "@/features/preferences/settings-modal";
 import type { ColorTheme } from "@/types/theme-props";
 import {
   animationDuration,
@@ -59,6 +62,11 @@ const getStyles = (theme: ColorTheme) =>
       shadowOpacity: 0.15,
       shadowRadius: 12,
       elevation: 16,
+      // iOS works out how much of a page lies under the notch when the page's
+      // frame changes, which a transform does not do. A phone turned while the
+      // page was moved aside left it with no margin. This makes the frame change
+      // once the page is back in its place.
+      marginBottom: StyleSheet.hairlineWidth,
     },
     brandRow: {
       flexDirection: "row",
@@ -100,9 +108,14 @@ export function AppDrawer({ open, onOpen, onClose, children }: AppDrawerProps) {
   const styles = useThemeStyle(getStyles);
   const { t } = useTranslations();
   const { width: windowWidth } = useWindowDimensions();
-  const drawerWidth = drawerWidthFor(windowWidth);
   const insets = useSafeAreaInsets();
+  const drawerWidth = drawerWidthFor(windowWidth, insets.left);
   const reducedMotion = useReducedMotion();
+
+  // Settings covers the whole app, so it closes when a page opens.
+  const [settingsVisible, setSettingsVisible] = useState(false);
+  const closeSettings = useCallback(() => setSettingsVisible(false), []);
+  usePageOpened(closeSettings);
 
   // Gates the menu layer and the tap-to-close catcher; stays true through the
   // close animation so the reveal doesn't pop.
@@ -259,6 +272,34 @@ export function AppDrawer({ open, onOpen, onClose, children }: AppDrawerProps) {
     [progress, drawerWidth],
   );
 
+  // Turning the phone changes the menu's width, and so `translateX`. The native
+  // driver moves the page to the new edge only when the value is set again, and
+  // it must have let go of the last `translateX` by then, which `Animated` does
+  // in a microtask of its own: until then both move the page.
+  useEffect(() => {
+    queueMicrotask(() => {
+      if (openRef.current) progress.setValue(1);
+    });
+  }, [progress, drawerWidth]);
+
+  const brand = (
+    <View style={styles.brandRow}>
+      <Image
+        source={require("@/assets/images/logo.png")}
+        style={styles.brandMark}
+        resizeMode="contain"
+        accessible={false}
+      />
+      <Text style={styles.brandText}>bex</Text>
+    </View>
+  );
+  const account = <PersonalFooter onPress={() => setSettingsVisible(true)} />;
+  // On a turned phone, large texts above and below the list leave it less than
+  // one row: they scroll with it.
+  const shortWindow = useShortWindow();
+  const largeText = useLargeText();
+  const scrolls = shortWindow && largeText;
+
   return (
     <View style={styles.root}>
       {visible ? (
@@ -273,21 +314,19 @@ export function AppDrawer({ open, onOpen, onClose, children }: AppDrawerProps) {
               width: drawerWidth,
               paddingTop: Math.max(insets.top, space.md),
               paddingBottom: insets.bottom,
+              paddingLeft: insets.left,
             },
           ]}
           {...panResponder.panHandlers}
         >
-          <View style={styles.brandRow}>
-            <Image
-              source={require("@/assets/images/logo.png")}
-              style={styles.brandMark}
-              resizeMode="contain"
-              accessible={false}
-            />
-            <Text style={styles.brandText}>bex</Text>
-          </View>
-          <WorkspaceList onSelected={requestClose} />
-          <PersonalFooter />
+          {scrolls ? null : brand}
+          <WorkspaceList
+            onSelected={requestClose}
+            above={scrolls ? brand : null}
+            below={scrolls ? account : null}
+          />
+          {scrolls ? null : account}
+          <SettingsModal visible={settingsVisible} onClose={closeSettings} />
         </View>
       ) : null}
 
