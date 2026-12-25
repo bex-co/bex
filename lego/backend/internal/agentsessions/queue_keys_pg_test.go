@@ -29,7 +29,7 @@ import (
 
 func (e queueEnv) sendKeyed(t *testing.T, sessionID, prompt, key string) (View, error) {
 	t.Helper()
-	return e.svc.Steer(caller("alice"), SteerRequest{SessionID: sessionID, Prompt: prompt, IdempotencyKey: key})
+	return e.svc.Steer(caller("alice"), SteerRequest{SessionID: sessionID, Prompt: prompt, IdempotencyKey: str(key)})
 }
 
 // The first attempt started the turn and its answer was lost: the retry gets
@@ -72,7 +72,7 @@ func TestARetriedKeyedSendThatStartedATurnStartsNoSecond(t *testing.T) {
 		t.Fatalf("a refused reuse started a turn: %v", got)
 	}
 	// The key covers the whole request, not only the prompt.
-	if _, err := e.svc.Steer(caller("alice"), SteerRequest{SessionID: e.id, Prompt: "go", IdempotencyKey: "k-start",
+	if _, err := e.svc.Steer(caller("alice"), SteerRequest{SessionID: e.id, Prompt: "go", IdempotencyKey: str("k-start"),
 		SessionSecretsInput: SessionSecretsInput{SecretNames: []string{"OTHER"}}}); !isCode(err, codeIdempotencyKeyReused) {
 		t.Fatalf("a key reused for the same prompt with other secrets = %v", err)
 	}
@@ -85,7 +85,7 @@ func TestAKeyedSendCoversItsInlineSecretNames(t *testing.T) {
 	e := newQueueEnv(t)
 	e.settle(t, e.id)
 	send := func(key string, secrets ...SecretInput) (View, error) {
-		return e.svc.Steer(caller("alice"), SteerRequest{SessionID: e.id, Prompt: "deploy", IdempotencyKey: key,
+		return e.svc.Steer(caller("alice"), SteerRequest{SessionID: e.id, Prompt: "deploy", IdempotencyKey: str(key),
 			SessionSecretsInput: SessionSecretsInput{Secrets: secrets}})
 	}
 	if first, err := send("k-inline", SecretInput{Name: "A", Value: "v1"}); err != nil || first.Queued != nil || first.Turns != 2 {
@@ -123,7 +123,7 @@ func TestAKeyedSendCoversItsInlineSecretNames(t *testing.T) {
 func TestAKeyedSendIgnoresHowTheSameRequestIsSpelled(t *testing.T) {
 	e := newQueueEnv(t)
 	request := func() SteerRequest {
-		return SteerRequest{SessionID: e.id, Prompt: "report", IdempotencyKey: "k-spelled",
+		return SteerRequest{SessionID: e.id, Prompt: "report", IdempotencyKey: str("k-spelled"),
 			EgressAllowlist: []string{"b.example.com", "a.example.com"}, OutputSchema: map[string]any{"type": "object"},
 			SessionSecretsInput: SessionSecretsInput{SecretNames: []string{"TWO", "ONE"}}}
 	}

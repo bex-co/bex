@@ -101,6 +101,9 @@ type AutomationTemplate struct {
 	OutputSchema    map[string]any        `json:"outputSchema,omitempty" jsonschema:"a JSON Schema object (at most 64 KiB, no external $ref) each run's result must satisfy; read the result from the session's outcome.result"`
 	OutputRequired  *bool                 `json:"outputRequired,omitempty" jsonschema:"default true when outputSchema is set: a run that ends without a valid result fails STRUCTURED_OUTPUT_MISSING"`
 	EgressAllowlist []string              `json:"egressAllowlist,omitempty" jsonschema:"hosts to reach besides the ones the workspace's network tier allows (get_agent_environment on /mcp reads the tier): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included"`
+	// invalid is a repo sent blank, refused once the caller is authorized
+	// (validateAutomationTemplate).
+	invalid error
 }
 
 // UnmarshalJSON refuses any field a template does not define, with the named
@@ -115,6 +118,11 @@ func (t *AutomationTemplate) UnmarshalJSON(data []byte) error {
 		return automationDecodeError("template", nil, err)
 	}
 	*t = AutomationTemplate(out)
+	var sent struct {
+		Repo *string `json:"repo"`
+	}
+	_ = json.Unmarshal(data, &sent) // it decoded above
+	t.invalid = blankRepo("template.repo", sent.Repo)
 	return nil
 }
 
@@ -912,8 +920,11 @@ func (s *Service) validateAutomationTemplate(ctx context.Context, workspaceID st
 			"template.task and template.agentConfig.agent are required",
 			map[string]any{"field": "template"})
 	}
+	if t.invalid != nil {
+		return AutomationTemplate{}, t.invalid
+	}
 	req := CreateRequest{
-		OwnerID: workspaceID, Repo: t.Repo, Branch: t.Branch,
+		OwnerID: workspaceID, Repo: optional(t.Repo), Branch: t.Branch,
 		AgentConfig:     AgentConfig{Agent: t.AgentConfig.Agent, Model: t.AgentConfig.Model, Task: t.Task, Template: t.AgentConfig.Template},
 		EgressAllowlist: t.EgressAllowlist, Title: t.Title, Tags: t.Tags,
 		OutputSchema: t.OutputSchema, OutputRequired: t.OutputRequired, MaxSpendUSD: t.MaxSpendUSD,
@@ -923,7 +934,7 @@ func (s *Service) validateAutomationTemplate(ctx context.Context, workspaceID st
 		return AutomationTemplate{}, err
 	}
 	out := t
-	out.Repo, out.Branch, out.Title, out.Tags = req.Repo, req.Branch, req.Title, req.Tags
+	out.Repo, out.Branch, out.Title, out.Tags = deref(req.Repo), req.Branch, req.Title, req.Tags
 	out.AgentConfig = AutomationAgentConfig{Agent: req.AgentConfig.Agent, Model: req.AgentConfig.Model, Template: req.AgentConfig.Template, GitHubCLI: t.AgentConfig.GitHubCLI}
 
 	env, _, err := s.resolveCreateModel(ctx, workspaceID, &req)

@@ -262,7 +262,7 @@ func (f *fakeSteerer) mayCreate(_ context.Context, subject, workspaceID string) 
 func (f *fakeSteerer) Create(ctx context.Context, req CreateRequest) (View, error) {
 	id, _ := core.IdentityFrom(ctx)
 	for _, prior := range f.creates {
-		if prior.req.IdempotencyKey == req.IdempotencyKey {
+		if deref(prior.req.IdempotencyKey) == deref(req.IdempotencyKey) {
 			created := false // an idempotent replay
 			return View{ID: "ags-replayed", Created: &created}, nil
 		}

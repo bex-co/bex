@@ -205,14 +205,14 @@ func agentProfiles() []AgentProfile {
 type CreateRequest struct {
 	OwnerID         string      `json:"ownerId,omitempty"`
 	ResumeSessionID *string     `json:"resumeSessionId,omitempty" jsonschema:"wake this session (ags-…) instead of creating one: a sandbox that closed starts again, and no agent turn runs; the rest of the request is then ignored. An empty value is refused"`
-	Repo            string      `json:"repo,omitempty" jsonschema:"the GitHub repository to work on, as owner/name; omit it for a session with no repository, branch or pull request"`
+	Repo            *string     `json:"repo,omitempty" jsonschema:"the GitHub repository to work on, as owner/name; omit it for a session with no repository, branch or pull request. An empty value is refused"`
 	Branch          string      `json:"branch,omitempty" jsonschema:"the branch to push to, which must start with bex-agent/ and have at most 255 characters; default bex-agent/<the session's id>. Ignored without repo"`
 	AgentConfig     AgentConfig `json:"agentConfig,omitempty" jsonschema:"which agent runs, its task, and optionally its model and sandbox; required unless resumeSessionId is sent"`
 	EgressAllowlist []string    `json:"egressAllowlist,omitempty" jsonschema:"hosts to reach besides the ones the workspace's network tier allows (get_agent_environment on /mcp reads the tier): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included. A follow-up message names its own"`
 	// IdempotencyKey makes a create safe to retry (ADR094 D4): the same key and
 	// request within 24 h returns the first session (created=false); the same key
 	// with a different request is a 409. 1-128 printable ASCII.
-	IdempotencyKey string `json:"idempotencyKey,omitempty" jsonschema:"makes a retried create harmless: for 24 hours the same key and request return the session the first attempt created, and the key with another request is refused (AGENT_SESSION_IDEMPOTENCY_KEY_REUSED). 1-128 printable ASCII characters, no spaces"`
+	IdempotencyKey *string `json:"idempotencyKey,omitempty" jsonschema:"makes a retried create harmless: for 24 hours the same key and request return the session the first attempt created, and the key with another request is refused (AGENT_SESSION_IDEMPOTENCY_KEY_REUSED). 1-128 printable ASCII characters, no spaces; an empty value is refused"`
 	// AutomationID is the automation that fires this create (ADR101 D5). Only
 	// the scheduler sets it; no client surface decodes it.
 	AutomationID string `json:"-"`
@@ -266,10 +266,23 @@ type CreateRequest struct {
 
 // parent is the session to start this one under, "" for none.
 func (req *CreateRequest) parent() string {
-	if req.ParentSessionID == nil {
+	return strings.TrimSpace(deref(req.ParentSessionID))
+}
+
+// deref is an optional argument's text, "" for one left out.
+func deref(s *string) string {
+	if s == nil {
 		return ""
 	}
-	return strings.TrimSpace(*req.ParentSessionID)
+	return *s
+}
+
+// optional is deref's inverse: s as an optional argument, left out for "".
+func optional(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }
 
 // SteerRequest is a follow-up prompt turn on an existing session (ADR047 D8
@@ -282,7 +295,7 @@ type SteerRequest struct {
 	// and request return what the first attempt did, the turn it started or
 	// the message it queued, another request with it is refused. Optional,
 	// 1-128 printable ASCII characters, unique per session.
-	IdempotencyKey string `json:"idempotencyKey,omitempty"`
+	IdempotencyKey *string `json:"idempotencyKey,omitempty"`
 	// mode and queuedMessageID are set by this package's own callers, never
 	// by a client. queuedMessageID names the queued message the dispatcher is
 	// delivering: the turn starts although messages are pending (it is the

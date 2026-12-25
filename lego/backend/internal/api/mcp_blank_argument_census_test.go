@@ -42,7 +42,7 @@ const (
 // run" stopped another one (w34-routine/619), and "deploy this commit" shipped
 // the newest (w34-routine/581). So a new argument that names something, picks a
 // moment or guards the write is refused, with core.BlankArgument. One that is
-// read as left out says why that is harmless, or which item is to change it.
+// read as left out says why: it is harmless, or Render's own tool reads it so.
 //
 // Not listed: an argument with an enum, whose schema refuses "", and
 // workspaceId, which mcpBindCallWorkspace refuses.
@@ -53,13 +53,14 @@ var blankArguments = []struct{ does, why, args string }{
 		change_organization_member_role userId
 		change_workspace_member_role userId
 		clone_env_group environmentId targetWorkspaceId
-		create_agent_automation name overlapPolicy triggers[].schedule.at triggers[].schedule.cron triggers[].schedule.endsAt triggers[].schedule.runAt
-		create_agent_session parentSessionId resumeSessionId
+		create_agent_automation name overlapPolicy template.repo triggers[].schedule.at triggers[].schedule.cron triggers[].schedule.endsAt triggers[].schedule.runAt
+		create_agent_session idempotencyKey parentSessionId repo resumeSessionId
 		create_agent_skill body content description name
 		create_blueprint branch name path
-		create_build_source git.repoUrl git.runtime image.imageUrl
+		create_build_source git.branch git.repoUrl git.runtime image.imageUrl projectId
 		create_cron_job environmentId rootDir startCommand
 		create_env_group environmentId
+		create_environment protectedStatus
 		create_key_value environmentId
 		create_postgres connectionPool environmentId version
 		create_sandbox_group environmentId
@@ -67,6 +68,7 @@ var blankArguments = []struct{ does, why, args string }{
 		create_sandbox_snapshot expiresAt kind name
 		create_static_site environmentId repo rootDir
 		create_web_service environmentId healthCheckPath rootDir startCommand
+		deploy branch repo
 		link_service_to_build_source startCommand
 		move_env_group environmentId
 		patch_env_group_environment expectedRevision
@@ -74,14 +76,16 @@ var blankArguments = []struct{ does, why, args string }{
 		recover_postgres environmentId targetTime
 		remove_organization_member userId
 		remove_workspace_member userId
+		send_agent_session_message idempotencyKey
 		set_agent_secret repo scope value
 		set_sandbox_group_environment environmentId
-		spawn_agent_session parentSessionId resumeSessionId
+		spawn_agent_session idempotencyKey parentSessionId repo resumeSessionId
 		spawn_sandbox buildId buildName networkPolicy.default networkPolicy.rules[].protocol networkPolicy.type sandboxGroupId snapshotId snapshotName
+		steer_agent_session idempotencyKey
 		sync_blueprint bexYaml commitId path repo
 		trigger_build_source_build clearCache commitId
 		trigger_deploy buildId clearCache commitId deployMode imageUrl
-		update_agent_automation name overlapPolicy triggers[].schedule.at triggers[].schedule.cron triggers[].schedule.endsAt triggers[].schedule.runAt
+		update_agent_automation name overlapPolicy template.repo triggers[].schedule.at triggers[].schedule.cron triggers[].schedule.endsAt triggers[].schedule.runAt
 		update_agent_environment modelApiKey networkTier
 		update_agent_skill body content description name
 		update_blueprint branch name path
@@ -121,19 +125,10 @@ var blankArguments = []struct{ does, why, args string }{
 		update_sandbox_group_credential injection.template
 		update_service branch buildCommand command displayName dockerContext dockerfilePath healthCheckPath maintenanceMode.uri preDeployCommand registryCredentialId rootDir startCommand
 	`},
-	{does: blankLeftOut, why: "open, w34-routine/622: another branch, repository or project, no protection, or no key to make a retry harmless", args: `
-		create_agent_automation template.repo
-		create_agent_session idempotencyKey repo
-		create_build_source git.branch projectId
+	{does: blankLeftOut, why: "Render's own tool says \"If left empty, this will fall back to the default branch of the repository\" (render-mcp-server@7466ded pkg/service/tools.go), and the answer shows the branch", args: `
 		create_cron_job branch
-		create_environment protectedStatus
 		create_static_site branch
 		create_web_service branch
-		deploy branch repo
-		send_agent_session_message idempotencyKey
-		spawn_agent_session idempotencyKey repo
-		steer_agent_session idempotencyKey
-		update_agent_automation template.repo
 	`},
 	{does: blankLeftOut, why: "it has no effect: kept for older clients, or for Render's", args: `
 		delete_service confirm

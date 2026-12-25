@@ -910,6 +910,24 @@ var authorizeFirstRows = []authorizeFirstRow{
 	{op: "MCP create_sandbox_group", note: "w34-routine/618", call: mcpRow("create_sandbox_group", `{"name": "group", "environmentId": ""}`)},
 	{op: "GQL Mutation.setSandboxGroupEnvironment", note: "w34-routine/618", call: graphQLRow(`mutation { setSandboxGroupEnvironment(id: "sbg-d0000000000000000000", environmentId: "") { id } }`)},
 	{op: "MCP set_sandbox_group_environment", note: "w34-routine/618", call: mcpRow("set_sandbox_group_environment", `{"id": "sbg-d0000000000000000000", "environmentId": ""}`)},
+	// w34-routine/622: a blank repository, branch, project, status or key is
+	// refused, after the caller's access.
+	{op: "GQL Mutation.createService", note: "w34-routine/622", call: graphQLRow(`mutation { createService(name: "web", type: "web_service", repo: "https://github.com/acme/app", branch: "") { id } }`)},
+	{op: "REST POST /v1/blueprints/deploy", note: "w34-routine/622", call: restRow(http.MethodPost, "/v1/blueprints/deploy", `{"ownerId": "{ws}", "bexYaml": "services: []", "repo": "", "branch": ""}`)},
+	{op: "MCP deploy", note: "w34-routine/622", call: mcpRow("deploy", `{"bexYaml": "services: []", "repo": "", "branch": ""}`)},
+	{op: "GQL Mutation.createBuildSource", note: "w34-routine/622", call: graphQLRow(`mutation { createBuildSource(ownerId: "{ws}", name: "mono", projectId: "", git: {repoUrl: "https://github.com/acme/app", runtime: "node", branch: ""}) { id } }`)},
+	{op: "MCP create_build_source", note: "w34-routine/622", call: mcpRow("create_build_source", `{"name": "mono", "projectId": "", "git": {"repoUrl": "https://github.com/acme/app", "runtime": "node", "branch": ""}}`)},
+	{op: "GQL Mutation.createEnvironment", note: "w34-routine/622", call: graphQLRow(`mutation { createEnvironment(name: "prod", projectId: "prj-d0000000000000000000", protectedStatus: "") { id } }`)},
+	{op: "MCP create_environment", note: "w34-routine/622", call: mcpRow("create_environment", `{"name": "prod", "projectId": "prj-d0000000000000000000", "protectedStatus": ""}`)},
+	{op: "REST POST /v1/agent-sessions", note: "w34-routine/622", call: restRow(http.MethodPost, "/v1/agent-sessions?ownerId={ws}", `{"repo": "", "idempotencyKey": "", "agentConfig": {"agent": "codex", "task": "x"}}`)},
+	{op: "GQL Mutation.createAgentSession", note: "w34-routine/622", call: graphQLRow(`mutation { createAgentSession(repo: "acme/app", agentConfig: {agent: "codex", task: "x"}, idempotencyKey: "") { id } }`)},
+	{op: "MCP create_agent_session", note: "w34-routine/622", call: mcpRow("create_agent_session", `{"repo": "", "idempotencyKey": "", "agentConfig": {"agent": "codex", "task": "x"}}`)},
+	{op: "REST POST /v1/agent-sessions/{id}/steer", note: "w34-routine/622", call: restRow(http.MethodPost, "/v1/agent-sessions/"+missingSession+"/steer", `{"prompt": "x", "idempotencyKey": ""}`)},
+	{op: "GQL Mutation.steerAgentSession", note: "w34-routine/622", call: graphQLRow(`mutation { steerAgentSession(id: "` + missingSession + `", prompt: "x", idempotencyKey: "") { id } }`)},
+	{op: "MCP send_agent_session_message", note: "w34-routine/622", call: mcpRow("send_agent_session_message", `{"id": "`+missingSession+`", "prompt": "x", "idempotencyKey": ""}`)},
+	{op: "REST POST /v1/agent-automations", note: "w34-routine/622", call: restRow(http.MethodPost, "/v1/agent-automations?ownerId={ws}", `{"name": "nightly", "template": {"task": "x", "repo": "", "agentConfig": {"agent": "codex"}}}`)},
+	{op: "GQL Mutation.createAgentAutomation", note: "w34-routine/622", call: graphQLRow(`mutation { createAgentAutomation(input: {name: "nightly", template: {task: "x", repo: "", agentConfig: {agent: "codex"}}}) { id } }`)},
+	{op: "MCP create_agent_automation", note: "w34-routine/622", call: mcpRow("create_agent_automation", `{"name": "nightly", "template": {"task": "x", "repo": "", "agentConfig": {"agent": "codex"}}}`)},
 	// The API-key half of w34-routine/233 needs a deployment that scopes keys:
 	// apikeys' TestPermissionsUpdateFindsTheKeyBeforeJudgingTheGrant.
 

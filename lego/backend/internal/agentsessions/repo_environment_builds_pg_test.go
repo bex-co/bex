@@ -219,7 +219,7 @@ func (e *buildEnv) build(id string) store.AgentRepoEnvironmentBuild {
 
 func (e *buildEnv) startSession(repo string) View {
 	e.t.Helper()
-	view, err := e.svc.Create(caller("alice"), CreateRequest{OwnerID: e.ws, Repo: repo, AgentConfig: AgentConfig{Agent: "codex", Model: "gpt-5", ModelEndpoint: "https://api.openai.com/v1", Task: "fix the tests"}})
+	view, err := e.svc.Create(caller("alice"), CreateRequest{OwnerID: e.ws, Repo: str(repo), AgentConfig: AgentConfig{Agent: "codex", Model: "gpt-5", ModelEndpoint: "https://api.openai.com/v1", Task: "fix the tests"}})
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -817,7 +817,7 @@ func TestRepoEnvironmentBuildsShareTheSandboxLimit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("claim with a free slot = %v", err)
 	}
-	if _, err := e.svc.Create(caller("alice"), CreateRequest{OwnerID: e.ws, Repo: "acme/web", AgentConfig: AgentConfig{Agent: "codex", Model: "gpt-5", ModelEndpoint: "https://api.openai.com/v1", Task: "go"}}); !isCode(err, "AGENT_SESSION_LIVE_LIMIT") {
+	if _, err := e.svc.Create(caller("alice"), CreateRequest{OwnerID: e.ws, Repo: str("acme/web"), AgentConfig: AgentConfig{Agent: "codex", Model: "gpt-5", ModelEndpoint: "https://api.openai.com/v1", Task: "go"}}); !isCode(err, "AGENT_SESSION_LIVE_LIMIT") {
 		t.Fatalf("a session start while a build holds the slot = %v", err)
 	}
 	if claimed.Build.WorkspaceID != e.ws {

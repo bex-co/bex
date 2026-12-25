@@ -421,7 +421,7 @@ func TestSkillInvocationsAreValidatedAndPartOfTheIdempotencyKey(t *testing.T) {
 		t.Fatalf("a refused create left %d sessions", len(st.rows))
 	}
 	base := createInput()
-	base.IdempotencyKey = "retry-1"
+	base.IdempotencyKey = str("retry-1")
 	_, plain, _ := idempotencyOf("tea-a", base, store.AgentTurnOutput{})
 	base.Skills = []SkillInvocation{{Name: "release", Arguments: "v1"}}
 	_, withSkill, _ := idempotencyOf("tea-a", base, store.AgentTurnOutput{})

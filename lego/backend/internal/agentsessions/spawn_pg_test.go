@@ -247,7 +247,7 @@ func TestSpawnSessionRepoStaysTheParents(t *testing.T) {
 	}
 	// A repo-less parent cannot hand its child a repository.
 	in := e.input("")
-	in.Repo, in.Branch = "", ""
+	in.Repo, in.Branch = nil, ""
 	chat, err := e.svc.Create(caller("alice"), in)
 	if err != nil {
 		t.Fatal(err)

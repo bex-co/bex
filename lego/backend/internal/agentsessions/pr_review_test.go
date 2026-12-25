@@ -42,7 +42,7 @@ func reviewFixture() (*PRFeedback, *fakeFeedbackStore, *fakeFeedbackGitHub, *fak
 			takeOver(view, req)
 			return
 		}
-		st.reviews = append(st.reviews, req.Repo+"#8 "+req.Review.Origin.SourceKey)
+		st.reviews = append(st.reviews, deref(req.Repo)+"#8 "+req.Review.Origin.SourceKey)
 	}
 	return f, st, gh, steer
 }
@@ -69,8 +69,8 @@ func TestBexReviewStartsAReviewAndNoTakeover(t *testing.T) {
 	}
 	create := steer.creates[0]
 	req := create.req
-	if create.subject != "alice" || req.OwnerID != "tea-a" || req.Repo != "bex-co/app" || req.Branch != "" || req.Takeover != nil ||
-		req.IdempotencyKey != "github-pr-comment:9001" || !req.platformKey || req.AgentConfig.Agent != agentsession.ClaudeAgent {
+	if create.subject != "alice" || req.OwnerID != "tea-a" || deref(req.Repo) != "bex-co/app" || req.Branch != "" || req.Takeover != nil ||
+		deref(req.IdempotencyKey) != "github-pr-comment:9001" || !req.platformKey || req.AgentConfig.Agent != agentsession.ClaudeAgent {
 		t.Fatalf("create = %s %+v", create.subject, req)
 	}
 	review := req.Review
@@ -151,7 +151,7 @@ func TestBexReviewOnAnOwnedPullRequestLeavesItsSessionAlone(t *testing.T) {
 	gh.pr.Number, gh.reviewState = 7, "commented"
 	gh.review = []github.ReviewComment{{Path: "main.go", Line: 12, Body: "/bex review", URL: "https://github.com/bex-co/app/pull/7#discussion_r7001"}}
 	if n, err := f.HandlePRFeedback(ctx, "pull_request_review_comment", inlineComment(7, "/bex review"), []string{"tea-a"}); err != nil || n != 1 ||
-		len(steer.creates) != 1 || steer.creates[0].req.Review == nil || steer.creates[0].req.IdempotencyKey != "github-pr-review-comment:7001" || len(st.queued) != 0 {
+		len(steer.creates) != 1 || steer.creates[0].req.Review == nil || deref(steer.creates[0].req.IdempotencyKey) != "github-pr-review-comment:7001" || len(st.queued) != 0 {
 		t.Fatalf("inline: n=%d err=%v creates=%+v queued=%+v", n, err, steer.creates, st.queued)
 	}
 	// Its review's own delivery, holding only the command, steers nobody;
@@ -259,7 +259,7 @@ func TestBexReviewRepliesWhenItCannotStart(t *testing.T) {
 func reviewCreate() CreateRequest {
 	req := createInput()
 	req.Branch = ""
-	req.IdempotencyKey, req.platformKey = "github-pr-comment:9001", true
+	req.IdempotencyKey, req.platformKey = str("github-pr-comment:9001"), true
 	req.Review = &PRReview{Number: 8, HeadRef: "feature/fix-login",
 		Origin: store.AgentSessionFeedback{SourceKey: "comment:9001", Kind: store.FeedbackPRComment, Author: "alice-gh", URL: "https://github.com/c/9001", Body: "> /bex review"}}
 	return req
@@ -294,7 +294,7 @@ func TestCreateReviewsFromThePullRequestsHead(t *testing.T) {
 		"a head Git refuses": func(r *CreateRequest) { r.Review.HeadRef = "a..b" },
 		"no pull request":    func(r *CreateRequest) { r.Review.Number = 0 },
 		"no origin":          func(r *CreateRequest) { r.Review.Origin = store.AgentSessionFeedback{} },
-		"no repository":      func(r *CreateRequest) { r.Repo = "" },
+		"no repository":      func(r *CreateRequest) { r.Repo = nil },
 	} {
 		svc, st, _, _ := fixture()
 		req := reviewCreate()

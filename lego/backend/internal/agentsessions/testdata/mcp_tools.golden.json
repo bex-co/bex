@@ -2683,7 +2683,7 @@
           "type": "array"
         },
         "idempotencyKey": {
-          "description": "makes a retried create harmless: for 24 hours the same key and request return the session the first attempt created, and the key with another request is refused (AGENT_SESSION_IDEMPOTENCY_KEY_REUSED). 1-128 printable ASCII characters, no spaces",
+          "description": "makes a retried create harmless: for 24 hours the same key and request return the session the first attempt created, and the key with another request is refused (AGENT_SESSION_IDEMPOTENCY_KEY_REUSED). 1-128 printable ASCII characters, no spaces; an empty value is refused",
           "type": "string"
         },
         "maxSpendUSD": {
@@ -2707,7 +2707,7 @@
           "type": "string"
         },
         "repo": {
-          "description": "the GitHub repository to work on, as owner/name; omit it for a session with no repository, branch or pull request",
+          "description": "the GitHub repository to work on, as owner/name; omit it for a session with no repository, branch or pull request. An empty value is refused",
           "type": "string"
         },
         "resumeSessionId": {
@@ -11199,7 +11199,7 @@
           "type": "string"
         },
         "idempotencyKey": {
-          "description": "makes a retried send harmless: the same key and message return what the first attempt did, the turn it started or the message it queued. 1-128 printable ASCII characters",
+          "description": "makes a retried send harmless: the same key and message return what the first attempt did, the turn it started or the message it queued. 1-128 printable ASCII characters; an empty value is refused",
           "type": "string"
         },
         "model": {
@@ -12945,7 +12945,7 @@
           "type": "array"
         },
         "idempotencyKey": {
-          "description": "makes a retried create harmless: for 24 hours the same key and request return the session the first attempt created, and the key with another request is refused (AGENT_SESSION_IDEMPOTENCY_KEY_REUSED). 1-128 printable ASCII characters, no spaces",
+          "description": "makes a retried create harmless: for 24 hours the same key and request return the session the first attempt created, and the key with another request is refused (AGENT_SESSION_IDEMPOTENCY_KEY_REUSED). 1-128 printable ASCII characters, no spaces; an empty value is refused",
           "type": "string"
         },
         "maxSpendUSD": {
@@ -12969,7 +12969,7 @@
           "type": "string"
         },
         "repo": {
-          "description": "the GitHub repository to work on, as owner/name; omit it for a session with no repository, branch or pull request",
+          "description": "the GitHub repository to work on, as owner/name; omit it for a session with no repository, branch or pull request. An empty value is refused",
           "type": "string"
         },
         "resumeSessionId": {
@@ -13704,7 +13704,7 @@
           "type": "string"
         },
         "idempotencyKey": {
-          "description": "makes a retried send harmless: the same key and message return what the first attempt did, the turn it started or the message it queued. 1-128 printable ASCII characters",
+          "description": "makes a retried send harmless: the same key and message return what the first attempt did, the turn it started or the message it queued. 1-128 printable ASCII characters; an empty value is refused",
           "type": "string"
         },
         "model": {

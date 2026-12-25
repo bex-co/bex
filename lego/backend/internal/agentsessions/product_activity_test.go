@@ -160,7 +160,7 @@ func TestSessionCreateRecordsOnlyANewReachableSession(t *testing.T) {
 	capture := capturing(svc)
 	ctx := origin(caller("alice"), core.TransportREST, cliUserAgent)
 	in := createInput()
-	in.IdempotencyKey = "retry-1"
+	in.IdempotencyKey = str("retry-1")
 	first, err := svc.Create(ctx, in)
 	if err != nil {
 		t.Fatal(err)

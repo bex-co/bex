@@ -92,7 +92,7 @@ func TestGitHubCLIAndAutomationAdminVerbsEnforceKeyGrantsDirectly(t *testing.T) 
 		for _, binding := range []bool{false, true} {
 			_, err := svc.Create(ctx, CreateRequest{
 				OwnerID:     ws,
-				Repo:        "bex-co/example",
+				Repo:        str("bex-co/example"),
 				AgentConfig: AgentConfig{Agent: "codex", Task: "t", GitHubCLI: ptr(binding)},
 			})
 			requireDeniedActions(t, err, core.KeyWorkspaceSettingsManage)
@@ -107,7 +107,7 @@ func TestGitHubCLIAndAutomationAdminVerbsEnforceKeyGrantsDirectly(t *testing.T) 
 		// Omitting githubCli continues to work with agents:read_write alone.
 		created, err := svc.Create(ctx, CreateRequest{
 			OwnerID:     ws,
-			Repo:        "bex-co/example",
+			Repo:        str("bex-co/example"),
 			AgentConfig: AgentConfig{Agent: "codex", Task: "t"},
 		})
 		if err != nil {
@@ -120,7 +120,7 @@ func TestGitHubCLIAndAutomationAdminVerbsEnforceKeyGrantsDirectly(t *testing.T) 
 		// Adding workspaces:read_write allows setting explicit githubCli.
 		withGH, err := svc.Create(apiKeyCaller(keyBoth), CreateRequest{
 			OwnerID:     ws,
-			Repo:        "bex-co/example",
+			Repo:        str("bex-co/example"),
 			AgentConfig: AgentConfig{Agent: "codex", Task: "t", GitHubCLI: ptr(false)},
 		})
 		if err != nil || withGH.AgentConfig.GitHubCLI == nil || *withGH.AgentConfig.GitHubCLI {
@@ -131,7 +131,7 @@ func TestGitHubCLIAndAutomationAdminVerbsEnforceKeyGrantsDirectly(t *testing.T) 
 	t.Run("UpdateSession requires both agents:read_write and workspaces:read_write", func(t *testing.T) {
 		sess, err := svc.Create(caller(adminUser), CreateRequest{
 			OwnerID:     ws,
-			Repo:        "bex-co/example",
+			Repo:        str("bex-co/example"),
 			AgentConfig: AgentConfig{Agent: "codex", Task: "t"},
 		})
 		if err != nil {
@@ -339,7 +339,7 @@ func TestGitHubCLIAndAutomationAdminVerbsEnforceKeyGrantsDirectly(t *testing.T) 
 		defer func() { grants.err = nil }()
 
 		if _, err := svc.Create(apiKeyCaller(keyBoth), CreateRequest{
-			OwnerID: ws, Repo: "bex-co/example", AgentConfig: AgentConfig{Agent: "codex", Task: "t", GitHubCLI: ptr(false)},
+			OwnerID: ws, Repo: str("bex-co/example"), AgentConfig: AgentConfig{Agent: "codex", Task: "t", GitHubCLI: ptr(false)},
 		}); !errors.Is(err, core.ErrAuthzUnavailable) {
 			t.Fatalf("Create outage err = %v, want ErrAuthzUnavailable", err)
 		}

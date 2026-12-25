@@ -132,9 +132,9 @@ func (f *PRFeedback) startReview(ctx context.Context, ev feedbackEvent, workspac
 		return 0, nil
 	}
 	view, err := f.Sessions.Create(core.WithIdentity(ctx, core.Identity{Subject: member, Method: "session"}), CreateRequest{
-		OwnerID: workspaceID, Repo: repository,
+		OwnerID: workspaceID, Repo: &repository,
 		AgentConfig:    AgentConfig{Agent: agentsession.ClaudeAgent, Task: reviewTask(pr, in)},
-		IdempotencyKey: in.startKey(), platformKey: true,
+		IdempotencyKey: new(in.startKey()), platformKey: true,
 		Review: &PRReview{Number: pr.Number, HeadRef: pr.HeadRef, Origin: in.origin()},
 	})
 	var coded *core.CodedError

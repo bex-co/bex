@@ -433,6 +433,9 @@ func TestAutomationGraphQLTypesMirrorTheJSONViews(t *testing.T) {
 		var keys []string
 		typ := reflect.TypeOf(v)
 		for i := 0; i < typ.NumField(); i++ {
+			if !typ.Field(i).IsExported() {
+				continue
+			}
 			name, _, _ := strings.Cut(typ.Field(i).Tag.Get("json"), ",")
 			keys = append(keys, name)
 		}

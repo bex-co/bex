@@ -179,6 +179,20 @@ type DeployRequest struct {
 	// with no Blueprint ignores it, and a protected environment asks for no
 	// phrase (w8/187).
 	Confirm string
+	// invalid is a repo or branch a direct deploy was sent blank (of), refused
+	// once the caller is authorized.
+	invalid error
+}
+
+// of adds the repository and branch a direct deploy sent. Read as left out, a
+// blank one deployed the Blueprint file's, or the default branch, and not what
+// the caller asked for (w34-routine/622).
+func (req DeployRequest) of(repo, branch *string) DeployRequest {
+	req.Repo, req.Branch = derefString(repo), derefString(branch)
+	req.invalid = cmp.Or(
+		core.BlankArgument(repo, "repo must name the repository to deploy; leave it out to deploy the one in bexYaml"),
+		core.BlankArgument(branch, "branch must name the branch to deploy; leave it out to deploy the one in bexYaml"))
+	return req
 }
 
 // EnvGroupApplier is the blueprint apply path's seam onto the env-groups feature
@@ -995,6 +1009,9 @@ func (s *Service) DeployStack(ctx context.Context, req DeployRequest) (StackResu
 	}
 	if strings.TrimSpace(req.Manifest) == "" {
 		return StackResult{}, fmt.Errorf("%w: bexYaml: must not be blank", core.ErrBadRequest)
+	}
+	if req.invalid != nil {
+		return StackResult{}, req.invalid
 	}
 	req.Repo = strings.TrimSpace(req.Repo)
 	if req.Repo != "" && !store.ValidRepo(req.Repo) {

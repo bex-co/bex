@@ -194,6 +194,7 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 					Name: p.Args["name"].(string), ProjectID: p.Args["projectId"].(string),
 					ProtectedStatus: gqlutil.Str(p.Args, "protectedStatus"), NetworkIsolationEnabled: isolated,
 					IPAllowList: gqlutil.AllowList(p.Args["ipAllowList"]),
+					invalid:     blankProtectedStatus(gqlutil.StrPtr(p.Args, "protectedStatus")),
 				})
 			},
 		},

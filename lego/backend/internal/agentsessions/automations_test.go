@@ -452,7 +452,7 @@ func TestAutomationTemplateFailsLikeManualCreate(t *testing.T) {
 		tpl.Repo = "bex-co/example"
 		mutate(tpl)
 		in := createInput()
-		in.Repo, in.Branch = tpl.Repo, tpl.Branch
+		in.Repo, in.Branch = optional(tpl.Repo), tpl.Branch
 		in.AgentConfig = AgentConfig{Agent: tpl.AgentConfig.Agent, Model: tpl.AgentConfig.Model, Task: tpl.Task, ModelEndpoint: "https://api.openai.com/v1"}
 		in.EgressAllowlist, in.Skills, in.MaxSpendUSD = tpl.EgressAllowlist, tpl.Skills, tpl.MaxSpendUSD
 		in.SecretNames, in.OutputSchema = tpl.SecretNames, tpl.OutputSchema

@@ -59,7 +59,7 @@ func TestADemotedAdminCannotChangeASessionsGitHubCLI(t *testing.T) {
 	svc, _, _ := adminAndMembers(t, nil)
 	cached := svc.Authz
 	create := func() error {
-		_, err := svc.Create(caller("admin"), CreateRequest{OwnerID: "tea-a", Repo: "bex-co/example", AgentConfig: AgentConfig{Agent: "codex", Task: "t", GitHubCLI: ptr(false)}})
+		_, err := svc.Create(caller("admin"), CreateRequest{OwnerID: "tea-a", Repo: str("bex-co/example"), AgentConfig: AgentConfig{Agent: "codex", Task: "t", GitHubCLI: ptr(false)}})
 		return err
 	}
 

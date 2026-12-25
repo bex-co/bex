@@ -28,7 +28,7 @@ func TestCreateWithoutBranchGetsTheSessionsOwnBranch(t *testing.T) {
 func TestRepoLessSessionStillNeedsNoBranch(t *testing.T) {
 	svc, _, _, _ := fixture()
 	req := createInput()
-	req.Repo, req.Branch = "", ""
+	req.Repo, req.Branch = nil, ""
 	view, err := svc.Create(caller("alice"), req)
 	if err != nil || view.Branch != "" {
 		t.Fatalf("repo-less create = %+v err=%v, want empty branch", view, err)

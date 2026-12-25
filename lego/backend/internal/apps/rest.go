@@ -2085,18 +2085,18 @@ func (s *Service) registerBlueprintRoutes(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("POST /v1/blueprints/deploy", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		var body struct {
-			OwnerID string `json:"ownerId"`
-			Repo    string `json:"repo"`
-			Branch  string `json:"branch"`
-			BexYAML string `json:"bexYaml"`
-			Confirm string `json:"confirm"`
+			OwnerID string  `json:"ownerId"`
+			Repo    *string `json:"repo"`
+			Branch  *string `json:"branch"`
+			BexYAML string  `json:"bexYaml"`
+			Confirm string  `json:"confirm"`
 		}
 		if err := core.DecodeJSON(r, &body); err != nil {
 			return nil, fmt.Errorf("%w: %v", core.ErrBadRequest, err)
 		}
 		res, err := s.DeployStack(r.Context(), DeployRequest{
-			OwnerID: body.OwnerID, Repo: body.Repo, Branch: body.Branch, Manifest: body.BexYAML, Confirm: body.Confirm,
-		})
+			OwnerID: body.OwnerID, Manifest: body.BexYAML, Confirm: body.Confirm,
+		}.of(body.Repo, body.Branch))
 		if err != nil {
 			return nil, err
 		}

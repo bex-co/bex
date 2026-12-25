@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -913,6 +914,13 @@ func secretsArg(args map[string]any) SessionSecretsInput {
 	return out
 }
 
+// createRepoArg reads createAgentSession's repo. GraphQL requires it, so a
+// blank one is how a caller, the dashboard included, asks for a session with no
+// repository.
+func createRepoArg(args map[string]any) *string {
+	return optional(strings.TrimSpace(gqlutil.Str(args, "repo")))
+}
+
 func configArg(args map[string]any) AgentConfig {
 	raw, _ := args["agentConfig"].(map[string]any)
 	return AgentConfig{Agent: gqlutil.Str(raw, "agent"), Model: gqlutil.Str(raw, "model"), ModelEndpoint: gqlutil.Str(raw, "modelEndpoint"), Task: gqlutil.Str(raw, "task"), Template: gqlutil.Str(raw, "template"), GitHubCLI: gqlutil.BoolPtr(raw, "githubCli")}
@@ -1120,7 +1128,7 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				schema, required, invalid := outputArgs(p.Args)
-				return s.Create(p.Context, CreateRequest{invalid: invalid, MaxSpendUSD: floatArg(p.Args, "maxSpendUSD"), OutputSchema: schema, OutputRequired: required, OwnerID: gqlutil.Str(p.Args, "ownerId"), Repo: gqlutil.Str(p.Args, "repo"), Branch: gqlutil.Str(p.Args, "branch"), AgentConfig: configArg(p.Args), EgressAllowlist: gqlutil.StringList(p.Args["egressAllowlist"]), IdempotencyKey: gqlutil.Str(p.Args, "idempotencyKey"), Title: gqlutil.Str(p.Args, "title"), Tags: gqlutil.StringList(p.Args["tags"]), AttachmentIDs: gqlutil.StringList(p.Args["attachmentIds"]), SessionSecretsInput: secretsArg(p.Args), Skills: skillsArg(p.Args), ParentSessionID: gqlutil.StrPtr(p.Args, "parentSessionId")})
+				return s.Create(p.Context, CreateRequest{invalid: invalid, MaxSpendUSD: floatArg(p.Args, "maxSpendUSD"), OutputSchema: schema, OutputRequired: required, OwnerID: gqlutil.Str(p.Args, "ownerId"), Repo: createRepoArg(p.Args), Branch: gqlutil.Str(p.Args, "branch"), AgentConfig: configArg(p.Args), EgressAllowlist: gqlutil.StringList(p.Args["egressAllowlist"]), IdempotencyKey: gqlutil.StrPtr(p.Args, "idempotencyKey"), Title: gqlutil.Str(p.Args, "title"), Tags: gqlutil.StringList(p.Args["tags"]), AttachmentIDs: gqlutil.StringList(p.Args["attachmentIds"]), SessionSecretsInput: secretsArg(p.Args), Skills: skillsArg(p.Args), ParentSessionID: gqlutil.StrPtr(p.Args, "parentSessionId")})
 			},
 		},
 		"steerAgentSession": &graphql.Field{
@@ -1140,7 +1148,7 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				schema, required, invalid := outputArgs(p.Args)
-				return s.Steer(p.Context, SteerRequest{invalid: invalid, OutputSchema: schema, OutputRequired: required, SessionID: gqlutil.Str(p.Args, "id"), Prompt: gqlutil.Str(p.Args, "prompt"), IdempotencyKey: gqlutil.Str(p.Args, "idempotencyKey"), EgressAllowlist: gqlutil.StringList(p.Args["egressAllowlist"]), AttachmentIDs: gqlutil.StringList(p.Args["attachmentIds"]), SessionSecretsInput: secretsArg(p.Args), Skills: skillsArg(p.Args), Model: gqlutil.Str(p.Args, "model")})
+				return s.Steer(p.Context, SteerRequest{invalid: invalid, OutputSchema: schema, OutputRequired: required, SessionID: gqlutil.Str(p.Args, "id"), Prompt: gqlutil.Str(p.Args, "prompt"), IdempotencyKey: gqlutil.StrPtr(p.Args, "idempotencyKey"), EgressAllowlist: gqlutil.StringList(p.Args["egressAllowlist"]), AttachmentIDs: gqlutil.StringList(p.Args["attachmentIds"]), SessionSecretsInput: secretsArg(p.Args), Skills: skillsArg(p.Args), Model: gqlutil.Str(p.Args, "model")})
 			},
 		},
 		"setAgentRepoEnvironment": &graphql.Field{

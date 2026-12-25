@@ -102,7 +102,7 @@ func TestAgentSelectorIsClosedAndResolvesOnlyAbsoluteImagePaths(t *testing.T) {
 		"codex":  "/usr/local/bin/codex-acp",
 		"gemini": "/usr/local/bin/gemini",
 	} {
-		req := CreateRequest{Repo: "bex-co/example", Branch: "bex-agent/test", AgentConfig: AgentConfig{Agent: id, Task: "test"}}
+		req := CreateRequest{Repo: str("bex-co/example"), Branch: "bex-agent/test", AgentConfig: AgentConfig{Agent: id, Task: "test"}}
 		if err := validateCreate(&req); err != nil {
 			t.Fatalf("validate supported agent %q: %v", id, err)
 		}
@@ -119,7 +119,7 @@ func TestAgentSelectorIsClosedAndResolvesOnlyAbsoluteImagePaths(t *testing.T) {
 		t.Fatalf("gemini runtime config = args %q env %q", geminiArgs, geminiEnv)
 	}
 	for _, agent := range []string{"./adapter", "/workspace/adapter", "claude-agent-acp", "unknown"} {
-		req := CreateRequest{Repo: "bex-co/example", Branch: "bex-agent/test", AgentConfig: AgentConfig{Agent: agent, Task: "test"}}
+		req := CreateRequest{Repo: str("bex-co/example"), Branch: "bex-agent/test", AgentConfig: AgentConfig{Agent: agent, Task: "test"}}
 		if err := validateCreate(&req); err == nil {
 			t.Errorf("validateCreate accepted unsupported agent %q", agent)
 		}
@@ -1386,7 +1386,7 @@ func (f *fakeModelKeys) List(_ context.Context, path string) ([]string, error) {
 }
 
 func createInput() CreateRequest {
-	return CreateRequest{OwnerID: "tea-a", Repo: "bex-co/example", Branch: "bex-agent/session-test", AgentConfig: AgentConfig{Agent: "codex", Model: "gpt-5", ModelEndpoint: "https://api.openai.com/v1", Task: "fix the tests"}, EgressAllowlist: []string{"docs.example.com"}}
+	return CreateRequest{OwnerID: "tea-a", Repo: str("bex-co/example"), Branch: "bex-agent/session-test", AgentConfig: AgentConfig{Agent: "codex", Model: "gpt-5", ModelEndpoint: "https://api.openai.com/v1", Task: "fix the tests"}, EgressAllowlist: []string{"docs.example.com"}}
 }
 
 func TestLifecycleTicketClaimsAndFirstClassAuthorization(t *testing.T) {
@@ -2106,7 +2106,7 @@ func TestRESTGraphQLMCPCreateParity(t *testing.T) {
 		t.Helper()
 		// Create returns fast: the creating phase with no sandbox/ticket yet
 		// (w2/m64) — identically across REST, GraphQL, and MCP.
-		if got.OwnerID != want.OwnerID || got.Repo != want.Repo || got.Branch != want.Branch || got.AgentConfig != wantConfig || got.Phase != PhaseCreating || got.SandboxID != "" || got.Ticket != "" || got.URL != "" {
+		if got.OwnerID != want.OwnerID || got.Repo != deref(want.Repo) || got.Branch != want.Branch || got.AgentConfig != wantConfig || got.Phase != PhaseCreating || got.SandboxID != "" || got.Ticket != "" || got.URL != "" {
 			t.Fatalf("surface view = %+v", got)
 		}
 	}

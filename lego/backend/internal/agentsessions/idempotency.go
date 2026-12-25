@@ -18,27 +18,34 @@ const maxIdempotencyKeyLen = 128
 // codeIdempotencyKeyReused is the 409 for a key reused with another request.
 const codeIdempotencyKeyReused = "AGENT_SESSION_IDEMPOTENCY_KEY_REUSED"
 
+// codeIdempotencyKeyInvalid is the 400 for a key checkIdempotencyKey refuses.
+const codeIdempotencyKeyInvalid = "AGENT_SESSION_IDEMPOTENCY_KEY_INVALID"
+
 // platformKeyPrefixes are the idempotency key namespaces bex's own creates
 // use (a spawned child, a `/bex` takeover or review, an automation run). A client key
 // in one of them is refused, so no client can claim, or collide with, a key
 // bex will mint.
 var platformKeyPrefixes = []string{spawnKeyPrefix, prStartKeyPrefix, automationKeyPrefix}
 
-// checkIdempotencyKey refuses a key that is too long, not printable ASCII, or
-// in a namespace bex mints its own keys in (unless bex is the caller).
-func checkIdempotencyKey(key string, platformKey bool) error {
-	if key == "" {
-		return nil
+// checkIdempotencyKey refuses a key that is blank, too long, not printable
+// ASCII, or in a namespace bex mints its own keys in (unless bex is the
+// caller). A blank one read as no key let the retry it was sent to guard start
+// a second session or turn (w34-routine/622).
+func checkIdempotencyKey(sent *string, platformKey bool) error {
+	if err := core.CodedBlankArgument(sent, codeIdempotencyKeyInvalid, "idempotencyKey",
+		"idempotencyKey must be 1-128 printable ASCII characters; leave it out to send the request without one"); err != nil {
+		return err
 	}
+	key := deref(sent)
 	if len(key) > maxIdempotencyKeyLen {
-		return core.NewBadRequestError("AGENT_SESSION_IDEMPOTENCY_KEY_INVALID", "idempotency key must be 1-128 printable ASCII characters", nil)
+		return core.NewBadRequestError(codeIdempotencyKeyInvalid, "idempotency key must be 1-128 printable ASCII characters", nil)
 	}
 	if !platformKey && slices.ContainsFunc(platformKeyPrefixes, func(prefix string) bool { return strings.HasPrefix(key, prefix) }) {
-		return core.NewBadRequestError("AGENT_SESSION_IDEMPOTENCY_KEY_INVALID", "idempotency keys starting with "+strings.Join(platformKeyPrefixes, " or ")+" are reserved for the platform", nil)
+		return core.NewBadRequestError(codeIdempotencyKeyInvalid, "idempotency keys starting with "+strings.Join(platformKeyPrefixes, " or ")+" are reserved for the platform", nil)
 	}
 	for _, r := range key {
 		if r < 0x21 || r > 0x7e {
-			return core.NewBadRequestError("AGENT_SESSION_IDEMPOTENCY_KEY_INVALID", "idempotency key must be 1-128 printable ASCII characters", nil)
+			return core.NewBadRequestError(codeIdempotencyKeyInvalid, "idempotency key must be 1-128 printable ASCII characters", nil)
 		}
 	}
 	return nil
@@ -49,12 +56,12 @@ func checkIdempotencyKey(key string, platformKey bool) error {
 // asked for, so retrying the same intent matches and changing any of it does
 // not. No key means no idempotency (both results empty).
 func idempotencyOf(workspaceID string, req CreateRequest, output store.AgentTurnOutput) (key, hash string, err error) {
-	key = req.IdempotencyKey
+	if err := checkIdempotencyKey(req.IdempotencyKey, req.platformKey); err != nil {
+		return "", "", err
+	}
+	key = deref(req.IdempotencyKey)
 	if key == "" {
 		return "", "", nil
-	}
-	if err := checkIdempotencyKey(key, req.platformKey); err != nil {
-		return "", "", err
 	}
 	egress := slices.Clone(req.EgressAllowlist)
 	slices.Sort(egress)
@@ -85,7 +92,7 @@ func idempotencyOf(workspaceID string, req CreateRequest, output store.AgentTurn
 		Takeover int `json:"x,omitempty"`
 		// The pull request a review session reviews; omitted otherwise.
 		Review int `json:"v,omitempty"`
-	}{workspaceID, req.Repo, req.Branch, req.AgentConfig, egress, req.Title, req.Tags, req.AttachmentIDs, output.Schema, output.Required, req.MaxSpendUSD, secretNamesOf(req.SessionSecretsInput), req.Skills, req.parent(), req.parent() != "" && req.SecretNames == nil && len(req.Secrets) == 0, req.Takeover.number(), req.Review.number()})
+	}{workspaceID, deref(req.Repo), req.Branch, req.AgentConfig, egress, req.Title, req.Tags, req.AttachmentIDs, output.Schema, output.Required, req.MaxSpendUSD, secretNamesOf(req.SessionSecretsInput), req.Skills, req.parent(), req.parent() != "" && req.SecretNames == nil && len(req.Secrets) == 0, req.Takeover.number(), req.Review.number()})
 	if err != nil {
 		return "", "", err
 	}

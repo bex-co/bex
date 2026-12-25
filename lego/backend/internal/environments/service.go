@@ -309,6 +309,17 @@ type CreateEnvironmentRequest struct {
 	ProtectedStatus         string                  `json:"protectedStatus,omitempty"`
 	NetworkIsolationEnabled bool                    `json:"networkIsolationEnabled,omitempty"`
 	IPAllowList             []core.IPAllowListEntry `json:"ipAllowList,omitempty"`
+	// invalid is a protectedStatus a GraphQL or MCP call sent blank, refused
+	// once the caller is authorized.
+	invalid error
+}
+
+// blankProtectedStatus refuses a create's protectedStatus that was sent and is
+// blank. Read as left out, it made the environment unprotected, whoever was to
+// be kept from changing it (w34-routine/622).
+func blankProtectedStatus(status *string) error {
+	return core.BlankArgument(status, fmt.Sprintf("protectedStatus must be %q or %q; leave it out to create an unprotected environment",
+		ProtectedStatusProtected, ProtectedStatusUnprotected))
 }
 
 func (r CreateEnvironmentRequest) hasACL() bool {
@@ -944,6 +955,9 @@ func (s *Service) createWithACL(ctx context.Context, req CreateEnvironmentReques
 		return EnvironmentView{}, "", err
 	}
 	req.Name = name
+	if req.invalid != nil {
+		return EnvironmentView{}, "", req.invalid
+	}
 	if req.ProtectedStatus == "" {
 		req.ProtectedStatus = ProtectedStatusUnprotected
 	}

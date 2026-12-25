@@ -234,9 +234,9 @@ func (f *PRFeedback) takeOver(ctx context.Context, ev feedbackEvent, workspaceID
 		return 0, err
 	}
 	req := CreateRequest{
-		OwnerID: workspaceID, Repo: repository,
+		OwnerID: workspaceID, Repo: &repository,
 		AgentConfig:    AgentConfig{Agent: agentsession.ClaudeAgent, Task: takeoverTask(pr, in, task, review)},
-		IdempotencyKey: in.startKey(), platformKey: true,
+		IdempotencyKey: new(in.startKey()), platformKey: true,
 		Takeover: &PRTakeover{Number: pr.Number, URL: pr.HTMLURL, HeadRef: pr.HeadRef, HeadSHA: pr.HeadSHA, Workspaces: workspaceIDs,
 			Origin: in.origin()},
 	}

@@ -14,7 +14,7 @@ import (
 func TestIdempotentCreateReplaysTheFirstSession(t *testing.T) {
 	svc, st, _, lc := fixture()
 	req := createInput()
-	req.IdempotencyKey = "retry-1"
+	req.IdempotencyKey = str("retry-1")
 
 	first, err := svc.Create(caller("alice"), req)
 	if err != nil {
@@ -40,7 +40,7 @@ func TestIdempotentCreateReplaysTheFirstSession(t *testing.T) {
 func TestIdempotentCreateWithADifferentRequestIsRefused(t *testing.T) {
 	svc, st, _, _ := fixture()
 	req := createInput()
-	req.IdempotencyKey = "k"
+	req.IdempotencyKey = str("k")
 	if _, err := svc.Create(caller("alice"), req); err != nil {
 		t.Fatal(err)
 	}
@@ -57,14 +57,14 @@ func TestIdempotentCreateWithADifferentRequestIsRefused(t *testing.T) {
 func TestIdempotencyKeyIsScopedToTheWorkspaceAndExpires(t *testing.T) {
 	svc, st, _, _ := fixture()
 	req := createInput()
-	req.IdempotencyKey = "shared"
+	req.IdempotencyKey = str("shared")
 	first, err := svc.Create(caller("alice"), req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// The same key in another workspace is a different key.
 	other := createInput()
-	other.OwnerID, other.IdempotencyKey = "tea-b", "shared"
+	other.OwnerID, other.IdempotencyKey = "tea-b", str("shared")
 	got, err := svc.Create(caller("bob"), other)
 	if err != nil {
 		t.Fatal(err)
@@ -92,7 +92,7 @@ func TestIdempotencyKeyIsValidated(t *testing.T) {
 		"unicode":  "café",
 	} {
 		req := createInput()
-		req.IdempotencyKey = key
+		req.IdempotencyKey = str(key)
 		if _, err := svc.Create(caller("alice"), req); !isCode(err, "AGENT_SESSION_IDEMPOTENCY_KEY_INVALID") {
 			t.Errorf("%s: err = %v, want AGENT_SESSION_IDEMPOTENCY_KEY_INVALID", name, err)
 		}
@@ -102,7 +102,7 @@ func TestIdempotencyKeyIsValidated(t *testing.T) {
 func TestIdempotentCreateLosingTheRaceReplaysTheWinner(t *testing.T) {
 	svc, st, _, _ := fixture()
 	req := createInput()
-	req.IdempotencyKey = "race"
+	req.IdempotencyKey = str("race")
 	winner, err := svc.Create(caller("alice"), req)
 	if err != nil {
 		t.Fatal(err)

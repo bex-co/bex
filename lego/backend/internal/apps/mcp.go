@@ -246,7 +246,7 @@ type createWebServiceArgs struct {
 	Image                string          `json:"image,omitempty" jsonschema:"a prebuilt OCI image to run directly; omit if using repo or buildSourceId"`
 	BuildSourceID        string          `json:"buildSourceId,omitempty" jsonschema:"an existing build source id (bds-...) to build and deploy from; omit repo, branch, image, runtime, buildCommand, rootDir, buildFilter, dockerfilePath, dockerContext, and registryCredentialId when set. Native-runtime build sources require startCommand; Docker/image build sources refuse startCommand and accept optional dockerCommand"`
 	RegistryCredentialID *string         `json:"registryCredentialId,omitempty" jsonschema:"stored registry credential id for a private prebuilt image or Dockerfile FROM; omit to pull anonymously, since no credential is chosen for you"`
-	Branch               string          `json:"branch,omitempty" jsonschema:"branch to track when building from a repo (default: the repository's default branch)"`
+	Branch               string          `json:"branch,omitempty" jsonschema:"branch to track when building from a repo; omitted or empty, the repository's default branch"`
 	RootDir              *string         `json:"rootDir,omitempty" jsonschema:"subdirectory of the repo to build from, for monorepos, relative to the repository root and not starting with / (omit for the repo root)"`
 	BuildFilter          *buildFilterArg `json:"buildFilter,omitempty" jsonschema:"Render's Build Filters: glob patterns (paths/ignoredPaths) gating git-push auto-deploys; omit for no filter"`
 	Runtime              string          `json:"runtime,omitempty" jsonschema:"Render runtime: node, python, go, rust, ruby, elixir, docker, or image (a prebuilt OCI image — a bex extension, pass it with image and no repo); omit when using buildSourceId"`
@@ -650,7 +650,7 @@ type createCronJobArgs struct {
 	Image                string  `json:"image,omitempty" jsonschema:"a prebuilt OCI image to run directly; omit if using repo or buildSourceId"`
 	BuildSourceID        string  `json:"buildSourceId,omitempty" jsonschema:"an existing build source id (bds-...) to build and deploy from; omit repo, branch, image, runtime, buildCommand, rootDir, dockerfilePath, dockerContext, and registryCredentialId when set. Native-runtime build sources require startCommand or command; Docker/image build sources refuse startCommand and accept optional dockerCommand"`
 	RegistryCredentialID *string `json:"registryCredentialId,omitempty" jsonschema:"stored registry credential id for a private prebuilt image or Dockerfile FROM; omit to pull anonymously, since no credential is chosen for you"`
-	Branch               string  `json:"branch,omitempty" jsonschema:"branch to track when building from a repo (default: the repository's default branch)"`
+	Branch               string  `json:"branch,omitempty" jsonschema:"branch to track when building from a repo; omitted or empty, the repository's default branch"`
 	RootDir              *string `json:"rootDir,omitempty" jsonschema:"subdirectory of the repo to build from, for monorepos, relative to the repository root and not starting with / (omit for the repo root)"`
 	Runtime              string  `json:"runtime,omitempty" jsonschema:"Render runtime: node, python, go, rust, ruby, elixir, docker, or image (a prebuilt OCI image — a bex extension, pass it with image and no repo); omit when using buildSourceId"`
 	// Optional in the schema for the same reason as create_web_service's pair
@@ -750,10 +750,10 @@ func (a createCronJobArgs) toCreateRequest() CreateRequest {
 // is create with a manifest — one agent call takes code (one service or a whole
 // stack) to live URLs.
 type deployArgs struct {
-	Repo    string `json:"repo,omitempty" jsonschema:"git repository URL to deploy (overrides the repo in bexYaml, if any)"`
-	Branch  string `json:"branch,omitempty" jsonschema:"branch to deploy (overrides the branch in bexYaml, if any)"`
-	BexYAML string `json:"bexYaml" jsonschema:"the project's render.yaml Blueprint manifest. May declare a whole stack: services: (web/worker/cron) + databases:, wired by fromDatabase env references. One call converges all of it; validation is all-or-nothing; re-applying an unchanged file is a no-op"`
-	Confirm string `json:"confirm,omitempty" jsonschema:"accepted for compatibility and ignored: no phrase is needed in a protected environment"`
+	Repo    *string `json:"repo,omitempty" jsonschema:"git repository URL to deploy (overrides the repo in bexYaml, if any); an empty value is refused"`
+	Branch  *string `json:"branch,omitempty" jsonschema:"branch to deploy (overrides the branch in bexYaml, if any); an empty value is refused"`
+	BexYAML string  `json:"bexYaml" jsonschema:"the project's render.yaml Blueprint manifest. May declare a whole stack: services: (web/worker/cron) + databases:, wired by fromDatabase env references. One call converges all of it; validation is all-or-nothing; re-applying an unchanged file is a no-op"`
+	Confirm string  `json:"confirm,omitempty" jsonschema:"accepted for compatibility and ignored: no phrase is needed in a protected environment"`
 }
 
 // renderStack is a deploy's result, and a sync's stack, on MCP and REST for a
@@ -913,7 +913,7 @@ type createStaticSiteArgs struct {
 	EnvironmentID      *string                 `json:"environmentId,omitempty" jsonschema:"an environment id (evm-...) in the target workspace; assignment also joins its project; an empty value is refused"`
 	Name               string                  `json:"name" jsonschema:"A unique name for your service, at most 100 characters. This will be used to generate the service's URL if it is public."`
 	Repo               string                  `json:"repo,omitempty" jsonschema:"git repository URL to build from"`
-	Branch             string                  `json:"branch,omitempty" jsonschema:"branch to track (default: the repository's default branch)"`
+	Branch             string                  `json:"branch,omitempty" jsonschema:"branch to track; omitted or empty, the repository's default branch"`
 	RootDir            *string                 `json:"rootDir,omitempty" jsonschema:"subdirectory of the repo to build from, for monorepos, relative to the repository root and not starting with / (omit for the repo root)"`
 	BuildCommand       string                  `json:"buildCommand" jsonschema:"command used to build the static site (e.g. npm run build; pass an empty string if no build step is needed)"`
 	PublishPath        string                  `json:"publishPath,omitempty" jsonschema:"the built output directory to serve as the site root, e.g. dist, build, or public (defaults to public when omitted or blank)"`
@@ -1293,7 +1293,7 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 		Title:       "Deploy Blueprint stack",
 		Description: "Deploy a project from a git repo and render.yaml content in one call. A Blueprint may declare a whole stack — several services (web/worker/cron) plus managed databases, wired by fromDatabase env references — and one call converges all of it, databases first. Validation is all-or-nothing: one invalid entry rejects the whole deploy. Re-applying unchanged content is an idempotent no-op (changed services redeploy, unchanged ones don't). Returns the services (poll each to a live url via get_service), databases (poll via get_postgres) and keyValues (poll via get_key_value); a database's or key value's status is the one its tool answers. In a protectedStatus=protected Environment only a workspace Admin may create or move a resource, or change environment variables, maintenance mode or inbound IP rules (PROTECTED_ENVIRONMENT_ADMIN_REQUIRED); other changes to an existing service need no Admin, and no confirm phrase is needed.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in deployArgs) (*mcp.CallToolResult, renderStack, error) {
-		res, err := s.DeployStack(ctx, DeployRequest{Repo: in.Repo, Branch: in.Branch, Manifest: in.BexYAML, Confirm: in.Confirm})
+		res, err := s.DeployStack(ctx, DeployRequest{Manifest: in.BexYAML, Confirm: in.Confirm}.of(in.Repo, in.Branch))
 		if err != nil {
 			return nil, renderStack{}, err
 		}

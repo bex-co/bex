@@ -308,7 +308,7 @@ func TestDispatchCarriesTheSessionRepositorysEnvironment(t *testing.T) {
 	}
 	// A session on another repository, or none, gets no environment.
 	in := createInput()
-	in.Repo = "bex-co/other"
+	in.Repo = str("bex-co/other")
 	if _, err := svc.Create(caller("alice"), in); err != nil {
 		t.Fatal(err)
 	}

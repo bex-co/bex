@@ -353,11 +353,11 @@ func TestSessionGitHubCLIBindingOnEverySurface(t *testing.T) {
 		}
 	}
 	for _, binding := range []bool{false, true} {
-		if _, err := svc.Create(caller("alice"), CreateRequest{OwnerID: "tea-a", Repo: "bex-co/example", AgentConfig: AgentConfig{Agent: "codex", Task: "t", GitHubCLI: ptr(binding)}}); lockedReason(err, CodeSessionGitHubCLILocked) != "admin_required" {
+		if _, err := svc.Create(caller("alice"), CreateRequest{OwnerID: "tea-a", Repo: str("bex-co/example"), AgentConfig: AgentConfig{Agent: "codex", Task: "t", GitHubCLI: ptr(binding)}}); lockedReason(err, CodeSessionGitHubCLILocked) != "admin_required" {
 			t.Fatalf("service: a member's %v = %v, want admin_required", binding, err)
 		}
 	}
-	omitted, err := svc.Create(caller("alice"), CreateRequest{OwnerID: "tea-a", Repo: "bex-co/example", AgentConfig: AgentConfig{Agent: "codex", Task: "t"}})
+	omitted, err := svc.Create(caller("alice"), CreateRequest{OwnerID: "tea-a", Repo: str("bex-co/example"), AgentConfig: AgentConfig{Agent: "codex", Task: "t"}})
 	if err != nil || omitted.AgentConfig.GitHubCLI != nil || githubCliOf(t, st.rows[omitted.ID].AgentConfig) != nil {
 		t.Fatalf("a member's create naming no binding = %+v err=%v, want it absent", omitted.AgentConfig, err)
 	}
@@ -377,7 +377,7 @@ func TestSessionGitHubCLIBindingOnEverySurface(t *testing.T) {
 			t.Fatalf("%s: an admin's false under a mandatory off was refused: %+v", surface, got)
 		}
 	}
-	if _, err := svc.Create(caller("admin"), CreateRequest{OwnerID: "tea-a", Repo: "bex-co/example", AgentConfig: AgentConfig{Agent: "codex", Task: "t", GitHubCLI: ptr(true)}}); lockedReason(err, CodeSessionGitHubCLILocked) != "mandatory" {
+	if _, err := svc.Create(caller("admin"), CreateRequest{OwnerID: "tea-a", Repo: str("bex-co/example"), AgentConfig: AgentConfig{Agent: "codex", Task: "t", GitHubCLI: ptr(true)}}); lockedReason(err, CodeSessionGitHubCLILocked) != "mandatory" {
 		t.Fatalf("service: an admin's true under a mandatory off = %v, want mandatory", err)
 	}
 }
@@ -589,7 +589,7 @@ func TestDispatchResolvesTheGitHubCLIBindingChain(t *testing.T) {
 		}
 	}
 	input := func(binding *bool) CreateRequest {
-		return CreateRequest{OwnerID: "tea-a", Repo: "bex-co/example", AgentConfig: AgentConfig{Agent: "codex", Task: "t", GitHubCLI: binding}}
+		return CreateRequest{OwnerID: "tea-a", Repo: str("bex-co/example"), AgentConfig: AgentConfig{Agent: "codex", Task: "t", GitHubCLI: binding}}
 	}
 
 	// The session's own off under a workspace on, which only an admin names.
@@ -799,7 +799,7 @@ func TestSessionGitHubCLIUpdateOnEverySurface(t *testing.T) {
 	for surface, update := range updates {
 		setEnv(store.AgentEnvironment{})
 		// A member's session, started with nothing bound.
-		created, err := svc.Create(caller("alice"), CreateRequest{OwnerID: "tea-a", Repo: "bex-co/example", AgentConfig: AgentConfig{Agent: "codex", Task: "t"}})
+		created, err := svc.Create(caller("alice"), CreateRequest{OwnerID: "tea-a", Repo: str("bex-co/example"), AgentConfig: AgentConfig{Agent: "codex", Task: "t"}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -857,7 +857,7 @@ func TestSessionGitHubCLIUpdateOnEverySurface(t *testing.T) {
 
 	// REST's resetGithubCli inherits too, naming both is a 400, any other
 	// agentConfig key is refused, and an empty update returns the session.
-	created, err := svc.Create(caller("admin"), CreateRequest{OwnerID: "tea-a", Repo: "bex-co/example", AgentConfig: AgentConfig{Agent: "codex", Task: "t", GitHubCLI: off}})
+	created, err := svc.Create(caller("admin"), CreateRequest{OwnerID: "tea-a", Repo: str("bex-co/example"), AgentConfig: AgentConfig{Agent: "codex", Task: "t", GitHubCLI: off}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -932,7 +932,7 @@ func TestDispatchFollowsAChangedSessionBinding(t *testing.T) {
 		}
 	}
 
-	root, err := svc.Create(caller("alice"), CreateRequest{OwnerID: "tea-a", Repo: "bex-co/example", AgentConfig: AgentConfig{Agent: "codex", Task: "t"}})
+	root, err := svc.Create(caller("alice"), CreateRequest{OwnerID: "tea-a", Repo: str("bex-co/example"), AgentConfig: AgentConfig{Agent: "codex", Task: "t"}})
 	if err != nil {
 		t.Fatal(err)
 	}

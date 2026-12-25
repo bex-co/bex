@@ -112,7 +112,7 @@ Why not the alternatives:
 
 | Field | Notes |
 | --- | --- |
-| `task`, `repo`, `branch` | `branch` omitted means a new `bex-agent/<ags-id>` per run (ADR094 D3) |
+| `task`, `repo`, `branch` | `repo` omitted means a session with no repository; a blank one is refused (w34-routine/622). `branch` omitted means a new `bex-agent/<ags-id>` per run (ADR094 D3) |
 | `agentConfig` | agent, model, template |
 | `maxSpendUSD` | **required** when the model is platform-metered (D7) |
 | `secretNames` | names only (ADR098). Values are resolved from the workspace at fire time |

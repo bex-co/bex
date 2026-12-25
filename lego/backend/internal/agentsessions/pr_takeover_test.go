@@ -56,7 +56,7 @@ func takeoverFixture() (*PRFeedback, *fakeFeedbackStore, *fakeFeedbackGitHub, *f
 	gh.pr = openPR()
 	steer.creators = map[string][]string{"alice": {"tea-a"}, "carol": {"tea-a"}}
 	steer.onCreate = func(view View, req CreateRequest) {
-		st.session = store.AgentSession{ID: view.ID, WorkspaceID: req.OwnerID, Repo: req.Repo, Branch: "bex-agent/" + view.ID,
+		st.session = store.AgentSession{ID: view.ID, WorkspaceID: req.OwnerID, Repo: deref(req.Repo), Branch: "bex-agent/" + view.ID,
 			PRNumber: req.Takeover.Number, PRURL: req.Takeover.URL, TakeoverPR: req.Takeover.Number, TakeoverHeadRef: req.Takeover.HeadRef, Phase: PhaseCreating}
 		origin := req.Takeover.Origin
 		origin.SessionID = view.ID
@@ -85,8 +85,8 @@ func TestBexCommentTakesOverAPullRequestNoSessionOwns(t *testing.T) {
 	req := create.req
 	// The session gets its own bex-agent/ branch (the store's default): no
 	// branch is asked for.
-	if create.subject != "alice" || req.OwnerID != "tea-a" || req.Repo != "bex-co/app" || req.Branch != "" ||
-		req.IdempotencyKey != "github-pr-comment:9001" || !req.platformKey || req.AgentConfig.Agent != agentsession.ClaudeAgent {
+	if create.subject != "alice" || req.OwnerID != "tea-a" || deref(req.Repo) != "bex-co/app" || req.Branch != "" ||
+		deref(req.IdempotencyKey) != "github-pr-comment:9001" || !req.platformKey || req.AgentConfig.Agent != agentsession.ClaudeAgent {
 		t.Fatalf("create = %s %+v", create.subject, req)
 	}
 	takeover := req.Takeover
@@ -406,7 +406,7 @@ func TestInlineBexCommentTakesOverWithItsReview(t *testing.T) {
 		t.Fatalf("started=%d err=%v creates=%d", n, err, len(steer.creates))
 	}
 	req := steer.creates[0].req
-	if req.IdempotencyKey != "github-pr-review-comment:7001" || req.Takeover.Origin.SourceKey != "review:55" ||
+	if deref(req.IdempotencyKey) != "github-pr-review-comment:7001" || req.Takeover.Origin.SourceKey != "review:55" ||
 		req.Takeover.Origin.URL != "https://github.com/bex-co/app/pull/8#discussion_r7001" {
 		t.Fatalf("create = %+v", req)
 	}
@@ -485,7 +485,7 @@ func TestInlineCommentsOnAnOwnedPR(t *testing.T) {
 func takeoverCreate() CreateRequest {
 	req := createInput()
 	req.Branch = ""
-	req.IdempotencyKey, req.platformKey = "github-pr-comment:9001", true
+	req.IdempotencyKey, req.platformKey = str("github-pr-comment:9001"), true
 	req.Takeover = &PRTakeover{Number: 8, URL: "https://github.com/bex-co/example/pull/8", HeadRef: "feature/fix-login", HeadSHA: takeoverHead,
 		Workspaces: []string{"tea-a"},
 		Origin:     store.AgentSessionFeedback{SourceKey: "comment:9001", Kind: store.FeedbackPRComment, Author: "alice-gh", URL: "https://github.com/c/9001", Body: "> fix it"}}
@@ -525,7 +525,7 @@ func TestCreateRefusesAMalformedTakeover(t *testing.T) {
 		"no head commit":        func(r *CreateRequest) { r.Takeover.HeadSHA = "abc" },
 		"no pull request":       func(r *CreateRequest) { r.Takeover.Number = 0 },
 		"no origin":             func(r *CreateRequest) { r.Takeover.Origin = store.AgentSessionFeedback{} },
-		"no repository":         func(r *CreateRequest) { r.Repo = "" },
+		"no repository":         func(r *CreateRequest) { r.Repo = nil },
 	} {
 		t.Run(name, func(t *testing.T) {
 			svc, st, _, _ := fixture()
@@ -568,22 +568,22 @@ func TestClientKeysMayNotUsePlatformNamespaces(t *testing.T) {
 	for _, key := range []string{"github-pr-comment:9001", "github-pr-anything", "spawn:ags-x:1", "aut:aut-x:1700000000000000"} {
 		svc, st, _, _ := fixture()
 		req := createInput()
-		req.IdempotencyKey = key
+		req.IdempotencyKey = str(key)
 		if _, err := svc.Create(caller("alice"), req); !isCode(err, "AGENT_SESSION_IDEMPOTENCY_KEY_INVALID") || len(st.rows) != 0 {
 			t.Errorf("client key %q = %v", key, err)
 		}
 	}
 	svc, _, _, _ := fixture()
 	req := createInput()
-	req.IdempotencyKey, req.platformKey = "github-pr-comment:9001", true
+	req.IdempotencyKey, req.platformKey = str("github-pr-comment:9001"), true
 	if _, err := svc.Create(caller("alice"), req); err != nil {
 		t.Fatalf("a platform key: %v", err)
 	}
 	// The scheduler's own create carries its aut: key as a platform key.
 	run := AutomationTemplate{Repo: "bex-co/example", Task: "t", AgentConfig: AutomationAgentConfig{Agent: "codex"}}.createRequest(
 		store.AgentAutomation{ID: "aut-x", WorkspaceID: "tea-a"}, automationIdempotencyKey("aut-x", time.Unix(1_700_000_000, 0)))
-	if !run.platformKey || !strings.HasPrefix(run.IdempotencyKey, automationKeyPrefix) {
-		t.Fatalf("automation create = key %q platform %v", run.IdempotencyKey, run.platformKey)
+	if !run.platformKey || !strings.HasPrefix(deref(run.IdempotencyKey), automationKeyPrefix) {
+		t.Fatalf("automation create = key %q platform %v", deref(run.IdempotencyKey), run.platformKey)
 	}
 }
 

@@ -17,6 +17,7 @@ limitations under the License.
 package apps
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -1009,7 +1010,11 @@ func gqlCreateRequest(args map[string]any) (CreateRequest, error) {
 	if err := checkCreatePort(int32(gqlutil.Int(args, "port"))); err != nil {
 		return CreateRequest{}, err
 	}
-	if err := core.BlankEnvironment(gqlutil.StrPtr(args, "environmentId"), core.CreateInNoEnvironment); err != nil {
+	// A blank branch made a service that tracks the default one (w34-routine/622).
+	if err := cmp.Or(
+		core.BlankEnvironment(gqlutil.StrPtr(args, "environmentId"), core.CreateInNoEnvironment),
+		core.BlankArgument(gqlutil.StrPtr(args, "branch"), "branch must name the branch to deploy; leave it out to deploy the repository's default branch"),
+	); err != nil {
 		return CreateRequest{}, err
 	}
 	svcType, command := gqlutil.Str(args, "type"), gqlutil.Str(args, "command")

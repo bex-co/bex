@@ -17,6 +17,7 @@ limitations under the License.
 package apps
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -210,7 +211,7 @@ func (s *Service) buildSourceGQLMutationFields() graphql.Fields {
 				"envGroupIds": gqlutil.Arg(graphql.NewList(graphql.NewNonNull(graphql.String))),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				git, err := gqlDecodeArg[*BuildSourceGit](p.Args, "git")
+				git, err := gqlDecodeArg[*sentBuildSourceGit](p.Args, "git")
 				if err != nil {
 					return nil, err
 				}
@@ -235,10 +236,10 @@ func (s *Service) buildSourceGQLMutationFields() graphql.Fields {
 					return nil, err
 				}
 				return s.CreateBuildSource(p.Context, CreateBuildSourceRequest{
-					OwnerID: p.Args["ownerId"].(string), Name: p.Args["name"].(string), ProjectID: gqlutil.Str(p.Args, "projectId"),
-					Git: git, Image: image, EnvVars: envVars, SecretFiles: secretFiles,
+					OwnerID: p.Args["ownerId"].(string), Name: p.Args["name"].(string),
+					Image: image, EnvVars: envVars, SecretFiles: secretFiles,
 					ServiceIDs: serviceIDs, EnvGroupIDs: envGroupIDs,
-				})
+				}.from(gqlutil.StrPtr(p.Args, "projectId"), git))
 			},
 		},
 		"updateBuildSource": &graphql.Field{
@@ -309,19 +310,42 @@ func (s *Service) buildSourceGQLMutationFields() graphql.Fields {
 	}
 }
 
+// sentBuildSourceGit is a GraphQL or MCP create's git source, with a branch
+// that tells one sent blank from one left out. REST is Render's, and decodes
+// BuildSourceGit itself.
+type sentBuildSourceGit struct {
+	BuildSourceGit
+	Branch *string `json:"branch,omitempty" jsonschema:"the branch to build; default the repository's default branch. An empty value is refused"`
+}
+
+// from adds the project and git source a GraphQL or MCP create sent. Read as
+// left out, a blank projectId put the build source in no project, and a blank
+// git.branch built the default branch (w34-routine/622).
+func (req CreateBuildSourceRequest) from(projectID *string, git *sentBuildSourceGit) CreateBuildSourceRequest {
+	req.ProjectID = derefString(projectID)
+	req.invalid = core.BlankArgument(projectID, "projectId must name the project to scope the build source to; leave it out to scope it to none")
+	if git != nil {
+		git.BuildSourceGit.Branch = derefString(git.Branch)
+		req.Git = &git.BuildSourceGit
+		req.invalid = cmp.Or(req.invalid,
+			core.BlankArgument(git.Branch, "git.branch must name the branch to build; leave it out to build the repository's default branch"))
+	}
+	return req
+}
+
 // createBuildSourceArgs is CreateBuildSourceRequest without ownerId: an MCP
 // tool names its workspace with workspaceId, which the gateway strips into
 // the context (api/mcp_workspace.go), so a required ownerId in the schema made
 // the tool impossible to call (w9/m180 production check).
 type createBuildSourceArgs struct {
-	Name        string            `json:"name" jsonschema:"the build source name, unique in the workspace"`
-	ProjectID   string            `json:"projectId,omitempty" jsonschema:"optional project to scope the build source to"`
-	Git         *BuildSourceGit   `json:"git,omitempty" jsonschema:"a git-backed source; exactly one of git or image"`
-	Image       *BuildSourceImage `json:"image,omitempty" jsonschema:"an image-backed source; exactly one of git or image"`
-	EnvVars     []envVarInput     `json:"envVars,omitempty" jsonschema:"initial build-time env vars (git sources only)"`
-	SecretFiles []secretFileInput `json:"secretFiles,omitempty" jsonschema:"initial build-time secret files (git sources only)"`
-	ServiceIDs  []string          `json:"serviceIds,omitempty" jsonschema:"service ids (srv-… or crn-…) to link to the new build source; each is checked as a PATCH buildSourceId is, and none deploys until the deploy API is called"`
-	EnvGroupIDs []string          `json:"envGroupIds,omitempty" jsonschema:"environment group ids (evg-…) to link into the build-time environment; git sources only, and not groups scoped to an environment"`
+	Name        string              `json:"name" jsonschema:"the build source name, unique in the workspace"`
+	ProjectID   *string             `json:"projectId,omitempty" jsonschema:"optional project to scope the build source to; an empty value is refused"`
+	Git         *sentBuildSourceGit `json:"git,omitempty" jsonschema:"a git-backed source; exactly one of git or image"`
+	Image       *BuildSourceImage   `json:"image,omitempty" jsonschema:"an image-backed source; exactly one of git or image"`
+	EnvVars     []envVarInput       `json:"envVars,omitempty" jsonschema:"initial build-time env vars (git sources only)"`
+	SecretFiles []secretFileInput   `json:"secretFiles,omitempty" jsonschema:"initial build-time secret files (git sources only)"`
+	ServiceIDs  []string            `json:"serviceIds,omitempty" jsonschema:"service ids (srv-… or crn-…) to link to the new build source; each is checked as a PATCH buildSourceId is, and none deploys until the deploy API is called"`
+	EnvGroupIDs []string            `json:"envGroupIds,omitempty" jsonschema:"environment group ids (evg-…) to link into the build-time environment; git sources only, and not groups scoped to an environment"`
 }
 
 type listBuildSourcesArgs struct {
@@ -393,10 +417,10 @@ func (s *Service) registerBuildSourceTools(srv *mcp.Server) {
 		InputSchema: mcputil.InputSchema[createBuildSourceArgs](mcputil.NullableEnvVarValue("envVars")),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createBuildSourceArgs) (*mcp.CallToolResult, BuildSourceView, error) {
 		v, err := s.CreateBuildSource(ctx, CreateBuildSourceRequest{
-			OwnerID: core.NamedWorkspace(ctx), Name: in.Name, ProjectID: in.ProjectID,
-			Git: in.Git, Image: in.Image, EnvVars: in.EnvVars, SecretFiles: in.SecretFiles,
+			OwnerID: core.NamedWorkspace(ctx), Name: in.Name,
+			Image: in.Image, EnvVars: in.EnvVars, SecretFiles: in.SecretFiles,
 			ServiceIDs: in.ServiceIDs, EnvGroupIDs: in.EnvGroupIDs,
-		})
+		}.from(in.ProjectID, in.Git))
 		return nil, v, err
 	})
 	mcputil.AddTool(srv, &mcp.Tool{

@@ -171,21 +171,21 @@ func TestSteerDuringATurnQueuesInsteadOfRefusing(t *testing.T) {
 		}
 	}
 	// The same send is idempotent and the first answer's shape is stable.
-	a, err := e.svc.Steer(caller("alice"), SteerRequest{SessionID: e.id, Prompt: "once", IdempotencyKey: "retry-1"})
+	a, err := e.svc.Steer(caller("alice"), SteerRequest{SessionID: e.id, Prompt: "once", IdempotencyKey: str("retry-1")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := e.svc.Steer(caller("alice"), SteerRequest{SessionID: e.id, Prompt: "once", IdempotencyKey: "retry-1"})
+	b, err := e.svc.Steer(caller("alice"), SteerRequest{SessionID: e.id, Prompt: "once", IdempotencyKey: str("retry-1")})
 	if err != nil || a.Queued.ID != b.Queued.ID {
 		t.Fatalf("a retried key queued twice: %v %v", a.Queued, b.Queued)
 	}
 	if len(e.pending(t)) != 5 {
 		t.Fatalf("the retry queued again: %v", e.pending(t))
 	}
-	if _, err := e.svc.Steer(caller("alice"), SteerRequest{SessionID: e.id, Prompt: "other", IdempotencyKey: "retry-1"}); !isCode(err, codeIdempotencyKeyReused) {
+	if _, err := e.svc.Steer(caller("alice"), SteerRequest{SessionID: e.id, Prompt: "other", IdempotencyKey: str("retry-1")}); !isCode(err, codeIdempotencyKeyReused) {
 		t.Fatalf("a key reused for another message = %v", err)
 	}
-	if _, err := e.svc.Steer(caller("alice"), SteerRequest{SessionID: e.id, Prompt: "bad", IdempotencyKey: "has space"}); !isCode(err, "AGENT_SESSION_IDEMPOTENCY_KEY_INVALID") {
+	if _, err := e.svc.Steer(caller("alice"), SteerRequest{SessionID: e.id, Prompt: "bad", IdempotencyKey: str("has space")}); !isCode(err, "AGENT_SESSION_IDEMPOTENCY_KEY_INVALID") {
 		t.Fatalf("an invalid key = %v", err)
 	}
 }

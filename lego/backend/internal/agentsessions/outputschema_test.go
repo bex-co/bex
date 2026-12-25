@@ -167,7 +167,7 @@ func TestSteerStoresThisTurnsSchemaAndFreeFormTurnsStoreNone(t *testing.T) {
 func TestSchemaTurnsGetTheResultEndpointInTheSandboxEnv(t *testing.T) {
 	svc, _, _, lc := fixture()
 	req := createInput()
-	req.Repo, req.Branch = "", "" // repo-less: no Git proxy URL exists, the result URL must not need one
+	req.Repo, req.Branch = nil, "" // repo-less: no Git proxy URL exists, the result URL must not need one
 	req.OutputSchema = reportSchema
 	view, err := svc.Create(caller("alice"), req)
 	if err != nil {
@@ -191,7 +191,7 @@ func TestSchemaTurnsGetTheResultEndpointInTheSandboxEnv(t *testing.T) {
 func TestIdempotencyDigestCoversTheOutputContract(t *testing.T) {
 	svc, st, _, _ := fixture()
 	req := createInput()
-	req.IdempotencyKey, req.OutputSchema = "k", reportSchema
+	req.IdempotencyKey, req.OutputSchema = str("k"), reportSchema
 	first, err := svc.Create(caller("alice"), req)
 	if err != nil {
 		t.Fatal(err)
@@ -298,7 +298,7 @@ func resultCode(err error) string {
 // schemaSession is a running session whose current turn carries reportSchema.
 func schemaSession(t *testing.T, svc *Service, st *fakeStore, repo string, required bool) string {
 	t.Helper()
-	req := CreateRequest{OwnerID: "tea-a", Repo: repo, AgentConfig: AgentConfig{Agent: "claude", Task: "report"}, OutputSchema: reportSchema, OutputRequired: &required}
+	req := CreateRequest{OwnerID: "tea-a", Repo: optional(repo), AgentConfig: AgentConfig{Agent: "claude", Task: "report"}, OutputSchema: reportSchema, OutputRequired: &required}
 	view, err := svc.Create(caller("alice"), req)
 	if err != nil {
 		t.Fatal(err)

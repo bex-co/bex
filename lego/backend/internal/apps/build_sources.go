@@ -145,6 +145,9 @@ type CreateBuildSourceRequest struct {
 	// does (w9/m180 t001). Every link is checked before anything is written.
 	ServiceIDs  []string `json:"serviceIds,omitempty" jsonschema:"service ids (srv-… or crn-…) to link to the new build source; each is checked as a PATCH buildSourceId is, and none deploys until the deploy API is called"`
 	EnvGroupIDs []string `json:"envGroupIds,omitempty" jsonschema:"environment group ids (evg-…) to link into the build-time environment; git sources only, and not groups scoped to an environment"`
+	// invalid is a projectId or git.branch a GraphQL or MCP call sent blank
+	// (from), refused once the caller is authorized.
+	invalid error
 }
 
 // BuildSourceGitPatch is Render's PATCH /build-sources/{id} git body:
@@ -261,6 +264,9 @@ func (s *Service) CreateBuildSource(ctx context.Context, req CreateBuildSourceRe
 	targetTenantID, _ := s.Tenant(ctx)
 	if targetTenantID != "" {
 		ctx = core.WithWorkspace(ctx, targetTenantID)
+	}
+	if req.invalid != nil {
+		return BuildSourceView{}, req.invalid
 	}
 	// Validation first (authorization and its key grants already ran above):
 	// a bad name, git/image shape, env seeding, runtime, repo, docker

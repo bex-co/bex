@@ -22,6 +22,7 @@ import (
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"k8s.io/utils/ptr"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/envgroups"
@@ -47,7 +48,7 @@ type environmentIDArgs struct {
 type createEnvironmentArgs struct {
 	Name                    string                  `json:"name" jsonschema:"the environment name (unique within the project)"`
 	ProjectID               string                  `json:"projectId" jsonschema:"the project id (prj-…) to create the environment under"`
-	ProtectedStatus         string                  `json:"protectedStatus,omitempty" jsonschema:"optional 'protected' or 'unprotected' status; protected needs a Pro workspace plan or higher (PLAN_FEATURE_REQUIRED below Pro)"`
+	ProtectedStatus         *string                 `json:"protectedStatus,omitempty" jsonschema:"'protected' or 'unprotected'; omit it for unprotected, an empty value is refused; protected needs a Pro workspace plan or higher (PLAN_FEATURE_REQUIRED below Pro)"`
 	NetworkIsolationEnabled bool                    `json:"networkIsolationEnabled,omitempty" jsonschema:"when true, block private network traffic between this environment's resources, Postgres and Key Value included, and the rest of the workspace; public URLs, external datastore URLs and outbound internet traffic still work; needs a Pro workspace plan or higher (PLAN_FEATURE_REQUIRED below Pro)"`
 	IPAllowList             []core.IPAllowListEntry `json:"ipAllowList,omitempty" jsonschema:"inbound IP rules: only sources in these {cidrBlock, description} entries can visit the environment's web services and static sites, or connect to its Postgres and Key Value instances from outside. A source must also pass the workspace's and the resource's own rules; private services, background workers and cron jobs are unaffected. Omit to allow every source; [] blocks every visitor to its websites and every external datastore connection; restricting needs a Scale workspace plan or higher (PLAN_FEATURE_REQUIRED below Scale)"`
 }
@@ -138,8 +139,9 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Description: "Create a named environment under a project (e.g. staging/production) to group a subset of its services. Returns the environment with its id.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createEnvironmentArgs) (*mcp.CallToolResult, EnvironmentView, error) {
 		e, err := s.CreateWithACL(ctx, CreateEnvironmentRequest{
-			Name: in.Name, ProjectID: in.ProjectID, ProtectedStatus: in.ProtectedStatus,
+			Name: in.Name, ProjectID: in.ProjectID, ProtectedStatus: ptr.Deref(in.ProtectedStatus, ""),
 			NetworkIsolationEnabled: in.NetworkIsolationEnabled, IPAllowList: in.IPAllowList,
+			invalid: blankProtectedStatus(in.ProtectedStatus),
 		})
 		return environmentResult(e, err)
 	})

@@ -534,6 +534,14 @@ func validateSessionID(value string) error {
 	return nil
 }
 
+// blankRepo refuses a repository that was sent and is blank. Read as left out,
+// it started a session with nothing to work on, and an automation one on every
+// fire (w34-routine/622).
+func blankRepo(field string, repo *string) error {
+	return core.CodedBlankArgument(repo, "AGENT_SESSION_INPUT_INVALID", field,
+		field+" must name the repository to work on; leave it out for a session with no repository")
+}
+
 func validateCreate(req *CreateRequest) error {
 	if strings.TrimSpace(req.AgentConfig.Agent) == "" || strings.TrimSpace(req.AgentConfig.Task) == "" {
 		return core.NewBadRequestError("AGENT_SESSION_INPUT_INVALID", "agentConfig.agent and agentConfig.task are required", nil)
@@ -546,7 +554,11 @@ func validateCreate(req *CreateRequest) error {
 	if err := validateTitleAndTags(req); err != nil {
 		return err
 	}
-	if len(req.Repo) > 2048 || len(req.Branch) > 255 || len(req.AgentConfig.Agent) > 128 || len(req.AgentConfig.Model) > 255 || len(req.AgentConfig.ModelEndpoint) > 2048 || len(req.AgentConfig.Task) > 100_000 || len(req.AgentConfig.Template) > 128 {
+	if err := blankRepo("repo", req.Repo); err != nil {
+		return err
+	}
+	repo := deref(req.Repo)
+	if len(repo) > 2048 || len(req.Branch) > 255 || len(req.AgentConfig.Agent) > 128 || len(req.AgentConfig.Model) > 255 || len(req.AgentConfig.ModelEndpoint) > 2048 || len(req.AgentConfig.Task) > 100_000 || len(req.AgentConfig.Template) > 128 {
 		return core.NewBadRequestError("AGENT_SESSION_INPUT_INVALID", "agent session input exceeds its size limit", nil)
 	}
 	// The model reaches the sandbox env (ANTHROPIC_MODEL), so it must be a
@@ -559,15 +571,14 @@ func validateCreate(req *CreateRequest) error {
 	// agent against the prompt in an empty sandbox — no clone, no branch, and no
 	// PR delivery (driverEnv sets BEX_AGENT_DELIVER=0, and a turn that pushes
 	// nothing completes as an honest no-op). A branch is meaningless here.
-	if strings.TrimSpace(req.Repo) == "" {
+	if repo == "" {
 		if req.Takeover != nil || req.Review != nil {
 			return core.NewBadRequestError("AGENT_SESSION_INPUT_INVALID", "a pull request takeover or review needs its repository", map[string]any{"field": "repo"})
 		}
-		req.Repo = ""
 		req.Branch = ""
 		return nil
 	}
-	repository, err := agentsession.NormalizeRepository(req.Repo)
+	repository, err := agentsession.NormalizeRepository(repo)
 	if err != nil {
 		return core.NewBadRequestError("AGENT_SESSION_INPUT_INVALID", "repo must identify a GitHub owner/repository", map[string]any{"field": "repo"})
 	}
@@ -588,7 +599,7 @@ func validateCreate(req *CreateRequest) error {
 			return err
 		}
 	}
-	req.Repo = repository
+	req.Repo = &repository
 	req.Branch = branch
 	return nil
 }
@@ -788,7 +799,7 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (View, error) {
 	// The first turn's `gh`, resolved as its mints will be (w10/m561): the
 	// session's own binding, its parent's tree and its automation.
 	githubCLIOff, err := s.githubCLIOffLevel(ctx, store.AgentSession{
-		WorkspaceID: workspaceID, Repo: req.Repo, AgentConfig: config, ParentSessionID: parentID, AutomationID: req.AutomationID,
+		WorkspaceID: workspaceID, Repo: deref(req.Repo), AgentConfig: config, ParentSessionID: parentID, AutomationID: req.AutomationID,
 	}, env)
 	if err != nil {
 		return View{}, err
@@ -799,7 +810,7 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (View, error) {
 	}
 	row := store.AgentSession{
 		WorkspaceID:   workspaceID,
-		Repo:          req.Repo,
+		Repo:          deref(req.Repo),
 		Branch:        req.Branch,
 		AgentConfig:   config,
 		InitialPrompt: strings.TrimSpace(req.AgentConfig.Task),
@@ -2335,11 +2346,12 @@ func (s *Service) Steer(ctx context.Context, req SteerRequest) (View, error) {
 	// decides whether this one queues or starts (ADR047 D12): the turn it
 	// started or the message it queued, in whatever state that is now.
 	keyHash := ""
-	if canQueue && req.IdempotencyKey != "" {
+	key := deref(req.IdempotencyKey)
+	if canQueue && key != "" {
 		if keyHash, err = steerRequestHash(prompt, req, output); err != nil {
 			return View{}, err
 		}
-		if view, replayed, err := s.replaySteer(ctx, record, req.IdempotencyKey, keyHash); replayed || err != nil {
+		if view, replayed, err := s.replaySteer(ctx, record, key, keyHash); replayed || err != nil {
 			return view, err
 		}
 	}
@@ -2450,12 +2462,12 @@ func (s *Service) Steer(ctx context.Context, req SteerRequest) (View, error) {
 		begun, err = s.Queue.BeginQueuedAgentSessionTurn(ctx, req.queuedMessageID, core.SubjectFrom(ctx), record.ID, prompt, DeliveryRedispatch, PhaseRedispatching, "redispatching", binding, output, secretNames, skills, turnModel)
 	case keyHash != "":
 		// The key and its digest are recorded with the turn, so a retry finds it.
-		begun, err = s.Queue.BeginKeyedAgentSessionTurn(ctx, req.IdempotencyKey, keyHash, record.ID, prompt, DeliveryRedispatch, PhaseRedispatching, "redispatching", binding, output, secretNames, skills, turnModel)
+		begun, err = s.Queue.BeginKeyedAgentSessionTurn(ctx, key, keyHash, record.ID, prompt, DeliveryRedispatch, PhaseRedispatching, "redispatching", binding, output, secretNames, skills, turnModel)
 	default:
 		begun, err = s.Store.BeginAgentSessionTurn(ctx, record.ID, prompt, DeliveryRedispatch, PhaseRedispatching, "redispatching", binding, output, secretNames, skills, turnModel)
 	}
 	// A send under the same key may have won the race: this one is its retry.
-	if view, done, replayErr := s.replayOnKeyUsed(ctx, record, req.IdempotencyKey, keyHash, err); done {
+	if view, done, replayErr := s.replayOnKeyUsed(ctx, record, key, keyHash, err); done {
 		return view, replayErr
 	}
 	if errors.Is(err, store.ErrAgentSessionTurnState) && canQueue && req.mode == steerQueues {

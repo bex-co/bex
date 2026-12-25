@@ -70,7 +70,7 @@ func TestCreateMaxSpendUSDIsStoredAndIdempotent(t *testing.T) {
 	input := createInput()
 	input.AgentConfig = AgentConfig{Agent: "claude", Task: "fix the tests"}
 	input.MaxSpendUSD = ptr(5.5)
-	input.IdempotencyKey = "k-1"
+	input.IdempotencyKey = str("k-1")
 	created, err := svc.Create(caller("alice"), input)
 	if err != nil {
 		t.Fatal(err)

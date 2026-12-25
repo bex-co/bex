@@ -140,6 +140,7 @@ Batch create (Devin's `devin_session_create` takes several prompts) is not added
 
 - **Same key, same normalized request:** returns the existing session with `created: false`. No second sandbox is created.
 - **Same key, different request:** `409 AGENT_SESSION_IDEMPOTENCY_KEY_REUSED`. Unlike Devin's bare 409, the code names the cause.
+- **A blank key**, `""` or spaces, in the header too: `400 AGENT_SESSION_IDEMPOTENCY_KEY_INVALID`. Read as no key, it left the retry it was sent to guard free to start a second session (w34-routine/622). A message's key follows the same rule.
 
 REST gets the same behavior from an `Idempotency-Key` header, and GraphQL from an `idempotencyKey` argument. `created` appears on every create response, on all three transports.
 

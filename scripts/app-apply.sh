@@ -35,12 +35,12 @@ fi
 
 api_url="${BEX_API_URL%/}"
 owner_id="${BEX_OWNER_ID:-}"
-repo="${BEX_REPO:-}"
-branch="${BEX_BRANCH:-}"
 confirm="${BEX_CONFIRM:-}"
+# BEX_REPO and BEX_BRANCH are null, left out, when unset. One that is set and
+# empty is sent as it is, which the API refuses rather than deploy the file's own.
 payload=$(jq -n --rawfile manifest "$input_path" \
-  --arg ownerId "$owner_id" --arg repo "$repo" --arg branch "$branch" --arg confirm "$confirm" \
-  '{ownerId: $ownerId, repo: $repo, branch: $branch, confirm: $confirm, bexYaml: $manifest}')
+  --arg ownerId "$owner_id" --arg confirm "$confirm" \
+  '{ownerId: $ownerId, repo: env.BEX_REPO, branch: env.BEX_BRANCH, confirm: $confirm, bexYaml: $manifest}')
 
 if [ "${DRY_RUN:-}" = "1" ]; then
   endpoint="/v1/blueprints/validate"

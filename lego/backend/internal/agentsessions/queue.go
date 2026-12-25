@@ -232,9 +232,9 @@ func (s *Service) enqueueSteer(ctx context.Context, record store.AgentSession, r
 	}
 	prompt := strings.TrimSpace(req.Prompt)
 	row, _, err := s.Queue.EnqueueAgentSessionMessage(ctx, store.QueuedAgentMessage{SessionID: record.ID, Author: author, Prompt: prompt, Request: request,
-		IdempotencyKey: req.IdempotencyKey, RequestHash: keyHash}, maxQueuedMessages)
+		IdempotencyKey: deref(req.IdempotencyKey), RequestHash: keyHash}, maxQueuedMessages)
 	// A direct send may have started a turn under this key since the caller looked.
-	if view, done, replayErr := s.replayOnKeyUsed(ctx, record, req.IdempotencyKey, keyHash, err); done {
+	if view, done, replayErr := s.replayOnKeyUsed(ctx, record, deref(req.IdempotencyKey), keyHash, err); done {
 		return view, replayErr
 	}
 	if err != nil {

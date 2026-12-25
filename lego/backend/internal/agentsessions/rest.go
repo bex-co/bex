@@ -10,6 +10,23 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
+// readKeyHeader reads the Idempotency-Key header, the REST spelling of the
+// body's idempotencyKey (ADR094 D4), into key. A header sent blank is a key
+// sent blank, which the verb refuses. It reports whether to go on: a header
+// and a body that name two keys are answered here.
+func readKeyHeader(w http.ResponseWriter, r *http.Request, key **string) bool {
+	sent := r.Header.Values("Idempotency-Key")
+	if len(sent) == 0 {
+		return true
+	}
+	if *key != nil && **key != sent[0] {
+		core.WriteErrStatus(w, http.StatusBadRequest, "Idempotency-Key header and idempotencyKey body field disagree")
+		return false
+	}
+	*key = &sent[0]
+	return true
+}
+
 func (s *Service) RegisterREST(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/agent-sessions", func(w http.ResponseWriter, r *http.Request) {
 		var req CreateRequest
@@ -21,13 +38,8 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		if owner := r.URL.Query().Get("ownerId"); owner != "" {
 			req.OwnerID = owner
 		}
-		// ADR094 D4: the header is the REST spelling of the body's idempotencyKey.
-		if key := r.Header.Get("Idempotency-Key"); key != "" {
-			if req.IdempotencyKey != "" && req.IdempotencyKey != key {
-				core.WriteErrStatus(w, http.StatusBadRequest, "Idempotency-Key header and idempotencyKey body field disagree")
-				return
-			}
-			req.IdempotencyKey = key
+		if !readKeyHeader(w, r, &req.IdempotencyKey) {
+			return
 		}
 		view, err := s.Create(r.Context(), req)
 		if err != nil {
@@ -276,14 +288,8 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			return
 		}
 		req.SessionID = r.PathValue("id")
-		// The header is the REST spelling of the body's idempotencyKey, as on
-		// create; it makes a retried send harmless.
-		if key := r.Header.Get("Idempotency-Key"); key != "" {
-			if req.IdempotencyKey != "" && req.IdempotencyKey != key {
-				core.WriteErrStatus(w, http.StatusBadRequest, "Idempotency-Key header and idempotencyKey body field disagree")
-				return
-			}
-			req.IdempotencyKey = key
+		if !readKeyHeader(w, r, &req.IdempotencyKey) {
+			return
 		}
 		view, err := s.Steer(r.Context(), req)
 		if err != nil {

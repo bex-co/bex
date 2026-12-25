@@ -175,7 +175,7 @@ type attachTicketArgs struct {
 type steerArgs struct {
 	ID              string   `json:"id" jsonschema:"the agent session's id (ags-…, from list_agent_sessions)"`
 	Prompt          string   `json:"prompt" jsonschema:"the message, at most 100,000 bytes"`
-	IdempotencyKey  string   `json:"idempotencyKey,omitempty" jsonschema:"makes a retried send harmless: the same key and message return what the first attempt did, the turn it started or the message it queued. 1-128 printable ASCII characters"`
+	IdempotencyKey  *string  `json:"idempotencyKey,omitempty" jsonschema:"makes a retried send harmless: the same key and message return what the first attempt did, the turn it started or the message it queued. 1-128 printable ASCII characters; an empty value is refused"`
 	EgressAllowlist []string `json:"egressAllowlist,omitempty" jsonschema:"hosts to reach besides the ones the workspace's network tier allows (get_agent_environment on /mcp reads the tier): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included. Each message names its own: an earlier turn's are not kept"`
 	AttachmentIDs   []string `json:"attachmentIds,omitempty" jsonschema:"files to give the turn, by attachment id (att-…, from upload_agent_attachment): at most 10, each once"`
 	// OutputSchema and OutputRequired: this turn's structured-output contract (ADR094 D5).

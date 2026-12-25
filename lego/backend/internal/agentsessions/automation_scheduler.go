@@ -305,9 +305,9 @@ func (s *Service) retiredTemplateModel(ctx context.Context, req *CreateRequest) 
 // createRequest is the session create an automation's template describes.
 func (t AutomationTemplate) createRequest(a store.AgentAutomation, key string) CreateRequest {
 	return CreateRequest{
-		OwnerID: a.WorkspaceID, Repo: t.Repo, Branch: t.Branch,
+		OwnerID: a.WorkspaceID, Repo: optional(t.Repo), Branch: t.Branch,
 		AgentConfig:     AgentConfig{Agent: t.AgentConfig.Agent, Model: t.AgentConfig.Model, Task: t.Task, Template: t.AgentConfig.Template},
-		EgressAllowlist: t.EgressAllowlist, IdempotencyKey: key, platformKey: true, AutomationID: a.ID, Title: t.Title, Tags: t.Tags,
+		EgressAllowlist: t.EgressAllowlist, IdempotencyKey: &key, platformKey: true, AutomationID: a.ID, Title: t.Title, Tags: t.Tags,
 		OutputSchema: t.OutputSchema, OutputRequired: t.OutputRequired, MaxSpendUSD: t.MaxSpendUSD,
 		SessionSecretsInput: SessionSecretsInput{SecretNames: t.SecretNames}, Skills: t.Skills,
 	}

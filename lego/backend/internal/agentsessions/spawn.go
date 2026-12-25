@@ -104,7 +104,7 @@ func (s *Service) SpawnChild(ctx context.Context, parentSessionID string, req Sp
 		return View{}, err
 	}
 	create := CreateRequest{
-		OwnerID: parent.WorkspaceID, Repo: repo, Branch: req.Branch,
+		OwnerID: parent.WorkspaceID, Repo: optional(repo), Branch: req.Branch,
 		AgentConfig: AgentConfig{Agent: config.Agent, Model: config.Model, Template: config.Template, Task: req.Task},
 		Title:       req.Title, Tags: req.Tags, MaxSpendUSD: req.MaxSpendUSD,
 		ParentSessionID: &parent.ID,
@@ -113,7 +113,7 @@ func (s *Service) SpawnChild(ctx context.Context, parentSessionID string, req Sp
 		create.SecretNames = append([]string{}, *req.SecretNames...)
 	}
 	if req.IdempotencyKey != "" {
-		create.IdempotencyKey, create.platformKey = spawnKeyPrefix+parent.ID+":"+req.IdempotencyKey, true
+		create.IdempotencyKey, create.platformKey = new(spawnKeyPrefix+parent.ID+":"+req.IdempotencyKey), true
 	}
 	// Act as the person who started the parent (ADR101 D4's rule).
 	id, err := s.backgroundIdentity(ctx, parent.CreatedBy)

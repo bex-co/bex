@@ -223,7 +223,7 @@ func TestChildCreateIsIdempotentWithAParent(t *testing.T) {
 	e := newLineageEnv(t)
 	parent, other := e.create(t, ""), e.create(t, "")
 	in := e.input(parent.ID)
-	in.IdempotencyKey = "spawn-1"
+	in.IdempotencyKey = str("spawn-1")
 	first, err := e.svc.Create(caller("alice"), in)
 	if err != nil {
 		t.Fatal(err)
@@ -576,7 +576,7 @@ func TestOneSessionAtWorkPerBranch(t *testing.T) {
 		for range 4 {
 			go func() {
 				in := named(b)
-				in.IdempotencyKey = key
+				in.IdempotencyKey = optional(key)
 				view, err := e.svc.Create(caller("alice"), in)
 				results <- result{view.ID, err}
 			}()
