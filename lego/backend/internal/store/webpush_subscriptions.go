@@ -171,35 +171,18 @@ func (s *PGStore) ListOwnWebPushSubscriptions(ctx context.Context, tenantID, sub
 	return out, rows.Err()
 }
 
+// RevokeWebPushSubscription revokes subject's own browserID in one workspace,
+// and closes what was still to be sent to it there.
 func (s *PGStore) RevokeWebPushSubscription(ctx context.Context, tenantID, subject, browserID string) (bool, error) {
-	result, err := s.Pool.Exec(ctx, `
-		UPDATE webpush_subscriptions
-		SET revoked_at = now(), updated_at = now()
-		WHERE tenant_id = $1 AND subject = $2 AND browser_id = $3 AND revoked_at IS NULL`,
-		tenantID, subject, browserID)
-	if err != nil {
-		return false, classifyWebPushSubscriptionError(err)
-	}
-	return result.RowsAffected() == 1, nil
+	revoked, err := s.revokeWebPush(ctx, `tenant_id = $1 AND subject = $2 AND browser_id = $3`, tenantID, subject, browserID)
+	return len(revoked) == 1, err
 }
 
 // RevokeWebPushBrowser revokes subject's own browserID in every workspace and
-// returns those it was registered in. Keyed by the caller's subject, so it
-// never reaches another member's browsers.
+// returns those it was registered in, closing what was still to be sent to it.
+// Keyed by the caller's subject, so it never reaches another member's browsers.
 func (s *PGStore) RevokeWebPushBrowser(ctx context.Context, subject, browserID string) ([]string, error) {
-	rows, err := s.Pool.Query(ctx, `
-		UPDATE webpush_subscriptions
-		SET revoked_at = now(), updated_at = now()
-		WHERE subject = $1 AND browser_id = $2 AND revoked_at IS NULL
-		RETURNING tenant_id`, subject, browserID)
-	if err != nil {
-		return nil, classifyWebPushSubscriptionError(err)
-	}
-	tenants, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return nil, classifyWebPushSubscriptionError(err)
-	}
-	return tenants, nil
+	return s.revokeWebPush(ctx, `subject = $1 AND browser_id = $2`, subject, browserID)
 }
 
 // ClaimWebPushSessions returns up to limit sessions that active browsers are
@@ -257,37 +240,23 @@ func (s *PGStore) RevokeWebPushSession(ctx context.Context, sessionID string) (i
 	if sessionID == "" {
 		return 0, fmt.Errorf("webpush session: %w", ErrInvalid)
 	}
-	var revoked int64
-	// 'permanent' is the nearest code push_deliveries_error_code_check allows.
-	err := s.Pool.QueryRow(ctx, `
-		WITH revoked AS (
-			UPDATE webpush_subscriptions
-			SET revoked_at = now(), updated_at = now()
-			WHERE session_id = $1 AND revoked_at IS NULL
-			RETURNING tenant_id, subject, browser_id
-		), closed AS (
-			UPDATE push_deliveries d
-			SET failed_at = now(), last_error_code = 'permanent', claimed_until = NULL
-			FROM revoked r
-			WHERE d.tenant_id = r.tenant_id AND d.subject = r.subject AND d.device_id = r.browser_id
-			  AND d.accepted_at IS NULL AND d.failed_at IS NULL
-		)
-		SELECT count(*) FROM revoked`, sessionID).Scan(&revoked)
-	if err != nil {
-		return 0, classifyWebPushSubscriptionError(err)
-	}
-	return revoked, nil
+	revoked, err := s.revokeWebPush(ctx, `session_id = $1`, sessionID)
+	return int64(len(revoked)), err
 }
 
 func (s *PGStore) RevokeAllWebPushSubscriptions(ctx context.Context, tenantID, subject string) (int64, error) {
-	result, err := s.Pool.Exec(ctx, `
-		UPDATE webpush_subscriptions
-		SET revoked_at = now(), updated_at = now()
-		WHERE tenant_id = $1 AND subject = $2 AND revoked_at IS NULL`, tenantID, subject)
+	revoked, err := s.revokeWebPush(ctx, `tenant_id = $1 AND subject = $2`, tenantID, subject)
+	return int64(len(revoked)), err
+}
+
+// revokeWebPush revokes the active registrations matching where, a constant
+// condition over args, and returns their workspaces.
+func (s *PGStore) revokeWebPush(ctx context.Context, where string, args ...any) ([]string, error) {
+	tenants, err := s.revokePush(ctx, "webpush_subscriptions", "browser_id", where, args...)
 	if err != nil {
-		return 0, classifyWebPushSubscriptionError(err)
+		return nil, classifyWebPushSubscriptionError(err)
 	}
-	return result.RowsAffected(), nil
+	return tenants, nil
 }
 
 func classifyWebPushSubscriptionError(err error) error {

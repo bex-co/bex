@@ -115,7 +115,7 @@ Revoking the mobile app under Settings → Connected agents (or everything, with
 
 Each phone has its own installation id, which stays out of the phone's backups: a phone restored from another one's backup registers under an id of its own. An app updated from a version that did back it up takes a new id at its next registration, and the push token moves to it, so the phone is alerted once.
 
-Opting in again obtains a token and registers as usual. A sign-in during the cleanup registers after it. Registering again after a sign-out or a workspace switch restarts the registration's `createdAt`, and an event from before that is not sent to the phone.
+Opting in again obtains a token and registers as usual. A sign-in during the cleanup registers after it. Registering again after a sign-out or a workspace switch restarts the registration's `createdAt`, and an event from before that is not sent to the phone. An alert still queued at a sign-out or an opt-out, for quiet hours or a retry, is dropped; one queued at a workspace switch still arrives when the phone switches back.
 
 ## 4. Delivery and receipt operations
 

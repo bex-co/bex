@@ -184,15 +184,8 @@ func (s *PGStore) ListOwnDevicePushSubscriptions(ctx context.Context, tenantID, 
 // RevokeDevicePushSubscription is an idempotent, member-scoped logout/delete.
 // A guessed device id belonging to another member looks exactly like no row.
 func (s *PGStore) RevokeDevicePushSubscription(ctx context.Context, tenantID, subject, deviceID string) (bool, error) {
-	result, err := s.Pool.Exec(ctx, `
-		UPDATE device_push_subscriptions
-		SET revoked_at = now(), updated_at = now()
-		WHERE tenant_id = $1 AND subject = $2 AND device_id = $3 AND revoked_at IS NULL`,
-		tenantID, subject, deviceID)
-	if err != nil {
-		return false, classifyPushSubscriptionError(err)
-	}
-	return result.RowsAffected() == 1, nil
+	revoked, err := s.revokeDevicePush(ctx, `tenant_id = $1 AND subject = $2 AND device_id = $3`, tenantID, subject, deviceID)
+	return len(revoked) == 1, err
 }
 
 // DevicePushSubscriptionWorkspaces is the by-id routing read for unregister
@@ -218,32 +211,52 @@ func (s *PGStore) DevicePushSubscriptionWorkspaces(ctx context.Context, subject,
 // deviceID during sessionID, and returns their workspaces. A row a newer
 // session of the same phone registered holds another session id and stays.
 func (s *PGStore) RevokeDevicePushSession(ctx context.Context, subject, deviceID, sessionID string) ([]string, error) {
-	rows, err := s.Pool.Query(ctx, `
-		UPDATE device_push_subscriptions
-		SET revoked_at = now(), updated_at = now()
-		WHERE subject = $1 AND device_id = $2 AND session_id = $3 AND revoked_at IS NULL
-		RETURNING tenant_id`, subject, deviceID, sessionID)
-	if err != nil {
-		return nil, classifyPushSubscriptionError(err)
-	}
-	tenants, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	return s.revokeDevicePush(ctx, `subject = $1 AND device_id = $2 AND session_id = $3`, subject, deviceID, sessionID)
+}
+
+// RevokeAllDevicePushSubscriptions removes every active destination for the
+// caller in this workspace, used by explicit all-device logout/revocation.
+func (s *PGStore) RevokeAllDevicePushSubscriptions(ctx context.Context, tenantID, subject string) (int64, error) {
+	revoked, err := s.revokeDevicePush(ctx, `tenant_id = $1 AND subject = $2`, tenantID, subject)
+	return int64(len(revoked)), err
+}
+
+// revokeDevicePush revokes the active registrations matching where, a constant
+// condition over args, and returns their workspaces.
+func (s *PGStore) revokeDevicePush(ctx context.Context, where string, args ...any) ([]string, error) {
+	tenants, err := s.revokePush(ctx, "device_push_subscriptions", "device_id", where, args...)
 	if err != nil {
 		return nil, classifyPushSubscriptionError(err)
 	}
 	return tenants, nil
 }
 
-// RevokeAllDevicePushSubscriptions removes every active destination for the
-// caller in this workspace, used by explicit all-device logout/revocation.
-func (s *PGStore) RevokeAllDevicePushSubscriptions(ctx context.Context, tenantID, subject string) (int64, error) {
-	result, err := s.Pool.Exec(ctx, `
-		UPDATE device_push_subscriptions
-		SET revoked_at = now(), updated_at = now()
-		WHERE tenant_id = $1 AND subject = $2 AND revoked_at IS NULL`, tenantID, subject)
+// revokePush ends the active registrations in table that match where, and
+// closes what was still to be sent to them, so that none of it arrives when
+// the person turns alerts on there again. It returns their workspaces. table,
+// device (the column that names the phone or browser) and where are constants
+// of this package, never input. A workspace switch on a phone does not come
+// here: UpsertDevicePushSubscription moves the token and leaves what waits.
+func (s *PGStore) revokePush(ctx context.Context, table, device, where string, args ...any) ([]string, error) {
+	// 'permanent' is the nearest code push_deliveries_error_code_check allows.
+	rows, err := s.Pool.Query(ctx, `
+		WITH revoked AS (
+			UPDATE `+table+`
+			SET revoked_at = now(), updated_at = now()
+			WHERE `+where+` AND revoked_at IS NULL
+			RETURNING tenant_id, subject, `+device+` AS device_id
+		), closed AS (
+			UPDATE push_deliveries d
+			SET failed_at = now(), last_error_code = 'permanent', claimed_until = NULL
+			FROM revoked r
+			WHERE d.tenant_id = r.tenant_id AND d.subject = r.subject AND d.device_id = r.device_id
+			  AND d.accepted_at IS NULL AND d.failed_at IS NULL
+		)
+		SELECT tenant_id FROM revoked`, args...)
 	if err != nil {
-		return 0, classifyPushSubscriptionError(err)
+		return nil, err
 	}
-	return result.RowsAffected(), nil
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 func pushTokenDigest(provider, token string) string {
