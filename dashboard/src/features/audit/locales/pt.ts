@@ -12,6 +12,7 @@ const ptAudit: Record<string, string> = {
   "audit.changeDomain": "Domínio {domain}",
   "audit.changeEnvGroup": "Grupo de ambiente {name}",
   "audit.changeEnvVars": "Variáveis {keys}",
+  "audit.changeSecretFiles": "Arquivos secretos {names}",
   "audit.changeGrantScopes": "Escopos {scopes}",
   "audit.changeInstance": "Instância {instance}",
   "audit.statusAllowed": "Permitida",

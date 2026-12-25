@@ -21,6 +21,7 @@ import (
 	"log"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -236,6 +237,11 @@ type AuditEvent struct {
 	// DeleteEnvVarsEvent, w9/m449), sorted. Names only: a value never enters
 	// an audit row. Nil for every other verb.
 	EnvVarKeys []string
+	// SecretFileNames are the secret files an environment group's env var row
+	// created, changed or deleted, sorted: Render records a group's files under
+	// the same three events as its variables (w9-routine/100). Names only. Nil
+	// for every other verb.
+	SecretFileNames []string
 	// FeedOnly marks a row a service's activity feed and webhooks read but the
 	// workspace audit log skips, because Render's own rows written beside it
 	// report the same change there (w9/m449): an env var save's per-kind rows,
@@ -499,7 +505,9 @@ const (
 	// CreateEnvVarsEvent for the keys it added, UpdateEnvVarsEvent for the keys
 	// whose value it changed and DeleteEnvVarsEvent for the keys it removed,
 	// each naming its keys, beside the save's own feed_only row
-	// (RecordEnvVarWrite). Fixed vocabulary, not methods.
+	// (RecordEnvVarWrite). An environment group's variable and secret-file
+	// writes record the same three (RecordEnvGroupContents, w9-routine/100).
+	// Fixed vocabulary, not methods.
 	AuditVerbCreateEnvVars = "secrets.CreateEnvVars"
 	AuditVerbUpdateEnvVars = "secrets.UpdateEnvVars"
 	AuditVerbDeleteEnvVars = "secrets.DeleteEnvVars"
@@ -772,7 +780,10 @@ func KeyValueTarget(name string) string { return "keyvalue:" + name }
 
 // EnvGroupTarget is ServiceTarget's sibling for an environment group, by its
 // evg- id.
-func EnvGroupTarget(id string) string { return "envGroup:" + id }
+func EnvGroupTarget(id string) string { return EnvGroupTargetKind + ":" + id }
+
+// EnvGroupTargetKind is the kind SplitTarget reads out of an EnvGroupTarget.
+const EnvGroupTargetKind = "envGroup"
 
 // ProjectTarget, EnvironmentTarget, WebhookTarget and BlueprintTarget are
 // EnvGroupTarget's siblings for the workspace-level resources a create, delete
@@ -1237,13 +1248,58 @@ func DiffEnvVars(prior, next map[string]string) EnvVarChanges {
 	return c
 }
 
+// Replaced is c for a write that puts one variable or file in place of the one
+// it names: what it changed reads as created and deleted. Render's per-key PUTs
+// log it so (docs/render-artifacts/audit-logs-api.md, w9-routine/100).
+func (c EnvVarChanges) Replaced() EnvVarChanges {
+	created, deleted := slices.Concat(c.Created, c.Updated), slices.Concat(c.Deleted, c.Updated)
+	slices.Sort(created)
+	slices.Sort(deleted)
+	return EnvVarChanges{Created: created, Deleted: deleted}
+}
+
+// envVarRows is one Render row per kind of change, naming the variables and
+// secret files of that kind; a kind nothing falls under has none.
+func envVarRows(row func(verb string) AuditEvent, vars, files EnvVarChanges) []AuditEvent {
+	var evs []AuditEvent
+	for _, kind := range []struct {
+		verb        string
+		vars, files []string
+	}{
+		{AuditVerbCreateEnvVars, vars.Created, files.Created},
+		{AuditVerbUpdateEnvVars, vars.Updated, files.Updated},
+		{AuditVerbDeleteEnvVars, vars.Deleted, files.Deleted},
+	} {
+		if len(kind.vars) == 0 && len(kind.files) == 0 {
+			continue
+		}
+		ev := row(kind.verb)
+		ev.EnvVarKeys, ev.SecretFileNames = kind.vars, kind.files
+		evs = append(evs, ev)
+	}
+	return evs
+}
+
+// RecordEnvGroupContents records what one completed write did to an
+// environment group's variables and secret files, as Render's env var events
+// on the group (w9-routine/100). The rows land together; a write that changed
+// nothing records none.
+func (b *Base) RecordEnvGroupContents(ctx context.Context, workspaceID, groupID, groupName string, vars, files EnvVarChanges) {
+	b.recordAudits(ctx, envVarRows(func(verb string) AuditEvent {
+		ev := b.verbAuditEvent(ctx, verb, WorkspaceObject(workspaceID), EnvGroupTarget(groupID))
+		ev.Relation, ev.TargetName = RelCanCreate, groupName
+		return ev
+	}, vars, files)...)
+}
+
 // RecordEnvVarWrite records a completed env var write of app (w9/m449): verb's
 // own row, which the service's activity feed reads, and one Render row per kind
 // of change, CreateEnvVarsEvent, UpdateEnvVarsEvent and DeleteEnvVarsEvent,
 // each naming its keys. The verb's row is feed_only, so the workspace audit
 // log shows only Render's rows and a save that changed nothing shows none,
-// unless filesChanged: Render has no secret-file event, so a save that changed
-// a secret file keeps its own row there too. The rows land together.
+// unless filesChanged: Render documents no event for a service's secret file,
+// so a save that changed one keeps its own row there too. The rows land
+// together.
 func (b *Base) RecordEnvVarWrite(ctx context.Context, app *appv1alpha1.App, verb string, changes EnvVarChanges, filesChanged bool) {
 	if !appConfigVerbs[verb] {
 		log.Printf("audit: refusing to record %q as an env var write", verb)
@@ -1255,23 +1311,7 @@ func (b *Base) RecordEnvVarWrite(ctx context.Context, app *appv1alpha1.App, verb
 	}
 	own := row(verb)
 	own.FeedOnly = !filesChanged
-	evs := []AuditEvent{own}
-	for _, kind := range []struct {
-		verb string
-		keys []string
-	}{
-		{AuditVerbCreateEnvVars, changes.Created},
-		{AuditVerbUpdateEnvVars, changes.Updated},
-		{AuditVerbDeleteEnvVars, changes.Deleted},
-	} {
-		if len(kind.keys) == 0 {
-			continue
-		}
-		ev := row(kind.verb)
-		ev.EnvVarKeys = kind.keys
-		evs = append(evs, ev)
-	}
-	b.recordAudits(ctx, evs...)
+	b.recordAudits(ctx, append([]AuditEvent{own}, envVarRows(row, changes, EnvVarChanges{})...)...)
 }
 
 // RecordServiceBuildSourceLinked records a service's build-source link change

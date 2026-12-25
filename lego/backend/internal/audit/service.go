@@ -147,6 +147,9 @@ type Event struct {
 	// EnvVarKeys are the variable names an env var row created, changed or
 	// deleted (w9/m449); nil on every other row.
 	EnvVarKeys []string
+	// SecretFileNames are the secret files an environment group's env var row
+	// names beside them (w9-routine/100); nil on every other row.
+	SecretFileNames []string
 	// ActorID and ActorEmail are Render's actor.id and actor.email, resolved
 	// at read time (resolveActors): a person's usr- id and current email.
 	// Empty for every other actor, whose id is its stored subject (Caller).
@@ -190,6 +193,7 @@ func view(r store.AuditRow) Event {
 		UserAgent:             r.UserAgent,
 		InstanceID:            r.InstanceID,
 		EnvVarKeys:            r.EnvVarKeys,
+		SecretFileNames:       r.SecretFileNames,
 
 		OverlappingDeployPolicy: r.OverlappingDeployPolicy,
 	}
@@ -319,7 +323,10 @@ var renderEvents = map[string]string{
 	core.AuditVerbLinkBuildSourceEnvGroup:   "LinkBuildSourceEnvGroupEvent",
 	core.AuditVerbUnlinkBuildSourceEnvGroup: "UnlinkBuildSourceEnvGroupEvent",
 	// One env var save's per-kind rows, each naming its keys; the save's own
-	// secrets.* row is feed_only (core.RecordEnvVarWrite).
+	// secrets.* row is feed_only (core.RecordEnvVarWrite). An environment
+	// group's writes record the same three, naming the group and its secret
+	// files too, as Render's log does (core.RecordEnvGroupContents,
+	// w9-routine/100).
 	core.AuditVerbCreateEnvVars:             "CreateEnvVarsEvent",
 	core.AuditVerbUpdateEnvVars:             "UpdateEnvVarsEvent",
 	core.AuditVerbDeleteEnvVars:             "DeleteEnvVarsEvent",

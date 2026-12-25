@@ -918,8 +918,47 @@ func TestRESTAnswersRendersWorkspaceEventNames(t *testing.T) {
 	}
 	row := toRenderAuditLog(Event{Verb: core.AuditVerbUpdateEnvVars, Outcome: string(core.AuditAllowed),
 		Target: core.ServiceTarget("srv-1"), EnvVarKeys: []string{"A", "B"}})
-	if row.Metadata["envVarKeys"] != "A,B" || row.Metadata["service"] != "srv-1" {
-		t.Errorf("env var row metadata = %v, want envVarKeys A,B on service srv-1", row.Metadata)
+	if row.Metadata["envVarKeys"] != "A,B" || row.Metadata["service"] != "srv-1" ||
+		row.Metadata["environment_variable"] != "Environment Variable (A), Environment Variable (B)" {
+		t.Errorf("env var row metadata = %v, want A and B on service srv-1", row.Metadata)
+	}
+}
+
+// TestEnvGroupContentRowsReadAsRendersEvents is w9-routine/100: an environment
+// group's variable and secret-file writes answer Render's env var events in
+// REST's default list, with the metadata keys and spelling captured from
+// Render's own rows on 2026-12-24. GraphQL names the files too.
+func TestEnvGroupContentRowsReadAsRendersEvents(t *testing.T) {
+	fs, mux, schema := filterHarness(t)
+	fs.listRows = []store.AuditRow{{
+		ID: "aud-1", WorkspaceID: "tea-owner", Verb: core.AuditVerbCreateEnvVars, Outcome: string(core.AuditAllowed),
+		Target: core.EnvGroupTarget("evg-1"), TargetName: "shared",
+		EnvVarKeys: []string{"A"}, SecretFileNames: []string{"app.conf"},
+	}}
+	rec := getAuditREST(t, mux, "")
+	var rows []auditLogWithCursor
+	if err := json.Unmarshal(rec.Body.Bytes(), &rows); err != nil || len(rows) != 1 {
+		t.Fatalf("REST = %d %s (%v), want one row", rec.Code, rec.Body.String(), err)
+	}
+	for _, verb := range []string{core.AuditVerbCreateEnvVars, core.AuditVerbUpdateEnvVars, core.AuditVerbDeleteEnvVars} {
+		if !slices.Contains(fs.filter().Verbs, verb) {
+			t.Errorf("REST's default does not ask for %s", verb)
+		}
+	}
+	got := rows[0].AuditLog
+	if got.Event != "CreateEnvVarsEvent" || got.Status != "success" ||
+		got.Metadata["environment_group"] != "evg-1 (shared)" ||
+		got.Metadata["environment_variable"] != "Environment Variable (A), Secret File (app.conf)" {
+		t.Errorf("REST row = %s %s %v", got.Event, got.Status, got.Metadata)
+	}
+	res := graphql.Do(graphql.Params{Schema: schema, Context: auditCtx(),
+		RequestString: `{ auditLogs(ownerId:"tea-owner") { action envVarKeys secretFileNames } }`})
+	if len(res.Errors) > 0 {
+		t.Fatalf("gql: %v", res.Errors)
+	}
+	want := map[string]any{"action": "CreateEnvVarsEvent", "envVarKeys": []any{"A"}, "secretFileNames": []any{"app.conf"}}
+	if row := res.Data.(map[string]any)["auditLogs"].([]any)[0]; !reflect.DeepEqual(row, want) {
+		t.Errorf("GraphQL row = %v, want %v", row, want)
 	}
 }
 

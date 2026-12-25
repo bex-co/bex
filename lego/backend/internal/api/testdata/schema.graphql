@@ -819,6 +819,7 @@ type AuditLog {
   repoFrom: String
   repoTo: String
   resource: String
+  secretFileNames: [String]
   sourceIp: String
   status: String
   targetName: String

@@ -543,13 +543,17 @@ func (s *Service) requireCreateEnvGroupKeyGrants(ctx context.Context, req Create
 // createEnvGroupRecorded runs createEnvGroupAuthorized for a verb that
 // authorized under WithDeferredAllowedWriteAudit and writes the verb's one
 // allowed row once the group exists, naming it: a create refused by
-// validation, the quota or a name conflict records none (w4/m321 t012).
+// validation, the quota or a name conflict records none (w4/m321 t012). The
+// variables and files it starts with are Render's CreateEnvVarsEvent
+// (w9-routine/100).
 func (s *Service) createEnvGroupRecorded(ctx context.Context, verb string, req CreateEnvGroupRequest) (EnvGroupView, error) {
 	v, err := s.createEnvGroupAuthorized(ctx, req)
 	if err != nil {
 		return EnvGroupView{}, err
 	}
 	s.RecordAllowedWrite(ctx, verb, core.RelCanCreate, v.OwnerID, core.EnvGroupTarget(v.ID), v.Name)
+	s.RecordEnvGroupContents(ctx, v.OwnerID, v.ID, v.Name,
+		core.DiffEnvVars(nil, v.writtenContents.env), core.DiffEnvVars(nil, v.writtenContents.files))
 	return v, nil
 }
 
@@ -559,6 +563,14 @@ func (s *Service) createEnvGroupRecorded(ctx context.Context, verb string, req C
 func (s *Service) recordGroupWrite(ctx context.Context, verb string, g store.EnvGroup) {
 	if !core.DefersAllowedWriteAudit(ctx) {
 		s.RecordAllowedWrite(ctx, verb, core.RelCanCreate, g.TenantID, core.EnvGroupTarget(g.ID), g.Name)
+	}
+}
+
+// recordGroupContents is recordGroupWrite for a write to the group's variables
+// and secret files: Render's env var events, one row per kind of change.
+func (s *Service) recordGroupContents(ctx context.Context, g store.EnvGroup, vars, files core.EnvVarChanges) {
+	if !core.DefersAllowedWriteAudit(ctx) {
+		s.RecordEnvGroupContents(ctx, g.TenantID, g.ID, g.Name, vars, files)
 	}
 }
 
@@ -1316,9 +1328,7 @@ func (s *Service) SetEnvGroupVars(ctx context.Context, gid string, vars []EnvVar
 	if err := s.rollIfStored(ctx, g.ID, SaveModeDeploy, result); err != nil {
 		return nil, err
 	}
-	if result.stored {
-		s.recordGroupWrite(ctx, "envgroups.SetEnvGroupVars", g)
-	}
+	s.recordGroupContents(ctx, g, result.vars, result.files)
 	return envKeyViewsFromKeys(result.EnvVarKeys), nil
 }
 
@@ -1396,17 +1406,17 @@ func (s *Service) envGroupVar(ctx context.Context, gid, key string) (EnvVarView,
 // Manage scope. This is Render's per-key PUT semantics and means clients never
 // need to reveal and resubmit the group's other values.
 func (s *Service) SetEnvGroupVar(ctx context.Context, gid, key, value string) (EnvVarView, error) {
-	return s.setEnvGroupVar(ctx, "envgroups.SetEnvGroupVar", gid, EnvVarView{Key: key, Value: value, ValueSet: true})
+	return s.setEnvGroupVar(ctx, gid, EnvVarView{Key: key, Value: value, ValueSet: true})
 }
 
 // SetEnvGroupVarInput is the literal-or-generated form of SetEnvGroupVar used
 // by every public adapter. SetEnvGroupVar remains as the literal compatibility
 // seam for existing internal callers.
 func (s *Service) SetEnvGroupVarInput(ctx context.Context, gid string, input EnvVarView) (EnvVarView, error) {
-	return s.setEnvGroupVar(ctx, "envgroups.SetEnvGroupVarInput", gid, input)
+	return s.setEnvGroupVar(ctx, gid, input)
 }
 
-func (s *Service) setEnvGroupVar(ctx context.Context, verb, gid string, input EnvVarView) (EnvVarView, error) {
+func (s *Service) setEnvGroupVar(ctx context.Context, gid string, input EnvVarView) (EnvVarView, error) {
 	g, err := s.authorizeGroup(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, gid)
 	if err != nil {
 		return EnvVarView{}, err
@@ -1418,15 +1428,11 @@ func (s *Service) setEnvGroupVar(ctx context.Context, verb, gid string, input En
 	if err := core.CheckEnvKey(key); err != nil {
 		return EnvVarView{}, err
 	}
-	stored, err := s.putEnvironmentAuthorized(ctx, g, EnvironmentPatch{
+	if err := s.putEnvironmentAuthorized(ctx, g, EnvironmentPatch{
 		EnvVars:  []EnvVarPatch{{Key: key, Value: input.Value, ValueSet: input.ValueSet, GenerateValue: input.GenerateValue}},
 		SaveMode: SaveModeDeploy,
-	})
-	if err != nil {
+	}); err != nil {
 		return EnvVarView{}, err
-	}
-	if stored {
-		s.recordGroupWrite(ctx, verb, g)
 	}
 	return EnvVarView{Key: key}, nil
 }
@@ -1444,16 +1450,9 @@ func (s *Service) DeleteEnvGroupVar(ctx context.Context, gid, key string) error 
 	if !slices.Contains(g.EnvKeys, key) {
 		return core.NotFound("env var")
 	}
-	stored, err := s.putEnvironmentAuthorized(ctx, g, EnvironmentPatch{
+	return s.putEnvironmentAuthorized(ctx, g, EnvironmentPatch{
 		EnvVars: []EnvVarPatch{{Key: key, Delete: true}}, SaveMode: SaveModeDeploy,
 	})
-	if err != nil {
-		return err
-	}
-	if stored {
-		s.recordGroupWrite(ctx, "envgroups.DeleteEnvGroupVar", g)
-	}
-	return nil
 }
 
 // --- group contents (secret files) --------------------------------------------
@@ -1490,14 +1489,10 @@ func (s *Service) SetEnvGroupFile(ctx context.Context, gid, name, content string
 	if err := core.CheckSecretFileName(name); err != nil {
 		return SecretFileView{}, err
 	}
-	stored, err := s.putEnvironmentAuthorized(ctx, g, EnvironmentPatch{
+	if err := s.putEnvironmentAuthorized(ctx, g, EnvironmentPatch{
 		SecretFiles: []SecretFilePatch{{Name: name, Content: content, ContentSet: true}}, SaveMode: SaveModeDeploy,
-	})
-	if err != nil {
+	}); err != nil {
 		return SecretFileView{}, err
-	}
-	if stored {
-		s.recordGroupWrite(ctx, "envgroups.SetEnvGroupFile", g)
 	}
 	return SecretFileView{Name: name}, nil
 }
@@ -1515,16 +1510,9 @@ func (s *Service) DeleteEnvGroupFile(ctx context.Context, gid, name string) erro
 	if !slices.Contains(g.FileNames, name) {
 		return core.NotFound("secret file")
 	}
-	stored, err := s.putEnvironmentAuthorized(ctx, g, EnvironmentPatch{
+	return s.putEnvironmentAuthorized(ctx, g, EnvironmentPatch{
 		SecretFiles: []SecretFilePatch{{Name: name, Delete: true}}, SaveMode: SaveModeDeploy,
 	})
-	if err != nil {
-		return err
-	}
-	if stored {
-		s.recordGroupWrite(ctx, "envgroups.DeleteEnvGroupFile", g)
-	}
-	return nil
 }
 
 // GetEnvGroupFile reveals one file's content (sensitive read).

@@ -40,6 +40,7 @@ query AuditLogs(
     envGroupId
     envGroupName
     envVarKeys
+    secretFileNames
     relation
     oauthClientId
     oauthAudience

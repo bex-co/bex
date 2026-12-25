@@ -12,6 +12,7 @@ const ruAudit: Record<string, string> = {
   "audit.changeDomain": "Домен {domain}",
   "audit.changeEnvGroup": "Группа окружения {name}",
   "audit.changeEnvVars": "Переменные {keys}",
+  "audit.changeSecretFiles": "Секретные файлы {names}",
   "audit.changeGrantScopes": "Права {scopes}",
   "audit.changeInstance": "Экземпляр {instance}",
   "audit.statusAllowed": "Разрешено",

@@ -33,6 +33,19 @@ export function AuditEventRow({ event }: AuditEventRowProps) {
         : null),
   );
   const client = shortUserAgent(event.userAgent);
+  // An environment group's row names secret files too (w9-routine/100).
+  const envNames = [
+    event.envVarKeys.length > 0
+      ? t("audit.changeEnvVars", { keys: event.envVarKeys.join(", ") })
+      : "",
+    event.secretFileNames.length > 0
+      ? t("audit.changeSecretFiles", {
+          names: event.secretFileNames.join(", "),
+        })
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
   // What a rename, a custom-domain verb, an env-group link (w5/183), an env
   // var row (w9/m449) or an OAuth access grant (w4/m454) changed, or the
   // instance a shell session ran on (w9/m451).
@@ -45,8 +58,8 @@ export function AuditEventRow({ event }: AuditEventRowProps) {
       ? t("audit.changeDomain", { domain: event.domain })
       : event.envGroupName
         ? t("audit.changeEnvGroup", { name: event.envGroupName })
-        : event.envVarKeys.length > 0
-          ? t("audit.changeEnvVars", { keys: event.envVarKeys.join(", ") })
+        : envNames
+          ? envNames
           : event.oauthGrantScopes.length > 0
             ? t("audit.changeGrantScopes", {
                 scopes: event.oauthGrantScopes.join(" "),

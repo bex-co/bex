@@ -123,9 +123,12 @@ var auditLogGQLType = graphql.NewObject(graphql.ObjectConfig{
 			}
 			return e.EnvVarKeys
 		})},
-		"relation":      gqlutil.StrField(func(e Event) any { return emptyAsNil(e.Relation) }),
-		"oauthClientId": gqlutil.StrField(func(e Event) any { return emptyAsNil(e.OAuthClientID) }),
-		"oauthAudience": gqlutil.StrField(func(e Event) any { return emptyAsNil(e.OAuthAudience) }),
+		// The secret files an environment group's env var row names beside its
+		// variables (w9-routine/100); null on every other row.
+		"secretFileNames": gqlutil.StrsField(func(e Event) any { return emptyListAsNil(e.SecretFileNames) }),
+		"relation":        gqlutil.StrField(func(e Event) any { return emptyAsNil(e.Relation) }),
+		"oauthClientId":   gqlutil.StrField(func(e Event) any { return emptyAsNil(e.OAuthClientID) }),
+		"oauthAudience":   gqlutil.StrField(func(e Event) any { return emptyAsNil(e.OAuthAudience) }),
 		"oauthScopes": &graphql.Field{Type: graphql.NewList(graphql.String), Resolve: gqlutil.Field(func(e Event) any {
 			if len(e.OAuthScopes) == 0 {
 				return nil

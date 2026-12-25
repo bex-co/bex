@@ -113,6 +113,9 @@ type AuditRow struct {
 	// EnvVarKeys are the variable names an env var row created, changed or
 	// deleted (migration 0285, w9/m449); nil on every other row.
 	EnvVarKeys []string
+	// SecretFileNames are the secret files an environment group's env var row
+	// names beside them (migration 0456, w9-routine/100); nil on every other row.
+	SecretFileNames []string
 }
 
 // AuditFilter narrows ListAuditEvents: Since/Until bound At inclusively
@@ -188,8 +191,8 @@ func insertAuditEvent(ctx context.Context, q interface {
 		    display_name_from, display_name_to, domain, autoscaling_enabled_from, edge_cache_enabled_to,
 		    two_factor_required_to, read_replicas_from, read_replicas_to, source_ip, user_agent,
 		    env_var_keys, feed_only, oauth_grant_scopes, instance_id, google_login_required_to, repo_from, repo_to,
-		    build_source_from, build_source_to, login_methods_from, login_methods_to, disk_snapshot_created_at, overlapping_deploy_policy, service_event_actor, disk_autoscaling_enabled, export_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61, $62, $63, $64, $65, $66, $67, $68, $69, $70, $71, $72, $73, $74, $75)
+		    build_source_from, build_source_to, login_methods_from, login_methods_to, disk_snapshot_created_at, overlapping_deploy_policy, service_event_actor, disk_autoscaling_enabled, export_id, secret_file_names)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61, $62, $63, $64, $65, $66, $67, $68, $69, $70, $71, $72, $73, $74, $75, $76)
 		ON CONFLICT DO NOTHING`,
 		auditID(ev), workspaceOf(ev.Resource), ev.Caller, ev.CallerMethod, ev.Verb, ev.Resource, ev.Target, ev.TargetName, string(ev.Outcome), ev.At,
 		ev.MaintenanceModeTo,
@@ -209,7 +212,7 @@ func insertAuditEvent(ctx context.Context, q interface {
 		nullIfEmptyScopes(ev.EnvVarKeys), ev.FeedOnly, nullIfEmptyScopes(ev.OAuthGrantScopes), nullIfEmpty(ev.InstanceID), ev.GoogleLoginRequiredTo,
 		nullIfEmpty(ev.RepoFrom), nullIfEmpty(ev.RepoTo),
 		nullIfEmpty(ev.BuildSourceFrom), nullIfEmpty(ev.BuildSourceTo), ev.LoginMethodsFrom, ev.LoginMethodsTo, ev.DiskSnapshotCreatedAt, nullIfEmpty(ev.OverlappingDeployPolicy),
-		nullIfEmpty(ev.ServiceEventActor), ev.DiskAutoscalingEnabled, nullIfEmpty(ev.ExportID))
+		nullIfEmpty(ev.ServiceEventActor), ev.DiskAutoscalingEnabled, nullIfEmpty(ev.ExportID), nullIfEmptyScopes(ev.SecretFileNames))
 	return err
 }
 
@@ -239,14 +242,14 @@ func nullIfEmptyScopes(scopes []string) []string {
 
 const auditColumns = `id, workspace_id, caller, caller_method, verb, resource, target, target_name, outcome, at, maintenance_mode_to, role_from, role_to, revoked_key_count, relation, oauth_client_id, oauth_audience, oauth_scopes,
 	display_name_from, display_name_to, domain, env_group_id, env_group_name, two_factor_required_to, source_ip, user_agent, env_var_keys,
-	oauth_grant_scopes, instance_id, google_login_required_to, repo_from, repo_to, login_methods_from, login_methods_to, overlapping_deploy_policy`
+	oauth_grant_scopes, instance_id, google_login_required_to, repo_from, repo_to, login_methods_from, login_methods_to, overlapping_deploy_policy, secret_file_names`
 
 func scanAuditRow(row pgx.Row) (AuditRow, error) {
 	var r AuditRow
 	var relation, oauthClientID, oauthAudience, nameFrom, nameTo, domain, groupID, groupName, sourceIP, userAgent, instanceID, repoFrom, repoTo, overlappingDeployPolicy *string
 	err := row.Scan(&r.ID, &r.WorkspaceID, &r.Caller, &r.CallerMethod, &r.Verb, &r.Resource, &r.Target, &r.TargetName, &r.Outcome, &r.At, &r.MaintenanceModeTo, &r.RoleFrom, &r.RoleTo, &r.RevokedKeyCount, &relation, &oauthClientID, &oauthAudience, &r.OAuthScopes,
 		&nameFrom, &nameTo, &domain, &groupID, &groupName, &r.TwoFactorRequiredTo, &sourceIP, &userAgent, &r.EnvVarKeys, &r.OAuthGrantScopes, &instanceID, &r.GoogleLoginRequiredTo,
-		&repoFrom, &repoTo, &r.LoginMethodsFrom, &r.LoginMethodsTo, &overlappingDeployPolicy)
+		&repoFrom, &repoTo, &r.LoginMethodsFrom, &r.LoginMethodsTo, &overlappingDeployPolicy, &r.SecretFileNames)
 	if err != nil {
 		return AuditRow{}, err
 	}

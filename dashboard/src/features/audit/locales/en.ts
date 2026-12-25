@@ -55,6 +55,11 @@ const enAudit: Record<string, TranslationEntry> = {
     description:
       "Audit log Resource cell: the environment variable names an env var row created, changed or deleted, never their values (w9/m449)",
   },
+  "audit.changeSecretFiles": {
+    message: "Secret files {names}",
+    description:
+      "Audit log Resource cell: the secret files an environment group's env var row created, changed or deleted, never their contents (w9-routine/100)",
+  },
   "audit.changeGrantScopes": {
     message: "Scopes {scopes}",
     description:

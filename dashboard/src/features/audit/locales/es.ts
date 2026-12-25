@@ -12,6 +12,7 @@ const esAudit: Record<string, string> = {
   "audit.changeDomain": "Dominio {domain}",
   "audit.changeEnvGroup": "Grupo de entorno {name}",
   "audit.changeEnvVars": "Variables {keys}",
+  "audit.changeSecretFiles": "Archivos secretos {names}",
   "audit.changeGrantScopes": "Scopes {scopes}",
   "audit.changeInstance": "Instancia {instance}",
   "audit.statusAllowed": "Permitida",

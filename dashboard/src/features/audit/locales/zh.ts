@@ -12,6 +12,7 @@ const zhAudit: Record<string, string> = {
   "audit.changeDomain": "域名 {domain}",
   "audit.changeEnvGroup": "环境组 {name}",
   "audit.changeEnvVars": "变量 {keys}",
+  "audit.changeSecretFiles": "机密文件 {names}",
   "audit.changeGrantScopes": "权限范围 {scopes}",
   "audit.changeInstance": "实例 {instance}",
   "audit.statusAllowed": "已允许",

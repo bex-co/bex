@@ -41,6 +41,9 @@ export interface AuditEvent {
   /** The variables an env var row created, changed or deleted, names only
    *  (w9/m449); empty on every other row. */
   envVarKeys: string[];
+  /** The secret files an environment group's env var row names beside its
+   *  variables (w9-routine/100); empty on every other row. */
+  secretFileNames: string[];
   /** RelCan… the decision was made against; "" on pre-0088 and system rows. */
   relation: string;
   /** Verified OAuth client id; "" on session/machine/pre-0088 rows. */

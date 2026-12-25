@@ -141,6 +141,7 @@ describe("AuditLogPanel", () => {
       envGroupId: "",
       envGroupName: "",
       envVarKeys: [],
+      secretFileNames: [],
       relation: "",
       oauthClientId: "",
       oauthAudience: "",
@@ -245,6 +246,7 @@ describe("AuditLogPanel", () => {
         envGroupId: "",
         envGroupName: "",
         envVarKeys: [],
+        secretFileNames: [],
         relation: "",
         oauthClientId: "",
         oauthAudience: "",
@@ -272,6 +274,7 @@ describe("AuditLogPanel", () => {
         envGroupId: "",
         envGroupName: "",
         envVarKeys: [],
+        secretFileNames: [],
         relation: "can_operate",
         oauthClientId: "dcr-agent",
         oauthAudience: "https://api.bex.co/mcp",
@@ -332,6 +335,7 @@ describe("AuditLogPanel", () => {
         envGroupId: "",
         envGroupName: "",
         envVarKeys: [],
+        secretFileNames: [],
         relation: "",
         oauthClientId: "429024F5-agent",
         oauthAudience: "https://api.bex.co/mcp",
@@ -383,6 +387,7 @@ describe("AuditLogPanel", () => {
         envGroupId: "",
         envGroupName: "",
         envVarKeys: [],
+        secretFileNames: [],
         relation: "",
         oauthClientId: "",
         oauthAudience: "",
@@ -410,6 +415,7 @@ describe("AuditLogPanel", () => {
         envGroupId: "",
         envGroupName: "",
         envVarKeys: [],
+        secretFileNames: [],
         relation: "",
         oauthClientId: "",
         oauthAudience: "",
@@ -455,6 +461,7 @@ describe("AuditLogPanel", () => {
         envGroupId: "",
         envGroupName: "",
         envVarKeys: ["API_KEY", "DB_URL"],
+        secretFileNames: [],
         relation: "",
         oauthClientId: "",
         oauthAudience: "",
@@ -467,6 +474,46 @@ describe("AuditLogPanel", () => {
     const cells = within(screen.getAllByRole("row")[1]!).getAllByRole("cell");
     expect(cells[3]).toHaveTextContent("UpdateEnvVarsEvent");
     expect(cells[5]).toHaveTextContent("Variables API_KEY, DB_URL");
+  });
+
+  it("names the secret files an environment group's row changed beside its variables (w9-routine/100)", () => {
+    auditState.events = [
+      {
+        id: "ev-1",
+        timestamp: "2026-07-11T00:00:00Z",
+        actor: "user:alice",
+        actorMethod: "session",
+        actorId: "",
+        actorEmail: "",
+        actorDeleted: false,
+        sourceIp: "",
+        userAgent: "",
+        instance: "",
+        action: "UpdateEnvVarsEvent",
+        status: "success",
+        resource: "envGroup:evg-1",
+        targetName: "shared",
+        displayNameFrom: "",
+        displayNameTo: "",
+        domain: "",
+        envGroupId: "",
+        envGroupName: "",
+        envVarKeys: ["API_KEY"],
+        secretFileNames: ["app.conf"],
+        relation: "",
+        oauthClientId: "",
+        oauthAudience: "",
+        oauthScopes: [],
+        oauthGrantScopes: [],
+      },
+    ];
+    renderPanel();
+
+    const cells = within(screen.getAllByRole("row")[1]!).getAllByRole("cell");
+    expect(cells[3]).toHaveTextContent("UpdateEnvVarsEvent");
+    expect(cells[5]).toHaveTextContent(
+      "Variables API_KEY · Secret files app.conf",
+    );
   });
 
   // w4/m454: a member's grant to an agent names the client and what it may do,
@@ -494,6 +541,7 @@ describe("AuditLogPanel", () => {
         envGroupId: "",
         envGroupName: "",
         envVarKeys: [],
+        secretFileNames: [],
         relation: "",
         oauthClientId: "",
         oauthAudience: "",
@@ -540,6 +588,7 @@ describe("AuditLogPanel", () => {
         envGroupId: "",
         envGroupName: "",
         envVarKeys: [],
+        secretFileNames: [],
         relation: "",
         oauthClientId: "",
         oauthAudience: "",
@@ -579,6 +628,7 @@ describe("AuditLogPanel", () => {
         envGroupId: "",
         envGroupName: "",
         envVarKeys: [],
+        secretFileNames: [],
         relation: "",
         oauthClientId: "",
         oauthAudience: "",

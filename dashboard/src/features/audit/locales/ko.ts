@@ -12,6 +12,7 @@ const koAudit: Record<string, string> = {
   "audit.changeDomain": "도메인 {domain}",
   "audit.changeEnvGroup": "환경 그룹 {name}",
   "audit.changeEnvVars": "변수 {keys}",
+  "audit.changeSecretFiles": "시크릿 파일 {names}",
   "audit.changeGrantScopes": "스코프 {scopes}",
   "audit.changeInstance": "인스턴스 {instance}",
   "audit.statusAllowed": "허용됨",

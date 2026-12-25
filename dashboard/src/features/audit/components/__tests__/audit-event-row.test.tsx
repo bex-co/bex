@@ -49,6 +49,7 @@ function event(overrides: Partial<AuditEvent>): AuditEvent {
     envGroupId: "",
     envGroupName: "",
     envVarKeys: [],
+    secretFileNames: [],
     relation: "",
     oauthClientId: "",
     oauthAudience: "",

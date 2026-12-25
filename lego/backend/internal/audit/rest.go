@@ -124,6 +124,13 @@ func renderMetadata(e Event) map[string]string {
 				delete(md, kind)
 				md["bucket"], md["key"] = bucket, key
 			}
+		case core.EnvGroupTargetKind:
+			// Render's key and form for an environment group (captured
+			// 2026-12-24, w9-routine/100), beside bex's envGroup.
+			md["environment_group"] = name
+			if e.TargetName != "" {
+				md["environment_group"] = name + " (" + e.TargetName + ")"
+			}
 		case core.OAuthClientTargetKind, core.OAuthGrantTargetKind:
 			// An OAuth access grant or revocation names its client as bex's
 			// client_id (w4/m454; Render's keys for these events were never
@@ -192,9 +199,9 @@ func renderMetadata(e Event) map[string]string {
 		md["oauthScopes"] = strings.Join(e.OAuthScopes, " ")
 	}
 	// What a rename, a custom-domain verb or an env-group link changed
-	// (w5/183), in the keys the service's events use for the same facts.
-	// Render's metadata is a free string map; its keys for these events were
-	// never captured.
+	// (w5/183), in the keys the service's events use for the same facts. A
+	// rename's from and to are Render's own (captured 2026-12-24,
+	// w9-routine/100); Render's keys for the others were never captured.
 	for key, value := range map[string]string{
 		"from": e.DisplayNameFrom, "to": e.DisplayNameTo, "domain": e.Domain,
 		"envGroupId": e.EnvGroupID, "envGroupName": e.EnvGroupName,
@@ -206,9 +213,13 @@ func renderMetadata(e Event) map[string]string {
 		}
 	}
 	// The variables an env var row created, changed or deleted (w9/m449):
-	// names only, comma-separated. Render's key for them was never captured.
+	// names only, comma-separated, and beside them Render's own key, which
+	// names secret files too (w9-routine/100).
 	if len(e.EnvVarKeys) > 0 {
 		md["envVarKeys"] = strings.Join(e.EnvVarKeys, ",")
+	}
+	if named := renderEnvVarNames(e); named != "" {
+		md["environment_variable"] = named
 	}
 	if denied(e) {
 		md["outcome"] = "denied"
@@ -226,6 +237,20 @@ func renderMetadata(e Event) map[string]string {
 		md["instance"] = e.InstanceID
 	}
 	return md
+}
+
+// renderEnvVarNames is Render's metadata.environment_variable, as its log
+// spells it (captured 2026-12-24, w9-routine/100): "Environment Variable (KEY)"
+// for each variable the row names and "Secret File (name)" for each file.
+func renderEnvVarNames(e Event) string {
+	named := make([]string, 0, len(e.EnvVarKeys)+len(e.SecretFileNames))
+	for _, key := range e.EnvVarKeys {
+		named = append(named, "Environment Variable ("+key+")")
+	}
+	for _, name := range e.SecretFileNames {
+		named = append(named, "Secret File ("+name+")")
+	}
+	return strings.Join(named, ", ")
 }
 
 func toRenderAuditLog(e Event) renderAuditLog {

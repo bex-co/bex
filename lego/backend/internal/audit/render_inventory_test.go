@@ -81,7 +81,8 @@ var renderWorkspaceEvents = map[string]renderWorkspaceEvent{
 	"DeleteServerDiskEvent":       {verbs: []string{core.AuditVerbDeleteDisk}},
 	"RestoreDiskSnapshotEvent":    {verbs: []string{core.AuditVerbRestoreDiskSnapshot}},
 	// Environment variables. secrets.DeleteEnvVar is a single delete's row
-	// recorded before w9/m449, and a refused one's.
+	// recorded before w9/m449, and a refused one's. An environment group's
+	// variable and secret-file writes record the same three (w9-routine/100).
 	"UpdateEnvVarsEvent":    {verbs: []string{core.AuditVerbUpdateEnvVars}},
 	"CreateEnvVarsEvent":    {verbs: []string{core.AuditVerbCreateEnvVars}},
 	"DeleteEnvVarsEvent":    {verbs: []string{core.AuditVerbDeleteEnvVars, core.AuditVerbDeleteEnvVar}},
@@ -124,6 +125,30 @@ var renderWorkspaceEvents = map[string]renderWorkspaceEvent{
 	"DeleteDedicatedStaticIPEvent":     {notYet: "disposition in w2/138"},
 	"ReleaseClaimedCustomDomainsEvent": {notYet: "disposition in w2/138"},
 	"DeletePrivateLinkEvent":           {notYet: "AWS PrivateLink disposition in w7/071"},
+}
+
+// keepsBexName is every action that sits next to one of Render's events but
+// records none on Render, so it keeps bex's verb: REST's default list, like
+// Render's, shows no row for it, and includeBexEvents=true and GraphQL show
+// bex's. Each carries its evidence.
+var keepsBexName = map[string]string{
+	core.AuditVerbSetSourceAndRegistryCredential: "a branch, repository or image change: PATCH /v1/services/{id} on Render " +
+		"(captured 2026-12-24, w9-routine/100, docs/render-artifacts/audit-logs-api.md) wrote no row for a branch change " +
+		"with auto-deploy off or on, nor for a switch from an image to a repository, while a rename in the same run " +
+		"wrote UpdateServiceNameEvent. Leaving a build source records core.AuditVerbLinkBuildSource instead",
+}
+
+// TestActionsRenderDoesNotRecordKeepBexsName fails when one of them gains a
+// Render event, which needs a newer capture than the reason above names.
+func TestActionsRenderDoesNotRecordKeepBexsName(t *testing.T) {
+	for verb, reason := range keepsBexName {
+		if event, mapped := renderEvents[verb]; mapped {
+			t.Errorf("%s reads as %s, but Render records none for it: %s", verb, event, reason)
+		}
+		if slices.Contains(renderEventVerbs, verb) {
+			t.Errorf("REST's default list asks for %s: %s", verb, reason)
+		}
+	}
 }
 
 // TestRenderWorkspaceEventsAreRecorded holds the workspace audit log to

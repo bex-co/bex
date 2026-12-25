@@ -12,6 +12,7 @@ const deAudit: Record<string, string> = {
   "audit.changeDomain": "Domain {domain}",
   "audit.changeEnvGroup": "Umgebungsgruppe {name}",
   "audit.changeEnvVars": "Variablen {keys}",
+  "audit.changeSecretFiles": "Secret-Dateien {names}",
   "audit.changeGrantScopes": "Scopes {scopes}",
   "audit.changeInstance": "Instanz {instance}",
   "audit.statusAllowed": "Erlaubt",

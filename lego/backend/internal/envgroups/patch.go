@@ -81,6 +81,9 @@ type EnvironmentPatchResult struct {
 	// retries a failed rollout; the single-item verbs roll only a write that
 	// stored something (rollIfStored).
 	stored bool
+	// vars and files are what the save did to each map, for its audit rows
+	// (never serialized).
+	vars, files core.EnvVarChanges
 }
 
 func envGroupRevisionConflict() error {
@@ -163,7 +166,11 @@ func (s *Service) PatchEnvironment(ctx context.Context, gid string, patch Enviro
 	if err != nil {
 		return EnvironmentPatchResult{}, err
 	}
-	if result.stored || len(rolled.AffectedServiceIDs) > 0 {
+	if result.stored {
+		s.recordGroupContents(ctx, g, result.vars, result.files)
+	} else if len(rolled.AffectedServiceIDs) > 0 {
+		// The empty save that retries a rollout: no variable changed, so it
+		// keeps bex's own name.
 		s.recordGroupWrite(ctx, "envgroups.PatchEnvironment", g)
 	}
 	// A caller not shown the group's names (a key granted only to set its
@@ -176,19 +183,21 @@ func (s *Service) PatchEnvironment(ctx context.Context, gid string, patch Enviro
 }
 
 // putEnvironmentAuthorized is the save of the single-item verbs (a variable or
-// a file written or deleted). Unlike PatchEnvironment it rolls the linked
-// services only when the write stored something new (w21/111): Render's
-// trigger is a change to the group, and a write of what the group already
-// holds is none. The retry of a failed rollout is PatchEnvironment's empty patch.
-func (s *Service) putEnvironmentAuthorized(ctx context.Context, g store.EnvGroup, patch EnvironmentPatch) (bool, error) {
+// a file written or deleted), with its audit rows. Unlike PatchEnvironment it
+// rolls the linked services only when the write stored something new (w21/111):
+// Render's trigger is a change to the group, and a write of what the group
+// already holds is none. The retry of a failed rollout is PatchEnvironment's
+// empty patch.
+func (s *Service) putEnvironmentAuthorized(ctx context.Context, g store.EnvGroup, patch EnvironmentPatch) error {
 	result, err := s.commitEnvironment(ctx, g, s.authorizeItemWrite, patch)
 	if err != nil {
-		return false, err
+		return err
 	}
 	if err := s.rollIfStored(ctx, g.ID, patch.SaveMode, result); err != nil {
-		return false, err
+		return err
 	}
-	return result.stored, nil
+	s.recordGroupContents(ctx, g, result.vars.Replaced(), result.files.Replaced())
+	return nil
 }
 
 // rollIfStored rolls the linked services of a write that owes a rollout only
@@ -284,6 +293,8 @@ func (s *Service) patchContentsFromSnapshot(ctx context.Context, g store.EnvGrou
 		AffectedServiceIDs: append([]string{}, g.ServiceLinks...),
 		FailedServiceIDs:   []string{},
 		stored:             op.EnvChanged || op.FilesChanged,
+		vars:               core.DiffEnvVars(prior.env, next.env),
+		files:              core.DiffEnvVars(prior.files, next.files),
 	}
 	return result, nil
 }

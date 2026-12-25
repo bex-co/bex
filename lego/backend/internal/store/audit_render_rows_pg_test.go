@@ -77,6 +77,22 @@ func TestPGEnvVarSaveReadsAsRendersRowsPG(t *testing.T) {
 		t.Fatalf("audit log = %v, want only Render's two rows", got)
 	}
 
+	// An environment group's row names its secret files beside its variables
+	// (w9-routine/100).
+	group := core.AuditEvent{Caller: "fixture-owner", CallerMethod: "session", Verb: core.AuditVerbDeleteEnvVars,
+		Resource: core.WorkspaceObject(tenant.ID), Target: core.EnvGroupTarget("evg-1"), TargetName: "shared",
+		Outcome: core.AuditAllowed, At: time.Now().UTC(), EnvVarKeys: []string{"K1"}, SecretFileNames: []string{"a.conf", "b.conf"}}
+	if err := st.Record(ctx, group); err != nil {
+		t.Fatal(err)
+	}
+	named, err := st.ListAuditEvents(ctx, tenant.ID, AuditFilter{Verbs: []string{core.AuditVerbDeleteEnvVars}})
+	if err != nil || len(named) != 1 {
+		t.Fatalf("group rows = %+v (%v), want one", named, err)
+	}
+	if !slices.Equal(named[0].EnvVarKeys, group.EnvVarKeys) || !slices.Equal(named[0].SecretFileNames, group.SecretFileNames) {
+		t.Errorf("group row names %v and files %v, want %v and %v", named[0].EnvVarKeys, named[0].SecretFileNames, group.EnvVarKeys, group.SecretFileNames)
+	}
+
 	feed, err := st.ListServiceEvents(ctx, app.ID, tenant.ID, ServiceEventFilter{Verbs: []string{core.AuditVerbPatchEnvironment}})
 	if err != nil {
 		t.Fatal(err)

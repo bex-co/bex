@@ -12,6 +12,7 @@ const jaAudit: Record<string, string> = {
   "audit.changeDomain": "ドメイン {domain}",
   "audit.changeEnvGroup": "環境グループ {name}",
   "audit.changeEnvVars": "変数 {keys}",
+  "audit.changeSecretFiles": "シークレットファイル {names}",
   "audit.changeGrantScopes": "スコープ {scopes}",
   "audit.changeInstance": "インスタンス {instance}",
   "audit.statusAllowed": "許可",

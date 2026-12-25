@@ -18,6 +18,8 @@ package envgroups
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -52,10 +54,22 @@ func (s *deferredAuditSink) denied() []core.AuditEvent {
 	return out
 }
 
+// auditRowNames is each row's verb with the variables and secret files it names.
+func auditRowNames(rows []core.AuditEvent) []string {
+	out := make([]string, 0, len(rows))
+	for _, ev := range rows {
+		out = append(out, fmt.Sprintf("%s vars%v files%v", ev.Verb, ev.EnvVarKeys, ev.SecretFileNames))
+	}
+	return out
+}
+
 // w34-routine/122: every envgroups write caller of authorizeGroup (and
 // SetGroupEnvironment) must authorize under WithDeferredAllowedWriteAudit so
 // 400/403/404 refusals and no-ops emit zero "allowed" audit rows while real
-// mutations emit one allowed row and denied callers emit AuditDenied.
+// mutations record what they did and denied callers emit AuditDenied. A write to
+// the group's contents records Render's env var events, and a per-key write over
+// a variable or file the group holds records a create and a delete, as Render's
+// log does (captured 2026-12-24, w9-routine/100).
 func TestEnvGroupMutationsDeferAllowedAuditUntilSuccess(t *testing.T) {
 	st := newFakeStore()
 	svc := newService(st)
@@ -146,7 +160,7 @@ func TestEnvGroupMutationsDeferAllowedAuditUntilSuccess(t *testing.T) {
 		t.Fatalf("no-op envgroup writes emitted allowed audit rows: %+v", got)
 	}
 
-	// 3. Real mutations emit one allowed row each with canonical verbs.
+	// 3. Real mutations record what they did.
 	if _, err := svc.RenameEnvGroup(ctx, g.ID, "shared-v2"); err != nil {
 		t.Fatalf("real RenameEnvGroup: %v", err)
 	}
@@ -174,23 +188,23 @@ func TestEnvGroupMutationsDeferAllowedAuditUntilSuccess(t *testing.T) {
 	if err := svc.DeleteEnvGroup(ctx, g.ID); err != nil {
 		t.Fatalf("real DeleteEnvGroup: %v", err)
 	}
-	wantVerbs := []string{
-		"envgroups.RenameEnvGroup",
-		"envgroups.SetEnvGroupVar",
-		"envgroups.SetEnvGroupVarInput",
-		"envgroups.DeleteEnvGroupVar",
-		"envgroups.SetEnvGroupFile",
-		"envgroups.DeleteEnvGroupFile",
-		"envgroups.PatchEnvironment",
-		"envgroups.DeleteEnvGroup",
+	want := []string{
+		"envgroups.RenameEnvGroup vars[] files[]",
+		"secrets.CreateEnvVars vars[FOO] files[]", "secrets.DeleteEnvVars vars[FOO] files[]",
+		"secrets.CreateEnvVars vars[NEW] files[]",
+		"secrets.DeleteEnvVars vars[NEW] files[]",
+		"secrets.CreateEnvVars vars[] files[app.conf]", "secrets.DeleteEnvVars vars[] files[app.conf]",
+		"secrets.DeleteEnvVars vars[] files[app.conf]",
+		"secrets.CreateEnvVars vars[PATCHED] files[]",
+		"envgroups.DeleteEnvGroup vars[] files[]",
 	}
-	got := sink.allowed()
-	if len(got) != len(wantVerbs) {
-		t.Fatalf("allowed count = %d (%+v), want %d (%v)", len(got), got, len(wantVerbs), wantVerbs)
+	rows := sink.allowed()
+	if got := auditRowNames(rows); !slices.Equal(got, want) {
+		t.Fatalf("rows = %q, want %q", got, want)
 	}
-	for i, w := range wantVerbs {
-		if got[i].Verb != w || got[i].Target != core.EnvGroupTarget(g.ID) {
-			t.Errorf("row[%d] = (%s, %s), want (%s, %s)", i, got[i].Verb, got[i].Target, w, core.EnvGroupTarget(g.ID))
+	for i, ev := range rows {
+		if ev.Target != core.EnvGroupTarget(g.ID) || ev.TargetName != "shared-v2" {
+			t.Errorf("%s names %s %q, want the group", want[i], ev.Target, ev.TargetName)
 		}
 	}
 
@@ -201,5 +215,81 @@ func TestEnvGroupMutationsDeferAllowedAuditUntilSuccess(t *testing.T) {
 	}
 	if len(sink.denied()) != 1 {
 		t.Fatalf("denied rows = %+v, want 1", sink.denied())
+	}
+}
+
+// w9-routine/100: a group created with contents, and a save that changes
+// several at once, record one row per kind of change naming everything of that
+// kind; the empty save that retries a rollout keeps bex's own name.
+func TestEnvGroupContentWritesRecordOneRowPerKind(t *testing.T) {
+	svc := newService(newFakeStore(), sampleApp("web"))
+	ctx := testCtx()
+	sink := &deferredAuditSink{}
+	svc.Audit = sink
+	rows := func() []string {
+		got := auditRowNames(sink.allowed())
+		sink.events = nil
+		return got
+	}
+
+	if _, err := svc.CreateEnvGroup(ctx, CreateEnvGroupRequest{Name: "empty"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := rows(), []string{"envgroups.CreateEnvGroup vars[] files[]"}; !slices.Equal(got, want) {
+		t.Errorf("empty create = %q, want %q", got, want)
+	}
+
+	g, err := svc.CreateEnvGroup(ctx, CreateEnvGroupRequest{
+		Name:        "shared",
+		EnvVars:     []CreateEnvVarInput{{Key: "KEEP", Value: "1"}, {Key: "CHANGE", Value: "1"}, {Key: "DROP", Value: "1"}},
+		SecretFiles: []SecretFileView{{Name: "a.conf", Content: "1"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := rows(), []string{
+		"envgroups.CreateEnvGroup vars[] files[]",
+		"secrets.CreateEnvVars vars[CHANGE DROP KEEP] files[a.conf]",
+	}; !slices.Equal(got, want) {
+		t.Errorf("create = %q, want %q", got, want)
+	}
+
+	if _, err := svc.PatchEnvironment(ctx, g.ID, EnvironmentPatch{
+		EnvVars: []EnvVarPatch{
+			{Key: "KEEP", Value: "1", ValueSet: true}, {Key: "CHANGE", Value: "2", ValueSet: true},
+			{Key: "DROP", Delete: true}, {Key: "NEW", Value: "1", ValueSet: true},
+		},
+		SecretFiles: []SecretFilePatch{{Name: "a.conf", Content: "2", ContentSet: true}},
+		SaveMode:    SaveModeOnly,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := rows(), []string{
+		"secrets.CreateEnvVars vars[NEW] files[]",
+		"secrets.UpdateEnvVars vars[CHANGE] files[a.conf]",
+		"secrets.DeleteEnvVars vars[DROP] files[]",
+	}; !slices.Equal(got, want) {
+		t.Errorf("save = %q, want %q", got, want)
+	}
+
+	if _, err := svc.SetEnvGroupVars(ctx, g.ID, []EnvVarView{{Key: "KEEP", Value: "2", ValueSet: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := rows(), []string{
+		"secrets.UpdateEnvVars vars[KEEP] files[]",
+		"secrets.DeleteEnvVars vars[CHANGE NEW] files[]",
+	}; !slices.Equal(got, want) {
+		t.Errorf("replace-all = %q, want %q", got, want)
+	}
+
+	if _, err := svc.LinkService(ctx, g.ID, "web", ""); err != nil {
+		t.Fatal(err)
+	}
+	sink.events = nil
+	if _, err := svc.PatchEnvironment(ctx, g.ID, EnvironmentPatch{SaveMode: SaveModeDeploy}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := rows(), []string{"envgroups.PatchEnvironment vars[] files[]"}; !slices.Equal(got, want) {
+		t.Errorf("rollout retry = %q, want %q", got, want)
 	}
 }

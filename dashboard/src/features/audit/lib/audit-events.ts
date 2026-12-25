@@ -32,20 +32,19 @@ export function toAuditEvents(
       domain: e.domain ?? "",
       envGroupId: e.envGroupId ?? "",
       envGroupName: e.envGroupName ?? "",
-      envVarKeys: (e.envVarKeys ?? []).filter(
-        (key): key is string => typeof key === "string" && key !== "",
-      ),
+      envVarKeys: names(e.envVarKeys),
+      secretFileNames: names(e.secretFileNames),
       relation: e.relation ?? "",
       oauthClientId: e.oauthClientId ?? "",
       oauthAudience: e.oauthAudience ?? "",
-      oauthScopes: scopes(e.oauthScopes),
-      oauthGrantScopes: scopes(e.oauthGrantScopes),
+      oauthScopes: names(e.oauthScopes),
+      oauthGrantScopes: names(e.oauthGrantScopes),
     }));
 }
 
-/** A wire scope list without its null and empty entries. */
-function scopes(raw: (string | null)[] | null | undefined): string[] {
+/** A wire list of names without its null and empty entries. */
+function names(raw: (string | null)[] | null | undefined): string[] {
   return (raw ?? []).filter(
-    (scope): scope is string => typeof scope === "string" && scope !== "",
+    (name): name is string => typeof name === "string" && name !== "",
   );
 }
