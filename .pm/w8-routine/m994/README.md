@@ -1,0 +1,36 @@
+# w8-routine · m994 — The sandbox drawer's Events tab folds a transition's start and end into one card, as Render's does, and a terminated card reads "Ran for"
+
+**Worker:** worker8 **Goal:** the drawer's Events tab draws a sandbox's lifecycle as Render's `wpe` folds it. A create and its Ready read as one Created card, with the create's Duration before its Source. A suspend that ended reads as one Suspended card with its Duration, and a resume that ended as one Resumed card with its Duration. A failed suspend run, a failed resume, an errored create and an errored-then-terminated sandbox read as Render's single failure cards, and a Terminated card has Render's "Ran for" row. All of it is in eight locales, computed from the events `sandboxEvents` already answers. **Status:** todo
+
+## Tasks (in order)
+
+| id                | title                                                                                                                                                                                                     | est   | depends_on |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- | ---------- |
+| [t001](t001.md)   | The ledger records Render's fold of the day: which events fold, each folded and failure card's title and rows, and how a fold meets a page boundary, a live update and a command between start and end | 45m   | —          |
+| [t002](t002.md)   | The drawer folds Created with Ready, Suspending with Suspended and Resuming with Ready into one card with Render's Duration, and the loading frame draws the folded first page                          | 1h30m | t001       |
+| [t003](t003.md)   | The failure cards and "Ran for", in eight locales                                                                                                                                                         | 1h    | t002       |
+| [t004](t004.md)   | bex-api's `durationSeconds`: the drawer stops reading it, and the schema keeps or drops it on the evidence                                                                                               | 30m   | t002       |
+| [t005](t005.md)   | Production walk: a disposable sandbox's create, suspend, resume and terminate read as Render's folded cards                                                                                              | 45m   | t003, t004 |
+| [t006](t006.md)   | Render parity                                                                                                                                                                                             | 20m   | t005       |
+| [t007](t007.md)   | Simplify                                                                                                                                                                                                  | 15m   | t006       |
+| [t008](t008.md)   | Test coverage                                                                                                                                                                                             | 30m   | t006       |
+| [t009](t009.md)   | Closeout                                                                                                                                                                                                  | 10m   | t007, t008 |
+
+Total: **9 tasks, about 5h45m**.
+
+## Definition of done
+
+1. On production, in `bex-canary` as the QA user, one disposable sandbox is created with `bex sandboxes create`, suspended with `bex sandboxes suspend --wait`, woken with `bex sandboxes exec`, and terminated. Its drawer's Events tab then shows one Created card (Duration, then Source), one Suspended card with Duration, one Resumed card with Duration, the command's card, and a Terminated card with "Ran for". No Ready, Suspending or Resuming card is shown for a transition that ended, and each card's Trigger, By and API key rows read as w8-routine/m992 left them.
+2. `sandbox-drawer.test.tsx` covers each fold and each failure form in t001's table: a lone Suspending, a failed suspend run with "Failed attempts" when there is more than one, a failed resume ("Resume failed"), an errored create ("Failed to start"), an errored-then-terminated sandbox ("<label> · terminated"), and a fold whose start arrives on an earlier page through **Load earlier events**. Each test fails with its fold reverted.
+3. The loading frame draws the folded first page, so a fresh sandbox's frame shows one Created card instead of Created and Ready.
+4. Every new string is in all eight locales of `dashboard/src/features/sandbox-group-pages/locales/`.
+5. `docs/render-artifacts/sandbox-groups.md` records Render's fold in § Lifecycle events, and its Events row in § What bex can report says that bex folds as Render does. `durationSeconds` is either gone from the schema with its tests, or kept with the reason recorded in the ledger (t004).
+
+## Source + Goal linkage
+
+- **Source:** promoted from [w8-routine/506](../done/506.md) on 2026-12-25 by `/loopx w8-routine`. w8-routine/m992/t006 filed that note from Render's dashboard bundle `index-D8BgFBVb.js` (chunk `index-C1TLYQNg.js`, function `wpe`) and from w8-routine/m992/t005's production walk, where the drawer showed 17 cards for 15 lifecycle events and 2 commands.
+- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)) for the sandbox drawer's Events tab ([sandbox-groups.md](../../../docs/render-artifacts/sandbox-groups.md)), in every workspace.
+- **Expected outcome:** a sandbox's timeline on bex is as long as on Render. A create reads as one Created card and a suspend or resume as one card with its duration, instead of a start card and an end card. A settled create's `SYSTEM` Ready, which the drawer would show with Trigger "bex", is folded away as Render's fold hides it.
+- **Why now:** w8-routine/m992 just made each card's rows match Render's, so the fold is what is left between bex's Events tab and Render's. Every new kind of transition, such as w8-routine/505's SSH resume, adds another pair of cards until the fold lands.
+- **Render parity is included** because the change alters the dashboard's Events tab in every workspace. No REST, MCP or CLI surface answers lifecycle events, on Render or on bex (w8-routine/m992/t006).
+- **Known limit:** bex records no failed lifecycle event today. Every lifecycle event answers `outcome: SUCCESS` (`lego/backend/internal/sandbox/events.go:528`), and the ledger's Events row says Errored is not reported. So the failure cards are reached only by tests until bex records failures. Recording failed transitions is not part of this milestone: t006 files it as its own item if Render's live data shows them.
