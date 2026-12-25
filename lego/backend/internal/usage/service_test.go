@@ -83,6 +83,11 @@ type memUsageStore struct {
 	recorded []store.ResourceDisplayName
 	// sandboxMetadata carries session labels and independently observed meter state.
 	sandboxMetadata map[string]store.SandboxUsageMetadata
+	// liveSnapshots and sessions are the snapshots and agent sessions that
+	// still exist; inventoryErr fails both reads of them.
+	liveSnapshots   []string
+	sessions        []string
+	inventoryErr    error
 	namesErr        error
 	namesFailTenant string
 	healthRecords   []store.UsageSourceRecord
@@ -313,6 +318,21 @@ func (m *memUsageStore) SandboxUsageMetadata(_ context.Context, _ string, sandbo
 		}
 	}
 	return out, nil
+}
+
+func (m *memUsageStore) LiveSandboxSnapshotIDs(_ context.Context, _ string, ids []string, _ time.Time) ([]string, error) {
+	return m.among(m.liveSnapshots, ids)
+}
+
+func (m *memUsageStore) ExistingAgentSessionIDs(_ context.Context, _ string, ids []string) ([]string, error) {
+	return m.among(m.sessions, ids)
+}
+
+func (m *memUsageStore) among(existing, ids []string) ([]string, error) {
+	if m.inventoryErr != nil {
+		return nil, m.inventoryErr
+	}
+	return slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return !slices.Contains(existing, id) }), nil
 }
 
 // DiskUsageForWindow / LatestDiskUsageWindow back the store-derived disk

@@ -118,6 +118,16 @@ func (s countingUsageStore) SandboxUsageMetadata(ctx context.Context, ws string,
 	return s.memUsageStore.SandboxUsageMetadata(ctx, ws, ids)
 }
 
+func (s countingUsageStore) LiveSandboxSnapshotIDs(ctx context.Context, ws string, ids []string, now time.Time) ([]string, error) {
+	s.calls["snapshots"]++
+	return s.memUsageStore.LiveSandboxSnapshotIDs(ctx, ws, ids, now)
+}
+
+func (s countingUsageStore) ExistingAgentSessionIDs(ctx context.Context, ws string, ids []string) ([]string, error) {
+	s.calls["sessions"]++
+	return s.memUsageStore.ExistingAgentSessionIDs(ctx, ws, ids)
+}
+
 func (s countingUsageStore) CurrentUsageCoverage(ctx context.Context, ws string, now time.Time) (store.UsageCoverage, error) {
 	s.calls["coverage"]++
 	return s.memUsageStore.CurrentUsageCoverage(ctx, ws, now)
@@ -232,7 +242,7 @@ func TestUsageReadDoesOnlyTheWorkItsFieldsNeed(t *testing.T) {
 		// Every shared piece of work once, asked for twice.
 		{"everything, twice", everySelection() + ` again: estimatedCost { totalUsd } more: billing { invoices { id } }`, map[string]int{
 			"rows": 1, "coverage": 1, "sandboxes": 1, "plan": 1, "stripe": 1, "domains": 1,
-			"workspaceApps": 1, "names": 1, "DatabaseList": 1, "KeyValueList": 1,
+			"workspaceApps": 1, "names": 1, "sessions": 1, "DatabaseList": 1, "KeyValueList": 1,
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -153,17 +153,20 @@ func TestDeletedResourceKeepsItsRetainedName(t *testing.T) {
 // or API-server failure must leave the charge tree as it was rather than
 // tombstone every row in a healthy workspace.
 func TestFailedEnumerationNeverTombstones(t *testing.T) {
-	const tenant = "tea-001"
+	const tenant, snapshot = "tea-001", "snp-c185th5c2rvvnhbfiltg"
 	st := meteredStore(t, tenant, []store.ResourceDisplayName{
 		{Kind: store.ResourceKindService, ID: "srv-live"},
 		{Kind: store.ResourceKindPostgres, ID: "dpg-live"},
+		{Kind: store.ResourceKindAgentSession, ID: "ags-live"},
+		{Kind: store.ResourceKindSandbox, ID: snapshot},
 	})
 	st.appsErr = errors.New("control-plane unavailable")
+	st.inventoryErr = st.appsErr
 
 	// No Kubernetes client either, so the datastore listing cannot run.
 	got := namedByID(t, monthToDate(t, svcWithTenant(st, tenant)))
 
-	for _, id := range []string{"srv-live", "dpg-live"} {
+	for _, id := range []string{"srv-live", "dpg-live", "ags-live", snapshot} {
 		if svc := got[id]; svc.Deleted {
 			t.Errorf("%s = deleted=true after a failed enumeration, want false", id)
 		}

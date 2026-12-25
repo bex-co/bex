@@ -46,6 +46,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/billing"
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/egressquery"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/pricing"
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -108,6 +109,9 @@ type UsageStore interface {
 	ResourceDisplayNames(ctx context.Context, tenantID string, refs []store.ResourceDisplayName) (map[string]string, error)
 	RecordResourceDisplayNames(ctx context.Context, tenantID string, records []store.ResourceDisplayName) error
 	SandboxUsageMetadata(ctx context.Context, tenantID string, sandboxIDs []string) (map[string]store.SandboxUsageMetadata, error)
+	// Which metered snapshots and agent sessions still exist.
+	LiveSandboxSnapshotIDs(ctx context.Context, tenantID string, ids []string, now time.Time) ([]string, error)
+	ExistingAgentSessionIDs(ctx context.Context, tenantID string, ids []string) ([]string, error)
 	// A cron job's instance time is its runs' time (w4/691).
 	CronRunsOverlapping(ctx context.Context, appID string, from, to time.Time) ([]store.CronRunRecord, error)
 	// A service's one-off jobs are billed with its instance time (w6/m998).
@@ -308,10 +312,11 @@ type ServiceUsage struct {
 	// only when bex never recorded a name for the id at all, in which case
 	// presenters fall back to ServiceID.
 	ServiceName string
-	// Deleted reports confirmed absence or a terminated sandbox meter state,
-	// independently of name retention. Unknown inventory remains false.
+	// Deleted reports confirmed absence (for a sandbox snapshot, its expiry
+	// too) or a terminated sandbox meter state, independently of name
+	// retention. Unknown inventory remains false.
 	Deleted      bool
-	ResourceKind string // store.ResourceKind* — "service", "postgres", "key_value", "sandbox"
+	ResourceKind string // store.ResourceKind* — "service", "postgres", "key_value", "sandbox", "agent_session"
 	Rows         []store.UsageSummaryRow
 }
 
@@ -552,6 +557,14 @@ func applySandboxPlans(rows []store.UsageSummaryRow, sandboxes map[string]store.
 // (sandbox.Meter.Label) begins when it was created as starter.
 const starterChargeLabel = string(sandbox.PlanStarter) + " · "
 
+// isSandboxSnapshot reports whether svc is a sandbox snapshot: its storage is
+// metered as resource kind sandbox under the snapshot's own id, which has no
+// sandbox meter state to read a phase from.
+func isSandboxSnapshot(svc ServiceUsage) bool {
+	kind, ok := ids.KindOf(svc.ServiceID)
+	return ok && kind == ids.SandboxSnapshot && svc.ResourceKind == store.ResourceKindSandbox
+}
+
 // resolveServiceNames keeps attribution separate from existence: retained names
 // survive deletion, while only successful inventory reads establish absence.
 // Read-time capture refreshes names; collectors retain datastore names before
@@ -562,8 +575,15 @@ func (s *Service) resolveServiceNames(ctx context.Context, tenantID string, svcs
 		return
 	}
 	wanted := map[string]bool{}
+	var snapshotIDs, sessionIDs []string
 	for _, svc := range svcs {
 		wanted[svc.ResourceKind] = true
+		switch {
+		case isSandboxSnapshot(svc):
+			snapshotIDs = append(snapshotIDs, svc.ServiceID)
+		case svc.ResourceKind == store.ResourceKindAgentSession:
+			sessionIDs = append(sessionIDs, svc.ServiceID)
+		}
 	}
 	names := map[string]string{}
 	live := map[string]bool{}
@@ -602,6 +622,33 @@ func (s *Service) resolveServiceNames(ctx context.Context, tenantID string, svcs
 			}
 		}
 	}
+	if len(sessionIDs) > 0 {
+		// Usage is recorded only for a session that exists, and only its
+		// delete removes the row, so one without a row was deleted.
+		if existing, err := s.Store.ExistingAgentSessionIDs(ctx, tenantID, sessionIDs); err != nil {
+			log.Printf("usage: resolve names: agent sessions: %v", err)
+		} else {
+			known[store.ResourceKindAgentSession] = true
+			for _, id := range existing {
+				live[store.ResourceDisplayNameKey(store.ResourceKindAgentSession, id)] = true
+			}
+		}
+	}
+	goneSnapshots := map[string]bool{}
+	if len(snapshotIDs) > 0 {
+		// A deleted snapshot keeps its row until its group is deleted, which
+		// takes the row along: one without a row is gone too.
+		if existing, err := s.Store.LiveSandboxSnapshotIDs(ctx, tenantID, snapshotIDs, s.Now()); err != nil {
+			log.Printf("usage: resolve names: sandbox snapshots: %v", err)
+		} else {
+			for _, id := range snapshotIDs {
+				goneSnapshots[id] = true
+			}
+			for _, id := range existing {
+				delete(goneSnapshots, id)
+			}
+		}
+	}
 	refs := make([]store.ResourceDisplayName, 0, len(svcs))
 	for _, svc := range svcs {
 		refs = append(refs, store.ResourceDisplayName{Kind: svc.ResourceKind, ID: svc.ServiceID})
@@ -631,7 +678,7 @@ func (s *Service) resolveServiceNames(ctx context.Context, tenantID string, svcs
 		}
 		if svc.ResourceKind == store.ResourceKindSandbox {
 			m := sandboxes[svc.ServiceID]
-			svc.Deleted = m.Phase == "terminated"
+			svc.Deleted = m.Phase == "terminated" || goneSnapshots[svc.ServiceID]
 			if strings.HasPrefix(svc.ServiceName, starterChargeLabel) {
 				svc.ServiceName = sandboxPlan(string(sandbox.PlanStarter), m.WeightMilli) + svc.ServiceName[len(sandbox.PlanStarter):]
 			}

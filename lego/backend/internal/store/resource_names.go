@@ -19,6 +19,9 @@ package store
 import (
 	"context"
 	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // ResourceDisplayName is one retained (kind, id) -> name record for a tenant.
@@ -185,4 +188,26 @@ func (s *PGStore) SandboxUsageMetadata(ctx context.Context, tenantID string, san
 		return nil, classify("sandbox usage metadata", err)
 	}
 	return out, nil
+}
+
+// LiveSandboxSnapshotIDs returns which of ids are the workspace's snapshots
+// that a snapshot read still answers at now: neither deleted nor expired.
+func (s *PGStore) LiveSandboxSnapshotIDs(ctx context.Context, workspaceID string, ids []string, now time.Time) ([]string, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT id FROM sandbox_snapshots
+		WHERE `+sandboxSnapshotLiveSQL+` AND workspace_id = $2 AND id = ANY($3::text[])`, now.UTC(), workspaceID, ids)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// ExistingAgentSessionIDs returns which of ids are the workspace's agent
+// sessions, archived ones included: only a delete removes the row.
+func (s *PGStore) ExistingAgentSessionIDs(ctx context.Context, workspaceID string, ids []string) ([]string, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT id FROM agent_sessions
+		WHERE workspace_id = $1 AND id = ANY($2::text[])`, workspaceID, ids)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
