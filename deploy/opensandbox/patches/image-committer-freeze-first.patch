@@ -28,14 +28,15 @@
 #     (patches/controller-save-failure.patch), which, like `stop`, retries and
 #     exits non-zero while a container may still be paused.
 #   - A failed push is retried in the same attempt (10, 30, 60 s), so a registry
-#     that is slow to answer does not cost a second commit.
+#     that is slow to answer does not cost a second commit. It is quiet: a
+#     failed push prints its output, and its progress bars were 31,000 lines.
 #   - Every nerdctl call but commit and push has a time limit.
 # Tracking: .pm/w3/m807, .pm/w38/m1064 (docs/ADR042-sandbox-cluster-substrate.md
 # § D5).
 #
 # git apply runs from the upstream repo root (paths are kubernetes/...).
 diff --git a/kubernetes/cmd/image-committer/main.go b/kubernetes/cmd/image-committer/main.go
-index 7717fdf..d25f76b 100644
+index 7717fdf..2793ca7 100644
 --- a/kubernetes/cmd/image-committer/main.go
 +++ b/kubernetes/cmd/image-committer/main.go
 @@ -15,6 +15,7 @@
@@ -663,7 +664,16 @@ index 7717fdf..d25f76b 100644
  	if err != nil {
  		return fmt.Errorf("failed to commit container %s to %s: %v, output: %s", containerID, targetImage, err, string(output))
  	}
-@@ -553,13 +898,18 @@ func pushImage(targetImage string) error {
+@@ -547,19 +892,26 @@ func pushImage(targetImage string) error {
+ 	}
+ 
+ 	// Build push options
+-	pushOpts := append(nerdctlBaseArgs(), "push")
++	// Quiet: a push that fails prints all of its output, and a slow push's
++	// progress alone is tens of thousands of lines.
++	pushOpts := append(nerdctlBaseArgs(), "push", "--quiet")
+ 	if isInsecure {
+ 		pushOpts = append(pushOpts, "--insecure-registry")
  	}
  	pushOpts = append(pushOpts, targetImage)
  
@@ -688,7 +698,7 @@ index 7717fdf..d25f76b 100644
  }
  
  // nerdctlLogin extracts credentials from a Docker config.json and runs nerdctl login.
-@@ -618,8 +968,7 @@ func nerdctlLogin(configPath, registryHost string, insecure bool) error {
+@@ -618,8 +970,7 @@ func nerdctlLogin(configPath, registryHost string, insecure bool) error {
  	}
  	loginOpts = append(loginOpts, registryHost)
  
@@ -699,7 +709,7 @@ index 7717fdf..d25f76b 100644
  		return fmt.Errorf("nerdctl login failed: %v, output: %s", err, string(output))
  	}
 diff --git a/kubernetes/cmd/image-committer/main_test.go b/kubernetes/cmd/image-committer/main_test.go
-index df9add3..433dbbc 100644
+index df9add3..d9e5d00 100644
 --- a/kubernetes/cmd/image-committer/main_test.go
 +++ b/kubernetes/cmd/image-committer/main_test.go
 @@ -20,7 +20,9 @@ import (
@@ -712,7 +722,7 @@ index df9add3..433dbbc 100644
  )
  
  func TestGetImageDigestReturnsErrorOnInspectFailure(t *testing.T) {
-@@ -256,3 +258,578 @@ func TestWriteSnapshotResultWritesTerminationMessage(t *testing.T) {
+@@ -256,3 +258,581 @@ func TestWriteSnapshotResultWritesTerminationMessage(t *testing.T) {
  		t.Fatalf("unexpected second result: %#v", result.Containers[1])
  	}
  }
@@ -1027,6 +1037,9 @@ index df9add3..433dbbc 100644
 +		}
 +		f.status = "exited"
 +	case "push":
++		if !contains(args, "--quiet") {
++			return []byte("a push that fails would log all of its progress"), failed
++		}
 +		if f.pushFails > 0 {
 +			f.pushFails--
 +			return []byte("net/http: timeout awaiting response headers"), failed
