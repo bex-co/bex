@@ -116,6 +116,54 @@ func TestCrashLoopFailingSinceStatusRule(t *testing.T) {
 	}
 }
 
+// ADR096's exclusions, generalized by w5/m776's hold set: a service any
+// platform hold already suspends is never counted crash-looping, even when
+// spec.suspended reads false — the hold's annotation and the suspended flag
+// land through two writes (the store row, then the CR patch), so either can
+// be visible without the other. The Free-hours hold was the only one named
+// here; bandwidth, high-egress and billing-enforcement holds landed after
+// ADR096 and must exclude exactly as it does.
+func TestCrashLoopFailingSinceExcludesEveryPlatformHold(t *testing.T) {
+	since := time.Date(2026, 11, 3, 12, 0, 0, 0, time.UTC)
+	for _, hold := range []string{
+		core.AnnotFreeHoursSuspended,
+		core.AnnotBandwidthSuspended,
+		core.AnnotHighEgressSuspended,
+		core.AnnotBillingEnforcement,
+		core.AnnotCrashLoopSuspended,
+	} {
+		a := sampleApp("svc")
+		a.Status = appv1alpha1.AppStatus{
+			Phase: appv1alpha1.PhaseRunning, ActiveRevision: "rev-4", ReleaseGeneration: 4,
+			Conditions: []metav1.Condition{{
+				Type: appv1alpha1.ConditionReady, Status: metav1.ConditionFalse,
+				Reason: appv1alpha1.ReasonCrashLoopBackOff, LastTransitionTime: metav1.NewTime(since),
+			}},
+		}
+		a.Annotations = map[string]string{hold: "2026-11"}
+		if _, ok := CrashLoopFailingSince(a); ok {
+			t.Errorf("held by %s: counted crash-looping", hold)
+		}
+	}
+}
+
+// The verb refuses exactly what the predicate excludes: a service held by
+// another platform cause (annotation only, spec.suspended still false) gains
+// no crash-loop hold, so it never reports stuck_crashlooping beside the hold
+// that actually suspends it.
+func TestSuspendForCrashLoopRefusesAPlatformHeldService(t *testing.T) {
+	a := sampleApp("held")
+	a.Annotations = map[string]string{core.AnnotBandwidthSuspended: "2026-11"}
+	svc, cl := newService(nil, a)
+	if err := svc.suspendForCrashLoop(context.Background(), a, time.Date(2026, 11, 3, 12, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	after := getApp(t, cl, "held")
+	if after.Spec.Suspended || after.Annotations[core.AnnotCrashLoopSuspended] != "" {
+		t.Errorf("held service gained a crash-loop hold: suspended=%v annotations=%v", after.Spec.Suspended, after.Annotations)
+	}
+}
+
 // The pod half: restarts continue and no instance is Ready.
 func TestCrashLoopRestartingReadsThePods(t *testing.T) {
 	p := func(restarts int32, waiting string, ready bool, mut ...func(*corev1.Pod)) corev1.Pod {

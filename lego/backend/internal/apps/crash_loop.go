@@ -37,6 +37,21 @@ import (
 // over a 24-hour period" (render.com/docs/notifications), reported with the
 // suspender `stuck_crashlooping`.
 
+// crashLoopExcludedHolds are the platform holds that already suspend a: a
+// service under one is never crash-loop-counted (ADR096's exclusions,
+// generalized to every hold w5/m776's set grew: bandwidth, high egress and
+// billing enforcement landed after ADR096 named only Free-hours and crash
+// loop). The annotation alone excludes, spec.suspended aside: the two land
+// through separate writes (the store row, then the CR patch), so a held
+// service can read unsuspended while its hold is already on it.
+var crashLoopExcludedHolds = []string{
+	core.AnnotFreeHoursSuspended,
+	core.AnnotBandwidthSuspended,
+	core.AnnotHighEgressSuspended,
+	core.AnnotBillingEnforcement,
+	core.AnnotCrashLoopSuspended,
+}
+
 // crashLoopReasons are the operator's Ready=False reasons for an instance that
 // keeps failing to start or runs but never passes its health check.
 var crashLoopReasons = map[string]bool{
@@ -64,7 +79,7 @@ var crashLoopReasons = map[string]bool{
 // whether one instance still serves; the sweeper asks the pods for that
 // (CrashLoopRestarting).
 func CrashLoopFailingSince(a *appv1alpha1.App) (time.Time, bool) {
-	if a.Spec.Suspended || a.Annotations[core.AnnotFreeHoursSuspended] != "" || a.Annotations[core.AnnotCrashLoopSuspended] != "" {
+	if a.Spec.Suspended || a.HeldByAny(crashLoopExcludedHolds...) {
 		return time.Time{}, false
 	}
 	switch effectiveType(a.Spec.Type) {
@@ -164,7 +179,9 @@ func CrashLoopObservedAt(a *appv1alpha1.App) (time.Time, bool) {
 // event and the stuck_crashlooping suspender_added event record it, w5/m776).
 // A service already parked is left alone: it runs no instance to crash.
 func (s *Service) suspendForCrashLoop(ctx context.Context, a *appv1alpha1.App, at time.Time) error {
-	if a.Spec.Suspended || a.Annotations[core.AnnotCrashLoopSuspended] != "" {
+	// The verb refuses exactly what CrashLoopFailingSince excludes: a service
+	// another platform hold already suspends never gains a crash-loop hold.
+	if a.Spec.Suspended || a.HeldByAny(crashLoopExcludedHolds...) {
 		return nil
 	}
 	before := core.AppSuspenders(a)
