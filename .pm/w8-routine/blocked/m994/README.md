@@ -1,6 +1,6 @@
 # w8-routine · m994 — The sandbox drawer's Events tab folds a transition's start and end into one card, as Render's does, and a terminated card reads "Ran for"
 
-**Worker:** worker8 **Goal:** the drawer's Events tab draws a sandbox's lifecycle as Render's `wpe` folds it. A create and its Ready read as one Created card, with the create's Duration before its Source. A suspend that ended reads as one Suspended card with its Duration, and a resume that ended as one Resumed card with its Duration. A failed suspend run, a failed resume, an errored create and an errored-then-terminated sandbox read as Render's single failure cards, and a Terminated card has Render's "Ran for" row. All of it is in eight locales, computed from the events `sandboxEvents` already answers. **Status:** todo (t001–t004, t007 and t008 done; t005 waits for production to carry the change)
+**Worker:** worker8 **Goal:** the drawer's Events tab draws a sandbox's lifecycle as Render's `wpe` folds it. A create and its Ready read as one Created card, with the create's Duration before its Source. A suspend that ended reads as one Suspended card with its Duration, and a resume that ended as one Resumed card with its Duration. A failed suspend run, a failed resume, an errored create and an errored-then-terminated sandbox read as Render's single failure cards, and a Terminated card has Render's "Ran for" row. All of it is in eight locales, computed from the events `sandboxEvents` already answers. **Status:** blocked (t001–t004, t007 and t008 done, shipped in `b10b3c353a`; t005, t006 and t009 wait for production's pin to carry it)
 
 ## Tasks (in order)
 
@@ -28,8 +28,8 @@ Total: **9 tasks, about 5h45m**.
 
 ## Source + Goal linkage
 
-- **Source:** promoted from [w8-routine/506](../done/506.md) on 2026-12-25 by `/loopx w8-routine`. w8-routine/m992/t006 filed that note from Render's dashboard bundle `index-D8BgFBVb.js` (chunk `index-C1TLYQNg.js`, function `wpe`) and from w8-routine/m992/t005's production walk, where the drawer showed 17 cards for 15 lifecycle events and 2 commands.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)) for the sandbox drawer's Events tab ([sandbox-groups.md](../../../docs/render-artifacts/sandbox-groups.md)), in every workspace.
+- **Source:** promoted from [w8-routine/506](../../done/506.md) on 2026-12-25 by `/loopx w8-routine`. w8-routine/m992/t006 filed that note from Render's dashboard bundle `index-D8BgFBVb.js` (chunk `index-C1TLYQNg.js`, function `wpe`) and from w8-routine/m992/t005's production walk, where the drawer showed 17 cards for 15 lifecycle events and 2 commands.
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)) for the sandbox drawer's Events tab ([sandbox-groups.md](../../../../docs/render-artifacts/sandbox-groups.md)), in every workspace.
 - **Expected outcome:** a sandbox's timeline on bex is as long as on Render. A create reads as one Created card and a suspend or resume as one card with its duration, instead of a start card and an end card. A settled create's `SYSTEM` Ready, which the drawer would show with Trigger "bex", is folded away as Render's fold hides it.
 - **Why now:** w8-routine/m992 just made each card's rows match Render's, so the fold is what is left between bex's Events tab and Render's. Every new kind of transition, such as w8-routine/505's SSH resume, adds another pair of cards until the fold lands.
 - **Render parity is included** because the change alters the dashboard's Events tab in every workspace. No REST, MCP or CLI surface answers lifecycle events, on Render or on bex (w8-routine/m992/t006).
