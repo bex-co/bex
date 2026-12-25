@@ -1487,19 +1487,24 @@ for (const id of projects) {
     console.error(`cleanup: project ${id}: ${err.message}`),
   );
 }
-// Last, because it spends the caller's read budget (400 a minute); the
-// fixtures above are gone.
+// Last, because it spends the caller's capture budget; the fixtures above are
+// gone. Render's smallest sandbox budget is snapshot capture, 10 a minute per
+// user (the read budget is 20,000 since w41/010); the limiter charges it
+// before the route runs, so captures of a sandbox that does not exist run it
+// down and create nothing.
 await step("a 429 carries retryAfter and rateLimit", async () => {
   let limited;
-  for (let round = 0; round < 12 && !limited; round++) {
-    const results = await Promise.allSettled(
-      Array.from({ length: 150 }, () => sandboxes.get(missingSandbox)),
-    );
-    limited = results
-      .map((r) => r.reason)
-      .find((e) => e instanceof ClientError && e.statusCode === 429);
+  for (let i = 0; i < 30 && !limited; i++) {
+    try {
+      await sandboxes.snapshots.create({
+        sandboxId: missingSandbox,
+        kind: "filesystem",
+      });
+    } catch (err) {
+      if (err instanceof ClientError && err.statusCode === 429) limited = err;
+    }
   }
-  assert(limited, "no 429 in 1800 reads");
+  assert(limited, "no 429 in 30 captures");
   assert(
     Number.isInteger(limited.retryAfter) && limited.retryAfter >= 0,
     limited.retryAfter,

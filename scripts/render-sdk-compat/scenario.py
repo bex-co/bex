@@ -43,7 +43,6 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import warnings
-from concurrent.futures import ThreadPoolExecutor
 
 import render.client.util as client_util
 import render.sandbox.api as sandbox_api_async
@@ -319,22 +318,19 @@ def first_exec_timings():
 
 
 def rate_limit_metadata():
-    # The caller's read budget is 400 a minute; run it down with reads of a
-    # sandbox that does not exist.
-    def read(_):
-        try:
-            sandboxes.from_id(missing_sandbox)
-        except ClientError as exc:
-            return exc
-        return None
-
+    # Render's smallest sandbox budget is snapshot capture, 10 a minute per
+    # user (the read budget is 20,000 since w41/010); the limiter charges it
+    # before the route runs, so captures of a sandbox that does not exist run
+    # it down and create nothing.
     limited = None
-    with ThreadPoolExecutor(max_workers=16) as pool:
-        for _ in range(12):
-            if limited:
+    for _ in range(30):
+        try:
+            sandboxes.snapshots.create(missing_sandbox, kind="filesystem")
+        except ClientError as exc:
+            if exc.status_code == 429:
+                limited = exc
                 break
-            limited = next((e for e in pool.map(read, range(150)) if e is not None and e.status_code == 429), None)
-    assert limited is not None, "no 429 in 1800 reads"
+    assert limited is not None, "no 429 in 30 captures"
     assert isinstance(limited.retry_after, int) and limited.retry_after >= 0, limited.retry_after
     rate = limited.rate_limit
     assert rate is not None and rate.limit > 0 and rate.remaining == 0, rate
@@ -1536,6 +1532,6 @@ for leftover in projects:
     resp = delete_project.sync_detailed(leftover, client=sandboxes.client)
     if resp.status_code != 204:
         print(f"cleanup: could not delete project {leftover}: {resp.status_code}", file=sys.stderr)
-# Last, because it spends the caller's read budget; the fixtures above are gone.
+# Last, because it spends the caller's capture budget; the fixtures above are gone.
 step("a 429 carries retry_after and rate_limit", rate_limit_metadata)
 sys.exit(failures)

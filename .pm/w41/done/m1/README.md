@@ -20,7 +20,7 @@ Total: **9 tasks, ~4h15m**.
 
 ## Definition of done
 
-1. `bash scripts/render-schema-drift.sh` reports no REST operation drift, no REST schema drift and no `Render client vocabulary` error against Render's OpenAPI as fetched the day this ships. Its CLI release line belongs to [w6/307](../../../w6/done/307.md) and its TypeScript SDK pin line to [w2/m1159](../../../w2/blocked/m1159/README.md). If Render moved again, the newer document is pinned and its changes have verdicts.
+1. `bash scripts/render-schema-drift.sh` reports no REST operation drift, no REST schema drift and no `Render client vocabulary` error against Render's OpenAPI as fetched the day this ships. Its CLI release line belongs to [w6/307](../../../w6/done/307.md) and its TypeScript SDK pin line to [w2/m1159](../../../w2/done/m1159/README.md). If Render moved again, the newer document is pinned and its changes have verdicts.
 2. `bash scripts/render-pricing-drift.sh` exits 0.
 3. `docs/render-artifacts/openapi-rebaseline-history.md` and `docs/ADR018/surface-pins-and-corrections.md` record round 15, with a verdict for each changed operation and each new `errorCode` value.
 4. A REST `POST /v1/build-sources/{id}/builds` body carrying `commitId` is still refused (400) after the re-pin, never accepted and ignored, until [w41/m2](../m2/README.md) serves it.
@@ -72,4 +72,4 @@ A `$ref`-resolved diff of every operation, descriptions included, changes **17**
 - **Expected outcome:** the daily `render-schema` job (`.github/workflows/render-schema-drift.yml`) is green on its contract lines, and Render's next change lands against the current pin instead of a week-old one.
 - **Why now:** both drift jobs are red, and [w41/m2](../m2/README.md) and [w41/m3](../m3/README.md) validate their requests and answers against this pin (their first tasks depend on t001).
 - **Render parity task omitted:** this milestone changes no REST, GraphQL, MCP or dashboard answer. It pins a document and records verdicts; the answers that change are w41/m2's, w41/m3's and w41/001's. A changed answer t002 finds is filed with `/pm add`, not changed here.
-- **Not here:** Render CLI v2.45.0 ([w6/307](../../../w6/done/307.md)); the TypeScript SDK pin at 1.17.0, whose release notes change no sandbox call, belongs with [w2/m1159](../../../w2/blocked/m1159/README.md)'s production run; the skills pack shipped in `3f8253b700` (w6/291).
+- **Not here:** Render CLI v2.45.0 ([w6/307](../../../w6/done/307.md)); the TypeScript SDK pin at 1.17.0, whose release notes change no sandbox call, belongs with [w2/m1159](../../../w2/done/m1159/README.md)'s production run; the skills pack shipped in `3f8253b700` (w6/291).
