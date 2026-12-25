@@ -1,6 +1,6 @@
 # w8-routine · m993 — The tenant edge runs bex's own Traefik build, so a path with a malformed `%` escape and `OPTIONS *` get Cloudflare's answers, as on every Render host
 
-**Worker:** worker8 **Goal:** every tenant host answers a request target Go's parser refuses the way Render's Cloudflare front does. A `%` not followed by two hex digits (`/%zz`, `/50%off`) gets Cloudflare's 155-byte `400` page. A truncated escape at the end (`/%e`, `/100%`) gets `520` `error code: 520`, or whatever rule t001 pins. `OPTIONS *` gets the `400` page. Each answer comes over HTTP/2 and HTTP/1.1 alike, with no `rndr-id`, and never reaches the site or the app. Today HTTP/2 resets the stream with `PROTOCOL_ERROR`, HTTP/1.1 gets Go's plain-text `400`, and `OPTIONS *` gets Go's empty `200`. Only a Traefik built with a patched Go `net/http` can change that. bex builds it the way it already builds Hydra and the CloudNativePG operator: an `UPSTREAM` file, `patches/`, a Dockerfile and an image workflow. **Status:** blocked (t001, t002, t003, t004, t007, t008 done; t005 waits for a production pin that carries `f6c8d24b0b`)
+**Worker:** worker8 **Goal:** every tenant host answers a request target Go's parser refuses the way Render's Cloudflare front does. A `%` not followed by two hex digits (`/%zz`, `/50%off`) gets Cloudflare's 155-byte `400` page. A truncated escape at the end (`/%e`, `/100%`) gets `520` `error code: 520`, or whatever rule t001 pins. `OPTIONS *` gets the `400` page. Each answer comes over HTTP/2 and HTTP/1.1 alike, with no `rndr-id`, and never reaches the site or the app. Today HTTP/2 resets the stream with `PROTOCOL_ERROR`, HTTP/1.1 gets Go's plain-text `400`, and `OPTIONS *` gets Go's empty `200`. Only a Traefik built with a patched Go `net/http` can change that. bex builds it the way it already builds Hydra and the CloudNativePG operator: an `UPSTREAM` file, `patches/`, a Dockerfile and an image workflow. **Status:** done
 
 ## Tasks (in order)
 
@@ -10,11 +10,11 @@
 | [t002](done/t002.md) | `deploy/traefik/` builds Traefik v3.7.17 with Go's `net/http` patched to answer those targets and `OPTIONS *` as Cloudflare does — **DONE** | 2h30m | t001 |
 | [t003](done/t003.md) | The deployed-Traefik tests read each row over HTTP/1.1, HTTP/2 and plain HTTP on bex's build, and show that no backend on any entrypoint sees such a target — **DONE** | 1h | t002 |
 | [t004](done/t004.md) | `traefik-image.yml` publishes the build, and production, the local stacks and the tests pin its digest; the ledgers say what bex answers — **DONE** | 1h30m | t003 |
-| [t005](t005.md) | Production walk: each row on a disposable Free static site and web service, with the controls | 45m | t004 |
-| [t006](t006.md) | Render parity | 20m | t005 |
+| [t005](done/t005.md) | Production walk: each row on a disposable Free static site and web service, with the controls — **DONE** | 45m | t004 |
+| [t006](done/t006.md) | Render parity — **DONE** | 20m | t005 |
 | [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
 | [t008](done/t008.md) | Test coverage — **DONE** | 30m | t006 |
-| [t009](t009.md) | Closeout | 10m | t007, t008 |
+| [t009](done/t009.md) | Closeout — **DONE** | 10m | t007, t008 |
 
 Total: **9 tasks, about 7h45m**.
 
@@ -48,14 +48,14 @@ Total: **9 tasks, about 7h45m**.
 
 **Not tasked here.**
 
-- w8-routine/498's divergences (5)–(8) stay with [w8-routine/498](../498.md) and the user's decision: the `/../` cleaning, `CONNECT`'s `501`, `TRACE`'s reason phrase, and a static site's 257-field `vary`. Once this build exists, `/unblock w8-routine` can send (6) and (7) to it. This milestone does not take them.
+- w8-routine/498's divergences (5)–(8) stay with [w8-routine/498](../../blocked/498.md) and the user's decision: the `/../` cleaning, `CONNECT`'s `501`, `TRACE`'s reason phrase, and a static site's 257-field `vary`. Once this build exists, `/unblock w8-routine` can send (6) and (7) to it. This milestone does not take them.
 - Custom domains and sandbox public URLs go through the same entrypoints and the same server. t005 reads one sandbox URL only if a disposable sandbox fits the walk's $1 limit. Otherwise t006 notes it as unread.
-- A static-site path of 950 bytes or more is [w8-routine/500](../500.md).
+- A static-site path of 950 bytes or more is [w8-routine/500](../../blocked/500.md).
 
 ## Decisions and findings (2026-12-24, worker)
 
-- **The answer is made in the patched server.** t001 found that Render answers a cut-short escape (`/100%`) only after Cloudflare's other refusals (`TRACE`, `PURGE`, a method with a lowercase letter, a NUL, a climb, a `CDN-Loop` past 16, 257 header fields). Only the sanitizer could give that order, and it would need Go to hand an unparsable target to Traefik's router and every entrypoint's backends, which DoD 3 rules out. So the server answers first, and the order is ADR018 divergence (9), owned by [w8-routine/501](../501.md).
-- **DoD 5 is amended** for that reason. "Lists no new divergence" held only before t001's capture. The row now lists (9) and (10) (a static site's plain-HTTP cache status, which the server cannot know) under [w8-routine/501](../501.md), and (11) (the `520`'s reason phrase, Go's `status code 520`) under [w8-routine/502](../../502.md), as unsigned divergences with owners.
+- **The answer is made in the patched server.** t001 found that Render answers a cut-short escape (`/100%`) only after Cloudflare's other refusals (`TRACE`, `PURGE`, a method with a lowercase letter, a NUL, a climb, a `CDN-Loop` past 16, 257 header fields). Only the sanitizer could give that order, and it would need Go to hand an unparsable target to Traefik's router and every entrypoint's backends, which DoD 3 rules out. So the server answers first, and the order is ADR018 divergence (9), owned by [w8-routine/501](../../blocked/501.md).
+- **DoD 5 is amended** for that reason. "Lists no new divergence" held only before t001's capture. The row now lists (9) and (10) (a static site's plain-HTTP cache status, which the server cannot know) under [w8-routine/501](../../blocked/501.md), and (11) (the `520`'s reason phrase, Go's `status code 520`) under [w8-routine/502](../../502.md), as unsigned divergences with owners.
 - **Every `*` target** gets the `400` page, `GET *` and `HEAD *` included, as Render's hosts answer them. `PRI *` is left to Go for the HTTP/2 preface.
 - **The image** lives in `ghcr.io/bex-co/bex-operator`, published as `traefik-3.7.17-bex.1-<sha>` and pinned as `registry`, `repository` and `tag: v3.7.17@<index digest>`, which chart 41.0.0's version check reads as `v3.7.17`.
 - **Argo follows `main`** for the Traefik values (`deploy/gitops/base/traefik.yaml`), so production's tenant Traefik rolls onto the build once Argo syncs the pin commit, ahead of the next platform pin.
@@ -64,9 +64,30 @@ Total: **9 tasks, about 7h45m**.
 
 The build shipped in `19b96abfe9` and its pin in `f6c8d24b0b`. Argo syncs the Traefik values from `main`, so production's tenant edge rolled onto the build within minutes. An unknown host read from outside at 00:55 UTC 2026-12-25 already answers as Render's hosts do: `https://<unknown>.onbex.co/%zz`, `/50%off` and `OPTIONS *` get the 155-byte `400` page with `cf-ray: -` over HTTP/2 and HTTP/1.1, `/100%` and `/%e` the `520` with a minted `cf-ray`, and `http://…/100%` the plain-text `400` with `cf-cache-status: DYNAMIC`. Before the roll, at 00:53 UTC, the same `/%zz` reset over HTTP/2. This host has no `HCLOUD_TOKEN`, so `scripts/ops/fetch-app-kubeconfig.sh` fails and the Traefik pods' images were not read. t005 waits, as planned, for a platform pin that carries `f6c8d24b0b`. It then walks the fixtures, reads the pods' images if a kubeconfig is at hand, and goes on to t006 and t009.
 
+## Unblocked — 2026-12-25
+
+- **Affected:** w8-routine/m993/t005, t006, t009.
+- **Source:** verified evidence. Production's pin `4bfa55e7c815` (`chore(deploy): pin platform images to 4bfa55e7c815`, `4ba1b7dc61`, 01:18 UTC) carries `f6c8d24b0b`: `git merge-base --is-ancestor f6c8d24b0b 4bfa55e7c815` exits 0. The gate is cleared, and no user decision was needed.
+- **Since the park:** [w8-routine/501](../../blocked/501.md) shipped the build's patch `0004` (`84458a8e9d`) and pinned `traefik-3.7.17-bex.2-84458a8e9d34` (`217401d5b1`, `tag: v3.7.17@sha256:68e8ed67…`). Argo applies the Traefik values from `main`, so the walk reads the `bex.2` build. Patch `0004` changes only where a cut-short escape falls among Cloudflare's other refusals, which t001's rows and the controls do not send.
+- **Next:** t005 walks DoD 1 to 3 on a disposable Free static site and web service in `bex-canary` as the QA user, deletes both and checks `404`. Then t006 re-reads Render's hosts and t009 closes the milestone.
+
+## Walked on production — 2026-12-25
+
+The definition of done holds.
+
+1. **DoD 1** holds on production pin `4bfa55e7c815`, in `bex-canary` as the QA user, on the static site `qa-20261225-m993-stat` (`srv-dcmufdg45n1s738hee40`, disposable) and the web service `qa-20261225-m993-web` (`srv-dcmufdo45n1s738hee60`, disposable). Both were Free, lived about 6 minutes and cost $0, and both now answer `404`. Every row and control answered as Render's column over HTTP/2, HTTP/1.1 and `http://`, and the request log held only the controls ([t005](done/t005.md)).
+2. **DoD 2.** No kubeconfig was at hand (`HCLOUD_TOKEN` is absent here), so the pods' image was read from the values Argo applies from `main`. They pin `traefik-3.7.17-bex.2-84458a8e9d34`, w8-routine/501's build on top of this milestone's patches. The answers themselves are the build's: the stock image resets `/%zz` over HTTP/2 and answers `OPTIONS *` with `200`. `traefik-image.yml`, `deploy/traefik/` and the Dockerfile's checks shipped in t002 and t004.
+3. **DoD 3 and 4** are t003's and t008's deployed-build tests.
+4. **DoD 5.** The ledger and ADR018's edge-headers row now record the walk. They also record t006's one new difference, `Connection: keep-alive` and the HTTP/1.0 status line, as divergence (12), owned by [w8-routine/508](../../508.md).
+
+**For `/unblock w8-routine` on w8-routine/498's (6) and (7).** This was not taken here. The build puts both within reach of seams its patches already use:
+
+- **(6) `CONNECT`'s `501`.** Traefik's `denyConnect` is a handler, and Go's `serverHandler.ServeHTTP` runs before it. Patch `0003` answers `*` targets at that seam, so a patch there could give `CONNECT` Cloudflare's answers: `error code: 1045` over HTTP/1.1 and the `400` page over HTTP/2.
+- **(7) `TRACE`'s reason phrase.** Patch `0004` already carries Cloudflare's `405 Not Allowed` page and the order of its refusals. Writing `405 Not Allowed` on the status line needs a reason-phrase table in `writeStatusLine`, which [w8-routine/502](../../502.md) needs for `520 <none>` and w8-routine/508 for the HTTP/1.0 status line, so one patch could serve all three.
+
 ## Source + Goal linkage
 
-- **Source:** promoted from [w8-routine/499](../../done/499.md) on 2026-12-24 by `/loopx w8-routine`. Routine `cli-qa` sweep 9626 filed it the same day, on production pin `5582f3d1acad`.
+- **Source:** promoted from [w8-routine/499](../499.md) on 2026-12-24 by `/loopx w8-routine`. Routine `cli-qa` sweep 9626 filed it the same day, on production pin `5582f3d1acad`.
 - **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)) for the edge's own answers ([edge-headers.md](../../../../docs/render-artifacts/edge-headers.md), ADR018's edge-headers row in [services-lifecycle.md](../../../../docs/ADR018/services-lifecycle.md)). Every tenant host has them: web services, static sites, custom domains and sandbox URLs.
 - **Expected outcome:** a link with a stray `%`, such as `https://<site>.onbex.co/sale-20%-off.html`, gets an ordinary `400` page in every browser, as on Render, instead of a protocol error with no page. `OPTIONS *` no longer answers `200`.
 - **Why now:** sibling w8-routine/498 shipped every refusal the sanitizer can make (`684d63573b`). These three are the edge rows left that only a layer ahead of Go's parser can answer, and every HTTP/2 client meets the reset today. Render parity is included because the change alters what every tenant host answers in every workspace. No REST, GraphQL, MCP or dashboard verb exposes the edge, on bex or on Render.
