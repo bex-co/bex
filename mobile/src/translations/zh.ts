@@ -499,6 +499,8 @@ export const zh = {
         "此免费 Web 服务向公共互联网发送了异常大量的流量，因此保持暂停状态。升级其计算套餐即可运行。",
       paidPlanRequired:
         "Shell 访问需要付费计算套餐。免费服务没有 SSH 或 Shell。",
+      scalePlanRequired:
+        "Web 服务和静态网站的入站 IP 规则需要 Scale 或更高套餐。",
       noRunningInstance:
         "该服务尚无已上线的部署。请先部署，或等待进行中的部署上线。",
       noSuccessfulBuild: "尚未检测到成功的构建。请等待首次部署上线。",

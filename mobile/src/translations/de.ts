@@ -530,6 +530,8 @@ export const de = {
         "Dieser kostenlose Webservice hat ungewöhnlich viel Traffic ins öffentliche Internet gesendet und bleibt daher pausiert. Upgrade seinen Compute-Plan, um ihn auszuführen.",
       paidPlanRequired:
         "Shell-Zugriff erfordert einen kostenpflichtigen Compute-Plan. Kostenlose Services haben kein SSH und keine Shell.",
+      scalePlanRequired:
+        "Inbound-IP-Regeln für Webservices und statische Sites erfordern den Scale-Plan oder höher.",
       noRunningInstance:
         "Dieser Service hat noch kein Live-Deployment. Deploye ihn zuerst oder warte, bis ein laufendes Deployment live ist.",
       noSuccessfulBuild:

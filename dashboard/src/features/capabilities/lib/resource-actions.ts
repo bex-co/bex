@@ -67,6 +67,9 @@ export const RESOURCE_PRECONDITIONS = [
   // Runtime gates (serverActions shell, restart, and cron_run_now): the
   // service's plan is not paid, or no release has gone live yet.
   "paid_plan_required",
+  // Inbound IP rules on a web service or static site are a Scale-plan
+  // feature: below Scale the verb refuses a restricting save (w8/m137).
+  "scale_plan_required",
   "no_running_instance",
   "no_successful_build",
   "unavailable",
@@ -274,6 +277,8 @@ export function blockedReasonKey(
       return "capabilities.blockedHighEgress";
     case "paid_plan_required":
       return "capabilities.blockedPaidPlanRequired";
+    case "scale_plan_required":
+      return "capabilities.blockedScalePlanRequired";
     case "no_running_instance":
       return "capabilities.blockedNoRunningInstance";
     case "no_successful_build":

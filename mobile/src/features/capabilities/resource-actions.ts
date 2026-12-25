@@ -44,6 +44,7 @@ export const RESOURCE_PRECONDITIONS = [
   "bandwidth_exhausted",
   "high_egress",
   "paid_plan_required",
+  "scale_plan_required",
   "no_running_instance",
   "no_successful_build",
   "unavailable",
@@ -509,6 +510,8 @@ export function blockedReasonKey(
       return "resourceActions.blocked.highEgress";
     case "paid_plan_required":
       return "resourceActions.blocked.paidPlanRequired";
+    case "scale_plan_required":
+      return "resourceActions.blocked.scalePlanRequired";
     case "no_running_instance":
       return "resourceActions.blocked.noRunningInstance";
     case "no_successful_build":

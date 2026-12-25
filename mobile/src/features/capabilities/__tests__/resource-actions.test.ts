@@ -120,6 +120,7 @@ describe("resource-action policy (w6/m141/t001)", () => {
       "bandwidth_exhausted",
       "high_egress",
       "paid_plan_required",
+      "scale_plan_required",
       "no_running_instance",
       "no_successful_build",
       "recovery_failed",
@@ -199,6 +200,9 @@ describe("resource-action policy (w6/m141/t001)", () => {
     expect(blockedReasonKey("paid_plan_required", "restart")).toBe(
       "resourceActions.blocked.paidPlanRequired",
     );
+    expect(blockedReasonKey("scale_plan_required", "restart")).toBe(
+      "resourceActions.blocked.scalePlanRequired",
+    );
   });
 
   it("blocks every other precondition with its reason intact", () => {
@@ -214,6 +218,7 @@ describe("resource-action policy (w6/m141/t001)", () => {
       "bandwidth_exhausted",
       "high_egress",
       "paid_plan_required",
+      "scale_plan_required",
       "no_running_instance",
       "no_successful_build",
       "recovery_failed",

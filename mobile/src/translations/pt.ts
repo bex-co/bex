@@ -528,6 +528,8 @@ export const pt = {
         "Este serviço web gratuito enviou um volume anormalmente alto de tráfego para a internet pública, por isso permanece suspenso. Faça upgrade do plano de computação para executá-lo.",
       paidPlanRequired:
         "O acesso ao shell exige um plano de computação pago. Serviços gratuitos não têm SSH nem shell.",
+      scalePlanRequired:
+        "As regras de IP de entrada para serviços web e sites estáticos exigem o plano Scale ou superior.",
       noRunningInstance:
         "Este serviço ainda não tem nenhum deploy no ar. Faça um deploy primeiro ou aguarde até que um deploy em andamento entre no ar.",
       noSuccessfulBuild:

@@ -232,6 +232,11 @@ const (
 	// The verb needs a paid plan: shell sessions attach to running instances,
 	// which Render serves on paid compute only (apps shell, w4/726).
 	PrecondPaidPlanRequired = "paid_plan_required"
+	// The verb needs the Scale workspace plan: inbound IP rules on a web
+	// service or static site are a Scale feature (RequireServiceInboundIPRules,
+	// w8/m137), so the row names the plan instead of offering a save the
+	// click then refuses.
+	PrecondScalePlanRequired = "scale_plan_required"
 	// The service has no running instance yet: nothing has gone live to attach
 	// to, whether a first deploy is running or has failed. The verb refuses
 	// with a sentence true of both; the projection names it so the control is

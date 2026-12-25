@@ -51,6 +51,8 @@ const deCapabilities: Record<string, string> = {
     "Dieser kostenlose Webservice hat ungewöhnlich viel Traffic ins öffentliche Internet gesendet und bleibt daher pausiert. Upgrade seinen Compute-Plan, um ihn auszuführen.",
   "capabilities.blockedPaidPlanRequired":
     "Shell-Zugriff erfordert einen kostenpflichtigen Compute-Plan. Kostenlose Services haben kein SSH und keine Shell.",
+  "capabilities.blockedScalePlanRequired":
+    "Inbound-IP-Regeln für Webservices und statische Sites erfordern den Scale-Plan oder höher.",
   "capabilities.blockedNoRunningInstance":
     "Dieser Service hat noch kein Live-Deployment. Deploye ihn zuerst oder warte, bis ein laufendes Deployment live ist.",
   "capabilities.blockedNoSuccessfulBuild":

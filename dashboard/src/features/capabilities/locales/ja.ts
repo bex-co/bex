@@ -51,6 +51,8 @@ const jaCapabilities: Record<string, string> = {
     "この無料 Web サービスはパブリックインターネットへ異常に多くの通信を送信したため、一時停止のままです。実行するにはコンピュートプランをアップグレードしてください。",
   "capabilities.blockedPaidPlanRequired":
     "シェルを利用するには有料のコンピュートプランが必要です。無料のサービスではSSHもシェルも使えません。",
+  "capabilities.blockedScalePlanRequired":
+    "Webサービスと静的サイトのインバウンドIPルールにはScaleプラン以上が必要です。",
   "capabilities.blockedNoRunningInstance":
     "このサービスにはまだ公開中のデプロイがありません。先にデプロイするか、実行中のデプロイが公開されるまでお待ちください。",
   "capabilities.blockedNoSuccessfulBuild":
