@@ -55,7 +55,7 @@ Total: **9 tasks, about 7h45m**.
 ## Decisions and findings (2026-12-24, worker)
 
 - **The answer is made in the patched server.** t001 found that Render answers a cut-short escape (`/100%`) only after Cloudflare's other refusals (`TRACE`, `PURGE`, a method with a lowercase letter, a NUL, a climb, a `CDN-Loop` past 16, 257 header fields). Only the sanitizer could give that order, and it would need Go to hand an unparsable target to Traefik's router and every entrypoint's backends, which DoD 3 rules out. So the server answers first, and the order is ADR018 divergence (9), owned by [w8-routine/501](../../blocked/501.md).
-- **DoD 5 is amended** for that reason. "Lists no new divergence" held only before t001's capture. The row now lists (9) and (10) (a static site's plain-HTTP cache status, which the server cannot know) under [w8-routine/501](../../blocked/501.md), and (11) (the `520`'s reason phrase, Go's `status code 520`) under [w8-routine/502](../../502.md), as unsigned divergences with owners.
+- **DoD 5 is amended** for that reason. "Lists no new divergence" held only before t001's capture. The row now lists (9) and (10) (a static site's plain-HTTP cache status, which the server cannot know) under [w8-routine/501](../../blocked/501.md), and (11) (the `520`'s reason phrase, Go's `status code 520`) under [w8-routine/502](../502.md), as unsigned divergences with owners.
 - **Every `*` target** gets the `400` page, `GET *` and `HEAD *` included, as Render's hosts answer them. `PRI *` is left to Go for the HTTP/2 preface.
 - **The image** lives in `ghcr.io/bex-co/bex-operator`, published as `traefik-3.7.17-bex.1-<sha>` and pinned as `registry`, `repository` and `tag: v3.7.17@<index digest>`, which chart 41.0.0's version check reads as `v3.7.17`.
 - **Argo follows `main`** for the Traefik values (`deploy/gitops/base/traefik.yaml`), so production's tenant Traefik rolls onto the build once Argo syncs the pin commit, ahead of the next platform pin.
@@ -83,7 +83,7 @@ The definition of done holds.
 **For `/unblock w8-routine` on w8-routine/498's (6) and (7).** This was not taken here. The build puts both within reach of seams its patches already use:
 
 - **(6) `CONNECT`'s `501`.** Traefik's `denyConnect` is a handler, and Go's `serverHandler.ServeHTTP` runs before it. Patch `0003` answers `*` targets at that seam, so a patch there could give `CONNECT` Cloudflare's answers: `error code: 1045` over HTTP/1.1 and the `400` page over HTTP/2.
-- **(7) `TRACE`'s reason phrase.** Patch `0004` already carries Cloudflare's `405 Not Allowed` page and the order of its refusals. Writing `405 Not Allowed` on the status line needs a reason-phrase table in `writeStatusLine`, which [w8-routine/502](../../502.md) needs for `520 <none>` and w8-routine/508 for the HTTP/1.0 status line, so one patch could serve all three.
+- **(7) `TRACE`'s reason phrase.** Patch `0004` already carries Cloudflare's `405 Not Allowed` page and the order of its refusals. Writing `405 Not Allowed` on the status line needs a reason-phrase table in `writeStatusLine`, which [w8-routine/502](../502.md) needs for `520 <none>` and w8-routine/508 for the HTTP/1.0 status line, so one patch could serve all three.
 
 ## Source + Goal linkage
 
