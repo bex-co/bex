@@ -122,9 +122,18 @@ func (s stubLoki) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	if label, ok := strings.CutPrefix(r.URL.Path, "/loki/api/v1/label/"); ok {
 		label = strings.TrimSuffix(label, "/values")
+		// Loki answers label values from its index, whose period is a UTC
+		// day: a read lists every stream of each day its window touches,
+		// whatever part of the day it covers, which logs.lokiIndexOnlyEnd
+		// relies on when it ends yesterday's read 3 hours before now.
+		day := func(ns int64) int64 { return time.Unix(0, ns).UTC().Truncate(24 * time.Hour).UnixNano() }
+		onReadDay := func(l stubLine) bool {
+			d := day(l.at.UnixNano())
+			return d >= day(start) && (end == 0 || d <= day(end-1))
+		}
 		values, query := []string{}, v.Get("query")
 		for _, st := range s.streams {
-			if value := st.labels[label]; value != "" && s.matches(st.labels, query) && slices.ContainsFunc(st.lines, func(l stubLine) bool { return within(l.at) }) && !slices.Contains(values, value) {
+			if value := st.labels[label]; value != "" && s.matches(st.labels, query) && slices.ContainsFunc(st.lines, onReadDay) && !slices.Contains(values, value) {
 				values = append(values, value)
 			}
 		}
