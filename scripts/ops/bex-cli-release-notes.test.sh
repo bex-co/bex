@@ -82,8 +82,8 @@ set +e
 lower="$(cd "$tmp/lower" && VERSION=0.2.2 bash scripts/ops/bex-cli-release-notes.sh HEAD 2>&1)"
 lower_rc=$?
 set -e
-if [ "$lower_rc" -eq 0 ] && printf '%s' "$lower" | grep -qF "compare/bex-cli/v0.2.0...bex-cli/v0.2.2" &&
-  printf '%s' "$lower" | grep -qF "bex s3 syncs a prefix"; then
+if [ "$lower_rc" -eq 0 ] && grep -qF "compare/bex-cli/v0.2.0...bex-cli/v0.2.2" <<<"$lower" &&
+  grep -qF "bex s3 syncs a prefix" <<<"$lower"; then
   echo "ok: an orphan tag below the release is skipped, its changes listed"
 else
   echo "FAIL: an orphan tag below the release moved the base — exit $lower_rc: $lower" >&2
@@ -94,7 +94,7 @@ fi
 set +e
 fallback="$(cd "$tmp/repo" && env -u BEX_CLI_RELEASED -u GH_REPO VERSION=0.2.1 bash scripts/ops/bex-cli-release-notes.sh HEAD 2>&1)"
 set -e
-if printf '%s' "$fallback" | grep -qF "compare/bex-cli/v0.2.0...bex-cli/v0.2.1"; then
+if grep -qF "compare/bex-cli/v0.2.0...bex-cli/v0.2.1" <<<"$fallback"; then
   echo "ok: with no published list every tag counts"
 else
   echo "FAIL: the tag fallback lost its base: $fallback" >&2
