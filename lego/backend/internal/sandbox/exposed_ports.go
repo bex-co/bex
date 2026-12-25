@@ -100,7 +100,7 @@ func portsUnavailable() error {
 // ingressNotFound is the 404 of a ports operation whose sandbox is not there
 // for the caller: missing, in another workspace, or terminated.
 func ingressNotFound(id string) error {
-	return core.NewNotFoundError(CodeSandboxIngressNotFound, "sandbox not found", idParams(ids.Sandbox, id))
+	return core.NewResourceNotFoundError("sandbox", CodeSandboxIngressNotFound, "sandbox not found", idParams(ids.Sandbox, id))
 }
 
 // portRoutingUnavailable is the 503 of a port write the store did not take.

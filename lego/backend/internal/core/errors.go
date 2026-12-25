@@ -923,7 +923,15 @@ func IsInsufficientScope(err error) bool {
 // the message points at what is actually absent while status mapping, GraphQL
 // and MCP still see errors.Is(err, ErrNotFound) and its code.
 func NotFound(resource string) error {
-	e := NewNotFoundError(NotFoundCode, resource+" not found", nil)
+	return NewResourceNotFoundError(resource, NotFoundCode, resource+" not found", nil)
+}
+
+// NewResourceNotFoundError is NewNotFoundError for a lookup of one kind of
+// resource (NotFoundResource): GraphQL and MCP answer its code, msg and params,
+// and a REST route with a sentence of its own for that kind answers that
+// instead (AnswerNotFound).
+func NewResourceNotFoundError(resource, code, msg string, params map[string]any) *CodedError {
+	e := NewNotFoundError(code, msg, params)
 	e.resource = resource
 	return e
 }

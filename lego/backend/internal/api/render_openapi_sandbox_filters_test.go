@@ -19,6 +19,7 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -255,5 +256,111 @@ func TestRenderSandboxRoutesRefuseASnapshotOrBuildIDInRendersWords(t *testing.T)
 		if got := call(t, http.MethodGet, path); got.status == http.StatusBadRequest {
 			t.Errorf("GET %s = %d %q %q, want the id read as well-formed", path, got.status, got.message, got.code)
 		}
+	}
+}
+
+// w6/411: through the composed server, a sandbox's reads answer a sandbox
+// they cannot find, whatever its id's shape, in the words of Render's live API
+// (read 2026-12-24 and 2026-12-25 with the reference account's Render CLI
+// login): 404 `not found` on the sandbox and its executions, and 404 `not
+// found: sandbox` with sandbox_ingress_not_found on its ports, with no params.
+// Render looks a sandbox id up without judging its shape, so `bogus`, an
+// upper-case id, one that is no xid and Render's own 25-character shape read
+// as a well-formed id naming nothing does, with an `ownerId` of the caller's
+// workspace or an undeclared parameter beside it. The writes, which were not
+// read, keep the document's pattern and bex's `sandbox not found`. GraphQL and
+// MCP answer any id they cannot find in the Service's sentence.
+func TestRenderSandboxReadsAnswerASandboxTheyCannotFindInRendersWords(t *testing.T) {
+	executions := newConformSandboxStore("tea-cli")
+	handler, srv := serverWith(t, &core.Base{
+		Client: fakeClient(), Namespace: "default",
+		Workspace: ownerTestWorkspaces{}, Authz: &fakeChecker{allow: true},
+	}, Deps{
+		SandboxClient:          sandbox.NewClient(fakeOpenSandboxServer(t).URL),
+		SandboxTemplates:       map[string]sandbox.Template{"base": {Image: "alpine:3", CPU: "500m", Memory: "512Mi"}},
+		SandboxDefaultTemplate: "base",
+		SandboxDefaultPlan:     sandbox.PlanStarter,
+		SandboxExposedPorts:    &memExposedPorts{},
+		SandboxPortsDomain:     portsDomain,
+		SandboxExecutions:      executions,
+		SandboxRecords:         executions,
+	})
+	type answer struct {
+		status        int
+		message, code string
+		params        bool
+	}
+	call := func(t *testing.T, method, path string) answer {
+		t.Helper()
+		rec := do(t, handler, method, path, testToken, "")
+		var body struct {
+			Message, Code string
+			Params        map[string]any
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &body)
+		return answer{rec.Code, body.Message, body.Code, body.Params != nil}
+	}
+	sandboxNotFound := answer{status: http.StatusNotFound, message: "not found"}
+	portsNotFound := answer{status: http.StatusNotFound, message: "not found: sandbox", code: sandbox.CodeSandboxIngressNotFound}
+
+	for _, id := range []string{
+		"bogus",
+		"sbx-aaaaaaaaaaaaaaaaaaaa", // no xid
+		"sbx-aaaaaaaaaaaaaaaaaaag",
+		"SBX-AAAAAAAAAAAAAAAAAAAG",
+		"sbx-1cd4gcph1rs3idesc73a2b2mg", // Render's shape
+		"a%20b",
+	} {
+		for path, want := range map[string]answer{
+			"/v1/sandboxes/" + id:                                     sandboxNotFound,
+			"/v1/sandboxes/" + id + "?ownerId=tea-a":                  sandboxNotFound,
+			"/v1/sandboxes/" + id + "?foo=1":                          sandboxNotFound,
+			"/v1/sandboxes/" + id + "/execs":                          sandboxNotFound,
+			"/v1/sandboxes/" + id + "/execs?foo=1":                    sandboxNotFound,
+			"/v1/sandboxes/" + id + "/execs/exe-aaaaaaaaaaaaaaaaaaag": sandboxNotFound,
+			"/v1/sandboxes/" + id + "/ports":                          portsNotFound,
+			"/v1/sandboxes/" + id + "/ports?ownerId=tea-a":            portsNotFound,
+			"/v1/sandboxes/" + id + "/ports/8080":                     portsNotFound,
+		} {
+			if got := call(t, http.MethodGet, path); got != want {
+				t.Errorf("GET %s = %+v, want %+v", path, got, want)
+			}
+		}
+	}
+
+	// The writes keep the document's pattern and bex's sentence.
+	for _, tc := range []struct {
+		method, path string
+		want         answer
+	}{
+		{http.MethodPost, "/v1/sandboxes/bogus/suspend", answer{status: http.StatusBadRequest, message: `invalid path parameter "sandboxId"`}},
+		{http.MethodPut, "/v1/sandboxes/bogus/ports/8080", answer{status: http.StatusBadRequest, message: `invalid path parameter "sandboxId"`}},
+		{http.MethodPost, "/v1/sandboxes/sbx-aaaaaaaaaaaaaaaaaaag/suspend", answer{status: http.StatusNotFound, message: "sandbox not found", params: true}},
+		{http.MethodDelete, "/v1/sandboxes/sbx-aaaaaaaaaaaaaaaaaaag/ports/8080", answer{status: http.StatusNotFound, message: "sandbox not found", code: sandbox.CodeSandboxIngressNotFound, params: true}},
+	} {
+		if got := call(t, tc.method, tc.path); got != tc.want {
+			t.Errorf("%s %s = %+v, want %+v", tc.method, tc.path, got, tc.want)
+		}
+	}
+
+	// A sandbox that is there is read.
+	rec := do(t, handler, http.MethodPost, "/v1/sandboxes", testToken, `{"ownerId":"tea-cli"}`)
+	var created struct{ ID string }
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); rec.Code != http.StatusCreated || err != nil || created.ID == "" {
+		t.Fatalf("POST /v1/sandboxes = %d %s", rec.Code, rec.Body.String())
+	}
+	for _, path := range []string{"", "/execs", "/ports"} {
+		if got := call(t, http.MethodGet, "/v1/sandboxes/"+created.ID+path); got.status != http.StatusOK {
+			t.Errorf("GET /v1/sandboxes/%s%s = %+v, want 200", created.ID, path, got)
+		}
+	}
+
+	// GraphQL and MCP answer a malformed id as one naming nothing, in the
+	// Service's sentence.
+	if out := graphqlDo(t, srv, keyOf("client-1"), `{ sandbox(id: "bogus") { id } }`); graphqlCode(out) != "SANDBOX_NOT_FOUND" {
+		t.Errorf("GraphQL sandbox(id: bogus) = %v, want SANDBOX_NOT_FOUND", out)
+	}
+	if res := mcpCall(t, srv, keyOf("client-1"), "list_sandbox_ports", map[string]any{"id": "bogus"}); !res.IsError || !strings.Contains(mcpText(res), "sandbox not found") {
+		t.Errorf("MCP list_sandbox_ports(bogus) = %s, want sandbox not found", mcpText(res))
 	}
 }

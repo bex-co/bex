@@ -377,7 +377,8 @@ func WriteErr(w http.ResponseWriter, err error) {
 	}
 	code := ErrorStatus(err)
 	msg := restMessage(err)
-	if status, text, ok := notFoundAnswer(w, err); ok {
+	status, text, routeSentence := notFoundAnswer(w, err)
+	if routeSentence {
 		code, msg = status, text
 	}
 	var ce *CodedError
@@ -391,7 +392,9 @@ func WriteErr(w http.ResponseWriter, err error) {
 			body[k] = v
 		}
 		addErrorCode(w, body, ce.Code)
-		if ce.Params != nil {
+		// A route's own not-found sentence is the whole of Render's answer,
+		// which carries no params.
+		if ce.Params != nil && !routeSentence {
 			body["params"] = ce.Params
 		}
 		WriteJSON(w, code, body)
@@ -442,9 +445,9 @@ type notFoundWriter struct {
 	answer func(resource string) (status int, msg string, ok bool)
 }
 
-// AnswerNotFound wraps w so WriteErr answers a NotFound or NotInNamedWorkspace
-// of a resource with answer's status and text when answer has one for that
-// kind (NotFoundResource), and as it would without the wrapper otherwise.
+// AnswerNotFound wraps w so WriteErr answers a not-found of a kind of resource
+// (NotFoundResource) with answer's status and text, and no params, when answer
+// has one for that kind, and as it would without the wrapper otherwise.
 // bex-api wraps every REST request, so a route answers Render's own sentence
 // for a resource it cannot find (w6/390). answer runs at most once per error
 // written, never on a success.

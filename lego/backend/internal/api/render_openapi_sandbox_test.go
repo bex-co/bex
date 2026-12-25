@@ -80,16 +80,19 @@ func TestSandboxCallsPassTheRenderGate(t *testing.T) {
 		}
 	}
 
-	// The widening keeps Render's own 25-character ids and still refuses a
-	// malformed one.
+	// The widening keeps Render's own 25-character ids, and a write still
+	// refuses a malformed one. A read looks any id up, as Render's does
+	// (renderAnyIDReads, w6/411).
 	for id, want := range map[string]int{
 		"sbx-" + strings.Repeat("a", 25): 299,
 		"sbx-" + strings.Repeat("a", 22): http.StatusBadRequest,
 		"exs-" + strings.Repeat("a", 20): http.StatusBadRequest,
 	} {
-		rr := requestOpenAPITest(t, h, http.MethodGet, "/v1/sandboxes/"+id, "", "")
-		if rr.Code != want {
-			t.Errorf("GET /v1/sandboxes/%s = %d, want %d", id, rr.Code, want)
+		if rr := requestOpenAPITest(t, h, http.MethodPost, "/v1/sandboxes/"+id+"/terminate", "", ""); rr.Code != want {
+			t.Errorf("POST /v1/sandboxes/%s/terminate = %d, want %d", id, rr.Code, want)
+		}
+		if rr := requestOpenAPITest(t, h, http.MethodGet, "/v1/sandboxes/"+id, "", ""); rr.Code != 299 {
+			t.Errorf("GET /v1/sandboxes/%s = %d, want the read to pass the gate", id, rr.Code)
 		}
 	}
 }

@@ -372,6 +372,14 @@ var renderAnyIDReads = map[string]string{
 	"list-blueprint-syncs": "blueprintId",
 	"retrieve-job":         "jobId",
 	"retrieve-event":       "eventId",
+	// A sandbox it cannot find, `bogus` included, reads `not found` on the
+	// sandbox and its executions and `not found: sandbox` on its ports
+	// (2026-12-24 and 2026-12-25, w6/395, w6/411).
+	"retrieve-sandbox":           "sandboxId",
+	"list-sandbox-executions":    "sandboxId",
+	"retrieve-sandbox-execution": "sandboxId",
+	"list-sandbox-ports":         "sandboxId",
+	"retrieve-sandbox-port":      "sandboxId",
 }
 
 // renderQueryMaximumCompatibility raises a query parameter's declared maximum

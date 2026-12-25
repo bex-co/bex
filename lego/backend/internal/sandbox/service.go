@@ -634,8 +634,10 @@ func (s *Service) sandboxMetadata(ctx context.Context, workspace, template strin
 	return metadata
 }
 
+// sandboxNotFound is a lookup's answer for a sandbox it cannot find. Its kind,
+// "sandbox", is what REST's reads answer in Render's sentence (w6/411).
 func sandboxNotFound(id string) error {
-	return core.NewNotFoundError("SANDBOX_NOT_FOUND", "sandbox not found", idParams(ids.Sandbox, id))
+	return core.NewResourceNotFoundError("sandbox", "SANDBOX_NOT_FOUND", "sandbox not found", idParams(ids.Sandbox, id))
 }
 
 // unknownTemplate refuses a template a create cannot start from by naming the

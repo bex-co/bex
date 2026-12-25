@@ -110,6 +110,21 @@ var renderNotFound = map[string]notFoundAnswers{
 	"/v1/environments/{id}":             {"environment": kindNotFound("environment", "id")},
 	"/v1/disks/{diskId}":                {"disk": plainNotFound},
 	"/v1/events/{eventId}":              {"event": kindNotFound("event", "eventId")},
+	// A sandbox's reads (w6/411): `not found` on the sandbox and its
+	// executions, and on its ports `not found: sandbox`, which keeps its
+	// sandbox_ingress_not_found. The writes, which were not read, keep bex's
+	// `sandbox not found`, as the pinned CLI's suspend contract records.
+	"GET /v1/sandboxes/{id}":                {"sandbox": plainNotFound},
+	"GET /v1/sandboxes/{id}/execs":          {"sandbox": plainNotFound},
+	"GET /v1/sandboxes/{id}/execs/{execId}": {"sandbox": plainNotFound},
+	"GET /v1/sandboxes/{id}/ports":          {"sandbox": sandboxPortsNotFound},
+	"GET /v1/sandboxes/{id}/ports/{port}":   {"sandbox": sandboxPortsNotFound},
+}
+
+// sandboxPortsNotFound is a sandbox's ports reads' `not found: sandbox`,
+// which names no id.
+func sandboxPortsNotFound(pathValue) (int, string) {
+	return http.StatusNotFound, "not found: sandbox"
 }
 
 // serviceNotFound is Render's `not found: service: <id>`.
