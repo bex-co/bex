@@ -530,9 +530,10 @@ fi
 # --- check 9: production-secret confinement (w3/m173, #ENV-REVIEWERS) ---------
 secrets_table="$tmp/production-secrets.txt"
 printf '%s\n' '# fixture table' 'PROD_TOKEN production-deploy,production-observe' >"$secrets_table"
-prod_job() { # <environment-line-or-empty> <secret-name>
-  printf 'jobs:\n  x:\n    runs-on: ubuntu-24.04-arm\n%s    steps:\n      - run: echo ok\n        env:\n          T: ${{ secrets.%s }}' "$1" "$2"
+read_job() { # <environment-line-or-empty> <expression>
+  printf 'jobs:\n  x:\n    runs-on: ubuntu-24.04-arm\n%s    steps:\n      - run: echo ok\n        env:\n          T: ${{ %s }}' "$1" "$2"
 }
+prod_job() { read_job "$1" "secrets.$2"; } # <environment-line-or-empty> <secret-name>
 export PRODUCTION_SECRETS_FILE="$secrets_table"
 # GREEN: the secret is read inside one of its assigned environments.
 assert "production secret in assigned environment passes" 0 "$(prod_job '    environment: production-observe
@@ -541,8 +542,38 @@ assert "production secret in assigned environment passes" 0 "$(prod_job '    env
 assert "production secret in mapping-form environment passes" 0 "$(prod_job '    environment:
       name: production-deploy
 ' PROD_TOKEN)"
-# GREEN: a secret absent from the table is not this check's business.
-assert "unlisted secret passes" 0 "$(prod_job '' OTHER_TOKEN)"
+# RED: a secret the table does not list, whatever environment the job runs in.
+assert "unlisted secret fails" 1 "$(prod_job '' OTHER_TOKEN)" "x: reads secret OTHER_TOKEN, which the table does not list"
+assert "unlisted secret in a production environment fails" 1 "$(prod_job '    environment: production-deploy
+' OTHER_TOKEN)" "x: reads secret OTHER_TOKEN, which the table does not list"
+# GREEN: GITHUB_TOKEN is minted for each run and never stored.
+assert "GITHUB_TOKEN needs no table line" 0 "$(prod_job '' GITHUB_TOKEN)"
+# The bracket form reads the same secret, so the same rules hold.
+assert "bracket reference in assigned environment passes" 0 "$(read_job '    environment: production-deploy
+' "secrets['PROD_TOKEN']")"
+assert "bracket reference without environment fails" 1 "$(read_job '' "secrets[ 'PROD_TOKEN' ]")" \
+  "reads production secret PROD_TOKEN outside a production environment"
+assert "bracket reference to an unlisted secret fails" 1 "$(read_job '' "secrets['OTHER_TOKEN']")" "reads secret OTHER_TOKEN"
+# RED: GitHub matches context and secret names in any case.
+assert "lower-case reference fails" 1 "$(read_job '' "Secrets.prod_token")" "reads production secret PROD_TOKEN outside"
+# RED: a }} inside a literal does not end the expression.
+assert "reference after a literal holding }} fails" 1 "$(read_job '' "format('{{\"t\":\"{0}\"}}', secrets.PROD_TOKEN)")" \
+  "reads production secret PROD_TOKEN outside"
+# RED: a read that names no secret could be any of them, even in an environment.
+for whole in 'toJSON(secrets)' 'toJSON(secrets.*)' 'secrets[matrix.name]'; do
+  assert "$whole fails" 1 "$(read_job '    environment: production-deploy
+' "$whole")" "x: reads the secrets context without naming one secret"
+done
+assert "workflow-level toJSON(secrets) fails" 1 "$(printf 'env:\n  T: ${{ toJSON(secrets) }}\n%s' "$(body '      - run: echo ok')")" \
+  "(workflow-level): reads the secrets context without naming one secret"
+# `secrets: inherit` reads nothing itself: a local callee is scanned like any
+# workflow, and nothing here sees what another repository's workflow reads.
+assert "secrets: inherit to a local workflow passes" 0 "$(printf 'jobs:\n  x:\n    uses: ./.github/workflows/ci.yml\n    secrets: inherit')"
+assert "secrets: inherit to another repository's workflow fails" 1 "$(printf 'jobs:\n  x:\n    uses: o/r/.github/workflows/w.yml@%s\n    secrets: inherit' "$SHA40")" \
+  "x: reads the secrets context without naming one secret"
+# GREEN: the word alone is not a read: a path, a namespace, a quoted literal,
+# another context's key.
+assert "text and literals naming secrets pass" 0 "$(printf 'on:\n  push:\n    paths:\n      - "internal/secrets.go"\njobs:\n  x:\n    runs-on: ubuntu-24.04-arm\n    steps:\n      - run: kubectl -n secrets get pods\n        if: ${{ github.event.inputs.secrets == '\''secrets'\'' && steps.secrets.outputs.ok }}')"
 # RED: no environment at all.
 assert "production secret without environment fails" 1 "$(prod_job '' PROD_TOKEN)" \
   "reads production secret PROD_TOKEN outside a production environment"
@@ -551,7 +582,7 @@ assert "production secret in wrong environment fails" 1 "$(prod_job '    environ
 ' PROD_TOKEN)" "in environment production-release"
 # RED: workflow-level env exposes the secret to every job.
 assert "workflow-level production secret fails" 1 "$(printf 'env:\n  T: ${{ secrets.PROD_TOKEN }}\n%s' "$(prod_job '    environment: production-deploy
-' OTHER_TOKEN)")" "above jobs:"
+' PROD_TOKEN)")" "above jobs:"
 # GREEN: a commented-out reference is not a read.
 assert "commented production secret ignored" 0 "$(printf 'jobs:\n  x:\n    runs-on: ubuntu-24.04-arm\n    steps:\n      # T: ${{ secrets.PROD_TOKEN }}\n      - run: echo ok')"
 # RED: a commented job header must not hand its secrets to the previous job's environment.

@@ -30,12 +30,13 @@
 #     carry an `environment:` gate — deploy credentials belong to a separate
 #     environment-gated job consuming the build's digests.
 #  9. Production-secret confinement (w3/m173, ADR083 obligation 5,
-#     `.pm/DO_NOT_DO.md` #ENV-REVIEWERS): a job may read a secret listed in
-#     scripts/production-secrets.txt only while running in one of the
-#     environments that table assigns to it, and no workflow may reference one
-#     above `jobs:` (where it would reach every job). With every production-*
-#     environment main-only and the secrets in environment scope, a workflow on
-#     any other branch cannot obtain them.
+#     `.pm/DO_NOT_DO.md` #ENV-REVIEWERS): every secret a workflow reads, except
+#     GITHUB_TOKEN, is listed in scripts/production-secrets.txt and read by
+#     name. A job may read one only while running in one of the environments
+#     that table assigns to it, and no workflow may reference one above `jobs:`
+#     (where it would reach every job). With every production-* environment
+#     main-only and the secrets in environment scope, a workflow on any other
+#     branch cannot obtain them.
 # 12. Locked tools: a credentialed job never fetches a package at run time
 #     (`npx <pkg>@…`, `npx --yes`, `pnpm dlx`, …); it runs a binary `npm ci`
 #     installed from a lockfile.
@@ -533,44 +534,62 @@ fi
 if [ "$canonical_tree" -eq 1 ]; then
   PRODUCTION_SECRETS_FILE="scripts/production-secrets.txt"
 else
-  PRODUCTION_SECRETS_FILE="${PRODUCTION_SECRETS_FILE:-/dev/null}"
+  PRODUCTION_SECRETS_FILE="${PRODUCTION_SECRETS_FILE:-}"
 fi
 production_secret_violations() {
   local wf
   for wf in $(collect_workflow_files); do
     awk -v file="$wf" '
-      FNR == NR {
+      FILENAME == ARGV[1] {
         sub(/#.*/, "")
         if (NF >= 2) allowed[$1] = "," $2 ","
         next
       }
       function report(where, name, env) {
-        if (env == "") {
+        if (name == "") {
+          print file ":" where ": reads the secrets context without naming one secret (such as toJSON(secrets)); read each secret as secrets.NAME"
+        } else if (!(name in allowed)) {
+          print file ":" where ": reads secret " name ", which the table does not list; add it with the environment(s) that hold it"
+        } else if (where == header_scope) {
+          print file ":" where ": references production secret " name " above jobs:, which exposes it to every job"
+        } else if (env == "") {
           print file ":" where ": reads production secret " name " outside a production environment (allowed: " substr(allowed[name], 2, length(allowed[name]) - 2) ")"
         } else {
           print file ":" where ": reads production secret " name " in environment " env " (allowed: " substr(allowed[name], 2, length(allowed[name]) - 2) ")"
         }
       }
-      function check_job(   text, name) {
+      # Check every read of the secrets context in the ${{ }} expressions of
+      # text. An expression ends at the first }} outside a quoted literal. Each
+      # token is a literal, or a dotted name with an optional [literal] index;
+      # one that starts at secrets and names no secret has an empty name.
+      # GitHub matches context and secret names in any case.
+      function check_reads(text, where, env,   expr, token, name) {
+        while (match(text, /\$\{\{([^}\047]|}[^}]|\047[^\047]*\047)*/)) {
+          expr = toupper(substr(text, RSTART + 3, RLENGTH - 3))
+          text = substr(text, RSTART + RLENGTH)
+          while (match(expr, /\047[^\047]*\047|[A-Z0-9_.-]+([[:space:]]*\[[[:space:]]*\047[^\047]*\047[[:space:]]*\])?/)) {
+            token = substr(expr, RSTART, RLENGTH)
+            expr = substr(expr, RSTART + RLENGTH)
+            if (token !~ /^SECRETS([^A-Z0-9_-]|$)/) continue
+            name = ""
+            if (token ~ /^SECRETS\.[A-Z0-9_]+$/) name = substr(token, 9)
+            else if (token ~ /^SECRETS[[:space:]]*\[/) { split(token, quoted, "\047"); name = quoted[2] }
+            if (name == "GITHUB_TOKEN" || seen[where SUBSEP name]++) continue
+            if (env == "" || !(name in allowed) || index(allowed[name], "," env ",") == 0) report(where, name, env)
+          }
+        }
+      }
+      function check_job() {
         if (job == "") return
-        text = block
-        while (match(text, /secrets\.[A-Za-z0-9_]+/)) {
-          name = substr(text, RSTART + 8, RLENGTH - 8)
-          text = substr(text, RSTART + RLENGTH)
-          if (!(name in allowed) || seen[job SUBSEP name]++) continue
-          if (env == "" || index(allowed[name], "," env ",") == 0) report(job, name, env)
-        }
+        check_reads(block, job, env)
+        # `secrets: inherit` hands over every secret. A local callee is one of
+        # the files scanned here, so its own reads are checked.
+        if (block ~ /\n    secrets:[[:space:]]*inherit/ && block !~ /\n    uses:[[:space:]]*\.\//) report(job, "", env)
       }
+      BEGIN { header_scope = "(workflow-level)" }
+      { line = $0; sub(/^[[:space:]]*#.*/, "", line) }
       /^jobs:[[:space:]]*$/ { in_jobs = 1; next }
-      !in_jobs {
-        text = $0
-        while (match(text, /secrets\.[A-Za-z0-9_]+/)) {
-          name = substr(text, RSTART + 8, RLENGTH - 8)
-          text = substr(text, RSTART + RLENGTH)
-          if (name in allowed) print file ":(workflow-level): references production secret " name " above jobs:, which exposes it to every job"
-        }
-        next
-      }
+      !in_jobs { header = header "\n" line; next }
       # A job header may carry a trailing comment; missing it would charge
       # the secrets of this job to the environment of the previous one.
       /^  [A-Za-z0-9_-]+:[[:space:]]*(#.*)?$/ {
@@ -589,16 +608,19 @@ production_secret_violations() {
         env = $0; sub(/^      name:[[:space:]]*/, "", env); sub(/[[:space:]]*#.*/, "", env); gsub(/["\047]/, "", env)
       }
       env_block && !/^      / { env_block = 0 }
-      { line = $0; sub(/^[[:space:]]*#.*/, "", line); block = block "\n" line }
-      END { check_job() }
+      { block = block "\n" line }
+      END { check_reads(header, header_scope, ""); check_job() }
     ' "$PRODUCTION_SECRETS_FILE" "$wf"
   done
 }
 
-[ -r "$PRODUCTION_SECRETS_FILE" ] || { echo "FAIL: production-secret table missing: $PRODUCTION_SECRETS_FILE" >&2; exit 1; }
-production_violations="$(production_secret_violations)"
+production_violations=""
+if [ -n "$PRODUCTION_SECRETS_FILE" ]; then
+  [ -r "$PRODUCTION_SECRETS_FILE" ] || { echo "FAIL: production-secret table missing: $PRODUCTION_SECRETS_FILE" >&2; exit 1; }
+  production_violations="$(production_secret_violations)"
+fi
 if [ -n "$production_violations" ]; then
-  echo "FAIL: production secrets must be read only inside their assigned environment (check 9, w3/m173, scripts/production-secrets.txt):" >&2
+  echo "FAIL: every workflow secret must be listed in scripts/production-secrets.txt and read by name inside its assigned environment (check 9, w3/m173):" >&2
   printf '%s\n' "$production_violations" >&2
   exit 1
 fi
