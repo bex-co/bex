@@ -27,6 +27,7 @@ import (
 	"testing"
 
 	"github.com/graphql-go/graphql"
+	"k8s.io/utils/ptr"
 
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -259,7 +260,8 @@ func TestABlueprintThatNamesNoDiskSizeKeepsTheRowsSize(t *testing.T) {
 }
 
 // A size the file names is still what the sync asks for: a larger one grows the
-// disk, and a smaller one is refused with nothing written.
+// disk, and a smaller one is refused in Render's words, by validate and by the
+// apply, with nothing written.
 func TestABlueprintThatNamesADiskSizeStillAppliesIt(t *testing.T) {
 	st := &recordingStore{}
 	svc, ctx := ownSourceService(newFakeBlueprintStore(), st)
@@ -269,8 +271,16 @@ func TestABlueprintThatNamesADiskSizeStillAppliesIt(t *testing.T) {
 		}
 	}
 	requireRecordedDisk(t, svc, st, 25, "/var/lib/prometheus")
-	if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: diskManifest("10")}); err == nil || !strings.Contains(err.Error(), "disk.sizeGB") {
-		t.Fatalf("apply 10 GB over 25 = %v, want a disk.sizeGB refusal", err)
+	const refusal = "cannot decrease disk size from 25 to 10"
+	v, err := svc.ValidateBlueprint(ctx, connOwner, diskManifest("10"), "")
+	if err != nil || v.Valid || len(v.Errors) != 1 {
+		t.Fatalf("validate 10 GB over 25 = %+v, %v; want one refusal", v, err)
+	}
+	if got := v.Errors[0]; ptr.Deref(got.Path, "") != "services[0].disk.sizeGB" || !strings.HasSuffix(got.Error, refusal) {
+		t.Errorf("validate 10 GB over 25 = %q at %q, want %q at services[0].disk.sizeGB", got.Error, ptr.Deref(got.Path, ""), refusal)
+	}
+	if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: diskManifest("10")}); err == nil || !strings.HasSuffix(err.Error(), "disk.sizeGB: "+refusal) {
+		t.Fatalf("apply 10 GB over 25 = %v, want %q at disk.sizeGB", err, refusal)
 	}
 	requireRecordedDisk(t, svc, st, 25, "/var/lib/prometheus")
 }

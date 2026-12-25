@@ -483,11 +483,12 @@ func (p blueprintServiceProbe) refuseOverBudget(dst *appv1alpha1.AppSpec, want a
 	// Refuse a shrink before anything is written, the same way the database
 	// twin below refuses one. A disk cannot be shrunk at any layer — CRD, API,
 	// or store — so a Blueprint that asks for it has to fail with a source
-	// location rather than be silently clamped to the current size.
+	// location rather than be silently clamped to the current size. The
+	// sentence is Render's, quoted from failed syncs (w34-routine/624).
 	if p.applies("disk") && want.Disk != nil && dst.Disk != nil && want.Disk.SizeGB < dst.Disk.SizeGB {
 		return &BlueprintFieldConflictError{
 			Path:    "disk.sizeGB",
-			Message: fmt.Sprintf("cannot shrink an existing disk (currently %dGB)", dst.Disk.SizeGB),
+			Message: fmt.Sprintf("cannot decrease disk size from %d to %d", dst.Disk.SizeGB, want.Disk.SizeGB),
 		}
 	}
 	if p.applies("routes") {
