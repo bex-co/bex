@@ -1,6 +1,6 @@
 # w41 · m12 — A private repository's Git LFS files reach its build, as on Render
 
-**Worker:** worker41 **Goal:** a private repository with Git LFS files deploys on bex, and a failed LFS download says why. **Status:** blocked (t001 to t007 done in `2c47d11721`; t008 waits for production to carry it)
+**Worker:** worker41 **Goal:** a private repository with Git LFS files deploys on bex, and a failed LFS download says why. **Status:** done
 
 ## Tasks (in order)
 
@@ -13,8 +13,8 @@
 | [t005](done/t005.md) | Render parity — **DONE** | 30m | t004 |
 | [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
 | [t007](done/t007.md) | Test coverage — **DONE** | 45m | t005 |
-| [t008](t008.md) | Production walk in `bex-canary` | 45m | t006, t007 |
-| [t009](t009.md) | Closeout | 10m | t008 |
+| [t008](done/t008.md) | Production walk in `bex-canary` — **DONE** | 45m | t006, t007 |
+| [t009](done/t009.md) | Closeout — **DONE** | 10m | t008 |
 
 Total: **9 tasks, about 5h25m**.
 
@@ -37,3 +37,10 @@ Total: **9 tasks, about 5h25m**.
 - **Expected outcome:** private repositories that keep models, images or data in LFS deploy without change.
 - **Why now:** every such repository fails today, and the failure is retried and not explained.
 - **Render parity:** included. The build log and the failure reason are customer-facing.
+
+## Unblock 2026-12-25: production's pin carries `2c47d11721`
+
+- **Affects:** [t008](done/t008.md), then [t009](done/t009.md).
+- **Source:** verified finding, no user decision. The newest `chore(deploy): pin platform images to <sha>` on `origin/main` is `53562fa34a`, pinning `bcce2314e232`, and `git merge-base --is-ancestor 2c47d11721 bcce2314e232` exits 0. `bex-api` and `bex-controller-manager` ran that pin's `ghcr.io/bex-co/bex-operator@sha256:c52a65dd769e…`. The pin also carries the two later fixes to the clone step's timer, `2a46c2c4c4` and `b2212b37c1` (`git merge-base --is-ancestor` exits 0 for each).
+- **Chosen behavior:** none changes. The gate cleared by itself, so the milestone leaves `blocked/` with nothing else open.
+- **Next:** t008 walks a private repository with LFS files as a native service, a Dockerfile service and a direct static site, and a commit whose LFS object is missing. `bex-canary` still has no GitHub connection (`gitConnections` answers an empty list), so the private walk runs in workspace `bex`, whose `bex-co` connection grants every repository of `bex-co`, on Free fixtures, as [w32/047](../../../w32/done/047.md) did. t009 closes the milestone once its definition of done holds.
