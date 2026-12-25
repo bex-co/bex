@@ -11,10 +11,10 @@ import { requireAuth } from "@/common/lib/auth/auth";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
 import {
   DatastoreLogsSkeleton,
-  DatastoreMetricsSkeleton,
   KeyValueInfoSkeleton,
   KeyValuePlanSkeleton,
 } from "@/common/components/route-skeletons";
+import { DatastoreMetricsSkeleton } from "@/features/metrics/components/datastore-metrics-skeleton";
 import {
   ResourceStatePage,
   ResourceStateView,

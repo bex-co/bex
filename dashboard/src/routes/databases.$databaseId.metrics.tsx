@@ -3,7 +3,7 @@ import { createFileRoute, redirect } from "@tanstack/react-router";
 import {
   DatabaseMetricsSkeleton,
   DatastoreMetricsSkeleton,
-} from "@/common/components/route-skeletons";
+} from "@/features/metrics/components/datastore-metrics-skeleton";
 import { CardSkeleton } from "@/common/components/detail-skeletons";
 import { DeferredMount } from "@/common/components/deferred-mount";
 import {
@@ -96,7 +96,11 @@ function RouteComponent() {
           />
         </Suspense>
       </section>
-      <section id="insights" className="scroll-mt-6">
+      <section
+        id="insights"
+        data-page-section="insights"
+        className="scroll-mt-6"
+      >
         <DeferredMount hashId="insights" minHeight={360}>
           <Suspense fallback={<CardSkeleton rows={4} />}>
             <InsightsPanel

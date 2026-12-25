@@ -1,6 +1,5 @@
 import { useRef } from "react";
 import { InvitationFrame } from "@/features/invites/invitation-frame";
-import { MetricsStreamBannerSkeleton } from "@/features/metrics/components/metrics-stream-prompt";
 import { EnvGroupsTableHeader } from "@/features/env-groups/components/env-groups-table-header";
 import { ResourceColumnHeads } from "@/features/projects/components/resource-column-heads";
 import { BlueprintPreviewLoading } from "@/features/blueprints/components/blueprint-preview-loading";
@@ -55,7 +54,6 @@ import {
 import { useParams, useRouter, useRouterState } from "@tanstack/react-router";
 import {
   Bell,
-  ChevronDown,
   Copy,
   Download,
   ExternalLink,
@@ -120,6 +118,7 @@ import {
   CardSkeleton,
   FieldRowSkeleton,
   FieldRowsSkeleton,
+  ReservedCardSkeleton,
 } from "@/common/components/detail-skeletons";
 import {
   SECTIONED_BODY_CLASS,
@@ -218,7 +217,6 @@ import {
 } from "@/features/deploys/components/deploy-page-layout";
 import { deployLogTypes } from "@/features/deploys/lib/deploy-log-types";
 import { CHART_FRAME_STYLE } from "@/features/metrics/components/chart-layout";
-import { DATABASE_CHARTS } from "@/features/metrics/lib/database-charts";
 import {
   ComputePlanPickerSkeleton,
   ComputePlanSectionSkeleton,
@@ -252,10 +250,7 @@ import { useKnownWorkspacePlan } from "@/features/workspaces/hooks/use-known-wor
 import { BillingPageSkeleton } from "@/features/usage/components/billing-page-skeleton";
 import { WorkspaceSettingsPageSkeleton } from "@/features/workspaces/components/workspace-settings-skeleton";
 import { ServiceEnvironmentSkeleton } from "@/features/services/components/service-environment-skeleton";
-import {
-  OutboundBandwidthSkeleton,
-  ServiceMetricsSkeleton,
-} from "@/features/services/components/service-metrics-skeleton";
+import { ServiceMetricsSkeleton } from "@/features/services/components/service-metrics-skeleton";
 import { ServiceShellSkeleton } from "@/features/services/components/service-shell-skeleton";
 
 /**
@@ -429,25 +424,6 @@ function WebhookEventPickerSkeleton() {
         </div>
       </div>
     </div>
-  );
-}
-
-function ReservedCardSkeleton({
-  height,
-  className,
-}: {
-  height?: number;
-  className?: string;
-}) {
-  return (
-    <Card className={className} style={height ? { height } : undefined}>
-      <CardHeader>
-        <Skeleton className="h-5 w-40" />
-      </CardHeader>
-      <CardContent className="min-h-0 flex-1">
-        <Skeleton className="h-full min-h-10 w-full" />
-      </CardContent>
-    </Card>
   );
 }
 
@@ -3414,24 +3390,6 @@ export function DatabaseVersionUpgradeSkeleton({
   );
 }
 
-/**
- * A Postgres database's Metrics page (w3/m641): the metrics card, then
- * Insights, which Render keeps below its charts.
- */
-export function DatabaseMetricsSkeleton() {
-  return (
-    <PendingFrame route="database-metrics" className="space-y-6">
-      <MetricsStreamBannerSkeleton />
-      <Region name="datastore-metrics">
-        <DatastoreMetricsCardSkeleton kind="database" />
-      </Region>
-      <Region name="insights">
-        <ReservedCardSkeleton height={360} />
-      </Region>
-    </PendingFrame>
-  );
-}
-
 function DatastoreLogsSkeletonFrame({ live }: { live: boolean }) {
   return (
     <PendingFrame
@@ -3485,137 +3443,6 @@ export function DatastoreLogsSkeleton() {
     <RouterDatastoreLogsSkeleton />
   ) : (
     <DatastoreLogsSkeletonFrame live={false} />
-  );
-}
-
-// DatastoreMetricsPanel's sections, in its order.
-const DATASTORE_METRIC_SECTIONS = {
-  keyvalue: [
-    { title: "metrics.diskTitle" },
-    { title: "metrics.diskActivityTitle" },
-    { title: "metrics.datastoreCpuTitle" },
-    { title: "metrics.memoryTitle" },
-    { title: "metrics.connectionsTitle" },
-  ],
-  database: [
-    { title: "metrics.diskTitle" },
-    { title: "metrics.diskActivityTitle" },
-    { title: "metrics.diskOperationsTitle", legend: true },
-    { title: "metrics.datastoreCpuTitle" },
-    { title: "metrics.memoryTitle" },
-    { title: "metrics.networkActivityTitle" },
-    // Replication Lag appears only with a read replica (w6/m871), which the
-    // preview cannot know of, so it previews the database without one.
-    ...DATABASE_CHARTS.filter((chart) => chart.id !== "replication-lag"),
-  ],
-} as const;
-
-/**
- * DatastoreMetricsPanel before its resource resolves (w4/m209): the panel's
- * real description and section headings (the parent layout renders the page's
- * h2, w3-routine/207), its range picker's and Percentage/Total switch's slots
- * (w7/072, w6/m871), and each plot at the populated chart's responsive
- * 600:180 ratio, so nothing moves when the panel and then its series arrive.
- */
-export function DatastoreMetricsSkeleton({
-  kind,
-}: {
-  kind: "database" | "keyvalue";
-}) {
-  return (
-    <PendingFrame
-      route={`${kind}-metrics`}
-      className="mx-auto w-full max-w-5xl"
-    >
-      <Region name="datastore-metrics" className="space-y-6">
-        <MetricsStreamBannerSkeleton />
-        <DatastoreMetricsCardSkeleton kind={kind} />
-        <DatastoreNetworkMetricsCardSkeleton />
-      </Region>
-    </PendingFrame>
-  );
-}
-
-function DatastoreMetricsCardSkeleton({
-  kind,
-}: {
-  kind: "database" | "keyvalue";
-}) {
-  const { t } = useTranslations();
-  return (
-    <Card>
-      <CardHeader>
-        <CardDescription>
-          {t("metrics.datastoreMetricsDescription")}
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-6">
-        <Region
-          name="metrics-range"
-          className="flex flex-wrap items-center gap-3"
-        >
-          <Skeleton className="h-8 w-40" />
-          {kind === "database" ? (
-            <>
-              <span
-                aria-hidden
-                className="relative inline-flex h-9 shrink-0 items-center p-[3px] text-sm font-medium max-lg:h-[50px] pointer-coarse:h-[50px]"
-              >
-                <span className="invisible whitespace-nowrap border border-transparent px-2">
-                  {t("metrics.filterPercentage")}
-                </span>
-                <span className="invisible whitespace-nowrap border border-transparent px-2">
-                  {t("metrics.filterTotal")}
-                </span>
-                <SkeletonSpan className="rounded-lg" />
-              </span>
-              <ReservedButton
-                variant="outline"
-                size="sm"
-                className="font-normal"
-              >
-                {t("metrics.databaseChartPicker")}
-                <ChevronDown aria-hidden />
-              </ReservedButton>
-            </>
-          ) : (
-            <Skeleton className="h-8 w-44" />
-          )}
-        </Region>
-        {DATASTORE_METRIC_SECTIONS[kind].map((chart) => (
-          <div key={chart.title}>
-            <div className="mb-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-              <div className="text-sm font-medium text-foreground [overflow-wrap:normal]">
-                {t(chart.title)}
-              </div>
-            </div>
-            {"description" in chart && (
-              <p className="mb-2 text-xs text-muted-foreground">
-                {t(chart.description)}
-              </p>
-            )}
-            {kind === "database" && <div className="h-6" />}
-            <Skeleton className="w-full rounded-md" style={CHART_FRAME_STYLE} />
-            {"legend" in chart && <div aria-hidden className="min-h-5" />}
-          </div>
-        ))}
-      </CardContent>
-    </Card>
-  );
-}
-
-/** The Network Metrics card under a datastore's panel (w6/m868). */
-function DatastoreNetworkMetricsCardSkeleton() {
-  const { t } = useTranslations();
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{t("metrics.networkTitle")}</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-6">
-        <OutboundBandwidthSkeleton />
-      </CardContent>
-    </Card>
   );
 }
 

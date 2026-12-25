@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { DatastoreMetricsSkeleton } from "@/common/components/route-skeletons";
+import { DatastoreMetricsSkeleton } from "@/features/metrics/components/datastore-metrics-skeleton";
 import {
   DEFAULT_RANGE_PRESET,
   rangeFromSearch,

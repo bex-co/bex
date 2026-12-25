@@ -21,11 +21,9 @@ import {
   BlueprintSyncsSkeleton,
   DatabaseAppsSkeleton,
   DatabaseInfoSkeleton,
-  DatabaseMetricsSkeleton,
   DatabasePlanSkeleton,
   DatabaseRecoverySkeleton,
   DatastoreLogsSkeleton,
-  DatastoreMetricsSkeleton,
   EnvGroupsListPageSkeleton,
   KeyValueInfoSkeleton,
   KeyValuePlanSkeleton,
@@ -50,6 +48,10 @@ import {
 import { EnvGroupDetailContentSkeleton } from "@/features/env-groups/components/env-group-detail-skeleton";
 import { ServiceEnvironmentSkeleton } from "@/features/services/components/service-environment-skeleton";
 import { NETWORK_FILTER_CLASS } from "@/features/metrics/lib/network-filters";
+import {
+  DatabaseMetricsSkeleton,
+  DatastoreMetricsSkeleton,
+} from "@/features/metrics/components/datastore-metrics-skeleton";
 import { ServiceMetricsSkeleton } from "@/features/services/components/service-metrics-skeleton";
 import { ServiceShellSkeleton } from "@/features/services/components/service-shell-skeleton";
 import { WorkspaceSettingsPageSkeleton } from "@/features/workspaces/components/workspace-settings-skeleton";
@@ -213,11 +215,6 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
         "sql-console",
         "danger-zone",
       ],
-    ],
-    [
-      <DatabaseMetricsSkeleton key="database-metrics" />,
-      "database-metrics",
-      ["datastore-metrics", "insights"],
     ],
     [
       <DatabasePlanSkeleton key="database-plan" />,

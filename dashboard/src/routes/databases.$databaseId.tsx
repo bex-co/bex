@@ -12,12 +12,12 @@ import { DashboardLayout } from "@/common/components/dashboard-layout";
 import {
   DatabaseAppsSkeleton,
   DatabaseInfoSkeleton,
-  DatabaseMetricsSkeleton,
   DatabasePlanSkeleton,
   DatabaseRecoverySkeleton,
   DatabaseVersionUpgradeSkeleton,
   DatastoreLogsSkeleton,
 } from "@/common/components/route-skeletons";
+import { DatabaseMetricsSkeleton } from "@/features/metrics/components/datastore-metrics-skeleton";
 import {
   ResourceStatePage,
   ResourceStateView,

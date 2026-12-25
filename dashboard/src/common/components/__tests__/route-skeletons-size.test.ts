@@ -4,7 +4,7 @@ import { expect, it } from "vitest";
 
 /** `route-skeletons.tsx` had 5,071 lines on 2026-12-24 (w27/m1141). This
  *  number only goes down. */
-const LINE_LIMIT = 3869;
+const LINE_LIMIT = 3696;
 
 it("keeps route-skeletons.tsx from growing", () => {
   const source = readFileSync(

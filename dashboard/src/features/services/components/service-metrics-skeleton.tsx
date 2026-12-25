@@ -7,16 +7,13 @@ import {
 } from "@/common/components/ui/card";
 import { PageSectionsSkeleton } from "@/common/components/page-sections";
 import { ReservedText } from "@/common/components/reserved-skeleton";
-import { PendingFrame, Region } from "@/common/components/skeleton-frame";
+import { PendingFrame } from "@/common/components/skeleton-frame";
 import { Skeleton, SkeletonSpan } from "@/common/components/ui/skeleton";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { TOUCH_TARGET_HEIGHT } from "@/common/lib/touch-target";
 import { cn } from "@/common/lib/utils/utils";
 import { CHART_FRAME_STYLE } from "@/features/metrics/components/chart-layout";
-import {
-  EVENT_TIMELINE_PENDING_CLASS,
-  EventTimelineSkeleton,
-} from "@/features/metrics/components/event-timeline-skeleton";
+import { ChartsRowSkeleton } from "@/features/metrics/components/event-timeline-skeleton";
 import { FreeApplicationMetricsCard } from "@/features/metrics/components/free-application-metrics-card";
 import {
   MetricsStreamBannerSkeleton,
@@ -78,7 +75,7 @@ function ReservedSelect({
  * 3 px padding around each tab's label laid out invisibly, 36 px tall, and
  * 50 px where the touch rule grows each tab to 44 px (w3/124).
  */
-function ReservedSegments({ labels }: { labels: readonly string[] }) {
+export function ReservedSegments({ labels }: { labels: readonly string[] }) {
   return (
     <span className="relative inline-flex h-9 w-fit items-center rounded-lg p-[3px] max-lg:h-auto pointer-coarse:h-auto">
       {labels.map((label) => (
@@ -343,21 +340,9 @@ export function ServiceMetricsSkeleton({
     >
       <ActivityGate>
         <PageSectionsSkeleton sections={rows.above} draw={draw} />
-        <div className="@container/charts">
-          <div className="flex gap-6">
-            <div className="min-w-0 flex-1 space-y-6">
-              <PageSectionsSkeleton sections={rows.charts} draw={draw} />
-            </div>
-            {rows.timeline ? (
-              <Region
-                name="event-timeline"
-                className={EVENT_TIMELINE_PENDING_CLASS}
-              >
-                <EventTimelineSkeleton />
-              </Region>
-            ) : null}
-          </div>
-        </div>
+        <ChartsRowSkeleton timeline={rows.timeline}>
+          <PageSectionsSkeleton sections={rows.charts} draw={draw} />
+        </ChartsRowSkeleton>
       </ActivityGate>
     </PendingFrame>
   );

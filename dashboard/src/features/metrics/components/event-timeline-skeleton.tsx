@@ -1,4 +1,6 @@
+import type { ReactNode } from "react";
 import { ReservedText } from "@/common/components/reserved-skeleton";
+import { Region } from "@/common/components/skeleton-frame";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { cn } from "@/common/lib/utils/utils";
@@ -38,7 +40,7 @@ export function EventTimelineRowsSkeleton() {
 }
 
 /** The panel in a page's loading frame. */
-export function EventTimelineSkeleton() {
+function EventTimelineSkeleton() {
   const { t } = useTranslations();
   return (
     <div className={cn(EVENT_TIMELINE_PANEL_CLASS, EVENT_TIMELINE_LIST_CLASS)}>
@@ -48,6 +50,33 @@ export function EventTimelineSkeleton() {
         </span>
       </div>
       <EventTimelineRowsSkeleton />
+    </div>
+  );
+}
+
+/** A page's charts in its loading frame, with the event timeline beside them
+ *  where the page opens it. */
+export function ChartsRowSkeleton({
+  timeline = true,
+  children,
+}: {
+  /** Whether the page has a timeline at all. */
+  timeline?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <div className="@container/charts">
+      <div className="flex gap-6">
+        <div className="min-w-0 flex-1 space-y-6">{children}</div>
+        {timeline ? (
+          <Region
+            name="event-timeline"
+            className={EVENT_TIMELINE_PENDING_CLASS}
+          >
+            <EventTimelineSkeleton />
+          </Region>
+        ) : null}
+      </div>
     </div>
   );
 }

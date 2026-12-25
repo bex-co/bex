@@ -6,7 +6,7 @@ import { MetricUnavailable } from "../metric-unavailable";
 import { EmptyChart, SvgLineChart } from "../svg-line-chart";
 import { SvgBarChart } from "../svg-bar-chart";
 import { axisLeftPad, CHART_PAD } from "../chart-layout";
-import { DatastoreMetricsSkeleton } from "@/common/components/route-skeletons";
+import { DatastoreMetricsSkeleton } from "@/features/metrics/components/datastore-metrics-skeleton";
 import type { UseMetricsResult } from "@/features/metrics/hooks/use-metrics";
 
 // w4/m209: the populated chart is a width-100% SVG scaled by its 600×180
@@ -114,7 +114,7 @@ describe("Postgres metrics preview", () => {
     expect(plots).toHaveLength(14);
     expect(
       container.querySelectorAll("[data-skeleton-region=metrics-range] > *"),
-    ).toHaveLength(3);
+    ).toHaveLength(4);
   });
 });
 

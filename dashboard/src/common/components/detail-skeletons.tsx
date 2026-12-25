@@ -242,3 +242,23 @@ export function FieldRowSkeleton({
     </div>
   );
 }
+
+/** A card at a given height: a title and one block. */
+export function ReservedCardSkeleton({
+  height,
+  className,
+}: {
+  height?: number;
+  className?: string;
+}) {
+  return (
+    <Card className={className} style={height ? { height } : undefined}>
+      <CardHeader>
+        <Skeleton className="h-5 w-40" />
+      </CardHeader>
+      <CardContent className="min-h-0 flex-1">
+        <Skeleton className="h-full min-h-10 w-full" />
+      </CardContent>
+    </Card>
+  );
+}

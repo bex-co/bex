@@ -23,7 +23,7 @@ import { a11yViolations } from "@/test/axe";
 import { DatastoreMetricsPanel } from "../datastore-metrics-panel";
 import { LEAD_HUE, READ_HUE, WRITE_HUE, seriesHue } from "../chart-layout";
 import { formatDateTimeWithZone } from "@/common/lib/format/format-instant";
-import { DatastoreMetricsSkeleton } from "@/common/components/route-skeletons";
+import { DatastoreMetricsSkeleton } from "@/features/metrics/components/datastore-metrics-skeleton";
 import { useDatastoreMetrics } from "@/features/metrics/hooks/use-datastore-metrics";
 import { useMetricsRetentionBound } from "@/features/metrics/hooks/use-metrics-retention";
 import { useMetrics } from "@/features/metrics/hooks/use-metrics";

@@ -490,7 +490,7 @@ export const ROUTE_SKELETON_MANIFEST = {
     kind: "render",
     owner: "routes/databases.$databaseId.metrics.tsx",
     shape: "database-metrics",
-    regions: ["datastore-metrics", "insights"],
+    sections: "features/metrics/lib/datastore-metrics-sections.ts",
   },
   "/databases/$databaseId/plan": {
     kind: "render",

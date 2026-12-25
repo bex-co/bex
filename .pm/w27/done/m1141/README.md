@@ -77,4 +77,4 @@ The tests found frames that did not match, and these changed with the move:
 
 One frame cannot match: a Free service whose caller may not open a shell shows Render's refusal in place of the sample terminal, and the frame does not know the decision.
 
-**Render parity:** REST, GraphQL and MCP did not change, and no ADR018 row describes these frames. A Postgres's Metrics frame lacks the event timeline its page opens with, which was so before: [w27/011](../../011.md).
+**Render parity:** REST, GraphQL and MCP did not change, and no ADR018 row describes these frames. A Postgres's Metrics frame lacks the event timeline its page opens with, which was so before: [w27/011](../011.md).

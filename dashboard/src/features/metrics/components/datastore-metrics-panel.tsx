@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { ArrowUpCircle, PanelRight } from "lucide-react";
 import { PaywallBanner } from "@/common/components/billing-paywall";
+import { PageSections } from "@/common/components/page-sections";
 import { PaidBadge } from "@/common/components/paid-badge";
 import { Button } from "@/common/components/ui/button";
 import {
@@ -82,6 +83,7 @@ import {
   DATABASE_CHARTS,
   type DatabaseChartId,
 } from "@/features/metrics/lib/database-charts";
+import { DATASTORE_METRICS_SECTIONS } from "@/features/metrics/lib/datastore-metrics-sections";
 import { usePaymentMethodRemoved } from "@/features/usage/hooks/use-payment-method-removed";
 
 /** A chart's hue for its i-th series. */
@@ -1140,7 +1142,10 @@ function DatastoreMetrics({
         {/* A wrapping row, not the header's action slot: an applied custom
             range widens the trigger and adds its Edit button, which the
             header's fixed column cannot hold at phone width. */}
-        <div className="flex flex-wrap items-center gap-3">
+        <div
+          data-page-section="metrics-range"
+          className="flex flex-wrap items-center gap-3"
+        >
           <RangeSelect
             range={range}
             onRangeChange={setRange}
@@ -1204,9 +1209,17 @@ function DatastoreMetrics({
           // The charts beside Render's event timeline: a panel at their
           // right, or below 768 pixels an overlay at the screen's right.
           <div ref={measureTimeline} className="flex gap-6">
-            <div className="min-w-0 flex-1 space-y-6">{charts}</div>
+            <div
+              data-page-section="charts"
+              className="min-w-0 flex-1 space-y-6"
+            >
+              {charts}
+            </div>
             {timelineOpen && (
-              <div className={eventTimelineFrameClass(timelineOverlay)}>
+              <div
+                data-page-section="event-timeline"
+                className={eventTimelineFrameClass(timelineOverlay)}
+              >
                 <EventTimelinePanel
                   markers={markers ?? []}
                   loading={eventsLoading}
@@ -1260,14 +1273,21 @@ function DatastoreMetrics({
     <ChartZoomContext value={zoom}>
       <ChartEventSelectionContext value={isDatabase ? selection : null}>
         <div className="space-y-6">
-          <MetricsStreamBanner />
-          {panel}
-          <DatastoreNetworkMetricsCard
-            resource={resource}
-            window={live}
-            markers={markers}
+          <PageSections
+            sections={DATASTORE_METRICS_SECTIONS}
+            draw={{
+              "stream-banner": <MetricsStreamBanner />,
+              "datastore-metrics": panel,
+              "network-metrics": (
+                <DatastoreNetworkMetricsCard
+                  resource={resource}
+                  window={live}
+                  markers={markers}
+                />
+              ),
+              "stream-footer": <MetricsStreamFooter />,
+            }}
           />
-          <MetricsStreamFooter />
         </div>
       </ChartEventSelectionContext>
     </ChartZoomContext>
