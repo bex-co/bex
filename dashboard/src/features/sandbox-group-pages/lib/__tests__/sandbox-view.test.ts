@@ -341,6 +341,22 @@ describe("a suspended sandbox's cause (w8-routine/m992)", () => {
         300,
       ),
     ).toBeNull();
+    // A resume a person asked for through the CLI, which left the sandbox
+    // suspended, did not suspend it: its person and source are no cause.
+    expect(
+      suspendCause(
+        [
+          lifecycle({
+            lifecycleType: "RESUMING",
+            trigger: "CONNECTION",
+            source: "CLI",
+            user: ada,
+          }),
+          lifecycle({ trigger: "IDLE_TIMEOUT" }),
+        ],
+        300,
+      ),
+    ).toBeNull();
     expect(suspendCause([], 300)).toBeNull();
   });
 
