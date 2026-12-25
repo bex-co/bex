@@ -262,7 +262,7 @@ jobs:
           scripts/s3-contract.sh
           scripts/ops/request-logs-liveness.sh
           scripts/ops/cluster-diagnose.sh scripts/ops/cluster-diagnose.test.sh
-          scripts/ops/disk-snapshot-drill.sh scripts/ops/container-policy-drill.sh
+          scripts/ops/disk-snapshot-drill.sh
           scripts/ops/lib/canary-api.sh scripts/ops/tenant-view-liveness.sh scripts/ops/tenant-view-liveness.test.sh
           scripts/lib/verify-bootstrap-secret.sh scripts/verify-bootstrap-secret.test.sh
           scripts/cli-release-staleness.sh scripts/cli-release-staleness.test.sh

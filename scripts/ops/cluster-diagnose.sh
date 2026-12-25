@@ -7,7 +7,7 @@
 #   KUBECONFIG=/tmp/bex-app.kubeconfig bash scripts/ops/cluster-diagnose.sh srv-<20 chars>
 #       full detail, for an operator's own terminal
 #   bash scripts/ops/cluster-diagnose.sh srv-<20 chars> --public-log
-#       what .github/workflows/cluster-diagnose.yml prints: counts, phases,
+#       a view safe for a public log: counts, phases,
 #       reasons, readiness and allocation, with tenant namespaces, pod and
 #       service names, node names and addresses as keyed hashes and tenant
 #       event text left out (scripts/ops/lib/cluster_diagnose_public.py)
