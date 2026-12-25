@@ -441,9 +441,6 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/usage/*` | `/usage` → `/billing`; `usage_.$invoiceId.view.$` (Billing nav selects on `/usage/*`) | matched | w3-routine/149: bare `/usage` keeps its redirect shim to `/billing` (`routes/usage.tsx`), `/usage/<id>/view/*` opens the month's usage detail, and Billing stays selected in `nav-active.ts` |
 | `/usage/:param/view` | `/usage/$invoiceId/view/$` | matched | `routes/usage_.$invoiceId.view.$.tsx` (`InvoiceViewPage`, w3-routine/149): finalized month usage detail ("Usage for <Month Year>"), linked from each row of `InvoiceHistoryCard` on `/billing`, with overdue banner, CSV/PDF download dropdown, and `PageNotFound` → `/billing#invoice-history` when missing |
 | `/usage/:param/view/*` | `/usage/$invoiceId/view/$` | matched | `routes/usage_.$invoiceId.view.$.tsx` (w3-routine/149): serves any sub-path beneath `/usage/<id>/view`, as Render's `/usage/:id/view/*` does |
-| `/user` | — | n/a | a request path pattern in the "Path examples" tooltip of a sandbox group's credential rule form (`sandbox_brokered_credentials`), not a dashboard page (w22/113) |
-| `/users/**/repos` | — | n/a | a request path pattern in the "Path examples" tooltip of a sandbox group's credential rule form (`sandbox_brokered_credentials`), not a dashboard page (w22/113) |
-| `/users/*/repos` | — | n/a | a request path pattern in the "Path examples" tooltip of a sandbox group's credential rule form (`sandbox_brokered_credentials`), not a dashboard page (w22/113) |
 | `/verify-email` | — | n/a | reached only from Render's own sign-in flow and account emails; bex's are its own (`/auth/*`, ADR012) |
 | `/verify-email-next` | — | n/a | Render's second variant of its sign-in pages (`auth_variant: next`), an experiment beside the classic path's row |
 | `/verify-otp` | — | n/a | reached only from Render's own sign-in flow and account emails; bex's are its own (`/auth/*`, ADR012) |
