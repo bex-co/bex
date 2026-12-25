@@ -218,6 +218,16 @@ func (s *Service) mcpArguments(own LogQuery, ownErr error) func() (LogQuery, err
 	}
 }
 
+// listsSplit is f with each value of its list filters split at its commas,
+// as Render's tools read them: they send each value to the REST read as one
+// value (render-mcp-server pkg/logs/tools.go), which splits it (w6/399).
+func (f logFilters) listsSplit() logFilters {
+	for _, values := range []*[]string{&f.Resource, &f.Sandbox, &f.Level, &f.Type, &f.Instance, &f.Host, &f.StatusCode, &f.Method, &f.Path, &f.Build, &f.Text} {
+		*values = splitAtCommas(*values)
+	}
+	return f
+}
+
 // namesNoResource reports a call that sends no resource and names none of
 // the project scope bex reads in its place, which Render's handler refuses
 // itself (errNoLogResource). A resource array that is sent reaches the read,
@@ -256,6 +266,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			mcputil.PropEnum("textMode", TextModeRaw, TextModeDisplay),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listLogsArgs) (*mcp.CallToolResult, renderLogList, error) {
+		in.logFilters = in.listsSplit()
 		if in.namesNoResource() {
 			return nil, renderLogList{}, errNoLogResource
 		}
@@ -294,6 +305,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			mcputil.PropEnum("textMode", TextModeRaw, TextModeDisplay),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listLogLabelValuesArgs) (*mcp.CallToolResult, any, error) {
+		in.logFilters = in.listsSplit()
 		if in.namesNoResource() {
 			return nil, nil, errNoLogResource
 		}

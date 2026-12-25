@@ -27,6 +27,8 @@ import (
 	"testing"
 	"time"
 
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/logs"
 )
@@ -51,15 +53,35 @@ import (
 // alone. bex's store is a Loki that records what each read asks of it, so a
 // blank's reading is the store reads of the request that reads alike.
 // GraphQL and MCP read a blank alike.
-func TestRenderLogReadsReadABlankFilterValueAsRendersDo(t *testing.T) {
-	const instanceID = "srv-1-abcde"
-	app := eventsApp()
-	var mu sync.Mutex
-	var storeReads []string
+// logReadProbe serves the composed server against a Loki that records what
+// each read asks of it and answers no line, so two requests that read alike
+// make the same store reads.
+type logReadProbe struct {
+	t   *testing.T
+	h   http.Handler
+	srv *Server
+	// now ends the hour every read names, window as REST's query.
+	now    time.Time
+	window string
+	mu     sync.Mutex
+	asks   []string
+}
+
+// logReading is a read's status, body and the store reads it made.
+type logReading struct {
+	status int
+	body   string
+	store  []string
+}
+
+func newLogReadProbe(t *testing.T, apps ...client.Object) *logReadProbe {
+	t.Helper()
+	p := &logReadProbe{t: t, now: currentHour()}
+	p.window = "&startTime=" + p.now.Add(-time.Hour).Format(time.RFC3339) + "&endTime=" + p.now.Format(time.RFC3339)
 	loki := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		storeReads = append(storeReads, r.URL.Path+" "+r.URL.Query().Get("query"))
-		mu.Unlock()
+		p.mu.Lock()
+		p.asks = append(p.asks, r.URL.Path+" "+r.URL.Query().Get("query"))
+		p.mu.Unlock()
 		if strings.Contains(r.URL.Path, "/label/") {
 			_, _ = w.Write([]byte(`{"status":"success","data":[]}`))
 			return
@@ -67,42 +89,84 @@ func TestRenderLogReadsReadABlankFilterValueAsRendersDo(t *testing.T) {
 		_, _ = w.Write([]byte(`{"status":"success","data":{"resultType":"streams","result":[]}}`))
 	}))
 	t.Cleanup(loki.Close)
-	h, srv := serverWith(t, &core.Base{Client: fakeClient(app), Namespace: "default", Authz: &fakeChecker{allow: true}, Plans: proPlan()}, Deps{
+	p.h, p.srv = serverWith(t, &core.Base{Client: fakeClient(apps...), Namespace: "default", Authz: &fakeChecker{allow: true}, Plans: proPlan()}, Deps{
 		LogHistory:     logs.NewLokiSource(loki.URL, loki.Client()),
 		LogLabelValues: logs.NewLokiLabelValuesSource(loki.URL, loki.Client()),
 		PodLogsFollow: func(ctx context.Context, _, _, _ string, _ time.Time) (io.ReadCloser, error) {
 			return io.NopCloser(strings.NewReader("")), nil
 		},
 	})
-	// reading is a read's status, body and the store reads it made.
-	type reading struct {
-		status int
-		body   string
-		store  []string
+	return p
+}
+
+func (p *logReadProbe) observe(serve func() (int, string)) logReading {
+	p.t.Helper()
+	p.mu.Lock()
+	p.asks = nil
+	p.mu.Unlock()
+	status, body := serve()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	// A read asks the store concurrently, and a text scan may ask a window
+	// more than once: the reading is the set of asks.
+	store := slices.Clone(p.asks)
+	slices.Sort(store)
+	return logReading{status, body, slices.Compact(store)}
+}
+
+// read is a REST GET of path.
+func (p *logReadProbe) read(path string) logReading {
+	p.t.Helper()
+	return p.observe(func() (int, string) {
+		rec := do(p.t, p.h, http.MethodGet, path, testToken, "")
+		return rec.Code, strings.TrimSpace(rec.Body.String())
+	})
+}
+
+// tail opens /v1/logs/subscribe?query over SSE for a moment.
+func (p *logReadProbe) tail(query string) (int, string) {
+	p.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	req := httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?"+query, nil).WithContext(ctx)
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	req.Header.Set("Accept", "text/event-stream")
+	rec := httptest.NewRecorder()
+	p.h.ServeHTTP(rec, req)
+	return rec.Code, rec.Body.String()
+}
+
+// gql is GraphQL's logs read of srv-1 over the window, args appended.
+func (p *logReadProbe) gql(args string) logReading {
+	p.t.Helper()
+	return p.observe(func() (int, string) {
+		rec := do(p.t, p.h, http.MethodPost, "/graphql", testToken, `{"query":"{ logs(resource:\"srv-1\", startTime:\"`+p.now.Add(-time.Hour).Format(time.RFC3339)+`\", endTime:\"`+p.now.Format(time.RFC3339)+`\"`+args+`){ logs { message } } }"}`)
+		return rec.Code, rec.Body.String()
+	})
+}
+
+// mcp is MCP's list_logs over the window, of srv-1 unless args names a
+// resource.
+func (p *logReadProbe) mcp(args map[string]any) logReading {
+	p.t.Helper()
+	if _, ok := args["resource"]; !ok {
+		args["resource"] = []string{"srv-1"}
 	}
-	observe := func(serve func() (int, string)) reading {
-		t.Helper()
-		mu.Lock()
-		storeReads = nil
-		mu.Unlock()
-		status, body := serve()
-		mu.Lock()
-		defer mu.Unlock()
-		// A read asks the store concurrently, and a text scan may ask a
-		// window more than once: the reading is the set of asks.
-		store := slices.Clone(storeReads)
-		slices.Sort(store)
-		return reading{status, body, slices.Compact(store)}
-	}
-	read := func(path string) reading {
-		t.Helper()
-		return observe(func() (int, string) {
-			rec := do(t, h, http.MethodGet, path, testToken, "")
-			return rec.Code, strings.TrimSpace(rec.Body.String())
-		})
-	}
-	now := currentHour()
-	window := "&startTime=" + now.Add(-time.Hour).Format(time.RFC3339) + "&endTime=" + now.Format(time.RFC3339)
+	args["startTime"] = p.now.Add(-time.Hour).Format(time.RFC3339)
+	args["endTime"] = p.now.Format(time.RFC3339)
+	return p.observe(func() (int, string) {
+		res := mcpCall(p.t, p.srv, core.Identity{Subject: "client-1", Method: "api_key"}, "list_logs", args)
+		if res.IsError {
+			return http.StatusBadRequest, mcpText(res)
+		}
+		return http.StatusOK, mcpText(res)
+	})
+}
+
+func TestRenderLogReadsReadABlankFilterValueAsRendersDo(t *testing.T) {
+	const instanceID = "srv-1-abcde"
+	p := newLogReadProbe(t, eventsApp())
+	read, window := p.read, p.window
 	for _, path := range []string{"/v1/logs?", "/v1/logs/values?label=type&"} {
 		path += "ownerId=tea-a&resource=srv-1" + window
 		for blank, alike := range map[string]string{
@@ -159,16 +223,9 @@ func TestRenderLogReadsReadABlankFilterValueAsRendersDo(t *testing.T) {
 	// alone.
 	tail := func(query string) (int, string) {
 		t.Helper()
-		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-		defer cancel()
-		req := httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?ownerId=tea-a&resource=srv-1&"+query, nil).WithContext(ctx)
-		req.Header.Set("Authorization", "Bearer "+testToken)
-		req.Header.Set("Accept", "text/event-stream")
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		return rec.Code, rec.Body.String()
+		return p.tail("ownerId=tea-a&resource=srv-1&" + query)
 	}
-	for _, name := range renderLogArrayFilters {
+	for _, name := range logs.RenderListFilters {
 		if name == "resource" {
 			continue
 		}
@@ -182,33 +239,13 @@ func TestRenderLogReadsReadABlankFilterValueAsRendersDo(t *testing.T) {
 		t.Errorf("GET /logs/subscribe?instance=&instance=bogus = %d %s, want 400 invalid instance ID bogus", status, body)
 	}
 
-	gql := func(args string) reading {
-		t.Helper()
-		return observe(func() (int, string) {
-			rec := do(t, h, http.MethodPost, "/graphql", testToken, `{"query":"{ logs(resource:\"srv-1\", startTime:\"`+now.Add(-time.Hour).Format(time.RFC3339)+`\", endTime:\"`+now.Format(time.RFC3339)+`\"`+args+`){ logs { message } } }"}`)
-			return rec.Code, rec.Body.String()
-		})
-	}
-	caller := core.Identity{Subject: "client-1", Method: "api_key"}
-	mcpRead := func(args map[string]any) reading {
-		t.Helper()
-		args["resource"] = []string{"srv-1"}
-		args["startTime"] = now.Add(-time.Hour).Format(time.RFC3339)
-		args["endTime"] = now.Format(time.RFC3339)
-		return observe(func() (int, string) {
-			res := mcpCall(t, srv, caller, "list_logs", args)
-			if res.IsError {
-				return http.StatusBadRequest, mcpText(res)
-			}
-			return http.StatusOK, mcpText(res)
-		})
-	}
+	gql, mcpRead := p.gql, p.mcp
 	// GraphQL takes one type: the lines that name no build are REST's
 	// app and request lines.
 	appAndRequest := read("/v1/logs?ownerId=tea-a&resource=srv-1&type=app&type=request" + window)
 	for _, tc := range []struct {
 		name      string
-		got, want reading
+		got, want logReading
 	}{
 		{"GraphQL level:[\"\"]", gql(`, level:[\"\"]`), gql(``)},
 		{"GraphQL level:[\"\",\"debug\"]", gql(`, level:[\"\", \"debug\"]`), gql(`, level:[\"debug\"]`)},

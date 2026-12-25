@@ -406,27 +406,39 @@ func logListResult(page logPage) map[string]any {
 func scopeQueryFromArgs(args map[string]any) LogQuery {
 	resource, _ := args["resource"].(string)
 	q := LogQuery{App: strings.TrimSpace(resource)} // trimmed, as REST and MCP read it (w37/m923)
-	if t, ok := args["type"].(string); ok {
-		q.Types = NormalizeTypes([]string{t})
+	if types, ok := gqlTypes(args); ok {
+		q.Types = NormalizeTypes(types)
 	}
 	// Deploy rides alongside only where the caller sets it (the logs
 	// resolver, before its resolve — Keep reads it); the values resolver
 	// never sets it, as before.
 	if s, ok := args["text"].(string); ok {
-		q.Search = []string{s}
+		q.Search = splitAtCommas([]string{s})
 	}
 	q.TextMode, _ = args["textMode"].(string) // vetted by LogQuery.validate
 	// A direction other than forward reads the default, as on REST (w6/364).
 	q.Direction, _ = args["direction"].(string)
-	q.Level = gqlutil.StringList(args["level"])
-	q.Instance = gqlutil.StringList(args["instance"])
-	q.Host = gqlutil.StringList(args["host"])
-	q.StatusCode = gqlutil.StringList(args["statusCode"])
-	q.Method = gqlutil.StringList(args["method"])
-	q.Path = gqlutil.StringList(args["path"])
-	q.Build = gqlutil.StringList(args["build"])
-	q.Sandbox = gqlutil.StringList(args["sandbox"])
+	// Each value split at its commas, as REST and MCP split theirs (w6/399).
+	list := func(name string) []string { return splitAtCommas(gqlutil.StringList(args[name])) }
+	q.Level = list("level")
+	q.Instance = list("instance")
+	q.Host = list("host")
+	q.StatusCode = list("statusCode")
+	q.Method = list("method")
+	q.Path = list("path")
+	q.Build = list("build")
+	q.Sandbox = list("sandbox")
 	return q.withBlankValuesRead()
+}
+
+// gqlTypes is the GraphQL `type` argument as the types it names: one value
+// split at its commas, as REST and MCP split each of theirs (w6/399).
+func gqlTypes(args map[string]any) ([]string, bool) {
+	t, ok := args["type"].(string)
+	if !ok {
+		return nil, false
+	}
+	return splitAtCommas([]string{t}), true
 }
 
 // logQueryFromArgs maps the GraphQL filter args onto a LogQuery: a type is
@@ -436,8 +448,8 @@ func scopeQueryFromArgs(args map[string]any) LogQuery {
 // first, as before.
 func logQueryFromArgs(args map[string]any) (LogQuery, error) {
 	q := scopeQueryFromArgs(args)
-	if t, ok := args["type"].(string); ok {
-		q.setTypes([]string{t}, []string{q.App})
+	if types, ok := gqlTypes(args); ok {
+		q.setTypes(types, []string{q.App})
 	}
 	since, end, err := core.ParseTimeWindowArg(gqlutil.StrPtr(args, "startTime"), gqlutil.StrPtr(args, "endTime"))
 	if err != nil {

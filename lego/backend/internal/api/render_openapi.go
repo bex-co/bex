@@ -175,16 +175,9 @@ var renderOpenQueryCompatibility = map[string][]string{
 // and every other filter's blank reads as though it were absent
 // (logs.LogQuery.withBlankValuesRead).
 var renderEmptyQueryCompatibility = map[string][]string{
-	"list-logs":        renderLogArrayFilters,
-	"list-logs-values": renderLogArrayFilters,
-	"subscribe-logs":   renderLogArrayFilters,
-}
-
-// renderLogArrayFilters are the array query parameters Render's three log
-// reads declare.
-var renderLogArrayFilters = []string{
-	"resource", "instance", "host", "statusCode", "method", "task", "taskRun",
-	"sandbox", "build", "level", "type", "text", "path",
+	"list-logs":        logs.RenderListFilters,
+	"list-logs-values": logs.RenderListFilters,
+	"subscribe-logs":   logs.RenderListFilters,
 }
 
 // renderLiveQueryRefusals names query parameters the pinned document declares

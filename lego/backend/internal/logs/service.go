@@ -1213,6 +1213,26 @@ func (q LogQuery) withBlankValuesRead() LogQuery {
 	return q
 }
 
+// splitAtCommas is values with each one split at its commas, for the three
+// surfaces' parse of a list filter alike: Render's log reads split every value
+// of every list filter so, an encoded comma too, and read the parts as values
+// sent one by one (read live 2026-12-25 on the reference account's web
+// services, w6/399). A part keeps its spaces (`level=warning, info` reads the
+// warning lines alone), a blank part reads as a blank value does
+// (withBlankValuesRead), and a comma in a text term, a path, a `*` pattern
+// or a `/…/` regex splits it too: `text=/a{1,3}/` reads as the literals
+// `/a{1` and `3}/`.
+func splitAtCommas(values []string) []string {
+	if !slices.ContainsFunc(values, func(v string) bool { return strings.Contains(v, ",") }) {
+		return values
+	}
+	out := make([]string, 0, len(values)+1)
+	for _, v := range values {
+		out = append(out, strings.Split(v, ",")...)
+	}
+	return out
+}
+
 // nonBlank is values without the blank ones, nil when none is left.
 func nonBlank(values []string) []string {
 	if !slices.Contains(values, "") {

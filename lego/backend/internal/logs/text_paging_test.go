@@ -95,9 +95,12 @@ func TestTextUnionSurvivesPartialHistoryContinuation(t *testing.T) {
 	}
 }
 
-func TestGraphQLTextRemainsOneLiteralSubstring(t *testing.T) {
+// A GraphQL text is split at its commas as REST's and MCP's are, so the
+// dashboard's history reads what its REST tail does (w6/399): `a,b` reads
+// the lines holding a or b, the one holding `A,B` among them.
+func TestGraphQLTextSplitsAtCommasAsRESTDoes(t *testing.T) {
 	svc := newService(map[string][]string{"web-1": {
-		"2026-07-05T00:00:01Z A,B literal", "2026-07-05T00:00:02Z A alone", "2026-07-05T00:00:03Z B alone",
+		"2026-07-05T00:00:01Z A,B literal", "2026-07-05T00:00:02Z A alone", "2026-07-05T00:00:03Z B alone", "2026-07-05T00:00:04Z neither",
 	}}, sampleApp("web"), podFor("web", "web-1"))
 	schema, err := gqlSchema(svc)
 	if err != nil {
@@ -112,7 +115,12 @@ func TestGraphQLTextRemainsOneLiteralSubstring(t *testing.T) {
 	if err := json.Unmarshal(raw, &page); err != nil {
 		t.Fatal(err)
 	}
-	if len(page.Logs) != 1 || page.Logs[0].Message != "A,B literal" {
-		t.Fatalf("scalar text unexpectedly split into OR terms: %+v", page)
+	var got []string
+	for _, line := range page.Logs {
+		got = append(got, line.Message)
+	}
+	slices.Sort(got)
+	if want := []string{"A alone", "A,B literal", "B alone"}; !slices.Equal(got, want) {
+		t.Fatalf("text:\"a,b\" read %q, want %q", got, want)
 	}
 }

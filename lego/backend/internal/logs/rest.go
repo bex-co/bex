@@ -226,7 +226,7 @@ func CheckRESTLabel(v url.Values) error {
 // values one label takes among the logs the same filter set selects. Render
 // returns a bare JSON string array, and so does bex.
 func (s *Service) logsValues(r *http.Request) (any, error) {
-	v := r.URL.Query()
+	v := restLogValues(r)
 	ctx := core.WithRequestMemo(core.WithWorkspace(core.WithAuditVerb(r.Context(), AuditVerbLogLabelValues), v.Get("ownerId")))
 	resolved, q, err := s.openLogRead(ctx, logRead{
 		scope:   scopeRequestFromValues(v),
@@ -353,7 +353,7 @@ func inResourcesWorkspace(ctx context.Context, resolved savedsearch.ResolvedScop
 // Postgres, Key Value, or a whole project/environment, matching Render's
 // resource/project/environment/region contract.
 func (s *Service) logsQuery(r *http.Request) (any, error) {
-	v := r.URL.Query()
+	v := restLogValues(r)
 	// Render's `resource` / `project` resolve to a bounded set of resource ids;
 	// queryLogPage merges each resource's lines, then sorts and caps. QueryLogs
 	// gets the query as parsed, and the verb judges and normalizes it.
@@ -402,7 +402,7 @@ func (s *Service) logsSubscribe(w http.ResponseWriter, r *http.Request) {
 	}
 	baseCtx := core.WithWorkspace(core.WithAuditVerb(r.Context(), AuditVerbFollowLogs), r.URL.Query().Get("ownerId"))
 	r = r.WithContext(baseCtx)
-	v := r.URL.Query()
+	v := restLogValues(r)
 	if v.Has("project") && v.Has("filterDocument") {
 		s.projectSubscribe(w, r)
 		return
@@ -649,7 +649,7 @@ func resumeTail(r *http.Request, q *LogQuery) {
 // and the whole tail holds one subscription slot; followProject re-resolves
 // the scope while it runs.
 func (s *Service) projectSubscribe(w http.ResponseWriter, r *http.Request) {
-	v := r.URL.Query()
+	v := restLogValues(r)
 	if v.Has("resource") {
 		core.WriteErr(w, fmt.Errorf("%w: a subscription takes exactly one of resource and project", core.ErrBadRequest))
 		return
@@ -1291,6 +1291,27 @@ var unsupportedLogFilters = []struct{ name, reason string }{
 	{"taskRun", "bex runs no Render Workflows, so no log belongs to a task run"},
 }
 
+// RenderListFilters are the list (array) query parameters Render's three log
+// reads declare.
+var RenderListFilters = []string{
+	"resource", "instance", "host", "statusCode", "method", "task", "taskRun",
+	"sandbox", "build", "level", "type", "text", "path",
+}
+
+// restLogValues is a REST log read's query with each value of a list filter
+// split at its commas (splitAtCommas), as Render's three reads split them
+// (w6/399). The three handlers read their query through it alone, so the
+// scope, the filters and the refusals all see the same parts.
+func restLogValues(r *http.Request) url.Values {
+	v := r.URL.Query()
+	for _, name := range RenderListFilters {
+		if values, ok := v[name]; ok {
+			v[name] = splitAtCommas(values)
+		}
+	}
+	return v
+}
+
 // parseLogParams maps Render's logs query string onto a ScopeRequest + a LogQuery.
 // Every filter Render documents (level/instance/host/statusCode/method/path/
 // build/sandbox, repeatable; project/environment/region/resource) is parsed into the
@@ -1301,7 +1322,7 @@ var unsupportedLogFilters = []struct{ name, reason string }{
 // Shared by /v1/logs, /v1/logs/values and /v1/logs/subscribe so the three agree
 // on what a filter means.
 func parseLogParams(r *http.Request) (savedsearch.ScopeRequest, LogQuery, error) {
-	v := r.URL.Query()
+	v := restLogValues(r)
 	if err := refuseUnsupportedLogFilters(v); err != nil {
 		return savedsearch.ScopeRequest{}, LogQuery{}, err
 	}
