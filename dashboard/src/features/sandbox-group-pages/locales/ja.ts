@@ -136,6 +136,8 @@ const ja: Record<string, string> = {
     "シェルが制限時間に達しました。作業を続けるには新しいシェルを開始してください。",
   "sandboxGroupPages.shellEndUnverified":
     "アクセスを再確認できなかったため、シェルを閉じました。もう一度試すには新しいシェルを開始してください。",
+  "sandboxGroupPages.shellEndIdle":
+    "{duration} 操作がなかったため、サンドボックスを一時停止できるよう閉じました。",
   "sandboxGroupPages.shellLimited": "シェルへのアクセスは制限されています",
   "sandboxGroupPages.shellProtected": "保護された環境",
   "sandboxGroupPages.shellForbidden":

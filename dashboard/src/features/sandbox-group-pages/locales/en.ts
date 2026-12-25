@@ -487,6 +487,12 @@ const en: Record<string, TranslationEntry> = {
     description:
       "Shell end reason: the periodic access check could not complete",
   },
+  "sandboxGroupPages.shellEndIdle": {
+    message:
+      "Closed after {duration} without activity, so the sandbox can suspend.",
+    description:
+      "Shell end: the dashboard closed a shell that had no input or output for the sandbox's idle timeout; {duration} is that timeout (15m, 1h 30m), Render's words",
+  },
   "sandboxGroupPages.shellLimited": {
     message: "Shell access is limited",
     description: "Title when the caller may not open a shell, Render's words",

@@ -122,6 +122,8 @@ const zh: Record<string, string> = {
     "Shell 已达到时间上限。启动新的 Shell 以继续工作。",
   "sandboxGroupPages.shellEndUnverified":
     "无法重新核实你的访问权限，因此 Shell 已关闭。启动新的 Shell 以重试。",
+  "sandboxGroupPages.shellEndIdle":
+    "已在 {duration} 无活动后关闭，以便沙箱可以暂停。",
   "sandboxGroupPages.shellLimited": "Shell 访问受限",
   "sandboxGroupPages.shellProtected": "受保护的环境",
   "sandboxGroupPages.shellForbidden": "你没有在此沙箱中打开 Shell 的权限。",

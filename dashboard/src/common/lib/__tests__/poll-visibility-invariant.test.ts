@@ -26,7 +26,10 @@ import {
  * Anything else goes on ALLOWED with the reason. The Apollo default covers a
  * query this misses, and the guard pins it too.
  */
-const ALLOWED: Record<string, string> = {};
+const ALLOWED: Record<string, string> = {
+  "common/components/shell-terminal.tsx: setInterval ticks without checking skipPollWhenHidden()":
+    "the sandbox Shell's idle clock (w8-routine/504) sends no request, and a hidden tab is the forgotten one whose shell it closes so the sandbox can suspend",
+};
 
 const HIDDEN_CHECK =
   /\bskipPollWhenHidden\(\)|\bdocument\.hidden\b|\bdocument\.visibilityState\b/;

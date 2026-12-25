@@ -26,6 +26,8 @@ const ALLOWED: Record<string, string> = {
     "Render's floor between the Shell's re-reads of its instance list when the tab is shown again (w1/199); each needs the tab hidden and shown, so it is not a recurring request",
   "common/lib/shell-reconnect.ts: 30_000":
     "Render's cap on the wait between Shell reconnect tries, which its five tries (1 to 16 s) never reach; not a recurring request",
+  "common/components/shell-terminal.tsx: 30_000":
+    "Render's cadence for the sandbox Shell's idle clock (w8-routine/504), which reads the time of the last input or output; a local clock tick, no network",
   "test/theme-tokens.ts: 0031308":
     "the sRGB transfer function's threshold (0.0031308), not a time",
 };

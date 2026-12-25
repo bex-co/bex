@@ -130,6 +130,8 @@ const ko: Record<string, string> = {
     "셸이 시간 제한에 도달했습니다. 계속 작업하려면 새 셸을 시작하세요.",
   "sandboxGroupPages.shellEndUnverified":
     "액세스를 다시 확인할 수 없어 셸을 닫았습니다. 다시 시도하려면 새 셸을 시작하세요.",
+  "sandboxGroupPages.shellEndIdle":
+    "{duration} 동안 활동이 없어 샌드박스가 일시 중지될 수 있도록 닫았습니다.",
   "sandboxGroupPages.shellLimited": "셸 액세스가 제한됨",
   "sandboxGroupPages.shellProtected": "보호된 환경",
   "sandboxGroupPages.shellForbidden":

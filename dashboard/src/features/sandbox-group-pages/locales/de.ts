@@ -152,6 +152,8 @@ const de: Record<string, string> = {
     "Die Shell hat ihr Zeitlimit erreicht. Starte eine neue Shell, um weiterzuarbeiten.",
   "sandboxGroupPages.shellEndUnverified":
     "Dein Zugriff konnte nicht erneut geprüft werden, daher wurde die Shell geschlossen. Starte eine neue Shell, um es erneut zu versuchen.",
+  "sandboxGroupPages.shellEndIdle":
+    "Nach {duration} ohne Aktivität geschlossen, damit die Sandbox pausieren kann.",
   "sandboxGroupPages.shellLimited": "Shell-Zugriff ist eingeschränkt",
   "sandboxGroupPages.shellProtected": "Geschützte Umgebung",
   "sandboxGroupPages.shellForbidden":

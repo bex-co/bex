@@ -40,6 +40,7 @@ const SANDBOX_SHELL_COPY: ShellTerminalCopy = {
     timeout: "sandboxGroupPages.shellEndTimeout",
     unverified: "sandboxGroupPages.shellEndUnverified",
   },
+  idleClosed: "sandboxGroupPages.shellEndIdle",
 };
 
 /** The levels that deny a shell. Render's drawer opens the shell on
@@ -58,7 +59,9 @@ const DENIED: ReadonlySet<PermissionLevel> = new Set([
  * is limited" with its message. A suspended sandbox asks before it resumes,
  * as Render's "Resume and open shell" does; opening the shell resumes it
  * (bex-api's mint), as a command does. The shell runs where `sandboxes exec`
- * commands start, and holds the sandbox active while it is open.
+ * commands start, and holds the sandbox active while it is open. As on
+ * Render, it closes after the sandbox's idle timeout without input or output,
+ * so a forgotten tab lets the sandbox suspend (w8-routine/504).
  */
 export function SandboxShellTab({
   sandbox,
@@ -114,10 +117,21 @@ export function SandboxShellTab({
       </div>
     );
   }
-  return <SandboxShell sandboxId={sandbox.id} />;
+  return (
+    <SandboxShell
+      sandboxId={sandbox.id}
+      idleTimeoutSeconds={sandbox.idleTimeoutSeconds}
+    />
+  );
 }
 
-function SandboxShell({ sandboxId }: { sandboxId: string }) {
+function SandboxShell({
+  sandboxId,
+  idleTimeoutSeconds,
+}: {
+  sandboxId: string;
+  idleTimeoutSeconds: number | null;
+}) {
   const { t } = useTranslations();
   const [mutate] = useMutation(CreateSandboxShellSessionDocument);
   const mint = useCallback(async (): Promise<ShellTicket> => {
@@ -140,6 +154,7 @@ function SandboxShell({ sandboxId }: { sandboxId: string }) {
       mint={mint}
       mintErrorMessage={mintErrorMessage}
       copy={SANDBOX_SHELL_COPY}
+      idleTimeoutSeconds={idleTimeoutSeconds}
     />
   );
 }

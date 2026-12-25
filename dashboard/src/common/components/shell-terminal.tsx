@@ -80,7 +80,13 @@ export interface ShellTerminalCopy {
   startingDetail?: CopyKey;
   /** Takes `{elapsed}`. */
   stillStarting?: CopyKey;
+  /** Only a surface that passes `idleTimeoutSeconds` needs this. Takes
+   *  `{duration}`. */
+  idleClosed?: CopyKey;
 }
+
+/** How often the idle clock looks, as Render's sandbox Shell's does. */
+const IDLE_CHECK_MS = 30_000;
 
 /** A gateway → browser control frame (the gateway's `serverControl`). */
 interface ControlFrame {
@@ -166,6 +172,11 @@ const encoder = new TextEncoder();
  * holds the WebSocket, says so when the wait begins and every 30 seconds,
  * then opens the shell.
  *
+ * A surface with `copy.idleClosed` closes an open session that has had no
+ * input and no output for `idleTimeoutSeconds`, as Render's sandbox Shell
+ * does so the sandbox can suspend (w8-routine/504). The clock looks every
+ * 30 seconds and reads the timeout as it is then; none or 0 never closes it.
+ *
  * `mint` and `mintErrorMessage` are the surface's own; a new `mint` (another
  * target) opens a new session.
  */
@@ -174,6 +185,7 @@ export function ShellTerminal({
   mintErrorMessage,
   copy,
   onEnd,
+  idleTimeoutSeconds,
   fill = false,
 }: {
   mint: () => Promise<ShellTicket>;
@@ -182,12 +194,14 @@ export function ShellTerminal({
   /** Called with the reason the gateway gave for ending the session, or for
    *  not opening it. Never called for an end it gave no reason for. */
   onEnd?: (reason: string) => void;
+  idleTimeoutSeconds?: number | null;
   /** Fill the parent's height (a sheet) instead of a fixed 24rem. */
   fill?: boolean;
 }) {
   const { t, i18n } = useTranslations();
   const language = i18n.language;
   const ended = useEffectEvent((reason: string) => onEnd?.(reason));
+  const idleTimeout = useEffectEvent(() => idleTimeoutSeconds ?? 0);
   const containerRef = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState<Status>("connecting");
   const [detail, setDetail] = useState<string>("");
@@ -231,6 +245,9 @@ export function ShellTerminal({
     let finalized = false;
     // The target is starting: the gateway holds the WebSocket until it is up.
     let starting = false;
+    // When the session last had input or output, and the clock that looks.
+    let lastActivity = 0;
+    let idleClock: ReturnType<typeof setInterval> | undefined;
 
     const startingDetail = (elapsed?: number) =>
       elapsed && copy.stillStarting
@@ -285,10 +302,34 @@ export function ShellTerminal({
         );
       };
 
+      // A session that ended otherwise stops the clock at its next look.
+      const checkIdle = (idleClosed: CopyKey) => {
+        if (finalized || ws?.readyState !== WebSocket.OPEN) {
+          clearInterval(idleClock);
+          return;
+        }
+        const seconds = idleTimeout();
+        if (seconds <= 0 || Date.now() - lastActivity < seconds * 1000) return;
+        clearInterval(idleClock);
+        finalized = true;
+        ws.close();
+        setStatus("ended");
+        setDetail(
+          t(idleClosed, {
+            duration: formatDuration(seconds * 1000, language),
+          }),
+        );
+      };
+
       ws.onopen = () => {
         if (cancelled) return;
         if (!starting) setStatus("connected");
         sendResize();
+        lastActivity = Date.now();
+        const { idleClosed } = copy;
+        if (idleClosed) {
+          idleClock = setInterval(() => checkIdle(idleClosed), IDLE_CHECK_MS);
+        }
       };
       ws.onmessage = (event) => {
         if (!term) return;
@@ -296,6 +337,7 @@ export function ShellTerminal({
           handleControl(event.data);
           return;
         }
+        lastActivity = Date.now();
         term.write(new Uint8Array(event.data as ArrayBuffer));
       };
       ws.onclose = () => {
@@ -314,6 +356,7 @@ export function ShellTerminal({
       // JSON control frame. This matches the gateway's frame-type protocol.
       // Nothing is typed into a shell that has not opened yet.
       term.onData((data) => {
+        lastActivity = Date.now();
         if (ws?.readyState === WebSocket.OPEN && !starting) {
           ws.send(encoder.encode(data));
         }
@@ -352,6 +395,7 @@ export function ShellTerminal({
 
     return () => {
       cancelled = true;
+      clearInterval(idleClock);
       observer?.disconnect();
       ws?.close();
       term?.dispose();

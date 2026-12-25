@@ -174,6 +174,8 @@ const ru: Record<string, string> = {
     "Оболочка достигла ограничения по времени. Запустите новую оболочку, чтобы продолжить работу.",
   "sandboxGroupPages.shellEndUnverified":
     "Не удалось повторно проверить ваш доступ, поэтому оболочка закрылась. Запустите новую оболочку, чтобы повторить попытку.",
+  "sandboxGroupPages.shellEndIdle":
+    "Закрыто после {duration} без активности, чтобы песочница могла приостановиться.",
   "sandboxGroupPages.shellLimited": "Доступ к оболочке ограничен",
   "sandboxGroupPages.shellProtected": "Защищённое окружение",
   "sandboxGroupPages.shellForbidden":

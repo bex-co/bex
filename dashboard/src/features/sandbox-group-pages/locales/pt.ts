@@ -161,6 +161,8 @@ const pt: Record<string, string> = {
     "O shell atingiu o limite de tempo. Inicie um novo shell para continuar trabalhando.",
   "sandboxGroupPages.shellEndUnverified":
     "Não foi possível verificar seu acesso novamente, então o shell foi fechado. Inicie um novo shell para tentar de novo.",
+  "sandboxGroupPages.shellEndIdle":
+    "Fechado após {duration} sem atividade, para que o sandbox possa ser suspenso.",
   "sandboxGroupPages.shellLimited": "O acesso ao shell é limitado",
   "sandboxGroupPages.shellProtected": "Ambiente protegido",
   "sandboxGroupPages.shellForbidden":
