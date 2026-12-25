@@ -154,7 +154,7 @@ if bash "$root/scripts/ship-gates.sh" 2>/dev/null; then fail "a missing base ref
 # and a push without dashboard changes runs nothing.
 repo="$tmp/repo"
 mkdir -p "$repo/scripts" "$repo/dashboard" "$repo/docs" "$repo/.github/scripts" "$repo/.github/workflows" "$repo/lego/operator"
-cp "$root/scripts/ship-gates.sh" "$root/scripts/backend_gate.py" "$root/scripts/operator_gate.py" "$root/scripts/dashboard_test_selection.py" "$root/scripts/repo-artifact-guard.sh" "$root/scripts/ci_test_inputs.py" "$root/scripts/gitleaks.sh" "$root/scripts/manifest_flag_guard.py" "$root/scripts/migration_order_guard.py" "$root/scripts/pm-board-validate.py" "$root/scripts/pm_gates.py" "$root/scripts/pm_numbers.py" "$root/scripts/secret-argv-validate.sh" "$root/scripts/production-secrets.txt" "$root/scripts/workspace_id_guard.py" "$root/scripts/board_ref_guard.py" "$root/scripts/env-example-validate.sh" "$root/scripts/agent-context-budget.py" "$repo/scripts/"
+cp "$root/scripts/ship-gates.sh" "$root/scripts/backend_gate.py" "$root/scripts/operator_gate.py" "$root/scripts/dashboard_test_selection.py" "$root/scripts/repo-artifact-guard.sh" "$root/scripts/ci_test_inputs.py" "$root/scripts/gitleaks.sh" "$root/scripts/manifest_flag_guard.py" "$root/scripts/migration_order_guard.py" "$root/scripts/pm-board-validate.py" "$root/scripts/pm_gates.py" "$root/scripts/pm_numbers.py" "$root/scripts/secret-argv-validate.sh" "$root/scripts/production-secrets.txt" "$root/scripts/workspace_id_guard.py" "$root/scripts/ci_fix_overlap.py" "$root/scripts/board_ref_guard.py" "$root/scripts/env-example-validate.sh" "$root/scripts/agent-context-budget.py" "$repo/scripts/"
 cp "$root/scripts/docs-links-validate.sh" "$root/scripts/adr018-owners.py" "$root/scripts/render-ledger-owners.py" "$root/scripts/kind-kubeconfig-validate.sh" "$repo/scripts/"
 cp "$root/scripts/go_lint_gate.py" "$root/scripts/heavy_lock.py" "$root/scripts/envtest_procs.py" "$repo/scripts/"
 # The gate sources its ~/.local/toolchains lookup and docker isolation from scripts/lib/.
@@ -871,6 +871,15 @@ printf -- '- Drill workspace `tea-d0tenant000000000003` (disposable).\n' >>"$rep
 commit "w9 names a disposable workspace"
 gate HEAD~1 || fail "a disposable workspace id stopped the ship: $(cat "$tmp/err")"
 if grep -q "workspace_id_guard" "$tmp/err"; then fail "a marked disposable id warned: $(cat "$tmp/err")"; fi
+
+# The repeated CI fix (gate 28): a fix(ci) for a file main's own fix(ci) just
+# changed ships with a warning naming main's.
+echo one >"$repo/docs/pins.txt"
+commit "fix(ci): the first session's fix"
+echo two >>"$repo/docs/pins.txt"
+commit "fix(ci): the second session's fix"
+gate HEAD~1 || fail "a repeated CI fix stopped the ship: $(cat "$tmp/err")"
+grep -q "warning: main already has a CI fix in docs/pins.txt: .* fix(ci): the first session's fix" "$tmp/err" || fail "main's fix was not named: $(cat "$tmp/err")"
 
 # The .pm board gate (gate 12): a commit that adds a milestone number its own
 # workstream already uses or leaves a task with a mismatched id blocks before

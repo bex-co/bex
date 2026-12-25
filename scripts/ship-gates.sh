@@ -157,6 +157,10 @@
 #      nothing under mobile/ changed. CI bundles the apps after the push.
 #      Blocks: both red mobile mains between 2026-12-11 and 2026-12-23
 #      were stale generated types (5c0fed3358, 81e90a48bc).
+#  28. The push carries a fix(ci) commit for a file that another fix(ci) on
+#      <base> changed in the last 12 hours (scripts/ci_fix_overlap.py). A
+#      warning, never a stop: two sessions that see the same red main can fix
+#      it twice, and a rebase then keeps both.
 #
 # Gates 2, 3, 5, 6, 14, 15, 19, 20, 22, 24, 25, 26 and 27 and the gofmt check run in a detached worktree at HEAD,
 # never in the working tree: a gate run beside an edit in progress tested the
@@ -467,6 +471,8 @@ if [ -n "$(git diff --name-only "$base"...HEAD -- .pm lego/backend/cmd/api/start
 fi
 # Gate 13 warns only; the guard names each id itself.
 python3 -B scripts/workspace_id_guard.py "$base" HEAD || true
+# So does gate 28, on every run, the one after a lost push race included.
+python3 -B scripts/ci_fix_overlap.py "$base" HEAD || true
 
 # Gate 16: markdown this push changes is prettier-clean at HEAD, as docs.yml
 # checks every file after the push (eight red mains since 2026-10 were
