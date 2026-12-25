@@ -390,6 +390,52 @@ describe("serviceEventDetails", () => {
       expect(screen.getByText("Timed out after 600 seconds.")).toBeVisible();
     });
 
+    it("words a build-failed deploy's fallback by its build's exit, not an instance's (w6/396)", () => {
+      const reason = (nonZeroExit: number | null, id: string) => ({
+        __typename: "BuildDeployEndReason" as const,
+        buildFailed: { __typename: "BuildDeployEndReasonId" as const, id },
+        newBuild: null,
+        newDeploy: null,
+        canceledBy: null,
+        canceledWithApiKey: false,
+        failure: {
+          __typename: "FailureReason" as const,
+          earlyExit: null,
+          evicted: false,
+          evictionReason: null,
+          nonZeroExit,
+          timedOutSeconds: null,
+          oomKilled: null,
+        },
+      });
+      const exited = makeEvent("deploy_ended", {
+        deployId: "dep-build",
+        deployStatus: "failed",
+        reason: reason(1, "Exited with status 1"),
+      });
+      const { rerender } = render(
+        <SelectedEventHost event={exited} deployState={{ state: "idle" }} />,
+      );
+      expect(
+        screen.getByText("Exited with status 1 while building your code."),
+      ).toBeVisible();
+      expect(screen.queryByText(/instance's process/)).toBeNull();
+
+      const unknown = makeEvent("deploy_ended", {
+        deployId: "dep-build",
+        deployStatus: "failed",
+        reason: reason(null, "Cause of failure could not be determined"),
+      });
+      rerender(
+        <SelectedEventHost event={unknown} deployState={{ state: "idle" }} />,
+      );
+      expect(
+        screen.getByText(
+          "The build failed, and the cause of failure could not be determined.",
+        ),
+      ).toBeVisible();
+    });
+
     it("renders Canceled badge, disabled Rollback, and cancel reasons (user/API, superseded deploy, newBuild)", () => {
       const canceledByUser = makeEvent("deploy_ended", {
         deployId: "dep-c1",

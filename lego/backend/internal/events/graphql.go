@@ -247,7 +247,8 @@ var eventDetailsGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"branchTo":   gqlutil.StrField(func(d Details) any { return d.BranchTo }),
 		// cron_job_run_ended (w4/m114) and job_run_ended (w38/m1052): the run's
 		// crr- id (cron only), and the failed run's container exit status
-		// beside reasonCode non_zero_exit / oom_killed.
+		// beside reasonCode non_zero_exit / oom_killed; a failed build_ended's
+		// exit status, its reason.failure.nonZeroExit (w6/396).
 		"cronJobRunId": gqlutil.StrField(func(d Details) any { return d.CronJobRunID }),
 		"exitCode":     gqlutil.IntField(func(d Details) any { return d.ExitCode }),
 		// server_failed (w8/m158), cron_job_run_ended (w22/m848), and

@@ -1922,10 +1922,16 @@ const enMetrics: Record<string, TranslationEntry> = {
     description:
       "Fallback failure reason for a deploy that timed out; seconds is the timeout duration (w37/m1064)",
   },
-  "metrics.eventDetailBuildFailed": {
-    message: "Build {buildId} failed.",
+  "metrics.eventDetailBuildExited": {
+    message: "Exited with status {exitCode} while building your code.",
     description:
-      "Fallback failure reason when a deploy ended because a build failed; buildId is the build ID (w37/m1064)",
+      "Fallback failure reason when a deploy ended because its build exited non-zero; exitCode is the build's exit status (Render's wording, w6/396)",
+  },
+  "metrics.eventDetailBuildFailedUnknown": {
+    message:
+      "The build failed, and the cause of failure could not be determined.",
+    description:
+      "Fallback failure reason when a deploy ended because its build failed with no recorded exit status (w6/396)",
   },
   "metrics.eventDetailServerAvailableAbout": {
     message: "Recently failed instances are now reporting healthy.",

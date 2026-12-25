@@ -512,7 +512,8 @@ const esMetrics: Record<string, string> = {
     "Cancelado cuando comenzó la compilación {build}",
   "metrics.eventDetailDeployTimedOut":
     "Tiempo de espera agotado tras {seconds} segundos.",
-  "metrics.eventDetailBuildFailed": "La compilación {buildId} falló.",
+  "metrics.eventDetailBuildExited": "Finalizó con el estado {exitCode} al compilar tu código.",
+  "metrics.eventDetailBuildFailedUnknown": "La compilación falló y no se pudo determinar la causa.",
   "metrics.eventDetailServerAvailableAbout":
     "Las instancias que fallaron recientemente ahora informan un estado saludable.",
   "metrics.eventDetailViewAppLogs": "Ver logs de la app",

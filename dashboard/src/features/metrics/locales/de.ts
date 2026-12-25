@@ -478,7 +478,8 @@ const deMetrics: Record<string, string> = {
     "Abgebrochen, als Build {build} gestartet wurde",
   "metrics.eventDetailDeployTimedOut":
     "Zeitüberschreitung nach {seconds} Sekunden.",
-  "metrics.eventDetailBuildFailed": "Build {buildId} fehlgeschlagen.",
+  "metrics.eventDetailBuildExited": "Beim Erstellen Ihres Codes mit Status {exitCode} beendet.",
+  "metrics.eventDetailBuildFailedUnknown": "Der Build ist fehlgeschlagen; die Ursache konnte nicht ermittelt werden.",
   "metrics.eventDetailServerAvailableAbout":
     "Kürzlich ausgefallene Instanzen melden nun wieder einen gesunden Zustand.",
   "metrics.eventDetailViewAppLogs": "App-Logs ansehen",

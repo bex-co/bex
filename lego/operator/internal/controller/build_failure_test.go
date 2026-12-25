@@ -253,34 +253,42 @@ func TestABuildThatRanOutOfMemorySaysSo(t *testing.T) {
 	}
 }
 
-// The build's OOM rides status.buildRun beside its window, under the release
-// generation bex-api attributes it to, and the next build's window replaces
-// it.
-func TestStampBuildOOM(t *testing.T) {
+// The build's OOM and exit ride status.buildRun beside its window, under the
+// release generation bex-api attributes them to, and the next build's window
+// replaces them (w33/m590, w6/396).
+func TestStampBuildFailure(t *testing.T) {
 	start := time.Date(2026, 11, 23, 9, 0, 0, 0, time.UTC)
-	oom := build.Observation{OOMKilled: true, MemoryLimit: "8G"}
+	oom := build.Observation{OOMKilled: true, MemoryLimit: "8G", ExitCode: new(int32(137))}
 
 	app := &appv1alpha1.App{}
 	app.Status.ReleaseGeneration = 3
 	stampBuildRun(app, start, start.Add(time.Minute))
-	stampBuildOOM(app, oom)
-	if br := app.Status.BuildRun; br == nil || br.Generation != 3 || !br.OOMKilled || br.MemoryLimit != "8G" || br.StartedAt == "" {
-		t.Fatalf("BuildRun = %+v, want generation 3's window with its OOM", br)
+	stampBuildFailure(app, oom)
+	if br := app.Status.BuildRun; br == nil || br.Generation != 3 || !br.OOMKilled || br.MemoryLimit != "8G" || br.ExitCode == nil || *br.ExitCode != 137 || br.StartedAt == "" {
+		t.Fatalf("BuildRun = %+v, want generation 3's window with its OOM and exit 137", br)
 	}
 
 	// A window the Job never reported still records the OOM, and never on
 	// an earlier release's record.
 	app.Status.ReleaseGeneration = 4
 	stampBuildRun(app, time.Time{}, time.Time{})
-	stampBuildOOM(app, oom)
+	stampBuildFailure(app, oom)
 	if br := app.Status.BuildRun; br == nil || br.Generation != 4 || !br.OOMKilled || br.StartedAt != "" {
 		t.Fatalf("BuildRun = %+v, want generation 4's OOM alone", br)
 	}
 
+	// A build that exited records its exit alone.
 	app.Status.ReleaseGeneration = 5
 	stampBuildRun(app, start, start.Add(time.Minute))
-	stampBuildOOM(app, build.Observation{})
-	if br := app.Status.BuildRun; br == nil || br.OOMKilled || br.MemoryLimit != "" {
-		t.Fatalf("BuildRun = %+v, want the next build's window without the OOM", br)
+	stampBuildFailure(app, build.Observation{ExitCode: new(int32(2))})
+	if br := app.Status.BuildRun; br == nil || br.Generation != 5 || br.OOMKilled || br.ExitCode == nil || *br.ExitCode != 2 || br.StartedAt == "" {
+		t.Fatalf("BuildRun = %+v, want generation 5's window with exit 2", br)
+	}
+
+	app.Status.ReleaseGeneration = 6
+	stampBuildRun(app, start, start.Add(time.Minute))
+	stampBuildFailure(app, build.Observation{})
+	if br := app.Status.BuildRun; br == nil || br.OOMKilled || br.MemoryLimit != "" || br.ExitCode != nil {
+		t.Fatalf("BuildRun = %+v, want the next build's window without the OOM or an exit", br)
 	}
 }

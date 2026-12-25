@@ -2170,6 +2170,15 @@ type BuildRunStatus struct {
 	// +optional
 	// +kubebuilder:validation:MaxLength=32
 	MemoryLimit string `json:"memoryLimit,omitempty"`
+
+	// ExitCode is the non-zero exit status of a failed build (w6/396): the
+	// build command's or Dockerfile step's that BuildKit reports, 137 for a
+	// build the kernel killed for memory or bex stopped at its time limit,
+	// or another exit of the failing phase that is none of bex's reserved
+	// codes. Nil when the build recorded none. bex-api reports it as Render's
+	// build_ended and deploy_ended reason.failure.nonZeroExit.
+	// +optional
+	ExitCode *int32 `json:"exitCode,omitempty"`
 }
 
 // RegistryWaitStatus records a release waiting on an image registry that does

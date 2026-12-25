@@ -137,8 +137,8 @@ func platformFetchMessage(f build.PlatformFetch) string {
 // observed apart. A window the Job never reported writes nothing: bex-api
 // treats an absent window as "start unknown" and leaves the deploy row's
 // started_at honestly null rather than fabricating one at observation time.
-// Every stamp replaces the last, so a newer build clears what stampBuildOOM
-// recorded of an older one.
+// Every stamp replaces the last, so a newer build clears what
+// stampBuildFailure recorded of an older one.
 func stampBuildRun(app *appv1alpha1.App, start, finish time.Time) {
 	if start.IsZero() || finish.IsZero() {
 		return
@@ -155,17 +155,22 @@ func stampBuildRun(app *appv1alpha1.App, start, finish time.Time) {
 	}
 }
 
-// stampBuildOOM records on status.buildRun that the failed build ran out of
-// its memory limit (w33/m590), after stampBuildRun and in the same status
-// update, for bex-api's build_ended reason.failure.oomKilled. A build whose
-// window the Job never reported still records it, under its release
-// generation alone.
-func stampBuildOOM(app *appv1alpha1.App, obs build.Observation) {
-	if !obs.OOMKilled {
+// stampBuildFailure records on status.buildRun how the failed build ended,
+// after stampBuildRun and in the same status update: that it ran out of its
+// memory limit (w33/m590) and its exit status (w6/396), for bex-api's
+// build_ended and deploy_ended reason.failure.oomKilled and nonZeroExit. A
+// build whose window the Job never reported still records them, under its
+// release generation alone.
+func stampBuildFailure(app *appv1alpha1.App, obs build.Observation) {
+	if !obs.OOMKilled && obs.ExitCode == nil {
 		return
 	}
 	if run := app.Status.BuildRun; run == nil || run.Generation != releaseGeneration(app) {
 		app.Status.BuildRun = &appv1alpha1.BuildRunStatus{Generation: releaseGeneration(app)}
 	}
-	app.Status.BuildRun.OOMKilled, app.Status.BuildRun.MemoryLimit = true, obs.MemoryLimit
+	run := app.Status.BuildRun
+	run.ExitCode = obs.ExitCode
+	if obs.OOMKilled {
+		run.OOMKilled, run.MemoryLimit = true, obs.MemoryLimit
+	}
 }

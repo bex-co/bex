@@ -1976,7 +1976,7 @@ func (r *Reconciler) recordLifecycleFacts(ctx context.Context, d DesiredApp, ope
 	var facts []ServiceEventFact
 	if d.Repo != "" && !StaticRestoreRelease(cur, open.Generation) {
 		build := buildLifecycleFacts(open, newStatus, recordedBuildWindow(cur, open), releaseDispatchStart(cur, open))
-		build = withBuildOutOfMemory(build, cur, open.Generation)
+		build = withBuildFailure(build, cur, open.Generation)
 		facts = append(facts, withholdBuildEndedWhilePublishing(build, d.Type == appv1alpha1.TypeStaticSite, open, newStatus)...)
 	}
 	facts = append(facts, preDeployLifecycleFacts(open, cur)...)
@@ -2043,19 +2043,24 @@ func buildLifecycleFacts(open Deploy, newStatus string, observed *buildWindow, r
 	return facts
 }
 
-// withBuildOutOfMemory marks a failed build_ended fact with the operator's
-// record that the row's own release ran out of its build memory
-// (status.buildRun, w33/m590): reason code oom_killed, and the limit it ran
-// out of as the fact's message, which the events feed reports as Render's
-// reason.failure.oomKilled.memoryLimit. Another release's record marks
-// nothing.
-func withBuildOutOfMemory(facts []ServiceEventFact, app *appv1alpha1.App, generation int64) []ServiceEventFact {
+// withBuildFailure marks a failed build_ended fact with the operator's record
+// of how the row's own release's build ended (status.buildRun): its exit
+// status (w6/396), which the events feed reports as Render's
+// reason.failure.nonZeroExit, and that it ran out of its build memory
+// (w33/m590), reason code oom_killed with the limit it ran out of as the
+// fact's message, reported as reason.failure.oomKilled.memoryLimit. Another
+// release's record marks nothing.
+func withBuildFailure(facts []ServiceEventFact, app *appv1alpha1.App, generation int64) []ServiceEventFact {
 	run := app.Status.BuildRun
-	if run == nil || !run.OOMKilled || generation == 0 || run.Generation != generation {
+	if run == nil || generation == 0 || run.Generation != generation {
 		return facts
 	}
 	for i := range facts {
-		if facts[i].Type == EventFactBuildEnded && facts[i].Status == EventStatusFailed {
+		if facts[i].Type != EventFactBuildEnded || facts[i].Status != EventStatusFailed {
+			continue
+		}
+		facts[i].ExitCode = run.ExitCode
+		if run.OOMKilled {
 			facts[i].ReasonCode, facts[i].Message = EventReasonOOMKilled, run.MemoryLimit
 		}
 	}

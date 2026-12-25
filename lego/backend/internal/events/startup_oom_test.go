@@ -66,6 +66,19 @@ func TestDeployEndedOOMNamesThePlansMemoryLimit(t *testing.T) {
 	if f := ev.Details.EndReason.Failure; f == nil || f.OOMKilled != nil || ev.Details.MemoryLimit != "" {
 		t.Errorf("a crash reads %+v, want no memory limit", ev.Details)
 	}
+
+	// w6/396: a build that ran out of memory names its build's limit on its
+	// deploy's deploy_ended, as on its build_ended, never the plan's.
+	build := store.ServiceEventRow{Key: "dep-bld:ended", At: now, Source: store.EventSourceDeploy, Phase: store.EventPhaseEnded,
+		DeployID: "dep-bld", Status: store.DeployBuildFailed, End: store.DeployEnd{ExitCode: &exit, OOMKilled: true},
+		BuildMemoryLimit: "8G", DeployPlan: "free"}
+	listed, err = newService(&fakeStore{rows: []store.ServiceEventRow{build}}, app).List(t.Context(), "web", Filter{})
+	if err != nil || len(listed) != 1 {
+		t.Fatalf("List = %+v, %v", listed, err)
+	}
+	if got := limit(listed[0]); got != "8G" {
+		t.Errorf("a build's deploy_ended memoryLimit = %q, want the build's 8G", got)
+	}
 }
 
 // w5/m930 (w34-routine/399): an out-of-memory event names the limit of the

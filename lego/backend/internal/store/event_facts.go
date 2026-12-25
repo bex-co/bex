@@ -306,7 +306,8 @@ type ServiceEventFact struct {
 	Status string
 	// ExitCode is a cron_job_run_ended (w4/m114) or job_run_ended (w38/m1052)
 	// detail: a failed run's container exit status (with ReasonCode
-	// non_zero_exit or oom_killed). RunID is the run's public crr- id on both
+	// non_zero_exit or oom_killed), and a failed build_ended's exit status
+	// (w6/396, status.buildRun.exitCode). RunID is the run's public crr- id on both
 	// cron_job_run_started (w4/259) and cron_job_run_ended. MemoryLimit is the
 	// killed container's memory limit (e.g. "512Mi") on an OOM-killed
 	// cron_job_run_ended (w22/m848), job_run_ended (w38/m1052), or

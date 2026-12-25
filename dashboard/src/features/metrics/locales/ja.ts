@@ -451,7 +451,8 @@ const jaMetrics: Record<string, string> = {
   "metrics.eventDetailCanceledWhenBuildStarted":
     "ビルド {build} の開始時にキャンセル",
   "metrics.eventDetailDeployTimedOut": "{seconds} 秒後にタイムアウトしました。",
-  "metrics.eventDetailBuildFailed": "ビルド {buildId} が失敗しました。",
+  "metrics.eventDetailBuildExited": "コードのビルド中にステータス {exitCode} で終了しました。",
+  "metrics.eventDetailBuildFailedUnknown": "ビルドが失敗しました。失敗の原因を特定できませんでした。",
   "metrics.eventDetailServerAvailableAbout":
     "最近障害が発生したインスタンスは現在正常と報告されています。",
   "metrics.eventDetailViewAppLogs": "アプリログを表示",

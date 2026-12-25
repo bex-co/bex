@@ -136,6 +136,10 @@ error: failed to solve: process ` + process + verdict + `
 			if obs.FailedStep != nativePublishStep || obs.Tail != "Publish directory nope does not exist!" {
 				t.Errorf("FailedStep, Tail = %q, %q; want %q and Render's sentence", obs.FailedStep, obs.Tail, nativePublishStep)
 			}
+			// The check's exit is bex's, not a command's (w6/396).
+			if obs.ExitCode != nil {
+				t.Errorf("exit = %d, want none for the publish directory's failure", *obs.ExitCode)
+			}
 		})
 	}
 }

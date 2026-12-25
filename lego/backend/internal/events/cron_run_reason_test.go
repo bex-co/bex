@@ -94,8 +94,8 @@ func TestCronJobRunEndedCarriesRendersReasonObject(t *testing.T) {
 // Only cron run events carry a cronJobRunId and the cron run reason: another
 // event type never grows either from a fact row that happens to carry the
 // columns. build_ended has a reason of its own (w8/m146) — Render's
-// buildDeployEndReason, a failure with no exit code here (w6/m1167) — never
-// the cron run's.
+// buildDeployEndReason, a failure with the build's own exit (w6/m1167,
+// w6/396) — never the cron run's.
 func TestCronRunReasonIsOnlyOnCronJobRunEnded(t *testing.T) {
 	exit := int32(1)
 	row := store.ServiceEventRow{
@@ -104,7 +104,7 @@ func TestCronRunReasonIsOnlyOnCronJobRunEnded(t *testing.T) {
 	}
 	d := toRenderEvent(view(row, "srv-1")).Details
 	reason, _ := json.Marshal(d.Reason)
-	if string(reason) != `{"failure":{"evicted":false}}` || d.CronJobRunID != "" {
+	if string(reason) != `{"failure":{"evicted":false,"nonZeroExit":1}}` || d.CronJobRunID != "" {
 		t.Fatalf("build_ended reason = %s cronJobRunId = %q, want the build's own failure and no cron run id", reason, d.CronJobRunID)
 	}
 }

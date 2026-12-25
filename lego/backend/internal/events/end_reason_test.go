@@ -38,6 +38,10 @@ func TestDeployAndBuildEndedCarryRendersReason(t *testing.T) {
 		return store.ServiceEventRow{Key: "fact:deploy:dep-old:pre_deploy_ended", Source: store.EventSourceFact,
 			FactType: TypePreDeployEnded, DeployID: "dep-old", FactStatus: factStatus, CancelReason: cancel, PreDeployEnd: preEnd}
 	}
+	buildFailedDeploy := func(end store.DeployEnd, memoryLimit string) store.ServiceEventRow {
+		return store.ServiceEventRow{Key: "dep-old00000000000000000:ended", Source: store.EventSourceDeploy, Phase: store.EventPhaseEnded,
+			DeployID: "dep-old00000000000000000", Status: store.DeployBuildFailed, End: end, BuildMemoryLimit: memoryLimit}
+	}
 	deployPreDeployFailed := func(preEnd store.DeployEnd) store.ServiceEventRow {
 		return store.ServiceEventRow{Key: "dep-old:ended", Source: store.EventSourceDeploy, Phase: store.EventPhaseEnded,
 			DeployID: "dep-old", Status: store.DeployPreDeployFailed, PreDeployStatus: store.PreDeployFailed, PreDeployEnd: preEnd}
@@ -66,9 +70,16 @@ func TestDeployAndBuildEndedCarryRendersReason(t *testing.T) {
 		{"deadline after an eviction", ended(store.DeployUpdateFailed, "", store.DeployEnd{EvictionReason: "Size of ephemeral filesystem exceeded the limit of 1GB.", TimedOutSeconds: 900}),
 			`{"failure":{"evicted":true,"evictionReason":"Size of ephemeral filesystem exceeded the limit of 1GB.","timedOutSeconds":900}}`},
 		{"failed with no structured cause", ended(store.DeployUpdateFailed, "", store.DeployEnd{}), `{}`},
-		// A failed build is named by its bld- id (w6/m1167).
-		{"build failed", store.ServiceEventRow{Key: "dep-old00000000000000000:ended", Source: store.EventSourceDeploy, Phase: store.EventPhaseEnded,
-			DeployID: "dep-old00000000000000000", Status: store.DeployBuildFailed}, `{"buildFailed":{"id":"bld-old00000000000000000"}}`},
+		// A build-failed deploy reports its build's failure, and names the
+		// build's exit in words, as Render's has since 2026-02-10 (w6/396).
+		{"build failed", buildFailedDeploy(store.DeployEnd{ExitCode: &exit}, ""),
+			`{"buildFailed":{"id":"Exited with status 1"},"failure":{"evicted":false,"nonZeroExit":1}}`},
+		{"build ran out of memory", buildFailedDeploy(store.DeployEnd{ExitCode: &oomExit, OOMKilled: true}, "8G"),
+			`{"buildFailed":{"id":"Exited with status 137"},"failure":{"evicted":false,"nonZeroExit":137,"oomKilled":{"memoryLimit":"8G"}}}`},
+		{"build failed with no exit recorded", buildFailedDeploy(store.DeployEnd{}, ""),
+			`{"buildFailed":{"id":"Cause of failure could not be determined"},"failure":{"evicted":false}}`},
+		{"build failed with a zero exit fabricates none", buildFailedDeploy(store.DeployEnd{ExitCode: &zeroExit}, ""),
+			`{"buildFailed":{"id":"Cause of failure could not be determined"},"failure":{"evicted":false}}`},
 		{"superseded", ended(store.DeployCanceled, "Superseded by dep-new", store.DeployEnd{}), `{"newDeploy":{"id":"dep-new"}}`},
 		{"restart", ended(store.DeployCanceled, "Canceled by restart dep-new, which kept the running release: what this deploy was applying was not deployed", store.DeployEnd{}),
 			`{"newDeploy":{"id":"dep-new"}}`},
@@ -82,11 +93,15 @@ func TestDeployAndBuildEndedCarryRendersReason(t *testing.T) {
 			`{"newDeploy":{"id":"dep-later000000000000000"}}`},
 		{"build succeeded", store.ServiceEventRow{Key: "fact:y", Source: store.EventSourceFact, FactType: TypeBuildEnded,
 			DeployID: "dep-old", FactStatus: store.EventStatusSucceeded}, `{}`},
-		// w33/m590: Render's failure.oomKilled with the build's limit.
-		{"build ran out of memory", store.ServiceEventRow{Key: "fact:z", Source: store.EventSourceFact, FactType: TypeBuildEnded,
-			DeployID: "dep-old00000000000000000", FactStatus: store.EventStatusFailed, ReasonCode: store.EventReasonOOMKilled, BuildMemoryLimit: "8G"},
-			`{"buildFailed":{"id":"bld-old00000000000000000"},"failure":{"evicted":false,"oomKilled":{"memoryLimit":"8G"}}}`},
-		{"build failed otherwise", store.ServiceEventRow{Key: "fact:w", Source: store.EventSourceFact, FactType: TypeBuildEnded,
+		// w33/m590: Render's failure.oomKilled with the build's limit, and
+		// w6/396: the build's exit as nonZeroExit.
+		{"build_ended ran out of memory", store.ServiceEventRow{Key: "fact:z", Source: store.EventSourceFact, FactType: TypeBuildEnded,
+			DeployID: "dep-old00000000000000000", FactStatus: store.EventStatusFailed, ReasonCode: store.EventReasonOOMKilled, BuildMemoryLimit: "8G", FactExitCode: &oomExit},
+			`{"buildFailed":{"id":"bld-old00000000000000000"},"failure":{"evicted":false,"nonZeroExit":137,"oomKilled":{"memoryLimit":"8G"}}}`},
+		{"build_ended exited", store.ServiceEventRow{Key: "fact:v", Source: store.EventSourceFact, FactType: TypeBuildEnded,
+			DeployID: "dep-old00000000000000000", FactStatus: store.EventStatusFailed, FactExitCode: &exit},
+			`{"buildFailed":{"id":"bld-old00000000000000000"},"failure":{"evicted":false,"nonZeroExit":1}}`},
+		{"build_ended with no exit recorded", store.ServiceEventRow{Key: "fact:w", Source: store.EventSourceFact, FactType: TypeBuildEnded,
 			DeployID: "dep-old00000000000000000", FactStatus: store.EventStatusFailed},
 			`{"buildFailed":{"id":"bld-old00000000000000000"},"failure":{"evicted":false}}`},
 		// w33/m751: structured pre_deploy_ended and pre_deploy_failed deploy_ended

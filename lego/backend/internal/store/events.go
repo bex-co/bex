@@ -123,8 +123,11 @@ type ServiceEventRow struct {
 	TriggerUserAgent    string
 	// UpdatedProperty names the setting that triggered this rollout, if recorded.
 	UpdatedProperty string
-	// End is the structured cause of a failed rollout (w8/m146); the ended
-	// phase of a deploy row only, attached after the page is read.
+	// End is the structured cause of a failed rollout (w8/m146), or of a
+	// failed build, read from the deploy's build_ended fact (its exit status
+	// and whether it ran out of memory, with the limit in BuildMemoryLimit,
+	// w6/396); the ended phase of a deploy row only, attached after the page
+	// is read.
 	End DeployEnd
 	// PreDeployEnd is the structured cause of a failed pre-deploy step
 	// (w33/m751): pre_deploy_exit_code, pre_deploy_oom_killed, and the
@@ -220,7 +223,8 @@ type ServiceEventRow struct {
 	// which carries a deploy row's terminal status (w7/m66).
 	FactStatus string
 	// FactExitCode belongs to cron_job_run_ended (w4/m114) and job_run_ended
-	// (w38/m1052): the failed run's container exit status. FactRunID is the
+	// (w38/m1052): the failed run's container exit status, and to a failed
+	// build_ended (w6/396): the build's exit status. FactRunID is the
 	// run's public crr- id on cron starts (w4/259) and ends. FactMemoryLimit is
 	// the killed container's memory limit on an OOM-killed cron_job_run_ended
 	// (w22/m848), job_run_ended (w38/m1052), or server_failed (w5/m930; "" on
@@ -253,7 +257,8 @@ type ServiceEventRow struct {
 	ImagePullMessage string
 	// BuildMemoryLimit is the memory limit ("8G") of a build_ended fact whose
 	// build ran out of it (reason code oom_killed, w33/m590). Attached like
-	// ArtifactMessage, from the same column.
+	// ArtifactMessage, from the same column, and with End to the ended phase
+	// of that build's build_failed deploy row (w6/396).
 	BuildMemoryLimit string
 	// JobEvictionReason is why the kubelet evicted a failed job_run_ended pod,
 	// in Render's words (w38/m1052); empty when none was recorded. Attached
@@ -866,7 +871,9 @@ func (s *PGStore) attachAuditChanges(ctx context.Context, rows []ServiceEventRow
 
 // attachDeployEnds reads deploy end reasons, build provenance, the resolved
 // image digest and API trigger metadata in one query for the feed rows that
-// need them.
+// need them. A build_failed deploy's end reason is its build's, from the
+// build_ended fact the reconciler recorded for it (withBuildFailure), so its
+// deploy_ended reports the same failure as that build_ended (w6/396).
 func (s *PGStore) attachDeployEnds(ctx context.Context, rows []ServiceEventRow) error {
 	at := map[string][]int{}
 	for i, r := range rows {
@@ -882,24 +889,30 @@ func (s *PGStore) attachDeployEnds(ctx context.Context, rows []ServiceEventRow) 
 	}
 	ids := slices.Collect(maps.Keys(at))
 	found, err := s.Pool.Query(ctx,
-		`SELECT id, end_exit_code, end_oom_killed, end_timed_out_seconds, end_eviction_reason,
-		        pre_deploy_exit_code, COALESCE(pre_deploy_oom_killed, false), failure_reason,
-		        COALESCE(build_id, ''), repo, canceled_by, canceled_with_api_key,
-		        triggered_with_api_key, trigger_user_agent, updated_property, plan, image_sha
-		 FROM deploys WHERE id = ANY($1)`, ids)
+		`SELECT d.id, d.end_exit_code, d.end_oom_killed, d.end_timed_out_seconds, d.end_eviction_reason,
+		        d.pre_deploy_exit_code, COALESCE(d.pre_deploy_oom_killed, false), d.failure_reason,
+		        COALESCE(d.build_id, ''), d.repo, d.canceled_by, d.canceled_with_api_key,
+		        d.triggered_with_api_key, d.trigger_user_agent, d.updated_property, d.plan, d.image_sha,
+		        b.exit_code, COALESCE(b.reason_code, ''), COALESCE(b.message, '')
+		 FROM deploys d
+		 LEFT JOIN service_event_facts b
+		   ON d.status = $3 AND b.source_key = 'deploy:' || d.id || ':build_ended' AND b.status = $2
+		 WHERE d.id = ANY($1)`, ids, EventStatusFailed, DeployBuildFailed)
 	if err != nil {
 		return fmt.Errorf("read deploy end reasons: %w", err)
 	}
 	defer found.Close()
 	for found.Next() {
 		var id, failureReason, buildID, repo, userAgent, updatedProperty, plan, imageSHA string
-		var end, preDeployEnd DeployEnd
+		var buildReason, buildMessage string
+		var end, preDeployEnd, buildEnd DeployEnd
 		var by DeployCanceler
 		var withAPIKey bool
 		if err := found.Scan(
 			&id, &end.ExitCode, &end.OOMKilled, &end.TimedOutSeconds, &end.EvictionReason,
 			&preDeployEnd.ExitCode, &preDeployEnd.OOMKilled, &failureReason,
 			&buildID, &repo, &by.Subject, &by.APIKey, &withAPIKey, &userAgent, &updatedProperty, &plan, &imageSHA,
+			&buildEnd.ExitCode, &buildReason, &buildMessage,
 		); err != nil {
 			return fmt.Errorf("read deploy end reasons: %w", err)
 		}
@@ -917,8 +930,14 @@ func (s *PGStore) attachDeployEnds(ctx context.Context, rows []ServiceEventRow) 
 			case row.Source == EventSourceDeploy:
 				if row.Phase == EventPhaseEnded {
 					row.End, row.CanceledBy = end, by
-					if row.Status == DeployPreDeployFailed {
+					switch row.Status {
+					case DeployPreDeployFailed:
 						row.PreDeployEnd = preDeployEnd
+					case DeployBuildFailed:
+						row.End = buildEnd
+						if buildReason == EventReasonOOMKilled {
+							row.End.OOMKilled, row.BuildMemoryLimit = true, buildMessage
+						}
 					}
 				}
 				row.DeployBuildID = buildID

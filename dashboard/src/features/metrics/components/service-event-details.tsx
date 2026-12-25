@@ -1108,6 +1108,13 @@ function structuredDeployFailure(
   t: Translate,
 ): string | null {
   const f = reason?.failure;
+  // A build-failed deploy reports its build's failure (w6/396): its exit, not
+  // an instance's.
+  if (reason?.buildFailed?.id) {
+    return f?.nonZeroExit != null
+      ? t("metrics.eventDetailBuildExited", { exitCode: f.nonZeroExit })
+      : t("metrics.eventDetailBuildFailedUnknown");
+  }
   if (f?.oomKilled) {
     const limit = f.oomKilled.memoryLimit || null;
     return t(
@@ -1139,11 +1146,6 @@ function structuredDeployFailure(
   if (f?.timedOutSeconds != null) {
     return t("metrics.eventDetailDeployTimedOut", {
       seconds: f.timedOutSeconds,
-    });
-  }
-  if (reason?.buildFailed?.id) {
-    return t("metrics.eventDetailBuildFailed", {
-      buildId: reason.buildFailed.id,
     });
   }
   return null;

@@ -1102,6 +1102,9 @@ type Observation struct {
 	// tenant reads Render's out-of-memory sentence instead of the step's tail.
 	OOMKilled   bool
 	MemoryLimit string
+	// ExitCode is the failed build's exit status as Render reports it,
+	// failure.nonZeroExit (failureExit, w6/396); nil when none was read.
+	ExitCode *int32
 	// MemoryPressureEvicted distinguishes exhausted node-pressure retries from a container OOM.
 	MemoryPressureEvicted bool
 	// Fault attributes a PhaseFailed build (docs/ADR060 D2). Empty for
@@ -1376,6 +1379,11 @@ func observeBuildJob(ctx context.Context, o Options, cur *batchv1.Job, image str
 			// correlated-failure alert counts it.
 			obs.Fault = FaultInfra
 		}
+		if obs.Fault == FaultTimeout {
+			// The deadline reaps the pods, and Render's builds stopped at
+			// their time limit read the kill's exit 137 (w6/396).
+			obs.ExitCode = new(int32(exitKilled))
+		}
 		switch {
 		case obs.OOMKilled && obs.Fault == FaultTimeout:
 			// The deadline ended the build, after an earlier attempt that
@@ -1530,10 +1538,10 @@ const (
 // captureFailureTail arranges, which nothing read before w6/m123 — and, for
 // the buildkit phase, whether it ran out of its memory (buildkitOutOfMemory,
 // w33/m590) or, in a native build, failed fetching a toolchain bex supplies
-// (platformFetchFailure). It fills FailedStep, Tail, PlatformFetch, OOMKilled
-// and MemoryLimit. Best-effort by design: a reaped pod (Job TTL, a gone node)
-// or a List error leaves them empty, and the caller's message must stand
-// without them. When backoff spent a second attempt, the most recently
+// (platformFetchFailure). It fills FailedStep, Tail, PlatformFetch, OOMKilled,
+// MemoryLimit and ExitCode (failureExit). Best-effort by design: a reaped pod
+// (Job TTL, a gone node) or a List error leaves them empty, and the caller's
+// message must stand without them. When backoff spent a second attempt, the most recently
 // finished failed container wins, among those that decide an attempt
 // (decidesAttempt): a failed cache-save never names the failure, since its
 // image push beside it decides the build (w33/m569), nor a push that never
@@ -1553,6 +1561,7 @@ func failureDetail(o Options, pods []corev1.Pod) Observation {
 			detail = Observation{FailedStep: cmp.Or(buildStepNames[cs.Name], cs.Name)}
 			msg, failed := nativeCommandFailure(t.Message)
 			detail.Tail = failureTail(buildkitFailureSummary(msg))
+			detail.ExitCode = failureExit(cs.Name, t, failed)
 			if cs.Name != buildkitPhase {
 				continue
 			}
@@ -1590,6 +1599,37 @@ func buildkitOutOfMemory(t *corev1.ContainerStateTerminated) bool {
 		}
 	}
 	return false
+}
+
+// failureExit is the exit status a failed build reports as Render's
+// failure.nonZeroExit (w6/396), read off the phase container that decided the
+// attempt: 137 when the kernel killed it for memory; in the buildkit phase,
+// the exit BuildKit reports for the process that failed, the tenant's build
+// command or Dockerfile step, which is the status Render's own build
+// container exits with; otherwise the container's own exit unless it is one
+// of bex's reserved codes, which name a failure's class and not what exited.
+// A native static site's missing publish directory (step nativePublishStep)
+// exits a code bex chose and reads none, and so does a phase whose command's
+// exit bex's classifier replaced (classifyPrelude).
+func failureExit(name string, t *corev1.ContainerStateTerminated, step string) *int32 {
+	if t.Reason == "OOMKilled" {
+		return new(int32(exitKilled))
+	}
+	if name == buildkitPhase {
+		if step == nativePublishStep {
+			return nil
+		}
+		if m := buildkitProcessFailure.FindAllStringSubmatch(t.Message, -1); len(m) > 0 {
+			if n, err := strconv.ParseInt(m[len(m)-1][2], 10, 32); err == nil && n != 0 {
+				return new(int32(n))
+			}
+		}
+	}
+	switch t.ExitCode {
+	case 0, ExitTenantError, ExitTransient, exitImageNotBuilt:
+		return nil
+	}
+	return new(t.ExitCode)
 }
 
 // memoryLimit is the memory limit of pod's container name as its spec set it

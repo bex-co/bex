@@ -382,14 +382,23 @@ func builtApp(generation int64, oom bool) *appv1alpha1.App {
 	app.Status.BuildRun = &appv1alpha1.BuildRunStatus{Generation: generation, StartedAt: "2026-11-23T09:00:00Z", FinishedAt: "2026-11-23T09:04:00Z"}
 	if oom {
 		app.Status.BuildRun.OOMKilled, app.Status.BuildRun.MemoryLimit = true, "8G"
+		app.Status.BuildRun.ExitCode = new(int32(137))
 	}
 	return app
 }
 
-// w33/m590: the failed build_ended of a release whose build ran out of memory
-// carries oom_killed and the limit; another release's record, a build that
-// failed otherwise, a build that succeeded and the build_started beside them
-// carry neither.
+// builtAppExited is builtApp for a build that failed with exit status code.
+func builtAppExited(generation int64, code int32) *appv1alpha1.App {
+	app := builtApp(generation, false)
+	app.Status.BuildRun.ExitCode = &code
+	return app
+}
+
+// w33/m590, w6/396: the failed build_ended of a release whose build ran out
+// of memory carries oom_killed and the limit, and one whose build exited
+// carries its exit status; another release's record, a build that recorded
+// neither, a build that succeeded and the build_started beside them carry
+// nothing.
 func TestBuildEndedCarriesTheReleasesOutOfMemory(t *testing.T) {
 	ctx := context.Background()
 	d := DesiredApp{App: App{Repo: "https://example.com/r.git", Type: appv1alpha1.TypeWebService}}
@@ -399,9 +408,11 @@ func TestBuildEndedCarriesTheReleasesOutOfMemory(t *testing.T) {
 		app    *appv1alpha1.App
 		want   string
 	}{
-		{"ran out of memory", DeployBuildFailed, builtApp(4, true), EventReasonOOMKilled + " 8G"},
+		{"ran out of memory", DeployBuildFailed, builtApp(4, true), EventReasonOOMKilled + " 8G exit 137"},
+		{"exited", DeployBuildFailed, builtAppExited(4, 2), "  exit 2"},
 		{"failed otherwise", DeployBuildFailed, builtApp(4, false), " "},
 		{"an older release ran out", DeployBuildFailed, builtApp(3, true), " "},
+		{"an older release exited", DeployBuildFailed, builtAppExited(3, 1), " "},
 		{"no record", DeployBuildFailed, &appv1alpha1.App{}, " "},
 		{"succeeded", DeployUpdateInProgress, builtApp(4, true), " "},
 	} {
@@ -412,11 +423,15 @@ func TestBuildEndedCarriesTheReleasesOutOfMemory(t *testing.T) {
 			st.mu.Lock()
 			defer st.mu.Unlock()
 			started, ended := st.eventFacts["deploy:dep-1:build_started"], st.eventFacts["deploy:dep-1:build_ended"]
-			if started.ReasonCode != "" || started.Message != "" || ended.Type != EventFactBuildEnded {
+			if started.ReasonCode != "" || started.Message != "" || started.ExitCode != nil || ended.Type != EventFactBuildEnded {
 				t.Fatalf("facts = %+v, %+v, want build_started without a reason and build_ended", started, ended)
 			}
-			if got := ended.ReasonCode + " " + ended.Message; got != tc.want {
-				t.Errorf("build_ended reason and limit = %q, want %q", got, tc.want)
+			got := ended.ReasonCode + " " + ended.Message
+			if ended.ExitCode != nil {
+				got += fmt.Sprintf(" exit %d", *ended.ExitCode)
+			}
+			if got != tc.want {
+				t.Errorf("build_ended reason, limit and exit = %q, want %q", got, tc.want)
 			}
 		})
 	}

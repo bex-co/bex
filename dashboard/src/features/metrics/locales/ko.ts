@@ -432,7 +432,8 @@ const koMetrics: Record<string, string> = {
   "metrics.eventDetailCanceledViaApi": "API를 통해 취소됨",
   "metrics.eventDetailCanceledWhenBuildStarted": "빌드 {build} 시작 시 취소됨",
   "metrics.eventDetailDeployTimedOut": "{seconds}초 후 시간이 초과되었습니다.",
-  "metrics.eventDetailBuildFailed": "빌드 {buildId}이(가) 실패했습니다.",
+  "metrics.eventDetailBuildExited": "코드를 빌드하는 중 상태 {exitCode}(으)로 종료되었습니다.",
+  "metrics.eventDetailBuildFailedUnknown": "빌드가 실패했으며 실패 원인을 확인할 수 없습니다.",
   "metrics.eventDetailServerAvailableAbout":
     "최근 실패한 인스턴스가 이제 정상 상태로 보고되고 있습니다.",
   "metrics.eventDetailViewAppLogs": "앱 로그 보기",

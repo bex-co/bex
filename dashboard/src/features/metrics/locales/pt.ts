@@ -497,7 +497,8 @@ const ptMetrics: Record<string, string> = {
     "Cancelado quando o build {build} iniciou",
   "metrics.eventDetailDeployTimedOut":
     "Tempo limite excedido após {seconds} segundos.",
-  "metrics.eventDetailBuildFailed": "O build {buildId} falhou.",
+  "metrics.eventDetailBuildExited": "Encerrado com o status {exitCode} ao fazer o build do seu código.",
+  "metrics.eventDetailBuildFailedUnknown": "O build falhou e não foi possível determinar a causa.",
   "metrics.eventDetailServerAvailableAbout":
     "Instâncias que falharam recentemente agora estão relatando estado saudável.",
   "metrics.eventDetailViewAppLogs": "Ver logs do app",

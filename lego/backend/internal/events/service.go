@@ -749,9 +749,10 @@ type EdgeCacheTrigger struct {
 }
 
 // EndReason is Render's buildDeployEndReason on deploy_ended and build_ended
-// (w8/m146): one member, buildFailed and failure on a failed build_ended, as
-// Render's (w6/m1167), and an empty object when the deploy or build ended for
-// no recorded cause (a success, a user cancel).
+// (w8/m146): one member, buildFailed and failure on a failed build_ended and
+// a build-failed deploy_ended, as Render's (w6/m1167, w6/396), and an empty
+// object when the deploy or build ended for no recorded cause (a success, a
+// user cancel).
 type EndReason struct {
 	BuildFailed *EndReasonID   `json:"buildFailed,omitempty"`
 	Failure     *FailureReason `json:"failure,omitempty"`
@@ -771,7 +772,8 @@ type EndReasonID struct {
 }
 
 // FailureReason is Render's failureReason, filled only from structured
-// operator facts (status.rolloutFailure), never from failureReason text.
+// operator facts (status.rolloutFailure, status.buildRun), never from
+// failureReason text.
 // Evicted is required in Render's schema.
 type FailureReason struct {
 	EarlyExit *bool `json:"earlyExit,omitempty"`
@@ -829,30 +831,33 @@ func withMemoryLimit(ev *Event, r store.ServiceEventRow, a *appv1alpha1.App) {
 }
 
 // memoryKilled reports whether ev is a service instance or pre-deploy command
-// killed for memory, whose limit is its plan's.
+// killed for memory, whose limit is its plan's. A build that ran out of
+// memory names its build's limit, which its deploy_ended reads with its build
+// (buildFailure).
 func memoryKilled(ev Event) bool {
 	if ev.Type == TypeServerFailed {
 		return ev.Details.ReasonCode == store.EventReasonOOMKilled
 	}
 	end := ev.Details.EndReason
 	return (ev.Type == TypeDeployEnded || ev.Type == TypePreDeployEnded) &&
-		end != nil && end.Failure != nil && end.Failure.OOMKilled != nil
+		end != nil && end.BuildFailed == nil && end.Failure != nil && end.Failure.OOMKilled != nil
 }
 
 // deployEndReason maps an ended deploy row onto Render's reason (w8/m146):
-// a build failure names its build by its bld- id (store.DeployBuildID,
-// w6/m1167), as Render's did until 2026-01-28 (it has since sent the build's
-// exit message, "Exited with status 1", which needs an exit code bex does not
-// record), a supersede names the newer deploy, a cancel someone asked for names who
-// asked (w1/m762, resolved by resolveUsers), a pre_deploy_failed deploy
-// reports the pre-deploy step's structured cause (w33/m751), and an
-// update_failed rollout reports the operator's structured cause. A rollout
-// crash before the deadline is an early exit.
+// a build failure reports its build's failure, the one its build_ended
+// reports (the store reads it off that fact into r.End), and names the build's
+// exit in words in buildFailed.id (buildExitWords, w6/396), as Render's has
+// since 2026-02-10, a supersede names the newer deploy, a cancel someone asked
+// for names who asked (w1/m762, resolved by resolveUsers), a
+// pre_deploy_failed deploy reports the pre-deploy step's structured cause
+// (w33/m751), and an update_failed rollout reports the operator's structured
+// cause. A rollout crash before the deadline is an early exit.
 func deployEndReason(r store.ServiceEventRow) *EndReason {
 	switch {
 	case r.Status == store.DeployBuildFailed:
-		if id := store.DeployBuildID(r.DeployID); id != "" {
-			return &EndReason{BuildFailed: &EndReasonID{ID: id}}
+		return &EndReason{
+			BuildFailed: &EndReasonID{ID: buildExitWords(r.End.ExitCode)},
+			Failure:     buildFailure(r.End.ExitCode, r.End.OOMKilled, r.BuildMemoryLimit),
 		}
 	case r.Status == store.DeployCanceled:
 		if id := store.SupersedingDeployID(r.CancelReason); id != "" {
@@ -892,12 +897,9 @@ func preDeployEndReason(r store.ServiceEventRow) *EndReason {
 }
 
 // buildEndReason is build_ended's reason, as Render's reads (read live
-// 2026-12-24, w6/m1167): a build a newer deploy superseded names that deploy
-// (newDeploy, its dep- id), and a failed build names itself by its bld- id
-// (buildFailed, store.DeployBuildID) beside its failure, which reports a build
-// that ran out of its memory as failure.oomKilled with the limit it ran out of
-// (w33/m590). Render's failure also carries the build's exit code
-// (nonZeroExit), which bex does not record.
+// 2026-12-24, w6/m1167, w6/396): a build a newer deploy superseded names that
+// deploy (newDeploy, its dep- id), and a failed build names itself by its bld-
+// id (buildFailed, store.DeployBuildID) beside its failure (buildFailure).
 func buildEndReason(r store.ServiceEventRow) *EndReason {
 	switch r.FactStatus {
 	case store.EventStatusCanceled:
@@ -905,16 +907,40 @@ func buildEndReason(r store.ServiceEventRow) *EndReason {
 			return &EndReason{NewDeploy: &EndReasonID{ID: id}}
 		}
 	case store.EventStatusFailed:
-		reason := &EndReason{Failure: &FailureReason{}}
+		reason := &EndReason{Failure: buildFailure(r.FactExitCode, r.ReasonCode == store.EventReasonOOMKilled, r.BuildMemoryLimit)}
 		if id := store.DeployBuildID(r.DeployID); id != "" {
 			reason.BuildFailed = &EndReasonID{ID: id}
-		}
-		if r.ReasonCode == store.EventReasonOOMKilled {
-			reason.Failure.OOMKilled = &OOMKilledInfo{MemoryLimit: r.BuildMemoryLimit}
 		}
 		return reason
 	}
 	return &EndReason{}
+}
+
+// buildFailure is a failed build's Render failureReason, on its build_ended
+// and its deploy's deploy_ended alike: evicted false, the build's non-zero
+// exit status as nonZeroExit when the operator recorded one (w6/396: Render's
+// 1, 2, 134 or 137, and 137 for a build stopped at its 120-minute limit), and
+// a build that ran out of its memory as oomKilled with the limit it ran out
+// of (w33/m590).
+func buildFailure(exit *int32, oomKilled bool, memoryLimit string) *FailureReason {
+	f := &FailureReason{}
+	if exit != nil && *exit != 0 {
+		f.NonZeroExit = exit
+	}
+	if oomKilled {
+		f.OOMKilled = &OOMKilledInfo{MemoryLimit: memoryLimit}
+	}
+	return f
+}
+
+// buildExitWords is the buildFailed.id of a build-failed deploy_ended, as
+// Render's has read since 2026-02-10 (w6/396): the build's exit in words, or
+// Render's sentence for a build that recorded none.
+func buildExitWords(exit *int32) string {
+	if exit == nil || *exit == 0 {
+		return "Cause of failure could not be determined"
+	}
+	return fmt.Sprintf("Exited with status %d", *exit)
 }
 
 // failureFromEnd builds Render's failureReason object from a structured deploy

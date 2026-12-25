@@ -1416,8 +1416,8 @@ func TestInitialDeployHookEventsSurfaceParity(t *testing.T) {
 // MCP list_events and get_service_event all emit identical structured reasons
 // (nonZeroExit, oomKilled.memoryLimit resolved from the service's tier,
 // timedOutSeconds, newDeploy) for pre_deploy_ended and pre_deploy_failed
-// deploy_ended events, while keeping build_failed's buildFailed and legacy
-// pre-0332 rows' empty reason untouched.
+// deploy_ended events, beside build_failed's buildFailed and failure (w6/396)
+// and legacy pre-0332 rows' empty reason.
 func TestPreDeployEndedAndDeployEndedReasonsSurfaceParity(t *testing.T) {
 	baseAt := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	exit1, exit137 := int32(1), int32(137)
@@ -1477,6 +1477,7 @@ func TestPreDeployEndedAndDeployEndedReasonsSurfaceParity(t *testing.T) {
 			Key: "dep-build000000000000000:ended", At: baseAt.Add(-8 * time.Minute),
 			Source: store.EventSourceDeploy, Phase: store.EventPhaseEnded,
 			DeployID: "dep-build000000000000000", Status: store.DeployBuildFailed,
+			End: store.DeployEnd{ExitCode: &exit1},
 		},
 	}}
 	base := &core.Base{Client: fakeClient(app), Namespace: "default", Authz: &fakeChecker{allow: true}}
@@ -1491,8 +1492,8 @@ func TestPreDeployEndedAndDeployEndedReasonsSurfaceParity(t *testing.T) {
 		`{"failure":{"evicted":false,"nonZeroExit":1}}`,
 		`{"failure":{"evicted":false,"nonZeroExit":137,"oomKilled":{"memoryLimit":"2Gi"}}}`,
 		`{"failure":{"evicted":false,"timedOutSeconds":1800}}`,
-		// The failed build is named by its bld- id (w6/m1167).
-		`{"buildFailed":{"id":"bld-build000000000000000"}}`,
+		// The failed build's exit, in words beside its failure (w6/396).
+		`{"buildFailed":{"id":"Exited with status 1"},"failure":{"evicted":false,"nonZeroExit":1}}`,
 	}
 
 	mustMarshal := func(v any) string {
