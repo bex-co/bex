@@ -1,0 +1,122 @@
+# promtool unit tests for a billing reject queue that has not been empty for
+# 72 hours (w2/137). BillingPermanentRejectUnhandled reads 72 hours of stored
+# history, so these groups run 73 to 75 hours. promtool evaluates the whole
+# rule pack at every evaluation step, so the file runs at 5m: the rule's
+# `for: 5m` is one step wide, and every eval_time is on a step.
+# Two bex-api pods report the same database-wide count, and a rollout replaces
+# them one at a time (maxSurge 1, maxUnavailable 0), as on production.
+# Run: promtool test rules billing_reject_unhandled_alerts_test.yml (alerting_rules.yml alongside).
+rule_files:
+  - alerting_rules.yml
+
+evaluation_interval: 5m
+
+tests:
+  # The queue already holds rows when the series begin (a fresh Prometheus, or
+  # rows from before the window): min_over_time alone would fire at once.
+  - name: a reject queue not empty for 72 hours pages once, through a rollout
+    interval: 5m
+    input_series:
+      # Pod a runs to 39h55m and pod b to 40h25m; pod c starts at 39h50m and pod d at 40h20m.
+      - series: 'bex_billing_enabled{job="bex-api",pod="bex-api-a",instance="10.0.0.1:8091"}'
+        values: "1x479"
+      - series: 'bex_billing_enabled{job="bex-api",pod="bex-api-b",instance="10.0.0.2:8091"}'
+        values: "1x485"
+      - series: 'bex_billing_enabled{job="bex-api",pod="bex-api-c",instance="10.0.0.3:8091"}'
+        values: "_x478 1x400"
+      - series: 'bex_billing_enabled{job="bex-api",pod="bex-api-d",instance="10.0.0.4:8091"}'
+        values: "_x484 1x400"
+      - series: 'bex_billing_export_rejected_rows{job="bex-api",pod="bex-api-a",instance="10.0.0.1:8091"}'
+        values: "3x479"
+      - series: 'bex_billing_export_rejected_rows{job="bex-api",pod="bex-api-b",instance="10.0.0.2:8091"}'
+        values: "3x485"
+      - series: 'bex_billing_export_rejected_rows{job="bex-api",pod="bex-api-c",instance="10.0.0.3:8091"}'
+        values: "_x478 3x400"
+      - series: 'bex_billing_export_rejected_rows{job="bex-api",pod="bex-api-d",instance="10.0.0.4:8091"}'
+        values: "_x484 3x400"
+    alert_rule_test:
+      - eval_time: 71h
+        alertname: BillingPermanentRejectUnhandled
+        exp_alerts: []
+      - eval_time: 71h55m
+        alertname: BillingPermanentRejectUnhandled
+        exp_alerts: []
+      - eval_time: 72h5m
+        alertname: BillingPermanentRejectUnhandled
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "Stripe billing rows have waited in the reject queue for 72 hours"
+              description: "The durable reject queue has not been empty for 72 hours, and held at least 3 rows throughout, so rows are waiting for a decision nobody has made. Each needs one before its hour is 34 days old, after which it is never billed: retry it once what Stripe refused is fixed, or acknowledge it with a reason. Read the classes with scripts/stripe-billing-reconcile.sh issues, then resolve each with scripts/stripe-billing-reconcile.sh repair-all (a dry run unless APPLY=1). BillingPermanentReject is muted while this fires. Runbook: docs/runbooks/stripe-billing-setup.md#when-billingpermanentrejectunhandled-pages"
+      # The digest warning is one alert with no pod label before, during and
+      # after the rollout (Alertmanager, not Prometheus, mutes it once the
+      # page fires).
+      - eval_time: 39h
+        alertname: BillingPermanentReject
+        exp_alerts: &reject_warning
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "Stripe permanently rejected billing meter events"
+              description: "One or more usage rows are held in the durable reject queue. A rejected hour can be retried until 34 days after it, and is never billed after that. A queue that is not empty for 72 hours pages as BillingPermanentRejectUnhandled, which mutes this warning. Dry-run reconciliation before retry or acknowledgement: scripts/stripe-billing-reconcile.sh issues. Runbook: docs/runbooks/stripe-billing-setup.md#5-operations-reconciliation-and-repair"
+      - eval_time: 40h10m
+        alertname: BillingPermanentReject
+        exp_alerts: *reject_warning
+      - eval_time: 72h5m
+        alertname: BillingPermanentReject
+        exp_alerts: *reject_warning
+      # A flat queue never grows, so the 6-hour page stays quiet throughout.
+      - eval_time: 72h5m
+        alertname: BillingPermanentRejectGrowing
+        exp_alerts: []
+
+  - name: a reject queue that starts empty pages 72 hours after its first reject
+    interval: 5m
+    input_series:
+      - series: 'bex_billing_enabled{job="bex-api",pod="bex-api-a"}'
+        values: "1x900"
+      # Empty until 1h55m, 4 rows from 2h.
+      - series: 'bex_billing_export_rejected_rows{job="bex-api",pod="bex-api-a"}'
+        values: "0x23 4x876"
+    alert_rule_test:
+      - eval_time: 72h5m
+        alertname: BillingPermanentRejectUnhandled
+        exp_alerts: []
+      - eval_time: 73h55m
+        alertname: BillingPermanentRejectUnhandled
+        exp_alerts: []
+      - eval_time: 74h5m
+        alertname: BillingPermanentRejectUnhandled
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "Stripe billing rows have waited in the reject queue for 72 hours"
+              description: "The durable reject queue has not been empty for 72 hours, and held at least 4 rows throughout, so rows are waiting for a decision nobody has made. Each needs one before its hour is 34 days old, after which it is never billed: retry it once what Stripe refused is fixed, or acknowledge it with a reason. Read the classes with scripts/stripe-billing-reconcile.sh issues, then resolve each with scripts/stripe-billing-reconcile.sh repair-all (a dry run unless APPLY=1). BillingPermanentReject is muted while this fires. Runbook: docs/runbooks/stripe-billing-setup.md#when-billingpermanentrejectunhandled-pages"
+
+  # Rows resolved at 36h, then a new class of rejects from 36h15m: the 72 hours
+  # start over at the empty reading, so nothing pages at 73h.
+  - name: a reject queue that emptied within 72 hours does not page
+    interval: 5m
+    input_series:
+      - series: 'bex_billing_enabled{job="bex-api",pod="bex-api-a"}'
+        values: "1x880"
+      - series: 'bex_billing_export_rejected_rows{job="bex-api",pod="bex-api-a"}'
+        values: "5x431 0x2 2x446"
+    alert_rule_test:
+      - eval_time: 72h5m
+        alertname: BillingPermanentRejectUnhandled
+        exp_alerts: []
+      - eval_time: 73h
+        alertname: BillingPermanentRejectUnhandled
+        exp_alerts: []
+
+  - name: disabled billing never pages on an old reject queue
+    interval: 5m
+    input_series:
+      - series: 'bex_billing_enabled{job="bex-api",pod="bex-api-a"}'
+        values: "0x880"
+      - series: 'bex_billing_export_rejected_rows{job="bex-api",pod="bex-api-a"}'
+        values: "3x880"
+    alert_rule_test:
+      - eval_time: 73h
+        alertname: BillingPermanentRejectUnhandled
+        exp_alerts: []

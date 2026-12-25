@@ -21,7 +21,7 @@ tests:
     alert_rule_test:
       - eval_time: 20m
         alertname: BillingExportBacklog
-        exp_alerts:
+        exp_alerts: &backlog_warning
           - exp_labels:
               severity: warning
             exp_annotations:
@@ -29,20 +29,71 @@ tests:
               description: "A sealed usage row has remained pending for >24h beyond the 48h seal horizon. Inspect without replay: scripts/stripe-billing-reconcile.sh issues. Runbook: docs/runbooks/stripe-billing-setup.md#5-operations-reconciliation-and-repair"
       - eval_time: 20m
         alertname: BillingPermanentReject
-        exp_alerts:
+        exp_alerts: &reject_warning
           - exp_labels:
               severity: warning
             exp_annotations:
               summary: "Stripe permanently rejected billing meter events"
-              description: "One or more usage rows are held in the durable reject queue. A rejected hour can be retried until 34 days after it, and is never billed after that. Dry-run reconciliation before retry or acknowledgement: scripts/stripe-billing-reconcile.sh issues. Runbook: docs/runbooks/stripe-billing-setup.md#5-operations-reconciliation-and-repair"
+              description: "One or more usage rows are held in the durable reject queue. A rejected hour can be retried until 34 days after it, and is never billed after that. A queue that is not empty for 72 hours pages as BillingPermanentRejectUnhandled, which mutes this warning. Dry-run reconciliation before retry or acknowledgement: scripts/stripe-billing-reconcile.sh issues. Runbook: docs/runbooks/stripe-billing-setup.md#5-operations-reconciliation-and-repair"
       - eval_time: 20m
         alertname: BillingExportAmbiguity
-        exp_alerts:
+        exp_alerts: &ambiguity_critical
           - exp_labels:
               severity: critical
             exp_annotations:
               summary: "Stripe billing export has an old ambiguous provider outcome"
               description: "An attempted event exceeded Stripe's 24h identifier window without a local stamp and automatic replay stopped. Reconcile provider summaries, then explicitly mark repaired or acknowledge; never blind-retry. Runbook: docs/runbooks/stripe-billing-setup.md#5-operations-reconciliation-and-repair"
+
+  # w2/137: every bex-api pod sets these gauges from one database-wide query.
+  # A rollout replaces the pods one at a time (maxSurge 1, maxUnavailable 0):
+  # a at 29m, b at 34m, c from 28m, d from 33m. Each alert stays one alert
+  # with no pod or instance label, and the backlog's 15-minute for clock is
+  # not restarted: compared per pod, it would be pending for c and d at 40m.
+  - name: the database-wide billing alerts are one alert each through a rollout
+    interval: 1m
+    input_series:
+      - series: 'bex_billing_enabled{job="bex-api",pod="bex-api-a",instance="10.0.0.1:8091"}'
+        values: "1x29"
+      - series: 'bex_billing_enabled{job="bex-api",pod="bex-api-b",instance="10.0.0.2:8091"}'
+        values: "1x34"
+      - series: 'bex_billing_enabled{job="bex-api",pod="bex-api-c",instance="10.0.0.3:8091"}'
+        values: "_x28 1x32"
+      - series: 'bex_billing_enabled{job="bex-api",pod="bex-api-d",instance="10.0.0.4:8091"}'
+        values: "_x33 1x27"
+      - series: 'bex_billing_outbox_oldest_pending_age_seconds{job="bex-api",pod="bex-api-a",instance="10.0.0.1:8091"}'
+        values: "300000+60x29"
+      - series: 'bex_billing_outbox_oldest_pending_age_seconds{job="bex-api",pod="bex-api-b",instance="10.0.0.2:8091"}'
+        values: "300000+60x34"
+      - series: 'bex_billing_outbox_oldest_pending_age_seconds{job="bex-api",pod="bex-api-c",instance="10.0.0.3:8091"}'
+        values: "_x28 301680+60x32"
+      - series: 'bex_billing_outbox_oldest_pending_age_seconds{job="bex-api",pod="bex-api-d",instance="10.0.0.4:8091"}'
+        values: "_x33 301980+60x27"
+      - series: 'bex_billing_export_rejected_rows{job="bex-api",pod="bex-api-a",instance="10.0.0.1:8091"}'
+        values: "2x29"
+      - series: 'bex_billing_export_rejected_rows{job="bex-api",pod="bex-api-b",instance="10.0.0.2:8091"}'
+        values: "2x34"
+      - series: 'bex_billing_export_rejected_rows{job="bex-api",pod="bex-api-c",instance="10.0.0.3:8091"}'
+        values: "_x28 2x32"
+      - series: 'bex_billing_export_rejected_rows{job="bex-api",pod="bex-api-d",instance="10.0.0.4:8091"}'
+        values: "_x33 2x27"
+      - series: 'bex_billing_export_ambiguous_rows{job="bex-api",pod="bex-api-a",instance="10.0.0.1:8091"}'
+        values: "1x29"
+      - series: 'bex_billing_export_ambiguous_rows{job="bex-api",pod="bex-api-b",instance="10.0.0.2:8091"}'
+        values: "1x34"
+      - series: 'bex_billing_export_ambiguous_rows{job="bex-api",pod="bex-api-c",instance="10.0.0.3:8091"}'
+        values: "_x28 1x32"
+      - series: 'bex_billing_export_ambiguous_rows{job="bex-api",pod="bex-api-d",instance="10.0.0.4:8091"}'
+        values: "_x33 1x27"
+    alert_rule_test:
+      - { eval_time: 20m, alertname: BillingExportBacklog, exp_alerts: *backlog_warning }
+      - { eval_time: 31m, alertname: BillingExportBacklog, exp_alerts: *backlog_warning }
+      - { eval_time: 40m, alertname: BillingExportBacklog, exp_alerts: *backlog_warning }
+      - { eval_time: 20m, alertname: BillingPermanentReject, exp_alerts: *reject_warning }
+      - { eval_time: 31m, alertname: BillingPermanentReject, exp_alerts: *reject_warning }
+      - { eval_time: 40m, alertname: BillingPermanentReject, exp_alerts: *reject_warning }
+      - { eval_time: 20m, alertname: BillingExportAmbiguity, exp_alerts: *ambiguity_critical }
+      - { eval_time: 31m, alertname: BillingExportAmbiguity, exp_alerts: *ambiguity_critical }
+      - { eval_time: 40m, alertname: BillingExportAmbiguity, exp_alerts: *ambiguity_critical }
 
   - name: a cycle draft that finalizes before the export raises an alert
     interval: 1m
@@ -171,11 +222,7 @@ tests:
         exp_alerts: []
       - eval_time: 420m
         alertname: BillingPermanentReject
-        exp_alerts:
-          - exp_labels: { severity: warning, job: bex-api, pod: bex-api-a }
-            exp_annotations:
-              summary: "Stripe permanently rejected billing meter events"
-              description: "One or more usage rows are held in the durable reject queue. A rejected hour can be retried until 34 days after it, and is never billed after that. Dry-run reconciliation before retry or acknowledgement: scripts/stripe-billing-reconcile.sh issues. Runbook: docs/runbooks/stripe-billing-setup.md#5-operations-reconciliation-and-repair"
+        exp_alerts: *reject_warning
 
   - name: a billing reject queue shrinking under a replay adds no page
     interval: 1m

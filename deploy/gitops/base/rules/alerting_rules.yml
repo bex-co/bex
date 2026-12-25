@@ -2466,10 +2466,15 @@ groups:
           summary: "{{ $value | humanize1024 }}B of sandbox images in the registry have no owner"
           description: "The orphan sweep (lego/backend/internal/sandbox/orphan_sweep.go) attributes every repository under snapshots/ of a workspace that exists, and over 1 GiB has had no owner past its 24h grace for a day: a path ends sandboxes, snapshots or images without deleting their images (ADR130 D1). The sweep's log names each one (\"has no owner\"). Find the path that leaves them and close it; BEX_SANDBOX_ORPHAN_SWEEP_SANDBOXES=delete deletes unowned rootfs images, and ZotRegistryFillingUp is the volume's own alert. Runbook: docs/ADR130-registry-storage-ownership-and-capacity.md D2-D3"
 
+      # The export backlog, reject queue and ambiguity gauges are shared
+      # database state: every bex-api replica sets them from one query, so
+      # max() reads them and the alerts carry no pod label. Compared per pod,
+      # each rollout's new pod label re-created them, which reset their start
+      # time and re-sent them (17 rollouts on 2026-12-14; w2/137, ADR010).
       - alert: BillingExportBacklog
         expr: |
-          bex_billing_enabled == 1
-          and bex_billing_outbox_oldest_pending_age_seconds > (72 * 3600)
+          max(bex_billing_outbox_oldest_pending_age_seconds) > (72 * 3600)
+          and on() max(bex_billing_enabled) == 1
         for: 15m
         labels:
           severity: warning
@@ -2882,14 +2887,14 @@ groups:
 
       - alert: BillingPermanentReject
         expr: |
-          bex_billing_enabled == 1
-          and bex_billing_export_rejected_rows > 0
+          max(bex_billing_export_rejected_rows) > 0
+          and on() max(bex_billing_enabled) == 1
         for: 5m
         labels:
           severity: warning
         annotations:
           summary: "Stripe permanently rejected billing meter events"
-          description: "One or more usage rows are held in the durable reject queue. A rejected hour can be retried until 34 days after it, and is never billed after that. Dry-run reconciliation before retry or acknowledgement: scripts/stripe-billing-reconcile.sh issues. Runbook: docs/runbooks/stripe-billing-setup.md#5-operations-reconciliation-and-repair"
+          description: "One or more usage rows are held in the durable reject queue. A rejected hour can be retried until 34 days after it, and is never billed after that. A queue that is not empty for 72 hours pages as BillingPermanentRejectUnhandled, which mutes this warning. Dry-run reconciliation before retry or acknowledgement: scripts/stripe-billing-reconcile.sh issues. Runbook: docs/runbooks/stripe-billing-setup.md#5-operations-reconciliation-and-repair"
 
       # w9/m1191: BillingPermanentReject above is a warning while any row is
       # held, so it reaches only the daily digest. From 2026-11-21 it fired
@@ -2898,8 +2903,9 @@ groups:
       # nobody read it. A queue higher than 6 hours ago means bex is still
       # sending events Stripe refuses, so every new hour joins them and each is
       # lost 34 days after it: that pages. A flat queue (rows awaiting a
-      # decision) keeps only the warning, and a shrinking one (a replay under
-      # way) adds nothing. Every bex-api pod reports the same count, so max()
+      # decision) keeps only the warning until BillingPermanentRejectUnhandled
+      # pages at 72 hours, and a shrinking one (a replay under way) adds
+      # nothing. Every bex-api pod reports the same count, so max()
       # reads it, and a fresh Prometheus with no series 6 hours back stays
       # quiet until it has one. The value is the queue's size now.
       - alert: BillingPermanentRejectGrowing
@@ -2913,10 +2919,36 @@ groups:
           summary: "Stripe is rejecting more billing meter events than 6 hours ago"
           description: "The durable reject queue holds {{ $value }} rows, more than 6 hours ago, so bex is still sending meter events Stripe refuses and every new hour of that usage joins them. Read the error shared by the newest rows (scripts/stripe-billing-reconcile.sh issues), fix what produces it, then retry the class oldest first (scripts/stripe-billing-reconcile.sh repair-all) before each row is 34 days old. Runbook: docs/runbooks/stripe-billing-setup.md#5-operations-reconciliation-and-repair"
 
+      # w2/137: a reject queue that has not been empty for 72 hours pages.
+      # BillingPermanentReject reaches only the daily digest and
+      # BillingPermanentRejectGrowing only a queue that grows, so a flat queue
+      # could sit there until its rows passed the 34-day horizon. The
+      # subquery reads stored history (30 days on production), so neither a
+      # Prometheus restart nor an outage longer than
+      # --rules.alert.for-outage-tolerance (1 hour) starts the 72 hours over,
+      # as they would a for: 72h. min_over_time alone fires at once when its
+      # window holds no earlier zero (a fresh Prometheus, a new series), so
+      # the offset term keeps it quiet until the queue held rows 72 hours ago
+      # too. A reading of 0 anywhere in the window (the queue emptied) starts
+      # it over. Alertmanager mutes BillingPermanentReject while this fires
+      # (prometheus.yaml inhibit_rules). The value is the fewest rows the
+      # queue held over the 72 hours.
+      - alert: BillingPermanentRejectUnhandled
+        expr: |
+          min_over_time(max(bex_billing_export_rejected_rows)[72h:5m]) > 0
+          and on() max(bex_billing_export_rejected_rows offset 72h) > 0
+          and on() max(bex_billing_enabled) == 1
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Stripe billing rows have waited in the reject queue for 72 hours"
+          description: "The durable reject queue has not been empty for 72 hours, and held at least {{ $value }} rows throughout, so rows are waiting for a decision nobody has made. Each needs one before its hour is 34 days old, after which it is never billed: retry it once what Stripe refused is fixed, or acknowledge it with a reason. Read the classes with scripts/stripe-billing-reconcile.sh issues, then resolve each with scripts/stripe-billing-reconcile.sh repair-all (a dry run unless APPLY=1). BillingPermanentReject is muted while this fires. Runbook: docs/runbooks/stripe-billing-setup.md#when-billingpermanentrejectunhandled-pages"
+
       - alert: BillingExportAmbiguity
         expr: |
-          bex_billing_enabled == 1
-          and bex_billing_export_ambiguous_rows > 0
+          max(bex_billing_export_ambiguous_rows) > 0
+          and on() max(bex_billing_enabled) == 1
         for: 1m
         labels:
           severity: critical

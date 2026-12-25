@@ -397,6 +397,13 @@ spec:
               - source_matchers: [alertname="PlatformModelCreditCritical"]
                 target_matchers: [alertname="PlatformModelCreditLow"]
                 equal: []
+              # w2/137: the reject queue's alerts read one database-wide
+              # count (max() across replicas, no labels left), so the page
+              # for a queue not empty for 72 hours mutes the digest warning
+              # for the same queue outright.
+              - source_matchers: [alertname="BillingPermanentRejectUnhandled"]
+                target_matchers: [alertname="BillingPermanentReject"]
+                equal: []
         server:
           # 3.13 LTS security release: Go 1.26.10 and distrust compromised CAs.
           # Keep the chart unchanged; explicitly select the reviewed server image.
