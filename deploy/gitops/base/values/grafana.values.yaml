@@ -6493,6 +6493,54 @@ dashboards:
                  "legendFormat": "since the last listing"
                 }
               ]
+            },
+            {
+             "id": 60,
+             "type": "timeseries",
+             "title": "Sandbox Pods being deleted: time since the deletion began",
+             "description": "How long each sandbox Pod has been on its way out. A Pod normally ends within seconds, so a line that keeps climbing is a container that cannot be ended, usually one left paused by the save of its disk (ADR042, When a save fails). SandboxPodOutlivesDeletion warns one minute after a line passes the red one (10 minutes).",
+             "gridPos": { "h": 9, "w": 12, "x": 0, "y": 268 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": {
+                 "unit": "s",
+                 "min": 0,
+                 "custom": { "thresholdsStyle": { "mode": "line" } },
+                 "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "red", "value": 600 } ] }
+                },
+               "overrides": []
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "time() - max by (namespace, pod) (kube_pod_deletion_timestamp{namespace=~\".+-sandbox\"})",
+                 "legendFormat": "{{namespace}}/{{pod}}"
+                }
+              ]
+            },
+            {
+             "id": 61,
+             "type": "timeseries",
+             "title": "Sandbox containers not settled: failed thaw Jobs per snapshot (30m)",
+             "description": "Pods of the Job that thaws a sandbox's container after its disk could not be saved, which failed in the last 30 minutes, by snapshot. The Job is retried until it succeeds, so one failure is nothing; SandboxContainerNotSettled warns at the red line (three), when the container may still be paused with the sandbox's newest files only in it. No line means none failed. Loki {service=\"sandbox-save\"} says why one did.",
+             "gridPos": { "h": 9, "w": 12, "x": 12, "y": 268 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": {
+                 "unit": "short",
+                 "min": 0,
+                 "custom": { "thresholdsStyle": { "mode": "line" } },
+                 "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "red", "value": 3 } ] }
+                },
+               "overrides": []
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "count by (snapshot) (label_replace(max_over_time(kube_pod_status_phase{namespace=\"opensandbox-snapshot\",phase=\"Failed\",pod=~\".+-unpause-.+\"}[30m]) == 1, \"snapshot\", \"$1\", \"pod\", \"(.+)-unpause-.+\"))",
+                 "legendFormat": "{{snapshot}}"
+                }
+              ]
             }
           ]
         }
