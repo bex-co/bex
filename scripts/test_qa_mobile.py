@@ -96,14 +96,20 @@ for line in sys.stdin:
     print(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}), flush=True)
 '''
 
-# Plays the helper's osascript script on a clock of its own and prints when each letter goes down.
+# Plays the helper's osascript script on a clock of its own and prints when each letter goes down, and into which window.
+# WINDOWS holds the ones the Simulator has open, the front one first.
 MACOS = r'''
 let now = 0;
 const letters = [], shift = 56, command = 55;
 const delay = (seconds) => { now += seconds; };
 const ObjC = { import() {}, bindFunction() {} };
-const Application = () => ({
-  activate() {}, processes: { whose: () => [{ bundleIdentifier: () => "com.apple.iphonesimulator" }] } });
+const windows = JSON.parse(process.env.WINDOWS);
+let front = windows[0];
+const names = ["Minimize", null, ...windows];
+const items = Object.assign(names.map((name) => ({ click() { front = name; } })), { name: () => names });
+const Application = () => ({ activate() {}, processes: { whose: () => [{
+  bundleIdentifier: () => "com.apple.iphonesimulator",
+  menuBars: [{ menuBarItems: { byName: () => ({ menus: [{ menuItems: items }] }) } }] }] } });
 const $ = Object.assign(() => null, {
   NSString: { alloc: { initWithDataEncoding: (text) => ({ js: text }) } },
   NSFileHandle: { fileHandleWithStandardInput: {
@@ -112,9 +118,10 @@ const $ = Object.assign(() => null, {
   AXIsProcessTrusted: () => true,
   CGEventCreateKeyboardEvent: (source, key, down) => ({ key, down }),
   CGEventSetFlags() {},
-  CGEventPostToPid(pid, { key, down }) { if (down && key !== shift && key !== command) letters.push(now); },
+  CGEventPostToPid(pid, { key, down }) { if (down && key !== shift && key !== command) letters.push([now, front]); },
 });
 process.on("exit", () => console.log(JSON.stringify(letters)));
+process.on("uncaughtException", (error) => { console.error(String(error)); process.exitCode = 1; });
 '''
 
 
@@ -155,6 +162,17 @@ class QAMobileTest(unittest.TestCase):
     def recorded(self, name):
         return json.loads((self.root / f"{name}.json").read_text())
 
+    def play(self, text, *windows):
+        """What `type TEXT` does with these windows open: ([when a letter goes down, its window] each, stderr)."""
+        self.assertEqual(self.helper("type", text).returncode, 0)
+        sent = self.recorded("osascript")
+        script = sent["argv"][sent["argv"].index("-e") + 1]
+        played = subprocess.run([shutil.which("node"), "-e", f"{MACOS}{script}\nrun();"], input=sent["stdin"],
+                                capture_output=True, text=True, timeout=30,
+                                env={**os.environ, "WINDOWS": json.dumps(windows)})
+        self.assertEqual(played.returncode, 1 if played.stderr else 0, played.stderr)
+        return json.loads(played.stdout), played.stderr
+
     def test_type_field_types_the_credential_without_showing_it(self):
         result = self.run_command("bash", "scripts/qa-login.sh", "--type-field", "password",
                                   QA_EMAIL="qa@example.test", QA_PASSWORD=PASSWORD)
@@ -167,16 +185,22 @@ class QAMobileTest(unittest.TestCase):
             [42, False, False], [50, True, False], [49, False, False], [6, False, False]])
 
     def test_typing_leaves_the_apps_own_fields_time_for_each_letter(self):
-        self.assertEqual(self.helper("type", "East-1").returncode, 0)
-        sent = self.recorded("osascript")
-        script = sent["argv"][sent["argv"].index("-e") + 1]
-        played = subprocess.run([shutil.which("node"), "-e", f"{MACOS}{script}\nrun();"],
-                                input=sent["stdin"], capture_output=True, text=True, timeout=30)
-        self.assertEqual(played.returncode, 0, played.stderr)
-        letters = json.loads(played.stdout)
+        letters, _ = self.play("East-1", "iPhone Test \u2013 iOS 26.5")
         self.assertEqual(len(letters), 6)
-        for before, after in zip(letters, letters[1:]):
+        for (before, _), (after, _) in zip(letters, letters[1:]):
             self.assertGreaterEqual(after - before, 0.09)
+
+    def test_without_a_window_of_the_device_nothing_is_typed_and_the_window_is_named(self):
+        for title in ("iPhone Test", "iPhone Test \u2013 iOS 26.5", "iPhone Test \u2013 External Display"):
+            letters, error = self.play("abc", "Apple Watch \u2013 watchOS 26.5", title)
+            self.assertEqual(([window for _, window in letters], error), ([title] * 3, ""))
+        for windows in ((), ("iPhone Test Pro \u2013 iOS 26.5",)):
+            letters, error = self.play("abc", *windows)
+            self.assertEqual(letters, [], windows)
+            result = self.helper("type", "abc", FAKE_ERROR=error)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("no window of iPhone Test; open it with File > Open Simulator > iPhone Test", result.stderr)
+            self.assertNotIn("typed", result.stdout)
 
     def test_a_failure_never_quotes_the_typed_value(self):
         leak = self.helper("type", "--env", "QA_PASSWORD", QA_PASSWORD=PASSWORD, FAKE_ERROR=f"syntax error near {PASSWORD}")

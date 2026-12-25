@@ -40,7 +40,7 @@
 - [x] [028](done/028.md) — Mobile: with the phone on its side, the notch covers names in the menu
 - [x] [029](done/029.md) — Mobile: a swipe across a row in Settings selects that row
 - [x] [030](done/030.md) — Mobile: three small texts that say the wrong thing, one of them in the dashboard too
-- [ ] [031](031.md) — Mobile QA tooling: `type` says "typed" while the Simulator shows no window
+- [ ] [031](blocked/031.md) — **BLOCKED (the user unlocks the Mac; then a worker runs the five-minute check at the end of the note)** — Mobile QA tooling: `type` says "typed" while the Simulator shows no window. The code is done: it now refuses and names the window.
 - [ ] [032](032.md) — Loop tooling: a worker whose cleanup needs a person's approval waits for hours
 - [ ] [033](033.md) — Mobile: at the largest text size, the account row cuts the name, the email and the initials
 - [ ] [034](034.md) — API: a shell refused after a failed deploy says to wait for a deploy that is not running

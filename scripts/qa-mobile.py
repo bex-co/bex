@@ -33,7 +33,8 @@ test of our own, built once per version of Xcode and of this script into
 ~/Library/Caches/bex-qa-mobile. tools and call run the expo-mcp locked in
 tools/expo-mcp (`npm ci --prefix tools/expo-mcp --ignore-scripts`). type and key
 post events through macOS, which needs the terminal's Accessibility permission.
-They bring Simulator.app to the front and stop as soon as another app takes it.
+They bring the device's window and Simulator.app to the front, stop as soon as
+another app takes it, and exit 1 when the device has no window there.
 Keys go to the Simulator process alone, so a password can never land in another
 window. On a locked Mac, or behind a password dialog, they exit 1:
 unlocking it or answering the dialog is the user's to do.
@@ -83,11 +84,18 @@ function run() {
   const app = $.NSRunningApplication.runningApplicationsWithBundleIdentifier(HOST).js[0];
   if (!app) throw new Error("QA: Simulator.app is not running; open it on the booted device.");
   const pid = app.processIdentifier;
+  const processes = Application("System Events").processes;
+  // Keys go to the Simulator's front window, and nowhere without one. Its Window menu names each open window, as in
+  // "iPhone 17e \u2013 iOS 26.5", and brings it to the front. System Events' own list of windows is empty on a locked Mac.
+  const windows = processes.whose({ bundleIdentifier: HOST })[0].menuBars[0].menuBarItems.byName("Window").menus[0].menuItems;
+  const mine = windows.name().findIndex((name) => `${name} \u2013 `.startsWith(`${job.device} \u2013 `));
+  if (mine < 0) throw new Error(`QA: Simulator.app shows no window of ${job.device}; open it with File > Open Simulator > ${job.device}.`);
+  windows[mine].click();
   Application(HOST).activate();
   delay(0.6);
   const requireFront = () => {
     // System Events, because NSWorkspace's answer is cached without a run loop.
-    const front = Application("System Events").processes.whose({ frontmost: true })[0].bundleIdentifier();
+    const front = processes.whose({ frontmost: true })[0].bundleIdentifier();
     if (front !== HOST) throw new Error("QA: another app took the front; stopped before finishing.");
   };
   requireFront();
@@ -266,9 +274,10 @@ def require_keyboard():
                       "the user must answer or close the dialog, or turn that off")
 
 
-def post_events(job):
+def post_events(device, keys):
     # -e carries the script and stdin the events, so argv holds no typed text.
-    result = run("osascript", "-l", "JavaScript", "-e", JXA, input=json.dumps(job).encode())
+    job = json.dumps({"device": device["name"], "keys": keys})
+    result = run("osascript", "-l", "JavaScript", "-e", JXA, input=job.encode())
     require_keyboard()  # the Mac may have locked, or a dialog opened, since main() checked
     if result.returncode:
         # Only the script's own reasons are shown; an osascript error could quote its input.
@@ -466,10 +475,10 @@ def main(argv):
         text = os.environ.get(args.env, "") if args.env else args.text
         if not text:
             raise Failure(f"{args.env or 'TEXT'} is empty; nothing was typed")
-        post_events({"keys": key_events(text, args.clear)})
+        post_events(device, key_events(text, args.clear))
         print("typed")
     elif args.command == "key":
-        post_events({"keys": [[KEYS[args.name], False, False]]})
+        post_events(device, [[KEYS[args.name], False, False]])
         print("pressed")
     else:
         with ExpoMcp() as mcp:
