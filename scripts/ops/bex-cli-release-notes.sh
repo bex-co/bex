@@ -46,12 +46,41 @@ new_ref="${1:-bex-cli/v${VERSION}}"
 new="$(git rev-parse --verify --quiet "${new_ref}^{commit}")" ||
   { echo "error: no such ref '${new_ref}'" >&2; exit 1; }
 
-# The previous release is the highest bex-cli/v* tag strictly below VERSION.
-# Inserting VERSION into the sorted list and taking its predecessor skips an
-# abandoned higher orphan tag (it reserves its version but shipped nothing)
-# and never consults another component's prefix.
-prev="$(git tag -l 'bex-cli/v*' | sed 's|^bex-cli/v||' |
-  { printf '%s\n' "$VERSION"; cat; } | sort -V -u |
+# The previous release is the highest published bex-cli/v* release strictly
+# below VERSION. A tag reserves its version but ships nothing until its GitHub
+# release is published, so an orphan tag is skipped wherever it sits: an
+# abandoned higher one, and one below VERSION whose release never ran (0.10.0,
+# tagged while the workflow was disabled, made 0.10.1's notes start at it).
+# Inserting VERSION into the sorted list and taking its predecessor never
+# consults another component's prefix.
+#
+# released prints the published versions: BEX_CLI_RELEASED (space-separated)
+# when set, as the self-test does; else GitHub's list when gh can read it, as
+# in the release job; else every bex-cli/v* tag, as before.
+released() {
+  local listed
+  if [ -n "${BEX_CLI_RELEASED+set}" ]; then
+    printf '%s\n' ${BEX_CLI_RELEASED}
+    return
+  fi
+  if command -v gh >/dev/null 2>&1 &&
+    listed="$(gh release list --limit 1000 --exclude-drafts --json tagName --jq '.[].tagName' 2>/dev/null)" &&
+    printf '%s\n' "$listed" | grep -q '^bex-cli/v'; then
+    printf '%s\n' "$listed" | sed -n 's|^bex-cli/v||p'
+    return
+  fi
+  git tag -l 'bex-cli/v*' | sed 's|^bex-cli/v||'
+}
+# A published version counts only with its tag here: the range starts at it.
+tagged_releases() {
+  local v
+  released | while IFS= read -r v; do
+    if [ -n "$v" ] && git rev-parse --verify --quiet "refs/tags/bex-cli/v${v}" >/dev/null; then
+      printf '%s\n' "$v"
+    fi
+  done
+}
+prev="$(tagged_releases | { printf '%s\n' "$VERSION"; cat; } | sort -V -u |
   awk -v ver="$VERSION" '$0 == ver { print prev; exit } { prev = $0 }')"
 prev_tag=""
 base=""

@@ -11,6 +11,9 @@ fails=0
 
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+# The main fixture's published releases: 0.2.0; its other bex-cli tags are
+# orphans. Each other fixture names its own, so no case asks GitHub.
+export BEX_CLI_RELEASED="0.2.0"
 
 # repo <dir> — a history with a published base, a wrong-prefix tag, an
 # abandoned higher orphan tag, and new user-facing + internal CLI commits.
@@ -70,6 +73,34 @@ check "the verify command is present" 0 "cosign verify-blob" "" HEAD
 check "tap mode keeps the bex subject" 0 "bex 0.2.1" "" --tap HEAD
 check "tap mode is plain text" 0 "What's new:" "#" --tap HEAD
 
+# An orphan tag below the release (its release never ran, as 0.10.0 did not
+# while the workflow was disabled) is not the base either: the notes start at
+# the last published release and list what the orphan would have shipped.
+cp -r "$tmp/repo" "$tmp/lower"
+git -C "$tmp/lower" tag bex-cli/v0.2.1 HEAD~2
+set +e
+lower="$(cd "$tmp/lower" && VERSION=0.2.2 bash scripts/ops/bex-cli-release-notes.sh HEAD 2>&1)"
+lower_rc=$?
+set -e
+if [ "$lower_rc" -eq 0 ] && printf '%s' "$lower" | grep -qF "compare/bex-cli/v0.2.0...bex-cli/v0.2.2" &&
+  printf '%s' "$lower" | grep -qF "bex s3 syncs a prefix"; then
+  echo "ok: an orphan tag below the release is skipped, its changes listed"
+else
+  echo "FAIL: an orphan tag below the release moved the base — exit $lower_rc: $lower" >&2
+  fails=$((fails + 1))
+fi
+# Without the published list (no BEX_CLI_RELEASED, no GitHub remote for gh),
+# every tag counts, as before: the higher orphan is still skipped.
+set +e
+fallback="$(cd "$tmp/repo" && env -u BEX_CLI_RELEASED -u GH_REPO VERSION=0.2.1 bash scripts/ops/bex-cli-release-notes.sh HEAD 2>&1)"
+set -e
+if printf '%s' "$fallback" | grep -qF "compare/bex-cli/v0.2.0...bex-cli/v0.2.1"; then
+  echo "ok: with no published list every tag counts"
+else
+  echo "FAIL: the tag fallback lost its base: $fallback" >&2
+  fails=$((fails + 1))
+fi
+
 # A pin bump is user-facing (it changes the CLI users run) even though its
 # type is chore: it must be listed, not counted as internal.
 pinrepo="$tmp/pin"
@@ -81,7 +112,7 @@ echo v >"$pinrepo/lego/cli/go.mod" && git -C "$pinrepo" add -A &&
 git -C "$pinrepo" tag bex-cli/v0.1.0
 echo v2 >"$pinrepo/lego/cli/go.mod" && git -C "$pinrepo" add -A &&
   git -C "$pinrepo" commit -q -m "chore(deps): bump render-oss/cli to v9"
-pin_out="$(cd "$pinrepo" && VERSION=0.1.1 bash scripts/ops/bex-cli-release-notes.sh HEAD 2>&1)"
+pin_out="$(cd "$pinrepo" && BEX_CLI_RELEASED=0.1.0 VERSION=0.1.1 bash scripts/ops/bex-cli-release-notes.sh HEAD 2>&1)"
 if ! grep -qF "bump render-oss/cli" <<<"$pin_out"; then
   echo "FAIL: an upstream pin bump is listed — got: $pin_out" >&2
   fails=$((fails + 1))
@@ -99,7 +130,7 @@ echo a >"$emptyrepo/lego/cli/a.txt" && git -C "$emptyrepo" add -A &&
 git -C "$emptyrepo" tag bex-cli/v0.1.0
 echo b >"$emptyrepo/lego/backend/b.txt" && git -C "$emptyrepo" add -A &&
   git -C "$emptyrepo" commit -q -m "feat(backend): only backend moves"
-empty_out="$(cd "$emptyrepo" && VERSION=0.1.1 bash scripts/ops/bex-cli-release-notes.sh HEAD 2>&1)"
+empty_out="$(cd "$emptyrepo" && BEX_CLI_RELEASED=0.1.0 VERSION=0.1.1 bash scripts/ops/bex-cli-release-notes.sh HEAD 2>&1)"
 if ! grep -qF "user-facing CLI changes" <<<"$empty_out"; then
   echo "FAIL: an empty range says so — got: $empty_out" >&2
   fails=$((fails + 1))
