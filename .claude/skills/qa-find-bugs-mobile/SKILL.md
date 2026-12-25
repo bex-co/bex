@@ -25,12 +25,12 @@ Arguments: `wN` (target workstream, default `w6`), journey names from § 3, a de
 
 Sync and record as the CLI skill's § 0 does, plus the deployed pin as `../qa-find-bugs-mcp/SKILL.md` § 0 does.
 
-1. **Screen lock.** Run `python3 scripts/qa-mobile.py unlocked` before building anything. Exit 1 means the Mac is locked: `type` and `key` cannot work, while `tap`, `drag`, `screenshot` and `xcrun simctl` still do. Never unlock the Mac or keep it awake; ask the user if they are there. On a locked Mac cover what needs no typing:
+1. **Screen lock and password dialogs.** Run `python3 scripts/qa-mobile.py unlocked` before building anything. Exit 1 means that the Mac is locked, or that macOS shows a password dialog, such as another program's keychain request (`SecurityAgent`). `type` and `key` cannot work then, while `tap`, `drag`, `screenshot` and `xcrun simctl` still do. Never unlock the Mac or keep it awake, and never answer, close or type into the dialog; ask the user if they are there. Until then cover what needs no typing:
 
    - signed out: the sign-in screen, canceling its alert, the sheet opening, invites and links, large text and dark mode;
    - signed in: only when the app already holds a session, the parts of each journey that taps, scrolling and links reach.
 
-   Report every other journey as skipped because the Mac was locked.
+   Report every other journey as skipped, and say which of the two it was. Both can come or go during a run, so run `unlocked` again before you give up on the rest.
 
 2. **Device.** `xcrun simctl list devices available`: record the device's UDID, runtime and appearance, and what is already booted. The driver acts on the only booted iOS simulator and refuses when there are several. If another session booted one, report the conflict instead of tapping or shutting down its device.
 3. **Build.** Test this checkout's code. A release build needs no Metro and has no development overlay:

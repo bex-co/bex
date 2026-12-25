@@ -48,17 +48,27 @@ name = pathlib.Path(sys.argv[0]).name
 here = pathlib.Path(os.environ["FAKE"])
 stdin = sys.stdin.read() if name == "osascript" else ""
 (here / (name + ".json")).write_text(json.dumps({"argv": sys.argv[1:], "stdin": stdin}))
+if name == "osascript" and "FAKE_MEANWHILE" in os.environ:
+    state, value = os.environ["FAKE_MEANWHILE"].split("=")
+    (here / state).write_text(value)
 error = os.environ.get("FAKE_ERROR")
 if error and name == "osascript":
-    if os.environ.get("FAKE_LOCKS"):
-        (here / "locked").touch()
     sys.exit(error)
 '''
 IOREG = r'''#!/usr/bin/env python3
 import os, pathlib, plistlib, sys
-locked = (pathlib.Path(os.environ["FAKE"]) / "locked").exists()
-sys.stdout.buffer.write(plistlib.dumps({"IOConsoleLocked": locked}))
+here = pathlib.Path(os.environ["FAKE"])
+user = {"kCGSSessionOnConsoleKey": True}
+if (here / "holder").exists():
+    user["kCGSSessionSecureInputPID"] = 99994
+sys.stdout.buffer.write(plistlib.dumps({"IOConsoleLocked": (here / "locked").exists(), "IOConsoleUsers": [user]}))
 '''
+PS = r'''#!/usr/bin/env python3
+import os, pathlib, sys
+assert sys.argv[1:] == ["-o", "comm=", "-p", "99994"], sys.argv
+print((pathlib.Path(os.environ["FAKE"]) / "holder").read_text())
+'''
+SECURITY_AGENT = "/System/Library/Security.framework/SecurityAgent.bundle/Contents/MacOS/SecurityAgent"
 XCODEBUILD = r'''#!/usr/bin/env python3
 import json, os, pathlib, sys
 if sys.argv[1:] == ["-version"]:
@@ -121,7 +131,7 @@ class QAMobileTest(unittest.TestCase):
         (self.root / "type/Contents/Resources/profile.plist").write_text(
             '<?xml version="1.0"?><plist version="1.0"><dict><key>mainScreenScale</key><real>3</real></dict></plist>')
         for name, body in {"xcrun": XCRUN, "osascript": RECORDER, "sips": RECORDER, "node": NODE,
-                           "ioreg": IOREG, "xcodebuild": XCODEBUILD}.items():
+                           "ioreg": IOREG, "ps": PS, "xcodebuild": XCODEBUILD}.items():
             stub = self.root / "bin" / name
             stub.write_text(body)
             stub.chmod(0o755)
@@ -253,11 +263,37 @@ class QAMobileTest(unittest.TestCase):
         for command in (("screenshot", str(self.root / "shot.png")), ("tap", "1", "2")):
             self.assertEqual(self.helper(*command).returncode, 0, command)
 
-    def test_a_mac_that_locks_while_typing_is_not_blamed_on_another_app(self):
-        result = self.helper("type", "x", FAKE_ERROR="Error: QA: another app took the front", FAKE_LOCKS="1")
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("screen is locked", result.stderr)
-        self.assertNotIn("another app", result.stderr)
+    def test_a_password_dialog_is_named_and_gets_no_events(self):
+        (self.root / "holder").write_text(SECURITY_AGENT)
+        for command in (("unlocked",), ("type", "x"), ("key", "return")):
+            result = self.helper(*command)
+            self.assertEqual(result.returncode, 1, command)
+            self.assertIn("SecurityAgent shows a macOS password dialog", result.stderr)
+            self.assertIn("the user must answer or close its dialog", result.stderr)
+        self.assertFalse((self.root / "osascript.json").exists())
+        self.assertEqual(self.helper("tap", "1", "2").returncode, 0)
+        (self.root / "holder").unlink()
+        for command in (("unlocked",), ("type", "x"), ("key", "return")):
+            self.assertEqual(self.helper(*command).returncode, 0, command)
+
+    def test_secure_entry_that_is_not_known_to_stop_the_keys_is_not_refused(self):
+        # The Simulator may take it for a password field inside it. An empty name is a process that has just ended.
+        for holder in ("/Applications/Xcode.app/Contents/Developer/Applications/Simulator.app/Contents/MacOS/Simulator",
+                       "/Applications/iTerm.app/Contents/MacOS/iTerm2", ""):
+            (self.root / "holder").write_text(holder)
+            self.assertEqual(self.helper("unlocked").returncode, 0, holder)
+            self.assertEqual(self.helper("type", "x").returncode, 0, holder)
+
+    def test_a_lock_or_a_dialog_that_comes_while_typing_is_named(self):
+        another = "Error: QA: another app took the front"
+        for meanwhile, reason in (("locked=", "screen is locked"), (f"holder={SECURITY_AGENT}", "password dialog")):
+            for error in ({"FAKE_ERROR": another}, {}):  # the Simulator can stay in front behind a dialog
+                result = self.helper("type", "x", FAKE_MEANWHILE=meanwhile, **error)
+                self.assertEqual(result.returncode, 1, meanwhile)
+                self.assertIn(reason, result.stderr)
+                self.assertNotIn("another app", result.stderr)
+                self.assertNotIn("typed", result.stdout)
+                (self.root / meanwhile.partition("=")[0]).unlink()
 
     def test_a_tap_lands_where_the_screenshot_shows_it_without_expo_mcp(self):
         # expo-mcp's tap accepts alerts, turns its points with the device and waits for animations to end.

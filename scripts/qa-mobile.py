@@ -20,8 +20,9 @@ simulator and names it; none or several booted is an error, as in expo-mcp.
                                 printed: `scripts/qa-login.sh --type-field`
                                 calls this with the QA credentials
   key return|tab|delete|escape
-  unlocked                      exit 1 when the Mac's screen is locked, which
-                                stops type and key; needs no simulator
+  unlocked                      exit 1 when the Mac's screen is locked or macOS
+                                shows a password dialog, which stops type and
+                                key; needs no simulator
   tools                         expo-mcp's own tools and arguments
   call TOOL [JSON] [--out FILE] one of them; projectRoot and platform are filled
                                 in, and an image answer is written to FILE
@@ -34,7 +35,8 @@ tools/expo-mcp (`npm ci --prefix tools/expo-mcp --ignore-scripts`). type and key
 post events through macOS, which needs the terminal's Accessibility permission.
 They bring Simulator.app to the front and stop as soon as another app takes it.
 Keys go to the Simulator process alone, so a password can never land in another
-window. On a locked Mac they exit 1: unlocking it is the user's to do.
+window. On a locked Mac, or while macOS asks for a password, they exit 1:
+unlocking it or answering the dialog is the user's to do.
 Exit 0 when done, 1 when the simulator or a tool failed, 2 for usage.
 """
 
@@ -241,20 +243,28 @@ def key_events(text, clear=False):
     return events
 
 
-def require_unlocked():
-    """A locked Mac shows its lock screen in front of every app, so no event can reach the simulator."""
+def require_keyboard():
+    """Neither a lock screen nor a macOS password dialog lets a key event reach the simulator."""
     result = run("ioreg", "-a", "-n", "Root", "-d", "1")
     if result.returncode:
         raise Failure("ioreg could not say whether the Mac's screen is locked")
-    if plistlib.loads(result.stdout).get("IOConsoleLocked"):
+    console = plistlib.loads(result.stdout)
+    if console.get("IOConsoleLocked"):
         raise Failure("the Mac's screen is locked and must be unlocked by the user before type or key can work")
+    # The process with secure keyboard entry on. macOS's own password dialogs keep it, and drop our keys without an
+    # error, even with the Simulator in front. Other programs may have it on too, and are not known to stop the keys.
+    user = next((user for user in console.get("IOConsoleUsers", []) if user.get("kCGSSessionOnConsoleKey")), {})
+    holder = user.get("kCGSSessionSecureInputPID")
+    if holder and run("ps", "-o", "comm=", "-p", str(holder)).stdout.decode().strip().endswith("/SecurityAgent"):
+        raise Failure("SecurityAgent shows a macOS password dialog, which stops type and key: "
+                      "the user must answer or close its dialog")
 
 
 def post_events(job):
     # -e carries the script and stdin the events, so argv holds no typed text.
     result = run("osascript", "-l", "JavaScript", "-e", JXA, input=json.dumps(job).encode())
+    require_keyboard()  # the Mac may have locked, or a dialog opened, since main() checked
     if result.returncode:
-        require_unlocked()  # it may have locked since main() checked
         # Only the script's own reasons are shown; an osascript error could quote its input.
         reason = result.stderr.decode(errors="replace").partition("QA: ")[2].splitlines()
         raise Failure(reason[0] if reason else "osascript could not post the events")
@@ -427,7 +437,7 @@ def main(argv):
                 print(tool["name"], json.dumps(tool["inputSchema"].get("properties", {})))
         return
     if args.command in ("unlocked", "type", "key"):
-        require_unlocked()
+        require_keyboard()
     if args.command == "unlocked":
         print("unlocked")
         return
