@@ -759,7 +759,7 @@ func validateCASPatch(patch EnvironmentPatch) (string, error) {
 	}
 	write := patch.EnvVars[0]
 	key := strings.TrimSpace(write.Key)
-	if err := core.CheckEnvKey(key); err != nil {
+	if err := core.CheckEnvKeyAt(0, key); err != nil {
 		return "", err
 	}
 	if strings.TrimSpace(write.FromKey) != "" || write.Delete || write.GenerateValue {

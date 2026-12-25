@@ -517,7 +517,7 @@ func TestBlueprintSyncJudgesCountsOnTheMergedPlan(t *testing.T) {
 
 	t.Run("free service refuses numInstances above its own cap with no plan declared", func(t *testing.T) {
 		svc, cl := seedSync(t, "free", "free")
-		syncRefused(t, svc, cl, webBase+"    numInstances: 3\n", "the free plan is limited to 1")
+		syncRefused(t, svc, cl, webBase+"    numInstances: 3\n", "numInstances must be 1 on the free plan")
 		if got := getApp(t, cl, "web").Spec.Replicas; got != 1 {
 			t.Fatalf("refused sync changed spec.replicas to %d, want 1", got)
 		}

@@ -2773,6 +2773,9 @@ type CreateRequest struct {
 	// takes that spelling and a native one refuses it (w3/069). So does a
 	// refusal, to name the one that was sent (startCommandField).
 	startIsDockerCommand bool
+	// replicasKey is the name Replicas was sent under where that is not Render's
+	// numInstances (replicasField).
+	replicasKey string
 	// githubRepoID is GitHub's id for Repo when the workspace's installation
 	// grants it, read by Create's repository check (w10/m490): the row and the
 	// App carry it from the start, so the first push already matches by it.
@@ -3544,7 +3547,8 @@ func checkSpecEnv(env []appv1alpha1.EnvVar) error {
 		// A name every later env write refuses is refused at create too
 		// (w8/027): stored, it became a var no verb could edit or delete.
 		// No index: the spec's list is assembled from several sources, so
-		// its position is not the caller's envVars[i].
+		// its position is not the caller's envVars[i], which toEnvVars
+		// already checked.
 		if err := core.CheckEnvKey(item.Name); err != nil {
 			return err
 		}
@@ -4668,7 +4672,7 @@ func specFromCreate(req CreateRequest) (appv1alpha1.AppSpec, error) {
 	// Create sets replicas directly, without going through Scale — gate it by the
 	// same plan cap (w6/m118 t003) so a caller cannot simply create at N instead
 	// of scaling to N. Autoscaling min/max is capped separately in autoscalingSpec.
-	if err := checkInstanceCap(tier, replicas); err != nil {
+	if err := checkInstanceCap(req.replicasField(), tier, replicas); err != nil {
 		return appv1alpha1.AppSpec{}, err
 	}
 	runtime, builder, err := resolveBuildStrategy(svcType, req)
@@ -4791,6 +4795,11 @@ func validateCreateSource(req CreateRequest) error {
 		return validateBuildSourceLinkCreate(req)
 	}
 	if !req.repoBacked() && req.Image == "" {
+		// A static site takes no image (validateTypeSpecificCreate), and
+		// create_static_site has no such argument.
+		if req.Type == appv1alpha1.TypeStaticSite {
+			return fmt.Errorf("%w: repo is required", core.ErrBadRequest)
+		}
 		return fmt.Errorf("%w: one of repo or image is required", core.ErrBadRequest)
 	}
 	if req.Image != "" {
@@ -4926,6 +4935,9 @@ func validateInstanceCount(field string, n int32) error {
 	return nil
 }
 
+// replicasField is the name req's instance count was sent under.
+func (req CreateRequest) replicasField() string { return cmp.Or(req.replicasKey, "numInstances") }
+
 // optionalInstanceCount is a transport's optional count: omitted it is 0
 // (Create's default of 1), present it must pass validateInstanceCount, so an
 // explicit 0 is refused as Render's pinned minimum refuses it.
@@ -4954,7 +4966,7 @@ func normalizeCreateDefaults(req CreateRequest) (port, replicas int32, branch st
 	// explicit count under their own field name; this backstop is what a
 	// Blueprint's numInstances reaches (w8/364).
 	if req.Replicas != 0 {
-		if err := validateInstanceCount("numInstances", req.Replicas); err != nil {
+		if err := validateInstanceCount(req.replicasField(), req.Replicas); err != nil {
 			return 0, 0, "", false, err
 		}
 	}
@@ -6186,29 +6198,27 @@ func diskPlanError(a *appv1alpha1.App, tier string) error {
 	return nil
 }
 
-// errInstanceCap rejects an instance count above the plan's ceiling (w6/m118),
-// naming the plan and the limit — the shape errNoPublicIngress established for
-// the sibling plan-type refusal, not a bare 400. plan is the public Render
-// spelling, cap the plan's maximum, requested the count the caller asked for.
-func errInstanceCap(plan string, cap, requested int32) error {
-	return fmt.Errorf("%w: the %s plan is limited to %d instance(s) and cannot scale to %d", core.ErrBadRequest, plan, cap, requested)
-}
-
 // planLabel returns Render's public plan spelling for tier, falling back to
 // tier itself for unknown/untiered inputs.
 func planLabel(tier string) string { return cmp.Or(renderPlanName(tier), tier) }
 
-// checkInstanceCap returns errInstanceCap when a requested instance count
-// exceeds the plan's ceiling, and nil for no-cap tiers (every paid plan, and an
-// untiered/bare-CR App). The limit lives in the reviewed tier catalog, so every
-// write path that can set an instance count — Scale, create, autoscaling — reads
-// the same bound rather than testing for the literal "free" (see t003).
-func checkInstanceCap(tier string, requested int32) error {
-	cap, ok := tiers.Compute.InstanceCap(tier)
-	if !ok || requested <= cap {
+// checkInstanceCap refuses a requested instance count above the plan's ceiling
+// (w6/m118), and returns nil for no-cap tiers (every paid plan, and an
+// untiered/bare-CR App). The refusal names field, what the write sent the count
+// as (w34-routine/604), the limit and the plan's public Render spelling. The
+// limit lives in the reviewed tier catalog, so every write path that can set an
+// instance count — Scale, create, autoscaling — reads the same bound rather than
+// testing for the literal "free" (see t003).
+func checkInstanceCap(field, tier string, requested int32) error {
+	limit, ok := tiers.Compute.InstanceCap(tier)
+	if !ok || requested <= limit {
 		return nil
 	}
-	return errInstanceCap(planLabel(tier), cap, requested)
+	allowed := "1"
+	if limit > 1 {
+		allowed = fmt.Sprintf("1-%d", limit)
+	}
+	return fmt.Errorf("%w: %s must be %s on the %s plan", core.ErrBadRequest, field, allowed, planLabel(tier))
 }
 
 // checkAppInstanceCap checks requested against both the saved plan
@@ -6218,11 +6228,11 @@ func checkInstanceCap(tier string, requested int32) error {
 // and a paid-running service with a saved Free downgrade cannot scale above 1
 // before deploying Free.
 func checkAppInstanceCap(a *appv1alpha1.App, requested int32) error {
-	if err := checkInstanceCap(a.Spec.Tier, requested); err != nil {
+	if err := checkInstanceCap("numInstances", a.Spec.Tier, requested); err != nil {
 		return err
 	}
 	if running := a.RunningTier(); running != a.Spec.Tier {
-		if err := checkInstanceCap(running, requested); err != nil {
+		if err := checkInstanceCap("numInstances", running, requested); err != nil {
 			return fmt.Errorf("%w; deploy the saved %s plan first", err, planLabel(a.Spec.Tier))
 		}
 	}
@@ -8795,10 +8805,10 @@ func autoscalingSpec(req SetAutoscalingRequest, serviceType, tier string) (appv1
 	}
 	// The plan cap bounds the range the autoscaler may drive into: both ends,
 	// since a minInstances above the cap is equally unrunnable.
-	if err := checkInstanceCap(tier, req.MaxInstances); err != nil {
+	if err := checkInstanceCap("maxInstances", tier, req.MaxInstances); err != nil {
 		return appv1alpha1.AutoscalingSpec{}, err
 	}
-	if err := checkInstanceCap(tier, req.MinInstances); err != nil {
+	if err := checkInstanceCap("minInstances", tier, req.MinInstances); err != nil {
 		return appv1alpha1.AutoscalingSpec{}, err
 	}
 	if req.TargetCPUPercent != nil && (*req.TargetCPUPercent < 1 || *req.TargetCPUPercent > maxTargetPercent) {

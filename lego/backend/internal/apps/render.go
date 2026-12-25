@@ -63,10 +63,15 @@ type secretFileInput struct {
 
 // toEnvVars resolves the literal-or-generated oneOf every create input
 // shares (w4/m242): exactly one of value / generateValue, enforced with the
-// same coded refusal as the env-var PATCH verbs.
+// same coded refusal as the env-var PATCH verbs. A bad name is refused here,
+// where its place in the request's own list is known (envVars[i].key): the
+// spec's list, which checkSpecEnv checks, has other sources too.
 func toEnvVars(in []envVarInput) ([]appv1alpha1.EnvVar, error) {
 	var env []appv1alpha1.EnvVar
-	for _, e := range in {
+	for i, e := range in {
+		if err := core.CheckEnvKeyAt(i, e.Key); err != nil {
+			return nil, err
+		}
 		value := e.Value
 		// A non-empty literal counts as set even without wire presence, so
 		// Go-constructed inputs (tests, internal callers) keep working.

@@ -203,7 +203,7 @@ func TestProjectEnvironmentIDsConsistentAcrossRESTGraphQLAndMCP(t *testing.T) {
 		field string
 	}{
 		{map[string]any{"name": "rejected"}, "environmentName"},
-		{map[string]any{"name": "rejected", "environmentName": ""}, "environments/0/name"},
+		{map[string]any{"name": "rejected", "environmentName": ""}, "environmentName: must not be blank"},
 	} {
 		res, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "create_project", Arguments: tc.args})
 		if err == nil && (res == nil || !res.IsError) {

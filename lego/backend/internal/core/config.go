@@ -83,15 +83,16 @@ func SortedKeys(m map[string]string) []string {
 // and a name over 253 characters wedged a service's environment (w4/m168).
 type configKeyKind struct {
 	// list is the field a request lists these names in, with field the
-	// entry's own: envVars[i].key, secretFiles[i].name.
-	noun, code, list, field string
+	// entry's own: envVars[i].key, secretFiles[i].name. from is the entry's
+	// field for the stored name a patch renames: envVars[i].fromKey.
+	noun, code, list, field, from string
 	// rule, when set, is the wording a refusal names instead of Kubernetes'.
 	rule string
 }
 
 var (
-	envVarKey     = configKeyKind{noun: "environment variable", code: "ENVIRONMENT_VARIABLE_INVALID", list: "envVars", field: "key", rule: EnvKeyRule}
-	secretFileKey = configKeyKind{noun: "secret file", code: "SECRET_FILE_INVALID", list: "secretFiles", field: "name", rule: SecretFileNameRule}
+	envVarKey     = configKeyKind{noun: "environment variable", code: "ENVIRONMENT_VARIABLE_INVALID", list: "envVars", field: "key", from: "fromKey", rule: EnvKeyRule}
+	secretFileKey = configKeyKind{noun: "secret file", code: "SECRET_FILE_INVALID", list: "secretFiles", field: "name", from: "fromName", rule: SecretFileNameRule}
 )
 
 // EnvKeyRule is the one wording of what an environment variable may be named:
@@ -130,13 +131,13 @@ func (k configKeyKind) refuse(key string) error {
 	return NewBadRequestError(k.code, k.refusal(key), k.params())
 }
 
-// refuseAt is refuse for the entry at index i of a list: since the refusal
-// never repeats the name, it names the entry instead (`envVars[2].key: …`) and
-// carries params.index (w22/m1214).
-func (k configKeyKind) refuseAt(i int, key string) error {
+// refuseAt is refuse for the entry at index i of a list, sent as that entry's
+// field (k.field or k.from): since the refusal never repeats the name, it names
+// the entry instead (`envVars[2].key: …`) and carries params.index (w22/m1214).
+func (k configKeyKind) refuseAt(i int, field, key string) error {
 	params := k.params()
-	params["index"] = i
-	return NewBadRequestError(k.code, fmt.Sprintf("%s[%d].%s: %s", k.list, i, k.field, k.refusal(key)), params)
+	params["field"], params["index"] = field, i
+	return NewBadRequestError(k.code, fmt.Sprintf("%s[%d].%s: %s", k.list, i, field, k.refusal(key)), params)
 }
 
 func (k configKeyKind) refusal(key string) string {
@@ -192,7 +193,7 @@ func CheckEnvKey(k string) error {
 // variables, whose refusal names the entry: envVars[i].key.
 func CheckEnvKeyAt(i int, k string) error {
 	if !ValidEnvKey(k) {
-		return envVarKey.refuseAt(i, k)
+		return envVarKey.refuseAt(i, envVarKey.field, k)
 	}
 	return nil
 }
@@ -268,7 +269,7 @@ func CheckSecretFileName(name string) error {
 // list of files, whose refusal names the entry: secretFiles[i].name.
 func CheckSecretFileNameAt(i int, name string) error {
 	if !ValidSecretFileName(name) {
-		return secretFileKey.refuseAt(i, name)
+		return secretFileKey.refuseAt(i, secretFileKey.field, name)
 	}
 	return nil
 }

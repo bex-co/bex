@@ -109,8 +109,8 @@ func TestApplyEnvVarPatchRequiresExactlyOneLiteralOrGenerationIntent(t *testing.
 			if !errors.As(err, &coded) || coded.Code != "ENVIRONMENT_VALUE_INPUT_INVALID" || !errors.Is(err, ErrBadRequest) {
 				t.Fatalf("error = %v, want coded bad request", err)
 			}
-			if coded.Params["key"] != "TOKEN" {
-				t.Fatalf("params = %#v", coded.Params)
+			if coded.Params["key"] != "TOKEN" || !strings.Contains(coded.Error(), `"TOKEN"`) || strings.Contains(coded.Error(), "literal") {
+				t.Fatalf("refusal = %q %#v, want it to name the key and never the value", coded.Error(), coded.Params)
 			}
 		})
 	}

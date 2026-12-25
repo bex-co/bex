@@ -112,7 +112,17 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Title:       "Create project",
 		Description: "Create a named project in a workspace to group services. The required environmentName (e.g. Production) creates its first environment in the same transaction. Returns the project with its id and environmentIds.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createProjectArgs) (*mcp.CallToolResult, ProjectView, error) {
-		p, err := s.CreateWithEnvironments(ctx, core.NamedWorkspace(ctx), in.Name, []EnvironmentInput{{Name: in.EnvironmentName}})
+		workspaceID, environments := core.NamedWorkspace(ctx), []EnvironmentInput{{Name: in.EnvironmentName}}
+		// The verb refuses the environment's name at REST's /environments/0/name,
+		// which this tool has no argument for. Authorize before judging it: an
+		// unauthorized caller reads the authz refusal, never the argument's 400.
+		if err := s.authorizeCreateWithEnvironments(ctx, workspaceID, environments); err != nil {
+			return nil, ProjectView{}, err
+		}
+		if _, err := requiredNameAs("environmentName", in.EnvironmentName); err != nil {
+			return nil, ProjectView{}, err
+		}
+		p, err := s.CreateWithEnvironments(ctx, workspaceID, in.Name, environments)
 		return nil, p, err
 	})
 

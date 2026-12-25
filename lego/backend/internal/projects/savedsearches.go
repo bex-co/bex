@@ -286,13 +286,16 @@ func (s *Service) DeleteSavedSearch(ctx context.Context, id string) error {
 
 // requiredName is a project's or a view's name as stored: trimmed, a label
 // (core.CheckLabel), never blank.
-func requiredName(name string) (string, error) {
-	name, err := core.TrimmedLabel(name)
+func requiredName(name string) (string, error) { return requiredNameAs("name", name) }
+
+// requiredNameAs is requiredName for a name the caller sent as field.
+func requiredNameAs(field, name string) (string, error) {
+	name, err := core.TrimmedLabelAs(field, name)
 	if err != nil {
 		return "", err
 	}
 	if name == "" {
-		return "", fmt.Errorf("%w: name: must not be blank", core.ErrBadRequest)
+		return "", fmt.Errorf("%w: %s: must not be blank", core.ErrBadRequest, field)
 	}
 	return name, nil
 }

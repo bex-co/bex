@@ -59,9 +59,13 @@ type allowListError struct {
 	member  string // ".cidrBlock" when that argument's entries are objects
 	index   int    // the entry that is no CIDR block
 	tooMany int    // the list's length when that is what is wrong, else 0
+	rule    string // why the resource takes no list at all, else "" (AllowListNotApplicable)
 }
 
 func (e *allowListError) Error() string {
+	if e.rule != "" {
+		return fmt.Sprintf("%v: %s %s", ErrBadRequest, e.field, e.rule)
+	}
 	if e.tooMany > 0 {
 		return fmt.Sprintf("%v: %s has %d entries; the limit is %d", ErrBadRequest, e.field, e.tooMany, MaxAllowListEntries)
 	}
@@ -69,6 +73,13 @@ func (e *allowListError) Error() string {
 }
 
 func (e *allowListError) Unwrap() error { return ErrBadRequest }
+
+// AllowListNotApplicable refuses a list sent for a resource that takes none.
+// rule follows the argument's name ("applies only to …"), which
+// AllowListArgs.Refusal restates as it does a bad entry's.
+func AllowListNotApplicable(rule string) error {
+	return &allowListError{field: "ipAllowList", rule: rule}
+}
 
 // AllowListArgs names the two arguments a write takes one rule set in: Entries,
 // {cidrBlock, description} objects, and CIDRs, plain strings. Entries wins when
@@ -82,13 +93,16 @@ var (
 	// SetAllowListArgs is the pair of a write whose one job is to replace the
 	// list: the set*IpAllowList mutations and REST's PUT …/ip-allow-list.
 	SetAllowListArgs = AllowListArgs{Entries: "entries", CIDRs: "cidrs"}
+	// PatchAllowListArgs is the pair of the MCP update tools
+	// (ResolveAllowListPatch).
+	PatchAllowListArgs = AllowListArgs{Entries: "ipAllowList", CIDRs: "ipAllowListCidrs"}
 )
 
 // Refusal restates err under the argument the call sent the rule set in, when
-// err is ValidateAllowList's, which says ipAllowList whatever the call sent
-// (w34-routine/574). Every other error, and nil, is returned as it is. An
-// adapter passes it what the service answered, so the access check still comes
-// before any judgment of the list.
+// err is ValidateAllowList's or AllowListNotApplicable's, which say ipAllowList
+// whatever the call sent (w34-routine/574). Every other error, and nil, is
+// returned as it is. An adapter passes it what the service answered, so the
+// access check still comes before any judgment of the list.
 func (a AllowListArgs) Refusal(err error, entries []IPAllowListEntry) error {
 	var bad *allowListError
 	if !errors.As(err, &bad) {
@@ -322,7 +336,7 @@ func ResolveAllowListPatch(entries *[]IPAllowListEntry, cidrs *[]string) (*[]IPA
 		return nil, nil
 	}
 	if entries == nil {
-		if err := ValidateCIDRs("ipAllowListCidrs", *cidrs); err != nil {
+		if err := ValidateCIDRs(PatchAllowListArgs.CIDRs, *cidrs); err != nil {
 			return nil, err
 		}
 	}
@@ -334,7 +348,7 @@ func ResolveAllowListPatch(entries *[]IPAllowListEntry, cidrs *[]string) (*[]IPA
 	if cidrs != nil {
 		cidrList = *cidrs
 	}
-	resolved, err := resolveAllowListInputs(entryList, entries != nil, cidrList, cidrs != nil, "ipAllowList", "ipAllowListCidrs")
+	resolved, err := resolveAllowListInputs(entryList, entries != nil, cidrList, cidrs != nil, PatchAllowListArgs.Entries, PatchAllowListArgs.CIDRs)
 	if err != nil {
 		return nil, err
 	}

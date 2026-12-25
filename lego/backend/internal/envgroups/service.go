@@ -667,9 +667,9 @@ func prepareCreateEnv(vars []CreateEnvVarInput) (map[string]string, error) {
 // inputs (clone, tests) keep working.
 func prepareCreateFiles(files []SecretFileView) (map[string]string, error) {
 	out := make(map[string]string, len(files))
-	for _, input := range files {
+	for i, input := range files {
 		name := strings.TrimSpace(input.Name)
-		if err := core.CheckSecretFileName(name); err != nil {
+		if err := core.CheckSecretFileNameAt(i, name); err != nil {
 			return nil, err
 		}
 		if !input.ContentSet && input.Content == "" {
@@ -698,7 +698,7 @@ func (s *Service) prepareCreateServices(
 	for i, raw := range serviceIDs {
 		serviceID := strings.TrimSpace(raw)
 		if serviceID == "" {
-			return nil, nil, fmt.Errorf("%w: serviceId is required", core.ErrBadRequest)
+			return nil, nil, core.BadEntry("serviceIds", i, "must be a service id")
 		}
 		a, err := s.findCreateService(ctx, serviceID, workspace)
 		if err != nil {

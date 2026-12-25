@@ -581,7 +581,7 @@ func (a createWebServiceArgs) createRequest(ctx context.Context) (CreateRequest,
 	req.Env = env
 	req.OwnerID = core.NamedWorkspace(ctx)
 	req.IPAllowList = allowList
-	req.Replicas = replicas
+	req.Replicas, req.replicasKey = replicas, "replicas"
 	return req, nil
 }
 
@@ -1394,10 +1394,17 @@ func (s *Service) applyServicePatch(ctx context.Context, in updateServiceArgs) (
 	}
 	// A dry-run is the same patch stopped before its first write (w5/m116),
 	// exactly as PATCH /v1/services/{id} runs it.
+	apply := s.ApplyServicePatch
 	if in.DryRun {
-		return s.ApplyServicePatchDryRun(ctx, in.ServiceID, p)
+		apply = s.ApplyServicePatchDryRun
 	}
-	return s.ApplyServicePatch(ctx, in.ServiceID, p)
+	v, err := apply(ctx, in.ServiceID, p)
+	// ipAllowList, the name the refusal already carries, unless the rules came
+	// as ipAllowListCidrs alone.
+	if in.IPAllowList == nil {
+		err = core.PatchAllowListArgs.Refusal(err, nil)
+	}
+	return v, err
 }
 
 // servicePatch is update_service's wire-to-ServicePatch fill.

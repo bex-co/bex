@@ -184,7 +184,7 @@ func (s *Service) stageIPAllowList(ctx context.Context, a *appv1alpha1.App, entr
 }
 
 func errIPAllowListNotApplicable(svcType string) error {
-	return fmt.Errorf("%w: ipAllowList applies only to web services and static sites; a %s has no public endpoint to restrict", core.ErrBadRequest, svcType)
+	return core.AllowListNotApplicable(fmt.Sprintf("applies only to web services and static sites; a %s has no public endpoint to restrict", svcType))
 }
 
 // checkIPAllowList validates entries for a; clearing stays allowed on any

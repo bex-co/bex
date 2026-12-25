@@ -56,7 +56,7 @@ const maintenancePage = "https://status.example.com/maintenance"
 var freePlanLimitCells = []struct {
 	name, lines, want string
 }{
-	{"numInstances", "    numInstances: 2\n", "the free plan is limited to 1"},
+	{"numInstances", "    numInstances: 2\n", "numInstances must be 1 on the free plan"},
 	{"scaling", "    scaling:\n      minInstances: 1\n      maxInstances: 3\n      targetCPUPercent: 70\n", "autoscaling requires a paid compute plan"},
 	{"preDeployCommand", "    preDeployCommand: ./migrate\n", "preDeployCommand is available only for paid"},
 	{"maintenanceMode on", "    maintenanceMode:\n      enabled: true\n", "maintenanceMode requires a paid web service plan"},

@@ -498,8 +498,8 @@ func (e EnvironmentInput) aclBearing() bool {
 }
 
 // authorizeCreateWithEnvironments is CreateWithEnvironments' head for the
-// REST adapter, which must judge name/ownerId presence before calling the
-// verb: it runs the verb's own checks in its own order (workspace
+// REST and MCP adapters, which must judge an argument (name/ownerId presence,
+// environmentName) before calling the verb: it runs the verb's own checks in its own order (workspace
 // can_create, then the ACL-bearing can_manage/fresh/export-class gate) so
 // an unauthorized caller reads the authz refusal, never a 400 naming the
 // missing field. The deferred audit keeps an allowed head silent — the

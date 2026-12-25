@@ -551,7 +551,7 @@ func checkBlueprintKeptPlanGate(want appv1alpha1.AppSpec, current *appv1alpha1.A
 	}
 	tier := blueprintKeptTier(want.Tier, current, fields)
 	if declared("numInstances") {
-		if err := checkInstanceCap(tier, want.Replicas); err != nil {
+		if err := checkInstanceCap("numInstances", tier, want.Replicas); err != nil {
 			return err
 		}
 	}

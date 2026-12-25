@@ -191,13 +191,17 @@ func TestValidateBlueprintAcceptsUpstreamExamplesWithoutRepository(t *testing.T)
 // enclosing repository and refuses before writing anything, and a known
 // repository (preview, Blueprint create/sync) supplies it.
 func TestImplicitRepositoryStaysRequiredToApply(t *testing.T) {
-	for _, kind := range []string{"docker", "node", "static"} {
+	for kind, want := range map[string]string{
+		"docker": "one of repo or image is required",
+		"node":   "one of repo or image is required",
+		"static": "bad request: repo is required", // it takes no image
+	} {
 		for _, nested := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/nested=%v", kind, nested), func(t *testing.T) {
 				svc := workspaceValidator(t)
 				_, err := svc.DeployStack(ownershipCtx(), DeployRequest{OwnerID: connOwner, Manifest: sourceManifest(kind, "", nested)})
-				if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "one of repo or image is required") {
-					t.Fatalf("DeployStack = %v, want the source requirement", err)
+				if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), want) {
+					t.Fatalf("DeployStack = %v, want %q", err, want)
 				}
 				var apps appv1alpha1.AppList
 				if err := svc.Client.List(ownershipCtx(), &apps); err != nil || len(apps.Items) != 0 {

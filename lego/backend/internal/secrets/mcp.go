@@ -18,6 +18,7 @@ package secrets
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -317,7 +318,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			clampNonBuildableRebuild: saveMode == SaveModeRebuild,
 		})
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, refusalAsSent(err, in.EnvVars)
 		}
 		if saveMode == SaveModeOnly { // Render's sentence for deploy:false (#293)
 			return mcputil.RenderPlainText("Environment variables updated. No deploy was triggered; " +
@@ -434,4 +435,19 @@ func lastWins(vars []renderEnvVarInputArg) []core.EnvVarPatch {
 		ops = append(ops, core.EnvVarPatch{Key: key, Value: v.Value, ValueSet: true})
 	}
 	return ops
+}
+
+// refusalAsSent is err for the list the call sent. The patch names a refused
+// key by its index in what lastWins left, which an earlier duplicate moves; the
+// first bad key is the same entry in both.
+func refusalAsSent(err error, vars []renderEnvVarInputArg) error {
+	if !errors.Is(err, core.ErrBadRequest) {
+		return err
+	}
+	for i, v := range vars {
+		if bad := core.CheckEnvKeyAt(i, strings.TrimSpace(v.Key)); bad != nil {
+			return bad
+		}
+	}
+	return err
 }

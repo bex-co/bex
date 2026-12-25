@@ -122,10 +122,17 @@ func TestListFilterEnumsDoNotRepeatTheValue(t *testing.T) {
 // A list's name refusal never repeats the name, so it names the entry by its
 // index instead, in the message and in params.index (w22/m1214).
 func TestListNameRefusalNamesTheEntry(t *testing.T) {
+	bad := valueFreeMarker + "=sk_live_value"
 	for _, tc := range []struct {
 		err        error
 		code, want string
 	}{
+		{ApplyEnvVarPatch(map[string]string{}, []EnvVarPatch{{Key: "A", GenerateValue: true}, {Key: bad, GenerateValue: true}}),
+			"ENVIRONMENT_VARIABLE_INVALID", "envVars[1].key: invalid environment variable name: use " + EnvKeyRule},
+		{ApplyEnvVarPatch(map[string]string{}, []EnvVarPatch{{Key: "A", FromKey: bad}}),
+			"ENVIRONMENT_VARIABLE_INVALID", "envVars[0].fromKey: invalid environment variable name: use " + EnvKeyRule},
+		{ApplySecretFilePatch(map[string]string{"a": "1"}, []SecretFilePatch{{Name: "a", Delete: true}, {Name: "b", FromName: bad}}),
+			"SECRET_FILE_INVALID", "secretFiles[1].fromName: invalid secret file name: use " + SecretFileNameRule},
 		{CheckEnvKeyAt(2, valueFreeMarker+"=sk_live_value"), "ENVIRONMENT_VARIABLE_INVALID", "envVars[2].key: invalid environment variable name: use " + EnvKeyRule},
 		{CheckSecretFileNameAt(0, "../"+valueFreeMarker), "SECRET_FILE_INVALID", "secretFiles[0].name: invalid secret file name: must not start with '..'"},
 	} {
@@ -135,6 +142,9 @@ func TestListNameRefusalNamesTheEntry(t *testing.T) {
 		}
 		if coded.Params["index"] == nil || strings.Contains(fmt.Sprint(coded.Params), valueFreeMarker) {
 			t.Errorf("params = %v, want an index and no name", coded.Params)
+		}
+		if field := fmt.Sprint("].", coded.Params["field"], ": "); !strings.Contains(tc.want, field) {
+			t.Errorf("params.field = %v, want the field %q names", coded.Params["field"], tc.want)
 		}
 	}
 	if CheckEnvKeyAt(0, "DATABASE_URL") != nil || CheckSecretFileNameAt(0, "cert.pem") != nil {

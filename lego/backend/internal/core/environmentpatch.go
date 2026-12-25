@@ -69,11 +69,14 @@ func UnmarshalPresence(data []byte, v any, field string) (bool, error) {
 }
 
 // InvalidEnvVarValueInput is the stable literal-or-generate validation error
-// shared by service and Environment Group patches and every public adapter.
+// shared by service and Environment Group patches and every public adapter. It
+// names the variable, so a list of them says which entry to correct
+// (w34-routine/604): check key against the name rule first (CheckEnvKey), since
+// a refused name can be a pasted secret and is never repeated.
 func InvalidEnvVarValueInput(key string) error {
 	return NewBadRequestError(
 		"ENVIRONMENT_VALUE_INPUT_INVALID",
-		"provide exactly one of value or generateValue",
+		fmt.Sprintf("environment variable %q: provide exactly one of value or generateValue", key),
 		map[string]any{"key": key},
 	)
 }
@@ -122,7 +125,9 @@ func (p *SecretFilePatch) UnmarshalJSON(data []byte) error {
 
 // ApplyEnvVarPatch applies validated sparse operations to env in request
 // order. The caller owns transactionality; this helper owns the shared
-// secrecy-preserving rename/delete/generation semantics.
+// secrecy-preserving rename/delete/generation semantics. A refused name is
+// named by its index in writes (envVars[i].key), so a caller whose writes are
+// not the list its own caller sent checks the names of that list first.
 func ApplyEnvVarPatch(env map[string]string, writes []EnvVarPatch) error {
 	ops := make([]mapPatchOp, len(writes))
 	for i, write := range writes {
@@ -249,10 +254,12 @@ func (u nameUse) admits(key, fromKey string, remove bool) bool {
 	return false
 }
 
-func applyRenameOp(m map[string]string, used map[string]nameUse, op mapPatchOp, key, fromKey string, wording mapPatchWording) error {
+// applyRenameOp applies op, entry i of the patch, which moves fromKey's value to
+// key.
+func applyRenameOp(m map[string]string, used map[string]nameUse, i int, op mapPatchOp, key, fromKey string, wording mapPatchWording) error {
 	// Renaming a stored key away is how an inadmissible name gets fixed.
 	if _, stored := m[fromKey]; wording.key.problem(fromKey) != "" && !stored {
-		return wording.key.refuse(fromKey)
+		return wording.key.refuseAt(i, wording.key.from, fromKey)
 	}
 	if op.remove || op.hasPayload {
 		return fmt.Errorf("%w: %s rename %q cannot combine with %s", ErrBadRequest, wording.key.noun, key, wording.renameConflicts)
@@ -280,13 +287,13 @@ func applyRenameOp(m map[string]string, used map[string]nameUse, op mapPatchOp, 
 // *away from* one stays legal so an already-stored one can be removed.
 func applyMapPatch(m map[string]string, ops []mapPatchOp, wording mapPatchWording) error {
 	used := make(map[string]nameUse, len(ops))
-	for _, op := range ops {
+	for i, op := range ops {
 		key := strings.TrimSpace(op.key)
 		// A key already stored can always be deleted, even one a later rule
 		// (the 253-character cap, the ".." prefix) no longer admits —
 		// refusing would strand it.
 		if _, stored := m[key]; wording.key.problem(key) != "" && !(op.remove && stored) {
-			return wording.key.refuse(key)
+			return wording.key.refuseAt(i, wording.key.field, key)
 		}
 		fromKey := strings.TrimSpace(op.fromKey)
 		if use, ok := used[key]; ok && !use.admits(key, fromKey, op.remove) {
@@ -298,7 +305,7 @@ func applyMapPatch(m map[string]string, ops []mapPatchOp, wording mapPatchWordin
 			used[key] = nameWritten
 		}
 		if fromKey != "" {
-			if err := applyRenameOp(m, used, op, key, fromKey, wording); err != nil {
+			if err := applyRenameOp(m, used, i, op, key, fromKey, wording); err != nil {
 				return err
 			}
 			continue

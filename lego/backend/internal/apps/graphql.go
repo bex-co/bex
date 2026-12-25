@@ -1065,6 +1065,7 @@ func gqlCreateRequest(args map[string]any) (CreateRequest, error) {
 		AutoDeployChecksPass:    checksPass,
 		NotifyOnFail:            gqlutil.Str(args, "notifyOnFail"),
 		Replicas:                replicas,
+		replicasKey:             "replicas",
 		Env:                     env,
 		SecretFiles:             gqlSecretFileInputs(args, "secretFiles"),
 		PublishPath:             gqlutil.Str(args, "publishPath"),
