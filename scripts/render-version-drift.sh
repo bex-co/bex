@@ -47,9 +47,10 @@ python3 -I "$parser" "$docs_url" >"$work/pages.json"
 
 # GOWORK=off: the operator module on its own go.mod, as operator-test.yml and
 # the image build it. -v, so a test that was renamed or skipped cannot pass as
-# a comparison that ran.
+# a comparison that ran. TMPDIR, because the package's TestMain leaves a Docker
+# config there (dockertest.Isolate).
 status=0
-output="$(cd "$repo_root/lego/operator" && GOWORK=off BEX_RENDER_VERSION_PAGES="$work/pages.json" \
+output="$(cd "$repo_root/lego/operator" && GOWORK=off TMPDIR="$work" BEX_RENDER_VERSION_PAGES="$work/pages.json" \
   go test -count=1 -run '^TestRenderVersionDrift$' -v ./internal/build/ 2>&1)" || status=$?
 if [[ "$status" -eq 0 ]] && grep -qF -- '--- PASS: TestRenderVersionDrift (' <<<"$output"; then
   echo "Render version pages: every default from 2026-06-05 on matches bex's tables ($(grep -c '"url"' "$work/pages.json") pages)"
