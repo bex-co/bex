@@ -93,7 +93,11 @@ func NewLokiSource(base string, hc *http.Client) LogHistorySource {
 			hc: hc, base: base, pageQ: pageQ,
 			query: lokiQueryFor(namespace, q),
 		}
-		return scanLokiWindow(ctx, q, start, end, lokiScansLines(q), lokiScanBudget, reader.fetch)
+		entries, err := scanLokiWindow(ctx, q, start, end, lokiScansLines(q), lokiScanBudget, reader.fetch)
+		if errors.Is(err, errLogSearchTimeout) {
+			return nil, lokiOutOfTime(ctx, hc, base, namespace, q, start, end)
+		}
+		return entries, err
 	}
 }
 
@@ -112,9 +116,58 @@ const (
 	// the GraphQL execution budget (api.gqlExecTimeout) and the server's
 	// WriteTimeout, so the answer (partial or whole) is always written.
 	lokiScanBudget = 18 * time.Second
-	// lokiScanMargin is kept back from a caller deadline for serializing the page.
+	// lokiScanMargin is kept back from a caller deadline for serializing the
+	// page, or for asking whether the store answers at all (lokiOutOfTime).
 	lokiScanMargin = 2 * time.Second
+	// lokiAliveBudget is how long the store has to answer lokiOutOfTime's read.
+	lokiAliveBudget = 2 * time.Second
+	// lokiAliveMargin is kept back from a caller deadline for writing the error.
+	lokiAliveMargin = time.Second
 )
+
+// lokiDeadline is budget from now, or margin before ctx's own deadline when
+// that is sooner.
+func lokiDeadline(ctx context.Context, budget, margin time.Duration) time.Time {
+	deadline := time.Now().Add(budget)
+	if d, ok := ctx.Deadline(); ok {
+		return earlier(deadline, d.Add(-margin))
+	}
+	return deadline
+}
+
+// lokiOutOfTime names why a read of q over [start, end] got nothing inside its
+// budget (w4/873). A store that hangs looks the same to that read as one busy
+// with a search too large for it, but only the second is mended by narrowing
+// the search. So it asks for one line of q's streams, unfiltered, from the
+// minute at the end the read began from, where the same ingesters or chunks
+// answer. A store that does not answer that either is down
+// (errLogHistoryDown); any answer, a refusal included, leaves the timeout.
+func lokiOutOfTime(ctx context.Context, hc *http.Client, base, namespace string, q LogQuery, start, end time.Time) error {
+	if lokiDirection(q) == DirectionForward {
+		end = earlier(end, start.Add(time.Minute))
+	} else {
+		start = later(start, end.Add(-time.Minute))
+	}
+	deadline := lokiDeadline(ctx, lokiAliveBudget, lokiAliveMargin)
+	if !time.Now().Before(deadline) {
+		return errLogSearchTimeout // the caller left no time to ask
+	}
+	aliveCtx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	_, err := lokiNewestLines(aliveCtx, hc, base, lokiSelectorFor(namespace, q), q, start, end, 1)
+	switch {
+	case err == nil:
+		return errLogSearchTimeout
+	case ctx.Err() != nil:
+		return err // the caller went away
+	case aliveCtx.Err() != nil:
+		return lokiDown(ctx, err)
+	case errors.Is(err, errLogHistoryDown):
+		return err
+	default:
+		return errLogSearchTimeout
+	}
+}
 
 // ScanIncompleteError reports a history read that ran out of time before
 // covering its whole window. Entries are every match in the covered part, and
@@ -167,11 +220,7 @@ func scanLokiWindow(
 	budget time.Duration,
 	fetch func(ctx context.Context, from, to time.Time) ([]LogEntry, error),
 ) ([]LogEntry, error) {
-	deadline := time.Now().Add(budget)
-	if d, ok := ctx.Deadline(); ok && d.Add(-lokiScanMargin).Before(deadline) {
-		deadline = d.Add(-lokiScanMargin)
-	}
-	scanCtx, cancel := context.WithDeadline(ctx, deadline)
+	scanCtx, cancel := context.WithDeadline(ctx, lokiDeadline(ctx, budget, lokiScanMargin))
 	defer cancel()
 
 	forward := lokiDirection(q) == DirectionForward
@@ -298,8 +347,9 @@ func textScanPage(q LogQuery, page []LogEntry, forward bool, next time.Time) (ma
 }
 
 // errLogSearchTimeout is the answer when even the first slice of a search cannot
-// finish inside the budget: nothing honest can be paged, so the caller is told
-// to narrow the search (a 503 on REST, a QUERY_TIMEOUT-coded error on GraphQL).
+// finish inside the budget though the store answers (lokiOutOfTime): nothing
+// honest can be paged, so the caller is told to narrow the search (a 503 on
+// REST, a QUERY_TIMEOUT-coded error on GraphQL).
 var errLogSearchTimeout = core.NewUnavailableError(core.CodeQueryTimeout,
 	"log search timed out before it covered any of the time range; narrow the range or search a more specific term", nil)
 
@@ -340,17 +390,30 @@ func NewLokiLabelValuesSource(base string, hc *http.Client) LogLabelValuesSource
 }
 
 // lokiLabelValues is NewLokiLabelValuesSource's answer when the clock reads
-// now.
+// now. It has a history read's budget: lokiLineValues' own read keeps it, and
+// lokiStoredValues is held to it here.
 func lokiLabelValues(ctx context.Context, hc *http.Client, base string, history LogHistorySource, namespace, label string, q LogQuery, now time.Time) ([]string, error) {
 	start, end := lokiRange(q, now)
 	if start.After(end) {
 		return nil, nil
 	}
-	if field, ok := requestFields[label]; ok && len(q.Search) == 0 {
-		return lokiRequestFieldValues(ctx, hc, base, namespace, field, q, start, end)
-	}
-	if lokiScansLines(q) {
+	if _, field := requestFields[label]; lokiScansLines(q) && (!field || len(q.Search) > 0) {
 		return lokiLineValues(ctx, history, namespace, label, q)
+	}
+	readCtx, cancel := context.WithDeadline(ctx, lokiDeadline(ctx, lokiScanBudget, lokiScanMargin))
+	defer cancel()
+	values, err := lokiStoredValues(readCtx, hc, base, namespace, label, q, start, end, now)
+	if err != nil && readCtx.Err() != nil && ctx.Err() == nil {
+		return nil, lokiOutOfTime(ctx, hc, base, namespace, q, start, end)
+	}
+	return values, err
+}
+
+// lokiStoredValues are label's values over [start, end] as the store lists
+// them, or, for a request line's field, as its newest lines hold them.
+func lokiStoredValues(ctx context.Context, hc *http.Client, base, namespace, label string, q LogQuery, start, end, now time.Time) ([]string, error) {
+	if field, ok := requestFields[label]; ok {
+		return lokiRequestFieldValues(ctx, hc, base, namespace, field, q, start, end)
 	}
 	if q.dayRead {
 		return lokiDayValues(ctx, hc, base, namespace, label, q, start, end, now)
@@ -577,7 +640,7 @@ var lokiDownLog = rate.Sometimes{Interval: 10 * time.Second}
 
 // lokiDown answers errLogHistoryDown for a store that could not be read, and
 // logs why. A read its own ctx ended keeps that error: the caller left, or the
-// scan's budget ran out (scanLokiWindow).
+// read's budget ran out (lokiOutOfTime then says why).
 func lokiDown(ctx context.Context, cause error) error {
 	if ctx.Err() != nil {
 		return cause
