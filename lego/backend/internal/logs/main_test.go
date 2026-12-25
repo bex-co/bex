@@ -23,8 +23,10 @@ import (
 )
 
 // The package's tail tests feed pod logs dated in the past, so a tail with no
-// startTime keeps no lower bound here; TestATailWithNoStartTimeBeginsWhenItOpens
-// pins the production rule (w8/288). Its reads name windows months back, so
+// startTime keeps no lower bound and sends no backlog here;
+// TestATailWithNoStartTimeSendsItsBacklogThenNewLines and
+// TestAWebSocketTailWithNoStartTimeSendsRendersBacklogFirst pin the
+// production rule (w8/288, w6/391). Its reads name windows months back, so
 // Render's 30-day floor is lifted too;
 // TestRenderLogReadsRefuseAStartBeforeTheirFloor pins it (w6/339).
 func TestMain(m *testing.M) {

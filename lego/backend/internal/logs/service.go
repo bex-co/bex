@@ -557,6 +557,10 @@ type LogQuery struct {
 	// dashboard's SSE tails keep their own contract: the deploy page's build
 	// tail ends with its build.
 	renderStream bool
+	// liveFrom is where a renderStream tail with no startTime begins following,
+	// set once its backlog is sent (sendBacklog, w6/391); zero leaves it one
+	// second before the tail opened (w8/288). Never set by a caller.
+	liveFrom time.Time
 	// noReplay is a request lines' tail opened beside a history read: it begins
 	// storeTailOverlap back and leaves what came before Since to that read. The
 	// dashboard's stream asks for it (replayRequests=false), and a Last-Event-ID
@@ -2087,9 +2091,10 @@ func (s *Service) datastoreLogLabelValues(ctx context.Context, label string, q L
 	return sortedValues([]string{LogTypeApp}), nil // every line of a Postgres's pods is type app
 }
 
-// tailOpenedAt is where a Render-transport tail with no startTime begins: the
-// moment it opens (w8/288). A variable so this package's tests, whose fixture
-// lines are dated in the past, can keep reading them.
+// tailOpenedAt is the moment a Render-transport tail with no startTime opens:
+// its backlog ends there and its live part begins about then (w8/288, w6/391).
+// A variable so this package's tests, whose fixture lines are dated in the
+// past, can keep reading them.
 var tailOpenedAt = time.Now
 
 // AuditVerbFollowLogs is the audit verb of a live tail on every transport: the
@@ -2120,14 +2125,18 @@ func (s *Service) FollowLogs(ctx context.Context, q LogQuery, emit func(LogEntry
 // that calls emit, so a transport can write its keepalive without racing a log
 // frame.
 func (s *Service) followLogs(ctx context.Context, q LogQuery, emit func(LogEntry) error, heartbeat func() error) error {
-	// Render's subscribe with no startTime streams what is generated from the
-	// moment it opens ("Stream new logs"): a zero Since followed each pod from
-	// offset 0 and replayed its whole log first (w8/288). One second back
-	// absorbs clock skew between bex-api and the node, whose kubelet bound is
-	// whole seconds anyway. A caller's startTime, endTime or Last-Event-ID
-	// resume keeps its own bound, and the dashboard's SSE tails keep theirs.
+	// Render's subscribe with no startTime sends its backlog (sendBacklog) and
+	// then what is generated from that point on: a zero Since followed each pod
+	// from offset 0 and replayed its whole log first (w8/288). With no backlog
+	// it begins one second before it opened, which absorbs clock skew between
+	// bex-api and the node, whose kubelet bound is whole seconds anyway. A
+	// caller's startTime, endTime or Last-Event-ID resume keeps its own bound,
+	// and the dashboard's SSE tails keep theirs.
 	if opened := tailOpenedAt(); q.renderStream && q.Since.IsZero() && q.End.IsZero() && !opened.IsZero() {
-		q.Since = opened.Add(-time.Second)
+		q.Since = q.liveFrom
+		if q.Since.IsZero() {
+			q.Since = opened.Add(-time.Second)
+		}
 	}
 	if isSandboxGroupResource(q.App) {
 		return s.followSandboxLogs(ctx, q, emit, heartbeat)

@@ -468,15 +468,18 @@ func (s *Service) logsSubscribe(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer release()
-		isWS := websocket.IsWebSocketUpgrade(r)
-		if isWS {
-			q.renderStream = true
-		}
 		follow := func(ctx context.Context, emit func(LogEntry) error, heartbeat func() error) error {
 			return s.followProjectScope(ctx, scopeReq, q, resolved.Resources, emit, heartbeat)
 		}
-		if isWS {
-			s.subscribeWebSocket(w, r, follow)
+		if websocket.IsWebSocketUpgrade(r) {
+			s.subscribeWebSocket(w, r, func(ctx context.Context, emit func(LogEntry) error, heartbeat func() error) error {
+				liveFrom, err := s.sendBacklog(ctx, resolved.IDs, q, emit)
+				if err != nil {
+					return err
+				}
+				q.renderStream, q.liveFrom = true, liveFrom
+				return follow(ctx, emit, heartbeat)
+			})
 			return
 		}
 		s.subscribeStream(w, r, follow)
@@ -528,11 +531,18 @@ func (s *Service) logsSubscribe(w http.ResponseWriter, r *http.Request) {
 	}
 	// Render CLI v2+ sends an upgrade request; everyone else gets SSE or NDJSON.
 	if websocket.IsWebSocketUpgrade(r) {
-		// Render's own transport: Render's subscription semantics (renderStream).
-		for i := range queries {
-			queries[i].renderStream = true
-		}
-		s.subscribeWebSocket(w, r, follow)
+		// Render's own transport: Render's subscription semantics
+		// (renderStream), its backlog first.
+		s.subscribeWebSocket(w, r, func(ctx context.Context, emit func(LogEntry) error, heartbeat func() error) error {
+			liveFrom, err := s.sendBacklog(ctx, resolved.IDs, q, emit)
+			if err != nil {
+				return err
+			}
+			for i := range queries {
+				queries[i].renderStream, queries[i].liveFrom = true, liveFrom
+			}
+			return follow(ctx, emit, heartbeat)
+		})
 		return
 	}
 	s.subscribeStream(w, r, follow)
@@ -707,6 +717,52 @@ func (s *Service) followAll(ctx context.Context, queries []LogQuery, emit func(L
 		}
 	}
 	return first
+}
+
+// renderBacklogLines is how many lines from before it opened a
+// Render-transport tail with no startTime sends first: Render's sends the last
+// 100, oldest first, under every limit, a zero and none included, then the
+// live lines (read live 2026-12-24, w6/391).
+const renderBacklogLines = 100
+
+// backlogReach is how far before it opened a tail's live part may begin once
+// its backlog is sent: a line the store had not ingested yet when the backlog
+// was read is followed live instead of lost, and a store that stopped
+// ingesting does not replay a pod's whole log (w8/288).
+const backlogReach = time.Minute
+
+// sendBacklog sends a Render-transport tail with no startTime, endTime or
+// resume its backlog: the last renderBacklogLines lines across ids stamped up
+// to its open, as GET /v1/logs reads them with the tail's filters and that
+// endTime (in the week before it, defaultWindowStart), oldest first, whatever
+// the tail's limit or direction (w6/391). It answers where the live part
+// begins: just past the backlog's newest line, and at most backlogReach
+// before the open. It answers zero when the tail takes no backlog, or when
+// the read fails: the live tail is what was subscribed to, so a store outage
+// leaves it beginning when it opened (w8/288), as before.
+func (s *Service) sendBacklog(ctx context.Context, ids []string, q LogQuery, emit func(LogEntry) error) (time.Time, error) {
+	opened := tailOpenedAt()
+	if !q.Since.IsZero() || !q.End.IsZero() || opened.IsZero() {
+		return time.Time{}, nil
+	}
+	q.Since = core.CapQueryStart(s.MaxQueryHours, opened, defaultWindowStart(opened), opened)
+	q.End, q.Limit, q.Direction = opened, renderBacklogLines, DirectionBackward
+	page, err := s.readLogPage(ctx, ids, q)
+	if err != nil {
+		return time.Time{}, nil
+	}
+	for _, e := range slices.Backward(page.Entries) { // a backward page is newest first
+		if err := emit(e); err != nil {
+			return time.Time{}, err
+		}
+	}
+	liveFrom := opened.Add(-backlogReach)
+	if len(page.Entries) > 0 {
+		if newest, err := time.Parse(time.RFC3339Nano, page.Entries[0].Timestamp); err == nil {
+			liveFrom = later(liveFrom, newest.Add(time.Nanosecond))
+		}
+	}
+	return liveFrom, nil
 }
 
 // resumeFrom parses an SSE Last-Event-ID back into the lower bound it stands

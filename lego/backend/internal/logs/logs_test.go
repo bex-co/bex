@@ -2149,12 +2149,13 @@ func TestSubscribeResumesFromLastEventID(t *testing.T) {
 	}
 }
 
-// w8/288: Render's subscribe (the WebSocket the CLI opens) with no startTime
-// streams what is generated from the moment it opens, as Render's "Stream new
-// logs" does; it used to follow the pod from offset 0 and replay its whole log
-// first. One second back absorbs clock skew. Not parallel: it pins the
+// w8/288, w6/391: Render's subscribe (the WebSocket the CLI opens) with no
+// startTime sends the 100 lines before it opened and then the new ones; bex's
+// followed the pod from offset 0 and replayed its whole log first, and then
+// sent nothing from before it opened. With no store the backlog is read from
+// the pods, and their follow begins just past it. Not parallel: it pins the
 // package's tail clock, which TestMain leaves unbounded for the fixtures.
-func TestATailWithNoStartTimeBeginsWhenItOpens(t *testing.T) {
+func TestATailWithNoStartTimeSendsItsBacklogThenNewLines(t *testing.T) {
 	opened := time.Date(2026, 7, 5, 0, 0, 3, 0, time.UTC)
 	prev := tailOpenedAt
 	tailOpenedAt = func() time.Time { return opened }
@@ -2180,19 +2181,21 @@ func TestATailWithNoStartTimeBeginsWhenItOpens(t *testing.T) {
 		t.Fatalf("WS dial: %v", err)
 	}
 	defer conn.Close()
-	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-	_, payload, err := conn.ReadMessage()
-	if err != nil {
-		t.Fatalf("read: %v", err)
-	}
-	var line renderLog
-	if err := json.Unmarshal(payload, &line); err != nil || line.Message != "after the tail" {
-		t.Fatalf("first frame %s (%v), want only what came after the tail opened", payload, err)
+	for _, want := range []string{"before the tail", "after the tail"} {
+		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		_, payload, err := conn.ReadMessage()
+		if err != nil {
+			t.Fatalf("read %q: %v", want, err)
+		}
+		var line renderLog
+		if err := json.Unmarshal(payload, &line); err != nil || line.Message != want {
+			t.Fatalf("frame %s (%v), want %q: the backlog, then the new line, each once", payload, err, want)
+		}
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(since) == 0 || !since[0].Equal(newLineCap().replayFrom(opened.Add(-time.Second))) {
-		t.Fatalf("follow opened with since=%v, want the cap's replay point for one second before the tail opened", since)
+	if len(since) == 0 || !since[0].Equal(newLineCap().replayFrom(time.Date(2026, 7, 5, 0, 0, 1, 1, time.UTC))) {
+		t.Fatalf("follow opened with since=%v, want the cap's replay point for just past the backlog's line", since)
 	}
 }
 
