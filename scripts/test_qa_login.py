@@ -8,6 +8,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import time
 import unittest
 from urllib.parse import urlencode
 
@@ -401,6 +402,25 @@ class QALoginTest(unittest.TestCase):
                          "httpOnly": True, "name": "ory_kratos_session", "value": "test-session"}]}))
         result = self.run_login(revoke_session(), "--logout", str(state))
         self.assertEqual(result.stdout, "ok logged-out\n")
+
+    def test_logout_names_session_files_other_runs_left(self):
+        folder = self.root / ".playwright-mcp"
+        folder.mkdir()
+        day_ago = time.time() - 25 * 3600
+        for name, old in (("qa-session-old.jar", True), ("qa-storage-state-old.json", True),
+                          ("qa-session-new.jar", False), ("notes.jar", True)):
+            (folder / name).write_text(COOKIE)
+            if old:
+                os.utime(folder / name, (day_ago, day_ago))
+        jar = self.root / "session.jar"
+        jar.write_text(COOKIE)
+        result = self.run_login(revoke_session(), "--logout", str(jar))
+        self.assertEqual(result.stdout, "ok logged-out\n")
+        self.assertEqual(result.stderr.splitlines()[1:], [
+            f"  bash scripts/qa-login.sh --logout {path} && rm -f {path}"
+            for path in (".playwright-mcp/qa-session-old.jar", ".playwright-mcp/qa-storage-state-old.json")])
+        self.assertNotIn("test-session", result.stderr)
+        self.assertEqual(len(list(folder.iterdir())), 4, "a session file was deleted")
 
     def test_logout_names_old_fixtures_first_and_goes_on_without_them(self):
         # A stand-in for qa-mcp.py, whose own test covers the reading.

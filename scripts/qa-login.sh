@@ -6,7 +6,8 @@
 #   bash scripts/qa-login.sh --serve         serve the state once over loopback
 #   bash scripts/qa-login.sh --logout PATH   revoke the Kratos session in PATH,
 #                                           after naming on stderr the qa-
-#                                           fixtures over 2 hours old
+#                                           fixtures over 2 hours old, then the
+#                                           session files over a day old
 #   bash scripts/qa-login.sh --login-challenge CHALLENGE [--cookie-jar PATH] [OUT]
 #                                           finish a CLI device OAuth login
 #   bash scripts/qa-login.sh --type-field email|password
@@ -213,6 +214,21 @@ for c in cookies:
 ' "$1" "$2"
 }
 
+# Name the session files that runs left here over a day ago: a run that stopped
+# early never revoked its session, and each file may still sign in as the QA
+# user. They are not this run's, so nothing here revokes or deletes them.
+name_old_sessions() {
+  local old
+  [ -d .playwright-mcp ] || return 0
+  old="$(find .playwright-mcp -maxdepth 1 -type f -mmin +1440 \
+    \( -name 'qa-session-*.jar' -o -name 'qa-storage-state-*.json' \) 2>/dev/null | sort)"
+  [ -n "$old" ] || return 0
+  {
+    echo "session files over a day old, which may still sign in. If no run uses one, end its session with --logout and then delete it:"
+    while IFS= read -r file; do echo "  bash scripts/qa-login.sh --logout $file && rm -f $file"; done <<<"$old"
+  } >&2
+}
+
 # Resolve PATH to a Netscape jar in $2. Accepts Playwright storage-state JSON
 # or an existing Netscape jar.
 resolve_jar() {
@@ -294,6 +310,7 @@ if [ "$MODE" = logout ]; then
     python3 -I scripts/qa-mcp.py --url "$API_PUB/mcp" --timeout 15 stale-fixtures --jar "$tmp/jar" >&2 || true
   fi
   logout_jar "$tmp/jar"
+  name_old_sessions
   exit 0
 fi
 
