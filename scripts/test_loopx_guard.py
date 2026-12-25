@@ -623,6 +623,19 @@ class RemoteFixture(unittest.TestCase):
         path = self.repo / ".git" / "loopx" / "wait-w2.state"
         return json.loads(path.read_text()) if path.exists() else {}
 
+    def fake_gh(self, script: str) -> None:
+        """Put SCRIPT first on the guard's PATH as `gh`; it logs each call under `self.gh_dir`."""
+        self.gh_dir = pathlib.Path(self._tmp.name) / "fake-gh"
+        self.gh_dir.mkdir()
+        gh = self.gh_dir / "gh"
+        gh.write_text(script)
+        gh.chmod(0o755)
+        self.extra_env = {"PATH": f"{self.gh_dir}{os.pathsep}{os.environ['PATH']}", "FAKE_GH_DIR": str(self.gh_dir)}
+
+    def gh_calls(self, containing: str = "") -> int:
+        calls = self.gh_dir / "calls"
+        return sum(1 for line in calls.read_text().splitlines() if containing in line) if calls.exists() else 0
+
 
 class RemoteTest(RemoteFixture):
     """`wait` and `outcome` read origin/main, so these run against a real remote."""
@@ -1758,12 +1771,7 @@ class CITest(RemoteFixture):
 
     def setUp(self) -> None:
         super().setUp()
-        self.gh_dir = pathlib.Path(self._tmp.name) / "fake-gh"
-        self.gh_dir.mkdir()
-        gh = self.gh_dir / "gh"
-        gh.write_text(FAKE_GH)
-        gh.chmod(0o755)
-        self.extra_env = {"PATH": f"{self.gh_dir}{os.pathsep}{os.environ['PATH']}", "FAKE_GH_DIR": str(self.gh_dir)}
+        self.fake_gh(FAKE_GH)
         self.theirs = self.git(self.repo, "rev-parse", "HEAD").strip()  # someone else's commit
         self.ours = self.local_commit("cli/app.py", "print(1)\n")
         self.clock = 0
@@ -1792,10 +1800,6 @@ class CITest(RemoteFixture):
     def gh_history(self, *runs: dict) -> None:
         """What the workflow's own history answers: runs older than the repository-wide listing reaches."""
         (self.gh_dir / "history.json").write_text(json.dumps(list(reversed(runs))))
-
-    def gh_calls(self, containing: str = "") -> int:
-        calls = self.gh_dir / "calls"
-        return sum(1 for line in calls.read_text().splitlines() if containing in line) if calls.exists() else 0
 
     def pushed(self, *shas: str) -> None:
         result = json.loads(self.run_guard("outcome", "w2", "routine:cli-qa", *shas).stdout)
@@ -2281,11 +2285,37 @@ class CITest(RemoteFixture):
         self.assertEqual((facts["next"], facts["ready"]), ("ci:test-backend", ["500.md"]))
 
 
+# What GitHub says of deploy.yml's `deploy` job on a pin's producer commit:
+# `rolls.json` maps the 12-character producer to its job states, one per run.
+FAKE_GH_ROLLS = """#!/usr/bin/env python3
+import json, os, pathlib, sys
+args = sys.argv[1:]
+here = pathlib.Path(os.environ["FAKE_GH_DIR"])
+fields = dict(a.split("=", 1) for a in args if "=" in a and not a.startswith("query="))
+here.joinpath("calls").open("a").write(" ".join(f"{k}={v}" for k, v in fields.items()) + "\\n")
+rolls = here / "rolls.json"
+if not rolls.exists():
+    sys.stderr.write("HTTP 502: Bad Gateway\\n")
+    sys.exit(1)
+def job(state):
+    done = state not in ("in_progress", "queued")
+    return {"status": "COMPLETED" if done else state.upper(), "conclusion": state.upper() if done else None}
+def suite(path, states):
+    return {"workflowRun": {"file": {"path": path}}, "checkRuns": {"nodes": [job(s) for s in states]}}
+states = json.loads(rolls.read_text()).get(fields["rev"], [])
+suites = [suite(".github/workflows/scripts.yml", []), *(suite(".github/workflows/deploy.yml", [s]) for s in states)]
+sys.stdout.write(json.dumps({"data": {"repository": {"object": {"checkSuites": {"nodes": suites}}}}}))
+"""
+
+
 class GateTest(RemoteFixture):
     """A parked item whose checkable gate cleared is `blocked.ready`, with no board change (w5/m502)."""
 
     def setUp(self) -> None:
         super().setUp()
+        self.fake_gh(FAKE_GH_ROLLS)
+        self.rolls: dict[str, list[str]] = {}
+        self.deploys()
         self.before = self.head()  # a commit every fixture pin below may name
         self.write("lego/fix.go", "package fix\n")
         self.push("fix: the change m3 waits for")
@@ -2311,8 +2341,15 @@ class GateTest(RemoteFixture):
         lines.append(f"- [ ] **{name}** — **BLOCKED ({gate})** — [{name}]({target})")
         readme.write_text("\n".join(lines) + "\n")
 
-    def pin(self, sha: str) -> None:
-        """Production deploys SHA: deploy.yml writes its pin back to main."""
+    def deploys(self, sha: str | None = None, *states: str) -> None:
+        """What GitHub says of the `deploy` jobs on SHA, one state per run; with no SHA, only save."""
+        if sha is not None:
+            self.rolls[sha[:12]] = list(states)
+        (self.gh_dir / "rolls.json").write_text(json.dumps(self.rolls))
+
+    def pin(self, sha: str, *deploy: str) -> None:
+        """Production deploys SHA: deploy.yml writes its pin back to main, and its `deploy` job ends with DEPLOY."""
+        self.deploys(sha, *(deploy or ("success",)))
         self.git(self.other, "commit", "-q", "--allow-empty", "-m", f"chore(deploy): pin platform images to {sha[:12]} [skip ci]")
         self.git(self.other, "push", "-q", "origin", "HEAD:main")
         self.pull()
@@ -2331,6 +2368,73 @@ class GateTest(RemoteFixture):
         self.assertEqual(facts["next"], "w2/m3")
         self.assertNotIn("m3", facts["blocked"]["review"])
         self.assertEqual(facts["ready"], ["m4"])
+
+    def test_a_pin_is_productions_only_once_its_deploy_job_rolled_it(self) -> None:
+        # deploy.yml writes the pin before its `deploy` job rolls it (w8-routine/518).
+        self.pin(self.before)
+        self.pin(self.fix, "failure")
+        facts = self.board()["blocked"]
+        self.assertEqual(facts["ready"], [], "a pin whose roll failed cleared a gate")
+        self.assertEqual(facts["pin"], self.before[:12])
+        self.assertEqual(
+            facts["pin_note"],
+            f"newer pin `{self.fix[:12]}` (deploy job failure) did not roll; production runs `{self.before[:12]}`",
+        )
+        self.assertNotIn("problems", facts)
+        # A second run still rolling it: not production's yet either.
+        self.deploys(self.fix, "failure", "in_progress")
+        facts = self.board()["blocked"]
+        self.assertEqual((facts["ready"], facts["pin"]), ([], self.before[:12]))
+        self.assertIn(f"`{self.fix[:12]}` (deploy job in progress)", facts["pin_note"])
+        # Once a run rolls it, the gate clears and nothing is left to note.
+        self.deploys(self.fix, "failure", "success")
+        facts = self.board()["blocked"]
+        self.assertEqual((facts["ready"], facts["pin"]), (["m3"], self.fix[:12]))
+        self.assertNotIn("pin_note", facts)
+
+    def test_gh_is_asked_about_a_pin_until_it_rolls_and_then_never_again(self) -> None:
+        self.pin(self.before)
+        self.board()
+        self.board()
+        self.assertEqual(self.gh_calls(f"rev={self.before[:12]}"), 1)
+        self.pin(self.fix, "in_progress")
+        self.board()
+        self.board()
+        self.assertEqual(self.gh_calls(f"rev={self.fix[:12]}"), 2)
+        self.assertEqual(self.gh_calls(f"rev={self.before[:12]}"), 1)
+        # What it remembers is only ever a success: a stale file names no pin it skips.
+        self.deploys(self.fix, "success")
+        self.assertEqual(self.board()["blocked"]["ready"], ["m3"])
+        self.assertEqual(self.gh_calls(f"rev={self.fix[:12]}"), 3)
+
+    def test_when_gh_cannot_say_the_newest_pin_counts_as_written_and_board_says_so(self) -> None:
+        self.pin(self.before)
+        self.pin(self.fix, "failure")
+        (self.gh_dir / "rolls.json").unlink()  # the fake gh now answers 502
+        facts = self.board()["blocked"]
+        self.assertEqual((facts["ready"], facts["pin"]), (["m3"], self.fix[:12]))
+        self.assertEqual(
+            facts["pin_note"],
+            f"could not read whether pin `{self.fix[:12]}` rolled (HTTP 502: Bad Gateway), "
+            "so it is taken as production's as written",
+        )
+        self.assertNotIn("problems", facts)
+
+    def test_no_rolled_pin_clears_no_gate_and_is_no_gate_problem(self) -> None:
+        self.pin(self.fix, "failure")
+        facts = self.board()["blocked"]
+        self.assertEqual(facts["ready"], [])
+        self.assertNotIn("pin", facts)
+        self.assertNotIn("problems", facts)
+        self.assertEqual(facts["pin_note"], f"no pin on origin/main rolled, of the 1 read: `{self.fix[:12]}` (deploy job failure)")
+
+    def test_the_job_the_guard_asks_about_is_the_one_that_writes_the_pin(self) -> None:
+        repo = GUARD.parent.parent
+        jobs = (repo / ".github" / "workflows" / "deploy.yml").read_text().split("\njobs:\n", 1)[1]
+        deploy = next(job for job in re.split(r"(?m)^  (?=[\w-]+:\s*$)", jobs) if job.startswith("deploy:"))
+        self.assertIn('git commit -m "chore(deploy): pin platform images to ${GITHUB_SHA::12}', deploy)
+        self.assertNotRegex(deploy, r"(?m)^    name:", "a named job's check run is no longer called `deploy`")
+        self.assertIn('checkName: "deploy"', GUARD.read_text())
 
     def test_a_cross_reference_before_an_items_own_link_does_not_steal_its_gate(self) -> None:
         self.write(".pm/w2/blocked/213.md", "parked 213\n")
@@ -2478,11 +2582,15 @@ class GateTest(RemoteFixture):
         self.addCleanup(lambda: proc.poll() is None and reap(proc))
         time.sleep(0.5)
         self.assertIsNone(proc.poll(), "wait exited before the pin landed")
+        self.deploys(self.fix, "in_progress")
         self.git(self.other, "commit", "-q", "--allow-empty", "-m", f"chore(deploy): pin platform images to {self.fix[:12]}")
         self.git(self.other, "push", "-q", "origin", "HEAD:main")
+        time.sleep(1)
+        self.assertIsNone(proc.poll(), "wait woke for a pin its deploy job has not rolled yet")
+        self.deploys(self.fix, "success")
         out, err = proc.communicate(timeout=20)
         self.assertEqual(proc.returncode, 0, err)
-        self.assertIn("the gate of parked item w2/m3 cleared", out)
+        self.assertIn(f"the gate of parked item w2/m3 cleared on origin/main (production pin {self.fix[:12]})", out)
 
     def test_a_cleared_gate_below_from_is_neither_next_nor_a_reason_to_wake(self) -> None:
         self.git(self.other, "rm", "-q", "-r", ".pm/w2/m4")

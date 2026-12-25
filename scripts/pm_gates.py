@@ -18,8 +18,10 @@ A parked item's gate lives in its workstream README line, inside
 so each has one form a script can read (w5/m502):
 
 - a release gate: ``pin must carry `<sha>`[, `<sha>`…]``: the newest
-  `chore(deploy): pin platform images to <sha>` commit on origin/main pins a
-  commit that contains every named one;
+  `chore(deploy): pin platform images to <sha>` commit on origin/main that
+  production rolled onto pins a commit that contains every named one. deploy.yml
+  writes a pin before its `deploy` job rolls it, so `scripts/loopx-guard.py`
+  passes over a pin whose `deploy` job did not succeed (w8-routine/518);
 - a date gate: `date gate: YYYY-MM-DD` or `date gate: YYYY-MM-DDTHH:MMZ`:
   that instant (a bare date is 00:00Z) has passed.
 

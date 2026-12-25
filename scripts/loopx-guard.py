@@ -42,8 +42,9 @@ poll, so a loop that listens for days keeps it.
 A parked item whose gate is checkable is *ready* once that gate clears, with
 no board change: its workstream line says ``pin must carry `<sha>` `` and the
 newest `chore(deploy): pin platform images to <sha>` commit on origin/main
-pins a commit that contains every named one, or it says `date gate: <date>`
-and that instant has passed, or both (`scripts/pm_gates.py`). `board` lists
+that production rolled onto (its `deploy` job succeeded, by `gh`) pins a
+commit that contains every named one, or it says `date gate: <date>` and that
+instant has passed, or both (`scripts/pm_gates.py`). `board` lists
 such items under `blocked.ready` and makes the first one `next`, after an own
 CI failure and before ready board items. Once one is dispatched, the gate it
 was dispatched with is remembered: an item its worker parks again with the
@@ -292,6 +293,19 @@ CI_HISTORY = """query($url: URI!, $after: String) {
     }
   } } }
 }"""
+# The production pin: how many pin commits `board` reads back, and the job that
+# rolls production onto one. deploy.yml's `deploy` job writes the pin to main
+# first and rolls after (w8-routine/518); 15368 is the GitHub Actions app.
+PINS_READ = 20
+DEPLOY_WORKFLOW = ".github/workflows/deploy.yml"
+ROLLED_QUERY = """query($owner: String!, $name: String!, $rev: String!) {
+  repository(owner: $owner, name: $name) { object(expression: $rev) { ... on Commit {
+    checkSuites(first: 100, filterBy: {appId: 15368}) { nodes {
+      workflowRun { file { path } }
+      checkRuns(first: 5, filterBy: {checkName: "deploy", checkType: LATEST}) { nodes { status conclusion } }
+    } }
+  } } }
+}"""
 # A completed run with one of these conclusions is no verdict; any other
 # conclusion but `success` is red (the same reading as scripts/ci-red-streak.sh).
 CI_NO_VERDICT = ("cancelled", "skipped", "neutral")
@@ -427,6 +441,11 @@ def handed_path(workstream: str) -> pathlib.Path:
 def ci_state_path(workstream: str) -> pathlib.Path:
     """The loop's recent pushes, and the workflows one of them turned red."""
     return state_dir() / f"ci-{state_key(workstream)}.state"
+
+
+def pins_state_path() -> pathlib.Path:
+    """The production pins `gh` said rolled: one fact for every workstream."""
+    return state_dir() / "pins.state"
 
 
 _SESSION_OVERRIDE: str | None = None
@@ -761,15 +780,80 @@ def parked_gates(tree: Tree, workstream: str, limits: Limits) -> dict[str, tuple
     return gates
 
 
-def production_pin(ref: str = REMOTE_REF) -> str | None:
-    """The commit the newest `chore(deploy): pin platform images to <sha>` on REF names."""
-    listed = git("log", "-n", "20", "-E", f"--grep={pm_gates.PIN_GREP}", "--format=%s", ref, "--")
-    if listed.returncode == 0:
-        for subject in listed.stdout.splitlines():
-            found = pm_gates.PIN_SUBJECT.match(subject)  # the grep also matches body lines
-            if found:
-                return found.group(1)
-    return None
+def deploy_verdict(producer: str, why: list[str]) -> str | None:
+    """How deploy.yml's `deploy` job ended on the commit PRODUCER, its latest attempt in any run.
+
+    `success` once one rolled production; otherwise `in progress`, the last
+    conclusion (`failure`, `cancelled`, …) or `not run`. None when `gh` cannot
+    say, its reason then added to WHY.
+    """
+    fields = ("-F", "owner={owner}", "-F", "name={repo}", "-f", f"rev={producer}", "-f", f"query={ROLLED_QUERY}")
+    answer = gh_json("api", "graphql", *fields, why=why)
+    try:
+        commit = answer["data"]["repository"]["object"]
+        if commit is None:
+            why.append(f"GitHub has no commit {producer}")
+            return None
+        suites = commit["checkSuites"]["nodes"]
+        jobs = [
+            job
+            for suite in suites
+            if ((suite.get("workflowRun") or {}).get("file") or {}).get("path") == DEPLOY_WORKFLOW
+            for job in suite["checkRuns"]["nodes"]
+        ]
+    except (AttributeError, KeyError, TypeError):
+        if answer is not None:
+            why.append("gh answered without the commit's check suites")
+        return None
+    verdicts = [
+        (job.get("conclusion") or "").lower() if job.get("status") == "COMPLETED" else "in progress" for job in jobs
+    ]
+    if "success" in verdicts:
+        return "success"
+    return "in progress" if "in progress" in verdicts else verdicts[-1] if verdicts else "not run"
+
+
+def production_pin(ref: str = REMOTE_REF) -> tuple[str | None, str | None]:
+    """What production runs: the producer of the newest pin on REF that rolled, and a note on that reading.
+
+    deploy.yml writes `chore(deploy): pin platform images to <sha>` to main
+    before its `deploy` job rolls production onto it, and that roll can fail
+    or still be running, so a pin is production's only once a `deploy` job on
+    <sha> succeeded (w8-routine/518). Newer pins that did not roll are passed
+    over, and the note names them. A `deploy` job that failed after Argo had
+    synced counts as not rolled too, until the next pin rolls. A success is
+    kept in `pins.state`, so `gh` is asked about a pin until it rolls and
+    then never again. When `gh` cannot say, the pin it was asked about (the
+    newest not known to be unrolled) is taken as written, and the note says so.
+    The pin is None, with a note, when none of the PINS_READ newest rolled.
+    """
+    listed = git("log", "-n", str(PINS_READ), "-E", f"--grep={pm_gates.PIN_GREP}", "--format=%s", ref, "--")
+    pins = []
+    for subject in listed.stdout.splitlines() if listed.returncode == 0 else ():
+        found = pm_gates.PIN_SUBJECT.match(subject)  # the grep also matches body lines
+        if found:
+            pins.append(found.group(1))
+    if not pins:
+        return None, None
+    path = pins_state_path()
+    kept = read_json(path).get("rolled")
+    rolled = {p for p in kept if isinstance(p, str)} if isinstance(kept, list) else set()
+    passed: list[str] = []  # newer pins that did not roll, with their deploy job's state
+    for producer in pins:
+        newer = f"newer pin{'s' if len(passed) > 1 else ''} {', '.join(passed)} did not roll; " if passed else ""
+        why: list[str] = []
+        verdict = "success" if producer in rolled else deploy_verdict(producer, why)
+        if verdict is None:
+            return producer, (
+                f"{newer}could not read whether pin `{producer}` rolled ({'; '.join(why) or 'no answer'}), "
+                "so it is taken as production's as written"
+            )
+        if verdict == "success":
+            if producer not in rolled:
+                write_json(path, {"rolled": [p for p in pins if p in rolled or p == producer]})
+            return producer, f"{newer}production runs `{producer}`" if newer else None
+        passed.append(f"`{producer}` (deploy job {verdict})")
+    return None, f"no pin on {ref} rolled, of the {len(pins)} read: {', '.join(passed)}"
 
 
 def is_ancestor(sha: str, of: str) -> bool:
@@ -780,21 +864,23 @@ def gate_facts(tree: Tree, workstream: str, limits: Limits, ref: str = REMOTE_RE
     """Parked items whose checkable gate holds now, in pick order.
 
     `ready`: every commit the gate names is an ancestor of the production pin
-    on REF and its date gate (if any) has passed, and no worker was already
-    dispatched with this exact line. `next_in`: seconds until the soonest
-    date gate still ahead. `problems`: commits that are not on REF, such as
-    an id a rebase replaced, so no pin will ever carry them.
+    on REF (`production_pin`: the newest that rolled) and its date gate (if
+    any) has passed, and no worker was already dispatched with this exact
+    line. `next_in`: seconds until the soonest date gate still ahead.
+    `problems`: commits that are not on REF, such as an id a rebase replaced,
+    so no pin will ever carry them. `pin_note`: newer pins that did not roll,
+    or that `gh` could not say.
     """
     gates = parked_gates(tree, workstream, limits)
     named = any(gate.commits for gate, _ in gates.values())
-    pin = production_pin(ref) if named else None
+    pin, pin_note = production_pin(ref) if named else (None, None)
     handed = read_json(handed_path(workstream)).get("handed")
     handed = handed if isinstance(handed, dict) else {}
     carried: dict[str, bool] = {}
     on_ref: dict[str, bool] = {}
     ready, problems, next_in = [], [], None
     now = time.time()
-    if named and pin is None:
+    if named and pin is None and pin_note is None:
         problems.append(f"no `chore(deploy): pin platform images to <sha>` commit on {ref}")
     for name, (gate, line) in gates.items():
         holds = True
@@ -814,6 +900,8 @@ def gate_facts(tree: Tree, workstream: str, limits: Limits, ref: str = REMOTE_RE
     facts: dict = {"ready": ready, "next_in": next_in}
     if pin:
         facts["pin"] = pin
+    if pin_note:
+        facts["pin_note"] = pin_note
     if problems:
         facts["problems"] = problems
     return facts
@@ -2126,7 +2214,7 @@ def cmd_board(workstream: str) -> None:
                 "ready": [*facts["milestones"], *facts["notes"]],
                 "waiting": facts["waiting"],
                 "blocked": {"ready": gates["ready"]}
-                | {k: gates[k] for k in ("pin", "problems") if k in gates}
+                | {k: gates[k] for k in ("pin", "pin_note", "problems") if k in gates}
                 | {"review": review, "unchanged": unchanged},
                 "routine": routine,
             }
