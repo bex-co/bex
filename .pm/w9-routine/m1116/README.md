@@ -1,6 +1,6 @@
 # w9-routine · m1116 — Docker and Docker Compose run in a sandbox and an agent session, as on Render and Devin
 
-**Worker:** worker9 **Goal:** in every workspace, a sandbox created with no options and an agent session's sandbox can start `dockerd`, `docker build` an image and `docker compose up` an app with its database, as Render's Firecracker sandboxes and Devin's machine can. The platform floor (nodes, the Kubernetes API, metadata, private ranges, other tenants) and every `networkPolicy` hold against the nested Docker. **Status:** in progress (t001 to t003 done: the sandbox node runs the Docker class since 2026-12-25; t004 turns it on)
+**Worker:** worker9 **Goal:** in every workspace, a sandbox created with no options and an agent session's sandbox can start `dockerd`, `docker build` an image and `docker compose up` an app with its database, as Render's Firecracker sandboxes and Devin's machine can. The platform floor (nodes, the Kubernetes API, metadata, private ranges, other tenants) and every `networkPolicy` hold against the nested Docker. **Status:** in progress (t001 to t004 done: every new sandbox runs the Docker class since 2026-12-25; the rest of the walk needs the next production pin)
 
 ## Tasks (in order)
 
@@ -9,7 +9,7 @@
 | t001 | [The OpenSandbox server can give the sandbox container Docker's capabilities and a `/var/lib/docker` volume, off by default](done/t001.md) — **DONE** | 2h | — |
 | t002 | [A Docker-capable sandbox regime: only a pod on the approved class may add `SYS_ADMIN` and `NET_ADMIN`; every other sandbox pod keeps today's floor](done/t002.md) — **DONE** | 3h | — |
 | t003 | [Build the gVisor route and prove it on a real bex sandbox node with `sandbox-docker-spike.sh --isolation`](done/t003.md) — **DONE** | 2h30m | t001, t002 |
-| t004 | [Every sandbox runs on the Docker-capable class, and the default image and the agent template run Docker with no extra flags](t004.md) | 2h | t003 |
+| t004 | [Every sandbox runs on the Docker-capable class, and the default image and the agent template run Docker with no extra flags](done/t004.md) — **DONE** | 2h | t003 |
 | t005 | [Production: Compose in a default sandbox and the backend's test dependencies in an agent session, the floor probed again](t005.md) | 1h30m | t004 |
 | t006 | [Render parity](t006.md) | 30m | t005 |
 | t007 | [Simplify](t007.md) | 15m | t006 |

@@ -70,6 +70,28 @@ for dir in /usr/bin /usr/sbin; do
   check "$dir/dockerd is diverted" test "$(dpkg-divert --truename "$dir/dockerd")" = "$dir/dockerd.distrib"
 done
 check "dockerd says how to install Docker" sh -c 'dockerd 2>&1 | grep -q "https://get.docker.com"'
+# How the wrapper starts a daemon, with a stand-in that prints its arguments.
+# $1 is what the daemon's --help lists, $2 its daemon.json ("" for none), the
+# rest the caller's own arguments.
+started() {
+  printf '#!/bin/sh\ncase "$1" in --help) echo " %s " ;; *) echo "$*" ;; esac\n' "$1" >/usr/bin/dockerd.distrib
+  chmod 0755 /usr/bin/dockerd.distrib
+  rm -rf /etc/docker
+  if [ -n "$2" ]; then mkdir /etc/docker && printf '%s\n' "$2" >/etc/docker/daemon.json; fi
+  shift 2
+  dockerd "$@" 2>/dev/null
+}
+flags='--feature --default-network-opt'
+check "dockerd starts with what gVisor needs, the caller's flags last" sh -c 'case "$1" in
+  "--iptables=false --ip6tables=false --default-network-opt bridge=com.docker.network.driver.mtu="[0-9]*" --mtu "[0-9]*" --feature containerd-snapshotter=false --debug") ;; *) exit 1 ;; esac' \
+  sh "$(started "$flags" '' --debug)"
+check "a Docker without a flag is not given it" sh -c 'case "$1" in
+  *--feature* | *--default-network-opt*) exit 1 ;; "--iptables=false --ip6tables=false --mtu "[0-9]*) ;; *) exit 1 ;; esac' \
+  sh "$(started '' '')"
+check "a setting in daemon.json is not repeated as a flag, which dockerd refuses" test \
+  "$(started "$flags" '{"iptables": true, "ip6tables": true, "mtu": 1400, "default-network-opts": {}, "features": {}}' --debug)" = --debug
+check "dockerd --version asks the daemon alone" test "$(started "$flags" '' --version)" = --version
+rm -rf /usr/bin/dockerd.distrib /etc/docker
 check "TLS roots" test -s /etc/ssl/certs/ca-certificates.crt
 
 if [ "$failures" -ne 0 ]; then

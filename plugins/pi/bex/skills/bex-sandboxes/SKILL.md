@@ -39,7 +39,7 @@ Inspect the project's installed SDK (`pyproject.toml` / `package.json`) or CLI (
 | bex CLI commands, flags, quoting, and scripting | [references/cli.md](references/cli.md) |
 | Credential brokering (safe outbound HTTPS secret injection, roles, versioning) | [references/credential-brokering.md](references/credential-brokering.md) |
 | Egress policies, upload/`env` hygiene, exposed public ports, private networking | [references/networking-and-security.md](references/networking-and-security.md) |
-| Custom OCI images (`images`), private registries, and ephemeral storage | [references/custom-images.md](references/custom-images.md) |
+| Custom OCI images (`images`), private registries, Docker inside a sandbox, and ephemeral storage | [references/custom-images.md](references/custom-images.md) |
 | Shared filesystems (SFS, public alpha): persistent shared storage, locking, snapshot rules | [references/shared-filesystems.md](references/shared-filesystems.md) |
 | Compute plans, workspace-tier limits, pricing, and capability gaps | [references/plans-and-limits.md](references/plans-and-limits.md) |
 | Snapshots, TTL (`ttl_seconds`), and multi-restore fan-out | [references/snapshots.md](references/snapshots.md) |

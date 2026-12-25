@@ -46,6 +46,16 @@ const (
 const noCrossSandboxLocks = "On bex, a `flock` or `fcntl` lock does not reach across sandboxes yet: a lock held in one sandbox does not block another, " +
 	"so SQLite's locking does not protect a database that two sandboxes write. Give each file a single writer instead of coordinating sandboxes with these locks."
 
+// dockerInSandbox is how the skill tells an agent to run Docker (ADR104 D6
+// "How a customer uses Docker"). Render's skill says nothing of it; the steps
+// and the two limits are bex's (w9-routine/168 and w9-routine/169 remove them).
+const dockerInSandbox = "## Docker inside a sandbox\n\n" +
+	"Docker, `docker build` and Docker Compose run inside every bex sandbox, with no option at creation. The default image has no Docker: install it and start the daemon as root, since a sandbox has no service manager.\n\n" +
+	"```bash\ncurl -fsSL https://get.docker.com | sh\nnohup dockerd >/var/log/dockerd.log 2>&1 &\ntimeout 30 sh -c 'until docker info >/dev/null 2>&1; do sleep 1; done' || tail /var/log/dockerd.log\ndocker run --rm hello-world\n```\n\n" +
+	"- **Suspension and snapshots:** images, containers and volumes are in neither. After a resume or a restore, start `dockerd` again and pull or build again; every other file is back.\n" +
+	"- **Allow-list:** a pull needs the registry's hosts. For Docker Hub allow `registry-1.docker.io`, `auth.docker.io` and `production.cloudfront.docker.com`.\n" +
+	"- **`dockerd` exits with an `iptables` error:** the image lacks bex's `dockerd` wrapper, as an imported image does. Run `update-alternatives --set iptables /usr/sbin/iptables-legacy` and `iptables-legacy -t nat -A POSTROUTING -s 172.16.0.0/12 -o eth0 -j MASQUERADE`, then start `dockerd --iptables=false --ip6tables=false --mtu 1450 --default-network-opt bridge=com.docker.network.driver.mtu=1450 --feature containerd-snapshotter=false`."
+
 // sdkOnBex is how the skill tells an agent to point Render's SDKs at bex.
 const sdkOnBex = "Render's SDKs work against bex unchanged once constructed with bex's API and key: Python `" + pythonClient + "`, " +
 	"TypeScript `" + typescriptClient + "`; without the base URL the SDK calls Render. " +
@@ -86,6 +96,8 @@ var (
 		r(`TypeScript 1\.14\.0, CLI 2\.42\.0\)`, "TypeScript 1.14.0, Render CLI 2.42.0)"),
 		r("\\| Capability \\| Python SDK \\| TypeScript SDK \\| bex CLI \\|",
 			"| Capability | Python SDK | TypeScript SDK | Render CLI release (`bex --version` names the one the bex CLI runs) |"),
+		r(`\| Custom OCI images \(`+"`images`"+`\), private registries, and ephemeral storage \|`,
+			"| Custom OCI images (`images`), private registries, Docker inside a sandbox, and ephemeral storage |"),
 		r(`in the bex dashboard\)\. Confirm workspace and sandbox group`, "in the bex dashboard). "+sdkOnBex+" Confirm workspace and sandbox group"),
 	}
 	sandboxesSDKPython = []rule{
@@ -176,6 +188,7 @@ var (
 		cliVersion,
 		r("and CLI `2\\.34\\.0\\+` manage", "and the bex CLI manage"),
 		r("interfaces from `1\\.5\\.0` / `2\\.32\\.0`\\)", "interfaces of SDK `1.5.0` and older CLI releases)"),
+		r(`(?m)^## Ephemeral storage$`, dockerInSandbox+"\n\n${0}"),
 		cliSourceLink,
 	}
 	// Upstream's eval fixtures: legacy client code for the skill to upgrade.

@@ -413,6 +413,20 @@ In two pushes, because a sandbox pod with the two capabilities is refused until 
 
 `data_volume` is on node disk, not a tmpfs, because a tmpfs would take a customer's images out of the sandbox's memory.
 
+**Checked in `bex-canary` after the switch, 2026-12-25,** with the unmodified Render CLI:
+
+| Check | Result |
+| --- | --- |
+| A sandbox created before the switch, suspended across it | resumed on `gvisor` with its file; a snapshot of it restored onto `gvisor-docker` |
+| The default image's three steps below, on the published image | `hello-world` 40 s after the first command, the install included; a built Compose app read `postgres:17` by service name; a published port answered |
+| Suspend and resume | files back, Docker empty, `dockerd` starts again |
+| A sandbox made through GraphQL, and one through MCP | `hello-world` runs in both, through MCP's `sandbox_exec` |
+| Allow-list with Docker Hub's three hosts | the pull works; without the layers' host it fails at the DNS lookup |
+| `scripts/sandbox-docker-spike.sh --isolation` on real sandboxes, peer on the same node | allow-all 23 of 23, allow-list 24 of 24 |
+| An agent session; a shared filesystem and its lock across two sandboxes; a public port; a terminal | work as before |
+
+The default image's wrapper and the agent image's Docker reach production with the bex-api release after this change. Until then `dockerd` in the default image needs the flags given for a customer's own image, which were checked there too.
+
 **To turn it off:** revert the second push (Argo CD applies it in minutes; running sandboxes keep what they have), and then, only once no sandbox on `gvisor-docker` is left, suspended ones included, the first. `scripts/gitops-validate.sh` refuses the capabilities without the class, the admission rule and the namespace level that go with them.
 
 ##### How a customer uses Docker
