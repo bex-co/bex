@@ -1,6 +1,6 @@
 # w41 · m10 — A group sandbox's brokered 443 and its other ports share one outbound connection budget, as on Render
 
-**Worker:** worker41 **Goal:** a `/v1/sandboxes` sandbox in a group with brokered credentials holds at most Render's number of open outbound connections across every port. Under `allow-all` that is 4,096, its TCP 443 through the credential broker included, so no mix of 443 and other ports holds 8,192. The next connection on any port fails while the open ones keep working. A burst may pass the number by the lag ADR022 records, as Render's "some attempts might time out" allows in the other direction, and the private network stays uncounted. **Status:** blocked (t001 to t007 done in `a5c351f3dc`; t008 waits for production's pin)
+**Worker:** worker41 **Goal:** a `/v1/sandboxes` sandbox in a group with brokered credentials holds at most Render's number of open outbound connections across every port. Under `allow-all` that is 4,096, its TCP 443 through the credential broker included, so no mix of 443 and other ports holds 8,192. The next connection on any port fails while the open ones keep working. A burst may pass the number by the lag ADR022 records, as Render's "some attempts might time out" allows in the other direction, and the private network stays uncounted. **Status:** done
 
 ## Tasks (in order)
 
@@ -13,8 +13,8 @@
 | [t005](done/t005.md) | Render parity — **DONE** | 20m | t004 |
 | [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
 | [t007](done/t007.md) | Test coverage — **DONE** | 30m | t005 |
-| [t008](t008.md) | Production walk in `bex-canary` — **BLOCKED** | 45m | t006, t007 |
-| [t009](t009.md) | Closeout | 10m | t008 |
+| [t008](done/t008.md) | Production walk in `bex-canary` — **DONE** | 45m | t006, t007 |
+| [t009](done/t009.md) | Closeout — **DONE** | 10m | t008 |
 
 Total: **9 tasks, about 7h15m**.
 
@@ -28,7 +28,7 @@ Total: **9 tasks, about 7h15m**.
 
 ## Source + Goal linkage
 
-- **Source:** [w41/018](../../done/018.md), filed by [w41/m8/t003](../m8/done/t003.md) on 2026-12-22 and promoted by `/loopx w41` on 2026-12-23 at `origin/main` `a55a8a10e6`.
+- **Source:** [w41/018](../../done/018.md), filed by [w41/m8/t003](../../blocked/m8/done/t003.md) on 2026-12-22 and promoted by `/loopx w41` on 2026-12-23 at `origin/main` `a55a8a10e6`.
   - **Render** (render.com/docs/outbound-connections, hash `cdad88933890`, read 2026-12-21): "Render limits how many outbound connections each … sandbox can have open at once": 4,096 under `allow-all` and 1,024 "across all allowed hostnames" under `allow-list`. A sandbox group's egress gateway carries every connection, so one count covers them all. "If a sandbox initiates a burst of new outbound connections, some attempts might time out even before the sandbox reaches its concurrent connection limit."
   - **bex at `a55a8a10e6`:**
     - The egress meter's `inet bex_egress_conn_cap` table (`lego/operator/internal/egressmeter/conncap_linux.go`) counts each new flow conntrack tracks from a sandbox's address in `forward` and `output` (`ct count over 4096`, the kernel's `nf_conncount`).
@@ -44,3 +44,12 @@ Total: **9 tasks, about 7h15m**.
 - **Why now:** w41/m8 shipped both caps in `1f23d30d2c`. The joint count builds on its table and the meter's Pod attribution while they are fresh, and w41/m8/t010's production walk waits on a pin that can carry this change too.
 - **Render parity task included (t005):** the budget is tenant-facing behavior of every group sandbox. It adds no REST, GraphQL, MCP or dashboard field, because Render's has none.
 - **Out of scope:** the node-wide 1,024 of Cilium's Envoy that `allow-list` sandboxes outside a group share ([w41/019](../../done/019.md)), a sandbox's port `465` (w41/m8/t005) and w41/m8's own production walk (w41/m8/t010).
+
+## Unblock (2026-12-24): production carries `a5c351f3dc`
+
+- **Affected:** w41/m10/t008, then w41/m10/t009.
+- **Source:** verified evidence, no user decision. The newest `chore(deploy): pin platform images to <sha>` on `origin/main` is `4ba1b7dc61` (pin `4bfa55e7c815`), and `git merge-base --is-ancestor a5c351f3dc 4bfa55e7c815` holds. On production every `bex-egress-meter` pod (10 of 10) runs the pinned `bex-operator@sha256:b1f9907e3429…`, and the sandbox node's meter reports `bex_egress_connection_cap_healthy` 1 with the joint series (`bex_egress_connection_cap_pods{cap="joint"}`, `bex_egress_connection_cap_joint_members`). The pin also carries [w41/019](../../done/019.md)'s `2fd39f672b`, so each node's Envoy allows 16,384 connections per cluster and is not the first bound.
+- **Chosen behavior and scope:** none changes.
+- **Remaining gate:** none. t008 walks the joint budget in `bex-canary`, and t009 closes the milestone if every definition-of-done item holds.
+- **Next:** walk t008, then t009.
+- **Outcome (2026-12-24):** t008 walked it on pin `4bfa55e7c815` ([its record](done/t008.md)). A group `allow-all` sandbox held 2,048 brokered and 2,048 other connections in both orders and was refused the next on either while the 4,096 answered and cluster DNS did. A burst passed by at most 36, and `reject` loads in `prerouting` on 6.8. t009 closed the milestone ([its record](done/t009.md)).
