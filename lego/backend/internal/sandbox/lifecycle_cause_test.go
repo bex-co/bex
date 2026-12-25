@@ -153,6 +153,35 @@ func TestAnExecWakeIsAConnectionThroughItsSurface(t *testing.T) {
 	}
 }
 
+// A native SSH login's wake is CONNECTION through SSH, and the key's owner's,
+// as is the READY that completes it: the gateway's resolve verb runs it as
+// the key's owner (core.MethodSSH, agentsession's keyOwner). A web shell's
+// start, as its ticket's subject (core.MethodShell), has no source.
+func TestALoginsWakeIsAConnectionThroughSSH(t *testing.T) {
+	for _, tc := range []struct {
+		name, method, source string
+	}{
+		{"a native SSH login", core.MethodSSH, SourceSSH},
+		{"a web shell's start", core.MethodShell, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, sbx := newSSHFixture(t, "Paused", "900")
+			events := &spyLifecycleStore{}
+			f.svc.Lifecycle = events
+			ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: tc.method})
+			if target, err := f.svc.ResolveSSH(ctx, "", sbx, true); err != nil || target.Resuming {
+				t.Fatalf("ResolveSSH = %+v, %v; want the sandbox resumed and reached", target, err)
+			}
+			want := lifecycleCause{trigger: TriggerConnection, source: tc.source}
+			for _, lifecycleType := range []string{LifecycleResuming, LifecycleReady} {
+				if got := eventsOf(events, sbx, lifecycleType); len(got) != 1 || written(got[0]) != want || got[0].ActorSubject != "id-a" {
+					t.Errorf("%s events = %+v, want one %+v by id-a", lifecycleType, got, want)
+				}
+			}
+		})
+	}
+}
+
 // A URL wake is CONNECTION with no source and no caller: a public URL request
 // comes through none of Render's sources.
 func TestAURLWakeIsAConnectionWithNoSource(t *testing.T) {

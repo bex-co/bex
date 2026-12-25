@@ -92,12 +92,15 @@ const (
 )
 
 // Render's lifecycle sources: the surface the request that made a transition
-// came through. SSH is w8-routine/m991's.
+// came through.
 const (
 	SourceSDK       = "SDK"
 	SourceCLI       = "CLI"
 	SourceAPI       = "API"
 	SourceDashboard = "DASHBOARD"
+	// SourceSSH is a native SSH login's (`ssh <sandbox-id>@ssh.bex.co`,
+	// w8-routine/m991): Render's drawer reads "Requested via SSH".
+	SourceSSH = "SSH"
 )
 
 // lifecycleCause is what made a transition (Render's trigger) and the
@@ -124,8 +127,16 @@ var sdkUserAgents = []string{"render-sdk", "render-python", "render-typescript",
 // lifecycleSource is the surface the request in ctx came through
 // (core.ProductSurface), as Render's sources name it: an MCP call is API's
 // (SDK's by its user agent), and a request bex does not class among them (a
-// Blueprint, an automation, a public URL) has none.
+// Blueprint, an automation, a public URL) has none. A native SSH login comes
+// over the gateway's internal resolve verb, which no product surface classes,
+// as the owner of the key it authenticated with (core.MethodSSH): it is
+// SSH's. A web shell's ticket (core.MethodShell) has none: the mint's own
+// request (createSandboxShellSession) resumed its sandbox, through its
+// surface.
 func lifecycleSource(ctx context.Context) string {
+	if identity, ok := core.IdentityFrom(ctx); ok && identity.Method == core.MethodSSH {
+		return SourceSSH
+	}
 	switch core.ProductSurface(ctx) {
 	case core.SurfaceDashboard:
 		return SourceDashboard

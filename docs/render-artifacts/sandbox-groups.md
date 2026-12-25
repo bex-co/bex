@@ -46,7 +46,7 @@ Render's bundle of 2026-12-24 (entry `index-D8BgFBVb.js`, 517 chunks, the same e
   - A resume, a terminate and a create have no line.
 - **Details.** The Details tab's Source section can show **Trigger**, **User** and **API key**. Its Trigger row labels the value with the 2026-11-26 map, which the bundle keeps for it alone: `SDK` SDK, `CLI` CLI, `API` API, `DASHBOARD` Dashboard, `IDLE_TIMEOUT` Idle timeout (or "Idle timeout (N min)" or "(Ns)" with a timeout), `SYSTEM` Render. The drawer's model passes `trigger: null, userEmail: null, apiKeyName: null`, so Render shows only the snapshot or the image there. `sandboxListFields` has no `trigger`.
 
-**What bex answers (w8-routine/m992).** The pair `sandboxEvents` answers for each transition bex records. The source is the surface `core.ProductSurface` reads for the request: SDK (by its user agent), CLI, API (MCP included) or DASHBOARD. The caller is the request's person, or the API key and its creator.
+**What bex answers (w8-routine/m992).** The pair `sandboxEvents` answers for each transition bex records. The source is the surface `core.ProductSurface` reads for the request: SDK (by its user agent), CLI, API (MCP included) or DASHBOARD, and SSH for a native SSH login (w8-routine/505). The caller is the request's person, or the API key and its creator.
 
 | Transition (lifecycle type) | Recorded by | `trigger` | `source` | User and key |
 | --- | --- | --- | --- | --- |
@@ -57,6 +57,8 @@ Render's bundle of 2026-12-24 (entry `index-D8BgFBVb.js`, 517 chunks, the same e
 | A terminate during creating, or of an errored sandbox (TERMINATED) | `creatingLifecycle`, `terminateErrored` | `MANUAL` | the request's | the caller |
 | A transition's completion (SUSPENDED, READY after a resume) | `settleLifecycle` | its request's | its request's | its request's |
 | Wake-on-exec: an exec, an upload or a download (RESUMING) | `resumeForActivity` | `CONNECTION` | the exec's | the caller |
+| A native SSH login (RESUMING) | `ResolveSSH` | `CONNECTION` | `SSH` | the key's owner |
+| A web shell's start, when its sandbox suspended after `createSandboxShellSession` resumed it (RESUMING) | `ResolveSSH` | `CONNECTION` | none | the ticket's subject |
 | The URL wake (RESUMING) | `wakeForPort` | `CONNECTION` | none | none |
 | The idle suspend (SUSPENDING) | the idle sweep | `IDLE_TIMEOUT` | none | none |
 | A group delete's terminate (TERMINATED) | `endTerminated`, `endCreating` | `SYSTEM` | none | none |
@@ -66,11 +68,12 @@ Render's bundle of 2026-12-24 (entry `index-D8BgFBVb.js`, 517 chunks, the same e
 
 - **A create.** Render's enum has no value for a create, and its created card shows the same Trigger and By rows as any other card. bex answers `MANUAL` with the source, because the caller asked for it. A transition requested through a surface bex does not class among Render's sources (a Blueprint, an automation) reads `SYSTEM` with no source, as it read `SYSTEM` before.
 - **The URL wake.** A public URL request comes through none of Render's sources, so the URL wake has no source and no user.
+- **An SSH login.** The gateway asks bex-api over an internal verb that no product surface classes, as the owner of the registered key the login authenticated with, so a login's resume records `SSH` from that identity, and Render's drawer words it "Requested via SSH" or "<email> via SSH". [w8-routine/m991](../../.pm/w8-routine/done/m991/README.md)'s production walk read it with no source, filed as [w8-routine/505](../../.pm/w8-routine/done/505.md). A web shell is not a login: `createSandboxShellSession` resumes its sandbox through the mint's own surface, and the ticket's start, which resumes one only when it suspended in the 90 s since, has none.
 - **An event stored before the change** has a surface as its trigger and no source. A stored `SDK`, `CLI`, `API` or `DASHBOARD` trigger reads as `MANUAL` with that surface as its source, on every lifecycle type. A stored `CONNECTION`, `IDLE_TIMEOUT` or `SYSTEM` reads as it was written. The mapping runs on every read instead of in a migration, because replicas still running the old code write surface triggers until a roll ends. Such rows age out with the 35-day retention.
 - **`apiKeyName`.** bex does not answer it. Render's drawer shows no key name (above), and a key's name is something a member who cannot list another member's keys is refused today, so answering it waits for the user's decision ([w8-routine/496](../../.pm/w8-routine/blocked/496.md)). The card keeps the key's id, as before.
 - **The suspend line** shows in a tooltip on the Suspended badge of the drawer's header and of each suspended row in the list, which reads ten events when the tooltip opens. It has Render's words, with "bex" where Render names itself: a `SYSTEM` line reads "Suspended by bex", and the `SYSTEM` trigger reads "bex".
 - **Details.** The Trigger row stays and reads `Sandbox.trigger`, the surface that started the sandbox: its created event's source, or `SYSTEM` when none did, labelled as Render's Details row labels it (SDK, CLI, API, Dashboard, and bex for `SYSTEM`). bex fills it where Render's model passes `null`, as it fills User ([ADR018 § A sandbox's Cost in its drawer](../ADR018/bex-ahead-of-render.md)).
-- **Not recorded.** bex has no suspended group, so it records no `GROUP_SUSPENDED`, and a workspace suspension is ADR046's, so it records no `WORKSPACE_SUSPENDED`. The `SSH` source of a login's resume is [w8-routine/505](../../.pm/w8-routine/505.md)'s, filed by [w8-routine/m991](../../.pm/w8-routine/done/m991/README.md)'s production walk.
+- **Not recorded.** bex has no suspended group, so it records no `GROUP_SUSPENDED`, and a workspace suspension is ADR046's, so it records no `WORKSPACE_SUSPENDED`.
 
 ### Credentials (bundle read 2026-12-23, w6/m1161)
 
