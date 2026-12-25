@@ -72,7 +72,7 @@ AWS IAM matches the exact `sub` only.
 
 The shared `<app>-oidc` Secret, which every instance of a release decided before w41/m9 reads until its next deploy, carries no `jti` (`MintShared`): a shared `jti` would be refused on every instance but the first. Two processes in one instance share its file, and the second to exchange an unrotated token with Anthropic is refused `jti_reused` until the next refresh, at most 5 minutes later. That residual and its remedy are in D9's amendment.
 
-[w41/m9](../.pm/w41/blocked/m9/README.md) built it: the kind proof (`TestKindProof`, `lego/operator/internal/oidccsi/kindproof_test.go`, build tag `oidcproof`) showed it on kind (two instances, a redeploy's new instance, a pre-deploy step and a cron run, each token with a `jti` of its own, each exchanged once with a relying party that refuses a replay, and a new `jti` after the refresh). There is no `nbf`: Render documents none.
+[w41/m9](../.pm/w41/done/m9/README.md) built it: the kind proof (`TestKindProof`, `lego/operator/internal/oidccsi/kindproof_test.go`, build tag `oidcproof`) showed it on kind (two instances, a redeploy's new instance, a pre-deploy step and a cron run, each token with a `jti` of its own, each exchanged once with a relying party that refuses a replay, and a new `jti` after the refresh). There is no `nbf`: Render documents none.
 
 The signer refuses a subject whose workspace, environment or service id is not well formed, and an empty audience.
 

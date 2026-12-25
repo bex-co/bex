@@ -1,6 +1,6 @@
 # w41 · m9 — Each instance reads a Managed OIDC token of its own, so bex's tokens carry Render's `jti`
 
-**Worker:** worker41 **Goal:** every container bex runs for a service reads its own tokens, signed with a `jti` of its own, at the same path as today (`/var/lib/render/oidc/<file>`). This covers every instance, the instance a rolling deploy starts, each cron run, the pre-deploy step and the initial deploy hook. A node driver writes them into the pod's memory before the container starts and keeps them fresh, as Render's OIDC Daemon does. Anthropic's single-use check (`check_jti`, on by default) and OpenAI's opt-in "Prevent assertion replay" then apply to a bex token as to Render's. A build's token carries a `jti` too. **Status:** blocked (t001–t012 and t015 done; pin must carry `8c0ff451af`, then t013, then t014)
+**Worker:** worker41 **Goal:** every container bex runs for a service reads its own tokens, signed with a `jti` of its own, at the same path as today (`/var/lib/render/oidc/<file>`). This covers every instance, the instance a rolling deploy starts, each cron run, the pre-deploy step and the initial deploy hook. A node driver writes them into the pod's memory before the container starts and keeps them fresh, as Render's OIDC Daemon does. Anthropic's single-use check (`check_jti`, on by default) and OpenAI's opt-in "Prevent assertion replay" then apply to a bex token as to Render's. A build's token carries a `jti` too. **Status:** done
 
 ## Tasks (in order)
 
@@ -19,8 +19,8 @@
 | [t011](done/t011.md) | Simplify — **DONE** | 15m | t010 |
 | [t012](done/t012.md) | Test coverage — **DONE** | 30m | t010 |
 | [t015](done/t015.md) | Turn per-instance delivery on once a pin carries the driver — **DONE** | 30m | t012 |
-| [t013](t013.md) | Production walk in `bex-canary` | 45m | t011, t012, t015 |
-| [t014](t014.md) | Closeout | 10m | t013 |
+| [t013](done/t013.md) | Production walk in `bex-canary` — **DONE** | 45m | t011, t012, t015 |
+| [t014](done/t014.md) | Closeout — **DONE** | 10m | t013 |
 
 Total: **15 tasks, about 12h10m**.
 
@@ -84,3 +84,12 @@ Total: **15 tasks, about 12h10m**.
 - **Remaining gate:** a production pin that carries t015's commit, for t013's walk in `bex-canary`. t014 closes the milestone after.
 - **Next:** ship t015 ([its record](done/t015.md)), park the milestone on ``pin must carry `<t015's commit>` ``, then walk t013.
 - **Outcome (2026-12-23):** t015 shipped in `8c0ff451af` ([its record](done/t015.md)), which runs the driver in `config/default` and sets `BEX_MANAGED_OIDC_INSTANCE_TOKENS=true`. Argo applies it at the push, on the pinned image that already carries `/oidc-csi`. The milestone parks again on ``pin must carry `8c0ff451af` `` for t013's walk.
+
+## Unblock (2026-12-24): production carries `8c0ff451af`
+
+- **Affected:** w41/m9/t013, then w41/m9/t014.
+- **Source:** verified evidence, no user decision. The newest `chore(deploy): pin platform images to <sha>` on `origin/main` is `a080e26fbd` (pin `5582f3d1acad`), and `git merge-base --is-ancestor 8c0ff451af 5582f3d1acad` holds. On production the CSIDriver `managed-oidc.csi.bex.co` exists, the `bex-oidc-csi` DaemonSet runs 9 of 9 pods, and the manager sets `BEX_MANAGED_OIDC_INSTANCE_TOKENS=true`.
+- **Chosen behavior and scope:** none changes.
+- **Remaining gate:** none. t013 walks it in `bex-canary`, and t014 closes the milestone if every definition-of-done item holds.
+- **Next:** walk t013 ([its record](done/t013.md)), then t014.
+- **Outcome (2026-12-24):** t013 walked it on pin `5582f3d1acad`: four instances and two pre-deploy steps, all in user namespaces, each read its own `jti`, a refresh replaced a token after 308 s, and `oidc-issuer-verify.sh` passed every check this milestone owns. t014 closed the milestone.
