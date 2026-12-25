@@ -10,6 +10,7 @@ import type { PendingInvite, StoredInvite } from "../invite-token";
 
 const token = "0123456789abcdef0123456789abcdef";
 const link: PendingInvite = { kind: "workspace", token };
+const newer: PendingInvite = { kind: "organization", token: "b".repeat(32) };
 const accepted: AcceptedMembership = {
   kind: "workspace",
   id: "tea-workspace1",
@@ -34,6 +35,20 @@ class MemoryStore implements InviteStore {
     this.clears += 1;
     this.value = null;
     if (this.clearError) throw this.clearError;
+  }
+  /** The next clear answers only when told. */
+  holdClear() {
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const clear = this.clear.bind(this);
+    this.clear = async () => {
+      this.clear = clear;
+      await clear();
+      await held;
+    };
+    return answer;
   }
 }
 
@@ -76,11 +91,24 @@ async function settled() {
 class Client implements InviteAcceptanceClient {
   calls = 0;
   received: PendingInvite[] = [];
+  signal?: AbortSignal;
   result: Promise<AcceptedMembership> = Promise.resolve(accepted);
-  accept(invite: PendingInvite) {
+  accept(invite: PendingInvite, signal: AbortSignal) {
     this.calls += 1;
+    this.signal = signal;
     this.received.push(invite);
     return this.result;
+  }
+  /** The next request answers only when told, with the error if there is one. */
+  hold() {
+    let answer = (_error?: unknown) => {};
+    this.result = new Promise<AcceptedMembership>((resolve, reject) => {
+      answer = (error) => (error ? reject(error) : resolve(accepted));
+    });
+    return async (error?: unknown) => {
+      answer(error);
+      await settled();
+    };
   }
 }
 
@@ -381,7 +409,25 @@ describe("native invite flow", () => {
       expect(store.value).toBe(null);
       expect(controller.getState()).toEqual({ status: "empty" });
       expect(states.some((state) => state.status === "accepted")).toBe(false);
+
+      // The same link, opened by whoever signs in next, is theirs to try.
+      expect(await controller.capture(link, "identity-b")).toBe(true);
+      expect(controller.getState().status).toBe("ready");
     }
+  });
+
+  it("shows a refusal only in the session it refused", async () => {
+    const { controller, store, client } = setup();
+    await controller.bootstrap("identity-a");
+    await controller.capture(link, "identity-a");
+    client.result = Promise.reject({ statusCode: 403 });
+    const answerClear = store.holdClear();
+    const accepting = controller.accept("identity-a");
+    await settled();
+    await controller.endSession();
+    answerClear();
+    await accepting;
+    expect(controller.getState()).toEqual({ status: "empty" });
   });
 
   it("keeps an unbound invite when a stale session ends, and drops a bound one", async () => {
@@ -415,6 +461,7 @@ describe("native invite flow", () => {
     await Promise.resolve();
     const clearing = controller.clear();
     expect(controller.getState().status).toBe("empty");
+    expect(client.signal?.aborted).toBe(true);
     resolve(accepted);
     await Promise.all([accepting, clearing]);
     expect(store.value).toBe(null);
@@ -425,7 +472,6 @@ describe("native invite flow", () => {
 describe("an invite whose store answers late", () => {
   const unbound: StoredInvite = { version: 2, ...link, subject: null };
   const bound: StoredInvite = { ...unbound, subject: "identity-a" };
-  const newer: PendingInvite = { kind: "organization", token: "b".repeat(32) };
 
   function setupLate(stored: StoredInvite) {
     const store = new LateStore();
@@ -506,8 +552,10 @@ describe("an invite whose store answers late", () => {
           capturing = controller.capture(newer, "identity-a");
           await settled();
         };
-        const accepting = controller.accept("identity-a");
+        void controller.bootstrap("identity-a");
         await store.answerNext();
+        const accepting = controller.accept("identity-a");
+        await settled();
         expect(client.received).toEqual([link]);
 
         if (captured === "before") await capture();
@@ -548,6 +596,20 @@ describe("an invite whose store answers late", () => {
     }
   });
 
+  it("an invite accepted during the bind is not offered again", async () => {
+    const { controller, store, client } = await setupBinding();
+    const answer = client.hold();
+    const accepting = controller.accept("identity-a");
+    await settled();
+    expect(client.received).toEqual([link]);
+    await store.answerAll();
+    expect(controller.getState().status).toBe("accepting");
+    await answer();
+    await accepting;
+    expect(store.value).toBe(null);
+    expect(controller.getState().status).toBe("accepted");
+  });
+
   it("an invite being bound stays with its first subject", async () => {
     const { controller, store } = await setupBinding();
     void controller.bootstrap("identity-b");
@@ -580,6 +642,239 @@ describe("an invite whose store answers late", () => {
     void controller.accept("identity-a");
     await store.answerAll();
     expect(client.received).toEqual([newer]);
+  });
+
+  it("a link that cannot be saved does not take a newer one with it", async () => {
+    const store = new LateStore();
+    const { controller, client } = setupWith(store);
+    void controller.bootstrap("identity-a");
+    await store.answerNext();
+    const first = controller.capture(link, "identity-a");
+    const second = controller.capture(newer, "identity-a");
+    await settled();
+    store.saveError = new Error("keychain");
+    await store.answerNext();
+    store.saveError = undefined;
+    await store.answerAll();
+    expect(await first).toBe(false);
+    expect(await second).toBe(true);
+    expect(store.value?.token).toBe(newer.token);
+    await controller.accept("identity-a");
+    expect(client.received).toEqual([newer]);
+  });
+
+  it("a session restored while its link is being saved gets that link", async () => {
+    const store = new LateStore();
+    const { controller } = setupWith(store);
+    void controller.bootstrap(null);
+    await store.answerNext();
+    void controller.capture(link, null);
+    void controller.bootstrap("identity-a");
+    await store.answerAll();
+    expect(store.value).toEqual(bound);
+    expect(controller.getState()).toEqual({
+      status: "ready",
+      kind: "workspace",
+    });
+  });
+});
+
+describe("an invite link opened while an earlier invite is being accepted", () => {
+  const newerAccepted: AcceptedMembership = {
+    kind: "organization",
+    id: "org-newer",
+    name: "Newer",
+  };
+  const newerReady: InviteFlowState = { status: "ready", kind: "organization" };
+  const refused = { errors: [{ extensions: { code: "INVITE_EXPIRED" } }] };
+
+  /** The earlier invite is sent, and `answer` is what the server says to it. */
+  async function setupAccepting<S extends MemoryStore>(store: S) {
+    store.value = { version: 2, ...link, subject: "identity-a" };
+    const flow = setupWith(store);
+    const { controller, client } = flow;
+    const loading = controller.bootstrap("identity-a");
+    if (store instanceof LateStore) await store.answerNext();
+    await loading;
+    const answer = client.hold();
+    const accepting = controller.accept("identity-a");
+    await settled();
+    expect(client.received).toEqual([link]);
+    return { ...flow, answer, accepting };
+  }
+
+  it("is accepted at once, whatever becomes of the earlier one", async () => {
+    for (const outcome of [undefined, refused, new TypeError("offline")]) {
+      const { controller, store, client, refreshes, answer, accepting } =
+        await setupAccepting(new MemoryStore());
+      expect(await controller.capture(newer, "identity-a")).toBe(true);
+      expect(controller.getState()).toEqual(newerReady);
+
+      const answerNewer = client.hold();
+      const taps = [
+        controller.accept("identity-a"),
+        controller.accept("identity-a"),
+      ];
+      await settled();
+      expect(client.received).toEqual([link, newer]);
+
+      await answer(outcome);
+      await accepting;
+      expect(controller.getState()).toEqual({
+        status: "accepting",
+        kind: "organization",
+      });
+      expect(store.value?.token).toBe(newer.token);
+      // Joined all the same, so the workspace list is read again.
+      expect(refreshes()).toBe(outcome ? 0 : 1);
+
+      // The earlier one has ended, and neither a tap nor the same link opened
+      // again sends anything twice.
+      expect(await controller.capture(newer, "identity-a")).toBe(true);
+      taps.push(controller.accept("identity-a"));
+      await answerNewer();
+      await Promise.all(taps);
+      expect(client.received).toEqual([link, newer]);
+      expect(store.value).toBe(null);
+      expect(controller.getState().status).toBe("accepted");
+    }
+  });
+
+  it("is accepted at once while the workspace list refreshes", async () => {
+    for (const error of [undefined, new Error("offline")]) {
+      const { controller, client, holdRefresh, answer, accepting } =
+        await setupAccepting(new MemoryStore());
+      const answerRefresh = holdRefresh();
+      await answer();
+      await controller.capture(newer, "identity-a");
+
+      client.result = Promise.resolve(newerAccepted);
+      const acceptingNewer = controller.accept("identity-a");
+      await settled();
+      expect(client.received).toEqual([link, newer]);
+
+      await answerRefresh(error);
+      await Promise.all([accepting, acceptingNewer]);
+      expect(controller.getState()).toEqual({
+        status: "accepted",
+        membership: newerAccepted,
+        refreshFailed: error !== undefined,
+      });
+    }
+  });
+
+  it("stays ready when the earlier one is refused while it is being saved", async () => {
+    for (const outcome of [refused, new TypeError("offline")]) {
+      const { controller, store, client, states, answer, accepting } =
+        await setupAccepting(new LateStore());
+      const capturing = controller.capture(newer, "identity-a");
+      await settled();
+      const before = states.length;
+      await answer(outcome);
+      await accepting;
+      await store.answerAll();
+      expect(await capturing).toBe(true);
+      expect(states.slice(before)).toEqual([newerReady]);
+      expect(store.value?.token).toBe(newer.token);
+      await controller.accept("identity-a");
+      expect(client.received).toEqual([link, newer]);
+    }
+  });
+
+  it("stays ready when the refused one is still being cleared", async () => {
+    const { controller, store, answer, accepting } = await setupAccepting(
+      new MemoryStore(),
+    );
+    const answerClear = store.holdClear();
+    await answer(refused);
+    expect(await controller.capture(newer, "identity-a")).toBe(true);
+    answerClear();
+    await accepting;
+    expect(controller.getState()).toEqual(newerReady);
+  });
+
+  it("offers nothing to accept until it is saved", async () => {
+    const { controller, store, client, answer, accepting } =
+      await setupAccepting(new LateStore());
+    await answer(new TypeError("offline"));
+    await accepting;
+    expect(controller.getState().status).toBe("retryable");
+
+    const capturing = controller.capture(newer, "identity-a");
+    await settled();
+    expect(controller.getState()).toEqual({ status: "loading" });
+    await controller.accept("identity-a");
+    expect(client.received).toEqual([link]);
+    await store.answerAll();
+    expect(await capturing).toBe(true);
+    expect(controller.getState()).toEqual(newerReady);
+  });
+
+  it("leaves the earlier one to end by itself when it cannot be saved", async () => {
+    const { controller, store, refreshes, answer, accepting } =
+      await setupAccepting(new MemoryStore());
+    store.saveError = new Error("keychain");
+    expect(await controller.capture(newer, "identity-a")).toBe(false);
+    await answer();
+    await accepting;
+    expect(refreshes()).toBe(1);
+    expect(controller.getState()).toEqual({
+      status: "terminal",
+      failure: "storage",
+    });
+  });
+
+  it("does not disturb the earlier one when it is the same link", async () => {
+    const {
+      controller,
+      store,
+      client,
+      states,
+      holdRefresh,
+      answer,
+      accepting,
+    } = await setupAccepting(new MemoryStore());
+    const answerRefresh = holdRefresh();
+    const before = states.length;
+    const saves = store.saves;
+    const again = async () => {
+      expect(await controller.capture(link, "identity-a")).toBe(true);
+      void controller.accept("identity-a");
+      await settled();
+      expect(controller.getState().status).toBe("accepting");
+    };
+    await again();
+    await answer();
+    await again();
+    await answerRefresh();
+    await accepting;
+    expect(client.received).toEqual([link]);
+    expect(store.saves).toBe(saves);
+    expect(store.value).toBe(null);
+    expect(states.slice(before)).toEqual([
+      { status: "accepted", membership: accepted, refreshFailed: false },
+    ]);
+
+    // Its acceptance has ended: opened once more, the link is an invite again.
+    expect(await controller.capture(link, "identity-a")).toBe(true);
+    expect(controller.getState().status).toBe("ready");
+  });
+
+  it("is not sent by a tap meant for the earlier one", async () => {
+    const store = new LateStore();
+    store.value = { version: 2, ...link, subject: null };
+    const { controller, client } = setupWith(store);
+    void controller.bootstrap(null);
+    await store.answerNext();
+    // The tap finds the earlier invite unbound, and binding it takes a while.
+    const accepting = controller.accept("identity-a");
+    await settled();
+    const capturing = controller.capture(newer, "identity-a");
+    await store.answerAll();
+    await accepting;
+    expect(await capturing).toBe(true);
+    expect(client.received).toEqual([]);
+    expect(controller.getState()).toEqual(newerReady);
   });
 });
 

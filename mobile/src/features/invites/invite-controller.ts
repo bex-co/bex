@@ -54,7 +54,8 @@ export class InviteFlowController {
   private pending: StoredInvite | null = null;
   private loadPromise?: Promise<void>;
   private acceptance?: Promise<void>;
-  private abort?: AbortController;
+  /** What `acceptance` sends, from the request until its outcome shows. */
+  private sending?: { token: string; abort: AbortController };
   private generation = 0;
 
   constructor(
@@ -82,26 +83,16 @@ export class InviteFlowController {
         this.setState({ status: "terminal", failure: "invalid" });
       return false;
     }
-    const invite: StoredInvite = { version: 2, ...parsed, subject };
-    // Held before the save, so a session that ends meanwhile can judge it.
-    this.pending = invite;
-    try {
-      await this.store.save(invite);
-      if (!this.pending) {
-        await this.store.clear();
-        return false;
-      }
-      this.generation += 1;
-      this.setState({ status: "ready", kind: invite.kind });
-      return true;
-    } catch {
-      this.pending = null;
-      this.setState({ status: "terminal", failure: "storage" });
-      return false;
-    }
+    // The link of the invite being accepted, opened again.
+    if (this.sending?.token === parsed.token) return true;
+    this.detachAcceptance();
+    this.setState({ status: "loading" });
+    return this.hold({ version: 2, ...parsed, subject });
   }
 
+  /** Accepts the invite on screen; there is none while a new one is secured. */
   accept(subject: string): Promise<void> {
+    if (this.state.status === "loading") return Promise.resolve();
     if (this.acceptance) return this.acceptance;
     const promise = this.performAccept(subject).finally(() => {
       if (this.acceptance === promise) this.acceptance = undefined;
@@ -160,41 +151,42 @@ export class InviteFlowController {
       await this.discard({ status: "terminal", failure: "subject-changed" });
       return;
     }
-    if (this.pending.subject === null) {
-      const bound: StoredInvite = { ...this.pending, subject };
-      // Held before the save, as in capture: a session that ends, or a newer
-      // invite that arrives, meanwhile decides what stays.
-      this.pending = bound;
-      try {
-        await this.store.save(bound);
-      } catch {
-        if (this.pending === bound)
-          await this.discard({ status: "terminal", failure: "storage" });
-        return;
-      }
-      if (this.pending !== bound) {
-        // The clear that dropped it may have run before this save did.
-        if (!this.pending) await this.store.clear();
-        return;
-      }
+    if (this.pending.subject === null)
+      await this.hold({ ...this.pending, subject });
+  }
+
+  /**
+   * Secures an invite, then offers it. It is held in memory before the save, so
+   * that a session that ends, or a newer invite, meanwhile decides what stays.
+   */
+  private async hold(invite: StoredInvite): Promise<boolean> {
+    this.pending = invite;
+    try {
+      await this.store.save(invite);
+    } catch {
+      if (this.pending === invite)
+        await this.discard({ status: "terminal", failure: "storage" });
+      return false;
     }
-    if (
-      this.state.status !== "accepting" &&
-      this.state.status !== "retryable"
-    ) {
-      this.setState({ status: "ready", kind: this.pending.kind });
+    if (this.pending !== invite) {
+      // The clear that dropped it may have run before this save did.
+      if (!this.pending) await this.store.clear();
+      return false;
     }
+    if (this.state.status === "loading")
+      this.setState({ status: "ready", kind: invite.kind });
+    return true;
   }
 
   private async performAccept(subject: string): Promise<void> {
-    await this.ensureLoaded();
+    const generation = this.generation;
+    const isCurrent = () => this.generation === generation;
     await this.bindSubject(subject);
     const pending = this.pending;
-    if (!pending || pending.subject !== subject) return;
+    if (!isCurrent() || !pending || pending.subject !== subject) return;
 
-    const generation = this.generation;
     const abort = new AbortController();
-    this.abort = abort;
+    this.sending = { token: pending.token, abort };
     const timer = setTimeout(() => abort.abort(), Math.max(1, this.timeoutMs));
     this.setState({ status: "accepting", kind: pending.kind });
     try {
@@ -205,12 +197,12 @@ export class InviteFlowController {
         ),
         abort.signal,
       );
-      if (!this.isCurrent(generation, abort)) return;
       // A newer invite, even one still being saved, is not this one's to clear.
       if (this.pending === pending) {
         this.pending = null;
         await this.store.clear();
       }
+      // Joined, whatever shows by now.
       let refreshFailed = false;
       try {
         await this.refreshWorkspaces();
@@ -218,10 +210,10 @@ export class InviteFlowController {
         refreshFailed = true;
       }
       // A session that ended, or a newer invite, decides what shows now.
-      if (!this.isCurrent(generation, abort)) return;
-      this.setState({ status: "accepted", membership, refreshFailed });
+      if (isCurrent())
+        this.setState({ status: "accepted", membership, refreshFailed });
     } catch (error) {
-      if (!this.isCurrent(generation, abort)) return;
+      if (!isCurrent()) return;
       const failure = classifyInviteAcceptanceError(error);
       if (failure === "transport" || failure === "unavailable") {
         this.setState({ status: "retryable", kind: pending.kind, failure });
@@ -230,29 +222,33 @@ export class InviteFlowController {
       }
     } finally {
       clearTimeout(timer);
-      if (this.abort === abort) this.abort = undefined;
+      if (isCurrent()) this.sending = undefined;
     }
-  }
-
-  private isCurrent(generation: number, abort: AbortController): boolean {
-    return this.generation === generation && this.abort === abort;
   }
 
   private async discard(state: InviteFlowState): Promise<void> {
     this.invalidatePending();
+    const generation = this.generation;
     try {
       await this.store.clear();
-      this.setState(state);
     } catch {
-      this.setState({ status: "terminal", failure: "storage" });
+      state = { status: "terminal", failure: "storage" };
     }
+    // A session that ended, or a newer invite, decides what shows now.
+    if (this.generation === generation) this.setState(state);
   }
 
   private invalidatePending(): void {
-    this.generation += 1;
-    this.abort?.abort();
-    this.abort = undefined;
+    this.sending?.abort.abort();
+    this.detachAcceptance();
     this.pending = null;
+  }
+
+  /** An acceptance still running ends by itself, and shows nothing more. */
+  private detachAcceptance(): void {
+    this.generation += 1;
+    this.acceptance = undefined;
+    this.sending = undefined;
   }
 
   private setState(state: InviteFlowState): void {
