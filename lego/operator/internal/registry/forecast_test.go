@@ -171,20 +171,22 @@ func (f *forecastRegistry) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // forecastFixture is a registry whose forecast is worked by hand below.
 //
-//   - tea-a/tea-a-below keeps 5 builds and holds 2 (gen-1/live-1 one image,
-//     gen-2 the other, and a cosign signature that is no build). base (100) is
-//     shared with tea-a/tea-a-below_cache, so each repository holds 50 of it.
-//     Held 1+50+10+1+30 = 92, unique 1+10+1+30 = 42: 50 + 5×42/2 = 155.
-//   - tea-a/tea-a-at keeps 2 and holds 2: 40 shared, 20 unique, 40 + 2×20/2 = 60.
-//   - tea-a/tea-a-above keeps 1 and holds 3: 60 shared, 30 unique,
-//     60 + 1×30/3 = 70.
+//   - tea-a/tea-a-below's plan keeps 5, so it keeps 6 builds with the serving
+//     one (servingBuild), and holds 2 (gen-1/live-1 one image, gen-2 the
+//     other, and a cosign signature that is no build). base (100) is shared
+//     with tea-a/tea-a-below_cache, so each repository holds 50 of it.
+//     Held 1+50+10+1+30 = 92, unique 1+10+1+30 = 42: 50 + 6×42/2 = 176.
+//   - tea-a/tea-a-at's plan keeps 1, 2 with the serving build, and it holds
+//     2: 40 shared, 20 unique, 40 + 2×20/2 = 60.
+//   - tea-a/tea-a-above keeps 2 the same way and holds 3: 60 shared,
+//     30 unique, 60 + 2×30/3 = 80.
 //   - tea-a/tea-a-plain has no plan label, so the catch-all keeps 10 live
 //     builds: 1 build of 10, 10×10/1 = 100.
 //   - tea-a/tea-a-src is a Build Source, kept by the pushed window (5):
 //     1 build of 2, 5×2 = 10. Its gen-9 tag was removed by retention after the
 //     listing and holds nothing.
 //
-// app_builds = 155+60+70+100+10 = 395. build_cache: 4 + 50 = 54. sandbox: an
+// app_builds = 176+60+80+100+10 = 426. build_cache: 4 + 50 = 54. sandbox: an
 // index of two images, 1+500 + 1+600 = 1102. other: the builder, 3+200 = 203,
 // and the repository of an App being deleted, 7.
 func forecastFixture(t *testing.T) *forecastRegistry {
@@ -235,7 +237,7 @@ func forecastApps() []client.Object {
 	leaving := app("leaving", "30")
 	leaving.Finalizers = []string{"app.bex.co/finalizer"}
 	leaving.DeletionTimestamp = &metav1.Time{Time: metav1.Now().Time}
-	return []client.Object{app("below", "5"), app("at", "2"), app("above", "1"), app("plain", ""), src, leaving}
+	return []client.Object{app("below", "5"), app("at", "1"), app("above", "1"), app("plain", ""), src, leaving}
 }
 
 func newForecaster(t *testing.T, reg *forecastRegistry, objs ...client.Object) *Forecaster {
@@ -269,7 +271,7 @@ func TestForecastMatchesTheHandSum(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertForecast(t, got, map[string]float64{
-		ForecastAppBuilds: 395, ForecastBuildCache: 54, ForecastSandbox: 1102, ForecastOther: 210,
+		ForecastAppBuilds: 426, ForecastBuildCache: 54, ForecastSandbox: 1102, ForecastOther: 210,
 	})
 }
 
@@ -279,10 +281,10 @@ func TestForecastBelowAtAndAboveTheCount(t *testing.T) {
 		repo string
 		want float64
 	}{
-		// Alone, base is the repository's own: 100 + 5×42/2.
-		{"tea-a/tea-a-below", 205},
+		// Alone, base is the repository's own: 100 + 6×42/2.
+		{"tea-a/tea-a-below", 226},
 		{"tea-a/tea-a-at", 60},
-		{"tea-a/tea-a-above", 70},
+		{"tea-a/tea-a-above", 80},
 	} {
 		t.Run(tc.repo, func(t *testing.T) {
 			reg := forecastFixture(t)
@@ -293,6 +295,37 @@ func TestForecastBelowAtAndAboveTheCount(t *testing.T) {
 			}
 			assertForecast(t, got, map[string]float64{ForecastAppBuilds: tc.want})
 		})
+	}
+}
+
+// The forecast counts the builds retention keeps, read from the retention
+// config itself (w41/020): a plan's 5, 15 or 30 plus the serving build
+// (w41/m5), the catch-all's live window for an App with no plan label, and
+// the pushed window for a Build Source, whose builds are never promoted. The
+// forecast read the plan's count alone and fell one build short of what each
+// labelled repository holds.
+func TestForecastCountsWhatRetentionKeeps(t *testing.T) {
+	const pushed = 7
+	f := &Forecaster{RetentionCount: pushed}
+	for _, kept := range []string{"5", "15", "30"} {
+		app := keptApp("tea-a", "web", kept)
+		policies := keptBuildsPolicies([]appv1alpha1.App{*app}, pushed)
+		if len(policies) != 1 {
+			t.Fatalf("plan %s: %d retention policies, want 1", kept, len(policies))
+		}
+		if got, want := f.keptBuilds(app), policies[0].KeepTags[0].MostRecentlyPushedCount; got != want {
+			t.Errorf("plan %s: the forecast counts %d builds, retention keeps %d", kept, got, want)
+		}
+	}
+
+	catchAll := zotStorageFor(pushed, nil).Retention.Policies[0].KeepTags
+	if got, want := f.keptBuilds(keptApp("tea-a", "web", "")), catchAll[0].MostRecentlyPushedCount; got != want {
+		t.Errorf("no plan label: the forecast counts %d builds, the catch-all keeps %d", got, want)
+	}
+	src := keptApp("tea-a", "src", "30")
+	src.Spec.Type = appv1alpha1.TypeBuildSource
+	if got, want := f.keptBuilds(src), catchAll[1].MostRecentlyPushedCount; got != want {
+		t.Errorf("Build Source: the forecast counts %d builds, the pushed window keeps %d", got, want)
 	}
 }
 
@@ -373,8 +406,8 @@ func TestExportKeepsTheLastValuesWhenARoundFails(t *testing.T) {
 	if err := f.Export(context.Background()); err == nil {
 		t.Fatal("a manifest read that fails must fail the round")
 	}
-	if got := testutil.ToFloat64(forecastBytesGauge.WithLabelValues(ForecastAppBuilds)); got != 395 {
-		t.Fatalf("app_builds = %v after a failed round, want the last value 395", got)
+	if got := testutil.ToFloat64(forecastBytesGauge.WithLabelValues(ForecastAppBuilds)); got != 426 {
+		t.Fatalf("app_builds = %v after a failed round, want the last value 426", got)
 	}
 	if got := testutil.ToFloat64(forecastSuccessGauge); got != stamp {
 		t.Fatalf("success timestamp moved on a failed round: %v → %v", stamp, got)

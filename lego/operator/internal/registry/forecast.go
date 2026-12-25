@@ -42,8 +42,8 @@ import (
 )
 
 // The registry's size forecast (docs/ADR130 D4, w9/m1171 t002): what Zot will
-// hold once every App repository keeps its plan's count of builds, so the
-// volume is grown from a number before an alert at 70% or 85% asks for it.
+// hold once every App repository keeps the builds retention keeps of it, so
+// the volume is grown from a number before an alert at 70% or 85% asks for it.
 //
 // Every repository in the catalog is read, through the builder credential
 // (the global adminPolicy), and falls into one kind:
@@ -52,10 +52,11 @@ import (
 //     shared + count × unique / builds, where builds are the distinct images
 //     its tags name, unique is the bytes of the blobs only one of those builds
 //     uses, shared is the rest, and count is what retention keeps of its
-//     builds (keptBuildsOf, else the catch-all's live count). Below its count
-//     the repository grows by its mean new bytes per build, at its count it
-//     stays, and above it retention trims it. Later builds share base layers
-//     more than this assumes, so it is an upper bound.
+//     builds (keptBuilds: the plan's count plus the serving build, else the
+//     catch-all's live count). Below its count the repository grows by its
+//     mean new bytes per build, at its count it stays, and above it retention
+//     trims it. Later builds share base layers more than this assumes, so it
+//     is an upper bound.
 //   - build_cache: a <repo>_cache repository (one tag, replaced by each build).
 //   - sandbox: everything under the snapshot prefix, which sandboxes write and
 //     ADR130 D2's sweep and the meter's reaper delete.
@@ -108,7 +109,7 @@ const (
 var (
 	forecastBytesGauge = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "bex_registry_forecast_bytes",
-		Help: "Bytes Zot will hold once each App repository keeps its plan's count of builds, by kind " +
+		Help: "Bytes Zot will hold once each App repository keeps its plan's count of builds plus the serving one, by kind " +
 			"(app_builds, build_cache, sandbox, other; docs/ADR130 D4). Shared blobs are split between the repositories that use them.",
 	}, []string{"kind"})
 	capacityBytesGauge = prometheus.NewGauge(prometheus.GaugeOpts{
@@ -275,16 +276,16 @@ func (f *Forecaster) appRepositories(ctx context.Context) (map[string]int, error
 }
 
 // keptBuilds is how many of app's builds Zot retention keeps
-// (keptBuildsPolicies, zotStorageFor): its plan's count, or the catch-all's
-// live count. A Build Source's builds are never promoted, so the pushed
-// window, which its workspace's policy and the catch-all share, keeps them
-// instead.
+// (keptBuildsPolicies, zotStorageFor): its plan's count plus the serving
+// build (servingBuild, w41/m5; w41/020), or the catch-all's live count. A
+// Build Source's builds are never promoted, so the pushed window, which its
+// workspace's policy and the catch-all share, keeps them instead.
 func (f *Forecaster) keptBuilds(app *appv1alpha1.App) int {
 	if app.Spec.Type == appv1alpha1.TypeBuildSource {
 		return cmp.Or(f.RetentionCount, defaultRetentionCount)
 	}
 	if n, ok := keptBuildsOf(app); ok {
-		return n
+		return n + servingBuild
 	}
 	return liveRetentionCount
 }
