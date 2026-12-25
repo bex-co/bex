@@ -430,10 +430,16 @@ func TestIdleTimeoutAgreesAcrossGraphQLAndMCP(t *testing.T) {
 
 func mcpClient(t *testing.T, svc *Service) *mcp.ClientSession {
 	t.Helper()
+	return mcpClientAs(t, svc, callerCtx())
+}
+
+// mcpClientAs is mcpClient for the caller ctx names: every tool call on the
+// session runs as that identity.
+func mcpClientAs(t *testing.T, svc *Service, ctx context.Context) *mcp.ClientSession {
+	t.Helper()
 	server := mcp.NewServer(&mcp.Implementation{Name: "sandbox-test", Version: "0"}, nil)
 	svc.RegisterMCP(server)
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
-	ctx := callerCtx()
 	if _, err := server.Connect(ctx, serverTransport, nil); err != nil {
 		t.Fatal(err)
 	}

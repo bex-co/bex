@@ -29,6 +29,10 @@ const NAME_INVALID = "SANDBOX_GROUP_NAME_INVALID";
  * name is normalized onto the group in Apollo's cache, so the page head, the
  * sidebar, the Sandbox Groups list and an environment's resources read it at
  * once; the route loader re-runs for the document title.
+ *
+ * Only an Admin renames (w2/143): Render gates the row with the group's one
+ * `updateSandboxGroup` permission, which its SDK references give an Admin
+ * alone, and bex-api refuses anyone else.
  */
 export function SandboxGroupNameRow({
   id,
@@ -41,7 +45,10 @@ export function SandboxGroupNameRow({
 }) {
   const { t } = useTranslations();
   const router = useRouter();
-  const { denied, reason } = useCapabilityGate("canCreate");
+  const { denied, reason } = useCapabilityGate(
+    "canManage",
+    "capabilities.actionAdminOnly",
+  );
   // errorPolicy "all": a refusal resolves as { error }, kept on the field.
   const [rename, renaming] = useMutation(UpdateSandboxGroupNameDocument, {
     errorPolicy: "all",

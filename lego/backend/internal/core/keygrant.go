@@ -305,11 +305,17 @@ var KeyActions = []KeyActionInfo{
 // (.pm/DO_NOT_DO.md), so it has nothing to grant. A level's Relations are the
 // workspace relations its creator must hold to grant it: the relation bex's
 // own verbs decide its actions with, the strongest where a level bundles
-// several, with three Render-backed mixed-role exceptions where Render's table
+// several, with four Render-backed mixed-role exceptions where Render's table
 // mandates a single level and the creator ceiling (I6) keeps the stronger
 // verbs to an Admin's key:
 //   - Projects Read & write needs only a Developer's can_create, while
 //     configuring protected environments / ACLs stays Admin-only (can_manage).
+//   - Sandbox lifecycle and snapshots Read & write needs only a Developer's
+//     can_create, while updating a sandbox group (its concurrency limit, or
+//     the dashboard's rename) stays Admin-only (can_manage): Render's SDK
+//     references say updateGroup's key "must belong to an admin of the
+//     associated workspace" (sandboxes-sdk-typescript, sandboxes-sdk-python;
+//     w2/143).
 //   - Manage sandbox credentials (sandbox_credentials: write) needs only a
 //     Developer's can_create: Render's table offers one Write level while
 //     Render's cli-reference and sandboxes-sdk-python split routing updates

@@ -35,12 +35,16 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
   useNavigate: () => router.navigate,
 }));
 
+// Every capability answers `denied` and `reason`, except those `held` names,
+// each refused with its own reason, as a Developer is refused canManage alone.
 const gate = vi.hoisted(() => ({
   denied: false,
   reason: undefined as string | undefined,
+  held: {} as Record<string, string>,
 }));
 vi.mock("@/features/capabilities/hooks/use-capability-gate", () => ({
-  useCapabilityGate: () => gate,
+  useCapabilityGate: (key: string) =>
+    key in gate.held ? { denied: true, reason: gate.held[key] } : gate,
 }));
 vi.mock("@/features/workspaces/context/hooks", () => ({
   useWorkspace: () => ({ currentWorkspaceId: "tea-a" }),
@@ -170,6 +174,7 @@ describe("SandboxGroupSettingsPage: the name row (w1/m760)", () => {
     vi.clearAllMocks();
     gate.denied = false;
     gate.reason = undefined;
+    gate.held = {};
   });
 
   it("shows the name as Render's row, with its help", async () => {
@@ -317,11 +322,37 @@ describe("SandboxGroupSettingsPage: the name row (w1/m760)", () => {
   });
 });
 
+describe("SandboxGroupSettingsPage: only an Admin renames (w2/143)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    gate.denied = false;
+    gate.reason = undefined;
+    gate.held = {};
+  });
+
+  it("holds the name, with an Admin's reason, for a Developer, who can still make the group the default", async () => {
+    gate.held = { canManage: "This action is limited to admins." };
+    const { sent } = setup([]);
+
+    const input = await screen.findByRole("textbox", { name: "Name" });
+    expect(input).toBeDisabled();
+    expect(
+      screen.queryByRole("button", { name: "Edit name" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByText("This action is limited to admins."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Make default" })).toBeEnabled();
+    expect(sent).not.toContain("updateSandboxGroupName");
+  });
+});
+
 describe("SandboxGroupSettingsPage: the concurrency limit (w1/229)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     gate.denied = false;
     gate.reason = undefined;
+    gate.held = {};
   });
 
   it("shows the limit as Render's read-only row, with its help, right under the name", async () => {
@@ -363,6 +394,7 @@ describe("SandboxGroupSettingsPage: Make default (w6/299)", () => {
     vi.clearAllMocks();
     gate.denied = false;
     gate.reason = undefined;
+    gate.held = {};
   });
 
   // Render's set-default-sandbox-group refuses a group in an environment
@@ -413,6 +445,7 @@ describe("SandboxGroupSettingsPage: what a delete takes with it (w6/254)", () =>
     vi.clearAllMocks();
     gate.denied = false;
     gate.reason = undefined;
+    gate.held = {};
   });
 
   // Render's sidebar and page say "Images", but its delete confirmation

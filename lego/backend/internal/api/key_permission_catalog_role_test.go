@@ -58,6 +58,12 @@ var catalogRoleExceptions = map[catalogRoleExceptionKey]string{
 	{"sandbox_credentials:write", "*sandbox.Service.DeleteGroupCredential"}:  "Render's single Manage sandbox credentials Write level splits Admin secret custody from Developer routing updates",
 	{"sandbox_credentials:write", "*sandbox.Service.RestoreGroupCredential"}: "Render's single Manage sandbox credentials Write level splits Admin secret custody from Developer routing updates",
 
+	// Render's Sandbox lifecycle and snapshots Read & write level (Developer,
+	// can_create) bundles a sandbox group's update, whose key "must belong to
+	// an admin of the associated workspace" (Admin, can_manage; Render's SDK
+	// references' updateGroup, w2/143).
+	{"sandboxes:read_write", "*sandbox.Service.UpdateGroup"}: "Render's Sandbox lifecycle and snapshots Read & write bundles the Admin-only sandbox group update (updateGroup) alongside Developer sandbox writes",
+
 	// Render's Projects Read & write level (Developer, can_create) bundles
 	// protected-environment ACLs (Admin, can_manage; core/keygrant.go).
 	{"projects:read_write", "*environments.Service.SetACL"}: "Render's Projects Read & write bundles Admin-only protected environment ACLs alongside Developer project mutations",

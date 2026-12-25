@@ -25,6 +25,29 @@ describe("useCapabilityGate (w9/m619)", () => {
     expect(result.current).toEqual({ denied: false, reason: undefined });
   });
 
+  it("names the control's own reason for a refused role when it gives one (w2/143)", () => {
+    vi.mocked(useCapabilities).mockReturnValue(
+      mockCapabilities({ role: "DEVELOPER", canManage: false }),
+    );
+    const { result } = renderHook(() =>
+      useCapabilityGate("canManage", "capabilities.actionAdminOnly"),
+    );
+    expect(result.current).toEqual({
+      denied: true,
+      reason: "This action is limited to admins.",
+    });
+  });
+
+  it("keeps a held control's reason off while still checking, even with its own reason", () => {
+    vi.mocked(useCapabilities).mockReturnValue(
+      mockCapabilities({ canManage: false, loading: true, loaded: false }),
+    );
+    const { result } = renderHook(() =>
+      useCapabilityGate("canManage", "capabilities.actionAdminOnly"),
+    );
+    expect(result.current).toEqual({ denied: true, reason: undefined });
+  });
+
   it("holds the control, fail-closed, without a reason while still checking", () => {
     vi.mocked(useCapabilities).mockReturnValue(
       mockCapabilities({ canCreate: false, loading: true, loaded: false }),

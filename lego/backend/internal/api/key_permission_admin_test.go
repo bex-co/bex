@@ -81,6 +81,7 @@ var adminOnlyVerbs = map[string][]string{
 	"*registrycreds.Service.ValidateRegistryCredentialUpdate":   {"GQL Query.validateRegistryCredentialUpdate"},
 	"*sandbox.Service.DeleteGroupCredential":                    {"REST DELETE /v1/sandbox-groups/{sandboxGroupId}/credentials/{credentialId}", "GQL Mutation.deleteSandboxGroupCredential", "MCP delete_sandbox_group_credential"},
 	"*sandbox.Service.RestoreGroupCredential":                   {"REST POST /v1/sandbox-groups/{sandboxGroupId}/credentials/{credentialId}/restore", "GQL Mutation.restoreSandboxGroupCredential", "MCP restore_sandbox_group_credential"},
+	"*sandbox.Service.UpdateGroup":                              {"REST PATCH /v1/sandbox-groups/{sandboxGroupId}", "GQL Mutation.updateSandboxGroup", "MCP update_sandbox_group"},
 	"*metricsstream.Service.Delete":                             {"REST DELETE /v1/metrics-stream/{ownerId}", "GQL Mutation.deleteOtelIntegration"},
 	"*metricsstream.Service.Put":                                {"REST PUT /v1/metrics-stream/{ownerId}", "GQL Mutation.createOtelIntegration", "GQL Mutation.updateOtelIntegration"},
 	"*logstreams.Service.DeleteOwner":                           {"REST DELETE /v1/logs/streams/owner/{ownerId}", "GQL Mutation.deleteLogStreamSetting"},
@@ -151,6 +152,9 @@ var adminOnlyOnRendersRow = map[string]string{
 	"REST POST /v1/sandbox-groups/{sandboxGroupId}/credentials/{credentialId}/restore": "Render's Manage sandbox credentials: Create, update, and delete credentials",
 	"GQL Mutation.restoreSandboxGroupCredential":                                       "Render's Manage sandbox credentials: Create, update, and delete credentials",
 	"MCP restore_sandbox_group_credential":                                             "Render's Manage sandbox credentials: Create, update, and delete credentials",
+	"REST PATCH /v1/sandbox-groups/{sandboxGroupId}":                                   "Render's Sandbox lifecycle and snapshots: Read & write, on an Admin's key (the SDK references' updateGroup, w2/143)",
+	"GQL Mutation.updateSandboxGroup":                                                  "Render's Sandbox lifecycle and snapshots: Read & write, on an Admin's key (the SDK references' updateGroup, w2/143)",
+	"MCP update_sandbox_group":                                                         "Render's Sandbox lifecycle and snapshots: Read & write, on an Admin's key (the SDK references' updateGroup, w2/143)",
 }
 
 // adminOnlyOperations is every operation of the tables above, sorted.

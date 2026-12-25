@@ -463,8 +463,16 @@ type GroupUpdate struct {
 // the limit stops no running sandbox: the group simply admits nothing new
 // until its active count falls below the limit. Both are checked before
 // either is written, and an update that names neither is refused.
+//
+// Either change needs a workspace Admin (can_manage), and so does an API key,
+// whose creator must be one (w2/143). Render's SDK references say updateGroup
+// needs Sandbox lifecycle and snapshots: Read & write and "the API key must
+// belong to an admin of the associated workspace"
+// (render.com/docs/sandboxes-sdk-typescript, sandboxes-sdk-python), and
+// Render's dashboard gates its rename with the same single
+// SandboxGroupPermissions.updateSandboxGroup permission.
 func (s *Service) UpdateGroup(ctx context.Context, id string, update GroupUpdate) (Group, error) {
-	ctx, origDefer, err := s.writableGroup(ctx, id)
+	ctx, origDefer, err := s.writableGroup(ctx, id, core.RelCanManage)
 	if err != nil {
 		return Group{}, err
 	}
@@ -506,7 +514,7 @@ func (s *Service) UpdateGroup(ctx context.Context, id string, update GroupUpdate
 		return Group{}, store.MapError(err)
 	}
 	if !origDefer && changed {
-		s.RecordAllowedWrite(ctx, "sandbox.UpdateGroup", core.RelCanCreate, g.WorkspaceID, "", g.Name)
+		s.RecordAllowedWrite(ctx, "sandbox.UpdateGroup", core.RelCanManage, g.WorkspaceID, "", g.Name)
 	}
 	return s.viewGroup(ctx, g)
 }
@@ -521,7 +529,7 @@ func (s *Service) UpdateGroup(ctx context.Context, id string, update GroupUpdate
 // Taking a group in no environment out changes nothing. It returns the group
 // as it now reads.
 func (s *Service) SetGroupEnvironment(ctx context.Context, id string, environmentID *string) (Group, error) {
-	ctx, origDefer, err := s.writableGroup(ctx, id)
+	ctx, origDefer, err := s.writableGroup(ctx, id, core.RelCanCreate)
 	if err != nil {
 		return Group{}, err
 	}
@@ -557,16 +565,16 @@ func (s *Service) SetGroupEnvironment(ctx context.Context, id string, environmen
 }
 
 // writableGroup is the preamble of a verb that changes a group: scope it,
-// authorize the change there with deferred allowed-write auditing (so refusals
-// and no-ops emit no allowed row), and check the id.
-func (s *Service) writableGroup(ctx context.Context, id string) (context.Context, bool, error) {
+// authorize the change there at relation with deferred allowed-write auditing
+// (so refusals and no-ops emit no allowed row), and check the id.
+func (s *Service) writableGroup(ctx context.Context, id, relation string) (context.Context, bool, error) {
 	origDefer := core.DefersAllowedWriteAudit(ctx)
 	ctx, err := s.scopeGroup(ctx, id)
 	if err != nil {
 		return ctx, origDefer, err
 	}
 	ctx = core.WithDeferredAllowedWriteAudit(ctx)
-	if err := s.Authorize(ctx, core.RelCanCreate); err != nil {
+	if err := s.Authorize(ctx, relation); err != nil {
 		return ctx, origDefer, err
 	}
 	if err := s.requireGroups(); err != nil {
@@ -581,7 +589,7 @@ func (s *Service) writableGroup(ctx context.Context, id string) (context.Context
 // default_sandbox_group_not_allowed_in_environment, as Render's
 // set-default-sandbox-group answers.
 func (s *Service) SetDefaultGroup(ctx context.Context, id string) (Group, error) {
-	ctx, origDefer, err := s.writableGroup(ctx, id)
+	ctx, origDefer, err := s.writableGroup(ctx, id, core.RelCanCreate)
 	if err != nil {
 		return Group{}, err
 	}
@@ -652,7 +660,7 @@ func (s *Service) requireDeleteGroupCredentialsAuth(ctx context.Context) error {
 // enforces DeleteGroupCredential's Admin role and sandboxes.credentials API-key
 // permission ahead of MarkSandboxGroupDeleting (w34-routine/082).
 func (s *Service) DeleteGroup(ctx context.Context, id string) error {
-	ctx, origDefer, err := s.writableGroup(ctx, id)
+	ctx, origDefer, err := s.writableGroup(ctx, id, core.RelCanCreate)
 	if err != nil {
 		return err
 	}

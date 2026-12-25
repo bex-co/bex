@@ -19,7 +19,9 @@ package sandbox
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -27,6 +29,7 @@ import (
 	"github.com/graphql-go/graphql"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
@@ -48,6 +51,15 @@ func (f *groupPagesFixture) refusal(t *testing.T, ctx context.Context, doc strin
 		t.Fatalf("%s %v answered %v, want a refusal", doc, vars, res.Data)
 	}
 	return gqlRefusal{Message: res.Errors[0].Message, Extensions: res.Errors[0].Extensions}
+}
+
+func (f *groupPagesFixture) storedLimit(t *testing.T, id string) int {
+	t.Helper()
+	g, err := f.st.SandboxGroup(context.Background(), f.ws, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return g.ConcurrencyLimit
 }
 
 func (f *groupPagesFixture) storedName(t *testing.T, id string) string {
@@ -196,12 +208,106 @@ func TestGroupRenameNeedsTheGroupUpdatesAccess(t *testing.T) {
 		t.Fatalf("a refused rename stored %q", name)
 	}
 
-	// A Developer can create in the workspace, so it can rename.
-	if _, code := f.query(t, dashboardCtx("dev-1", ""), renderRenameGroup, map[string]any{"id": g.ID, "name": "renamed"}); code != "" {
-		t.Fatalf("a Developer's rename = %s", code)
+	// Render's dashboard gates the rename with the group's one
+	// updateSandboxGroup permission, which its SDK references give an Admin
+	// alone (w2/143): a Developer is refused as the limit update refuses it,
+	// and an Admin renames.
+	dev := rename("dev-1", g.ID)
+	if limit := f.refusal(t, dashboardCtx("dev-1", ""), limitUpdate, map[string]any{"id": g.ID}); !reflect.DeepEqual(dev, limit) || dev.Extensions["code"] != "FORBIDDEN" {
+		t.Errorf("a Developer's rename = %+v, want the limit update's %+v", dev, limit)
+	}
+	if name := f.storedName(t, g.ID); name != "alpha" {
+		t.Fatalf("a Developer's refused rename stored %q", name)
+	}
+	if _, code := f.query(t, dashboardCtx("id-a", ""), renderRenameGroup, map[string]any{"id": g.ID, "name": "renamed"}); code != "" {
+		t.Fatalf("an Admin's rename = %s", code)
 	}
 	if name := f.storedName(t, g.ID); name != "renamed" {
 		t.Fatalf("stored name = %q, want renamed", name)
+	}
+}
+
+// w2/143: a sandbox group's update needs a workspace Admin, as Render's SDK
+// references say of updateGroup: "Sandbox lifecycle and snapshots: Read &
+// write. Additionally, the API key must belong to an admin of the associated
+// workspace." On REST, GraphQL and MCP alike, a Developer's session, a
+// Developer's key, and a key whose own tuple still says Admin while its
+// creator is a Developer now (the creator ceiling) are refused a limit change,
+// which leaves the limit as it was; an Admin's session and an Admin's key
+// change it.
+func TestOnlyAnAdminUpdatesASandboxGroup(t *testing.T) {
+	f := newGroupPagesFixture(t)
+	roles := map[string]string{
+		"id-a": "admin", "dev-1": "developer",
+		"key-admin": "admin", "key-dev": "developer", "key-demoted": "admin",
+	}
+	members := fakeWorkspace{}
+	for subject := range roles {
+		members[subject] = f.ws
+	}
+	f.svc.Base.Workspace = members
+	f.svc.Base.Authz = workspaceRoles{f.ws: roles}
+	f.svc.Base.KeyCreators = coretest.KeyCreators{"key-admin": "id-a", "key-dev": "dev-1", "key-demoted": "dev-1"}
+	g := f.createGroup(t, "alpha")
+
+	callers := []struct {
+		name    string
+		ctx     context.Context
+		allowed bool
+	}{
+		{"a Developer's session", sessionCtx("dev-1"), false},
+		{"a Developer's key", apiKeyCtx("key-dev"), false},
+		{"a key whose creator is now a Developer", apiKeyCtx("key-demoted"), false},
+		{"an Admin's session", sessionCtx("id-a"), true},
+		{"an Admin's key", apiKeyCtx("key-admin"), true},
+	}
+	// Each surface sets the limit as ctx's caller and returns the refusal
+	// code, "" when it applied.
+	surfaces := []struct {
+		name string
+		set  func(ctx context.Context, limit int) string
+	}{
+		{"REST", func(ctx context.Context, limit int) string {
+			req := httptest.NewRequest(http.MethodPatch, "/v1/sandbox-groups/"+g.ID, strings.NewReader(fmt.Sprintf(`{"concurrencyLimit":%d}`, limit))).WithContext(ctx)
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			f.handler.ServeHTTP(rec, req)
+			if rec.Code == http.StatusOK {
+				return ""
+			}
+			var refusal struct{ Code string }
+			_ = json.Unmarshal(rec.Body.Bytes(), &refusal)
+			return fmt.Sprintf("%d %s", rec.Code, refusal.Code)
+		}},
+		{"GraphQL", func(ctx context.Context, limit int) string {
+			_, code := f.query(t, ctx, `mutation($id: String!, $l: Int!) { updateSandboxGroup(id: $id, concurrencyLimit: $l) { id } }`, map[string]any{"id": g.ID, "l": limit})
+			return code
+		}},
+		{"MCP", func(ctx context.Context, limit int) string {
+			d := mcpDriver{t: t, client: mcpClientAs(t, f.svc, ctx)}
+			return d.call("update_sandbox_group", map[string]any{"id": g.ID, "concurrencyLimit": limit}).Code
+		}},
+	}
+	want := map[string]string{
+		"REST":    "403 FORBIDDEN",
+		"GraphQL": "FORBIDDEN",
+		"MCP":     "FORBIDDEN",
+	}
+
+	limit := 10
+	for _, surface := range surfaces {
+		for _, c := range callers {
+			before := f.storedLimit(t, g.ID)
+			limit++
+			got := surface.set(c.ctx, limit)
+			after := f.storedLimit(t, g.ID)
+			switch {
+			case c.allowed && (got != "" || after != limit):
+				t.Errorf("%s: %s's limit change = %q, stored %d, want it applied as %d", surface.name, c.name, got, after, limit)
+			case !c.allowed && (got != want[surface.name] || after != before):
+				t.Errorf("%s: %s's limit change = %q, stored %d, want %q and %d kept", surface.name, c.name, got, after, want[surface.name], before)
+			}
+		}
 	}
 }
 

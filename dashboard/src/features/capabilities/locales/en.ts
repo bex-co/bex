@@ -60,7 +60,7 @@ const enCapabilities: Record<string, TranslationEntry> = {
   "capabilities.actionAdminOnly": {
     message: "This action is limited to admins.",
     description:
-      "Tooltip on an action refused to a non-admin in a protected environment: Suspend or Resume, per resource and in bulk (Render's copy, w4/m578); a datastore's connection-info reveal and IP rules, and an environment group's variables, secret files, links and Delete (w4/m594)",
+      "Tooltip on an action refused to a non-admin in a protected environment: Suspend or Resume, per resource and in bulk (Render's copy, w4/m578); a datastore's connection-info reveal and IP rules, and an environment group's variables, secret files, links and Delete (w4/m594); a sandbox group's Name row, which only an Admin edits (w2/143)",
   },
   "capabilities.actionPrimaryOnly": {
     message:

@@ -15,15 +15,25 @@ import {
  *
  * `denied` is the rendered fail-closed flag, so a control is held while the
  * capability is still checking; `reason` is the role's sentence, undefined
- * until there is one to show.
+ * until there is one to show. `deniedReasonKey` replaces that sentence when
+ * the role is refused, for a control whose own copy says it better than the
+ * capability's (an Admin-only setting reads Render's "This action is limited
+ * to admins.", not the member-management sentence of `can_manage`).
  */
-export function useCapabilityGate(key: CapabilityBoolean): {
+export function useCapabilityGate(
+  key: CapabilityBoolean,
+  deniedReasonKey?: string,
+): {
   denied: boolean;
   reason: string | undefined;
 } {
   const { t } = useTranslations();
   const capabilities = useCapabilities();
-  const reasonKey = capabilities.reasonKey(actionForBoolean(key));
+  const action = actionForBoolean(key);
+  const reasonKey =
+    deniedReasonKey && capabilities.denied(action)
+      ? deniedReasonKey
+      : capabilities.reasonKey(action);
   return {
     denied: !capabilities[key],
     reason: reasonKey ? t(reasonKey) : undefined,
