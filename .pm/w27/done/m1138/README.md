@@ -1,6 +1,6 @@
 # w27 · m1138 — The dashboard's generated GraphQL code is built, not committed
 
-**Worker:** worker27 **Goal:** `dashboard/src/graphql/` holds only tests in git. Every command and the image build generate the code from the backend's checked-in schema, so a schema change carries no generated diff and stale types cannot be committed. **Status:** blocked (t001–t005 done; t006 waits for production)
+**Worker:** worker27 **Goal:** `dashboard/src/graphql/` holds only tests in git. Every command and the image build generate the code from the backend's checked-in schema, so a schema change carries no generated diff and stale types cannot be committed. **Status:** done (2026-12-25)
 
 ## Tasks (in order)
 
@@ -11,7 +11,7 @@
 | [t003](done/t003.md) | Remove the generated files from git — **DONE** | 40m | t002 |
 | [t004](done/t004.md) | Simplify — **DONE** | 20m | t003 |
 | [t005](done/t005.md) | Test coverage — **DONE** | 30m | t004 |
-| [t006](t006.md) | Closeout | 10m | t005 |
+| [t006](done/t006.md) | Closeout — **DONE** | 10m | t005 |
 
 Total: **6 tasks, ~3h25m**.
 
@@ -42,12 +42,17 @@ Total: **6 tasks, ~3h25m**.
 ## Definition of done, checked
 
 1. **Holds.** In a fresh clone with the change applied, each command starting with no generated files: `yarn install --immutable`, `yarn lint` (77 s), `yarn build`, `yarn test:built-server` and `yarn test` (1,212 files, 19,675 tests) exit 0, and `git status` is clean after each. `yarn dev` from the same state serves `/auth/login`.
-2. **Holds locally; production is open (t006).** `docker buildx build` with the context builds (its log: `codegen: 510 of 510 files in src/graphql written`), the image answers 200 on `/auth/login`, and it holds neither the schema nor a `@graphql-codegen` package. Without the context it fails with the message.
+2. **Holds, in production since 2026-12-25 (below).** Locally, `docker buildx build` with the context builds (its log: `codegen: 510 of 510 files in src/graphql written`), the image answers 200 on `/auth/login`, and it holds neither the schema nor a `@graphql-codegen` package. Without the context it fails with the message.
 3. **Holds.** With `slug` deleted from `type Workspace`, `yarn typecheck` fails with `Workspaces: Cannot query field "slug" on type "Workspace"` and `workspaces.graphql:12:5`, one entry for each of the operations that select it.
 4. **Holds.** `git ls-files dashboard/src/graphql` lists the three tests.
 
 Four runs started together from an empty directory, read 390,000 times meanwhile, never showed a partial file, and the generated files are byte for byte the ones that were committed.
 
-## What is left (t006)
+## Production check (t006, 2026-12-25)
 
-The code is on `main` since `bf0961c7c3`. Definition of done 2 also asks for the `deploy` workflow and production, which deploys at most every 6 hours (last pin 2026-12-25T01:18Z). Once the pin carries the commit: check that the run's `build_dashboard` step passed and logged `codegen: 510 of 510 files` (or the count of that day), that `https://dashboard.bex.co/auth/login` answers 200 from the pinned image, then close the milestone.
+**Unblocked by a verified finding, not a decision:** the gate asked for a production pin that carries `bf0961c7c3`. `5f3c450fdf` (07:51Z) pins `46118435a76a`, which does.
+
+- **The `deploy` workflow builds the image.** In run [51746400841](https://github.com/bex-co/bex/actions/runs/51746400841) the `build_dashboard` step loaded the `graphql-schema` context (116 kB) and logged `codegen: 509 of 509 files in src/graphql written, 0 removed`. The count was 510 on 2026-12-24; `ApiKeys` is the one operation deleted since. `yarn test:built-server` then passed 19 of 19 inside the image build.
+- **Production serves that image.** The build pushed digest `sha256:593a2d082b12…`. Both `dashboard` pods run it, ready with no restarts, and `https://dashboard.bex.co/auth/login` answers 200.
+- **The generated code works there.** Signed in as the QA user, the Overview, Blueprints, Environment Groups and Workspace Settings pages rendered. Their 33 different GraphQL operations all answered 200 without an error, and no page threw one.
+- **The other three lines still hold.** The same run's `yarn lint` and its four `yarn test` shards passed from a fresh checkout, each logging the same 509 files. With `slug` deleted from `type Workspace`, `yarn typecheck` exits 1 and names five operations, and `git ls-files dashboard/src/graphql` lists the three tests.
