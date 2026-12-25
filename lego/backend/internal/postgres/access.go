@@ -576,10 +576,13 @@ func errDefaultCredential(role string) error {
 // rotation's own write reads so until the operator observes it.
 func errRotationInProgress(d *appv1alpha1.Database) error {
 	status := dbStatus(d)
-	state := notYetServing[status]
-	if status == "unavailable" {
-		state = status
-	}
+	state := map[string]string{
+		core.DatastoreCreating:           "still being created",
+		core.DatastoreRecoveryInProgress: "still being recovered",
+		core.DatastoreConfigRestart:      "restarting",
+		"upgrading":                      "upgrading",
+		"unavailable":                    "unavailable",
+	}[status]
 	switch {
 	case d.Spec.Suspended:
 		return fmt.Errorf("%w: Postgres %q is suspended; resume it so its new default credential applies, then delete this one", core.ErrConflict, d.Name)

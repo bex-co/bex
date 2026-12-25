@@ -35,7 +35,11 @@ const datastores = [
     save: "SetDatabaseIpAllowList",
     panel: (
       <AccessControlPanel
-        database={{ id: "ds-1", databaseUser: "shop_user" }}
+        database={{
+          id: "ds-1",
+          databaseUser: "shop_user",
+          suspended: "not_suspended",
+        }}
         onChanged={() => {}}
       />
     ),
