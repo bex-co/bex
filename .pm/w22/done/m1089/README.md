@@ -169,8 +169,8 @@ Per pair, busier pod first:
 | 2 | `BexPlatformContainerCPUThrottled` for a bex-api pod | fired for 9 pods in 7 days | — | none. The rule's expression peaked at 34.3% for one minute (below) | — | none in 7 days | **yes**, 2026-12-18T09:13Z to 2026-12-25T09:13Z |
 | 3 | `/v1/agent-session-model-credentials` mean | 0.119 s / 0.069 s | 0.087 s | 0.016 s (24,497 requests) | 0.029 s (`57499cb559-mtkv7`) | ≤ 0.07 s | **yes**, every pod |
 | 3 | `/v1/agent-session-credentials` p95 | 0.849 s / 0.489 s | 0.495 s | 0.958 s (31,315 requests) | 0.973 s (`5489645c85-mkcgg`) | ≤ 0.5 s | **no**: alike on every pod, the wait is GitHub's ([w22/133](../../blocked/133.md)) |
-| 3 | `GET /metrics` mean | 0.120 s / 0.012 s | 0.016 s | 0.0158 s (77,193 scrapes) | 0.056 s (`6559967998-rr7qf`) | ≤ 0.015 s | **no**: 27 of 51 pods; larger answers, and the busier pod of a pair ([w22/134](../../134.md)) |
-| 4 | App projection pass mean | 2.7 s / 0.85 s | 0.802 s | 0.707 s (58,054 passes) | 1.028 s (`8474674b77-gfjhf`) | ≤ 1 s per replica | **48 of 50 pods**; both pods over are the busier pod of their pair ([w22/134](../../134.md)) |
+| 3 | `GET /metrics` mean | 0.120 s / 0.012 s | 0.016 s | 0.0158 s (77,193 scrapes) | 0.056 s (`6559967998-rr7qf`) | ≤ 0.015 s | **no**: 27 of 51 pods; larger answers, and the busier pod of a pair ([w22/134](../../blocked/134.md)) |
+| 4 | App projection pass mean | 2.7 s / 0.85 s | 0.802 s | 0.707 s (58,054 passes) | 1.028 s (`8474674b77-gfjhf`) | ≤ 1 s per replica | **48 of 50 pods**; both pods over are the busier pod of their pair ([w22/134](../../blocked/134.md)) |
 
 - **Point 1:** the one 5-minute sample at 5% or more is `57499cb559-mtkv7`'s 5.06%, from 2026-12-25T03:53Z, 40 minutes after the pod was created. Over its 4.4 counted hours that pod was throttled in 1.14% of its periods.
 - **Point 2, held for seven days:**
@@ -183,7 +183,7 @@ Per pair, busier pod first:
   - **Larger answers.** A scrape carried 700 to 1,150 samples until 2026-12-20T07:41Z, and 2,000 to 9,300 since. Today's `78bb95cdcb-x9mfl` exposes 5,885 series. Most are 16-bucket histograms, one per MCP tool (1,568 bucket series), HTTP route (1,488) and GraphQL operation (1,120) the pod has served. At 2.5 to 3.5 µs a sample, a lighter pod answers 9,000 samples in about 0.024 s. The unthrottled replica spent about 6 µs a sample before, so the cost of a sample has halved. The 0.015 s bound was set for an answer of about 1,150 samples.
   - **The busier pod of a pair** spends 5.0 to 12.8 µs a sample, against 2.7 to 4.9 µs for its sibling, on answers of the same size. That is t003's gap, which outlived [w22/m1129](../m1129/README.md) (below).
 - **Projection pass on two pods:** `8474674b77-gfjhf` (1.028 s) and `5895f795f4-lkfhh` (1.010 s), each the busier pod of its pair. Every other pod is within 1 s.
-- **t003's gap, filed:** in 17 of the 25 counted pairs, one pod used 1.9 to 2.6 times its sibling's CPU, spent about twice its time on each `/metrics` sample and ran the projection pass slower. The other 8 pairs matched. t003 put most of both replicas' CPU in the namespace reconciler's pass, and w22/m1129 cut that pass, so w22/m1129 no longer owns this gap. Filed as [w22/134](../../134.md), with the evidence and t003's lead: the API server each replica's connection reaches.
+- **t003's gap, filed:** in 17 of the 25 counted pairs, one pod used 1.9 to 2.6 times its sibling's CPU, spent about twice its time on each `/metrics` sample and ran the projection pass slower. The other 8 pairs matched. t003 put most of both replicas' CPU in the namespace reconciler's pass, and w22/m1129 cut that pass, so w22/m1129 no longer owns this gap. Filed as [w22/134](../../blocked/134.md), with the evidence and t003's lead: the API server each replica's connection reaches.
 - **Decision:** none new. Scope and definition of done are unchanged. The milestone closes against this record, as the 2026-12-14 and 2026-12-21 records planned. Its change, the limit, holds (points 1 and 2). Each miss left in points 3 and 4 has its cause named outside the limit, and its own item.
 
 ### Closeout (t007)
@@ -193,8 +193,8 @@ Per pair, busier pod first:
 3. **Partly:**
    - The model-credentials mean holds on every pod (0.016 s).
    - The agent-session-credentials p95 misses alike on every pod, at 0.958 s. The wait is GitHub's token mint ([w22/133](../../blocked/133.md)).
-   - `GET /metrics` misses at 0.0158 s for all pods together. Its answers are 2 to 8 times the size, and the busier pod of each unequal pair is slower ([w22/134](../../134.md)).
+   - `GET /metrics` misses at 0.0158 s for all pods together. Its answers are 2 to 8 times the size, and the busier pod of each unequal pair is slower ([w22/134](../../blocked/134.md)).
    - Neither miss is throttling.
-4. **48 of 50 pods:** 0.707 s for all pods together. The two over 1 s, by 0.010 and 0.028 s, are the busier pods of their pairs ([w22/134](../../134.md)).
-5. **Holds:** pprof listens on `127.0.0.1:6060` only, and production runs it there. `TestLoadConfigPprofAddr` and `TestThePublicListenerServesNoPprof` (`lego/backend/cmd/api/pprof_test.go`) fail on any other address or on a pprof path on the API mux. t003's profile names the busier replica's work. The fixes beyond the limit have their own items: [w22/m1129](../m1129/README.md), [w22/m1130](../m1130/README.md), [w22/133](../../blocked/133.md) and [w22/134](../../134.md).
+4. **48 of 50 pods:** 0.707 s for all pods together. The two over 1 s, by 0.010 and 0.028 s, are the busier pods of their pairs ([w22/134](../../blocked/134.md)).
+5. **Holds:** pprof listens on `127.0.0.1:6060` only, and production runs it there. `TestLoadConfigPprofAddr` and `TestThePublicListenerServesNoPprof` (`lego/backend/cmd/api/pprof_test.go`) fail on any other address or on a pprof path on the API mux. t003's profile names the busier replica's work. The fixes beyond the limit have their own items: [w22/m1129](../m1129/README.md), [w22/m1130](../m1130/README.md), [w22/133](../../blocked/133.md) and [w22/134](../../blocked/134.md).
 6. **Holds:** the tables are above.

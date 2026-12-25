@@ -110,5 +110,10 @@ This is exactly the rotation performed in the 2026-07 outage, in reverse.
 ## Consequences
 
 - ~4.7× lower per-node compute cost with zero capability change (same specs, same arch, same image).
+- **The same specs, not the same speed (amended 2026-12-25, w22/134).** The Hetzner API lists cx33 in its `cost_optimized` category, and Hetzner places it on more than one processor. Of production's three cx33 platform nodes, `/proc/cpuinfo` shows Intel Xeon Skylake on one and AMD EPYC Rome on two. The same work costs about twice the CPU on Skylake:
+  - In each of the 16 bex-api pairs with a pod on the Skylake node from 2026-12-18 to 2026-12-25, that pod spent 1.90 to 2.51 times its sibling's CPU. The 8 pairs on the two EPYC nodes read 1.01 to 1.06×.
+  - Prometheus also costs about twice the CPU there ([ADR010](ADR010-observability.md), w27/002).
+  - The control plane's three cpx32 servers all show AMD EPYC Genoa.
+  - Whether the platform pool leaves cx33 is open, and the user decides it (w22/134).
 - The control plane keeps one extra immutable template, its cpx32 fallback beside its cx33 default. Unreferenced templates from earlier minors are pruned once a hop is verified: removed from the overlay, then deleted from the cluster by hand, because `app-cluster.yml` applies the overlay without pruning (w5/m988/t009 removed 21 on 2026-12-21).
 - The sandbox pool (`sandbox-pool.yaml`) is out of scope here and remains cpx32; it can be rotated to cx33 with the same pattern when convenient, or left to scale-to-zero.
