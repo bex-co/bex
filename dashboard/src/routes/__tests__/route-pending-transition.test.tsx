@@ -8,7 +8,7 @@ import {
   createRouter,
 } from "@tanstack/react-router";
 import { describe, expect, it } from "vitest";
-import { BillingPageSkeleton } from "@/common/components/route-skeletons";
+import { BillingPageSkeleton } from "@/features/usage/components/billing-page-skeleton";
 
 describe("deterministic route-pending transition seam (w5/m79)", () => {
   it("holds tailored geometry until a deferred loader reveals ready content", async () => {

@@ -9,9 +9,9 @@ import { EnvGroupsDocument } from "@/graphql/definitions";
 import { WorkspaceContext } from "@/features/workspaces/context/context";
 import type { WorkspaceContextValue } from "@/features/workspaces/context/context";
 
-vi.unmock("@/features/env-groups/hooks/use-cached-env-group-links");
+vi.unmock("@/features/env-groups/hooks/use-cached-env-group");
 
-import { useCachedEnvGroupLinkCount } from "@/features/env-groups/hooks/use-cached-env-group-links";
+import { useCachedEnvGroup } from "@/features/env-groups/hooks/use-cached-env-group";
 
 function group(id: string, serviceLinks: string[]) {
   return {
@@ -25,8 +25,8 @@ function group(id: string, serviceLinks: string[]) {
     revision: "1",
     availability: null,
     serviceLinks,
-    envVars: [],
-    secretFiles: [],
+    envVars: [{ __typename: "EnvGroupVar", key: "DATABASE_URL" }],
+    secretFiles: [{ __typename: "EnvGroupSecretFile", name: ".env" }],
   };
 }
 
@@ -69,51 +69,57 @@ function setup() {
   return { client, readList, sent, wrapper };
 }
 
-describe("useCachedEnvGroupLinkCount (w1/214)", () => {
-  it("counts each group's links from the list the cache holds, and fetches nothing", async () => {
+describe("useCachedEnvGroup (w1/214)", () => {
+  it("reads the group from the list the cache holds, and fetches nothing", async () => {
     const { readList, sent, wrapper } = setup();
     // The Environment Groups list read before the group was opened.
     await readList();
     sent.length = 0;
 
-    const linked = renderHook(() => useCachedEnvGroupLinkCount("evg-linked"), {
+    const linked = renderHook(() => useCachedEnvGroup("evg-linked"), {
       wrapper,
     });
-    const none = renderHook(() => useCachedEnvGroupLinkCount("evg-none"), {
+    const none = renderHook(() => useCachedEnvGroup("evg-none"), {
       wrapper,
     });
-    expect(linked.result.current).toBe(2);
-    expect(none.result.current).toBe(0);
+    expect(linked.result.current).toMatchObject({
+      serviceLinks: ["srv-web", "srv-api"],
+      envVarKeys: ["DATABASE_URL"],
+      secretFileNames: [".env"],
+    });
+    expect(none.result.current?.serviceLinks).toEqual([]);
     expect(sent).toEqual([]);
   });
 
   it("knows nothing, and reads nothing, before the list has been read", () => {
     const { sent, wrapper } = setup();
-    const frame = renderHook(() => useCachedEnvGroupLinkCount("evg-linked"), {
+    const frame = renderHook(() => useCachedEnvGroup("evg-linked"), {
       wrapper,
     });
-    expect(frame.result.current).toBeUndefined();
+    expect(frame.result.current).toBeNull();
     expect(sent).toEqual([]);
   });
 
   it("knows nothing of a group the cached list does not hold", async () => {
     const { readList, wrapper } = setup();
     await readList();
-    const frame = renderHook(() => useCachedEnvGroupLinkCount("evg-other"), {
+    const frame = renderHook(() => useCachedEnvGroup("evg-other"), {
       wrapper,
     });
-    expect(frame.result.current).toBeUndefined();
+    expect(frame.result.current).toBeNull();
   });
 
   it("draws again when the list lands while it shows", async () => {
     const { readList, wrapper } = setup();
-    const frame = renderHook(() => useCachedEnvGroupLinkCount("evg-linked"), {
+    const frame = renderHook(() => useCachedEnvGroup("evg-linked"), {
       wrapper,
     });
-    expect(frame.result.current).toBeUndefined();
+    expect(frame.result.current).toBeNull();
     await act(async () => {
       await readList();
     });
-    await waitFor(() => expect(frame.result.current).toBe(2));
+    await waitFor(() =>
+      expect(frame.result.current?.serviceLinks).toHaveLength(2),
+    );
   });
 });

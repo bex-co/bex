@@ -20,6 +20,7 @@ import type { UseServerResult } from "@/features/services/hooks/use-server";
 import * as definitions from "@/graphql/definitions";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { CREATE_REASON, mockCapabilities } from "@/test/mocks/capabilities";
+import { expectSameSections } from "@/test/page-sections";
 import type { ResourceActionsState } from "@/features/capabilities/hooks/use-resource-actions";
 import { toResourceSnapshot } from "@/features/capabilities/lib/resource-actions";
 
@@ -692,23 +693,21 @@ describe("settings skeleton parity", () => {
       serverState.service = service;
       const page = renderSettings();
       const links = await sectionHrefs();
-      const sections = [
-        ...document.querySelectorAll(
-          ".service-settings-layout > div > section[id]",
-        ),
-      ].map((section) => section.id);
       expect(screen.queryByText(/203\.0\.113\.7/)).toBeNull();
-      page.unmount();
 
       const { container } = render(
         <ServiceSettingsSkeleton service={service} />,
       );
+      expect(expectSameSections(page.container, container)).toEqual([
+        "navigation",
+        ...expected,
+      ]);
+      page.unmount();
       const drawn = [
         ...container.querySelectorAll<HTMLElement>(
           "[data-skeleton-frame] > div > [data-skeleton-region]",
         ),
       ];
-      const regions = drawn.map((region) => region.dataset.skeletonRegion);
       // Every region draws its card, not just a named placeholder, but
       // Delete or suspend, which is Render's bare button group (w1/m1200).
       expect(
@@ -725,10 +724,8 @@ describe("settings skeleton parity", () => {
         '[data-skeleton-region="section-navigation"]',
       );
 
-      expect(sections).toEqual(expected);
-      expect(regions).toEqual(sections);
       // The navigation links every section.
-      expect(links).toEqual(sections.map((id) => `#${id}`));
+      expect(links).toEqual(expected.map((id) => `#${id}`));
       expect(
         navigation?.querySelectorAll('[data-slot="skeleton"]'),
       ).toHaveLength(links.length);

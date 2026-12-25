@@ -14,8 +14,10 @@ import type { UseServerResult } from "@/features/services/hooks/use-server";
 import type { HasSSHKeyState } from "@/features/ssh-keys/hooks/use-has-ssh-key";
 import type { ServiceView } from "@/features/services/types";
 import { ServiceShellPage } from "@/features/services/components/service-shell-page";
-import { ServiceShellSkeleton } from "@/common/components/route-skeletons";
+import { ServiceShellSkeleton } from "@/features/services/components/service-shell-skeleton";
 import { useShellGate } from "@/features/services/hooks/use-shell-gate";
+import { expectSameSections } from "@/test/page-sections";
+import { shellAccess } from "@/features/services/lib/ssh-remedy";
 
 /** The shell decision's re-ask (w1/203). */
 const refreshShellGate = vi.fn(async () => {});
@@ -1231,5 +1233,92 @@ describe("service Shell page in a protected environment", () => {
       await screen.findByText("Shell access isn't available"),
     ).toBeInTheDocument();
     expect(vi.mocked(useShellGate)).toHaveBeenLastCalledWith(null);
+  });
+});
+
+// w27/m1141: the page and its frame draw one list of sections. The page reads
+// the loaded service, the frame the service the cache holds.
+describe("the Shell page and its loading frame", () => {
+  const address = "srv-example@ssh.bex.co";
+  it.each([
+    [
+      "a web service",
+      { type: "web_service", sshAddress: address },
+      "web-terminal",
+    ],
+    [
+      "a private service",
+      { type: "private_service", sshAddress: address },
+      "web-terminal",
+    ],
+    [
+      "a worker",
+      { type: "background_worker", sshAddress: address },
+      "web-terminal",
+    ],
+    ["a cron job", { type: "cron_job", sshAddress: null }, "web-terminal"],
+    [
+      "an image-backed service",
+      { type: "web_service", runtime: "image", sshAddress: address },
+      "web-terminal",
+    ],
+    [
+      "a service before its first release",
+      { type: "web_service", sshAddress: address, revision: "" },
+      "web-terminal",
+    ],
+    [
+      "a static site",
+      { type: "static_site", plan: null, sshAddress: null },
+      "ssh-connection",
+    ],
+    [
+      "a suspended service",
+      { type: "web_service", suspended: true, sshAddress: null },
+      "ssh-connection",
+    ],
+    [
+      "a Free service",
+      { type: "web_service", plan: "free", sshAddress: null },
+      "sample-terminal",
+    ],
+    [
+      "a suspended Free service",
+      { type: "web_service", plan: "free", suspended: true, sshAddress: null },
+      "sample-terminal",
+    ],
+  ])("draw the same sections for %s", async (_, fields, terminal) => {
+    const service = {
+      ...serverState.service!,
+      suspended: false,
+      phase: "Running",
+      ...fields,
+    } as ServiceView;
+    serverState.service = service;
+    const page = renderPage();
+    await screen.findByText(i18n.t("services.shellDescription"));
+    const frame = render(
+      <ServiceShellSkeleton
+        access={shellAccess({
+          ...service,
+          suspended: service.suspended ? "suspended" : "not_suspended",
+        })}
+      />,
+    );
+    expect(expectSameSections(page.container, frame.container)).toEqual([
+      "description",
+      terminal,
+    ]);
+  });
+
+  it("draw the same sections before the service is known", async () => {
+    serverState.service = null;
+    serverState.loading = true;
+    const page = renderPage();
+    await vi.waitFor(() =>
+      expect(page.container.firstElementChild).not.toBeNull(),
+    );
+    const frame = render(<ServiceShellSkeleton access={null} />);
+    expectSameSections(page.container, frame.container);
   });
 });

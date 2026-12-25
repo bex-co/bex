@@ -10,7 +10,7 @@ import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n, { ensureLanguage } from "@/i18n/init";
 import { WebShellPanel } from "@/features/services/components/web-shell-panel";
-import { ServiceShellSkeleton } from "@/common/components/route-skeletons";
+import { ServiceShellSkeleton } from "@/features/services/components/service-shell-skeleton";
 import type { ShellGate } from "@/features/services/hooks/use-shell-gate";
 import {
   type ShellInstance,
@@ -925,11 +925,7 @@ describe("WebShellPanel's Maximize", () => {
       "true",
     );
     rerender(
-      <WebShellPanel
-        serviceId="srv-web"
-        instance={instance}
-        shell={allowed}
-      />,
+      <WebShellPanel serviceId="srv-web" instance={instance} shell={allowed} />,
     );
     expect(screen.getByTestId("terminal-target")).toHaveAttribute(
       "data-ephemeral",

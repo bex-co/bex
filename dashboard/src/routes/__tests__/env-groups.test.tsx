@@ -15,7 +15,8 @@ import { codedGraphQLError } from "@/test/mocks/apollo";
 import type { EnvGroupView } from "@/features/env-groups/types";
 import type { ServiceView } from "@/features/services/types";
 import { handedFor } from "@/test/handed-env-group";
-import { useCachedEnvGroupLinkCount } from "@/features/env-groups/hooks/use-cached-env-group-links";
+import { expectSameSections } from "@/test/page-sections";
+import { useCachedEnvGroup } from "@/features/env-groups/hooks/use-cached-env-group";
 import { ADMIN_ONLY_REASON, adminOnlyAs } from "@/test/mocks/admin-only";
 
 beforeAll(() => {
@@ -521,7 +522,9 @@ describe("EnvGroupsPage", () => {
 describe("EnvGroupDetailPage", () => {
   it("draws the group's own linked rows in its loading frame when the cached list knows them (w1/214)", async () => {
     detailState.loading = true;
-    vi.mocked(useCachedEnvGroupLinkCount).mockReturnValue(2);
+    vi.mocked(useCachedEnvGroup).mockReturnValue(
+      group({ serviceLinks: ["srv-1", "srv-2"] }),
+    );
     renderDetail();
 
     const linked = await waitFor(() => {
@@ -531,7 +534,7 @@ describe("EnvGroupDetailPage", () => {
       expect(region).not.toBeNull();
       return region!;
     });
-    expect(useCachedEnvGroupLinkCount).toHaveBeenCalledWith("eg1");
+    expect(useCachedEnvGroup).toHaveBeenCalledWith("eg1");
     expect(linked.querySelectorAll("li")).toHaveLength(2);
     expect(linked.querySelector(".border-dashed")).toBeNull();
   });
@@ -1157,5 +1160,43 @@ describe("EnvGroupsPage list layout (w4/m220)", () => {
     expect(
       screen.getAllByRole("columnheader").map((th) => th.textContent?.trim()),
     ).toEqual(["Env Group Name", "Environment", "Updated"]);
+  });
+});
+
+// w27/m1141: the page and its frame draw one list of sections.
+describe("an environment group's page and its loading frame", () => {
+  it.each([
+    ["an empty group", {}],
+    [
+      "a group with variables, files and linked services",
+      {
+        envVarKeys: ["DATABASE_URL", "LOG_LEVEL"],
+        secretFileNames: [".env"],
+        serviceLinks: ["srv-1", "srv-2"],
+      },
+    ],
+  ])("draw the same sections for %s", async (_, fields) => {
+    const page = document.createElement("div");
+    detailState.group = group(fields);
+    renderDetail();
+    await screen.findByRole("heading", { level: 1, name: "shared" });
+    page.append(...document.body.childNodes);
+
+    detailState.group = null;
+    detailState.loading = true;
+    vi.mocked(useCachedEnvGroup).mockReturnValue(group(fields));
+    renderDetail();
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-route-skeleton="env-group-detail"]'),
+      ).not.toBeNull(),
+    );
+    expect(expectSameSections(page, document.body)).toEqual([
+      "page-header",
+      "metadata",
+      "environment-editor (2 cards)",
+      "linked-services",
+      "footer-actions",
+    ]);
   });
 });

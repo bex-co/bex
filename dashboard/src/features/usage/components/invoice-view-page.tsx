@@ -16,7 +16,6 @@ import { useCallback, useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { ChevronDown, Download, ExternalLink } from "lucide-react";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
-import { EmptyState } from "@/common/components/empty-state";
 import {
   PageFrame,
   PageHeader,
@@ -75,11 +74,8 @@ import {
   type BillingInvoice,
   type ChargeLine,
 } from "../hooks/use-usage";
-import {
-  CategoryRow,
-  ChargesCard,
-  CoverageCaveat,
-} from "./charges-card";
+import { CategoryRow, ChargesCard, CoverageCaveat } from "./charges-card";
+import { BillingDenied } from "./billing-denied";
 import { InvoiceViewPageSkeleton } from "./invoice-view-skeleton";
 
 export type InvoiceViewMode = "invoice" | "usage" | "pending";
@@ -128,24 +124,13 @@ export function InvoiceViewPage({
   if (billingDenied) {
     return (
       <DashboardLayout>
-        <PageFrame
-          header={
-            <PageHeader
-              title={t(
-                mode === "usage"
-                  ? "usage.usagePageTitle"
-                  : "usage.invoicePageTitle",
-              )}
-              description={t("usage.pageSubtitle")}
-            />
-          }
-        >
-          <EmptyState
-            iconName="LockKeyhole"
-            title={t("usage.billingDetailsDeniedTitle")}
-            description={t("capabilities.reasonCanViewBilling")}
-          />
-        </PageFrame>
+        <BillingDenied
+          title={t(
+            mode === "usage"
+              ? "usage.usagePageTitle"
+              : "usage.invoicePageTitle",
+          )}
+        />
       </DashboardLayout>
     );
   }
@@ -155,11 +140,7 @@ export function InvoiceViewPage({
   }
 
   return (
-    <FinalizedInvoiceView
-      mode={mode}
-      invoiceId={invoiceId ?? ""}
-      now={now}
-    />
+    <FinalizedInvoiceView mode={mode} invoiceId={invoiceId ?? ""} now={now} />
   );
 }
 
@@ -212,7 +193,9 @@ function DownloadMenu({
         {pdfHref ? (
           <DropdownMenuItem asChild>
             <a href={pdfHref} target="_blank" rel="noopener noreferrer">
-              <span className="flex-1">{t("usage.invoiceDownloadPdfMenu")}</span>
+              <span className="flex-1">
+                {t("usage.invoiceDownloadPdfMenu")}
+              </span>
               <ExternalLink aria-hidden="true" />
             </a>
           </DropdownMenuItem>
@@ -392,10 +375,7 @@ function FinalizedInvoiceView({
               {breakdownLoading && categories.length === 0 ? (
                 <div className="space-y-2">
                   {Array.from({ length: 3 }, (_, index) => (
-                    <Skeleton
-                      key={index}
-                      className="h-11 w-full rounded-md"
-                    />
+                    <Skeleton key={index} className="h-11 w-full rounded-md" />
                   ))}
                 </div>
               ) : categories.length > 0 ? (

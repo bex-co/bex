@@ -29,15 +29,16 @@ import { WorkspaceNotificationsCard } from "@/features/notifications/components/
 import { NotificationOverridesCard } from "@/features/notifications/components/notification-overrides-card";
 import {
   WorkspaceSettingsPageSkeleton,
-  WorkspaceSettingsSkeletonSections,
-} from "@/common/components/route-skeletons";
-import { useWorkspaceSettingsSkeletonSections } from "@/features/workspaces/hooks/use-workspace-settings-skeleton-sections";
+  WorkspaceSettingsSectionsSkeleton,
+} from "@/features/workspaces/components/workspace-settings-skeleton";
+import { WorkspacePrivacyCardSkeleton } from "@/features/workspaces/components/workspace-privacy-card-skeleton";
+import { BuildPipelineCardSkeleton } from "@/features/usage/components/build-pipeline-card-skeleton";
+import { useWorkspaceSettingsSections } from "@/features/workspaces/hooks/use-workspace-settings-sections";
 import { RegistryCredentialsPanel } from "@/features/registry-credentials/components/registry-credentials-panel";
 import { AuditLogPanel } from "@/features/audit/components/audit-log-panel";
 import { useAuditLog } from "@/features/audit/hooks/use-audit-log";
-import { SECTION_NAVIGATION_TARGET_CLASS } from "@/common/components/section-navigation";
 import { PageFrame, PageHeader } from "@/common/components/page-frame";
-import { cn } from "@/common/lib/utils/utils";
+import { PageSections } from "@/common/components/page-sections";
 import {
   AFTER_PLAN_UPDATE_BILLING,
   updatePlanSearch,
@@ -131,25 +132,12 @@ function WorkspaceSettingsPage() {
     search.slack_error ?? (search.slack === "connected" ? "connected" : null);
   const audit = useAuditLog();
   const capabilities = useCapabilities();
-  // Audit logs are admin-only (`can_manage`). The list's role is "admin" for
-  // every member, so capabilities decide once they answer: before the query's
-  // 403, a non-admin never sees the section, its link or its skeleton flash,
-  // and the pending frame drops it too (w7/094).
-  const showAuditLogs =
-    currentWorkspace?.role === "admin" &&
-    !audit.forbidden &&
-    (capabilities.canManage || capabilities.loading);
-  // Build Pipeline (w6/m309) holds a billing setting: shown to every member
-  // who may view billing details (Admin, Developer, Billing; w9/m620), and
-  // changed only by billing managers.
-  const showBuildPipeline = capabilities.canViewBilling;
-  // Workspace privacy (w7/m464) is an org workspace's, and its admins'
-  // (`can_manage`; the workspace list's role says "admin" for everyone).
-  const showPrivacy =
-    currentWorkspace?.organization != null && capabilities.canManage;
-  // While the workspace loads, the rail lists the sections the skeleton draws.
+  const frame = useWorkspaceSettingsSections();
+  // The audit log's own 403 drops its section too.
+  const sections = audit.forbidden
+    ? frame.sections.filter((id) => id !== "audit-logs")
+    : frame.sections;
   const pending = !currentWorkspace && loading;
-  const skeleton = useWorkspaceSettingsSkeletonSections();
   const hash = useLocation({ select: (location) => location.hash });
   // On a full SSR load the fragment never reaches `beforeLoad`, so a link to
   // the old `#inbound-ip-rules` card redirects here on hydration (w3/155).
@@ -186,140 +174,92 @@ function WorkspaceSettingsPage() {
             description={t("workspaces.settingsDescription")}
           />
         }
-        navigation={
-          <WorkspaceSettingsNavigation
-            showAuditLogs={pending ? skeleton.auditLogs : showAuditLogs}
-            showBuildPipeline={
-              pending ? skeleton.buildPipeline : showBuildPipeline
-            }
-            showPrivacy={pending ? skeleton.privacy : showPrivacy}
-          />
-        }
+        navigation={<WorkspaceSettingsNavigation sections={sections} />}
       >
         {pending ? (
-          <WorkspaceSettingsSkeletonSections sections={skeleton} />
+          <WorkspaceSettingsSectionsSkeleton frame={{ ...frame, sections }} />
         ) : !currentWorkspace ? (
           <p className="text-muted-foreground text-sm">
             {t("workspaces.settingsEmpty")}
           </p>
         ) : (
-          <>
-            <section id="general" className={SECTION_NAVIGATION_TARGET_CLASS}>
-              <WorkspaceDetailsCard workspace={currentWorkspace} />
-            </section>
-            {/* Workspace privacy (w7/m464): Render's Public or Invite-only
-                    for a workspace in an organization, set by its admins. */}
-            {showPrivacy ? (
-              <section id="privacy" className={SECTION_NAVIGATION_TARGET_CLASS}>
+          <PageSections
+            anchors
+            sections={sections}
+            draw={{
+              general: <WorkspaceDetailsCard workspace={currentWorkspace} />,
+              // Until the role is known, a card it decides holds its place
+              // and reads nothing.
+              privacy: capabilities.canManage ? (
                 <WorkspacePrivacyCard workspace={currentWorkspace} />
-              </section>
-            ) : null}
-            {/* Workspace Settings → Build Pipeline (w6/m309), where Render
-                    sets the monthly pipeline spend limit. */}
-            {showBuildPipeline ? (
-              <section
-                id="build-pipeline"
-                className={SECTION_NAVIGATION_TARGET_CLASS}
-              >
+              ) : (
+                <WorkspacePrivacyCardSkeleton />
+              ),
+              "build-pipeline": capabilities.canViewBilling ? (
                 <BuildPipelineCard workspaceId={currentWorkspace.id} />
-              </section>
-            ) : null}
-            {/* Workspace Settings → Overlapping Deploy Policy (w4/653),
-                    after Build Pipeline as on Render: every member reads it
-                    and Admins change it. */}
-            <section
-              id="overlapping-deploy-policy"
-              className={SECTION_NAVIGATION_TARGET_CLASS}
-            >
-              <OverlappingDeployPolicyCard workspaceId={currentWorkspace.id} />
-            </section>
-            {/* Render's "Enforce 2FA & Google login" (w22/m402, w7/m465):
-                    every member reads both settings and Admins change them. */}
-            <section
-              id="two-factor"
-              className={SECTION_NAVIGATION_TARGET_CLASS}
-            >
-              <WorkspaceLoginRequirementCard
-                requirement="twoFactor"
-                workspace={currentWorkspace}
-                onChangePlan={() => changePlanTo("pro", "two-factor")}
-              />
-            </section>
-            <section
-              id="google-login"
-              className={SECTION_NAVIGATION_TARGET_CLASS}
-            >
-              <WorkspaceLoginRequirementCard
-                requirement="googleLogin"
-                workspace={currentWorkspace}
-                onChangePlan={() => changePlanTo("pro", "google-login")}
-              />
-            </section>
-            {/* Team management lives here (w1/m33/t006) — members are
-                    workspace-scoped objects, and this is where Render puts them;
-                    it lived on account /settings from w4/m12 until now. */}
-            <section id="team" className={SECTION_NAVIGATION_TARGET_CLASS}>
-              <TeamPanel />
-            </section>
-            {/* Settings → Agents (w10/m17/t005): the workspace agent
-                    environment — network tier and default model — configured
-                    once here instead of per session. */}
-            {/* Settings → Notifications (w3/m271): the workspace
-                    notification policy every service on "Use workspace
-                    default" follows — Render's owner notification settings. */}
-            <section
-              id="notifications"
-              className={cn(SECTION_NAVIGATION_TARGET_CLASS, "space-y-6")}
-            >
-              <WorkspaceNotificationsCard
-                ownerId={currentWorkspace.id}
-                slackResult={slackResult}
-                onSlackResultSeen={() =>
-                  void navigate({
-                    to: "/workspace/settings",
-                    search: { slack: undefined, slack_error: undefined },
-                    hash: "notifications",
-                    replace: true,
-                  })
-                }
-              />
-              <NotificationOverridesCard ownerId={currentWorkspace.id} />
-            </section>
-            <section
-              id="agents"
-              className={cn(SECTION_NAVIGATION_TARGET_CLASS, "space-y-6")}
-            >
-              <AgentEnvironmentCard ownerId={currentWorkspace.id} />
-              {/* Workspace agent secrets (ADR098 D8): names only. */}
-              <AgentSecretsCard ownerId={currentWorkspace.id} />
-              {/* Repository environments (ADR109): per repository, the
+              ) : (
+                <BuildPipelineCardSkeleton />
+              ),
+              "overlapping-deploy-policy": (
+                <OverlappingDeployPolicyCard
+                  workspaceId={currentWorkspace.id}
+                />
+              ),
+              "two-factor": (
+                <WorkspaceLoginRequirementCard
+                  requirement="twoFactor"
+                  workspace={currentWorkspace}
+                  onChangePlan={() => changePlanTo("pro", "two-factor")}
+                />
+              ),
+              "google-login": (
+                <WorkspaceLoginRequirementCard
+                  requirement="googleLogin"
+                  workspace={currentWorkspace}
+                  onChangePlan={() => changePlanTo("pro", "google-login")}
+                />
+              ),
+              team: <TeamPanel />,
+              notifications: (
+                <div className="space-y-6">
+                  <WorkspaceNotificationsCard
+                    ownerId={currentWorkspace.id}
+                    slackResult={slackResult}
+                    onSlackResultSeen={() =>
+                      void navigate({
+                        to: "/workspace/settings",
+                        search: { slack: undefined, slack_error: undefined },
+                        hash: "notifications",
+                        replace: true,
+                      })
+                    }
+                  />
+                  <NotificationOverridesCard ownerId={currentWorkspace.id} />
+                </div>
+              ),
+              agents: (
+                <div className="space-y-6">
+                  <AgentEnvironmentCard ownerId={currentWorkspace.id} />
+                  {/* Workspace agent secrets (ADR098 D8): names only. */}
+                  <AgentSecretsCard ownerId={currentWorkspace.id} />
+                  {/* Repository environments (ADR109): per repository, the
                       setup steps run before the agent and the checks it runs
                       before delivering. */}
-              <AgentRepoEnvironmentsCard ownerId={currentWorkspace.id} />
-              {/* Workspace skills (ADR099 D6): SKILL.md documents every
+                  <AgentRepoEnvironmentsCard ownerId={currentWorkspace.id} />
+                  {/* Workspace skills (ADR099 D6): SKILL.md documents every
                       agent session receives. */}
-              <AgentSkillsCard ownerId={currentWorkspace.id} />
-            </section>
-            <RegistryCredentialsPanel />
-            {showAuditLogs ? (
-              <section
-                id="audit-logs"
-                className={SECTION_NAVIGATION_TARGET_CLASS}
-              >
+                  <AgentSkillsCard ownerId={currentWorkspace.id} />
+                </div>
+              ),
+              "registry-credentials": <RegistryCredentialsPanel />,
+              "audit-logs": (
                 <AuditLogPanel state={audit} ownerId={currentWorkspace.id} />
-              </section>
-            ) : null}
-            {/* The danger zone holds Delete, shown to every caller and
-                    disabled with Render's reason where Render's is (w10/074).
-                    Leave workspace is on the caller's own Team row, where
-                    Render puts it (w10/m1107). */}
-            <section
-              id="danger-zone"
-              className={SECTION_NAVIGATION_TARGET_CLASS}
-            >
-              <DeleteWorkspaceCard workspace={currentWorkspace} />
-            </section>
-          </>
+              ),
+              "danger-zone": (
+                <DeleteWorkspaceCard workspace={currentWorkspace} />
+              ),
+            }}
+          />
         )}
       </PageFrame>
     </DashboardLayout>

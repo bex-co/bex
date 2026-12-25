@@ -11,7 +11,7 @@ import {
 import { ArrowLeft, AlertTriangle, ChevronDown } from "lucide-react";
 import { toast } from "sonner";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
-import { EnvGroupDetailContentSkeleton } from "@/common/components/route-skeletons";
+import { PageSections } from "@/common/components/page-sections";
 import { useLoaderErrorRetry } from "@/common/hooks/use-loader-error-retry";
 import {
   ResourceStatePage,
@@ -38,6 +38,7 @@ import {
   EnvGroupFooterActions,
   type EnvGroupActionDialog,
 } from "@/features/env-groups/components/env-group-actions";
+import { EnvGroupDetailContentSkeleton } from "@/features/env-groups/components/env-group-detail-skeleton";
 import { EnvGroupEditors } from "@/features/env-groups/components/env-group-editors";
 import { EnvGroupMetadata } from "@/features/env-groups/components/env-group-metadata";
 import { LinkedServicesCard } from "@/features/env-groups/components/linked-services-card";
@@ -59,7 +60,8 @@ import { classifySecretStoreError } from "@/features/services/lib/secret-store";
 import { groupDeploysOnChange } from "@/features/services/lib/deploy-choices";
 import { useServices } from "@/features/services/hooks/use-services";
 import { useEnvGroupScopeIndex } from "@/features/env-groups/hooks/use-env-group-scope-index";
-import { useCachedEnvGroupLinkCount } from "@/features/env-groups/hooks/use-cached-env-group-links";
+import { useCachedEnvGroup } from "@/features/env-groups/hooks/use-cached-env-group";
+import { ENV_GROUP_SECTIONS } from "@/features/env-groups/lib/detail-sections";
 import { useAdoptResourceWorkspace } from "@/features/workspaces/hooks/use-adopt-resource-workspace";
 import {
   environmentLookupStatus,
@@ -90,7 +92,7 @@ export function EnvGroupDetailPage() {
     error: servicesError,
   } = useServices();
   const scope = useEnvGroupScopeIndex();
-  const cachedLinkCount = useCachedEnvGroupLinkCount(groupId);
+  const cached = useCachedEnvGroup(groupId);
   const [deleteInFlight, setDeleteInFlight] = useState(false);
   const [actionDialog, setActionDialog] = useState<{
     groupId: string;
@@ -206,6 +208,7 @@ export function EnvGroupDetailPage() {
   return (
     <DashboardLayout>
       <div
+        data-page-header=""
         data-skeleton-region={!group ? "page-header" : undefined}
         className="flex items-center justify-between gap-3 border-b px-4 py-4 sm:px-6"
       >
@@ -324,66 +327,78 @@ export function EnvGroupDetailPage() {
               </p>
             </div>
           ) : !group ? (
-            <EnvGroupDetailContentSkeleton
-              linkedServices={loaded?.serviceLinks.length ?? cachedLinkCount}
-            />
+            <EnvGroupDetailContentSkeleton group={loaded ?? cached} />
           ) : (
-            <>
-              <Card>
-                <CardHeader>
-                  <CardTitle>{t("envGroups.metadataTitle")}</CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <EnvGroupMetadata
+            <PageSections
+              sections={ENV_GROUP_SECTIONS}
+              draw={{
+                metadata: (
+                  <Card>
+                    <CardHeader>
+                      <CardTitle>{t("envGroups.metadataTitle")}</CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                      <EnvGroupMetadata
+                        group={group}
+                        environmentLabel={environmentLabel}
+                        environmentStatus={environmentStatus}
+                      />
+                    </CardContent>
+                  </Card>
+                ),
+                // Keyed by group: a draft, its base revision, and a pending
+                // rollout retry belong to one group and never carry across a
+                // route-param switch to another (w4/m161).
+                "environment-editor": (
+                  <EnvGroupEditors
+                    key={group.id}
                     group={group}
-                    environmentLabel={environmentLabel}
-                    environmentStatus={environmentStatus}
+                    loading={loading}
+                    error={error}
+                    refetch={refetch}
+                    autoDeploy={groupDeploysOnChange(
+                      services,
+                      group.serviceLinks,
+                    )}
                   />
-                </CardContent>
-              </Card>
-              {/* Keyed by group: a draft, its base revision, and a pending
-                  rollout retry belong to one group and never carry across a
-                  route-param switch to another (w4/m161). */}
-              <EnvGroupEditors
-                key={group.id}
-                group={group}
-                loading={loading}
-                error={error}
-                refetch={refetch}
-                autoDeploy={groupDeploysOnChange(services, group.serviceLinks)}
-              />
-              <LinkedServicesCard
-                group={group}
-                services={services}
-                linkGroup={mutations.linkGroup}
-                unlinkGroup={mutations.unlinkGroup}
-                busy={mutations.busy || servicesLoading || scope.loading}
-                error={servicesError ?? scope.error}
-                serviceEnvironmentById={scope.serviceEnvironmentById}
-                scopeReady={!scope.loading && !scope.error}
-                servicesLoading={servicesLoading}
-              />
-              <EnvGroupFooterActions
-                groupId={group.id}
-                busy={mutations.busy}
-                cloning={cloningToCreatePage}
-                onDelete={() => setActiveDialog("delete")}
-                onClone={() => {
-                  if (
-                    shouldCloneViaCreatePage(
-                      group,
-                      scope.projects,
-                      scope.loading,
-                      Boolean(scope.error),
-                    )
-                  ) {
-                    void cloneGroupToCreatePage();
-                    return;
-                  }
-                  setActiveDialog("clone");
-                }}
-              />
-            </>
+                ),
+                "linked-services": (
+                  <LinkedServicesCard
+                    group={group}
+                    services={services}
+                    linkGroup={mutations.linkGroup}
+                    unlinkGroup={mutations.unlinkGroup}
+                    busy={mutations.busy || servicesLoading || scope.loading}
+                    error={servicesError ?? scope.error}
+                    serviceEnvironmentById={scope.serviceEnvironmentById}
+                    scopeReady={!scope.loading && !scope.error}
+                    servicesLoading={servicesLoading}
+                  />
+                ),
+                "footer-actions": (
+                  <EnvGroupFooterActions
+                    groupId={group.id}
+                    busy={mutations.busy}
+                    cloning={cloningToCreatePage}
+                    onDelete={() => setActiveDialog("delete")}
+                    onClone={() => {
+                      if (
+                        shouldCloneViaCreatePage(
+                          group,
+                          scope.projects,
+                          scope.loading,
+                          Boolean(scope.error),
+                        )
+                      ) {
+                        void cloneGroupToCreatePage();
+                        return;
+                      }
+                      setActiveDialog("clone");
+                    }}
+                  />
+                ),
+              }}
+            />
           )}
         </div>
       </PageScroll>

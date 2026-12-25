@@ -332,7 +332,11 @@ function LinkServicesCardSkeleton() {
 
 export function BuildSourceBuildsTabSkeleton({ rows = 3 }: { rows?: number }) {
   return (
-    <div data-skeleton-region="builds-list" className="space-y-4" aria-hidden="true">
+    <div
+      data-skeleton-region="builds-list"
+      className="space-y-4"
+      aria-hidden="true"
+    >
       {/* Desktop builds table (md+) */}
       <div className="hidden overflow-hidden rounded-lg border md:block">
         <Table>
@@ -552,16 +556,16 @@ export function BuildSourceEnvironmentTabSkeleton() {
       {/* The editor's Variables and Secret Files cards, as a service's
           frame draws them: the build source's own rows when an earlier
           visit left them in the cache (w1/211). */}
-      <div className="space-y-6">
-        <EnvironmentCardsSkeleton
-          counts={counts}
-          headingLevel="h2"
-          envDescription={t("buildSources.envVarsDescription")}
-          secretFilesDescription={t(
+      <EnvironmentCardsSkeleton
+        counts={counts}
+        headingLevel="h2"
+        copy={{
+          envDescription: t("buildSources.envVarsDescription"),
+          secretFilesDescription: t(
             SECRET_FILES_DESCRIPTION["build-time-only"],
-          )}
-        />
-      </div>
+          ),
+        }}
+      />
       {/* The Build-time Environment Group card: its header's copy laid out
           in this language, then the lists the card draws while its groups
           load (w1/210). */}

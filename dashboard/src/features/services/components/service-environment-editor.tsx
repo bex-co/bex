@@ -81,7 +81,11 @@ import {
   EnvListHead,
   EnvListSkeleton,
 } from "@/features/services/components/env-rows-skeleton";
-import { REPRESENTATIVE_ENV_ROWS } from "@/features/services/lib/env-lists";
+import {
+  REPRESENTATIVE_ENV_ROWS,
+  environmentCardCopy,
+  type EnvironmentEditorCopy,
+} from "@/features/services/lib/env-lists";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useStableHandler } from "@/common/hooks/use-stable-handler";
 import { useCopyToClipboard } from "@/common/hooks/use-copy-to-clipboard";
@@ -412,19 +416,6 @@ export function ServiceEnvironmentEditor({
   );
 }
 
-export interface EnvironmentEditorCopy {
-  envTitle?: string;
-  envDescription?: string;
-  envEmptyTitle?: string;
-  envEmptyBody?: string;
-  secretFilesTitle?: string;
-  secretFilesDescription?: string;
-  secretFilesEmptyTitle?: string;
-  secretFilesEmptyBody?: string;
-  /** The secret-file dialog's sentence on where the file is available. */
-  secretFileDialogDescription?: string;
-}
-
 export interface EnvironmentEditorProps {
   resourceId: string;
   /**
@@ -572,18 +563,16 @@ export function EnvironmentEditor({
   const { t } = useTranslations();
   const navigate = useNavigate();
   const openStarted = useOpenStarted();
-  const envTitle = copy?.envTitle ?? t("services.envTitle");
-  const envDescription = copy?.envDescription ?? t("services.envDescription");
-  const envEmptyTitle = copy?.envEmptyTitle ?? t("services.envEmptyTitle");
-  const envEmptyBody = copy?.envEmptyBody ?? t("services.envEmptyBody");
-  const secretFilesTitle =
-    copy?.secretFilesTitle ?? t("services.secretFilesTitle");
-  const secretFilesDescription =
-    copy?.secretFilesDescription ?? t("services.secretFilesDescription");
-  const secretFilesEmptyTitle =
-    copy?.secretFilesEmptyTitle ?? t("services.secretFilesEmptyTitle");
-  const secretFilesEmptyBody =
-    copy?.secretFilesEmptyBody ?? t("services.secretFilesEmptyBody");
+  const {
+    envTitle,
+    envDescription,
+    envEmptyTitle,
+    envEmptyBody,
+    secretFilesTitle,
+    secretFilesDescription,
+    secretFilesEmptyTitle,
+    secretFilesEmptyBody,
+  } = environmentCardCopy(t, copy);
   const sortedEnvKeys = useMemo(
     () => [...envKeys].sort((a, b) => compareEnvName(a.key, b.key)),
     [envKeys],

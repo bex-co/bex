@@ -1,6 +1,6 @@
 import { act, render, screen, within, fireEvent } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ServiceShellCardsSkeleton } from "@/common/components/route-skeletons";
+import { WebShellSkeleton } from "@/features/services/components/service-shell-skeleton";
 import { WebShellTerminal } from "@/features/services/components/web-shell-terminal";
 import i18n, { switchLanguage } from "@/i18n/init";
 import { codedGraphQLError } from "@/test/mocks/apollo";
@@ -264,9 +264,7 @@ describe("WebShellTerminal", () => {
       height: (box as HTMLElement).style.height,
       terminal: box.firstElementChild!.className,
     });
-    const frame = render(
-      <ServiceShellCardsSkeleton access={{ eligible: true }} />,
-    );
+    const frame = render(<WebShellSkeleton access={{ eligible: true }} />);
     const frameBox = frame.container.querySelector('[data-shell-box="page"]')!;
     const reserved = space(frameBox);
     const frameStarting = frameBox.querySelector(

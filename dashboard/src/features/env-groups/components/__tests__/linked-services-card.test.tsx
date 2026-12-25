@@ -9,7 +9,7 @@ import {
   createRouter,
 } from "@tanstack/react-router";
 import { LinkedServicesCard } from "@/features/env-groups/components/linked-services-card";
-import { EnvGroupDetailContentSkeleton } from "@/common/components/route-skeletons";
+import { EnvGroupDetailContentSkeleton } from "@/features/env-groups/components/env-group-detail-skeleton";
 import type { EnvGroupView } from "@/features/env-groups/types";
 import type { ServiceView } from "@/features/services/types";
 import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-only-actions";
@@ -333,7 +333,7 @@ describe("LinkedServicesCard — loading rows (w1/214)", () => {
       name: "Unlink srv-web",
     });
 
-    const frame = render(<EnvGroupDetailContentSkeleton linkedServices={1} />);
+    const frame = render(<EnvGroupDetailContentSkeleton />);
     const frameRows = frame.container.querySelectorAll(
       '[data-skeleton-region="linked-services"] li',
     );

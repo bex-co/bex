@@ -7,7 +7,7 @@ import {
   parseServiceMetricsSearch,
   type ServiceMetricsSearch,
 } from "@/features/metrics/lib/metrics-search";
-import { ServiceMetricsSkeleton } from "@/common/components/route-skeletons";
+import { ServiceMetricsSkeleton } from "@/features/services/components/service-metrics-skeleton";
 import { useViewerEmail } from "@/common/hooks/use-viewer-email";
 
 /** Static-site Metrics tab — the shared page under the /static base (w5/m57). */
@@ -20,7 +20,7 @@ export const Route = createFileRoute("/static/$serviceId/metrics")({
 });
 
 function StaticMetricsPending() {
-  return <ServiceMetricsSkeleton staticSite />;
+  return <ServiceMetricsSkeleton service={{ type: "static_site" }} />;
 }
 
 function RouteComponent() {

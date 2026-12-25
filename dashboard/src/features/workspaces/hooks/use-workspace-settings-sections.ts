@@ -14,16 +14,18 @@ import {
 } from "@/features/workspaces/lib/login-requirements";
 import { workspaceShape } from "@/features/workspaces/lib/selection";
 import {
+  workspaceSettingsSections,
+  type WorkspaceSettingsSectionId,
+} from "@/features/workspaces/lib/settings-sections";
+import {
   proFeaturesPlan,
   type OrganizationPlanOwner,
   type WorkspaceView,
 } from "@/features/workspaces/types";
 
-/** The conditional sections a Workspace Settings pending frame draws. */
-export interface WorkspaceSettingsPendingSections {
-  buildPipeline: boolean;
-  auditLogs: boolean;
-  privacy: boolean;
+/** Workspace Settings' sections, and what their loading frames draw from. */
+export interface WorkspaceSettingsFrame {
+  sections: WorkspaceSettingsSectionId[];
   /** The General card's org-plan note on a secondary workspace (w7/m464). */
   planOwner: OrganizationPlanOwner | null;
   workspaceName: string | undefined;
@@ -81,24 +83,28 @@ function cachedNonCompliantCount(
   return cached?.workspaceNonCompliantMembers.length ?? null;
 }
 
-/** Which of Workspace Settings' conditional sections a pending frame
- *  previews (w3/m305), from what the shell already knows: Build Pipeline for
- *  members who may view billing details (w9/m620) and Audit Logs for admins
- *  (both kept until their deciding data loads, as the inline skeleton always
- *  did). The Delete card is every caller's (w10/074).
+/** The sections Workspace Settings has for this caller, in order, from what
+ *  the shell knows: the page, its navigation and its loading frame all read
+ *  them here (w27/m1141).
  *
- *  Workspace privacy and the org-plan note (w7/m464) belong to an org
- *  workspace, so they wait for the workspace itself: most workspaces are
- *  standalone, and keeping them while it loads would draw for nearly everyone
- *  a card the ready page then drops. Once the workspace is known, privacy is
- *  kept until the admin grant loads, as Build Pipeline is.
+ *  While the role is not known yet, a section it decides is in the list, and
+ *  the page holds its place with the card's own frame, so nothing below moves
+ *  for a member who has it: Build Pipeline, for members who may view billing
+ *  details (Admin, Developer, Billing; w9/m620); Audit Logs, which only admins
+ *  read (`can_manage`); and an org workspace's Workspace privacy, its admins'
+ *  (w7/m464). The Delete card is every caller's (w10/074).
+ *
+ *  Workspace privacy and the org-plan note belong to an org workspace, so
+ *  they wait for the workspace itself: most workspaces are standalone, and
+ *  keeping them while it loads would draw for nearly everyone a card the
+ *  ready page then drops.
  *
  *  Before the list arrives (a direct load), the workspace is what the last
  *  visit stored beside the selection cookie (w3/073), captured once in the
  *  root route so SSR and client hydration render the same pending frame even
  *  if a background effect writes the cookie in flight (w3-routine/229). A
  *  first visit has nothing stored and keeps the standalone default. */
-export function useWorkspaceSettingsSkeletonSections(): WorkspaceSettingsPendingSections {
+export function useWorkspaceSettingsSections(): WorkspaceSettingsFrame {
   const {
     currentWorkspace,
     persistedWorkspaceShape = null,
@@ -113,7 +119,14 @@ export function useWorkspaceSettingsSkeletonSections(): WorkspaceSettingsPending
     : workspaces.length === 0
       ? persistedWorkspaceShape
       : null;
-  const canManage = capabilities.loading ? null : capabilities.canManage;
+  // A denial holds through the re-check a tab's focus starts, or a section
+  // the caller may not see would show for one round trip.
+  const canManage = capabilities.denied("can_manage")
+    ? false
+    : capabilities.loading
+      ? null
+      : capabilities.canManage;
+  const billingDenied = capabilities.denied("can_view_billing");
   const notice = (requirement: WorkspaceLoginRequirement) =>
     currentWorkspace &&
     canManage !== false &&
@@ -121,16 +134,19 @@ export function useWorkspaceSettingsSkeletonSections(): WorkspaceSettingsPending
       ? (cachedNonCompliantCount(client, currentWorkspace.id, requirement) ?? 0)
       : null;
   return {
-    buildPipeline: capabilities.canViewBilling || capabilities.loading,
-    // Audit logs are `can_manage`'s; the list's role is "admin" for every
-    // member, so it decides only until capabilities do (w7/094).
-    auditLogs: canManage !== false && (!shape || shape.role === "admin"),
-    privacy: shape?.organization != null && canManage !== false,
+    sections: workspaceSettingsSections({
+      privacy: shape?.organization != null && canManage !== false,
+      "build-pipeline":
+        !billingDenied && (capabilities.canViewBilling || capabilities.loading),
+      // The list's role is "admin" for every member, so it decides only until
+      // capabilities do (w7/094).
+      "audit-logs": canManage !== false && (!shape || shape.role === "admin"),
+    }),
     planOwner: shape?.planOwner ?? null,
     workspaceName: currentWorkspace?.name,
     belowPro: shape != null && !proFeaturesPlan(shape.plan),
     canManage,
-    billingDenied: capabilities.denied("can_view_billing"),
+    billingDenied,
     organization: shape?.organization ?? null,
     organizationLoginMethods: currentWorkspace
       ? (client?.readQuery({

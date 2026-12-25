@@ -2,7 +2,7 @@ import { serviceTabHead } from "@/features/services/lib/service-tab-head";
 import { createFileRoute, getRouteApi, redirect } from "@tanstack/react-router";
 import { NonStaticRoute } from "@/features/services/components/non-static-route";
 import { ServiceShellTab } from "@/features/services/components/service-shell-tab";
-import { ServiceShellSkeleton } from "@/common/components/route-skeletons";
+import { ServiceShellSkeleton } from "@/features/services/components/service-shell-skeleton";
 import { str } from "@/features/logs/lib/log-search";
 import { shellAccess } from "@/features/services/lib/ssh-remedy";
 

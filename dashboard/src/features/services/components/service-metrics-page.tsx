@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import { ApplicationMetricsCard } from "@/features/metrics/components/application-metrics-card";
 import { FreeApplicationMetricsCard } from "@/features/metrics/components/free-application-metrics-card";
 import { NetworkMetricsCard } from "@/features/metrics/components/network-metrics-card";
@@ -38,6 +44,7 @@ import {
   unitToParam,
   type ServiceMetricsSearch,
 } from "@/features/metrics/lib/metrics-search";
+import { PageSections } from "@/common/components/page-sections";
 import { Button } from "@/common/components/ui/button";
 import { toChartEventMarkers } from "@/features/metrics/lib/chart-events";
 import {
@@ -49,7 +56,6 @@ import {
 import {
   hasBandwidthOnlyMetrics,
   serviceMetricsEmptyKind,
-  showsFreeMetricsCard,
   showsRequestMetrics,
 } from "@/features/metrics/lib/free-plan";
 import {
@@ -72,10 +78,12 @@ import { EventTimeline } from "@/features/events/components/event-timeline";
 import { useServiceWindowEvents } from "@/features/events/hooks/use-service-window-events";
 import { useServer } from "@/features/services/hooks/use-server";
 import {
-  isCron,
-  isStaticSite,
-  supportsScaling,
-} from "@/features/services/lib/service-type";
+  CRON_METRICS_SECTIONS,
+  metricsRows,
+  metricsSections,
+  type MetricsColumnSectionId,
+} from "@/features/services/lib/metrics-sections";
+import { isCron, supportsScaling } from "@/features/services/lib/service-type";
 import type { ServiceView } from "@/features/services/types";
 import { serviceBaseForType } from "@/features/services/lib/service-base";
 import { runsInstances } from "@/features/services/lib/status";
@@ -223,22 +231,29 @@ function ServiceMetrics({
   return (
     <ChartEmptyContext value={chartEmpty}>
       {service != null && isCron(service) ? (
-        <>
-          <MetricsStreamBanner />
-          <MetricsFilters
-            resource={serviceId}
-            range={range}
-            onRangeChange={setRange}
-            logsPath={logsPath}
-          />
-          <NetworkMetricsCard
-            key={`network:${serviceId}`}
-            resource={serviceId}
-            window={{ ...window, resolutionSeconds: steps.request }}
-            servesRequests={false}
-          />
-          <MetricsStreamFooter />
-        </>
+        <PageSections
+          sections={CRON_METRICS_SECTIONS}
+          draw={{
+            "stream-banner": <MetricsStreamBanner />,
+            "metrics-filters": (
+              <MetricsFilters
+                resource={serviceId}
+                range={range}
+                onRangeChange={setRange}
+                logsPath={logsPath}
+              />
+            ),
+            "network-metrics": (
+              <NetworkMetricsCard
+                key={`network:${serviceId}`}
+                resource={serviceId}
+                window={{ ...window, resolutionSeconds: steps.request }}
+                servesRequests={false}
+              />
+            ),
+            "stream-footer": <MetricsStreamFooter />,
+          }}
+        />
       ) : (
         <ServiceMetricsCharts
           serviceId={serviceId}
@@ -381,110 +396,111 @@ function ServiceMetricsCharts({
     [onSearchChange, serviceId, serviceSlug],
   );
 
-  // A static_site has no pods — it serves from the object store via the shared
-  // static-server (docs/ADR029-static-sites.md) — so the Application card's
-  // CPU/memory/instance-count charts would render empty forever. Render's
-  // static Metrics page is Outbound Bandwidth alone (its request charts are
-  // web-only, w4/766); keep only the Network card. Gated on the loaded
-  // service so a static site never fires the pod-metrics queries.
-  // Render's Free page (w4/m728): no CPU, memory or instance reads and no
-  // request charts, only Outbound Bandwidth and, under it, the greyed
-  // Application Metrics card with its upgrade banner.
-  const free = showsFreeMetricsCard(service);
-  // Render's metrics stream banner and footer (w6/m1100) are on a web
-  // service's, private service's and worker's page, Free ones included, and
-  // not on a static site's, whose Metrics page is not among Render's.
-  const streamPrompt = service != null && !isStaticSite(service);
-  const showApplicationCard = streamPrompt && !free;
+  const rows = metricsRows(metricsSections(service));
   const shellEligible = Boolean(service?.sshAddress);
   // Every chart zooms the page on a drag, and an event cluster's badge to
   // the cluster's window, as Render's ServiceMetrics (w37/m925); a single
   // event's badge selects its event (w37/006).
   const zoom = useZoomToRange(onRangeChange);
 
+  const draw: Record<MetricsColumnSectionId, ReactNode> = {
+    "stream-banner": <MetricsStreamBanner />,
+    "metrics-filters": (
+      <MetricsFilters
+        resource={serviceId}
+        range={range}
+        onRangeChange={onRangeChange}
+        presets={presets}
+        logsPath={logsPath}
+        events={{
+          pickedTypes,
+          onPickedTypesChange: pickTypes,
+          timelineShown: timelineOpen,
+          onTimelineShownChange: toggleTimeline,
+        }}
+      />
+    ),
+    "application-metrics": service && (
+      <ApplicationMetricsCard
+        // Distinct from the Network card's key: siblings sharing
+        // key={serviceId} made react-dom's keyed reconciliation overwrite
+        // one fiber with the other, leaving the loser's DOM mounted and
+        // frozen beside its replacement (w4/m236 t007). Each card still
+        // remounts when serviceId changes (w5/m91, w4/m224).
+        key={`application:${serviceId}`}
+        resource={serviceId}
+        window={{ ...window, resolutionSeconds: steps.app }}
+        markers={markers}
+        runsInstances={runsInstances(service)}
+        scalable={supportsScaling(service)}
+        shellEligible={shellEligible}
+        diskSizeGB={service?.diskSizeGB}
+        percentage={percentageFromSearch(search.u)}
+        onPercentageChange={(percentage) =>
+          onSearchChange({ u: unitToParam(percentage) })
+        }
+        aggregateMethod={appAggregateFromSearch(search.a)}
+        onAggregateMethodChange={(method) =>
+          onSearchChange({ a: appAggregateToParam(method) })
+        }
+        selectedInstances={selectedInstances}
+        onSelectedInstancesChange={handleInstancesChange}
+      />
+    ),
+    "network-metrics": (
+      <NetworkMetricsCard
+        key={`network:${serviceId}`}
+        resource={serviceId}
+        window={{ ...window, resolutionSeconds: steps.request }}
+        markers={markers}
+        // Request views only for a web service (w4/613, w4/766), and never
+        // on Free (w4/m728). The layout mounts this tab once the service is
+        // loaded.
+        servesRequests={showsRequestMetrics(service)}
+        groupBy={groupByFromSearch(search.r)}
+        onGroupByChange={(groupBy) =>
+          onSearchChange({ r: groupByToParam(groupBy) })
+        }
+        percentile={percentileFromSearch(search.l)}
+        onPercentileChange={(percentile) =>
+          onSearchChange({ l: percentileToParam(percentile) })
+        }
+        // Render's comma lists, read as each filter's values (w6/m870).
+        statusCodes={filterValuesFromParam(search.s)}
+        onStatusCodesChange={(codes) =>
+          onSearchChange({ s: parseStatusCodeParam(codes.join(",")) })
+        }
+        hosts={filterValuesFromParam(search.h)}
+        onHostsChange={(next) =>
+          onSearchChange({ h: parseHostParam(next.join(",")) })
+        }
+        paths={filterValuesFromParam(search.p)}
+        onPathsChange={(next) =>
+          onSearchChange({ p: parsePathParam(next.join(",")) })
+        }
+      />
+    ),
+    "free-application-metrics": (
+      <FreeApplicationMetricsCard serviceId={serviceId} />
+    ),
+    "stream-footer": <MetricsStreamFooter />,
+  };
+
   return (
     <ChartZoomContext value={zoom}>
       <ChartEventSelectionContext value={selection}>
-        {streamPrompt && <MetricsStreamBanner />}
-        <MetricsFilters
-          resource={serviceId}
-          range={range}
-          onRangeChange={onRangeChange}
-          presets={presets}
-          logsPath={logsPath}
-          events={{
-            pickedTypes,
-            onPickedTypesChange: pickTypes,
-            timelineShown: timelineOpen,
-            onTimelineShownChange: toggleTimeline,
-          }}
-        />
+        <PageSections sections={rows.above} draw={draw} />
 
         <div ref={measureTimeline} className="flex gap-6">
           <div className="min-w-0 flex-1 space-y-6">
-            {showApplicationCard && (
-              <ApplicationMetricsCard
-                // Distinct from the Network card's key: siblings sharing
-                // key={serviceId} made react-dom's keyed reconciliation overwrite
-                // one fiber with the other, leaving the loser's DOM mounted and
-                // frozen beside its replacement (w4/m236 t007). Each card still
-                // remounts when serviceId changes (w5/m91, w4/m224).
-                key={`application:${serviceId}`}
-                resource={serviceId}
-                window={{ ...window, resolutionSeconds: steps.app }}
-                markers={markers}
-                runsInstances={runsInstances(service)}
-                scalable={supportsScaling(service)}
-                shellEligible={shellEligible}
-                diskSizeGB={service?.diskSizeGB}
-                percentage={percentageFromSearch(search.u)}
-                onPercentageChange={(percentage) =>
-                  onSearchChange({ u: unitToParam(percentage) })
-                }
-                aggregateMethod={appAggregateFromSearch(search.a)}
-                onAggregateMethodChange={(method) =>
-                  onSearchChange({ a: appAggregateToParam(method) })
-                }
-                selectedInstances={selectedInstances}
-                onSelectedInstancesChange={handleInstancesChange}
-              />
-            )}
-            <NetworkMetricsCard
-              key={`network:${serviceId}`}
-              resource={serviceId}
-              window={{ ...window, resolutionSeconds: steps.request }}
-              markers={markers}
-              // Request views only for a web service (w4/613, w4/766), and never
-              // on Free (w4/m728). The layout mounts this tab once the service is
-              // loaded.
-              servesRequests={showsRequestMetrics(service)}
-              groupBy={groupByFromSearch(search.r)}
-              onGroupByChange={(groupBy) =>
-                onSearchChange({ r: groupByToParam(groupBy) })
-              }
-              percentile={percentileFromSearch(search.l)}
-              onPercentileChange={(percentile) =>
-                onSearchChange({ l: percentileToParam(percentile) })
-              }
-              // Render's comma lists, read as each filter's values (w6/m870).
-              statusCodes={filterValuesFromParam(search.s)}
-              onStatusCodesChange={(codes) =>
-                onSearchChange({ s: parseStatusCodeParam(codes.join(",")) })
-              }
-              hosts={filterValuesFromParam(search.h)}
-              onHostsChange={(next) =>
-                onSearchChange({ h: parseHostParam(next.join(",")) })
-              }
-              paths={filterValuesFromParam(search.p)}
-              onPathsChange={(next) =>
-                onSearchChange({ p: parsePathParam(next.join(",")) })
-              }
-            />
-            {free && <FreeApplicationMetricsCard serviceId={serviceId} />}
-            {streamPrompt && <MetricsStreamFooter />}
+            <PageSections sections={rows.charts} draw={draw} />
           </div>
-          {timelineOpen && (
-            <div className={eventTimelineFrameClass(timelineOverlay)}>
+          {rows.timeline && timelineOpen && (
+            // Not a `PageSections` wrapper: as an overlay it leaves the row.
+            <div
+              data-page-section="event-timeline"
+              className={eventTimelineFrameClass(timelineOverlay)}
+            >
               <EventTimeline
                 serviceId={serviceId}
                 service={service}

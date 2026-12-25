@@ -12,6 +12,9 @@ vi.mock("@/features/services/components/service-environment-editor", () => ({
     datastoreUrlScope?: object;
   }) => (
     <div>
+      {/* Environment Variables and Secret Files. */}
+      <div data-slot="card" />
+      <div data-slot="card" />
       environment editor{service?.suspended ? " (suspended)" : ""}
       {externalUrlScope ? (
         <output aria-label="External URL scope">
@@ -75,6 +78,8 @@ vi.mock("@/features/services/hooks/use-server", () => ({
 }));
 
 import { ServiceEnvPage } from "@/features/services/components/service-env-page";
+import { ServiceEnvironmentSkeleton } from "@/features/services/components/service-environment-skeleton";
+import { expectSameSections } from "@/test/page-sections";
 
 // w4/409: the detail header already gives the page its one h1 (the service
 // name); the Environment tab's own title is a section heading.
@@ -335,5 +340,34 @@ describe("ServiceEnvPage Datastore URL scope", () => {
       ).toBeNull();
       unmount();
     }
+  });
+});
+
+// w27/m1141: the page and its frame draw one list of sections, whatever the
+// service.
+describe("the Environment page and its loading frame", () => {
+  it.each([
+    ["a web service", { type: "web_service" }],
+    ["a private service", { type: "private_service" }],
+    ["a worker", { type: "background_worker" }],
+    ["a cron job", { type: "cron_job" }],
+    ["a static site", { type: "static_site" }],
+    ["an image-backed service", { type: "web_service", runtime: "image" }],
+    ["a suspended service", { type: "web_service", suspended: true }],
+    ["a Free service", { type: "web_service", plan: "free" }],
+    ["a service not loaded yet", null],
+  ])("draw the same sections for %s", (_, service) => {
+    useServer.mockReturnValue({
+      service: service && { id: "srv-1", name: "qa-service", ...service },
+      loading: service == null,
+      refetch,
+    });
+    const page = render(<ServiceEnvPage serviceId="srv-1" />);
+    const frame = render(<ServiceEnvironmentSkeleton />);
+    expect(expectSameSections(page.container, frame.container)).toEqual([
+      "description",
+      "environment-editor (2 cards)",
+      "environment-groups",
+    ]);
   });
 });

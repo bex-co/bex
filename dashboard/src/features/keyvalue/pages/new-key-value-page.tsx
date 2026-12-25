@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
 import { PageFrame, PageHeader } from "@/common/components/page-frame";
+import { PageSections } from "@/common/components/page-sections";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { SelectItem } from "@/common/components/ui/select";
 import {
@@ -37,6 +38,12 @@ import {
 import { ProjectEnvironmentSelector } from "@/features/environments/components/project-environment-selector";
 import { useFirstProject } from "@/features/projects/hooks/use-first-project";
 import { FreePlanNote } from "@/common/components/free-plan-note";
+import {
+  DATASTORE_CREATE,
+  datastoreCreateCopy,
+  datastoreCreateSections,
+  type DatastoreCreateField,
+} from "@/common/lib/datastore-create";
 import { isFreeDatastorePlan } from "@/common/lib/datastore-plan";
 
 // The persistence modes and maxmemory (eviction) policies live in the
@@ -141,23 +148,27 @@ export function NewKeyValuePage({
     }
   }
 
+  const pageCopy = DATASTORE_CREATE.keyvalue;
+  const copy = (field: DatastoreCreateField<"keyvalue">) =>
+    datastoreCreateCopy("keyvalue", field, t);
+
   return (
     <DashboardLayout>
       <PageFrame
         width="standard"
         header={
           <PageHeader
-            title={t("keyvalue.createTitle")}
-            description={t("keyvalue.createDescription")}
+            title={t(pageCopy.title)}
+            description={t(pageCopy.description)}
           />
         }
         footer={
           <CreateActionBar
-            submitLabel={t("keyvalue.createSubmit")}
+            submitLabel={t(pageCopy.submit)}
             onSubmit={() => void handleSubmit()}
             canSubmit={canSubmit}
             busy={busy}
-            cancelLabel={t("keyvalue.createCancel")}
+            cancelLabel={t(pageCopy.cancel)}
             onCancel={() => void navigate({ to: "/" })}
             summary={
               <PlanSummary plan={selectedPlan} loading={catalogLoading} />
@@ -173,107 +184,113 @@ export function NewKeyValuePage({
         }
       >
         <CreateForm>
-          <CreateTextField
-            id="kv-name"
-            label={t("keyvalue.fieldName")}
-            description={t("keyvalue.fieldNameDescription")}
-            value={name}
-            onChange={setName}
-            placeholder={t("keyvalue.fieldNamePlaceholder")}
-            error={showNameError ? t("keyvalue.fieldNameError") : undefined}
+          <PageSections
+            sections={datastoreCreateSections("keyvalue", {
+              project: !firstProject.hidden,
+            })}
+            draw={{
+              name: (
+                <CreateTextField
+                  id="kv-name"
+                  {...copy("name")}
+                  value={name}
+                  onChange={setName}
+                  placeholder={t("keyvalue.fieldNamePlaceholder")}
+                  error={
+                    showNameError ? t("keyvalue.fieldNameError") : undefined
+                  }
+                />
+              ),
+              "project-environment": (
+                <ProjectEnvironmentSelector
+                  projectId={projectId}
+                  environmentId={environmentId}
+                  onProjectChange={setProjectId}
+                  onEnvironmentChange={setEnvironmentId}
+                />
+              ),
+              "data-center": <CreateDataCenterField />,
+              "memory-policy": (
+                <CreateSelectField
+                  id="kv-maxmemory"
+                  {...copy("memory-policy")}
+                  value={maxmemoryPolicy}
+                  onValueChange={setMaxmemoryPolicy}
+                >
+                  {MAXMEMORY_POLICIES.map((p) => (
+                    <SelectItem key={p} value={p}>
+                      {p}
+                      {p === RECOMMENDED_MAXMEMORY_POLICY
+                        ? recommendedSuffix(
+                            t("keyvalue.fieldMaxmemoryRecommended"),
+                          )
+                        : ""}
+                    </SelectItem>
+                  ))}
+                </CreateSelectField>
+              ),
+              persistence: (
+                <CreateSelectField
+                  id="kv-persistence"
+                  {...copy("persistence")}
+                  description={
+                    freeChosen
+                      ? t("keyvalue.persistenceFreeHint")
+                      : copy("persistence").description
+                  }
+                  value={effectivePersistence}
+                  onValueChange={setPersistenceMode}
+                  disabled={freeChosen}
+                >
+                  {PERSISTENCE_MODES.map((m) => (
+                    <SelectItem key={m} value={m}>
+                      {t(PERSISTENCE_LABEL_KEYS[m])}
+                    </SelectItem>
+                  ))}
+                </CreateSelectField>
+              ),
+              "plan-picker": (
+                <CreateField {...copy("plan-picker")}>
+                  {/* The ready list's inert rows, one per catalog plan with its
+                      connection-limit column, while the catalog first loads,
+                      so nothing below jumps (w4/330, w6/m459); a settled failed
+                      or empty catalog says so and retries in place (w4/m218). */}
+                  {catalogLoading && instanceTypes.length === 0 ? (
+                    <PlanTierSlots
+                      count={KEY_VALUE_PLAN_SLOTS}
+                      connections
+                      collapsedCount={CREATE_PLAN_ROWS}
+                    />
+                  ) : instanceTypes.length === 0 ? (
+                    <PlanCatalogUnavailable
+                      onRetry={() => void retryCatalog()}
+                      retrying={catalogRetrying}
+                    />
+                  ) : (
+                    <ComputePlanList
+                      instanceTypes={instanceTypes}
+                      value={plan}
+                      ariaLabel={t("keyvalue.fieldPlan")}
+                      onChange={setPlanOverride}
+                      collapsedCount={CREATE_PLAN_ROWS}
+                    />
+                  )}
+                  {freeChosen ? (
+                    <FreePlanNote note={t("keyvalue.freePlanNote")} />
+                  ) : null}
+                </CreateField>
+              ),
+              "public-access": (
+                <CreateField {...copy("public-access")} htmlFor="kv-public">
+                  <CreateSwitch
+                    id="kv-public"
+                    checked={isPublic}
+                    onCheckedChange={setIsPublic}
+                  />
+                </CreateField>
+              ),
+            }}
           />
-
-          {firstProject.hidden ? null : (
-            <ProjectEnvironmentSelector
-              projectId={projectId}
-              environmentId={environmentId}
-              onProjectChange={setProjectId}
-              onEnvironmentChange={setEnvironmentId}
-            />
-          )}
-
-          <CreateDataCenterField />
-
-          <CreateSelectField
-            id="kv-maxmemory"
-            label={t("keyvalue.fieldMaxmemoryPolicy")}
-            description={t("keyvalue.fieldMaxmemoryPolicyHint")}
-            value={maxmemoryPolicy}
-            onValueChange={setMaxmemoryPolicy}
-          >
-            {MAXMEMORY_POLICIES.map((p) => (
-              <SelectItem key={p} value={p}>
-                {p}
-                {p === RECOMMENDED_MAXMEMORY_POLICY
-                  ? recommendedSuffix(t("keyvalue.fieldMaxmemoryRecommended"))
-                  : ""}
-              </SelectItem>
-            ))}
-          </CreateSelectField>
-
-          <CreateSelectField
-            id="kv-persistence"
-            label={t("keyvalue.fieldPersistenceMode")}
-            description={t(
-              freeChosen
-                ? "keyvalue.persistenceFreeHint"
-                : "keyvalue.fieldPersistenceModeHint",
-            )}
-            value={effectivePersistence}
-            onValueChange={setPersistenceMode}
-            disabled={freeChosen}
-          >
-            {PERSISTENCE_MODES.map((m) => (
-              <SelectItem key={m} value={m}>
-                {t(PERSISTENCE_LABEL_KEYS[m])}
-              </SelectItem>
-            ))}
-          </CreateSelectField>
-
-          <CreateField
-            label={t("keyvalue.fieldPlan")}
-            description={t("keyvalue.fieldPlanDescription")}
-          >
-            {/* The ready list's inert rows, one per catalog plan with its
-                connection-limit column, while the catalog first loads, so
-                nothing below jumps (w4/330, w6/m459); a settled failed or
-                empty catalog says so and retries in place (w4/m218). */}
-            {catalogLoading && instanceTypes.length === 0 ? (
-              <PlanTierSlots
-                count={KEY_VALUE_PLAN_SLOTS}
-                connections
-                collapsedCount={CREATE_PLAN_ROWS}
-              />
-            ) : instanceTypes.length === 0 ? (
-              <PlanCatalogUnavailable
-                onRetry={() => void retryCatalog()}
-                retrying={catalogRetrying}
-              />
-            ) : (
-              <ComputePlanList
-                instanceTypes={instanceTypes}
-                value={plan}
-                ariaLabel={t("keyvalue.fieldPlan")}
-                onChange={setPlanOverride}
-                collapsedCount={CREATE_PLAN_ROWS}
-              />
-            )}
-            {freeChosen ? (
-              <FreePlanNote note={t("keyvalue.freePlanNote")} />
-            ) : null}
-          </CreateField>
-
-          <CreateField
-            label={t("keyvalue.fieldPublic")}
-            htmlFor="kv-public"
-            description={t("keyvalue.fieldPublicHint")}
-          >
-            <CreateSwitch
-              id="kv-public"
-              checked={isPublic}
-              onCheckedChange={setIsPublic}
-            />
-          </CreateField>
 
           {capLimit ? (
             <CreateCapLimitAlert

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import Cookies from "js-cookie";
-import { WorkspaceSettingsPageSkeleton } from "@/common/components/route-skeletons";
+import { WorkspaceSettingsPageSkeleton } from "@/features/workspaces/components/workspace-settings-skeleton";
 import { NetworkAccessPageSkeleton } from "@/features/workspaces/components/network-access-skeleton";
 import { WorkspaceProvider } from "@/features/workspaces/context";
 import {

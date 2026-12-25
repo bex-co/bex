@@ -10,7 +10,7 @@ import {
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Route } from "../workspace.settings";
 import Cookies from "js-cookie";
-import { WorkspaceSettingsPageSkeleton } from "@/common/components/route-skeletons";
+import { WorkspaceSettingsPageSkeleton } from "@/features/workspaces/components/workspace-settings-skeleton";
 import {
   getPersistedWorkspaceShape,
   persistWorkspaceShape,
@@ -18,7 +18,7 @@ import {
   WORKSPACE_SHAPE_KEY,
   type WorkspaceShape,
 } from "@/features/workspaces/lib/selection";
-import { useWorkspaceSettingsSkeletonSections } from "@/features/workspaces/hooks/use-workspace-settings-skeleton-sections";
+import { useWorkspaceSettingsSections } from "@/features/workspaces/hooks/use-workspace-settings-sections";
 import type { WorkspaceView } from "@/features/workspaces/types";
 
 const workspaceState: {
@@ -748,7 +748,7 @@ describe("a direct load's pending frame (w3/073)", () => {
   /** Everything the frames draw from, but the name they print once known. */
   function drawnSections() {
     const { result, unmount } = renderHook(() =>
-      useWorkspaceSettingsSkeletonSections(),
+      useWorkspaceSettingsSections(),
     );
     unmount();
     return { ...result.current, workspaceName: undefined };
@@ -889,7 +889,7 @@ describe("a direct load's pending frame (w3/073)", () => {
     );
 
     expect(drawnSections()).toMatchObject({
-      privacy: false,
+      sections: expect.not.arrayContaining(["privacy"]),
       organization: null,
     });
     const { container } = await renderPage(WorkspaceSettingsPageSkeleton);
@@ -903,7 +903,7 @@ describe("a direct load's pending frame (w3/073)", () => {
     Cookies.remove(WORKSPACE_SHAPE_KEY, { path: "/" });
 
     expect(drawnSections()).toMatchObject({
-      privacy: true,
+      sections: expect.arrayContaining(["privacy"]),
       organization: orgWorkspace.organization,
     });
     const { container } = await renderPage(WorkspaceSettingsPageSkeleton);

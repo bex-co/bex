@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { BillingPageSkeleton } from "@/common/components/route-skeletons";
+import { BillingPageSkeleton } from "@/features/usage/components/billing-page-skeleton";
 import { requireAuth } from "@/common/lib/auth/auth";
 import {
   translatedTitleHead,

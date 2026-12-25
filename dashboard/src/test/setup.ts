@@ -238,15 +238,15 @@ afterEach(() => {
 // Environment Groups list (w1/214) through Apollo's useQuery, so every test
 // that renders the page would otherwise need an ApolloProvider. Default to
 // "not read yet", which draws one representative row; tests of the frame
-// override per file with vi.mocked(useCachedEnvGroupLinkCount).mockReturnValue,
+// override per file with vi.mocked(useCachedEnvGroup).mockReturnValue,
 // which the reset below undoes after each test, and the hook's own test
 // unmocks it.
-vi.mock("@/features/env-groups/hooks/use-cached-env-group-links", () => ({
-  useCachedEnvGroupLinkCount: vi.fn(() => undefined),
+vi.mock("@/features/env-groups/hooks/use-cached-env-group", () => ({
+  useCachedEnvGroup: vi.fn(() => null),
 }));
 afterEach(() => {
-  if (vi.isMockFunction(useCachedEnvGroupLinkCount)) {
-    vi.mocked(useCachedEnvGroupLinkCount).mockReset();
+  if (vi.isMockFunction(useCachedEnvGroup)) {
+    vi.mocked(useCachedEnvGroup).mockReset();
   }
 });
 
@@ -371,7 +371,7 @@ import {
 } from "@/common/hooks/use-cached-datastore-plans";
 import { useCachedGitConnected } from "@/features/git/hooks/use-cached-git-connected";
 import { useCachedEnvironmentFrame } from "@/features/services/hooks/use-cached-environment-frame";
-import { useCachedEnvGroupLinkCount } from "@/features/env-groups/hooks/use-cached-env-group-links";
+import { useCachedEnvGroup } from "@/features/env-groups/hooks/use-cached-env-group";
 import { useCachedLinkableServices } from "@/features/build-sources/hooks/use-cached-linkable-services";
 import { useInboundIPLevels } from "@/common/hooks/use-inbound-ip-levels";
 import { useViewerIPRule } from "@/common/hooks/use-viewer-ip-rule";

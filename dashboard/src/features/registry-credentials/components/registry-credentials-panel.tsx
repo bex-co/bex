@@ -52,7 +52,6 @@ import {
   type RegistryCredentialSortKey,
 } from "@/features/registry-credentials/lib/sort";
 import type { RegistryCredentialView } from "@/features/registry-credentials/types";
-import { SECTION_NAVIGATION_TARGET_CLASS } from "@/common/components/section-navigation";
 
 /**
  * Workspace Settings → Container Registry Credentials (w2/m14; in Render's
@@ -136,7 +135,7 @@ export function RegistryCredentialsPanel() {
   const nameHeader = <NameHeader count={rows.length} />;
 
   return (
-    <Card id="registry-credentials" className={SECTION_NAVIGATION_TARGET_CLASS}>
+    <Card>
       <CardHeader>
         <CardTitle>{t("registryCredentials.title")}</CardTitle>
         <CardDescription>

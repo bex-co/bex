@@ -6,14 +6,9 @@ import {
   parseServiceMetricsSearch,
   type ServiceMetricsSearch,
 } from "@/features/metrics/lib/metrics-search";
-import {
-  showsFreeMetricsCard,
-  showsRequestMetrics,
-} from "@/features/metrics/lib/free-plan";
 import { useViewerEmail } from "@/common/hooks/use-viewer-email";
-import { isCronType } from "@/features/services/lib/service-type";
 import { rawRunsInstances } from "@/features/services/lib/status";
-import { ServiceMetricsSkeleton } from "@/common/components/route-skeletons";
+import { ServiceMetricsSkeleton } from "@/features/services/components/service-metrics-skeleton";
 import { ServiceMetricsPage } from "@/features/services/components/service-metrics-page";
 
 export const Route = createFileRoute("/services/$serviceId/metrics")({
@@ -27,26 +22,17 @@ export const Route = createFileRoute("/services/$serviceId/metrics")({
   validateSearch: parseServiceMetricsSearch,
 });
 
-// The frame takes the page's shape from the service the parent loaded: a cron
-// job's range picker and Outbound Bandwidth (w3/103), Outbound Bandwidth
-// alone for a type with no request charts (w4/613, w4/766), no instance
-// filter while it is suspended or asleep (w3/124), and a Free service's
-// upgrade card (w4/m728).
+// The frame takes the page's shape from the service the parent loaded, and
+// has no instance filter while it is suspended or asleep (w3/124).
 function ServiceMetricsPending() {
   const { serviceId } = Route.useParams();
   const parent = getRouteApi("/services/$serviceId").useLoaderData();
-  const resource = parent?.state === "ready" ? parent.resource : null;
-  const type = resource?.type ?? null;
-  const page =
-    type == null
-      ? null
-      : { type, plan: resource?.plan, runningPlan: resource?.runningPlan };
+  const service = parent?.state === "ready" ? parent.resource : null;
   return (
     <ServiceMetricsSkeleton
-      cronJob={type != null && isCronType(type)}
-      servesRequests={showsRequestMetrics(page)}
-      runsInstances={rawRunsInstances(resource) ?? true}
-      freeServiceId={showsFreeMetricsCard(page) ? serviceId : undefined}
+      service={service}
+      serviceId={serviceId}
+      runsInstances={rawRunsInstances(service) ?? true}
     />
   );
 }

@@ -42,12 +42,12 @@ import { BillingInfoCard } from "./billing-info-card";
 import { ChargesCard } from "./charges-card";
 import { AgentModelCard } from "./agent-model-card";
 import { CreditBalanceCard, InvoiceHistoryCard } from "./billing-summary-cards";
+import { BillingDenied } from "./billing-denied";
 import { UsageNavigation } from "./usage-navigation";
-import { SECTION_NAVIGATION_TARGET_CLASS } from "@/common/components/section-navigation";
 import { PageFrame, PageHeader } from "@/common/components/page-frame";
-import { EmptyState } from "@/common/components/empty-state";
+import { PageSections } from "@/common/components/page-sections";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
-import { cn } from "@/common/lib/utils/utils";
+import { BILLING_SECTIONS } from "@/features/usage/lib/billing-sections";
 import { useScrollToHashedCard } from "@/common/hooks/use-scroll-to-hashed-card";
 
 /**
@@ -118,20 +118,7 @@ export function UsagePage() {
   if (billingDenied) {
     return (
       <DashboardLayout>
-        <PageFrame
-          header={
-            <PageHeader
-              title={t("usage.pageTitle")}
-              description={t("usage.pageSubtitle")}
-            />
-          }
-        >
-          <EmptyState
-            iconName="LockKeyhole"
-            title={t("usage.billingDetailsDeniedTitle")}
-            description={t("capabilities.reasonCanViewBilling")}
-          />
-        </PageFrame>
+        <BillingDenied />
       </DashboardLayout>
     );
   }
@@ -177,64 +164,48 @@ export function UsagePage() {
           </Alert>
         )}
 
-        <section id="plan" className={SECTION_NAVIGATION_TARGET_CLASS}>
-          <PlanCard />
-        </section>
-        <section
-          id="payment-method"
-          className={SECTION_NAVIGATION_TARGET_CLASS}
-        >
-          <PaymentMethodCard />
-        </section>
-        <section id="billing-email" className={SECTION_NAVIGATION_TARGET_CLASS}>
-          <BillingEmailCard />
-        </section>
-        <section id="billing-info" className={SECTION_NAVIGATION_TARGET_CLASS}>
-          <BillingInfoCard />
-        </section>
-        <section
-          id="included-usage"
-          className={cn(SECTION_NAVIGATION_TARGET_CLASS, "space-y-6")}
-        >
-          <WorkspaceResourceCaps />
-          <FreeHoursCard hours={summary?.freeInstanceHours ?? null} />
-          <BuildMinutesCard minutes={summary?.buildMinutes ?? null} />
-          <IncludedBandwidthCard
-            bandwidth={summary?.includedBandwidth ?? null}
-          />
-          <CustomDomainsCard domains={summary?.customDomains ?? null} />
-        </section>
-        <section id="charges" className={SECTION_NAVIGATION_TARGET_CLASS}>
-          <ChargesCard
-            estimatedCost={summary?.estimatedCost ?? null}
-            coverage={summary?.coverage ?? null}
-            invoicedUsd={billing?.currentCost?.amountUsd ?? null}
-            amountDueUsd={billing?.currentCost?.amountDueUsd ?? null}
-            ratedPeriodStart={billing?.currentCost?.periodStart ?? null}
-            ratedPeriodEnd={billing?.currentCost?.periodEnd ?? null}
-            loading={loading}
-            period={period ?? ""}
-          />
-        </section>
-        <section id="agent-model" className={SECTION_NAVIGATION_TARGET_CLASS}>
-          <AgentModelCard
-            agentModel={summary?.agentModel ?? null}
-            loading={loading}
-            current={period == null}
-          />
-        </section>
-        <section
-          id="credit-balance"
-          className={SECTION_NAVIGATION_TARGET_CLASS}
-        >
-          <CreditBalanceCard billing={billing} />
-        </section>
-        <section
-          id="invoice-history"
-          className={SECTION_NAVIGATION_TARGET_CLASS}
-        >
-          <InvoiceHistoryCard billing={billing} />
-        </section>
+        <PageSections
+          anchors
+          sections={BILLING_SECTIONS}
+          draw={{
+            plan: <PlanCard />,
+            "payment-method": <PaymentMethodCard />,
+            "billing-email": <BillingEmailCard />,
+            "billing-info": <BillingInfoCard />,
+            "included-usage": (
+              <div className="space-y-6">
+                <WorkspaceResourceCaps />
+                <FreeHoursCard hours={summary?.freeInstanceHours ?? null} />
+                <BuildMinutesCard minutes={summary?.buildMinutes ?? null} />
+                <IncludedBandwidthCard
+                  bandwidth={summary?.includedBandwidth ?? null}
+                />
+                <CustomDomainsCard domains={summary?.customDomains ?? null} />
+              </div>
+            ),
+            charges: (
+              <ChargesCard
+                estimatedCost={summary?.estimatedCost ?? null}
+                coverage={summary?.coverage ?? null}
+                invoicedUsd={billing?.currentCost?.amountUsd ?? null}
+                amountDueUsd={billing?.currentCost?.amountDueUsd ?? null}
+                ratedPeriodStart={billing?.currentCost?.periodStart ?? null}
+                ratedPeriodEnd={billing?.currentCost?.periodEnd ?? null}
+                loading={loading}
+                period={period ?? ""}
+              />
+            ),
+            "agent-model": (
+              <AgentModelCard
+                agentModel={summary?.agentModel ?? null}
+                loading={loading}
+                current={period == null}
+              />
+            ),
+            "credit-balance": <CreditBalanceCard billing={billing} />,
+            "invoice-history": <InvoiceHistoryCard billing={billing} />,
+          }}
+        />
       </PageFrame>
     </DashboardLayout>
   );

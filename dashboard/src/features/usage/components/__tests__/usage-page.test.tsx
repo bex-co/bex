@@ -17,9 +17,16 @@ import { render, screen } from "@testing-library/react";
 import i18n from "@/i18n/init";
 import { codedGraphQLError, uncodedGraphQLError } from "@/test/mocks/apollo";
 import { UsagePage } from "../usage-page";
+import { BillingPageSkeleton } from "../billing-page-skeleton";
+import { expectSameSections } from "@/test/page-sections";
 import { useUsage, type UsageSummary } from "@/features/usage/hooks/use-usage";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
-import { mockCapabilities } from "@/test/mocks/capabilities";
+import {
+  billingCapabilities,
+  contributorCapabilities,
+  mockCapabilities,
+  viewerCapabilities,
+} from "@/test/mocks/capabilities";
 
 vi.mock("@/features/usage/hooks/use-usage", () => ({
   useUsage: vi.fn(),
@@ -28,7 +35,9 @@ vi.mock("@/features/usage/hooks/use-usage", () => ({
 // The page composes cards; each card's own behaviour has its own test file, so
 // stub the ones that reach for their own data source.
 vi.mock("@/features/usage/components/resource-caps", () => ({
-  WorkspaceResourceCaps: () => <div data-testid="included-usage" />,
+  WorkspaceResourceCaps: () => (
+    <div data-slot="card" data-testid="included-usage" />
+  ),
 }));
 
 vi.mock("@/features/usage/components/plan-card", () => ({
@@ -458,5 +467,66 @@ describe("credits (w5/m70)", () => {
 
     expect(screen.getByText("Credits remaining")).toBeInTheDocument();
     expect(screen.queryByText(/of it expires/)).not.toBeInTheDocument();
+  });
+});
+
+// w27/m1141: the page and its frame draw one list of sections.
+describe("the Billing page and its loading frame", () => {
+  const CARDS = [
+    "page-header",
+    "navigation",
+    "plan",
+    "payment-method",
+    "billing-email",
+    "billing-info",
+    "included-usage (5 cards)",
+    "charges",
+    "agent-model",
+    "credit-balance",
+    "invoice-history",
+  ];
+  beforeEach(() => {
+    mockUseUsage.mockReset();
+    mockUseUsage.mockReturnValue(
+      state({ customDomains: { used: 1, included: 25, unlimited: false } }),
+    );
+  });
+  afterEach(() => {
+    vi.mocked(useCapabilities).mockReturnValue(mockCapabilities());
+  });
+
+  it.each([
+    ["an Admin", {}, CARDS],
+    [
+      "a Developer",
+      { role: "DEVELOPER", canManage: false, canManageBilling: false },
+      CARDS,
+    ],
+    ["a Billing member", billingCapabilities(), CARDS],
+    [
+      "a role still being read",
+      { loading: true, loaded: false, canViewBilling: false },
+      CARDS,
+    ],
+  ])("draw the same sections for %s", (_, capabilities, sections) => {
+    vi.mocked(useCapabilities).mockReturnValue(mockCapabilities(capabilities));
+    const page = render(<UsagePage />);
+    const frame = render(<BillingPageSkeleton />);
+    expect(expectSameSections(page.container, frame.container)).toEqual(
+      sections,
+    );
+  });
+
+  it.each([
+    ["Contributor", contributorCapabilities()],
+    ["Viewer", viewerCapabilities()],
+  ])("draw the same reason, and no card, for a %s", (_, capabilities) => {
+    vi.mocked(useCapabilities).mockReturnValue(capabilities);
+    const page = render(<UsagePage />);
+    const frame = render(<BillingPageSkeleton />);
+    expect(expectSameSections(page.container, frame.container)).toEqual([
+      "page-header",
+      expect.stringContaining("Billing details aren’t available"),
+    ]);
   });
 });

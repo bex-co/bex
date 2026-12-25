@@ -11,7 +11,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/common/components/ui/card";
-import { ServiceShellCardsSkeleton } from "@/common/components/route-skeletons";
+import { PageSections } from "@/common/components/page-sections";
 import { EmailText } from "@/common/components/email-address";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { SshHelpMessage } from "@/features/services/components/ssh-help-message";
@@ -22,8 +22,10 @@ import {
   isCronShellEligible,
   isReleasedServiceOffline,
   sshRemedy,
+  type SshRemedy,
 } from "@/features/services/lib/ssh-remedy";
 import { WebShellPanel } from "@/features/services/components/web-shell-panel";
+import { WebShellSkeleton } from "@/features/services/components/service-shell-skeleton";
 import { ShellRefusal } from "@/features/services/components/shell-refusal";
 import {
   ShellHeader,
@@ -41,6 +43,7 @@ import {
   type ShellInstance,
 } from "@/features/services/hooks/use-shell-instance";
 import { shellPath, sshCommand } from "@/features/services/lib/shell-instance";
+import { shellSections } from "@/features/services/lib/shell-sections";
 import type { ActionGate } from "@/features/capabilities/lib/resource-actions";
 
 // A cron job's Shell has no instances to pick from: each terminal opens its own
@@ -124,7 +127,6 @@ export function ServiceShellPage({
   // (w1/m693), suspended or not: one whose instances run Free, whatever plan
   // waits for its next deploy (w5/m928).
   const upgrade = opensShellUpgradeDialog(service);
-  const unavailable = !eligible && (service !== null || !loading);
   // No release has gone live, so the shell decision will refuse (w1/201).
   const unreleased = eligible && awaitsFirstRelease(service);
   const sshServiceReason: SshHeaderReason | null = cron
@@ -137,7 +139,7 @@ export function ServiceShellPage({
   const serviceReason: ShellHeaderReason | null =
     cron && unreleased ? "services.shellHeaderCronRedeploy" : sshServiceReason;
   // A suspended service says exactly why, and links to that remedy.
-  const remedyFor = unavailable && service ? sshRemedy(service) : null;
+  const remedyFor = service && !eligible ? sshRemedy(service) : null;
   const remedy = remedyFor?.action ? remedyFor : null;
   // Render names the permission before the plan, so a Free service asks for
   // the decision too.
@@ -189,115 +191,122 @@ export function ServiceShellPage({
     />
   );
 
-  if (upgrade) {
-    const denied = shell.gate.kind === "denied";
-    return (
-      <div className="space-y-6">
-        <ServiceTabDescription>
-          {t("services.shellDescription")}
-        </ServiceTabDescription>
-        {denied ? (
-          // Render draws its header over the refusal, with no command.
-          <section>
-            <ShellHeader>{t("services.shellHeaderWithoutSsh")}</ShellHeader>
-            <ShellRefusal refusal={shell} sample />
-          </section>
-        ) : (
-          <ShellSampleTerminal serviceId={serviceId} />
-        )}
-        {/* Opens once the decision allows the caller, so a refused one never
-            sees it come and go. */}
-        {denied || shell.gate.kind === "checking" ? null : (
-          <ServiceUpgradeDialog serviceId={serviceId} feature="shell" />
-        )}
-      </div>
-    );
-  }
-
+  const denied = shell.gate.kind === "denied";
   return (
     <div className="space-y-6">
-      <ServiceTabDescription>
-        {t("services.shellDescription")}
-      </ServiceTabDescription>
-
-      {loading && !service ? (
-        <ServiceShellCardsSkeleton maximized={maximized} />
-      ) : null}
-
-      {eligible ? (
-        <section>
-          <ShellHeader>
-            {serviceReason ? (
-              <ShellReasonLine reason={serviceReason}>
-                {sshLine}
-              </ShellReasonLine>
-            ) : (
-              sshLine
-            )}
-          </ShellHeader>
-          <WebShellPanel
-            serviceId={serviceId}
-            instance={instance}
-            shell={shell}
-            maximized={maximized}
-            onMaximizedChange={onMaximizedChange}
-            onAccessEnded={() => {
-              // Render's page draws what the service's state says, so a
-              // suspension, a plan change or a refusal replaces the
-              // terminal, as on a fresh load.
-              void shell.refresh();
-              refetch().catch(() => {});
-            }}
-            unreleased={unreleased}
-            ephemeral={cron}
-          />
-        </section>
-      ) : null}
-
-      {unavailable ? (
-        // A message, not a workspace: it keeps a reading measure instead of a
-        // card stretched half empty across a wide screen.
-        <Card className="max-w-3xl">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <SquareTerminal className="size-4" />
-              {t("services.shellUnavailableTitle")}
-            </CardTitle>
-            <CardDescription>
-              {remedy ? t(remedy.reason) : t("services.shellUnavailableBody")}
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            {remedy?.action ? (
-              // The fix for this service is its plan or its suspension, not
-              // an SSH key (w4/143).
-              <Button asChild variant="outline" size="sm">
-                <Link
-                  to={
-                    remedy.action.path === "plan"
-                      ? "/services/$serviceId/compute"
-                      : "/services/$serviceId/settings"
-                  }
-                  params={{ serviceId }}
-                  hash={
-                    remedy.action.path === "settings" ? "suspend" : undefined
-                  }
-                >
-                  {t(remedy.action.label)}
-                </Link>
-              </Button>
-            ) : (
-              <Button asChild variant="outline" size="sm">
-                <Link to="/settings" hash="ssh-public-keys">
-                  <KeyRound />
-                  {t("services.shellManageKeys")}
-                </Link>
-              </Button>
-            )}
-          </CardContent>
-        </Card>
-      ) : null}
+      <PageSections
+        sections={shellSections(
+          service || !loading ? { eligible, upgrade } : null,
+        )}
+        draw={{
+          description: (
+            <ServiceTabDescription>
+              {t("services.shellDescription")}
+            </ServiceTabDescription>
+          ),
+          "sample-terminal": denied ? (
+            // Render draws its header over the refusal, with no command.
+            <>
+              <ShellHeader>{t("services.shellHeaderWithoutSsh")}</ShellHeader>
+              <ShellRefusal refusal={shell} sample />
+            </>
+          ) : (
+            <ShellSampleTerminal serviceId={serviceId} />
+          ),
+          "ssh-connection": (
+            <ShellUnavailableCard serviceId={serviceId} remedy={remedy} />
+          ),
+          "web-terminal": eligible ? (
+            <>
+              <ShellHeader>
+                {serviceReason ? (
+                  <ShellReasonLine reason={serviceReason}>
+                    {sshLine}
+                  </ShellReasonLine>
+                ) : (
+                  sshLine
+                )}
+              </ShellHeader>
+              <WebShellPanel
+                serviceId={serviceId}
+                instance={instance}
+                shell={shell}
+                maximized={maximized}
+                onMaximizedChange={onMaximizedChange}
+                onAccessEnded={() => {
+                  // Render's page draws what the service's state says, so a
+                  // suspension, a plan change or a refusal replaces the
+                  // terminal, as on a fresh load.
+                  void shell.refresh();
+                  refetch().catch(() => {});
+                }}
+                unreleased={unreleased}
+                ephemeral={cron}
+              />
+            </>
+          ) : (
+            <WebShellSkeleton maximized={maximized} />
+          ),
+        }}
+      />
+      {/* Opens once the decision allows the caller, so a refused one never
+          sees it come and go. */}
+      {!upgrade || denied || shell.gate.kind === "checking" ? null : (
+        <ServiceUpgradeDialog serviceId={serviceId} feature="shell" />
+      )}
     </div>
+  );
+}
+
+/** Why the service has no shell. A message, not a workspace: it keeps a
+ *  reading measure instead of a card stretched half empty across a wide
+ *  screen. */
+function ShellUnavailableCard({
+  serviceId,
+  remedy,
+}: {
+  serviceId: string;
+  /** What gives the service a shell: its plan or its suspension, not an SSH
+   *  key (w4/143). Null when nothing the caller can do would. */
+  remedy: SshRemedy | null;
+}) {
+  const { t } = useTranslations();
+  return (
+    <Card className="max-w-3xl">
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <SquareTerminal className="size-4" />
+          {t("services.shellUnavailableTitle")}
+        </CardTitle>
+        <CardDescription>
+          {remedy ? t(remedy.reason) : t("services.shellUnavailableBody")}
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        {remedy?.action ? (
+          <Button asChild variant="outline" size="sm">
+            <Link
+              to={
+                remedy.action.path === "plan"
+                  ? "/services/$serviceId/compute"
+                  : "/services/$serviceId/settings"
+              }
+              params={{ serviceId }}
+              hash={remedy.action.path === "settings" ? "suspend" : undefined}
+            >
+              {t(remedy.action.label)}
+            </Link>
+          </Button>
+        ) : (
+          <Button asChild variant="outline" size="sm">
+            <Link to="/settings" hash="ssh-public-keys">
+              <KeyRound />
+              {t("services.shellManageKeys")}
+            </Link>
+          </Button>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 

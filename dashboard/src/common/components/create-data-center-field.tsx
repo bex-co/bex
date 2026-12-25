@@ -44,7 +44,7 @@ export function CreateDataCenterField() {
   );
 }
 
-function DataCenterValueSkeleton() {
+export function DataCenterValueSkeleton() {
   return (
     <div className="flex h-5 items-center">
       <Skeleton className="h-3.5 w-40" />

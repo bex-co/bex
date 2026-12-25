@@ -14,7 +14,6 @@ import {
   PanelRightClose,
 } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
-import { Skeleton } from "@/common/components/ui/skeleton";
 import { useStableHandler } from "@/common/hooks/use-stable-handler";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
@@ -25,6 +24,13 @@ import {
 } from "@/common/lib/format";
 import { cn } from "@/common/lib/utils/utils";
 import { ChartEventStatusIcon } from "@/features/metrics/components/chart-event-markers";
+import {
+  EVENT_TIMELINE_HEADER_CLASS,
+  EVENT_TIMELINE_LIST_CLASS,
+  EVENT_TIMELINE_PANEL_CLASS,
+  EVENT_TIMELINE_TITLE_CLASS,
+  EventTimelineRowsSkeleton,
+} from "@/features/metrics/components/event-timeline-skeleton";
 import { useEventStepKeys } from "@/features/metrics/hooks/use-event-step-keys";
 import {
   chartEventLabel,
@@ -201,10 +207,8 @@ export function EventTimelinePanel({
     <section
       aria-label={t("metrics.eventsTitle")}
       className={cn(
-        "flex w-[320px] flex-col overflow-hidden rounded-md border bg-background",
-        selected
-          ? "h-[calc(100vh-12rem)]"
-          : "max-h-[calc(100vh-12rem)] min-h-[220px]",
+        EVENT_TIMELINE_PANEL_CLASS,
+        selected ? "h-[calc(100vh-12rem)]" : EVENT_TIMELINE_LIST_CLASS,
         overlay && "h-full max-h-full w-full shadow-lg",
       )}
       onMouseLeave={() => onHover?.(undefined)}
@@ -224,8 +228,8 @@ export function EventTimelinePanel({
         />
       ) : (
         <>
-          <div className="flex h-14 shrink-0 items-center justify-between border-b px-4">
-            <h3 className="text-base font-semibold">
+          <div className={EVENT_TIMELINE_HEADER_CLASS}>
+            <h3 className={EVENT_TIMELINE_TITLE_CLASS}>
               {t("metrics.eventsTitle")}
             </h3>
             {close}
@@ -285,18 +289,7 @@ export function EventTimelinePanel({
               </>
             ) : loading ? (
               <div role="status" aria-label={t("metrics.eventsLoading")}>
-                <div className="flex h-9 items-center border-b px-4 py-2">
-                  <Skeleton className="h-4 w-32" />
-                </div>
-                {[0, 1, 2].map((i) => (
-                  <div
-                    key={i}
-                    className="flex items-center gap-4 border-b px-4 py-2.5"
-                  >
-                    <Skeleton className="h-4 w-16" />
-                    <Skeleton className="h-4 w-full" />
-                  </div>
-                ))}
+                <EventTimelineRowsSkeleton />
               </div>
             ) : error ? (
               <div

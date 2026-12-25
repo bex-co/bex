@@ -2,7 +2,6 @@ import { useRef } from "react";
 import { InvitationFrame } from "@/features/invites/invitation-frame";
 import { MetricsStreamBannerSkeleton } from "@/features/metrics/components/metrics-stream-prompt";
 import { EnvGroupsTableHeader } from "@/features/env-groups/components/env-groups-table-header";
-import { LinkedServiceRowsSkeleton } from "@/features/env-groups/components/linked-service-rows-skeleton";
 import { ResourceColumnHeads } from "@/features/projects/components/resource-column-heads";
 import { BlueprintPreviewLoading } from "@/features/blueprints/components/blueprint-preview-loading";
 import { useOptionalBlueprintDetail } from "@/features/blueprints/lib/blueprint-detail";
@@ -46,12 +45,6 @@ import { WebhooksPageHeader } from "@/features/webhooks/components/webhooks-page
 import { ObservabilityPageHeader } from "@/features/observability/components/observability-page-header";
 import { ServiceCreateHeader } from "@/features/services/components/service-create-header";
 import {
-  ShellHeader,
-  ShellLinePending,
-  ShellReasonLine,
-} from "@/features/services/components/shell-header";
-import { ShellRefusalPanel } from "@/features/services/components/shell-refusal";
-import {
   Table,
   TableBody,
   TableCell,
@@ -66,14 +59,10 @@ import {
   Copy,
   Download,
   ExternalLink,
-  FilePlus2,
-  FileUp,
   FolderInput,
-  KeyRound,
   Pencil,
   Plus,
   RefreshCw,
-  Trash2,
   Webhook,
 } from "lucide-react";
 import { PushNotificationEvent } from "@/graphql/definitions";
@@ -90,7 +79,6 @@ import {
   CardTitle,
 } from "@/common/components/ui/card";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import {
   PanelCenteredState,
   PanelCenteredStateSkeleton,
@@ -101,21 +89,10 @@ import { useOverviewShape } from "@/features/onboarding/hooks/use-overview-shape
 import { proFeaturesPlan } from "@/features/workspaces/types";
 import {
   CreateActionBarSkeleton,
-  CREATE_INPUT_CLASS,
   CreateField,
   CreateFieldSkeleton,
-  PlanSummary,
-  ProjectSelectsSkeleton,
-  SwitchSkeleton,
 } from "@/common/components/create-form";
-import { CreateDataCenterFieldSkeleton } from "@/common/components/create-data-center-field";
-import { CREATE_PLAN_ROWS } from "@/common/components/compute-plan-list";
-import {
-  DatastorePlanPreview,
-  KEY_VALUE_PLAN_SLOTS,
-  POSTGRES_PLAN_SLOTS,
-  PlanTierSlots,
-} from "@/common/components/datastore-plan-preview";
+import { DatastorePlanPreview } from "@/common/components/datastore-plan-preview";
 import {
   DatabaseHighAvailabilityPreview,
   DatastoreConnectionsPreview,
@@ -125,13 +102,6 @@ import {
 } from "@/common/components/datastore-overview-previews";
 import { Skeleton, SkeletonSpan } from "@/common/components/ui/skeleton";
 import { formatDateLong } from "@/common/lib/format/format-date-time";
-import { MaximizeButton } from "@/common/components/maximize-button";
-import {
-  ShellFrame,
-  ShellOverlay,
-  ShellStarting,
-  ShellWindow,
-} from "@/common/components/shell-frame";
 import { EditableFieldRowPreview } from "@/features/services/components/editable-field-row-preview";
 import {
   AuthRouteSkeleton,
@@ -173,8 +143,6 @@ import {
   PageHeader,
   PageScroll,
 } from "@/common/components/page-frame";
-import { UsageNavigation } from "@/features/usage/components/usage-navigation";
-import { WorkspaceSettingsNavigation } from "@/features/workspaces/components/workspace-settings-navigation";
 import { SettingsNavigation } from "@/features/auth/pages/settings-page/settings-navigation";
 import { SettingsSectionHeading } from "@/features/auth/pages/settings-page/settings-section";
 import { AccountSettingsFlowSkeleton } from "@/features/auth/pages/settings-page/account-settings-flow-skeleton";
@@ -202,12 +170,6 @@ import { defaultPostgresDatabaseName } from "@/features/databases/lib/identifier
 import { useOptionalDatabaseDetail } from "@/features/databases/lib/database-detail";
 import { isFreeDatastorePlan } from "@/common/lib/datastore-plan";
 import {
-  useCachedDatabasePlans,
-  useCachedKeyValuePlans,
-} from "@/common/hooks/use-cached-datastore-plans";
-import { FixedDiskNote } from "@/features/databases/components/fixed-disk-note";
-import { planStorageFixed } from "@/features/databases/lib/storage";
-import {
   isUpgradeClone,
   upgradeAvailable,
   upgradeRunning,
@@ -228,49 +190,11 @@ import {
   LOG_SELECT_WIDTH_CLASS,
 } from "@/features/logs/components/log-toolbar-layout";
 import { useOpenDocked } from "@/features/logs/hooks/use-open-docked";
-import {
-  ENV_CARD_ACTION_CLASS,
-  ENV_CARD_DESCRIPTION_CLASS,
-  ENV_CARD_HEADER_CLASS,
-  EnvRowsSkeleton,
-  EnvironmentCardsSkeleton,
-} from "@/features/services/components/env-rows-skeleton";
-import { EnvGroupsListSkeleton } from "@/features/services/components/env-groups-skeleton";
-import { useCachedEnvironmentFrame } from "@/features/services/hooks/use-cached-environment-frame";
 import { SourcePickerFrame } from "@/features/services/components/source-picker-frame";
 import { serviceCreateSourceTabs } from "@/features/services/lib/source-tabs";
 import type { SourceTab } from "@/features/services/components/service-source-picker";
-import { SERVICE_TAB_DESCRIPTION_CLASS } from "@/features/services/components/service-tab-description";
+import { ServiceTabDescriptionSkeleton } from "@/features/services/components/service-tab-description";
 import type { ShellAccess } from "@/features/services/lib/ssh-remedy";
-import { AgentEnvironmentCardSkeleton } from "@/features/agent-environment/components/agent-environment-card-skeleton";
-import { AgentSecretsCardSkeleton } from "@/features/agent-environment/components/agent-secrets-card-skeleton";
-import { AgentRepoEnvironmentsCardSkeleton } from "@/features/agent-environment/components/agent-repo-environments-card-skeleton";
-import { AgentSkillsCardSkeleton } from "@/features/agent-environment/components/agent-skills-card-skeleton";
-import { TeamPanelSkeleton } from "@/features/team/components/team-panel-skeleton";
-import { BuildPipelineCardSkeleton } from "@/features/usage/components/build-pipeline-card-skeleton";
-import { WorkspaceLoginRequirementCardSkeleton } from "@/features/workspaces/components/workspace-login-requirement-card-skeleton";
-import { WorkspacePrivacyCardSkeleton } from "@/features/workspaces/components/workspace-privacy-card-skeleton";
-import { OverlappingDeployPolicyCardSkeleton } from "@/features/workspaces/components/overlapping-deploy-policy-card-skeleton";
-import { WorkspaceDetailsCardSkeleton } from "@/features/workspaces/components/workspace-details-card-skeleton";
-import { DeleteWorkspaceCardSkeleton } from "@/features/workspaces/components/delete-workspace-card-skeleton";
-import {
-  useWorkspaceSettingsSkeletonSections,
-  type WorkspaceSettingsPendingSections,
-} from "@/features/workspaces/hooks/use-workspace-settings-skeleton-sections";
-import { AgentModelCardSkeleton } from "@/features/usage/components/agent-model-card-skeleton";
-import { BillingEmailCardSkeleton } from "@/features/usage/components/billing-email-card-skeleton";
-import { BillingInfoCardSkeleton } from "@/features/usage/components/billing-info-card-skeleton";
-import {
-  CreditBalanceCardSkeleton,
-  InvoiceHistoryCardSkeleton,
-  IncludedUsageSkeleton,
-  PaymentMethodCardSkeleton,
-  PlanCardSkeleton,
-} from "@/features/usage/components/billing-cards-skeleton";
-import { WorkspaceNotificationsCardSkeleton } from "@/features/notifications/components/workspace-notifications-card-skeleton";
-import { NotificationOverridesCardSkeleton } from "@/features/notifications/components/notification-overrides-card-skeleton";
-import { RegistryCredentialsPanelSkeleton } from "@/features/registry-credentials/components/registry-credentials-panel-skeleton";
-import { AuditLogPanelSkeleton } from "@/features/audit/components/audit-log-panel-skeleton";
 import { DeploysListFrameSkeleton } from "@/features/deploys/components/deploys-list-frame";
 import {
   EVENT_BODY_CELL,
@@ -295,9 +219,6 @@ import {
 import { deployLogTypes } from "@/features/deploys/lib/deploy-log-types";
 import { CHART_FRAME_STYLE } from "@/features/metrics/components/chart-layout";
 import { DATABASE_CHARTS } from "@/features/metrics/lib/database-charts";
-import { FreeApplicationMetricsCard } from "@/features/metrics/components/free-application-metrics-card";
-import { MonthToDateUsageSkeleton } from "@/features/metrics/components/month-to-date-usage";
-import { showsRequestMetrics } from "@/features/metrics/lib/free-plan";
 import {
   ComputePlanPickerSkeleton,
   ComputePlanSectionSkeleton,
@@ -316,13 +237,10 @@ import { SettingsNoPermissionCard } from "@/features/services/components/setting
 import { useNoPermissionCard } from "@/features/services/hooks/use-no-permission-card";
 import { useServiceBase } from "@/features/services/lib/service-base";
 import { useServer } from "@/features/services/hooks/use-server";
-import { useFirstResource } from "@/features/projects/hooks/use-first-resource";
 import {
   deriveServiceType,
-  environmentPageDescription,
   isCronType,
   isStaticSiteType,
-  SECRET_FILES_DESCRIPTION,
   servesRequestLogs,
   supportsScalingType,
 } from "@/features/services/lib/service-type";
@@ -331,7 +249,14 @@ import {
   serviceSettingsSections,
 } from "@/features/services/lib/settings-sections";
 import { useKnownWorkspacePlan } from "@/features/workspaces/hooks/use-known-workspace-plan";
-import { FreePlanNote } from "@/common/components/free-plan-note";
+import { BillingPageSkeleton } from "@/features/usage/components/billing-page-skeleton";
+import { WorkspaceSettingsPageSkeleton } from "@/features/workspaces/components/workspace-settings-skeleton";
+import { ServiceEnvironmentSkeleton } from "@/features/services/components/service-environment-skeleton";
+import {
+  OutboundBandwidthSkeleton,
+  ServiceMetricsSkeleton,
+} from "@/features/services/components/service-metrics-skeleton";
+import { ServiceShellSkeleton } from "@/features/services/components/service-shell-skeleton";
 
 /**
  * Route-pending frames for m79. Each exported component names one real page
@@ -749,59 +674,6 @@ export function OverviewPageSkeleton() {
           rows={shape.rows}
         />
       )}
-    </PageFrame>
-  );
-}
-
-/**
- * The Billing page's pending frame (w4/707): each region down to Charges keeps
- * its ready card's structure and height for the current month at every width,
- * read from the workspace the shell already holds. Invoice history keeps its
- * ready table's header and row geometry for three invoices (w6/m625).
- */
-export function BillingPageSkeleton() {
-  const { t } = useTranslations();
-  return (
-    <PageFrame
-      pending="billing"
-      header={
-        <PageHeader
-          title={t("usage.pageTitle")}
-          description={t("usage.pageSubtitle")}
-          actions={<Skeleton className="h-8 w-44" />}
-        />
-      }
-      navigation={<UsageNavigation />}
-    >
-      <Region name="plan">
-        <PlanCardSkeleton />
-      </Region>
-      <Region name="payment-method">
-        <PaymentMethodCardSkeleton />
-      </Region>
-      <Region name="billing-email">
-        <BillingEmailCardSkeleton />
-      </Region>
-      <Region name="billing-info">
-        <BillingInfoCardSkeleton />
-      </Region>
-      <Region name="included-usage" className="space-y-6">
-        <IncludedUsageSkeleton />
-      </Region>
-      {/* The charge tree's categories and lines are the month's data: a
-          fixed frame, whose height the ready card does not keep. */}
-      <Region name="charges">
-        <CardSkeleton rows={7} />
-      </Region>
-      <Region name="agent-model">
-        <AgentModelCardSkeleton />
-      </Region>
-      <Region name="credit-balance">
-        <CreditBalanceCardSkeleton />
-      </Region>
-      <Region name="invoice-history">
-        <InvoiceHistoryCardSkeleton />
-      </Region>
     </PageFrame>
   );
 }
@@ -1681,180 +1553,6 @@ function EnvGroupsTableRowsSkeleton({ rows }: { rows: number }) {
   );
 }
 
-const ENV_GROUP_METADATA_LABELS = [
-  "envGroups.ownerLabel",
-  "envGroups.environmentLabel",
-  "envGroups.createdAtLabel",
-  "envGroups.updatedAtLabel",
-] as const;
-
-export function EnvGroupDetailContentSkeleton({
-  linkedServices,
-}: {
-  /** How many services the group links, when the browser already knows
-   *  (w1/214); one representative row otherwise. */
-  linkedServices?: number;
-}) {
-  const { t } = useTranslations();
-  const { canCreate } = useCapabilities();
-  return (
-    <PendingFrame route="env-group-detail" className="space-y-6">
-      {/* Ready Group Metadata: one row of four fields at `sm+`, stacked below. */}
-      <Region name="metadata">
-        <Card>
-          <CardHeader>
-            <CardTitle className="relative w-fit">
-              <ReservedText>{t("envGroups.metadataTitle")}</ReservedText>
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <dl className="grid gap-3 text-sm sm:grid-cols-4">
-              {ENV_GROUP_METADATA_LABELS.map((labelKey) => (
-                <div key={labelKey} className="min-w-0">
-                  <dt className="text-muted-foreground relative w-fit max-w-full text-xs font-medium">
-                    <ReservedText>{t(labelKey)}</ReservedText>
-                  </dt>
-                  <dd className="flex h-4 items-center font-mono text-xs">
-                    <Skeleton className="h-3 w-24 max-w-full" />
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          </CardContent>
-        </Card>
-      </Region>
-
-      {/* Ready Environment Variables card: Export + Edit actions and one row. */}
-      <Region name="environment-editor">
-        <Card>
-          <CardHeader className={ENV_CARD_HEADER_CLASS}>
-            <div>
-              <CardTitle className="relative w-fit max-w-full">
-                <ReservedText>{t("envGroups.varsTitle")}</ReservedText>
-              </CardTitle>
-              <CardDescription
-                className={cn(ENV_CARD_DESCRIPTION_CLASS, "relative w-fit")}
-              >
-                <ReservedText>{t("envGroups.varsDescription")}</ReservedText>
-              </CardDescription>
-            </div>
-            <CardAction className={ENV_CARD_ACTION_CLASS}>
-              <div className="flex flex-wrap gap-2 @2xl/page:justify-end">
-                <ReservedButton variant="outline" size="sm">
-                  <Download />
-                  {t("services.envExport")}
-                  <ChevronDown />
-                </ReservedButton>
-                <ReservedButton variant="outline" size="sm">
-                  <Pencil />
-                  {t("services.environmentEdit")}
-                </ReservedButton>
-              </div>
-            </CardAction>
-          </CardHeader>
-          <CardContent>
-            <EnvRowsSkeleton rows={1} />
-          </CardContent>
-        </Card>
-      </Region>
-
-      {/* Ready Secret Files card: empty-state footprint (common case; an
-          editable empty card starts directly in edit mode with Add secret
-          file and Upload files in the header, w35/006). */}
-      <Region name="secret-files">
-        <Card>
-          <CardHeader className={ENV_CARD_HEADER_CLASS}>
-            <div>
-              <CardTitle className="relative w-fit max-w-full">
-                <ReservedText>{t("envGroups.filesTitle")}</ReservedText>
-              </CardTitle>
-              <CardDescription
-                className={cn(ENV_CARD_DESCRIPTION_CLASS, "relative w-fit")}
-              >
-                <ReservedText>{t("envGroups.filesDescription")}</ReservedText>
-              </CardDescription>
-            </div>
-            {canCreate ? (
-              <CardAction className={ENV_CARD_ACTION_CLASS}>
-                <div className="flex flex-wrap gap-2 @2xl/page:justify-end">
-                  <ReservedButton variant="outline" size="sm">
-                    <FilePlus2 /> {t("services.secretFileAdd")}
-                  </ReservedButton>
-                  <ReservedButton variant="outline" size="sm">
-                    <FileUp /> {t("services.secretFileUpload")}
-                  </ReservedButton>
-                </div>
-              </CardAction>
-            ) : null}
-          </CardHeader>
-          <CardContent>
-            <div className="py-6 text-center">
-              <p className="relative mx-auto w-fit max-w-full font-medium">
-                <ReservedText>{t("envGroups.filesEmptyTitle")}</ReservedText>
-              </p>
-              <p className="text-muted-foreground relative mx-auto mt-1 w-fit max-w-full text-sm text-pretty max-md:text-base">
-                <ReservedText>{t("envGroups.filesEmptyBody")}</ReservedText>
-              </p>
-            </div>
-          </CardContent>
-        </Card>
-      </Region>
-
-      {/* Ready Linked Services card: description, picker + Link Service, then
-          the group's linked rows, or the empty state's box when it links
-          none (w1/214). */}
-      <Region name="linked-services">
-        <Card>
-          <CardHeader>
-            <CardTitle className="relative w-fit max-w-full">
-              <ReservedText>{t("envGroups.servicesTitle")}</ReservedText>
-            </CardTitle>
-            <CardDescription className="relative">
-              <ReservedText>{t("envGroups.servicesDescription")}</ReservedText>
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="relative inline-flex h-9 min-w-56 items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm whitespace-nowrap">
-                <ReservedText>{t("envGroups.selectService")}</ReservedText>
-                <ChevronDown className="invisible size-4 shrink-0" />
-              </span>
-              <ReservedButton variant="default" size="sm">
-                {t("envGroups.linkButton")}
-              </ReservedButton>
-            </div>
-            {linkedServices === 0 ? (
-              <div className="flex items-center gap-3 rounded-md border border-dashed p-4 text-sm">
-                <Skeleton className="size-5 shrink-0" />
-                <span className="relative min-w-0">
-                  <ReservedText>{t("envGroups.noLinkedServices")}</ReservedText>
-                </span>
-              </div>
-            ) : (
-              <LinkedServiceRowsSkeleton count={linkedServices ?? 1} />
-            )}
-          </CardContent>
-        </Card>
-      </Region>
-
-      {/* Ready footer buttons below Linked Services: Delete Env Group and
-          Clone Env Group (w35/007). */}
-      <Region name="footer-actions">
-        <div className="flex flex-wrap items-center gap-3">
-          <ReservedButton variant="destructive">
-            <Trash2 />
-            {t("envGroups.deleteConfirm")}
-          </ReservedButton>
-          <ReservedButton variant="outline">
-            <Copy />
-            {t("envGroups.cloneEnvGroupButton")}
-          </ReservedButton>
-        </div>
-      </Region>
-    </PendingFrame>
-  );
-}
-
 /** Integrations › Observability's pending frame: its heading and the Log Streams card. */
 export function ObservabilityPageSkeleton() {
   return (
@@ -2348,272 +2046,6 @@ export function ProjectMetricsViewPageSkeleton() {
   );
 }
 
-/** A datastore create page's frame, at `/new/…` or an environment's URL. */
-interface DatastoreCreateFrameProps {
-  /** The URL names the environment, so the form opens with it chosen. */
-  environmentChosen?: boolean;
-}
-
-/**
- * A datastore form's Project row, left out where the form leaves it out: for a
- * workspace's first resource (w1/m686), unless its environment is chosen.
- */
-function ProjectRowSkeleton({ environmentChosen }: DatastoreCreateFrameProps) {
-  const { t } = useTranslations();
-  const first = useFirstResource();
-  if (first && !environmentChosen) return null;
-  return (
-    <Region name="project-environment">
-      <CreateFieldSkeleton
-        label={t("environments.assignmentTitle")}
-        description={t("environments.assignmentDescription")}
-        optional
-      >
-        <ProjectSelectsSkeleton />
-      </CreateFieldSkeleton>
-    </Region>
-  );
-}
-
-/**
- * Whether the plan a datastore form preselects, the catalog's first, is Free:
- * assumed while the loader's catalog read has not landed, as the form assumes
- * it while its catalog loads.
- */
-function preselectsFree(plans: readonly { id: string; name: string }[]) {
-  const plan = plans.at(0);
-  return plan == null || isFreeDatastorePlan(plan.id, plan.name);
-}
-
-export function KeyValueCreatePageSkeleton({
-  environmentChosen,
-}: DatastoreCreateFrameProps) {
-  const { t } = useTranslations();
-  // The loader's catalog read, once it lands (w1/182).
-  const plans = useCachedKeyValuePlans();
-  const free = preselectsFree(plans);
-  return (
-    <PageFrame
-      pending="keyvalue-create"
-      width="standard"
-      header={
-        <PageHeader
-          title={t("keyvalue.createTitle")}
-          description={t("keyvalue.createDescription")}
-        />
-      }
-      footer={
-        <Region name="actions">
-          <CreateActionBarSkeleton
-            submitLabel={t("keyvalue.createSubmit")}
-            cancelLabel={t("keyvalue.createCancel")}
-            summary={<PlanSummary plan={plans.at(0)} loading reserved />}
-            blocked={t("common.createBlockedName")}
-          />
-        </Region>
-      }
-    >
-      <Region name="keyvalue-form" className="space-y-8">
-        <Region name="name">
-          <CreateFieldSkeleton
-            label={t("keyvalue.fieldName")}
-            description={t("keyvalue.fieldNameDescription")}
-          />
-        </Region>
-        <ProjectRowSkeleton environmentChosen={environmentChosen} />
-        <Region name="data-center">
-          <CreateDataCenterFieldSkeleton />
-        </Region>
-        <Region name="memory-policy">
-          <CreateFieldSkeleton
-            label={t("keyvalue.fieldMaxmemoryPolicy")}
-            description={t("keyvalue.fieldMaxmemoryPolicyHint")}
-          />
-        </Region>
-        {/* Free, the preselected plan, locks persistence at Off and carries
-            Render's note under the list (w4/m726). */}
-        <Region name="persistence">
-          <CreateFieldSkeleton
-            label={t("keyvalue.fieldPersistenceMode")}
-            description={t(
-              free
-                ? "keyvalue.persistenceFreeHint"
-                : "keyvalue.fieldPersistenceModeHint",
-            )}
-          />
-        </Region>
-        <Region name="plan-picker">
-          <CreateFieldSkeleton
-            label={t("keyvalue.fieldPlan")}
-            description={t("keyvalue.fieldPlanDescription")}
-          >
-            {/* Each row's specs, connection limit and price wrap onto a
-                second line at 390 px: reserved once the catalog is read. */}
-            <PlanTierSlots
-              count={KEY_VALUE_PLAN_SLOTS}
-              connections
-              collapsedCount={CREATE_PLAN_ROWS}
-              tiers={plans}
-            />
-            {free ? <FreePlanNote note={t("keyvalue.freePlanNote")} /> : null}
-          </CreateFieldSkeleton>
-        </Region>
-        <Region name="public-access">
-          <CreateFieldSkeleton
-            label={t("keyvalue.fieldPublic")}
-            description={t("keyvalue.fieldPublicHint")}
-          >
-            <SwitchSkeleton />
-          </CreateFieldSkeleton>
-        </Region>
-      </Region>
-    </PageFrame>
-  );
-}
-
-export function DatabaseCreatePageSkeleton({
-  environmentChosen,
-}: DatastoreCreateFrameProps) {
-  const { t } = useTranslations();
-  // The loader's catalog read, once it lands (w1/182): the form preselects
-  // its first plan, whose disk and high availability decide two rows.
-  const plans = useCachedDatabasePlans();
-  const plan = plans.at(0);
-  return (
-    <PageFrame
-      pending="database-create"
-      width="standard"
-      header={
-        <PageHeader
-          title={t("databases.createTitle")}
-          description={t("databases.createDescription")}
-        />
-      }
-      footer={
-        <Region name="actions">
-          <CreateActionBarSkeleton
-            submitLabel={t("databases.createSubmit")}
-            cancelLabel={t("databases.createCancel")}
-            summary={<PlanSummary plan={plan} loading reserved />}
-            blocked={t("common.createBlockedName")}
-          />
-        </Region>
-      }
-    >
-      <Region name="database-form" className="space-y-8">
-        <Region name="name">
-          <CreateFieldSkeleton
-            label={t("databases.fieldName")}
-            description={t("databases.fieldNameDescription")}
-          />
-        </Region>
-        <ProjectRowSkeleton environmentChosen={environmentChosen} />
-        <Region name="physical-names" className="space-y-8">
-          <CreateFieldSkeleton
-            label={t("databases.fieldDatabaseName")}
-            description={t("databases.fieldDatabaseNameDescription")}
-            optional
-          />
-          <CreateFieldSkeleton
-            label={t("databases.fieldDatabaseUser")}
-            description={t("databases.fieldDatabaseUserDescription")}
-            optional
-          />
-        </Region>
-        <Region name="data-center">
-          <CreateDataCenterFieldSkeleton />
-        </Region>
-        <Region name="version">
-          <CreateFieldSkeleton
-            label={t("databases.fieldVersion")}
-            description={t("databases.fieldVersionDescription")}
-          />
-        </Region>
-        {/* Render's Datadog API Key and Datadog Region follow the version
-            (w6/m1098). */}
-        <Region name="datadog" className="space-y-8">
-          <CreateFieldSkeleton
-            label={t("databases.datadogKeyLabel")}
-            description={t("databases.datadogKeyHelp")}
-            optional
-          />
-          <CreateFieldSkeleton
-            label={t("databases.datadogSiteLabel")}
-            description={t("databases.datadogSiteHelp")}
-            optional
-          />
-        </Region>
-        <Region name="plan-picker">
-          <CreateFieldSkeleton
-            label={t("databases.fieldPlan")}
-            description={t("databases.fieldPlanDescription")}
-          >
-            {preselectsFree(plans) ? (
-              <FreePlanNote note={t("databases.planPickerFree")} />
-            ) : null}
-            <PlanTierSlots
-              count={POSTGRES_PLAN_SLOTS}
-              collapsedCount={CREATE_PLAN_ROWS}
-              tiers={plans}
-            />
-          </CreateFieldSkeleton>
-        </Region>
-        <Region name="storage">
-          <CreateFieldSkeleton
-            label={t("databases.fieldDisk")}
-            description={t("databases.fieldDiskDescription")}
-          >
-            {/* A fixed disk (Free's) is a sentence that wraps at 390 px;
-                any other plan's is the size input. */}
-            {plan && planStorageFixed(plan) ? (
-              <FixedDiskNote>
-                <span className="relative">
-                  <ReservedText>
-                    {t("databases.fieldDiskFixed", { size: plan.storageGB })}
-                  </ReservedText>
-                </span>
-              </FixedDiskNote>
-            ) : (
-              <Skeleton className={cn(CREATE_INPUT_CLASS, "w-40 rounded-md")} />
-            )}
-          </CreateFieldSkeleton>
-        </Region>
-        <Region name="high-availability">
-          <CreateFieldSkeleton
-            label={t("databases.fieldHighAvailability")}
-            description={t("databases.fieldHighAvailabilityHint")}
-          >
-            <SwitchSkeleton />
-            {plan == null ? (
-              // The plan decides whether a reason follows: hold its line, as
-              // the form does until the catalog loads.
-              <span aria-hidden className="flex h-5 items-center">
-                <Skeleton className="h-3.5 w-3/4" />
-              </span>
-            ) : plan.supportsHighAvailability ? null : (
-              <p className="relative text-sm">
-                <ReservedText>
-                  {t("databases.fieldHighAvailabilityPlanUnsupported", {
-                    name: plan.name,
-                  })}
-                </ReservedText>
-              </p>
-            )}
-          </CreateFieldSkeleton>
-        </Region>
-        <Region name="public-access">
-          <CreateFieldSkeleton
-            label={t("databases.fieldPublic")}
-            description={t("databases.fieldPublicHint")}
-          >
-            <SwitchSkeleton />
-          </CreateFieldSkeleton>
-        </Region>
-      </Region>
-    </PageFrame>
-  );
-}
-
 export function WorkspaceCreatePageSkeleton() {
   const { t } = useTranslations();
   return (
@@ -2651,117 +2083,6 @@ export function WorkspaceCreatePageSkeleton() {
           <Skeleton className="h-9 w-24" />
         </Region>
       </div>
-    </PageFrame>
-  );
-}
-
-/** Workspace Settings' sections while the page or its workspace loads: the
- *  route's pending frame and the page's own inline skeleton draw this one
- *  body, so the two cannot drift apart. */
-export function WorkspaceSettingsSkeletonSections({
-  sections,
-}: {
-  sections: WorkspaceSettingsPendingSections;
-}) {
-  // A known non-admin's cards are drawn as the ready page draws them for
-  // that caller (w7/094); an admin and an unknown role keep the Admin's.
-  const canManage = sections.canManage ?? true;
-  const readOnly = sections.canManage === false;
-  return (
-    <>
-      <Region name="general">
-        <WorkspaceDetailsCardSkeleton planOwner={sections.planOwner} />
-      </Region>
-      {sections.privacy ? (
-        <Region name="privacy">
-          <WorkspacePrivacyCardSkeleton />
-        </Region>
-      ) : null}
-      {sections.buildPipeline ? (
-        <Region name="build-pipeline">
-          <BuildPipelineCardSkeleton />
-        </Region>
-      ) : null}
-      {/* Overlapping Deploy Policy (w4/653): every member reads it. */}
-      <Region name="overlapping-deploy-policy">
-        <OverlappingDeployPolicyCardSkeleton canManage={canManage} />
-      </Region>
-      {/* Two-factor authentication (w22/m402) and Google login (w7/m465):
-          every member sees both cards. */}
-      <Region name="two-factor">
-        <WorkspaceLoginRequirementCardSkeleton
-          requirement="twoFactor"
-          status={sections.loginRequirementStatus?.twoFactor}
-          belowPro={sections.belowPro}
-          organization={sections.organization}
-          notice={sections.loginRequirementNotice.twoFactor}
-        />
-      </Region>
-      <Region name="google-login">
-        <WorkspaceLoginRequirementCardSkeleton
-          requirement="googleLogin"
-          status={sections.loginRequirementStatus?.googleLogin}
-          belowPro={sections.belowPro}
-          organization={sections.organization}
-          organizationLoginMethods={sections.organizationLoginMethods}
-          notice={sections.loginRequirementNotice.googleLogin}
-        />
-      </Region>
-      <Region name="team">
-        <TeamPanelSkeleton
-          canManage={canManage}
-          hobbyWall={sections.belowPro}
-        />
-      </Region>
-      <Region name="notifications" className="space-y-6">
-        <WorkspaceNotificationsCardSkeleton readOnly={readOnly} />
-        <NotificationOverridesCardSkeleton />
-      </Region>
-      <Region name="agents" className="space-y-6">
-        <AgentEnvironmentCardSkeleton
-          readOnly={readOnly}
-          billingDenied={sections.billingDenied}
-        />
-        <AgentSecretsCardSkeleton canManage={sections.canManage} />
-        <AgentRepoEnvironmentsCardSkeleton canManage={sections.canManage} />
-        <AgentSkillsCardSkeleton canManage={sections.canManage} />
-      </Region>
-      <Region name="registry-credentials">
-        <RegistryCredentialsPanelSkeleton />
-      </Region>
-      {sections.auditLogs ? (
-        <Region name="audit-logs">
-          <AuditLogPanelSkeleton />
-        </Region>
-      ) : null}
-      <Region name="danger-zone">
-        <DeleteWorkspaceCardSkeleton workspaceName={sections.workspaceName} />
-      </Region>
-    </>
-  );
-}
-
-export function WorkspaceSettingsPageSkeleton() {
-  const { t } = useTranslations();
-  const sections = useWorkspaceSettingsSkeletonSections();
-  return (
-    <PageFrame
-      pending="workspace-settings"
-      header={
-        <PageHeader
-          title={t("workspaces.settingsTitle")}
-          description={t("workspaces.settingsDescription")}
-        />
-      }
-      navigation={
-        <WorkspaceSettingsNavigation
-          showAuditLogs={sections.auditLogs}
-          showBuildPipeline={sections.buildPipeline}
-          showPrivacy={sections.privacy}
-        />
-      }
-    >
-      <WorkspaceSettingsSkeletonSections sections={sections} />
     </PageFrame>
   );
 }
@@ -3439,362 +2760,6 @@ export function ServiceLogsBodySkeleton({
   );
 }
 
-// A ready control's touch rule (style.css): below lg or on a coarse pointer a
-// select, button or input in the service layout's touch region is at least
-// 44 px tall, and a segmented control's tabs grow to 44 px (the Application
-// card's own TOUCH_SEGMENTS_CLASS).
-const TOUCH_MIN_HEIGHT = "max-lg:min-h-11 pointer-coarse:min-h-11";
-
-/**
- * A ready `Select` trigger's box (`size="sm"`: 32 px, 44 px under the touch
- * rule) around its label, value and chevron laid out invisibly, so it is as
- * wide as the ready one in every language and wraps where it does (w3/124).
- */
-function ReservedSelect({
-  label,
-  value,
-  className,
-}: {
-  label: string;
-  value: string;
-  /** The ready trigger's own width and flex classes. */
-  className?: string;
-}) {
-  return (
-    <span
-      className={cn(
-        "relative flex h-8 w-fit items-center justify-between gap-2 rounded-md border border-transparent px-3 py-2 text-sm whitespace-nowrap",
-        TOUCH_MIN_HEIGHT,
-        className,
-      )}
-    >
-      <span className="invisible">{label}</span>
-      <span className="invisible">{value}</span>
-      <span className="size-4 shrink-0" />
-      <SkeletonSpan />
-    </span>
-  );
-}
-
-/**
- * A ready segmented control (`TabsList` of `TabsTrigger`s) as one bar: its
- * 3 px padding around each tab's label laid out invisibly, 36 px tall, and
- * 50 px where the touch rule grows each tab to 44 px (w3/124).
- */
-function ReservedSegments({ labels }: { labels: readonly string[] }) {
-  return (
-    <span className="relative inline-flex h-9 w-fit items-center rounded-lg p-[3px] max-lg:h-auto pointer-coarse:h-auto">
-      {labels.map((label) => (
-        <span
-          key={label}
-          className={cn(
-            "invisible inline-flex h-[calc(100%-1px)] items-center justify-center border border-transparent px-2 py-1 text-sm font-medium whitespace-nowrap",
-            TOUCH_MIN_HEIGHT,
-          )}
-        >
-          {label}
-        </span>
-      ))}
-      <SkeletonSpan className="rounded-lg" />
-    </span>
-  );
-}
-
-/**
- * One chart section of a service metrics card, on MetricSection's geometry:
- * the title row (the section's title laid out invisibly, so it wraps with the
- * row's controls where the ready one does), 8 px under it the empty 24 px
- * event lane, and the plot at the chart's own ratio (w4/446, w3/124).
- */
-function MetricSectionSkeleton({
-  title,
-  extra,
-}: {
-  title: string;
-  /** The row's controls and figures, beside the title. */
-  extra?: React.ReactNode;
-}) {
-  return (
-    <div>
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-        <div className="relative text-sm font-medium [overflow-wrap:normal]">
-          <ReservedText>{title}</ReservedText>
-        </div>
-        {extra}
-      </div>
-      <div className="h-6" />
-      <Skeleton className="w-full" style={CHART_FRAME_STYLE} />
-    </div>
-  );
-}
-
-/**
- * ApplicationMetricsCard's frame (w3/124): the title alone on its row, then
- * the instance filter and the two segmented controls wrapping under it, and
- * Memory, CPU and Total Instances, each with its limit and latest figure.
- */
-function ApplicationMetricsCardSkeleton({
-  instanceFilter,
-}: {
-  /** The service runs instances, so the card draws its instance filter. */
-  instanceFilter: boolean;
-}) {
-  const { t } = useTranslations();
-  const figure = <Skeleton className="h-4 w-32" />;
-  return (
-    <Card>
-      <CardHeader className="flex-row flex-wrap items-center justify-between gap-3">
-        <Skeleton className="h-4 w-40" />
-        <div className="flex flex-wrap items-center gap-2">
-          {instanceFilter ? (
-            <Skeleton className={cn("h-9 w-36", TOUCH_TARGET_HEIGHT)} />
-          ) : null}
-          <ReservedSegments
-            labels={[
-              t("metrics.aggregateRaw"),
-              t("metrics.aggregateMin"),
-              t("metrics.aggregateMax"),
-              t("metrics.aggregateAvg"),
-            ]}
-          />
-          <ReservedSegments
-            labels={[t("metrics.filterPercentage"), t("metrics.filterTotal")]}
-          />
-        </div>
-      </CardHeader>
-      <CardContent className="space-y-6">
-        <MetricSectionSkeleton title={t("metrics.memory")} extra={figure} />
-        <MetricSectionSkeleton title={t("metrics.cpu")} extra={figure} />
-        <MetricSectionSkeleton
-          title={t("metrics.totalInstances")}
-          extra={figure}
-        />
-      </CardContent>
-    </Card>
-  );
-}
-
-/**
- * NetworkMetricsCard's frame (w3/124): its title, and for a paid web service
- * the subtitle, the Status Code, Host and Path filters, Total Requests (its
- * count and Group by) and Response Times (its Percentile). Every type has
- * Outbound Bandwidth and the month-to-date line under it (w4/613, w3/103,
- * w4/m728, w4/766).
- */
-function NetworkMetricsCardSkeleton({
-  servesRequests,
-}: {
-  servesRequests: boolean;
-}) {
-  const { t } = useTranslations();
-  return (
-    <Card>
-      <CardHeader className="flex-row items-start justify-between gap-2">
-        <div className="space-y-1.5">
-          <Skeleton className="h-4 w-32" />
-          {servesRequests ? (
-            <CardDescription className="relative">
-              <ReservedText>{t("metrics.networkDescription")}</ReservedText>
-            </CardDescription>
-          ) : null}
-        </div>
-        {servesRequests ? (
-          // The two selects share a phone's line and the path field takes the
-          // next; below 24rem each takes its own.
-          <div className="flex flex-wrap items-center gap-2">
-            <ReservedSelect
-              label={t("metrics.statusCode")}
-              value={t("metrics.statusCodeAll")}
-              className="min-w-36 max-sm:min-w-0 max-sm:flex-1 max-[24rem]:basis-full"
-            />
-            <ReservedSelect
-              label={t("metrics.host")}
-              value={t("metrics.hostAll")}
-              className="max-w-72 min-w-36 max-sm:min-w-0 max-sm:flex-1 max-[24rem]:basis-full"
-            />
-            <Skeleton
-              className={cn("h-8 w-40 max-sm:basis-full", TOUCH_TARGET_HEIGHT)}
-            />
-          </div>
-        ) : null}
-      </CardHeader>
-      <CardContent className="space-y-6">
-        {servesRequests ? (
-          <>
-            <MetricSectionSkeleton
-              title={t("metrics.totalRequests")}
-              extra={
-                <div className="flex flex-wrap items-center gap-2">
-                  <Skeleton className="h-4 w-20" />
-                  <ReservedSelect
-                    label={t("metrics.groupBy")}
-                    value={t("metrics.groupByAllRequests")}
-                    className="min-w-40"
-                  />
-                </div>
-              }
-            />
-            <MetricSectionSkeleton
-              title={t("metrics.responseTimes")}
-              extra={
-                <ReservedSelect
-                  label={t("metrics.percentile")}
-                  value="p90"
-                  className="min-w-36"
-                />
-              }
-            />
-          </>
-        ) : null}
-        <MetricSectionSkeleton title={t("metrics.outboundBandwidth")} />
-        <MonthToDateUsageSkeleton />
-      </CardContent>
-    </Card>
-  );
-}
-
-export function ServiceMetricsSkeleton({
-  staticSite = false,
-  servesRequests = true,
-  cronJob = false,
-  runsInstances = true,
-  freeServiceId,
-}: {
-  /** A static site's page: Outbound Bandwidth alone, with no Application
-   *  card and no request charts (w5/m48, w4/766). */
-  staticSite?: boolean;
-  /** False for a worker, cron job or private service: its Network card is
-   *  Outbound Bandwidth alone, with no request controls (w4/613). */
-  servesRequests?: boolean;
-  /** A cron job's page: the range picker and Outbound Bandwidth alone, with
-   *  no event controls and no Application card (w3/103). */
-  cronJob?: boolean;
-  /** False while the service is suspended or asleep: its Application card
-   *  has no instance filter (w3/124). */
-  runsInstances?: boolean;
-  /** A Free service's id (w4/m728): its page is Outbound Bandwidth alone and
-   *  then the greyed Application Metrics card, which needs no data, so the
-   *  frame draws it as it is. */
-  freeServiceId?: string;
-}) {
-  return (
-    <PendingFrame
-      route={staticSite ? "static-metrics" : "service-metrics"}
-      className="space-y-6"
-    >
-      {staticSite ? null : <MetricsStreamBannerSkeleton />}
-      {cronJob ? (
-        <Region name="metrics-filters" className="flex items-center">
-          <Skeleton className="h-8 w-40 max-lg:h-11 pointer-coarse:h-11" />
-        </Region>
-      ) : (
-        // MetricsFilters' row (w37/020): the range select on the left and
-        // Render's events picker (icon-only on phones) + timeline toggle on the
-        // right, each 44 px tall below lg or on a coarse pointer.
-        <Region
-          name="metrics-filters"
-          className="flex flex-wrap items-center gap-3 max-sm:flex-nowrap max-sm:gap-2"
-        >
-          <Skeleton className="h-8 w-40 max-lg:h-11 pointer-coarse:h-11 max-sm:w-auto max-sm:flex-1" />
-          <div className="ml-auto flex shrink-0 items-center gap-3 max-sm:gap-2">
-            <Skeleton className="h-8 w-36 max-lg:h-11 pointer-coarse:h-11 max-sm:size-11" />
-            <Skeleton className="h-8 w-[38px] max-lg:size-11 pointer-coarse:size-11" />
-          </div>
-        </Region>
-      )}
-      {!staticSite && !cronJob && !freeServiceId ? (
-        <Region name="application-metrics">
-          <ApplicationMetricsCardSkeleton instanceFilter={runsInstances} />
-        </Region>
-      ) : null}
-      <Region name="network-metrics">
-        <NetworkMetricsCardSkeleton
-          servesRequests={
-            servesRequests && !staticSite && !cronJob && !freeServiceId
-          }
-        />
-      </Region>
-      {freeServiceId ? (
-        // Inert, as every ready control a frame draws: its links wait for
-        // the page.
-        <Region name="free-application-metrics" inert>
-          <FreeApplicationMetricsCard serviceId={freeServiceId} />
-        </Region>
-      ) : null}
-    </PendingFrame>
-  );
-}
-
-export function ServiceEnvironmentSkeleton() {
-  const { t } = useTranslations();
-  const cached = useCachedEnvironmentFrame("serviceId");
-  return (
-    <PendingFrame route="service-environment" className="space-y-6">
-      {/* The tab's name is the layout's heading; this is its description,
-          laid out invisibly so it wraps where the ready one does (w1/211). */}
-      <Region
-        name="page-header"
-        className={cn("relative", SERVICE_TAB_DESCRIPTION_CLASS)}
-      >
-        <ReservedText>
-          {t(environmentPageDescription(cached.serviceType))}
-        </ReservedText>
-      </Region>
-      <Region name="environment-editor" className="space-y-6">
-        {/* Variables, then Secret Files, as the loaded cards lay them out,
-            each with the service's own rows when an earlier visit left them
-            in the cache, and the Secret Files card this service has
-            (w1/211). */}
-        <EnvironmentCardsSkeleton
-          counts={cached}
-          envDescription={t("services.envDescription")}
-          secretFilesDescription={t(
-            SECRET_FILES_DESCRIPTION[cached.secretFilesAccess ?? "default"],
-          )}
-        />
-      </Region>
-      <Region name="environment-groups">
-        <Card>
-          {/* The ready card's header, its copy laid out in this language,
-              and Create environment group. */}
-          <CardHeader className={ENV_CARD_HEADER_CLASS}>
-            <div>
-              <CardTitle as="h3" className="relative w-fit max-w-full">
-                <ReservedText>
-                  {t("services.envGroupsLinkedTitle")}
-                </ReservedText>
-              </CardTitle>
-              <CardDescription
-                className={cn(ENV_CARD_DESCRIPTION_CLASS, "relative w-fit")}
-              >
-                <ReservedText>
-                  {t("services.envGroupsDescription")}
-                </ReservedText>
-              </CardDescription>
-            </div>
-            <CardAction
-              className={cn(ENV_CARD_ACTION_CLASS, "justify-self-start")}
-            >
-              <ReservedButton
-                variant="outline"
-                size="sm"
-                className={TOUCH_TARGET_HEIGHT}
-              >
-                <Plus />
-                {t("services.envCreateEnvGroup")}
-              </ReservedButton>
-            </CardAction>
-          </CardHeader>
-          {/* The card draws the same lists while its groups load (w1/210). */}
-          <CardContent>
-            <EnvGroupsListSkeleton />
-          </CardContent>
-        </Card>
-      </Region>
-    </PendingFrame>
-  );
-}
-
 // A service whose Settings page is not known yet (its parent is still loading):
 // the common shapes, a repo-backed web service and a static site. Every
 // service has a data center (ADR128), so General reserves that row too; only
@@ -3964,13 +2929,11 @@ export function ServiceDiskSkeleton({
   const { t } = useTranslations();
   return (
     <PendingFrame route="service-disk" className="space-y-6">
-      {/* The page's own line, laid out invisibly, so it wraps where the
-          ready one does: on Free it is all the page has. */}
-      <Region
-        name="disk-description"
-        className={cn("relative", SERVICE_TAB_DESCRIPTION_CLASS)}
-      >
-        <ReservedText>{t("services.diskDescription")}</ReservedText>
+      {/* On Free it is all the page has. */}
+      <Region name="disk-description">
+        <ServiceTabDescriptionSkeleton>
+          {t("services.diskDescription")}
+        </ServiceTabDescriptionSkeleton>
       </Region>
       {upgrade ? null : (
         <Region name="disk-card">
@@ -4004,169 +2967,6 @@ export function ServiceJobsSkeleton() {
         </div>
       </Region>
     </PendingFrame>
-  );
-}
-
-/**
- * A service's Shell page: its description, then what the page will draw for
- * this service (w3/124): the Web Shell, its header's line still a bar
- * (w1/198) or, before the first release goes live, refused (w1/201),
- * Render's sample terminal on Free (w1/m693), or the one "Shell access isn't
- * available" card a suspended or shell-less service lands on.
- * Unknown access draws the terminal, maximized when the URL says
- * `?mode=maximize` (w1/m763).
- */
-export function ServiceShellSkeleton({
-  access = null,
-  maximized = false,
-}: {
-  access?: ShellAccess | null;
-  maximized?: boolean;
-}) {
-  const { t } = useTranslations();
-  return (
-    <PendingFrame route="service-shell" className="space-y-6">
-      {/* The tab's name is the layout's heading; this is its description. */}
-      <Region
-        name="page-header"
-        className={cn("relative", SERVICE_TAB_DESCRIPTION_CLASS)}
-      >
-        <ReservedText>{t("services.shellDescription")}</ReservedText>
-      </Region>
-      <ServiceShellCardsSkeleton access={access} maximized={maximized} />
-    </PendingFrame>
-  );
-}
-
-/**
- * ServiceShellPage's cards on their ready geometry (w3/124): the copy is laid
- * out invisibly, so each description wraps where the ready one does, and the
- * unavailable card keeps the ready card's reading measure (`max-w-3xl`). The
- * Web Shell opens with the page's own header and Render's placeholder bar for
- * its line (w1/198), as the page does until the shell decision and the
- * caller's SSH keys answer, over Render's frame (w1/250). The terminal's box
- * is measured by the page's rule, under a disabled Maximize and Render's
- * divider (w1/235), or over the whole window under a disabled Minimize
- * (w1/m763), and shows Render's starting spinner, whose clock the page's
- * carries on (w1/203). Before the service's first release goes live, the
- * shell decision can only refuse, so the Shell is the page's refused one, in
- * the page whatever the URL's `mode`: the line's sentence, the empty picker
- * row and the refusal's box (w1/201).
- */
-export function ServiceShellCardsSkeleton({
-  access = null,
-  maximized = false,
-}: {
-  access?: ShellAccess | null;
-  maximized?: boolean;
-}) {
-  const { t } = useTranslations();
-  if (access && !access.eligible && access.upgrade) {
-    // A Free service's sample terminal, in the box the page draws under its
-    // upgrade dialog (w1/m693), Render's 300 px. The dialog floats over the
-    // page, so the frame leaves it out.
-    return (
-      <Region name="sample-terminal">
-        <ShellFrame size="sample">
-          <Skeleton className="absolute inset-2 bg-zinc-800" />
-        </ShellFrame>
-      </Region>
-    );
-  }
-  if (access && !access.eligible) {
-    // The ready card names the remedy a suspended service has, and otherwise
-    // the general reason and the SSH keys link.
-    const remedy = access.remedy.action ? access.remedy : null;
-    return (
-      <Region name="ssh-connection">
-        <Card className="max-w-3xl">
-          <CardHeader>
-            <Skeleton className="h-4 w-52" />
-            <CardDescription className="relative">
-              <ReservedText>
-                {t(remedy ? remedy.reason : "services.shellUnavailableBody")}
-              </ReservedText>
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <ReservedButton variant="outline" size="sm" data-touch-spacer>
-              {remedy?.action ? (
-                t(remedy.action.label)
-              ) : (
-                <>
-                  <KeyRound />
-                  {t("services.shellManageKeys")}
-                </>
-              )}
-            </ReservedButton>
-          </CardContent>
-        </Card>
-      </Region>
-    );
-  }
-  const reason = access?.unreleased
-    ? access.cron
-      ? "services.shellHeaderCronRedeploy"
-      : "services.shellHeaderRedeploy"
-    : access?.offline
-      ? "services.shellHeaderOffline"
-      : null;
-  const header = (
-    <ShellHeader>
-      {reason ? (
-        <ShellReasonLine reason={reason}>
-          <div className="relative">
-            <ReservedText>{t("services.shellHeaderWithoutSsh")}</ReservedText>
-          </div>
-        </ShellReasonLine>
-      ) : (
-        <ShellLinePending />
-      )}
-    </ShellHeader>
-  );
-  if (access?.unreleased) {
-    return (
-      <Region name="web-terminal">
-        {header}
-        <ShellRefusalPanel />
-      </Region>
-    );
-  }
-  return (
-    <Region name="web-terminal">
-      {header}
-      <ShellWindow
-        controls={
-          // Render's frame draws the picker alone: its words are inside the
-          // button (w1/199).
-          <>
-            <Skeleton
-              className={cn("h-8 w-[220px] min-w-0", TOUCH_TARGET_HEIGHT)}
-            />
-            {maximized ? null : (
-              <MaximizeButton
-                surface="shell"
-                maximized={false}
-                disabled
-                className="ml-auto"
-              />
-            )}
-          </>
-        }
-      >
-        {/* The terminal's box as it starts, with Render's spinner and
-            "Connecting…" at its first cell and no status bar, as the page
-            draws it until the shell writes (w1/203). */}
-        <ShellOverlay
-          maximized={maximized}
-          minimize={<MaximizeButton surface="shell" maximized disabled />}
-        >
-          <ShellFrame size={maximized ? "maximized" : "page"}>
-            <ShellStarting />
-          </ShellFrame>
-        </ShellOverlay>
-      </ShellWindow>
-    </Region>
   );
 }
 
@@ -4813,8 +3613,7 @@ function DatastoreNetworkMetricsCardSkeleton() {
         <CardTitle>{t("metrics.networkTitle")}</CardTitle>
       </CardHeader>
       <CardContent className="space-y-6">
-        <MetricSectionSkeleton title={t("metrics.outboundBandwidth")} />
-        <MonthToDateUsageSkeleton />
+        <OutboundBandwidthSkeleton />
       </CardContent>
     </Card>
   );
@@ -5013,13 +3812,12 @@ export function ServiceRouteContentSkeleton({
     case "metrics":
       return (
         <ServiceMetricsSkeleton
-          staticSite={base === "/static"}
-          servesRequests={showsRequestMetrics(
-            serviceType == null ? null : { type: serviceType },
-          )}
-          cronJob={serviceType != null && isCronType(serviceType)}
+          service={{
+            type: base === "/static" ? "static_site" : serviceType,
+            plan: freeServiceId ? "free" : null,
+          }}
+          serviceId={freeServiceId}
           runsInstances={runsInstances ?? true}
-          freeServiceId={freeServiceId}
         />
       );
     case "compute":

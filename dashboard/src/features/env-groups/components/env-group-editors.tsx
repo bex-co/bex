@@ -12,6 +12,7 @@ import {
   useRevealEnvGroupSecretFile,
   useRevealEnvGroupVar,
 } from "@/features/env-groups/hooks/use-env-group-mutations";
+import { envGroupEditorCopy } from "@/features/env-groups/lib/editor-copy";
 import type { EnvGroupView } from "@/features/env-groups/types";
 
 export function EnvGroupEditors({
@@ -65,16 +66,7 @@ export function EnvGroupEditors({
       // (w1/m701).
       oidcRecommendation="show"
       saving={patch.saving}
-      copy={{
-        envTitle: t("envGroups.varsTitle"),
-        envDescription: t("envGroups.varsDescription"),
-        envEmptyTitle: t("envGroups.varsEmptyTitle"),
-        envEmptyBody: t("envGroups.varsEmptyBody"),
-        secretFilesTitle: t("envGroups.filesTitle"),
-        secretFilesDescription: t("envGroups.filesDescription"),
-        secretFilesEmptyTitle: t("envGroups.filesEmptyTitle"),
-        secretFilesEmptyBody: t("envGroups.filesEmptyBody"),
-      }}
+      copy={envGroupEditorCopy(t)}
       save={(environmentPatch, choice, baseRevision) =>
         patch.save(
           environmentPatch,

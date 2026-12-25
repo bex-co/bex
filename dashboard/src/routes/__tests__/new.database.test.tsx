@@ -12,6 +12,9 @@ import {
   createMemoryHistory,
 } from "@tanstack/react-router";
 import { NewDatabasePage } from "@/features/databases/pages/new-database-page";
+import { DatabaseCreatePageSkeleton } from "@/common/components/datastore-create-skeletons";
+import { expectSameSections } from "@/test/page-sections";
+import { useFirstResource } from "@/features/projects/hooks/use-first-resource";
 import type { DatabaseInstanceTypeView } from "@/features/databases/types";
 import type { UseCreateDatabaseResult } from "@/features/databases/hooks/use-create-database";
 import {
@@ -762,5 +765,60 @@ describe("NewDatabasePage's Free note (w4/m727)", () => {
     renderPage();
     await screen.findByRole("radiogroup");
     expect(screen.queryByText(NOTE)).toBeNull();
+  });
+});
+
+// w27/m1141: the page and its frame draw one list of fields, at `/new/…` and
+// at an environment's URL.
+describe("the New Postgres page and its loading frame", () => {
+  const FIELDS = [
+    "name",
+    "project-environment",
+    "database-name",
+    "database-user",
+    "data-center",
+    "version",
+    "datadog-key",
+    "datadog-region",
+    "plan-picker",
+    "storage",
+    "high-availability",
+    "public-access",
+  ];
+
+  const drawBoth = async (inEnvironment: boolean) => {
+    const page = renderPage(
+      inEnvironment
+        ? { initialProjectId: "prj-1", initialEnvironmentId: "env-1" }
+        : {},
+    );
+    await screen.findByRole("heading", { level: 1 });
+    const frame = render(
+      <ApolloProvider client={client}>
+        <DatabaseCreatePageSkeleton environmentChosen={inEnvironment} />
+      </ApolloProvider>,
+    );
+    // The page, without the app shell around it.
+    const own = page.container.querySelector("[data-page-scroll]")!;
+    return expectSameSections(own, frame.container);
+  };
+
+  it.each([
+    ["at its own URL", false, false, FIELDS],
+    [
+      "for a workspace's first resource",
+      false,
+      true,
+      FIELDS.filter((field) => field !== "project-environment"),
+    ],
+    ["at an environment's URL", true, false, FIELDS],
+    ["for the first resource at an environment's URL", true, true, FIELDS],
+  ])("draw the same fields %s", async (_, inEnvironment, first, fields) => {
+    vi.mocked(useFirstResource).mockReturnValue(first);
+    expect(await drawBoth(inEnvironment)).toEqual([
+      "page-header",
+      ...fields,
+      "page-footer",
+    ]);
   });
 });

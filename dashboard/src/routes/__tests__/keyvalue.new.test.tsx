@@ -19,6 +19,9 @@ import {
   createMemoryHistory,
 } from "@tanstack/react-router";
 import { NewKeyValuePage } from "@/features/keyvalue/pages/new-key-value-page";
+import { KeyValueCreatePageSkeleton } from "@/common/components/datastore-create-skeletons";
+import { expectSameSections } from "@/test/page-sections";
+import { useFirstResource } from "@/features/projects/hooks/use-first-resource";
 import type { KeyValueInstanceTypeView } from "@/features/keyvalue/types";
 import { CREATE_PLAN_ROWS } from "@/common/components/compute-plan-list";
 import { KEY_VALUE_PLAN_SLOTS } from "@/common/components/datastore-plan-preview";
@@ -429,4 +432,54 @@ it("keeps the Key Value form inside the hydration fieldset (w4/m219)", async () 
   const fieldset = (await screen.findByLabelText("Name")).closest("fieldset");
   expect(fieldset).not.toBeNull();
   expect(fieldset).not.toBeDisabled(); // a client render is hydrated
+});
+
+// w27/m1141: the page and its frame draw one list of fields, at `/new/…` and
+// at an environment's URL.
+describe("the New Key Value page and its loading frame", () => {
+  const FIELDS = [
+    "name",
+    "project-environment",
+    "data-center",
+    "memory-policy",
+    "persistence",
+    "plan-picker",
+    "public-access",
+  ];
+
+  const drawBoth = async (inEnvironment: boolean) => {
+    const page = renderPage(
+      inEnvironment
+        ? { initialProjectId: "prj-1", initialEnvironmentId: "env-1" }
+        : {},
+    );
+    await screen.findByRole("heading", { level: 1 });
+    const frame = render(
+      <ApolloProvider client={client}>
+        <KeyValueCreatePageSkeleton environmentChosen={inEnvironment} />
+      </ApolloProvider>,
+    );
+    // The page, without the app shell around it.
+    const own = page.container.querySelector("[data-page-scroll]")!;
+    return expectSameSections(own, frame.container);
+  };
+
+  it.each([
+    ["at its own URL", false, false, FIELDS],
+    [
+      "for a workspace's first resource",
+      false,
+      true,
+      FIELDS.filter((field) => field !== "project-environment"),
+    ],
+    ["at an environment's URL", true, false, FIELDS],
+    ["for the first resource at an environment's URL", true, true, FIELDS],
+  ])("draw the same fields %s", async (_, inEnvironment, first, fields) => {
+    vi.mocked(useFirstResource).mockReturnValue(first);
+    expect(await drawBoth(inEnvironment)).toEqual([
+      "page-header",
+      ...fields,
+      "page-footer",
+    ]);
+  });
 });

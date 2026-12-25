@@ -11,95 +11,58 @@ import {
   ShieldCheck,
   TriangleAlert,
   Users,
+  type LucideIcon,
 } from "lucide-react";
 import { SectionNavigation } from "@/common/components/section-navigation";
 import { useTranslations } from "@/common/hooks/use-translations";
+import type { WorkspaceSettingsSectionId } from "@/features/workspaces/lib/settings-sections";
+import type { en } from "@/i18n";
+
+const LINKS: Record<
+  WorkspaceSettingsSectionId,
+  { label: keyof typeof en; icon: LucideIcon }
+> = {
+  general: { label: "workspaces.generalTitle", icon: Settings2 },
+  privacy: { label: "workspaces.privacyTitle", icon: Lock },
+  "build-pipeline": { label: "usage.pipelineTitle", icon: Hammer },
+  "overlapping-deploy-policy": {
+    label: "workspaces.overlappingDeployPolicyTitle",
+    icon: Layers,
+  },
+  "two-factor": { label: "workspaces.twoFactorTitle", icon: ShieldCheck },
+  "google-login": { label: "workspaces.googleLoginTitle", icon: LogIn },
+  team: { label: "team.title", icon: Users },
+  notifications: { label: "notifications.workspaceTitle", icon: Bell },
+  agents: { label: "agentEnvironment.title", icon: Bot },
+  "registry-credentials": {
+    label: "registryCredentials.title",
+    icon: KeyRound,
+  },
+  "audit-logs": { label: "audit.title", icon: ScrollText },
+  "danger-zone": { label: "workspaces.dangerZoneTitle", icon: TriangleAlert },
+};
 
 /**
  * In-page section navigation for the workspace settings page — same right-rail
- * quick nav as the service settings page.
+ * quick nav as the service settings page. It links the sections the page
+ * draws.
  */
 export function WorkspaceSettingsNavigation({
   className,
-  showAuditLogs = true,
-  showBuildPipeline = false,
-  showPrivacy = false,
+  sections,
 }: {
   className?: string;
-  /** Audit Logs is admin-only; a non-admin's page has no such section. */
-  showAuditLogs?: boolean;
-  /** Build Pipeline (w6/m309) is for billing managers only. */
-  showBuildPipeline?: boolean;
-  /** Workspace privacy (w7/m464): an org workspace's, for its admins. */
-  showPrivacy?: boolean;
+  sections: readonly WorkspaceSettingsSectionId[];
 }) {
   const { t } = useTranslations();
-  const items = [
-    {
-      href: "#general",
-      label: t("workspaces.generalTitle"),
-      icon: Settings2,
-    },
-    ...(showPrivacy
-      ? [
-          {
-            href: "#privacy",
-            label: t("workspaces.privacyTitle"),
-            icon: Lock,
-          },
-        ]
-      : []),
-    ...(showBuildPipeline
-      ? [
-          {
-            href: "#build-pipeline",
-            label: t("usage.pipelineTitle"),
-            icon: Hammer,
-          },
-        ]
-      : []),
-    {
-      href: "#overlapping-deploy-policy",
-      label: t("workspaces.overlappingDeployPolicyTitle"),
-      icon: Layers,
-    },
-    {
-      href: "#two-factor",
-      label: t("workspaces.twoFactorTitle"),
-      icon: ShieldCheck,
-    },
-    {
-      href: "#google-login",
-      label: t("workspaces.googleLoginTitle"),
-      icon: LogIn,
-    },
-    { href: "#team", label: t("team.title"), icon: Users },
-    {
-      href: "#notifications",
-      label: t("notifications.workspaceTitle"),
-      icon: Bell,
-    },
-    { href: "#agents", label: t("agentEnvironment.title"), icon: Bot },
-    {
-      href: "#registry-credentials",
-      label: t("registryCredentials.title"),
-      icon: KeyRound,
-    },
-    ...(showAuditLogs
-      ? [{ href: "#audit-logs", label: t("audit.title"), icon: ScrollText }]
-      : []),
-    // Every caller's, as Render's Delete Workspace is (w10/074).
-    {
-      href: "#danger-zone",
-      label: t("workspaces.dangerZoneTitle"),
-      icon: TriangleAlert,
-    },
-  ];
-
   return (
     <SectionNavigation
       ariaLabel={t("workspaces.settingsNavigation")}
-      items={items}
+      items={sections.map((id) => ({
+        href: `#${id}`,
+        label: t(LINKS[id].label),
+        icon: LINKS[id].icon,
+      }))}
       className={className}
     />
   );

@@ -1,10 +1,16 @@
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { WORKSPACE_SETTINGS_SECTIONS } from "@/features/workspaces/lib/settings-sections";
 import { WorkspaceSettingsNavigation } from "../workspace-settings-navigation";
 
 describe("WorkspaceSettingsNavigation", () => {
   it("renders an accessible quick nav linking every settings section", () => {
-    render(<WorkspaceSettingsNavigation className="sticky" />);
+    render(
+      <WorkspaceSettingsNavigation
+        className="sticky"
+        sections={WORKSPACE_SETTINGS_SECTIONS}
+      />,
+    );
 
     const navigation = screen.getByRole("navigation", {
       name: "Settings sections",

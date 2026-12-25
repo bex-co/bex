@@ -499,7 +499,12 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
 
       <div className={SECTIONED_BODY_CLASS}>
         {sections.map((id) => (
-          <section key={id} id={id} className={SECTION_NAVIGATION_TARGET_CLASS}>
+          <section
+            key={id}
+            id={id}
+            data-page-section={id}
+            className={SECTION_NAVIGATION_TARGET_CLASS}
+          >
             {renderSection(id)}
           </section>
         ))}

@@ -16,7 +16,7 @@ export const FREE_PLAN_MEMORY_BYTES = 512 * 1024 ** 2;
 
 /** What a Metrics page's shape is decided from: the service, null until it
  *  loads. */
-type MetricsPageService =
+export type MetricsPageService =
   | { type: string; plan?: string | null; runningPlan?: string | null }
   | null
   | undefined;

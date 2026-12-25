@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { requireAuth } from "@/common/lib/auth/auth";
 import { translatedTitleHead } from "@/common/lib/document-head";
-import { DatabaseCreatePageSkeleton } from "@/common/components/route-skeletons";
+import { DatabaseCreatePageSkeleton } from "@/common/components/datastore-create-skeletons";
 import { NewDatabasePage } from "@/features/databases/pages/new-database-page";
 import { prefetchCreatePage } from "@/common/lib/create-page-prefetch";
 import { parseProjectCreateSearch } from "@/common/lib/render-alias";

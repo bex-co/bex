@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { Info, X } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
+import { ReservedText } from "@/common/components/reserved-skeleton";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { cn } from "@/common/lib/utils/utils";
@@ -93,6 +94,18 @@ export function MetricsStreamFooter() {
     <p className="text-center text-sm text-muted-foreground">
       {t("metrics.streamPrompt")}{" "}
       <IntegrationsLink className="text-primary underline-offset-2 hover:underline" />
+    </p>
+  );
+}
+
+/** The footer's place in a Metrics page's pending frame. */
+export function MetricsStreamFooterSkeleton() {
+  const { t } = useTranslations();
+  return (
+    <p className="relative mx-auto w-fit max-w-full text-center text-sm">
+      <ReservedText>
+        {t("metrics.streamPrompt")} {t("metrics.streamPromptAction")}
+      </ReservedText>
     </p>
   );
 }

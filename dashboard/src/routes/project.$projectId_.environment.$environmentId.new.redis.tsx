@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { requireAuth } from "@/common/lib/auth/auth";
 import { translatedTitleHead } from "@/common/lib/document-head";
-import { KeyValueCreatePageSkeleton } from "@/common/components/route-skeletons";
+import { KeyValueCreatePageSkeleton } from "@/common/components/datastore-create-skeletons";
 import { prefetchCreatePage } from "@/common/lib/create-page-prefetch";
 import { KeyValueInstanceTypesDocument } from "@/graphql/definitions";
 import { NewKeyValuePage } from "@/features/keyvalue/pages/new-key-value-page";

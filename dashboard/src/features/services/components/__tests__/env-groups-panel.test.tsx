@@ -114,7 +114,7 @@ vi.mock("@/features/env-groups/hooks/use-env-group-mutations", () => ({
 }));
 
 import { EnvGroupsPanel } from "@/features/services/components/env-groups-panel";
-import { ServiceEnvironmentSkeleton } from "@/common/components/route-skeletons";
+import { ServiceEnvironmentSkeleton } from "@/features/services/components/service-environment-skeleton";
 
 function groupsResult(
   groups: EnvGroupView[],

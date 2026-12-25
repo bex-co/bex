@@ -1,0 +1,219 @@
+import type { ReactNode } from "react";
+import { CREATE_PLAN_ROWS } from "@/common/components/compute-plan-list";
+import { DataCenterValueSkeleton } from "@/common/components/create-data-center-field";
+import {
+  CREATE_INPUT_CLASS,
+  CreateActionBarSkeleton,
+  CreateFieldSkeleton,
+  PlanSummary,
+  ProjectSelectsSkeleton,
+  SwitchSkeleton,
+} from "@/common/components/create-form";
+import {
+  KEY_VALUE_PLAN_SLOTS,
+  POSTGRES_PLAN_SLOTS,
+  PlanTierSlots,
+} from "@/common/components/datastore-plan-preview";
+import { FreePlanNote } from "@/common/components/free-plan-note";
+import { PageFrame, PageHeader } from "@/common/components/page-frame";
+import { PageSectionsSkeleton } from "@/common/components/page-sections";
+import { ReservedText } from "@/common/components/reserved-skeleton";
+import { Region } from "@/common/components/skeleton-frame";
+import { Skeleton } from "@/common/components/ui/skeleton";
+import {
+  useCachedDatabasePlans,
+  useCachedKeyValuePlans,
+} from "@/common/hooks/use-cached-datastore-plans";
+import { useTranslations } from "@/common/hooks/use-translations";
+import {
+  DATASTORE_CREATE,
+  datastoreCreateCopy,
+  datastoreCreateSections,
+  type DatastoreCreateField,
+  type DatastoreCreateKind,
+} from "@/common/lib/datastore-create";
+import { isFreeDatastorePlan } from "@/common/lib/datastore-plan";
+import { cn } from "@/common/lib/utils/utils";
+import { FixedDiskNote } from "@/features/databases/components/fixed-disk-note";
+import { planStorageFixed } from "@/features/databases/lib/storage";
+import { useFirstResource } from "@/features/projects/hooks/use-first-resource";
+
+interface FrameProps {
+  /** The URL names the environment, so the form opens with it chosen, and
+   *  keeps its Project row for a workspace's first resource too (w1/m686). */
+  environmentChosen?: boolean;
+}
+
+/** The controls both forms have that are not an input's bar. */
+const SHARED_CONTROLS: Record<string, ReactNode> = {
+  "project-environment": <ProjectSelectsSkeleton />,
+  "data-center": <DataCenterValueSkeleton />,
+  "public-access": <SwitchSkeleton />,
+};
+
+/**
+ * A datastore create page while it loads, at `/new/…` or an environment's URL:
+ * the form's own fields (`datastoreCreateSections`), each row with its own
+ * copy over an input's bar, or what `controls` puts in its place.
+ */
+function DatastoreCreateSkeleton<Kind extends DatastoreCreateKind>({
+  kind,
+  plan,
+  controls,
+  descriptions = {},
+  environmentChosen,
+}: FrameProps & {
+  kind: Kind;
+  /** The plan the form preselects, once the loader's catalog read lands. */
+  plan: Parameters<typeof PlanSummary>[0]["plan"];
+  controls: { [Field in DatastoreCreateField<Kind>]?: ReactNode };
+  /** A row whose description the plan decides. */
+  descriptions?: { [Field in DatastoreCreateField<Kind>]?: string };
+}) {
+  const { t } = useTranslations();
+  const first = useFirstResource();
+  const copy = DATASTORE_CREATE[kind];
+  const sections = datastoreCreateSections(kind, {
+    project: environmentChosen || !first,
+  });
+  const draw: { [Field in DatastoreCreateField<Kind>]?: ReactNode } = {};
+  for (const field of sections) {
+    const row = datastoreCreateCopy(kind, field, t);
+    draw[field] = (
+      <CreateFieldSkeleton
+        {...row}
+        description={descriptions[field] ?? row.description}
+      >
+        {controls[field] ?? SHARED_CONTROLS[field]}
+      </CreateFieldSkeleton>
+    );
+  }
+  return (
+    <PageFrame
+      pending={`${kind}-create`}
+      width="standard"
+      header={
+        <PageHeader title={t(copy.title)} description={t(copy.description)} />
+      }
+      footer={
+        <Region name="actions">
+          <CreateActionBarSkeleton
+            submitLabel={t(copy.submit)}
+            cancelLabel={t(copy.cancel)}
+            summary={<PlanSummary plan={plan} loading reserved />}
+            blocked={t("common.createBlockedName")}
+          />
+        </Region>
+      }
+    >
+      <div className="space-y-8">
+        <PageSectionsSkeleton sections={sections} draw={draw} />
+      </div>
+    </PageFrame>
+  );
+}
+
+/**
+ * Whether the plan a datastore form preselects, the catalog's first, is Free:
+ * assumed while the loader's catalog read has not landed, as the form assumes
+ * it while its catalog loads.
+ */
+function preselectsFree(plan: { id: string; name: string } | undefined) {
+  return plan == null || isFreeDatastorePlan(plan.id, plan.name);
+}
+
+export function KeyValueCreatePageSkeleton({ environmentChosen }: FrameProps) {
+  const { t } = useTranslations();
+  // The loader's catalog read, once it lands (w1/182).
+  const plans = useCachedKeyValuePlans();
+  const free = preselectsFree(plans.at(0));
+  return (
+    <DatastoreCreateSkeleton
+      kind="keyvalue"
+      plan={plans.at(0)}
+      environmentChosen={environmentChosen}
+      // Free, the preselected plan, locks persistence at Off (w4/m726).
+      descriptions={
+        free ? { persistence: t("keyvalue.persistenceFreeHint") } : {}
+      }
+      controls={{
+        "plan-picker": (
+          <>
+            {/* Each row's specs, connection limit and price wrap onto a
+                second line at 390 px: reserved once the catalog is read. */}
+            <PlanTierSlots
+              count={KEY_VALUE_PLAN_SLOTS}
+              connections
+              collapsedCount={CREATE_PLAN_ROWS}
+              tiers={plans}
+            />
+            {free ? <FreePlanNote note={t("keyvalue.freePlanNote")} /> : null}
+          </>
+        ),
+      }}
+    />
+  );
+}
+
+export function DatabaseCreatePageSkeleton({ environmentChosen }: FrameProps) {
+  const { t } = useTranslations();
+  // The loader's catalog read, once it lands (w1/182): the form preselects
+  // its first plan, whose disk and high availability decide two rows.
+  const plans = useCachedDatabasePlans();
+  const plan = plans.at(0);
+  return (
+    <DatastoreCreateSkeleton
+      kind="database"
+      plan={plan}
+      environmentChosen={environmentChosen}
+      controls={{
+        "plan-picker": (
+          <>
+            {preselectsFree(plan) ? (
+              <FreePlanNote note={t("databases.planPickerFree")} />
+            ) : null}
+            <PlanTierSlots
+              count={POSTGRES_PLAN_SLOTS}
+              collapsedCount={CREATE_PLAN_ROWS}
+              tiers={plans}
+            />
+          </>
+        ),
+        // A fixed disk (Free's) is a sentence that wraps at 390 px; any other
+        // plan's is the size input.
+        storage:
+          plan && planStorageFixed(plan) ? (
+            <FixedDiskNote>
+              <span className="relative">
+                <ReservedText>
+                  {t("databases.fieldDiskFixed", { size: plan.storageGB })}
+                </ReservedText>
+              </span>
+            </FixedDiskNote>
+          ) : (
+            <Skeleton className={cn(CREATE_INPUT_CLASS, "w-40 rounded-md")} />
+          ),
+        "high-availability": (
+          <>
+            <SwitchSkeleton />
+            {plan == null ? (
+              // The plan decides whether a reason follows: hold its line, as
+              // the form does until the catalog loads.
+              <span aria-hidden className="flex h-5 items-center">
+                <Skeleton className="h-3.5 w-3/4" />
+              </span>
+            ) : plan.supportsHighAvailability ? null : (
+              <p className="relative text-sm">
+                <ReservedText>
+                  {t("databases.fieldHighAvailabilityPlanUnsupported", {
+                    name: plan.name,
+                  })}
+                </ReservedText>
+              </p>
+            )}
+          </>
+        ),
+      }}
+    />
+  );
+}

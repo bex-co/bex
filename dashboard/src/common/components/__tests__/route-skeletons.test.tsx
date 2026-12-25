@@ -14,23 +14,19 @@ import en from "@/i18n/resources-en";
 import { memoryStorage } from "@/test/mocks/storage";
 import {
   AccountSettingsPageSkeleton,
-  BillingPageSkeleton,
   BlueprintCreatePageSkeleton,
   BlueprintResourceTableFrame,
   BlueprintResourcesSkeleton,
   BlueprintSettingsSkeleton,
   BlueprintSyncsSkeleton,
   DatabaseAppsSkeleton,
-  DatabaseCreatePageSkeleton,
   DatabaseInfoSkeleton,
   DatabaseMetricsSkeleton,
   DatabasePlanSkeleton,
   DatabaseRecoverySkeleton,
   DatastoreLogsSkeleton,
   DatastoreMetricsSkeleton,
-  EnvGroupDetailContentSkeleton,
   EnvGroupsListPageSkeleton,
-  KeyValueCreatePageSkeleton,
   KeyValueInfoSkeleton,
   KeyValuePlanSkeleton,
   NotificationsPageSkeleton,
@@ -38,18 +34,25 @@ import {
   ProjectEnvironmentSectionSkeleton,
   ProjectOverviewPageSkeleton,
   ServiceComputeSkeleton,
-  ServiceEnvironmentSkeleton,
   ServiceCreatePageSkeleton,
   ServiceLogsSkeleton,
-  ServiceMetricsSkeleton,
   ServiceRouteContentSkeleton,
   ServiceSettingsSkeleton,
-  ServiceShellSkeleton,
   StaticEdgeRulesSkeleton,
   WebhookCreatePageSkeleton,
   WebhookSettingsSkeleton,
-  WorkspaceSettingsPageSkeleton,
 } from "@/common/components/route-skeletons";
+import { BillingPageSkeleton } from "@/features/usage/components/billing-page-skeleton";
+import {
+  DatabaseCreatePageSkeleton,
+  KeyValueCreatePageSkeleton,
+} from "@/common/components/datastore-create-skeletons";
+import { EnvGroupDetailContentSkeleton } from "@/features/env-groups/components/env-group-detail-skeleton";
+import { ServiceEnvironmentSkeleton } from "@/features/services/components/service-environment-skeleton";
+import { NETWORK_FILTER_CLASS } from "@/features/metrics/lib/network-filters";
+import { ServiceMetricsSkeleton } from "@/features/services/components/service-metrics-skeleton";
+import { ServiceShellSkeleton } from "@/features/services/components/service-shell-skeleton";
+import { WorkspaceSettingsPageSkeleton } from "@/features/workspaces/components/workspace-settings-skeleton";
 import { AuthWidgetSkeleton } from "@/common/components/auth-route-skeletons";
 import { useFirstResource } from "@/features/projects/hooks/use-first-resource";
 import { useCachedGitConnected } from "@/features/git/hooks/use-cached-git-connected";
@@ -165,34 +168,14 @@ function renderServiceTabParentSkeleton(
 describe("route-shaped skeleton geometry (w5/m79)", () => {
   it.each([
     [
-      <BillingPageSkeleton key="billing" />,
-      "billing",
-      ["page-header", "plan", "charges", "agent-model", "invoice-history"],
-    ],
-    [
       <EnvGroupsListPageSkeleton key="env-groups" />,
       "env-groups-list",
       ["page-header", "search", "env-groups-table"],
     ],
     [
-      <ServiceEnvironmentSkeleton key="environment" />,
-      "service-environment",
-      ["page-header", "environment-editor", "environment-groups"],
-    ],
-    [
       <ServiceLogsSkeleton key="logs" />,
       "service-logs",
       ["log-filters", "log-panel"],
-    ],
-    [
-      <ServiceMetricsSkeleton key="metrics" />,
-      "service-metrics",
-      ["metrics-filters", "application-metrics", "network-metrics"],
-    ],
-    [
-      <EnvGroupDetailContentSkeleton key="env-group-detail" />,
-      "env-group-detail",
-      ["metadata", "environment-editor", "secret-files", "linked-services"],
     ],
     [
       <DatastoreLogsSkeleton key="datastore-logs" />,
@@ -203,28 +186,6 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
       <BlueprintCreatePageSkeleton key="blueprint-create" />,
       "blueprint-create",
       ["page-header", "source-picker", "settings", "preview", "actions"],
-    ],
-    [
-      <DatabaseCreatePageSkeleton key="database-create" />,
-      "database-create",
-      [
-        "page-header",
-        "name",
-        "project-environment",
-        "physical-names",
-        "version",
-        "datadog",
-        "plan-picker",
-        "storage",
-        "high-availability",
-        "public-access",
-        "actions",
-      ],
-    ],
-    [
-      <KeyValueCreatePageSkeleton key="keyvalue-create" />,
-      "keyvalue-create",
-      ["plan-picker", "project-environment", "public-access", "actions"],
     ],
     [
       <WebhookCreatePageSkeleton key="webhook-create" />,
@@ -1138,9 +1099,8 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
   // Metrics with Outbound Bandwidth (its plot and event lane) and no controls.
   it("draws a cron job's metrics frame as the range picker and Outbound Bandwidth", () => {
     const { container } = render(
-      <ServiceMetricsSkeleton cronJob servesRequests={false} />,
+      <ServiceMetricsSkeleton service={{ type: "cron_job" }} />,
     );
-    expect(regions(container)).toEqual(["metrics-filters", "network-metrics"]);
     const region = (name: string) =>
       container.querySelector(`[data-skeleton-region="${name}"]`)!;
     const toolbar = region("metrics-filters").querySelectorAll(
@@ -1153,12 +1113,12 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
     ].filter((el) => (el as HTMLElement).style.aspectRatio !== "");
     expect(plots).toHaveLength(1);
     expect(plots[0].previousElementSibling).toHaveClass("h-6");
-    // The title, the section's title, its plot, and the usage box's total
-    // and four figures (w6/m868): no subtitle (Render's comes with request
+    // The title, the section's title, its plot and the line under it, and the
+    // usage box's total and four figures (w6/m868): no subtitle (Render's comes with request
     // charts, w4/m728) and no filters.
     expect(
       region("network-metrics").querySelectorAll('[data-slot="skeleton"]'),
-    ).toHaveLength(8);
+    ).toHaveLength(9);
   });
 
   // w3/106, w37/020: MetricsFilters' row has the 160 px range select on the
@@ -1167,7 +1127,7 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
   it("draws a service's metrics toolbar at the ready row's sizes", () => {
     const { container } = render(<ServiceMetricsSkeleton />);
     const toolbar = container.querySelector(
-      '[data-skeleton-region="metrics-filters"]',
+      '[data-skeleton-region="metrics-filters"] > *',
     )!;
     expect(toolbar).toHaveClass("max-sm:flex-nowrap", "max-sm:gap-2");
     const [range, events, toggle] = toolbar.querySelectorAll(
@@ -1180,7 +1140,9 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
   });
 
   it("keeps static metrics free of the application-metrics region", () => {
-    const { container } = render(<ServiceMetricsSkeleton staticSite />);
+    const { container } = render(
+      <ServiceMetricsSkeleton service={{ type: "static_site" }} />,
+    );
     expect(regions(container)).toContain("network-metrics");
     expect(regions(container)).not.toContain("application-metrics");
   });
@@ -1197,7 +1159,7 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
         within(root).queryByText(PROMPT)?.closest(".invisible") ?? null;
       for (const frame of [
         <ServiceMetricsSkeleton key="service" />,
-        <ServiceMetricsSkeleton key="cron" cronJob servesRequests={false} />,
+        <ServiceMetricsSkeleton key="cron" service={{ type: "cron_job" }} />,
         <DatabaseMetricsSkeleton key="route" />,
         <DatastoreMetricsSkeleton key="database" kind="database" />,
         <DatastoreMetricsSkeleton key="keyvalue" kind="keyvalue" />,
@@ -1206,7 +1168,9 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
         expect(banner(container)).not.toBeNull();
         unmount();
       }
-      const site = render(<ServiceMetricsSkeleton staticSite />);
+      const site = render(
+        <ServiceMetricsSkeleton service={{ type: "static_site" }} />,
+      );
       expect(within(site.container).queryByText(PROMPT)).toBeNull();
       site.unmount();
 
@@ -1436,10 +1400,21 @@ describe("service metrics pending frame (w3/103)", () => {
   // the range picker and Outbound Bandwidth, a worker's with its event
   // controls and Application card.
   it.each([
-    ["cron_job", ["metrics-filters", "network-metrics"], 1],
+    [
+      "cron_job",
+      ["stream-banner", "metrics-filters", "network-metrics", "stream-footer"],
+      1,
+    ],
     [
       "background_worker",
-      ["metrics-filters", "application-metrics", "network-metrics"],
+      [
+        "stream-banner",
+        "metrics-filters",
+        "application-metrics",
+        "network-metrics",
+        "stream-footer",
+        "event-timeline",
+      ],
       3,
     ],
   ])(
@@ -1550,19 +1525,19 @@ describe("service metrics cards on their ready geometry (w3/124)", () => {
       '[data-slot="card-header"]',
     )!.children;
     expect(words(heading)).toEqual(["Aggregated across all instances"]);
-    const [status, host, path] = filters.children;
-    expect(words(status)).toEqual(["Status Code", "All"]);
-    expect(words(host)).toEqual(["Host", "All"]);
-    for (const select of [status, host]) {
+    // The page's three filter buttons, which share a phone's line.
+    expect([...filters.children].map(words)).toEqual([
+      ["Status Code", "All"],
+      ["Host", "All"],
+      ["Path", "All"],
+    ]);
+    for (const select of filters.children) {
       expect(select).toHaveClass(
         "h-8",
-        "min-w-36",
         "max-lg:min-h-11",
-        "max-sm:flex-1",
-        "max-[24rem]:basis-full",
+        ...NETWORK_FILTER_CLASS.split(" "),
       );
     }
-    expect(path).toHaveClass("h-8", "w-40", "max-sm:basis-full", "max-lg:h-11");
     const [requests, latency, bandwidth, monthToDate] = sections(card);
     expectChartSection(requests, "Total Requests");
     expect(words(requests)).toEqual([
@@ -1578,7 +1553,7 @@ describe("service metrics cards on their ready geometry (w3/124)", () => {
 
   it("draws a worker's Network card as Outbound Bandwidth and the month-to-date line", () => {
     const { container } = render(
-      <ServiceMetricsSkeleton servesRequests={false} />,
+      <ServiceMetricsSkeleton service={{ type: "background_worker" }} />,
     );
     const card = region(container, "network-metrics");
     const header = card.querySelector('[data-slot="card-header"]')!;
@@ -1594,7 +1569,9 @@ describe("service metrics cards on their ready geometry (w3/124)", () => {
   // Outbound Bandwidth alone, from the static route's own frame and from the
   // service layout's.
   it("draws a static site's Metrics page as Outbound Bandwidth alone", async () => {
-    const own = render(<ServiceMetricsSkeleton staticSite />);
+    const own = render(
+      <ServiceMetricsSkeleton service={{ type: "static_site" }} />,
+    );
     const fromLayout = renderServiceTabParentSkeleton(
       "static_site",
       "metrics",
@@ -1607,6 +1584,7 @@ describe("service metrics cards on their ready geometry (w3/124)", () => {
       expect(regions(container)).toEqual([
         "metrics-filters",
         "network-metrics",
+        "event-timeline",
       ]);
       const card = region(container, "network-metrics");
       const header = card.querySelector('[data-slot="card-header"]')!;
@@ -1614,6 +1592,10 @@ describe("service metrics cards on their ready geometry (w3/124)", () => {
       expect(words(header)).toEqual([]);
       const [bandwidth, monthToDate, ...rest] = sections(card);
       expectChartSection(bandwidth, "Outbound Bandwidth");
+      // The page's line under the chart, which wraps on a phone.
+      expect(bandwidth.lastElementChild).toHaveTextContent(
+        en["metrics.bandwidthResolution"],
+      );
       expectUsageBox(monthToDate);
       expect(rest).toEqual([]);
     }
@@ -1632,9 +1614,12 @@ describe("service metrics cards on their ready geometry (w3/124)", () => {
       expect(region(container, "free-application-metrics")).not.toBeNull(),
     );
     expect(regions(container)).toEqual([
+      "stream-banner",
       "metrics-filters",
       "network-metrics",
       "free-application-metrics",
+      "stream-footer",
+      "event-timeline",
     ]);
     const network = region(container, "network-metrics");
     expect(words(network.querySelector('[data-slot="card-header"]')!)).toEqual(
@@ -1645,7 +1630,7 @@ describe("service metrics cards on their ready geometry (w3/124)", () => {
     expectUsageBox(monthToDate);
     // The ready card itself, inert until the page replaces it.
     const free = region(container, "free-application-metrics");
-    expect(free).toHaveAttribute("inert");
+    expect(free.firstElementChild).toHaveAttribute("inert");
     expect(free).toHaveTextContent(
       "Upgrade to any paid compute plan to view application metrics like memory and CPU usage.",
     );
@@ -1685,9 +1670,9 @@ describe("service shell frame (w3/124)", () => {
     const { container } = render(
       <ServiceShellSkeleton access={{ eligible: true }} />,
     );
-    expect(regions(container)).toEqual(["page-header", "web-terminal"]);
+    expect(regions(container)).toEqual(["description", "web-terminal"]);
     // The description is the page's own line, wrapping where it does.
-    const description = region(container, "page-header");
+    const description = region(container, "description").firstElementChild!;
     expect(description).toHaveClass("relative", "max-w-prose", "-mt-3");
     expect(description.querySelector("span.invisible")).toHaveTextContent(
       en["services.shellDescription"],
@@ -1757,7 +1742,7 @@ describe("service shell frame (w3/124)", () => {
           maximized={maximized}
         />,
       );
-      expect(regions(container)).toEqual(["page-header", "web-terminal"]);
+      expect(regions(container)).toEqual(["description", "web-terminal"]);
       const terminal = region(container, "web-terminal") as HTMLElement;
       // The line is the refusal's sentence, laid out as it wraps.
       const line = terminal.querySelector("header > div")!;
@@ -1793,7 +1778,7 @@ describe("service shell frame (w3/124)", () => {
         container.querySelector('[data-route-skeleton="service-shell"]'),
       ).not.toBeNull(),
     );
-    expect(regions(container)).toEqual(["page-header", "web-terminal"]);
+    expect(regions(container)).toEqual(["description", "web-terminal"]);
     expect(
       container.querySelector('[data-testid="web-shell-refused"]'),
     ).not.toBeNull();
@@ -1888,7 +1873,7 @@ describe("service shell frame (w3/124)", () => {
           }}
         />,
       );
-      expect(regions(container)).toEqual(["page-header", "ssh-connection"]);
+      expect(regions(container)).toEqual(["description", "ssh-connection"]);
       const card = region(container, "ssh-connection").querySelector(
         '[data-slot="card"]',
       )!;
@@ -1919,7 +1904,7 @@ describe("service shell frame (w3/124)", () => {
         container.querySelector('[data-route-skeleton="service-shell"]'),
       ).not.toBeNull(),
     );
-    expect(regions(container)).toEqual(["page-header", "ssh-connection"]);
+    expect(regions(container)).toEqual(["description", "ssh-connection"]);
   });
 
   // w1/m693: a Free service's page is the sample terminal under Render's
@@ -1928,7 +1913,7 @@ describe("service shell frame (w3/124)", () => {
     const { container } = render(
       <ServiceShellSkeleton access={{ eligible: false, upgrade: true }} />,
     );
-    expect(regions(container)).toEqual(["page-header", "sample-terminal"]);
+    expect(regions(container)).toEqual(["description", "sample-terminal"]);
     // Render's 300 px (w1/m763).
     const box = region(container, "sample-terminal").querySelector(
       '[data-shell-box="sample"]',
@@ -1959,7 +1944,10 @@ describe("service shell frame (w3/124)", () => {
       );
       expect(regions(container)).toEqual(want);
       // The description is the page's own line, wrapping where it does.
-      const description = region(container, "disk-description");
+      const description = region(
+        container,
+        "disk-description",
+      ).firstElementChild!;
       expect(description).toHaveClass("relative", "max-w-prose", "-mt-3");
       expect(description.querySelector("span.invisible")).toHaveTextContent(
         en["services.diskDescription"],
@@ -1978,7 +1966,7 @@ describe("service shell frame (w3/124)", () => {
         container.querySelector('[data-route-skeleton="service-shell"]'),
       ).not.toBeNull(),
     );
-    expect(regions(container)).toEqual(["page-header", "sample-terminal"]);
+    expect(regions(container)).toEqual(["description", "sample-terminal"]);
   });
 
   // w1/m691: a URL on one instance is the same page, not the Deploys fallback.
@@ -1993,7 +1981,7 @@ describe("service shell frame (w3/124)", () => {
         container.querySelector('[data-route-skeleton="service-shell"]'),
       ).not.toBeNull(),
     );
-    expect(regions(container)).toEqual(["page-header", "web-terminal"]);
+    expect(regions(container)).toEqual(["description", "web-terminal"]);
   });
 });
 
@@ -2518,19 +2506,11 @@ describe("unified resource-table pending frames (w3/m721)", () => {
 });
 
 describe("EnvGroupDetailContentSkeleton (w3/168)", () => {
-  it("draws metadata (4 cols), variables, secret files, linked services, and footer actions in order", () => {
+  it("draws metadata (4 cols), variables, secret files, linked services, and footer actions", () => {
     const { container } = render(<EnvGroupDetailContentSkeleton />);
     const frame = container.querySelector<HTMLElement>(
       '[data-route-skeleton="env-group-detail"]',
     )!;
-    expect(regions(frame)).toEqual([
-      "metadata",
-      "environment-editor",
-      "secret-files",
-      "linked-services",
-      "footer-actions",
-    ]);
-
     // Group Metadata: one four-column definition list, matching EnvGroupMetadata.
     const metadata = frame.querySelector<HTMLElement>(
       '[data-skeleton-region="metadata"]',
@@ -2545,9 +2525,9 @@ describe("EnvGroupDetailContentSkeleton (w3/168)", () => {
     expect(dl!.querySelectorAll("dd")).toHaveLength(4);
 
     // Environment Variables: Export + Edit actions and one non-touch read row.
-    const envEditor = frame.querySelector<HTMLElement>(
-      '[data-skeleton-region="environment-editor"]',
-    )!;
+    const [envEditor, secretFiles] = frame.querySelectorAll<HTMLElement>(
+      '[data-skeleton-region="environment-editor"] [data-slot="card"]',
+    );
     expect(envEditor.textContent).toContain("Environment Variables");
     expect(envEditor.textContent).toContain("Export");
     expect(envEditor.textContent).toContain("Edit");
@@ -2562,9 +2542,6 @@ describe("EnvGroupDetailContentSkeleton (w3/168)", () => {
 
     // Secret Files: sits between variables and linked services, with edit-mode
     // actions in its header for the empty-state footprint (w35/006).
-    const secretFiles = frame.querySelector<HTMLElement>(
-      '[data-skeleton-region="secret-files"]',
-    )!;
     expect(secretFiles.textContent).toContain("Secret Files");
     const secretFilesActions = secretFiles.querySelector(
       '[data-slot="card-action"]',
@@ -2597,7 +2574,13 @@ describe("EnvGroupDetailContentSkeleton (w3/168)", () => {
   it("draws the group's own linked rows when the count is known, and the empty box for none (w1/214)", () => {
     const linkedRegion = (count: number) => {
       const { container, unmount } = render(
-        <EnvGroupDetailContentSkeleton linkedServices={count} />,
+        <EnvGroupDetailContentSkeleton
+          group={{
+            envVarKeys: [],
+            secretFileNames: [],
+            serviceLinks: Array.from({ length: count }, (_, i) => `srv-${i}`),
+          }}
+        />,
       );
       const region = container.querySelector<HTMLElement>(
         '[data-skeleton-region="linked-services"]',

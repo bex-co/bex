@@ -139,10 +139,22 @@ describe("route skeleton manifest (w5/m79)", () => {
     expect(offenders).toEqual([]);
   });
 
-  it("gives every rendering shape a non-empty, duplicate-free region contract", () => {
+  it("points every section list at a real module", () => {
+    const missing = Object.entries(ROUTE_SKELETON_MANIFEST).flatMap(
+      ([path, disposition]) =>
+        "sections" in disposition &&
+        !existsSync(join(SRC_DIR, disposition.sections))
+          ? [path]
+          : [],
+    );
+
+    expect(missing).toEqual([]);
+  });
+
+  it("gives every other rendering shape a non-empty, duplicate-free region contract", () => {
     const offenders = Object.entries(ROUTE_SKELETON_MANIFEST).flatMap(
       ([path, disposition]) => {
-        if (disposition.kind !== "render") return [];
+        if (!("regions" in disposition)) return [];
         const regions: readonly string[] = disposition.regions;
         return regions.length === 0 || new Set(regions).size !== regions.length
           ? [path]

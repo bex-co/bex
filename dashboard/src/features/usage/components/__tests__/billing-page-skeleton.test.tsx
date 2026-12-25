@@ -21,7 +21,7 @@ import {
   createRoute,
   createRouter,
 } from "@tanstack/react-router";
-import { BillingPageSkeleton } from "@/common/components/route-skeletons";
+import { BillingPageSkeleton } from "@/features/usage/components/billing-page-skeleton";
 import { PlanCard } from "@/features/usage/components/plan-card";
 import { PaymentMethodCardView } from "@/features/usage/components/payment-method-card";
 import { ResourceCaps } from "@/features/usage/components/resource-caps";

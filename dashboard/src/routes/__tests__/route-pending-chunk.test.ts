@@ -4,8 +4,8 @@ import { join } from "node:path";
 import {
   AccountSettingsPageSkeleton,
   KeyValuePlanSkeleton,
-  WorkspaceSettingsPageSkeleton,
 } from "@/common/components/route-skeletons";
+import { WorkspaceSettingsPageSkeleton } from "@/features/workspaces/components/workspace-settings-skeleton";
 import { DeployHistorySkeleton } from "@/features/deploys/components/deploy-history-skeleton";
 import {
   OrganizationMembersRouteSkeleton,

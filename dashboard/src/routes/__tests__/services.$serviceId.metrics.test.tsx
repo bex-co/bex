@@ -13,6 +13,10 @@ import {
 import { formatTimeWindow } from "@/common/lib/format";
 import { Route } from "../services.$serviceId.metrics";
 import { ServiceMetricsPage } from "@/features/services/components/service-metrics-page";
+import { ServiceMetricsSkeleton } from "@/features/services/components/service-metrics-skeleton";
+import { expectSameSections } from "@/test/page-sections";
+import { EVENT_TIMELINE_PENDING_CLASS } from "@/features/metrics/components/event-timeline-skeleton";
+import { TIMELINE_OPEN_FROM } from "@/features/metrics/hooks/use-event-timeline-state";
 import {
   CLEARED_SERVICE_METRICS_SEARCH,
   mergeServiceMetricsSearch,
@@ -279,7 +283,11 @@ describe("ServiceMetricsPage (w5/m48 — static sites get no pod metrics)", () =
   });
 
   it("hides the Application (CPU/memory) card for a static site", () => {
-    serverState.service = { id: "srv-1", type: "static_site" } as ServiceView;
+    serverState.service = {
+      id: "srv-1",
+      type: "static_site",
+      phase: "Running",
+    } as ServiceView;
     render(<ServiceMetricsPage serviceId="srv-1" />);
 
     expect(screen.queryByText("application card")).not.toBeInTheDocument();
@@ -388,7 +396,11 @@ describe("ServiceMetricsPage for a cron job (w3/103)", () => {
   );
 
   it("keeps a static site's event controls and markers", () => {
-    serverState.service = { id: "srv-1", type: "static_site" } as ServiceView;
+    serverState.service = {
+      id: "srv-1",
+      type: "static_site",
+      phase: "Running",
+    } as ServiceView;
     render(<ServiceMetricsPage serviceId="srv-1" />);
 
     expect(screen.getByText("filters")).toHaveAttribute("data-events", "yes");
@@ -423,7 +435,11 @@ describe("ServiceMetricsPage's Open in logs (w4/818)", () => {
   });
 
   it("hands a static site's toolbar its Logs page under /static", () => {
-    serverState.service = { id: "srv-1", type: "static_site" } as ServiceView;
+    serverState.service = {
+      id: "srv-1",
+      type: "static_site",
+      phase: "Running",
+    } as ServiceView;
     render(<ServiceMetricsPage serviceId="srv-1" />);
 
     expect(screen.getByText("filters")).toHaveAttribute(
@@ -901,19 +917,25 @@ describe("the Metrics route's pending frame on Free (w4/m728)", () => {
   it("draws the Free card for a Free service, and the Application card's frame otherwise", async () => {
     const free = await renderPending({ type: "web_service", plan: "free" });
     expect(free.map((region) => region.dataset.skeletonRegion)).toEqual([
+      "stream-banner",
       "metrics-filters",
       "network-metrics",
       "free-application-metrics",
+      "stream-footer",
+      "event-timeline",
     ]);
-    expect(free[2]).toHaveTextContent("free card srv-1");
+    expect(free[3]).toHaveTextContent("free card srv-1");
   });
 
   it("keeps a paid service's frame", async () => {
     const paid = await renderPending({ type: "web_service", plan: "starter" });
     expect(paid.map((region) => region.dataset.skeletonRegion)).toEqual([
+      "stream-banner",
       "metrics-filters",
       "application-metrics",
       "network-metrics",
+      "stream-footer",
+      "event-timeline",
     ]);
   });
 });
@@ -1104,6 +1126,114 @@ describe("ServiceMetricsPage's metrics stream banner and footer (w6/m1100)", () 
       expect(banner()).toBeNull();
       expect(screen.getAllByText(PROMPT)).toHaveLength(1);
       page.unmount();
+    }
+  });
+});
+
+// w27/m1141: the page and its frame draw one list of sections.
+describe("the Metrics page and its loading frame", () => {
+  beforeEach(() => {
+    vi.stubGlobal("localStorage", memoryStorage());
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+  const PAGE = [
+    "stream-banner",
+    "metrics-filters",
+    "application-metrics",
+    "network-metrics",
+    "stream-footer",
+    "event-timeline",
+  ];
+  const FREE = [
+    "stream-banner",
+    "metrics-filters",
+    "network-metrics",
+    "free-application-metrics",
+    "stream-footer",
+    "event-timeline",
+  ];
+  const drawBoth = (service: ServiceView | null) => {
+    serverState.service = service;
+    serverState.loading = service == null;
+    const page = render(<ServiceMetricsPage serviceId="srv-1" />);
+    const frame = render(
+      <ServiceMetricsSkeleton serviceId="srv-1" service={service} />,
+    );
+    return expectSameSections(page.container, frame.container);
+  };
+
+  it.each([
+    ["a web service", { type: "web_service" }, PAGE],
+    ["a private service", { type: "private_service" }, PAGE],
+    ["a worker", { type: "background_worker" }, PAGE],
+    [
+      "an image-backed service",
+      { type: "web_service", runtime: "image" },
+      PAGE,
+    ],
+    ["a suspended service", { type: "web_service", suspended: true }, PAGE],
+    ["a Free service", { type: "web_service", plan: "free" }, FREE],
+    [
+      "a suspended Free service",
+      { type: "web_service", plan: "free", suspended: true },
+      FREE,
+    ],
+    [
+      "a cron job",
+      { type: "cron_job" },
+      ["stream-banner", "metrics-filters", "network-metrics", "stream-footer"],
+    ],
+    [
+      "a static site",
+      { type: "static_site", plan: null },
+      ["metrics-filters", "network-metrics", "event-timeline"],
+    ],
+  ])("draw the same sections for %s", (_, fields, sections) => {
+    expect(
+      drawBoth({
+        id: "srv-1",
+        plan: "starter",
+        suspended: false,
+        phase: "Running",
+        ...fields,
+      } as ServiceView),
+    ).toEqual(sections);
+  });
+
+  // The page opens with the timeline from this width up, by its own measure;
+  // the frame has none, so its class names the width.
+  it("draw the event timeline from the same width", () => {
+    expect(EVENT_TIMELINE_PENDING_CLASS.split(" ")).toEqual(
+      expect.arrayContaining([
+        "hidden",
+        `@min-[${TIMELINE_OPEN_FROM}px]/charts:block`,
+      ]),
+    );
+  });
+
+  it("draw the same reason for a role that may not read activity", () => {
+    vi.mocked(useCapabilities).mockReturnValue(billingCapabilities());
+    serverState.service = {
+      id: "srv-1",
+      type: "web_service",
+      plan: "starter",
+      suspended: false,
+      phase: "Running",
+    } as ServiceView;
+    const page = render(<ServiceMetricsPage serviceId="srv-1" />);
+    const frame = render(
+      <ServiceMetricsSkeleton
+        serviceId="srv-1"
+        service={serverState.service}
+      />,
+    );
+    for (const { container } of [page, frame]) {
+      expect(container).toHaveTextContent(ACTIVITY_REASON);
+      expect(
+        container.querySelector("[data-page-section], [data-skeleton-region]"),
+      ).toBeNull();
     }
   });
 });

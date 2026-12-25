@@ -30,7 +30,11 @@ import {
   COMPACT_LIST_MIN_ROWS,
   type CompactEnvList,
 } from "@/features/services/hooks/use-compact-env-lists";
-import { REPRESENTATIVE_ENV_ROWS } from "@/features/services/lib/env-lists";
+import {
+  REPRESENTATIVE_ENV_ROWS,
+  environmentCardCopy,
+  type EnvironmentEditorCopy,
+} from "@/features/services/lib/env-lists";
 
 /**
  * The environment lists' geometry, read from the page's width rather than the
@@ -156,7 +160,7 @@ export function CompactListToggle({
  * so it grows to 44 px inside a touch region as the ready control does, and
  * keeps its 32 px on a page that has none (a build source's, a group's).
  */
-export function EnvRowsSkeleton({
+function EnvRowsSkeleton({
   rows,
   capped = false,
 }: {
@@ -252,9 +256,9 @@ export function EnvListSkeleton({
 }
 
 /**
- * The Environment Variables and Secret Files cards in a service's or build
- * source's Environment route frame (w1/211, w35/006): each header as the ready
- * card lays it out in this language (its title, its description and its
+ * The Environment Variables and Secret Files cards in a service's, build
+ * source's or environment group's loading frame (w1/211, w35/006): each header
+ * as the ready card lays it out in this language (its title, its description and its
  * actions: Export + Edit on non-empty/read-only variables or Export + Add
  * variable on editable empty variables; Edit beside non-empty files or Add
  * secret file + Upload files on editable empty files), then each list as
@@ -263,17 +267,17 @@ export function EnvListSkeleton({
  */
 export function EnvironmentCardsSkeleton({
   counts,
-  envDescription,
-  secretFilesDescription,
+  copy,
   headingLevel = "h3",
 }: {
   counts: { env?: number; files?: number };
-  envDescription: string;
-  secretFilesDescription: string;
+  /** The editor's own `copy`. */
+  copy?: EnvironmentEditorCopy;
   headingLevel?: "h2" | "h3";
 }) {
   const { t } = useTranslations();
   const { canCreate } = useCapabilities();
+  const words = environmentCardCopy(t, copy);
   const envRows = counts.env ?? REPRESENTATIVE_ENV_ROWS.env;
   const fileRows = counts.files ?? REPRESENTATIVE_ENV_ROWS.files;
   const action = (Icon: LucideIcon, label: string, menu = false) => (
@@ -310,13 +314,13 @@ export function EnvironmentCardsSkeleton({
     </div>
   );
   return (
-    <>
+    <div className="space-y-6">
       {[
         {
           list: "env" as const,
           rows: envRows,
-          title: t("services.envTitle"),
-          description: envDescription,
+          title: words.envTitle,
+          description: words.envDescription,
           actions: [
             action(Download, t("services.envExport"), true),
             envRows === 0 && canCreate
@@ -324,15 +328,15 @@ export function EnvironmentCardsSkeleton({
               : action(Pencil, t("services.environmentEdit")),
           ],
           empty: {
-            title: t("services.envEmptyTitle"),
-            body: t("services.envEmptyBody"),
+            title: words.envEmptyTitle,
+            body: words.envEmptyBody,
           },
         },
         {
           list: "files" as const,
           rows: fileRows,
-          title: t("services.secretFilesTitle"),
-          description: secretFilesDescription,
+          title: words.secretFilesTitle,
+          description: words.secretFilesDescription,
           // An editable empty Secret Files card starts directly in edit mode
           // with Add secret file and Upload files in the header (w35/006).
           actions:
@@ -345,8 +349,8 @@ export function EnvironmentCardsSkeleton({
                   ]
                 : [],
           empty: {
-            title: t("services.secretFilesEmptyTitle"),
-            body: t("services.secretFilesEmptyBody"),
+            title: words.secretFilesEmptyTitle,
+            body: words.secretFilesEmptyBody,
           },
         },
       ].map(({ list, rows, title, description, actions, empty }) => (
@@ -378,6 +382,6 @@ export function EnvironmentCardsSkeleton({
           </CardContent>
         </Card>
       ))}
-    </>
+    </div>
   );
 }

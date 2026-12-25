@@ -10,10 +10,15 @@ import {
 } from "@tanstack/react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Route } from "../workspace.settings";
-import { WorkspaceSettingsPageSkeleton } from "@/common/components/route-skeletons";
+import { WorkspaceSettingsPageSkeleton } from "@/features/workspaces/components/workspace-settings-skeleton";
 import { ALLOW_ALL_PAIR_ENTRIES } from "@/common/lib/ip-allow-list";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
-import { mockCapabilities } from "@/test/mocks/capabilities";
+import {
+  billingCapabilities,
+  mockCapabilities,
+  viewerCapabilities,
+} from "@/test/mocks/capabilities";
+import { expectSameSections } from "@/test/page-sections";
 import { agentEnvironment } from "@/test/mocks/agent-environment";
 import type { WorkspaceView } from "@/features/workspaces/types";
 import type { MemberView } from "@/features/team/types";
@@ -71,7 +76,9 @@ vi.mock("@/features/notifications/hooks/use-slack-destination", () => ({
 }));
 vi.mock(
   "@/features/notifications/components/notification-overrides-card",
-  () => ({ NotificationOverridesCard: () => <div>Overrides card</div> }),
+  () => ({
+    NotificationOverridesCard: () => <div data-slot="card">Overrides card</div>,
+  }),
 );
 vi.mock(
   "@/features/registry-credentials/components/registry-credentials-panel",
@@ -405,5 +412,110 @@ describe("Workspace Settings pending frame by role (w7/094)", () => {
     expect(shapes.notifications.lines).toEqual([]);
     expect(shapes.agents.lines).toEqual(ROLE_LINES.agents.slice(1));
     expect(railSections(pending.container)).toContain("audit-logs");
+  });
+});
+
+// w27/m1141: the page and its frame draw one list of sections, for each role
+// that sees different cards, and while the role is not known.
+describe("Workspace Settings and its loading frame", () => {
+  const sections = (...missing: string[]) =>
+    [
+      "page-header",
+      "navigation",
+      "general",
+      "privacy",
+      "build-pipeline",
+      "overlapping-deploy-policy",
+      "two-factor",
+      "google-login",
+      "team",
+      "notifications (2 cards)",
+      "agents (4 cards)",
+      "registry-credentials",
+      "audit-logs",
+      "danger-zone",
+    ].filter((name) => !missing.includes(name));
+  const member = { canManage: false, canManageBilling: false };
+
+  it.each([
+    ["an Admin of an org workspace", scaleWorkspace, {}, sections()],
+    ["an Admin", hobbyWorkspace, {}, sections("privacy")],
+    [
+      "a Developer of an org workspace",
+      scaleWorkspace,
+      { ...member, role: "DEVELOPER" },
+      sections("privacy", "audit-logs"),
+    ],
+    [
+      "a Billing member",
+      hobbyWorkspace,
+      billingCapabilities(),
+      sections("privacy", "audit-logs"),
+    ],
+    [
+      "a Viewer of an org workspace",
+      scaleWorkspace,
+      viewerCapabilities(),
+      sections("privacy", "build-pipeline", "audit-logs"),
+    ],
+    // What the provider answers while a tab's focus reads the role again.
+    [
+      "a Viewer whose role is read again",
+      scaleWorkspace,
+      { ...viewerCapabilities(), role: null, loading: true, loaded: false },
+      sections("privacy", "build-pipeline", "audit-logs"),
+    ],
+    [
+      "a role still being read, in an org workspace",
+      scaleWorkspace,
+      { ...member, canViewBilling: false, loading: true, loaded: false },
+      sections(),
+    ],
+  ] as const)(
+    "draw the same sections for %s",
+    async (_, workspace, capabilities, want) => {
+      workspaceState.currentWorkspace = workspace;
+      workspaceState.currentWorkspaceId = workspace.id;
+      workspaceState.workspaces = [workspace];
+      vi.mocked(useCapabilities).mockReturnValue(
+        mockCapabilities(capabilities),
+      );
+      team.canManage = !("canManage" in capabilities);
+
+      const page = await renderAt(Route.options.component!);
+      const frame = await renderAt(WorkspaceSettingsPageSkeleton);
+      expect(expectSameSections(page.container, frame.container)).toEqual(want);
+      expect(railSections(page.container)).toEqual(
+        want.slice(2).map((name) => name.replace(/ \(.*/, "")),
+      );
+      expect(railSections(frame.container)).toEqual(
+        railSections(page.container),
+      );
+    },
+  );
+
+  // The two cards the role decides hold their place on the page itself until
+  // it is known, and read nothing.
+  it("hold the cards an unknown role decides", async () => {
+    workspaceState.currentWorkspace = scaleWorkspace;
+    workspaceState.currentWorkspaceId = scaleWorkspace.id;
+    workspaceState.workspaces = [scaleWorkspace];
+    vi.mocked(useCapabilities).mockReturnValue(
+      mockCapabilities({
+        ...member,
+        canViewBilling: false,
+        loading: true,
+        loaded: false,
+      }),
+    );
+    const { container } = await renderAt(Route.options.component!);
+    for (const [id, card] of [
+      ["privacy", "Workspace privacy card"],
+      ["build-pipeline", "Build pipeline card"],
+    ]) {
+      const section = container.querySelector(`section#${id}`)!;
+      expect(section.querySelector('[data-slot="skeleton"]')).not.toBeNull();
+      expect(section).not.toHaveTextContent(card);
+    }
   });
 });

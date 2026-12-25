@@ -36,6 +36,7 @@ import {
   type UseMetricsOptions,
 } from "@/features/metrics/hooks/use-metrics";
 import { useMetricsFilterValues } from "@/features/metrics/hooks/use-metrics-filter-values";
+import { NETWORK_FILTER_CLASS } from "@/features/metrics/lib/network-filters";
 import { useMetricsPathSuggestions } from "@/features/metrics/hooks/use-metrics-path-suggestions";
 import { MetricsMultiSelect } from "@/features/metrics/components/metrics-multi-select";
 import { ProPlanLock } from "@/features/metrics/components/pro-plan-lock";
@@ -91,10 +92,6 @@ const PERCENTILES = [
   { value: "0.99", label: "p99" },
 ];
 const DEFAULT_QUANTILE = 0.9; // Render defaults to p90
-// A filter button's width: a long host or path truncates, and on a phone the
-// buttons share the row.
-const FILTER_CLASS =
-  "max-w-72 min-w-32 max-sm:min-w-0 max-sm:flex-1 max-[24rem]:basis-full";
 // The percentile "All" overlay reads every option at once, as Render's reads
 // p99, p90, p75 and p50 (`metrics-*.js`, re-read 2026-12-09, w2/101).
 const PERCENTILE_ALL = "all";
@@ -334,10 +331,14 @@ export function NetworkMetricsCard({
               caption={t("metrics.statusCodeMostCommon")}
               emptyText={t("metrics.filterNoResults")}
               formatOption={formatStatusCode}
-              className={FILTER_CLASS}
+              className={NETWORK_FILTER_CLASS}
             />
             {/* Render's hint sits above each locked filter. */}
-            <ProPlanLock locked={!proPlan} side="top" className={FILTER_CLASS}>
+            <ProPlanLock
+              locked={!proPlan}
+              side="top"
+              className={NETWORK_FILTER_CLASS}
+            >
               {(describedBy) => (
                 <MetricsMultiSelect
                   mono
@@ -351,11 +352,15 @@ export function NetworkMetricsCard({
                   filterPlaceholder={t("metrics.hostSearch")}
                   emptyText={t("metrics.filterNoResults")}
                   onOpenChange={setHostMenuOpen}
-                  className={proPlan ? FILTER_CLASS : "w-full"}
+                  className={proPlan ? NETWORK_FILTER_CLASS : "w-full"}
                 />
               )}
             </ProPlanLock>
-            <ProPlanLock locked={!proPlan} side="top" className={FILTER_CLASS}>
+            <ProPlanLock
+              locked={!proPlan}
+              side="top"
+              className={NETWORK_FILTER_CLASS}
+            >
               {(describedBy) => (
                 <MetricsMultiSelect
                   mono
@@ -375,7 +380,7 @@ export function NetworkMetricsCard({
                   onOpenChange={(open) => {
                     if (open) setPathMenuOpened(true);
                   }}
-                  className={proPlan ? FILTER_CLASS : "w-full"}
+                  className={proPlan ? NETWORK_FILTER_CLASS : "w-full"}
                 />
               )}
             </ProPlanLock>

@@ -8,9 +8,17 @@ type RenderingDisposition = {
   owner: string;
   /** Stable geometry name emitted as `data-route-skeleton` where applicable. */
   shape: string;
-  /** Always-present ready-state regions the pending frame must reserve. */
-  regions: readonly [string, ...string[]];
-};
+} & (
+  | {
+      /** Always-present ready-state regions the pending frame must reserve. */
+      regions: readonly [string, ...string[]];
+    }
+  | {
+      /** The module of the section list the page and its pending frame both
+       *  draw (w27/m1141), which their `expectSameSections` test compares. */
+      sections: `${string}.ts`;
+    }
+);
 
 type DelegatedDisposition = {
   kind: "delegate";
@@ -95,16 +103,7 @@ export const ROUTE_SKELETON_MANIFEST = {
     kind: "render",
     owner: "routes/billing.tsx",
     shape: "billing",
-    regions: [
-      "page-header",
-      "plan",
-      "payment-method",
-      "included-usage",
-      "charges",
-      "credit-balance",
-      "invoice-history",
-      "section-navigation",
-    ],
+    sections: "features/usage/lib/billing-sections.ts",
   },
   "/blueprints": {
     kind: "render",
@@ -534,13 +533,7 @@ export const ROUTE_SKELETON_MANIFEST = {
     kind: "render",
     owner: "routes/env-groups_.$groupId.tsx",
     shape: "env-group-detail",
-    regions: [
-      "page-header",
-      "metadata",
-      "environment-editor",
-      "secret-files",
-      "linked-services",
-    ],
+    sections: "features/env-groups/lib/detail-sections.ts",
   },
   "/keyvalue/$keyValueId": {
     kind: "render",
@@ -611,20 +604,7 @@ export const ROUTE_SKELETON_MANIFEST = {
     kind: "render",
     owner: "routes/new.database.tsx",
     shape: "database-create",
-    regions: [
-      "database-form",
-      "page-header",
-      "name",
-      "project-environment",
-      "physical-names",
-      "version",
-      "datadog",
-      "plan-picker",
-      "storage",
-      "high-availability",
-      "public-access",
-      "actions",
-    ],
+    sections: "common/lib/datastore-create.ts",
   },
   "/new/env-group": {
     kind: "render",
@@ -647,17 +627,7 @@ export const ROUTE_SKELETON_MANIFEST = {
     kind: "render",
     owner: "routes/new.redis.tsx",
     shape: "keyvalue-create",
-    regions: [
-      "keyvalue-form",
-      "page-header",
-      "name",
-      "project-environment",
-      "memory-policy",
-      "persistence",
-      "plan-picker",
-      "public-access",
-      "actions",
-    ],
+    sections: "common/lib/datastore-create.ts",
   },
   "/new/workspace": {
     kind: "render",
@@ -807,13 +777,7 @@ export const ROUTE_SKELETON_MANIFEST = {
     kind: "render",
     owner: "routes/workspace.settings.tsx",
     shape: "workspace-settings",
-    regions: [
-      "page-header",
-      "general",
-      "team",
-      "danger-zone",
-      "section-navigation",
-    ],
+    sections: "features/workspaces/lib/settings-sections.ts",
   },
   // An organization's pages (w7/m464): Owner-only regions (create, invite,
   // the audit log) depend on the caller's role, so only what every role sees
@@ -953,37 +917,14 @@ export const ROUTE_SKELETON_MANIFEST = {
     owner:
       "routes/project.$projectId_.environment.$environmentId.new.database.tsx",
     shape: "database-create",
-    regions: [
-      "database-form",
-      "page-header",
-      "name",
-      "project-environment",
-      "physical-names",
-      "version",
-      "datadog",
-      "plan-picker",
-      "storage",
-      "high-availability",
-      "public-access",
-      "actions",
-    ],
+    sections: "common/lib/datastore-create.ts",
   },
   "/project/$projectId/environment/$environmentId/new/redis": {
     kind: "render",
     owner:
       "routes/project.$projectId_.environment.$environmentId.new.redis.tsx",
     shape: "keyvalue-create",
-    regions: [
-      "keyvalue-form",
-      "page-header",
-      "name",
-      "project-environment",
-      "memory-policy",
-      "persistence",
-      "plan-picker",
-      "public-access",
-      "actions",
-    ],
+    sections: "common/lib/datastore-create.ts",
   },
   "/project/$projectId/environment/$environmentId/new/env-group": {
     kind: "render",
@@ -1015,7 +956,7 @@ export const ROUTE_SKELETON_MANIFEST = {
     kind: "render",
     owner: "routes/services.$serviceId.env.tsx",
     shape: "service-environment",
-    regions: ["page-header", "environment-editor", "environment-groups"],
+    sections: "features/services/lib/environment-sections.ts",
   },
   "/services/$serviceId/events": {
     kind: "render",
@@ -1045,7 +986,7 @@ export const ROUTE_SKELETON_MANIFEST = {
     kind: "render",
     owner: "routes/services.$serviceId.metrics.tsx",
     shape: "service-metrics",
-    regions: ["metrics-filters", "application-metrics", "network-metrics"],
+    sections: "features/services/lib/metrics-sections.ts",
   },
   "/services/$serviceId/plan": {
     kind: "render",
@@ -1074,19 +1015,19 @@ export const ROUTE_SKELETON_MANIFEST = {
     kind: "render",
     owner: "routes/services.$serviceId.settings.tsx",
     shape: "service-settings",
-    regions: ["general", "section-navigation"],
+    sections: "features/services/lib/settings-sections.ts",
   },
   "/services/$serviceId/shell": {
     kind: "render",
     owner: "routes/services.$serviceId.shell.tsx",
     shape: "service-shell",
-    regions: ["page-header", "web-terminal", "ssh-connection"],
+    sections: "features/services/lib/shell-sections.ts",
   },
   "/services/$serviceId/shell/$instance": {
     kind: "render",
     owner: "routes/services.$serviceId.shell.tsx",
     shape: "service-shell",
-    regions: ["page-header", "web-terminal", "ssh-connection"],
+    sections: "features/services/lib/shell-sections.ts",
   },
   "/static/$serviceId/disk": {
     kind: "render",
@@ -1098,7 +1039,7 @@ export const ROUTE_SKELETON_MANIFEST = {
     kind: "render",
     owner: "routes/static.$serviceId.env.tsx",
     shape: "service-environment",
-    regions: ["page-header", "environment-editor", "environment-groups"],
+    sections: "features/services/lib/environment-sections.ts",
   },
   "/static/$serviceId/events": {
     kind: "render",
@@ -1145,13 +1086,13 @@ export const ROUTE_SKELETON_MANIFEST = {
     kind: "render",
     owner: "routes/static.$serviceId.shell.tsx",
     shape: "service-shell",
-    regions: ["page-header", "ssh-connection"],
+    sections: "features/services/lib/shell-sections.ts",
   },
   "/static/$serviceId/shell/$instance": {
     kind: "render",
     owner: "routes/static.$serviceId.shell.tsx",
     shape: "service-shell",
-    regions: ["page-header", "ssh-connection"],
+    sections: "features/services/lib/shell-sections.ts",
   },
   "/webhook/$webhookId/settings": {
     kind: "render",

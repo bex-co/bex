@@ -2,6 +2,7 @@ import { useId, useMemo, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
 import { PageFrame, PageHeader } from "@/common/components/page-frame";
+import { PageSections } from "@/common/components/page-sections";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { SelectItem } from "@/common/components/ui/select";
 import { Input } from "@/common/components/ui/input";
@@ -28,6 +29,12 @@ import {
 } from "@/common/components/datastore-plan-preview";
 import { PlanCatalogUnavailable } from "@/common/components/plan-catalog-unavailable";
 import { FreePlanNote } from "@/common/components/free-plan-note";
+import {
+  DATASTORE_CREATE,
+  datastoreCreateCopy,
+  datastoreCreateSections,
+  type DatastoreCreateField,
+} from "@/common/lib/datastore-create";
 import { isFreeDatastorePlan } from "@/common/lib/datastore-plan";
 import { isValidLabel } from "@/common/lib/utils/resource-label";
 import { useDatabaseInstanceTypes } from "@/features/databases/hooks/use-database-instance-types";
@@ -202,23 +209,27 @@ export function NewDatabasePage({
     }
   }
 
+  const pageCopy = DATASTORE_CREATE.database;
+  const copy = (field: DatastoreCreateField<"database">) =>
+    datastoreCreateCopy("database", field, t);
+
   return (
     <DashboardLayout>
       <PageFrame
         width="standard"
         header={
           <PageHeader
-            title={t("databases.createTitle")}
-            description={t("databases.createDescription")}
+            title={t(pageCopy.title)}
+            description={t(pageCopy.description)}
           />
         }
         footer={
           <CreateActionBar
-            submitLabel={t("databases.createSubmit")}
+            submitLabel={t(pageCopy.submit)}
             onSubmit={() => void handleSubmit()}
             canSubmit={canSubmit}
             busy={busy}
-            cancelLabel={t("databases.createCancel")}
+            cancelLabel={t(pageCopy.cancel)}
             onCancel={() => void navigate({ to: "/" })}
             summary={
               <PlanSummary plan={selectedPlan} loading={catalogLoading} />
@@ -236,244 +247,249 @@ export function NewDatabasePage({
         }
       >
         <CreateForm>
-          <CreateTextField
-            id="db-name"
-            label={t("databases.fieldName")}
-            description={t("databases.fieldNameDescription")}
-            value={name}
-            onChange={setName}
-            placeholder={t("databases.fieldNamePlaceholder")}
-            error={showNameError ? t("databases.fieldNameError") : undefined}
-          />
-
-          {firstProject.hidden ? null : (
-            <ProjectEnvironmentSelector
-              projectId={projectId}
-              environmentId={environmentId}
-              onProjectChange={setProjectId}
-              onEnvironmentChange={setEnvironmentId}
-            />
-          )}
-
-          <CreateTextField
-            id="db-database-name"
-            label={t("databases.fieldDatabaseName")}
-            optional
-            description={t("databases.fieldDatabaseNameDescription")}
-            value={databaseName}
-            onChange={setDatabaseName}
-            placeholder={t("databases.fieldDatabaseNamePlaceholder")}
-            mono
-            error={
-              databaseNameValid
-                ? undefined
-                : databaseNameReserved
-                  ? t("databases.fieldPhysicalNameReserved", {
-                      name: databaseName,
-                    })
-                  : t("databases.fieldPhysicalNameError")
-            }
-          />
-
-          <CreateTextField
-            id="db-database-user"
-            label={t("databases.fieldDatabaseUser")}
-            optional
-            description={t("databases.fieldDatabaseUserDescription")}
-            value={databaseUser}
-            onChange={setDatabaseUser}
-            placeholder={t("databases.fieldDatabaseUserPlaceholder")}
-            mono
-            error={
-              databaseUserValid
-                ? undefined
-                : databaseUserReservedBy != null
-                  ? t(reservedRoleMessageKey[databaseUserReservedBy], {
-                      name: databaseUser,
-                    })
-                  : t("databases.fieldPhysicalNameError")
-            }
-          />
-
-          <CreateDataCenterField />
-
-          <CreateSelectField
-            id="db-version"
-            label={t("databases.fieldVersion")}
-            description={t("databases.fieldVersionDescription")}
-            value={version}
-            onValueChange={setVersion}
-          >
-            {POSTGRES_VERSIONS.map((v) => (
-              <SelectItem key={v} value={v}>
-                PostgreSQL {v}
-              </SelectItem>
-            ))}
-          </CreateSelectField>
-
-          <CreateTextField
-            id="db-datadog-key"
-            label={t("databases.datadogKeyLabel")}
-            optional
-            description={t("databases.datadogKeyHelp")}
-            value={datadogApiKey}
-            onChange={setDatadogApiKey}
-          />
-
-          <CreateSelectField
-            id="db-datadog-site"
-            label={t("databases.datadogSiteLabel")}
-            optional
-            description={t("databases.datadogSiteHelp")}
-            value={datadogSite}
-            onValueChange={setDatadogSite}
-          >
-            <DatadogSiteItems />
-          </CreateSelectField>
-
-          <CreateField
-            label={t("databases.fieldPlan")}
-            description={t("databases.fieldPlanDescription")}
-          >
-            {freeChosen ? (
-              <FreePlanNote note={t("databases.planPickerFree")} />
-            ) : null}
-            {/* The ready list's inert rows while the catalog first loads, so
-                nothing below jumps; a settled failed or empty catalog says so
-                and re-reads in place rather than leaving an empty picker
-                (w4/m218). */}
-            {catalogLoading && instanceTypes.length === 0 ? (
-              <PlanTierSlots
-                count={POSTGRES_PLAN_SLOTS}
-                collapsedCount={CREATE_PLAN_ROWS}
-              />
-            ) : instanceTypes.length === 0 ? (
-              <PlanCatalogUnavailable
-                onRetry={() => void retryCatalog()}
-                retrying={catalogRetrying}
-              />
-            ) : (
-              <ComputePlanList
-                instanceTypes={instanceTypes}
-                value={plan}
-                ariaLabel={t("databases.fieldPlan")}
-                onChange={setPlanOverride}
-                collapsedCount={CREATE_PLAN_ROWS}
-              />
-            )}
-          </CreateField>
-
-          <CreateField
-            label={t("databases.fieldDisk")}
-            htmlFor={diskFixed ? undefined : "db-disk"}
-            description={t("databases.fieldDiskDescription")}
-            descriptionId={diskDescriptionId}
-          >
-            {selectedPlan == null && catalogLoading ? (
-              // Until the catalog says whether the plan's disk is fixed, the
-              // field's own height, so nothing below moves when it does.
-              <Skeleton
-                aria-hidden
-                className={cn(CREATE_INPUT_CLASS, "w-40 rounded-md")}
-              />
-            ) : diskFixed ? (
-              // A fixed disk is a fact of the plan, not a field: no input
-              // that looks editable but ignores typing (w4/376) — a note.
-              <FixedDiskNote>
-                {t("databases.fieldDiskFixed", { size: diskFloor })}
-              </FixedDiskNote>
-            ) : (
-              <>
-                <div className="flex items-center gap-2">
-                  <Input
-                    id="db-disk"
-                    type="number"
-                    inputMode="numeric"
-                    min={diskFloor}
-                    max={diskCeiling ?? undefined}
-                    disabled={diskCeiling == null}
-                    value={diskSizeGB}
-                    onChange={(e) => setDiskSizeGB(e.target.value)}
-                    placeholder={
-                      selectedPlan ? String(selectedPlan.storageGB) : undefined
-                    }
-                    aria-invalid={showDiskError}
+          <PageSections
+            sections={datastoreCreateSections("database", {
+              project: !firstProject.hidden,
+            })}
+            draw={{
+              name: (
+                <CreateTextField
+                  id="db-name"
+                  {...copy("name")}
+                  value={name}
+                  onChange={setName}
+                  placeholder={t("databases.fieldNamePlaceholder")}
+                  error={
+                    showNameError ? t("databases.fieldNameError") : undefined
+                  }
+                />
+              ),
+              "project-environment": (
+                <ProjectEnvironmentSelector
+                  projectId={projectId}
+                  environmentId={environmentId}
+                  onProjectChange={setProjectId}
+                  onEnvironmentChange={setEnvironmentId}
+                />
+              ),
+              "database-name": (
+                <CreateTextField
+                  id="db-database-name"
+                  {...copy("database-name")}
+                  value={databaseName}
+                  onChange={setDatabaseName}
+                  placeholder={t("databases.fieldDatabaseNamePlaceholder")}
+                  mono
+                  error={
+                    databaseNameValid
+                      ? undefined
+                      : databaseNameReserved
+                        ? t("databases.fieldPhysicalNameReserved", {
+                            name: databaseName,
+                          })
+                        : t("databases.fieldPhysicalNameError")
+                  }
+                />
+              ),
+              "database-user": (
+                <CreateTextField
+                  id="db-database-user"
+                  {...copy("database-user")}
+                  value={databaseUser}
+                  onChange={setDatabaseUser}
+                  placeholder={t("databases.fieldDatabaseUserPlaceholder")}
+                  mono
+                  error={
+                    databaseUserValid
+                      ? undefined
+                      : databaseUserReservedBy != null
+                        ? t(reservedRoleMessageKey[databaseUserReservedBy], {
+                            name: databaseUser,
+                          })
+                        : t("databases.fieldPhysicalNameError")
+                  }
+                />
+              ),
+              "data-center": <CreateDataCenterField />,
+              version: (
+                <CreateSelectField
+                  id="db-version"
+                  {...copy("version")}
+                  value={version}
+                  onValueChange={setVersion}
+                >
+                  {POSTGRES_VERSIONS.map((v) => (
+                    <SelectItem key={v} value={v}>
+                      PostgreSQL {v}
+                    </SelectItem>
+                  ))}
+                </CreateSelectField>
+              ),
+              "datadog-key": (
+                <CreateTextField
+                  id="db-datadog-key"
+                  {...copy("datadog-key")}
+                  value={datadogApiKey}
+                  onChange={setDatadogApiKey}
+                />
+              ),
+              "datadog-region": (
+                <CreateSelectField
+                  id="db-datadog-site"
+                  {...copy("datadog-region")}
+                  value={datadogSite}
+                  onValueChange={setDatadogSite}
+                >
+                  <DatadogSiteItems />
+                </CreateSelectField>
+              ),
+              "plan-picker": (
+                <CreateField {...copy("plan-picker")}>
+                  {freeChosen ? (
+                    <FreePlanNote note={t("databases.planPickerFree")} />
+                  ) : null}
+                  {/* The ready list's inert rows while the catalog first loads, so
+                      nothing below jumps; a settled failed or empty catalog
+                      says so and re-reads in place rather than leaving an
+                      empty picker (w4/m218). */}
+                  {catalogLoading && instanceTypes.length === 0 ? (
+                    <PlanTierSlots
+                      count={POSTGRES_PLAN_SLOTS}
+                      collapsedCount={CREATE_PLAN_ROWS}
+                    />
+                  ) : instanceTypes.length === 0 ? (
+                    <PlanCatalogUnavailable
+                      onRetry={() => void retryCatalog()}
+                      retrying={catalogRetrying}
+                    />
+                  ) : (
+                    <ComputePlanList
+                      instanceTypes={instanceTypes}
+                      value={plan}
+                      ariaLabel={t("databases.fieldPlan")}
+                      onChange={setPlanOverride}
+                      collapsedCount={CREATE_PLAN_ROWS}
+                    />
+                  )}
+                </CreateField>
+              ),
+              storage: (
+                <CreateField
+                  {...copy("storage")}
+                  htmlFor={diskFixed ? undefined : "db-disk"}
+                  descriptionId={diskDescriptionId}
+                >
+                  {selectedPlan == null && catalogLoading ? (
+                    // Until the catalog says whether the plan's disk is fixed, the
+                    // field's own height, so nothing below moves when it does.
+                    <Skeleton
+                      aria-hidden
+                      className={cn(CREATE_INPUT_CLASS, "w-40 rounded-md")}
+                    />
+                  ) : diskFixed ? (
+                    // A fixed disk is a fact of the plan, not a field: no input
+                    // that looks editable but ignores typing (w4/376) — a note.
+                    <FixedDiskNote>
+                      {t("databases.fieldDiskFixed", { size: diskFloor })}
+                    </FixedDiskNote>
+                  ) : (
+                    <>
+                      <div className="flex items-center gap-2">
+                        <Input
+                          id="db-disk"
+                          type="number"
+                          inputMode="numeric"
+                          min={diskFloor}
+                          max={diskCeiling ?? undefined}
+                          disabled={diskCeiling == null}
+                          value={diskSizeGB}
+                          onChange={(e) => setDiskSizeGB(e.target.value)}
+                          placeholder={
+                            selectedPlan
+                              ? String(selectedPlan.storageGB)
+                              : undefined
+                          }
+                          aria-invalid={showDiskError}
+                          aria-describedby={
+                            showDiskError
+                              ? `${diskDescriptionId} db-disk-error`
+                              : diskDescriptionId
+                          }
+                          className={`w-32 tabular-nums ${CREATE_INPUT_CLASS}`}
+                        />
+                        <span className="text-sm text-muted-foreground">
+                          {t("databases.fieldDiskUnit")}
+                        </span>
+                      </div>
+                      {showDiskError ? (
+                        <p
+                          id="db-disk-error"
+                          role="alert"
+                          className="text-sm text-destructive"
+                        >
+                          {t("databases.fieldDiskError", {
+                            min: diskFloor,
+                            max: diskCeiling,
+                          })}
+                        </p>
+                      ) : null}
+                    </>
+                  )}
+                </CreateField>
+              ),
+              "high-availability": (
+                <CreateField
+                  {...copy("high-availability")}
+                  htmlFor="db-ha"
+                  descriptionId={haDescriptionId}
+                >
+                  <CreateSwitch
+                    id="db-ha"
+                    checked={enableHighAvailability}
+                    disabled={!haSupported}
                     aria-describedby={
-                      showDiskError
-                        ? `${diskDescriptionId} db-disk-error`
-                        : diskDescriptionId
+                      !haSupported && selectedPlan != null
+                        ? `${haDescriptionId} ${haNoteId}`
+                        : haDescriptionId
                     }
-                    className={`w-32 tabular-nums ${CREATE_INPUT_CLASS}`}
+                    onCheckedChange={setHighAvailability}
                   />
-                  <span className="text-sm text-muted-foreground">
-                    {t("databases.fieldDiskUnit")}
-                  </span>
-                </div>
-                {showDiskError ? (
-                  <p
-                    id="db-disk-error"
-                    role="alert"
-                    className="text-sm text-destructive"
-                  >
-                    {t("databases.fieldDiskError", {
-                      min: diskFloor,
-                      max: diskCeiling,
-                    })}
-                  </p>
-                ) : null}
-              </>
-            )}
-          </CreateField>
-
-          <CreateField
-            label={t("databases.fieldHighAvailability")}
-            htmlFor="db-ha"
-            description={t("databases.fieldHighAvailabilityHint")}
-            descriptionId={haDescriptionId}
-          >
-            <CreateSwitch
-              id="db-ha"
-              checked={enableHighAvailability}
-              disabled={!haSupported}
-              aria-describedby={
-                !haSupported && selectedPlan != null
-                  ? `${haDescriptionId} ${haNoteId}`
-                  : haDescriptionId
-              }
-              onCheckedChange={setHighAvailability}
-            />
-            {selectedPlan == null && catalogLoading ? (
-              // The plan decides whether a reason follows: hold its line.
-              <span aria-hidden className="flex h-5 items-center">
-                <Skeleton className="h-3.5 w-3/4" />
-              </span>
-            ) : null}
-            {!haSupported && selectedPlan != null ? (
-              <p id={haNoteId} className="text-sm text-muted-foreground">
-                {t("databases.fieldHighAvailabilityPlanUnsupported", {
-                  name: selectedPlan.name,
-                })}
-              </p>
-            ) : null}
-          </CreateField>
-
-          <CreateField
-            label={t("databases.fieldPublic")}
-            htmlFor="db-public"
-            description={t(
-              isPublic
-                ? "databases.fieldPublicHint"
-                : "databases.fieldPublicHintOff",
-            )}
-            descriptionId={publicDescriptionId}
-          >
-            <CreateSwitch
-              id="db-public"
-              checked={isPublic}
-              aria-describedby={publicDescriptionId}
-              onCheckedChange={setIsPublic}
-            />
-          </CreateField>
+                  {selectedPlan == null && catalogLoading ? (
+                    // The plan decides whether a reason follows: hold its line.
+                    <span aria-hidden className="flex h-5 items-center">
+                      <Skeleton className="h-3.5 w-3/4" />
+                    </span>
+                  ) : null}
+                  {!haSupported && selectedPlan != null ? (
+                    <p id={haNoteId} className="text-sm text-muted-foreground">
+                      {t("databases.fieldHighAvailabilityPlanUnsupported", {
+                        name: selectedPlan.name,
+                      })}
+                    </p>
+                  ) : null}
+                </CreateField>
+              ),
+              "public-access": (
+                <CreateField
+                  {...copy("public-access")}
+                  htmlFor="db-public"
+                  description={
+                    isPublic
+                      ? copy("public-access").description
+                      : t("databases.fieldPublicHintOff")
+                  }
+                  descriptionId={publicDescriptionId}
+                >
+                  <CreateSwitch
+                    id="db-public"
+                    checked={isPublic}
+                    aria-describedby={publicDescriptionId}
+                    onCheckedChange={setIsPublic}
+                  />
+                </CreateField>
+              ),
+            }}
+          />
 
           {capLimit ? (
             <CreateCapLimitAlert

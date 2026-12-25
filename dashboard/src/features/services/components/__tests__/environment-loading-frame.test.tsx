@@ -44,7 +44,7 @@ vi.mock("@/features/services/hooks/use-environment-draft-save", () => ({
 }));
 
 import { ServiceEnvironmentEditor } from "../service-environment-editor";
-import { ServiceEnvironmentSkeleton } from "@/common/components/route-skeletons";
+import { ServiceEnvironmentSkeleton } from "@/features/services/components/service-environment-skeleton";
 
 const keys = (n: number) =>
   Array.from({ length: n }, (_, i) => ({
@@ -251,7 +251,7 @@ describe("the Environment page's introduction while it loads (w3-routine/267)", 
     vi.mocked(useCachedEnvironmentFrame).mockReturnValue({ serviceType });
     const { container } = render(<ServiceEnvironmentSkeleton />);
     expect(
-      container.querySelector('[data-skeleton-region="page-header"]')!
+      container.querySelector('[data-skeleton-region="description"]')!
         .textContent,
     ).toMatch(text);
   });
