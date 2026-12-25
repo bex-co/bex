@@ -25,7 +25,7 @@ The conversation is the primary evidence. Walk it from the start and collect can
 ## 2. Verify each candidate
 
 - **Still real:** `git fetch origin main`, then read the code at `origin/main`. Drop what is already fixed. Cite `path:line` at that SHA.
-- **Not already owned:** `python3 scripts/pm-search.py <terms>`. An open or blocked item that covers it drops the candidate, unless the session adds evidence that item lacks; then list it as "add evidence to wN/…".
+- **Not already owned:** `python3 scripts/pm-search.py --all --open-only <terms>` (without `--all`, any one word matches). An open or blocked item that covers it drops the candidate, unless the session adds evidence that item lacks; then list it as "add evidence to wN/…".
 - **Not an anti-goal:** check `.pm/DO_NOT_DO.md`. A divergence from render.com is a parity fix, not a preference ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)).
 - **Reproduced cheaply when possible,** with read-only commands. Otherwise mark it unverified and say what would confirm it.
 

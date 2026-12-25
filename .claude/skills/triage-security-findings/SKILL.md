@@ -33,7 +33,7 @@ Bring `main` up to date (`git pull --ff-only origin main`), record the scanned r
 - `.pm/DO_NOT_DO.md`, and `.security-audit/context.md` for the residual risks the owners accepted;
 - the earlier review rounds, `docs/ADR*security-review*.md`, and the ADR that governs each finding's area;
 - signed-off differences from Render, under `docs/ADR018/`;
-- items on the public board (`python3 scripts/pm-search.py <terms>`, done and blocked included), and the private boards and earlier `triage.md` tables under `.internal/`.
+- items on the public board (`python3 scripts/pm-search.py --all <terms>`, done and blocked included), and the private boards and earlier `triage.md` tables under `.internal/`.
 
 ## 2. Triage with a team
 
