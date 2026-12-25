@@ -165,6 +165,11 @@ const transientLogPattern = `dial tcp|connection refused|connection reset|networ
 // or the fetch ended. bex_display is the pipeline's last process, and it reads
 // to the end of a stream every other part writes into, so the exit code file
 // and the captured tail are written by the time it exits.
+//
+// The class replaces the command's own exit, which a failed build still
+// reports as Render's failure.nonZeroExit (w6/412): the termination message
+// opens with it (phaseExitMarker), inside the phase's share of the message,
+// ahead of the output's tail.
 var classifyPrelude = fmt.Sprintf(`bex_rc_file=/tmp/bex-rc; bex_log=/tmp/bex-phase.log; bex_message=/dev/termination-log
 bex_display() { cat; }
 bex_run() {
@@ -175,7 +180,14 @@ bex_run() {
   bex_rc="$(cat "$bex_rc_file" 2>/dev/null || echo missing)"
   set -e
   [ "$bex_rc" = 0 ] && return 0
-  [ -z "$bex_message" ] || tail -c "${BEX_MESSAGE_BYTES:-%d}" "$bex_log" 2>/dev/null > "$bex_message" || :
+  [ -z "$bex_message" ] || {
+    bex_bytes=${BEX_MESSAGE_BYTES:-%d}
+    case $bex_rc in
+      '' | *[!0-9]*) ;;
+      *) bex_head="%s$bex_rc"; printf '%%s\n' "$bex_head"; bex_bytes=$((bex_bytes - ${#bex_head} - 1)) ;;
+    esac
+    tail -c "$bex_bytes" "$bex_log"
+  } 2>/dev/null > "$bex_message" || :
   if [ "$bex_rc" = missing ]; then
     echo "bex: phase exit status unavailable; treating as retryable" >&2
     exit %d
@@ -185,7 +197,30 @@ bex_run() {
   fi
   exit %d
 }
-`, classifyBufferBytes, terminationMessageBytes, ExitTransient, shellSingleQuote(transientLogPattern), ExitTransient, ExitTenantError)
+`, classifyBufferBytes, terminationMessageBytes, phaseExitMarker, ExitTransient, shellSingleQuote(transientLogPattern), ExitTransient, ExitTenantError)
+
+// phaseExitMarker opens the termination message of a phase whose command's
+// exit bex replaced with a class (classifyPrelude, bex_fail): `bex-exit <n>`
+// on a line of its own, n the command's exit (w6/412). phaseExit reads it
+// off, and every reader of a failure's message reads what follows it.
+const phaseExitMarker = "bex-exit "
+
+// phaseExit splits a failed phase's termination message into the command's
+// exit its first line reports (phaseExitMarker) and the phase's own words
+// after it. A message that does not open with the marker and a non-zero exit
+// is returned whole.
+func phaseExit(message string) (*int32, string) {
+	line, rest, _ := strings.Cut(message, "\n")
+	digits, ok := strings.CutPrefix(line, phaseExitMarker)
+	if !ok {
+		return nil, message
+	}
+	n, err := strconv.ParseInt(digits, 10, 32)
+	if err != nil || n <= 0 {
+		return nil, message
+	}
+	return new(int32(n)), rest
+}
 
 // terminationMessageBytes is the most of a termination message file the
 // kubelet reads into the container status.
@@ -1579,9 +1614,10 @@ func failureDetail(o Options, pods []corev1.Pod) Observation {
 			}
 			at = t.FinishedAt.Time
 			detail = Observation{FailedStep: cmp.Or(buildStepNames[cs.Name], cs.Name)}
-			msg, failed := nativeCommandFailure(t.Message)
+			ran, said := phaseExit(t.Message)
+			msg, failed := nativeCommandFailure(said)
 			detail.Tail = failureTail(buildkitFailureSummary(msg))
-			detail.ExitCode = failureExit(cs.Name, t, failed)
+			detail.ExitCode = failureExit(cs.Name, t, failed, ran)
 			if cs.Name != buildkitPhase {
 				continue
 			}
@@ -1594,7 +1630,7 @@ func failureDetail(o Options, pods []corev1.Pod) Observation {
 				// toolchain around it (w4/m324).
 				detail.FailedStep = cmp.Or(failed, nativeBuildEnvironmentStep)
 				if !detail.OOMKilled {
-					detail.PlatformFetch = platformFetchFailure(t.Message)
+					detail.PlatformFetch = platformFetchFailure(said)
 				}
 			}
 		}
@@ -1628,10 +1664,14 @@ func buildkitOutOfMemory(t *corev1.ContainerStateTerminated) bool {
 // command or Dockerfile step, which is the status Render's own build
 // container exits with; otherwise the container's own exit unless it is one
 // of bex's reserved codes, which name a failure's class and not what exited.
+// A phase that exited a class reads the exit of the command it ran, which its
+// message reported as ran (phaseExit, w6/412): buildctl's for a Dockerfile
+// BuildKit could not build outside a RUN (one that does not parse, a COPY of
+// a missing file), as Render's BuildKit exits, git's for a clone that failed.
 // A native static site's missing publish directory (step nativePublishStep)
-// exits a code bex chose and reads none, and so does a phase whose command's
-// exit bex's classifier replaced (classifyPrelude).
-func failureExit(name string, t *corev1.ContainerStateTerminated, step string) *int32 {
+// exits a code bex chose and reads none, and so does a class whose phase
+// reported no command's exit.
+func failureExit(name string, t *corev1.ContainerStateTerminated, step string, ran *int32) *int32 {
 	if t.Reason == "OOMKilled" {
 		return new(int32(exitKilled))
 	}
@@ -1646,7 +1686,9 @@ func failureExit(name string, t *corev1.ContainerStateTerminated, step string) *
 		}
 	}
 	switch t.ExitCode {
-	case 0, ExitTenantError, ExitTransient, exitImageNotBuilt:
+	case ExitTenantError, ExitTransient:
+		return ran
+	case 0, exitImageNotBuilt:
 		return nil
 	}
 	return new(t.ExitCode)
@@ -2665,12 +2707,17 @@ var cloneCheckout = execution.GitLFSCheckout(cloneGitLimit,
 // which opens with Render's clone lines (w6/m771), and the deploy's failure
 // reason would carry them. bex_run writes its own message. A line in Render's
 // plain `==>` form reaches the message without its marker, as the native
-// publish check's sentence does (w6/219).
+// publish check's sentence does (w6/219). A refusal that stands in for a
+// command bex does not run sets bex_ran to the exit that command would have
+// read, and the message opens with it (phaseExitMarker, w6/412).
 var cloneFail = `bex_fail() {
   bex_code=$1
   shift
   printf '%s\n' "$@" >&2
-  [ -z "${bex_message:-}" ] || { for bex_line; do printf '%s\n' "${bex_line#"` + plainMarker + `"}"; done > "$bex_message"; } 2>/dev/null || :
+  [ -z "${bex_message:-}" ] || {
+    [ -z "${bex_ran:-}" ] || printf '%s\n' "` + phaseExitMarker + `$bex_ran"
+    for bex_line; do printf '%s\n' "${bex_line#"` + plainMarker + `"}"; done
+  } 2>/dev/null > "$bex_message" || :
   exit "$bex_code"
 }
 `
@@ -2802,6 +2849,7 @@ if [ -n "${BEX_DOCKER_CONTEXT:-}" ]; then
 fi
 if [ -n "${BEX_DOCKERFILE:-}" ]; then
   if [ ! -e "$BEX_DOCKERFILE_PATH" ]; then
+    bex_ran=1
     bex_fail ` + fmt.Sprint(ExitTenantError) + ` "#1 [internal] load build definition from $BEX_DOCKERFILE_NAME" "#1 transferring dockerfile: 2B done" "#1 DONE 0.0s" \
       "error: failed to solve: failed to read dockerfile: open $BEX_DOCKERFILE_NAME: no such file or directory"
   fi

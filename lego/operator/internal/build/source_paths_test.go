@@ -31,6 +31,14 @@ import (
 // to the log's tail, which opens with Render's clone lines (w6/m771).
 func runSourceChecks(t *testing.T, o Options, dir string) (string, int) {
 	t.Helper()
+	said, code, _ := runSourceChecksExit(t, o, dir)
+	return said, code
+}
+
+// runSourceChecksExit is runSourceChecks with the command's exit a refusal's
+// message opens with (phaseExit), nil when it names none.
+func runSourceChecksExit(t *testing.T, o Options, dir string) (said string, code int, ran *int32) {
+	t.Helper()
 	c := buildCloneContainer(o, "git")
 	script := c.Args[0]
 	start := strings.Index(script, "\n"+checkedOutLine) + 1 + len(checkedOutLine)
@@ -48,17 +56,19 @@ func runSourceChecks(t *testing.T, o Options, dir string) (string, int) {
 		}
 	}
 	out, err := cmd.CombinedOutput()
-	code := 0
 	if exit, ok := err.(*exec.ExitError); ok {
 		code = exit.ExitCode()
 	}
-	said := strings.TrimSpace(string(out))
+	said = strings.TrimSpace(string(out))
 	if code != 0 {
-		if written, _ := os.ReadFile(message); strings.TrimSpace(string(written)) != unmarked(said) {
+		written, _ := os.ReadFile(message)
+		var words string
+		ran, words = phaseExit(string(written))
+		if strings.TrimSpace(words) != unmarked(said) {
 			t.Errorf("termination message %q, want what the refusal said, %q", written, unmarked(said))
 		}
 	}
-	return said, code
+	return said, code, ran
 }
 
 // unmarked is out with each line's plain `==> ` marker dropped.
