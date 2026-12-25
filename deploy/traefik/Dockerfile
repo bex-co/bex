@@ -27,8 +27,16 @@
 # method it cannot read, a NUL, a climb above the root, TRACE, PURGE, a
 # CDN-Loop past 16 and more than 256 header fields (w8-routine/501).
 #
-# None of these requests reaches Traefik's handlers, on any entrypoint. Each
-# patch comes out once Go or Traefik lets a server give these answers itself.
+# None of these requests reaches Traefik's handlers, on any entrypoint.
+#
+# patches/0005-net-http-write-cloudflare-s-reason-phrase-in-an-http1-status-line.patch
+# writes Cloudflare's reason phrase, as Render's hosts write it, in every
+# HTTP/1.x status line, a backend's code Traefik passes on included, where Go
+# wrote StatusText's: "520 <none>", not "520 status code 520"
+# (w8-routine/502).
+#
+# Each patch comes out once Go or Traefik lets a server give these answers
+# itself.
 #
 # The build mirrors the release's own: CGO_ENABLED=0, -trimpath, the version,
 # codename and date ldflags, and the web UI the release embeds, taken from its

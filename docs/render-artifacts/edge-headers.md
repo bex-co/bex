@@ -185,6 +185,25 @@ bex's entrypoint plugin answers each row in the same order (`edgeRefusal` in `cl
 - The plain-HTTP `400` carries a `content-length` where Render's is chunked, and no answer carries `alt-svc` ([ADR018 deploys](../ADR018/deploys.md), w8-routine/211).
 - An HTTP/1.1 answer that keeps the connection, the `520` included, carries no `Connection: keep-alive`, where Render's carry one, and an HTTP/1.0 request gets an `HTTP/1.0` status line, where Render's reads `HTTP/1.1` ([w8-routine/508](../../.pm/w8-routine/508.md)). This is every tenant answer's, not only these rows'.
 
+## The HTTP/1.1 reason phrase (w8-routine/502)
+
+**Captured:** 2026-12-25 04:34–04:36 UTC, with `curl` 8.5.0 over HTTP/1.1, on `httpbin.onrender.com` (a web service): `curl --http1.1 -s -o /dev/null -D - https://httpbin.onrender.com/status/<code>` for every code from 100 to 599 and for 600, 650, 700 and 999, the same with `--http1.0` for `413` and `425`, and a 2 MB `POST /post` with `Expect: 100-continue`. HTTP/2 carries no reason phrase.
+
+**The rule.** Cloudflare writes its own reason phrase with the code the service answered, whatever phrase the service wrote: Go's `StatusText` where the two agree, its own words for four codes, nginx's for three, and `<none>` for every code it has no phrase for.
+
+| Code | Render's status line |
+| --- | --- |
+| `200`–`202`, `204`–`208`, `226`, `300`–`305`, `307`, `308`, `400`–`412`, `415`, `417`, `418`, `421`–`424`, `426`, `428`, `429`, `431`, `451`, `500`–`508`, `510`, `511` | Go's `StatusText`, such as `HTTP/1.1 418 I'm a teapot` |
+| `203`, `413`, `414`, `416` | `203 Non Authoritative Information`, `413 Payload Too Large`, `414 URI Too Long`, `416 Range Not Satisfiable` (Go: `Non-Authoritative Information`, `Request Entity Too Large`, `Request URI Too Long`, `Requested Range Not Satisfiable`) |
+| `495`, `496`, `497` | `495 HTTPS Certificate Error`, `496 HTTPS No Certificate`, `497 HTTP Request Sent to HTTPS Port` (Go has none) |
+| every other code from `200` to `599`: `209`–`225`, `227`–`299`, `306`, `309`–`399`, `419`, `420`, `425`, `427`, `430`, `432`–`450`, `452`–`494`, `498`, `499`, `509`, `512`–`599` | `<none>`, such as `HTTP/1.1 425 <none>` (Go: `425 Too Early`) and `HTTP/1.1 599 <none>` (Go: `599 status code 599`) |
+| `100` | `HTTP/1.1 100 Continue`, ahead of the `200` |
+| every other code from `101` to `199`, and `600` to `999` | Render's proxy's own `HTTP/1.1 502 Bad Gateway`, so Cloudflare's phrase for them was not read |
+
+An HTTP/1.0 request gets the same phrase (`HTTP/1.1 425 <none>`, `HTTP/1.1 413 Payload Too Large`), in a status line that reads `HTTP/1.1` ([w8-routine/508](../../.pm/w8-routine/508.md)). The `520` Cloudflare answers a cut-short escape with reads `HTTP/1.1 520 <none>` too ([§ A request target Go cannot parse, and `*`](#a-request-target-go-cannot-parse-and--w8-routinem993)).
+
+**bex answers** with Go's phrase until the tenant edge runs a build with patch `0005` ([ADR022 § The tenant edge's own Traefik build](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24)): its `writeStatusLine` writes the phrases above, `<none>` included, in every HTTP/1.x status line, an app's code, Traefik's own answers and the patched server's alike. The informational codes keep Go's phrases (`101 Switching Protocols`, `103 Early Hints`), which Render's hosts were not read with.
+
 ## Left for later decisions
 
 - `server: cloudflare` names a vendor bex's edge is not. w4/m687 sends it, as the parity rule asks (ADR018, Services & lifecycle, "Edge headers a web service receives").

@@ -1,0 +1,219 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Thu, 24 Dec 2026 20:45:00 -0800
+Subject: [PATCH 5/5] net/http: write Cloudflare's reason phrase in an HTTP/1
+ status line, as Render's edge does
+
+Render's hosts sit behind Cloudflare, and its HTTP/1.1 status line
+carries Cloudflare's reason phrase: "203 Non Authoritative
+Information", "413 Payload Too Large", "414 URI Too Long", "416 Range
+Not Satisfiable", nginx's 495, 496 and 497, and "<none>" for every
+code its table lacks, 425 and 520 among them (bex w8-routine/502,
+docs/render-artifacts/edge-headers.md). The server wrote StatusText's
+phrase, or "status code 520" for a code without one, so the 520 it
+answers a cut-short escape with read "520 status code 520" where
+Render's reads "520 <none>", and an app's 425 read "425 Too Early".
+
+writeStatusLine now writes edgeStatusText, the phrases Render's hosts
+wrote for every final code from 200 to 599 and for 100, in every
+HTTP/1.x status line: a Handler's, one a proxy passes on and the
+server's own. HTTP/2 carries no reason phrase, and the literal lines
+the server answers a request it cannot read with are unchanged.
+---
+ src/net/http/edgestatus.go      | 45 +++++++++++++++
+ src/net/http/edgestatus_test.go | 98 +++++++++++++++++++++++++++++++++
+ src/net/http/server.go          | 17 +++---
+ 3 files changed, 150 insertions(+), 10 deletions(-)
+ create mode 100644 src/net/http/edgestatus.go
+ create mode 100644 src/net/http/edgestatus_test.go
+
+diff --git a/src/net/http/edgestatus.go b/src/net/http/edgestatus.go
+new file mode 100644
+index 0000000..caf1c75
+--- /dev/null
++++ b/src/net/http/edgestatus.go
+@@ -0,0 +1,45 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package http
++
++// edgeStatusText is the reason phrase Render's edge, Cloudflare, writes in
++// an HTTP/1.x status line with code, as Render's hosts wrote it for every
++// final code from 200 to 599 (bex w8-routine/502,
++// docs/render-artifacts/edge-headers.md): StatusText's, but Cloudflare's own
++// words for 203, 413, 414 and 416, nginx's phrases for 495, 496 and 497, and
++// edgeNoStatusText for every code Cloudflare has no phrase for, 425 among
++// them. TestEdgeStatusLineText pins every final code, so a Go bump that
++// changes StatusText fails the build instead of changing the edge.
++//
++// writeStatusLine reads it for every HTTP/1.x answer the server writes, so a
++// change to the status line Render's edge writes belongs in the two.
++func edgeStatusText(code int) string {
++	switch code {
++	case StatusNonAuthoritativeInfo:
++		return "Non Authoritative Information"
++	case StatusRequestEntityTooLarge:
++		return "Payload Too Large"
++	case StatusRequestURITooLong:
++		return "URI Too Long"
++	case StatusRequestedRangeNotSatisfiable:
++		return "Range Not Satisfiable"
++	case StatusTooEarly:
++		return edgeNoStatusText
++	case 495:
++		return "HTTPS Certificate Error"
++	case 496:
++		return "HTTPS No Certificate"
++	case 497:
++		return "HTTP Request Sent to HTTPS Port"
++	}
++	if text := StatusText(code); text != "" {
++		return text
++	}
++	return edgeNoStatusText
++}
++
++// edgeNoStatusText is the reason phrase Cloudflare writes with a code its
++// table lacks, such as "HTTP/1.1 520 <none>".
++const edgeNoStatusText = "<none>"
+diff --git a/src/net/http/edgestatus_test.go b/src/net/http/edgestatus_test.go
+new file mode 100644
+index 0000000..9438e80
+--- /dev/null
++++ b/src/net/http/edgestatus_test.go
+@@ -0,0 +1,98 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package http_test
++
++import (
++	"bufio"
++	"fmt"
++	. "net/http"
++	"strconv"
++	"strings"
++	"testing"
++)
++
++// edgeStatusTexts is every reason phrase Render's hosts wrote in an
++// HTTP/1.1 status line, read on 2026-12-25 for every code from 200 to 599
++// that a Render web service answered with (bex w8-routine/502,
++// docs/render-artifacts/edge-headers.md), and Render's "100 Continue". Every
++// other code read "<none>". Render's proxy answered the other 1xx and every
++// code past 599 with its own 502, so those are not Cloudflare's to read.
++var edgeStatusTexts = map[int]string{
++	100: "Continue",
++	200: "OK", 201: "Created", 202: "Accepted", 203: "Non Authoritative Information",
++	204: "No Content", 205: "Reset Content", 206: "Partial Content", 207: "Multi-Status",
++	208: "Already Reported", 226: "IM Used",
++	300: "Multiple Choices", 301: "Moved Permanently", 302: "Found", 303: "See Other",
++	304: "Not Modified", 305: "Use Proxy", 307: "Temporary Redirect", 308: "Permanent Redirect",
++	400: "Bad Request", 401: "Unauthorized", 402: "Payment Required", 403: "Forbidden",
++	404: "Not Found", 405: "Method Not Allowed", 406: "Not Acceptable",
++	407: "Proxy Authentication Required", 408: "Request Timeout", 409: "Conflict",
++	410: "Gone", 411: "Length Required", 412: "Precondition Failed", 413: "Payload Too Large",
++	414: "URI Too Long", 415: "Unsupported Media Type", 416: "Range Not Satisfiable",
++	417: "Expectation Failed", 418: "I'm a teapot", 421: "Misdirected Request",
++	422: "Unprocessable Entity", 423: "Locked", 424: "Failed Dependency",
++	426: "Upgrade Required", 428: "Precondition Required", 429: "Too Many Requests",
++	431: "Request Header Fields Too Large", 451: "Unavailable For Legal Reasons",
++	495: "HTTPS Certificate Error", 496: "HTTPS No Certificate",
++	497: "HTTP Request Sent to HTTPS Port",
++	500: "Internal Server Error", 501: "Not Implemented", 502: "Bad Gateway",
++	503: "Service Unavailable", 504: "Gateway Timeout", 505: "HTTP Version Not Supported",
++	506: "Variant Also Negotiates", 507: "Insufficient Storage", 508: "Loop Detected",
++	510: "Not Extended", 511: "Network Authentication Required",
++}
++
++// edgeStatusLine is the status line Render's hosts write with code.
++func edgeStatusLine(code int) string {
++	text, ok := edgeStatusTexts[code]
++	if !ok {
++		text = "<none>"
++	}
++	return strconv.Itoa(code) + " " + text
++}
++
++// Every code from 200 to 999 gets Cloudflare's reason phrase, "<none>"
++// where its table has none, whether or not StatusText has one, and so do
++// the informational codes Render's hosts were read with.
++func TestEdgeStatusLineText(t *testing.T) {
++	var sb strings.Builder
++	bw := bufio.NewWriter(&sb)
++	var buf3 [3]byte
++	for code := 100; code <= 999; code++ {
++		if code > 100 && code < 200 {
++			continue
++		}
++		sb.Reset()
++		Export_writeStatusLine(bw, true, code, buf3[:])
++		bw.Flush()
++		if got, want := sb.String(), "HTTP/1.1 "+edgeStatusLine(code)+"\r\n"; got != want {
++			t.Errorf("status line %q, want %q", got, want)
++		}
++	}
++}
++
++// A Handler's code, one Go has no text for and one Go words differently
++// among them, and the server's own 520, reach the client with Cloudflare's
++// reason phrase.
++func TestEdgeStatusLine(t *testing.T) {
++	run(t, testEdgeStatusLine, []testMode{http1Mode, https1Mode})
++}
++func testEdgeStatusLine(t *testing.T, mode testMode) {
++	cst := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {
++		code, _ := strconv.Atoi(strings.TrimPrefix(r.URL.Path, "/"))
++		w.WriteHeader(code)
++	}))
++	for _, code := range []int{200, 203, 404, 413, 414, 416, 425, 495, 499, 520, 599, 999} {
++		res, _ := edgeDo(t, cst, "GET", fmt.Sprintf("/%d", code), nil)
++		if want := edgeStatusLine(code); res.Status != want {
++			t.Errorf("GET /%d: status %q, want %q", code, res.Status, want)
++		}
++	}
++	if mode == https1Mode {
++		res, _ := edgeDo(t, cst, "GET", "/100%", nil)
++		if want := "520 <none>"; res.Status != want {
++			t.Errorf("GET /100%%: status %q, want %q", res.Status, want)
++		}
++	}
++}
+diff --git a/src/net/http/server.go b/src/net/http/server.go
+index 32adf96..c860ab5 100644
+--- a/src/net/http/server.go
++++ b/src/net/http/server.go
+@@ -1606,7 +1606,9 @@ func foreachHeaderElement(v string, fn func(string)) {
+ 
+ // writeStatusLine writes an HTTP/1.x Status-Line (RFC 7230 Section 3.1.2)
+ // to bw. is11 is whether the HTTP request is HTTP/1.1. false means HTTP/1.0.
+-// code is the response status code.
++// code is the response status code, which checkWriteHeaderCode keeps to
++// three digits, and its reason phrase is the one Render's edge writes,
++// edgeStatusText.
+ // scratch is an optional scratch buffer. If it has at least capacity 3, it's used.
+ func writeStatusLine(bw *bufio.Writer, is11 bool, code int, scratch []byte) {
+ 	if is11 {
+@@ -1614,15 +1616,10 @@ func writeStatusLine(bw *bufio.Writer, is11 bool, code int, scratch []byte) {
+ 	} else {
+ 		bw.WriteString("HTTP/1.0 ")
+ 	}
+-	if text := StatusText(code); text != "" {
+-		bw.Write(strconv.AppendInt(scratch[:0], int64(code), 10))
+-		bw.WriteByte(' ')
+-		bw.WriteString(text)
+-		bw.WriteString("\r\n")
+-	} else {
+-		// don't worry about performance
+-		fmt.Fprintf(bw, "%03d status code %d\r\n", code, code)
+-	}
++	bw.Write(strconv.AppendInt(scratch[:0], int64(code), 10))
++	bw.WriteByte(' ')
++	bw.WriteString(edgeStatusText(code))
++	bw.WriteString("\r\n")
+ }
+ 
+ // bodyAllowed reports whether a Write is allowed for this response type.
