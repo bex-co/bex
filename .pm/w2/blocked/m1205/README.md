@@ -1,6 +1,6 @@
 # w2 · m1205 — An awaited commit still deploys when its checks pass after a newer push the service ignored
 
-**Worker:** worker2 **Goal:** on a service set to After CI Checks Pass, a commit that passed the service's filters and its checks deploys, whatever ignored push came after it; and no late result deploys an older commit over a newer one. **Status:** todo (t001–t007 done; t008 waits for production)
+**Worker:** worker2 **Goal:** on a service set to After CI Checks Pass, a commit that passed the service's filters and its checks deploys, whatever ignored push came after it; and no late result deploys an older commit over a newer one. **Status:** blocked (t001–t007 done; t008 waits for production to carry `a8300783e5`)
 
 ## Tasks (in order)
 
@@ -32,7 +32,7 @@ Total: **8 tasks, ~1h30m**. `est` is a `/loopx` worker's own execution time, wit
 - **Render, documented:** [deploys](https://render.com/docs/deploys): "If _all_ checks pass, Render proceeds with the deploy." It does not describe overlapping commits.
 - **Render, observed (2026-12-25, public GitHub deployment records of repositories that deploy on Render):** a commit whose checks passed at 18:48:48 while a docs-only commit was the head got a Render deploy at 18:48:52, before the head's checks finished. Five more cases agree, so Render does not drop the commit.
 - **Render, inferred:** that the deploy builds the commit that passed, not the head. The records name only the branch head, and one public issue claims the opposite. bex deploys the commit that passed: the head's checks may be failing or missing, and a skip phrase asks not to ship it.
-- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first); the Build Filters row of [ADR018 services](../../../docs/ADR018/services-lifecycle.md).
+- **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first); the Build Filters row of [ADR018 services](../../../../docs/ADR018/services-lifecycle.md).
 - **Expected outcome:** in a monorepo, a docs commit pushed while CI runs no longer costs the code commit before it its deploy.
 - **Why now:** the loss is silent. The only event is `commit_ignored` for the later push, and the service keeps running the old version until someone pushes again.
 - **Reproduced on 2026-12-25** at `d0e1caa77c`: Build Filters, Root Directory, `[skip render]`, failed-then-re-run and the recovery worker all ended with no pending commit and no deploy.
