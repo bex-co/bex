@@ -843,6 +843,17 @@ func (s *Sheet) resourceEstimates(rows []store.UsageSummaryRow, covered map[cove
 				// half-cent boundaries like $0.035.
 				c = MicroUSDLineCents(qty)
 				costUSD = FormatUSD(float64(c) / 100)
+			} else if !lk.unbilled {
+				if exact, ok := s.exactLineCents(lk.kind, lk.tier, rk.resourceKind, qty); ok {
+					c = exact
+					costUSD = FormatUSD(float64(c) / 100)
+				} else {
+					cost := rate * float64(qty)
+					// One rounding site feeds the resource figure, the meter
+					// entry, and the total, so all three always agree.
+					c = int64(math.Round(cost * 100))
+					costUSD = FormatUSD(cost)
+				}
 			} else {
 				cost := rate * float64(qty)
 				// One rounding site feeds the resource figure, the meter
@@ -1062,6 +1073,67 @@ func MicroUSDLineCents(micro int64) int64 {
 		return -((-micro + 5_000) / 10_000)
 	}
 	return (micro + 5_000) / 10_000
+}
+
+// exactLineCents prices one estimate line from the sheet's exact rational
+// rate for its kind, rounded to integer micro-USD and then to cents
+// (MicroUSDLineCents) — the same two-stage rounding the cron minimum's
+// top-up credits and the sandbox cost sum use. It covers the kinds the
+// bill computes from an exact rate (service and Key Value instances, cron
+// instances, and the sandbox kinds); ok is false for a kind with no exact
+// rate, a non-positive quantity, or a sheet that prices none, and the
+// caller falls back to the float rate. Pricing these through the float64
+// rate reads a cent under the billed amount at every exact half-cent
+// quantity (35,000 micro-USD of run time rounds half up exact, 1 ULP below
+// the boundary in float), so the estimate would under-read its own bill.
+func (s *Sheet) exactLineCents(kind, tier, resourceKind string, qty int64) (int64, bool) {
+	if s == nil || qty <= 0 {
+		return 0, false
+	}
+	// rateMicro is the exact rate in micro-USD per raw meter unit. The
+	// compute, Key Value and cron rats are already micro-USD; the sandbox
+	// rats are USD, scaled here.
+	var rateMicro *big.Rat
+	scale := func(usd *big.Rat) *big.Rat {
+		if usd == nil {
+			return nil
+		}
+		return new(big.Rat).Mul(usd, big.NewRat(microUSDPerUSD, 1))
+	}
+	switch kind {
+	case store.UsageKindInstanceSeconds:
+		switch resourceKind {
+		case store.ResourceKindService:
+			rateMicro = s.computeMicroUSD[tier]
+		case store.ResourceKindKeyValue:
+			rateMicro = s.keyvalueMicroUSD[tier]
+		}
+	case store.UsageKindCronInstanceSeconds:
+		if resourceKind == store.ResourceKindService {
+			rateMicro = s.cronMicroUSD[tier]
+		}
+	case store.UsageKindSandboxComputeSeconds:
+		if resourceKind == store.ResourceKindSandbox {
+			rateMicro = scale(s.sandboxUSD)
+		}
+	case store.UsageKindSandboxCPUSeconds, store.UsageKindSandboxMemoryGBSeconds:
+		if resourceKind == store.ResourceKindSandbox {
+			rateMicro = scale(s.sandboxUsageRates[kind])
+		}
+	case store.UsageKindSandboxSnapshotGBSeconds:
+		if resourceKind == store.ResourceKindSandbox {
+			rateMicro = scale(s.sandboxSnapshotUSD)
+		}
+	}
+	if rateMicro == nil {
+		return 0, false
+	}
+	micro := new(big.Rat).Mul(rateMicro, big.NewRat(qty, 1))
+	rounded, ok := new(big.Int).SetString(micro.FloatString(0), 10)
+	if !ok || !rounded.IsInt64() {
+		return 0, false
+	}
+	return MicroUSDLineCents(rounded.Int64()), true
 }
 
 // FormatUSD renders a USD amount rounded half away from zero to the cent
