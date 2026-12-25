@@ -157,8 +157,8 @@ func TestDockerfileBuildContextIsItsRootDirectory(t *testing.T) {
 // which BuildKit reads in place of a .dockerignore in the context: the
 // repository's .dockerignore is written for its Docker services, and a
 // pattern such as `**` with `!services/api` would otherwise leave a native
-// service's own root directory out of its image. Only git's directories stay
-// out.
+// service's own root directory out of its image. Only a nested .git, a
+// submodule's gitfile, stays out: the checkout's own is copied (w41/m11).
 func TestNativePreparerWritesTheDockerfilesIgnoreFile(t *testing.T) {
 	o := nativeOptions()
 	o.RuntimeEnvSecret = ""
@@ -167,8 +167,8 @@ func TestNativePreparerWritesTheDockerfilesIgnoreFile(t *testing.T) {
 	runPreparer(t, o, native, t.TempDir())
 	got, err := os.ReadFile(filepath.Join(native, "Dockerfile.dockerignore"))
 	must(t, err)
-	if string(got) != ".git\n**/.git\n" {
-		t.Errorf("Dockerfile.dockerignore = %q, want git's directories only", got)
+	if string(got) != "**/.git\n!.git\n" {
+		t.Errorf("Dockerfile.dockerignore = %q, want a nested .git only", got)
 	}
 	// BuildKit reads <filename>.dockerignore beside the Dockerfile it is given.
 	args := strings.Join(buildkitContainer(t, BuildJob(o, o.ImageRef())).Args, " ")
@@ -217,14 +217,23 @@ func runSourceBuildctl(t *testing.T, o Options, src, native, out string) ([]byte
 // the local daemon and returns its ID.
 func buildRepositoryImage(t *testing.T, o Options, files, secretFiles map[string]string) string {
 	t.Helper()
-	dir := t.TempDir()
-	src, native, out, secrets := filepath.Join(dir, "src"), filepath.Join(dir, "native"), filepath.Join(dir, "out"), filepath.Join(dir, "secrets")
-	for _, d := range []string{src, native, out, secrets} {
-		must(t, os.Mkdir(d, 0o755))
-	}
+	src := filepath.Join(t.TempDir(), "src")
+	must(t, os.Mkdir(src, 0o755))
 	for name, content := range files {
 		must(t, os.MkdirAll(filepath.Dir(filepath.Join(src, name)), 0o755))
 		must(t, os.WriteFile(filepath.Join(src, name), []byte(content), 0o644))
+	}
+	return buildCheckoutImage(t, o, src, secretFiles)
+}
+
+// buildCheckoutImage is buildRepositoryImage over a checkout already at src,
+// such as the clone step's.
+func buildCheckoutImage(t *testing.T, o Options, src string, secretFiles map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	native, out, secrets := filepath.Join(dir, "native"), filepath.Join(dir, "out"), filepath.Join(dir, "secrets")
+	for _, d := range []string{native, out, secrets} {
+		must(t, os.Mkdir(d, 0o755))
 	}
 	for name, content := range secretFiles {
 		must(t, os.WriteFile(filepath.Join(secrets, name), []byte(content), 0o644))
@@ -245,8 +254,8 @@ func buildRepositoryImage(t *testing.T, o Options, files, secretFiles map[string
 // cmd/api, and a pnpm workspace's apps/web that imports packages/ui, build
 // from the whole repository and serve what they read above their root
 // directory, from their root directory. The repository's .dockerignore,
-// which would leave everything out, is not read, and git's directories are
-// not in the image. A Dockerfile service with a root directory still cannot
+// which would leave everything out, is not read, and a submodule's gitfile
+// is not in the image. A Dockerfile service with a root directory still cannot
 // copy a file above it. Opt-in: needs Docker, pulls the pinned toolchain
 // images and pnpm.
 func TestNativeImageReadsTheWholeRepository(t *testing.T) {
@@ -269,14 +278,15 @@ func TestNativeImageReadsTheWholeRepository(t *testing.T) {
 				"func main() {\n\twd, _ := os.Getwd()\n\thttp.HandleFunc(\"/\", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintf(w, \"%s in %s\", greet.Text, wd) })\n" +
 				"\t_ = http.ListenAndServe(\":\"+os.Getenv(\"PORT\"), nil)\n}\n",
 			".dockerignore":        "**\n",
-			".git/HEAD":            "ref: refs/heads/main\n",
 			"third_party/sub/.git": "gitdir: ../../.git/modules/sub\n",
 		}, map[string]string{"api.env": "SECRET=1"})
 		body, _ := runServing(t, image, fmt.Sprintf("bex-m650-go-%d", os.Getpid()), "http://127.0.0.1:10000/")
 		if want := "read from internal/greet in " + repo + "/cmd/api"; body != want {
 			t.Errorf("served %q, want %q", body, want)
 		}
-		check := "test -f " + repo + "/go.mod && test -f " + repo + "/.dockerignore && test ! -e " + repo + "/.git && test ! -e " + repo + "/third_party/sub/.git" +
+		// A submodule's gitfile is not copied; the checkout's own .git is
+		// (TestNativeBuildCommandRunsInTheCheckout).
+		check := "test -f " + repo + "/go.mod && test -f " + repo + "/.dockerignore && test ! -e " + repo + "/third_party/sub/.git" +
 			" && test \"$(readlink /opt/render/project/src)\" = " + repo + "/cmd/api" +
 			// The secret file is linked in the root directory, where it was
 			// before, and nowhere else in the repository.

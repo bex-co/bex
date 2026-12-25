@@ -1156,6 +1156,15 @@ aws s3 sync "$SOURCE_URI" ` + outMount + ` --endpoint-url "$ENDPOINT" --no-progr
 // sentence (w8/395): a native build checks it first (w8/291), so this is the
 // backstop for a command that skipped that check, and for a Dockerfile build.
 //
+// No git metadata is staged (w41/m11): a native build's source carries the
+// checkout's .git, so a site publishing an ancestor of it, or a command that
+// copies its root directory into its output (`cp -r . public`), would upload
+// it. A native static site's carrier leaves it out already
+// (nativeStaticCarrier); this covers an image that is no carrier, before the
+// steps beside it read the site as staged. The prune needs find, which every
+// native image has; a Dockerfile build's image may not, and its build never
+// saw the checkout's .git, which a Dockerfile build's context leaves out.
+//
 // beside is the step run beside the steps it stages for (stageBeside): it
 // opens their FIFOs before anything else, so a step that fails at once is
 // read as not staged at once, and writes Staged to them once the copy has
@@ -1167,7 +1176,8 @@ func extractContainer(o Options, beside bool) corev1.Container {
 		script += stagesignal.Open(signals)
 	}
 	script += `if [ ! -d "$PUBLISH_PATH" ]; then printf '` + MissingDirectoryHead + `%s` + MissingDirectoryEnd + `\n' "$PUBLISH_PATH" > /dev/termination-log; exit ` + strconv.Itoa(missingDirectoryExit) + `; fi
-cp -a "$PUBLISH_PATH"/. ` + outMount + `/`
+cp -a "$PUBLISH_PATH"/. ` + outMount + `/
+! command -v find >/dev/null 2>&1 || ` + execution.PruneGitMetadata(outMount+"/")
 	mounts := []corev1.VolumeMount{{Name: outVolume, MountPath: outMount}}
 	if beside {
 		script += "\n" + stagesignal.Done(len(signals))
@@ -1282,7 +1292,7 @@ if [ -n "${GIT_AUTH_TOKEN:-}" ]; then set -- "$@" -c ` + execution.GitHubCredent
 git "$@" fetch -q --depth 1 origin -- "$REF" || ` + failUserSource + ` "could not fetch \"$REF\" from this service's repository — check that the branch or commit exists and that bex still has access to the repo"
 git checkout -q FETCH_HEAD || fail $? "fetched \"$REF\" but could not check it out"
 ` + directSubmodules + cloneDirectoryChecks + `
-find . -name .git -prune -exec rm -rf -- {} + || fail $? "could not leave the repository's git metadata out of the upload"
+` + execution.PruneGitMetadata(".") + ` || fail $? "could not leave the repository's git metadata out of the upload"
 cp -a . ` + outMount + `/ || fail $? "the publish directory \"$SRC_DIR\" exists but its contents could not be staged for upload"`
 	env := []corev1.EnvVar{
 		{Name: "REPO", Value: o.Repo},

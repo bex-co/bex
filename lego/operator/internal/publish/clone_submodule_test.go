@@ -19,9 +19,11 @@ package publish
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -290,6 +292,53 @@ func TestExtractOfAMissingPublishDirectoryFailsInRendersWords(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// w41/m11: a native build's source carries the checkout's .git, so a site
+// whose command copies its root directory into the directory it publishes,
+// or that publishes an ancestor of it from an image that is no carrier, has
+// .git there. The extract step stages the site without any .git, a directory
+// or a submodule's gitfile, at any depth, and with every other file.
+func TestExtractLeavesGitMetadataOutOfTheUpload(t *testing.T) {
+	root := t.TempDir()
+	site, out := filepath.Join(root, "site"), filepath.Join(root, "out")
+	for name, content := range map[string]string{
+		"index.html": "site\n", ".gitignore": "x\n", ".git/HEAD": "ref: refs/heads/main\n",
+		".git/objects/pack/pack-1.pack": "PACK", "public/.git/config": "[core]\n", "vendor/theme/.git": "gitdir: ../../.git/modules/theme\n",
+		"vendor/theme/style.css": "body{}\n", "docs/.github/workflow.yml": "on: push\n",
+	} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(site, name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(site, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(out, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	o := testOptions()
+	o.PublishPath = site
+	extract := extractContainer(o, false)
+	cmd := exec.Command("sh", "-c", strings.NewReplacer(outMount, out, "/dev/termination-log", filepath.Join(root, "term")).Replace(extract.Command[2]))
+	cmd.Env = append(os.Environ(), "PUBLISH_PATH="+site)
+	if log, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("extract: %v\n%s", err, log)
+	}
+	var staged []string
+	if err := filepath.WalkDir(out, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			rel, _ := filepath.Rel(out, path)
+			staged = append(staged, rel)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(staged)
+	if want := []string{".gitignore", "docs/.github/workflow.yml", "index.html", "vendor/theme/style.css"}; !slices.Equal(staged, want) {
+		t.Errorf("staged %q, want %q", staged, want)
 	}
 }
 

@@ -1,19 +1,19 @@
 # w41 · m11 — A build command can use git: native and static builds run in a depth-1 checkout, as on Render
 
-**Worker:** worker41 **Goal:** a repository whose build reads its commit from git builds on bex as it does on Render. **Status:** todo
+**Worker:** worker41 **Goal:** a repository whose build reads its commit from git builds on bex as it does on Render. **Status:** todo (t001 to t008 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Record what `.git` a Render build sees, and choose how bex supplies it | 45m | — |
-| [t002](t002.md) | A native build command runs in a clean depth-1 `.git` | 1h30m | t001 |
-| [t003](t003.md) | A static site's build can use git, and no `.git` is ever published | 45m | t002 |
-| [t004](t004.md) | Submodules and root directories work with `.git` present | 45m | t002 |
-| [t005](t005.md) | ADR060, ADR029 and ADR018 say what a build's checkout holds | 30m | t003, t004 |
-| [t006](t006.md) | Render parity | 30m | t005 |
-| [t007](t007.md) | Simplify | 15m | t006 |
-| [t008](t008.md) | Test coverage | 45m | t006 |
+| [t001](done/t001.md) | Record what `.git` a Render build sees, and choose how bex supplies it — **DONE** | 45m | — |
+| [t002](done/t002.md) | A native build command runs in a clean depth-1 `.git` — **DONE** | 1h30m | t001 |
+| [t003](done/t003.md) | A static site's build can use git, and no `.git` is ever published — **DONE** | 45m | t002 |
+| [t004](done/t004.md) | Submodules and root directories work with `.git` present — **DONE** | 45m | t002 |
+| [t005](done/t005.md) | ADR060, ADR029 and ADR018 say what a build's checkout holds — **DONE** | 30m | t003, t004 |
+| [t006](done/t006.md) | Render parity — **DONE** | 30m | t005 |
+| [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
+| [t008](done/t008.md) | Test coverage — **DONE** | 45m | t006 |
 | [t009](t009.md) | Production walk in `bex-canary` | 45m | t007, t008 |
 | [t010](t010.md) | Closeout | 10m | t009 |
 

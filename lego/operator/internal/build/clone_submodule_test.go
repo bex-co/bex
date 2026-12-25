@@ -137,7 +137,8 @@ func nativeCloneOptions(parent string) Options {
 // w8/m89: the clone step populates every submodule the root .gitmodules
 // names, at the commit the parent pins rather than the child's tip, through
 // an absolute or a parent-relative URL, before the source checks — so a root
-// directory inside a submodule builds — and leaves no Git metadata behind.
+// directory inside a submodule builds — and leaves no Git metadata of the
+// submodule's behind.
 func TestCloneInitializesPinnedSubmodules(t *testing.T) {
 	for name, tc := range map[string]struct {
 		module string
@@ -159,13 +160,32 @@ func TestCloneInitializesPinnedSubmodules(t *testing.T) {
 			if code != 0 || err != nil || string(license) != "pinned\n" {
 				t.Fatalf("exit %d, lib/LICENSE %q (%v), want the pinned child file:\n%s", code, license, err, out)
 			}
+			// The parent's depth-1 .git stays for the build command
+			// (w41/m11), without the submodule's repository: the
+			// submodule is a directory of the parent's checkout, as git
+			// status reads it.
 			if err := filepath.WalkDir(dest, func(path string, d fs.DirEntry, err error) error {
-				if err == nil && d.Name() == ".git" {
+				if err == nil && d.Name() == ".git" && path != filepath.Join(dest, ".git") {
 					t.Errorf("clone left Git metadata at %s", path)
+				}
+				if err == nil && path == filepath.Join(dest, ".git") {
+					return fs.SkipDir
 				}
 				return err
 			}); err != nil {
 				t.Fatal(err)
+			}
+			if _, err := os.Lstat(filepath.Join(dest, ".git", "modules")); !os.IsNotExist(err) {
+				t.Errorf("the submodule's repository is still under .git/modules (%v)", err)
+			}
+			if got := git(t, dest, "rev-parse", "HEAD"); got != o.ExpectedCommit {
+				t.Errorf("git rev-parse HEAD = %q, want the parent's %q", got, o.ExpectedCommit)
+			}
+			if got := git(t, dest, "status", "--porcelain"); got != "" {
+				t.Errorf("git status after a submodule clone:\n%s", got)
+			}
+			if config, err := os.ReadFile(filepath.Join(dest, ".git", "config")); err != nil || strings.Contains(string(config), "submodule") {
+				t.Errorf(".git/config still names the submodule (%v):\n%s", err, config)
 			}
 		})
 	}

@@ -2629,6 +2629,44 @@ var cloneFail = `bex_fail() {
 }
 `
 
+// checkoutGit is the clone step's last word on the checkout's .git (w41/m11).
+//
+// A native build's command runs in a depth-1 checkout of the deployed commit,
+// as Render's does: a static site's build log there prints `true` for `git
+// rev-parse --is-shallow-repository` (feedback.render.com, "Build with full
+// git history, unshallow clone"), so a command that stamps its commit with
+// `git rev-parse HEAD`, a gemspec that lists `git ls-files`, setuptools-scm
+// and Go's VCS stamping work unchanged. The source copy carries it into the
+// image (nativeDockerignore), so the .git holds nothing of the build's own:
+//
+//   - origin names the repository without credentials, as Render's clone
+//     line does ($BEX_CLONE_URL), since an App's URL may carry one, and
+//     each submodule's section goes with the submodule's repository under
+//     .git/modules, whose gitfile the submodule step removed already;
+//   - the reflogs, which name the pod and so the workspace it runs for,
+//     FETCH_HEAD, which names the URL as fetched, hooks and the LFS cache
+//     go;
+//   - the index is read again from HEAD with no file times, so two clones
+//     of one commit give the same .git byte for byte, GitHub having sent
+//     the same objects for one commit each time w41/m11 measured, and a
+//     rebuild of a commit keeps the source copy's cached layer. The first
+//     git status hashes the files once.
+//
+// Every other build removes .git as before: a Dockerfile build's context
+// keeps what it held.
+func checkoutGit(o Options) string {
+	if o.Builder != BuilderNative {
+		return "rm -rf .git\n"
+	}
+	return `git remote set-url origin "$` + cloneURLEnv + `"
+git config --name-only --get-regexp '^submodule\.' 2>/dev/null | sed 's/\.[^.]*$//' | sort -u | while IFS= read -r bex_section; do
+  git config --remove-section "$bex_section"
+done
+rm -rf .git/logs .git/hooks .git/modules .git/lfs .git/FETCH_HEAD .git/ORIG_HEAD .git/bex-modules
+git read-tree HEAD
+`
+}
+
 func buildCloneContainer(o Options, image string) corev1.Container {
 	ref := o.Ref
 	if ref == "" {
@@ -2686,7 +2724,7 @@ func buildCloneContainer(o Options, image string) corev1.Container {
 		// they are never spliced into the script text.
 		//
 		// Submodules (w8/m89) come in before the source checks, since a root
-		// directory may live inside one, and before .git goes.
+		// directory may live inside one, and before checkoutGit settles .git.
 		Args: []string{classifyPrelude + cloneFail + `cd /source
 git init -q .
 git remote add origin "$REPO"
@@ -2725,8 +2763,7 @@ if [ -n "${BEX_DOCKERFILE:-}" ]; then
   bex_require -f "$BEX_DOCKERFILE_PATH" "Dockerfile" "$BEX_DOCKERFILE"
   bex_contained "$(dirname "$BEX_DOCKERFILE_PATH")" "Dockerfile" "$BEX_DOCKERFILE"
 fi
-rm -rf .git
-if [ -d ` + outputMount + ` ]; then printf '%s' "$commit" > ` + revisionFile + `; fi`}, // the guard serves script tests run without the mount
+` + checkoutGit(o) + `if [ -d ` + outputMount + ` ]; then printf '%s' "$commit" > ` + revisionFile + `; fi`}, // the guard serves script tests run without the mount
 		Env: env,
 		VolumeMounts: []corev1.VolumeMount{
 			{Name: sourceVolume, MountPath: sourceMount},

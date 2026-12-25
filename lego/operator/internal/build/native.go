@@ -644,6 +644,12 @@ const (
 // a socket as an empty regular file, which the upload would publish, and
 // keeps a FIFO, which the upload leaves out and names as not a regular file,
 // as it does the socket.
+//
+// No .git is staged, at any depth (w41/m11): the build's source carries the
+// checkout's, which a site publishing its root directory would otherwise
+// carry, and a command may copy it into its output. Git metadata is never
+// part of a site (w4/565), and the publish Job's extract leaves it out of
+// every other image the same way.
 func nativeStaticCarrier(o Options) (end string, carried bool) {
 	dirs, ok := nativeStaticCarriedDirs(o)
 	if !ok {
@@ -658,7 +664,8 @@ func nativeStaticCarrier(o Options) (end string, carried bool) {
 		made[i] = shellSingleQuote(nativeStaticOutDir + dir)
 	}
 	script := "mkdir -p " + nativeStaticOutDir + " && if [ -d " + shellSingleQuote(src) + " ]; then mkdir -p " +
-		strings.Join(made, " ") + " && cp -a " + shellSingleQuote(src+"/.") + " " + made[len(made)-1] + "/ && " + nativeStaticSocketsAsFIFOs + "; fi"
+		strings.Join(made, " ") + " && cp -a " + shellSingleQuote(src+"/.") + " " + made[len(made)-1] + "/ && " + nativeStaticSocketsAsFIFOs +
+		" && " + execution.PruneGitMetadata(nativeStaticOutDir) + "; fi"
 	return "RUN " + shellJSON(script) + "\n" +
 		"FROM " + nativePreparerImage + "\n" +
 		"WORKDIR " + nativeSourceDir(o) + "\n" +
@@ -887,9 +894,17 @@ func nativeContextDir(o Options) string {
 // on Render is no Docker build, so a .dockerignore of the repository's, kept
 // for its Docker services, takes nothing out of a native service's image, and
 // the root directory of one is never left out by a pattern written for
-// another. Only git's own directories stay out: the clone step removes the
-// checkout's, and a submodule's .git is a file naming it.
-const nativeDockerignore = ".git\n**/.git\n"
+// another.
+//
+// The checkout's .git is copied with the source (w41/m11), as the clone step
+// left it (checkoutGit): Render's build runs in a depth-1 clone, so the build
+// command, and the service after it, can run git against the deployed
+// commit. A real directory, not a mount, because a mount point cannot be
+// removed, and Render's own debugging guide has a build command `rm -rf .git`
+// to save disk space (render-oss/skills, render-debug's error patterns),
+// which must keep working. A submodule's .git stays out: it is a file naming
+// a repository the clone step removed, and no other .git can be committed.
+const nativeDockerignore = "**/.git\n!.git\n"
 
 // nativeSourceLink keeps NativeWorkdir resolving in an image whose source is
 // outside it, a Go service's: a link to it, so an absolute path and a disk

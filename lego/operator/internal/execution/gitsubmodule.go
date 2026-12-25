@@ -56,3 +56,12 @@ func GitSubmoduleUpdate(run, refuse func(string) string) string {
 fi
 `
 }
+
+// PruneGitMetadata is the shell that removes every .git under dir, a
+// repository's directory or a submodule's gitfile, at any depth: git
+// metadata is never part of a static site (w4/565), whichever step staged
+// it, and a native build's source carries the checkout's since w41/m11. dir
+// is spliced into the script, so it is a fixed path of the caller's.
+func PruneGitMetadata(dir string) string {
+	return "find " + dir + " -name .git -prune -exec rm -rf -- {} +"
+}

@@ -34,13 +34,14 @@ func runSourceChecks(t *testing.T, o Options, dir string) (string, int) {
 	c := buildCloneContainer(o, "git")
 	script := c.Args[0]
 	start := strings.Index(script, "\n"+checkedOutLine) + 1 + len(checkedOutLine)
-	end := strings.Index(script, "rm -rf .git")
+	end := strings.Index(script, checkoutGit(o))
 	if start <= len(checkedOutLine) || end < start {
 		t.Fatalf("clone script lost its path checks:\n%s", script)
 	}
 	message := filepath.Join(t.TempDir(), "termination-log")
 	cmd := exec.Command("sh", "-eu", "-c", cloneFail+"commit=e88c7e33\n"+script[start:end])
-	cmd.Env = []string{"bex_message=" + message}
+	// In the fake checkout, never in the repository the test runs from.
+	cmd.Dir, cmd.Env = dir, []string{"bex_message=" + message}
 	for _, e := range c.Env {
 		if strings.HasPrefix(e.Name, "BEX_") {
 			cmd.Env = append(cmd.Env, e.Name+"="+strings.Replace(e.Value, sourceMount, dir, 1))
