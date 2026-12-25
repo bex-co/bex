@@ -70,8 +70,8 @@ type SpawnRequest struct {
 	SecretNames *[]string
 	// IdempotencyKey is the caller's key for this one child; the create key
 	// is derived from it and the parent, so a retried tool call returns the
-	// first child. Empty means no idempotency.
-	IdempotencyKey string
+	// first child. Nil means no idempotency.
+	IdempotencyKey *string
 }
 
 // forbiddenCode is the code of core.ErrForbidden, the bare authorization denial.
@@ -112,8 +112,8 @@ func (s *Service) SpawnChild(ctx context.Context, parentSessionID string, req Sp
 	if req.SecretNames != nil {
 		create.SecretNames = append([]string{}, *req.SecretNames...)
 	}
-	if req.IdempotencyKey != "" {
-		create.IdempotencyKey, create.platformKey = new(spawnKeyPrefix+parent.ID+":"+req.IdempotencyKey), true
+	if req.IdempotencyKey != nil {
+		create.IdempotencyKey, create.platformKey = new(spawnKeyPrefix+parent.ID+":"+*req.IdempotencyKey), true
 	}
 	// Act as the person who started the parent (ADR101 D4's rule).
 	id, err := s.backgroundIdentity(ctx, parent.CreatedBy)

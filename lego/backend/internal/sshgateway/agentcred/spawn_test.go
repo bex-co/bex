@@ -156,7 +156,7 @@ func TestSpawnRouteStartsAChildOfTheVerifiedSession(t *testing.T) {
 		got.PodName != "sbx-a-0" || got.PodUID != "uid-a" || got.ChildID != "" {
 		t.Fatalf("envelope = %+v", got)
 	}
-	if got.Spawn == nil || got.Spawn.Task != "fix the build" || got.Spawn.IdempotencyKey != "k1" ||
+	if got.Spawn == nil || got.Spawn.Task != "fix the build" || got.Spawn.IdempotencyKey == nil || *got.Spawn.IdempotencyKey != "k1" ||
 		got.Spawn.SecretNames == nil || len(*got.Spawn.SecretNames) != 0 {
 		t.Fatalf("spawn content = %+v (an empty secretNames list must survive both hops)", got.Spawn)
 	}
@@ -206,6 +206,8 @@ func TestSpawnRouteBodyCannotNameTheParentOrAnythingElse(t *testing.T) {
 		"no task":               {`{"repo":"octo/repo"}`, nil, agentsession.SpawnInvalidRequest},
 		"blank task":            {`{"task":"   "}`, nil, agentsession.SpawnInvalidRequest},
 		"not an object":         {`[1]`, nil, agentsession.SpawnInvalidRequest},
+		"empty idempotency key": {`{"task":"t","idempotencyKey":""}`, nil, agentsession.SpawnInvalidRequest},
+		"blank idempotency key": {`{"task":"t","idempotencyKey":"  "}`, nil, agentsession.SpawnInvalidRequest},
 		"long idempotency key":  {`{"task":"t","idempotencyKey":"` + strings.Repeat("k", 65) + `"}`, nil, agentsession.SpawnInvalidRequest},
 		"not JSON content type": {`{"task":"t"}`, func(r *http.Request) { r.Header.Set("Content-Type", "text/plain") }, agentsession.SpawnInvalidRequest},
 		"query string":          {`{"task":"t"}`, func(r *http.Request) { r.URL.RawQuery = "parent=ags-two" }, agentsession.SpawnInvalidRequest},

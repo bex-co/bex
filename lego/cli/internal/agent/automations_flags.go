@@ -315,6 +315,7 @@ func (t *templateFlags) bind(c *cobra.Command) {
 	f := pflag.NewFlagSet("template", pflag.ContinueOnError)
 	t.session.bind(f)
 	t.turn.bind(f)
+	f.Lookup("repo").Usage = "repository each run works on (owner/name or URL); empty runs without one"
 	f.Lookup("skill").Usage = "NAME or NAME:ARGUMENTS: a workspace skill each run uses; repeatable, up to 5"
 	f.Lookup("secret").Usage = "workspace agent secret each run gets as an env var; repeatable"
 	f.Lookup("output-schema").Usage = "JSON Schema file each run's result must satisfy"

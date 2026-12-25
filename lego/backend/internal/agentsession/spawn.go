@@ -232,14 +232,16 @@ func DecodeSpawnBody(raw []byte, out interface{ Validate() *SpawnError }) *Spawn
 // SecretNames distinguishes absent (inherit every parent secret) from an empty
 // list (none).
 type SpawnContent struct {
-	Task           string    `json:"task"`
-	Repo           string    `json:"repo,omitempty"`
-	Branch         string    `json:"branch,omitempty"`
-	Title          string    `json:"title,omitempty"`
-	Tags           []string  `json:"tags,omitempty"`
-	MaxSpendUSD    *float64  `json:"maxSpendUSD,omitempty"`
-	SecretNames    *[]string `json:"secretNames,omitempty"`
-	IdempotencyKey string    `json:"idempotencyKey,omitempty"`
+	Task        string    `json:"task"`
+	Repo        string    `json:"repo,omitempty"`
+	Branch      string    `json:"branch,omitempty"`
+	Title       string    `json:"title,omitempty"`
+	Tags        []string  `json:"tags,omitempty"`
+	MaxSpendUSD *float64  `json:"maxSpendUSD,omitempty"`
+	SecretNames *[]string `json:"secretNames,omitempty"`
+	// IdempotencyKey is nil when the caller sent none, so Validate can refuse a
+	// blank one: read as no key, the retry it guards starts a second child.
+	IdempotencyKey *string `json:"idempotencyKey,omitempty"`
 }
 
 // Validate bounds the spawn on both hops. The deeper rules (limits, spend,
@@ -250,10 +252,14 @@ func (c SpawnContent) Validate() *SpawnError {
 		return NewSpawnError(SpawnInvalidRequest, `"task" is required`)
 	case len(c.Task) > MaxSpawnTaskBytes:
 		return NewSpawnError(SpawnTooLarge, fmt.Sprintf("the task is %d bytes; the limit is %d", len(c.Task), MaxSpawnTaskBytes))
-	case len(c.IdempotencyKey) > MaxSpawnKeyBytes || !printableASCII(c.IdempotencyKey):
-		return NewSpawnError(SpawnInvalidRequest, fmt.Sprintf(`"idempotencyKey" must be at most %d printable ASCII characters`, MaxSpawnKeyBytes))
+	case c.IdempotencyKey != nil && !validSpawnKey(*c.IdempotencyKey):
+		return NewSpawnError(SpawnInvalidRequest, fmt.Sprintf(`"idempotencyKey" must be 1-%d printable ASCII characters; leave it out to start the child without one`, MaxSpawnKeyBytes))
 	}
 	return nil
+}
+
+func validSpawnKey(key string) bool {
+	return strings.TrimSpace(key) != "" && len(key) <= MaxSpawnKeyBytes && printableASCII(key)
 }
 
 func printableASCII(s string) bool {

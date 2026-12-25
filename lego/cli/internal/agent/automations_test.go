@@ -410,6 +410,15 @@ func TestAutomationUpdateChangesOnlyWhatTheFlagsName(t *testing.T) {
 	if got["task"] != "New task" || got["maxSpendUSD"] != float64(5) || asJSON(t, got["egressAllowlist"]) != `["sentry.io"]` || got["repo"] != "acme/api" {
 		t.Fatalf("template %v: want the new task and spend, every other field kept", got)
 	}
+
+	// Unlike on run, an emptied --repo is an instruction: it removes the field.
+	if _, stderr, code = run(t, f.deps(), "automations", "update", "triage", "--repo", ""); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	got = f.calls(http.MethodPatch)[2].body["template"].(map[string]any)
+	if _, ok := got["repo"]; ok || got["task"] != "New task" {
+		t.Fatalf("template %v: want the repository removed, every other field kept", got)
+	}
 }
 
 // --template names each run's sandbox size (w10/017): create sends it in

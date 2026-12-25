@@ -596,7 +596,7 @@ type sessionFlags struct {
 const githubCLIFlag = "github-cli"
 
 func (s *sessionFlags) bind(f *pflag.FlagSet) {
-	f.StringVar(&s.repo, "repo", "", "repository to work on (owner/name or URL); empty runs without one")
+	f.StringVar(&s.repo, "repo", "", "repository to work on (owner/name or URL); leave it out to run without one")
 	f.StringVar(&s.branch, "branch", "", "branch to start from (default: the repository's default branch)")
 	f.StringVar(&s.agent, "agent", defaultAgent, "agent to run (see the dashboard composer for the workspace's agents)")
 	f.StringVar(&s.model, "model", "", "model id (default: the agent's model; `bex agent models` lists the choices)")
@@ -697,8 +697,26 @@ func (f *createFlags) request(d deps, task []string) (createRequest, error) {
 	return in, nil
 }
 
+// refuseBlank refuses a key or repository given blank, "" or spaces, which a
+// script whose variable is empty sends: read as left out, the rerun the key was
+// to guard starts a second session, and the session runs without the
+// repository (w34-routine/625). handoff has a safe default for both.
+func (f *createFlags) refuseBlank() error {
+	blank := func(flag, value string) bool { return f.fs.Changed(flag) && strings.TrimSpace(value) == "" }
+	if blank("idempotency-key", f.key) {
+		return usageError("--idempotency-key must not be blank; leave it out for a new key each time")
+	}
+	if blank("repo", f.session.repo) {
+		return usageError("--repo must name the repository to work on; leave it out for a session with no repository")
+	}
+	return nil
+}
+
 // create starts the session the flags and task describe.
 func (f *createFlags) create(d deps, a workspaceAPI, task []string) (session, []byte, error) {
+	if err := f.refuseBlank(); err != nil {
+		return session{}, nil, err
+	}
 	in, err := f.request(d, task)
 	if err != nil {
 		return session{}, nil, err

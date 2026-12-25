@@ -267,7 +267,7 @@ func TestSpawnSessionRepoStaysTheParents(t *testing.T) {
 func TestSpawnSessionIsIdempotentPerParentAndKey(t *testing.T) {
 	e := newLineageEnv(t)
 	parent, other := e.create(t, ""), e.create(t, "")
-	content := agentsession.SpawnContent{Task: "t", IdempotencyKey: "k1"}
+	content := agentsession.SpawnContent{Task: "t", IdempotencyKey: new("k1")}
 	first, err := e.spawn(t, parent.ID, content)
 	if err != nil || !first.Created {
 		t.Fatalf("first = %+v / %v", first, err)
@@ -279,7 +279,7 @@ func TestSpawnSessionIsIdempotentPerParentAndKey(t *testing.T) {
 	if n := len(e.children(t, parent.ID, store.ActiveAgentSessionPhases...)); n != 1 {
 		t.Fatalf("a retry made %d children", n)
 	}
-	if _, err := e.spawn(t, parent.ID, agentsession.SpawnContent{Task: "different", IdempotencyKey: "k1"}); spawnCode(err) != "AGENT_SESSION_IDEMPOTENCY_KEY_REUSED" {
+	if _, err := e.spawn(t, parent.ID, agentsession.SpawnContent{Task: "different", IdempotencyKey: new("k1")}); spawnCode(err) != "AGENT_SESSION_IDEMPOTENCY_KEY_REUSED" {
 		t.Fatalf("the same key with another task = %v", err)
 	}
 	// The same caller key under another session is another child.

@@ -137,6 +137,25 @@ func TestSpawnHandlerDecodesOnlyAWellFormedEnvelope(t *testing.T) {
 	}
 }
 
+// A key sent blank reaches bex-api as one, not as no key, and is refused by
+// name there too; a key left out starts the child (w34-routine/625).
+func TestSpawnHandlerRefusesABlankKey(t *testing.T) {
+	for _, tc := range []struct {
+		key  *string
+		want int
+	}{{nil, http.StatusOK}, {new("k1"), http.StatusOK}, {new(""), http.StatusUnprocessableEntity}, {new("  "), http.StatusUnprocessableEntity}} {
+		envelope := validSpawnEnvelope()
+		envelope.Spawn.IdempotencyKey = tc.key
+		raw, _ := json.Marshal(envelope)
+		sink := &recordingSpawns{}
+		recorder := serveSpawn(t, sink, raw, time.Unix(1_800_000_000, 0), nil)
+		refused := strings.Contains(recorder.Body.String(), `\"idempotencyKey\" must be 1-64 printable ASCII characters; leave it out`)
+		if ok := tc.want == http.StatusOK; recorder.Code != tc.want || refused == ok || (len(sink.creates) == 1) != ok {
+			t.Errorf("%s: status=%d body=%s, want %d", raw, recorder.Code, recorder.Body, tc.want)
+		}
+	}
+}
+
 func TestSpawnClientRoundTripKeepsNamedRefusals(t *testing.T) {
 	sink := &refusingSpawns{err: NewSpawnError("AGENT_SESSION_CHILD_LIMIT", "a session can have at most 5 live children")}
 	server := httptest.NewServer(&SpawnHandler{Secret: []byte("s"), Spawns: sink, Nonce: &fakeNonceClaimer{}})

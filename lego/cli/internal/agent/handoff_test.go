@@ -215,6 +215,22 @@ func TestHandoffPushesTheWorktreeAndStartsTheSessionOnIt(t *testing.T) {
 	}
 }
 
+// Unlike on run, an empty key or repository is safe here: the commit's own key
+// makes the rerun resume the session, and the remote names the repository.
+func TestHandoffReadsAnEmptyKeyAndRepoAsItsOwn(t *testing.T) {
+	g := newGitFixture(t)
+	g.dirtyUp(t)
+	f, d := handoffDeps(t, g)
+	if _, stderr, code := run(t, d, "handoff", "--confirm", "--repo", "", "--idempotency-key", "", "Finish it"); code != 0 || len(f.creates) != 1 {
+		t.Fatalf("exit %d, %d creates: %s", code, len(f.creates), stderr)
+	}
+	var body createRequest
+	_ = json.Unmarshal(f.creates[0].body, &body)
+	if key := f.creates[0].header.Get("Idempotency-Key"); body.Repo != "acme/api" || !strings.HasPrefix(key, "handoff:") {
+		t.Fatalf("repo %q, key %q", body.Repo, key)
+	}
+}
+
 func TestHandoffDeletesItsBranchWhenTheCreateIsRefused(t *testing.T) {
 	g := newGitFixture(t)
 	g.dirtyUp(t)

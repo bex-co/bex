@@ -115,9 +115,10 @@ export const spawnSessionToolDefinition = {
       },
       idempotencyKey: {
         type: "string",
+        minLength: 1,
         maxLength: maxIdempotencyKeyBytes,
         description:
-          "Optional key (printable ASCII, at most 64 characters) that makes a retried call return the first child instead of starting another.",
+          "Optional key (printable ASCII, 1-64 characters) that makes a retried call return the first child instead of starting another.",
       },
     },
     required: ["task"],
@@ -331,11 +332,12 @@ export function validateSpawnInput(
   if (idempotencyKey !== undefined) {
     if (
       typeof idempotencyKey !== "string" ||
+      !idempotencyKey.trim() ||
       Buffer.byteLength(idempotencyKey, "utf8") > maxIdempotencyKeyBytes ||
       !/^[\x20-\x7e]*$/.test(idempotencyKey)
     ) {
       return bad(
-        `idempotencyKey must be at most ${maxIdempotencyKeyBytes} printable ASCII characters`,
+        `idempotencyKey must be 1-${maxIdempotencyKeyBytes} printable ASCII characters; leave it out to start the child without one`,
       );
     }
   }

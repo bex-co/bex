@@ -576,6 +576,32 @@ func TestRunGitHubCLIFlag(t *testing.T) {
 	}
 }
 
+// A script whose variable is empty sends a blank flag. Read as left out, a
+// blank key ran the command under a new one, so the rerun it was to guard paid
+// for a second session, and a blank repository started one without it
+// (w34-routine/625). chat starts a session with the same flags.
+func TestRunRefusesABlankKeyOrRepo(t *testing.T) {
+	for flag, refusal := range map[string]string{
+		"--idempotency-key": "--idempotency-key must not be blank; leave it out for a new key each time",
+		"--repo":            "--repo must name the repository to work on; leave it out for a session with no repository",
+	} {
+		for _, verb := range []string{"run", "chat"} {
+			for _, blank := range []string{"", "  "} {
+				f := newFakeAPI(t)
+				d := f.deps(t).deps
+				d.interactive = func() bool { return true }
+				attach := filepath.Join(t.TempDir(), "ci.log")
+				writeFile(t, attach, "panic")
+				_, stderr, code := run(t, d, verb, flag, blank, "--attach", attach, "t")
+				if code != exitUsage || !strings.Contains(stderr, refusal) || len(f.creates)+len(f.uploads) != 0 {
+					t.Errorf("%s %s %q: exit %d, %d creates, %d uploads, stderr %q; want a usage error and nothing sent",
+						verb, flag, blank, code, len(f.creates), len(f.uploads), stderr)
+				}
+			}
+		}
+	}
+}
+
 // Only a workspace admin names a session's gh binding (w10/044), which
 // bex-api decides: a member's --github-cli on or off is sent as given, and
 // its AGENT_SESSION_GITHUB_CLI_LOCKED refusal is printed and not retried.

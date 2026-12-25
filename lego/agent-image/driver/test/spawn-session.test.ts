@@ -141,6 +141,28 @@ test("a spawn is validated before any request and the body carries only the chil
   assert.equal(validateSpawnInput({ task: "t" }).ok, true);
 });
 
+// Read as no key, a blank one let the retry it was to guard start a second
+// child (w34-routine/625).
+test("a blank idempotencyKey is refused by name and nothing is sent", async (t) => {
+  const gateway = await stubGateway({
+    status: 200,
+    body: { sessionId: childId, state: "working", created: true },
+  });
+  t.after(gateway.close);
+  const env = { BEX_SPAWN_ENDPOINT: gateway.endpoint } as NodeJS.ProcessEnv;
+  for (const idempotencyKey of ["", "  "]) {
+    assert.deepEqual(await spawnSession({ task: "t", idempotencyKey }, env), {
+      ok: false,
+      error: {
+        code: "invalid_request",
+        message:
+          "idempotencyKey must be 1-64 printable ASCII characters; leave it out to start the child without one",
+      },
+    });
+  }
+  assert.equal(gateway.requests.length, 0);
+});
+
 test("a refusal from the create path reaches the agent verbatim", async (t) => {
   const refusal = {
     error: {

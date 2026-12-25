@@ -102,7 +102,7 @@ If a sandbox teardown fails, every other descendant is still attempted, then Can
 
 ### D7 — Idempotency
 
-A child create takes `idempotencyKey` like any create (ADR094 D4). The parent id is part of the normalized request digest, and so is whether the child inherits all of its parent's secrets (no `secretNames`), so the same key with a different parent, or a different secret choice, is `409 AGENT_SESSION_IDEMPOTENCY_KEY_REUSED`. A replay returns the first child with `created: false` **even if the parent has since been cancelled**: the parent authorization still runs, but the parent's state is only checked on a real create. A retry therefore never starts a second child. A replay does not recount against the fan-out limit.
+A child create takes `idempotencyKey` like any create (ADR094 D4), and a blank one is refused like any create's, by the driver and by both hops behind it (w34-routine/625). The parent id is part of the normalized request digest, and so is whether the child inherits all of its parent's secrets (no `secretNames`), so the same key with a different parent, or a different secret choice, is `409 AGENT_SESSION_IDEMPOTENCY_KEY_REUSED`. A replay returns the first child with `created: false` **even if the parent has since been cancelled**: the parent authorization still runs, but the parent's state is only checked on a real create. A retry therefore never starts a second child. A replay does not recount against the fan-out limit.
 
 ### D8 — API, MCP and dashboard surfaces (built in later tasks)
 
