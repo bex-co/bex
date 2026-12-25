@@ -33,4 +33,4 @@
 - [x] [021](done/021.md) — Mobile: four small texts that say the wrong thing
 - [x] [022](done/022.md) — Mobile QA tooling: `type` is too fast for the app's own fields
 - [x] [023](done/023.md) — Mobile: a swipe to the right opens the drawer from the middle of the screen
-- [ ] [024](024.md) — Mobile QA tooling: `type` says "typed" while a macOS password dialog swallows the keys
+- [ ] [024](blocked/024.md) — **BLOCKED (the user answers or closes the keychain password dialog that is open on the Mac; then a worker runs the ten-minute check at the end of the note)** — Mobile QA tooling: `type` says "typed" while a macOS password dialog swallows the keys. The code is done: it now refuses and names the dialog.
