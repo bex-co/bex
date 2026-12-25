@@ -27,6 +27,8 @@ on:
       - ".prettierrc.json"
       - ".prettierignore"
       - ".gitleaks.toml"
+      # npx.test.sh runs the Playwright MCP launch this names.
+      - ".mcp.json"
       - ".github/**"
       - "skills-lock.json"
       # github-actions-validate.test.sh checks the mobile release's eas-cli lock
@@ -69,6 +71,8 @@ on:
       - ".prettierrc.json"
       - ".prettierignore"
       - ".gitleaks.toml"
+      # npx.test.sh runs the Playwright MCP launch this names.
+      - ".mcp.json"
       - ".github/**"
       - "skills-lock.json"
       # github-actions-validate.test.sh checks the mobile release's eas-cli lock

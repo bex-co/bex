@@ -2,8 +2,11 @@
   "mcpServers": {
     "playwright": {
       "type": "stdio",
-      "command": "npx",
+      "command": "bash",
       "args": [
+        "-c",
+        "command -v npx >/dev/null && exec npx \"$@\"; exec bash \"$(git rev-parse --show-toplevel)/scripts/npx.sh\" \"$@\"",
+        "npx",
         "@playwright/mcp@0.0.79",
         "--browser",
         "chromium",
