@@ -584,3 +584,4 @@
 - [ ] **627** — [A Blueprint that changes a service's type is planned as an update, and the sync then creates the rest of the file before it refuses](627.md) (~30m; major) ← from `/qa-find-bugs-mcp w34-routine` 2026-12-25
 - [ ] **628** — [A Blueprint's plan shows a disk that grows from 5 GB to 500 GB as a change from `/data` to `/data`](628.md) (~35m; minor) ← from `/qa-find-bugs-mcp w34-routine` 2026-12-25
 - [ ] **629** — [`generate_blueprint` answers `Postgres not found` for a read replica that `list_postgres_instances` lists, and does not say which id it means](629.md) (~45m; minor) ← from `/qa-find-bugs-mcp w34-routine` 2026-12-25
+- [ ] **630** — [A Blueprint refusal from `deploy` names the service twice and nests `bad request:`, where `validate_bex_yml` answers one clean sentence for the same file](630.md) (~20m; trivial) ← follow-up from routine `mcp-qa`, 2026-12-25
