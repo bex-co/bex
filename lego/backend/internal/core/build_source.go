@@ -172,10 +172,16 @@ func (b *Base) ScopeBuildSourceID(ctx context.Context, id string) (context.Conte
 	return ctx, nil
 }
 
-// CurrentBuild is a carrier's built image once it has built, else "".
+// CurrentBuild is a carrier's built image once it has built, else "". An
+// image-backed source has nothing to build, so its image is current from the
+// moment an edit saves it, before the operator has recorded it
+// (w34-routine/616).
 func CurrentBuild(carrier *appv1alpha1.App) string {
-	if carrier.Status.ActiveRevision == "" {
+	switch {
+	case carrier.Status.ActiveRevision == "":
 		return ""
+	case carrier.Spec.Image != "":
+		return carrier.Spec.Image
 	}
 	return carrier.Status.Image
 }

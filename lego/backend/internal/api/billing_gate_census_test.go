@@ -151,8 +151,9 @@ var ungatedBillingWriters = map[string]string{
 		"each of which takes RequireBillingFor first",
 	"agentsessions.Service.storeAttachment": "stores for uploadAttachmentFetched, which takes RequireBillingMutation first, and for " +
 		"ShareFile: an agent's output of a turn admitDispatch admitted, kept so that turn still returns its files",
-	"apps.Service.recordBlueprintRedeploy": "a Blueprint sync's deploy, refused before its first write by requireStackBilling",
-	"apps.Service.redeployFetched":         "a git push's deploy, after GitWebhook.redeployCandidates takes RequireBillingMutation",
+	"apps.Service.recordRelease": "a Blueprint sync's deploy, refused before its first write by requireStackBilling, or an image " +
+		"build source's new image (UpdateBuildSource), whose release builds and runs nothing",
+	"apps.Service.redeployFetched": "a git push's deploy, after GitWebhook.redeployCandidates takes RequireBillingMutation",
 	"deploys.Service.deferDeploy": "files the waiting deploy of a verb that took its gate (trigger, Rollback, restart, a git " +
 		"push); runDeferredDeploy gates it again when it would run",
 	"deploys.Service.openSelectedRelease": "opens the release of Rollback, restart and a stored-build deploy, each gated by " +

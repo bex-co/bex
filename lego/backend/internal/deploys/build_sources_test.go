@@ -342,6 +342,46 @@ func TestLinkedDeploysCarryAndAcceptABuildID(t *testing.T) {
 	}
 }
 
+// w34-routine/616: an image source's saved image is its current build before
+// the operator has recorded it, so a deploy right after an edit ships the new
+// image under its own build id, never the image before or its id. An older
+// image stays deployable by its id while the source keeps its repository.
+func TestLinkedDeployShipsTheImageItsSourceWasLastSavedWith(t *testing.T) {
+	const before, saved = "docker.io/acme/web:v1", "docker.io/acme/web:v2"
+	ctx := context.Background()
+	ds := newFakeStore()
+	ds.mintIDs = true
+	source := builtCarrier("bds-1", before)
+	source.Spec.Repo, source.Spec.Image = "", saved
+	first, _ := ds.CreateDeploy(ctx, "bds-1", store.TriggerCreate, before, 1, store.CommitInfo{}, "")
+	elsewhere, _ := ds.CreateDeploy(ctx, "bds-1", store.TriggerAPI, "ghcr.io/acme/web:v1", 2, store.CommitInfo{}, "")
+	for i, row := range ds.byApp["bds-1"] {
+		row.Status, row.ResolvedImage = store.DeployDeactivated, row.Image
+		ds.byApp["bds-1"][i] = row
+	}
+	svc, cl := newService(ds, source, linkedService("web", "srv-1", "bds-1", before, false))
+	deploy := func(p TriggerParams, image, buildID string) {
+		t.Helper()
+		d, err := svc.Trigger(ctx, "web", p)
+		if err != nil {
+			t.Fatalf("Trigger %+v: %v", p, err)
+		}
+		if got := getApp(t, cl, "web").Spec.BuildSource.Image; got != image || ds.builds["srv-1"] != image || d.BuildID != buildID {
+			t.Fatalf("deploy %+v ships %s (row %s) as build %q, want %s as %q", p, got, ds.builds["srv-1"], d.BuildID, image, buildID)
+		}
+	}
+
+	// No row recorded the image yet: it ships without an id, not as another's.
+	deploy(TriggerParams{}, saved, "")
+	recorded, _ := ds.CreateDeploy(ctx, "bds-1", store.TriggerAPI, saved, 3, store.CommitInfo{}, "")
+	deploy(TriggerParams{}, saved, store.DeployBuildID(recorded.ID))
+	deploy(TriggerParams{BuildID: store.DeployBuildID(first.ID)}, before, store.DeployBuildID(first.ID))
+
+	if _, err := svc.Trigger(ctx, "web", TriggerParams{BuildID: store.DeployBuildID(elsewhere.ID)}); codeOf(err) != buildNotSucceededCode {
+		t.Fatalf("deploy of an image in another repository = %v, want %s", err, buildNotSucceededCode)
+	}
+}
+
 // A buildId that names a succeeded build whose image the registry no longer
 // holds is refused at once, like a rollback to an unstored build (w8/m156):
 // the deploy would otherwise be accepted and fail at the pull minutes later,

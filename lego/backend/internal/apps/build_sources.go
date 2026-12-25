@@ -33,6 +33,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
+	"github.com/bex-co/bex/lego/backend/internal/rollout"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/bex-co/bex/lego/types/datacenters"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -869,7 +870,10 @@ func buildSourceLatestBuild(a *appv1alpha1.App, d store.Deploy) *BuildSourceLate
 // validated before anything is written, and the edit lands as one untracked
 // patch marked source-pending when source/build settings change, so the
 // operator keeps the current build until a build is triggered — no deploy row,
-// no build.
+// no build. A new image is the exception: it needs no build, and Render's
+// trigger-build refuses an image source, so nothing would ever release it
+// (w34-routine/616). It is current at once (saveSourceImage). Either way no
+// linked service deploys; each takes the source's build with its next deploy.
 func (s *Service) UpdateBuildSource(ctx context.Context, id string, req UpdateBuildSourceRequest) (BuildSourceView, error) {
 	ctx, a, err := s.buildSourceApp(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, id)
 	if err != nil {
@@ -927,6 +931,25 @@ func (s *Service) UpdateBuildSource(ctx context.Context, id string, req UpdateBu
 	if !nameChanged && !buildChanged {
 		return s.buildSourceView(ctx, a)
 	}
+	imageBacked := buildChanged && core.IsImageBuildSource(probe)
+	// A source that has not built yet takes a new image into its first build,
+	// and a suspended one releases nothing.
+	newImage := imageBacked && probe.Spec.Image != a.Spec.Image && core.CurrentBuild(a) != "" && !a.Spec.Suspended
+	pullSecret := ""
+	if imageBacked {
+		// The linked services pull with this Secret. A Git source's build
+		// trigger writes its own, and an image source has no build to trigger.
+		if pullSecret, err = s.ensureExternalRegistryPullSecret(ctx, probe); err != nil {
+			return BuildSourceView{}, err
+		}
+	}
+	if newImage {
+		// Before any write, so a request that ends while it waits saves nothing.
+		lister, _ := s.Store.(rollout.DeployLister)
+		if err := rollout.AwaitAdoption(ctx, s.Client, lister, a, 0); err != nil {
+			return BuildSourceView{}, err
+		}
+	}
 	// Commit a rename before mutating live source or marking source-pending so
 	// a concurrent 409 BUILD_SOURCE_NAME_TAKEN leaves the source intact.
 	if nameChanged && s.Store != nil {
@@ -950,7 +973,10 @@ func (s *Service) UpdateBuildSource(ctx context.Context, id string, req UpdateBu
 	}
 	oldCloneSecret, repoChanged := a.Spec.CloneSecret, sourceChanged && next.repo != a.Spec.Repo
 	save := s.patchUntracked
-	if buildChanged {
+	switch {
+	case newImage:
+		save = s.saveSourceImage
+	case buildChanged:
 		save = s.patchHeldSource
 	}
 	if _, err := save(ctx, a, func(app *appv1alpha1.App) {
@@ -959,6 +985,9 @@ func (s *Service) UpdateBuildSource(ctx context.Context, id string, req UpdateBu
 			// Git-backed carriers auto-build on matching pushes (ADR097 § Git-push
 			// auto-builds); keep spec.autoDeploy aligned across image↔git switches.
 			app.Spec.AutoDeploy = app.Spec.Repo != ""
+		}
+		if imageBacked {
+			app.Spec.ExternalRegistryPullSecret = pullSecret
 		}
 		if buildChanged {
 			_ = build.apply(app) // validated on the probe above
@@ -985,6 +1014,34 @@ func (s *Service) UpdateBuildSource(ctx context.Context, id string, req UpdateBu
 	// Not GetBuildSource: it would answer 403 to a token without bex.read, whose
 	// edit is already live (w36/037).
 	return s.buildSourceView(ctx, a)
+}
+
+// saveSourceImage is the App write of an edit that gives a built carrier
+// another image: the image's own build, released and recorded like the one a
+// create opens, with nothing to run. No linked service deploys it
+// (BuildDeployScopeNone): Render's update "does not build", and only a build
+// deploys the services with auto-deploy on. The caller has waited for the
+// operator to adopt the build ahead, as before any release.
+func (s *Service) saveSourceImage(ctx context.Context, a *appv1alpha1.App, mutate func(*appv1alpha1.App)) (AppView, error) {
+	var release int64
+	err := rollout.PatchAppLocked(ctx, s.Client, a, func(a *appv1alpha1.App) error {
+		if err := core.NotFoundIfDeleting(a); err != nil {
+			return err
+		}
+		release = a.Generation + 1
+		s.applyChange(a, mutate)
+		resourcemeta.StampRelease(a, release, s.Now())
+		a.Spec.RestartedAt = s.Now().UTC().Format(time.RFC3339Nano)
+		return nil
+	})
+	if mapped, ok := core.InvalidFieldsError(err); ok {
+		return AppView{}, mapped
+	}
+	if err != nil {
+		return AppView{}, err
+	}
+	s.recordRelease(store.WithBuildDeployScope(ctx, store.BuildDeployScopeNone), a, store.TriggerAPI, release, store.CommitInfo{}, s.ActingSubject(ctx))
+	return s.view(a), nil
 }
 
 // checkBuildSourceUpdateLinks verifies every service currently linked to build

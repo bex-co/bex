@@ -77,6 +77,16 @@ func workerLinkedTo(image string) *appv1alpha1.App {
 	return app
 }
 
+// workloadPod is the pod a service of type kind runs: its CronJob's or its
+// Deployment's.
+func workloadPod(t *testing.T, cl client.Client, nn types.NamespacedName, kind string) corev1.PodSpec {
+	t.Helper()
+	if kind == appv1alpha1.TypeCronJob {
+		return cronJobOf(t, cl, nn).Spec.JobTemplate.Spec.Template.Spec
+	}
+	return deploymentTemplate(t, cl, nn).Spec
+}
+
 func deploymentImage(t *testing.T, cl client.Client, nn types.NamespacedName) string {
 	t.Helper()
 	var dep appsv1.Deployment
@@ -498,16 +508,7 @@ func TestLinkedServicePullsThePinnedPrivateImageWithTheSourceCredential(t *testi
 			r.Registry, r.HTTPClient = "registry.test", private
 			reconcileTwice(t, r, nn)
 
-			var pod corev1.PodSpec
-			if app.Spec.Type == appv1alpha1.TypeCronJob {
-				pod = cronJobOf(t, cl, nn).Spec.JobTemplate.Spec.Template.Spec
-			} else {
-				var dep appsv1.Deployment
-				if err := cl.Get(t.Context(), nn, &dep); err != nil {
-					t.Fatalf("Deployment: %v", err)
-				}
-				pod = dep.Spec.Template.Spec
-			}
+			pod := workloadPod(t, cl, nn, app.Spec.Type)
 			if got := pod.Containers[0].Image; !strings.HasPrefix(got, "registry.example.com/acme/private@sha256:") {
 				t.Fatalf("pod image = %q, want the source's image pinned to its digest", got)
 			}
@@ -519,7 +520,7 @@ func TestLinkedServicePullsThePinnedPrivateImageWithTheSourceCredential(t *testi
 }
 
 // The source's credential reads and pulls every image of the source's
-// repository, which is all a linked service may run (verifyLinkedSelectedImage):
+// repository for a service that has run no other (mayRunExternalImage):
 // the tag, the digest it is pinned to, and the older digest a rollback selects.
 // An image of another repository, and one left behind by a source that has
 // moved to another repository, is not the source's.
@@ -1104,6 +1105,169 @@ func TestLinkedServiceReadsUndeployedOnlyWhenItsBuildDiffers(t *testing.T) {
 			d.rerun(t, 8, 1, first, false)
 			d.wants(t, "a rollback to the older build", appv1alpha1.UndeployedReasonHistoricalRelease)
 		})
+	}
+}
+
+// w34-routine/616: an owner who moved a source to another image could deploy
+// no linked service again: the operator admitted only the source's image as
+// written, and a deploy named the one before. An edit reaches a service with
+// its next deploy. Until then the service runs on untouched, its settings
+// changes and Restarts still go live on the image it has, and after it a
+// rollback still returns to that image with the credential it had, whichever
+// repository or credential the source moved to.
+func TestLinkedServiceAcrossAnEditOfItsSourceImage(t *testing.T) {
+	const first = "ghcr.io/acme/web:v1"
+	pullSecret := func(credential string) string {
+		return appv1alpha1.ExternalRegistryPullSecretName("src", credential)
+	}
+	secretA, secretB := pullSecret("rgc-aaaaaaaaaaaaaaaaaaaa"), pullSecret("rgc-bbbbbbbbbbbbbbbbbbbb")
+	images := newMovableTagRegistry()
+	images.push("v1", "first")
+	images.push("v2", "second")
+	login := func(name, image string) *corev1.Secret {
+		host, _, _ := strings.Cut(image, "/")
+		return &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Namespace: carrierApp(first).Namespace, Name: name},
+			Data:       map[string][]byte{corev1.DockerConfigJsonKey: fmt.Appendf(nil, `{"auths":{%q:{"username":"bot","password":"s3cret"}}}`, host)},
+		}
+	}
+	for edit, tc := range map[string]struct{ image, secret string }{
+		"another tag":                     {"ghcr.io/acme/web:v2", secretA},
+		"another tag and credential":      {"ghcr.io/acme/web:v2", secretB},
+		"another repository":              {"ghcr.io/acme/next:v2", secretA},
+		"another registry and credential": {"quay.io/acme/web:v2", secretB},
+		"another registry, now public":    {"quay.io/acme/web:v2", ""},
+	} {
+		for kind, portMode := range map[string]string{
+			appv1alpha1.TypeWebService:       appv1alpha1.PortModeWebImageConfiguredV1,
+			appv1alpha1.TypePrivateService:   appv1alpha1.PortModeImageV1,
+			appv1alpha1.TypeBackgroundWorker: "",
+			appv1alpha1.TypeCronJob:          "",
+		} {
+			t.Run(edit+"/"+kind, func(t *testing.T) {
+				app := workerLinkedTo(first)
+				app.Generation = 1
+				app.Annotations[appv1alpha1.AnnotationReleaseGeneration] = "1"
+				app.Spec.Type, app.Spec.PortMode = kind, portMode
+				if kind == appv1alpha1.TypeCronJob {
+					app.Spec.Schedule = "0 0 1 1 *"
+				}
+				carrier := carrierApp(first)
+				carrier.Spec.ExternalRegistryPullSecret = secretA
+				source := types.NamespacedName{Namespace: carrier.Namespace, Name: carrier.Name}
+				r, cl, nn := buildSourceReconciler(t, app, carrier, login(secretA, first), login(secretB, tc.image))
+				// ghcr.io serves nobody anonymously, and quay.io only when the
+				// source moved there without a credential.
+				open := images.client()
+				r.Registry, r.HTTPClient = "zot.test:5000", &http.Client{Transport: imageNetworkTransport(func(request *http.Request) (*http.Response, error) {
+					if request.Header.Get("Authorization") == "" && (request.URL.Host == "ghcr.io" || tc.secret != "") {
+						return &http.Response{StatusCode: http.StatusUnauthorized, Header: http.Header{"Www-Authenticate": {`Basic realm="private"`}}, Body: http.NoBody}, nil
+					}
+					return open.Transport.RoundTrip(request)
+				})}
+				d := linkedDeploys{r, cl, nn}
+				runs := func(after, repository, secret string) string {
+					t.Helper()
+					pod := workloadPod(t, cl, nn, kind)
+					image := pod.Containers[0].Image
+					if !strings.HasPrefix(image, repository+"@sha256:") {
+						t.Fatalf("after %s the pods run %s, want a digest of %s", after, image, repository)
+					}
+					var want []corev1.LocalObjectReference
+					if secret != "" {
+						want = []corev1.LocalObjectReference{{Name: secret}}
+					}
+					if !localObjectReferencesEqual(pod.ImagePullSecrets, want) {
+						t.Fatalf("after %s the pods pull with %v, want %v", after, pod.ImagePullSecrets, want)
+					}
+					return image
+				}
+
+				const firstRepository = "ghcr.io/acme/web"
+				nextRepository, _, _ := strings.Cut(tc.image, ":")
+				d.serve(t, 1)
+				served := runs("the first deploy", firstRepository, secretA)
+
+				reconcileTwice(t, r, source)
+				updateApp(t, cl, source, func(a *appv1alpha1.App) {
+					a.Generation++
+					a.Spec.Image, a.Spec.ExternalRegistryPullSecret = tc.image, tc.secret
+				})
+				reconcileTwice(t, r, source)
+				reconcileTwice(t, r, nn)
+				if got := runs("the edit, with no deploy", firstRepository, secretA); got != served {
+					t.Fatalf("the edit alone moved the pods from %s to %s", served, got)
+				}
+				if live := liveApp(t, cl, nn); live.Status.Phase == appv1alpha1.PhaseFailed || live.Status.ActiveRevision != "rev-1" {
+					t.Fatalf("the edit alone left the service %s on %s", live.Status.Phase, live.Status.ActiveRevision)
+				}
+
+				// A release of the image the service has pulls with the
+				// source's credential while that image is still the source's.
+				held := secretA
+				if nextRepository == firstRepository {
+					held = tc.secret
+				}
+				d.release(t, 2, func(*appv1alpha1.App) {})
+				if got := runs("a settings change", firstRepository, held); got != served {
+					t.Fatalf("a settings change moved the pods from %s to %s", served, got)
+				}
+				d.rerun(t, 3, 2, served, true)
+				if got := runs("a Restart", firstRepository, held); got != served {
+					t.Fatalf("a Restart moved the pods from %s to %s", served, got)
+				}
+
+				d.release(t, 4, func(a *appv1alpha1.App) { a.Spec.BuildSource.Image = tc.image })
+				if got := runs("a deploy of the edited source", nextRepository, tc.secret); got == served {
+					t.Fatalf("a deploy of the edited source still runs %s", got)
+				}
+				d.wants(t, "a deploy of the edited source", "")
+
+				d.rerun(t, 5, 1, served, false)
+				// An image the source has left pulls with what it pulled with.
+				if got := runs("a rollback", firstRepository, held); got != served {
+					t.Fatalf("a rollback runs %s, want %s", got, served)
+				}
+			})
+		}
+	}
+}
+
+// A source switched from an image to Git keeps that image as its current build
+// until the new repository has built, so its services still deploy it, and pull
+// it with the credential they have (w34-routine/616).
+func TestLinkedServiceDeploysTheImageOfASourceSwitchedToGit(t *testing.T) {
+	const image = "ghcr.io/acme/web:v1"
+	secret := appv1alpha1.ExternalRegistryPullSecretName("src", "rgc-aaaaaaaaaaaaaaaaaaaa")
+	carrier := carrierApp(image)
+	carrier.Spec.ExternalRegistryPullSecret = secret
+	source := types.NamespacedName{Namespace: carrier.Namespace, Name: carrier.Name}
+	app := workerLinkedTo(image)
+	app.Generation = 1
+	app.Annotations[appv1alpha1.AnnotationReleaseGeneration] = "1"
+	app.Spec.Type, app.Spec.PortMode = appv1alpha1.TypeWebService, appv1alpha1.PortModeWebImageConfiguredV1
+	r, cl, nn := buildSourceReconciler(t, app, carrier, &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Namespace: carrier.Namespace, Name: secret},
+		Data:       map[string][]byte{corev1.DockerConfigJsonKey: []byte(`{"auths":{}}`)},
+	})
+	r.Registry, r.HTTPClient = "zot.test:5000", imageConfigRegistry(t, `"8080/tcp":{}`)
+	d := linkedDeploys{r, cl, nn}
+	d.serve(t, 1)
+	reconcileTwice(t, r, source)
+	updateApp(t, cl, source, func(a *appv1alpha1.App) {
+		a.Generation++
+		a.Spec.Image, a.Spec.Repo = "", "https://github.com/acme/mono"
+		metav1.SetMetaDataAnnotation(&a.ObjectMeta, appv1alpha1.AnnotationPendingSourceGeneration, strconv.FormatInt(a.Generation, 10))
+	})
+	reconcileTwice(t, r, source)
+	if held := liveApp(t, cl, source); held.Status.Image != image {
+		t.Fatalf("the switched source's current build = %q before its first Git build, want %s", held.Status.Image, image)
+	}
+
+	d.release(t, 2, func(*appv1alpha1.App) {})
+	pod := workloadPod(t, cl, nn, appv1alpha1.TypeWebService)
+	if !strings.HasPrefix(pod.Containers[0].Image, "ghcr.io/acme/web@sha256:") || !localObjectReferencesEqual(pod.ImagePullSecrets, []corev1.LocalObjectReference{{Name: secret}}) {
+		t.Fatalf("the pods run %s with %v, want the image the source had, with %s", pod.Containers[0].Image, pod.ImagePullSecrets, secret)
 	}
 }
 

@@ -112,8 +112,9 @@ type linkedImage struct {
 // verifiedLinkedImage checks the selected image against the named carrier
 // before anything is copied with the builder's credential: the carrier must be
 // a build_source in the service's namespace, and the image either a digest in
-// its own repository or, for an image-backed source, its image. A link can
-// therefore never reach another repository.
+// its own repository or, outside bex's registry, one mayRunExternalImage admits.
+// A link can therefore never reach another repository of bex's registry, nor an
+// outside one that neither the source names nor app itself ran.
 func (r *AppReconciler) verifiedLinkedImage(ctx context.Context, app *appv1alpha1.App) (linkedImage, error) {
 	link := app.Spec.BuildSource
 	carrier, err := r.linkedCarrier(ctx, app)
@@ -123,7 +124,11 @@ func (r *AppReconciler) verifiedLinkedImage(ctx context.Context, app *appv1alpha
 	repo, reference, platform := r.platformRepoReference(link.Image)
 	switch {
 	case !platform:
-		if link.Image != carrier.Spec.Image {
+		allowed, err := r.mayRunExternalImage(ctx, app, carrier, link.Image)
+		if err != nil {
+			return linkedImage{}, err
+		}
+		if !allowed {
 			return linkedImage{}, fmt.Errorf("image %s is not the build source's image", link.Image)
 		}
 		return linkedImage{ref: link.Image}, nil
@@ -134,6 +139,34 @@ func (r *AppReconciler) verifiedLinkedImage(ctx context.Context, app *appv1alpha
 	}
 	own := appIdentity(app).Repo()
 	return linkedImage{ref: r.Registry + "/" + own + "@" + reference, copyFrom: repo, digest: reference}, nil
+}
+
+// sourceNamesImage reports whether image, outside bex's registry, is in the
+// repository of the image carrier is set to, or of its current build, which
+// stays the source's until a source switched to Git has built.
+func sourceNamesImage(carrier *appv1alpha1.App, image string) bool {
+	return sameExternalImageRepo(carrier.Spec.Image, image) || sameExternalImageRepo(carrier.Status.Image, image)
+}
+
+// mayRunExternalImage reports whether app, linked to carrier, may run image,
+// which is outside bex's registry: one the source names, or one of a repository
+// app itself ran it from, now or in the release a Restart or rollback selects.
+// An edit of the source reaches app with its next deploy, so until then app's
+// own image may no longer be the source's, and a settings change, a Restart or
+// a rollback still runs it (w34-routine/616).
+func (r *AppReconciler) mayRunExternalImage(ctx context.Context, app, carrier *appv1alpha1.App, image string) (bool, error) {
+	if sourceNamesImage(carrier, image) || sameExternalImageRepo(app.Status.Image, image) {
+		return true, nil
+	}
+	ref := app.ActiveReleaseConfig()
+	if ref == nil || ref.SourceGeneration <= 0 || ref.Image != image {
+		return false, nil
+	}
+	rec, err := r.readRuntimeConfigRecord(ctx, app, ref.SourceGeneration)
+	if err != nil {
+		return false, client.IgnoreNotFound(err)
+	}
+	return sameExternalImageRepo(appContainerImage(rec.template), image), nil
 }
 
 // checkLinkedSelectedImage gates spec.releaseConfig.image on a
@@ -157,9 +190,8 @@ func (r *AppReconciler) checkLinkedSelectedImage(ctx context.Context, app *appv1
 // build-source-linked App before reusableArtifactImage can dispatch it.
 // Rollbacks and Restarts of platform builds run an already-copied digest in
 // the service's own repository; Rollbacks and Restarts of an image-backed
-// build source run an image from the linked carrier's image repository. Any
-// other platform repository, unpinned platform ref, or foreign external image
-// is refused.
+// build source run an image mayRunExternalImage admits. Any other platform
+// repository, unpinned platform ref, or foreign external image is refused.
 func (r *AppReconciler) verifyLinkedSelectedImage(ctx context.Context, app *appv1alpha1.App, selectedImage string) error {
 	if selectedImage == "" {
 		return fmt.Errorf("selected release image is empty")
@@ -175,13 +207,13 @@ func (r *AppReconciler) verifyLinkedSelectedImage(ctx context.Context, app *appv
 	if err != nil {
 		return err
 	}
+	if allowed, err := r.mayRunExternalImage(ctx, app, carrier, selectedImage); allowed || err != nil {
+		return err
+	}
 	if carrier.Spec.Image == "" {
 		return fmt.Errorf("image %s is not allowed for a git-backed build source", selectedImage)
 	}
-	if selectedImage != carrier.Spec.Image && !sameExternalImageRepo(carrier.Spec.Image, selectedImage) {
-		return fmt.Errorf("image %s is not in the build source's image repository", selectedImage)
-	}
-	return nil
+	return fmt.Errorf("image %s is not in the build source's image repository", selectedImage)
 }
 
 func sameExternalImageRepo(a, b string) bool {

@@ -535,7 +535,7 @@ func blueprintKeptTier(declared string, current *appv1alpha1.App, fields map[str
 // maintenance page on Free (w5/m931). Each is refused with the sentence an
 // explicit plan: free gets, so its error lands on the same field. Unlike
 // save-only PATCH/Scale/SetAutoscaling (w6/m795), a Blueprint sync deploys
-// spec changes (AnnotationReleaseGeneration + recordBlueprintRedeploy), so
+// spec changes (AnnotationReleaseGeneration + recordRelease), so
 // upgrading plan: free -> starter together with numInstances or scaling in
 // one render.yaml commit stays allowed while the operator's clampReplicas and
 // autoscalingEnabled keep holding Free via App.RunningTier() until the paid

@@ -402,7 +402,7 @@ func (s *Service) registerBuildSourceTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "update_build_source",
 		Title:       "Update build source",
-		Description: "Change a build source's name or settings. Saved without building, as on Render; trigger a build to apply it. Returns the updated build source.",
+		Description: "Change a build source's name or settings. Saved without building or deploying, as on Render. Trigger a build to apply a git source's change; an image source has nothing to build, so each linked service runs its new image from its next deploy. Returns the updated build source.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updateBuildSourceArgs) (*mcp.CallToolResult, BuildSourceView, error) {
 		v, err := s.UpdateBuildSource(ctx, in.BuildSourceID, UpdateBuildSourceRequest{Name: in.Name, Git: in.Git, Image: in.Image})
 		return nil, v, err

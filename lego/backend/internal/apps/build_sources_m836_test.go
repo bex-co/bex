@@ -22,6 +22,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -663,6 +664,108 @@ func TestUpdateBuildSourceEmptyStringClearsAcrossAllSurfaces(t *testing.T) {
 	if got.Git.RootDir != "" || got.Git.DockerfilePath != "./Dockerfile" || got.Git.BuildCommand != "" ||
 		got.Git.Branch != appv1alpha1.DefaultBranch || got.Git.DockerContext != "ctx" {
 		t.Fatalf("MCP after clear = %+v, want cleared rootDir/buildCommand/branch, default dockerfilePath, and preserved dockerContext", got.Git)
+	}
+}
+
+// w34-routine/616: a new image is its source's current build as soon as it is
+// saved. The carrier's edit is a release of its own, with a build row that
+// names the image, and carries the Secret the linked services pull it with.
+// Every other edit is saved for a build that is triggered apart.
+func TestUpdateBuildSourceReleasesANewImage(t *testing.T) {
+	const first, second = "docker.io/acme/web:v1", "docker.io/acme/web:v2"
+	image := func(url string, credential *string) UpdateBuildSourceRequest {
+		return UpdateBuildSourceRequest{Image: &BuildSourceImage{ImageURL: url, RegistryCredentialID: credential}}
+	}
+	for name, tc := range map[string]struct {
+		git, unbuilt bool
+		edit         UpdateBuildSourceRequest
+		released     bool
+		current      string
+		pullSecret   string
+	}{
+		"another tag":            {edit: image(second, nil), released: true, current: second},
+		"a private image":        {edit: image(second, strPtr("rgc-1")), released: true, current: second, pullSecret: "pull-rgc-1"},
+		"only the credential":    {edit: image("", strPtr("rgc-1")), current: first, pullSecret: "pull-rgc-1"},
+		"before its first build": {unbuilt: true, edit: image(second, nil)},
+		"a Git source's switch":  {git: true, edit: image(second, strPtr("rgc-1")), released: true, current: second, pullSecret: "pull-rgc-1"},
+		"a switch to Git":        {edit: UpdateBuildSourceRequest{Git: &BuildSourceGitPatch{RepoURL: strPtr("https://github.com/acme/mono"), Runtime: strPtr("docker")}}, current: first},
+		"a Git source's branch":  {git: true, edit: UpdateBuildSourceRequest{Git: &BuildSourceGitPatch{Branch: strPtr("next")}}, current: "zot/src@sha256:built"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc, st, ctx := newBuildSourceService(t)
+			svc.RegistryCreds = &fakePullSecrets{name: tc.pullSecret, ok: tc.pullSecret != ""}
+			create := CreateBuildSourceRequest{OwnerID: "tea-a", Name: "Web", Image: &BuildSourceImage{ImageURL: first}}
+			built := first
+			if tc.git {
+				create, built = monorepoSource, "zot/src@sha256:built"
+			}
+			created, err := svc.CreateBuildSource(ctx, create)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !tc.unbuilt {
+				a := getTenantApp(t, svc.Client, "tea-a", created.ID)
+				a.Status.Image, a.Status.ActiveRevision, a.Status.ReleaseGeneration = built, "rev-1", 1
+				if err := svc.Client.Update(ctx, a); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, rows := getTenantApp(t, svc.Client, "tea-a", created.ID), len(st.deployCalls)
+
+			if _, err := svc.UpdateBuildSource(ctx, created.ID, tc.edit); err != nil {
+				t.Fatal(err)
+			}
+			got := getTenantApp(t, svc.Client, "tea-a", created.ID)
+			if current := core.CurrentBuild(got); current != tc.current {
+				t.Errorf("current build = %q, want %q", current, tc.current)
+			}
+			if got.Spec.ExternalRegistryPullSecret != tc.pullSecret {
+				t.Errorf("pull secret = %q, want %q", got.Spec.ExternalRegistryPullSecret, tc.pullSecret)
+			}
+			pending, _ := appv1alpha1.GenerationAnnotation(got, appv1alpha1.AnnotationPendingSourceGeneration)
+			release, _ := appv1alpha1.GenerationAnnotation(got, appv1alpha1.AnnotationReleaseGeneration)
+			if released := release >= pending && got.Spec.RestartedAt != before.Spec.RestartedAt; released != tc.released {
+				t.Errorf("released = %v (release %d, pending save %d), want %v", released, release, pending, tc.released)
+			}
+			opened := st.deployCalls[rows:]
+			if !tc.released {
+				if len(opened) != 0 {
+					t.Fatalf("a save recorded builds %+v", opened)
+				}
+				return
+			}
+			if len(opened) != 1 || opened[0].AppID != created.ID || opened[0].Image != tc.current || opened[0].Commit != "" || opened[0].Generation != release {
+				t.Fatalf("recorded builds = %+v, want one of %s at release %d", opened, tc.current, release)
+			}
+		})
+	}
+}
+
+// unwrittenPullSecrets accepts a credential and fails to write its Secret.
+type unwrittenPullSecrets struct{ *fakePullSecrets }
+
+func (unwrittenPullSecrets) MaterializePullSecret(context.Context, string, *appv1alpha1.App, string, *string) (string, bool, error) {
+	return "", false, errors.New("the secret store is down")
+}
+
+// A new image whose credential cannot be written changes nothing: the services
+// that deployed it could not pull it.
+func TestUpdateBuildSourceImageRefusedWithoutItsPullSecret(t *testing.T) {
+	svc, st, ctx := newBuildSourceService(t)
+	created, err := svc.CreateBuildSource(ctx, CreateBuildSourceRequest{OwnerID: "tea-a", Name: "Web", Image: &BuildSourceImage{ImageURL: "docker.io/acme/web:v1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, rows := getTenantApp(t, svc.Client, "tea-a", created.ID), len(st.deployCalls)
+	svc.RegistryCreds = unwrittenPullSecrets{&fakePullSecrets{}}
+	if _, err := svc.UpdateBuildSource(ctx, created.ID, UpdateBuildSourceRequest{
+		Name: strPtr("Renamed"), Image: &BuildSourceImage{ImageURL: "docker.io/acme/web:v2", RegistryCredentialID: strPtr("rgc-1")},
+	}); err == nil {
+		t.Fatal("the edit was saved without the Secret its image pulls with")
+	}
+	got := getTenantApp(t, svc.Client, "tea-a", created.ID)
+	if !reflect.DeepEqual(got.Spec, before.Spec) || !reflect.DeepEqual(got.Annotations, before.Annotations) || len(st.deployCalls) != rows || st.rows[created.ID].DisplayName != "Web" {
+		t.Fatalf("a refused edit wrote spec %+v, annotations %v, name %q", got.Spec, got.Annotations, st.rows[created.ID].DisplayName)
 	}
 }
 

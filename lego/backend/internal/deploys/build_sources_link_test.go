@@ -584,12 +584,12 @@ func TestLinkServicesReportsAQueuedDeploy(t *testing.T) {
 func TestLinkServicesFromAnImageSource(t *testing.T) {
 	ctx := context.Background()
 	ds := newFakeStore()
-	f := newLinkFixture(t, ds, imageSource("registry.local/img@sha256:v1"))
+	f := newLinkFixture(t, ds, imageSource("registry.local/img:v1"))
 	res, err := f.svc.LinkServices(ctx, f.bds, LinkServicesRequest{ServiceIDs: []string{f.auto}})
 	if err != nil {
 		t.Fatalf("LinkServices: %v", err)
 	}
-	if e := entry(t, res, f.auto); res.Build != nil || e.Status != LinkStatusLinked || e.DeployID == "" || ds.builds[f.auto] != "registry.local/img@sha256:v1" {
+	if e := entry(t, res, f.auto); res.Build != nil || e.Status != LinkStatusLinked || e.DeployID == "" || ds.builds[f.auto] != "registry.local/img:v1" {
 		t.Fatalf("image source = %+v, %+v (build %q), want a deploy of the image and no build", res.Build, e, ds.builds[f.auto])
 	}
 

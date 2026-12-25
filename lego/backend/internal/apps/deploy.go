@@ -6254,7 +6254,7 @@ func (s *Service) patchStackSpec(ctx context.Context, live, read, changed *appv1
 	if release == 0 {
 		return false, nil
 	}
-	s.recordBlueprintRedeploy(ctx, live, release, inputs.commit)
+	s.recordRelease(ctx, live, store.TriggerBlueprintSync, release, inputs.commit, core.SubjectFrom(ctx))
 	return true, nil
 }
 
@@ -6480,20 +6480,21 @@ func equalDiskFields(a, b *appv1alpha1.DiskSpec) bool {
 	return a.Name == b.Name && a.MountPath == b.MountPath && a.SizeGB == b.SizeGB
 }
 
-// recordBlueprintRedeploy records the deploy row of the release a sync stamped
-// on a, building commit; a nil Store or an unmanaged App records nothing. A
-// failed insert is logged, not returned, as after any App write that rolls a
-// release (rollout.Tracker.Open): the change is live by then, and a sync that
-// reported it failed would find nothing left to retry.
-func (s *Service) recordBlueprintRedeploy(ctx context.Context, a *appv1alpha1.App, release int64, commit store.CommitInfo) {
+// recordRelease records the deploy row of the release a Blueprint sync or an
+// image source's edit stamped on a, building commit; a nil Store or an
+// unmanaged App records nothing. A failed insert is logged, not returned, as
+// after any App write that rolls a release (rollout.Tracker.Open): the change
+// is live by then, and a caller told it failed would find nothing left to
+// retry.
+func (s *Service) recordRelease(ctx context.Context, a *appv1alpha1.App, trigger string, release int64, commit store.CommitInfo, triggeredBy string) {
 	id := s.blueprintIntentRow(a)
 	if id == "" {
 		return
 	}
-	// a carries the synced spec, and the status its instances run.
+	// a carries the written spec, and the status its instances run.
 	rowCtx := store.WithReleasePlan(store.WithAdoptedRelease(ctx, a), a)
-	if _, err := s.Store.CreateDeploy(store.WithDeployRuntime(rowCtx, core.EffectiveRuntime(a.Spec, a.Spec.Type)), id, store.TriggerBlueprintSync, a.Spec.Image, release, commit, core.SubjectFrom(ctx), false); err != nil {
-		log.Printf("apps: record the Blueprint deploy of %s: %v", a.Name, err)
+	if _, err := s.Store.CreateDeploy(store.WithDeployRuntime(rowCtx, core.EffectiveRuntime(a.Spec, a.Spec.Type)), id, trigger, a.Spec.Image, release, commit, triggeredBy, false); err != nil {
+		log.Printf("apps: record the %s deploy of %s: %v", trigger, a.Name, err)
 	}
 }
 

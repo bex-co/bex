@@ -179,11 +179,15 @@ var dockerHubConfigKeys = []string{dockerHubAPIHost, "docker.io", "index.docker.
 // deploys, and the App whose registry credential reads and pulls it: its own
 // Spec.Image, or an image of the image-backed build source it is linked to
 // (ADR097), whose registry credential lives on that source (w9/m180). Such an
-// image is any one of the source's repository, as verifyLinkedSelectedImage
-// admits: the link names a tag, while a release runs the digest it was pinned
-// to and a rollback an older one (w9/083). A git-built source's image reaches
-// the service as a digest in its own repository, which ownImageReference
-// covers.
+// image is any one mayRunExternalImage admits: the link names a tag, while a
+// release runs the digest it was pinned to and a rollback an older one
+// (w9/083). A git-built source's image reaches the service as a digest in its
+// own repository, which ownImageReference covers.
+//
+// The source's credential, like its image, reaches app with app's next deploy.
+// The source returned therefore carries the pull Secret app's release already
+// has (releasedSourcePullSecret), if any, and not one an edit gave it since:
+// an edit alone never rolls app's pods (w34-routine/616).
 func (r *AppReconciler) externalImageCredentials(ctx context.Context, app *appv1alpha1.App, image string) (*appv1alpha1.App, bool, error) {
 	if app.Spec.Image != "" {
 		return app, true, nil
@@ -198,8 +202,17 @@ func (r *AppReconciler) externalImageCredentials(ctx context.Context, app *appv1
 	if err != nil {
 		return nil, false, err
 	}
-	if !sameExternalImageRepo(carrier.Spec.Image, image) {
-		return nil, false, nil
+	if allowed, err := r.mayRunExternalImage(ctx, app, carrier, image); !allowed || err != nil {
+		return nil, false, err
+	}
+	if app.Status.ActiveRevision == releaseRevision(app) || !sourceNamesImage(carrier, image) {
+		name, found, err := r.releasedSourcePullSecret(ctx, app)
+		if err != nil {
+			return nil, false, err
+		}
+		if found {
+			carrier.Spec.ExternalRegistryPullSecret = name
+		}
 	}
 	return carrier, true, nil
 }
@@ -224,15 +237,41 @@ func (r *AppReconciler) withLinkedSourcePullSecret(ctx context.Context, app *app
 		return base
 	}
 	name := holder.ReleasePullSecret()
-	if name == "" {
+	if name == "" || slices.Contains(base, corev1.LocalObjectReference{Name: name}) {
 		return base
 	}
-	for _, ref := range base {
-		if ref.Name == name {
-			return base
+	return append(slices.Clone(base), corev1.LocalObjectReference{Name: name})
+}
+
+// releasedSourcePullSecret is the pull Secret of its build source that app
+// already pulls with, "" for none: the one recorded for the release a rollback
+// or Restart selects while that rolls out, else the one its Deployment or
+// CronJob names. found is false when app has neither yet.
+func (r *AppReconciler) releasedSourcePullSecret(ctx context.Context, app *appv1alpha1.App) (name string, found bool, err error) {
+	var tmpl corev1.PodTemplateSpec
+	ref := app.ActiveReleaseConfig()
+	switch {
+	case ref != nil && ref.SourceGeneration > 0 && app.Status.ActiveRevision != releaseRevision(app):
+		var rec *runtimeConfigRecord
+		if rec, err = r.readRuntimeConfigRecord(ctx, app, ref.SourceGeneration); err == nil {
+			tmpl = rec.template
+		}
+	case app.Spec.Type == appv1alpha1.TypeCronJob:
+		tmpl, err = r.cronJobTemplate(ctx, app)
+	default:
+		var dep appsv1.Deployment
+		err = r.Get(ctx, client.ObjectKeyFromObject(app), &dep)
+		tmpl = dep.Spec.Template
+	}
+	if err != nil || len(tmpl.Spec.Containers) == 0 {
+		return "", false, client.IgnoreNotFound(err)
+	}
+	for _, ref := range tmpl.Spec.ImagePullSecrets {
+		if appv1alpha1.IsExternalRegistryPullSecretName(app.Spec.BuildSource.Name, ref.Name) {
+			return ref.Name, true, nil
 		}
 	}
-	return append(append([]corev1.LocalObjectReference(nil), base...), corev1.LocalObjectReference{Name: name})
+	return "", true, nil
 }
 
 // reusableImageNetwork reports whether cached, the App's last resolved

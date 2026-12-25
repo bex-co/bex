@@ -761,21 +761,36 @@ func errNotBuiltYet(id string) error {
 	return fmt.Errorf("%w: build source %s has not built yet; trigger a build first", core.ErrConflict, id)
 }
 
-// currentBuild is carrier's current build, nil until it has built. The
-// current build is the carrier deploy row serving it, also answered; its id
-// is provenance only, so an unresolved row ships the build without one.
+// currentBuild is carrier's current build, nil until it has built, and the
+// carrier deploy row that recorded it (currentBuildDeploy). Its id is
+// provenance only, so an unresolved row ships the build without one.
 func (s *Service) currentBuild(ctx context.Context, carrier *appv1alpha1.App) (*sourceBuild, store.Deploy) {
 	link := core.BuildSourceLinkTo(carrier)
 	if link.Image == "" {
 		return nil, store.Deploy{}
 	}
 	b := &sourceBuild{link: link}
-	d, err := s.servingDeploy(ctx, carrier.Name, carrier)
+	d, err := s.currentBuildDeploy(ctx, carrier)
 	if err != nil || d.ID == "" {
 		return b, store.Deploy{}
 	}
 	b.id, b.commit = store.DeployBuildID(d.ID), d.CommitInfo()
 	return b, d
+}
+
+// currentBuildDeploy is the carrier deploy row of its current build: the one
+// it serves, or for an image-backed source the one its image was last saved
+// with, which the operator may not have served yet (core.CurrentBuild). The
+// zero Deploy when no row recorded that image.
+func (s *Service) currentBuildDeploy(ctx context.Context, carrier *appv1alpha1.App) (store.Deploy, error) {
+	if !core.IsImageBuildSource(carrier) {
+		return s.servingDeploy(ctx, carrier.Name, carrier)
+	}
+	newest, err := s.Store.ListDeploys(ctx, appStoreID(carrier), store.DeployFilter{Limit: 1})
+	if err != nil || len(newest) == 0 || newest[0].Image != carrier.Spec.Image {
+		return store.Deploy{}, err
+	}
+	return newest[0], nil
 }
 
 // chosenBuild resolves buildID as a succeeded build of carrier.
@@ -812,6 +827,12 @@ func (s *Service) chosenBuild(ctx context.Context, carrier *appv1alpha1.App, bui
 	if refusal := restoreRefusal(carrier, d, origins, s.Now()); refusal != nil {
 		msg := strings.TrimPrefix(refusal.Error(), core.ErrConflict.Error()+": ")
 		return nil, core.NewConflictError(buildNotSucceededCode, fmt.Sprintf("build %s cannot be deployed — %s; trigger a new build first", stored, msg), map[string]any{"buildId": stored})
+	}
+	// Only the source's repository: the operator refuses an external image
+	// that neither its source names nor the service itself ran
+	// (mayRunExternalImage).
+	if core.IsImageBuildSource(carrier) && !store.PlatformImage(d.ResolvedImage) && sameImageRepository(carrier.Spec.Image, d.ResolvedImage) != nil {
+		return nil, core.NewConflictError(buildNotSucceededCode, fmt.Sprintf("build %s cannot be deployed — it is an image of another repository than the build source's; set the build source's image back to it first", stored), map[string]any{"buildId": stored})
 	}
 	return &sourceBuild{link: &appv1alpha1.BuildSourceLink{Name: carrier.Name, Image: d.ResolvedImage}, id: buildID, commit: d.CommitInfo()}, nil
 }
