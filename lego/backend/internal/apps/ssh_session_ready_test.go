@@ -25,6 +25,11 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
+// noLiveDeployRefusal is what both transports answer before a first release
+// goes live. It says what to do whether a deploy is running or the only one
+// failed, when waiting never helps (w42-routine/034).
+const noLiveDeployRefusal = "conflict: the service has no live deploy yet; deploy it first, or wait for a running deploy to go live"
+
 // w4/506: the shell and SSH gate names which of four blockers refused the
 // session, always as a 409.
 func TestSSHSessionReadyNamesTheBlocker(t *testing.T) {
@@ -53,8 +58,8 @@ func TestSSHSessionReadyNamesTheBlocker(t *testing.T) {
 		{"starter running, free saved", with(func(v *AppView) { v.Plan = "free" }), ""},
 		{"static site", with(func(v *AppView) { v.Type = appv1alpha1.TypeStaticSite; v.Plan, v.RunningPlan = "", "" }), "web services, private services and background workers"},
 		{"cron job", with(func(v *AppView) { v.Type = appv1alpha1.TypeCronJob }), "web services, private services and background workers"},
-		{"no revision", with(func(v *AppView) { v.Revision = "" }), "no running instance yet"},
-		{"no image", with(func(v *AppView) { v.Image = "" }), "no running instance yet"},
+		{"no revision", with(func(v *AppView) { v.Revision = "" }), noLiveDeployRefusal},
+		{"no image", with(func(v *AppView) { v.Image = "" }), noLiveDeployRefusal},
 	} {
 		err := sshSessionReady(tc.view)
 		if tc.want == "" {
@@ -96,7 +101,7 @@ func TestSSHSessionReadyIgnoresThePhase(t *testing.T) {
 			err := sshSessionReady(neverServed)
 			var refusal *ShellRefusal
 			if !errors.Is(err, core.ErrConflict) || !errors.As(err, &refusal) || refusal.Reason != ShellRefusalInstanceGone ||
-				err.Error() != "conflict: the service has no running instance yet; wait for the current deploy to go live" {
+				err.Error() != noLiveDeployRefusal {
 				t.Errorf("phase %q, %s: err = %v, want the first-deploy refusal", phase, name, err)
 			}
 		}

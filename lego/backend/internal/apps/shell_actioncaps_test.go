@@ -72,8 +72,8 @@ func TestActionCapabilities_ShellNamesItsRuntimeBlockers(t *testing.T) {
 			a.Spec.Tier = "free"
 			a.Status.ServedTier = "starter"
 		}, "", "", true},
-		{"no revision yet", func(a *appv1alpha1.App) { a.Status.ActiveRevision = "" }, string(core.PrecondNoRunningInstance), "no running instance yet", true},
-		{"no image yet", func(a *appv1alpha1.App) { a.Status.Image = "" }, string(core.PrecondNoRunningInstance), "no running instance yet", true},
+		{"no revision yet", func(a *appv1alpha1.App) { a.Status.ActiveRevision = "" }, string(core.PrecondNoRunningInstance), noLiveDeployRefusal, true},
+		{"no image yet", func(a *appv1alpha1.App) { a.Status.Image = "" }, string(core.PrecondNoRunningInstance), noLiveDeployRefusal, true},
 		{"suspended and free and unreleased names the state first", func(a *appv1alpha1.App) {
 			a.Spec.Suspended = true
 			a.Spec.Tier = "free"

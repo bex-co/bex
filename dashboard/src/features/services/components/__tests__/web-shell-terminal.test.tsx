@@ -1224,7 +1224,7 @@ describe("WebShellTerminal", () => {
       codedGraphQLError(
         "CONFLICT",
         {},
-        "conflict: the service has no running instance yet; wait for the current deploy to go live",
+        "conflict: the service has no live deploy yet; deploy it first, or wait for a running deploy to go live",
       ),
     );
     render(<WebShellTerminal serviceId="srv-x" />);
@@ -1233,7 +1233,7 @@ describe("WebShellTerminal", () => {
       "We were unable to launch your shell. Try refreshing the page or manually deploying your service again.",
     );
     expect(refusedPage()).toHaveTextContent(
-      "Error: The service has no running instance yet; wait for the current deploy to go live",
+      "Error: The service has no live deploy yet; deploy it first, or wait for a running deploy to go live",
     );
     // In the terminal's place: the terminal is kept, hidden, with no bar.
     expect(refusedPage().closest("[data-shell-box]")).toHaveAttribute(
@@ -1349,42 +1349,42 @@ describe("WebShellTerminal", () => {
       en: [
         "Shell access is limited",
         "You don't have permission to open a shell for this service.",
-        "Error: The service has no running instance yet",
+        "Error: The service has no live deploy yet",
       ],
       de: [
         "Shell-Zugriff ist eingeschränkt",
         "Du hast keine Berechtigung, für diesen Service eine Shell zu öffnen.",
-        "Fehler: The service has no running instance yet",
+        "Fehler: The service has no live deploy yet",
       ],
       es: [
         "El acceso a shell está limitado",
         "No tienes permiso para abrir un shell en este servicio.",
-        "Error: The service has no running instance yet",
+        "Error: The service has no live deploy yet",
       ],
       ja: [
         "シェルアクセスは制限されています",
         "このサービスでシェルを開く権限がありません。",
-        "エラー: The service has no running instance yet",
+        "エラー: The service has no live deploy yet",
       ],
       ko: [
         "셸 액세스가 제한되어 있습니다",
         "이 서비스에서 셸을 열 권한이 없습니다.",
-        "오류: The service has no running instance yet",
+        "오류: The service has no live deploy yet",
       ],
       pt: [
         "O acesso ao shell é limitado",
         "Você não tem permissão para abrir um shell neste serviço.",
-        "Erro: The service has no running instance yet",
+        "Erro: The service has no live deploy yet",
       ],
       ru: [
         "Доступ к оболочке ограничен",
         "У вас нет прав на открытие оболочки для этого сервиса.",
-        "Ошибка: The service has no running instance yet",
+        "Ошибка: The service has no live deploy yet",
       ],
       zh: [
         "Shell 访问受限",
         "你没有为此服务打开 Shell 的权限。",
-        "错误：The service has no running instance yet",
+        "错误：The service has no live deploy yet",
       ],
     };
     try {
@@ -1403,7 +1403,7 @@ describe("WebShellTerminal", () => {
           codedGraphQLError(
             "CONFLICT",
             {},
-            "conflict: the service has no running instance yet",
+            "conflict: the service has no live deploy yet",
           ),
         );
         const second = render(<WebShellTerminal serviceId="srv-x" />);

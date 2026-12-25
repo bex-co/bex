@@ -224,14 +224,19 @@ func TestSSHEligibilityFailsClosed(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if (name == "no revision" || name == "no image") && view.SSHAddress == "" {
+			unreleased := name == "no revision" || name == "no image"
+			if unreleased && view.SSHAddress == "" {
 				t.Fatal("configured eligible service should advertise address before it reaches Running")
 			}
-			if name != "no revision" && name != "no image" && view.SSHAddress != "" {
+			if !unreleased && view.SSHAddress != "" {
 				t.Fatalf("ineligible service advertised %q", view.SSHAddress)
 			}
-			if _, err := service.ResolveSSHSession(context.Background(), sshServiceID); !errors.Is(err, core.ErrConflict) {
+			_, err = service.ResolveSSHSession(context.Background(), sshServiceID)
+			if !errors.Is(err, core.ErrConflict) {
 				t.Fatalf("ResolveSSHSession = %v, want fail-closed conflict", err)
+			}
+			if unreleased && err.Error() != noLiveDeployRefusal {
+				t.Fatalf("ResolveSSHSession = %v, want %q", err, noLiveDeployRefusal)
 			}
 		})
 	}

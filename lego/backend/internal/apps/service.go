@@ -1757,7 +1757,7 @@ func sessionReady(v AppView, typeOK bool) error {
 	case !sshPaidPlan(v.RunningPlan):
 		return shellRefusal(ShellRefusalIneligible, fmt.Errorf("%w: shell access needs a paid compute plan; Free services have no SSH or shell", core.ErrConflict))
 	case v.Revision == "" || v.Image == "":
-		return shellRefusal(ShellRefusalInstanceGone, fmt.Errorf("%w: the service has no running instance yet; wait for the current deploy to go live", core.ErrConflict))
+		return shellRefusal(ShellRefusalInstanceGone, fmt.Errorf("%w: the service has no live deploy yet; deploy it first, or wait for a running deploy to go live", core.ErrConflict))
 	}
 	return nil
 }

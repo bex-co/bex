@@ -313,7 +313,7 @@ func TestCreateShellSessionDuringDeploy(t *testing.T) {
 		app.Status.ActiveRevision, app.Status.Image = "", ""
 		svc.Client = fakeClient(app)
 		_, err := svc.CreateShellSession(operatorCtx(), sshServiceID, "")
-		if !errors.Is(err, core.ErrConflict) || !strings.Contains(err.Error(), "no running instance yet; wait for the current deploy to go live") {
+		if !errors.Is(err, core.ErrConflict) || err.Error() != noLiveDeployRefusal {
 			t.Errorf("%s first deploy: %v, want the first-deploy 409", phase, err)
 		}
 	}

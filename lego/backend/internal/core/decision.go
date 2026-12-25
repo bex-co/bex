@@ -233,9 +233,9 @@ const (
 	// which Render serves on paid compute only (apps shell, w4/726).
 	PrecondPaidPlanRequired = "paid_plan_required"
 	// The service has no running instance yet: nothing has gone live to attach
-	// to. The verb refuses with the wait-for-the-deploy sentence; the
-	// projection names it so the control waits instead of failing after the
-	// click (apps shell).
+	// to, whether a first deploy is running or has failed. The verb refuses
+	// with a sentence true of both; the projection names it so the control is
+	// disabled instead of failing after the click (apps shell).
 	PrecondNoRunningInstance = "no_running_instance"
 	// The cron job has never had a release go live: TriggerCronRun refuses
 	// with CronErrorNoSuccessfulBuild until the first deploy succeeds (w22/m845).

@@ -77,16 +77,20 @@ func TestCronJobShellSessionStartsATemporaryInstanceAndNamesItInTheTicket(t *tes
 
 func TestCronJobShellSessionRefusalsStartNothing(t *testing.T) {
 	for name, edit := range map[string]func(*appv1alpha1.App){
-		"suspended":         func(a *appv1alpha1.App) { a.Spec.Suspended = true },
-		"free plan":         func(a *appv1alpha1.App) { a.Spec.Tier = "free" },
-		"no successful run": func(a *appv1alpha1.App) { a.Status.ActiveRevision, a.Status.Image = "", "" },
+		"suspended":      func(a *appv1alpha1.App) { a.Spec.Suspended = true },
+		"free plan":      func(a *appv1alpha1.App) { a.Spec.Tier = "free" },
+		"no live deploy": func(a *appv1alpha1.App) { a.Status.ActiveRevision, a.Status.Image = "", "" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			app := cronShellApp()
 			edit(app)
 			started := 0
-			if _, err := cronShellService(app, &started).CreateShellSession(operatorCtx(), sshServiceID, ""); !errors.Is(err, core.ErrConflict) {
+			_, err := cronShellService(app, &started).CreateShellSession(operatorCtx(), sshServiceID, "")
+			if !errors.Is(err, core.ErrConflict) {
 				t.Fatalf("err = %v, want a conflict", err)
+			}
+			if name == "no live deploy" && err.Error() != noLiveDeployRefusal {
+				t.Fatalf("err = %v, want %q", err, noLiveDeployRefusal)
 			}
 			if started != 0 {
 				t.Fatalf("started %d instances for a refused session", started)
