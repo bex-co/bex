@@ -47,6 +47,7 @@ import {
 } from "../lib/log-range";
 import { deployLogTypes, type DeployLogType } from "../lib/deploy-log-types";
 import { LogThemeFrame } from "@/features/logs/components/log-theme-frame";
+import { streamDisconnectedText } from "@/features/logs/lib/tail-refusal";
 
 // The radio group needs a value for "no ?r= param" (the deploy window).
 const DEPLOY_WINDOW = "deploy";
@@ -204,6 +205,7 @@ export function DeployLogPanel({
     error,
     buildStoreUnavailable,
     buildLiveStatus,
+    buildLiveRefusal,
     hasMore,
     loadingOlder,
     loadOlder,
@@ -343,7 +345,7 @@ export function DeployLogPanel({
         {followBuild && buildLiveStatus === "error" && (
           <span className="flex items-center gap-1 text-xs text-muted-foreground">
             <WifiOff className="h-3.5 w-3.5" />
-            {t("logs.disconnected")}
+            {streamDisconnectedText(buildLiveRefusal, t)}
           </span>
         )}
         <div className={DEPLOY_LOG_TOOLBAR_END_CLASS}>

@@ -7,6 +7,7 @@ export class FakeEventSource implements EventSourceLike {
   onmessage: ((ev: { data: string }) => void) | null = null;
   onerror: ((ev: { data?: unknown }) => void) | null = null;
   closed = false;
+  readyState = 0;
   constructor(public url: string) {}
   close() {
     this.closed = true;
@@ -22,6 +23,11 @@ export class FakeEventSource implements EventSourceLike {
     this.onmessage?.({ data });
   }
   drop() {
+    this.onerror?.({});
+  }
+  /** The server answered no stream, so the browser gives up. */
+  refuse() {
+    this.readyState = 2;
     this.onerror?.({});
   }
   terminate(reason: string) {

@@ -28,6 +28,7 @@ import {
 import type { DeployLogContext } from "../lib/log-range";
 import { deployBuildId } from "../lib/deploy-build-id";
 import { isLogStoreUnavailable } from "@/features/logs/lib/log-store";
+import type { TailRefusal } from "@/features/logs/lib/tail-refusal";
 
 /** The deploy viewer's type buckets; Application is everything but build. */
 type LogBucket = "build" | "app";
@@ -78,6 +79,8 @@ export interface UseDeployLogsResult {
   buildStoreUnavailable: boolean;
   /** SSE state while the active build pod is being followed. */
   buildLiveStatus: LiveStatus;
+  /** Why the build's tail stopped for good. */
+  buildLiveRefusal?: TailRefusal;
   /** True while any leg reports history older than what's loaded. */
   hasMore: boolean;
   loadingOlder: boolean;
@@ -295,6 +298,7 @@ export function useDeployLogs(
     error: queryError,
     buildStoreUnavailable,
     buildLiveStatus: liveBuild.status,
+    buildLiveRefusal: liveBuild.refusal,
     hasMore,
     loadingOlder,
     loadOlder,

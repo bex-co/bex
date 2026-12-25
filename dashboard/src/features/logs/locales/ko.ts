@@ -77,6 +77,7 @@ const koLogs: Record<string, string> = {
     "지금까지 이 범위의 최신 부분만 검색했습니다. 계속 검색하려면 이전 로그를 불러오세요.",
   "logs.streaming": "실시간 — 새 줄을 스트리밍하는 중",
   "logs.disconnected": "실시간 보기 연결이 끊어졌습니다. 다시 연결하는 중…",
+  "logs.tailRefused": "실시간 보기가 중지되었습니다: {reason}",
   "logs.emptyTitle": "이 시간 범위에 로그가 없습니다",
   "logs.emptyFilteredBody": "이 필터와 일치하는 로그가 없습니다.",
   "logs.emptyFilteredTitle": "일치하는 로그가 없습니다",

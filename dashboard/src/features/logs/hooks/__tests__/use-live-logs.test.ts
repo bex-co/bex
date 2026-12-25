@@ -233,6 +233,99 @@ describe("useLiveLogs", () => {
     expect(result.current.lines.map((l) => l.message)).toEqual(["01", "02"]);
   });
 
+  // w4/875: the seconds from each end to the next stream.
+  const secondsToReopen = () => {
+    const ended = last;
+    let seconds = 0;
+    while (last === ended && seconds < 60) {
+      act(() => vi.advanceTimersByTime(1000));
+      seconds += 1;
+    }
+    return seconds;
+  };
+
+  it("waits longer before each reopen, and starts over once a stream lasts", () => {
+    renderHook(() => useLiveLogs(baseOpts()));
+    const waits = Array.from({ length: 7 }, () => {
+      act(() => last!.open());
+      act(() => last!.terminate("internal error"));
+      return secondsToReopen();
+    });
+    expect(waits).toEqual([1, 2, 4, 8, 16, 30, 30]);
+
+    act(() => last!.open());
+    act(() => vi.advanceTimersByTime(30_000));
+    act(() => last!.terminate("internal error"));
+    expect(secondsToReopen()).toBe(1);
+  });
+
+  describe("a subscription answered with no stream", () => {
+    const answer = vi.fn();
+    beforeEach(() => {
+      answer.mockReset();
+      vi.stubGlobal("fetch", answer);
+    });
+    afterEach(() => vi.unstubAllGlobals());
+    const refuse = () =>
+      act(async () => {
+        last!.refuse();
+        await vi.advanceTimersByTimeAsync(0);
+      });
+
+    it.each([
+      ["a 503", () => Promise.resolve(new Response("", { status: 503 }))],
+      ["a 429", () => Promise.resolve(new Response("", { status: 429 }))],
+      ["a stream after all", () => Promise.resolve(new Response("data"))],
+      ["no answer", () => Promise.reject(new TypeError("Failed to fetch"))],
+    ])("opens again after %s", async (_, reply) => {
+      answer.mockImplementation(reply);
+      const { result } = renderHook(() => useLiveLogs(baseOpts()));
+      const first = last;
+      await refuse();
+      expect(result.current.refusal).toBeUndefined();
+      act(() => vi.advanceTimersByTime(1000));
+      expect(last).not.toBe(first);
+    });
+
+    it("stops with the server's words, until Live tail is picked again", async () => {
+      answer.mockImplementation(() =>
+        Promise.resolve(Response.json({ message: "why" }, { status: 400 })),
+      );
+      const { result, rerender } = renderHook((props) => useLiveLogs(props), {
+        initialProps: baseOpts(),
+      });
+      const first = last!;
+      await refuse();
+      expect(answer).toHaveBeenCalledWith(
+        first.url,
+        expect.objectContaining({ credentials: "include" }),
+      );
+      expect(result.current.refusal).toEqual({ status: 400, message: "why" });
+      act(() => vi.advanceTimersByTime(60_000));
+      expect(last).toBe(first);
+
+      rerender(baseOpts({ enabled: false }));
+      rerender(baseOpts());
+      expect(last).not.toBe(first);
+      expect(result.current).toMatchObject({
+        status: "connecting",
+        refusal: undefined,
+      });
+    });
+
+    it("drops the answer when the reader has moved on", async () => {
+      let settle: (response: Response) => void = () => undefined;
+      answer.mockReturnValue(new Promise((resolve) => (settle = resolve)));
+      const { result, rerender } = renderHook((props) => useLiveLogs(props), {
+        initialProps: baseOpts(),
+      });
+      await refuse();
+      rerender(baseOpts({ text: "error" }));
+      await act(async () => settle(new Response("{}", { status: 403 })));
+      expect(result.current.refusal).toBeUndefined();
+    });
+  });
+
   it("flushes the trailing batch into the surviving buffer on a retry", () => {
     const { result } = renderHook(() =>
       useLiveLogs(baseOpts({ retryDelayMs: 5000 })),

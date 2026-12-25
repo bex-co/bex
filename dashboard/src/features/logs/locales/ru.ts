@@ -89,6 +89,7 @@ const ruLogs: Record<string, string> = {
   "logs.streaming": "В реальном времени — поступают новые строки",
   "logs.disconnected":
     "Просмотр в реальном времени отключён — повторное подключение…",
+  "logs.tailRefused": "Просмотр в реальном времени остановлен: {reason}",
   "logs.emptyTitle": "В этом периоде нет логов",
   "logs.emptyFilteredBody": "Нет логов, соответствующих этим фильтрам.",
   "logs.emptyFilteredTitle": "Подходящих логов нет",

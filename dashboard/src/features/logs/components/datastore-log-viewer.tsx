@@ -398,7 +398,9 @@ function DatastoreLogs({
           ) ? (
           <LogRetentionEnd logStreams={!isSandbox} />
         ) : null}
-        {live && stream.status === "error" ? <StreamDisconnected /> : null}
+        {live && stream.status === "error" ? (
+          <StreamDisconnected refusal={stream.refusal} />
+        ) : null}
         <div className={cn(explorer.maximized && LOG_MAXIMIZED_LIST_CLASS)}>
           <LogLineList
             fill={explorer.maximized}

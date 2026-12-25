@@ -368,7 +368,9 @@ export function ProjectLogViewer({
           ) ? (
           <LogRetentionEnd />
         ) : null}
-        {tailing && stream.status === "error" ? <StreamDisconnected /> : null}
+        {tailing && stream.status === "error" ? (
+          <StreamDisconnected refusal={stream.refusal} />
+        ) : null}
         <div className={cn(explorer.maximized && LOG_MAXIMIZED_LIST_CLASS)}>
           <LogLineList
             fillViewport

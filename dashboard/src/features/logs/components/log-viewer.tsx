@@ -37,6 +37,7 @@ import {
   type LiveStatus,
 } from "../hooks/use-live-logs";
 import { mergeLogLines } from "../lib/map";
+import { streamDisconnectedText, type TailRefusal } from "../lib/tail-refusal";
 import {
   EMPTY_LOG_FILTERS,
   LOG_PAGE_SIZE,
@@ -509,7 +510,9 @@ export function LogViewer({
           ) ? (
           <LogRetentionEnd />
         ) : null}
-        {tailing && stream.status === "error" ? <StreamDisconnected /> : null}
+        {tailing && stream.status === "error" ? (
+          <StreamDisconnected refusal={stream.refusal} />
+        ) : null}
         <div className={cn(explorer.maximized && LOG_MAXIMIZED_LIST_CLASS)}>
           <LogLineList
             fillViewport
@@ -658,13 +661,14 @@ export function StreamStatus({ status }: { status: LiveStatus }) {
   );
 }
 
-/** The banner over a live tail whose stream dropped and is reconnecting. */
-export function StreamDisconnected() {
+/** The banner over a live tail whose stream dropped: it is reconnecting, or
+ *  bex-api refused it for the reason named. */
+export function StreamDisconnected({ refusal }: { refusal?: TailRefusal }) {
   const { t } = useTranslations();
   return (
     <div className="flex items-center gap-2 rounded-md border border-dashed px-3 py-2 text-sm text-muted-foreground">
-      <WifiOff className="h-4 w-4" />
-      {t("logs.disconnected")}
+      <WifiOff className="h-4 w-4 shrink-0" />
+      {streamDisconnectedText(refusal, t)}
     </div>
   );
 }

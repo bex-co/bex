@@ -77,6 +77,7 @@ const jaLogs: Record<string, string> = {
     "この期間の最新の部分のみを検索しました。検索を続けるには、古いログを読み込んでください。",
   "logs.streaming": "ライブ — 新しい行をストリーミング中",
   "logs.disconnected": "ライブテールが切断されました。再接続しています…",
+  "logs.tailRefused": "ライブテールが停止しました: {reason}",
   "logs.emptyTitle": "この期間にログはありません",
   "logs.emptyFilteredBody": "これらのフィルターに一致するログはありません。",
   "logs.emptyFilteredTitle": "一致するログはありません",

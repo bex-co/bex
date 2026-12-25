@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { config } from "@/config/config";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
+import { readTailRefusal, type TailRefusal } from "../lib/tail-refusal";
 import {
   compareLogTimestamps,
   fromRenderLog,
@@ -41,6 +42,8 @@ export interface EventSourceLike {
   onopen: (() => void) | null;
   onmessage: ((ev: { data: string }) => void) | null;
   onerror: ((ev: { data?: unknown }) => void) | null;
+  /** The browser's: 2 (CLOSED) once it will not reconnect by itself. */
+  readonly readyState?: number;
   close: () => void;
 }
 
@@ -188,9 +191,8 @@ export interface UseLiveLogsOptions {
   startTime?: string;
   /** Ring-buffer cap on retained live lines; oldest drop first. */
   maxLines?: number;
-  /** Reopen a server-terminated stream after this many ms while still enabled —
-   *  for tails whose terminal reason can be transient, like a build tail opened
-   *  before the build pod exists. 0/omitted = a terminal error closes for good. */
+  /** Reopen an ended stream after this many ms every time, like a build tail
+   *  opened before the build pod exists. Omitted = a growing delay. */
   retryDelayMs?: number;
   /** Injectable stream factory (tests). Defaults to a credentialed EventSource. */
   createEventSource?: EventSourceFactory;
@@ -199,6 +201,9 @@ export interface UseLiveLogsOptions {
 export interface UseLiveLogsResult {
   lines: LogLine[];
   status: LiveStatus;
+  /** Why bex-api will not serve this tail: it is not opened again until the
+   *  reader changes or Live tail is picked again. */
+  refusal?: TailRefusal;
 }
 
 // Ring-buffer cap on retained live lines (oldest drop first). Raised from 1,000
@@ -220,6 +225,14 @@ const FLUSH_MS = 100;
 // (bex-api's own tail rereads as much, storeTailOverlap). Dedupe drops the rest.
 const REQUEST_OVERLAP_MS = 60 * 1000;
 
+// How long an ended stream waits before it opens again: a second, doubling
+// with each stream that ends too, up to half a minute. A stream that stayed
+// open that long starts over (w4/875).
+const RETRY_MIN_MS = 1000;
+const RETRY_MAX_MS = 30 * 1000;
+
+const EVENT_SOURCE_CLOSED = 2;
+
 /**
  * Subscribes to bex-api's SSE log stream for one App and accumulates new lines
  * into a capped, deduped ring buffer. Reopening on any filter change (fresh
@@ -240,7 +253,7 @@ export function useLiveLogs({
   readerKey = "",
   startTime = "",
   maxLines = DEFAULT_MAX_LINES,
-  retryDelayMs = 0,
+  retryDelayMs,
   createEventSource = defaultCreateEventSource,
 }: UseLiveLogsOptions): UseLiveLogsResult {
   const { currentWorkspaceId } = useWorkspace();
@@ -248,7 +261,8 @@ export function useLiveLogs({
   const pendingStatus: LiveStatus =
     enabled && currentWorkspaceId ? "connecting" : "idle";
   const [status, setStatus] = useState<LiveStatus>(pendingStatus);
-  // Bumped to reopen a terminated stream (retryDelayMs); deliberately NOT part
+  const [refusal, setRefusal] = useState<TailRefusal>();
+  // Bumped to reopen a terminated stream; deliberately NOT part
   // of subKey below — a retry continues the same subscription, so the buffer
   // survives and dedupe absorbs any replayed lines.
   const [attempt, setAttempt] = useState(0);
@@ -302,6 +316,7 @@ export function useLiveLogs({
     if (buffer.key !== subKey) setBuffer({ key: subKey, lines: [] });
     setPrevEnabled(enabled);
     setStatus(pendingStatus);
+    setRefusal(undefined);
   }
 
   // O(1) dedupe index for the merge — the keys of every line currently in the
@@ -315,13 +330,15 @@ export function useLiveLogs({
   // `openedAt` is when the reader's first stream opened and `newestRequest`
   // the newest request line its streams have sent (ms): a reopened stream asks
   // for request lines from the latter, whose stamp is bex-api's clock, or from
-  // the former while none has come.
+  // the former while none has come. `failures` counts the streams that ended
+  // in a row, which the retry delay grows with.
   const readerRef = useRef<{
     epoch: number;
     set: LogIdentity;
     openedAt?: number;
     newestRequest?: number;
-  }>({ epoch: 0, set: new LogIdentity() });
+    failures: number;
+  }>({ epoch: 0, set: new LogIdentity(), failures: 0 });
   // Bumped after every reader-identity change (a retry bumps `attempt` and a
   // pause flips `enabled`, neither touches subKey, so both keep the set).
   const epochRef = useRef(0);
@@ -349,7 +366,11 @@ export function useLiveLogs({
     let pending: LogLine[] = [];
     let flushTimer: ReturnType<typeof setTimeout> | undefined;
     if (readerRef.current.epoch !== epochRef.current) {
-      readerRef.current = { epoch: epochRef.current, set: new LogIdentity() };
+      readerRef.current = {
+        epoch: epochRef.current,
+        set: new LogIdentity(),
+        failures: 0,
+      };
     }
     const reader = readerRef.current;
     const stoppedAt = reader.newestRequest ?? reader.openedAt;
@@ -358,28 +379,29 @@ export function useLiveLogs({
         ? undefined
         : new Date(stoppedAt - REQUEST_OVERLAP_MS).toISOString();
     reader.openedAt ??= Date.now();
-    const es = createEventSource(
-      subscribeUrl({
-        ownerId: currentWorkspaceId,
-        resource,
-        project,
-        build,
-        sandbox,
-        type,
-        text,
-        textMode,
-        instance,
-        startTime: startTimeRef.current,
-        requestsFrom,
-        requestFilters: {
-          level: filterLevel,
-          method: filterMethod,
-          statusCode: filterStatusCode,
-          path: filterPath,
-          host: filterHost,
-        },
-      }),
-    );
+    const url = subscribeUrl({
+      ownerId: currentWorkspaceId,
+      resource,
+      project,
+      build,
+      sandbox,
+      type,
+      text,
+      textMode,
+      instance,
+      startTime: startTimeRef.current,
+      requestsFrom,
+      requestFilters: {
+        level: filterLevel,
+        method: filterMethod,
+        statusCode: filterStatusCode,
+        path: filterPath,
+        host: filterHost,
+      },
+    });
+    const es = createEventSource(url);
+    const asking = new AbortController();
+    let streamOpenedAt: number | undefined;
 
     // Flush the pending batch into the ring buffer: dedupe against the key
     // set (O(1) per line), append, and cap oldest-first — the same merge the
@@ -415,7 +437,23 @@ export function useLiveLogs({
       }, FLUSH_MS);
     };
 
-    es.onopen = () => setStatus("open");
+    es.onopen = () => {
+      streamOpenedAt = Date.now();
+      setStatus("open");
+    };
+
+    const reopenLater = () => {
+      if (
+        streamOpenedAt !== undefined &&
+        Date.now() - streamOpenedAt >= RETRY_MAX_MS
+      )
+        reader.failures = 0;
+      const delay =
+        retryDelayMs ??
+        Math.min(RETRY_MIN_MS * 2 ** reader.failures, RETRY_MAX_MS);
+      reader.failures += 1;
+      retryTimer = setTimeout(() => setAttempt((a) => a + 1), delay);
+    };
 
     es.onmessage = (ev) => {
       let line: LogLine;
@@ -433,22 +471,28 @@ export function useLiveLogs({
     };
 
     es.onerror = (ev) => {
-      // bex-api surfaces a terminal reason (e.g. logs source unavailable) as an
-      // `event: error` frame carrying `data`; a bare error is a transport drop
-      // (EventSource auto-reconnects under the hood — `onopen` clears this).
       setStatus("error");
+      // bex-api ends an open stream with an `event: error` frame carrying
+      // `data`. It names no code, but its cause may have passed, and a lasting
+      // one refuses the next stream before it opens, which is read below.
       if (ev && typeof ev.data !== "undefined") {
         es.close();
-        // A terminal reason can be transient while the caller still wants the
-        // tail (a build subscription racing its own pod's creation) — reopen
-        // after a delay rather than staying dead for the rest of the deploy.
-        if (retryDelayMs > 0) {
-          retryTimer = setTimeout(() => setAttempt((a) => a + 1), retryDelayMs);
-        }
+        reopenLater();
+        return;
       }
+      // Any other error is a transport drop, which the browser reconnects by
+      // itself (`onopen` clears the status), unless the answer was no stream:
+      // then it gives up and hides that answer, so ask bex-api for it.
+      if (es.readyState !== EVENT_SOURCE_CLOSED) return;
+      void readTailRefusal(url, asking.signal).then((lasting) => {
+        if (asking.signal.aborted) return;
+        if (lasting) setRefusal(lasting);
+        else reopenLater();
+      });
     };
 
     return () => {
+      asking.abort();
       if (retryTimer !== undefined) clearTimeout(retryTimer);
       if (flushTimer !== undefined) clearTimeout(flushTimer);
       // Don't lose the trailing batch: on a retry or pause it belongs to the
@@ -482,7 +526,7 @@ export function useLiveLogs({
     attempt,
   ]);
 
-  return { lines: buffer.lines, status };
+  return { lines: buffer.lines, status, refusal };
 }
 
 /** What a tail follows: the resource or project scope, type, text and

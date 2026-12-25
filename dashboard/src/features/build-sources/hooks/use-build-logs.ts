@@ -20,6 +20,7 @@ import type {
   LiveStatus,
 } from "@/features/logs/hooks/use-live-logs";
 import { isLogStoreUnavailable } from "@/features/logs/lib/log-store";
+import type { TailRefusal } from "@/features/logs/lib/tail-refusal";
 
 export interface UseBuildLogsResult {
   lines: LogLine[];
@@ -27,6 +28,8 @@ export interface UseBuildLogsResult {
   error: Error | undefined;
   buildStoreUnavailable: boolean;
   buildLiveStatus: LiveStatus;
+  /** Why the build's tail stopped for good. */
+  buildLiveRefusal?: TailRefusal;
   hasMore: boolean;
   loadingOlder: boolean;
   loadOlder: () => void;
@@ -120,6 +123,7 @@ export function useBuildLogs({
     error: queryError,
     buildStoreUnavailable,
     buildLiveStatus: liveBuild.status,
+    buildLiveRefusal: liveBuild.refusal,
     hasMore: pages.hasMore,
     loadingOlder: pages.loadingOlder,
     loadOlder: pages.loadOlder,

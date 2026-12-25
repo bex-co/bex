@@ -74,6 +74,7 @@ const zhLogs: Record<string, string> = {
     "目前只搜索了此范围内最新的一部分——加载更早的日志以继续搜索。",
   "logs.streaming": "实时——正在接收新日志",
   "logs.disconnected": "实时日志已断开——正在重连……",
+  "logs.tailRefused": "实时日志已停止：{reason}",
   "logs.emptyTitle": "此时间范围内暂无日志",
   "logs.emptyFilteredBody": "没有匹配这些筛选条件的日志。",
   "logs.emptyFilteredTitle": "没有匹配的日志",

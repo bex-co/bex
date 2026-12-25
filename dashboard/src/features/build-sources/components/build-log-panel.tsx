@@ -26,6 +26,7 @@ import { useDownloadLogs } from "@/features/logs/hooks/use-download-logs";
 import type { LogDownloadTarget } from "@/features/logs/lib/log-download";
 import { searchFields } from "@/features/logs/lib/log-search-operators";
 import { useBuildLogs } from "@/features/build-sources/hooks/use-build-logs";
+import { streamDisconnectedText } from "@/features/logs/lib/tail-refusal";
 
 // Render's Build Source build drawer mounts the log explorer with the one
 // `build` type and `shouldDisplayInstanceId: false` (`ArtifactDrawer-*.js`),
@@ -80,6 +81,7 @@ export function BuildLogPanel({
     error,
     buildStoreUnavailable,
     buildLiveStatus,
+    buildLiveRefusal,
     hasMore,
     loadingOlder,
     loadOlder,
@@ -163,7 +165,7 @@ export function BuildLogPanel({
         {followBuild && buildLiveStatus === "error" ? (
           <span className="text-muted-foreground flex items-center gap-1 text-xs">
             <WifiOff className="h-3.5 w-3.5" aria-hidden="true" />
-            {t("logs.disconnected")}
+            {streamDisconnectedText(buildLiveRefusal, t)}
           </span>
         ) : null}
         <div className={DEPLOY_LOG_TOOLBAR_END_CLASS}>

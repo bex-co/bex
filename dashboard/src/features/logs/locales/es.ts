@@ -88,6 +88,7 @@ const esLogs: Record<string, string> = {
     "Hasta ahora solo se ha buscado en la parte más reciente de este intervalo; carga los anteriores para seguir buscando.",
   "logs.streaming": "En vivo: recibiendo líneas nuevas",
   "logs.disconnected": "Seguimiento en vivo desconectado: reconectando…",
+  "logs.tailRefused": "Seguimiento en vivo detenido: {reason}",
   "logs.emptyTitle": "No hay logs en este intervalo de tiempo",
   "logs.emptyFilteredBody": "Ningún log coincide con estos filtros.",
   "logs.emptyFilteredTitle": "Ningún log coincide",

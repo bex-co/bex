@@ -334,6 +334,11 @@ const enLogs: Record<string, TranslationEntry> = {
     message: "Live tail disconnected — reconnecting…",
     description: "Banner when the SSE stream drops",
   },
+  "logs.tailRefused": {
+    message: "Live tail stopped: {reason}",
+    description:
+      "Banner when the server refuses the live tail for a reason that trying again cannot mend; reason is a full sentence, such as logs.errorForbidden (w4/875)",
+  },
   "logs.emptyTitle": {
     message: "No logs in this time range",
     description:

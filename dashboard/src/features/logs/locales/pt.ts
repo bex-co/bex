@@ -88,6 +88,7 @@ const ptLogs: Record<string, string> = {
     "Até agora só a parte mais recente deste intervalo foi pesquisada — carregue os mais antigos para continuar pesquisando.",
   "logs.streaming": "Ao vivo — recebendo novas linhas",
   "logs.disconnected": "Acompanhamento ao vivo desconectado — reconectando…",
+  "logs.tailRefused": "Acompanhamento ao vivo interrompido: {reason}",
   "logs.emptyTitle": "Nenhum log neste intervalo de tempo",
   "logs.emptyFilteredBody": "Nenhum log corresponde a estes filtros.",
   "logs.emptyFilteredTitle": "Nenhum log correspondente",

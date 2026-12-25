@@ -82,6 +82,7 @@ const deLogs: Record<string, string> = {
     "Bisher wurde nur der neueste Teil dieses Zeitraums durchsucht – lade ältere Einträge, um weiterzusuchen.",
   "logs.streaming": "Live – neue Zeilen werden gestreamt",
   "logs.disconnected": "Live-Tail getrennt – Verbindung wird neu aufgebaut…",
+  "logs.tailRefused": "Live-Tail beendet: {reason}",
   "logs.emptyTitle": "Keine Logs in diesem Zeitraum",
   "logs.emptyFilteredBody": "Keine Logs entsprechen diesen Filtern.",
   "logs.emptyFilteredTitle": "Keine passenden Logs",
