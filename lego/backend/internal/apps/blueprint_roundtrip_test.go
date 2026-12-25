@@ -324,8 +324,8 @@ func fieldPaths(changes []BlueprintFieldChange) []string {
 }
 
 // TestBlueprintStillDetectsARealTypeChange guards the w21/030 normalization: an
-// empty spec.type is a web service, but a real type change still plans an
-// update that names `type`.
+// empty spec.type is a web service, but a real type change is still seen, and
+// refused at the entry's type (w34-routine/627).
 func TestBlueprintStillDetectsARealTypeChange(t *testing.T) {
 	svc, req := roundTripFixture()
 	ctx := context.Background()
@@ -343,16 +343,7 @@ func TestBlueprintStillDetectsARealTypeChange(t *testing.T) {
 		t.Fatalf("legacy entry has no `type: web` to change:\n%s", out.Manifest)
 	}
 	v, err := svc.ValidateBlueprint(ctx, "", manifest, "")
-	if err != nil || v.Plan == nil {
-		t.Fatalf("validate: %+v err=%v", v, err)
+	if err != nil || len(v.Errors) != 1 || !strings.HasSuffix(derefPath(v.Errors[0].Path), ".type") || !strings.HasSuffix(v.Errors[0].Error, serviceTypeChangeRefusal) {
+		t.Fatalf("validate: %+v err=%v, want only legacy's type refused", v, err)
 	}
-	for _, action := range v.Plan.Actions {
-		if action.Name == "legacy" {
-			if action.Operation != BlueprintPlanUpdate || !slices.Contains(fieldPaths(action.ChangedFields), "type") {
-				t.Fatalf("a real type change re-plans as %q %v, want update naming type", action.Operation, fieldPaths(action.ChangedFields))
-			}
-			return
-		}
-	}
-	t.Fatal("no plan action for the legacy service")
 }

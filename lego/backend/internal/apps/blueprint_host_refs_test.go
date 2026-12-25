@@ -407,9 +407,9 @@ func TestValidateBlueprintChecksExistingHostTargets(t *testing.T) {
 		{target: "ex-static", refType: "web"},
 		{target: "ex-static", refType: "static"},
 		{target: "ex-missing", refType: "web", want: unknown},
-		// A declared sibling takes precedence over the same-named existing App,
-		// whichever way its own kind decides.
-		{target: "ex-static", refType: "web", extra: "- {type: web, name: ex-static, runtime: image, image: {url: nginx:1.27}}\n"},
+		// A declared sibling takes precedence over the same-named existing App.
+		// One of another type is refused at its own type once its references
+		// hold (w34-routine/627).
 		{target: "ex-web", refType: "worker", extra: "- {type: worker, name: ex-web, runtime: image, image: {url: nginx:1.27}}\n", want: noAddress},
 	} {
 		for _, nested := range []bool{false, true} {

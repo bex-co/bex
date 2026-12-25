@@ -741,6 +741,9 @@ func (r *blueprintActionResolver) planBlueprintResource(ctx context.Context, res
 		if !ok {
 			return BlueprintPlanAction{}, fmt.Errorf("compiled service is missing")
 		}
+		if err := refuseServiceTypeChange(resource.Name, r.services[resource.Name].Spec.Type, svc.req.Type); err != nil {
+			return BlueprintPlanAction{}, blueprintResourceErrors{{kind: resource.Kind, name: resource.Name, err: err}}
+		}
 		var refsPending bool
 		var err error
 		if svc.req, refsPending, err = r.withPlannedRefs(svc); err != nil {

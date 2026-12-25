@@ -3237,6 +3237,11 @@ func liveStateCopy(consumer *parsedService, c stateCopy) error {
 }
 
 func (s *Service) validateBlueprintService(ctx context.Context, svc parsedService, appsByName map[string]*appv1alpha1.App) error {
+	if current := appsByName[svc.req.Name]; current != nil {
+		if err := refuseServiceTypeChange(svc.req.Name, current.Spec.Type, svc.req.Type); err != nil {
+			return err
+		}
+	}
 	desired, err := blueprintReadSpec(ctx, withCurrentSettings(svc.req, appsByName[svc.req.Name]))
 	if err != nil {
 		var free *freePlanForTypeError
@@ -5658,11 +5663,8 @@ func (s *Service) updateStackServiceIntent(ctx context.Context, req CreateReques
 	// Per update, not per stack: a protection answer must not outlive a move
 	// this apply makes. The host index is the apply's (withHostClaimScope).
 	ctx = core.WithRequestMemo(ctx)
-	if effectiveType(existing.Spec.Type) != effectiveType(desired.Type) {
-		// Render's Blueprint spec: an existing resource's type cannot be
-		// modified. Said in product words, not the App rule's (w8/279).
-		return AppView{}, fmt.Errorf("%w: service %q: a service's type cannot be changed after it is created; delete the service and create it again to change its type",
-			core.ErrBadRequest, req.Name)
+	if err := refuseServiceTypeChange(req.Name, existing.Spec.Type, desired.Type); err != nil {
+		return AppView{}, err
 	}
 	if err := s.resolveBlueprintSwitchBranch(ctx, req, fields, existing, &desired); err != nil {
 		return AppView{}, err

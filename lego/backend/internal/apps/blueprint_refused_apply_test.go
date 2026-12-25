@@ -251,6 +251,18 @@ func refusedApplyCases() []refusedApplyCase {
 			refusal: "the registry credential is for docker.io; it cannot pull from another registry", path: "services[1]",
 		},
 		{
+			// w34-routine/627: the service was deleted and made again as
+			// another type since the file was written.
+			name: "another type for an existing service",
+			manifest: refusedApplyResources + `  - {name: legacy, type: web, runtime: image, image: {url: nginx:1}, plan: starter}
+`,
+			change: func(t *testing.T, w refusedApplyWorkspace) {
+				t.Helper()
+				w.editApp(t, "legacy", func(a *appv1alpha1.App) { a.Spec.Type = appv1alpha1.TypeBackgroundWorker })
+			},
+			refusal: serviceTypeChangeRefusal, path: "services[1].type",
+		},
+		{
 			// a page URL the service kept, on a host the file adds.
 			name: "a kept maintenance page on a domain the file adds",
 			manifest: refusedApplyResources + `  - {name: legacy, type: web, runtime: image, image: {url: nginx:1}, plan: starter, domains: [status.acme.dev]}

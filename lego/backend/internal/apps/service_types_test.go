@@ -26,11 +26,13 @@ import (
 	"testing"
 
 	"github.com/graphql-go/graphql"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -394,5 +396,96 @@ func TestBlueprintRejectsEveryExistingServiceTypeTransition(t *testing.T) {
 				t.Fatalf("rejected Blueprint changed type %s -> %s", source, got)
 			}
 		}
+	}
+}
+
+// w34-routine/627: the plan refuses each of those changes too, at the entry's
+// type, so no surface shows it as an update and no apply writes the rest of the
+// file before it stops at the service.
+func TestBlueprintPlanRefusesEveryServiceTypeChange(t *testing.T) {
+	declared := map[string]string{
+		"web":    `{name: w1, type: web, runtime: image, image: {url: nginx:1}, plan: starter}`,
+		"pserv":  `{name: w1, type: pserv, runtime: image, image: {url: nginx:1}, plan: starter}`,
+		"worker": `{name: w1, type: worker, runtime: image, image: {url: nginx:1}, plan: starter}`,
+		"cron":   `{name: w1, type: cron, runtime: image, image: {url: nginx:1}, plan: starter, schedule: "0 * * * *"}`,
+		"static": `{name: w1, type: web, runtime: static, repo: https://github.com/acme/site, branch: main, buildCommand: make, staticPublishPath: dist}`,
+	}
+	const path = "services[1].type"
+	const want = `service "w1" type: ` + serviceTypeChangeRefusal
+	for source, live := range declared {
+		for target, entry := range declared {
+			t.Run(source+" to "+target, func(t *testing.T) {
+				w := newRefusedApplyWorkspace(t)
+				if _, err := w.svc.DeployStack(w.ctx, DeployRequest{Manifest: "services:\n  - " + live + "\n"}); err != nil {
+					t.Fatalf("create the %s service: %v", source, err)
+				}
+				manifest := refusedApplyResources + "  - " + entry + "\n"
+				w.svc.GitFetcher = fakeBlueprintFetcher{contents: manifest}
+				before := w.state(t)
+
+				direct, surfaces := validationSurfaces(t, w.svc)(t, manifest)
+				surfaces["core"] = direct
+				session := blueprintMCPSession(t, w.svc, w.ctx)
+				var preview struct {
+					Validation surfaceValidation `json:"validation"`
+				}
+				callMCP(t, session, "preview_blueprint", map[string]any{"repo": "https://github.com/acme/app", "branch": "main", "existingResources": store.BlueprintExistingAdopt}, &preview)
+				surfaces["preview_blueprint"] = preview.Validation
+				for surface, answer := range surfaces {
+					if source == target {
+						if !answer.Valid {
+							t.Errorf("%s refuses the type the service has: %+v", surface, answer.Errors)
+						}
+						continue
+					}
+					if answer.Valid || len(answer.Errors) != 1 || answer.Errors[0].Error != want || answer.Errors[0].Path != path || answer.Errors[0].Line == 0 {
+						t.Errorf("%s = %+v, want only %q at %s", surface, answer, want, path)
+					}
+				}
+				assertUnwritten(t, w, before)
+
+				res, err := session.CallTool(w.ctx, &mcp.CallToolParams{Name: "deploy", Arguments: map[string]any{"bexYaml": manifest}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if source == target {
+					if res.IsError {
+						t.Errorf("deploy refuses the type the service has: %s", mcpResultText(res))
+					}
+					return
+				}
+				if !res.IsError || !strings.Contains(mcpResultText(res), serviceTypeChangeRefusal) {
+					t.Errorf("deploy = %s, want refused with %q", mcpResultText(res), serviceTypeChangeRefusal)
+				}
+				assertUnwritten(t, w, before)
+			})
+		}
+	}
+}
+
+// The rest of an entry that changes the type is judged as the type it declares,
+// so its other refusals mislead: one that keeps the plan of a static site or a
+// free service was told to pay for a paid plan, for a change bex never makes.
+func TestBlueprintTypeChangeIsRefusedAheadOfTheEntrysOtherRefusals(t *testing.T) {
+	const site = `{name: w1, type: web, runtime: static, repo: https://github.com/acme/site, branch: main, buildCommand: make, staticPublishPath: dist}`
+	const free = `{name: w1, type: web, runtime: image, image: {url: nginx:1}, plan: free}`
+	for name, tc := range map[string]struct{ live, entry string }{
+		"a static site to two web instances":     {site, `{name: w1, type: web, runtime: image, image: {url: nginx:1}, numInstances: 2}`},
+		"a free web service to a paid-only step": {free, `{name: w1, type: pserv, runtime: image, image: {url: nginx:1}, preDeployCommand: make migrate}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newRefusedApplyWorkspace(t)
+			if _, err := w.svc.DeployStack(w.ctx, DeployRequest{Manifest: "services:\n  - " + tc.live + "\n"}); err != nil {
+				t.Fatal(err)
+			}
+			manifest := "services:\n  - " + tc.entry + "\n"
+			v, err := w.svc.ValidateBlueprint(w.ctx, "tea-a", manifest, "")
+			if err != nil || len(v.Errors) != 1 || derefPath(v.Errors[0].Path) != "services[0].type" || !strings.HasSuffix(v.Errors[0].Error, serviceTypeChangeRefusal) {
+				t.Errorf("validate = %+v, %v; want only the type refused", v.Errors, err)
+			}
+			if _, err := w.svc.DeployStack(w.ctx, DeployRequest{Manifest: manifest}); !refusedBy(serviceTypeChangeRefusal, err) {
+				t.Errorf("deploy = %v, want the type refused", err)
+			}
+		})
 	}
 }

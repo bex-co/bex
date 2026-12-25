@@ -808,6 +808,21 @@ func (e *BlueprintFieldConflictError) Error() string {
 	return fmt.Sprintf("%s: %s", e.Path, e.Message)
 }
 
+const serviceTypeChangeRefusal = "a service's type cannot be changed after it is created; delete the service and create it again to change its type"
+
+// refuseServiceTypeChange refuses a file that declares another type for the
+// existing service name. Render's Blueprint spec: "You can't modify this value
+// after creation." Said in product words, not the App rule's (w8/279).
+// Validation and the plan ask first, since their other checks judge the service
+// as the type declared (w34-routine/627); the service's own write asks again,
+// for one made since the plan.
+func refuseServiceTypeChange(name, current, declared string) error {
+	if effectiveType(current) == effectiveType(declared) {
+		return nil
+	}
+	return fmt.Errorf("%w: service %q %w", core.ErrBadRequest, name, &BlueprintFieldConflictError{Path: "type", Message: serviceTypeChangeRefusal})
+}
+
 // ApplyBlueprintDatabaseSpec applies only declared database fields. Its
 // immutability and grow-only checks happen before the caller mutates a CR, so a
 // plan cannot report a change that the operator would later ignore.
