@@ -1,6 +1,6 @@
 # w41 · m13 — A pnpm static site gets its dependencies installed before its build command, as on Render
 
-**Worker:** worker41 **Goal:** a pnpm static site whose build command is only `pnpm build` deploys on bex as on Render. **Status:** todo (t001–t007 done)
+**Worker:** worker41 **Goal:** a pnpm static site whose build command is only `pnpm build` deploys on bex as on Render. **Status:** blocked (t001–t007 done in `6acecea8ec`; t008 waits for production to carry it)
 
 ## Tasks (in order)
 
@@ -33,7 +33,7 @@ Total: **9 tasks, about 4h55m**.
 - **Source:** `/pm-brainstorm one aspect of render parity to w41` (2026-12-24, item 3), then checked by an independent agent the same day at `37ea2a58c5`, which changed the scope as noted here. The check limited the failure to pnpm 10 and older, added the frozen lockfile and dropped a workaround for pnpm 12, which pnpm has fixed.
 - **Render:** [its docs](https://render.com/docs/static-sites#dependency-installation) say a static site's dependencies are detected and installed unless `SKIP_INSTALL_DEPS` is `true`. [A build log](https://github.com/pnpm/pnpm/issues/14553) (2026-09-04) shows the pnpm line and the flag. The linked repository's `render.yaml` has `type: static` and `buildCommand: pnpm run build`.
 - **bex:** the step skips pnpm (`lego/operator/internal/build/nativestaticdeps.go`), so on bex's default pnpm the build fails with `command not found`. pnpm 11 and 12 install by themselves, so there the gap is a command that does not go through pnpm, and the log line.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)).
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)).
 - **Expected outcome:** a pnpm static site moves from Render without a changed build command.
 - **Why now:** ADR029 left this open for want of evidence, and the evidence now exists.
 - **Render parity:** included. The build log and the build result are customer-facing.
