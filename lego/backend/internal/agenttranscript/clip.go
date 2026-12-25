@@ -46,13 +46,22 @@ var clippedMarker = regexp.MustCompile(`\n\n\[bex: \d+ chars clipped\]\n\n`)
 
 const maxMarkerChars = 48
 
+// storableText drops the bytes no Postgres column can hold — NUL and
+// invalid UTF-8 — the same strip core.BoundText applies, kept local
+// because this package is a leaf the gateway tee imports.
+func storableText(s string) string {
+	return strings.ToValidUTF8(strings.ReplaceAll(s, "\x00", ""), "")
+}
+
 // clipText returns s unchanged when it has at most MaxToolOutputChars
 // characters; otherwise its head and tail around
 // "\n\n[bex: N chars clipped]\n\n", N being the removed character count. The
 // dashboard matches the marker with /\[bex: (\d+) chars clipped\]/. already
 // reports text a previous clip already shortened: the marker is there and
-// nothing is removed now.
+// nothing is removed now. The text is made storable first: it lands inline
+// in the part jsonb column, which rejects a NUL escape outright.
 func clipText(s string) (out string, clipped, already bool) {
+	s = storableText(s)
 	if len(s) <= MaxToolOutputChars {
 		return s, false, false
 	}
@@ -76,7 +85,7 @@ func clipText(s string) (out string, clipped, already bool) {
 // core.BoundText does for bounded diagnostics (w34-routine/250), kept local
 // because this package is a leaf the gateway tee imports.
 func capFullOutput(s string) string {
-	s = strings.ToValidUTF8(strings.ReplaceAll(s, "\x00", ""), "")
+	s = storableText(s)
 	if len(s) <= MaxFullOutputBytes {
 		return s
 	}
@@ -106,14 +115,20 @@ type clipResult struct {
 	full string
 	// truncated: something was clipped now or by an earlier clip.
 	truncated bool
+	// changed: making the text storable altered a string or a key, so the
+	// value must be re-encoded even though nothing was clipped.
+	changed bool
 }
 
 // clipJSON clips a tool output: a JSON string is clipped as text, and every
 // string inside a structured (object/array) output is clipped the same way.
-// The input is returned byte-for-byte when nothing needs clipping.
+// The input is returned byte-for-byte when nothing needs clipping or
+// storable-cleaning.
 func clipJSON(raw json.RawMessage) (json.RawMessage, clipResult) {
 	// A string longer than the cap needs at least that many bytes plus quotes.
-	if len(raw) <= MaxToolOutputChars+2 {
+	// A \u0000 escape also takes the decode path: stored inline in jsonb it
+	// would be refused, NULs dropped or not.
+	if len(raw) <= MaxToolOutputChars+2 && !bytes.Contains(raw, []byte(`\u0000`)) {
 		return raw, clipResult{}
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -124,17 +139,19 @@ func clipJSON(raw json.RawMessage) (json.RawMessage, clipResult) {
 	}
 	var st clipState
 	value = st.clip(value)
-	res := clipResult{truncated: len(st.originals) > 0 || st.already}
-	if len(st.originals) == 0 {
+	res := clipResult{truncated: len(st.originals) > 0 || st.already, changed: st.changed}
+	if len(st.originals) == 0 && !st.changed {
 		return raw, res
 	}
 	out, err := marshalNoEscape(value)
 	if err != nil {
 		return raw, clipResult{}
 	}
-	res.full = string(raw)
-	if len(st.originals) == 1 {
-		res.full = st.originals[0]
+	if len(st.originals) > 0 {
+		res.full = string(raw)
+		if len(st.originals) == 1 {
+			res.full = st.originals[0]
+		}
 	}
 	return out, res
 }
@@ -142,6 +159,7 @@ func clipJSON(raw json.RawMessage) (json.RawMessage, clipResult) {
 type clipState struct {
 	originals []string
 	already   bool
+	changed   bool
 }
 
 func (st *clipState) clip(v any) any {
@@ -152,6 +170,7 @@ func (st *clipState) clip(v any) any {
 			st.originals = append(st.originals, x)
 		}
 		st.already = st.already || already
+		st.changed = st.changed || out != x
 		return out
 	case []any:
 		for i, e := range x {
@@ -160,7 +179,12 @@ func (st *clipState) clip(v any) any {
 		return x
 	case map[string]any:
 		for k, e := range x {
-			x[k] = st.clip(e)
+			clean := storableText(k)
+			if clean != k {
+				st.changed = true
+				delete(x, k)
+			}
+			x[clean] = st.clip(e)
 		}
 		return x
 	default:
@@ -186,6 +210,7 @@ func marshalNoEscape(v any) (json.RawMessage, error) {
 // "\n\n[bex: N chars clipped]\n\n" marker ClipText writes. It is ClipText for
 // a caller-chosen budget (the session outcome summary, ADR094 D7).
 func ClipHeadTail(s string, max int) string {
+	s = storableText(s)
 	total := utf8.RuneCountInString(s)
 	if total <= max {
 		return s
