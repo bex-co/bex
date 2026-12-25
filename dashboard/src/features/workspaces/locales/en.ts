@@ -298,9 +298,10 @@ const enWorkspaces: Record<string, TranslationEntry> = {
     description: "Help under the workspace email field, in Render's words",
   },
   "workspaces.fieldEmailVerified": {
-    message: "Notices reach an address once a bex account has verified it.",
+    message:
+      "Notices are sent only to an address a workspace member has verified.",
     description:
-      "After the workspace email help: bex mails only verified addresses",
+      "After the workspace email help: bex mails only a member’s verified address",
   },
   "workspaces.emailNoPermission": {
     message: "Only workspace admins can change the workspace email.",

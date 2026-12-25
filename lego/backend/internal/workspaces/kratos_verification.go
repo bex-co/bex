@@ -106,21 +106,21 @@ func (o *CredentialOwners) lookup(ctx context.Context, subject string) (human, v
 	return o.Identities.EmailVerification(ctx, creator)
 }
 
-// AddressVerified reports whether an active account has address as its email and
-// Kratos has verified it (w39/m6). An email trait is an identifier of every
+// AddressHolder is the active account that has address as its email, once Kratos
+// has verified it, else "" (w39/m6). An email trait is an identifier of every
 // account, one that signs in only with Google or GitHub included, so Kratos
 // finds the account by it.
-func (k *KratosIdentities) AddressVerified(ctx context.Context, address string) (bool, error) {
+func (k *KratosIdentities) AddressHolder(ctx context.Context, address string) (string, error) {
 	var found []kratosIdentity
 	if err := core.DoJSON(ctx, k.client(), http.MethodGet, k.AdminURL+"/admin/identities?credentials_identifier="+url.QueryEscape(strings.ToLower(address)), "", nil, http.StatusOK, &found); err != nil {
-		return false, fmt.Errorf("kratos admin identity lookup by address: %w", err)
+		return "", fmt.Errorf("kratos admin identity lookup by address: %w", err)
 	}
 	for _, id := range found {
 		if id.State != "inactive" && strings.EqualFold(id.Traits.Email, address) && id.traitEmailVerified() {
-			return true, nil
+			return id.ID, nil
 		}
 	}
-	return false, nil
+	return "", nil
 }
 
 // MFAEnrolled answers the workspace two-factor gate's question (w22/m402,

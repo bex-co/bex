@@ -63,7 +63,7 @@ const (
 
 // AlertEmailStore is the durable seam; *store.PGStore satisfies it.
 type AlertEmailStore interface {
-	core.WorkspaceEmailReader
+	core.NoticeEmailStore
 	ListAlertEmailRecipients(context.Context) ([]store.AlertEmailRecipient, error)
 	EnsureAlertEmailWatermark(context.Context, string, time.Time) (time.Time, string, error)
 	ListWebhookEvents(context.Context, time.Time, string, time.Time, []string, []string, int) ([]store.WebhookEventRow, error)
@@ -437,9 +437,9 @@ func (w *AlertEmailWorker) send(ctx context.Context) error {
 	for _, st := range streams {
 		addr, readErr := addrs[st.Subject], lookupErr
 		if st.Subject == store.WorkspaceEmailRecipient {
-			// The address as it is now, once an account verified it.
+			// The address as it is now, while a member holds it.
 			if addr, readErr = "", ownErr; readErr == nil {
-				addr, readErr = core.VerifiedAddress(ctx, w.Identities, own[st.TenantID])
+				addr, readErr = core.MemberAddress(ctx, w.Store, w.Identities, st.TenantID, own[st.TenantID])
 			}
 		}
 		switch {

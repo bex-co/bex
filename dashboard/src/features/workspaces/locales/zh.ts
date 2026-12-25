@@ -75,7 +75,7 @@ const zhWorkspaces: Record<string, string> = {
   "workspaces.settingsNavigation": "设置区块",
   "workspaces.fieldEmail": "邮箱",
   "workspaces.fieldEmailHelp": "用于接收工作区动态（例如系统通知）的邮箱地址。",
-  "workspaces.fieldEmailVerified": "只有经 bex 账户验证的地址才会收到通知。",
+  "workspaces.fieldEmailVerified": "只有工作区成员验证过的地址才会收到通知。",
   "workspaces.emailNoPermission": "只有工作区管理员可以更改工作区邮箱。",
   "workspaces.emailSaved": "工作区邮箱已设为 {email}",
   "workspaces.emailError": "无法更新工作区邮箱",

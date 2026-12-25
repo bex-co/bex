@@ -152,6 +152,10 @@ type fakeAlertStore struct {
 	own        map[string]string
 }
 
+func (f *fakeAlertStore) IsMember(context.Context, string, string) (bool, error) {
+	return true, nil
+}
+
 func (f *fakeAlertStore) WorkspaceEmails(context.Context, []string) (map[string]string, error) {
 	return f.own, nil
 }

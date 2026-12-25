@@ -33,17 +33,25 @@ func (e ownEmail) WorkspaceEmails(_ context.Context, ids []string) (map[string]s
 	return map[string]string{ids[0]: string(e)}, nil
 }
 
+func (ownEmail) IsMember(_ context.Context, subject, _ string) (bool, error) {
+	return subject != "outsider@example.com", nil
+}
+
 // verifying is an identity provider where every address but stranger@ is an
-// account's verified one.
+// account's verified one, the address standing for its subject too.
 type verifying struct{ EmailLookup }
 
-func (verifying) AddressVerified(_ context.Context, address string) (bool, error) {
-	return address != "stranger@example.com", nil
+func (verifying) AddressHolder(_ context.Context, address string) (string, error) {
+	if address == "stranger@example.com" {
+		return "", nil
+	}
+	return address, nil
 }
 
 // w39/m6: a billing or usage notice reaches the workspace's own email once,
 // also when an admin or the billing email has the same address, never
-// before an account verified it, and not again on the retry.
+// before an account verified it, never to an account outside the workspace, and
+// not again on the retry.
 func TestABillingNoticeReachesTheWorkspaceEmailOnce(t *testing.T) {
 	for name, tc := range map[string]struct {
 		own  ownEmail
@@ -53,6 +61,7 @@ func TestABillingNoticeReachesTheWorkspaceEmailOnce(t *testing.T) {
 		"an admin's":          {"alice@example.com", []string{"alice@example.com", "finance@example.com"}},
 		"the billing email's": {"finance@example.com", []string{"alice@example.com", "finance@example.com"}},
 		"no account's":        {"stranger@example.com", []string{"alice@example.com", "finance@example.com"}},
+		"a non-member's":      {"outsider@example.com", []string{"alice@example.com", "finance@example.com"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			owners := struct {
@@ -96,6 +105,7 @@ func TestAFailedDeployReachesTheWorkspaceEmailOnce(t *testing.T) {
 		"no member wants it":  {"team@example.com", false, "", []string{"team@example.com"}},
 		"a member's address":  {"ALICE@example.com", true, "", []string{"alice@example.com"}},
 		"no account's":        {"stranger@example.com", true, "", []string{"alice@example.com"}},
+		"a non-member's":      {"outsider@example.com", true, "", []string{"alice@example.com"}},
 		"the service is None": {"team@example.com", true, appv1alpha1.NotificationsToSendNone, nil},
 	} {
 		t.Run(name, func(t *testing.T) {

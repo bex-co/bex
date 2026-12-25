@@ -87,7 +87,7 @@ const koWorkspaces: Record<string, string> = {
   "workspaces.fieldEmailHelp":
     "시스템 알림 등 워크스페이스 소식을 받을 이메일 주소입니다.",
   "workspaces.fieldEmailVerified":
-    "알림은 bex 계정에서 인증된 주소로만 전송됩니다.",
+    "알림은 워크스페이스 멤버가 인증한 주소로만 전송됩니다.",
   "workspaces.emailNoPermission":
     "워크스페이스 관리자만 워크스페이스 이메일을 변경할 수 있습니다.",
   "workspaces.emailSaved": "워크스페이스 이메일을 {email}(으)로 설정했습니다",

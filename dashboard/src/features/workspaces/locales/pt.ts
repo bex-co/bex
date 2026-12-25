@@ -91,7 +91,7 @@ const ptWorkspaces: Record<string, string> = {
   "workspaces.fieldEmailHelp":
     "Endereço de e-mail para novidades do workspace, como notificações do sistema.",
   "workspaces.fieldEmailVerified":
-    "Os avisos chegam a um endereço depois que uma conta do bex o verifica.",
+    "Os avisos são enviados apenas a um endereço verificado por um membro do workspace.",
   "workspaces.emailNoPermission":
     "Somente administradores do workspace podem alterar o e-mail dele.",
   "workspaces.emailSaved": "O e-mail do workspace agora é {email}",

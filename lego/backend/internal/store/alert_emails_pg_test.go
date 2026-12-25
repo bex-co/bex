@@ -532,12 +532,14 @@ func TestAlertEmailFeedKeysServicesBySrvID(t *testing.T) {
 	}
 }
 
-// verifiedAlertEmails has an account's verified address in every one but
-// stranger@.
-type verifiedAlertEmails struct{ alertEmails }
+// verifiedAlertEmails knows which account verified each address.
+type verifiedAlertEmails struct {
+	alertEmails
+	holders map[string]string // address → subject
+}
 
-func (verifiedAlertEmails) AddressVerified(_ context.Context, address string) (bool, error) {
-	return address != "stranger@example.com", nil
+func (v verifiedAlertEmails) AddressHolder(_ context.Context, address string) (string, error) {
+	return v.holders[strings.ToLower(address)], nil
 }
 
 // w39/m6: the workspace's own email is an alert recipient of its
@@ -600,7 +602,18 @@ func TestAlertEmailsReachTheWorkspaceEmail(t *testing.T) {
 	}
 
 	mailer := &alertMailer{}
-	identities := verifiedAlertEmails{alertEmails{owner: "owner@example.com"}}
+	// team@ is a member who turned failure emails off; outsider@ has an
+	// account but never joined.
+	team := "alert-team-" + stamp
+	if err := st.AddMember(ctx, team, ws.ID, "viewer"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO notification_settings (id, tenant_id, subject, deploy_failed) VALUES ($2, $1, $2, false)`, ws.ID, team); err != nil {
+		t.Fatal(err)
+	}
+	identities := verifiedAlertEmails{alertEmails{owner: "owner@example.com", team: "team@example.com"}, map[string]string{
+		"owner@example.com": owner, "team@example.com": team, "outsider@example.com": "alert-outsider-" + stamp,
+	}}
 	worker := &notifications.AlertEmailWorker{Store: st, Mailer: mailer, Identities: identities}
 	crash := notifications.CrashLoopNotifier{Store: st, Identities: identities, Window: time.Hour}
 	// alert queues one crash-loop suspension and answers who was mailed it.
@@ -628,6 +641,10 @@ func TestAlertEmailsReachTheWorkspaceEmail(t *testing.T) {
 	if got := alert("srv-b", func() { set("stranger@example.com") }); !slices.Equal(got, []string{"owner@example.com"}) {
 		t.Fatalf("mailed %v after the address changed to one no account verified, want the owner alone", got)
 	}
+	set("outsider@example.com")
+	if got := alert("srv-d", nothing); !slices.Equal(got, []string{"owner@example.com"}) {
+		t.Fatalf("mailed %v with a non-member's address, want the owner alone", got)
+	}
 	set("OWNER@example.com")
 	if got := alert("srv-c", nothing); !slices.Equal(got, []string{"owner@example.com"}) {
 		t.Fatalf("mailed %v with the owner's address as the workspace's, want one", got)
@@ -643,8 +660,8 @@ func TestAlertEmailsReachTheWorkspaceEmail(t *testing.T) {
 	if _, err := pool.Exec(ctx, `DELETE FROM tenant_members WHERE tenant_id = $1 AND subject = $2`, ws.ID, owner); err != nil {
 		t.Fatal(err)
 	}
-	if got := rows(); got != 2 {
-		t.Fatalf("%d streams after the owner's removal, want the workspace's own 2", got)
+	if got := rows(); got != 3 {
+		t.Fatalf("%d streams after the owner's removal, want the workspace's own 3", got)
 	}
 	if err := st.DeleteTenant(ctx, ws.ID); err != nil {
 		t.Fatal(err)

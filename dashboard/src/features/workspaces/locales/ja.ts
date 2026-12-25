@@ -92,7 +92,7 @@ const jaWorkspaces: Record<string, string> = {
   "workspaces.fieldEmailHelp":
     "システム通知など、ワークスペースの最新情報を受け取るメールアドレス。",
   "workspaces.fieldEmailVerified":
-    "通知は、bex アカウントで確認済みのアドレスにのみ届きます。",
+    "通知は、ワークスペースのメンバーが確認済みのアドレスにのみ届きます。",
   "workspaces.emailNoPermission":
     "ワークスペースのメールを変更できるのはワークスペース管理者のみです。",
   "workspaces.emailSaved": "ワークスペースのメールを {email} に設定しました",

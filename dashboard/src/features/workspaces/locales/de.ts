@@ -92,7 +92,7 @@ const deWorkspaces: Record<string, string> = {
   "workspaces.fieldEmailHelp":
     "E-Mail-Adresse für Neuigkeiten zum Workspace, z. B. Systembenachrichtigungen.",
   "workspaces.fieldEmailVerified":
-    "Benachrichtigungen erreichen eine Adresse erst, wenn ein bex-Konto sie bestätigt hat.",
+    "Benachrichtigungen gehen nur an eine Adresse, die ein Workspace-Mitglied bestätigt hat.",
   "workspaces.emailNoPermission":
     "Nur Workspace-Admins können die E-Mail-Adresse des Workspace ändern.",
   "workspaces.emailSaved": "E-Mail-Adresse des Workspace ist jetzt {email}",

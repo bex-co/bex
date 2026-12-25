@@ -243,7 +243,7 @@ type sharedAddress struct{ recipient, address string }
 
 // billingRecipients reads owners' addresses and the workspace's shared ones:
 // its billing email when its plan includes one (Pro and higher), and its own
-// email once an account verified it. Each goes out once, unless an owner or
+// email while a member holds it. Each goes out once, unless an owner or
 // the other has the same address. Render merged "Separate email for billing and failure
 // notifications" into its billing email (docs/render-artifacts/billing-email.md).
 // An owner whose address could not be read may have the same one, so the

@@ -225,11 +225,19 @@ func (s ownEmailWorkerStore) WorkspaceEmails(_ context.Context, ids []string) (m
 	return map[string]string{ids[0]: s.own}, nil
 }
 
-// verifyingEmails has an account's verified address in every one but stranger@.
+func (ownEmailWorkerStore) IsMember(_ context.Context, subject, _ string) (bool, error) {
+	return subject != "outsider@example.com", nil
+}
+
+// verifyingEmails has an account's verified address in every one but stranger@,
+// the address standing for its subject too.
 type verifyingEmails struct{ EmailLookup }
 
-func (verifyingEmails) AddressVerified(_ context.Context, address string) (bool, error) {
-	return address != "stranger@example.com", nil
+func (verifyingEmails) AddressHolder(_ context.Context, address string) (string, error) {
+	if address == "stranger@example.com" {
+		return "", nil
+	}
+	return address, nil
 }
 
 // w39/m6: both failure notices reach the workspace's own verified email once,
@@ -244,6 +252,7 @@ func TestFailureNoticesReachTheWorkspaceEmail(t *testing.T) {
 		"the creator's address":  {"USER-1@example.com", false, []string{"user-1@example.com"}},
 		"after the creator left": {"team@example.com", true, []string{"team@example.com"}},
 		"no account's":           {"stranger@example.com", false, []string{"user-1@example.com"}},
+		"a non-member's":         {"outsider@example.com", false, []string{"user-1@example.com"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			st := newFakeWorkerStore()

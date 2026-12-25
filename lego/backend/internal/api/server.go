@@ -1833,14 +1833,14 @@ func (a identityEmailLookup) LookupEmails(ctx context.Context, subjects []string
 	return a.Identities.LookupEmails(ctx, subjects)
 }
 
-// AddressVerified fails closed: without an identity provider that answers it,
-// no address is verified.
-func (a identityEmailLookup) AddressVerified(ctx context.Context, address string) (bool, error) {
+// AddressHolder fails closed: without an identity provider that answers it, no
+// account holds the address.
+func (a identityEmailLookup) AddressHolder(ctx context.Context, address string) (string, error) {
 	verifier, ok := a.Identities.(core.AddressVerifier)
 	if !ok {
-		return false, nil
+		return "", nil
 	}
-	return verifier.AddressVerified(ctx, address)
+	return verifier.AddressHolder(ctx, address)
 }
 
 func memberAttrs(attrs workspaces.IdentityAttrs) members.IdentityAttrs {

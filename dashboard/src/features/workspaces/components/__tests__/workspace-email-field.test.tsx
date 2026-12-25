@@ -71,7 +71,7 @@ describe("WorkspaceEmailField", () => {
     await waitFor(() => expect(input).toHaveValue("team@example.com"));
     expect(save()).toBeDisabled();
     expect(input).toHaveAccessibleDescription(
-      "Email address for workspace updates, such as system notifications. Notices reach an address once a bex account has verified it.",
+      "Email address for workspace updates, such as system notifications. Notices are sent only to an address a workspace member has verified.",
     );
   });
 

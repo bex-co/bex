@@ -27,9 +27,9 @@ import (
 // A workspace's email (w39/m6, docs/render-artifacts/workspace-lifecycle.md):
 // Render's Workspace Settings → Email, "Email address for workspace updates,
 // such as system notifications.", apart from the billing email. Until an Admin
-// sets one it is the owner's account email. The address need not belong to a
-// member, so notices go to it only once an account has verified it with Kratos
-// (core.WorkspaceNoticeEmail).
+// sets one it is the owner's account email. An Admin may type any
+// address, so notices go to it only while the account that verified it with
+// Kratos is a member (core.WorkspaceNoticeEmail).
 
 // WorkspaceEmailStore keeps the email a workspace set (*store.PGStore).
 type WorkspaceEmailStore interface {

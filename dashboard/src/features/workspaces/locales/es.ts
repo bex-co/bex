@@ -92,7 +92,7 @@ const esWorkspaces: Record<string, string> = {
   "workspaces.fieldEmailHelp":
     "Dirección de correo para las novedades del espacio de trabajo, como las notificaciones del sistema.",
   "workspaces.fieldEmailVerified":
-    "Los avisos llegan a una dirección cuando una cuenta de bex la ha verificado.",
+    "Los avisos se envían solo a una dirección que un miembro del espacio de trabajo haya verificado.",
   "workspaces.emailNoPermission":
     "Solo los administradores del espacio de trabajo pueden cambiar su correo.",
   "workspaces.emailSaved": "El correo del espacio de trabajo ahora es {email}",

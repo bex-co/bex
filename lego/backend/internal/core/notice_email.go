@@ -24,18 +24,23 @@ type WorkspaceEmailReader interface {
 	WorkspaceEmails(ctx context.Context, workspaceIDs []string) (map[string]string, error)
 }
 
-// AddressVerifier says whether an account has verified an address with the
-// identity provider (*workspaces.KratosIdentities).
+// NoticeEmailStore also says who belongs to a workspace (*store.PGStore).
+type NoticeEmailStore interface {
+	WorkspaceEmailReader
+	IsMember(ctx context.Context, subject, workspaceID string) (bool, error)
+}
+
+// AddressVerifier names the account that has verified an address with the
+// identity provider (*workspaces.KratosIdentities), "" when none has.
 type AddressVerifier interface {
-	AddressVerified(ctx context.Context, address string) (bool, error)
+	AddressHolder(ctx context.Context, address string) (subject string, err error)
 }
 
 // WorkspaceNoticeEmail is the address workspaceID's notices go to beside its
-// members (w39/m6): the email it set, once an account has verified it, so a
-// typo or a stranger without an account is never mailed. "" otherwise, also
-// when emails keeps no such setting or identities cannot verify.
+// members (w39/m6): the email it set, while MemberAddress allows it. "" when it
+// set none, also when emails keeps no such setting.
 func WorkspaceNoticeEmail(ctx context.Context, emails, identities any, workspaceID string) (string, error) {
-	st, ok := emails.(WorkspaceEmailReader)
+	st, ok := emails.(NoticeEmailStore)
 	if !ok {
 		return "", nil
 	}
@@ -43,17 +48,24 @@ func WorkspaceNoticeEmail(ctx context.Context, emails, identities any, workspace
 	if err != nil || set[workspaceID] == "" {
 		return "", err
 	}
-	return VerifiedAddress(ctx, identities, set[workspaceID])
+	return MemberAddress(ctx, st, identities, workspaceID, set[workspaceID])
 }
 
-// VerifiedAddress is address when an account has verified it, else "".
-func VerifiedAddress(ctx context.Context, identities any, address string) (string, error) {
+// MemberAddress is address while the account that verified it belongs to
+// workspaceID, else "". An Admin can type any address, so a typo, a stranger
+// and another bex user who never joined get none of the workspace's notices, and
+// a member who leaves stops getting them.
+func MemberAddress(ctx context.Context, members NoticeEmailStore, identities any, workspaceID, address string) (string, error) {
 	verifier, ok := identities.(AddressVerifier)
 	if !ok || address == "" {
 		return "", nil
 	}
-	verified, err := verifier.AddressVerified(ctx, address)
-	if err != nil || !verified {
+	holder, err := verifier.AddressHolder(ctx, address)
+	if err != nil || holder == "" {
+		return "", err
+	}
+	member, err := members.IsMember(ctx, holder, workspaceID)
+	if err != nil || !member {
 		return "", err
 	}
 	return address, nil

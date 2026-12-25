@@ -108,20 +108,20 @@ func TestSetWorkspaceEmailRefusals(t *testing.T) {
 // Kratos v26.2.0 finds an account by its email whatever it signs in with
 // (checked against the image, 2026-12-23). Only an active account whose own
 // email it is, verified, counts, and an unread answer is an error.
-func TestAddressVerified(t *testing.T) {
+func TestAddressHolder(t *testing.T) {
 	const verified = `"verifiable_addresses":[{"value":"team@example.com","verified":true}]`
 	for name, tc := range map[string]struct {
 		status int
 		body   string
-		want   bool
+		want   string
 		fails  bool
 	}{
-		"verified":        {200, `[{"id":"a","state":"active","traits":{"email":"Team@example.com"},` + verified + `}]`, true, false},
-		"unverified":      {200, `[{"id":"a","state":"active","traits":{"email":"team@example.com"},"verifiable_addresses":[{"value":"team@example.com"}]}]`, false, false},
-		"disabled":        {200, `[{"id":"a","state":"inactive","traits":{"email":"team@example.com"},` + verified + `}]`, false, false},
-		"another's email": {200, `[{"id":"a","state":"active","traits":{"email":"new@example.com"},` + verified + `}]`, false, false},
-		"no account":      {200, `[]`, false, false},
-		"Kratos is down":  {500, ``, false, true},
+		"verified":        {200, `[{"id":"a","state":"active","traits":{"email":"Team@example.com"},` + verified + `}]`, "a", false},
+		"unverified":      {200, `[{"id":"a","state":"active","traits":{"email":"team@example.com"},"verifiable_addresses":[{"value":"team@example.com"}]}]`, "", false},
+		"disabled":        {200, `[{"id":"a","state":"inactive","traits":{"email":"team@example.com"},` + verified + `}]`, "", false},
+		"another's email": {200, `[{"id":"a","state":"active","traits":{"email":"new@example.com"},` + verified + `}]`, "", false},
+		"no account":      {200, `[]`, "", false},
+		"Kratos is down":  {500, ``, "", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -132,9 +132,9 @@ func TestAddressVerified(t *testing.T) {
 				_, _ = w.Write([]byte(tc.body))
 			}))
 			defer srv.Close()
-			got, err := NewKratosIdentities(srv.URL).AddressVerified(t.Context(), "TEAM@example.com")
+			got, err := NewKratosIdentities(srv.URL).AddressHolder(t.Context(), "TEAM@example.com")
 			if got != tc.want || (err != nil) != tc.fails {
-				t.Fatalf("= %v, %v; want %v, error %v", got, err, tc.want, tc.fails)
+				t.Fatalf("= %q, %v; want %q, error %v", got, err, tc.want, tc.fails)
 			}
 		})
 	}
