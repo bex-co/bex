@@ -76,8 +76,10 @@ func story(d DeployProgress, pc progressContext) []string {
 // `==> Deploying...` when the rollout starts, the WEB_CONCURRENCY default its
 // instance got, and on a native runtime `==> Running '<command>'` each time
 // the command starts. Each line comes only from a moment the operator
-// recorded, so a deploy that never reached its rollout, a static site and a
-// cron job get none of them, and a stamp after the close is not the deploy's.
+// recorded, so a deploy that never reached its rollout and a static site get
+// none of them, a cron job, which runs no instance at deploy, `==> Deploying...`
+// alone before Render's live line (w6/394), and a stamp after the close is
+// not the deploy's.
 func TestRolloutLinesFollowRendersLogByServiceTypeAndOutcome(t *testing.T) {
 	web := progressContext{repo: rolloutRepo, serviceType: appv1alpha1.TypeWebService}
 	built := []string{"==> Build queued", rolloutBuilding}
@@ -114,9 +116,13 @@ func TestRolloutLinesFollowRendersLogByServiceTypeAndOutcome(t *testing.T) {
 		{"a static site", with(nativeRollout("live"), noRecord),
 			progressContext{repo: rolloutRepo, serviceType: appv1alpha1.TypeStaticSite},
 			slices.Concat(built, []string{"==> Your site is live 🎉"})},
-		{"a cron job", with(nativeRollout("live"), noRecord),
+		{"a cron job", with(nativeRollout("live"), func(d *DeployProgress) {
+			d.AppStartedAt, d.StartCommand, d.WebConcurrencyDefault = nil, "", 0
+		}), progressContext{repo: rolloutRepo, serviceType: appv1alpha1.TypeCronJob},
+			slices.Concat(built, []string{rendersDeploying, rendersLive})},
+		{"a cron job row an older operator closed, with no moment recorded", with(nativeRollout("live"), noRecord),
 			progressContext{repo: rolloutRepo, serviceType: appv1alpha1.TypeCronJob},
-			slices.Concat(built, []string{"==> Cron job deployed — runs on schedule 🎉"})},
+			slices.Concat(built, []string{rendersLive})},
 		{"a start command that exited, then started again", with(nativeRollout("update_failed"), func(d *DeployProgress) {
 			d.ExitCode, d.AppStartedAt = &exited, []time.Time{firstAppStart, firstAppStart.Add(2 * time.Second)}
 		}), web, slices.Concat(built, []string{rendersDeploying, rendersWebConc1, rendersRunning, rendersRunning,

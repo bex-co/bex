@@ -218,7 +218,6 @@ func TestEveryPlatformLineCarriesItsForm(t *testing.T) {
 		{"==> Detected service running on port 8080", success},
 		{"==> Your service is live 🎉", success},
 		{"==> Your site is live 🎉", plain},
-		{"==> Cron job deployed — runs on schedule 🎉", plain},
 		{"==> Build succeeded 🎉", plain},
 		{"==> Build canceled", plain},
 		{primaryURLBlank, success},

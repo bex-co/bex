@@ -579,13 +579,49 @@ var _ = Describe("The operator records each release's rollout (w32/m560)", func(
 		Expect(rollout(docker).Command).To(BeEmpty(), "Render names no Docker Command")
 	})
 
-	It("records nothing for a cron job, which runs no instance at deploy", func() {
-		nn, _ := create("rollout-cron", appv1alpha1.AppSpec{
+	// w6/394: Render's cron job deploy writes `==> Deploying...` before
+	// `==> Your service is live 🎉`, so its rollout's start is recorded as the
+	// release's CronJob is applied. It runs no instance at deploy, so the
+	// start is all the record holds.
+	It("records a cron job's start alone as its release's CronJob is applied, once per release", func() {
+		before := time.Now().Truncate(time.Microsecond)
+		nn, run := create("rollout-cron", appv1alpha1.AppSpec{
 			Type: appv1alpha1.TypeCronJob, Image: "traefik/whoami", Schedule: "0 * * * *", Command: "/whoami --version",
 		})
+		after := time.Now()
 		cj := &batchv1.CronJob{}
 		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: appv1alpha1.CronJobName(nn.Name), Namespace: nn.Namespace}, cj)).To(Succeed())
-		Expect(rollout(nn)).To(BeNil())
+		app := envtestApp(nn)
+		rec := app.Status.ReleaseRollout
+		Expect(rec).NotTo(BeNil(), "applying the release's CronJob starts its rollout")
+		Expect(app.Status.ActiveRevision).To(Equal(releaseRevision(app)))
+		Expect(rec.Generation).To(Equal(releaseGeneration(app)))
+		Expect(rec.StartedAt.Time).To(BeTemporally(">=", before))
+		Expect(rec.StartedAt.Time).To(BeTemporally("<=", after))
+		Expect(rec.Command).To(BeEmpty(), "no instance runs a command at deploy")
+		Expect(rec.InstanceAnnounces).To(BeFalse())
+		Expect(rec.WebConcurrency).To(BeZero())
+		Expect(rec.AppStarts).To(BeEmpty())
+		Expect(rec.AppRestarts).To(BeEmpty())
+		Expect(rec.FirstExit).To(BeNil())
+		first, started := rec.Generation, rec.StartedAt
+
+		By("the run-history poll keeps the start")
+		reconcileToFixedPoint(run)
+		Expect(rollout(nn).StartedAt.Equal(&started)).To(BeTrue(), "the start moved to %v", rollout(nn).StartedAt)
+
+		By("a newer release replaces the record")
+		app = envtestApp(nn)
+		app.Spec.Command = "/whoami --help"
+		metav1.SetMetaDataAnnotation(&app.ObjectMeta, appv1alpha1.AnnotationReleaseGeneration, strconv.FormatInt(app.Generation+1, 10))
+		Expect(k8sClient.Update(ctx, app)).To(Succeed())
+		reconcileToFixedPoint(run)
+		app = envtestApp(nn)
+		rec = app.Status.ReleaseRollout
+		Expect(rec.Generation).To(Equal(releaseGeneration(app)))
+		Expect(rec.Generation).To(BeNumerically(">", first))
+		Expect(rec.StartedAt.After(started.Time)).To(BeTrue())
+		Expect(app.Status.ActiveRevision).To(Equal(releaseRevision(app)))
 	})
 
 	It("records the first non-OOM app exit on a crashing rollout, stops updating once settled, and clears it on a newer release (w32/m591)", func() {

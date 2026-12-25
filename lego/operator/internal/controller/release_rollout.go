@@ -73,17 +73,31 @@ func (r *AppReconciler) recordReleaseRollout(ctx context.Context, app *appv1alph
 // release nor a survivor's redispatch, which move the release generation back,
 // gives a release a second start.
 func stampReleaseRollout(app *appv1alpha1.App, tmpl corev1.PodTemplateSpec, command string, announces bool, webConcurrency int, now time.Time) {
+	if tmpl.Labels[labelRevision] != releaseRevision(app) {
+		return
+	}
+	startReleaseRollout(app, now, appv1alpha1.ReleaseRolloutStatus{
+		Command: command, WebConcurrency: int32(webConcurrency), InstanceAnnounces: command != "" && announces,
+	})
+}
+
+// startReleaseRollout records rec as the rollout of the release in flight,
+// started at now, unless that release, or a newer one, already has its record.
+// A cron job's pass calls it directly once it applied the release's own
+// CronJob template, whose job template carries no release label: Render's
+// cron job deploy writes `==> Deploying...` between its build's end and
+// `==> Your service is live 🎉` (w6/394), and a cron job runs no instance at
+// deploy, so its record holds the start alone.
+func startReleaseRollout(app *appv1alpha1.App, now time.Time, rec appv1alpha1.ReleaseRolloutStatus) {
 	gen := releaseGeneration(app)
-	if gen <= 0 || tmpl.Labels[labelRevision] != releaseRevision(app) {
+	if gen <= 0 {
 		return
 	}
-	if rec := app.Status.ReleaseRollout; rec != nil && rec.Generation >= gen {
+	if cur := app.Status.ReleaseRollout; cur != nil && cur.Generation >= gen {
 		return
 	}
-	app.Status.ReleaseRollout = &appv1alpha1.ReleaseRolloutStatus{
-		Generation: gen, StartedAt: metav1.NewMicroTime(now), Command: command, WebConcurrency: int32(webConcurrency),
-		InstanceAnnounces: command != "" && announces,
-	}
+	rec.Generation, rec.StartedAt = gen, metav1.NewMicroTime(now)
+	app.Status.ReleaseRollout = &rec
 }
 
 // nativeLaunchCommand is the start command app's container runs on image

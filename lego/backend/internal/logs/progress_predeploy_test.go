@@ -205,7 +205,7 @@ func TestPreDeployLinesFollowRendersLogByOutcomeLaunchAndServiceType(t *testing.
 		{"a cron job runs no step", with(nativeRollout("live"), func(d *DeployProgress) {
 			d.RolloutStartedAt, d.AppStartedAt, d.StartCommand, d.WebConcurrencyDefault = time.Time{}, nil, "", 0
 		}), progressContext{repo: rolloutRepo, serviceType: appv1alpha1.TypeCronJob},
-			slices.Concat(built, []string{"==> Cron job deployed — runs on schedule 🎉"})},
+			slices.Concat(built, []string{rendersLive})},
 	} {
 		if got := story(c.row, c.pc); !slices.Equal(got, c.want) {
 			t.Errorf("%s:\n got %q\nwant %q", c.name, got, c.want)

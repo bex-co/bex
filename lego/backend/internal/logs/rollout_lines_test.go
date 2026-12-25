@@ -587,6 +587,119 @@ func TestACronJobsRunsAreNarratedAsRendersAre(t *testing.T) {
 	}
 }
 
+// w6/394: a cron job's deploy closes as Render's does. After its build's lines
+// come `==> Deploying...` and `==> Your service is live 🎉`, app lines labeled
+// resource and type app alone (a Node cron job's deploy, read live and
+// read-only on the reference account, 2026-12-24). REST, GraphQL, MCP and an
+// app tail answer them; type=build reads the build's lines alone.
+func TestACronJobsDeployClosesAsRendersDoes(t *testing.T) {
+	base := time.Date(2026, 12, 24, 18, 0, 0, 0, time.UTC)
+	app := logTenantNSApp("job", logTestWS, cronLinesRes)
+	app.Spec.Type, app.Spec.Repo = appv1alpha1.TypeCronJob, rolloutRepo
+	svc := newService(nil, app)
+	svc.History = func(context.Context, string, LogQuery) ([]LogEntry, error) { return nil, nil }
+	var mu sync.Mutex
+	row := DeployProgress{
+		ID: "dep-cronclose000000001", Generation: 3, Status: "live", Built: true, Commit: "abc1234def5678",
+		CreatedAt: base.Add(time.Second), StartedAt: base.Add(2 * time.Second),
+		RolloutStartedAt: base.Add(40*time.Second + 600*time.Millisecond),
+		FinishedAt:       base.Add(40*time.Second + 900*time.Millisecond), ReadAt: base.Add(10 * time.Minute),
+	}
+	svc.DeployProgress = func(context.Context, string, time.Time) ([]DeployProgress, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return []DeployProgress{row}, nil
+	}
+	start, end := base.Format(time.RFC3339), base.Add(10*time.Minute).Format(time.RFC3339)
+	closing := []string{rendersDeploying, rendersLive}
+	read := func(filters url.Values) []renderLog {
+		t.Helper()
+		return rolloutREST(t, svc, cronLinesRes, start, end, filters)
+	}
+	appLines := func(name string, lines []renderLog) {
+		t.Helper()
+		var got []string
+		for _, l := range lines {
+			if l.Message == rolloutBuilding {
+				continue
+			}
+			got = append(got, l.Message)
+			if !slices.Equal(labelNames(l), []string{"resource", LabelType}) || labelOf(l, LabelType) != LogTypeApp {
+				t.Errorf("%s: %q labels = %+v, want resource and type app alone", name, l.Message, l.Labels)
+			}
+		}
+		if !slices.Equal(got, closing) {
+			t.Errorf("%s = %q\nwant %q", name, got, closing)
+		}
+	}
+	appLines("type=app", read(url.Values{"type": {LogTypeApp}}))
+	appLines("instance=", read(url.Values{"instance": {""}}))
+	if got := renderLogMessages(renderLogList{Logs: read(nil)}); !slices.Equal(got, slices.Concat([]string{rolloutBuilding}, closing)) {
+		t.Errorf("a read naming no type = %q, want the build's line then %q", got, closing)
+	}
+	if got := renderLogMessages(renderLogList{Logs: read(url.Values{"type": {LogTypeBuild}})}); !slices.Equal(got, []string{rolloutBuilding}) {
+		t.Errorf("type=build = %q, want the build's line alone", got)
+	}
+
+	schema, err := gqlSchema(svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := runQuery(t, schema, fmt.Sprintf(`{ logs(resource:%q, type:"app", direction:"forward", startTime:%q, endTime:%q) { logs { message type build instance } } }`, cronLinesRes, start, end))
+	var gql []string
+	for _, raw := range data["logs"].(map[string]any)["logs"].([]any) {
+		r := raw.(map[string]any)
+		gql = append(gql, r["message"].(string))
+		if r["type"] != LogTypeApp || r["build"] != "" || r["instance"] != "" {
+			t.Errorf("GraphQL row %v, want type app, no build and no instance", r)
+		}
+	}
+	if !slices.Equal(gql, closing) {
+		t.Errorf("GraphQL type=app = %q\nwant %q", gql, closing)
+	}
+	res, err := connectTestMCP(t, svc).CallTool(context.Background(), &mcp.CallToolParams{Name: "list_logs", Arguments: map[string]any{
+		"resource": []string{cronLinesRes}, "type": []string{LogTypeApp}, "direction": "forward", "startTime": start, "endTime": end,
+	}})
+	if err != nil || res.IsError {
+		t.Fatalf("MCP list_logs: %v %+v", err, res)
+	}
+	var mcpList renderLogList
+	rendertest.DecodeMCPText(t, res, &mcpList)
+	appLines("MCP type=app", mcpList.Logs)
+
+	// An app tail sends both as the deploy earns them, each once.
+	opened := time.Now().UTC()
+	mu.Lock()
+	row = DeployProgress{ID: row.ID, Generation: 4, Status: deployStatusBuildInProgress, Built: true, Commit: row.Commit,
+		CreatedAt: opened.Add(30 * time.Minute), StartedAt: opened.Add(31 * time.Minute)}
+	mu.Unlock()
+	svc.TailRelistInterval = 10 * time.Millisecond
+	srv := revalidationTestServer(svc)
+	t.Cleanup(srv.Close)
+	for _, tail := range []struct {
+		name string
+		next func() func(time.Duration) (renderLog, bool)
+	}{
+		{"WebSocket type=app", func() func(time.Duration) (renderLog, bool) {
+			_, ch := dialLogWS(t, "ws"+strings.TrimPrefix(srv.URL, "http")+"/v1/logs/subscribe?resource="+cronLinesRes+"&type=app")
+			return wsNext(ch)
+		}},
+		{"SSE type=app", func() func(time.Duration) (renderLog, bool) {
+			return sseNext(t, srv.URL+"/v1/logs/subscribe?resource="+cronLinesRes+"&type=app")
+		}},
+	} {
+		mu.Lock()
+		row.Status, row.RolloutStartedAt, row.FinishedAt = deployStatusBuildInProgress, time.Time{}, time.Time{}
+		mu.Unlock()
+		next := tail.next()
+		time.Sleep(30 * time.Millisecond)
+		mu.Lock()
+		row.Status, row.RolloutStartedAt, row.FinishedAt = "live", opened.Add(40*time.Minute), opened.Add(40*time.Minute+300*time.Millisecond)
+		mu.Unlock()
+		appLines(tail.name, collect(t, next, closing, 150*time.Millisecond))
+	}
+}
+
 // A run's ending is read from its record: Render's line for a success, and
 // bex's own for a failure, a cancel and a run still going, which writes none.
 func TestACronRunsEndingNamesHowItEnded(t *testing.T) {

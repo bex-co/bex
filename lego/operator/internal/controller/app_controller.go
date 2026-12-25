@@ -6414,6 +6414,10 @@ func (r *AppReconciler) reconcileCronJob(ctx context.Context, app *appv1alpha1.A
 	if err != nil {
 		return r.failStep(ctx, app, err)
 	}
+	// A cancel's restore of the served release starts no rollout.
+	if restore == nil {
+		startReleaseRollout(app, time.Now(), appv1alpha1.ReleaseRolloutStatus{})
+	}
 	recordServedTier(app, effectiveApp.Spec.Tier, restore)
 
 	app.Status.Image = image

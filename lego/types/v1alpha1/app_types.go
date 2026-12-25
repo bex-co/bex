@@ -2476,8 +2476,9 @@ const MaxReleaseRolloutAppStarts = 10
 // bex-api copies it onto the release's deploy row, and the deploy log
 // narrates it as Render's does: `==> Deploying...`, `==> Setting
 // WEB_CONCURRENCY=N by default…` and, unless the instance writes it,
-// `==> Running '<command>'`. A static site and a cron job run no instance at
-// deploy and get none.
+// `==> Running '<command>'`. A static site gets none. A cron job runs no
+// instance at deploy, so its record holds the start alone, when the operator
+// first applied the release's CronJob template (w6/394).
 type ReleaseRolloutStatus struct {
 	// Generation is the release generation whose rollout this is. A newer
 	// release's rollout replaces the record.

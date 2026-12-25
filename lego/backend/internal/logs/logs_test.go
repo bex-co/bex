@@ -1038,11 +1038,10 @@ func TestQueryLogsSynthesizesProgressLinesForExplicitBuildType(t *testing.T) {
 	}
 }
 
-// TestQueryLogsProgressTerminalLineIsTypeAware guards w9/057 and w32/081: a
-// successful cron_job deploy narrates that it is scheduled, not "live" (a cron
-// runs its command to completion, it is never a served live service), a static
-// site closes with Render's "Your site is live 🎉", and every other type keeps
-// Render's "Your service is live 🎉" line. The static site is w32/081's repro:
+// TestQueryLogsProgressTerminalLineIsTypeAware guards w32/081 and w6/394: a
+// static site closes with Render's "Your site is live 🎉", and every other
+// type, a cron job included, with Render's "Your service is live 🎉" line, as
+// Render's cron job deploy does (read live, w6/394). The static site is w32/081's repro:
 // a built no-build site whose log read Build queued, Building from, then the
 // web service's verdict.
 func TestQueryLogsProgressTerminalLineIsTypeAware(t *testing.T) {
@@ -1065,7 +1064,7 @@ func TestQueryLogsProgressTerminalLineIsTypeAware(t *testing.T) {
 		{appv1alpha1.TypeBackgroundWorker, "", []string{
 			"==> Deploy queued", "==> Deploying image busybox:latest", rendersLive}},
 		{appv1alpha1.TypeCronJob, "", []string{
-			"==> Deploy queued", "==> Deploying image busybox:latest", "==> Cron job deployed — runs on schedule 🎉"}},
+			"==> Deploy queued", "==> Deploying image busybox:latest", rendersLive}},
 	} {
 		t.Run(c.svcType+"/"+c.repo, func(t *testing.T) {
 			app := sampleApp("svc")

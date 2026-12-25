@@ -1855,21 +1855,17 @@ func unmarked(line string) string {
 
 // terminalLine maps a terminal deploy status to its closing line; "" for the
 // open states (no line yet) and unknown values (never invent an outcome). A
-// cron_job runs its command to completion on a schedule — it is never a served
-// "live" service — so a successful deploy narrates that it is scheduled, not
-// live (background workers keep the "live" line: they run continuously). A
 // static site closes with Render's site wording (w32/081): Render's static
 // site logs end `==> Uploading build...` then `==> Your site is live 🎉`,
-// where a web service's end `==> Your service is live 🎉`. The service's line
-// is green, as Render's log API returns it (ivanseibel/tretta,
+// where a web service's, a background worker's and a cron job's end `==> Your
+// service is live 🎉` (a cron job's read live on Render, w6/394). The
+// service's line is green, as Render's log API returns it (ivanseibel/tretta,
 // kush252/Sentry-AI; w32/m576); no capture shows the codes on the site's
 // line, and the rest are bex's own, so they stay plain.
 func terminalLine(status, serviceType string) string {
 	switch status {
 	case "live", "deactivated":
 		switch serviceType {
-		case appv1alpha1.TypeCronJob:
-			return "==> Cron job deployed — runs on schedule 🎉"
 		case appv1alpha1.TypeStaticSite:
 			return "==> Your site is live 🎉"
 		case appv1alpha1.TypeBuildSource:
