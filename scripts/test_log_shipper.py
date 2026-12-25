@@ -310,6 +310,46 @@ class RequestLogAttributionTest(unittest.TestCase):
             self.assertEqual(labels["app"], app)
             self.assertNotIn("cache_status", labels)
 
+    def test_requests_the_edge_answered_itself_never_ship(self):
+        # w8-routine/509: on Render Cloudflare answers these before the proxy
+        # that writes the request log, so none is listed. The client-identity
+        # plugin marks its own refusals in the request the access log records
+        # (edgeRefusalHeader); a proxy refusal Render does log (an IP rule's
+        # 403, w8-routine/m115), a redirect and an app's answer stay.
+        tenant = "tea-d98210cbbpdc73dcrkvg"
+        app = tenant + "-web"
+        routed = {"ServiceName": f"{tenant}-{app}-10000@kubernetes", "OriginStatus": 200}
+        refused = {"OriginStatus": 0, "request_X-Bex-Edge-Refusal": "1"}
+        cases = [
+            ("trace", "TRACE", 405, refused, False),
+            ("purge", "PURGE", 400, refused, False),
+            ("nul", "GET", 400, refused, False),
+            ("loop", "GET", 403, refused, False),
+            ("fields", "GET", 400, refused, False),
+            ("unknown-method", "FOO", 405, refused, False),
+            ("platform-trace", "TRACE", 405, dict(refused, RequestHost="api.bex.co", KubernetesIngressNamespace="bex-system",
+                                                   KubernetesIngressName="bex-api"), False),
+            ("app", "GET", 200, routed, True),
+            ("app-405", "TRACK", 405, dict(routed, OriginStatus=405), True),
+            ("ip-rule", "GET", 403, {"OriginStatus": 0}, True),
+            ("plain-http-redirect", "GET", 301, {"OriginStatus": 0}, True),
+        ]
+        lines, expected = [], set()
+        for name, method, status, fields, ships in cases:
+            line = {"RequestMethod": method, "RequestHost": "web.onbex.co", "RequestPath": "/" + name, "DownstreamStatus": status,
+                    "KubernetesIngressNamespace": tenant, "KubernetesIngressName": app, "request_Rndr-Id": "303516bf-4995-4cb9"}
+            lines.append(json.dumps(dict(line, **fields)))
+            if ships:
+                expected.add(name)
+        actual, output = run_pipeline(self, "request_logs", lines, "request", 'job = "traefik"', expect=len(expected))
+        self.assertEqual({json.loads(line)["RequestPath"][1:] for line in actual}, expected, output)
+        values = [float(value) for labels, value in re.findall(
+            r'^loki_process_dropped_lines_total\{([^}]+)\} (\S+)$', output, re.M) if 'reason="answered_by_the_edge"' in labels]
+        self.assertEqual(sum(values), 7, output)
+        for labels in actual.values():
+            self.assertEqual(labels["app"], app)
+            self.assertNotIn("edge_refusal", labels)
+
 
 class AppLogLevelsTest(unittest.TestCase):
     def test_out_of_order_cri_lines_all_ship_with_write_timestamps(self):

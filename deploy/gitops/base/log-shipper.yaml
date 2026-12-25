@@ -1346,7 +1346,22 @@ spec:
                     status            = "DownstreamStatus",
                     host              = "RequestHost",
                     cache_status      = "\"downstream_Cf-Cache-Status\"",
+                    edge_refusal      = "\"request_X-Bex-Edge-Refusal\"",
                   }
+                }
+
+                // A request the edge answered itself (TRACE, PURGE, a method
+                // Cloudflare does not pass or cannot read, a NUL or a climb
+                // above the root, a CDN-Loop past 16, too many header fields)
+                // is in neither request logs nor request metrics: on Render
+                // Cloudflare answers it before the proxy that logs requests
+                // (w8-routine/509). The client-identity plugin marks only its
+                // own refusals and drops a caller's mark, so an IP rule's 403,
+                // a redirect and the unknown host's 404 still ship.
+                stage.drop {
+                  source              = "edge_refusal"
+                  expression          = "^1$"
+                  drop_counter_reason = "answered_by_the_edge"
                 }
 
                 // A response a web service's edge cache served without its

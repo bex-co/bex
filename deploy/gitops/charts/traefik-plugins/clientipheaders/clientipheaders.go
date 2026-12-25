@@ -32,7 +32,8 @@
 // decodes to a NUL never reaches a route: Cloudflare answers it with its own
 // 400 page on every Render host (w8-routine/488). Nor does a path that climbs
 // above the root, TRACE, a method Cloudflare does not pass, or a request with
-// more header fields than it takes (w8-routine/498, edgeRefusal).
+// more header fields than it takes (w8-routine/498, edgeRefusal). No request
+// log lists them, as Render's does not (w8-routine/509, edgeRefusalHeader).
 //
 // It also gives every request Render's Rndr-Id (w8/m125): a fresh id on the
 // request to the app and on the response, which the access log keeps, so a
@@ -120,8 +121,19 @@ var cloudflareHeaders = map[string]bool{
 }
 
 // alwaysStripped never comes from a party bex trusts; True-Client-IP, Rndr-Id
-// and X-Request-Start are rewritten below.
-var alwaysStripped = map[string]bool{"x-client-ip": true, "true-client-ip": true, "rndr-id": true, "x-request-start": true}
+// and X-Request-Start are rewritten below, and edgeRefusalHeader is set only
+// on a refusal.
+var alwaysStripped = map[string]bool{"x-client-ip": true, "true-client-ip": true, "rndr-id": true, "x-request-start": true, "x-bex-edge-refusal": true}
+
+// edgeRefusalHeader marks, in the request the access log records, a request
+// the edge answered itself (edgeRefusal, staticSiteFieldsRefused). On Render
+// Cloudflare answers it before Render's proxy, whose request log never lists
+// it, so the log shipper drops its line (w8-routine/509). It reaches no app
+// and no answer, and a caller's is dropped. It must be a header Traefik's
+// access log keeps and the shipper reads;
+// scripts/gitops-checks/traefik-entrypoints-sanitize-client-identity.sh
+// fails when the three drift.
+const edgeRefusalHeader = "X-Bex-Edge-Refusal"
 
 // forwardedHeaders are the headers Traefik's entrypoint manages (its
 // forwardedheaders.XHeadersSet), which the tenant entrypoints now take from
@@ -320,10 +332,11 @@ func (s *sanitizer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// at the edge, before any activator wake, so queue time includes the
 	// spin-up, as on Render.
 	h.Set("X-Request-Start", strconv.FormatInt(time.Now().UnixMicro(), 10))
-	// Checked once the ids are set, so the access log still names a refused
-	// request. None of these answers carries a Rndr-Id: Cloudflare answers
-	// before Render's edge sees the request.
+	// None of these answers carries a Rndr-Id: Cloudflare answers before
+	// Render's edge sees the request, and Render's request log never lists
+	// it, so its access-log line is marked for the shipper to drop.
 	if edgeRefusal(w, r, ray, refused, fields) {
+		h.Set(edgeRefusalHeader, "1")
 		return
 	}
 	if fields > maxStaticSiteHeaderFields {
@@ -447,6 +460,7 @@ func staticSiteFieldsRefused(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	delete(w.Header(), "Rndr-Id")
+	r.Header.Set(edgeRefusalHeader, "1")
 	tooManyFields(w, true)
 	return true
 }

@@ -59,3 +59,19 @@ if [ -z "$(marker lego/operator/internal/staticserver/encoding.go)" ] ||
   echo "FAIL: the client-identity plugin's noAcceptEncodingHeader differs from lego/operator/internal/staticserver/encoding.go's — update both together" >&2
   fail=1
 fi
+# The plugin marks a request the edge answered itself in the request the access
+# log records, and the shipper drops its line, as Render's request log never
+# lists one (w8-routine/509): a header renamed on one side, or not kept, puts
+# every scanner's TRACE back in a web service's request log.
+refusal="$(grep -oE '^const edgeRefusalHeader = "[^"]+"' deploy/gitops/charts/traefik-plugins/clientipheaders/clientipheaders.go | cut -d'"' -f2)"
+for render in base prod; do
+  traefik_args="$(yq -N 'select(.kind == "Deployment") | .spec.template.spec.containers[] | select(.name == "traefik") | .args[]' "$tmp/traefik-$render.yaml")"
+  if [ -z "$refusal" ] || ! grep -qxF -- "--accesslog.fields.headers.names.$refusal=keep" <<<"$traefik_args"; then
+    echo "FAIL: $render Traefik's access log does not keep the client-identity plugin's edgeRefusalHeader ('$refusal'), which the log shipper drops refused lines by" >&2
+    fail=1
+  fi
+done
+if [ -z "$refusal" ] || ! grep -qF "= \"\\\"request_$refusal\\\"\"" deploy/gitops/base/log-shipper.yaml; then
+  echo "FAIL: the log shipper's request_logs does not read the client-identity plugin's edgeRefusalHeader ('$refusal') as request_$refusal" >&2
+  fail=1
+fi

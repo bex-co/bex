@@ -271,14 +271,63 @@ func TestRefusalIsRendersAnswer(t *testing.T) {
 		only(t, resp.Header(), name, want)
 	}
 	// Cloudflare refuses before Render's edge sees the request: no Rndr-Id
-	// on the answer, but the access log's line has one, and the answer's
-	// cf-ray names it.
+	// on the answer, and the access log's line is marked for the shipper to
+	// drop, as Render's request log never lists it. The answer's cf-ray
+	// still names the id the edge minted.
 	if v, ok := resp.Header()["Rndr-Id"]; ok {
 		t.Errorf("the refusal carries Rndr-Id %q", v)
 	}
 	m := rayShape.FindStringSubmatch(resp.Header().Get("Cf-Ray"))
 	if m == nil || strings.ReplaceAll(res.logged.Get("Rndr-Id"), "-", "") != m[1] {
 		t.Errorf("cf-ray %q does not name the logged Rndr-Id %q", resp.Header().Get("Cf-Ray"), res.logged.Get("Rndr-Id"))
+	}
+	wantMarkedRefusal(t, "a loop", res)
+}
+
+// wantMarkedRefusal fails t unless the request the access log records
+// carries the edge's refusal marker, by which the shipper drops its line
+// (w8-routine/509), and the answer does not.
+func wantMarkedRefusal(t *testing.T, label string, res edgeResult) {
+	t.Helper()
+	if got := res.logged.Values(edgeRefusalHeader); len(got) != 1 || got[0] != "1" {
+		t.Errorf("%s: the access log's %s is %q, want exactly \"1\"", label, edgeRefusalHeader, got)
+	}
+	if v, ok := res.resp.Header()[edgeRefusalHeader]; ok {
+		t.Errorf("%s: the answer carries %s %q", label, edgeRefusalHeader, v)
+	}
+}
+
+// w8-routine/509: only the edge's own refusals are marked. A caller's marker,
+// in either spelling, reaches neither the app nor the access log, and a
+// request the edge passes on, or redirects, is never marked, so its line
+// stays in the service's request log.
+func TestOnlyTheEdgesOwnRefusalsAreMarked(t *testing.T) {
+	forged := http.Header{edgeRefusalHeader: {"1"}, "X_bex_edge_refusal": {"1"}}
+	for _, tc := range []struct {
+		name, target string
+		route        []*Config
+		code         int
+	}{
+		{"passed on", "https://web.onbex.co/", nil, http.StatusOK},
+		{"a plain-HTTP redirect", "http://web.onbex.co/", []*Config{{HTTPSRedirect: true}}, http.StatusMovedPermanently},
+		{"the unknown host", "https://nope.onbex.co/", []*Config{{HTTPSRedirect: true, PlatformFallback: true}}, http.StatusOK},
+		{"a static site", "https://site.onbex.co/", []*Config{{HTTPSRedirect: true, StaticSite: true}, {StaticSite: true}}, http.StatusOK},
+	} {
+		r := httptest.NewRequest(http.MethodGet, tc.target, nil)
+		r.RemoteAddr = "198.51.100.20:1"
+		r.Header = forged.Clone()
+		res := serveEdge(t, CreateConfig(), r, tc.route...)
+		if res.resp.Code != tc.code {
+			t.Errorf("%s: answer %d, want %d", tc.name, res.resp.Code, tc.code)
+		}
+		for name := range forged {
+			if v, ok := res.logged[name]; ok {
+				t.Errorf("%s: the access log keeps the caller's %s %q", tc.name, name, v)
+			}
+			if v, ok := res.app[name]; ok {
+				t.Errorf("%s: the app received the caller's %s %q", tc.name, name, v)
+			}
+		}
 	}
 }
 
@@ -325,10 +374,10 @@ func TestNULPathIsCloudflaresBadRequest(t *testing.T) {
 				t.Errorf("%s: the answer carries %s %q", tc.url, name, v)
 			}
 		}
-		// The access log still names the request.
 		if id := res.logged.Get("Rndr-Id"); id == "" || id == "caller" {
 			t.Errorf("%s: the logged Rndr-Id is %q, want the edge's", tc.url, id)
 		}
+		wantMarkedRefusal(t, tc.url, res)
 	}
 	for _, url := range []string{
 		"https://site.onbex.co/a%01b",
@@ -389,9 +438,9 @@ func frontPage(code int) string {
 }
 
 // wantEdgeAnswer fails t unless res is code with body and exactly the
-// headers in want, never reached the app and carries no Rndr-Id. A cf-ray of
-// "ray" must be the request's, and a header in want with an empty value must
-// be absent.
+// headers in want, never reached the app, carries no Rndr-Id and is marked
+// for the shipper. A cf-ray of "ray" must be the request's, and a header in
+// want with an empty value must be absent.
 func wantEdgeAnswer(t *testing.T, label string, res edgeResult, code int, body string, want map[string]string) {
 	t.Helper()
 	if res.app != nil {
@@ -421,6 +470,7 @@ func wantEdgeAnswer(t *testing.T, label string, res edgeResult, code int, body s
 	if id := res.logged.Get("Rndr-Id"); id == "" {
 		t.Errorf("%s: the access log has no Rndr-Id", label)
 	}
+	wantMarkedRefusal(t, label, res)
 }
 
 // w8-routine/498: Cloudflare's front answers TRACE with its own 405 page,

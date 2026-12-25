@@ -19,7 +19,7 @@ deployment:
     - name: bex-client-ip-headers-plugin
       configMap:
         # Content-hashed like the egress plugin above (w8/m123).
-        name: bex-client-ip-headers-plugin-29865tk8h2
+        name: bex-client-ip-headers-plugin-7g94dfgkkh
     - name: bex-s3-metadata-case-plugin
       configMap:
         # Content-hashed like the two above (w21/113): the S3 gateway's route
@@ -208,12 +208,17 @@ accessLog:
       # header spelling (True-Client-Ip), the form Traefik logs them under.
       # Cf-Cache-Status is the answer's, for the shipper alone: it drops the
       # lines a service's edge cache answered (w1/m1201), and bex-api leaves
-      # the header out of the line a tenant reads.
+      # the header out of the line a tenant reads. X-Bex-Edge-Refusal is the
+      # client-identity plugin's mark on a request the edge answered itself
+      # (its edgeRefusalHeader), for the shipper alone too: it drops those
+      # lines, as Render's request log never lists them (w8-routine/509). The
+      # plugin drops a caller's, so no client can hide its own requests.
       names:
         Cf-Cache-Status: keep
         Rndr-Id: keep
         True-Client-Ip: keep
         User-Agent: keep
+        X-Bex-Edge-Refusal: keep
     # Deploy-hook credentials use the `key` query parameter so they remain
     # copy/paste URLs without entering RequestPath. Drop every query parameter
     # before the raw access-log sink; request-log filtering never depends on it.
