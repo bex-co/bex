@@ -1,6 +1,6 @@
 # w9-routine · m348 — A `/bex` comment on a pull request starts a session that takes it over, as Devin's `/devin` does
 
-**Worker:** worker9 **Goal:** a write-access collaborator who comments `/bex <task>` on an open pull request no session owns gets a new agent session working on that PR's branch, and a reply on the PR with the session link. A `/bex` comment on a PR a session already owns is feedback for that session. **Status:** blocked (the live check passed on production on 2026-12-24 UTC for every rule that one GitHub account can show. Left: t005, a comment from an account that is not linked to a bex member; t006, a bare `/bex` once production carries `5d13ca01c5`; then t009)
+**Worker:** worker9 **Goal:** a write-access collaborator who comments `/bex <task>` on an open pull request no session owns gets a new agent session working on that PR's branch, and a reply on the PR with the session link. A `/bex` comment on a PR a session already owns is feedback for that session. **Status:** blocked (t001–t004 and t006–t008 done; the live check passed on production on 2026-12-24 and 2026-12-25 UTC for every rule that one GitHub account can show. Left: t005, a comment from an account that is not linked to a bex member; then t009)
 
 ## Tasks (in order)
 
@@ -11,7 +11,7 @@
 | [t003](done/t003.md) | Inline review comments (`pull_request_review_comment`) take `/bex` and feed the owning session, and the session page shows the comment that started it — **DONE** | 45m | t002 |
 | [t004](done/t004.md) | Docs: ADR047 D11, ADR026 webhook events and ADR094 D3's branch rule record the takeover — **DONE** | 20m | t003 |
 | [t005](t005.md) | Live check on production: `/bex` on a QA pull request starts a session that pushes to its branch, and a second `/bex` steers it | 45m | t004 |
-| [t006](t006.md) | Render parity (Devin): `/bex` matches Devin's `/devin` and the session reads the same on REST, GraphQL, MCP and the dashboard | 20m | t005 |
+| [t006](done/t006.md) | Render parity (Devin): `/bex` matches Devin's `/devin` and the session reads the same on REST, GraphQL, MCP and the dashboard — **DONE** | 20m | t005 |
 | [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
 | [t008](done/t008.md) | Test coverage — **DONE** | 45m | t006, t007 |
 | [t009](t009.md) | Closeout | 10m | t008 |
@@ -81,12 +81,19 @@ On production:
 | `/devin` comments go to the session already working on the pull request | the same | matches, live |
 | Comments on issues and on closed or merged pull requests are ignored | the same | matches, live |
 | The commenter needs write or admin, a linked account, and permission to use sessions | the same | tested; the live half is t005's open part |
-| `/devin` alone is answered with usage instructions | started a session told to finish the pull request | **fixed** in `5d13ca01c5`; the live recheck waits for the deploy |
+| `/devin` alone is answered with usage instructions | the same, since `5d13ca01c5`; before it, bex started a session told to finish the pull request | matches, [live](#a-bare-bex-rechecked-t006-production-2026-12-25-utc) |
 | `/devin review` starts a Devin Review | a session with the task "review" | gap, filed as [w9-routine/167](../../167.md) |
 | Fork pull requests | documented by neither page; bex replies why it cannot push | recorded in [ADR047 D11](../../../../docs/ADR047-cloud-coding-agent-sessions.md) |
 
+### A bare `/bex`, rechecked (t006, production, 2026-12-25 UTC)
+
+- **The gate cleared by itself.** Production's pin `4bfa55e7c815` (`4ba1b7dc61`) carries `5d13ca01c5`, and both ready `bex-api` pods ran the image digest that pin wrote, `sha256:b1f9907e3429…`.
+- **The check.** PR #8 on the fixture came from the branch `qa-m348-bare`, and no session worked on it. The linked account commented `/bex` and nothing else at 04:30:36Z.
+  - 👀 from the App at 04:30:39Z, and one reply at 04:30:40Z: "Say what bex should do after the command", with the `/bex fix the failing lint check` example.
+  - No session: at 04:32:12Z, and again after the pull request was closed, the session list of every workspace the QA user belongs to (the newest 100 of each, live and archived) was the same as before the comment. The pull request kept its one commit.
+- **Cleaned up:** PR #8 is closed, its branch is deleted, and the QA sign-in is revoked. PR #1, its branch and its archived session are as they were.
+
 ## What is left
 
-1. **By itself, once production carries `5d13ca01c5` (t006).** As the QA user's linked account, open a pull request on the fixture from a branch that does not start with `bex-agent/`, and comment `/bex` alone. Expect 👀, one reply with the usage, and no new session. Then close it and delete its branch.
-2. **From the user (t005): a GitHub account that no bex member has linked.** It is the account w9-routine/m344/t007 needs, so one account settles both. This milestone's open line of the definition of done is "a commenter without write access or without a linked member … start nothing". Steps in [t005](t005.md).
-3. **t009**, when both hold.
+1. **From the user (t005): a GitHub account that no bex member has linked.** It is the account w9-routine/m344/t007 needs, so one account settles both. This milestone's open line of the definition of done is "a commenter without write access or without a linked member … start nothing". Steps in [t005](t005.md).
+2. **t009**, when that holds.
