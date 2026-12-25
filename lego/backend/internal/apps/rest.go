@@ -886,6 +886,7 @@ func (r createServiceRequest) toCreateRequest(ctx context.Context, defaultOwnerI
 				return CreateRequest{}, fmt.Errorf("serviceDetails.autoscaling: %w", err)
 			}
 			if enable {
+				req.fields = renderAutoscalingFields("serviceDetails.autoscaling.")
 				autoscaling = &req
 			}
 			autoscalingDisabled = !enable

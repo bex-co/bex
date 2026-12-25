@@ -195,6 +195,17 @@ type autoscalingArg struct {
 	DisabledMemoryPercent *int32 `json:"disabledMemoryPercent,omitempty" jsonschema:"memory percentage to save while the memory target is off (0-90, 0 clears); ignored when targetMemoryPercent is set"`
 }
 
+func (a *autoscalingArg) toRequest() *SetAutoscalingRequest {
+	if a == nil {
+		return nil
+	}
+	return &SetAutoscalingRequest{
+		MinInstances: a.MinInstances, MaxInstances: a.MaxInstances,
+		TargetCPUPercent: a.TargetCPUPercent, TargetMemoryPercent: a.TargetMemoryPercent,
+		DisabledCPUPercent: a.DisabledCPUPercent, DisabledMemoryPercent: a.DisabledMemoryPercent,
+	}
+}
+
 // buildFilterArg is Render's Build Filters object, shared by update_service and
 // create_web_service: repository-root-relative globs deciding whether a git push
 // triggers an auto-deploy. Patterns support *, **, ?, and [class] wildcards.
@@ -1470,7 +1481,7 @@ func (in updateServiceArgs) servicePatch() (ServicePatch, error) {
 	// MCP-only (divergence): autoscaling is an update_service argument REST
 	// keeps behind its own PUT /v1/services/{id}/autoscaling route, so REST's
 	// toServicePatch leaves it nil.
-	p.Autoscaling = (*SetAutoscalingRequest)(in.Autoscaling)
+	p.Autoscaling = in.Autoscaling.toRequest()
 	return p, nil
 }
 

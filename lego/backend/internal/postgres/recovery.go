@@ -24,6 +24,7 @@ limitations under the License.
 package postgres
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -165,9 +166,17 @@ type RecoverRequest struct {
 	// authorization (w36/m843 t005).
 	DatadogAPIKey *string `json:"datadogApiKey,omitempty"`
 	DatadogSite   *string `json:"datadogSite,omitempty"`
+	// datadogKeyField is the name DatadogAPIKey was sent under where that is not
+	// Render's datadogApiKey (keyField).
+	datadogKeyField string
 	// invalid is a blank environmentId, refused once the caller may read the
 	// source (blankRecoveryEnvironment). Render's POST /recovery sets none.
 	invalid error
+}
+
+// keyField is the name req's Datadog key was sent under.
+func (req RecoverRequest) keyField() string {
+	return cmp.Or(req.datadogKeyField, datadogKeyFieldRecovery)
 }
 
 // blankRecoveryEnvironment refuses a blank environmentId on a recovery.
@@ -690,7 +699,7 @@ func (s *Service) Recover(ctx context.Context, name string, req RecoverRequest) 
 		}}
 		recoveredSecret = newPostgresUserSecret(newDB.Namespace, secretName, recoveredDefault, pw)
 	}
-	if err := refuseDatadogRoleConflict(newDB, datadog); err != nil {
+	if err := refuseDatadogRoleConflict(newDB, req.keyField(), datadog); err != nil {
 		return PostgresView{}, err
 	}
 	datadog.apply(newDB)
@@ -782,7 +791,7 @@ func (s *Service) recoveryDatadog(ctx context.Context, src *appv1alpha1.Database
 	if site == nil && src.Spec.Datadog != nil {
 		site = &src.Spec.Datadog.Site
 	}
-	return resolveDatadog(newID, nil, key, site)
+	return resolveDatadog(newID, nil, req.keyField(), key, site)
 }
 
 // recoveryPlans are the catalog plans a recovery of a database on sourcePlan

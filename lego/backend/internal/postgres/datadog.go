@@ -73,15 +73,23 @@ func resolveDatadogSite(site string) (string, error) {
 	return id, nil
 }
 
-// checkDatadogAPIKey refuses a key no Datadog key looks like, without echoing it.
-func checkDatadogAPIKey(key string) error {
+// The names a call sends the key under: a create's and an update's, and a
+// recovery's, as Render's REST spells each. GraphQL's recovery takes both.
+const (
+	datadogKeyField         = "datadogAPIKey"
+	datadogKeyFieldRecovery = "datadogApiKey"
+)
+
+// checkDatadogAPIKey refuses a key no Datadog key looks like, without echoing
+// it. field is the name it was sent under.
+func checkDatadogAPIKey(field, key string) error {
 	if len(key) > datadogAPIKeyMaxBytes || strings.IndexFunc(key, func(r rune) bool {
 		return unicode.IsSpace(r) || !unicode.IsPrint(r)
 	}) >= 0 {
 		return core.NewBadRequestError(
 			"POSTGRES_DATADOG_API_KEY_INVALID",
-			fmt.Sprintf("datadogAPIKey must be a Datadog API key: at most %d printable characters, no spaces", datadogAPIKeyMaxBytes),
-			map[string]any{"field": "datadogAPIKey"},
+			fmt.Sprintf("%s must be a Datadog API key: at most %d printable characters, no spaces", field, datadogAPIKeyMaxBytes),
+			map[string]any{"field": field},
 		)
 	}
 	return nil
@@ -122,8 +130,9 @@ type datadogChange struct {
 // current monitoring (nil for a new database). Omitted key and site change
 // nothing (nil). An empty key removes the monitoring. A key sets it, at the
 // site given, else the current one, else US1. A site alone moves an existing
-// key to it, and needs a key to move.
-func resolveDatadog(id string, current *appv1alpha1.DatabaseDatadog, key, site *string) (*datadogChange, error) {
+// key to it, and needs a key to move. keyField is the name the key is sent
+// under.
+func resolveDatadog(id string, current *appv1alpha1.DatabaseDatadog, keyField string, key, site *string) (*datadogChange, error) {
 	if key == nil && site == nil {
 		return nil, nil
 	}
@@ -144,15 +153,15 @@ func resolveDatadog(id string, current *appv1alpha1.DatabaseDatadog, key, site *
 			}
 			return nil, core.NewBadRequestError(
 				"POSTGRES_DATADOG_KEY_REQUIRED",
-				"datadogSite needs a Datadog API key: send datadogAPIKey with it",
-				map[string]any{"field": "datadogAPIKey"},
+				"datadogSite needs a Datadog API key: send "+keyField+" with it",
+				map[string]any{"field": keyField},
 			)
 		}
 		next := *current
 		next.Site = siteID
 		return &datadogChange{spec: &next}, nil
 	}
-	if err := checkDatadogAPIKey(*key); err != nil {
+	if err := checkDatadogAPIKey(keyField, *key); err != nil {
 		return nil, err
 	}
 	if site == nil && current != nil {
@@ -188,7 +197,7 @@ func equalDatadog(a, b *appv1alpha1.DatabaseDatadog) bool {
 // refuseDatadogRoleConflict refuses monitoring for a database one of whose
 // own roles is named datadog (created before the name was reserved): the
 // agent's role would take that credential's password.
-func refuseDatadogRoleConflict(d *appv1alpha1.Database, c *datadogChange) error {
+func refuseDatadogRoleConflict(d *appv1alpha1.Database, keyField string, c *datadogChange) error {
 	if c == nil || c.spec == nil {
 		return nil
 	}
@@ -198,7 +207,7 @@ func refuseDatadogRoleConflict(d *appv1alpha1.Database, c *datadogChange) error 
 	return core.NewBadRequestError(
 		"POSTGRES_DATADOG_ROLE_TAKEN",
 		"Datadog monitoring reads the database as the role datadog, which one of this database's credentials already uses; delete that credential first",
-		map[string]any{"field": "datadogAPIKey"},
+		map[string]any{"field": keyField},
 	)
 }
 

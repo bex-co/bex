@@ -84,19 +84,23 @@ func TestAutoscalingRangesAreRendersOnEverySurface(t *testing.T) {
 		name         string
 		minInstances int
 		cpu          int
-		want         string
+		want, rest   string // REST's body has names of its own
 	}{
-		{"minInstances 0", 0, 60, "minInstances must be 1–100"},
-		{"minInstances -1", -1, 60, "minInstances must be 1–100"},
-		{"target 95", 1, 95, "targetCPUPercent must be 1–90"},
-		{"target 91", 1, 91, "targetCPUPercent must be 1–90"},
+		{"minInstances 0", 0, 60, "minInstances must be 1–100", "min must be 1–100"},
+		{"minInstances -1", -1, 60, "minInstances must be 1–100", "min must be 1–100"},
+		{"target 95", 1, 95, "targetCPUPercent must be 1–90", "criteria.cpu.percentage must be 1–90"},
+		{"target 91", 1, 91, "targetCPUPercent must be 1–90", "criteria.cpu.percentage must be 1–90"},
 	}
 	for surface, write := range surfaces {
 		for _, tc := range refusals {
 			t.Run(surface+"/"+tc.name, func(t *testing.T) {
+				want := tc.want
+				if surface == "REST" {
+					want = tc.rest
+				}
 				svc, cl := newService(nil, paidWebApp("web"))
-				if msg := write(t, svc, tc.minInstances, tc.cpu); !strings.Contains(msg, tc.want) {
-					t.Fatalf("refusal = %q, want it to name %q", msg, tc.want)
+				if msg := write(t, svc, tc.minInstances, tc.cpu); !strings.HasSuffix(msg, ": "+want) {
+					t.Fatalf("refusal = %q, want it to say %q", msg, want)
 				}
 				if got := getApp(t, cl, "web").Spec.Autoscaling; got != nil {
 					t.Fatalf("a refused write stored %+v", got)
@@ -125,7 +129,7 @@ func TestAutoscalingRangesAreRendersOnEverySurface(t *testing.T) {
 // validation.
 func TestAutoscalingMemoryKeptAndCreateRanges(t *testing.T) {
 	for body, want := range map[string]string{
-		`{"enabled":true,"min":1,"max":2,"criteria":{"cpu":{"enabled":false,"percentage":0},"memory":{"enabled":true,"percentage":95}}}`:  "targetMemoryPercent must be 1–90",
+		`{"enabled":true,"min":1,"max":2,"criteria":{"cpu":{"enabled":false,"percentage":0},"memory":{"enabled":true,"percentage":95}}}`:  "criteria.memory.percentage must be 1–90",
 		`{"enabled":true,"min":1,"max":2,"criteria":{"cpu":{"enabled":true,"percentage":60},"memory":{"enabled":false,"percentage":91}}}`: "criteria.memory.percentage must be 0–90",
 	} {
 		svc, _ := newService(nil, paidWebApp("web"))

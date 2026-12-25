@@ -17,7 +17,6 @@ limitations under the License.
 package postgres
 
 import (
-	"cmp"
 	"context"
 	"encoding"
 	"encoding/base64"
@@ -961,6 +960,10 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				"datadogSite":   gqlutil.Arg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				key, keyField := gqlutil.StrPtr(p.Args, datadogKeyField), datadogKeyField
+				if key == nil {
+					key, keyField = gqlutil.StrPtr(p.Args, datadogKeyFieldRecovery), datadogKeyFieldRecovery
+				}
 				return s.Recover(p.Context, p.Args["id"].(string), RecoverRequest{
 					Name:          p.Args["name"].(string),
 					TargetTime:    gqlutil.StrPtr(p.Args, "targetTime"),
@@ -968,8 +971,10 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 					Version:       gqlutil.Str(p.Args, "version"),
 					EnvironmentID: gqlutil.Str(p.Args, "environmentId"),
 					invalid:       blankRecoveryEnvironment(gqlutil.StrPtr(p.Args, "environmentId")),
-					DatadogAPIKey: cmp.Or(gqlutil.StrPtr(p.Args, "datadogAPIKey"), gqlutil.StrPtr(p.Args, "datadogApiKey")),
+					DatadogAPIKey: key,
 					DatadogSite:   gqlutil.StrPtr(p.Args, "datadogSite"),
+
+					datadogKeyField: keyField,
 				})
 			},
 		},

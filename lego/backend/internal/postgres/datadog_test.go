@@ -478,7 +478,7 @@ func TestRecoveryCopiesDatadogByRendersRule(t *testing.T) {
 				svc, src := backedUpSource(t, "basic-256mb")
 				ctx := context.Background()
 				// The source has monitoring at EU, its key in its own Secret.
-				change, err := resolveDatadog(src.Name, nil, new(datadogKey), new("EU1"))
+				change, err := resolveDatadog(src.Name, nil, datadogKeyField, new(datadogKey), new("EU1"))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -509,5 +509,73 @@ func TestRecoveryCopiesDatadogByRendersRule(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A refused Datadog key is named as the call sent it, in the message and in
+// params.field (w34-routine/631): a create and an update take datadogAPIKey, a
+// recovery datadogApiKey, and GraphQL's recovery both.
+func TestDatadogKeyRefusalNamesTheFieldSent(t *testing.T) {
+	bad := strings.Repeat("a", 257)
+	restCall := func(method, path, body string) func(*testing.T, *Service) (string, string) {
+		return func(t *testing.T, svc *Service) (string, string) {
+			res := serveREST(svc, method, path, body)
+			var out struct {
+				Message string
+				Params  struct{ Field string }
+			}
+			if err := json.Unmarshal(res.Body.Bytes(), &out); err != nil || res.Code != http.StatusBadRequest {
+				t.Fatalf("%s %s = %d %s", method, path, res.Code, res.Body)
+			}
+			return out.Message, out.Params.Field
+		}
+	}
+	gqlCall := func(query string) func(*testing.T, *Service) (string, string) {
+		return func(t *testing.T, svc *Service) (string, string) {
+			res := datadogGQL(t, svc, query, nil)
+			if len(res.Errors) != 1 {
+				t.Fatalf("%s = %+v, want one refusal", query, res.Errors)
+			}
+			params, _ := res.Errors[0].Extensions["params"].(map[string]any)
+			if params == nil {
+				params = res.Errors[0].Extensions
+			}
+			field, _ := params["field"].(string)
+			return res.Errors[0].Message, field
+		}
+	}
+	mcpCall := func(tool, field string, args map[string]any) func(*testing.T, *Service) (string, string) {
+		return func(t *testing.T, svc *Service) (string, string) {
+			res := datadogMCP(t, svc, tool, args)
+			if !res.IsError {
+				t.Fatalf("%s accepted the key", tool)
+			}
+			return res.Content[0].(*mcp.TextContent).Text, field // MCP shows no params
+		}
+	}
+	for name, tc := range map[string]struct {
+		send func(*testing.T, *Service) (string, string)
+		want string
+	}{
+		"REST recover":              {restCall(http.MethodPost, "/v1/postgres/dpg-src/recover", `{"name":"copy","datadogApiKey":"`+bad+`"}`), "datadogApiKey"},
+		"REST recovery":             {restCall(http.MethodPost, "/v1/postgres/dpg-src/recovery", `{"restoreName":"copy","datadogApiKey":"`+bad+`"}`), "datadogApiKey"},
+		"MCP recover":               {mcpCall("recover_postgres", "datadogApiKey", map[string]any{"postgresId": "dpg-src", "name": "copy", "datadogApiKey": bad}), "datadogApiKey"},
+		"GraphQL recover":           {gqlCall(`mutation { recoverDatabase(id:"dpg-src", name:"copy", datadogApiKey:"` + bad + `") { id } }`), "datadogApiKey"},
+		"GraphQL recover, Render's": {gqlCall(`mutation { recoverDatabase(id:"dpg-src", name:"copy", datadogAPIKey:"` + bad + `") { id } }`), "datadogAPIKey"},
+		"REST create":               {restCall(http.MethodPost, "/v1/postgres", `{"name":"new","plan":"basic-256mb","datadogAPIKey":"`+bad+`"}`), "datadogAPIKey"},
+		"REST update":               {restCall(http.MethodPatch, "/v1/postgres/dpg-src", `{"datadogAPIKey":"`+bad+`"}`), "datadogAPIKey"},
+		"MCP update":                {mcpCall("update_postgres", "datadogAPIKey", map[string]any{"postgresId": "dpg-src", "datadogAPIKey": bad}), "datadogAPIKey"},
+		"GraphQL update":            {gqlCall(`mutation { updateDatabaseDatadogAPIKey(id:"dpg-src", datadogAPIKey:"` + bad + `") { id } }`), "datadogAPIKey"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc, _ := backedUpSource(t, "basic-256mb")
+			message, field := tc.send(t, svc)
+			if !strings.Contains(message, tc.want+" must be a Datadog API key: at most 256 printable characters, no spaces") || field != tc.want {
+				t.Errorf("refusal = %q at %q, want both to name %s", message, field, tc.want)
+			}
+			if strings.Contains(message, bad) {
+				t.Error("the refusal repeats the key")
+			}
+		})
 	}
 }

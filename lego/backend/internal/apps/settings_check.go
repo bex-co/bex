@@ -504,7 +504,7 @@ func (s *Service) checkCommands(ctx context.Context, a *appv1alpha1.App, buildCo
 		if startCommand == nil {
 			return nil
 		}
-		return s.checkLinkedStart(ctx, a, *startCommand, startKey)
+		return s.checkLinkedStart(ctx, a, *startCommand, startKey, startCommandKeyNative)
 	}
 	// A runtime change in the same PATCH is applied after the commands, so
 	// judge the build the service will have (w33/m972).
@@ -528,8 +528,8 @@ func (s *Service) checkCommands(ctx context.Context, a *appv1alpha1.App, buildCo
 // envSpecificDetails key it arrived under. A command without one (MCP,
 // GraphQL) is the one the source's runtime reads, as on an unlinked service,
 // and a cron's command takes either key on a Docker or image source
-// (checkStartCommandKey).
-func (s *Service) checkLinkedStart(ctx context.Context, a *appv1alpha1.App, command, key string) error {
+// (checkStartCommandKey). field is the name a refusal gives the command.
+func (s *Service) checkLinkedStart(ctx context.Context, a *appv1alpha1.App, command, key, field string) error {
 	command = strings.TrimSpace(command)
 	if key == "" && command != "" {
 		return nil
@@ -541,7 +541,7 @@ func (s *Service) checkLinkedStart(ctx context.Context, a *appv1alpha1.App, comm
 	}
 	native := buildSourceNative(carrier.Spec)
 	docker := key == startCommandKeyDocker || (!native && (key == "" || a.Spec.Type == appv1alpha1.TypeCronJob))
-	return buildSourceStartRule(native, command, docker, ref)
+	return buildSourceStartRule(native, command, docker, ref, commandWords{start: field, override: bothCommands.override})
 }
 
 // The envSpecificDetails keys a REST PATCH may send a start command under
@@ -818,7 +818,7 @@ func (s *Service) checkCronJob(ctx context.Context, a *appv1alpha1.App, name str
 		return errOtherServiceType(a, name, cronOnlyRule(schedule, command))
 	}
 	if command != nil && a.Spec.BuildSource != nil {
-		return s.checkLinkedStart(ctx, a, *command, "")
+		return s.checkLinkedStart(ctx, a, *command, "", "command")
 	}
 	return nil
 }

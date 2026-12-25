@@ -188,7 +188,7 @@ func parsedBlueprintBuildSource(st parsedStack, name string) (parsedBuildSource,
 // dockerCommand instead (buildSourceStartRule).
 func checkDeclaredBuildSourceLink(svc parsedService, b parsedBuildSource) error {
 	start := linkStartCommand(svc.req.Type, svc.req.StartCommand, svc.req.Command)
-	if err := buildSourceStartRule(b.native, strings.TrimSpace(start), svc.req.startIsDockerCommand, b.name); err != nil {
+	if err := buildSourceStartRule(b.native, strings.TrimSpace(start), svc.req.startIsDockerCommand, b.name, bothCommands); err != nil {
 		return fmt.Errorf("service %q: %w", svc.req.Name, err)
 	}
 	return nil
@@ -682,7 +682,7 @@ func (s *Service) blueprintServiceLink(ctx context.Context, req CreateRequest, f
 		command := linkStartCommand(existing.Spec.Type, req.StartCommand, req.Command)
 		start = &command
 	}
-	link, _, _, err := s.buildSourceLink(ctx, existing.Labels[core.LabelTenant], req.BuildSourceID, existing.Spec.Type, start, dockerDeclared, current)
+	link, _, _, err := s.buildSourceLink(ctx, existing.Labels[core.LabelTenant], req.BuildSourceID, existing.Spec.Type, start, dockerDeclared, current, bothCommands)
 	if err != nil {
 		return nil, fmt.Errorf("service %q: %w", req.Name, err)
 	}

@@ -27,7 +27,6 @@ import (
 	"testing"
 
 	"github.com/graphql-go/graphql"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -42,6 +41,7 @@ import (
 const (
 	linkedBuildCommandRefused = "buildCommand cannot be set on a service linked to a build source; the build source provides it"
 	linkedStartRequired       = "builds with a native runtime, so the service needs a startCommand"
+	linkedCommandRequired     = "builds with a native runtime, so the service needs a command"
 	linkedTakesNoStart        = "uses a Docker or image runtime, which takes no startCommand"
 	linkedTakesNoDocker       = "builds with a native runtime, so the service takes startCommand, not dockerCommand"
 )
@@ -132,32 +132,7 @@ func linkedGraphQL(t *testing.T, svc *Service, ctx context.Context, name, field,
 
 func linkedMCPUpdate(t *testing.T, svc *Service, ctx context.Context, name, field, value string) string {
 	t.Helper()
-	srv := mcp.NewServer(&mcp.Implementation{Name: "w33-027", Version: "0"}, nil)
-	svc.RegisterMCP(srv)
-	serverT, clientT := mcp.NewInMemoryTransports()
-	if _, err := srv.Connect(ctx, serverT, nil); err != nil {
-		t.Fatal(err)
-	}
-	cs, err := mcp.NewClient(&mcp.Implementation{Name: "w33-027", Version: "0"}, nil).Connect(context.Background(), clientT, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = cs.Close() }()
-	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "update_service",
-		Arguments: map[string]any{"serviceId": name, field: value}})
-	if err != nil {
-		t.Fatalf("update_service: %v", err)
-	}
-	if !res.IsError {
-		return ""
-	}
-	var text strings.Builder
-	for _, c := range res.Content {
-		if tc, ok := c.(*mcp.TextContent); ok {
-			text.WriteString(tc.Text)
-		}
-	}
-	return text.String()
+	return surfaceCalls{t, svc, ctx}.tool("update_service", map[string]any{"serviceId": name, field: value})
 }
 
 var linkedCommandSurfaces = map[string]linkedCommandWrite{
@@ -226,7 +201,12 @@ func TestLinkedServiceCommandsFollowTheBuildSource(t *testing.T) {
 				// The dashboard's Command row saves a linked cron through setStartCommand.
 				expectLinkedWrite(t, svc, ctx, write, "job", "startCommand", "", linkedStartRequired)
 			}
-			expectLinkedWrite(t, svc, ctx, write, "job", "command", "", linkedStartRequired)
+			// REST sends a cron's command as startCommand (linkedRESTPatch).
+			cronRequired := linkedCommandRequired
+			if surface == "REST PATCH" {
+				cronRequired = linkedStartRequired
+			}
+			expectLinkedWrite(t, svc, ctx, write, "job", "command", "", cronRequired)
 			expectLinkedExports(t, svc, ctx)
 
 			// A native source's service still takes a new start command, and

@@ -369,13 +369,13 @@ func TestAutoscalingDisabledPercentagesAcrossWriteSurfaces(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		field, active, criterion string
-		invalid                  int
+		field, active string
+		invalid       int
 	}{
-		{"disabledCPUPercent", "targetMemoryPercent", "cpu", 91},
-		{"disabledMemoryPercent", "targetCPUPercent", "memory", -1},
+		{"disabledCPUPercent", "targetMemoryPercent", 91},
+		{"disabledMemoryPercent", "targetCPUPercent", -1},
 	} {
-		want := "criteria." + tc.criterion + ".percentage must be 0–90"
+		want := tc.field + " must be 0–90"
 		res := graphql.Do(graphql.Params{
 			Context: t.Context(), Schema: schema,
 			RequestString: set(fmt.Sprintf("%s:%d,%s:75", tc.field, tc.invalid, tc.active)),

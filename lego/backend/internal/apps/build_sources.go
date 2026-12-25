@@ -421,7 +421,7 @@ func (s *Service) checkBuildSourceCreateLinks(ctx context.Context, targetTenantI
 			return nil, fmt.Errorf("%w: serviceIds[%d] does not name a service in this workspace", core.ErrBadRequest, i)
 		}
 		existing := linkStartCommand(a.Spec.Type, a.Spec.StartCommand, a.Spec.Command)
-		if _, err := buildSourceLinkCommand(native, nil, false, existing, "being created"); err != nil {
+		if _, err := buildSourceLinkCommand(native, nil, false, existing, "being created", bothCommands); err != nil {
 			return nil, core.AtEntry("serviceIds", i, err)
 		}
 	}
@@ -928,7 +928,11 @@ func (s *Service) UpdateBuildSource(ctx context.Context, id string, req UpdateBu
 		resourcemeta.StampRegion(probe, targetRegion)
 	}
 	if buildSourceNative(probe.Spec) != buildSourceNative(a.Spec) {
-		if err := s.checkBuildSourceUpdateLinks(ctx, a, probe, tenantID, id); err != nil {
+		field := "git.runtime"
+		if req.Image != nil {
+			field = "image"
+		}
+		if err := s.checkBuildSourceUpdateLinks(ctx, a, probe, tenantID, field); err != nil {
 			return BuildSourceView{}, err
 		}
 	}
@@ -1052,28 +1056,40 @@ func (s *Service) saveSourceImage(ctx context.Context, a *appv1alpha1.App, mutat
 
 // checkBuildSourceUpdateLinks verifies every service currently linked to build
 // source a remains compatible after a native↔Docker/image runtime transition
-// (start/docker command rule). An image→git switch keeps every link whatever
-// region the source and each service name (ADR128, w10/m1020).
-func (s *Service) checkBuildSourceUpdateLinks(ctx context.Context, a, probe *appv1alpha1.App, tenantID, id string) error {
+// (buildSourceStartRule), which the request's field makes. No command fits both
+// sides: a native source's service needs one, sent as startCommand, and a
+// container's takes one only as dockerCommand. An image→git switch keeps every
+// link whatever region the source and each service name (ADR128, w10/m1020).
+func (s *Service) checkBuildSourceUpdateLinks(ctx context.Context, a, probe *appv1alpha1.App, tenantID, field string) error {
 	tenantID = s.resolveCarrierTenant(ctx, tenantID)
 	var list appv1alpha1.AppList
 	if err := s.ListByTenant(ctx, &list, tenantID); err != nil {
 		return err
 	}
-	prevNative := buildSourceNative(a.Spec)
-	nextNative := buildSourceNative(probe.Spec)
+	native := buildSourceNative(probe.Spec)
 	for _, svc := range core.ServiceApps(list.Items) {
 		if !svc.DeletionTimestamp.IsZero() || svc.Spec.BuildSource == nil || svc.Spec.BuildSource.Name != a.Name {
 			continue
 		}
-		if nextNative != prevNative {
-			cmd := strings.TrimSpace(linkStartCommand(svc.Spec.Type, svc.Spec.StartCommand, svc.Spec.Command))
-			if err := buildSourceStartRule(nextNative, cmd, !prevNative && cmd != "", id); err != nil {
-				return fmt.Errorf("service %s: %w", core.AppPublicID(&svc), err)
-			}
+		if native || strings.TrimSpace(linkStartCommand(svc.Spec.Type, svc.Spec.StartCommand, svc.Spec.Command)) != "" {
+			return errLinkedServiceKeepsRuntime(field, core.AppPublicID(&svc), native)
 		}
 	}
 	return nil
+}
+
+// errLinkedServiceKeepsRuntime refuses field, the setting that would switch a
+// build source to a native runtime or away from one, while service id is
+// linked. No command given to the service first would let it through, so the
+// advice is to move its link (w34-routine/631).
+func errLinkedServiceKeepsRuntime(field, id string, native bool) error {
+	runtime, back := "a Docker or image runtime, which takes no startCommand", "without one"
+	if native {
+		runtime, back = "a native runtime, which needs each service's startCommand", "with one"
+	}
+	return core.NewBadRequestError("BUILD_SOURCE_COMMAND_INCOMPATIBLE", fmt.Sprintf(
+		"service %s is linked to this build source, so %s cannot switch it to %s. Link the service to another build source, change this one, then link the service back %s",
+		id, field, runtime, back), map[string]any{"field": field, "serviceId": id})
 }
 
 // buildSettings are the git build fields a build source patch may change.
@@ -1370,16 +1386,6 @@ func validateBuildSourceLinkCreate(req CreateRequest) error {
 var buildSourceLinkTypes = []string{"", appv1alpha1.TypeWebService, appv1alpha1.TypePrivateService,
 	appv1alpha1.TypeBackgroundWorker, appv1alpha1.TypeCronJob}
 
-// buildSourceLink resolves a svcType service's link to build source id in
-// tenantID: the carrier, the build the service deploys (its current one, or
-// none until it has built) and the service's command. start nil keeps
-// existing for a native source and drops it for a Docker or image one, which
-// takes no startCommand; a native source requires one (Render). docker reports
-// that start was given as dockerCommand, which only a Docker or image source
-// takes (buildSourceStartRule).
-//
-// It also returns the carrier, whose source fields the image rules read for
-// the linked service (sourceForImageRules).
 func (s *Service) buildSourceLinkedServiceIDs(ctx context.Context, tenantID string, carrier *appv1alpha1.App, buildSourceID string) (map[string]bool, error) {
 	out := map[string]bool{}
 	if lister, ok := s.Store.(interface {
@@ -1483,7 +1489,17 @@ func (s *Service) checkBuildSourceLinks(ctx context.Context, carrier *appv1alpha
 	return linked, nil
 }
 
-func (s *Service) buildSourceLink(ctx context.Context, tenantID, id, svcType string, start *string, docker bool, existing string) (*appv1alpha1.BuildSourceLink, string, *appv1alpha1.App, error) {
+// buildSourceLink resolves a svcType service's link to build source id in
+// tenantID: the carrier, the build the service deploys (its current one, or
+// none until it has built) and the service's command. start nil keeps
+// existing for a native source and drops it for a Docker or image one, which
+// takes no startCommand; a native source requires one (Render). docker reports
+// that start was given as dockerCommand, which only a Docker or image source
+// takes, and words how the call names both (buildSourceStartRule).
+//
+// It also returns the carrier, whose source fields the image rules read for
+// the linked service (sourceForImageRules).
+func (s *Service) buildSourceLink(ctx context.Context, tenantID, id, svcType string, start *string, docker bool, existing string, words commandWords) (*appv1alpha1.BuildSourceLink, string, *appv1alpha1.App, error) {
 	if err := linkableType(svcType); err != nil {
 		return nil, "", nil, err
 	}
@@ -1506,7 +1522,7 @@ func (s *Service) buildSourceLink(ctx context.Context, tenantID, id, svcType str
 	if tenantID != "" && carrier.Labels[core.LabelTenant] != tenantID {
 		return nil, "", nil, fmt.Errorf("%w: buildSourceId names no build source in this workspace", core.ErrBadRequest)
 	}
-	command, err := buildSourceLinkCommand(buildSourceNative(carrier.Spec), start, docker, existing, id)
+	command, err := buildSourceLinkCommand(buildSourceNative(carrier.Spec), start, docker, existing, id, words)
 	if err != nil {
 		return nil, "", nil, err
 	}
@@ -1522,7 +1538,7 @@ func buildSourceNative(carrier appv1alpha1.AppSpec) bool {
 // buildSourceLinkCommand is the command a service linked to build source ref
 // runs: start when given, else existing for a native source and none for a
 // Docker or image one, checked against Render's command rule.
-func buildSourceLinkCommand(native bool, start *string, docker bool, existing, ref string) (string, error) {
+func buildSourceLinkCommand(native bool, start *string, docker bool, existing, ref string, words commandWords) (string, error) {
 	command := ""
 	switch {
 	case start != nil:
@@ -1530,7 +1546,7 @@ func buildSourceLinkCommand(native bool, start *string, docker bool, existing, r
 	case native:
 		command, docker = existing, false
 	}
-	if err := buildSourceStartRule(native, command, docker, ref); err != nil {
+	if err := buildSourceStartRule(native, command, docker, ref, words); err != nil {
 		return "", err
 	}
 	return command, nil
@@ -1606,8 +1622,8 @@ func (s *Service) linkedBuildSource(ctx context.Context, ownerID, id string) *ap
 // dockerCommand beside buildSource, and its REST link refuses a start command
 // for such a source (w3/069). docker reports that command was given as
 // dockerCommand. A refusal names the field at fault, where a Blueprint
-// locates it.
-func buildSourceStartRule(native bool, command string, docker bool, ref string) error {
+// locates it, and speaks in words.
+func buildSourceStartRule(native bool, command string, docker bool, ref string, words commandWords) error {
 	refuse := func(field, format string) error {
 		return core.NewBadRequestError("BUILD_SOURCE_COMMAND_INCOMPATIBLE", fmt.Sprintf(format, ref), map[string]any{"field": field})
 	}
@@ -1615,11 +1631,42 @@ func buildSourceStartRule(native bool, command string, docker bool, ref string) 
 	case native && docker && command != "":
 		return refuse("dockerCommand", "build source %s builds with a native runtime, so the service takes startCommand, not dockerCommand")
 	case native && command == "":
-		return refuse("startCommand", "build source %s builds with a native runtime, so the service needs a startCommand")
+		return refuse(words.start, "build source %s builds with a native runtime, so the service needs a "+words.start)
 	case !native && !docker && command != "":
-		return refuse("startCommand", "build source %s uses a Docker or image runtime, which takes no startCommand; set dockerCommand to override the image's command")
+		return refuse(words.start, "build source %s uses a Docker or image runtime, which takes no "+words.start+"; "+words.override+" to override the image's command")
 	}
 	return nil
+}
+
+// commandWords is how buildSourceStartRule's refusals speak to one call: start
+// is the name it sends the service's start command under, and override what its
+// caller does to run another command than a Docker or image source's own
+// (ADR006 § "A refusal names the field", w34-routine/631).
+type commandWords struct{ start, override string }
+
+// bothCommands is for a call that takes both spellings: a create, a Blueprint
+// and a REST PATCH.
+var bothCommands = commandWords{start: startCommandKeyNative, override: "set " + startCommandKeyDocker}
+
+// A link takes startCommand alone, so a container's command is set after it,
+// with what each surface has for that.
+type linkOverrideKey struct{}
+
+const (
+	linkOverrideREST    = "link without it, then set dockerCommand in a PATCH of its own"
+	linkOverrideGraphQL = "link without it, then use setStartCommand"
+	linkOverrideMCP     = "link without it, then set update_service's startCommand"
+)
+
+// withLinkOverride makes LinkBuildSource's refusal of a start command advise
+// override in place of linkOverrideREST.
+func withLinkOverride(ctx context.Context, override string) context.Context {
+	return context.WithValue(ctx, linkOverrideKey{}, override)
+}
+
+func linkWords(ctx context.Context) commandWords {
+	override, _ := ctx.Value(linkOverrideKey{}).(string)
+	return commandWords{start: startCommandKeyNative, override: cmp.Or(override, linkOverrideREST)}
 }
 
 // linkStartCommand is the command a service linked to a build source runs: a
@@ -1696,7 +1743,7 @@ func (s *Service) LinkBuildSource(ctx context.Context, name, buildSourceID strin
 	}
 	cron := a.Spec.Type == appv1alpha1.TypeCronJob
 	existing := linkStartCommand(a.Spec.Type, a.Spec.StartCommand, a.Spec.Command)
-	link, start, carrier, err := s.buildSourceLink(ctx, a.Labels[core.LabelTenant], buildSourceID, a.Spec.Type, startCommand, false, existing)
+	link, start, carrier, err := s.buildSourceLink(ctx, a.Labels[core.LabelTenant], buildSourceID, a.Spec.Type, startCommand, false, existing, linkWords(ctx))
 	if err != nil {
 		return AppView{}, err
 	}

@@ -3203,7 +3203,7 @@ func (s *Service) create(ctx context.Context, req CreateRequest) (AppView, error
 	var carrier *appv1alpha1.App
 	if req.BuildSourceID != "" {
 		start := linkStartCommand(desired.Type, req.StartCommand, req.Command)
-		link, normalized, linked, err := s.buildSourceLink(ctx, tenantID, req.BuildSourceID, desired.Type, &start, req.startIsDockerCommand, "")
+		link, normalized, linked, err := s.buildSourceLink(ctx, tenantID, req.BuildSourceID, desired.Type, &start, req.startIsDockerCommand, "", bothCommands)
 		if err != nil {
 			return AppView{}, err
 		}
@@ -3744,7 +3744,7 @@ func (s *Service) planStackApp(ctx context.Context, req CreateRequest, desired a
 	var carrier *appv1alpha1.App
 	if req.BuildSourceID != "" {
 		start := linkStartCommand(a.Spec.Type, req.StartCommand, req.Command)
-		link, _, linked, err := s.buildSourceLink(ctx, tenantID, req.BuildSourceID, a.Spec.Type, &start, req.startIsDockerCommand, "")
+		link, _, linked, err := s.buildSourceLink(ctx, tenantID, req.BuildSourceID, a.Spec.Type, &start, req.startIsDockerCommand, "", bothCommands)
 		if err != nil {
 			return stackAppPlan{}, err
 		}
@@ -8727,6 +8727,29 @@ type SetAutoscalingRequest struct {
 	// percentage, and an omitted field keeps the previously saved one.
 	DisabledCPUPercent    *int32 `json:"disabledCPUPercent,omitempty"`
 	DisabledMemoryPercent *int32 `json:"disabledMemoryPercent,omitempty"`
+	// fields are the names the call sent the settings under, for a refusal; zero
+	// is this struct's own, as GraphQL, MCP and a Blueprint spell them.
+	fields autoscalingFields
+}
+
+// autoscalingFields names an autoscaling request's settings as one surface
+// spells them. A criterion's target and kept percentage are one field on REST.
+type autoscalingFields struct {
+	min, max, cpu, memory, cpuOff, memoryOff string
+}
+
+// flatAutoscalingFields are SetAutoscalingRequest's own names.
+var flatAutoscalingFields = autoscalingFields{
+	min: "minInstances", max: "maxInstances",
+	cpu: "targetCPUPercent", memory: "targetMemoryPercent",
+	cpuOff: "disabledCPUPercent", memoryOff: "disabledMemoryPercent",
+}
+
+// renderAutoscalingFields are the names of Render's REST body, under at: ""
+// for the body itself, or the path of the object that holds it.
+func renderAutoscalingFields(at string) autoscalingFields {
+	cpu, memory := at+"criteria.cpu.percentage", at+"criteria.memory.percentage"
+	return autoscalingFields{min: at + "min", max: at + "max", cpu: cpu, memory: memory, cpuOff: cpu, memoryOff: memory}
 }
 
 // runningInstances projects the live running instance count for GraphQL
@@ -8795,41 +8818,42 @@ func autoscalingSpec(req SetAutoscalingRequest, serviceType, tier string) (appv1
 	if tier == "" || tier == "free" {
 		return appv1alpha1.AutoscalingSpec{}, fmt.Errorf("%w: autoscaling requires a paid compute plan", core.ErrBadRequest)
 	}
+	names := cmp.Or(req.fields, flatAutoscalingFields)
 	// Render's instance range (w4/739): its Blueprint schema requires
 	// minInstances ≥ 1 and its dashboard's slider runs 1–100. The operator
 	// always runs at least one instance, so a stored minimum of 0 would read
 	// back a floor that never runs.
 	if req.MinInstances < 1 || req.MinInstances > store.MaxReplicas {
-		return appv1alpha1.AutoscalingSpec{}, fmt.Errorf("%w: minInstances must be 1–%d", core.ErrBadRequest, store.MaxReplicas)
+		return appv1alpha1.AutoscalingSpec{}, fmt.Errorf("%w: %s must be 1–%d", core.ErrBadRequest, names.min, store.MaxReplicas)
 	}
 	if req.MaxInstances < 1 || req.MaxInstances > store.MaxReplicas {
-		return appv1alpha1.AutoscalingSpec{}, fmt.Errorf("%w: maxInstances must be 1–%d", core.ErrBadRequest, store.MaxReplicas)
+		return appv1alpha1.AutoscalingSpec{}, fmt.Errorf("%w: %s must be 1–%d", core.ErrBadRequest, names.max, store.MaxReplicas)
 	}
 	if req.MinInstances > req.MaxInstances {
-		return appv1alpha1.AutoscalingSpec{}, fmt.Errorf("%w: minInstances must be ≤ maxInstances", core.ErrBadRequest)
+		return appv1alpha1.AutoscalingSpec{}, fmt.Errorf("%w: %s must be ≤ %s", core.ErrBadRequest, names.min, names.max)
 	}
 	// The plan cap bounds the range the autoscaler may drive into: both ends,
 	// since a minInstances above the cap is equally unrunnable.
-	if err := checkInstanceCap("maxInstances", tier, req.MaxInstances); err != nil {
+	if err := checkInstanceCap(names.max, tier, req.MaxInstances); err != nil {
 		return appv1alpha1.AutoscalingSpec{}, err
 	}
-	if err := checkInstanceCap("minInstances", tier, req.MinInstances); err != nil {
+	if err := checkInstanceCap(names.min, tier, req.MinInstances); err != nil {
 		return appv1alpha1.AutoscalingSpec{}, err
 	}
 	if req.TargetCPUPercent != nil && (*req.TargetCPUPercent < 1 || *req.TargetCPUPercent > maxTargetPercent) {
-		return appv1alpha1.AutoscalingSpec{}, fmt.Errorf("%w: targetCPUPercent must be 1–%d", core.ErrBadRequest, maxTargetPercent)
+		return appv1alpha1.AutoscalingSpec{}, fmt.Errorf("%w: %s must be 1–%d", core.ErrBadRequest, names.cpu, maxTargetPercent)
 	}
 	if req.TargetMemoryPercent != nil && (*req.TargetMemoryPercent < 1 || *req.TargetMemoryPercent > maxTargetPercent) {
-		return appv1alpha1.AutoscalingSpec{}, fmt.Errorf("%w: targetMemoryPercent must be 1–%d", core.ErrBadRequest, maxTargetPercent)
+		return appv1alpha1.AutoscalingSpec{}, fmt.Errorf("%w: %s must be 1–%d", core.ErrBadRequest, names.memory, maxTargetPercent)
 	}
 	if req.TargetCPUPercent == nil && req.TargetMemoryPercent == nil {
 		return appv1alpha1.AutoscalingSpec{}, fmt.Errorf("%w: at least one of targetCPUPercent or targetMemoryPercent is required", core.ErrBadRequest)
 	}
-	cpuOff, err := disabledPercent("cpu", req.TargetCPUPercent, req.DisabledCPUPercent)
+	cpuOff, err := disabledPercent(names.cpuOff, req.TargetCPUPercent, req.DisabledCPUPercent)
 	if err != nil {
 		return appv1alpha1.AutoscalingSpec{}, err
 	}
-	memoryOff, err := disabledPercent("memory", req.TargetMemoryPercent, req.DisabledMemoryPercent)
+	memoryOff, err := disabledPercent(names.memoryOff, req.TargetMemoryPercent, req.DisabledMemoryPercent)
 	if err != nil {
 		return appv1alpha1.AutoscalingSpec{}, err
 	}
@@ -8852,13 +8876,14 @@ const maxTargetPercent = 90
 // disabledPercent is the percentage to keep for a criterion: none while the
 // criterion is on (target set), and none for 0, which reads back the same.
 // It is held to a target's ceiling, since Render's dashboard keeps the
-// slider's 1–90 value when a criterion is turned off (w4/739).
-func disabledPercent(criterion string, target, percent *int32) (*int32, error) {
+// slider's 1–90 value when a criterion is turned off (w4/739). field is the
+// name percent was sent under.
+func disabledPercent(field string, target, percent *int32) (*int32, error) {
 	if target != nil || percent == nil || *percent == 0 {
 		return nil, nil
 	}
 	if *percent < 0 || *percent > maxTargetPercent {
-		return nil, fmt.Errorf("%w: criteria.%s.percentage must be 0–%d", core.ErrBadRequest, criterion, maxTargetPercent)
+		return nil, fmt.Errorf("%w: %s must be 0–%d", core.ErrBadRequest, field, maxTargetPercent)
 	}
 	return percent, nil
 }

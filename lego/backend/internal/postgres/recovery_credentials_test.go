@@ -301,6 +301,9 @@ func TestRecoverRotatedDatadogDefaultRefusesMonitoringWithoutASecret(t *testing.
 	if !errors.As(err, &coded) || coded.Code != "POSTGRES_DATADOG_ROLE_TAKEN" {
 		t.Fatalf("Recover error = %#v, want code POSTGRES_DATADOG_ROLE_TAKEN", err)
 	}
+	if coded.Params["field"] != "datadogApiKey" {
+		t.Fatalf("refusal is at %v, want a recovery's datadogApiKey", coded.Params["field"])
+	}
 	var secs corev1.SecretList
 	if err := cl.List(ctx, &secs, client.InNamespace("default")); err != nil {
 		t.Fatal(err)

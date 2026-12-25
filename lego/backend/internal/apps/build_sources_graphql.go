@@ -287,7 +287,7 @@ func (s *Service) buildSourceGQLMutationFields() graphql.Fields {
 						return nil, err
 					}
 				}
-				updated, err := s.LinkBuildSource(p.Context, serviceID, buildSourceID, gqlutil.StrPtr(p.Args, "startCommand"), dryRun)
+				updated, err := s.LinkBuildSource(withLinkOverride(p.Context, linkOverrideGraphQL), serviceID, buildSourceID, gqlutil.StrPtr(p.Args, "startCommand"), dryRun)
 				if err != nil {
 					return nil, err
 				}
@@ -436,7 +436,7 @@ func (s *Service) registerBuildSourceTools(srv *mcp.Server) {
 		Title:       "Link service to build source",
 		Description: "Make a service build from a build source, as Render's update-service buildSourceId does: its own repo or image is cleared, and the link is saved without deploying (trigger a deploy to use it). Returns the updated service.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in linkBuildSourceArgs) (*mcp.CallToolResult, renderService, error) {
-		return s.renderServiceResult(ctx)(s.LinkBuildSource(ctx, in.ServiceID, in.BuildSourceID, in.StartCommand, in.DryRun))
+		return s.renderServiceResult(ctx)(s.LinkBuildSource(withLinkOverride(ctx, linkOverrideMCP), in.ServiceID, in.BuildSourceID, in.StartCommand, in.DryRun))
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "delete_build_source",

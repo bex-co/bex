@@ -352,6 +352,7 @@ func setAutoscalingRequestFromRender(body renderAutoscalingConfig) (SetAutoscali
 	req := SetAutoscalingRequest{
 		MinInstances: body.Min,
 		MaxInstances: body.Max,
+		fields:       renderAutoscalingFields(""),
 	}
 	req.TargetCPUPercent, req.DisabledCPUPercent = body.Criteria.CPU.split()
 	req.TargetMemoryPercent, req.DisabledMemoryPercent = body.Criteria.Memory.split()

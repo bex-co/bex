@@ -1345,11 +1345,11 @@ func (s *Service) CreatePostgres(ctx context.Context, req CreatePostgresRequest)
 	if err := CheckNewDatabase(d.Spec); err != nil {
 		return PostgresView{}, err
 	}
-	datadog, err := resolveDatadog(d.Name, nil, req.DatadogAPIKey, req.DatadogSite)
+	datadog, err := resolveDatadog(d.Name, nil, datadogKeyField, req.DatadogAPIKey, req.DatadogSite)
 	if err != nil {
 		return PostgresView{}, err
 	}
-	if err := refuseDatadogRoleConflict(d, datadog); err != nil {
+	if err := refuseDatadogRoleConflict(d, datadogKeyField, datadog); err != nil {
 		return PostgresView{}, err
 	}
 	datadog.apply(d)
@@ -2420,10 +2420,10 @@ func (s *Service) updatePostgres(ctx context.Context, name string, patch Postgre
 	if err != nil {
 		return PostgresView{}, err
 	}
-	if patch.datadog, err = resolveDatadog(d.Name, d.Spec.Datadog, patch.DatadogAPIKey, patch.DatadogSite); err != nil {
+	if patch.datadog, err = resolveDatadog(d.Name, d.Spec.Datadog, datadogKeyField, patch.DatadogAPIKey, patch.DatadogSite); err != nil {
 		return PostgresView{}, err
 	}
-	if err := refuseDatadogRoleConflict(d, patch.datadog); err != nil {
+	if err := refuseDatadogRoleConflict(d, datadogKeyField, patch.datadog); err != nil {
 		return PostgresView{}, err
 	}
 	if patch.datadog != nil {
