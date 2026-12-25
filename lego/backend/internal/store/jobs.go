@@ -24,6 +24,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
 // Job is a row of `jobs` — a one-off command run in a service's container
@@ -104,6 +106,11 @@ func (s *PGStore) CreateJob(ctx context.Context, j Job) (Job, error) {
 // ErrNotFound; an unknown start stays unknown, so a run that never started is
 // never billed. reason is recorded with a failed status and ignored otherwise.
 func (s *PGStore) ObserveJob(ctx context.Context, jobID, status string, startedAt, finishedAt *time.Time, reason string) (Job, error) {
+	// The reason quotes the run's status message — a kubelet Waiting text
+	// for a pull failure. jobs.reason is a text column Postgres refuses to
+	// hold NUL or invalid UTF-8 in, so bound it first or the observe UPDATE
+	// fails (SQLSTATE 22021) and the job is never recorded failed.
+	reason = core.BoundText(reason, len(reason))
 	j, err := scanJob(s.Pool.QueryRow(ctx, `
 UPDATE jobs SET status = $2,
        reason = CASE WHEN $2 = 'failed' THEN $5 ELSE '' END,
