@@ -1265,6 +1265,17 @@ Each replica was healthy about 65 s after it was created. On that setup:
 
 The dashboard SQL console, REST `POST /v1/postgres/{id}/query`, and MCP `query_render_postgres` share `mapPGError`. Schema and syntax SQLSTATEs (`42601`, `42703`, `42P01`, `42883`, `42P02`, `3D000`, `3F000`) return the Postgres `Message` (and `Position` when set) to the authenticated caller — those strings only quote the caller's own SQL or catalog identifiers. Multi-statement input (still `42601`, but with Postgres's "multiple commands" message) returns the product sentence `only one statement per query`, matching the console's single-statement copy. Write/DDL refusals and statement timeouts keep their fixed prose. A statement with parameter placeholders (`$1`) is refused as a `bad request` that counts them and says to write the values into the SQL, because these calls send no values; `runSQLQuery` reads the count from the prepared statement, so a `$1` inside a literal still runs (w34-routine/554). Integrity and cast failures (`23505`, `23503`, `22P02`, …) stay collapsed to `bad request (SQLSTATE …)` so stored/literal values never leave the DB response. Neither class is written to logs, metrics, or audit events.
 
+**A connection that fails (w34-routine/614).** For the same surfaces, the Insights reads and a read replica's id, `mapQueryConnectError` names the causes the caller can wait out or clear, each as a `503`:
+
+| Cause | Answer |
+| --- | --- |
+| The TCP connection is refused | `database connection was refused; retry the query` |
+| `57P03`, the server is starting | `database is starting up; retry the query` |
+| `53300`, the server's, the role's or the database's connection limit is used up | `the database has no free connection: all of its connection slots are in use; close some and try again` |
+| `28P01` or `28000`, a password or login changed with the customer's own SQL (`ALTER ROLE … PASSWORD`, `NOLOGIN`) | `the stored credential no longer signs in to the database: its password or login was changed outside bex; change it back or create a new default credential` |
+
+The words are fixed and any other cause stays `internal error`, because a driver error can hold the host, the login and the database's name. Render's `query_render_postgres` quotes that error (`Error connecting to database: …`). Top queries passes these answers on instead of its own sentence about `pg_stat_statements`, and does not keep an empty list of Insights' own statements for the hour it would otherwise be cached.
+
 ## SQL result values (w4/m157, w36/m841)
 
 The same three surfaces share one conversion from pgx's decoded cells (`lego/backend/internal/postgres/query_values.go`), applied before the encoded-result budget so the cap measures what is emitted. REST and MCP carry JSON values; GraphQL carries each cell as a nullable string. Where pgx's default decoding is not truthful, the cell becomes:

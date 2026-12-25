@@ -490,15 +490,26 @@ func queryFrontend(maxBodyLen int) pgconn.BuildFrontendFunc {
 	}
 }
 
-// mapQueryConnectError exposes only stable categories, since a driver error
-// can carry connection details. These failures happened before any SQL ran.
+// mapQueryConnectError answers in fixed words the causes the caller can wait
+// out or clear, and redacts the rest, since a driver error can carry
+// connection details. These failures happened before any SQL ran.
 func mapQueryConnectError(err error) error {
 	if errors.Is(err, syscall.ECONNREFUSED) {
 		return core.Unavailable("database connection was refused; retry the query")
 	}
 	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == pgerrcode.CannotConnectNow {
-		return core.Unavailable("database is starting up; retry the query")
+	if errors.As(err, &pgErr) {
+		switch pgErr.Code {
+		case pgerrcode.CannotConnectNow:
+			return core.Unavailable("database is starting up; retry the query")
+		case pgerrcode.TooManyConnections:
+			return core.Unavailable("the database has no free connection: all of its connection slots are in use; close some and try again")
+		// The operator serves a credential only once PostgreSQL accepts it, so
+		// one refused here was changed with the customer's own SQL: a new
+		// password (28P01) or NOLOGIN (28000).
+		case pgerrcode.InvalidPassword, pgerrcode.InvalidAuthorizationSpecification:
+			return core.Unavailable("the stored credential no longer signs in to the database: its password or login was changed outside bex; change it back or create a new default credential")
+		}
 	}
 	return errQueryConnClose
 }

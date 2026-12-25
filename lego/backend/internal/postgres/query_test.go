@@ -447,7 +447,7 @@ func TestExecuteQueryUnavailableWhenDatabaseRefusesConnection(t *testing.T) {
 	}
 }
 
-func TestQueryConnectErrorsClassifyOnlyTemporaryFailures(t *testing.T) {
+func TestQueryConnectErrorsClassifyOnlyKnownCauses(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		err  error
@@ -455,7 +455,10 @@ func TestQueryConnectErrorsClassifyOnlyTemporaryFailures(t *testing.T) {
 	}{
 		{"socket refused", &net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}, core.ErrUnavailable},
 		{"postgres starting", &pgconn.PgError{Code: pgerrcode.CannotConnectNow, Message: "internal detail"}, core.ErrUnavailable},
-		{"password rejected", &pgconn.PgError{Code: pgerrcode.InvalidPassword, Message: "internal detail"}, errQueryConnClose},
+		{"no free connection", &pgconn.PgError{Code: pgerrcode.TooManyConnections, Message: "internal detail"}, core.ErrUnavailable},
+		{"password rejected", &pgconn.PgError{Code: pgerrcode.InvalidPassword, Message: "internal detail"}, core.ErrUnavailable},
+		{"login refused", &pgconn.PgError{Code: pgerrcode.InvalidAuthorizationSpecification, Message: "internal detail"}, core.ErrUnavailable},
+		{"any other refusal", &pgconn.PgError{Code: pgerrcode.InsufficientPrivilege, Message: "internal detail"}, errQueryConnClose},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := mapQueryConnectError(fmt.Errorf("driver: %w", tc.err))
@@ -710,6 +713,102 @@ func TestQueryRefusesParameterPlaceholders(t *testing.T) {
 	rows, err := svc.Query(ctx, "placeholder-db", "select note, '$1' from q_placeholder")
 	if err != nil || rows.RowCount != 1 || rows.Rows[0][0] != "costs $1" || rows.Rows[0][1] != "$1" {
 		t.Fatalf("rows after the writes = %+v, %v, want only the literal", rows, err)
+	}
+}
+
+// TestRefusedConnectionNamesItsCause is the w34-routine/614 regression: a
+// database that is up but refuses the connection for a cause its owner can
+// clear answers that cause on every surface, in fixed words, instead of
+// "internal error". Each case holds one session of the role the Service dials
+// as, which proves the credential, and then changes the role.
+func TestRefusedConnectionNamesItsCause(t *testing.T) {
+	adminURI := testDBURI(t)
+	ctx := context.Background()
+	const (
+		role       = "w34_614_app"
+		noFree     = "the database has no free connection: all of its connection slots are in use; close some and try again"
+		credential = "the stored credential no longer signs in to the database: its password or login was changed outside bex; change it back or create a new default credential"
+	)
+	for _, tc := range []struct{ name, id, alter, want string }{
+		{"no free connection", "full-db", "CONNECTION LIMIT 1", noFree},
+		{"password changed", "changed-db", "PASSWORD 'changed'", credential},
+		{"login turned off", "nologin-db", "NOLOGIN", credential},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			execAs(t, adminURI, "DROP ROLE IF EXISTS "+role, "CREATE ROLE "+role+" LOGIN PASSWORD 'pw'")
+			t.Cleanup(func() { execAs(t, adminURI, "DROP ROLE IF EXISTS "+role) })
+			parsed, err := url.Parse(adminURI)
+			if err != nil {
+				t.Fatal(err)
+			}
+			parsed.User = url.UserPassword(role, "pw")
+			held, err := pgx.Connect(ctx, parsed.String())
+			if err != nil {
+				t.Fatalf("the credential must sign in before the change: %v", err)
+			}
+			t.Cleanup(func() { _ = held.Close(ctx) })
+			execAs(t, adminURI, "ALTER ROLE "+role+" "+tc.alter)
+
+			svc, _ := newService()
+			seedDatabaseAt(t, svc, tc.id, parsed.String())
+
+			cs, closeMCP := pgMCPSession(t, svc)
+			defer closeMCP()
+			for _, tool := range []string{
+				"query_render_postgres", "list_postgres_processes", "list_postgres_top_queries",
+				"get_postgres_sizes", "list_postgres_table_scans", "list_postgres_parameter_overrides",
+			} {
+				args := map[string]any{"postgresId": tc.id}
+				if tool == "query_render_postgres" {
+					args["sql"] = "SELECT 1"
+				}
+				res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
+				if err != nil {
+					t.Fatalf("%s: %v", tool, err)
+				}
+				if text, ok := res.Content[0].(*mcp.TextContent); !res.IsError || !ok || text.Text != tc.want {
+					t.Errorf("%s = isError %v %+v, want %q", tool, res.IsError, res.Content[0], tc.want)
+				}
+			}
+
+			mux := http.NewServeMux()
+			svc.RegisterREST(mux)
+			for _, req := range []*http.Request{
+				httptest.NewRequest(http.MethodPost, "/v1/postgres/"+tc.id+"/query", strings.NewReader(`{"sql":"SELECT 1"}`)),
+				httptest.NewRequest(http.MethodGet, "/v1/postgres/"+tc.id+"/processes", nil),
+				httptest.NewRequest(http.MethodGet, "/v1/postgres/"+tc.id+"/top-queries", nil),
+			} {
+				rec := httptest.NewRecorder()
+				mux.ServeHTTP(rec, req)
+				var body struct{ ID, Message string }
+				if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+					t.Fatalf("decode %s: %v", rec.Body, err)
+				}
+				if rec.Code != http.StatusServiceUnavailable || body.ID != "unavailable" || body.Message != tc.want {
+					t.Errorf("%s %s => %d %s\nwant 503 %q", req.Method, req.URL.Path, rec.Code, rec.Body, tc.want)
+				}
+			}
+
+			schema, err := pgGQLSchema(svc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, request := range []string{
+				`mutation { executeDatabaseQuery(id: "` + tc.id + `", sql: "SELECT 1") { rowCount } }`,
+				`{ databaseProcesses(id: "` + tc.id + `") { pid } }`,
+			} {
+				res := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: request})
+				if len(res.Errors) != 1 || res.Errors[0].Message != tc.want {
+					t.Errorf("GraphQL %s errors = %v, want %q", request, res.Errors, tc.want)
+				}
+			}
+
+			// Nothing was learned about the database, so the next Top queries
+			// read asks again which statements are Insights' own.
+			if _, cached := insightQueryIDCache.Load("/default/" + tc.id); cached {
+				t.Error("a refused connection cached an empty set of Insights query ids")
+			}
+		})
 	}
 }
 

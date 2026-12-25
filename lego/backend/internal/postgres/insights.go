@@ -25,6 +25,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -517,6 +518,11 @@ func insightQueryIDSQL(ctx context.Context, db *appv1alpha1.Database, uri string
 	var ids []int64
 	for _, sql := range insightStatements {
 		res, err := runReadOnlyQuery(ctx, uri, "EXPLAIN (VERBOSE) "+tagInsight(sql), queryLimits{statementTimeout: queryStatementTimeout, rowCap: queryRowCap})
+		if errors.Is(err, core.ErrUnavailable) {
+			// Not connected, so not the database's answer: use what earlier
+			// statements learned and cache nothing.
+			return queryIDClause(ids)
+		}
 		if err != nil {
 			continue
 		}
@@ -793,7 +799,7 @@ func (s *Service) TopQueries(ctx context.Context, dbID string) ([]TopQueryView, 
 	if err != nil {
 		return nil, err
 	}
-	// Ahead of the read: its own failure text below would hide the reason.
+	// Ahead of insightQueryIDSQL, which dials without asking.
 	if err := requireQueryable(db); err != nil {
 		return nil, err
 	}
@@ -802,6 +808,9 @@ func (s *Service) TopQueries(ctx context.Context, dbID string) ([]TopQueryView, 
 		sql = strings.Replace(sql, "\nORDER BY total_exec_time", insightQueryIDSQL(ctx, db, uri)+"\nORDER BY total_exec_time", 1)
 	}
 	res, err := s.runAuthorizedInsight(ctx, db, replica, sql, false)
+	if errors.Is(err, core.ErrUnavailable) {
+		return nil, err // names why the database refused the connection
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%w: top query statistics could not be read; the database must be reachable with pg_stat_statements enabled", core.ErrUnavailable)
 	}
