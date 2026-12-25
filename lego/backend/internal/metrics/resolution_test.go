@@ -35,39 +35,62 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/rendertest"
 )
 
-// w8/351: Render types resolutionSeconds as a number of at least 30 and its
-// pinned client sends a float32, so a decimal or exponent spelling is a valid
-// step, rounded to whole seconds; anything else is a named 400.
-func TestParseTimeWindowResolutionIsRendersNumber(t *testing.T) {
+// w6/388: Render's live REST reads take resolutionSeconds as one base-10
+// integer of 64 bits (read 2026-12-24): a decimal point, an exponent, a sign
+// of + or a space does not parse, a second value is refused, and the step,
+// a 64-bit count of nanoseconds that wraps as Render's does, is refused under
+// 30 seconds. A step past maxResolutionSeconds is bounded.
+func TestParseTimeWindowResolutionIsRendersInteger(t *testing.T) {
 	for raw, want := range map[string]time.Duration{
-		"60":   time.Minute,
-		"60.0": time.Minute,
-		"1e2":  100 * time.Second,
-		"90.5": 91 * time.Second,
-		"30":   30 * time.Second,
-		"3e10": maxResolutionSeconds * time.Second, // beyond time.Duration: bounded
+		"60":  time.Minute,
+		"30":  30 * time.Second,
+		"030": 30 * time.Second,
+		// Wraps to 30.29 seconds, which Render reads.
+		"18446744104":  30 * time.Second,
+		"-18446744043": 31 * time.Second,
+		"2147483648":   maxResolutionSeconds * time.Second,
 	} {
 		_, _, got, err := parseTimeWindow(url.Values{"resolutionSeconds": {raw}})
 		if err != nil || got != want {
 			t.Errorf("resolutionSeconds=%q = %v, %v; want %v", raw, got, err, want)
 		}
 	}
-	// Omitted keeps the service's default; sent empty (`?resolutionSeconds=`) is
-	// refused as Render's OpenAPI gate refuses it (w2/m1039).
+	// Omitted keeps the service's default.
 	if _, _, got, err := parseTimeWindow(url.Values{}); err != nil || got != 0 {
 		t.Errorf("omitted resolutionSeconds = %v, %v; want the default (0)", got, err)
 	}
-	for _, raw := range []string{"", "abc", "29", "29.9", "0", "-60", "NaN", "Inf", "-Inf", "1e400", "60s"} {
+	const under30 = "resolutionSeconds must be >= 30"
+	for raw, want := range map[string]string{
+		"29": under30, "0": under30, "-0": under30, "-1": under30, "-60": under30,
+		"9223372036854775807": under30, "-9223372036854775808": under30, "18446744074": under30,
+		"":                     "invalid filter parameter: could not parse input  for field resolutionSeconds",
+		"abc":                  "invalid filter parameter: could not parse input abc for field resolutionSeconds",
+		"1e2":                  "invalid filter parameter: could not parse input 1e2 for field resolutionSeconds",
+		"60s":                  "invalid filter parameter: could not parse input 60s for field resolutionSeconds",
+		"60.0":                 "invalid filter parameter: could not parse input for field resolutionSeconds",
+		"29.9":                 "invalid filter parameter: could not parse input for field resolutionSeconds",
+		"+30":                  "invalid filter parameter: could not parse input for field resolutionSeconds",
+		" 30":                  "invalid filter parameter: could not parse input for field resolutionSeconds",
+		"NaN":                  "invalid filter parameter: could not parse input for field resolutionSeconds",
+		"Inf":                  "invalid filter parameter: could not parse input for field resolutionSeconds",
+		"99999999999999999999": "invalid filter parameter: could not parse input 99999999999999999999 for field resolutionSeconds",
+		"60,60":                "field resolutionSeconds only accepts one value",
+		"10,":                  "field resolutionSeconds only accepts one value",
+	} {
 		_, _, _, err := parseTimeWindow(url.Values{"resolutionSeconds": {raw}})
-		if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "resolutionSeconds must be a number of at least 30") {
-			t.Errorf("resolutionSeconds=%q = %v; want the named 400", raw, err)
+		if !errors.Is(err, core.ErrBadRequest) || err.Error() != want {
+			t.Errorf("resolutionSeconds=%q = %v; want 400 %q", raw, err, want)
 		}
+	}
+	if _, _, _, err := parseTimeWindow(url.Values{"resolutionSeconds": {"60", "60"}}); err == nil || err.Error() != "field resolutionSeconds only accepts one value" {
+		t.Errorf("resolutionSeconds twice = %v; want its one-value 400", err)
 	}
 }
 
-// Every REST metrics path shares parseTimeWindow: a decimal step answers what
-// its whole-second spelling answers, and no refusal leaks a Go parser message.
-func TestRESTMetricsResolutionSecondsAcceptsRenderNumbers(t *testing.T) {
+// Every REST metrics path shares parseTimeWindow: each answers a step it
+// takes and refuses one it does not in Render's sentence, never a Go parser
+// message.
+func TestRESTMetricsResolutionSecondsTakesRendersInteger(t *testing.T) {
 	var got RequestMetricsRequest
 	req := func(_ context.Context, r RequestMetricsRequest) ([]MetricSeries, error) {
 		got = r
@@ -75,9 +98,9 @@ func TestRESTMetricsResolutionSecondsAcceptsRenderNumbers(t *testing.T) {
 	}
 	svc := newService(nil, req, sampleApp("web"), podWithLimits(webInst), sampleDatabase("pg", false))
 
-	rec := serveREST(svc, "/v1/metrics/http-requests?resource=web&resolutionSeconds=60.0")
+	rec := serveREST(svc, "/v1/metrics/http-requests?resource=web&resolutionSeconds=60")
 	if rec.Code != http.StatusOK || got.Resolution != time.Minute {
-		t.Fatalf("http-requests resolutionSeconds=60.0 = %d %s, step %v; want 200 at 1m", rec.Code, rec.Body, got.Resolution)
+		t.Fatalf("http-requests resolutionSeconds=60 = %d %s, step %v; want 200 at 1m", rec.Code, rec.Body, got.Resolution)
 	}
 
 	paths := map[string]string{"disk-usage": "pg", "active-connections": "pg"}
@@ -92,16 +115,14 @@ func TestRESTMetricsResolutionSecondsAcceptsRenderNumbers(t *testing.T) {
 		if seg == "http-latency" {
 			base = "/v1/metrics/" + seg + "?resource=" + resource + "&quantile=0.95&resolutionSeconds="
 		}
-		for spelling, whole := range map[string]string{"60.0": "60", "1e2": "100", "90.5": "91"} {
-			want, rec := serveREST(svc, base+whole), serveREST(svc, base+spelling)
-			if rec.Code != want.Code || rec.Body.String() != want.Body.String() {
-				t.Errorf("%s resolutionSeconds=%s = %d %s; want %s's %d %s", seg, spelling, rec.Code, rec.Body, whole, want.Code, want.Body)
-			}
-		}
-		for _, bad := range []string{"abc", "29", "NaN"} {
+		for bad, want := range map[string]string{
+			"abc":  "invalid filter parameter: could not parse input abc for field resolutionSeconds",
+			"60.0": "invalid filter parameter: could not parse input for field resolutionSeconds",
+			"29":   "resolutionSeconds must be >= 30",
+		} {
 			rec := serveREST(svc, base+bad)
-			if body := rec.Body.String(); rec.Code != http.StatusBadRequest || !strings.Contains(body, "resolutionSeconds must be a number of at least 30") || strings.Contains(body, "strconv") {
-				t.Errorf("%s resolutionSeconds=%s = %d %s; want the named 400", seg, bad, rec.Code, body)
+			if body := rec.Body.String(); rec.Code != http.StatusBadRequest || !strings.Contains(body, `"message":"`+strings.ReplaceAll(want, ">", `\u003e`)+`"`) || strings.Contains(body, "strconv") {
+				t.Errorf("%s resolutionSeconds=%s = %d %s; want 400 %q", seg, bad, rec.Code, body, want)
 			}
 		}
 	}

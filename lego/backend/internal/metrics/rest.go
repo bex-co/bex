@@ -512,22 +512,69 @@ func parseTimeWindow(v url.Values) (start, end time.Time, resolution time.Durati
 	if end, err = core.QueryTime(v, "endTime"); err != nil {
 		return time.Time{}, time.Time{}, 0, err
 	}
-	// A present but empty resolutionSeconds is refused, not read as omitted.
-	if rs := v.Get("resolutionSeconds"); v.Has("resolutionSeconds") {
-		f, parseErr := strconv.ParseFloat(rs, 64)
-		if parseErr != nil {
-			f = math.NaN()
-		}
-		if resolution, err = parseResolutionSeconds("resolutionSeconds", f, minResolutionSeconds); err != nil {
-			return time.Time{}, time.Time{}, 0, err
-		}
+	if resolution, err = parseRESTResolution(v); err != nil {
+		return time.Time{}, time.Time{}, 0, err
 	}
 	return start, end, resolution, nil
 }
 
+// Render's REST refusals of a resolutionSeconds sent twice and of one under
+// 30 (read live 2026-12-24, w6/388).
+var (
+	errResolutionOneValue = core.BadRequestSentence("field resolutionSeconds only accepts one value")
+	errResolutionUnder30  = core.BadRequestSentence("resolutionSeconds must be >= 30")
+)
+
+// parseRESTResolution reads resolutionSeconds as Render's live /metrics reads
+// do, bandwidth's and bandwidth-sources' included (read 2026-12-24, w6/388):
+// one value, so a repeated or comma-separated one is refused
+// (errResolutionOneValue), and a base-10 integer of 64 bits with no `+`, so a
+// blank one, a decimal point (60.0), an exponent (1e2) or a space does not
+// parse (UnparsedInput). Render makes the step a 64-bit count of nanoseconds,
+// which wraps past about 292 years, and refuses one under 30 seconds
+// (errResolutionUnder30): -1 and 9223372036854775807 alike, while
+// 18446744104 wraps to 30.29 seconds and reads. Go's multiplication wraps as
+// Render's does. A step is clamped to maxResolutionSeconds and rounded to
+// whole seconds (stepSeconds). It answers 0, the read's default, when the
+// read names none.
+func parseRESTResolution(v url.Values) (time.Duration, error) {
+	values, ok := v["resolutionSeconds"]
+	switch {
+	case !ok:
+		return 0, nil
+	case len(values) > 1 || strings.Contains(values[0], ","):
+		return 0, errResolutionOneValue
+	}
+	n, err := strconv.ParseInt(values[0], 10, 64)
+	if err != nil || strings.HasPrefix(values[0], "+") {
+		return 0, UnparsedInput("resolutionSeconds", values[0])
+	}
+	step := time.Duration(n) * time.Second
+	if step < minResolutionSeconds*time.Second {
+		return 0, errResolutionUnder30
+	}
+	return min(step, maxResolutionSeconds*time.Second).Round(time.Second), nil
+}
+
+// CheckRESTResolution refuses the resolutionSeconds of a REST /metrics read as
+// parseRESTResolution does, which the REST gate judges in Render's place.
+func CheckRESTResolution(v url.Values) error {
+	_, err := parseRESTResolution(v)
+	return err
+}
+
+// RESTResolutionParses reports whether a REST /metrics read's resolutionSeconds
+// parses, one under 30 included: Render judges an aggregateBy after one that
+// does not and before one under 30 (read live 2026-12-24, w6/358, w6/388).
+func RESTResolutionParses(v url.Values) bool {
+	err := CheckRESTResolution(v)
+	return err == nil || err == errResolutionUnder30
+}
+
 // parseResolutionSeconds validates a caller-supplied step in seconds against
-// minSeconds (30 on Render's REST and MCP surfaces; 1 on GraphQL so dashboard
-// 15 s and custom-range presets keep working), rejects NaN and ±Inf, rounds
+// minSeconds (30 on MCP; 1 on GraphQL so dashboard 15 s and custom-range
+// presets keep working; REST reads Render's integer, parseRESTResolution),
+// rejects NaN and ±Inf, rounds
 // fractional values to the nearest whole second, and clamps to
 // maxResolutionSeconds so converting to time.Duration cannot overflow int64.
 func parseResolutionSeconds(param string, v, minSeconds float64) (time.Duration, error) {
@@ -538,13 +585,14 @@ func parseResolutionSeconds(param string, v, minSeconds float64) (time.Duration,
 	return time.Duration(math.Round(min(v, maxResolutionSeconds))) * time.Second, nil
 }
 
-// Render types resolutionSeconds as a number of at least 30 on every metrics
-// path, and its pinned client sends a float32, so 60.0, 1e2 and 90.5 are all
-// valid (w8/351). Prometheus and Loki take the step in whole seconds
-// (stepSeconds), so a fractional value is rounded to the nearest second once,
-// here. Render's spec sets no maximum; maxResolutionSeconds (about 31 years,
-// longer than any retention, so a longer step selects no other samples) only
-// keeps the conversion to time.Duration from overflowing.
+// Render's document types resolutionSeconds as a number of at least 30, and
+// MCP takes one so, 60.0, 1e2 and 90.5 included (w8/351); Render's live REST
+// reads take an integer alone (parseRESTResolution, w6/388). Prometheus and
+// Loki take the step in whole seconds (stepSeconds), so a fractional value is
+// rounded to the nearest second once, here. Render's spec sets no maximum;
+// maxResolutionSeconds (about 31 years, longer than any retention, so a
+// longer step selects no other samples) only keeps the conversion to
+// time.Duration from overflowing.
 const (
 	minResolutionSeconds = 30
 	maxResolutionSeconds = 1e9
@@ -679,10 +727,39 @@ func parseRESTGroupBy(v url.Values) (string, error) {
 	return "", nil
 }
 
-// CheckRESTGroupBy refuses the aggregateBy of a REST http-requests read as
-// parseRESTGroupBy does, which the REST gate judges in Render's place.
+// CheckRESTGroupBy refuses the aggregateBy of a REST http-requests or
+// http-latency read as parseRESTGroupBy does, which the REST gate judges in
+// Render's place.
 func CheckRESTGroupBy(v url.Values) error {
 	_, err := parseRESTGroupBy(v)
+	return err
+}
+
+// parseRESTQuantiles reads http-latency's `quantile`, which may repeat: one
+// value is the ordinary percentile pick, several are the percentile "All"
+// overlay (w5/m56), answered as one series per quantile, each carrying a
+// `quantile` label. A value that does not parse, an empty one included, is
+// refused in Render's sentence (w6/342), and one outside 0 to 1 too.
+func parseRESTQuantiles(v url.Values) ([]float64, error) {
+	var quantiles []float64
+	for _, ql := range v["quantile"] {
+		f, err := strconv.ParseFloat(ql, 64)
+		if err != nil {
+			return nil, UnparsedInput("quantile", ql)
+		}
+		// The negated range also refuses NaN.
+		if !(f >= 0 && f <= 1) {
+			return nil, fmt.Errorf("%w: quantile must be a number between 0 and 1", core.ErrBadRequest)
+		}
+		quantiles = append(quantiles, f)
+	}
+	return quantiles, nil
+}
+
+// CheckRESTQuantiles refuses the quantile of a REST http-latency read as
+// parseRESTQuantiles does: the REST gate judges an aggregateBy after it.
+func CheckRESTQuantiles(v url.Values) error {
+	_, err := parseRESTQuantiles(v)
 	return err
 }
 
@@ -852,21 +929,8 @@ func parseMetricParams(r *http.Request) (savedsearch.ScopeRequest, MetricQuery, 
 		return savedsearch.ScopeRequest{}, MetricQuery{}, err
 	}
 
-	// `quantile` may repeat: one value is the ordinary percentile pick, several
-	// are the percentile "All" overlay (w5/m56) — returned as one series per
-	// quantile, each carrying a `quantile` label. A lone value keeps the
-	// single-quantile path byte-identical. A value that does not parse, an
-	// empty one included, is refused in Render's sentence (w6/342).
-	for _, ql := range v["quantile"] {
-		f, err := strconv.ParseFloat(ql, 64)
-		if err != nil {
-			return savedsearch.ScopeRequest{}, MetricQuery{}, UnparsedInput("quantile", ql)
-		}
-		// The negated range also refuses NaN.
-		if !(f >= 0 && f <= 1) {
-			return savedsearch.ScopeRequest{}, MetricQuery{}, fmt.Errorf("%w: quantile must be a number between 0 and 1", core.ErrBadRequest)
-		}
-		q.Quantiles = append(q.Quantiles, f)
+	if q.Quantiles, err = parseRESTQuantiles(v); err != nil {
+		return savedsearch.ScopeRequest{}, MetricQuery{}, err
 	}
 	if len(q.Quantiles) == 1 {
 		q.Quantile = q.Quantiles[0]

@@ -520,9 +520,12 @@ var renderQueryExtensions = map[string]map[string]struct{}{
 	"get-http-latency":  {"percentage": {}, "aggregateAllMethod": {}, "statusCode": {}, "instance": {}, "aggregateBy": {}, "aggregationMethod": {}},
 	// Render's live bandwidth, bandwidth-sources and replication-lag take
 	// `instance`, which their document does not declare, to refuse it as
-	// instance-count does (read 2026-12-24, w6/358).
-	"get-bandwidth":         {"percentage": {}, "aggregateAllMethod": {}, "instance": {}, "aggregationMethod": {}},
-	"get-bandwidth-sources": {"instance": {}, "aggregationMethod": {}},
+	// instance-count does (read 2026-12-24, w6/358). Its bandwidth and
+	// bandwidth-sources take `resolutionSeconds` as every other /metrics read
+	// declares it, judged alike (judgeResolutionSeconds), and answer hours
+	// whatever it says (read 2026-12-24, w6/388).
+	"get-bandwidth":         {"percentage": {}, "aggregateAllMethod": {}, "instance": {}, "aggregationMethod": {}, "resolutionSeconds": {}},
+	"get-bandwidth-sources": {"instance": {}, "aggregationMethod": {}, "resolutionSeconds": {}},
 	"get-replication-lag":   {"instance": {}, "aggregationMethod": {}},
 	// Render's live filters/application takes `instance`, which its document
 	// does not declare, and lists only the instances it names (read
@@ -626,16 +629,16 @@ func judgeStatusCodeFirst(operationID string, r *http.Request) error {
 	return metrics.CheckRESTStatusCode(r.URL.Query())
 }
 
-// judgeAggregateBy refuses http-requests' aggregateBy as Render's live read
-// does (read 2026-12-24, w6/358; metrics.CheckRESTGroupBy): each value,
-// repeated or comma-separated, judged after a startTime, endTime or
-// resolutionSeconds that does not parse and before resolutionSeconds under
-// 30. It leaves aggregateBy out of the validation clone, whose one-value enum
-// would refuse a breakdown by status code and host, as http-latency, which
-// does not declare it, leaves it to its handler. The handler reads the
-// original request.
+// judgeAggregateBy refuses http-requests' and http-latency's aggregateBy as
+// Render's live reads do (read 2026-12-24, w6/358, w6/388;
+// metrics.CheckRESTGroupBy): each value, repeated or comma-separated, judged
+// after a startTime, endTime or resolutionSeconds that does not parse and
+// http-latency's quantile, and before resolutionSeconds under 30
+// (judgeResolutionSeconds). It leaves aggregateBy out of the validation
+// clone, whose one-value enum on http-requests would refuse a breakdown by
+// status code and host. The handler reads the original request.
 func judgeAggregateBy(operationID string, validationRequest *http.Request) error {
-	if operationID != "get-http-requests" {
+	if operationID != "get-http-requests" && operationID != "get-http-latency" {
 		return nil
 	}
 	query := validationRequest.URL.Query()
@@ -645,9 +648,32 @@ func judgeAggregateBy(operationID string, validationRequest *http.Request) error
 	refusal := metrics.CheckRESTGroupBy(query)
 	query.Del("aggregateBy")
 	validationRequest.URL.RawQuery = query.Encode()
-	if refusal == nil || !metricQueryConverts(query) {
+	if refusal == nil || !metricQueryConverts(query) || metrics.CheckRESTQuantiles(query) != nil {
 		return nil
 	}
+	return refusal
+}
+
+// judgeResolutionSeconds answers a /metrics read's resolutionSeconds as
+// Render's live reads do (read 2026-12-24, w6/388;
+// metrics.CheckRESTResolution): one base-10 integer of at least 30, refused
+// in Render's sentences when it comes twice, does not parse or is under 30,
+// where the document's `minimum: 30` answered `invalid query parameter
+// "resolutionSeconds"` and took 60.0. It leaves resolutionSeconds out of the
+// validation clone, and the gate writes its refusal once the document passes:
+// after an undeclared parameter, a window or quantile that does not parse and
+// an aggregateBy, and before everything the read judges itself (the scope,
+// the region, the resources' 404, the instance, the aggregationMethod, a
+// quantile out of range and the window's order). The handler reads the
+// original request.
+func judgeResolutionSeconds(route *routers.Route, validationRequest *http.Request) error {
+	query := validationRequest.URL.Query()
+	if !strings.HasPrefix(route.Path, "/metrics/") || !query.Has("resolutionSeconds") {
+		return nil
+	}
+	refusal := metrics.CheckRESTResolution(query)
+	query.Del("resolutionSeconds")
+	validationRequest.URL.RawQuery = query.Encode()
 	return refusal
 }
 
@@ -740,18 +766,10 @@ func logQueryConverts(operationID string, query url.Values) bool {
 
 // metricQueryConverts reports whether a /metrics read's window converts as
 // Render decodes it before it judges an aggregateBy: startTime and endTime
-// as RFC 3339, and resolutionSeconds as a number (read live 2026-12-24,
-// w6/358).
+// as RFC 3339, and resolutionSeconds as one integer (read live 2026-12-24,
+// w6/358, w6/388).
 func metricQueryConverts(query url.Values) bool {
-	if !queryTimesConvert(query) {
-		return false
-	}
-	if query.Has("resolutionSeconds") {
-		if _, err := strconv.ParseFloat(query.Get("resolutionSeconds"), 64); err != nil {
-			return false
-		}
-	}
-	return true
+	return queryTimesConvert(query) && metrics.RESTResolutionParses(query)
 }
 
 // queryTimesConvert reports whether startTime and endTime, where present,
@@ -1564,6 +1582,7 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		core.WriteErr(w, err)
 		return
 	}
+	resolutionRefusal := judgeResolutionSeconds(route, validationRequest)
 	ownerRefusal := judgeLogOwner(operationID, validationRequest)
 	if ownerRefusal != nil && logQueryConverts(operationID, validationRequest.URL.Query()) {
 		core.WriteErr(w, ownerRefusal)
@@ -1619,6 +1638,10 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		core.WriteErrStatus(w, http.StatusBadRequest, message)
+		return
+	}
+	if resolutionRefusal != nil {
+		core.WriteErr(w, resolutionRefusal)
 		return
 	}
 	if regionRefusal != nil {

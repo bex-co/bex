@@ -231,19 +231,22 @@ func TestRenderMetricsInstanceAndTwoBreakdownsAnswerRendersLiveRead(t *testing.T
 			expect(path+"resource="+webID+"&"+args, http.StatusBadRequest, want)
 		}
 	}
-	// http-requests judges aggregateBy after a window that does not parse and
-	// before resolutionSeconds under 30; http-latency after both and after
-	// its quantile.
+	// Both judge aggregateBy after a window that does not parse and before
+	// resolutionSeconds under 30, http-latency after its quantile too (read
+	// live 2026-12-24, w6/358, w6/388).
 	const badAggregate = "field aggregateBy has invalid value: bogus"
 	expect("http-requests?resource="+webID+"&aggregateBy=bogus&resolutionSeconds=10", http.StatusBadRequest, badAggregate)
 	expect("http-requests?resource="+webID+"&aggregateBy=host,bogus&resolutionSeconds=10", http.StatusBadRequest, badAggregate)
 	expect("http-requests?resource="+webID+"&aggregateBy=bogus&instance=x", http.StatusBadRequest, badAggregate)
-	for _, args := range []string{"resolutionSeconds=abc", "startTime=bogus", "endTime=bogus", "foo=1"} {
-		if status, msg, body := read("http-requests?resource=" + webID + "&aggregateBy=bogus&" + args); status != http.StatusBadRequest || msg == badAggregate {
-			t.Errorf("GET http-requests with aggregateBy=bogus&%s = %d %s, want its own 400 first", args, status, body)
+	expect("http-latency?resource="+webID+"&aggregateBy=bogus&quantile=0.95&resolutionSeconds=10", http.StatusBadRequest, badAggregate)
+	for _, path := range []string{"http-requests?", "http-latency?quantile=0.95&"} {
+		for _, args := range []string{"resolutionSeconds=abc", "resolutionSeconds=60.0", "resolutionSeconds=60&resolutionSeconds=60", "startTime=bogus", "endTime=bogus", "foo=1"} {
+			if status, msg, body := read(path + "resource=" + webID + "&aggregateBy=bogus&" + args); status != http.StatusBadRequest || msg == badAggregate {
+				t.Errorf("GET %s with aggregateBy=bogus&%s = %d %s, want its own 400 first", path, args, status, body)
+			}
 		}
 	}
-	for _, args := range []string{"quantile=0.95&resolutionSeconds=10", "quantile=bad", "quantile=2"} {
+	for _, args := range []string{"quantile=bad", "quantile=2"} {
 		if status, msg, body := read("http-latency?resource=" + webID + "&aggregateBy=bogus&" + args); status != http.StatusBadRequest || msg == badAggregate {
 			t.Errorf("GET http-latency with aggregateBy=bogus&%s = %d %s, want its own 400 first", args, status, body)
 		}
