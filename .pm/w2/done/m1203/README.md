@@ -1,6 +1,6 @@
 # w2 · m1203 — An exported usage hour never changes: one replica meters at a time, and every writer leaves a row Stripe has seen alone
 
-**Worker:** worker2 **Goal:** once a `usage_hourly` row has been sent to Stripe, nothing in bex changes it. Today that holds only by timing (the 48-hour seal) and convention, not by construction. After this milestone the usage rollup runs on one replica at a time, on ticks aligned to the hour. Overwrite writers refuse a row that has been attempted or emitted. Additive writers move a late amount into the open hour, as agent-model usage already does, and a database trigger backs both up. Any write that reaches an exported row is counted and alerts. It is the prerequisite for exporting before 48 hours ([w2/m1204](../../m1204/README.md)), and it closes today's double-replica race on its own. **Status:** blocked (t001–t006, t008, t009 done; t007's production proof waits for the deploy, then t010 closes it)
+**Worker:** worker2 **Goal:** once a `usage_hourly` row has been sent to Stripe, nothing in bex changes it. Today that holds only by timing (the 48-hour seal) and convention, not by construction. After this milestone the usage rollup runs on one replica at a time, on ticks aligned to the hour. Overwrite writers refuse a row that has been attempted or emitted. Additive writers move a late amount into the open hour, as agent-model usage already does, and a database trigger backs both up. Any write that reaches an exported row is counted and alerts. It is the prerequisite for exporting before 48 hours ([w2/m1204](../../m1204/README.md)), and it closes today's double-replica race on its own. **Status:** done
 
 ## Tasks (in order)
 
@@ -12,10 +12,10 @@
 | t004 | [A database trigger keeps an exported row's quantity as a backstop](done/t004.md) — **DONE** | 1h | t002, t003 |
 | t005 | [The seal clears the catch-up window by construction](done/t005.md) — **DONE** | 45m | — |
 | t006 | [An alert fires when a write reaches an exported row](done/t006.md) — **DONE** | 30m | t002, t003 |
-| t007 | [Production: one replica holds the rollup, and no write has changed an exported row](t007.md) | 30m | t001, t004, t005, t006 |
+| t007 | [Production: one replica holds the rollup, and no write has changed an exported row](done/t007.md) — **DONE** | 30m | t001, t004, t005, t006 |
 | t008 | [Simplify](done/t008.md) — **DONE** | 15m | t007 |
 | t009 | [Test coverage](done/t009.md) — **DONE** | 45m | t007 |
-| t010 | [Closeout](t010.md) | 10m | t008, t009 |
+| t010 | [Closeout](done/t010.md) — **DONE** | 10m | t008, t009 |
 
 Total: **10 tasks, ~8h25m**.
 
@@ -50,7 +50,7 @@ Total: **10 tasks, ~8h25m**.
 - **Goal linkage:** [ADR040](../../../../docs/ADR040-billing-metronome.md) §3: an exported row is final, and the invoice bills what the usage page shows ([ADR008](../../../../docs/ADR008-vision.md)).
 - **Expected outcome:** "exported means final" is enforced by the code and the database. Any breach is visible, and the double-replica tier race is gone.
 - **Why now:** [w2/m1204](../../m1204/README.md) cuts the export delay from 48 hours to minutes, which removes the timing margin that hides these writes today. The tier race can double-bill now.
-- **Dedupe:** `pm-search` for watermark, seal horizon, export latency, `SEAL_HOURS` and late writes (2026-12-15) found only [w2/m1178](../m1178/README.md), which this milestone serves. `w9-routine/m1191` is about meter-value digits, not export timing.
+- **Dedupe:** `pm-search` for watermark, seal horizon, export latency, `SEAL_HOURS` and late writes (2026-12-15) found only [w2/m1178](../../blocked/m1178/README.md), which this milestone serves. `w9-routine/m1191` is about meter-value digits, not export timing.
 - **Render parity is omitted:** an internal metering and export mechanism. REST, GraphQL, MCP and the dashboard are unchanged.
 
 ## Implementation record (2026-12-15)
@@ -62,3 +62,36 @@ Total: **10 tasks, ~8h25m**.
 - t006: alerts `UsageWriteReachedExportedRow` (any refusal, or growth of the trigger's record count) and `UsageLateAdditionsRedirected` (over 20 redirects in an hour), with promtool cases.
 - t009: `TestNoWriterChangesAnExportedRow` runs every writer (upsert, sandbox compute, sandbox storage, object storage, a raw UPDATE) against an attempted and an emitted row. Mutation spot-checks, each caught by a failing test: no rollup lock (`TestRollupPassRunsOnOneReplicaAtATimePG`), no overwrite guard (`TestOverwriteRefusesAnExportedRowAndCountsIt`), no sandbox guard (`TestNoWriterChangesAnExportedRow/sandbox_compute`), no trigger (`.../bypassing_the_Go_guards`), the old `now − 48h` seal (`TestSealNeverAdmitsAnHourACatchUpCanWrite`).
 - t008: the five writers share `usageRowOpenSQL` and `addToOpenUsageHour`; nothing further to merge.
+
+## Unblock record (2026-12-25 UTC)
+
+- **Affected:** w2/m1203 t007, t010. **Source:** verified evidence, no user decision needed.
+- **Gate checked:** ``pin must carry `3830fab539` `` plus one day of production. Production's pin `46118435a76a` (`5f3c450fdf`, 2026-12-25T07:51Z) carries `3830fab539` (`git merge-base --is-ancestor`).
+- **When the code actually went live:** the first pin carrying it, `f875333870` (2026-12-16T07:17Z), never ran on today's cluster. The cluster rebuilt after the 2026-12-15 incident (`24bac13c94`; its Prometheus starts 2026-12-18T07:54Z) ran older images until pin `c0dad54d74` (2026-12-20T00:37Z). The first single-replica, hour-aligned rollup line is window 2026-12-20T00:00Z at 01:02:03Z. The day of production counts from there, and 5 days 9 hours had passed.
+- **Next:** t007 reads production, t010 closes the milestone.
+
+## Production proof (t007, read 2026-12-25T10:10Z)
+
+All reads were read-only: Loki and Prometheus in `monitoring`, and `BEGIN READ ONLY` on `bex-db-1`, the `bex-db` primary.
+
+- **One replica per hour, hour-aligned.** The Loki query was `{namespace="bex-system", service="bex-api"} |= "usage: rolled up window"`. All 130 windows from 2026-12-20T00:00Z through 2026-12-25T09:00Z were logged, each by exactly one pod, 120–128 s after the hour ends (median 124 s).
+  - That span covered 143 bex-api pods, 32 of them in the last 24 h. Loki holds no `usage: rollup lock` error since 2026-12-18.
+  - On the older image (windows 2026-12-18T09:00Z–2026-12-19T23:00Z), both replicas logged every window 4–13 minutes after the hour. That is the race this milestone removed.
+- **No late write.**
+  - `bex_usage_write_after_export_total` has no series in Prometheus since its data starts (2026-12-18T07:54Z), so no pod counted a `refused` or `redirected` write.
+  - `bex_usage_late_write_records` peaked at 0 over 30 d, and `SELECT count(*) FROM usage_late_writes` returns 0.
+  - The trigger `usage_hourly_keep_exported` is enabled (`tgenabled = O`), with the schema at migration 456.
+  - `UsageWriteReachedExportedRow` and `UsageLateAdditionsRedirected` are loaded with health `ok`, and neither appears in 30 d of `ALERTS`.
+- **No two-tier hour.** `usage_hourly` holds 25,213 rows since 2026-12-20T00:00Z.
+  - No (workspace, resource, kind, hour) has two tiers in any meter this milestone guards.
+  - The 3 groups that do are one agent session's cost, input-token and output-token rows for the 2026-12-22T15:00Z hour, in which it used two models. For agent-model usage the tier is the model id by design (`store/agent_model_usage.go:28`, `:41`), so these are not the replica race.
+  - Windows 2026-12-15 through 2026-12-19 also have no two-tier group.
+- **Acceptance:** one replica per hour, every hour metered within 10 minutes of its end, no two-tier hour, and every late-write count is 0. Met.
+
+## Closeout (t010, 2026-12-25)
+
+1. One lock, hour-aligned ticks: `Service.exclusive` under `RollupLockName` and `nextRollupTick` (`usage/service.go:825–852`), tested by `TestRollupPassRunsOnOneReplicaAtATimePG` and `TestNextRollupTickIsTheNextHourBoundaryPlusOffset`. On production: one pod per window, 2 minutes after the hour.
+2. Writers leave an exported row alone: `usageRowOpenSQL` and `addToOpenUsageHour` (`store/usage_export_guard.go`), tested by `TestOverwriteRefusesAnExportedRowAndCountsIt` and `TestNoWriterChangesAnExportedRow`.
+3. Trigger backstop: migration `0428`, tested by `TestNoWriterChangesAnExportedRow/bypassing_the_Go_guards`. It is enabled on production.
+4. Seal boundary: `emitter.go:222` takes the earlier of `now − SealHours` and `store.UsageSettledBefore(now)`, tested by `TestSealNeverAdmitsAnHourACatchUpCanWrite`, which passed again on 2026-12-25.
+5. Production: the t007 reading above.

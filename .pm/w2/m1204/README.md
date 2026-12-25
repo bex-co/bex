@@ -42,13 +42,13 @@ Total: **12 tasks, ~15h40m**.
 
 ## Source + Goal linkage
 
-- **Source:** the user's question on 2026-12-15 UTC whether the 48-hour delay is a bug, and the research that followed. A design read, an adversarial hunt for late writes and a production measurement checked the code and 30 days of data. `/pm to w2` filed it with its prerequisite [w2/m1203](../blocked/m1203/README.md).
+- **Source:** the user's question on 2026-12-15 UTC whether the 48-hour delay is a bug, and the research that followed. A design read, an adversarial hunt for late writes and a production measurement checked the code and 30 days of data. `/pm to w2` filed it with its prerequisite [w2/m1203](../done/m1203/README.md).
 - **Why the delay is 48 hours.** ADR040 §3 chose it in July 2026 for Metronome, on the ground that "Metronome invoices monthly, a ≤48h export latency is immaterial". The pivot to Stripe (`w7/m50`) kept it.
   - Stripe finalizes a cycle invoice one hour after the period and adds later usage to no invoice. So the last ~47 hours of every period go unbilled ([w2/m1178](../blocked/m1178/README.md)).
   - The number itself is the rollup's catch-up horizon, `store.UsageCatchupWindow`, sized for "Prometheus's typical retention + a weekend outage".
 - **What the code shows.**
   - The App and datastore meters never rewrite a window they wrote: they resume at their newest row + 1 h and stop at the first failure (`lego/backend/internal/usage/service.go:1252`, `:1300`; "no window already written is re-keyed", `:938`). A row's first write is therefore normally its last.
-  - The real exceptions: the disk re-meter, the custom-domain re-meter, the additive sandbox writers, two replicas metering concurrently (all fixed or guarded by [w2/m1203](../blocked/m1203/README.md)), and the allowance order.
+  - The real exceptions: the disk re-meter, the custom-domain re-meter, the additive sandbox writers, two replicas metering concurrently (all fixed or guarded by [w2/m1203](../done/m1203/README.md)), and the allowance order.
 - **What production shows (30 days, read-only).**
   - Rows are final when first metered, a median 28 minutes after their hour ends (p90 52, worst about 60), set by the unaligned tick.
   - Sandbox compute and memory trail by seconds. Sandbox CPU is read 1–1.5 minutes after its window, with no window deferred or abandoned in 30 days. Sandbox snapshot storage accrues every 15 minutes.
