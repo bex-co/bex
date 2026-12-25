@@ -2,10 +2,10 @@
 # Sourced by scripts/gitops-validate.sh, in its shell: its helpers, $tmp and the
 # variables earlier checks set are in scope, and a failure sets fail=1.
 
-# w6/164: a Traefik roll gives open native SSH sessions Render's hour, its
-# second new pod does not wait that hour behind a draining one, and Prometheus
-# does not scrape the draining pod (scripts/edge-ssh-drain-validate.sh).
-echo "==> a Traefik roll drains native SSH for an hour without stalling or failing egress windows (w6/164)"
+# w6/164: a Traefik roll gives open native SSH sessions Render's hour, no new
+# pod waits that hour behind a draining one, no node is left without an edge pod
+# (w38/002), and Prometheus does not scrape the draining pod (scripts/edge-ssh-drain-validate.sh).
+echo "==> a Traefik roll drains native SSH for an hour without stalling, dropping new connections or failing egress windows (w6/164, w38/002)"
 TRAEFIK_BASE_RENDER="$tmp/traefik-base.yaml" TRAEFIK_PROD_RENDER="$tmp/traefik-prod.yaml" \
   bash scripts/edge-ssh-drain-validate.sh || fail=1
 

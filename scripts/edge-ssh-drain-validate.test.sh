@@ -2,8 +2,8 @@
 # Self-test for scripts/edge-ssh-drain-validate.sh (w6/164). Each failure it
 # guards is silent until an edge roll: a missing or short ssh graceTimeOut cuts
 # every native SSH session 10 s into the roll, a pod grace below it lets the
-# kubelet do the same at the grace, required anti-affinity holds the roll's
-# second pod for the hour, an hour's drain on the Recreate edge is an hour with
+# kubelet do the same at the grace, required anti-affinity holds a new pod for
+# the hour, a node left without an edge pod drops new connections (w38/002), an hour's drain on the Recreate edge is an hour with
 # no edge, and a draining pod Prometheus still scrapes fails the next hour's
 # egress windows.
 #
@@ -49,10 +49,11 @@ YAML
   } >"$file"
 }
 
-# spread <file> [<yq update>] — add the production topology spread, then an
-# optional mutation of it.
+# spread <file> [<yq update>] — add the production topology spread, replica count
+# and preStop pause, then an optional mutation.
 spread() {
-  yq -i '.spec.template.spec.topologySpreadConstraints = [{"labelSelector": {"matchLabels": {"app.kubernetes.io/name": "traefik", "app.kubernetes.io/instance": "traefik-traefik"}}, "topologyKey": "kubernetes.io/hostname", "whenUnsatisfiable": "DoNotSchedule", "maxSkew": 1}]' "$1"
+  yq -i '.spec.template.spec.topologySpreadConstraints = [{"labelSelector": {"matchLabels": {"app.kubernetes.io/name": "traefik", "app.kubernetes.io/instance": "traefik-traefik"}}, "topologyKey": "kubernetes.io/hostname", "whenUnsatisfiable": "DoNotSchedule", "matchLabelKeys": ["pod-template-hash"], "maxSkew": 1}]' "$1"
+  yq -i '.spec.replicas = 3 | .spec.template.spec.containers[0].lifecycle.preStop.sleep.seconds = 60' "$1"
   if [ -n "${2:-}" ]; then yq -i "$2" "$1"; fi
 }
 
@@ -61,7 +62,7 @@ fixture() {
   local dir="$tmp/$1"
   mkdir -p "$dir"
   render "$dir/base.yaml" Recreate 60
-  render "$dir/prod.yaml" RollingUpdate 3660 "--entryPoints.ssh.transport.lifeCycle.graceTimeOut=3600s"
+  render "$dir/prod.yaml" RollingUpdate 3720 "--entryPoints.ssh.transport.lifeCycle.graceTimeOut=3600s"
   spread "$dir/prod.yaml"
   cp "$root/deploy/gitops/base/prometheus.yaml" "$dir/prometheus.yaml"
   echo "$dir"
@@ -97,7 +98,7 @@ dir="$(fixture pass)"
 expect "the hour, its grace, the spread and Ready-only scrapes pass" "$dir" 0
 
 dir="$(fixture hour-in-minutes)"
-render "$dir/prod.yaml" RollingUpdate 3660 "--entryPoints.ssh.transport.lifeCycle.graceTimeOut=60m"
+render "$dir/prod.yaml" RollingUpdate 3720 "--entryPoints.ssh.transport.lifeCycle.graceTimeOut=60m"
 spread "$dir/prod.yaml"
 expect "the hour spelled 60m passes" "$dir" 0
 
@@ -107,7 +108,7 @@ spread "$dir/prod.yaml"
 expect "no ssh graceTimeOut (Traefik's 10 s) fails" "$dir" 1 "graceTimeOut is ''"
 
 dir="$(fixture short-hour)"
-render "$dir/prod.yaml" RollingUpdate 3660 "--entryPoints.ssh.transport.lifeCycle.graceTimeOut=600s"
+render "$dir/prod.yaml" RollingUpdate 3720 "--entryPoints.ssh.transport.lifeCycle.graceTimeOut=600s"
 spread "$dir/prod.yaml"
 expect "a 10-minute ssh graceTimeOut fails" "$dir" 1 "graceTimeOut is '600s'"
 
@@ -128,9 +129,21 @@ dir="$(fixture soft-spread)"
 spread "$dir/prod.yaml" '.spec.template.spec.topologySpreadConstraints[0].whenUnsatisfiable = "ScheduleAnyway"'
 expect "a ScheduleAnyway spread fails" "$dir" 1 "exactly the topology spread"
 
-dir="$(fixture per-revision-spread)"
-spread "$dir/prod.yaml" '.spec.template.spec.topologySpreadConstraints[0].matchLabelKeys = ["pod-template-hash"]'
-expect "a spread per pod-template-hash fails" "$dir" 1 "exactly the topology spread"
+dir="$(fixture all-revisions-spread)"
+spread "$dir/prod.yaml" 'del(.spec.template.spec.topologySpreadConstraints[0].matchLabelKeys)'
+expect "a spread that counts the old release too fails" "$dir" 1 "exactly the topology spread"
+
+dir="$(fixture two-replicas)"
+spread "$dir/prod.yaml" '.spec.replicas = 2'
+expect "fewer replicas than platform nodes fails" "$dir" 1 "has '2' replicas for '3' platform nodes"
+
+dir="$(fixture no-prestop)"
+spread "$dir/prod.yaml" 'del(.spec.template.spec.containers[0].lifecycle)'
+expect "no preStop pause fails" "$dir" 1 "preStop sleep is 'null' s"
+
+dir="$(fixture grace-without-prestop)"
+spread "$dir/prod.yaml" '.spec.template.spec.terminationGracePeriodSeconds = 3660'
+expect "a pod grace that leaves out the preStop pause fails" "$dir" 1 "terminationGracePeriodSeconds is '3660'"
 
 dir="$(fixture recreate-drain)"
 render "$dir/base.yaml" Recreate 3660 "--entryPoints.ssh.transport.lifeCycle.graceTimeOut=3600s"

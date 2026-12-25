@@ -13,27 +13,46 @@
 # docs/ADR002-architecture.md.
 hostNetwork: false # LB -> NodePort -> pod; no host-port binding
 deployment:
-  replicas: 2 # one edge remains behind the stable LB during a node drain
+  # One edge pod on each of the three platform nodes (w38/002). The load balancer
+  # sends to every node its TCP health check last passed, and takes 30 to 75 s to
+  # see a node lose its only edge pod; with externalTrafficPolicy Local, a
+  # connection sent there meanwhile hangs. So no roll may empty a node.
+  replicas: 3
   dnsPolicy: ClusterFirst # back to normal cluster DNS (not the host netns)
-  # The ssh entrypoint's hour (ports.ssh below) plus Traefik's own close and a
-  # margin, or the kubelet kills a draining edge pod mid-session (w6/164).
-  terminationGracePeriodSeconds: 3660
-# Behind the LB the edge rolls (chart default 0 unavailable / 1 surge, which
-# needs a spare platform node under the spread below); base's Recreate is only
-# for the single hostNetwork edge (w4/338).
+  # An old pod keeps serving for a minute after it is told to stop, before Traefik
+  # gets SIGTERM and closes its listeners (w38/002). kube-proxy prefers the node's
+  # new pod once it is Ready, and until then still sends to the old one, a
+  # terminating endpoint that serves. A listener closed at once refused the
+  # connections that arrived before kube-proxy caught up.
+  lifecycle:
+    preStop:
+      sleep:
+        seconds: 60
+  # The preStop minute, the ssh entrypoint's hour (ports.ssh below), and Traefik's
+  # own close with a margin, or the kubelet kills a draining edge pod mid-session
+  # (w6/164).
+  terminationGracePeriodSeconds: 3720
+# Behind the LB the edge rolls; base's Recreate is only for the single hostNetwork
+# edge (w4/338). Every new pod starts at once, beside the old one on its node
+# (w38/002): rolled one by one, an old pod's minute could end before its node's
+# new pod had even been scheduled.
 updateStrategy:
   type: RollingUpdate
-# One live edge pod per node. A topology spread, not required pod anti-affinity
-# (w6/164): an old pod drains open SSH sessions for up to an hour, and the
-# scheduler counts a terminating pod for anti-affinity, so the roll's second new
-# pod would wait Pending behind it for that hour. A spread does not count it,
-# so the new pod starts beside the draining one. No matchLabelKeys: spreading
-# per pod-template-hash would let two live pods share a node.
+  rollingUpdate:
+    maxUnavailable: 0
+    maxSurge: 100%
+# One edge pod of each release per node. A topology spread, not required pod
+# anti-affinity (w6/164): an old pod drains open SSH sessions for up to an hour,
+# and the scheduler counts a terminating pod for anti-affinity, so a new pod
+# would wait Pending behind it for that hour. matchLabelKeys counts only the pod's
+# own release (w38/002): without it the old pods count too, and two new pods could
+# land on one node and leave another with none.
 topologySpreadConstraints:
   - labelSelector:
       matchLabels:
         app.kubernetes.io/instance: traefik-traefik
         app.kubernetes.io/name: traefik
+    matchLabelKeys: [pod-template-hash]
     maxSkew: 1
     topologyKey: kubernetes.io/hostname
     whenUnsatisfiable: DoNotSchedule

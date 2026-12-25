@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The edge's half of Render's SSH maintenance hour (w6/164) — pure client-side,
+# What an edge roll keeps: open SSH sessions, and new connections. The edge's half of Render's SSH maintenance hour (w6/164) — pure client-side,
 # no cluster. Render "gives existing connections one hour before automatically
 # closing them" when it maintains the infrastructure behind SSH
 # (render.com/docs/ssh). The ssh-gateway gives that hour on its own release
@@ -10,16 +10,22 @@
 #
 #   1. Production gives the `ssh` entrypoint's open streams at least an hour
 #      (transport.lifeCycle.graceTimeOut), and the pod's grace period covers
-#      that hour plus Traefik's own close, or the kubelet kills the drain.
+#      its preStop pause, that hour and Traefik's own close, or the kubelet kills the drain.
 #   2. Production spreads its pods with a hostname topology spread, never with
 #      required pod anti-affinity. The scheduler counts a terminating pod for
 #      anti-affinity but not for a topology spread, so under anti-affinity the
 #      roll's second new pod waits Pending behind a draining old pod for the
 #      hour, and the edge runs two releases for that hour.
-#   3. The base edge, one hostNetwork pod rolled with Recreate, keeps the
+#      The spread counts one release at a time (matchLabelKeys), so a roll puts
+#      one new pod on every node.
+#   3. No node is left without an edge pod by a roll (w38/002): one replica per
+#      platform node, and a preStop pause in which an old pod still serves while
+#      its node's new pod becomes Ready. The load balancer takes 30 to 75 s to
+#      see a node lose its only edge pod, and connections sent there hang.
+#   4. The base edge, one hostNetwork pod rolled with Recreate, keeps the
 #      default grace: Recreate starts the new pod only after the old one exits,
 #      so an hour's drain there is an hour with no edge.
-#   4. Prometheus scrapes only Ready Traefik pods. A draining pod's metrics
+#   5. Prometheus scrapes only Ready Traefik pods. A draining pod's metrics
 #      entrypoint is closed, and its `up` of 0, or its series ending in the
 #      next hour, would fail that hour's HTTP and WebSocket egress windows
 #      (lego/backend/internal/egressquery Health) for every service.
@@ -33,11 +39,14 @@ cd "$(dirname "$0")/.."
 TRAEFIK_BASE_RENDER="${TRAEFIK_BASE_RENDER:?the rendered base Traefik release}"
 TRAEFIK_PROD_RENDER="${TRAEFIK_PROD_RENDER:?the rendered production Traefik release}"
 PROMETHEUS_APP="${PROMETHEUS_APP:-deploy/gitops/base/prometheus.yaml}"
+CLUSTER_MANIFEST="${CLUSTER_MANIFEST:-infra/clusterapi/overlays/hetzner-caph/cluster.yaml}"
 HOUR=3600
 # Traefik's own close stage after the bound (Server.Close panics after 10 s),
 # with room to spare.
 CLOSE_MARGIN=30
-SPREAD='{"labelSelector":{"matchLabels":{"app.kubernetes.io/instance":"traefik-traefik","app.kubernetes.io/name":"traefik"}},"maxSkew":1,"topologyKey":"kubernetes.io/hostname","whenUnsatisfiable":"DoNotSchedule"}'
+# The least an old pod serves on, for a new one that must first pull its image.
+MIN_PRESTOP=60
+SPREAD='{"labelSelector":{"matchLabels":{"app.kubernetes.io/instance":"traefik-traefik","app.kubernetes.io/name":"traefik"}},"matchLabelKeys":["pod-template-hash"],"maxSkew":1,"topologyKey":"kubernetes.io/hostname","whenUnsatisfiable":"DoNotSchedule"}'
 
 fail=0
 
@@ -61,22 +70,35 @@ ssh_grace_arg() {
 prod_drain="$(ssh_grace_arg "$TRAEFIK_PROD_RENDER")"
 prod_drain_s="$(seconds "$prod_drain")"
 prod_pod_grace="$(deployment '.spec.template.spec.terminationGracePeriodSeconds' "$TRAEFIK_PROD_RENDER")"
+prod_prestop="$(deployment '.spec.template.spec.containers[] | select(.name == "traefik") | .lifecycle.preStop.sleep.seconds' "$TRAEFIK_PROD_RENDER")"
+if ! [[ "$prod_prestop" =~ ^[0-9]+$ ]] || ((prod_prestop < MIN_PRESTOP)); then
+  echo "FAIL: production Traefik preStop sleep is '$prod_prestop' s, want at least $MIN_PRESTOP: an old edge pod otherwise closes its listeners while the load balancer and kube-proxy still send it connections (w38/002)" >&2
+  fail=1
+  prod_prestop=0
+fi
 if ! [[ "$prod_drain_s" =~ ^[0-9]+$ ]] || ((prod_drain_s < HOUR)); then
   echo "FAIL: production Traefik ssh entrypoint graceTimeOut is '$prod_drain', want at least ${HOUR}s: a Traefik roll otherwise closes every native SSH session 10 s after the old pod's SIGTERM, where Render gives them an hour (w6/164)" >&2
   fail=1
-elif ! [[ "$prod_pod_grace" =~ ^[0-9]+$ ]] || ((prod_pod_grace < prod_drain_s + CLOSE_MARGIN)); then
-  echo "FAIL: production Traefik terminationGracePeriodSeconds is '$prod_pod_grace', want at least the ssh graceTimeOut ($prod_drain) plus ${CLOSE_MARGIN} s, or the kubelet kills a draining edge pod mid-session (w6/164)" >&2
+elif ! [[ "$prod_pod_grace" =~ ^[0-9]+$ ]] || ((prod_pod_grace < prod_prestop + prod_drain_s + CLOSE_MARGIN)); then
+  echo "FAIL: production Traefik terminationGracePeriodSeconds is '$prod_pod_grace', want at least the preStop sleep ($prod_prestop s) plus the ssh graceTimeOut ($prod_drain) plus ${CLOSE_MARGIN} s, or the kubelet kills a draining edge pod mid-session (w6/164)" >&2
+  fail=1
+fi
+
+platform_nodes="$(yq -N 'select(.kind == "MachineDeployment" and .metadata.name == "bex-platform") | .metadata.annotations."cluster.x-k8s.io/cluster-api-autoscaler-node-group-max-size"' "$CLUSTER_MANIFEST")"
+prod_replicas="$(deployment '.spec.replicas' "$TRAEFIK_PROD_RENDER")"
+if ! [[ "$platform_nodes" =~ ^[0-9]+$ ]] || [ "$prod_replicas" != "$platform_nodes" ]; then
+  echo "FAIL: production Traefik has '$prod_replicas' replicas for '$platform_nodes' platform nodes, want one per node: a roll otherwise moves the edge off a node the load balancer still sends to for up to 75 s (w38/002)" >&2
   fail=1
 fi
 
 prod_required="$(deployment '.spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[]? | .topologyKey' "$TRAEFIK_PROD_RENDER")"
 prod_spread="$(yq -N -o=json -I=0 'select(.kind == "Deployment") | .spec.template.spec.topologySpreadConstraints[]? | sort_keys(..)' "$TRAEFIK_PROD_RENDER" | grep -cxF "$SPREAD" || true)"
 if [ -n "$prod_required" ]; then
-  echo "FAIL: production Traefik uses required pod anti-affinity ($prod_required): the scheduler counts a draining pod for it, so a roll's second new pod waits up to an hour behind the first old one; spread with a topology spread constraint instead (w6/164)" >&2
+  echo "FAIL: production Traefik uses required pod anti-affinity ($prod_required): the scheduler counts a draining pod for it, so a roll's new pod waits up to an hour behind the first old one; spread with a topology spread constraint instead (w6/164)" >&2
   fail=1
 fi
 if [ "$prod_spread" != 1 ]; then
-  echo "FAIL: production Traefik must carry exactly the topology spread $SPREAD (one live pod per node; terminating pods are not counted, and no matchLabelKeys, which would let an old and a new pod share a node) (w6/164)" >&2
+  echo "FAIL: production Traefik must carry exactly the topology spread $SPREAD (one pod of each release per node; terminating pods are not counted, and without matchLabelKeys the old release counts too, so two new pods could share a node and leave another empty) (w6/164, w38/002)" >&2
   fail=1
 fi
 
