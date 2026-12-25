@@ -43,6 +43,10 @@ type edgeRefusalCase struct {
 const badRequestPage = "<html>\r\n<head><title>400 Bad Request</title></head>\r\n<body>\r\n" +
 	"<center><h1>400 Bad Request</h1></center>\r\n<hr><center>cloudflare</center>\r\n</body>\r\n</html>\r\n"
 
+// notAllowedPage is Cloudflare's own 405 page, its answer to TRACE.
+const notAllowedPage = "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n" +
+	"<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>cloudflare</center>\r\n</body>\r\n</html>\r\n"
+
 var cloudflareFront = map[string]string{"Content-Type": "text/html", "Content-Length": "155", "Cf-Ray": "-"}
 
 // TestCloudflareRefusalsOnTheDeployedTraefik is w8-routine/498's actual-proxy
@@ -72,8 +76,6 @@ func TestCloudflareRefusalsOnTheDeployedTraefik(t *testing.T) {
 	h1 := &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, DisableKeepAlives: true}
 	h2 := &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, DisableKeepAlives: true, ForceAttemptHTTP2: true}
 
-	const notAllowedPage = "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n" +
-		"<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>cloudflare</center>\r\n</body>\r\n</html>\r\n"
 	for _, tc := range []edgeRefusalCase{
 		{"TRACE", "TRACE", "/", http.Header{}, http.StatusMethodNotAllowed, notAllowedPage, cloudflareFront},
 		{"a lowercase method", "get", "/", http.Header{}, http.StatusBadRequest, badRequestPage, cloudflareFront},

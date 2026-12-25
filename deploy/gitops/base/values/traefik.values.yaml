@@ -147,11 +147,11 @@ image:
   # release with Go's net/http patched, so a request target Go cannot parse
   # and "*" get Render's answers (docs/ADR022-tenant-isolation.md § The tenant
   # edge's own Traefik build). traefik-image.yml published this index as
-  # traefik-3.7.17-bex.1-19b96abfe9f2. The chart uses the version before `@`
+  # traefik-3.7.17-bex.2-84458a8e9d34. The chart uses the version before `@`
   # for its version checks and the digest for the pull.
   registry: ghcr.io
   repository: bex-co/bex-operator
-  tag: v3.7.17@sha256:c59d9347ad0a7464249c315709bb524debf8901cd9b48261d4d2c4f1ba060f04
+  tag: v3.7.17@sha256:68e8ed673e68b12a3dd944bb27d63f115d80908369032feba003032d0ea617a5
 # Access logs — the backend for bex-api's REQUEST logs (GET /v1/logs?type=request,
 # docs/ADR010-observability.md). JSON format so the log-shipper (log-shipper.yaml)
 # can parse each line into labels: ServiceName gives App attribution
