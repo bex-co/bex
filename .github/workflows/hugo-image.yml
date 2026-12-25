@@ -160,9 +160,7 @@ jobs:
         env:
           REF: ${{ env.HUGO_IMAGE }}@${{ needs.build.outputs.digest }}
         run: |
-          cosign sign --yes --oidc-provider=github-actions "$REF"
-          syft "$REF" -o spdx-json > "$RUNNER_TEMP/sbom.spdx.json"
-          cosign attest --yes --oidc-provider=github-actions --type spdxjson --predicate "$RUNNER_TEMP/sbom.spdx.json" "$REF"
+          bash scripts/ops/sign-image.sh "$REF"
           # The version tag moves only after both platforms' gate and the
           # signature, so the freshness resolver never reports an unverified
           # digest.

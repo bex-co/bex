@@ -208,7 +208,5 @@ jobs:
           REF: ${{ env.IMAGE }}@${{ steps.index.outputs.digest }}
           TAG: ${{ env.IMAGE }}:${{ steps.recipe.outputs.tag }}
         run: |
-          cosign sign --yes --oidc-provider=github-actions "$REF"
-          syft "$REF" -o spdx-json > "$RUNNER_TEMP/sbom.spdx.json"
-          cosign attest --yes --oidc-provider=github-actions --type spdxjson --predicate "$RUNNER_TEMP/sbom.spdx.json" "$REF"
+          bash scripts/ops/sign-image.sh "$REF"
           echo "Published \`${TAG}@${REF#*@}\` — pin it in deploy/gitops/base/values/hydra.values.yaml (image.tag) and the e2e harness's HYDRA_IMAGE." >> "$GITHUB_STEP_SUMMARY"

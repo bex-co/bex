@@ -145,7 +145,5 @@ jobs:
           REF: ${{ env.SANDBOX_BASE_IMAGE }}@${{ needs.build.outputs.digest }}
           TAG: ${{ env.SANDBOX_BASE_IMAGE }}:sandbox-base-${{ github.sha }}
         run: |
-          cosign sign --yes --oidc-provider=github-actions "$REF"
-          syft "$REF" -o spdx-json > "$RUNNER_TEMP/sbom.spdx.json"
-          cosign attest --yes --oidc-provider=github-actions --type spdxjson --predicate "$RUNNER_TEMP/sbom.spdx.json" "$REF"
+          bash scripts/ops/sign-image.sh "$REF"
           echo "Published $TAG@${REF##*@} — pin it as the BEX_SANDBOX_IMAGE default in lego/backend/cmd/api/config.go (ADR104 D2)." >> "$GITHUB_STEP_SUMMARY"

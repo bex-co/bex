@@ -105,6 +105,22 @@ if [ -n "$direct_issue_writes" ]; then
   exit 1
 fi
 
+# 3c. One image-signing path (w22/137). A workflow signs and attests a pushed
+# image through scripts/ops/sign-image.sh, which retries a brief Rekor or
+# registry error within bounded attempts; a bare `cosign sign` or `cosign attest`
+# gives up after cosign's one built-in retry and leaves the image pushed but
+# unsigned. deploy.yml (several images at once, skipping a present SBOM) and
+# native-base-image.yml (Rekor v2 signing config) sign their own way, and
+# cli-release.yml signs a blob.
+direct_signing="$(grep -HnE 'cosign[[:space:]]+(sign|attest)([^[:alnum:]_]|$)' "$WORKFLOWS_DIR"/*.yml 2>/dev/null \
+  | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' \
+  | grep -vE '^([^:]*/)?(deploy|cli-release|native-base-image)\.yml:' | cut -d: -f1,2 || true)"
+if [ -n "$direct_signing" ]; then
+  echo "FAIL: workflows must sign and attest images with scripts/ops/sign-image.sh, not cosign sign/attest (check 3c):" >&2
+  printf '  %s\n' $direct_signing >&2
+  exit 1
+fi
+
 # 4. Host-key pin coverage (w1/m68 F3). scripts/ops/lib/ssh-hostkey.sh falls back to
 # StrictHostKeyChecking=accept-new when no pin is supplied, so a workflow that
 # fetches /etc/kubernetes/admin.conf over SSH without wiring BEX_SSH_KNOWN_HOSTS

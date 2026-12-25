@@ -84,7 +84,5 @@ jobs:
         env:
           REF: ${{ env.SFS_STORE_IMAGE }}@${{ steps.build.outputs.digest }}
         run: |
-          cosign sign --yes --oidc-provider=github-actions "$REF"
-          syft "$REF" -o spdx-json > "$RUNNER_TEMP/sbom.spdx.json"
-          cosign attest --yes --oidc-provider=github-actions --type spdxjson --predicate "$RUNNER_TEMP/sbom.spdx.json" "$REF"
+          bash scripts/ops/sign-image.sh "$REF"
           echo "Published $REF — pin it as the nfs container's image in lego/operator/config/sfs-store/statefulset.yaml." >> "$GITHUB_STEP_SUMMARY"

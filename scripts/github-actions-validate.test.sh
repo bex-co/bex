@@ -71,6 +71,17 @@ assert "direct gh issue edit fails" 1 "$(body "      - run: gh issue edit 1 --bo
 assert "tracking-issue helper passes" 0 "$(body "      # gh issue create is not called directly
       - uses: $PINNED
       - run: bash scripts/ops/lib/tracking-issue.sh open --label l --title t --body-file f")"
+# RED: a workflow that signs or attests with cosign itself, not through
+# scripts/ops/sign-image.sh, fails, named by file:line (check 3c, w22/137);
+# GREEN: the script call, `cosign verify` and a commented mention pass.
+assert "inline cosign sign fails" 1 "$(body "      - uses: $PINNED
+      - run: |
+          cosign sign --yes --oidc-provider=github-actions \"\$REF\"")" "ci.yml:6"
+assert "inline cosign attest fails" 1 "$(body "      - run: cosign attest --yes --type spdxjson --predicate s.json \"\$REF\"")" "ci.yml:4"
+assert "sign-image.sh passes" 0 "$(body "      # cosign sign is not called directly
+      - uses: $PINNED
+      - run: bash scripts/ops/sign-image.sh \"\$REF\"
+      - run: cosign verify --certificate-identity-regexp x \"\$REF\"")"
 
 # RED: a push workflow that queues its runs with `queue: max`: at 100 pending
 # runs GitHub fails the next push's (check 14), in either form of `on:`.

@@ -173,7 +173,5 @@ jobs:
           REF: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
           TAG: ${{ env.IMAGE }}:${{ steps.recipe.outputs.tag }}
         run: |
-          cosign sign --yes --oidc-provider=github-actions "$REF"
-          syft "$REF" -o spdx-json > "$RUNNER_TEMP/sbom.spdx.json"
-          cosign attest --yes --oidc-provider=github-actions --type spdxjson --predicate "$RUNNER_TEMP/sbom.spdx.json" "$REF"
+          bash scripts/ops/sign-image.sh "$REF"
           echo "Published \`${TAG}@${REF#*@}\` — pin it in deploy/gitops/base/values/traefik.values.yaml (image) and edgeTraefikImage." >> "$GITHUB_STEP_SUMMARY"
