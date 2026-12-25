@@ -1808,7 +1808,7 @@ func eventNotFound(eventID string) error {
 // events: another event's image, such as image_pull_failed's imageURL, is a
 // different fact Render requires.
 func withoutGitImage(ev *Event, r store.ServiceEventRow, a *appv1alpha1.App) {
-	if isDeployEvent(*ev) && store.DeployGitBacked(r.DeployRepo, cmp.Or(r.CommitID, ev.Details.CommitID), "", cmp.Or(r.Image, ev.Details.Image), a != nil && a.Spec.Repo != "") {
+	if isDeployEvent(*ev) && store.DeployGitBacked(r.DeployRepo, cmp.Or(r.CommitID, ev.Details.CommitID), "", cmp.Or(r.Image, ev.Details.Image), core.DeploysBuilds(a)) {
 		ev.Details.Image, ev.Details.ImageSHA = "", ""
 	}
 }

@@ -1193,6 +1193,7 @@ func TestDeployEventImageOnlyForImageServices(t *testing.T) {
 	const extImg = "docker.io/traefik/whoami:v1.10"
 	repo := &appv1alpha1.App{Spec: appv1alpha1.AppSpec{Repo: "https://github.com/bex-co/bex"}}
 	image := &appv1alpha1.App{Spec: appv1alpha1.AppSpec{Image: extImg}}
+	linked := &appv1alpha1.App{Spec: appv1alpha1.AppSpec{BuildSource: &appv1alpha1.BuildSourceLink{Name: "bds-1"}}}
 	cases := []struct {
 		name      string
 		app       *appv1alpha1.App
@@ -1201,6 +1202,8 @@ func TestDeployEventImageOnlyForImageServices(t *testing.T) {
 	}{
 		{"repo service, commit on the row", repo, store.ServiceEventRow{Image: rawBuilt, CommitID: "abc123"}, false},
 		{"repo service, commit-less internal rollback row", repo, store.ServiceEventRow{Image: rawBuilt}, false},
+		{"service on a build source, commit-less build on the row", linked, store.ServiceEventRow{Image: rawBuilt}, false},
+		{"service on an image build source", linked, store.ServiceEventRow{Image: extImg}, true},
 		{"repo service, recorded DeployRepo on the row", repo, store.ServiceEventRow{Image: extImg, DeployRepo: "https://github.com/bex-co/bex"}, false},
 		{"service gone, commit on the row", nil, store.ServiceEventRow{Image: rawBuilt, CommitID: "abc123"}, false},
 		{"image service", image, store.ServiceEventRow{Image: extImg}, true},

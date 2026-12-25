@@ -27,6 +27,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/graphql-go/graphql"
@@ -36,6 +37,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/backend/internal/rollout"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -379,6 +381,63 @@ func TestLinkedDeployShipsTheImageItsSourceWasLastSavedWith(t *testing.T) {
 
 	if _, err := svc.Trigger(ctx, "web", TriggerParams{BuildID: store.DeployBuildID(elsewhere.ID)}); codeOf(err) != buildNotSucceededCode {
 		t.Fatalf("deploy of an image in another repository = %v, want %s", err, buildNotSucceededCode)
+	}
+}
+
+// recordsLater is a store that records an image source's edit, as the build
+// of image at generation 2, only on the third read of the source's builds;
+// never when image is "".
+type recordsLater struct {
+	*fakeStore
+	image string
+	reads int
+}
+
+func (s *recordsLater) ListDeploys(ctx context.Context, appID string, filter store.DeployFilter) ([]store.Deploy, error) {
+	if appID == "bds-1" {
+		if s.reads++; s.reads == 3 && s.image != "" {
+			if _, err := s.CreateDeploy(ctx, appID, store.TriggerAPI, s.image, 2, store.CommitInfo{}, ""); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return s.fakeStore.ListDeploys(ctx, appID, filter)
+}
+
+// w34-routine/639: a deploy that reads an image source between an edit's save
+// and its record waits for the record, so it names the build it ships. An edit
+// that is never recorded holds it only so long.
+func TestLinkedDeployNamesTheBuildOfAnEditBeingRecorded(t *testing.T) {
+	const before, saved = "docker.io/acme/web:v1", "docker.io/acme/web:v2"
+	for name, recorded := range map[string]string{"recorded": saved, "never recorded": ""} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx := context.Background()
+				ds := &recordsLater{fakeStore: newFakeStore(), image: recorded}
+				ds.mintIDs = true
+				if _, err := ds.CreateDeploy(ctx, "bds-1", store.TriggerCreate, before, 1, store.CommitInfo{}, ""); err != nil {
+					t.Fatal(err)
+				}
+				source := builtCarrier("bds-1", before)
+				source.Spec.Repo, source.Spec.Image = "", saved
+				resourcemeta.StampRelease(source, 2, time.Now())
+				svc, _ := newService(ds.fakeStore, source, linkedService("web", "srv-1", "bds-1", before, false))
+				svc.Store = ds
+
+				start := time.Now()
+				d, err := svc.Trigger(ctx, "web", TriggerParams{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := ""
+				if recorded != "" {
+					want = store.DeployBuildID(ds.byApp["bds-1"][0].ID)
+				}
+				if waited := time.Since(start); d.BuildID != want || waited > imageBuildRecordWait+imageBuildRecordPoll {
+					t.Fatalf("the deploy names build %q after %s, want %q within %s", d.BuildID, waited, want, imageBuildRecordWait)
+				}
+			})
+		})
 	}
 }
 

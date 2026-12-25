@@ -268,6 +268,13 @@ type Service struct {
 	// Render's resume does (w3/m643, w5/m773). nil (tests, store off) =>
 	// Resume opens no deploy.
 	ResumeDeploy ResumeDeployFunc
+	// NewServiceBuild, when set (the composition root wires
+	// deploys.Service.NewServiceBuild), is the build a new service linked to a
+	// build source that has built deploys first: the link selecting it, and the
+	// build id and commit the first deploy records, as every later deploy of
+	// the service does (w34-routine/639). nil (tests, store off) => the first
+	// deploy ships the build the plan selected and names none.
+	NewServiceBuild func(ctx context.Context, a *appv1alpha1.App) (*appv1alpha1.BuildSourceLink, store.CommitInfo, error)
 	// TriggerSourceDeploy starts one deploy after a dashboard Update Source save
 	// (w4/m593). Wired in the composition root to deploys.Service.TriggerManual
 	// when the deploy store is active; returns the opened deploy id. nil (tests,
@@ -3815,6 +3822,14 @@ func (s *Service) provisionAppIdentity(ctx context.Context, req CreateRequest, a
 	if s.Store != nil && tenantID != "" {
 		// The branch tip this create will build, resolved best-effort.
 		firstCommit := s.resolveDeployCommit(ctx, tenantID, req.Repo, a.Spec.Branch)
+		// A linked service builds nothing: its first deploy names the source's
+		// build. CreateApp finds the one of a source that has not built yet.
+		if s.NewServiceBuild != nil && buildSourceLinkImage(a.Spec.BuildSource) != "" {
+			var err error
+			if a.Spec.BuildSource, firstCommit, err = s.NewServiceBuild(ctx, a); err != nil {
+				return "", "", err
+			}
+		}
 		// A repository with no commits has nothing to build: the service waits
 		// for its first deploy instead of opening one that can only fail, as
 		// Render's isGithubRepoEmpty does (w4/m995).

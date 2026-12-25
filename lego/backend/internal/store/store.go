@@ -221,9 +221,10 @@ type App struct {
 	// InitialDisk is CreateApp input only. Save the disk and its first metering
 	// period in the service transaction, before a projector can observe the row.
 	InitialDisk *appv1alpha1.DiskSpec `json:"-"`
-	// FirstDeployCommit is CreateApp INPUT only (w9/001): the resolved commit
-	// stamped onto the first deploy row (trigger "create") CreateApp opens in
-	// the same transaction. Not an apps column — never persisted on, or read
+	// FirstDeployCommit is CreateApp INPUT only (w9/001): the resolved commit,
+	// or the build source build and its commit (w34-routine/639), stamped onto
+	// the first deploy row (trigger "create") CreateApp opens in the same
+	// transaction. Not an apps column — never persisted on, or read
 	// back from, the app row itself. Zero value ⇒ the first deploy carries no
 	// commit metadata (image-backed app, or no GitHub connection to resolve
 	// the branch through).

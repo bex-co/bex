@@ -251,7 +251,7 @@ func view(a *appv1alpha1.App, d store.Deploy) DeployView {
 	// the stored ref stays, because rollback runs it. Classify from the row's
 	// recorded provenance so switching an image service to Git never strips
 	// historical image.{ref,sha} (w36/m834 t004).
-	if store.DeployGitBacked(d.Repo, d.Commit, d.Runtime, d.Image, a != nil && a.Spec.Repo != "") {
+	if store.DeployGitBacked(d.Repo, d.Commit, d.Runtime, d.Image, core.DeploysBuilds(a)) {
 		image = ""
 	}
 	// A built image has a digest and may have been built with a credential, but

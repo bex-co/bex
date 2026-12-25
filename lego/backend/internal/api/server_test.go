@@ -1337,6 +1337,14 @@ func isVerbMethod(recv reflect.Type, m reflect.Method) bool {
 	if recv == reflect.TypeFor[*deploys.Service]() && m.Name == "ResumeDeploy" {
 		return false
 	}
+	// The build a service create on a build source starts on
+	// (w34-routine/639): apps.Service authorizes the create and the caller's
+	// view of the source it names (buildSourceLink), then hands it the App it
+	// is about to write, never a transport request. Its contracts live in
+	// api/build_source_built_create_pg_test.go.
+	if recv == reflect.TypeFor[*deploys.Service]() && m.Name == "NewServiceBuild" {
+		return false
+	}
 	// The deferred-deploy worker's run of an environment "Save and deploy"
 	// that waited (w4/667): the save that queued it authorized its caller, and
 	// the worker runs it as the platform. Its contracts live in

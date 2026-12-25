@@ -209,20 +209,22 @@ func PinDigest(image, pulled string) string {
 // mutable current Spec (w36/m834 t004).
 //
 //   - Recorded repo, commit, or runtime is always Git-backed.
-//   - On a currently repo-backed service (appHasRepo), a cluster-internal
-//     built image (PlatformImage) is a Git rollback/config-change artifact and
-//     omits image, whereas an external image (with empty repo, commit, and
-//     runtime) is a historical image deploy and keeps its image even after the
-//     service or build source switches to Git.
-//   - When no image is recorded on the row, fall back to appHasRepo.
-func DeployGitBacked(repo, commit, runtime, image string, appHasRepo bool) bool {
+//   - On a service that deploys builds (appBuilds: from its repository or a
+//     build source, core.DeploysBuilds), a cluster-internal built image
+//     (PlatformImage) is a Git rollback/config-change artifact and omits
+//     image, whatever the row lacks (w34-routine/639), whereas an external
+//     image (with empty repo, commit, and runtime) is a historical image
+//     deploy and keeps its image even after the service or build source
+//     switches to Git.
+//   - When no image is recorded on the row, fall back to appBuilds.
+func DeployGitBacked(repo, commit, runtime, image string, appBuilds bool) bool {
 	if repo != "" || commit != "" || runtime != "" {
 		return true
 	}
 	if image != "" {
-		return appHasRepo && PlatformImage(image)
+		return appBuilds && PlatformImage(image)
 	}
-	return appHasRepo
+	return appBuilds
 }
 
 func platformImageRest(v string) (string, bool) {

@@ -26,10 +26,12 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -778,19 +780,52 @@ func (s *Service) currentBuild(ctx context.Context, carrier *appv1alpha1.App) (*
 	return b, d
 }
 
+// NewServiceBuild is the build a, a service about to be created on a build
+// source that has built, deploys first, as any later deploy of it would
+// (linkedBuild): the link selecting it, and the build id and commit its deploy
+// reports (w34-routine/639).
+func (s *Service) NewServiceBuild(ctx context.Context, a *appv1alpha1.App) (*appv1alpha1.BuildSourceLink, store.CommitInfo, error) {
+	b, err := s.linkedBuild(ctx, a, "")
+	if err != nil {
+		return nil, store.CommitInfo{}, err
+	}
+	commit := b.commit
+	commit.BuildID = b.id
+	return b.link, commit, nil
+}
+
+// An edit of an image source records the image's build right after it saves
+// the image (apps.Service.saveSourceImage). A deploy that reads the source in
+// between waits this long for that row, then ships the image without naming
+// its build.
+const (
+	imageBuildRecordWait = 2 * time.Second
+	imageBuildRecordPoll = 50 * time.Millisecond
+)
+
 // currentBuildDeploy is the carrier deploy row of its current build: the one
 // it serves, or for an image-backed source the one its image was last saved
 // with, which the operator may not have served yet (core.CurrentBuild). The
-// zero Deploy when no row recorded that image.
+// zero Deploy when no row records that image, with an error when one was still
+// to come.
 func (s *Service) currentBuildDeploy(ctx context.Context, carrier *appv1alpha1.App) (store.Deploy, error) {
 	if !core.IsImageBuildSource(carrier) {
 		return s.servingDeploy(ctx, carrier.Name, carrier)
 	}
-	newest, err := s.Store.ListDeploys(ctx, appStoreID(carrier), store.DeployFilter{Limit: 1})
-	if err != nil || len(newest) == 0 || newest[0].Image != carrier.Spec.Image {
-		return store.Deploy{}, err
-	}
-	return newest[0], nil
+	saved, _ := appv1alpha1.GenerationAnnotation(carrier, appv1alpha1.AnnotationReleaseGeneration)
+	var build store.Deploy
+	err := wait.PollUntilContextTimeout(ctx, imageBuildRecordPoll, imageBuildRecordWait, true, func(ctx context.Context) (bool, error) {
+		newest, err := s.Store.ListDeploys(ctx, appStoreID(carrier), store.DeployFilter{Limit: 1})
+		if err != nil || len(newest) == 0 {
+			return true, err
+		}
+		if newest[0].Image == carrier.Spec.Image {
+			build = newest[0]
+			return true, nil
+		}
+		return newest[0].Generation >= saved, nil
+	})
+	return build, err
 }
 
 // chosenBuild resolves buildID as a succeeded build of carrier.

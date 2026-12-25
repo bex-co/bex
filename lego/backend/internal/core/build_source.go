@@ -192,6 +192,12 @@ func BuildSourceLinkTo(carrier *appv1alpha1.App) *appv1alpha1.BuildSourceLink {
 	return &appv1alpha1.BuildSourceLink{Name: carrier.Name, Image: CurrentBuild(carrier)}
 }
 
+// DeploysBuilds reports whether a's deploys run builds: its own repository's,
+// or those of the build source it is linked to.
+func DeploysBuilds(a *appv1alpha1.App) bool {
+	return a != nil && (a.Spec.Repo != "" || a.Spec.BuildSource != nil)
+}
+
 // BuildSourceIDOf is the public id of the build source a linked App deploys
 // from: its carrier is named CRName(tenant, id) (ADR097).
 func BuildSourceIDOf(a *appv1alpha1.App) string {
