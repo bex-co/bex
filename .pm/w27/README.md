@@ -4,13 +4,13 @@
 
 ## Milestones
 
-- [ ] **m1140** — [The finished data migrations are deleted from bex-api and the operator](blocked/m1140/README.md) (7 tasks, ~5h10m) — everything but the closeout done (`53700fc778`: the finished passes, the operator's dual-read and `registry-migrate` are gone, and a new one-time pass must name the open item that deletes it); **BLOCKED (pin must carry `53700fc778`, and only a pin whose `deploy` job rolled it counts. The pin written at 14:19 UTC on 2026-12-25 has it, but its `deploy` job failed and production still runs the images before it: since 08:43 UTC Argo waits for DaemonSets on the tenant node of [w41/030](../w41/done/030.md), which can pull no image. Whoever works w41/030, or a person with production access, replaces that node, and the next deploy then rolls; then the closeout, w27/m1140/t007, checks that every service still runs and no Pod fails to pull its image, and closes the milestone)** ← from `/pm-brainstorm biggest opportunities for simplification`, 2026-12-24, item 4; production has nothing left for them to change, and one of them can stop bex-api from starting
 
 ## Inbox
 
 
 ## Closed
 
+- [x] **m1140** — [The finished data migrations are deleted from bex-api and the operator](done/m1140/README.md) (7 tasks) ← from `/pm-brainstorm biggest opportunities for simplification`, 2026-12-24, item 4 — **DONE 2026-12-25** (`53700fc778`): eight finished startup passes, the operator's dual-read and `registry-migrate` are gone, and a new one-time pass must name the open item that deletes it; on production every service that was Running still is, no image pull fails, and bex-api starts without them
 - [x] **013** — [One node that cannot start a platform DaemonSet's Pod keeps new bex-api, operator and dashboard images from production](done/013.md) (~1h) ← found by w27/m1140/t007 on production, 2026-12-25 — **DONE 2026-12-25**: every DaemonSet but the agent image pre-pull is in its app's last sync wave, which Argo does not wait for, a check keeps them there, and an app out of sync for an hour pages; proved on kind with one node that cannot pull. A sync that is already stuck still ends only with its node
 - [x] **012** — [A Key Value's Metrics charts move down when the page becomes ready](done/012.md) (~25m) ← found by w27/011, 2026-12-25 — **DONE 2026-12-25**: at 390px and 1440px no chart moves when the page becomes ready, for an instance with a disk and an in-memory Free one; the page and its frame draw one list, and a test fails when they differ
 - [x] **011** — [A Postgres's Metrics page draws its charts at full width while loading, then opens the event timeline beside them](done/011.md) (~45m) ← found by w27/m1141, 2026-12-25 — **DONE 2026-12-25**: the frame has the timeline and the two toolbar buttons, and at 390px and 1440px no chart moves when the page becomes ready; the page and its frame draw one list, and a test fails when they differ
