@@ -73,7 +73,7 @@ third_party_refs() {
 
 collect_workflow_files() {
   if [ "$canonical_tree" -eq 1 ]; then
-    find .github/workflows lego/operator/.github/workflows -name '*.yml' 2>/dev/null | LC_ALL=C sort
+    find .github/workflows -name '*.yml' 2>/dev/null | LC_ALL=C sort
   else
     find "$WORKFLOWS_DIR" -name '*.yml' 2>/dev/null | LC_ALL=C sort
   fi
@@ -397,10 +397,6 @@ build_caller_violations() {
 checkout_violations() {
   local wf
   for wf in $(collect_workflow_files); do
-    # lego/operator/.github is kubebuilder scaffolding GitHub never runs.
-    case "$wf" in
-      lego/operator/.github/*) continue ;;
-    esac
     awk -v file="$wf" '
       function flush() {
         if (open && !sparse && !full) print file ":" line ": actions/checkout must use a sparse-checkout that skips /.pm/, or carry a # full-checkout: <reason> comment"
@@ -734,13 +730,9 @@ fi
 # which reads the inventory row itself). Without it buildx boots its default
 # `moby/buildkit:buildx-stable-1`, a moving tag, and builds every image with
 # whatever that tag names that day; no workflow may mention that tag.
-# lego/operator/.github is kubebuilder scaffolding GitHub never runs.
 tool_pin_violations() {
   local files=() wf
   for wf in $(collect_workflow_files); do
-    case "$wf" in
-      lego/operator/.github/*) continue ;;
-    esac
     files+=("$wf")
   done
   [ "${#files[@]}" -gt 0 ] || return 0
@@ -1032,7 +1024,7 @@ fi
 # Anti-vacuity for check 5: it inspects only the lines it recognizes as
 # runs-on, so a reformatted tree with none would pass. Pin a floor of
 # approved labels.
-if [ "$(grep -RhE '^    runs-on: (ubuntu-24\.04-arm|ubuntu-latest)[[:space:]]*$' .github/workflows lego/operator/.github/workflows 2>/dev/null | wc -l | tr -d ' ')" -lt 20 ]; then
+if [ "$(grep -RhE '^    runs-on: (ubuntu-24\.04-arm|ubuntu-latest)[[:space:]]*$' .github/workflows 2>/dev/null | wc -l | tr -d ' ')" -lt 20 ]; then
   echo "FAIL: expected GitHub-hosted runs-on across the workflow tree — the runner check (5) has gone vacuous" >&2
   exit 1
 fi
