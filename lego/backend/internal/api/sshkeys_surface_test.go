@@ -300,7 +300,7 @@ func TestSSHKeysAPIKeyRefusedAcrossSurfaces(t *testing.T) {
 		ClientID:        "platform-cli",
 		Human:           true,
 		PlatformClient:  true,
-		CanonicalScopes: core.ScopeRead + " " + core.ScopeWrite,
+		CanonicalScopes: core.ScopeRead + " " + core.ScopeSensitive + " " + core.ScopeWrite,
 	}
 	humanSession := core.Identity{Subject: "human-1", Method: core.MethodSession, Human: true}
 

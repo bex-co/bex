@@ -385,6 +385,11 @@ func (s *Service) CreateAPIKey(ctx context.Context, ownerID, name string, permis
 	if err := s.AuthorizeMintClass(ctx); err != nil {
 		return APIKey{}, err
 	}
+	// A key is held to a role and a grant, never to OAuth scopes, so the token
+	// that makes or edits one holds bex.sensitive itself (ADR012 §7).
+	if err := s.RequireVerbCapability(ctx, core.RelCanViewSensitive); err != nil {
+		return APIKey{}, err
+	}
 	ctx = core.WithWorkspace(ctx, ownerID)
 	if err := s.Authorize(ctx, relOwnKeys); err != nil {
 		return APIKey{}, err
@@ -834,12 +839,15 @@ func (s *Service) requireKeyIn(ctx context.Context, tenantID, id string) error {
 // authorizeUpdateAPIKeyPermissions is UpdateAPIKeyPermissions' head for the
 // REST adapter, which must judge the body's permissions presence before
 // calling the verb: it runs the verb's own checks in its own order (mint
-// class, workspace scope, key relation) so an unauthorized caller reads the
+// class, OAuth scope, workspace, key relation) so an unauthorized caller reads the
 // authz refusal, never a 400 naming the missing field. The deferred audit
 // keeps an allowed head silent — the verb's Authorize records the one row —
 // while a denial is written at once under the verb's own name.
 func (s *Service) authorizeUpdateAPIKeyPermissions(ctx context.Context, ownerID, id string) (context.Context, error) {
 	if err := s.AuthorizeMintClass(ctx); err != nil {
+		return ctx, err
+	}
+	if err := s.RequireVerbCapability(ctx, core.RelCanViewSensitive); err != nil {
 		return ctx, err
 	}
 	ctx, err := s.revokeScope(ctx, ownerID, id)
@@ -868,6 +876,9 @@ func (s *Service) authorizeUpdateAPIKeyPermissions(ctx context.Context, ownerID,
 func (s *Service) UpdateAPIKeyPermissions(ctx context.Context, ownerID, id string, permissions core.KeyGrant) (key APIKey, err error) {
 	defer func() { key, err = s.namedKey(ctx, key, err) }()
 	if err := s.AuthorizeMintClass(ctx); err != nil {
+		return APIKey{}, err
+	}
+	if err := s.RequireVerbCapability(ctx, core.RelCanViewSensitive); err != nil {
 		return APIKey{}, err
 	}
 	ctx, err = s.revokeScope(ctx, ownerID, id)

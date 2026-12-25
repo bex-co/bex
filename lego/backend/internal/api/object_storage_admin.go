@@ -217,12 +217,17 @@ func (a *objectStorageAdmin) keysEnabled() error {
 // CreateAccessKey makes a key for the workspace, acting as the caller. Creating
 // a durable credential is a mint-class verb (ADR012 § 7): a human only, with the
 // mint class on an OAuth token, so an API key or a delegated third-party token
-// cannot make one. The caller then needs can_create, as writing objects does.
+// cannot make one. The key reads objects, so the token also holds
+// bex.sensitive, as reading one does. The caller then needs can_create, as
+// writing objects does.
 func (a *objectStorageAdmin) CreateAccessKey(ctx context.Context, ownerID string, req createAccessKeyRequest) (accessKeyWire, error) {
 	if err := a.keysEnabled(); err != nil {
 		return accessKeyWire{}, err
 	}
 	if err := a.base.AuthorizeMintClass(ctx); err != nil {
+		return accessKeyWire{}, err
+	}
+	if err := a.base.RequireVerbCapability(ctx, core.RelCanViewSensitive); err != nil {
 		return accessKeyWire{}, err
 	}
 	workspaceID, err := a.base.AuthorizeWorkspaceAs(ctx, objectstorage.AuditVerbCreateAccessKey, core.RelCanCreate, ownerID)

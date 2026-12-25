@@ -24,6 +24,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -92,7 +93,7 @@ func (c *failedDeployHookPatchClient) Patch(context.Context, client.Object, clie
 }
 
 func TestRegenerateDeployHookFailuresDoNotRecordRotation(t *testing.T) {
-	for _, failure := range []string{"initial denial", "fresh revocation", "patch"} {
+	for _, failure := range []string{"initial denial", "fresh revocation", "patch", "narrower token"} {
 		t.Run(failure, func(t *testing.T) {
 			svc, cl := newService(newFakeStore(), sampleApp("web", ids.New(ids.Service)))
 			first, err := svc.GetDeployHook(context.Background(), "web")
@@ -111,8 +112,16 @@ func TestRegenerateDeployHookFailuresDoNotRecordRotation(t *testing.T) {
 				failureErr = errors.New("injected deploy-hook patch failure")
 				svc.Client = &failedDeployHookPatchClient{Client: cl, err: failureErr}
 			}
-			ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "user-x", Method: "session"})
-			if _, err := svc.RegenerateDeployHook(ctx, "web"); !errors.Is(err, failureErr) {
+			id := core.Identity{Subject: "user-x", Method: "session"}
+			if failure == "narrower token" { // no bex.sensitive, which reading the hook asks for
+				svc.PlatformClients = coretest.PlatformClients{"platform-cli": true}
+				id = core.Identity{
+					Subject: "user-x", Method: core.MethodOAuth2, ClientID: "platform-cli",
+					Human: true, PlatformClient: true, CanonicalScopes: core.ScopeRead + " " + core.ScopeWrite,
+				}
+			}
+			ctx := core.WithIdentity(context.Background(), id)
+			if _, err := svc.RegenerateDeployHook(ctx, "web"); !errors.Is(err, failureErr) || core.IsInsufficientScope(err) != (failure == "narrower token") {
 				t.Fatalf("rotation error = %v, want %v", err, failureErr)
 			}
 			var app appv1alpha1.App

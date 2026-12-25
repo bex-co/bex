@@ -107,6 +107,11 @@ func (s *Service) Create(ctx context.Context, name, rawPublicKey string) (store.
 	if err := s.AuthorizeMintClass(ctx); err != nil {
 		return store.SSHKey{}, err
 	}
+	// A shell reads a service's environment, and an SSH key is not held to
+	// OAuth scopes: the token that enrolls one holds bex.sensitive (ADR012 §7).
+	if err := s.RequireVerbCapability(ctx, core.RelCanViewSensitive); err != nil {
+		return store.SSHKey{}, err
+	}
 	if err := s.Authorize(ctx, core.RelCanManageSSHKeys); err != nil {
 		return store.SSHKey{}, err
 	}

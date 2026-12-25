@@ -17,7 +17,10 @@ limitations under the License.
 package api
 
 import (
+	"cmp"
 	"context"
+	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -287,5 +290,114 @@ func TestGraphQLSensitiveNestedFieldsPinned(t *testing.T) {
 	}
 	if len(graphQLSensitiveNestedFields) != 2 {
 		t.Errorf("graphQLSensitiveNestedFields has %d entries, want 2 — expand the pin when adding a nested secret field", len(graphQLSensitiveNestedFields))
+	}
+}
+
+// secretMints are the functions of classGateCensus whose result can read what
+// bex.sensitive guards. A credential is held to a role, not to the scopes of
+// the token that made it, so each asks an OAuth token for that scope first
+// (ADR012 §7), itself or, where one is named, in the function it calls.
+var secretMints = map[string]string{
+	"apikeys.Service.CreateAPIKey":                     "",
+	"apikeys.Service.UpdateAPIKeyPermissions":          "",
+	"apikeys.Service.authorizeUpdateAPIKeyPermissions": "",
+	"sshkeys.Service.Create":                           "",
+	"api.objectStorageAdmin.CreateAccessKey":           "",
+	"deploys.Service.GetDeployHook":                    "",
+	"deploys.Service.RegenerateDeployHook":             "",
+	"postgres.Service.CreateUser":                      "postgres.Service.createUser",
+}
+
+// otherMints are the rest of classGateCensus, by why bex.write is enough.
+var otherMints = map[string][]string{
+	"it ends a credential or a membership": {
+		"apikeys.Service.RevokeAPIKey", "apikeys.Service.RevokeOrganizationAPIToken", "sshkeys.Service.Delete",
+		"api.objectStorageAdmin.RevokeAccessKey", "postgres.Service.authorizeCredentialDelete",
+		"members.Service.RemoveFromOrganization", "members.Service.authorizeRemoveFromOrganization",
+	},
+	"its credential reads no secret, or its answer leaves the secret out": {
+		"apikeys.Service.ProvisionOrganizationAuditLogToken", // reads audit logs, as bex.read does
+		"postgres.Service.CreateCredential",                  // connection info has the password
+		"router.Service.Create",                              // answers a boolean; routerAccessKey has the key
+		"webhooks.Service.Create", "webhooks.Service.authorizeWebhookCreate", "webhooks.Service.Update",
+	},
+	"a member reads secrets by signing in, under the scopes of that sign-in": {
+		"members.Service.inviteAddresses", "members.Service.ResendInvite", "members.Service.PreviewInvite",
+		"members.Service.receivedInvitesCaller", "members.Service.ChangeRole", "members.Service.authorizeChangeRole",
+		"members.Service.inviteOrganizationAddresses", "members.Service.PreviewOrganizationInvite",
+		"members.Service.ChangeOrganizationRole", "members.Service.authorizeChangeOrganizationRole",
+		"members.Service.JoinWorkspace", "members.Service.JoinWorkspaceAsAdmin",
+	},
+	"it changes a workspace, an organization or a setting": {
+		"workspaces.Service.Create", "workspaces.Service.WorkspaceCreationPolicy", "workspaces.Service.authorizeWorkspaceCreation",
+		"workspaces.Service.CreateOrganizationWorkspace", "workspaces.Service.Delete",
+		"workspaces.Service.RenameOrganization", "workspaces.Service.ownedOrganization",
+		"workspaces.Service.Rename", "workspaces.Service.SetEmail", "workspaces.Service.SetBillingEmail",
+		"workspaces.Service.SetRequireTwoFactor", "workspaces.Service.SetRequireGoogleLogin",
+		"workspaces.Service.SetIPAllowList", "workspaces.Service.SetWorkspacePrivacy",
+		"environments.Service.SetACL", "environments.Service.createWithACL",
+		"environments.Service.authorizeWorkspaceACLPolicy", "environments.Service.authorizeACLBearingMutationAs",
+		"projects.Service.createWithEnvironments", "projects.Service.authorizeCreateWithEnvironments",
+		"agentsessions.Service.UpdateEnvironment",
+		"sandbox.Service.UpdateGroupCredential", // issues none, and no scope reads the stored value back
+	},
+	"it decides where logs, metrics or alerts go": {
+		"logstreams.Service.authorizeOwnerWrite", "logstreams.Service.DeleteOwner", "logstreams.Service.authorizeResourceWrite",
+		"metricsstream.Service.authorizePutCreate", "metricsstream.Service.Put", "metricsstream.Service.Delete",
+		"postgres.Service.authorizeDatadogAPIKey",
+		"notifications.Service.RegisterDeviceSubscription", "notifications.Service.RegisterWebPushSubscription",
+	},
+}
+
+// mintSideProblems holds every gated function to one side of the rule, and
+// each of secretMints to code that asks for the scope: asking names the
+// functions that refer to core.RelCanViewSensitive.
+func mintSideProblems(census map[string]classGate, asking map[string][]string) []string {
+	sides := map[string]int{}
+	for site := range secretMints {
+		sides[site]++
+	}
+	for _, sites := range otherMints {
+		for _, site := range sites {
+			sides[site]++
+		}
+	}
+	var out []string
+	for site := range census {
+		if sides[site] != 1 {
+			out = append(out, fmt.Sprintf("%s has %d entries in secretMints and otherMints, want one: in secretMints if its result can read what bex.sensitive guards, or in otherMints under why not", site, sides[site]))
+		}
+	}
+	for site := range sides {
+		if _, ok := census[site]; !ok {
+			out = append(out, fmt.Sprintf("%s takes no class gate any more: remove it from secretMints or otherMints", site))
+		}
+	}
+	for site, callee := range secretMints {
+		if asks := cmp.Or(callee, site); asking[asks] == nil {
+			out = append(out, fmt.Sprintf("%s is in secretMints, but %s does not ask for core.RelCanViewSensitive", site, asks))
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func TestEveryMintIsOnOneSideOfTheSensitiveScope(t *testing.T) {
+	asking := declSites(t, "..", "RelCanViewSensitive")
+	for _, p := range mintSideProblems(classGateCensus, asking) {
+		t.Error(p)
+	}
+
+	// The guard has teeth: a new gated verb on neither side, and a verb that
+	// stopped asking.
+	census := maps.Clone(classGateCensus)
+	census["deploykeys.Service.Create"] = classGate{gate: mintGate}
+	if p := mintSideProblems(census, asking); len(p) != 1 || !strings.Contains(p[0], "deploykeys.Service.Create") {
+		t.Errorf("a new credential on neither side reports %v", p)
+	}
+	silent := maps.Clone(asking)
+	delete(silent, "sshkeys.Service.Create")
+	if p := mintSideProblems(classGateCensus, silent); len(p) != 1 || !strings.Contains(p[0], "sshkeys.Service.Create") {
+		t.Errorf("a verb that no longer asks reports %v", p)
 	}
 }

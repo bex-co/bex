@@ -174,12 +174,16 @@ func (s *Service) GetDeployHook(ctx context.Context, service string) (DeployHook
 // a state-changing WRITE (it must stay in the service events feed as
 // deploy_hook_regenerated); can_view_sensitive would reclassify it as a read and
 // drop the allowed rotation from the feed. Both relations deny contributors, so
-// the authorization outcome is identical while the audit semantics stay correct.
+// a role gets the same answer from either. Their OAuth scopes differ, so the
+// verb asks a token for GetDeployHook's bex.sensitive as well.
 func (s *Service) RegenerateDeployHook(ctx context.Context, service string) (DeployHookView, error) {
 	// codex round-7 F3 (completing the fix): rotation returns a fresh durable
 	// bearer, so the credential CLASS of the caller matters and not just the
 	// relation — see GetDeployHook for the full reasoning.
 	if err := s.AuthorizeMintClass(ctx); err != nil {
+		return DeployHookView{}, err
+	}
+	if err := s.RequireVerbCapability(ctx, core.RelCanViewSensitive); err != nil {
 		return DeployHookView{}, err
 	}
 	a, err := s.AuthorizeApp(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, service)

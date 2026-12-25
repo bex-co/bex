@@ -64,10 +64,19 @@ func TestCreateRequiresMintCredentialClass(t *testing.T) {
 			name: "platform OAuth human token (official CLI)",
 			id: core.Identity{
 				Subject: "user-a", Method: "oauth2", ClientID: "platform-cli",
-				Human: true, PlatformClient: true, CanonicalScopes: core.ScopeWrite,
+				Human: true, PlatformClient: true, CanonicalScopes: core.ScopeRead + " " + core.ScopeSensitive + " " + core.ScopeWrite,
 			},
 			platform: coretest.PlatformClients{"platform-cli": true},
 			want:     nil,
+		},
+		{
+			name: "platform OAuth human token without bex.sensitive",
+			id: core.Identity{
+				Subject: "user-a", Method: "oauth2", ClientID: "platform-cli",
+				Human: true, PlatformClient: true, CanonicalScopes: core.ScopeRead + " " + core.ScopeWrite,
+			},
+			platform: coretest.PlatformClients{"platform-cli": true},
+			want:     core.ErrForbidden,
 		},
 		{
 			name: "direct Kratos session",
