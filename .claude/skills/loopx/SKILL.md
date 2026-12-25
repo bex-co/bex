@@ -86,7 +86,7 @@ python3 scripts/loopx-guard.py outcome <wN> <id> <sha>...
 
 It fetches and prints JSON:
 
-- `where`: where the item sits on `origin/main` (`open`, `done`, `blocked`, or `absent`). `open_here` says whether it is still open in this checkout.
+- `where`: where the item sits on `origin/main` (`open`, `done`, `blocked`, or `absent`). `open_here` says whether it is still open in this checkout, and `open_paths` names what keeps it open: a worker's scratch file left beside the board as `<id>-<anything>` counts, so a follow-up names the path to move into the item.
 - `missing_commits`: listed commits that are not on `origin/main`.
 - `pushed`: nothing in this checkout is unpushed. Another loop pushing in the meantime does not make this false.
 - `clean`: nothing is uncommitted that was not already there at `dispatch`. Files a teammate added during the run count too, so `clean: false` is not by itself a worker fault: read `leftover` against what the worker wrote. `leftover` lists what is, file by file (the first 50; `leftover_count` is the total).

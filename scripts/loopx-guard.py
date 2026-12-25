@@ -889,14 +889,22 @@ def forget_listener(path: pathlib.Path, session: str | None) -> None:
         pass
 
 
-def item_open_locally(workstream: str, item: str) -> bool:
+def open_paths_locally(workstream: str, item: str) -> list[str]:
+    """The paths at the board's root that keep ITEM open in this checkout, repository-relative.
+
+    `<stem>.md`, a `<stem>` directory with a file in it, and anything named
+    `<stem>-*`: a scratch file a worker left beside the board as
+    `m53-notes.md` keeps its milestone open as surely as the milestone does.
+    """
     root = project_dir() / board_root(workstream)
     stem = item.removesuffix(".md")
-    return (
-        (root / f"{stem}.md").is_file()
-        or contains_file(root / stem)
-        or any(path.is_file() or contains_file(path) for path in root.glob(f"{stem}-*"))
-    )
+    found = [root / f"{stem}.md"] if (root / f"{stem}.md").is_file() else []
+    found += [path for path in [root / stem, *sorted(root.glob(f"{stem}-*"))] if path.is_file() or contains_file(path)]
+    return [path.relative_to(project_dir()).as_posix() for path in found]
+
+
+def item_open_locally(workstream: str, item: str) -> bool:
+    return bool(open_paths_locally(workstream, item))
 
 
 def nothing_unpushed() -> bool:
@@ -2023,7 +2031,8 @@ def cmd_outcome(workstream: str, item: str, shas: list[str]) -> None:
     clean = left == []
     # An item a teammate filed here and nobody committed is absent on
     # origin/main while still open in this checkout: that is not an outcome.
-    open_here = not pseudo and item_open_locally(workstream, item)
+    open_paths = [] if pseudo else open_paths_locally(workstream, item)
+    open_here = bool(open_paths)
     ok = fetched and pushed and clean and not missing and where != "open" and not open_here
     if shas and not missing:
         record_pushes(workstream, shas)
@@ -2034,6 +2043,7 @@ def cmd_outcome(workstream: str, item: str, shas: list[str]) -> None:
                 "ok": ok,
                 "where": where,
                 "open_here": open_here,
+                "open_paths": open_paths,
                 "fetched": fetched,
                 "pushed": pushed,
                 "clean": clean,

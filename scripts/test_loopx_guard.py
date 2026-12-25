@@ -893,12 +893,14 @@ class RemoteTest(RemoteFixture):
                 leftover.mkdir(parents=True)
                 result = self.outcome("m4")
                 self.assertEqual((result["where"], result["open_here"], result["ok"]), ("done", False, True))
+                self.assertEqual(result["open_paths"], [])
                 self.assertEqual(json.loads(self.run_guard("board", "w2").stdout)["ready"], [])
 
                 # A single file, even outside the task naming scheme, needs triage.
                 evidence = leftover / "evidence.txt"
                 evidence.touch()
                 self.assertTrue(self.outcome("m4")["open_here"])
+                self.assertEqual(self.outcome("m4")["open_paths"], [f".pm/w2/{name}"])
                 self.assertEqual(json.loads(self.run_guard("board", "w2").stdout)["ready"], [name])
                 evidence.unlink()
 
