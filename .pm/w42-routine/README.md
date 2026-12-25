@@ -45,5 +45,5 @@
 - [x] [033](done/033.md) — Mobile: at the largest text size, the account row cuts the name, the email and the initials
 - [x] [034](done/034.md) — API: a shell refused after a failed deploy says to wait for a deploy that is not running
 - [x] [035](done/035.md) — Mobile QA: a signed-in look at what 028, 029, 030 and 033 changed
-- [ ] [036](blocked/036.md) — **BLOCKED (pin must carry `1bf80b9361`)** — Dashboard: look at the new grey Restart sentence on production
+- [x] [036](done/036.md) — Dashboard: look at the new grey Restart sentence on production
 - [ ] [037](037.md) — Mobile QA tooling: `tap` and `drag` can fail every time, with no reason, until the simulator's test daemon restarts
