@@ -1,3 +1,5 @@
+import { getEventListeners } from "node:events";
+
 import { RestLogTransport } from "../rest-transport";
 import { LogApiError } from "../types";
 import { installAccessCheck } from "../../../common/apollo/access-link";
@@ -9,11 +11,15 @@ beforeEach(() => {
 afterEach(() => removeAccessCheck());
 
 // A minimal XMLHttpRequest stand-in: node has no XHR, and the live-tail path
-// under test only needs open/setRequestHeader/send/onprogress/abort.
+// under test only needs open/setRequestHeader/send/abort and the three events.
+// Like React Native's, it keeps responseText after the end, until abort().
 class FakeXHR {
   static last: FakeXHR | undefined;
   url: string | undefined;
   onprogress: (() => void) | undefined;
+  onload: (() => void) | undefined;
+  onerror: (() => void) | undefined;
+  status = 0;
   responseText = "";
   private aborted = false;
   open(_method: string, url: string) {
@@ -25,6 +31,7 @@ class FakeXHR {
   }
   abort() {
     this.aborted = true;
+    this.responseText = "";
   }
   get isAborted() {
     return this.aborted;
@@ -280,6 +287,45 @@ describe("RestLogTransport live tail bounds (round-9 #11)", () => {
     expect(xhr.isAborted).toBe(true);
     expect(lines.length).toBe(0);
   });
+
+  for (const end of ["onload", "onerror"] as const) {
+    it(`lets go of a stream that ended with ${end} once it is closed`, async () => {
+      const { signal } = new AbortController();
+      const transport = new RestLogTransport("https://api.bex.co", "tea-a", {
+        getAccessToken: async () => "synthetic-token",
+        forceRefresh: async () => undefined,
+      });
+      const calls: string[] = [];
+      const connection = await transport.subscribe(
+        { resource: "srv-1" },
+        {
+          onLine: () => calls.push("line"),
+          onError: () => calls.push("error"),
+          onClose: () => calls.push("close"),
+        },
+        signal,
+      );
+      const xhr = FakeXHR.last!;
+      const frame =
+        'data: {"id":"a","message":"ok","timestamp":"2026-08-02T00:00:00Z","labels":[]}\n\n';
+      xhr.deliver(frame);
+      xhr.status = 200;
+      xhr[end]?.();
+      const ended = ["line", end === "onload" ? "close" : "error"];
+      expect(calls).toEqual(ended);
+
+      connection.close();
+      expect(xhr.isAborted).toBe(true);
+      expect(xhr.responseText).toBe("");
+      expect(getEventListeners(signal, "abort").length).toBe(0);
+
+      // Late events after the close reach nobody.
+      xhr.deliver(frame);
+      xhr.onload?.();
+      xhr.onerror?.();
+      expect(calls).toEqual(ended);
+    });
+  }
 
   it("recycles the stream when the cumulative response budget is exceeded", async () => {
     const transport = new RestLogTransport(

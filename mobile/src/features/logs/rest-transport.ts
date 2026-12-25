@@ -159,9 +159,11 @@ function openXHRStream(
   let consumed = 0;
   let terminal = false;
 
+  // Also after the stream has ended: React Native keeps responseText until
+  // abort(), and the signal outlives every stream the session reconnects.
   const close = () => {
-    if (terminal) return;
     terminal = true;
+    signal.removeEventListener("abort", close);
     xhr.abort();
   };
   signal.addEventListener("abort", close, { once: true });
