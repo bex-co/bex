@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Tian Pan <puncsky@gmail.com>
 Date: Fri, 25 Dec 2026 01:40:00 -0800
-Subject: [PATCH 4/5] net/http: answer a cut-short escape after Cloudflare's
+Subject: [PATCH 4/6] net/http: answer a cut-short escape after Cloudflare's
  other refusals, as Render's edge does
 
 Render's Cloudflare passes a target whose one fault is an escape its

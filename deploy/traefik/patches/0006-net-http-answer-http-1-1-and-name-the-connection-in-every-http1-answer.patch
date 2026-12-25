@@ -1,0 +1,642 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Fri, 25 Dec 2026 00:30:00 -0800
+Subject: [PATCH 6/6] net/http: answer HTTP/1.1 and name the connection in
+ every HTTP/1 answer, as Render's edge does
+
+Render's hosts sit behind Cloudflare, which writes "Connection:
+keep-alive" in every HTTP/1.1 answer that keeps the connection open,
+"Connection: close" in one that closes it, and answers an HTTP/1.0
+request "HTTP/1.1 200 OK" with "Connection: close", closing it even
+when the request asks for keep-alive (bex w8-routine/508,
+docs/render-artifacts/edge-headers.md). The server wrote no Connection
+header on a connection it kept, echoed the request's version in the
+status line, so an HTTP/1.0 request read "HTTP/1.0 404 Not Found", and
+kept an HTTP/1.0 connection that asked for keep-alive.
+
+writeStatusLine now writes HTTP/1.1 whatever the request's HTTP/1.x
+version, the version RFC 9110 Section 6.2 says a server should send.
+chunkWriter.writeHeader closes every HTTP/1.0 connection, writes
+"Connection: close" in every answer that closes but a successful
+CONNECT's, and "Connection: keep-alive" in every other, unless the
+Handler set a Connection header itself, such as a protocol switch's
+"Upgrade". An informational answer carries none, as before, and HTTP/2
+has no Connection header. The upstream tests that read Go's HTTP/1.0
+keep-alive or a bare HTTP/1.1 header now read Render's.
+---
+ src/net/http/clientserver_test.go          |  16 +-
+ src/net/http/edgeconnection_test.go        | 242 +++++++++++++++++++++
+ src/net/http/edgestatus_test.go            |   2 +-
+ src/net/http/httputil/example_test.go      |   4 +-
+ src/net/http/httputil/reverseproxy_test.go |  12 +-
+ src/net/http/request.go                    |   7 -
+ src/net/http/serve_test.go                 |  33 ++-
+ src/net/http/server.go                     |  72 +++---
+ 8 files changed, 324 insertions(+), 64 deletions(-)
+ create mode 100644 src/net/http/edgeconnection_test.go
+
+diff --git a/src/net/http/clientserver_test.go b/src/net/http/clientserver_test.go
+index 4881beb..1f1e5e5 100644
+--- a/src/net/http/clientserver_test.go
++++ b/src/net/http/clientserver_test.go
+@@ -536,6 +536,11 @@ type slurpResult struct {
+ func (sr slurpResult) String() string { return fmt.Sprintf("body %q; err %v", sr.body, sr.err) }
+ 
+ func (tt h12Compare) normalizeRes(t *testing.T, res *Response, wantProto string) {
++	// bex: an HTTP/1.1 answer names the connection it keeps, which
++	// HTTP/2 has no header for (w8-routine/508).
++	if res.ProtoMajor == 1 && slices.Equal(res.Header["Connection"], []string{"keep-alive"}) {
++		delete(res.Header, "Connection")
++	}
+ 	if res.Proto == wantProto || res.Proto == "HTTP/IGNORE" {
+ 		res.Proto, res.ProtoMajor, res.ProtoMinor = "", 0, 0
+ 	} else {
+@@ -945,6 +950,10 @@ func testTrailersServerToClient(t *testing.T, mode testMode, flush bool) {
+ 	wantHeader := Header{
+ 		"Content-Type": {"text/plain; charset=utf-8"},
+ 	}
++	if res.ProtoMajor == 1 {
++		// bex: an HTTP/1.1 answer names the connection it keeps (w8-routine/508).
++		wantHeader["Connection"] = []string{"keep-alive"}
++	}
+ 	wantLen := -1
+ 	if mode == http2Mode && !flush {
+ 		// In HTTP/1.1, any use of trailers forces HTTP/1.1
+@@ -1599,7 +1608,12 @@ func testServerUndeclaredTrailers(t *testing.T, mode testMode) {
+ 	delete(res.Header, "Date")
+ 	delete(res.Header, "Content-Type")
+ 
+-	if want := (Header{"Foo": {"Bar"}}); !reflect.DeepEqual(res.Header, want) {
++	want := Header{"Foo": {"Bar"}}
++	if res.ProtoMajor == 1 {
++		// bex: an HTTP/1.1 answer names the connection it keeps (w8-routine/508).
++		want["Connection"] = []string{"keep-alive"}
++	}
++	if !reflect.DeepEqual(res.Header, want) {
+ 		t.Errorf("Header = %#v; want %#v", res.Header, want)
+ 	}
+ 	if want := (Header{"Foo": {"Baz", "Baz2"}, "Bar": {"Quux"}}); !reflect.DeepEqual(res.Trailer, want) {
+diff --git a/src/net/http/edgeconnection_test.go b/src/net/http/edgeconnection_test.go
+new file mode 100644
+index 0000000..a7a1cf5
+--- /dev/null
++++ b/src/net/http/edgeconnection_test.go
+@@ -0,0 +1,242 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package http_test
++
++import (
++	"bufio"
++	"bytes"
++	"crypto/tls"
++	"errors"
++	"io"
++	"net"
++	. "net/http"
++	"slices"
++	"strings"
++	"testing"
++	"time"
++)
++
++// Render's edge, Cloudflare, names the connection in every HTTP/1.x answer
++// and answers HTTP/1.1 whatever the request's version (bex w8-routine/508,
++// docs/render-artifacts/edge-headers.md): "Connection: keep-alive" when it
++// keeps the connection open, "Connection: close" when it closes it, and an
++// HTTP/1.0 request, one asking for keep-alive included, reads "HTTP/1.1"
++// with "Connection: close", and its connection closes.
++func TestEdgeConnectionHeader(t *testing.T) {
++	run(t, testEdgeConnectionHeader, []testMode{http1Mode, https1Mode})
++}
++func testEdgeConnectionHeader(t *testing.T, mode testMode) {
++	cst := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {
++		switch r.URL.Path {
++		case "/204":
++			w.WriteHeader(StatusNoContent)
++		case "/304":
++			w.WriteHeader(StatusNotModified)
++		case "/404":
++			NotFound(w, r)
++		case "/stream":
++			io.WriteString(w, "a")
++			w.(Flusher).Flush()
++			io.WriteString(w, "b")
++		case "/close":
++			w.Header().Set("Connection", "close")
++		case "/keep-alive":
++			w.Header().Set("Connection", "keep-alive")
++		default:
++			io.WriteString(w, "ok")
++		}
++	}))
++	for _, tt := range []struct {
++		method, target, header string
++		http10                 bool
++		code                   int
++		connection             string // the answer's one Connection value
++	}{
++		{"GET", "/", "", false, 200, "keep-alive"},
++		{"HEAD", "/", "", false, 200, "keep-alive"},
++		{"POST", "/", "", false, 200, "keep-alive"},
++		{"GET", "/204", "", false, 204, "keep-alive"},
++		{"GET", "/304", "", false, 304, "keep-alive"},
++		{"GET", "/404", "", false, 404, "keep-alive"},
++		{"GET", "/stream", "", false, 200, "keep-alive"},
++		{"GET", "/keep-alive", "", false, 200, "keep-alive"},
++		{"GET", "/", "Connection: close", false, 200, "close"},
++		{"GET", "/close", "", false, 200, "close"},
++		{"GET", "/%zz", "", false, 400, "close"},
++		{"GET", "/", "", true, 200, "close"},
++		{"HEAD", "/", "", true, 200, "close"},
++		{"GET", "/", "Connection: keep-alive", true, 200, "close"},
++		{"GET", "/204", "Connection: keep-alive", true, 204, "close"},
++		{"GET", "/304", "Connection: keep-alive", true, 304, "close"},
++		{"GET", "/stream", "Connection: keep-alive", true, 200, "close"},
++		{"GET", "/keep-alive", "Connection: keep-alive", true, 200, "close"},
++		{"GET", "/%zz", "", true, 400, "close"},
++	} {
++		version := "HTTP/1.1"
++		if tt.http10 {
++			version = "HTTP/1.0"
++		}
++		what := tt.method + " " + tt.target + " " + version
++		if tt.header != "" {
++			what += " with " + tt.header
++		}
++		res, connection, kept := edgeExchange(t, mode, cst, tt.method, tt.target, version, tt.header)
++		if res.Proto != "HTTP/1.1" || res.StatusCode != tt.code {
++			t.Errorf("%s: %s %d, want HTTP/1.1 %d", what, res.Proto, res.StatusCode, tt.code)
++		}
++		if !slices.Equal(connection, []string{tt.connection}) {
++			t.Errorf("%s: Connection %q, want %q", what, connection, tt.connection)
++		}
++		if want := tt.connection == "keep-alive"; kept != want {
++			t.Errorf("%s: the connection served the next request: %v, want %v", what, kept, want)
++		}
++	}
++	if mode == https1Mode {
++		// The edge's own 520 for a cut-short escape keeps an HTTP/1.1
++		// connection, and closes an HTTP/1.0 one, as Render's does.
++		for _, version := range []string{"HTTP/1.1", "HTTP/1.0"} {
++			res, connection, kept := edgeExchange(t, mode, cst, "GET", "/100%", version, "")
++			want := "keep-alive"
++			if version == "HTTP/1.0" {
++				want = "close"
++			}
++			if res.Status != "520 <none>" || res.Proto != "HTTP/1.1" || !slices.Equal(connection, []string{want}) || kept != (want == "keep-alive") {
++				t.Errorf("GET /100%% %s: %s %q, Connection %q, kept %v; want HTTP/1.1 520 <none>, %q", version, res.Proto, res.Status, connection, kept, want)
++			}
++		}
++	}
++}
++
++// An informational answer carries no Connection header, and neither does a
++// Handler's protocol switch gain one: its own Connection: Upgrade stands.
++func TestEdgeConnectionHeaderLeavesInformationalAndSwitch(t *testing.T) {
++	run(t, testEdgeConnectionHeaderLeavesInformationalAndSwitch, []testMode{http1Mode})
++}
++func testEdgeConnectionHeaderLeavesInformationalAndSwitch(t *testing.T, mode testMode) {
++	cst := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {
++		if r.URL.Path == "/upgrade" {
++			w.Header().Set("Connection", "Upgrade")
++			w.Header().Set("Upgrade", "bex")
++			w.WriteHeader(StatusSwitchingProtocols)
++			conn, _, err := w.(Hijacker).Hijack()
++			if err == nil {
++				conn.Close()
++			}
++			return
++		}
++		w.Header().Set("Link", "</style.css>; rel=preload")
++		w.WriteHeader(StatusEarlyHints)
++		io.WriteString(w, "ok")
++	}))
++	conn := edgeDial(t, mode, cst)
++	defer conn.Close()
++	br := bufio.NewReader(conn)
++	io.WriteString(conn, "GET / HTTP/1.1\r\nHost: example.com\r\n\r\n")
++	line, err := br.ReadString('\n')
++	if err != nil || line != "HTTP/1.1 103 Early Hints\r\n" {
++		t.Fatalf("first line %q, %v; want the 103", line, err)
++	}
++	var informational []string
++	for {
++		line, err := br.ReadString('\n')
++		if err != nil {
++			t.Fatal(err)
++		}
++		if line == "\r\n" {
++			break
++		}
++		informational = append(informational, line)
++	}
++	if want := []string{"Link: </style.css>; rel=preload\r\n"}; !slices.Equal(informational, want) {
++		t.Errorf("the 103's header %q, want %q", informational, want)
++	}
++	res, err := ReadResponse(br, &Request{Method: "GET"})
++	if err != nil {
++		t.Fatal(err)
++	}
++	io.Copy(io.Discard, res.Body)
++	if got := res.Header["Connection"]; res.StatusCode != 200 || !slices.Equal(got, []string{"keep-alive"}) {
++		t.Errorf("the final answer: %d with Connection %q, want 200 with keep-alive", res.StatusCode, got)
++	}
++
++	io.WriteString(conn, "GET /upgrade HTTP/1.1\r\nHost: example.com\r\nConnection: Upgrade\r\nUpgrade: bex\r\n\r\n")
++	res, err = ReadResponse(br, &Request{Method: "GET"})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if got := res.Header["Connection"]; res.StatusCode != 101 || !slices.Equal(got, []string{"Upgrade"}) {
++		t.Errorf("the protocol switch: %d with Connection %q, want 101 with Upgrade", res.StatusCode, got)
++	}
++}
++
++// edgeDial opens a connection to cst's server, over TLS in https1Mode.
++func edgeDial(t *testing.T, mode testMode, cst *clientServerTest) net.Conn {
++	t.Helper()
++	addr := cst.ts.Listener.Addr().String()
++	var conn net.Conn
++	var err error
++	if mode == https1Mode {
++		conn, err = tls.Dial("tcp", addr, &tls.Config{InsecureSkipVerify: true})
++	} else {
++		conn, err = net.Dial("tcp", addr)
++	}
++	if err != nil {
++		t.Fatal(err)
++	}
++	conn.SetDeadline(time.Now().Add(10 * time.Second))
++	return conn
++}
++
++// edgeExchange sends method target in version, with header when set, on a
++// new connection to cst's server and reads the answer. connection is the
++// answer's Connection values as sent, which ReadResponse would drop for
++// "close", and kept reports whether the same connection then served
++// another request.
++func edgeExchange(t *testing.T, mode testMode, cst *clientServerTest, method, target, version, header string) (res *Response, connection []string, kept bool) {
++	t.Helper()
++	conn := edgeDial(t, mode, cst)
++	defer conn.Close()
++	var raw bytes.Buffer
++	br := bufio.NewReader(io.TeeReader(conn, &raw))
++	req := method + " " + target + " " + version + "\r\nHost: example.com\r\n"
++	if header != "" {
++		req += header + "\r\n"
++	}
++	if method == "POST" {
++		req += "Content-Length: 3\r\n\r\na=1"
++	} else {
++		req += "\r\n"
++	}
++	if _, err := io.WriteString(conn, req); err != nil {
++		t.Fatal(err)
++	}
++	res, err := ReadResponse(br, &Request{Method: method})
++	if err != nil {
++		t.Fatalf("%s %s %s: %v", method, target, version, err)
++	}
++	if _, err := io.Copy(io.Discard, res.Body); err != nil {
++		t.Fatalf("%s %s %s: reading the body: %v", method, target, version, err)
++	}
++	head, _, _ := strings.Cut(raw.String(), "\r\n\r\n")
++	for _, line := range strings.Split(head, "\r\n")[1:] {
++		if name, value, _ := strings.Cut(line, ":"); CanonicalHeaderKey(name) == "Connection" {
++			connection = append(connection, strings.TrimSpace(value))
++		}
++	}
++	if _, err := io.WriteString(conn, "GET / HTTP/1.1\r\nHost: example.com\r\n\r\n"); err != nil {
++		return res, connection, false
++	}
++	next, err := ReadResponse(br, &Request{Method: "GET"})
++	if err != nil {
++		// A connection the server closed ends or is reset; one it kept
++		// open without answering times out.
++		if ne, ok := errors.AsType[net.Error](err); ok && ne.Timeout() {
++			t.Errorf("%s %s %s: the next request got no answer: %v", method, target, version, err)
++		}
++		return res, connection, false
++	}
++	next.Body.Close()
++	return res, connection, true
++}
+diff --git a/src/net/http/edgestatus_test.go b/src/net/http/edgestatus_test.go
+index 9438e80..cc8bbea 100644
+--- a/src/net/http/edgestatus_test.go
++++ b/src/net/http/edgestatus_test.go
+@@ -64,7 +64,7 @@ func TestEdgeStatusLineText(t *testing.T) {
+ 			continue
+ 		}
+ 		sb.Reset()
+-		Export_writeStatusLine(bw, true, code, buf3[:])
++		Export_writeStatusLine(bw, code, buf3[:])
+ 		bw.Flush()
+ 		if got, want := sb.String(), "HTTP/1.1 "+edgeStatusLine(code)+"\r\n"; got != want {
+ 			t.Errorf("status line %q, want %q", got, want)
+diff --git a/src/net/http/httputil/example_test.go b/src/net/http/httputil/example_test.go
+index 6c107f8..18daf60 100644
+--- a/src/net/http/httputil/example_test.go
++++ b/src/net/http/httputil/example_test.go
+@@ -89,8 +89,10 @@ func ExampleDumpResponse() {
+ 
+ 	fmt.Printf("%q", dump)
+ 
++	// bex: the server names the connection it keeps (w8-routine/508).
++
+ 	// Output:
+-	// "HTTP/1.1 200 OK\r\nContent-Length: 76\r\nContent-Type: text/plain; charset=utf-8\r\nDate: Wed, 19 Jul 1972 19:00:00 GMT\r\n\r\nGo is a general-purpose language designed with systems programming in mind.\n"
++	// "HTTP/1.1 200 OK\r\nContent-Length: 76\r\nConnection: keep-alive\r\nContent-Type: text/plain; charset=utf-8\r\nDate: Wed, 19 Jul 1972 19:00:00 GMT\r\n\r\nGo is a general-purpose language designed with systems programming in mind.\n"
+ }
+ 
+ func ExampleReverseProxy() {
+diff --git a/src/net/http/httputil/reverseproxy_test.go b/src/net/http/httputil/reverseproxy_test.go
+index 02f9c72..18f2576 100644
+--- a/src/net/http/httputil/reverseproxy_test.go
++++ b/src/net/http/httputil/reverseproxy_test.go
+@@ -231,8 +231,10 @@ func TestReverseProxyStripHeadersPresentInConnection(t *testing.T) {
+ 	if got, want := string(bodyBytes), backendResponse; got != want {
+ 		t.Errorf("got body %q; want %q", got, want)
+ 	}
+-	if c := res.Header.Get("Connection"); c != "" {
+-		t.Errorf("handler got header %q = %q; want empty", "Connection", c)
++	// bex: the backend's Connection header is gone, and the frontend
++	// names the connection it keeps (w8-routine/508).
++	if c := res.Header.Get("Connection"); c != "keep-alive" {
++		t.Errorf("handler got header %q = %q; want %q", "Connection", c, "keep-alive")
+ 	}
+ 	if c := res.Header.Get(someConnHeader); c != "" {
+ 		t.Errorf("handler got header %q = %q; want empty", someConnHeader, c)
+@@ -292,8 +294,10 @@ func TestReverseProxyStripEmptyConnection(t *testing.T) {
+ 	if got, want := string(bodyBytes), backendResponse; got != want {
+ 		t.Errorf("got body %q; want %q", got, want)
+ 	}
+-	if c := res.Header.Get("Connection"); c != "" {
+-		t.Errorf("handler got header %q = %q; want empty", "Connection", c)
++	// bex: the backend's Connection header is gone, and the frontend
++	// names the connection it keeps (w8-routine/508).
++	if c := res.Header.Get("Connection"); c != "keep-alive" {
++		t.Errorf("handler got header %q = %q; want %q", "Connection", c, "keep-alive")
+ 	}
+ 	if c := res.Header.Get(someConnHeader); c != "" {
+ 		t.Errorf("handler got header %q = %q; want empty", someConnHeader, c)
+diff --git a/src/net/http/request.go b/src/net/http/request.go
+index 4ca550f..da2edea 100644
+--- a/src/net/http/request.go
++++ b/src/net/http/request.go
+@@ -1548,13 +1548,6 @@ func (r *Request) expectsContinue() bool {
+ 	return hasToken(r.Header.get("Expect"), "100-continue")
+ }
+ 
+-func (r *Request) wantsHttp10KeepAlive() bool {
+-	if r.ProtoMajor != 1 || r.ProtoMinor != 0 {
+-		return false
+-	}
+-	return hasToken(r.Header.get("Connection"), "keep-alive")
+-}
+-
+ func (r *Request) wantsClose() bool {
+ 	if r.Close {
+ 		return true
+diff --git a/src/net/http/serve_test.go b/src/net/http/serve_test.go
+index 7258358..ef70c20 100644
+--- a/src/net/http/serve_test.go
++++ b/src/net/http/serve_test.go
+@@ -30,6 +30,7 @@ import (
+ 	"net/http/httputil"
+ 	"net/http/internal"
+ 	"net/http/internal/testcert"
++	"net/textproto"
+ 	"net/url"
+ 	"os"
+ 	"path/filepath"
+@@ -1483,8 +1484,10 @@ func send204(w ResponseWriter, r *Request) { w.WriteHeader(204) }
+ func send304(w ResponseWriter, r *Request) { w.WriteHeader(304) }
+ 
+ // Issue 15647: 204 responses can't have bodies, so HTTP/1.0 keep-alive conns should stay open.
++// bex: Render's edge closes every HTTP/1.0 connection, one asking for
++// keep-alive included (w8-routine/508).
+ func TestHTTP10KeepAlive204Response(t *testing.T) {
+-	testTCPConnectionStaysOpen(t, "GET / HTTP/1.0\r\nConnection: keep-alive\r\n\r\n", HandlerFunc(send204))
++	testTCPConnectionCloses(t, "GET / HTTP/1.0\r\nConnection: keep-alive\r\n\r\n", HandlerFunc(send204))
+ }
+ 
+ func TestHTTP11KeepAlive204Response(t *testing.T) {
+@@ -1492,7 +1495,7 @@ func TestHTTP11KeepAlive204Response(t *testing.T) {
+ }
+ 
+ func TestHTTP10KeepAlive304Response(t *testing.T) {
+-	testTCPConnectionStaysOpen(t,
++	testTCPConnectionCloses(t,
+ 		"GET / HTTP/1.0\r\nConnection: keep-alive\r\nIf-Modified-Since: Mon, 02 Jan 2006 15:04:05 GMT\r\n\r\n",
+ 		HandlerFunc(send304))
+ }
+@@ -4442,8 +4445,10 @@ func testHTTP10ConnectionHeader(t *testing.T, mode testMode) {
+ 		expect []string // expected Connection header(s)
+ 	}{
+ 		{
++			// bex: Render's edge answers every HTTP/1.0 request
++			// "HTTP/1.1" with Connection: close (w8-routine/508).
+ 			req:    "GET / HTTP/1.0\r\n\r\n",
+-			expect: nil,
++			expect: []string{"close"},
+ 		},
+ 		{
+ 			// bex: Cloudflare's 400 page closes the connection (w8-routine/m993).
+@@ -4452,7 +4457,7 @@ func testHTTP10ConnectionHeader(t *testing.T, mode testMode) {
+ 		},
+ 		{
+ 			req:    "GET / HTTP/1.0\r\nConnection: keep-alive\r\n\r\n",
+-			expect: []string{"keep-alive"},
++			expect: []string{"close"},
+ 		},
+ 	}
+ 
+@@ -4467,14 +4472,19 @@ func testHTTP10ConnectionHeader(t *testing.T, mode testMode) {
+ 			t.Fatal("conn write err:", err)
+ 		}
+ 
+-		resp, err := ReadResponse(bufio.NewReader(conn), &Request{Method: "GET"})
++		// bex: the header as sent, which ReadResponse drops from an
++		// HTTP/1.1 answer that closes (w8-routine/508).
++		tp := textproto.NewReader(bufio.NewReader(conn))
++		if _, err := tp.ReadLine(); err != nil {
++			t.Fatal("reading the status line:", err)
++		}
++		header, err := tp.ReadMIMEHeader()
+ 		if err != nil {
+-			t.Fatal("ReadResponse err:", err)
++			t.Fatal("reading the header:", err)
+ 		}
+ 		conn.Close()
+-		resp.Body.Close()
+ 
+-		got := resp.Header["Connection"]
++		got := header["Connection"]
+ 		if !slices.Equal(got, tt.expect) {
+ 			t.Errorf("wrong Connection headers for request %q. Got %q expect %q", tt.req, got, tt.expect)
+ 		}
+@@ -7110,6 +7120,11 @@ func testTimeoutHandlerSuperfluousLogs(t *testing.T, mode testMode) {
+ 			// and will cause failure if we try to match it exactly.
+ 			res.Header.Del("Date")
+ 			res.Header.Del("Content-Type")
++			// bex: an HTTP/1.1 answer names the connection it keeps (w8-routine/508).
++			if c := res.Header.Values("Connection"); res.ProtoMajor == 1 && !slices.Equal(c, []string{"keep-alive"}) {
++				t.Errorf("Connection = %q, want keep-alive", c)
++			}
++			res.Header.Del("Connection")
+ 
+ 			// Match the response.
+ 			blob, _ := httputil.DumpResponse(res, true)
+@@ -7164,7 +7179,7 @@ func BenchmarkResponseStatusLine(b *testing.B) {
+ 		bw := bufio.NewWriter(io.Discard)
+ 		var buf3 [3]byte
+ 		for pb.Next() {
+-			Export_writeStatusLine(bw, true, 200, buf3[:])
++			Export_writeStatusLine(bw, 200, buf3[:])
+ 		}
+ 	})
+ }
+diff --git a/src/net/http/server.go b/src/net/http/server.go
+index c860ab5..dbf8f33 100644
+--- a/src/net/http/server.go
++++ b/src/net/http/server.go
+@@ -426,14 +426,13 @@ func (cw *chunkWriter) close() {
+ 
+ // A response represents the server side of an HTTP response.
+ type response struct {
+-	conn             *conn
+-	req              *Request           // request for this response
+-	reqBody          *body              // nil when NoBody
+-	cancelCtx        context.CancelFunc // when ServeHTTP exits
+-	wroteHeader      bool               // a non-1xx header has been (logically) written
+-	wants10KeepAlive bool               // HTTP/1.0 w/ Connection "keep-alive"
+-	wantsClose       bool               // HTTP request has Connection "close"
+-	ecReader         *expectContinueReader
++	conn        *conn
++	req         *Request           // request for this response
++	reqBody     *body              // nil when NoBody
++	cancelCtx   context.CancelFunc // when ServeHTTP exits
++	wroteHeader bool               // a non-1xx header has been (logically) written
++	wantsClose  bool               // HTTP request has Connection "close"
++	ecReader    *expectContinueReader
+ 
+ 	// canWriteContinue is an atomic boolean that says whether or
+ 	// not a 100 Continue header can be written to the
+@@ -459,10 +458,9 @@ type response struct {
+ 	contentLength int64 // explicitly-declared Content-Length; or -1
+ 	status        int   // status code passed to WriteHeader
+ 
+-	// close connection after this reply.  set on request and
+-	// updated after response from handler if there's a
+-	// "Connection: keep-alive" response header and a
+-	// Content-Length.
++	// close connection after this reply. set on request and
++	// updated as the response's header is written. An HTTP/1.0
++	// request's connection always closes, as Render's edge closes it.
+ 	closeAfterReply bool
+ 
+ 	// When fullDuplex is false (the default), we consume any remaining
+@@ -1111,11 +1109,10 @@ func (c *conn) readRequest(ctx context.Context) (w *response, err error) {
+ 		handlerHeader: make(Header),
+ 		contentLength: -1,
+ 
+-		// We populate these ahead of time so we're not
++		// We populate this ahead of time so we're not
+ 		// reading from req.Header after their Handler starts
+ 		// and maybe mutates it (Issue 14940)
+-		wants10KeepAlive: req.wantsHttp10KeepAlive(),
+-		wantsClose:       req.wantsClose(),
++		wantsClose: req.wantsClose(),
+ 	}
+ 	if isH2Upgrade {
+ 		w.closeAfterReply = true
+@@ -1226,7 +1223,7 @@ func (w *response) WriteHeader(code int) {
+ 	// We shouldn't send any further headers after 101 Switching Protocols,
+ 	// so it takes the non-informational path.
+ 	if code >= 100 && code <= 199 && code != StatusSwitchingProtocols {
+-		writeStatusLine(w.conn.bufw, w.req.ProtoAtLeast(1, 1), code, w.statusBuf[:])
++		writeStatusLine(w.conn.bufw, code, w.statusBuf[:])
+ 
+ 		// Per RFC 8297 we must not clear the current header map
+ 		w.handlerHeader.WriteSubset(w.conn.bufw, excludedHeadersNoBody)
+@@ -1389,24 +1386,12 @@ func (cw *chunkWriter) writeHeader(p []byte) {
+ 		setHeader.contentLength = strconv.AppendInt(cw.res.clenBuf[:0], int64(len(p)), 10)
+ 	}
+ 
+-	// If this was an HTTP/1.0 request with keep-alive and we sent a
+-	// Content-Length back, we can make this a keep-alive response ...
+-	if w.wants10KeepAlive && keepAlivesEnabled {
+-		sentLength := header.get("Content-Length") != ""
+-		if sentLength && header.get("Connection") == "keep-alive" {
+-			w.closeAfterReply = false
+-		}
+-	}
+-
+ 	// Check for an explicit (and valid) Content-Length header.
+ 	hasCL := w.contentLength != -1
+ 
+-	if w.wants10KeepAlive && (isHEAD || hasCL || !bodyAllowedForStatus(w.status)) {
+-		_, connectionHeaderSet := header["Connection"]
+-		if !connectionHeaderSet {
+-			setHeader.connection = "keep-alive"
+-		}
+-	} else if !w.req.ProtoAtLeast(1, 1) || w.wantsClose {
++	// Render's edge, Cloudflare, keeps no HTTP/1.0 connection open, not
++	// even one whose request asks for keep-alive.
++	if !w.req.ProtoAtLeast(1, 1) || w.wantsClose {
+ 		w.closeAfterReply = true
+ 	}
+ 
+@@ -1573,14 +1558,21 @@ func (cw *chunkWriter) writeHeader(p []byte) {
+ 		// Don't set Connection: close on a 2xx CONNECT response,
+ 		// even though we will close the connection if the handler doesn't hijack it.
+ 		// If the handler does hijack the connection, the Connection: close is confusing.
+-		if w.req.ProtoAtLeast(1, 1) && !isSuccessfulCONNECT {
++		// Every other answer that closes says so, an HTTP/1.0 request's
++		// included, as its status line reads HTTP/1.1.
++		if !isSuccessfulCONNECT {
+ 			setHeader.connection = "close"
+ 		} else {
+ 			setHeader.connection = ""
+ 		}
++	} else if !w.closeAfterReply && !header.has("Connection") {
++		// Render's edge names a connection it keeps open, as
++		// Cloudflare does in every HTTP/1.1 answer. A Handler's own
++		// Connection header, such as a protocol switch's, stands.
++		setHeader.connection = "keep-alive"
+ 	}
+ 
+-	writeStatusLine(w.conn.bufw, w.req.ProtoAtLeast(1, 1), code, w.statusBuf[:])
++	writeStatusLine(w.conn.bufw, code, w.statusBuf[:])
+ 	cw.header.WriteSubset(w.conn.bufw, excludeHeader)
+ 	setHeader.Write(w.conn.bufw)
+ 	w.conn.bufw.Write(crlf)
+@@ -1604,18 +1596,16 @@ func foreachHeaderElement(v string, fn func(string)) {
+ 	}
+ }
+ 
+-// writeStatusLine writes an HTTP/1.x Status-Line (RFC 7230 Section 3.1.2)
+-// to bw. is11 is whether the HTTP request is HTTP/1.1. false means HTTP/1.0.
++// writeStatusLine writes an HTTP/1.1 Status-Line (RFC 7230 Section 3.1.2)
++// to bw, whatever the request's HTTP/1.x version, as Render's edge does: an
++// HTTP/1.0 request reads "HTTP/1.1 200 OK" too, the version RFC 9110
++// Section 6.2 says a server should send.
+ // code is the response status code, which checkWriteHeaderCode keeps to
+ // three digits, and its reason phrase is the one Render's edge writes,
+ // edgeStatusText.
+ // scratch is an optional scratch buffer. If it has at least capacity 3, it's used.
+-func writeStatusLine(bw *bufio.Writer, is11 bool, code int, scratch []byte) {
+-	if is11 {
+-		bw.WriteString("HTTP/1.1 ")
+-	} else {
+-		bw.WriteString("HTTP/1.0 ")
+-	}
++func writeStatusLine(bw *bufio.Writer, code int, scratch []byte) {
++	bw.WriteString("HTTP/1.1 ")
+ 	bw.Write(strconv.AppendInt(scratch[:0], int64(code), 10))
+ 	bw.WriteByte(' ')
+ 	bw.WriteString(edgeStatusText(code))

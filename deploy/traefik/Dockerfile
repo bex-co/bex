@@ -35,6 +35,12 @@
 # wrote StatusText's: "520 <none>", not "520 status code 520"
 # (w8-routine/502).
 #
+# patches/0006-net-http-answer-http-1-1-and-name-the-connection-in-every-http1-answer.patch
+# answers every HTTP/1.x request "HTTP/1.1", an HTTP/1.0 one included, and
+# names the connection in every answer, "Connection: keep-alive" on one it
+# keeps and "Connection: close" on one it closes, as Render's hosts do; an
+# HTTP/1.0 connection always closes (w8-routine/508).
+#
 # Each patch comes out once Go or Traefik lets a server give these answers
 # itself.
 #

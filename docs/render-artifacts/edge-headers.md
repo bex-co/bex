@@ -203,6 +203,20 @@ An HTTP/1.0 request gets the same phrase (`HTTP/1.1 425 <none>`, `HTTP/1.1 413 P
 
 **bex answers** with the phrases above, `<none>` included, since the tenant edge runs the build's `bex.3` index, whose patch `0005` makes Go's `writeStatusLine` write them in every HTTP/1.x status line, an app's code, Traefik's own answers and the patched server's alike ([ADR022 § The tenant edge's own Traefik build](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24), [w8-routine/502](../../.pm/w8-routine/done/502.md)). Before it, bex wrote Go's: `520 status code 520`, `425 Too Early`, `413 Request Entity Too Large`. **Walked on production** on 2026-12-25 ([w8-routine/502](../../.pm/w8-routine/done/502.md)): once Argo rolled the tenant Traefik onto `bex.3`, a disposable web service in `bex-canary` answering 24 codes over HTTPS read the status line `httpbin.onrender.com` read in the same minute, and the edge's own `/100%` read `520 <none>` on it, on an unknown host and on a sandbox-shaped host. An app's code past 599 reaches the client on bex (`600 <none>`), where Render's proxy answers its own empty `502` ([w8-routine/510](../../.pm/w8-routine/510.md)). The informational codes keep Go's phrases (`101 Switching Protocols`, `103 Early Hints`), which Render's hosts were not read with.
 
+## The connection and the version of an HTTP/1.x answer (w8-routine/508)
+
+**Captured:** 2026-12-25 03:55–04:00 UTC on `wc3v.onrender.com` (a static site), `httpbin.onrender.com` (a web service) and `api.render.com` ([w8-routine/m993/t006](../../.pm/w8-routine/done/m993/done/t006.md)), and 08:04–08:10 UTC on the first two, with `curl` 8.5.0: `curl --http1.1` and `curl --http1.0 -s -o /dev/null -D -`, with and without `-H 'Connection: keep-alive'` or `-H 'Connection: close'`, and two URLs in one `curl -v` run to see whether the connection is reused.
+
+| Request | Render's answer |
+| --- | --- |
+| HTTP/1.1, an answer that keeps the connection: a `200`, `204`, `304` or `404`, a `HEAD`'s `405`, a chunked stream (`/stream/2`), plain HTTP's `301`, the `520` of a cut-short escape (`/100%`), Render's proxy's `502` | `Connection: keep-alive`, and the next request is served on the same connection |
+| HTTP/1.1 with `Connection: close`, and Cloudflare's `400` page (`/%zz`) | `Connection: close`, and the connection closes |
+| HTTP/1.0, with or without `Connection: keep-alive`: a `200`, a stream, plain HTTP's `301`, the `520`, the `400` page | an `HTTP/1.1` status line (`HTTP/1.1 200 OK`, `HTTP/1.1 520 <none>`) with `Connection: close`, and the connection closes; a stream is sent with neither `content-length` nor chunks, up to the close |
+
+HTTP/2 carries no `Connection` header.
+
+**bex answers** with Go's: an HTTP/1.1 answer that keeps the connection carries no `Connection` header, and an HTTP/1.0 request reads `HTTP/1.0 404 Not Found` with none, and keeps its connection when it asks for keep-alive and the answer has a length. The build's `bex.4` index answers as Render's hosts do: its patch `0006` writes `HTTP/1.1` in every HTTP/1.x status line, `Connection: keep-alive` or `Connection: close` in every final answer, and closes every HTTP/1.0 connection ([ADR022 § The tenant edge's own Traefik build](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24), [w8-routine/508](../../.pm/w8-routine/508.md)). A protocol switch keeps the app's `Connection: Upgrade`, and an app's own `Connection` header never reaches the client, as on Render, since Traefik's forwarder drops it as hop-by-hop.
+
 ## Left for later decisions
 
 - `server: cloudflare` names a vendor bex's edge is not. w4/m687 sends it, as the parity rule asks (ADR018, Services & lifecycle, "Edge headers a web service receives").
