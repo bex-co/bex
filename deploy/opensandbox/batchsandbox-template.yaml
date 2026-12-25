@@ -26,7 +26,7 @@ spec:
         # by scripts/gitops-validate.sh.
         bex.co/execd: none
     spec:
-      runtimeClassName: gvisor
+      runtimeClassName: gvisor-docker
       automountServiceAccountToken: false
       # A sandbox started from an imported image (w2/m358) pulls it from its
       # workspace's snapshot repositories with the namespace's own read-only

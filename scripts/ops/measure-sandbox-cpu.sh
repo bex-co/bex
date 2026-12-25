@@ -52,7 +52,7 @@ IFS='|' read -r container image cpu_limit runtime < <(kubectl -n "$namespace_a" 
 [ -n "${container:-}" ] && [ -n "${image:-}" ] && [ -n "${cpu_limit:-}" ] || fail "pod $pod has no workload container with a CPU limit"
 measure pod "$(jq -cn --arg ns "$namespace_a" --arg pod "$pod" --arg node "$node" --arg cpu "$cpu_limit" --arg rt "$runtime" \
   '{namespace: $ns, pod: $pod, node: $node, cpuLimit: $cpu, runtimeClass: $rt}')"
-[ "$runtime" = gvisor ] || fail "sandbox pod $pod runs RuntimeClass '$runtime', want gvisor"
+[ "$runtime" = gvisor-docker ] || fail "sandbox pod $pod runs RuntimeClass '$runtime', want gvisor-docker"
 kubectl -n "$namespace_a" exec "$pod" -c "$container" -- bash -c 'for t in dd sleep; do command -v $t >/dev/null || exit 1; done' \
   || fail "the sandbox's image lacks bash, dd or sleep"
 

@@ -1,7 +1,8 @@
 # gVisor (runsc) RuntimeClass for untrusted sandbox workloads (ADR042 D3 as
-# amended / w3/m32 t004). Sandbox pods set `runtimeClassName: gvisor` so
-# agent-generated code runs behind gVisor's user-space kernel — strong
-# syscall-level isolation for untrusted code.
+# amended / w3/m32 t004). Sandbox pods set it, or `gvisor-docker` below (every
+# sandbox created since 2026-12-25), so agent-generated code runs behind
+# gVisor's user-space kernel — strong syscall-level isolation for untrusted
+# code.
 #
 # WHY gVisor, not Kata (2026-07-28, verified on prod): Kata needs hardware
 # virtualization (/dev/kvm), and the cluster's Hetzner Cloud `cpx32` nodes do
@@ -31,8 +32,8 @@ scheduling:
       value: "true"
       effect: NoSchedule
 ---
-# The Docker sandbox class (ADR104 D6, w9-routine/m1116): the same gVisor on the
-# same pool, under the containerd handler whose runsc_config also sets net-raw
+# The class of every new sandbox (ADR104 D6, w9-routine/m1116): the same gVisor
+# on the same pool, under the containerd handler whose runsc_config also sets net-raw
 # and allow-packet-socket-write, which a nested dockerd needs
 # (/etc/containerd/runsc-docker.toml, sandbox-pool.yaml). The `runsc` handler
 # above keeps refusing every raw socket. bex-sandbox-pods admits SYS_ADMIN and

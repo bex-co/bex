@@ -7,13 +7,15 @@
 # and an out-of-band control-plane bearer rendered into the TOML at pod start.
 echo "==> hardened OpenSandbox lifecycle server GitOps shape"
 opensandbox_render="$(kubectl kustomize deploy/opensandbox)"
-opensandbox_runtime="$(yq -N \
-  'select(.kind == "RuntimeClass" and .metadata.name == "gvisor") |
-    [.handler, .scheduling.nodeSelector."bex.co/pool",
-     .scheduling.tolerations[0].key, .scheduling.tolerations[0].value,
-     .scheduling.tolerations[0].effect] | join(":")' - <<<"$opensandbox_render" | tr -d '\n')"
-[ "$opensandbox_runtime" = "runsc:sandbox:bex.co/sandbox:true:NoSchedule" ] \
-  || { echo "FAIL: gVisor RuntimeClass shape is '$opensandbox_runtime'" >&2; fail=1; }
+for opensandbox_class in gvisor:runsc gvisor-docker:runsc-docker; do
+  opensandbox_runtime="$(class="${opensandbox_class%%:*}" yq -N \
+    'select(.kind == "RuntimeClass" and .metadata.name == strenv(class)) |
+      [.handler, .scheduling.nodeSelector."bex.co/pool",
+       .scheduling.tolerations[0].key, .scheduling.tolerations[0].value,
+       .scheduling.tolerations[0].effect] | join(":")' - <<<"$opensandbox_render" | tr -d '\n')"
+  [ "$opensandbox_runtime" = "${opensandbox_class#*:}:sandbox:bex.co/sandbox:true:NoSchedule" ] \
+    || { echo "FAIL: RuntimeClass ${opensandbox_class%%:*} shape is '$opensandbox_runtime'" >&2; fail=1; }
+done
 
 opensandbox_pod="$(yq -N \
   'select(.kind == "Deployment" and .metadata.name == "opensandbox-server") |
@@ -106,7 +108,7 @@ batchsandbox_shape="$(yq -N \
     .spec.template.spec.tolerations[0].value,
     .spec.template.spec.tolerations[0].effect] | join(":")' \
   deploy/opensandbox/batchsandbox-template.yaml | tr -d '\n')"
-[ "$batchsandbox_shape" = "sandbox:sandbox:gvisor:false:sandbox:bex.co/sandbox:true:NoSchedule" ] \
+[ "$batchsandbox_shape" = "sandbox:sandbox:gvisor-docker:false:sandbox:bex.co/sandbox:true:NoSchedule" ] \
   || { echo "FAIL: BatchSandbox security shape is '$batchsandbox_shape'" >&2; fail=1; }
 # A sandbox rides out a 300 s node stall instead of the cluster's 45 s, under
 # the sandbox MachineHealthCheck's 600 s (w9/m349/t006).
@@ -154,7 +156,10 @@ done
 for required in \
   '[secure_runtime]' \
   'type = "gvisor"' \
-  'k8s_runtime_class = "gvisor"' \
+  'k8s_runtime_class = "gvisor-docker"' \
+  '[kubernetes.sandbox_docker]' \
+  'capabilities_add = ["SYS_ADMIN", "NET_ADMIN"]' \
+  'data_volume = {}' \
   'execd_image = "ghcr.io/bex-co/bex-operator:sandbox-execd-913b1e4cc0b5925405a222eed9eb042a2261eb62@sha256:11adb4d433b48dbf51de0f2dc19d8198d8c042041618514902adcc004320edfa"' \
   '[kubernetes.execd_init_resources]' \
   'limits = { cpu = "500m" }' \
@@ -166,6 +171,14 @@ for required in \
   grep -qF "$required" deploy/opensandbox/sandbox-cluster.toml \
     || { echo "FAIL: sandbox-cluster.toml lost: $required" >&2; fail=1; }
 done
+# The capabilities above are refused, and every create with them, unless
+# admission names the same class and bex-api puts sandbox namespaces at Pod
+# Security `privileged` (w9-routine/m1116).
+grep -qF "expression: \"'gvisor-docker'\"" deploy/gitops/base/sandbox-pod-admission.yaml \
+  || { echo "FAIL: bex-sandbox-pods' dockerRuntimeClass is not sandbox-cluster.toml's k8s_runtime_class" >&2; fail=1; }
+[ "$(yq -N '.spec.template.spec.containers[0].env[] | select(.name == "BEX_SANDBOX_POD_SECURITY") | .value' \
+  lego/operator/config/api/deployment.yaml | tr -d '\n')" = privileged ] \
+  || { echo "FAIL: bex-api must set BEX_SANDBOX_POD_SECURITY=privileged while sandbox-cluster.toml adds Docker's capabilities" >&2; fail=1; }
 if grep -Eq '^[[:space:]]*(\[egress\]|OPENSANDBOX_(INSECURE_SERVER|SERVER_API_KEY)|api_key[[:space:]]*=)' \
   deploy/opensandbox/sandbox-cluster.toml deploy/opensandbox/server-in-cluster.yaml; then
   echo "FAIL: OpenSandbox config restored the gVisor-incompatible sidecar or a shared/insecure server credential" >&2

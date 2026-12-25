@@ -225,6 +225,8 @@ preflight_cluster() {
   echo "==> preflight hardened cluster before creating any fixture"
   [ "$(kubectl get runtimeclass gvisor -o jsonpath='{.handler}')" = runsc ] \
     || fail "RuntimeClass gvisor is absent or does not use runsc"
+  [ "$(kubectl get runtimeclass gvisor-docker -o jsonpath='{.handler}')" = runsc-docker ] \
+    || fail "RuntimeClass gvisor-docker is absent or does not use runsc-docker"
   [ "$(kubectl -n kube-system get configmap cilium-config -o json | jq -r '.data["enable-l7-proxy"]')" = true ] \
     || fail "Cilium L7 proxy enforcement is not enabled"
   sample_sandbox_node="$(kubectl get nodes -l bex.co/pool=sandbox -o json | jq -er '
@@ -819,7 +821,7 @@ for tuple in "${sandbox_workloads[@]}"; do
   IFS=: read -r ns pod container <<<"$tuple"
   pod_json="$(kubectl -n "$ns" get pod "$pod" -o json)"
   runtime="$(jq -r '.spec.runtimeClassName' <<<"$pod_json")"
-  [ "$runtime" = gvisor ] || fail "$ns/$pod uses RuntimeClass '$runtime', want gvisor"
+  [ "$runtime" = gvisor-docker ] || fail "$ns/$pod uses RuntimeClass '$runtime', want gvisor-docker"
   jq -e '
     .metadata.labels["app.bex.co/regime"] == "sandbox" and
     .spec.automountServiceAccountToken == false and
@@ -1554,11 +1556,11 @@ then
 fi
 grep -Eq 'bex-sandbox-pods.*never a host path' "$fixture_dir/host-path-deny.txt" \
   || fail "hostPath Pod failed without bex-sandbox-pods evidence"
-kubectl create --dry-run=server --as "$controller_as" -f - >/dev/null <<YAML
+if kubectl create --dry-run=server --as "$controller_as" -f - >/dev/null 2>"$fixture_dir/docker-caps-deny.txt" <<YAML
 apiVersion: v1
 kind: Pod
 metadata:
-  name: ${run_id}-gvisor-admitted
+  name: ${run_id}-docker-caps-deny
   namespace: $namespace_a
   labels:
     app.bex.co/regime: sandbox
@@ -1568,11 +1570,46 @@ spec:
   nodeSelector:
     bex.co/pool: sandbox
   containers:
-    - name: probe
+    - name: sandbox
       image: busybox:1.36
       command: ["sleep", "60"]
+      securityContext:
+        capabilities:
+          add: ["SYS_ADMIN", "NET_ADMIN"]
 YAML
-pass "API server rejects sandbox runtime bypass and admits the exact gVisor Pod shape"
+then
+  fail "the sandbox Pod floor allowed Docker's capabilities off the Docker RuntimeClass"
+fi
+grep -Eq 'bex-sandbox-pods.*SYS_ADMIN and NET_ADMIN only on the sandbox container' "$fixture_dir/docker-caps-deny.txt" \
+  || fail "Docker's capabilities off their class failed without bex-sandbox-pods evidence"
+kubectl create --dry-run=server --as "$controller_as" -f - >/dev/null <<YAML
+apiVersion: v1
+kind: Pod
+metadata:
+  name: ${run_id}-docker-admitted
+  namespace: $namespace_a
+  labels:
+    app.bex.co/regime: sandbox
+spec:
+  runtimeClassName: gvisor-docker
+  automountServiceAccountToken: false
+  nodeSelector:
+    bex.co/pool: sandbox
+  volumes:
+    - name: bex-docker-data
+      emptyDir: {}
+  containers:
+    - name: sandbox
+      image: busybox:1.36
+      command: ["sleep", "60"]
+      securityContext:
+        capabilities:
+          add: ["SYS_ADMIN", "NET_ADMIN"]
+      volumeMounts:
+        - name: bex-docker-data
+          mountPath: /var/lib/docker
+YAML
+pass "API server rejects sandbox runtime bypass and admits the exact Docker sandbox Pod shape"
 
 echo "==> verify NamespaceReconciler admission boundary"
 # RBAC deliberately grants these verbs cluster-wide because tenant namespace

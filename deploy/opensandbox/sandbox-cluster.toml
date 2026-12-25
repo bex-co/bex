@@ -40,10 +40,12 @@ type = "kubernetes"
 execd_image = "ghcr.io/bex-co/bex-operator:sandbox-execd-913b1e4cc0b5925405a222eed9eb042a2261eb62@sha256:11adb4d433b48dbf51de0f2dc19d8198d8c042041618514902adcc004320edfa"
 
 # gVisor is the host/kernel boundary. A missing RuntimeClass fails scheduling
-# rather than falling back to runc.
+# rather than falling back to runc. `gvisor-docker` is gVisor with the raw
+# sockets a nested dockerd needs (gvisor-runtimeclass.yaml, ADR104 D6). It is
+# every new sandbox's class; one resumed from before 2026-12-25 keeps `gvisor`.
 [secure_runtime]
 type = "gvisor"
-k8s_runtime_class = "gvisor"
+k8s_runtime_class = "gvisor-docker"
 
 [storage]
 allowed_host_paths = []
@@ -97,16 +99,19 @@ batchsandbox_template_file = "/etc/opensandbox/batchsandbox-template.yaml"
 limits = { cpu = "500m" }
 requests = { cpu = "100m" }
 
-# Docker in a sandbox (w9/m1116, ADR104 D6): off. The server's
-# patches/server-sandbox-docker.py adds capabilities_add to every sandbox's
-# `sandbox` container and, when data_volume is set, an emptyDir at
-# /var/lib/docker ({} on node disk, { medium = "Memory" } as a tmpfs). Empty,
-# every sandbox pod is the one the server rendered before that patch. w9/m1116
-# t004 sets them for the route t003 picks, together with the Docker
-# RuntimeClass in [secure_runtime] k8s_runtime_class: bex-sandbox-pods admits
-# SYS_ADMIN and NET_ADMIN only on that class.
+# Docker in every sandbox, with no opt-in, as Render's (ADR104 D6,
+# w9-routine/m1116). The server's patches/server-sandbox-docker.py adds
+# capabilities_add to the `sandbox` container and, for data_volume = {}, an
+# emptyDir on node disk at /var/lib/docker, which gVisor needs there: it cannot
+# write overlayfs's deletion markers on the sandbox's root filesystem. The
+# volume counts against the sandbox's disk, not its memory, and is in no
+# suspension or snapshot. bex-sandbox-pods admits the two capabilities only on
+# the class above, and only in a namespace that enforces Pod Security
+# `privileged` (bex-api's BEX_SANDBOX_POD_SECURITY). Guarded by
+# scripts/gitops-validate.sh.
 [kubernetes.sandbox_docker]
-capabilities_add = []
+capabilities_add = ["SYS_ADMIN", "NET_ADMIN"]
+data_volume = {}
 
 [ingress]
 mode = "direct"

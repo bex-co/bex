@@ -32,7 +32,7 @@ read -r pod node cr < <(find_pod "$sandbox_id")
 runtime="$(kubectl -n "$namespace_a" get pod "$pod" -o jsonpath='{.spec.runtimeClassName}')"
 measure pod "$(jq -cn --arg ns "$namespace_a" --arg pod "$pod" --arg node "$node" --arg cr "$cr" --arg rt "$runtime" \
   '{namespace: $ns, pod: $pod, node: $node, batchsandbox: $cr, runtimeClassName: $rt}')"
-[ "$runtime" = gvisor ] || fail "pod $pod runs with runtimeClassName '$runtime', want gvisor"
+[ "$runtime" = gvisor-docker ] || fail "pod $pod runs with runtimeClassName '$runtime', want gvisor-docker"
 
 # pod_stats <summary file>: this pod's entry of the kubelet summary, reduced to
 # the fields the two questions need.
