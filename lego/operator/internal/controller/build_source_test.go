@@ -458,6 +458,97 @@ func TestLinkedServicePullsAPrivateSourceImageWithTheSourceCredential(t *testing
 	}
 }
 
+// The pods name the digest the operator pinned the source's tag to, not the
+// tag the link holds, and still pull with the source's credential (w9/083: on
+// production the pinned reference matched no source, so the pod had no pull
+// secret and the registry refused it). The registry here serves only a read
+// that carries that credential, whatever kind of service is linked.
+func TestLinkedServicePullsThePinnedPrivateImageWithTheSourceCredential(t *testing.T) {
+	const (
+		image  = "registry.example.com/acme/private:v1"
+		basic  = "Basic Ym90OnMzY3JldA==" // bot:s3cret
+		secret = "src-registry"
+	)
+	open := imageConfigRegistry(t, `"8080/tcp":{}`)
+	private := &http.Client{Transport: imageNetworkTransport(func(request *http.Request) (*http.Response, error) {
+		if request.Header.Get("Authorization") != basic {
+			return &http.Response{StatusCode: http.StatusUnauthorized, Header: http.Header{"Www-Authenticate": {`Basic realm="private"`}}, Body: http.NoBody}, nil
+		}
+		return open.Transport.RoundTrip(request)
+	})}
+	for name, mutate := range map[string]func(*appv1alpha1.App){
+		"web service": func(app *appv1alpha1.App) {
+			app.Spec.Type, app.Spec.PortMode = appv1alpha1.TypeWebService, appv1alpha1.PortModeWebImageV1
+		},
+		"background worker": func(*appv1alpha1.App) {},
+		"cron job": func(app *appv1alpha1.App) {
+			app.Spec.Type, app.Spec.Schedule = appv1alpha1.TypeCronJob, "0 0 * * *"
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			carrier := carrierApp(image)
+			carrier.Spec.ExternalRegistryPullSecret = secret
+			app := workerLinkedTo(image)
+			mutate(app)
+			r, cl, nn := buildSourceReconciler(t, app, carrier, &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: secret, Namespace: app.Namespace},
+				Type:       corev1.SecretTypeDockerConfigJson,
+				Data:       map[string][]byte{corev1.DockerConfigJsonKey: []byte(`{"auths":{"registry.example.com":{"username":"bot","password":"s3cret"}}}`)},
+			})
+			r.Registry, r.HTTPClient = "registry.test", private
+			reconcileTwice(t, r, nn)
+
+			var pod corev1.PodSpec
+			if app.Spec.Type == appv1alpha1.TypeCronJob {
+				pod = cronJobOf(t, cl, nn).Spec.JobTemplate.Spec.Template.Spec
+			} else {
+				var dep appsv1.Deployment
+				if err := cl.Get(t.Context(), nn, &dep); err != nil {
+					t.Fatalf("Deployment: %v", err)
+				}
+				pod = dep.Spec.Template.Spec
+			}
+			if got := pod.Containers[0].Image; !strings.HasPrefix(got, "registry.example.com/acme/private@sha256:") {
+				t.Fatalf("pod image = %q, want the source's image pinned to its digest", got)
+			}
+			if got := pod.ImagePullSecrets; len(got) != 1 || got[0].Name != secret {
+				t.Fatalf("pod imagePullSecrets = %v, want the source's %s", got, secret)
+			}
+		})
+	}
+}
+
+// The source's credential reads and pulls every image of the source's
+// repository, which is all a linked service may run (verifyLinkedSelectedImage):
+// the tag, the digest it is pinned to, and the older digest a rollback selects.
+// An image of another repository, and one left behind by a source that has
+// moved to another repository, is not the source's.
+func TestExternalImageCredentialsCoverTheSourceRepository(t *testing.T) {
+	const image = "ghcr.io/acme/private:v2"
+	for name, tc := range map[string]struct {
+		source, image string
+		want          bool
+	}{
+		"the tag":                  {image, image, true},
+		"the pinned digest":        {image, "ghcr.io/acme/private@" + digestA, true},
+		"an older tag":             {image, "ghcr.io/acme/private:v1", true},
+		"another repository":       {image, "ghcr.io/acme/other@" + digestA, false},
+		"the same path elsewhere":  {image, "quay.io/acme/private@" + digestA, false},
+		"a source that moved":      {"quay.io/acme/moved:v1", image, false},
+		"a source that builds git": {"", image, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			app, carrier := workerLinkedTo(image), carrierApp(tc.source)
+			r, _, _ := buildSourceReconciler(t, app, carrier)
+			r.Registry = "registry.test"
+			holder, external, err := r.externalImageCredentials(t.Context(), app, tc.image)
+			if err != nil || external != tc.want || external && holder.Name != carrier.Name {
+				t.Fatalf("external = %v (%v), want %v with the source's credential", external, err, tc.want)
+			}
+		})
+	}
+}
+
 // A git-built source's image is a platform-registry digest the service runs
 // from its own repository copy: no source credential applies, and a source
 // that cannot be read leaves the service's own secrets for the kubelet to fail

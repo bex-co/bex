@@ -242,4 +242,17 @@ func TestImageCheckTarget(t *testing.T) {
 	}
 }
 
+// A linked service serves its source's image pinned to a digest, and is checked
+// with the source's credential like any other prebuilt image (w9/083).
+func TestImageCheckTargetOfALinkedService(t *testing.T) {
+	app, carrier := workerLinkedTo("ghcr.io/acme/w:v1"), carrierApp("ghcr.io/acme/w:v1")
+	r, _, _ := buildSourceReconciler(t, app, carrier)
+	served := "ghcr.io/acme/w@sha256:" + sha64
+	app.Status.Image, app.Status.Phase = served, appv1alpha1.PhaseRunning
+	image, holder, err := r.imageCheckTarget(t.Context(), app)
+	if err != nil || image != served || holder.Name != carrier.Name {
+		t.Fatalf("imageCheckTarget = %q, %v, %v, want %s read with the source's credential", image, holder, err, served)
+	}
+}
+
 const sha64 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"

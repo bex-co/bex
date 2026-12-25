@@ -176,17 +176,19 @@ const dockerHubAPIHost = "registry-1.docker.io"
 var dockerHubConfigKeys = []string{dockerHubAPIHost, "docker.io", "index.docker.io", "https://index.docker.io/v1/"}
 
 // externalImageCredentials reports whether image is a prebuilt image this App
-// deploys, and the App whose registry credential reads it: its own Spec.Image,
-// or the image of the image-backed build source it is linked to (ADR097),
-// read with the build source's credential since that is where the source's
-// registry credential lives (w9/m180). A git-built source's image reaches the
-// service as a digest in its own repository, which ownImageReference covers.
+// deploys, and the App whose registry credential reads and pulls it: its own
+// Spec.Image, or an image of the image-backed build source it is linked to
+// (ADR097), whose registry credential lives on that source (w9/m180). Such an
+// image is any one of the source's repository, as verifyLinkedSelectedImage
+// admits: the link names a tag, while a release runs the digest it was pinned
+// to and a rollback an older one (w9/083). A git-built source's image reaches
+// the service as a digest in its own repository, which ownImageReference
+// covers.
 func (r *AppReconciler) externalImageCredentials(ctx context.Context, app *appv1alpha1.App, image string) (*appv1alpha1.App, bool, error) {
 	if app.Spec.Image != "" {
 		return app, true, nil
 	}
-	link := app.Spec.BuildSource
-	if link == nil || link.Image == "" || image != link.Image {
+	if app.Spec.BuildSource == nil || app.Spec.BuildSource.Image == "" {
 		return nil, false, nil
 	}
 	if _, _, platform := r.platformRepoReference(image); platform {
@@ -195,6 +197,9 @@ func (r *AppReconciler) externalImageCredentials(ctx context.Context, app *appv1
 	carrier, err := r.linkedCarrier(ctx, app)
 	if err != nil {
 		return nil, false, err
+	}
+	if !sameExternalImageRepo(carrier.Spec.Image, image) {
+		return nil, false, nil
 	}
 	return carrier, true, nil
 }
@@ -383,7 +388,7 @@ func (r *AppReconciler) checksExternalImage(app *appv1alpha1.App, image string) 
 		return false
 	}
 	return app.Spec.Image != "" ||
-		(app.Spec.BuildSource != nil && app.Spec.BuildSource.Image != "" && image == app.Spec.BuildSource.Image)
+		(app.Spec.BuildSource != nil && sameExternalImageRepo(app.Spec.BuildSource.Image, image))
 }
 
 // reusableVerifiedImage reports whether cached, the App's last verified
