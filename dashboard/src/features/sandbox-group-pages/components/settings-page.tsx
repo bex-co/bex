@@ -189,7 +189,7 @@ export function SandboxGroupSettingsPage() {
           <Button
             variant="destructive"
             size="sm"
-            disabled={group.isDefault}
+            disabled={denied || group.isDefault}
             onClick={() => setConfirming(true)}
           >
             {t("sandboxGroupPages.deleteGroup")}
