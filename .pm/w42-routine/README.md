@@ -38,7 +38,7 @@
 - [x] [026](done/026.md) — Our own test scripts open the keychain password dialog that stops mobile QA
 - [x] [027](done/027.md) — The Python and Go tests that start containers still ask the keychain when run by hand
 - [x] [028](done/028.md) — Mobile: with the phone on its side, the notch covers names in the menu
-- [ ] [029](029.md) — Mobile: a swipe across a row in Settings selects that row
+- [x] [029](done/029.md) — Mobile: a swipe across a row in Settings selects that row
 - [ ] [030](030.md) — Mobile: three small texts that say the wrong thing, one of them in the dashboard too
 - [ ] [031](031.md) — Mobile QA tooling: `type` says "typed" while the Simulator shows no window
 - [ ] [032](032.md) — Loop tooling: a worker whose cleanup needs a person's approval waits for hours

@@ -5,6 +5,7 @@ import {
   dragToCapture,
   drawerWidthFor,
   EDGE_HIT_WIDTH,
+  isSwipe,
   MAX_DRAWER_WIDTH,
   PAGE_SWIPE_DISTANCE,
   resolveRelease,
@@ -61,6 +62,17 @@ describe("drawer gesture capture", () => {
     expect(dragToCapture(true, from(200, -20, 2), false)).toBe("drawer");
     expect(dragToCapture(true, from(200, 20, 2), false)).toBe("drawer");
     expect(dragToCapture(true, from(200, -6, 0), false)).toBe(null);
+  });
+});
+
+describe("a swipe in a modal", () => {
+  it("is sideways and longer than a tap that slipped, from the edge too", () => {
+    for (const way of [1, -1]) {
+      const swipe = (dx: number, dy: number) => isSwipe(from(4, way * dx, dy));
+      expect(swipe(PAGE_SWIPE_DISTANCE + 1, 2)).toBe(true);
+      expect(swipe(PAGE_SWIPE_DISTANCE, 2)).toBe(false);
+      expect(swipe(60, 40)).toBe(false);
+    }
   });
 });
 

@@ -17,8 +17,8 @@ export const SNAP_BACK_DURATION_MS = 150;
  */
 export const EDGE_HIT_WIDTH = 32;
 /**
- * A sideways drag on the page longer than this is a swipe, not a tap that
- * slipped. A list takes its touch to scroll well before.
+ * A sideways drag on a page or in a modal longer than this is a swipe, not a
+ * tap that slipped. A list takes its touch to scroll well before.
  */
 export const PAGE_SWIPE_DISTANCE = 24;
 /** Upper bound for the width of the menu's rows on wide/rotated screens. */
@@ -56,6 +56,13 @@ export type DrawerGesture = {
   vx: number;
 };
 
+const isSideways = ({ dx, dy }: DrawerGesture, distance: number): boolean =>
+  Math.abs(dx) > distance && Math.abs(dx) > Math.abs(dy) * 1.5;
+
+/** Whether a drag on a page or in a modal is a sideways swipe. */
+export const isSwipe = (gesture: DrawerGesture): boolean =>
+  isSideways(gesture, PAGE_SWIPE_DISTANCE);
+
 /**
  * What a drag is taken for: to move the drawer, or only to keep the row it
  * started on from counting it as a press.
@@ -74,14 +81,13 @@ export function dragToCapture(
   gesture: DrawerGesture,
   hasOwnerTouch: boolean,
 ): DrawerDrag | null {
-  const distance = Math.abs(gesture.dx);
-  if (distance <= 8 || distance <= Math.abs(gesture.dy) * 1.5) return null;
+  if (!isSideways(gesture, 8)) return null;
   if (open) return "drawer";
   if (hasOwnerTouch) return null;
   // PanResponder's own `x0` stays 0 until the drawer has the touch.
   const startX = gesture.moveX - gesture.dx;
   if (gesture.dx > 0 && startX <= EDGE_HIT_WIDTH) return "drawer";
-  return distance > PAGE_SWIPE_DISTANCE ? "nothing" : null;
+  return isSwipe(gesture) ? "nothing" : null;
 }
 
 export type ReleaseOutcome = "open" | "close" | "snap-open" | "snap-closed";

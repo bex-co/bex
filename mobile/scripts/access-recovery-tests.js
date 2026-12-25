@@ -18,6 +18,7 @@ const storage = new Map();
 const networkListeners = new Set();
 let connectivity = "online";
 let locale = "en";
+let chooseLanguage = () => undefined;
 let fontScale = 1;
 /** The window, and how much of its left side a notch covers. */
 const UPRIGHT = { width: 390, height: 844, left: 0 };
@@ -232,7 +233,11 @@ const adapters = {
     },
   },
   "@/common/hooks/use-translations": {
-    useTranslations: () => ({ t: translate, language: locale }),
+    useTranslations: () => ({
+      t: translate,
+      language: locale,
+      setLanguage: (language) => chooseLanguage(language),
+    }),
   },
   "@/common/apollo/network-state": {
     useNetworkState: () =>
@@ -246,6 +251,9 @@ const adapters = {
   },
 };
 loadAppWith(adapters);
+compileReactNative(/react-native\/Libraries\/Interaction/);
+adapters["react-native"].PanResponder =
+  require("react-native/Libraries/Interaction/PanResponder").default;
 const navigation = require("expo-router/build/react-navigation/core");
 const {
   StackRouter,
@@ -5654,7 +5662,6 @@ test("a dialog turns with the phone, and its safe area is its own", async () => 
 });
 
 // --- A page opens in front of the drawer and Settings (w42-routine/014) ---
-compileReactNative(/react-native\/Libraries\/Interaction/);
 /**
  * The real layout inside the real drawer. Its animations never end, so the menu
  * stays mounted and Settings has to close by itself. `moved` holds the places
@@ -5667,8 +5674,6 @@ async function openDrawerLayout(changes = {}) {
   Object.assign(native, {
     Image: "Image",
     BackHandler: { addEventListener: listen },
-    PanResponder: require("react-native/Libraries/Interaction/PanResponder")
-      .default,
     Animated: {
       Value: class {
         interpolate = () => 0;
@@ -5848,7 +5853,8 @@ const swipe = (node, ...places) => swipeFrom(0, node, ...places);
  * A finger put on `node`, `startX` points from the left edge of the window,
  * moved to each of `places` from there and lifted. It offers the touch as React
  * Native's renderer does: the innermost taker gets it, its parents are asked
- * about every move, and one of them that takes it ends the press.
+ * about every move, and one of them that takes it ends the press. Answers the
+ * node that got the touch first.
  */
 async function swipeFrom(startX, node, ...places) {
   const chain = [];
@@ -5881,8 +5887,9 @@ async function swipeFrom(startX, node, ...places) {
           (prop === "onStartShouldSetResponder" && at.props.onPress)),
     )?.[0];
   };
+  const first = taker("onStartShouldSetResponder", chain);
   await React.act(async () => {
-    let owner = taker("onStartShouldSetResponder", chain);
+    let owner = first;
     tell(owner, "onResponderGrant");
     for (const [x, y] of places) {
       track.previousPageX = track.currentPageX;
@@ -5902,6 +5909,7 @@ async function swipeFrom(startX, node, ...places) {
     tell(owner, "onResponderRelease");
     owner?.props.onPress?.();
   });
+  return first;
 }
 const LEFT = [
   [-20, 2],
@@ -6101,6 +6109,60 @@ test("a swipe in a modal stays in it: Settings stays open, and no menu opens beh
       assert.equal(app.drawer(), false);
       assert.equal(modals(app), 1);
     }
+  } finally {
+    await app.close();
+  }
+});
+
+test("a swipe across a row in a modal presses nothing, and a tap that slipped still does", async (t) => {
+  t.after(() => (chooseLanguage = () => undefined));
+  const chosen = [];
+  chooseLanguage = (language) => chosen.push(language);
+  const app = await openDrawerLayout();
+  const swipes = [
+    [4, RIGHT],
+    [195, LEFT],
+    [195, RIGHT],
+  ];
+  try {
+    await app.openSettings();
+    for (const [startX, places] of swipes) {
+      await swipeFrom(startX, app.row("Español"), ...places);
+      assert.deepEqual(chosen, [], `${startX} ${places}`);
+      assert.ok(app.settings() && app.drawer());
+    }
+    // The edge is the drawer's only on a page.
+    for (const startX of [4, 195])
+      await swipeFrom(startX, app.row("Español"), [12, 2]);
+    assert.deepEqual(chosen, ["es", "es"]);
+
+    await app.link("/services/srv-a");
+    await app.answer();
+    await press(app, label("restartService"));
+    const cancel = () => app.row(translate("common.cancel"));
+    for (const [startX, places] of swipes) {
+      await swipeFrom(startX, cancel(), ...places);
+      assert.equal(modals(app), 1, `${startX} ${places}`);
+    }
+    await swipeFrom(195, cancel(), [12, 2]);
+    assert.equal(modals(app), 0);
+  } finally {
+    await app.close();
+  }
+});
+
+test("a touch on a text in a modal is left to the native modal, so that iOS scrolls the list around it", async () => {
+  const app = await openDrawerLayout();
+  try {
+    await app.openSettings();
+    const text = app.root.container
+      .queryAll((node) => node.type === "Text")
+      .find(
+        (node) =>
+          treeText({ container: node }) === translate("settings.language"),
+      );
+    // iOS scrolls no list in a view that has the touch.
+    assert.equal((await swipe(text, [0, -60])).type, "Modal");
   } finally {
     await app.close();
   }
