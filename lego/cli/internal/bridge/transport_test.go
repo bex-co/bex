@@ -119,14 +119,9 @@ func TestVersionTransportPreservesExistingHeaders(t *testing.T) {
 	}
 }
 
-func TestInstallControlPlaneHeadersIsIdempotentAndSkipsEmpty(t *testing.T) {
+func TestInstallControlPlaneHeadersIsIdempotent(t *testing.T) {
 	original := http.DefaultTransport
 	t.Cleanup(func() { http.DefaultTransport = original })
-
-	InstallControlPlaneHeaders("")
-	if http.DefaultTransport != original {
-		t.Fatal("empty version installed a wrapper")
-	}
 
 	InstallControlPlaneHeaders("1.2.3")
 	first := http.DefaultTransport

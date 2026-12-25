@@ -481,9 +481,9 @@ func runPostgresNonTTY(t *testing.T, env []string, args ...string) (int, string,
 }
 
 // runPostgresPTY runs an interactive session (such as `pgcli`) inside a bounded
-// pseudo-terminal. When quitAfterChild is true, it sends 'q' once the child
-// shim records its completion so Bubble Tea leaves the error screen cleanly.
-func runPostgresPTY(t *testing.T, env []string, recDir string, quitAfterChild bool, args ...string) (int, string) {
+// pseudo-terminal, wide enough that messages do not wrap. Once quitWhen (nil is
+// never) accepts the output so far, it quits Bubble Tea's error screen.
+func runPostgresPTY(t *testing.T, env []string, quitWhen func(output string) bool, args ...string) (int, string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -492,13 +492,13 @@ func runPostgresPTY(t *testing.T, env []string, recDir string, quitAfterChild bo
 	// 5-second OSC 11 background-color probe timeout on an unattended PTY.
 	command.Env = append(env, "TERM=tmux-256color")
 
-	ptmx, err := pty.StartWithSize(command, &pty.Winsize{Rows: 24, Cols: 80})
+	ptmx, err := pty.StartWithSize(command, &pty.Winsize{Rows: 24, Cols: 400})
 	if err != nil {
 		t.Fatalf("start PTY for %v: %v", args, err)
 	}
 	defer func() { _ = ptmx.Close() }()
 
-	var captured bytes.Buffer
+	var captured lockedBuffer
 	drained := make(chan struct{})
 	go func() {
 		_, _ = io.Copy(&captured, ptmx)
@@ -510,9 +510,8 @@ func runPostgresPTY(t *testing.T, env []string, recDir string, quitAfterChild bo
 		waitDone <- command.Wait()
 	}()
 
-	if quitAfterChild {
+	if quitWhen != nil {
 		go func() {
-			doneMarker := filepath.Join(recDir, "done")
 			ticker := time.NewTicker(25 * time.Millisecond)
 			defer ticker.Stop()
 			for {
@@ -520,7 +519,7 @@ func runPostgresPTY(t *testing.T, env []string, recDir string, quitAfterChild bo
 				case <-ctx.Done():
 					return
 				case <-ticker.C:
-					if _, err := os.Stat(doneMarker); err == nil {
+					if quitWhen(captured.String()) {
 						// Give Bubble Tea a moment to render the error view, then quit.
 						time.Sleep(150 * time.Millisecond)
 						_, _ = ptmx.Write([]byte("q"))
@@ -546,6 +545,24 @@ func runPostgresPTY(t *testing.T, env []string, recDir string, quitAfterChild bo
 		t.Fatalf("PTY output for %v did not drain", args)
 	}
 	return exitCodeOf(t, runErr), strings.ReplaceAll(captured.String(), "\r\n", "\n")
+}
+
+// lockedBuffer is a buffer one goroutine fills while another reads it.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 // TestBexPostgresNamedWorkspaceTrust covers w8-routine/466: resolving a named
@@ -637,7 +654,7 @@ func TestBexPostgresNamedWorkspaceTrust(t *testing.T) {
 		tmpDir, recDir := t.TempDir(), t.TempDir()
 		env := isolatedPostgresEnv(fixture.server, stubDir, t.TempDir(), tmpDir, recDir, "BEX_WORKSPACE=sample")
 
-		code, out := runPostgresPTY(t, env, recDir, false, "pgcli", namedDatabaseName, "-o", "interactive", "--", "--csv", "-q")
+		code, out := runPostgresPTY(t, env, nil, "pgcli", namedDatabaseName, "-o", "interactive", "--", "--csv", "-q")
 		if code != 0 {
 			t.Fatalf("bex pgcli exited %d:\n%s", code, out)
 		}
@@ -658,7 +675,8 @@ func TestBexPostgresNamedWorkspaceTrust(t *testing.T) {
 		env := isolatedPostgresEnv(fixture.server, stubDir, t.TempDir(), tmpDir, recDir,
 			"BEX_WORKSPACE=sample", "BEX_TEST_CHILD_EXIT=3", "BEX_TEST_CHILD_STDERR=fixture pgcli error")
 
-		_, _ = runPostgresPTY(t, env, recDir, true, "pgcli", namedDatabaseName, "-o", "interactive", "--", "--csv", "-q")
+		childRan := func(string) bool { return readRecordedChild(t, recDir).ran }
+		_, _ = runPostgresPTY(t, env, childRan, "pgcli", namedDatabaseName, "-o", "interactive", "--", "--csv", "-q")
 		rec := readRecordedChild(t, recDir)
 		assertProvisioned(t, rec, []string{namedConnString, "--csv", "-q"})
 		assertNoLeakedTempCA(t, tmpDir, rec.rootCert)
@@ -694,7 +712,7 @@ func TestBexPostgresNamedWorkspaceTrust(t *testing.T) {
 						}
 						out = stderr
 					} else {
-						code, out = runPostgresPTY(t, env, recDir, false, "pgcli", namedDatabaseName, "-o", "interactive", "--", "--csv", "-q")
+						code, out = runPostgresPTY(t, env, nil, "pgcli", namedDatabaseName, "-o", "interactive", "--", "--csv", "-q")
 					}
 					if code != 1 || !strings.Contains(out, ws.wantErr) {
 						t.Fatalf("%s with %s = (%d, %q), want exit 1 containing %q", tool, ws.name, code, out, ws.wantErr)
@@ -740,7 +758,7 @@ func TestBexPostgresNamedWorkspaceTrust(t *testing.T) {
 					assertProvisioned(t, rec, []string{namedConnString, "-c", "select 1", "--csv", "-q"})
 					assertNoLeakedTempCA(t, tmpDir, rec.rootCert)
 				} else {
-					code, out := runPostgresPTY(t, env, recDir, false, "pgcli", tc.dbID, "-o", "interactive", "--", "--csv", "-q")
+					code, out := runPostgresPTY(t, env, nil, "pgcli", tc.dbID, "-o", "interactive", "--", "--csv", "-q")
 					if code != 0 {
 						t.Fatalf("bex pgcli %s exited %d:\n%s", tc.dbID, code, out)
 					}
@@ -793,7 +811,7 @@ func TestBexPostgresNamedWorkspaceTrust(t *testing.T) {
 					}
 					out = stderr
 				} else {
-					code, out = runPostgresPTY(t, env, recDir, false, "pgcli", namedDatabaseName, "-o", "interactive")
+					code, out = runPostgresPTY(t, env, nil, "pgcli", namedDatabaseName, "-o", "interactive")
 				}
 				if code != 1 {
 					t.Fatalf("%s exited %d, want 1:\n%s", tool, code, out)
@@ -835,7 +853,7 @@ func TestBexPostgresNamedWorkspaceTrust(t *testing.T) {
 						t.Fatalf("bex psql exited %d: %s", code, stderr)
 					}
 				} else {
-					code, out := runPostgresPTY(t, env, recDir, false, "pgcli", namedDatabaseName, "-o", "interactive", "--", "--csv", "-q")
+					code, out := runPostgresPTY(t, env, nil, "pgcli", namedDatabaseName, "-o", "interactive", "--", "--csv", "-q")
 					if code != 0 {
 						t.Fatalf("bex pgcli exited %d:\n%s", code, out)
 					}
@@ -896,7 +914,7 @@ func TestBexPostgresNamedWorkspaceTrust(t *testing.T) {
 					}
 					wantArgs = []string{namedPublicConnString, "-c", "select 1", "--csv", "-q"}
 				} else {
-					code, out := runPostgresPTY(t, env, recDir, false, "pgcli", namedDatabaseName, "-o", "interactive", "--", "--csv", "-q")
+					code, out := runPostgresPTY(t, env, nil, "pgcli", namedDatabaseName, "-o", "interactive", "--", "--csv", "-q")
 					if code != 0 {
 						t.Fatalf("bex pgcli exited %d:\n%s", code, out)
 					}
@@ -959,7 +977,7 @@ func TestBexPostgresNamedWorkspaceTrust(t *testing.T) {
 				env := isolatedPostgresEnv(fixture.server, stubDir, t.TempDir(), tmpDir, recDir, "BEX_WORKSPACE=sample")
 
 				if tc.ptyMode {
-					code, out := runPostgresPTY(t, env, recDir, false, tc.args...)
+					code, out := runPostgresPTY(t, env, nil, tc.args...)
 					if code != 0 {
 						t.Fatalf("bex %v exited %d:\n%s", tc.args, code, out)
 					}

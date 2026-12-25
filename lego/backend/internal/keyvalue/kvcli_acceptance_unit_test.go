@@ -21,11 +21,13 @@ package keyvalue
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -206,8 +208,22 @@ func renderKVCLIRun(cliCommand string, extra ...string) (tool string, env, args 
 	return tool, env, append(args, extra...)
 }
 
+// TestCLICommandRunsAsTheRenderCLISplitsIt also holds every form of the command
+// to lego/cli/testdata/connection-values-contract.json. `bex kv-cli` refuses a
+// flag it does not know (lego/cli/internal/bridge/connection.go), and installed
+// releases keep their own list, so a new flag breaks them.
 func TestCLICommandRunsAsTheRenderCLISplitsIt(t *testing.T) {
 	const password = "-pa_ss-word_0123456789abcdefghij" // base64url may start with "-"
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "cli", "testdata", "connection-values-contract.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var contract struct {
+		CLICommand []string `json:"cliCommand"`
+	}
+	if err := json.Unmarshal(raw, &contract); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name     string
 		cli      keyValueCLI
@@ -235,6 +251,9 @@ func TestCLICommandRunsAsTheRenderCLISplitsIt(t *testing.T) {
 		wantArgs: []string{"-h", "red-a", "-p", "6379", "-4", "--raw", "PING"},
 	}} {
 		t.Run(tc.name, func(t *testing.T) {
+			if form := strings.Replace(tc.cli.command(), password, "PASSWORD", 1); !slices.Contains(contract.CLICommand, form) {
+				t.Errorf("%q is not in the CLI's contract", form)
+			}
 			tool, env, args := renderKVCLIRun(tc.cli.command(), "-4", "--raw", "PING")
 			if tool != "valkey-cli" || !reflect.DeepEqual(env, tc.wantEnv) || !reflect.DeepEqual(args, tc.wantArgs) {
 				t.Fatalf("kv-cli runs %q with env %q and args %q; want valkey-cli, %q, %q", tool, env, args, tc.wantEnv, tc.wantArgs)

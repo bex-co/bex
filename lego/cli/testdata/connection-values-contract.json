@@ -1,0 +1,12 @@
+{
+  "externalConnectionString": [
+    "postgresql://app:PASSWORD@db.example.test:5432/app",
+    "postgresql://app:PASSWORD@db.example.test:5432/app?sslmode=verify-full"
+  ],
+  "cliCommand": [
+    " REDISCLI_AUTH=PASSWORD valkey-cli --user red-a -h oregon-keyvalue.kv.bex.co -p 6379 --tls",
+    " REDISCLI_AUTH=PASSWORD valkey-cli --user default -h red-a.kv.bex.co --sni red-a.kv.bex.co -p 6379 --tls",
+    " REDISCLI_AUTH=PASSWORD valkey-cli --user red-a -h red-a -p 6379",
+    " valkey-cli -h red-a -p 6379"
+  ]
+}

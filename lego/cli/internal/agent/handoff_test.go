@@ -369,7 +369,7 @@ func TestSSHExecsSystemSSHOnTheSandbox(t *testing.T) {
 	if _, stderr, code := run(t, d, "ssh", "ags-up", "--", "-v", "-o", "ServerAliveInterval=30", "uptime", "-p"); code != 0 || !launched {
 		t.Fatalf("exit %d (launched %v): %s", code, launched, stderr)
 	}
-	if strings.Join(argv, " ") != "-v -o ServerAliveInterval=30 ags-up@ssh.bex.co uptime -p" {
+	if strings.Join(argv, " ") != "-v -o ServerAliveInterval=30 -- ags-up@ssh.bex.co uptime -p" {
 		t.Fatalf("ssh argv %v: the destination goes after the options, before the remote command", argv)
 	}
 	if _, stderr, code := run(t, d, "ssh", "ags-down"); code != 1 || !strings.Contains(stderr, "does not offer SSH") {
@@ -397,7 +397,7 @@ func TestSSHConnectsToAClosedSessionAndRefusesOneThatCannotOpen(t *testing.T) {
 	d := f.deps(t).deps
 	var argv []string
 	d.execSSH = func(args []string, before func()) error { argv = args; before(); return nil }
-	if _, stderr, code := run(t, d, "ssh", "ags-closed"); code != 0 || !slices.Equal(argv, []string{"ags-closed@ssh.bex.co"}) {
+	if _, stderr, code := run(t, d, "ssh", "ags-closed"); code != 0 || !slices.Equal(argv, []string{"--", "ags-closed@ssh.bex.co"}) {
 		t.Fatalf("closed sandbox: exit %d argv %v: %s", code, argv, stderr)
 	}
 	if len(f.creates) != 0 || len(f.steers) != 0 {
@@ -417,15 +417,57 @@ func TestSSHConnectsToAClosedSessionAndRefusesOneThatCannotOpen(t *testing.T) {
 
 func TestSSHArgv(t *testing.T) {
 	for in, want := range map[string]string{
-		"":                   "D",
-		"-v":                 "-v D",
-		"-vt -i key echo hi": "-vt -i key D echo hi",
-		"-o A=1 -p 22":       "-o A=1 -p 22 D",
-		"ls -la":             "D ls -la",
-		"-L 8080:x:80 -N":    "-L 8080:x:80 -N D",
+		"":                   "-- D",
+		"-v":                 "-v -- D",
+		"-vt -i key echo hi": "-vt -i key -- D echo hi",
+		"-o A=1 -p 22":       "-o A=1 -p 22 -- D",
+		"ls -la":             "-- D ls -la",
+		"-- ls -la":          "-- D ls -la",
+		"-v -- ls -- x":      "-v -- D ls -- x",
+		"-L 8080:x:80 -N":    "-L 8080:x:80 -N -- D",
 	} {
 		if got := strings.Join(sshArgv(strings.Fields(in), "D"), " "); got != want {
 			t.Errorf("sshArgv(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestSSHConnectsOnlyToAUserAtHostAddress(t *testing.T) {
+	f := newFakeAPI(t)
+	d := f.deps(t).deps
+	for id, address := range map[string]string{
+		"ags-option": "-x-s3cret@ssh.bex.co",
+		"ags-host":   "ags-host@-s3cret",
+		"ags-nouser": "s3cret.bex.co",
+		"ags-words":  "ags-words@ssh.bex.co s3cret",
+	} {
+		f.script[id], f.ssh[id] = []string{stateWorking}, address
+		d.execSSH = func(args []string, _ func()) error { t.Errorf("%s: ssh ran with %q", id, args); return nil }
+		_, stderr, code := run(t, d, "ssh", id, "--", "uptime")
+		if code != 1 || !strings.Contains(stderr, f.srv.URL) || !strings.Contains(stderr, "sent an sshAddress that is not user@host") {
+			t.Errorf("%s: exit %d: %s", id, code, stderr)
+		}
+		if strings.Contains(stderr, "s3cret") {
+			t.Errorf("%s: the error quotes the address: %s", id, stderr)
+		}
+	}
+}
+
+// The user's own ssh reads sshArgv's order as the options, the destination and
+// the remote command.
+func TestSSHReadsTheDestinationAfterTheEndOfOptions(t *testing.T) {
+	ssh, err := exec.LookPath("ssh")
+	if err != nil {
+		t.Skip("no ssh on PATH")
+	}
+	args := append([]string{"-F", "/dev/null", "-G"}, sshArgv([]string{"-v", "-p", "2222", "--", "uname", "-a"}, "ags-up@ssh.bex.co")...)
+	out, err := exec.Command(ssh, args...).Output()
+	if err != nil {
+		t.Fatalf("ssh %q: %v", args, err)
+	}
+	for _, want := range []string{"user ags-up", "hostname ssh.bex.co", "port 2222"} {
+		if !slices.Contains(strings.Split(string(out), "\n"), want) {
+			t.Errorf("ssh %q did not resolve %q:\n%s", args, want, out)
 		}
 	}
 }

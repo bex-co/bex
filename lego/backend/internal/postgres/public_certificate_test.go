@@ -20,6 +20,9 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -146,6 +149,30 @@ func TestPendingPublicCertificateKeepsPrivateCAContract(t *testing.T) {
 	}
 	if !strings.Contains(ci.PSQLCommand, "sslmode=verify-full") || !strings.Contains(ci.ServerCACertificate, "BEGIN CERTIFICATE") {
 		t.Fatalf("private-CA contract incomplete: psql=%q ca=%q", ci.PSQLCommand, ci.ServerCACertificate)
+	}
+}
+
+// `bex psql` refuses a URL parameter it does not know
+// (lego/cli/internal/bridge/connection.go), and installed releases keep their
+// own list, so a new one breaks them.
+func TestExternalURLQueryIsInTheCLIContract(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "cli", "testdata", "connection-values-contract.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var contract struct {
+		ExternalConnectionString []string `json:"externalConnectionString"`
+	}
+	if err := json.Unmarshal(raw, &contract); err != nil {
+		t.Fatal(err)
+	}
+	for _, certificate := range []appv1alpha1.DatabaseExternalCertificate{
+		"", appv1alpha1.DBExternalCertificatePending, appv1alpha1.DBExternalCertificatePubliclyTrusted,
+	} {
+		db := &appv1alpha1.Database{Status: appv1alpha1.DatabaseStatus{ExternalCertificate: certificate}}
+		if form := "postgresql://app:PASSWORD@db.example.test:5432/app" + externalURLQuery(db); !slices.Contains(contract.ExternalConnectionString, form) {
+			t.Errorf("%q is not in the CLI's contract", form)
+		}
 	}
 }
 

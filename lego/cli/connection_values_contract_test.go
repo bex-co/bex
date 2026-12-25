@@ -1,0 +1,174 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package main_test
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+// The pinned upstream CLI runs psql, pgcli, ssh and valkey-cli with values the
+// API serves. These tests drive the real launcher with those programs replaced
+// by ones that record how they were run.
+
+const (
+	valueServiceID  = "srv-aaaaaaaaaaaaaaaaaaaa"
+	valueInstanceID = valueServiceID + "-x7k2p"
+	valueKeyValueID = "red-aaaaaaaaaaaaaaaaaaaa"
+)
+
+type connectionValues struct{ postgres, keyValue, ssh, shell string }
+
+func connectionValuesAPI(t *testing.T, v connectionValues) *httptest.Server {
+	t.Helper()
+	encode := func(value any) string { return mustMarshalJSON(t, value) }
+	service := encode(map[string]any{
+		"id": valueServiceID, "name": "web", "type": "web_service", "suspended": "not_suspended",
+		"createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z",
+		"serviceDetails": map[string]string{"sshAddress": v.ssh},
+	})
+	routes := map[string]string{
+		"/v1/owners":                                            `[]`,
+		"/v1/postgres/" + namedDatabaseID:                       encode(map[string]any{"id": namedDatabaseID, "name": "db", "ipAllowList": []any{}}),
+		"/v1/services/" + valueServiceID:                        service,
+		"/v1/services/" + valueServiceID + "/deploys":           `[{"cursor":"c","deploy":{"id":"dep-a","status":"live"}}]`,
+		"/v1/services/" + valueServiceID + "/ephemeral-shell":   encode(map[string]string{"id": v.shell}),
+		"/v1/postgres/" + namedDatabaseID + "/connection-info":  encode(map[string]string{"externalConnectionString": v.postgres}),
+		"/v1/key-value/" + valueKeyValueID + "/connection-info": encode(map[string]string{"cliCommand": v.keyValue}),
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		body, ok := routes[r.URL.Path]
+		if !ok {
+			// The search by name after a refused read finds nothing.
+			body = `[]`
+		}
+		_, _ = io.WriteString(w, body)
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+// recordingClients puts the programs on PATH; each writes its name, its
+// REDISCLI_AUTH and its arguments, one a line, to the returned file.
+func recordingClients(t *testing.T) (dir, record string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the recording programs are POSIX shell scripts")
+	}
+	dir, record = t.TempDir(), filepath.Join(t.TempDir(), "run")
+	for _, name := range []string{"psql", "pgcli", "ssh", "valkey-cli", "redis-cli"} {
+		script := "#!/bin/sh\n{ echo " + name + "; echo \"auth=$REDISCLI_AUTH\"; for arg in \"$@\"; do echo \"$arg\"; done; } > '" + record + "'\n"
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir, record
+}
+
+// runSession runs bex on a terminal, which pgcli and kv-cli need, or without.
+func runSession(t *testing.T, env []string, terminal bool, args ...string) string {
+	t.Helper()
+	if terminal {
+		refused := func(output string) bool { return strings.Contains(output, "so bex did not use it") }
+		_, output := runPostgresPTY(t, env, refused, args...)
+		return output
+	}
+	_, stdout, stderr := runPostgresNonTTY(t, env, args...)
+	return stdout + stderr
+}
+
+func TestSessionCommandsRunTheirProgramWithExactlyTheServedValue(t *testing.T) {
+	const (
+		url     = "postgresql://app:pw@db.example.test:15432/app?sslmode=verify-full"
+		kv      = " REDISCLI_AUTH=pw valkey-cli --user red-a -h kv.example.test -p 16379 --tls"
+		address = valueServiceID + "@ssh.example.test"
+	)
+	api := connectionValuesAPI(t, connectionValues{postgres: url, keyValue: kv, ssh: address, shell: "shl-a"})
+	dir, record := recordingClients(t)
+	for _, tc := range []struct {
+		name     string
+		terminal bool
+		args     []string
+		want     []string
+	}{
+		{"psql", false, []string{"psql", namedDatabaseID, "-c", "select 1", "-o", "text", "--", "-q"}, []string{"psql", "auth=", url, "-c", "select 1", "-q"}},
+		{"pgcli", true, []string{"pgcli", namedDatabaseID, "--", "-q"}, []string{"pgcli", "auth=", url, "-q"}},
+		{"kv-cli", true, []string{"kv-cli", valueKeyValueID, "--", "--raw"}, []string{"valkey-cli", "auth=pw", "--user", "red-a", "-h", "kv.example.test", "-p", "16379", "--tls", "--raw"}},
+		{"ssh", false, []string{"ssh", valueServiceID, "-o", "text", "--", "-v", "uptime"}, []string{"ssh", "auth=", address, "-v", "uptime"}},
+		{"ssh instance", false, []string{"ssh", valueInstanceID, "-o", "text"}, []string{"ssh", "auth=", valueInstanceID + "@ssh.example.test"}},
+		{"ssh ephemeral", false, []string{"ssh", valueServiceID, "--ephemeral", "-o", "text"}, []string{"ssh", "auth=", "shl-a." + address}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_ = os.Remove(record)
+			env := isolatedPostgresEnv(api, dir, t.TempDir(), t.TempDir(), t.TempDir(), "BEX_WORKSPACE="+namedWorkspaceID)
+			output := runSession(t, env, tc.terminal, tc.args...)
+			got, err := os.ReadFile(record)
+			if err != nil {
+				t.Fatalf("no program ran:\n%s", output)
+			}
+			if want := strings.Join(tc.want, "\n") + "\n"; string(got) != want {
+				t.Errorf("ran\n%swant\n%s", got, want)
+			}
+		})
+	}
+}
+
+func TestSessionCommandsRunNothingWithAValueOfAnotherShape(t *testing.T) {
+	const secret = "s3cretvalue"
+	api := connectionValuesAPI(t, connectionValues{
+		postgres: "--" + secret,
+		keyValue: "REDISCLI_AUTH=" + secret + " OTHER=1 valkey-cli -h h",
+		ssh:      "-" + secret + "@h",
+	})
+	shells := connectionValuesAPI(t, connectionValues{ssh: valueServiceID + "@h", shell: "-" + secret})
+	dir, record := recordingClients(t)
+	for _, tc := range []struct {
+		name     string
+		terminal bool
+		api      *httptest.Server
+		field    string
+		args     []string
+	}{
+		{"psql", false, api, "externalConnectionString", []string{"psql", namedDatabaseID, "-c", "select 1", "-o", "text"}},
+		{"pgcli", true, api, "externalConnectionString", []string{"pgcli", namedDatabaseID}},
+		{"kv-cli", true, api, "cliCommand", []string{"kv-cli", valueKeyValueID}},
+		{"ssh", false, api, "sshAddress", []string{"ssh", valueServiceID, "-o", "text", "--", "uptime"}},
+		{"ssh ephemeral", false, shells, "id", []string{"ssh", valueServiceID, "--ephemeral", "-o", "text"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := isolatedPostgresEnv(tc.api, dir, t.TempDir(), t.TempDir(), t.TempDir(), "BEX_WORKSPACE="+namedWorkspaceID)
+			output := runSession(t, env, tc.terminal, tc.args...)
+			if ran, err := os.ReadFile(record); err == nil {
+				t.Fatalf("a program ran:\n%s", ran)
+			}
+			host := strings.TrimPrefix(tc.api.URL, "http://")
+			if !strings.Contains(output, host+" sent a") || !strings.Contains(output, tc.field+" that is not ") {
+				t.Errorf("the message does not name %s and %s:\n%s", host, tc.field, output)
+			}
+			if strings.Contains(output, secret) {
+				t.Errorf("the message quotes the value:\n%s", output)
+			}
+		})
+	}
+}

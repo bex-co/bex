@@ -21,12 +21,14 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/bex-co/bex/lego/cli/internal/bridge"
 	"github.com/bex-co/bex/lego/cli/internal/desktop"
 	"github.com/bex-co/bex/lego/cli/internal/telemetry"
 )
@@ -77,6 +79,9 @@ func sandboxAddress(ctx context.Context, a *api, id string) (string, error) {
 	if s.SSHAddress == "" {
 		return "", desktop.NoSSHAddress(id, s.Phase, s.ArchivedAt != nil)
 	}
+	if err := bridge.CheckSSHAddress(a.server, s.SSHAddress); err != nil {
+		return "", err
+	}
 	return s.SSHAddress, nil
 }
 
@@ -97,9 +102,9 @@ func execSystemSSH(args []string, beforeExec func()) error {
 // sshValueOptions are ssh's options that take a value (ssh(1)).
 const sshValueOptions = "BbcDEeFIiJLlmOoPpQRSWw"
 
-// sshArgv places dest where ssh expects it, `ssh [options] destination
+// sshArgv places dest where ssh expects it, `ssh [options] -- destination
 // [command]`: after the leading options (and their values), before a remote
-// command.
+// command. The `--` ends the options, so ssh reads dest only as a destination.
 func sshArgv(passthrough []string, dest string) []string {
 	i := 0
 	for i < len(passthrough) {
@@ -112,6 +117,10 @@ func sshArgv(passthrough []string, dest string) []string {
 			i++ // the option's value
 		}
 	}
-	argv := append(append([]string{}, passthrough[:i]...), dest)
-	return append(argv, passthrough[i:]...)
+	argv := append(slices.Clone(passthrough[:i]), "--", dest)
+	command := passthrough[i:]
+	if len(command) > 0 && command[0] == "--" {
+		command = command[1:] // the user's own end of options
+	}
+	return append(argv, command...)
 }

@@ -186,7 +186,7 @@ func TestBexAgentSSHLaunchEmitsExactlyOneEvent(t *testing.T) {
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("bex agent ssh: %v\n%s", err, output)
 	}
-	if got, want := launchedWith(t, argsFile), "-p 2222 "+contractSandbox+" contract-remote-command"; got != want {
+	if got, want := launchedWith(t, argsFile), "-p 2222 -- "+contractSandbox+" contract-remote-command"; got != want {
 		t.Errorf("ssh ran with %q, want %q", got, want)
 	}
 	assertOneLaunchEvent(t, stub, "bex agent ssh", contractSession, "contract-remote-command")

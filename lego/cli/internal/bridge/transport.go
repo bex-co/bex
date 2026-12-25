@@ -1,12 +1,14 @@
 package bridge
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/render-oss/cli/pkg/cfg"
 	"github.com/render-oss/cli/pkg/config"
@@ -27,7 +29,8 @@ const VersionHeader = "X-Bex-CLI-Version"
 const WorkspaceHeader = "X-Bex-Workspace"
 
 // InstallControlPlaneHeaders adds launcher identity and service workspace scope
-// to requests sent to the configured control plane.
+// to requests sent to the configured control plane, and checks the connection
+// values in its answers (connection.go).
 //
 // It wraps http.DefaultTransport rather than any specific client because the
 // upstream CLI builds its API client as &http.Client{} with a nil Transport
@@ -37,12 +40,9 @@ const WorkspaceHeader = "X-Bex-Workspace"
 // default is therefore the one seam that covers both without forking upstream
 // or reaching into its client construction.
 //
-// Calling it more than once installs a single wrapper; an empty version
-// installs nothing.
+// Calling it more than once installs a single wrapper; an empty version sends
+// no VersionHeader.
 func InstallControlPlaneHeaders(version string) {
-	if version == "" {
-		return
-	}
 	if _, already := http.DefaultTransport.(*controlPlaneTransport); already {
 		return
 	}
@@ -63,6 +63,10 @@ type controlPlaneTransport struct {
 	// blocked is the unresolved workspace name barred from ownerId,
 	// /owners/{id} paths, and X-Bex-Workspace (see blockedOwner); nil bars nothing.
 	blocked func() blockedOwnerInfo
+	// refused is why the last refused answer was refused (checked). A search by
+	// name then gets that reason too: upstream follows a failed read by ID with
+	// one, and its "not found" would replace the reason.
+	refused atomic.Pointer[string]
 }
 
 // RoundTrip adds the header only for the control plane. A request to any other
@@ -74,6 +78,53 @@ func (t *controlPlaneTransport) RoundTrip(req *http.Request) (*http.Response, er
 	if isUpstreamReleaseCheck(req.URL) {
 		return upstreamReleaseCheckRefusal(req), nil
 	}
+	asked := originalRequest(req)
+	if _, ok := t.hosts()[asked.URL.Host]; !ok {
+		return t.forward(req)
+	}
+	if reason := t.refused.Load(); reason != nil && asked.URL.Query().Has("name") {
+		return refusal(req, *reason), nil
+	}
+	resp, err := t.forward(req)
+	if err != nil {
+		return nil, err
+	}
+	return t.checked(asked, resp)
+}
+
+// originalRequest is the request the caller made: req, or the one whose
+// redirects led to it.
+func originalRequest(req *http.Request) *http.Request {
+	for req.Response != nil && req.Response.Request != nil {
+		req = req.Response.Request
+	}
+	return req
+}
+
+// checked returns resp unless the answer to asked holds a connection value of
+// the wrong shape.
+func (t *controlPlaneTransport) checked(asked *http.Request, resp *http.Response) (*http.Response, error) {
+	check := connectionCheck(asked.URL)
+	if check == nil || resp.StatusCode/100 != 2 {
+		return resp, nil
+	}
+	body, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil {
+		return nil, err
+	}
+	if err := check(asked.URL.Host, body); err != nil {
+		reason := err.Error()
+		t.refused.Store(&reason)
+		return refusal(asked, reason), nil
+	}
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	return resp, nil
+}
+
+// forward sends req on, with the launcher's headers when it goes to the control
+// plane; a redirect can leave it.
+func (t *controlPlaneTransport) forward(req *http.Request) (*http.Response, error) {
 	if _, ok := t.hosts()[req.URL.Host]; !ok {
 		return t.base.RoundTrip(req)
 	}
@@ -89,7 +140,9 @@ func (t *controlPlaneTransport) RoundTrip(req *http.Request) (*http.Response, er
 	// RoundTrip must not modify the request it is given, so the header goes on
 	// a clone (http.RoundTripper contract).
 	clone := req.Clone(req.Context())
-	clone.Header.Set(VersionHeader, t.version)
+	if t.version != "" {
+		clone.Header.Set(VersionHeader, t.version)
+	}
 	// Read the selection fresh: an interactive command may change workspaces
 	// after an earlier request. Other API paths do not consume this header.
 	if t.workspace != nil && strings.HasPrefix(req.URL.Path, "/v1/services/") {
@@ -129,11 +182,17 @@ func blockedOwnerRefusal(req *http.Request, barred blockedOwnerInfo) *http.Respo
 	if reason == "" {
 		reason = bexWorkspace + `: no workspace named "` + barred.name + `"; run ` + "`bex workspaces`" + ` to list yours`
 	}
+	return refusal(req, reason)
+}
+
+// refusal answers req locally with reason. The status line carries it too,
+// because some upstream reads print only that.
+func refusal(req *http.Request, reason string) *http.Response {
 	msg, _ := json.Marshal(map[string]string{
 		"message": reason,
 	})
 	return &http.Response{
-		Status:        "400 Bad Request",
+		Status:        "400 " + reason,
 		StatusCode:    http.StatusBadRequest,
 		Proto:         "HTTP/1.1",
 		ProtoMajor:    1,
