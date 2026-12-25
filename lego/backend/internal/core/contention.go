@@ -17,6 +17,7 @@ limitations under the License.
 package core
 
 import (
+	"cmp"
 	"context"
 	"math/rand/v2"
 	"time"
@@ -30,17 +31,20 @@ import (
 // loss the next try waits a random time, up to a limit that doubles with each
 // loss. The zero value is ready to use, for one write.
 type Contention struct {
+	// Bound is how long the write keeps trying after its first loss, when a try
+	// takes long enough that ContentionBound, the default, lets too few win.
+	Bound  time.Duration
 	losses int
-	until  time.Time // ContentionBound after the first loss
+	until  time.Time // the bound after the first loss
 }
 
 const (
 	contentionFirstWait = 50 * time.Millisecond
 	contentionMaxWait   = 500 * time.Millisecond
 
-	// ContentionBound is how long a write keeps trying after its first loss, so
-	// one that never wins still ends. 20 writers at once are done in about two
-	// seconds when a try takes 100 ms.
+	// ContentionBound is how long a write keeps trying after its first loss,
+	// unless it sets its own bound, so one that never wins still ends. 20
+	// writers at once are done in about two seconds when a try takes 100 ms.
 	ContentionBound = 5 * time.Second
 	// contentionMinTries is how many tries a write gets when each takes so long
 	// that the bound allows fewer.
@@ -52,7 +56,7 @@ const (
 // ends first.
 func (c *Contention) Wait(ctx context.Context, outlasted error) error {
 	if c.losses == 0 {
-		c.until = time.Now().Add(ContentionBound)
+		c.until = time.Now().Add(cmp.Or(c.Bound, ContentionBound))
 	}
 	wait := rand.N(min(contentionFirstWait<<min(c.losses, 10), contentionMaxWait))
 	c.losses++

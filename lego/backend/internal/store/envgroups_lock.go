@@ -63,6 +63,8 @@ func (s *PGStore) envGroupQuery(ctx context.Context) envGroupQuerier {
 // lock with its session cannot write the row.
 // Statements commit individually: a crash must retain the busy claim and op.
 // The callback must not use the supplied context concurrently or retain it.
+// A lock another call holds answers ErrEnvGroupLocked at once, before fn runs:
+// waiting here would keep one of the few connections request locks may open.
 func (s *PGStore) WithEnvGroupContentLock(ctx context.Context, id string, fn func(context.Context) error) error {
 	return s.withEnvGroupContentLock(ctx, id, false, fn)
 }
@@ -70,9 +72,10 @@ func (s *PGStore) WithEnvGroupContentLock(ctx context.Context, id string, fn fun
 // WithEnvGroupContentReadLock acquires a non-blocking shared session advisory
 // lock on the group's content key so concurrent readers and link preflight
 // checks overlap while staying mutually exclusive with writers, recoverers, and
-// deletes. Re-entering on a context that already holds an exclusive or shared
-// lock for the same group passes through; requesting an exclusive lock while
-// holding a shared lock fails closed with ErrEnvGroupChanged.
+// deletes, whose hold answers ErrEnvGroupLocked. Re-entering on a context that
+// already holds an exclusive or shared lock for the same group passes through;
+// requesting an exclusive lock while holding a shared lock fails closed with
+// ErrEnvGroupChanged, which no second try would change.
 func (s *PGStore) WithEnvGroupContentReadLock(ctx context.Context, id string, fn func(context.Context) error) error {
 	return s.withEnvGroupContentLock(ctx, id, true, fn)
 }
@@ -115,7 +118,7 @@ func (session *envGroupSession) withLock(ctx context.Context, id string, shared 
 		return err
 	}
 	if !locked {
-		return ErrEnvGroupChanged
+		return ErrEnvGroupLocked
 	}
 	session.held[id] = mode
 	defer func() {

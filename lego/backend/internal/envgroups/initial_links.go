@@ -223,7 +223,7 @@ func (s *Service) validateInitialGroup(ctx context.Context, g store.EnvGroup, se
 	if err != nil {
 		return err
 	}
-	return s.withGroupContentRead(ctx, g.ID, func(_ context.Context, fresh store.EnvGroup) error {
+	return s.withGroupContentRead(ctx, g.ID, groupWritesInProgress(), s.authorizeGroupSensitiveFresh, func(_ context.Context, fresh store.EnvGroup) error {
 		return validateGroupServiceEnvironment(fresh.EnvironmentID, service, serviceEnv)
 	})
 }

@@ -46,10 +46,6 @@ type GroupStore interface {
 	ReleaseEnvGroupContent(ctx context.Context, id string, expectedVersion int64, rel store.EnvGroupRelease) error
 }
 
-// metaCASRetries bounds how often a metadata write re-reads after losing a
-// compare-and-set to a concurrent writer.
-const metaCASRetries = 3
-
 // errMetaUnchanged lets a mutateGroup callback say the current row already
 // satisfies the request, so nothing is written.
 var errMetaUnchanged = errors.New("env group metadata unchanged")
@@ -105,14 +101,15 @@ func (s *Service) readGroup(ctx context.Context, gid string) (store.EnvGroup, er
 
 // mutateGroup re-reads the group, applies mutate to its metadata, and writes
 // it back only if no other writer changed the row in between, re-reading after
-// a lost race. mutate may return errMetaUnchanged (nothing to write) or a
-// refusal. A missing group is errGroupNotFound; a taken name is
-// ENV_GROUP_NAME_EXISTS.
+// a lost race as core.Contention paces it. mutate may return errMetaUnchanged
+// (nothing to write) or a refusal. A missing group is errGroupNotFound; a taken
+// name is ENV_GROUP_NAME_EXISTS.
 func (s *Service) mutateGroup(ctx context.Context, gid string, mutate func(cur *store.EnvGroup) error) (store.EnvGroup, error) {
 	if err := s.requireGroups(); err != nil {
 		return store.EnvGroup{}, err
 	}
-	for range metaCASRetries + 1 {
+	var tries core.Contention
+	for {
 		cur, err := s.Groups.GetEnvGroup(ctx, gid)
 		if err != nil {
 			return store.EnvGroup{}, groupErr(err)
@@ -127,6 +124,9 @@ func (s *Service) mutateGroup(ctx context.Context, gid string, mutate func(cur *
 		updated, err := s.Groups.UpdateEnvGroupMeta(ctx, next)
 		switch {
 		case errors.Is(err, store.ErrEnvGroupChanged):
+			if err := tries.Wait(ctx, groupWritesInProgress()); err != nil {
+				return store.EnvGroup{}, err
+			}
 			continue
 		case errors.Is(err, store.ErrEnvGroupNameTaken):
 			return store.EnvGroup{}, envGroupNameExists(next.Name, next.TenantID)
@@ -135,7 +135,6 @@ func (s *Service) mutateGroup(ctx context.Context, gid string, mutate func(cur *
 		}
 		return updated, nil
 	}
-	return store.EnvGroup{}, envGroupMetadataConflict()
 }
 
 // timestamp renders a stored time the way every surface has shown group

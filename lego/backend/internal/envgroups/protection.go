@@ -46,6 +46,11 @@ func (s *Service) requireGroupAdmin(ctx context.Context, g store.EnvGroup, verb 
 	return s.requireEnvironmentAdmin(ctx, g.TenantID, g.EnvironmentID, verb)
 }
 
+// requireValuesAdmin is requireGroupAdmin for the group's variables and files.
+func (s *Service) requireValuesAdmin(ctx context.Context, g store.EnvGroup) error {
+	return s.requireGroupAdmin(ctx, g, core.VerbEnvironmentVariables)
+}
+
 // forEachLinkedServiceEnv visits each distinct non-empty environment (other
 // than g.EnvironmentID) of live services linked to g. Already-deleted services
 // are skipped, and returning a non-nil error stops iteration immediately.

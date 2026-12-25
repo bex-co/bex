@@ -166,10 +166,7 @@ func (s *Service) revealGroups(ctx context.Context, groups []renderEnvGroup, rea
 		if err != nil {
 			return nil, err
 		}
-		if err := s.authorizeGroupSensitiveFresh(ctx, g); err != nil {
-			return nil, err
-		}
-		if err := s.requireGroupAdmin(ctx, g, core.VerbEnvironmentVariables); err != nil {
+		if err := s.authorizeReveal(ctx, g); err != nil {
 			return nil, err
 		}
 		var contents groupContents
@@ -178,7 +175,11 @@ func (s *Service) revealGroups(ctx context.Context, groups []renderEnvGroup, rea
 			// them directly instead of re-reading a store whose read may lag
 			// or fail in the window right after the write.
 			contents = *group.writtenContents
-		} else if err := s.withGroupContentRead(ctx, group.ID, func(ctx context.Context, g store.EnvGroup) error {
+		} else if err := s.withGroupContentRead(ctx, group.ID, groupBeingChanged(), s.authorizeReveal, func(ctx context.Context, g store.EnvGroup) error {
+			// The names come from the row the values are read under: group may
+			// have been read during a save, whose row shows none, or before one
+			// that changed them.
+			group.EnvGroupView = viewOf(g)
 			var err error
 			contents, err = s.readGroupContents(ctx, g)
 			// A group with nothing saved yet has no maps: it reveals as empty.

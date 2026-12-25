@@ -72,7 +72,7 @@ func mapsEqual(a, b map[string]string) bool {
 // recover runs recovery on the group's current row.
 func recoverGroup(t *testing.T, svc *Service, gid string) error {
 	t.Helper()
-	return svc.withGroupContent(testCtx(), gid, func(context.Context, store.EnvGroup) error { return nil })
+	return svc.withGroupContent(testCtx(), gid, nil, func(context.Context, store.EnvGroup) error { return nil })
 }
 
 // opMapsLeft counts the recovery maps still stored for opID.

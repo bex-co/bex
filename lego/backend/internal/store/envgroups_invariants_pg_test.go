@@ -85,8 +85,8 @@ func TestEnvGroupContentLockRejectsSameGroupAndAllowsDifferentGroups(t *testing.
 		if err := st.WithEnvGroupContentLock(ctx, "evg-first", func(context.Context) error {
 			t.Fatal("a second replica entered the same group's lock")
 			return nil
-		}); !errors.Is(err, ErrEnvGroupChanged) {
-			t.Fatalf("same-group contender = %v, want ErrEnvGroupChanged", err)
+		}); !errors.Is(err, ErrEnvGroupLocked) {
+			t.Fatalf("same-group contender = %v, want ErrEnvGroupLocked", err)
 		}
 		if err := st.WithEnvGroupContentLock(ctx, "evg-second", func(context.Context) error { return nil }); err != nil {
 			t.Fatalf("different-group contender = %v", err)
@@ -204,8 +204,8 @@ func TestEnvGroupContentReadLockAllowsConcurrentReadersAndExcludesWriters(t *tes
 	if err := st.WithEnvGroupContentLock(ctx, gid, func(context.Context) error {
 		t.Fatal("exclusive writer entered while two shared readers held the group")
 		return nil
-	}); !errors.Is(err, ErrEnvGroupChanged) {
-		t.Fatalf("exclusive contender while two readers hold lock = %v, want ErrEnvGroupChanged", err)
+	}); !errors.Is(err, ErrEnvGroupLocked) {
+		t.Fatalf("exclusive contender while two readers hold lock = %v, want ErrEnvGroupLocked", err)
 	}
 	if err := st.WithEnvGroupContentLock(ctx, "evg-shared-other", func(context.Context) error { return nil }); err != nil {
 		t.Fatalf("exclusive lock on different group = %v", err)
@@ -219,8 +219,8 @@ func TestEnvGroupContentReadLockAllowsConcurrentReadersAndExcludesWriters(t *tes
 	if err := st.WithEnvGroupContentLock(ctx, gid, func(context.Context) error {
 		t.Fatal("exclusive writer entered while second shared reader still held the group")
 		return nil
-	}); !errors.Is(err, ErrEnvGroupChanged) {
-		t.Fatalf("exclusive contender while second reader holds lock = %v, want ErrEnvGroupChanged", err)
+	}); !errors.Is(err, ErrEnvGroupLocked) {
+		t.Fatalf("exclusive contender while second reader holds lock = %v, want ErrEnvGroupLocked", err)
 	}
 
 	close(release[1])
@@ -233,8 +233,8 @@ func TestEnvGroupContentReadLockAllowsConcurrentReadersAndExcludesWriters(t *tes
 		if err := st.WithEnvGroupContentReadLock(ctx, gid, func(context.Context) error {
 			t.Fatal("shared reader entered while exclusive writer held the group")
 			return nil
-		}); !errors.Is(err, ErrEnvGroupChanged) {
-			t.Fatalf("shared contender while exclusive holds lock = %v, want ErrEnvGroupChanged", err)
+		}); !errors.Is(err, ErrEnvGroupLocked) {
+			t.Fatalf("shared contender while exclusive holds lock = %v, want ErrEnvGroupLocked", err)
 		}
 		if err := st.WithEnvGroupContentReadLock(ctx, "evg-shared-other", func(context.Context) error { return nil }); err != nil {
 			t.Fatalf("shared lock on different group = %v", err)
@@ -264,8 +264,8 @@ func TestEnvGroupContentReadLockReentrancyAndNoUpgrade(t *testing.T) {
 			return err
 		}
 		// Outer shared lock must still be held after inner pass-through returns.
-		if err := st.WithEnvGroupContentLock(ctx, "evg-reenter", func(context.Context) error { return nil }); !errors.Is(err, ErrEnvGroupChanged) {
-			t.Fatalf("exclusive lock after nested Shared-in-Shared = %v, want ErrEnvGroupChanged", err)
+		if err := st.WithEnvGroupContentLock(ctx, "evg-reenter", func(context.Context) error { return nil }); !errors.Is(err, ErrEnvGroupLocked) {
+			t.Fatalf("exclusive lock after nested Shared-in-Shared = %v, want ErrEnvGroupLocked", err)
 		}
 		// In-place Exclusive-in-Shared on the same group must fail closed immediately.
 		if err := st.WithEnvGroupContentLock(readCtx, "evg-reenter", func(context.Context) error {
@@ -279,8 +279,8 @@ func TestEnvGroupContentReadLockReentrancyAndNoUpgrade(t *testing.T) {
 			t.Fatalf("Exclusive on different group inside Shared = %v", err)
 		}
 		// Outer shared lock must still be held after failed upgrade attempt.
-		if err := st.WithEnvGroupContentLock(ctx, "evg-reenter", func(context.Context) error { return nil }); !errors.Is(err, ErrEnvGroupChanged) {
-			t.Fatalf("outer shared lock lost after failed Exclusive-in-Shared = %v, want ErrEnvGroupChanged", err)
+		if err := st.WithEnvGroupContentLock(ctx, "evg-reenter", func(context.Context) error { return nil }); !errors.Is(err, ErrEnvGroupLocked) {
+			t.Fatalf("outer shared lock lost after failed Exclusive-in-Shared = %v, want ErrEnvGroupLocked", err)
 		}
 		return nil
 	}); err != nil {

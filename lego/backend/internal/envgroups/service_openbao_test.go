@@ -24,15 +24,15 @@ package envgroups
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
@@ -51,7 +51,7 @@ func realStores(t *testing.T) (core.SecretKV, *store.PGStore) {
 	if err := store.Migrate(uri); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	pool, err := pgxpool.New(context.Background(), uri)
+	pool, err := store.NewControlPlanePool(context.Background(), uri, store.APIPoolConns)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +232,7 @@ func TestServiceConcurrentRESTLinksAndReadsAgainstRealOpenBaoAndPostgres(t *test
 		t.Fatalf("real OpenBao /env read arrivals = %d, want 2", got)
 	}
 
-	// While a real Postgres shared read holds the advisory lock, a concurrent writer still conflicts.
+	// A writer waits while a real Postgres shared read holds the advisory lock.
 	entered, release := make(chan struct{}), make(chan struct{})
 	releaseOnce := sync.OnceFunc(func() { close(release) })
 	defer releaseOnce()
@@ -245,10 +245,94 @@ func TestServiceConcurrentRESTLinksAndReadsAgainstRealOpenBaoAndPostgres(t *test
 		})
 	}()
 	<-entered
-	_, err = newSvc(kv).SetEnvGroupVar(sctx, created.ID, "TOKEN", "blocked")
-	assertCodedError(t, err, "ENV_GROUP_REVISION_CONFLICT")
-	releaseOnce()
+	var released atomic.Bool
+	time.AfterFunc(300*time.Millisecond, func() {
+		released.Store(true)
+		releaseOnce()
+	})
+	if _, err := newSvc(kv).SetEnvGroupVar(sctx, created.ID, "TOKEN", "waited"); err != nil || !released.Load() {
+		t.Fatalf("write during a real shared read = %v (read released: %v), want it saved after the read", err, released.Load())
+	}
 	if err := <-readDone; err != nil {
 		t.Fatalf("real shared read lock = %v", err)
+	}
+}
+
+// w34-routine/601 against Postgres's own refusal of a held lock: 20 writes at
+// once that each name their own variable, then file, and the calls that start
+// among them.
+func TestCallsAtOnceOfOneGroupAgainstRealOpenBaoAndPostgres(t *testing.T) {
+	kv, pg := realStores(t)
+	ctx := context.Background()
+	tenant, err := pg.CreateTenant(ctx, "envgroups-parallel-"+time.Now().Format("150405.000000000"), store.PlanHobby)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pg.DeleteTenant(context.Background(), tenant.ID) })
+	base := &core.Base{Namespace: "default", Workspace: coretest.Workspaces{tenant.ID}}
+	web := ownedApp("web", tenant.ID)
+	web.Namespace = base.AppNamespace(tenant.ID)
+	base.Client = fakeClient(web)
+	svc := &Service{Base: base, Store: kv, Groups: pg}
+	sctx := core.WithWorkspace(tctx(t), tenant.ID)
+	g, err := svc.CreateEnvGroup(sctx, CreateEnvGroupRequest{Name: "parallel", EnvVars: []CreateEnvVarInput{{Key: "KEPT", Value: "kept"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const writers = 20
+	for kind, set := range map[string]func(name string) error{
+		"variable": func(name string) error {
+			_, err := svc.SetEnvGroupVar(sctx, g.ID, name, "saved")
+			return err
+		},
+		"file": func(name string) error {
+			_, err := svc.SetEnvGroupFile(sctx, g.ID, name, "saved")
+			return err
+		},
+	} {
+		calls := []func() error{
+			func() error {
+				v, err := svc.GetEnvGroupVar(sctx, g.ID, "KEPT")
+				if err == nil && v.Value != "kept" {
+					err = fmt.Errorf("revealed %q", v.Value)
+				}
+				return err
+			},
+			func() error {
+				_, err := svc.LinkService(sctx, g.ID, "web", DeployModeNoDeploy)
+				return err
+			},
+			func() error {
+				owed, err := GroupWritesOwed(svc)(sctx, "parallel", map[string]string{"KEPT": "kept"}, nil)
+				if owed {
+					err = errors.New("the plan owes a variable the group holds")
+				}
+				return err
+			},
+		}
+		for i := range writers {
+			calls = append(calls, func() error { return set(fmt.Sprintf("NAME_%02d", i)) })
+		}
+		errs := make([]error, len(calls))
+		var wg sync.WaitGroup
+		for i, call := range calls {
+			wg.Go(func() { errs[i] = call() })
+		}
+		wg.Wait()
+		if err := errors.Join(errs...); err != nil {
+			t.Fatalf("%s: a call was refused:\n%v", kind, err)
+		}
+	}
+	row, err := pg.GetEnvGroup(ctx, g.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	contents, err := svc.readGroupContents(sctx, row)
+	if err != nil || len(contents.env) != writers+1 || len(contents.files) != writers ||
+		!slices.Equal(row.EnvKeys, core.SortedKeys(contents.env)) || !slices.Equal(row.FileNames, core.SortedKeys(contents.files)) {
+		t.Fatalf("stored %v, %v; row lists %v and %v, want %d variables and %d files", contents, err, row.EnvKeys, row.FileNames, writers+1, writers)
+	}
+	if !slices.Equal(row.ServiceLinks, []string{"web"}) {
+		t.Fatalf("links = %v, want [web]", row.ServiceLinks)
 	}
 }

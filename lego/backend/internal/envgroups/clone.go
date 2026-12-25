@@ -49,12 +49,9 @@ func (s *Service) CloneEnvGroup(ctx context.Context, sourceID string, req CloneE
 	if err != nil {
 		return EnvGroupView{}, err
 	}
-	if err := s.authorizeGroupSensitiveFresh(ctx, source); err != nil {
-		return EnvGroupView{}, err
-	}
 	// A clone copies every value of the source: in a protected environment
 	// only an Admin reads them (w4/m594).
-	if err := s.requireGroupAdmin(ctx, source, core.VerbEnvironmentVariables); err != nil {
+	if err := s.authorizeReveal(ctx, source); err != nil {
 		return EnvGroupView{}, err
 	}
 	targetCtx := core.WithWorkspace(ctx, req.OwnerID)
@@ -62,7 +59,7 @@ func (s *Service) CloneEnvGroup(ctx context.Context, sourceID string, req CloneE
 		return EnvGroupView{}, err
 	}
 	var env, files map[string]string
-	err = s.withGroupContent(ctx, sourceID, func(ctx context.Context, source store.EnvGroup) error {
+	err = s.withGroupContent(ctx, sourceID, s.authorizeReveal, func(ctx context.Context, source store.EnvGroup) error {
 		opID, err := newGroupOpID()
 		if err != nil {
 			return core.ErrSecretsUnavailable

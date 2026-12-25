@@ -27,8 +27,7 @@ import (
 var errOutlasted = errors.New("outlasted")
 
 // lose loses every try of one write, each taking try, until it is ended.
-func lose(ctx context.Context, try time.Duration) (tries int, took time.Duration, err error) {
-	var c Contention
+func lose(ctx context.Context, c Contention, try time.Duration) (tries int, took time.Duration, err error) {
 	began := time.Now()
 	for err == nil {
 		tries++
@@ -40,21 +39,25 @@ func lose(ctx context.Context, try time.Duration) (tries int, took time.Duration
 
 func TestContentionEndsAWriteThatNeverWins(t *testing.T) {
 	for name, tc := range map[string]struct {
-		try  time.Duration
-		most time.Duration
+		bound time.Duration
+		try   time.Duration
+		least time.Duration
+		most  time.Duration
 	}{
-		"quick tries end within the bound": {try: 10 * time.Millisecond, most: 10*time.Millisecond + ContentionBound},
+		// The bound starts after the first try and may end just before the last.
+		"quick tries end within the bound": {try: 10 * time.Millisecond, most: 2*10*time.Millisecond + ContentionBound},
+		"a bound of the write's own":       {bound: 20 * time.Second, try: 10 * time.Millisecond, least: 19 * time.Second, most: 2*10*time.Millisecond + 20*time.Second},
 		// Each of the four waits between five tries is under its limit.
 		"slow tries still get five": {try: 3 * time.Second, most: 5*3*time.Second + 750*time.Millisecond},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				tries, took, err := lose(t.Context(), tc.try)
+				tries, took, err := lose(t.Context(), Contention{Bound: tc.bound}, tc.try)
 				if !errors.Is(err, errOutlasted) {
 					t.Fatalf("err = %v, want the caller's refusal", err)
 				}
-				if tries < contentionMinTries || took > tc.most {
-					t.Fatalf("%d tries in %s, want at least %d in at most %s", tries, took, contentionMinTries, tc.most)
+				if tries < contentionMinTries || took < tc.least || took > tc.most {
+					t.Fatalf("%d tries in %s, want at least %d in %s to %s", tries, took, contentionMinTries, tc.least, tc.most)
 				}
 			})
 		})
@@ -65,7 +68,7 @@ func TestContentionEndsWithItsRequest(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
-		_, took, err := lose(ctx, 0)
+		_, took, err := lose(ctx, Contention{}, 0)
 		if !errors.Is(err, context.DeadlineExceeded) || took != time.Second {
 			t.Fatalf("err = %v after %s, want the request's deadline at 1s", err, took)
 		}

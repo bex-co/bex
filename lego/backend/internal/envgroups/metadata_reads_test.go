@@ -18,7 +18,6 @@ package envgroups
 
 import (
 	"context"
-	"errors"
 	"reflect"
 	"slices"
 	"sync"
@@ -81,6 +80,9 @@ func TestEnvGroupMetadataReadsNeverTouchOpenBaoInAnyContentState(t *testing.T) {
 	for _, state := range states {
 		t.Run(state.name, func(t *testing.T) {
 			for _, read := range []string{"get", "list", "membership", "blueprint names", "blueprint ids", "blueprint export"} {
+				if read == "blueprint export" && state.state == store.EnvGroupBusy && state.lease < 0 {
+					continue // it finishes the save first: TestAnExportFinishesASaveThatWasCutShort
+				}
 				t.Run(read, func(t *testing.T) {
 					kv := &observedGroupKV{fakeStore: newFakeStore()}
 					svc := newService(kv)
@@ -132,19 +134,18 @@ func TestEnvGroupMetadataReadsNeverTouchOpenBaoInAnyContentState(t *testing.T) {
 						}
 					case "blueprint export":
 						name, keys, err := svc.ExportEnvGroup(ctx, row.ID)
-						if state.state == store.EnvGroupIdle {
+						switch state.state {
+						case store.EnvGroupIdle:
 							if err != nil || name != row.Name || !slices.Equal(keys, row.EnvKeys) {
 								t.Fatalf("export = %q, %v, %v", name, keys, err)
 							}
-						} else {
-							code := "ENV_GROUP_REVISION_CONFLICT"
-							if state.state == store.EnvGroupRepairRequired {
-								code = "ENV_GROUP_RESTORATION_FAILED"
-							}
-							var coded *core.CodedError
-							if !errors.As(err, &coded) || coded.Code != code || name != "" || keys != nil {
-								t.Fatalf("unavailable export = %q, %v, %v; want %s without an incomplete declaration", name, keys, err, code)
-							}
+						case store.EnvGroupBusy:
+							assertRefusal(t, err, groupBeingChanged())
+						default:
+							assertCodedError(t, err, "ENV_GROUP_RESTORATION_FAILED")
+						}
+						if err != nil && (name != "" || keys != nil) {
+							t.Fatalf("unavailable export = %q, %v; want no incomplete declaration", name, keys)
 						}
 					}
 					if view.ID != "" {

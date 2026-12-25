@@ -62,10 +62,11 @@ func TestValueConsumersRefuseAnActiveGroupSaveBeforeReadingOrLinking(t *testing.
 			case "blueprint apply":
 				_, err = svc.ApplyEnvGroup(ctx, "shared", map[string]string{"TOKEN": "new"}, nil)
 			}
-			var coded *core.CodedError
-			if !errors.As(err, &coded) || coded.Code != "ENV_GROUP_REVISION_CONFLICT" {
-				t.Fatalf("consumer = %v, want ENV_GROUP_REVISION_CONFLICT", err)
+			want := groupWritesInProgress()
+			if strings.HasSuffix(consumer, "reveal") {
+				want = groupBeingChanged()
 			}
+			assertRefusal(t, err, want)
 			if len(kv.calls) != 0 {
 				t.Fatalf("active save's values were touched: %v", kv.calls)
 			}

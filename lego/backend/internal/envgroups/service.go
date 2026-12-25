@@ -119,6 +119,8 @@ type Service struct {
 	// another API instance may reclaim it from durable recovery evidence
 	// (w4/m98). Zero uses defaultEnvGroupOpLease.
 	OpLease time.Duration
+	// lockQueue orders this process's calls that wait for a group's content lock.
+	lockQueue lockQueue
 }
 
 // EnvVarView is a group env var ({key, value}); value is empty in list/get
@@ -476,14 +478,21 @@ func (s *Service) ExportEnvGroup(ctx context.Context, gid string) (name string, 
 	if err != nil {
 		return "", nil, err
 	}
-	if err := s.requireGroupAdmin(ctx, g, core.VerbEnvironmentVariables); err != nil {
+	if err := s.requireValuesAdmin(ctx, g); err != nil {
 		return "", nil, err
 	}
 	if g.Content.State == store.EnvGroupRepairRequired {
 		return "", nil, envGroupRestorationFailed()
 	}
 	if g.Content.State != store.EnvGroupIdle {
-		return "", nil, envGroupRevisionConflict()
+		// A save is under way, or one was cut short: the names are the ones it
+		// leaves.
+		if err := s.withGroupContentRead(ctx, gid, groupBeingChanged(), s.requireValuesAdmin, func(_ context.Context, fresh store.EnvGroup) error {
+			g = fresh
+			return nil
+		}); err != nil {
+			return "", nil, err
+		}
 	}
 	view := viewOf(g)
 	keys = make([]string, 0, len(view.EnvVars))
@@ -1102,7 +1111,7 @@ func (s *Service) DeleteEnvGroup(ctx context.Context, gid string) error {
 		return err
 	}
 	var deleted store.EnvGroup
-	err = s.Groups.WithEnvGroupContentLock(ctx, gid, func(ctx context.Context) error {
+	err = s.withGroupLock(ctx, gid, func(ctx context.Context) error {
 		fresh, err := s.readGroup(ctx, gid)
 		if err != nil {
 			return err
@@ -1252,6 +1261,16 @@ func (s *Service) requireSingleItemRollGrant(ctx context.Context, g store.EnvGro
 	return s.RequireKeyGrant(ctx, core.KeyDeploysRun)
 }
 
+// authorizeItemWrite is what a single-item or replace-all write asks of g's
+// row, past can_create on its workspace: the Admin role in a protected
+// environment, and the grant to roll its linked services.
+func (s *Service) authorizeItemWrite(ctx context.Context, g store.EnvGroup) error {
+	if err := s.requireValuesAdmin(ctx, g); err != nil {
+		return err
+	}
+	return s.requireSingleItemRollGrant(ctx, g)
+}
+
 // SetEnvGroupVars replaces the group's whole env set, re-materializes the group's
 // env Secret, and rolls every linked service when the set changed. Manage scope.
 func (s *Service) SetEnvGroupVars(ctx context.Context, gid string, vars []EnvVarView) ([]EnvVarView, error) {
@@ -1259,10 +1278,7 @@ func (s *Service) SetEnvGroupVars(ctx context.Context, gid string, vars []EnvVar
 	if err != nil {
 		return nil, err
 	}
-	if err := s.requireGroupAdmin(ctx, g, core.VerbEnvironmentVariables); err != nil {
-		return nil, err
-	}
-	if err := s.requireSingleItemRollGrant(ctx, g); err != nil {
+	if err := s.authorizeItemWrite(ctx, g); err != nil {
 		return nil, err
 	}
 	desired := make(map[string]EnvVarView, len(vars))
@@ -1275,7 +1291,7 @@ func (s *Service) SetEnvGroupVars(ctx context.Context, gid string, vars []EnvVar
 		desired[key] = v // retain replace-all's historical last-declaration-wins rule
 	}
 	var result EnvironmentPatchResult
-	err = s.withGroupContent(ctx, gid, func(ctx context.Context, g store.EnvGroup) error {
+	err = s.withGroupContent(ctx, gid, s.authorizeItemWrite, func(ctx context.Context, g store.EnvGroup) error {
 		prior, err := s.readGroupContents(ctx, g)
 		if err != nil {
 			return err
@@ -1355,14 +1371,11 @@ func (s *Service) envGroupVar(ctx context.Context, gid, key string) (EnvVarView,
 	// codex round-8 #8: per-key reveal — re-assert uncached against the group's
 	// owning workspace so a revocation inside PositiveTTL cannot reveal one last
 	// value.
-	if err := s.authorizeGroupSensitiveFresh(ctx, g); err != nil {
-		return EnvVarView{}, store.EnvGroup{}, err
-	}
-	if err := s.requireGroupAdmin(ctx, g, core.VerbEnvironmentVariables); err != nil {
+	if err := s.authorizeReveal(ctx, g); err != nil {
 		return EnvVarView{}, store.EnvGroup{}, err
 	}
 	var env map[string]string
-	err = s.withGroupContentRead(ctx, gid, func(ctx context.Context, g store.EnvGroup) error {
+	err = s.withGroupContentRead(ctx, gid, groupBeingChanged(), s.authorizeReveal, func(ctx context.Context, g store.EnvGroup) error {
 		var err error
 		env, err = s.getGroupMap(ctx, g.TenantID, envPath(gid))
 		return err
@@ -1398,10 +1411,7 @@ func (s *Service) setEnvGroupVar(ctx context.Context, verb, gid string, input En
 	if err != nil {
 		return EnvVarView{}, err
 	}
-	if err := s.requireGroupAdmin(ctx, g, core.VerbEnvironmentVariables); err != nil {
-		return EnvVarView{}, err
-	}
-	if err := s.requireSingleItemRollGrant(ctx, g); err != nil {
+	if err := s.authorizeItemWrite(ctx, g); err != nil {
 		return EnvVarView{}, err
 	}
 	key := strings.TrimSpace(input.Key)
@@ -1428,10 +1438,7 @@ func (s *Service) DeleteEnvGroupVar(ctx context.Context, gid, key string) error 
 	if err != nil {
 		return err
 	}
-	if err := s.requireGroupAdmin(ctx, g, core.VerbEnvironmentVariables); err != nil {
-		return err
-	}
-	if err := s.requireSingleItemRollGrant(ctx, g); err != nil {
+	if err := s.authorizeItemWrite(ctx, g); err != nil {
 		return err
 	}
 	if !slices.Contains(g.EnvKeys, key) {
@@ -1465,10 +1472,7 @@ func (s *Service) authorizeSetEnvGroupFile(ctx context.Context, gid string) erro
 	if err != nil {
 		return err
 	}
-	if err := s.requireGroupAdmin(ctx, g, core.VerbEnvironmentVariables); err != nil {
-		return err
-	}
-	return s.requireSingleItemRollGrant(ctx, g)
+	return s.authorizeItemWrite(ctx, g)
 }
 
 // SetEnvGroupFile adds or updates one group secret file (merged), re-materializes
@@ -1479,10 +1483,7 @@ func (s *Service) SetEnvGroupFile(ctx context.Context, gid, name, content string
 	if err != nil {
 		return SecretFileView{}, err
 	}
-	if err := s.requireGroupAdmin(ctx, g, core.VerbEnvironmentVariables); err != nil {
-		return SecretFileView{}, err
-	}
-	if err := s.requireSingleItemRollGrant(ctx, g); err != nil {
+	if err := s.authorizeItemWrite(ctx, g); err != nil {
 		return SecretFileView{}, err
 	}
 	name = strings.TrimSpace(name)
@@ -1508,10 +1509,7 @@ func (s *Service) DeleteEnvGroupFile(ctx context.Context, gid, name string) erro
 	if err != nil {
 		return err
 	}
-	if err := s.requireGroupAdmin(ctx, g, core.VerbEnvironmentVariables); err != nil {
-		return err
-	}
-	if err := s.requireSingleItemRollGrant(ctx, g); err != nil {
+	if err := s.authorizeItemWrite(ctx, g); err != nil {
 		return err
 	}
 	if !slices.Contains(g.FileNames, name) {
@@ -1538,14 +1536,11 @@ func (s *Service) GetEnvGroupFile(ctx context.Context, gid, name string) (Secret
 	// codex round-9 #7: file content is secret reveal — the same uncached
 	// reassertion GetEnvGroupVar (round-8 #8) applies, so a revocation inside
 	// PositiveTTL cannot ride a cached positive to one last read.
-	if err := s.authorizeGroupSensitiveFresh(ctx, g); err != nil {
-		return SecretFileView{}, err
-	}
-	if err := s.requireGroupAdmin(ctx, g, core.VerbEnvironmentVariables); err != nil {
+	if err := s.authorizeReveal(ctx, g); err != nil {
 		return SecretFileView{}, err
 	}
 	var files map[string]string
-	err = s.withGroupContentRead(ctx, gid, func(ctx context.Context, g store.EnvGroup) error {
+	err = s.withGroupContentRead(ctx, gid, groupBeingChanged(), s.authorizeReveal, func(ctx context.Context, g store.EnvGroup) error {
 		var err error
 		files, err = s.getGroupMap(ctx, g.TenantID, filesPath(gid))
 		return err
@@ -1633,7 +1628,7 @@ func (s *Service) linkFetched(ctx context.Context, gid string, a *appv1alpha1.Ap
 			return LinkStarted{}, err
 		}
 	}
-	if err = s.withGroupContentRead(ctx, gid, func(_ context.Context, fresh store.EnvGroup) error {
+	if err = s.withGroupContentRead(ctx, gid, groupWritesInProgress(), s.authorizeGroupSensitiveFresh, func(_ context.Context, fresh store.EnvGroup) error {
 		g = fresh
 		return nil
 	}); err != nil {
@@ -2256,7 +2251,7 @@ func (s *Service) ApplyEnvGroup(ctx context.Context, name string, literals map[s
 	}
 	var result EnvironmentPatchResult
 	changed := false
-	err = s.withGroupContent(ctx, g.ID, func(ctx context.Context, g store.EnvGroup) error {
+	err = s.withGroupContent(ctx, g.ID, nil, func(ctx context.Context, g store.EnvGroup) error {
 		env, err := s.getGroupMap(ctx, g.TenantID, envPath(g.ID))
 		if err != nil {
 			return err
@@ -2266,7 +2261,7 @@ func (s *Service) ApplyEnvGroup(ctx context.Context, name string, literals map[s
 			return err
 		}
 		if !core.BlueprintSync(ctx) {
-			if err := s.requireGroupAdmin(ctx, g, core.VerbEnvironmentVariables); err != nil {
+			if err := s.requireValuesAdmin(ctx, g); err != nil {
 				return err
 			}
 		}
@@ -2354,11 +2349,11 @@ func GroupWritesOwed(s *Service) func(ctx context.Context, name string, literals
 		} else if !granted {
 			return false, core.ErrForbidden
 		}
-		if err := s.requireGroupAdmin(ctx, g, core.VerbEnvironmentVariables); err != nil {
+		if err := s.requireValuesAdmin(ctx, g); err != nil {
 			return false, err
 		}
 		owed := false
-		err = s.withGroupContentRead(ctx, g.ID, func(ctx context.Context, g store.EnvGroup) error {
+		err = s.withGroupContentRead(ctx, g.ID, groupBeingChanged(), s.authorizeReveal, func(ctx context.Context, g store.EnvGroup) error {
 			env, err := s.getGroupMap(ctx, g.TenantID, envPath(g.ID))
 			if err != nil {
 				return err
@@ -2510,6 +2505,16 @@ func (s *Service) authorizeGroupSensitiveFresh(ctx context.Context, g store.EnvG
 		return err
 	}
 	return s.RequireKeyGrant(ctx, core.KeyEnvGroupsValues)
+}
+
+// authorizeReveal is what reading g's values asks of its row, past a cached
+// can_view_sensitive on its workspace: the uncached check, and the Admin role
+// in a protected environment.
+func (s *Service) authorizeReveal(ctx context.Context, g store.EnvGroup) error {
+	if err := s.authorizeGroupSensitiveFresh(ctx, g); err != nil {
+		return err
+	}
+	return s.requireValuesAdmin(ctx, g)
 }
 
 // --- store + secret helpers ---------------------------------------------------

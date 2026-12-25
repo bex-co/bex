@@ -50,7 +50,7 @@ func (p *WorkspacePurger) PurgeWorkspace(ctx context.Context, tenantID string) e
 		return err
 	}
 	for _, g := range rows {
-		err := p.Groups.WithEnvGroupContentLock(ctx, g.ID, func(ctx context.Context) error {
+		err := p.withGroupLock(ctx, g.ID, func(ctx context.Context) error {
 			if err := p.deleteSecret(ctx, tenantID, envSecretName(g.ID)); err != nil {
 				return err
 			}
@@ -76,7 +76,7 @@ func (p *WorkspacePurger) PurgeWorkspace(ctx context.Context, tenantID string) e
 		return err
 	}
 	for _, gid := range gids {
-		err := p.Groups.WithEnvGroupContentLock(ctx, gid, func(ctx context.Context) error {
+		err := p.withGroupLock(ctx, gid, func(ctx context.Context) error {
 			return p.deleteGroupValues(ctx, tenantID, gid)
 		})
 		if err != nil {

@@ -40,6 +40,9 @@ var (
 	// ErrEnvGroupChanged is a lost compare-and-set: the row exists but its
 	// version moved, or the operation it names is no longer the active one.
 	ErrEnvGroupChanged = errors.New("environment group changed")
+	// ErrEnvGroupLocked is a content lock another call holds. Nothing ran, and
+	// the group's versions may be the ones the caller read: it can try again.
+	ErrEnvGroupLocked = errors.New("environment group content is locked by another call")
 )
 
 // EnvGroup is a row of env_groups (w8/m114): every non-secret fact about one

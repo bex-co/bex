@@ -262,7 +262,7 @@ func TestRequestLocksLeaveTheQueryPoolFree(t *testing.T) {
 							// Time for the other callers to reach their locks.
 							time.Sleep(50 * time.Millisecond)
 							return queryPool(ctx, st)
-						}); err != nil && !(refused && errors.Is(err, ErrEnvGroupChanged)) {
+						}); err != nil && !(refused && errors.Is(err, ErrEnvGroupLocked)) {
 							t.Errorf("caller %d: %v", i, err)
 						}
 					})

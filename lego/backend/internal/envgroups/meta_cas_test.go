@@ -423,8 +423,8 @@ func (b *twoPartyBarrier) arrive() {
 // lockOverlapParticipant wraps a shared GroupStore per caller so a caller that
 // enters the lock multiple times (such as WithInitialEnvGroups) counts once
 // toward the two-party barrier. If either side takes an exclusive lock instead
-// of a shared lock, the second caller fails immediately with
-// store.ErrEnvGroupChanged and aborts the barrier.
+// of a shared lock, the second caller's try fails with store.ErrEnvGroupLocked
+// and aborts the barrier.
 type lockOverlapParticipant struct {
 	GroupStore
 	gid     string

@@ -48,8 +48,8 @@ func TestContentReadLockConcurrencyMutualExclusionAndReentrancy(t *testing.T) {
 	if err := f.WithEnvGroupContentLock(ctx, gid, func(context.Context) error {
 		t.Fatal("exclusive lock entered while two shared locks held")
 		return nil
-	}); !errors.Is(err, store.ErrEnvGroupChanged) {
-		t.Fatalf("exclusive while shared = %v, want ErrEnvGroupChanged", err)
+	}); !errors.Is(err, store.ErrEnvGroupLocked) {
+		t.Fatalf("exclusive while shared = %v, want ErrEnvGroupLocked", err)
 	}
 
 	// Releasing one reader still keeps the second reader's shared exclusion intact.
@@ -57,8 +57,8 @@ func TestContentReadLockConcurrencyMutualExclusionAndReentrancy(t *testing.T) {
 	if err := <-errs; err != nil {
 		t.Fatalf("reader 0 = %v", err)
 	}
-	if err := f.WithEnvGroupContentLock(ctx, gid, func(context.Context) error { return nil }); !errors.Is(err, store.ErrEnvGroupChanged) {
-		t.Fatalf("exclusive while second reader held = %v, want ErrEnvGroupChanged", err)
+	if err := f.WithEnvGroupContentLock(ctx, gid, func(context.Context) error { return nil }); !errors.Is(err, store.ErrEnvGroupLocked) {
+		t.Fatalf("exclusive while second reader held = %v, want ErrEnvGroupLocked", err)
 	}
 
 	close(release[1])
@@ -71,8 +71,8 @@ func TestContentReadLockConcurrencyMutualExclusionAndReentrancy(t *testing.T) {
 		if err := f.WithEnvGroupContentReadLock(ctx, gid, func(context.Context) error {
 			t.Fatal("independent shared entered while exclusive held")
 			return nil
-		}); !errors.Is(err, store.ErrEnvGroupChanged) {
-			t.Fatalf("shared while exclusive = %v, want ErrEnvGroupChanged", err)
+		}); !errors.Is(err, store.ErrEnvGroupLocked) {
+			t.Fatalf("shared while exclusive = %v, want ErrEnvGroupLocked", err)
 		}
 		return f.WithEnvGroupContentReadLock(exclCtx, gid, func(innerCtx context.Context) error {
 			return f.WithEnvGroupContentLock(innerCtx, gid, func(context.Context) error { return nil })

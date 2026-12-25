@@ -107,13 +107,13 @@ func (f *Groups) withContentLock(ctx context.Context, id string, shared bool, fn
 	if shared {
 		if st.exclusive {
 			f.mu.Unlock()
-			return store.ErrEnvGroupChanged
+			return store.ErrEnvGroupLocked
 		}
 		st.readers++
 	} else {
 		if st.exclusive || st.readers > 0 {
 			f.mu.Unlock()
-			return store.ErrEnvGroupChanged
+			return store.ErrEnvGroupLocked
 		}
 		st.exclusive = true
 	}

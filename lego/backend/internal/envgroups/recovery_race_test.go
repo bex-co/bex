@@ -25,6 +25,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -61,7 +62,7 @@ func (f *pausedGroupKV) Put(ctx context.Context, path string, values map[string]
 
 func TestTwoReplicasCannotRecoverOverEachOthersContentEffects(t *testing.T) {
 	for _, paused := range []string{"recovery", "original writer past its lease"} {
-		t.Run(paused, func(t *testing.T) {
+		runBubble(t, paused, func(t *testing.T) {
 			ctx := testCtx()
 			kv := &pausedGroupKV{fakeStore: newFakeStore(), entered: make(chan struct{}), resume: make(chan struct{})}
 			writer := newService(kv)
@@ -102,17 +103,17 @@ func TestTwoReplicasCannotRecoverOverEachOthersContentEffects(t *testing.T) {
 			}()
 			<-kv.entered
 			// Both paths would observe an expired operation, but its original live
-			// instance still owns the side-effect lock. They must fail before KV or
-			// projection changes, instead of discovering the conflict at release.
-			if _, err := replica.GetEnvGroupVar(ctx, g.ID, "TOKEN"); !errors.Is(err, core.ErrConflict) {
+			// instance still owns the side-effect lock. They wait for it, and are
+			// refused before KV or projection changes when it is not let go.
+			if _, err := replica.GetEnvGroupVar(ctx, g.ID, "TOKEN"); !sameRefusal(err, groupBeingChanged()) {
 				close(kv.resume)
 				<-first
-				t.Fatalf("second replica's reveal = %v, want conflict", err)
+				t.Fatalf("second replica's reveal = %v, want %v", err, groupBeingChanged())
 			}
-			if err := replica.DeleteEnvGroup(ctx, g.ID); !errors.Is(err, core.ErrConflict) {
+			if err := replica.DeleteEnvGroup(ctx, g.ID); !sameRefusal(err, groupWritesInProgress()) {
 				close(kv.resume)
 				<-first
-				t.Fatalf("delete during content effects = %v, want conflict", err)
+				t.Fatalf("delete during content effects = %v, want %v", err, groupWritesInProgress())
 			}
 			if _, err := replica.SetEnvGroupVar(ctx, independent.ID, "OTHER", "independent"); err != nil {
 				close(kv.resume)
@@ -128,7 +129,7 @@ func TestTwoReplicasCannotRecoverOverEachOthersContentEffects(t *testing.T) {
 			}
 			// A recoverer that read its row before either owner finished must
 			// re-read after taking the lock; its old snapshot cannot restore maps.
-			if err := writer.withGroupContent(ctx, stale.ID, func(context.Context, store.EnvGroup) error { return nil }); err != nil {
+			if err := writer.withGroupContent(ctx, stale.ID, nil, func(context.Context, store.EnvGroup) error { return nil }); err != nil {
 				t.Fatal(err)
 			}
 			value, err := replica.GetEnvGroupVar(ctx, g.ID, "TOKEN")
@@ -136,6 +137,26 @@ func TestTwoReplicasCannotRecoverOverEachOthersContentEffects(t *testing.T) {
 				t.Fatalf("late recovery replaced the newest source/projection: %+v, %v", value, err)
 			}
 		})
+	}
+}
+
+// runBubble is t.Run in a synctest bubble, where the wait for a lock that is
+// never let go takes no real time.
+func runBubble(t *testing.T, name string, f func(*testing.T)) {
+	t.Run(name, func(t *testing.T) { synctest.Test(t, f) })
+}
+
+// sameRefusal reports whether err is the conflict want, word for word and with
+// no code.
+func sameRefusal(err, want error) bool {
+	var coded *core.CodedError
+	return errors.Is(err, core.ErrConflict) && !errors.As(err, &coded) && err.Error() == want.Error()
+}
+
+func assertRefusal(t *testing.T, err, want error) {
+	t.Helper()
+	if !sameRefusal(err, want) {
+		t.Fatalf("err = %v, want %v", err, want)
 	}
 }
 
@@ -147,147 +168,149 @@ func assertCodedError(t *testing.T, err error, wantCode string) {
 	}
 }
 
-func TestWriterAndDeleteStillConflictWithActiveSharedRead(t *testing.T) {
-	ctx := testCtx()
-	kv := &pausedGroupKV{
-		fakeStore: newFakeStore(),
-		verb:      "Get",
-		suffix:    "/env",
-		entered:   make(chan struct{}),
-		resume:    make(chan struct{}),
-	}
-	reader := newService(kv, sampleApp("web"))
-	g, err := reader.CreateEnvGroup(ctx, CreateEnvGroupRequest{
-		Name:        "shared",
-		EnvVars:     []CreateEnvVarInput{{Key: "TOKEN", Value: "before"}},
-		SecretFiles: []SecretFileView{{Name: "cert.pem", Content: "before-pem"}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	replica := newService(kv.fakeStore)
-	replica.Client = reader.Client
-
-	kv.armed.Store(true)
-	readDone := make(chan error, 1)
-	go func() {
-		v, err := reader.GetEnvGroupVar(ctx, g.ID, "TOKEN")
-		if err == nil && v.Value != "before" {
-			err = errors.New("unexpected value " + v.Value)
+func TestWriterAndDeleteAreRefusedWhileASharedReadKeepsTheLock(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := testCtx()
+		kv := &pausedGroupKV{
+			fakeStore: newFakeStore(),
+			verb:      "Get",
+			suffix:    "/env",
+			entered:   make(chan struct{}),
+			resume:    make(chan struct{}),
 		}
-		readDone <- err
-	}()
-	<-kv.entered
-	resume := sync.OnceFunc(func() { close(kv.resume) })
-	defer resume()
+		reader := newService(kv, sampleApp("web"))
+		g, err := reader.CreateEnvGroup(ctx, CreateEnvGroupRequest{
+			Name:        "shared",
+			EnvVars:     []CreateEnvVarInput{{Key: "TOKEN", Value: "before"}},
+			SecretFiles: []SecretFileView{{Name: "cert.pem", Content: "before-pem"}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		replica := newService(kv.fakeStore)
+		replica.Client = reader.Client
 
-	// All 6 exclusive paths must conflict while the shared read holds the lock.
-	_, err = replica.SetEnvGroupVar(ctx, g.ID, "TOKEN", "race")
-	assertCodedError(t, err, "ENV_GROUP_REVISION_CONFLICT")
+		kv.armed.Store(true)
+		readDone := make(chan error, 1)
+		go func() {
+			v, err := reader.GetEnvGroupVar(ctx, g.ID, "TOKEN")
+			if err == nil && v.Value != "before" {
+				err = errors.New("unexpected value " + v.Value)
+			}
+			readDone <- err
+		}()
+		<-kv.entered
+		resume := sync.OnceFunc(func() { close(kv.resume) })
+		defer resume()
 
-	_, err = replica.PatchEnvironment(ctx, g.ID, EnvironmentPatch{
-		ExpectedRevision: &g.Revision,
-		SaveMode:         SaveModeOnly,
-		EnvVars:          []EnvVarPatch{{Key: "TOKEN", Value: "race"}},
+		// All 6 exclusive paths are refused when the shared read keeps the lock.
+		_, err = replica.SetEnvGroupVar(ctx, g.ID, "TOKEN", "race")
+		assertRefusal(t, err, groupWritesInProgress())
+
+		_, err = replica.PatchEnvironment(ctx, g.ID, EnvironmentPatch{
+			ExpectedRevision: &g.Revision,
+			SaveMode:         SaveModeOnly,
+			EnvVars:          []EnvVarPatch{{Key: "TOKEN", Value: "race"}},
+		})
+		assertRefusal(t, err, groupWritesInProgress())
+
+		_, err = replica.SetEnvGroupVars(ctx, g.ID, []EnvVarView{{Key: "TOKEN", Value: "race", ValueSet: true}})
+		assertRefusal(t, err, groupWritesInProgress())
+
+		_, err = replica.ApplyEnvGroup(ctx, "shared", map[string]string{"TOKEN": "race"}, nil)
+		assertRefusal(t, err, groupWritesInProgress())
+
+		_, err = replica.CloneEnvGroup(ctx, g.ID, CloneEnvGroupRequest{Name: "cloned", OwnerID: g.OwnerID})
+		assertRefusal(t, err, groupWritesInProgress())
+
+		err = replica.DeleteEnvGroup(ctx, g.ID)
+		assertRefusal(t, err, groupWritesInProgress())
+
+		// Meanwhile another shared reader succeeds concurrently.
+		if f, err := replica.GetEnvGroupFile(ctx, g.ID, "cert.pem"); err != nil || f.Content != "before-pem" {
+			t.Fatalf("concurrent file read during shared var read = %+v, %v", f, err)
+		}
+
+		resume()
+		if err := <-readDone; err != nil {
+			t.Fatalf("paused shared read = %v", err)
+		}
+		if v, err := replica.GetEnvGroupVar(ctx, g.ID, "TOKEN"); err != nil || v.Value != "before" {
+			t.Fatalf("TOKEN after blocked writers = %+v, %v", v, err)
+		}
 	})
-	assertCodedError(t, err, "ENV_GROUP_REVISION_CONFLICT")
-
-	_, err = replica.SetEnvGroupVars(ctx, g.ID, []EnvVarView{{Key: "TOKEN", Value: "race", ValueSet: true}})
-	assertCodedError(t, err, "ENV_GROUP_REVISION_CONFLICT")
-
-	_, err = replica.ApplyEnvGroup(ctx, "shared", map[string]string{"TOKEN": "race"}, nil)
-	assertCodedError(t, err, "ENV_GROUP_REVISION_CONFLICT")
-
-	_, err = replica.CloneEnvGroup(ctx, g.ID, CloneEnvGroupRequest{Name: "cloned", OwnerID: g.OwnerID})
-	assertCodedError(t, err, "ENV_GROUP_REVISION_CONFLICT")
-
-	err = replica.DeleteEnvGroup(ctx, g.ID)
-	assertCodedError(t, err, "ENV_GROUP_REVISION_CONFLICT")
-
-	// Meanwhile another shared reader succeeds concurrently.
-	if f, err := replica.GetEnvGroupFile(ctx, g.ID, "cert.pem"); err != nil || f.Content != "before-pem" {
-		t.Fatalf("concurrent file read during shared var read = %+v, %v", f, err)
-	}
-
-	resume()
-	if err := <-readDone; err != nil {
-		t.Fatalf("paused shared read = %v", err)
-	}
-	if v, err := replica.GetEnvGroupVar(ctx, g.ID, "TOKEN"); err != nil || v.Value != "before" {
-		t.Fatalf("TOKEN after blocked writers = %+v, %v", v, err)
-	}
 }
 
-func TestReaderAndLinkerConflictDuringActiveWriteWithZeroOpenBaoCalls(t *testing.T) {
-	ctx := testCtx()
-	kv := &pausedGroupKV{
-		fakeStore: newFakeStore(),
-		verb:      "Put",
-		suffix:    "/env",
-		entered:   make(chan struct{}),
-		resume:    make(chan struct{}),
-	}
-	writer := newService(kv, sampleApp("web"))
-	g, err := writer.CreateEnvGroup(ctx, CreateEnvGroupRequest{
-		Name:        "shared",
-		EnvVars:     []CreateEnvVarInput{{Key: "TOKEN", Value: "before"}},
-		SecretFiles: []SecretFileView{{Name: "cert.pem", Content: "before-pem"}},
+func TestReaderAndLinkerAreRefusedWhileAWriteKeepsTheLockWithZeroOpenBaoCalls(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := testCtx()
+		kv := &pausedGroupKV{
+			fakeStore: newFakeStore(),
+			verb:      "Put",
+			suffix:    "/env",
+			entered:   make(chan struct{}),
+			resume:    make(chan struct{}),
+		}
+		writer := newService(kv, sampleApp("web"))
+		g, err := writer.CreateEnvGroup(ctx, CreateEnvGroupRequest{
+			Name:        "shared",
+			EnvVars:     []CreateEnvVarInput{{Key: "TOKEN", Value: "before"}},
+			SecretFiles: []SecretFileView{{Name: "cert.pem", Content: "before-pem"}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		obsKV := &observedGroupKV{fakeStore: kv.fakeStore}
+		replica := newService(obsKV)
+		replica.Client = writer.Client
+
+		kv.armed.Store(true)
+		writeDone := make(chan error, 1)
+		go func() {
+			_, err := writer.SetEnvGroupVar(ctx, g.ID, "TOKEN", "after")
+			writeDone <- err
+		}()
+		<-kv.entered
+		resume := sync.OnceFunc(func() { close(kv.resume) })
+		defer resume()
+
+		obsKV.calls = nil
+		_, err = replica.GetEnvGroupVar(ctx, g.ID, "TOKEN")
+		assertRefusal(t, err, groupBeingChanged())
+
+		_, err = replica.GetEnvGroupFile(ctx, g.ID, "cert.pem")
+		assertRefusal(t, err, groupBeingChanged())
+
+		_, err = replica.LinkService(ctx, g.ID, "web", "")
+		assertRefusal(t, err, groupWritesInProgress())
+
+		err = replica.WithInitialEnvGroups(ctx, []string{"shared"}, sampleApp("new-app"), func() error {
+			t.Fatal("initial link reached App create during active write")
+			return nil
+		}, nil)
+		assertRefusal(t, err, groupWritesInProgress())
+
+		_, err = GroupWritesOwed(replica)(ctx, "shared", map[string]string{"TOKEN": "before"}, nil)
+		assertRefusal(t, err, groupBeingChanged())
+
+		rec := serveRESTContext(ctx, replica, http.MethodGet, "/v1/env-groups/"+g.ID, "")
+		if rec.Code != http.StatusConflict {
+			t.Fatalf("GET during active write = %d: %s, want 409", rec.Code, rec.Body.String())
+		}
+		var errBody struct{ Code, Message string }
+		if err := json.Unmarshal(rec.Body.Bytes(), &errBody); err != nil || errBody.Code != "" || errBody.Message != groupBeingChanged().Error() {
+			t.Fatalf("GET during active write body = %s, want %q and no code", rec.Body.String(), groupBeingChanged())
+		}
+
+		if len(obsKV.calls) != 0 {
+			t.Fatalf("blocked readers/linkers touched OpenBao during active write: %v", obsKV.calls)
+		}
+
+		resume()
+		if err := <-writeDone; err != nil {
+			t.Fatalf("active write = %v", err)
+		}
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	obsKV := &observedGroupKV{fakeStore: kv.fakeStore}
-	replica := newService(obsKV)
-	replica.Client = writer.Client
-
-	kv.armed.Store(true)
-	writeDone := make(chan error, 1)
-	go func() {
-		_, err := writer.SetEnvGroupVar(ctx, g.ID, "TOKEN", "after")
-		writeDone <- err
-	}()
-	<-kv.entered
-	resume := sync.OnceFunc(func() { close(kv.resume) })
-	defer resume()
-
-	obsKV.calls = nil
-	_, err = replica.GetEnvGroupVar(ctx, g.ID, "TOKEN")
-	assertCodedError(t, err, "ENV_GROUP_REVISION_CONFLICT")
-
-	_, err = replica.GetEnvGroupFile(ctx, g.ID, "cert.pem")
-	assertCodedError(t, err, "ENV_GROUP_REVISION_CONFLICT")
-
-	_, err = replica.LinkService(ctx, g.ID, "web", "")
-	assertCodedError(t, err, "ENV_GROUP_REVISION_CONFLICT")
-
-	err = replica.WithInitialEnvGroups(ctx, []string{"shared"}, sampleApp("new-app"), func() error {
-		t.Fatal("initial link reached App create during active write")
-		return nil
-	}, nil)
-	assertCodedError(t, err, "ENV_GROUP_REVISION_CONFLICT")
-
-	_, err = GroupWritesOwed(replica)(ctx, "shared", map[string]string{"TOKEN": "before"}, nil)
-	assertCodedError(t, err, "ENV_GROUP_REVISION_CONFLICT")
-
-	rec := serveRESTContext(ctx, replica, http.MethodGet, "/v1/env-groups/"+g.ID, "")
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("GET during active write = %d: %s, want 409", rec.Code, rec.Body.String())
-	}
-	var errBody struct {
-		Code string `json:"code"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &errBody); err != nil || errBody.Code != "ENV_GROUP_REVISION_CONFLICT" {
-		t.Fatalf("GET during active write body = %s, want ENV_GROUP_REVISION_CONFLICT", rec.Body.String())
-	}
-
-	if len(obsKV.calls) != 0 {
-		t.Fatalf("blocked readers/linkers touched OpenBao during active write: %v", obsKV.calls)
-	}
-
-	resume()
-	if err := <-writeDone; err != nil {
-		t.Fatalf("active write = %v", err)
-	}
 }
 
 type lockOrderSpy struct {
@@ -337,9 +360,9 @@ func TestWithGroupContentReadFastFailsWithoutUpgradingAndFallsBackSafely(t *test
 		obs.calls = nil
 
 		_, err = svc.GetEnvGroupVar(ctx, g.ID, "TOKEN")
-		assertCodedError(t, err, "ENV_GROUP_REVISION_CONFLICT")
+		assertRefusal(t, err, groupBeingChanged())
 		_, err = svc.LinkService(ctx, g.ID, "web", "")
-		assertCodedError(t, err, "ENV_GROUP_REVISION_CONFLICT")
+		assertRefusal(t, err, groupWritesInProgress())
 		if len(obs.calls) != 0 {
 			t.Fatalf("active lease touched OpenBao: %v", obs.calls)
 		}

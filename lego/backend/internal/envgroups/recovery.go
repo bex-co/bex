@@ -160,14 +160,17 @@ func (s *Service) commit(contents groupContents) store.EnvGroupRelease {
 	}}
 }
 
-func (s *Service) ensureGroupOperableLocked(ctx context.Context, g store.EnvGroup) error {
+// ensureGroupOperableLocked recovers an interrupted operation of g, whose lock
+// the caller holds. One whose lease still runs answers refusal at once: its
+// writer lost the lock, so waiting for the lock would not end it.
+func (s *Service) ensureGroupOperableLocked(ctx context.Context, g store.EnvGroup, refusal error) error {
 	op := g.Content.Op
 	switch {
 	case op == nil:
 		// repair_required without recovery evidence — fail honestly.
 		return envGroupRestorationFailed()
 	case g.Content.State == store.EnvGroupBusy && s.nowTime().Before(op.LeaseUntil):
-		return envGroupRevisionConflict()
+		return refusal
 	case op.Kind == opKindClone:
 		// Clone never mutates source contents — release the source lock.
 		return s.finishRecovery(ctx, g, store.EnvGroupRelease{})
@@ -178,74 +181,101 @@ func (s *Service) ensureGroupOperableLocked(ctx context.Context, g store.EnvGrou
 }
 
 // withGroupContentRead runs a read-only content reveal or link operability
-// check under a non-blocking shared advisory lock when the group is idle and
-// clean. Non-recoverable states and active leases fail closed without
+// check under a shared advisory lock, which it waits for, when the group is
+// idle and clean. Non-recoverable states and active leases fail closed without
 // upgrading; expired leases, repair_required rows with recovery evidence, and
 // idle rows with retained op-map cleanup release the shared lock completely
-// before delegating to exclusive withGroupContent.
-func (s *Service) withGroupContentRead(ctx context.Context, gid string, fn func(context.Context, store.EnvGroup) error) error {
+// before delegating to the exclusive one. refusal and recheck are lockWait's.
+func (s *Service) withGroupContentRead(ctx context.Context, gid string, refusal error, recheck groupCheck, fn func(context.Context, store.EnvGroup) error) error {
 	if err := s.requireGroups(); err != nil {
 		return err
 	}
+	wait := s.newLockWait(gid, refusal, recheck)
 	needsExclusive := false
-	err := s.Groups.WithEnvGroupContentReadLock(ctx, gid, func(ctx context.Context) error {
-		g, err := s.readGroup(ctx, gid)
-		if err != nil {
-			return err
-		}
-		switch {
-		case g.Content.State == store.EnvGroupIdle && g.Content.Op == nil:
-			return fn(ctx, g)
-		case g.Content.State != store.EnvGroupIdle && g.Content.Op == nil:
-			// repair_required (or busy) without recovery evidence — fail honestly without upgrading.
-			return envGroupRestorationFailed()
-		case g.Content.State == store.EnvGroupBusy && s.nowTime().Before(g.Content.Op.LeaseUntil):
-			return envGroupRevisionConflict()
-		default:
-			needsExclusive = true
-			return nil
-		}
+	err := wait.take(ctx, func() error {
+		return s.Groups.WithEnvGroupContentReadLock(ctx, gid, func(ctx context.Context) error {
+			g, err := s.readGroup(ctx, gid)
+			if err != nil {
+				return err
+			}
+			switch {
+			case g.Content.State == store.EnvGroupIdle && g.Content.Op == nil:
+				if err := wait.admit(ctx, g); err != nil {
+					return err
+				}
+				return fn(ctx, g)
+			case g.Content.State != store.EnvGroupIdle && g.Content.Op == nil:
+				// repair_required (or busy) without recovery evidence — fail honestly without upgrading.
+				return envGroupRestorationFailed()
+			case g.Content.State == store.EnvGroupBusy && s.nowTime().Before(g.Content.Op.LeaseUntil):
+				return refusal
+			default:
+				needsExclusive = true
+				return nil
+			}
+		})
 	})
 	if err != nil {
 		return contentErr(err, err)
 	}
 	if needsExclusive {
-		return s.withGroupContent(ctx, gid, fn)
+		return s.withLockedContent(ctx, wait, fn)
 	}
 	return nil
 }
 
-// withGroupContent acquires the cross-instance side-effect lock before reading
-// the row, recovering an expired operation, or touching either live map. A row
-// read before the lock can no longer authorize a stale writer or recoverer.
-func (s *Service) withGroupContent(ctx context.Context, gid string, fn func(context.Context, store.EnvGroup) error) error {
+// withGroupContent runs a write of a group's contents under its exclusive
+// lock, which it waits for: writes at once that each name their own variable
+// or file do not disagree. recheck is lockWait's.
+func (s *Service) withGroupContent(ctx context.Context, gid string, recheck groupCheck, fn func(context.Context, store.EnvGroup) error) error {
 	if err := s.requireGroups(); err != nil {
 		return err
 	}
-	err := s.Groups.WithEnvGroupContentLock(ctx, gid, func(ctx context.Context) error {
-		g, err := s.readGroup(ctx, gid)
-		if err != nil {
-			return err
-		}
-		if g.Content.State != store.EnvGroupIdle {
-			if err := s.ensureGroupOperableLocked(ctx, g); err != nil {
-				return err
-			}
-			g, err = s.readGroup(ctx, gid)
+	return s.withLockedContent(ctx, s.newLockWait(gid, groupWritesInProgress(), recheck), fn)
+}
+
+// withGroupLock runs fn under a group's exclusive content lock, which it waits
+// for, whatever state the contents are in: a delete's, which checks its caller
+// again itself.
+func (s *Service) withGroupLock(ctx context.Context, gid string, fn func(context.Context) error) error {
+	return s.newLockWait(gid, groupWritesInProgress(), nil).take(ctx, func() error {
+		return s.Groups.WithEnvGroupContentLock(ctx, gid, fn)
+	})
+}
+
+// withLockedContent acquires the cross-instance side-effect lock before reading
+// the row, recovering an expired operation, or touching either live map. A row
+// read before the lock can no longer authorize a stale writer or recoverer.
+func (s *Service) withLockedContent(ctx context.Context, wait *lockWait, fn func(context.Context, store.EnvGroup) error) error {
+	err := wait.take(ctx, func() error {
+		return s.Groups.WithEnvGroupContentLock(ctx, wait.gid, func(ctx context.Context) error {
+			g, err := s.readGroup(ctx, wait.gid)
 			if err != nil {
 				return err
 			}
-		}
-		if g.Content.Op != nil {
-			if err := s.cleanupIdleOperation(ctx, g); err != nil {
+			if g.Content.State != store.EnvGroupIdle {
+				if err := s.ensureGroupOperableLocked(ctx, g, wait.refusal); err != nil {
+					return err
+				}
+				g, err = s.readGroup(ctx, wait.gid)
+				if err != nil {
+					return err
+				}
+			}
+			if g.Content.Op != nil {
+				if err := s.cleanupIdleOperation(ctx, g); err != nil {
+					return err
+				}
+				g, err = s.readGroup(ctx, wait.gid)
+				if err != nil {
+					return err
+				}
+			}
+			if err := wait.admit(ctx, g); err != nil {
 				return err
 			}
-			g, err = s.readGroup(ctx, gid)
-			if err != nil {
-				return err
-			}
-		}
-		return fn(ctx, g)
+			return fn(ctx, g)
+		})
 	})
 	return contentErr(err, err)
 }
