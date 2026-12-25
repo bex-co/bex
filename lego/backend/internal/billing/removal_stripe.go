@@ -96,15 +96,22 @@ func (c *StripeClient) clearSubscriptionDefault(ctx context.Context, workspaceID
 		subscription, serr := c.liveSubscription(ctx, workspaceID, customerID, false)
 		err = serr
 		if serr == nil && subscriptionDefaultPaymentMethod(subscription) != "" {
-			params := &stripe.SubscriptionParams{DefaultPaymentMethod: stripe.String(""), ProrationBehavior: stripe.String("none")}
-			params.Context = ctx
-			_, err = c.sc.Subscriptions.Update(subscription.ID, params)
+			err = c.setSubscriptionDefault(ctx, subscription.ID, "")
 		}
 	}
 	if err != nil {
 		code, _ := safeStripeError(err)
 		log.Printf("billing: clear the Subscription default of %s after its payment method was removed: %s", workspaceID, code)
 	}
+}
+
+// setSubscriptionDefault sets the Subscription's own default payment method;
+// "" clears it.
+func (c *StripeClient) setSubscriptionDefault(ctx context.Context, subscriptionID, paymentMethodID string) error {
+	params := &stripe.SubscriptionParams{DefaultPaymentMethod: stripe.String(paymentMethodID), ProrationBehavior: stripe.String("none")}
+	params.Context = ctx
+	_, err := c.sc.Subscriptions.Update(subscriptionID, params)
+	return err
 }
 
 // AuditPaymentMethodRemoval records the removal by the member who asked for it,

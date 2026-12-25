@@ -73,9 +73,14 @@ func checkoutCardStub(ws, customer string, cards map[string][2]string) func(meth
 type cardScreenFake struct {
 	flagged    map[string]bool
 	rejections map[string]store.PaymentMethodRejection
+	recordErr  error
+	checkErr   error
 }
 
 func (f *cardScreenFake) RecordPaymentMethodRejection(_ context.Context, workspaceID string, reason store.PaymentMethodRejection) error {
+	if f.recordErr != nil {
+		return f.recordErr
+	}
 	if f.rejections == nil {
 		f.rejections = map[string]store.PaymentMethodRejection{}
 	}
@@ -83,8 +88,13 @@ func (f *cardScreenFake) RecordPaymentMethodRejection(_ context.Context, workspa
 	return nil
 }
 
+func (f *cardScreenFake) ClearPaymentMethodRejection(_ context.Context, workspaceID string) error {
+	delete(f.rejections, workspaceID)
+	return nil
+}
+
 func (f *cardScreenFake) UnpaidWriteOffForCardFingerprint(_ context.Context, fingerprint string) (bool, error) {
-	return f.flagged[fingerprint], nil
+	return f.flagged[fingerprint], f.checkErr
 }
 
 // ADR091 D10.5–D10.6 at Checkout completion: a prepaid card and a card
@@ -126,6 +136,26 @@ func TestCompleteCheckoutSessionScreensCards(t *testing.T) {
 	}
 	if len(state.boundWorkspaces) != 1 || stub.count("/v1/payment_methods/pm_clean/detach") != 0 {
 		t.Fatalf("clean card: stamps %v, detaches %d", state.boundWorkspaces, stub.count("/pm_clean/detach"))
+	}
+}
+
+// A refusal that could not be recorded leaves the card attached, so the
+// redelivered event records it.
+func TestCheckoutRefusalIsRecordedBeforeTheDetach(t *testing.T) {
+	c, stub := newStripeTest(t, checkoutCardStub("tea-a", "cus_1", map[string][2]string{"prepaid": {"prepaid", "fp_prepaid"}}))
+	c.storeCustomer("tea-a", "cus_1")
+	cards := &cardScreenFake{recordErr: errors.New("store down")}
+	c.cards = cards
+	session := &stripe.CheckoutSession{ID: "cs_prepaid"}
+	if err := c.CompleteCheckoutSession(context.Background(), session); !errors.Is(err, cards.recordErr) {
+		t.Fatalf("err = %v, want the store's", err)
+	}
+	cards.recordErr = nil
+	if err := c.CompleteCheckoutSession(context.Background(), session); err != nil {
+		t.Fatal(err)
+	}
+	if got := stub.count("/v1/payment_methods/pm_prepaid/detach"); got != 1 || cards.rejections["tea-a"] != store.PaymentMethodRejectedPrepaid {
+		t.Fatalf("detach calls = %d, rejection = %q", got, cards.rejections["tea-a"])
 	}
 }
 

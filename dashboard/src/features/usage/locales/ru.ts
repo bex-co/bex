@@ -294,6 +294,10 @@ const ruUsage: Record<string, string> = {
     "Предоплаченные карты не принимаются; добавьте кредитную или дебетовую карту.",
   "usage.paymentMethodRejectedUnpaidBalance":
     "Эта карта связана с неоплаченной задолженностью; добавьте другую карту.",
+  "usage.paymentMethodRejectedPrepaidKept":
+    "Последняя добавленная карта не принята, потому что она предоплаченная. Сохранённый способ оплаты не изменился.",
+  "usage.paymentMethodRejectedUnpaidBalanceKept":
+    "Последняя добавленная карта не принята, потому что она связана с неоплаченной задолженностью. Сохранённый способ оплаты не изменился.",
   "usage.agentModelTitle": "Модель агента",
   "usage.agentModelPricing": "Оплата по стоимости провайдера модели + 30%.",
   "usage.agentModelStopped":

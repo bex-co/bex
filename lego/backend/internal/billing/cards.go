@@ -29,14 +29,14 @@ import (
 )
 
 // Card checks at binding (ADR091 D10.5–D10.6). A payment method is screened
-// where it becomes the workspace's card: Checkout completion and workspace
-// creation. A prepaid card, or a card whose Stripe fingerprint carries an
-// unpaid agent-model write-off in any workspace (a deleted one included), is
-// detached from the Customer and never stamps payment_method_bound_at; the
-// reason is stored for the payment gate and the dashboard. Stripe Radar rules
-// are configured in the Stripe Dashboard (docs/runbooks/
-// stripe-billing-setup.md), not here. Card data and fingerprints are never
-// logged.
+// where it becomes the workspace's card: Checkout completion, workspace
+// creation and a default chosen in the Billing Portal (portal_audit.go). A
+// prepaid card, or a card whose Stripe fingerprint carries an unpaid
+// agent-model write-off in any workspace (a deleted one included), is detached
+// from the Customer and never stamps payment_method_bound_at; the reason is
+// stored for the payment gate and the dashboard. Stripe Radar rules are
+// configured in the Stripe Dashboard (docs/runbooks/stripe-billing-setup.md),
+// not here. Card data and fingerprints are never logged.
 
 // CodePaymentMethodRejected is the typed refusal of a card at binding.
 const CodePaymentMethodRejected = "PAYMENT_METHOD_REJECTED"
@@ -52,6 +52,7 @@ func IsPaymentMethodRejected(err error) bool {
 // *store.PGStore satisfies it.
 type CardScreenStore interface {
 	RecordPaymentMethodRejection(ctx context.Context, workspaceID string, reason store.PaymentMethodRejection) error
+	ClearPaymentMethodRejection(ctx context.Context, workspaceID string) error
 	UnpaidWriteOffForCardFingerprint(ctx context.Context, fingerprint string) (bool, error)
 }
 
@@ -76,19 +77,30 @@ func (c *StripeClient) cardRejection(ctx context.Context, pm *stripe.PaymentMeth
 	return "", nil
 }
 
-// refuseCard detaches a refused method from its Customer and records the
-// reason. Both steps are idempotent, so a redelivered webhook converges.
+// refuseCard records why a method was refused and detaches it from its
+// Customer. The detach is last, so a redelivered webhook that finds the method
+// detached has nothing left to do.
 func (c *StripeClient) refuseCard(ctx context.Context, workspaceID string, pm *stripe.PaymentMethod, reason store.PaymentMethodRejection) error {
-	if err := c.detachPaymentMethod(ctx, pm.ID); err != nil {
-		return fmt.Errorf("stripe: detach refused payment method for %s: %w", workspaceID, err)
+	if err := c.recordRefusal(ctx, workspaceID, reason); err != nil {
+		return err
+	}
+	return c.detachRefusedCard(ctx, workspaceID, pm.ID)
+}
+
+func (c *StripeClient) recordRefusal(ctx context.Context, workspaceID string, reason store.PaymentMethodRejection) error {
+	if c.cards != nil {
+		if err := c.cards.RecordPaymentMethodRejection(ctx, workspaceID, reason); err != nil {
+			return fmt.Errorf("record payment-method rejection for %s: %w", workspaceID, err)
+		}
 	}
 	c.metrics.Operation("card_refused", string(reason))
 	log.Printf("billing: payment method refused at binding for %s: %s", workspaceID, reason)
-	if c.cards == nil {
-		return nil
-	}
-	if err := c.cards.RecordPaymentMethodRejection(ctx, workspaceID, reason); err != nil {
-		return fmt.Errorf("record payment-method rejection for %s: %w", workspaceID, err)
+	return nil
+}
+
+func (c *StripeClient) detachRefusedCard(ctx context.Context, workspaceID, paymentMethodID string) error {
+	if err := c.detachPaymentMethod(ctx, paymentMethodID); err != nil {
+		return fmt.Errorf("stripe: detach refused payment method for %s: %w", workspaceID, err)
 	}
 	return nil
 }

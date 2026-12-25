@@ -71,7 +71,7 @@ type Readiness struct {
 	PaymentMethodLockedUntil string `json:"paymentMethodLockedUntil,omitempty"`
 	// PaymentMethodRejection is why the last card offered was refused at
 	// binding (ADR091 D10.5–D10.6): "prepaid_card" or "unpaid_balance"; empty
-	// when none is pending. Cleared once a card binds.
+	// when none is pending. Cleared once a card is accepted.
 	PaymentMethodRejection store.PaymentMethodRejection `json:"paymentMethodRejection,omitempty"`
 	Tax                    TaxReadiness                 `json:"tax"`
 	Lifecycle              LifecycleView                `json:"lifecycle"`

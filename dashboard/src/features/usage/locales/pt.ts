@@ -303,6 +303,10 @@ const ptUsage: Record<string, string> = {
     "Cartões pré-pagos não são aceitos; adicione um cartão de crédito ou débito.",
   "usage.paymentMethodRejectedUnpaidBalance":
     "Este cartão está vinculado a um saldo não pago; adicione outro cartão.",
+  "usage.paymentMethodRejectedPrepaidKept":
+    "O último cartão adicionado não foi aceito porque é pré-pago. A forma de pagamento cadastrada não mudou.",
+  "usage.paymentMethodRejectedUnpaidBalanceKept":
+    "O último cartão adicionado não foi aceito porque está vinculado a um saldo não pago. A forma de pagamento cadastrada não mudou.",
   "usage.agentModelTitle": "Modelo de agente",
   "usage.agentModelPricing": "Cobrado ao custo do provedor do modelo + 30%.",
   "usage.agentModelStopped":

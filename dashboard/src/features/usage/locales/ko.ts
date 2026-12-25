@@ -291,6 +291,10 @@ const koUsage: Record<string, string> = {
     "선불 카드는 사용할 수 없습니다. 신용 카드 또는 체크 카드를 추가하세요.",
   "usage.paymentMethodRejectedUnpaidBalance":
     "이 카드에는 미결제 잔액이 연결되어 있습니다. 다른 카드를 추가하세요.",
+  "usage.paymentMethodRejectedPrepaidKept":
+    "마지막으로 추가한 카드는 선불 카드라서 사용할 수 없습니다. 등록된 결제 수단은 그대로입니다.",
+  "usage.paymentMethodRejectedUnpaidBalanceKept":
+    "마지막으로 추가한 카드에는 미결제 잔액이 연결되어 있어 사용할 수 없습니다. 등록된 결제 수단은 그대로입니다.",
   "usage.agentModelTitle": "에이전트 모델",
   "usage.agentModelPricing": "모델 제공업체 비용 + 30%로 청구됩니다.",
   "usage.agentModelStopped": "중지된 턴은 이미 생성된 만큼 청구됩니다.",

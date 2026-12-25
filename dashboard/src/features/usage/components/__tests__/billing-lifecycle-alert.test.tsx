@@ -14,6 +14,7 @@
 
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { PaymentMethodRejection } from "@/graphql/schema-types";
 import type {
   BillingOverdueInvoice,
   BillingReadiness,
@@ -141,6 +142,47 @@ describe("BillingStatusAlerts overdue actions (w6/m626)", () => {
 
 // w2/m1124: a billing state the dashboard has no words for sends the reader to
 // the portal or to support, as a link.
+// Without a payment method on file the alert asks for another card; with one,
+// it says that one still stands.
+describe("BillingStatusAlerts refused card (ADR091 D10.5)", () => {
+  it.each([
+    [
+      PaymentMethodRejection.PrepaidCard,
+      false,
+      "Prepaid cards aren't accepted; add a credit or debit card.",
+    ],
+    [
+      PaymentMethodRejection.PrepaidCard,
+      true,
+      "The last card added wasn't accepted because it is prepaid. The payment method on file hasn't changed.",
+    ],
+    [
+      PaymentMethodRejection.UnpaidBalance,
+      false,
+      "This card is linked to an unpaid balance; add a different card.",
+    ],
+    [
+      PaymentMethodRejection.UnpaidBalance,
+      true,
+      "The last card added wasn't accepted because it is linked to an unpaid balance. The payment method on file hasn't changed.",
+    ],
+  ])("%s, payment method on file: %s", (reason, onFile, copy) => {
+    renderAlert({
+      ...readinessIn("healthy", null),
+      paymentMethodReady: onFile,
+      paymentMethodRejection: reason,
+    });
+    expect(screen.getByTestId("payment-method-rejection")).toHaveTextContent(
+      copy,
+    );
+  });
+
+  it("shows nothing once a card is accepted", () => {
+    renderAlert(readinessIn("healthy", null));
+    expect(screen.queryByTestId("payment-method-rejection")).toBeNull();
+  });
+});
+
 describe("BillingStatusAlerts unknown lifecycle state", () => {
   it("links support", () => {
     renderAlert(readinessIn("suspended_for_review", null));

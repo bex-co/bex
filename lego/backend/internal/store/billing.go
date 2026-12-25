@@ -178,13 +178,25 @@ const (
 // RecordPaymentMethodRejection stores why the last payment method offered for
 // the workspace was refused at binding. The bind marker is untouched: a
 // workspace that already has a card keeps it. A workspace with no mapping row
-// has nothing to annotate. SetPaymentMethodBound clears it, so a later
-// successful binding never shows a stale refusal.
+// has nothing to annotate. SetPaymentMethodBound and
+// ClearPaymentMethodRejection clear it, so an accepted card never shows a stale
+// refusal.
 func (s *PGStore) RecordPaymentMethodRejection(ctx context.Context, workspaceID string, reason PaymentMethodRejection) error {
 	_, err := s.Pool.Exec(ctx, `
 		UPDATE billing_provider_mappings
 		SET payment_method_rejection = $2, updated_at = now()
 		WHERE workspace_id = $1`, workspaceID, string(reason))
+	return err
+}
+
+// ClearPaymentMethodRejection forgets a recorded refusal once a card that
+// passes the check is chosen outside Checkout, whose own binding clears it
+// (SetPaymentMethodBound).
+func (s *PGStore) ClearPaymentMethodRejection(ctx context.Context, workspaceID string) error {
+	_, err := s.Pool.Exec(ctx, `
+		UPDATE billing_provider_mappings
+		SET payment_method_rejection = NULL, updated_at = now()
+		WHERE workspace_id = $1 AND payment_method_rejection IS NOT NULL`, workspaceID)
 	return err
 }
 

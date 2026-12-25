@@ -307,6 +307,10 @@ const deUsage: Record<string, string> = {
     "Prepaid-Karten werden nicht akzeptiert; füge eine Kredit- oder Debitkarte hinzu.",
   "usage.paymentMethodRejectedUnpaidBalance":
     "Diese Karte ist mit einem offenen Saldo verknüpft; füge eine andere Karte hinzu.",
+  "usage.paymentMethodRejectedPrepaidKept":
+    "Die zuletzt hinzugefügte Karte wurde nicht akzeptiert, weil sie eine Prepaid-Karte ist. Die hinterlegte Zahlungsmethode ist unverändert.",
+  "usage.paymentMethodRejectedUnpaidBalanceKept":
+    "Die zuletzt hinzugefügte Karte wurde nicht akzeptiert, weil sie mit einem offenen Saldo verknüpft ist. Die hinterlegte Zahlungsmethode ist unverändert.",
   "usage.agentModelTitle": "Agent-Modell",
   "usage.agentModelPricing":
     "Abgerechnet zu den Kosten des Modellanbieters + 30 %.",

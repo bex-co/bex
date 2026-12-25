@@ -300,6 +300,10 @@ const esUsage: Record<string, string> = {
     "No se aceptan tarjetas prepago; añade una tarjeta de crédito o débito.",
   "usage.paymentMethodRejectedUnpaidBalance":
     "Esta tarjeta está vinculada a un saldo impagado; añade otra tarjeta.",
+  "usage.paymentMethodRejectedPrepaidKept":
+    "La última tarjeta añadida no se aceptó porque es una tarjeta prepago. El método de pago registrado no ha cambiado.",
+  "usage.paymentMethodRejectedUnpaidBalanceKept":
+    "La última tarjeta añadida no se aceptó porque está vinculada a un saldo impagado. El método de pago registrado no ha cambiado.",
   "usage.agentModelTitle": "Modelo de agente",
   "usage.agentModelPricing":
     "Se factura al coste del proveedor del modelo + 30%.",

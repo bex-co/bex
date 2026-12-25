@@ -133,7 +133,10 @@ export function BillingStatusAlerts({
           <AlertDescription>{cardWait}</AlertDescription>
         </Alert>
       ) : null}
-      <PaymentMethodRejectionAlert reason={readiness.paymentMethodRejection} />
+      <PaymentMethodRejectionAlert
+        reason={readiness.paymentMethodRejection}
+        kept={readiness.paymentMethodReady}
+      />
       <LifecycleAlert readiness={readiness} update={update} />
     </>
   );

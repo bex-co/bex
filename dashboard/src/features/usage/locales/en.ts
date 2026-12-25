@@ -1062,6 +1062,18 @@ const enUsage: Record<string, TranslationEntry> = {
     description:
       "Shown when the last card offered was refused because it carries an unpaid written-off balance (ADR091 D10.6)",
   },
+  "usage.paymentMethodRejectedPrepaidKept": {
+    message:
+      "The last card added wasn't accepted because it is prepaid. The payment method on file hasn't changed.",
+    description:
+      "Shown under the card in use when another card offered since was refused because it is prepaid (ADR091 D10.5)",
+  },
+  "usage.paymentMethodRejectedUnpaidBalanceKept": {
+    message:
+      "The last card added wasn't accepted because it is linked to an unpaid balance. The payment method on file hasn't changed.",
+    description:
+      "Shown under the card in use when another card offered since was refused because it carries an unpaid written-off balance (ADR091 D10.6)",
+  },
   "usage.agentModelTitle": {
     message: "Agent model",
     description:

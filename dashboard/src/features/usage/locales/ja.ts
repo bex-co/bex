@@ -298,6 +298,10 @@ const jaUsage: Record<string, string> = {
     "プリペイドカードは使用できません。クレジットカードまたはデビットカードを追加してください。",
   "usage.paymentMethodRejectedUnpaidBalance":
     "このカードには未払いの残高があります。別のカードを追加してください。",
+  "usage.paymentMethodRejectedPrepaidKept":
+    "最後に追加したカードはプリペイドカードのため使用できませんでした。登録済みのお支払い方法は変わっていません。",
+  "usage.paymentMethodRejectedUnpaidBalanceKept":
+    "最後に追加したカードには未払いの残高があるため使用できませんでした。登録済みのお支払い方法は変わっていません。",
   "usage.agentModelTitle": "エージェントモデル",
   "usage.agentModelPricing": "モデルプロバイダーの原価 + 30% で課金されます。",
   "usage.agentModelStopped":

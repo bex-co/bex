@@ -272,6 +272,10 @@ const zhUsage: Record<string, string> = {
   "usage.paymentMethodRejectedPrepaid": "不接受预付卡；请添加信用卡或借记卡。",
   "usage.paymentMethodRejectedUnpaidBalance":
     "此卡关联了一笔未付余额；请添加另一张卡。",
+  "usage.paymentMethodRejectedPrepaidKept":
+    "最近添加的卡是预付卡，未被接受。已保存的付款方式未变。",
+  "usage.paymentMethodRejectedUnpaidBalanceKept":
+    "最近添加的卡关联了一笔未付余额，未被接受。已保存的付款方式未变。",
   "usage.agentModelTitle": "智能体模型",
   "usage.agentModelPricing": "按模型提供方成本 + 30% 计费。",
   "usage.agentModelStopped": "已停止的轮次按已生成的内容计费。",

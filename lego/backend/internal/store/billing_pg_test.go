@@ -422,6 +422,46 @@ func TestPGStorePaymentMarkerWithholdsThenBackfillsSealedUsage(t *testing.T) {
 	}
 }
 
+// A recorded refusal touches nothing but itself, and an accepted card clears
+// it, bound through Checkout or chosen elsewhere.
+func TestPGStorePaymentMethodRejection(t *testing.T) {
+	s, ctx := newBillingTestStore(t)
+	ten, err := s.CreateTenant(ctx, "refused", "hobby")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertBillingProviderMapping(ctx, BillingProviderMapping{WorkspaceID: ten.ID, CustomerID: "cus_refused"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetPaymentMethodBound(ctx, ten.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	want := func(when string, reason PaymentMethodRejection) {
+		t.Helper()
+		got, err := s.PaymentEligibility(ctx, ten.ID)
+		if err != nil || got.Rejection != reason || !got.AllowsPaidIntent() {
+			t.Fatalf("%s: eligibility = %+v, %v; want rejection %q with the card kept", when, got, err, reason)
+		}
+	}
+	for name, accept := range map[string]func() error{
+		"chosen": func() error { return s.ClearPaymentMethodRejection(ctx, ten.ID) },
+		"bound":  func() error { return s.SetPaymentMethodBound(ctx, ten.ID, time.Now()) },
+	} {
+		if err := s.RecordPaymentMethodRejection(ctx, ten.ID, PaymentMethodRejectedPrepaid); err != nil {
+			t.Fatal(err)
+		}
+		want("refused", PaymentMethodRejectedPrepaid)
+		if err := s.SetPaymentMethodPresent(ctx, ten.ID, true, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		want("the kept card seen again", PaymentMethodRejectedPrepaid)
+		if err := accept(); err != nil {
+			t.Fatal(err)
+		}
+		want(name, "")
+	}
+}
+
 // Removing the last payment method refuses paid intent until one binds again,
 // while the usage already incurred stays in the outbox to bill (w10/080).
 func TestPGStorePaymentMethodRemoval(t *testing.T) {

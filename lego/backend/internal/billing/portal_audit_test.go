@@ -48,8 +48,8 @@ func customerUpdatedEvent(t *testing.T, eventID, prev string, created time.Time,
 	return &event
 }
 
-// portalCustomerStub serves cus_1 with the given metadata and default method,
-// and tea-a's Subscription already charging that method.
+// portalCustomerStub serves cus_1 with the given metadata and default method, a
+// credit card, and tea-a's Subscription already charging that method.
 func portalCustomerStub(t *testing.T, metadata, defaultPM string) (*StripeClient, *stripeStub) {
 	t.Helper()
 	return newStripeTest(t, func(method, path string) (int, string) {
@@ -58,9 +58,16 @@ func portalCustomerStub(t *testing.T, metadata, defaultPM string) (*StripeClient
 			return 200, fmt.Sprintf(`{"id":"cus_1","object":"customer","metadata":%s,"invoice_settings":{"default_payment_method":%q}}`, metadata, defaultPM)
 		case method == http.MethodGet && path == "/v1/subscriptions":
 			return 200, portalSubscriptions(defaultPM)
+		case method == http.MethodGet && strings.HasPrefix(path, "/v1/payment_methods/"):
+			return 200, creditCard(strings.TrimPrefix(path, "/v1/payment_methods/"))
 		}
 		return 500, `{"error":{"type":"api_error","message":"unexpected route"}}`
 	})
+}
+
+// creditCard is a payment method of cus_1 that passes the card check.
+func creditCard(id string) string {
+	return fmt.Sprintf(`{"id":%q,"object":"payment_method","customer":"cus_1","type":"card","card":{"funding":"credit"}}`, id)
 }
 
 // portalSubscriptions lists tea-a's live Subscription of cus_1, its own
@@ -255,6 +262,8 @@ func TestPortalChangeRecordsPaymentMethodPresence(t *testing.T) {
 					return 200, fmt.Sprintf(`{"id":"cus_1","object":"customer","metadata":%s,"invoice_settings":{"default_payment_method":%s}}`, metadata, jsonID(tc.customerPM))
 				case method == http.MethodGet && path == "/v1/subscriptions":
 					return 200, fmt.Sprintf(`{"object":"list","has_more":false,"url":"/v1/subscriptions","data":[{"id":"sub_1","object":"subscription","status":"active","metadata":{"bex_workspace":"tea-a","bex_billing_contract":"true"},"default_payment_method":%s}]}`, jsonID(tc.subscriptionPM))
+				case method == http.MethodGet && path == "/v1/payment_methods/pm_new":
+					return 200, creditCard("pm_new")
 				}
 				return 500, `{"error":{"type":"api_error","message":"unexpected route"}}`
 			})
