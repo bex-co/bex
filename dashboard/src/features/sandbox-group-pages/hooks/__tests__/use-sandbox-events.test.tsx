@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { ApolloClient, InMemoryCache } from "@apollo/client";
 import { ApolloProvider } from "@apollo/client/react";
 import { MockLink } from "@apollo/client/testing";
@@ -31,10 +31,10 @@ function lifecycle(id: string, type: string, timestamp: string) {
 const CREATED = lifecycle("evt-1", "CREATED", "2026-11-26T10:00:00Z");
 const TERMINATED = lifecycle("evt-2", "TERMINATED", "2026-11-26T10:05:00Z");
 
-function answer(events: unknown[]) {
+function answer(events: unknown[], hasMore = false, variables = VARIABLES) {
   return {
-    request: { query: SandboxEventsDocument, variables: VARIABLES },
-    result: { data: { sandboxEvents: { hasMore: false, events } } },
+    request: { query: SandboxEventsDocument, variables },
+    result: { data: { sandboxEvents: { hasMore, events } } },
   };
 }
 
@@ -62,6 +62,59 @@ describe("useSandboxEvents (w1/m658 t009)", () => {
     rerender({ status: "terminated" });
     await waitFor(() =>
       expect(result.current.events.map((e) => e.id)).toEqual([
+        "evt-2",
+        "evt-1",
+      ]),
+    );
+  });
+
+  // w8-routine/m996: the Events panel asks on every scroll near its top,
+  // and bex polls the newest page where Render's drawer merges live events.
+  it("reads the page before the oldest event one at a time, and keeps it under a newer event", async () => {
+    const at = (n: number) =>
+      lifecycle(`evt-${n}`, "READY", `2026-11-26T10:00:0${n}Z`);
+    const client = new ApolloClient({
+      cache: new InMemoryCache(),
+      link: new MockLink([
+        answer([at(3), at(2)], true),
+        answer([at(1)], false, {
+          ...VARIABLES,
+          before: at(2).timestamp,
+          beforeId: "evt-2",
+        } as typeof VARIABLES),
+        answer([at(4), at(3)], true),
+      ]),
+    });
+    const query = vi.spyOn(client, "query");
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <ApolloProvider client={client}>{children}</ApolloProvider>
+    );
+    const { result, rerender } = renderHook(
+      ({ status }: { status: string }) =>
+        useSandboxEvents(SANDBOX, OWNER, status),
+      { wrapper, initialProps: { status: "running" } },
+    );
+    await waitFor(() => expect(result.current.hasMore).toBe(true));
+
+    await act(async () => {
+      const first = result.current.loadEarlier();
+      await result.current.loadEarlier();
+      await first;
+    });
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(result.current.events.map((e) => e.id)).toEqual([
+      "evt-3",
+      "evt-2",
+      "evt-1",
+    ]);
+    expect(result.current.hasMore).toBe(false);
+
+    // A newer event moves the newest page's oldest row up to evt-3.
+    rerender({ status: "suspended" });
+    await waitFor(() =>
+      expect(result.current.events.map((e) => e.id)).toEqual([
+        "evt-4",
+        "evt-3",
         "evt-2",
         "evt-1",
       ]),

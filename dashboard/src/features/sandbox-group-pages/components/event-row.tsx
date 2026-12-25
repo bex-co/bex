@@ -1,11 +1,7 @@
 import { useId, type ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
-import { LocalDateTimeWithZone } from "@/common/components/local-time";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/common/components/ui/tooltip";
+import { InstantTooltip } from "@/common/components/instant-tooltip";
+import { LocalMonthDay } from "@/common/components/local-time";
 import { cn } from "@/common/lib/utils/utils";
 import { outcomeDotClass } from "@/features/sandbox-group-pages/lib/sandbox-view";
 
@@ -18,17 +14,22 @@ export const TIMELINE_SUMMARY =
 export const TIMELINE_TIME =
   "text-muted-foreground rounded-sm px-1 text-xs leading-5 tabular-nums";
 
-export function TimelineDateDivider({ children }: { children: ReactNode }) {
+/**
+ * A day's divider in the Events panel, its month and day as Render's reads
+ * them ("Dec 25", w8-routine/m996), held at the panel's top while its day's
+ * cards scroll under it.
+ */
+export function TimelineDateDivider({ instant }: { instant: string }) {
   return (
     <li
       role="presentation"
-      className="relative flex min-h-7 items-center ps-6 text-xs font-medium text-muted-foreground"
+      className="bg-background sticky top-0 z-10 flex min-h-7 items-center ps-6 text-xs font-medium text-muted-foreground"
     >
       <span
         aria-hidden="true"
         className="bg-background absolute inset-y-0 start-0 w-4"
       />
-      {children}
+      <LocalMonthDay value={instant} />
     </li>
   );
 }
@@ -50,6 +51,7 @@ function elapsedTime(instant: string, begin: string | null): string {
 export function TimelineEventRow({
   event,
   startedAt,
+  previous,
   open,
   onToggle,
   children,
@@ -57,6 +59,9 @@ export function TimelineEventRow({
 }: {
   event: { outcome: string; timestamp: string };
   startedAt: string | null;
+  /** The card above's time: the timestamp card's From previous, as on
+   *  Render (`Kv`, w8-routine/m996). */
+  previous?: string;
   open: boolean;
   onToggle: () => void;
   children: ReactNode;
@@ -109,24 +114,13 @@ export function TimelineEventRow({
       ) : (
         <div className={TIMELINE_SUMMARY}>{summary}</div>
       )}
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <time
-            className={cn(
-              TIMELINE_TIME,
-              "focus-visible:outline-2 focus-visible:outline-ring",
-            )}
-            dateTime={event.timestamp}
-            // eslint-disable-next-line jsx-a11y-x/no-noninteractive-tabindex -- keyboard access to the exact-time tooltip
-            tabIndex={0}
-          >
-            {elapsedTime(event.timestamp, startedAt)}
-          </time>
-        </TooltipTrigger>
-        <TooltipContent>
-          <LocalDateTimeWithZone value={event.timestamp} />
-        </TooltipContent>
-      </Tooltip>
+      <InstantTooltip
+        value={event.timestamp}
+        previous={previous}
+        className={TIMELINE_TIME}
+      >
+        {elapsedTime(event.timestamp, startedAt)}
+      </InstantTooltip>
       {open && renderDetails && (
         <div
           id={panel}

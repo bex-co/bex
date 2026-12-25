@@ -173,7 +173,6 @@ const ko: Record<string, string> = {
   "sandboxGroupPages.loadEventsError":
     "이벤트를 불러오지 못했습니다. 잠시 후 다시 시도하세요.",
   "sandboxGroupPages.noEvents": "아직 이벤트가 없습니다.",
-  "sandboxGroupPages.loadEarlierEvents": "이전 이벤트 불러오기",
   "sandboxGroupPages.loadingEarlierEvents": "이전 이벤트를 불러오는 중",
   "sandboxGroupPages.eventCreated": "생성됨",
   "sandboxGroupPages.eventReady": "준비됨",
@@ -204,6 +203,7 @@ const ko: Record<string, string> = {
   "sandboxGroupPages.eventBy": "실행자",
   "sandboxGroupPages.eventVia": "{source} 통해",
   "sandboxGroupPages.eventRanFor": "실행 시간",
+  "sandboxGroupPages.eventTime": "시간",
   "sandboxGroupPages.eventFailedAttempts": "실패한 시도",
   "sandboxGroupPages.eventResumeFailed": "재개 실패",
   "sandboxGroupPages.eventFailedToStart": "시작 실패",

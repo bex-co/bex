@@ -195,7 +195,6 @@ const de: Record<string, string> = {
   "sandboxGroupPages.loadEventsError":
     "Ereignisse konnten nicht geladen werden. Versuche es gleich noch einmal.",
   "sandboxGroupPages.noEvents": "Noch keine Ereignisse.",
-  "sandboxGroupPages.loadEarlierEvents": "Frühere Ereignisse laden",
   "sandboxGroupPages.loadingEarlierEvents": "Frühere Ereignisse werden geladen",
   "sandboxGroupPages.eventCreated": "Erstellt",
   "sandboxGroupPages.eventReady": "Bereit",
@@ -227,6 +226,7 @@ const de: Record<string, string> = {
   "sandboxGroupPages.eventBy": "Von",
   "sandboxGroupPages.eventVia": "über {source}",
   "sandboxGroupPages.eventRanFor": "Laufzeit",
+  "sandboxGroupPages.eventTime": "Zeit",
   "sandboxGroupPages.eventFailedAttempts": "Fehlgeschlagene Versuche",
   "sandboxGroupPages.eventResumeFailed": "Fortsetzen fehlgeschlagen",
   "sandboxGroupPages.eventFailedToStart": "Start fehlgeschlagen",

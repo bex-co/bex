@@ -251,6 +251,41 @@ export function formatDateTimeWithZone(
   return zone ? `${text} ${zone}` : text;
 }
 
+// The clock of Render's sandbox event card (`h:mm:ss A`, w8-routine/m996): to
+// the second, its hour with no leading zero, as `formatTimeOfDay` writes it,
+// here in a given zone.
+const CARD_CLOCK: Intl.DateTimeFormatOptions = {
+  hour: "numeric",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: true,
+};
+
+/**
+ * An instant as the Time row that ends each of Render's sandbox event cards
+ * gives it (`MMM D h:mm:ss A z`, w8-routine/m996): "Dec 25 3:14:07 AM PST";
+ * another language writes its own day and clock and names the zone its own
+ * way. The runtime's zone by default (UTC in the SSR container), so render it
+ * through `LocalMonthDayTimeWithZone`. Null when `iso` is missing or
+ * unparseable.
+ */
+export function formatMonthDayTimeWithZone(
+  iso: string | null | undefined,
+  language?: string,
+  zone: string = runtimeZone(),
+): string | null {
+  const ms = parseInstant(iso);
+  if (ms === null) return null;
+  const date = new Date(ms);
+  const lang = dashboardLanguage(language);
+  const tag = LANGUAGE_TAGS[lang];
+  const day = zonedFormat(tag, zone, languageOptions(lang, MONTH_DAY));
+  const clock = zonedFormat(tag, zone, languageOptions(lang, CARD_CLOCK));
+  const reading = `${day.format(date)} ${clock.format(date)}`;
+  const name = zoneName(date, zone, tag);
+  return name ? `${reading} ${name}` : reading;
+}
+
 /**
  * How long after `since` the instant `iso` is, in Render's duration format
  * (`formatDuration`): a log line's From previous and From start. Null when

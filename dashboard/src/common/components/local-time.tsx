@@ -9,7 +9,11 @@ import {
   formatDateLong,
   formatDateTimeShapes,
 } from "@/common/lib/format/format-date-time";
-import { formatDateTimeWithZone } from "@/common/lib/format/format-instant";
+import {
+  formatDateTimeWithZone,
+  formatMonthDayTimeWithZone,
+} from "@/common/lib/format/format-instant";
+import { formatMonthDay } from "@/common/lib/format/format-clock-time";
 
 interface LocalTimeProps {
   /** RFC3339/ISO instant to render in the viewer's local timezone. */
@@ -103,6 +107,27 @@ export function LocalDateTimeWithZone(props: LocalTimeProps) {
       format={formatDateTimeWithZone}
       placeholderClassName="w-56"
     />
+  );
+}
+
+/** Month, day and the clock to the second, then the zone's name ("Dec 25
+ *  3:14:07 AM PST"), as Render's sandbox event cards end with it
+ *  (w8-routine/m996). */
+export function LocalMonthDayTimeWithZone(props: LocalTimeProps) {
+  return (
+    <LocalTime
+      {...props}
+      format={formatMonthDayTimeWithZone}
+      placeholderClassName="w-40"
+    />
+  );
+}
+
+/** Month and day ("Dec 25"), as Render's sandbox drawer dates its day
+ *  dividers (w8-routine/m996). */
+export function LocalMonthDay(props: LocalTimeProps) {
+  return (
+    <LocalTime {...props} format={formatMonthDay} placeholderClassName="w-12" />
   );
 }
 

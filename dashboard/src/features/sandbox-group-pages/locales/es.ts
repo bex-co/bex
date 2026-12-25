@@ -205,7 +205,6 @@ const es: Record<string, string> = {
   "sandboxGroupPages.loadEventsError":
     "No se pudieron cargar los eventos. Inténtalo de nuevo en un momento.",
   "sandboxGroupPages.noEvents": "Todavía no hay eventos.",
-  "sandboxGroupPages.loadEarlierEvents": "Cargar eventos anteriores",
   "sandboxGroupPages.loadingEarlierEvents": "Cargando eventos anteriores",
   "sandboxGroupPages.eventCreated": "Creado",
   "sandboxGroupPages.eventReady": "Listo",
@@ -239,6 +238,7 @@ const es: Record<string, string> = {
   "sandboxGroupPages.eventBy": "Por",
   "sandboxGroupPages.eventVia": "mediante {source}",
   "sandboxGroupPages.eventRanFor": "Se ejecutó durante",
+  "sandboxGroupPages.eventTime": "Hora",
   "sandboxGroupPages.eventFailedAttempts": "Intentos fallidos",
   "sandboxGroupPages.eventResumeFailed": "Error al reanudar",
   "sandboxGroupPages.eventFailedToStart": "No se pudo iniciar",

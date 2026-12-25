@@ -21,11 +21,11 @@ import {
 } from "@/graphql/definitions";
 import { isNotFoundError, refusalReason } from "@/common/lib/graphql-error";
 import {
-  appendPage,
-  joinAppendedPages,
-  NO_APPENDED,
-  type AppendedPages,
-} from "@/common/lib/appended-pages";
+  joinEarlierEvents,
+  NO_EARLIER_EVENTS,
+  withEarlierPage,
+  type EarlierEvents,
+} from "@/features/sandbox-group-pages/lib/event-pages";
 import { everyShownInterval, skipPollWhenHidden } from "@/common/lib/polling";
 import {
   rangeStart,
@@ -239,11 +239,12 @@ const EVENT_PAGE = 50;
 
 /**
  * A sandbox's events, newest first: the newest page polled while the
- * sandbox is active, and earlier pages on demand, joined as other Load more
- * lists join theirs (common/lib/appended-pages.ts). A change of `status`
- * reads the newest page once more: polling stops when the sandbox ends, and
- * the event that ended it (Terminated, Errored, Suspended) would otherwise
- * wait for a reload.
+ * sandbox is active, and the earlier pages the drawer's Events panel reads
+ * on reaching its top, one at a time (w8-routine/m996), kept under a newer
+ * event as Render's drawer keeps them (lib/event-pages.ts). A change of
+ * `status` reads the newest page once more: polling stops when the sandbox
+ * ends, and the event that ended it (Terminated, Errored, Suspended) would
+ * otherwise wait for a reload.
  */
 export function useSandboxEvents(
   sandboxId: string,
@@ -265,27 +266,26 @@ export function useSandboxEvents(
     seenStatus.current = status;
     void refetch();
   }, [refetch, status]);
-  const [appended, setAppended] =
-    useState<AppendedPages<SandboxEventRow>>(NO_APPENDED);
+  const [earlier, setEarlier] =
+    useState<EarlierEvents<SandboxEventRow>>(NO_EARLIER_EVENTS);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
-  const [earlierError, setEarlierError] = useState(false);
+  const loading = useRef(false);
   const joined = useMemo(
     () =>
-      joinAppendedPages(
-        head.data?.sandboxEvents.events ?? [],
-        appended,
+      joinEarlierEvents(
+        head.data?.sandboxEvents ?? { events: [], hasMore: false },
+        earlier,
         sandboxId,
-        EVENT_PAGE,
       ),
-    [appended, head.data, sandboxId],
+    [earlier, head.data, sandboxId],
   );
 
   const loadEarlier = useCallback(async () => {
-    const next = joined.next;
-    const last = joined.rows.find((row) => row.id === next?.cursor);
-    if (!next || !last) return;
+    const { rows, hasMore } = joined;
+    const last = rows.at(-1);
+    if (!hasMore || !last || loading.current) return;
+    loading.current = true;
     setLoadingEarlier(true);
-    setEarlierError(false);
     try {
       const { data, error } = await client.query({
         query: SandboxEventsDocument,
@@ -299,10 +299,12 @@ export function useSandboxEvents(
         fetchPolicy: "network-only",
       });
       if (error || !data) throw error ?? new Error("no events");
-      setAppended((prev) => appendPage(prev, next, data.sandboxEvents.events));
+      setEarlier(withEarlierPage(rows, data.sandboxEvents, sandboxId));
     } catch {
-      setEarlierError(true);
+      // Render's panel shows no line for a failed page: the next scroll to
+      // its top reads it again.
     } finally {
+      loading.current = false;
       setLoadingEarlier(false);
     }
   }, [client, joined, ownerId, sandboxId]);
@@ -314,9 +316,11 @@ export function useSandboxEvents(
     error: head.data === undefined ? head.error : undefined,
     loadEarlier,
     loadingEarlier,
-    earlierError,
   };
 }
+
+/** What the drawer's Events tab reads of a sandbox's events. */
+export type SandboxEvents = ReturnType<typeof useSandboxEvents>;
 
 /** Events a suspend line reads, as Render's list reads them on hover. */
 const SUSPEND_CAUSE_EVENTS = 10;

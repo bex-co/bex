@@ -34,6 +34,7 @@ import {
 } from "@/common/lib/format";
 import { instanceSlug } from "@/common/lib/instance-slug";
 import { cn } from "@/common/lib/utils/utils.ts";
+import { fromBottom } from "@/common/lib/scroll-distance";
 import { paletteHue } from "@/features/metrics/components/chart-layout";
 import {
   useLogPanelHeight,
@@ -141,10 +142,6 @@ const GROW_TO_FIT_LIMIT = 1.25;
 
 // Rows rendered above/below the viewport so a fast scroll doesn't flash blank.
 const OVERSCAN = 12;
-
-/** How far the reader is from the list's bottom edge. */
-const fromBottom = (el: HTMLElement) =>
-  el.scrollHeight - el.scrollTop - el.clientHeight;
 
 /** What a log explorer's toolbar and shortcuts drive in its list (w3/m509). */
 export interface LogLineListHandle {

@@ -204,11 +204,25 @@ const OUTCOME_DOT: Record<string, string> = {
   IN_PROGRESS: "bg-primary animate-pulse",
 };
 
-export function timelineDayKey(instant: string, local: boolean): string {
+function timelineDayKey(instant: string, local: boolean): string {
   const date = new Date(instant);
   if (Number.isNaN(date.getTime())) return "";
   const offset = local ? date.getTimezoneOffset() * 60_000 : 0;
   return new Date(date.getTime() - offset).toISOString().slice(0, 10);
+}
+
+/**
+ * Which of the drawer's cards, oldest first, a day divider goes before, as
+ * Render's `$B` draws them (w8-routine/m996): none while every card is from
+ * one day, and once they span more than one, before each day's first card.
+ */
+export function timelineDayStarts(
+  instants: readonly string[],
+  local: boolean,
+): boolean[] {
+  const days = instants.map((instant) => timelineDayKey(instant, local));
+  const spans = days.some((day) => day !== days[0]);
+  return days.map((day, at) => spans && (at === 0 || day !== days[at - 1]));
 }
 
 /** A drawer event's marker colour, by its outcome. */

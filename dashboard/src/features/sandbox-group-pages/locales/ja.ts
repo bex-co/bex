@@ -179,7 +179,6 @@ const ja: Record<string, string> = {
   "sandboxGroupPages.loadEventsError":
     "イベントを読み込めませんでした。しばらくしてからもう一度お試しください。",
   "sandboxGroupPages.noEvents": "イベントはまだありません。",
-  "sandboxGroupPages.loadEarlierEvents": "以前のイベントを読み込む",
   "sandboxGroupPages.loadingEarlierEvents": "以前のイベントを読み込み中",
   "sandboxGroupPages.eventCreated": "作成",
   "sandboxGroupPages.eventReady": "準備完了",
@@ -212,6 +211,7 @@ const ja: Record<string, string> = {
   "sandboxGroupPages.eventBy": "実行者",
   "sandboxGroupPages.eventVia": "{source} 経由",
   "sandboxGroupPages.eventRanFor": "稼働時間",
+  "sandboxGroupPages.eventTime": "時刻",
   "sandboxGroupPages.eventFailedAttempts": "失敗した試行",
   "sandboxGroupPages.eventResumeFailed": "再開に失敗",
   "sandboxGroupPages.eventFailedToStart": "起動に失敗",

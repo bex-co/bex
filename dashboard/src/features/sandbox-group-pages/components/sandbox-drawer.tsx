@@ -1,7 +1,6 @@
-import { Fragment, useMemo, useState } from "react";
+import { useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { toast } from "sonner";
-import { Button } from "@/common/components/ui/button";
 import {
   Sheet,
   SheetContent,
@@ -16,11 +15,11 @@ import {
   TabsTrigger,
 } from "@/common/components/ui/tabs";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
-import { LocalDate, LocalDateTime } from "@/common/components/local-time";
+import { LocalDateTime } from "@/common/components/local-time";
 import { dataCenterLabel } from "@/common/lib/data-center";
-import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
 import { withSupport } from "@/common/lib/with-support";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { cn } from "@/common/lib/utils/utils";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import {
   useSandboxDetails,
@@ -36,7 +35,6 @@ import {
   formatSeconds,
   isEndedSandbox,
   startedByLabel,
-  timelineDayKey,
 } from "@/features/sandbox-group-pages/lib/sandbox-view";
 import {
   DetailRow,
@@ -50,27 +48,21 @@ import {
   SuspendSandboxesDialog,
   type SuspendTarget,
 } from "./suspend-sandboxes-dialog";
-import { EventsFrame, SandboxDrawerSkeleton } from "./drawer-frames";
+import { SandboxDrawerSkeleton } from "./drawer-frames";
 import {
   SANDBOX_DRAWER_TAB_LABEL,
   SANDBOX_DRAWER_TABS,
   type SandboxDrawerTab,
 } from "@/features/sandbox-group-pages/lib/drawer-tabs";
 import { sandboxLogRange } from "@/features/sandbox-group-pages/lib/sandbox-logs";
-import { foldTimeline } from "@/features/sandbox-group-pages/lib/sandbox-timeline";
 import { SandboxLogViewer } from "@/features/logs/components/datastore-log-viewer";
 import {
   datastoreLogSearchProps,
   type DatastoreLogSearch,
 } from "@/features/logs/lib/datastore-log-search";
 import type { LogRange } from "@/features/logs/lib/log-range";
-import { ExecutionEvent } from "./execution-event";
 import { SandboxShellTab } from "./sandbox-shell-tab";
-import { TIMELINE_LIST, TimelineDateDivider } from "./event-row";
-import {
-  SandboxLifecycleEventRow,
-  SandboxSnapshotEventRow,
-} from "./sandbox-event-details";
+import { EventsTab, type EventsPanelPlace } from "./events-tab";
 
 /** The open drawer's Logs tab state, the URL's log keys (w1/m757). */
 export interface SandboxLogsState {
@@ -154,6 +146,15 @@ export function SandboxDrawer({
       if (!next.delete(id)) next.add(id);
       return next;
     });
+  // The events, read beside the sandbox as Render's drawer reads them, and
+  // where the reader left the Events panel: both are kept while another tab
+  // shows (w8-routine/m996).
+  const events = useSandboxEvents(
+    sandboxId,
+    group.ownerId,
+    sandbox?.status ?? "",
+  );
+  const eventsPlaceRef = useRef<EventsPanelPlace | undefined>(undefined);
   const inGroup = sandbox && sandbox.sandboxGroupId === group.id;
 
   const runTerminate = async () => {
@@ -233,7 +234,9 @@ export function SandboxDrawer({
             <Tabs
               value={shownTab}
               onValueChange={(value) => onTabChange(value as SandboxDrawerTab)}
-              className="gap-0"
+              // The Events panel scrolls under the header and tabs; every
+              // other tab scrolls with the drawer.
+              className={cn("gap-0", shownTab === "events" && "min-h-0 flex-1")}
             >
               <TabsList variant="underline" className="justify-start px-2">
                 {tabs.map((key) => (
@@ -247,15 +250,14 @@ export function SandboxDrawer({
                   </TabsTrigger>
                 ))}
               </TabsList>
-              <TabsContent value="events" className="p-4">
-                <EventsTab
-                  sandbox={sandbox}
-                  ownerId={group.ownerId}
-                  openEvents={openEvents}
-                  onToggleEvent={toggleEvent}
-                  onViewLogs={logsDenied ? undefined : logs.onView}
-                />
-              </TabsContent>
+              <EventsTab
+                sandbox={sandbox}
+                events={events}
+                placeRef={eventsPlaceRef}
+                openEvents={openEvents}
+                onToggleEvent={toggleEvent}
+                onViewLogs={logsDenied ? undefined : logs.onView}
+              />
               <TabsContent value="logs" className="p-4">
                 <LogsTab sandbox={sandbox} logs={logs} />
               </TabsContent>
@@ -327,108 +329,6 @@ function LogsTab({
       filters={{ ...props.filters, instance: "" }}
       onFiltersChange={props.onFiltersChange}
     />
-  );
-}
-
-function EventsTab({
-  sandbox,
-  ownerId,
-  openEvents,
-  onToggleEvent,
-  onViewLogs,
-}: {
-  sandbox: SandboxRow;
-  ownerId: string;
-  /** Expanded event ids. */
-  openEvents: ReadonlySet<string>;
-  onToggleEvent: (id: string) => void;
-  /** Opens the Logs tab on a command's run; absent without logs access. */
-  onViewLogs?: (range: LogRange) => void;
-}) {
-  const { t } = useTranslations();
-  const hydrated = useIsHydrated();
-  const { group } = useSandboxGroupDetail();
-  const events = useSandboxEvents(sandbox.id, ownerId, sandbox.status);
-  const startedAt = sandbox.createdAt ?? sandbox.startedAt;
-  // Every loaded page at once, so a start that Load earlier events brings
-  // folds into the end already shown (w8-routine/m994).
-  const cards = useMemo(
-    () => foldTimeline(events.events, sandbox.createdAt),
-    [events.events, sandbox.createdAt],
-  );
-  if (events.loading) return <EventsFrame />;
-  if (events.error) {
-    return <p className="text-sm">{t("sandboxGroupPages.loadEventsError")}</p>;
-  }
-  if (events.events.length === 0) {
-    return (
-      <p className="text-muted-foreground text-sm">
-        {t("sandboxGroupPages.noEvents")}
-      </p>
-    );
-  }
-  return (
-    <div className="space-y-3">
-      <ol className={TIMELINE_LIST}>
-        {cards.map(({ event, lifecycle }, index) => {
-          const previous = cards[index - 1]?.event;
-          const newDay =
-            !previous ||
-            timelineDayKey(previous.timestamp, hydrated) !==
-              timelineDayKey(event.timestamp, hydrated);
-          const row = {
-            startedAt,
-            open: openEvents.has(event.id),
-            onToggle: () => onToggleEvent(event.id),
-          };
-          return (
-            <Fragment key={event.id}>
-              {newDay && (
-                <TimelineDateDivider>
-                  <LocalDate value={event.timestamp} />
-                </TimelineDateDivider>
-              )}
-              {event.__typename === "SandboxExecutionEvent" && (
-                <ExecutionEvent
-                  {...row}
-                  event={event}
-                  onViewLogs={onViewLogs}
-                />
-              )}
-              {event.__typename === "SandboxLifecycleEvent" && lifecycle && (
-                <SandboxLifecycleEventRow
-                  {...row}
-                  event={event}
-                  card={lifecycle}
-                />
-              )}
-              {event.__typename === "SandboxSnapshotEvent" && (
-                <SandboxSnapshotEventRow
-                  {...row}
-                  event={event}
-                  groupId={group.id}
-                />
-              )}
-            </Fragment>
-          );
-        })}
-      </ol>
-      {events.hasMore ? (
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={events.loadingEarlier}
-          onClick={() => void events.loadEarlier()}
-        >
-          {events.loadingEarlier
-            ? t("sandboxGroupPages.loadingEarlierEvents")
-            : t("sandboxGroupPages.loadEarlierEvents")}
-        </Button>
-      ) : null}
-      {events.earlierError ? (
-        <p className="text-sm">{t("sandboxGroupPages.loadEventsError")}</p>
-      ) : null}
-    </div>
   );
 }
 

@@ -27,17 +27,28 @@ const fold = (events: ReturnType<typeof event>[]) =>
   }));
 
 describe("foldTimeline (w8-routine/m994)", () => {
+  it("answers the cards oldest first, as Render's drawer draws them (w8-routine/m996)", () => {
+    expect(
+      fold([
+        event("x", "TERMINATED", 9),
+        event("s", "SUSPENDING", 5),
+        event("ready", "READY", 2),
+        event("c", "CREATED", 0),
+      ]).map((card) => card.id),
+    ).toEqual(["c", "s", "x"]);
+  });
+
   it("reads a resume that is the newest event as Resuming", () => {
     expect(
       fold([event("r", "RESUMING", 5), event("s", "SUSPENDED", 1)]),
     ).toEqual([
+      expect.objectContaining({ id: "s" }),
       {
         id: "r",
         title: { key: "sandboxGroupPages.eventResuming" },
         outcome: "SUCCESS",
         rows: [],
       },
-      expect.objectContaining({ id: "s" }),
     ]);
   });
 
@@ -46,16 +57,16 @@ describe("foldTimeline (w8-routine/m994)", () => {
       fold([event("ready", "READY", 9, "ERROR"), event("r", "RESUMING", 5)]),
     ).toEqual([
       {
-        id: "ready",
-        title: { key: "sandboxGroupPages.eventResumed" },
-        outcome: "ERROR",
-        rows: [{ kind: "duration", ms: 4000 }],
-      },
-      {
         id: "r",
         title: { key: "sandboxGroupPages.eventResuming" },
         outcome: "SUCCESS",
         rows: [],
+      },
+      {
+        id: "ready",
+        title: { key: "sandboxGroupPages.eventResumed" },
+        outcome: "ERROR",
+        rows: [{ kind: "duration", ms: 4000 }],
       },
     ]);
   });

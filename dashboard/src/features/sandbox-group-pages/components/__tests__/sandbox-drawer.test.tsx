@@ -1,6 +1,12 @@
 import type { ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ApolloProvider } from "@apollo/client/react";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
@@ -242,6 +248,59 @@ function renderDrawer(tab: SandboxDrawerTab = "events") {
   return { onTabChange, onChanged };
 }
 
+/**
+ * jsdom lays nothing out (w8-routine/m996): the Events panel, the tab
+ * panel, reads as `clientHeight` tall over `rowHeight` per list row (a card
+ * or a day divider), and scrolls as a browser's does, clamped to its content.
+ * Returns the undo.
+ */
+function layOutPanel(view = { clientHeight: 200, rowHeight: 40 }) {
+  const tops = new WeakMap<Element, number>();
+  const isPanel = (el: Element) => el.getAttribute("role") === "tabpanel";
+  const contentHeight = (el: Element) =>
+    Math.max(
+      view.clientHeight,
+      el.querySelectorAll("li").length * view.rowHeight,
+    );
+  Object.defineProperties(HTMLElement.prototype, {
+    scrollHeight: {
+      configurable: true,
+      get(this: HTMLElement) {
+        return isPanel(this) ? contentHeight(this) : 0;
+      },
+    },
+    clientHeight: {
+      configurable: true,
+      get(this: HTMLElement) {
+        return isPanel(this) ? view.clientHeight : 0;
+      },
+    },
+    scrollTop: {
+      configurable: true,
+      get(this: HTMLElement) {
+        return tops.get(this) ?? 0;
+      },
+      set(this: HTMLElement, value: number) {
+        const most = isPanel(this)
+          ? contentHeight(this) - view.clientHeight
+          : 0;
+        tops.set(this, Math.min(Math.max(0, value), most));
+      },
+    },
+  });
+  return () => {
+    for (const key of ["scrollHeight", "clientHeight", "scrollTop"])
+      delete (HTMLElement.prototype as unknown as Record<string, unknown>)[key];
+  };
+}
+
+/** The reader scrolls the Events panel to `top`. */
+function scrollPanel(top: number) {
+  const panel = screen.getByRole("tabpanel");
+  panel.scrollTop = top;
+  fireEvent.scroll(panel);
+}
+
 /** Opens the drawer's menu and reads its items, in order. */
 async function openMenu() {
   await userEvent.click(
@@ -270,25 +329,25 @@ describe("SandboxDrawer (w1/m658)", () => {
       error: undefined,
       loadEarlier: vi.fn(),
       loadingEarlier: false,
-      earlierError: false,
+      earlierFailed: false,
     };
     state.suspendCause = { events: [], loading: false, error: undefined };
     state.terminate = vi.fn().mockResolvedValue([]);
   });
 
-  it("lists the events newest first with each kind's words, and loads earlier ones", async () => {
+  it("lists the events oldest first, as Render's drawer does, with each kind's words", async () => {
     renderDrawer();
     const items = within(screen.getByRole("dialog")).getAllByRole("listitem");
     expect(items.map((li) => li.textContent)).toEqual([
-      expect.stringContaining("00:02:00"),
-      expect.stringContaining("00:01:00"),
       expect.stringContaining("00:00:00"),
+      expect.stringContaining("00:01:00"),
+      expect.stringContaining("00:02:00"),
     ]);
     expect(
-      within(items[0]).getByRole("button", { name: "Ran false" }),
+      within(items[2]).getByRole("button", { name: "Ran false" }),
     ).toHaveAttribute("aria-expanded", "false");
     const snapshot = within(items[1]).getByRole("button", { name: /Snapshot/ });
-    const created = within(items[2]).getByRole("button", { name: "Created" });
+    const created = within(items[0]).getByRole("button", { name: "Created" });
     expect(screen.queryByRole("link", { name: "View snapshot" })).toBeNull();
     snapshot.focus();
     await userEvent.keyboard("{Enter}");
@@ -303,18 +362,31 @@ describe("SandboxDrawer (w1/m658)", () => {
     expect(
       within(snapshotCard).getByRole("button", { name: "Copy snapshot ID" }),
     ).toBeInTheDocument();
+    // Render ends every card with its Time, a snapshot's too.
+    expect(
+      [...snapshotCard.querySelectorAll("dt")].map((dt) => dt.textContent),
+    ).toEqual(["Type", "Snapshot ID", "Time"]);
+    expect([...snapshotCard.querySelectorAll("dd")].at(-1)).toHaveTextContent(
+      "Nov 26 10:01:00 AM UTC",
+    );
     await userEvent.click(created);
     const creationCard = screen.getByRole("region", { name: "Created" });
     expect(creationCard).toHaveTextContent(
-      /Source.*example-image.*Trigger.*Manual.*By.*ada@example.com.*via CLI.*API key.*example-key/,
+      /Source.*example-image.*Trigger.*Manual.*By.*ada@example.com.*via CLI.*API key.*example-key.*Time.*Nov 26 10:00:00 AM UTC$/,
     );
-    await userEvent.click(
-      screen.getByRole("button", { name: "Load earlier events" }),
-    );
-    expect(state.events.loadEarlier).toHaveBeenCalled();
   });
 
-  it("groups the earlier events by day and shows the exact time on keyboard focus", async () => {
+  it("draws no day divider while every card is from one day, and no Load earlier events", () => {
+    renderDrawer();
+    const panel = screen.getByRole("tabpanel");
+    expect(within(panel).getAllByRole("listitem")).toHaveLength(3);
+    expect(panel.querySelectorAll('li[role="presentation"]')).toHaveLength(0);
+    expect(
+      screen.queryByRole("button", { name: "Load earlier events" }),
+    ).toBeNull();
+  });
+
+  it("groups the cards by day once they span two, and shows the exact time on keyboard focus", async () => {
     const resuming = {
       ...LIFECYCLE("evt-resuming", "RESUMING"),
       timestamp: "2026-11-27T11:14:56Z",
@@ -328,14 +400,28 @@ describe("SandboxDrawer (w1/m658)", () => {
     renderDrawer();
     const panel = screen.getByRole("tabpanel");
     expect(within(panel).getAllByRole("listitem")).toHaveLength(4);
-    expect(panel.querySelectorAll('li[role="presentation"]')).toHaveLength(2);
+    // One divider before each day's first card, as Render's `$B` draws them.
+    const rows = [...panel.querySelectorAll("li")].map((li) =>
+      li.getAttribute("role") === "presentation"
+        ? `day ${li.textContent}`
+        : (li.querySelector("time")?.textContent ?? ""),
+    );
+    expect(rows).toEqual([
+      "day Nov 26",
+      "00:00:00",
+      "00:01:00",
+      "00:02:00",
+      "day Nov 27",
+      "25:14:56",
+    ]);
     const user = userEvent.setup();
     const toggle = within(panel).getByRole("button", { name: "Resumed" });
     toggle.focus();
     await user.tab();
     expect(within(panel).getByText("25:14:56")).toHaveFocus();
+    // Render's timestamp card, with the time since the card above.
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      /November 27, 2026/,
+      /UTC:Nov 27 11:14:56 AM.*From previous:1d 1h$/,
     );
     await user.click(toggle);
     expect(
@@ -631,7 +717,7 @@ describe("SandboxDrawer's Logs tab (w1/m757)", () => {
       error: undefined,
       loadEarlier: vi.fn(),
       loadingEarlier: false,
-      earlierError: false,
+      earlierFailed: false,
     };
   });
 
@@ -715,11 +801,10 @@ describe("SandboxDrawer's Logs tab (w1/m757)", () => {
     // Render's rows start closed: View in logs is in an opened one's card.
     expect(screen.queryByRole("button", { name: "View in logs" })).toBeNull();
     await expandEvents();
+    // Oldest first: the finished command, then the one still running.
     const views = screen.getAllByRole("button", { name: "View in logs" });
     expect(views).toHaveLength(2);
     await userEvent.click(views[0]);
-    expect(onView).toHaveBeenLastCalledWith(LIVE_TAIL);
-    await userEvent.click(views[1]);
     expect(onView).toHaveBeenLastCalledWith(
       expect.objectContaining({
         id: "custom",
@@ -727,6 +812,8 @@ describe("SandboxDrawer's Logs tab (w1/m757)", () => {
         endTime: "2026-11-26T10:06:15.000Z",
       }),
     );
+    await userEvent.click(views[1]);
+    expect(onView).toHaveBeenLastCalledWith(LIVE_TAIL);
   });
 
   it("shows a member without logs access the Logs tab disabled, and Events for a Logs link, with no View in logs", async () => {
@@ -813,7 +900,7 @@ describe("SandboxDrawer's execution events (w1/225)", () => {
       error: undefined,
       loadEarlier: vi.fn(),
       loadingEarlier: false,
-      earlierError: false,
+      earlierFailed: false,
     };
   });
 
@@ -835,6 +922,7 @@ describe("SandboxDrawer's execution events (w1/225)", () => {
         ["Exit code", "0"],
         ["Duration", "1m 5s"],
         ["Execution ID", "exe-9"],
+        ["Time", "Nov 26 10:05:00 AM UTC"],
       ],
     });
     expect(
@@ -855,7 +943,10 @@ describe("SandboxDrawer's execution events (w1/225)", () => {
     expect(eventCard(region)).toEqual({
       title: "Path",
       text: "/home/render/app.tar",
-      rows: [["Execution ID", "exe-11"]],
+      rows: [
+        ["Execution ID", "exe-11"],
+        ["Time", "Nov 26 10:05:00 AM UTC"],
+      ],
     });
     expect(
       within(region).getByRole("button", { name: "Copy path" }),
@@ -884,11 +975,19 @@ describe("SandboxDrawer's execution events (w1/225)", () => {
     await expect(navigator.clipboard.readText()).resolves.toBe(text);
   });
 
-  it("leaves an execution with no full command closed, as Render has nothing to open", () => {
+  it("opens an execution with no full command on its summary and Time, as Render's does", async () => {
     render(drawer("events"));
-    const items = within(screen.getByRole("tabpanel")).getAllByRole("listitem");
-    expect(items[2]).toHaveTextContent("Ran a command");
-    expect(within(items[2]).queryByRole("button")).toBeNull();
+    await userEvent.click(row(/^Ran Ran a command/));
+    expect(eventCard(screen.getByRole("region"))).toEqual({
+      title: "Full command",
+      text: "Ran a command",
+      rows: [
+        ["Exit code", "0"],
+        ["Duration", "1m 5s"],
+        ["Execution ID", "exe-12"],
+        ["Time", "Nov 26 10:05:00 AM UTC"],
+      ],
+    });
   });
 
   it("names View in logs in a tooltip, and opens the command's run", async () => {
@@ -980,9 +1079,10 @@ describe("SandboxDrawer's loading frames (w1/m658 t009)", () => {
         summaryHeight: row.firstElementChild?.classList.contains("min-h-9"),
         timeColumns: row.children[1]?.classList.contains("tabular-nums"),
       }));
-    // Its day, then the one Created card its Created and Ready fold into.
+    // The one Created card its Created and Ready fold into, under no day
+    // divider, as a fresh sandbox's cards are all from one day.
     const loading = timelineLayout();
-    expect(loading).toHaveLength(2);
+    expect(loading).toHaveLength(1);
 
     state.events = {
       events: [LIFECYCLE("evt-2", "READY"), LIFECYCLE("evt-1", "CREATED")],
@@ -990,7 +1090,7 @@ describe("SandboxDrawer's loading frames (w1/m658 t009)", () => {
       hasMore: false,
       loadEarlier: vi.fn(),
       loadingEarlier: false,
-      earlierError: false,
+      earlierFailed: false,
     };
     rerender(drawer("events"));
     expect(within(dialog).queryByRole("status")).toBeNull();
@@ -1277,7 +1377,7 @@ describe("SandboxDrawer's lifecycle triggers and sources (w8-routine/m992)", () 
         error: undefined,
         loadEarlier: vi.fn(),
         loadingEarlier: false,
-        earlierError: false,
+        earlierFailed: false,
       };
       renderDrawer();
       const panel = screen.getByRole("tabpanel");
@@ -1353,7 +1453,7 @@ describe("SandboxDrawer's lifecycle triggers and sources (w8-routine/m992)", () 
         error: undefined,
         loadEarlier: vi.fn(),
         loadingEarlier: false,
-        earlierError: false,
+        earlierFailed: false,
       };
       state.suspendCause = { events, loading: false, error: undefined };
       const user = userEvent.setup();
@@ -1452,10 +1552,10 @@ describe("SandboxDrawer's folded timeline (w8-routine/m994)", () => {
       error: undefined,
       loadEarlier: vi.fn(),
       loadingEarlier: false,
-      earlierError: false,
+      earlierFailed: false,
     };
   };
-  /** The lifecycle cards, newest first, by the words of their titles. */
+  /** The lifecycle cards, oldest first, by the words of their titles. */
   const LIFECYCLE_TITLE =
     /^(Created|Ready|Suspending|Suspended|Resuming|Resumed|Terminated|Errored|Resume failed|Failed to start|Errored · terminated)$/;
   const cards = () =>
@@ -1516,7 +1616,7 @@ describe("SandboxDrawer's folded timeline (w8-routine/m994)", () => {
       CREATED,
     ]);
     renderDrawer();
-    expect(cards()).toEqual(["Terminated", "Resumed", "Suspended", "Created"]);
+    expect(cards()).toEqual(["Created", "Suspended", "Resumed", "Terminated"]);
     // The command between the resume and its end stays its own card.
     expect(
       screen.getByRole("button", { name: "Ran echo hi" }),
@@ -1526,11 +1626,11 @@ describe("SandboxDrawer's folded timeline (w8-routine/m994)", () => {
       .getAllByRole("listitem")
       .map((item) => item.querySelector("time")?.textContent);
     expect(times).toEqual([
-      "00:10:00",
-      "00:06:01",
-      "00:06:00",
-      "00:03:00",
       "00:00:00",
+      "00:03:00",
+      "00:06:00",
+      "00:06:01",
+      "00:10:00",
     ]);
 
     expect((await openCard("Created")).rows).toEqual([
@@ -1538,21 +1638,25 @@ describe("SandboxDrawer's folded timeline (w8-routine/m994)", () => {
       "Source: example-image",
       "Trigger: Manual",
       "By: ada@example.com via CLI",
+      "Time: Nov 26 10:00:00 AM UTC",
     ]);
     expect((await openCard("Suspended")).rows).toEqual([
       "Trigger: Manual",
       "By: ada@example.com via CLI",
       "Duration: 1.2s",
+      "Time: Nov 26 10:03:00 AM UTC",
     ]);
     expect((await openCard("Resumed")).rows).toEqual([
       "Trigger: New command or file transfer",
       "By: ada@example.com via CLI",
       "Duration: 2.5s",
+      "Time: Nov 26 10:06:00 AM UTC",
     ]);
     expect((await openCard("Terminated")).rows).toEqual([
       "Trigger: Manual",
       "By: ada@example.com via Dashboard",
       "Ran for: 10m",
+      "Time: Nov 26 10:10:00 AM UTC",
     ]);
   });
 
@@ -1563,31 +1667,44 @@ describe("SandboxDrawer's folded timeline (w8-routine/m994)", () => {
     };
     showEvents([SUSPENDING, CREATED]);
     renderDrawer();
-    expect(cards()).toEqual(["Suspending", "Created"]);
+    expect(cards()).toEqual(["Created", "Suspending"]);
     expect((await openCard("Created")).rows).toEqual([
       "Source: example-image",
       "Trigger: Manual",
       "By: ada@example.com via CLI",
+      "Time: Nov 26 10:00:00 AM UTC",
     ]);
     expect((await openCard("Suspending")).rows).not.toContainEqual(
       expect.stringMatching(/^Duration/),
     );
   });
 
-  it("folds a start that Load earlier events brings into the end already shown", async () => {
-    showEvents([TERMINATED, SUSPENDED], true);
-    const { rerender } = render(drawer("events"));
-    expect(cards()).toEqual(["Terminated", "Suspended"]);
-    // Its start is on the next page: no pair, so no Duration yet.
-    expect((await openCard("Suspended")).rows).toEqual([
-      "Trigger: Manual",
-      "By: ada@example.com via CLI",
-    ]);
+  it("folds a start that a scroll to the top brings into the end already shown", async () => {
+    // One card's height: the two cards scroll, and the panel opens on the
+    // newer one.
+    const restore = layOutPanel({ clientHeight: 40, rowHeight: 40 });
+    try {
+      showEvents([TERMINATED, SUSPENDED], true);
+      const { rerender } = render(drawer("events"));
+      expect(cards()).toEqual(["Suspended", "Terminated"]);
+      // Its start is on the next page: no pair, so no Duration yet.
+      expect((await openCard("Suspended")).rows).toEqual([
+        "Trigger: Manual",
+        "By: ada@example.com via CLI",
+        "Time: Nov 26 10:03:01 AM UTC",
+      ]);
+      scrollPanel(0);
+      expect(state.events.loadEarlier).toHaveBeenCalledTimes(1);
 
-    showEvents([TERMINATED, SUSPENDED, SUSPENDING, READY, CREATED]);
-    rerender(drawer("events"));
-    expect(cards()).toEqual(["Terminated", "Suspended", "Created"]);
-    expect((await openCard("Suspended")).rows).toContain("Duration: 1.2s");
+      showEvents([TERMINATED, SUSPENDED, SUSPENDING, READY, CREATED]);
+      rerender(drawer("events"));
+      expect(cards()).toEqual(["Created", "Suspended", "Terminated"]);
+      // The Suspended card the reader was at keeps the top of the view.
+      expect(screen.getByRole("tabpanel").scrollTop).toBe(40);
+      expect((await openCard("Suspended")).rows).toContain("Duration: 1.2s");
+    } finally {
+      restore();
+    }
   });
 
   it("turns an open Suspending card into Suspended when its end arrives, and keeps it open", async () => {
@@ -1601,7 +1718,7 @@ describe("SandboxDrawer's folded timeline (w8-routine/m994)", () => {
 
     showEvents([SUSPENDED, SUSPENDING, READY, CREATED]);
     rerender(drawer("events"));
-    expect(cards()).toEqual(["Suspended", "Created"]);
+    expect(cards()).toEqual(["Created", "Suspended"]);
     expect(
       within(screen.getByRole("tabpanel")).getByRole("region", {
         name: "Suspended",
@@ -1615,7 +1732,7 @@ describe("SandboxDrawer's folded timeline (w8-routine/m994)", () => {
     const end = at("evt-a", "SUSPENDED", "2026-11-26T10:03:00Z", byAda);
     showEvents([start, end, READY, CREATED]);
     renderDrawer();
-    expect(cards()).toEqual(["Suspended", "Created"]);
+    expect(cards()).toEqual(["Created", "Suspended"]);
   });
 
   it.each([
@@ -1636,20 +1753,25 @@ describe("SandboxDrawer's folded timeline (w8-routine/m994)", () => {
         READY,
         CREATED,
       ],
-      cards: ["Suspending", "Created"],
+      cards: ["Created", "Suspending"],
       open: "Suspending",
       rows: [
         "Trigger: Manual",
         "By: ada@example.com via CLI",
         "Failed attempts: 3",
+        "Time: Nov 26 10:03:00 AM UTC",
       ],
     },
     {
       name: "a suspend that failed once, with no count",
       events: [failed(SUSPENDING), READY, CREATED],
-      cards: ["Suspending", "Created"],
+      cards: ["Created", "Suspending"],
       open: "Suspending",
-      rows: ["Trigger: Manual", "By: ada@example.com via CLI"],
+      rows: [
+        "Trigger: Manual",
+        "By: ada@example.com via CLI",
+        "Time: Nov 26 10:03:00 AM UTC",
+      ],
     },
     {
       name: "a failed resume and the suspension it left",
@@ -1661,11 +1783,12 @@ describe("SandboxDrawer's folded timeline (w8-routine/m994)", () => {
         READY,
         CREATED,
       ],
-      cards: ["Resume failed", "Suspended", "Created"],
+      cards: ["Created", "Suspended", "Resume failed"],
       open: "Resume failed",
       rows: [
         "Trigger: New command or file transfer",
         "By: ada@example.com via CLI",
+        "Time: Nov 26 10:06:00 AM UTC",
       ],
     },
     {
@@ -1683,6 +1806,7 @@ describe("SandboxDrawer's folded timeline (w8-routine/m994)", () => {
         "Source: example-image",
         "Trigger: Manual",
         "By: ada@example.com via CLI",
+        "Time: Nov 26 10:00:00 AM UTC",
       ],
     },
     {
@@ -1693,9 +1817,9 @@ describe("SandboxDrawer's folded timeline (w8-routine/m994)", () => {
         READY,
         CREATED,
       ],
-      cards: ["Errored · terminated", "Created"],
+      cards: ["Created", "Errored · terminated"],
       open: "Errored · terminated",
-      rows: ["Trigger: bex"],
+      rows: ["Trigger: bex", "Time: Nov 26 10:04:00 AM UTC"],
     },
   ])("reads $name as Render's one failure card", async (form) => {
     showEvents(form.events);
@@ -1704,5 +1828,195 @@ describe("SandboxDrawer's folded timeline (w8-routine/m994)", () => {
     const { card, rows } = await openCard(form.open);
     expect(rows).toEqual(form.rows);
     expect(badge(card)).toContain("bg-destructive");
+  });
+});
+
+// w8-routine/m996: Render's Events panel (`Ufe` and the hook `Ape`, bundle of
+// 2026-12-25) opens at its end, keeps a reader there as newer events come,
+// and loads the page before the oldest card within 20 px of its top, with a
+// spinner and no button, keeping the cards in view where they were.
+describe("SandboxDrawer's Events panel (w8-routine/m996)", () => {
+  /** `n` commands a second apart from `from`, newest first as bex-api
+   *  answers them. */
+  const commands = (n: number, from = 0) =>
+    Array.from({ length: n }, (_, i) => {
+      const at = from + n - 1 - i;
+      return {
+        __typename: "SandboxExecutionEvent",
+        id: `exe-${at}`,
+        timestamp: new Date(
+          Date.parse("2026-11-26T10:00:00Z") + at * 1000,
+        ).toISOString(),
+        outcome: "SUCCESS",
+        label: `echo ${at}`,
+        summary: `echo ${at}`,
+        executionId: `exe-${at}`,
+        executionType: "runs",
+        operation: "sync",
+        fullCommand: `echo ${at}`,
+        exitCode: 0,
+        startedAt: null,
+        completedAt: null,
+      };
+    });
+  const load = vi.fn();
+  const showEvents = (events: unknown[], fields = {}) => {
+    state.events = {
+      events,
+      hasMore: true,
+      loading: false,
+      error: undefined,
+      loadEarlier: load,
+      loadingEarlier: false,
+      ...fields,
+    };
+  };
+  const panel = () => screen.getByRole("tabpanel", { name: "Events" });
+  const rowText = (index: number) =>
+    panel().querySelectorAll("li")[index]?.textContent;
+  const returnButton = () =>
+    screen.queryByRole("button", { name: "Return to Bottom" });
+  let restore = () => {};
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    api = suspendApi();
+    state.details = {
+      sandbox: SANDBOX,
+      loading: false,
+      notFound: false,
+      error: undefined,
+      refetch: vi.fn(),
+    };
+    state.suspendCause = { events: [], loading: false, error: undefined };
+    // 200 px tall, 40 px a card: ten cards scroll 200 px.
+    restore = layOutPanel();
+  });
+  afterEach(() => restore());
+
+  it("opens at its end, the newest card at the bottom, and keeps a reader there as a newer card arrives", () => {
+    showEvents(commands(10, 5));
+    const { rerender } = render(drawer("events"));
+    expect(rowText(0)).toContain("echo 5");
+    expect(rowText(9)).toContain("echo 14");
+    expect(panel().scrollTop).toBe(200);
+    expect(returnButton()).toBeNull();
+
+    showEvents(commands(11, 5));
+    rerender(drawer("events"));
+    expect(rowText(10)).toContain("echo 15");
+    expect(panel().scrollTop).toBe(240);
+    // The panel is a keyboard stop of its own, named by its tab.
+    expect(panel()).toHaveAttribute("tabindex", "0");
+  });
+
+  it("leaves a reader who scrolled up where they are as a newer card arrives, an open card open, and Return to Bottom takes them back", async () => {
+    showEvents(commands(10, 5));
+    const { rerender } = render(drawer("events"));
+    await userEvent.click(screen.getByRole("button", { name: "Ran echo 9" }));
+    scrollPanel(100);
+    expect(returnButton()).toBeInTheDocument();
+
+    showEvents(commands(11, 5));
+    rerender(drawer("events"));
+    expect(panel().scrollTop).toBe(100);
+    expect(screen.getByRole("button", { name: "Ran echo 9" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+
+    await userEvent.click(returnButton()!);
+    expect(panel().scrollTop).toBe(240);
+    expect(returnButton()).toBeNull();
+  });
+
+  it("loads earlier events within 20 px of the top, once while a page loads, and not further down", () => {
+    showEvents(commands(10, 5));
+    const { rerender } = render(drawer("events"));
+    scrollPanel(21);
+    expect(load).not.toHaveBeenCalled();
+    scrollPanel(20);
+    expect(load).toHaveBeenCalledTimes(1);
+
+    state.events = { ...state.events, loadingEarlier: true };
+    rerender(drawer("events"));
+    scrollPanel(5);
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(
+      screen.queryByRole("button", { name: "Load earlier events" }),
+    ).toBeNull();
+  });
+
+  it("keeps the cards in view where they were as an earlier page lands above them, an open card open", async () => {
+    showEvents(commands(10, 5));
+    const { rerender } = render(drawer("events"));
+    await userEvent.click(screen.getByRole("button", { name: "Ran echo 7" }));
+    scrollPanel(0);
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(rowText(0)).toContain("echo 5");
+
+    showEvents(commands(15, 0), { hasMore: false });
+    rerender(drawer("events"));
+    // Five cards, 200 px, landed above: echo 5 is still at the view's top.
+    expect(rowText(0)).toContain("echo 0");
+    expect(panel().scrollTop).toBe(200);
+    expect(rowText(200 / 40)).toContain("echo 5");
+    expect(screen.getByRole("button", { name: "Ran echo 7" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+  });
+
+  it("shows Loading earlier events at the top while a page loads, and not far from it", async () => {
+    showEvents(commands(10, 5), { loadingEarlier: true });
+    const { rerender } = render(drawer("events"));
+    // At the end, 200 px from the top: no spinner.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(screen.queryByRole("status")).toBeNull();
+
+    showEvents(commands(10, 5));
+    rerender(drawer("events"));
+    scrollPanel(0);
+    state.events = { ...state.events, loadingEarlier: true };
+    rerender(drawer("events"));
+    expect(
+      await screen.findByRole("status", { name: "Loading earlier events" }),
+    ).toBeInTheDocument();
+
+    state.events = { ...state.events, loadingEarlier: false };
+    rerender(drawer("events"));
+    await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+  });
+
+  it("loads the next page at once while the cards do not fill the panel, and after a failed page only on a scroll to the top", () => {
+    showEvents(commands(3));
+    const { rerender } = render(drawer("events"));
+    expect(load).toHaveBeenCalledTimes(1);
+
+    // The page failed: the cards are the same, and Render's panel shows no
+    // line and waits for the reader.
+    state.events = { ...state.events, loadingEarlier: true };
+    rerender(drawer("events"));
+    state.events = { ...state.events, loadingEarlier: false };
+    rerender(drawer("events"));
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/Couldn't load events/)).toBeNull();
+    scrollPanel(0);
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the reader's place while another tab shows, and the end for a reader who was there", () => {
+    showEvents(commands(10, 5));
+    const { rerender } = render(drawer("events"));
+    scrollPanel(100);
+    rerender(drawer("details"));
+    rerender(drawer("events"));
+    expect(panel().scrollTop).toBe(100);
+
+    scrollPanel(200);
+    rerender(drawer("details"));
+    showEvents(commands(11, 5));
+    rerender(drawer("events"));
+    expect(panel().scrollTop).toBe(240);
   });
 });

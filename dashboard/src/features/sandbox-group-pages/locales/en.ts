@@ -634,13 +634,10 @@ const en: Record<string, TranslationEntry> = {
     message: "No events yet.",
     description: "Events tab empty",
   },
-  "sandboxGroupPages.loadEarlierEvents": {
-    message: "Load earlier events",
-    description: "Button: the next page of events",
-  },
   "sandboxGroupPages.loadingEarlierEvents": {
     message: "Loading earlier events",
-    description: "Loading the next page of events",
+    description:
+      "Accessible name of the spinner at the top of a sandbox's Events panel while it loads the page of events before the oldest one shown",
   },
   "sandboxGroupPages.eventCreated": {
     message: "Created",
@@ -761,6 +758,11 @@ const en: Record<string, TranslationEntry> = {
     message: "Ran for",
     description:
       "Terminated event row: how long the sandbox ran, from its creation to its termination",
+  },
+  "sandboxGroupPages.eventTime": {
+    message: "Time",
+    description:
+      "Last row of every card in a sandbox's Events panel: the event's date and time to the second, with the reader's time zone",
   },
   "sandboxGroupPages.eventFailedAttempts": {
     message: "Failed attempts",

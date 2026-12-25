@@ -23,7 +23,6 @@ import {
   TIMELINE_ROW,
   TIMELINE_SUMMARY,
   TIMELINE_TIME,
-  TimelineDateDivider,
 } from "./event-row";
 
 type MessageKey = keyof typeof en;
@@ -152,29 +151,20 @@ export function DetailRowsFrame({ rows }: { rows: readonly DetailRowFrame[] }) {
 
 /**
  * The Events tab while the events load: a fresh sandbox's first page, its
- * Created and its Ready, as the fold draws it: one Created card under its
- * day (foldTimeline, w8-routine/m994).
+ * Created and its Ready, as the fold draws it: one Created card
+ * (foldTimeline, w8-routine/m994), under no day divider, as every card is
+ * from one day (w8-routine/m996).
  */
 export function EventsFrame() {
   const { t } = useTranslations();
   return (
-    <div className="space-y-3" data-skeleton-region="events-list">
+    // Under the panel's top inset, where the loaded cards start.
+    <div className="pt-6" data-skeleton-region="events-list">
       <LoadingStatus label="sandboxGroupPages.loadingEvents" />
       <ol className={TIMELINE_LIST} aria-hidden="true">
-        <EventDateFrame text={t("sandboxGroupPages.detailCreated")} />
         <EventRowFrame label={t("sandboxGroupPages.eventCreated")} />
       </ol>
     </div>
-  );
-}
-
-function EventDateFrame({ text }: { text: string }) {
-  return (
-    <TimelineDateDivider>
-      <span className="relative">
-        <ReservedText>{text}</ReservedText>
-      </span>
-    </TimelineDateDivider>
   );
 }
 
@@ -293,7 +283,8 @@ export function SandboxDrawerSkeleton({
         <HeaderFrame titleRow="menu" subtitle="id" />
         <TabsFrame value={tab} tabs={SANDBOX_TABS} />
       </div>
-      <div className="p-4">
+      {/* The Events panel's own inset (EventsTab), or the tab's p-4. */}
+      <div className={tab === "events" ? "px-4" : "p-4"}>
         {tab === "events" ? (
           <EventsFrame />
         ) : tab === "logs" ? (

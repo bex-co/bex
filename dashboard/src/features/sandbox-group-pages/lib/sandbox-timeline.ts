@@ -265,9 +265,10 @@ function foldRuns(lifecycle: readonly TimelineEvent[]) {
 
 /**
  * The cards the drawer draws for the loaded events, newest first as they
- * load (Render's `Tpe`). A run of lifecycle events folds into the card of its
- * first event, which keeps that event's id while the rest of the run loads; a
- * terminated card has "Ran for", from the sandbox's creation.
+ * load, oldest first as Render's drawer draws them (its `Tpe`, w8-routine/m996).
+ * A run of lifecycle events folds into the card of its first event, which
+ * keeps that event's id while the rest of the run loads; a terminated card
+ * has "Ran for", from the sandbox's creation.
  */
 export function foldTimeline<E extends TimelineEvent>(
   events: readonly E[],
@@ -302,7 +303,7 @@ export function foldTimeline<E extends TimelineEvent>(
       },
     });
   }
-  return cards.reverse();
+  return cards;
 }
 
 /** A title or a row's value in the reader's language. */

@@ -9,6 +9,7 @@ import {
   formatFromNow,
   formatWholeUnitsAgo,
 } from "../";
+import { formatMonthDayTimeWithZone } from "../format-instant";
 
 const INSTANT = "2026-07-16T00:01:30Z";
 const AT = Date.parse(INSTANT);
@@ -163,6 +164,34 @@ describe("formatDateTimeWithZone", () => {
   it("returns null for a missing or unparseable instant", () => {
     expect(formatDateTimeWithZone(null, "en")).toBeNull();
     expect(formatDateTimeWithZone("not-a-date", "en")).toBeNull();
+  });
+});
+
+// Render's sandbox drawer (w8-routine/m996): the Time row every event card
+// ends with (`MMM D h:mm:ss A z`), in the reader's zone.
+describe("formatMonthDayTimeWithZone", () => {
+  it("reads Render's Time row for a reader in UTC, the suite's zone", () => {
+    expect(formatMonthDayTimeWithZone("2026-12-25T03:14:07Z", "en")).toBe(
+      "Dec 25 3:14:07 AM UTC",
+    );
+  });
+
+  it("reads the reader's own zone, and another language's day, clock and zone", () => {
+    const at = "2026-12-26T03:14:07Z";
+    expect(formatMonthDayTimeWithZone(at, "en", "America/Los_Angeles")).toBe(
+      "Dec 25 7:14:07 PM PST",
+    );
+    expect(formatMonthDayTimeWithZone(at, "zh", "Asia/Shanghai")).toBe(
+      "12月26日 上午11:14:07 GMT+8",
+    );
+    expect(formatMonthDayTimeWithZone(at, "de", "UTC")).toBe(
+      "26. Dez. 3:14:07 UTC",
+    );
+  });
+
+  it("returns null for a missing or unparseable instant", () => {
+    expect(formatMonthDayTimeWithZone(null, "en")).toBeNull();
+    expect(formatMonthDayTimeWithZone("not-a-date", "en")).toBeNull();
   });
 });
 

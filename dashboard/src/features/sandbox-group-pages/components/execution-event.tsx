@@ -14,6 +14,7 @@ import {
   TooltipTrigger,
 } from "@/common/components/ui/tooltip";
 import { CopyButton } from "@/common/components/copy-button";
+import { LocalMonthDayTimeWithZone } from "@/common/components/local-time";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { formatDuration } from "@/common/lib/format/format-duration";
 import { cn } from "@/common/lib/utils/utils";
@@ -38,41 +39,38 @@ type ExecutionEventRow = Extract<
 /**
  * A command's or a file transfer's event in the drawer's Events (w1/225), as
  * Render's timeline draws it (`SandboxEventTimelineEvent`, index-C1TLYQNg.js,
- * read 2026-12-06): an event with a full command is a button that expands
- * into its card, its marker turning into a chevron under the pointer.
+ * read 2026-12-06): a button that expands into its card, its marker turning
+ * into a chevron under the pointer. Every card opens, as each ends with its
+ * Time (w8-routine/m996), and its code block holds the full command, or
+ * the summary where bex-api has none, as Render's does.
  */
 export function ExecutionEvent({
   event,
   startedAt,
+  previous,
   open,
   onToggle,
   onViewLogs,
 }: {
   event: ExecutionEventRow;
   startedAt: string | null;
+  previous?: string;
   open: boolean;
   onToggle: () => void;
   onViewLogs?: (range: LogRange) => void;
 }) {
   const { t } = useTranslations();
-  const text = event.fullCommand ?? "";
+  const text = event.fullCommand ?? event.summary;
   return (
     <TimelineEventRow
       event={event}
       startedAt={startedAt}
+      previous={previous}
       open={open}
       onToggle={onToggle}
-      renderDetails={
-        text
-          ? () => (
-              <ExecutionCard
-                event={event}
-                text={text}
-                onViewLogs={onViewLogs}
-              />
-            )
-          : undefined
-      }
+      renderDetails={() => (
+        <ExecutionCard event={event} text={text} onViewLogs={onViewLogs} />
+      )}
     >
       <span className="shrink-0 font-medium">
         {event.executionType === "files"
@@ -92,9 +90,9 @@ export function ExecutionEvent({
 }
 
 /**
- * Render's drawer card for an execution (`_me`): the code block, then Exit
- * code while there is one, Duration once the command ended, and the
- * execution's id with its copy button.
+ * Render's drawer card for an execution (`ope`): the code block when there is
+ * text for it, then Exit code while there is one, Duration once the command
+ * ended, the execution's id with its copy button, and Time.
  */
 function ExecutionCard({
   event,
@@ -143,29 +141,35 @@ function ExecutionCard({
         />
       ),
     },
+    {
+      label: t("sandboxGroupPages.eventTime"),
+      value: <LocalMonthDayTimeWithZone value={event.timestamp} />,
+    },
   ];
   return (
     <div className="group/event-card flex min-w-0 flex-col overflow-hidden rounded-md border">
-      <EventCodeBlock
-        title={
-          command
-            ? t("sandboxGroupPages.eventFullCommand")
-            : t("sandboxGroupPages.eventPath")
-        }
-        copyLabel={
-          command
-            ? t("sandboxGroupPages.copyFullCommand")
-            : t("sandboxGroupPages.copyPath")
-        }
-        text={text}
-        highlight={command}
-        onViewLogs={
-          command && onViewLogs
-            ? () => onViewLogs(executionLogRange(event))
-            : undefined
-        }
-      />
-      <div className="grid gap-3 border-t p-4">
+      {text ? (
+        <EventCodeBlock
+          title={
+            command
+              ? t("sandboxGroupPages.eventFullCommand")
+              : t("sandboxGroupPages.eventPath")
+          }
+          copyLabel={
+            command
+              ? t("sandboxGroupPages.copyFullCommand")
+              : t("sandboxGroupPages.copyPath")
+          }
+          text={text}
+          highlight={command}
+          onViewLogs={
+            command && onViewLogs
+              ? () => onViewLogs(executionLogRange(event))
+              : undefined
+          }
+        />
+      ) : null}
+      <div className={cn("grid gap-3 p-4", text && "border-t")}>
         {rows.map((row) => (
           <dl
             key={row.label}

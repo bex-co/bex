@@ -216,7 +216,6 @@ const ru: Record<string, string> = {
   "sandboxGroupPages.loadEventsError":
     "Не удалось загрузить события. Попробуйте ещё раз чуть позже.",
   "sandboxGroupPages.noEvents": "Событий пока нет.",
-  "sandboxGroupPages.loadEarlierEvents": "Загрузить более ранние события",
   "sandboxGroupPages.loadingEarlierEvents": "Загрузка более ранних событий",
   "sandboxGroupPages.eventCreated": "Создана",
   "sandboxGroupPages.eventReady": "Готова",
@@ -248,6 +247,7 @@ const ru: Record<string, string> = {
   "sandboxGroupPages.eventBy": "Кем",
   "sandboxGroupPages.eventVia": "через {source}",
   "sandboxGroupPages.eventRanFor": "Проработала",
+  "sandboxGroupPages.eventTime": "Время",
   "sandboxGroupPages.eventFailedAttempts": "Неудачных попыток",
   "sandboxGroupPages.eventResumeFailed": "Не удалось возобновить",
   "sandboxGroupPages.eventFailedToStart": "Не удалось запустить",
