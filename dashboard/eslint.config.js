@@ -238,6 +238,6 @@ export default tseslint.config([
     },
   },
   {
-    ignores: ["src/graphql/definitions.ts", "src/graphql/documents/**"],
+    ignores: ["src/graphql/*.ts", "src/graphql/documents/**"],
   },
 ]);

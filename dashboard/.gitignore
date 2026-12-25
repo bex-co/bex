@@ -35,5 +35,7 @@ app.config.timestamp_*.js
 tmp/
 .output/
 
-# Generated files
+# Generated files: the route tree, and by `yarn codegen` all of src/graphql/ but its tests
 src/routeTree.gen.ts
+/src/graphql/*
+!/src/graphql/__tests__/

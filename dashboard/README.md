@@ -7,7 +7,7 @@ Per [`docs/ADR008-vision.md`](../docs/ADR008-vision.md) pillar 1 ("API-first —
 ## Stack
 
 - [TanStack Start](https://tanstack.com/start) + [TanStack Router](https://tanstack.com/router) (file-based routing, SSR)
-- [Apollo Client](https://www.apollographql.com/docs/react) + [GraphQL Codegen](https://the-guild.dev/graphql/codegen) — live against bex-api's `/graphql` (the home page and metrics pages; see `codegen.ts`)
+- [Apollo Client](https://www.apollographql.com/docs/react) + [GraphQL Codegen](https://the-guild.dev/graphql/codegen) — live against bex-api's `/graphql` (the home page and metrics pages; see `codegen.ts` and [Development](#development))
 - [shadcn/ui](https://ui.shadcn.com/) on Radix primitives, Tailwind CSS v4
 - [Ory Elements](https://www.ory.com/docs/elements) (`@ory/elements-react`) + [`@ory/client-fetch`](https://www.npmjs.com/package/@ory/client-fetch) — renders Ory Kratos's login/registration/recovery/settings flows (see [Authentication](#authentication) below)
 - Vitest + Testing Library
@@ -46,7 +46,9 @@ You're then registering/logging in against **real prod identities** and seeing y
 `deploy/` is this app's own kustomize base (Deployment + Service + Ingress at `dashboard.bex.co`, namespace `dashboard`) — see [`docs/ADR012-auth.md` §5](../docs/ADR012-auth.md) for the full mechanics (CI build/push, Argo Application, the SSR-vs-browser Kratos/bex-api URL split, a real `runAsNonRoot` gotcha this surfaced). Locally (no Argo on the mock cluster):
 
 ```sh
-docker build --build-arg VITE_KRATOS_PUBLIC_URL=http://localhost:4433 \
+docker buildx build --load \
+  --build-context graphql-schema=../lego/backend/internal/api/testdata \
+  --build-arg VITE_KRATOS_PUBLIC_URL=http://localhost:4433 \
   --build-arg VITE_KRATOS_SSR_URL=http://kratos-public.auth.svc:80 \
   -t dashboard:local .
 kind load docker-image dashboard:local --name bex
@@ -62,11 +64,14 @@ kubectl -n dashboard port-forward service/dashboard 5173:80
 ```sh
 yarn install
 yarn dev            # http://localhost:5173
-yarn typecheck       # generate routes + tsc -b
+yarn typecheck       # generate the GraphQL code and routes + tsc -b
 yarn lint            # typecheck + ESLint + unused file/dependency analysis
 yarn build
 yarn test            # vitest run
+yarn codegen         # generate src/graphql/ alone
 ```
+
+`src/graphql/` is generated and not committed, its tests aside. Every command above writes it first, from the `src/**/*.graphql` files and the backend's checked-in schema (`lego/backend/internal/api/testdata/schema.graphql`), and a running `yarn dev` or `yarn test:watch` writes it again when a `.graphql` file changes. After the backend's schema changes, run `yarn codegen` for a server that is already running. A query the schema refuses stops the command and is named with its file and line.
 
 ## Status
 

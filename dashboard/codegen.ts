@@ -2,7 +2,13 @@ import type { CodegenConfig } from "@graphql-codegen/cli";
 import type { Types } from "@graphql-codegen/plugin-helpers";
 import * as addPlugin from "@graphql-codegen/add";
 import { config as dotenvConfig } from "dotenv";
-import { buildASTSchema } from "graphql";
+import {
+  buildASTSchema,
+  concatAST,
+  validate,
+  type DocumentNode,
+  type GraphQLSchema,
+} from "graphql";
 import { dirname, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -73,6 +79,30 @@ const operationsConfig = {
   namespacedImportName: "Types",
 };
 
+/**
+ * What the schema refuses in the documents, read as one because they share
+ * fragments. Each problem names the operation or fragment, the file and the
+ * line. Codegen's own check runs after a preset, too late for this one.
+ */
+export function documentProblems(
+  schema: GraphQLSchema,
+  documents: DocumentNode[],
+): string[] {
+  const merged = concatAST(documents);
+  return validate(schema, merged).map((error) => {
+    const at = error.nodes?.[0]?.loc;
+    const inside = merged.definitions.find(
+      ({ loc }) =>
+        at &&
+        loc?.source === at.source &&
+        loc.start <= at.start &&
+        at.end <= loc.end,
+    );
+    const name = inside && "name" in inside ? inside.name?.value : undefined;
+    return `${name ?? "(unnamed)"}: ${error}`;
+  });
+}
+
 function pluginText(output: Types.PluginOutput): {
   prepend: string;
   content: string;
@@ -110,6 +140,14 @@ const splitDocumentsPreset: Types.OutputPreset = {
         "splitDocumentsPreset requires typescript-operations and typed-document-node plugins",
       );
     }
+
+    // `schemaAst` can come from another copy of graphql (the CLI's ES module
+    // beside this file's CommonJS), whose schemas this copy's validate refuses.
+    const problems = documentProblems(
+      buildASTSchema(options.schema),
+      options.documents.flatMap(({ document }) => document ?? []),
+    );
+    if (problems.length > 0) throw new Error(problems.join("\n\n"));
 
     const baseDir = options.baseOutputDir.replace(/\/+$/, "");
     const pluginInfo = { outputFile: posix.join(baseDir, "definitions.ts") };
@@ -278,8 +316,6 @@ const splitDocumentsPreset: Types.OutputPreset = {
 const config: CodegenConfig = {
   overwrite: true,
   schema: resolveCodegenSchema(),
-  // Don't exit with non-zero status when there are no documents
-  ignoreNoDocuments: true,
   generates: {
     // Keep the complete schema surface available to the few dashboard helpers
     // that intentionally consume schema types rather than operation results.

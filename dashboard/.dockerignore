@@ -20,6 +20,9 @@ build
 .docusaurus
 *.tsbuildinfo
 
+# Generated in the image by its own build (yarn codegen)
+src/graphql
+
 # Environment variables
 .env
 .env.local

@@ -1,5 +1,0 @@
-import type { TypedDocumentNode as DocumentNode } from "@graphql-typed-document-node/core";
-
-export type ReadReplicaFieldsFragment = { __typename: 'ReadReplicaView', id: string | null, name: string | null, connectionInfo: { __typename: 'ReadReplicaConnectionInfo', internalHost: string | null, externalHost: string | null } | null };
-
-export const ReadReplicaFieldsFragmentDoc = {"kind":"Document","definitions":[{"kind":"FragmentDefinition","name":{"kind":"Name","value":"ReadReplicaFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"ReadReplicaView"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"name"}},{"kind":"Field","name":{"kind":"Name","value":"connectionInfo"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"internalHost"}},{"kind":"Field","name":{"kind":"Name","value":"externalHost"}}]}}]}}]} as unknown as DocumentNode<ReadReplicaFieldsFragment, unknown>;

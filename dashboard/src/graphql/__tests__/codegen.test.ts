@@ -1,20 +1,25 @@
 // @vitest-environment node
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { resolve } from "node:path";
-import { generate } from "@graphql-codegen/cli";
-import { describe, expect, it } from "vitest";
-import config, {
-  DEFAULT_SCHEMA_PATH,
-  resolveCodegenSchema,
-} from "../../../codegen";
+import { spawnSync } from "node:child_process";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { DEFAULT_SCHEMA_PATH, resolveCodegenSchema } from "../../../codegen";
 
 const DASHBOARD_DIR = resolve(import.meta.dirname, "../../..");
 const GOLDEN_SCHEMA_PATH = resolve(
   DASHBOARD_DIR,
   "../lego/backend/internal/api/testdata/schema.graphql",
 );
-const REPO_BLOB_LIMIT_BYTES = 1024 * 1024;
-const GENERATED_FILE_BUDGET_BYTES = 300 * 1024;
 
 describe("dashboard/codegen.ts", () => {
   it("defaults to the checked-in backend golden SDL offline", () => {
@@ -65,81 +70,121 @@ describe("dashboard/codegen.ts", () => {
     ]);
   });
 
-  it("fails closed without allowPartialOutputs and keeps every generated file under 300 KB", () => {
-    expect(config.allowPartialOutputs).toBeFalsy();
-
-    const outputs = Object.keys(config.generates);
-    expect(outputs).toContain("./src/graphql/schema-types.ts");
-    expect(outputs).toContain("./src/graphql/");
-
-    const graphqlDir = resolve(DASHBOARD_DIR, "src/graphql");
-    const docsDir = resolve(graphqlDir, "documents");
-    const docFiles = readdirSync(docsDir)
-      .filter((name) => name.endsWith(".ts"))
-      .sort();
-    expect(docFiles.length).toBeGreaterThan(400);
-
-    const checkedFiles = [
-      resolve(graphqlDir, "schema-types.ts"),
-      resolve(graphqlDir, "definitions.ts"),
-      ...docFiles.map((name) => resolve(docsDir, name)),
-    ];
-    for (const fullPath of checkedFiles) {
-      const size = statSync(fullPath).size;
-      expect(size, fullPath).toBeLessThan(GENERATED_FILE_BUDGET_BYTES);
-      expect(size, fullPath).toBeLessThan(REPO_BLOB_LIMIT_BYTES);
-    }
-
-    // Every generated document file is re-exported by definitions.ts (no stale orphans).
-    const definitions = readFileSync(
-      resolve(graphqlDir, "definitions.ts"),
-      "utf8",
-    );
-    const exported = [
-      ...definitions.matchAll(/from "\.\/documents\/([^"]+)";/g),
-    ]
-      .map((m) => `${m[1]}.ts`)
-      .sort();
-    expect(exported).toEqual(docFiles);
+  // A rebase over a commit that still changed one can bring it back.
+  it("keeps the generated files out of git", () => {
+    const { stdout } = spawnSync("git", ["ls-files", "src/graphql"], {
+      cwd: DASHBOARD_DIR,
+      encoding: "utf8",
+    });
+    const committed = stdout.trim().split("\n");
+    expect(committed).toContain("src/graphql/__tests__/codegen.test.ts");
+    expect(
+      committed.filter((file) => !file.startsWith("src/graphql/__tests__/")),
+    ).toEqual([]);
   });
 
-  it("regenerates schema-types.ts and per-document modules cleanly offline", async () => {
-    const schemaTypesTarget = config.generates["./src/graphql/schema-types.ts"];
-    const splitTarget = config.generates["./src/graphql/"];
-    expect(schemaTypesTarget).toBeDefined();
-    expect(splitTarget).toBeDefined();
+  // One module per document, so a route's chunk holds only its own (w36/m1146).
+  it("splits the documents into modules the index re-exports", () => {
+    const graphqlDir = resolve(DASHBOARD_DIR, "src/graphql");
+    const modules = readdirSync(resolve(graphqlDir, "documents")).sort();
+    expect(modules.length).toBeGreaterThan(400);
+    const index = readFileSync(resolve(graphqlDir, "definitions.ts"), "utf8");
+    const exported = [...index.matchAll(/from "\.\/documents\/([^"]+)";/g)]
+      .map((m) => `${m[1]}.ts`)
+      .sort();
+    expect(exported).toEqual(modules);
+  });
+});
 
-    const generated = await generate(
+// The script every command runs, on a tree of its own.
+describe("yarn codegen", () => {
+  let dir: string;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "bex-codegen-"));
+    symlinkSync(
+      resolve(DASHBOARD_DIR, "node_modules"),
+      join(dir, "node_modules"),
+    );
+    write("schema.graphql", "type Query { a: String b: String }");
+    write("src/feature/api/first.graphql", "query First { a }");
+    write("src/feature/api/second.graphql", "query Second { b }");
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  function write(path: string, text: string) {
+    mkdirSync(resolve(dir, path, ".."), { recursive: true });
+    writeFileSync(join(dir, path), text);
+  }
+
+  function codegen() {
+    const { status, stderr } = spawnSync(
+      process.execPath,
+      [resolve(DASHBOARD_DIR, "scripts/generate-graphql.mjs")],
       {
-        schema: DEFAULT_SCHEMA_PATH,
-        silent: true,
-        generates: {
-          "./src/graphql/schema-types.ts": schemaTypesTarget!,
-          "./src/graphql/": splitTarget!,
-        },
+        cwd: dir,
+        encoding: "utf8",
+        env: { ...process.env, SCHEMA_JSON: "schema.graphql" },
       },
-      false,
     );
+    return { status, stderr };
+  }
 
-    const byName = new Map<string, string>(
-      generated.map((file: { filename: string; content: string }) => [
-        file.filename,
-        file.content,
-      ]),
+  /** Every generated file's text, by its path under src/graphql/. */
+  function generated(): Record<string, string> {
+    const root = join(dir, "src/graphql");
+    return Object.fromEntries(
+      readdirSync(root, { recursive: true })
+        .map(String)
+        .filter((file) => statSync(join(root, file)).isFile())
+        .sort()
+        .map((file) => [file, readFileSync(join(root, file), "utf8")]),
     );
-    const schemaContent = byName.get("./src/graphql/schema-types.ts") ?? "";
-    expect(schemaContent).toContain("export type Query =");
-    expect(schemaContent).toContain("export type Mutation =");
-    expect(Buffer.byteLength(schemaContent, "utf8")).toBeLessThan(
-      GENERATED_FILE_BUDGET_BYTES,
-    );
+  }
 
-    const defsContent =
-      byName.get("src/graphql/definitions.ts") ??
-      byName.get("./src/graphql/definitions.ts") ??
-      "";
-    expect(defsContent).toContain('export * from "./schema-types";');
-    expect(defsContent).toContain('from "./documents/WorkspacesDocument";');
-    expect(generated.length).toBeGreaterThan(400);
-  }, 30_000);
+  it("fails without the schema, and writes nothing", () => {
+    rmSync(join(dir, "schema.graphql"));
+    const { status, stderr } = codegen();
+    expect(status).toBe(1);
+    expect(stderr).toContain("the GraphQL schema is missing: schema.graphql");
+    expect(readdirSync(join(dir, "src"))).toEqual(["feature"]);
+  });
+
+  it("names the operation a schema change broke, and keeps the last good code", () => {
+    expect(codegen().status).toBe(0);
+    const before = generated();
+    write("schema.graphql", "type Query { a: String }");
+    const { status, stderr } = codegen();
+    expect(status).toBe(1);
+    expect(stderr).toContain('Second: Cannot query field "b" on type "Query"');
+    expect(stderr).toContain("src/feature/api/second.graphql:1:16");
+    expect(generated()).toEqual(before);
+  });
+
+  it("fails when it finds no documents", () => {
+    rmSync(join(dir, "src/feature"), { recursive: true });
+    expect(codegen().status).toBe(1);
+  });
+
+  it("removes a deleted operation's module and leaves the others untouched", () => {
+    expect(codegen().status).toBe(0);
+    expect(Object.keys(generated())).toEqual([
+      "definitions.ts",
+      "documents/FirstDocument.ts",
+      "documents/SecondDocument.ts",
+      "schema-types.ts",
+    ]);
+    const first = join(dir, "src/graphql/documents/FirstDocument.ts");
+    const { ino, mtimeMs } = statSync(first);
+    rmSync(join(dir, "src/feature/api/second.graphql"));
+    expect(codegen().status).toBe(0);
+    const after = generated();
+    expect(Object.keys(after)).toEqual([
+      "definitions.ts",
+      "documents/FirstDocument.ts",
+      "schema-types.ts",
+    ]);
+    expect(after["definitions.ts"]).not.toContain("Second");
+    expect(statSync(first)).toMatchObject({ ino, mtimeMs });
+  });
 });

@@ -31,8 +31,8 @@ import (
 )
 
 // schemaGoldenPath is the served GraphQL schema as SDL, which the dashboard's
-// test validates every operation against (dashboard/src/graphql/__tests__/
-// schema-validity.test.ts). It is SDL, not introspection JSON: the JSON is over
+// codegen (dashboard/codegen.ts) generates its types from and validates every
+// operation against. It is SDL, not introspection JSON: the JSON is over
 // the repository's 1 MiB blob limit, and a diff of SDL names the field that
 // changed.
 const schemaGoldenPath = "testdata/schema.graphql"

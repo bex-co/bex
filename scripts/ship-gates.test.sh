@@ -744,7 +744,8 @@ grep -qxF "lego/cli CI=true KUBECONFIG= go test ./..." "$tmp/cli.log" || fail "a
 grep -q "deps " "$tmp/cli.log" && fail "a markdown note started the backend suite"
 # The backend suite covers lego/backend/internal alone: no CLI, and with a CLI
 # change beside it no second run of the adapter packages.
-# The app's types and unit tests also read the backend's schema (gate 27).
+# The app's types and unit tests (gate 27), and the dashboard's types (gate 3),
+# also read the backend's schema.
 mkdir -p "$repo/mobile/src/generated-graphql"
 echo '// types' >"$repo/mobile/src/generated-graphql/index.ts"
 commit "mobile types"
@@ -754,6 +755,8 @@ cli_gate HEAD~1 || fail "a schema push failed the gate: $(cat "$tmp/err")"
 grep -qx "mobile codegen" "$tmp/yarn.log" || fail "a schema push did not check the app's types: $(cat "$tmp/yarn.log")"
 grep -qx "mobile test:unit" "$tmp/yarn.log" || fail "a schema push did not run the app's unit tests: $(cat "$tmp/yarn.log")"
 grep -qx "mobile test" "$tmp/yarn.log" && fail "a push outside mobile/ ran the app's lint"
+grep -qx "dashboard lint" "$tmp/yarn.log" || fail "a schema push did not check the dashboard's types: $(cat "$tmp/yarn.log")"
+grep -qE "dashboard (test|build)" "$tmp/yarn.log" && fail "a schema push ran the dashboard's full suite or build: $(cat "$tmp/yarn.log")"
 cli_push lego/backend/internal/api/x.txt "a backend input"
 cli_gate HEAD~1 || fail "a backend push failed the gate: $(cat "$tmp/err")"
 grep -qxF "lego/backend CI= KUBECONFIG= go test -count=1 -p 4 -exec /stub/testdb example/db" "$tmp/cli.log" || fail "the backend suite did not run: $(cat "$tmp/cli.log")"

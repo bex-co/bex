@@ -50,6 +50,29 @@ class SelectionTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertIsNone(self.select(path))
 
+    def test_a_document_change_selects_the_files_that_name_what_it_generates(self):
+        self.write("src/api/deploys.graphql", "query Deploys { deploys { ...DeployRow } }\n")
+        self.write("src/api/row.graphql", "fragment DeployRow on Deploy { id }\n")
+        self.write("src/api/other.graphql", "query Other { a }\n")
+        self.write("src/graphql/definitions.ts", 'export { DeploysDocument } from "./documents/DeploysDocument"\n')
+        self.write("src/graphql/documents/DeploysDocument.ts",
+                   'export const DeploysDocument = [{"value":"Deploys"}, {"value":"DeployRow"}]\n')
+        self.write("src/graphql/documents/OtherDocument.ts", 'export const OtherDocument = [{"value":"Other"}]\n')
+        self.write("src/hooks/use-deploys.ts", "import { DeploysDocument } from '@/graphql/definitions'\n")
+        self.write("src/hooks/use-other.ts", "import { OtherDocument } from '@/graphql/definitions'\n")
+        for document in ("deploys", "row"):
+            with self.subTest(document=document):
+                chosen = self.select(f"dashboard/src/api/{document}.graphql")
+                self.assertEqual([p for p in chosen if not p.endswith(".test.ts")], ["src/hooks/use-deploys.ts"])
+
+    def test_a_document_change_with_nothing_generated_runs_the_full_suite(self):
+        self.write("src/api/deploys.graphql", "query Deploys { a }\n")
+        self.assertIsNone(self.select("dashboard/src/api/deploys.graphql"))
+
+    def test_the_backend_schema_selects_only_the_disk_readers(self):
+        chosen = self.select("lego/backend/internal/api/testdata/schema.graphql")
+        self.assertEqual(chosen, ["src/api/schema.test.ts", "src/routes/vectors.test.ts", "src/styles/tokens.test.ts"])
+
     def test_a_change_outside_src_runs_the_full_suite(self):
         self.assertIsNone(self.select("dashboard/x.ts"))
 

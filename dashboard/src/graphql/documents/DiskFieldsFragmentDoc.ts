@@ -1,5 +1,0 @@
-import type { TypedDocumentNode as DocumentNode } from "@graphql-typed-document-node/core";
-
-export type DiskFieldsFragment = { __typename: 'Disk', id: string | null, name: string | null, mountPath: string | null, sizeGB: number | null, serviceId: string | null, createdAt: string | null, updatedAt: string | null };
-
-export const DiskFieldsFragmentDoc = {"kind":"Document","definitions":[{"kind":"FragmentDefinition","name":{"kind":"Name","value":"DiskFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"Disk"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"name"}},{"kind":"Field","name":{"kind":"Name","value":"mountPath"}},{"kind":"Field","name":{"kind":"Name","value":"sizeGB"}},{"kind":"Field","name":{"kind":"Name","value":"serviceId"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"updatedAt"}}]}}]} as unknown as DocumentNode<DiskFieldsFragment, unknown>;

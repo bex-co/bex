@@ -1,8 +1,0 @@
-import type { TypedDocumentNode as DocumentNode } from "@graphql-typed-document-node/core";
-type Exact<T extends { [key: string]: unknown }> = { [K in keyof T]: T[K] };
-
-export type WorkspacePlansQueryVariables = Exact<{ [key: string]: never; }>;
-
-export type WorkspacePlansQuery = { workspacePlans: Array<{ __typename: 'WorkspacePlan', id: string, maxMembers: number | null, includedCustomDomains: number | null, logRetentionDays: number | null, keptBuilds: number | null, environmentsPerProject: number | null, requestLogs: boolean | null, auditLogs: boolean | null, organization: boolean | null, customDomainPriceUsd: string | null }> };
-
-export const WorkspacePlansDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"WorkspacePlans"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"workspacePlans"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"maxMembers"}},{"kind":"Field","name":{"kind":"Name","value":"includedCustomDomains"}},{"kind":"Field","name":{"kind":"Name","value":"logRetentionDays"}},{"kind":"Field","name":{"kind":"Name","value":"keptBuilds"}},{"kind":"Field","name":{"kind":"Name","value":"environmentsPerProject"}},{"kind":"Field","name":{"kind":"Name","value":"requestLogs"}},{"kind":"Field","name":{"kind":"Name","value":"auditLogs"}},{"kind":"Field","name":{"kind":"Name","value":"organization"}},{"kind":"Field","name":{"kind":"Name","value":"customDomainPriceUsd"}}]}}]}}]} as unknown as DocumentNode<WorkspacePlansQuery, WorkspacePlansQueryVariables>;

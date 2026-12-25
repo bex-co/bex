@@ -3,6 +3,7 @@ import react from "@vitejs/plugin-react-swc";
 import os from "os";
 import path from "path";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
+import { graphqlCodegen } from "./server/graphql-codegen.ts";
 
 // Cap local worker concurrency so parallel agent sessions on one host do not
 // oversubscribe CPU and trigger unrelated RTL timeouts (CI runs alone on a
@@ -20,6 +21,7 @@ const maxWorkers = (() => {
 
 export default defineConfig({
   plugins: [
+    graphqlCodegen(),
     tanstackRouter({
       target: "react",
       autoCodeSplitting: true,

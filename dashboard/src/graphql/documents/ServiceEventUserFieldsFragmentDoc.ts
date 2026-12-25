@@ -1,5 +1,0 @@
-import type { TypedDocumentNode as DocumentNode } from "@graphql-typed-document-node/core";
-
-export type ServiceEventUserFieldsFragment = { __typename: 'EventUser', id: string | null, email: string | null, avatarDownload: { __typename: 'PresignedDownload', url: string } | null };
-
-export const ServiceEventUserFieldsFragmentDoc = {"kind":"Document","definitions":[{"kind":"FragmentDefinition","name":{"kind":"Name","value":"ServiceEventUserFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"EventUser"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"email"}},{"kind":"Field","name":{"kind":"Name","value":"avatarDownload"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"url"}}]}}]}}]} as unknown as DocumentNode<ServiceEventUserFieldsFragment, unknown>;

@@ -20,8 +20,9 @@
 #      parallel.
 #      This one blocks: a failure here is the push's own defect, fixed before
 #      it ships.
-#   3. The push changes dashboard/ (markdown excluded) and the dashboard's own
-#      CI checks fail: `yarn lint` (typecheck, eslint, knip) whole, and the
+#   3. The push changes dashboard/ (markdown excluded) or the backend's GraphQL
+#      schema, which its types are generated from, and the dashboard's own CI
+#      checks fail: `yarn lint` (typecheck, eslint, knip) whole, and the
 #      tests the push can reach (`vitest related` on its changed src/ files plus
 #      every test that reads a file from disk, scripts/dashboard_test_selection.py;
 #      the full `yarn test` when it changes config, dependencies or src/test/),
@@ -526,10 +527,11 @@ python3 -B scripts/agent-context-budget.py --rev HEAD
 # fails the gate closed.
 go_changed=$(git diff --name-only --diff-filter=ACMR "$base"...HEAD -- 'lego/*.go')
 backend_changed=$(git diff --name-only "$base"...HEAD -- lego/backend lego/types deploy/gitops/authz scripts/backend_gate.py ':(exclude)*.md')
-dashboard_changed=$(git diff --name-only "$base"...HEAD -- dashboard ':(exclude)*.md')
+graphql_schema=lego/backend/internal/api/testdata/schema.graphql
+dashboard_changed=$(git diff --name-only "$base"...HEAD -- dashboard "$graphql_schema" ':(exclude)*.md')
 # What of it can change the built server: everything but the tests, their
-# fixtures and the shared test setup.
-dashboard_built=$(grep -vE '\.(test|spec)\.[cm]?[jt]sx?$|/__tests__/|^dashboard/src/test/' <<<"$dashboard_changed" || true)
+# fixtures, the shared test setup and the schema, whose types lint checks.
+dashboard_built=$(grep -vE '\.(test|spec)\.[cm]?[jt]sx?$|/__tests__/|^dashboard/src/test/|^lego/' <<<"$dashboard_changed" || true)
 all_changed=$(git diff --name-only "$base"...HEAD)
 # The suite definitions and the native source list come from their modules (no
 # copy to drift), captured first so a broken module fails the gate closed.
@@ -1115,7 +1117,7 @@ run_backend_checks() (
 )
 
 run_dashboard_checks() (
-  echo "ship-gates: dashboard changed — running its lint (typecheck, eslint, knip) and tests${dashboard_built:+, then the built server}" >&2
+  echo "ship-gates: dashboard or its GraphQL schema changed — running its lint (typecheck, eslint, knip) and tests${dashboard_built:+, then the built server}" >&2
   install_log=$(mktemp)
   (cd dashboard && yarn install --immutable >"$install_log" 2>&1) || {
     cat "$install_log" >&2

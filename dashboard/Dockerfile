@@ -1,3 +1,9 @@
+# The backend's GraphQL schema, which the build generates src/graphql/ from. It
+# is outside this context, so the build passes its directory as a named context,
+# which replaces this stage. Without one, this stage runs and says so.
+FROM node:22.23.4-alpine@sha256:fe4f6d74e20370acb04ad889077d14d0f64a9c8ea6a42bc60cddf1e844699914 AS graphql-schema
+RUN echo "The dashboard image needs the backend's GraphQL schema: from dashboard/, add --build-context graphql-schema=../lego/backend/internal/api/testdata" >&2; exit 1
+
 # Build stage
 FROM node:22.23.4-alpine@sha256:fe4f6d74e20370acb04ad889077d14d0f64a9c8ea6a42bc60cddf1e844699914 AS builder
 
@@ -12,6 +18,9 @@ RUN corepack enable && yarn install --frozen-lockfile
 
 # Copy source files
 COPY . .
+
+COPY --from=graphql-schema schema.graphql /graphql-schema/
+ENV SCHEMA_JSON=/graphql-schema/schema.graphql
 
 # Build arg for API URL (required at build time)
 ARG VITE_API_URL
