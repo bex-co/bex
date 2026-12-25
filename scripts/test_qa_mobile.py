@@ -83,6 +83,27 @@ for line in sys.stdin:
     print(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}), flush=True)
 '''
 
+# Plays the helper's osascript script on a clock of its own and prints when each letter goes down.
+MACOS = r'''
+let now = 0;
+const letters = [], shift = 56, command = 55;
+const delay = (seconds) => { now += seconds; };
+const ObjC = { import() {}, bindFunction() {} };
+const Application = () => ({
+  activate() {}, processes: { whose: () => [{ bundleIdentifier: () => "com.apple.iphonesimulator" }] } });
+const $ = Object.assign(() => null, {
+  NSString: { alloc: { initWithDataEncoding: (text) => ({ js: text }) } },
+  NSFileHandle: { fileHandleWithStandardInput: {
+    get readDataToEndOfFile() { return require("fs").readFileSync(0, "utf8"); } } },
+  NSRunningApplication: { runningApplicationsWithBundleIdentifier: () => ({ js: [{ processIdentifier: 1 }] }) },
+  AXIsProcessTrusted: () => true,
+  CGEventCreateKeyboardEvent: (source, key, down) => ({ key, down }),
+  CGEventSetFlags() {},
+  CGEventPostToPid(pid, { key, down }) { if (down && key !== shift && key !== command) letters.push(now); },
+});
+process.on("exit", () => console.log(JSON.stringify(letters)));
+'''
+
 
 class QAMobileTest(unittest.TestCase):
     def setUp(self):
@@ -131,6 +152,18 @@ class QAMobileTest(unittest.TestCase):
             [0, False, True], [51, False, False],  # Command-A, Delete: a retry replaces the field
             [0, True, False], [0, False, False], [18, False, False], [27, True, False], [39, True, False],
             [42, False, False], [50, True, False], [49, False, False], [6, False, False]])
+
+    def test_typing_leaves_the_apps_own_fields_time_for_each_letter(self):
+        self.assertEqual(self.helper("type", "East-1").returncode, 0)
+        sent = self.recorded("osascript")
+        script = sent["argv"][sent["argv"].index("-e") + 1]
+        played = subprocess.run([shutil.which("node"), "-e", f"{MACOS}{script}\nrun();"],
+                                input=sent["stdin"], capture_output=True, text=True, timeout=30)
+        self.assertEqual(played.returncode, 0, played.stderr)
+        letters = json.loads(played.stdout)
+        self.assertEqual(len(letters), 6)
+        for before, after in zip(letters, letters[1:]):
+            self.assertGreaterEqual(after - before, 0.09)
 
     def test_a_failure_never_quotes_the_typed_value(self):
         leak = self.helper("type", "--env", "QA_PASSWORD", QA_PASSWORD=PASSWORD, FAKE_ERROR=f"syntax error near {PASSWORD}")

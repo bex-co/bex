@@ -14,7 +14,8 @@ simulator and names it; none or several booted is an error, as in expo-mcp.
                                 of bex that is in view
   drag X1 Y1 X2 Y2              a finger drag between two points: scroll, pull
                                 to refresh, close a sheet
-  type TEXT [--clear]           text into the focused field (US keyboard)
+  type TEXT [--clear]           text into the focused field (US keyboard), about
+                                10 characters a second
   type --env NAME [--clear]     environment variable NAME's value, never
                                 printed: `scripts/qa-login.sh --type-field`
                                 calls this with the QA credentials
@@ -67,7 +68,7 @@ PLAIN = dict(zip(
 SHIFTED = dict(zip('!@#$%^&*()_+{}|:"<>?~', "1234567890-=[]\\;',./`"))
 
 # Run by osascript with the events on stdin, as JSON, so typed text never
-# reaches argv. The simulator is checked before every event.
+# reaches argv. The simulator is checked before every eighth key.
 JXA = r"""
 ObjC.import("AppKit"); ObjC.import("CoreGraphics");
 ObjC.bindFunction("AXIsProcessTrusted", ["bool", []]);
@@ -96,7 +97,8 @@ function run() {
       const event = $.CGEventCreateKeyboardEvent($(), key, down);
       $.CGEventSetFlags(event, mask);
       $.CGEventPostToPid(pid, event);
-      delay(0.012);
+      // About 10 keys a second. At 40, the app's search field lost letters just after a launch.
+      delay(0.05);
     };
     // The simulator tracks modifiers by their own key events, not by flags.
     if (shift) post(56, true, flags);
