@@ -17,7 +17,6 @@ limitations under the License.
 package api
 
 import (
-	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -362,32 +361,33 @@ func TestMCPTwoIDCallSaysWhichIsAbsent(t *testing.T) {
 	}
 }
 
-// TestAbsentIDOnRESTAndGraphQL: REST and GraphQL name the kind too. REST keeps
-// "not found" alone for a service (core.ErrServiceNotFound).
+// TestAbsentIDOnRESTAndGraphQL: GraphQL names the kind too, and REST answers
+// Render's sentence for the route (TestRESTAnswersAnAbsentIDInRendersWords),
+// or the kind's name on a route of bex's own.
 func TestAbsentIDOnRESTAndGraphQL(t *testing.T) {
 	srv, own, _ := absentIDServer(t, "client-1")
 	srv.HydraAdminURL = fakeHydraURL(t)
 	h := buildHandler(t, srv)
 	for _, tc := range []struct {
 		kind                  ids.Kind
-		method, path, restMsg string // restMsg is REST's message when it is not want
+		method, path, restMsg string // restMsg is REST's message, <id> the id
 		query, want           string
 	}{
-		{ids.Service, http.MethodGet, "/v1/services/%s", "not found", `{ service(id: "%s") { id } }`, "service not found"},
-		{ids.Postgres, http.MethodGet, "/v1/postgres/%s", "", `{ database(id: "%s") { id } }`, "Postgres not found"},
-		{ids.KeyValue, http.MethodGet, "/v1/key-value/%s", "", `{ keyValue(id: "%s") { id } }`, "Key Value not found"},
-		{ids.EnvGroup, http.MethodGet, "/v1/env-groups/%s", "", `{ envGroup(id: "%s") { id } }`, "env group not found"},
-		{ids.BuildSource, http.MethodGet, "/v1/build-sources/%s", "", `{ buildSource(id: "%s") { id } }`, "build source not found"},
-		{ids.Webhook, http.MethodGet, "/v1/webhooks/%s", "", `{ webhookEndpoint(id: "%s") { id } }`, "webhook endpoint not found"},
-		{ids.RegistryCredential, http.MethodGet, "/v1/registrycredentials/%s", "", `{ registryCredential(id: "%s") { id } }`, "registry credential not found"},
-		{ids.Blueprint, http.MethodDelete, "/v1/blueprints/%s", "", `mutation { disconnectBlueprint(id: "%s") }`, "blueprint not found"},
-		{ids.Invite, http.MethodDelete, "/v1/workspaces/" + own.ID + "/invites/%s", "", `mutation { revokeWorkspaceInvite(workspaceId: "` + own.ID + `", inviteId: "%s") }`, "invite not found"},
+		{ids.Service, http.MethodGet, "/v1/services/%s", "not found: service: <id>", `{ service(id: "%s") { id } }`, "service not found"},
+		{ids.Postgres, http.MethodGet, "/v1/postgres/%s", "not found: <id>", `{ database(id: "%s") { id } }`, "Postgres not found"},
+		{ids.KeyValue, http.MethodGet, "/v1/key-value/%s", "not found: redisDB: <id>", `{ keyValue(id: "%s") { id } }`, "Key Value not found"},
+		{ids.EnvGroup, http.MethodGet, "/v1/env-groups/%s", "not found: env group: <id>", `{ envGroup(id: "%s") { id } }`, "env group not found"},
+		{ids.BuildSource, http.MethodGet, "/v1/build-sources/%s", "not found", `{ buildSource(id: "%s") { id } }`, "build source not found"},
+		{ids.Webhook, http.MethodGet, "/v1/webhooks/%s", "not found: webhook: <id>", `{ webhookEndpoint(id: "%s") { id } }`, "webhook endpoint not found"},
+		{ids.RegistryCredential, http.MethodGet, "/v1/registrycredentials/%s", "not found", `{ registryCredential(id: "%s") { id } }`, "registry credential not found"},
+		{ids.Blueprint, http.MethodDelete, "/v1/blueprints/%s", "not found: <id>", `mutation { disconnectBlueprint(id: "%s") }`, "blueprint not found"},
+		{ids.Invite, http.MethodDelete, "/v1/workspaces/" + own.ID + "/invites/%s", "invite not found", `mutation { revokeWorkspaceInvite(workspaceId: "` + own.ID + `", inviteId: "%s") }`, "invite not found"},
 	} {
 		absent := ids.New(tc.kind)
 		if tc.kind == ids.Blueprint {
 			absent = ids.BlueprintPublicID(absent)
 		}
-		restMsg := cmp.Or(tc.restMsg, tc.want)
+		restMsg := strings.ReplaceAll(tc.restMsg, "<id>", absent)
 		rec := do(t, h, tc.method, fmt.Sprintf(tc.path, absent), testToken, "")
 		if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"message":"`+restMsg+`"`) {
 			t.Errorf("%s %s = %d %s, want 404 %q", tc.method, fmt.Sprintf(tc.path, absent), rec.Code, rec.Body, restMsg)
@@ -398,4 +398,177 @@ func TestAbsentIDOnRESTAndGraphQL(t *testing.T) {
 			t.Errorf("%s = %s, want NOT_FOUND %q", tc.query, rec.Body, tc.want)
 		}
 	}
+}
+
+// renderAnswer is a REST refusal's status and message. In a want, <id> stands
+// for the id the request named, repeated only when it is made of an id's
+// characters (ADR006): otherwise it is left out with the ": " or " " before it.
+type renderAnswer struct {
+	status int
+	msg    string
+}
+
+func (a renderAnswer) naming(id string) renderAnswer {
+	if regexp.MustCompile(`^[0-9a-z-]{0,64}$`).MatchString(id) {
+		return renderAnswer{a.status, strings.ReplaceAll(a.msg, "<id>", id)}
+	}
+	return renderAnswer{a.status, regexp.MustCompile(`(: | )<id>`).ReplaceAllString(a.msg, "")}
+}
+
+// TestRESTAnswersAnAbsentIDInRendersWords (w6/390): every GET Render's REST
+// was read on (live, read-only, 2026-12-25) answers a resource it cannot find
+// in Render's sentence for that route, for a well-formed id nothing holds, for
+// ids of other shapes, and for an id another workspace holds where the route
+// answers it as not found; a write takes its kind's sentence. GraphQL and MCP
+// keep the kind's name (TestAbsentIDOnRESTAndGraphQL, TestMCPAbsentIDNamesItsKind).
+func TestRESTAnswersAnAbsentIDInRendersWords(t *testing.T) {
+	srv, own, elsewhere := absentIDServer(t, "client-1")
+	srv.HydraAdminURL = fakeHydraURL(t)
+	h := buildHandler(t, srv)
+	nf := func(msg string) renderAnswer { return renderAnswer{http.StatusNotFound, msg} }
+	bad := func(msg string) renderAnswer { return renderAnswer{http.StatusBadRequest, msg} }
+	check := func(t *testing.T, method, path string, want renderAnswer) {
+		t.Helper()
+		rec := do(t, h, method, path, testToken, "")
+		var body struct {
+			Message string `json:"message"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &body)
+		if rec.Code != want.status || body.Message != want.msg {
+			t.Errorf("%s %s = %d %s, want %d %q", method, path, rec.Code, rec.Body, want.status, want.msg)
+		}
+	}
+
+	t.Run("a service", func(t *testing.T) {
+		const name, upper = "nonexistent", "SRV-Upper_1"
+		serviceIDs := []string{ids.New(ids.Service), ids.New(ids.CronJob), name, upper}
+		deploy, job, domain := ids.New(ids.Deploy), ids.New(ids.Job), ids.New(ids.Domain)
+		service := nf("not found: service: <id>")
+		resource := nf("not found: resource not found: <id>")
+		for _, tc := range []struct {
+			path   string // %s is the service id
+			want   renderAnswer
+			except map[string]renderAnswer // an id's own answer
+		}{
+			{path: "/v1/services/%s", want: service},
+			{path: "/v1/services/%s/deploys", want: nf("not found: service <id>")},
+			{path: "/v1/services/%s/deploys/" + deploy, want: nf("not found: deploy " + deploy + " for service <id>")},
+			{path: "/v1/services/%s/env-vars", want: service, except: map[string]renderAnswer{name: resource, upper: resource}},
+			{path: "/v1/services/%s/env-vars/FOO", want: service, except: map[string]renderAnswer{name: resource, upper: resource}},
+			{path: "/v1/services/%s/secret-files", want: service, except: map[string]renderAnswer{name: resource, upper: resource}},
+			{path: "/v1/services/%s/secret-files/foo.txt", want: service, except: map[string]renderAnswer{name: resource, upper: resource}},
+			{path: "/v1/services/%s/custom-domains", want: bad("service not found: <id>")},
+			{path: "/v1/services/%s/custom-domains/" + domain, want: nf("not found: custom domain: " + domain)},
+			{path: "/v1/services/%s/custom-domains/shop", want: nf("not found: customdomains: shop")},
+			{path: "/v1/services/%s/custom-domains/shop.example.com", want: nf("not found: customdomains")},
+			{path: "/v1/services/%s/events", want: service},
+			{path: "/v1/services/%s/headers", want: service},
+			{path: "/v1/services/%s/instances", want: service, except: map[string]renderAnswer{
+				serviceIDs[1]: bad("cannot list instances for cronjobs"), name: bad("invalid service ID"), upper: bad("invalid service ID"),
+			}},
+			{path: "/v1/services/%s/jobs", want: service},
+			{path: "/v1/services/%s/jobs/" + job, want: nf("not found: job: " + job)},
+			{path: "/v1/services/%s/outbound-ips", want: service},
+			{path: "/v1/services/%s/routes", want: service},
+			{path: "/v1/notification-settings/overrides/services/%s", want: service},
+		} {
+			for _, id := range serviceIDs {
+				want, ok := tc.except[id]
+				if !ok {
+					want = tc.want
+				}
+				check(t, http.MethodGet, fmt.Sprintf(tc.path, id), want.naming(id))
+			}
+		}
+		// Render's writes were not read: they take the kind's sentence.
+		for _, id := range serviceIDs {
+			check(t, http.MethodDelete, "/v1/services/"+id, service.naming(id))
+			check(t, http.MethodPost, "/v1/services/"+id+"/restart", service.naming(id))
+		}
+	})
+
+	t.Run("what a service does not have", func(t *testing.T) {
+		// A deploy, a job and a custom domain are looked up alone, so a service
+		// that exists answers as one that does not; a variable or a secret file
+		// it does not have is `not found: <key>`.
+		deploy, job, domain := ids.New(ids.Deploy), ids.New(ids.Job), ids.New(ids.Domain)
+		for path, want := range map[string]renderAnswer{
+			"/deploys/" + deploy:        nf("not found: deploy " + deploy + " for service " + firstServiceID),
+			"/jobs/" + job:              nf("not found: job: " + job),
+			"/custom-domains/" + domain: nf("not found: custom domain: " + domain),
+			"/custom-domains/shop":      nf("not found: customdomains: shop"),
+			"/env-vars/nope":            nf("not found: nope"),
+			"/env-vars/NOPE_X":          nf("not found"),
+			"/secret-files/nope":        nf("not found: nope"),
+			"/secret-files/nope.txt":    nf("not found"),
+		} {
+			check(t, http.MethodGet, "/v1/services/"+firstServiceID+path, want)
+		}
+	})
+
+	t.Run("each other kind", func(t *testing.T) {
+		blueprint := func() string { return ids.BlueprintPublicID(ids.New(ids.Blueprint)) }
+		for _, tc := range []struct {
+			kind  ids.Kind
+			paths []string // %s is the id
+			want  renderAnswer
+			// shapes are ids of other shapes the route reads; a route whose
+			// path parameter Render's document constrains refuses them first.
+			shapes []string
+		}{
+			{ids.Postgres, []string{
+				"/v1/postgres/%s", "/v1/postgres/%s/connection-info", "/v1/postgres/%s/credentials", "/v1/postgres/%s/recovery",
+				"/v1/postgres/%s/parameter-overrides", "/v1/postgres/%s/query/processes", "/v1/postgres/%s/query/sizes",
+				"/v1/postgres/%s/query/table-scans", "/v1/postgres/%s/query/top-queries",
+			}, nf("not found: <id>"), []string{"nonexistent", "DPG_Upper"}},
+			{ids.Postgres, []string{"/v1/postgres/%s/export"}, nf("not found"), []string{"nonexistent"}},
+			{ids.KeyValue, []string{"/v1/key-value/%s", "/v1/key-value/%s/connection-info", "/v1/redis/%s", "/v1/redis/%s/connection-info"},
+				nf("not found: redisDB: <id>"), []string{"nonexistent", "RED_Upper"}},
+			{ids.EnvGroup, []string{"/v1/env-groups/%s", "/v1/env-groups/%s/env-vars/FOO", "/v1/env-groups/%s/secret-files/foo.txt"},
+				nf("not found: env group: <id>"), []string{"nonexistent", "EVG_Upper"}},
+			{ids.RegistryCredential, []string{"/v1/registrycredentials/%s"}, nf("not found"), []string{"nonexistent"}},
+			{ids.Webhook, []string{"/v1/webhooks/%s", "/v1/webhooks/%s/events"}, nf("not found: webhook: <id>"), nil},
+			{ids.Blueprint, []string{"/v1/blueprints/%s", "/v1/blueprints/%s/syncs"}, nf("not found: <id>"), nil},
+			{ids.BuildSource, []string{
+				"/v1/build-sources/%s", "/v1/build-sources/%s/builds", "/v1/build-sources/%s/builds/" + ids.New(ids.Build),
+				"/v1/build-sources/%s/env-vars", "/v1/build-sources/%s/env-vars/FOO", "/v1/build-sources/%s/secret-files",
+				"/v1/build-sources/%s/secret-files/foo",
+			}, nf("not found"), []string{"nonexistent"}},
+			{ids.Project, []string{"/v1/projects/%s"}, nf("not found: project: <id>"), []string{"nonexistent", "PRJ_Upper"}},
+			{ids.Environment, []string{"/v1/environments/%s"}, nf("not found: environment: <id>"), []string{"nonexistent", "EVM_Upper"}},
+			{ids.Disk, []string{"/v1/disks/%s"}, nf("not found"), nil},
+			{ids.Disk, []string{"/v1/disks/%s/snapshots"}, nf("not found"), []string{"nonexistent"}},
+		} {
+			absent := ids.New(tc.kind)
+			if tc.kind == ids.Blueprint {
+				absent = blueprint()
+			}
+			for _, path := range tc.paths {
+				for _, id := range append([]string{absent}, tc.shapes...) {
+					check(t, http.MethodGet, fmt.Sprintf(path, id), tc.want.naming(id))
+				}
+			}
+		}
+		// Render's writes were not read: they take the kind's sentence.
+		for path, want := range map[string]renderAnswer{
+			"/v1/postgres/%s":   nf("not found: <id>"),
+			"/v1/key-value/%s":  nf("not found: redisDB: <id>"),
+			"/v1/env-groups/%s": nf("not found: env group: <id>"),
+			"/v1/projects/%s":   nf("not found: project: <id>"),
+		} {
+			check(t, http.MethodDelete, fmt.Sprintf(path, "nonexistent"), want.naming("nonexistent"))
+		}
+		// An id another workspace holds, where a route answers it as not found
+		// in the workspace the request names, reads as one nothing holds.
+		for kind, tc := range map[ids.Kind]struct {
+			path string
+			want renderAnswer
+		}{
+			ids.Webhook:            {"/v1/webhooks/%s", nf("not found: webhook: <id>")},
+			ids.RegistryCredential: {"/v1/registrycredentials/%s", nf("not found")},
+			ids.Blueprint:          {"/v1/blueprints/%s", nf("not found: <id>")},
+		} {
+			check(t, http.MethodGet, fmt.Sprintf(tc.path, elsewhere[kind])+"?ownerId="+own.ID, tc.want.naming(elsewhere[kind]))
+		}
+	})
 }

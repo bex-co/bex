@@ -61,6 +61,15 @@ var safeJSONField = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,80}$`)
 // field (ADR006 § A refusal names the field, w22/m1214).
 var IDCharacters = regexp.MustCompile(`^[0-9a-z-]{0,64}$`)
 
+// RepeatedID is sep and id when id is made of IDCharacters, and "" otherwise:
+// what a refusal in Render's words that repeats the value adds to its text.
+func RepeatedID(sep, id string) string {
+	if IDCharacters.MatchString(id) {
+		return sep + id
+	}
+	return ""
+}
+
 // DecodeJSON preserves encoding/json's historical one-value behavior for
 // ordinary requests. A request marked by WithStrictJSONDecoding additionally
 // rejects unknown struct fields and any second JSON value.
@@ -360,6 +369,9 @@ func WriteErr(w http.ResponseWriter, err error) {
 	}
 	code := ErrorStatus(err)
 	msg := restMessage(err)
+	if status, text, ok := notFoundAnswer(w, err); ok {
+		code, msg = status, text
+	}
 	var ce *CodedError
 	if errors.As(err, &ce) {
 		// A refusal that knows how long to wait says so (w4/528).
@@ -414,6 +426,47 @@ func FilterErrorCodes(w http.ResponseWriter, keep func(code string) bool) http.R
 func (w *codeFilterWriter) Flush() { _ = http.NewResponseController(w.ResponseWriter).Flush() }
 
 func (w *codeFilterWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// notFoundWriter carries AnswerNotFound's answer to WriteErr, forwarding
+// Flush and Unwrap as codeFilterWriter does.
+type notFoundWriter struct {
+	http.ResponseWriter
+	answer func(resource string) (status int, msg string, ok bool)
+}
+
+// AnswerNotFound wraps w so WriteErr answers a NotFound or NotInNamedWorkspace
+// of a resource with answer's status and text when answer has one for that
+// kind (NotFoundResource), and as it would without the wrapper otherwise.
+// bex-api wraps every REST request, so a route answers Render's own sentence
+// for a resource it cannot find (w6/390). answer runs at most once per error
+// written, never on a success.
+func AnswerNotFound(w http.ResponseWriter, answer func(resource string) (status int, msg string, ok bool)) http.ResponseWriter {
+	return &notFoundWriter{ResponseWriter: w, answer: answer}
+}
+
+func (w *notFoundWriter) Flush() { _ = http.NewResponseController(w.ResponseWriter).Flush() }
+
+func (w *notFoundWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// notFoundAnswer is the answer of an AnswerNotFound wrapper anywhere in w's
+// Unwrap chain to err, when err is a not-found of a kind of resource.
+func notFoundAnswer(w http.ResponseWriter, err error) (int, string, bool) {
+	resource := NotFoundResource(err)
+	if resource == "" {
+		return 0, "", false
+	}
+	for w != nil {
+		if a, ok := w.(*notFoundWriter); ok {
+			return a.answer(resource)
+		}
+		inner, ok := w.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			break
+		}
+		w = inner.Unwrap()
+	}
+	return 0, "", false
+}
 
 // addErrorCode sets body's code unless a FilterErrorCodes wrapper anywhere in
 // w's Unwrap chain refuses it.

@@ -322,6 +322,9 @@ type CodedError struct {
 	Fields   map[string]any
 	sentinel error
 	msg      string
+	// resource is the kind of resource NotFound and NotInNamedWorkspace did
+	// not find (NotFoundResource).
+	resource string
 }
 
 func (e *CodedError) Error() string { return e.msg }
@@ -908,19 +911,35 @@ func IsInsufficientScope(err error) bool {
 // the message points at what is actually absent while status mapping, GraphQL
 // and MCP still see errors.Is(err, ErrNotFound) and its code.
 func NotFound(resource string) error {
-	return NewNotFoundError(NotFoundCode, resource+" not found", nil)
+	e := NewNotFoundError(NotFoundCode, resource+" not found", nil)
+	e.resource = resource
+	return e
 }
 
 // NotInNamedWorkspace is NotFound for a resource another workspace than the
 // one the request names holds (ErrNotInNamedWorkspace). Its text is NotFound's,
 // so the answer does not tell that the resource exists.
 func NotInNamedWorkspace(resource string) error {
-	return NewNotInNamedWorkspaceError(NotFoundCode, resource+" not found", nil)
+	e := NewNotInNamedWorkspaceError(NotFoundCode, resource+" not found", nil)
+	e.resource = resource
+	return e
+}
+
+// NotFoundResource is the kind of resource err says was not found ("service"
+// for ErrServiceNotFound) when err is a NotFound or NotInNamedWorkspace, and
+// "" otherwise.
+func NotFoundResource(err error) string {
+	var ce *CodedError
+	if errors.As(err, &ce) {
+		return ce.resource
+	}
+	return ""
 }
 
 // ErrServiceNotFound is the not-found of a service looked up by id or name.
-// GraphQL and MCP answer "service not found"; WriteErr keeps the bare "not
-// found" on REST, where Render's own text for it is not read yet (w34-routine/586).
+// GraphQL and MCP answer "service not found". REST answers Render's sentence
+// for the route (AnswerNotFound), or the bare "not found" on a route that
+// names none (w34-routine/586, w6/390).
 var ErrServiceNotFound = NotFound("service")
 
 // errServiceNotInNamedWorkspace is ErrServiceNotFound for a service another

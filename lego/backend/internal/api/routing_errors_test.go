@@ -41,7 +41,7 @@ func TestRoutingErrorsAreStructured(t *testing.T) {
 		{"GET", "/v2/services", 404, "not_found", "not found", ""},
 		{"PUT", "/v1/services", 405, "method_not_allowed", "method not allowed", "GET, HEAD, POST"},
 		{"DELETE", "/v1/owners", 405, "method_not_allowed", "method not allowed", "GET, HEAD"},
-		{"GET", "/v1/services/nope", 404, "not_found", "not found", ""},
+		{"GET", "/v1/services/nope", 404, "not_found", "not found: service: nope", ""},
 	} {
 		t.Run(tc.method+tc.path, func(t *testing.T) {
 			req := httptest.NewRequest(tc.method, tc.path, nil)

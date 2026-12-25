@@ -2222,10 +2222,11 @@ func (s *Server) composedMuxes() (serverMuxes, error) {
 	// fact would only ever see the outer `/v1/` mount, not the specific route
 	// the telemetry needs (w3/m84). withRenderErrorCodes is outermost, so the
 	// gate's and every middleware's refusal on a Render operation answers only
-	// Render's codes (w8/411). The request budget sits in front of the gate on
-	// all three surfaces, so the gate's own dependency calls end inside the
-	// write timeout too (w3/176).
-	gatedREST := withRenderErrorCodes(restMux, rest.contract, s.withRequestBudget(auth(restRL(restBodyLimit(s.MaxBodyBytes)(s.withRESTGates(restMux, s.withCLIWorkspace(recordRoutePattern(restMux, rest))))))))
+	// Render's codes (w8/411), and withRenderNotFound beside it Render's
+	// sentence for a resource a route cannot find (w6/390). The request budget
+	// sits in front of the gate on all three surfaces, so the gate's own
+	// dependency calls end inside the write timeout too (w3/176).
+	gatedREST := withRenderNotFound(restMux, withRenderErrorCodes(restMux, rest.contract, s.withRequestBudget(auth(restRL(restBodyLimit(s.MaxBodyBytes)(s.withRESTGates(restMux, s.withCLIWorkspace(recordRoutePattern(restMux, rest)))))))))
 	mux.Handle(restMountPattern, gatedREST)
 	// A signed-out invitee's sign-up page previews the emailed invite with
 	// no credential, as Render's reads teamInvite(code) (w10/m1207,

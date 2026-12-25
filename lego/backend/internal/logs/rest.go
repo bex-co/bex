@@ -292,11 +292,11 @@ func restScopeRefusal(err error) error {
 	}
 	switch scope.Kind {
 	case "project":
-		return core.NotFoundSentence("not found: project" + repeatedID(" ", scope.ID) + " not found")
+		return core.NotFoundSentence("not found: project" + core.RepeatedID(" ", scope.ID) + " not found")
 	case "environment":
-		return core.NotFoundSentence("not found: environment" + repeatedID(": ", scope.ID))
+		return core.NotFoundSentence("not found: environment" + core.RepeatedID(": ", scope.ID))
 	default:
-		return core.NotFoundSentence("not found" + repeatedID(": ", scope.ID))
+		return core.NotFoundSentence("not found" + core.RepeatedID(": ", scope.ID))
 	}
 }
 
@@ -320,20 +320,11 @@ func restNamedRefusal(resource string) error {
 	hasPrefix := func(prefix string) bool { return strings.HasPrefix(resource, prefix) }
 	switch {
 	case hasPrefix("srv") || hasPrefix("crn"):
-		return core.NotFoundSentence("not found: service" + repeatedID(": ", resource))
+		return core.NotFoundSentence("not found: service" + core.RepeatedID(": ", resource))
 	case slices.ContainsFunc(renderLogKindPrefixes, hasPrefix):
 		return core.NotFoundSentence("not found")
 	}
-	return core.BadRequestSentence("unknown resource type for logs" + repeatedID(": ", resource))
-}
-
-// repeatedID is sep and id, when id is made of an id's characters
-// (core.IDCharacters, ADR006), and nothing otherwise.
-func repeatedID(sep, id string) string {
-	if core.IDCharacters.MatchString(id) {
-		return sep + id
-	}
-	return ""
+	return core.BadRequestSentence("unknown resource type for logs" + core.RepeatedID(": ", resource))
 }
 
 // logsQuery serves GET /v1/logs — a historical query across App, managed

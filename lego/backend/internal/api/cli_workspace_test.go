@@ -122,8 +122,10 @@ func TestCLIWorkspaceServicePaths(t *testing.T) {
 		})
 	}
 	// The target exists only in the other workspace: skipping scope would
-	// return its subresources, so these 404s discriminate against that bug.
-	for _, suffix := range []string{"/deploys", "/instances"} {
+	// return its subresources, so these refusals discriminate against that
+	// bug. Render answers a value that is no service id on /instances 400
+	// `invalid service ID` (w6/390).
+	for suffix, missing := range map[string]int{"/deploys": http.StatusNotFound, "/instances": http.StatusBadRequest} {
 		for _, selected := range []string{"", "home", "other"} {
 			req := httptest.NewRequest("GET", "/v1/services/unique"+suffix, nil)
 			req.Header.Set("Authorization", "Bearer "+testToken)
@@ -132,7 +134,7 @@ func TestCLIWorkspaceServicePaths(t *testing.T) {
 			h.ServeHTTP(rec, req)
 			want := http.StatusOK
 			if selected == "home" {
-				want = http.StatusNotFound
+				want = missing
 			}
 			if rec.Code != want {
 				t.Fatalf("nested %s selected %q: %d %s, want %d", suffix, selected, rec.Code, rec.Body, want)
