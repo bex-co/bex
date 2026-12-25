@@ -86,7 +86,7 @@ jobs:
       # run 39406673216 red before any step ran (w1/141).
       - name: start Postgres (pull with retries)
         run: |
-          image=postgres:17@sha256:e2fddda1fea39c634dccdae58dba5448eb3efb85aaa4054cf45cbed28f35d296
+          image=postgres:17@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57
           for i in 1 2 3 4 5; do
             docker pull "$image" && break
             [ "$i" -lt 5 ] || exit 1

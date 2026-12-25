@@ -362,26 +362,33 @@ jobs:
       # minute, then the job failed). A `services:` container is pulled before
       # any step with only the runner's short retry, so every dependency image
       # is pulled here with a longer backoff, and each one starts from the
-      # local cache.
+      # local cache. Each must be published for amd64 too: this job runs on
+      # arm64 only, so a single-platform pin passes here and fails for everyone
+      # who runs scripts/backend-test-deps.sh on amd64 (w9-routine/m1116/t005).
       - name: pull dependency images (with retries)
         run: |
           for image in \
-            postgres:17@sha256:e2fddda1fea39c634dccdae58dba5448eb3efb85aaa4054cf45cbed28f35d296 \
+            postgres:17@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57 \
             grafana/loki:3.6.7@sha256:3c8fd3570dd9219951a60d3f919c7f31923d10baee578b77bc26c4a0b32d092d \
             openfga/openfga:latest@sha256:01a6000aa6040a4d0bde6ea1d3359ac3b9f21dc972ac6103a87b38659a836776 \
             quay.io/openbao/openbao:2.5.5@sha256:6150c4a6b62067db6141c8da7a6a6b5763f4f47c315343d0c848b40fecdfd452; do
             for i in 1 2 3 4 5; do
-              docker pull "$image" && break
+              docker pull "$image" && manifest=$(docker buildx imagetools inspect --raw "$image") && break
               [ "$i" -lt 5 ] || exit 1
               echo "pull $image attempt $i failed, retrying in $((i * 20))s..."; sleep $((i * 20))
             done
+            jq -e 'any(.manifests[]?.platform; .os == "linux" and .architecture == "amd64")' <<<"$manifest" >/dev/null || {
+              echo "::error::$image is not published for linux/amd64: pin its multi-platform index"
+              exit 1
+            }
           done
       # Postgres runs as a step rather than a `services:` container so its pull
       # gets the retries above. Digest-pinned like every other image bex
       # resolves (w7/m85): the integration suite runs real SQL against it.
-      # Pinned to the linux/arm64/v8 manifest, not the multi-arch index: this
-      # job runs on ubuntu-24.04-arm, and a services: pull once resolved the
-      # index to a wrong-arch binary (entrypoint exec EINVAL).
+      # Pinned to the multi-platform index, like the other images here: a
+      # machine or an agent session on amd64 runs the same digests through
+      # scripts/backend-test-deps.sh. Only a `services:` pull ever resolved
+      # the index to another platform's binary.
       # wal_level=logical is what CloudNativePG runs every tenant database
       # with; the logical-replication verb's tests create and drop logical
       # slots (w34/m541).
@@ -395,7 +402,7 @@ jobs:
           docker run -d --name backend-test-postgres \
             -e POSTGRES_PASSWORD=pw \
             -p 127.0.0.1:5432:5432 \
-            postgres:17@sha256:e2fddda1fea39c634dccdae58dba5448eb3efb85aaa4054cf45cbed28f35d296 \
+            postgres:17@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57 \
             -c wal_level=logical \
             -c ssl=on \
             -c ssl_cert_file=/etc/ssl/certs/ssl-cert-snakeoil.pem \
@@ -409,7 +416,7 @@ jobs:
           cat >"$RUNNER_TEMP/bin/pg_dump" <<'EOF'
           #!/bin/sh
           exec docker run --rm --network host --user "$(id -u):$(id -g)" -v /tmp:/tmp --entrypoint pg_dump \
-            postgres:17@sha256:e2fddda1fea39c634dccdae58dba5448eb3efb85aaa4054cf45cbed28f35d296 "$@"
+            postgres:17@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57 "$@"
           EOF
           chmod +x "$RUNNER_TEMP/bin/pg_dump"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"

@@ -128,7 +128,7 @@ HYDRA=bexoauth-e2e-hydra
 KRATOS=bexoauth-e2e-kratos
 DB=bexoauth-e2e-db
 # The digest the backend CI suite runs (.github/workflows/backend-test.yml).
-DB_IMAGE=postgres:17@sha256:e2fddda1fea39c634dccdae58dba5448eb3efb85aaa4054cf45cbed28f35d296
+DB_IMAGE=postgres:17@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57
 DB_PORT=${DB_PORT:-25499}
 CP_PORT=${CP_PORT:-8191} # bex-api's internal listener; 8091 is the dev stacks'
 DASH_PORT=${DASH_PORT:-5199}
