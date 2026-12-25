@@ -1,11 +1,8 @@
 const zhApiKeys: Record<string, string> = {
   "apiKeys.title": "API 密钥",
   "apiKeys.description":
-    "API 密钥允许脚本和代理在创建者的角色权限范围内访问单个工作区。你可以跨工作区管理自己创建的密钥。管理员还可以查看和撤销当前工作区中所有成员的密钥。",
+    "API 密钥允许脚本和代理在创建者的角色权限范围内访问单个工作区。你可以跨工作区管理自己创建的密钥。",
   "apiKeys.cliGuide": "设置 CLI。",
-  "apiKeys.scopeLabel": "要显示的 API 密钥",
-  "apiKeys.scopeOwn": "你的密钥",
-  "apiKeys.scopeAll": "所有成员的密钥",
   "apiKeys.colWorkspace": "工作区",
   "apiKeys.chooseWorkspace": "为此密钥选择一个工作区。",
   "apiKeys.permissionsWorkspace": "{workspace} 的权限",
@@ -17,7 +14,6 @@ const zhApiKeys: Record<string, string> = {
   "apiKeys.colName": "名称",
   "apiKeys.colClientId": "客户端 ID",
   "apiKeys.colCreated": "创建时间",
-  "apiKeys.colCreatedBy": "创建者",
   "apiKeys.colLastUsed": "最近使用",
   "apiKeys.neverUsed": "从未使用",
   "apiKeys.emptyTitle": "暂无 API 密钥",
@@ -59,8 +55,6 @@ const zhApiKeys: Record<string, string> = {
   "apiKeys.revokeConfirmTitle": "撤销 {name}？",
   "apiKeys.revokeConfirmBody":
     "任何使用此密钥进行身份验证的操作都会立即失效，且无法撤回此操作。",
-  "apiKeys.revokeConfirmBodyOther":
-    "此密钥由 {creator} 创建。任何使用它进行身份验证的操作都会立即失效，且无法撤回此操作。",
   "apiKeys.revokeCancel": "取消",
   "apiKeys.revokeSuccess": "已撤销 {name}",
   "apiKeys.revokeError": "无法撤销 {name}",

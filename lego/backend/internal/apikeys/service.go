@@ -357,10 +357,9 @@ func (s *Service) activeKeyQuota() int {
 // keys): every member role holds it, as it holds the same relation over their
 // own SSH keys, because on Render each person creates, edits and revokes
 // their keys on their own Account Settings. Minting, the permission catalog
-// and listing, editing or revoking the keys one minted gate on it; another
-// member's key, and the workspace-wide list, are an Admin's alone
-// (core.RelCanManage, w9/m539, I14). What a key may do is unchanged: its
-// creator's current role, and its grant (I9).
+// and listing, editing or revoking the keys one minted gate on it; no role
+// reaches a key someone else minted (keyRelation, I14). What a key may do is
+// unchanged: its creator's current role, and its grant (I9).
 const relOwnKeys = core.RelCanManageSSHKeys
 
 // CreateAPIKey mints a new machine credential. The returned Secret, and the Key
@@ -641,30 +640,23 @@ func (s *Service) TouchAPIKey(id string) {
 	}()
 }
 
-// ListAPIKeys returns ownerID's machine credentials (secrets omitted); ""
-// means the caller's default workspace (w6/m18). By default every caller,
-// whatever their role, sees only the keys they minted there, as each person
-// does on Render's Account Settings (w9/m539, I10); a machine caller owns
-// nothing, so a key's own list is empty. allMembers asks for every key bound
-// to the workspace, which only an Admin may (I14): its one Authorize is
-// can_manage instead of the own-keys relation, so a demoted member's keys and
-// keys with no recorded creator stay reachable for revoke. With the store off
-// (Binding nil), keys mint unbound and the list is not scoped to a workspace
-// — the legacy single-tenant mode. With the store on, a caller who resolves
-// to no tenant sees an empty list rather than every workspace's keys (the
-// same pattern apps.List uses).
-func (s *Service) ListAPIKeys(ctx context.Context, ownerID string, allMembers bool) (keys []APIKey, err error) {
+// ListAPIKeys returns the keys the caller minted in ownerID's workspace
+// (secrets omitted); "" means the caller's default workspace (w6/m18). Every
+// caller, whatever their role, sees only those, as each person does on
+// Render's Account Settings (I10): no role lists another member's keys. A
+// machine caller owns nothing, so a key's own list is empty. With the store
+// off (Binding nil), keys mint unbound and the list is not scoped to a
+// workspace — the legacy single-tenant mode. With the store on, a caller who
+// resolves to no tenant sees an empty list rather than every workspace's keys
+// (the same pattern apps.List uses).
+func (s *Service) ListAPIKeys(ctx context.Context, ownerID string) (keys []APIKey, err error) {
 	defer func() {
 		if err == nil {
 			err = s.nameCreators(ctx, keys)
 		}
 	}()
 	ctx = core.WithWorkspace(ctx, ownerID)
-	relation := relOwnKeys
-	if allMembers {
-		relation = core.RelCanManage
-	}
-	if err := s.Authorize(ctx, relation); err != nil {
+	if err := s.Authorize(ctx, relOwnKeys); err != nil {
 		return nil, err
 	}
 	if s.APIKeys == nil {
@@ -682,9 +674,7 @@ func (s *Service) ListAPIKeys(ctx context.Context, ownerID string, allMembers bo
 	if err != nil {
 		return nil, err
 	}
-	if !allMembers {
-		keys = slices.DeleteFunc(keys, func(k APIKey) bool { return !mintedByCaller(ctx, k) })
-	}
+	keys = slices.DeleteFunc(keys, func(k APIKey) bool { return !mintedByCaller(ctx, k) })
 	for i := range keys {
 		keys[i].Permissions = core.AllKeyGrant()
 	}
@@ -724,11 +714,11 @@ func (s *Service) boundTenant(ctx context.Context) (tenantID string, scoped bool
 // revoke another workspace's (the same cross-workspace gate w6/m14 gave
 // Apps/Databases/KeyValues, applied here since a key has no AuthorizeApp-style
 // CRD to fetch through). With the store on it also drops the tenant binding +
-// FGA tuple. Its minter revokes it whatever their role; anyone else's key, or
-// one with no recorded creator, needs a workspace Admin (keyRelation, w9/m539).
-// It takes the mint class, as minting and editing a key do: a connected app or
-// another API key revokes none. A key still revokes itself, which is the CLI's
-// logout with a key (w34-routine/258).
+// FGA tuple. Its minter revokes it whatever their role, and no other member
+// does, an Admin included (keyRelation): removing the member revokes their
+// keys (AccountTeardown). It takes the mint class, as minting and editing a
+// key do: a connected app or another API key revokes none. A key still revokes
+// itself, which is the CLI's logout with a key (w34-routine/258).
 //
 // SECURITY (codex round-16 #13): unbind BEFORE Hydra delete, and never discard
 // UnbindKey errors. Binding + FGA are what still authorize an already-minted
@@ -746,7 +736,7 @@ func (s *Service) RevokeAPIKey(ctx context.Context, ownerID, id string) error {
 	if err != nil {
 		return err
 	}
-	relation, _, err := s.keyRelation(ctx, id)
+	relation, key, err := s.keyRelation(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -755,6 +745,9 @@ func (s *Service) RevokeAPIKey(ctx context.Context, ownerID, id string) error {
 	}
 	if s.APIKeys == nil {
 		return core.ErrAPIKeysUnavailable
+	}
+	if key.ID == "" {
+		return errKeyNotFound
 	}
 	if tenantID, scoped := s.boundTenant(ctx); scoped {
 		if err := s.requireKeyIn(ctx, tenantID, id); err != nil {
@@ -773,32 +766,30 @@ func (s *Service) RevokeAPIKey(ctx context.Context, ownerID, id string) error {
 }
 
 // keyRelation reads key id and names the relation a verb on it is decided
-// with: relOwnKeys for the person who minted it, which every member role
-// holds (w9/m514, I10), and core.RelCanManage (Admin) for anyone else's key,
-// a key with no recorded creator and an unknown key (w9/m539, I14), so a
-// Developer reaches no key but their own, as on Render. A key acting on
-// itself (the CLI's logout with a key, cliauth) is decided as before, with
-// core.RelCanManageKeys: a machine caller owns no key, and this change
-// narrows only what a member reaches of someone else's. It only picks the
-// relation: the verb's one Authorize decides it and writes the audit row, and
-// requireKeyIn still holds the key to the workspace the request acts in. key
-// is the registry's copy (secret omitted), zero when unknown.
+// with: relOwnKeys for the person who minted it, which every member role holds
+// (w9/m514, I10), and core.RelCanManageKeys for a key acting on itself (the
+// CLI's logout with a key, cliauth), since a machine caller owns no key. No
+// role reaches any other key (I14): its key comes back zero, as an unknown
+// id's does, and both are decided with core.RelCanManage. So a member below
+// Admin gets one audited 403 for either, an Admin gets one 404, and neither
+// learns that another member's key exists. The verb's one Authorize decides
+// the relation and writes the audit row, and requireKeyIn still holds the key
+// to the workspace the request acts in. key is the registry's copy (secret
+// omitted).
 func (s *Service) keyRelation(ctx context.Context, id string) (relation string, key APIKey, err error) {
 	if s.APIKeys == nil {
 		return core.RelCanManage, APIKey{}, nil
 	}
 	key, err = s.boundKey(ctx, id)
 	switch {
-	case errors.Is(err, core.ErrNotFound):
-		return core.RelCanManage, APIKey{}, nil
-	case err != nil:
+	case err != nil && !errors.Is(err, core.ErrNotFound):
 		return "", APIKey{}, err
-	case mintedByCaller(ctx, key):
+	case err == nil && mintedByCaller(ctx, key):
 		return relOwnKeys, key, nil
-	case isCallerKey(ctx, id):
+	case err == nil && isCallerKey(ctx, id):
 		return core.RelCanManageKeys, key, nil
 	}
-	return core.RelCanManage, key, nil
+	return core.RelCanManage, APIKey{}, nil
 }
 
 // isCallerKey reports whether the caller is API key id itself.
@@ -870,12 +861,10 @@ func (s *Service) authorizeUpdateAPIKeyPermissions(ctx context.Context, ownerID,
 // (render.com/docs/api-keys). It is a human verb, like minting (I8: a key
 // never widens its own grant or another's), scoped as RevokeAPIKey is to the
 // key's own workspace, and open only to the key's creator, whatever their
-// role (w9/m514), as Render's gear is on its creator's own Account Settings
-// (w9/m539): another member's key is refused 403 by keyRelation's Authorize
-// below an Admin and with KeyEditorForbiddenCode for an Admin, who revokes it
-// instead. The grant is validated against the creator's current role,
-// uncached. The dispatch gate reads the grant uncached, so the change applies
-// on the key's next request.
+// role (w9/m514), as Render's gear is on its creator's own Account Settings:
+// anyone else is refused as for an unknown key (keyRelation). The grant is
+// validated against the creator's current role, uncached. The dispatch gate
+// reads the grant uncached, so the change applies on the key's next request.
 func (s *Service) UpdateAPIKeyPermissions(ctx context.Context, ownerID, id string, permissions core.KeyGrant) (key APIKey, err error) {
 	defer func() { key, err = s.namedKey(ctx, key, err) }()
 	if err := s.AuthorizeMintClass(ctx); err != nil {
@@ -902,22 +891,15 @@ func (s *Service) UpdateAPIKeyPermissions(ctx context.Context, ownerID, id strin
 	}
 	// The key is found before the grant is judged: a missing one is 404
 	// whatever else is wrong (w34-routine/233).
+	if key.ID == "" {
+		return APIKey{}, errKeyNotFound
+	}
 	if err := s.requireKeyIn(ctx, tenantID, id); err != nil {
 		return APIKey{}, err
-	}
-	if key.ID == "" {
-		return APIKey{}, errKeyNotFound // bound, but gone from the registry
 	}
 	grant, err := core.ValidateKeyGrant(permissions)
 	if err != nil {
 		return APIKey{}, err
-	}
-	if key.CreatedBy == "" && !grant.All {
-		return APIKey{}, fmt.Errorf("%w: permissions: this key records no creator, so its permissions cannot be chosen; create a new key", core.ErrBadRequest)
-	}
-	if !mintedByCaller(ctx, key) {
-		return APIKey{}, core.NewForbiddenError(KeyEditorForbiddenCode,
-			"only the key's creator may change its permissions; a workspace Admin may revoke it", nil)
 	}
 	if err := s.RequireGrantableKeyGrant(ctx, key.CreatedBy, tenantID, grant); err != nil {
 		return APIKey{}, err
@@ -928,10 +910,6 @@ func (s *Service) UpdateAPIKeyPermissions(ctx context.Context, ownerID, id strin
 	key.Permissions = grant
 	return key, nil
 }
-
-// KeyEditorForbiddenCode refuses a grant edit by anyone but the key's
-// creator, a workspace Admin included (w9/m539).
-const KeyEditorForbiddenCode = "api_key_permissions_editor_forbidden"
 
 // boundKey reads one key back from the registry (secret omitted).
 func (s *Service) boundKey(ctx context.Context, id string) (APIKey, error) {

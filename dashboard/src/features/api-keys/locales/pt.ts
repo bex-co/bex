@@ -1,11 +1,8 @@
 const ptApiKeys: Record<string, string> = {
   "apiKeys.title": "Chaves de API",
   "apiKeys.description":
-    "As chaves de API permitem que scripts e agentes atuem em um workspace com as permissões do papel de quem as criou. Você pode gerenciar suas chaves de vários workspaces. Administradores também podem ver e revogar as chaves de todos os membros no workspace atual.",
+    "As chaves de API permitem que scripts e agentes atuem em um workspace com as permissões do papel de quem as criou. Você pode gerenciar suas chaves de vários workspaces.",
   "apiKeys.cliGuide": "Configure a CLI.",
-  "apiKeys.scopeLabel": "Quais chaves de API mostrar",
-  "apiKeys.scopeOwn": "Suas chaves",
-  "apiKeys.scopeAll": "Chaves de todos os membros",
   "apiKeys.colWorkspace": "Workspace",
   "apiKeys.chooseWorkspace": "Escolha um workspace para esta chave.",
   "apiKeys.permissionsWorkspace": "Permissões para {workspace}.",
@@ -17,7 +14,6 @@ const ptApiKeys: Record<string, string> = {
   "apiKeys.colName": "Nome",
   "apiKeys.colClientId": "ID do cliente",
   "apiKeys.colCreated": "Criada",
-  "apiKeys.colCreatedBy": "Criada por",
   "apiKeys.colLastUsed": "Último uso",
   "apiKeys.neverUsed": "Nunca",
   "apiKeys.emptyTitle": "Nenhuma chave de API",
@@ -62,8 +58,6 @@ const ptApiKeys: Record<string, string> = {
   "apiKeys.revokeConfirmTitle": "Revogar {name}?",
   "apiKeys.revokeConfirmBody":
     "Tudo que se autentica com esta chave deixará de funcionar imediatamente. Esta ação não pode ser desfeita.",
-  "apiKeys.revokeConfirmBodyOther":
-    "{creator} criou esta chave. Tudo que se autentica com ela deixará de funcionar imediatamente. Esta ação não pode ser desfeita.",
   "apiKeys.revokeCancel": "Cancelar",
   "apiKeys.revokeSuccess": "{name} revogada",
   "apiKeys.revokeError": "Não foi possível revogar {name}",

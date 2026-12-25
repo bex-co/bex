@@ -54,10 +54,6 @@ type listAPIKeyPermissionsResult struct {
 	Areas []PermissionArea `json:"areas"`
 }
 
-type listAPIKeysArgs struct {
-	AllMembers bool `json:"allMembers,omitempty" jsonschema:"list every member's keys in the workspace, not only yours; a workspace Admin only"`
-}
-
 type listAPIKeysResult struct {
 	APIKeys []APIKey `json:"apiKeys"`
 }
@@ -107,16 +103,16 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_api_keys",
 		Title:       "List API keys",
-		Description: "List the API keys you created in the workspace, each with its id, name, permissions, createdBy and lastUsedAt; secrets are never included. A workspace Admin may set allMembers to list every member's keys. An API key has created none, so a call made with one answers an empty list unless allMembers is set.",
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listAPIKeysArgs) (*mcp.CallToolResult, listAPIKeysResult, error) {
-		keys, err := s.ListAPIKeys(ctx, core.NamedWorkspace(ctx), in.AllMembers)
+		Description: "List the API keys you created in the workspace, each with its id, name, permissions, createdBy and lastUsedAt; secrets are never included. No role lists another member's keys. An API key has created none, so a call made with one answers an empty list.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, listAPIKeysResult, error) {
+		keys, err := s.ListAPIKeys(ctx, core.NamedWorkspace(ctx))
 		return nil, listAPIKeysResult{APIKeys: keys}, err
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "revoke_api_key",
 		Title:       "Revoke API key",
-		Description: "Revoke an API key by keyId; its tokens stop working. Any member revokes the keys they created; a workspace Admin revokes any key in the workspace. An API key with All permissions revokes only itself; a key with chosen permissions and a connected app revoke none. Returns {revoked: true}.",
+		Description: "Revoke an API key by keyId; its tokens stop working. Only the key's creator may, whatever their role: a workspace Admin revokes no other member's key, and removing a member from the workspace revokes theirs. An API key with All permissions revokes only itself; a key with chosen permissions and a connected app revoke none. Returns {revoked: true}.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in revokeAPIKeyArgs) (*mcp.CallToolResult, revokeAPIKeyResult, error) {
 		err := s.RevokeAPIKey(ctx, core.NamedWorkspace(ctx), in.KeyID)
 		return nil, revokeAPIKeyResult{Revoked: err == nil}, err

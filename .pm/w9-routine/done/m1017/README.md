@@ -36,7 +36,7 @@
 - **Expected outcome:** whoever reads a key, an endpoint or an access key sees the same `usr-` id the members list shows, never a Kratos UUID.
 - **Why now:** 165's closure dropped its `createdBy` half from the board; unscheduled, it would stay open with no owner.
 - **Render parity task:** included: the milestone changes REST, GraphQL, MCP and the dashboard.
-- **Collision:** [w9-routine/137](../../137.md) (blocked on the user's decision about the Admin's view of every member's API keys) touches the same panel; this projection is needed whichever option the user picks.
+- **Collision:** [w9-routine/137](../137.md) (blocked on the user's decision about the Admin's view of every member's API keys) touches the same panel; this projection is needed whichever option the user picks.
 
 ## Live check (2026-12-12, t005 and t006)
 

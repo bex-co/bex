@@ -17,7 +17,6 @@ limitations under the License.
 package apikeys
 
 import (
-	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -88,7 +87,7 @@ func TestParseBearerKeyRefusesWhatIsNotAKey(t *testing.T) {
 // or the secret.
 func TestCreateAnswersTheBearerKeyOnEverySurface(t *testing.T) {
 	svc := newService(newFakeKeyStore())
-	ctx := context.Background()
+	ctx := asPerson("ada") // serveREST's caller, whose list holds all three
 
 	server := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
 	svc.RegisterMCP(server)
@@ -149,11 +148,10 @@ func TestCreateAnswersTheBearerKeyOnEverySurface(t *testing.T) {
 		}
 	}
 
-	// No caller minted them, so they are in the workspace-wide list only.
 	reads := map[string]string{
-		"REST":    serveREST(svc, "GET", "/v1/api-keys?allMembers=true", "").Body.String(),
-		"GraphQL": runGraphQL(`{ apiKeys(allMembers: true) { id name secret key createdAt } }`, "apiKeys"),
-		"MCP":     callTool("list_api_keys", map[string]any{"allMembers": true}),
+		"REST":    serveREST(svc, "GET", "/v1/api-keys", "").Body.String(),
+		"GraphQL": runGraphQL(`{ apiKeys { id name secret key createdAt } }`, "apiKeys"),
+		"MCP":     callTool("list_api_keys", map[string]any{}),
 	}
 	for surface, body := range reads {
 		if !strings.Contains(body, "key-1") || !strings.Contains(body, "key-3") {

@@ -215,8 +215,8 @@ func TestWorkspaceKeyReadsStartFromTheBindings(t *testing.T) {
 	b.bound["gone-from-hydra"] = "tea-a" // no active key: neither shown nor counted
 	ctx := asPerson("bob")
 
-	keys, err := boundRegistryService(h, b, 0).ListAPIKeys(ctx, "", true)
-	if want := []string{"z-alice", "z-bob-1", "z-bob-2"}; err != nil || !slices.Equal(keyIDs(keys), want) {
+	keys, err := boundRegistryService(h, b, 0).ListAPIKeys(ctx, "")
+	if want := []string{"z-bob-1", "z-bob-2"}; err != nil || !slices.Equal(keyIDs(keys), want) {
 		t.Fatalf("ListAPIKeys = %v, %v; want %v", keyIDs(keys), err, want)
 	}
 
@@ -266,7 +266,7 @@ func TestKeyVerbsFailWhenAKeyCannotBeRead(t *testing.T) {
 	ctx := asPerson("bob")
 	td := AccountTeardown{Store: NewHydraAPIKeys(h.URL), Binding: b}
 
-	if keys, err := boundRegistryService(h, b, 0).ListAPIKeys(ctx, "", true); err == nil {
+	if keys, err := boundRegistryService(h, b, 0).ListAPIKeys(ctx, ""); err == nil {
 		t.Errorf("ListAPIKeys = %v, want an error", keyIDs(keys))
 	}
 	if _, err := boundRegistryService(h, b, 3).CreateAPIKey(ctx, "", "one more", nil); err == nil {

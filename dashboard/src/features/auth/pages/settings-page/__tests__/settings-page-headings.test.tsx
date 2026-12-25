@@ -95,9 +95,6 @@ vi.mock("@/features/git/hooks/use-disconnect-git", () => ({
 vi.mock("@/features/git/hooks/use-forget-cached-repos", () => ({
   useForgetCachedRepos: () => vi.fn(),
 }));
-vi.mock("@/features/api-keys/hooks/use-workspace-admin", () => ({
-  useWorkspaceAdmin: () => true,
-}));
 vi.mock("@/features/api-keys/hooks/use-api-keys", () => ({
   useApiKeys: () => ({
     keys: [],
@@ -108,9 +105,6 @@ vi.mock("@/features/api-keys/hooks/use-api-keys", () => ({
 }));
 vi.mock("@/features/api-keys/hooks/use-revoke-api-key", () => ({
   useRevokeApiKey: () => ({ revoke: vi.fn(), revoking: null }),
-}));
-vi.mock("@/common/hooks/use-self-subjects", () => ({
-  useSelfSubjects: () => ({ subjects: new Set<string>(), resolving: false }),
 }));
 vi.mock("@/features/api-keys/components/create-api-key-dialog", () => ({
   CreateApiKeyDialog: () => null,

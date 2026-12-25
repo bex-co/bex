@@ -1,5 +1,5 @@
-// API key metadata shared by the personal and workspace-admin lists. The
-// bearer key and client secret are available only when the key is created.
+// API key metadata, as the caller's own list carries it. The bearer key and
+// client secret are available only when the key is created.
 
 export interface ApiKeyView {
   id: string;
@@ -7,8 +7,6 @@ export interface ApiKeyView {
   workspaceId: string;
   workspaceName: string;
   createdAt: string | null;
-  /** Identity subject that minted the key (client_id or Kratos id); null if unknown. */
-  createdBy: string | null;
   /** RFC 3339 of the last time the key was used; null if never. */
   lastUsedAt: string | null;
   /** What the key may do (w9/m496), as Render's scoped keys carry. */

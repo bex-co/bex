@@ -534,7 +534,7 @@ var nativeQuery = []queryParam{
 	{"startTime", "2026-01-01T00:00:00Z", "!"}, {"endTime", "2026-01-01T00:00:00Z", "!"},
 	{"start", "2026-01-01T00:00:00Z", "!"}, {"end", "2026-01-01T00:00:00Z", "!"}, {"after", "2026-01-01T00:00:00Z", "!"},
 	{"mine", "true", "maybe"}, {"archived", "true", "maybe"}, {"fresh", "true", "maybe"},
-	{"allMembers", "true", "maybe"}, {"includeReplicas", "true", "maybe"},
+	{"includeReplicas", "true", "maybe"},
 	{"cursor", "x", "!"}, {"direction", "backward", "!"}, {"status", "x", "!"}, {"name", "x", "!"},
 	{"region", "oregon", "!"}, {"kind", "x", "!"}, {"tag", "x", "!"}, {"period", "x", "!"},
 	{"prefix", "x", "!"}, {"delimiter", "/", "!"}, {"marker", "x", "!"}, {"text", "x", "!"},

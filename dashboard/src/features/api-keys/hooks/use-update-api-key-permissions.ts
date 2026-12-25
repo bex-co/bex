@@ -22,8 +22,7 @@ export interface UseUpdateApiKeyPermissionsResult {
  * Wires the permissions editor (a key row's gear, w9/m496) to bex-api's
  * `updateApiKeyPermissions`. The answer carries the key's id and new grant, so
  * Apollo refreshes the cached row in place. A refusal is the server's own
- * words: only the key's creator may change it
- * (`api_key_permissions_editor_forbidden`), and never past the creator's role
+ * words: a grant never goes past the creator's role
  * (`api_key_permission_above_role`).
  */
 export function useUpdateApiKeyPermissions(

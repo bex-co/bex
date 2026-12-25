@@ -473,7 +473,7 @@ func TestListAPIKeysScopedToTargetWorkspace(t *testing.T) {
 		t.Fatalf("create agent-b: %v", err)
 	}
 
-	listA, err := svc.ListAPIKeys(ctx, "", false)
+	listA, err := svc.ListAPIKeys(ctx, "")
 	if err != nil {
 		t.Fatalf("list default: %v", err)
 	}
@@ -481,7 +481,7 @@ func TestListAPIKeysScopedToTargetWorkspace(t *testing.T) {
 		t.Errorf("list default (tea-a) = %+v, want exactly [%s]", listA, keyA.ID)
 	}
 
-	listB, err := svc.ListAPIKeys(ctx, "tea-b", false)
+	listB, err := svc.ListAPIKeys(ctx, "tea-b")
 	if err != nil {
 		t.Fatalf("list tea-b: %v", err)
 	}
@@ -647,18 +647,20 @@ func TestCreateAPIKeyNilBindingMintsUnbound(t *testing.T) {
 func TestAPIKeyVerbs(t *testing.T) {
 	store := newFakeKeyStore()
 	svc := newService(store)
-	ctx := context.Background()
+	ctx := asPerson("ada")
 
 	created, err := svc.CreateAPIKey(ctx, "", "ci-agent", nil)
 	if err != nil || created.ID == "" || created.Secret == "" {
 		t.Fatalf("create must return id+secret: %v %+v", err, created)
 	}
-	// No caller identity minted it, so it is no one's own: the default list
-	// is empty, and the workspace-wide one holds it (authorization off).
-	if own, err := svc.ListAPIKeys(ctx, "", false); err != nil || len(own) != 0 {
+	// A call with no identity owns no key: it lists and revokes none.
+	if own, err := svc.ListAPIKeys(context.Background(), ""); err != nil || len(own) != 0 {
 		t.Fatalf("an anonymous caller's own list = %+v, %v; want empty", own, err)
 	}
-	listed, _ := svc.ListAPIKeys(ctx, "", true)
+	if err := svc.RevokeAPIKey(context.Background(), "", created.ID); !errors.Is(err, core.ErrNotFound) || len(store.keys) != 1 {
+		t.Fatalf("an anonymous revoke = %v with %d keys left, want not found and the key kept", err, len(store.keys))
+	}
+	listed, _ := svc.ListAPIKeys(ctx, "")
 	if len(listed) != 1 || listed[0].Secret != "" {
 		t.Fatalf("list must omit secrets: %+v", listed)
 	}
@@ -685,13 +687,14 @@ func TestAPIKeyVerbs(t *testing.T) {
 	}
 	// nil store => ErrAPIKeysUnavailable on every verb.
 	nostore := newService(nil)
-	if _, err := nostore.ListAPIKeys(ctx, "", false); !errors.Is(err, core.ErrAPIKeysUnavailable) {
+	if _, err := nostore.ListAPIKeys(ctx, ""); !errors.Is(err, core.ErrAPIKeysUnavailable) {
 		t.Errorf("nil store => ErrAPIKeysUnavailable, got %v", err)
 	}
 }
 
 // --- REST + GraphQL fragments ---
 
+// serveREST calls path as the person "ada".
 func serveREST(svc *Service, method, path, body string) *httptest.ResponseRecorder {
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
@@ -702,7 +705,7 @@ func serveREST(svc *Service, method, path, body string) *httptest.ResponseRecord
 		r = httptest.NewRequest(method, path, strings.NewReader(body))
 	}
 	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, r)
+	mux.ServeHTTP(rec, r.WithContext(asPerson("ada")))
 	return rec
 }
 
@@ -720,17 +723,8 @@ func TestRESTAPIKeyLifecycle(t *testing.T) {
 	}
 	var listed []APIKey
 	_ = json.Unmarshal(serveREST(svc, "GET", "/v1/api-keys", "").Body.Bytes(), &listed)
-	if len(listed) != 0 {
-		t.Fatalf("an anonymous caller's own list = %+v, want empty", listed)
-	}
-	_ = json.Unmarshal(serveREST(svc, "GET", "/v1/api-keys?allMembers=true", "").Body.Bytes(), &listed)
 	if len(listed) != 1 || listed[0].Secret != "" {
 		t.Fatalf("list omits secrets: %+v", listed)
-	}
-	for _, bad := range []string{"yes", "1x", "%20"} {
-		if w := serveREST(svc, "GET", "/v1/api-keys?allMembers="+bad, ""); w.Code != 400 {
-			t.Errorf("allMembers=%s => %d, want 400", bad, w.Code)
-		}
 	}
 	if serveREST(svc, "DELETE", "/v1/api-keys/"+created.ID, "").Code != 204 {
 		t.Error("revoke => 204")
@@ -764,7 +758,7 @@ func TestGraphQLAPIKeys(t *testing.T) {
 		t.Fatalf("schema: %v", err)
 	}
 	run := func(q string) map[string]any {
-		res := graphql.Do(graphql.Params{Schema: schema, RequestString: q, Context: context.Background()})
+		res := graphql.Do(graphql.Params{Schema: schema, RequestString: q, Context: asPerson("ada")})
 		if len(res.Errors) > 0 {
 			t.Fatalf("gql %q: %v", q, res.Errors)
 		}
@@ -775,10 +769,7 @@ func TestGraphQLAPIKeys(t *testing.T) {
 	if key["secret"] == "" {
 		t.Fatalf("createApiKey must return secret: %+v", key)
 	}
-	if own := run(`{ apiKeys { id } }`)["apiKeys"].([]any); len(own) != 0 {
-		t.Fatalf("an anonymous caller's own apiKeys = %+v, want empty", own)
-	}
-	keys := run(`{ apiKeys(allMembers: true) { id secret } }`)["apiKeys"].([]any)
+	keys := run(`{ apiKeys { id secret } }`)["apiKeys"].([]any)
 	if len(keys) != 1 || keys[0].(map[string]any)["secret"] != "" {
 		t.Fatalf("apiKeys must omit secrets: %+v", keys)
 	}

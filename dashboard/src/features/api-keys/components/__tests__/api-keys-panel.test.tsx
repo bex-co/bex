@@ -14,29 +14,8 @@ const apiKeysState: {
   error: Error | undefined;
 } = { keys: [], loading: false, error: undefined };
 const refetch = vi.fn();
-// Each render's allMembers argument, newest last (w9/m539).
-const listCalls: boolean[] = [];
-const allMembersKeys: { keys: ApiKeyView[] } = { keys: [] };
 vi.mock("@/features/api-keys/hooks/use-api-keys", () => ({
-  useApiKeys: (allMembers = false) => {
-    listCalls.push(allMembers);
-    return allMembers
-      ? { ...apiKeysState, keys: allMembersKeys.keys, refetch }
-      : { ...apiKeysState, refetch };
-  },
-}));
-
-// The caller's role as the capability check last answered: null is unknown.
-let admin: boolean | null = null;
-vi.mock("@/features/api-keys/hooks/use-workspace-admin", () => ({
-  useWorkspaceAdmin: () => admin,
-}));
-
-vi.mock("@/common/hooks/use-self-subjects", () => ({
-  useSelfSubjects: () => ({
-    subjects: new Set(["usr-admin1"]),
-    resolving: false,
-  }),
+  useApiKeys: () => ({ ...apiKeysState, refetch }),
 }));
 
 const revoke = vi.fn();
@@ -48,40 +27,21 @@ vi.mock("@/features/api-keys/components/create-api-key-dialog", () => ({
   CreateApiKeyDialog: () => null,
 }));
 
-vi.mock("@/common/hooks/use-workspace-subject-label", () => ({
-  useWorkspaceSubject: (subject: string) => ({
-    label: subject,
-    member: null,
-    pending: false,
-  }),
-}));
-
 beforeEach(() => {
   apiKeysState.keys = [];
   apiKeysState.loading = false;
   apiKeysState.error = undefined;
-  allMembersKeys.keys = [];
-  listCalls.length = 0;
-  admin = null;
   refetch.mockReset();
   revoke.mockReset();
 });
 
-/** The card body's markup, Radix's per-mount ids blanked. */
-function cardContent(container: HTMLElement): string | undefined {
-  return container
-    .querySelector("[data-slot='card-content']")
-    ?.innerHTML.replace(/radix-[^"]*?-trigger/g, "radix-trigger");
-}
-
-function key(id: string, name: string, createdBy: string | null): ApiKeyView {
+function key(id: string, name: string): ApiKeyView {
   return {
     id,
     name,
     workspaceId: "tea-other",
     workspaceName: "Workspace Other",
     createdAt: null,
-    createdBy,
     lastUsedAt: null,
     permissions: { all: true, grants: [] },
   };
@@ -110,14 +70,13 @@ describe("ApiKeysPanel", () => {
 
   it("lists personal keys from different workspaces with their Client IDs", () => {
     apiKeysState.keys = [
-      key("key-1", "deploy-agent", null),
+      key("key-1", "deploy-agent"),
       {
         id: "key-2",
         name: "ci-bot",
         workspaceId: "tea-current",
         workspaceName: "Workspace Current",
         createdAt: null,
-        createdBy: null,
         lastUsedAt: null,
         permissions: { all: true, grants: [] },
       },
@@ -137,19 +96,20 @@ describe("ApiKeysPanel", () => {
     expect(screen.getByText("key-2")).toBeInTheDocument();
   });
 
-  it("tells every role who sees which keys, in the panel and in its skeleton alike (w9/m539)", () => {
-    const description =
-      "You can manage the keys you created across workspaces. Admins can also view and revoke every member’s keys in the current workspace.";
-    const ready = render(<ApiKeysPanel />);
-    expect(ready.container).toHaveTextContent(description);
-    ready.unmount();
-    const { container } = render(<ApiKeysPanelSkeleton />);
-    expect(container).toHaveTextContent(description);
+  it("lists the caller's own keys alone, with no switch to anyone else's, in the panel and in its skeleton alike (w9/137)", () => {
+    apiKeysState.keys = [key("key-mine", "ci")];
+    for (const view of [<ApiKeysPanel />, <ApiKeysPanelSkeleton />]) {
+      const { container, unmount } = render(view);
+      expect(container).toHaveTextContent(
+        "You can manage the keys you created across workspaces. Set up the CLI.",
+      );
+      expect(container.querySelector("[role='tablist']")).toBeNull();
+      unmount();
+    }
   });
 
   it("lists the keys a member below Developer minted, each with its gear and revoke (w9/m514)", () => {
-    // bex-api answers a Viewer with their own keys only; the panel shows them
-    // as it shows a Developer's workspace-wide list, with no forbidden state.
+    // Every role manages its own keys; none reads a forbidden state.
     apiKeysState.keys = [
       {
         id: "key-mine",
@@ -157,7 +117,6 @@ describe("ApiKeysPanel", () => {
         workspaceId: "tea-other",
         workspaceName: "Workspace Other",
         createdAt: null,
-        createdBy: "usr-viewer1",
         lastUsedAt: null,
         permissions: {
           all: false,
@@ -198,7 +157,7 @@ describe("ApiKeysPanel", () => {
   });
 
   it("a failed revoke does not refetch — the key stays listed (t006)", async () => {
-    apiKeysState.keys = [key("key-1", "deploy-agent", null)];
+    apiKeysState.keys = [key("key-1", "deploy-agent")];
     revoke.mockResolvedValue(false);
     const user = userEvent.setup();
     render(<ApiKeysPanel />);
@@ -217,7 +176,7 @@ describe("ApiKeysPanel", () => {
   });
 
   it("a successful revoke refetches the list", async () => {
-    apiKeysState.keys = [key("key-1", "deploy-agent", null)];
+    apiKeysState.keys = [key("key-1", "deploy-agent")];
     revoke.mockResolvedValue(true);
     const user = userEvent.setup();
     render(<ApiKeysPanel />);
@@ -234,7 +193,7 @@ describe("ApiKeysPanel", () => {
   });
 
   it("frames the ready table's header while the keys load (w4/686)", () => {
-    apiKeysState.keys = [key("key-1", "deploy-agent", null)];
+    apiKeysState.keys = [key("key-1", "deploy-agent")];
     const ready = render(<ApiKeysPanel />);
     const readyHeaders = tableHeaders(ready.container);
     ready.unmount();
@@ -268,7 +227,6 @@ describe("ApiKeysPanel", () => {
         workspaceId: "tea-other",
         workspaceName: "Workspace Other",
         createdAt: null,
-        createdBy: null,
         lastUsedAt: null,
         permissions: { all: false, grants: [] },
       },
@@ -286,102 +244,6 @@ describe("ApiKeysPanel", () => {
     const { container } = render(<ApiKeysPanelSkeleton />);
     expect(tableHeaders(container)).toEqual(readyHeaders);
     expect(container.querySelector("tbody")?.innerHTML).toBe(loadingRow);
-  });
-
-  it("shows a member who is not an Admin only their own keys, with no switch (w9/m539)", () => {
-    admin = false;
-    apiKeysState.keys = [key("key-mine", "ci", "usr-dev1")];
-    render(<ApiKeysPanel />);
-
-    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
-    expect(listCalls.every((all) => !all)).toBe(true);
-    expect(screen.getByText("ci")).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Change permissions for ci" }),
-    ).toBeInTheDocument();
-  });
-
-  it("holds the Admin's switch, disabled, while the role is unknown", () => {
-    render(<ApiKeysPanel />);
-    const tabs = within(screen.getByRole("tablist"));
-    expect(tabs.getByRole("tab", { name: "Your keys" })).toBeDisabled();
-    expect(tabs.getByRole("tab", { name: "All members' keys" })).toBeDisabled();
-    expect(listCalls.every((all) => !all)).toBe(true);
-  });
-
-  it("lets an Admin switch to every member's keys: each names its creator, only their own carries the gear, and another's revoke names its creator (w9/m539)", async () => {
-    admin = true;
-    apiKeysState.keys = [key("key-own", "mine", "usr-admin1")];
-    allMembersKeys.keys = [
-      key("key-own", "mine", "usr-admin1"),
-      key("key-dev", "dev-ci", "usr-dev1"),
-      key("key-legacy", "legacy", null),
-    ];
-    revoke.mockResolvedValue(true);
-    const user = userEvent.setup();
-    render(<ApiKeysPanel />);
-
-    // The default is the Admin's own keys, as on Render.
-    expect(screen.getByRole("tab", { name: "Your keys" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-    expect(screen.queryByText("dev-ci")).not.toBeInTheDocument();
-    expect(listCalls.at(-1)).toBe(false);
-
-    await user.click(screen.getByRole("tab", { name: "All members' keys" }));
-    expect(listCalls.at(-1)).toBe(true);
-    expect(screen.getByText("dev-ci")).toBeInTheDocument();
-    expect(screen.getByText("usr-dev1")).toBeInTheDocument();
-    expect(screen.getByText("legacy")).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Change permissions for mine" }),
-    ).toBeInTheDocument();
-    for (const name of ["dev-ci", "legacy"]) {
-      expect(
-        screen.queryByRole("button", {
-          name: `Change permissions for ${name}`,
-        }),
-      ).not.toBeInTheDocument();
-      expect(
-        screen.getByRole("button", { name: `Revoke API key ${name}` }),
-      ).toBeInTheDocument();
-    }
-
-    await user.click(
-      screen.getByRole("button", { name: "Revoke API key dev-ci" }),
-    );
-    const dialog = await screen.findByRole("alertdialog");
-    expect(dialog).toHaveTextContent("usr-dev1 created this key.");
-    await user.click(
-      within(dialog).getAllByRole("button", { name: "Revoke" })[0],
-    );
-    expect(revoke).toHaveBeenCalledWith("key-dev", "dev-ci", "tea-other");
-    expect(refetch).toHaveBeenCalled();
-  });
-
-  it("draws the skeleton as the panel draws the caller's role: the switch for an Admin or an unknown role, none for anyone else", () => {
-    for (const role of [true, null, false]) {
-      admin = role;
-      apiKeysState.keys = [];
-      apiKeysState.loading = true;
-      const loading = render(<ApiKeysPanel />);
-      const loadingTabs = loading.container.querySelector("[role='tablist']");
-      const loadingBody = cardContent(loading.container);
-      loading.unmount();
-
-      const { container, unmount } = render(<ApiKeysPanelSkeleton />);
-      expect(container.querySelector("[role='tablist']") !== null).toBe(
-        role !== false,
-      );
-      expect(loadingTabs !== null).toBe(role !== false);
-      // The same switch (disabled until the role is known) over the same
-      // loading table.
-      if (role !== true) {
-        expect(cardContent(container)).toBe(loadingBody);
-      }
-      unmount();
-    }
   });
 });
 
@@ -414,7 +276,7 @@ describe("ApiKeysPanel — Render's columns at fixed widths (w9/132)", () => {
   }
 
   it("includes Workspace and omits Created by in the personal inventory", () => {
-    apiKeysState.keys = [key("key-1", "deploy-agent", "usr-admin1")];
+    apiKeysState.keys = [key("key-1", "deploy-agent")];
     const { container } = render(<ApiKeysPanel />);
 
     expect(tableHeaders(container)).toEqual([
@@ -438,11 +300,10 @@ describe("ApiKeysPanel — Render's columns at fixed widths (w9/132)", () => {
       "w-13",
     ]);
     expect(container.querySelectorAll("tbody tr td")).toHaveLength(7);
-    expect(screen.queryByText("usr-admin1")).not.toBeInTheDocument();
   });
 
   it("lays out the loading frame and the route's skeleton with the ready table's columns", () => {
-    apiKeysState.keys = [key("key-1", "deploy-agent", "usr-admin1")];
+    apiKeysState.keys = [key("key-1", "deploy-agent")];
     const ready = render(<ApiKeysPanel />);
     const readyLayout = layout(ready.container);
     expect(readyLayout.cols).toHaveLength(7);
@@ -459,7 +320,7 @@ describe("ApiKeysPanel — Render's columns at fixed widths (w9/132)", () => {
   });
 
   it("holds the name and the revoke at the table's ends, in the table and its frame alike", () => {
-    apiKeysState.keys = [key("key-1", "deploy-agent", "usr-admin1")];
+    apiKeysState.keys = [key("key-1", "deploy-agent")];
     const ready = render(<ApiKeysPanel />);
     expect(holdsEnds(ready.container.querySelector("thead tr"))).toBe(true);
     expect(holdsEnds(ready.container.querySelector("tbody tr"))).toBe(true);
@@ -470,38 +331,5 @@ describe("ApiKeysPanel — Render's columns at fixed widths (w9/132)", () => {
     const { container } = render(<ApiKeysPanel />);
     expect(holdsEnds(container.querySelector("thead tr"))).toBe(true);
     expect(holdsEnds(container.querySelector("tbody tr"))).toBe(true);
-  });
-
-  it("names each key's creator under its name in an Admin's every-member view, and its loading frame reserves that line", async () => {
-    admin = true;
-    apiKeysState.keys = [key("key-own", "mine", "usr-admin1")];
-    allMembersKeys.keys = [
-      key("key-own", "mine", "usr-admin1"),
-      key("key-dev", "dev-ci", "usr-dev1"),
-    ];
-    const user = userEvent.setup();
-    const ready = render(<ApiKeysPanel />);
-    expect(screen.queryByText("usr-admin1")).not.toBeInTheDocument();
-
-    await user.click(screen.getByRole("tab", { name: "All members' keys" }));
-    const names = [...ready.container.querySelectorAll("tbody tr")].map(
-      (row) => row.querySelector("td")?.textContent,
-    );
-    expect(names).toEqual([
-      "mineCreated by usr-admin1",
-      "dev-ciCreated by usr-dev1",
-    ]);
-    ready.unmount();
-
-    apiKeysState.keys = [];
-    allMembersKeys.keys = [];
-    apiKeysState.loading = true;
-    const { container } = render(<ApiKeysPanel />);
-    const creatorLine = "[data-testid='api-key-creator-placeholder']";
-    expect(container.querySelector(creatorLine)).toBeNull();
-    await user.click(screen.getByRole("tab", { name: "All members' keys" }));
-    expect(
-      container.querySelector(`tbody tr td:first-child ${creatorLine}`),
-    ).not.toBeNull();
   });
 });

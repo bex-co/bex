@@ -3,7 +3,7 @@
 - **Status**: Accepted (2026-11-19, w9-routine/m514)
 - **Trigger**: w9-routine/m514 widens who may hold a credential. Every member role now mints an API key in its workspace, as on Render, and a member below Developer lists, edits and revokes the keys they minted ([ADR024 § Every member mints and manages their own API keys](ADR024-members.md#every-member-mints-and-manages-their-own-api-keys-w9-routinem514)).
 - **Lineage**: a focused pass after [ADR117](ADR117-security-review-api-key-roles.md) and [ADR118](ADR118-security-review-scoped-api-keys.md), whose invariants I1–I8 it keeps, reviewing the two this change adds: I9 (minting widens who holds a key, never what a key may do) and I10 (a member below Developer reaches only the keys they minted).
-- **Amended**: 2026-11-20, w9-routine/m539 ([§ Amendment](#amendment-2026-11-20-w9-routinem539-every-role-lists-its-own-keys)): I10 holds for every role, and I14 leaves another member's key and a creator-less key to an Admin alone.
+- **Amended**: 2026-11-20, w9-routine/m539 ([§ Amendment](#amendment-2026-11-20-w9-routinem539-every-role-lists-its-own-keys)): I10 holds for every role, and I14 leaves another member's key and a creator-less key to an Admin alone. 2026-12-24, w9-routine/137 ([§ Amendment](#amendment-2026-12-24-w9-routine137-no-role-reaches-another-members-key)): I14 leaves them to no one.
 
 ## Scope
 
@@ -36,10 +36,12 @@ Every new guard was reverted once and a test above failed: the list filter, the 
 
 ## Residual risk
 
-- **Shared workspace quotas.** The active-key quota (20 keys) and the mint rate (a burst of 5, then 20 a minute) are per workspace, so a member below Developer can now spend them, which only a Developer or an Admin could before. The cost is a refused mint (`409 API_KEY_ACTIVE_LIMIT`, `API_KEY_CREATION_RATE_LIMIT`), never access. Owner: the workspace Admin, who sees and revokes every key (since w9-routine/m539 through the opt-in all-members view, below) and whose removal of a member revokes theirs; each mint is in the audit log. Revisit with a per-member share if a workspace reports it.
+- **Shared workspace quotas.** The active-key quota (20 keys) and the mint rate (a burst of 5, then 20 a minute) are per workspace, so a member below Developer can now spend them, which only a Developer or an Admin could before. The cost is a refused mint (`409 API_KEY_ACTIVE_LIMIT`, `API_KEY_CREATION_RATE_LIMIT`), never access. Owner: the workspace Admin, whose removal of a member revokes their keys; each mint is in the audit log, which is where an Admin sees who spent the quota (since w9-routine/137 no Admin lists or revokes another member's key, below). Revisit with a per-member share if a workspace reports it.
 - **ADR117's and ADR118's residuals stand** for these keys: a read on another replica may use a 30 s cached positive. An open gateway stream no longer outlives a grant narrowing: it ends within one revalidation tick ([w9-routine/125](../.pm/w9-routine/done/125.md), ADR118 verdict 20); a below-Developer key can open no such stream (verdict 2).
 
 ## Amendment (2026-11-20, w9-routine/m539): every role lists its own keys
+
+_The Admin's part of this amendment (`allMembers`, and the revoke of another member's key) is superseded by the next one._
 
 w9-routine/m539 narrows the reach this review accepted for a Developer and an Admin ([ADR024 § Every member mints and manages their own API keys](ADR024-members.md#every-member-mints-and-manages-their-own-api-keys-w9-routinem514)). Every caller's default list is the keys they minted; only an Admin asks for every key in the workspace (`allMembers`) and revokes another member's key or a creator-less key (I14); editing a grant is its creator's alone. Reviewed as an attacker holding a Developer membership and a Developer's key, and as an Admin.
 
@@ -55,3 +57,19 @@ w9-routine/m539 narrows the reach this review accepted for a Developer and an Ad
 Each new guard was reverted once and a test above failed: the list filter (every role's list), `keyRelation`'s `can_manage` (the Developer's revoke of another member's key), the creator-only edit (the Admin's edit), and the self-revoke case (the Developer's key's logout).
 
 **Residual risk.** The Admin's all-members view is a bex addition Render does not have, kept so a demoted member's keys and creator-less keys stay revocable ([ADR018](ADR018-render-parity.md) records it as pending the user's sign-off). It exposes nothing an Admin could not reach before (key names, ids, creators and grants, never a secret), and every exit from a workspace already revokes its member's keys (w2/m163).
+
+## Amendment (2026-12-24, w9-routine/137): no role reaches another member's key
+
+The user decided on 2026-12-23 to drop the Admin's view of every member's keys, as Render has none ([ADR024 § Every member mints and manages their own API keys](ADR024-members.md#every-member-mints-and-manages-their-own-api-keys-w9-routinem514)). `allMembers` and the Admin's revoke of a key that is not theirs are gone from REST, GraphQL, MCP and the dashboard. Verdicts 15 and 17 no longer apply: there is no such list to ask for, and the Admin's edit is refused as below, not with its own code. Reviewed as an Admin, as every other role, and as an Admin's key.
+
+| # | Attack | Verdict | Evidence |
+| --- | --- | --- | --- |
+| 20 | An Admin lists, edits or revokes another member's key, or a creator-less one | Blocked | the list filters to the caller's own keys for every role with no way to widen it, and `keyRelation` hands an edit or a revoke no key but the caller's own (`TestEveryMemberListsOnlyTheirOwnKeys`, `TestOnlyTheCreatorEditsOrRevokesAKey`, the property test `TestNoRoleReachesAnothersKeyOverRandomHistories`, and on all three surfaces the e2e `TestEveryRoleListsItsOwnAPIKeysE2E`) |
+| 21 | A member learns from the answer that another member's key exists (verdict 18's question, now for an Admin too) | Blocked | another member's key, a creator-less key and an unknown id get byte-equal answers for the same caller on REST, GraphQL and MCP, with and without a named workspace: 404 for an Admin, 403 for every other role. The audit log does not tell them apart either: no row for the Admin's 404, one `can_manage` denial for the 403 (the same tests). A key of a workspace the caller is not in keeps [ADR072](ADR072-security-review-round7.md)'s accepted 403 when no workspace is named, as every by-id verb answers |
+| 22 | A leftover `allMembers` still widens a list | Blocked | REST ignores it as any undeclared query parameter and answers the caller's own keys; GraphQL and MCP refuse it as an unknown argument (`TestARetiredAllMembersFlagWidensNothing`, the e2e) |
+| 23 | The narrowing opens a verb to a role that was refused it | Blocked | the roles below Admin keep their 403. The one recorded change is the list, which any role could already ask of its own keys (`TestTokenReach`, `token_reach.txt`) |
+| 24 | The narrowing leaves a departed member's keys working | Not a gap | every exit from a workspace still revokes them (w2/m163, w9-routine/120), and the e2e `TestBelowDeveloperAPIKeysE2E` removes a member and finds their key gone |
+
+Each guard was reverted once and a test above failed: the list filter, `keyRelation` returning another member's key, and the self-revoke case.
+
+**Residual risk.** An Admin who distrusts a member's key, a demoted member's included, has one lever, removing the member; the key's role follows its creator's at once (I1). The user accepted that with the decision, and it is Render's behavior. A key with no recorded creator is revocable only by an operator: production held 7 keys on 2026-12-24, none of them without a creator, and no customer path mints one, since minting needs a signed-in person (I4) whose subject is the stamp.

@@ -17,7 +17,7 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 // The caller's role as the capability check last answered (null: unknown).
 const role = vi.hoisted(() => ({ admin: true as boolean | null }));
-vi.mock("@/features/api-keys/hooks/use-workspace-admin", () => ({
+vi.mock("@/features/capabilities/hooks/use-workspace-admin", () => ({
   useWorkspaceAdmin: () => role.admin,
 }));
 // Mutable per test: each list carries its rows and whether its first read is

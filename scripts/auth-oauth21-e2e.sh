@@ -1019,16 +1019,15 @@ with_bearer() {
   shift 2
   curl -s -o "$TMP/key.$name" -w '%{http_code}' -H "Authorization: Bearer $bearer" "$@"
 }
-# surfaces <bearer> -> "REST=<status> GraphQL=<status> MCP=<status>", each reading the key list.
-# A key owns no key, so its own list is empty (w9/m539): it reads the workspace's
-# list (allMembers), which its creator, the workspace's Admin, may.
+# surfaces <bearer> -> "REST=<status> GraphQL=<status> MCP=<status>", each reading
+# the caller's own key list. A key owns no key, so its list is empty.
 surfaces() {
   local rest gql mcp
-  rest="$(with_bearer rest "$1" "$API/v1/api-keys?allMembers=true")"
-  gql="$(with_bearer gql "$1" -H 'Content-Type: application/json' -d '{"query":"{ apiKeys(allMembers: true) { id } }"}' "$API/graphql")"
+  rest="$(with_bearer rest "$1" "$API/v1/api-keys")"
+  gql="$(with_bearer gql "$1" -H 'Content-Type: application/json' -d '{"query":"{ apiKeys { id } }"}' "$API/graphql")"
   mcp="$(with_bearer mcp "$1" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
     -H "Mcp-Session-Id: $(bex_mcp_session curl -H "Authorization: Bearer $1" "$API/mcp")" \
-    -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_api_keys","arguments":{"allMembers":true}}}' "$API/mcp")"
+    -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_api_keys","arguments":{}}}' "$API/mcp")"
   echo "REST=$rest GraphQL=$gql MCP=$mcp"
 }
 # A person mints the key (a machine credential cannot). Their session comes
@@ -1049,8 +1048,10 @@ echo "  ✓ create answers one key string made of the id and the secret"
 got="$(surfaces "$API_KEY")"
 [ "$got" = "REST=200 GraphQL=200 MCP=200" ] || { echo "error: the key as a bearer: $got" >&2; exit 1; }
 for surface in rest gql mcp; do
-  grep -q "$KEY_ID" "$TMP/key.$surface" || { echo "error: $surface did not list the key it authenticated with: $(head -c 300 "$TMP/key.$surface")" >&2; exit 1; }
+  ! grep -q "$KEY_ID" "$TMP/key.$surface" || { echo "error: $surface listed a key to a key, which owns none: $(head -c 300 "$TMP/key.$surface")" >&2; exit 1; }
 done
+curl -sf -H "X-Session-Token: $SESSION_TOKEN" "$API/v1/api-keys" | grep "$KEY_ID" >/dev/null ||
+  { echo "error: the key is not in its owner's list" >&2; exit 1; }
 if grep -q '"errors"' "$TMP/key.gql" || grep -q '"isError":true' "$TMP/key.mcp"; then
   echo "error: GraphQL or MCP answered an error for the key: $(head -c 300 "$TMP/key.gql") $(head -c 300 "$TMP/key.mcp")" >&2
   exit 1

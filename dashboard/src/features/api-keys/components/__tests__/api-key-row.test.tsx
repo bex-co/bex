@@ -1,41 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { act, render, screen, within } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ApiKeyRow } from "@/features/api-keys/components/api-key-row";
 import type { ApiKeyView } from "@/features/api-keys/types";
 import { hydrateAcrossBoundary } from "@/test/hydration";
-import { stubGravatar } from "@/test/gravatar";
 
 const copy = vi.fn();
 vi.mock("@/common/hooks/use-copy-to-clipboard", () => ({
   useCopyToClipboard: () => ({ copied: false, copy }),
-}));
-
-// The roster as the row reads it: a subject resolves to the member the test
-// lists, else to its raw self with no member (a removed member's id).
-const { members, roster } = vi.hoisted(() => {
-  const members = new Map<
-    string,
-    {
-      email: string;
-      avatarDownload: { url: string } | null;
-    }
-  >();
-  return {
-    members,
-    roster: (subject: string) => {
-      const member = members.get(subject);
-      return member
-        ? { label: member.email, member, pending: false }
-        : { label: subject, member: null, pending: false };
-    },
-  };
-});
-vi.mock("@/common/hooks/use-workspace-subject-label", () => ({
-  useWorkspaceSubject: roster,
-}));
-vi.mock("@/config/config", () => ({
-  config: { apiBaseUrl: "https://api.bex.test" },
 }));
 
 const entry: ApiKeyView = {
@@ -44,20 +16,16 @@ const entry: ApiKeyView = {
   workspaceId: "tea-other",
   workspaceName: "Workspace Other",
   createdAt: "2026-07-01T00:00:00Z",
-  createdBy: "user:minter",
   lastUsedAt: "2026-07-05T00:00:00Z",
   permissions: { all: true, grants: [] },
 };
 
 beforeEach(() => {
   vi.setSystemTime(new Date("2026-07-08T00:00:00Z"));
-  members.clear();
 });
 
-const gravatar = stubGravatar();
-
 describe("ApiKeyRow — metadata columns (w4/m13/t003, w4/m105, w9/132)", () => {
-  it("shows client_id with a copy affordance beside the ages, and no creator in the caller's own list", () => {
+  it("shows client_id with a copy affordance beside the ages, and the workspace the key acts in", () => {
     const { container } = render(
       <table>
         <tbody>
@@ -70,37 +38,18 @@ describe("ApiKeyRow — metadata columns (w4/m13/t003, w4/m105, w9/132)", () => 
       screen.getByRole("button", { name: "Copy client ID for deploy-agent" }),
     ).toBeInTheDocument();
     expect(screen.getByText("3d")).toBeInTheDocument(); // 2026-07-05 → 2026-07-08
-    // Render's columns: name, permissions, key, created, last used, revoke.
-    expect(container.querySelectorAll("td")).toHaveLength(6);
-    expect(screen.queryByText("user:minter")).not.toBeInTheDocument();
+    // Render's columns (name, permissions, key, created, last used, revoke)
+    // and the key's workspace.
+    expect(container.querySelectorAll("td")).toHaveLength(7);
+    expect(screen.getByText("Workspace Other")).toBeInTheDocument();
   });
 
-  it("names the creator under the key's name in an Admin's every-member view", () => {
-    const { container } = render(
-      <table>
-        <tbody>
-          <ApiKeyRow
-            entry={entry}
-            namesCreator
-            onRevoke={vi.fn()}
-            revoking={false}
-          />
-        </tbody>
-      </table>,
-    );
-    const nameCell = container.querySelectorAll("td")[0];
-    expect(nameCell).toHaveTextContent("deploy-agentCreated by user:minter");
-    expect(within(nameCell).getByText("user:minter")).toBeInTheDocument();
-    expect(container.querySelectorAll("td")).toHaveLength(6);
-  });
-
-  it("renders a 'Never' last-used and an em dash for a key with no recorded creator", () => {
+  it("renders a 'Never' last-used for a key that never was", () => {
     render(
       <table>
         <tbody>
           <ApiKeyRow
-            entry={{ ...entry, createdBy: null, lastUsedAt: null }}
-            namesCreator
+            entry={{ ...entry, lastUsedAt: null }}
             onRevoke={vi.fn()}
             revoking={false}
           />
@@ -108,7 +57,6 @@ describe("ApiKeyRow — metadata columns (w4/m13/t003, w4/m105, w9/132)", () => 
       </table>,
     );
     expect(screen.getByText("Never")).toBeInTheDocument();
-    expect(screen.getByText("—")).toBeInTheDocument();
   });
 
   // w6/m102: the relative ages in this row are rendered during the settings
@@ -244,7 +192,7 @@ describe("ApiKeyRow — permissions summary and gear (w9/m496)", () => {
 
   /** The permissions cell: the row's second, after the name. */
   function permissionsCell(container: HTMLElement) {
-    return container.querySelectorAll("td")[1];
+    return container.querySelectorAll("td")[2];
   }
 
   it.each<[ApiKeyView["permissions"], string]>([
@@ -292,128 +240,5 @@ describe("ApiKeyRow — permissions summary and gear (w9/m496)", () => {
         name: "Change permissions for deploy-agent",
       }),
     ).toBeInTheDocument();
-  });
-});
-
-describe("ApiKeyRow — another member's key in an Admin's every-member view (w9/m539)", () => {
-  it("carries no gear, and its revoke confirmation names the creator", async () => {
-    const user = userEvent.setup();
-    render(
-      <table>
-        <tbody>
-          <ApiKeyRow
-            entry={entry}
-            own={false}
-            namesCreator
-            onRevoke={vi.fn()}
-            revoking={false}
-          />
-        </tbody>
-      </table>,
-    );
-    expect(
-      screen.queryByRole("button", {
-        name: "Change permissions for deploy-agent",
-      }),
-    ).not.toBeInTheDocument();
-    await user.click(
-      screen.getByRole("button", { name: "Revoke API key deploy-agent" }),
-    );
-    expect(await screen.findByRole("alertdialog")).toHaveTextContent(
-      "user:minter created this key.",
-    );
-  });
-
-  it("keeps the plain confirmation for a key with no recorded creator", async () => {
-    const user = userEvent.setup();
-    render(
-      <table>
-        <tbody>
-          <ApiKeyRow
-            entry={{ ...entry, createdBy: null }}
-            own={false}
-            namesCreator
-            onRevoke={vi.fn()}
-            revoking={false}
-          />
-        </tbody>
-      </table>,
-    );
-    await user.click(
-      screen.getByRole("button", { name: "Revoke API key deploy-agent" }),
-    );
-    expect(await screen.findByRole("alertdialog")).toHaveTextContent(
-      "Anything authenticating with this key will stop working immediately.",
-    );
-  });
-});
-
-// w1/m756: the creator line carries the creator's avatar at the line's 16 px,
-// as every other "created by" does: their upload, else their Gravatar, else
-// their monogram; a creator the roster does not resolve has none.
-describe("ApiKeyRow — the creator's avatar in an Admin's every-member view (w1/m756)", () => {
-  function creatorLine(createdBy: string) {
-    const { container } = render(
-      <table>
-        <tbody>
-          <ApiKeyRow
-            entry={{ ...entry, createdBy }}
-            namesCreator
-            onRevoke={vi.fn()}
-            revoking={false}
-          />
-        </tbody>
-      </table>,
-    );
-    return container.querySelectorAll("td")[0].querySelector("div + div")!;
-  }
-
-  it("shows the creator's upload before their email", () => {
-    members.set("kratos-ada", {
-      email: "ada@example.com",
-      avatarDownload: { url: "/v1/avatars/a1" },
-    });
-    const line = creatorLine("kratos-ada");
-    expect(line).toHaveTextContent("Created by ada@example.com");
-    expect(
-      within(line as HTMLElement).getByRole("img", {
-        name: "User-uploaded Avatar for ada@example.com",
-      }),
-    ).toHaveClass("size-4");
-    expect(gravatar.probes).toEqual([]);
-  });
-
-  it("shows their Gravatar when they have no upload and the email has one", async () => {
-    gravatar.answer(true);
-    members.set("kratos-ada", {
-      email: "ada@example.com",
-      avatarDownload: null,
-    });
-    const line = creatorLine("kratos-ada");
-    expect(
-      await within(line as HTMLElement).findByRole("img", {
-        name: "Gravatar for ada@example.com",
-      }),
-    ).toBeInTheDocument();
-  });
-
-  it("shows their monogram when they have neither", async () => {
-    members.set("kratos-ada", {
-      email: "ada@example.com",
-      avatarDownload: null,
-    });
-    const line = creatorLine("kratos-ada");
-    await act(async () => {});
-    expect(line.querySelector('[data-slot="monogram"]')).toHaveTextContent("A");
-    expect(gravatar.probes).toHaveLength(1);
-  });
-
-  it("draws no avatar, and asks Gravatar nothing, for a creator the roster does not resolve", async () => {
-    const line = creatorLine("kratos-gone");
-    await act(async () => {});
-    expect(line).toHaveTextContent("Created by kratos-gone");
-    expect(line.querySelector('[data-slot="monogram"]')).toBeNull();
-    expect(line.querySelector("img")).toBeNull();
-    expect(gravatar.probes).toEqual([]);
   });
 });

@@ -3143,7 +3143,7 @@ type Query {
   agentSkillVersions(cursor: String, id: String!, limit: Int, ownerId: String): AgentSkillVersionList!
   agentSkills(ownerId: String): AgentSkillList!
   apiKeyPermissionCatalog(ownerId: String): [ApiKeyPermissionArea!]!
-  apiKeys(allMembers: Boolean, ownerId: String): [ApiKey]
+  apiKeys(ownerId: String): [ApiKey]
   auditLogs(cursor: String, direction: String, endTime: String, limit: Int, ownerId: String!, startTime: String): [AuditLog]
   autoscalingConfig(id: String!): Autoscaling
   avatarPresignedUpload(avatarOwnerId: String!, avatarSizeBytes: Int!, avatarType: AvatarType!): PresignedUpload!

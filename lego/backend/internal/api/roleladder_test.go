@@ -363,8 +363,7 @@ var capabilityProjectionVerbs = map[string]string{
 	"*keyvalue.Service.ActionCapabilities": core.RelCanView,
 	// Every member mints their own API keys (w9/m514): the permission
 	// catalog probes each level's relations to mark what the caller may
-	// grant. ListAPIKeys probes nothing since w9/m539: its own list gates on
-	// can_manage_ssh_keys, and allMembers on can_manage.
+	// grant.
 	"*apikeys.Service.PermissionCatalog": core.RelCanManageSSHKeys,
 }
 

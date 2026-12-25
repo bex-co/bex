@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -29,9 +30,9 @@ import (
 
 // member_keys_test.go is w9/m514 and w9/m539: every member role mints an
 // API key, as on Render, and lists, edits and revokes the keys they minted
-// (I10); only an Admin lists every key or revokes another member's (I14), and
-// only a key's creator edits its grant. What a key may do is its creator's
-// role and its grant (I9); the e2e TestBelowDeveloperAPIKeysE2E and
+// (I10); no role, an Admin included, lists, edits or revokes another member's
+// (I14, w9-routine/137). What a key may do is its creator's role and its
+// grant (I9); the e2e TestBelowDeveloperAPIKeysE2E and
 // TestEveryRoleListsItsOwnAPIKeysE2E prove both against real OpenFGA.
 
 // relationAudit records the relation of every audit row.
@@ -189,202 +190,166 @@ func TestCatalogMarksAViewersAndABillingMembersLevels(t *testing.T) {
 	}
 }
 
-// I10 (w9/m539): every role's list is the keys one minted, as on Render's
-// Account Settings. I14: only an Admin asks for every key in the workspace,
-// a creator-less key and a key minted by a key included; every other role is
-// refused it once, audited against can_manage.
-func TestEveryMemberListsOnlyTheirOwnKeys(t *testing.T) {
-	svc, keys, binder := scopedService(memberRoles())
-	audit := &relationAudit{}
-	svc.Audit = audit
-	mint := func(subject string) string {
-		t.Helper()
+// seedKeys mints one key per member and binds the keys that are no member's
+// own: one with no recorded creator (minted before the stamp), one minted by
+// another key (before codex round-7 F3), and the Admin's in another workspace.
+func seedKeys(t *testing.T, svc *Service, keys *fakeKeyStore, binder *grantBinder) (own map[string]string) {
+	t.Helper()
+	own = map[string]string{}
+	for _, subject := range []string{"viewer", "viewer2", "dev", "boss"} {
 		k, err := svc.CreateAPIKey(asPerson(subject), "", subject+"-key", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return k.ID
+		own[subject] = k.ID
 	}
-	viewerKey, viewer2Key, devKey, bossKey := mint("viewer"), mint("viewer2"), mint("dev"), mint("boss")
-	// A key with no recorded creator (minted before the stamp) is no one's own.
-	keys.keys["key-legacy"] = APIKey{ID: "key-legacy", Name: "legacy"}
-	binder.bound["key-legacy"] = "tea-a"
-	// A key minted by another key (before codex round-7 F3) is no person's.
-	keys.keys["key-chained"] = APIKey{ID: "key-chained", Name: "chained", CreatedBy: viewerKey}
-	binder.bound["key-chained"] = "tea-a"
-	// Another workspace's key is in no list of this one.
-	keys.keys["key-elsewhere"] = APIKey{ID: "key-elsewhere", Name: "elsewhere", CreatedBy: "boss"}
-	binder.bound["key-elsewhere"] = "tea-b"
-
-	every := []string{bossKey, devKey, "key-chained", "key-legacy", viewer2Key, viewerKey}
-	slices.Sort(every)
-	for subject, want := range map[string][]string{
-		"viewer":  {viewerKey},
-		"viewer2": {viewer2Key},
-		"contrib": {},
-		"bill":    {},
-		"dev":     {devKey},
-		"boss":    {bossKey},
+	for id, k := range map[string]struct{ creator, workspace string }{
+		"key-legacy":    {"", "tea-a"},
+		"key-chained":   {own["viewer"], "tea-a"},
+		"key-elsewhere": {"boss", "tea-b"},
 	} {
-		listed, err := svc.ListAPIKeys(asPerson(subject), "", false)
-		if err != nil {
-			t.Fatalf("%s lists: %v", subject, err)
-		}
-		if got := keyIDs(listed); !slices.Equal(got, want) {
-			t.Errorf("%s lists %v, want their own %v", subject, got, want)
-		}
+		keys.keys[id] = APIKey{ID: id, Name: id, CreatedBy: k.creator}
+		binder.bound[id] = k.workspace
+	}
+	return own
+}
 
-		audit.rows = nil
-		all, err := svc.ListAPIKeys(asPerson(subject), "", true)
-		if subject == "boss" {
-			if got := keyIDs(all); err != nil || !slices.Equal(got, every) {
-				t.Errorf("the Admin's allMembers list = %v (%v), want every key %v", got, err, every)
-			}
-			if len(audit.rows) != 0 {
-				t.Errorf("an allowed list wrote audit rows %+v, want none (a read verb records its denials)", audit.rows)
-			}
-			continue
+// I10: every role's list is the keys one minted, as on Render's Account
+// Settings, an Admin's included, and a machine caller's is empty.
+func TestEveryMemberListsOnlyTheirOwnKeys(t *testing.T) {
+	svc, keys, binder := scopedService(memberRoles())
+	audit := &relationAudit{}
+	svc.Audit = audit
+	own := seedKeys(t, svc, keys, binder)
+
+	audit.rows = nil
+	for subject := range memberRoles() {
+		want := []string{}
+		if id, ok := own[subject]; ok {
+			want = append(want, id)
 		}
-		if !errors.Is(err, core.ErrForbidden) || all != nil {
-			t.Errorf("%s's allMembers list = %v, %v; want 403", subject, keyIDs(all), err)
+		listed, err := svc.ListAPIKeys(asPerson(subject), "")
+		if got := keyIDs(listed); err != nil || !slices.Equal(got, want) {
+			t.Errorf("%s lists %v (%v), want their own %v", subject, got, err, want)
 		}
-		if len(audit.rows) != 1 || audit.rows[0].Outcome != core.AuditDenied || audit.rows[0].Relation != core.RelCanManage {
-			t.Errorf("%s's refused allMembers list audited %+v, want one denied %s row", subject, audit.rows, core.RelCanManage)
-		}
+	}
+	if len(audit.rows) != 0 {
+		t.Errorf("an allowed list wrote audit rows %+v, want none (a read verb records its denials)", audit.rows)
 	}
 
 	// A machine caller owns nothing, even the key its own client id minted.
-	// An Admin's key passes allMembers, as its creator does; a Developer's
-	// key is refused it, as its creator is.
 	roles := memberRoles()
-	roles[viewerKey], roles[bossKey], roles[devKey] = "viewer", "admin", "developer"
+	roles[own["viewer"]], roles[own["boss"]], roles[own["dev"]] = "viewer", "admin", "developer"
 	svc.Authz = roles
-	svc.Workspace = fakeWorkspace{viewerKey: "tea-a", bossKey: "tea-a", devKey: "tea-a"}
-	for _, id := range []string{viewerKey, bossKey, devKey} {
+	svc.Workspace = fakeWorkspace{own["viewer"]: "tea-a", own["boss"]: "tea-a", own["dev"]: "tea-a"}
+	for _, subject := range []string{"viewer", "boss", "dev"} {
+		id := own[subject]
 		asKey := core.WithIdentity(context.Background(), core.Identity{Subject: id, ClientID: id, Method: core.MethodOAuth2})
-		if listed, err := svc.ListAPIKeys(asKey, "", false); err != nil || len(listed) != 0 {
-			t.Errorf("key %s lists %v (%v), want nothing", id, keyIDs(listed), err)
-		}
-		all, err := svc.ListAPIKeys(asKey, "", true)
-		if id == bossKey {
-			if got := keyIDs(all); err != nil || !slices.Equal(got, every) {
-				t.Errorf("the Admin's key's allMembers list = %v (%v), want every key", got, err)
-			}
-		} else if !errors.Is(err, core.ErrForbidden) {
-			t.Errorf("key %s's allMembers list = %v, %v; want 403", id, keyIDs(all), err)
+		if listed, err := svc.ListAPIKeys(asKey, ""); err != nil || len(listed) != 0 {
+			t.Errorf("%s's key lists %v (%v), want nothing", subject, keyIDs(listed), err)
 		}
 	}
 }
 
-// I10 and I14: a member below Admin edits and revokes only the key they
-// minted, and is refused anyone else's key and a creator-less key with one
-// 403 recorded against can_manage. Only an Admin revokes another member's
-// key, and editing a key's grant is its creator's alone, an Admin included.
-func TestOnlyTheCreatorEditsAndOnlyAnAdminRevokesAnothersKey(t *testing.T) {
+// I10 and I14: whatever their role, a member edits and revokes only the key
+// they minted. Any other key answers exactly what an unknown id answers them,
+// audit row included: an Admin gets a 404 and no row, everyone else one 403
+// recorded against can_manage.
+func TestOnlyTheCreatorEditsOrRevokesAKey(t *testing.T) {
 	svc, keys, binder := scopedService(memberRoles())
 	audit := &relationAudit{}
 	svc.Audit = audit
-	mint := func(subject string) APIKey {
-		t.Helper()
-		k, err := svc.CreateAPIKey(asPerson(subject), "", subject, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return k
-	}
-	viewerKey, viewer2Key, devKey, bossKey := mint("viewer"), mint("viewer2"), mint("dev"), mint("boss")
-	keys.keys["key-legacy"] = APIKey{ID: "key-legacy", Name: "legacy"}
-	binder.bound["key-legacy"] = "tea-a"
+	own := seedKeys(t, svc, keys, binder)
 
-	for subject, own := range map[string]APIKey{"viewer": viewerKey, "dev": devKey} {
-		caller := asPerson(subject)
-		edited, err := svc.UpdateAPIKeyPermissions(caller, "", own.ID, *grantEntries("services:read"))
-		if err != nil || !slices.Equal(edited.Permissions.Entries(), []string{"services:read"}) {
-			t.Fatalf("%s edits their own key: %+v, %v", subject, edited.Permissions, err)
+	for subject := range memberRoles() {
+		// attempt runs a verb as a surface does: its allowed rows wait for
+		// the outcome.
+		want, wantAudit := core.ErrForbidden, "denied can_manage"
+		if subject == "boss" {
+			want, wantAudit = core.ErrNotFound, ""
 		}
-		for _, other := range []string{viewer2Key.ID, bossKey.ID, "key-legacy", devKey.ID, viewerKey.ID} {
-			if other == own.ID {
-				continue
-			}
+		attempt := func(verb func(ctx context.Context) error) string {
 			audit.rows = nil
-			if _, err := svc.UpdateAPIKeyPermissions(caller, "", other, *grantEntries()); !errors.Is(err, core.ErrForbidden) {
-				t.Errorf("%s edits %s = %v, want 403", subject, other, err)
-			}
-			if err := svc.RevokeAPIKey(caller, "", other); !errors.Is(err, core.ErrForbidden) {
-				t.Errorf("%s revokes %s = %v, want 403", subject, other, err)
-			}
-			if _, ok := keys.keys[other]; !ok {
-				t.Fatalf("a refused revoke deleted %s", other)
-			}
-			if len(audit.rows) != 2 {
-				t.Errorf("two refused verbs on %s wrote %d audit rows, want 2", other, len(audit.rows))
-			}
+			ctx, held := core.WithHeldWrites(asPerson(subject))
+			err := verb(ctx)
+			held.Settle(err == nil)
+			rows := []string{}
 			for _, row := range audit.rows {
-				if row.Outcome != core.AuditDenied || row.Relation != core.RelCanManage {
-					t.Errorf("%s's refused verb on %s audited %s %s, want denied %s", subject, other, row.Outcome, row.Relation, core.RelCanManage)
+				rows = append(rows, fmt.Sprintf("%s %s", row.Outcome, row.Relation))
+			}
+			if got := strings.Join(rows, ","); !errors.Is(err, want) || got != wantAudit {
+				t.Errorf("%s = %v audited %q, want %v audited %q", subject, err, got, want, wantAudit)
+			}
+			return fmt.Sprintf("%s %v", codeOf(err), err)
+		}
+		for name, verb := range map[string]func(ctx context.Context, ownerID, id string) error{
+			"revoke": svc.RevokeAPIKey,
+			"edit": func(ctx context.Context, ownerID, id string) error {
+				_, err := svc.UpdateAPIKeyPermissions(ctx, ownerID, id, *grantEntries("services:read"))
+				return err
+			},
+			"edit to All": func(ctx context.Context, ownerID, id string) error {
+				_, err := svc.UpdateAPIKeyPermissions(ctx, ownerID, id, core.KeyGrant{All: true})
+				return err
+			},
+		} {
+			for _, ownerID := range []string{"", "tea-a"} {
+				unknown := attempt(func(ctx context.Context) error { return verb(ctx, ownerID, "key-nope") })
+				for _, other := range []string{own["viewer"], own["viewer2"], own["dev"], own["boss"], "key-legacy", "key-chained"} {
+					if other == own[subject] {
+						continue
+					}
+					if got := attempt(func(ctx context.Context) error { return verb(ctx, ownerID, other) }); got != unknown {
+						t.Errorf("%s's %s of %s (ownerId %q) = %q, want an unknown key's %q", subject, name, other, ownerID, got, unknown)
+					}
+					if _, ok := keys.keys[other]; !ok || binder.bound[other] == "" {
+						t.Fatalf("%s's refused %s changed %s", subject, name, other)
+					}
 				}
 			}
 		}
 	}
-	if _, err := svc.UpdateAPIKeyPermissions(asPerson("viewer"), "", viewerKey.ID, *grantEntries("services:read_write")); codeOf(err) != core.KeyPermissionAboveRoleCode {
-		t.Errorf("Viewer widens their own key past Viewer = %v, want refused", err)
+	if len(binder.grants) != 0 {
+		t.Errorf("a refused edit recorded grants %v", binder.grants)
 	}
-	contribKey := mint("contrib")
-	for _, tc := range []struct{ subject, keyID string }{
-		{"viewer", viewerKey.ID},
-		{"contrib", contribKey.ID},
-	} {
-		for _, entry := range []string{"agents:read", "git:read"} {
-			if _, err := svc.UpdateAPIKeyPermissions(asPerson(tc.subject), "", tc.keyID, *grantEntries(entry)); codeOf(err) != core.KeyPermissionAboveRoleCode {
-				t.Errorf("%s widens own key to %s = %v, want 403 %s", tc.subject, entry, err, core.KeyPermissionAboveRoleCode)
-			}
+
+	// Each edits their own, within their role, then revokes it under the
+	// own-keys relation.
+	for subject, id := range own {
+		edited, err := svc.UpdateAPIKeyPermissions(asPerson(subject), "", id, *grantEntries("services:read"))
+		if err != nil || !slices.Equal(edited.Permissions.Entries(), []string{"services:read"}) {
+			t.Fatalf("%s edits their own key: %+v, %v", subject, edited.Permissions, err)
 		}
-	}
-	// An unknown key is no one's own: a Developer is refused it as they are
-	// refused anyone's; an Admin is told it does not exist.
-	if err := svc.RevokeAPIKey(asPerson("dev"), "", "key-nope"); !errors.Is(err, core.ErrForbidden) {
-		t.Errorf("Developer revokes an unknown key = %v, want 403", err)
-	}
-	if err := svc.RevokeAPIKey(asPerson("boss"), "", "key-nope"); !errors.Is(err, core.ErrNotFound) {
-		t.Errorf("Admin revokes an unknown key = %v, want 404", err)
-	}
-
-	// The Admin edits no one else's grant: another member's key answers the
-	// editor code, a creator-less key the "records no creator" 400 first.
-	boss := asPerson("boss")
-	if _, err := svc.UpdateAPIKeyPermissions(boss, "", devKey.ID, *grantEntries("services:read")); codeOf(err) != KeyEditorForbiddenCode {
-		t.Errorf("Admin edits a Developer's key = %v, want 403 %s", err, KeyEditorForbiddenCode)
-	}
-	if !slices.Equal(binder.grants[devKey.ID].Entries(), []string{"services:read"}) || binder.grants[devKey.ID].All {
-		t.Errorf("a refused edit changed the Developer's grant to %+v", binder.grants[devKey.ID])
-	}
-	if _, err := svc.UpdateAPIKeyPermissions(boss, "", "key-legacy", *grantEntries("services:read")); !errors.Is(err, core.ErrBadRequest) {
-		t.Errorf("Admin scopes a creator-less key = %v, want 400", err)
-	}
-	if _, err := svc.UpdateAPIKeyPermissions(boss, "", "key-legacy", core.KeyGrant{All: true}); codeOf(err) != KeyEditorForbiddenCode {
-		t.Errorf("Admin sets a creator-less key to All = %v, want 403 %s", err, KeyEditorForbiddenCode)
-	}
-
-	// The creator revokes their own under the own-keys relation; the Admin
-	// revokes another member's key and a creator-less one under can_manage.
-	for _, c := range []struct {
-		who, id, relation string
-	}{
-		{"viewer", viewerKey.ID, relOwnKeys},
-		{"boss", viewer2Key.ID, core.RelCanManage},
-		{"boss", devKey.ID, core.RelCanManage},
-		{"boss", "key-legacy", core.RelCanManage},
-		{"boss", bossKey.ID, relOwnKeys},
-	} {
 		audit.rows = nil
-		if err := svc.RevokeAPIKey(asPerson(c.who), "", c.id); err != nil {
-			t.Fatalf("%s revokes %s: %v", c.who, c.id, err)
+		if err := svc.RevokeAPIKey(asPerson(subject), "", id); err != nil {
+			t.Fatalf("%s revokes their own key: %v", subject, err)
 		}
-		if _, ok := keys.keys[c.id]; ok || binder.bound[c.id] != "" {
-			t.Errorf("revoked key %s is still in the registry or bound", c.id)
+		if _, ok := keys.keys[id]; ok || binder.bound[id] != "" {
+			t.Errorf("%s's revoked key is still in the registry or bound", subject)
 		}
-		if len(audit.rows) != 1 || audit.rows[0].Outcome == core.AuditDenied || audit.rows[0].Relation != c.relation {
-			t.Errorf("%s's revoke of %s audited %+v, want one allowed %s row", c.who, c.id, audit.rows, c.relation)
+		if len(audit.rows) != 1 || audit.rows[0].Outcome == core.AuditDenied || audit.rows[0].Relation != relOwnKeys {
+			t.Errorf("%s's revoke of their own key audited %+v, want one allowed %s row", subject, audit.rows, relOwnKeys)
+		}
+	}
+}
+
+func TestEditingOnesOwnKeyStaysWithinOnesRole(t *testing.T) {
+	svc, _, _ := scopedService(memberRoles())
+	for _, tc := range []struct {
+		subject string
+		entries []string
+	}{
+		{"viewer", []string{"services:read_write", "agents:read", "git:read"}},
+		{"contrib", []string{"agents:read", "git:read"}},
+	} {
+		key, err := svc.CreateAPIKey(asPerson(tc.subject), "", "own", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range tc.entries {
+			if _, err := svc.UpdateAPIKeyPermissions(asPerson(tc.subject), "", key.ID, *grantEntries(entry)); codeOf(err) != core.KeyPermissionAboveRoleCode {
+				t.Errorf("%s widens their own key to %s = %v, want 403 %s", tc.subject, entry, err, core.KeyPermissionAboveRoleCode)
+			}
 		}
 	}
 }
@@ -479,11 +444,10 @@ func TestAKeyRevokesNoKeyButItself(t *testing.T) {
 	}
 }
 
-// I10 and I14 over random histories (w9/m539): whatever mints, revokes, role
-// changes and creator-less keys happen, every person's default list is
-// exactly the keys they minted in the workspace, and the allMembers list is
-// answered only to an Admin, holding every key bound there.
-func TestOnlyAnAdminsAllMembersListHoldsOthersKeysOverRandomHistories(t *testing.T) {
+// I10 and I14 over random histories: whatever mints, revokes, role changes and
+// creator-less keys happen, every person's list is exactly the keys they
+// minted in the workspace, and a revoke lands only on the caller's own key.
+func TestNoRoleReachesAnothersKeyOverRandomHistories(t *testing.T) {
 	roles := []string{"admin", "developer", "contributor", "viewer", "billing"}
 	people := []string{"p1", "p2", "p3"}
 	rng := rand.New(rand.NewPCG(539, 1))
@@ -501,37 +465,35 @@ func TestOnlyAnAdminsAllMembersListHoldsOthersKeysOverRandomHistories(t *testing
 				if _, err := svc.CreateAPIKey(asPerson(p), "", "k", nil); err != nil {
 					t.Fatalf("history %d step %d: %s (%s) mints: %v", history, step, p, checker[p], err)
 				}
-			case 1: // a role change (the key follows; listing does not care)
+			case 1: // a role change (the key follows; reaching it does not care)
 				checker[people[rng.IntN(len(people))]] = roles[rng.IntN(len(roles))]
 			case 2: // a creator-less key, or one in another workspace
 				legacy++
 				id := fmt.Sprintf("legacy-%d", legacy)
 				keys.keys[id] = APIKey{ID: id}
 				binder.bound[id] = []string{"tea-a", "tea-b"}[rng.IntN(2)]
-			case 3: // someone revokes some key; refusals are fine here
-				if ids := boundIn(keys, binder, "tea-a"); len(ids) > 0 {
-					_ = svc.RevokeAPIKey(asPerson(people[rng.IntN(len(people))]), "", ids[rng.IntN(len(ids))])
+			case 3: // someone tries to revoke some key
+				ids := boundIn(keys, binder, "tea-a")
+				if len(ids) == 0 {
+					continue
+				}
+				p, id := people[rng.IntN(len(people))], ids[rng.IntN(len(ids))]
+				creator := keys.keys[id].CreatedBy
+				err := svc.RevokeAPIKey(asPerson(p), "", id)
+				_, kept := keys.keys[id]
+				if creator == p && (err != nil || kept) {
+					t.Fatalf("history %d step %d: %s (%s) revokes their own key: %v, kept %v", history, step, p, checker[p], err, kept)
+				}
+				if creator != p && (err == nil || !kept) {
+					t.Fatalf("history %d step %d: %s (%s) revokes %q's key: %v, kept %v; want it refused and kept", history, step, p, checker[p], creator, err, kept)
 				}
 			}
 			boundHere := boundIn(keys, binder, "tea-a")
 			for _, p := range people {
-				own := []string{}
-				for _, id := range boundHere {
-					if keys.keys[id].CreatedBy == p {
-						own = append(own, id)
-					}
-				}
-				listed, err := svc.ListAPIKeys(asPerson(p), "", false)
+				own := slices.DeleteFunc(slices.Clone(boundHere), func(id string) bool { return keys.keys[id].CreatedBy != p })
+				listed, err := svc.ListAPIKeys(asPerson(p), "")
 				if got := keyIDs(listed); err != nil || !slices.Equal(got, own) {
 					t.Fatalf("history %d step %d: %s (%s) lists %v (%v), want their own %v", history, step, p, checker[p], got, err, own)
-				}
-				all, err := svc.ListAPIKeys(asPerson(p), "", true)
-				if checker[p] == "admin" {
-					if got := keyIDs(all); err != nil || !slices.Equal(got, boundHere) {
-						t.Fatalf("history %d step %d: the Admin %s lists every key as %v (%v), want %v", history, step, p, got, err, boundHere)
-					}
-				} else if !errors.Is(err, core.ErrForbidden) || all != nil {
-					t.Fatalf("history %d step %d: %s (%s) got the allMembers list %v (%v)", history, step, p, checker[p], keyIDs(all), err)
 				}
 			}
 		}

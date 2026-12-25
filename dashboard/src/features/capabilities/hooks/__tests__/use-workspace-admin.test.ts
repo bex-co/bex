@@ -10,14 +10,14 @@ vi.mock("@/features/workspaces/context/hooks", () => ({
   useWorkspace: () => ({ currentWorkspaceId }),
 }));
 
-import { useWorkspaceAdmin } from "@/features/api-keys/hooks/use-workspace-admin";
+import { useWorkspaceAdmin } from "@/features/capabilities/hooks/use-workspace-admin";
 
 beforeEach(() => {
   capabilities = { canManage: false, loaded: false };
   currentWorkspaceId = "tea-1";
 });
 
-describe("useWorkspaceAdmin (w9/m539)", () => {
+describe("useWorkspaceAdmin", () => {
   it("is unknown until the capability check first answers", () => {
     const { result } = renderHook(() => useWorkspaceAdmin());
     expect(result.current).toBeNull();
@@ -33,7 +33,7 @@ describe("useWorkspaceAdmin (w9/m539)", () => {
     rerender();
     expect(result.current).toBe(true);
 
-    // The refresh answers: a demoted Admin loses the switch.
+    // The refresh answers: a demoted Admin loses what it gates.
     capabilities = { canManage: false, loaded: true };
     rerender();
     expect(result.current).toBe(false);

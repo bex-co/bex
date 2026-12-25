@@ -118,8 +118,8 @@ var adminOnlyVerbs = map[string][]string{
 // branch, each with the branch: they are not Admin-only.
 var adminCheckedOnABranch = map[string]string{
 	"*apikeys.Service.ListOrganizationAPITokens": "reached only through GQL Query.organization's organizationAPITokens field, which needs KeyNoGrant",
-	"*apikeys.Service.RevokeAPIKey":              "can_manage only for another member's key (keyRelation); the one key an API key revokes is itself, with can_manage_keys",
-	"*apikeys.Service.UpdateAPIKeyPermissions":   "can_manage only for another member's key (keyRelation); a mint-class verb no API key calls",
+	"*apikeys.Service.RevokeAPIKey":              "can_manage only for a key that is not the caller's, which is then not found (keyRelation); the one key an API key revokes is itself, with can_manage_keys",
+	"*apikeys.Service.UpdateAPIKeyPermissions":   "can_manage only for a key that is not the caller's, which is then not found (keyRelation); a mint-class verb no API key calls",
 	"*keyvalue.Service.SetWorkspaceIPAllowList":  "no operation of its own: workspaces.SetIPAllowList's fan-out to the workspace's Key Value instances",
 	"*postgres.Service.SetWorkspaceIPAllowList":  "no operation of its own: workspaces.SetIPAllowList's fan-out to the workspace's Postgres databases",
 	"*members.Service.Capabilities":              "a projection: it probes can_manage to report it, and its gate is can_view",

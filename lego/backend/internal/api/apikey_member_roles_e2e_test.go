@@ -160,20 +160,6 @@ func TestBelowDeveloperAPIKeysE2E(t *testing.T) {
 		slices.Sort(ids)
 		return ids
 	}
-	listedAll := func(id core.Identity) []string {
-		t.Helper()
-		rec := rest(id, http.MethodGet, "/v1/api-keys?allMembers=true&ownerId="+ws.ID, "")
-		var out []apikeys.APIKey
-		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &out) != nil {
-			t.Fatalf("%s lists every key: %d %s", id.Subject, rec.Code, rec.Body)
-		}
-		ids := []string{}
-		for _, k := range out {
-			ids = append(ids, k.ID)
-		}
-		slices.Sort(ids)
-		return ids
-	}
 	sorted := func(ids ...string) []string { slices.Sort(ids); return ids }
 
 	// A service to act on, created by the Admin.
@@ -284,8 +270,8 @@ func TestBelowDeveloperAPIKeysE2E(t *testing.T) {
 		t.Fatalf("Viewer's Read only key over GraphQL: %v", out)
 	}
 
-	// I10: below Developer, the list is one's own keys, on every surface; a
-	// Developer and an Admin see every key.
+	// I10: the list is one's own keys, whatever the role, on every surface
+	// (TestEveryRoleListsItsOwnAPIKeysE2E).
 	viewerOwn := sorted(keyOfRole["viewer"], readOnly)
 	if got := listed(session(viewer)); !slices.Equal(got, viewerOwn) {
 		t.Errorf("Viewer lists %v, want their own %v", got, viewerOwn)
@@ -301,16 +287,10 @@ func TestBelowDeveloperAPIKeysE2E(t *testing.T) {
 		strings.Contains(mcpText(res), keyOfRole["contributor"]) || !strings.Contains(mcpText(res), readOnly) {
 		t.Errorf("Viewer's MCP list_api_keys = %s", mcpText(res))
 	}
-	// Since w9/m539 a Developer's and an Admin's list is their own too, and
-	// only the Admin asks for every key (TestEveryRoleListsItsOwnAPIKeysE2E).
-	every := sorted(keyOfRole["viewer"], readOnly, keyOfRole["contributor"], keyOfRole["billing"])
 	for _, who := range []string{dev, admin} {
 		if got := listed(session(who)); len(got) != 0 {
 			t.Errorf("%s, who minted no key, lists %v", who, got)
 		}
-	}
-	if got := listedAll(session(admin)); !slices.Equal(got, every) {
-		t.Errorf("the Admin's allMembers list = %v, want every key %v", got, every)
 	}
 
 	// The Viewer edits their own key's grant and is refused another
@@ -399,6 +379,9 @@ func TestBelowDeveloperAPIKeysE2E(t *testing.T) {
 	role(viewer, "VIEWER")
 	if code := createAs(vk, "demoted"); code != http.StatusForbidden {
 		t.Errorf("the demoted Viewer's key creates a service = %d", code)
+	}
+	if got := listed(session(viewer)); !slices.Equal(got, []string{keyOfRole["viewer"]}) || !tupleHeld(keyOfRole["viewer"], "viewer") {
+		t.Errorf("after the demotion the Viewer lists %v, want their key, seated as a Viewer: a demotion revokes nothing", got)
 	}
 	if rec := rest(session(admin), http.MethodDelete, "/v1/workspaces/"+ws.ID+"/members/"+viewer, ""); rec.Code >= 300 {
 		t.Fatalf("remove the Viewer: %d %s", rec.Code, rec.Body)

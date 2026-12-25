@@ -1,11 +1,8 @@
 const koApiKeys: Record<string, string> = {
   "apiKeys.title": "API 키",
   "apiKeys.description":
-    "API 키를 사용하는 스크립트와 에이전트는 키를 만든 사람의 역할 범위에서 하나의 워크스페이스에 액세스할 수 있습니다. 여러 워크스페이스에서 내가 만든 키를 관리할 수 있습니다. 관리자는 현재 워크스페이스의 모든 멤버의 키를 보고 취소할 수 있습니다.",
+    "API 키를 사용하는 스크립트와 에이전트는 키를 만든 사람의 역할 범위에서 하나의 워크스페이스에 액세스할 수 있습니다. 여러 워크스페이스에서 내가 만든 키를 관리할 수 있습니다.",
   "apiKeys.cliGuide": "CLI 설정하기.",
-  "apiKeys.scopeLabel": "표시할 API 키",
-  "apiKeys.scopeOwn": "내 키",
-  "apiKeys.scopeAll": "모든 멤버의 키",
   "apiKeys.colWorkspace": "워크스페이스",
   "apiKeys.chooseWorkspace": "이 키를 사용할 워크스페이스를 선택하세요.",
   "apiKeys.permissionsWorkspace": "{workspace} 권한",
@@ -17,7 +14,6 @@ const koApiKeys: Record<string, string> = {
   "apiKeys.colName": "이름",
   "apiKeys.colClientId": "클라이언트 ID",
   "apiKeys.colCreated": "생성일",
-  "apiKeys.colCreatedBy": "만든 사람",
   "apiKeys.colLastUsed": "마지막 사용",
   "apiKeys.neverUsed": "사용 안 함",
   "apiKeys.emptyTitle": "API 키가 없습니다",
@@ -59,8 +55,6 @@ const koApiKeys: Record<string, string> = {
   "apiKeys.revokeConfirmTitle": "{name} 키를 취소하시겠습니까?",
   "apiKeys.revokeConfirmBody":
     "이 키로 인증하는 모든 항목이 즉시 작동을 멈춥니다. 이 작업은 되돌릴 수 없습니다.",
-  "apiKeys.revokeConfirmBodyOther":
-    "{creator} 님이 만든 키입니다. 이 키로 인증하는 모든 항목이 즉시 작동을 멈춥니다. 이 작업은 되돌릴 수 없습니다.",
   "apiKeys.revokeCancel": "취소",
   "apiKeys.revokeSuccess": "{name} 키를 취소했습니다",
   "apiKeys.revokeError": "{name} 키를 취소하지 못했습니다",

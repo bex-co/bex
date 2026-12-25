@@ -38,12 +38,12 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/testenv"
 )
 
-// apikey_own_list_e2e_test.go is w9/m539's proof against REAL Postgres and
-// REAL OpenFGA, through the composed REST, GraphQL and MCP surfaces. Every
-// role lists exactly the keys it minted, as each person does on Render's
-// Account Settings (I10); only an Admin asks for every key in the workspace
-// and revokes another member's or a creator-less key (I14); and editing a
-// key's grant is its creator's alone, an Admin included.
+// apikey_own_list_e2e_test.go proves against REAL Postgres and REAL OpenFGA,
+// through the composed REST, GraphQL and MCP surfaces, that every role lists
+// exactly the keys it minted, as each person does on Render's Account
+// Settings (I10), and that no role, an Admin included, lists, edits or
+// revokes another member's key or can tell it from an id that exists nowhere
+// (I14, w9-routine/137). An Admin ends a member's keys by removing the member.
 //
 //	BEX_TEST_DB_URI=postgres://…/postgres?sslmode=disable \
 //	BEX_TEST_OPENFGA_URL=http://127.0.0.1:58085 \
@@ -159,32 +159,22 @@ func TestEveryRoleListsItsOwnAPIKeysE2E(t *testing.T) {
 	if err := resolver.BindKey(ctx, legacy, ws.ID, ""); err != nil {
 		t.Fatalf("bind the creator-less key: %v", err)
 	}
-	every := []string{legacy}
-	for _, id := range keyOfSubject {
-		every = append(every, id)
-	}
-	slices.Sort(every)
-
-	// The three surfaces' lists, as id sets; ok=false is a refusal.
+	// The three surfaces' lists, as id sets.
 	type answer struct {
 		ids  []string
 		code string // the refusal: REST status, GraphQL and MCP error text
 	}
-	list := map[string]func(id core.Identity, allMembers bool) answer{
-		"REST": func(id core.Identity, allMembers bool) answer {
-			path := "/v1/api-keys?ownerId=" + ws.ID
-			if allMembers {
-				path += "&allMembers=true"
-			}
-			rec := rest(id, http.MethodGet, path, "")
+	list := map[string]func(id core.Identity) answer{
+		"REST": func(id core.Identity) answer {
+			rec := rest(id, http.MethodGet, "/v1/api-keys?ownerId="+ws.ID, "")
 			var out []apikeys.APIKey
 			if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &out) != nil {
 				return answer{code: fmt.Sprintf("%d %s", rec.Code, rec.Body)}
 			}
 			return answer{ids: idsOf(out)}
 		},
-		"GraphQL": func(id core.Identity, allMembers bool) answer {
-			out := graphqlDo(t, srv, id, fmt.Sprintf(`{ apiKeys(ownerId: %q, allMembers: %v) { id } }`, ws.ID, allMembers))
+		"GraphQL": func(id core.Identity) answer {
+			out := graphqlDo(t, srv, id, fmt.Sprintf(`{ apiKeys(ownerId: %q) { id } }`, ws.ID))
 			if out["errors"] != nil {
 				return answer{code: graphqlCode(out)}
 			}
@@ -193,8 +183,8 @@ func TestEveryRoleListsItsOwnAPIKeysE2E(t *testing.T) {
 			_ = json.Unmarshal(raw, &got)
 			return answer{ids: idsOf(got)}
 		},
-		"MCP": func(id core.Identity, allMembers bool) answer {
-			res := mcpCall(t, srv, id, "list_api_keys", map[string]any{"workspaceId": ws.ID, "allMembers": allMembers})
+		"MCP": func(id core.Identity) answer {
+			res := mcpCall(t, srv, id, "list_api_keys", map[string]any{"workspaceId": ws.ID})
 			if res.IsError {
 				return answer{code: mcpText(res)}
 			}
@@ -203,135 +193,149 @@ func TestEveryRoleListsItsOwnAPIKeysE2E(t *testing.T) {
 			return answer{ids: idsOf(got.APIKeys)}
 		},
 	}
-	forbidden := func(surface, code string) bool {
-		switch surface {
-		case "REST":
-			return strings.HasPrefix(code, "403 ")
-		case "GraphQL":
-			return code == "FORBIDDEN"
-		}
-		return strings.Contains(strings.ToLower(code), "forbidden")
-	}
-
-	// I10: every role's default list is exactly its own key, on all three
-	// surfaces. I14: only the Admin's allMembers list holds every key, the
-	// creator-less one included; every other role is refused it.
+	// I10: every role's list is exactly its own key, on all three surfaces,
+	// and a key, which owns none, lists nothing, an Admin's included.
 	for surface, listOf := range list {
 		for subject, role := range roleOf {
-			if got := listOf(session(subject), false); got.code != "" || !slices.Equal(got.ids, []string{keyOfSubject[subject]}) {
+			if got := listOf(session(subject)); got.code != "" || !slices.Equal(got.ids, []string{keyOfSubject[subject]}) {
 				t.Errorf("%s: the %s lists %v (%s), want only their own %s", surface, role, got.ids, got.code, keyOfSubject[subject])
 			}
-			got := listOf(session(subject), true)
-			if subject == admin {
-				if got.code != "" || !slices.Equal(got.ids, every) {
-					t.Errorf("%s: the Admin's allMembers list = %v (%s), want every key %v", surface, got.ids, got.code, every)
-				}
-			} else if !forbidden(surface, got.code) {
-				t.Errorf("%s: the %s's allMembers list = %v (%s), want 403", surface, role, got.ids, got.code)
+			if got := listOf(keyOf(keyOfSubject[subject])); got.code != "" || len(got.ids) != 0 {
+				t.Errorf("%s: the %s's key lists %v (%s), want nothing", surface, role, got.ids, got.code)
 			}
 		}
-		// A key owns nothing: the Admin's All key lists nothing by default
-		// and everything with allMembers; the Developer's is refused that.
-		if got := listOf(keyOf(keyOfSubject[admin]), false); got.code != "" || len(got.ids) != 0 {
-			t.Errorf("%s: the Admin's key lists %v (%s), want nothing", surface, got.ids, got.code)
-		}
-		if got := listOf(keyOf(keyOfSubject[admin]), true); got.code != "" || !slices.Equal(got.ids, every) {
-			t.Errorf("%s: the Admin's key's allMembers list = %v (%s), want every key", surface, got.ids, got.code)
-		}
-		if got := listOf(keyOf(keyOfSubject[dev]), true); !forbidden(surface, got.code) {
-			t.Errorf("%s: the Developer's key's allMembers list = %v (%s), want 403", surface, got.ids, got.code)
-		}
 	}
-	if rec := rest(session(admin), http.MethodGet, "/v1/api-keys?ownerId="+ws.ID+"&allMembers=maybe", ""); rec.Code != http.StatusBadRequest {
-		t.Errorf("allMembers=maybe = %d %s, want 400", rec.Code, rec.Body)
+	// The retired allMembers: gone from GraphQL and MCP, and ignored by REST
+	// as any query parameter a bex route does not declare.
+	if rec := rest(session(admin), http.MethodGet, "/v1/api-keys?allMembers=true&ownerId="+ws.ID, ""); rec.Code != http.StatusOK ||
+		!strings.Contains(rec.Body.String(), keyOfSubject[admin]) || strings.Contains(rec.Body.String(), keyOfSubject[dev]) {
+		t.Errorf("REST: the Admin's list with allMembers=true = %d %s, want their own key alone", rec.Code, rec.Body)
+	}
+	if out := graphqlDo(t, srv, session(admin), fmt.Sprintf(`{ apiKeys(ownerId: %q, allMembers: true) { id } }`, ws.ID)); !strings.Contains(fmt.Sprint(out["errors"]), `Unknown argument "allMembers"`) {
+		t.Errorf("GraphQL: allMembers = %v, want an unknown argument", out)
+	}
+	if res := mcpCall(t, srv, session(admin), "list_api_keys", map[string]any{"workspaceId": ws.ID, "allMembers": true}); !res.IsError || !strings.Contains(mcpText(res), "unknown argument; list_api_keys takes workspaceId") {
+		t.Errorf("MCP: allMembers = %s, want an unknown argument", mcpText(res))
 	}
 
-	// A Developer edits and revokes no one else's key, on any surface: the
-	// Viewer's, the Admin's and the creator-less one.
+	// I14: an edit or a revoke of any other key answers exactly what an id
+	// that exists nowhere answers the same caller, on each surface, whether or
+	// not the workspace is named: not found for an Admin, 403 for anyone else.
 	patch := `{"permissions":{"grants":[{"permission":"services","level":"read"}]}}`
-	for _, other := range []string{keyOfSubject[viewer], keyOfSubject[admin], legacy} {
-		for _, c := range []struct{ name, method, body string }{
-			{"edit", http.MethodPatch, patch},
-			{"revoke", http.MethodDelete, ""},
-		} {
-			if rec := rest(session(dev), c.method, "/v1/api-keys/"+other+"?ownerId="+ws.ID, c.body); rec.Code != http.StatusForbidden {
-				t.Errorf("REST: the Developer's %s of %s = %d %s, want 403", c.name, other, rec.Code, rec.Body)
+	verbs := map[string]func(id core.Identity, owner, key string) string{
+		"REST edit": func(id core.Identity, owner, key string) string {
+			rec := rest(id, http.MethodPatch, "/v1/api-keys/"+key+"?ownerId="+owner, patch)
+			return fmt.Sprintf("%d %s", rec.Code, rec.Body)
+		},
+		"REST revoke": func(id core.Identity, owner, key string) string {
+			rec := rest(id, http.MethodDelete, "/v1/api-keys/"+key+"?ownerId="+owner, "")
+			return fmt.Sprintf("%d %s", rec.Code, rec.Body)
+		},
+		"GraphQL edit": func(id core.Identity, owner, key string) string {
+			return fmt.Sprint(graphqlDo(t, srv, id, fmt.Sprintf(`mutation { updateApiKeyPermissions(id: %q, ownerId: %q, permissions: {grants: []}) { id } }`, key, owner)))
+		},
+		"GraphQL revoke": func(id core.Identity, owner, key string) string {
+			return fmt.Sprint(graphqlDo(t, srv, id, fmt.Sprintf(`mutation { revokeApiKey(id: %q, ownerId: %q) }`, key, owner)))
+		},
+		"MCP edit": func(id core.Identity, owner, key string) string {
+			args := map[string]any{"keyId": key, "permissions": map[string]any{"grants": []any{}}}
+			if owner != "" {
+				args["workspaceId"] = owner
+			}
+			return mcpText(mcpCall(t, srv, id, "update_api_key_permissions", args))
+		},
+		"MCP revoke": func(id core.Identity, owner, key string) string {
+			args := map[string]any{"keyId": key}
+			if owner != "" {
+				args["workspaceId"] = owner
+			}
+			return mcpText(mcpCall(t, srv, id, "revoke_api_key", args))
+		},
+	}
+	others := []string{legacy}
+	for _, id := range keyOfSubject {
+		others = append(others, id)
+	}
+	for name, verb := range verbs {
+		for subject, role := range roleOf {
+			for _, owner := range []string{ws.ID, ""} {
+				unknown := verb(session(subject), owner, "00000000-0000-4000-8000-000000000000")
+				want := "forbidden"
+				if subject == admin {
+					want = "api key not found"
+				}
+				if !strings.Contains(strings.ToLower(unknown), want) {
+					t.Errorf("%s: the %s's unknown key = %s, want %s", name, role, unknown, want)
+				}
+				for _, other := range others {
+					if other == keyOfSubject[subject] {
+						continue
+					}
+					if got := verb(session(subject), owner, other); got != unknown {
+						t.Errorf("%s: the %s's call on another member's key = %s, want an unknown key's %s", name, role, got, unknown)
+					}
+				}
 			}
 		}
-		if out := graphqlDo(t, srv, session(dev), fmt.Sprintf(`mutation { revokeApiKey(id: %q, ownerId: %q) }`, other, ws.ID)); graphqlCode(out) != "FORBIDDEN" {
-			t.Errorf("GraphQL: the Developer's revoke of %s = %v", other, out)
+	}
+	// Nothing they tried landed: every key is still held, bound and All.
+	for _, id := range others {
+		grant, err := resolver.APIKeyGrant(ctx, id)
+		if _, ok := keys.keys[id]; !ok || err != nil || !grant.All {
+			t.Fatalf("a refused call changed %s: kept %v, grant %+v, %v", id, ok, grant, err)
 		}
-		if out := graphqlDo(t, srv, session(dev), fmt.Sprintf(`mutation { updateApiKeyPermissions(id: %q, ownerId: %q, permissions: {all: true}) { id } }`, other, ws.ID)); graphqlCode(out) != "FORBIDDEN" {
-			t.Errorf("GraphQL: the Developer's edit of %s = %v", other, out)
-		}
-		if res := mcpCall(t, srv, session(dev), "revoke_api_key", map[string]any{"workspaceId": ws.ID, "keyId": other}); !res.IsError || !forbidden("MCP", mcpText(res)) {
-			t.Errorf("MCP: the Developer's revoke of %s = %s", other, mcpText(res))
-		}
-		if res := mcpCall(t, srv, session(dev), "update_api_key_permissions", map[string]any{"workspaceId": ws.ID, "keyId": other, "permissions": map[string]any{"all": true}}); !res.IsError || !forbidden("MCP", mcpText(res)) {
-			t.Errorf("MCP: the Developer's edit of %s = %s", other, mcpText(res))
-		}
-		if _, ok := keys.keys[other]; !ok {
-			t.Fatalf("a refused revoke deleted %s", other)
+		if bound, ok := resolver.TenantForKey(ctx, id); !ok || bound != ws.ID {
+			t.Fatalf("a refused revoke unbound %s", id)
 		}
 	}
-	// A Developer's key reaches no other key either.
-	if rec := rest(keyOf(keyOfSubject[dev]), http.MethodDelete, "/v1/api-keys/"+keyOfSubject[viewer]+"?ownerId="+ws.ID, ""); rec.Code != http.StatusForbidden {
-		t.Errorf("the Developer's key revokes the Viewer's key: %d %s", rec.Code, rec.Body)
+	// A key reaches no other key either, an Admin's included.
+	for _, subject := range []string{admin, dev} {
+		if rec := rest(keyOf(keyOfSubject[subject]), http.MethodDelete, "/v1/api-keys/"+keyOfSubject[viewer]+"?ownerId="+ws.ID, ""); rec.Code != http.StatusForbidden {
+			t.Errorf("the %s's key revokes the Viewer's key: %d %s", roleOf[subject], rec.Code, rec.Body)
+		}
 	}
 
-	// The Admin edits no one else's grant, on any surface.
-	devKey := keyOfSubject[dev]
-	if rec := rest(session(admin), http.MethodPatch, "/v1/api-keys/"+devKey+"?ownerId="+ws.ID, patch); rec.Code != http.StatusForbidden ||
-		!strings.Contains(rec.Body.String(), apikeys.KeyEditorForbiddenCode) {
-		t.Errorf("REST: the Admin edits the Developer's key = %d %s, want 403 %s", rec.Code, rec.Body, apikeys.KeyEditorForbiddenCode)
-	}
-	if out := graphqlDo(t, srv, session(admin), fmt.Sprintf(`mutation { updateApiKeyPermissions(id: %q, ownerId: %q, permissions: {grants: []}) { id } }`, devKey, ws.ID)); graphqlCode(out) != apikeys.KeyEditorForbiddenCode {
-		t.Errorf("GraphQL: the Admin edits the Developer's key = %v", out)
-	}
-	if res := mcpCall(t, srv, session(admin), "update_api_key_permissions", map[string]any{"workspaceId": ws.ID, "keyId": devKey, "permissions": map[string]any{"grants": []any{}}}); !res.IsError ||
-		!strings.Contains(mcpText(res), apikeys.KeyEditorForbiddenCode) {
-		t.Errorf("MCP: the Admin edits the Developer's key = %s", mcpText(res))
-	}
-	if out := graphqlDo(t, srv, session(dev), fmt.Sprintf(`{ apiKeys(ownerId: %q) { permissions { all } } }`, ws.ID)); !strings.Contains(fmt.Sprint(out), "all:true") {
-		t.Errorf("a refused edit changed the Developer's grant: %v", out)
-	}
-	// The creator still edits their own.
-	if rec := rest(session(dev), http.MethodPatch, "/v1/api-keys/"+devKey+"?ownerId="+ws.ID, patch); rec.Code != http.StatusOK {
-		t.Errorf("the Developer edits their own key: %d %s", rec.Code, rec.Body)
-	}
-
-	// The Admin revokes another member's key on each surface and the
-	// creator-less key: each leaves the registry, loses its tuple and is
-	// refused on its next request.
-	revoked := map[string]string{
-		"REST":    keyOfSubject[viewer],
-		"GraphQL": keyOfSubject[contrib],
-		"MCP":     legacy,
-	}
-	if rec := rest(session(admin), http.MethodDelete, "/v1/api-keys/"+revoked["REST"]+"?ownerId="+ws.ID, ""); rec.Code != http.StatusNoContent {
-		t.Errorf("REST: the Admin revokes the Viewer's key: %d %s", rec.Code, rec.Body)
-	}
-	if out := graphqlDo(t, srv, session(admin), fmt.Sprintf(`mutation { revokeApiKey(id: %q, ownerId: %q) }`, revoked["GraphQL"], ws.ID)); out["errors"] != nil {
-		t.Errorf("GraphQL: the Admin revokes the Contributor's key: %v", out)
-	}
-	if res := mcpCall(t, srv, session(admin), "revoke_api_key", map[string]any{"workspaceId": ws.ID, "keyId": revoked["MCP"]}); res.IsError {
-		t.Errorf("MCP: the Admin revokes the creator-less key: %s", mcpText(res))
-	}
-	for surface, id := range revoked {
+	// gone checks a key left the registry, lost its tuple and is refused on
+	// its next request.
+	gone := func(why, id string) {
+		t.Helper()
 		if _, ok := keys.keys[id]; ok {
-			t.Errorf("%s: the revoked key %s is still in the registry", surface, id)
+			t.Errorf("%s: the key %s is still in the registry", why, id)
 		}
 		for _, role := range members.Roles {
 			if tupleHeld(id, role) {
-				t.Errorf("%s: the revoked key %s still holds %s", surface, id, role)
+				t.Errorf("%s: the key %s still holds %s", why, id, role)
 			}
 		}
 		if rec := rest(keyOf(id), http.MethodGet, "/v1/services?ownerId="+ws.ID, ""); rec.Code != http.StatusForbidden {
-			t.Errorf("%s: the revoked key %s lists services: %d", surface, id, rec.Code)
+			t.Errorf("%s: the key %s lists services: %d", why, id, rec.Code)
 		}
 	}
-	// What is left: the Admin's, the Developer's and the Billing member's.
-	if got := list["REST"](session(admin), true); !slices.Equal(got.ids, idsOf([]apikeys.APIKey{{ID: keyOfSubject[admin]}, {ID: devKey}, {ID: keyOfSubject[bill]}})) {
-		t.Errorf("after the revokes the Admin's allMembers list = %v (%s)", got.ids, got.code)
+	// The creator still edits and revokes their own, on each surface.
+	devKey := keyOfSubject[dev]
+	if rec := rest(session(dev), http.MethodPatch, "/v1/api-keys/"+devKey+"?ownerId="+ws.ID, patch); rec.Code != http.StatusOK {
+		t.Errorf("the Developer edits their own key: %d %s", rec.Code, rec.Body)
+	}
+	if rec := rest(session(dev), http.MethodDelete, "/v1/api-keys/"+devKey+"?ownerId="+ws.ID, ""); rec.Code != http.StatusNoContent {
+		t.Errorf("REST: the Developer revokes their own key: %d %s", rec.Code, rec.Body)
+	}
+	gone("the Developer's own revoke", devKey)
+	if out := graphqlDo(t, srv, session(contrib), fmt.Sprintf(`mutation { revokeApiKey(id: %q, ownerId: %q) }`, keyOfSubject[contrib], ws.ID)); out["errors"] != nil {
+		t.Errorf("GraphQL: the Contributor revokes their own key: %v", out)
+	}
+	gone("the Contributor's own revoke", keyOfSubject[contrib])
+	if res := mcpCall(t, srv, session(admin), "revoke_api_key", map[string]any{"workspaceId": ws.ID, "keyId": keyOfSubject[admin]}); res.IsError {
+		t.Errorf("MCP: the Admin revokes their own key: %s", mcpText(res))
+	}
+	gone("the Admin's own revoke", keyOfSubject[admin])
+
+	// What an Admin has instead of a revoke: removing the member ends their
+	// keys (w2/m163), and only theirs.
+	if rec := rest(session(admin), http.MethodDelete, "/v1/workspaces/"+ws.ID+"/members/"+bill, ""); rec.Code >= 300 {
+		t.Fatalf("the Admin removes the Billing member: %d %s", rec.Code, rec.Body)
+	}
+	gone("the Billing member's removal", keyOfSubject[bill])
+	if _, ok := keys.keys[keyOfSubject[viewer]]; !ok {
+		t.Error("removing the Billing member took the Viewer's key")
 	}
 }

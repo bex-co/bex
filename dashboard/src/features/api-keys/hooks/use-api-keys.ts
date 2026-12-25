@@ -3,8 +3,7 @@ import { useQuery } from "@apollo/client/react";
 import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import {
   AccountApiKeysDocument,
-  ApiKeysDocument,
-  type ApiKeysQuery,
+  type AccountApiKeysQuery,
 } from "@/graphql/definitions";
 import {
   RESOURCE_POLL_INTERVAL_MS,
@@ -12,20 +11,13 @@ import {
 } from "@/common/lib/polling";
 import { isPermissionLevel } from "@/features/api-keys/lib/permissions";
 import type { ApiKeyView } from "@/features/api-keys/types";
-import { useWorkspace } from "@/features/workspaces/context/hooks";
 
-// Derived from the generated query so new fields can't drift from the schema.
-type RawKey = Omit<
-  NonNullable<NonNullable<ApiKeysQuery["apiKeys"]>[number]>,
-  "__typename"
->;
-
-function toApiKeyView(
-  key: RawKey | null,
-  workspaceId: string,
-  workspaceName: string,
-): ApiKeyView[] {
-  if (!key?.id) return [];
+function toApiKeyView({
+  apiKey: key,
+  workspaceId,
+  workspaceName,
+}: AccountApiKeysQuery["accountApiKeys"][number]): ApiKeyView[] {
+  if (!key.id) return [];
   return [
     {
       id: key.id,
@@ -33,7 +25,6 @@ function toApiKeyView(
       workspaceId,
       workspaceName,
       createdAt: key.createdAt,
-      createdBy: key.createdBy,
       lastUsedAt: key.lastUsedAt,
       permissions: {
         all: key.permissions.all,
@@ -55,56 +46,23 @@ export interface UseApiKeysResult {
   refetch: () => Promise<unknown>;
 }
 
-/** Reads personal account metadata or the current workspace's Admin list. */
-export function useApiKeys(allMembers = false): UseApiKeysResult {
-  const { currentWorkspaceId, currentWorkspace } = useWorkspace();
-  const workspaceName = currentWorkspace?.name ?? "";
-  const personal = useKeptAnswer(
+/**
+ * The API keys the caller created, across their workspaces, whatever their
+ * role: as on Render's Account Settings, no one reads another member's.
+ */
+export function useApiKeys(): UseApiKeysResult {
+  const { data, loading, error, stale, refetch } = useKeptAnswer(
     useQuery(AccountApiKeysDocument, {
-      ...listOptions,
-      skip: allMembers,
+      fetchPolicy: "cache-and-network",
+      errorPolicy: "none",
+      pollInterval: RESOURCE_POLL_INTERVAL_MS,
+      skipPollAttempt: skipPollWhenHidden,
     }),
   );
-  const workspace = useKeptAnswer(
-    useQuery(ApiKeysDocument, {
-      ...listOptions,
-      variables: { ownerId: currentWorkspaceId, allMembers: true },
-      skip: !allMembers || currentWorkspaceId == null,
-    }),
-  );
-  const personalKeys = personal.data?.accountApiKeys;
-  const workspaceKeys = workspace.data?.apiKeys;
+  const accountKeys = data?.accountApiKeys;
   const keys = useMemo(
-    () =>
-      allMembers
-        ? (workspaceKeys ?? []).flatMap((key) =>
-            toApiKeyView(key, currentWorkspaceId ?? "", workspaceName),
-          )
-        : (personalKeys ?? []).flatMap(
-            ({ apiKey, workspaceId, workspaceName }) =>
-              toApiKeyView(apiKey, workspaceId, workspaceName),
-          ),
-    [
-      allMembers,
-      currentWorkspaceId,
-      personalKeys,
-      workspaceKeys,
-      workspaceName,
-    ],
+    () => (accountKeys ?? []).flatMap(toApiKeyView),
+    [accountKeys],
   );
-  const { loading, error, stale, refetch } = allMembers ? workspace : personal;
-  return {
-    keys,
-    loading: (allMembers && currentWorkspaceId == null) || loading,
-    error,
-    stale,
-    refetch,
-  };
+  return { keys, loading, error, stale, refetch };
 }
-
-const listOptions = {
-  fetchPolicy: "cache-and-network",
-  errorPolicy: "none",
-  pollInterval: RESOURCE_POLL_INTERVAL_MS,
-  skipPollAttempt: skipPollWhenHidden,
-} as const;

@@ -12,24 +12,18 @@ import { cn } from "@/common/lib/utils/utils";
 /**
  * Render's Account Settings columns (Name, Permissions, Key, Created, Last
  * used, then the trash icon), with the key's client ID in its Key column
- * (w9/132). No Created by column: the default list is the caller's own keys,
- * and an Admin's every-member view names each key's creator under its name.
- * The table lays out fixed, so its loading frame has the ready table's
- * columns whatever the keys hold. Name takes what the others leave: 162 px of
- * the card's 654 at a 1,280 px window, so the revoke button stays inside the
- * card; the Client ID shows its first characters, as Render's key prefix.
+ * (w9/132) and the workspace each key acts in. No Created by column: the list
+ * is the caller's own keys. The table lays out fixed, so its loading frame has
+ * the ready table's columns whatever the keys hold. Name takes what the others
+ * leave, and the Client ID shows its first characters, as Render's key prefix.
  */
 const COLUMNS = [
   { label: "apiKeys.colName", width: undefined },
+  { label: "apiKeys.colWorkspace", width: "w-32" },
   { label: "apiKeys.colPermissions", width: "w-36" },
   { label: "apiKeys.colClientId", width: "w-34" },
   { label: "apiKeys.colCreated", width: "w-18" },
   { label: "apiKeys.colLastUsed", width: "w-22" },
-] as const;
-const PERSONAL_COLUMNS = [
-  COLUMNS[0],
-  { label: "apiKeys.colWorkspace", width: "w-32" },
-  ...COLUMNS.slice(1),
 ] as const;
 const ACTIONS_WIDTH = "w-13";
 
@@ -49,30 +43,19 @@ export const API_KEYS_ACTIONS_CELL = `sticky right-0 text-right ${HELD_CELL}`;
 /**
  * The API keys table (w9/132), with the rows passed as children. The panel's
  * keys and its loading frame both draw it, so the two have the same column
- * boxes and header row. Below 616 px (Name at 124) the table scrolls in its
+ * boxes and header row. Below 744 px (Name at 124) the table scrolls in its
  * card instead of crushing Name.
  */
 export function ApiKeysTable({
   children,
   className,
-  showWorkspace,
   ...props
-}: ComponentProps<"table"> & {
-  showWorkspace?: boolean;
-}) {
+}: ComponentProps<"table">) {
   const { t } = useTranslations();
-  const columns = showWorkspace ? PERSONAL_COLUMNS : COLUMNS;
   return (
-    <Table
-      className={cn(
-        showWorkspace ? "min-w-186" : "min-w-154",
-        "table-fixed",
-        className,
-      )}
-      {...props}
-    >
+    <Table className={cn("min-w-186 table-fixed", className)} {...props}>
       <colgroup>
-        {columns.map(({ label, width }) => (
+        {COLUMNS.map(({ label, width }) => (
           <col key={label} className={width} />
         ))}
         <col className={ACTIONS_WIDTH} />
@@ -81,7 +64,7 @@ export function ApiKeysTable({
         <TableRow>
           {/* A label longer than its column (ru "Последнее использование")
               breaks at a hyphenation point, not mid-syllable. */}
-          {columns.map(({ label }, i) => (
+          {COLUMNS.map(({ label }, i) => (
             <TableHead
               key={label}
               className={cn("hyphens-auto", i === 0 && API_KEYS_NAME_CELL)}

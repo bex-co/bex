@@ -30,7 +30,7 @@ import {
   SEARCH_SHORTCUTS,
 } from "./search-shortcuts";
 import { useRouterNavAvailable } from "./use-router-nav-available";
-import { useWorkspaceAdmin } from "@/features/api-keys/hooks/use-workspace-admin";
+import { useWorkspaceAdmin } from "@/features/capabilities/hooks/use-workspace-admin";
 import { useBlueprints } from "@/features/blueprints/hooks/use-blueprints";
 import { useBuildSourcesList } from "@/features/build-sources/hooks/use-build-sources-list";
 import { useDatabases } from "@/features/databases/hooks/use-databases";

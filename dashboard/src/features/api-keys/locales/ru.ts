@@ -1,11 +1,8 @@
 const ruApiKeys: Record<string, string> = {
   "apiKeys.title": "API-ключи",
   "apiKeys.description":
-    "Ключи API дают скриптам и агентам доступ к одной рабочей области в рамках роли создателя ключа. Вы можете управлять своими ключами во всех рабочих областях. Администраторы также могут просматривать и отзывать ключи всех участников текущей области.",
+    "Ключи API дают скриптам и агентам доступ к одной рабочей области в рамках роли создателя ключа. Вы можете управлять своими ключами во всех рабочих областях.",
   "apiKeys.cliGuide": "Настройте CLI.",
-  "apiKeys.scopeLabel": "Какие API-ключи показать",
-  "apiKeys.scopeOwn": "Ваши ключи",
-  "apiKeys.scopeAll": "Ключи всех участников",
   "apiKeys.colWorkspace": "Рабочая область",
   "apiKeys.chooseWorkspace": "Выберите рабочую область для этого ключа.",
   "apiKeys.permissionsWorkspace": "Разрешения для {workspace}.",
@@ -17,7 +14,6 @@ const ruApiKeys: Record<string, string> = {
   "apiKeys.colName": "Название",
   "apiKeys.colClientId": "ID клиента",
   "apiKeys.colCreated": "Создан",
-  "apiKeys.colCreatedBy": "Создал(а)",
   "apiKeys.colLastUsed": "Последнее использование",
   "apiKeys.neverUsed": "Никогда",
   "apiKeys.emptyTitle": "Нет API-ключей",
@@ -61,8 +57,6 @@ const ruApiKeys: Record<string, string> = {
   "apiKeys.revokeConfirmTitle": "Отозвать {name}?",
   "apiKeys.revokeConfirmBody":
     "Всё, что аутентифицируется с этим ключом, немедленно перестанет работать. Это действие нельзя отменить.",
-  "apiKeys.revokeConfirmBodyOther":
-    "Этот ключ создал(а) {creator}. Всё, что аутентифицируется с ним, немедленно перестанет работать. Это действие нельзя отменить.",
   "apiKeys.revokeCancel": "Отменить",
   "apiKeys.revokeSuccess": "{name} отозван",
   "apiKeys.revokeError": "Не удалось отозвать {name}",

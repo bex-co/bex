@@ -1,11 +1,8 @@
 const esApiKeys: Record<string, string> = {
   "apiKeys.title": "Claves de API",
   "apiKeys.description":
-    "Las claves de API permiten actuar a scripts y agentes en un espacio de trabajo según el rol de quien las creó. Puedes gestionar tus claves de todos tus espacios de trabajo. Los administradores también pueden ver y revocar las claves de todos los miembros del espacio actual.",
+    "Las claves de API permiten actuar a scripts y agentes en un espacio de trabajo según el rol de quien las creó. Puedes gestionar tus claves de todos tus espacios de trabajo.",
   "apiKeys.cliGuide": "Configura la CLI.",
-  "apiKeys.scopeLabel": "Qué claves de API mostrar",
-  "apiKeys.scopeOwn": "Tus claves",
-  "apiKeys.scopeAll": "Claves de todos los miembros",
   "apiKeys.colWorkspace": "Espacio de trabajo",
   "apiKeys.chooseWorkspace": "Elige un espacio de trabajo para esta clave.",
   "apiKeys.permissionsWorkspace": "Permisos para {workspace}.",
@@ -17,7 +14,6 @@ const esApiKeys: Record<string, string> = {
   "apiKeys.colName": "Nombre",
   "apiKeys.colClientId": "ID de cliente",
   "apiKeys.colCreated": "Creada",
-  "apiKeys.colCreatedBy": "Creada por",
   "apiKeys.colLastUsed": "Último uso",
   "apiKeys.neverUsed": "Nunca",
   "apiKeys.emptyTitle": "No hay claves de API",
@@ -61,8 +57,6 @@ const esApiKeys: Record<string, string> = {
   "apiKeys.revokeConfirmTitle": "¿Revocar {name}?",
   "apiKeys.revokeConfirmBody":
     "Todo lo que se autentique con esta clave dejará de funcionar de inmediato. Esta acción no se puede deshacer.",
-  "apiKeys.revokeConfirmBodyOther":
-    "{creator} creó esta clave. Todo lo que se autentique con ella dejará de funcionar de inmediato. Esta acción no se puede deshacer.",
   "apiKeys.revokeCancel": "Cancelar",
   "apiKeys.revokeSuccess": "{name} revocada",
   "apiKeys.revokeError": "No se pudo revocar {name}",

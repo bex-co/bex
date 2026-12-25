@@ -1,62 +1,40 @@
-/*
-Copyright 2026.
-
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
-*/
-
 package apikeys
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 )
 
-// TestListAPIKeysAuthorizesBeforeFlagValidation pins the w36/m836 t004
-// invariant for the api-key list: resource authorization precedes query-param
-// validation, so a caller who may not list gets 403 even when ?allMembers is
-// malformed — never 400. Only REST can express a malformed flag (GraphQL and
-// MCP type it as boolean), so only REST is pinned here.
-func TestListAPIKeysAuthorizesBeforeFlagValidation(t *testing.T) {
-	svc, _, _ := scopedService(roleChecker{"admin": "admin"})
+// The list takes no flag that widens it. A client that still sends the retired
+// allMembers gets what any query parameter this bex route does not declare
+// gets: it is ignored, so an Admin reads their own keys, and a caller outside
+// the workspace is still refused.
+func TestARetiredAllMembersFlagWidensNothing(t *testing.T) {
+	svc, _, _ := scopedService(roleChecker{"boss": "admin", "dev": "developer"})
+	own, err := svc.CreateAPIKey(asPerson("boss"), "", "mine", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.CreateAPIKey(asPerson("dev"), "", "theirs", nil); err != nil {
+		t.Fatal(err)
+	}
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
-	serve := func(ctx string, target string) int {
+	serve := func(subject, query string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
-		var ctxVal = asPerson(ctx)
-		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil).WithContext(ctxVal))
-		return rec.Code
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/api-keys?ownerId=tea-a"+query, nil).WithContext(asPerson(subject)))
+		return rec
 	}
-
-	// An outsider (no membership in tea-a) is refused before the flag is
-	// judged, whatever it holds.
-	for _, raw := range []string{"", "true", "false", "yes", "1x", "maybe"} {
-		if code := serve("stranger", "/v1/api-keys?allMembers="+raw); code != http.StatusForbidden {
-			t.Errorf("outsider allMembers=%q => %d, want 403", raw, code)
+	for _, query := range []string{"", "&allMembers=true", "&allMembers=maybe", "&bogus=1"} {
+		var listed []APIKey
+		if rec := serve("boss", query); rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &listed) != nil ||
+			len(listed) != 1 || listed[0].ID != own.ID {
+			t.Errorf("an Admin's list with %q = %d %s, want only their own key", query, rec.Code, rec.Body)
 		}
-	}
-
-	// An authorized caller still gets 400 for a malformed flag without hitting
-	// the key store (even if APIKeys is unavailable), and 200 for a good one.
-	savedStore := svc.APIKeys
-	svc.APIKeys = nil
-	for _, bad := range []string{"yes", "1x", "maybe"} {
-		if code := serve("admin", "/v1/api-keys?allMembers="+bad); code != http.StatusBadRequest {
-			t.Errorf("admin allMembers=%q (nil store) => %d, want 400", bad, code)
+		if rec := serve("stranger", query); rec.Code != http.StatusForbidden {
+			t.Errorf("an outsider's list with %q = %d, want 403", query, rec.Code)
 		}
-	}
-	svc.APIKeys = savedStore
-	if code := serve("admin", "/v1/api-keys?allMembers=true"); code != http.StatusOK {
-		t.Errorf("admin allMembers=true => %d, want 200", code)
 	}
 }

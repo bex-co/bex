@@ -61,9 +61,9 @@ describe("useUpdateApiKeyPermissions (w9/m496)", () => {
 
   it("surfaces the server's refusal in its own words and resolves false", async () => {
     const refusal = codedGraphQLError(
-      "api_key_permissions_editor_forbidden",
+      "api_key_permission_above_role",
       {},
-      "only the key's creator or a workspace Admin may change its permissions",
+      "the key creator's member role does not allow Services at Write; it needs Developer",
     );
     const mutate = vi.fn().mockRejectedValue(refusal);
     mockUseMutation.mockReturnValue([mutate]);
@@ -79,7 +79,7 @@ describe("useUpdateApiKeyPermissions (w9/m496)", () => {
     expect(ok).toBe(false);
     // The server's sentence, capitalized for display.
     expect(toastError).toHaveBeenCalledWith(
-      "Only the key's creator or a workspace Admin may change its permissions",
+      "The key creator's member role does not allow Services at Write; it needs Developer",
     );
   });
 

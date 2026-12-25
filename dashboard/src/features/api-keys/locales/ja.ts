@@ -1,11 +1,8 @@
 const jaApiKeys: Record<string, string> = {
   "apiKeys.title": "API キー",
   "apiKeys.description":
-    "API キーを使うスクリプトやエージェントは、作成者のロールの範囲内で 1 つのワークスペースにアクセスできます。自分で作成したキーはワークスペースをまたいで管理できます。管理者は現在のワークスペースの全メンバーのキーを表示、失効できます。",
+    "API キーを使うスクリプトやエージェントは、作成者のロールの範囲内で 1 つのワークスペースにアクセスできます。自分で作成したキーはワークスペースをまたいで管理できます。",
   "apiKeys.cliGuide": "CLI をセットアップする。",
-  "apiKeys.scopeLabel": "表示する API キー",
-  "apiKeys.scopeOwn": "自分のキー",
-  "apiKeys.scopeAll": "全メンバーのキー",
   "apiKeys.colWorkspace": "ワークスペース",
   "apiKeys.chooseWorkspace":
     "このキーを使用するワークスペースを選択してください。",
@@ -18,7 +15,6 @@ const jaApiKeys: Record<string, string> = {
   "apiKeys.colName": "名前",
   "apiKeys.colClientId": "クライアント ID",
   "apiKeys.colCreated": "作成日時",
-  "apiKeys.colCreatedBy": "作成者",
   "apiKeys.colLastUsed": "最終使用",
   "apiKeys.neverUsed": "未使用",
   "apiKeys.emptyTitle": "API キーはありません",
@@ -64,8 +60,6 @@ const jaApiKeys: Record<string, string> = {
   "apiKeys.revokeConfirmTitle": "{name} を失効しますか？",
   "apiKeys.revokeConfirmBody":
     "このキーで認証しているものはすべて、直ちに動作しなくなります。この操作は元に戻せません。",
-  "apiKeys.revokeConfirmBodyOther":
-    "このキーは {creator} が作成しました。このキーで認証しているものはすべて、直ちに動作しなくなります。この操作は元に戻せません。",
   "apiKeys.revokeCancel": "キャンセル",
   "apiKeys.revokeSuccess": "{name} を失効しました",
   "apiKeys.revokeError": "{name} を失効できませんでした",

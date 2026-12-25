@@ -667,7 +667,7 @@ func TestMCPArgumentsStateWhatTheyReach(t *testing.T) {
 // reports there are none (w34-routine/607).
 func TestMCPReadsStateWhatTheirAnswerLeavesOut(t *testing.T) {
 	requireDescriptionsState(t, map[string][]string{
-		"list_api_keys":        {"a call made with one answers an empty list unless allMembers is set"},
+		"list_api_keys":        {"a call made with one answers an empty list", "No role lists another member's keys"},
 		"get_workspace_limits": {"freeUsed and freeLimit count Free Postgres and Free Key Value datastores", "on services both always read 0"},
 	})
 }

@@ -7,27 +7,12 @@ const enApiKeys: Record<string, TranslationEntry> = {
   },
   "apiKeys.description": {
     message:
-      "API keys let scripts and agents act within one workspace and the creator’s role. You can manage the keys you created across workspaces. Admins can also view and revoke every member’s keys in the current workspace.",
-    description:
-      "API Keys card description covering personal and workspace-admin access",
+      "API keys let scripts and agents act within one workspace and the creator’s role. You can manage the keys you created across workspaces.",
+    description: "API Keys card description",
   },
   "apiKeys.cliGuide": {
     message: "Set up the CLI.",
     description: "Link from the API Keys card to the bex CLI setup guide",
-  },
-  "apiKeys.scopeLabel": {
-    message: "Which API keys to show",
-    description:
-      "Accessible name of an Admin's switch between their own API keys and every member's (w9/m539)",
-  },
-  "apiKeys.scopeOwn": {
-    message: "Your keys",
-    description: "API Keys switch option: the keys the caller created",
-  },
-  "apiKeys.scopeAll": {
-    message: "All members' keys",
-    description:
-      "API Keys switch option, an Admin's only: every member's keys in the workspace",
   },
   "apiKeys.colWorkspace": {
     message: "Workspace",
@@ -73,11 +58,6 @@ const enApiKeys: Record<string, TranslationEntry> = {
   "apiKeys.colCreated": {
     message: "Created",
     description: "API Keys table column header",
-  },
-  "apiKeys.colCreatedBy": {
-    message: "Created by",
-    description:
-      "API Keys table: read to screen readers before the creator of each key in an Admin's every-member view — who minted the key",
   },
   "apiKeys.colLastUsed": {
     message: "Last used",
@@ -242,12 +222,6 @@ const enApiKeys: Record<string, TranslationEntry> = {
     message:
       "Anything authenticating with this key will stop working immediately. This can't be undone.",
     description: "Revoke-confirmation dialog body",
-  },
-  "apiKeys.revokeConfirmBodyOther": {
-    message:
-      "{creator} created this key. Anything authenticating with it will stop working immediately. This can't be undone.",
-    description:
-      "Revoke-confirmation dialog body for another member's key in an Admin's every-member view; {creator} is who created it",
   },
   "apiKeys.revokeCancel": {
     message: "Cancel",

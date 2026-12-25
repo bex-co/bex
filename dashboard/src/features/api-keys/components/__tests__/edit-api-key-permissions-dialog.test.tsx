@@ -31,7 +31,6 @@ const entry: ApiKeyView = {
   workspaceId: "tea-other",
   workspaceName: "Workspace Other",
   createdAt: null,
-  createdBy: null,
   lastUsedAt: null,
   permissions: {
     all: false,
@@ -140,8 +139,8 @@ describe("EditApiKeyPermissionsDialog — the gear on a key's row (w9/m496)", ()
   });
 
   it("a refused save keeps the editor open with the user's choice", async () => {
-    // The hook toasts the server's refusal (api_key_permissions_editor_forbidden,
-    // api_key_permission_above_role) and resolves false.
+    // The hook toasts the server's refusal (api_key_permission_above_role) and
+    // resolves false.
     update.mockResolvedValue(false);
     const user = userEvent.setup();
     const dialog = await openEditor(user);

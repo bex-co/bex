@@ -1,11 +1,8 @@
 const deApiKeys: Record<string, string> = {
   "apiKeys.title": "API-Schlüssel",
   "apiKeys.description":
-    "API-Schlüssel geben Skripten und Agents Zugriff auf einen Workspace im Rahmen der Rolle der Person, die den Schlüssel erstellt hat. Du kannst deine Schlüssel workspaceübergreifend verwalten. Admins können im aktuellen Workspace auch die Schlüssel aller Mitglieder ansehen und widerrufen.",
+    "API-Schlüssel geben Skripten und Agents Zugriff auf einen Workspace im Rahmen der Rolle der Person, die den Schlüssel erstellt hat. Du kannst deine Schlüssel workspaceübergreifend verwalten.",
   "apiKeys.cliGuide": "Die CLI einrichten.",
-  "apiKeys.scopeLabel": "Welche API-Schlüssel angezeigt werden",
-  "apiKeys.scopeOwn": "Deine Schlüssel",
-  "apiKeys.scopeAll": "Schlüssel aller Mitglieder",
   "apiKeys.colWorkspace": "Workspace",
   "apiKeys.chooseWorkspace": "Wähle einen Workspace für diesen Schlüssel.",
   "apiKeys.permissionsWorkspace": "Berechtigungen für {workspace}.",
@@ -17,7 +14,6 @@ const deApiKeys: Record<string, string> = {
   "apiKeys.colName": "Name",
   "apiKeys.colClientId": "Client-ID",
   "apiKeys.colCreated": "Erstellt",
-  "apiKeys.colCreatedBy": "Erstellt von",
   "apiKeys.colLastUsed": "Zuletzt verwendet",
   "apiKeys.neverUsed": "Nie",
   "apiKeys.emptyTitle": "Keine API-Schlüssel",
@@ -63,8 +59,6 @@ const deApiKeys: Record<string, string> = {
   "apiKeys.revokeConfirmTitle": "{name} widerrufen?",
   "apiKeys.revokeConfirmBody":
     "Alles, was sich mit diesem Schlüssel authentifiziert, funktioniert sofort nicht mehr. Das lässt sich nicht rückgängig machen.",
-  "apiKeys.revokeConfirmBodyOther":
-    "{creator} hat diesen Schlüssel erstellt. Alles, was sich mit ihm authentifiziert, funktioniert sofort nicht mehr. Das lässt sich nicht rückgängig machen.",
   "apiKeys.revokeCancel": "Abbrechen",
   "apiKeys.revokeSuccess": "{name} widerrufen",
   "apiKeys.revokeError": "{name} konnte nicht widerrufen werden",

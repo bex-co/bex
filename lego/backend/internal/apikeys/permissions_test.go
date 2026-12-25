@@ -134,7 +134,7 @@ func TestMintRecordsTheChosenGrantAndListsIt(t *testing.T) {
 	if !slices.Equal(binder.grants[key.ID].Entries(), want) {
 		t.Fatalf("recorded grant = %v", binder.grants[key.ID].Entries())
 	}
-	listed, err := svc.ListAPIKeys(ctx, "", false)
+	listed, err := svc.ListAPIKeys(ctx, "")
 	if err != nil || len(listed) != 1 || !slices.Equal(listed[0].Permissions.Entries(), want) {
 		t.Fatalf("listed = %+v (%v)", listed, err)
 	}
@@ -149,7 +149,7 @@ func TestMintWithoutPermissionsIsAll(t *testing.T) {
 	if !key.Permissions.All || binder.setCalls != 0 {
 		t.Fatalf("an unnamed grant = %+v with %d writes, want All and none", key.Permissions, binder.setCalls)
 	}
-	listed, _ := svc.ListAPIKeys(asPerson("dev"), "", false)
+	listed, _ := svc.ListAPIKeys(asPerson("dev"), "")
 	if len(listed) != 1 || !listed[0].Permissions.All {
 		t.Fatalf("listed = %+v, want All", listed)
 	}
@@ -253,11 +253,11 @@ func TestEditNarrowsAndWidensWithinTheCreatorsRole(t *testing.T) {
 	}
 
 	// Only the creator edits it, as Render's gear is on their own Account
-	// Settings (w9/m539): an Admin is refused with the editor code, another
-	// Developer with the 403 any other member's key answers.
+	// Settings: an Admin finds no such key, and another Developer is refused
+	// it as they are an unknown one.
 	for _, grant := range []*core.KeyGrant{grantEntries("services:read"), grantEntries("workspaces:read_write")} {
-		if _, err := svc.UpdateAPIKeyPermissions(asPerson("boss"), "", key.ID, *grant); codeOf(err) != KeyEditorForbiddenCode {
-			t.Fatalf("Admin edits a Developer's key to %v = %v, want %s", grant.Entries(), err, KeyEditorForbiddenCode)
+		if _, err := svc.UpdateAPIKeyPermissions(asPerson("boss"), "", key.ID, *grant); !errors.Is(err, core.ErrNotFound) {
+			t.Fatalf("Admin edits a Developer's key to %v = %v, want not found", grant.Entries(), err)
 		}
 	}
 	if _, err := svc.UpdateAPIKeyPermissions(asPerson("dev2"), "", key.ID, *grantEntries()); !errors.Is(err, core.ErrForbidden) {

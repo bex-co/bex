@@ -53,7 +53,7 @@ func (s *Service) ListAccountAPIKeys(ctx context.Context) ([]accountAPIKey, erro
 		return nil, core.ErrAPIKeysUnavailable
 	}
 	if s.Binding == nil {
-		keys, err := s.ListAPIKeys(ctx, "", false)
+		keys, err := s.ListAPIKeys(ctx, "")
 		if err != nil {
 			return nil, err
 		}

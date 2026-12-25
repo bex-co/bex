@@ -19,7 +19,6 @@ package apikeys
 import (
 	"fmt"
 	"net/http"
-	"strconv"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
@@ -47,28 +46,9 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		}
 		core.WriteJSON(w, http.StatusCreated, key)
 	})
-	// The caller's own keys; ?allMembers=true is an Admin's view of every
-	// key in the workspace (w9/m539).
+	// The caller's own keys, whatever their role (I10).
 	mux.HandleFunc("GET /v1/api-keys", func(w http.ResponseWriter, r *http.Request) {
-		q := r.URL.Query()
-		// Authorize before judging the flag (w36/m836 t004): a caller who
-		// may not list is refused 403 even when allMembers is malformed —
-		// never 400. Check relOwnKeys directly on parse failure so an
-		// authorized caller gets 400 without hitting Hydra or Postgres just
-		// to discard the list.
-		allMembers := false
-		if raw := q.Get("allMembers"); raw != "" {
-			var err error
-			if allMembers, err = strconv.ParseBool(raw); err != nil {
-				if authErr := s.AuthorizeAs(core.WithWorkspace(r.Context(), q.Get("ownerId")), "apikeys.ListAPIKeys", relOwnKeys); authErr != nil {
-					core.WriteErr(w, authErr)
-					return
-				}
-				core.WriteErr(w, fmt.Errorf("%w: allMembers must be true or false", core.ErrBadRequest))
-				return
-			}
-		}
-		keys, err := s.ListAPIKeys(r.Context(), q.Get("ownerId"), allMembers)
+		keys, err := s.ListAPIKeys(r.Context(), r.URL.Query().Get("ownerId"))
 		if err != nil {
 			core.WriteErr(w, err)
 			return
@@ -95,9 +75,8 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			core.WriteBadRequestBody(w, err)
 			return
 		}
-		// Authorize before judging the body's permissions presence, like
-		// the list's allMembers flag above: an unauthorized caller reads
-		// the authz refusal, never the field's 400.
+		// Authorize before judging the body's permissions presence: an
+		// unauthorized caller reads the authz refusal, never the field's 400.
 		ctx, err := s.authorizeUpdateAPIKeyPermissions(r.Context(), r.URL.Query().Get("ownerId"), r.PathValue("id"))
 		if err != nil {
 			core.WriteErr(w, err)

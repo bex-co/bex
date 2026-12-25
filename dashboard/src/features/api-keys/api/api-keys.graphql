@@ -7,36 +7,15 @@
 #
 # `key` and `secret` exist only in the create mutation's response, exactly
 # once, matching Render's "shown only at creation" API-key UX. The list query
-# never requests either (the server resolves them empty for `apiKeys` anyway,
-# but the dashboard doesn't even ask).
+# has neither.
 
-# ownerId names the workspace targeted by a workspace list or write. The
-# personal inventory reads the caller's workspace bindings directly.
+# ownerId names the workspace a write targets. The list is the keys the caller
+# created, across their workspaces, as on Render's Account Settings: no role
+# reads another member's keys (w9/137).
 #
 # permissions (w9/m496): what the key may do, as Render's scoped keys carry.
 # `all` is every permission its creator's role allows (and follows the role);
 # otherwise exactly `grants`, each a catalog permission at one of its levels.
-#
-# allMembers (w9/m539): the list is the caller's own keys, as on Render's
-# Account Settings; `true` is a workspace Admin's view of every member's keys
-# (403 for any other role).
-query ApiKeys($ownerId: String, $allMembers: Boolean) {
-  apiKeys(ownerId: $ownerId, allMembers: $allMembers) {
-    id
-    name
-    createdAt
-    createdBy
-    lastUsedAt
-    permissions {
-      all
-      grants {
-        permission
-        level
-      }
-    }
-  }
-}
-
 query AccountApiKeys {
   accountApiKeys {
     workspaceId
@@ -45,7 +24,6 @@ query AccountApiKeys {
       id
       name
       createdAt
-      createdBy
       lastUsedAt
       permissions {
         all
@@ -74,8 +52,7 @@ mutation CreateApiKey(
 }
 
 # The gear on a key's row (Render: "Change your key's permissions, then click
-# Save changes"). Only the key's creator may change it (anyone else gets 403,
-# an Admin 403 api_key_permissions_editor_forbidden), and never past their
+# Save changes"). Only the key's creator may change it, and never past their
 # role (403 api_key_permission_above_role).
 mutation UpdateApiKeyPermissions(
   $id: String!

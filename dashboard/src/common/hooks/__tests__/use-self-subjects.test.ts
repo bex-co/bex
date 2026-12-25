@@ -20,7 +20,7 @@ const roster = {
 describe("useSelfSubjects (w9/m1017)", () => {
   beforeEach(() => query.mockReset());
 
-  it("recognizes the caller's own keys by the usr- id a key's createdBy now carries", () => {
+  it("recognizes the caller by the usr- id a resource's createdBy carries", () => {
     query.mockReturnValue({ data: roster, loading: false });
     const { result } = renderHook(() => useSelfSubjects());
     expect(result.current.subjects.has("usr-ada")).toBe(true);
