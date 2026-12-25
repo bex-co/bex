@@ -76,24 +76,44 @@ done
 # The slug charset excludes '.' deliberately: no real ADR slug contains one,
 # and a looser class swallows prose ellipses like `docs/ADR047-...md` (a real
 # hit the first run produced) and reports them as broken references.
-scan_filters=(--include='*.md' --include='*.go' --include='*.sh'
-  --include='*.yaml' --include='*.yml' --include='*.ts' --include='*.tsx'
-  --exclude-dir=node_modules --exclude-dir=.git --exclude-dir=vendor
-  --exclude-dir=dist --exclude-dir=bin
+scan_filters=('*.md' '*.go' '*.sh' '*.yaml' '*.yml' '*.ts' '*.tsx'
   # The self-test builds fixture registries whose ADR names deliberately do not
   # exist; scanning it would report its own fixtures as dangling references.
-  --exclude=adr-registry-validate.test.sh)
+  ':(exclude,glob)**/adr-registry-validate.test.sh')
+
+# In a git work tree, read the files git knows: tracked, plus untracked and not
+# ignored. Ignored paths hold dependencies, build output and whole checkouts of
+# old revisions (.claude/worktrees/), whose references are not this tree's.
+# That takes two passes, because --untracked skips a tracked file that an ignore
+# rule matches. Anywhere else (the self-test's plain fixture directories), read
+# every file.
+scan_modes=(--no-index)
+if [ "$(git -C "$SCAN_ROOT" rev-parse --is-inside-work-tree 2>/dev/null)" = true ]; then
+  scan_modes=(--no-untracked --untracked)
+fi
+
+# scan <git grep option…> — print the matches, some of them twice. Fails only
+# when git does, not when nothing matches.
+scan() {
+  local mode
+  for mode in "${scan_modes[@]}"; do
+    git -C "$SCAN_ROOT" grep "$mode" --no-color "$@" -- "${scan_filters[@]}" || [ $? -eq 1 ] || return
+  done
+}
 
 # Another repository's ADRs live under its own docs/adrs/ (bex-desktop's
 # ADR002, cited as a cross-repo contract); this repo's are directly in docs/,
 # so an `adrs/`-prefixed name is never a reference to this registry.
-refs="$(grep -rhoE "${scan_filters[@]}" '(adrs/)?ADR[0-9]{3}-[A-Za-z0-9-]+\.md' "$SCAN_ROOT" 2>/dev/null |
-  grep -v '^adrs/' | LC_ALL=C sort -u || true)"
+if ! hits="$(scan -hoE '(adrs/)?ADR[0-9]{3}-[A-Za-z0-9-]+\.md')"; then
+  echo "FAIL: could not scan $SCAN_ROOT for ADR references" >&2
+  exit 1
+fi
+refs="$(grep -v '^adrs/' <<<"$hits" | LC_ALL=C sort -u || true)"
 
 for ref in $refs; do
   if [ ! -f "$ADR_DIR/$ref" ]; then
     echo "FAIL: dangling ADR reference: $ref (no such file in $ADR_DIR/)" >&2
-    grep -rnF "${scan_filters[@]}" "$ref" "$SCAN_ROOT" 2>/dev/null | head -5 |
+    scan -nF "$ref" 2>/dev/null | LC_ALL=C sort -u | head -5 |
       sed 's/^/        /' >&2 || true
     fail=1
   fi

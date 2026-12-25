@@ -79,6 +79,27 @@ fixture "$crossrepo"
 printf 'contract: https://github.com/bex-co/bex-desktop/blob/main/docs/adrs/ADR002-cli-command.md\n' >>"$crossrepo/docs/ADR001-first.md"
 assert "cross-repo docs/adrs reference is green" 0 "$crossrepo"
 
+# --- in a git work tree, only what git does not ignore is read ------------
+# An ignored directory can hold a whole checkout of an old revision, whose
+# references are not this tree's. A new file counts before it is committed.
+ignored="$tmp/ignored"
+fixture "$ignored"
+git init -q "$ignored"
+printf 'old-checkout/\n' >"$ignored/.gitignore"
+mkdir "$ignored/old-checkout"
+printf 'see [ADR404](ADR404-missing.md)\n' >"$ignored/old-checkout/notes.md"
+assert "dangling reference in an ignored file is green" 0 "$ignored"
+
+untracked="$tmp/untracked"
+cp -R "$ignored" "$untracked"
+cp "$untracked/old-checkout/notes.md" "$untracked/notes.md"
+assert "dangling reference in an untracked file is red" 1 "$untracked" "notes.md:1:see [ADR404]"
+
+tracked="$tmp/tracked"
+cp -R "$ignored" "$tracked"
+git -C "$tracked" add -f old-checkout/notes.md
+assert "dangling reference in a tracked file an ignore rule matches is red" 1 "$tracked" "old-checkout/notes.md:1:see [ADR404]"
+
 # --- each red case must fail for its OWN reason ---------------------------
 # The needle assertions prove each message is specific; this additionally pins
 # that the duplicate fixture emits exactly one FAIL class, so a bug in one

@@ -229,7 +229,7 @@ Completed: **m7 → (m10 ∥ m11) → m13 → m12.** m7 gates m12 (invites need 
 - [x] **871** — **DONE 2026-12-23** — [The ship gate's Go lint misses a function that grows past the complexity limit](done/871.md) (~45m; minor; CI only) ← `236cf96393`, 2026-12-23.
 - [x] **872** — **DONE 2026-12-25** — [Live logs reopened after a pause or an error show the request lines of the gap, or say what is missing](done/872.md) (~1h; minor) ← `/recap-fix-by-the-way`, 2026-12-25.
 - [x] **873** — **DONE 2026-12-25** — [A log store that hangs answers "logs are unavailable", not "narrow the range"](done/873.md) (~1h; minor) ← `/recap-fix-by-the-way`, 2026-12-25.
-- [ ] **874** — [The ADR registry check reads only this repository's files, not what git ignores](874.md) (~30m; minor) ← `/recap-fix-by-the-way`, 2026-12-25.
+- [x] **874** — **DONE 2026-12-25** — [The ADR registry check reads only this repository's files, not what git ignores](done/874.md) (~30m; minor) ← `/recap-fix-by-the-way`, 2026-12-25.
 - [ ] **875** — [A live tail the server ended says "reconnecting…" and never reconnects](875.md) (~1h; minor) ← w4/872's worker, 2026-12-25.
 - [x] **861** — **DONE 2026-12-23** — [bex.co's MCP page says Zed cannot connect and VS Code needs an API key, after both got OAuth client ids](done/861.md) (~45m; minor; docs) ← w4/m629/t003, 2026-12-22.
 - [x] **863** — **DONE 2026-12-23** — [A bex.co docs page answers `Accept: text/markdown` with its markdown, as Render's docs do](done/863.md) (~45m; minor; parity) ← w4/m629/t008, 2026-12-23.
