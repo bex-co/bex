@@ -1655,6 +1655,15 @@ class RoutineTest(RemoteFixture):
         self.assertIn("budget of 1", reply["reason"])
         self.assertAlmostEqual(reply["next_in"], 86400, delta=60)
 
+    def test_a_zero_budget_spends_no_runs_and_never_frees_up(self) -> None:
+        # Budget: 0 pauses every routine by configuration, with no run ever
+        # recorded: the reply still answers, and nothing ages out to free it.
+        self.schedule("| cli-qa | /qa-find-bugs-cli w2 | 1m |\n", budget="Budget: 0 runs/day\n\n")
+        reply = self.due()
+        self.assertIsNone(reply["due"])
+        self.assertIn("budget of 0", reply["reason"])
+        self.assertIsNone(reply["next_in"])
+
     def test_rejects_an_unknown_when(self) -> None:
         self.schedule("| cli-dead-code | /rt-remove-dead-code go | 1d | sometimes |\n")
         self.assertIn("when must be changed or always", " ".join(self.due()["problems"]))
