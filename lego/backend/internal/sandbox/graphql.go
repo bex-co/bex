@@ -26,6 +26,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/gqlutil"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/types/datacenters"
 )
 
@@ -217,7 +218,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 					return nil, err
 				}
 				// REST's order: newest first, which a page keeps.
-				page, err := gqlutil.PageInOrder(p, core.ZeroRefused, out, func(b Sandbox) string { return b.ID })
+				page, err := gqlutil.PageInOrder(p, core.ZeroRefused, out, func(b Sandbox) string { return b.ID }, ids.Sandbox)
 				if err != nil {
 					return nil, err
 				}

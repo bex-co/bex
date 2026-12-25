@@ -305,8 +305,14 @@ func TestPostgresListPaginationAcrossRESTAndGraphQL(t *testing.T) {
 	if got := gqlIDs(`{ databases(cursor: "pg-06", limit: 7) { id } }`); !slices.Equal(got, wantIDs[7:14]) {
 		t.Fatalf("second GraphQL page = %v, want %v", got, wantIDs[7:14])
 	}
-	if got := gqlIDs(`{ databases(cursor: "does-not-exist", limit: 7) { id } }`); len(got) != 0 {
-		t.Fatalf("unknown GraphQL cursor = %v, want empty page", got)
+	// A deleted instance's id pages as the empty tail; a cursor that names
+	// no instance and is no id of one the list could not have issued (w6/392).
+	if got := gqlIDs(`{ databases(cursor: "dpg-d0000000000000000000", limit: 7) { id } }`); len(got) != 0 {
+		t.Fatalf("a deleted instance's GraphQL cursor = %v, want empty page", got)
+	}
+	res := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: `{ databases(cursor: "does-not-exist", limit: 7) { id } }`})
+	if len(res.Errors) != 1 || res.Errors[0].Message != `invalid cursor: "does-not-exist"` {
+		t.Fatalf("unknown GraphQL cursor = %v, want invalid cursor", res.Errors)
 	}
 }
 

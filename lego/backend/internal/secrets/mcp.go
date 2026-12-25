@@ -212,7 +212,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		if err != nil {
 			return nil, envVarsResult{}, err
 		}
-		vars, a, err := s.listEnvVarsPageFetched(sctx, a, storeName, in.Cursor, limit, true)
+		vars, a, err := s.listEnvVarsPageFetched(sctx, a, storeName, in.Cursor, limit, true, true)
 		if err != nil {
 			return nil, envVarsResult{}, err
 		}
@@ -380,7 +380,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		if err != nil {
 			return nil, secretFilesResult{}, err
 		}
-		files, err := s.listSecretFilesPageFetched(sctx, storeName, in.Cursor, limit)
+		files, err := s.listSecretFilesPageFetched(sctx, storeName, in.Cursor, limit, true)
 		if err != nil {
 			return nil, secretFilesResult{}, err
 		}

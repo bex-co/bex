@@ -32,6 +32,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/gqlutil"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/mcputil"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -734,7 +735,7 @@ func (s *Service) diskGQLQueryFields() graphql.Fields {
 				disks = core.Filter(disks, func(d DiskView) bool {
 					return (len(diskIDs) == 0 || slices.Contains(diskIDs, d.ID)) && f.Keep(d.Name, d.CreatedAt, d.UpdatedAt)
 				})
-				return gqlutil.PageByID(p, core.ZeroEveryRow, disks, func(d DiskView) string { return d.ID })
+				return gqlutil.PageByID(p, core.ZeroEveryRow, disks, func(d DiskView) string { return d.ID }, ids.Disk)
 			},
 		},
 		"disk": &graphql.Field{

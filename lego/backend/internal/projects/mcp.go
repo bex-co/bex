@@ -25,6 +25,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/mcputil"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
@@ -165,7 +166,7 @@ func (s *Service) listProjectsText(ctx context.Context, in listProjectsArgs) (st
 	if err != nil {
 		return "", err
 	}
-	if err := core.CheckCursorShape(in.Cursor); err != nil {
+	if err := core.CheckBareCursor(in.Cursor, nil, ids.Project); err != nil {
 		return "", err
 	}
 	limit, limitSet, err := core.ZeroEveryRow.OptionalPageLimit(in.Limit)

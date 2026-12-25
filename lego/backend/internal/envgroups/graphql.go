@@ -304,7 +304,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 						groups[i] = withheld(groups[i])
 					}
 				}
-				return gqlutil.PageByID(p, core.ZeroEveryRow, groups, func(group EnvGroupView) string { return group.ID })
+				return gqlutil.PageByID(p, core.ZeroEveryRow, groups, func(group EnvGroupView) string { return group.ID }, id.EnvGroup)
 			},
 		},
 		"envGroup": gqlutil.IDVerb(envGroupGQLType, func(ctx context.Context, id string) (EnvGroupView, error) {

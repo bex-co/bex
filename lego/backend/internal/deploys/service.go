@@ -576,8 +576,8 @@ type ListFilter struct {
 // empty list as if no deploy had it (w37/m978).
 func FilterOf(statuses []string, createdBefore, createdAfter, updatedBefore, updatedAfter, finishedBefore, finishedAfter *string, cursor string, limit int) (ListFilter, error) {
 	// A cursor no list issued is judged before the status and the limit, as
-	// REST's gate judges it (w6/m1165).
-	if err := core.CheckCursorShape(cursor); err != nil {
+	// REST's gate judges it (w6/m1165): a deploy's cursor is its dep- id.
+	if err := core.CheckBareCursor(cursor, nil, ids.Deploy); err != nil {
 		return ListFilter{}, err
 	}
 	if err := core.ZeroFirstThousand.CheckPageLimit(limit); err != nil {

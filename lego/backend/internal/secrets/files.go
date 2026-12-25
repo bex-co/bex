@@ -114,13 +114,14 @@ func (s *Service) ListSecretFilesPage(ctx context.Context, service, after string
 	if err != nil {
 		return nil, err
 	}
-	return s.listSecretFilesPageFetched(sctx, storeName, after, limit)
+	return s.listSecretFilesPageFetched(sctx, storeName, after, limit, false)
 }
 
 // listSecretFilesPageFetched is ListSecretFilesPage for a caller the adapter
 // already authorized (authorizeEnvPage): it reads the names without another
-// audit row, exactly as ListSecretFiles would past its own check.
-func (s *Service) listSecretFilesPageFetched(ctx context.Context, storeName, after string, limit int) ([]SecretFileName, error) {
+// audit row, exactly as ListSecretFiles would past its own check. bare is
+// listEnvVarsPageFetched's: a GraphQL or MCP caller's cursor must name a file.
+func (s *Service) listSecretFilesPageFetched(ctx context.Context, storeName, after string, limit int, bare bool) ([]SecretFileName, error) {
 	files, err := s.readMap(ctx, filesPath(storeName))
 	if err != nil {
 		return nil, err
@@ -130,7 +131,13 @@ func (s *Service) listSecretFilesPageFetched(ctx context.Context, storeName, aft
 		names = append(names, SecretFileName{Name: name})
 	}
 	sort.Slice(names, func(i, j int) bool { return names[i].Name < names[j].Name })
-	return applyPageLimits(names, after, limit, func(f SecretFileName) string { return f.Name })
+	byName := func(f SecretFileName) string { return f.Name }
+	if bare {
+		if err := core.CheckBareCursor(after, core.NamesRow(names, byName)); err != nil {
+			return nil, err
+		}
+	}
+	return applyPageLimits(names, after, limit, byName)
 }
 
 // ListSecretFilesWithContentPage is Render's GET .../secret-files page: its

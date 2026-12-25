@@ -33,6 +33,7 @@ import (
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -461,7 +462,7 @@ type Filter struct {
 // That is w3/m8's rule, "nothing accepted is ignored", applied to the time
 // bounds.
 func FilterOf(startTime, endTime, direction, cursor string, limit int) (Filter, error) {
-	if err := core.CheckCursorShape(cursor); err != nil {
+	if err := core.CheckBareCursor(cursor, nil, ids.Audit); err != nil {
 		return Filter{}, err
 	}
 	f := Filter{Direction: direction, Cursor: cursor, Limit: limit}

@@ -305,7 +305,7 @@ func (s *Service) ListExecutions(ctx context.Context, sandboxID, after string, l
 // sandbox.ListExecutions verb) so a denied caller reads the refusal, never
 // the limit's 400.
 func (s *Service) listExecutionsFetched(ctx context.Context, h historyTarget, after string, limit int) ([]ExecutionEnvelope, error) {
-	if err := core.CheckCursorShape(after); err != nil {
+	if err := core.CheckBareCursor(after, nil, ids.SandboxExecution); err != nil {
 		return nil, err
 	}
 	views, err := s.listExecutionViewsFetched(ctx, h, after, limit)

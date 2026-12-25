@@ -20,7 +20,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
+	"strings"
 	"testing"
+
+	"github.com/graphql-go/graphql"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
@@ -205,4 +210,39 @@ func TestBothSensitiveListsShareOnePagingPolicy(t *testing.T) {
 func pagingHarness(t *testing.T) (*Service, context.Context) {
 	t.Helper()
 	return newService(newFakeSecretStore(), sampleApp("web")), context.Background()
+}
+
+// TestBareCursorsNameARow is w6/392 through GraphQL and MCP, which page a
+// service's variables and files on the key or name the list handed them: one
+// that names a row pages, and one no row has is refused in REST's sentence,
+// as REST's gate refuses a cursor it did not issue. REST's verb, handed the
+// key its gate opened, still reads one whose row is gone as the empty tail.
+func TestBareCursorsNameARow(t *testing.T) {
+	svc, ctx := pagingHarness(t)
+	if _, err := svc.SetEnvVars(ctx, "web", []EnvVarView{{Key: "A", Value: "1"}, {Key: "B", Value: "2"}}); err != nil {
+		t.Fatal(err)
+	}
+	seedSecretFiles(t, svc, "web", "a.pem", "b.pem")
+	cs := mcpSession(t, svc)
+	for _, tc := range []struct{ field, tool, row string }{
+		{"envVars", "list_env_vars", "A"},
+		{"secretFiles", "list_secret_files", "a.pem"},
+	} {
+		page := func(cursor string) (any, error) {
+			return svc.GraphQLQuery()[tc.field].Resolve(graphql.ResolveParams{Context: ctx, Args: map[string]any{"serviceId": "web", "cursor": cursor}})
+		}
+		if got, err := page(tc.row); err != nil || reflect.ValueOf(got).Len() != 1 {
+			t.Errorf("%s after %q = %v, %v; want the one row after it", tc.field, tc.row, got, err)
+		}
+		if _, err := page("zzz"); err == nil || err.Error() != `invalid cursor: "zzz"` {
+			t.Errorf("%s after zzz: err = %v, want invalid cursor", tc.field, err)
+		}
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: tc.tool, Arguments: map[string]any{"serviceId": "web", "cursor": "zzz"}})
+		if err != nil || !res.IsError || !strings.Contains(mcpAuthzCallText(res, nil), `invalid cursor: \"zzz\"`) {
+			t.Errorf("%s after zzz = %s, want invalid cursor", tc.tool, mcpAuthzCallText(res, err))
+		}
+	}
+	if tail, err := svc.ListEnvVarsPage(ctx, "web", "GONE", 10); err != nil || len(tail) != 0 {
+		t.Errorf("REST env vars after a deleted key = %v, %v; want the empty tail", tail, err)
+	}
 }

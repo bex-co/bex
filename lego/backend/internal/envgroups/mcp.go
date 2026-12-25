@@ -23,6 +23,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/mcputil"
 )
 
@@ -175,7 +176,12 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		if err != nil {
 			return nil, listEnvGroupsResult{}, err
 		}
-		if err := core.CheckCursorShape(in.Cursor); err != nil {
+		groups, err := s.listEnvGroupsFilteredFetched(bound, filter)
+		if err != nil {
+			return nil, listEnvGroupsResult{}, err
+		}
+		byID := func(group EnvGroupView) string { return group.ID }
+		if err := core.CheckBareCursor(in.Cursor, core.NamesRow(groups, byID), id.EnvGroup); err != nil {
 			return nil, listEnvGroupsResult{}, err
 		}
 		limit, limitSet, err := core.ZeroEveryRow.OptionalPageLimit(in.Limit)
@@ -184,10 +190,6 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		}
 		if !limitSet {
 			limit = core.DefaultPageLimit
-		}
-		groups, err := s.listEnvGroupsFilteredFetched(bound, filter)
-		if err != nil {
-			return nil, listEnvGroupsResult{}, err
 		}
 		requested := in.Cursor != "" || limitSet
 		page, err := s.renderEnvGroups(ctx, pageEnvGroups(groups, in.Cursor, limit, requested))

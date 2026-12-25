@@ -218,6 +218,14 @@ func TestFilterOfIsTheOneTranslator(t *testing.T) {
 	if f.Direction != core.DirectionForward || f.Cursor != "aud-7" || f.Limit != 42 {
 		t.Errorf("filter = %+v, want direction/cursor/limit carried through", f)
 	}
+	// A cursor that is no entry's aud- id names no place in the trail, which
+	// the store would read as its empty end: refused as REST's gate refuses a
+	// cursor it did not issue (w6/392).
+	for _, cursor := range []string{"zzz", "srv-d0000000000000000000"} {
+		if _, err := FilterOf(start, end, "", cursor, 0); err == nil || err.Error() != `invalid cursor: "`+cursor+`"` {
+			t.Errorf("FilterOf cursor %q: err = %v, want invalid cursor", cursor, err)
+		}
+	}
 }
 
 // TestRESTListsOnlyRendersEventsUnlessAsked is w22/m903: Render's SDKs read

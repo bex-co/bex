@@ -21,8 +21,11 @@ import (
 	"crypto/subtle"
 	"encoding/base32"
 	"encoding/base64"
+	"slices"
 	"strings"
 	"time"
+
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 )
 
 // The SELF-CARRYING keyset cursor, shared by every list whose rows cannot be
@@ -118,10 +121,8 @@ func InvalidCursorError(cursor string) error {
 // CheckCursorShape refuses, in REST's sentence (InvalidCursorSentence), a
 // cursor no GraphQL or MCP list could have issued: one made of characters
 // none of their cursors has (an id's, a Secret key's, a domain name's and a
-// keyset's base64url), or longer than any. Those surfaces page on the row's
-// own cursor, which they hand the dashboard, the mobile app and agents bare,
-// so a value of the right characters naming no row still reads the empty
-// tail there (w6/m1165).
+// keyset's base64url), or longer than any (w6/m1165). A list that pages on
+// its rows' own cursors judges the rest with CheckBareCursor.
 func CheckCursorShape(cursor string) error {
 	if len(cursor) > 512 {
 		return InvalidCursorError(cursor)
@@ -134,6 +135,40 @@ func CheckCursorShape(cursor string) error {
 		}
 	}
 	return nil
+}
+
+// CheckBareCursor refuses, in REST's sentence, a cursor a GraphQL or MCP list
+// could not have issued (w6/392). Those surfaces hand the dashboard, the
+// mobile app and agents each row's own cursor bare (an id, an env var's key,
+// a file or domain name), so they take one that names a row the list holds
+// (named; nil for a list paged in its store) or is an id of a kind its rows
+// carry, by its prefix, which keeps a cursor whose row was deleted since its
+// page was read paging as the empty tail. Junk, another kind's id and a name
+// no row has are refused, as REST's gate refuses a cursor it did not issue.
+func CheckBareCursor(cursor string, named func(string) bool, kinds ...ids.Kind) error {
+	if cursor == "" {
+		return nil
+	}
+	if err := CheckCursorShape(cursor); err != nil {
+		return err
+	}
+	// A Blueprint's id reads in Render's exs- spelling, its blp- kind's alias.
+	storage := ids.BlueprintStorageID(cursor)
+	if slices.ContainsFunc(kinds, func(kind ids.Kind) bool { return strings.HasPrefix(storage, kind.Prefix()+"-") }) {
+		return nil
+	}
+	if named != nil && named(cursor) {
+		return nil
+	}
+	return InvalidCursorError(cursor)
+}
+
+// NamesRow is CheckBareCursor's named for a list paged in memory: whether
+// cursor is the cursor of one of items.
+func NamesRow[T any](items []T, cursorOf func(T) string) func(string) bool {
+	return func(cursor string) bool {
+		return slices.ContainsFunc(items, func(item T) bool { return cursorOf(item) == cursor })
+	}
 }
 
 // CursorFamily names the kind of row a REST list cursor positions on: one per

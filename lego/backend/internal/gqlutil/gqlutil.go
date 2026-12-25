@@ -30,6 +30,7 @@ import (
 	"github.com/graphql-go/graphql/language/ast"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/panics"
 )
 
@@ -526,8 +527,9 @@ func IntPtr(args map[string]any, key string) *int {
 // core.DefaultPageLimit, refuses a supplied one outside [1, core.MaxPageLimit]
 // as REST's limit gate does (w2/m1012), and hands the window to
 // core.StablePage. cursorOf yields each item's opaque cursor, and zero is the
-// page an explicit zero limit reads (core.ZeroLimit). A cursor no list could
-// have issued is refused in REST's sentence (core.CheckCursorShape).
+// page an explicit zero limit reads (core.ZeroLimit). A cursor the list could
+// not have issued, one that names no item and is not an id of one of kinds,
+// is refused in REST's sentence (core.CheckBareCursor).
 //
 // The `requested` flag StablePage takes is deliberately `cursorSet || limitSet`
 // rather than a constant: a caller that named NEITHER argument gets the whole
@@ -539,9 +541,9 @@ func IntPtr(args map[string]any, key string) *int {
 // apps (services, customDomains), environments, projects, postgres, and
 // keyvalue fragments — enough that the defaulting rule could drift per feature
 // without anything failing.
-func Page[T any](p graphql.ResolveParams, zero core.ZeroLimit, items []T, cursorOf func(T) string) ([]T, error) {
+func Page[T any](p graphql.ResolveParams, zero core.ZeroLimit, items []T, cursorOf func(T) string, kinds ...ids.Kind) ([]T, error) {
 	cursor, cursorSet := p.Args["cursor"].(string)
-	if err := core.CheckCursorShape(cursor); err != nil {
+	if err := core.CheckBareCursor(cursor, core.NamesRow(items, cursorOf), kinds...); err != nil {
 		return nil, err
 	}
 	limit, limitSet, err := PageLimitRange(p.Args, zero)
@@ -557,25 +559,20 @@ func Page[T any](p graphql.ResolveParams, zero core.ZeroLimit, items []T, cursor
 // PageByID is Page for a list REST always answers in id order: an unpaged
 // list is every item sorted by id (Page leaves it in store order, so one
 // workspace read two orders, w2/121), a requested page is Page's.
-func PageByID[T any](p graphql.ResolveParams, zero core.ZeroLimit, items []T, cursorOf func(T) string) ([]T, error) {
-	_, cursorSet := p.Args["cursor"].(string)
-	_, limitSet, err := PageLimitRange(p.Args, zero)
-	if err != nil {
-		return nil, err
-	}
-	if !cursorSet && !limitSet {
+func PageByID[T any](p graphql.ResolveParams, zero core.ZeroLimit, items []T, cursorOf func(T) string, kinds ...ids.Kind) ([]T, error) {
+	if _, cursorSet := p.Args["cursor"].(string); !cursorSet && IntPtr(p.Args, "limit") == nil {
 		return core.SortedByCursor(items, cursorOf), nil
 	}
-	return Page(p, zero, items, cursorOf)
+	return Page(p, zero, items, cursorOf, kinds...)
 }
 
 // PageInOrder is Page for a list whose own order is the contract, one REST
 // pages as it stands (the sandboxes list, newest first): a requested page is a
 // slice of the items in that order, not of their id order. Unpaged, it returns
 // every item.
-func PageInOrder[T any](p graphql.ResolveParams, zero core.ZeroLimit, items []T, cursorOf func(T) string) ([]T, error) {
+func PageInOrder[T any](p graphql.ResolveParams, zero core.ZeroLimit, items []T, cursorOf func(T) string, kinds ...ids.Kind) ([]T, error) {
 	cursor, cursorSet := p.Args["cursor"].(string)
-	if err := core.CheckCursorShape(cursor); err != nil {
+	if err := core.CheckBareCursor(cursor, core.NamesRow(items, cursorOf), kinds...); err != nil {
 		return nil, err
 	}
 	limit, limitSet, err := PageLimitRange(p.Args, zero)

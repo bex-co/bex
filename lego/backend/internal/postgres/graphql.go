@@ -30,6 +30,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/gqlutil"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/types/datacenters"
 )
 
@@ -624,7 +625,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				// PageByID: REST answers id order, so an unpaged list sorts
 				// by id too (w2/121) — the cluster-wide store list orders by
 				// namespace then name and disagrees mid-cutover.
-				return gqlutil.PageByID(p, core.ZeroEveryRow, out, func(pg PostgresView) string { return pg.ID })
+				return gqlutil.PageByID(p, core.ZeroEveryRow, out, func(pg PostgresView) string { return pg.ID }, ids.Postgres)
 			},
 		},
 		"database": gqlutil.IDVerb(postgresGQLType, s.GetPostgres), // Render's dashboard query name

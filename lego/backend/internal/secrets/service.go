@@ -635,7 +635,7 @@ func (s *Service) listEnvVarsPage(ctx context.Context, service, after string, li
 	if err != nil {
 		return nil, nil, err
 	}
-	return s.listEnvVarsPageFetched(sctx, a, storeName, after, limit, withValues)
+	return s.listEnvVarsPageFetched(sctx, a, storeName, after, limit, withValues, false)
 }
 
 // authorizeEnvPage is a paged env-var/secret-file read's head: it authorizes
@@ -651,8 +651,11 @@ func (s *Service) authorizeEnvPage(ctx context.Context, verb, service string) (c
 
 // listEnvVarsPageFetched is listEnvVarsPage for a caller the adapter already
 // authorized (authorizeEnvPage): it re-asserts the relation fresh (unaudited,
-// as readScopedEnv always has) and reads, without another audit row.
-func (s *Service) listEnvVarsPageFetched(ctx context.Context, a *appv1alpha1.App, storeName, after string, limit int, withValues bool) ([]EnvVarView, *appv1alpha1.App, error) {
+// as readScopedEnv always has) and reads, without another audit row. bare is
+// a GraphQL or MCP caller's cursor, a key sent as the list handed it, which
+// must name one of the service's variables (core.CheckBareCursor); REST's
+// gate opened the one it issued, which pages even once its variable is gone.
+func (s *Service) listEnvVarsPageFetched(ctx context.Context, a *appv1alpha1.App, storeName, after string, limit int, withValues, bare bool) ([]EnvVarView, *appv1alpha1.App, error) {
 	env, a, revision, err := s.readScopedEnv(ctx, a, storeName)
 	if err != nil {
 		return nil, nil, err
@@ -661,7 +664,13 @@ func (s *Service) listEnvVarsPageFetched(ctx context.Context, a *appv1alpha1.App
 	if err != nil {
 		return nil, nil, err
 	}
-	page, err := applyPageLimits(vars, after, limit, func(v EnvVarView) string { return v.Key })
+	byKey := func(v EnvVarView) string { return v.Key }
+	if bare {
+		if err := core.CheckBareCursor(after, core.NamesRow(vars, byKey)); err != nil {
+			return nil, nil, err
+		}
+	}
+	page, err := applyPageLimits(vars, after, limit, byKey)
 	return page, a, err
 }
 

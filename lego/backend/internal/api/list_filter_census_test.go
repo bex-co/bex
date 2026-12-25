@@ -542,8 +542,12 @@ func filterCases(op string, declared map[string]bool) []filterCase {
 				filterCase{name + " empty", [][2]string{{name, ""}}, true})
 		case name == "cursor":
 			// A cursor no list issued: Render refuses it (w6/m1165), and so
-			// does every surface, each in REST's sentence.
-			cases = append(cases, filterCase{"cursor malformed", [][2]string{{"cursor", "!!not-a-cursor"}}, true})
+			// does every surface, each in REST's sentence: junk, a value of a
+			// cursor's characters, and an id of a kind no list pages on
+			// (core.CheckBareCursor, w6/392).
+			cases = append(cases, filterCase{"cursor malformed", [][2]string{{"cursor", "!!not-a-cursor"}}, true},
+				filterCase{"cursor unknown", [][2]string{{"cursor", "zzz"}}, true},
+				filterCase{"cursor another kind", [][2]string{{"cursor", ids.New(ids.Invite)}}, true})
 		case declared[name]:
 			cases = append(cases, filterCase{name + " unknown value", [][2]string{{name, "not_a_value"}}, true})
 		}

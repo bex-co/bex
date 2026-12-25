@@ -21,6 +21,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/gqlutil"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/savedsearch"
 )
 
@@ -96,7 +97,9 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				if err := core.CheckCursorShape(gqlutil.Str(p.Args, "cursor")); err != nil {
+				// A project's cursor is its prj- id, so one that is not
+				// cannot name a row and is refused before the limit.
+				if err := core.CheckBareCursor(gqlutil.Str(p.Args, "cursor"), nil, ids.Project); err != nil {
 					return nil, err
 				}
 				if _, _, err := gqlutil.PageLimitRange(p.Args, core.ZeroEveryRow); err != nil {
@@ -111,7 +114,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 					// The cursor and the limit were judged above, so PageByID
 					// cannot refuse them. PageByID, like REST: an unpaged list is id order,
 					// not the store's creation order (w2/121).
-					page, _ := gqlutil.PageByID(p, core.ZeroEveryRow, ps, func(project ProjectView) string { return project.ID })
+					page, _ := gqlutil.PageByID(p, core.ZeroEveryRow, ps, func(project ProjectView) string { return project.ID }, ids.Project)
 					return page
 				})
 			},

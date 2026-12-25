@@ -1506,14 +1506,15 @@ func (s *Service) registerCustomDomainTools(srv *mcp.Server) {
 		if err != nil {
 			return nil, domainListResult{}, err
 		}
-		if err := core.CheckCursorShape(in.Cursor); err != nil {
-			return nil, domainListResult{}, err
-		}
-		limit, err := core.ZeroEveryRow.PageLimitOrDefault(in.Limit)
+		domains, err := s.listDomainsFetched(ctx, app)
 		if err != nil {
 			return nil, domainListResult{}, err
 		}
-		domains, err := s.listDomainsFetched(ctx, app)
+		byName := func(d DomainView) string { return d.Name }
+		if err := core.CheckBareCursor(in.Cursor, core.NamesRow(domains, byName)); err != nil {
+			return nil, domainListResult{}, err
+		}
+		limit, err := core.ZeroEveryRow.PageLimitOrDefault(in.Limit)
 		if err != nil {
 			return nil, domainListResult{}, err
 		}
@@ -1526,8 +1527,7 @@ func (s *Service) registerCustomDomainTools(srv *mcp.Server) {
 		}
 		// Every call pages in name order, as REST does, so the cursor the
 		// first page returns continues the same walk.
-		page := core.StablePage(domains, in.Cursor, limit, true,
-			func(d DomainView) string { return d.Name })
+		page := core.StablePage(domains, in.Cursor, limit, true, byName)
 		out := make([]renderCustomDomain, 0, len(page))
 		for _, d := range page {
 			out = append(out, toRenderCustomDomain(d))

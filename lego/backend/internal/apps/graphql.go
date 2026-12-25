@@ -1688,7 +1688,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				// PageInOrder, like REST's single-workspace list: a requested
 				// page walks the list's own order instead of id order, so both
 				// surfaces name the same first service.
-				page, err := gqlutil.PageInOrder(p, core.ZeroEmpty, out, func(a AppView) string { return a.ID })
+				page, err := gqlutil.PageInOrder(p, core.ZeroEmpty, out, func(a AppView) string { return a.ID }, ids.Service, ids.CronJob)
 				if err != nil {
 					return nil, err
 				}
@@ -1837,7 +1837,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				}
 				// PageByID: REST and MCP answer id order (the store's is
 				// newest-first), so an unpaged list sorts by id too (w2/121).
-				return gqlutil.PageByID(p, core.ZeroEveryRow, views, func(b BlueprintView) string { return b.ID })
+				return gqlutil.PageByID(p, core.ZeroEveryRow, views, func(b BlueprintView) string { return b.ID }, ids.Blueprint)
 			},
 		},
 		// blueprint: fetch a single blueprint by id (w7/m27 — dashboard detail page).

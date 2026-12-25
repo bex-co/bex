@@ -19,6 +19,8 @@ package core
 import (
 	"strings"
 	"testing"
+
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 )
 
 // TestListCursorOpensOnlyWhatWasIssued pins the envelope against Render's
@@ -79,4 +81,43 @@ func TestInvalidCursorRepeatsOnlyAnIDsCharacters(t *testing.T) {
 			t.Errorf("InvalidCursorSentence(%q) = %q, want %q", cursor, got, want)
 		}
 	}
+}
+
+// TestCheckBareCursor is w6/392's rule for a GraphQL or MCP list's bare
+// cursor: one that names a row, or is an id of a kind the list's rows carry
+// (a row deleted since its page was read), pages; anything else is refused
+// in REST's sentence.
+func TestCheckBareCursor(t *testing.T) {
+	rows := []string{"web", "srv-aaaaaaaaaaaaaaaaaaaa"}
+	named := NamesRow(rows, func(s string) string { return s })
+	for _, tc := range []struct {
+		cursor string
+		kinds  []ids.Kind
+		want   string
+	}{
+		{cursor: ""},
+		{cursor: "web", kinds: []ids.Kind{ids.Service}},
+		{cursor: "srv-bbbbbbbbbbbbbbbbbbbb", kinds: []ids.Kind{ids.Service, ids.CronJob}},
+		{cursor: "crn-bbbbbbbbbbbbbbbbbbbb", kinds: []ids.Kind{ids.Service, ids.CronJob}},
+		{cursor: "exs-d0000000000000000000", kinds: []ids.Kind{ids.Blueprint}},
+		{cursor: "zzz", kinds: []ids.Kind{ids.Service}, want: `invalid cursor: "zzz"`},
+		{cursor: "tea-d0000000000000000000", kinds: []ids.Kind{ids.Service}, want: `invalid cursor: "tea-d0000000000000000000"`},
+		{cursor: "srv-bbbbbbbbbbbbbbbbbbbb", want: `invalid cursor: "srv-bbbbbbbbbbbbbbbbbbbb"`},
+		{cursor: "!!x", kinds: []ids.Kind{ids.Service}, want: "invalid cursor"},
+	} {
+		err := CheckBareCursor(tc.cursor, named, tc.kinds...)
+		if got := errText(err); got != tc.want {
+			t.Errorf("CheckBareCursor(%q, %v) = %q, want %q", tc.cursor, tc.kinds, got, tc.want)
+		}
+	}
+	if err := CheckBareCursor("zzz", nil); errText(err) != `invalid cursor: "zzz"` {
+		t.Errorf("a list paged in its store with no kind refused zzz with %v", err)
+	}
+}
+
+func errText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
 }

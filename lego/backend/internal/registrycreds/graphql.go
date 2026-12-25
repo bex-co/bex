@@ -23,6 +23,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/gqlutil"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/registryread"
 )
 
@@ -185,8 +186,9 @@ func filterCredentialViews(args map[string]any, views []CredentialView) ([]Crede
 	if err != nil {
 		return nil, err
 	}
+	byID := func(v CredentialView) string { return v.ID }
 	cursor, cursorSet := args["cursor"].(string)
-	if err := core.CheckCursorShape(cursor); err != nil {
+	if err := core.CheckBareCursor(cursor, core.NamesRow(views, byID), ids.RegistryCredential); err != nil {
 		return nil, err
 	}
 	limit, limitSet, err := gqlutil.PageLimitRange(args, core.ZeroEveryRow)
@@ -201,7 +203,6 @@ func filterCredentialViews(args map[string]any, views []CredentialView) ([]Crede
 			(len(usernames) == 0 || slices.Contains(usernames, v.Username)) &&
 			f.KeepRFC3339(v.Name, v.CreatedAt, v.UpdatedAt)
 	})
-	byID := func(v CredentialView) string { return v.ID }
 	if !cursorSet && !limitSet {
 		// REST answers id order, so an unpaged list does too (w2/121).
 		return core.SortedByCursor(views, byID), nil

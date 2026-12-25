@@ -33,6 +33,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/panics"
 )
 
@@ -101,7 +102,7 @@ func pageSchema(t *testing.T, count int) graphql.Schema {
 					Type: graphql.NewList(itemType),
 					Args: PageArgs(nil),
 					Resolve: func(p graphql.ResolveParams) (any, error) {
-						return Page(p, core.ZeroRefused, items, func(i pageItem) string { return i.ID })
+						return Page(p, core.ZeroRefused, items, func(i pageItem) string { return i.ID }, ids.Deploy)
 					},
 				},
 			},
@@ -211,9 +212,18 @@ func TestPageWalksTheListWithSuccessiveCursors(t *testing.T) {
 	if len(last) != 5 || last[0] != "id-020" {
 		t.Fatalf("last page = %v, want the 5-item tail starting at id-020", last)
 	}
-	// An unknown cursor yields an empty page — Render's end-of-list signal.
-	if got := queryIDs(t, schema, `{ items(limit: 10, cursor: "id-999") { id } }`); len(got) != 0 {
-		t.Fatalf("unknown cursor returned %d items, want an empty page", len(got))
+	// An id of the list's kind that names no row, one deleted since its page
+	// was read, yields an empty page: Render's end-of-list signal.
+	if got := queryIDs(t, schema, `{ items(limit: 10, cursor: "dep-999") { id } }`); len(got) != 0 {
+		t.Fatalf("a deleted row's cursor returned %d items, want an empty page", len(got))
+	}
+	// One that names no row and is no id of its kind the list could not have
+	// issued: refused in REST's sentence (w6/392), with or without a limit.
+	for _, query := range []string{`{ items(limit: 10, cursor: "id-999") { id } }`, `{ items(cursor: "id-999") { id } }`} {
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: query})
+		if len(result.Errors) != 1 || result.Errors[0].Message != `invalid cursor: "id-999"` {
+			t.Fatalf("%s = %v, want invalid cursor", query, result.Errors)
+		}
 	}
 }
 

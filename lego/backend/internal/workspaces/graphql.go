@@ -25,6 +25,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/gqlutil"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 )
 
 // graphql.go is the GraphQL fragment the dashboard consumes: the `workspaces`
@@ -366,7 +367,7 @@ func (s *Service) workspaceGraphQLQuery() graphql.Fields {
 				}
 				// PageInOrder, like REST's owners list: a requested page
 				// walks the store's creation order instead of id order.
-				views, err = gqlutil.PageInOrder(p, core.ZeroEveryRow, views, func(w WorkspaceView) string { return w.ID })
+				views, err = gqlutil.PageInOrder(p, core.ZeroEveryRow, views, func(w WorkspaceView) string { return w.ID }, ids.Workspace)
 				if err != nil {
 					return nil, err
 				}

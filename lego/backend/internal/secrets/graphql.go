@@ -189,7 +189,7 @@ func (s *Service) graphQLQuery() graphql.Fields {
 				// The dashboard's Environment tab lists keys through this field
 				// too: only a query that selects values is a view (w4/m321).
 				withValues := gqlutil.Selects(p, "value")
-				vars, a, err := s.listEnvVarsPageFetched(ctx, a, storeName, cursor, limit, withValues)
+				vars, a, err := s.listEnvVarsPageFetched(ctx, a, storeName, cursor, limit, withValues, true)
 				if err != nil {
 					return nil, err
 				}
@@ -220,7 +220,7 @@ func (s *Service) graphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				files, err := s.listSecretFilesPageFetched(ctx, storeName, cursor, limit)
+				files, err := s.listSecretFilesPageFetched(ctx, storeName, cursor, limit, true)
 				if err != nil {
 					return nil, err
 				}

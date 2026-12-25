@@ -94,7 +94,13 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		if err != nil {
 			return nil, environmentsResult{}, err
 		}
-		if err := core.CheckCursorShape(in.Cursor); err != nil {
+		es, err := s.listFetched(ctx, project)
+		if err != nil {
+			return nil, environmentsResult{}, err
+		}
+		byID := func(e EnvironmentView) string { return e.ID }
+		cursor := ids.EnvironmentPublicID(in.Cursor)
+		if err := core.CheckBareCursor(cursor, core.NamesRow(es, byID), ids.Environment); err != nil {
 			return nil, environmentsResult{}, err
 		}
 		limit, limitSet, err := core.ZeroEveryRow.OptionalPageLimit(in.Limit)
@@ -104,16 +110,12 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		if !limitSet {
 			limit = core.DefaultPageLimit
 		}
-		es, err := s.listFetched(ctx, project)
-		if err != nil {
-			return nil, environmentsResult{}, err
-		}
 		requested := in.Cursor != "" || limitSet
 		// A requested page walks the list's own (creation) order, like
 		// REST; StablePage would re-sort it by id.
 		paged := es
 		if requested {
-			paged = core.Page(es, ids.EnvironmentPublicID(in.Cursor), limit, func(e EnvironmentView) string { return e.ID })
+			paged = core.Page(es, cursor, limit, byID)
 		}
 		result := environmentsResult{Environments: paged}
 		if requested && len(paged) > 0 {

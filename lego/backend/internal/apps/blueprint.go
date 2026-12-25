@@ -2154,7 +2154,7 @@ func (s *Service) listApprovedBlueprints(ctx context.Context, in listBlueprintsA
 	if err := s.AuthorizeAs(ctx, "apps.ListBlueprints", core.RelCanView); err != nil {
 		return nil, err
 	}
-	if err := core.CheckCursorShape(in.Cursor); err != nil {
+	if err := core.CheckBareCursor(in.Cursor, nil, ids.Blueprint); err != nil {
 		return nil, err
 	}
 	limit, err := in.pageLimit()
@@ -2662,7 +2662,8 @@ func (s *Service) authorizeBlueprintSyncsList(ctx context.Context, bpID, ownerID
 // without another audit row, exactly as listBlueprintSyncs would past its own
 // check.
 func (s *Service) listBlueprintSyncsFetched(ctx context.Context, bpID, cursor string, limit int, withWaiting bool) ([]BlueprintSyncView, error) {
-	if err := core.CheckCursorShape(cursor); err != nil {
+	// A sync's cursor is its id, read in Render's exe- spelling.
+	if err := core.CheckBareCursor(ids.BlueprintSyncStorageID(cursor), nil, ids.BlueprintSync); err != nil {
 		return nil, err
 	}
 	tenantID := s.resolveTenantID(ctx)
