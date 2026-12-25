@@ -66,7 +66,7 @@ func TestEveryTargetedVerbIsNamedOrExcused(t *testing.T) {
 		"apps.ConfigureMaintenanceMode": "one atomic write records its typed field effects only after the patch succeeds",
 		"apps.ApplyServicePatch":        "w9/m166: its AuthorizeApp is the read-only preflight that decides whether the WHOLE patch may proceed; each present field's own verb still records that field's effect, so naming this one too would double-count every multi-field save",
 		"deploys.Trigger":               "the deploys row it opens IS the deploy_started event — mapping the verb too would double-count",
-		"jobs.CreateEphemeralShell":     "starts an instance, not a change to the service: the connection to it records the gateway's StartShellEvent and EndShellEvent (w6/m1000)",
+		"jobs.CreateEphemeralShell":     "starts an instance, not a change to the service: the workspace audit log records its CreateEphemeralShellEvent (w2/138), and the connection to it the gateway's StartShellEvent and EndShellEvent (w6/m1000)",
 		"deploys.TriggerBuild":          "a build is its build source carrier's deploy row; carriers have no service feed (ADR097)",
 		"deploys.LinkServices":          "each link records apps.LinkBuildSource's artifact_source_changed and each deploy it opens is a deploys row, the deploy_started event (w2/m914); mapping the verb too would double-count",
 		"deploys.TriggerManual":         "the dashboard twin of deploys.Trigger: the deploys row it opens IS the deploy_started event — mapping the verb too would double-count",

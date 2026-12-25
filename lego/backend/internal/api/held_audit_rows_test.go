@@ -171,7 +171,7 @@ var heldElsewhere = map[string]string{
 	"deploys.Rebuild":                       "held by the adapters; this fixture serves no deploy to rebuild",
 	"sandbox.CreateGroup":                   "held by the adapters; this fixture builds no sandbox service",
 	"sandbox.SetGroupEnvironment":           "held by the adapters; this fixture builds no sandbox service",
-	"sandbox.Create":                        "held by the adapters; this fixture builds no sandbox service",
+	"sandbox.Create":                        "deferred inline (w2/138): recorded once the create answers, naming the sandbox",
 	"sandbox.CreateSnapshot":                "held by the adapters; this fixture builds no sandbox service",
 	"sandbox.StopExecution":                 "held by the adapters; this fixture builds no sandbox service",
 	"avatars.PresignedUpload":               "held by the adapters; this fixture builds no avatar store",

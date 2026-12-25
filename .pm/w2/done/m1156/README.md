@@ -40,7 +40,7 @@ Pinned: SHA-256 `6643cf7a…`, fetched 2026-12-14 (the filing's `943b8f02…` ha
   - `GET /services/{id}/instances`: optional `status` and `ready`.
   - `GET /services/{id}/events`: the `type` enum adds the edge-cache trio, now in REST's default.
 - **Already served, field already answered (6):** `GET /env-groups` (`{envGroup, cursor}` since w8; its census exception is gone), `GET /postgres`, `POST /postgres`, `GET`/`PATCH /postgres/{id}`, `POST /postgres/{id}/recovery` (version `19`), `POST /sandboxes` and `GET /sandboxes/{id}` (`exposedPorts`, w22/m939).
-- **Audit logs (2):** `GET /owners/{ownerId}/audit-logs` and `GET /organizations/{orgId}/audit-logs`: 15 events join the enum; the five bex maps are in the default list, the ten it records no verb for are [w2/138](../../138.md).
+- **Audit logs (2):** `GET /owners/{ownerId}/audit-logs` and `GET /organizations/{orgId}/audit-logs`: 15 events join the enum; the five bex maps are in the default list, the ten it records no verb for are [w2/138](../138.md).
 - **Not served, no change (4):** `POST /services/{id}/preview` (200 → 201), `POST /task-runs`, `GET /flow-runs/{id}/steps` and `…/steps/{stepSeq}` (Workflows, a non-goal).
 - **`GET /metrics/filters/path`:** drops `startTime`, `endTime` and `resolutionSeconds`; bex keeps accepting them (ADR018 § Metrics), a choice to revisit on a live read.
 - **The rest (about 105):** only documented error responses (`400`, `403`, `429`) added or moved, and the six new `errorCode` values in the shared schema. Already served: the gate and the validators accept every documented status and bex's answers did not change. `POST /sandbox-groups` is description-only.

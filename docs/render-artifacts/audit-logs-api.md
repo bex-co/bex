@@ -123,6 +123,15 @@ Every **workspace** event [render.com/docs/audit-logs](https://render.com/docs/a
 
 Seven enum events Render's page does not list are recorded too: `CreateSavedSearchEvent` and `DeleteSavedSearchEvent` (`projects.CreateSavedSearch` and `projects.DuplicateSavedSearch`, `projects.DeleteSavedSearch`: a project's observability view created, copied or deleted, `metadata.savedSearch` naming it, w3-routine/m507; Render's enum has no update event, so an edit records no row), `LinkBuildSourceEnvGroupEvent` and `UnlinkBuildSourceEnvGroupEvent` (`envgroups.LinkBuildSource`, `envgroups.UnlinkBuildSource`, an env group linked to or unlinked from a build source), `UpdateServiceBuildSourceEvent` (`apps.LinkBuildSource`, a service linked to, moved between or taken off a build source), and `GrantOAuthAccessEvent` and `RevokeOAuthAccessEvent` (`oauth.GrantAccess`, `oauth.RevokeAccess`, a member approving or revoking an OAuth client, w4/m454 above). Where the service activity feed or webhooks read the action's own row (an env var save, an auto-deploy trigger change, a build source link), that row is kept but stored `feed_only`, which the audit log skips ([ADR006](../ADR006-bex-api.md) § Audit log).
 
+Render's OpenAPI of 2026-12-14 added six more workspace events its page does not list. Each has a verb or a non-goal since w2/138:
+
+| Render event | bex verb(s) | Status |
+| --- | --- | --- |
+| `CreateSandboxEvent` | `sandbox.Create` | recorded once the create answers, `metadata.sandbox` its `sbx-` id and `targetName` its name when it has one; an agent session's sandbox is not created by this verb and records none |
+| `CreateEphemeralShellEvent` | `jobs.CreateEphemeralShell` | recorded once the ephemeral instance runs (`render ssh --ephemeral`, w6/m1000), `metadata.service` and `instance`, the `<shellId>.<serviceId>` the connection's `StartShellEvent` names; a refused create records its denial. A cron job's Shell page also starts a temporary instance, which render.com/docs/ssh describes under cron job connections and does not call ephemeral, so it records only `StartShellEvent` and `EndShellEvent` |
+| `CreateDedicatedStaticIPEvent`, `UpdateDedicatedStaticIPEvent`, `DeleteDedicatedStaticIPEvent` | — | non-goal: dedicated outbound IPs (`.pm/DO_NOT_DO.md`, Enterprise surfaces) |
+| `ReleaseClaimedCustomDomainsEvent` | — | non-goal while Render keeps it behind a flag: Render releases a domain from another workspace once that workspace's claim to it verifies, behind its `custom_domain_txt_verification` flag ([dashboard-operations.md](dashboard-operations.md)). bex answers an add of such a domain as Render does with the flag off, `409 CUSTOM_DOMAIN_IN_USE`, so it releases nothing. The ledger's row reopens the claim, and this event with it, when the flag leaves Render's bundle |
+
 ## Organization event inventory (w7/m464)
 
 Every **organization** event [render.com/docs/audit-logs](https://render.com/docs/audit-logs) lists (read 2026-11-17) and what bex records for it in the org's own log ([ADR115](../ADR115-organizations.md) D7). `renderOrganizationEvents` in `lego/backend/internal/audit/render_inventory_test.go` holds the same list, and `TestRenderOrganizationEventsAreRecorded` fails when it drifts. An org row's resource is the org object, so it is keyed by the org id and never appears in a workspace log.
@@ -142,6 +151,14 @@ Every **organization** event [render.com/docs/audit-logs](https://render.com/doc
 | `ChangeWorkspacePrivacyEvent` | `workspaces.SetWorkspacePrivacy` | recorded |
 | `CreateOrgDomainEvent`, `VerifyOrgDomainEvent`, `DeleteOrgDomainEvent`, `CreateSSOConnectionEvent`, `UpdateSSOConnectionEvent`, `DeleteSSOConnectionEvent`, `ProvisionOrganizationSCIMToken`, `RevokeOrganizationSCIMToken` | — | non-goal: SSO/SAML and SCIM (`.pm/DO_NOT_DO.md`) |
 
+Render's OpenAPI of 2026-12-14 added four org events its page does not list. bex records each since w2/138, in the org's log:
+
+| Render event | bex verb(s) | Status |
+| --- | --- | --- |
+| `CreateOrganizationEvent` | `workspaces.CreateOrganization` | recorded by the upgrade to Scale or Enterprise that makes the org, by its caller, `targetName` the org's name: the org log's first row ([ADR115](../ADR115-organizations.md) D2, D7) |
+| `DeleteOrganizationEvent` | `workspaces.DeleteOrganization` | recorded by the downgrade that ends the org, in the org's own log. Org events never enter a workspace's log, and the org log answers `403` once the org is gone, so the row is kept for the retention window, as a deleted workspace's `DeleteWorkspaceEvent` is in its own. An operator's delete of the primary or an account deletion that ends the org records none |
+| `ProvisionOrganizationAPIToken`, `RevokeOrganizationAPIToken` | `apikeys.ProvisionOrganizationAuditLogToken`, `apikeys.RevokeOrganizationAPIToken` | recorded once an Owner's mint or revoke of an audit-log key lands, `metadata.apiKey` the key's id (the one its list answers, never its secret) and `targetName` its label; a refusal records its denial ([ADR115](../ADR115-organizations.md) D11). The org's end revokes its keys with no row |
+
 The pinned enum's `ChangeOrgNameEvent` (no docs entry) is recorded too, by `workspaces.RenameOrganization`. `UpdateOrgPaymentMethodEvent` records a Checkout or Billing Portal payment-method update on the organization’s primary workspace. The organization and workspace rows share their actor and use separate deterministic IDs.
 
-The pinned OpenAPI guard accounts for all 106 values, with 84 mapped names, 8 recorded non-goals, and 14 events awaiting a disposition: PrivateLink in [w7/071](../../.pm/w7/blocked/071.md), the compliance documents in [w4/746](../../.pm/w4/blocked/746.md) and the events Render added on 2026-12-14 in [w2/138](../../.pm/w2/138.md).
+The pinned OpenAPI guard accounts for all 106 values, with 90 mapped names, 12 recorded non-goals, and 4 events awaiting a disposition: PrivateLink in [w7/071](../../.pm/w7/blocked/071.md) and the compliance documents in [w4/746](../../.pm/w4/blocked/746.md). The ten events Render added on 2026-12-14 were dispositioned by [w2/138](../../.pm/w2/done/138.md).

@@ -61,13 +61,14 @@ const defaultMaxOrganizationKeys = defaultMaxActiveKeys
 // keys. Please try again later.".
 const OrganizationKeyLimitCode = "ORGANIZATION_API_KEY_LIMIT"
 
-// withoutOrganizationEvent makes minting and revoking an org key write no row
-// to the org's audit log, because Render's org event list
-// (render.com/docs/audit-logs, renderOrganizationEvents) has no event for
-// them and the org log answers only Render's events: the allowed row is
-// deferred and never recorded. A refusal is still recorded.
-func withoutOrganizationEvent(ctx context.Context) context.Context {
-	return core.WithDeferredAllowedWriteAudit(ctx)
+// recordOrganizationKey writes the row of minting or revoking an org key in
+// orgID's log once it landed, naming the key by its client id and its label:
+// Render's ProvisionOrganizationAPIToken and RevokeOrganizationAPIToken (its
+// OpenAPI of 2026-12-14, w2/138). Both verbs authorize under
+// WithDeferredAllowedWriteAudit, so this is their one allowed row; a refusal
+// is recorded at once, as always.
+func (s *Service) recordOrganizationKey(ctx context.Context, verb, orgID, clientID, label string) {
+	s.RecordOrganizationEvent(ctx, verb, orgID, core.OrganizationAudit{Target: core.APIKeyTarget(clientID), TargetName: label})
 }
 
 func (s *Service) organizationKeys() (OrganizationKeyStore, error) {
@@ -122,7 +123,7 @@ func (s *Service) authorizeOrganizationKeys(ctx context.Context, orgID string) (
 // (Render: "It's shown in full only once"). Minting is a person's own act
 // (AuthorizeMintClass), as every key's is.
 func (s *Service) ProvisionOrganizationAuditLogToken(ctx context.Context, orgID, label string) (string, error) {
-	ctx = withoutOrganizationEvent(ctx)
+	ctx = core.WithDeferredAllowedWriteAudit(ctx)
 	if err := s.AuthorizeMintClass(ctx); err != nil {
 		return "", err
 	}
@@ -170,6 +171,7 @@ func (s *Service) ProvisionOrganizationAuditLogToken(ctx context.Context, orgID,
 		_ = s.APIKeys.Delete(ctx, key.ID)
 		return "", err
 	}
+	s.recordOrganizationKey(ctx, "apikeys.ProvisionOrganizationAuditLogToken", orgID, key.ID, label)
 	return BearerKey(key.ID, key.Secret), nil
 }
 
@@ -211,11 +213,15 @@ func (s *Service) ListOrganizationAPITokens(ctx context.Context, orgID string) (
 // audit log with it, so it takes the mint class, as provisioning does
 // (ADR012 §7, w33/m975): a delegated third-party client cannot.
 func (s *Service) RevokeOrganizationAPIToken(ctx context.Context, orgID, tokenID string) error {
-	ctx = withoutOrganizationEvent(ctx)
+	ctx = core.WithDeferredAllowedWriteAudit(ctx)
 	if err := s.AuthorizeMintClass(ctx); err != nil {
 		return err
 	}
 	orgs, err := s.authorizeOrganizationKeys(ctx, orgID)
+	if err != nil {
+		return err
+	}
+	label, err := organizationKeyLabel(ctx, orgs, orgID, tokenID)
 	if err != nil {
 		return err
 	}
@@ -226,7 +232,24 @@ func (s *Service) RevokeOrganizationAPIToken(ctx context.Context, orgID, tokenID
 		return err
 	}
 	deleteOrganizationClient(ctx, s.APIKeys, tokenID)
+	s.recordOrganizationKey(ctx, "apikeys.RevokeOrganizationAPIToken", orgID, tokenID, label)
 	return nil
+}
+
+// organizationKeyLabel is the label of orgID's live key clientID, the name its
+// revoke row gives it; "" for a key that is not one, whose revoke is not
+// found.
+func organizationKeyLabel(ctx context.Context, orgs OrganizationKeyStore, orgID, clientID string) (string, error) {
+	rows, err := orgs.ListOrganizationAPIKeys(ctx, orgID)
+	if err != nil {
+		return "", err
+	}
+	for _, row := range rows {
+		if row.ClientID == clientID {
+			return row.Label, nil
+		}
+	}
+	return "", nil
 }
 
 // deleteOrganizationClient deletes a revoked org key's Hydra client. The

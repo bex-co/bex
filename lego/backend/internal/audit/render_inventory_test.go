@@ -116,15 +116,22 @@ var renderWorkspaceEvents = map[string]renderWorkspaceEvent{
 	"DocumentDownloadEvent":  {notYet: "compliance documents disposition in w4/746"},
 	"SignNDAEvent":           {notYet: "compliance documents disposition in w4/746"},
 	"CreatePrivateLinkEvent": {notYet: "AWS PrivateLink disposition in w7/071"},
-	// Added to Render's enum on 2026-12-14 (round 14, w2/m1156); w2/138 gives
-	// each a verb or a recorded non-goal.
-	"CreateSandboxEvent":               {notYet: "disposition in w2/138"},
-	"CreateEphemeralShellEvent":        {notYet: "disposition in w2/138"},
-	"CreateDedicatedStaticIPEvent":     {notYet: "disposition in w2/138"},
-	"UpdateDedicatedStaticIPEvent":     {notYet: "disposition in w2/138"},
-	"DeleteDedicatedStaticIPEvent":     {notYet: "disposition in w2/138"},
-	"ReleaseClaimedCustomDomainsEvent": {notYet: "disposition in w2/138"},
-	"DeletePrivateLinkEvent":           {notYet: "AWS PrivateLink disposition in w7/071"},
+	"DeletePrivateLinkEvent": {notYet: "AWS PrivateLink disposition in w7/071"},
+	// Added to Render's enum on 2026-12-14 (round 14, w2/m1156), given a verb
+	// or a non-goal by w2/138.
+	"CreateSandboxEvent":           {verbs: []string{"sandbox.Create"}},
+	"CreateEphemeralShellEvent":    {verbs: []string{core.AuditVerbCreateEphemeralShell}},
+	"CreateDedicatedStaticIPEvent": {nonGoal: "dedicated outbound IPs (.pm/DO_NOT_DO.md, Enterprise surfaces)"},
+	"UpdateDedicatedStaticIPEvent": {nonGoal: "dedicated outbound IPs (.pm/DO_NOT_DO.md, Enterprise surfaces)"},
+	"DeleteDedicatedStaticIPEvent": {nonGoal: "dedicated outbound IPs (.pm/DO_NOT_DO.md, Enterprise surfaces)"},
+	// Render releases a domain from another workspace once that workspace's
+	// claim to it verifies, a flow behind its custom_domain_txt_verification
+	// flag. bex answers an add of such a domain as Render does with the flag
+	// off (409 CUSTOM_DOMAIN_IN_USE), so it releases nothing;
+	// docs/render-artifacts/dashboard-operations.md reopens the claim when the
+	// flag leaves Render's bundle.
+	"ReleaseClaimedCustomDomainsEvent": {nonGoal: "Render's flagged custom-domain claim (custom_domain_txt_verification, " +
+		"docs/render-artifacts/dashboard-operations.md): bex refuses a domain another workspace holds, so none is released"},
 }
 
 // keepsBexName is every action that sits next to one of Render's events but
@@ -215,12 +222,13 @@ var renderOrganizationEvents = map[string]renderWorkspaceEvent{
 	"DeleteSSOConnectionEvent":       {nonGoal: "SSO/SAML (.pm/DO_NOT_DO.md, Enterprise surfaces)"},
 	"ProvisionOrganizationSCIMToken": {nonGoal: "SCIM (.pm/DO_NOT_DO.md, Enterprise surfaces)"},
 	"RevokeOrganizationSCIMToken":    {nonGoal: "SCIM (.pm/DO_NOT_DO.md, Enterprise surfaces)"},
-	// Added to Render's enum on 2026-12-14 (round 14, w2/m1156); w2/138 gives
-	// each a verb or a recorded non-goal.
-	"CreateOrganizationEvent":       {notYet: "disposition in w2/138"},
-	"DeleteOrganizationEvent":       {notYet: "disposition in w2/138"},
-	"ProvisionOrganizationAPIToken": {notYet: "disposition in w2/138"},
-	"RevokeOrganizationAPIToken":    {notYet: "disposition in w2/138"},
+	// Added to Render's enum on 2026-12-14 (round 14, w2/m1156), given verbs
+	// by w2/138: the org's start and end by plan change, and its audit-log
+	// keys (ADR115 D11).
+	"CreateOrganizationEvent":       {verbs: []string{core.AuditVerbOrgCreated}},
+	"DeleteOrganizationEvent":       {verbs: []string{core.AuditVerbOrgDeleted}},
+	"ProvisionOrganizationAPIToken": {verbs: []string{"apikeys.ProvisionOrganizationAuditLogToken"}},
+	"RevokeOrganizationAPIToken":    {verbs: []string{"apikeys.RevokeOrganizationAPIToken"}},
 }
 
 // TestRenderOrganizationEventsAreRecorded holds the org log to Render's list

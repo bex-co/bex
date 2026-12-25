@@ -87,6 +87,10 @@ func TestRenderEventVerbsExist(t *testing.T) {
 		// explicitly rather than by its verb's authorize interception.
 		core.AuditVerbOrgMemberAdded:    true,
 		core.AuditVerbOrgInviteAccepted: true,
+		// w2/138: the org a plan change makes or ends, recorded once the
+		// plan change landed.
+		core.AuditVerbOrgCreated: true,
+		core.AuditVerbOrgDeleted: true,
 		// w6/309: a metrics stream's PUT, recorded once it lands as the
 		// create or the update it was.
 		core.AuditVerbCreateMetricsStream: true,

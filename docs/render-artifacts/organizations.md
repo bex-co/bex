@@ -105,7 +105,7 @@ Read 2026-11-26 for w1/m657 from Render's public dashboard bundle (the `Settings
 | `expiresAt` | Always null. | The docs give the keys no expiry. |
 | `type` | `AUDIT_LOG`. | The bundle names no value. |
 | The quota, and the "too many keys" error | At most 20 live keys per org (the workspace quota) and the workspace keys' creation rate per org; either is `ORGANIZATION_API_KEY_LIMIT`, which the dashboard shows as Render's rate-limit text. | bex's workspace key limits; Render's one sentence for a refused create. |
-| Audit rows for minting and revoking | None. A refused attempt is still recorded. | Render's org event list (render.com/docs/audit-logs) has no event for them, and the org log answers only Render's events. |
+| Audit rows for minting and revoking | One each once it lands, `ProvisionOrganizationAPIToken` or `RevokeOrganizationAPIToken`, naming the key's id and label; a refused attempt records its denial (w2/138). | Render's OpenAPI of 2026-12-14 added both events to its audit enum; render.com/docs/audit-logs does not list them yet. |
 
 ## What Render does not say, and bex's choice
 

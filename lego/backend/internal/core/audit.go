@@ -466,6 +466,13 @@ const (
 	AuditVerbStartShell = "shell.StartShell"
 	AuditVerbEndShell   = "shell.EndShell"
 
+	// AuditVerbCreateEphemeralShell is an ephemeral shell instance started
+	// (`render ssh --ephemeral`, w6/m1000), Render's CreateEphemeralShellEvent
+	// (w2/138): the verb's own name, so a refused create's denied row reads as
+	// the same event. Its row is written once the instance runs, naming the
+	// service and the instance the connection's StartShellEvent names.
+	AuditVerbCreateEphemeralShell = "jobs.CreateEphemeralShell"
+
 	AuditVerbLinkService      = "envgroups.LinkService"
 	AuditVerbUnlinkService    = "envgroups.UnlinkService"
 	AuditVerbLinkEnvGroup     = "envgroups.LinkEnvGroup"
@@ -807,6 +814,11 @@ func SavedSearchTarget(id string) string { return "savedSearch:" + id }
 // SandboxTarget: see ProjectTarget; a sandbox by its sbx- id, for the
 // operators' hold on its public URLs (w22/m938).
 func SandboxTarget(id string) string { return "sandbox:" + id }
+
+// APIKeyTarget: see ProjectTarget; an API key by its client id, the id its
+// list answers (never its secret), for an organization's audit-log key minted
+// or revoked (w2/138).
+func APIKeyTarget(id string) string { return "apiKey:" + id }
 
 // MemberTarget is the audit target of a verb acting on one workspace MEMBER
 // (role change, removal). The subject is the member's identity id, stored as
@@ -1595,6 +1607,17 @@ func RecordInviteAccepted(ctx context.Context, sink AuditSink, at time.Time, wor
 func (b *Base) RecordAllowedWrite(ctx context.Context, verb, relation, workspaceID, target, targetName string) {
 	ev := b.verbAuditEvent(ctx, verb, WorkspaceObject(workspaceID), target)
 	ev.Relation, ev.TargetName = relation, targetName
+	b.recordAudit(ctx, ev)
+}
+
+// RecordEphemeralShellCreated writes AuditVerbCreateEphemeralShell's row once
+// the instance runs, in the service's workspace: the service by its srv- id
+// and, as Render's metadata.instance, the instance (`<shellId>.<serviceId>`)
+// the connection's StartShellEvent names. Its gate is can_view_sensitive, a
+// read relation whose allowed row authorization never writes.
+func (b *Base) RecordEphemeralShellCreated(ctx context.Context, workspaceID, serviceID, instance string) {
+	ev := b.verbAuditEvent(ctx, AuditVerbCreateEphemeralShell, WorkspaceObject(workspaceID), ServiceTarget(serviceID))
+	ev.Relation, ev.InstanceID = RelCanViewSensitive, instance
 	b.recordAudit(ctx, ev)
 }
 

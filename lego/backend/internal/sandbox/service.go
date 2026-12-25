@@ -1064,7 +1064,10 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (Sandbox, error
 
 func (s *Service) create(ctx context.Context, req CreateRequest, started time.Time) (Sandbox, error) {
 	ctx = core.WithWorkspace(ctx, req.OwnerID)
-	if err := s.Authorize(ctx, core.RelCanCreate); err != nil {
+	// The allowed row waits for the sandbox, so it can name it (Render's
+	// CreateSandboxEvent, w2/138). Only this authorization defers: any other
+	// row the create's later steps write is theirs.
+	if err := s.Authorize(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate); err != nil {
 		return Sandbox{}, err
 	}
 	if req.invalid != nil {
@@ -1208,6 +1211,7 @@ func (s *Service) create(ctx context.Context, req CreateRequest, started time.Ti
 	if err != nil {
 		return Sandbox{}, err
 	}
+	s.RecordAllowedWrite(ctx, "sandbox.Create", core.RelCanCreate, ws, core.SandboxTarget(box.ID), req.Name)
 	if s.portsOffered() {
 		views := s.portViews(box.ID, ports)
 		box.ExposedPorts = &views

@@ -249,6 +249,13 @@ var renderEvents = map[string]string{
 	core.AuditVerbOrgRenamed:              "ChangeOrgNameEvent",
 	core.AuditVerbOrgWorkspaceCreated:     "CreateWorkspaceEvent",
 	core.AuditVerbWorkspacePrivacyChanged: "ChangeWorkspacePrivacyEvent",
+	// Added to Render's enum on 2026-12-14 (w2/138): the org made by an
+	// upgrade to Scale or Enterprise and ended by a downgrade below them, and
+	// an Owner minting or revoking one of the org's audit-log keys.
+	core.AuditVerbOrgCreated:                     "CreateOrganizationEvent",
+	core.AuditVerbOrgDeleted:                     "DeleteOrganizationEvent",
+	"apikeys.ProvisionOrganizationAuditLogToken": "ProvisionOrganizationAPIToken",
+	"apikeys.RevokeOrganizationAPIToken":         "RevokeOrganizationAPIToken",
 	// The org's login settings (w7/m466); each entry carries the value it was
 	// set to, as the workspace settings' entries do.
 	core.AuditVerbOrgSetRequireTwoFactor:   "ChangeOrg2FAEnforcementEvent",
@@ -353,6 +360,11 @@ var renderEvents = map[string]string{
 	core.AuditVerbEndShell:    "EndShellEvent",
 	"apps.ResolveSSHSession":  "StartShellEvent",
 	"apps.CreateShellSession": "StartShellEvent",
+	// An ephemeral shell instance started, before its connection's
+	// StartShellEvent (w2/138). A cron job's Shell page starts a temporary
+	// instance too, which Render's docs do not call ephemeral: it records only
+	// the shell's own rows.
+	core.AuditVerbCreateEphemeralShell: "CreateEphemeralShellEvent",
 
 	// A project's observability views (w3/m507): New View and Duplicate
 	// create one, the trash button deletes one. Render's enum has no update
@@ -367,6 +379,9 @@ var renderEvents = map[string]string{
 	"sandbox.UpdateGroupCredential":  "UpdateSandboxCredentialEvent",
 	"sandbox.DeleteGroupCredential":  "DeleteSandboxCredentialEvent",
 	"sandbox.RestoreGroupCredential": "RestoreSandboxCredentialEvent",
+	// A sandbox created (w2/138), naming it once its create answered. An
+	// agent session's sandbox is not created by this verb and records none.
+	"sandbox.Create": "CreateSandboxEvent",
 
 	// A workspace's metrics stream (w6/309): its PUT, createOtelIntegration or
 	// updateOtelIntegration created one where none was set or changed the one

@@ -166,6 +166,70 @@ func TestEphemeralShellAuthorizationComesFirst(t *testing.T) {
 	}
 }
 
+type shellAuditRows struct{ events []core.AuditEvent }
+
+func (r *shellAuditRows) Record(_ context.Context, ev core.AuditEvent) error {
+	r.events = append(r.events, ev)
+	return nil
+}
+
+func (r *shellAuditRows) allowed() []core.AuditEvent {
+	var out []core.AuditEvent
+	for _, ev := range r.events {
+		if ev.Outcome == core.AuditAllowed {
+			out = append(out, ev)
+		}
+	}
+	return out
+}
+
+// An ephemeral shell records Render's CreateEphemeralShellEvent once its
+// instance runs (w2/138): one allowed row in the service's workspace, naming
+// the service and, as its instance, the `<shellId>.<serviceId>` the
+// connection's StartShellEvent names. A refused create records none, and a
+// refused caller's denial carries the same verb.
+func TestEphemeralShellRecordsCreateEphemeralShellEvent(t *testing.T) {
+	h := newJobsHarness(t, allowAllChecker{}, nil)
+	rows := &shellAuditRows{}
+	h.svc.Audit = rows
+	h.runShells(t)
+	rec := h.do(t, http.MethodPost, shellPath, "")
+	var body struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); rec.Code != http.StatusCreated || err != nil {
+		t.Fatalf("status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	got := rows.allowed()
+	if len(got) != 1 {
+		t.Fatalf("an ephemeral shell recorded %+v, want one allowed row", got)
+	}
+	ev := got[0]
+	if ev.Verb != core.AuditVerbCreateEphemeralShell || ev.Resource != core.WorkspaceObject(jobsWorkspace) ||
+		ev.Target != core.ServiceTarget(jobsServiceID) || ev.InstanceID != apps.EphemeralShellUsername(body.ID, jobsServiceID) || ev.Caller != "user-a" {
+		t.Fatalf("the create's row = %+v, want %s in %s naming %s and instance %s.%s",
+			ev, core.AuditVerbCreateEphemeralShell, jobsWorkspace, jobsServiceID, body.ID, jobsServiceID)
+	}
+
+	free := newJobsHarness(t, allowAllChecker{}, func(a *appv1alpha1.App) { a.Spec.Tier = "free" })
+	freeRows := &shellAuditRows{}
+	free.svc.Audit = freeRows
+	if rec := free.do(t, http.MethodPost, shellPath, ""); rec.Code != http.StatusBadRequest {
+		t.Fatalf("a Free service's shell = %d %s, want 400", rec.Code, rec.Body.String())
+	}
+	if got := freeRows.allowed(); len(got) != 0 {
+		t.Errorf("a refused ephemeral shell recorded %+v", got)
+	}
+
+	denied := newJobsHarness(t, denyAllChecker{}, nil)
+	deniedRows := &shellAuditRows{}
+	denied.svc.Audit = deniedRows
+	denied.do(t, http.MethodPost, shellPath, "")
+	if len(deniedRows.events) == 0 || deniedRows.events[0].Verb != core.AuditVerbCreateEphemeralShell || deniedRows.events[0].Outcome != core.AuditDenied {
+		t.Errorf("a refused caller recorded %+v, want a denied %s", deniedRows.events, core.AuditVerbCreateEphemeralShell)
+	}
+}
+
 // A scoped API key holds an ephemeral shell only when its grant covers the
 // shell's whole action pair (w33/m974): native SSH admits a key's owner only
 // under the same pair, so a key it would refuse must not leave a billed

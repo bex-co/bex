@@ -146,6 +146,55 @@ func TestOrganizationKeyLifecycle(t *testing.T) {
 	}
 }
 
+// Minting and revoking an org key each record one allowed row in the org's
+// log once they land (w2/138): Render's ProvisionOrganizationAPIToken and
+// RevokeOrganizationAPIToken, naming the key by its client id and its label.
+// A mint refused after authorization (a blank label) and a revoke of a key
+// that is not live record none.
+func TestOrganizationKeyMintAndRevokeAreRecorded(t *testing.T) {
+	s, _, _ := orgKeyService()
+	rows := &relationAudit{}
+	s.Audit = rows
+	owner := session("owner")
+	allowed := func() []core.AuditEvent {
+		var out []core.AuditEvent
+		for _, ev := range rows.rows {
+			if ev.Outcome == core.AuditAllowed {
+				out = append(out, ev)
+			}
+		}
+		return out
+	}
+	if _, err := s.ProvisionOrganizationAuditLogToken(owner, "org-a", "   "); !errors.Is(err, core.ErrBadRequest) {
+		t.Fatalf("a blank label = %v", err)
+	}
+	if got := allowed(); len(got) != 0 {
+		t.Fatalf("a refused mint recorded %+v", got)
+	}
+	token, err := s.ProvisionOrganizationAuditLogToken(owner, "org-a", " siem ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _, _ := ParseBearerKey(token)
+	if err := s.RevokeOrganizationAPIToken(owner, "org-a", id); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RevokeOrganizationAPIToken(owner, "org-a", id); !errors.Is(err, core.ErrNotFound) {
+		t.Fatalf("a second revoke = %v, want not found", err)
+	}
+	got := allowed()
+	if len(got) != 2 {
+		t.Fatalf("a mint and a revoke recorded %+v, want two rows", got)
+	}
+	for i, verb := range []string{"apikeys.ProvisionOrganizationAuditLogToken", "apikeys.RevokeOrganizationAPIToken"} {
+		ev := got[i]
+		if ev.Verb != verb || ev.Resource != core.OrganizationObject("org-a") || ev.Target != core.APIKeyTarget(id) ||
+			ev.TargetName != "siem" || ev.Caller != "owner" {
+			t.Errorf("row %d = %+v, want %s in org-a naming %s (siem)", i, ev, verb, id)
+		}
+	}
+}
+
 // Revoking an org's audit-log key blinds whatever reads the org's audit log
 // with it, so it takes the mint class, as provisioning does (w33/m975): a
 // connected agent holding every capability and an API key are refused before

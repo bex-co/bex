@@ -690,6 +690,11 @@ func (s *Service) changeOrganizationPlan(ctx context.Context, orgs OrganizationS
 		return WorkspaceView{}, mapStoreErr(err)
 	}
 	s.dropLoginSettings(o.ID, workspaces)
+	// Render's DeleteOrganizationEvent (w2/138), in the org's own log: org
+	// events never enter a workspace's (ADR115 D7). The log closes with the
+	// org, so the row is kept for the retention window, as a deleted
+	// workspace's DeleteWorkspaceEvent is in its own.
+	s.RecordOrganizationEvent(ctx, core.AuditVerbOrgDeleted, o.ID, core.OrganizationAudit{TargetName: o.Name})
 	// The keys already read nothing: their reads need the org. So a failure is
 	// not returned over a downgrade that happened.
 	if err := s.purgeOrganizationKeys(ctx, o.ID); err != nil {
@@ -849,7 +854,8 @@ func serviceRestrictsInbound(spec appv1alpha1.AppSpec) bool {
 // upgradeToOrganization is ChangePlan's upgrade of a standalone workspace to
 // Scale or Enterprise: the plan write and the new org land in one
 // transaction, with the caller as Owner (ADR115 D2). The org's audit history
-// starts at s.Now(), the clock its audit rows are stamped with (w22/023).
+// starts at s.Now(), the clock its audit rows are stamped with (w22/023), so
+// its first row, Render's CreateOrganizationEvent (w2/138), is in it.
 func (s *Service) upgradeToOrganization(ctx context.Context, orgs OrganizationStore, workspaceID, plan, caller string) (WorkspaceView, error) {
 	var owners []string
 	if caller != "" {
@@ -863,6 +869,7 @@ func (s *Service) upgradeToOrganization(ctx context.Context, orgs OrganizationSt
 		return WorkspaceView{}, mapStoreErr(err)
 	}
 	s.writeOrgTuples(ctx, organizationTuples(store.OrganizationTuples{Organization: o, Members: members, Workspaces: []store.Tenant{t}}), nil)
+	s.RecordOrganizationEvent(ctx, core.AuditVerbOrgCreated, o.ID, core.OrganizationAudit{TargetName: o.Name})
 	return view(t, "admin"), nil
 }
 

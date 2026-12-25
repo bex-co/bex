@@ -119,6 +119,12 @@ const (
 	AuditVerbOrgSetRequireTwoFactor    = "workspaces.SetOrganizationRequireTwoFactor"
 	AuditVerbOrgSetRequireGoogleLogin  = "workspaces.SetOrganizationRequireGoogleLogin"
 	AuditVerbOrgSetAllowedLoginMethods = "workspaces.SetOrganizationLoginMethods"
+	// The org's own start and end (w2/138): Render's CreateOrganizationEvent
+	// and DeleteOrganizationEvent. A plan change makes and ends an org, so
+	// neither is a verb's own name: each is recorded explicitly once the plan
+	// change landed, in the org's log.
+	AuditVerbOrgCreated = "workspaces.CreateOrganization"
+	AuditVerbOrgDeleted = "workspaces.DeleteOrganization"
 )
 
 // OrganizationAudit is one org event's facts beyond its verb: the person or

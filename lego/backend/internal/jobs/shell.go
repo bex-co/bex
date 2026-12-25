@@ -125,8 +125,9 @@ func shellPlan(a *appv1alpha1.App, plan string, cron bool) (jobPlan, error) {
 // when empty), waits for it to run, and answers its id. Like CreateShellSession
 // and ResolveSSHSession, it gates on uncached can_view_sensitive and Admin-only
 // Protected Environment checks, plus apps.ShellKeyActions for scoped keys,
-// before creating any job row or AppJob. The connection's own StartShellEvent
-// is the audit row, so the create records none.
+// before creating any job row or AppJob. Once the instance runs, the create
+// records Render's CreateEphemeralShellEvent (w2/138); the connection that
+// follows records its own StartShellEvent and EndShellEvent.
 func (s *Service) CreateEphemeralShell(ctx context.Context, serviceID, plan string) (string, error) {
 	a, err := s.AuthorizeApp(ctx, core.RelCanViewSensitive, serviceID)
 	if err != nil {
@@ -168,6 +169,8 @@ func (s *Service) createEphemeralShellFetched(ctx context.Context, a *appv1alpha
 		s.endShell(context.WithoutCancel(ctx), a.Namespace, j)
 		return "", err
 	}
+	service := core.AppPublicID(a)
+	s.RecordEphemeralShellCreated(ctx, tenantOf(a), service, apps.EphemeralShellUsername(j.ID, service))
 	return j.ID, nil
 }
 

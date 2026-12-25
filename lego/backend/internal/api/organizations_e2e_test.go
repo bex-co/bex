@@ -430,7 +430,7 @@ func TestOrganizationsE2E(t *testing.T) {
 		events[r.AuditLog.Event]++
 		restIDs = append(restIDs, r.AuditLog.ID)
 	}
-	for _, want := range []string{"CreateWorkspaceEvent", "JoinTeamEvent", "InviteToOrgEvent", "AcceptOrgInviteEvent", "AddOrgMemberEvent", "ChangeOrgRoleEvent"} {
+	for _, want := range []string{"CreateOrganizationEvent", "CreateWorkspaceEvent", "JoinTeamEvent", "InviteToOrgEvent", "AcceptOrgInviteEvent", "AddOrgMemberEvent", "ChangeOrgRoleEvent"} {
 		if events[want] == 0 {
 			t.Errorf("org log lacks %s: %v", want, events)
 		}
@@ -467,7 +467,7 @@ func TestOrganizationsE2E(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("workspace audit log = %d %s", status, raw)
 	}
-	for _, orgEvent := range []string{"JoinTeamEvent", "InviteToOrgEvent", "AcceptOrgInviteEvent", "AddOrgMemberEvent", "ChangeOrgRoleEvent", "ChangeWorkspacePrivacyEvent"} {
+	for _, orgEvent := range []string{"CreateOrganizationEvent", "JoinTeamEvent", "InviteToOrgEvent", "AcceptOrgInviteEvent", "AddOrgMemberEvent", "ChangeOrgRoleEvent", "ChangeWorkspacePrivacyEvent"} {
 		if strings.Contains(string(raw), orgEvent) {
 			t.Errorf("the workspace log carries the org event %s", orgEvent)
 		}
@@ -803,7 +803,7 @@ func TestOrganizationAuditLogStartsOnBexAPIsClockE2E(t *testing.T) {
 		events = append(events, r.AuditLog.Event)
 	}
 	slices.Sort(events)
-	if want := []string{"ChangeOrgNameEvent", "InviteToOrgEvent"}; !slices.Equal(events, want) {
+	if want := []string{"ChangeOrgNameEvent", "CreateOrganizationEvent", "InviteToOrgEvent"}; !slices.Equal(events, want) {
 		t.Fatalf("org log lists %v, want %v", events, want)
 	}
 }
