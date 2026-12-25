@@ -275,6 +275,81 @@ class ReconcileTest(TestCase):
         kinds = {problem["type"] for problem in result["problems"]}
         self.assertIn("missing_invoice_line", kinds)
 
+    def test_key_value_rows_rate_like_the_exporter(self):
+        # w2/146: a paid Key Value hour exports on key_value_cost_microusd as
+        # its seconds x the tier's rate in micro-USD, rounded to 6 decimals
+        # (pricing.Sheet.KeyValueCostMicroUSD), not as seconds. The expected
+        # strings are the Go exporter's own (TestKeyValueCostMicroUSD,
+        # TestKeyValueHoursExportAsCost); refresh them with the exporter if
+        # the sheet's Key Value rates change.
+        self.assertNotIn("free", RECONCILE.key_value_micro_usd_rates())
+        for tier, seconds, want in [
+            ("starter", 3600, "9589.041096"),
+            ("standard", 3600, "19178.082192"),
+            ("pro_plus", 3600, "191780.821918"),
+            ("pro", 2628000, "69999999.999999"),
+            ("50g", 1, "199.771689"),
+        ]:
+            with self.subTest(tier=tier, seconds=seconds):
+                got = RECONCILE.normalized_value(
+                    row("instance_seconds", seconds, "key_value_cost_microusd", tier=tier)
+                )
+                self.assertEqual(RECONCILE.Decimal(want), got)
+        # Rows sent before w5/m266 on the retired per-tier meter were seconds.
+        self.assertEqual(
+            RECONCILE.Decimal("3600"),
+            RECONCILE.normalized_value(
+                row("instance_seconds", 3600, "instance_seconds.key_value.starter", tier="starter")
+            ),
+        )
+
+    def test_a_clean_key_value_day_matches_its_meter(self):
+        # Each hour is rounded before the sum: 48 starter instance-hours are
+        # 48 x 9589.041096 = 460273.972608 micro-USD on Stripe's summary,
+        # where the unrounded product would be 460273.97260270... Before
+        # w2/146 the report compared 172800 seconds with it and failed.
+        local = {
+            "workspaceId": "tea-test",
+            "livemode": False,
+            "rows": [
+                row("instance_seconds", 3600, "key_value_cost_microusd",
+                    transaction=f"tx-kv-{index}", tier="starter")
+                for index in range(48)
+            ],
+        }
+        result = RECONCILE.compare(
+            local,
+            {"key_value_cost_microusd": "460273.972608"},
+            [{"lookupKey": "key_value_cost_microusd", "quantity": 460273,
+              "amount": 46, "currency": "usd", "unitAmountDecimal": "0.0001"}],
+        )
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(
+            [{"eventName": "key_value_cost_microusd", "local": "460273.972608",
+              "stripe": "460273.972608", "match": True}],
+            result["dimensions"],
+        )
+
+    def test_key_value_row_without_a_rated_tier_compares_raw(self):
+        # A free or unknown tier is never sent on the cost meter (the exporter
+        # skips it), so there is no rate to apply: the raw seconds flow
+        # through and the mismatch flags the row for a human.
+        for tier in ("free", "mystery"):
+            with self.subTest(tier=tier):
+                self.assertEqual(
+                    RECONCILE.Decimal("3600"),
+                    RECONCILE.normalized_value(
+                        row("instance_seconds", 3600, "key_value_cost_microusd", tier=tier)
+                    ),
+                )
+                local = {
+                    "workspaceId": "tea-test",
+                    "livemode": False,
+                    "rows": [row("instance_seconds", 3600, "key_value_cost_microusd", tier=tier)],
+                }
+                result = RECONCILE.compare(local, {"key_value_cost_microusd": "0"}, [])
+                self.assertIn("quantity_mismatch", {p["type"] for p in result["problems"]})
+
     def test_invoice_preview_fetches_every_paginated_line(self):
         first = [{"id": f"il_{index}"} for index in range(100)]
         second = [{"id": f"il_{index}"} for index in range(100, 113)]

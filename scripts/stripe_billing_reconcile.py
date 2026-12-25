@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import functools
 import json
 import os
 import subprocess
@@ -20,18 +21,25 @@ SECONDS_PER_HOUR = Decimal(3600)
 # digits (meter_event_value_too_many_digits); pricing.StripeMeterDecimal.
 STRIPE_METER_DECIMALS = 12
 STRIPE_METER_DIGITS = 15
+# key_value_cost_microusd: every paid Key Value tier exports its seconds as
+# micro-USD at the tier's rate, rounded to 6 decimals (pricing.KeyValueCostMeter,
+# Sheet.KeyValueCostMicroUSD).
+KEY_VALUE_COST_METER = "key_value_cost_microusd"
+KEY_VALUE_COST_DECIMALS = 6
+MICRO_USD_PER_USD = Decimal(1000000)
 # Stripe sums meter values in double precision; settle.go accepts a summary
 # short of the sent total by 1e-6 + 1e-9 x sent. Compare with the same slack.
 SUMMARY_ABS_TOLERANCE = Decimal("1e-6")
 SUMMARY_REL_TOLERANCE = Decimal("1e-9")
 
 
-def meter_value(value: Decimal) -> Decimal:
+def meter_value(value: Decimal, max_places: int = STRIPE_METER_DECIMALS) -> Decimal:
     """Round value as bex-api renders a meter event: half-up to
-    min(12, 15 - integer digits) decimal places."""
+    min(max_places, 15 - integer digits) decimal places (pricing.meterDecimal);
+    max_places is 12 for every kind but Key Value's micro-USD, which keeps 6."""
     whole = int(abs(value))
     digits = len(str(whole)) if whole else 0
-    places = max(0, min(STRIPE_METER_DECIMALS, STRIPE_METER_DIGITS - digits))
+    places = max(0, min(max_places, STRIPE_METER_DIGITS - digits))
     with localcontext() as ctx:
         ctx.prec = 60
         return value.quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP)
@@ -43,46 +51,46 @@ def pricing_sheet_path() -> Path:
     return Path(__file__).resolve().parent.parent / "lego" / "backend" / "internal" / "pricing" / "pricing.yaml"
 
 
-def sheet_rate_pairs(text: str) -> tuple[dict[str, Decimal], dict[str, Decimal]]:
-    """Read the compute and cron per-second rates out of pricing.yaml.
+def sheet_tier_rates(text: str) -> dict[str, dict[str, Decimal]]:
+    """Read the per-tier per-second rates out of pricing.yaml.
 
-    Returns (compute, cron) tier → USD/second. Each literal goes through the
-    float64 shortest-round-trip spelling first (float → repr), exactly mirroring
-    the exporter's Go derivation (strconv.FormatFloat(rate, 'f', -1, 64) into
-    big.Rat): a sheet literal with more digits than the double holds must not
-    contribute phantom precision to the ratio.
+    Returns section → tier → USD/second for compute, cronJob and keyvalue. Each
+    literal goes through the float64 shortest-round-trip spelling first (float
+    → repr), exactly mirroring the exporter's Go derivation
+    (strconv.FormatFloat(rate, 'f', -1, 64) into big.Rat): a sheet literal with
+    more digits than the double holds must not contribute phantom precision.
     """
-    compute: dict[str, Decimal] = {}
-    cron: dict[str, Decimal] = {}
+    rates: dict[str, dict[str, Decimal]] = {name: {} for name in ("compute", "cronJob", "keyvalue")}
     section: str | None = None
     pending_tier: str | None = None
-    pending_section: str | None = None
     for raw in text.splitlines():
         line = raw.split("#", 1)[0].rstrip()
         if not line.strip():
             continue
-        if not raw[:1].isspace() and line.rstrip().endswith(":"):
+        if not raw[:1].isspace() and line.endswith(":"):
             section = line.strip()[:-1]
             pending_tier = None
             continue
-        if section not in ("compute", "cronJob"):
+        if section not in rates:
             continue
         if line.strip().startswith("- tier:"):
             pending_tier = line.strip()[len("- tier:"):].strip()
-            pending_section = section
             continue
-        if line.strip().startswith("usdPerSecond:") and pending_tier is not None and pending_section == section:
+        if line.strip().startswith("usdPerSecond:") and pending_tier is not None:
             token = line.strip()[len("usdPerSecond:"):].strip().split()[0]
             try:
-                rate = Decimal(repr(float(token)))
+                rates[section][pending_tier] = Decimal(repr(float(token)))
             except ValueError as exc:
                 raise ValueError(f"invalid usdPerSecond {token!r} for tier {pending_tier!r}") from exc
-            if section == "compute":
-                compute[pending_tier] = rate
-            else:
-                cron[pending_tier] = rate
             pending_tier = None
-    return compute, cron
+    return rates
+
+
+def read_sheet(sheet: Path | None, purpose: str) -> str:
+    try:
+        return (sheet if sheet is not None else pricing_sheet_path()).read_text()
+    except OSError as exc:
+        raise ValueError(f"cannot read the pricing sheet for {purpose}: {exc}") from exc
 
 
 _cached_cron_ratios: dict[str, Decimal] | None = None
@@ -96,11 +104,8 @@ def cron_compute_ratios(sheet: Path | None = None) -> dict[str, Decimal]:
     global _cached_cron_ratios
     if sheet is None and _cached_cron_ratios is not None:
         return _cached_cron_ratios
-    try:
-        text = (sheet if sheet is not None else pricing_sheet_path()).read_text()
-    except OSError as exc:
-        raise ValueError(f"cannot read the pricing sheet for cron ratios: {exc}") from exc
-    compute, cron = sheet_rate_pairs(text)
+    rates = sheet_tier_rates(read_sheet(sheet, "cron ratios"))
+    compute, cron = rates["compute"], rates["cronJob"]
     ratios: dict[str, Decimal] = {}
     for tier, rate in cron.items():
         base = compute.get(tier)
@@ -126,10 +131,7 @@ def sandbox_compute_ratios(sheet: Path | None = None) -> dict[str, Decimal]:
     global _cached_sandbox_ratios
     if sheet is None and _cached_sandbox_ratios is not None:
         return _cached_sandbox_ratios
-    try:
-        text = (sheet if sheet is not None else pricing_sheet_path()).read_text()
-    except OSError as exc:
-        raise ValueError(f"cannot read the pricing sheet for sandbox ratios: {exc}") from exc
+    text = read_sheet(sheet, "sandbox ratios")
     keys = {
         ("sandbox", "usdPerWeightedSecond"): "weighted",
         ("sandboxUsage", "usdPerCPUSecond"): "sandbox_cpu_seconds",
@@ -161,6 +163,18 @@ def sandbox_compute_ratios(sheet: Path | None = None) -> dict[str, Decimal]:
     return ratios
 
 
+@functools.cache
+def key_value_micro_usd_rates() -> dict[str, Decimal]:
+    """Each paid Key Value tier's rate in micro-USD per second, the exact factor
+    the exporter rates a Key Value hour's seconds by onto key_value_cost_microusd
+    (pricing.Sheet.KeyValueCostMicroUSD). A free tier has no rate."""
+    return {
+        tier: rate * MICRO_USD_PER_USD
+        for tier, rate in sheet_tier_rates(read_sheet(None, "Key Value rates"))["keyvalue"].items()
+        if rate > 0
+    }
+
+
 def decimal(value: object) -> Decimal:
     try:
         return Decimal(str(value))
@@ -181,6 +195,15 @@ def _normalized_value(row: dict, ratios: dict[str, Decimal] | None) -> Decimal:
     # minutes above the plan's included minutes (w6/m308).
     billed = row.get("billedQuantity")
     value = decimal(row["quantity"] if billed is None else billed)
+    if row.get("eventName") == KEY_VALUE_COST_METER:
+        # A Key Value hour exports as its seconds rated at the tier's rate in
+        # micro-USD, rounded to 6 decimals, not as seconds. Rows sent before
+        # w5/m266 on instance_seconds.key_value.<tier> stay seconds, so the
+        # branch keys on the meter, not the resource kind. A free or unknown
+        # tier is never sent on this meter: compare it raw and let the
+        # mismatch flag the row, as for cron.
+        rate = key_value_micro_usd_rates().get(row.get("tier", ""))
+        return value if rate is None else meter_value(value * rate, KEY_VALUE_COST_DECIMALS)
     if row["kind"] == "cron_instance_seconds":
         # Cron run time exports onto instance_seconds.service.<tier> scaled by
         # the exact rational cronRate / computeRate (stripeMeterEvent via
