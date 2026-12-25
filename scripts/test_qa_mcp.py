@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
 """Exercise scripts/qa-mcp.py against a loopback stand-in for bex-api."""
 
+import contextlib
+import email.message
 import http.server
+import importlib.util
+import io
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -416,6 +421,136 @@ class OwnerNotificationsTest(LoopbackTest):
         self.assertEqual(len(self.server.requests), 1)
 
 
+class FakeProduction:
+    """Stands in for the helper's urllib opener, so a request to the default
+    URL is recorded here and never leaves the machine."""
+
+    def __init__(self):
+        self.requests = []
+
+    def open(self, request, timeout):
+        self.requests.append(request)
+        self.status, self.headers = 200, email.message.Message()
+        self.headers["Content-Type"] = "application/json"
+        self.headers["Mcp-Session-Id"] = ISSUED
+        return self
+
+    def read(self):
+        return b"{}"
+
+
+def tool_call(name, arguments):
+    return json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": arguments}})
+
+
+PRIVACY = json.dumps({"workspaceId": "tea-qa", "privacy": "public"})
+WORKSPACE_WRITES = {
+    "call": ["call", "set_workspace_privacy", PRIVACY],
+    "rpc": ["rpc", "tools/call", json.dumps({"name": "invite_workspace_member", "arguments": {}})],
+    "raw": ["raw", "--body", tool_call("update_billing_email", {})],
+    "raw batch": ["raw", "--body", "[" + tool_call("list_services", {}) + "," + tool_call("leave_workspace", {}) + "]"],
+    "graphql": ["graphql", 'mutation M($id: String!) { x: setWorkspacePrivacy(workspaceId: $id, privacy: "public") { id } }', '{"id": "tea-qa"}'],
+    "graphql fragment": ["graphql", "mutation { ...F } fragment F on Mutation { renameOrganization(id: 1) { id } }"],
+    "rest": ["rest", "patch", "/v1/workspaces/tea-qa/members/usr-1?x=1", '{"role": "admin"}'],
+    "rest without a body": ["rest", "DELETE", "/v1/workspaces/tea-qa/billing/payment-method"],
+}
+
+
+class WorkspaceWriteGuardTest(LoopbackTest):
+    """A call that writes a workspace, organization, member or billing setting
+    goes to a local test server only (w34-routine/610): a probe sent to be
+    refused made the QA workspace public to its organization."""
+
+    def setUp(self):
+        super().setUp()
+        spec = importlib.util.spec_from_file_location("qa_mcp", SCRIPT)
+        self.helper = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.helper)
+        self.production = self.helper.OPENER = FakeProduction()
+
+    def run_on_production(self, *args):
+        """Exit code and stderr of the helper with its default URL."""
+        self.assertEqual(self.helper.DEFAULT_URL, "https://api.bex.co/mcp")
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            code = self.helper.main(["--key-file", str(self.key_file), *args])
+        return code, err.getvalue()
+
+    def test_production_is_sent_no_workspace_write_by_any_command(self):
+        for name, command in WORKSPACE_WRITES.items():
+            with self.subTest(command=name):
+                code, err = self.run_on_production(*command)
+                self.assertEqual(code, 2)
+                self.assertIn("refused, nothing was sent", err)
+                self.assertEqual(self.production.requests, [], "not even an initialize")
+
+    def test_a_local_test_server_is_sent_every_one(self):
+        self.server.routes[("POST", "/mcp")] = lambda h, b: as_json(200, {})
+        for name, command in WORKSPACE_WRITES.items():
+            with self.subTest(command=name):
+                before = len(self.server.requests)
+                result = self.run_helper("--session", ISSUED, *command)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(len(self.server.requests), before + 1)
+
+    def test_the_flag_sends_one_to_production(self):
+        code, err = self.run_on_production("--allow-workspace-writes", *WORKSPACE_WRITES["call"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual([json.loads(r.data)["method"] for r in self.production.requests], ["initialize", "tools/call"])
+
+    def test_production_is_sent_what_a_run_may_do(self):
+        allowed = [
+            ["tools-list"],
+            ["call", "list_workspace_members", "{}"],
+            ["call", "select_workspace", '{"workspaceId": "tea-qa"}'],
+            ["call", "create_web_service", '{"name": "set_workspace_privacy"}'],
+            ["call", "update_owner_notification_settings", '{"notificationsToSend": "none"}'],
+            ["graphql", "query { workspaceMembers(workspaceId: 1) { id } }"],
+            ["graphql", "mutation { updateOwnerNotificationSettings(ownerId: 1) { emailEnabled } }"],
+            ["rest", "GET", "/v1/workspaces/tea-qa/members"],
+            ["rest", "DELETE", "/v1/services/srv-1"],
+            ["rest", "PATCH", OWNER_PATH, RENDER_DEFAULT],
+            ["rest", "PUT", "/v1/logs/streams/resource/srv-1", "{}"],
+            ["raw", "--body", "{not json"],
+        ]
+        for command in allowed:
+            with self.subTest(command=command):
+                self.production.requests.clear()
+                code, err = self.run_on_production(*command)
+                self.assertEqual(code, 0, err)
+                self.assertTrue(self.production.requests)
+
+    def test_the_guard_covers_every_such_operation_the_backend_lists(self):
+        """Names judged apart from the permissions the guard reads. One missing
+        here needs a row the guard's SETTING_KEY or MEMBERSHIP matches."""
+        writes = self.helper.workspace_writes()
+        listed = set(re.findall(r'"((?:REST|GQL|MCP) [^"]+)"', Path(self.helper.ACTIONS_FILE).read_text()))
+        named = re.compile(
+            r"MCP (?!get_|list_|preview_|select_)\w*(workspace|organization|member|billing|payment|invite)\w*"
+            r"|GQL Mutation\.\w*(Workspace|Organization|Member|Billing|Payment|Invite)\w*"
+            r"|REST (POST|PUT|PATCH|DELETE) /v1/(workspaces|owners)/.*"
+        )
+        expected = {op for op in listed if named.fullmatch(op)}
+        self.assertGreater(len(expected), 60, "the table was not read")
+        self.assertEqual(expected - writes, set())
+        self.assertLessEqual({"MCP update_agent_environment", "GQL Mutation.setPipelineSpendLimit", "REST DELETE /v1/users"}, writes)
+
+    def test_an_unreadable_table_refuses_calls_but_not_a_restore(self):
+        self.helper.ACTIONS_FILE = str(self.tmp / "gone.go")
+        code, err = self.run_on_production(*WORKSPACE_WRITES["call"])
+        self.assertEqual((code, self.production.requests), (2, []))
+        self.assertIn("cannot read which calls write a workspace setting", err)
+        Path(self.helper.ACTIONS_FILE).write_text("package api\n")
+        code, err = self.run_on_production(*WORKSPACE_WRITES["call"])
+        self.assertEqual((code, self.production.requests), (2, []))
+        self.assertIn("its format changed", err)
+
+        saved = self.tmp / "owner.json"
+        saved.write_text(json.dumps({"ownerId": "tea-qa", "emailEnabled": True, "notificationsToSend": "none"}))
+        self.run_on_production("restore-owner-notifications", "--file", str(saved))
+        self.assertEqual([r.method for r in self.production.requests], ["PATCH"])
+
+
 SKILLS = SCRIPT.resolve().parent.parent / ".claude" / "skills"
 
 
@@ -453,6 +588,19 @@ class SkillRulesTest(unittest.TestCase):
         writes = next(line for line in (SKILLS / "qa-find-bugs-mcp" / "SKILL.md").read_text().splitlines()
                       if line.startswith("| Writes |"))
         self.assertIn("`create_postgres` (`public: false`)", writes, "create_postgres is public by default")
+
+    def test_every_hunt_keeps_workspace_settings_off_production(self):
+        """A probe expected to be refused made the QA workspace public to its
+        organization (w34-routine/610). The helper refuses the call; the
+        dashboard, the CLI and the app have only the rule."""
+        for skill in ("qa-find-bugs", "qa-find-bugs-cli", "qa-find-bugs-mcp", "qa-find-bugs-mobile"):
+            with self.subTest(skill=skill):
+                text = (SKILLS / skill / "SKILL.md").read_text()
+                rule = [line for line in text.splitlines() if "workspace, organization, member or billing setting" in line]
+                self.assertTrue(rule, "the rule is gone")
+                self.assertIn("expect to be refused", " ".join(rule), "a probe is a write too")
+                if skill == "qa-find-bugs-mcp":
+                    self.assertIn("`set_workspace_privacy` succeeds", " ".join(rule))
 
 
 if __name__ == "__main__":

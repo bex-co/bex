@@ -20,6 +20,14 @@ Credentials
       The bearer is environment variable NAME's value, for a caller that
       already holds the key there (scripts/terraform-provider-verify.sh).
 
+A call that writes a workspace, organization, member or billing setting is
+refused unless URL's host is loopback, whichever command sends it: exit 2,
+nothing sent. A probe expected to be refused counts, since it can succeed
+(w34-routine/610). The workspace notification setting below is the exception.
+  --allow-workspace-writes (before COMMAND)
+      Send it anyway: for a workspace this run created, or a call the user
+      asked for.
+
 The workspace notification setting (w10/m1182), with the bearer
   save-owner-notifications --owner-id ID --file FILE [--set JSON]
       Write the workspace's emailEnabled and notificationsToSend to FILE
@@ -50,8 +58,8 @@ Each response prints its status, elapsed time, an allowlist of headers and the
 body: the JSON-RPC messages of a JSON or SSE answer, or the raw text. The key,
 any `bex_<id>_<secret>` or `ory_*_` token and the session cookie are redacted
 from everything printed. Exit 0 whatever the HTTP status (the status is the
-result), 2 for usage or credential problems, 3 for a network failure or a
-timeout. HTTP is refused except on loopback.
+result), 2 for a usage or credential problem or a refused workspace write, 3
+for a network failure or a timeout. HTTP is refused except on loopback.
 """
 
 import argparse
@@ -94,9 +102,31 @@ TOKEN_PATTERNS = (
 )
 MAX_PRINTED = 200_000
 
+# apiActions, the backend's one list of what every REST, GraphQL and MCP
+# operation does and needs. The guard reads it, so a new setting is covered
+# without an edit here.
+ACTIONS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../lego/backend/internal/api/api_actions.go")
+ACTION_KEY = re.compile(r"\bkey: \[\]core\.KeyAction\{([^}]*)\}")
+ACTION_OPS = re.compile(r'\bops: \[\]string\{((?:\s*"[^"]+",?)+)\s*\}')
+# The permissions that are a workspace's settings and people. A row that needs
+# another one beside them changes a resource, which can be the run's own.
+SETTING_KEY = re.compile(r"core\.KeyWorkspace(Settings|Members|Notifications|Streams)Manage")
+# A row no permission covers (memberships, organizations, the account) is known
+# by its operations' names.
+MEMBERSHIP = re.compile(r"Workspace|Organization|deleteAccount")
+# What a run may write: the setting it saves and restores, and the log stream
+# override of one resource, its own fixture.
+RUN_WRITES = {
+    "MCP update_owner_notification_settings",
+    "GQL Mutation.updateOwnerNotificationSettings",
+    "REST PATCH /v1/notification-settings/owners/{ownerId}",
+    "REST PUT /v1/logs/streams/resource/{resourceId}",
+    "REST DELETE /v1/logs/streams/resource/{resourceId}",
+}
+
 
 class UsageError(Exception):
-    """A bad argument or an unusable credential: exit 2."""
+    """A bad argument, an unusable credential or a refused write: exit 2."""
 
 
 class NetworkError(Exception):
@@ -267,6 +297,68 @@ def parse_messages(content_type, text):
     return None
 
 
+def workspace_writes():
+    """Every operation of apiActions that writes a workspace, organization,
+    member or billing setting, less RUN_WRITES."""
+    try:
+        with open(ACTIONS_FILE, encoding="utf-8") as handle:
+            rows = handle.read().split("{class: core.OpClass")[1:]
+    except OSError as err:
+        raise UsageError(f"refused: cannot read which calls write a workspace setting: {err}") from None
+    writes = set()
+    for row in rows:
+        key, ops = ACTION_KEY.search(row), ACTION_OPS.search(row)
+        if row.startswith("Read") or not key or not ops:
+            continue
+        if SETTING_KEY.fullmatch(key.group(1)) or (key.group(1) == "core.KeyNoGrant" and MEMBERSHIP.search(ops.group(1))):
+            writes.update(re.findall(r'"([^"]+)"', ops.group(1)))
+    if not writes:
+        raise UsageError(f"refused: {ACTIONS_FILE} lists no call that writes a workspace setting, so its format changed")
+    return writes - RUN_WRITES
+
+
+def workspace_write(method, path, body):
+    """The operation of workspace_writes() this request runs, or None."""
+    writes = workspace_writes()
+    path = path.split("?")[0]
+    if path.startswith("/v1/"):
+        request = f"REST {method} {path}"
+        for op in writes:
+            if re.fullmatch("[^/]+".join(map(re.escape, re.split(r"\{\w+\}", op))), request):
+                return op
+        return None
+    try:
+        payload = json.loads(body or "")
+    except ValueError:
+        return None  # the server cannot read it either
+    for message in payload if isinstance(payload, list) else [payload]:
+        if not isinstance(message, dict):
+            continue
+        if path.endswith("/graphql"):
+            ops = {"GQL Mutation." + name for name in re.findall(r"\w+", str(message.get("query")))}
+        else:
+            params = message.get("params")
+            ops = {f"MCP {params.get('name')}"} if isinstance(params, dict) else set()
+        if ops & writes:
+            return min(ops & writes)
+    return None
+
+
+def refuse_workspace_write(args, method, path, body):
+    """Keep a workspace write on a local test server, before anything is sent."""
+    host = urllib.parse.urlsplit(args.url).hostname
+    if args.allow_workspace_writes or is_loopback(host):
+        return
+    op = workspace_write(method, path, body)
+    if op:
+        raise UsageError(
+            f"refused, nothing was sent: {op} writes a workspace, organization, member or billing setting, and {host} "
+            "is not a local test server. A probe you expect to be refused can succeed, so send it to a local bex-api "
+            "(--url http://127.0.0.1:PORT/mcp). --allow-workspace-writes sends it here: only for a workspace this run "
+            "created, or a call the user asked for"
+        )
+
+
 def bearer_headers(args):
     if args.anonymous:
         return {}
@@ -291,6 +383,8 @@ def json_arg(text, what):
 
 
 def mcp_post(args, payload):
+    body = json.dumps(payload)
+    refuse_workspace_write(args, "POST", urllib.parse.urlsplit(args.url).path, body)
     headers = {
         "Accept": "application/json, text/event-stream",
         "Content-Type": "application/json",
@@ -305,7 +399,6 @@ def mcp_post(args, payload):
                 return []
         if args.session:
             headers["Mcp-Session-Id"] = args.session
-    body = json.dumps(payload)
     status, response_headers, text, elapsed = send("POST", args.url, headers, body, args.timeout)
     return show("POST", args.url, status, response_headers, text, elapsed)
 
@@ -385,6 +478,7 @@ def cmd_notify(args):
 
 
 def cmd_raw(args):
+    refuse_workspace_write(args, args.method, urllib.parse.urlsplit(args.url).path, args.body)
     headers = {"User-Agent": "bex-qa-mcp/1", **bearer_headers(args)}
     if args.accept is not None:
         headers["Accept"] = args.accept
@@ -414,8 +508,10 @@ def cmd_rest(args):
         raise UsageError("PATH must start with /, e.g. /v1/services?limit=5")
     if args.body is not None:
         json_arg(args.body, "body")
-    url, answer = api_send(args, args.method.upper(), args.path, args.body)
-    show(args.method.upper(), url, *answer)
+    method = args.method.upper()
+    refuse_workspace_write(args, method, args.path, args.body)
+    url, answer = api_send(args, method, args.path, args.body)
+    show(method, url, *answer)
 
 
 def cmd_graphql(args):
@@ -423,7 +519,9 @@ def cmd_graphql(args):
     variables = json_arg(args.variables, "variables")
     if variables is not None:
         payload["variables"] = variables
-    url, answer = api_send(args, "POST", "/graphql", json.dumps(payload))
+    body = json.dumps(payload)
+    refuse_workspace_write(args, "POST", "/graphql", body)
+    url, answer = api_send(args, "POST", "/graphql", body)
     show("POST", url, *answer)
 
 
@@ -560,6 +658,11 @@ def parser():
     session = top.add_mutually_exclusive_group()
     session.add_argument("--session", metavar="ID", help="send this Mcp-Session-Id instead of opening a session")
     session.add_argument("--no-session", action="store_true", help="send no Mcp-Session-Id (to see the 404 that meets)")
+    top.add_argument(
+        "--allow-workspace-writes",
+        action="store_true",
+        help="send a call that writes a workspace, organization, member or billing setting to a host that is not loopback",
+    )
     top.add_argument("--timeout", type=float, default=60.0, help="seconds per request (default %(default)s)")
     sub = top.add_subparsers(dest="command", required=True)
 

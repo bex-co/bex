@@ -76,7 +76,7 @@ If the alert's **Continue** signs in with no login form, the simulator's browser
 
 The app opens in the account's first workspace, which **holds real production services**. Open the drawer (`tap --id app-drawer-button`), select `bex-canary` (or the workspace the CLI skill's § 1 step 4 chooses), and check the selection in the drawer again after every relaunch and sign-in. Other workspaces are for reading only, and only to check that a switch clears the previous one's data.
 
-The app cannot create fixtures. Create them in that workspace with the CLI (`bex`) or the MCP helper, under the CLI skill's § 2 fixture rules: `qa-<yyyymmdd>-<nonce>-…` names, free plans, Postgres and Key Value with external access off, recorded ids, pre-existing resources immutable. In the app, check the name on the screen and in the confirmation before confirming any action.
+The app cannot create fixtures. Create them in that workspace with the CLI (`bex`) or the MCP helper, under the CLI skill's § 2 fixture rules: `qa-<yyyymmdd>-<nonce>-…` names, free plans, Postgres and Key Value with external access off, recorded ids, pre-existing resources immutable. Never write a workspace, organization, member or billing setting there, in the app or through the helper, a probe you expect to be refused included (same § 2). In the app, check the name on the screen and in the confirmation before confirming any action.
 
 ## 3 — Exercise whole journeys
 
@@ -93,7 +93,7 @@ Do the thing, wait for it to settle, compare with the API (`qa-mcp.py rest` or `
 | Data stores | Postgres and Key Value detail, status, insights, restart where offered, suspend and resume on owned free fixtures. |
 | Activity and alerts | The timeline is ordered and opens the right resource. The inbox, read state and permission prompt are honest. The simulator does not prove push delivery. |
 | Sessions | List and detail render states, output and PR links. Creating, steering or canceling a session spends credit: only when the user asks. |
-| Invites and links | `xcrun simctl openurl <udid> 'bex:///…'` with real and malformed ids, cold and warm: the right screen or the invalid-link screen, never a crash. Accepting a real invite only between accounts this run owns. A deep link proves the destination, not the way there. |
+| Invites and links | `xcrun simctl openurl <udid> 'bex:///…'` with real and malformed ids, cold and warm: the right screen or the invalid-link screen, never a crash. Accepting a real invite writes a membership (§ 2): only into a workspace this run created, between accounts it owns. A deep link proves the destination, not the way there. |
 | Settings | Color scheme and all eight languages apply everywhere and survive a relaunch, with no missing or clipped text. Restore the first values. |
 | Resilience | Force-quit in the middle of a request, a slow start, an expired session. Never cut the Mac's network; offline stays uncovered. |
 | Accessibility | Largest text size (`xcrun simctl ui <udid> content_size accessibility-extra-extra-extra-large`), light and dark, rotation, keyboard over fields, labels on icon buttons. Restore each setting. |
