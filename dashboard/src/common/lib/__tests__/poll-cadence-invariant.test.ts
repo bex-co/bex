@@ -28,6 +28,8 @@ const ALLOWED: Record<string, string> = {
     "Render's cap on the wait between Shell reconnect tries, which its five tries (1 to 16 s) never reach; not a recurring request",
   "common/components/shell-terminal.tsx: 30_000":
     "Render's cadence for the sandbox Shell's idle clock (w8-routine/504), which reads the time of the last input or output; a local clock tick, no network",
+  "common/lib/ory/tab-account.ts: 30_000":
+    "how long a page that Back returned keeps asking a failing session check, every 2 s, before it loads afresh; not an interval",
   "test/theme-tokens.ts: 0031308":
     "the sRGB transfer function's threshold (0.0031308), not a time",
 };
