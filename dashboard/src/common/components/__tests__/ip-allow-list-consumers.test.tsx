@@ -75,6 +75,7 @@ const datastoreConsumers = [
         database={{
           id: "dpg-source",
           databaseUser: "source_user",
+          suspended: "not_suspended",
         }}
         onChanged={() => {}}
       />

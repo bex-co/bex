@@ -1405,6 +1405,12 @@ const deDatabases: Record<string, TranslationEntry> = {
       "{name} ist jetzt der Standardzugang. Das Passwort findest du in den Verbindungsinfos.",
     description: "Toast after creating a credential",
   },
+  "databases.accessCredentialCreatedSuspended": {
+    message:
+      "{name} ist jetzt der Standardzugang. Die Verbindungsinfos wechseln dazu, sobald du die Datenbank fortsetzt.",
+    description:
+      "Toast after creating a credential on a suspended database: connection info keeps the previous default until a resume applies the new one",
+  },
   "databases.accessCredentialError": {
     message:
       "Die Zugangsdaten konnten nicht erstellt werden. Bitte versuche es erneut.",

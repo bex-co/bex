@@ -28,13 +28,14 @@ import {
   reservedRoleMessageKey,
   reservedRoleOwner,
 } from "@/features/databases/lib/identifiers";
+import { isSuspended } from "@/features/databases/lib/status";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-only-actions";
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
 import type { DatabaseDetailView } from "@/features/databases/types";
 
 export interface AccessControlPanelProps {
-  database: Pick<DatabaseDetailView, "id" | "databaseUser">;
+  database: Pick<DatabaseDetailView, "id" | "databaseUser" | "suspended">;
   /** Called after a credential rotation, to re-read the page (w5/m1056). */
   onChanged: () => void;
 }
@@ -51,7 +52,7 @@ export function AccessControlPanel({
   onChanged,
 }: AccessControlPanelProps) {
   const { t } = useTranslations();
-  const access = useAccessControl(database.id);
+  const access = useAccessControl(database.id, isSuspended(database));
   // In a protected environment only an Admin changes the IP rules or
   // manages credentials (w4/m594, w5/m1056).
   const adminOnly = useAdminOnlyActions("database", database.id);

@@ -1408,6 +1408,12 @@ const esDatabases: Record<string, TranslationEntry> = {
       "{name} es ahora la credencial predeterminada. Su contraseña está en la información de conexión.",
     description: "Toast after creating a credential",
   },
+  "databases.accessCredentialCreatedSuspended": {
+    message:
+      "{name} es ahora la credencial predeterminada. La información de conexión cambiará a ella cuando reanudes la base de datos.",
+    description:
+      "Toast after creating a credential on a suspended database: connection info keeps the previous default until a resume applies the new one",
+  },
   "databases.accessCredentialError": {
     message: "No se pudo crear la credencial. Inténtalo de nuevo.",
     description: "Toast when creating a credential fails",

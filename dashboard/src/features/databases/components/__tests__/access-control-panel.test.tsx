@@ -8,6 +8,7 @@ import {
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { mockCapabilities } from "@/test/mocks/capabilities";
 
+const useAccessControlArgs = vi.fn();
 const createCredential = vi.fn();
 const deleteCredential = vi.fn();
 let credentials: { username: string; default: boolean }[] = [];
@@ -16,19 +17,22 @@ let allowListPending = false;
 let credentialsPending = false;
 
 vi.mock("@/features/databases/hooks/use-access-control", () => ({
-  useAccessControl: () => ({
-    allowList,
-    allowListPending,
-    credentials,
-    credentialsPending,
-    loading: false,
-    savingAllowList: false,
-    creatingCredential: false,
-    deletingCredential: false,
-    saveAllowList: vi.fn(),
-    createCredential,
-    deleteCredential,
-  }),
+  useAccessControl: (...args: unknown[]) => {
+    useAccessControlArgs(...args);
+    return {
+      allowList,
+      allowListPending,
+      credentials,
+      credentialsPending,
+      loading: false,
+      savingAllowList: false,
+      creatingCredential: false,
+      deletingCredential: false,
+      saveAllowList: vi.fn(),
+      createCredential,
+      deleteCredential,
+    };
+  },
 }));
 
 beforeEach(() => {
@@ -50,6 +54,7 @@ function renderPanel({
   const database = {
     id: "dpg-source",
     databaseUser: "shop_user",
+    suspended: "not_suspended",
     ...overrides,
   };
   return render(
@@ -77,6 +82,18 @@ describe("AccessControlPanel credentials", () => {
     expect(
       screen.getByRole("button", { name: "Delete dpg_x_user" }),
     ).toBeEnabled();
+  });
+
+  // w34-routine/598: the toast after a create depends on it.
+  it.each([
+    ["suspended", true],
+    ["not_suspended", false],
+  ])("tells the hook a %s database is suspended: %s", (suspended, expected) => {
+    renderPanel({ suspended });
+    expect(useAccessControlArgs).toHaveBeenLastCalledWith(
+      "dpg-source",
+      expected,
+    );
   });
 
   // w4/551: retiring a login breaks every client on it at once, so Delete

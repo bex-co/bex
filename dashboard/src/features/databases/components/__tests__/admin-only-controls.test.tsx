@@ -47,7 +47,11 @@ vi.mock("@/features/databases/hooks/use-access-control", () => ({
   }),
 }));
 
-const DATABASE = { id: "dpg-orders", databaseUser: "orders_user" };
+const DATABASE = {
+  id: "dpg-orders",
+  databaseUser: "orders_user",
+  suspended: "not_suspended",
+};
 
 beforeEach(() => {
   reveal.mockReset();

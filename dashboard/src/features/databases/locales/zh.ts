@@ -1342,6 +1342,11 @@ const zhDatabases: Record<string, TranslationEntry> = {
     message: "{name} 已成为默认凭据，其密码可在连接信息中查看。",
     description: "Toast after creating a credential",
   },
+  "databases.accessCredentialCreatedSuspended": {
+    message: "{name} 已成为默认凭据。恢复数据库后，连接信息会切换到该凭据。",
+    description:
+      "Toast after creating a credential on a suspended database: connection info keeps the previous default until a resume applies the new one",
+  },
   "databases.accessCredentialError": {
     message: "无法创建凭据，请重试。",
     description: "Toast when creating a credential fails",

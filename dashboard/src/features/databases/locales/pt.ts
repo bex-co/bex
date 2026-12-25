@@ -1404,6 +1404,12 @@ const ptDatabases: Record<string, TranslationEntry> = {
       "{name} agora é a credencial padrão. A senha dela está nas informações de conexão.",
     description: "Toast after creating a credential",
   },
+  "databases.accessCredentialCreatedSuspended": {
+    message:
+      "{name} agora é a credencial padrão. As informações de conexão passarão a usá-la quando você retomar o banco de dados.",
+    description:
+      "Toast after creating a credential on a suspended database: connection info keeps the previous default until a resume applies the new one",
+  },
   "databases.accessCredentialError": {
     message: "Não foi possível criar a credencial. Tente novamente.",
     description: "Toast when creating a credential fails",

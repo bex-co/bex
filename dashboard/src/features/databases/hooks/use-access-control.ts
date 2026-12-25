@@ -28,9 +28,11 @@ import {
  * Reads + edits a database's access controls: the external-endpoint IP allowlist
  * and Render's credentials (w5/m265 — a new credential becomes the default and
  * its password is read through the connection info, never echoed). Every
- * mutation refetches its list so the panel reflects the operator.
+ * mutation refetches its list so the panel reflects the operator. On a
+ * suspended database a new default applies only after a resume, so the toast
+ * does not send the user to the connection info yet (w34-routine/598).
  */
-export function useAccessControl(id: string) {
+export function useAccessControl(id: string, suspended: boolean) {
   const { t } = useTranslations();
   const client = useApolloClient();
 
@@ -122,7 +124,14 @@ export function useAccessControl(id: string) {
           variables: { id, username: name },
         });
         storeCredentials(res.data?.createDatabaseCredential);
-        toast.success(t("databases.accessCredentialCreated", { name }));
+        toast.success(
+          t(
+            suspended
+              ? "databases.accessCredentialCreatedSuspended"
+              : "databases.accessCredentialCreated",
+            { name },
+          ),
+        );
         return true;
       } catch (e) {
         toast.error(
@@ -138,7 +147,7 @@ export function useAccessControl(id: string) {
         return false;
       }
     },
-    [createCredentialMut, storeCredentials, id, t],
+    [createCredentialMut, storeCredentials, id, suspended, t],
   );
 
   /** True once the credential is gone; a failure is toasted. */

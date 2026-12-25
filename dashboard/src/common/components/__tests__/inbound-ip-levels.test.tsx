@@ -384,6 +384,7 @@ const postgresPanel = () => (
     database={{
       id: "dpg-1",
       databaseUser: "db_user",
+      suspended: "not_suspended",
     }}
     onChanged={() => {}}
   />

@@ -1415,6 +1415,12 @@ const ruDatabases: Record<string, TranslationEntry> = {
       "{name} теперь используется по умолчанию. Пароль указан в данных подключения.",
     description: "Toast after creating a credential",
   },
+  "databases.accessCredentialCreatedSuspended": {
+    message:
+      "{name} теперь используется по умолчанию. Данные подключения переключатся на эти учётные данные, когда вы возобновите базу данных.",
+    description:
+      "Toast after creating a credential on a suspended database: connection info keeps the previous default until a resume applies the new one",
+  },
   "databases.accessCredentialError": {
     message: "Не удалось создать учётные данные. Попробуйте ещё раз.",
     description: "Toast when creating a credential fails",

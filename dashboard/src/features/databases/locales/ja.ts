@@ -1378,6 +1378,12 @@ const jaDatabases: Record<string, TranslationEntry> = {
       "{name} が新しいデフォルトの認証情報になりました。パスワードは接続情報に表示されます。",
     description: "Toast after creating a credential",
   },
+  "databases.accessCredentialCreatedSuspended": {
+    message:
+      "{name} が新しいデフォルトの認証情報になりました。データベースを再開すると、接続情報がこの認証情報に切り替わります。",
+    description:
+      "Toast after creating a credential on a suspended database: connection info keeps the previous default until a resume applies the new one",
+  },
   "databases.accessCredentialError": {
     message: "認証情報を作成できませんでした。もう一度お試しください。",
     description: "Toast when creating a credential fails",

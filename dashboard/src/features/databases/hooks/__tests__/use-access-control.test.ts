@@ -12,8 +12,12 @@ vi.mock("@apollo/client/react", () => ({
 }));
 
 const toastError = vi.fn();
+const toastSuccess = vi.fn();
 vi.mock("sonner", () => ({
-  toast: { success: vi.fn(), error: (...a: unknown[]) => toastError(...a) },
+  toast: {
+    success: (...a: unknown[]) => toastSuccess(...a),
+    error: (...a: unknown[]) => toastError(...a),
+  },
 }));
 
 import i18n from "@/i18n/init";
@@ -23,6 +27,7 @@ import { useAccessControl } from "@/features/databases/hooks/use-access-control"
 beforeEach(() => {
   createCredentialMut.mockReset();
   toastError.mockReset();
+  toastSuccess.mockReset();
   queryState = {};
 });
 
@@ -32,7 +37,7 @@ describe("useAccessControl allowListPending", () => {
   it("is pending only while the first allowlist read is in flight", () => {
     queryState = { loading: true };
     expect(
-      renderHook(() => useAccessControl("dpg-1")).result.current
+      renderHook(() => useAccessControl("dpg-1", false)).result.current
         .allowListPending,
     ).toBe(true);
 
@@ -41,12 +46,12 @@ describe("useAccessControl allowListPending", () => {
       data: { database: { id: "dpg-1", public: true, ipAllowListEntries: [] } },
     };
     expect(
-      renderHook(() => useAccessControl("dpg-1")).result.current
+      renderHook(() => useAccessControl("dpg-1", false)).result.current
         .allowListPending,
     ).toBe(false);
 
     queryState = { loading: false };
-    const { result } = renderHook(() => useAccessControl("dpg-1"));
+    const { result } = renderHook(() => useAccessControl("dpg-1", false));
     expect(result.current.allowListPending).toBe(false);
     expect(result.current.allowList).toBeNull();
   });
@@ -68,7 +73,7 @@ describe("useAccessControl createCredential", () => {
         ],
       }),
     );
-    const { result } = renderHook(() => useAccessControl("dpg-1"));
+    const { result } = renderHook(() => useAccessControl("dpg-1", false));
     let created: boolean | undefined;
     await act(async () => {
       created = await result.current.createCredential("pg_monitor");
@@ -105,7 +110,7 @@ describe("useAccessControl createCredential", () => {
         ],
       }),
     );
-    const { result } = renderHook(() => useAccessControl("dpg-1"));
+    const { result } = renderHook(() => useAccessControl("dpg-1", false));
     await act(async () => {
       await result.current.createCredential(name);
     });
@@ -120,7 +125,7 @@ describe("useAccessControl createCredential", () => {
     createCredentialMut.mockResolvedValue({
       data: { createDatabaseCredential: list },
     });
-    const { result } = renderHook(() => useAccessControl("dpg-1"));
+    const { result } = renderHook(() => useAccessControl("dpg-1", false));
     let created: boolean | undefined;
     await act(async () => {
       created = await result.current.createCredential("rotated");
@@ -137,11 +142,50 @@ describe("useAccessControl createCredential", () => {
     );
   });
 
+  // w34-routine/598: a suspended database applies the new default only after a
+  // resume, and its connection info reads the previous one until then.
+  it.each([
+    [
+      false,
+      "rotated is now the default credential. Its password is in the connection info.",
+    ],
+    [
+      true,
+      "rotated is now the default credential. Connection info switches to it once you resume the database.",
+    ],
+  ])(
+    "says when the new default applies (suspended: %s)",
+    async (suspended, message) => {
+      createCredentialMut.mockResolvedValue({ data: {} });
+      const { result } = renderHook(() => useAccessControl("dpg-1", suspended));
+      await act(async () => {
+        await result.current.createCredential("rotated");
+      });
+      expect(toastSuccess).toHaveBeenCalledExactlyOnceWith(message);
+    },
+  );
+
+  // w34-routine/598: the way out of a refused delete is the server's sentence.
+  it("shows why a delete waits for a resume", async () => {
+    createCredentialMut.mockRejectedValue(
+      uncodedGraphQLError(
+        'conflict: Postgres "dpg-1" is suspended; resume it so its new default credential applies, then delete this one',
+      ),
+    );
+    const { result } = renderHook(() => useAccessControl("dpg-1", true));
+    await act(async () => {
+      expect(await result.current.deleteCredential("old_cred")).toBe(false);
+    });
+    expect(toastError).toHaveBeenCalledWith(
+      'Postgres "dpg-1" is suspended; resume it so its new default credential applies, then delete this one',
+    );
+  });
+
   it("keeps the server's reason for any other refusal", async () => {
     createCredentialMut.mockRejectedValue(
       uncodedGraphQLError('bad request: user "analytics" already exists'),
     );
-    const { result } = renderHook(() => useAccessControl("dpg-1"));
+    const { result } = renderHook(() => useAccessControl("dpg-1", false));
     await act(async () => {
       await result.current.createCredential("analytics");
     });
@@ -152,7 +196,7 @@ describe("useAccessControl createCredential", () => {
   // nothing the user can act on, so the toast reads the copy alone.
   it("shows reason-less copy for a transport failure, in the user's language", async () => {
     createCredentialMut.mockRejectedValue(new TypeError("Failed to fetch"));
-    const { result } = renderHook(() => useAccessControl("dpg-1"));
+    const { result } = renderHook(() => useAccessControl("dpg-1", false));
     await act(async () => {
       await result.current.createCredential("analytics");
     });
@@ -162,7 +206,7 @@ describe("useAccessControl createCredential", () => {
 
     await i18n.changeLanguage("zh");
     try {
-      const zh = renderHook(() => useAccessControl("dpg-1"));
+      const zh = renderHook(() => useAccessControl("dpg-1", false));
       await act(async () => {
         await zh.result.current.createCredential("analytics");
       });
@@ -186,7 +230,7 @@ describe("useAccessControl createCredential", () => {
         ],
       }),
     );
-    const { result } = renderHook(() => useAccessControl("dpg-1"));
+    const { result } = renderHook(() => useAccessControl("dpg-1", false));
     await act(async () => {
       expect(await result.current.createCredential("rotated")).toBe(false);
     });
@@ -196,7 +240,7 @@ describe("useAccessControl createCredential", () => {
 
     await i18n.changeLanguage("zh");
     try {
-      const zh = renderHook(() => useAccessControl("dpg-1"));
+      const zh = renderHook(() => useAccessControl("dpg-1", false));
       await act(async () => {
         expect(await zh.result.current.deleteCredential("old_cred")).toBe(
           false,

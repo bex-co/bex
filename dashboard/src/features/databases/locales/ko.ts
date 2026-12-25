@@ -1367,6 +1367,12 @@ const koDatabases: Record<string, TranslationEntry> = {
       "{name}이(가) 기본 자격 증명이 되었습니다. 비밀번호는 연결 정보에서 확인할 수 있습니다.",
     description: "Toast after creating a credential",
   },
+  "databases.accessCredentialCreatedSuspended": {
+    message:
+      "{name}이(가) 기본 자격 증명이 되었습니다. 데이터베이스를 재개하면 연결 정보가 이 자격 증명으로 전환됩니다.",
+    description:
+      "Toast after creating a credential on a suspended database: connection info keeps the previous default until a resume applies the new one",
+  },
   "databases.accessCredentialError": {
     message: "자격 증명을 생성하지 못했습니다. 다시 시도하세요.",
     description: "Toast when creating a credential fails",

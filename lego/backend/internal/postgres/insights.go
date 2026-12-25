@@ -584,6 +584,15 @@ func (s *Service) insightDatabase(ctx context.Context, relation, dbID string) (*
 	return db, target.replica, nil
 }
 
+// notYetServing words each status in which a database accepts no connections
+// yet and becomes available by itself.
+var notYetServing = map[string]string{
+	core.DatastoreCreating:           "still being created",
+	core.DatastoreRecoveryInProgress: "still being recovered",
+	"upgrading":                      "upgrading",
+	core.DatastoreConfigRestart:      "restarting",
+}
+
 // requireQueryable refuses SQL on a database that cannot run it right now,
 // naming why, as the dashboard console does (w4/177): a suspended database has
 // no compute, and one being recovered, created, upgraded or restarted accepts no
@@ -612,12 +621,7 @@ func requireQueryable(db *appv1alpha1.Database) error {
 	if db.Status.Phase == appv1alpha1.DBPhaseFailed && !db.Status.Provisioned {
 		return fmt.Errorf("%w: database failed to provision and is unavailable to run SQL", core.ErrUnavailable)
 	}
-	state := map[string]string{
-		core.DatastoreCreating:           "still being created",
-		core.DatastoreRecoveryInProgress: "still being recovered",
-		"upgrading":                      "upgrading",
-		core.DatastoreConfigRestart:      "restarting",
-	}[status]
+	state := notYetServing[status]
 	if state == "" {
 		return nil
 	}

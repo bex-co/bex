@@ -608,7 +608,7 @@ func (s *Service) registerCredentialsMCP(srv *mcp.Server) {
 		return nil, credentialsResult{Credentials: v}, err
 	})
 	addCredentialTool(srv, "create_postgres_credential", "Create Postgres credential",
-		"Rotate a managed Postgres database's credentials: add a login that becomes the default. Connection info then returns its password, and Blueprint fromDatabase references move to it on their next sync; earlier credentials keep working until deleted.",
+		"Rotate a managed Postgres database's credentials: add a login that becomes the default. Connection info then returns its password, and Blueprint fromDatabase references move to it on their next sync; earlier credentials keep working until deleted. On a suspended database the new default applies once it is resumed: until then connection info keeps the previous one.",
 		s.CreateCredential)
 	addCredentialTool(srv, "delete_postgres_credential", "Delete Postgres credential",
 		"Delete a managed Postgres credential that is not the default (add a new credential first). Deleting the original owner revokes its login; it keeps owning the database's objects.",

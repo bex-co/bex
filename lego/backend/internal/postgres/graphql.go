@@ -997,7 +997,7 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 		},
 
 		"createDatabaseCredential": credentialMutation(s.CreateCredential,
-			"Add a login that becomes the database's default credential; read its password from databaseConnectionInfo."),
+			"Add a login that becomes the database's default credential; read its password from databaseConnectionInfo, which on a suspended database keeps the previous default until it is resumed."),
 		"deleteDatabaseCredential": credentialMutation(s.DeleteCredential,
 			"Delete a credential other than the default. The original owner is never dropped: its login is revoked and it keeps owning the database's objects."),
 		"executeDatabaseQuery": &graphql.Field{

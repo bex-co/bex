@@ -1391,6 +1391,12 @@ const enDatabases: Record<string, TranslationEntry> = {
       "{name} is now the default credential. Its password is in the connection info.",
     description: "Toast after creating a credential",
   },
+  "databases.accessCredentialCreatedSuspended": {
+    message:
+      "{name} is now the default credential. Connection info switches to it once you resume the database.",
+    description:
+      "Toast after creating a credential on a suspended database: connection info keeps the previous default until a resume applies the new one",
+  },
   "databases.accessCredentialError": {
     message: "Couldn't create the credential. Please try again.",
     description: "Toast when creating a credential fails",

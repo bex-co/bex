@@ -485,7 +485,7 @@ func (s *Service) deleteUser(ctx context.Context, d *appv1alpha1.Database, role 
 		// status.secretName; retiring an owner-privileged or currently-served
 		// login now would strand them (w5/m1056).
 		if credentialBlockedByInFlightRotation(cur, cur.Spec.Users[idx]) {
-			return false, errRotationInProgress()
+			return false, errRotationInProgress(cur)
 		}
 		secretName = cur.Spec.Users[idx].SecretName
 		cur.Spec.Users = append(cur.Spec.Users[:idx], cur.Spec.Users[idx+1:]...)
@@ -551,7 +551,7 @@ func (s *Service) retireOwner(ctx context.Context, d *appv1alpha1.Database, owne
 		// Consumers still read the owner until the operator has written the new
 		// default's connection Secret; retiring it now would strand them.
 		if cur.CurrentConnectionSecretName() != cur.ConnectionSecretName() {
-			return false, errRotationInProgress()
+			return false, errRotationInProgress(cur)
 		}
 		cur.Spec.DeletedUsers = append(cur.Spec.DeletedUsers, owner)
 		return true, nil
@@ -568,8 +568,27 @@ func errDefaultCredential(role string) error {
 	return fmt.Errorf("%w: user %q is the database's default credential; add a new credential before deleting it", core.ErrBadRequest, role)
 }
 
-func errRotationInProgress() error {
-	return fmt.Errorf("%w: the new default credential is still being applied; retry in a few seconds", core.ErrConflict)
+// errRotationInProgress refuses a delete while consumers still read d's
+// previous default credential. The operator moves them to the new one once CNPG
+// has its login in PostgreSQL: seconds on a running database, never on one that
+// is not running, so there the refusal names the way out instead of a retry
+// (w34-routine/598). A Ready database that reads config_restart is running: the
+// rotation's own write reads so until the operator observes it.
+func errRotationInProgress(d *appv1alpha1.Database) error {
+	status := dbStatus(d)
+	state := notYetServing[status]
+	if status == "unavailable" {
+		state = status
+	}
+	switch {
+	case d.Spec.Suspended:
+		return fmt.Errorf("%w: Postgres %q is suspended; resume it so its new default credential applies, then delete this one", core.ErrConflict, d.Name)
+	case state == "" || status == core.DatastoreConfigRestart && d.Status.Phase == appv1alpha1.DBPhaseReady:
+		return fmt.Errorf("%w: the new default credential is still being applied; retry in a few seconds", core.ErrConflict)
+	case storageFullDownStatus(d, status):
+		return fmt.Errorf("%w: Postgres %q ran out of storage and cannot start; increase its storage so its new default credential applies, then delete this one", core.ErrConflict, d.Name)
+	}
+	return fmt.Errorf("%w: Postgres %q is %s; delete this credential once it is available", core.ErrConflict, d.Name, state)
 }
 
 func credentialBlockedByInFlightRotation(cur *appv1alpha1.Database, u appv1alpha1.DatabaseUser) bool {

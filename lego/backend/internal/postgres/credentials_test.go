@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"net/url"
 	"reflect"
 	"strings"
@@ -28,6 +29,7 @@ import (
 
 	"github.com/graphql-go/graphql"
 	"github.com/jackc/pgx/v5"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -73,6 +75,118 @@ func TestMCPCredentialRotation(t *testing.T) {
 	// A rotated name cannot collide with the owner role.
 	if _, err := svc.CreateCredential(context.Background(), "dpg-rot", db.Spec.EffectiveDatabaseUser("dpg-rot")); err == nil {
 		t.Fatal("a credential named like the owner must be refused")
+	}
+}
+
+// w34-routine/598: a delete refused because consumers still read the previous
+// default says what lets the new one apply. On a running database that is a few
+// seconds; a suspended one applies it only after a resume, so "retry in a few
+// seconds" there had an agent retry for as long as it stayed suspended. Every
+// surface answers the one sentence as a conflict, and deletes nothing.
+func TestDeletingACredentialDuringARotationSaysWhatAppliesTheNewDefault(t *testing.T) {
+	failed := func(d *appv1alpha1.Database) { d.Status.Phase = appv1alpha1.DBPhaseFailed }
+	full := map[string]string{appv1alpha1.AnnotationStorageFullSince: "2026-12-24T00:00:00Z"}
+	for name, tc := range map[string]struct {
+		set  func(*appv1alpha1.Database)
+		want string
+	}{
+		"running": {func(*appv1alpha1.Database) {},
+			"the new default credential is still being applied; retry in a few seconds"},
+		// The write that made the new default is a generation the operator has
+		// not observed yet, which the status calls config_restart. The disk is
+		// full, but the database still runs.
+		"just rotated, on a full disk": {func(d *appv1alpha1.Database) {
+			d.Generation = 2
+			d.Status.Conditions = []metav1.Condition{{Type: appv1alpha1.ConditionReady, Status: metav1.ConditionTrue, Reason: "Ready", ObservedGeneration: 1}}
+			d.Annotations = full
+		}, "the new default credential is still being applied; retry in a few seconds"},
+		"suspended": {func(d *appv1alpha1.Database) { d.Spec.Suspended = true },
+			`Postgres "dpg-pending" is suspended; resume it so its new default credential applies, then delete this one`},
+		"storage full and down": {func(d *appv1alpha1.Database) {
+			failed(d)
+			d.Annotations = full
+		}, `Postgres "dpg-pending" ran out of storage and cannot start; increase its storage so its new default credential applies, then delete this one`},
+		"being created": {func(d *appv1alpha1.Database) {
+			d.Status.Phase, d.Status.Provisioned = appv1alpha1.DBPhaseProvisioning, false
+		}, `Postgres "dpg-pending" is still being created; delete this credential once it is available`},
+		"being recovered": {func(d *appv1alpha1.Database) {
+			d.Status.Phase, d.Status.Provisioned = appv1alpha1.DBPhaseProvisioning, false
+			d.Spec.Recovery = &appv1alpha1.DatabaseRecovery{SourceDatabase: "dpg-source"}
+		}, `Postgres "dpg-pending" is still being recovered; delete this credential once it is available`},
+		"restarting": {func(d *appv1alpha1.Database) { d.Status.Phase = appv1alpha1.DBPhaseProvisioning },
+			`Postgres "dpg-pending" is restarting; delete this credential once it is available`},
+		"upgrading": {func(d *appv1alpha1.Database) { d.Status.Phase = appv1alpha1.DBPhaseUpgrading },
+			`Postgres "dpg-pending" is upgrading; delete this credential once it is available`},
+		"unavailable": {failed,
+			`Postgres "dpg-pending" is unavailable; delete this credential once it is available`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := &appv1alpha1.Database{
+				ObjectMeta: metav1.ObjectMeta{Name: "dpg-pending", Namespace: "default"},
+				Spec: appv1alpha1.DatabaseSpec{
+					Plan: "free", DatabaseUser: "shop_owner", DefaultUser: "new_default",
+					Users: []appv1alpha1.DatabaseUser{
+						{Name: "old_default", SecretName: "dpg-pending-user-1", OwnerPrivileges: true},
+						{Name: "new_default", SecretName: "dpg-pending-user-2", OwnerPrivileges: true},
+					},
+				},
+				Status: appv1alpha1.DatabaseStatus{
+					Phase: appv1alpha1.DBPhaseReady, Provisioned: true,
+					SecretName: appv1alpha1.CredentialConnectionSecretName("dpg-pending", "dpg-pending-user-1"),
+				},
+			}
+			tc.set(db)
+			svc, cl := newService(db)
+			ctx := context.Background()
+
+			// The owner's delete takes its own path (retireOwner).
+			for _, path := range []string{"credentials/old_default", "credentials/shop_owner", "users/old_default"} {
+				w := serveREST(svc, http.MethodDelete, "/v1/postgres/dpg-pending/"+path, "")
+				var body struct{ Message string }
+				if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+					t.Fatalf("REST DELETE %s body %s: %v", path, w.Body, err)
+				}
+				if w.Code != http.StatusConflict || body.Message != "conflict: "+tc.want {
+					t.Errorf("REST DELETE %s = %d %q, want 409 %q", path, w.Code, body.Message, "conflict: "+tc.want)
+				}
+			}
+
+			schema, err := pgGQLSchema(svc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, mutation := range []string{
+				`deleteDatabaseCredential(id: "dpg-pending", username: "old_default") { username }`,
+				`deleteDatabaseCredential(id: "dpg-pending", username: "shop_owner") { username }`,
+				`deleteDatabaseUser(id: "dpg-pending", name: "old_default")`,
+			} {
+				res := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: "mutation { " + mutation + " }"})
+				if len(res.Errors) != 1 || res.Errors[0].Message != "conflict: "+tc.want {
+					t.Errorf("GraphQL %s errors = %v, want %q", mutation, res.Errors, "conflict: "+tc.want)
+				}
+			}
+
+			cs, cleanup := pgMCPSession(t, svc)
+			defer cleanup()
+			for _, call := range []*mcp.CallToolParams{
+				{Name: "delete_postgres_credential", Arguments: map[string]any{"postgresId": "dpg-pending", "username": "old_default"}},
+				{Name: "delete_postgres_credential", Arguments: map[string]any{"postgresId": "dpg-pending", "username": "shop_owner"}},
+				{Name: "delete_postgres_user", Arguments: map[string]any{"postgresId": "dpg-pending", "name": "old_default"}},
+			} {
+				res, err := cs.CallTool(ctx, call)
+				if err != nil || !res.IsError {
+					t.Fatalf("MCP %s: err=%v res=%+v, want a tool error", call.Name, err, res)
+				}
+				if text := res.Content[0].(*mcp.TextContent).Text; text != "conflict: "+tc.want {
+					t.Errorf("MCP %s %v = %q, want %q", call.Name, call.Arguments, text, "conflict: "+tc.want)
+				}
+			}
+
+			got := getDatabase(t, cl, "dpg-pending")
+			if len(got.Spec.Users) != 2 || len(got.Spec.DeletedUsers) != 0 {
+				t.Fatalf("a refused delete changed the credentials: users=%+v deleted=%v", got.Spec.Users, got.Spec.DeletedUsers)
+			}
+		})
 	}
 }
 
