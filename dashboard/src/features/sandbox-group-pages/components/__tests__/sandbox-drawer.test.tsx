@@ -252,8 +252,8 @@ function renderDrawer(tab: SandboxDrawerTab = "events") {
 /**
  * jsdom lays nothing out (w8-routine/m996): the Events panel, the tab
  * panel, reads as `clientHeight` tall over `rowHeight` per list row (a card
- * or a day divider), and scrolls as a browser's does, clamped to its content.
- * Returns the undo.
+ * or a day divider), each row `rowHeight` below the one before it, and
+ * scrolls as a browser's does, clamped to its content. Returns the undo.
  */
 function layOutPanel(view = { clientHeight: 200, rowHeight: 40 }) {
   const tops = new WeakMap<Element, number>();
@@ -288,9 +288,23 @@ function layOutPanel(view = { clientHeight: 200, rowHeight: 40 }) {
         tops.set(this, Math.min(Math.max(0, value), most));
       },
     },
+    offsetTop: {
+      configurable: true,
+      get(this: HTMLElement) {
+        const panel = this.closest("[role=tabpanel]");
+        if (this.tagName !== "LI" || !panel) return 0;
+        const rows = [...panel.querySelectorAll("li")];
+        return rows.indexOf(this as HTMLLIElement) * view.rowHeight;
+      },
+    },
   });
   return () => {
-    for (const key of ["scrollHeight", "clientHeight", "scrollTop"])
+    for (const key of [
+      "scrollHeight",
+      "clientHeight",
+      "scrollTop",
+      "offsetTop",
+    ])
       delete (HTMLElement.prototype as unknown as Record<string, unknown>)[key];
   };
 }
@@ -1716,8 +1730,10 @@ describe("SandboxDrawer's folded timeline (w8-routine/m994)", () => {
       showEvents([TERMINATED, SUSPENDED, SUSPENDING, READY, CREATED]);
       rerender(drawer("events"));
       expect(cards()).toEqual(["Created", "Suspended", "Terminated"]);
-      // The Suspended card the reader was at keeps the top of the view.
-      expect(screen.getByRole("tabpanel").scrollTop).toBe(40);
+      // The card the reader was at is now its start's, of another id: the
+      // view stays where it was, as Render's list, which keeps the card at
+      // the reader's top by its id, keeps it (w8-routine/519).
+      expect(screen.getByRole("tabpanel").scrollTop).toBe(0);
       expect((await openCard("Suspended")).rows).toContain("Duration: 1.2s");
     } finally {
       restore();
@@ -2150,6 +2166,39 @@ describe("SandboxDrawer's Events panel (w8-routine/m996)", () => {
     state.events = { ...state.events, loadingEarlier: false };
     rerender(drawer("events"));
     await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+  });
+
+  // w8-routine/519: Render's list keeps as many events as it loaded, so a
+  // newer card at the end comes with the oldest card leaving the top.
+  it("keeps the cards in view where they were as the oldest card leaves the top and a newer one lands at the end", () => {
+    showEvents(commands(10, 5));
+    const { rerender } = render(drawer("events"));
+    // echo 7's card, 20 px into it, is at the view's top.
+    scrollPanel(100);
+
+    showEvents(commands(10, 6));
+    rerender(drawer("events"));
+    expect(rowText(0)).toContain("echo 6");
+    expect(rowText(9)).toContain("echo 15");
+    expect(panel().scrollTop).toBe(60);
+    expect(rowText(1)).toContain("echo 7");
+
+    // A reader at the end stays there.
+    scrollPanel(200);
+    showEvents(commands(10, 7));
+    rerender(drawer("events"));
+    expect(rowText(9)).toContain("echo 16");
+    expect(panel().scrollTop).toBe(200);
+  });
+
+  it("leaves the panel where it is when the card at the reader's top leaves", () => {
+    showEvents(commands(10, 5));
+    const { rerender } = render(drawer("events"));
+    scrollPanel(30);
+
+    showEvents(commands(10, 6));
+    rerender(drawer("events"));
+    expect(panel().scrollTop).toBe(30);
   });
 
   it("loads the next page at once while the cards do not fill the panel, and after a failed page only on a scroll to the top", async () => {

@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { ApolloClient, InMemoryCache } from "@apollo/client";
+import { ApolloClient, ApolloLink, InMemoryCache } from "@apollo/client";
 import { ApolloProvider } from "@apollo/client/react";
+import { finalize } from "rxjs";
 import { MockLink } from "@apollo/client/testing";
 import { SandboxEventsDocument } from "@/graphql/definitions";
 import { useSandboxEvents } from "../use-group-pages";
@@ -171,5 +172,109 @@ describe("useSandboxEvents (w1/m658 t009)", () => {
       "evt-2",
       "evt-1",
     ]);
+  });
+});
+
+// w8-routine/519: Render's list keeps as many events as it loaded, its
+// oldest dropped as newer ones arrive (`lC`); bex polls the newest page,
+// and the cache answers a page with no news with the rows it held.
+describe("useSandboxEvents' list cap (w8-routine/519)", () => {
+  const at = (n: number) =>
+    lifecycle(
+      `evt-${n}`,
+      "READY",
+      new Date(Date.parse("2026-11-26T10:00:00Z") + n * 1000).toISOString(),
+    );
+  const range = (from: number, to: number) =>
+    Array.from({ length: from - to + 1 }, (_, i) => at(from - i));
+  const before = (n: number) =>
+    ({
+      ...VARIABLES,
+      before: at(n).timestamp,
+      beforeId: `evt-${n}`,
+    }) as typeof VARIABLES;
+
+  /** The hook over bex-api's `answers`, in order; each change of status
+   *  reads the newest page again. */
+  function renderEvents(answers: ReturnType<typeof answer>[]) {
+    const reads = { done: 0 };
+    const client = new ApolloClient({
+      cache: new InMemoryCache(),
+      link: new ApolloLink((operation, forward) =>
+        forward(operation).pipe(finalize(() => (reads.done += 1))),
+      ).concat(new MockLink(answers)),
+    });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <ApolloProvider client={client}>{children}</ApolloProvider>
+    );
+    const { result, rerender } = renderHook(
+      ({ status }: { status: string }) =>
+        useSandboxEvents(SANDBOX, OWNER, status),
+      { wrapper, initialProps: { status: "suspended" } },
+    );
+    let status = 0;
+    const statuses = ["terminated", "errored", "suspended"];
+    return {
+      reads,
+      /** How many events show, the newest and oldest, and hasMore. */
+      shown: () => {
+        const ids = result.current.events.map((e) => Number(e.id.slice(4)));
+        return [ids.length, ids[0], ids.at(-1), result.current.hasMore];
+      },
+      loadEarlier: () =>
+        act(async () => {
+          await result.current.loadEarlier();
+        }),
+      readNewest: () =>
+        rerender({ status: statuses[status++ % statuses.length] }),
+    };
+  }
+
+  it("keeps as many events as it loaded as newer ones arrive, and no fewer on a read with no news", async () => {
+    const events = renderEvents([
+      answer(range(100, 51), true),
+      answer(range(50, 1), false, before(51)),
+      answer(range(101, 52), true),
+      answer([at(1)], false, before(2)),
+      answer(range(101, 52), true),
+      answer(range(102, 53), true),
+    ]);
+    await waitFor(() => expect(events.shown()).toEqual([50, 100, 51, true]));
+    await events.loadEarlier();
+    expect(events.shown()).toEqual([100, 100, 1, false]);
+
+    // A newer event: the list keeps its 100, evt-1 dropped.
+    events.readNewest();
+    await waitFor(() => expect(events.shown()).toEqual([100, 101, 2, true]));
+    // The page that lands next after a cut does not raise the count ...
+    await events.loadEarlier();
+    expect(events.shown()).toEqual([101, 101, 1, false]);
+    // ... which a read with no news leaves as it is ...
+    events.readNewest();
+    await waitFor(() => expect(events.reads.done).toBe(5));
+    await act(async () => {});
+    expect(events.shown()).toEqual([101, 101, 1, false]);
+    // ... and the next newer event cuts to.
+    events.readNewest();
+    await waitFor(() => expect(events.shown()).toEqual([100, 102, 3, true]));
+  });
+
+  it("keeps the newest 50 when a newer event came before any earlier page landed", async () => {
+    const events = renderEvents([
+      answer(range(100, 51), true),
+      answer(range(101, 52), true),
+      answer(range(51, 2), true, before(52)),
+      answer(range(102, 53), true),
+    ]);
+    await waitFor(() => expect(events.shown()).toEqual([50, 100, 51, true]));
+    events.readNewest();
+    await waitFor(() => expect(events.shown()).toEqual([50, 101, 52, true]));
+    await events.loadEarlier();
+    expect(events.shown()).toEqual([100, 101, 2, true]);
+
+    // The panel opened on 50 events, and a newer event cut them before the
+    // page landed: the page left the count at 50.
+    events.readNewest();
+    await waitFor(() => expect(events.shown()).toEqual([50, 102, 53, true]));
   });
 });

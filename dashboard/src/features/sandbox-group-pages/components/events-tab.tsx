@@ -219,12 +219,13 @@ interface PanelCards {
 
 /**
  * The Events panel's scrolling, as Render's: it opens at its end, or where
- * the reader left it; a newer card keeps a reader at the end there and
- * leaves every other reader's cards where they are; an earlier page loads
- * within 20 px of the top, or while the cards do not fill the panel, and
- * ahead of a reader scrolling toward the top, sized to how fast they go,
- * and lands above the cards in view without moving them. The panel is the
- * element around `bodyRef`'s, read as the cards mount.
+ * the reader left it; a newer card keeps a reader at the end there; an
+ * earlier page loads within 20 px of the top, or while the cards do not
+ * fill the panel, and ahead of a reader scrolling toward the top, sized to
+ * how fast they go. Any other change at either end, a page landing above
+ * or the oldest cards cut as newer ones land (w8-routine/519), leaves the
+ * cards in view where they are. The panel is the element around
+ * `bodyRef`'s, read as the cards mount.
  */
 function useEventsPanel(
   { first: firstKey, last: lastKey, days }: PanelCards,
@@ -236,9 +237,9 @@ function useEventsPanel(
   const [awayFromEnd, setAwayFromEnd] = useState(false);
   const [nearTop, setNearTop] = useState(false);
   const atEnd = useRef(true);
-  // The panel's height when it last laid out, so that a page landing above
-  // keeps the cards' distance from the end.
-  const height = useRef(0);
+  // Where each card sat when the panel last laid out, so that a change at
+  // either end keeps the card at the reader's top where it was.
+  const laidOut = useRef<CardTop[]>([]);
   // How the reader scrolls, which sizes the pages; the last page's latency;
   // the pages asked since the reader last pressed; whether one is being
   // asked; and the oldest event a page failed under.
@@ -276,24 +277,27 @@ function useEventsPanel(
   }, [placed, placeRef]);
 
   // A newer card, or the dividers the reader's zone draws once hydrated,
-  // keep a reader at the end there; a page that lands above leaves the
-  // cards in view where they were.
+  // keep a reader at the end there (Render's `mV`). Any other change at
+  // either end leaves the card at the reader's top where it was, as
+  // Render's list, anchored at its end, keeps it (TanStack Virtual's
+  // `anchorTo: "end"`): a page that lands above, and a newer card that
+  // lands at the end of a list cut to the most it keeps.
   const shown = useRef<PanelCards>({ first: firstKey, last: lastKey, days });
   useLayoutEffect(() => {
     const el = panel.current;
     const before = shown.current;
     shown.current = { first: firstKey, last: lastKey, days };
     if (!el) return;
-    if ((before.last !== lastKey || before.days !== days) && atEnd.current) {
+    const newer = before.last !== lastKey || before.days !== days;
+    if (newer && atEnd.current) {
       el.scrollTop = el.scrollHeight;
-    } else if (before.first !== firstKey) {
-      el.scrollTop += el.scrollHeight - height.current;
+    } else if (newer || before.first !== firstKey) {
+      keepTopCard(el, laidOut.current, motion.current.top);
     }
     placed(el);
   }, [days, firstKey, lastKey, placed]);
   useLayoutEffect(() => {
-    const el = panel.current;
-    if (el) height.current = el.scrollHeight;
+    laidOut.current = cardTops(bodyRef.current?.querySelector("ol"));
   });
 
   // Render's `z`: the page before the oldest event loads within 20 px of the
@@ -384,6 +388,39 @@ function useEventsPanel(
     awayFromEnd,
     spinning: useShownAfter(loadingEarlier && nearTop),
   };
+}
+
+/** A card of the panel's and its top in the panel's scrolled content. */
+interface CardTop {
+  card: HTMLElement;
+  top: number;
+}
+
+/** The list's cards, oldest first, and where each sits; the day dividers,
+ *  which stick to the panel's top, are no place to keep. */
+function cardTops(list: HTMLElement | null | undefined): CardTop[] {
+  if (!list) return [];
+  return Array.from(list.children)
+    .filter(
+      (card): card is HTMLElement =>
+        card instanceof HTMLElement &&
+        card.getAttribute("role") !== "presentation",
+    )
+    .map((card) => ({ card, top: list.offsetTop + card.offsetTop }));
+}
+
+/**
+ * Scrolls the panel so the card that was at the reader's top, scrolled to
+ * `top` as `before` laid out, is where it was, or the first card above a
+ * reader in the panel's top inset. A card the list no longer draws leaves
+ * the panel where it is, as Render's does.
+ */
+function keepTopCard(el: HTMLElement, before: CardTop[], top: number) {
+  let kept = before[0];
+  for (const card of before) if (card.top <= top) kept = card;
+  const list = kept?.card.isConnected ? kept.card.parentElement : null;
+  if (!kept || !list) return;
+  el.scrollTop = list.offsetTop + kept.card.offsetTop + top - kept.top;
 }
 
 /** `on`, shown once it has held for SPINNER_DELAY_MS and then for at least

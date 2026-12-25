@@ -21,10 +21,12 @@ import {
 } from "@/graphql/definitions";
 import { isNotFoundError, refusalReason } from "@/common/lib/graphql-error";
 import {
-  joinEarlierEvents,
-  NO_EARLIER_EVENTS,
+  FIRST_EVENT_PAGE,
+  joinLoadedEvents,
+  NO_LOADED_EVENTS,
+  openedOn,
   withEarlierPage,
-  type EarlierEvents,
+  type LoadedEvents,
 } from "@/features/sandbox-group-pages/lib/event-pages";
 import { everyShownInterval, skipPollWhenHidden } from "@/common/lib/polling";
 import {
@@ -235,16 +237,15 @@ export function useSandboxDetails(id: string, ownerId: string) {
   };
 }
 
-const EVENT_PAGE = 50;
-
 /**
  * A sandbox's events, newest first: the newest page polled while the
  * sandbox is active, and the earlier pages the drawer's Events panel reads
  * near its top, one at a time and as large as it asks (w8-routine/m996,
- * w8-routine/514), kept under a newer event as Render's drawer keeps them
- * (lib/event-pages.ts). A change of `status` reads the newest page once
- * more: polling stops when the sandbox ends, and the event that ended it
- * (Terminated, Errored, Suspended) would otherwise wait for a reload.
+ * w8-routine/514), kept under a newer event and cut to the most the panel
+ * loaded as Render's drawer keeps them (lib/event-pages.ts, w8-routine/519).
+ * A change of `status` reads the newest page once more: polling stops when
+ * the sandbox ends, and the event that ended it (Terminated, Errored,
+ * Suspended) would otherwise wait for a reload.
  */
 export function useSandboxEvents(
   sandboxId: string,
@@ -253,7 +254,7 @@ export function useSandboxEvents(
 ) {
   const client = useApolloClient();
   const head = useQuery(SandboxEventsDocument, {
-    variables: { sandboxId, ownerId, limit: EVENT_PAGE },
+    variables: { sandboxId, ownerId, limit: FIRST_EVENT_PAGE },
     fetchPolicy: "cache-and-network",
     errorPolicy: "all",
     pollInterval: isActiveSandbox(status) ? LIVE_POLL_MS : 0,
@@ -266,25 +267,30 @@ export function useSandboxEvents(
     seenStatus.current = status;
     void refetch();
   }, [refetch, status]);
-  const [earlier, setEarlier] =
-    useState<EarlierEvents<SandboxEventRow>>(NO_EARLIER_EVENTS);
+  const [loaded, setLoaded] =
+    useState<LoadedEvents<SandboxEventRow>>(NO_LOADED_EVENTS);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const loading = useRef(false);
+  const newest = head.data?.sandboxEvents;
+  // The list opens on the first newest page bex-api answers, not on a
+  // cached one, and each poll after it is Render's live events.
+  if (newest && !head.loading && loaded.key !== sandboxId)
+    setLoaded(openedOn(newest, sandboxId));
   const joined = useMemo(
     () =>
-      joinEarlierEvents(
-        head.data?.sandboxEvents ?? { events: [], hasMore: false },
-        earlier,
+      joinLoadedEvents(
+        newest ?? { events: [], hasMore: false },
+        loaded,
         sandboxId,
       ),
-    [earlier, head.data, sandboxId],
+    [loaded, newest, sandboxId],
   );
 
   /** Reads the `limit` events before the oldest loaded one. Resolves true
    *  once they landed, false when the read failed, and undefined when none
    *  was asked for: a page is loading, or there is none. */
   const loadEarlier = useCallback(
-    async (limit = EVENT_PAGE): Promise<boolean | undefined> => {
+    async (limit = FIRST_EVENT_PAGE): Promise<boolean | undefined> => {
       const { rows, hasMore } = joined;
       const last = rows.at(-1);
       if (!hasMore || !last || loading.current) return undefined;
@@ -303,7 +309,9 @@ export function useSandboxEvents(
           fetchPolicy: "network-only",
         });
         if (error || !data) throw error ?? new Error("no events");
-        setEarlier(withEarlierPage(rows, data.sandboxEvents, sandboxId));
+        setLoaded(
+          withEarlierPage(joined, loaded, data.sandboxEvents, sandboxId),
+        );
         return true;
       } catch {
         // Render's panel shows no line for a failed page: the next scroll
@@ -314,7 +322,7 @@ export function useSandboxEvents(
         setLoadingEarlier(false);
       }
     },
-    [client, joined, ownerId, sandboxId],
+    [client, joined, loaded, ownerId, sandboxId],
   );
 
   return {
