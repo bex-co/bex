@@ -31,6 +31,10 @@ import { forgetHandedEnvGroupContents } from "@/features/env-groups/hooks/use-ha
 
 const CHANNEL = "bex-account";
 
+/** How long a document that Back returned asks a failing session check again. */
+const RETURN_PATIENCE_MS = 30_000;
+const RETURN_RETRY_MS = 2_000;
+
 /** What one tab tells the others: the account now signed in, or null. */
 type Announcement = { account: string | null };
 
@@ -39,6 +43,8 @@ let tabAccount: string | null = null;
 let shownAccount: string | null = null;
 let channel: BroadcastChannel | null = null;
 let leaving = false;
+/** Counts each time the document is left or returned, to drop a stale check. */
+let returns = 0;
 const replaceDocument = (href: string) => window.location.replace(href);
 let reloadDocument: (href: string) => void = replaceDocument;
 
@@ -117,7 +123,27 @@ function cover(covered: boolean): void {
 
 /** Leave a document that shows an account covered, in case Back returns it. */
 function onPageHide(): void {
+  returns += 1;
   if (tabAccount !== null) cover(true);
+}
+
+/** Who is signed in now, past the answer the tab keeps for a moment. */
+function askAfresh(): ReturnType<typeof fetchSession> {
+  invalidateSessionCache();
+  return fetchSession();
+}
+
+/** Resolves after `ms`, or as soon as the network comes back. */
+function pause(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      window.removeEventListener("online", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    window.addEventListener("online", done);
+  });
 }
 
 /**
@@ -125,12 +151,23 @@ function onPageHide(): void {
  * only to the account it was left by; anyone else gets the page loaded afresh.
  * With nobody signed in, what the account typed stays kept for its next
  * sign-in, as it does whenever a session expires.
+ *
+ * A check that fails says nothing about who is signed in, and loading afresh
+ * would lose text that is kept nowhere else. So the document stays covered and
+ * asks again, for a while: a blank page must not last for good.
  */
 async function onPageShow({ persisted }: PageTransitionEvent): Promise<void> {
   if (!persisted || tabAccount === null) return;
   leaving = false;
-  invalidateSessionCache();
-  const answer = await fetchSession();
+  const mine = (returns += 1);
+  const giveUpAt = Date.now() + RETURN_PATIENCE_MS;
+  let answer = await askAfresh();
+  while (answer === "unknown" && mine === returns && Date.now() < giveUpAt) {
+    await pause(RETURN_RETRY_MS);
+    if (mine === returns) answer = await askAfresh();
+  }
+  // Left again meanwhile: its next return asks for itself.
+  if (mine !== returns) return;
   const account = answer === "unknown" ? null : accountOf(answer.session);
   if (account === tabAccount) {
     resetAuthRedirect();

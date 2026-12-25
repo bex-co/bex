@@ -267,22 +267,77 @@ describe("a tab's account", () => {
       expect(sessionStorage.getItem(DRAFT_KEY)).toBe(kept);
     });
 
-    it.each<[string, SessionState]>([
-      ["nobody is signed in", { session: null, aal2Required: false }],
-      ["the check could not tell", "unknown"],
-    ])(
-      "loads it afresh, still covered, when %s, and keeps what was typed",
-      async (_, answer) => {
-        vi.mocked(fetchSession).mockResolvedValue(answer);
+    it("loads it afresh, still covered, when nobody is signed in, and keeps what was typed", async () => {
+      nowSignedIn(null);
+      await returned();
+
+      await vi.waitFor(() =>
+        expect(reload).toHaveBeenCalledWith(here("/services/srv-1?tab=logs")),
+      );
+      expect(covered()).toBe(true);
+      expect(sessionStorage.getItem(DRAFT_KEY)).toBe(kept);
+    });
+
+    describe("while the check cannot tell", () => {
+      const answers = (...states: SessionState[]) => {
+        for (const state of states) {
+          vi.mocked(fetchSession).mockResolvedValueOnce(state);
+        }
+      };
+      const usrA: SessionState = {
+        session: signedIn("usr-a"),
+        aal2Required: false,
+      };
+
+      beforeEach(() => {
+        vi.useFakeTimers();
+        vi.mocked(fetchSession).mockReset().mockResolvedValue("unknown");
+      });
+      afterEach(() => vi.useRealTimers());
+
+      it("keeps it covered and asks again, then shows it as it was", async () => {
+        answers("unknown", "unknown", usrA);
         await returned();
 
-        await vi.waitFor(() =>
-          expect(reload).toHaveBeenCalledWith(here("/services/srv-1?tab=logs")),
-        );
+        await vi.advanceTimersByTimeAsync(3_000);
+        expect(covered()).toBe(true);
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(covered()).toBe(false);
+        expect(reload).not.toHaveBeenCalled();
+      });
+
+      it("asks at once when the network comes back", async () => {
+        answers("unknown", usrA);
+        await returned();
+        await vi.advanceTimersByTimeAsync(100);
+        expect(covered()).toBe(true);
+
+        window.dispatchEvent(new Event("online"));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(covered()).toBe(false);
+      });
+
+      it("loads it afresh rather than leave the page blank for good", async () => {
+        await returned();
+        await vi.advanceTimersByTimeAsync(25_000);
+        expect(reload).not.toHaveBeenCalled();
+
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(reload).toHaveBeenCalledOnce();
         expect(covered()).toBe(true);
         expect(sessionStorage.getItem(DRAFT_KEY)).toBe(kept);
-      },
-    );
+      });
+
+      it("stops asking once the document is left again", async () => {
+        await returned();
+        await vi.advanceTimersByTimeAsync(100);
+        page("pagehide", true);
+        await vi.advanceTimersByTimeAsync(60_000);
+
+        expect(fetchSession).toHaveBeenCalledOnce();
+        expect(reload).not.toHaveBeenCalled();
+      });
+    });
 
     it("loads it afresh for another account, though it was already left for one", async () => {
       nowSignedIn(signedIn("usr-b"));
