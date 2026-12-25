@@ -1,4 +1,4 @@
-import { Bell, BellOff } from "lucide-react";
+import { AlertTriangle, Bell, BellOff } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
 import {
   Card,
@@ -7,6 +7,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/common/components/ui/card";
+import { PanelCenteredState } from "@/common/components/panel-states";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { usePushNotificationSettings } from "@/features/notifications/hooks/use-push-notification-settings";
 import { useWebPushSubscription } from "@/features/notifications/hooks/use-web-push-subscription";
@@ -22,7 +23,7 @@ export function WebPushSettingsPanel() {
 
 function WorkspaceWebPush({ workspace }: { workspace: string | null }) {
   const { t } = useTranslations();
-  const { webPushAvailable, vapidPublicKey, loading } =
+  const { webPushAvailable, vapidPublicKey, loading, error } =
     usePushNotificationSettings();
   const { status, failedAction, subscribe, unsubscribe } =
     useWebPushSubscription(
@@ -33,6 +34,25 @@ function WorkspaceWebPush({ workspace }: { workspace: string | null }) {
 
   if (loading) {
     return null;
+  }
+
+  // Whether this server sends browser alerts is unknown too, so `status` would
+  // wrongly say that it does not.
+  if (error) {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle as="h2">{t("notifications.webPushTitle")}</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <PanelCenteredState
+            icon={<AlertTriangle />}
+            title={t("notifications.pushErrorTitle")}
+            body={t("notifications.errorBody")}
+          />
+        </CardContent>
+      </Card>
+    );
   }
 
   return (

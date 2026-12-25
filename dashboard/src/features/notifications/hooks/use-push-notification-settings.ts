@@ -94,7 +94,9 @@ export function usePushNotificationSettings() {
       variables: { ownerId: currentWorkspaceId },
       skip: !resolved,
       ...PRIMED_WORKSPACE_READ,
-      errorPolicy: "all",
+      // As useNotificationSettings: a refused read caches no null for the next
+      // mount to draw as a savable form of defaults.
+      errorPolicy: "none",
     },
   );
 

@@ -30,39 +30,37 @@ export const Route = createFileRoute("/notifications")({
   // services, so they load with the settings: the ready form's first paint
   // then has the select its pending frame reserves (w4/680).
   loader: ({ context, cause }) => {
-    const fetchPolicy = titleLoaderFetchPolicy(cause);
     const ownerId = context.workspaceId;
+    if (ownerId == null) return;
+    const fetchPolicy = titleLoaderFetchPolicy(cause);
     return prefetchInParallel([
       () =>
         import("@/graphql/documents/NotificationSettingsDocument").then(
           ({ NotificationSettingsDocument }) =>
             context.client.query({
               query: NotificationSettingsDocument,
+              variables: { ownerId },
               fetchPolicy,
-              errorPolicy: "all",
+              errorPolicy: "none",
             }),
         ),
-      ...(ownerId == null
-        ? []
-        : [
-            () =>
-              import("@/graphql/documents/PushNotificationSettingsDocument").then(
-                ({ PushNotificationSettingsDocument }) =>
-                  context.client.query({
-                    query: PushNotificationSettingsDocument,
-                    variables: { ownerId },
-                    fetchPolicy,
-                    errorPolicy: "all",
-                  }),
-              ),
-            () =>
-              context.client.query({
-                query: ServicesDocument,
-                variables: { ownerId },
-                fetchPolicy,
-                errorPolicy: "all",
-              }),
-          ]),
+      () =>
+        import("@/graphql/documents/PushNotificationSettingsDocument").then(
+          ({ PushNotificationSettingsDocument }) =>
+            context.client.query({
+              query: PushNotificationSettingsDocument,
+              variables: { ownerId },
+              fetchPolicy,
+              errorPolicy: "none",
+            }),
+        ),
+      () =>
+        context.client.query({
+          query: ServicesDocument,
+          variables: { ownerId },
+          fetchPolicy,
+          errorPolicy: "none",
+        }),
     ]);
   },
   head: ({ match }) => translatedTitleHead("notifications.title", match),

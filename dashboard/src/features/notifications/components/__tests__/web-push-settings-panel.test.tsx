@@ -8,6 +8,7 @@ const queryState = {
   webPushAvailable: true,
   vapidPublicKey: "BKAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
   loading: false,
+  error: undefined as Error | undefined,
 };
 
 vi.mock(
@@ -48,6 +49,7 @@ beforeEach(() => {
   queryState.webPushAvailable = true;
   queryState.vapidPublicKey = "BKAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
   queryState.loading = false;
+  queryState.error = undefined;
   webPush.status = "prompt";
   webPush.failedAction = null;
   webPush.subscribe.mockReset();
@@ -79,6 +81,18 @@ describe("WebPushSettingsPanel", () => {
     expect(
       screen.getByText("This bex server has not enabled browser push."),
     ).toBeInTheDocument();
+  });
+
+  it("says a failed settings read failed, not that the server has no browser push", () => {
+    queryState.error = new Error("boom");
+    queryState.webPushAvailable = false;
+    webPush.status = "unconfigured";
+    render(<WebPushSettingsPanel />);
+    expect(screen.getByText("Couldn't load push settings")).toBeInTheDocument();
+    expect(
+      screen.queryByText("This bex server has not enabled browser push."),
+    ).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
   });
 
   it("shows denied copy with a recovery hint", () => {

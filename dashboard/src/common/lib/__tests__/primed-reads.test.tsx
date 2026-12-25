@@ -1,4 +1,4 @@
-import { renderHook } from "@testing-library/react";
+import { render, renderHook, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { ApolloProvider } from "@apollo/client/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -24,6 +24,14 @@ import { useOverlappingDeployPolicy } from "@/features/workspaces/hooks/use-over
 import { useTeam } from "@/features/team/hooks/use-team";
 import { useOwnerNotificationSettings } from "@/features/notifications/hooks/use-owner-notification-settings";
 import { useNotificationOverrides } from "@/features/notifications/hooks/use-notification-overrides";
+import { useNotificationSettings } from "@/features/notifications/hooks/use-notification-settings";
+import {
+  defaultPushNotificationSettings,
+  usePushNotificationSettings,
+} from "@/features/notifications/hooks/use-push-notification-settings";
+import { NotificationSettingsPanel } from "@/features/notifications/components/notification-settings-panel";
+import { PushNotificationSettingsPanel } from "@/features/notifications/components/push-notification-settings-panel";
+import { useServices } from "@/features/services/hooks/use-services";
 import { useAgentEnvironment } from "@/features/agent-environment/hooks/use-agent-environment";
 import { useRegistryCredentials } from "@/features/registry-credentials/hooks/use-registry-credentials";
 import { useRecovery } from "@/features/databases/hooks/use-recovery";
@@ -36,6 +44,7 @@ import { Route as BuildRoute } from "@/routes/build-sources_.$buildSourceId.buil
 import { Route as AgentsRoute } from "@/routes/agents";
 import { Route as WorkspaceSettingsRoute } from "@/routes/workspace.settings";
 import { Route as RecoveryRoute } from "@/routes/databases.$databaseId.recovery";
+import { Route as NotificationsRoute } from "@/routes/notifications";
 
 // w36/m1149: a page whose route loader read its data mounts from that read,
 // sending nothing more, and a caller no loader primes still reads afresh on
@@ -45,6 +54,11 @@ import { Route as RecoveryRoute } from "@/routes/databases.$databaseId.recovery"
 const workspace = vi.hoisted(() => ({ id: "tea-1" as string | null }));
 vi.mock("@/features/workspaces/context/hooks", () => ({
   useWorkspace: () => ({ currentWorkspaceId: workspace.id }),
+}));
+// The push form guards its unsaved edits with the router's blocker.
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tanstack/react-router")>()),
+  useBlocker: () => ({ status: "idle" }),
 }));
 
 const ANSWERS: Record<string, Answers> = {
@@ -83,6 +97,23 @@ const ANSWERS: Record<string, Answers> = {
   AgentEnvironment: {},
   RegistryCredentialsWithCreators: { registryCredentials: [] },
   DatabaseRecoveryInfo: {},
+  // Neither is the default, so a panel that shows them has read them.
+  NotificationSettings: {
+    notificationSettings: {
+      __typename: "NotificationSettings",
+      deployFailed: false,
+    },
+  },
+  PushNotificationSettings: {
+    pushNotificationsAvailable: true,
+    webPushAvailable: true,
+    pushEventUrgencies: [],
+    pushNotificationSettings: {
+      __typename: "PushNotificationSettings",
+      ...defaultPushNotificationSettings,
+      timeZone: "Asia/Tokyo",
+    },
+  },
 };
 
 type Loader = (args: unknown) => unknown;
@@ -225,6 +256,17 @@ describe("a primed page mounts from its loader's read", () => {
         }),
       usePrimed: () => useRecovery("dpg-1"),
       reads: ["DatabaseRecoveryInfo"],
+    },
+    {
+      page: "/notifications",
+      load: (context) =>
+        loaderOf(NotificationsRoute)({ context, cause: "enter" }),
+      usePrimed: () => [
+        useNotificationSettings(),
+        usePushNotificationSettings(),
+        useServices({ poll: false }),
+      ],
+      reads: ["NotificationSettings", "PushNotificationSettings", "Services"],
     },
   ];
 
@@ -373,5 +415,103 @@ describe("a primed workspace read follows a workspace switched in place", () => 
 
     expect(asked()).toEqual(["SandboxGroups"]);
     expect(api.asked.at(-1)?.variables).toEqual({ ownerId: "tea-2" });
+  });
+});
+
+describe("/notifications paints the settings its loader read", () => {
+  const enter = (context: Context) =>
+    loaderOf(NotificationsRoute)({ context, cause: "enter" });
+  const show = (context: Context) =>
+    render(
+      <ApolloProvider client={context.client}>
+        <NotificationSettingsPanel />
+        <PushNotificationSettingsPanel />
+      </ApolloProvider>,
+    );
+  const emailSwitch = () => screen.queryByRole("switch", { name: "Failures" });
+  const timeZone = () => screen.queryByLabelText("IANA timezone");
+  const save = () =>
+    screen.queryByRole("button", { name: "Save push settings" });
+
+  it("shows both on the first paint, from one read of each", async () => {
+    const { api, context } = setup();
+    await enter(context);
+    const { container } = show(context);
+    // Before anything mounted could ask, or be answered.
+    expect(container.querySelector("[data-slot='skeleton']")).toBeNull();
+    expect(emailSwitch()).not.toBeChecked();
+    expect(timeZone()).toHaveValue("Asia/Tokyo");
+
+    await settle();
+    expect(api.asked.filter((r) => r.name !== "Services")).toEqual([
+      { name: "NotificationSettings", variables: { ownerId: "tea-1" } },
+      { name: "PushNotificationSettings", variables: { ownerId: "tea-1" } },
+    ]);
+  });
+
+  it.each([
+    {
+      setting: "email",
+      refused: "NotificationSettings",
+      title: "Couldn't load notification settings",
+      control: emailSwitch,
+      other: save,
+    },
+    {
+      setting: "push",
+      refused: "PushNotificationSettings",
+      title: "Couldn't load push settings",
+      control: save,
+      other: emailSwitch,
+    },
+  ])(
+    "shows a refused $setting read as an error, and on the next visit too",
+    async ({ refused, title, control, other }) => {
+      const { context } = setup({ ...ANSWERS, [refused]: "refuse" });
+      // The page's own refused read must not leave the next visit a cached
+      // null to draw as a form of defaults.
+      for (let visit = 1; visit <= 2; visit++) {
+        await enter(context);
+        const { unmount } = show(context);
+        expect(control()).toBeNull();
+        await settle();
+        expect(screen.getByText(title)).toBeInTheDocument();
+        expect(control()).toBeNull();
+        expect(other()).toBeInTheDocument();
+        unmount();
+      }
+    },
+  );
+
+  it("reads the email setting afresh for a workspace switched in place", async () => {
+    const { api, context, mount } = setup();
+    await enter({ ...context, workspaceId: "tea-2" });
+    await enter(context);
+    const { view, asked } = await mount(() => useNotificationSettings());
+    expect(asked()).toEqual([]);
+
+    workspace.id = "tea-2";
+    view.rerender();
+    // The answer the cache holds stays on screen meanwhile.
+    expect(view.result.current).toMatchObject({
+      settings: { deployFailed: false },
+      loading: false,
+    });
+    await settle();
+    expect(asked()).toEqual(["NotificationSettings"]);
+    expect(api.asked.at(-1)?.variables).toEqual({ ownerId: "tea-2" });
+  });
+
+  it("reads no email setting, and shows none, before a workspace is selected", async () => {
+    const { api, context } = setup();
+    workspace.id = null;
+    await loaderOf(NotificationsRoute)({
+      context: { ...context, workspaceId: null },
+      cause: "enter",
+    });
+    show(context);
+    await settle();
+    expect(api.asked).toEqual([]);
+    expect(emailSwitch()).toBeNull();
   });
 });
