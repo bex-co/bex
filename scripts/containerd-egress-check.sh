@@ -42,6 +42,9 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=scripts/ops/lib/require-bash.sh
+. "$repo_root/scripts/ops/lib/require-bash.sh"
+require_bash 4
 overlay="$repo_root/infra/clusterapi/overlays/hetzner-caph/cluster.yaml"
 packer="$repo_root/infra/packer/bex-worker.pkr.hcl"
 crictl_version=1.35.0
