@@ -72,12 +72,22 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 	credentials, _ := core.RestrictedDecision(core.VerbViewCredentials, credentialsBase, protected, admin)
 	create := keyGrant(s.CanDecisionOn(ctx, core.RelCanCreate, workspace), core.KeyKeyValueManage)
 	accessControl, _ := core.RestrictedDecision(core.VerbChangeAccessControl, create, protected, admin)
+	// The row decides two verbs past the allowlist patch: EnableInternalAuth
+	// meets the billing gate whenever internal auth is off (already on, it
+	// no-ops before the gate), and a public store's allowlist change meets it
+	// through DunningHolds. A private store with internal auth on meets it on
+	// neither. Name the gate in exactly the held states, as the resume row
+	// does, so a client never offers a control the verb then refuses.
+	accessPre := ""
+	if accessControl.Allowed() && (!kv.Spec.InternalAuth || kv.Spec.Public) {
+		accessPre = s.BillingPreconditionFor(ctx, kv.Labels[core.LabelTenant])
+	}
 	remove, _ := core.RestrictedDecision("delete", create, protected, admin)
 	return []core.ActionDecision{
 		core.DecideAction(core.ActionSuspend, suspend, suspendPre),
 		core.DecideAction(core.ActionResume, resume, resumePre),
 		core.DecideAction(core.ActionViewConnectionInfo, credentials, ""),
-		core.DecideAction(core.ActionUpdateIPAllowList, accessControl, ""),
+		core.DecideAction(core.ActionUpdateIPAllowList, accessControl, accessPre),
 		core.DecideAction(core.ActionDelete, remove, ""),
 	}, nil
 }

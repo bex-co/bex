@@ -196,6 +196,91 @@ func TestActionCapabilities_SuspendResumeReadTheResourceState(t *testing.T) {
 	}
 }
 
+// TestActionCapabilities_AccessControlNamesTheBillingGate: the
+// update_ip_allow_list row also decides EnableInternalAuth (w36/m982), whose
+// verb meets RequireBillingMutation whenever internal auth is off, and a
+// public store's allowlist change meets it through DunningHolds — but the row
+// used to carry no precondition, so under billing enforcement the dashboard
+// offered both controls enabled and each then refused. The row now names
+// billing_blocked exactly in the states where a verb it decides is held, and
+// stays ready where neither is (internal auth already on a private store:
+// the enable verb no-ops before the gate, and a private allowlist change
+// sheds nothing the gate holds).
+func TestActionCapabilities_AccessControlNamesTheBillingGate(t *testing.T) {
+	ctx := ctxAs("user-a")
+	changed := []core.IPAllowListEntry{{CIDRBlock: "198.51.100.0/24"}}
+	// The store lives in the caller's resolved workspace (delinquent, or
+	// healthy for the last cell); enforcement holds only the delinquent one.
+	enforced := func(workspace string, kv *appv1alpha1.KeyValue) *Service {
+		svc, _ := newService(kv)
+		svc.Workspace = fakeWorkspace{"user-a": workspace}
+		svc.Billing = enforcedBilling{delinquentWorkspace: true}
+		return svc
+	}
+
+	t.Run("internal auth off, private: enable verb held", func(t *testing.T) {
+		svc := enforced(delinquentWorkspace, billedKeyValue(delinquentWorkspace))
+		acts, err := svc.ActionCapabilities(ctx, "red-cache")
+		if err != nil {
+			t.Fatalf("ActionCapabilities: %v", err)
+		}
+		if a := actionByID(t, acts, core.ActionUpdateIPAllowList); a.Outcome != core.DecisionAllowed || a.Precondition != core.PrecondBillingBlocked {
+			t.Errorf("update_ip_allow_list = %+v, want allowed with %s precondition", a, core.PrecondBillingBlocked)
+		}
+		if _, err := svc.EnableInternalAuth(ctx, "red-cache"); !errors.Is(err, core.ErrBillingEnforced) {
+			t.Errorf("EnableInternalAuth under enforcement = %v, want ErrBillingEnforced", err)
+		}
+	})
+
+	t.Run("internal auth on, private: neither verb held", func(t *testing.T) {
+		svc := enforced(delinquentWorkspace, billedKeyValue(delinquentWorkspace, func(kv *appv1alpha1.KeyValue) {
+			kv.Spec.InternalAuth = true
+		}))
+		acts, err := svc.ActionCapabilities(ctx, "red-cache")
+		if err != nil {
+			t.Fatalf("ActionCapabilities: %v", err)
+		}
+		if a := actionByID(t, acts, core.ActionUpdateIPAllowList); a.Outcome != core.DecisionAllowed || a.Precondition != "" {
+			t.Errorf("update_ip_allow_list = %+v, want allowed and ready", a)
+		}
+		if _, err := svc.EnableInternalAuth(ctx, "red-cache"); err != nil {
+			t.Errorf("EnableInternalAuth already on under enforcement = %v, want nil (no-op)", err)
+		}
+	})
+
+	t.Run("internal auth on, public: allowlist change held", func(t *testing.T) {
+		svc := enforced(delinquentWorkspace, billedKeyValue(delinquentWorkspace, func(kv *appv1alpha1.KeyValue) {
+			kv.Spec.InternalAuth = true
+			publicWithRules(kv)
+		}))
+		acts, err := svc.ActionCapabilities(ctx, "red-cache")
+		if err != nil {
+			t.Fatalf("ActionCapabilities: %v", err)
+		}
+		if a := actionByID(t, acts, core.ActionUpdateIPAllowList); a.Outcome != core.DecisionAllowed || a.Precondition != core.PrecondBillingBlocked {
+			t.Errorf("update_ip_allow_list = %+v, want allowed with %s precondition", a, core.PrecondBillingBlocked)
+		}
+		if _, err := svc.SetIPAllowList(ctx, "red-cache", changed); !errors.Is(err, core.ErrBillingEnforced) {
+			t.Errorf("SetIPAllowList change under enforcement = %v, want ErrBillingEnforced", err)
+		}
+	})
+
+	t.Run("healthy workspace: ready and the verb passes", func(t *testing.T) {
+		svc := enforced(healthyWorkspace, billedKeyValue(healthyWorkspace))
+		hctx := ctx
+		acts, err := svc.ActionCapabilities(hctx, "red-cache")
+		if err != nil {
+			t.Fatalf("ActionCapabilities: %v", err)
+		}
+		if a := actionByID(t, acts, core.ActionUpdateIPAllowList); a.Outcome != core.DecisionAllowed || a.Precondition != "" {
+			t.Errorf("update_ip_allow_list = %+v, want allowed and ready", a)
+		}
+		if _, err := svc.EnableInternalAuth(hctx, "red-cache"); err != nil {
+			t.Errorf("EnableInternalAuth healthy = %v, want nil", err)
+		}
+	})
+}
+
 // contributorChecker grants what model.fga gives a Contributor: can_view,
 // can_view_logs and can_operate.
 type contributorChecker struct{}
