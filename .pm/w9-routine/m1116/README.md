@@ -83,3 +83,18 @@
 - **What a customer gets:** `dockerd`, `docker build` and Compose work with no option, as Render ([sandboxes](https://render.com/sandboxes)) and Devin offer. A download from a container on the default bridge network is clearly slower than on the host network (24 to 31 s against 0 to 1 s in the spike). Say so in the docs.
 - **Why not wait:** read on production 2026-12-23, `bm-bex-3121194` is not a node and no bare-metal host exists; the 2026-12-18 rebuild did not bring it back. So the Kata route has no node to run on. Its future is [w6/m331](../../w6/blocked/m331/README.md)'s own decision (`/unblock w6`), and a later move to Kata can replace the class without a customer noticing.
 - **If an isolation check fails** on the bex node, turn nothing on, put the pool back and park with the failing check. That is a new decision for the user.
+
+## Roll plan 2026-12-24 (w9-routine/m1116/t003 steps 4 to 6, written before the roll)
+
+- **State before.** One sandbox node, `bex-sandbox-2rntg-bpsxw` (cpx42, `release-20260622.0-bex.4`); MachineDeployment `bex-capi/bex-sandbox` at 1 replica on `bex-sandbox-k135-cpx42`. Nothing but DaemonSets and sandboxes runs on it. The live `KubeadmConfigTemplate` equals the one in git before `0eb769d076`.
+- **Only two live objects change:** the pool's `KubeadmConfigTemplate`, and `replicas` on its MachineDeployment. Cluster API compares the template's name, not its content, so applying it does not roll the old node.
+- **Forward:**
+  1. Apply the committed template with one more taint, `bex.co/proving=true:NoSchedule`, which no tenant sandbox tolerates. Scale `bex-sandbox` to 2.
+  2. When the new Machine has its own `KubeadmConfig`, apply the old template again. If the old node dies during the checks, its replacement is then today's node, not an unproven one.
+  3. On the new node: the binaries' digests, both runtime handlers, and that the `gvisor` class still gets no raw socket. Then `scripts/sandbox-docker-spike.sh` for Docker 27, 28 and 29 with `--isolation`, under the allow-all and the allow-list posture, with the peer on the old sandbox node.
+  4. Only when every check passes: apply the committed template, remove the proving taint, and wait for the pool's DaemonSets on the new node (shared filesystems, the agent image, the egress meter).
+  5. Cordon the old node. At a quiet hour count its running sandboxes, annotate its Machine `cluster.x-k8s.io/delete-machine=yes`, and scale back to 1.
+- **Rollback before step 5** (the old node still serves every sandbox): annotate the **new** Machine `cluster.x-k8s.io/delete-machine=yes`, scale to 1, apply the old template, and uncordon the old node if it was cordoned.
+- **Rollback after step 5** (the old node is gone): `git show 0eb769d076^:infra/clusterapi/overlays/hetzner-caph/sandbox-pool.yaml`, apply its `KubeadmConfigTemplate`, scale to 2, wait for the node and its DaemonSets, then cordon, annotate and remove the new one. Revert `0eb769d076` in git, so that the drift check stays clean.
+- **If Hetzner refuses the server** (a limit or no stock): scale to 1, apply the old template, and park with that as the gate.
+- **Cost:** one extra cpx42 (€0.1314 an hour) while both nodes exist.
