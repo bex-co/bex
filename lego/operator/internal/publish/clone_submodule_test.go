@@ -17,12 +17,16 @@ limitations under the License.
 package publish
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/bex-co/bex/lego/operator/internal/stagesignal"
 )
 
 func fixtureGit(t *testing.T, dir string, args ...string) string {
@@ -245,25 +249,47 @@ func TestDirectPublishOfAMissingPublishDirectoryFailsInRendersWords(t *testing.T
 }
 
 // w8/395: the extract step, the backstop for a build that left no publish
-// directory, fails in the same sentence and exit.
+// directory, fails in the same sentence and exit, before the steps it
+// stages for (an init container) or beside them (w37/m1147), which then
+// read the site as not staged.
 func TestExtractOfAMissingPublishDirectoryFailsInRendersWords(t *testing.T) {
-	root := t.TempDir()
-	term, out := filepath.Join(root, "termination-log"), filepath.Join(root, "out")
-	o := testOptions()
-	o.PublishPath = "nope"
-	extract := extractContainer(o)
-	script := strings.NewReplacer(outMount, out, "/dev/termination-log", term).Replace(extract.Command[2])
-	cmd := exec.Command("sh", "-c", script)
-	cmd.Dir, cmd.Env = root, os.Environ()
-	for _, e := range extract.Env {
-		cmd.Env = append(cmd.Env, e.Name+"="+e.Value)
-	}
-	var exit *exec.ExitError
-	if err := cmd.Run(); !errors.As(err, &exit) || exit.ExitCode() != missingDirectoryExit {
-		t.Fatalf("extract = %v, want exit %d", err, missingDirectoryExit)
-	}
-	if raw, _ := os.ReadFile(term); strings.TrimSpace(string(raw)) != "Publish directory nope does not exist!" {
-		t.Fatalf("termination message = %q, want Render's sentence", raw)
+	for _, beside := range []bool{false, true} {
+		root := t.TempDir()
+		term, out, staged := filepath.Join(root, "termination-log"), filepath.Join(root, "out"), filepath.Join(root, "staged")
+		if err := os.Mkdir(staged, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		o := testOptions()
+		o.PublishPath = "nope"
+		extract := extractContainer(o, beside)
+		script := strings.NewReplacer(outMount, out, "/dev/termination-log", term, stagedMount, staged).Replace(extract.Command[2])
+		waited := make(chan error, 2)
+		if beside {
+			for _, signal := range []string{stagedForVariants, stagedForUpload} {
+				go func() {
+					waited <- stagesignal.Await(context.Background(), strings.Replace(signal, stagedMount, staged, 1), time.Minute)
+				}()
+			}
+		}
+		cmd := exec.Command("sh", "-c", script)
+		cmd.Dir, cmd.Env = root, os.Environ()
+		for _, e := range extract.Env {
+			cmd.Env = append(cmd.Env, e.Name+"="+e.Value)
+		}
+		var exit *exec.ExitError
+		if err := cmd.Run(); !errors.As(err, &exit) || exit.ExitCode() != missingDirectoryExit {
+			t.Fatalf("beside %v: extract = %v, want exit %d", beside, err, missingDirectoryExit)
+		}
+		if raw, _ := os.ReadFile(term); strings.TrimSpace(string(raw)) != "Publish directory nope does not exist!" {
+			t.Fatalf("beside %v: termination message = %q, want Render's sentence", beside, raw)
+		}
+		if beside {
+			for range 2 {
+				if err := <-waited; !errors.Is(err, stagesignal.ErrNotStaged) {
+					t.Errorf("a step beside the extract read %v, want stagesignal.ErrNotStaged", err)
+				}
+			}
+		}
 	}
 }
 

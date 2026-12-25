@@ -1006,10 +1006,12 @@ func TestFailedDirectPublishReportsItsCloneWindow(t *testing.T) {
 func TestExtractStepFailsAUserErrorForAMissingPublishDirectory(t *testing.T) {
 	o := testOptions()
 	o.PublishPath = "/app/dist"
-	script := extractContainer(o).Command[2]
-	for _, frag := range []string{`[ ! -d "$PUBLISH_PATH" ]`, "/dev/termination-log", "exit 65", `cp -a "$PUBLISH_PATH"/.`} {
-		if !strings.Contains(script, frag) {
-			t.Errorf("extract script missing %q:\n%s", frag, script)
+	for _, beside := range []bool{false, true} {
+		script := extractContainer(o, beside).Command[2]
+		for _, frag := range []string{`[ ! -d "$PUBLISH_PATH" ]`, "/dev/termination-log", "exit 65", `cp -a "$PUBLISH_PATH"/.`} {
+			if !strings.Contains(script, frag) {
+				t.Errorf("extract script missing %q:\n%s", frag, script)
+			}
 		}
 	}
 }
@@ -1259,28 +1261,32 @@ func TestAPublishSucceedsOnceAPodOfItsJobStoredTheRevision(t *testing.T) {
 		}
 	})
 
-	// With bex's image the variants step runs beside the upload (w37/045):
-	// the revision is stored once both have exited 0. A step killed while
-	// the upload stored the site and exited 0 fails the publish under its
-	// own name once the Job fails.
+	// With bex's image the variants step runs beside the upload (w37/045),
+	// and the staging step beside both (w37/m1147): the revision is stored
+	// once all three have exited 0. A step killed while the upload stored
+	// the site and exited 0 fails the publish under its own name once the
+	// Job fails.
 	variants := func(code int32) corev1.ContainerStatus {
 		return corev1.ContainerStatus{Name: variantsStep, State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: code}}}
 	}
+	extracted := corev1.ContainerStatus{Name: extractStep, State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 0}}}
 	for name, tc := range map[string]struct {
-		variants corev1.ContainerStatus
-		want     Phase
+		extract, variants corev1.ContainerStatus
+		want              Phase
 	}{
-		"the upload and the variants step beside it exited 0": {variants(0), PhaseSucceeded},
-		"the upload exited 0, the variants step still running": {corev1.ContainerStatus{Name: variantsStep,
+		"every step beside the upload exited 0": {extracted, variants(0), PhaseSucceeded},
+		"the upload exited 0, the variants step still running": {extracted, corev1.ContainerStatus{Name: variantsStep,
 			State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}, PhasePublishing},
-		"the upload exited 0, the variants step killed": {variants(137), PhasePublishing},
+		"the upload exited 0, the variants step killed": {extracted, variants(137), PhasePublishing},
+		"the upload and the variants step exited 0, the staging step still running": {corev1.ContainerStatus{Name: extractStep,
+			State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}, variants(0), PhasePublishing},
 	} {
 		t.Run(name, func(t *testing.T) {
 			o := testOptions()
 			o.HelperImage = "bex:pinned"
 			o, cl, job := dispatchPublish(t, o)
 			// The kubelet lists a pod's container statuses by name.
-			addPublishPod(t, cl, job, "attempt", "uid-publish-job", nil, uploadExited(0), tc.variants)
+			addPublishPod(t, cl, job, "attempt", "uid-publish-job", nil, tc.extract, uploadExited(0), tc.variants)
 			if got := observePublish(t, o).Phase; got != tc.want {
 				t.Fatalf("phase = %q, want %q", got, tc.want)
 			}

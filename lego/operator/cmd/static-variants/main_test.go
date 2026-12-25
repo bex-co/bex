@@ -38,6 +38,7 @@ import (
 	"github.com/andybalholm/brotli"
 
 	"github.com/bex-co/bex/lego/operator/internal/identity"
+	"github.com/bex-co/bex/lego/operator/internal/stagesignal"
 	"github.com/bex-co/bex/lego/operator/internal/staticserver"
 )
 
@@ -604,4 +605,75 @@ func lockState(t *testing.T, path string) string {
 		t.Fatal(err)
 	}
 	return "free"
+}
+
+// With the staging step beside it (w37/m1147), the step holds its lock
+// while it waits for the site, so the upload waits for it, and reads the
+// site only once the staging step says it is staged. A site that was not
+// staged gets no variant and no manifest, and the step exits
+// stagesignal.NotStagedExit.
+func TestTheStepWaitsForTheStagingStepBesideIt(t *testing.T) {
+	for name, staged := range map[string]bool{"staged": true, "not staged": false} {
+		t.Run(name, func(t *testing.T) {
+			d := newDirs(t)
+			scratch := t.TempDir()
+			running, signal := filepath.Join(scratch, "running"), filepath.Join(scratch, "variants")
+			type result struct {
+				code    int
+				printed string
+			}
+			done := make(chan result, 1)
+			go func() {
+				var stderr bytes.Buffer
+				code := variants([]string{"-site", d.site, "-out", d.out, "-staging", d.staging, "-prefix", testPrefix,
+					"-running", running, "-staged", signal}, &stderr)
+				done <- result{code, stderr.String()}
+			}()
+			for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+				if info, err := os.Lstat(signal); err == nil && info.Mode()&fs.ModeNamedPipe != 0 {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the step made no FIFO")
+				}
+			}
+			w, err := os.OpenFile(signal, os.O_WRONLY, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = w.Close() }()
+			if _, err := w.Write([]byte{stagesignal.Started}); err != nil {
+				t.Fatal(err)
+			}
+			// The staging step copies the site while the step waits.
+			writeFile(t, d.site, "a.json", compressible(threshold+1))
+			time.Sleep(50 * time.Millisecond)
+			if got := lockState(t, running); got != "held" {
+				t.Fatalf("while it waits for the site the lock is %s, want held", got)
+			}
+			// The output directory, made as the encoding starts, is not there.
+			nothingWritten := func() bool { _, err := os.Stat(d.out); return errors.Is(err, fs.ErrNotExist) }
+			if !nothingWritten() {
+				t.Fatal("the step wrote its output before the site was staged")
+			}
+			if staged {
+				if _, err := w.Write([]byte{stagesignal.Staged}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_ = w.Close()
+			r := <-done
+			if staged {
+				if r.code != 0 || r.printed != "" || len(d.written(t)) != len(staticserver.VariantCodings) || d.manifest(t) == nil {
+					t.Fatalf("step = %d, %q, variants %q; want 0, nothing printed and every variant", r.code, r.printed, d.written(t))
+				}
+			} else if r.code != stagesignal.NotStagedExit || !strings.Contains(r.printed, "no variant was written") ||
+				!nothingWritten() {
+				t.Fatalf("step = %d, %q; want %d and no output", r.code, r.printed, stagesignal.NotStagedExit)
+			}
+			if got := lockState(t, running); got != "free" {
+				t.Errorf("after the step the lock is %s, want free", got)
+			}
+		})
+	}
 }

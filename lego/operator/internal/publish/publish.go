@@ -46,6 +46,7 @@ import (
 
 	"github.com/bex-co/bex/lego/operator/internal/execution"
 	"github.com/bex-co/bex/lego/operator/internal/identity"
+	"github.com/bex-co/bex/lego/operator/internal/stagesignal"
 	"github.com/bex-co/bex/lego/types/renderlog"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -80,10 +81,29 @@ const CloneStartInterval = time.Second
 // (the operator's deletion purge decision reads it).
 const Component = "publish"
 
-// outVolume is the emptyDir the extract init-container copies PublishPath into
-// and the upload container syncs from.
+// outVolume is the emptyDir the staging step copies the site into and the
+// upload stores it from.
 const outVolume = "out"
 const outMount = "/out"
+
+// extractStep names the step that stages the site from the built image.
+const extractStep = "extract"
+
+// The staging step beside the steps it stages for (w37/m1147,
+// docs/ADR029-static-sites.md § The staging step beside the upload): with o.HelperImage, extract
+// is the publish pod's first container, not an init container before them,
+// since the kubelet starts the next step only once it has noticed the one
+// before it end, about a second later on production. variants and upload
+// each make a FIFO in stagedVolume and wait on it (stagesignal), and extract
+// writes to every one once the site is staged. The volume holds only those
+// FIFOs, never the site.
+const (
+	stagedVolume        = "staged"
+	stagedMount         = "/staged"
+	stagedForVariants   = stagedMount + "/variants"
+	stagedForUpload     = stagedMount + "/upload"
+	stagedEmptyDirLimit = "1Mi"
+)
 
 // The variants step (w6/m744, docs/ADR029-static-sites.md § Files above the
 // in-memory bound): after the site is staged, bex's own image writes a br and
@@ -539,8 +559,8 @@ func stageStep(job *batchv1.Job) string {
 	if steps := job.Spec.Template.Spec.InitContainers; len(steps) > 0 {
 		return steps[0].Name
 	}
-	if steps := job.Spec.Template.Spec.Containers; len(steps) > 0 && steps[0].Name == restoreStep {
-		return restoreStep
+	if steps := job.Spec.Template.Spec.Containers; len(steps) > 0 && (steps[0].Name == restoreStep || steps[0].Name == extractStep) {
+		return steps[0].Name
 	}
 	return ""
 }
@@ -641,12 +661,16 @@ var failUserSource = "fail " + strconv.Itoa(userSourceExit)
 // the first container of the Job's pods that terminated non-zero, or "" when
 // nothing usable is recorded. A failure the tenant's source caused (exit
 // userSourceExit) returns just what the step said, with no container name or
-// exit code, and reports userErr. A root or publish directory that does not
+// exit code, and reports userErr. A step beside the staging step that exited
+// stagesignal.NotStagedExit only waited for a site that never came: the
+// staging step's own failure is read instead, and with none recorded (it
+// never ran, its image unpulled) the staging step's fallback sentence. A root or publish directory that does not
 // exist (exit missingDirectoryExit) reads as the build's own failure, with
 // Render's lines as the publish step's output (w8/395, w6/219). Best effort
 // by construction: no pods (a listing error, or pods already swept) leaves the
 // caller on the Job-level reason rather than failing the observation.
 func failedContainerDetail(pods []corev1.Pod) (detail string, userErr bool) {
+	waited := false
 	for i := range pods {
 		statuses := append(
 			append([]corev1.ContainerStatus{}, pods[i].Status.InitContainerStatuses...),
@@ -655,6 +679,10 @@ func failedContainerDetail(pods []corev1.Pod) (detail string, userErr bool) {
 		for _, cs := range statuses {
 			term := cs.State.Terminated
 			if term == nil || term.ExitCode == 0 {
+				continue
+			}
+			if term.ExitCode == stagesignal.NotStagedExit && (cs.Name == variantsStep || cs.Name == uploadStep) {
+				waited = true
 				continue
 			}
 			said := strings.TrimSpace(term.Message)
@@ -682,6 +710,9 @@ func failedContainerDetail(pods []corev1.Pod) (detail string, userErr bool) {
 			return fmt.Sprintf("%s: %s (exit %d)", cs.Name, said, term.ExitCode), false
 		}
 	}
+	if waited {
+		return extractStep + ": " + stepFailureFallback(extractStep), false
+	}
 	return "", false
 }
 
@@ -699,7 +730,7 @@ func stepFailureFallback(container string) string {
 	switch container {
 	case cloneStep:
 		return "the site's repository could not be staged for publishing"
-	case "extract":
+	case extractStep:
 		return "the built image's publish directory could not be staged for publishing"
 	case restoreStep:
 		return "the retained publication could not be staged for restoring"
@@ -779,13 +810,15 @@ func validate(o Options) error {
 // PublishJob constructs the extract+upload Job for o. It is a pure function (no
 // cluster access) so the Job shape is unit-testable.
 //
-// initContainer "extract" runs the built image and copies PublishPath's contents
-// into a shared emptyDir (PublishPath is passed via env, never interpolated into
-// the shell string, so a hostile spec.publishPath can't inject). With
-// o.HelperImage set, container "variants" then writes the large compressible
-// files' variants into a second emptyDir while container "upload" runs bex's
-// PublishBinary beside it, which stores the site under <appID>/<revision>/,
-// removing any other key there (the revision prefix is exclusively this
+// Step "extract" runs the built image and copies PublishPath's contents into a
+// shared emptyDir (PublishPath is passed via env, never interpolated into the
+// shell string, so a hostile spec.publishPath can't inject): an init
+// container, or with o.HelperImage the pod's first container, beside the two
+// steps that wait for its signal before they read the site (stageBeside,
+// w37/m1147). With o.HelperImage set, container "variants" writes the large
+// compressible files' variants into a second emptyDir while container
+// "upload" runs bex's PublishBinary beside it, which stores the site under
+// <appID>/<revision>/, removing any other key there (the revision prefix is exclusively this
 // publish's, so that only prunes a re-publish of the same revision), then,
 // once the variants step has ended, the variants beside it. Without it,
 // "upload" runs aws-cli's sync of the site with
@@ -842,11 +875,11 @@ func PublishJob(o Options) *batchv1.Job {
 				},
 			}}}
 		default:
-			stage = extractContainer(o)
-			// The extract initContainer pulls o.Image (the just-built Zot
-			// image) — authenticate it under an auth-enabled registry
-			// (w7/m8). Clone mode pulls only public platform images, so it
-			// carries no pull secret.
+			stage = extractContainer(o, o.HelperImage != "")
+			// The extract step pulls o.Image (the just-built Zot image):
+			// authenticate it under an auth-enabled registry (w7/m8). Clone
+			// mode pulls only public platform images, so it carries no pull
+			// secret.
 			pullSecrets = imagePullSecrets(o.PullSecret)
 		}
 		podSpec = stagedPod(o, awsImage, uploadEnv, stage, pullSecrets)
@@ -913,8 +946,38 @@ func stagedPod(o Options, awsImage string, uploadEnv []corev1.EnvVar, stage core
 	}
 	if o.HelperImage != "" {
 		addVariantsStep(&podSpec, o)
+		if stage.Name == extractStep {
+			stageBeside(&podSpec)
+		}
 	}
 	return podSpec
+}
+
+// stageBeside makes the staging step the pod's first container, beside
+// variants and upload rather than before them (w37/m1147): the kubelet
+// starts all three in the pass that starts the pod, in order, and each of
+// the other two makes a FIFO of its own in stagedVolume and reads the site
+// only once the staging step has written Staged to it (stagesignal). A
+// staging step that fails, or is killed mid-copy, closes the FIFOs without
+// it: both exit stagesignal.NotStagedExit with nothing stored or encoded,
+// and the pod fails under the staging step's name (failedContainerDetail).
+// The staging step still runs alone with the tenant's image, never beside
+// the store credential, and the FIFOs are all it shares with the upload.
+func stageBeside(pod *corev1.PodSpec) {
+	pod.Volumes = append(pod.Volumes, corev1.Volume{
+		Name:         stagedVolume,
+		VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: mustSizeLimit(stagedEmptyDirLimit)}},
+	})
+	signals := map[string]string{variantsStep: stagedForVariants, uploadStep: stagedForUpload}
+	for i := range pod.Containers {
+		c := &pod.Containers[i]
+		if signal, ok := signals[c.Name]; ok {
+			c.Command = append(c.Command, "-staged", signal)
+			c.VolumeMounts = append(c.VolumeMounts, corev1.VolumeMount{Name: stagedVolume, MountPath: stagedMount})
+		}
+	}
+	pod.Containers = append(pod.InitContainers[:1:1], pod.Containers...)
+	pod.InitContainers = nil
 }
 
 // addVariantsStep adds the variants step beside the upload and makes the
@@ -963,7 +1026,8 @@ func addVariantsStep(pod *corev1.PodSpec, o Options) {
 	limit := upload.Resources.Limits[corev1.ResourceEphemeralStorage]
 	limit.Add(resource.MustParse(variantsEmptyDirLimit))
 	upload.Resources.Limits[corev1.ResourceEphemeralStorage] = limit
-	// First, so the kubelet starts it before the upload looks for its lock.
+	// Ahead of the upload, so the kubelet starts it before the upload looks
+	// for its lock (behind the staging step, stageBeside).
 	pod.Containers = append([]corev1.Container{{
 		Name:  variantsStep,
 		Image: o.HelperImage,
@@ -1088,17 +1152,30 @@ aws s3 sync "$SOURCE_URI" ` + outMount + ` --endpoint-url "$ENDPOINT" --no-progr
 // dir itself. A directory the build left no such path for fails in Render's
 // sentence (w8/395): a native build checks it first (w8/291), so this is the
 // backstop for a command that skipped that check, and for a Dockerfile build.
-func extractContainer(o Options) corev1.Container {
+//
+// beside is the step run beside the steps it stages for (stageBeside): it
+// opens their FIFOs before anything else, so a step that fails at once is
+// read as not staged at once, and writes Staged to them once the copy has
+// succeeded. Its shell is the image's, so it uses nothing a POSIX sh lacks.
+func extractContainer(o Options, beside bool) corev1.Container {
+	script := "set -e\n"
+	signals := []string{stagedForVariants, stagedForUpload}
+	if beside {
+		script += stagesignal.Open(signals)
+	}
+	script += `if [ ! -d "$PUBLISH_PATH" ]; then printf '` + MissingDirectoryHead + `%s` + MissingDirectoryEnd + `\n' "$PUBLISH_PATH" > /dev/termination-log; exit ` + strconv.Itoa(missingDirectoryExit) + `; fi
+cp -a "$PUBLISH_PATH"/. ` + outMount + `/`
+	mounts := []corev1.VolumeMount{{Name: outVolume, MountPath: outMount}}
+	if beside {
+		script += "\n" + stagesignal.Done(len(signals))
+		mounts = append(mounts, corev1.VolumeMount{Name: stagedVolume, MountPath: stagedMount})
+	}
 	return corev1.Container{
-		Name:  "extract",
-		Image: o.Image,
-		Command: []string{"sh", "-c", `set -e
-if [ ! -d "$PUBLISH_PATH" ]; then printf '` + MissingDirectoryHead + `%s` + MissingDirectoryEnd + `\n' "$PUBLISH_PATH" > /dev/termination-log; exit ` + strconv.Itoa(missingDirectoryExit) + `; fi
-cp -a "$PUBLISH_PATH"/. ` + outMount + `/`},
-		Env: []corev1.EnvVar{{Name: "PUBLISH_PATH", Value: o.PublishPath}},
-		VolumeMounts: []corev1.VolumeMount{
-			{Name: outVolume, MountPath: outMount},
-		},
+		Name:                     extractStep,
+		Image:                    o.Image,
+		Command:                  []string{"sh", "-c", script},
+		Env:                      []corev1.EnvVar{{Name: "PUBLISH_PATH", Value: o.PublishPath}},
+		VolumeMounts:             mounts,
 		Resources:                modestResources(),
 		TerminationMessagePolicy: extractTerminationPolicy,
 	}

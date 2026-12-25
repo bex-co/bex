@@ -20,7 +20,7 @@ limitations under the License.
 // It replaces `aws s3 sync`, which stored a site ten files at a time behind
 // a Python start-up, and the rollback's download and re-upload of every byte.
 //
-//	static-publish upload -endpoint E -bucket B -prefix P -site DIR [-variants DIR [-variants-running F]] [-termination-log F]
+//	static-publish upload -endpoint E -bucket B -prefix P -site DIR [-staged FIFO] [-variants DIR [-variants-running F]] [-termination-log F]
 //	static-publish copy   -endpoint E -bucket B -prefix P -source S [-termination-log F]
 //
 // upload stores the staged site under the revision prefix P as the sync did:
@@ -38,7 +38,10 @@ limitations under the License.
 // manifest last; a failure there leaves the site published, served identity.
 // With -variants-running the variants step runs beside the upload (w37/045):
 // the upload stores the site meanwhile, and the variants once no process
-// holds F locked (awaitStep).
+// holds F locked (awaitStep). With -staged the staging step runs beside it
+// too (w37/m1147): the upload makes the FIFO and waits on it before any
+// store request (stagesignal.Await), and when the site was not staged it
+// stores and removes nothing and exits stagesignal.NotStagedExit.
 //
 // copy restores the retained publication S as the revision P, in the store:
 // each object is copied server-side with its metadata, and its variants and
@@ -84,14 +87,15 @@ func Main() int {
 
 // config is one run's arguments.
 type config struct {
-	endpoint, bucket, prefix        string
-	site, variants, variantsRunning string // upload
-	source                          string // copy
-	terminationLog                  string
+	endpoint, bucket, prefix                string
+	site, staged, variants, variantsRunning string // upload
+	source                                  string // copy
+	terminationLog                          string
 }
 
 // run carries out one mode and returns the process's exit status: 0, 1 for a
-// store or site failure, 3 for an empty retained publication.
+// store or site failure, 3 for an empty retained publication, and
+// stagesignal.NotStagedExit (4) for a site the staging step did not stage.
 func run(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer) int {
 	if len(args) == 0 || (args[0] != "upload" && args[0] != "copy") {
 		_, _ = fmt.Fprintln(stderr, "usage: static-publish upload|copy -endpoint E -bucket B -prefix P ...")
@@ -105,6 +109,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 	flags.StringVar(&c.bucket, "bucket", "", "the static-site bucket")
 	flags.StringVar(&c.prefix, "prefix", "", "the revision's key prefix, ending in /")
 	flags.StringVar(&c.site, "site", "", "upload: the staged site")
+	flags.StringVar(&c.staged, "staged", "", "upload: the FIFO to make and wait on for the staging step beside the upload")
 	flags.StringVar(&c.variants, "variants", "", "upload: the variants step's output")
 	flags.StringVar(&c.variantsRunning, "variants-running", "", "upload: the file the variants step holds locked while it runs")
 	flags.StringVar(&c.source, "source", "", "copy: the retained publication's prefix, ending in /")

@@ -64,6 +64,7 @@ jobs:
             /lego/operator/internal/identity/**
             /lego/operator/internal/publish/**
             /lego/operator/internal/registry/**
+            /lego/operator/internal/stagesignal/**
             /lego/types/deploybudgets/**
             /lego/types/ecr/**
             /lego/types/imageplatform/**
@@ -170,6 +171,7 @@ jobs:
             /lego/operator/internal/identity/**
             /lego/operator/internal/publish/**
             /lego/operator/internal/registry/**
+            /lego/operator/internal/stagesignal/**
             /lego/types/deploybudgets/**
             /lego/types/ecr/**
             /lego/types/imageplatform/**
@@ -348,6 +350,7 @@ jobs:
             /lego/operator/internal/identity/**
             /lego/operator/internal/publish/**
             /lego/operator/internal/registry/**
+            /lego/operator/internal/stagesignal/**
             /lego/types/deploybudgets/**
             /lego/types/ecr/**
             /lego/types/imageplatform/**

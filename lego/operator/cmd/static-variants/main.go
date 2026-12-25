@@ -38,7 +38,7 @@ limitations under the License.
 // published before it.
 //
 // Usage: static-variants -site <dir> -out <dir> -staging <dir> -prefix <revision prefix>
-// [-running <file>] [-max-bytes N] [-max-duration D]
+// [-running <file>] [-staged <fifo>] [-max-bytes N] [-max-duration D]
 //
 // The step runs in a container of its own beside the publish pod's upload,
 // not before it (w37/045): the kubelet takes about a second to start each
@@ -49,6 +49,13 @@ limitations under the License.
 // only once locked, and the kernel releases the lock when the process
 // exits.
 //
+// With -staged the staging step runs beside it too (w37/m1147): once it
+// holds -running, the step makes that FIFO and waits on it
+// (stagesignal.Await) before it reads -site. A site the staging step did
+// not stage gets no variant and no manifest, and the step exits
+// stagesignal.NotStagedExit, which the publish reads as the staging step's
+// failure, not this step's.
+//
 // The staged site is tenant output: only regular files are read, through an
 // os.Root over -site, so no symlink is followed out of it, and the upload's
 // --no-follow-symlinks skips the same entries. Each variant is written under
@@ -57,15 +64,16 @@ limitations under the License.
 //
 // It encodes encoders files at once, each through its own encoder, so a site
 // with several large files is not encoded one at a time (w37/m1138); the
-// budgets are shared. It never fails the publish. A file it cannot read, and
-// every file once its byte or time budget is spent, has no variant and is
-// served identity; it always exits 0. It prints nothing unless the variants
-// stopped early or -running could not be held: Render's build log says
-// nothing about compression, nor about a manifest.
+// budgets are shared. It never fails the publish of a staged site. A file it
+// cannot read, and every file once its byte or time budget is spent, has no
+// variant and is served identity; it exits 0. It prints nothing unless the
+// variants stopped early or -running could not be held: Render's build log
+// says nothing about compression, nor about a manifest.
 package main
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -78,16 +86,19 @@ import (
 	"time"
 
 	"github.com/bex-co/bex/lego/operator/internal/identity"
+	"github.com/bex-co/bex/lego/operator/internal/stagesignal"
 	"github.com/bex-co/bex/lego/operator/internal/staticserver"
 )
 
 func main() {
-	variants(os.Args[1:], os.Stderr)
+	os.Exit(variants(os.Args[1:], os.Stderr))
 }
 
-// variants runs the step for args, reporting an early stop on stderr. It
-// returns nothing: whatever happens, the publish goes on.
-func variants(args []string, stderr io.Writer) {
+// variants runs the step for args, reporting an early stop on stderr, and
+// returns its exit status: 0 whatever happens to the variants, so the
+// publish goes on, and stagesignal.NotStagedExit for a site the staging
+// step beside it did not stage.
+func variants(args []string, stderr io.Writer) int {
 	defer func() {
 		if r := recover(); r != nil {
 			_, _ = fmt.Fprintf(stderr, "static-variants: stopped: %v\n", r)
@@ -102,12 +113,13 @@ func variants(args []string, stderr io.Writer) {
 	maxBytes := flags.Int64("max-bytes", 512<<20, "variant bytes to write in all")
 	maxDuration := flags.Duration("max-duration", 2*time.Minute, "time to spend encoding")
 	running := flags.String("running", "", "a file, outside -out, the step holds locked until it ends")
+	staged := flags.String("staged", "", "the FIFO to make and wait on for the staging step beside this one")
 	if err := flags.Parse(args); err != nil {
-		return
+		return 0
 	}
 	if *site == "" || *out == "" || *staging == "" || *prefix == "" {
 		_, _ = fmt.Fprintln(stderr, "static-variants: -site, -out, -staging and -prefix are required")
-		return
+		return 0
 	}
 	if *running != "" {
 		// Without the lock the upload waits for the step to start, then
@@ -119,10 +131,17 @@ func variants(args []string, stderr io.Writer) {
 			defer release()
 		}
 	}
+	if *staged != "" {
+		if err := stagesignal.Await(context.Background(), *staged, stagesignal.StartWait); err != nil {
+			_, _ = fmt.Fprintf(stderr, "static-variants: %v; no variant was written\n", err)
+			return stagesignal.NotStagedExit
+		}
+	}
 	b := &budget{left: *maxBytes, deadline: time.Now().Add(*maxDuration)}
 	if err := run(*site, *out, *staging, *prefix, b); err != nil {
 		_, _ = fmt.Fprintf(stderr, "static-variants: stopped: %v\n", err)
 	}
+	return 0
 }
 
 // hold creates the file at path locked exclusively, under its name only once

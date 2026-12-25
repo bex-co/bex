@@ -32,10 +32,19 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/bex-co/bex/lego/operator/internal/identity"
+	"github.com/bex-co/bex/lego/operator/internal/stagesignal"
 )
 
 // upload is the upload mode (see the package comment).
 func upload(ctx context.Context, s *store, c config, stderr io.Writer) int {
+	if c.staged != "" {
+		// Nothing goes to the store, a removal included, before the site
+		// is staged in full.
+		if err := stagesignal.Await(ctx, c.staged, stagesignal.StartWait); err != nil {
+			_, _ = fmt.Fprintf(stderr, "static-publish: %v; nothing was stored\n", err)
+			return stagesignal.NotStagedExit
+		}
+	}
 	if c.variants != "" {
 		if err := s.remove(ctx, identity.StaticManifestKey(c.prefix)); err != nil {
 			_, _ = fmt.Fprintf(stderr, "static-publish: remove the revision's manifest: %v\n", err)

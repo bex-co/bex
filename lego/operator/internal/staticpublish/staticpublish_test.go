@@ -23,6 +23,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -32,6 +33,7 @@ import (
 
 	"github.com/bex-co/bex/lego/operator/internal/identity"
 	"github.com/bex-co/bex/lego/operator/internal/publish"
+	"github.com/bex-co/bex/lego/operator/internal/stagesignal"
 )
 
 const (
@@ -311,6 +313,72 @@ func TestUploadDoesNotWaitOnAVariantsStepThatNeverStarted(t *testing.T) {
 	}
 	if got := store.keys(sitePrefix); !slices.Equal(got, []string{sitePrefix + "index.html"}) {
 		t.Errorf("site keys = %q", got)
+	}
+}
+
+// stagingWriter is the staging step's end of the FIFO at path, as its
+// script holds it: it waits for the upload to make the FIFO, opens it and
+// writes Started.
+func stagingWriter(t *testing.T, path string) *os.File {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if info, err := os.Lstat(path); err == nil && info.Mode()&fs.ModeNamedPipe != 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the upload made no FIFO")
+		}
+	}
+	w, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = w.Close() })
+	if _, err := w.Write([]byte{stagesignal.Started}); err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+// With the staging step beside it (w37/m1147), the upload sends the store
+// nothing, the manifest's removal included, until the step says the site
+// is staged; a step that ends without saying so leaves the store as it was
+// and the upload exits stagesignal.NotStagedExit.
+func TestUploadStoresNothingBeforeTheSiteIsStaged(t *testing.T) {
+	for name, staged := range map[string]bool{"staged": true, "not staged": false} {
+		t.Run(name, func(t *testing.T) {
+			store, server := newFakeStore(t)
+			site := writeTree(t, map[string]string{"index.html": "ok"})
+			signal := filepath.Join(t.TempDir(), "upload")
+			type result struct {
+				code int
+				said string
+			}
+			done := make(chan result, 1)
+			go func() {
+				code, said := runPublish(t, server.URL, "upload", "-prefix", sitePrefix, "-site", site,
+					"-staged", signal, "-variants", t.TempDir())
+				done <- result{code, said}
+			}()
+			w := stagingWriter(t, signal)
+			time.Sleep(100 * time.Millisecond)
+			if got := store.requests(); len(got) != 0 {
+				t.Fatalf("the upload sent %q before the site was staged", got)
+			}
+			if staged {
+				if _, err := w.Write([]byte{stagesignal.Staged}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_ = w.Close()
+			r := <-done
+			switch {
+			case staged && (r.code != 0 || !slices.Equal(store.keys(sitePrefix), []string{sitePrefix + "index.html"})):
+				t.Fatalf("upload = %d, %q, stored %q; want the site stored", r.code, r.said, store.keys(sitePrefix))
+			case !staged && (r.code != stagesignal.NotStagedExit || !strings.Contains(r.said, "nothing was stored") || len(store.requests()) != 0):
+				t.Fatalf("upload = %d, %q, sent %q; want %d, no request and the reason said", r.code, r.said, store.requests(), stagesignal.NotStagedExit)
+			}
+		})
 	}
 }
 
@@ -733,22 +801,41 @@ func TestThePublishJobsStepsRunAgainstTheStore(t *testing.T) {
 		Workspace: "tea-x", Revision: "rev-3", Namespace: "bex-build", HelperImage: "ghcr.io/bex-co/bex:test",
 		Store: publish.Store{Bucket: "bex-static", Endpoint: "https://s3.example.invalid", Secret: "bex-static-publish-s3"},
 	}
-	site := writeTree(t, map[string]string{"index.html": "v3", "a\nb.txt": "lf"})
+	// The built image's publish directory, which the extract beside the
+	// upload stages into the site volume while the upload waits for it
+	// (w37/m1147), as its script runs in the image.
+	image := writeTree(t, map[string]string{"dist/index.html": "v3", "dist/a\nb.txt": "lf"})
+	site, staged := t.TempDir(), t.TempDir()
 	variants := writeTree(t, map[string]string{"manifest.gz": "M3"})
-	// The variants step beside the upload has ended: its lock is free.
+	// The variants step beside the upload has ended: its lock is free. It
+	// still opens its FIFO, which the extract waits for.
 	running := filepath.Join(t.TempDir(), "running")
 	holdStep(t, running)()
+	go func() { _ = stagesignal.Await(context.Background(), filepath.Join(staged, "variants"), time.Minute) }()
 	containers := publish.PublishJob(o).Spec.Template.Spec.Containers
-	upload := containers[len(containers)-1]
-	if upload.Name != "upload" || upload.Command[0] != publish.PublishBinary {
-		t.Fatalf("upload runs %q", upload.Command)
+	extract, upload := containers[0], containers[len(containers)-1]
+	if extract.Name != "extract" || upload.Name != "upload" || upload.Command[0] != publish.PublishBinary {
+		t.Fatalf("steps %s and %s run %q", extract.Name, upload.Name, upload.Command)
+	}
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("sh unavailable")
+	}
+	stage := exec.Command(sh, "-c", strings.NewReplacer("/out/", site+"/", "/staged/", staged+"/").Replace(extract.Command[2]))
+	stage.Dir, stage.Env = image, append(os.Environ(), "PUBLISH_PATH="+extract.Env[0].Value)
+	if err := stage.Start(); err != nil {
+		t.Fatal(err)
 	}
 	report := filepath.Join(t.TempDir(), "termination-log")
 	args := retarget(upload.Command[1:], map[string]string{"https://s3.example.invalid": server.URL, "/out": site,
-		"/variants/encoded": variants, "/variants/running": running, "/dev/termination-log": report})
+		"/variants/encoded": variants, "/variants/running": running, "/dev/termination-log": report,
+		"/staged/upload": filepath.Join(staged, "upload")})
 	var said bytes.Buffer
 	if code := run(context.Background(), args, func(k string) string { return testEnv[k] }, &said); code != 0 {
 		t.Fatalf("upload step = %d, %s", code, said.String())
+	}
+	if err := stage.Wait(); err != nil {
+		t.Fatalf("extract step: %v", err)
 	}
 	if got := store.keys("tea-x/web/"); !slices.Equal(got, []string{manifestKey, sitePrefix + "index.html"}) {
 		t.Fatalf("stored %q", got)

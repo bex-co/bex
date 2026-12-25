@@ -986,10 +986,12 @@ pathlib.Path(result).write_text(json.dumps({'caught':caught,'handlers_restored':
     def test_corrected_patterns_are_the_exact_closed_reset_and_recursive_set(self):
         patterns = ProfileRoutingControls.sparse_patterns()
         raw = ("\n".join(patterns) + "\n").encode()
-        self.assertEqual(qualification.hashlib.sha256(raw).hexdigest(), "ff9d6371f33e7db25e2edabbe3e9ba6ed4bb53ecbc2b756cc04955994489c5c6")
-        self.assertEqual(len(patterns), 29)
+        self.assertEqual(qualification.hashlib.sha256(raw).hexdigest(), "6786b1cc02b96c83ca443e0ffb5007c4c3ea27a55438fcfec362d2f6849da1a2")
+        self.assertEqual(len(patterns), 30)
         # 9f1c54c8f0: the build package compiles types/imageplatform through internal/registry.
         self.assertIn("/lego/types/imageplatform/**", patterns)
+        # w37/m1147: the build package compiles internal/stagesignal through internal/publish.
+        self.assertIn("/lego/operator/internal/stagesignal/**", patterns)
         # w32/m576: the build package writes Render's `==>` forms from types/renderlog.
         self.assertIn("/lego/types/renderlog/**", patterns)
         # w27/m1136: the build package signs a Dockerfile build in to ECR and Google hosts.
@@ -1000,7 +1002,7 @@ pathlib.Path(result).write_text(json.dumps({'caught':caught,'handlers_restored':
         # The build package compiles internal/cachesave, the S3 cache-save phase.
         self.assertIn("/lego/operator/internal/cachesave/**", patterns)
         self.assertEqual(patterns[0], "!/**")
-        self.assertEqual(sum(p.endswith('/**') and not p.startswith('!') for p in patterns), 20)
+        self.assertEqual(sum(p.endswith('/**') and not p.startswith('!') for p in patterns), 21)
         self.assertIn('/lego/operator/internal/build/**', patterns)
         self.assertFalse(any(p.startswith('/.pm/') for p in patterns))
 

@@ -27,6 +27,8 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 
 	"github.com/bex-co/bex/lego/operator/internal/identity"
+	"github.com/bex-co/bex/lego/operator/internal/stagesignal"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 const testHelperImage = "ghcr.io/bex-co/bex@sha256:0000000000000000000000000000000000000000000000000000000000000000"
@@ -37,67 +39,100 @@ func variantsJob(o Options) corev1.PodSpec {
 	return PublishJob(o).Spec.Template.Spec
 }
 
-// Every staging source mode stages the site, then runs the variants step from
-// bex's own image over it beside the upload, not before it: the kubelet
+// Every staging source mode stages the site and runs the variants step from
+// bex's own image over it beside the upload, not after it: the kubelet
 // starts a pod's next step about a second after the one before it ends
 // (w37/045). The step reads the staged site and writes only its own volume,
-// and starts first. The upload waits on the lock the step holds while it
-// runs. A retained copy stages nothing (restorePod).
+// and starts before the upload, which waits on the lock the step holds
+// while it runs. The extract runs beside both, first (w37/m1147); a clone
+// stays before them. A retained copy stages nothing (restorePod).
 func TestEverySourceModeRunsTheVariantsStepBesideTheUpload(t *testing.T) {
 	clone := testOptions()
 	clone.Image, clone.Repo = "", "https://github.com/bex-co/site"
-	for name, o := range map[string]Options{"extract": testOptions(), "clone": clone} {
+	for name, tc := range map[string]struct {
+		o          Options
+		init, main []string
+	}{
+		"extract": {testOptions(), nil, []string{extractStep, variantsStep, "upload"}},
+		"clone":   {clone, []string{cloneStep}, []string{variantsStep, "upload"}},
+	} {
 		t.Run(name, func(t *testing.T) {
+			o := tc.o
 			pod := variantsJob(o)
-			if len(pod.InitContainers) != 1 || pod.InitContainers[0].Name != name {
-				t.Fatalf("init containers = %v, want %s alone", containerNames(pod.InitContainers), name)
+			if got := containerNames(pod.InitContainers); !slices.Equal(got, tc.init) {
+				t.Fatalf("init containers = %v, want %v", got, tc.init)
 			}
-			if got := containerNames(pod.Containers); !slices.Equal(got, []string{variantsStep, "upload"}) {
-				t.Fatalf("containers = %v, want %s, then upload", got, variantsStep)
+			if got := containerNames(pod.Containers); !slices.Equal(got, tc.main) {
+				t.Fatalf("containers = %v, want %v", got, tc.main)
 			}
-			step := pod.Containers[0]
+			beside := tc.init == nil
+			step := pod.Containers[len(pod.Containers)-2]
 			if step.Image != testHelperImage || step.Command[0] != VariantsBinary {
 				t.Errorf("variants step runs %s %v, want bex's image's %s", step.Image, step.Command, VariantsBinary)
 			}
-			mounts := map[string]corev1.VolumeMount{}
-			for _, m := range step.VolumeMounts {
-				mounts[m.Name] = m
-			}
-			if out := mounts[outVolume]; out.MountPath != outMount || !out.ReadOnly {
-				t.Errorf("variants step mounts the site as %+v, want %s read-only", out, outMount)
-			}
-			if v := mounts[variantsVolume]; v.MountPath != variantsMount || v.ReadOnly || len(mounts) != 2 {
-				t.Errorf("variants step mounts %+v, want only its own volume writable", mounts)
-			}
-			if len(step.EnvFrom) != 0 || len(step.Env) != 0 {
-				t.Error("the variants step must hold no credential")
-			}
-			sc := step.SecurityContext
-			if sc == nil || sc.AllowPrivilegeEscalation == nil || *sc.AllowPrivilegeEscalation || sc.Capabilities == nil ||
-				!slices.Equal(sc.Capabilities.Drop, []corev1.Capability{"ALL"}) || len(sc.Capabilities.Add) != 0 ||
-				sc.ReadOnlyRootFilesystem == nil || !*sc.ReadOnlyRootFilesystem {
-				t.Errorf("variants step security context = %+v, want no escalation, every capability dropped, a read-only root", sc)
-			}
-			args := strings.Join(step.Command, " ")
-			for _, want := range []string{
-				"-site " + outMount, "-out " + variantsTree, "-staging " + variantsStaging, "-running " + variantsRunning, "-prefix mysite/rev-3/",
-				"-max-bytes " + strconv.Itoa(variantsMaxBytes), "-max-duration " + variantsTimeout.String(),
-			} {
-				if !strings.Contains(args, want) {
-					t.Errorf("variants step command %q lacks %q", args, want)
-				}
-			}
+			checkVariantsStep(t, step, beside)
 			if strings.HasPrefix(variantsRunning, variantsTree+"/") || strings.HasPrefix(variantsRunning, variantsStaging+"/") {
 				t.Errorf("the step's lock %s must sit outside the tree the upload stores", variantsRunning)
 			}
-			upload := pod.Containers[1]
-			if want := []string{PublishBinary, "upload", "-endpoint", o.Store.Endpoint, "-bucket", "bex-static",
+			upload := pod.Containers[len(pod.Containers)-1]
+			want := []string{PublishBinary, "upload", "-endpoint", o.Store.Endpoint, "-bucket", "bex-static",
 				"-prefix", "mysite/rev-3/", "-site", outMount, "-variants", variantsTree, "-variants-running", variantsRunning,
-				"-termination-log", "/dev/termination-log"}; upload.Image != testHelperImage ||
-				!slices.Equal(upload.Command, want) || len(upload.Args) != 0 {
+				"-termination-log", "/dev/termination-log"}
+			if beside {
+				want = append(want, "-staged", stagedForUpload)
+			}
+			if upload.Image != testHelperImage || !slices.Equal(upload.Command, want) || len(upload.Args) != 0 {
 				t.Errorf("upload runs %s %q %q, want bex's image's %q", upload.Image, upload.Command, upload.Args, want)
 			}
 		})
+	}
+}
+
+// checkVariantsStep checks the variants step's mounts, credentials, context
+// and arguments, beside the staging step (its FIFO) or after it.
+func checkVariantsStep(t *testing.T, step corev1.Container, beside bool) {
+	t.Helper()
+	mounts := map[string]corev1.VolumeMount{}
+	for _, m := range step.VolumeMounts {
+		mounts[m.Name] = m
+	}
+	if out := mounts[outVolume]; out.MountPath != outMount || !out.ReadOnly {
+		t.Errorf("variants step mounts the site as %+v, want %s read-only", out, outMount)
+	}
+	wantMounts := 2
+	if beside {
+		// Its FIFO, which the extract writes to (stageBeside).
+		wantMounts = 3
+		if staged := mounts[stagedVolume]; staged.MountPath != stagedMount || staged.ReadOnly {
+			t.Errorf("variants step mounts the staging signal as %+v, want %s writable", staged, stagedMount)
+		}
+	}
+	if v := mounts[variantsVolume]; v.MountPath != variantsMount || v.ReadOnly || len(mounts) != wantMounts {
+		t.Errorf("variants step mounts %+v, want only its own volume writable", mounts)
+	}
+	if len(step.EnvFrom) != 0 || len(step.Env) != 0 {
+		t.Error("the variants step must hold no credential")
+	}
+	sc := step.SecurityContext
+	if sc == nil || sc.AllowPrivilegeEscalation == nil || *sc.AllowPrivilegeEscalation || sc.Capabilities == nil ||
+		!slices.Equal(sc.Capabilities.Drop, []corev1.Capability{"ALL"}) || len(sc.Capabilities.Add) != 0 ||
+		sc.ReadOnlyRootFilesystem == nil || !*sc.ReadOnlyRootFilesystem {
+		t.Errorf("variants step security context = %+v, want no escalation, every capability dropped, a read-only root", sc)
+	}
+	args := strings.Join(step.Command, " ")
+	wantArgs := []string{
+		"-site " + outMount, "-out " + variantsTree, "-staging " + variantsStaging, "-running " + variantsRunning, "-prefix mysite/rev-3/",
+		"-max-bytes " + strconv.Itoa(variantsMaxBytes), "-max-duration " + variantsTimeout.String(),
+	}
+	if beside {
+		wantArgs = append(wantArgs, "-staged "+stagedForVariants)
+	} else if strings.Contains(args, "-staged") {
+		t.Errorf("variants step command %q waits for a staging step that ran before it", args)
+	}
+	for _, want := range wantArgs {
+		if !strings.Contains(args, want) {
+			t.Errorf("variants step command %q lacks %q", args, want)
+		}
 	}
 }
 
@@ -147,7 +182,7 @@ func TestTheVariantsStepIsBoundedInSpaceAndTime(t *testing.T) {
 		t.Errorf("growing the upload's limit changed the shared limit to %s", got.String())
 	}
 	// A core for each of the step's encoders, its request unchanged.
-	step := pod.Containers[0].Resources
+	step := pod.Containers[slices.IndexFunc(pod.Containers, func(c corev1.Container) bool { return c.Name == variantsStep })].Resources
 	if lim, req := step.Limits[corev1.ResourceCPU], step.Requests[corev1.ResourceCPU]; lim.Cmp(resource.MustParse("2")) != 0 ||
 		req.Cmp(modestResources().Requests[corev1.ResourceCPU]) != 0 {
 		t.Errorf("variants step CPU = request %s, limit %s; want the modest request and 2 cores", req.String(), lim.String())
@@ -249,6 +284,132 @@ func containerNames(cs []corev1.Container) []string {
 	names := make([]string, 0, len(cs))
 	for _, c := range cs {
 		names = append(names, c.Name)
+	}
+	return names
+}
+
+// With bex's image the extract is the pod's first container, beside the
+// steps it stages for, with no init container before them (w37/m1147): the
+// kubelet starts all three in the pass that starts the pod. It still runs
+// the tenant's image alone, with no credential, its stderr readable on a
+// failure, and the pod keeps the label signature admission selects it by.
+// It shares with the upload only the volume of FIFOs, bounded as small as
+// an emptyDir goes, and a Job of the earlier shape reads as staged the
+// same way, so neither replaces the other.
+func TestTheExtractRunsBesideTheStepsItStagesFor(t *testing.T) {
+	o := testOptions()
+	o.HelperImage, o.VerifyImage, o.PullSecret = testHelperImage, true, "bex-registry-pull"
+	job := PublishJob(o)
+	pod := job.Spec.Template.Spec
+	if len(pod.InitContainers) != 0 || pod.Containers[0].Name != extractStep {
+		t.Fatalf("pod = init %v, containers %v; want the extract first and no init container",
+			containerNames(pod.InitContainers), containerNames(pod.Containers))
+	}
+	extract := pod.Containers[0]
+	if extract.Image != o.Image || len(extract.EnvFrom) != 0 || len(extract.Env) != 1 || extract.Env[0].Name != "PUBLISH_PATH" ||
+		extract.TerminationMessagePolicy != corev1.TerminationMessageFallbackToLogsOnError {
+		t.Errorf("extract = image %s, envFrom %v, env %v, termination %s; want the built image alone, no credential, its stderr kept",
+			extract.Image, extract.EnvFrom, extract.Env, extract.TerminationMessagePolicy)
+	}
+	if len(pod.ImagePullSecrets) != 1 || pod.ImagePullSecrets[0].Name != o.PullSecret {
+		t.Errorf("pull secrets = %v, want the build namespace's for the built image", pod.ImagePullSecrets)
+	}
+	if job.Spec.Template.Labels["app.bex.co/verify-image"] == "" {
+		t.Error("the pod lost the label signature admission selects it by")
+	}
+	for _, c := range pod.Containers {
+		for _, m := range c.VolumeMounts {
+			if m.Name == stagedVolume && (m.MountPath != stagedMount || m.SubPath != "") {
+				t.Errorf("%s mounts the staging signal as %+v", c.Name, m)
+			}
+		}
+	}
+	mounts := map[string]bool{}
+	for _, m := range extract.VolumeMounts {
+		mounts[m.Name+":"+strconv.FormatBool(m.ReadOnly)] = true
+	}
+	if !mounts[outVolume+":false"] || !mounts[stagedVolume+":false"] || len(mounts) != 2 {
+		t.Errorf("extract mounts %v, want the site and the staging signal, writable", mounts)
+	}
+	var staged *corev1.EmptyDirVolumeSource
+	for _, v := range pod.Volumes {
+		if v.Name == stagedVolume {
+			staged = v.EmptyDir
+		}
+	}
+	if staged == nil || staged.SizeLimit == nil || staged.SizeLimit.Cmp(resource.MustParse("1Mi")) != 0 {
+		t.Errorf("staging signal volume = %+v, want an emptyDir of 1Mi", staged)
+	}
+}
+
+// The extract beside the upload opens the FIFOs before anything it can fail
+// at, so a failure reads as not staged at once, and writes Staged only after
+// the copy. A Job of either shape reads as staged by the extract, so
+// neither replaces the other.
+func TestTheExtractBesideTheUploadSignalsOnceTheCopySucceeded(t *testing.T) {
+	o := testOptions()
+	o.HelperImage = testHelperImage
+	job := PublishJob(o)
+	script := job.Spec.Template.Spec.Containers[0].Command[2]
+	for _, want := range []string{stagedForVariants, stagedForUpload, `cp -a "$PUBLISH_PATH"/.`} {
+		if !strings.Contains(script, want) {
+			t.Errorf("extract script lacks %q:\n%s", want, script)
+		}
+	}
+	opened, copied := strings.Index(script, "exec 3>"), strings.Index(script, "cp -a")
+	if opened < 0 || opened > strings.Index(script, "[ ! -d") || copied > strings.LastIndex(script, "printf k") {
+		t.Errorf("extract must open the FIFOs before anything it can fail at, and write Staged after the copy:\n%s", script)
+	}
+	if got := stageStep(job); got != extractStep || stageStep(PublishJob(testOptions())) != got {
+		t.Errorf("staged by %q beside the upload and %q before it, want %s both", got, stageStep(PublishJob(testOptions())), extractStep)
+	}
+}
+
+// A staging step beside the upload that fails, or is killed mid-copy, fails
+// the publish under its own name: the steps beside it exited
+// stagesignal.NotStagedExit, having only waited for it. A missing publish
+// directory reads in Render's sentence and as the tenant's error, a kill
+// as the step's fallback, and a step that never ran (its image unpulled)
+// as the same, whatever order the kubelet lists the statuses in.
+func TestAStagingStepBesideTheUploadFailsUnderItsOwnName(t *testing.T) {
+	ended := func(name string, code int32, message string) corev1.ContainerStatus {
+		return corev1.ContainerStatus{Name: name, State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: code, Message: message}}}
+	}
+	waiting := corev1.ContainerStatus{Name: extractStep, State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ImagePullBackOff"}}}
+	waited := []corev1.ContainerStatus{ended(uploadStep, stagesignal.NotStagedExit, ""), ended(variantsStep, stagesignal.NotStagedExit, "")}
+	for name, tc := range map[string]struct {
+		extract corev1.ContainerStatus
+		want    string
+		userErr bool
+	}{
+		"no publish directory": {ended(extractStep, missingDirectoryExit, MissingDirectoryHead+"out"+MissingDirectoryEnd),
+			appv1alpha1.FormatBuildFailed(appv1alpha1.PublishStep, MissingDirectoryHead+"out"+MissingDirectoryEnd), true},
+		"killed mid-copy": {ended(extractStep, 137, ""), extractStep + ": " + stepFailureFallback(extractStep) + " (exit 137)", false},
+		"never ran":       {waiting, extractStep + ": " + stepFailureFallback(extractStep), false},
+	} {
+		for _, order := range [][]corev1.ContainerStatus{
+			append([]corev1.ContainerStatus{tc.extract}, waited...),
+			append(slices.Clone(waited), tc.extract),
+		} {
+			pods := []corev1.Pod{{Status: corev1.PodStatus{ContainerStatuses: order}}}
+			if got, userErr := failedContainerDetail(pods); got != tc.want || userErr != tc.userErr {
+				t.Errorf("%s, statuses %v: %q (user error %v), want %q (%v)", name, statusNames(order), got, userErr, tc.want, tc.userErr)
+			}
+		}
+	}
+	// A step beside it that failed on its own is still named.
+	pods := []corev1.Pod{{Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{
+		ended(extractStep, 0, ""), ended(uploadStep, 1, ""), ended(variantsStep, 0, ""),
+	}}}}
+	if got, _ := failedContainerDetail(pods); !strings.HasPrefix(got, uploadStep+": ") {
+		t.Errorf("an upload failure beside a staged site = %q, want it under the upload's name", got)
+	}
+}
+
+func statusNames(statuses []corev1.ContainerStatus) []string {
+	names := make([]string, 0, len(statuses))
+	for _, cs := range statuses {
+		names = append(names, cs.Name)
 	}
 	return names
 }
