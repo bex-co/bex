@@ -64,6 +64,12 @@ check "root's home is /root" sh -c 'test "$(getent passwd 0 | cut -d: -f6)" = /r
 check "/bin/busybox" /bin/busybox true
 check "busybox httpd on PATH" sh -c 'test "$(command -v httpd)" = /opt/busybox/bin/httpd'
 check "GNU tools first on PATH" sh -c 'test "$(command -v sha256sum)" = /usr/bin/sha256sum && test "$(command -v wget)" = /usr/bin/wget'
+# Docker (w9-routine/m1116): both package families' daemons land beside the
+# wrapper, which says how to install one until then.
+for dir in /usr/bin /usr/sbin; do
+  check "$dir/dockerd is diverted" test "$(dpkg-divert --truename "$dir/dockerd")" = "$dir/dockerd.distrib"
+done
+check "dockerd says how to install Docker" sh -c 'dockerd 2>&1 | grep -q "https://get.docker.com"'
 check "TLS roots" test -s /etc/ssl/certs/ca-certificates.crt
 
 if [ "$failures" -ne 0 ]; then

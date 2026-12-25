@@ -318,6 +318,25 @@ test("only the full network tier explains the egress proxy, in both overlays", (
   }
 });
 
+// w9-routine/m1116: only a sandbox given Docker's capabilities says Docker
+// works, and only a full-tier one explains the proxy its containers need.
+test("the overlay offers Docker where the sandbox can run it", () => {
+  const scratch = { ...repoContext, deliver: false, repoUrl: "", branch: "" };
+  for (const context of [repoContext, scratch]) {
+    assert.doesNotMatch(platformOverlay(context), /[Dd]ocker/);
+    const plain = platformOverlay({ ...context, docker: true });
+    assert.match(
+      plain,
+      /`docker compose` need no `sudo`, and the first command starts the daemon\./,
+    );
+    assert.doesNotMatch(plain, /-e HTTPS_PROXY/);
+    assert.match(
+      platformOverlay({ ...context, docker: true, networkTier: "full" }),
+      /`docker run -e HTTPS_PROXY -e HTTP_PROXY`/,
+    );
+  }
+});
+
 // w4/m544: the agent is told which Python it has and why, in both overlays;
 // a session that selected none (or whose request was refused) is told none.
 test("the overlay names the session's Python and its source", () => {

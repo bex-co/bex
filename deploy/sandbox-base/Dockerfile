@@ -41,6 +41,18 @@ RUN apt-get update \
     command -v "$applet" >/dev/null 2>&1 || ln -s /bin/busybox "/opt/busybox/bin/$applet"; \
   done
 
+# Docker (ADR104 D6, w9-routine/m1116): not installed, as Render lists none in
+# its default image, but `apt-get install` of either Docker's own packages or
+# Debian's works and starts with no option. The diversions make those packages
+# put their daemon at dockerd.distrib, beside the wrapper that starts it with
+# what gVisor needs. The wrapper is the agent image's, from the build context
+# `docker-wrapper` (lego/agent-image/docker).
+COPY --from=docker-wrapper --chmod=0755 dockerd /usr/bin/dockerd
+RUN ln -s /usr/bin/dockerd /usr/sbin/dockerd \
+  && for dir in /usr/bin /usr/sbin; do \
+    dpkg-divert --local --no-rename --divert "$dir/dockerd.distrib" --add "$dir/dockerd"; \
+  done
+
 ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/opt/busybox/bin
 
 # The node image starts `docker-entrypoint.sh node`; a sandbox's template sets

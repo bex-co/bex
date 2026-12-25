@@ -66,6 +66,16 @@ In a repo session the driver serves a Unix socket beside its status file (`gh/ap
 
 `gh` works the same way in the session's terminals (w10/027), as Devin's `gh` token is on the machine for every shell. Once the socket serves, the driver writes the agent's `GH_*` settings as shell exports to `gh/env.sh` beside its status file (mode 0600, uid 10001's, as the terminals are), and `bex-agent-tools.sh` sources that file in every shell it sets up. The web Shell and an SSH session start `/bin/sh`, which is dash and reads the script through `ENV`; `ssh … '<command>'` and Zed run `/bin/sh -lc`, a login shell that reads it through `/etc/profile`; and every bash reads it as below. So `gh run list` and `gh api repos/{owner}/{repo}` work in a terminal without arguments and reach the same gateway route, with the same admitted writes and the same refusals. A session without a repository, or with `gh` turned off, has no `gh/env.sh`, so its terminals have no `GH_*` and `gh` asks for `gh auth login`. The socket was already reachable from a terminal, which runs as the agent's uid, so the file adds no access.
 
+## Docker (w9-routine/m1116)
+
+`docker`, `docker build` and `docker compose` work in a session as uid 10001, with no `sudo` and no setup step ([ADR104 D6](../../docs/ADR104-sandbox-render-parity.md#d6--isolation-runtime-and-docker-in-a-sandbox)). Devin's own instructions restart a Docker service on its machine ([Template library](https://docs.devin.ai/onboard-devin/environment/templates), read 2026-12-25). The Dockerfile's `docker` stage takes Docker's static release, Compose and Buildx, each pinned by version and SHA-256, and adds what `docker/` holds:
+
+- **`docker/docker`**, at `/usr/local/bin/docker`, starts the daemon with the first command that needs it (0.7 s), so a session that never uses Docker runs none. The daemon's log is `/var/log/bex-agent/dockerd.log`. `DOCKER_HOST` or a chosen context skips the start.
+- **`docker/dockerd`**, at `/usr/bin/dockerd`, starts the real daemon (`dockerd.distrib`) with what gVisor needs. The default sandbox image carries the same file (`deploy/sandbox-base`).
+- **`docker/dockerd-root.c`** starts that one program as root. gVisor ignores setuid bits and honours file capabilities, so the helper has `cap_setuid` and `cap_setgid`. `/etc/docker/daemon.json` gives the socket to the group `bex`.
+
+Images, containers and volumes are on the sandbox's own `/var/lib/docker` volume, so they last as long as the sandbox and are not in a saved session or a repository snapshot. The overlay tells the agent so, and only in a sandbox that was given Docker's capabilities (`driver/src/docker.ts`). A full-tier session's daemon pulls through the egress proxy it inherits; containers get no proxy unless the command passes it, because a Compose service that calls another by name would send that call to the proxy too.
+
 ## The session's Python (w4/m544)
 
 A session runs the Python its repository asks for, chosen by Render's rules from the table a native build uses ([ADR047 § A session runs the Python its repository asks for](../../docs/ADR047-cloud-coding-agent-sessions.md#a-session-runs-the-python-its-repository-asks-for-amendment-w4m544-2026-11-20)): `PYTHON_VERSION`, then the root `.python-version`, then Render's default for when the session was created (`BEX_AGENT_SESSION_CREATED_AT`).

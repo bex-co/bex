@@ -17,6 +17,7 @@ on:
     branches: [main]
     paths:
       - "deploy/sandbox-base/**"
+      - "lego/agent-image/docker/dockerd"
       - ".github/workflows/sandbox-base-image.yml"
   workflow_dispatch: {}
 
@@ -44,7 +45,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          sparse-checkout: deploy/sandbox-base
+          sparse-checkout: |
+            deploy/sandbox-base
+            lego/agent-image/docker
           persist-credentials: false
       # Hosted runners register no binfmt handlers: install QEMU so the amd64
       # leg's RUN step executes on this arm64 runner. The binfmt image is
@@ -70,6 +73,7 @@ jobs:
         with:
           context: deploy/sandbox-base
           file: deploy/sandbox-base/Dockerfile
+          build-contexts: docker-wrapper=lego/agent-image/docker
           platforms: linux/amd64,linux/arm64
           push: true
           labels: |

@@ -23,6 +23,7 @@ import { waitForAttachments } from "./attachments.js";
 import { installSkills } from "./skills.js";
 import { useJavaProxyRelay } from "./java-proxy.js";
 import { ensureRepo } from "./git-setup.js";
+import { sandboxRunsDocker } from "./docker.js";
 import { choosePython } from "./python-select.js";
 import { describeError } from "./errors.js";
 import {
@@ -92,6 +93,7 @@ async function main(): Promise<void> {
     // before the turn lets each engine's own loader find them.
     if (config.skills) await installSkills(config.skills);
     config.python = await python;
+    config.docker = await sandboxRunsDocker();
   })();
   // main awaits setup below; attaching immediately also prevents a fast setup
   // rejection from becoming an unhandled promise while the listener starts.

@@ -44,7 +44,7 @@ rules:
   # is cluster-scoped, but only an exact-name read is needed by the client.
   - apiGroups: ["node.k8s.io"]
     resources: ["runtimeclasses"]
-    resourceNames: ["gvisor"]
+    resourceNames: ["gvisor", "gvisor-docker"]
     verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

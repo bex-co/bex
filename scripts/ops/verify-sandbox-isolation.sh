@@ -276,7 +276,7 @@ preflight_cluster() {
       .metadata.labels["app.kubernetes.io/part-of"] == "bex" and
       .metadata.labels["app.bex.co/workspace"] == $workspace and
       .metadata.labels["app.bex.co/regime"] == "sandbox" and
-      .metadata.labels["pod-security.kubernetes.io/enforce"] == "baseline" and
+      .metadata.labels["pod-security.kubernetes.io/enforce"] == "privileged" and
       .metadata.labels["pod-security.kubernetes.io/enforce-version"] == "latest" and
       .metadata.labels["pod-security.kubernetes.io/warn"] == "restricted" and
       .metadata.labels["pod-security.kubernetes.io/warn-version"] == "latest" and
@@ -1550,10 +1550,10 @@ spec:
           mountPath: /host
 YAML
 then
-  fail "sandbox baseline Pod Security allowed a hostPath mount"
+  fail "the sandbox Pod floor allowed a hostPath mount"
 fi
-grep -Eq 'Forbidden|violates PodSecurity.*baseline|hostPath' "$fixture_dir/host-path-deny.txt" \
-  || fail "hostPath Pod failed without baseline-PSS evidence"
+grep -Eq 'bex-sandbox-pods.*never a host path' "$fixture_dir/host-path-deny.txt" \
+  || fail "hostPath Pod failed without bex-sandbox-pods evidence"
 kubectl create --dry-run=server --as "$controller_as" -f - >/dev/null <<YAML
 apiVersion: v1
 kind: Pod

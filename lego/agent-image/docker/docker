@@ -1,0 +1,42 @@
+#!/bin/sh
+# The agent image's docker (ADR104 D6, w9-routine/m1116): the CLI at
+# /usr/bin/docker, with the daemon started by the first command that needs it.
+# A session that never uses Docker runs no daemon, and one resumed without its
+# processes gets a new one. DOCKER_HOST or a chosen context skips all of it.
+set -u
+real=/usr/bin/docker
+sock=/var/run/docker.sock
+log=/var/log/bex-agent/dockerd.log
+case "${1-}" in
+  "" | help | --help | -h | --version | -v | context | login | logout | completion | -H | --host* | -c | --context*) exec "$real" "$@" ;;
+esac
+if [ -n "${DOCKER_HOST-}${DOCKER_CONTEXT-}" ]; then exec "$real" "$@"; fi
+
+running() {
+  [ -S "$sock" ] && pid=$(cat /var/run/docker.pid 2>/dev/null) || return 1
+  case "$(cat "/proc/$pid/comm" 2>/dev/null)" in dockerd*) ;; *) return 1 ;; esac
+}
+# The daemon is root's, so kill -0 cannot tell.
+alive() { grep -qs '^State:[[:space:]]*[^Z]' "/proc/$1/status"; }
+answers() { curl -fs -m 5 -o /dev/null --unix-socket "$sock" http://docker/_ping 2>/dev/null; }
+
+if ! running; then
+  # One start at a time; the daemon must not inherit the lock.
+  (
+    flock 9
+    running && exit 0
+    setsid dockerd >"$log" 2>&1 </dev/null 9>&- &
+    daemon=$!
+    tries=0
+    until answers; do
+      tries=$((tries + 1))
+      if [ "$tries" -gt 150 ] || ! alive "$daemon"; then exit 1; fi
+      sleep 0.2
+    done
+  ) 9>>/var/tmp/.bex-dockerd.lock || {
+    echo "docker: the Docker daemon did not start. The end of $log:" >&2
+    tail -n 5 "$log" >&2
+    exit 1
+  }
+fi
+exec "$real" "$@"

@@ -19,10 +19,14 @@ ARG RUST_VERSION=1.100.0
 ARG AWSCLI_VERSION=2.41.2
 ARG NVM_VERSION=0.41.0
 ARG DIRENV_VERSION=2.38.2
+# Docker for a session (w9-routine/m1116).
+ARG DOCKER_VERSION=29.10.2
+ARG COMPOSE_VERSION=5.8.1
+ARG BUILDX_VERSION=0.39.1
 # The npm a session's shell runs and the agent CLIs install with.
 ARG NPM_VERSION=11.19.0
 # The Debian packages the final stage installs, and apt-plan lists.
-ARG AGENT_APT_PACKAGES="build-essential ca-certificates curl git openssh-client openssh-sftp-server python3 python3-pip python3-venv"
+ARG AGENT_APT_PACKAGES="build-essential ca-certificates curl git openssh-client openssh-sftp-server python3 python3-pip python3-venv iproute2 iptables jq"
 
 FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS go-toolchain
 
@@ -275,6 +279,46 @@ RUN set -e; \
     tar -xzf uv.tar.gz -C /out/usr/local/bin --no-same-owner --strip-components=1 "uv-$uv_arch-unknown-linux-gnu/uv" "uv-$uv_arch-unknown-linux-gnu/uvx"; \
     tar -xzf gh.tar.gz -C /out/usr/local/bin --no-same-owner --strip-components=2 "gh_${GH_VERSION}_linux_$TARGETARCH/bin/gh"
 
+# Docker (ADR104 D6, w9-routine/m1116): its static release, Compose and Buildx,
+# refused unless their SHA-256 matches the pin. agent-image/docker holds what
+# makes them work in a sandbox: dockerd is a wrapper around the daemon at
+# dockerd.distrib, /usr/local/bin/docker starts it on first use, and a
+# helper starts it as root from uid 10001. The helper's xattr is what
+# `setcap cap_setuid,cap_setgid+ep` writes (struct vfs_cap_data, revision 2).
+FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS docker
+ARG TARGETARCH
+ARG DOCKER_VERSION
+ARG COMPOSE_VERSION
+ARG BUILDX_VERSION
+WORKDIR /build
+COPY agent-image/docker/ ./
+RUN set -e; \
+    case "$TARGETARCH" in \
+      amd64) arch=x86_64; \
+             docker_sha=6813af07af22b513006ef8c5a06ce9de8e19342274fdd300999ebd11ef5501d9; \
+             compose_sha=cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359; \
+             buildx_sha=903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4 ;; \
+      arm64) arch=aarch64; \
+             docker_sha=99b00c61e432feedd1c723fb95c9d8b639e7d46948d527346764f467611d205f; \
+             compose_sha=e169103deb35aa6633a78eca0a2a0658275d573dd689a33c839c71badfa00cce; \
+             buildx_sha=05c88e0f9152825e609a1cdb391faf14d5f94d23d071eaecb87bae69d98da8b8 ;; \
+      *) echo "no pinned Docker for $TARGETARCH" >&2; exit 1 ;; \
+    esac; \
+    fetch() { curl -fsSL --retry 3 --retry-all-errors -o "$2" "$1" && echo "$3  $2" | sha256sum -c -; }; \
+    fetch "https://download.docker.com/linux/static/stable/$arch/docker-$DOCKER_VERSION.tgz" docker.tgz "$docker_sha"; \
+    fetch "https://github.com/docker/compose/releases/download/v$COMPOSE_VERSION/docker-compose-linux-$arch" docker-compose "$compose_sha"; \
+    fetch "https://github.com/docker/buildx/releases/download/v$BUILDX_VERSION/buildx-v$BUILDX_VERSION.linux-$TARGETARCH" docker-buildx "$buildx_sha"; \
+    plugins=/out/usr/local/lib/docker/cli-plugins; \
+    mkdir -p /out/usr/bin /out/usr/local/bin /out/usr/local/libexec /out/etc/docker "$plugins"; \
+    tar -xzf docker.tgz -C /out/usr/bin --no-same-owner --strip-components=1 --exclude=docker/ctr; \
+    mv /out/usr/bin/dockerd /out/usr/bin/dockerd.distrib; \
+    install -m 0755 dockerd /out/usr/bin/dockerd; \
+    install -m 0755 docker /out/usr/local/bin/docker; \
+    install -m 0755 docker-compose docker-buildx "$plugins/"; \
+    echo '{"group": "bex"}' > /out/etc/docker/daemon.json; \
+    gcc -static -Os -s -Wall -Werror -o /out/usr/local/libexec/bex-dockerd-root dockerd-root.c; \
+    python3 -c 'import os, struct; os.setxattr("/out/usr/local/libexec/bex-dockerd-root", "security.capability", struct.pack("<5I", 0x02000001, 1 << 6 | 1 << 7, 0, 0, 0))'
+
 # DeepSeek Harness needs Node 24 (ADR114 D2). Its profile's nodeRuntime runs
 # the adapter on this binary; /usr/local/bin/node, the agent's shell's Node,
 # stays the image's 22. Same Debian release, so the same glibc and libstdc++.
@@ -353,6 +397,9 @@ ARG RUST_VERSION
 ARG AWSCLI_VERSION
 ARG NVM_VERSION
 ARG DIRENV_VERSION
+ARG DOCKER_VERSION
+ARG COMPOSE_VERSION
+ARG BUILDX_VERSION
 COPY --link --from=python-3.8 /out/ /
 COPY --link --from=python-3.9 /out/ /
 COPY --link --from=python-3.10 /out/ /
@@ -366,6 +413,7 @@ COPY --link --from=cli-tools /out/ /
 COPY --link --from=go-tools /out/ /
 COPY --link --from=jdk-17 /opt/java/openjdk /opt/java/openjdk
 COPY --link --from=awscli /out/ /
+COPY --link --from=docker /out/ /
 # uid 10001 owns the Rust and nvm homes, so a session installs the toolchain
 # or Node version a repository names (rust-toolchain.toml, .nvmrc) and cargo
 # keeps its registry cache. The final check below proves it.
@@ -516,6 +564,13 @@ RUN set -e; \
     for dir in "$RUSTUP_HOME" "$CARGO_HOME" "$CARGO_HOME/bin" "$NVM_DIR"; do [ -w "$dir" ] || exit 1; done; \
     [ "$(aws --version | cut -d' ' -f1)" = "aws-cli/$AWSCLI_VERSION" ]; \
     [ "$(direnv version)" = "$DIRENV_VERSION" ]; \
+    [ "$(command -v docker) $(command -v dockerd)" = "/usr/local/bin/docker /usr/bin/dockerd" ]; \
+    docker --version | grep -q "^Docker version $DOCKER_VERSION,"; \
+    dockerd --version | grep -q "^Docker version $DOCKER_VERSION,"; \
+    /usr/bin/docker compose version --short | grep -qx "$COMPOSE_VERSION"; \
+    /usr/bin/docker buildx version | grep -q " v$BUILDX_VERSION "; \
+    command -v iptables-legacy ip jq setsid flock >/dev/null; \
+    python3.13 -c 'import os, struct; assert struct.unpack("<5I", os.getxattr("/usr/local/libexec/bex-dockerd-root", "security.capability"))[1] == 0xc0'; \
     [ "$(bash -c 'nvm --version')" = "$NVM_VERSION" ]; \
     [ "$(bash -lc 'nvm --version')" = "$NVM_VERSION" ]; \
     [ "$(bash -ic 'nvm --version' 2>/dev/null)" = "$NVM_VERSION" ]; \

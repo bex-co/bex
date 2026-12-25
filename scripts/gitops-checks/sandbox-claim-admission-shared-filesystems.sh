@@ -229,7 +229,7 @@ for required_probe in \
   'sandbox Pod admission allowed non-sandbox node placement' \
   'sandbox Pod admission allowed automatic ServiceAccount-token mounting' \
   'sandbox Pod admission allowed omission of the sandbox regime identity' \
-  'sandbox baseline Pod Security allowed a hostPath mount' \
+  'the sandbox Pod floor allowed a hostPath mount' \
   'admission boundary allowed relabeling kube-system' \
   'needs at least one rule' \
   'preflight_cluster' \

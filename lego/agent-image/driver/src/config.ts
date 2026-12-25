@@ -53,6 +53,8 @@ export interface AgentDriverConfig {
   // The session's Python, selected after checkout; the first turn in this
   // sandbox shows it as a setup step, or fails setup with its refusal.
   python?: PythonOutcome;
+  // Whether the sandbox can run Docker (w9-routine/m1116); the overlay says so.
+  docker?: boolean;
   command: string;
   args: string[];
   // Release-profile id (agent-profiles.json): selects the overlay channel for

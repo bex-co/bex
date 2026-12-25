@@ -71,7 +71,7 @@ opensandbox_runtimeclass_rbac="$(yq -N \
     .rules[] | select(.apiGroups[]? == "node.k8s.io") |
     [(.resources | join(",")), (.resourceNames | join(",")), (.verbs | join(","))] | join(":")' \
   - <<<"$opensandbox_render" | tr -d '\n')"
-[ "$opensandbox_runtimeclass_rbac" = "runtimeclasses:gvisor:get" ] \
+[ "$opensandbox_runtimeclass_rbac" = "runtimeclasses:gvisor,gvisor-docker:get" ] \
   || { echo "FAIL: lifecycle server RuntimeClass read is '$opensandbox_runtimeclass_rbac'" >&2; fail=1; }
 if yq -e \
   'select(.kind == "ClusterRole" and .metadata.name == "opensandbox-server") |

@@ -73,6 +73,8 @@ export interface OverlayContext {
   setupBaked?: boolean;
   // The session's Python and what chose it (w4/m544).
   python?: PythonOutcome;
+  // The sandbox can run Docker (w9-routine/m1116).
+  docker?: boolean;
   // The session's secrets (ADR098): the overlay says only that there are some.
   secretValues?: ReadonlyMap<string, string>;
   // profile is the engine's release-profile id; engines with a native skill
@@ -127,6 +129,20 @@ function pythonLine(context: OverlayContext): string {
       ? "Render's default for a new service, since neither `PYTHON_VERSION` nor a `.python-version` names one"
       : `from \`${python.source}\``;
   return `- \`python\`, \`python3\`, \`pip\` and \`pip3\` are Python ${python.version}, chosen as a Render deploy of this code would choose it: ${from}. Each other Python line the image carries runs by its versioned name (\`python3.12\`), and \`/usr/bin/python3\` is Debian's 3.11.
+`;
+}
+
+// dockerLine tells the agent Docker works here (ADR104 D6). A full-tier
+// session's daemon pulls through the egress proxy it inherits; containers get
+// no proxy by default, because a service of a Compose application that calls
+// another by name would send that call to the proxy too.
+function dockerLine(context: OverlayContext): string {
+  if (!context.docker) return "";
+  const proxy =
+    context.networkTier === "full"
+      ? " Images are pulled through the egress proxy; a container that needs the internet itself takes the same proxy: `docker run -e HTTPS_PROXY -e HTTP_PROXY`, or `docker build --build-arg HTTPS_PROXY --build-arg HTTP_PROXY`."
+      : "";
+  return `- Docker works: \`docker\`, \`docker build\` and \`docker compose\` need no \`sudo\`, and the first command starts the daemon. Its images, containers and volumes last only as long as this sandbox, so a later turn can start without them.${proxy}
 `;
 }
 
@@ -273,7 +289,7 @@ function repoOverlay(context: OverlayContext): string {
 
 - ${repository} is checked out at \`${context.cwd}\` on branch \`${branch}\`. Your work is compared against ${baseRef}.
 - \`origin\` is a bex Git proxy that holds no credentials. It accepts pushes to \`${branch}\` only. Pushes to other branches, tags and branch deletions are rejected by design, so treat that kind of rejection as final rather than looking for a way around it.
-${githubCliLine(context)}${prBranch ? "" : existingPrLine(context)}${pythonLine(context)}${networkLine(context)}${credentialsLine(context, "Model and Git")}
+${githubCliLine(context)}${prBranch ? "" : existingPrLine(context)}${pythonLine(context)}${dockerLine(context)}${networkLine(context)}${credentialsLine(context, "Model and Git")}
 ${oauthLine()}`;
   if (prBranch)
     return `${environment}
@@ -309,7 +325,7 @@ function scratchOverlay(context: OverlayContext): string {
 ## Environment
 
 - No repository is attached to this session. \`${context.cwd}\` is scratch space that is discarded when the session ends.
-${pythonLine(context)}${networkLine(context)}${credentialsLine(context, "Model")}
+${pythonLine(context)}${dockerLine(context)}${networkLine(context)}${credentialsLine(context, "Model")}
 ${oauthLine()}
 
 ## Delivering your work

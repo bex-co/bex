@@ -314,6 +314,15 @@ spec:
             # `python3 scripts/stripe-billing-setup.py --live` run.
             - name: BEX_STRIPE_CUSTOM_DOMAIN_METER
               value: "0"
+            # Every `<ws>-sandbox` namespace enforces Pod Security `privileged`, so
+            # a sandbox pod may carry Docker's SYS_ADMIN and NET_ADMIN. The
+            # bex-sandbox-pods admission policy re-asserts every `baseline` check
+            # and admits the two only on the Docker sandbox RuntimeClass
+            # (deploy/gitops/base/sandbox-pod-admission.yaml, ADR104 D6). It must
+            # reach every sandbox namespace before sandbox-cluster.toml asks for
+            # the capabilities.
+            - name: BEX_SANDBOX_POD_SECURITY
+              value: privileged
             - name: BEX_SANDBOX_SNAPSHOT_REGISTRY_URL
               value: http://zot.bex-registry.svc:5000
             # The sandbox storage meter's Zot users (w22/m321): the operator mints
