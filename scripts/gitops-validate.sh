@@ -91,6 +91,7 @@ scalar() {
 . scripts/gitops-checks/oauth-bex-co-sends-cli-dashboard-links.sh
 . scripts/gitops-checks/traefik-mounts-current-configmap-local.sh
 . scripts/gitops-checks/traefik-entrypoints-sanitize-client-identity.sh
+. scripts/gitops-checks/traefik-websecure-listens-cloudflare-https-port.sh
 . scripts/gitops-checks/traefik-update-strategy-recreate-hostnetwork.sh
 . scripts/gitops-checks/traefik-roll-drains-native-ssh-hour-without.sh
 . scripts/gitops-checks/production-edge-services-expose-fixed-local.sh

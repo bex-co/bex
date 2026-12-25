@@ -1,0 +1,535 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Fri, 25 Dec 2026 04:45:00 -0800
+Subject: [PATCH 7/7] net/http: answer plain HTTP sent to an HTTPS port as
+ Render's edge does
+
+Every Render host sits behind Cloudflare, which answers a plain-HTTP
+request sent to one of its HTTPS ports (443, 2053, 2083, 2087, 2096 and
+8443) with nginx's 497 answer: a 253-byte 400 page that says "The plain
+HTTP request was sent to HTTPS port", a CF-Ray of "-", and the
+connection closed. bex's tenant edge runs this server (Traefik), whose
+websecure entrypoint hands such a connection to a plain-HTTP server
+that has no routers there, so every request got "404 page not found"
+(bex w8-routine/512, docs/render-artifacts/edge-headers.md).
+
+A server whose listener is on one of those ports now answers every
+request on a connection that is not TLS in place of the Handler, in
+the order Render's hosts gave: Cloudflare's 400 page for what its front
+refuses (a method holding anything but A-Z, "_" and "-", a target that
+does not parse but for an escape its end cuts short, "*", CONNECT's
+authority, a path that decodes to a NUL or climbs above the root), the
+405 page for TRACE, and the plain-HTTP page for every other request,
+ahead of PURGE, a CDN-Loop count, the header field count, a cut-short
+escape and an Expect the server does not support. Each answer closes
+the connection. Such a connection speaks no HTTP/2, so the client
+preface is read as an HTTP/1 request and gets the 400 page. TLS on
+those ports, and every other port, are served as before.
+---
+ src/net/http/edgehttpsport_test.go | 273 +++++++++++++++++++++++++++++
+ src/net/http/edgerefusal.go        |  75 ++++++--
+ src/net/http/request.go            |   5 +
+ src/net/http/server.go             |  21 ++-
+ 4 files changed, 352 insertions(+), 22 deletions(-)
+ create mode 100644 src/net/http/edgehttpsport_test.go
+
+diff --git a/src/net/http/edgehttpsport_test.go b/src/net/http/edgehttpsport_test.go
+new file mode 100644
+index 00000000..97bbef66
+--- /dev/null
++++ b/src/net/http/edgehttpsport_test.go
+@@ -0,0 +1,273 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package http_test
++
++import (
++	"bufio"
++	"crypto/tls"
++	"errors"
++	"io"
++	"maps"
++	"net"
++	. "net/http"
++	"net/http/internal/testcert"
++	"os"
++	"slices"
++	"strconv"
++	"strings"
++	"sync/atomic"
++	"testing"
++	"time"
++)
++
++// Plain HTTP sent to one of Cloudflare's HTTPS ports gets the answers
++// Render's hosts give it, before any Handler sees it (bex
++// docs/render-artifacts/edge-headers.md, w8-routine/512).
++
++// edgePlainHTTPPage is Cloudflare's 400 page for plain HTTP sent to an
++// HTTPS port, nginx's 497 answer.
++const edgePlainHTTPPage = "<html>\r\n<head><title>400 The plain HTTP request was sent to HTTPS port</title></head>\r\n<body>\r\n" +
++	"<center><h1>400 Bad Request</h1></center>\r\n<center>The plain HTTP request was sent to HTTPS port</center>\r\n" +
++	"<hr><center>cloudflare</center>\r\n</body>\r\n</html>\r\n"
++
++// edgePortListener is a loopback listener that reports port as its own, so
++// that a Server reads it as listening there.
++type edgePortListener struct {
++	net.Listener
++	port int
++}
++
++func (l edgePortListener) Addr() net.Addr {
++	return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: l.port}
++}
++
++// edgePortServer serves h, as bex's Traefik serves an entrypoint, on a
++// listener that reports port, wrapped by wrap when set, and returns the
++// address to dial.
++func edgePortServer(t *testing.T, port int, h Handler, wrap func(net.Listener) net.Listener) string {
++	t.Helper()
++	ln, err := net.Listen("tcp", "127.0.0.1:0")
++	if err != nil {
++		t.Fatal(err)
++	}
++	var protocols Protocols
++	protocols.SetHTTP1(true)
++	protocols.SetHTTP2(true)
++	protocols.SetUnencryptedHTTP2(true)
++	srv := &Server{Handler: h, Protocols: &protocols}
++	var l net.Listener = edgePortListener{ln, port}
++	if wrap != nil {
++		l = wrap(l)
++	}
++	go srv.Serve(l)
++	t.Cleanup(func() { srv.Close() })
++	return ln.Addr().String()
++}
++
++// edgeRawExchange writes request on conn and reads one answer to a request
++// of method, and whether the server then closed the connection.
++func edgeRawExchange(t *testing.T, conn net.Conn, method, request string) (res *Response, body string, closed bool) {
++	t.Helper()
++	defer conn.Close()
++	conn.SetDeadline(time.Now().Add(10 * time.Second))
++	if _, err := io.WriteString(conn, request); err != nil {
++		t.Fatal(err)
++	}
++	br := bufio.NewReader(conn)
++	res, err := ReadResponse(br, &Request{Method: method})
++	if err != nil {
++		t.Fatalf("%q: %v", request, err)
++	}
++	b, err := io.ReadAll(res.Body)
++	if err != nil {
++		t.Fatalf("%q: reading the body: %v", request, err)
++	}
++	conn.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
++	_, err = br.ReadByte()
++	return res, string(b), err != nil && !errors.Is(err, os.ErrDeadlineExceeded)
++}
++
++func edgeRawRequest(t *testing.T, addr, method, request string) (*Response, string, bool) {
++	t.Helper()
++	conn, err := net.Dial("tcp", addr)
++	if err != nil {
++		t.Fatal(err)
++	}
++	return edgeRawExchange(t, conn, method, request)
++}
++
++// edgeRequestLine is a request with line as its request line, a Host
++// field, and header's lines.
++func edgeRequestLine(line string, header ...string) string {
++	return line + "\r\nHost: probe.onbex.co\r\n" + strings.Join(append(header, "User-Agent: probe"), "\r\n") + "\r\n\r\n"
++}
++
++func TestEdgeAnswersPlainHTTPToHTTPSPort(t *testing.T) {
++	var served atomic.Int32
++	addr := edgePortServer(t, 8443, HandlerFunc(func(w ResponseWriter, r *Request) {
++		served.Add(1)
++	}), nil)
++	fields := make([]string, 0, 256)
++	for i := range 256 {
++		fields = append(fields, "X-H"+strconv.Itoa(i)+": v")
++	}
++	type answer struct {
++		code int
++		body string
++	}
++	plain := answer{400, edgePlainHTTPPage}
++	badRequest := answer{400, edgeBadRequestPage}
++	notAllowed := answer{405, edgeNotAllowedPage}
++	for _, tt := range []struct {
++		method, request string
++		want            answer
++	}{
++		{"GET", edgeRequestLine("GET / HTTP/1.1"), plain},
++		{"HEAD", edgeRequestLine("HEAD / HTTP/1.1"), plain},
++		{"POST", edgeRequestLine("POST / HTTP/1.1", "Content-Length: 3") + "a=1", plain},
++		{"POST", edgeRequestLine("POST / HTTP/1.1", "Transfer-Encoding: chunked") + "3\r\na=1\r\n0\r\n\r\n", plain},
++		{"POST", edgeRequestLine("POST / HTTP/1.1", "Content-Length: 3", "Expect: 100-continue") + "a=1", plain},
++		{"GET", edgeRequestLine("GET / HTTP/1.1", "Expect: something"), plain},
++		{"GET", edgeRequestLine("GET / HTTP/1.0"), plain},
++		{"GET", "GET / HTTP/1.0\r\n\r\n", plain},
++		{"GET", edgeRequestLine("GET / HTTP/1.0", "Connection: keep-alive"), plain},
++		{"GET", edgeRequestLine("GET / HTTP/1.2"), plain},
++		{"GET", edgeRequestLine("GET http://probe.onbex.co/ HTTP/1.1"), plain},
++		{"GET", "GET / HTTP/1.1\r\nHost: no-such-host.onbex.co\r\n\r\n", plain},
++		{"GET", edgeRequestLine("GET / HTTP/1.1", "Connection: Upgrade", "Upgrade: websocket", "Sec-WebSocket-Version: 13", "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ=="), plain},
++		{"GET", edgeRequestLine("GET / HTTP/1.1", "Connection: Upgrade, HTTP2-Settings", "Upgrade: h2c", "HTTP2-Settings: AAMAAABkAARAAAAAAAIAAAAA"), plain},
++		{"GET", edgeRequestLine("GET / HTTP/1.1", "CDN-Loop: cloudflare; loops=16"), plain},
++		{"GET", edgeRequestLine("GET / HTTP/1.1", fields...), plain},
++		{"PURGE", edgeRequestLine("PURGE / HTTP/1.1"), plain},
++		{"FOO", edgeRequestLine("FOO / HTTP/1.1"), plain},
++		{"M-SEARCH", edgeRequestLine("M-SEARCH / HTTP/1.1"), plain},
++		{"X_Y", edgeRequestLine("X_Y / HTTP/1.1"), plain},
++		{"OPTIONS", edgeRequestLine("OPTIONS / HTTP/1.1"), plain},
++		{"CONNECT", edgeRequestLine("CONNECT / HTTP/1.1"), plain},
++		{"PRI", edgeRequestLine("PRI / HTTP/1.1"), plain},
++		{"GET", edgeRequestLine("GET /100% HTTP/1.1"), plain},
++		{"GET", edgeRequestLine("GET /%e HTTP/1.1"), plain},
++		{"PURGE", edgeRequestLine("PURGE /%e HTTP/1.1"), plain},
++		{"GET", edgeRequestLine("GET /%e HTTP/1.1", "CDN-Loop: cloudflare; loops=16"), plain},
++		{"GET", edgeRequestLine("GET /.. HTTP/1.1"), plain},
++		{"GET", edgeRequestLine("GET /a/../b HTTP/1.1"), plain},
++		{"GET", edgeRequestLine("GET /?q=%00 HTTP/1.1"), plain},
++		{"GET", edgeRequestLine("GET /?q=%zz HTTP/1.1"), plain},
++		{"GET", edgeRequestLine("GET /a%01b HTTP/1.1"), plain},
++		{"GET", edgeRequestLine("GET /" + strings.Repeat("a", 16000) + " HTTP/1.1"), plain},
++		// Cloudflare's front refuses these first.
++		{"get", edgeRequestLine("get / HTTP/1.1"), badRequest},
++		{"GET", edgeRequestLine("GET /a%00b HTTP/1.1"), badRequest},
++		{"GET", edgeRequestLine("GET /../ HTTP/1.1"), badRequest},
++		{"GET", edgeRequestLine("GET /%2e%2e/ HTTP/1.1"), badRequest},
++		{"GET", edgeRequestLine("GET /..%2f HTTP/1.1"), badRequest},
++		{"GET", edgeRequestLine("GET //../ HTTP/1.1"), badRequest},
++		{"GET", edgeRequestLine("GET http://probe.onbex.co/../ HTTP/1.1"), badRequest},
++		{"GET", edgeRequestLine("GET /%zz HTTP/1.1"), badRequest},
++		{"GET", edgeRequestLine("GET foo HTTP/1.1"), badRequest},
++		{"OPTIONS", edgeRequestLine("OPTIONS * HTTP/1.1"), badRequest},
++		{"GET", edgeRequestLine("GET * HTTP/1.1"), badRequest},
++		{"PRI", "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n", badRequest},
++		{"CONNECT", edgeRequestLine("CONNECT probe.onbex.co:443 HTTP/1.1"), badRequest},
++		{"CONNECT", edgeRequestLine("CONNECT probe.onbex.co:443 HTTP/1.0"), badRequest},
++		{"TRACE", edgeRequestLine("TRACE /../ HTTP/1.1"), badRequest},
++		{"TRACE", edgeRequestLine("TRACE /%zz HTTP/1.1"), badRequest},
++		{"get", edgeRequestLine("get /100% HTTP/1.1"), badRequest},
++		{"GET", edgeRequestLine("GET /%00%e HTTP/1.1"), badRequest},
++		{"TRACE", edgeRequestLine("TRACE / HTTP/1.1"), notAllowed},
++		{"TRACE", edgeRequestLine("TRACE /100% HTTP/1.1"), notAllowed},
++	} {
++		what := strings.SplitN(tt.request, "\r\n", 2)[0]
++		res, body, closed := edgeRawRequest(t, addr, tt.method, tt.request)
++		if res.StatusCode != tt.want.code || res.Proto != "HTTP/1.1" {
++			t.Errorf("%.60s: %s %d, want HTTP/1.1 %d", what, res.Proto, res.StatusCode, tt.want.code)
++		}
++		wantBody := tt.want.body
++		if tt.method == "HEAD" {
++			wantBody = ""
++		}
++		if body != wantBody || res.ContentLength != int64(len(tt.want.body)) {
++			t.Errorf("%.60s: body %q (Content-Length %d), want %q", what, body, res.ContentLength, wantBody)
++		}
++		for name, value := range map[string]string{"Server": "cloudflare", "Content-Type": "text/html", "Cf-Ray": "-"} {
++			if got := res.Header.Values(name); len(got) != 1 || got[0] != value {
++				t.Errorf("%.60s: %s = %q, want %q", what, name, got, value)
++			}
++		}
++		if names := slices.Sorted(maps.Keys(res.Header)); !slices.Equal(names, []string{"Cf-Ray", "Content-Length", "Content-Type", "Date", "Server"}) {
++			t.Errorf("%.60s: header fields %q, want Cloudflare's alone", what, names)
++		}
++		if !res.Close || !closed {
++			t.Errorf("%.60s: Connection: close %v, closed %v, want the connection closed", what, res.Close, closed)
++		}
++	}
++	// A second request sent with the first is never read.
++	res, _, closed := edgeRawRequest(t, addr, "GET", edgeRequestLine("GET / HTTP/1.1")+edgeRequestLine("GET /b HTTP/1.1"))
++	if res.StatusCode != 400 || !closed {
++		t.Errorf("pipelined: %d, closed %v, want the 400 page and the connection closed", res.StatusCode, closed)
++	}
++	if n := served.Load(); n != 0 {
++		t.Errorf("the Handler served %d requests sent as plain HTTP to an HTTPS port", n)
++	}
++}
++
++// Every HTTPS port Cloudflare proxies answers so, and no other: a
++// plain-HTTP port serves the Handler, keeps a cut-short escape's own answer
++// and speaks HTTP/2 to the client preface. TLS on an HTTPS port serves the
++// Handler.
++func TestEdgeAnswersPlainHTTPOnlyToHTTPSPorts(t *testing.T) {
++	var served atomic.Int32
++	h := HandlerFunc(func(w ResponseWriter, r *Request) {
++		served.Add(1)
++		w.Header().Set("X-Served", "1")
++	})
++	for _, port := range []int{443, 2053, 2083, 2087, 2096, 8443} {
++		addr := edgePortServer(t, port, h, nil)
++		res, body, _ := edgeRawRequest(t, addr, "GET", edgeRequestLine("GET / HTTP/1.1"))
++		if res.StatusCode != 400 || body != edgePlainHTTPPage {
++			t.Errorf("port %d: %d %q, want the plain-HTTP page", port, res.StatusCode, body)
++		}
++	}
++	if n := served.Load(); n != 0 {
++		t.Fatalf("the Handler served %d requests sent as plain HTTP to an HTTPS port", n)
++	}
++	for _, port := range []int{80, 8080, 8000, 8880, 2052} {
++		addr := edgePortServer(t, port, h, nil)
++		res, _, closed := edgeRawRequest(t, addr, "GET", edgeRequestLine("GET / HTTP/1.1"))
++		if res.StatusCode != 200 || res.Header.Get("X-Served") != "1" || closed {
++			t.Errorf("port %d: %d, served %q, closed %v, want the Handler's 200 on a kept connection", port, res.StatusCode, res.Header.Get("X-Served"), closed)
++		}
++		res, body, _ := edgeRawRequest(t, addr, "GET", edgeRequestLine("GET /100% HTTP/1.1"))
++		if res.StatusCode != 400 || body != "400 Bad Request" || res.Header.Get("Cf-Cache-Status") != "DYNAMIC" {
++			t.Errorf("port %d: GET /100%%: %d %q, want the cut-short escape's plain-text 400", port, res.StatusCode, body)
++		}
++		conn, err := net.Dial("tcp", addr)
++		if err != nil {
++			t.Fatal(err)
++		}
++		conn.SetDeadline(time.Now().Add(10 * time.Second))
++		io.WriteString(conn, "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
++		frame := make([]byte, 9)
++		if _, err := io.ReadFull(conn, frame); err != nil || frame[3] != 0x4 {
++			t.Errorf("port %d: the client preface got %q (%v), want the server's SETTINGS frame", port, frame, err)
++		}
++		conn.Close()
++	}
++	cert, err := tls.X509KeyPair(testcert.LocalhostCert, testcert.LocalhostKey)
++	if err != nil {
++		t.Fatal(err)
++	}
++	addr := edgePortServer(t, 443, h, func(l net.Listener) net.Listener {
++		return tls.NewListener(l, &tls.Config{Certificates: []tls.Certificate{cert}})
++	})
++	conn, err := tls.Dial("tcp", addr, &tls.Config{InsecureSkipVerify: true})
++	if err != nil {
++		t.Fatal(err)
++	}
++	res, _, closed := edgeRawExchange(t, conn, "GET", edgeRequestLine("GET / HTTP/1.1"))
++	if res.StatusCode != 200 || res.Header.Get("X-Served") != "1" || closed {
++		t.Errorf("TLS on port 443: %d, served %q, closed %v, want the Handler's 200 on a kept connection", res.StatusCode, res.Header.Get("X-Served"), closed)
++	}
++}
+diff --git a/src/net/http/edgerefusal.go b/src/net/http/edgerefusal.go
+index 62fd318f..51bd214c 100644
+--- a/src/net/http/edgerefusal.go
++++ b/src/net/http/edgerefusal.go
+@@ -8,10 +8,12 @@ import (
+ 	"crypto/rand"
+ 	"encoding/hex"
+ 	"io"
++	"net"
+ 	"net/http/internal/ascii"
+ 	"net/http/internal/httpcommon"
+ 	"net/textproto"
+ 	"net/url"
++	"slices"
+ 	"strconv"
+ 	"strings"
+ )
+@@ -24,6 +26,12 @@ const (
+ 	// line ending in CRLF.
+ 	edgeBadRequestPage = "<html>\r\n<head><title>400 Bad Request</title></head>\r\n<body>\r\n" +
+ 		"<center><h1>400 Bad Request</h1></center>\r\n<hr><center>cloudflare</center>\r\n</body>\r\n</html>\r\n"
++	// edgePlainHTTPPage is Cloudflare's 400 page for plain HTTP sent to
++	// one of its HTTPS ports, nginx's 497 answer: 253 bytes, each line
++	// ending in CRLF.
++	edgePlainHTTPPage = "<html>\r\n<head><title>400 The plain HTTP request was sent to HTTPS port</title></head>\r\n<body>\r\n" +
++		"<center><h1>400 Bad Request</h1></center>\r\n<center>The plain HTTP request was sent to HTTPS port</center>\r\n" +
++		"<hr><center>cloudflare</center>\r\n</body>\r\n</html>\r\n"
+ 	// edgeNotAllowedPage is Cloudflare's own 405 page, its answer to
+ 	// TRACE: 155 bytes, each line ending in CRLF.
+ 	edgeNotAllowedPage = "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n" +
+@@ -51,25 +59,30 @@ const (
+ )
+ 
+ // edgeRefuse answers r as Render's hosts answer a request target of
+-// refusal's kind. Cloudflare's front answers a bad target with its 400 page,
+-// a CF-Ray of "-" and an HTTP/1 connection closed. It passes a cut-short
+-// escape on to Render's proxy, whose answer comes back with a ray of the
+-// shape bex's edge mints, but only after Cloudflare's own refusals, which
+-// come first in the order Render's hosts gave them (bex w8-routine/501):
+-// from its front, a method it cannot read, a path that decodes to a NUL or
+-// climbs above the root, then TRACE; then, with a ray, PURGE, a CDN-Loop
+-// past edgeMaxLoops and more than edgeMaxFields header fields. A method
+-// Cloudflare does not pass, such as FOO, gets the cut-short escape's answer:
+-// Render's hosts give it ahead of that method's 405.
++// refusal's kind, or plain HTTP sent to an HTTPS port. Cloudflare's front
++// answers a bad target with its 400 page, a CF-Ray of "-" and an HTTP/1
++// connection closed. It passes a cut-short escape on to Render's proxy,
++// whose answer comes back with a ray of the shape bex's edge mints, but only
++// after Cloudflare's own refusals, which come first in the order Render's
++// hosts gave them (bex w8-routine/501): from its front, a method it cannot
++// read, a path that decodes to a NUL or climbs above the root, then TRACE;
++// then, with a ray, PURGE, a CDN-Loop past edgeMaxLoops and more than
++// edgeMaxFields header fields. A method Cloudflare does not pass, such as
++// FOO, gets the cut-short escape's answer: Render's hosts give it ahead of
++// that method's 405. Plain HTTP sent to an HTTPS port gets the front's
++// refusals and TRACE's 405, then, ahead of everything else, the page that
++// says so (bex w8-routine/512).
+ func edgeRefuse(w ResponseWriter, r *Request, refusal httpcommon.EdgeRefusal) {
+ 	h := w.Header()
+ 	h.Set("Server", "cloudflare")
+ 	code, body := StatusBadRequest, edgeBadRequestPage
+-	front := refusal != httpcommon.CutEscape || edgeFrontRefuses(r)
++	front := refusal == httpcommon.BadTarget || edgeFrontRefuses(r, refusal)
+ 	switch {
+ 	case front:
+ 	case r.Method == "TRACE":
+ 		code, body, front = StatusMethodNotAllowed, edgeNotAllowedPage, true
++	case r.edgeHTTPSPort:
++		body, front = edgePlainHTTPPage, true
+ 	case r.Method == "PURGE":
+ 		edgeCodedRefusal(h, "text/html; charset=UTF-8")
+ 	case edgeLooped(r.Header.Values("CDN-Loop")):
+@@ -110,19 +123,43 @@ func edgeCodedRefusal(h Header, contentType string) {
+ 	h.Set("X-Frame-Options", "SAMEORIGIN")
+ }
+ 
+-// edgeFrontRefuses reports whether Cloudflare's front refuses r, whose
+-// target ends in a cut-short escape, before it would pass it on: its method
+-// holds anything but A-Z, "_" and "-", or its path, read without that
+-// escape and decoded, holds a NUL or climbs above the root.
+-func edgeFrontRefuses(r *Request) bool {
++// edgeFrontRefuses reports whether Cloudflare's front refuses r, a request
++// whose target ends in a cut-short escape or that came as plain HTTP to an
++// HTTPS port, before anything else: its method holds anything but A-Z, "_"
++// and "-", its target is "*" or CONNECT's authority, or its path, decoded,
++// holds a NUL or climbs above the root. A target that ends in a cut-short
++// escape is read without it.
++func edgeFrontRefuses(r *Request, refusal httpcommon.EdgeRefusal) bool {
+ 	for i := 0; i < len(r.Method); i++ {
+ 		if c := r.Method[i]; (c < 'A' || c > 'Z') && c != '_' && c != '-' {
+ 			return true
+ 		}
+ 	}
+-	target := r.RequestURI[:strings.LastIndexByte(r.RequestURI, '%')]
+-	u, err := url.ParseRequestURI(target)
+-	return err == nil && (strings.IndexByte(u.Path, 0) >= 0 || edgeClimbs(u.Path))
++	path := r.URL.Path
++	switch {
++	case refusal == httpcommon.CutEscape:
++		u, err := url.ParseRequestURI(r.RequestURI[:strings.LastIndexByte(r.RequestURI, '%')])
++		if err != nil {
++			return false
++		}
++		path = u.Path
++	case r.RequestURI == "*", r.Method == "CONNECT" && !strings.HasPrefix(r.RequestURI, "/"):
++		return true
++	}
++	return strings.IndexByte(path, 0) >= 0 || edgeClimbs(path)
++}
++
++// edgeHTTPSPorts are the HTTPS ports Cloudflare proxies, each of which
++// answers plain HTTP with edgePlainHTTPPage on Render's hosts
++// (developers.cloudflare.com/fundamentals/reference/network-ports). bex's
++// websecure entrypoint listens on 443, and on 8443 behind the load balancer.
++var edgeHTTPSPorts = [...]int{443, 2053, 2083, 2087, 2096, 8443}
++
++// onEdgeHTTPSPort reports whether addr, a listener's address, is on one of
++// edgeHTTPSPorts.
++func onEdgeHTTPSPort(addr net.Addr) bool {
++	tcp, ok := addr.(*net.TCPAddr)
++	return ok && slices.Contains(edgeHTTPSPorts[:], tcp.Port)
+ }
+ 
+ // edgeClimbs reports whether the decoded path climbs above the root through
+diff --git a/src/net/http/request.go b/src/net/http/request.go
+index da2edea3..3c662c8c 100644
+--- a/src/net/http/request.go
++++ b/src/net/http/request.go
+@@ -346,6 +346,11 @@ type Request struct {
+ 	// edgeRefusal is how the server answers a request whose target it
+ 	// could not parse, in place of the Handler (bex, w8-routine/m993).
+ 	edgeRefusal httpcommon.EdgeRefusal
++
++	// edgeHTTPSPort reports that the request came as plain HTTP to one of
++	// Cloudflare's HTTPS ports, so the server answers it in place of the
++	// Handler (bex, w8-routine/512).
++	edgeHTTPSPort bool
+ }
+ 
+ // Context returns the request's context. To change the context, use
+diff --git a/src/net/http/server.go b/src/net/http/server.go
+index dbf8f33f..3a7f11e9 100644
+--- a/src/net/http/server.go
++++ b/src/net/http/server.go
+@@ -277,6 +277,12 @@ type conn struct {
+ 	// nil means not TLS.
+ 	tlsState *tls.ConnectionState
+ 
++	// edgeHTTPSPort is whether the connection arrived on a listener whose
++	// port is one of Cloudflare's HTTPS ports. Once the connection proves
++	// not to be TLS, the server answers each of its requests as Cloudflare
++	// answers plain HTTP sent to an HTTPS port (bex, w8-routine/512).
++	edgeHTTPSPort bool
++
+ 	// werr is set to the first write error to rwc.
+ 	// It is set via checkConnErrorWriter{w}, where bufw writes.
+ 	werr error
+@@ -1089,6 +1095,7 @@ func (c *conn) readRequest(ctx context.Context) (w *response, err error) {
+ 	req.ctx = ctx
+ 	req.RemoteAddr = c.remoteAddr
+ 	req.TLS = c.tlsState
++	req.edgeHTTPSPort = c.edgeHTTPSPort
+ 	var reqBody *body
+ 	switch b := req.Body.(type) {
+ 	case noBody:
+@@ -2034,6 +2041,8 @@ func (c *conn) serve(ctx context.Context) {
+ 			*c.tlsState = tc.ConnectionState()
+ 		}
+ 	}
++	// bex: only plain HTTP on an HTTPS port gets Cloudflare's answer to it.
++	c.edgeHTTPSPort = c.edgeHTTPSPort && c.tlsState == nil
+ 
+ 	ctx, cancelCtx := context.WithCancel(ctx)
+ 	c.cancelCtx = cancelCtx
+@@ -2048,7 +2057,9 @@ func (c *conn) serve(ctx context.Context) {
+ 	}
+ 
+ 	protos := c.server.protocols()
+-	if c.tlsState == nil && protos.UnencryptedHTTP2() {
++	// bex: Cloudflare speaks no HTTP/2 without TLS on an HTTPS port, and
++	// answers the client preface as an HTTP/1 request.
++	if c.tlsState == nil && protos.UnencryptedHTTP2() && !c.edgeHTTPSPort {
+ 		if c.maybeServeUnencryptedHTTP2(ctx) {
+ 			return
+ 		}
+@@ -2118,7 +2129,7 @@ func (c *conn) serve(ctx context.Context) {
+ 				w.canWriteContinue.Store(true)
+ 				req.Body = w.ecReader
+ 			}
+-		} else if req.Header.get("Expect") != "" {
++		} else if req.Header.get("Expect") != "" && !req.edgeHTTPSPort {
+ 			w.sendExpectationFailed()
+ 			return
+ 		}
+@@ -3418,7 +3429,7 @@ func (sh serverHandler) ServeHTTP(rw ResponseWriter, req *Request) {
+ 	if !sh.srv.DisableGeneralOptionsHandler && req.RequestURI == "*" && req.Method != "PRI" {
+ 		refusal = httpcommon.BadTarget
+ 	}
+-	if refusal != httpcommon.NoEdgeRefusal {
++	if refusal != httpcommon.NoEdgeRefusal || req.edgeHTTPSPort {
+ 		edgeRefuse(rw, req, refusal)
+ 		return
+ 	}
+@@ -3563,6 +3574,9 @@ func (s *Server) Serve(l net.Listener) error {
+ 
+ 	var tempDelay time.Duration // how long to sleep on accept failure
+ 
++	// bex: plain HTTP to an HTTPS port gets Cloudflare's answer to it.
++	httpsPort := onEdgeHTTPSPort(origListener.Addr())
++
+ 	ctx := context.WithValue(baseCtx, ServerContextKey, s)
+ 	for {
+ 		rw, err := l.Accept()
+@@ -3594,6 +3608,7 @@ func (s *Server) Serve(l net.Listener) error {
+ 		}
+ 		tempDelay = 0
+ 		c := s.newConn(rw)
++		c.edgeHTTPSPort = httpsPort
+ 		c.setState(c.rwc, StateNew, runHooks) // before Serve can return
+ 		go c.serve(connCtx)
+ 	}

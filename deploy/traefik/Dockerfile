@@ -41,6 +41,14 @@
 # keeps and "Connection: close" on one it closes, as Render's hosts do; an
 # HTTP/1.0 connection always closes (w8-routine/508).
 #
+# patches/0007-net-http-answer-plain-http-sent-to-an-https-port.patch answers
+# plain HTTP that reaches a listener on one of Cloudflare's HTTPS ports (443,
+# and 8443 in production) as Render's hosts do, in place of Traefik's 404:
+# Cloudflare's 253-byte "The plain HTTP request was sent to HTTPS port" page,
+# after the 400 and 405 pages of what Cloudflare's front refuses first, with
+# the connection closed (w8-routine/512). websecure's TLS connections and the
+# other entrypoints are served as before.
+#
 # Each patch comes out once Go or Traefik lets a server give these answers
 # itself.
 #

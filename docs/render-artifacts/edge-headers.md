@@ -215,7 +215,36 @@ An HTTP/1.0 request gets the same phrase (`HTTP/1.1 425 <none>`, `HTTP/1.1 413 P
 
 HTTP/2 carries no `Connection` header.
 
-**bex answers** as Render's hosts do since the tenant edge runs the build's `bex.4` index, whose patch `0006` writes `HTTP/1.1` in every HTTP/1.x status line, `Connection: keep-alive` or `Connection: close` in every final answer, and closes every HTTP/1.0 connection ([ADR022 § The tenant edge's own Traefik build](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24), [w8-routine/508](../../.pm/w8-routine/done/508.md)). Before it, bex wrote Go's: an HTTP/1.1 answer that kept the connection carried no `Connection` header, and an HTTP/1.0 request read `HTTP/1.0 404 Not Found` with none, its connection kept when it asked for keep-alive and the answer had a length. A protocol switch keeps the app's `Connection: Upgrade`, and an app's own `Connection` header never reaches the client, as on Render, since Traefik's forwarder drops it as hop-by-hop. **Walked on production** on 2026-12-25 08:59–09:00 UTC ([w8-routine/508](../../.pm/w8-routine/done/508.md)): once Argo rolled the tenant Traefik onto `bex.4`, a disposable Free web service and static site in `bex-canary` and a sandbox-shaped host read every row above as `httpbin.onrender.com` and `wc3v.onrender.com` did in the same minute, connection reuse included, and the web service saw no `Connection` header over HTTP/1.1 or HTTP/1.0. Plain HTTP sent to port 443 is answered differently ([w8-routine/512](../../.pm/w8-routine/512.md)).
+**bex answers** as Render's hosts do since the tenant edge runs the build's `bex.4` index, whose patch `0006` writes `HTTP/1.1` in every HTTP/1.x status line, `Connection: keep-alive` or `Connection: close` in every final answer, and closes every HTTP/1.0 connection ([ADR022 § The tenant edge's own Traefik build](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24), [w8-routine/508](../../.pm/w8-routine/done/508.md)). Before it, bex wrote Go's: an HTTP/1.1 answer that kept the connection carried no `Connection` header, and an HTTP/1.0 request read `HTTP/1.0 404 Not Found` with none, its connection kept when it asked for keep-alive and the answer had a length. A protocol switch keeps the app's `Connection: Upgrade`, and an app's own `Connection` header never reaches the client, as on Render, since Traefik's forwarder drops it as hop-by-hop. **Walked on production** on 2026-12-25 08:59–09:00 UTC ([w8-routine/508](../../.pm/w8-routine/done/508.md)): once Argo rolled the tenant Traefik onto `bex.4`, a disposable Free web service and static site in `bex-canary` and a sandbox-shaped host read every row above as `httpbin.onrender.com` and `wc3v.onrender.com` did in the same minute, connection reuse included, and the web service saw no `Connection` header over HTTP/1.1 or HTTP/1.0. Plain HTTP sent to port 443 gets an answer of its own ([§ Plain HTTP sent to port 443](#plain-http-sent-to-port-443-w8-routine512)).
+
+## Plain HTTP sent to port 443 (w8-routine/512)
+
+**Captured:** 2026-12-25 09:01 UTC on `wc3v.onrender.com` and `httpbin.onrender.com` ([w8-routine/508](../../.pm/w8-routine/done/508.md)), and 12:17–12:43 UTC on `httpbin.onrender.com`, with `curl --http1.1 -D - http://<host>:443/` and request lines written by hand over a TCP socket to port 443, then to ports 8443, 2053 and 2096. No answer below carries an `rndr-id`, so none reached Render's proxy.
+
+| Request, as plain HTTP to port 443 | Render's answer |
+| --- | --- |
+| every request Cloudflare's front reads: `GET`, `HEAD`, `POST` (with a body, chunked, with `Expect: 100-continue` or `Expect: foo`), `PURGE`, `DELETE`, `OPTIONS /`, `PRI /`, `CONNECT /`, a method Cloudflare does not pass (`FOO`, `M-SEARCH`, `X_Y`), HTTP/1.0 with or without `Host` or keep-alive, `HTTP/1.2`, an absolute-form target, an unknown host, a WebSocket or `h2c` upgrade, `CDN-Loop: cloudflare; loops=16`, 257 header fields, a bare LF for each CRLF, a cut-short escape (`/100%`, `/%e`, `PURGE /%e`), `/..`, `/a/../b`, a NUL or a bad escape in the query, `/a%01b`, a 16,000-byte path | `400`, `Server: cloudflare`, `Content-Type: text/html`, `Content-Length: 253`, `Connection: close`, `CF-RAY: -`, and the page below; `HEAD` gets no body. A second request sent with the first is never answered. |
+| what Cloudflare's front refuses first: a method holding anything but `A`–`Z`, `_` and `-` (`get /`, `get /100%`), a path that decodes to a NUL or climbs above the root (`/a%00b`, `/%00%e`, `/../`, `/%2e%2e/`, `/..%2f`, `//../`, `http://<host>/../`), a bad escape (`/%zz`), `*` (`OPTIONS *`, `GET *`, the HTTP/2 client preface), `foo`, `CONNECT <host>:443`; `TRACE /../` and `TRACE /%zz` too | the `400` page of [§ A path that decodes to a NUL](#a-path-that-decodes-to-a-nul-w8-routine488), `cf-ray: -`, `Connection: close` |
+| `TRACE /`, `TRACE /100%` | the `405` page of [§ Methods, dot segments and header fields](#methods-dot-segments-and-header-fields-cloudflare-answers-itself-w8-routine498), `cf-ray: -`, `Connection: close` |
+
+The page, 253 bytes (md5 `20ad84d0…`), each line ending in CRLF:
+
+```text
+<html>
+<head><title>400 The plain HTTP request was sent to HTTPS port</title></head>
+<body>
+<center><h1>400 Bad Request</h1></center>
+<center>The plain HTTP request was sent to HTTPS port</center>
+<hr><center>cloudflare</center>
+</body>
+</html>
+```
+
+It is nginx's answer to its `497` code, and it comes from the port: plain HTTP to 8443, 2053 and 2096 gets it too, as to every HTTPS port Cloudflare proxies (443, 2053, 2083, 2087, 2096 and 8443, [developers.cloudflare.com/fundamentals/reference/network-ports](https://developers.cloudflare.com/fundamentals/reference/network-ports/)). bex's load balancer listens on 80 and 443 alone. A request nginx cannot read at all keeps the answer it gets over HTTPS (a `400`, `501` or `505` page), and an HTTP/0.9 request gets the page alone, with no status line.
+
+**bex answered** with Traefik's `404 page not found` (`text/plain`, `X-Content-Type-Options: nosniff`, `Connection: keep-alive`) on every host. Every router on the `websecure` entrypoint is a TLS one (`entryPoints.websecure.http.tls`), so the plain-HTTP server Traefik keeps on that entrypoint had none, and only the patched server's own refusals (`/%zz`, `*`, a cut-short escape) came before it.
+
+**bex answers** as Render's hosts do since the build's patch `0007` ([ADR022 § The tenant edge's own Traefik build](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24)): Go's server, on a listener whose port is one of Cloudflare's HTTPS ports, answers every request on a connection that is not TLS before any of Traefik's handlers, with the rows above in their order, and closes the connection. `websecure` listens on 443, and on 8443 behind the production load balancer; `scripts/gitops-checks/traefik-websecure-listens-cloudflare-https-port.sh` keeps it on one of those ports and `web` on none. None of these requests reaches a router, a backend or the access log. Two differences stay: `TRACE`'s status line reads `405 Method Not Allowed` ([w8-routine/498](../../.pm/w8-routine/blocked/498.md)), and a request Go's server cannot read keeps Go's own plain-text answer, as on every port.
 
 ## Left for later decisions
 
