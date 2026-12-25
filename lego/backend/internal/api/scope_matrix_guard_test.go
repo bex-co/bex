@@ -294,9 +294,10 @@ func TestGraphQLSensitiveNestedFieldsPinned(t *testing.T) {
 }
 
 // secretMints are the functions of classGateCensus whose result can read what
-// bex.sensitive guards. A credential is held to a role, not to the scopes of
-// the token that made it, so each asks an OAuth token for that scope first
-// (ADR012 §7), itself or, where one is named, in the function it calls.
+// bex.sensitive guards, or that send a stored secret to a new host. A
+// credential is held to a role, not to the scopes of the token that made it,
+// so each asks an OAuth token for that scope first (ADR012 §7), itself or,
+// where one is named, in the function it calls.
 var secretMints = map[string]string{
 	"apikeys.Service.CreateAPIKey":                     "",
 	"apikeys.Service.UpdateAPIKeyPermissions":          "",
@@ -306,6 +307,7 @@ var secretMints = map[string]string{
 	"deploys.Service.GetDeployHook":                    "",
 	"deploys.Service.RegenerateDeployHook":             "",
 	"postgres.Service.CreateUser":                      "postgres.Service.createUser",
+	"sandbox.Service.UpdateGroupCredential":            "", // a new domain without the value
 }
 
 // otherMints are the rest of classGateCensus, by why bex.write is enough.
@@ -339,7 +341,6 @@ var otherMints = map[string][]string{
 		"environments.Service.authorizeWorkspaceACLPolicy", "environments.Service.authorizeACLBearingMutationAs",
 		"projects.Service.createWithEnvironments", "projects.Service.authorizeCreateWithEnvironments",
 		"agentsessions.Service.UpdateEnvironment",
-		"sandbox.Service.UpdateGroupCredential", // issues none, and no scope reads the stored value back
 	},
 	"it decides where logs, metrics or alerts go": {
 		"logstreams.Service.authorizeOwnerWrite", "logstreams.Service.DeleteOwner", "logstreams.Service.authorizeResourceWrite",
@@ -365,7 +366,7 @@ func mintSideProblems(census map[string]classGate, asking map[string][]string) [
 	var out []string
 	for site := range census {
 		if sides[site] != 1 {
-			out = append(out, fmt.Sprintf("%s has %d entries in secretMints and otherMints, want one: in secretMints if its result can read what bex.sensitive guards, or in otherMints under why not", site, sides[site]))
+			out = append(out, fmt.Sprintf("%s has %d entries in secretMints and otherMints, want one: in secretMints if its result can read what bex.sensitive guards or it sends a stored secret to a new host, or in otherMints under why not", site, sides[site]))
 		}
 	}
 	for site := range sides {

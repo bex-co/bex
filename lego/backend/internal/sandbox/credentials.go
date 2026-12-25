@@ -392,7 +392,8 @@ func (s *Service) CreateGroupCredential(ctx context.Context, groupID string, req
 // Moving a credential to another domain without resending its value sends the
 // stored secret to a host the caller names, which nobody who set it chose:
 // that branch alone takes the export class (ADR012 §7, w33/m975), as
-// repointing a webhook does. Render's keys may manage sandbox credentials, so
+// repointing a webhook does, and asks an OAuth token for bex.sensitive, as
+// revealing a secret does. Render's keys may manage sandbox credentials, so
 // an attributed key passes; a delegated third-party client does not.
 func (s *Service) UpdateGroupCredential(ctx context.Context, groupID, credID string, req UpdateGroupCredentialRequest) (GroupCredential, error) {
 	rel := core.RelCanCreate
@@ -403,11 +404,13 @@ func (s *Service) UpdateGroupCredential(ctx context.Context, groupID, credID str
 	if err != nil {
 		return GroupCredential{}, err
 	}
-	// The class is asked here, outside the store's transaction, and applied
-	// inside it once the stored domain is known to differ.
+	// The class and the scope are asked here, outside the store's transaction,
+	// and applied inside it once the stored domain is known to differ.
 	var moveSecret error
 	if req.Domain != nil && req.Value == nil {
-		moveSecret = s.AuthorizeExportClass(ctx)
+		if moveSecret = s.AuthorizeExportClass(ctx); moveSecret == nil {
+			moveSecret = s.RequireVerbCapability(ctx, core.RelCanViewSensitive)
+		}
 	}
 	if err := ValidateCredentialID(credID); err != nil {
 		return GroupCredential{}, err

@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -29,8 +30,10 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/deploys"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/objectstorage"
 	"github.com/bex-co/bex/lego/backend/internal/objectstorage/fakekeys"
+	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -44,8 +47,18 @@ type secretMintFixture struct {
 	binds *memKeyBinder
 	ssh   *surfaceSSHKeyStore
 	s3    *fakekeys.Repo
+	boxes *conformSandboxCredStore
 	keyID string
 }
+
+// movedCredential is the sandbox credential the fixture stores, in
+// mintSandboxGroup.
+const movedCredential = "openai"
+
+var mintSandboxGroup = ids.New(ids.SandboxGroup)
+
+// movingKey is an API key an Admin made to manage sandbox credentials alone.
+const movingKey = "key-moves-credentials"
 
 func newSecretMintFixture(t *testing.T) *secretMintFixture {
 	t.Helper()
@@ -53,14 +66,18 @@ func newSecretMintFixture(t *testing.T) *secretMintFixture {
 	app.Labels = map[string]string{core.LabelTenant: "tea-a"}
 	f := &secretMintFixture{
 		apps: fakeClient(app), keys: newFakeKeyStore(), binds: newMemKeyBinder(), s3: fakekeys.NewRepo(),
-		ssh: &surfaceSSHKeyStore{keys: map[string]store.SSHKey{}},
+		ssh: &surfaceSSHKeyStore{keys: map[string]store.SSHKey{}}, boxes: newConformSandboxCredStore("tea-a", mintSandboxGroup),
 	}
 	f.srv = withSchema(t, NewServer(&core.Base{
 		Client: f.apps, Namespace: "default", Workspace: coretest.Workspaces{"tea-a"},
 		PlatformClients: coretest.PlatformClients{bexClientID: true},
+		KeyCreators:     coretest.KeyCreators{movingKey: bexClient().Subject},
+		KeyGrants:       coretest.KeyGrants{movingKey: grantOf("sandbox_credentials:write")},
 	}, Deps{
 		APIKeys: f.keys, KeyBinder: f.binds, SSHKeysStore: f.ssh,
 		ObjectAccessKeys: objectstorage.NewAccessKeys(f.s3, fakekeys.NewKV()),
+		Secrets:          newMemSecretStore(), SandboxClient: sandbox.NewClient("http://127.0.0.1:1"),
+		SandboxGroups: f.boxes, SandboxCredentials: f.boxes,
 	}))
 	key, err := f.keys.Create(t.Context(), "narrow", bexClient().Subject, core.SignInOther)
 	if err != nil {
@@ -69,6 +86,11 @@ func newSecretMintFixture(t *testing.T) *secretMintFixture {
 	f.keyID = key.ID
 	if err := f.binds.BindKey(t.Context(), key.ID, "tea-a", ""); err != nil {
 		t.Fatal(err)
+	}
+	session := core.Identity{Subject: bexClient().Subject, Method: core.MethodSession}
+	if status, out := restAs(t, f.srv, session, http.MethodPost, "/v1/sandbox-groups/"+mintSandboxGroup+"/credentials",
+		fmt.Sprintf(`{"id":%q,"domain":"api.example.com","value":"stored","injection":{"type":"header","name":"Authorization"}}`, movedCredential)); status != http.StatusCreated {
+		t.Fatalf("storing a sandbox credential = %d %v", status, out)
 	}
 	return f
 }
@@ -81,14 +103,18 @@ func (f *secretMintFixture) credentials(t *testing.T) string {
 	if err := f.apps.Get(t.Context(), client.ObjectKey{Namespace: "default", Name: "web"}, &app); err != nil {
 		t.Fatal(err)
 	}
-	return fmt.Sprintf("%d API keys, one with %+v; %d SSH keys; %d S3 keys; deploy hook %q",
-		len(f.keys.keys), f.binds.grants[f.keyID], len(f.ssh.keys), len(f.s3.Keys), app.Annotations[deploys.DeployHookTokenAnnotation])
+	return fmt.Sprintf("%d API keys, one with %+v; %d SSH keys; %d S3 keys; deploy hook %q; a sandbox credential for %s",
+		len(f.keys.keys), f.binds.grants[f.keyID], len(f.ssh.keys), len(f.s3.Keys), app.Annotations[deploys.DeployHookTokenAnnotation],
+		f.boxes.byCred[movedCredential].cred.Config.Domain)
 }
 
-// Each verb that hands out a credential which reads what bex.sensitive guards
-// asks an OAuth token for that scope, with one refusal on every surface, and a
+// Each verb that hands out a credential which reads what bex.sensitive guards,
+// and a sandbox credential's move to another domain without its value, asks an
+// OAuth token for that scope, with one refusal on every surface, and a
 // refused call leaves every credential as it was (ADR012 §7). The CLI's token
-// holds the scope, and a dashboard session carries none to check.
+// holds the scope, and a dashboard session carries none to check. Nor does an
+// API key, which may only make the move: Render's keys manage sandbox
+// credentials, and no key creates a key.
 func TestSecretMintsAskForTheSensitiveScope(t *testing.T) {
 	cliGrant, err := core.NormalizeOAuthGrant(cliauth.DeviceGrantScope, nil, bexClientID, "")
 	if err != nil {
@@ -100,17 +126,20 @@ func TestSecretMintsAskForTheSensitiveScope(t *testing.T) {
 		return id
 	}
 	for _, caller := range []struct {
-		name    string
-		id      core.Identity
-		refused bool
+		name      string
+		id        core.Identity
+		refused   bool
+		movesOnly bool
 	}{
-		{"a platform token without bex.sensitive", withScopes(core.ScopeRead + " " + core.ScopeWrite), true},
-		{"the CLI's token", withScopes(cliGrant.Scopes), false},
-		{"a dashboard session", core.Identity{Subject: bexClient().Subject, Method: core.MethodSession}, false},
+		{"a platform token without bex.sensitive", withScopes(core.ScopeRead + " " + core.ScopeWrite), true, false},
+		{"the CLI's token", withScopes(cliGrant.Scopes), false, false},
+		{"a dashboard session", core.Identity{Subject: bexClient().Subject, Method: core.MethodSession}, false, false},
+		{"an API key that manages sandbox credentials", keyOf(movingKey), false, true},
 	} {
 		t.Run(caller.name, func(t *testing.T) {
 			f := newSecretMintFixture(t)
-			for _, call := range []struct{ op, path, body string }{
+			type call struct{ op, path, body string }
+			mints := []call{
 				{"REST POST /v1/api-keys", "/v1/api-keys", `{"name":"ci"}`},
 				{"GQL Mutation.createApiKey", "", `mutation { createApiKey(name: "ci") { id } }`},
 				{"MCP create_api_key", "", `{"name":"ci"}`},
@@ -125,7 +154,16 @@ func TestSecretMintsAskForTheSensitiveScope(t *testing.T) {
 				{"REST POST /v1/services/{id}/deploy-hook/regenerate", "/v1/services/web/deploy-hook/regenerate", ""},
 				{"GQL Mutation.regenerateDeployHook", "", `mutation { regenerateDeployHook(serviceId: "web") { url } }`},
 				{"MCP regenerate_deploy_hook", "", `{"serviceId":"web"}`},
-			} {
+			}
+			moves := []call{
+				{"REST PATCH /v1/sandbox-groups/{sandboxGroupId}/credentials/{credentialId}", "/v1/sandbox-groups/" + mintSandboxGroup + "/credentials/" + movedCredential, `{"domain":"rest.example.com"}`},
+				{"GQL Mutation.updateSandboxGroupCredential", "", fmt.Sprintf(`mutation { updateSandboxGroupCredential(sandboxGroupId: %q, id: %q, input: {domain: "gql.example.com"}) { id } }`, mintSandboxGroup, movedCredential)},
+				{"MCP update_sandbox_group_credential", "", fmt.Sprintf(`{"sandboxGroupId":%q,"credentialId":%q,"domain":"mcp.example.com"}`, mintSandboxGroup, movedCredential)},
+			}
+			if caller.movesOnly {
+				mints = nil
+			}
+			for _, call := range slices.Concat(mints, moves) {
 				if err := f.binds.SetKeyGrant(t.Context(), f.keyID, core.KeyGrant{}); err != nil {
 					t.Fatal(err)
 				}

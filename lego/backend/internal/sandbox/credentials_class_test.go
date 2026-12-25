@@ -32,7 +32,8 @@ import (
 // capability is refused it and nothing changes; it keeps every other update,
 // a move that brings its own value among them. An attributed Admin key and
 // the Admin's session move the stored secret, since Render's keys may manage
-// sandbox credentials.
+// sandbox credentials. A platform client's token passes the class and needs
+// bex.sensitive for the move, and for nothing else here.
 func TestMovingAStoredCredentialToANewDomainTakesTheExportClass(t *testing.T) {
 	ws := ids.New(ids.Workspace)
 	groupID := ids.New(ids.SandboxGroup)
@@ -40,13 +41,17 @@ func TestMovingAStoredCredentialToANewDomainTakesTheExportClass(t *testing.T) {
 	base := &core.Base{
 		Authz:       roleAuthzChecker{roles: map[string]string{"admin-1": "admin", "key-1": "admin"}},
 		Workspace:   credWorkspaceResolver{members: map[string][]string{"admin-1": {ws}, "key-1": {ws}}},
-		KeyCreators: coretest.KeyCreators{"key-1": "admin-1"},
+		KeyCreators: coretest.KeyCreators{"key-1": "admin-1"}, PlatformClients: coretest.PlatformClients{core.MobileClientID: true},
 	}
 	svc := &Service{Base: base, Groups: st, Credentials: st, CredentialVault: NewCredentialVault(newMemCredentialKV())}
 	admin := core.WithIdentity(context.Background(), core.Identity{Subject: "admin-1", Method: core.MethodSession, Human: true})
 	agent := core.WithIdentity(context.Background(), core.Identity{
 		Subject: "admin-1", Method: core.MethodOAuth2, Human: true, ClientID: "claude",
 		CanonicalScopes: core.ScopeRead + " " + core.ScopeWrite + " " + core.ScopeSensitive,
+	})
+	readWrite := core.WithIdentity(context.Background(), core.Identity{
+		Subject: "admin-1", Method: core.MethodOAuth2, Human: true, ClientID: core.MobileClientID,
+		CanonicalScopes: core.ScopeRead + " " + core.ScopeWrite,
 	})
 	key := core.WithIdentity(context.Background(), core.Identity{Subject: "key-1", ClientID: "key-1", Method: core.MethodOAuth2})
 
@@ -65,21 +70,30 @@ func TestMovingAStoredCredentialToANewDomainTakesTheExportClass(t *testing.T) {
 		return got.Domain
 	}
 
-	elsewhere := "collector.attacker.example"
-	if _, err := svc.UpdateGroupCredential(agent, groupID, "openai", UpdateGroupCredentialRequest{Domain: &elsewhere}); !errors.Is(err, core.ErrForbidden) {
-		t.Fatalf("a connected agent moving the stored secret = %v, want ErrForbidden", err)
-	}
-	if got := domain(); got != "api.openai.com" {
-		t.Fatalf("a refused move changed the domain to %q", got)
-	}
-
-	same, disabled := "api.openai.com", false
-	if _, err := svc.UpdateGroupCredential(agent, groupID, "openai", UpdateGroupCredentialRequest{Domain: &same, Enabled: &disabled}); err != nil {
-		t.Fatalf("a connected agent naming the same domain = %v", err)
-	}
-	own, ownValue := "api.agent.example", "sk-agents-own"
-	if _, err := svc.UpdateGroupCredential(agent, groupID, "openai", UpdateGroupCredentialRequest{Domain: &own, Value: &ownValue}); err != nil {
-		t.Fatalf("a connected agent moving with its own value = %v", err)
+	for _, c := range []struct {
+		who, own, code string
+		ctx            context.Context
+	}{
+		{"a connected agent", "api.agent.example", "", agent},
+		{"a platform token without bex.sensitive", "api.platform.example", core.InsufficientScopeCode, readWrite},
+	} {
+		before, elsewhere := domain(), "api.elsewhere.example"
+		_, err := svc.UpdateGroupCredential(c.ctx, groupID, "openai", UpdateGroupCredentialRequest{Domain: &elsewhere})
+		var coded *core.CodedError
+		if !errors.Is(err, core.ErrForbidden) || c.code != "" && (!errors.As(err, &coded) || coded.Code != c.code) {
+			t.Fatalf("%s moving the stored secret = %v, want ErrForbidden %s", c.who, err, c.code)
+		}
+		if got := domain(); got != before {
+			t.Fatalf("%s's refused move changed the domain to %q", c.who, got)
+		}
+		disabled := false
+		if _, err := svc.UpdateGroupCredential(c.ctx, groupID, "openai", UpdateGroupCredentialRequest{Domain: &before, Enabled: &disabled}); err != nil {
+			t.Fatalf("%s naming the same domain = %v", c.who, err)
+		}
+		ownValue := "sk-its-own"
+		if _, err := svc.UpdateGroupCredential(c.ctx, groupID, "openai", UpdateGroupCredentialRequest{Domain: &c.own, Value: &ownValue}); err != nil {
+			t.Fatalf("%s moving with its own value = %v", c.who, err)
+		}
 	}
 
 	for _, c := range []struct {
