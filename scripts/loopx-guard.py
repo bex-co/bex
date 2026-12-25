@@ -159,6 +159,15 @@ Modes:
                                 names a private board's path or one of its
                                 items is refused, exempt or not
     loopx-guard.py settle       clear the in-flight mark by hand
+    loopx-guard.py watch <label> <transcript> [--idle MIN] [--poll SEC]
+                                wake the orchestrator when the worker for
+                                <label> stops without a result: run in the
+                                background right after `dispatch`, with the
+                                worker's output file. Exits 0 once <label> is
+                                no longer in flight (verified or settled), 7
+                                when <transcript> has not changed for --idle
+                                minutes (90) while no ship gate runs, 9 when
+                                the mark is past its limit
     loopx-guard.py routine-due <wN>
                                 the next due routine on origin/main (JSON)
     loopx-guard.py routine-done <wN> <name> found|empty|failed
@@ -226,6 +235,15 @@ WAIT_GIVE_UP = 24 * 3600.0
 # the listener gives up; it keeps backing off normally meanwhile.
 WAIT_FETCH_GIVE_UP = 2 * 3600.0
 EXIT_WORK, EXIT_GAVE_UP, EXIT_FETCH, EXIT_ROUTINE, EXIT_CI, EXIT_CHUNK, EXIT_BUSY = 0, 3, 4, 5, 6, 10, 11
+# `watch` exits. A worker that ends its turn while its own background work
+# (a gate, a Monitor) is still running is never woken again, and its completion
+# notification reads like an interim one: one loop waited 41 h on an item whose
+# commit sat unpushed (2026-12-21). A worker's transcript changes at least
+# every 10 minutes while it runs (Bash caps a foreground command there, and
+# `ship-gates.sh --wait 540` returns inside it).
+EXIT_SETTLED, EXIT_IDLE, EXIT_LOST = 0, 7, 9
+WATCH_IDLE = 90 * 60.0
+WATCH_POLL = 60.0
 
 # A board item's worker marked in flight longer than this is presumed lost.
 # The longest of 866 worked for 8.9 h (w36/044).
@@ -1693,6 +1711,44 @@ def cmd_settle() -> None:
     print(f"loopx guard: settled {label}" if label else "loopx guard: nothing was in flight")
 
 
+def cmd_watch(label: str, transcript: str, options: dict[str, float]) -> None:
+    path = calling_session()
+
+    def inflight_now() -> tuple[dict, dict | None]:
+        state = read_json(path) if path is not None and path.is_file() else {}
+        inflight = state.get("inflight")
+        return state, inflight if isinstance(inflight, dict) and same_item(inflight.get("label"), label) else None
+
+    if inflight_now()[1] is None:
+        print(f"loopx watch: {label} is not in flight in this session; run `dispatch {label}` first")
+        sys.exit(EXIT_SETTLED)
+    check = (
+        f" Run `python3 scripts/loopx-guard.py outcome` for it: if it does not hold, send that worker one "
+        "follow-up naming what is left (SendMessage), or launch a fresh worker when it cannot be resumed."
+    )
+    while True:
+        state, inflight = inflight_now()
+        if inflight is None:
+            print(f"loopx watch: {label} is no longer in flight (verified or settled); nothing to do.")
+            sys.exit(EXIT_SETTLED)
+        if inflight_verdict(dict(inflight), dirty_at_dispatch(state, label)) == "lost":
+            age = time.time() - float(inflight.get("since") or 0)
+            print(f"loopx watch: {label} has been in flight for {age / 3600:.1f} h, past its limit." + check)
+            sys.exit(EXIT_LOST)
+        try:
+            changed = os.stat(transcript).st_mtime
+        except OSError:
+            changed = float(inflight.get("since") or 0)
+        quiet = time.time() - changed
+        if quiet >= options["idle"] * 60 and not ship_gates_running():
+            print(
+                f"loopx watch: the worker for {label} has written nothing for {quiet / 60:.0f} min and no "
+                "ship gate is running: it ended or stalled without a result." + check
+            )
+            sys.exit(EXIT_IDLE)
+        time.sleep(options["poll"])
+
+
 def cmd_routine_due(workstream: str) -> None:
     check_workstream(workstream)
     print(json.dumps(due_routine(workstream)))
@@ -2315,24 +2371,29 @@ def cmd_pushcheck(args: list[str]) -> None:
     sys.exit(0)
 
 
-def parse_wait_options(args: list[str]) -> dict[str, float]:
-    options = {
-        "min": WAIT_MIN,
-        "max": WAIT_MAX,
-        "give-up": WAIT_GIVE_UP,
-        "chunk": 0.0,
-        "fetch-give-up": WAIT_FETCH_GIVE_UP,
-    }
+def parse_number_options(args: list[str], options: dict[str, float], positive: bool = False) -> dict[str, float]:
+    """OPTIONS with each `--<key> <number>` of ARGS applied; ValueError on an unknown flag or a bad number."""
     it = iter(args)
     for flag in it:
         key = flag.removeprefix("--")
         if not flag.startswith("--") or key not in options:
             raise ValueError(flag)
         value = float(next(it))
-        if value < 0:
+        if value < 0 or (positive and value == 0):
             raise ValueError(flag)
         options[key] = value
     return options
+
+
+def parse_wait_options(args: list[str]) -> dict[str, float]:
+    return parse_number_options(
+        args,
+        {"min": WAIT_MIN, "max": WAIT_MAX, "give-up": WAIT_GIVE_UP, "chunk": 0.0, "fetch-give-up": WAIT_FETCH_GIVE_UP},
+    )
+
+
+def parse_watch_options(args: list[str]) -> dict[str, float]:
+    return parse_number_options(args, {"idle": WATCH_IDLE / 60, "poll": WATCH_POLL}, positive=True)
 
 
 def parse_start_options(args: list[str]) -> tuple[bool, Limits]:
@@ -2412,6 +2473,12 @@ def main() -> None:
         cmd_dispatch(args[1])
     elif args == ["settle"]:
         cmd_settle()
+    elif args[0] == "watch" and len(args) >= 3:
+        try:
+            options = parse_watch_options(args[3:])
+        except (ValueError, StopIteration):
+            usage()
+        cmd_watch(args[1], args[2], options)
     elif args[0] == "routine-due" and len(args) == 2:
         cmd_routine_due(args[1])
     elif args[0] == "routine-done" and len(args) == 4:

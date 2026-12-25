@@ -1013,6 +1013,56 @@ class InflightTest(GuardFixture):
         self.assertIn("If it is still running, only mark it again (`python3 scripts/loopx-guard.py dispatch routine:sweep`)", reason)
         self.assertNotIn("or dispatch again", reason)
 
+    def test_watch_wakes_the_loop_when_its_worker_goes_quiet(self) -> None:
+        # A worker that ended its turn with its gate still running was never
+        # woken again, and its loop waited 41 h on an unpushed commit.
+        self.run_guard("start", "w2", session=A)
+        self.run_guard("dispatch", "w2/m53", session=A)
+        transcript = self.repo / "worker.jsonl"
+        transcript.write_text("{}\n")
+        quiet_since = time.time() - 2 * 3600
+        os.utime(transcript, (quiet_since, quiet_since))
+        woke = self.run_guard("watch", "w2/m53", str(transcript), "--poll", "0.05", session=A)
+        self.assertEqual(woke.returncode, 7, woke.stdout + woke.stderr)
+        self.assertIn("has written nothing for 120 min", woke.stdout)
+        self.assertIn("outcome", woke.stdout)
+        self.assertEqual(self.mark(A)["inflight"]["label"], "w2/m53", "the watch only reports")
+
+    def test_watch_waits_while_its_worker_writes_and_ends_when_it_is_settled(self) -> None:
+        self.run_guard("start", "w2", session=A)
+        self.run_guard("dispatch", "w2/m53", session=A)
+        transcript = self.repo / "worker.jsonl"
+        transcript.write_text("{}\n")
+        env = {k: v for k, v in os.environ.items() if k not in ("LOOPX_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID")}
+        env.update(CLAUDE_PROJECT_DIR=str(self.repo), CLAUDE_CODE_SESSION_ID=A)
+        proc = subprocess.Popen(
+            [sys.executable, str(GUARD), "watch", "w2/m53", str(transcript), "--poll", "0.05"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, start_new_session=True,
+        )
+        self.addCleanup(reap, proc)
+        time.sleep(0.5)
+        self.assertIsNone(proc.poll(), "a fresh transcript is a working worker")
+        self.run_guard("settle", session=A)
+        out, _ = proc.communicate(timeout=10)
+        self.assertEqual(proc.returncode, 0)
+        self.assertIn("no longer in flight", out)
+
+    def test_watch_reports_a_mark_past_its_limit_and_ignores_another_item(self) -> None:
+        self.run_guard("start", "w2", session=A)
+        transcript = self.repo / "worker.jsonl"
+        transcript.write_text("{}\n")
+        self.assertEqual(self.run_guard("watch", "w2/m53", str(transcript), session=A).returncode, 0)
+        self.run_guard("dispatch", "w5/779.md", session=A)
+        unrelated = self.run_guard("watch", "w2/m53", str(transcript), session=A)
+        self.assertEqual(unrelated.returncode, 0)
+        self.assertIn("is not in flight", unrelated.stdout)
+        state = self.mark(A)
+        state["inflight"]["since"] = time.time() - 13 * 3600
+        self.save_mark(A, state)
+        lost = self.run_guard("watch", "w5/779", str(transcript), "--poll", "0.05", session=A)
+        self.assertEqual(lost.returncode, 9, lost.stdout + lost.stderr)
+        self.assertIn("past its limit", lost.stdout)
+
     def test_inflight_belongs_to_the_dispatching_session(self) -> None:
         self.run_guard("start", "w2", session=A)
         self.run_guard("start", "w5", session=B)
