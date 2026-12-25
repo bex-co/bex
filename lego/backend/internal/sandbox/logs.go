@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -88,6 +89,12 @@ func (s *Service) authorizeLogGroup(ctx context.Context, groupID string, fresh b
 		if err := s.Authorize(ctx, core.RelCanViewLogs); err != nil {
 			return ctx, err
 		}
+	}
+	// Render's log reads answer every group they cannot find not found, so
+	// an id of a group's shape whose xid does not decode names no group here,
+	// where the group routes refuse it (w6/395).
+	if kind, ok := ids.KindOf(groupID); ok && kind == ids.SandboxGroup && !ids.Is(ids.SandboxGroup, groupID) {
+		return ctx, core.SandboxGroupNotFound(groupID)
 	}
 	if _, err := s.storedGroup(ctx, groupID); err != nil {
 		return ctx, err

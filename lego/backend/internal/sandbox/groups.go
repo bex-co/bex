@@ -247,10 +247,11 @@ func (s *Service) groupView(g store.SandboxGroup, groupCap int) Group {
 	}
 }
 
-// validateGroupID refuses an id that is not a sandbox group's by the shape one
-// has, never repeating what the caller sent (ADR006, w22/m1214).
+// validateGroupID refuses an id that is not a sandbox group's: one without its
+// shape, or whose xid does not decode, as Render decodes it (w6/395). It never
+// repeats what the caller sent (ADR006, w22/m1214).
 func validateGroupID(id string) error {
-	if kind, ok := ids.KindOf(id); ok && kind == ids.SandboxGroup {
+	if ids.Is(ids.SandboxGroup, id) {
 		return nil
 	}
 	return core.NewBadRequestError(CodeInvalidSandboxGroupID,

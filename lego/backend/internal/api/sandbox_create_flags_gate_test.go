@@ -82,7 +82,7 @@ func TestSandboxCLIv235FlagsReachNamedAnswersThroughTheComposedServer(t *testing
 		}
 	})
 
-	group := "sbg-" + strings.Repeat("a", 20)
+	group := "sbg-aaaaaaaaaaaaaaaaaaag"
 	sbx := "sbx-" + strings.Repeat("b", 20)
 	for _, tc := range []struct {
 		name, method, path, body string

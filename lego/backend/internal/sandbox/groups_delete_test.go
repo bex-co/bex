@@ -88,7 +88,7 @@ func TestSetDefaultGroupMovesTheDefault(t *testing.T) {
 		code   string
 	}{
 		{"/v1/sandbox-groups/nope/set-default", 400, CodeInvalidSandboxGroupID},
-		{"/v1/sandbox-groups/sbg-aaaaaaaaaaaaaaaaaaaa/set-default", 404, CodeSandboxGroupNotFound},
+		{"/v1/sandbox-groups/sbg-aaaaaaaaaaaaaaaaaaag/set-default", 404, CodeSandboxGroupNotFound},
 	} {
 		if code, body := f.do(t, http.MethodPost, tc.path, ""); code != tc.status || errCode(body) != tc.code {
 			t.Errorf("%s = %d %s, want %d %s", tc.path, code, body, tc.status, tc.code)

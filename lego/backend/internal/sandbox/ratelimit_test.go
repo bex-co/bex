@@ -211,7 +211,7 @@ func TestNilRateLimitsLimitNothing(t *testing.T) {
 
 func TestRequestBucketsClassifiesOnlySandboxRoutes(t *testing.T) {
 	limits, _ := frozenLimits(nil)
-	group := "sbg-" + strings.Repeat("a", 20)
+	group := "sbg-aaaaaaaaaaaaaaaaaaag"
 	for _, tc := range []struct {
 		method, path string
 		class        RateClass

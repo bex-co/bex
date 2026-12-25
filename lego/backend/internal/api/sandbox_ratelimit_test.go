@@ -265,7 +265,7 @@ func generalRefusal(t *testing.T) *httptest.ResponseRecorder {
 // budget, and a call that is not a sandbox operation spends no sandbox bucket.
 func TestSandboxClassesAndTheGeneralBudgetAreSeparate(t *testing.T) {
 	srv, h, _ := rateLimitedSandboxServer(t, 500)
-	group := "sbg-" + strings.Repeat("a", 20)
+	group := "sbg-aaaaaaaaaaaaaaaaaaag"
 	box := "/v1/sandboxes/" + rateSandbox(t, h, "token-a")
 
 	// 20,000 reads, then the next is refused; the last 400 go over HTTP. With

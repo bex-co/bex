@@ -39,7 +39,7 @@ import (
 // (PageParams clamps) and already refuses first; GraphQL and MCP judged the
 // limit before the service verb authorized.
 
-const sandboxListGroupID = "sbg-00000000000000000001"
+const sandboxListGroupID = "sbg-00000000000000000010"
 
 func groupImageSnapshotLimitService() *Service {
 	svc := groupLimitService()

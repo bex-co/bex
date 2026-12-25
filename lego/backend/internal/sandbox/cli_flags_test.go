@@ -533,7 +533,7 @@ func TestListNeverIgnoresAFilter(t *testing.T) {
 	// A group filter this deployment cannot apply (no group store) is refused
 	// rather than answered with the unfiltered list; a malformed one is a 400
 	// naming Render's code. (The filter itself is covered in groups_test.go.)
-	if code, _, body := listStatuses(t, mux, "?sandboxGroupId=sbg-aaaaaaaaaaaaaaaaaaaa"); code != http.StatusServiceUnavailable || errCode(body) != CodeSandboxGroupsUnavailable {
+	if code, _, body := listStatuses(t, mux, "?sandboxGroupId=sbg-aaaaaaaaaaaaaaaaaaag"); code != http.StatusServiceUnavailable || errCode(body) != CodeSandboxGroupsUnavailable {
 		t.Errorf("group filter without a group store = %d %s, want 503", code, body)
 	}
 	if code, _, body := listStatuses(t, mux, "?sandboxGroupId=nope"); code != http.StatusBadRequest || !strings.Contains(body, CodeInvalidSandboxGroupID) {
@@ -558,7 +558,7 @@ func TestCreateNamingAGroupNeedsTheGroupStore(t *testing.T) {
 		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/sandboxes", strings.NewReader(body)).WithContext(callerCtx()))
 		return rec
 	}
-	if rec := post(`{"sandboxGroupId":"sbg-aaaaaaaaaaaaaaaaaaaa"}`); rec.Code != http.StatusServiceUnavailable || created != 0 {
+	if rec := post(`{"sandboxGroupId":"sbg-aaaaaaaaaaaaaaaaaaag"}`); rec.Code != http.StatusServiceUnavailable || created != 0 {
 		t.Fatalf("create naming a group = %d %s (created %d), want a 503 before anything is created", rec.Code, rec.Body, created)
 	}
 	if rec := post(`{}`); rec.Code != http.StatusCreated || created != 1 || strings.Contains(rec.Body.String(), "sandboxGroupId") {
@@ -567,7 +567,7 @@ func TestCreateNamingAGroupNeedsTheGroupStore(t *testing.T) {
 	for _, route := range []struct{ method, path string }{
 		{http.MethodGet, "/v1/sandbox-groups"},
 		{http.MethodPost, "/v1/sandbox-groups"},
-		{http.MethodGet, "/v1/sandbox-groups/sbg-aaaaaaaaaaaaaaaaaaaa"},
+		{http.MethodGet, "/v1/sandbox-groups/sbg-aaaaaaaaaaaaaaaaaaag"},
 	} {
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, httptest.NewRequest(route.method, route.path, strings.NewReader(`{"name":"x"}`)).WithContext(callerCtx()))

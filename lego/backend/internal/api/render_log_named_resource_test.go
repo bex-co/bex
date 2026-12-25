@@ -87,6 +87,10 @@ func TestRenderLogReadsAnswerANamedResourceTheyCannotFindInRendersWords(t *testi
 			env.foreign["kv"]:       notFound,
 			env.foreign["sbg"]:      notFound,
 			"dpg-" + nowhere + "-a": notFound,
+			// A group id whose xid does not decode, which the group routes
+			// refuse, is one these reads cannot find (read live, w6/395).
+			"sbg-aaaaaaaaaaaaaaaaaaaa": notFound,
+			"sbg-aaaaaaaaaaaaaaaaaaag": notFound,
 			// Any other value: a name, of nothing or of another workspace, and
 			// an id of a kind Render's log reads do not read, bex's bds- included.
 			"my-service":     {http.StatusBadRequest, unknown("my-service")},

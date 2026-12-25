@@ -26,20 +26,16 @@ import (
 )
 
 // judgeSandboxGroupPath is Render's refusal of a malformed sandbox group id in
-// a route's path, `invalid sandbox group ID`. Render judges it before
+// a route's path, `invalid sandbox group ID`: one without an `sbg-` id's shape,
+// or whose xid does not decode (w6/395). Render judges it before
 // everything else the route reads: the workspace, an undeclared parameter, a
 // limit, a cursor and a status (read live 2026-12-24 on every GET under
 // /sandbox-groups/{sandboxGroupId}, w6/378).
 func judgeSandboxGroupPath(pathParams map[string]string) error {
-	if group, ok := pathParams["sandboxGroupId"]; ok && !wellFormedSandboxGroupID(group) {
+	if group, ok := pathParams["sandboxGroupId"]; ok && !ids.Is(ids.SandboxGroup, group) {
 		return core.NewBadRequestError(sandbox.CodeInvalidSandboxGroupID, "invalid sandbox group ID", map[string]any{"field": "sandboxGroupId"})
 	}
 	return nil
-}
-
-func wellFormedSandboxGroupID(id string) bool {
-	kind, ok := ids.KindOf(id)
-	return ok && kind == ids.SandboxGroup
 }
 
 // renderSandboxStatusChecks are the sandbox lists that filter by status, and
@@ -80,7 +76,7 @@ func judgeSandboxListFilters(operationID string, r, validationRequest *http.Requ
 		switch {
 		case len(groups) > 1:
 			return r, refuse("sandboxGroupId accepts at most one value")
-		case len(groups) == 1 && !wellFormedSandboxGroupID(groups[0]):
+		case len(groups) == 1 && !ids.Is(ids.SandboxGroup, groups[0]):
 			return r, refuse("invalid sandboxGroupId")
 		case len(groups) == 0:
 			r = withoutQuery(r, validationRequest, []string{"sandboxGroupId"})

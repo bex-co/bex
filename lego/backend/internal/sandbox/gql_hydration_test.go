@@ -327,9 +327,9 @@ func (r *creatingMemRecords) SettleSandboxCreate(_ context.Context, ws, id strin
 func TestGraphQLSandboxGroupCountersOnListAndMutations(t *testing.T) {
 	const (
 		ws = "tea-a"
-		g1 = "sbg-00000000000000000001"
-		g2 = "sbg-00000000000000000002"
-		g3 = "sbg-00000000000000000003"
+		g1 = "sbg-00000000000000000010"
+		g2 = "sbg-00000000000000000020"
+		g3 = "sbg-00000000000000000030"
 	)
 
 	f := newIdleFixture(t)

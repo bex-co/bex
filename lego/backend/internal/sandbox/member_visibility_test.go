@@ -82,7 +82,7 @@ func (c *countingSandboxEmails) LookupEmails(_ context.Context, subjects []strin
 // (w36/010, w34-routine/453).
 func TestSandboxMemberVisibility(t *testing.T) {
 	const (
-		groupID   = "sbg-00000000000000000001"
+		groupID   = "sbg-00000000000000000010"
 		sandboxID = "os-1"
 		email     = "ada@example.com"
 	)

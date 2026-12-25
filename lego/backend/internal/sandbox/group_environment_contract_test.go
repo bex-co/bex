@@ -144,7 +144,7 @@ func TestRenderClientsReadTheGroupMoveRefusals(t *testing.T) {
 	c := loadGroupEnvironmentContract(t)
 	f := newGroupFixture(t)
 	staging := f.environment(t, "staging", false)
-	unknown := ids.SandboxGroup.Prefix() + "-" + strings.Repeat("a", 20)
+	unknown := ids.SandboxGroup.Prefix() + "-aaaaaaaaaaaaaaaaaaag"
 
 	notFound := c.Refusals["unknownGroup"]
 	for _, req := range []struct{ method, path, body string }{

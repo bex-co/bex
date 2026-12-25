@@ -647,7 +647,7 @@ func TestSnapshotReadsAndDelete(t *testing.T) {
 		{"get malformed id", http.MethodGet, "/v1/sandbox-groups/" + f.group.ID + "/snapshots/snp-1", 400, CodeInvalidSnapshotID},
 		{"get unknown", http.MethodGet, "/v1/sandbox-groups/" + f.group.ID + "/snapshots/snp-" + strings.Repeat("a", 20), 404, CodeSnapshotNotFound},
 		{"list unknown status", http.MethodGet, "/v1/sandbox-groups/" + f.group.ID + "/snapshots?status=ready", 400, CodeInvalidSnapshotStatus},
-		{"list unknown group", http.MethodGet, "/v1/sandbox-groups/sbg-" + strings.Repeat("a", 20) + "/snapshots", 404, CodeSandboxGroupNotFound},
+		{"list unknown group", http.MethodGet, "/v1/sandbox-groups/sbg-aaaaaaaaaaaaaaaaaaag/snapshots", 404, CodeSandboxGroupNotFound},
 		{"delete while creating", http.MethodDelete, "/v1/sandbox-groups/" + f.group.ID + "/snapshots/" + creating.ID, 409, CodeSnapshotCreating},
 	} {
 		if code, body := f.do(t, tc.method, tc.path, ""); code != tc.status || errCode(body) != tc.code {

@@ -33,7 +33,9 @@ import (
 // list-sandboxes judges its sandboxGroupId once the workspace is read,
 // `invalid sandboxGroupId`, or `sandboxGroupId accepts at most one value`,
 // and a status after it, `invalid status "<v>"`, both before a limit and a
-// cursor. A blank value is dropped and the one left is read trimmed.
+// cursor. A blank value is dropped and the one left is read trimmed. A group
+// id is malformed without an `sbg-` id's shape or when its xid does not
+// decode, as Render decodes it (w6/395).
 func TestRenderSandboxRoutesRefuseAGroupIDAndStatusInRendersWords(t *testing.T) {
 	handler, _ := portsServerWith(t, &core.Base{
 		Client: fakeClient(), Namespace: "default",
@@ -74,6 +76,16 @@ func TestRenderSandboxRoutesRefuseAGroupIDAndStatusInRendersWords(t *testing.T) 
 		"/v1/sandbox-groups/bogus/builds?status=bogus":                refused(pathGroup, sandbox.CodeInvalidSandboxGroupID),
 		"/v1/sandbox-groups/bogus/builds/sbb-cph1rs3idesc73a2b2mg":    refused(pathGroup, sandbox.CodeInvalidSandboxGroupID),
 		"/v1/sandbox-groups/bogus/snapshots/snp-cph1rs3idesc73a2b2mg": refused(pathGroup, sandbox.CodeInvalidSandboxGroupID),
+		// Render decodes the id as an xid, so one of the right shape whose
+		// last character an xid cannot end in is malformed too (w6/395).
+		"/v1/sandbox-groups/sbg-aaaaaaaaaaaaaaaaaaaa":                                    refused(pathGroup, sandbox.CodeInvalidSandboxGroupID),
+		"/v1/sandbox-groups/sbg-cph1rs3idesc73a2b2mh":                                    refused(pathGroup, sandbox.CodeInvalidSandboxGroupID),
+		"/v1/sandbox-groups/sbg-1234567890abcdefghij":                                    refused(pathGroup, sandbox.CodeInvalidSandboxGroupID),
+		"/v1/sandbox-groups/sbg-aaaaaaaaaaaaaaaaaaaa/credentials":                        refused(pathGroup, sandbox.CodeInvalidSandboxGroupID),
+		"/v1/sandbox-groups/sbg-aaaaaaaaaaaaaaaaaaaa/builds?limit=abc":                   refused(pathGroup, sandbox.CodeInvalidSandboxGroupID),
+		"/v1/sandbox-groups/sbg-aaaaaaaaaaaaaaaaaaaa/snapshots":                          refused(pathGroup, sandbox.CodeInvalidSandboxGroupID),
+		"/v1/sandbox-groups/sbg-aaaaaaaaaaaaaaaaaaaa/snapshots?ownerId=tea-a":            refused(pathGroup, sandbox.CodeInvalidSandboxGroupID),
+		"/v1/sandbox-groups/sbg-aaaaaaaaaaaaaaaaaaaa/snapshots/snp-cph1rs3idesc73a2b2mg": refused(pathGroup, sandbox.CodeInvalidSandboxGroupID),
 		// The snapshot list judges its group before its workspace.
 		"/v1/sandbox-groups/bogus/snapshots":                                 refused(pathGroup, sandbox.CodeInvalidSandboxGroupID),
 		"/v1/sandbox-groups/bogus/snapshots?limit=abc":                       refused(pathGroup, sandbox.CodeInvalidSandboxGroupID),
@@ -88,6 +100,8 @@ func TestRenderSandboxRoutesRefuseAGroupIDAndStatusInRendersWords(t *testing.T) 
 		// list-sandboxes' sandboxGroupId, once the workspace is read.
 		"/v1/sandboxes?ownerId=tea-a&sandboxGroupId=bogus":                                 refused(queryGroup, sandbox.CodeInvalidSandboxGroupID),
 		"/v1/sandboxes?ownerId=tea-a&sandboxGroupId=SBG-CPH1RS3IDESC73A2B2MG":              refused(queryGroup, sandbox.CodeInvalidSandboxGroupID),
+		"/v1/sandboxes?ownerId=tea-a&sandboxGroupId=sbg-aaaaaaaaaaaaaaaaaaaa":              refused(queryGroup, sandbox.CodeInvalidSandboxGroupID),
+		"/v1/sandboxes?ownerId=tea-a&sandboxGroupId=sbg-1234567890abcdefghij&status=bogus": refused(queryGroup, sandbox.CodeInvalidSandboxGroupID),
 		"/v1/sandboxes?ownerId=tea-a&sandboxGroupId=bogus&status=bogus":                    refused(queryGroup, sandbox.CodeInvalidSandboxGroupID),
 		"/v1/sandboxes?ownerId=tea-a&status=bogus&sandboxGroupId=bogus":                    refused(queryGroup, sandbox.CodeInvalidSandboxGroupID),
 		"/v1/sandboxes?ownerId=tea-a&sandboxGroupId=bogus&limit=abc":                       refused(queryGroup, sandbox.CodeInvalidSandboxGroupID),
@@ -143,9 +157,12 @@ func TestRenderSandboxRoutesRefuseAGroupIDAndStatusInRendersWords(t *testing.T) 
 		}
 	}
 
-	// A blank value is dropped and the one left is read trimmed, so none of
-	// these is refused.
+	// A blank value is dropped and the one left is read trimmed, and an xid
+	// of the right shape is a well-formed id, so none of these is refused.
 	for _, path := range []string{
+		"/v1/sandbox-groups/sbg-aaaaaaaaaaaaaaaaaaag",
+		"/v1/sandbox-groups/sbg-1234567890abcdefghi0/snapshots?ownerId=tea-a",
+		"/v1/sandboxes?ownerId=tea-a&sandboxGroupId=sbg-aaaaaaaaaaaaaaaaaaag",
 		"/v1/sandboxes?ownerId=tea-a&sandboxGroupId=",
 		"/v1/sandboxes?ownerId=tea-a&sandboxGroupId=%20",
 		"/v1/sandboxes?ownerId=tea-a&sandboxGroupId=%20" + group,

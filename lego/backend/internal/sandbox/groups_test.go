@@ -304,7 +304,7 @@ func TestSandboxGroupRoutes(t *testing.T) {
 	if code, body := f.do(t, http.MethodGet, "/v1/sandbox-groups/"+second.ID, ""); code != http.StatusOK || !strings.Contains(body, `"name":"Nightly"`) {
 		t.Fatalf("retrieve = %d %s", code, body)
 	}
-	missing := "sbg-" + strings.Repeat("a", 20)
+	missing := "sbg-aaaaaaaaaaaaaaaaaaag"
 	if code, body := f.do(t, http.MethodGet, "/v1/sandbox-groups/"+missing, ""); code != http.StatusNotFound || errCode(body) != CodeSandboxGroupNotFound {
 		t.Errorf("unknown group = %d %s, want 404 %s", code, body, CodeSandboxGroupNotFound)
 	}
@@ -401,10 +401,10 @@ func TestSandboxesListUnderTheirGroup(t *testing.T) {
 	}
 
 	// A group that is not this workspace's, or not a group id, is refused.
-	if code, body := f.do(t, http.MethodGet, "/v1/sandboxes?ownerId="+f.ws+"&sandboxGroupId=sbg-"+strings.Repeat("a", 20), ""); code != http.StatusNotFound || errCode(body) != CodeSandboxGroupNotFound {
+	if code, body := f.do(t, http.MethodGet, "/v1/sandboxes?ownerId="+f.ws+"&sandboxGroupId=sbg-aaaaaaaaaaaaaaaaaaag", ""); code != http.StatusNotFound || errCode(body) != CodeSandboxGroupNotFound {
 		t.Errorf("list in an unknown group = %d %s, want 404 %s", code, body, CodeSandboxGroupNotFound)
 	}
-	if code, body := f.create(t, "sbg-"+strings.Repeat("a", 20)); code != http.StatusNotFound || errCode(body) != CodeSandboxGroupNotFound {
+	if code, body := f.create(t, "sbg-aaaaaaaaaaaaaaaaaaag"); code != http.StatusNotFound || errCode(body) != CodeSandboxGroupNotFound {
 		t.Errorf("create in an unknown group = %d %s, want 404", code, body)
 	}
 	if f.os.count("Running") != 3 {
@@ -1157,9 +1157,9 @@ func (u *unitGroupStore) SetDefaultSandboxGroup(_ context.Context, ws, id string
 func TestGroupMutationsExistenceFirstAndNoOpAudit(t *testing.T) {
 	const ws = "tea-a"
 	now := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
-	alphaID := "sbg-" + strings.Repeat("a", 20)
-	betaID := "sbg-" + strings.Repeat("b", 20)
-	missingID := "sbg-" + strings.Repeat("c", 20)
+	alphaID := "sbg-aaaaaaaaaaaaaaaaaaag"
+	betaID := "sbg-bbbbbbbbbbbbbbbbbbbg"
+	missingID := "sbg-cccccccccccccccccccg"
 	st := &unitGroupStore{groups: map[string]store.SandboxGroup{
 		alphaID: {ID: alphaID, WorkspaceID: ws, Name: "alpha", Region: "oregon", ConcurrencyLimit: RenderMaxGroupConcurrency, IsDefault: true, CreatedAt: now, UpdatedAt: now},
 		betaID:  {ID: betaID, WorkspaceID: ws, Name: "beta", Region: "oregon", ConcurrencyLimit: RenderMaxGroupConcurrency, CreatedAt: now, UpdatedAt: now},

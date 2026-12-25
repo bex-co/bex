@@ -275,7 +275,7 @@ func (f fakeSnapshotLimitStore) SandboxSnapshots(_ context.Context, _, _, _ stri
 }
 
 func TestOutOfRangeGroupImageSnapshotLimitsRejectedOnGraphQLAndMCP(t *testing.T) {
-	const groupID = "sbg-00000000000000000001"
+	const groupID = "sbg-00000000000000000010"
 	svc := groupLimitService()
 	svc.Groups.(*fakeGroupStore).groups[groupID] = store.SandboxGroup{ID: groupID, WorkspaceID: "tea-a", Name: "images-group", ConcurrencyLimit: 2}
 	now := time.Now().UTC().Truncate(time.Second)

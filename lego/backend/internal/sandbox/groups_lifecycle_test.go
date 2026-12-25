@@ -55,7 +55,7 @@ func TestGroupsAreIsolatedBetweenWorkspaces(t *testing.T) {
 	f := newGroupFixture(t)
 	wsB := f.addWorkspace(t, "id-b")
 	secret := f.createGroup(t, "secret-roadmap")
-	unknown := "sbg-" + strings.Repeat("a", 20)
+	unknown := "sbg-aaaaaaaaaaaaaaaaaaag"
 
 	for name, call := range map[string]func(id string) (int, string){
 		"retrieve": func(id string) (int, string) {

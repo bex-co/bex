@@ -231,7 +231,7 @@ func TestLogGroupAuthorizationRunsBeforeListingSandboxes(t *testing.T) {
 	}
 
 	// 2. Unknown and foreign groups fail before listing.
-	const unknownGroup = "sbg-d4b2c0j5lhkc73a1b2v9"
+	const unknownGroup = "sbg-d4b2c0j5lhkc73a1b2vg"
 	before = f.openSandboxListCalls()
 	_, unknownErr := f.svc.LogGroupWorkspace(identityCtx("id-a"), unknownGroup)
 	wantNotFound := notFoundShape(t, unknownErr)
@@ -402,7 +402,7 @@ func TestLogScopesPartitionsAcrossAuthorizedGroups(t *testing.T) {
 
 	// 6. Unknown group, foreign workspace's group, mismatched explicit ownerId,
 	// and Viewer/Billing roles all fail before listing OpenSandbox.
-	const unknownGroup = "sbg-d4b2c0j5lhkc73a1b2v8"
+	const unknownGroup = "sbg-d4b2c0j5lhkc73a1b2u0"
 	before = f.openSandboxListCalls()
 	_, unknownGroupErr := f.svc.LogScope(identityCtx("id-a"), LogScopeQuery{GroupID: unknownGroup})
 	wantGroupNotFound := notFoundShape(t, unknownGroupErr)
@@ -559,7 +559,7 @@ func TestLogScopeFreshReloadsUnderMemoizedContextAndKeepsGraphQLReuse(t *testing
 	// 4. Marking the group deleting ends the fresh check on the SAME memoized
 	// context with SANDBOX_GROUP_NOT_FOUND before listing OpenSandbox.
 	f.svc.Base.Authz = adminChecker{}
-	const unknownGroup = "sbg-d4b2c0j5lhkc73a1b2v6"
+	const unknownGroup = "sbg-d4b2c0j5lhkc73a1b2ug"
 	_, unknownGroupErr := f.svc.LogScope(identityCtx("id-admin"), LogScopeQuery{GroupID: unknownGroup})
 	wantGroupNotFound := notFoundShape(t, unknownGroupErr)
 

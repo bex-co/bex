@@ -588,16 +588,21 @@ func TestGroupBehaviorsAgreeAcrossRESTGraphQLAndMCP(t *testing.T) {
 			return e.d.updateGroup(e.f.createGroup(t, "low").ID, 0)
 		}},
 		{"updating an unknown group", CodeSandboxGroupNotFound, func(e env) outcome {
-			return e.d.updateGroup("sbg-"+strings.Repeat("a", 20), 5)
+			return e.d.updateGroup("sbg-aaaaaaaaaaaaaaaaaaag", 5)
 		}},
 		{"updating a malformed group id", CodeInvalidSandboxGroupID, func(e env) outcome {
 			return e.d.updateGroup("nope", 5)
 		}},
 		{"creating in an unknown group", CodeSandboxGroupNotFound, func(e env) outcome {
-			return e.d.createSandbox("sbg-" + strings.Repeat("a", 20))
+			return e.d.createSandbox("sbg-aaaaaaaaaaaaaaaaaaag")
 		}},
 		{"creating in a malformed group id", CodeInvalidSandboxGroupID, func(e env) outcome {
 			return e.d.createSandbox("nope")
+		}},
+		// w6/395: Render decodes a group id as an xid, so one of the right
+		// shape whose last character an xid cannot end in is malformed too.
+		{"creating in a group id that is no xid", CodeInvalidSandboxGroupID, func(e env) outcome {
+			return e.d.createSandbox("sbg-aaaaaaaaaaaaaaaaaaaa")
 		}},
 		{"creating in the group", "", func(e env) outcome {
 			return e.d.createSandbox(e.f.createGroup(t, "target").ID)
@@ -610,7 +615,10 @@ func TestGroupBehaviorsAgreeAcrossRESTGraphQLAndMCP(t *testing.T) {
 			return e.d.listSandboxes(b.ID)
 		}},
 		{"listing an unknown group", CodeSandboxGroupNotFound, func(e env) outcome {
-			return e.d.listSandboxes("sbg-" + strings.Repeat("a", 20))
+			return e.d.listSandboxes("sbg-aaaaaaaaaaaaaaaaaaag")
+		}},
+		{"listing a group id that is no xid", CodeInvalidSandboxGroupID, func(e env) outcome {
+			return e.d.listSandboxes("sbg-aaaaaaaaaaaaaaaaaaaa")
 		}},
 		{"a create at the group's limit", CodeSandboxGroupConcurrencyLimit, func(e env) outcome {
 			g := e.f.createGroup(t, "full")
@@ -651,10 +659,13 @@ func TestGroupBehaviorsAgreeAcrossRESTGraphQLAndMCP(t *testing.T) {
 			return e.d.getGroup(e.f.createGroup(t, "one").ID)
 		}},
 		{"retrieving an unknown group", CodeSandboxGroupNotFound, func(e env) outcome {
-			return e.d.getGroup("sbg-" + strings.Repeat("a", 20))
+			return e.d.getGroup("sbg-aaaaaaaaaaaaaaaaaaag")
 		}},
 		{"retrieving a malformed group id", CodeInvalidSandboxGroupID, func(e env) outcome {
 			return e.d.getGroup("nope")
+		}},
+		{"retrieving a group id that is no xid", CodeInvalidSandboxGroupID, func(e env) outcome {
+			return e.d.getGroup("sbg-aaaaaaaaaaaaaaaaaaaa")
 		}},
 		{"listing a workspace's groups", "", func(e env) outcome {
 			for _, name := range []string{"g0", "g1", "g2"} {
@@ -757,7 +768,7 @@ func TestGroupBehaviorsAgreeAcrossRESTGraphQLAndMCP(t *testing.T) {
 			return e.d.setGroupEnvironment(e.f.createGroup(t, "loose").ID, "")
 		}},
 		{"moving an unknown group", CodeSandboxGroupNotFound, func(e env) outcome {
-			return e.d.setGroupEnvironment("sbg-"+strings.Repeat("a", 20), e.f.environment(t, "staging", false))
+			return e.d.setGroupEnvironment("sbg-aaaaaaaaaaaaaaaaaaag", e.f.environment(t, "staging", false))
 		}},
 		{"moving another workspace's group", CodeSandboxGroupNotFound, func(e env) outcome {
 			wsB := e.f.addWorkspace(t, "id-b")
