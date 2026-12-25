@@ -270,6 +270,70 @@ func TestNodeLTSLineFollowsTheSchedule(t *testing.T) {
 	}
 }
 
+// w41/023: Render resolves a Node request with node-version-alias, which takes
+// an LTS codename bare and in any case, and `lts/-N`, the Nth LTS line back
+// from the newest, the lines before 14 counted. Each alias gives what
+// node-version-alias 5.0.1 gave on 2026-12-24, from every Node signal, on both
+// sides of Node 26's LTS start: a reviewed line, or a line before 14's final
+// release, which installs as itself.
+func TestNodeLTSAliasResolvesLikeNodeVersionAlias(t *testing.T) {
+	lithium := time.Date(2026, time.October, 28, 0, 0, 0, 0, time.UTC)
+	before, after := lithium.Add(-time.Second), lithium
+	cases := []struct {
+		alias string
+		now   time.Time
+		want  string // "" when the alias is refused
+	}{
+		{"iron", after, "20"}, {"Iron", after, "20"}, {"IRON", before, "20"},
+		{"jod", after, "22"}, {"krypton", after, "24"}, {"lithium", after, "26"},
+		{"argon", after, "4.9.1"}, {"Erbium", before, "12.22.12"},
+		{"lts/-1", after, "24"}, {"lts/-2", after, "22"}, {"lts/-10", after, "6.17.1"}, {"lts/-11", after, "4.9.1"},
+		{"lts/-1", before, "22"}, {"lts/-2", before, "20"}, {"lts/-10", before, "4.9.1"},
+		{"lts/*", before, "24"}, {"lts/*", after, "26"},
+		{"lts/-0", after, ""}, {"lts/-01", after, ""}, {"lts/-12", after, ""}, {"lts/-11", before, ""}, {"-1", after, ""},
+	}
+	sources := []struct {
+		source     func(alias string) string
+		env, files func(alias string) map[string]string
+	}{
+		{source: func(a string) string { return "NODE_VERSION=" + a }, env: func(a string) map[string]string { return map[string]string{"NODE_VERSION": a} }},
+		{source: func(string) string { return ".node-version" }, files: func(a string) map[string]string { return map[string]string{".node-version": a + "\n"} }},
+		{source: func(string) string { return ".nvmrc" }, files: func(a string) map[string]string { return map[string]string{".nvmrc": a + "\n"} }},
+		{source: func(string) string { return packageJSON + enginesNodeSuffix }, files: func(a string) map[string]string { return map[string]string{packageJSON: enginesNode(a)} }},
+	}
+	for _, tc := range cases {
+		for _, s := range sources {
+			var env, fs map[string]string
+			if s.env != nil {
+				env = s.env(tc.alias)
+			}
+			if s.files != nil {
+				fs = s.files(tc.alias)
+			}
+			source := s.source(tc.alias)
+			got, err := resolveNativeVersion(time.Time{}, tc.now, nativeNodeRuntime, env, files(fs), packageJSON)
+			at := tc.now.Format(time.RFC3339)
+			if tc.want == "" {
+				if _, tenant := errors.AsType[*UnsupportedVersionError](err); !tenant || !strings.HasPrefix(err.Error(), source) {
+					t.Errorf("%s %q at %s: err = %v, want the selection refusal naming %s", source, tc.alias, at, err, source)
+				}
+				continue
+			}
+			if err != nil {
+				t.Errorf("%s %q at %s: %v", source, tc.alias, at, err)
+				continue
+			}
+			resolved := got.Line
+			if got.unreviewed {
+				resolved = got.Exact
+			}
+			if resolved != tc.want || got.Source != source {
+				t.Errorf("%s %q at %s: got %q from %q, want %q", source, tc.alias, at, resolved, got.Source, tc.want)
+			}
+		}
+	}
+}
+
 // Every reviewed Node line carries its LTS date and every entry names a
 // reviewed line, oldest first, so adding a line without its schedule fails
 // here and `lts` never names a line bex cannot build.

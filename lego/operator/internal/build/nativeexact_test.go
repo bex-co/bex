@@ -934,7 +934,7 @@ func TestDatedDefaultsSurviveALinePinBump(t *testing.T) {
 			assertAscending(t, runtime, steps)
 			for _, step := range steps {
 				for _, created := range []time.Time{step.From, step.From.Add(time.Hour)} {
-					choice, err := resolveNativeLine(created, runtime, nil, noFiles, "")
+					choice, err := resolveNativeLine(created, time.Now(), runtime, nil, noFiles, "")
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -946,7 +946,7 @@ func TestDatedDefaultsSurviveALinePinBump(t *testing.T) {
 					}
 				}
 			}
-			choice, err := resolveNativeLine(time.Time{}, runtime, nil, noFiles, "")
+			choice, err := resolveNativeLine(time.Time{}, time.Now(), runtime, nil, noFiles, "")
 			if err != nil {
 				t.Fatal(err)
 			}

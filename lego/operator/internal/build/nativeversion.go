@@ -366,7 +366,12 @@ var (
 // service's root directory, and Node reads engines.node from the file named
 // nodePackage (nodePackageJSON).
 func ResolveNativeVersionAt(created time.Time, runtime string, env map[string]string, readFile func(string) ([]byte, bool), nodePackage string) (NativeChoice, error) {
-	choice, err := resolveNativeLine(created, runtime, env, readFile, nodePackage)
+	return resolveNativeVersion(created, time.Now(), runtime, env, readFile, nodePackage)
+}
+
+// resolveNativeVersion is ResolveNativeVersionAt for a build running at now.
+func resolveNativeVersion(created, now time.Time, runtime string, env map[string]string, readFile func(string) ([]byte, bool), nodePackage string) (NativeChoice, error) {
+	choice, err := resolveNativeLine(created, now, runtime, env, readFile, nodePackage)
 	if err != nil {
 		return choice, err
 	}
@@ -474,12 +479,12 @@ func (r resolver) datedNodeLine(created time.Time) string {
 	return r.t.defaultLine
 }
 
-func resolveNativeLine(created time.Time, runtime string, env map[string]string, readFile func(string) ([]byte, bool), nodePackage string) (NativeChoice, error) {
+func resolveNativeLine(created, now time.Time, runtime string, env map[string]string, readFile func(string) ([]byte, bool), nodePackage string) (NativeChoice, error) {
 	t, ok := nativeToolchains[runtime]
 	if !ok {
 		return NativeChoice{}, fmt.Errorf("unsupported native runtime %q", runtime)
 	}
-	r := resolver{t: t, env: env, readFile: readFile, nodePackage: nodePackage}
+	r := resolver{t: t, env: env, readFile: readFile, nodePackage: nodePackage, now: now}
 	switch runtime {
 	case nativePythonRuntime:
 		python, err := toolchains.ResolvePython(created, env, readFile)
@@ -748,6 +753,8 @@ type resolver struct {
 	// nodePackage is the package.json Node reads engines.node from, relative
 	// to the service's root directory, or "" for none (nodePackageJSON).
 	nodePackage string
+	// now is when the build runs, which decides the line a Node LTS alias names.
+	now time.Time
 }
 
 // signal returns (line, source, found, err): found=false means "no signal here,
@@ -906,11 +913,38 @@ func nodeLTSLineAt(now time.Time) string {
 	return line
 }
 
+// nodeLTSAliasLine is the LTS line an alias names for a build running at now,
+// as node-version-alias reads it: a codename in any case, bare or after `lts/`
+// (`iron`, `lts/Iron`), or `lts/-N`, the Nth line back from the newest whose
+// LTS has begun (`lts/-1` is the second newest), lines before 14 counted.
+// `lts/-0`, an N written with a leading zero, and an N past the oldest LTS
+// line name none, as there (w41/023).
+func nodeLTSAliasLine(lower string, now time.Time) (string, bool) {
+	name := strings.TrimPrefix(lower, "lts/")
+	lines := slices.Concat(nodeReleasedLTS, nodeLTS) // oldest first
+	if back, numbered := strings.CutPrefix(name, "-"); numbered && name != lower {
+		n, err := strconv.Atoi(back)
+		if err != nil || n < 1 || back != strconv.Itoa(n) {
+			return "", false
+		}
+		begun := slices.DeleteFunc(lines, func(r nodeLTSRelease) bool { return now.Before(r.from) })
+		if n >= len(begun) {
+			return "", false
+		}
+		return begun[len(begun)-1-n].line, true
+	}
+	if i := slices.IndexFunc(lines, func(r nodeLTSRelease) bool { return r.codename != "" && r.codename == name }); i >= 0 {
+		return lines[i].line, true
+	}
+	return "", false
+}
+
 var plainVersion = regexp.MustCompile(`^v?\d+(\.\d+){0,2}$`)
 
 // nodeRequest maps NODE_VERSION / .node-version / .nvmrc values: a plain
-// version onto its major line; `lts`, `lts/*`, `lts/<codename>`, `node`,
-// `latest`, `current`; otherwise a semver range (highest satisfying line).
+// version onto its major line; `lts`, `lts/*`, an LTS codename, bare or as
+// `lts/<codename>`, `lts/-N` (nodeLTSAliasLine), `node`, `latest`,
+// `current`; otherwise a semver range (highest satisfying line).
 // Render resolves a request to the newest Node release that satisfies it,
 // whatever its line (node-version-alias), so a request no reviewed line
 // serves is returned as the release to install (w8/398, w8/401): a fully
@@ -923,17 +957,7 @@ func (r resolver) nodeRequest(request string) (string, bool) {
 	lower := strings.ToLower(strings.TrimSpace(request))
 	switch {
 	case lower == "lts" || lower == "lts/*":
-		return nodeLTSLineAt(time.Now()), true
-	case strings.HasPrefix(lower, "lts/"):
-		if i := slices.IndexFunc(nodeLTS, func(r nodeLTSRelease) bool { return r.codename != "" && "lts/"+r.codename == lower }); i >= 0 {
-			return nodeLTS[i].line, true
-		}
-		// An LTS line before 14 has ended: its codename names the line's
-		// final release, as node-version-alias resolves it (w8/401).
-		if line, ok := nodeReleasedLTS[strings.TrimPrefix(lower, "lts/")]; ok {
-			return r.releasedRequest(line, line)
-		}
-		return "", false
+		return nodeLTSLineAt(r.now), true
 	case lower == "node" || lower == "latest" || lower == "current" || lower == "stable":
 		return r.t.lines[len(r.t.lines)-1].line, true
 	case plainVersion.MatchString(lower):
@@ -947,6 +971,11 @@ func (r resolver) nodeRequest(request string) (string, bool) {
 		}
 		return r.releasedRequest(line, version)
 	}
+	// An LTS line before 14 has ended: an alias of it names the line's final
+	// release, as node-version-alias resolves it (w8/401).
+	if line, ok := nodeLTSAliasLine(lower, r.now); ok {
+		return r.releasedRequest(line, line)
+	}
 	line, ok := r.highestSatisfying(lower)
 	if !ok {
 		return "", false
@@ -954,9 +983,16 @@ func (r resolver) nodeRequest(request string) (string, bool) {
 	return r.releasedRequest(line, lower)
 }
 
-// nodeReleasedLTS are the codenames of the LTS lines before 14, each the line
-// its `lts/<codename>` alias names (nodejs.org/dist/index.json, w8/401).
-var nodeReleasedLTS = map[string]string{"argon": "4", "boron": "6", "carbon": "8", "dubnium": "10", "erbium": "12"}
+// nodeReleasedLTS are the LTS lines before 14, oldest first, as nodeLTS holds
+// the reviewed ones: each codename and its first LTS release's date
+// (4.2.0 Argon … 12.13.0 Erbium, nodejs.org/dist/index.json, w8/401).
+var nodeReleasedLTS = []nodeLTSRelease{
+	{"argon", "4", time.Date(2015, time.October, 12, 0, 0, 0, 0, time.UTC)},
+	{"boron", "6", time.Date(2016, time.October, 18, 0, 0, 0, 0, time.UTC)},
+	{"carbon", "8", time.Date(2017, time.October, 31, 0, 0, 0, 0, time.UTC)},
+	{"dubnium", "10", time.Date(2018, time.October, 30, 0, 0, 0, 0, time.UTC)},
+	{"erbium", "12", time.Date(2019, time.October, 21, 0, 0, 0, 0, time.UTC)},
+}
 
 // nodeLine is the Node line a version names: its major, or, before Node 4,
 // its 0.x minor (0.10, 0.12), which were Node's lines then (w8/401).
