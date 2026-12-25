@@ -269,8 +269,10 @@ var publicCommitTag = regexp.MustCompile(`^snap-[0-9a-f]{32}$`)
 // registry's internal address.
 var restoredImage = regexp.MustCompile(regexp.QuoteMeta(snapshotsSegment) + `(snp-[0-9a-v]{20})@sha256:[0-9a-f]{64}$`)
 
+// validateSnapshotID refuses an id without an `snp-` id's shape or whose xid
+// does not decode, as Render decodes it (w6/410).
 func validateSnapshotID(id string) error {
-	if kind, ok := ids.KindOf(id); ok && kind == ids.SandboxSnapshot {
+	if ids.Is(ids.SandboxSnapshot, id) {
 		return nil
 	}
 	return core.NewBadRequestError(CodeInvalidSnapshotID,

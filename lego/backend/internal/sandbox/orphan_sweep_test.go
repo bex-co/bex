@@ -116,7 +116,7 @@ func TestOrphanSweepDeletesOnlyTheRepositoriesOfDeletedWorkspaces(t *testing.T) 
 
 	orphans := map[string][]string{
 		ns(gone) + "os-1-sandbox":                            {"snap-gen1", "snap-gen2", "keep-me"},
-		ns(gone) + "images/sbb-aaaaaaaaaaaaaaaaaaaa":         {imageTag},
+		ns(gone) + "images/sbb-aaaaaaaaaaaaaaaaaaag":         {imageTag},
 		ns(alsoGone) + "os-2-sandbox":                        {"snap-gen7"},
 		ns(alsoGone) + "images/ari-bbbbbbbbbbbbbbbbbbbb":     {imageTag},
 		ns(alsoGone) + "images/arb-dddddddddddddddddddd":     {imageTag, "agent-0123456789abcdef"},
@@ -143,7 +143,7 @@ func TestOrphanSweepDeletesOnlyTheRepositoriesOfDeletedWorkspaces(t *testing.T) 
 	after := f.registry.everyTag()
 	deleted := map[string][]string{
 		ns(gone) + "os-1-sandbox":                        {"keep-me"},
-		ns(gone) + "images/sbb-aaaaaaaaaaaaaaaaaaaa":     nil,
+		ns(gone) + "images/sbb-aaaaaaaaaaaaaaaaaaag":     nil,
 		ns(alsoGone) + "os-2-sandbox":                    nil,
 		ns(alsoGone) + "images/ari-bbbbbbbbbbbbbbbbbbbb": nil,
 		ns(alsoGone) + "images/arb-dddddddddddddddddddd": nil,

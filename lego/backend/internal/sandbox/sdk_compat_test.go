@@ -504,7 +504,7 @@ func sdkSharedFilesystem(t *testing.T, fs *sharedFilesystemFixture) SharedFilesy
 // sandbox class by path and status whatever the code.
 var sdkStatusScenarios = map[string]sdkScenario{
 	"snapshotPath404": func(t *testing.T, f *snapshotFixture) (int, string) {
-		return f.do(t, http.MethodGet, "/v1/sandbox-groups/"+f.group.ID+"/snapshots/"+ids.SandboxSnapshot.Prefix()+"-"+strings.Repeat("a", 20), "")
+		return f.do(t, http.MethodGet, "/v1/sandbox-groups/"+f.group.ID+"/snapshots/"+ids.New(ids.SandboxSnapshot), "")
 	},
 	"credentialPath404": func(t *testing.T, f *snapshotFixture) (int, string) {
 		return f.do(t, http.MethodGet, "/v1/sandbox-groups/"+f.group.ID+"/credentials/sdk-missing", "")
@@ -806,7 +806,7 @@ func TestTheSDKImageListAndDeleteRequests(t *testing.T) {
 	if got := idsOf(page("")); slices.Contains(got, newest.ID) {
 		t.Errorf("images.list after the delete = %v, want %s gone", got, newest.ID)
 	}
-	unknown := bindSDK(del.Path, map[string]string{"$GROUP": f.group.ID, "$IMAGE": ids.SandboxBuild.Prefix() + "-" + strings.Repeat("a", 20)})
+	unknown := bindSDK(del.Path, map[string]string{"$GROUP": f.group.ID, "$IMAGE": ids.New(ids.SandboxBuild)})
 	if code, body := f.do(t, del.Method, unknown, ""); code != http.StatusNotFound || errCode(body) != CodeBuildNotFound {
 		t.Errorf("images.delete of an image the group never had = %d %s, want 404 %s", code, body, CodeBuildNotFound)
 	}

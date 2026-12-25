@@ -459,7 +459,7 @@ func TestImageCreateFieldsWithoutImagesAreUnavailable(t *testing.T) {
 		name, body, want string
 		status           int
 	}{
-		{"--image by id", `{"template":"node","buildId":"sbb-aaaaaaaaaaaaaaaaaaaa"}`, CodeSandboxImagesUnavailable, http.StatusServiceUnavailable},
+		{"--image by id", `{"template":"node","buildId":"sbb-aaaaaaaaaaaaaaaaaaag"}`, CodeSandboxImagesUnavailable, http.StatusServiceUnavailable},
 		{"--image by name", `{"template":"node","buildName":"python"}`, CodeSandboxImagesUnavailable, http.StatusServiceUnavailable},
 		{"raw image ref", `{"image":"python:3.13"}`, "unknown field", http.StatusBadRequest},
 	} {

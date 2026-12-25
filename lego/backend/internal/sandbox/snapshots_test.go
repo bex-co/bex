@@ -36,6 +36,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/rendertest"
 	"github.com/bex-co/bex/lego/backend/internal/sessionegress"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -613,26 +614,26 @@ func TestSnapshotReadsAndDelete(t *testing.T) {
 	b, _ := f.available(t, f.sandbox(t, "").ID, `{"kind":"filesystem","name":"b"}`)
 	creating := f.mustCapture(t, f.sandbox(t, "").ID, `{"kind":"filesystem","name":"a"}`)
 
-	ids := func(snaps []Snapshot) []string {
+	snapIDs := func(snaps []Snapshot) []string {
 		out := make([]string, 0, len(snaps))
 		for _, s := range snaps {
 			out = append(out, s.ID)
 		}
 		return out
 	}
-	if got, want := ids(f.list(t, "")), []string{creating.ID, b.ID, a.ID}; !slices.Equal(got, want) {
+	if got, want := snapIDs(f.list(t, "")), []string{creating.ID, b.ID, a.ID}; !slices.Equal(got, want) {
 		t.Fatalf("list = %v, want newest first %v", got, want)
 	}
-	if got, want := ids(f.list(t, "?name=a")), []string{creating.ID, a.ID}; !slices.Equal(got, want) {
+	if got, want := snapIDs(f.list(t, "?name=a")), []string{creating.ID, a.ID}; !slices.Equal(got, want) {
 		t.Fatalf("list name=a = %v, want %v", got, want)
 	}
-	if got, want := ids(f.list(t, "?status=available")), []string{b.ID, a.ID}; !slices.Equal(got, want) {
+	if got, want := snapIDs(f.list(t, "?status=available")), []string{b.ID, a.ID}; !slices.Equal(got, want) {
 		t.Fatalf("list status=available = %v, want %v", got, want)
 	}
-	if got, want := ids(f.list(t, "?limit=2")), []string{creating.ID, b.ID}; !slices.Equal(got, want) {
+	if got, want := snapIDs(f.list(t, "?limit=2")), []string{creating.ID, b.ID}; !slices.Equal(got, want) {
 		t.Fatalf("first page = %v, want %v", got, want)
 	}
-	if got, want := ids(f.list(t, "?limit=2&cursor="+b.ID)), []string{a.ID}; !slices.Equal(got, want) {
+	if got, want := snapIDs(f.list(t, "?limit=2&cursor="+b.ID)), []string{a.ID}; !slices.Equal(got, want) {
 		t.Fatalf("second page = %v, want %v", got, want)
 	}
 
@@ -645,7 +646,9 @@ func TestSnapshotReadsAndDelete(t *testing.T) {
 		{"get from another group", http.MethodGet, "/v1/sandbox-groups/" + other.ID + "/snapshots/" + a.ID, 404, CodeSnapshotNotFound},
 		{"delete from another group", http.MethodDelete, "/v1/sandbox-groups/" + other.ID + "/snapshots/" + a.ID, 404, CodeSnapshotNotFound},
 		{"get malformed id", http.MethodGet, "/v1/sandbox-groups/" + f.group.ID + "/snapshots/snp-1", 400, CodeInvalidSnapshotID},
-		{"get unknown", http.MethodGet, "/v1/sandbox-groups/" + f.group.ID + "/snapshots/snp-" + strings.Repeat("a", 20), 404, CodeSnapshotNotFound},
+		// The shape alone is not an id: Render decodes it as an xid (w6/410).
+		{"get id that is no xid", http.MethodGet, "/v1/sandbox-groups/" + f.group.ID + "/snapshots/snp-" + strings.Repeat("a", 20), 400, CodeInvalidSnapshotID},
+		{"get unknown", http.MethodGet, "/v1/sandbox-groups/" + f.group.ID + "/snapshots/" + ids.New(ids.SandboxSnapshot), 404, CodeSnapshotNotFound},
 		{"list unknown status", http.MethodGet, "/v1/sandbox-groups/" + f.group.ID + "/snapshots?status=ready", 400, CodeInvalidSnapshotStatus},
 		{"list unknown group", http.MethodGet, "/v1/sandbox-groups/sbg-aaaaaaaaaaaaaaaaaaag/snapshots", 404, CodeSandboxGroupNotFound},
 		{"delete while creating", http.MethodDelete, "/v1/sandbox-groups/" + f.group.ID + "/snapshots/" + creating.ID, 409, CodeSnapshotCreating},
@@ -664,7 +667,7 @@ func TestSnapshotReadsAndDelete(t *testing.T) {
 	if code, _, _ := f.get(t, f.group.ID, a.ID); code != http.StatusNotFound {
 		t.Fatalf("a deleted snapshot reads %d", code)
 	}
-	if got := ids(f.list(t, "")); slices.Contains(got, a.ID) {
+	if got := snapIDs(f.list(t, "")); slices.Contains(got, a.ID) {
 		t.Fatalf("a deleted snapshot is listed: %v", got)
 	}
 	if code, body := f.restore(t, fmt.Sprintf(`"snapshotId":%q`, a.ID)); code != http.StatusNotFound || errCode(body) != CodeSnapshotNotFound {
@@ -716,7 +719,7 @@ func TestFailedCapturesAndRestoreRefusals(t *testing.T) {
 	creating := f.mustCapture(t, f.sandbox(t, "").ID, `{"kind":"filesystem","name":"slow"}`)
 	ready, _ := f.available(t, f.sandbox(t, "").ID, `{"kind":"filesystem","name":"ready"}`)
 	other := f.createGroup(t, "other")
-	build := "sbb-" + strings.Repeat("b", 20)
+	build := ids.New(ids.SandboxBuild)
 	for _, tc := range []struct {
 		name, fields string
 		status       int
@@ -727,7 +730,7 @@ func TestFailedCapturesAndRestoreRefusals(t *testing.T) {
 		{"name whose only snapshot failed", `"snapshotName":"broken"`, 409, CodeSnapshotNotAvailable},
 		{"name whose only snapshot is creating", `"snapshotName":"slow"`, 409, CodeSnapshotNotAvailable},
 		{"unknown name", `"snapshotName":"nope"`, 404, CodeSnapshotNotFound},
-		{"unknown id", `"snapshotId":"snp-` + strings.Repeat("c", 20) + `"`, 404, CodeSnapshotNotFound},
+		{"unknown id", fmt.Sprintf(`"snapshotId":%q`, ids.New(ids.SandboxSnapshot)), 404, CodeSnapshotNotFound},
 		{"malformed id", `"snapshotId":"snp-1"`, 400, CodeInvalidSnapshotID},
 		{"name with the id prefix", `"snapshotName":"snp-x"`, 400, CodeInvalidSnapshotName},
 		{"both id and name", fmt.Sprintf(`"snapshotId":%q,"snapshotName":"ready"`, ready.ID), 400, CodeSandboxSnapshotInvalid},
@@ -926,6 +929,20 @@ func TestSnapshotSurfacesAgree(t *testing.T) {
 	}
 	mcpSnap, _ := viaMCP.Raw["result"].(map[string]any)
 	mcpID, _ := mcpSnap["id"].(string)
+
+	// Each surface refuses an id of the right shape that is no xid, as Render
+	// does (w6/410).
+	notXID := "snp-" + strings.Repeat("a", 20)
+	if out := gql.run("sandboxSnapshot", `query($g: String!, $id: String!) { sandboxSnapshot(sandboxGroupId: $g, id: $id) { id } }`,
+		map[string]any{"g": f.group.ID, "id": notXID}); out.Code != CodeInvalidSnapshotID {
+		t.Errorf("GraphQL get of an id that is no xid = %+v", out)
+	}
+	if out := mcpd.call("get_sandbox_snapshot", map[string]any{"sandboxGroupId": f.group.ID, "id": notXID}); out.Code != CodeInvalidSnapshotID {
+		t.Errorf("MCP get of an id that is no xid = %+v", out)
+	}
+	if out := mcpd.call("delete_sandbox_snapshot", map[string]any{"sandboxGroupId": f.group.ID, "id": notXID}); out.Code != CodeInvalidSnapshotID {
+		t.Errorf("MCP delete of an id that is no xid = %+v", out)
+	}
 
 	// Each surface reads, lists and refuses to delete the other's capture alike.
 	if out := gql.run("sandboxSnapshot", `query($g: String!, $id: String!) { sandboxSnapshot(sandboxGroupId: $g, id: $id) { id status } }`,

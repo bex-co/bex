@@ -25,15 +25,30 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 )
 
-// judgeSandboxGroupPath is Render's refusal of a malformed sandbox group id in
-// a route's path, `invalid sandbox group ID`: one without an `sbg-` id's shape,
-// or whose xid does not decode (w6/395). Render judges it before
-// everything else the route reads: the workspace, an undeclared parameter, a
-// limit, a cursor and a status (read live 2026-12-24 on every GET under
-// /sandbox-groups/{sandboxGroupId}, w6/378).
-func judgeSandboxGroupPath(pathParams map[string]string) error {
-	if group, ok := pathParams["sandboxGroupId"]; ok && !ids.Is(ids.SandboxGroup, group) {
+// judgeSandboxPathIDs is Render's refusal of a malformed id in a sandbox
+// group route's path. The group id comes first, `invalid sandbox group ID`:
+// one without an `sbg-` id's shape, or whose xid does not decode (w6/395).
+// Then a snapshot's, `invalid snapshot ID` (invalid_snapshot_id), and a
+// build's, `invalid build ID` with no code, each judged the same way (w6/410).
+// Render judges them before everything else the route reads: the workspace, an
+// undeclared parameter, a limit, a cursor, a status and the group's own lookup
+// (read live 2026-12-24 and 2026-12-25 on every GET under
+// /sandbox-groups/{sandboxGroupId}, w6/378, w6/410).
+func judgeSandboxPathIDs(pathParams map[string]string) error {
+	group, ok := pathParams["sandboxGroupId"]
+	if !ok {
+		return nil
+	}
+	if !ids.Is(ids.SandboxGroup, group) {
 		return core.NewBadRequestError(sandbox.CodeInvalidSandboxGroupID, "invalid sandbox group ID", map[string]any{"field": "sandboxGroupId"})
+	}
+	if snapshot, ok := pathParams["snapshotId"]; ok && !ids.Is(ids.SandboxSnapshot, snapshot) {
+		return core.NewBadRequestError(sandbox.CodeInvalidSnapshotID, "invalid snapshot ID", map[string]any{"field": "snapshotId"})
+	}
+	if build, ok := pathParams["buildId"]; ok && !ids.Is(ids.SandboxBuild, build) {
+		// REST keeps only the pinned vocabulary's codes, so this one reaches
+		// it as Render's: none.
+		return core.NewBadRequestError(sandbox.CodeSandboxImageInvalid, "invalid build ID", map[string]any{"field": "buildId"})
 	}
 	return nil
 }

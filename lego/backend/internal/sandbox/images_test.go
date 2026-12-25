@@ -42,6 +42,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/types"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -497,6 +498,8 @@ func TestPrivateImportUsesTheCredentialOnceAndKeepsNone(t *testing.T) {
 
 func TestImageReadsAndCreateRefusals(t *testing.T) {
 	f := newImageFixture(t)
+	// A build id's shape whose last character carries bits past an xid's 96.
+	const notXIDBuild = "sbb-aaaaaaaaaaaaaaaaaaaa"
 	ctx := context.Background()
 	other := f.createGroup(t, "other")
 	pending, _, err := f.st.CreateSandboxBuild(ctx, store.NewSandboxBuild{
@@ -512,6 +515,10 @@ func TestImageReadsAndCreateRefusals(t *testing.T) {
 		code                     string
 	}{
 		{"get malformed id", http.MethodGet, "/v1/sandbox-groups/" + f.group.ID + "/builds/nope", "", 400, CodeSandboxImageInvalid},
+		// The shape alone is not an id: Render decodes it as an xid (w6/410).
+		{"get id that is no xid", http.MethodGet, "/v1/sandbox-groups/" + f.group.ID + "/builds/" + notXIDBuild, "", 400, CodeSandboxImageInvalid},
+		{"delete id that is no xid", http.MethodDelete, "/v1/sandbox-groups/" + f.group.ID + "/builds/" + notXIDBuild, "", 400, CodeSandboxImageInvalid},
+		{"get unknown", http.MethodGet, "/v1/sandbox-groups/" + f.group.ID + "/builds/" + ids.New(ids.SandboxBuild), "", 404, CodeBuildNotFound},
 		{"get another group's build", http.MethodGet, "/v1/sandbox-groups/" + other.ID + "/builds/" + pending.ID, "", 404, CodeBuildNotFound},
 		{"list unknown status", http.MethodGet, "/v1/sandbox-groups/" + f.group.ID + "/builds?status=done", "", 400, CodeInvalidBuildStatus},
 		{"import into a malformed group", http.MethodPost, "/v1/sandbox-groups/nope/builds", `{"name":"x","sourceImage":"python:3.13"}`, 400, CodeInvalidSandboxGroupID},
@@ -527,6 +534,15 @@ func TestImageReadsAndCreateRefusals(t *testing.T) {
 		if code != tc.status || errCode(body) != tc.code {
 			t.Errorf("%s = %d %s, want %d %s", tc.name, code, body, tc.status, tc.code)
 		}
+	}
+	// GraphQL and MCP judge it the same way, in the Service's sentence.
+	gql := newGQLDriver(t, f.svc)
+	if out := gql.run("sandboxImage", `query($g: String!, $id: String!) { sandboxImage(sandboxGroupId: $g, id: $id) { id } }`,
+		map[string]any{"g": f.group.ID, "id": notXIDBuild}); out.Code != CodeSandboxImageInvalid {
+		t.Errorf("GraphQL get of an id that is no xid = %+v", out)
+	}
+	if out := (mcpDriver{t: t, client: mcpClient(t, f.svc)}).call("get_sandbox_image", map[string]any{"sandboxGroupId": f.group.ID, "id": notXIDBuild}); out.Code != CodeSandboxImageInvalid {
+		t.Errorf("MCP get of an id that is no xid = %+v", out)
 	}
 	if n := f.os.count("Running"); n != 0 {
 		t.Fatalf("a refused create started %d sandboxes", n)

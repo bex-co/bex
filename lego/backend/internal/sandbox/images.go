@@ -415,8 +415,10 @@ func validateImageName(n string) error {
 	return nil
 }
 
+// validateBuildID refuses an id without an `sbb-` id's shape or whose xid
+// does not decode, as Render decodes it (w6/410).
 func validateBuildID(id string) error {
-	if kind, ok := ids.KindOf(id); ok && kind == ids.SandboxBuild {
+	if ids.Is(ids.SandboxBuild, id) {
 		return nil
 	}
 	return core.NewBadRequestError(CodeSandboxImageInvalid,

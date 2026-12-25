@@ -1661,7 +1661,7 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		core.WriteErr(w, err)
 		return
 	}
-	if err := judgeSandboxGroupPath(pathParams); err != nil {
+	if err := judgeSandboxPathIDs(pathParams); err != nil {
 		core.WriteErr(w, err)
 		return
 	}

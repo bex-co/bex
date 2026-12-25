@@ -210,7 +210,7 @@ func TestRetainedImagesAreDeleted(t *testing.T) {
 	if err := f.lifecycle.DeleteAgentRetainedImage(context.Background(), "tea-a", f.image); err != nil {
 		t.Fatalf("deleting a gone image = %v", err)
 	}
-	for _, bad := range []string{ids.New(ids.AgentRepoEnvironmentBuild), "sbb-0123456789abcdefghij", ids.New(ids.AgentSession)} {
+	for _, bad := range []string{ids.New(ids.AgentRepoEnvironmentBuild), ids.New(ids.SandboxBuild), ids.New(ids.AgentSession)} {
 		if err := f.lifecycle.DeleteAgentRetainedImage(context.Background(), "tea-a", bad); !errors.Is(err, core.ErrBadRequest) {
 			t.Fatalf("deleting %s through the retained seam = %v", bad, err)
 		}

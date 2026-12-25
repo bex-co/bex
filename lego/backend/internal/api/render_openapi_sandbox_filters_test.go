@@ -183,3 +183,77 @@ func TestRenderSandboxRoutesRefuseAGroupIDAndStatusInRendersWords(t *testing.T) 
 		}
 	}
 }
+
+// w6/410: through the composed server, a snapshot's and a build's id in a
+// path are refused in Render's words and place (read live 2026-12-25 with the
+// reference account's Render CLI login, under a well-formed group naming
+// nothing). Render decodes each as an xid, so `snp-aaaaaaaaaaaaaaaaaaaa` and
+// `sbb-aaaaaaaaaaaaaaaaaaaa`, whose twentieth character carries bits past the
+// id's 96, are malformed like `bogus`: `invalid snapshot ID`
+// (invalid_snapshot_id) and `invalid build ID` with no code. Each is judged
+// right after the group id and before the workspace, a limit, an undeclared
+// parameter and the group's own lookup, and the same ids ending in `g` are
+// well-formed.
+func TestRenderSandboxRoutesRefuseASnapshotOrBuildIDInRendersWords(t *testing.T) {
+	handler, _ := portsServerWith(t, &core.Base{
+		Client: fakeClient(), Namespace: "default",
+		Workspace: ownerTestWorkspaces{}, Authz: &fakeChecker{allow: true},
+	})
+	const (
+		group     = "/v1/sandbox-groups/sbg-aaaaaaaaaaaaaaaaaaag"
+		snapshot  = "invalid snapshot ID"
+		build     = "invalid build ID"
+		pathGroup = "invalid sandbox group ID"
+	)
+	type answer struct {
+		status        int
+		message, code string
+	}
+	call := func(t *testing.T, method, path string) answer {
+		t.Helper()
+		rec := do(t, handler, method, path, testToken, "")
+		var body struct{ Message, Code string }
+		_ = json.Unmarshal(rec.Body.Bytes(), &body)
+		return answer{rec.Code, body.Message, body.Code}
+	}
+	refused := func(message, code string) answer { return answer{http.StatusBadRequest, message, code} }
+
+	for _, tc := range []struct {
+		method, path string
+		want         answer
+	}{
+		{http.MethodGet, group + "/snapshots/snp-aaaaaaaaaaaaaaaaaaaa", refused(snapshot, sandbox.CodeInvalidSnapshotID)},
+		{http.MethodGet, group + "/snapshots/bogus", refused(snapshot, sandbox.CodeInvalidSnapshotID)},
+		{http.MethodGet, group + "/snapshots/SNP-AAAAAAAAAAAAAAAAAAAG", refused(snapshot, sandbox.CodeInvalidSnapshotID)},
+		{http.MethodGet, group + "/snapshots/bogus?ownerId=bogus", refused(snapshot, sandbox.CodeInvalidSnapshotID)},
+		{http.MethodGet, group + "/snapshots/bogus?ownerId=tea-a", refused(snapshot, sandbox.CodeInvalidSnapshotID)},
+		{http.MethodGet, group + "/snapshots/bogus?ownerId=tea-b", refused(snapshot, sandbox.CodeInvalidSnapshotID)},
+		{http.MethodGet, group + "/snapshots/bogus?limit=abc", refused(snapshot, sandbox.CodeInvalidSnapshotID)},
+		{http.MethodGet, group + "/snapshots/bogus?foo=1", refused(snapshot, sandbox.CodeInvalidSnapshotID)},
+		{http.MethodDelete, group + "/snapshots/snp-aaaaaaaaaaaaaaaaaaaa", refused(snapshot, sandbox.CodeInvalidSnapshotID)},
+		{http.MethodGet, group + "/builds/sbb-aaaaaaaaaaaaaaaaaaaa", refused(build, "")},
+		{http.MethodGet, group + "/builds/bogus", refused(build, "")},
+		{http.MethodGet, group + "/builds/SBB-AAAAAAAAAAAAAAAAAAAG", refused(build, "")},
+		{http.MethodGet, group + "/builds/bogus?ownerId=bogus", refused(build, "")},
+		{http.MethodGet, group + "/builds/bogus?limit=abc", refused(build, "")},
+		{http.MethodGet, group + "/builds/bogus?foo=1", refused(build, "")},
+		{http.MethodDelete, group + "/builds/sbb-aaaaaaaaaaaaaaaaaaaa", refused(build, "")},
+		// The group's id is judged first.
+		{http.MethodGet, "/v1/sandbox-groups/sbg-bogus/snapshots/bogus", refused(pathGroup, sandbox.CodeInvalidSandboxGroupID)},
+		{http.MethodGet, "/v1/sandbox-groups/sbg-aaaaaaaaaaaaaaaaaaaa/builds/bogus", refused(pathGroup, sandbox.CodeInvalidSandboxGroupID)},
+	} {
+		if got := call(t, tc.method, tc.path); got != tc.want {
+			t.Errorf("%s %s = %d %q %q, want %d %q %q", tc.method, tc.path, got.status, got.message, got.code, tc.want.status, tc.want.message, tc.want.code)
+		}
+	}
+
+	for _, path := range []string{
+		group + "/snapshots/snp-aaaaaaaaaaaaaaaaaaag",
+		group + "/snapshots/snp-aaaaaaaaaaaaaaaaaaag?ownerId=tea-a",
+		group + "/builds/sbb-aaaaaaaaaaaaaaaaaaag",
+	} {
+		if got := call(t, http.MethodGet, path); got.status == http.StatusBadRequest {
+			t.Errorf("GET %s = %d %q %q, want the id read as well-formed", path, got.status, got.message, got.code)
+		}
+	}
+}

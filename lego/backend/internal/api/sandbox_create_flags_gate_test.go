@@ -84,6 +84,8 @@ func TestSandboxCLIv235FlagsReachNamedAnswersThroughTheComposedServer(t *testing
 
 	group := "sbg-aaaaaaaaaaaaaaaaaaag"
 	sbx := "sbx-" + strings.Repeat("b", 20)
+	// A snapshot's and a build's id must decode as xids (w6/410).
+	build, snapshot := "sbb-cccccccccccccccccccg", "snp-dddddddddddddddddddg"
 	for _, tc := range []struct {
 		name, method, path, body string
 		status                   int
@@ -106,7 +108,7 @@ func TestSandboxCLIv235FlagsReachNamedAnswersThroughTheComposedServer(t *testing
 		{"sandbox-groups update limit zero", http.MethodPatch, "/v1/sandbox-groups/" + group, `{"concurrencyLimit":0}`, 400, "SANDBOX_GROUP_LIMIT_INVALID"},
 		{"sandbox-groups update limit negative", http.MethodPatch, "/v1/sandbox-groups/" + group, `{"concurrencyLimit":-3}`, 400, "SANDBOX_GROUP_LIMIT_INVALID"},
 		{"sandbox-groups update limit absent", http.MethodPatch, "/v1/sandbox-groups/" + group, `{}`, 400, "SANDBOX_GROUP_LIMIT_INVALID"},
-		{"--image by id", http.MethodPost, "/v1/sandboxes", `{"ownerId":"tea-a","buildId":"sbb-` + strings.Repeat("c", 20) + `"}`, 503, "SANDBOX_IMAGES_UNAVAILABLE"},
+		{"--image by id", http.MethodPost, "/v1/sandboxes", `{"ownerId":"tea-a","buildId":"` + build + `"}`, 503, "SANDBOX_IMAGES_UNAVAILABLE"},
 		{"--image by name", http.MethodPost, "/v1/sandboxes", `{"ownerId":"tea-a","buildName":"python"}`, 503, "SANDBOX_IMAGES_UNAVAILABLE"},
 		{"unknown plan", http.MethodPost, "/v1/sandboxes", `{"ownerId":"tea-a","plan":"2c-2g"}`, 400, "invalid_sandbox_plan"},
 		// Render's plans no bex sandbox node can run reach the Service, which
@@ -131,7 +133,7 @@ func TestSandboxCLIv235FlagsReachNamedAnswersThroughTheComposedServer(t *testing
 		{"sandbox-groups retrieve", http.MethodGet, "/v1/sandbox-groups/" + group, "", 503, "SANDBOX_GROUPS_UNAVAILABLE"},
 		{"sandbox-groups update", http.MethodPatch, "/v1/sandbox-groups/" + group, `{"concurrencyLimit":5}`, 503, "SANDBOX_GROUPS_UNAVAILABLE"},
 		{"sandbox-groups images import", http.MethodPost, "/v1/sandbox-groups/" + group + "/builds", `{"name":"python","sourceImage":"python:3.13"}`, 503, "SANDBOX_IMAGES_UNAVAILABLE"},
-		{"sandbox-groups images get", http.MethodGet, "/v1/sandbox-groups/" + group + "/builds/sbb-" + strings.Repeat("c", 20), "", 503, "SANDBOX_IMAGES_UNAVAILABLE"},
+		{"sandbox-groups images get", http.MethodGet, "/v1/sandbox-groups/" + group + "/builds/" + build, "", 503, "SANDBOX_IMAGES_UNAVAILABLE"},
 		{"sandbox-groups images list", http.MethodGet, "/v1/sandbox-groups/" + group + "/builds", "", 503, "SANDBOX_IMAGES_UNAVAILABLE"},
 		// Snapshots are served since w32/m285; this server has no store or
 		// sandbox registry to keep them in, so each verb is a named 503, and
@@ -139,9 +141,9 @@ func TestSandboxCLIv235FlagsReachNamedAnswersThroughTheComposedServer(t *testing
 		{"sandboxes snapshots create", http.MethodPost, "/v1/sandboxes/" + sbx + "/snapshots?ownerId=tea-a", `{"kind":"filesystem","name":"gold"}`, 503, "SANDBOX_SNAPSHOTS_UNAVAILABLE"},
 		{"sandboxes snapshots list", http.MethodGet, "/v1/sandbox-groups/" + group + "/snapshots?ownerId=tea-a", "", 503, "SANDBOX_SNAPSHOTS_UNAVAILABLE"},
 		{"sandboxes snapshots list without ownerId", http.MethodGet, "/v1/sandbox-groups/" + group + "/snapshots", "", 400, "invalid_owner_id"},
-		{"sandboxes snapshots get", http.MethodGet, "/v1/sandbox-groups/" + group + "/snapshots/snp-" + strings.Repeat("d", 20), "", 503, "SANDBOX_SNAPSHOTS_UNAVAILABLE"},
-		{"sandboxes snapshots delete", http.MethodDelete, "/v1/sandbox-groups/" + group + "/snapshots/snp-" + strings.Repeat("d", 20), "", 503, "SANDBOX_SNAPSHOTS_UNAVAILABLE"},
-		{"--snapshot-id", http.MethodPost, "/v1/sandboxes", `{"ownerId":"tea-a","snapshotId":"snp-` + strings.Repeat("d", 20) + `"}`, 503, "SANDBOX_SNAPSHOTS_UNAVAILABLE"},
+		{"sandboxes snapshots get", http.MethodGet, "/v1/sandbox-groups/" + group + "/snapshots/" + snapshot, "", 503, "SANDBOX_SNAPSHOTS_UNAVAILABLE"},
+		{"sandboxes snapshots delete", http.MethodDelete, "/v1/sandbox-groups/" + group + "/snapshots/" + snapshot, "", 503, "SANDBOX_SNAPSHOTS_UNAVAILABLE"},
+		{"--snapshot-id", http.MethodPost, "/v1/sandboxes", `{"ownerId":"tea-a","snapshotId":"` + snapshot + `"}`, 503, "SANDBOX_SNAPSHOTS_UNAVAILABLE"},
 		{"--from", http.MethodPost, "/v1/sandboxes", `{"ownerId":"tea-a","snapshotName":"gold"}`, 503, "SANDBOX_SNAPSHOTS_UNAVAILABLE"},
 		{"snapshots create name over 64", http.MethodPost, "/v1/sandboxes/" + sbx + "/snapshots", `{"kind":"filesystem","name":"` + strings.Repeat("q", 65) + `"}`, 400, "invalid_snapshot_name"},
 		{"snapshots create unknown kind", http.MethodPost, "/v1/sandboxes/" + sbx + "/snapshots", `{"kind":"memory"}`, 400, "SANDBOX_SNAPSHOT_INVALID"},

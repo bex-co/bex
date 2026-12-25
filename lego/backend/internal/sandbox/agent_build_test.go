@@ -87,7 +87,7 @@ func TestAgentSessionSandboxBootsFromABuildImage(t *testing.T) {
 	if got := lifecycle.AgentTemplateImage(""); got != "bex/agent:1" {
 		t.Fatalf("template image = %q", got)
 	}
-	for _, image := range []AgentImage{{ID: "sbb-0123456789abcdefghij", Digest: testAgentDigest}, {ID: build, Digest: "latest"}} {
+	for _, image := range []AgentImage{{ID: ids.New(ids.SandboxBuild), Digest: testAgentDigest}, {ID: build, Digest: "latest"}} {
 		if _, err := lifecycle.CreateAgentSessionSandbox(callerCtx(), spec(image)); !errors.Is(err, core.ErrBadRequest) {
 			t.Fatalf("image %+v = %v", image, err)
 		}
@@ -377,7 +377,7 @@ func TestAgentBuildImagesAreDeleted(t *testing.T) {
 	if err := lifecycle.DeleteAgentBuildImage(context.Background(), "tea-a", retired); err != nil {
 		t.Fatalf("deleting a gone image = %v", err)
 	}
-	if err := lifecycle.DeleteAgentBuildImage(context.Background(), "tea-a", "sbb-0123456789abcdefghij"); !errors.Is(err, core.ErrBadRequest) {
+	if err := lifecycle.DeleteAgentBuildImage(context.Background(), "tea-a", ids.New(ids.SandboxBuild)); !errors.Is(err, core.ErrBadRequest) {
 		t.Fatalf("deleting an import through the build seam = %v", err)
 	}
 	kept := ids.New(ids.AgentRepoEnvironmentBuild)
